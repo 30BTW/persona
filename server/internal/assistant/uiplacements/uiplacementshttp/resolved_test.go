@@ -974,14 +974,18 @@ func TestResolvedRealCatalogComposerNormalization(t *testing.T) {
 				if e := act.Entries[0]; e.ID != srcID || e.Visibility != assistantwire.UIPlacementVisibilityHidden || e.Source != assistantwire.UIPlacementResolvedSourceAdopted {
 					t.Fatalf("scope=%s entries[0] = %+v, want status-source/hidden/adopted", scope, e)
 				}
-				if e := act.Entries[1]; e.ID != wsID || e.Visibility != assistantwire.UIPlacementVisibilityPinned || e.Source != assistantwire.UIPlacementResolvedSourceReleased {
-					t.Fatalf("scope=%s entries[1] = %+v, want status-workspace/pinned/released", scope, e)
+				if e := act.Entries[1]; e.ID != quotaID || e.Visibility != assistantwire.UIPlacementVisibilityHidden || e.Source != assistantwire.UIPlacementResolvedSourceReleased {
+					t.Fatalf("scope=%s entries[1] = %+v, want status-quota/hidden/released", scope, e)
 				}
-				if e := act.Entries[2]; e.ID != quotaID || e.Visibility != assistantwire.UIPlacementVisibilityPinned || e.Source != assistantwire.UIPlacementResolvedSourceReleased {
-					t.Fatalf("scope=%s entries[2] = %+v, want status-quota/pinned/released", scope, e)
+				if e := act.Entries[2]; e.ID != attachID || e.Source != assistantwire.UIPlacementResolvedSourceReleased {
+					t.Fatalf("scope=%s entries[2] = %+v, want open-attachments/released", scope, e)
 				}
-				if e := act.Entries[3]; e.ID != attachID || e.Source != assistantwire.UIPlacementResolvedSourceReleased {
-					t.Fatalf("scope=%s entries[3] = %+v, want open-attachments/released", scope, e)
+				// The branch sits in the input row, after the permission.
+				if e := act.Entries[3]; e.ID != "core/composer.permission-mode" {
+					t.Fatalf("scope=%s entries[3] = %+v, want permission-mode", scope, e)
+				}
+				if e := act.Entries[4]; e.ID != wsID || e.Visibility != assistantwire.UIPlacementVisibilityPinned || e.Source != assistantwire.UIPlacementResolvedSourceReleased {
+					t.Fatalf("scope=%s entries[4] = %+v, want status-workspace/pinned/released", scope, e)
 				}
 			}
 		}
@@ -1054,9 +1058,14 @@ func TestResolvedRealCatalogComposerNormalization(t *testing.T) {
 			if got := effectiveWebIDs(state.Effective, "web:regular", actionsReg); !slices.Equal(got, wantRegActive) {
 				t.Fatalf("composerSlots=%v web:regular effective order = %v, want %v", composerSlots, got, wantRegActive)
 			}
-			// Verify unadopted workspace & quota stay between status-source (index 0) and open-attachments (index 3).
-			if reg.Entries[0].ID != srcID || reg.Entries[1].ID != wsID || reg.Entries[2].ID != quotaID || reg.Entries[3].ID != attachID || reg.Entries[4].ID != modelID {
-				t.Fatalf("composerSlots=%v web:regular leading entries displaced unadopted controls: %+v", composerSlots, reg.Entries[:5])
+			// The unadopted quota stays after the source, and the unadopted permission and branch between the attachments
+			// and the model.
+			var leading []assistantwire.UIPlacementID
+			for _, entry := range reg.Entries[:6] {
+				leading = append(leading, entry.ID)
+			}
+			if want := []assistantwire.UIPlacementID{srcID, quotaID, attachID, "core/composer.permission-mode", wsID, modelID}; !slices.Equal(leading, want) {
+				t.Fatalf("composerSlots=%v web:regular leading entries = %v, want %v", composerSlots, leading, want)
 			}
 			// web:compact has NO active status entry -> separate regions, no status ID in actions.
 			cmpAct := findResolved(state.Resolved, "web:compact", actionsReg)

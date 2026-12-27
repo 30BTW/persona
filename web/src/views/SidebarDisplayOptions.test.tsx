@@ -29,6 +29,7 @@ import { resetDirectionNames } from "../lib/direction-names";
 import { resetDirectionTree } from "../lib/direction-tree";
 import { setSidebarCollapsed } from "../lib/layout";
 import {
+  setSidebarRowDisplayOption,
   ENABLED_NAV_PAGES_KEY,
   HIDDEN_NAV_PAGES_KEY,
   resetHiddenNavPages,
@@ -228,7 +229,11 @@ describe("sidebar display options (#27527): the rows' button in the sidebar, the
     const recentRow = () => host.querySelector<HTMLAnchorElement>('a[href="/persona/recent-1"]')!;
     const trigger = () => host.querySelector<HTMLButtonElement>("[data-sidebar-row-display-btn]")!;
 
-    // Default untouched state: machine capsules start hidden (#40229), while fork/origin icons, timestamps, and direction hints are visible
+    // Untouched, the fork/origin icons start hidden (#44011). This person has them on.
+    expect(leadRow().querySelector('[data-origin-mark="spawned"]')).toBeNull();
+    act(() => setSidebarRowDisplayOption("originMark", true));
+    await flush();
+    // Machine capsules start hidden (#40229), while timestamps and direction hints are visible
     expect(mainRow().querySelector("[data-execution-machine]")).toBeNull();
     expect(leadRow().querySelector("[data-execution-machine]")).toBeNull();
     expect(leadRow().querySelector('[data-origin-mark="spawned"]')).not.toBeNull();
@@ -248,7 +253,7 @@ describe("sidebar display options (#27527): the rows' button in the sidebar, the
     act(() => menuCheckbox(t("sidebar-display.todo_tag"))!.click());
     await flush();
     expect(menuCheckbox(t("sidebar-display.todo_tag"))!.getAttribute("aria-checked")).toBe("false");
-    expect(JSON.parse(localStorage.getItem(ROW_DISPLAY_KEY)!)).toEqual({ todoTag: false });
+    expect(JSON.parse(localStorage.getItem(ROW_DISPLAY_KEY)!)).toEqual({ todoTag: false, originMark: true });
 
     // 1. Toggle Machine badge on independently
     const machineItem = menuCheckbox(t("sidebar-display.machine_badge"))!;
@@ -304,7 +309,7 @@ describe("sidebar display options (#27527): the rows' button in the sidebar, the
     await flush();
     expect(localStorage.getItem(ROW_DISPLAY_KEY)).toBeNull();
     expect(leadRow().querySelector("[data-execution-machine]")).toBeNull();
-    expect(leadRow().querySelector('[data-origin-mark="spawned"]')).not.toBeNull();
+    expect(leadRow().querySelector('[data-origin-mark="spawned"]')).toBeNull();
     expect(recentRow().querySelector("time")).not.toBeNull();
 
     const undoBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(

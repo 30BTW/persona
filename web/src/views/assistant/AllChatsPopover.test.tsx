@@ -97,6 +97,7 @@ describe("All Persona chats beside the sidebar", () => {
   });
 
   it("carries each row's state and what opened it, as the sidebar row beside it does (#25035)", () => {
+    setSidebarRowDisplayOption("originMark", true);
     draw(true, vi.fn(), [
       chat("a", "群里的需求", { origin: "lark_agent", updated_at: "2026-12-01T10:03:00Z" }),
       chat("b", "晨间简报", { origin: "task", state: "unread", updated_at: "2026-12-01T10:02:00Z" }),
@@ -175,6 +176,7 @@ describe("All Persona chats beside the sidebar", () => {
   });
 
   it("falls back to scheduled tasks and background supervisor when a hub sends no origin (#25038)", () => {
+    setSidebarRowDisplayOption("originMark", true);
     const taskChats = buildTaskChatFallback(
       [
         { id: "t1", title: "Morning Briefing", run_session_id: "task-own" },

@@ -3,13 +3,11 @@ import { acceptedPlacementOrder, scopeLayers } from "./ui-placements-projection"
 import { effectiveUIPlacements } from "./ui-placements-effective";
 import type { PublicPlacementPatchResult, PublicPlacementReadOnlyReason, PublicPlacements } from "./ui-placements-client";
 import {
-  uIPlacementPresetID,
   type UIPlacementAdoptRecommendation, type UIPlacementAdoptTimelineBaseline, type UIPlacementApplyPlan,
   type UIPlacementBucket,
   type UIPlacementClearTimelineOverride, type UIPlacementConfirmation,
   type UIPlacementID,
   type UIPlacementLeaf, type UIPlacementOp, type UIPlacementPlan, type UIPlacementPlanChange, type UIPlacementPlanChangeState,
-  type UIPlacementPresetID,
   type UIPlacementRegionID,
   type UIPlacementRevision, type UIPlacementScope, type UIPlacementSetTimelinePosition,
   type UIPlacementSetTimelineScene, type UIPlacementSwitchTemplate, type UIPlacementTakeOverTimeline, type UIPlacementTarget,
@@ -68,7 +66,6 @@ export async function resolveConflict(
   initial: Extract<PublicPlacementPatchResult, { status: "conflict" }>,
   base: PublicPlacements,
   scoped: readonly UIPlacementOp[],
-  presetId: UIPlacementPresetID | undefined,
   isCurrent: () => boolean,
   getReadOnly: () => PublicPlacementReadOnlyReason | undefined,
   readLatest: () => Promise<PublicPlacements | undefined>,
@@ -94,7 +91,6 @@ export async function resolveConflict(
     if (ro || !latest) return { status: "read_only", reason: ro ?? "not_ready" };
     if (
       replays > 0 ||
-      Boolean(presetId) ||
       result.reason === "outcome_unknown" ||
       result.reason === "recommendation_conflict" ||
       result.reason === "plan_conflict" ||
@@ -595,5 +591,3 @@ export function chunkPlacementOperations(
   if (current.length) batches.push(current);
   return batches;
 }
-
-export const COMPACT_FOCUS_PRESET_ID = uIPlacementPresetID("compact_focus");

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { placeEntries } from "../../test/placed-entries";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -309,6 +310,7 @@ describe("PinnedMessagePanel", () => {
   });
 
   it("opens unified CommentBar in writable sessions (C shortcut, inline comment, side question, share image, comment images) without rendering the read-only selection bar", async () => {
+      placeEntries({ "core/message.selection-add-image": "pinned" });
     const sideQuestion = vi.fn();
     const shareSelection = vi.fn();
     const onAddCommentImages = vi.fn<CommentImagePicker>(async () => {});

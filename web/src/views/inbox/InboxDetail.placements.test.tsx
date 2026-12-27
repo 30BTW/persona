@@ -138,8 +138,8 @@ const sampleItem: InboxItem = {
 describe("projectInboxDetailToolbar", () => {
   it("matches bundled desktop and phone defaults and honors overrides and unadopted baselines", () => {
     const regularBundled = projectInboxDetailToolbar(undefined, "regular");
-    expect(regularBundled.pinnedHeader).toEqual([INBOX_LINK_TASK, INBOX_CREATE_TODO]);
-    expect(regularBundled.moreHeader).toEqual([INBOX_OPEN_SOURCE, INBOX_HAND_OFF]);
+    expect(regularBundled.pinnedHeader).toEqual([INBOX_CREATE_TODO]);
+    expect(regularBundled.moreHeader).toEqual([INBOX_LINK_TASK, INBOX_OPEN_SOURCE, INBOX_HAND_OFF]);
     expect(regularBundled.showDetailStatus).toBe(true);
     expect(regularBundled.showReplyQuote).toBe(true);
     expect(regularBundled.showHandoffImages).toBe(false);
@@ -153,6 +153,7 @@ describe("projectInboxDetailToolbar", () => {
         scope: uIPlacementScope("web:regular"),
         region_id: uIPlacementRegionID(INBOX_DETAIL_TOOLBAR_REGION),
         entries: [
+          { id: uIPlacementID(INBOX_LINK_TASK), visibility: "pinned" },
           { id: uIPlacementID(INBOX_OPEN_SOURCE), visibility: "pinned" },
           { id: uIPlacementID(INBOX_HAND_OFF), visibility: "pinned" },
           { id: uIPlacementID(INBOX_DETAIL_STATUS), visibility: "hidden" },

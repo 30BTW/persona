@@ -166,15 +166,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const RELEASED_VISIBLE = SELECTION_TOOLBAR_ENTRY_IDS.filter((id) => id !== "core/message.selection-add-image");
+
 describe("resolveSelectionToolbarPlacements (pure projection)", () => {
-  it("falls back to all 5 bundled items when snapshot is absent or unadopted", () => {
+  it("falls back to the bundled items, without Add images, when snapshot is absent or unadopted", () => {
     expect(resolveSelectionToolbarPlacements(undefined, "regular")).toMatchObject({
       live: false,
-      visible: SELECTION_TOOLBAR_ENTRY_IDS,
+      visible: RELEASED_VISIBLE,
     });
     expect(resolveSelectionToolbarPlacements(makePublicSnapshot({ adopted: false }), "regular")).toMatchObject({
       live: false,
-      visible: SELECTION_TOOLBAR_ENTRY_IDS,
+      visible: RELEASED_VISIBLE,
     });
   });
 
@@ -231,7 +233,7 @@ describe("CommentBar & PinnedMessagePanel live `core/message.selection-toolbar` 
     const ids = [...document.querySelectorAll<HTMLElement>("[data-comment-bar] [data-ui-placement]")].map(
       (el) => el.dataset.uiPlacement,
     );
-    expect(ids).toEqual(SELECTION_TOOLBAR_ENTRY_IDS);
+    expect(ids).toEqual(RELEASED_VISIBLE);
   });
 
   it("reorders, hides, and leaves no empty action shell when all items are hidden while protecting Save", async () => {
@@ -247,6 +249,7 @@ describe("CommentBar & PinnedMessagePanel live `core/message.selection-toolbar` 
             uIPlacementID("core/message.selection-copy"),
           ],
           entries: [
+            { id: uIPlacementID("core/message.selection-add-image"), visibility: "pinned" },
             { id: uIPlacementID("core/message.selection-share"), visibility: "hidden" },
             { id: uIPlacementID("core/message.selection-translate"), visibility: "hidden" },
           ],
@@ -305,7 +308,7 @@ describe("CommentBar & PinnedMessagePanel live `core/message.selection-toolbar` 
     // Switch to phone (`web:compact`): web:regular hidden overrides do not leak into web:compact.
     act(() => setPhoneMode(true));
     await flush();
-    expect(placed()).toEqual(SELECTION_TOOLBAR_ENTRY_IDS);
+    expect(placed()).toEqual(RELEASED_VISIBLE);
   });
 
   it("renders no empty floating shell bar in read-only PinnedMessagePanel when all selection actions are hidden", async () => {

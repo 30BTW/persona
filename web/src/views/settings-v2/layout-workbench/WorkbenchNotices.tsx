@@ -2,7 +2,6 @@
 // The most important one is shown; the list of all of them, in full, floats over the page.
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { t } from "../../../i18n";
-import { COMPACT_FOCUS_PRESET_ID } from "../../../lib/ui-placements-edits";
 import { Icon, type IconName } from "../../../ui/icons";
 import type { WorkbenchController } from "./useWorkbenchController";
 import { scopeLabelFor } from "./useWorkbenchNavigation";
@@ -48,30 +47,20 @@ function workbenchNotices({ layout, status, protectedUndo, overallAdoption }: Wo
   }
   const undo = readOnlyReason ? undefined : protectedUndo.available;
   if (undo) {
-    const preset = undo.preset_id;
     notices.push({
       id: "undo",
       tone: "accent",
       icon: "undo",
-      text: t(
-        preset === COMPACT_FOCUS_PRESET_ID
-          ? "settings-ui-layout.protected_undo_preset_compact_focus_hint"
-          : preset
-            ? "settings-ui-layout.protected_undo_preset_generic_hint"
-            : "settings-ui-layout.protected_undo_hint",
-      ),
+      text: t("settings-ui-layout.protected_undo_hint"),
       detail: undo.scopes?.map((scope) => (
         <span key={scope} className="uil-pop-scope-pill" data-protected-undo-scope={scope}>{scopeLabelFor(scope)}</span>
       )),
       data: {
         "data-testid": "uil-protected-undo-banner",
         "data-protected-undo-revision": undo.revision,
-        "data-protected-undo-preset": preset || undefined,
       },
       action: {
-        label: protectedUndo.undoing
-          ? t("settings-ui-layout.undo_in_progress")
-          : t(preset ? "settings-ui-layout.protected_undo_preset_btn" : "settings-ui-layout.protected_undo_btn"),
+        label: t(protectedUndo.undoing ? "settings-ui-layout.undo_in_progress" : "settings-ui-layout.protected_undo_btn"),
         testId: "uil-protected-undo-btn",
         disabled: !canWritePlacements || protectedUndo.undoing || status.busy,
         run: () => void protectedUndo.execute(),

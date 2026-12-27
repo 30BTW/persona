@@ -12,9 +12,9 @@ export const COMPOSER_STATUS_QUOTA = "core/composer.status-quota" satisfies Stat
 export const composerStatusBarPlacementBinding = {
   region: COMPOSER_STATUS_BAR_REGION,
   entries: {
-    [COMPOSER_STATUS_SOURCE]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [COMPOSER_STATUS_SOURCE]: { defaultVisibility: "hidden" as UIPlacementVisibility },
     [COMPOSER_STATUS_WORKSPACE]: { defaultVisibility: "pinned" as UIPlacementVisibility },
-    [COMPOSER_STATUS_QUOTA]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [COMPOSER_STATUS_QUOTA]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 

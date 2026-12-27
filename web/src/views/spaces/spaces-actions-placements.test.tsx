@@ -124,14 +124,14 @@ describe("core/projects.spaces-actions projection & runtime wiring", () => {
     const unadopted = projectSpacesActions(makePlacements({ adopted: false }), "regular");
     const adopted = projectSpacesActions(makePlacements(), "regular");
 
-    for (const res of [legacy, unadopted, adopted]) {
+    for (const res of [legacy, unadopted]) {
       expect(res.pinned).toEqual([
         PROJECTS_SPACE_HISTORY,
         PROJECTS_SPACE_NEW_CHAT,
-        PROJECTS_SPACE_REFRESH,
         PROJECTS_SPACE_LINK_TODO,
       ]);
       expect(res.more).toEqual([
+        PROJECTS_SPACE_REFRESH,
         PROJECTS_SPACE_PIN,
         PROJECTS_SPACE_MUTE,
         PROJECTS_SPACE_EDIT_README,
@@ -140,6 +140,8 @@ describe("core/projects.spaces-actions projection & runtime wiring", () => {
       ]);
       expect(res.hidden.size).toBe(0);
     }
+    // Accepted before #44011: what was accepted stays.
+    expect(adopted.pinned).toEqual([PROJECTS_SPACE_HISTORY, PROJECTS_SPACE_NEW_CHAT, PROJECTS_SPACE_REFRESH, PROJECTS_SPACE_LINK_TODO]);
   });
 
   it("hides and reorders governed SpaceMenu actions according to live placements", () => {

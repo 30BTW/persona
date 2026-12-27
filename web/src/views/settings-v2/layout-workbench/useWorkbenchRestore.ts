@@ -1,4 +1,4 @@
-// History v2 four-source rollback & Restore All controller (#28869 Phase 12-6).
+// History v2 four-source rollback controller (#28869 Phase 12-6).
 // Consumes `buildLayoutRollbackPlan` and `retryFailedLayoutSources` from `interface-layout-history.ts`
 // across four independent storage sources (public, private, sidebar, overview) — never faking cross-source atomicity.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
@@ -10,7 +10,6 @@ import { restoreSidebarPrefs } from "../../../lib/sidebar-page-more";
 import type { UIPlacementScope } from "../../../lib/ui-placements-wire";
 import { toast } from "../../../ui/atoms";
 import { WORKBENCH_REGIONS } from "../interface-layout-catalog";
-import { buildOverviewResetPrefs, buildScopeResetPlan } from "../interface-layout-model";
 import {
   buildLayoutRollbackPlan,
   layoutHistoryStore,
@@ -83,21 +82,17 @@ function withoutCommittedPublicPrefix(
 export function useWorkbenchRestore(
   layout: WorkbenchLayout,
   persistence: WorkbenchPersistence,
-  { toggleMenu, closeMenu }: WorkbenchNavigation["toolbar"],
+  { closeMenu }: WorkbenchNavigation["toolbar"],
 ) {
   const {
-    snapshot, privateSnapshot, shownManagerId, assistantName, effectiveScope, resolvedRegions, privateResolved,
-    publicWritable, privateWritable, readOnlyReason, privateReadOnlyReason, sidebarNavModified, overviewModified,
+    snapshot, privateSnapshot, shownManagerId, assistantName, effectiveScope,
+    publicWritable, privateWritable, readOnlyReason, privateReadOnlyReason,
   } = layout;
   const {
-    currentPayload, currentPayloadFingerprint, runPlacementPatch, runPrivatePlacementPatch, saving, privateSaving,
+    currentPayload, currentPayloadFingerprint, runPlacementPatch, runPrivatePlacementPatch,
   } = persistence;
   const [restoringHistoryId, setRestoringHistoryId] = useState<string | null>(null);
   const [retryingSource, setRetryingSource] = useState<LayoutRollbackSource | null>(null);
-  const [restoreIncludePrivate, setRestoreIncludePrivate] = useState(false);
-  const [restoreIncludeSidebar, setRestoreIncludeSidebar] = useState(false);
-  const [restoreIncludeOverview, setRestoreIncludeOverview] = useState(false);
-  const [restoringAll, setRestoringAll] = useState(false);
   // Default history rollback touches public + private only; global sidebar/overview stay opt-in (design §6.2).
   const [selectedSources, setSelectedSources] = useState<LayoutRollbackSource[]>(["public", "private"]);
   const [rollbackReport, setRollbackReport] = useState<HistoryRollbackReport | null>(null);
@@ -113,99 +108,6 @@ export function useWorkbenchRestore(
   }, []);
 
   const dismissRollbackReport = useCallback(() => setRollbackReport(null), []);
-
-  const resetPlan = useMemo(
-    () =>
-      buildScopeResetPlan({
-        regions: resolvedRegions.map((resolved) => resolved.region),
-        publicSnapshot: snapshot,
-        canWritePublic: publicWritable,
-        privateSnapshot,
-        canWritePrivate: privateWritable,
-        privateItemIds: privateResolved.items.map((item) => item.id),
-        scope: effectiveScope,
-        sidebarCustomized: sidebarNavModified,
-        overviewCustomized: overviewModified,
-        isEntryAvailable: layout.isEntryAvailable,
-      }),
-    [
-      effectiveScope,
-      layout.isEntryAvailable,
-      overviewModified,
-      privateResolved.items,
-      privateSnapshot,
-      privateWritable,
-      publicWritable,
-      resolvedRegions,
-      sidebarNavModified,
-      snapshot,
-    ],
-  );
-
-  const openRestoreDialog = useCallback(() => {
-    if (!resetPlan.hasAnyCustomized) return;
-    const onlyExtrasCustomized = resetPlan.publicOps.length === 0;
-    setRestoreIncludePrivate(onlyExtrasCustomized && resetPlan.privateOps.length > 0);
-    setRestoreIncludeSidebar(onlyExtrasCustomized && resetPlan.sidebarCustomized);
-    setRestoreIncludeOverview(onlyExtrasCustomized && resetPlan.overviewCustomized);
-    toggleMenu("restore");
-  }, [resetPlan, toggleMenu]);
-
-  const canConfirmRestoreAll =
-    !restoringAll &&
-    !saving &&
-    !privateSaving &&
-    (resetPlan.publicOps.length > 0 ||
-      (restoreIncludePrivate && resetPlan.privateOps.length > 0) ||
-      (restoreIncludeSidebar && resetPlan.sidebarCustomized) ||
-      (restoreIncludeOverview && resetPlan.overviewCustomized));
-
-  const handleConfirmRestoreAll = useCallback(async () => {
-    const doPublic = resetPlan.publicOps.length > 0;
-    const doPrivate = restoreIncludePrivate && resetPlan.privateOps.length > 0 && privateWritable;
-    const doSidebar = restoreIncludeSidebar && resetPlan.sidebarCustomized;
-    const doOverview = restoreIncludeOverview && resetPlan.overviewCustomized;
-    if (!doPublic && !doPrivate && !doSidebar && !doOverview) return;
-
-    setRestoringAll(true);
-    try {
-      // Seal/capture current state first so the user can undo back with one click from Layout History.
-      layoutHistoryStore.captureBeforeAction(effectiveScope, currentPayload, "before_restore");
-
-      if (doPublic) {
-        const pubResult = await runPlacementPatch(resetPlan.publicOps, { skipHistory: true, skipUndo: true });
-        if (!pubResult || pubResult.status !== "saved") return;
-      }
-
-      if (doPrivate) {
-        const privResult = await runPrivatePlacementPatch(resetPlan.privateOps, { skipHistory: true, skipUndo: true });
-        if (!privResult || privResult.status !== "saved") return;
-      }
-
-      if (doSidebar) {
-        resetSidebarPrefs();
-      }
-      if (doOverview) {
-        saveOverview(buildOverviewResetPrefs(getOverviewPrefs()));
-      }
-
-      closeMenu("restore");
-      toast(t("settings-ui-layout.restore_all_done", { scope: scopeLabelFor(effectiveScope) }), "ok");
-    } finally {
-      setRestoringAll(false);
-    }
-  }, [
-    closeMenu,
-    currentPayload,
-    effectiveScope,
-    privateWritable,
-    resetPlan,
-    restoreIncludeOverview,
-    restoreIncludePrivate,
-    restoreIncludeSidebar,
-    runPlacementPatch,
-    runPrivatePlacementPatch,
-  ]);
 
   const executeSingleSource = useCallback(
     async (
@@ -494,9 +396,7 @@ export function useWorkbenchRestore(
   );
 
   return {
-    resetPlan, restoringAll, restoringHistoryId, openRestoreDialog, canConfirmRestoreAll,
-    restoreIncludePrivate, setRestoreIncludePrivate, restoreIncludeSidebar, setRestoreIncludeSidebar,
-    restoreIncludeOverview, setRestoreIncludeOverview, handleConfirmRestoreAll, handleRollbackSnapshot,
+    restoringHistoryId, handleRollbackSnapshot,
     selectedSources, toggleSource, rollbackReport, retryingSource, dismissRollbackReport,
     handleRetryRollbackSource, inspectEntrySources, historyContext,
   };

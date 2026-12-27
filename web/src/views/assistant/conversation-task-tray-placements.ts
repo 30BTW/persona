@@ -25,11 +25,11 @@ export const conversationTaskTrayPlacementBinding = {
     [CONVERSATION_TASK_TRAY_NEEDS]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [CONVERSATION_TASK_TRAY_RUNNING]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [CONVERSATION_TASK_TRAY_VERIFY]: { defaultVisibility: "pinned" as UIPlacementVisibility },
-    [CONVERSATION_TASK_TRAY_PARKED]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [CONVERSATION_TASK_TRAY_PARKED]: { defaultVisibility: "hidden" as UIPlacementVisibility },
     [CONVERSATION_TASK_TRAY_REVIEW]: { defaultVisibility: "pinned" as UIPlacementVisibility },
-    [CONVERSATION_TASK_TRAY_FINISHED]: { defaultVisibility: "pinned" as UIPlacementVisibility },
-    [CONVERSATION_TASK_TRAY_WRAPUP]: { defaultVisibility: "pinned" as UIPlacementVisibility },
-    [CONVERSATION_TASK_TRAY_SUMMARY]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [CONVERSATION_TASK_TRAY_FINISHED]: { defaultVisibility: "hidden" as UIPlacementVisibility },
+    [CONVERSATION_TASK_TRAY_WRAPUP]: { defaultVisibility: "hidden" as UIPlacementVisibility },
+    [CONVERSATION_TASK_TRAY_SUMMARY]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 
@@ -77,7 +77,9 @@ export interface ProjectedConversationTaskTray {
 
 export const DEFAULT_CONVERSATION_TASK_TRAY: ProjectedConversationTaskTray = {
   showBar: true,
-  capsuleOrder: BUNDLED_CAPSULE_ORDER,
+  capsuleOrder: BUNDLED_CAPSULE_ORDER.filter(
+    (key) => conversationTaskTrayPlacementBinding.entries[CAPSULE_TO_ID[key]].defaultVisibility !== "hidden",
+  ),
 };
 
 export function releasedConversationTaskTraySpec(): ReleasedRegionSpec<ConversationTaskTrayEntryID> {
@@ -126,7 +128,7 @@ export function projectConversationTaskTray(
       }
     } else if (!emitted.has(key)) {
       emitted.add(key);
-      capsuleOrder.push(key);
+      if (conversationTaskTrayPlacementBinding.entries[id].defaultVisibility !== "hidden") capsuleOrder.push(key);
     }
   }
   for (const nextKey of presentCapsules) {

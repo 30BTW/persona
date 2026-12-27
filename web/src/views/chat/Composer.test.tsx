@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // Pictures stay with their conversation. Their object URLs are freed when the pictures are discarded or sent.
+import { placeEntries } from "../../test/placed-entries";
 import { pinDraftPreview } from "../../test/composer-placements";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -314,6 +315,7 @@ describe("inline selection comment images", () => {
   });
 
   it("picks an image, keeps its preview when reopening the draft, and revokes removed and cancelled previews", async () => {
+    placeEntries({ "core/message.selection-add-image": "pinned" });
     renderChat();
     await comment();
     attach(screenshot());
@@ -354,6 +356,7 @@ describe("inline selection comment images", () => {
   });
 
   it("sends composer images first and numbers each comment's images in payload order", async () => {
+    placeEntries({ "core/message.selection-add-image": "pinned" });
     const onSend = vi.fn(async (_m: Outgoing) => true);
     renderChat(onSend);
     putImage(key);

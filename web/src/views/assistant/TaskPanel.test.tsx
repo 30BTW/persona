@@ -487,7 +487,9 @@ describe("Agent panel new-window destination", () => {
     expect(labels.indexOf(t("chat-chatview.interrupt"))).toBeLessThan(labels.indexOf(t("chat-chatview.share")));
     expect(labels.indexOf(t("chat-chatview.share"))).toBeLessThan(labels.indexOf(t("chat-chatview.export")));
     expect(labels.indexOf(t("chat-chatview.export"))).toBeLessThan(labels.indexOf(t("chat-chatview.unlink_todo")));
-    expect(labels.indexOf(t("chat-chatview.copy_session_id"))).toBeGreaterThan(labels.indexOf(t("chat-chatview.mute")));
+    // Copy session ID starts hidden on a wide window (#44011); the session details have it.
+    expect(labels).not.toContain(t("chat-chatview.copy_session_id"));
+    expect(labels.indexOf(t("chat-chatview.session_info"))).toBeGreaterThan(labels.indexOf(t("chat-chatview.mute")));
     expect(headings).toEqual([t("agentmenus.section_conversation"), t("agentmenus.section_organize"), t("agentmenus.developer")]);
     expect(new Set(labels).size).toBe(labels.length);
   });

@@ -8,7 +8,7 @@ import {
 import { COMPOSER_ACTIONS_ENTRY_IDS, COMPOSER_ACTIONS_REGION } from "../composer-actions-placements";
 import { projectComposerDraftTools } from "../composer-draft-placements";
 import { COMPOSER_STATUS_BAR_REGION } from "../composer-status-bar-placements";
-import { resolveComposerLayout, type ComposerEntry, type ComposerScene } from "./resolve";
+import { planComposerBuckets, resolveComposerLayout, type ComposerEntry, type ComposerScene } from "./resolve";
 
 const regular = uIPlacementScope("web:regular");
 const actionIds = ["model", "context-meter", "permission-mode"];
@@ -64,15 +64,16 @@ describe("ComposerLayoutPlan", () => {
       },
     });
     const capped = resolveComposerLayout(withLimit(1), "regular");
-    expect(names(capped.bottomBar.filter(({ id }) => statusIds.includes(id.replace("core/composer.", ""))))).toHaveLength(1);
+    expect(names([...capped.bottomBar, ...capped.inComposerLeft].filter(({ id }) => statusIds.includes(id.replace("core/composer.", ""))))).toHaveLength(1);
     expect(names(capped.overflow.filter(({ id }) => statusIds.includes(id.replace("core/composer.", ""))))).toHaveLength(2);
 
     const zero = resolveComposerLayout(withLimit(0), "regular");
     expect(zero.bottomBar.some(({ id }) => statusIds.includes(id.replace("core/composer.", "")))).toBe(false);
     expect(names(zero.overflow)).toEqual(expect.arrayContaining(statusIds));
 
-    // No limit keeps all adopted status controls in the bottom bar.
-    expect(names(resolveComposerLayout(base, "regular").bottomBar)).toEqual(expect.arrayContaining(statusIds));
+    // No limit keeps all adopted status controls out of the menu.
+    const open = resolveComposerLayout(base, "regular");
+    expect(names([...open.bottomBar, ...open.inComposerLeft])).toEqual(expect.arrayContaining(statusIds));
   });
 
   it("unified mode applies the actions limit to every merged composer item, including explicit zero", () => {
@@ -102,8 +103,8 @@ describe("ComposerLayoutPlan", () => {
       const upgraded = { ...legacy, effective: [{ scope: regular, region_id: COMPOSER_ACTIONS_REGION, entries: ids.map(entry) }] };
       for (const scene of ["agent", "assistant"] as const) {
         const original = resolveComposerLayout(legacy, "regular", scene);
-        expect(names(original.bottomBar)).toEqual(scene === "assistant" ? ["status-source", "context-meter"] : status
-          ? [...statusIds, "context-meter"] : ["status-workspace", "context-meter", "status-source", "status-quota"]);
+        expect(names(original.bottomBar)).toEqual(!status ? [] : scene === "assistant" ? ["status-source"] : ["status-quota", "status-source"]);
+        expect(names(original.inComposer)).toEqual(expect.arrayContaining(scene === "assistant" ? ["context-meter"] : ["context-meter", "status-workspace"]));
         expect(resolveComposerLayout(upgraded, "regular", scene)).toEqual(original);
         const changed = { ...upgraded, effective: upgraded.effective.map((bucket) => ({ ...bucket,
           entries: bucket.entries.map((item) => ({ ...item, variant: uIPlacementEntryVariantID(item.id.endsWith("context-meter") ? "ring" : "compact") })),
@@ -128,7 +129,11 @@ describe("ComposerLayoutPlan", () => {
         const original = project(entries);
         expect(project([...entries, followUp])).toEqual(original);
         if (saved.length < 2) {
-          expect(names(original.inComposer)).toEqual(["open-attachments", "model", "module/voice/dictation", "permission-mode"]);
+          expect(names(original.inComposer)).toEqual({
+            agent: ["open-attachments", "permission-mode", "status-workspace", "model", "context-meter", "module/voice/dictation"],
+            assistant: ["open-attachments", "permission-mode", "model", "context-meter", "module/voice/dictation"],
+            standalone: ["open-attachments", "permission-mode", "model", "module/voice/dictation"],
+          }[scene]);
         }
       }
     }
@@ -153,12 +158,12 @@ describe("ComposerLayoutPlan", () => {
     expect(names(plan.inComposer).filter((name) => name.startsWith("status-") || name === "context-meter")).toEqual(["status-source", "context-meter"]);
     expect(plan.variants["core/composer.context-meter"]).toBe("ring");
     expect(names(plan.overflow)).toContain("status-quota");
-    expect(plan.hidden).toMatchObject([
+    expect(plan.hidden.filter(({ id }) => id !== "core/composer.status-source")).toMatchObject([
       { id: "core/composer.status-workspace", slot: "in-composer-right" },
       { id: "core/composer.follow-up-mode", slot: "in-composer-right" },
     ]);
     expect(names(resolveComposerLayout(source, "regular", "standalone").inComposer)).toEqual(expect.arrayContaining(["model", "permission-mode"]));
-    expect(names(resolveComposerLayout(source, "compact").bottomBar)).toEqual(["status-workspace", "context-meter", "status-source", "status-quota"]);
+    expect(names(resolveComposerLayout(source, "compact").bottomBar)).toEqual([]);
   });
 
   it("maps legacy in-composer to canonical left/right slots and honors explicit left/right/bottom-bar ordering", () => {
@@ -179,7 +184,7 @@ describe("ComposerLayoutPlan", () => {
       ],
     }];
     const legacyPlan = resolveComposerLayout(source, "regular");
-    expect(names(legacyPlan.inComposerLeft)).toEqual(["open-attachments", "permission-mode"]);
+    expect(names(legacyPlan.inComposerLeft)).toEqual(["open-attachments", "permission-mode", "status-workspace"]);
     expect(names(legacyPlan.inComposerRight)).toEqual(["model", "module/voice/call", "module/voice/dictation", "context-meter"]);
 
     // Explicit cross-side placement: move model + status-source to left, permission-mode to right, voice/call to left.
@@ -202,8 +207,8 @@ describe("ComposerLayoutPlan", () => {
       },
     ];
     const explicitPlan = resolveComposerLayout(source, "regular");
-    expect(names(explicitPlan.inComposerLeft)).toEqual(["model", "open-attachments", "status-source", "module/voice/call"]);
-    expect(names(explicitPlan.inComposerRight)).toEqual(["module/voice/dictation", "permission-mode"]);
+    expect(names(explicitPlan.inComposerLeft)).toEqual(["model", "open-attachments", "status-source", "status-workspace", "module/voice/call"]);
+    expect(names(explicitPlan.inComposerRight)).toEqual(["permission-mode", "module/voice/dictation"]);
     expect(names(explicitPlan.bottomBar)).toContain("context-meter");
 
     // Moving module/voice/call to bottom-bar places it in bottomBar and keeps inComposerLeft/Right clean.
@@ -212,6 +217,28 @@ describe("ComposerLayoutPlan", () => {
     expect(callBottom.bottomBar.some(({ id, slot }) => id === "module/voice/call" && slot === "bottom-bar")).toBe(true);
     expect(callBottom.inComposerLeft.some(({ id }) => id === "module/voice/call")).toBe(false);
     expect(callBottom.inComposerRight.some(({ id }) => id === "module/voice/call")).toBe(false);
+  });
+
+  it("keeps the status bar of a hub that releases the branch there, also before that hub answers an edit", () => {
+    const bottom = uIPlacementSlotID("bottom-bar");
+    const status = (id: string, variant: string) => ({
+      id: uIPlacementID(id), visibility: "pinned" as const, source: "released" as const, slot: bottom, variant: uIPlacementEntryVariantID(variant),
+    });
+    const hub = [
+      { scope: regular, region_id: COMPOSER_ACTIONS_REGION, count_rule: "overflow" as const, entries: [
+        { ...status("core/composer.context-meter", "bar"), source: "adopted" as const },
+      ] },
+      { scope: regular, region_id: uIPlacementRegionID("core/composer.status-bar"), count_rule: "overflow" as const, entries: [
+        status("core/composer.status-source", "label"), status("core/composer.status-workspace", "workspace-branch"),
+        status("core/composer.status-quota", "summary"),
+      ] },
+    ];
+    const effective = [{ scope: regular, region_id: COMPOSER_ACTIONS_REGION, entries: [entry("context-meter")] }];
+    const below = ["status-workspace", "context-meter", "status-source", "status-quota"];
+    expect(names(planComposerBuckets(effective, "agent", true, hub).bottomBar)).toEqual(below);
+    expect(names(planComposerBuckets(effective, "agent", true, undefined, "regular", hub).bottomBar)).toEqual(below);
+    // Without that hub's word, what this build releases holds.
+    expect(names(planComposerBuckets(effective, "agent", true).bottomBar)).toEqual([]);
   });
 
   it("skips assistant-hidden workspace and quota status entries before spending the shared limit", () => {
@@ -226,6 +253,7 @@ describe("ComposerLayoutPlan", () => {
         entry("status-source"),
         entry("open-attachments"),
         entry("model"),
+        entry("permission-mode"),
       ],
     }];
     const plan = resolveComposerLayout(base, "regular", "assistant");
@@ -270,6 +298,27 @@ describe("ComposerLayoutPlan server resolved parity (#42226)", () => {
 
   const releasedActionsEntries = (): UIPlacementResolvedEntry[] => [
     resEntry("core/composer.open-attachments", "pinned", "released", { slot: "in-composer-left" }),
+    resEntry("core/composer.permission-mode", "pinned", "released", { slot: "in-composer-left", variant: "label" }),
+    resEntry("core/composer.model", "pinned", "released", { slot: "in-composer-right", variant: "model" }),
+    resEntry("core/composer.context-meter", "pinned", "released", { slot: "in-composer-right", variant: "ring" }),
+    resEntry("module/voice/dictation", "pinned", "released", { slot: "in-composer-right" }),
+    resEntry("core/composer.attach-local", "more", "released", { slot: "in-composer-right" }),
+    resEntry("core/composer.attach-plan", "more", "released", { slot: "in-composer-right" }),
+    resEntry("core/composer.reference-file", "more", "released", { slot: "in-composer-right" }),
+    resEntry("core/composer.reference-session", "more", "released", { slot: "in-composer-right" }),
+    resEntry("core/composer.reference-skill", "more", "released", { slot: "in-composer-right" }),
+    resEntry("core/composer.follow-up-mode", "hidden", "released", { slot: "in-composer-right" }),
+  ];
+
+  const releasedStatusEntries = (): UIPlacementResolvedEntry[] => [
+    resEntry("core/composer.status-source", "hidden", "released", { slot: "bottom-bar", variant: "label" }),
+    resEntry("core/composer.status-workspace", "pinned", "released", { slot: "in-composer-left", variant: "branch" }),
+    resEntry("core/composer.status-quota", "hidden", "released", { slot: "bottom-bar", variant: "summary" }),
+  ];
+
+  // What a hub from before the Standard template (#44011) releases.
+  const olderActionsEntries = (): UIPlacementResolvedEntry[] => [
+    resEntry("core/composer.open-attachments", "pinned", "released", { slot: "in-composer-left" }),
     resEntry("core/composer.model", "pinned", "released", { slot: "in-composer-right", variant: "full" }),
     resEntry("module/voice/dictation", "pinned", "released", { slot: "in-composer-right" }),
     resEntry("core/composer.context-meter", "pinned", "released", { slot: "bottom-bar", variant: "bar" }),
@@ -282,7 +331,7 @@ describe("ComposerLayoutPlan server resolved parity (#42226)", () => {
     resEntry("core/composer.follow-up-mode", "hidden", "released", { slot: "in-composer-right" }),
   ];
 
-  const releasedStatusEntries = (): UIPlacementResolvedEntry[] => [
+  const olderStatusEntries = (): UIPlacementResolvedEntry[] => [
     resEntry("core/composer.status-source", "pinned", "released", { slot: "bottom-bar", variant: "label" }),
     resEntry("core/composer.status-workspace", "pinned", "released", { slot: "bottom-bar", variant: "workspace-branch" }),
     resEntry("core/composer.status-quota", "pinned", "released", { slot: "bottom-bar", variant: "summary" }),
@@ -370,18 +419,18 @@ describe("ComposerLayoutPlan server resolved parity (#42226)", () => {
         limit: 1,
         entries: [
           resEntry("core/composer.status-source", "pinned", "adopted", { slot: "bottom-bar", variant: "label" }),
-          resEntry("core/composer.status-workspace", "pinned", "released", { slot: "bottom-bar", variant: "workspace-branch" }),
           resEntry("core/composer.open-attachments", "more", "override", { slot: "in-composer-left" }),
           resEntry("core/composer.reference-session", "pinned", "override", { slot: "bottom-bar" }),
           resEntry("core/composer.status-quota", "hidden", "adopted", { slot: "in-composer-right", variant: "summary" }),
-          resEntry("module/voice/dictation", "pinned", "released", { slot: "in-composer-right" }),
-          resEntry("core/composer.context-meter", "pinned", "released", { slot: "bottom-bar", variant: "bar" }),
+          resEntry("core/composer.status-workspace", "pinned", "released", { slot: "in-composer-left", variant: "branch" }),
           resEntry("core/composer.reference-skill", "pinned", "override", { slot: "in-composer-left" }),
+          resEntry("core/composer.context-meter", "pinned", "released", { slot: "in-composer-right", variant: "ring" }),
+          resEntry("module/voice/dictation", "pinned", "released", { slot: "in-composer-right" }),
+          resEntry("core/composer.attach-local", "hidden", "adopted", { slot: "in-composer-right" }),
           resEntry("core/composer.attach-plan", "more", "released", { slot: "in-composer-right" }),
           resEntry("core/composer.reference-file", "more", "released", { slot: "in-composer-right" }),
-          resEntry("core/composer.attach-local", "hidden", "adopted", { slot: "in-composer-right" }),
           resEntry("core/composer.permission-mode", "more", "override", { slot: "in-composer-left", variant: "label" }),
-          resEntry("core/composer.model", "hidden", "override", { slot: "in-composer-right", variant: "full" }),
+          resEntry("core/composer.model", "hidden", "override", { slot: "in-composer-right", variant: "model" }),
           resEntry("core/composer.follow-up-mode", "hidden", "released", { slot: "in-composer-right" }),
         ],
       },
@@ -390,7 +439,7 @@ describe("ComposerLayoutPlan server resolved parity (#42226)", () => {
   );
 
   // Real #42226 fixture 3: adopted entries without explicit variant/slot in `effective`,
-  // while server `resolved` fills launch defaults (`status-quota` summary, `model` full, `permission-mode` in-composer-left/label).
+  // while server `resolved` fills launch defaults (`status-quota` summary, `model` model, `permission-mode` in-composer-left/label).
   const omittedVariantAndSlotFixture = () => makeServerFixture(
     [
       {
@@ -426,8 +475,18 @@ describe("ComposerLayoutPlan server resolved parity (#42226)", () => {
         entries: [
           resEntry("core/composer.status-source", "hidden", "adopted", { slot: "bottom-bar", variant: "label" }),
           resEntry("core/composer.status-quota", "hidden", "override", { slot: "bottom-bar", variant: "summary" }),
-          resEntry("core/composer.status-workspace", "pinned", "override", { slot: "in-composer-left", variant: "workspace-branch" }),
-          ...releasedActionsEntries(),
+          resEntry("core/composer.open-attachments", "pinned", "released", { slot: "in-composer-left" }),
+          resEntry("core/composer.permission-mode", "pinned", "released", { slot: "in-composer-left", variant: "label" }),
+          resEntry("core/composer.status-workspace", "pinned", "override", { slot: "in-composer-left", variant: "branch" }),
+          resEntry("core/composer.model", "pinned", "released", { slot: "in-composer-right", variant: "model" }),
+          resEntry("core/composer.context-meter", "pinned", "released", { slot: "in-composer-right", variant: "ring" }),
+          resEntry("module/voice/dictation", "pinned", "released", { slot: "in-composer-right" }),
+          resEntry("core/composer.attach-local", "more", "released", { slot: "in-composer-right" }),
+          resEntry("core/composer.attach-plan", "more", "released", { slot: "in-composer-right" }),
+          resEntry("core/composer.reference-file", "more", "released", { slot: "in-composer-right" }),
+          resEntry("core/composer.reference-session", "more", "released", { slot: "in-composer-right" }),
+          resEntry("core/composer.reference-skill", "more", "released", { slot: "in-composer-right" }),
+          resEntry("core/composer.follow-up-mode", "hidden", "released", { slot: "in-composer-right" }),
         ],
       },
       ...releasedAuxBuckets("web:compact"),
@@ -437,18 +496,18 @@ describe("ComposerLayoutPlan server resolved parity (#42226)", () => {
         count_rule: "overflow",
         entries: [
           resEntry("core/composer.status-source", "more", "adopted", { slot: "bottom-bar", variant: "label" }),
-          resEntry("core/composer.status-workspace", "hidden", "adopted", { slot: "in-composer-right", variant: "workspace-branch" }),
-          resEntry("core/composer.status-quota", "pinned", "adopted", { slot: "bottom-bar", variant: "summary" }),
+          resEntry("core/composer.status-workspace", "hidden", "adopted", { slot: "in-composer-right", variant: "branch" }),
           resEntry("core/composer.open-attachments", "pinned", "released", { slot: "in-composer-left" }),
+          resEntry("core/composer.status-quota", "pinned", "adopted", { slot: "bottom-bar", variant: "summary" }),
           resEntry("core/composer.reference-session", "more", "adopted", { slot: "in-composer-left" }),
           resEntry("core/composer.attach-local", "more", "override", { slot: "bottom-bar" }),
-          resEntry("core/composer.context-meter", "pinned", "released", { slot: "bottom-bar", variant: "bar" }),
+          resEntry("core/composer.context-meter", "pinned", "released", { slot: "in-composer-right", variant: "ring" }),
           resEntry("core/composer.reference-file", "hidden", "adopted", { slot: "bottom-bar" }),
-          resEntry("core/composer.attach-plan", "more", "released", { slot: "in-composer-right" }),
           resEntry("module/voice/dictation", "more", "adopted", { slot: "in-composer-right" }),
-          resEntry("core/composer.model", "pinned", "override", { slot: "in-composer-right", variant: "full" }),
-          resEntry("core/composer.reference-skill", "more", "released", { slot: "in-composer-right" }),
+          resEntry("core/composer.attach-plan", "more", "released", { slot: "in-composer-right" }),
+          resEntry("core/composer.model", "pinned", "override", { slot: "in-composer-right", variant: "model" }),
           resEntry("core/composer.permission-mode", "pinned", "adopted", { slot: "in-composer-left", variant: "label" }),
+          resEntry("core/composer.reference-skill", "more", "released", { slot: "in-composer-right" }),
           resEntry("core/composer.follow-up-mode", "hidden", "released", { slot: "in-composer-right" }),
         ],
       },
@@ -474,6 +533,32 @@ describe("ComposerLayoutPlan server resolved parity (#42226)", () => {
     },
   );
 
+  it("shows an older hub's own defaults, each at the place and in the look that hub releases", () => {
+    for (const factor of FACTORS) {
+      const older: PublicPlacements = { ...snapshot(false, false), effective: [], resolved: [
+        { scope: uIPlacementScope(`web:${factor}`), region_id: uIPlacementRegionID(COMPOSER_ACTIONS_REGION), count_rule: "overflow", entries: olderActionsEntries() },
+        { scope: uIPlacementScope(`web:${factor}`), region_id: uIPlacementRegionID(COMPOSER_STATUS_BAR_REGION), count_rule: "overflow", entries: olderStatusEntries() },
+      ] };
+      const plan = resolveComposerLayout(older, factor);
+      expect(names(plan.inComposerLeft)).toEqual(["open-attachments", "permission-mode"]);
+      expect(names(plan.inComposerRight)).toEqual(["model", "module/voice/call", "module/voice/dictation"]);
+      expect(names(plan.bottomBar)).toEqual(["status-workspace", "context-meter", "status-source", "status-quota"]);
+      expect(plan.variants).toEqual({});
+    }
+  });
+
+  it("puts the branch after the permission and the context ring by the model, and leaves the bottom bar empty", () => {
+    for (const source of [undefined, unadoptedFixture().withResolved]) {
+      const plan = resolveComposerLayout(source, "regular");
+      expect(names(plan.inComposerLeft)).toEqual(["open-attachments", "permission-mode", "status-workspace"]);
+      expect(names(plan.inComposerRight)).toEqual(["model", "module/voice/call", "context-meter", "module/voice/dictation"]);
+      expect(plan.bottomBar).toEqual([]);
+      expect(plan.variants).toEqual({
+        "core/composer.model": "model", "core/composer.context-meter": "ring", "core/composer.status-workspace": "branch",
+      });
+    }
+  });
+
   describe("does not treat server-filled launch defaults on adopted entries as explicit variant or slot choices", () => {
     const withExplicitOverride = (
       base: PublicPlacements,
@@ -498,10 +583,10 @@ describe("ComposerLayoutPlan server resolved parity (#42226)", () => {
       expect(resolveComposerLayout(withExplicitOverride(withoutResolved, setSummary), "regular", "agent").variants["core/composer.status-quota"]).toBe("summary");
     });
 
-    it("keeps model variant undefined when effective omits it (ModelPill full-branch guard)", () => {
+    it("shows the released model look when effective omits it, and full only when chosen", () => {
       const { withoutResolved, withResolved } = omittedVariantAndSlotFixture();
-      expect(resolveComposerLayout(withResolved, "regular", "agent").variants["core/composer.model"]).toBeUndefined();
-      expect(resolveComposerLayout(withoutResolved, "regular", "agent").variants["core/composer.model"]).toBeUndefined();
+      expect(resolveComposerLayout(withResolved, "regular", "agent").variants["core/composer.model"]).toBe("model");
+      expect(resolveComposerLayout(withoutResolved, "regular", "agent").variants["core/composer.model"]).toBe("model");
 
       const setFull = (item: UIPlacementEntry) =>
         item.id === "core/composer.model" ? { ...item, variant: uIPlacementEntryVariantID("full") } : item;

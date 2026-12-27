@@ -162,7 +162,7 @@ describe("the menu CommentBar opens over the words", () => {
   it("draws exactly the rows of the bundled projection", () => {
     act(() => root.render(<CommentBar {...props} menuAt={{ x: 40, y: 40 }} />));
     expect(rows()).toEqual(expected(resolveSelectionToolbarPlacements(undefined, "regular").visible));
-    expect(rows()).toHaveLength(SELECTION_TOOLBAR_ENTRY_IDS.length + 1);
+    expect(rows()).toHaveLength(SELECTION_TOOLBAR_ENTRY_IDS.length); // all but Add images, which starts hidden, and Comment
     expect(document.querySelector("[data-comment-bar]")?.getAttribute("data-menu-open")).toBe("true");
   });
 

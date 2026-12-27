@@ -1,5 +1,5 @@
-// Shared server-plan change list renderer used by lazy-loaded OverallAdoptionDialog,
-// RegionAdoptionDialog, and PresetApplyDialog when `ui_placements_plan_v1` is active.
+// Shared server-plan change list renderer used by lazy-loaded OverallAdoptionDialog and
+// RegionAdoptionDialog when `ui_placements_plan_v1` is active.
 import { t } from "../../../i18n";
 import type {
   UIPlacementPlan,
@@ -24,7 +24,7 @@ export interface ServerPlanRowProps {
   catalogById: ReadonlyMap<string, WorkbenchItemDef>;
   checked: boolean;
   busy: boolean;
-  rowAttrPrefix: "overall-adopt" | "adopt" | "preset";
+  rowAttrPrefix: "overall-adopt" | "adopt";
   onToggle: (key: string) => void;
 }
 
@@ -57,27 +57,15 @@ export function ServerPlanChangeRow({
     "data-plan-write-scope": change.write_scope,
     "data-checked": checked ? "true" : "false",
   };
-  if (rowAttrPrefix === "preset") {
-    rowDataAttrs["data-preset-target-scope"] = change.write_scope;
-    rowDataAttrs["data-preset-override"] = isOverride ? "true" : "false";
-  } else {
-    rowDataAttrs["data-adopt-leaf"] = change.leaf;
-    rowDataAttrs["data-adopt-override"] = isOverride ? "true" : "false";
-  }
-
-  const checkboxAttr =
-    rowAttrPrefix === "overall-adopt"
-      ? { "data-overall-adopt-checkbox": change.key }
-      : rowAttrPrefix === "adopt"
-        ? { "data-adopt-checkbox": change.key }
-        : { "data-preset-checkbox": change.key };
+  rowDataAttrs["data-adopt-leaf"] = change.leaf;
+  rowDataAttrs["data-adopt-override"] = isOverride ? "true" : "false";
 
   return (
     <label className="uil-adopt-row" {...rowDataAttrs}>
       <input
         type="checkbox"
         className="uil-adopt-checkbox"
-        {...checkboxAttr}
+        {...{ [`data-${rowAttrPrefix}-checkbox`]: change.key }}
         checked={checked}
         disabled={busy}
         onChange={() => onToggle(change.key)}
@@ -94,12 +82,11 @@ export function ServerPlanChangeRow({
           {meta.subtitle && <span className="uil-adopt-row-sub">{meta.subtitle}</span>}
           {differentScope && (
             <span
-              className="uil-preset-global-badge"
+              className="uil-plan-scope-badge"
               data-plan-scope-badge={change.key}
-              {...(rowAttrPrefix === "preset" ? { "data-preset-global-badge": change.key } : {})}
             >
               {change.write_scope === "global"
-                ? t("settings-ui-layout.preset_global_badge")
+                ? t("settings-ui-layout.plan_scope_all")
                 : scopeLabelFor(change.write_scope)}
             </span>
           )}
@@ -176,7 +163,6 @@ export interface ServerTimelinePlanRowProps {
   change: UIPlacementTimelinePlanChange;
   checked: boolean;
   busy: boolean;
-  rowAttrPrefix: "overall-adopt" | "preset";
   onToggle: (key: string) => void;
 }
 
@@ -197,7 +183,6 @@ export function ServerTimelinePlanChangeRow({
   change,
   checked,
   busy,
-  rowAttrPrefix,
   onToggle,
 }: ServerTimelinePlanRowProps) {
   const meta = serverTimelinePlanChangeMeta(change);
@@ -213,30 +198,20 @@ export function ServerTimelinePlanChangeRow({
       : null;
 
   const rowDataAttrs: Record<string, string | undefined> = {
-    [`data-${rowAttrPrefix}-row`]: change.key,
+    "data-overall-adopt-row": change.key,
     "data-plan-timeline-class": change.class_id,
     "data-plan-state": change.state,
     "data-plan-write-scope": change.write_scope,
     "data-checked": checked ? "true" : "false",
   };
-  if (rowAttrPrefix === "preset") {
-    rowDataAttrs["data-preset-target-scope"] = change.write_scope;
-    rowDataAttrs["data-preset-override"] = isOverride ? "true" : "false";
-  } else {
-    rowDataAttrs["data-adopt-override"] = isOverride ? "true" : "false";
-  }
-
-  const checkboxAttr =
-    rowAttrPrefix === "overall-adopt"
-      ? { "data-overall-adopt-checkbox": change.key }
-      : { "data-preset-checkbox": change.key };
+  rowDataAttrs["data-adopt-override"] = isOverride ? "true" : "false";
 
   return (
     <label className="uil-adopt-row" {...rowDataAttrs}>
       <input
         type="checkbox"
         className="uil-adopt-checkbox"
-        {...checkboxAttr}
+        data-overall-adopt-checkbox={change.key}
         checked={checked}
         disabled={busy}
         onChange={() => onToggle(change.key)}
@@ -248,12 +223,11 @@ export function ServerTimelinePlanChangeRow({
           <span className="uil-adopt-row-sub">{meta.subtitle}</span>
           {differentScope && (
             <span
-              className="uil-preset-global-badge"
+              className="uil-plan-scope-badge"
               data-plan-scope-badge={change.key}
-              {...(rowAttrPrefix === "preset" ? { "data-preset-global-badge": change.key } : {})}
             >
               {change.write_scope === "global"
-                ? t("settings-ui-layout.preset_global_badge")
+                ? t("settings-ui-layout.plan_scope_all")
                 : scopeLabelFor(change.write_scope)}
             </span>
           )}
@@ -261,7 +235,7 @@ export function ServerTimelinePlanChangeRow({
             <span
               className="uil-adopt-custom-badge"
               data-plan-state-badge="overrides"
-              {...{ [`data-${rowAttrPrefix}-custom-badge`]: change.key }}
+              data-overall-adopt-custom-badge={change.key}
             >
               {t("settings-ui-layout.overall_adopt_custom_badge")}
             </span>

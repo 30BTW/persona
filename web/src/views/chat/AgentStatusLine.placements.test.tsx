@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { composerModes, composerPlacements } from "../../test/composer-placements";
+import { FULL_STATUS_BAR, placedEntries } from "../../test/placed-entries";
+import { composerPlacements } from "../../test/composer-placements";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,6 +64,8 @@ function webEntry(id: string, visibility: UIPlacementVisibility): UIPlacementEnt
   return { id: uIPlacementID(id), visibility, binding: { hosts: ["web"] } };
 }
 
+const below = (id: string): UIPlacementEntry => ({ ...webEntry(id, "pinned"), slot: uIPlacementSlotID("bottom-bar") });
+
 function makeStatusSnapshot(opts: {
   statusOverrides?: UIPlacementEntry[];
   statusOrder?: string[];
@@ -70,15 +73,15 @@ function makeStatusSnapshot(opts: {
 } = {}): PublicPlacements {
   const statusRegion = uIPlacementRegionID(COMPOSER_STATUS_BAR_REGION);
   const statusEntries = [
-    webEntry(COMPOSER_STATUS_SOURCE, "pinned"),
-    webEntry(COMPOSER_STATUS_WORKSPACE, "pinned"),
-    webEntry(COMPOSER_STATUS_QUOTA, "pinned"),
+    below(COMPOSER_STATUS_SOURCE),
+    below(COMPOSER_STATUS_WORKSPACE),
+    below(COMPOSER_STATUS_QUOTA),
   ];
   const composerEntries = [
     webEntry("core/composer.open-attachments", "pinned"),
     webEntry("core/composer.model", "pinned"),
     webEntry("module/voice/dictation", "pinned"),
-    webEntry("core/composer.context-meter", "pinned"),
+    below("core/composer.context-meter"),
     webEntry("core/composer.permission-mode", "pinned"),
   ];
   const overrides: UIPlacementBucket[] = [];
@@ -210,6 +213,10 @@ describe("core/composer.status-bar placements (#28869 Phase 8-2)", () => {
       slot: "in-composer-left",
       visibility: "pinned",
     } as const;
+    statusPlacementsState.value = placedEntries({
+      [COMPOSER_STATUS_WORKSPACE]: { slot: "in-composer-left", variant: "workspace-branch" },
+      "core/composer.context-meter": { slot: "in-composer-right", variant: "bar" },
+    });
     const meterEntry = {
       id: "core/composer.context-meter",
       slot: "in-composer-right",
@@ -270,14 +277,18 @@ describe("core/composer.status-bar placements (#28869 Phase 8-2)", () => {
     expect(infoButton?.className).toContain("@max-md/composer:flex");
   });
 
-  it.each(composerModes)("uses the same projected workspace and context in both styles (%s)", async (mode) => {
-    const plan = resolveComposerLayout(composerPlacements(mode), "regular");
+  it.each([
+    ["hidden", composerPlacements("hidden"), false],
+    ["placed in the status bar", placedEntries(FULL_STATUS_BAR), true],
+    ["released, in the input row", undefined, false],
+  ] as const)("uses the same projected workspace and context in both styles (%s)", async (_, placements, shown) => {
+    const plan = resolveComposerLayout(placements, "regular");
     for (const Line of [AgentStatusLine, RefinedAgentStatusLine]) {
       await act(async () => root.render(<ComposerLayout.Provider value={plan}>
         <Line session={sampleSession} showSource />
       </ComposerLayout.Provider>));
       for (const id of [COMPOSER_STATUS_WORKSPACE, "core/composer.context-meter"]) {
-        expect(Boolean(host.querySelector(`[data-ui-placement="${id}"]`))).toBe(mode !== "hidden");
+        expect(Boolean(host.querySelector(`[data-ui-placement="${id}"]`))).toBe(shown);
       }
     }
   });
@@ -290,7 +301,7 @@ describe("core/composer.status-bar placements (#28869 Phase 8-2)", () => {
       { id: "a2", seq: 4, role: "assistant", kind: "text", text: "Two", usage: [{ in: 80, cache_write: 20 }] },
     ];
     const render = (feed: Item[], hidden = false, noContext = false) => act(async () => {
-      const plan = resolveComposerLayout(hidden ? composerPlacements("hidden") : undefined, "regular");
+      const plan = resolveComposerLayout(hidden ? composerPlacements("hidden") : placedEntries(FULL_STATUS_BAR), "regular");
       root.render(<ComposerLayout.Provider value={plan}>
         <RefinedAgentStatusLine session={sampleSession} items={feed} lines={chatLines(feed)} noContext={noContext} />
       </ComposerLayout.Provider>);
@@ -324,7 +335,7 @@ describe("core/composer.status-bar placements (#28869 Phase 8-2)", () => {
   });
 
   describe("prompt cache hit rate", () => {
-    const plan = resolveComposerLayout(undefined, "regular");
+    const plan = resolveComposerLayout(placedEntries(FULL_STATUS_BAR), "regular");
     const initial: Item[] = [
       { id: "u1", seq: 1, role: "user", kind: "text", text: "Start" },
       { id: "a1", seq: 2, role: "assistant", kind: "text", text: "Done", usage: [{ in: 20, cache_read: 80 }] },
@@ -540,14 +551,19 @@ describe("core/composer.status-bar placements (#28869 Phase 8-2)", () => {
     expect(host.innerHTML).toBe("");
   });
 
-  it("defaults all 3 status-bar entries to pinned when unadopted", () => {
-    expect(resolveComposerLayout(undefined, "regular").bottomBar.map(({ id }) => id)).toEqual([
-      COMPOSER_STATUS_WORKSPACE, "core/composer.context-meter", COMPOSER_STATUS_SOURCE, COMPOSER_STATUS_QUOTA,
-    ]);
+  it("leaves the status bar empty when nothing is placed: branch and context sit in the input row, the others are hidden", () => {
+    for (const factor of ["regular", "compact"] as const) {
+      const plan = resolveComposerLayout(undefined, factor);
+      expect(plan.bottomBar).toEqual([]);
+      expect(plan.inComposerLeft.map(({ id }) => id)).toContain(COMPOSER_STATUS_WORKSPACE);
+      expect(plan.inComposerRight.map(({ id }) => id)).toContain("core/composer.context-meter");
+      expect(plan.hidden.map(({ id }) => id)).toEqual(expect.arrayContaining([COMPOSER_STATUS_SOURCE, COMPOSER_STATUS_QUOTA]));
+    }
   });
 
   it("hides individual status items and returns null cleanly when all visible items are hidden", async () => {
-    // 1. All visible by default.
+    // 1. All placed in the status bar.
+    statusPlacementsState.value = placedEntries(FULL_STATUS_BAR);
     await act(async () => {
       root.render(<AgentStatusLine session={sampleSession} showSource />);
     });

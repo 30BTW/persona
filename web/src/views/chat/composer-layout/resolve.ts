@@ -9,9 +9,12 @@ import {
   releasedComposerTrailingSpec,
 } from "../../ui-placements-released";
 import {
+  asReleasedBy,
   findResolvedRegion,
   resolvedRegionsOf,
   resolveRegionPlacements,
+  type AppliedRegionPlacements,
+  type ReleasedEntrySpec,
   type ReleasedRegionSpec,
   type ResolvedUIPlacementEntry,
   type ResolvedUIPlacementRegion,
@@ -37,8 +40,33 @@ const leftSlot = "in-composer-left" as const;
 const rightSlot = "in-composer-right" as const;
 const bottomSlot = "bottom-bar" as const;
 const statusIds: readonly ComposerEntryID[] = [COMPOSER_STATUS_SOURCE, COMPOSER_STATUS_WORKSPACE, COMPOSER_STATUS_QUOTA];
-const adoptedOrder = [...statusIds, ...COMPOSER_ACTIONS_ENTRY_IDS] as readonly (ComposerActionEntryID | ComposerStatusBarEntryID)[];
-const originalOrder = [COMPOSER_STATUS_WORKSPACE, ...COMPOSER_ACTIONS_ENTRY_IDS, COMPOSER_STATUS_SOURCE, COMPOSER_STATUS_QUOTA] as const;
+type OptionalEntryID = ComposerActionEntryID | ComposerStatusBarEntryID;
+
+// The look a control has when nobody chose one. It adapts to the width, which naming the same look would turn off.
+const ownLook: Partial<Record<ComposerEntryID, string>> = {
+  [model]: "full", [meter]: "bar", [permission]: "label",
+  [COMPOSER_STATUS_SOURCE]: "label", [COMPOSER_STATUS_WORKSPACE]: "workspace-branch", [COMPOSER_STATUS_QUOTA]: "summary",
+};
+
+/** Lines up the status bar with the input row, as the hub does once somebody accepts a status entry. The other status
+ *  entries come first then, and follow the row until then. The branch goes after the permission, its place in the row;
+ *  a hub that releases it in the status bar puts it first either way. */
+function joinComposer<E extends { readonly id: string; readonly slot?: string }>(
+  status: readonly E[], actions: readonly E[], statusFirst: boolean,
+): E[] {
+  const branch = status.filter(({ id }) => id === COMPOSER_STATUS_WORKSPACE);
+  const rest = status.filter(({ id }) => id !== COMPOSER_STATUS_WORKSPACE);
+  if (branch[0]?.slot === bottomSlot) return statusFirst ? [...status, ...actions] : [...branch, ...actions, ...rest];
+  const row = [...actions];
+  row.splice(COMPOSER_ACTIONS_ENTRY_IDS.indexOf(permission) + 1, 0, ...branch);
+  return statusFirst ? [...rest, ...row] : [...row, ...rest];
+}
+
+/** The shipped order of the composer and its status bar as one region. */
+export function composerReleasedOrder(statusFirst: boolean): string[] {
+  const entry = (id: string) => ({ id });
+  return joinComposer(statusIds.map(entry), COMPOSER_ACTIONS_ENTRY_IDS.map(entry), statusFirst).map(({ id }) => id);
+}
 
 export type ComposerEntryID = ComposerActionEntryID | ComposerStatusBarEntryID | typeof COMPOSER_VOICE_CALL;
 export type ComposerSlot = typeof leftSlot | typeof rightSlot | typeof bottomSlot;
@@ -99,6 +127,8 @@ export function planComposerBuckets(
   unified: boolean,
   resolved?: readonly ResolvedUIPlacementRegion[],
   formFactor: UIPlacementFormFactor = "regular",
+  /** What an older hub releases, when `buckets` are not its final answer. */
+  released?: readonly ResolvedUIPlacementRegion[],
 ): ComposerLayoutPlan {
   const scope = webUIPlacementScope(formFactor);
   const bucketOf = (id: string) => buckets.find((b) => b.region_id === id);
@@ -120,12 +150,8 @@ export function planComposerBuckets(
     resolvedRegion: findResolvedRegion(resolved, scope, composerTrailingPlacementBinding.region),
   });
 
-  const actionsSpec = releasedComposerActionsSpec();
-  const statusSpec = releasedComposerStatusBarSpec();
-  const defaultsById = new Map<string, UIPlacementVisibility>([
-    ...actionsSpec.entries.map((e): [string, UIPlacementVisibility] => [e.id, e.visibility]),
-    ...statusSpec.entries.map((e): [string, UIPlacementVisibility] => [e.id, e.visibility]),
-  ]);
+  const actionsSpec = asReleasedBy(releasedComposerActionsSpec(), findResolvedRegion(released, scope, COMPOSER_ACTIONS_REGION));
+  const statusSpec = asReleasedBy(releasedComposerStatusBarSpec(), findResolvedRegion(released, scope, COMPOSER_STATUS_BAR_REGION));
 
   const isAvailableInScene = (id: string) =>
     !(scene === "assistant" && (id === COMPOSER_STATUS_WORKSPACE || id === COMPOSER_STATUS_QUOTA));
@@ -133,9 +159,21 @@ export function planComposerBuckets(
   const resolvedActionsRegion = findResolvedRegion(resolved, scope, COMPOSER_ACTIONS_REGION);
   const resolvedStatusRegion = findResolvedRegion(resolved, scope, COMPOSER_STATUS_BAR_REGION);
 
-  let order: readonly (ComposerActionEntryID | ComposerStatusBarEntryID)[];
+  let order: readonly OptionalEntryID[];
   const modeById = new Map<ComposerEntryID, UIPlacementVisibility>();
-  const metaById = new Map<ComposerEntryID, { slot?: string; variant?: string; adopted: boolean }>();
+  // `slot` and `variant` are what the hub or the shipped defaults say; `chosen` tells that somebody set the place.
+  const metaById = new Map<ComposerEntryID, { slot?: string; variant?: string; adopted: boolean; chosen: boolean }>();
+  const releasedOrder = (statusFirst: boolean) =>
+    joinComposer<ReleasedEntrySpec<OptionalEntryID>>(statusSpec.entries, actionsSpec.entries, statusFirst);
+  const setMeta = <ID extends ComposerEntryID>(applied: AppliedRegionPlacements<ID>, id: ID, explicit?: { slot?: string; variant?: string }) => {
+    const entry = applied.byId.get(id);
+    metaById.set(id, {
+      slot: explicit?.slot ?? entry?.slot,
+      variant: explicit?.variant ?? (entry?.variant === ownLook[id] ? undefined : entry?.variant),
+      adopted: applied.adopted.has(id),
+      chosen: Boolean(explicit?.slot),
+    });
+  };
   const explicitMetaOf = (entries: ShellProjection["entries"] | undefined) => {
     const map = new Map<string, { slot?: string; variant?: string }>();
     for (const entry of entries ?? []) {
@@ -155,35 +193,21 @@ export function planComposerBuckets(
       || Boolean(resolvedActionsRegion?.entries.some((e) => e.source !== "released" && statusIds.includes(e.id as ComposerEntryID)))
       || Boolean(resolvedStatusRegion?.entries.some((e) => e.source !== "released" && statusIds.includes(e.id as ComposerEntryID)))
       || mergedEntries.some((e) => e.binding?.hosts.includes("web") && e.visibility && statusIds.includes(e.id as ComposerEntryID));
-    const baseOrder = hasAdoptedStatus ? adoptedOrder : originalOrder;
-    const unifiedSpec: ReleasedRegionSpec<ComposerActionEntryID | ComposerStatusBarEntryID> = {
+    const unifiedSpec: ReleasedRegionSpec<OptionalEntryID> = {
       regionId: COMPOSER_ACTIONS_REGION,
       countRule: "overflow",
-      entries: baseOrder.map((id) => ({ id, visibility: defaultsById.get(id) ?? "pinned" })),
+      entries: releasedOrder(hasAdoptedStatus),
     };
     let mergedResolvedRegion: ResolvedUIPlacementRegion | undefined;
     if (resolvedActionsRegion || resolvedStatusRegion) {
       const statusEntries = resolvedStatusRegion?.entries ?? [];
-      const actionEntries: readonly ResolvedUIPlacementEntry[] = resolvedActionsRegion
-        ? resolvedActionsRegion.entries
-        : actionsSpec.entries.map((e) => ({ id: e.id, visibility: e.visibility, source: "released" as const }));
-      const actionsHasStatus = actionEntries.some((e) => statusIds.includes(e.id as ComposerEntryID));
-      let combinedEntries: ResolvedUIPlacementEntry[];
-      if (actionsHasStatus) {
-        const seen = new Set(actionEntries.map((e) => e.id));
-        combinedEntries = [...actionEntries, ...statusEntries.filter((e) => !seen.has(e.id))];
-      } else if (hasAdoptedStatus) {
-        combinedEntries = [...statusEntries, ...actionEntries];
-      } else {
-        const workspaceEntry: ResolvedUIPlacementEntry =
-          statusEntries.find((e) => e.id === COMPOSER_STATUS_WORKSPACE) ?? {
-            id: COMPOSER_STATUS_WORKSPACE,
-            visibility: defaultsById.get(COMPOSER_STATUS_WORKSPACE) ?? "pinned",
-            source: "released",
-          };
-        const trailingStatus = statusEntries.filter((e) => e.id !== COMPOSER_STATUS_WORKSPACE);
-        combinedEntries = [workspaceEntry, ...actionEntries, ...trailingStatus];
-      }
+      const actionEntries: readonly ResolvedUIPlacementEntry[] = resolvedActionsRegion?.entries
+        ?? actionsSpec.entries.map((e) => ({ ...e, source: "released" as const }));
+      const seen = new Set(actionEntries.map((e) => e.id));
+      // Once a status entry is accepted the hub sends one list, already in order.
+      const combinedEntries = statusIds.some((id) => seen.has(id))
+        ? [...actionEntries, ...statusEntries.filter((e) => !seen.has(e.id))]
+        : joinComposer(statusEntries, actionEntries, hasAdoptedStatus);
       mergedResolvedRegion = {
         scope,
         region_id: COMPOSER_ACTIONS_REGION,
@@ -205,14 +229,7 @@ export function planComposerBuckets(
     order = applied.order;
     for (const id of applied.order) {
       modeById.set(id, applied.visibility[id]);
-      const entry = applied.byId.get(id);
-      const explicit = explicitMerged.get(id);
-      metaById.set(id, {
-        // Server `resolved` fills launch default slot/variant on adopted entries; keep only what local `effective` explicitly wrote.
-        slot: applied.fromServerResolved ? explicit?.slot : entry?.slot,
-        variant: applied.fromServerResolved ? explicit?.variant : entry?.variant,
-        adopted: applied.adopted.has(id),
-      });
+      setMeta(applied, id, explicitMerged.get(id));
     }
   } else {
     const explicitActions = explicitMetaOf(actionsBucket?.entries);
@@ -236,37 +253,22 @@ export function planComposerBuckets(
       if (appliedActions.adopted.has(id)) adoptedInOrder.set(id, true);
     }
     const adoptedStatus = scene === "assistant" || statusIds.some((id) => appliedStatus.adopted.has(id as ComposerStatusBarEntryID));
+    const adoptedOrder = releasedOrder(true).map(({ id }) => id);
+    const originalOrder = releasedOrder(false).map(({ id }) => id);
     order = orderPlacementGroup(adoptedStatus ? adoptedOrder : originalOrder, adoptedInOrder);
     for (const id of appliedActions.order) {
       modeById.set(id, appliedActions.visibility[id]);
-      const entry = appliedActions.byId.get(id);
-      const explicit = explicitActions.get(id);
-      metaById.set(id, {
-        slot: appliedActions.fromServerResolved ? explicit?.slot : entry?.slot,
-        variant: appliedActions.fromServerResolved ? explicit?.variant : entry?.variant,
-        adopted: appliedActions.adopted.has(id),
-      });
+      setMeta(appliedActions, id, explicitActions.get(id));
     }
     for (const id of appliedStatus.order) {
       modeById.set(id, appliedStatus.visibility[id]);
-      const entry = appliedStatus.byId.get(id);
-      const explicit = explicitStatus.get(id);
-      metaById.set(id, {
-        slot: appliedStatus.fromServerResolved ? explicit?.slot : entry?.slot,
-        variant: appliedStatus.fromServerResolved ? explicit?.variant : entry?.variant,
-        adopted: appliedStatus.adopted.has(id),
-      });
+      setMeta(appliedStatus, id, explicitStatus.get(id));
     }
   }
 
   const explicitCall = explicitMetaOf(trailingBucket?.entries).get(COMPOSER_VOICE_CALL);
   modeById.set(COMPOSER_VOICE_CALL, resolvedTrailing.visibility[COMPOSER_VOICE_CALL]);
-  const callEntry = resolvedTrailing.byId.get(COMPOSER_VOICE_CALL);
-  metaById.set(COMPOSER_VOICE_CALL, {
-    slot: resolvedTrailing.fromServerResolved ? explicitCall?.slot : callEntry?.slot,
-    variant: resolvedTrailing.fromServerResolved ? explicitCall?.variant : callEntry?.variant,
-    adopted: resolvedTrailing.adopted.has(COMPOSER_VOICE_CALL),
-  });
+  setMeta(resolvedTrailing, COMPOSER_VOICE_CALL, explicitCall);
 
   const visibility = { ...COMPOSER_ACTIONS_DEFAULTS } as Record<ComposerEntryID, UIPlacementVisibility>;
   const variants: Partial<Record<ComposerEntryID, string>> = {};
@@ -286,8 +288,8 @@ export function planComposerBuckets(
       continue;
     }
     visibility[id] = mode;
-    const slot = normalizeComposerSlot(id, unified && scene !== "standalone" && meta?.adopted ? meta.slot : undefined);
-    if (unified && meta?.adopted && meta.variant) variants[id] = meta.variant;
+    const slot = normalizeComposerSlot(id, scene === "standalone" ? undefined : meta?.slot);
+    if (meta?.variant) variants[id] = meta.variant;
     const resolvedEntry: ComposerEntry = { id, visibility: mode, slot, variant: variants[id] };
     if (mode === "hidden") {
       if (!isCall || meta?.adopted) hidden.push(resolvedEntry);
@@ -307,7 +309,7 @@ export function planComposerBuckets(
   const needsOverflowTrigger = visibility[trigger] === "pinned" || overflow.some(({ id }) => visibility[trigger] === "more" || !isMenuAction(id));
   return {
     inComposerLeft, inComposerRight, inComposer, bottomBar, overflow, hidden, needsOverflowTrigger,
-    leadingPermission: visibility[permission] === "pinned" && (!unified || scene === "standalone" || !(metaById.get(permission)?.adopted && metaById.get(permission)?.slot)),
+    leadingPermission: visibility[permission] === "pinned" && (scene === "standalone" || !metaById.get(permission)?.chosen),
     // Adopting only a new hidden action must not reorder the existing resource groups.
     live: COMPOSER_ACTIONS_ENTRY_IDS.some((id) => metaById.get(id)?.adopted && COMPOSER_ACTIONS_DEFAULTS[id] !== "hidden"),
     resourceKinds: fixedChatKeys(buckets, attachmentsMenuPlacementBinding, resolved, formFactor),

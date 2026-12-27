@@ -24,7 +24,7 @@ export const devicesActionsPlacementBinding = {
   region: DEVICES_ACTIONS_REGION,
   entries: {
     [DEVICES_VIEW_MODE]: { defaultVisibility: "pinned" as UIPlacementVisibility },
-    [DEVICES_LOAD_DEFINITION]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [DEVICES_LOAD_DEFINITION]: { defaultVisibility: "hidden" as UIPlacementVisibility },
     [DEVICES_ADD_COMPUTER]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [DEVICES_COPY_SETUP]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [DEVICES_SHARE_SETUP]: { defaultVisibility: "pinned" as UIPlacementVisibility },
@@ -40,15 +40,13 @@ const KNOWN_ENTRIES = new Set<string>(ALL_ENTRIES);
 
 const BUNDLED_VISIBILITY: Readonly<Record<DevicesActionsEntryID, UIPlacementVisibility>> = {
   [DEVICES_VIEW_MODE]: "pinned",
-  [DEVICES_LOAD_DEFINITION]: "pinned",
+  [DEVICES_LOAD_DEFINITION]: "hidden",
   [DEVICES_ADD_COMPUTER]: "pinned",
   [DEVICES_COPY_SETUP]: "pinned",
   [DEVICES_SHARE_SETUP]: "pinned",
   [DEVICES_CONNECTION_DETAILS]: "pinned",
   [DEVICES_PAIRED_DEVICES]: "pinned",
 };
-
-const EMPTY_HIDDEN: ReadonlySet<DevicesActionsEntryID> = new Set<DevicesActionsEntryID>();
 
 export interface ProjectedDevicesActions {
   pinned: readonly DevicesActionsEntryID[];
@@ -59,9 +57,9 @@ export interface ProjectedDevicesActions {
 }
 
 const BUNDLED_RESULT: ProjectedDevicesActions = {
-  pinned: ALL_ENTRIES,
+  pinned: ALL_ENTRIES.filter((id) => BUNDLED_VISIBILITY[id] === "pinned"),
   more: [],
-  hidden: EMPTY_HIDDEN,
+  hidden: new Set(ALL_ENTRIES.filter((id) => BUNDLED_VISIBILITY[id] === "hidden")),
   visibility: BUNDLED_VISIBILITY,
 };
 

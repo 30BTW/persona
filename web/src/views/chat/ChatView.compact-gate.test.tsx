@@ -3,6 +3,7 @@
 // One-click /compact from ChatView's Session Insights popover must align with composer preconditions
 // (kept visible as disabled with a clear reason when task route is active or setup gate is blocked) and keep the
 // popover open + toast when send fails.
+import { FULL_STATUS_BAR, placeEntries } from "../../test/placed-entries";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -113,6 +114,8 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
+  // The composer is a stand-in here, so the context meter is read from the status bar.
+  placeEntries(FULL_STATUS_BAR);
   mocks.blocked = undefined;
   mocks.features = [];
   mocks.transcript = {

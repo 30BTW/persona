@@ -125,7 +125,7 @@ let latestController: WorkbenchController | null = null;
 function ToolbarHarness() {
   const controller = useWorkbenchController();
   latestController = controller;
-  return <WorkbenchToolbar controller={controller} />;
+  return <WorkbenchToolbar controller={controller} onOpenTemplateDiff={() => {}} />;
 }
 
 function DialogHarness({ mode, onClose }: { mode: LayoutTransferMode; onClose: () => void }) {
@@ -177,7 +177,7 @@ afterEach(() => {
 });
 
 describe("WorkbenchToolbar Layout Tools menu & LayoutTransferDialog", () => {
-  it("places Export layout… and Import layout… in the Layout Tools (…) menu below Layout History and above the separator", async () => {
+  it("places Export layout… and Import layout… in the Layout Tools (…) menu below Layout History", async () => {
     act(() => root.render(<ToolbarHarness />));
 
     // Must not add persistent topbar buttons for export/import
@@ -194,11 +194,10 @@ describe("WorkbenchToolbar Layout Tools menu & LayoutTransferDialog", () => {
     const historyIdx = children.findIndex((el) => el.getAttribute("data-testid") === "uil-history-trigger");
     const exportIdx = children.findIndex((el) => el.getAttribute("data-testid") === "uil-export-layout-trigger");
     const importIdx = children.findIndex((el) => el.getAttribute("data-testid") === "uil-import-layout-trigger");
-    const sepIdx = children.findIndex((el) => el.getAttribute("role") === "separator");
     expect(historyIdx).toBeGreaterThan(-1);
     expect(exportIdx).toBe(historyIdx + 1);
     expect(importIdx).toBe(exportIdx + 1);
-    expect(sepIdx).toBe(importIdx + 1);
+    expect(importIdx).toBe(children.length - 1);
 
     // Clicking Export opens the lazy export dialog
     await act(async () => {

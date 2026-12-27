@@ -200,15 +200,15 @@ function makeWithResolved(
 describe("Limit-only overflow runtime parity across 10 Web regions", () => {
   it("core/messages.workspace-toolbar keeps defaults and spills overflow on limit-only", () => {
     const res = projectMessagesWorkspaceToolbar(makeLimitOnly(MESSAGES_WORKSPACE_TOOLBAR_REGION, "web:regular", 2), "regular");
-    expect(res.pinned).toEqual([MESSAGES_PIN, MESSAGES_REFRESH]);
+    expect(res.pinned).toEqual([MESSAGES_PIN, MESSAGES_NEW_COLLABORATION]);
     expect(res.more).toEqual([
-      MESSAGES_NEW_COLLABORATION,
       MESSAGES_SETTINGS,
       MESSAGES_COLLABORATION_MENTIONS,
       MESSAGES_COLLABORATION_QUARANTINE,
+      MESSAGES_REFRESH,
     ]);
-    expect(res.headerPinned).toEqual([MESSAGES_PIN, MESSAGES_REFRESH]);
-    expect(res.headerMore).toEqual([MESSAGES_NEW_COLLABORATION, MESSAGES_SETTINGS]);
+    expect(res.headerPinned).toEqual([MESSAGES_PIN, MESSAGES_NEW_COLLABORATION]);
+    expect(res.headerMore).toEqual([MESSAGES_SETTINGS, MESSAGES_REFRESH]);
     expect(res.limit).toBe(2);
 
     const hidden = projectMessagesWorkspaceToolbar(makePartialHide(MESSAGES_WORKSPACE_TOOLBAR_REGION, "web:regular", MESSAGES_REFRESH), "regular");
@@ -256,16 +256,15 @@ describe("Limit-only overflow runtime parity across 10 Web regions", () => {
     expect(res.limit).toBe(2);
   });
 
-  it("core/devices.actions keeps all 7 defaults and spills overflow on limit-only", () => {
+  it("core/devices.actions keeps its defaults and spills overflow on limit-only", () => {
     const res = projectDevicesActions(makeLimitOnly(DEVICES_ACTIONS_REGION, "web:regular", 3), "regular");
-    expect(res.pinned).toEqual([DEVICES_VIEW_MODE, DEVICES_LOAD_DEFINITION, DEVICES_ADD_COMPUTER]);
+    expect(res.pinned).toEqual([DEVICES_VIEW_MODE, DEVICES_ADD_COMPUTER, DEVICES_COPY_SETUP]);
     expect(res.more).toEqual([
-      DEVICES_COPY_SETUP,
       DEVICES_SHARE_SETUP,
       DEVICES_CONNECTION_DETAILS,
       DEVICES_PAIRED_DEVICES,
     ]);
-    expect(res.hidden.size).toBe(0);
+    expect([...res.hidden]).toEqual([DEVICES_LOAD_DEFINITION]);
     expect(res.limit).toBe(3);
   });
 
@@ -273,8 +272,8 @@ describe("Limit-only overflow runtime parity across 10 Web regions", () => {
     const res = projectSpacesActions(makeLimitOnly(PROJECTS_SPACES_ACTIONS_REGION, "web:regular", 2), "regular");
     expect(res.pinned).toEqual([PROJECTS_SPACE_HISTORY, PROJECTS_SPACE_NEW_CHAT]);
     expect(res.more).toEqual([
-      PROJECTS_SPACE_REFRESH,
       PROJECTS_SPACE_LINK_TODO,
+      PROJECTS_SPACE_REFRESH,
       PROJECTS_SPACE_PIN,
       PROJECTS_SPACE_MUTE,
       PROJECTS_SPACE_EDIT_README,
@@ -325,8 +324,8 @@ describe("Limit-only overflow runtime parity across 10 Web regions", () => {
 
   it("core/inbox.detail-toolbar honors limit-only cap on header actions while keeping non-header defaults", () => {
     const regular = projectInboxDetailToolbar(makeLimitOnly(INBOX_DETAIL_TOOLBAR_REGION, "web:regular", 1), "regular");
-    expect(regular.pinnedHeader).toEqual([INBOX_LINK_TASK]);
-    expect(regular.moreHeader).toEqual([INBOX_CREATE_TODO, INBOX_OPEN_SOURCE, INBOX_HAND_OFF]);
+    expect(regular.pinnedHeader).toEqual([INBOX_CREATE_TODO]);
+    expect(regular.moreHeader).toEqual([INBOX_LINK_TASK, INBOX_OPEN_SOURCE, INBOX_HAND_OFF]);
     expect(regular.showDetailStatus).toBe(true);
     expect(regular.showReplyQuote).toBe(true);
     expect(regular.showHandoffImages).toBe(false);

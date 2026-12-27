@@ -33,6 +33,54 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 	Routes(muxBinder(mux), "carrier", func() Store { return store }, nil, nil)
 	state := response[assistantwire.UIPlacementState](t,
 		uiPlacementRequest(mux, http.MethodGet, assistantwire.UIPlacementsPath, "example-hub", "full", nil), http.StatusOK)
+	// Where Web's own defaults (#44011) differ from what the shared buckets carry.
+	onWeb := map[assistantwire.UIPlacementRegionID]string{
+		"core/conversation.task-tray": `
+			core/conversation.task-tray-bar=pinned core/conversation.task-tray-needs=pinned core/conversation.task-tray-running=pinned
+			core/conversation.task-tray-verify=pinned core/conversation.task-tray-parked=hidden core/conversation.task-tray-review=pinned
+			core/conversation.task-tray-finished=hidden core/conversation.task-tray-wrapup=hidden core/conversation.task-tray-summary=hidden`,
+		"core/message.footer": `
+			core/message.copy=pinned core/message.fork=pinned core/message.quote=pinned core/message.translate=pinned core/message.turn-usage=pinned
+			core/message.edit=pinned core/message.scroll-to-top=pinned
+			core/message.star=more core/message.pin=more core/message.forward=more core/message.share-image=more core/message.use-as-context=more
+			core/message.save-as-prompt=more core/message.select-text=more
+			core/message.rewind-conversation=more core/message.rewind-code=more core/message.rewind-fork=hidden
+			core/message.delete=more core/message.add-to-outline=hidden core/message.react=hidden`,
+		"core/message.selection-toolbar": `
+			core/message.selection-copy=pinned core/message.selection-share=pinned core/message.selection-translate=pinned
+			core/message.selection-ask-on-side=pinned core/message.selection-add-image=hidden`,
+		"core/composer.status-bar": `
+			core/composer.status-source=hidden core/composer.status-workspace=pinned core/composer.status-quota=hidden`,
+		"core/navigation.sidebar-header": `
+			core/navigation.search-chats=pinned core/navigation.open-split=pinned core/navigation.theme=more core/navigation.fullscreen=hidden`,
+		"core/navigation.sidebar-conversations": `
+			core/navigation.conversation-display=pinned core/navigation.conversation-create=pinned
+			core/navigation.conversation-status-counts=hidden core/navigation.conversation-hover-card=pinned
+			core/navigation.conversation-view-all=pinned
+			core/navigation.conversation-pinned-section=pinned core/navigation.conversation-tag-groups=pinned
+			core/navigation.conversation-waiting-section=pinned core/navigation.conversation-recent-section=pinned
+			core/navigation.conversation-direction-todos=pinned core/navigation.conversation-direction-details=pinned
+			core/navigation.conversation-row-todo-tag=pinned core/navigation.conversation-row-machine=hidden
+			core/navigation.conversation-row-origin=hidden core/navigation.conversation-row-timestamp=pinned
+			core/navigation.conversation-row-secondary-hints=pinned
+			core/navigation.conversation-row-direction-badge=hidden
+			core/navigation.conversation-create-direction=hidden`,
+		"core/navigation.sidebar-hover-card": `
+			core/navigation.hover-preview=pinned core/navigation.hover-chips=pinned core/navigation.hover-activity=hidden
+			core/navigation.hover-machine=pinned core/navigation.hover-workspace=pinned core/navigation.hover-branch=pinned
+			core/navigation.hover-source=pinned core/navigation.hover-todo=pinned`,
+		"core/navigation.sidebar-agents": `
+			core/navigation.sidebar-agents-section=pinned core/navigation.sidebar-agents-counts=pinned
+			core/navigation.sidebar-agents-pinned-chip=hidden core/navigation.sidebar-agents-display=pinned
+			core/navigation.sidebar-agents-add=pinned core/navigation.sidebar-history=hidden core/navigation.sidebar-terminal=pinned
+			core/navigation.sidebar-agents-archives=hidden core/navigation.sidebar-agents-mark-all-seen=hidden
+			core/navigation.sidebar-agents-snoozed=hidden`,
+		"core/navigation.sidebar-conversation-menu": `
+			core/navigation.conversation-mark-read=more core/navigation.conversation-rename=more core/navigation.conversation-group=more
+			core/navigation.conversation-move-direction=more core/navigation.conversation-compact=more core/navigation.conversation-clear=more
+			core/navigation.conversation-new-main=more core/navigation.conversation-copy-id=more core/navigation.conversation-archive=more
+			core/navigation.conversation-delete=more`,
+	}
 	for _, tc := range []struct {
 		region assistantwire.UIPlacementRegionID
 		want   string
@@ -116,14 +164,6 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 	} {
 		t.Run(tc.region.String(), func(t *testing.T) {
 			want := strings.Fields(tc.want)
-			if tc.region == "core/navigation.sidebar-conversations" {
-				for _, scope := range []assistantwire.UIPlacementScope{"regular", "compact", "web:regular", "web:compact"} {
-					if got := placementsOn(state.Effective, scope, tc.region, "web"); !slices.Equal(got, want) {
-						t.Fatalf("%s Web placements = %v, want %v", scope, got, want)
-					}
-				}
-				return
-			}
 			if got := placementsOn(state.Effective, "regular", tc.region, "web"); !slices.Equal(got, want) {
 				t.Fatalf("regular Web placements = %v, want %v", got, want)
 			}
@@ -136,10 +176,17 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 					}
 				}
 			}
-			for _, scope := range []assistantwire.UIPlacementScope{"compact", "web:compact"} {
-				if got := placementsOn(state.Effective, scope, tc.region, "web"); !slices.Equal(got, want) {
-					t.Fatalf("%s Web placements = %v, want %v", scope, got, want)
+			if got := placementsOn(state.Effective, "compact", tc.region, "web"); !slices.Equal(got, want) {
+				t.Fatalf("compact Web placements = %v, want %v", got, want)
+			}
+			if own, ok := onWeb[tc.region]; ok {
+				want = strings.Fields(own)
+				if got := placementsOn(state.Effective, "web:regular", tc.region, "web"); !slices.Equal(got, want) {
+					t.Fatalf("web:regular placements = %v, want %v", got, want)
 				}
+			}
+			if got := placementsOn(state.Effective, "web:compact", tc.region, "web"); !slices.Equal(got, want) {
+				t.Fatalf("web:compact placements = %v, want %v", got, want)
 			}
 		})
 	}

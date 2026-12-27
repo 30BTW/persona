@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { placedEntries } from "../test/placed-entries";
 import { act, StrictMode, type ReactNode } from "react";
 import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
@@ -414,6 +415,7 @@ describe("the complete catalog on the main first screen", () => {
       if (intent === "Agents browser") localStorage.setItem("persona.labs.code_projects", "1");
       if (intent === "filter menu") tailPending = new Promise<void>((resolve) => { answerTail = resolve; });
       hub({ pinned: intent === "pinned Agents" });
+      if (intent === "pinned Agents") await showPinnedChip();
       await mountSidebar();
       await hello(intent === "Agents browser" ? ["sessions_list", "sessions_lookup", "sessions_dimensions"] : undefined);
       expect(reads).toEqual([]);
@@ -478,11 +480,18 @@ describe("the complete catalog on the main first screen", () => {
   });
 });
 
+/** The pinned chip starts hidden (#44011). The modules are loaded anew for each test, so place it on the ones in use. */
+async function showPinnedChip() {
+  const client = await import("../lib/ui-placements-client");
+  vi.spyOn(client, "usePublicUIPlacements").mockReturnValue(placedEntries({ "core/navigation.sidebar-agents-pinned-chip": "pinned" }));
+}
+
 describe("the pinned Agents' button in the Labs sidebar layout (#39431)", () => {
   it("lists a pinned Agent beyond the first page, as the default sidebar does", async () => {
     writeSidebarDerivedNav(true);
     localStorage.setItem("persona.sidebarPrimaryTab", "local");
     hub({ pinned: true });
+    await showPinnedChip();
     await mountSidebar();
     await hello(pagingFeatures);
     const chip = host.querySelector<HTMLButtonElement>("[data-pinned-quick]");

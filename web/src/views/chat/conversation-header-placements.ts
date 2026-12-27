@@ -7,6 +7,7 @@ import { bundledConversationTasks } from "../../lib/ui-placements-legacy-compat"
 import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
 import { releasedConversationHeaderSpec } from "../ui-placements-released";
 import {
+  asReleasedBy,
   findResolvedRegion,
   resolveRegionPlacements,
   type ResolvedUIPlacementRegion,
@@ -129,11 +130,15 @@ function bundledHeaderVisibility(id: PlacementID, formFactor: UIPlacementFormFac
     case CONVERSATION_TASKS:
       return bundledConversationTasks(formFactor);
     case CONVERSATION_FILES:
-      return formFactor === "compact" ? "more" : "pinned";
     case CONVERSATION_LOCATE_IN_SIDEBAR:
+      return formFactor === "compact" ? "more" : "pinned";
     case CONVERSATION_SESSION_OVERVIEW:
-    case CONVERSATION_NEW_CHAT:
       return "pinned";
+    // A wide window has another way to each of these: the sidebar, the composer's branch and the session details.
+    case CONVERSATION_NEW_CHAT:
+    case CONVERSATION_GIT:
+    case CONVERSATION_COPY_SESSION_ID:
+      return formFactor === "compact" ? "more" : "hidden";
     case CONVERSATION_SHARE:
     case CONVERSATION_FIND:
     case CONVERSATION_KNOWLEDGE:
@@ -148,9 +153,7 @@ function bundledHeaderVisibility(id: PlacementID, formFactor: UIPlacementFormFac
     case CONVERSATION_NEW_MAIN:
     case CONVERSATION_PIN:
     case CONVERSATION_MUTE:
-    case CONVERSATION_GIT:
     case CONVERSATION_REVIEW_CHANGES:
-    case CONVERSATION_COPY_SESSION_ID:
     case CONVERSATION_DELETE:
     case CONVERSATION_MOVE_DIRECTION:
     case CONVERSATION_BACKGROUND_ACTIVITY:
@@ -250,6 +253,8 @@ export interface ProjectedHeaderFormFactor {
   entries: ProjectedHeaderEntry[];
   limit?: number;
   resolved?: ResolvedUIPlacementRegion;
+  /** What an older hub releases, when `entries` are not its final answer. */
+  released?: ResolvedUIPlacementRegion;
 }
 
 export type ProjectedConversationHeader = Record<UIPlacementFormFactor, ProjectedHeaderFormFactor>;
@@ -372,7 +377,7 @@ export function resolveConversationHeaderPlacements(
   const resolve = (limit?: number) => resolveRegionPlacements(
     undefined,
     formFactor,
-    releasedConversationHeaderSpec(BUNDLED_HEADER_ORDER, bundledHeaderVisibility, formFactor),
+    asReleasedBy(releasedConversationHeaderSpec(BUNDLED_HEADER_ORDER, bundledHeaderVisibility, formFactor), bucket?.released),
     {
       resolvedRegion: bucket?.resolved && limit !== undefined ? { ...bucket.resolved, limit } : bucket?.resolved,
       bucket: bucket ? { region_id: region, entries: bucket.entries, limit: limit ?? bucket.limit } : undefined,

@@ -134,7 +134,6 @@ export function makeMenuItems(
     label: t(entry.item.titleKey),
     icon: entry.item.icon,
     danger:
-      entry.item.id === "core/conversation.archive" ||
       entry.item.id === "core/conversation.delete" ||
       entry.item.id === "core/message.rewind-code" ||
       entry.item.id === "core/message.delete" ||

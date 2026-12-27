@@ -33,7 +33,7 @@ export const messagesWorkspaceToolbarPlacementBinding = {
   region: MESSAGES_WORKSPACE_TOOLBAR_REGION,
   entries: {
     [MESSAGES_PIN]: { defaultVisibility: "pinned" as UIPlacementVisibility },
-    [MESSAGES_REFRESH]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [MESSAGES_REFRESH]: { defaultVisibility: "more" as UIPlacementVisibility },
     [MESSAGES_NEW_COLLABORATION]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [MESSAGES_SETTINGS]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [MESSAGES_COLLABORATION_MENTIONS]: { defaultVisibility: "pinned" as UIPlacementVisibility },
@@ -66,14 +66,13 @@ const HEADER_SET = new Set<string>([
 
 const BUNDLED_HEADER_PINNED: readonly MessagesHeaderActionID[] = [
   MESSAGES_PIN,
-  MESSAGES_REFRESH,
   MESSAGES_NEW_COLLABORATION,
   MESSAGES_SETTINGS,
 ];
 
 const BUNDLED_VISIBILITY: Readonly<Record<MessagesWorkspaceToolbarEntryID, UIPlacementVisibility>> = {
   [MESSAGES_PIN]: "pinned",
-  [MESSAGES_REFRESH]: "pinned",
+  [MESSAGES_REFRESH]: "more",
   [MESSAGES_NEW_COLLABORATION]: "pinned",
   [MESSAGES_SETTINGS]: "pinned",
   [MESSAGES_COLLABORATION_MENTIONS]: "pinned",
@@ -99,11 +98,11 @@ export interface ProjectedMessagesWorkspaceToolbar {
 
 const BUNDLED_RESULT: ProjectedMessagesWorkspaceToolbar = {
   pinned: ALL_ENTRIES.filter((id) => BUNDLED_VISIBILITY[id] === "pinned"),
-  more: [],
+  more: [MESSAGES_REFRESH],
   hidden: BUNDLED_HIDDEN,
   visibility: BUNDLED_VISIBILITY,
   headerPinned: BUNDLED_HEADER_PINNED,
-  headerMore: [],
+  headerMore: [MESSAGES_REFRESH],
 };
 
 export function releasedMessagesWorkspaceToolbarSpec(): ReleasedRegionSpec<MessagesWorkspaceToolbarEntryID> {

@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { initI18n } from "../../../i18n";
 import { chooseManager, resetManagerChoice } from "../../../lib/manager-choice";
-import { adoptSidebarPrefs, getSidebarPrefs, resetSidebarPrefs } from "../../../lib/sidebar-pages";
+import { resetSidebarPrefs } from "../../../lib/sidebar-pages";
 import * as client from "../../../lib/ui-placements-client";
 import {
   uIPlacementID,
@@ -248,25 +248,6 @@ describe("layout workbench controller", () => {
     expect(controller.status.conflictNotice).toBeTruthy();
     expect(controller.navigation.toolbar.historyOpen).toBe(true);
     expect(controller.history.historyEntries.map((entry) => entry.reason)).toEqual(["before_rollback", "before_restore"]);
-  });
-
-  it("captures restore history but stops before changing sidebar preferences when the public write fails", async () => {
-    act(() => adoptSidebarPrefs({ order: ["inbox", "home"], shown: [], hidden: [] }));
-    const before = getSidebarPrefs();
-    const patch = vi.spyOn(client, "patchPublicUIPlacements").mockResolvedValue({ status: "read_only", reason: "owner_changed" });
-    act(() => controller.restore.openRestoreDialog());
-    act(() => controller.restore.setRestoreIncludeSidebar(true));
-    await act(() => controller.restore.handleConfirmRestoreAll());
-    expect(patch).toHaveBeenCalledTimes(1);
-    expect(patch.mock.calls[0][0].operations).toHaveLength(2);
-    expect(controller.history.historyEntries[0]?.reason).toBe("before_restore");
-    expect(getSidebarPrefs()).toEqual(before);
-    expect(controller.navigation.toolbar.restoreOpen).toBe(true);
-    expect(controller.restore.restoringAll).toBe(false);
-    patch.mockResolvedValueOnce({ status: "saved", revision: uIPlacementRevision("second") });
-    await act(() => controller.restore.handleConfirmRestoreAll());
-    expect(getSidebarPrefs().order).toEqual([]);
-    expect(controller.navigation.toolbar.restoreOpen).toBe(false);
   });
 
   it("offers single-step undo for timeline position, scene, clear, and scope reset but not protected adoption", async () => {

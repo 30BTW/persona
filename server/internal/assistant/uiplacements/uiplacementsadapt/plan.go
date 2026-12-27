@@ -12,7 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
-	"github.com/nwverse/persona/server/internal/settingshape"
 )
 
 // UIPlacementPlanCatalog supplies plan-specific catalog metadata (preset global targets, protected/locked entries,
@@ -320,14 +319,13 @@ func ApplyPlan(
 		}
 	}
 	if !bytes.Equal(image, current.Stored) {
-		if slices.ContainsFunc(av.scopes, isWebScope) {
+		settled, stays, err := staysOnTemplate(current, image, recommendation, row, stored)
+		if err != nil {
+			return Record{}, err
+		}
+		stored = settled
+		if !stays {
 			av.scopes = withWebScopes(av.scopes)
-		} else {
-			var before settingshape.Preserving[storedLayout]
-			if err := json.Unmarshal(image, &before); err != nil {
-				return Record{}, err
-			}
-			stored = stored.keepTemplate(before.Value())
 		}
 	}
 	if err := recordPlanProtectedUndo(&stored, image, av.scopes, av.presetID, applied.IsTimelineOnly(), true, next, previousFold); err != nil {
@@ -467,7 +465,7 @@ func attachUnmergedComposerStatusForPlan(rows []assistantwire.UIPlacementResolve
 			case composerStatus:
 				continue
 			case composerActions:
-				bucket.Entries = concatUniqueResolvedEntries(bar.Entries, bucket.Entries)
+				bucket.Entries = weaveReleasedComposer(bar.Entries, bucket.Entries)
 				merged = true
 			}
 		}

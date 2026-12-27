@@ -179,12 +179,11 @@ describe("core/navigation.sidebar-hover-card placements", () => {
     await initI18n("zh-Hans");
   });
 
-  it("falls back to all 8 pinned when unadopted and honors per-scope visibility and detail ordering", () => {
+  it("falls back to the released 7 when unadopted and honors per-scope visibility and detail ordering", () => {
     const unadopted = projectSidebarHoverCard(makeHoverSnapshot([], false), "regular");
     expect(unadopted.showPreview).toBe(true);
     expect(unadopted.showChips).toBe(true);
     expect(unadopted.detailOrder).toEqual([
-      NAV_HOVER_ACTIVITY,
       NAV_HOVER_MACHINE,
       NAV_HOVER_WORKSPACE,
       NAV_HOVER_BRANCH,
@@ -223,7 +222,7 @@ describe("core/navigation.sidebar-hover-card placements", () => {
     expect(cmp.showMachine).toBe(true);
   });
 
-  it("renders all 8 fields when unadopted, hides/reorders via placements, keeps title protected, and omits empty <dl> divider", () => {
+  it("renders the released fields when unadopted, without the last activity, hides/reorders via placements, keeps title protected, and omits empty <dl> divider", () => {
     const renderCard = () => {
       act(() => {
         root.render(
@@ -243,14 +242,14 @@ describe("core/navigation.sidebar-hover-card placements", () => {
       });
     };
 
-    // 1. Unadopted default renders title + preview + chips + all 6 detail rows.
+    // 1. Unadopted default renders title + preview + chips + 5 detail rows.
     hoverPlacementsState.value = makeHoverSnapshot([], false);
     renderCard();
     const card = () => document.querySelector<HTMLElement>("[data-sidebar-row-hover-card]")!;
     expect(card().querySelector('[data-ui-protected="true"]')?.textContent).toBe(sampleSession.title);
     expect(card().querySelector(`[data-ui-placement="${NAV_HOVER_PREVIEW}"]`)).not.toBeNull();
     expect(card().querySelector(`[data-ui-placement="${NAV_HOVER_CHIPS}"]`)).not.toBeNull();
-    expect(card().querySelectorAll("dl > [data-ui-placement]").length).toBe(6);
+    expect(card().querySelectorAll("dl > [data-ui-placement]").length).toBe(5);
 
     // 2. Reordering todo before activity and hiding preview + workspace updates live DOM.
     hoverPlacementsState.value = makeHoverSnapshot([

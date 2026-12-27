@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -146,6 +147,87 @@ func TestTemplateModeOfExistingData(t *testing.T) {
 	}
 }
 
+// Rows written before Standard became the default. What somebody changed or accepted stays, everything else follows
+// Standard, and no native client is told anything new.
+func TestAnOldChoiceStaysAndTheRestFollowsStandard(t *testing.T) {
+	const conversations, statusBar, footer w.UIPlacementRegionID = "core/navigation.sidebar-conversations", "core/composer.status-bar", "core/message.footer"
+	accepted := func(region w.UIPlacementRegionID, entries ...w.UIPlacementEntry) []w.UIPlacementBucket {
+		return []w.UIPlacementBucket{{Scope: "web:regular", RegionID: region, Entries: entries}}
+	}
+	for _, tc := range []struct {
+		name                string
+		baseline, overrides []w.UIPlacementBucket
+		region              w.UIPlacementRegionID
+		id                  w.UIPlacementID
+		want                shownLeaf
+	}{
+		{"hidden by hand", accepted(ConversationHeader, web("core/conversation.find", more)),
+			accepted(ConversationHeader, w.UIPlacementEntry{ID: "core/conversation.find", Visibility: hidden}),
+			ConversationHeader, "core/conversation.find", shownLeaf{Visibility: hidden}},
+		{"accepted at its old default", accepted(conversations, web("core/navigation.conversation-status-counts", pinned)), nil,
+			conversations, "core/navigation.conversation-status-counts", shownLeaf{Visibility: pinned}},
+		{"moved, in the old style", accepted(footer, web("core/message.turn-usage", pinned)),
+			accepted(footer, w.UIPlacementEntry{ID: "core/message.turn-usage", Visibility: more, Variant: "summary"}),
+			footer, "core/message.turn-usage", shownLeaf{Visibility: more, Variant: "summary"}},
+		{"moved, no style chosen", accepted(footer, web("core/message.turn-usage", pinned)),
+			accepted(footer, w.UIPlacementEntry{ID: "core/message.turn-usage", Visibility: more}),
+			footer, "core/message.turn-usage", shownLeaf{Visibility: more, Variant: "compact"}},
+		{"status accepted at its old default", accepted(statusBar, web(sourceID, pinned)), nil,
+			statusBar, sourceID, shownLeaf{Visibility: pinned, Slot: "bottom-bar", Variant: "label"}},
+		{"branch kept in the bottom bar", accepted(statusBar, web(workspaceID, pinned)),
+			[]w.UIPlacementBucket{{Scope: "web:regular", RegionID: actionsRegion, Entries: []w.UIPlacementEntry{{ID: workspaceID, Slot: "bottom-bar", Variant: "workspace-branch"}}}},
+			statusBar, workspaceID, shownLeaf{Visibility: pinned, Slot: "bottom-bar", Variant: "workspace-branch"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTemplateFixture(t)
+			fresh := map[w.UIPlacementHost]map[string]any{}
+			native := func(host w.UIPlacementHost) map[string]any {
+				return arrangement(f.get("?view=" + w.CapabilityUIPlacementsEntryPresentationV1 + "&resolved=" + string(host)).Resolved)
+			}
+			for _, host := range nativeHosts {
+				fresh[host] = native(host)
+			}
+			layout := f.read().Layout
+			layout.Revision, layout.Baseline, layout.Overrides = "old", append(UpgradeBaseline(), tc.baseline...), tc.overrides
+			f.store.SetRaw(settingKey(layout.Owner), encode(t, layout))
+			before := f.raw()
+
+			state := f.read()
+			if state.WebTemplate.Mode != w.UIPlacementTemplateCustom || !state.WebTemplate.HasCustom {
+				t.Fatalf("web_template = %+v, want the custom arrangement", *state.WebTemplate)
+			}
+			shown := templateArrangement(w.UIPlacementTemplateStandard)
+			key := "web:regular " + tc.region.String() + "  " + tc.id.String()
+			if shown[key] == nil {
+				t.Fatalf("no %q in Standard", key)
+			}
+			shown[key] = tc.want
+			got, want := leavesOf(arrangement(state.Resolved)), leavesOf(shown)
+			if tc.region == statusBar || tc.region == actionsRegion {
+				// Its place among the others is its own test; here only which side it is on counts.
+				for _, sides := range []map[string]any{got, want} {
+					for side := range sides {
+						if strings.Contains(side, "web:regular core/composer.actions side ") {
+							delete(sides, side)
+						}
+					}
+				}
+			}
+			if diff := difference(got, want); diff != "" {
+				t.Errorf("Web shows something else than the choice and Standard:\n%s", diff)
+			}
+			for _, host := range nativeHosts {
+				if diff := difference(native(host), fresh[host]); diff != "" {
+					t.Errorf("%s changed:\n%s", host, diff)
+				}
+			}
+			if string(f.raw()) != string(before) {
+				t.Error("reading rewrote the row")
+			}
+		})
+	}
+}
+
 // Putting every changed value back by hand is the template again, with nothing left to switch back to.
 func TestChoicesEqualToATemplateAreThatTemplate(t *testing.T) {
 	f := newTemplateFixture(t)
@@ -158,6 +240,125 @@ func TestChoicesEqualToATemplateAreThatTemplate(t *testing.T) {
 	f.patch(state, setVisibility("web:regular", "core/navigation.sidebar-header", "core/navigation.open-split", hidden))
 	if state = f.read(); state.WebTemplate.Mode != w.UIPlacementTemplateCompact || state.WebTemplate.HasCustom {
 		t.Fatalf("after putting it back: %+v", *state.WebTemplate)
+	}
+}
+
+// Writing the value a template already shows is no change: the template stays on and the custom arrangement is kept.
+func TestWritingTheShownValueKeepsTheTemplate(t *testing.T) {
+	f := newTemplateFixture(t)
+	files := w.UIPlacementTarget{Scope: "web:regular", RegionID: ConversationHeader, ID: conversationFiles}
+	own := f.read()
+	f.patch(own, adoptLeaves(own, files, w.UIPlacementLeafBinding), setVisibility(files.Scope, files.RegionID, files.ID, hidden))
+	custom := arrangement(f.read().Resolved)
+	state := f.switchTo(w.UIPlacementTemplateCompact)
+	same := setVisibility("web:regular", "core/navigation.sidebar-header", "core/navigation.open-split", hidden)
+	receipt := f.patch(state, same)
+	if receipt.ProtectedUndo != nil {
+		t.Fatal("a write that changed nothing offers an undo")
+	}
+	if state = f.read(); state.WebTemplate.Mode != w.UIPlacementTemplateCompact || !state.WebTemplate.HasCustom {
+		t.Fatalf("after writing the shown value: %+v", *state.WebTemplate)
+	}
+	// What the same batch does elsewhere still counts, and can still be undone.
+	menu := w.UIPlacementTarget{Scope: "ios:compact", RegionID: ConversationHeader, ID: conversationShare}
+	receipt = f.patch(state, same, adoptLeaves(state, menu, w.UIPlacementLeafBinding), setVisibility(menu.Scope, menu.RegionID, menu.ID, hidden))
+	if state = f.read(); state.WebTemplate.Mode != w.UIPlacementTemplateCompact || !state.WebTemplate.HasCustom || receipt.ProtectedUndo == nil {
+		t.Fatalf("mixed batch: %+v, undo %+v", *state.WebTemplate, receipt.ProtectedUndo)
+	}
+	if got := resolvedAt(t, f.get("?view="+w.CapabilityUIPlacementsEntryPresentationV1+"&resolved=ios").Resolved, menu.Scope, menu.RegionID, menu.ID); got.Visibility != hidden {
+		t.Fatalf("the iOS write was lost: %+v", got)
+	}
+	if diff := difference(arrangement(f.switchTo(w.UIPlacementTemplateCustom).Resolved), custom); diff != "" {
+		t.Fatalf("the custom arrangement changed:\n%s", diff)
+	}
+}
+
+// A newer build may store more on a region, an entry, a binding or an indent than this one declares. Leaving a template
+// replaces the choices there and must keep those members, and they must not change what Web shows.
+func TestLeavingATemplateKeepsWhatANewerBuildStored(t *testing.T) {
+	const tray, conversations = "core/conversation.task-tray", "core/navigation.sidebar-conversations"
+	// One member in each place. Every one stands alone somewhere, so none survives only because of another.
+	row := func(future bool) (baseline, overrides string) {
+		at := func(name string) string {
+			if future {
+				return `"future_` + name + `":{"kept":"` + name + `"},`
+			}
+			return ""
+		}
+		return `[
+			{` + at("region") + `"scope":"web:regular","region_id":"core/navigation.sidebar-footer","entries":[{"id":"core/navigation.sidebar-usage","binding":{"hosts":["web"]},"visibility":"pinned"}]},
+			{"scope":"web:regular","region_id":"` + tray + `","entries":[
+				{` + at("entry_in_template") + `"id":"core/conversation.task-tray-review","binding":{"hosts":["web"]},"visibility":"pinned"},
+				{` + at("entry") + `"id":"core/conversation.task-tray-verify","binding":{"hosts":["web"]},"visibility":"pinned"}]},
+			{"scope":"web:compact","region_id":"` + tray + `","entries":[
+				{"id":"core/conversation.task-tray-review","binding":{` + at("binding_in_template") + `"hosts":["web"]},"visibility":"pinned"},
+				{"id":"core/conversation.task-tray-verify","binding":{` + at("binding") + `"hosts":["web"]},"visibility":"pinned"}]},
+			{"scope":"web:regular","region_id":"core/composer.status-bar","entries":[
+				{"id":"core/composer.status-quota","binding":{` + at("status_binding") + `"hosts":["web"]},"visibility":"pinned"}]}]`,
+			`[
+			{"scope":"web:regular","region_id":"` + conversations + `","indent":{` + at("indent") + `"row_units":1}},
+			{"scope":"web:compact","region_id":"` + tray + `","entries":[{` + at("override_entry") + `"id":"core/conversation.task-tray-verify","visibility":"hidden"}]},
+			{` + at("override_region") + `"scope":"web:compact","region_id":"core/message.footer","order":["core/message.quote","core/message.copy"]}]`
+	}
+	names := []string{"region", "entry_in_template", "entry", "binding_in_template", "binding", "status_binding", "indent", "override_entry", "override_region"}
+	for _, template := range []w.UIPlacementTemplate{w.UIPlacementTemplateStandard, w.UIPlacementTemplateCompact} {
+		for _, edit := range []w.UIPlacementTarget{
+			{Scope: "web:regular", RegionID: tray, ID: "core/conversation.task-tray-verify"},
+			{Scope: "web:compact", RegionID: tray, ID: "core/conversation.task-tray-verify"},
+			{Scope: "web:regular", RegionID: tray, ID: "core/conversation.task-tray-needs"},
+		} {
+			t.Run(string(template)+" "+edit.Scope.String()+" "+edit.ID.String(), func(t *testing.T) {
+				var shown [2]map[string]any
+				for i, future := range []bool{true, false} {
+					f := newTemplateFixture(t)
+					layout := f.read().Layout
+					baseline, overrides := row(future)
+					f.store.SetRaw(settingKey(layout.Owner), json.RawMessage(`{"owner":`+string(encode(t, layout.Owner))+`,"revision":"newer","baseline":`+baseline+`,"overrides":`+overrides+`}`))
+					want := templateArrangement(template)
+					check := func(step string) {
+						t.Helper()
+						shown[i] = leavesOf(arrangement(f.read().Resolved))
+						if diff := difference(shown[i], leavesOf(want)); diff != "" {
+							t.Fatalf("future %v, %s: Web shows something else than the template and the edits:\n%s", future, step, diff)
+						}
+						if !future {
+							return
+						}
+						var stored map[string]json.RawMessage
+						if err := json.Unmarshal(f.raw(), &stored); err != nil {
+							t.Fatal(err)
+						}
+						now := string(stored["baseline"]) + string(stored["overrides"]) // not the copy inside the undo
+						for _, name := range names {
+							if strings.Count(now, `"future_`+name+`":{"kept":"`+name+`"}`) != 1 {
+								t.Errorf("%s: future_%s is lost", step, name)
+							}
+						}
+					}
+					f.switchTo(template)
+					check("switched")
+					for step, visibility := range []w.UIPlacementVisibility{hidden, more} {
+						state := f.read()
+						f.patch(state, adoptLeaves(state, edit, w.UIPlacementLeafBinding), setVisibility(edit.Scope, edit.RegionID, edit.ID, visibility))
+						want[edit.Scope.String()+" "+edit.RegionID.String()+"  "+edit.ID.String()] = shownLeaf{Visibility: visibility}
+						check([]string{"first edit", "second edit"}[step])
+					}
+				}
+			})
+		}
+	}
+}
+
+// Compact sets one task tray entry. Editing another one must not make the two trade places.
+func TestEditingATemplateKeepsEveryPlace(t *testing.T) {
+	f := newTemplateFixture(t)
+	state := f.switchTo(w.UIPlacementTemplateCompact)
+	needs := w.UIPlacementTarget{Scope: "web:regular", RegionID: "core/conversation.task-tray", ID: "core/conversation.task-tray-needs"}
+	want := arrangement(state.Resolved)
+	want["web:regular core/conversation.task-tray  "+needs.ID.String()] = shownLeaf{Visibility: hidden}
+	f.patch(state, adoptLeaves(state, needs, w.UIPlacementLeafBinding), setVisibility(needs.Scope, needs.RegionID, needs.ID, hidden))
+	if diff := difference(arrangement(f.read().Resolved), want); diff != "" {
+		t.Fatalf("the edit changed more than its leaf:\n%s", diff)
 	}
 }
 

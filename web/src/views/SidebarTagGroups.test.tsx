@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // The sidebar's groups of Persona chats (#25940): assistant.conversation_groups, and the filter entries from an older hub.
+import { showFullSidebar } from "../test/placed-entries";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,6 +78,7 @@ const setInput = (input: HTMLInputElement, value: string) => {
 };
 
 beforeEach(async () => {
+  showFullSidebar();
   localStorage.clear();
   writeSidebarDerivedNav(false);
   setRecentCount(5);

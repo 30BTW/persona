@@ -1,6 +1,6 @@
 // Single-row minimalist Studio workbench topbar (#28869):
 // Unified 3-in-1 Device/Scope selector (with Preview-Only section), compact Scene selector (12 scenes),
-// integrated Search + Region Directory, unified Layout Tools menu (Preset / Copy / History / Restore),
+// integrated Search + Region Directory, unified Layout Tools menu (template differences / copy / history / transfer),
 // Fullscreen toggle, and conditional Scope Mismatch strip (hidden when editing matches preview).
 import { Suspense, useRef, useState } from "react";
 import { t } from "../../../i18n";
@@ -13,8 +13,8 @@ import { isAdvancedScene, type WorkbenchScene } from "../interface-layout-catalo
 import { COPY_TARGET_OPTIONS } from "../interface-layout-model";
 import { HistoryPopover } from "./HistoryPopover";
 import type { LayoutTransferMode } from "./LayoutTransferDialog";
-import { RestoreAllDialog } from "./RestoreAllDialog";
 import { StageViewportHud } from "./StageViewportHud";
+import { TemplateSwitch } from "./TemplateSwitch";
 import type { WorkbenchController } from "./useWorkbenchController";
 import {
   PREVIEW_HOST_OPTIONS,
@@ -80,6 +80,7 @@ export interface WorkbenchToolbarProps {
   onStepZoom?: (direction: -1 | 1) => void;
   onResetView?: () => void;
   onOpenTransfer?: (mode: LayoutTransferMode) => void;
+  onOpenTemplateDiff: () => void;
 }
 
 export function WorkbenchToolbar({
@@ -91,8 +92,9 @@ export function WorkbenchToolbar({
   onStepZoom,
   onResetView,
   onOpenTransfer,
+  onOpenTemplateDiff,
 }: WorkbenchToolbarProps) {
-  const { navigation, layout, restore, status, history, copyDiff, preset, edits } = controller;
+  const { navigation, layout, restore, status, history, copyDiff, edits, template } = controller;
   const [localTransferMode, setLocalTransferMode] = useState<LayoutTransferMode | null>(null);
   const openTransfer = onOpenTransfer ?? setLocalTransferMode;
   const {
@@ -130,28 +132,14 @@ export function WorkbenchToolbar({
     historyAlignRight,
     confirmClearHistory,
     setConfirmClearHistory,
-    restoreOpen,
-    restoreAlignRight,
   } = navigation.toolbar;
-  const { assistantName, totalHiddenCount, regionsById, customizedAdvancedCount } = layout;
+  const { totalHiddenCount, regionsById, customizedAdvancedCount } = layout;
   const sceneShown = ({ id }: { id: WorkbenchScene }) => advancedOptions || !isAdvancedScene(id);
   const advancedRef = useRef<HTMLLabelElement>(null);
   const advancedLabel = customizedAdvancedCount > 0
     ? t("settings-ui-layout.advanced_options_customized", { count: customizedAdvancedCount })
     : t("settings-ui-layout.advanced_options");
-  const {
-    resetPlan,
-    openRestoreDialog,
-    canConfirmRestoreAll,
-    restoreIncludePrivate,
-    setRestoreIncludePrivate,
-    restoreIncludeSidebar,
-    setRestoreIncludeSidebar,
-    restoreIncludeOverview,
-    setRestoreIncludeOverview,
-    handleConfirmRestoreAll,
-    handleRollbackSnapshot,
-  } = restore;
+  const { handleRollbackSnapshot } = restore;
   const { canWritePlacements, busy } = status;
   const { historyEntries, currentPayloadFingerprint, clearHistory, removeHistoryEntry } = history;
   const { handleCopyToScope, handleVariantChange } = edits;
@@ -227,7 +215,7 @@ export function WorkbenchToolbar({
   const editingLabel = scopeLabelFor(editingScope);
   const previewLabel = previewLabelFor(previewHost, previewViewport);
   const activeSceneMeta = ALL_SCENES.find((entry) => entry.id === scene) ?? PRIMARY_SCENES[0]!;
-  const toolsAnyOpen = toolsMenuOpen || copyMenuOpen || historyOpen || restoreOpen;
+  const toolsAnyOpen = toolsMenuOpen || copyMenuOpen || historyOpen;
 
   return (
     <div className="uil-workbench-topbar" data-testid="uil-workbench-topbar">
@@ -447,6 +435,8 @@ export function WorkbenchToolbar({
             )}
           </div>
 
+          <TemplateSwitch template={template} canWrite={canWritePlacements} />
+
           {/* 3. Search & Integrated Region Directory */}
           <div className="uil-topbar-find">
             <WorkbenchSearch controller={controller} />
@@ -455,7 +445,7 @@ export function WorkbenchToolbar({
         </div>
 
         <div className="uil-topbar-primary-right">
-          {/* 4. Unified Layout Tools Menu (Compact Focus / Copy to… / History / Restore defaults) */}
+          {/* 4. Unified Layout Tools Menu (template differences / copy to… / history / transfer) */}
           <div className="uil-locate-wrap" ref={toolsRef}>
             <button
               type="button"
@@ -466,7 +456,7 @@ export function WorkbenchToolbar({
               aria-haspopup="menu"
               aria-label={t("settings-ui-layout.tools_menu_title")}
               title={t("settings-ui-layout.tools_menu_title")}
-              onClick={() => toggleMenu(toolsAnyOpen ? (toolsMenuOpen ? "tools" : copyMenuOpen ? "copy" : historyOpen ? "history" : "restore") : "tools")}
+              onClick={() => toggleMenu(toolsAnyOpen ? (toolsMenuOpen ? "tools" : copyMenuOpen ? "copy" : "history") : "tools")}
             >
               <Icon name="more" size={15} stroke={2} />
             </button>
@@ -480,22 +470,19 @@ export function WorkbenchToolbar({
               >
                 <div className="uil-locate-group-label">{t("settings-ui-layout.tools_menu_title")}</div>
 
-                {preset.available && (
+                {template.available && (
                   <button
                     type="button"
                     role="menuitem"
                     className="uil-locate-item uil-tools-item"
-                    data-testid="uil-preset-trigger"
-                    data-preset-id={preset.presetId}
-                    disabled={!canWritePlacements || busy}
-                    title={t("settings-ui-layout.preset_compact_focus_hint")}
+                    data-testid="uil-template-diff-trigger"
                     onClick={() => {
                       closeMenu("tools");
-                      preset.expand();
+                      onOpenTemplateDiff();
                     }}
                   >
-                    <Icon name="sparkles" size={13} stroke={1.85} className="uil-menu-item-icon" />
-                    <span className="uil-locate-item-label">{t("settings-ui-layout.preset_compact_focus_trigger")}</span>
+                    <Icon name="columns" size={13} stroke={1.85} className="uil-menu-item-icon" />
+                    <span className="uil-locate-item-label">{t("settings-ui-layout.template_diff_title")}</span>
                   </button>
                 )}
 
@@ -561,25 +548,6 @@ export function WorkbenchToolbar({
                   <Icon name="upload" size={13} stroke={1.85} className="uil-menu-item-icon" />
                   <span className="uil-locate-item-label">{t("settings-ui-layout.transfer_import_menu")}</span>
                 </button>
-
-                <div className="uil-menu-sep" role="separator" />
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="uil-locate-item uil-tools-item uil-tools-item-danger uil-restore-all-btn"
-                  data-testid="uil-restore-all-trigger"
-                  disabled={!resetPlan.hasAnyCustomized || busy}
-                  title={
-                    resetPlan.hasAnyCustomized
-                      ? t("settings-ui-layout.restore_all_title", { scope: editingLabel })
-                      : t("settings-ui-layout.restore_all_already_default")
-                  }
-                  onClick={openRestoreDialog}
-                >
-                  <Icon name="rotateLeft" size={13} stroke={1.85} className="uil-menu-item-icon" />
-                  <span className="uil-locate-item-label">{t("settings-ui-layout.restore_all_trigger")}</span>
-                </button>
               </div>
             )}
 
@@ -637,23 +605,6 @@ export function WorkbenchToolbar({
               />
             )}
 
-            {restoreOpen && (
-              <RestoreAllDialog
-                effectiveScope={effectiveScope}
-                assistantName={assistantName}
-                alignRight={restoreAlignRight}
-                resetPlan={resetPlan}
-                canConfirmRestoreAll={canConfirmRestoreAll}
-                restoreIncludePrivate={restoreIncludePrivate}
-                setRestoreIncludePrivate={setRestoreIncludePrivate}
-                restoreIncludeSidebar={restoreIncludeSidebar}
-                setRestoreIncludeSidebar={setRestoreIncludeSidebar}
-                restoreIncludeOverview={restoreIncludeOverview}
-                setRestoreIncludeOverview={setRestoreIncludeOverview}
-                onConfirmRestoreAll={() => void handleConfirmRestoreAll()}
-                onClose={() => closeMenu("restore")}
-              />
-            )}
           </div>
 
           {/* 5. Fullscreen right inspector collapse/expand toggle */}

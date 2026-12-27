@@ -248,7 +248,7 @@ export function ModelPill({
           short={short}
           modelOnly={modelOnly}
           engine={shown.engine}
-          className={cx("min-w-0 shrink-[1000] truncate text-ink @max-[600px]/composer:max-w-[108px]", ULTRA_HIDDEN)}
+          className={cx("min-w-0 shrink-[1000] truncate text-ink @max-[600px]/composer:max-w-[108px]", !modelOnly && ULTRA_HIDDEN)}
         />
       )}
       {direct && (

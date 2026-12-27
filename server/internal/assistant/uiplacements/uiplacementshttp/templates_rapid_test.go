@@ -370,7 +370,8 @@ func TestSwitchingShowsTheTemplateAndKeepsEverythingElse(t *testing.T) {
 	})
 }
 
-// The edit an older Web client builds from the answer it sees must change that one leaf and nothing else.
+// The edit an older Web client builds from the answer it sees must change that one leaf and nothing else. An edit that
+// writes the value already shown changes nothing, so it leaves the template and the custom arrangement where they are.
 func TestFirstEditStartsFromTheTemplateAndUndoRestoresTheRow(t *testing.T) {
 	t.Parallel()
 	rapid.Check(t, func(rt *rapid.T) {
@@ -379,7 +380,7 @@ func TestFirstEditStartsFromTheTemplateAndUndoRestoresTheRow(t *testing.T) {
 		if rejection := m.switchTo(template); rejection != nil {
 			rt.Fatalf("switch rejected: %+v", rejection)
 		}
-		image, native := m.raw, m.native()
+		image, native, had := m.raw, m.native(), m.templates()
 		seen := m.state(w.UIPlacementHostWeb)
 		want := arrangement(seen.Resolved)
 		target := rapid.SampledFrom(offeredAt(m.view.recommendation, rapid.SampledFrom(webWidths).Draw(rt, "width"))).Draw(rt, "target")
@@ -396,7 +397,34 @@ func TestFirstEditStartsFromTheTemplateAndUndoRestoresTheRow(t *testing.T) {
 		} else if len(choice.Slots) != 0 && rapid.Bool().Draw(rt, "edit slot") {
 			op = w.UIPlacementOp{Op: w.UIPlacementOpSetSlot, Target: &target, Slot: rapid.SampledFrom(choice.Slots).Draw(rt, "slot")}
 		}
+		if rapid.IntRange(0, 3).Draw(rt, "same value") == 0 {
+			for _, bucket := range seen.Resolved {
+				if bucket.Scope != target.Scope || bucket.RegionID != target.RegionID || bucket.Mount != "" {
+					continue
+				}
+				for _, entry := range bucket.Entries {
+					if entry.ID == target.ID && (len(choice.Visibilities) == 0 || slices.Contains(choice.Visibilities, entry.Visibility)) {
+						op = w.UIPlacementOp{Op: w.UIPlacementOpSetVisibility, Target: &target, Visibility: entry.Visibility}
+					}
+				}
+			}
+		}
 		record := m.setAsWebClient(op)
+		if difference(leavesOf(edited(want, seen.Resolved, op)), leavesOf(want)) == "" {
+			if diff := difference(arrangement(m.state(w.UIPlacementHostWeb).Resolved), want); diff != "" {
+				rt.Fatalf("writing the shown value with %+v changed:\n%s", op, diff)
+			}
+			if got := m.templates(); got.Mode != template || got.HasCustom != had.HasCustom {
+				rt.Fatalf("writing the shown value with %+v: %+v, had %+v", op, got, had)
+			}
+			if record.Receipt.ProtectedUndo != nil || !reflect.DeepEqual(m.native(), native) {
+				rt.Fatal("a write that changed nothing left an undo or reached a native layout")
+			}
+			if !reflect.DeepEqual(webChoices(rt, m.raw), webChoices(rt, image)) {
+				rt.Fatal("a write that changed nothing rewrote the custom arrangement")
+			}
+			return
+		}
 		if len(m.member("web_template")) != 0 {
 			rt.Fatal("the edit left the template on")
 		}
@@ -453,20 +481,62 @@ func edited(shown map[string]any, buckets []w.UIPlacementResolvedBucket, op w.UI
 }
 
 // leavesOf keys the values by entry and mount alone. Accepting the first composer status entry folds the status bar
-// into the composer region, as it always has, which moves values between two buckets without changing any.
+// into the composer region, as it always has, which moves values between two buckets without changing any. The order of
+// those two buckets is therefore compared per side of the composer, which is what a client draws.
 func leavesOf(shown map[string]any) map[string]any {
+	const status, actions = " core/composer.status-bar ", " core/composer.actions "
 	out := map[string]any{}
 	for key, value := range shown {
-		if strings.HasSuffix(key, " order") {
-			continue
-		}
-		if strings.Contains(key, " core/composer.status-bar ") {
+		if strings.Contains(key, status) {
 			if _, entry := value.(shownLeaf); !entry {
 				continue
 			}
-			key = strings.Replace(key, " core/composer.status-bar ", " core/composer.actions ", 1)
+			key = strings.Replace(key, status, actions, 1)
 		}
-		out[key] = value
+		if !strings.HasSuffix(key, actions+" order") {
+			out[key] = value
+		}
+	}
+	for _, scope := range webWidths {
+		ids := func(region string) []string {
+			order, _ := shown[scope.String()+region+" order"].(string)
+			return strings.Fields(order)
+		}
+		sided := func(ids []string, left bool) {
+			for _, id := range ids {
+				leaf, ok := out[scope.String()+actions+" "+id].(shownLeaf)
+				if !ok || left != (leaf.Slot == "in-composer-left") {
+					continue
+				}
+				side := scope.String() + actions + "side " + leaf.Slot.String()
+				before, _ := out[side].(string)
+				out[side] = before + " " + id
+			}
+		}
+		// A status entry on the left follows the controls there, elsewhere it comes first.
+		sided(slices.Concat(ids(actions), ids(status)), true)
+		sided(slices.Concat(ids(status), ids(actions)), false)
+	}
+	return out
+}
+
+// webChoices are the stored buckets at the Web scopes, whatever their place in the row.
+func webChoices(t rapid.TB, raw json.RawMessage) map[string]any {
+	var row map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &row); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]any{}
+	for _, sheet := range []string{"baseline", "overrides"} {
+		var buckets []map[string]any
+		if err := json.Unmarshal(row[sheet], &buckets); err != nil {
+			t.Fatal(err)
+		}
+		for _, bucket := range buckets {
+			if scope := fmt.Sprint(bucket["scope"]); strings.HasPrefix(scope, "web:") {
+				out[fmt.Sprint(sheet, scope, bucket["region_id"])] = bucket
+			}
+		}
 	}
 	return out
 }

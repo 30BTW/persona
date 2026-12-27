@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { placeEntries } from "../../test/placed-entries";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -185,6 +186,7 @@ afterEach(() => {
 
 describe("Inbox dual header actions, list entries, and personal to-do sections (#22810 P4-20d)", () => {
   it("shows parallel Link task and Add to to-dos buttons on InboxDetail and hides Add to to-dos when personal-todos is off", async () => {
+    placeEntries({ "core/inbox.link-task": "pinned", "core/inbox.create-todo": "pinned" });
     publishWorkspaceRoster(true);
 
     // Home assistant: both tasks_inbox_v1 and personal-todos enabled

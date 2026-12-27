@@ -154,6 +154,30 @@ export function findResolvedRegion(
   );
 }
 
+/** `spec` with the defaults and order `hub` releases, for a hub whose release differs from this build's. */
+export function asReleasedBy<ID extends string>(
+  spec: ReleasedRegionSpec<ID>,
+  hub: ResolvedUIPlacementRegion | undefined,
+): ReleasedRegionSpec<ID> {
+  if (!hub) return spec;
+  const theirs = new Map(hub.entries.map((entry) => [entry.id as string, entry]));
+  const ours = new Map(spec.entries.map((entry) => [entry.id, entry]));
+  return {
+    ...spec,
+    entries: orderPlacementGroup([...ours.keys()], theirs).map((id) => {
+      const own = ours.get(id)!;
+      const entry = theirs.get(id);
+      // The place and look stand in where nobody chose one, so they are the hub's even for an accepted entry.
+      return entry ? {
+        ...own,
+        visibility: entry.source === "released" ? entry.visibility : own.visibility,
+        slot: entry.slot ?? own.slot,
+        variant: entry.variant ?? own.variant,
+      } : own;
+    }),
+  };
+}
+
 function overriddenEntryIds(
   placements: PublicPlacements | undefined,
   scope: string,

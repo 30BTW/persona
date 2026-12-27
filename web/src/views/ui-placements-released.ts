@@ -59,6 +59,8 @@ import {
   NAV_FULLSCREEN,
   NAV_OPEN_SPLIT,
   NAV_SEARCH_CHATS,
+  NAV_SIDEBAR_AGENTS_PINNED_CHIP,
+  NAV_SIDEBAR_HISTORY,
   NAV_SIDEBAR_SPACES,
   NAV_SIDEBAR_USAGE,
   NAV_THEME,
@@ -106,12 +108,19 @@ export function releasedConversationChromeSpec(): ReleasedRegionSpec<Conversatio
 }
 
 export function releasedComposerActionsSpec(): ReleasedRegionSpec<ComposerActionEntryID> {
-  return releasedSpecFromDefaults(
-    COMPOSER_ACTIONS_REGION,
-    "overflow",
-    COMPOSER_ACTIONS_ENTRY_IDS,
-    COMPOSER_ACTIONS_DEFAULTS,
-  );
+  const looks: Partial<Record<ComposerActionEntryID, Pick<ReleasedEntrySpec, "slot" | "variant">>> = {
+    "core/composer.open-attachments": { slot: "in-composer-left" },
+    "core/composer.permission-mode": { slot: "in-composer-left", variant: "label" },
+    "core/composer.model": { variant: "model" },
+    "core/composer.context-meter": { variant: "ring" },
+  };
+  return {
+    regionId: COMPOSER_ACTIONS_REGION,
+    countRule: "overflow",
+    entries: COMPOSER_ACTIONS_ENTRY_IDS.map((id) => ({
+      id, visibility: COMPOSER_ACTIONS_DEFAULTS[id], slot: "in-composer-right", ...looks[id],
+    })),
+  };
 }
 
 export function releasedComposerStatusBarSpec(): ReleasedRegionSpec<ComposerStatusBarEntryID> {
@@ -119,9 +128,9 @@ export function releasedComposerStatusBarSpec(): ReleasedRegionSpec<ComposerStat
     regionId: COMPOSER_STATUS_BAR_REGION,
     countRule: "overflow",
     entries: [
-      { id: COMPOSER_STATUS_SOURCE, visibility: "pinned" },
-      { id: COMPOSER_STATUS_WORKSPACE, visibility: "pinned" },
-      { id: COMPOSER_STATUS_QUOTA, visibility: "pinned" },
+      { id: COMPOSER_STATUS_SOURCE, visibility: "hidden", slot: "bottom-bar", variant: "label" },
+      { id: COMPOSER_STATUS_WORKSPACE, visibility: "pinned", slot: "in-composer-left", variant: "branch" },
+      { id: COMPOSER_STATUS_QUOTA, visibility: "hidden", slot: "bottom-bar", variant: "summary" },
     ],
   };
 }
@@ -231,16 +240,14 @@ export function releasedSidebarConversationsSpec(): ReleasedRegionSpec<SidebarCo
 }
 
 export function releasedSidebarAgentsSpec(): ReleasedRegionSpec<SidebarAgentsEntryID> {
-  // On Web, the original 9 sidebar-agents entries shipped visible before adoption (including mark-all-seen & archives),
-  // while newly introduced opt-in entries (core/navigation.sidebar-agents-snoozed) start hidden by default (#44352).
+  // Web shows archives and mark-all-seen without anyone accepting them, unlike the recommendation. The pinned chip, the
+  // history (#44011) and the snoozed Agents (#44352) start hidden.
   const ids = Object.keys(sidebarAgentsPlacementBinding.entries) as readonly SidebarAgentsEntryID[];
+  const hidden = new Set<SidebarAgentsEntryID>([NAV_SIDEBAR_AGENTS_PINNED_CHIP, NAV_SIDEBAR_HISTORY, "core/navigation.sidebar-agents-snoozed"]);
   return {
     regionId: SIDEBAR_AGENTS_REGION,
     countRule: "none",
-    entries: ids.map((id) => ({
-      id,
-      visibility: id === "core/navigation.sidebar-agents-snoozed" ? "hidden" : "pinned",
-    })),
+    entries: ids.map((id) => ({ id, visibility: hidden.has(id) ? "hidden" : "pinned" })),
   };
 }
 

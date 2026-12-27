@@ -315,7 +315,6 @@ it("disables list-member and mutation action gates and Header menu entries for u
     expect(fullMenuText).not.toContain(forbidden);
   }
   expect(fullMenuText).toContain(t("chat-chatview.session_info"));
-  expect(fullMenuText).toContain(t("chat-chatview.copy_session_id"));
 
   // 3. Real ChatView + Header overflow menu render for unlisted Assistant session (direction leader).
   requestedUrls.length = 0;
@@ -356,7 +355,6 @@ it("disables list-member and mutation action gates and Header menu entries for u
     expect(asstFullText).not.toContain(forbidden);
   }
   expect(asstFullText).toContain(t("chat-chatview.session_info"));
-  expect(asstFullText).toContain(t("chat-chatview.copy_session_id"));
 
   // 4. Cold start (unloaded non-main session) fails closed on locate-in-sidebar.
   act(() => {
@@ -523,7 +521,6 @@ it("gates Header, ActiveChatView controls, and probes across Agent (inPage), Ass
     expect(agentFullMenu).not.toContain(forbidden);
   }
   expect(agentFullMenu).toContain(t("chat-chatview.session_info"));
-  expect(agentFullMenu).toContain(t("chat-chatview.copy_session_id"));
   expect(agentFullMenu).toContain(t("chat-chatview.export"));
 
   // 2. Assistant (direction leader) resolves detail.missing: no pills, picker, checkpoint, or mutation menu items.
@@ -575,7 +572,6 @@ it("gates Header, ActiveChatView controls, and probes across Agent (inPage), Ass
     expect(asstFullText).not.toContain(forbidden);
   }
   expect(asstFullText).toContain(t("chat-chatview.session_info"));
-  expect(asstFullText).toContain(t("chat-chatview.copy_session_id"));
   expect(asstFullText).toContain(t("chat-chatview.export"));
 
   // 3. known -> detail.missing transition: previously listed row with rich capabilities & banners closes immediately.
@@ -666,7 +662,6 @@ it("gates Header, ActiveChatView controls, and probes across Agent (inPage), Ass
     expect(afterFull).not.toContain(forbidden);
   }
   expect(afterFull).toContain(t("chat-chatview.session_info"));
-  expect(afterFull).toContain(t("chat-chatview.copy_session_id"));
   expect(afterFull).toContain(t("chat-chatview.export"));
 });
 

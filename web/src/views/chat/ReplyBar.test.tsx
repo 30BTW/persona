@@ -3,6 +3,7 @@
 // stay with an open ⋯. Copy message turns into ✓ until the next hover.
 // SegmentView gives it to a finished turn's last reply only: never narration in a work summary, nor words still coming.
 // After the time, what the exchange cost or its tokens (#5426), with cindy's usage card or tooltip.
+import { placeEntries } from "../../test/placed-entries";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -223,6 +224,9 @@ const cardLines = () => card()?.textContent?.split("\n");
 const part = (name: string) => card()?.querySelector(`[data-usage-${name}]`)?.textContent ?? "";
 
 describe("what the exchange cost, after the time", () => {
+  // The long form; the short one is the default (#44011).
+  beforeEach(() => void placeEntries({ "core/message.turn-usage": { variant: "summary" } }));
+
   it("says what it is worth, after the time, and opens cindy's card 250 ms into a hover", async () => {
     await draw({ usage: OPUS_TURN, usageMs: 65_000 });
     expect(catalog).toHaveBeenCalledExactlyOnceWith("/launchers/catalog", expect.objectContaining({ method: "POST", json: { ids: ["claude-opus-5-5"] } }));

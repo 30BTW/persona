@@ -8,6 +8,7 @@
 // glyph an extension's page can name: an extension may name any icon of the vocabulary for its nav_page. Every
 // History row, the sidebar's (in either place) and the phone's Agents page's, draws HISTORY_ICON. The pages used now and
 // then (Scheduled tasks, Knowledge, Machines, Settings) are rows of the head's assistant menu, so their glyphs are read there.
+import { showFullSidebar } from "../test/placed-entries";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -140,6 +141,7 @@ function clashes(entries: Record<string, string | undefined>) {
 }
 
 beforeEach(() => {
+  showFullSidebar();
   localStorage.clear();
   resetLocalEnabledNavPages();
   restoreLocalEnabledNavPages(["home", "inbox", "messages", "starred", "workspace-board", "todos", "review-center", "tasks", "routines", "kb", "machines", "published", "settings", ...MODULE_PAGES]);

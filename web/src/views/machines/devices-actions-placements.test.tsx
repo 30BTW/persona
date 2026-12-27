@@ -120,10 +120,9 @@ describe("core/devices.actions projection & runtime wiring", () => {
     const unadopted = projectDevicesActions(makePlacements({ adopted: false }), "regular");
     const adopted = projectDevicesActions(makePlacements(), "regular");
 
-    for (const res of [legacy, unadopted, adopted]) {
+    for (const res of [legacy, unadopted]) {
       expect(res.pinned).toEqual([
         DEVICES_VIEW_MODE,
-        DEVICES_LOAD_DEFINITION,
         DEVICES_ADD_COMPUTER,
         DEVICES_COPY_SETUP,
         DEVICES_SHARE_SETUP,
@@ -131,8 +130,11 @@ describe("core/devices.actions projection & runtime wiring", () => {
         DEVICES_PAIRED_DEVICES,
       ]);
       expect(res.more).toEqual([]);
-      expect(res.hidden.size).toBe(0);
+      expect([...res.hidden]).toEqual([DEVICES_LOAD_DEFINITION]);
     }
+    // Accepted before #44011: what was accepted stays.
+    expect(adopted.pinned).toContain(DEVICES_LOAD_DEFINITION);
+    expect(adopted.hidden.size).toBe(0);
   });
 
   it("applies visibility overrides, ordering, and limit overflow", () => {

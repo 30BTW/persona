@@ -5,6 +5,7 @@
 // its `running`, #6626), then "最近", the newest of the user's other chats
 // (#4873; 5 by default, a setting, with Show more, #5146; the scheduled tasks' chats stay out of it, #6228); every chat is under 全部对话. The hub's `directions` message makes an open sidebar read the tree
 // again (a leader made or ended anywhere).
+import { showFullSidebar } from "../test/placed-entries";
 import { act } from "react";
 import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
@@ -73,6 +74,7 @@ const recentHeading = () => [...host.querySelectorAll<HTMLButtonElement>('[role=
 const recentHelp = () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("ui-atoms.about", { name: t("sidebar.recent_chats") })}"]`);
 
 beforeEach(() => {
+  showFullSidebar();
   localStorage.clear();
   writeSidebarDerivedNav(false);
   conversations = base;
@@ -435,6 +437,7 @@ describe("the leader conversations in the sidebar", () => {
     });
 
     it("lists as many as the setting says", async () => {
+      showFullSidebar("not_ready");
       setRecentCount(10);
       await renderSidebar();
       expect(rowIds()).toEqual(["lead-a", "lead-b", ...own.slice(0, 10)]);
@@ -464,6 +467,7 @@ describe("the leader conversations in the sidebar", () => {
 
     it("lists a working or unread chat once, the open one too, and only the count with the setting's number (#28535)", async () => {
       withStates({ c12: unread, c11: working });
+      showFullSidebar("not_ready");
       setRecentCount(10);
       await renderSidebar({ name: "persona", sid: "c12" });
       expect(rowIds()).toEqual(["lead-a", "lead-b", ...own.slice(0, 10), "c12", "c11"]);
@@ -594,6 +598,7 @@ describe("the leader conversations in the sidebar", () => {
 
     it("has no Show more when the count covers every Recent chat", async () => {
       conversations = [...base, ...older.slice(0, 13)];
+      showFullSidebar("not_ready");
       setRecentCount(25);
       await renderSidebar();
       expect(rowIds()).toHaveLength(2 + 15);

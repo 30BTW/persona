@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Regression tests for waiting-count alignment across Overview, Main Chat, To-dos badge, visible direction rows,
 // and the sidebar "Persona chats" section header using synthetic direction fixtures.
+import { showFullSidebar } from "../test/placed-entries";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -76,6 +77,7 @@ const flush = async () => {
 };
 
 beforeEach(async () => {
+  showFullSidebar();
   localStorage.clear();
   FakeSocket.last = undefined;
   vi.stubGlobal("WebSocket", FakeSocket);

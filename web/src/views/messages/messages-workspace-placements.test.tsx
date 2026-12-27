@@ -128,17 +128,18 @@ describe("core/messages.workspace-toolbar projection & runtime wiring", () => {
     const unadopted = projectMessagesWorkspaceToolbar(makePlacements({ adopted: false }), "regular");
     const adopted = projectMessagesWorkspaceToolbar(makePlacements(), "regular");
 
-    for (const res of [legacy, unadopted, adopted]) {
+    for (const res of [legacy, unadopted]) {
       expect(res.headerPinned).toEqual([
         MESSAGES_PIN,
-        MESSAGES_REFRESH,
         MESSAGES_NEW_COLLABORATION,
         MESSAGES_SETTINGS,
       ]);
-      expect(res.headerMore).toEqual([]);
+      expect(res.headerMore).toEqual([MESSAGES_REFRESH]);
       expect(res.visibility[MESSAGES_COLLABORATION_MENTIONS]).toBe("pinned");
       expect(res.visibility[MESSAGES_COLLABORATION_QUARANTINE]).toBe("pinned");
     }
+    // Accepted before #44011: what was accepted stays.
+    expect(adopted.headerPinned).toEqual([MESSAGES_PIN, MESSAGES_REFRESH, MESSAGES_NEW_COLLABORATION, MESSAGES_SETTINGS]);
   });
 
   it("reorders and tucks header actions and applies limit overflow", () => {

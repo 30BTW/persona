@@ -396,7 +396,7 @@ export function TimelineTakeoverDialog({
               onClick={() => onConfirm(keepInactive)}
             >
               {busy
-                ? t("settings-ui-layout.preset_applying")
+                ? t("settings-ui-layout.plan_applying")
                 : t("settings-ui-layout.tl_takeover_confirm_btn")}
             </button>
           </div>

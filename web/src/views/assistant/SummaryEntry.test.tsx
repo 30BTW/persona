@@ -3,6 +3,7 @@
 // is the row's last entry, Summary, with the hub's entry_count and a "new" mark while the hub says needs_look; it opens
 // in a tray holding the card, and opening it tells the hub (`opened`, #24076). In the transcript it is one line that
 // opens the same tray.
+import { FULL_TASK_TRAY, placeEntries } from "../../test/placed-entries";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,6 +50,7 @@ const keys = () => [...host.querySelectorAll<HTMLButtonElement>("[data-assistant
 const tray = () => host.querySelector<HTMLElement>("[data-tray-summary]");
 
 beforeEach(() => {
+  placeEntries(FULL_TASK_TRAY);
   posts = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") posts.push({ path: String(url), body: JSON.parse(String(init.body ?? "{}")) });

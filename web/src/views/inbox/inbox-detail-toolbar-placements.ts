@@ -45,7 +45,7 @@ const HEADER_ENTRY_IDS = new Set<string>([
 export const inboxDetailToolbarPlacementBinding = {
   region: INBOX_DETAIL_TOOLBAR_REGION,
   entries: {
-    [INBOX_LINK_TASK]: { defaultVisibility: "pinned" as UIPlacementVisibility, compactVisibility: "more" as UIPlacementVisibility },
+    [INBOX_LINK_TASK]: { defaultVisibility: "more" as UIPlacementVisibility },
     [INBOX_CREATE_TODO]: { defaultVisibility: "pinned" as UIPlacementVisibility, compactVisibility: "more" as UIPlacementVisibility },
     [INBOX_OPEN_SOURCE]: { defaultVisibility: "more" as UIPlacementVisibility },
     [INBOX_HAND_OFF]: { defaultVisibility: "more" as UIPlacementVisibility },

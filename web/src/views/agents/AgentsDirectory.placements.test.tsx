@@ -190,7 +190,7 @@ describe("core/agents.directory-actions projection", () => {
     expect(liveReg.live).toBe(true);
     expect(liveReg.toolbarOrder).toEqual([AGENTS_DIR_TERMINAL_HISTORY, AGENTS_DIR_NEW_AGENT]);
     expect(liveReg.groupingVisibility).toBe("pinned");
-    expect(liveReg.sortVisibility).toBe("pinned");
+    expect(liveReg.sortVisibility).toBe("more");
     expect(liveReg.styleVisibility).toBe("more");
     expect(liveReg.showNewInGroup).toBe(true);
     expect(liveReg.showGroupActions).toBe(true);

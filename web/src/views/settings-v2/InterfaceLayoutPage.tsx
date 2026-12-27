@@ -27,10 +27,9 @@ const ServerOverallAdoptionDialog = lazyPage(() =>
   import("./layout-workbench/ServerPlanDialogs").then((m) => m.ServerOverallAdoptionDialog),
 );
 
-const ServerPresetApplyDialog = lazyPage(() =>
-  import("./layout-workbench/ServerPlanDialogs").then((m) => m.ServerPresetApplyDialog),
+const TemplateDiffDialog = lazyPage(() =>
+  import("./layout-workbench/TemplateDiffDialog").then((m) => m.TemplateDiffDialog),
 );
-
 const LayoutTransferDialog = lazyPage(() =>
   import("./layout-workbench/LayoutTransferDialog").then((m) => m.LayoutTransferDialog),
 );
@@ -48,7 +47,8 @@ export type { InterfaceLayoutPageProps } from "./layout-workbench/useWorkbenchNa
 export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
   const controller = useWorkbenchController({ onNavigate });
   const [transferMode, setTransferMode] = useState<LayoutTransferMode | null>(null);
-  const { navigation, layout, sidebar, restore, status, undo, adoption, overallAdoption, preset, timelineTakeover, edits } = controller;
+  const [templateDiffOpen, setTemplateDiffOpen] = useState(false);
+  const { navigation, layout, sidebar, restore, status, undo, adoption, overallAdoption, timelineTakeover, edits } = controller;
   const {
     formFactor,
     scene,
@@ -126,6 +126,7 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
       onStepZoom={stepZoom}
       onResetView={resetView}
       onOpenTransfer={setTransferMode}
+      onOpenTemplateDiff={() => setTemplateDiffOpen(true)}
     />
   );
 
@@ -259,26 +260,6 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
           </Suspense>,
           document.body,
         )}
-      {preset.open && typeof document !== "undefined" &&
-        createPortal(
-          <Suspense fallback={null}>
-            <ServerPresetApplyDialog
-              serverPlan={preset.serverPlan}
-              loading={preset.loading}
-              loadError={preset.loadError}
-              regionsById={regionsById}
-              scope={layout.effectiveScope}
-              presetId={preset.presetId}
-              canWrite={canWritePlacements}
-              busy={status.busy}
-              conflictNotice={preset.conflictNotice}
-              onConfirmServerPlan={(plan, selectedKeys) => void preset.confirmServerPlan(plan, selectedKeys)}
-              onRetryLoad={preset.retryLoad}
-              onCancel={preset.closePreview}
-            />
-          </Suspense>,
-          document.body,
-        )}
       {timelineTakeover.pending && layout.snapshot && typeof document !== "undefined" &&
         createPortal(
           <Suspense fallback={null}>
@@ -292,6 +273,13 @@ export function InterfaceLayoutPage({ onNavigate }: InterfaceLayoutPageProps) {
               onConfirm={(keepInactive) => void timelineTakeover.confirm(keepInactive)}
               onCancel={timelineTakeover.cancel}
             />
+          </Suspense>,
+          document.body,
+        )}
+      {templateDiffOpen && controller.template.available && typeof document !== "undefined" &&
+        createPortal(
+          <Suspense fallback={null}>
+            <TemplateDiffDialog scope={navigation.effectiveScope} onClose={() => setTemplateDiffOpen(false)} />
           </Suspense>,
           document.body,
         )}

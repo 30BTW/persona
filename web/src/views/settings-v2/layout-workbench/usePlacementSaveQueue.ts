@@ -13,7 +13,8 @@ function isPinnedRevisionEdit(op: UIPlacementEdit): boolean {
 /** Move an edit built before its predecessor was saved onto the revision that save returned. An undo, server plan
  * apply, or timeline takeover keeps the revision it was previewed against so stale writes are always rejected. */
 function rebaseEdit(op: UIPlacementEdit, revision: UIPlacementRevision): UIPlacementEdit {
-  return op.op === "adopt_recommendation" || op.op === "adopt_timeline_baseline" ? { ...op, revision } : op;
+  return op.op === "adopt_recommendation" || op.op === "adopt_timeline_baseline" || op.op === "switch_template"
+    ? { ...op, revision } : op;
 }
 
 /** The control an edit belongs to: a timeline class or leaf, an entry, or a whole region (order, limit, style). */

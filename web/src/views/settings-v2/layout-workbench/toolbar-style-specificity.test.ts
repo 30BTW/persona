@@ -3,9 +3,8 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const SETTINGS_V2_DIR = resolve(__dirname, "..");
-const STYLES_DIR = resolve(__dirname, "styles");
 
-describe("interface-layout modular CSS & Restore All hover specificity (PR #30112 P3)", () => {
+describe("interface-layout modular CSS", () => {
   it("loads all six modular workbench stylesheets in strict cascade order", () => {
     const manifest = readFileSync(resolve(SETTINGS_V2_DIR, "interface-layout.css"), "utf-8");
     const imports = [...manifest.matchAll(/@import\s+"([^"]+)";/g)].map((m) => m[1]);
@@ -24,10 +23,4 @@ describe("interface-layout modular CSS & Restore All hover specificity (PR #3011
     }
   });
 
-  it("gives Restore All hover red text higher specificity than generic tools menu item hover", () => {
-    const toolbarCss = readFileSync(resolve(STYLES_DIR, "toolbar.css"), "utf-8");
-    expect(toolbarCss).toMatch(
-      /\.uil-tools-menu\s+\.uil-locate-item\.uil-tools-item-danger:hover:not\(:disabled\)[^{]*\{[^}]*color:\s*var\(--red\);/s,
-    );
-  });
 });

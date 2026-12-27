@@ -496,7 +496,7 @@ describe("WorkbenchToolbar & WorkbenchSearch secondary scene integration", () =>
     const { navigation, layout, sidebar } = controller;
     return (
       <div ref={navigation.workbenchRef}>
-        <WorkbenchToolbar controller={controller} />
+        <WorkbenchToolbar controller={controller} onOpenTemplateDiff={() => {}} />
         <div data-testid="active-scene">{navigation.scene}</div>
         <InterfaceLayoutPreview
           assistantName={layout.assistantName}

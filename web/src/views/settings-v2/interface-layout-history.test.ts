@@ -41,8 +41,6 @@ import {
   type LayoutHistoryPayload,
   type LayoutHistoryTimelineState,
 } from "./interface-layout-history";
-import { buildScopeResetPlan } from "./interface-layout-model";
-import { WORKBENCH_REGIONS } from "./interface-layout-catalog";
 
 function makeMemoryStorage(opts?: { throwOnGet?: boolean; maxBytes?: number; blockSet?: boolean }): Storage {
   const map = new Map<string, string>();
@@ -783,7 +781,6 @@ describe("interface-layout-history store & anti-churn coalescing", () => {
       },
     ]);
 
-    // 4. buildScopeResetPlan aggregates all customized public regions in one atomic batch & isolates private/sidebar/overview.
     const customizedPrivate = makePrivateSnapshot([
       {
         region_id: COMPOSER_SAVED_PROMPTS_REGION,
@@ -791,25 +788,7 @@ describe("interface-layout-history store & anti-churn coalescing", () => {
         entries: [{ id: p1, visibility: "pinned" }],
       },
     ]);
-    const plan = buildScopeResetPlan({
-      regions: WORKBENCH_REGIONS,
-      publicSnapshot: customizedPublic,
-      canWritePublic: true,
-      privateSnapshot: customizedPrivate,
-      canWritePrivate: true,
-      privateItemIds: [p1],
-      scope,
-      sidebarCustomized: true,
-      overviewCustomized: true,
-    });
-    expect(plan.publicRegionCount).toBe(2);
-    expect(plan.publicOverrideCount).toBe(6);
-    expect(plan.privateOverrideCount).toBe(1);
-    expect(plan.sidebarCustomized).toBe(true);
-    expect(plan.overviewCustomized).toBe(true);
-    expect(plan.hasAnyCustomized).toBe(true);
-
-    // 5. Payload capture + summary report exact region & override counts.
+    // 4. Payload capture + summary report exact region & override counts.
     const captured = captureLayoutHistoryPayload({
       publicSnapshot: customizedPublic,
       privateSnapshot: customizedPrivate,

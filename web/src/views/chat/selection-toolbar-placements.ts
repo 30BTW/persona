@@ -17,7 +17,7 @@ export const SELECTION_TOOLBAR_DEFAULTS: Readonly<Record<SelectionToolbarEntryID
   "core/message.selection-share": "pinned",
   "core/message.selection-translate": "pinned",
   "core/message.selection-ask-on-side": "pinned",
-  "core/message.selection-add-image": "pinned",
+  "core/message.selection-add-image": "hidden",
 };
 
 export const SELECTION_TOOLBAR_ENTRY_IDS = Object.keys(SELECTION_TOOLBAR_DEFAULTS) as readonly SelectionToolbarEntryID[];
@@ -50,7 +50,7 @@ const BUNDLED_FALLBACK: ResolvedSelectionToolbarPlacements = {
   live: false,
   visibility: SELECTION_TOOLBAR_DEFAULTS,
   order: SELECTION_TOOLBAR_ENTRY_IDS,
-  visible: SELECTION_TOOLBAR_ENTRY_IDS,
+  visible: SELECTION_TOOLBAR_ENTRY_IDS.filter((id) => SELECTION_TOOLBAR_DEFAULTS[id] !== "hidden"),
 };
 
 /** Resolve `core/message.selection-toolbar` for the active Web form factor (`web:regular` / `web:compact`). */

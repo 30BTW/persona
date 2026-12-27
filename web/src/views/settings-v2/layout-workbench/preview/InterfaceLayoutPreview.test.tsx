@@ -13,7 +13,7 @@ import {
 import { COMPOSER_ACTIONS_ENTRY_IDS } from "../../../chat/composer-actions-placements";
 import {
   CONVERSATION_FILES, CONVERSATION_FIND, CONVERSATION_HEADER_REGION, CONVERSATION_LOCATE_IN_SIDEBAR,
-  CONVERSATION_NEW_CHAT, CONVERSATION_SESSION_OVERVIEW, CONVERSATION_SHARE, CONVERSATION_TASKS,
+CONVERSATION_SESSION_OVERVIEW, CONVERSATION_SHARE, CONVERSATION_TASKS,
   conversationHeaderPlacementBinding, projectConversationHeaderPlacements, resolveConversationHeaderPlacements,
   type PlacementID,
 } from "../../../chat/conversation-header-placements";
@@ -84,6 +84,11 @@ function renderChat(
   return { snapshot, onSelectItem };
 }
 
+const RELEASED_HIDDEN = new Set([
+  "core/navigation.conversation-row-machine", "core/navigation.conversation-create-direction", "core/navigation.conversation-status-counts",
+  "core/navigation.conversation-row-direction-badge", "core/navigation.conversation-row-origin",
+]);
+
 describe("sidebar conversation placement fidelity", () => {
   const all = Object.keys(sidebarConversationsPlacementBinding.entries);
   const region_id = uIPlacementRegionID(SIDEBAR_CONVERSATIONS_REGION);
@@ -122,16 +127,16 @@ describe("sidebar conversation placement fidelity", () => {
     expect(runtime.sectionOrder).toEqual(sections);
     expect(rows.filter(({ source }) => source === "adoptable").map(({ item }) => item.id))
       .toEqual(all.filter((id) => !adopted.includes(id)));
-    // Unadopted opt-in hidden entries (`conversation-row-machine`, `conversation-create-direction`)
+    // Unadopted entries released hidden
     // stay hidden per WEB_UI_PLACEMENTS_RELEASED even when the test recommendation lists them pinned.
     expect(rows.filter(({ visibility }) => visibility !== "hidden").map(({ item }) => item.id)).toEqual([
       "protected/sidebar.main-chat",
       ...runtime.actions,
-      ...all.slice(2, 5),
+      ...all.slice(2, 5).filter((id) => adopted.includes(id) || !RELEASED_HIDDEN.has(id)),
       ...runtime.sectionOrder,
       ...all.slice(9).filter((id) =>
         adopted.includes(id) ||
-        (id !== "core/navigation.conversation-row-machine" && id !== "core/navigation.conversation-create-direction"),
+        !RELEASED_HIDDEN.has(id),
       ),
     ]);
 
@@ -374,7 +379,6 @@ describe("chat placement fidelity", () => {
       CONVERSATION_LOCATE_IN_SIDEBAR,
       CONVERSATION_SESSION_OVERVIEW,
       CONVERSATION_TASKS,
-      CONVERSATION_NEW_CHAT,
       CONVERSATION_SHARE,
       CONVERSATION_FIND,
       "core/conversation.knowledge",
@@ -389,9 +393,7 @@ describe("chat placement fidelity", () => {
       "core/conversation.new-main",
       "core/conversation.pin",
       "core/conversation.mute",
-      "core/conversation.git",
       "core/conversation.review-changes",
-      "core/conversation.copy-session-id",
       "core/conversation.delete",
       "core/conversation.move-direction",
       "core/conversation.background-activity",
@@ -402,12 +404,16 @@ describe("chat placement fidelity", () => {
     await act(async () => more.click());
     const menuRows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     const headerCatalogItems = WORKBENCH_REGIONS.find((r) => r.id === CONVERSATION_HEADER_REGION)!.items;
-    const expectedMenuLabels = expectedOverflowOrder.map((id) =>
-      t(headerCatalogItems.find((item) => item.id === id)!.titleKey),
-    );
-    expect(menuRows.map((row) => row.textContent)).toEqual(expectedMenuLabels);
+    // The menu groups its rows as the real header menu does: Compact, New topic, Clear and New main chat share one row.
+    const inContextRow = new Set<string>(["compact", "new-segment", "clear", "new-main"].map((id) => `core/conversation.${id}`));
+    const ownRows = expectedOverflowOrder.filter((id) => !inContextRow.has(id))
+      .map((id) => t(headerCatalogItems.find((item) => item.id === id)!.titleKey));
+    const labels = menuRows.map((row) => row.textContent);
+    expect([...labels].sort()).toEqual([...ownRows, t("assistant-assistantchat.context_menu")].sort());
+    expect(labels[0]).toBe(t("settings-ui-layout.item_header_share"));
+    expect(labels.at(-1)).toBe(t("settings-ui-layout.item_header_delete"));
     await act(async () => menuRows[0]!.click());
-    expect(onSelectItem).toHaveBeenCalledWith(CONVERSATION_HEADER_REGION, CONVERSATION_LOCATE_IN_SIDEBAR, more);
+    expect(onSelectItem).toHaveBeenCalledWith(CONVERSATION_HEADER_REGION, CONVERSATION_SHARE, more);
   });
 
   it.each(["core/composer.model", "core/composer.permission-mode"])("offers %s only through + with all other actions hidden", async (control) => {

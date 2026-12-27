@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { setSidebarRowDisplayOption } from "../lib/sidebar-display";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -213,6 +214,7 @@ describe("an extension's conversation is marked with the extension that opened i
   });
 
   it("names the opener in the sidebar hover card while its icon is drawn", async () => {
+    setSidebarRowDisplayOption("originMark", true);
     const s: Session = { machine_id: "hub", session_id: "c1", title: "1105 | 研究 | 群里的需求汇总", cwd: "", status: "idle", assistant: true, origin: "lark_agent", opened_by: "chat-bridge" };
     const props = { k: "j:c1", reg: () => () => {}, hover: () => {}, active: false, to: { name: "persona", sid: "c1" } as const, go: () => () => {}, showState: false };
     const row = () => host.querySelector<HTMLAnchorElement>("a")!;

@@ -14,7 +14,7 @@ import { entryVariantLabelFor } from "./EntryPresentationControls";
 import { indentAnchorLabel } from "./RegionIndentControls";
 import { formatLimitTextFor, visibilityLabelFor } from "./workbenchFormatters";
 
-function formatSlotValue(slot: string): string {
+export function formatSlotValue(slot: string): string {
   if (slot === "in-composer-left") return t("settings-ui-layout.dest_in_composer_left");
   if (slot === "in-composer-right") return t("settings-ui-layout.dest_in_composer_right");
   if (slot === "in-composer") return t("settings-ui-layout.dest_in_composer");

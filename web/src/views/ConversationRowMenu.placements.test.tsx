@@ -344,7 +344,7 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
     // Compact (`web:compact`): rename hidden while regular's pinned/order overrides stay isolated
     placementState.narrow = true;
     const compact = captureItems({ s, main: false, canDelete: true });
-    expect(compact.map((i) => i.key)).toEqual(["open-tab", "archive", "copy", "delete"]);
+    expect(compact.map((i) => i.key)).toEqual(["open-tab", "copy", "archive", "delete"]);
   });
 
   it("closes cleanly without rendering an empty popup when all menu actions are hidden", () => {
@@ -584,9 +584,9 @@ describe("core/navigation.sidebar-conversation-menu projection", () => {
         { key: "rename", divider: false },
         { key: "open-tab", divider: true },
         { key: "archive", divider: false },
-        { key: "group-new", divider: false },
-        { key: "leader", divider: true },
         { key: "mark-read", divider: true },
+        { key: "leader", divider: false },
+        { key: "group-new", divider: false },
         { key: "delete", divider: true },
       ]);
     },

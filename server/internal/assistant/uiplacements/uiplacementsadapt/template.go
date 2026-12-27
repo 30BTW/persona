@@ -3,6 +3,7 @@ package uiplacementsadapt
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/uiplacements"
@@ -99,9 +100,39 @@ func dressed(current Record, row settingshape.Preserving[storedLayout], recommen
 	wire := layoutWire{value: assistantwire.UIPlacementLayout{Owner: stored.Owner.Value()}}
 	uiplacements.Dress(layout, rec, uiplacements.NewTemplate(host, released, sheet, kept)).Accept(&wire)
 	stored.WebTemplate = ""
-	stored.Baseline, stored.Overrides = withoutWeb(stored.Baseline), withoutWeb(stored.Overrides)
+	stored.Baseline, stored.Overrides = undeclaredWeb(stored.Baseline), undeclaredWeb(stored.Overrides)
 	current.Stored, err = json.Marshal(row.With(stored.mergeComposer(wire.value)))
 	return current, err
+}
+
+// undeclaredWeb empties the Web choices of a sheet and keeps what a newer build stored next to them (settingshape). A
+// binding with such members stays bound to no host, which shows the entry at its released place, as Dress does. The
+// template's own values are then merged over these.
+func undeclaredWeb(buckets []settingshape.Preserving[storedBucket]) []settingshape.Preserving[storedBucket] {
+	next := withoutWeb(buckets)
+	for _, bucket := range buckets {
+		old := bucket.Value()
+		if !isWebScope(old.Scope) {
+			continue
+		}
+		empty := storedBucket{Scope: old.Scope, RegionID: old.RegionID}
+		if old.Indent != nil && len(old.Indent.UnknownNames()) != 0 {
+			empty.Indent = new(old.Indent.With(assistantwire.UIPlacementIndent{}))
+		}
+		for _, entry := range old.Entries {
+			kept := storedEntry{ID: entry.Value().ID}
+			if binding := entry.Value().Binding; binding != nil && len(binding.UnknownNames()) != 0 {
+				kept.Binding = new(binding.With(assistantwire.UIPlacementBinding{Hosts: []string{}}))
+			}
+			if kept.Binding != nil || len(entry.UnknownNames()) != 0 {
+				empty.Entries = append(empty.Entries, entry.With(kept))
+			}
+		}
+		if empty.Indent != nil || len(empty.Entries) != 0 || len(bucket.UnknownNames()) != 0 {
+			next = append(next, bucket.With(empty))
+		}
+	}
+	return next
 }
 
 func withoutWeb(buckets []settingshape.Preserving[storedBucket]) []settingshape.Preserving[storedBucket] {
@@ -122,6 +153,52 @@ func (row storedLayout) keepTemplate(before storedLayout) storedLayout {
 	row.Overrides = append(withoutWeb(row.Overrides), onlyWeb(before.Overrides)...)
 	row.WebTemplate = before.WebTemplate
 	return row
+}
+
+// staysOnTemplate settles a write to a Web scope that was decided on the arrangement a template shows. When Web would
+// look exactly as it did, the person has not left the template: the template and the stored Web choices go back where
+// they were, and only what the write did to other scopes and settings remains. image is the stored row before the write,
+// and current is that row as the template shows it.
+func staysOnTemplate(current Record, image json.RawMessage, recommendation assistantwire.UIPlacementRecommendation, row settingshape.Preserving[storedLayout], next storedLayout) (storedLayout, bool, error) {
+	written := current
+	var err error
+	if written.Stored, err = json.Marshal(row.With(next)); err != nil {
+		return next, false, err
+	}
+	_, before, err := webView(current, recommendation)
+	if err != nil {
+		return next, false, err
+	}
+	_, after, err := webView(written, recommendation)
+	if err != nil {
+		return next, false, err
+	}
+	d := decoder{}
+	kept := read(&d, uiplacements.ParseKey(current.Templates.LegacyFoldTarget().ID.String()))
+	if d.err != nil {
+		return next, false, d.err
+	}
+	// The fold is no part of the arrangement, but putting the Web choices back would lose a write to it at a Web scope.
+	if !before.Matches(after, kept) || !reflect.DeepEqual(webFold(row.Value()), webFold(next)) {
+		return next, false, nil
+	}
+	var stored settingshape.Preserving[storedLayout]
+	if err := json.Unmarshal(image, &stored); err != nil {
+		return next, false, err
+	}
+	return next.keepTemplate(stored.Value()), true, nil
+}
+
+// webFold lists what a row stores for the background activity fold at the Web scopes.
+func webFold(row storedLayout) (entries []assistantwire.UIPlacementEntry) {
+	for _, bucket := range slices.Concat(bucketValues(row.Baseline), bucketValues(row.Overrides)) {
+		for _, entry := range bucket.Entries {
+			if isWebScope(bucket.Scope) && bucket.RegionID == legacyBackgroundRegion && entry.ID == legacyBackgroundEntry {
+				entries = append(entries, entry)
+			}
+		}
+	}
+	return entries
 }
 
 // shownReceipt projects a committed row for a receipt the way the next read will show it.

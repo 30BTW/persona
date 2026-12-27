@@ -148,8 +148,8 @@ func TestDirectionBadgeDefaultsHiddenAndAdoptsPerScope(t *testing.T) {
 		compact       assistantwire.UIPlacementScope    = "web:compact"
 	)
 
-	// 1. Fresh install initializes the direction badge as hidden on both Web form factors
-	// and native scopes (unified pinning retires the inline direction badge, #44826).
+	// 1. A fresh install keeps the direction badge and the machine out of the row on both Web form factors (#44011), and the
+	// badge out of native lists (unified pinning retires it, #44826).
 	freshStore := &platformtest.MemStore{}
 	freshMux := http.NewServeMux()
 	Routes(muxBinder(freshMux), "carrier", func() Store { return freshStore }, nil, nil)

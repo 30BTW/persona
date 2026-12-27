@@ -84,6 +84,7 @@ func agentRegionDecls() []regionDecl {
 					recAtBoth("ios", more).
 					recAt("harmony:regular", more),
 				hostedEntry("core/agents.directory-sort", pinned, "web", "android", "ios").
+					webBoth(more).
 					recAtBoth("android", more).
 					recAtBoth("ios", more),
 				hostedEntry("core/agents.directory-style", more, "web", "android", "ios").

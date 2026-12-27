@@ -34,7 +34,7 @@ func TestPublicRecommendationProjectsWebSecondaryPages(t *testing.T) {
 			core/agents.directory-terminal-history=pinned core/agents.directory-new-in-group=pinned
 			core/agents.directory-group-actions=more`, `
 			core/agents.directory-search=pinned core/agents.directory-filters=pinned core/agents.directory-grouping=pinned
-			core/agents.directory-sort=pinned core/agents.directory-style=more core/agents.directory-new-agent=more
+			core/agents.directory-sort=more core/agents.directory-style=more core/agents.directory-new-agent=more
 			core/agents.directory-new-terminal=more core/agents.directory-shell=more
 			core/agents.directory-terminal-history=pinned core/agents.directory-new-in-group=pinned
 			core/agents.directory-group-actions=more`},
@@ -108,16 +108,26 @@ func TestPublicRecommendationProjectsWebSecondaryPages(t *testing.T) {
 		{"core/devices.actions", `
 			core/devices.view-mode=pinned core/devices.load-definition=pinned core/devices.add-computer=pinned
 			core/devices.copy-setup=pinned core/devices.share-setup=pinned core/devices.connection-details=pinned
-			core/devices.paired-devices=pinned`, ""},
+			core/devices.paired-devices=pinned`, `
+			core/devices.view-mode=pinned core/devices.load-definition=hidden core/devices.add-computer=pinned
+			core/devices.copy-setup=pinned core/devices.share-setup=pinned core/devices.connection-details=pinned
+			core/devices.paired-devices=pinned`},
 		{"core/projects.spaces-actions", `
 			core/projects.space-history=pinned core/projects.space-new-chat=pinned core/projects.space-refresh=pinned
 			core/projects.space-pin=more core/projects.space-mute=more core/projects.space-edit-readme=more
-			core/projects.space-archive=more core/projects.space-link-todo=pinned core/projects.space-unlink-todo=more`, ""},
+			core/projects.space-archive=more core/projects.space-link-todo=pinned core/projects.space-unlink-todo=more`, `
+			core/projects.space-history=pinned core/projects.space-new-chat=pinned core/projects.space-refresh=more
+			core/projects.space-pin=more core/projects.space-mute=more core/projects.space-edit-readme=more
+			core/projects.space-archive=more core/projects.space-link-todo=pinned core/projects.space-unlink-todo=more`},
 		{"core/messages.workspace-toolbar", `
 			core/messages.pin=pinned core/messages.refresh=pinned core/messages.new-collaboration=pinned
 			core/messages.settings=pinned core/messages.collaboration-mentions=pinned
 			core/messages.collaboration-quarantine=pinned core/messages.collaboration-next-round=hidden
-			core/messages.collaboration-chair-advice=hidden core/messages.collaboration-result-links=hidden`, ""},
+			core/messages.collaboration-chair-advice=hidden core/messages.collaboration-result-links=hidden`, `
+			core/messages.pin=pinned core/messages.refresh=more core/messages.new-collaboration=pinned
+			core/messages.settings=pinned core/messages.collaboration-mentions=pinned
+			core/messages.collaboration-quarantine=pinned core/messages.collaboration-next-round=hidden
+			core/messages.collaboration-chair-advice=hidden core/messages.collaboration-result-links=hidden`},
 		{"core/web-and-document-preview.toolbar", "core/web-and-document-preview.copy-link=more core/web-and-document-preview.open-tab=pinned", ""},
 	} {
 		t.Run(tc.region.String(), func(t *testing.T) {

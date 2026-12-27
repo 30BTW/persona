@@ -333,6 +333,10 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     const uuid = "aaaaaaaa-0000-4000-8000-000000000001";
     const writeText = vi.fn();
     vi.stubGlobal("navigator", { clipboard: { writeText } });
+    // Copy session ID starts hidden on a wide window (#44011): this person turned it on.
+    managed.value = makeSnapshot([{
+      scope: uIPlacementScope("web:regular"), region_id: REGION, entries: [{ id: uIPlacementID(CONVERSATION_COPY_SESSION_ID), visibility: "more" }],
+    }]);
     const session = { ...agentSession, agent: "agy", session_id: "agy-w6g-p6", pane_id: "w6g:p6", aliases: [`agy-${uuid}`] };
     applyCompleteSessions([session], [], { features: [AGENT_ARCHIVES_FEATURE] });
     act(() => root.render(<ChatView mid="mac" sid={session.session_id} inPage />));
@@ -676,7 +680,7 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     // Omit AGENT_ARCHIVES_FEATURE so offerSessionDelete offers Delete chat alongside Review changes.
     applyCompleteSessions([agentSession], [], { features: [REVIEW_FEATURE] });
 
-    // 1. Pre-Phase-4 frozen baseline (only the original 12 entries adopted): all 10 new entries keep exact online defaults.
+    // 1. Pre-Phase-4 frozen baseline (only the original 12 entries adopted): all 10 new entries keep the released defaults.
     const phase3Baseline: UIPlacementBucket[] = [
       {
         scope: uIPlacementScope("global"),
@@ -693,7 +697,7 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
     await flush();
 
-    // Desktop toolbar does NOT promote any of the 10 More entries, and More menu keeps Pin, Mute, Review changes, Copy Session ID, Delete (and omits desktop Git).
+    // Desktop toolbar does NOT promote any of the 10 More entries, and More menu keeps Pin, Mute, Review changes and Delete (and omits desktop Git and Copy session ID).
     expect(toolbarButtonByLabel(t("chat-chatview.pin"))).toBeUndefined();
     expect(toolbarButtonByLabel(t("chat-chatview.mute"))).toBeUndefined();
     expect(toolbarButtonByLabel("Git")).toBeUndefined();
@@ -706,7 +710,7 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     expect(frozenLabels).toContain(t("chat-chatview.pin"));
     expect(frozenLabels).toContain(t("chat-chatview.mute"));
     expect(frozenLabels).toContain(t("chat-chatview.review_changes"));
-    expect(frozenLabels).toContain(t("chat-chatview.copy_session_id"));
+    expect(frozenLabels).not.toContain(t("chat-chatview.copy_session_id"));
     expect(frozenLabels).toContain(t("chat-chatview.delete_chat"));
     expect(frozenLabels).not.toContain("Git");
 
@@ -916,8 +920,10 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
 
   it("reserves compose for a standalone chat and distinguishes replacement from clearing", () => {
     const offered = ([CONVERSATION_NEW_CHAT, CONVERSATION_NEW_MAIN, CONVERSATION_CLEAR] as const).map((id) => ({ id, onSelect: vi.fn() }));
-    const { toolbar, overflow } = resolveConversationHeaderPlacements(900, offered);
-    expect(toolbar.find((item) => item.key === CONVERSATION_NEW_CHAT)?.icon).toBe("compose");
+    expect(resolveConversationHeaderPlacements(900, offered).hiddenIds).toContain(CONVERSATION_NEW_CHAT);
+    // A narrow window has New chat in More.
+    const { overflow } = resolveConversationHeaderPlacements(390, offered);
+    expect(overflow.find((item) => item.key === CONVERSATION_NEW_CHAT)?.icon).toBe("compose");
     expect(overflow.find((item) => item.key === CONVERSATION_NEW_MAIN)).toMatchObject({
       label: t("assistant-assistantchat.new_main_ellipsis"), icon: "repeat",
     });

@@ -18,7 +18,7 @@ import { loadPages } from "../../../lib/lazy-page";
 import { connect, reset as resetStore } from "../../../lib/store";
 import { publicPlacementsSnapshot, type PublicPlacements } from "../../../lib/ui-placements-client";
 import {
-  uIPlacementID, uIPlacementManagerID, uIPlacementPresetID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope,
+  uIPlacementID, uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope,
   type UIPlacementEntry, type UIPlacementPatch, type UIPlacementPlan, type UIPlacementProtectedUndo,
 } from "../../../lib/ui-placements-wire";
 import { applyOptimisticPlacementEdits } from "../interface-layout-model";
@@ -286,14 +286,6 @@ describe("the protected undo notice", () => {
     await click(byId("uil-adopt-confirm"));
     expect(hub.patches).toHaveLength(1);
     expect(byId("uil-protected-undo-banner")?.textContent).toContain("You can undo your last layout change.");
-  });
-
-  it("shows for a preset, with its own words", async () => {
-    const state = initial();
-    state.protected_undo = { revision: state.layout.revision, preset_id: uIPlacementPresetID("compact_focus"), scopes: [REGULAR] };
-    fakeHub(state);
-    await openPage();
-    expect(byId("uil-protected-undo-banner")?.textContent).toContain("Compact Focus");
   });
 
   it("shows for a marker this page did not make: after a reload, or from another device", async () => {

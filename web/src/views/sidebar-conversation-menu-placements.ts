@@ -23,30 +23,30 @@ export const SIDEBAR_CONVERSATION_MENU_REGION = uIPlacementRegionID(
 );
 
 export const SIDEBAR_CONVERSATION_MENU_ENTRY_IDS = [
-  "core/navigation.conversation-group",
   "core/navigation.conversation-mark-read",
+  "core/navigation.conversation-rename",
+  "core/navigation.conversation-group",
+  "core/navigation.conversation-move-direction",
   "core/navigation.conversation-compact",
   "core/navigation.conversation-clear",
   "core/navigation.conversation-new-main",
-  "core/navigation.conversation-move-direction",
-  "core/navigation.conversation-rename",
-  "core/navigation.conversation-archive",
   "core/navigation.conversation-copy-id",
+  "core/navigation.conversation-archive",
   "core/navigation.conversation-delete",
 ] as const satisfies readonly WebUIPlacementEntryID[];
 
 export type SidebarConversationMenuEntryID = (typeof SIDEBAR_CONVERSATION_MENU_ENTRY_IDS)[number];
 
 export const SIDEBAR_CONVERSATION_MENU_DEFAULTS: Readonly<Record<SidebarConversationMenuEntryID, UIPlacementVisibility>> = {
-  "core/navigation.conversation-group": "more",
   "core/navigation.conversation-mark-read": "more",
+  "core/navigation.conversation-rename": "more",
+  "core/navigation.conversation-group": "more",
+  "core/navigation.conversation-move-direction": "more",
   "core/navigation.conversation-compact": "more",
   "core/navigation.conversation-clear": "more",
   "core/navigation.conversation-new-main": "more",
-  "core/navigation.conversation-move-direction": "more",
-  "core/navigation.conversation-rename": "more",
-  "core/navigation.conversation-archive": "more",
   "core/navigation.conversation-copy-id": "more",
+  "core/navigation.conversation-archive": "more",
   "core/navigation.conversation-delete": "more",
 };
 
@@ -119,11 +119,12 @@ export function resolveSidebarConversationMenuPlacements(
     bucket: sheet.find((item) => item.region_id === SIDEBAR_CONVERSATION_MENU_REGION),
     resolvedRegion: findResolvedRegion(resolvedRegions, scope, SIDEBAR_CONVERSATION_MENU_REGION),
   });
-  if (!resolved.live) {
+  if (!resolved.live && !placements.web_template) {
     return { ...fallback, ...shared };
   }
 
-  const isDefault =
+  // A hub with templates declares the order of an untouched menu as well, so it is laid out like any other.
+  const isDefault = !placements.web_template &&
     resolved.pinned.length === 0 &&
     resolved.more.length === SIDEBAR_CONVERSATION_MENU_ENTRY_IDS.length &&
     resolved.entries.length === SIDEBAR_CONVERSATION_MENU_ENTRY_IDS.length &&

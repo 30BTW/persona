@@ -46,7 +46,6 @@ import {
   buildEntryVariantOps,
   buildResetEntryOps,
   buildResetRegionOps,
-  buildScopeResetPlan,
   entryChoicesAt,
   resolveWorkbenchRegion,
 } from "../interface-layout-model";
@@ -179,6 +178,20 @@ function makeUnifiedSnapshot(opts?: {
   };
 }
 
+/** A hub from before the templates: it releases the context meter as a bar in the status bar. */
+function releasingMeterBelow(snapshot: client.PublicPlacements): client.PublicPlacements {
+  return {
+    ...snapshot,
+    resolved: [{
+      scope: REGULAR_SCOPE, region_id: ACTIONS_REGION, count_rule: "overflow",
+      entries: [{
+        id: uIPlacementID("core/composer.context-meter"), visibility: "pinned", source: "released",
+        slot: uIPlacementSlotID("bottom-bar"), variant: uIPlacementEntryVariantID("bar"),
+      }],
+    }],
+  };
+}
+
 function makeLegacyV1Snapshot(): client.PublicPlacements {
   const actionsEntries = [
     webEntry("core/composer.open-attachments", "pinned"),
@@ -283,7 +296,7 @@ describe("Phase 11-6: Composer slot & entry variant model helpers", () => {
     ]);
 
     // 2. Unadopted ContextMeter -> ring variant: adopts ONLY context-meter binding + set_entry_variant(ring).
-    const ringOps = buildEntryVariantOps(snap, ACTIONS_REGION, meter, "ring");
+    const ringOps = buildEntryVariantOps(snap, ACTIONS_REGION, meter, "ring", REGULAR_SCOPE);
     expect(ringOps).toEqual([
       {
         op: "adopt_recommendation",
@@ -398,21 +411,6 @@ describe("Phase 11-6: Composer slot & entry variant model helpers", () => {
       { op: "clear_override", target: { region_id: ACTIONS_REGION, id: "core/composer.status-workspace" }, leaf: "slot" },
       { op: "clear_override", target: { region_id: ACTIONS_REGION, id: "core/composer.status-workspace" }, leaf: "entry_variant" },
     ]);
-
-    // Restore All plan using resolved regions includes merged status-workspace overrides.
-    const plan = buildScopeResetPlan({
-      regions: WORKBENCH_REGIONS.map((r) => resolveWorkbenchRegion(r, snap, REGULAR_SCOPE, "regular").region),
-      publicSnapshot: snap,
-      canWritePublic: true,
-      privateSnapshot: undefined,
-      canWritePrivate: false,
-      privateItemIds: [],
-      scope: REGULAR_SCOPE,
-      sidebarCustomized: false,
-      overviewCustomized: false,
-    });
-    expect(plan.publicRegionCount).toBe(1);
-    expect(plan.publicOps).toEqual(regionReset);
   });
 });
 
@@ -444,7 +442,7 @@ describe("Phase 11-6: Workbench UI end-to-end interactions", () => {
   });
 
   it("unifies Composer & Status Bar, updates ChatScene immediately on 4-destination & all 6 variant switches, and resets cleanly", async () => {
-    let currentSnap = makeUnifiedSnapshot({
+    let currentSnap = releasingMeterBelow(makeUnifiedSnapshot({
       adoptedIds: [
         "core/composer.open-attachments",
         "core/composer.model",
@@ -453,7 +451,7 @@ describe("Phase 11-6: Workbench UI end-to-end interactions", () => {
         "core/composer.status-workspace",
         "core/composer.status-quota",
       ],
-    });
+    }));
     const usePublic = vi.spyOn(client, "usePublicUIPlacements").mockImplementation(() => currentSnap);
     const patchSpy = vi.spyOn(client, "patchPublicUIPlacements").mockImplementation(async ({ operations }) => {
       currentSnap = {
@@ -599,9 +597,9 @@ describe("Phase 11-6: Workbench UI end-to-end interactions", () => {
   }, 15_000);
 
   it("reverts optimistic preview and shows a clear error banner when PATCH fails", async () => {
-    const authoritative = makeUnifiedSnapshot({
+    const authoritative = releasingMeterBelow(makeUnifiedSnapshot({
       adoptedIds: ["core/composer.context-meter", "core/composer.model"],
-    });
+    }));
     vi.spyOn(client, "usePublicUIPlacements").mockReturnValue(authoritative);
 
     let rejectPatch!: (err: unknown) => void;

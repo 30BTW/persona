@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
+import { FULL_STATUS_BAR, placeEntries } from "../../test/placed-entries";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import * as api from "../../lib/api";
 import { openFirstScreenGate } from "../../lib/first-screen-gate";
@@ -26,6 +27,8 @@ const quota: UsageAccount = {
 };
 
 describe("Agent status line", () => {
+  beforeEach(() => void placeEntries(FULL_STATUS_BAR));
+
   it("uses the latest turn average until a generation sample arrives for this session", () => {
     const host = document.createElement("div");
     const root = createRoot(host);

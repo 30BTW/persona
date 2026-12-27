@@ -130,8 +130,11 @@ func TestOptionalHeaderUpgradePreservesPinsAndOverflow(t *testing.T) {
 	fixture := readComposerBehavior(t).HeaderUpgrade
 	scope := fixture.Addition.Scope
 	addition := composerBucket(publicRecommendation().Baseline, scope, ConversationHeader)
-	if !reflect.DeepEqual(addition, fixture.Addition) {
-		t.Fatalf("recommended header addition = %+v, want %+v", addition, fixture.Addition)
+	// The rest of the bucket hides controls this layout never accepted. Accepting it must not touch the pins either.
+	for _, want := range fixture.Addition.Entries {
+		if got := composerEntry(addition, want.ID); !reflect.DeepEqual(got, want) {
+			t.Fatalf("recommended header addition = %+v, want %+v", got, want)
+		}
 	}
 	layout := assistantwire.UIPlacementLayout{
 		Baseline:  []assistantwire.UIPlacementBucket{fixture.Previous},

@@ -1620,63 +1620,8 @@
   white-space: nowrap;
 }
 
-/* Curated Layout Preset Preview & Confirmation Dialog (#36368 / #28869 Slice 3B) */
-.uil-preset-dialog {
-  width: min(540px, calc(100vw - 24px));
-}
-
-.uil-preset-intro {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--line);
-  background: var(--inset);
-  flex-shrink: 0;
-}
-
-.uil-preset-intro-desc {
-  margin: 0;
-  font-size: var(--text-label);
-  color: var(--ink);
-  line-height: 1.45;
-}
-
-.uil-preset-intro-scope {
-  margin: 0;
-  font-size: var(--text-submeta);
-  color: var(--ink-2);
-  line-height: 1.4;
-}
-
-.uil-preset-group-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.uil-preset-group-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.uil-preset-group-count {
-  font-size: var(--text-submeta);
-  font-weight: 500;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.uil-preset-row {
-  cursor: default;
-}
-
-.uil-preset-global-badge {
+/* The devices a planned change reaches, when they are not the ones being edited */
+.uil-plan-scope-badge {
   display: inline-flex;
   align-items: center;
   height: 17px;
@@ -1688,6 +1633,56 @@
   font-size: var(--text-submeta);
   font-weight: 500;
   white-space: nowrap;
+}
+
+/* What Standard and Compact show differently */
+.uil-copy-dialog.uil-template-diff {
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(720px, calc(100dvh - 32px));
+}
+
+.uil-template-diff-scroll {
+  overflow: auto;
+  padding: 0 16px 16px;
+}
+
+.uil-template-diff table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-submeta);
+}
+
+.uil-template-diff th,
+.uil-template-diff td {
+  width: 27%;
+  padding: 6px 8px 6px 0;
+  color: var(--ink-2);
+  font-weight: 400;
+  text-align: start;
+  vertical-align: top;
+}
+
+.uil-template-diff thead th {
+  position: sticky;
+  top: 0;
+  padding-top: 10px;
+  background: var(--surface);
+  color: var(--ink-3);
+}
+
+.uil-template-diff td:first-child {
+  width: 46%;
+  color: var(--ink);
+}
+
+.uil-template-diff td[data-diff] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.uil-template-diff .uil-template-diff-region th {
+  padding-top: 12px;
+  color: var(--ink-3);
 }
 
 /* Multi-Region Overall Recommended Layout Update Dialog (#38412) */
@@ -2099,7 +2094,6 @@
   .uil-composer-drop-slot,
   .uil-composer-hide-drop,
   .uil-pop-danger-link,
-  .uil-restore-confirm-btn,
   .uil-search-field,
   .uil-search-item,
   .uil-scope-switch-btn,

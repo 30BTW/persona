@@ -5,13 +5,14 @@ import { t } from "../../../../i18n";
 import { ApiError } from "../../../../lib/api";
 import { conversationPinsOrthogonal } from "../../../../lib/assistant-conversation-pins";
 import {
-  isDefaultRowDisplay,
+  maskedRowDetailCount,
   isProtectedNavPage,
   resetSidebarRowDisplay,
   restoreSidebarRowDisplay,
   setLocalEnabledNavPage,
   setNavPageHidden,
   useHiddenNavPages,
+  UNMASKED_ROW_DISPLAY,
   useLocalEnabledNavPages,
   useSidebarRowDisplay,
 } from "../../../../lib/sidebar-display";
@@ -154,7 +155,7 @@ export function PreviewSidebar({
   const sidebarPrefs = useSidebarPrefs();
   const localHiddenPages = useHiddenNavPages();
   const localEnabledPages = useLocalEnabledNavPages();
-  const localRowDisplay = useSidebarRowDisplay();
+  const localRowDisplay = useSidebarRowDisplay(UNMASKED_ROW_DISPLAY);
   const sharedOmittedPages = useSidebarOmitted();
   const sharedEnabledPages = useSidebarEnabled();
   const sidebarVisibilitySupported = useStore((s) => s.conn === "online" && hasSidebarVisibility(s.features));
@@ -314,13 +315,7 @@ export function PreviewSidebar({
 
   // These details are all advanced options: say nothing about them while those are left out.
   const rowDetailsShown = Boolean(entryOf(sidebarConvRegion, "core/navigation.conversation-row-timestamp"));
-  const localRowMaskCount = !rowDetailsShown || isDefaultRowDisplay(localRowDisplay)
-    ? 0
-    : (localRowDisplay.todoTag ? 0 : 1) +
-      (localRowDisplay.directionBadge ? 0 : 1) +
-      (localRowDisplay.originMark ? 0 : 1) +
-      (localRowDisplay.timestamp ? 0 : 1) +
-      (localRowDisplay.secondaryHints ? 0 : 1);
+  const localRowMaskCount = rowDetailsShown ? maskedRowDetailCount(localRowDisplay) : 0;
 
   const rawHeaderBarEntries = sidebarHeaderRegion.items.filter((entry) => {
     const id = entry.item.id;

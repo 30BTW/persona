@@ -18,7 +18,7 @@ import type { EntryAvailabilityPredicate } from "./module-gating";
 
 export type FeedFilter = "all" | WorkbenchDomainId | "modified" | "hidden";
 
-function partitionSnapshot({ layout, recommendation, effective }: PublicPlacements) {
+function partitionSnapshot({ layout, recommendation, effective, resolved, released = resolved, web_template }: PublicPlacements) {
   const partitions = new Map<string, PublicPlacements>();
   function partition(regionId: string) {
     let part = partitions.get(regionId);
@@ -27,6 +27,8 @@ function partitionSnapshot({ layout, recommendation, effective }: PublicPlacemen
         layout: { ...layout, baseline: [], overrides: [] },
         recommendation: { ...recommendation, baseline: [], variant_choices: [], entry_choices: [], indent_choices: [] },
         effective,
+        released,
+        web_template,
       };
       partitions.set(regionId, part);
     }

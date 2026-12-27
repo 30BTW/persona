@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { FULL_TASK_TRAY, placeEntries } from "../../test/placed-entries";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -62,6 +63,7 @@ const feed: FeedItem[] = [
 ];
 
 beforeEach(async () => {
+  placeEntries(FULL_TASK_TRAY);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
   writes = [];

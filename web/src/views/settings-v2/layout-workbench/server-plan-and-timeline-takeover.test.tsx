@@ -38,7 +38,6 @@ import {
   buildApplyPlanEdit,
   buildTakeOverTimelineBatch,
   canReplayPlacementEdits,
-  COMPACT_FOCUS_PRESET_ID,
   defaultSelectedPlanKeys,
   listInactiveTimelineChoices,
 } from "../../../lib/ui-placements-edits";
@@ -126,7 +125,6 @@ function makeBaseSnapshot(opts?: {
   revision?: string;
   adopted?: boolean;
   timelineOverrides?: UIPlacementTimelineBucket[];
-  withPresets?: boolean;
 }): PublicPlacements {
   const catalog = UIPLACEMENT_TIMELINE_CLASS_IDS.map((class_id) => ({
     class_id,
@@ -165,11 +163,6 @@ function makeBaseSnapshot(opts?: {
     recommendation: {
       digest: "timeline-recommendation-v2",
       baseline: [processBucket],
-      ...(opts?.withPresets
-        ? {
-            presets: [{ id: COMPACT_FOCUS_PRESET_ID, overrides: [] }],
-          }
-        : {}),
       timeline: {
         catalog,
         baseline: [tlBaseline],
@@ -296,7 +289,7 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
 
   it("tracks capabilities, fetches /navigation/placements/plan, and handles 409 plan_conflict, 413, and 500 without auto-replay", async () => {
     const recPlan = PLAN_FIXTURES[0]!.expected.plan;
-    const snap = makeBaseSnapshot({ revision: "r1", withPresets: true });
+    const snap = makeBaseSnapshot({ revision: "r1" });
     let patchBehavior: "plan_conflict" | "too_large" | "server_error" = "plan_conflict";
     const planRequests: string[] = [];
     const patchCalls: UIPlacementPatch[] = [];
@@ -348,7 +341,6 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
 
     const fetched = await fetchPublicUIPlacementPlan({
       scope: uIPlacementScope("web:regular"),
-      source: { kind: "recommendation" },
     });
     expect(fetched.plan_digest).toBe("plan-digest-rec-1");
     expect(planRequests[0]).toContain("view=ui_placements_entry_presentation_v1");
@@ -390,16 +382,15 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
     expect(patchCalls).toHaveLength(3);
   });
 
-  it("renders server recommendation and preset plans with overrides/dormant unchecked, single order row, apply_plan submit, and refresh-on-409 without replay", async () => {
+  it("renders the server recommendation plan with overrides/dormant unchecked, single order row, apply_plan submit, and refresh-on-409 without replay", async () => {
     const recPlanV1 = PLAN_FIXTURES[0]!.expected.plan;
     const recPlanV2: UIPlacementPlan = {
       ...recPlanV1,
       revision: uIPlacementRevision("r2"),
       plan_digest: "plan-digest-rec-2",
     };
-    const presetPlan = PLAN_FIXTURES[1]!.expected.plan;
 
-    let currentSnap = makeBaseSnapshot({ revision: "r1", withPresets: true });
+    let currentSnap = makeBaseSnapshot({ revision: "r1" });
     let recPlanVersion = 1;
     let firstRecPatchConflicts = true;
     const planFetches: string[] = [];
@@ -412,9 +403,6 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
         const method = init?.method ?? "GET";
         if (url.pathname === "/api/v1/navigation/placements/plan") {
           planFetches.push(url.search);
-          if (url.searchParams.get("source") === "preset") {
-            return Response.json({ ...presetPlan, revision: currentSnap.layout.revision });
-          }
           return Response.json(recPlanVersion === 1 ? recPlanV1 : recPlanV2);
         }
         if (url.pathname === "/api/v1/navigation/placements") {
@@ -426,10 +414,10 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
             if (firstOp?.op === "apply_plan" && firstOp.source.kind === "recommendation" && firstRecPatchConflicts) {
               firstRecPatchConflicts = false;
               recPlanVersion = 2;
-              currentSnap = makeBaseSnapshot({ revision: "r2", withPresets: true });
+              currentSnap = makeBaseSnapshot({ revision: "r2" });
               return Response.json({ code: "plan_conflict", reread: true }, { status: 409 });
             }
-            currentSnap = makeBaseSnapshot({ revision: "r3", withPresets: true });
+            currentSnap = makeBaseSnapshot({ revision: "r3" });
             return Response.json({ layout: currentSnap.layout });
           }
         }
@@ -515,66 +503,31 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
     expect(document.querySelector('[data-testid="uil-overall-adopt-conflict-notice"]')?.textContent).toContain(
       t("settings-ui-layout.plan_expired_refreshed"),
     );
-
-    // Close overall dialog and test server-driven Preset dialog.
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="uil-overall-adopt-cancel"]')!.click());
-    await flush();
-
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click());
-    await flush();
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-preset-trigger"]')!.click());
-    await vi.waitFor(() => {
-      expect(document.querySelector<HTMLElement>('[data-testid="uil-preset-dialog"]')?.dataset.presetDigest).toBe(
-        "plan-digest-preset-1",
-      );
-    });
-
-    const presetDialog = document.querySelector<HTMLElement>('[data-testid="uil-preset-dialog"]')!;
-    expect(presetDialog.dataset.planMode).toBe("server");
-    // Region changes and timeline_changes are rendered in separate groups.
-    expect(presetDialog.querySelector('[data-preset-region="core/agents.history-actions"]')).not.toBeNull();
-    const timelineGroup = presetDialog.querySelector<HTMLElement>('[data-preset-timeline-group="true"]')!;
-    expect(timelineGroup).not.toBeNull();
-    expect(
-      timelineGroup.querySelector('[data-plan-scope-badge="timeline:mode_change:position"]')?.textContent,
-    ).toBe(t("settings-ui-layout.preset_global_badge"));
-    expect(
-      timelineGroup.querySelector('[data-preset-row="timeline:patrol_followup:position"]'),
-    ).not.toBeNull();
-
-    await act(async () => presetDialog.querySelector<HTMLButtonElement>('[data-testid="uil-preset-confirm"]')!.click());
-    await vi.waitFor(() => expect(patchCalls).toHaveLength(2));
-
-    expect(patchCalls[1]!.preset_id).toBeUndefined();
-    expect(patchCalls[1]!.operations).toEqual([
-      {
-        op: "apply_plan",
-        revision: "r2",
-        plan_digest: "plan-digest-preset-1",
-        scope: "web:regular",
-        source: { kind: "preset", preset_id: "compact_focus" },
-        selected: [
-          "core/agents.history-actions::limit",
-          "timeline:mode_change:position",
-          "timeline:patrol_followup:position",
-        ],
-      },
-    ]);
-    expect(planFetches.some((q) => q.includes("source=preset") && q.includes("preset=compact_focus"))).toBe(true);
+    expect(planFetches.every((q) => q.includes("source=recommendation"))).toBe(true);
   }, 30_000);
 
-  it("shows all-assistants preview and inactive choices on first timeline edit under v2, submits take_over_timeline, and hides legacy fold switches once adopted", async () => {
+  it.each([
+    { hub: "without templates", features: [], state: {} },
+    {
+      hub: "with templates, which offers no recommendations",
+      features: ["ui_placements_plan_v1", "ui_placements_resolved_v1", "ui_placements_templates_v1"],
+      state: { web_template: { mode: "standard" as const, has_custom: false } },
+    },
+  ])("shows all-assistants preview and inactive choices on first timeline edit under v2, submits take_over_timeline, and hides legacy fold switches once adopted: a hub $hub", async ({ features, state }) => {
     const inactiveOverrides: UIPlacementTimelineBucket[] = [
       {
         scope: uIPlacementScope("web:regular"),
         entries: [{ class_id: "mode_change", position: "inside" }],
       },
     ];
-    let currentSnap = makeBaseSnapshot({
-      revision: "r1",
-      adopted: false,
-      timelineOverrides: inactiveOverrides,
-    });
+    let currentSnap: PublicPlacements = {
+      ...makeBaseSnapshot({
+        revision: "r1",
+        adopted: false,
+        timelineOverrides: inactiveOverrides,
+      }),
+      ...state,
+    };
     const patchCalls: UIPlacementPatch[] = [];
 
     vi.stubGlobal(
@@ -587,7 +540,7 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
           if (method === "PATCH") {
             const patch = JSON.parse(String(init?.body)) as UIPlacementPatch;
             patchCalls.push(patch);
-            currentSnap = makeBaseSnapshot({ revision: "r2", adopted: true });
+            currentSnap = { ...makeBaseSnapshot({ revision: "r2", adopted: true }), ...state };
             return Response.json({ layout: currentSnap.layout });
           }
         }
@@ -613,6 +566,7 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
         "ui_placements_entry_presentation_v1",
         "ui_placements_timeline_v1",
         "ui_placements_timeline_v2",
+        ...features,
       ],
       ui_placements_owner: OWNER,
       roster: {
@@ -727,7 +681,7 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
     await vi.waitFor(() => expect(host.querySelector('[data-settings-row="background-folded"]')).not.toBeNull());
   });
 
-  it("hides bulk adopt banners and presets without ui_placements_plan_v1 while keeping single-item editing working", async () => {
+  it("hides bulk adopt banners without ui_placements_plan_v1 while keeping single-item editing working", async () => {
     const headerRegion = uIPlacementRegionID("core/conversation.header");
     const tasksId = uIPlacementID("core/conversation.tasks");
     const shareId = uIPlacementID("core/conversation.share");
@@ -735,7 +689,7 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
     const globalScope = uIPlacementScope("global");
 
     let currentSnap: PublicPlacements = {
-      ...makeBaseSnapshot({ revision: "r-no-plan-1", withPresets: true }),
+      ...makeBaseSnapshot({ revision: "r-no-plan-1" }),
       layout: {
         owner: OWNER,
         revision: uIPlacementRevision("r-no-plan-1"),
@@ -762,7 +716,6 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
             ],
           },
         ],
-        presets: [{ id: COMPACT_FOCUS_PRESET_ID, overrides: [] }],
       },
       effective: [
         {
@@ -832,13 +785,12 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
     await act(async () => root.render(<InterfaceLayoutPage />));
     await flush(12);
 
-    // Without ui_placements_plan_v1: no /plan calls, no overall/region adopt banners, and no presets trigger.
+    // Without ui_placements_plan_v1: no /plan calls and no overall/region adopt banners.
     expect(planRequests).toHaveLength(0);
     expect(host.querySelector('[data-testid="uil-overall-adopt-banner"]')).toBeNull();
     expect(host.querySelector('[data-testid="uil-region-adopt-banner"]')).toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click());
     await flush(4);
-    expect(host.querySelector('[data-testid="uil-preset-trigger"]')).toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click());
 
     // Single-item editing still works normally.
@@ -985,7 +937,6 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
     expect(host.querySelector('[data-feed-slot="core/agents.history-actions"] .uil-inspector-body [data-adopt-trigger]')).toBeNull();
 
     // Switching editing scope to shared "global" skips GET /plan (server only accepts <host>:compact|regular)
-    // and hides the server-plan preset trigger.
     const fetchesBeforeGlobal = planFetches.length;
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-scope-trigger"]')!.click());
     await flush();
@@ -995,7 +946,63 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
     expect(host.querySelector('[data-testid="uil-overall-adopt-banner"]')).toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click());
     await flush();
-    expect(host.querySelector('[data-testid="uil-preset-trigger"]')).toBeNull();
+  });
+
+  it.each(["standard", "compact", "custom"] as const)("offers no recommendations for Web on a hub with templates, showing %s, and still does for a native app", async (mode) => {
+    const recPlan = PLAN_FIXTURES[0]!.expected.plan;
+    const planScopes: (string | null)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = new URL(input, window.location.origin);
+        if (url.pathname === "/api/v1/navigation/placements/plan") {
+          const scope = url.searchParams.get("scope");
+          planScopes.push(scope);
+          return Response.json({ ...recPlan, scope });
+        }
+        if (url.pathname === "/api/v1/navigation/placements") {
+          return Response.json({
+            ...makeBaseSnapshot({ revision: recPlan.revision }),
+            web_template: { mode, has_custom: mode === "custom" },
+          });
+        }
+        return Response.json({});
+      }),
+    );
+    const editScope = async (scope: string) => {
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-scope-trigger"]')!.click());
+      await act(async () => host.querySelector<HTMLButtonElement>(`[data-scope-value="${scope}"]`)!.click());
+      await flush(16);
+    };
+    const offers = () => document.querySelectorAll(
+      '[data-testid="uil-overall-adopt-banner"], [data-testid="uil-overall-adopt-dialog"], [data-adopt-trigger]',
+    ).length;
+
+    connect();
+    MockSocket.last.onopen?.();
+    MockSocket.last.push({
+      type: "hello",
+      features: [
+        UI_PLACEMENTS_FEATURE, "ui_placements_entry_presentation_v1", "ui_placements_plan_v1", "ui_placements_resolved_v1",
+        "ui_placements_templates_v1",
+      ],
+      ui_placements_owner: OWNER,
+    });
+    await act(async () => root.render(<InterfaceLayoutPage />));
+    await vi.waitFor(() => expect(host.querySelector(`[data-template-btn="${mode}"][aria-pressed="true"]`)).not.toBeNull());
+    await flush(16);
+    expect(offers()).toBe(0);
+    await editScope("web:compact");
+    expect(offers()).toBe(0);
+    expect(planScopes).toEqual([]);
+
+    await editScope("ios:compact");
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="uil-overall-adopt-banner"]')).not.toBeNull());
+    expect(planScopes).toEqual(["ios:compact"]);
+
+    await editScope("web:regular");
+    expect(offers()).toBe(0);
+    expect(planScopes).toEqual(["ios:compact"]);
   });
 
   it("filters unknown regions, controls, order IDs, and timeline classes from real server plans without leaking raw IDs or submitting them", async () => {
@@ -1305,7 +1312,7 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
     expect(host.querySelector('[data-testid="uil-region-adopt-trigger"]')).toBeNull();
   }, 30_000);
 
-  it("never shows another device's plan after switching scope, shows loadError when new scope fails, and keeps same-scope banner steady on revision refresh", async () => {
+  it("never shows another device's plan after switching scope or failing to load the new one, and keeps same-scope banner steady on revision refresh", async () => {
     const webPlan: UIPlacementPlan = {
       owner: OWNER,
       revision: uIPlacementRevision("r-sw-1"),
@@ -1323,30 +1330,11 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
         },
       ],
     };
-    const webPresetPlan: UIPlacementPlan = {
-      owner: OWNER,
-      revision: uIPlacementRevision("r-sw-1"),
-      scope: uIPlacementScope("web:regular"),
-      source: { kind: "preset", preset_id: uIPlacementPresetID("compact_focus") },
-      plan_digest: "plan-sw-preset-web-1",
-      changes: [
-        {
-          key: "core/conversation.header::limit",
-          region_id: uIPlacementRegionID("core/conversation.header"),
-          leaf: "limit",
-          write_scope: uIPlacementScope("web:regular"),
-          target: { limit: 3 },
-          state: "update",
-        },
-      ],
-    };
-
-    let currentSnap = makeBaseSnapshot({ revision: "r-sw-1", withPresets: true });
+    let currentSnap = makeBaseSnapshot({ revision: "r-sw-1" });
     let holdWebRec = false;
     const webRecGate: { release: (() => void) | null } = { release: null };
     let holdIosRec = false;
     const iosRecGate: { release: (() => void) | null } = { release: null };
-    let failIosPreset = false;
 
     vi.stubGlobal(
       "fetch",
@@ -1354,20 +1342,13 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
         const url = new URL(input, window.location.origin);
         if (url.pathname === "/api/v1/navigation/placements/plan") {
           const scope = url.searchParams.get("scope");
-          const source = url.searchParams.get("source");
-          if (scope === "ios:compact" && source === "preset" && failIosPreset) {
-            return Response.json({ error: "unavailable" }, { status: 503 });
-          }
-          if (scope === "ios:compact" && source === "recommendation") {
+          if (scope === "ios:compact") {
             if (holdIosRec) {
               await new Promise<void>((resolve) => {
                 iosRecGate.release = resolve;
               });
             }
             return Response.json({ error: "unavailable" }, { status: 503 });
-          }
-          if (scope === "web:regular" && source === "preset") {
-            return Response.json(webPresetPlan);
           }
           if (holdWebRec) {
             await new Promise<void>((resolve) => {
@@ -1397,7 +1378,7 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
 
     // 1. Same scope, revision changes while refreshed plan is in-flight -> banner stays visible without flickering.
     holdWebRec = true;
-    currentSnap = makeBaseSnapshot({ revision: "r-sw-2", withPresets: true });
+    currentSnap = makeBaseSnapshot({ revision: "r-sw-2" });
     await act(async () => {
       MockSocket.last.push({ type: "ui_placements_changed", owner: OWNER });
     });
@@ -1409,20 +1390,8 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
     holdWebRec = false;
     await flush(8);
 
-    // 2. Load web:regular preset plan, close it, then switch scope to ios:compact while ios plan is pending/failing.
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click());
-    await flush();
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-preset-trigger"]')!.click());
-    await vi.waitFor(() =>
-      expect(document.querySelector<HTMLElement>('[data-testid="uil-preset-dialog"]')?.dataset.presetScope).toBe(
-        "web:regular",
-      ),
-    );
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="uil-preset-cancel"]')!.click());
-    await flush();
-
+    // 2. Switch scope to ios:compact while its plan is pending, then failing.
     holdIosRec = true;
-    failIosPreset = true;
     await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-scope-trigger"]')!.click());
     await flush();
     await act(async () => host.querySelector<HTMLButtonElement>('[data-scope-value="ios:compact"]')!.click());
@@ -1436,18 +1405,9 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
     iosRecGate.release?.();
     await flush(8);
     expect(host.querySelector('[data-testid="uil-overall-adopt-banner"]')).toBeNull();
-
-    // Opening preset on ios:compact when fetch fails displays loadError (never stale web:regular preset).
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click());
-    await flush();
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="uil-preset-trigger"]')!.click());
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-testid="uil-preset-load-error"]')).not.toBeNull(),
-    );
-    expect(document.querySelector('[data-preset-region]')).toBeNull();
   }, 30_000);
 
-  it("rejects mismatched plan scope/preset_id in fetchPublicUIPlacementPlan and treats no-op apply_plan 200 as saved while keeping non-plan unchanged revision as outcome_unknown", async () => {
+  it("rejects a plan for another scope or source in fetchPublicUIPlacementPlan and treats no-op apply_plan 200 as saved while keeping non-plan unchanged revision as outcome_unknown", async () => {
     const snap = makeBaseSnapshot({ revision: "r-noop-1" });
     let planOverride: Partial<UIPlacementPlan> = {};
 
@@ -1460,7 +1420,7 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
             owner: OWNER,
             revision: "r-noop-1",
             scope: "web:regular",
-            source: { kind: "preset", preset_id: "compact_focus" },
+            source: { kind: "recommendation" },
             plan_digest: "dig-1",
             changes: [],
             ...planOverride,
@@ -1491,11 +1451,10 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
     await expect(
       fetchPublicUIPlacementPlan({
         scope: uIPlacementScope("web:regular"),
-        source: { kind: "preset", preset_id: uIPlacementPresetID("compact_focus") },
       }),
     ).rejects.toThrow(/Invalid public UI placement plan response/);
 
-    // Mismatched preset_id is rejected.
+    // Another source is rejected.
     planOverride = {
       scope: uIPlacementScope("web:regular"),
       source: { kind: "preset", preset_id: uIPlacementPresetID("other_preset") },
@@ -1503,7 +1462,6 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
     await expect(
       fetchPublicUIPlacementPlan({
         scope: uIPlacementScope("web:regular"),
-        source: { kind: "preset", preset_id: uIPlacementPresetID("compact_focus") },
       }),
     ).rejects.toThrow(/Invalid public UI placement plan response/);
 

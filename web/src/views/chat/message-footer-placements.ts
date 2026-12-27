@@ -11,7 +11,7 @@ import { uIPlacementRegionID, type UIPlacementVisibility } from "../../lib/ui-pl
 export type TurnUsageVariant = "summary" | "compact";
 
 export function normalizeTurnUsageVariant(variant?: string): TurnUsageVariant {
-  return variant === "compact" ? "compact" : "summary";
+  return variant === "summary" ? "summary" : "compact";
 }
 
 export const MESSAGE_FOOTER_REGION = uIPlacementRegionID("core/message.footer" satisfies MessageActionRegion);
@@ -26,21 +26,21 @@ export const MESSAGE_FOOTER_DEFAULTS: Readonly<Record<MessageFooterEntryID, UIPl
   "core/message.quote": "pinned",
   "core/message.translate": "pinned",
   "core/message.turn-usage": "pinned",
+  "core/message.edit": "pinned",
+  "core/message.scroll-to-top": "pinned",
+  "core/message.star": "more",
   "core/message.pin": "more",
   "core/message.forward": "more",
   "core/message.share-image": "more",
-  "core/message.star": "more",
-  "core/message.save-as-prompt": "more",
-  "core/message.edit": "pinned",
-  "core/message.select-text": "more",
-  "core/message.scroll-to-top": "pinned",
   "core/message.use-as-context": "more",
+  "core/message.save-as-prompt": "more",
+  "core/message.select-text": "more",
   "core/message.rewind-conversation": "more",
   "core/message.rewind-code": "more",
   "core/message.rewind-fork": "hidden",
+  "core/message.delete": "more",
   "core/message.add-to-outline": "hidden",
   "core/message.react": "hidden",
-  "core/message.delete": "more",
 };
 
 export const MESSAGE_FOOTER_ENTRY_IDS = Object.keys(MESSAGE_FOOTER_DEFAULTS) as readonly MessageFooterEntryID[];
@@ -111,7 +111,7 @@ const BUNDLED_FALLBACK: ResolvedMessageFooterPlacements = {
   order: MESSAGE_FOOTER_ENTRY_IDS,
   pinned: MESSAGE_FOOTER_ENTRY_IDS.filter((id) => MESSAGE_FOOTER_DEFAULTS[id] === "pinned"),
   more: MESSAGE_FOOTER_ENTRY_IDS.filter((id) => MESSAGE_FOOTER_DEFAULTS[id] === "more"),
-  turnUsageVariant: "summary",
+  turnUsageVariant: "compact",
 };
 
 const MESSAGE_MORE_MOUNTS: readonly MessageMoreMount[] = ["desktop", "context", "side"];
@@ -138,7 +138,8 @@ export function resolveMessageFooterPlacements(
   }
 
   const resolved = resolveRegionPlacements(placements, formFactor, releasedMessageFooterSpec());
-  if (!resolved.live) {
+  // A hub with templates says what an untouched layout shows too, so switching or a first edit moves nothing else.
+  if (!resolved.live && !placements.web_template) {
     return overflow.size || resolved.fromServerResolved
       ? { ...BUNDLED_FALLBACK, overflow, overflowByMount }
       : { ...BUNDLED_FALLBACK, overflowByMount };

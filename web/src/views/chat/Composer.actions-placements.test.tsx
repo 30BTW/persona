@@ -72,6 +72,7 @@ function makePublicSnapshot(opts?: {
   adopted?: boolean;
   overrides?: UIPlacementBucket[];
   limit?: number;
+  meterBelow?: boolean;
 }): PublicPlacements {
   const rev = opts?.revision ?? "rev-1";
   const recBucket: UIPlacementBucket = {
@@ -80,6 +81,10 @@ function makePublicSnapshot(opts?: {
     ...(opts?.limit !== undefined ? { limit: opts.limit } : {}),
     entries: composerDefaultEntries(),
   };
+  // Composer and the status line are rendered apart here, so these tests read the context meter from the status bar.
+  if (opts?.meterBelow) {
+    recBucket.entries = recBucket.entries!.map((item) => item.id === "core/composer.context-meter" ? { ...item, slot: uIPlacementSlotID("bottom-bar") } : item);
+  }
   const headerOnlyBucket: UIPlacementBucket = {
     scope: uIPlacementScope("global"),
     region_id: uIPlacementRegionID("core/conversation.header"),
@@ -258,6 +263,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The input row without + and the two that come before the tools. */
+const isOwnTool = (id: string) => !["core/composer.open-attachments", "core/composer.permission-mode", "core/composer.status-workspace"].includes(id);
+
 describe("resolveComposerLayout (pure projection)", () => {
   it("falls back to bundled defaults when snapshot is missing or unadopted", () => {
     for (const resolved of [
@@ -266,8 +274,9 @@ describe("resolveComposerLayout (pure projection)", () => {
     ]) {
       expect(resolved.live).toBe(false);
       expect(resolved.needsOverflowTrigger).toBe(true);
-      expect(resolved.bottomBar.some(({ id }) => id === "core/composer.context-meter")).toBe(true);
-      expect(resolved.inComposer.map(({ id }) => id).filter((id) => id !== "core/composer.open-attachments" && id !== "core/composer.permission-mode")).toEqual(["core/composer.model", "module/voice/dictation"]);
+      expect(resolved.bottomBar).toEqual([]);
+      expect(resolved.inComposerLeft.map(({ id }) => id)).toEqual(["core/composer.open-attachments", "core/composer.permission-mode", "core/composer.status-workspace"]);
+      expect(resolved.inComposerRight.map(({ id }) => id)).toEqual(["core/composer.model", "module/voice/call", "core/composer.context-meter", "module/voice/dictation"]);
       expect(resolved.inComposer.filter(({ id }) => isMenuAction(id))).toEqual([]);
     }
   });
@@ -295,7 +304,7 @@ describe("resolveComposerLayout (pure projection)", () => {
     const regular = resolveComposerLayout(snapshot, "regular");
     expect(regular.needsOverflowTrigger).toBe(false);
     expect(regular.bottomBar.some(({ id }) => id === "core/composer.context-meter")).toBe(false);
-    expect(regular.inComposer.map(({ id }) => id).filter((id) => id !== "core/composer.open-attachments" && id !== "core/composer.permission-mode")).toEqual([
+    expect(regular.inComposer.map(({ id }) => id).filter(isOwnTool)).toEqual([
       "core/composer.attach-plan",
       "module/voice/dictation",
       "core/composer.model",
@@ -303,8 +312,8 @@ describe("resolveComposerLayout (pure projection)", () => {
 
     const compact = resolveComposerLayout(snapshot, "compact");
     expect(compact.needsOverflowTrigger).toBe(true);
-    expect(compact.bottomBar.some(({ id }) => id === "core/composer.context-meter")).toBe(true);
-    expect(compact.inComposer.map(({ id }) => id).filter((id) => id !== "core/composer.open-attachments" && id !== "core/composer.permission-mode")).toEqual(["core/composer.model", "module/voice/dictation"]);
+    expect(compact.inComposerRight.some(({ id }) => id === "core/composer.context-meter")).toBe(true);
+    expect(compact.inComposer.map(({ id }) => id).filter(isOwnTool)).toEqual(["core/composer.model", "core/composer.context-meter", "module/voice/dictation"]);
   });
 
   it("keeps + reachable when open-attachments is more and routes toolbar entries set to more into overflowToolbarOrder", () => {
@@ -367,7 +376,7 @@ describe("resolveComposerLayout (pure projection)", () => {
     );
     expect(toolbarInMore.needsOverflowTrigger).toBe(true);
     expect(toolbarInMore.bottomBar.some(({ id }) => id === "core/composer.context-meter")).toBe(false);
-    expect(toolbarInMore.inComposer.map(({ id }) => id).filter((id) => id !== "core/composer.open-attachments" && id !== "core/composer.permission-mode")).toEqual([]);
+    expect(toolbarInMore.inComposer.map(({ id }) => id).filter(isOwnTool)).toEqual([]);
     expect(toolbarInMore.overflow.filter(({ id }) => !isMenuAction(id)).map(({ id }) => id)).toEqual([
       "core/composer.context-meter",
       "module/voice/dictation",
@@ -380,7 +389,7 @@ describe("Composer + ComposerPanel + ContextMeter live `core/composer.actions` i
   it("keeps default state 100% visually unchanged and keeps saved-prompts lazily unloaded", async () => {
     const fetched: string[] = [];
     installMockHub({
-      getPublic: () => makePublicSnapshot(),
+      getPublic: () => makePublicSnapshot({ meterBelow: true }),
       onFetch: (path) => fetched.push(path),
     });
     await connectHub(true);
@@ -415,6 +424,7 @@ describe("Composer + ComposerPanel + ContextMeter live `core/composer.actions` i
   it("applies pinning, reordering, and hiding across Composer toolbar, + menu, and ContextMeter", async () => {
     const planToggle = vi.fn();
     let current = makePublicSnapshot({
+      meterBelow: true,
       revision: "rev-2",
       overrides: [
         {
@@ -484,6 +494,7 @@ describe("Composer + ComposerPanel + ContextMeter live `core/composer.actions` i
 
     // Live hide of `attach-local` in `web:compact` removes it from + menu.
     current = makePublicSnapshot({
+      meterBelow: true,
       revision: "rev-3",
       overrides: [
         {
@@ -503,6 +514,7 @@ describe("Composer + ComposerPanel + ContextMeter live `core/composer.actions` i
     const onStop = vi.fn();
     installMockHub({
       getPublic: () => makePublicSnapshot({
+      meterBelow: true,
         revision: "rev-all-hidden",
         overrides: [
           {
@@ -570,6 +582,7 @@ describe("Composer + ComposerPanel + ContextMeter live `core/composer.actions` i
     setTouchTabletMode(true);
     installMockHub({
       getPublic: () => makePublicSnapshot({
+      meterBelow: true,
         revision: "rev-tablet-scope",
         overrides: [
           {
@@ -627,7 +640,7 @@ describe("Composer + ComposerPanel + ContextMeter live `core/composer.actions` i
   });
 
   it("opens Git from + when a moved workspace is the only reachable action", async () => {
-    const source = makePublicSnapshot();
+    const source = makePublicSnapshot({ meterBelow: true });
     source.effective = [{ scope: uIPlacementScope("web:regular"), region_id: COMPOSER_ACTIONS_REGION, entries: [
       ...COMPOSER_ACTIONS_ENTRY_IDS.map((id) => ({ id: uIPlacementID(id), binding: { hosts: ["web"] }, visibility: "hidden" as const })),
       { id: uIPlacementID("core/composer.status-workspace"), binding: { hosts: ["web"] }, visibility: "more" },
@@ -697,6 +710,7 @@ describe("Composer + ComposerPanel + ContextMeter live `core/composer.actions` i
   it("keeps open-attachments, model, dictation, and context-meter reachable inside + overflow when set to more", async () => {
     installMockHub({
       getPublic: () => makePublicSnapshot({
+      meterBelow: true,
         revision: "rev-more-overflow",
         overrides: [
           {
@@ -796,6 +810,7 @@ describe("Composer + ComposerPanel + ContextMeter live `core/composer.actions` i
     // 2. Setting permission-mode to `more` moves it from the bar into `+` overflow.
     const withPermBaseline = (vis: "pinned" | "more" | "hidden") => {
       const base = makePublicSnapshot({
+      meterBelow: true,
         revision: `rev-perm-${vis}`,
         overrides: [
           {
@@ -858,7 +873,7 @@ describe("Composer + ComposerPanel + ContextMeter live `core/composer.actions` i
     const leftSlot = uIPlacementSlotID("in-composer-left");
     const rightSlot = uIPlacementSlotID("in-composer-right");
     const trailingRegion = uIPlacementRegionID("core/composer.trailing-actions");
-    const source = makePublicSnapshot();
+    const source = makePublicSnapshot({ meterBelow: true });
     source.effective = [
       {
         scope: regularScope,
@@ -919,7 +934,7 @@ describe("Composer + ComposerPanel + ContextMeter live `core/composer.actions` i
     const regularScope = uIPlacementScope("web:regular");
     const leftSlot = uIPlacementSlotID("in-composer-left");
     const rightSlot = uIPlacementSlotID("in-composer-right");
-    const source = makePublicSnapshot();
+    const source = makePublicSnapshot({ meterBelow: true });
     source.effective = [
       {
         scope: regularScope,

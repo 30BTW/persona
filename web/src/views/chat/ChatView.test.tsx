@@ -1,3 +1,4 @@
+import { FULL_STATUS_BAR, placeEntries } from "../../test/placed-entries";
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Outgoing } from "../shell/chat/Composer";
@@ -253,7 +254,8 @@ describe("the reply bar while a message is sent", () => {
 });
 
 describe("Agent context usage", () => {
-  it("leaves the header and appears in the row below the composer, at the right of the folder; no empty row when there is neither", async () => {
+  it("leaves the header and, placed in the status bar, appears in the row below the composer, at the right of the folder; no empty row when there is neither", async () => {
+    placeEntries(FULL_STATUS_BAR);
     async function render() {
       const stream = await renderToReadableStream(<ChatView mid="hub" sid="c1" />);
       await stream.allReady;
@@ -281,6 +283,7 @@ describe("Agent context usage", () => {
   });
 
   it("shows ContextMeter in Assistant chats whenever context or token usage is available (#12541)", async () => {
+    placeEntries(FULL_STATUS_BAR);
     async function renderAssistant() {
       const stream = await renderToReadableStream(<ChatView mid="hub" sid="c1" assistant />);
       await stream.allReady;

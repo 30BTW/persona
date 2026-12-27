@@ -5,6 +5,7 @@
 //    pages used now and then.
 // 2. The paged session tally row ("N sessions") shares the px-2 horizontal rail with group headers and session rows.
 // 3. Group header counts use a 16px right-aligned tabular slot (min-w-4 text-right tabular-nums), matching SourceTag.
+import { setSidebarRowDisplayOption } from "../lib/sidebar-display";
 import { act } from "react";
 import { loadPages } from "../lib/lazy-page";
 import { writeSidebarDerivedNav } from "../lib/labs";
@@ -211,6 +212,7 @@ describe("sidebar alignment (#14892)", () => {
   });
 
   it("places origin marks directly beside the conversation title and keeps timestamps free of fixed flex-basis gaps", () => {
+    setSidebarRowDisplayOption("originMark", true);
     const noop = () => {};
     const now = new Date().toISOString();
     const forkChat = session("c-fork", { assistant: true, title: "sec Agent", origin: "fork", updated_at: now });

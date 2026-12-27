@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { showFullSidebar } from "../test/placed-entries";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -67,6 +68,7 @@ async function dwell(ms = 250) {
 }
 
 beforeEach(() => {
+  showFullSidebar();
   vi.useFakeTimers();
   vi.setSystemTime(new Date(2026, 10, 25, 11, 15));
   localStorage.clear();

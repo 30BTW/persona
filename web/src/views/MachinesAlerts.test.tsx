@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The Machines page's alerts (#8037): a chip per alert on each card, worst first and the worst computers first; a chip
 // opens the alert sheet without opening the computer. A confirmed handoff queues a background job.
+import { placeEntries } from "../test/placed-entries";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -116,6 +117,7 @@ afterEach(() => {
 
 describe("alert chips on the Machines page", () => {
   it("puts a chip per alert on each card, and the worst computers first", async () => {
+    placeEntries({ "core/devices.load-definition": "pinned" });
     health = [{ machine: "ok", launcher: "codex", state: "failing", kind: "usage_limit" }, { machine: "ok", launcher: "claude", state: "ok" }];
     await act(async () => root.render(<Machines onToggleSidebar={() => {}} />));
     await flush();

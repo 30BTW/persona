@@ -22,7 +22,7 @@ export const sidebarHoverCardPlacementBinding = {
   entries: {
     [NAV_HOVER_PREVIEW]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [NAV_HOVER_CHIPS]: { defaultVisibility: "pinned" as UIPlacementVisibility },
-    [NAV_HOVER_ACTIVITY]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [NAV_HOVER_ACTIVITY]: { defaultVisibility: "hidden" as UIPlacementVisibility },
     [NAV_HOVER_MACHINE]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [NAV_HOVER_WORKSPACE]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [NAV_HOVER_BRANCH]: { defaultVisibility: "pinned" as UIPlacementVisibility },
@@ -83,13 +83,13 @@ export interface ProjectedSidebarHoverCard {
 export const DEFAULT_SIDEBAR_HOVER_CARD: ProjectedSidebarHoverCard = {
   showPreview: true,
   showChips: true,
-  showActivity: true,
+  showActivity: false,
   showMachine: true,
   showWorkspace: true,
   showBranch: true,
   showSource: true,
   showTodo: true,
-  detailOrder: SIDEBAR_HOVER_DETAIL_ORDER,
+  detailOrder: SIDEBAR_HOVER_DETAIL_ORDER.filter((id) => id !== NAV_HOVER_ACTIVITY),
 };
 
 export function projectSidebarHoverCard(

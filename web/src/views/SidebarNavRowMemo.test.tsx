@@ -3,6 +3,7 @@
 // the personal agents' rows (AgentRow) take nothing from the sessions: they render again only when their own props change
 // (a badge), and the rows keep their ref, so the glide's ResizeObserver is not told to let go of each row and watch it
 // again on every push.
+import { showFullSidebar } from "../test/placed-entries";
 import { act } from "react";
 import { writeSidebarDerivedNav } from "../lib/labs";
 import { createRoot, type Root } from "react-dom/client";
@@ -62,6 +63,7 @@ const flush = async () => {
 };
 
 beforeEach(() => {
+  showFullSidebar();
   localStorage.clear();
   restoreLocalEnabledNavPages(["home", "inbox", "todos", "settings"]);
   setPageShown("home", true);

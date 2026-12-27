@@ -15,7 +15,6 @@ import { initI18n } from "../../../i18n";
 import { loadPages } from "../../../lib/lazy-page";
 import * as client from "../../../lib/ui-placements-client";
 import * as plans from "../../../lib/ui-placements-plan";
-import { COMPACT_FOCUS_PRESET_ID } from "../../../lib/ui-placements-edits";
 import {
   uIPlacementID, uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope, uIPlacementVariantID,
   type UIPlacementBucket, type UIPlacementPlan,
@@ -503,32 +502,28 @@ describe("plans and writes", () => {
   const opsOf = async (run: () => void) => { patch.mockClear(); await act(async () => run()); await flush(2); expect(patch).toHaveBeenCalledTimes(1); return lastOps(); };
 
   /** What the server would answer: it plans the complete layout and knows nothing of the switch. */
-  const serverPlan = (source: UIPlacementPlan["source"]): UIPlacementPlan => ({
-    owner: snapshot().layout.owner, revision: uIPlacementRevision("r1"), scope: REGULAR, source, plan_digest: "p1",
+  const serverPlan: UIPlacementPlan = {
+    owner: snapshot().layout.owner, revision: uIPlacementRevision("r1"), scope: REGULAR, source: { kind: "recommendation" }, plan_digest: "p1",
     changes: [["core/conversation.header", TASKS], [CHROME, "core/conversation.goal-bar"], [TRAY, "core/conversation.task-tray-needs"]].map(([region, id]) => ({
       key: `${region}:${id}:visibility`, region_id: uIPlacementRegionID(region!), id: uIPlacementID(id!), leaf: "visibility", write_scope: REGULAR,
       target: { visibility: "pinned" }, state: "update",
     })),
-  });
+  };
 
   async function everything(on: boolean) {
     localStorage.setItem(KEY, on ? "1" : "0");
     const state = snapshot();
-    state.recommendation.presets = [{ id: COMPACT_FOCUS_PRESET_ID, overrides: [] }];
     vi.mocked(client.usePublicUIPlacements).mockReturnValue(state);
     vi.spyOn(plans, "usePublicUIPlacementsCapabilities").mockReturnValue({ ...client.publicPlacementsCapabilities(), planV1: true });
-    vi.spyOn(plans, "fetchPublicUIPlacementPlan").mockImplementation(async ({ source }) => serverPlan(source));
+    vi.spyOn(plans, "fetchPublicUIPlacementPlan").mockImplementation(async () => serverPlan);
     await harness();
     expect(controller.navigation.advancedOptions).toBe(on);
     await act(async () => controller.navigation.setPendingCopyTarget(uIPlacementScope("web:compact")));
     const shown = (id: string) => controller.layout.shownRegionsById.get(id)!;
-    await act(async () => controller.preset.expand());
     await flush(2);
     const out = {
       overall: controller.overallAdoption.serverPlan,
       summary: controller.overallAdoption.serverSummary,
-      preset: controller.preset.serverPlan,
-      restore: controller.restore.resetPlan,
       copy: controller.copyDiff.plan,
       canReset: [PROCESS, SIDEBAR, CHROME].map((id) => controller.status.canResetRegion(shown(id))),
       resetSidebar: await opsOf(() => controller.edits.handleResetRegion(shown(SIDEBAR))),
@@ -544,7 +539,7 @@ describe("plans and writes", () => {
     expect(off).toEqual(on);
     // And they do cover the advanced controls.
     expect(off.summary?.totalChanges).toBe(3);
-    for (const part of [off.overall, off.preset, off.restore, off.copy]) expect(JSON.stringify(part)).toContain("core/conversation.task-tray-");
+    for (const part of [off.overall, off.copy]) expect(JSON.stringify(part)).toContain("core/conversation.task-tray-");
     expect(JSON.stringify(off.overall)).toContain("core/conversation.goal-bar");
     expect(JSON.stringify(off.resetSidebar)).toContain(TIMESTAMP);
     expect(off.canReset).toEqual([true, true, false]);
@@ -563,12 +558,14 @@ describe("plans and writes", () => {
 
   it("stepping a composer control passes over them too", async () => {
     await harness();
-    const region = "core/composer.actions", mode = "core/composer.permission-mode";
-    const above = (ids: readonly string[]) => ids[ids.indexOf(mode) - 1]!;
+    const region = "core/composer.actions";
     const listed = (map: ReadonlyMap<string, { items: { item: { id: string } }[] }>) => map.get(region)!.items.map((entry) => entry.item.id);
-    const neighbour = above(listed(controller.layout.shownRegionsById));
-    // The control right above it in the complete region is one that is left out.
-    expect(ADVANCED_IDS).toContain(above(listed(controller.layout.regionsById)));
+    const above = (ids: readonly string[], id: string) => ids[ids.indexOf(id) - 1];
+    const [complete, onScreen] = [listed(controller.layout.regionsById), listed(controller.layout.shownRegionsById)];
+    // A control whose upper neighbour in the complete region is one that is left out.
+    const mode = onScreen.find((id) => !id.startsWith("protected/") && ADVANCED_IDS.includes(above(complete, id)!) && COMMON_IDS.has(above(onScreen, id)!))!;
+    expect(mode, complete.join(" ")).toBeDefined();
+    const neighbour = above(onScreen, mode)!;
     const operations = await opsOf(() => controller.edits.handleComposerStepOrder(mode, -1)) as { op: string; target: { id: string }; before_id: string }[];
     // Replay the moves on the complete order: the shown controls end up with these two swapped and nothing else moved.
     const order = controller.layout.regionsById.get(region)!.items.map((entry) => entry.item.id as string).filter((id) => !id.startsWith("protected/"));

@@ -21,7 +21,7 @@ export type SidebarRowDisplayKey = keyof SidebarRowDisplayPrefs;
 
 export type SidebarRowDisplayPrefs = {
   todoTag: boolean;
-  /** Direction indicator icon (`data-direction-indicator`), hidden by default after pin/direction unification (#44826). */
+  /** Direction indicator icon (`data-direction-indicator`), hidden by default (#44011, #44826). */
   directionBadge: boolean;
   /** Execution-machine / host name capsule (`data-execution-machine`), hidden by default on Web (#40229). */
   machineBadge: boolean;
@@ -37,12 +37,21 @@ export const DEFAULT_ROW_DISPLAY: SidebarRowDisplayPrefs = Object.freeze({
   todoTag: true,
   directionBadge: false,
   machineBadge: false,
-  originMark: true,
+  originMark: false,
   timestamp: true,
   secondaryHints: true,
 });
 
 const ROW_KEYS = Object.keys(DEFAULT_ROW_DISPLAY) as SidebarRowDisplayKey[];
+
+/** Nothing held back by this browser: what a surface passes when the hub alone decides. */
+export const UNMASKED_ROW_DISPLAY: SidebarRowDisplayPrefs = Object.freeze({
+  todoTag: true, directionBadge: true, machineBadge: true, originMark: true, timestamp: true, secondaryHints: true,
+});
+
+/** How many details that show by default this browser hides. */
+export const maskedRowDetailCount = (prefs: SidebarRowDisplayPrefs): number =>
+  ROW_KEYS.filter((key) => DEFAULT_ROW_DISPLAY[key] && !prefs[key]).length;
 
 /** Navigation keys locked in the sidebar / More list. Empty since #44362: Settings stays reachable via AssistantSwitcherMenu, ⌘,/⌘K, and PhoneTabBar. */
 export const PROTECTED_NAV_PAGES: ReadonlySet<string> = new Set([]);

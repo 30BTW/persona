@@ -14,7 +14,6 @@ import {
   buildApplyPlanEdit,
   buildResetTimelineScopeOps,
   buildTakeOverTimelineBatch,
-  COMPACT_FOCUS_PRESET_ID,
   filterPlanByRegion,
   isPlanChangeDefaultSelected,
   type UIPlacementEdit,
@@ -26,8 +25,8 @@ import {
   type UIPlacementIndent,
   type UIPlacementOwnerRef,
   type UIPlacementPlan,
-  type UIPlacementPresetID,
   type UIPlacementScope,
+  type UIPlacementTemplate,
   type UIPlacementTimelineClassID,
   type UIPlacementTimelineDisclosure,
   type UIPlacementTimelineGrouping,
@@ -83,6 +82,7 @@ import { scopeLabelFor, useWorkbenchNavigation, type InterfaceLayoutPageProps } 
 import { useWorkbenchPersistence } from "./useWorkbenchPersistence";
 import { useWorkbenchRestore } from "./useWorkbenchRestore";
 import { useWorkbenchSidebar } from "./useWorkbenchSidebar";
+import { useWorkbenchTemplate } from "./useWorkbenchTemplate";
 
 export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
   const [pendingPreviews, setPendingPreviews] = useState<readonly PendingPublicPreview[]>([]);
@@ -90,16 +90,10 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
   const [regionAdoptConflictNotice, setRegionAdoptConflictNotice] = useState<string | null>(null);
   const [overallAdoptOpen, setOverallAdoptOpen] = useState(false);
   const [overallAdoptConflictNotice, setOverallAdoptConflictNotice] = useState<string | null>(null);
-  const [pendingPresetId, setPendingPresetId] = useState<UIPlacementPresetID | null>(null);
-  const [presetConflictNotice, setPresetConflictNotice] = useState<string | null>(null);
   const [serverRecPlan, setServerRecPlan] = useState<UIPlacementPlan | null>(null);
   const [serverRecPlanLoading, setServerRecPlanLoading] = useState(false);
   const [serverRecPlanError, setServerRecPlanError] = useState<string | null>(null);
   const [serverRecPlanRefreshSeq, setServerRecPlanRefreshSeq] = useState(0);
-  const [serverPresetPlan, setServerPresetPlan] = useState<UIPlacementPlan | null>(null);
-  const [serverPresetLoading, setServerPresetLoading] = useState(false);
-  const [serverPresetError, setServerPresetError] = useState<string | null>(null);
-  const [serverPresetRefreshSeq, setServerPresetRefreshSeq] = useState(0);
   const [pendingTimelineTakeover, setPendingTimelineTakeover] = useState<{
     scope: UIPlacementScope;
     followUpOps: readonly UIPlacementEdit[];
@@ -117,15 +111,16 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
   const persistence = useWorkbenchPersistence(layout, setPendingPreviews);
   const sidebar = useWorkbenchSidebar(layout.sidebarPrefs, persistence.applyLocalEdit);
   const restore = useWorkbenchRestore(layout, persistence, navigation.toolbar);
+  const template = useWorkbenchTemplate(layout, persistence, pendingPreviews);
   const {
     snapshot, displaySnapshot, privateSnapshot, capabilities, timelineTakenOver, sidebarPrefs, overviewPrefs, shownManagerId,
     effectiveScope, resolvedRegions, regionsById, shownRegionsById, privateResolved, publicWritable, privateWritable,
   } = layout;
   const { runPlacementPatch, runPrivatePlacementPatch, applyLocalEdit, saving, privateSaving, protectedUndoing } = persistence;
-  const { restoringAll, restoringHistoryId, retryingSource } = restore;
+  const { restoringHistoryId, retryingSource } = restore;
   const { closeMenu, setConfirmClearHistory } = navigation.toolbar;
   const { pendingCopyTarget, setPendingCopyTarget } = navigation;
-  const restoring = restoringAll || restoringHistoryId !== null || retryingSource !== null;
+  const restoring = restoringHistoryId !== null || retryingSource !== null;
   // A running save does not lock the controls: later edits queue behind it (usePlacementSaveQueue).
   const canWritePlacements = publicWritable && !restoring && !protectedUndoing;
   const canWritePrivate = privateWritable && !restoring;
@@ -197,14 +192,14 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
   const handleEntryVariantChange = useCallback(
     (region: WorkbenchRegionDef, entry: ResolvedWorkbenchItem, variantId: string) => {
       if (!snapshot) return;
-      const ops = buildEntryVariantOps(snapshot, uIPlacementRegionID(region.id), entry, variantId);
+      const ops = buildEntryVariantOps(snapshot, uIPlacementRegionID(region.id), entry, variantId, effectiveScope);
       if (!ops.length) return;
       void runPlacementPatch(ops, {
         undoLabel: t("settings-ui-layout.undo_saved_item", { item: t(entry.item.titleKey) }),
         singleEdit: true,
       });
     },
-    [runPlacementPatch, snapshot],
+    [effectiveScope, runPlacementPatch, snapshot],
   );
 
   const handleResetEntry = useCallback(
@@ -589,7 +584,9 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
     return planCopyScopeDiff(snapshot, resolvedRegions, effectiveScope, pendingCopyTarget);
   }, [effectiveScope, pendingCopyTarget, resolvedRegions, snapshot]);
 
-  const useServerPlan = capabilities.planV1;
+  // Templates are how Web gets a new arrangement, and what nobody changed already follows Standard. Recommendations would
+  // offer to undo that, so they stay for native layouts and for a hub without templates.
+  const useServerPlan = capabilities.planV1 && !template.available;
   const serverPlanScopeSupported = useMemo(() => {
     const sep = effectiveScope.indexOf(":");
     if (sep <= 0) return false;
@@ -618,7 +615,6 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
     setServerRecPlanError(null);
     fetchPublicUIPlacementPlan({
       scope: effectiveScope,
-      source: { kind: "recommendation" },
       signal: controller.signal,
     }).then(
       (plan) => {
@@ -644,45 +640,6 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
     serverRecPlanRefreshSeq,
   ]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (!useServerPlan || !serverPlanScopeSupported || !pendingPresetId || !publicWritable || !snapshot) {
-      setServerPresetPlan(null);
-      setServerPresetLoading(false);
-      setServerPresetError(null);
-      return;
-    }
-    const controller = new AbortController();
-    setServerPresetLoading(true);
-    setServerPresetError(null);
-    fetchPublicUIPlacementPlan({
-      scope: effectiveScope,
-      source: { kind: "preset", preset_id: pendingPresetId },
-      signal: controller.signal,
-    }).then(
-      (plan) => {
-        if (controller.signal.aborted) return;
-        setServerPresetPlan(plan);
-        setServerPresetLoading(false);
-      },
-      () => {
-        if (controller.signal.aborted) return;
-        setServerPresetError(t("settings-ui-layout.plan_load_failed"));
-        setServerPresetLoading(false);
-      },
-    );
-    return () => controller.abort();
-  }, [
-    useServerPlan,
-    serverPlanScopeSupported,
-    pendingPresetId,
-    publicWritable,
-    planOwnerKey,
-    snapshotRevision,
-    snapshotDigest,
-    effectiveScope,
-    serverPresetRefreshSeq,
-  ]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const samePlacementOwner = (a: UIPlacementOwnerRef | undefined, b: UIPlacementOwnerRef | undefined): boolean =>
     Boolean(a && b && a.kind === b.kind && a.hub_scope === b.hub_scope && a.manager_id === b.manager_id);
 
@@ -702,23 +659,6 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
     }
     return filterWorkbenchServerPlan(serverRecPlan, regionsById, layout.isEntryAvailable);
   }, [effectiveScope, layout.isEntryAvailable, regionsById, serverPlanScopeSupported, serverRecPlan, snapshot, useServerPlan]);
-
-  const activeServerPresetPlan = useMemo(() => {
-    if (
-      !useServerPlan ||
-      !serverPlanScopeSupported ||
-      !pendingPresetId ||
-      !serverPresetPlan ||
-      !snapshot ||
-      serverPresetPlan.scope !== effectiveScope ||
-      serverPresetPlan.source.kind !== "preset" ||
-      serverPresetPlan.source.preset_id !== pendingPresetId ||
-      !samePlacementOwner(serverPresetPlan.owner, snapshot.layout.owner)
-    ) {
-      return null;
-    }
-    return filterWorkbenchServerPlan(serverPresetPlan, regionsById, layout.isEntryAvailable);
-  }, [effectiveScope, layout.isEntryAvailable, pendingPresetId, regionsById, serverPlanScopeSupported, serverPresetPlan, snapshot, useServerPlan]);
 
   const serverRegionSummaries = useMemo(() => {
     const map = new Map<
@@ -911,62 +851,6 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
       && (!savingSingleEdit || savingSingleEdit.undoBefore === protectedUndo.revision)
       ? protectedUndo
       : undefined;
-
-  const activePresetId = pendingPresetId ?? COMPACT_FOCUS_PRESET_ID;
-  // Without `ui_placements_plan_v1` (or on shared non-host scopes), hide presets cleanly while preserving single-item edits.
-  const presetAvailable =
-    useServerPlan &&
-    serverPlanScopeSupported &&
-    !layout.readOnlyReason &&
-    Boolean(snapshot?.recommendation.presets?.some((item) => item.id === activePresetId));
-
-  useEffect(() => {
-    if (pendingPresetId && !presetAvailable) {
-      setPendingPresetId(null);
-      setPresetConflictNotice(null);
-    }
-  }, [pendingPresetId, presetAvailable]);
-
-  const handleOpenPresetPreview = useCallback(() => {
-    if (!presetAvailable) return;
-    navigation.setFloatBar(null);
-    navigation.setRegionPopover(null);
-    setPresetConflictNotice(null);
-    setPendingPresetId(COMPACT_FOCUS_PRESET_ID);
-  }, [navigation, presetAvailable]);
-
-  const handleClosePresetPreview = useCallback(() => {
-    setPendingPresetId(null);
-    setPresetConflictNotice(null);
-  }, []);
-
-  const handleConfirmServerPresetApply = useCallback(
-    async (plan: UIPlacementPlan, selectedKeys: ReadonlySet<string>) => {
-      if (!snapshot) return;
-      const op = buildApplyPlanEdit(plan, selectedKeys);
-      if (!op) return;
-      setPresetConflictNotice(null);
-      const result = await runPlacementPatch([op], {
-        scope: plan.scope,
-        skipUndo: true,
-        skipOptimistic: true,
-        successToast: t("settings-ui-layout.preset_compact_focus_done"),
-      });
-      if (result?.status === "saved") {
-        setPendingPresetId(null);
-        setPresetConflictNotice(null);
-      } else if (result?.status === "conflict") {
-        setPresetConflictNotice(planFailureNoticeFor(result.reason));
-        if (result.reason !== "payload_too_large") {
-          setServerPresetRefreshSeq((seq) => seq + 1);
-        }
-      } else if (result?.status === "read_only") {
-        setPendingPresetId(null);
-        setPresetConflictNotice(null);
-      }
-    },
-    [runPlacementPatch, snapshot],
-  );
 
   const handleRequestCopyToScope = useCallback(
     (targetScope: UIPlacementScope) => {
@@ -1240,6 +1124,14 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
 
   return {
     navigation, layout, sidebar, restore,
+    template: {
+      ...template,
+      choose: (next: UIPlacementTemplate) => {
+        // An adjustment that was not sent yet belongs to the arrangement being left.
+        cancelIndentDebounce();
+        return template.choose(next);
+      },
+    },
     status: {
       canWritePlacements, canWritePrivate, canResetRegion, canResetIndent, canResetEntry,
       canResetPrivate: canWritePrivate && privateResolved.modified,
@@ -1285,19 +1177,6 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
       dismiss: handleDismissOverallAdopt,
       confirmServerPlan: handleConfirmServerOverallPlan,
       retryLoad: () => setServerRecPlanRefreshSeq((seq) => seq + 1),
-    },
-    preset: {
-      available: presetAvailable,
-      presetId: activePresetId,
-      open: pendingPresetId !== null && presetAvailable,
-      serverPlan: activeServerPresetPlan,
-      loading: serverPresetLoading,
-      loadError: serverPresetError,
-      conflictNotice: presetConflictNotice,
-      expand: handleOpenPresetPreview,
-      closePreview: handleClosePresetPreview,
-      confirmServerPlan: handleConfirmServerPresetApply,
-      retryLoad: () => setServerPresetRefreshSeq((seq) => seq + 1),
     },
     timelineTakeover: {
       enabled: capabilities.timelineV2,

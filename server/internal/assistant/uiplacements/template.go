@@ -101,7 +101,9 @@ func (t Template) dressRegion(region ReleasedRegion, shared Layout, recommendati
 			overrides.entries = append(overrides.entries, NewEntry(released.key, opt.None[Binding](), released.presentation.overlay(leaves)))
 		}
 	}
-	if len(below.entries) != 0 {
+	// Accepted entries line up in the order they were accepted in. Naming the order keeps an entry somebody accepts
+	// later in the place it is shown at.
+	if len(below.entries)+len(baseline.entries) != 0 {
 		overrides.order = order
 	}
 	overrides.style = chosen.style

@@ -29,7 +29,7 @@ export const projectsSpacesActionsPlacementBinding = {
   entries: {
     [PROJECTS_SPACE_HISTORY]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [PROJECTS_SPACE_NEW_CHAT]: { defaultVisibility: "pinned" as UIPlacementVisibility },
-    [PROJECTS_SPACE_REFRESH]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [PROJECTS_SPACE_REFRESH]: { defaultVisibility: "more" as UIPlacementVisibility },
     [PROJECTS_SPACE_PIN]: { defaultVisibility: "more" as UIPlacementVisibility },
     [PROJECTS_SPACE_MUTE]: { defaultVisibility: "more" as UIPlacementVisibility },
     [PROJECTS_SPACE_EDIT_README]: { defaultVisibility: "more" as UIPlacementVisibility },
@@ -50,11 +50,11 @@ const KNOWN_ENTRIES = new Set<string>(ALL_ENTRIES);
 const BUNDLED_PINNED: readonly ProjectsSpacesActionsEntryID[] = [
   PROJECTS_SPACE_HISTORY,
   PROJECTS_SPACE_NEW_CHAT,
-  PROJECTS_SPACE_REFRESH,
   PROJECTS_SPACE_LINK_TODO,
 ];
 
 const BUNDLED_MORE: readonly ProjectsSpacesActionsEntryID[] = [
+  PROJECTS_SPACE_REFRESH,
   PROJECTS_SPACE_PIN,
   PROJECTS_SPACE_MUTE,
   PROJECTS_SPACE_EDIT_README,
@@ -65,7 +65,7 @@ const BUNDLED_MORE: readonly ProjectsSpacesActionsEntryID[] = [
 const BUNDLED_VISIBILITY: Readonly<Record<ProjectsSpacesActionsEntryID, UIPlacementVisibility>> = {
   [PROJECTS_SPACE_HISTORY]: "pinned",
   [PROJECTS_SPACE_NEW_CHAT]: "pinned",
-  [PROJECTS_SPACE_REFRESH]: "pinned",
+  [PROJECTS_SPACE_REFRESH]: "more",
   [PROJECTS_SPACE_PIN]: "more",
   [PROJECTS_SPACE_MUTE]: "more",
   [PROJECTS_SPACE_EDIT_README]: "more",

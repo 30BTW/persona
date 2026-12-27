@@ -154,10 +154,14 @@ func mergeEntries(before []settingshape.Preserving[storedEntry], after []assista
 		for _, previous := range before {
 			id := previous.Value().ID
 			if _, cleared := old[id]; cleared {
-				if len(previous.UnknownNames()) == 0 {
+				kept := storedEntry{ID: id}
+				if binding := previous.Value().Binding; binding != nil && len(binding.UnknownNames()) != 0 && len(binding.Value().Hosts) == 0 {
+					kept.Binding = binding // it accepts nothing, so only its undeclared members are left of it
+				}
+				if kept.Binding == nil && len(previous.UnknownNames()) == 0 {
 					continue
 				}
-				next = slices.Insert(next, position, previous.With(storedEntry{ID: id}))
+				next = slices.Insert(next, position, previous.With(kept))
 			}
 			position++
 		}

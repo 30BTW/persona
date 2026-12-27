@@ -15,7 +15,10 @@ import {
   webUIPlacementScope,
   type UIPlacementFormFactor,
 } from "../../lib/ui-placements-projection";
-import { WEB_UI_PLACEMENTS_RELEASED } from "../../lib/ui-placements-released.gen";
+import {
+  WEB_UI_PLACEMENTS_RELEASED, type UIPlacementReleasedEntry, type UIPlacementReleasedRegion,
+} from "../../lib/ui-placements-released.gen";
+import { findResolvedRegion } from "../../lib/ui-placements-resolve";
 import {
   UIPLACEMENT_TIMELINE_CLASS_IDS,
   UIPLACEMENT_VISIBILITIES,
@@ -41,7 +44,7 @@ import {
   type UIPlacementVisibility,
 } from "../../lib/ui-placements-wire";
 import { CONVERSATION_TASK_TRAY_BAR, CONVERSATION_TASK_TRAY_REGION } from "../assistant/conversation-task-tray-placements";
-import { COMPOSER_ACTIONS_ENTRY_IDS, COMPOSER_ACTIONS_REGION } from "../chat/composer-actions-placements";
+import { COMPOSER_ACTIONS_REGION } from "../chat/composer-actions-placements";
 import {
   COMPOSER_STATUS_BAR_REGION,
   COMPOSER_STATUS_QUOTA,
@@ -49,6 +52,7 @@ import {
   COMPOSER_STATUS_WORKSPACE,
 } from "../chat/composer-status-bar-placements";
 import {
+  composerReleasedOrder,
   COMPOSER_VOICE_CALL,
   normalizeComposerSlot,
   planComposerBuckets,
@@ -64,10 +68,11 @@ import {
   CONVERSATION_HEADER_REGION, CONVERSATION_TASKS, projectHeaderBucket, type ProjectedConversationHeader,
 } from "../chat/conversation-header-placements";
 import { MESSAGE_BACKGROUND_ACTIVITY, MESSAGE_PROCESS_BLOCKS_REGION } from "../chat/message-process-blocks-placements";
-import { DEFAULT_SIDEBAR_HOVER_CARD, SIDEBAR_HOVER_CARD_REGION } from "../sidebar-hover-card-placements";
+import { SIDEBAR_HOVER_CARD_REGION, SIDEBAR_HOVER_DETAIL_ORDER } from "../sidebar-hover-card-placements";
 import {
   CONVERSATION_ACTION_IDS,
   CONVERSATION_SECTION_IDS,
+  DEFAULT_SIDEBAR_CONVERSATION_INDENT,
   orderPlacementGroup,
   resolveSidebarConversationIndent,
   SIDEBAR_CONVERSATIONS_REGION,
@@ -152,13 +157,6 @@ const COMPOSER_STATUS_IDS: readonly string[] = [
   COMPOSER_STATUS_WORKSPACE,
   COMPOSER_STATUS_QUOTA,
 ];
-const COMPOSER_ADOPTED_ORDER: readonly string[] = [...COMPOSER_STATUS_IDS, ...COMPOSER_ACTIONS_ENTRY_IDS];
-const COMPOSER_ORIGINAL_ORDER: readonly string[] = [
-  COMPOSER_STATUS_WORKSPACE,
-  ...COMPOSER_ACTIONS_ENTRY_IDS,
-  COMPOSER_STATUS_SOURCE,
-  COMPOSER_STATUS_QUOTA,
-];
 
 function orderComposerCatalog(
   items: WorkbenchItemDef[],
@@ -176,7 +174,7 @@ function orderComposerCatalog(
   }
   const adoptedStatus = COMPOSER_STATUS_IDS.some((id) => accepted.has(id));
   const canonicalOrder = orderPlacementGroup(
-    adoptedStatus ? COMPOSER_ADOPTED_ORDER : COMPOSER_ORIGINAL_ORDER,
+    composerReleasedOrder(adoptedStatus),
     accepted,
   );
 
@@ -316,34 +314,82 @@ export function supportsWorkbenchReorder(regionId: string): boolean {
   return regionId !== CONVERSATION_CHROME_REGION && regionId !== "core/message.more";
 }
 
-function webReleasedVisibilityOf(
-  regionId: string,
-  entryId: string,
-  scope: UIPlacementScope,
-): UIPlacementVisibility | undefined {
-  const releasedScope = scope === "web:regular" ? "web:regular" : scope === "web:compact" ? "web:compact" : undefined;
-  if (!releasedScope) return undefined;
-  const entry =
-    WEB_UI_PLACEMENTS_RELEASED[regionId]?.[releasedScope]?.entries.find(
-      (candidate) => candidate.id === entryId,
-    ) ??
-    (regionId === COMPOSER_ACTIONS_REGION
-      ? WEB_UI_PLACEMENTS_RELEASED[COMPOSER_STATUS_BAR_REGION]?.[releasedScope]?.entries.find(
-          (candidate) => candidate.id === entryId,
-        )
-      : undefined);
+/** A template covers a shared count with this where Web releases none (`uiplacements/template.go`). */
+const UNLIMITED = 2 ** 31 - 1;
+
+/** What Web releases, which is the Standard template. */
+function webReleasedRegion(regionId: string, scope: UIPlacementScope): UIPlacementReleasedRegion | undefined {
+  const raw: string = scope;
+  return raw === "web:regular" || raw === "web:compact" ? WEB_UI_PLACEMENTS_RELEASED[regionId]?.[raw] : undefined;
+}
+
+function webReleasedEntry(regionId: string, entryId: string, scope: UIPlacementScope): UIPlacementReleasedEntry | undefined {
+  const find = (id: string) => webReleasedRegion(id, scope)?.entries.find((candidate) => candidate.id === entryId);
+  const entry = find(regionId) ?? (regionId === COMPOSER_ACTIONS_REGION ? find(COMPOSER_STATUS_BAR_REGION) : undefined);
   // Regions with per-mount defaults (such as core/message.more) expose mount-level defaults in the catalog.
-  if (!entry || entry.mounts) return undefined;
-  return entry.visibility;
+  return entry?.mounts ? undefined : entry;
+}
+
+function webReleasedVisibilityOf(regionId: string, entryId: string, scope: UIPlacementScope): UIPlacementVisibility | undefined {
+  return webReleasedEntry(regionId, entryId, scope)?.visibility;
+}
+
+/** What a hub without templates releases on Web. Its defaults are its own, not the Standard template this build ships. */
+function olderHubReleases(snapshot: PublicPlacements | undefined, scope: UIPlacementScope) {
+  return !snapshot || snapshot.web_template || !scope.startsWith("web:") ? undefined : snapshot.released ?? snapshot.resolved;
+}
+
+function shippedVisibilityOf(
+  snapshot: PublicPlacements | undefined, regionId: string, entryId: string, scope: UIPlacementScope,
+): UIPlacementVisibility | undefined {
+  const own = findResolvedRegion(olderHubReleases(snapshot, scope), scope, regionId)?.entries.find(({ id }) => id === entryId);
+  return own?.source === "released" ? own.visibility : webReleasedVisibilityOf(regionId, entryId, scope);
+}
+
+/** The order Web releases a region in. The composer's covers its status bar too. */
+function webReleasedOrder(regionId: string, scope: UIPlacementScope): readonly string[] {
+  return regionId === COMPOSER_ACTIONS_REGION ? composerReleasedOrder(true)
+    : webReleasedRegion(regionId, scope)?.entries.map((entry) => entry.id) ?? [];
+}
+
+/** Whether changes at `scope` count from Standard, as they do for Web on a hub with templates. Elsewhere, and on an
+ *  older hub, a change is whatever is stored at the scope. */
+const countsFromStandard = (snapshot: PublicPlacements | undefined, scope: UIPlacementScope) =>
+  Boolean(snapshot?.web_template) && scope.startsWith("web:");
+
+/** Whether Web shows a built-in template as it is, so nothing there is the person's own change. */
+const showsTemplate = (snapshot: PublicPlacements | undefined, scope: UIPlacementScope) =>
+  countsFromStandard(snapshot, scope) && snapshot!.web_template!.mode !== "custom";
+
+function differsFromStandard(regionId: string, entry: UIPlacementEntry, scope: UIPlacementScope): boolean | undefined {
+  const standard = webReleasedEntry(regionId, entry.id, scope);
+  if (!standard) return undefined;
+  return (entry.visibility !== undefined && entry.visibility !== standard.visibility)
+    || Boolean(entry.slot && standard.slot && normalizeComposerSlot(entry.id, entry.slot) !== standard.slot)
+    || Boolean(entry.variant && standard.variant && entry.variant !== standard.variant);
+}
+
+/** Whether what is stored for a region as a whole (order, count, style, indent) shows something else than Standard. */
+function areaDiffersFromStandard(region: WorkbenchRegionDef, buckets: readonly UIPlacementBucket[], scope: UIPlacementScope) {
+  const standard = webReleasedRegion(region.id, scope);
+  const place = new Map(webReleasedOrder(region.id, scope).map((id, index) => [id, index]));
+  return buckets.some((bucket) => {
+    const order = (bucket.order ?? []).flatMap((id) => place.get(id) ?? []);
+    return order.some((at, index) => index > 0 && at < order[index - 1]!)
+      || (bucket.limit !== undefined && bucket.limit !== UNLIMITED && bucket.limit !== standard?.limit)
+      || (bucket.variant !== undefined && bucket.variant !== (standard?.variant ?? region.variants[0]?.id ?? "default"))
+      || (hasIndentFields(bucket.indent) && resolveSidebarConversationIndent(bucket.indent) !== DEFAULT_SIDEBAR_CONVERSATION_INDENT);
+  });
 }
 
 function bundledVisibilityOf(
+  snapshot: PublicPlacements | undefined,
   regionId: string,
   item: WorkbenchItemDef,
   scope: UIPlacementScope,
   formFactor: UIPlacementFormFactor,
 ): UIPlacementVisibility {
-  const webReleased = webReleasedVisibilityOf(regionId, item.id, scope);
+  const webReleased = shippedVisibilityOf(snapshot, regionId, item.id, scope);
   if (webReleased !== undefined) return webReleased;
   if (item.id === CONVERSATION_TASKS) return bundledConversationTasks(formFactor);
   if (formFactor === "compact" && item.compactVisibility) return item.compactVisibility;
@@ -396,6 +442,7 @@ const FILE_PREVIEW_BUCKET_GATED_ENTRIES = new Set<string>([
 ]);
 
 function adoptableVisibilityOf(
+  snapshot: PublicPlacements | undefined,
   regionId: string,
   item: WorkbenchItemDef,
   recVisibility: UIPlacementVisibility | undefined,
@@ -403,9 +450,9 @@ function adoptableVisibilityOf(
   scope: UIPlacementScope,
   formFactor: UIPlacementFormFactor,
 ): UIPlacementVisibility {
-  const webReleased = webReleasedVisibilityOf(regionId, item.id, scope);
+  const webReleased = shippedVisibilityOf(snapshot, regionId, item.id, scope);
   if (webReleased !== undefined) return webReleased;
-  if (item.releasedVisibility) return bundledVisibilityOf(regionId, item, scope, formFactor);
+  if (item.releasedVisibility) return bundledVisibilityOf(snapshot, regionId, item, scope, formFactor);
   if (recVisibility === "hidden" || RUNTIME_HIDDEN_UNTIL_ADOPTED.has(item.id)) {
     return "hidden";
   }
@@ -421,7 +468,7 @@ function adoptableVisibilityOf(
       return "hidden";
     }
   }
-  return recVisibility ?? bundledVisibilityOf(regionId, item, scope, formFactor);
+  return recVisibility ?? bundledVisibilityOf(snapshot, regionId, item, scope, formFactor);
 }
 
 function recommendedEntriesAt(
@@ -542,7 +589,7 @@ function workbenchOrderGroups(regionId: string, ids: string[]): string[][] {
     case SIDEBAR_CONVERSATIONS_REGION:
       return [slots(CONVERSATION_ACTION_IDS), slots(CONVERSATION_SECTION_IDS)];
     case SIDEBAR_HOVER_CARD_REGION:
-      return [slots(DEFAULT_SIDEBAR_HOVER_CARD.detailOrder)];
+      return [slots(SIDEBAR_HOVER_DETAIL_ORDER)];
     case USAGE_POPOVER_REGION:
       return [slots(DEFAULT_USAGE_POPOVER.headerActionOrder)];
     case CONVERSATION_TASK_TRAY_REGION:
@@ -554,7 +601,7 @@ function workbenchOrderGroups(regionId: string, ids: string[]): string[][] {
   }
 }
 
-function orderWorkbenchCatalog(regionId: string, items: WorkbenchItemDef[], liveById: ReadonlyMap<string, UIPlacementEntry>) {
+function orderWorkbenchCatalog(regionId: string, items: WorkbenchItemDef[], liveById: ReadonlyMap<string, unknown>) {
   const catalog = new Map<string, WorkbenchItemDef>();
   for (const item of items) if (!item.hostProtected) catalog.set(item.id, item);
   const replacements = new Map<string, WorkbenchItemDef>();
@@ -610,7 +657,8 @@ export function resolveWorkbenchRegion(
   const projectedBucket = sheet.find((bucket) => bucket.region_id === regionId);
   const offeredVariants = offeredVariantsAt(snapshot, regionId, scope);
   const indentChoices = indentChoicesAt(snapshot, regionId, scope);
-  const rawComposerLayout = regionId === COMPOSER_ACTIONS_REGION ? planComposerBuckets(sheet, "agent", unified) : undefined;
+  const olderHub = olderHubReleases(snapshot, scope);
+  const rawComposerLayout = regionId === COMPOSER_ACTIONS_REGION ? planComposerBuckets(sheet, "agent", unified, undefined, formFactor, olderHub) : undefined;
   const composerLayout: ComposerLayoutPlan | undefined = rawComposerLayout && isEntryAvailable
     ? {
         ...rawComposerLayout,
@@ -629,13 +677,19 @@ export function resolveWorkbenchRegion(
     }
   }
 
-  const applicableItems = region.items.filter(
+  const offeredItems = region.items.filter(
     (item) =>
       (!item.formFactors || item.formFactors.includes(formFactor)) &&
       (item.hostProtected || !isEntryAvailable || isEntryAvailable(item.id)),
   );
+  const olderOrder = olderHub?.find((bucket) => bucket.scope === scope && bucket.region_id === regionId)?.entries;
+  const applicableItems = olderOrder
+    ? orderWorkbenchCatalog(region.id, offeredItems, new Map(olderOrder.map((entry) => [entry.id, entry])))
+    : offeredItems;
   const availableIds = new Set<string>(applicableItems.filter((item) => !item.hostProtected).map((item) => item.id));
 
+  const fromStandard = countsFromStandard(snapshot, scope);
+  const asTemplate = showsTemplate(snapshot, scope);
   const regionCache = new Map<
     UIPlacementRegionID,
     {
@@ -656,6 +710,13 @@ export function resolveWorkbenchRegion(
         liveById.set(entry.id, entry);
       }
       const { overriddenEntryIds } = overrideState(overrideBucketsAt(snapshot, rid, scope), availableIds);
+      if (fromStandard) {
+        for (const entry of liveById.values()) {
+          const differs = !asTemplate && differsFromStandard(rid, entry, scope);
+          if (differs) overriddenEntryIds.add(uIPlacementID(entry.id));
+          else if (differs === false) overriddenEntryIds.delete(uIPlacementID(entry.id));
+        }
+      }
       meta = {
         bucket,
         recommended: recommendedEntriesAt(snapshot, rid, scope),
@@ -669,7 +730,10 @@ export function resolveWorkbenchRegion(
   };
 
   const primaryMeta = regionMeta(regionId);
-  const { indentOverridden, areaModified, modified: primaryModified } = overrideState(overrideBucketsAt(snapshot, regionId, scope), availableIds);
+  const ownBuckets = overrideBucketsAt(snapshot, regionId, scope);
+  const stored = overrideState(ownBuckets, availableIds);
+  const { indentOverridden } = stored;
+  const areaModified = fromStandard ? !asTemplate && areaDiffersFromStandard(region, ownBuckets, scope) : stored.areaModified;
   const liveOrder: UIPlacementID[] = [];
   for (const entry of projectedBucket?.entries ?? []) {
     if (!entry.binding?.hosts.includes("web") || !entry.visibility) continue;
@@ -689,7 +753,7 @@ export function resolveWorkbenchRegion(
     if (item.hostProtected) {
       return {
         item,
-        visibility: bundledVisibilityOf(regionId, item, scope, formFactor),
+        visibility: bundledVisibilityOf(snapshot, regionId, item, scope, formFactor),
         source: "protected",
         overridden: false,
       };
@@ -733,6 +797,7 @@ export function resolveWorkbenchRegion(
         visibility: item.visibilityLocked
           ? "pinned"
           : adoptableVisibilityOf(
+              snapshot,
               itemRegionId,
               item,
               rec.visibility,
@@ -748,13 +813,13 @@ export function resolveWorkbenchRegion(
     }
     return {
       item,
-      visibility: item.visibilityLocked ? "pinned" : bundledVisibilityOf(itemRegionId, item, scope, formFactor),
+      visibility: item.visibilityLocked ? "pinned" : bundledVisibilityOf(snapshot, itemRegionId, item, scope, formFactor),
       source: "bundled",
       overridden: false,
     };
   });
 
-  const modified = primaryModified || items.some((entry) => entry.overridden);
+  const modified = areaModified || (!fromStandard && stored.modified) || items.some((entry) => entry.overridden);
   const hasAdoptable = items.some((r) => r.source === "adoptable");
   const hubBacked =
     region.owner === "ui_placements" &&
@@ -763,14 +828,18 @@ export function resolveWorkbenchRegion(
 
   let headerPlacements: ProjectedConversationHeader | undefined;
   if (region.id === CONVERSATION_HEADER_REGION) {
-    const selected = projectHeaderBucket(projectedBucket);
-    const compact = scope === webUIPlacementScope("regular")
-      ? projectHeaderBucket(bucketAt(webUIPlacementScope("compact")))
-      : selected;
+    const project = (bucket: UIPlacementBucket | undefined, at: UIPlacementScope) => {
+      const released = findResolvedRegion(olderHubReleases(snapshot, at), at, regionId);
+      return { ...projectHeaderBucket(bucket), ...(released ? { released } : {}) };
+    };
+    const selected = project(projectedBucket, scope);
+    const compactScope = webUIPlacementScope("compact");
+    const compact = scope === webUIPlacementScope("regular") ? project(bucketAt(compactScope), compactScope) : selected;
     headerPlacements = { regular: selected, compact };
   }
   const effectiveLimitConfig = limitConfigForScope(region, scope);
-  const limit = projectedBucket?.limit ?? (headerPlacements ? undefined : effectiveLimitConfig?.defaultLimit);
+  const storedLimit = projectedBucket?.limit === UNLIMITED ? undefined : projectedBucket?.limit;
+  const limit = storedLimit ?? (headerPlacements ? undefined : effectiveLimitConfig?.defaultLimit);
   const variant = projectedBucket?.variant ?? region.variants[0]?.id ?? "default";
   const indent = indentChoices ? resolveSidebarConversationIndent(projectedBucket?.indent, indentChoices) : undefined;
 
@@ -827,6 +896,47 @@ function reorderedIds(
 }
 
 /** Build `clear_override` operations for recognized overrides in `regionId` at `scope` (unknown entries stay untouched). */
+/**
+ * Clearing what is stored at a Web scope can bring back what somebody accepted before the Standard template was the
+ * default. Restoring means Standard, so such a leaf is set to Standard's value instead.
+ */
+function toStandard(
+  snapshot: PublicPlacements,
+  regionId: UIPlacementRegionID,
+  scope: UIPlacementScope,
+  clears: readonly UIPlacementEdit[],
+  entryIds: readonly string[],
+  choicesByEntry: ReadonlyMap<string, UIPlacementEntryChoices>,
+): UIPlacementEdit[] {
+  if (!countsFromStandard(snapshot, scope)) return [...clears];
+  const { baseline, overrides } = snapshot.layout;
+  const below = overrides.filter((bucket) => bucket.scope !== scope);
+  const set: UIPlacementEdit[] = [];
+  for (const rawId of entryIds) {
+    const id = uIPlacementID(rawId);
+    const standard = webReleasedEntry(regionId, rawId, scope);
+    if (!standard) continue;
+    const target = { region_id: regionId, id };
+    const inherited = (leaf: "visibility" | "slot" | "entry_variant") =>
+      inheritedLeafValue(baseline, below, regionId, scope, id, leaf) as string | undefined;
+    const visibility = inherited("visibility");
+    const slot = inherited("slot");
+    const variant = inherited("entry_variant");
+    const choices = choicesByEntry.get(rawId);
+    if (visibility && visibility !== standard.visibility) set.push({ op: "set_visibility", target, visibility: standard.visibility });
+    if (slot && standard.slot && normalizeComposerSlot(rawId, slot) !== standard.slot && choices?.slots?.includes(uIPlacementSlotID(standard.slot))) {
+      set.push({ op: "set_slot", target, slot: uIPlacementSlotID(standard.slot) });
+    }
+    if (variant && standard.variant && variant !== standard.variant && choices?.variants?.includes(uIPlacementEntryVariantID(standard.variant))) {
+      set.push({ op: "set_entry_variant", target, variant: uIPlacementEntryVariantID(standard.variant) });
+    }
+  }
+  const leafOf = (op: UIPlacementEdit) => op.op === "clear_override" ? op.leaf
+    : op.op === "set_visibility" ? "visibility" : op.op === "set_slot" ? "slot" : "entry_variant";
+  const replaced = new Set(set.map((op) => "target" in op ? `${op.target.id} ${leafOf(op)}` : ""));
+  return [...clears.filter((op) => !("target" in op && replaced.has(`${op.target.id} ${leafOf(op)}`))), ...set];
+}
+
 export function buildResetRegionOps(
   regionId: UIPlacementRegionID,
   snapshot: PublicPlacements,
@@ -899,7 +1009,7 @@ export function buildResetRegionOps(
       ops.push({ op: "clear_override", target: { region_id: regionId }, leaf: "indent" });
     }
   }
-  return ops;
+  return toStandard(snapshot, regionId, scope, ops, [...recognizedEntryIds].filter((id) => activeEntryIds.has(id)), choicesByEntry);
 }
 
 /** Build `clear_override` for a region's scoped indentation override when declared and overridden at `scope`. */
@@ -945,102 +1055,7 @@ export function buildResetEntryOps(
       }
     }
   }
-  return ops;
-}
-
-export interface ScopeResetPlan {
-  /** Number of public regions with resettable overrides in the active scope. */
-  publicRegionCount: number;
-  /** Number of individual public override leaves to clear in one atomic PATCH. */
-  publicOverrideCount: number;
-  /** Single atomic PATCH operations for all customized public regions in the active scope. */
-  publicOps: UIPlacementEdit[];
-  /** Number of private saved prompt override leaves for the active assistant in this scope. */
-  privateOverrideCount: number;
-  /** Separate single-writer PATCH operations for the active assistant's private saved prompts. */
-  privateOps: UIPlacementEdit[];
-  /** Whether sidebar navigation groups/pages have customizations (`sidebar-pages.ts`). */
-  sidebarCustomized: boolean;
-  /** Whether built-in Overview cards have customizations (`overview-cards.ts`). */
-  overviewCustomized: boolean;
-  /** Whether any customizable surface can be reset right now. */
-  hasAnyCustomized: boolean;
-}
-
-/** Build a complete active-scope reset plan reusing `buildResetRegionOps` for single-writer atomic PATCHes. */
-export function buildScopeResetPlan(opts: {
-  regions: readonly WorkbenchRegionDef[];
-  publicSnapshot: PublicPlacements | undefined;
-  canWritePublic: boolean;
-  privateSnapshot: PrivatePlacements | undefined;
-  canWritePrivate: boolean;
-  privateItemIds: readonly UIPlacementID[];
-  scope: UIPlacementScope;
-  sidebarCustomized: boolean;
-  overviewCustomized: boolean;
-  isEntryAvailable?: EntryAvailabilityPredicate;
-}): ScopeResetPlan {
-  const publicOps: UIPlacementEdit[] = [];
-  let publicRegionCount = 0;
-
-  if (opts.publicSnapshot && opts.canWritePublic) {
-    const seenRegionIds = new Set<string>();
-    for (const region of opts.regions) {
-      if (region.owner !== "ui_placements") continue;
-      const byTarget = new Map<UIPlacementRegionID, Set<string>>();
-      byTarget.set(uIPlacementRegionID(region.id), new Set());
-      for (const item of region.items) {
-        if (item.hostProtected) continue;
-        if (opts.isEntryAvailable && !opts.isEntryAvailable(item.id)) continue;
-        const targetRid = targetRegionIdForEntry(region.id, item);
-        let set = byTarget.get(targetRid);
-        if (!set) {
-          set = new Set<string>();
-          byTarget.set(targetRid, set);
-        }
-        set.add(item.id);
-      }
-      let regionHadOps = false;
-      for (const [targetRid, recognized] of byTarget) {
-        if (seenRegionIds.has(targetRid)) continue;
-        seenRegionIds.add(targetRid);
-        const ops = buildResetRegionOps(targetRid, opts.publicSnapshot, opts.scope, recognized);
-        if (ops.length > 0) {
-          regionHadOps = true;
-          publicOps.push(...ops);
-        }
-      }
-      if (regionHadOps) publicRegionCount += 1;
-    }
-  }
-
-  let privateOps: UIPlacementEdit[] = [];
-  if (opts.privateSnapshot && opts.canWritePrivate && opts.privateItemIds.length > 0) {
-    const recognizedPrivate = new Set(opts.privateItemIds.map((id) => id as string));
-    privateOps = buildResetRegionOps(
-      COMPOSER_SAVED_PROMPTS_REGION,
-      opts.privateSnapshot,
-      opts.scope,
-      recognizedPrivate,
-    );
-  }
-
-  const hasAnyCustomized =
-    publicOps.length > 0 ||
-    privateOps.length > 0 ||
-    opts.sidebarCustomized ||
-    opts.overviewCustomized;
-
-  return {
-    publicRegionCount,
-    publicOverrideCount: publicOps.length,
-    publicOps,
-    privateOverrideCount: privateOps.length,
-    privateOps,
-    sidebarCustomized: opts.sidebarCustomized,
-    overviewCustomized: opts.overviewCustomized,
-    hasAnyCustomized,
-  };
+  return toStandard(snapshot, regionId, scope, ops, [entryId], entryChoicesAt(snapshot, regionId, scope));
 }
 
 function adoptBindings(snapshot: PublicPlacements, regionId: UIPlacementRegionID, ids: readonly UIPlacementID[]): UIPlacementEdit {
@@ -1102,6 +1117,29 @@ function storedVisibilityEntryIdsAt(
 }
 
 /** Build an atomic adoption + reorder batch when reordering a region that still contains adoptable entries. */
+/**
+ * Accept controls and keep each as visible as it is on screen, for an edit that is about something else (order, style).
+ * `set_visibility` is left out only when the recommended visibility matches what the user sees AND no applicable layer
+ * (`baseline` or `overrides` across `scopeLayers(scope)`) already stores a dormant visibility that accepting would
+ * activate (`uiplacements/edit.go` preserves existing stored visibility on binding adoption).
+ */
+function buildAdoptAsShownOps(
+  snapshot: PublicPlacements,
+  regionId: UIPlacementRegionID,
+  scope: UIPlacementScope,
+  shown: ReadonlyMap<UIPlacementID, UIPlacementVisibility | undefined>,
+): UIPlacementEdit[] {
+  const ops = [adoptBindings(snapshot, regionId, [...shown.keys()])];
+  const recommended = recommendedEntriesAt(snapshot, regionId, scope);
+  const stored = storedVisibilityEntryIdsAt(snapshot, regionId, scope);
+  for (const [id, visibility] of shown) {
+    if (visibility && (recommended.get(id)?.visibility !== visibility || stored.has(id))) {
+      ops.push({ op: "set_visibility", target: { region_id: regionId, id }, visibility });
+    }
+  }
+  return ops;
+}
+
 export function buildAdoptAndReorderOps(
   snapshot: PublicPlacements,
   regionId: UIPlacementRegionID,
@@ -1121,22 +1159,9 @@ export function buildAdoptAndReorderOps(
   const needed = participants.filter((id) => pending.has(id));
   if (!needed.length) return placementOrderEdits(regionId, participants, desired);
   const liveOrder = participants.filter((id) => !pending.has(id));
-  // Reordering only changes order: skip `set_visibility` only when the recommended visibility matches what
-  // the user sees AND no applicable layer (`baseline` or `overrides` across `scopeLayers(scope)`) already
-  // stores a dormant visibility that adopting the binding would activate (`uiplacements/edit.go` preserves
-  // existing stored visibility on binding adoption).
-  const ops = [adoptBindings(snapshot, regionId, needed)];
-  if (scope && currentVisibilities) {
-    const recEntries = recommendedEntriesAt(snapshot, regionId, scope);
-    const storedVisIds = storedVisibilityEntryIdsAt(snapshot, regionId, scope);
-    for (const id of needed) {
-      const currentVis = currentVisibilities.get(id);
-      const seededVis = recEntries.get(id)?.visibility;
-      if (currentVis && (seededVis !== currentVis || storedVisIds.has(id))) {
-        ops.push({ op: "set_visibility", target: { region_id: regionId, id }, visibility: currentVis });
-      }
-    }
-  }
+  const ops = scope && currentVisibilities
+    ? buildAdoptAsShownOps(snapshot, regionId, scope, new Map(needed.map((id) => [id, currentVisibilities.get(id)])))
+    : [adoptBindings(snapshot, regionId, needed)];
   return [...ops, ...placementOrderEdits(regionId, liveOrder, desired)];
 }
 
@@ -1208,6 +1233,7 @@ export function buildEntryVariantOps(
   regionId: UIPlacementRegionID,
   entry: ResolvedWorkbenchItem,
   variantId: string,
+  scope: UIPlacementScope,
 ): UIPlacementEdit[] {
   if (entry.source === "protected" || entry.source === "bundled") return [];
   const variant = uIPlacementEntryVariantID(variantId);
@@ -1217,7 +1243,7 @@ export function buildEntryVariantOps(
   const id = uIPlacementID(entry.item.id);
   const ops: UIPlacementEdit[] = [];
   if (entry.source === "adoptable") {
-    ops.push(adoptBindings(snapshot, targetRegionId, [id]));
+    ops.push(...buildAdoptAsShownOps(snapshot, targetRegionId, scope, new Map([[id, entry.visibility]])));
   }
   ops.push({ op: "set_entry_variant", target: { region_id: targetRegionId, id }, variant });
   return ops;
@@ -1581,9 +1607,15 @@ export function applyOptimisticPlacementEdits(
 
   // Intentionally omit `resolved`: optimistic previews do not receive fresh server-resolved buckets,
   // so consumers fall back to local merge over updated `layout`/`effective` until post-write GET refreshes `resolved`.
+  const released = snapshot.released ?? snapshot.resolved;
   return {
     layout: { ...snapshot.layout, baseline, overrides, ...(timeline ? { timeline } : {}) },
     recommendation: snapshot.recommendation,
+    ...(released ? { released } : {}),
+    // The first edit of what Web shows makes a template the person's own arrangement.
+    ...(snapshot.web_template ? {
+      web_template: scope.startsWith("web:") && operations.length > 0 ? { ...snapshot.web_template, mode: "custom" as const } : snapshot.web_template,
+    } : {}),
     ...(effective ? { effective } : {}),
     ...(effectiveTimeline ? { effective_timeline: effectiveTimeline } : {}),
     ...(snapshot.protected_undo ? { protected_undo: snapshot.protected_undo } : {}),
