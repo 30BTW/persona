@@ -53,13 +53,16 @@ func TestPlacementBehaviorSidebar(t *testing.T) {
 	var fixture struct {
 		Sidebar struct {
 			Initial, Legacy, Expected navprefs.Record
-			Protected                 string
+			SettingsOmittable         bool `json:"settings_omittable"`
 		}
 	}
 	if err := json.Unmarshal(data, &fixture); err != nil {
 		t.Fatal(err)
 	}
 	sample := fixture.Sidebar
+	if !sample.SettingsOmittable {
+		t.Fatal("expected settings_omittable=true in sidebar behavior fixture")
+	}
 	var record navprefs.Record
 	for _, write := range []navprefs.Record{sample.Initial, sample.Legacy} {
 		if err := write.Check(); err != nil {
@@ -69,14 +72,48 @@ func TestPlacementBehaviorSidebar(t *testing.T) {
 		if !reflect.DeepEqual(changed.SidebarOmitted, write.SidebarOmitted) {
 			t.Fatalf("write changed unrelated mask: %+v", changed)
 		}
+		if !reflect.DeepEqual(changed.SidebarEnabled, write.SidebarEnabled) {
+			t.Fatalf("write changed unrelated enabled set: %+v", changed)
+		}
 	}
 	if !reflect.DeepEqual(record, sample.Expected) {
 		t.Fatalf("after legacy reorder = %+v, want %+v", record, sample.Expected)
 	}
-	if _, err := navprefs.EditSidebarOmitted(record.SidebarOmitted, "omit_page", sample.Protected); err == nil {
-		t.Fatalf("allowed omission of %s", sample.Protected)
+	omittedWithSettings, err := navprefs.EditSidebarOmitted(record.SidebarOmitted, "omit_page", "settings")
+	if err != nil || !reflect.DeepEqual(omittedWithSettings, append(append([]string{}, sample.Expected.SidebarOmitted...), "settings")) {
+		t.Fatalf("omitting settings failed: %v, %v", omittedWithSettings, err)
 	}
-	if got := navprefs.ProjectSidebarOmitted(append(record.SidebarOmitted, sample.Protected)); !reflect.DeepEqual(got, sample.Expected.SidebarOmitted) {
-		t.Fatalf("projected protected page: %v", got)
+	if got := navprefs.ProjectSidebarOmitted(omittedWithSettings); !reflect.DeepEqual(got, omittedWithSettings) {
+		t.Fatalf("projected omittable settings: %v", got)
+	}
+}
+
+func TestSidebarDefaultHiddenFixture(t *testing.T) {
+	data, err := os.ReadFile("../../../../spec/fixtures/navigation/sidebar-default-hidden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Capability string `json:"capability"`
+		Cases      []struct {
+			Name   string          `json:"name"`
+			Record navprefs.Record `json:"record"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.Capability != "navigation_sidebar_visibility_v2" {
+		t.Fatalf("capability = %q", fixture.Capability)
+	}
+	if len(fixture.Cases) < 4 {
+		t.Fatalf("expected at least 4 cases, got %d", len(fixture.Cases))
+	}
+	for _, tc := range fixture.Cases {
+		if tc.Record.HasLegacyFields() || tc.Record.SidebarOmitted != nil || tc.Record.SidebarEnabled != nil {
+			if err := tc.Record.Check(); err != nil {
+				t.Errorf("%s: Check() = %v", tc.Name, err)
+			}
+		}
 	}
 }

@@ -504,6 +504,7 @@ describe("Web Studio search, scope separation & copy diff dialog (#28869 Phase 1
   });
 
   it("searches by trilingual aliases, dynamic extension pages, and hidden items, locating without changing editingScope (12.1)", async () => {
+    localStorage.setItem("persona.sidebar-enabled-pages", JSON.stringify(["inbox"]));
     setNavPageHidden("inbox", true);
 
     await act(async () => root.render(<InterfaceLayoutPage />));

@@ -14,8 +14,8 @@ vi.hoisted(() => {
 });
 import { COLLAPSED_KEY, getLayout, setSidebarCollapsed, useLayout } from "../lib/layout";
 import { setAllFolded } from "../lib/sidebar-api";
-import { getHiddenNavPages, setNavPageHidden } from "../lib/sidebar-display";
-import { adoptSidebarOmitted, getSidebarPrefs, setPageGroup, setPageShown } from "../lib/sidebar-pages";
+import { getHiddenNavPages, resetLocalEnabledNavPages, restoreLocalEnabledNavPages, setNavPageHidden } from "../lib/sidebar-display";
+import { adoptSidebarEnabled, adoptSidebarOmitted, getSidebarPrefs, setPageGroup, setPageShown } from "../lib/sidebar-pages";
 import { addPageGroup } from "../lib/sidebar-page-more";
 import { startRoute } from "../lib/start-page";
 import { getState, refresh, reset } from "../lib/store";
@@ -95,7 +95,11 @@ describe("folding the whole sidebar", () => {
     expect(localStorage.getItem(COLLAPSED_KEY)).toBe("1");
   });
 
-  it("the rail keeps the daily pages as icons, the others behind its More, and its own way back", async () => {
+  it("the rail keeps the enabled daily pages as icons, the others behind its More, and its own way back", async () => {
+    restoreLocalEnabledNavPages(["home", "inbox", "todos", "routines", "kb", "machines", "settings"]);
+    setPageShown("home", true);
+    setPageShown("inbox", true);
+    setPageShown("todos", true);
     act(() => root.render(<SidebarRail route={{ name: "settings" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
     const links = [...host.querySelectorAll("nav a")].map((a) => a.getAttribute("aria-label"));
@@ -172,6 +176,8 @@ describe("the focus across a fold (web usability audit item 23)", () => {
   });
 
   it("keeps the focus in the column when the shortcut folds it from a row inside", async () => {
+    restoreLocalEnabledNavPages(["todos"]);
+    setPageShown("todos", true);
     act(() => root.render(<Column shortcuts />));
     await flush();
     host.querySelector<HTMLAnchorElement>('a[href="/todos"]')!.focus();
@@ -198,11 +204,19 @@ describe("localized page names in the drawer and desktop sidebar (#3579)", { tim
     return <NavGrid pages={all} activeKey="home" go={() => () => {}} />;
   }
 
-  afterEach(() => initI18n("zh-Hans"), 30_000);
+  afterEach(() => {
+    resetLocalEnabledNavPages();
+    adoptSidebarEnabled([]);
+    adoptSidebarOmitted([]);
+    return initI18n("zh-Hans");
+  }, 30_000);
 
   it("masks entries in the list, groups and More without changing routes, modules or saved destinations", async () => {
-    Object.assign(getState(), { conn: "online", features: [...optInModuleFeatures("health"), "navigation_sidebar_visibility_v1"] });
+    Object.assign(getState(), { conn: "online", features: [...optInModuleFeatures("health"), "navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"] });
+    adoptSidebarEnabled(["home", "inbox", "kb", "routines", "machines", "health", "settings"]);
     const group = addPageGroup([""], "Work");
+    setPageShown("home", true);
+    setPageShown("inbox", true);
     setPageGroup("kb", group);
     setPageShown("routines", false);
     setNavPageHidden("home", true);
@@ -222,7 +236,7 @@ describe("localized page names in the drawer and desktop sidebar (#3579)", { tim
     act(() => adoptSidebarOmitted(["home", "inbox", "knowledge", "schedules", "token_usage", "health", "settings"]));
     await flush();
     for (const path of paths) expect(pageLink(path)).toBeNull();
-    expect(pageLink("/settings")).not.toBeNull();
+    expect(pageLink("/settings")).toBeNull();
     expect(location.pathname).toBe("/inbox");
     expect(startRoute("inbox")).toEqual({ name: "inbox" });
     expect(startRoute("health")).toEqual(moduleRoute);
@@ -257,6 +271,7 @@ describe("localized page names in the drawer and desktop sidebar (#3579)", { tim
   // rail named in full
   it.each(locales)("lists the pages by their full names on the desktop and on the icon rail in $lang", async ({ lang, full }) => {
     await initI18n(lang);
+    restoreLocalEnabledNavPages(["home", "inbox", "health", "routines", "kb", "machines", "settings"]);
     // More open, so the pages waiting under it (Health, Scheduled tasks, Knowledge, Resources) are drawn too, in the list
     // and on the rail
     localStorage.setItem("fold:pages:more", "0");
@@ -465,6 +480,8 @@ describe("folding a block of the sidebar", () => {
   });
 
   it("starts as it was left, the page list having no fold of its own (an old 页面 fold is not read)", async () => {
+    restoreLocalEnabledNavPages(["home", "inbox", "todos", "settings"]);
+    setPageShown("home", true);
     localStorage.setItem("fold:pages", "1");
     localStorage.setItem("fold:agents", "1");
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
@@ -477,6 +494,8 @@ describe("folding a block of the sidebar", () => {
   });
 
   it("leaves Agents open when every group folds (its title stays to read), and the page list and its groups as they were", async () => {
+    restoreLocalEnabledNavPages(["home", "inbox", "todos", "settings"]);
+    setPageShown("home", true);
     // More opened by hand
     localStorage.setItem("fold:pages:more", "0");
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
@@ -587,6 +606,8 @@ describe("the main conversation: Persona chats' first row, pinned (the owner, 20
   });
 
   it("is Persona chats' first row, pinned under its title, with its pending count, and not in the head", async () => {
+    restoreLocalEnabledNavPages(["home"]);
+    setPageShown("home", true);
     await load();
     // not in the head beside the assistant's menu and search any more
     const search = button("搜索会话")!;

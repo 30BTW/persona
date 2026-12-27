@@ -15,13 +15,17 @@ import {
   getSidebarRowDisplay,
   isDefaultRowDisplay,
   resetHiddenNavPages,
+  resetLocalEnabledNavPages,
   resetSidebarRowDisplay,
+  restoreLocalEnabledNavPages,
   setNavPageHidden,
   setSidebarRowDisplayOption,
 } from "../../../lib/sidebar-display";
 import {
+  adoptSidebarEnabled,
   adoptSidebarOmitted,
   adoptSidebarPrefs,
+  getSidebarEnabled,
   getSidebarOmitted,
   getSidebarPrefs,
   resetSidebarPrefs,
@@ -134,12 +138,14 @@ function PreviewHarness({
 async function connectHub(opts: {
   features: string[];
   initialOmitted?: string[];
+  initialEnabled?: string[];
   onPatch?: (body: { op: string; page: string }) => Response | Promise<Response>;
 }) {
   setPairedToken("test-token");
   const patchCalls: Array<{ op: string; page: string }> = [];
   const putCalls: Array<Record<string, unknown>> = [];
   let omitted = [...(opts.initialOmitted ?? [])];
+  let enabled = [...(opts.initialEnabled ?? [])];
 
   const fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const pathname = new URL(String(input), window.location.origin).pathname;
@@ -150,18 +156,37 @@ async function connectHub(opts: {
         if (opts.onPatch) return opts.onPatch(body);
         if (body.op === "omit_page") {
           if (!omitted.includes(body.page)) omitted.push(body.page);
-        } else if (body.op === "restore_page") {
+          return Response.json({ sidebar_omitted: omitted });
+        }
+        if (body.op === "restore_page") {
           omitted = omitted.filter((k) => k !== body.page);
+          return Response.json({ sidebar_omitted: omitted });
+        }
+        if (body.op === "enable_page") {
+          if (!enabled.includes(body.page)) enabled.push(body.page);
+          return Response.json({ sidebar_enabled: enabled });
+        }
+        if (body.op === "disable_page") {
+          enabled = enabled.filter((k) => k !== body.page);
+          return Response.json({ sidebar_enabled: enabled });
         }
         return Response.json({ sidebar_omitted: omitted });
       }
       if (init?.method === "PUT") {
-        putCalls.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-        return Response.json({ pages: getSidebarPrefs() });
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        putCalls.push(body);
+        if (Array.isArray(body.sidebar_omitted)) omitted = [...(body.sidebar_omitted as string[])];
+        if (Array.isArray(body.sidebar_enabled)) enabled = [...(body.sidebar_enabled as string[])];
+        return Response.json({
+          pages: getSidebarPrefs(),
+          ...(opts.features.includes("navigation_sidebar_visibility_v1") ? { sidebar_omitted: omitted } : {}),
+          ...(opts.features.includes("navigation_sidebar_visibility_v2") ? { sidebar_enabled: enabled } : {}),
+        });
       }
       return Response.json({
         pages: getSidebarPrefs(),
         ...(opts.features.includes("navigation_sidebar_visibility_v1") ? { sidebar_omitted: omitted } : {}),
+        ...(opts.features.includes("navigation_sidebar_visibility_v2") ? { sidebar_enabled: enabled } : {}),
       });
     }
     return Response.json({});
@@ -177,15 +202,17 @@ async function connectHub(opts: {
     default_manager: "m-owner",
   });
   await flush();
-  return { fetchSpy, patchCalls, putCalls, getOmitted: () => omitted };
+  return { fetchSpy, patchCalls, putCalls, getOmitted: () => omitted, getEnabled: () => enabled };
 }
 
 beforeEach(async () => {
   localStorage.clear();
   resetHiddenNavPages();
+  resetLocalEnabledNavPages();
   resetSidebarRowDisplay();
   resetSidebarPrefs();
   adoptSidebarOmitted([]);
+  adoptSidebarEnabled([]);
   resetRoster();
   resetManagerChoice();
   resetStore();
@@ -199,9 +226,11 @@ afterEach(async () => {
   act(() => root.unmount());
   host.remove();
   resetHiddenNavPages();
+  resetLocalEnabledNavPages();
   resetSidebarRowDisplay();
   resetSidebarPrefs();
   adoptSidebarOmitted([]);
+  adoptSidebarEnabled([]);
   resetRoster();
   resetManagerChoice();
   resetStore();
@@ -212,33 +241,39 @@ afterEach(async () => {
 });
 
 describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
-  it("shares omissions with Appearance, clears only matching browser keys and never changes the page arrangement", async () => {
-    const hub = await connectHub({ features: ["navigation_sidebar_visibility_v1"], initialOmitted: ["inbox"] });
-    setNavPageHidden("inbox", true);
-    setNavPageHidden("knowledge", true);
-    setNavPageHidden("home", true);
+  it("shares opt-in built-in visibility with Appearance and keeps settings toggleable", async () => {
+    const hub = await connectHub({
+      features: ["navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"],
+      initialEnabled: ["kb"],
+    });
     await act(async () => root.render(<><SidebarNavVisibilityGroup /><EditorHarness /></>));
     const page = (key: string) => host.querySelector<HTMLButtonElement>(`[data-nav-visibility="${key}"]`)!;
-    expect(page("settings").disabled).toBe(true);
+    expect(page("settings").disabled).toBe(false);
+    expect(page("settings").getAttribute("aria-checked")).toBe("false");
     expect(page("inbox").getAttribute("aria-checked")).toBe("false");
     expect(page("kb").getAttribute("aria-checked")).toBe("true");
     await act(async () => page("inbox").click());
     expect(host.querySelector('[data-omitted-nav-page="inbox"]')).toBeNull();
+    await act(async () => page("settings").click());
+    expect(page("settings").getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector('[data-omitted-nav-page="settings"]')).toBeNull();
     await act(async () => page("kb").click());
     expect(host.querySelector('[data-omitted-nav-page="kb"]')).not.toBeNull();
-    expect([...getHiddenNavPages()]).toEqual(["home"]);
     await act(async () => host.querySelector<HTMLButtonElement>('[data-restore-omitted-nav="kb"]')!.click());
     expect(page("kb").getAttribute("aria-checked")).toBe("true");
     expect(hub.patchCalls).toEqual([
-      { op: "restore_page", page: "inbox" }, { op: "omit_page", page: "kb" }, { op: "restore_page", page: "kb" },
+      { op: "enable_page", page: "inbox" },
+      { op: "enable_page", page: "settings" },
+      { op: "disable_page", page: "kb" },
+      { op: "enable_page", page: "kb" },
     ]);
-    expect(hub.putCalls).toHaveLength(0);
   });
 
   it("aggregates browser-local hidden pages and row metadata masks and recovers them with zero server writes", async () => {
     const fetchSpy = vi.fn(() => Promise.resolve(Response.json({})));
     vi.stubGlobal("fetch", fetchSpy);
 
+    restoreLocalEnabledNavPages(["home", "inbox", "todos", "routines", "kb", "machines", "settings"]);
     setNavPageHidden("routines", true);
     setNavPageHidden("kb", true);
     setSidebarRowDisplayOption("originMark", false);
@@ -289,7 +324,7 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("supports 4 destinations via atomic PATCH omit_page / restore_page for built-in and extension pages without writing pages.hidden", async () => {
+  it("supports 4 destinations via atomic PATCH disable_page / enable_page for built-ins and omit_page / restore_page for extensions without writing pages.hidden", async () => {
     adoptSidebarPrefs({
       order: ["home", "inbox", "kb", "p:steam/library", "settings"],
       groups: [{ id: "u:work", title: "Work" }],
@@ -307,7 +342,10 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
       } as never,
     ]);
 
-    const hub = await connectHub({ features: ["navigation_sidebar_visibility_v1"] });
+    const hub = await connectHub({
+      features: ["navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"],
+      initialEnabled: ["home", "inbox", "kb", "settings"],
+    });
     hub.putCalls.length = 0;
 
     await act(async () => {
@@ -323,18 +361,18 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     const inboxSelect = host.querySelector<HTMLSelectElement>('[data-group-select="inbox"]')!;
     expect([...inboxSelect.options].some((o) => o.value === OMITTED_DESTINATION)).toBe(true);
 
-    // Choose "Hide entry only" on Inbox -> sends PATCH omit_page and NEVER touches pages.hidden.
+    // Choose "Hide entry only" on Inbox -> sends PATCH disable_page and NEVER touches pages.hidden.
     await act(async () => {
       inboxSelect.value = OMITTED_DESTINATION;
       inboxSelect.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await flush();
 
-    expect(hub.patchCalls).toEqual([{ op: "omit_page", page: "inbox" }]);
+    expect(hub.patchCalls).toEqual([{ op: "disable_page", page: "inbox" }]);
     expect(hub.putCalls).toHaveLength(0);
     expect(getSidebarPrefs().hidden).toEqual(["kb"]);
     expect(getSidebarPrefs().assign?.inbox).toBe("u:work");
-    expect(getSidebarOmitted().has("inbox")).toBe(true);
+    expect(getSidebarEnabled().has("inbox")).toBe(false);
 
     // Inbox stays in-place inside its Work group (no bottom omitted jump section) with hidden state and restore control.
     expect(host.querySelector('[data-testid="uil-nav-omitted-section"]')).toBeNull();
@@ -357,14 +395,14 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     expect(hub.patchCalls.at(-1)).toEqual({ op: "omit_page", page: "p:steam/library" });
     expect(host.querySelector('[data-omitted-nav-page="p:steam/library"]')).not.toBeNull();
 
-    // Clicking Restore on Inbox sends atomic PATCH restore_page and restores it in-place inside Work without rewriting pages.hidden.
+    // Clicking Restore on Inbox sends atomic PATCH enable_page and restores it in-place inside Work without rewriting pages.hidden.
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-restore-omitted-nav="inbox"]')!.click();
     });
     await flush();
-    expect(hub.patchCalls.at(-1)).toEqual({ op: "restore_page", page: "inbox" });
+    expect(hub.patchCalls.at(-1)).toEqual({ op: "enable_page", page: "inbox" });
     expect(hub.putCalls).toHaveLength(0);
-    expect(getSidebarOmitted().has("inbox")).toBe(false);
+    expect(getSidebarEnabled().has("inbox")).toBe(true);
     expect(workSection.querySelector('[data-nav-page-key="inbox"]')).not.toBeNull();
     expect(workSection.querySelector('[data-omitted-nav-page="inbox"]')).toBeNull();
     expect(getSidebarPrefs().assign?.inbox).toBe("u:work");
@@ -382,9 +420,7 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     expect(getSidebarPrefs().hidden).toContain("p:steam/library");
   });
 
-  it("protects Settings permanently and degrades gracefully on legacy Hubs without navigation_sidebar_visibility_v1", async () => {
-    adoptSidebarOmitted(["settings", "inbox"]);
-    setNavPageHidden("settings", true);
+  it("allows omitting Settings and degrades gracefully on legacy Hubs without navigation_sidebar_visibility_v1", async () => {
     setNavPageHidden("review-center", true);
 
     await connectHub({ features: [] });
@@ -394,29 +430,23 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     });
     await flush();
 
-    // Settings is always visible, carries protected badge, has NO omit option and NO hide button.
+    // Settings starts hidden by default like every other built-in page, with no permanent lock badge.
     expect(host.querySelector('[data-nav-page-key="settings"]')).not.toBeNull();
-    const protectedBadge = host.querySelector('[data-nav-protected="settings"]');
-    expect(protectedBadge).not.toBeNull();
-    expect(protectedBadge!.textContent).toContain("Always kept");
-    expect(host.querySelector('[data-omit-nav-page="settings"]')).toBeNull();
+    expect(host.querySelector('[data-nav-protected="settings"]')).toBeNull();
+    expect(host.querySelector('[data-omitted-nav-page="settings"]')).not.toBeNull();
     const settingsSelect = host.querySelector<HTMLSelectElement>('[data-group-select="settings"]')!;
-    expect([...settingsSelect.options].some((o) => o.value === OMITTED_DESTINATION)).toBe(false);
+    expect(settingsSelect.value).toBe(OMITTED_DESTINATION);
 
-    // Legacy Hub: no fake shared "Hide entry only" controls for any page, clear degradation note.
+    // Legacy Hub: clear degradation note and local mask recovery still works cleanly.
     expect(host.querySelector('[data-testid="uil-nav-legacy-hub-note"]')).not.toBeNull();
-    expect(host.querySelector('[data-omit-nav-page="home"]')).toBeNull();
-    const homeSelect = host.querySelector<HTMLSelectElement>('[data-group-select="home"]')!;
-    expect([...homeSelect.options].some((o) => o.value === OMITTED_DESTINATION)).toBe(false);
     expect(host.querySelector('[data-testid="uil-nav-omitted-section"]')).toBeNull();
-
-    // Local mask recovery still works cleanly on legacy Hub.
     expect(host.querySelector('[data-local-hidden-page="review-center"]')).not.toBeNull();
   });
 
   it("surfaces PATCH errors cleanly without retrying or falling back to pages.hidden", async () => {
     const hub = await connectHub({
-      features: ["navigation_sidebar_visibility_v1"],
+      features: ["navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"],
+      initialEnabled: ["inbox"],
       onPatch: () => Response.json({ error: "Navigation conflict" }, { status: 409 }),
     });
     hub.putCalls.length = 0;
@@ -431,15 +461,17 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     });
     await flush();
 
-    expect(hub.patchCalls).toEqual([{ op: "omit_page", page: "inbox" }]);
+    expect(hub.patchCalls).toEqual([{ op: "disable_page", page: "inbox" }]);
     expect(hub.putCalls).toHaveLength(0);
     expect(getSidebarPrefs().hidden).not.toContain("inbox");
     expect(host.querySelector('[data-testid="uil-nav-omission-error"]')?.textContent).toContain("Navigation conflict");
   });
 
   it("ignores local page masks when synced while row metadata still falls back independently", async () => {
+    adoptSidebarPrefs({ order: ["home", "inbox"], shown: ["home", "inbox"], hidden: [] });
     const hub = await connectHub({
-      features: ["navigation_sidebar_visibility_v1"],
+      features: ["navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"],
+      initialEnabled: ["home"],
       initialOmitted: ["inbox"],
     });
     setNavPageHidden("inbox", true);
@@ -477,17 +509,19 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     });
     expect(onSelectItem).toHaveBeenCalledWith("core/navigation.sidebar-pages", "nav:inbox", null);
 
-    // Direct restore on shared omission sends atomic PATCH restore_page.
+    // Direct restore on default-hidden + omitted inbox sends atomic PATCH enable_page and restore_page.
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-preview-restore-nav="inbox"]')!.click();
     });
     await flush();
-    expect(hub.patchCalls).toEqual([{ op: "restore_page", page: "inbox" }]);
+    expect(hub.patchCalls).toEqual([
+      { op: "enable_page", page: "inbox" },
+      { op: "restore_page", page: "inbox" },
+    ]);
     expect(host.querySelector('[data-ui-placement="nav:inbox"]')).not.toBeNull();
 
     expect(getHiddenNavPages().has("inbox")).toBe(false);
     expect(getHiddenNavPages().has("review-center")).toBe(true);
-    expect(hub.patchCalls).toHaveLength(1);
 
     // With showHidden=true, locally masked row metadata appears ghosted with data-local-masked="true".
     await act(async () => {
@@ -516,9 +550,12 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     expect(host.querySelector('[data-preview-rail-hidden-nav="true"]')).not.toBeNull();
   });
 
-  it("hides shared restore button in PreviewSidebar on legacy Hubs while keeping local restore functional", async () => {
+  it("hides shared restore button for omitted extension pages on legacy Hubs while keeping local restore functional", async () => {
+    vi.spyOn(extensionSlots, "useLoadedExtensionSlot").mockReturnValue([
+      { extension: "steam", id: "library", title: "Steam Library", placement: "nav_page" } as never,
+    ]);
     await connectHub({ features: [] });
-    adoptSidebarOmitted(["inbox"]);
+    adoptSidebarOmitted(["p:steam/library"]);
     setNavPageHidden("review-center", true);
 
     await act(async () => {
@@ -526,8 +563,8 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
     });
     await flush();
 
-    expect(host.querySelector('[data-preview-hidden-nav="inbox"]')).not.toBeNull();
-    expect(host.querySelector('[data-preview-restore-nav="inbox"]')).toBeNull();
+    expect(host.querySelector('[data-preview-hidden-nav="p:steam/library"]')).not.toBeNull();
+    expect(host.querySelector('[data-preview-restore-nav="p:steam/library"]')).toBeNull();
     expect(host.querySelector('[data-preview-restore-nav="review-center"]')).not.toBeNull();
   });
 
@@ -620,13 +657,13 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
   });
 
   it("renders natural localized copy in en, zh-Hans, and ja", async () => {
-    await connectHub({ features: ["navigation_sidebar_visibility_v1"] });
+    await connectHub({ features: ["navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"] });
     setSidebarRowDisplayOption("originMark", false);
 
-    for (const [lang, expectedLocal, expectedNote, expectedProtected] of [
-      ["en", "This browser only", "Hiding an entry only removes it from the sidebar", "Always kept"],
-      ["zh-Hans", "仅本机隐藏", "仅隐藏侧栏入口，不关闭功能", "固定保留"],
-      ["ja", "このブラウザのみ", "入口のみを非表示にします", "固定表示"],
+    for (const [lang, expectedLocal, expectedNote, expectedHidden] of [
+      ["en", "This browser only", "Hiding an entry only removes it from the sidebar", "Hidden"],
+      ["zh-Hans", "仅本机隐藏", "仅隐藏侧栏入口，不关闭功能", "已隐藏"],
+      ["ja", "このブラウザのみ", "入口のみを非表示にします", "非表示"],
     ] as const) {
       await initI18n(lang);
       await act(async () => {
@@ -635,7 +672,7 @@ describe("SidebarPagesEditor & PreviewSidebar (Phase 10-7 + 11-9)", () => {
       await flush();
       expect(host.textContent).toContain(expectedLocal);
       expect(host.textContent).toContain(expectedNote);
-      expect(host.textContent).toContain(expectedProtected);
+      expect(host.textContent).toContain(expectedHidden);
     }
   });
 });

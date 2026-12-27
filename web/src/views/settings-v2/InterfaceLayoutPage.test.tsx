@@ -1268,6 +1268,7 @@ describe("InterfaceLayoutPage runtime behavior", () => {
   });
 
   it("supports non-fullscreen Feed filters, fullscreen Figma portal + 340px inspector + Escape, FloatBar portal, and SettingsV2Shell return banner", async () => {
+    localStorage.setItem("persona.sidebar-enabled-pages", JSON.stringify(["home", "inbox", "kb", "settings"]));
     setRoster({
       default: "m-owner",
       managers: [{ id: "m-owner", name: "Nova", online: true, builtin: true } as Manager],
@@ -2242,6 +2243,8 @@ describe("InterfaceLayoutPage runtime behavior", () => {
   });
 
   it("edits and resets visibility in Region Quick-Edit and keeps the single-control popover mutually exclusive", async () => {
+    localStorage.setItem("persona.sidebar-enabled-pages", JSON.stringify(["home", "inbox", "kb", "settings"]));
+    adoptSidebarPrefs({ order: ["home", "inbox", "kb", "settings"], shown: ["home"], hidden: [] });
     const { patches, popover } = await openHeaderQuickEdit();
     await act(async () => {
       popover.querySelector<HTMLButtonElement>(`[data-rpop-vis="${CONVERSATION_TASKS}:hidden"]`)!.click();
@@ -2666,14 +2669,14 @@ describe("InterfaceLayoutPage runtime behavior", () => {
         } as Manager,
       ],
     });
+    localStorage.setItem("persona.sidebar-enabled-pages", JSON.stringify(["home", "inbox", "tasks", "settings", "kb", "routines", "machines"]));
     adoptSidebarPrefs({
       order: ["home", "inbox", "tasks", "settings", "kb", "routines", "machines"],
       groups: [{ id: "u:personal", title: "Personal" }],
-      assign: { settings: "", kb: "u:personal" },
+      assign: { tasks: "", settings: "", kb: "u:personal" },
       hidden: ["routines", "machines"],
     });
     setNavPageHidden("review-center", true);
-    setNavPageHidden("settings", true);
     // Clear any store-level setup calls (e.g. onDefaultManager listeners fired by setRoster above);
     // rendering InterfaceLayoutPage itself must trigger zero network fetches.
     fetchSpy.mockClear();
@@ -2686,7 +2689,7 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     // Zero network requests on pure preview render!
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // 1:1 nav parity: shows "tasks" instead of legacy "todos", preserves custom "Personal" group, hides "review-center", keeps protected "settings".
+    // 1:1 nav parity: shows "tasks" instead of legacy "todos", preserves custom "Personal" group, hides "review-center", shows enabled "settings".
     expect(host.querySelector('[data-ui-placement="nav:tasks"]')).not.toBeNull();
     expect(host.querySelector('[data-ui-placement="nav:todos"]')).toBeNull();
     expect(host.querySelector('[data-ui-placement="nav:review-center"]')).toBeNull();
@@ -5017,6 +5020,8 @@ describe("InterfaceLayoutPage runtime behavior", () => {
       return Response.json(next);
     }, ["ui_placements_entry_presentation_v1"]);
 
+    localStorage.setItem("persona.sidebar-enabled-pages", JSON.stringify(["home", "inbox", "kb", "settings"]));
+    adoptSidebarPrefs({ order: ["home", "inbox", "kb", "settings"], shown: ["home"], hidden: [] });
     await act(async () => root.render(<InterfaceLayoutPage />));
     await flush(12);
 
@@ -5173,6 +5178,8 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     FakeSocket.last.push({ type: "hello", features: [UI_PLACEMENTS_FEATURE], ui_placements_owner: OWNER });
     await flush(10);
 
+    localStorage.setItem("persona.sidebar-enabled-pages", JSON.stringify(["home", "inbox", "kb", "settings"]));
+    adoptSidebarPrefs({ order: ["home", "inbox", "kb", "settings"], shown: ["home"], hidden: [] });
     await act(async () => root.render(<InterfaceLayoutPage />));
     await flush(14);
 

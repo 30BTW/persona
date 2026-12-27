@@ -20,6 +20,7 @@ vi.hoisted(() => {
 import { t } from "../i18n";
 import { buildMachineTree } from "../lib/herdr-tree";
 import { setSidebarCollapsed } from "../lib/layout";
+import { resetLocalEnabledNavPages, restoreLocalEnabledNavPages } from "../lib/sidebar-display";
 import { resetSidebarPrefs, setPageShown } from "../lib/sidebar-pages";
 import { connect, reset } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
@@ -82,11 +83,14 @@ afterEach(() => {
   host.remove();
   reset();
   resetSidebarPrefs();
+  resetLocalEnabledNavPages();
   vi.unstubAllGlobals();
 });
 
 describe("sidebar alignment (#14892)", () => {
   it("keeps the drawer's page grid's More free of a visible count while its aria-label says how many it holds, and the list's More too", async () => {
+    restoreLocalEnabledNavPages(["home", "inbox", "todos", "routines", "kb", "machines", "settings"]);
+    setPageShown("home", true);
     // put away four pages: two of the daily ones and two of those used now and then
     setPageShown("inbox", false);
     setPageShown("todos", false);

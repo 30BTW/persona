@@ -43,27 +43,26 @@ describe("inList", () => {
       { k: "p:-pages/pg_3f9a1c0d5e7b2a41" },
       { k: "settings" },
     ];
-    // nothing chosen by anyone: ungrouped Dashboards pages and Settings wait under More
-    expect(arrangePages(all, NONE).more.map((p) => p.k)).toEqual(["p:-pages/index", "p:-pages/pg_3f9a1c0d5e7b2a41", "settings"]);
+    // nothing chosen by anyone: built-in pages, ungrouped Dashboards pages and Settings wait under More
+    expect(arrangePages(all, NONE).more.map((p) => p.k)).toEqual(["home", "inbox", "p:-pages/index", "p:-pages/pg_3f9a1c0d5e7b2a41", "settings"]);
     // the navigation record's shown, as the hub writes it on the first Keep and on a pin: those stay in the list, and the
     // cap counts them first, so the extensions' later grouped pages wait under More instead
     const kept = { ...NONE, shown: ["p:-pages/index", "p:-pages/pg_3f9a1c0d5e7b2a41"] };
     const { shown, more } = arrangePages(all, kept);
-    expect(keys(shown)).toEqual(["home", "inbox", ext[0], "p:-pages/index", "p:-pages/pg_3f9a1c0d5e7b2a41"]);
-    expect(keys(more)).toEqual([ext[1], ext[2], "settings"]);
+    expect(keys(shown)).toEqual([ext[0], "p:-pages/index", "p:-pages/pg_3f9a1c0d5e7b2a41"]);
+    expect(keys(more)).toEqual(["home", "inbox", ext[1], ext[2], "settings"]);
     // only the index kept: it and two of the three grouped extension pages
-    expect(keys(arrangePages(all.filter((p) => !p.k.includes("pg_")), { ...NONE, shown: ["p:-pages/index"] }).shown)).toEqual(["home", "inbox", ext[0], ext[1], "p:-pages/index"]);
+    expect(keys(arrangePages(all.filter((p) => !p.k.includes("pg_")), { ...NONE, shown: ["p:-pages/index"] }).shown)).toEqual([ext[0], ext[1], "p:-pages/index"]);
   });
-  it("lists TOP_PAGES and grouped extension pages up to EXTENSION_CAP; secondary built-ins, Settings, and ungrouped extensions wait under 更多", () => {
-    expect([...TOP_PAGES]).toEqual(["home", "inbox", "todos"]);
+  it("keeps TOP_PAGES empty by default so built-ins are opt-in, while grouped extension pages still fill up to EXTENSION_CAP", () => {
+    expect([...TOP_PAGES]).toEqual([]);
     const grouped = Array.from({ length: EXTENSION_CAP + 2 }, (_, i) => ({ k: `p:e${i}/page`, group: WORK }));
     const listed = inList([{ k: "home" }, { k: "inbox" }, { k: "todos" }, { k: "routines" }, { k: "kb" }, { k: "machines" }, { k: "p:plain/page" }, ...grouped, { k: "settings" }], NONE);
-    expect(listed.has("home") && listed.has("inbox") && listed.has("todos")).toBe(true);
-    // a page that is one by itself: Tasks and Personal To-dos in To-dos' place (#24893); without the mark they wait
+    for (const k of ["home", "inbox", "todos", "routines", "kb", "machines", "p:plain/page", "settings"]) expect(listed.has(k), k).toBe(false);
+    // explicit `top: true` still places a page in the list if supplied by a caller
     const split = inList([{ k: "home" }, { k: "inbox" }, { k: "tasks", top: true }, { k: "personal-todos", modulePage: true, top: true }, { k: "routines" }], NONE);
-    expect([...split]).toEqual(["home", "inbox", "tasks", "personal-todos"]);
+    expect([...split]).toEqual(["tasks", "personal-todos"]);
     expect([...inList([{ k: "tasks" }, { k: "personal-todos" }], NONE)]).toEqual([]);
-    for (const k of ["routines", "kb", "machines", "p:plain/page", "settings"]) expect(listed.has(k), k).toBe(false);
     expect(grouped.map((p) => p.k).filter((k) => listed.has(k))).toEqual(grouped.slice(0, EXTENSION_CAP).map((p) => p.k));
   });
   it("follows the user's choices over the defaults, and the cap counts the extension pages shown by choice", () => {
@@ -93,21 +92,23 @@ describe("inList", () => {
 });
 
 describe("arrangePages", () => {
-  it("keeps an unchosen Core page out of every surface, even when ordered or marked top", () => {
+  it("keeps an unchosen Core page out of every surface, and supports omitting settings and default-hidden built-ins", () => {
     const catalog = [{ k: "home" }, { k: "future", top: true }, { k: "optional" }, { k: "p:-pages/future" }, { k: "module", modulePage: true }, { k: "settings" }];
     for (const prefs of [NONE, parsePrefs('{"order":["future","home"],"hidden":["inbox"]}')]) {
       const plan = arrangePages(catalog, prefs);
-      expect(keys(plan.shown)).toEqual(["home"]);
-      expect(keys(plan.more)).toEqual(["module", "settings"]);
+      expect(keys(plan.shown)).toEqual([]);
+      expect(keys(plan.more)).toEqual(["home", "module", "settings"]);
       expect(plan.keys).toEqual(["home", "module", "settings"]);
     }
     adoptSidebarPrefs({ shown: ["optional"], hidden: ["future"] });
-    expect(keys(arrangePages(catalog, getSidebarPrefs()).more)).toEqual(["future", "module", "settings"]);
+    expect(keys(arrangePages(catalog, getSidebarPrefs()).more)).toEqual(["home", "future", "module", "settings"]);
     const masked = arrangeSections(catalog, getSidebarPrefs(), new Set(["optional", "settings", "future"]));
-    expect(masked.keys).toEqual(["home", "module", "settings"]);
-    expect(keys(masked.more)).toEqual(["module", "settings"]);
+    expect(masked.keys).toEqual(["home", "module"]);
+    expect(keys(masked.more)).toEqual(["home", "module"]);
+    const optIn = arrangeSections(catalog, getSidebarPrefs(), new Set(), new Set(["settings"]));
+    expect(optIn.keys).toEqual(["settings"]);
     resetSidebarPrefs();
-    expect(arrangePages(catalog, getSidebarPrefs()).keys).toEqual(masked.keys);
+    expect(arrangePages(catalog, getSidebarPrefs()).keys).toEqual(["home", "module", "settings"]);
   });
 
   it("accepts an explicit group placement from a legacy hub", () => {
@@ -116,7 +117,7 @@ describe("arrangePages", () => {
   });
 
   it("ignores a legacy hide-More choice, keeping its pages under More and hiding More only when empty", () => {
-    const prefs = parsePrefs(JSON.stringify({ order: [], shown: ["kb", "settings"], hidden: ["inbox", "health"], more: false }));
+    const prefs = parsePrefs(JSON.stringify({ order: [], shown: ["home", "kb", "settings"], hidden: ["inbox", "health"], more: false }));
     const arranged = arrangePages(pages("home", "inbox", "health", "kb", "settings"), prefs);
     expect(keys(arranged.shown)).toEqual(["home", "kb", "settings"]);
     expect(keys(arranged.more)).toEqual(["inbox", "health"]);
@@ -124,7 +125,7 @@ describe("arrangePages", () => {
   });
 
   it("splits into the list and 更多, both in the user's order", () => {
-    const { shown, more } = arrangePages([...pages("home", "inbox"), { k: "health", modulePage: true }, ...pages("kb", "settings")], { order: ["kb", "home"], shown: ["kb"], hidden: ["inbox"] });
+    const { shown, more } = arrangePages([...pages("home", "inbox"), { k: "health", modulePage: true }, ...pages("kb", "settings")], { order: ["kb", "home"], shown: ["kb", "home"], hidden: ["inbox"] });
     expect(keys(shown)).toEqual(["kb", "home"]);
     expect(keys(more)).toEqual(["inbox", "health", "settings"]);
   });

@@ -2,8 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n";
 import { getOverviewPrefs } from "../../../lib/overview-cards";
 import { saveOverview } from "../../../lib/overview-card-more";
-import { getSidebarPrefs, resetSidebarPrefs } from "../../../lib/sidebar-pages";
+import { getSidebarEnabled, getSidebarOmitted, getSidebarPrefs, resetSidebarPrefs } from "../../../lib/sidebar-pages";
 import { restoreSidebarPrefs } from "../../../lib/sidebar-page-more";
+import { getLocalEnabledNavPages, hasSidebarVisibility, hasSidebarVisibilityV2, resetLocalEnabledNavPages, restoreLocalEnabledNavPages } from "../../../lib/sidebar-display";
+import { putSidebarVisibility } from "../../../lib/start-page";
+import { getState } from "../../../lib/store";
 import { fetchPublicUIPlacementPlan } from "../../../lib/ui-placements-plan";
 import {
   allPlanChangeItems,
@@ -507,11 +510,36 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
       const { region } = resolved;
       if (region.id === "core/navigation.sidebar-pages") {
         const before = getSidebarPrefs();
+        const state = getState();
+        const syncedV1 = state.conn === "online" && hasSidebarVisibility(state.features);
+        const syncedV2 = state.conn === "online" && hasSidebarVisibilityV2(state.features);
+        const beforeEnabled = syncedV2 ? [...getSidebarEnabled()] : [...getLocalEnabledNavPages()];
+        const beforeOmitted = syncedV1 ? [...getSidebarOmitted()] : [];
+        const resetVisibility = () => {
+          const change: { sidebar_enabled?: string[]; sidebar_omitted?: string[] } = {};
+          if (syncedV2 && beforeEnabled.length > 0) change.sidebar_enabled = [];
+          if (syncedV1 && beforeOmitted.length > 0) change.sidebar_omitted = [];
+          if (Object.keys(change).length > 0) void putSidebarVisibility(change).catch(() => {});
+          if (!syncedV2) resetLocalEnabledNavPages();
+        };
+        const restoreVisibility = () => {
+          const restore: { sidebar_enabled?: string[]; sidebar_omitted?: string[] } = {};
+          if (syncedV2 && beforeEnabled.length > 0) restore.sidebar_enabled = beforeEnabled;
+          if (syncedV1 && beforeOmitted.length > 0) restore.sidebar_omitted = beforeOmitted;
+          if (Object.keys(restore).length > 0) void putSidebarVisibility(restore).catch(() => {});
+          if (!syncedV2) restoreLocalEnabledNavPages(beforeEnabled);
+        };
         applyLocalEdit(
-          () => resetSidebarPrefs(),
+          () => {
+            resetSidebarPrefs();
+            resetVisibility();
+          },
           {
             label: t("settings-ui-layout.reset_slot_done", { area: t(region.titleKey) }),
-            undo: () => restoreSidebarPrefs(before),
+            undo: () => {
+              restoreSidebarPrefs(before);
+              restoreVisibility();
+            },
           },
         );
         toast(t("settings-ui-layout.reset_slot_done", { area: t(region.titleKey) }), "ok");

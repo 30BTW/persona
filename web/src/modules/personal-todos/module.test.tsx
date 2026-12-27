@@ -139,6 +139,8 @@ describe("the personal-todos module", () => {
   });
 
   it("registers its sidebar entry and routes without loading code until drawn when the hub serves module.personal-todos", async () => {
+    localStorage.setItem("persona.sidebar-enabled-pages", JSON.stringify(["personal-todos"]));
+    localStorage.setItem("sidebar.pages", JSON.stringify({ order: [], shown: ["personal-todos"], hidden: [] }));
     registerModule(counted());
     Object.assign(getState(), { loaded: true, features: ["tasks_contracts_v1", MODULES_FEATURE, "module.personal-todos"] });
     await renderSidebar();

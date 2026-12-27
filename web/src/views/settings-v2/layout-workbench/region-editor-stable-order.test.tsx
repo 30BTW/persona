@@ -31,8 +31,8 @@ import { setPairedToken } from "../../../lib/api";
 import { UI_PLACEMENTS_FEATURE } from "../../../lib/early-contract";
 import { resetManagerChoice } from "../../../lib/manager-choice";
 import { resetRoster } from "../../../lib/managers";
-import { resetHiddenNavPages, resetSidebarRowDisplay } from "../../../lib/sidebar-display";
-import { adoptSidebarOmitted, adoptSidebarPrefs, getSidebarPrefs, resetSidebarPrefs } from "../../../lib/sidebar-pages";
+import { resetHiddenNavPages, resetSidebarRowDisplay, restoreLocalEnabledNavPages } from "../../../lib/sidebar-display";
+import { adoptSidebarEnabled, adoptSidebarOmitted, adoptSidebarPrefs, getSidebarPrefs, resetSidebarPrefs } from "../../../lib/sidebar-pages";
 import { connect, reset as resetStore } from "../../../lib/store";
 import { publicPlacementsSnapshot, type PrivatePlacements, type PublicPlacements } from "../../../lib/ui-placements-client";
 import {
@@ -672,6 +672,7 @@ describe("Workbench anti-jump stable list, popover, floatbar & filter retention 
 
     setPairedToken("test-token");
     let omitted: string[] = [];
+    let enabled: string[] = ["home", "inbox", "kb", "settings"];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -681,9 +682,12 @@ describe("Workbench anti-jump stable list, popover, floatbar & filter retention 
             const body = JSON.parse(String(init.body)) as { op: string; page: string };
             if (body.op === "omit_page" && !omitted.includes(body.page)) omitted = [...omitted, body.page];
             if (body.op === "restore_page") omitted = omitted.filter((k) => k !== body.page);
+            if (body.op === "enable_page" && !enabled.includes(body.page)) enabled = [...enabled, body.page];
+            if (body.op === "disable_page") enabled = enabled.filter((k) => k !== body.page);
+            if (body.op === "enable_page" || body.op === "disable_page") return Response.json({ sidebar_enabled: enabled });
             return Response.json({ sidebar_omitted: omitted });
           }
-          return Response.json({ pages: getSidebarPrefs(), sidebar_omitted: omitted });
+          return Response.json({ pages: getSidebarPrefs(), sidebar_omitted: omitted, sidebar_enabled: enabled });
         }
         return Response.json({});
       }),
@@ -691,7 +695,7 @@ describe("Workbench anti-jump stable list, popover, floatbar & filter retention 
     vi.stubGlobal("WebSocket", FakeSocket);
     connect();
     FakeSocket.last.onopen?.();
-    FakeSocket.last.push({ type: "hello", features: ["navigation_sidebar_visibility_v1"], default_manager: "m-owner" });
+    FakeSocket.last.push({ type: "hello", features: ["navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"], default_manager: "m-owner" });
     await flush();
 
     function SidebarHarness({ compact }: { compact: boolean }) {
@@ -752,6 +756,8 @@ describe("Workbench anti-jump stable list, popover, floatbar & filter retention 
   });
 
   it("locks RegionQuickPopover sidebar page row order while open and refreshes on reopen", async () => {
+    restoreLocalEnabledNavPages(["home", "inbox", "kb", "settings"]);
+    adoptSidebarEnabled([]);
     adoptSidebarPrefs({
       order: ["home", "inbox", "kb", "settings"],
       groups: [],

@@ -12,8 +12,8 @@ import { sessionRowKey } from "../lib/child-sessions";
 import { enabledNavItems, moduleOn, useModuleStates } from "../core/module-host";
 import { NAV_PAGES, extensionNavKey, sidebarActiveKey, sidebarRoute } from "../lib/persona-nav";
 import { handoffFrom, sidebarPageOf } from "../lib/handoff";
-import { arrangeSections, projectLegacyHealthOmitted, readSidebarOmitted, useSidebarOmitted, useSidebarPrefs } from "../lib/sidebar-pages";
-import { useHiddenNavPages, useSyncedSidebarVisibility } from "../lib/sidebar-display";
+import { arrangeSections, projectLegacyHealthOmitted, readSidebarEnabled, readSidebarOmitted, useSidebarEnabled, useSidebarOmitted, useSidebarPrefs } from "../lib/sidebar-pages";
+import { useHiddenNavPages, useLocalEnabledNavPages, useSyncedSidebarVisibility, useSyncedSidebarVisibilityV2 } from "../lib/sidebar-display";
 import { useStartPageCheck } from "../lib/start-page";
 import { useExtensionSlot } from "../lib/extension-slots";
 import type { UIPlace } from "../lib/extension-ui-slots";
@@ -167,7 +167,7 @@ export function buildSidebarPages({
     starred: stars != null && { k: "starred", to: { name: "starred" }, icon: "star", label: t("starred.title"), badge: stars || undefined, badgeLabel: t("starred.count", { count: stars }), title: stars ? t("starred.count", { count: stars }) : undefined },
     "workspace-board": board === true && { k: "workspace-board", to: { name: "workspace-board" }, icon: "layers", label: t("sidebar.nav_board"), short: t("sidebar.nav_board_short") },
     todos: todosSupported !== false && !split && { k: "todos", to: { name: "todos" }, icon: "todo", label: t("sidebar.nav_todos"), badge: todosBadge || undefined, badgeTone: "attention", badgeLabel: todosBadgeLabel, title: todosBadgeLabel },
-    tasks: split && { k: "tasks", to: { name: "tasks" }, icon: "target", label: t("sidebar.nav_tasks"), top: true, badge: todosBadge || undefined, badgeTone: "attention", badgeLabel: tasksBadgeLabel, title: tasksBadgeLabel },
+    tasks: split && { k: "tasks", to: { name: "tasks" }, icon: "target", label: t("sidebar.nav_tasks"), badge: todosBadge || undefined, badgeTone: "attention", badgeLabel: tasksBadgeLabel, title: tasksBadgeLabel },
     routines: { k: "routines", to: { name: "routines" }, icon: "clock", label: t("sidebar.nav_routines"), short: t("sidebar.nav_routines_short") },
     kb: { k: "kb", to: { name: "kb" }, icon: "book", label: t("sidebar.nav_kb"), short: t("sidebar.nav_kb_short") },
     machines: { k: "machines", to: { name: "machines" }, icon: "machine", label: t("sidebar.nav_machines"), short: t("sidebar.nav_machines_short"), hint: total ? `${online}/${total}` : undefined, title: total ? t("sidebar.computers_online", { online, total, count: total }) : undefined },
@@ -201,7 +201,7 @@ export function buildSidebarPages({
         })
       : []),
     ...(page[k] ? [tint(page[k], k === "terminal" || k === "starred" || k === "review-center" || k === "published" ? undefined : BUILTIN_PAGE_COLORS[k])] : []),
-    ...modulePages.filter((m) => m.after === k).map((m) => tint({ k: m.key, modulePage: true, to: parse(m.path), icon: m.icon, label: m.label(), short: m.short?.(), ...(split && m.key === PERSONAL_TODOS_PAGE && { top: true }) }, m.color)),
+    ...modulePages.filter((m) => m.after === k).map((m) => tint({ k: m.key, modulePage: true, to: parse(m.path), icon: m.icon, label: m.label(), short: m.short?.() }, m.color)),
   ]);
 }
 
@@ -262,22 +262,26 @@ export function useNavPages(readInboxBadge = true) {
 
   // as arranged in Settings › General › Sidebar pages: the list, and the pages that wait under More (docs/web/web.md "The sidebar's pages")
   // and in their groups (#9071): `pages` is every group's in order, for the rail, the drawer and ⌘K.
-  // Entries hidden in Settings › Appearance › Show in sidebar & More (#27527) are omitted from sidebar/More while `all` stays
-  // complete so ⌘K, direct routes, Start page, and Settings › Sidebar pages remain unaffected.
+  // Built-in pages start hidden by default until explicitly enabled in Settings › Appearance › Show in sidebar & More
+  // or Interface Layout (#44362), while `all` stays complete so ⌘K, direct routes, Start page, and Settings remain unaffected.
   const local = useHiddenNavPages();
   const omitted = useSidebarOmitted();
   const syncedVisibility = useSyncedSidebarVisibility();
+  const localEnabled = useLocalEnabledNavPages();
+  const sharedEnabled = useSidebarEnabled();
+  const syncedVisibilityV2 = useSyncedSidebarVisibilityV2();
   const rawHiddenNavPages = syncedVisibility ? omitted : readSidebarOmitted([...local]);
+  const enabledBuiltInPages = syncedVisibilityV2 ? sharedEnabled : readSidebarEnabled([...localEnabled]);
   const prefs = useSidebarPrefs();
   const hiddenNavPages = projectLegacyHealthOmitted(all.map((p) => p.k), prefs, rawHiddenNavPages) ?? rawHiddenNavPages;
-  const { sections, more, keys: order } = arrangeSections(all, prefs, hiddenNavPages);
+  const { sections, more, keys: order } = arrangeSections(all, prefs, hiddenNavPages, enabledBuiltInPages);
   const pages = sections.flatMap((s) => s.pages);
   // the start page this load opened on, if it is not there after all, gives way to the main chat (lib/start-page.ts);
   // To-dos split opens Tasks (lib/todos-split.ts)
   const starredKnown = stars !== undefined;
   useStartPageCheck((k) => all.some((p) => p.k === k) || (k === "health" && all.some((p) => p.k === "p:health/home")) || (split && k === "todos"), board !== null, starredKnown, slotManager, artifactsEnabled !== null);
 
-  return { phase, online, total, main, pages, sections, more, order, all, prefs, starredKnown, hiddenNavPages, syncedVisibility, sidePanels };
+  return { phase, online, total, main, pages, sections, more, order, all, prefs, starredKnown, hiddenNavPages, enabledBuiltInPages, syncedVisibility, syncedVisibilityV2, sidePanels };
 }
 
 /** The pages under "More" as menu rows (the phone's grid, the rail): a choice opens the page, then `onNavigate`

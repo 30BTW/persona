@@ -35,6 +35,8 @@ vi.mock("../lib/router", async (load) => {
 });
 import { refreshAgentSessions, resetAgents, type AgentSession } from "../lib/agents";
 import { href } from "../lib/router";
+import { resetLocalEnabledNavPages, restoreLocalEnabledNavPages } from "../lib/sidebar-display";
+import { resetSidebarPrefs, setPageShown } from "../lib/sidebar-pages";
 import { getState, refresh, reset, upsertSession } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
 import { Sidebar } from "./shell/navigation/Sidebar";
@@ -61,6 +63,9 @@ const flush = async () => {
 
 beforeEach(() => {
   localStorage.clear();
+  restoreLocalEnabledNavPages(["home", "inbox", "todos", "settings"]);
+  setPageShown("home", true);
+  setPageShown("inbox", true);
   writeSidebarDerivedNav(false);
   resetAgents();
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(answers[new URL(url, "http://x").pathname] ?? {}), { headers: { "Content-Type": "application/json" } }))));
@@ -75,6 +80,8 @@ afterEach(() => {
   host.remove();
   reset();
   resetAgents();
+  resetSidebarPrefs();
+  resetLocalEnabledNavPages();
   vi.unstubAllGlobals();
 });
 

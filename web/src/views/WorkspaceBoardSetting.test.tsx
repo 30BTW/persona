@@ -107,6 +107,7 @@ describe("the workflow board switch", () => {
 
   it("opens the saved board when the hub says it is on (a board in use before the switch counts as on)", async () => {
     enabled = true;
+    localStorage.setItem("persona.sidebar-enabled-pages", JSON.stringify(["workspace-board"]));
     settleRosterDefault();
     act(() => root.render(<><Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} /><WorkspaceBoard /></>));
     await flush();

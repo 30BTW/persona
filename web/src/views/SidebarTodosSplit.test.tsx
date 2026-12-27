@@ -20,6 +20,8 @@ import { setModuleSwitchedOff } from "../core/module-switch-write";
 import { chooseManager, onManagerChoice, resetManagerChoice, shownManager } from "../lib/manager-choice";
 import { currentRoster, managerOf, onRoster, resetRoster, setRoster } from "../lib/managers";
 import { href } from "../lib/router";
+import { resetLocalEnabledNavPages, restoreLocalEnabledNavPages } from "../lib/sidebar-display";
+import { resetSidebarPrefs, setPageShown } from "../lib/sidebar-pages";
 import { connect, getState, reset, subscribe } from "../lib/store";
 import { type NavPage, useNavPages } from "./shell/navigation/Sidebar";
 
@@ -74,6 +76,8 @@ const keys = (pages: NavPage[]) => pages.map((p) => p.k);
 
 beforeEach(() => {
   localStorage.clear();
+  resetLocalEnabledNavPages();
+  resetSidebarPrefs();
   forgetModuleSwitches();
   resetRoster();
   resetManagerChoice();
@@ -92,11 +96,16 @@ afterEach(() => {
   resetRoster();
   resetManagerChoice();
   reset();
+  resetLocalEnabledNavPages();
+  resetSidebarPrefs();
   vi.unstubAllGlobals();
 });
 
 describe.runIf(withPersonalTodos)("To-dos split into Personal To-dos and Tasks", () => {
-  it("lists Personal To-dos and Tasks in To-dos' place, Tasks with what needs the owner", async () => {
+  it("lists Personal To-dos and Tasks in To-dos' place once enabled, Tasks with what needs the owner", async () => {
+    restoreLocalEnabledNavPages(["tasks", "personal-todos"]);
+    setPageShown("tasks", true);
+    setPageShown("personal-todos", true);
     const { all, pages, more } = await render(["tasks_contracts_v1", "modules", "module.personal-todos"]);
     expect(keys(all)).not.toContain("todos");
     expect(keys(pages)).toEqual(expect.arrayContaining(["tasks", "personal-todos"]));
@@ -112,6 +121,8 @@ describe.runIf(withPersonalTodos)("To-dos split into Personal To-dos and Tasks",
   });
 
   it("shows Tasks alone when the optional module is off", async () => {
+    restoreLocalEnabledNavPages(["tasks"]);
+    setPageShown("tasks", true);
     const { all, pages } = await render(["tasks_contracts_v1", "modules"]);
     expect(keys(all)).not.toContain("todos");
     expect(keys(pages)).toContain("tasks");
@@ -130,6 +141,9 @@ describe.runIf(withPersonalTodos)("To-dos split into Personal To-dos and Tasks",
   });
 
   it("omits Personal To-dos completely when hidden in this browser, whether served or not, and restores when unhidden", async () => {
+    restoreLocalEnabledNavPages(["tasks", "personal-todos"]);
+    setPageShown("tasks", true);
+    setPageShown("personal-todos", true);
     setModuleSwitchedOff("personal-todos", true);
     const { all } = await render(["tasks_contracts_v1", "modules", "module.personal-todos"]);
     expect(keys(all)).toContain("tasks");
@@ -144,6 +158,9 @@ describe.runIf(withPersonalTodos)("To-dos split into Personal To-dos and Tasks",
   });
 
   it("follows the module announced by the selected assistant and shows it when it loads", async () => {
+    restoreLocalEnabledNavPages(["tasks", "personal-todos"]);
+    setPageShown("tasks", true);
+    setPageShown("personal-todos", true);
     const roster = {
       default: "assistant",
       managers: [

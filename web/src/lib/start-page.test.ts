@@ -23,6 +23,7 @@ vi.mock("./store", () => ({
   // the sidebar's placements (#29316) load ui-placements-client, which subscribes to these when it loads; no test sends one
   onUIPlacementMessage: () => () => {},
   onAppSocket: () => () => {},
+  subscribe: () => () => {},
 }));
 // The modules each test loads afresh (load(), the Settings row's), transformed and evaluated while the file is
 // collected, outside the test timeout (as highlight-lazy.test.tsx, #4955). Each test still resets and runs them again;
@@ -255,7 +256,7 @@ describe("the hub's choice", () => {
 });
 
 describe("sidebar entry visibility", () => {
-  const capable = { features: ["navigation_sidebar_visibility_v1"] };
+  const capable = { features: ["navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"] };
 
   it("keeps placement, start and browser-only choices independent of the hub mask across pushes and reloads", async () => {
     const pages = { order: ["inbox"], shown: ["inbox"], hidden: ["kb"], future: { mode: 2 } };
@@ -265,7 +266,7 @@ describe("sidebar entry visibility", () => {
     const { setNavPageHidden, getHiddenNavPages } = await import("./sidebar-display");
     setNavPageHidden("home", true);
     await client.hello(capable);
-    expect([...getSidebarOmitted()]).toEqual(["inbox", "kb", "routines", "machines", TODAY, "future"]);
+    expect([...getSidebarOmitted()]).toEqual(["inbox", "settings", "kb", "routines", "machines", TODAY, "future"]);
     expect(getSidebarPrefs()).toEqual(pages);
     client.openStartPage();
     expect(location.pathname).toBe("/inbox");
@@ -308,29 +309,48 @@ describe("sidebar entry visibility", () => {
     expect(puts).toEqual([]);
   });
 
-  it("negotiates edits, sends only one canonical operation and takes the changed field without a pages write", async () => {
+  it("negotiates edits, sends only one canonical operation including settings and sidebar_enabled without a pages write", async () => {
     const client = await load();
-    const { getSidebarOmitted } = await loadPages();
+    const { getSidebarEnabled, getSidebarOmitted } = await loadPages();
     await client.hello({ features: ["navigation_tabs"] });
     expect(client.hasSidebarVisibility(features)).toBe(false);
+    expect(client.hasSidebarVisibilityV2(features)).toBe(false);
     expect(await client.patchSidebarVisibility("omit_page", "inbox")).toBe("unsupported");
+    expect(await client.patchSidebarEnabled("enable_page", "home")).toBe("unsupported");
     expect(fetch).toHaveBeenCalledTimes(1);
     await client.hello({ ...capable, resumed: true });
     expect(client.hasSidebarVisibility(features)).toBe(true);
-    await expect(client.patchSidebarVisibility("omit_page", "settings")).rejects.toThrow();
+    expect(client.hasSidebarVisibilityV2(features)).toBe(true);
+    await expect(client.patchSidebarVisibility("omit_page", "")).rejects.toThrow();
     expect(fetch).toHaveBeenCalledTimes(1);
     const edits: unknown[] = [];
     vi.mocked(fetch).mockImplementation(async (url, init) => {
       expect(new URL(String(url), location.href).pathname).toBe("/api/v1/navigation");
       expect(init?.method).toBe("PATCH");
-      edits.push(JSON.parse(String(init?.body)));
-      return Response.json({ sidebar_omitted: edits.length === 1 ? ["future", "kb"] : ["future"] });
+      const body = JSON.parse(String(init?.body)) as { op: string; page: string };
+      edits.push(body);
+      if (body.op === "enable_page" || body.op === "disable_page") {
+        return Response.json({ sidebar_enabled: body.op === "enable_page" ? ["settings"] : [] });
+      }
+      return Response.json({ sidebar_omitted: body.op === "omit_page" ? ["future", body.page] : ["future"] });
     });
     expect(await client.patchSidebarVisibility("omit_page", "knowledge")).toBe("saved");
     expect([...getSidebarOmitted()]).toEqual(["future", "kb"]);
     await client.patchSidebarVisibility("restore_page", "kb");
     expect([...getSidebarOmitted()]).toEqual(["future"]);
-    expect(edits).toEqual([{ op: "omit_page", page: "kb" }, { op: "restore_page", page: "kb" }]);
+    expect(await client.patchSidebarVisibility("omit_page", "settings")).toBe("saved");
+    expect([...getSidebarOmitted()]).toEqual(["future", "settings"]);
+    expect(await client.patchSidebarEnabled("enable_page", "settings")).toBe("saved");
+    expect([...getSidebarEnabled()]).toEqual(["settings"]);
+    expect(await client.patchSidebarEnabled("disable_page", "settings")).toBe("saved");
+    expect([...getSidebarEnabled()]).toEqual([]);
+    expect(edits).toEqual([
+      { op: "omit_page", page: "kb" },
+      { op: "restore_page", page: "kb" },
+      { op: "omit_page", page: "settings" },
+      { op: "enable_page", page: "settings" },
+      { op: "disable_page", page: "settings" },
+    ]);
   });
 
   it("ignores stale PATCH responses, rejects missing receipts and falls back to local-only on a legacy hub", async () => {

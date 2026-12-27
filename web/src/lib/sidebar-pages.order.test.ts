@@ -62,8 +62,8 @@ describe("a page switched off and on again", () => {
     expect(getSidebarPrefs().order).toEqual(["kb", "health", "home", "inbox", "todos", "routines", "settings"]);
     const back = arrangePages(DEFAULT_WITH_HEALTH.map((k) => ({ k })), getSidebarPrefs());
     expect(back.keys).toEqual(["kb", "health", "home", "inbox", "todos", "routines", "settings"]);
-    // Health still under More, as the user left it (Knowledge and Settings wait there by default)
-    expect(back.more.map((p) => p.k)).toEqual(["kb", "health", "routines", "settings"]);
+    // All built-in pages wait under More until explicitly shown (TOP_PAGES is empty since #44362)
+    expect(back.more.map((p) => p.k)).toEqual(["kb", "health", "home", "inbox", "todos", "routines", "settings"]);
   });
 
   it("lands a page that appears for the first time where it would by default, the user's order kept", () => {

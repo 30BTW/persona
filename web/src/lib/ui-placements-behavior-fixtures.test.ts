@@ -9,7 +9,7 @@ import {
   NAV_FULLSCREEN, NAV_OPEN_SPLIT, NAV_SEARCH_CHATS, NAV_SIDEBAR_SPACES, NAV_SIDEBAR_USAGE, NAV_THEME,
   projectSidebarFooter, projectSidebarHeader, SIDEBAR_FOOTER_REGION, SIDEBAR_HEADER_REGION,
 } from "../views/sidebar-placements";
-import { arrangeSections, readPrefs, readSidebarOmitted, type SidebarPrefs } from "./sidebar-pages";
+import { arrangeSections, readPrefs, readSidebarEnabled, readSidebarOmitted, type SidebarPrefs } from "./sidebar-pages";
 import type { PublicPlacements } from "./ui-placements-client";
 import { effectiveUIPlacements } from "./ui-placements-effective";
 import { projectUIPlacements, type UIPlacementFormFactor } from "./ui-placements-projection";
@@ -47,8 +47,23 @@ const fixture: {
     previous: UIPlacementBucket; override: UIPlacementBucket; addition: UIPlacementBucket;
     expected: { pinned: string[]; old_hub_pinned: string[]; more: string[]; hidden: string[] };
   };
-  sidebar: { expected: { pages: SidebarPrefs; sidebar_omitted: string[] }; protected: string; shown: string[]; more: string[] };
+  sidebar: {
+    expected: { pages: SidebarPrefs; sidebar_omitted: string[]; sidebar_enabled?: string[] };
+    settings_omittable?: boolean;
+    shown: string[];
+    more: string[];
+  };
 } = JSON.parse(readFileSync(new URL("../../../spec/fixtures/ui-placements/behavior.json", import.meta.url), "utf8"));
+
+const defaultHiddenFixture: {
+  capability: string;
+  cases: {
+    name: string;
+    catalog: { k: string; group?: { id: string; title: string } }[];
+    record: { pages?: SidebarPrefs; sidebar_omitted?: string[]; sidebar_enabled?: string[] };
+    expected: { shown: string[]; more: string[]; visible_keys: string[] };
+  }[];
+} = JSON.parse(readFileSync(new URL("../../../spec/fixtures/navigation/sidebar-default-hidden.json", import.meta.url), "utf8"));
 
 const globalScope = uIPlacementScope("global");
 const actions = uIPlacementRegionID("core/composer.actions");
@@ -261,14 +276,32 @@ it.each(fixture.mobile.scopes)("projects model variants only in the edited scope
   }
 });
 
-it("keeps omitted pages out of both lists without losing More or Settings after a V1 reorder", () => {
-  const { expected, protected: settings, shown, more } = fixture.sidebar;
+it("keeps omitted pages out of both lists and supports opt-in settings visibility after a V1 reorder", () => {
+  const { expected, settings_omittable: settingsOmittable, shown, more } = fixture.sidebar;
+  expect(settingsOmittable).toBe(true);
   const prefs = readPrefs(expected.pages);
-  const omitted = readSidebarOmitted([...expected.sidebar_omitted, settings]);
+  const omitted = readSidebarOmitted(expected.sidebar_omitted);
+  const enabled = readSidebarEnabled(expected.sidebar_enabled);
   expect([...omitted]).toEqual(expected.sidebar_omitted);
   const pages = prefs.order.map((k) => ({ k }));
-  const plan = arrangeSections(pages, prefs, omitted);
+  const plan = arrangeSections(pages, prefs, omitted, enabled);
   expect(plan.sections.flatMap((section) => section.pages.map((page) => page.k))).toEqual(shown);
   expect(plan.more.map((page) => page.k)).toEqual(more);
   expect(arrangeSections(pages, prefs).keys).toEqual(expected.pages.order);
+
+  // Settings is no longer locked in the sidebar/More list once omitted or not enabled.
+  const omittedWithSettings = readSidebarOmitted([...expected.sidebar_omitted, "settings"]);
+  expect(omittedWithSettings.has("settings")).toBe(true);
+  const planWithoutSettings = arrangeSections(pages, prefs, omittedWithSettings, enabled);
+  expect(planWithoutSettings.more.map((page) => page.k)).not.toContain("settings");
+});
+
+it.each(defaultHiddenFixture.cases)("replays shared default-hidden sidebar fixture: $name", ({ catalog, record, expected }) => {
+  const prefs = readPrefs(record.pages);
+  const omitted = readSidebarOmitted(record.sidebar_omitted);
+  const enabled = readSidebarEnabled(record.sidebar_enabled);
+  const plan = arrangeSections(catalog, prefs, omitted, enabled);
+  expect(plan.sections.flatMap((s) => s.pages.map((p) => p.k))).toEqual(expected.shown);
+  expect(plan.more.map((p) => p.k)).toEqual(expected.more);
+  expect(plan.keys).toEqual(expected.visible_keys);
 });

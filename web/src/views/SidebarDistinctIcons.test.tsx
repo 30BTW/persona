@@ -38,6 +38,7 @@ import { connectModuleHub } from "../core/module-host";
 import { optInModuleFeatures } from "../test/opt-in-modules";
 import type { Session } from "../lib/types";
 import { Icon, type IconName } from "../ui/icons";
+import { resetLocalEnabledNavPages, restoreLocalEnabledNavPages } from "../lib/sidebar-display";
 import { navIcon } from "./extensions/ExtensionSlots";
 import { NEW_ICON_GLYPH } from "./extensions/icon-map";
 import { ROW_ICON } from "./extensions/ViewBody";
@@ -140,6 +141,8 @@ function clashes(entries: Record<string, string | undefined>) {
 
 beforeEach(() => {
   localStorage.clear();
+  resetLocalEnabledNavPages();
+  restoreLocalEnabledNavPages(["home", "inbox", "messages", "starred", "workspace-board", "todos", "review-center", "tasks", "routines", "kb", "machines", "published", "settings", ...MODULE_PAGES]);
   localStorage.setItem("messages.home", "1"); // Messages shows in the sidebar once this browser turned it on
   localStorage.setItem("fold:pages:more", "0"); // More open, so the pages waiting under it are drawn, in the list and on the rail
   reset();

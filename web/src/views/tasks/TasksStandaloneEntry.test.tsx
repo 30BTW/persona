@@ -339,6 +339,8 @@ afterEach(() => {
 });
 
 async function mountApp(onToggleSidebar?: () => void) {
+  localStorage.setItem("persona.sidebar-enabled-pages", JSON.stringify(["tasks"]));
+  localStorage.setItem("sidebar.pages", JSON.stringify({ order: [], shown: ["tasks"], hidden: [] }));
   await act(() => refresh());
   applyCompleteSessions(
     [agentSession("s1", "Icon worker", "needs_you"), agentSession("s2", "Test worker", "working")],

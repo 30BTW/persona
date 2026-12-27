@@ -17,6 +17,7 @@ import { closePanel, getPanel } from "../lib/panel";
 import { useRoute } from "../lib/router";
 import { refresh, reset } from "../lib/store";
 import type { Machine, Session } from "../lib/types";
+import { resetLocalEnabledNavPages, restoreLocalEnabledNavPages } from "../lib/sidebar-display";
 import { Sidebar } from "./shell/navigation/Sidebar";
 import { SidebarRail } from "./shell/navigation/SidebarRail";
 
@@ -38,6 +39,7 @@ const flush = async () => {
 beforeEach(async () => {
   await initI18n("en");
   localStorage.clear();
+  restoreLocalEnabledNavPages(["home", "inbox", "todos", "kb", "routines", "machines", "settings"]);
   writeSidebarDerivedNav(false);
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(answers[new URL(url, "http://x").pathname] ?? {}), { headers: { "Content-Type": "application/json" } }))));
   history.replaceState(null, "", "/");
@@ -49,6 +51,7 @@ afterEach(async () => {
   act(() => root.unmount());
   host.remove();
   reset();
+  resetLocalEnabledNavPages();
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
   await initI18n("zh-Hans");

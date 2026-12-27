@@ -78,6 +78,8 @@ beforeEach(async () => {
   managerChoice = await import("../lib/manager-choice");
   sidebar = await import("./shell/navigation/Sidebar");
   localStorage.clear();
+  localStorage.setItem("persona.sidebar-enabled-pages", JSON.stringify(["home", "inbox", "todos"]));
+  localStorage.setItem("sidebar.pages", JSON.stringify({ order: [], shown: ["home", "inbox", "todos"], hidden: [] }));
   writeSidebarDerivedNav(false);
   inboxPaths = [];
   inboxItems = [inboxItem];

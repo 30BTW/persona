@@ -15,7 +15,8 @@ import { currentCountsHub } from "../lib/counts-view";
 import { todoID } from "../lib/ids-wire";
 import { MANAGER_HEADER, resetManagerChoice } from "../lib/manager-choice";
 import { resetRoster, setRoster } from "../lib/managers";
-import { adoptSidebarOmitted } from "../lib/sidebar-pages";
+import { resetLocalEnabledNavPages, restoreLocalEnabledNavPages } from "../lib/sidebar-display";
+import { adoptSidebarEnabled, adoptSidebarOmitted, resetSidebarPrefs, setPageShown } from "../lib/sidebar-pages";
 import { getState, refreshTodos, reset } from "../lib/store";
 import type { TodoBoardProjection } from "../lib/todo-board-wire";
 import { useTodoRead } from "../lib/todo-owner-needs";
@@ -97,7 +98,9 @@ describe("the sidebar's To-dos badge (#11085)", () => {
 
   it("retains the badge in the full catalog while the entry is omitted and restores it without a reload", async () => {
     seed(todos);
-    Object.assign(getState(), { conn: "online", features: ["navigation_sidebar_visibility_v1"] });
+    Object.assign(getState(), { conn: "online", features: ["navigation_sidebar_visibility_v1", "navigation_sidebar_visibility_v2"] });
+    adoptSidebarEnabled(["todos"]);
+    setPageShown("todos", true);
     function Pages() {
       const { all, pages } = useNavPages();
       return <><output>{all.find((page) => page.k === "todos")?.badge}</output><NavGrid pages={pages} activeKey="home" go={() => () => {}} /></>;
@@ -111,6 +114,8 @@ describe("the sidebar's To-dos badge (#11085)", () => {
     expect(host.querySelector("output")?.textContent).toBe("1");
     act(() => adoptSidebarOmitted([]));
     expect(todosLink().getAttribute("aria-label")).toBe(label);
+    resetSidebarPrefs();
+    adoptSidebarEnabled([]);
   });
 
   it.each([
@@ -121,6 +126,8 @@ describe("the sidebar's To-dos badge (#11085)", () => {
     await initI18n(lang);
     expect(t("sidebar.todos_badge_title", { count: 1 })).toBe(said);
     seed(todos);
+    restoreLocalEnabledNavPages(["todos"]);
+    setPageShown("todos", true);
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
     // the page list's row: the digit drawn at its end (hidden from a screen reader), the sentence spoken after its name,
@@ -144,6 +151,8 @@ describe("the sidebar's To-dos badge (#11085)", () => {
     act(() => root.render(<FoldedTally />));
     await flush();
     expect(host.querySelector(".sr-only")?.textContent).toBe(`${page} ${said}`);
+    resetLocalEnabledNavPages();
+    resetSidebarPrefs();
   });
 
   it("uses the default assistant's board for the badge when a hidden assistant shares the merged board", async () => {
@@ -189,14 +198,20 @@ describe("the sidebar's To-dos badge (#11085)", () => {
 
   it("reads a task's Agent as the To-dos page does, from the list's task rows too (#11838)", async () => {
     // its Agent works outside the Agents list's window: the page files it under Working, so the badge leaves it out
+    restoreLocalEnabledNavPages(["todos"]);
+    setPageShown("todos", true);
     seed([{ id: "far", title: "Check the backups", origin: "conv", created_at: at, updated_at: at, agents: [link("far")] }]);
     Object.assign(getState() as unknown as Record<string, unknown>, { sessions: {}, taskRows: { [JSON.stringify(["mac", "far"])]: agent("far", "working") } });
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
     expect(todosLink().textContent).toBe("待办");
+    resetLocalEnabledNavPages();
+    resetSidebarPrefs();
   });
 
   it("shows no badge for a goal whose pieces Agents are doing", async () => {
+    restoreLocalEnabledNavPages(["todos"]);
+    setPageShown("todos", true);
     seed(todos.filter((td) => td.id !== "own"));
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
@@ -205,5 +220,7 @@ describe("the sidebar's To-dos badge (#11085)", () => {
     // the row is the page's name alone: no count to explain in a tooltip or to a screen reader
     expect(row.hasAttribute("title")).toBe(false);
     expect(row.querySelector(".sr-only")).toBeNull();
+    resetLocalEnabledNavPages();
+    resetSidebarPrefs();
   });
 });
