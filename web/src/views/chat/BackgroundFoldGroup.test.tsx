@@ -724,6 +724,75 @@ describe("groupAssistantLines coalescing automated feed notices and auto-section
     expect(anchored[0]!.kind === "background_group" && anchored[0]!.lines.map((l) => l.id)).toEqual([bg1!.id]);
     expect(anchored[1]!.kind === "background_group" && anchored[1]!.lines.map((l) => l.id)).toEqual([bg2!.id]);
   });
+
+  it("with the adopted timeline, a verdict decides routing receipts and outside-position classes", () => {
+    const [bg1] = buildFoldLines([
+      supervisionInput("bg1#0", 1, at("2026-12-10T09:10:00Z")),
+      folded("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
+    ]);
+    const background: DisplayLine = { kind: "chat", id: bg1!.id, line: bg1! };
+    const interrupted = {
+      ...prEventRouted("routed-interrupted", at("2026-12-10T09:12:00Z")),
+      body: { from: "assistant", interrupted: true, text: "Routed work was interrupted" },
+    };
+    const running = {
+      ...prEventRouted("routed-running", at("2026-12-10T09:13:00Z")),
+      body: { from: "assistant", still_running: true, text: "Routed work still running" },
+    };
+    const inboxForwardOutside = inboxForward("fw-outside", at("2026-12-10T09:14:00Z"), "forwarded");
+    const movableRouted = prEventRouted("routed-ok", at("2026-12-10T09:15:00Z"));
+
+    const verdictIds = new Set([interrupted.id, running.id, inboxForwardOutside.id, movableRouted.id]);
+    // Only the settled receipt is both movable and set inside. Locked/outside verdicts keep every card visible.
+    const insideIds = new Set([movableRouted.id]);
+    const grouped = groupAssistantLines(
+      [
+        background,
+        { kind: "feed", id: `feed-${movableRouted.id}`, item: movableRouted },
+        { kind: "feed", id: `feed-${interrupted.id}`, item: interrupted },
+        { kind: "feed", id: `feed-${running.id}`, item: running },
+        { kind: "feed", id: `feed-${inboxForwardOutside.id}`, item: inboxForwardOutside },
+      ],
+      {
+        coalesceBackground: true,
+        timelineVerdictIds: verdictIds,
+        insideFeedIds: insideIds,
+      },
+    );
+    const groups = grouped.filter((g) => g.kind === "background_group");
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.lines.map((l) => l.id)).toEqual([bg1!.id]);
+    expect(groups[0]!.entries?.map((e) => (e.kind === "feed" ? e.id : e.id))).toEqual([bg1!.id, `feed-${movableRouted.id}`]);
+    expect(grouped.map((g) => g.kind)).toEqual(["background_group", "feed", "feed", "feed"]);
+    expect(grouped.filter((g) => g.kind === "feed").map((g) => (g as Extract<typeof g, { kind: "feed" }>).id)).toEqual([
+      `feed-${interrupted.id}`,
+      `feed-${running.id}`,
+      `feed-${inboxForwardOutside.id}`,
+    ]);
+  });
+
+  it("keeps source-based coalescing when the timeline is not adopted or a card has no verdict", () => {
+    const [bg1] = buildFoldLines([
+      supervisionInput("bg1#0", 1, at("2026-12-10T09:10:00Z")),
+      folded("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1"),
+    ]);
+    const background: DisplayLine = { kind: "chat", id: bg1!.id, line: bg1! };
+    const receipt = prEventRouted("routed-1", at("2026-12-10T09:12:00Z"));
+    const line: DisplayLine = { kind: "feed", id: `feed-${receipt.id}`, item: receipt };
+
+    // No policy ready (`timelineVerdictIds` absent): the legacy source rule applies even with an inside set.
+    expect(groupAssistantLines([background, line], {
+      coalesceBackground: true,
+      insideFeedIds: new Set(),
+    }).map((g) => g.kind)).toEqual(["background_group"]);
+
+    // Policy ready but no verdict yet: the live card still coalesces until its verdict arrives.
+    expect(groupAssistantLines([background, line], {
+      coalesceBackground: true,
+      timelineVerdictIds: new Set(),
+      insideFeedIds: new Set(),
+    }).map((g) => g.kind)).toEqual(["background_group"]);
+  });
 });
 
 describe("BackgroundFoldGroup server KindFold(scope='background') lazy expansion and session-memory caching (#35466)", () => {
@@ -1059,4 +1128,15 @@ describe("groupAssistantLines Plan A settled dispatched task/plan coalescing (#3
     expect(settledGroups).toHaveLength(1);
     expect(settledGroups[0]!.entries?.map((e) => e.id)).toContain("feed-t-mid");
   });
+});
+
+it("keeps task and plan cards on their live-state rule even when an old verdict says movable", () => {
+  const [bg1] = buildFoldLines([supervisionInput("bg1#0", 1, at("2026-12-10T09:10:00Z")), folded("bg1-a#0", 2, at("2026-12-10T09:10:05Z"), "Bg 1")]);
+  const task = { id: "task-1", conversation: "c", at: "2026-12-10T09:12:00Z", kind: "task", ref: "todo-x", body: { title: "Reopened" } } as unknown as FeedItem;
+  for (const verdictIds of [undefined, new Set(["task-1"])]) {
+    const out = groupAssistantLines([{ kind: "chat", id: bg1!.id, line: bg1! }, { kind: "feed", id: "feed-task-1", item: task }], {
+      coalesceBackground: true, timelineVerdictIds: verdictIds, insideFeedIds: new Set(["task-1"]), todos: [],
+    });
+    expect(out.map((g) => g.kind), verdictIds ? "verdict present" : "no verdict").toEqual(["background_group", "feed"]);
+  }
 });

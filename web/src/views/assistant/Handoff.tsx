@@ -436,8 +436,14 @@ export interface GroupAssistantOptions {
    *  dividers (`sectionKind === "auto"`) into inline background fold groups. True only when inline background folding
    *  is active; false in Leader legacy / Full log or when folding is off. */
   coalesceBackground?: boolean;
-  /** Feed cards the layout puts in the background group and the hub says may move (`TimelineReadPolicy.inside`). */
+  /** Feed cards the layout puts in the background group and the hub says may move (`TimelineReadPolicy.inside`).
+   *  When the unified timeline is adopted, this set decides `lockedByBody` cards and automated routed receipts that
+   *  carry a verdict. Cards without a verdict keep the source rules; task/plan cards always keep their live-state
+   *  rule (`isSettledDispatchedDisplay`) and never use this set. */
   insideFeedIds?: ReadonlySet<string>;
+  /** Ids of feed cards carrying a server timeline verdict (their `timeline` metadata is present); undefined when the
+   *  unified timeline is not adopted or its policy is not ready. */
+  timelineVerdictIds?: ReadonlySet<string>;
   /** Live plans map for checking whether a `plan` feed item is already settled (no open Start card / deferred task). */
   plans?: Readonly<Record<string, TaskPlan>>;
   /** Live to-do rows used to verify a dispatched task/plan's real-time terminal settlement. Without them a dispatched
@@ -493,8 +499,32 @@ export function isAutomatedBackgroundFeed(item: FeedItem): boolean {
   return true;
 }
 
-const isAutomatedFeedDisplay = (d: DisplayLine): d is Extract<DisplayLine, { kind: "feed" }> =>
-  d.kind === "feed" && isAutomatedBackgroundFeed(d.item);
+/** Whether a feed card may join a background group under the adopted unified timeline. Only body-locked cards and
+ *  automated routed receipts take the verdict path: their lock follows the server verdict. Task and plan cards keep
+ *  their live-state rule (see `isSettledDispatchedDisplay`). A verdict-bearing card joins only when the verdict puts
+ *  it inside; cards without a verdict keep the source-based rules. */
+function isVerdictedFeedDisplay(
+  d: DisplayLine,
+  opts: GroupAssistantOptions,
+): d is Extract<DisplayLine, { kind: "feed" }> {
+  if (d.kind !== "feed" || opts.timelineVerdictIds === undefined) return false;
+  const verdict = opts.timelineVerdictIds.has(d.item.id);
+  if (!verdict) return false;
+  const verdictEligible = lockedByBody(d.item) || d.item.kind === "routed";
+  if (!verdictEligible) return false;
+  return opts.insideFeedIds?.has(d.item.id) === true;
+}
+
+/** A card still missing its verdict keeps the source-based rules; a verdict-bearing eligible card follows only the hub. */
+function isSourceCoalescedFeedDisplay(
+  d: DisplayLine,
+  opts: GroupAssistantOptions,
+): d is Extract<DisplayLine, { kind: "feed" }> {
+  if (d.kind !== "feed") return false;
+  if (opts.timelineVerdictIds?.has(d.item.id) === true
+    && (lockedByBody(d.item) || d.item.kind === "routed")) return false;
+  return isAutomatedBackgroundFeed(d.item) || isInsideFeedDisplay(d, opts);
+}
 
 const isSettledDispatchedDisplay = (
   d: DisplayLine,
@@ -535,7 +565,11 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
     isBackgroundFoldRound(d)
     || isServerBackgroundFold(d)
     || isInternalReviewDisplay(d, opts)
-    || (opts.coalesceBackground === true && (isAutomatedFeedDisplay(d) || isInsideFeedDisplay(d, opts) || isAutoRolloverDisplay(d)));
+    || (opts.coalesceBackground === true && (
+      isSourceCoalescedFeedDisplay(d, opts)
+      || isVerdictedFeedDisplay(d, opts)
+      || isAutoRolloverDisplay(d)
+    ));
   const skipDays = (from: number) => {
     let k = from, lastDay: DisplayLine | undefined;
     while (k < lines.length && lines[k]!.kind === "day") lastDay = lines[k++]!;
@@ -572,7 +606,7 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
           groupLines.push(d.line);
           reviewCount++;
           allInboxForward = false;
-        } else if (isAutomatedFeedDisplay(d) || isInsideFeedDisplay(d, opts)) {
+        } else if (isSourceCoalescedFeedDisplay(d, opts) || isVerdictedFeedDisplay(d, opts)) {
           entries.push(d);
           feedCount++;
           if (!isAutomatedBackgroundFeed(d.item)) insideCount++;

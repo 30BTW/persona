@@ -2114,12 +2114,27 @@ export const feedMetaQuery = (manager: string | undefined) =>
 const feedEndpoint = (conversation: string) => `/assistant/conversations/${enc(conversation)}/feed`;
 const canApplyFeed = (conversation: string, scope: number, epoch: number) => epoch === feedEpoch && scope === conversationDeletionScope() && !deletedConversationID(conversation);
 
+/** A start point requested while another read is in flight, kept per conversation and merged with the next run:
+ *  a verdict read for a card dated before the watermark (the Today briefing at local midnight) must keep that early
+ *  bound even if the queued read's own start is newer. */
+const earlierFeedSince = new Map<string, string>();
+
+function earliestFeedSince(...values: (string | undefined)[]): string | undefined {
+  return values.filter((v): v is string => Boolean(v)).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+}
+
 /** A conversation's feed: its initial window or the changes since it was last read. A read asked for while one is out runs once more
- *  after it (a reconnect's hello during the first read on open was dropped, and what was pushed meanwhile stayed missing). */
-export async function loadFeed(conversation: string, { main = false } = {}) {
+ *  after it (a reconnect's hello during the first read on open was dropped, and what was pushed meanwhile stayed missing).
+ *  `beforeAt` lowers the read's start for cards the caller already holds but that predate the watermark and still lack a
+ *  verdict; it does not replace the watermark, and draining the wider window advances it as usual. */
+export async function loadFeed(conversation: string, { main = false, beforeAt }: { main?: boolean; beforeAt?: string } = {}) {
   if (deletedConversationID(conversation)) return;
   const epoch = feedGeneration();
   if (loading.has(conversation)) {
+    if (beforeAt) {
+      const queued = earlierFeedSince.get(conversation);
+      if (!queued || Date.parse(beforeAt) < Date.parse(queued)) earlierFeedSince.set(conversation, beforeAt);
+    }
     again.add(conversation);
     return;
   }
@@ -2128,14 +2143,16 @@ export async function loadFeed(conversation: string, { main = false } = {}) {
     do {
       again.delete(conversation);
       const floor = feedClearFloor(conversation);
+      const early = earliestFeedSince(beforeAt, earlierFeedSince.get(conversation));
       try {
-        await readFeedPages(conversation, { main });
+        await readFeedPages(conversation, { main, beforeAt: early });
       } catch {
         // A clear can invalidate an in-flight cursor. Only a newer boundary needs the queued refresh.
         if (floor === feedClearFloor(conversation)) break;
       }
     } while (epoch === feedEpoch && again.has(conversation));
   } finally {
+    earlierFeedSince.delete(conversation);
     if (epoch === feedEpoch) {
       again.delete(conversation);
       loading.delete(conversation);
@@ -2143,14 +2160,13 @@ export async function loadFeed(conversation: string, { main = false } = {}) {
     }
   }
 }
-
-/** One bounded feed traversal. New hubs return a snapshot cursor; older hubs retain the timestamp fallback. */
 export async function loadBeforeClearFeed(conversation: string, signal: AbortSignal) {
   await readFeedPages(conversation, { beforeClear: true, signal });
 }
 
-async function readFeedPages(conversation: string, { beforeClear = false, signal, main = false }: {
-  beforeClear?: boolean; signal?: AbortSignal; main?: boolean;
+/** One bounded feed traversal. New hubs return a snapshot cursor; older hubs retain the timestamp fallback. */
+async function readFeedPages(conversation: string, { beforeClear = false, signal, main = false, beforeAt }: {
+  beforeClear?: boolean; signal?: AbortSignal; main?: boolean; beforeAt?: string;
 } = {}) {
   const scope = conversationDeletionScope(), epoch = feedGeneration();
   let floor = feedClearFloor(conversation);
@@ -2176,7 +2192,10 @@ async function readFeedPages(conversation: string, { beforeClear = false, signal
     if (manager && managerOf(roster, manager)?.feed_tail === true && await readFeedTail(conversation, manager, tailSize, epoch)) return;
   }
   const headers = tail ? stampedHeaders(tail.manager) : itemHeaders(owner);
-  let last = beforeClear ? undefined : tail?.watermark ?? st.feeds[conversation]?.at(-1)?.at;
+  // A verdict read for an older card starts before its own timestamp even when the watermark is newer.
+  let last = beforeClear
+    ? undefined
+    : earliestFeedSince(tail?.watermark ?? st.feeds[conversation]?.at(-1)?.at, beforeAt);
   let cursor: string | undefined;
   let watermark = tail?.watermark;
   for (let n = 0; tail || n < FEED_PAGES; n++) {
@@ -2191,7 +2210,7 @@ async function readFeedPages(conversation: string, { beforeClear = false, signal
     if (currentFloor !== undefined && timeNs(res.clear_floor_at) !== currentFloor) return;
     if (cursor && floor !== currentFloor) return;
     if (tail && floor !== currentFloor) {
-      await readFeedPages(conversation, { main });
+      await readFeedPages(conversation, { main, beforeAt });
       return;
     }
     floor = currentFloor;

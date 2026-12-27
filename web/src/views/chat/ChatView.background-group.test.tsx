@@ -50,6 +50,7 @@ const { cases } = JSON.parse(readFileSync("../spec/fixtures/background-fold/case
   cases: { name: string; items: Item[] }[];
 };
 const failedRound = cases.find((c) => c.name === "failed_tool_then_failed_reply")!.items;
+const quietRound = cases.find((c) => c.name === "quiet_patrol")!.items;
 const FAILURE = "The remote endpoint timed out.";
 const owner = (seq: number, minute: number, text: string): Item[] => [
   { id: `o${seq}#0`, seq, ts: `2026-12-21T08:${minute}:00Z`, role: "user", kind: "text", text, client_msg_id: `o${seq}` },
@@ -91,6 +92,8 @@ function readItems(transcript: readonly Item[], query: URLSearchParams) {
 const today = (extra: Record<string, unknown> = {}) => ({ date: "2026-12-21", done: [{ id: "t1", title: "Weekly backup" }], ...extra });
 const card = (id: string, minute: number, kind: FeedItem["kind"], body: Record<string, unknown>): FeedItem =>
   ({ id, conversation: MAIN, at: `2026-12-21T08:${minute}:00Z`, kind, body });
+const cardAt = (id: string, at: string, kind: FeedItem["kind"], body: Record<string, unknown>): FeedItem =>
+  ({ id, conversation: MAIN, at, kind, body });
 const meta = (item: FeedItem, class_id: string, lock_reason?: string) => ({
   id: `feed:${item.id}`, class_id, eligibility: lock_reason ? "locked_outside" : "movable", ...(lock_reason ? { lock_reason } : {}),
   anchor: { source_kind: "feed", item_id: item.id, at: item.at, source_rank: 20 },
@@ -101,7 +104,8 @@ const everyClassInside = {
   effective_timeline: [{ scope: "global", grouping: "adjacent", entries: TIMELINE_ENTRY_CLASSES.map((class_id) => ({ class_id, position: "inside" })) }],
 };
 
-let host: HTMLDivElement, root: Root, answer: { feed: FeedItem[]; feedMeta: unknown[]; items: Item[] }, reads: URLSearchParams[];
+let host: HTMLDivElement, root: Root, answer: { feed: FeedItem[]; feedMeta: unknown[]; items: Item[]; watermark?: string }, reads: URLSearchParams[];
+let feedRequests: string[];
 
 beforeEach(() => {
   setToken("tok");
@@ -109,8 +113,9 @@ beforeEach(() => {
   forgetExpanded();
   reset();
   placements.value = undefined;
-  answer = { feed: [], feedMeta: [], items: [...failedRound, ...answered] };
+  answer = { feed: [], feedMeta: [], items: [...failedRound, ...answered], watermark: "2026-12-21T09:00:00Z" };
   reads = [];
+  feedRequests = [];
   setRoster(roster);
   Object.assign(getState(), { loaded: true, pushGrading: true, features: ["assistant_timeline_v1"], assistant });
   applyCompleteSessions([row]);
@@ -119,10 +124,22 @@ beforeEach(() => {
     const url = new URL(input, "http://localhost");
     if (url.pathname.endsWith("/api/v1/managers")) return Response.json(roster);
     if (url.pathname.endsWith("/api/v1/assistant")) return Response.json(assistant);
-    if (url.pathname.endsWith("/feed")) return Response.json({
-      items: url.searchParams.has("tail") || url.searchParams.has("since") ? answer.feed : [], watermark: "2026-12-21T09:00:00Z", next_cursor: "",
-      ...(url.searchParams.get("timeline_meta") === "1" ? { timeline_entries: answer.feedMeta } : {}),
-    });
+    if (url.pathname.endsWith("/feed")) {
+      feedRequests.push(url.search);
+      // The hub's incremental read only returns rows newer than `since` (the Today card is dated at midnight);
+      // the tail read returns the whole initial window. Verdicts are computed for the rows actually returned.
+      const since = url.searchParams.get("since");
+      const windowItems = since
+        ? answer.feed.filter((it) => Date.parse(it.at) > Date.parse(since))
+        : url.searchParams.has("tail") ? answer.feed : [];
+      const metaIds = new Set(windowItems.map((it) => it.id));
+      return Response.json({
+        items: windowItems, watermark: answer.watermark, next_cursor: "",
+        ...(url.searchParams.get("timeline_meta") === "1"
+          ? { timeline_entries: answer.feedMeta.filter((entry) => metaIds.has((entry as { anchor: { item_id: string } }).anchor.item_id)) }
+          : {}),
+      });
+    }
     if (url.pathname.endsWith(`/${MAIN}/items`) && !url.searchParams.has("user_inputs")) {
       reads.push(url.searchParams);
       return Response.json(readItems(answer.items, url.searchParams));
@@ -250,6 +267,89 @@ it("shows a card pushed live until the hub says it may move, and again once its 
   answer.feedMeta = [meta(failed, "task_done_notice", "failure_or_alert")];
   await act(async () => { receiveFeedItems([failed]); });
   expect(host.textContent).toContain("Build artifacts are corrupt.");
+  await settle();
+  expect(host.textContent).toContain("Build artifacts are corrupt.");
+  expect(groups()).toHaveLength(0);
+});
+
+it("folds a clean Today briefing pushed live without a refresh, fetching its verdict before its midnight at", async () => {
+  placements.value = everyClassInside;
+  await open();
+  const midnight = "2026-12-21T00:00:00Z";
+  const pushed = cardAt("today-live", midnight, "today", today());
+  answer.feed = [pushed];
+  answer.feedMeta = [meta(pushed, "today_briefing")];
+  await act(async () => { receiveFeedItems([pushed]); });
+  await settle();
+  // The incremental read advances `since` past the midnight card's own timestamp before asking for its verdict.
+  const metaRequest = feedRequests.find((q) => q.includes("timeline_meta=1") && q.includes("since="));
+  expect(metaRequest).toBeDefined();
+  expect(Date.parse(new URLSearchParams(metaRequest!).get("since")!)).toBeLessThan(Date.parse(midnight));
+  expect(groups()).toHaveLength(1);
+  expect(groups()[0]!.getAttribute("data-background-fold-count")).toBe("1");
+});
+
+it("keeps a failed Today briefing pushed live outside the group", async () => {
+  placements.value = everyClassInside;
+  await open();
+  const broken = cardAt("today-live-bad", "2026-12-21T00:00:00Z", "today",
+    today({ failed: [{ id: "t2", title: "Nightly sync broke" }], failed_total: 1 }));
+  answer.feed = [broken];
+  answer.feedMeta = [meta(broken, "today_briefing", "failure_or_alert")];
+  await act(async () => { receiveFeedItems([broken]); });
+  await settle();
+  expect(host.textContent).toContain("Nightly sync broke");
+  expect(groups()).toHaveLength(0);
+});
+
+it("does not fold a locked-out routed receipt pushed next to a background round", async () => {
+  placements.value = everyClassInside;
+  answer.items = [...quietRound, ...answered];
+  await open();
+  const receipt = card("routed-interrupted", 8, "routed", {
+    from: "assistant",
+    interrupted: true,
+    text: "Routed work was interrupted",
+  });
+  answer.feed = [receipt];
+  answer.feedMeta = [meta(receipt, "settled_dispatch", "failure_or_alert")];
+  await act(async () => { receiveFeedItems([receipt]); });
+  await settle();
+  expect(host.textContent).toContain("Routed work was interrupted");
+  expect(groups()).toHaveLength(1);
+  expect(groups()[0]!.getAttribute("data-background-fold-count")).toBe("1");
+  expect(groups()[0]!.textContent).not.toContain("Routed work was interrupted");
+});
+
+it("does not let a stale verdict response overwrite a newer failed push", async () => {
+  placements.value = everyClassInside;
+  await open();
+  const done = card("race", 50, "notice", { text: "Build artifacts verified.", state: "done" });
+  const failed = card("race", 50, "notice", { text: "Build artifacts are corrupt.", state: "failed" });
+  const base = vi.mocked(fetch).getMockImplementation()!;
+  const release: (() => void)[] = [];
+  let verdictCalls = 0;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const u = String(input);
+    if (!u.includes("/feed?") || !u.includes("since=")) return base(input, init);
+    verdictCalls++;
+    // The first verdict read is still in flight when the same card is pushed again with a failure.
+    if (verdictCalls === 1) await new Promise<void>((r) => release.push(r));
+    const current = verdictCalls === 1 ? done : failed;
+    const body = {
+      items: [current], watermark: "2026-12-21T09:00:00Z", next_cursor: "",
+      timeline_entries: [meta(current, "task_done_notice", current === failed ? "failure_or_alert" : undefined)],
+    };
+    return Response.json(body);
+  });
+  await act(async () => { receiveFeedItems([done]); });
+  await settle();
+  expect(release).toHaveLength(1);
+  await act(async () => { receiveFeedItems([failed]); });
+  await settle();
+  expect(host.textContent).toContain("Build artifacts are corrupt.");
+  // Release the stale read: its pre-push readingAt must discard the old body; the queued re-read returns the failure.
+  await act(async () => { release[0]!(); });
   await settle();
   expect(host.textContent).toContain("Build artifacts are corrupt.");
   expect(groups()).toHaveLength(0);
