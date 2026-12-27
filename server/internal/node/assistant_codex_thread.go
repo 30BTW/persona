@@ -447,7 +447,8 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 	if err != nil {
 		return err
 	}
-	inputRaw := nodeassistant.W123BuildCodexInput(live, text, skills, paths)
+	wireText := n.attachOriginalImageNotes(text, images)
+	inputRaw := nodeassistant.W123BuildCodexInput(live, wireText, skills, paths)
 	var input []map[string]any
 	if err := json.Unmarshal(inputRaw, &input); err != nil {
 		return err

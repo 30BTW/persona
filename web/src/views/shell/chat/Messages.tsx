@@ -37,8 +37,8 @@ export function MergedBubble({ msg, mid, sid, lineId }: { msg: UserMessage; mid:
   ).filter(Boolean).join("\n\n") : undefined;
   return (
     <div className="flex flex-col items-end gap-1.5 pl-[12%]" data-items={msg.id} data-source-fingerprint={msg.rawInput?.[0]?.source_fingerprint}>
-      <MessagePictures items={msg.images} mid={mid} sid={sid} />
-      {msg.photos && <AttachedPhotos paths={msg.photos} mid={mid} sid={sid} />}
+      <MessagePictures items={msg.images} raw={msg.rawInput} mid={mid} sid={sid} />
+      {msg.photos && <AttachedPhotos paths={msg.photos} raw={msg.rawInput} mid={mid} sid={sid} />}
       {msg.files && <LazyFileCards files={msg.files} mid={mid} />}
       <MessageActions text={parts.join("\n\n")} loadFull={loadFull} isUser ts={msg.ts} side starSource={{ mid, sid, item: msg.id, fingerprint: msg.rawInput?.[0]?.source_fingerprint, userInputs: msg.rawInput, merged: true }} pinSource={mid && sid && msg.id ? { mid, sid, id: msg.id, lineId, role: "user", ts: msg.ts } : undefined} className="max-w-full">
         <div className="flex max-w-full flex-col gap-2 rounded-[14px] bg-user-bubble px-3.5 py-2 text-[length:var(--chat-secondary)] leading-[1.55] text-ink" title={clock(msg.ts)} aria-label={t("chat-messages.message_count", { count: parts.length })}>

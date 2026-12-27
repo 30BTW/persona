@@ -629,7 +629,7 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 				return nil, err
 			}
 			// Terminal starts use the same attachment block as session.send.
-			p.Prompt = strings.TrimSpace(strings.TrimSpace(p.Prompt) + "\n\n<attached_images>\n" + strings.Join(paths, "\n") + "\n</attached_images>")
+			p.Prompt = strings.TrimSpace(n.attachSavedImages(p.Prompt, paths, p.Images))
 		}
 	}
 	ctx, taskSpace := withTaskSpace(ctx, p.TaskID, p.WorkspaceID, p.WorkspaceLabel)

@@ -47,7 +47,7 @@ export function ImageEditor({
   /** Where an earlier edit of `src` stopped: its edits and their history, carried on. */
   start?: EditState;
   doneTitle?: string;
-  onDone: (img: DraftImage, state: EditState) => void;
+  onDone: (img: DraftImage, state: EditState, fullBlob?: Blob) => void;
   onCancel: () => void;
 }) {
   const [tool, setTool] = useState<EditorTool>("box");
@@ -113,7 +113,7 @@ export function ImageEditor({
         toast(t(res.reason === "too_large" ? "chat-imageeditor.too_large" : "chat-imageeditor.save_failed"), "error");
         return;
       }
-      onDone(res.image, state);
+      onDone(res.image, state, res.fullBlob);
     } finally {
       setBusy(false);
     }

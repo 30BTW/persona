@@ -1002,6 +1002,7 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 				prov.observeEmptyOrca(meta, text)
 			}
 			prov.applyToImages(all)
+			applyAttachedImageOriginals(all, ParseAttachedImageOriginals(text))
 		}
 		return all
 	case "system":
@@ -1145,6 +1146,7 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		var out []proto.Item
 		hasImage := !e.IsMeta && slices.ContainsFunc(blocks, func(b block) bool { return b.Type == "image" })
 		var prov userLineProvenance
+		var originals map[int]string
 		// The line's record of a call (toolUseResult, toolDenialKind) is its result's when it holds only one.
 		record, denial := &noToolResult, ""
 		if oneToolResult(blocks) {
@@ -1159,6 +1161,14 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 				}
 				if e.IsMeta {
 					continue
+				}
+				if hasImage {
+					for idx, p := range ParseAttachedImageOriginals(b.Text) {
+						if originals == nil {
+							originals = map[int]string{}
+						}
+						originals[idx] = p
+					}
 				}
 				items, paseo := paseoInput(mk, i, b.Text)
 				if !paseo {
@@ -1210,6 +1220,7 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		}
 		if hasImage {
 			prov.applyToImages(out)
+			applyAttachedImageOriginals(out, originals)
 		}
 		return out
 	case "assistant":

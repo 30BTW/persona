@@ -20,6 +20,12 @@ export interface DraftImage {
   name: string;
   mime: string;
   data: string; // base64
+  /** True when `data` is already the untouched original file, so no separate machine upload is needed. */
+  originalPreserved?: boolean;
+  /** Absolute path on `originalMachineId` where the untouched full-resolution original was uploaded. */
+  originalPath?: string;
+  /** Machine id that `originalPath` belongs to (ignored if the draft moves to a different machine). */
+  originalMachineId?: string;
 }
 
 export interface CommentImage extends DraftImage {
@@ -80,8 +86,8 @@ export type DraftEvent =
   /** A link's prefilled text (lib/link-text.ts): it fills an empty box and goes under a draft, never over it. */
   | { type: "link"; text: string }
   /** `edited`: the picture came out of the image editor; its source, edits and history, so the composer's tile opens
-   *  it where the editor stopped (#4991). */
-  | { type: "image"; image: DraftImage; edited?: EditedImage };
+   *  it where the editor stopped (#4991). `editedOriginal`: full-resolution edited blob when rendered at high DPI. */
+  | { type: "image"; image: DraftImage; edited?: EditedImage; editedOriginal?: Blob };
 
 /** "> " in front of every line, then a blank line, then what was already typed (ChatView.swift bindMenu). */
 export function withQuote(draft: string, text: string): string {

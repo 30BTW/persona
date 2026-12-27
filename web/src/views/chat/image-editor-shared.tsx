@@ -43,7 +43,7 @@ import { Icon, type IconName } from "../../ui/icons";
 export type EditorTool = "box" | "pen" | "crop";
 export type EditorMenuKind = "width" | "shape";
 export type EditorMenuState = { kind: EditorMenuKind; anchor: HTMLElement } | null;
-export type RenderEditedResult = { ok: true; image: DraftImage } | { ok: false; reason: "too_large" | "failed" };
+export type RenderEditedResult = { ok: true; image: DraftImage; fullBlob?: Blob } | { ok: false; reason: "too_large" | "failed" };
 
 export function inkName(ink: Ink): string {
   switch (ink) {

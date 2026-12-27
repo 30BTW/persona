@@ -24,18 +24,27 @@ describe("fitPicture", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it("sends a picture within the limits as it is", async () => {
+  it("sends a picture within the limits as it is and marks originalPreserved", async () => {
     globalThis.createImageBitmap = bitmap(1200, 800) as unknown as typeof createImageBitmap;
     const png = new Blob([new Uint8Array(2000)], { type: "image/png" });
-    expect(await fitPicture(png, DEFAULT_IMAGE_LIMITS)).toEqual({ mime: "image/png", data: "2000" });
+    expect(await fitPicture(png, DEFAULT_IMAGE_LIMITS)).toEqual({ mime: "image/png", data: "2000", originalPreserved: true });
     expect(drawn).toEqual([]);
+  });
+
+  it("re-encodes a PNG that fits max_side but exceeds the transcript byte target so its original is preserved separately", async () => {
+    globalThis.createImageBitmap = bitmap(1920, 1080) as unknown as typeof createImageBitmap;
+    const largePng = new Blob([new Uint8Array(2_000_000)], { type: "image/png" });
+    const fit = await fitPicture(largePng, DEFAULT_IMAGE_LIMITS);
+    expect(fit).toEqual({ mime: "image/jpeg", data: "300000" });
+    expect(fit?.originalPreserved).toBeUndefined();
+    expect(drawn).toEqual([{ width: 1920, height: 1080, quality: 0.85 }]);
   });
 
   it("passes a GIF at the dimension and byte limits through as image/gif", async () => {
     const { max_side, image_bytes } = DEFAULT_IMAGE_LIMITS;
     globalThis.createImageBitmap = bitmap(max_side, 800) as unknown as typeof createImageBitmap;
     const gif = new Blob([new Uint8Array(image_bytes)], { type: "image/gif" });
-    expect(await fitPicture(gif, DEFAULT_IMAGE_LIMITS)).toEqual({ mime: "image/gif", data: String(image_bytes) });
+    expect(await fitPicture(gif, DEFAULT_IMAGE_LIMITS)).toEqual({ mime: "image/gif", data: String(image_bytes), originalPreserved: true });
     expect(HTMLCanvasElement.prototype.toBlob).not.toHaveBeenCalled();
   });
 
@@ -49,19 +58,25 @@ describe("fitPicture", () => {
     expect(HTMLCanvasElement.prototype.toBlob).not.toHaveBeenCalled();
   });
 
-  it("scales a camera photo to 1600 on its long side as a JPEG at 0.75", async () => {
+  it("scales a camera photo to 2000 on its long side as a JPEG at 0.85", async () => {
     globalThis.createImageBitmap = bitmap(4032, 3024) as unknown as typeof createImageBitmap;
     const fit = await fitPicture(new Blob([new Uint8Array(5_000_000)], { type: "image/heic" }), DEFAULT_IMAGE_LIMITS);
     expect(fit?.mime).toBe("image/jpeg");
-    expect(drawn).toEqual([{ width: 1600, height: 1200, quality: 0.75 }]);
+    expect(fit?.originalPreserved).toBeUndefined();
+    expect(drawn).toEqual([{ width: 2000, height: 1500, quality: 0.85 }]);
   });
 
-  it("compresses again, then scales to 1280, before it gives up", async () => {
+  it("steps down quality (0.85 -> 0.75 -> 0.6), then scales to 1280, before it gives up", async () => {
     globalThis.createImageBitmap = bitmap(1000, 2000) as unknown as typeof createImageBitmap;
     jpegBytes = (quality, width) => (quality > 0.7 || width > 700 ? 4_000_000 : 1_000_000);
     const fit = await fitPicture(new Blob([new Uint8Array(9_000_000)], { type: "image/png" }), DEFAULT_IMAGE_LIMITS);
     expect(fit?.mime).toBe("image/jpeg");
-    expect(drawn).toEqual([{ width: 800, height: 1600, quality: 0.75 }, { width: 800, height: 1600, quality: 0.6 }, { width: 640, height: 1280, quality: 0.6 }]);
+    expect(drawn).toEqual([
+      { width: 1000, height: 2000, quality: 0.85 },
+      { width: 1000, height: 2000, quality: 0.75 },
+      { width: 1000, height: 2000, quality: 0.6 },
+      { width: 640, height: 1280, quality: 0.6 },
+    ]);
     jpegBytes = () => 4_000_000;
     expect(await fitPicture(new Blob([new Uint8Array(9_000_000)], { type: "image/png" }), DEFAULT_IMAGE_LIMITS)).toBeNull();
   });
@@ -86,16 +101,17 @@ describe("fitPicture", () => {
 
   describe("a long picture given a message's room (#35106)", () => {
     const room = { count: 20, bytes: 31 * 1024 * 1024 };
+    const limits1600 = { ...DEFAULT_IMAGE_LIMITS, max_side: 1600 };
     const png = (size = 900_000) => new Blob([new Uint8Array(size)], { type: "image/png" });
 
-    it("cuts a 1080 × 8400 capture into six 1080 × 1600 JPEG slices at 0.75, in order", async () => {
+    it("cuts a 1080 × 8400 capture into six 1080 × 1600 JPEG slices at 0.75 under a 1600 px limit, in order", async () => {
       globalThis.createImageBitmap = bitmap(1080, 8400) as unknown as typeof createImageBitmap;
       const sources: number[][] = [];
       vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(() => ({
         fillRect() {},
         drawImage: (_b: unknown, ...a: number[]) => sources.push(a),
       }) as unknown as CanvasRenderingContext2D);
-      const fit = await fitPicture(png(), DEFAULT_IMAGE_LIMITS, undefined, room);
+      const fit = await fitPicture(png(), limits1600, undefined, room);
       expect(fit).toMatchObject({ mime: "image/jpeg", sliceTotal: 6 });
       expect(fit && "slices" in fit && fit.slices?.length).toBe(6);
       expect(drawn).toEqual(Array(6).fill({ width: 1080, height: 1600, quality: 0.75 }));
@@ -105,11 +121,11 @@ describe("fitPicture", () => {
 
     it("sends only the first slices when the message has too little room, and none when it has none", async () => {
       globalThis.createImageBitmap = bitmap(1080, 8400) as unknown as typeof createImageBitmap;
-      const fit = await fitPicture(png(), DEFAULT_IMAGE_LIMITS, undefined, { ...room, count: 3 });
+      const fit = await fitPicture(png(), limits1600, undefined, { ...room, count: 3 });
       expect(fit).toMatchObject({ sliceTotal: 4 });
       expect(fit && "slices" in fit && fit.slices?.length).toBe(3);
       expect(drawn).toEqual(Array(3).fill({ width: 720, height: 1600, quality: 0.6 }));
-      expect(await fitPicture(png(), DEFAULT_IMAGE_LIMITS, undefined, { ...room, count: 0 })).toEqual({ overflow: "count", sliceTotal: 4 });
+      expect(await fitPicture(png(), limits1600, undefined, { ...room, count: 0 })).toEqual({ overflow: "count", sliceTotal: 4 });
     });
 
     it("scales a moderately long capture whole even when a slice room is given (#36170)", async () => {
@@ -117,7 +133,7 @@ describe("fitPicture", () => {
       globalThis.createImageBitmap = bitmap(1080, 2300) as unknown as typeof createImageBitmap;
       const fit = await fitPicture(png(), DEFAULT_IMAGE_LIMITS, undefined, { ...room, count: 1 });
       expect(fit).toEqual({ mime: "image/jpeg", data: "300000" });
-      expect(drawn).toEqual([{ width: 751, height: 1600, quality: 0.75 }]);
+      expect(drawn).toEqual([{ width: 939, height: 2000, quality: 0.85 }]);
     });
 
     it.each([
@@ -140,7 +156,7 @@ describe("fitPicture", () => {
     it("scales a long picture whole without a room, and keeps a long GIF for a file", async () => {
       globalThis.createImageBitmap = bitmap(1080, 8400) as unknown as typeof createImageBitmap;
       expect(await fitPicture(png(), DEFAULT_IMAGE_LIMITS)).toEqual({ mime: "image/jpeg", data: "300000" });
-      expect(drawn).toEqual([{ width: 206, height: 1600, quality: 0.75 }]);
+      expect(drawn).toEqual([{ width: 257, height: 2000, quality: 0.85 }]);
       const gif = new Blob([new Uint8Array(2000)], { type: "image/gif" });
       expect(await fitPicture(gif, DEFAULT_IMAGE_LIMITS, undefined, room)).toBeNull();
     });

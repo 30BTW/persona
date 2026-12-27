@@ -106,6 +106,6 @@ function SideQuestionDraft({ parent, root, id }: { parent: Session; root: string
   };
   return <div className="flex min-h-0 flex-1 flex-col" data-side-question-draft>
     <div className="flex flex-1 items-center justify-center p-6 text-center text-meta text-ink-3">{t("side-question.hint")}</div>
-    <div className="p-3"><Composer draftKey={key} agent={parent.agent} autoFocus placeholder={t("chat-sessiondialogs.side_placeholder")} disabled={busy} commands={[]} onSend={send} /></div>
+    <div className="p-3"><Composer draftKey={key} machineId={parent.machine_id} agent={parent.agent} autoFocus placeholder={t("chat-sessiondialogs.side_placeholder")} disabled={busy} commands={[]} onSend={send} /></div>
   </div>;
 }

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { t } from "../../i18n";
+import { parseAttachedImageOriginals } from "../../lib/original-image-notes";
 import { useStore } from "../../lib/store";
 import type { Item } from "../../lib/types";
 import { imageAspectRatio, useIntrinsicImageSize } from "../../ui/use-intrinsic-image-size";
@@ -9,15 +10,19 @@ import { ChatImageViewer } from "./LazyImageViewer";
 import { PhotoGrid, type GridPicture } from "./PhotoGrid";
 
 /** A message's image items and the viewer for the picture chosen. */
-export function MessagePictures({ items, mid, sid }: { items: Item[]; mid: string; sid: string }) {
+export function MessagePictures({ items, raw, mid, sid }: { items: Item[]; raw?: readonly Item[]; mid: string; sid: string }) {
   const [open, setOpen] = useState<Item | null>(null);
-  const sources = useStore((state) => items.map((item) => inlineImageSrc(item, mid, sid, state)));
-  const single = items.length === 1;
-  const metadataRatio = single ? imageAspectRatio(items[0].image) : undefined;
+  const resolvedOriginals = raw ? parseAttachedImageOriginals(raw) : undefined;
+  const boundItems = resolvedOriginals
+    ? items.map((im, i) => (resolvedOriginals[i] && im.image && !im.image.original_path ? { ...im, image: { ...im.image, original_path: resolvedOriginals[i] } } : im))
+    : items;
+  const sources = useStore((state) => boundItems.map((item) => inlineImageSrc(item, mid, sid, state)));
+  const single = boundItems.length === 1;
+  const metadataRatio = single ? imageAspectRatio(boundItems[0].image) : undefined;
   const { size, imageProps } = useIntrinsicImageSize(single && metadataRatio === undefined ? sources[0] : undefined);
-  if (!items.length) return null;
+  if (!boundItems.length) return null;
   const ratio = metadataRatio ?? imageAspectRatio(size);
-  const pictures = items.map((item, i): GridPicture => ({
+  const pictures = boundItems.map((item, i): GridPicture => ({
     key: item.id,
     label: t("chat-steps.view_image"),
     ratio,

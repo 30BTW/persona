@@ -7,7 +7,7 @@ describe("image limits", () => {
   afterEach(() => setPublishedImageLimits(undefined));
 
   it("are the hub's defaults when the hub publishes none", () => {
-    expect(imageLimitsFor()).toEqual({ request_bytes: 33554432, image_bytes: 3750000, max_side: 1600, per_message: 20 });
+    expect(imageLimitsFor()).toEqual({ request_bytes: 33554432, image_bytes: 3750000, max_side: 2000, per_message: 20 });
     expect(imageLimitsFor("codex")).toEqual(DEFAULT_IMAGE_LIMITS);
   });
 

@@ -8,6 +8,7 @@ import type { EditState } from "./image-edit";
 interface StoredImage extends DraftImage {
   id: string;
   original?: Blob;
+  editedOriginal?: Blob;
   /** A long picture's slices and how many it was cut into (#35106). */
   slices?: Attachment["slices"];
   sliceTotal?: number;
@@ -88,25 +89,33 @@ async function sourceBlob(source: string): Promise<Blob> {
   return response.blob();
 }
 
-async function serialize({ id, name, mime, data, original, edited, slices, sliceTotal }: Attachment): Promise<StoredImage> {
-  if (!edited) return slices ? { id, name, mime, data, original, slices, sliceTotal } : { id, name, mime, data, original };
+async function serialize({ id, name, mime, data, originalPreserved, originalPath, originalMachineId, original, editedOriginal, edited, slices, sliceTotal }: Attachment): Promise<StoredImage> {
+  const meta = {
+    ...(originalPreserved ? { originalPreserved } : {}),
+    ...(originalPath ? { originalPath } : {}),
+    ...(originalMachineId ? { originalMachineId } : {}),
+  };
+  if (!edited) return slices ? { id, name, mime, data, ...meta, original, slices, sliceTotal } : { id, name, mime, data, ...meta, original };
   const { source, edits, history } = edited;
   const bytes = original ?? await sourceBlob(source);
-  return { id, name, mime, data, edited: { source: bytes, edits, history } };
+  return { id, name, mime, data, ...meta, ...(editedOriginal ? { editedOriginal } : {}), edited: { source: bytes, edits, history } };
 }
 
-function approximateBytes({ id, name, mime, data, original, edited, slices }: StoredImage): number {
+function approximateBytes({ id, name, mime, data, originalPath, originalMachineId, original, editedOriginal, edited, slices }: StoredImage): number {
   const metadata = edited ? JSON.stringify({ edits: edited.edits, history: edited.history }).length : 0;
   const sliced = (slices ?? []).reduce((sum, slice) => sum + slice.mime.length + slice.data.length, 0);
-  return 2 * (id.length + name.length + mime.length + data.length + metadata + sliced) + (edited?.source.size ?? original?.size ?? 0);
+  const pathMeta = (originalPath?.length ?? 0) + (originalMachineId?.length ?? 0);
+  return 2 * (id.length + name.length + mime.length + data.length + metadata + sliced + pathMeta)
+    + (edited?.source.size ?? original?.size ?? 0)
+    + (editedOriginal?.size ?? 0);
 }
 
 function restore(images: StoredImage[]): Attachment[] {
   const result: Attachment[] = [];
   try {
-    for (const { edited, original, ...image } of images) {
-      const preview = original ?? base64File(image.name, image.mime, image.data);
-      const attachment: Attachment = { ...image, url: URL.createObjectURL(preview), original: edited?.source ?? original };
+    for (const { edited, original, editedOriginal, ...image } of images) {
+      const preview = edited ? (editedOriginal ?? base64File(image.name, image.mime, image.data)) : (original ?? base64File(image.name, image.mime, image.data));
+      const attachment: Attachment = { ...image, url: URL.createObjectURL(preview), original: edited?.source ?? original, ...(editedOriginal ? { editedOriginal } : {}) };
       result.push(attachment);
       if (edited) attachment.edited = { ...edited, source: URL.createObjectURL(edited.source) };
     }

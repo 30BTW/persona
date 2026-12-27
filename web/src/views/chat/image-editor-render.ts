@@ -30,7 +30,7 @@ export async function renderEditedImage(
       // nothing done (or all of it undone): the picture as it is
       const blob = await (await fetchWithAuth(src)).blob();
       const name = originalName || "image.png";
-      return { ok: true, image: { name, ...(await imagePayload(new File([blob], name, { type: blob.type || "image/png" }))) } };
+      return { ok: true, image: { name, ...(await imagePayload(new File([blob], name, { type: blob.type || "image/png" }))) }, fullBlob: blob };
     }
     const plan = renderPlan(edits, natural);
     if (!plan) return { ok: false, reason: "failed" };
@@ -54,7 +54,7 @@ export async function renderEditedImage(
     const fitting = blob && blob.size <= MAX_IMAGE ? blob : await encodeCanvas(out, "image/jpeg", 0.9);
     if (!fitting || fitting.size > MAX_IMAGE) return { ok: false, reason: "too_large" };
     const name = editedFileName(originalName, fitting.type);
-    return { ok: true, image: { name, ...(await imagePayload(new File([fitting], name, { type: fitting.type }))) } };
+    return { ok: true, image: { name, ...(await imagePayload(new File([fitting], name, { type: fitting.type }))) }, fullBlob: blob ?? fitting };
   } catch {
     return { ok: false, reason: "failed" };
   }

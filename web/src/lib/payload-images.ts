@@ -7,6 +7,7 @@
 export interface PayloadImage {
   mime: string;
   data: string;
+  original_path?: string;
 }
 
 const tails = new Map<string, Promise<void>>();

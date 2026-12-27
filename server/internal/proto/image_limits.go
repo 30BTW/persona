@@ -15,8 +15,9 @@ const (
 	// ImageBytesLimit is one picture's decoded bytes a client aims for: 5,000,000 bytes of base64. The hub does not
 	// refuse a larger one, since older web clients send originals of up to 8 MB and the runtimes scale them down.
 	ImageBytesLimit = 3_750_000
-	// ImageMaxSide is the long side a client scales a picture down to before it goes.
-	ImageMaxSide = 1600
+	// ImageMaxSide is the long side a client scales a model-facing picture down to before it goes.
+	// 2000 pixels keeps every image within Claude's per-side cap when a conversation exceeds 20 images.
+	ImageMaxSide = 2000
 	// ImagesPerMessage is how many pictures one message may carry; the hub refuses more (CodeImagesOverLimit).
 	ImagesPerMessage = 20
 	// CodeImagesOverLimit: a message carries more pictures than its ImageLimits allow (413, with limit and got).

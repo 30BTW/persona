@@ -413,6 +413,9 @@ func (n *Node) sendOutside(ctx context.Context, id, text string, images []proto.
 
 // sendOutsidePriority is sendOutside with an established priority.
 func (n *Node) sendOutsidePriority(ctx context.Context, id, text string, images []proto.Image, forced string) (handled bool, err error) {
+	if len(images) > 0 {
+		text = n.attachOriginalImageNotes(text, images)
+	}
 	o := n.bgFlow().SendOutsidePriority(
 		ctx, id, text, images, forced, peerConfirmWait, outsidePaneGrace, paneClaudeForget,
 	)

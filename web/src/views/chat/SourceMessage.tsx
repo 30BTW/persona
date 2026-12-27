@@ -165,7 +165,7 @@ function SupervisionRoleActivity({ msg, mid, sid, activity }: SourceProps & { ac
           onClick={() => openSourceConversation(conversation)}>{t("chat-messages.open_source_conversation", { name: role.name ?? builtInName })}</button>}
         {contexts.length > 0 && <ContextGroup contexts={contexts} align="start" />}
         {msg.images.length > 0 && <div className="flex flex-wrap gap-1.5">{msg.images.map((image) => <Thumb key={image.id} item={image} mid={mid} sid={sid} />)}</div>}
-        {msg.photos && <AttachedPhotos paths={msg.photos} mid={mid} sid={sid} />}
+        {msg.photos && <AttachedPhotos paths={msg.photos} raw={msg.rawInput} mid={mid} sid={sid} />}
         {msg.files && <LazyFileCards files={msg.files} mid={mid} />}
       </>}
     </div>
@@ -280,7 +280,7 @@ function RelayedSourceMessage({ msg, mid, sid }: SourceProps) {
       {!collapsed && <>
         {contexts.length > 0 && <ContextGroup contexts={contexts} align="start" />}
         {msg.images.length > 0 && <div className="flex flex-wrap gap-1.5">{msg.images.map((image) => <Thumb key={image.id} item={image} mid={mid} sid={sid} />)}</div>}
-        {msg.photos && <AttachedPhotos paths={msg.photos} mid={mid} sid={sid} />}
+        {msg.photos && <AttachedPhotos paths={msg.photos} raw={msg.rawInput} mid={mid} sid={sid} />}
         {msg.files && <LazyFileCards files={msg.files} mid={mid} />}
         {full.more}
       </>}

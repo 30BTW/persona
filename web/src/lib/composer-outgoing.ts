@@ -5,9 +5,15 @@
 /** Reverse-delivery override from Ctrl/⌘+Enter ("immediate" steers, "queue" queues instead of steering). */
 export type FollowUpOverride = "immediate" | "queue";
 
+export interface OutgoingImage {
+  mime: string;
+  data: string;
+  original_path?: string;
+}
+
 export interface Outgoing {
   text: string;
-  images: { mime: string; data: string }[];
+  images: OutgoingImage[];
   /** Ctrl/⌘+Enter hands the message over immediately through the queue's Send now action. */
   sendNow?: boolean;
   /** Single-message reverse delivery override from Ctrl/⌘+Enter. */

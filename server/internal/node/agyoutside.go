@@ -129,7 +129,7 @@ func (n *Node) agyOutsideCall(ctx context.Context, method, id string, params jso
 			if err != nil {
 				return err
 			}
-			text = attachImages(text, paths)
+			text = n.attachSavedImages(text, paths, msg.Images)
 		}
 		// A terminal outside the companion only exposes cancel and send.
 		if opts.Steer && !n.steerBlocked(id) {

@@ -121,13 +121,13 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
     if (!launch.outgoing) {
       update({ phase: "uploading" });
       const paths: string[] = [];
-      const images: { mime: string; data: string }[] = [];
+      const images: { mime: string; data: string; original_path?: string }[] = [];
       // the pictures go scaled down as in a chat's box, held to the hub's limits (#12973); the ones past them, and any
       // the page cannot read, go to the computer as files with the others
       const limits = imageLimitsFor(launch.agentType && agentId(launch.agentType));
       const spilled = { count: 0, bytes: 0 };
       for (const att of launch.attachments) {
-        let image: { mime: string; data: string } | null = null;
+        let image: { mime: string; data: string; originalPreserved?: boolean } | null = null;
         if (att.mime.startsWith("image/") && images.length >= limits.per_message) spilled.count++;
         else if (att.mime.startsWith("image/") && att.file.size <= MAX_PICTURE_SOURCE) {
           const { fitPicture } = await import("./image-scale");
@@ -138,7 +138,16 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
           }
         }
         if (image) {
-          images.push(image);
+          let originalPath: string | undefined;
+          if (!image.originalPreserved) {
+            try {
+              const { uploadOriginalOnce } = await import("./image-originals");
+              originalPath = await uploadOriginalOnce(targetMid, att.file, att.name);
+            } catch {
+              // Keep sending the model image even if preserving the original fails.
+            }
+          }
+          images.push(originalPath ? { mime: image.mime, data: image.data, original_path: originalPath } : { mime: image.mime, data: image.data });
         } else {
           let path = launch.uploaded[att.id];
           if (!path) {

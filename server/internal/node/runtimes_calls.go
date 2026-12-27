@@ -905,7 +905,8 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				if !enforceRO && p.PermissionMode == "" && h.agent() == agyAgent && !n.runtimeAssistant(p.SessionID) {
 					rowPerm, savedMode = n.runtimePermissionMode(h, p.SessionID), n.agyRuntimeMode(p.SessionID)
 				}
-				input, err := runtimeextras.RuntimeSendBase(p.Text, p.Model, p.PermissionMode, p.Images, opts.ClientMsgID, syntheticSegment, h.agent() == agyAgent, caps.Model, enforceRO, n.runtimeAssistant(p.SessionID), rowPerm, savedMode, func() error { return runtimeModesUnsupported(ctx) })
+				wireText := n.attachOriginalImageNotes(p.Text, p.Images)
+				input, err := runtimeextras.RuntimeSendBase(wireText, p.Model, p.PermissionMode, p.Images, opts.ClientMsgID, syntheticSegment, h.agent() == agyAgent, caps.Model, enforceRO, n.runtimeAssistant(p.SessionID), rowPerm, savedMode, func() error { return runtimeModesUnsupported(ctx) })
 				if err != nil {
 					return err
 				}

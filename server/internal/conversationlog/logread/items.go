@@ -58,7 +58,7 @@ func Bound(it proto.Item) (logwire.Item, error) {
 			Machine: prefix(it.Injected.Machine, 512), TodoID: prefix(it.Injected.TodoID, 512), Line: prefix(it.Injected.Line, logwire.PreviewBytes)}
 	}
 	if it.Image != nil {
-		row.Item.Image = &proto.Image{Mime: prefix(it.Image.Mime, 128), Lazy: true,
+		row.Item.Image = &proto.Image{Mime: prefix(it.Image.Mime, 128), OriginalPath: prefix(it.Image.OriginalPath, 1024), Lazy: true,
 			Width: it.Image.Width, Height: it.Image.Height}
 	}
 	row.Complete = false

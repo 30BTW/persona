@@ -141,6 +141,33 @@ describe("AttachedPhotos with controlled resources", () => {
     expect(mocks.fileDownloadURL).not.toHaveBeenCalled();
   });
 
+  it("prefers preserved original paths in ImageViewer while keeping fast thumbnails and fallbackSrc", async () => {
+    await mount({ ...controlled(), originals: { 0: "/uploads/full-one.png" } });
+    // Bubble thumbnails still use the model/thumb path, never the full-resolution original.
+    expect(images()).toEqual(paths.map((path) => `thumb:${path}:512`));
+    const photo = [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.getAttribute("aria-label") === t("chat-attachedphotos.photo", { n: 1 }));
+    await act(async () => {
+      photo!.click();
+      await import("./ImageViewer");
+      await vi.dynamicImportSettled();
+    });
+    const viewer = host.querySelector("[data-image-viewer]");
+    expect(JSON.parse(viewer?.getAttribute("data-images") ?? "null")).toEqual([
+      {
+        id: "/photos/one.png",
+        src: "download:/uploads/full-one.png:inline",
+        fallbackSrc: "download:/photos/one.png:inline",
+        name: "full-one.png",
+        fallbackName: "one.png",
+      },
+      {
+        id: "/photos/two.png",
+        src: "download:/photos/two.png:inline",
+      },
+    ]);
+  });
+
   it("uses an explicit cwd with the default URL builders without reading the session", async () => {
     mocks.fileThumbURL.mockImplementation((_mid, path, cwd, size) => `default-thumb:${path}:${cwd}:${size}`);
     await mount({ paths: [paths[0]], cwd: "/panel/cwd" });

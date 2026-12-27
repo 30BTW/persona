@@ -3049,7 +3049,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       if (!internalCompactIds.current.has(id)) {
         const recent = deliveredPayloads.current;
         if (recent.size >= 20) recent.delete(recent.keys().next().value!);
-        recent.set(id, { text: out.text, images: out.images.map((img) => ({ mime: img.mime, data: img.data })) });
+        recent.set(id, { text: out.text, images: out.images.map((i) => ({ ...i })) });
         // this tab sent it: if Claude Code takes it back before answering (#24231), it comes back to this composer
         noteOwnSend(`${mid}/${sid}`, id, out);
         setPinSendEpoch((n) => n + 1);

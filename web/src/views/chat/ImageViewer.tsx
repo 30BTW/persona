@@ -3,9 +3,11 @@
 // a double click / tap zooms in there and back, + / - / 0 from the keyboard; "Edit" (box + pen, then into the composer
 // for the next message), "Copy" where the browser allows it, "Download", "Open in new tab". Esc or a click beside the picture
 // closes it (not while zoomed).
-import { Suspense, useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { imageURL } from "../../lib/api";
+import { fileDownloadURL, imageURL } from "../../lib/api";
+import { bindOriginalImageItems } from "../../lib/original-image-notes";
+import { getSession, getState } from "../../lib/store";
 import { fetchWithAuth, isHubApiURL, openHubFileInNewTab, useSignedURL } from "../../lib/url-sign";
 import { useCloseOnBack } from "../../lib/back-close";
 import { addQuote, getQuotes, sendDraft, type DraftImage } from "../../lib/drafts";
@@ -42,6 +44,13 @@ export interface ViewerImage {
   name?: string;
   /** A raster preview for a format the browser may be unable to display. Download still saves the original. */
   previewFallback?: string;
+  /** A secondary source (e.g. the compressed transcript image) used for viewing, copy, download, new tab and edit
+   *  when the preserved full-resolution `src` is unavailable (deleted, offline machine, or forbidden). */
+  fallbackSrc?: string;
+  /** Optional download filename to use when falling back to `fallbackSrc`. */
+  fallbackName?: string;
+  /** Optional expansion replacing this single original entry with individual slice entries if the original fails to load. */
+  fallbackGroup?: { images: ViewerImage[]; preferredIndex: number };
 }
 
 /** A button of the viewer's bottom bar for the picture shown ("Copy path", "Open in Files"). */
@@ -68,23 +77,114 @@ function safeDataImageMime(raw: string): string | undefined {
   return m ? normalizeRasterMime(m[1]) : undefined;
 }
 
-function viewerImage(item: Item, mid: string, sid: string): ViewerImage {
-  const mime = item.image?.mime?.split(";", 1)[0].trim() ?? "";
-  const src = item.image?.data && SAFE_DATA_IMAGE_MIME.test(mime) ? `data:${mime};base64,${item.image.data}` : imageURL(mid, sid, item.id);
-  return { id: item.id, src, mime: item.image?.mime };
+function fileNameFromPath(path: string): string | undefined {
+  const base = path.split(/[\\/]/).pop()?.trim();
+  return base || undefined;
 }
+
+function inlineTranscriptSrc(item: Item, mid: string, sid: string): string {
+  const mime = item.image?.mime?.split(";", 1)[0].trim() ?? "";
+  return item.image?.data && SAFE_DATA_IMAGE_MIME.test(mime) ? `data:${mime};base64,${item.image.data}` : imageURL(mid, sid, item.id);
+}
+
+function canTryOriginalOnMachine(sourceMid: string): boolean {
+  if (!sourceMid) return false;
+  const machine = getState().machines?.find((m) => m.id === sourceMid);
+  // Skip original file fetch immediately when the source machine is known offline.
+  return !machine || machine.online;
+}
+
+function viewerImage(item: Item, mid: string, sid: string, cwd?: string): ViewerImage {
+  const fallback = inlineTranscriptSrc(item, mid, sid);
+  const originalPath = item.image?.original_path?.trim();
+  const sourceMid = item.image?.source_machine || mid;
+  if (originalPath && canTryOriginalOnMachine(sourceMid)) {
+    const originalSrc = fileDownloadURL(sourceMid, originalPath, cwd, { inline: true });
+    if (originalSrc !== fallback) {
+      return {
+        id: item.id,
+        src: originalSrc,
+        fallbackSrc: fallback,
+        mime: item.image?.mime,
+        name: fileNameFromPath(originalPath),
+      };
+    }
+  }
+  return { id: item.id, src: fallback, mime: item.image?.mime };
+}
+
+/** Build the viewer list for a conversation: adjacent user slices of one long image that share the same
+ *  `original_path` collapse into a single full-resolution original entry, with `fallbackGroup` preserving every
+ *  slice if the original file cannot be loaded. */
+export function buildChatViewerImages(all: readonly Item[], clickedId: string, mid: string, sid: string, cwd?: string): { images: ViewerImage[]; index: number } {
+  const images: ViewerImage[] = [];
+  let targetIndex = -1;
+  for (let i = 0; i < all.length; ) {
+    const item = all[i];
+    const orig = item.image?.original_path?.trim();
+    const sourceMid = item.image?.source_machine || mid;
+    const entry = item.id.split("#")[0];
+    if (orig && item.role === "user" && !item.tool_use_id && canTryOriginalOnMachine(sourceMid)) {
+      let j = i + 1;
+      while (
+        j < all.length
+        && all[j].role === "user"
+        && !all[j].tool_use_id
+        && all[j].id.split("#")[0] === entry
+        && all[j].image?.original_path?.trim() === orig
+        && (all[j].image?.source_machine || mid) === sourceMid
+      ) {
+        j++;
+      }
+      if (j - i > 1) {
+        const groupItems = all.slice(i, j);
+        const preferred = Math.max(0, groupItems.findIndex((g) => g.id === clickedId));
+        if (groupItems.some((g) => g.id === clickedId)) targetIndex = images.length;
+        const sliceEntries: ViewerImage[] = groupItems.map((g) => ({
+          id: g.id,
+          src: inlineTranscriptSrc(g, mid, sid),
+          mime: g.image?.mime,
+        }));
+        const firstFallback = sliceEntries[preferred] ?? sliceEntries[0];
+        images.push({
+          id: `orig:${entry}:${orig}`,
+          src: fileDownloadURL(sourceMid, orig, cwd, { inline: true }),
+          fallbackSrc: firstFallback.src,
+          fallbackGroup: { images: sliceEntries, preferredIndex: preferred },
+          mime: item.image?.mime,
+          name: fileNameFromPath(orig),
+        });
+        i = j;
+        continue;
+      }
+    }
+    if (item.id === clickedId) targetIndex = images.length;
+    images.push(viewerImage(item, mid, sid, cwd));
+    i++;
+  }
+  return { images, index: targetIndex };
+}
+
+/** Bind `<attached_images>` original[<idx>]:<path> metadata from user text items onto matching user image items
+ *  in the same transcript entry (fallback for older hubs/nodes that do not yet set `Item.image.original_path`). */
+export const boundViewerItems = bindOriginalImageItems;
 
 /** The viewer for a picture in the chat: the whole conversation's images when it is among them, else just this one. */
 export function ChatImageViewer({ item, mid, sid, onClose }: { item: Item; mid: string; sid: string; onClose: () => void }) {
   const chat = useChatActions();
   const [{ images, index }] = useState(() => {
-    const all = (chat?.images() ?? []).filter((i) => i.kind === "image");
-    const at = all.findIndex((i) => i.id === item.id);
-    return at >= 0 ? { images: all.map((i) => viewerImage(i, mid, sid)), index: at } : { images: [viewerImage(item, mid, sid)], index: 0 };
+    const cwd = getSession(mid, sid)?.cwd;
+    const raw = boundViewerItems(chat?.images() ?? []);
+    // Merge the clicked item's bound `original_path` (from turns.ts) when `chat.images()` only returns raw image items.
+    const all = item.image?.original_path
+      ? raw.map((x) => (x.id === item.id && x.image && !x.image.original_path ? { ...x, image: { ...x.image, original_path: item.image!.original_path } } : x))
+      : raw;
+    const built = buildChatViewerImages(all, item.id, mid, sid, cwd);
+    return built.index >= 0 ? built : { images: [viewerImage(item, mid, sid, cwd)], index: 0 };
   });
   const attach = chat?.canCompose
-    ? (img: DraftImage, edited?: EditedImage) => {
-        if (!sendDraft(chat.draftKey, { type: "image", image: img, edited })) {
+    ? (img: DraftImage, edited?: EditedImage, editedOriginal?: Blob) => {
+        if (!sendDraft(chat.draftKey, { type: "image", image: img, edited, ...(editedOriginal ? { editedOriginal } : {}) })) {
           toast(t("chat-imageviewer.no_composer"), "error");
           return false;
         }
@@ -110,30 +210,59 @@ export function ImageViewer({
   onClose: () => void;
   /** Where an edited picture goes (the chat's composer), with its source, edits and history to carry on from there;
    *  none hides "Edit". True when it was taken. */
-  attach?: (img: DraftImage, edited?: EditedImage) => boolean;
+  attach?: (img: DraftImage, edited?: EditedImage, editedOriginal?: Blob) => boolean;
   /** More buttons for the picture at `index`, after "Download". */
   actions?: (index: number) => ViewerAction[];
   /** Opens the current picture's file after closing the viewer. */
   openInFiles?: (index: number) => void;
 }) {
-  const [index, setIndex] = useState(() => Math.min(Math.max(start, 0), images.length - 1));
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, true>>({});
+  const effectiveImages = images.flatMap((entry) => (expandedGroups[entry.id] && entry.fallbackGroup ? entry.fallbackGroup.images : [entry]));
+  const [index, setIndex] = useState(() => Math.min(Math.max(start, 0), Math.max(effectiveImages.length - 1, 0)));
   const [view, setView] = useState<View>(IDENTITY);
   const [editing, setEditing] = useState(false);
   useEffect(() => {
     if (attach) void ImageEditor.preload().catch(() => {});
   }, [attach]);
-  const [loadIssue, setLoadIssue] = useState<Record<string, "fallback" | "failed">>({});
+  const [loadIssue, setLoadIssue] = useState<Record<string, "previewFallback" | "sourceFallback" | "failed">>({});
   const chat = useChatActions();
   const [note, setNote] = useState<{ image: NonNullable<ViewerImage["image"]>; draftKey: string; number: number; anchor: CommentBarAnchor } | null>(null);
   const noteButton = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const swipe = useRef<{ x: number; y: number } | null>(null);
-  const cur = images[index];
-  const usingFallback = loadIssue[cur.id] === "fallback";
-  const failed = loadIssue[cur.id] === "failed";
-  const previewSrc = (usingFallback && cur.previewFallback) || cur.src;
-  const signedPreviewSrc = useSignedURL(previewSrc);
-  const many = images.length > 1;
+  const safeIndex = Math.min(Math.max(index, 0), Math.max(effectiveImages.length - 1, 0));
+  const cur = effectiveImages[safeIndex];
+  const issue = loadIssue[cur.id];
+  const usingSourceFallback = issue === "sourceFallback";
+  const usingPreviewFallback = issue === "previewFallback";
+  const failed = issue === "failed";
+  const effectiveSrc = (usingSourceFallback && cur.fallbackSrc) || cur.src;
+  const effectiveName = usingSourceFallback ? cur.fallbackName : cur.name;
+  const previewSrc = (usingPreviewFallback && cur.previewFallback) || effectiveSrc;
+  const handleLoadError = useCallback(() => {
+    if (!usingSourceFallback && !usingPreviewFallback) {
+      if (cur.fallbackGroup && !expandedGroups[cur.id]) {
+        const preferred = Math.min(Math.max(cur.fallbackGroup.preferredIndex, 0), cur.fallbackGroup.images.length - 1);
+        setExpandedGroups((prev) => ({ ...prev, [cur.id]: true }));
+        setIndex(safeIndex + preferred);
+        return;
+      }
+      if (cur.previewFallback) {
+        setLoadIssue((issues) => ({ ...issues, [cur.id]: "previewFallback" }));
+        return;
+      }
+      if (cur.fallbackSrc) {
+        setLoadIssue((issues) => ({ ...issues, [cur.id]: "sourceFallback" }));
+        return;
+      }
+    } else if (usingPreviewFallback && cur.fallbackSrc) {
+      setLoadIssue((issues) => ({ ...issues, [cur.id]: "sourceFallback" }));
+      return;
+    }
+    setLoadIssue((issues) => ({ ...issues, [cur.id]: "failed" }));
+  }, [cur.id, cur.fallbackGroup, cur.previewFallback, cur.fallbackSrc, expandedGroups, safeIndex, usingPreviewFallback, usingSourceFallback]);
+  const signedPreviewSrc = useSignedURL(previewSrc, handleLoadError);
+  const many = effectiveImages.length > 1;
   // Back (a phone's back gesture) closes the viewer, not the chat under it
   const narrow = useMedia(NARROW);
   const [backStep, setBackStep] = useState(0);
@@ -209,7 +338,7 @@ export function ImageViewer({
 
   const go = (d: number) => {
     setView(IDENTITY);
-    setIndex((i) => Math.min(Math.max(i + d, 0), images.length - 1));
+    setIndex((i) => Math.min(Math.max(i + d, 0), effectiveImages.length - 1));
   };
   /** A zoom step from the keyboard, at the area's middle; 0 is back to fit. */
   const zoomBy = (factor: number) => update((v, fit, whole) => (factor === 0 ? IDENTITY : zoomAt(v, factor, { x: whole.width / 2, y: whole.height / 2 }, fit, whole)));
@@ -261,14 +390,27 @@ export function ImageViewer({
     addEventListener("keydown", key, true);
     return () => removeEventListener("keydown", key, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing, note, images.length, onClose]);
+  }, [editing, note, effectiveImages.length, onClose]);
 
   // focus in, Tab kept in, back to what opened it on close; the editor on top (portaled beside the viewer) has its own
   useModalFocus(box);
 
+  const fetchPreferredBlob = async (primary: string, fallback?: string): Promise<{ blob: Blob; fellBack: boolean }> => {
+    try {
+      const response = await fetchWithAuth(primary);
+      if (response.ok) return { blob: await response.blob(), fellBack: false };
+      if (!fallback || fallback === primary) throw new Error(`Image fetch failed: HTTP ${response.status}`);
+    } catch (err) {
+      if (!fallback || fallback === primary) throw err;
+    }
+    const response = await fetchWithAuth(fallback);
+    if (!response.ok) throw new Error(`Image fetch failed: HTTP ${response.status}`);
+    return { blob: await response.blob(), fellBack: true };
+  };
+
   const copy = async () => {
     try {
-      const blob = await (await fetchWithAuth(previewSrc)).blob();
+      const { blob } = await fetchPreferredBlob(previewSrc, !usingSourceFallback ? cur.fallbackSrc : undefined);
       // the clipboard takes PNG everywhere; other types are converted first
       const png = blob.type === "image/png" ? blob : await toPNG(blob);
       await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
@@ -279,14 +421,17 @@ export function ImageViewer({
   };
 
   const download = async () => {
+    const requestedIndex = safeIndex;
+    const requestedName = effectiveName;
+    const fallbackName = cur.fallbackName;
     try {
-      const response = await fetchWithAuth(cur.src);
-      if (!response.ok) throw new Error(`Image download failed: HTTP ${response.status}`);
-      const blob = await response.blob();
+      const { blob, fellBack } = await fetchPreferredBlob(effectiveSrc, !usingSourceFallback ? cur.fallbackSrc : undefined);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = cur.name || `image-${index + 1}.${(blob.type.split("/")[1] || "png").replace("jpeg", "jpg")}`;
+      const ext = (blob.type.split("/")[1] || "png").replace("jpeg", "jpg");
+      const chosenName = fellBack ? fallbackName : requestedName;
+      a.download = chosenName || `image-${requestedIndex + 1}.${ext}`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
@@ -296,8 +441,8 @@ export function ImageViewer({
 
   // the original in a new tab; browsers refuse to open a data: address at the top level, so safe raster data:
   // images go as a blob with a validated non-scriptable MIME (never SVG/HTML as a same-origin blob: document).
-  const openOriginal = async () => {
-    const raw = cur.src.trim();
+  const openInNewTabSource = async (source: string, name?: string) => {
+    const raw = source.trim();
     if (!raw || MEDIA_CTRL_CHARS.test(raw)) return;
     if (/^data:/i.test(raw)) {
       const mime = safeDataImageMime(raw);
@@ -339,7 +484,11 @@ export function ImageViewer({
     }
     const apiTarget = safeApiPath(raw);
     if (!apiTarget) return;
-    openHubFileInNewTab(apiTarget, { name: cur.name });
+    openHubFileInNewTab(apiTarget, { name });
+  };
+
+  const openOriginal = async () => {
+    await openInNewTabSource(effectiveSrc, effectiveName);
   };
 
   // the bottom bar; more than three don't fit a phone with their words, so there they are icons
@@ -355,10 +504,10 @@ export function ImageViewer({
     ...(canCopyImage() ? [{ key: "copy", icon: "copy" as const, label: t("chat-imageviewer.copy"), run: () => void copy(), disabled: failed }] : []),
     { key: "download", icon: "download", label: t("chat-imageviewer.download"), run: () => void download(), disabled: failed },
     ...(canComment ? [{ key: "comment", icon: "chat" as const, label: t("chat-comments.comment_image"), run: startNote, disabled: failed }] : []),
-    ...(actions?.(index) ?? []),
+    ...(actions?.(safeIndex) ?? []),
     ...(openInFiles ? [{ key: "open-in-files", icon: "folder" as const, label: t("chat-turnimages.open_in_files"), run: () => {
       onClose();
-      openInFiles(index);
+      openInFiles(safeIndex);
     } }] : []),
   ];
 
@@ -367,7 +516,7 @@ export function ImageViewer({
       ref={box}
       role="dialog"
       aria-modal="true"
-      aria-label={[cur.label || t("chat-imageviewer.image"), many ? `${index + 1} / ${images.length}` : ""].filter(Boolean).join(" ")}
+      aria-label={[cur.label || t("chat-imageviewer.image"), many ? `${safeIndex + 1} / ${effectiveImages.length}` : ""].filter(Boolean).join(" ")}
       tabIndex={-1}
       className="fixed inset-0 z-50 flex flex-col bg-black/90 text-white outline-none backdrop-blur-sm"
       style={{ animation: "fade-in 150ms ease-out both" }}
@@ -389,7 +538,7 @@ export function ImageViewer({
         {cur.label && <span className="selection-inverted min-w-0 truncate text-[13px] font-medium">{cur.label}</span>}
         {many && (
           <span className="selection-inverted shrink-0 rounded-full bg-white/15 px-3 py-1 text-[12.5px] font-medium tabular-nums whitespace-nowrap" aria-live="polite">
-            {index + 1} / {images.length}
+            {safeIndex + 1} / {effectiveImages.length}
           </span>
         )}
         <div data-viewer-backdrop className="flex-1" />
@@ -489,13 +638,13 @@ export function ImageViewer({
           <span className="selection-inverted text-[13px] text-white/70">{t("chat-imageviewer.unreadable")}</span>
         ) : (!isHubApiURL(previewSrc) || signedPreviewSrc) ? (
           <img
-            key={`${cur.id}:${usingFallback}`}
+            key={`${cur.id}:${issue ?? "primary"}`}
             ref={picture}
             src={signedPreviewSrc}
             alt=""
             draggable={false}
             onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
-            onError={() => setLoadIssue((issues) => ({ ...issues, [cur.id]: !usingFallback && cur.previewFallback ? "fallback" : "failed" }))}
+            onError={handleLoadError}
             title={zoomed ? t("chat-imageviewer.zoomed_hint") : t("chat-imageviewer.zoom_hint")}
             className={cx("select-none rounded-[8px] object-contain", fit ? "absolute max-w-none" : "max-h-full max-w-full", !zoomed && "shadow-overlay", zoomed ? (dragging ? "cursor-grabbing" : "cursor-grab") : "cursor-zoom-in")}
             // fitted at rest; zoomed with translate / scale (not transform, which the pop-in animation owns). Hidden until
@@ -516,8 +665,8 @@ export function ImageViewer({
         )}
         {many && !zoomed && (
           <>
-            <SideButton side="left" disabled={index === 0} onClick={() => go(-1)} />
-            <SideButton side="right" disabled={index === images.length - 1} onClick={() => go(1)} />
+            <SideButton side="left" disabled={safeIndex === 0} onClick={() => go(-1)} />
+            <SideButton side="right" disabled={safeIndex === effectiveImages.length - 1} onClick={() => go(1)} />
           </>
         )}
       </div>
@@ -564,12 +713,12 @@ export function ImageViewer({
           }
         >
           <ImageEditor
-            src={cur.src}
+            src={effectiveSrc}
             doneTitle={t("chat-imageviewer.add_to_composer")}
             onCancel={() => setEditing(false)}
-            onDone={(img, state) => {
+            onDone={(img, state, fullBlob) => {
               setEditing(false);
-              if (attach(img, { source: cur.src, ...state })) onClose();
+              if (attach(img, { source: effectiveSrc, ...state }, fullBlob)) onClose();
             }}
           />
         </Suspense>

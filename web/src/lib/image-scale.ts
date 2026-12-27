@@ -1,11 +1,16 @@
 // A picture made ready for a message (#12973), as the iPhone makes it (MessagePhotos.payload): its long side scaled down
-// to max_side, JPEG at 0.75; again at 0.6 and then at 1280 px when it is still over image_bytes. One already within
-// max_side and image_bytes goes as it is, so a PNG screenshot stays sharp and a GIF keeps moving. Loaded only when a
-// picture is added (it is not on the first screen). A new to-do's pictures (lib/todo-image.ts, #13797) go through the
-// same steps of their own. A long picture given a message's room is cut into slices instead (lib/image-slices.ts, #35106).
+// to max_side, JPEG at 0.85, then 0.75, then 0.6 and then at 1280 px when it is still over the target byte budget. One
+// already within max_side and the transcript byte target goes as it is, so a small PNG screenshot stays sharp and a GIF
+// keeps moving. Larger or re-encoded pictures also have their untouched original uploaded as a machine attachment so
+// full-screen viewing and downloads keep full resolution. Loaded only when a picture is added (not on the first screen).
+// A new to-do's pictures (lib/todo-image.ts, #13797) go through steps of their own. A long picture given a message's room
+// is cut into slices instead (lib/image-slices.ts, #35106).
 import { imagePayload } from "./attachments";
 import type { ImageLimits } from "./image-limits";
 import { chooseSlices, shouldSlice, type PictureSlice, type SliceRect, type SliceRoom } from "./image-slices";
+
+/** Decoded byte target for inline chat pictures so base64 stays within the server transcript limit (~1.5 MiB base64). */
+export const TRANSCRIPT_IMAGE_BYTES = 1_100_000;
 
 /** Types a message carries as they are. */
 const AS_IS = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
@@ -14,25 +19,29 @@ const AS_IS = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
  *  as a PNG (`png`), its transparency kept. */
 export type FitStep = { side: number; quality: number; png?: never } | { side: number; png: true; quality?: never };
 
-/** A message's steps: max_side at 0.75, then at 0.6, then 1280 px at 0.6. */
+/** A message's steps: max_side at 0.85, then 0.75, then 0.6, then 1280 px at 0.6. */
 const messageSteps = (l: Pick<ImageLimits, "max_side">): FitStep[] => [
+  { side: l.max_side, quality: 0.85 },
   { side: l.max_side, quality: 0.75 },
   { side: l.max_side, quality: 0.6 },
   { side: Math.min(l.max_side, 1280), quality: 0.6 },
 ];
 
 /** A picture made ready for the composer: one picture, or a long one's slices in reading order (`slices`, with `data`
- *  the first one's) of `sliceTotal` cut, or none of them (`overflow`: the message has no count or byte room left). */
+ *  the first one's) of `sliceTotal` cut, or none of them (`overflow`: the message has no count or byte room left).
+ *  `originalPreserved` is true when the inline bytes are the untouched source file, so no separate original upload is needed. */
 export type MessagePicture =
-  | { mime: string; data: string; slices?: PictureSlice[]; sliceTotal?: number }
+  | { mime: string; data: string; slices?: PictureSlice[]; sliceTotal?: number; originalPreserved?: boolean }
   | { overflow: "count" | "bytes"; sliceTotal: number };
 
 /** `file` as a message's picture, or null when the page cannot read it or bring it under image_bytes (it goes as a file).
  *  `steps` are the tries after the as-is one, a message's unless given. Given the message's `room`, a long picture
  *  (shouldSlice) is cut into slices that fit it; a GIF keeps the ordinary path, which keeps its animation as a file. */
-export async function fitPicture(file: Blob, l: Pick<ImageLimits, "image_bytes" | "max_side">, steps?: readonly FitStep[]): Promise<{ mime: string; data: string } | null>;
+export async function fitPicture(file: Blob, l: Pick<ImageLimits, "image_bytes" | "max_side">, steps?: readonly FitStep[]): Promise<{ mime: string; data: string; originalPreserved?: boolean } | null>;
 export async function fitPicture(file: Blob, l: Pick<ImageLimits, "image_bytes" | "max_side">, steps: readonly FitStep[] | undefined, room: SliceRoom): Promise<MessagePicture | null>;
-export async function fitPicture(file: Blob, l: Pick<ImageLimits, "image_bytes" | "max_side">, steps: readonly FitStep[] = messageSteps(l), room?: SliceRoom): Promise<MessagePicture | null> {
+export async function fitPicture(file: Blob, l: Pick<ImageLimits, "image_bytes" | "max_side">, steps?: readonly FitStep[], room?: SliceRoom): Promise<MessagePicture | null> {
+  const activeSteps = steps ?? messageSteps(l);
+  const transcriptTarget = steps === undefined ? Math.min(l.image_bytes, TRANSCRIPT_IMAGE_BYTES) : l.image_bytes;
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
@@ -41,14 +50,20 @@ export async function fitPicture(file: Blob, l: Pick<ImageLimits, "image_bytes" 
   }
   try {
     if (room && file.type !== "image/gif" && shouldSlice(bitmap.width, bitmap.height, l.max_side)) return await slicePicture(bitmap, l, room);
-    if (Math.max(bitmap.width, bitmap.height) <= l.max_side && file.size <= l.image_bytes && AS_IS.has(file.type)) return await imagePayload(file);
+    const asIsLimit = file.type === "image/gif" ? l.image_bytes : transcriptTarget;
+    if (Math.max(bitmap.width, bitmap.height) <= l.max_side && file.size <= asIsLimit && AS_IS.has(file.type)) {
+      return { ...(await imagePayload(file)), originalPreserved: true };
+    }
     // Drawing a GIF on canvas would discard its animation. Send the original as a file instead.
     if (file.type === "image/gif") return null;
-    for (const step of steps) {
+    let fallback: Blob | null = null;
+    for (const step of activeSteps) {
       const blob = await draw(bitmap, step);
-      if (blob && blob.size <= l.image_bytes) return await imagePayload(blob);
+      if (!blob) continue;
+      if (blob.size <= transcriptTarget) return await imagePayload(blob);
+      if (!fallback && blob.size <= l.image_bytes) fallback = blob;
     }
-    return null;
+    return fallback ? await imagePayload(fallback) : null;
   } finally {
     bitmap.close();
   }

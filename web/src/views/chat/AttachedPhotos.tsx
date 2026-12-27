@@ -3,7 +3,9 @@
 // the full image in the viewer, also from the placeholder of a photo that did not come.
 import { useState } from "react";
 import { fileDownloadURL, fileThumbURL } from "../../lib/api";
+import { parseAttachedImageOriginals, dedupeAttachedPhotoPaths } from "../../lib/original-image-notes";
 import { getSession } from "../../lib/store";
+import type { Item } from "../../lib/types";
 import { imageAspectRatio, useIntrinsicImageSize } from "../../ui/use-intrinsic-image-size";
 import { ChatPicture } from "./ChatPicture";
 import { ImageViewer } from "./LazyImageViewer";
@@ -14,6 +16,10 @@ const THUMB_SIZE = 512;
 
 export interface AttachedPhotosProps {
   paths: string[];
+  /** Optional preserved full-resolution original paths indexed by photo position (viewer prefers these, falling back to `paths[i]`). */
+  originals?: Record<number, string>;
+  /** Optional raw user items of the bubble: extracts `original[N]:<path>` metadata and deduplicates paths already rendered as inline images. */
+  raw?: readonly Item[];
   mid: string;
   sid: string;
   /** An explicit directory skips the default panel's session lookup. */
@@ -23,19 +29,40 @@ export interface AttachedPhotosProps {
   resolveDownloadURL?: (path: string, options: { inline?: boolean }) => string;
 }
 
-export function AttachedPhotos({ paths, mid, sid, cwd: controlledCWD, resolveThumbURL, resolveDownloadURL }: AttachedPhotosProps) {
+function fileNameFromPath(path: string): string | undefined {
+  const base = path.split(/[\\/]/).pop()?.trim();
+  return base || undefined;
+}
+
+export function AttachedPhotos({ paths, originals, raw, mid, sid, cwd: controlledCWD, resolveThumbURL, resolveDownloadURL }: AttachedPhotosProps) {
   const [open, setOpen] = useState<number | null>(null);
-  const single = paths.length === 1;
+  const resolvedOriginals = originals ?? (raw ? parseAttachedImageOriginals(raw) : undefined);
+  const visiblePaths = raw ? dedupeAttachedPhotoPaths(paths, raw, resolvedOriginals) : paths;
+  const single = visiblePaths.length === 1;
   const cwd = controlledCWD ?? (resolveThumbURL && resolveDownloadURL ? undefined : getSession(mid, sid)?.cwd);
   const thumbURL = (path: string) => resolveThumbURL ? resolveThumbURL(path, THUMB_SIZE) : fileThumbURL(mid, path, cwd, THUMB_SIZE);
   const downloadURL = (path: string) => resolveDownloadURL ? resolveDownloadURL(path, { inline: true }) : fileDownloadURL(mid, path, cwd, { inline: true });
   // a lone photo's shape, from whichever of its sources loaded (both are the same picture)
-  const { size, imageProps } = useIntrinsicImageSize(single ? thumbURL(paths[0]) : undefined);
-  if (!paths.length) return null;
+  const { size, imageProps } = useIntrinsicImageSize(single ? thumbURL(visiblePaths[0]) : undefined);
+  if (!visiblePaths.length) return null;
+  const viewerImages = visiblePaths.map((path, i) => {
+    const originalPath = resolvedOriginals?.[i]?.trim();
+    const modelSrc = downloadURL(path);
+    if (originalPath && originalPath !== path) {
+      return {
+        id: path,
+        src: downloadURL(originalPath),
+        fallbackSrc: modelSrc,
+        name: fileNameFromPath(originalPath),
+        fallbackName: fileNameFromPath(path),
+      };
+    }
+    return { id: path, src: modelSrc };
+  });
   return (
     <div className="flex w-full flex-col" data-attached-photos>
       <PhotoGrid
-        pictures={paths.map((path, i) => ({
+        pictures={visiblePaths.map((path, i) => ({
           key: path,
           title: path,
           label: t("chat-attachedphotos.photo", { n: i + 1 }),
@@ -57,7 +84,7 @@ export function AttachedPhotos({ paths, mid, sid, cwd: controlledCWD, resolveThu
         }))}
       />
       {open !== null && (
-        <ImageViewer images={paths.map((path) => ({ id: path, src: downloadURL(path) }))} start={open} onClose={() => setOpen(null)} />
+        <ImageViewer images={viewerImages} start={open} onClose={() => setOpen(null)} />
       )}
     </div>
   );

@@ -2157,8 +2157,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	for _, img := range images {
 		content = append(content, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": img.Mime, "data": img.Data}})
 	}
-	if strings.TrimSpace(text) != "" || len(images) == 0 {
-		content = append(content, map[string]any{"type": "text", "text": text})
+	wireText := n.attachOriginalImageNotes(text, images)
+	if strings.TrimSpace(wireText) != "" || len(images) == 0 {
+		content = append(content, map[string]any{"type": "text", "text": wireText})
 	}
 	skillOwner, _ := ctx.Value(skillOwnerKey{}).(string)
 	in := assistantInput{text: text, images: images, content: content, supervision: ctx.Value(supervisionDeliveryKey{}) == true, skillOwner: skillOwner, beforeWrite: turnresume.BeforeWriteHook(ctx, n, id), turn: runtimeextras.InputOf(ctx, clientMsgIDFrom(ctx))}

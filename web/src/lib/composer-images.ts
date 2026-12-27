@@ -17,6 +17,8 @@ export interface Attachment extends DraftImage {
   edited?: EditedImage;
   /** A picked file can have a full-size original and a smaller send payload. */
   original?: Blob;
+  /** Full-resolution rendered markup blob when edited (uploaded as the preserved original). */
+  editedOriginal?: Blob;
   /** A long picture cut into slices (#35106): the pictures sent, in reading order (`data` is the first). */
   slices?: PictureSlice[];
   /** How many slices it was cut into; more than `slices` when only the first ones fit the message. */
@@ -356,9 +358,17 @@ export function setComposerImages(key: string, images: Attachment[]) {
   if (preparingDrafts.has(key)) {
     for (const image of images) if (!tileOrder.has(image.id)) tileOrder.set(image.id, ++tileSeq);
   }
+  const keepIds = new Set(images.map((image) => image.id));
   releaseAttachments(previous, new Set(images.flatMap(({ url, edited }) => edited ? [url, edited.source] : [url])));
-  pruneTileOrder(previous, new Set(images.map((image) => image.id)));
+  pruneTileOrder(previous, keepIds);
+  for (const old of previous) if (!keepIds.has(old.id)) onImageRemoved?.(old.id);
   put(key, images);
+}
+
+let onImageRemoved: ((id: string) => void) | undefined;
+/** Registers a cleanup hook called when an attachment leaves a draft (used by lazy image-originals). */
+export function setComposerImageRemovedHook(fn: (id: string) => void) {
+  onImageRemoved = fn;
 }
 
 /** Ensure the current attachment snapshot is on its way to disk before a page-hide or deferred reload. */

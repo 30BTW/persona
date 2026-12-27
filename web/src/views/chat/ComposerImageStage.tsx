@@ -65,7 +65,7 @@ export interface ComposerImageStageProps {
   dragging: boolean;
   drag: Pick<HTMLAttributes<HTMLDivElement>, "onDragOver" | "onDragLeave" | "onDrop">;
   onSelect: (id: string) => void;
-  onUpdateAttachment: (id: string, img: DraftImage, state: EditState) => void;
+  onUpdateAttachment: (id: string, img: DraftImage, state: EditState, fullBlob?: Blob) => void;
   onClose: () => void;
   onCloseComplete: () => void;
 }
@@ -227,7 +227,7 @@ export function ComposerImageStage({
             toast(t(res.reason === "too_large" ? "chat-imageeditor.too_large" : "chat-imageeditor.save_failed"), "error");
             return;
           }
-          latest.current.onUpdateAttachment(targetId, res.image, nextState);
+          latest.current.onUpdateAttachment(targetId, res.image, nextState, res.fullBlob);
         } catch {
           if (!aliveRef.current || latestReqById.current.get(targetId) !== reqId) return;
           toast(t("chat-imageeditor.save_failed"), "error");

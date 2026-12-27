@@ -6266,12 +6266,12 @@ The foundation shared by the file page and the various previews (spreadsheets, O
 
 ### Pictures in a message
 
-A message carries its pictures inline (`images: [{mime, data}]`, base64) on three routes: `POST /api/v1/sessions/{mid}/{sid}/messages`,
+A message carries its pictures inline (`images: [{mime, data, original_path?}]`, base64) on three routes: `POST /api/v1/sessions/{mid}/{sid}/messages`,
 `POST /api/v1/sessions` (a new Agent's first message) and `POST /api/v1/assistant/conversations` (a new assistant conversation's).
 All three are held to the limits the hub publishes in hello's `image_limits` (#12973, `proto.HubImageLimits`):
 
 ```json
-"image_limits": {"request_bytes": 33554432, "image_bytes": 3750000, "max_side": 1600, "per_message": 20}
+"image_limits": {"request_bytes": 33554432, "image_bytes": 3750000, "max_side": 2000, "per_message": 20}
 ```
 
 - `request_bytes`: the body limit of the three routes (over it, 413 `too_large`). A client counts the pictures' base64, the text and some
@@ -6279,8 +6279,20 @@ All three are held to the limits the hub publishes in hello's `image_limits` (#1
 - `image_bytes`: what one picture's decoded bytes should stay under, 5,000,000 bytes of base64: the lowest per-image limit among the
   Claude platforms (Amazon Bedrock; the Claude API takes 10 MB). A client compresses or scales a larger picture again. The hub does not
   refuse one: older web clients send originals of up to 8 MB, and the runtimes scale pictures down themselves.
-- `max_side`: the long side a client scales a picture down to (JPEG, quality 0.75). A picture already within it and within
-  `image_bytes` may go as it is.
+- `max_side`: the long side a client scales a picture down to for the model (default 2000 px, staying within Claude's per-side cap for
+  conversations with more than 20 images; web steps JPEG quality `0.85 → 0.75 → 0.6 → 1280 px @ 0.6` and aims for ~1.1 MB decoded so
+  transcripts keep every inline picture under `transcript.maxImageLen`). A picture already within `max_side` and the transcript byte
+  target may go untouched as it is.
+- `original_path` (optional on each image item, `proto.Image.OriginalPath`): when a client downscales, re-encodes, slices, or marks up a
+  picture for the model, it may first upload the untouched full-resolution original to the conversation's computer with
+  `POST /api/v1/machines/{mid}/files?dest=attachment` (`~/.persona/uploads/YYYY-MM-DD/`) and pass the returned path as `original_path`.
+  The node validates every `original_path` with `pathguard` and restricts it to the node's controlled attachment directories (`uploads/`
+  and health `reports/`); invalid, missing, or out-of-bounds paths are silently ignored. Validated originals are recorded in the
+  message's `<attached_images>` block as `original[<index>]:<path>` metadata lines (0-based index matching `images[]`, no space after
+  the colon) and surfaced back on `Item.image.original_path` (including `lazy_images` placeholders) when transcripts are read. Chat
+  bubbles continue showing fast thumbnails/previews, while full-screen viewing, Copy, Download, and Open in New Tab prefer
+  `original_path` and fall back automatically to the inline/transcript image if the file is gone, the computer is offline, or access is
+  restricted.
 - `per_message`: the pictures one message may carry. The hub refuses more on all three routes with 413 `images_over_limit` before
   anything reaches a computer. Only the message's own pictures count, never those earlier in its conversation.
 - `agents` (absent today): complete sets for the sessions whose `agent` needs other limits. A client uses `agents[session.agent]`
@@ -6324,7 +6336,7 @@ yet. The numbers are constants on both (`LongImageSlicing` in `android/feature/c
 
 ```json
 {"error": "This message has 21 pictures; a message holds up to 20.", "code": "images_over_limit", "retryable": false, "delivered": "none",
- "limit": {"request_bytes": 33554432, "image_bytes": 3750000, "max_side": 1600, "per_message": 20}, "got": {"images": 21}}
+ "limit": {"request_bytes": 33554432, "image_bytes": 3750000, "max_side": 2000, "per_message": 20}, "got": {"images": 21}}
 ```
 
 `error` is in the request's language. How the numbers were chosen (checked 2026-11-22):
@@ -10036,7 +10048,7 @@ the current Manager cannot serve the contract.
 
 | Tag | Written by | Meaning / display |
 | --- | --- | --- |
-| `<attached_images>` one path per line `</attached_images>` | node (images sent from the phone), Android composer (photos it uploaded), Space Pro composer (headset camera photos it uploaded) | images attached to the message; square thumbnails above the bubble. Only lines starting with `/` or `~` are photos. For Claude Code the node adds a `path:<path>` line after each path (Claude Code turns a line that is only an image path into `[Image #n]` and drops it, so its transcript keeps only the `path:` lines; nodes before #4361 wrote `path: <path>`, and readers take both); `path:` lines are for the agent and never shown |
+| `<attached_images>` one path per line `</attached_images>` | node (images sent from the phone, validated original-image metadata), Android composer (photos it uploaded), Space Pro composer (headset camera photos it uploaded) | images attached to the message; square thumbnails above the bubble. Only lines starting with `/` or `~` are photos. For Claude Code the node adds a `path:<path>` line after each path (Claude Code turns a line that is only an image path into `[Image #n]` and drops it, so its transcript keeps only the `path:` lines; nodes before #4361 wrote `path: <path>`, and readers take both); `path:` lines are for the agent and never shown. Optional `original[<index>]:<path>` lines (no space after `:`) record node-validated full-resolution original paths for the corresponding 0-based `images[]` entry; they are never drawn as duplicate photo thumbnails and are stripped from shares and echoes |
 | `<persona-context kind="context\|edit\|doc\|instructions" title="…" url="…">text</persona-context>` | phone (text selected in a link card), hub (Lark /agent instructions and context) | not written by the user: all blocks gather into one "Context · N items" row beside the bubble (with one block, "Context · title"), collapsed by default; expanding shows a title list, each opening the body and link. Attributes may be in any order or omitted (`url` is often absent); attributes a reader has no field for are kept and never drawn, so a block can carry ids for the model (the subscription pages' Set Up with the assistant, docs/extensions/subscriptions.md "Pages"); only text outside the tags is user-written |
 | Rename (#3182): tags are moving from `<persona-context>` to `<persona-context>`, with attributes unchanged | | readers (hub, node, web, Android, Apple, DSH) accept both names, with mixed opening / closing tags allowed; closing tags of either name are stripped from block bodies. Attribute-free live snapshots and run instructions already write only `<persona-context>` (written and stripped by the same node, never seen by the App); blocks with attributes (hub templates, the three clients) still write `<persona-context>`, to switch once Apps that recognize the new name are widespread: old Apps only recognize `persona-context` and show an entire `<persona-context …>` block as body text |
 | `<persona-context kind="workspace" title="…" url="" machine="<machine id>" cwd="<folder>" branch="…">` | web and the iPhone/iPad shell composer (a workspace picked in the assistant's @ menu, #5594 / #2599) | shown like the other blocks. Before the assistant gets it, the manager replaces the block (same tag, `branch` dropped) with where to dispatch by default, knowledge-base projects and recent Agents in that folder (docs/assistant/assistant.md "Workspace mentions"); a block naming an unknown computer is passed on as written |

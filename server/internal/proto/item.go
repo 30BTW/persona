@@ -235,6 +235,10 @@ type FoldTask struct {
 type Image struct {
 	Mime string `json:"mime"`
 	Data string `json:"data"`
+	// OriginalPath is the absolute path of the preserved full-resolution original image on the conversation's
+	// machine (under ~/.persona/uploads/<YYYY-MM-DD>/), when the inline/transcript image is a model-sized copy
+	// or slice. Absent for older peers, un-compressed small images, or when no original was saved.
+	OriginalPath string `json:"original_path,omitempty"`
 	// Lazy: the hub left Data out (clients that asked for lazy_images); fetch it from
 	// GET /api/v1/sessions/{mid}/{sid}/items/{item id}/image when the image is shown. Size is the byte count.
 	// Width / Height (pixels) let the app reserve the image's space before the bytes arrive.
@@ -258,7 +262,7 @@ func (img *Image) Placeholder() *Image {
 	if img.Data == "" {
 		return img
 	}
-	lazy := &Image{Mime: img.Mime, Lazy: true, Size: len(img.Data) * 3 / 4, SourceMachine: img.SourceMachine, Version: img.ContentVersion()}
+	lazy := &Image{Mime: img.Mime, OriginalPath: img.OriginalPath, Lazy: true, Size: len(img.Data) * 3 / 4, SourceMachine: img.SourceMachine, Version: img.ContentVersion()}
 	// Only the header is read: the decoder stops once it knows the size.
 	if c, _, err := image.DecodeConfig(base64.NewDecoder(base64.StdEncoding, strings.NewReader(img.Data))); err == nil {
 		lazy.Width, lazy.Height = c.Width, c.Height

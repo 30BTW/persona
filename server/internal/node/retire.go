@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/herdr"
@@ -1056,7 +1055,7 @@ func (n *Node) resumeOtherWith(ctx context.Context, id string, st sessionState, 
 		return err
 	}
 	if len(paths) > 0 {
-		text = strings.TrimSpace(text) + "\n\n<attached_images>\n" + strings.Join(paths, "\n") + "\n</attached_images>"
+		text = n.attachSavedImages(text, paths, images)
 	}
 	ws, err := n.tabSpace(ctx, launch, st.Cwd, "")
 	if err != nil {

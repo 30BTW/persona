@@ -768,7 +768,7 @@ func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Age
 				if err != nil {
 					return err
 				}
-				text = strings.TrimSpace(attachImages(text, paths))
+				text = strings.TrimSpace(n.attachSavedImages(text, paths, msg.Images))
 			}
 			if opts.Steer {
 				if err := n.steerPane(ctx, id, a.PaneID, a.Agent); err != nil {

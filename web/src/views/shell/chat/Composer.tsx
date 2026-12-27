@@ -633,7 +633,12 @@ function ComposerBody({
           void loadComposerOverlays().then((m) => m.spillDraftImage(imageTarget, e.image, room, canWriteDraft));
           return;
         }
-        appendImage(fromDraftImage(e.image, undefined, e.edited));
+        const attached = fromDraftImage(e.image, undefined, e.edited);
+        if (e.editedOriginal) {
+          attached.editedOriginal = e.editedOriginal;
+          void loadComposerOverlays().then((m) => m.attachOriginalFromDraft(imageTarget, attached, e.image, e.editedOriginal, canWriteDraft)).catch(() => {});
+        }
+        appendImage(attached);
         focusBox();
         return;
       }
@@ -1245,7 +1250,7 @@ function ComposerBody({
     signal.addEventListener("abort", release, { once: true });
     try {
       await (await loadComposerOverlays()).runCommentImagePicker(
-        target, files, signal, draftKey, limits, roomForImage, commentReads, release,
+        target, files, signal, imageTarget, roomForImage, commentReads, release,
         (id) => !signal.aborted && alive() && canWriteDraft() && (!id || getQuotes(draftKey).list.some((q) => q.id === id && q.comment)),
       );
     } finally {
@@ -1377,7 +1382,7 @@ function ComposerBody({
     setDismissed(true);
     setPlusOpen(false);
     const commentImages = q.flatMap((quote) => quote.images ?? []);
-    const images = [...sent.flatMap(attachmentPictures), ...commentImages].map(({ mime, data }) => ({ mime, data }));
+    let images: Outgoing["images"] = [...sent.flatMap(attachmentPictures), ...commentImages].map(({ mime, data }) => ({ mime, data }));
     const lastImage = images.at(-1);
     if (lastImage) {
       const room = pictureRoom(images.slice(0, -1).map((a) => a.data.length), lastImage.data.length, limits());
@@ -1408,6 +1413,11 @@ function ComposerBody({
     // the waiting cards (dock.ts).
     const at = document.activeElement;
     if (hasFinePointer() && (!at || at === document.body || box.current?.contains(at))) focusBox();
+    if (machineId && images.length) {
+      try {
+        images = (await (await loadComposerOverlays()).resolveComposerOutgoingImages(sent, commentImages, imageTarget)) ?? images;
+      } catch {}
+    }
     // picked contexts ride in front as <persona-context> tags (docs/protocol/protocol.md "Tags in messages"), the quote as `> ` lines,
     // files after the words as <persona-file> tags, the words as typed (with none, a line saying to look at them)
     const said = withSliceNotes(!fullText.trim() && !images.length && sentFiles.length ? t("chat-composer.see_files") : fullText, sent);
@@ -1593,7 +1603,7 @@ function ComposerBody({
                 dragging,
                 drag,
                 onSelect: (id) => setImagePreview((cur) => (cur && !cur.closing ? { ...cur, id } : cur)),
-                draftKey,
+                imageTarget,
                 canWriteDraft,
                 onClose: closeImagePreview,
                 onCloseComplete: () => setImagePreview((cur) => (cur?.closing ? null : cur)),

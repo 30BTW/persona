@@ -644,7 +644,7 @@ func codexItemLines(seq int, ts time.Time, turnID string, it *codexItem, meta *M
 			meta.noteFirst(items)
 			return items
 		}
-		fullText := strings.TrimSpace(StripAutomaticPromptContext(rawText) + imagesNote(images))
+		fullText := strings.TrimSpace(AppendAttachedImageLines(StripAutomaticPromptContext(rawText), images, true))
 		if fullText == "" {
 			return nil
 		}
@@ -941,21 +941,12 @@ var (
 	codexAmbientRe = lazyre.New(`(?s)<in-app-browser-context[^>]*>.*?</in-app-browser-context>`)
 )
 
-// imagesNote is the note a user message's pictures become after its words ("" for none): their local paths, which the
-// apps show as thumbnails (the phone's own photos travel the same way).
-func imagesNote(images []string) string {
-	if len(images) == 0 {
-		return ""
-	}
-	return "\n\n<attached_images>\n" + strings.Join(images, "\n") + "\n</attached_images>"
-}
-
-// attachImages puts a message's pictures (imagesNote) after the words of the last user text among items: false when
-// none can carry them.
+// attachImages puts a message's pictures after the words of the last user text among items, merging into any
+// trailing <attached_images> metadata block so clients scanning only the first block still see every photo path.
 func attachImages(items []proto.Item, images []string) bool {
 	for i := len(items) - 1; i >= 0; i-- {
 		if items[i].Role == "user" && items[i].Kind == proto.KindText {
-			items[i].Text = strings.TrimSpace(items[i].Text + imagesNote(images))
+			items[i].Text = strings.TrimSpace(AppendAttachedImageLines(items[i].Text, images, true))
 			return true
 		}
 	}

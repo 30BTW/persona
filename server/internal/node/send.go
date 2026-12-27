@@ -2,19 +2,16 @@ package node
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/telemetry"
@@ -484,7 +481,7 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 	}
 	if len(paths) > 0 {
 		// In a tag so it never mixes with what the user typed; the phone shows these as thumbnails.
-		text = strings.TrimSpace(text) + "\n\n<attached_images>\n" + strings.Join(paths, "\n") + "\n</attached_images>"
+		text = n.attachSavedImages(text, paths, images)
 	}
 	text = inertControls(text) // as the host pastes it (hostPrompt): the box and the transcript are matched against it
 	var watch *promptWatch
@@ -637,37 +634,7 @@ func (n *Node) typeable(ctx context.Context, pane string) error {
 }
 
 func (n *Node) saveImages(images []proto.Image) ([]string, error) {
-	if len(images) == 0 {
-		return nil, nil
-	}
-	dir := filepath.Join(n.dir, "uploads", time.Now().Format("2006-01-02"))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	var paths []string
-	for _, img := range images {
-		data, err := base64.StdEncoding.DecodeString(img.Data)
-		if err != nil {
-			return nil, fmt.Errorf("bad image data: %w", err)
-		}
-		ext := ".jpg"
-		switch img.Mime {
-		case "image/png":
-			ext = ".png"
-		case "image/heic":
-			ext = ".heic"
-		case "image/gif":
-			ext = ".gif"
-		case "image/webp":
-			ext = ".webp"
-		}
-		p := filepath.Join(dir, newUUID()[:8]+ext)
-		if err := os.WriteFile(p, data, 0o600); err != nil {
-			return nil, err
-		}
-		paths = append(paths, p)
-	}
-	return paths, nil
+	return workspace.SaveMessageImages(n.dir, time.Now(), newUUID, images)
 }
 
 // imagePathLine starts the line that repeats a photo's path in an <attached_images> block as text (keepImagePaths).
@@ -683,26 +650,19 @@ const imagePathLine = "path:"
 // tell the model the picture's source path themselves). The apps take only lines starting with "/" or "~" as photos. A
 // block with any other line (prose that ends in the tag, or path: lines already added) is left as it is. With words
 // before it, the block makes Claude fold the paste into a `[Pasted text #n]` placeholder (longPaste).
-func keepImagePaths(text string) string {
-	const open = "<attached_images>"
-	rest, ok := strings.CutSuffix(strings.TrimRight(text, " \t\r\n"), "</attached_images>")
-	i := strings.LastIndex(rest, open)
-	if !ok || i < 0 || strings.TrimSpace(rest[i+len(open):]) == "" {
-		return text
-	}
-	var b strings.Builder
-	b.WriteString(rest[:i+len(open)] + "\n")
-	for _, l := range strings.Split(rest[i+len(open):], "\n") {
-		if l = strings.TrimSpace(l); l == "" {
-			continue
-		}
-		if !filepath.IsAbs(l) && !strings.HasPrefix(l, "~") {
-			return text
-		}
-		b.WriteString(l + "\n" + imagePathLine + l + "\n")
-	}
-	return b.String() + "</attached_images>"
+func (n *Node) originalImages() workspace.OriginalImageValidator {
+	return workspace.NewOriginalImageValidator(n.dir, n.home, n.resolvePath, n.realPath)
 }
+
+func (n *Node) attachOriginalImageNotes(text string, images []proto.Image) string {
+	return n.originalImages().AttachOriginalImageNotes(text, images)
+}
+
+func (n *Node) attachSavedImages(text string, paths []string, images []proto.Image) string {
+	return n.originalImages().AttachSavedImages(text, paths, images)
+}
+
+func keepImagePaths(text string) string { return workspace.KeepImagePaths(text, imagePathLine) }
 
 func (n *Node) keys(ctx context.Context, id string, keys []string, text string) error {
 	if err := n.switchingRefusal(id); err != nil { // a launcher switch, maybe on the last connection's Node

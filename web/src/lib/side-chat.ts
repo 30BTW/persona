@@ -39,6 +39,7 @@ export { ASIDE_ORIGIN, isAside };
 export interface SideChatImage {
   mime: string;
   data: string;
+  original_path?: string;
 }
 
 /** Whether `s` can carry images on the first turn of a side chat on a hub with `features`. */
@@ -102,6 +103,7 @@ export function restoreSideDraft(targetKey: string, text: string, images?: reado
       name: `image-${index + 1}.${img.mime.split("/")[1]?.replace("jpeg", "jpg") || "png"}`,
       mime: img.mime,
       data: img.data,
+      ...(img.original_path ? { originalPath: img.original_path } : {}),
     })));
   }
 }

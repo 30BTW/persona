@@ -584,10 +584,23 @@ func AgentIntroducedByEnv(env map[string]string, agent, ownID string, markers []
 }
 
 // AttachImages appends the saved pictures' paths to text in the tag the apps
-// show as thumbnails.
+// show as thumbnails, merging into a trailing <attached_images> metadata block
+// when one is already present so bare paths stay in the first block.
 func AttachImages(text string, paths []string) string {
 	if len(paths) == 0 {
 		return text
 	}
-	return strings.TrimSpace(text) + "\n\n<attached_images>\n" + strings.Join(paths, "\n") + "\n</attached_images>"
+	const open = "<attached_images>"
+	const closeTag = "</attached_images>"
+	if rest, ok := strings.CutSuffix(strings.TrimRight(text, " \t\r\n"), closeTag); ok {
+		if i := strings.LastIndex(rest, open); i >= 0 {
+			existing := strings.TrimSpace(rest[i+len(open):])
+			lines := append([]string(nil), paths...)
+			if existing != "" {
+				lines = append(lines, existing)
+			}
+			return rest[:i+len(open)] + "\n" + strings.Join(lines, "\n") + "\n" + closeTag
+		}
+	}
+	return strings.TrimSpace(text) + "\n\n" + open + "\n" + strings.Join(paths, "\n") + "\n" + closeTag
 }

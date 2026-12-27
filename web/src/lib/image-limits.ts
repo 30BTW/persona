@@ -13,7 +13,7 @@ export interface ImageLimits {
   per_message: number;
 }
 
-export const DEFAULT_IMAGE_LIMITS: ImageLimits = { request_bytes: 32 * 1024 * 1024, image_bytes: 3_750_000, max_side: 1600, per_message: 20 };
+export const DEFAULT_IMAGE_LIMITS: ImageLimits = { request_bytes: 32 * 1024 * 1024, image_bytes: 3_750_000, max_side: 2000, per_message: 20 };
 
 /** Room a message keeps beside its pictures, for its words, quotes, contexts and other fields. */
 const BODY_ROOM = 1024 * 1024;

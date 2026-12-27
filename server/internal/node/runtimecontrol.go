@@ -378,7 +378,8 @@ func (n *Node) continueInRuntime(ctx context.Context, id, text string, images []
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
 	defer cancel()
-	req := agentexec.SendRequest{Delivery: agentexec.Delivery{ClientMsgID: wireids.ClientMsgID(clientMsgID), Text: text, Images: images}, EmptyID: true}
+	wireText := n.attachOriginalImageNotes(text, images)
+	req := agentexec.SendRequest{Delivery: agentexec.Delivery{ClientMsgID: wireids.ClientMsgID(clientMsgID), Text: wireText, Images: images}, EmptyID: true}
 	n.invalidateRuntimeReadFlights(to)
 	defer n.invalidateRuntimeReadFlights(to)
 	if id != "" && id != to {

@@ -98,6 +98,7 @@ func (n *Node) sendCodexDesktop(ctx context.Context, src codexSource, text strin
 	if err != nil {
 		return refusal("bad_image", err.Error(), nil)
 	}
+	text = n.attachOriginalImageNotes(text, images)
 	clientID, _ := ctx.Value(sendTraceKey{}).(string)
 	if clientID == "" {
 		clientID = newUUID()

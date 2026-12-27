@@ -255,8 +255,8 @@ export function UserBubble({ msg, mid, sid, lineId, pending, sendState, dimmed, 
     return (
       <div className={attached ? "flex w-full min-w-0 flex-col items-start gap-1.5" : "ml-auto flex max-w-[min(100%,488px)] min-w-0 flex-col items-end gap-1.5"}
         data-user-bubble data-from-card={fromCard.view} data-items={[msg.id, ...msg.images.map((i) => i.id)].join(" ")}>
-        {msg.images.length > 0 && <MessagePictures items={msg.images} mid={mid} sid={sid} />}
-        {msg.photos && <AttachedPhotos paths={msg.photos} mid={mid} sid={sid} />}
+        {msg.images.length > 0 && <MessagePictures items={msg.images} raw={msg.rawInput} mid={mid} sid={sid} />}
+        {msg.photos && <AttachedPhotos paths={msg.photos} raw={msg.rawInput} mid={mid} sid={sid} />}
         {msg.files && <LazyFileCards files={msg.files} mid={mid} />}
         {contexts.length > 0 && <ContextGroup contexts={contexts} />}
         <CardReplyNote reply={{ ...fromCard, text: whole }} attached={attached} loaded={Boolean(cardPlace?.loaded)} mid={mid} sid={sid} />
@@ -271,7 +271,7 @@ export function UserBubble({ msg, mid, sid, lineId, pending, sendState, dimmed, 
       ts={pending || starting ? undefined : msg.ts} mid={mid} sid={sid} own={own} dimmed={Boolean(dimmed && !starting)}
       gutterState={starting ? undefined : gutterState} gutterProcessing={feedback === "processing"} inline={inline} images={msg.images} />;
     const imageOnlyRewind = !editNode && !displayText && forwards.length === 0 && msg.images.length > 0 && !local && !onDelete && Boolean(chat?.rewind?.editInPlace) && !chat?.viewingHistory;
-    const imageStrip = msg.images.length > 0 && <MessagePictures items={msg.images} mid={mid} sid={sid} />;
+    const imageStrip = msg.images.length > 0 && <MessagePictures items={msg.images} raw={msg.rawInput} mid={mid} sid={sid} />;
     return (
       <div ref={bubbleRef} className="ml-auto flex max-w-[min(100%,488px)] min-w-0 flex-col items-end gap-1.5 pl-[12%]" style={pending ? { animation: `fade-up 300ms ${EASE} both` } : undefined} data-user-bubble data-source-fingerprint={msg.rawInput?.[0]?.source_fingerprint} data-send-state={sendState} data-items={confirmed ? [msg.id, ...msg.images.map((i) => i.id)].join(" ") : undefined}>
         {imageOnlyRewind ? (
@@ -279,7 +279,7 @@ export function UserBubble({ msg, mid, sid, lineId, pending, sendState, dimmed, 
             {imageStrip}
           </MessageActions>
         ) : imageStrip}
-        {msg.photos && <AttachedPhotos paths={msg.photos} mid={mid} sid={sid} />}
+        {msg.photos && <AttachedPhotos paths={msg.photos} raw={msg.rawInput} mid={mid} sid={sid} />}
         {/* the composer's order (#29430): pictures, files, context chips, then forwards, quotes and comments in the bubble */}
         {msg.files && <LazyFileCards files={msg.files} mid={mid} />}
         {remaining.length > 0 && <ContextGroup contexts={remaining} />}

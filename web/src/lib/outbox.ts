@@ -30,6 +30,7 @@ import { credentialChangeTracker } from "./credential-change";
 export interface OutboxImage {
   mime: string;
   data: string;
+  original_path?: string;
 }
 
 export interface OutboxEntry {
@@ -697,7 +698,7 @@ export function releaseQueuedOutbox(mid: string, sid: string, id: string, opts?:
 // conversation switches in the same tab, keyed by keptKey(key, id). Never written to localStorage.
 const keptImages = new Map<string, OutboxImage[]>();
 const keptImageOnly = new Map<string, Outgoing>();
-const cloneImages = (images: OutboxImage[]): OutboxImage[] => images.map(({ mime, data }) => ({ mime, data }));
+const cloneImages = (images: OutboxImage[]): OutboxImage[] => images.map((i) => ({ ...i }));
 // Moves on every change to the kept copies: this page's own, and another tab's (a storage event). restoreOutbox
 // reads every key in localStorage, and a transcript update calls it again: with these copies, the store's list and the
 // sends in flight all as they were last time, it would bring nothing back, so it does not read them again.

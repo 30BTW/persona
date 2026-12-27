@@ -477,6 +477,24 @@ local-socket line as before. An old manager ignores the optional fields and publ
 keeps `Still waiting`. An actually old MCP binary retains its historical lowercase `still waiting`. A new node never
 sends an interim line to a client that did not opt in.
 
+### Preserved original chat images (`original_path`)
+
+`proto.Image.OriginalPath` (`original_path`, omitted when empty) and `<attached_images>` metadata lines of the form
+`original[<index>]:<path>` are purely additive and keep the node protocol version and minimum at 1. All existing clients
+(Web, iOS, Android, Watch) strip `<attached_images>...</attached_images>` from visible message prose and only render
+lines starting with `/` or `~` as attached photo thumbnails, so `original[<index>]:<path>` lines never appear as stray
+text or duplicate thumbnails on older clients. Share projections (`assistantshare`, `transcript/share_user_input.go`)
+and echo matchers strip `<attached_images>` blocks, so local original paths never leak into public shares or break
+optimistic echo settlement.
+
+| Mix | What happens |
+|---|---|
+| New Web, older hub or node | Older hubs without `upload_attachment` cause Web to skip background original uploads and send only the model-sized inline image. If an older node receives `original_path`, its JSON decoder ignores the unknown field and delivers the inline image as before. |
+| New node, older client (iOS / Android / Watch / older Web) | Older clients ignore unknown `Item.image.original_path` and strip `original[<index>]:<path>` inside `<attached_images>` without rendering a second thumbnail; they keep viewing and downloading the inline/transcript image normally. When bare model paths and `original[<index>]:` lines coexist (e.g. Codex `local_image` or outside Claude sends), the node merges bare paths first inside a single `<attached_images>` block so iOS and Android's first-block scanner continues seeing every bare photo path. |
+| New Web, older transcript / deleted original / offline machine / restricted file | Old messages have no `original_path` and use the transcript image directly. If a preserved original file was deleted, the source computer is offline, or URL signing / download fails (403/404/503), `ImageViewer` and `AttachedPhotos` fall back to the compressed transcript image once without retry loops for viewing, Copy, Download, and Open in New Tab. |
+| Hub `image_limits.max_side` raised from 1600 to 2000 | Clients that read `hello.image_limits` adopt 2000 px automatically (within Claude's 2000 px cap for >20 images); older clients keep 1600 px and remain fully compatible. |
+
+
 Live updates use the existing `devices.notify` event `mcp.wait {call_id, kind}` and local interim lines
 `{"wait_kind":kind}`. Managers that accept hub-mediated approval relays declare `mcp_wait_v1` in `manager.hello`; the hub
 checks the current connection before each such relay. The optional UUID `call_id` on `computer.call` and `computer.elicit`

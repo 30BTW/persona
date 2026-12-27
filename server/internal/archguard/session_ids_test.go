@@ -289,7 +289,6 @@ var nodeIDMints = map[string]string{
 	"Node.ensureCodexRemote":       "a remote Codex connection's generation",
 	"Node.prepareClaudeTakeover":   "a takeover's token (the takeover resumes the session's own id)",
 	"Node.runtimeAsk":              "a runtime's question's key",
-	"Node.saveImages":              "an image file's name",
 	"Node.sendCodexDesktop":        "a message's client id",
 	"Node.sourceClaudeSettingsFor": "a settings file's name",
 	"RuntimeHost.runOrcaBridge":    "an Orca bridge connection's instance",

@@ -53,6 +53,9 @@ func inputIndexBody(body string) (string, int) {
 		body = indexPhotoBlock.ReplaceAllStringFunc(body, func(block string) string {
 			block = strings.TrimSuffix(strings.TrimPrefix(block, "<attached_images>"), "</attached_images>")
 			for line := range strings.SplitSeq(block, "\n") {
+				if IsOriginalImageLine(line) {
+					continue
+				}
 				line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "path:"))
 				// Antigravity can write a relative photo path in the same block.
 				if filepath.IsAbs(line) || strings.HasPrefix(line, "~") || filepath.Ext(line) != "" {

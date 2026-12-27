@@ -120,7 +120,7 @@ func TestHelloPublishesImageLimits(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil || got.ImageLimits != proto.DefaultImageLimits || len(got.Agents) != 0 {
 		t.Fatalf("hello's image_limits: %s", b)
 	}
-	if want := `{"request_bytes":33554432,"image_bytes":3750000,"max_side":1600,"per_message":20}`; string(b) != want {
+	if want := `{"request_bytes":33554432,"image_bytes":3750000,"max_side":2000,"per_message":20}`; string(b) != want {
 		t.Fatalf("hello's image_limits: %s, want %s", b, want)
 	}
 }

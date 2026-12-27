@@ -155,6 +155,9 @@ export async function addPickedFiles(picked: readonly (File | PickedEntry)[], ta
     const targetKey = preparingComposerImageKey(id);
     const ready = finishPreparingComposerImage(id, image, original);
     if (!ready) return false;
+    if (machineId && !image.originalPreserved) {
+      startComposerOriginalUpload(targetKey ?? draftKey, ready.id, machineId, original, original.name || image.name, uploadDest, current);
+    }
     onAttached?.(targetKey, stageOnAdd(ready));
     return true;
   });
@@ -303,17 +306,37 @@ export const pickComposerFiles = (
   sliceRoom: (excludePreparing: number, key: string) => SliceRoom,
 ) => addPickedFiles(picked, target, { current, roomForImage, onAttached, resolveKey, imageScale, sliceRoom });
 
+function startComposerOriginalUpload(
+  draftKey: string,
+  id: string,
+  machineId: string,
+  blob: Blob,
+  name: string,
+  uploadDest: string | undefined,
+  canWrite: () => boolean,
+) {
+  void import("../../lib/image-originals").then(({ startOriginalUpload }) =>
+    startOriginalUpload(id, machineId, blob, name, uploadDest).then((path) => {
+      if (!path || !canWrite()) return;
+      const cur = getComposerImages(draftKey);
+      const found = cur.find((a) => a.id === id);
+      if (!found || (found.originalPath === path && found.originalMachineId === machineId)) return;
+      setComposerImages(draftKey, cur.map((a) => (a.id === id ? { ...a, originalPath: path, originalMachineId: machineId } : a)));
+    }),
+  ).catch(() => {});
+}
+
 export async function runCommentImagePicker(
   target: Parameters<CommentImagePicker>[0],
   files: File[],
   signal: AbortSignal,
-  draftKey: string,
-  limits: () => ImageLimits,
+  imageTarget: ImageTarget,
   roomForImage: (size: number) => "ok" | "count" | "bytes",
   commentReads: Set<object>,
   releaseLoader: () => void,
   current: (id: string | undefined) => boolean,
 ) {
+  const { draftKey, limits, machineId, uploadDest } = imageTarget;
   const imageRoomError = (why: "count" | "bytes") => showImageRoomError(why, limits());
   releaseLoader();
   let id = typeof target === "string" ? target : undefined;
@@ -353,8 +376,20 @@ export async function runCommentImagePicker(
     }
     if (!id && typeof target === "function") id = target();
     if (!id || !current(id)) return;
-    const added = { ...image, id: uuid() };
+    const commentImgId = uuid();
+    const added = { ...image, id: commentImgId };
     setCommentImages(draftKey, id, (images) => [...images, added]);
+    if (machineId && !image.originalPreserved) {
+      const quoteId = id;
+      void import("../../lib/image-originals").then(({ startOriginalUpload }) =>
+        startOriginalUpload(commentImgId, machineId, file, file.name || image.name, uploadDest).then((path) => {
+          if (!path || !current(quoteId)) return;
+          setCommentImages(draftKey, quoteId, (images) =>
+            images.map((item) => (item.id === commentImgId ? { ...item, originalPath: path, originalMachineId: machineId } : item)),
+          );
+        }),
+      ).catch(() => {});
+    }
   }
 }
 
@@ -376,28 +411,70 @@ type PasteProps = {
   onRemove: (id: string) => void;
   onExpand: (id: string, text: string) => void;
 };
+export function attachOriginalFromDraft(
+  target: ImageTarget,
+  attached: import("../../lib/composer-images").Attachment,
+  image: DraftImage,
+  editedOriginal: Blob | undefined,
+  canWrite: () => boolean,
+) {
+  if (!editedOriginal || !target.machineId || image.originalPreserved) return;
+  void import("../../lib/image-originals").then((m) =>
+    m.prepareEditedOriginal(target.draftKey, attached.id, target.machineId!, editedOriginal, image, target.uploadDest, target.limits(), canWrite),
+  ).catch(() => {});
+}
+
+export async function resolveComposerOutgoingImages(
+  sent: readonly import("../../lib/composer-images").Attachment[],
+  commentImages: readonly import("../../lib/drafts").CommentImage[],
+  target: Pick<ImageTarget, "machineId" | "uploadDest">,
+) {
+  if (!target.machineId || (!sent.some((a) => !a.originalPreserved) && !commentImages.some((c) => !c.originalPreserved))) return null;
+  return (await import("../../lib/image-originals")).resolveOutgoingImages(sent, commentImages, target.machineId, target.uploadDest);
+}
+
 export function updateMarkedUpAttachment(
   draftKey: string,
   canWrite: () => boolean,
   id: string,
   img: DraftImage,
   state: EditState,
+  opts?: { fullBlob?: Blob; machineId?: string; uploadDest?: string; limits?: () => ImageLimits },
 ) {
   if (!canWrite()) return;
   const images = getComposerImages(draftKey);
   const old = images.find((a) => a.id === id);
   // a long picture is never marked up: the edit would send it whole, without its slices (#35218)
   if (!old || !canMarkUp(old)) return;
+  // Cancel any stale original upload from before this edit.
+  void import("../../lib/image-originals").then(({ cancelOriginalUpload }) => cancelOriginalUpload(id)).catch(() => {});
   // the picture as it came stays the source (the first edit's tile URL, kept); the earlier result goes
   const source = old.edited?.source ?? old.url;
-  const updated = fromDraftImage(img, old.id, { source, ...state }, old.original);
+  const baseImg: DraftImage = {
+    name: img.name,
+    mime: img.mime,
+    data: img.data,
+    ...(img.originalPreserved ? { originalPreserved: true } : {}),
+  };
+  const updated = fromDraftImage(baseImg, old.id, { source, ...state }, old.original);
+  if (opts?.fullBlob) updated.editedOriginal = opts.fullBlob;
   setComposerImages(draftKey, withMarkedUp(images, id, updated));
+
+  const editedBlob = opts?.fullBlob;
+  if (!editedBlob || !opts?.machineId || !opts?.limits) return;
+  const machineId = opts.machineId;
+  const uploadDest = opts.uploadDest;
+  const lim = opts.limits();
+  void import("../../lib/image-originals").then((m) =>
+    m.prepareEditedOriginal(draftKey, id, machineId, editedBlob, { ...baseImg, name: img.name || old.name }, uploadDest, lim, canWrite, (live) => live.edited?.edits === state.edits),
+  ).catch(() => {});
 }
 
 type ImageStageOverlayProps = {
   imageStage: Omit<ComposerImageStageProps, "onUpdateAttachment"> & {
     onUpdateAttachment?: ComposerImageStageProps["onUpdateAttachment"];
     draftKey?: string;
+    imageTarget?: ImageTarget;
     canWriteDraft?: () => boolean;
   };
 };
@@ -511,12 +588,18 @@ export function DraftPreview({ placements, preview, input, ime, showExpand, draf
 }
 
 function imageStageProps(stage: ImageStageOverlayProps["imageStage"]): ComposerImageStageProps {
-  const { draftKey, canWriteDraft, onUpdateAttachment, ...rest } = stage;
+  const { draftKey, imageTarget, canWriteDraft, onUpdateAttachment, ...rest } = stage;
+  const key = imageTarget?.draftKey ?? draftKey;
   return {
     ...rest,
     onUpdateAttachment:
       onUpdateAttachment ??
-      ((id, img, state) => draftKey && canWriteDraft && updateMarkedUpAttachment(draftKey, canWriteDraft, id, img, state)),
+      ((id, img, state, fullBlob) => key && canWriteDraft && updateMarkedUpAttachment(key, canWriteDraft, id, img, state, {
+        fullBlob,
+        machineId: imageTarget?.machineId,
+        uploadDest: imageTarget?.uploadDest,
+        limits: imageTarget?.limits,
+      })),
   };
 }
 
