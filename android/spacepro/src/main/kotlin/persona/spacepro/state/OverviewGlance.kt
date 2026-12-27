@@ -1,12 +1,15 @@
 package persona.spacepro.state
 
+import persona.core.contracts.Interaction
 import persona.core.contracts.Machine
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoState
+import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.parseTime
 import persona.core.contracts.state
+import persona.core.domain.tasks.SessionReviewPresentation
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -18,6 +21,51 @@ enum class GlanceDue { Overdue, Today, Soon, Later }
 data class GlanceDone(val id: String, val title: String, val at: Instant?)
 
 data class GlanceFollow(val id: String, val title: String, val due: GlanceDue?, val dueDay: LocalDate?, val waiting: Boolean)
+
+/** A label for the next review, never its body, commands, answers, or tool input. */
+data class GlanceReview(
+    internal val occurrenceKey: String,
+    internal val hubGeneration: Long,
+    internal val focusEpoch: Long,
+    val kind: String,
+    val title: String?,
+    val computerName: String?,
+    val advances: Boolean,
+) {
+    override fun toString(): String = "GlanceReview(advances=$advances)"
+}
+
+internal fun SpatialUiState.glanceReview(): GlanceReview? {
+    if (workspaceMode.requiresPairingForReview || overviewExcludedByFocus) return null
+    val request = nextReviewRequest ?: return null
+    val sensitive = request.secret == true || request.isSecretRun || request.isSecretHandoff ||
+        request.fields?.any { it.secret } == true
+    val title = if (sensitive) null else {
+        request.glanceTitle(request.taskTitle)
+            ?: request.glanceTitle(request.sessionTitle)
+            ?: request.glanceTitle(sessionByKey[request.sessionKey]?.title)
+    }
+    val computer = if (sensitive) null else machineById[request.machineId]?.name
+        ?.takeIf { it.isNotBlank() && it != request.machineId && it != title }
+    return GlanceReview(
+        occurrenceKey = SessionReviewPresentation.occurrenceKey(request),
+        hubGeneration = machineTelemetry.hubGeneration,
+        focusEpoch = overviewFocusEpoch,
+        kind = request.kind,
+        title = title,
+        computerName = computer,
+        advances = (subwindowMode as? SubwindowMode.NeedsYouReviewer)?.interactionId != null && needsYouCount > 1,
+    )
+}
+
+internal val WorkspaceMode.requiresPairingForReview: Boolean
+    get() = this == WorkspaceMode.Unpaired || (this is WorkspaceMode.Live &&
+        (connectionState == ConnectionState.Revoked || connectionState == ConnectionState.CertificateMismatch))
+
+private fun Interaction.glanceTitle(value: String?): String? =
+    value?.substringBefore('\n')?.trim()?.takeIf {
+        it.isNotEmpty() && it != sessionId && it != machineId && it != cwd
+    }
 
 /** One computer: online status plus rich live telemetry from the Persona server (null until reported). */
 data class GlanceComputer(
@@ -53,6 +101,7 @@ data class OverviewGlance(
     val tokensToday: Long,
     val tokensYesterday: Long,
     val needsYouCount: Int,
+    val review: GlanceReview? = null,
 ) {
     val onlineCount: Int get() = computers.count { it.online }
     val overdueCount: Int get() = followUps.count { it.due == GlanceDue.Overdue } + moreOverdueCount
@@ -92,6 +141,7 @@ data class OverviewGlance(
                 tokensToday = slice.tokenUsage.recentDays.firstOrNull { it.date == today.toString() }?.total ?: 0L,
                 tokensYesterday = slice.tokenUsage.recentDays.firstOrNull { it.date == today.minusDays(1).toString() }?.total ?: 0L,
                 needsYouCount = slice.needsYouCount,
+                review = slice.review.takeIf { slice.connected && !slice.focusExcluded },
             )
         }
 

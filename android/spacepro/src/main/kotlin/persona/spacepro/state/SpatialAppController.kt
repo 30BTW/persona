@@ -303,6 +303,9 @@ class SpatialAppController(
         onOpenForkedSession = { forkedKey, expectedGen ->
             openAgentInSubwindow(forkedKey, SubwindowTab.Chat, expectedHubGen = expectedGen)
         },
+        // A confirmed withdrawal settles custody even if the original POST has yet to return.
+        // Drop its retry identity so a late network error cannot put it back in the editor.
+        onWithdrawalConfirmedLocked = { key, id -> messageSendCoordinator.onMessageDeliveredOrKeptLocked(key, id) },
         demoSessionOverrides = runtime.demoSessionOverrides,
         demoSyntheticItems = runtime.demoSyntheticItems,
         demoBranchTitleFormatter = { title ->
@@ -1150,6 +1153,7 @@ class SpatialAppController(
         activeHubScopeLocked = { runtime.activeHubScope },
         activeChatTransportLocked = { runtime.activeChatTransport },
         activeReviewApiLocked = { runtime.reviewApiOverride ?: runtime.activeReviewApi },
+        onFormUpdatedLocked = { updated -> runtime.recordInteractionMutationLocked(updated.id, updated) },
         onInteractionResolved = { interactionId, fallbackKey, hubGen, hubScope, transport, activeScope ->
             sessionStreamCoordinator.updatePendingInteraction(
                 interactionId = interactionId,
@@ -2132,6 +2136,7 @@ class SpatialAppController(
         _state.update { if (it.highlightedMessageTarget != null) it.copy(highlightedMessageTarget = null) else it }
     }
     fun createNewAssistantChat() = parityCoordinator.createNewAssistantChat()
+    fun createNewAssistantChat(expectedHubGen: Long) = parityCoordinator.createNewAssistantChat(expectedHubGen)
     suspend fun loadChatImage(
         sessionKey: SessionKey,
         itemId: String,
@@ -3443,6 +3448,11 @@ class SpatialAppController(
     fun switchSubwindowTab(tab: SubwindowTab) = sessionStreamCoordinator.switchSubwindowTab(tab)
     fun closeSubwindow(expectedHubGen: Long? = null, restoreReturnDestination: Boolean = true) =
         sessionStreamCoordinator.closeSubwindow(expectedHubGen, restoreReturnDestination)
+    internal fun closeNeedsYouReviewer(expectedHubGen: Long) =
+        sessionStreamCoordinator.closeSubwindow(expectedHubGen = expectedHubGen, reviewerOnly = true)
+    internal fun reviewFromOverview(preview: GlanceReview) =
+        sessionStreamCoordinator.reviewNextNeedsYou(expectedPreview = preview)
+
     fun reviewNextNeedsYou() {
         if (_state.value.settingsOpen) serverSettingsCoordinator.stopActiveUpdateCheck()
         sessionStreamCoordinator.reviewNextNeedsYou()
@@ -3711,10 +3721,56 @@ class SpatialAppController(
         requestId: Long? = null,
     ) = dictationCoordinator.onRecordAudioPermissionResult(context, granted, requestId)
     fun sendVoiceTranscript() = dictationCoordinator.sendVoiceTranscript()
+
+    // Check the exact text and recipient shown under the user's gaze. A failed handoff leaves
+    // the review intact. Release microphone resources and navigate only after leaving the hub lock.
+    internal fun sendReviewedOrbTranscript(review: SpatialOrbPanel) {
+        val target = review.recipient ?: return
+        val cutoff = synchronized(runtime.hubStorageLock) {
+            if (runtime.lifecycleGen != review.hubGeneration || !dictationCoordinator.ownsOrbReviewLocked(review)) return
+            val result = messageSendCoordinator.submitMessage(
+                target, review.voice.finalTranscript, withComposer = false, expectedHubGen = review.hubGeneration,
+            )
+            if (result != SubmitResult.Sent) return
+            dictationCoordinator.prepareCancelVoiceLocked()
+        }
+        dictationCoordinator.finalizeCancelVoice(cutoff)
+        sessionStreamCoordinator.navigateToAssistantForVoice(review.hubGeneration)
+    }
+
+    internal fun stopOrbCapture(token: Long) = dictationCoordinator.stopVoiceListening(expectedOrbToken = token)
+
+    internal fun cancelOrbCapture(token: Long) = dictationCoordinator.cancelOrbVoiceListeningOnly(token)
+
+    internal fun dismissVoiceOrb() {
+        connectionCoordinator.cancelDeferredColdStartVoice()
+        // Do not cancel an inline microphone or erase a completed transcript when the window goes away.
+        val panel = state.value.toSpatialOrbPanel()
+        when (panel.phase) {
+            OrbPhase.Listening -> stopOrbCapture(panel.voice.captureToken)
+            OrbPhase.Access -> cancelOrbCapture(panel.voice.captureToken)
+            else -> Unit
+        }
+    }
+
     fun interruptVoiceOrAssistant() {
         connectionCoordinator.cancelDeferredColdStartVoice()
         dictationCoordinator.interruptVoiceOrAssistant()
     }
+    internal fun dispatchQuickVoicePrompt(prompt: String, panel: SpatialOrbPanel) {
+        val target = panel.recipient ?: return
+        synchronized(runtime.hubStorageLock) {
+            if (!panel.canUsePrompts || runtime.lifecycleGen != panel.hubGeneration ||
+                state.value.toSpatialOrbPanel() != panel
+            ) return
+            val result = messageSendCoordinator.submitMessage(
+                target, prompt, withComposer = false, expectedHubGen = panel.hubGeneration,
+            )
+            if (result != SubmitResult.Sent) return
+        }
+        sessionStreamCoordinator.navigateToAssistantForVoice(panel.hubGeneration)
+    }
+
     fun dispatchQuickVoicePrompt(context: Context, prompt: String) {
         connectionCoordinator.cancelDeferredColdStartVoice()
         dictationCoordinator.dispatchQuickVoicePrompt(prompt)
@@ -4484,6 +4540,8 @@ class SpatialAppController(
         sessionStreamCoordinator.loadOlderSessionItems(sessionKey, expectedHubGen)
     fun expandFullItem(sessionKey: SessionKey, itemId: String, expectedHubGen: Long? = null) =
         sessionStreamCoordinator.expandFullItem(sessionKey, itemId, expectedHubGen)
+    internal suspend fun loadWorkPage(sessionKey: SessionKey, request: SpatialWorkRead, expectedHubGen: Long) =
+        readSpatialWorkPage(runtime, state, sessionKey, request, expectedHubGen)
     internal fun buildSessionSubscribePayload(sessionKey: SessionKey): JsonObject =
         sessionStreamCoordinator.buildSessionSubscribePayload(sessionKey)
 

@@ -14,7 +14,7 @@ Both tracks preserve Persona's highest-priority product rules and follow PICO OS
 - **Two primary destinations (Super Rule 3)**: **Assistant** (everyday personal SuperAgent chat in plain language) and **Agents** (multi-computer coding sessions and live terminals). Settings opens from the sidebar, never as a third primary tab.
 - **Everyday-first Assistant (Super Rule 4)**: Assistant stays free of developer chrome; specialist controls (live terminal, detached agent window, remote desktop) appear in **Agents** and machine views.
 - **Collapsed tool execution (Super Rule 2)**: Thinking steps, tool calls, and tool outputs fold into a single expandable summary row by default.
-- **Immediate local feedback (Super Rule 5)**: Sent messages appear immediately with a `Processing` badge until hub delivery completes; failed sends restore editable drafts.
+- **Immediate local feedback (Super Rule 5)**: The bubble shows Sending on tap and Processing on receipt. Queued and delivered messages have separate labels. Failed sends retain the draft, and a missing receipt is shown as unconfirmed.
 - **Spatial ergonomics & calm Cloud Crystal craft**:
   - `>= 60 dp/px` interactive hit targets (`SpatialTokens.HitMin` / `--sp-hit-min`) and `>= 16 dp/px` spacing (`SpatialTokens.GapMin` / `--sp-gap-min`) for eye-gaze + pinch comfort at ~1.75 m.
   - `>= 24 dp/px` separation between destructive `Deny`/`Disconnect` and `Allow`/`Approve` (`SpatialTokens.DestructiveGap` / `--sp-destructive-gap`) so gaze-pinch errors cannot trigger accidental approvals.
@@ -34,7 +34,34 @@ Compared with `docs/apple/vision.md`, PICO OS 6 grants hardware and windowing ho
 | Camera QR pairing | Third-party apps cannot access headset cameras for QR scanning | `android/spacepro/src/main/kotlin/persona/spacepro/pairing/QrPairingScanActivity.kt` uses the headset camera, where PICO OS exposes a camera to apps (supporting Space Pro macro focus), with ZXing decoding and `persona://pair?...` validation in `android/spacepro/src/main/kotlin/persona/spacepro/pairing/PairingInputParser.kt` |
 | Floating remote screen | Sample-buffer PiP is unavailable on visionOS | Independent `WindowContainer` (`persona_remote_screen_window`, 1120 × 700 dp) in `android/spacepro/src/main/kotlin/persona/spacepro/ui/RemoteScreenWindow.kt` loading the hub's `/screen/<machine>` page (built and origin-checked in `android/spacepro/src/main/kotlin/persona/spacepro/remote/HubScreenPage.kt`, its TLS pin checked in `android/spacepro/src/main/kotlin/persona/spacepro/remote/HubTlsPin.kt`), with a page bridge and keysym mapper (`android/spacepro/src/main/kotlin/persona/spacepro/remote/ScreenPageEvents.kt`, `android/spacepro/src/main/kotlin/persona/spacepro/remote/ScreenKeysyms.kt`) for typing into the remote computer |
 | System hooks & spatial orb | Limited to App Intents without a volumetric companion orb | `android/spacepro/src/main/kotlin/persona/spacepro/hooks/PicoOsHooks.kt` declares safe navigation and local-demo PICO OS 6 entry functions, reachable as intent actions and declared as Android App Functions for API 36+ (indexing on a PICO device unverified) (`android/spacepro/src/main/kotlin/persona/spacepro/hooks/PersonaAppFunctions.kt`; `persona.open_assistant`, `persona.open_agents`, `persona.review_needs_you`, `persona.open_agent_window`, `persona.open_remote_screen`, `persona.start_qr_pairing`, `persona.start_voice_input`, `persona.enter_demo`) and opens the volumetric `VoiceOrbVolumeWindow` (`Form.Volumetric`, 620 × 560 × 380 dp), which draws a 3D orb (`android/spacepro/src/main/kotlin/persona/spacepro/ui/VoiceOrbScene.kt`) |
-| Offline Demo Mode | Available through shared demo hub | Built-in **No hub? Try the demo** flow powered by `android/core/demo`, showcasing Assistant, Agents, Needs You approvals, interactive demo terminal, and floating windows with zero hub setup |
+| Offline Demo Mode | Available through shared demo hub | Local demo launched with `ACTION_ENTER_DEMO` or the demo App Function, powered by `android/core/demo`, showcasing Assistant, Agents, Needs You approvals, interactive demo terminal, and floating windows with zero hub setup |
+
+## Working across windows (#43970)
+
+For people continuing a conversation in a headset, the start screen explains how to connect and the empty Assistant
+points to the New chat action and can reveal a hidden sidebar. Recent conversations precede computer sessions. The sidebar retains
+the current chat and conversations needing attention outside its recent slice. A draft label does not expose its
+contents. The transcript and editor share a readable center column when the window grows.
+
+For people supervising Agents, a collapsed group keeps the sessions that need a reply visible. A session can have
+several requests. The group describes sessions, while the row and Approvals tab use the same actionable request count
+as Overview. Choosing a session through the Needs you filter opens Approvals if it has an actionable request.
+Normal selection opens Chat. Answering a question or a screen prompt stages the choices in the current window.
+Changing tabs or advancing to a different request keeps the unsent answer while the same request is still pending.
+Review all questions and use Send to submit. A secret prompt stays on the computer.
+
+- **Inspect work.** One disclosure groups intermediate narration and actions. Opening a saved fold requests just
+  its original range. Long output is read in sections. Close it to cancel the read. Expansion belongs to the current
+  window, server generation, session and history. A missing or changed range offers Retry.
+- **Review from Overview.** The preview uses the same next request as the right-hand reviewer. An interruption
+  suspends the old stream. Closing the review returns to the previous tab or shell only if the same target is still
+  valid. Explicit navigation, a changed server or a reassigned pane cancels this return.
+- **Choose a desk.** In Settings → Connection, expand **Spatial desk layouts**. Each miniature compares the current focus
+  with the windows the preset can request from the connected computers. The current focus shows the active detached
+  window known to the app. The operating system owns physical positions and may keep other windows open.
+- **Review speech.** In the voice orb, Stop and Send occupy different targets. Check the recognized text and its
+  destination before sending. Switching to another conversation cannot redirect an utterance. The orb cannot cancel
+  a microphone owned by the inline editor.
 
 ## Connect a computer and open an Agent session
 
@@ -222,7 +249,7 @@ Use an HTTPS hub URL when pairing over a LAN or VPN. A QR code containing an HTT
 - **Detached Agent windows stay bound**: `android/spacepro/src/main/kotlin/persona/spacepro/state/DetachedWindowBinding.kt` resolves a pop-out window's Agent from its own bundle once. A window restored without one adopts the pop-out that existed when it first appeared and never follows later pop-outs, the selected Agent or the first session; with nothing to adopt it asks to be opened again.
 - **Remote Screen survives cold starts and reconnects**: `android/spacepro/src/main/kotlin/persona/spacepro/state/RemoteScreenTargets.kt` derives a window's target from the machine list and the connection recorded when the workspace connects. A `persona.spacepro.ACTION_OPEN_REMOTE_SCREEN` deep link for a machine the hub has not listed yet opens its window, which shows "waiting for this computer" until the machine appears; it never switches to another machine. Once the hub has listed its computers and the requested one is not among them, the window says so. A hydrated window uses the hub address the client was paired with; one opened from the computer list uses the route the connection is currently on.
 - **Terminal fits its window and takes a keyboard**: `android/spacepro/src/main/kotlin/persona/spacepro/state/TerminalGeometry.kt` fits columns and rows to the measured panel (replacing the fixed 88 × 26) and reports them to the hub as `terminal_input` `control`; `android/spacepro/src/main/kotlin/persona/spacepro/state/TerminalKeyMapper.kt` turns hardware keyboard keys into the key names `POST …/keys` takes (`enter`, `ctrl+c`, `shift+tab`, `f5`), the same names as the phone app and the web, queued so they reach the hub in the order typed. Tap the terminal output to type into it; Ctrl+Shift+letter (the usual copy / paste chord) is left to the system rather than sent as Ctrl+letter. Resizes are debounced while a window is dragged, and a reconnect resubscribes at the fitted size. When a session shows in both the inspector and its pop-out window, only the pop-out sets the size (`android/spacepro/src/main/kotlin/persona/spacepro/state/TerminalViewportArbiter.kt`) and the inspector follows; closing the pop-out hands the size back. In Demo Mode, typed text stays on the current `$ ` prompt line until Enter.
-- **Voice orb records**: `android/spacepro/src/main/kotlin/persona/spacepro/voice/SpaceProVoiceEngine.kt` captures the microphone and runs the headset's speech recognizer, and `android/spacepro/src/main/kotlin/persona/spacepro/voice/VoiceOrb.kt` names the states the orb shows; `Listen` starts listening (asking for the microphone once), shows partial results and sends the transcript to the Assistant. A quick prompt or closing the orb stops listening, so nothing heard afterwards is sent. A headset without a speech service (or a model for the language), a refused microphone, no hub connection or a recognizer error each shows its own message.
+- **Voice orb records**: `android/spacepro/src/main/kotlin/persona/spacepro/voice/SpaceProVoiceEngine.kt` captures the microphone and runs the headset's speech recognizer, and `android/spacepro/src/main/kotlin/persona/spacepro/voice/VoiceOrb.kt` names the states the orb shows; `Listen` starts listening (asking for the microphone once), shows partial results and offers a separate review step. Stop ends recording. Send becomes available only for the final text and its original writable Assistant conversation. A headset without a speech service (or a model for the language), a refused microphone, no hub connection or a recognizer error each shows its own message.
 - **Deferred to a later phase**: what Phase 1 left open is covered in "Phase 2 (#21529)" below. The unused `com.pico.spatial.sense` and `com.pico.spatial.tracking` dependencies were removed; add them back with the feature that uses them.
 
 ## Phase 2 (#21529)
@@ -268,7 +295,9 @@ adb shell pm list features | grep camera
 adb shell cmd package resolve-activity -a android.media.action.IMAGE_CAPTURE
 ```
 
-On first launch without a hub, tap **No hub? Try the demo** to explore Assistant, Agents, the companion Subwindow, the Needs You floating toolbar, detached Agent windows, Remote Screen, and the volumetric Voice Orb immediately.
+On first launch, **Scan or sign in** opens Connection, where you can scan the pairing code or enter an address.
+To try the client without a server on an isolated test installation, use the demo intent above. Check the title bar
+for **Exit demo**. The demo uses local data and cannot establish real microphone, remote control or pairing behavior.
 
 ### Option B: WebSpatial instant launch (no APK install)
 

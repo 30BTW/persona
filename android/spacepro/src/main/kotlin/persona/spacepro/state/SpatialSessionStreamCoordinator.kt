@@ -187,6 +187,8 @@ internal class SpatialSessionStreamCoordinator(
     )
     /** Monotonic token bumped on every navigation/subwindow/terminal-launch action under `runtime.hubStorageLock`. */
     private var terminalNavigationToken: Long = 0L
+    /** One suspended route, with no stream ownership. Explicit navigation supersedes it, even on the same tab. */
+    private var reviewReturn: SpatialReviewReturn? = null
 
     /** Caller MUST hold `runtime.hubStorageLock`. */
     fun advanceTerminalNavigationTokenLocked(): Long {
@@ -843,6 +845,7 @@ internal class SpatialSessionStreamCoordinator(
         if (paneKeys.isEmpty()) return
         val delta = synchronized(runtime.hubStorageLock) {
             if (runtime.lifecycleGen != expectedHubGen) return
+            if ((reviewReturn?.mode as? SubwindowMode.TerminalPane)?.paneKey in paneKeys) reviewReturn = null
             val currentPane = (state.value.subwindowMode as? SubwindowMode.TerminalPane)?.paneKey ?: return
             if (currentPane !in paneKeys) return
             terminalNavigationToken += 1L
@@ -862,6 +865,7 @@ internal class SpatialSessionStreamCoordinator(
     fun closeSubwindowIfInspecting(expectedHubGen: Long, sessionKey: SessionKey) {
         val delta = synchronized(runtime.hubStorageLock) {
             if (runtime.lifecycleGen != expectedHubGen) return
+            if ((reviewReturn?.mode as? SubwindowMode.AgentInspector)?.sessionKey == sessionKey) reviewReturn = null
             val current = state.value
             val currentInspector = current.subwindowMode as? SubwindowMode.AgentInspector
             val inspectingRemoved = currentInspector?.sessionKey == sessionKey
@@ -953,22 +957,33 @@ internal class SpatialSessionStreamCoordinator(
     fun closeSubwindow(
         expectedHubGen: Long? = null,
         restoreReturnDestination: Boolean = true,
+        reviewerOnly: Boolean = false,
     ) {
         val capturedHubGen: Long
         var closingSession: SessionKey? = null
+        val resume: SubwindowMode?
         val delta = synchronized(runtime.hubStorageLock) {
             if (expectedHubGen != null && runtime.lifecycleGen != expectedHubGen) return
             capturedHubGen = runtime.lifecycleGen
+            val current = state.value
+            if (reviewerOnly && current.subwindowMode !is SubwindowMode.NeedsYouReviewer) return
+            resume = if (restoreReturnDestination) {
+                reviewReturn?.resolve(current, capturedHubGen, terminalNavigationToken)
+            } else null
+            reviewReturn = null
             terminalNavigationToken += 1L
-            val closingKey = subwindowSessionKey(state.value)
-            closingSession = ownedCockpitSubwindowDictationKeyLocked(state.value)
+            val closingKey = subwindowSessionKey(current)
+            closingSession = ownedCockpitSubwindowDictationKeyLocked(current)
             val restoreDest = if (restoreReturnDestination) {
-                (state.value.subwindowMode as? SubwindowMode.AgentInspector)?.returnWebDestination
+                (current.subwindowMode as? SubwindowMode.AgentInspector)?.returnWebDestination
             } else {
                 null
             }
+            val resumedSession = (resume as? SubwindowMode.AgentInspector)?.sessionKey
             state.update { ui ->
-                if (restoreDest != null) {
+                if (resume != null) {
+                    ui.copy(subwindowMode = resume, selectedAgentSessionKey = resumedSession ?: ui.selectedAgentSessionKey)
+                } else if (restoreDest != null) {
                     ui.copy(
                         subwindowMode = SubwindowMode.None,
                         primaryDestination = PrimaryDestination.Assistant,
@@ -978,32 +993,50 @@ internal class SpatialSessionStreamCoordinator(
                     ui.copy(subwindowMode = SubwindowMode.None)
                 }
             }
-            buildCleanupDeltaLocked(listOfNotNull(closingKey))
+            buildCleanupDeltaLocked(listOfNotNull(closingKey), subscribeKey = resumedSession)
         }
         closingSession?.let { onStopInlineDictationForSession(it, capturedHubGen) }
         dispatchWireDelta(delta)
         onVisibilityChanged()
+        // Restore the existing files/diff state in place. The files pane loads only missing data on mount.
+        when (resume) {
+            is SubwindowMode.AgentInspector -> {
+                loadSessionItems(resume.sessionKey, expectedHubGen = capturedHubGen)
+                if (resume.tab == SubwindowTab.Terminal) onEnsureTerminalPreview(resume.sessionKey, capturedHubGen, true)
+            }
+            is SubwindowMode.TerminalPane -> onEnsureTerminalPreview(resume.paneKey, capturedHubGen, true)
+            else -> Unit
+        }
     }
 
-    fun reviewNextNeedsYou() {
+    fun reviewNextNeedsYou(expectedPreview: GlanceReview? = null) {
         var nextKeyToLoad: SessionKey? = null
         val capturedHubGen: Long
+        val departingComposer: SessionKey?
         val delta = synchronized(runtime.hubStorageLock) {
             capturedHubGen = runtime.lifecycleGen
+            val current = state.value
+            if (expectedPreview != null && (
+                    expectedPreview.hubGeneration != capturedHubGen ||
+                        expectedPreview.focusEpoch != runtime.overviewFocusEpoch ||
+                        runtime.overviewExcludedByFocus ||
+                        current.glanceReview() != expectedPreview
+                )
+            ) return
+            val origin = when (val mode = current.subwindowMode) {
+                is SubwindowMode.AgentInspector, is SubwindowMode.TerminalPane -> mode.takeUnless { current.settingsOpen }
+                is SubwindowMode.NeedsYouReviewer -> reviewReturn?.resolve(current, capturedHubGen, terminalNavigationToken)
+                else -> null
+            }
             terminalNavigationToken += 1L
-            val closingKey = subwindowSessionKey(state.value)
-            val pending = state.value.actionableInteractions
-            if (pending.isEmpty()) {
+            reviewReturn = origin?.let { SpatialReviewReturn(it, capturedHubGen, terminalNavigationToken) }
+            departingComposer = ownedCockpitSubwindowDictationKeyLocked(current)
+            val closingKey = subwindowSessionKey(current)
+            val next = current.nextReviewRequest
+            if (next == null) {
                 state.update { it.copy(subwindowMode = SubwindowMode.NeedsYouReviewer(null)) }
                 buildCleanupDeltaLocked(listOfNotNull(closingKey))
             } else {
-                val currentId = (state.value.subwindowMode as? SubwindowMode.NeedsYouReviewer)?.interactionId
-                val currentIdx = pending.indexOfFirst { it.id == currentId }
-                val next = if (currentIdx >= 0 && pending.size > 1) {
-                    pending[(currentIdx + 1) % pending.size]
-                } else {
-                    pending.first()
-                }
                 state.update {
                     it.copy(
                         selectedAgentSessionKey = next.sessionKey,
@@ -1017,6 +1050,7 @@ internal class SpatialSessionStreamCoordinator(
                 )
             }
         }
+        departingComposer?.let { onStopInlineDictationForSession(it, capturedHubGen) }
         dispatchWireDelta(delta)
         onVisibilityChanged()
         nextKeyToLoad?.let { loadSessionItems(it, expectedHubGen = capturedHubGen) }
@@ -1304,6 +1338,7 @@ internal class SpatialSessionStreamCoordinator(
     /** Cancels event collectors and auto-retry jobs under `runtime.hubStorageLock` and clears tracking under `terminalGridsLock`. */
     fun clearForTeardownLocked(preserveFocusEpoch: Boolean = false) {
         terminalNavigationToken += 1L
+        reviewReturn = null
         if (preserveFocusEpoch) {
             synchronized(runtime.terminalGridsLock) {
                 detachedAgentWindowEpochs.forEach { (key, attachments) ->

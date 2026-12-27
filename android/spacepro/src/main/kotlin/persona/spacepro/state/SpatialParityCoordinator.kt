@@ -1654,7 +1654,7 @@ internal class SpatialParityCoordinator(
     }
 
     /** Starts a fresh Assistant conversation via the Hub (or DemoHub) and switches straight into it. */
-    fun createNewAssistantChat() {
+    fun createNewAssistantChat(expectedHubGen: Long? = null) {
         val hubGen: Long
         val inbox: InboxAssistantTransport?
         val demo: DemoHub?
@@ -1663,6 +1663,7 @@ internal class SpatialParityCoordinator(
         synchronized(hubStorageLock) {
             if (state.value.creatingAssistantChat) return
             hubGen = currentGenLocked()
+            if (expectedHubGen != null && hubGen != expectedHubGen) return
             inbox = activeInboxTransportLocked()
             demo = activeDemoHubLocked()
             chatTransport = activeChatTransportLocked()

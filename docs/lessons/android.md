@@ -1320,6 +1320,19 @@ visible peers only. Test both window sizes and a menu with an unranked navigatio
 - **`:spacepro` treats a dropped must-use result as a compile error** (`configureReturnValueChecks()`): a `runCatching { … }`
   statement or `list.add(x)` at the end of a `Unit` lambda fails the build; write `val _ = …`.
 
+## Space Pro window ownership and delayed input (#43970)
+
+- A weighted child of a Compose `FlowRow` can receive an intrinsic size query. A nested `BoxWithConstraints` cannot
+  answer it. Read the width at the conversation boundary and pass the layout decision to the compact trigger.
+- A session key can be open in the cockpit and a detached window at the same time. Include the window owner, hub
+  generation and history token in work disclosures. Recheck these after each read. Never turn a fold count into
+  placeholder steps or load the range into the shared transcript.
+- A delayed pinch can arrive after the reviewer has advanced or a microphone has switched owners. Bind actions to
+  the request occurrence or capture token the user actually saw. Keep Stop and Send in distinct positions, even
+  when the recognizer produces text before the user stops.
+- Closing a review can restore an inspector only if the old destination is still authorized. Check the navigation
+  generation and the current session or pane identity before resubscribing. A pane ID can be reused.
+
 ## A row keeps its height only if its lines do, in every script (#41195)
 
 A row whose second line goes from a state's word to a message in another language grows or shrinks by a few dp, and
