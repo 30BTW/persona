@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/settingspatch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -35,12 +36,12 @@ func AssessExtensionPatch(p *extension.Extension, patch map[string]json.RawMessa
 	if p.Schema.HasMeetingSwitch() {
 		return deny("meeting_consent")
 	}
-	before := savedSettings(p.Record.Config)
+	before := settingspatch.SavedSettings(p.Record.Config)
 	old := map[string]json.RawMessage{}
 	for _, k := range slices.Sorted(maps.Keys(patch)) {
 		v := patch[k]
 		if k == "enabled" && len(patch) == 1 {
-			if f := fieldNamed(p.Schema.Fields, k); f != nil && f.Type == "array" {
+			if f := settingspatch.FieldNamed(p.Schema.Fields, k); f != nil && f.Type == "array" {
 				return deny("unproven_scalar")
 			}
 			return ExtensionPatchAssessment{tier: autonomy.Tier2OwnerSixClassSoft, reason: "enabled"}
@@ -133,11 +134,11 @@ func (h *Manager) writeRuntimePatch(ctx context.Context, id, revision string, be
 		return "", autonomy.ErrRollbackUnavailable
 	}
 	saved, rev := reg.ConfigSnapshot(p)
-	patch := savedSettings(after)
+	patch := settingspatch.SavedSettings(after)
 	if rev != revision || AssessExtensionPatch(p, patch).tier != autonomy.Tier1InternalReversible {
 		return "", autonomy.ErrRollbackConflict
 	}
-	now, old := savedSettings(saved), savedSettings(before)
+	now, old := settingspatch.SavedSettings(saved), settingspatch.SavedSettings(before)
 	for k, v := range patch {
 		expected, next := old[k], v
 		if undo {

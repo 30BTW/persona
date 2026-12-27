@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/settingspatch"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -17,9 +18,10 @@ const listForm = `{"type":"object","properties":{
  "webhooks":{"type":"array","maxItems":3,"items":{"type":"object","properties":{"name":{"type":"string"}}}},
  "hidden":{"type":"array","maxItems":3,"items":{"type":"object","properties":{"cookie":{"type":"string"}}}},
  "mode":{"type":"string","enum":["a","b"]},
+ "ratio":{"type":"number"},
  "rows":{"type":"array","title":"Rows","maxItems":3,"uniqueItems":true,"x-confirm":"Review additions","default":[{"name":"default"}],
  "x-from-kv":{"head":"name","bare":"text"},"items":{"type":"object","required":["name"],"properties":{
- "name":{"type":"string","title":"Name","maxLength":12},"text":{"type":"string"},"size":{"type":"integer"},
+ "name":{"type":"string","title":"Name","maxLength":12},"id":{"type":"string","title":"ID"},"text":{"type":"string"},"size":{"type":"integer"},
  "style":{"type":"string","oneOf":[{"const":"a","title":"Plain"},{"const":"b","title":"Bold"}]},
  "device":{"type":"string","format":"machine"},"runner":{"type":"string","format":"launcher"},
  "model":{"type":"string","format":"model","x-launcher-field":"runner","x-machine-field":"device"},
@@ -57,7 +59,7 @@ func TestAssistantListIsolation(t *testing.T) {
 	if err := r.SetConfig(t.Context(), p.Record.ID, json.RawMessage(`{"entries":[{"name":"private-row"}],"webhooks":[{"name":"hidden-row"}],"hidden":[{"cookie":"hidden-value"}]}`), "test"); err != nil {
 		t.Fatal(err)
 	}
-	original := savedSettings(r.SavedConfig(p))
+	original := settingspatch.SavedSettings(r.SavedConfig(p))
 	for _, f := range p.Schema.Fields {
 		if f.Name == "entries" || f.Name == "webhooks" {
 			f.Items.Fields = append(f.Items.Fields, extension.Field{Name: "later", Type: "string", Required: true})
@@ -85,7 +87,7 @@ func TestAssistantListIsolation(t *testing.T) {
 		if err != nil || strings.Contains(out, "deleted") {
 			t.Fatalf("%v %s", err, out)
 		}
-		saved := savedSettings(r.SavedConfig(p))
+		saved := settingspatch.SavedSettings(r.SavedConfig(p))
 		for name, old := range original {
 			if !sameValue(saved[name], old) {
 				t.Fatal(name)
@@ -103,52 +105,12 @@ func TestAssistantListIsolation(t *testing.T) {
 	}
 }
 
-func TestAssistantListWhitelist(t *testing.T) {
-	maxItems := 2
-	valid := func() extension.Field {
-		return extension.Field{Name: "rows", Type: "array", MaxItems: &maxItems, Items: &extension.Field{Type: "object", Fields: []extension.Field{{Name: "name", Type: "string"}}}}
-	}
-	for _, name := range []string{"credentials", "webhooks", "api_tokens", "api_key", "token", "cookie", "password", "dsn", "webhook_url", "auth", "_id"} {
-		f := valid()
-		f.Items.Fields[0].Name = name
-		if isAssistantEditableObjectList(f) {
-			t.Fatal(name)
-		}
-		if name != "_id" {
-			f = valid()
-			f.Name = name
-			if isAssistantEditableObjectList(f) {
-				t.Fatal(name)
-			}
-		}
-	}
-	for _, typ := range []string{"object", "array", "unknown", "string", "integer", "number", "boolean"} {
-		f := valid()
-		f.Items.Fields[0].Type = typ
-		if isAssistantEditableObjectList(f) != (typ != "object" && typ != "array" && typ != "unknown") {
-			t.Fatal(typ)
-		}
-	}
-	for i, mutate := range []func(*extension.Field){
-		func(f *extension.Field) { f.Items = nil }, func(f *extension.Field) { f.Items.Entry = true }, func(f *extension.Field) { f.Items.Fields = nil },
-		func(f *extension.Field) { f.MaxItems = nil }, func(f *extension.Field) { f.MaxItems = new(int) },
-		func(f *extension.Field) { f.Secret = &extension.SecretSpec{} }, func(f *extension.Field) { f.ClearsSecret = true },
-		func(f *extension.Field) { f.Items.Fields[0].Secret = &extension.SecretSpec{} }, func(f *extension.Field) { f.Items.Fields[0].ClearsSecret = true },
-	} {
-		f := valid()
-		mutate(&f)
-		if isAssistantEditableObjectList(f) {
-			t.Fatal(i)
-		}
-	}
-}
-
 func TestAssistantListRisk(t *testing.T) {
 	h := listManager(t, `{}`)
 	p := h.extensions.reg.Get("example-chat")
-	fieldNamed(p.Schema.Fields, "rows").Confirm = ""
+	settingspatch.FieldNamed(p.Schema.Fields, "rows").Confirm = ""
 	for _, raw := range []string{`{"rows":[]}`, `{"mode":"a","rows":[]}`} {
-		if AssessExtensionPatch(p, savedSettings(json.RawMessage(raw))).Tier() != autonomy.Tier3HardRedLine {
+		if AssessExtensionPatch(p, settingspatch.SavedSettings(json.RawMessage(raw))).Tier() != autonomy.Tier3HardRedLine {
 			t.Fatal(raw)
 		}
 		c, err := h.setExtensionSettings(p.Record.ID, "Settings", json.RawMessage(raw))
@@ -160,7 +122,7 @@ func TestAssistantListRisk(t *testing.T) {
 
 func TestAssistantListDescription(t *testing.T) {
 	h := listManager(t, `{}`)
-	f := fieldNamed(h.extensions.reg.Get("example-chat").Schema.Fields, "rows")
+	f := settingspatch.FieldNamed(h.extensions.reg.Get("example-chat").Schema.Fields, "rows")
 	f.MinItems = new(int)
 	got, err := h.extensionSettingsText("example-chat")
 	if err != nil {
@@ -184,8 +146,8 @@ func TestAssistantListApproval(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		saved := savedSettings(r.SavedConfig(p))["rows"]
-		effective := savedSettings(r.Config(p))["rows"]
+		saved := settingspatch.SavedSettings(r.SavedConfig(p))["rows"]
+		effective := settingspatch.SavedSettings(r.Config(p))["rows"]
 		if allow && v == "[]" {
 			if string(saved) != "[]" || string(effective) != "[]" {
 				t.Fatal(out)
@@ -202,7 +164,7 @@ func TestAssistantListApproval(t *testing.T) {
 
 func TestAssistantListInvalid(t *testing.T) {
 	h := listManager(t, `{}`)
-	f := fieldNamed(h.extensions.reg.Get("example-chat").Schema.Fields, "rows")
+	f := settingspatch.FieldNamed(h.extensions.reg.Get("example-chat").Schema.Fields, "rows")
 	minItems := 1
 	f.MinItems = &minItems
 	for _, v := range []string{"[]", "true", "{}", `"a"`, "[null]", "[1]", "[{}]", `[{"name":"a"},{"name":"a"}]`,
@@ -226,7 +188,7 @@ func TestAssistantListLegacy(t *testing.T) {
 	if _, err := proposeRows(t, h, value).apply(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if !sameValue(savedSettings(h.extensions.reg.Get("example-chat").Record.Config)["rows"], json.RawMessage(value)) {
+	if !sameValue(settingspatch.SavedSettings(h.extensions.reg.Get("example-chat").Record.Config)["rows"], json.RawMessage(value)) {
 		t.Fatal("migration lost rows")
 	}
 }
@@ -280,7 +242,7 @@ func TestAssistantListCard(t *testing.T) {
 	if len(order.Fields) != 1 || order.Fields[0].Before != "a → b" || *order.Fields[0].After != "b → a" || order.Note != "" {
 		t.Fatal(order)
 	}
-	f := *fieldNamed(h.extensions.reg.Get("example-chat").Schema.Fields, "rows")
+	f := *settingspatch.FieldNamed(h.extensions.reg.Get("example-chat").Schema.Fields, "rows")
 	for _, pair := range [][2]string{{"null", "[]"}, {"[]", "null"}} {
 		review := h.reviewList(i18n.En, f, "Rows", json.RawMessage(pair[0]), json.RawMessage(pair[1]))
 		if len(review.fields) != 2 || !strings.Contains(review.summary[0], "Empty list") || !strings.Contains(review.summary[0], "Default") {
@@ -303,7 +265,7 @@ func TestAssistantListLargeCard(t *testing.T) {
 
 func TestAssistantListDuplicateKeys(t *testing.T) {
 	h := listManager(t, `{}`)
-	f := *fieldNamed(h.extensions.reg.Get("example-chat").Schema.Fields, "rows")
+	f := *settingspatch.FieldNamed(h.extensions.reg.Get("example-chat").Schema.Fields, "rows")
 	r := h.reviewList(i18n.En, f, "Rows", json.RawMessage(`[{"name":"a","size":1},{"name":"a","size":2}]`), json.RawMessage(`[{"size":2,"name":"a"},{"name":"a","size":3}]`))
 	if len(r.fields) != 2 || r.fields[0].After != nil || r.fields[1].After != nil {
 		t.Fatal(r)

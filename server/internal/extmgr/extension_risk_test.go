@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/settingspatch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -15,7 +16,7 @@ func TestGuidedTier1ExtensionRisk(t *testing.T) {
 	for _, f := range []extension.Field{{Name: "other"}, {Name: "limit", Secret: &extension.SecretSpec{}}, {Name: "limit", ClearsSecret: true}, {Name: "limit", Confirm: "confirm"}, {Name: "limit", Section: "connection"}, {Name: "limit", Format: "uri"}, {Name: "limit", Format: "email"}, {Name: "limit", Format: "hostname"}, {Name: "limit", Format: "model"}, {Name: "limit", Format: "launcher"}} {
 		f.Type = "integer"
 		p := &extension.Extension{Schema: &extension.Schema{Fields: []extension.Field{f}}}
-		if AssessExtensionPatch(p, savedSettings([]byte(`{"limit":2}`))).Tier() == autonomy.Tier1InternalReversible {
+		if AssessExtensionPatch(p, settingspatch.SavedSettings([]byte(`{"limit":2}`))).Tier() == autonomy.Tier1InternalReversible {
 			t.Fatal(f)
 		}
 	}
@@ -39,7 +40,7 @@ func TestGuidedTier1ExtensionRollback(t *testing.T) {
 	if err := h.RestoreExtensionConfig(ctx, id, rev, b, a); err != nil {
 		t.Fatal(err)
 	}
-	if !sameValue(savedSettings(h.extensions.reg.Snapshot(id).Record.Config)["hours"], json.RawMessage("8")) {
+	if !sameValue(settingspatch.SavedSettings(h.extensions.reg.Snapshot(id).Record.Config)["hours"], json.RawMessage("8")) {
 		t.Fatal("restore failed")
 	}
 }
@@ -65,7 +66,7 @@ func TestGuidedTier1PreparedExtension(t *testing.T) {
 		t.Fatalf("audit: %v %v", list, err)
 	}
 	hours := func() string {
-		return string(savedSettings(h.extensions.reg.Snapshot("example-chat").Record.Config)["hours"])
+		return string(settingspatch.SavedSettings(h.extensions.reg.Snapshot("example-chat").Record.Config)["hours"])
 	}
 	if hours() != "10" {
 		t.Fatal("not committed")
@@ -90,12 +91,12 @@ func TestGuidedTier1MeetingAndSecretBindingRequireApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !schema.HasMeetingSwitch() || AssessExtensionPatch(&extension.Extension{Schema: schema}, savedSettings([]byte(`{"hours":10}`))).Tier() != autonomy.Tier3HardRedLine {
+	if !schema.HasMeetingSwitch() || AssessExtensionPatch(&extension.Extension{Schema: schema}, settingspatch.SavedSettings([]byte(`{"hours":10}`))).Tier() != autonomy.Tier3HardRedLine {
 		t.Fatal("meeting consent was not protected")
 	}
 	h := extensionSettingsHub(t)
 	h.extensions.reg.BoundSecrets = func(_ *extension.Extension, old, next json.RawMessage) []string {
-		if string(savedSettings(old)["hours"]) == "8" && string(savedSettings(next)["hours"]) == "10" {
+		if string(settingspatch.SavedSettings(old)["hours"]) == "8" && string(settingspatch.SavedSettings(next)["hours"]) == "10" {
 			return []string{"bound"}
 		}
 		return nil
@@ -110,7 +111,7 @@ func TestGuidedTier1MeetingAndSecretBindingRequireApproval(t *testing.T) {
 		return approval.Outcome{Text: op.Denied}, nil
 	}
 	_, err = h.toolPersonaSettings(t.Context(), "server", "s1", []byte(`{"action":"set","key":"extension.example-chat","value":{"hours":10}}`))
-	if err != nil || !called || string(savedSettings(h.extensions.reg.Snapshot("example-chat").Record.Config)["hours"]) != "8" {
+	if err != nil || !called || string(settingspatch.SavedSettings(h.extensions.reg.Snapshot("example-chat").Record.Config)["hours"]) != "8" {
 		t.Fatalf("expected unchanged config and approval, asked=%v err=%v", called, err)
 	}
 }

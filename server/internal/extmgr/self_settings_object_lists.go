@@ -3,71 +3,20 @@ package extmgr
 import (
 	"cmp"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/settingspatch"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func isAssistantEditableObjectList(f extension.Field) bool {
-	if f.EntryList() || !f.ObjectList() || f.Secret != nil || f.ClearsSecret || proto.SecretKey(f.Name) ||
-		f.MaxItems == nil || *f.MaxItems < 1 || len(f.Items.Fields) == 0 {
-		return false
-	}
-	for _, sub := range f.Items.Fields {
-		if sub.Name == "_id" || sub.Secret != nil || sub.ClearsSecret || proto.SecretKey(sub.Name) {
-			return false
-		}
-		switch sub.Type {
-		case "string", "boolean", "integer", "number":
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-func assistantPreservedListFields(fields []extension.Field) map[string]bool {
-	hidden := map[string]bool{}
-	for _, f := range fields {
-		if f.EntryList() || f.ObjectList() && !isAssistantEditableObjectList(f) {
-			hidden[f.Name] = true
-		}
-	}
-	return hidden
-}
-
-func normalizeSavedConfig(s *extension.Schema, raw json.RawMessage) (map[string]json.RawMessage, error) {
-	normalized, _, err := s.NormalizeKVStringLists(raw)
-	// Migration diagnostics can contain the original contents of a hidden row.
-	if err != nil {
-		return nil, errors.New("could not read saved extension settings")
-	}
-	saved := savedSettings(normalized)
-	// A schema downgrade must not expose undeclared columns from an older row.
-	if s != nil {
-		for _, f := range s.Fields {
-			if !isAssistantEditableObjectList(f) || saved[f.Name] == nil {
-				continue
-			}
-			part, _ := json.Marshal(map[string]json.RawMessage{f.Name: saved[f.Name]})
-			if s.CheckPartial(part) != nil {
-				return nil, errors.New("could not read saved extension list")
-			}
-		}
-	}
-	return saved, nil
-}
 
 type settingsRow map[string]json.RawMessage
 
 func listRows(f extension.Field, v json.RawMessage) []settingsRow {
-	if len(v) == 0 || isJSONNull(v) {
+	if len(v) == 0 || settingspatch.IsJSONNull(v) {
 		v = f.Default
 	}
 	var rows []settingsRow
@@ -76,7 +25,7 @@ func listRows(f extension.Field, v json.RawMessage) []settingsRow {
 }
 
 func listState(l i18n.Lang, f extension.Field, v json.RawMessage, n int) string {
-	if len(v) == 0 || isJSONNull(v) {
+	if len(v) == 0 || settingspatch.IsJSONNull(v) {
 		if f.Default == nil {
 			return settings.DiffLabel(l, "unspecified")
 		}
@@ -122,7 +71,7 @@ func (h *Manager) rowText(l i18n.Lang, f extension.Field, row, compare settingsR
 		if compare != nil && sameValue(v, compare[sub.Name]) {
 			continue
 		}
-		if compare == nil && (len(v) == 0 || isJSONNull(v) || string(v) == `""`) {
+		if compare == nil && (len(v) == 0 || settingspatch.IsJSONNull(v) || string(v) == `""`) {
 			continue
 		}
 		value := settings.DiffDefault(l, h.fieldValueText(l, sub, v))

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -313,5 +314,32 @@ func TestSelfSettingsExtensionChecksRevisionAtCommit(t *testing.T) {
 	code, out := call(t, mux, http.MethodGet, path, token, "")
 	if code != http.StatusOK || out["revision"] != restored["revision"] || len(out["config"].(map[string]any)) != 0 {
 		t.Fatalf("assistant changed the user's configuration: %d %v", code, out)
+	}
+}
+
+func TestExtensionSettingSpellingSurvivesRestart(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		stored, readback, value string
+		want                    error
+	}{
+		{`{}`, `{}`, `{"ratio":0.5}`, nil}, {`{}`, `{}`, `{"ratio":2.4e4}`, nil}, {`{}`, `{}`, `{"rows":[{"name":"b","id":"a"}]}`, nil},
+		{`{"ratio":5e-1}`, `{"ratio":0.5}`, `{"ratio":2}`, nil}, {`{"ratio":1e2}`, `{"ratio":100}`, `{"ratio":2}`, nil}, {`{}`, `{"ratio":9.5}`, `{"ratio":0.5}`, approval.ErrStale},
+	}
+	for _, tc := range cases {
+		h := listManager(t, tc.stored)
+		var d approval.Durable
+		h.opts.AskPrepared = func(_ context.Context, _ proto.Interaction, op approval.Operation) (approval.Outcome, error) {
+			d = *op.Durable
+			return approval.Outcome{Clarifying: true, Text: approval.WaitingText}, nil
+		}
+		out, err := h.toolPersonaSettings(ctx, "server", "s1", json.RawMessage(`{"action":"set","key":"extension.example-chat","value":`+tc.value+`}`))
+		if err != nil || out != approval.WaitingText {
+			t.Fatalf("prepare %s: %q %v", tc.value, out, err)
+		}
+		allow := true
+		if _, err = listManager(t, tc.readback).ExecuteDurableApproval(ctx, jsonbStyleDurableRoundTrip(t, d), proto.Resolution{Allow: &allow}); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: err=%v want %v", tc.value, err, tc.want)
+		}
 	}
 }

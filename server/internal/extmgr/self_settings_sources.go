@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/settingspatch"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -100,7 +101,7 @@ func (h *Manager) setExtensionTriageRules(id, title string, v json.RawMessage) (
 			if configTriageRules(p.Schema.Effective(saved)) != before {
 				return "", extension.ErrSettingsMoved
 			}
-			cfg := savedSettings(saved)
+			cfg := settingspatch.SavedSettings(saved)
 			if text == "" {
 				delete(cfg, triageRulesField)
 			} else {
