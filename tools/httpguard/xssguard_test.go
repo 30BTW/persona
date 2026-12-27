@@ -967,3 +967,90 @@ func h(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 }
+
+// TestXSSGuardP5Review covers range clause participation in loop back-edge
+// taint and loop-local shadowing that must not leak to outer variables.
+func TestXSSGuardP5Review(t *testing.T) {
+	wantWrite := map[FindingKind]int{xssGuardKindUnescapedWrite: 1}
+
+	cases := []struct {
+		name string
+		src  string
+		want map[FindingKind]int
+	}{
+		{
+			name: "reused range variable feeds carried value across iterations",
+			src: `package x
+import ("fmt"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	a := "safe"
+	b := "safe"
+	for _, b = range r.URL.Query()["q"] {
+		fmt.Fprint(w, a)
+		a = b
+	}
+}`,
+			want: wantWrite,
+		},
+		{
+			name: "short declaration range value written inside loop is reported",
+			src: `package x
+import ("fmt"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	for _, v := range r.URL.Query()["q"] {
+		fmt.Fprint(w, v)
+	}
+}`,
+			want: wantWrite,
+		},
+		{
+			name: "short declaration range shadows outer variable without leaking",
+			src: `package x
+import ("fmt"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	a := "safe"
+	for _, a := range r.URL.Query()["q"] {
+		_ = a
+	}
+	fmt.Fprint(w, a)
+}`,
+			want: nil,
+		},
+		{
+			name: "for init short declaration shadows outer variable without leaking",
+			src: `package x
+import ("fmt"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	a := "safe"
+	for a := r.URL.Path; len(a) > 0; a = a[1:] {
+		_ = a
+	}
+	fmt.Fprint(w, a)
+}`,
+			want: nil,
+		},
+		{
+			name: "for init assignment to outer variable updates loop state",
+			src: `package x
+import ("fmt"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	a := r.URL.Path
+	for a = "safe"; a != ""; {
+	}
+	fmt.Fprint(w, a)
+}`,
+			want: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			xssGuardAssertCounts(t, tc.name, tc.src, tc.want)
+		})
+	}
+}

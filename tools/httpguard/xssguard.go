@@ -1044,33 +1044,70 @@ func (ctx *xssGuardFuncCtx) xssGuardWalkStmt(stmt ast.Stmt, env map[string]xssGu
 		}
 		xssGuardMergeEnv(env, thenEnv, elseEnv)
 	case *ast.ForStmt:
+		outer := xssGuardCloneEnv(env)
+		initEnv := xssGuardCloneEnv(env)
+		initDeclared := map[string]bool{}
 		if s.Init != nil {
-			ctx.xssGuardWalkStmt(s.Init, env)
+			ctx.xssGuardWalkStmt(s.Init, initEnv)
+			initDeclared = xssGuardLoopInitDeclaredNames(s.Init)
 		}
-		ctx.xssGuardCheckExprCalls(s.Cond, env)
-		bodyEnv := xssGuardCloneEnv(env)
+		ctx.xssGuardCheckExprCalls(s.Cond, initEnv)
+		bodyEnv := xssGuardCloneEnv(initEnv)
 		// Loop back-edge: variables assigned in the body or post statement are
 		// tainted before analyzing the body only when an assignment RHS is
 		// unsafe. A value always produced by an encoder stays safe.
-		for name := range ctx.xssGuardLoopTaint(env, s.Body, s.Post) {
+		for name := range ctx.xssGuardLoopTaint(initEnv, s.Body, s.Post) {
 			bodyEnv[name] = xssCatUnknown
 		}
 		ctx.xssGuardWalkBlock(s.Body, bodyEnv)
 		if s.Post != nil {
 			ctx.xssGuardWalkStmt(s.Post, bodyEnv)
 		}
-		xssGuardMergeEnv(env, bodyEnv, env)
+		// The init state represents zero iterations; join it with the state
+		// after a body iteration. Init-declared names are scoped to the loop and
+		// shadow outer names, so restore or drop them before writing back.
+		merged := xssGuardCloneEnv(initEnv)
+		xssGuardMergeEnv(merged, initEnv, bodyEnv)
+		for name := range initDeclared {
+			if orig, ok := outer[name]; ok {
+				merged[name] = orig
+			} else {
+				delete(merged, name)
+			}
+		}
+		for name := range env {
+			delete(env, name)
+		}
+		for name, cat := range merged {
+			env[name] = cat
+		}
 	case *ast.RangeStmt:
 		ctx.xssGuardCheckExprCalls(s.X, env)
+		rangeNames := xssGuardRangeLHSNames(s)
 		bodyEnv := xssGuardCloneEnv(env)
-		for name := range xssGuardRangeLHSNames(s) {
+		// Range elements are dynamic. Seed the names before the loop fixed-point
+		// analysis so a copy chain from a range variable into another carried
+		// variable is tainted across iterations.
+		for name := range rangeNames {
 			bodyEnv[name] = xssCatUnknown
 		}
-		for name := range ctx.xssGuardLoopTaint(env, s.Body) {
+		for name := range ctx.xssGuardLoopTaint(bodyEnv, s.Body) {
 			bodyEnv[name] = xssCatUnknown
 		}
 		ctx.xssGuardWalkBlock(s.Body, bodyEnv)
-		xssGuardMergeEnv(env, bodyEnv, env)
+		if s.Tok == token.DEFINE {
+			// A short declaration introduces loop-local names that shadow any
+			// outer names; restore the outer category so the loop state does
+			// not leak after the range.
+			for name := range rangeNames {
+				if orig, ok := env[name]; ok {
+					bodyEnv[name] = orig
+				} else {
+					delete(bodyEnv, name)
+				}
+			}
+		}
+		xssGuardMergeEnv(env, env, bodyEnv)
 	case *ast.SwitchStmt:
 		if s.Init != nil {
 			ctx.xssGuardWalkStmt(s.Init, env)
@@ -1312,6 +1349,41 @@ func xssGuardRangeLHSNames(r *ast.RangeStmt) map[string]bool {
 	for _, expr := range []ast.Expr{r.Key, r.Value} {
 		if id, ok := expr.(*ast.Ident); ok && id.Name != "_" {
 			names[id.Name] = true
+		}
+	}
+	return names
+}
+
+// xssGuardLoopInitDeclaredNames returns names newly declared by a for-loop
+// init statement. Such names are scoped to the for statement and shadow outer
+// names, so their state must not be merged into the enclosing scope.
+func xssGuardLoopInitDeclaredNames(stmt ast.Stmt) map[string]bool {
+	names := map[string]bool{}
+	switch s := stmt.(type) {
+	case *ast.AssignStmt:
+		if s.Tok != token.DEFINE {
+			return names
+		}
+		for _, lhs := range s.Lhs {
+			if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
+				names[id.Name] = true
+			}
+		}
+	case *ast.DeclStmt:
+		gen, ok := s.Decl.(*ast.GenDecl)
+		if !ok {
+			return names
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for _, name := range vs.Names {
+				if name.Name != "_" {
+					names[name.Name] = true
+				}
+			}
 		}
 	}
 	return names
