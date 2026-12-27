@@ -147,6 +147,8 @@ func Propose(ctx context.Context, h Host, window assistantwire.ConversationOrgan
 	}
 	taken := make(map[int]bool, len(chats))
 	var proposed []assistantwire.ConversationGroup // the new groups, colored after the existing ones
+	existingOut := make(map[string]int)            // existing group tag -> index in out.Groups
+	var groupPicks [][]int                         // parallel to out.Groups: 1-based indices into chats (Recent order)
 	for _, g := range answer.Groups {
 		name := clip(g.Name)
 		var picked []int
@@ -161,22 +163,36 @@ func Propose(ctx context.Context, h Host, window assistantwire.ConversationOrgan
 		if name == "" || len(picked) == 0 || existing < 0 && (len(picked) < 2 || len(proposed) == maxNewGroups || slices.ContainsFunc(proposed, same)) {
 			continue
 		}
-		ids := make([]wireids.ConversationID, len(picked))
-		for i, n := range picked {
+		for _, n := range picked {
 			taken[n] = true
-			ids[i] = wireids.ConversationID(chats[n-1].ID)
 		}
 		if existing >= 0 {
-			out.Groups = append(out.Groups, assistantwire.ConversationOrganizeGroup{Tag: groups[existing].Tag, Color: groups[existing].Color, Existing: true, Conversations: ids})
+			tag := groups[existing].Tag
+			if idx, ok := existingOut[tag]; ok {
+				groupPicks[idx] = append(groupPicks[idx], picked...)
+				continue
+			}
+			existingOut[tag] = len(out.Groups)
+			groupPicks = append(groupPicks, picked)
+			out.Groups = append(out.Groups, assistantwire.ConversationOrganizeGroup{Tag: tag, Color: groups[existing].Color, Existing: true})
 			continue
 		}
 		proposed = append(proposed, assistantwire.ConversationGroup{Tag: name})
-		out.Groups = append(out.Groups, assistantwire.ConversationOrganizeGroup{Tag: name, Conversations: ids})
+		groupPicks = append(groupPicks, picked)
+		out.Groups = append(out.Groups, assistantwire.ConversationOrganizeGroup{Tag: name})
+	}
+	for i, picks := range groupPicks {
+		slices.Sort(picks)
+		ids := make([]wireids.ConversationID, len(picks))
+		for j, n := range picks {
+			ids[j] = wireids.ConversationID(chats[n-1].ID)
+		}
+		out.Groups[i].Conversations = ids
 	}
 	colored, err := convtags.NormalizeGroups(append(slices.Clone(groups), proposed...))
 	if err != nil && len(proposed) > 0 {
 		// Too many groups for the list: the colors still follow the free ones in order; saving says what is wrong.
-		colored, _ = convtags.NormalizeGroups(proposed)
+		colored = colorProposed(groups, proposed)
 	}
 	for i := range out.Groups {
 		if !out.Groups[i].Existing {
@@ -186,6 +202,28 @@ func Propose(ctx context.Context, h Host, window assistantwire.ConversationOrgan
 		}
 	}
 	return out, nil
+}
+
+func colorProposed(existing, proposed []assistantwire.ConversationGroup) []assistantwire.ConversationGroup {
+	all := slices.Clone(existing)
+	out := make([]assistantwire.ConversationGroup, len(proposed))
+	for i, g := range proposed {
+		g.Color = nextFreeColor(all)
+		all = append(all, g)
+		out[i] = g
+	}
+	return out
+}
+
+func nextFreeColor(groups []assistantwire.ConversationGroup) string {
+	colors := assistantwire.ConversationGroupColors
+	for i := range colors {
+		c := colors[(i+1)%len(colors)]
+		if !slices.ContainsFunc(groups, func(g assistantwire.ConversationGroup) bool { return g.Color == c }) {
+			return c
+		}
+	}
+	return colors[(len(groups)%len(colors)+1)%len(colors)]
 }
 
 // candidates are the chats Recent shows that are in no group and were active since, newest first, at most maxChats:

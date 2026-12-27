@@ -8,14 +8,17 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/wireids"
+	"pgregory.net/rapid"
 )
 
 var now = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -198,6 +201,149 @@ func TestRouteChecksHoursAndMapsFailures(t *testing.T) {
 }
 
 func itoa(i int) string { b, _ := json.Marshal(i); return string(b) }
+
+func TestProposeMergesDuplicateExistingGroups(t *testing.T) {
+	h := newHost(t, "en")
+	h.reply = `{"groups":[{"name":"Reading","chats":[1]},{"name":" reading ","chats":[4,1]},{"name":"READING","chats":[3]}]}`
+	got, err := Propose(context.Background(), h, 12, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := assistantwire.ConversationOrganizeProposal{Hours: 12, Considered: 5, Groups: []assistantwire.ConversationOrganizeGroup{
+		{Tag: "Reading", Color: "teal", Existing: true, Conversations: []wireids.ConversationID{"c1", "c3", "c4"}},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("proposal\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestProposeUsesFreeColorsAboveGroupsMax(t *testing.T) {
+	h := newHost(t, "en")
+	// Fill existing groups to GroupsMax using only blue and green, leaving amber/purple/teal/rose/slate/gray free.
+	existing := make([]assistantwire.ConversationGroup, convtags.GroupsMax)
+	for i := range existing {
+		color := "blue"
+		if i%2 == 1 {
+			color = "green"
+		}
+		existing[i] = assistantwire.ConversationGroup{Tag: "Existing" + itoa(i), Color: color}
+	}
+	h.snapshot["conversation_groups"] = existing
+	h.reply = `{"groups":[{"name":"Trip","chats":[1,2]},{"name":"Study","chats":[3,4]}]}`
+	got, err := Propose(context.Background(), h, 12, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Groups) != 2 {
+		t.Fatalf("groups = %+v, want 2", got.Groups)
+	}
+	if got.Groups[0].Color == "blue" || got.Groups[0].Color == "green" || got.Groups[0].Color == "" {
+		t.Fatalf("first proposed group reused an existing color or stayed empty: %+v", got.Groups[0])
+	}
+	if got.Groups[1].Color == "blue" || got.Groups[1].Color == "green" || got.Groups[1].Color == "" || got.Groups[1].Color == got.Groups[0].Color {
+		t.Fatalf("second proposed group collided with existing or first proposed color: %+v", got.Groups)
+	}
+}
+
+func TestProposeInvariantsRapid(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		h := newHost(t, "en")
+		nExisting := rapid.IntRange(0, convtags.GroupsMax+2).Draw(rt, "nExisting")
+		colors := assistantwire.ConversationGroupColors
+		existing := make([]assistantwire.ConversationGroup, nExisting)
+		usedByExisting := make(map[string]bool)
+		for i := range existing {
+			c := colors[rapid.IntRange(0, len(colors)-1).Draw(rt, "color")]
+			existing[i] = assistantwire.ConversationGroup{Tag: "Exist" + itoa(i), Color: c}
+			usedByExisting[c] = true
+		}
+		h.snapshot["conversation_groups"] = existing
+
+		nChats := rapid.IntRange(minChats, 12).Draw(rt, "nChats")
+		rows := make([]map[string]any, nChats)
+		for i := range rows {
+			rows[i] = row("c"+itoa(i+1), "Chat "+itoa(i+1), time.Duration(i+1)*time.Minute, nil)
+		}
+		h.snapshot["conversations"] = rows
+
+		nReply := rapid.IntRange(0, 12).Draw(rt, "nReply")
+		type rg struct {
+			Name  string `json:"name"`
+			Chats []int  `json:"chats"`
+		}
+		replyGroups := make([]rg, nReply)
+		for i := range replyGroups {
+			var name string
+			if nExisting > 0 && rapid.Bool().Draw(rt, "useExisting") {
+				idx := rapid.IntRange(0, nExisting-1).Draw(rt, "existingIdx")
+				name = existing[idx].Tag
+				if rapid.Bool().Draw(rt, "lower") {
+					name = strings.ToLower(name)
+				}
+			} else {
+				name = "New" + itoa(rapid.IntRange(0, 8).Draw(rt, "newIdx"))
+			}
+			nPick := rapid.IntRange(0, 5).Draw(rt, "nPick")
+			chats := make([]int, nPick)
+			for j := range chats {
+				chats[j] = rapid.IntRange(0, nChats+1).Draw(rt, "chatNum")
+			}
+			replyGroups[i] = rg{Name: name, Chats: chats}
+		}
+		raw, err := json.Marshal(map[string]any{"groups": replyGroups})
+		if err != nil {
+			rt.Fatal(err)
+		}
+		h.reply = string(raw)
+
+		got, err := Propose(context.Background(), h, 12, now)
+		if err != nil {
+			rt.Fatal(err)
+		}
+		chatOrder := make(map[wireids.ConversationID]int, nChats)
+		for i := range nChats {
+			chatOrder[wireids.ConversationID("c"+itoa(i+1))] = i
+		}
+		seenTag := make(map[string]bool)
+		seenChat := make(map[wireids.ConversationID]bool)
+		newCount := 0
+		freePalette := len(usedByExisting) < len(colors)
+		for _, g := range got.Groups {
+			key := strings.ToLower(g.Tag)
+			if seenTag[key] {
+				rt.Fatalf("duplicate group tag %q in %+v", g.Tag, got.Groups)
+			}
+			seenTag[key] = true
+			if len(g.Conversations) == 0 {
+				rt.Fatalf("empty group %+v", g)
+			}
+			prevOrder := -1
+			for _, id := range g.Conversations {
+				if seenChat[id] {
+					rt.Fatalf("duplicate conversation %q across groups %+v", id, got.Groups)
+				}
+				seenChat[id] = true
+				order, ok := chatOrder[id]
+				if !ok || order <= prevOrder {
+					rt.Fatalf("group %q chats %v not in Recent order", g.Tag, g.Conversations)
+				}
+				prevOrder = order
+			}
+			if !g.Existing {
+				newCount++
+				if !slices.Contains(colors, g.Color) {
+					rt.Fatalf("proposed group %q got invalid color %q", g.Tag, g.Color)
+				}
+				if freePalette && newCount == 1 && usedByExisting[g.Color] {
+					rt.Fatalf("first proposed group %q reused existing color %q despite free palette", g.Tag, g.Color)
+				}
+			}
+		}
+		if newCount > maxNewGroups {
+			rt.Fatalf("newCount=%d > maxNewGroups=%d", newCount, maxNewGroups)
+		}
+	})
+}
 
 func golden(t *testing.T, path, got string) {
 	t.Helper()
