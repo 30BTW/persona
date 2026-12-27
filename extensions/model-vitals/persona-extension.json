@@ -4,7 +4,7 @@
   "name": "Model Vitals",
   "version": "0.1.0",
   "icon": "assets/icon.png",
-  "description": "Compare local model speed (TTFT, measured and estimated TPS), reasoning behavior (reasoning tokens vs visible thinking proxy), and tool usage across Codex, Claude Code, and Antigravity runtimes on your selected computers. Read-only derived numeric telemetry; no prompts or transcripts leave your computer.",
+  "description": "Compare local model speed (TTFT and estimated step TPS), reasoning behavior (reasoning tokens vs visible thinking proxy), and tool usage across Codex, Claude Code, and Antigravity runtimes on your selected computers. Read-only derived numeric telemetry; no prompts or transcripts leave your computer.",
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona/blob/main/docs/extensions/model-vitals.md",
   "tags": [
@@ -60,8 +60,8 @@
           "files": [
             {
               "path": "app.js",
-              "sha256": "eefdaf776c6ca2bc449c90e6ad291f9dac75febfa6a4582a52344b29885cd854",
-              "bytes": 98478
+              "sha256": "67837ac17b44cc6f41a4c89565206cc7f6e91706d814957454a384103202d6b8",
+              "bytes": 97294
             },
             {
               "path": "index.html",
@@ -116,7 +116,7 @@
       "timezone": {
         "type": "string",
         "title": "Display timezone (optional)",
-        "description": "Optional IANA timezone name (for example America/Los_Angeles or UTC) for daily bucketing. Leave empty to use each computer's local timezone.",
+        "description": "Optional IANA timezone name (for example America/Los_Angeles or UTC) for daily bucketing. Leave empty to resolve the Hub's local timezone once and apply that same explicit zone to every selected computer.",
         "default": "",
         "maxLength": 64
       }

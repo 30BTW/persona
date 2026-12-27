@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -220,15 +221,90 @@ func SafeLabel(value string, isEffort bool) string {
 	return value
 }
 
-// ResolveLocation resolves an optional IANA timezone name, falling back to time.Local.
+// ResolveLocation resolves an optional IANA timezone name (or a canonical fixed offset such as
+// "UTC+08:00" / "+08:00"), falling back to a concrete location derived from the host's local zone.
+// The returned name is always explicit and can be sent to nodes so Hub and nodes bucket days in
+// the same basis even when the Hub's timezone setting is empty.
 func ResolveLocation(tz string) (*time.Location, string) {
+	return resolveLocationAt(tz, time.Now())
+}
+
+// resolveLocationAt is ResolveLocation with an explicit clock for deterministic fallback offsets.
+func resolveLocationAt(tz string, now time.Time) (*time.Location, string) {
 	tz = strings.TrimSpace(tz)
 	if tz != "" && !strings.EqualFold(tz, "auto") && !strings.EqualFold(tz, "local") {
 		if loc, err := time.LoadLocation(tz); err == nil {
 			return loc, loc.String()
 		}
+		if loc, name, ok := offsetLocation(tz); ok {
+			return loc, name
+		}
 	}
-	return time.Local, detectLocalIANAName()
+	if name := detectLocalIANAName(); name != "" {
+		if loc, err := time.LoadLocation(name); err == nil {
+			return loc, name
+		}
+	}
+	_, offset := now.In(time.Local).Zone()
+	name := canonicalOffsetName(offset)
+	return time.FixedZone(name, offset), name
+}
+
+// offsetLocation parses fixed-offset zone names in the forms "UTC+08:00", "UTC+0800",
+// "+08:00", "+0800", and "+08". Go's time.LoadLocation only accepts IANA names and "UTC".
+func offsetLocation(s string) (*time.Location, string, bool) {
+	raw := strings.ToUpper(strings.TrimSpace(s))
+	if raw == "UTC" {
+		return time.UTC, "UTC", true
+	}
+	raw = strings.TrimPrefix(raw, "UTC")
+	if raw == "" || (raw[0] != '+' && raw[0] != '-') {
+		return nil, "", false
+	}
+	sign := 1
+	if raw[0] == '-' {
+		sign = -1
+	}
+	digits := raw[1:]
+	hours, minutes := 0, 0
+	switch len(digits) {
+	case 2: // HH
+		if _, err := fmt.Sscanf(digits, "%02d", &hours); err != nil {
+			return nil, "", false
+		}
+	case 4: // HHMM
+		if _, err := fmt.Sscanf(digits, "%02d%02d", &hours, &minutes); err != nil {
+			return nil, "", false
+		}
+	case 5: // HH:MM
+		parts := strings.Split(digits, ":")
+		if len(parts) != 2 || len(parts[0]) != 2 || len(parts[1]) != 2 {
+			return nil, "", false
+		}
+		h, err1 := strconv.Atoi(parts[0])
+		m, err2 := strconv.Atoi(parts[1])
+		if err1 != nil || err2 != nil {
+			return nil, "", false
+		}
+		hours, minutes = h, m
+	default:
+		return nil, "", false
+	}
+	if hours > 23 || minutes > 59 {
+		return nil, "", false
+	}
+	offset := sign * (hours*3600 + minutes*60)
+	name := canonicalOffsetName(offset)
+	return time.FixedZone(name, offset), name, true
+}
+
+func canonicalOffsetName(offsetSeconds int) string {
+	sign := "+"
+	if offsetSeconds < 0 {
+		sign = "-"
+		offsetSeconds = -offsetSeconds
+	}
+	return fmt.Sprintf("UTC%s%02d:%02d", sign, offsetSeconds/3600, (offsetSeconds%3600)/60)
 }
 
 func detectLocalIANAName() string {

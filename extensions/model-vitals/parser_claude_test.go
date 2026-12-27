@@ -83,7 +83,7 @@ func TestClaudeFragmentsMergeAndHashedState(t *testing.T) {
 	if c.Steps != 1 || c.OutN != 1 || c.Out != 100 || c.ReasonN != 1 || c.Reason != 1234 || c.Active != 1 ||
 		c.VisibleN != 1 || c.Visible != 1 || c.ToolN != 1 || c.Tools != 1 || c.ToolSteps != 1 || c.Multi != 0 ||
 		c.Peak != 1 || c.TTFTN != 0 || c.EstimateN != 1 || c.EstimateTokens != 100 || c.EstimateMs != 2000 ||
-		c.TimedMulti != 0 || c.TPSN != 0 {
+		c.TimedMulti != 0 {
 		t.Fatalf("unexpected merged counters: %+v", c)
 	}
 

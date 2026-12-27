@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -123,7 +127,7 @@ func (w *nodeWorker) sync(p nodeSyncParams) (*Snapshot, error) {
 			cp := *w.lastSnap
 			return &cp, nil
 		}
-		return nil, err
+		return nil, sanitizeNodeError(err)
 	}
 	cp := summary.Snapshot
 	w.lastSnap = &cp
@@ -139,4 +143,57 @@ func (w *nodeWorker) snapshot(p nodeSyncParams) (*Snapshot, error) {
 	}
 	w.mu.Unlock()
 	return w.sync(p)
+}
+
+var (
+	safeOperationRe = regexp.MustCompile(`^[a-z_]{1,24}$`)
+	safeReasonRe    = regexp.MustCompile(`^[a-z0-9 .'-]{1,80}$`)
+)
+
+// sanitizeNodeError removes host filesystem paths from errors returned over the node RPC.
+// Only the filesystem operation and a generic errno reason are forwarded; wrapped PathError,
+// LinkError, SyscallError and Errno values are all covered. Unknown error text is never echoed
+// because it may embed a local path.
+func sanitizeNodeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrScanBusy) {
+		return err
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return fmt.Errorf("local scan failed (%s): %s", safeFileOp(pathErr.Op), safeErrReason(pathErr.Err))
+	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		return fmt.Errorf("local scan failed (%s): %s", safeFileOp(linkErr.Op), safeErrReason(linkErr.Err))
+	}
+	var sysErr *os.SyscallError
+	if errors.As(err, &sysErr) {
+		return fmt.Errorf("local scan failed (%s): %s", safeFileOp(sysErr.Syscall), safeErrReason(sysErr.Err))
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return fmt.Errorf("local scan failed: %s", safeErrReason(errno))
+	}
+	return errors.New("local scan failed")
+}
+
+func safeFileOp(op string) string {
+	if safeOperationRe.MatchString(op) {
+		return op
+	}
+	return "filesystem"
+}
+
+func safeErrReason(err error) string {
+	if err == nil {
+		return "filesystem error"
+	}
+	reason := strings.TrimSpace(err.Error())
+	if safeReasonRe.MatchString(reason) {
+		return reason
+	}
+	return "filesystem error"
 }

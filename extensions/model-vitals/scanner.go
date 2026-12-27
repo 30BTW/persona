@@ -261,7 +261,7 @@ func RunLocalScan(home, stateDir string, parsers map[string]ParserFunc, now time
 	if budget <= 0 {
 		budget = DefaultBudget
 	}
-	loc, resolvedZone := ResolveLocation(tzName)
+	loc, resolvedZone := resolveLocationAt(tzName, now)
 	nowLocal := now.In(loc)
 
 	if err := ensureSafeStateDir(stateDir); err != nil {
@@ -458,7 +458,7 @@ func scanOneFile(st *NodeStore, path, runtime string, parser ParserFunc, startMs
 	reader := bufio.NewReaderSize(f, 64*1024)
 
 	for pos < size && pos-initial < budget {
-		line, complete, tooLong, readErr := readBoundedLine(reader, MaxLineBytes)
+		line, complete, tooLong, sawNL, readErr := readBoundedLine(reader, MaxLineBytes)
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			return 0, false, readErr
 		}
@@ -466,13 +466,19 @@ func scanOneFile(st *NodeStore, path, runtime string, parser ParserFunc, startMs
 			break
 		}
 		if tooLong {
-			// Discard remainder of oversized line until newline.
-			discarded, foundNL, dErr := discardUntilNewline(reader)
-			if dErr != nil && !errors.Is(dErr, io.EOF) {
-				return 0, false, dErr
-			}
-			if !foundNL {
-				break
+			// Discard the remainder of the oversized line only when its terminating newline
+			// has not already been consumed by the final ReadSlice. Otherwise the next read
+			// starts at the following record and must not be discarded.
+			var discarded int64
+			if !sawNL {
+				d, foundNL, dErr := discardUntilNewline(reader)
+				if dErr != nil && !errors.Is(dErr, io.EOF) {
+					return 0, false, dErr
+				}
+				if !foundNL {
+					break
+				}
+				discarded = d
 			}
 			bad++
 			pos += int64(len(line)) + discarded
@@ -529,13 +535,16 @@ func scanOneFile(st *NodeStore, path, runtime string, parser ParserFunc, startMs
 	return consumed, pending, nil
 }
 
-func readBoundedLine(r *bufio.Reader, limit int) (line []byte, complete bool, tooLong bool, err error) {
+// readBoundedLine reads one newline-terminated line up to limit bytes. When tooLong is true,
+// sawNL reports whether the terminating '\n' was already consumed; callers must only drain the
+// reader when sawNL is false, otherwise the next record would be discarded.
+func readBoundedLine(r *bufio.Reader, limit int) (line []byte, complete bool, tooLong bool, sawNL bool, err error) {
 	for {
 		frag, readErr := r.ReadSlice('\n')
 		if errors.Is(readErr, bufio.ErrBufferFull) {
 			if len(line)+len(frag) > limit {
 				line = append(line, frag...)
-				return line, false, true, nil
+				return line, false, true, false, nil
 			}
 			line = append(line, frag...)
 			continue
@@ -543,17 +552,20 @@ func readBoundedLine(r *bufio.Reader, limit int) (line []byte, complete bool, to
 		if len(frag) > 0 {
 			if len(line)+len(frag) > limit {
 				line = append(line, frag...)
-				return line, false, true, nil
+				// The final fragment may already include the terminating newline.
+				sawNL = bytes.HasSuffix(frag, []byte{'\n'})
+				return line, false, true, sawNL, nil
 			}
 			line = append(line, frag...)
 		}
 		if readErr == nil {
-			return line, true, false, nil
+			return line, true, false, true, nil
 		}
 		if errors.Is(readErr, io.EOF) {
-			return line, len(line) > 0 && line[len(line)-1] == '\n', false, io.EOF
+			return line, len(line) > 0 && line[len(line)-1] == '\n', false,
+				len(line) > 0 && line[len(line)-1] == '\n', io.EOF
 		}
-		return line, false, false, readErr
+		return line, false, false, false, readErr
 	}
 }
 

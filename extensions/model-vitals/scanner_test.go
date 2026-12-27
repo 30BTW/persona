@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -225,5 +227,49 @@ func TestScannerDayCutAndSafeLabels(t *testing.T) {
 	}
 	if got := SafeLabel("sk-secret12345", false); got != UnknownLabel {
 		t.Fatalf("expected key-prefixed label rejected, got %q", got)
+	}
+}
+
+func TestScannerOversizedLineRecoversWithoutSwallowingNextRecord(t *testing.T) {
+	for _, extra := range []int{1, 100000} {
+		t.Run("extra="+strconv.Itoa(extra), func(t *testing.T) {
+			home := t.TempDir()
+			stateDir := filepath.Join(home, "state")
+			tracePath := filepath.Join(home, ".codex", "sessions", "2026", "12", "27", "r.jsonl")
+			if err := os.MkdirAll(filepath.Dir(tracePath), 0o700); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+
+			now := time.Date(2026, 12, 27, 15, 0, 0, 0, time.UTC)
+			atMs := now.UnixMilli()
+
+			// Build one JSONL record whose total byte length (including '\n') is MaxLineBytes+extra.
+			prefix := `{"id":1,"pad":"`
+			suffix := "\"}\n"
+			pad := MaxLineBytes + extra - len(prefix) - len(suffix)
+			if pad <= 0 {
+				t.Fatalf("bad pad length %d", pad)
+			}
+			oversized := prefix + strings.Repeat("x", pad) + suffix
+			if len(oversized) != MaxLineBytes+extra {
+				t.Fatalf("oversized line length = %d, want %d", len(oversized), MaxLineBytes+extra)
+			}
+			valid := syntheticLine(t, 2, atMs, 1)
+			if err := os.WriteFile(tracePath, append([]byte(oversized), valid...), 0o600); err != nil {
+				t.Fatalf("write trace: %v", err)
+			}
+
+			res, err := RunLocalScan(home, stateDir, syntheticParsers(), now, "UTC", DefaultChunk)
+			if err != nil {
+				t.Fatalf("scan: %v", err)
+			}
+			if res.Steps != 1 {
+				t.Fatalf("expected the valid record after the oversized line to be parsed (steps=1), got steps=%d groups=%d errors=%d",
+					res.Steps, res.Groups, res.Errors)
+			}
+			if res.Errors < 1 {
+				t.Fatalf("expected at least one bad-line error, got errors=%d", res.Errors)
+			}
+		})
 	}
 }

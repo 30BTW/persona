@@ -30,18 +30,33 @@ func agyPositiveInterval(start, end int64) bool {
 	return end-start <= MaxIntervalMs
 }
 
+// agyStepType normalizes Cortex enum values such as CORTEX_STEP_TYPE_PLANNER_RESPONSE
+// to the bare step type used by Antigravity transcripts.
+func agyStepType(record map[string]any) string {
+	s := strings.ToUpper(strings.TrimSpace(asString(record["type"])))
+	return strings.TrimPrefix(s, "CORTEX_STEP_TYPE_")
+}
+
 func agyUserIdle(record map[string]any) bool {
 	source := strings.ToUpper(asString(record["source"]))
-	kind := strings.ToUpper(asString(record["type"]))
+	kind := agyStepType(record)
 	return source == "USER_EXPLICIT" || kind == "USER_INPUT"
 }
 
+// agyStatusOK accepts the terminal success statuses in both bare and Cortex-prefixed forms,
+// including an empty status (the producer omitted it).
 func agyStatusOK(status any) bool {
 	if status == nil {
 		return true
 	}
-	s := strings.ToUpper(asString(status))
-	return s == "DONE" || s == "COMPLETED" || s == "SUCCESS"
+	s := strings.ToUpper(strings.TrimSpace(asString(status)))
+	s = strings.TrimPrefix(s, "CORTEX_STEP_STATUS_")
+	switch s {
+	case "", "DONE", "COMPLETED", "SUCCESS", "FINISHED":
+		return true
+	default:
+		return false
+	}
 }
 
 func agyResponseKey(fileRef string, record map[string]any) string {
@@ -108,7 +123,7 @@ func ParseAntigravity(record map[string]any, state map[string]any, emit EmitFunc
 		delete(state, "agy_pending")
 	}
 
-	if asString(record["type"]) != "PLANNER_RESPONSE" {
+	if agyStepType(record) != "PLANNER_RESPONSE" {
 		return
 	}
 	if !agyStatusOK(record["status"]) {

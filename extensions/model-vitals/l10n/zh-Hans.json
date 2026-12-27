@@ -1,6 +1,6 @@
 {
   "name": "模型体检",
-  "description": "按模型、运行环境与思考档位对比本机模型的响应速度（首字耗时 TTFT、实测与估算 TPS）、思考行为（思考 token 与可见思考代理）以及多工具调用与并行重叠情况，覆盖 Codex、Claude Code 与 Antigravity。仅统计派生数值，不上传原始对话或日志内容。",
+  "description": "按模型、运行环境与思考档位对比本机模型的响应速度（首字耗时 TTFT、按整步估算的 TPS）、思考行为（思考 token 与可见思考代理）以及多工具调用与并行重叠情况，覆盖 Codex、Claude Code 与 Antigravity。仅统计派生数值，不上传原始对话或日志内容。",
   "tags": [
     "模型体检",
     "速度",
@@ -15,7 +15,7 @@
     },
     "timezone": {
       "title": "统计时区（可选）",
-      "description": "可选填 IANA 时区名（如 Asia/Tokyo、UTC）用于自然日切分；留空则使用各电脑的本机时区。"
+      "description": "可选填 IANA 时区名（如 Asia/Tokyo、UTC）用于自然日切分；留空则由 Hub 统一解析一次本机时区，并将同一显式时区下发给所有已选电脑。"
     }
   },
   "ui": {

@@ -22,7 +22,6 @@ type uiStrings struct {
 	reasonLabel      string
 	visibleLabel     string
 	activeMeanLabel  string
-	measuredTPSLabel string
 	estTPSLabel      string
 	ttftLabel        string
 	multiToolLabel   string
@@ -47,7 +46,6 @@ var uiLocaleStrings = map[string]uiStrings{
 		reasonLabel:      "Reasoning",
 		visibleLabel:     "Visible proxy",
 		activeMeanLabel:  "Active mean",
-		measuredTPSLabel: "Measured TPS",
 		estTPSLabel:      "Est. TPS",
 		ttftLabel:        "Turn TTFT",
 		multiToolLabel:   "Multi-tool",
@@ -70,7 +68,6 @@ var uiLocaleStrings = map[string]uiStrings{
 		reasonLabel:      "思考触发",
 		visibleLabel:     "可见思考",
 		activeMeanLabel:  "触发均值",
-		measuredTPSLabel: "实测 TPS",
 		estTPSLabel:      "估算 TPS",
 		ttftLabel:        "轮次 TTFT",
 		multiToolLabel:   "多工具步",
@@ -93,7 +90,6 @@ var uiLocaleStrings = map[string]uiStrings{
 		reasonLabel:      "推論率",
 		visibleLabel:     "可視推論",
 		activeMeanLabel:  "発動平均",
-		measuredTPSLabel: "実測 TPS",
 		estTPSLabel:      "推定 TPS",
 		ttftLabel:        "ターン TTFT",
 		multiToolLabel:   "複数ツール",
@@ -208,10 +204,7 @@ func (a *app) renderSummary(ctx context.Context, r *ext.UIRequest) (*wire.View, 
 		if c.ReasonN == 0 && c.VisibleN > 0 {
 			trigger = fmt.Sprintf("%s %s", str.visibleLabel, ratioText(100*float64(c.Visible), float64(c.VisibleN), "%"))
 		}
-		speed := fmt.Sprintf("%s %s", str.measuredTPSLabel, ratioText(float64(c.TPSTokens)*1000, float64(c.TPSMs), ""))
-		if c.TPSMs == 0 && c.EstimateMs > 0 {
-			speed = fmt.Sprintf("%s %s", str.estTPSLabel, ratioText(float64(c.EstimateTokens)*1000, float64(c.EstimateMs), ""))
-		}
+		speed := fmt.Sprintf("%s %s", str.estTPSLabel, ratioText(float64(c.EstimateTokens)*1000, float64(c.EstimateMs), ""))
 		add(fmt.Sprintf(
 			"%s · %d %s\n%s · %s %s · %s · %s %s\n%s %s · %s %s · %s %d",
 			k, c.Steps, str.stepsUnit,

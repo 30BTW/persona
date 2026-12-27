@@ -209,8 +209,9 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	if dir := in.Info().DataDir; dir != "" {
 		a.dir = dir
 	}
+	_, zone := resolveLocationAt(cfg.Timezone, a.now())
 	st := loadHubState(a.dir)
-	pruneHubState(st, cfg.Machines, a.now(), cfg.Timezone)
+	pruneHubState(st, cfg.Machines, a.now(), zone)
 	a.state = st
 	_ = saveHubState(a.dir, st)
 
@@ -355,11 +356,16 @@ func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
 	tz := a.cfg.Timezone
 	nodes := a.nodes
 	dir := a.dir
+	now := a.now()
 	a.mu.Unlock()
 
 	if len(selected) == 0 || nodes == nil {
 		return false
 	}
+
+	// Resolve one explicit timezone on the Hub and send that exact zone to every node so
+	// Hub filtering and node daily bucketing share a basis even when the setting is empty.
+	_, zone := resolveLocationAt(tz, now)
 
 	known := a.fetchKnownMachines(ctx)
 	byID := make(map[string]hubMachine, len(known))
@@ -392,7 +398,7 @@ func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
 
 		cctx, cancel := context.WithTimeout(ctx, callTimeout)
 		var snap Snapshot
-		err := nodes.Call(cctx, id, "vitals.sync", nodeSyncParams{Timezone: tz}, &snap)
+		err := nodes.Call(cctx, id, "vitals.sync", nodeSyncParams{Timezone: zone}, &snap)
 		cancel()
 		if err != nil {
 			continue
@@ -413,7 +419,7 @@ func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
 			SyncedAt: a.now().UTC(),
 			Snapshot: snap,
 		}
-		pruneHubState(a.state, a.cfg.Machines, a.now(), a.cfg.Timezone)
+		pruneHubState(a.state, a.cfg.Machines, a.now(), zone)
 		_ = saveHubState(dir, a.state)
 		a.lastSyncAt = a.now()
 		a.mu.Unlock()
@@ -461,7 +467,8 @@ func (a *app) mergedSnapshot(ctx context.Context) Snapshot {
 	}
 	a.mu.Unlock()
 
-	return mergeMachineSnapshots(selected, byID, records, now, tz)
+	loc, zone := resolveLocationAt(tz, now)
+	return mergeMachineSnapshots(selected, byID, records, now, loc, zone)
 }
 
 func mergeMachineSnapshots(
@@ -469,9 +476,9 @@ func mergeMachineSnapshots(
 	known map[string]hubMachine,
 	records map[string]machineRecord,
 	now time.Time,
-	tzName string,
+	loc *time.Location,
+	zone string,
 ) Snapshot {
-	loc, resolvedZone := ResolveLocation(tzName)
 	nowLocal := now.In(loc)
 	today := nowLocal.Format("2006-01-02")
 	cutoff := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc).
@@ -588,7 +595,7 @@ func mergeMachineSnapshots(
 		Version:            1,
 		GeneratedAt:        genAt,
 		Today:              today,
-		Zone:               resolvedZone,
+		Zone:               zone,
 		Days:               RetentionDays,
 		Partial:            anyPartial,
 		Errors:             totalErrors,
@@ -622,7 +629,7 @@ func pruneHubState(st *hubState, selected []string, now time.Time, tzName string
 	for _, id := range selected {
 		keep[id] = true
 	}
-	loc, _ := ResolveLocation(tzName)
+	loc, _ := resolveLocationAt(tzName, now)
 	nowLocal := now.In(loc)
 	today := nowLocal.Format("2006-01-02")
 	cutoff := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc).

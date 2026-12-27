@@ -1,6 +1,6 @@
 {
   "name": "Model Vitals",
-  "description": "Compare local model speed (TTFT, measured and estimated TPS), reasoning behavior (reasoning tokens vs visible thinking proxy), and tool usage across Codex, Claude Code, and Antigravity runtimes on your selected computers. Read-only derived numeric telemetry; no prompts or transcripts leave your computer.",
+  "description": "Compare local model speed (TTFT and estimated step TPS), reasoning behavior (reasoning tokens vs visible thinking proxy), and tool usage across Codex, Claude Code, and Antigravity runtimes on your selected computers. Read-only derived numeric telemetry; no prompts or transcripts leave your computer.",
   "tags": [
     "Telemetry",
     "Speed",
@@ -15,7 +15,7 @@
     },
     "timezone": {
       "title": "Display timezone (optional)",
-      "description": "Optional IANA timezone name (for example America/Los_Angeles or UTC) for daily bucketing. Leave empty to use each computer's local timezone."
+      "description": "Optional IANA timezone name (for example America/Los_Angeles or UTC) for daily bucketing. Leave empty to resolve the Hub's local timezone once and apply that same explicit zone to every selected computer."
     }
   },
   "ui": {

@@ -36,7 +36,7 @@ func TestAntigravityCompletedStepProxyToolsAndEstimate(t *testing.T) {
 	if c.Steps != 1 || c.OutN != 1 || c.Out != 123 || c.VisibleN != 1 || c.Visible != 1 ||
 		c.ToolN != 1 || c.Tools != 2 || c.ToolSteps != 1 || c.Multi != 1 || c.Peak != 2 ||
 		c.EstimateN != 1 || c.EstimateTokens != 123 || c.EstimateMs != 5000 ||
-		c.TPSN != 0 || c.ReasonN != 0 {
+		c.ReasonN != 0 {
 		t.Fatalf("unexpected antigravity counters: %+v", c)
 	}
 }
@@ -137,4 +137,41 @@ func TestAntigravityOmittedThinkingCanceledUserIdleAndTerminalNoIdle(t *testing.
 			t.Fatalf("expected 2 emits collapsing into 1 key, got %d keys / %d rows", len(sink.keys), len(sink.rows))
 		}
 	})
+}
+
+func TestAntigravityCortexEnumPrefixesAndFinishedStatus(t *testing.T) {
+	cases := []struct {
+		name   string
+		typ    any
+		status any
+		want   int
+	}{
+		{"prefixed type and done", "CORTEX_STEP_TYPE_PLANNER_RESPONSE", "CORTEX_STEP_STATUS_DONE", 1},
+		{"prefixed type and finished", "CORTEX_STEP_TYPE_PLANNER_RESPONSE", "CORTEX_STEP_STATUS_FINISHED", 1},
+		{"bare finished", "PLANNER_RESPONSE", "FINISHED", 1},
+		{"bare completed", "PLANNER_RESPONSE", "completed", 1},
+		{"empty status", "PLANNER_RESPONSE", "", 1},
+		{"missing status", "PLANNER_RESPONSE", nil, 1},
+		{"prefixed running excluded", "CORTEX_STEP_TYPE_PLANNER_RESPONSE", "CORTEX_STEP_STATUS_RUNNING", 0},
+		{"bare running excluded", "PLANNER_RESPONSE", "RUNNING", 0},
+		{"prefixed error excluded", "CORTEX_STEP_TYPE_PLANNER_RESPONSE", "CORTEX_STEP_STATUS_ERROR", 0},
+		{"unrelated prefixed type excluded", "CORTEX_STEP_TYPE_CHECKPOINT", "CORTEX_STEP_STATUS_DONE", 0},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := map[string]any{"file": "file-hash"}
+			sink := newUpsertSink()
+			ParseAntigravity(map[string]any{
+				"type":          tc.typ,
+				"status":        tc.status,
+				"step_index":    i,
+				"created_at":    isoSec(0, 0),
+				"model":         "sample-model-high",
+				"output_tokens": 12,
+			}, st, sink.emit)
+			if len(sink.rows) != tc.want {
+				t.Fatalf("expected %d rows, got %d", tc.want, len(sink.rows))
+			}
+		})
+	}
 }

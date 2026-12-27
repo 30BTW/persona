@@ -22,9 +22,6 @@
     "multi",
     "timed_multi",
     "overlap",
-    "tps_n",
-    "tps_tokens",
-    "tps_ms",
     "estimate_n",
     "estimate_tokens",
     "estimate_ms",
@@ -50,7 +47,6 @@
   const TREND_METRIC_META = {
     steps: { unit: "", digits: 0 },
     ttft: { unit: "s", digits: 2 },
-    tps: { unit: "tok/s", digits: 1 },
     estimateTps: { unit: "tok/s", digits: 1 },
     outputMean: { unit: "tok", digits: 0 },
     reasonTrigger: { unit: "%", digits: 1 },
@@ -68,7 +64,6 @@
   const TREND_METRIC_ORDER = [
     "steps",
     "ttft",
-    "tps",
     "estimateTps",
     "reasonTrigger",
     "reasonMeanActive",
@@ -122,7 +117,7 @@
       methodologySummary: "Methodology & sources",
       methodologyNotes: (start, end, zone) => [
         "Steps count recognizable model output events; a single step can invoke multiple tools, and a turn often spans several steps. — means no usable sample is available. Metrics are separated by runtime and effort and grouped under each model.",
-        "TTFT is the mean time from request start to first token (seconds), counted per turn with explicit first-token timing. Measured TPS uses explicit streaming decode timing; Est. TPS divides output tokens by total step elapsed time (including queueing) and is best compared within the same runtime.",
+        "TTFT is the mean time from request start to first token (seconds), counted per turn with explicit first-token timing. Est. TPS divides output tokens by total step elapsed time (including queueing and setup overhead) and is best compared within the same runtime.",
         "Reasoning shows token-counted trigger rate, active mean, and ≥4k / ≥8k counts whenever reliable reasoning token counts are reported. When providers omit reasoning tokens or return placeholder zeros alongside thinking blocks, Visible proxy is displayed separately and never mixed.",
         "Multi-tool is the share of tool-using steps that invoke ≥2 tools. Measured Overlap counts only multi-tool steps where every tool call has independent start and end timestamps whose intervals strictly overlap.",
         `Aggregated from user-selected computers over Persona Link (${start} to ${end}, timezone ${zone}, 30-day rolling retention). Only derived daily numeric rows leave each computer; no prompts, messages, or file paths are transmitted.`,
@@ -152,9 +147,7 @@
       dailyTrendAria: (label) => `${label} daily trend`,
       noData: "No data",
       todayLabel: (d) => `Today (${d})`,
-      measuredSub: "measured",
       estSub: "est",
-      estWithVal: (v) => `est ~${v}`,
       zeroActiveSub: "0 active",
       visibleProxySub: "visible proxy",
       overlapSub: (pct) => `${pct}% overlap`,
@@ -172,7 +165,6 @@
       },
       factLabels: {
         ttft: "TTFT",
-        tps: "Measured TPS",
         estimateTps: "Est. TPS",
         outputMean: "Avg Output",
         reasonTrigger: "Token Trigger",
@@ -188,7 +180,6 @@
       trendLabels: {
         steps: "Steps",
         ttft: "TTFT",
-        tps: "Measured TPS",
         estimateTps: "Est. TPS",
         outputMean: "Avg Output",
         reasonTrigger: "Reasoning %",
@@ -219,9 +210,9 @@
           note: "Measured over turns carrying explicit first-token timing (e.g. n=217 means 217 timed turns); — means no timing sample, not 0s.",
         },
         tps: {
-          title: "TPS · Output Throughput",
-          body: "Output tokens per second. Uses measured streaming decode timing when available, otherwise step-level elapsed time (labeled est).",
-          note: "Estimated TPS includes queueing and setup overhead; compare within the same runtime. — means no timing sample.",
+          title: "TPS · Output Throughput (Estimated)",
+          body: "Estimated output tokens per second: output tokens divided by the step's total elapsed time, including queueing and setup overhead. The transcripts do not provide a separate decode-only streaming timing sample.",
+          note: "Compare within the same runtime; — means no timing sample.",
         },
         reasoning: {
           title: "Reasoning · Thinking Behavior",
@@ -295,7 +286,7 @@
       methodologySummary: "数据口径与日志来源",
       methodologyNotes: (start, end, zone) => [
         "Steps 为可识别的模型输出次数，单次输出可同时调用多个工具；— 表示暂无可用样本。不同 runtime 与 effort 分开统计、按模型聚拢。",
-        "TTFT 为发出请求到收到第一个字的平均等待时间（秒），按带首字计时的对话轮次统计。Measured TPS 仅在日志记录了准确吐字耗时时计算；Est. TPS 按整步耗时估算，含排队和等待，建议在同 runtime 内对比。",
+        "TTFT 为发出请求到收到第一个字的平均等待时间（秒），按带首字计时的对话轮次统计。Est. TPS 按整步耗时估算，含排队与准备开销，建议在同 runtime 内对比；日志未提供独立的吐字解码计时。",
         "Reasoning 有可靠思考 token 计数时统计触发率、触发均值及 ≥4k / ≥8k 次数；未上报计数或网关仅返回占位 0 时，单独显示 Visible proxy（日志里是否出现思考文字），两类统计不混算。",
         "Multi-tool 为调用过工具的输出中单次调用 ≥2 个工具的比例；Measured Overlap 仅在多工具具备独立起止计时时统计真正并行重叠的比例。",
         `由已选电脑通过 Persona Link 只读汇总（${start} 至 ${end}，时区 ${zone}，滚动保留近 30 天）。仅上传按天汇总的派生数值，不上传原始提示词、对话正文或文件路径。`,
@@ -325,9 +316,7 @@
       dailyTrendAria: (label) => `${label} 每日趋势`,
       noData: "无数据",
       todayLabel: (d) => `今日 (${d})`,
-      measuredSub: "实测",
       estSub: "估算",
-      estWithVal: (v) => `估算 ~${v}`,
       zeroActiveSub: "0 触发",
       visibleProxySub: "可见思考",
       overlapSub: (pct) => `${pct}% 并行`,
@@ -345,7 +334,6 @@
       },
       factLabels: {
         ttft: "TTFT",
-        tps: "实测 TPS",
         estimateTps: "估算 TPS",
         outputMean: "平均输出",
         reasonTrigger: "思考触发率",
@@ -361,7 +349,6 @@
       trendLabels: {
         steps: "步数",
         ttft: "TTFT",
-        tps: "实测 TPS",
         estimateTps: "估算 TPS",
         outputMean: "平均输出",
         reasonTrigger: "思考触发率 %",
@@ -392,9 +379,9 @@
           note: "按带首字计时的对话轮次统计（如 n=217 表示 217 个计时轮次）；— 表示暂无计时样本，不是 0 秒。",
         },
         tps: {
-          title: "TPS · 输出速度",
-          body: "每秒输出 token 数。有准确吐字计时时显示实测值，否则按整步耗时估算（标 估算）。",
-          note: "估算值含排队和准备时间，建议在同环境内对比；— 表示暂无计时样本。",
+          title: "TPS · 输出速度（估算）",
+          body: "估算每秒输出 token 数：输出 token 除以整步耗时，含排队和准备开销。日志未提供独立的吐字解码计时，因此没有实测 TPS。",
+          note: "建议在同环境内对比；— 表示暂无计时样本。",
         },
         reasoning: {
           title: "思考 · 触发与用量",
@@ -468,7 +455,7 @@
       methodologySummary: "集計仕様とデータソース",
       methodologyNotes: (start, end, zone) => [
         "Steps は認識されたモデル出力回数です。1 回の出力で複数ツールを呼び出す場合があり、1 ターンは複数ステップを含むことがあります。— はサンプルなしを示します。",
-        "TTFT はリクエスト開始から最初のトークンまでの平均遅延（秒）です。実測 TPS は正確な生成時間がある場合に算出し、推定 TPS はステップ全体時間から算出します。",
+        "TTFT はリクエスト開始から最初のトークンまでの平均遅延（秒）です。推定 TPS は出力トークン数をステップ全体の経過時間（待機・準備のオーバーヘッドを含む）で割って算出し、同一ランタイム内での比較を推奨します。ログに個別の生成時間サンプルはありません。",
         "推論トークン数が信頼できる場合は発動率・発動時平均・≥4k / ≥8k 回数を表示します。未報告またはプレースホルダー 0 の場合は可視推論（プロキシ）を分けて表示します。",
         "複数ツール率はツール呼び出しを含むステップのうち 2 個以上呼んだ割合です。実測並列率は独立した開始・終了時刻が重複した割合のみを数えます。",
         `Persona Link 経由で選択したコンピューターから集計しています（${start} 〜 ${end}、タイムゾーン ${zone}、30 日保持）。プロンプト本文やファイルパスは送信しません。`,
@@ -498,9 +485,7 @@
       dailyTrendAria: (label) => `${label} の日次推移`,
       noData: "データなし",
       todayLabel: (d) => `今日 (${d})`,
-      measuredSub: "実測",
       estSub: "推定",
-      estWithVal: (v) => `推定 ~${v}`,
       zeroActiveSub: "0 発動",
       visibleProxySub: "可視プロキシ",
       overlapSub: (pct) => `${pct}% 重複`,
@@ -518,7 +503,6 @@
       },
       factLabels: {
         ttft: "TTFT",
-        tps: "実測 TPS",
         estimateTps: "推定 TPS",
         outputMean: "平均出力",
         reasonTrigger: "推論発動率",
@@ -534,7 +518,6 @@
       trendLabels: {
         steps: "ステップ",
         ttft: "TTFT",
-        tps: "実測 TPS",
         estimateTps: "推定 TPS",
         outputMean: "平均出力",
         reasonTrigger: "推論発動率 %",
@@ -565,9 +548,9 @@
           note: "計測があるターン数で算出します。— はサンプルなし（0 秒ではありません）。",
         },
         tps: {
-          title: "TPS · 出力速度",
-          body: "1 秒あたりの出力トークン数です。実測値がない場合はステップ全体時間からの推定値（推定）を表示します。",
-          note: "推定値には待ち時間が含まれるため、同一ランタイム内での比較を推奨します。",
+          title: "TPS · 出力速度（推定）",
+          body: "推定の毎秒出力トークン数です。出力トークン数をステップ全体の経過時間（待機・準備を含む）で割ります。ログに個別の生成時間サンプルはないため、実測 TPS は表示しません。",
+          note: "同一ランタイム内での比較を推奨します。— は時間サンプルなしを示します。",
         },
         reasoning: {
           title: "推論 · 発動率と量",
@@ -892,7 +875,6 @@
       reasonTrigger: acc.reason_n > 0 ? acc.active / acc.reason_n : null,
       reasonMeanActive: acc.active > 0 ? acc.reason / acc.active : null,
       visibleRate: acc.visible_n > 0 ? acc.visible / acc.visible_n : null,
-      tps: acc.tps_n > 0 && acc.tps_ms > 0 ? (1000 * acc.tps_tokens) / acc.tps_ms : null,
       estimateTps: acc.estimate_n > 0 && acc.estimate_ms > 0 ? (1000 * acc.estimate_tokens) / acc.estimate_ms : null,
       ttft: acc.ttft_n > 0 ? acc.ttft_ms / acc.ttft_n / 1000 : null,
       multiToolRate: acc.tool_steps > 0 ? acc.multi / acc.tool_steps : null,
@@ -1042,8 +1024,7 @@
       case "ttft":
         return { tier: m.ttft !== null ? 0 : 2, value: m.ttft };
       case "tps":
-        if (m.tps !== null) return { tier: 0, value: m.tps };
-        if (m.estimateTps !== null) return { tier: 1, value: m.estimateTps };
+        if (m.estimateTps !== null) return { tier: 0, value: m.estimateTps };
         return { tier: 2, value: null };
       case "reasoning":
         if (m.reasonTrigger !== null) return { tier: 0, value: m.reasonTrigger };
@@ -1396,12 +1377,6 @@
           title: T.columnInfo.ttft.title,
           body: T.columnInfo.ttft.body,
           note: a.ttft_n > 0 ? `n=${fmtInt(a.ttft_n)} (${fmtInt(a.steps)} ${T.stepsWord(a.steps)})` : T.columnInfo.ttft.note,
-        };
-      case "tps":
-        return {
-          title: label,
-          body: T.columnInfo.tps.body,
-          note: a.tps_n > 0 && a.tps_ms > 0 ? `n=${fmtInt(a.tps_n)}` : T.columnInfo.tps.note,
         };
       case "estimateTps":
         return {
@@ -1792,13 +1767,7 @@
     const cell = el("div", "mv-cell mv-cell-tps");
     cell.append(el("span", "mv-cell-label", T.cols.tps));
 
-    if (m.tps !== null) {
-      const val = el("span", "mv-val");
-      val.append(document.createTextNode(m.tps.toFixed(1)), el("span", "mv-unit mv-unit-spaced", "tok/s"));
-      cell.append(val);
-      const subText = m.estimateTps !== null ? T.estWithVal(m.estimateTps.toFixed(1)) : T.measuredSub;
-      cell.append(el("span", "mv-sub", subText));
-    } else if (m.estimateTps !== null) {
+    if (m.estimateTps !== null) {
       const val = el("span", "mv-val");
       val.append(document.createTextNode(m.estimateTps.toFixed(1)), el("span", "mv-unit mv-unit-spaced", "tok/s"));
       cell.append(val);
@@ -1869,7 +1838,7 @@
     const map = {
       steps: ["steps"],
       ttft: ["ttft", "estimateTps", "steps"],
-      tps: ["tps", "estimateTps", "steps"],
+      tps: ["estimateTps", "steps"],
       reasoning: ["reasonTrigger", "visibleRate", "steps"],
       tools: ["multiToolRate", "trueOverlapRate", "tools", "steps"],
       model: ["steps"],
@@ -2083,14 +2052,6 @@
         factId: "ttft",
         sampleKind: "ttft",
         sampleCount: a.ttft_n,
-      },
-      {
-        label: T.factLabels.tps,
-        valueText: m.tps !== null ? `${m.tps.toFixed(1)} tok/s` : "—",
-        sampleText: a.tps_n ? `n=${fmtInt(a.tps_n)}` : "",
-        factId: "tps",
-        sampleKind: "tps",
-        sampleCount: a.tps_n,
       },
       {
         label: T.factLabels.estimateTps,

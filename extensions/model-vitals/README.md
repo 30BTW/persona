@@ -2,7 +2,7 @@
 
 Model Vitals is a standalone pure-Go Persona extension that compares how models behave across local coding-agent runtimes (`Codex`, `Claude Code`, and `Antigravity`), grouped by `(model, runtime, effort)`:
 
-- **Speed**: turn TTFT (time to first token), measured streaming TPS, and clearly-labeled estimated step TPS.
+- **Speed**: turn TTFT (time to first token) and clearly-labeled estimated step TPS (output tokens divided by total step elapsed time). Transcripts do not carry decode-only streaming timing, so no measured decode TPS is computed.
 - **Reasoning**: explicit reasoning-token trigger rate, active conditional mean, and long reasoning counts (`>=4k` / `>=8k`), kept strictly separate from visible thinking proxy ratios when providers omit reasoning token counts or return placeholder zeros.
 - **Tools**: tool-using step share, tools per tool step, multi-tool step rate, and measurable parallel tool-call overlap rate (counted only when every tool call in a multi-tool step has independent trusted start and end timestamps).
 

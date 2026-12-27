@@ -1,5 +1,5 @@
 // Command model-vitals is the Persona Model Vitals extension (docs/extensions/model-vitals.md):
-// it compares local model speed (TTFT, measured vs estimated TPS), reasoning behavior (explicit
+// it compares local model speed (TTFT and estimated step TPS), reasoning behavior (explicit
 // reasoning tokens vs visible thinking proxy), and tool usage (multi-tool rate and measurable
 // overlap) across Codex, Claude Code, and Antigravity runtimes.
 //

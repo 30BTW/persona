@@ -22,7 +22,7 @@ var KnownRuntimes = []string{
 	RuntimeAntigravity,
 }
 
-// Counters holds the 25 derived numeric telemetry counters for a single fact or aggregated row.
+// Counters holds the derived numeric telemetry counters for a single fact or aggregated row.
 // No raw prompts, transcripts, session IDs, or file paths are ever stored here.
 type Counters struct {
 	Steps          int64 `json:"steps"`
@@ -42,9 +42,6 @@ type Counters struct {
 	TimedMulti     int64 `json:"timed_multi"`
 	Overlap        int64 `json:"overlap"`
 	Peak           int64 `json:"peak"`
-	TPSN           int64 `json:"tps_n"`
-	TPSTokens      int64 `json:"tps_tokens"`
-	TPSMs          int64 `json:"tps_ms"`
 	EstimateN      int64 `json:"estimate_n"`
 	EstimateTokens int64 `json:"estimate_tokens"`
 	EstimateMs     int64 `json:"estimate_ms"`
@@ -54,11 +51,10 @@ type Counters struct {
 
 // Valid reports whether all counters are within [0, MaxCounterVal].
 func (c Counters) Valid() bool {
-	vals := [25]int64{
+	vals := [22]int64{
 		c.Steps, c.OutN, c.Out, c.ReasonN, c.Active, c.Reason, c.Long4, c.Long8,
 		c.VisibleN, c.Visible, c.ToolN, c.ToolSteps, c.Tools, c.Multi, c.TimedMulti,
-		c.Overlap, c.Peak, c.TPSN, c.TPSTokens, c.TPSMs, c.EstimateN, c.EstimateTokens,
-		c.EstimateMs, c.TTFTN, c.TTFTMs,
+		c.Overlap, c.Peak, c.EstimateN, c.EstimateTokens, c.EstimateMs, c.TTFTN, c.TTFTMs,
 	}
 	for _, v := range vals {
 		if v < 0 || v > MaxCounterVal {
@@ -89,9 +85,6 @@ func (c *Counters) Add(other Counters) {
 	if other.Peak > c.Peak {
 		c.Peak = other.Peak
 	}
-	c.TPSN += other.TPSN
-	c.TPSTokens += other.TPSTokens
-	c.TPSMs += other.TPSMs
 	c.EstimateN += other.EstimateN
 	c.EstimateTokens += other.EstimateTokens
 	c.EstimateMs += other.EstimateMs
