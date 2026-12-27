@@ -220,23 +220,29 @@ func personaHomeNames() []string {
 	return []string{current, legacy}
 }
 
-// WithDirsAfter returns path with missing dirs appended.
+// WithDirsAfter returns path with missing dirs appended, dropping empty segments
+// and deduplicating entries by cleaned path while keeping each directory's earliest position.
 func WithDirsAfter(path string, dirs []string) string {
-	list := filepath.SplitList(path)
-	for _, d := range dirs {
-		clean := filepath.Clean(d)
-		exists := false
-		for _, p := range list {
-			if p != "" && filepath.Clean(p) == clean {
-				exists = true
-				break
-			}
+	seen := make(map[string]struct{}, len(dirs)+8)
+	var out []string
+	add := func(raw string) {
+		if raw == "" {
+			return
 		}
-		if !exists {
-			list = append(list, d)
+		clean := filepath.Clean(raw)
+		if _, ok := seen[clean]; ok {
+			return
 		}
+		seen[clean] = struct{}{}
+		out = append(out, raw)
 	}
-	return strings.Join(list, string(os.PathListSeparator))
+	for _, p := range filepath.SplitList(path) {
+		add(p)
+	}
+	for _, d := range dirs {
+		add(d)
+	}
+	return strings.Join(out, string(os.PathListSeparator))
 }
 
 // ServerEnv builds the clean environment the login shell starts with.
