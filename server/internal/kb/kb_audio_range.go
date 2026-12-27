@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -598,7 +599,9 @@ func (r *audioRangeRec) syncPendingLocked(s *Store, id string) error {
 		if r.f != nil && r.fFrom == from {
 			continue // the open handle above already confirmed this chunk
 		}
-		f, err := os.Open(s.audioRangePath(id, recordingwire.AudioChunkName(from)))
+		// Reopen with write access because Windows FlushFileBuffers requires
+		// GENERIC_WRITE and fails with ERROR_ACCESS_DENIED on O_RDONLY handles.
+		f, err := os.OpenFile(s.audioRangePath(id, recordingwire.AudioChunkName(from)), os.O_RDWR, 0)
 		if err != nil {
 			return err // stays pending for the next retry
 		}
@@ -717,6 +720,17 @@ func (s *Store) syncAudioRangePCM(f *os.File) error {
 func (s *Store) syncAudioRangeDir(dir string) error {
 	if s.audioRangeSyncDir != nil {
 		return s.audioRangeSyncDir(dir)
+	}
+	return syncAudioRangeDirForOS(runtime.GOOS, dir)
+}
+
+// syncAudioRangeDirForOS fsyncs dir on platforms that support syncing directory
+// handles. Windows rejects FlushFileBuffers on directories unconditionally, so
+// directory sync is skipped there while Unix platforms propagate open/sync/close
+// errors.
+func syncAudioRangeDirForOS(goos, dir string) error {
+	if goos == "windows" {
+		return nil
 	}
 	d, err := os.Open(dir)
 	if err != nil {

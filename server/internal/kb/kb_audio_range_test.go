@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -1406,4 +1407,66 @@ func TestAudioReadRangeProgressRapid(t *testing.T) {
 		}
 		checkAudioPCM(t, got, 0, totalSamples)
 	})
+}
+
+func TestAudioRangePendingSyncReopensWritable(t *testing.T) {
+	st := newAudioRangeTestStore(t)
+	id := audioRangeTestID
+
+	oldMost := audioRangeChunkMost
+	audioRangeChunkMost = 10
+	t.Cleanup(func() { audioRangeChunkMost = oldMost })
+
+	pcmFault := errors.New("injected chunk-close sync fault")
+	failClose := true
+	reopenedChecked := false
+	st.audioRangeSyncPCM = func(f *os.File) error {
+		if failClose {
+			return pcmFault
+		}
+		if filepath.Base(f.Name()) == recordingwire.AudioChunkName(0) {
+			// Windows FlushFileBuffers requires write access on the handle;
+			// rewriting the existing first sample fails with EBADF on O_RDONLY
+			// handles on Unix and Windows without altering chunk contents.
+			if _, err := f.WriteAt(audioPCM(0, 1), 0); err != nil {
+				return err
+			}
+			reopenedChecked = true
+		}
+		return f.Sync()
+	}
+
+	if _, err := st.AudioAppend(id, 0, audioPCM(0, 25)); !errors.Is(err, pcmFault) {
+		t.Fatalf("boundary append = %v, want %v", err, pcmFault)
+	}
+
+	failClose = false
+	if _, err := st.AudioSync(id); err != nil {
+		t.Fatalf("AudioSync after pending chunk reopen: %v", err)
+	}
+	if !reopenedChecked {
+		t.Fatal("expected AudioSync to reopen and re-sync pending chunk 0")
+	}
+	read, err := st.AudioReadRange(id, 0, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkAudioPCM(t, read.PCM(), 0, 10)
+}
+
+func TestAudioRangeSyncDirForOS(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing")
+
+	if err := syncAudioRangeDirForOS("windows", missing); err != nil {
+		t.Fatalf("windows dir sync should be a no-op, got %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := syncAudioRangeDirForOS(runtime.GOOS, dir); err != nil {
+			t.Fatalf("unix dir sync on existing dir = %v, want nil", err)
+		}
+		if err := syncAudioRangeDirForOS(runtime.GOOS, missing); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unix dir sync on missing dir = %v, want ErrNotExist", err)
+		}
+	}
 }
