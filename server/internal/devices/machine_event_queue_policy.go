@@ -6,6 +6,8 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"maps"
+	"os"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -89,11 +91,26 @@ func replaceableRows(before []byte, rows []jsontext.Value) bool {
 			delete(a, key)
 			delete(b, key)
 		}
+		if streamingTokenCoalesceEnabled() {
+			for _, key := range [...]string{"context_tokens", "context_window", "output_tokens"} {
+				delete(a, key)
+				delete(b, key)
+			}
+		}
 		if !maps.EqualFunc(a, b, func(x, y jsontext.Value) bool { return bytes.Equal(x, y) }) {
 			return false
 		}
 	}
 	return true
+}
+
+func streamingTokenCoalesceEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("PERSONA_DIRECTION_TREE_BG_THROTTLE"))) {
+	case "0", "false", "off", "no":
+		return false
+	default:
+		return true
+	}
 }
 
 // At the depth limit only remove a whole list if a following patch can

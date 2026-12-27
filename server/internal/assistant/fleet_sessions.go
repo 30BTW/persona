@@ -456,6 +456,7 @@ func (s *Service) fleetKeep(machine string, list []proto.Session, conn time.Time
 	}
 	s.fleet.prev[machine] = next
 	s.fleet.prevConn[machine] = conn
+	fleetinventory.NoteSessionListArrival(&s.fleet.mu, machine)
 }
 
 func (s *Service) turnsBook() *donealert.Turns {
@@ -472,8 +473,17 @@ func (s *Service) sessionsChanged(machine string) {
 	if _, ok := s.fleetMachine(machine); !ok {
 		return
 	}
+	if !fleetinventory.TryLockedSessionPublish(&s.fleet.mu, machine,
+		func() (map[string]turnPrev, int64, int) {
+			return s.fleet.prev[machine], s.fleet.prevConn[machine].UnixNano(), len(s.fleet.heldRows[machine])
+		}, s.archiveMark(), s.todos.gen.Load(), s.store(), s.runCtx(),
+		func(d *fleetinventory.DigestBuilder, id string, p turnPrev) {
+			d.AddSession(id, p.Status, p.Launcher, p.LastNonPlanMode, p.LastText, fleetinventory.PackBoolFlags(p.NativeLoop, p.GoalTurn, p.A2AIdle, p.WokeByTask, p.WorkingBeforeUnknown, p.ReconnectedBeforeUnknown, p.LateRecovery, p.ReadOnly))
+		}, func() { s.sessionsChanged(machine) }) {
+		return
+	}
 	// A node (re)connected or republished its sessions: retry revocation stops that could not be delivered before.
-	_ = larkxComponent(s).ReconcileWorkspaceStops(context.Background(), machine)
+	_ = larkxComponent(s).ReconcileWorkspaceStops(fleetinventory.BackgroundContext(context.Background()), machine)
 	list, known := s.publishListAtArchiveMark(machine)
 	s.syncPendingInteractionsToNode(machine)
 	if known {

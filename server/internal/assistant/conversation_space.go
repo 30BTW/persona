@@ -484,6 +484,9 @@ func (s *Service) conversationSpaces(ctx context.Context, ids []string) map[stri
 }
 
 func (s *Service) deletedConversationsOf(ctx context.Context, machine string, ids []string, far map[string]string) map[string]deletedConversation {
+	if rows, ok := cachedDeletedConversationsFor(s, ctx, machine, ids, far); ok {
+		return rows
+	}
 	store, _ := s.store().(conversationDeletionsStore)
 	return spacework.CollectDeleted(ctx, machine, ids, far, store, s.deletedConversation, s.logf)
 }

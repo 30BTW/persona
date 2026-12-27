@@ -72,7 +72,7 @@ func (s *Service) loadDeletedConversations(ctx context.Context) error {
 	}
 	rows := map[string]deletedConversation{}
 	if st != nil {
-		if _, err := st.Setting(ctx, deletedConversationsKey, &rows); err != nil {
+		if _, err := st.Setting(bgDeletionReadCtx(ctx), deletedConversationsKey, &rows); err != nil {
 			return err
 		}
 	}
@@ -92,7 +92,7 @@ func (s *Service) loadDeletedConversationsCached(ctx context.Context) error {
 			return nil
 		}
 		if !b.loadedAt.IsZero() {
-			if age := b.clock().Sub(b.loadedAt); age >= 0 && age < deletedConversationsTTL {
+			if age := b.clock().Sub(b.loadedAt); age >= 0 && age < bgDeletionCacheTTL(ctx, deletedConversationsTTL) {
 				return nil
 			}
 		}

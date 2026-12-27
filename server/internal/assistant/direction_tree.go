@@ -200,6 +200,7 @@ func (s *Service) directionTreeSoon() {
 	b := &s.dtree
 	b.mu.Lock()
 	b.gen++
+	fleetinventory.PrepareDirectionTreeSoonLocked(&b.mu, directionTreeSettle, &b.timer, b.armed)
 	s.directionTreeScheduleLocked()
 	b.mu.Unlock()
 	b.flight.Invalidate()
@@ -216,37 +217,15 @@ func (s *Service) directionTreeScheduleLocked() {
 		return
 	}
 	b.armed = true
-	after := b.after
-	if after != nil {
-		after(directionTreeSettle, func() { s.directionTreeSync(context.Background()) })
-		return
-	}
-	b.runs.Add(1)
-	b.timer = time.AfterFunc(directionTreeSettle, func() {
-		defer b.runs.Done()
-		b.mu.Lock()
-		b.timer = nil
-		b.mu.Unlock()
-		s.directionTreeSync(context.Background())
-	})
+	fleetinventory.ArmDirectionTreeTimer(&b.mu, directionTreeSettle, s.store(), s.runCtx(), b.after, &b.runs,
+		func(t *time.Timer) { b.timer = t }, func() { b.mu.Lock(); b.timer = nil; b.mu.Unlock() }, s.directionTreeSync)
 }
 
 // directionTreeSessions schedules a rebuild when machine d can affect an open task or direction session.
 // directionTreeStop stops the tree's pending timers and waits for a comparison already running.
 func (s *Service) directionTreeStop() {
 	b := &s.dtree
-	b.mu.Lock()
-	if b.timer != nil && b.timer.Stop() {
-		b.runs.Done()
-		b.armed = false
-	}
-	b.timer = nil
-	if b.wakeTimer != nil {
-		b.wakeTimer.Stop()
-	}
-	b.wakeTimer, b.wake = nil, time.Time{}
-	b.mu.Unlock()
-	b.runs.Wait()
+	fleetinventory.StopDirectionTreeTimers(&b.mu, &s.fleet.mu, &b.mu, &b.timer, &b.armed, &b.runs, &b.wakeTimer, &b.wake)
 }
 
 func (s *Service) directionTreeSessions(d DeviceSessions) {
@@ -254,12 +233,16 @@ func (s *Service) directionTreeSessions(d DeviceSessions) {
 		return
 	}
 	if s.todoRunsOn(d.MachineID) || s.directionSessionsOn(context.Background(), d.MachineID, d.Sessions) {
-		s.directionTreeSoon()
+		if fleetinventory.TreeSessionsChanged(&s.dtree.mu, s.canonical(d.MachineID), d.Sessions) {
+			fleetinventory.NoteSessionTreeTrigger(&s.dtree.mu)
+			s.directionTreeSoon()
+		}
 	}
 }
 
 // directionSessionsOn reports whether machine may hold a session visible on the display tree.
 func (s *Service) directionSessionsOn(ctx context.Context, machine string, list []proto.Session) bool {
+	ctx = fleetinventory.BackgroundDeletionContext(ctx)
 	machine = s.canonical(machine)
 	if s.directionTreeMachine(machine) {
 		return true
@@ -302,27 +285,24 @@ func (s *Service) directionTreeMachine(machine string) bool {
 	return seen
 }
 
+func bgDeletionReadCtx(ctx context.Context) context.Context {
+	return fleetinventory.DeletionReadContext(ctx)
+}
+func bgDeletionCacheTTL(ctx context.Context, base time.Duration) time.Duration {
+	return fleetinventory.DeletionCacheTTL(ctx, base)
+}
+func cachedDeletedConversationsFor(s *Service, ctx context.Context, machine string, ids []string, far map[string]string) (map[string]deletedConversation, bool) {
+	return fleetinventory.CachedDeletedByOrigin(ctx, s.deletedConversationsSnapshot, machine, ids, far, lookupRuntimeListID)
+}
+
 // directionTreeSync rebuilds and broadcasts {"type":"directions"} when the digest changes after to-dos load.
 func (s *Service) directionTreeSync(ctx context.Context) {
 	b := &s.dtree
-	b.mu.Lock()
-	b.armed = false
-	if b.busy {
-		b.pending = true
-		b.mu.Unlock()
+	finish, ok := fleetinventory.BeginDirectionTreeSync(&b.mu, &b.armed, &b.busy, &b.pending, s.directionTreeScheduleLocked)
+	if !ok {
 		return
 	}
-	b.busy = true
-	b.mu.Unlock()
-	defer func() {
-		b.mu.Lock()
-		b.busy = false
-		if b.pending {
-			b.pending = false
-			s.directionTreeScheduleLocked()
-		}
-		b.mu.Unlock()
-	}()
+	defer finish()
 	if !s.todosLoaded() {
 		return
 	}
@@ -330,6 +310,7 @@ func (s *Service) directionTreeSync(ctx context.Context) {
 	if result == nil {
 		return
 	}
+	fleetinventory.DirectionTreeSyncDone(ctx, &b.mu)
 	b.mu.Lock()
 	if b.gen != result.gen || b.latest != result {
 		s.directionTreeScheduleLocked()
@@ -386,7 +367,7 @@ func (s *Service) directionTreeReadUncoalesced(ctx context.Context) *directionTr
 		b.mu.Lock()
 		expired := !result.until.IsZero() && !time.Now().Before(result.until)
 		stale := gen != b.gen || expired
-		if stale && attempt+1 < directionTreeMaxBuilds {
+		if stale && attempt+1 < fleetinventory.DirectionTreeMaxBuilds(ctx, directionTreeMaxBuilds) {
 			b.mu.Unlock()
 			continue
 		}
@@ -399,6 +380,9 @@ func (s *Service) directionTreeReadUncoalesced(ctx context.Context) *directionTr
 		} else {
 			if !expired && (b.latest == nil || result.gen > b.latest.gen) {
 				b.latest = result
+				if fleetinventory.BGThrottleEnabled() {
+					s.directionTreeAtLocked(result.until)
+				}
 			}
 			s.directionTreeScheduleLocked()
 		}
@@ -760,6 +744,7 @@ func (s *Service) directionTreeAtLocked(at time.Time) {
 			return
 		}
 		b.wake, b.wakeTimer = time.Time{}, nil
+		fleetinventory.PromoteDirectionTreeLocked(&b.mu, directionTreeSettle, &b.timer, b.armed)
 		s.directionTreeScheduleLocked()
 	}
 	if b.after != nil {

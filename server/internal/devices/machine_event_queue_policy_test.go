@@ -140,3 +140,31 @@ func TestEventQueueOverflowStateLoadReadsPersistedWrite(t *testing.T) {
 		}
 	})
 }
+
+func TestReplaceableRowsCoalescesStreamingTokenCounters(t *testing.T) {
+	t.Setenv("PERSONA_DIRECTION_TREE_BG_THROTTLE", "")
+	first := []byte(`{"sessions":[{"session_id":"s1","status":"working","rev":1,"last_text":"step 1","context_tokens":1000,"context_window":200000,"output_tokens":50}]}`)
+	second := []byte(`{"sessions":[{"session_id":"s1","status":"working","rev":2,"last_text":"step 2","context_tokens":2500,"context_window":200000,"output_tokens":180}]}`)
+	statusEdge := []byte(`{"sessions":[{"session_id":"s1","status":"done","rev":3,"last_text":"finished","context_tokens":2600,"context_window":200000,"output_tokens":200}]}`)
+
+	rows2, ok := scanWholeList("sessions.changed", second)
+	if !ok {
+		t.Fatal("expected whole session list")
+	}
+	if !replaceableRows(first, rows2) {
+		t.Fatal("streaming token-counter and text progress should coalesce in queue")
+	}
+	rowsEdge, ok := scanWholeList("sessions.changed", statusEdge)
+	if !ok {
+		t.Fatal("expected whole session list for status edge")
+	}
+	if replaceableRows(first, rowsEdge) {
+		t.Fatal("status transition working->done must stay a queue barrier")
+	}
+
+	// Kill switch reverts to legacy behavior (context_tokens changes stay non-replaceable).
+	t.Setenv("PERSONA_DIRECTION_TREE_BG_THROTTLE", "0")
+	if replaceableRows(first, rows2) {
+		t.Fatal("kill switch PERSONA_DIRECTION_TREE_BG_THROTTLE=0 should disable token-counter coalescing")
+	}
+}

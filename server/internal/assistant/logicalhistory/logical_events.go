@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logread"
@@ -76,7 +77,7 @@ func (s *Component) NodeEvent(machine, event string, raw json.RawMessage) bool {
 	if event == "sessions.revs" {
 		// Do not block a node's reader on a write lock held by an in-flight RPC.
 		s.w.InOrder(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(fleetinventory.BackgroundContext(context.Background()), 10*time.Second)
 			defer cancel()
 			byMachine, ok := histguard.ProjectRevs(raw, func(sid string, rev int64) (string, string, int64, bool) {
 				c, err := s.host.LogicalConversation(ctx, st, machine, sid)
