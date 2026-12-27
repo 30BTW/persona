@@ -795,6 +795,7 @@ struct AssistantActionBar: View {
             ? pipelineTodos.filter { RolePipelineDockLogic.belongsToConversation($0, conversation: conversation, isMain: inMain, manager: pipelineManager, handedOut: pipelineHandedOut) }
             : []
         let pipelineDeferred = rolesOn ? Set(pipelineTodos.filter { store.decisionHidden($0) }.map(\.id)) : []
+        let pipelineCanWait = rolesOn ? RolePipelineDockLogic.canWaitIDs(views: store.views) : []
         let pipelineItems = rolesOn
             ? RolePipelineDockLogic.visiblePipelines(
                 todos: pipelineTodos,
@@ -803,6 +804,7 @@ struct AssistantActionBar: View {
                 manager: pipelineManager,
                 lingerIDs: Set(pipelineLingerDeadlines.keys),
                 deferredDecisions: pipelineDeferred,
+                canWaitIDs: pipelineCanWait,
                 handedOut: pipelineHandedOut,
                 statusOf: { todo in Self.pipelineTaskStatus(todo, store: store) }
             )

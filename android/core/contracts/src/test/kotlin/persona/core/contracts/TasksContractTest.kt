@@ -525,4 +525,43 @@ class TasksContractTest {
         assertFalse(oneOffEditable.containsKey("state_text"))
         assertFalse(oneOffEditable.containsKey("state_revision"))
     }
+
+    /** `decision_later` round timestamps normalize to UTC like the other @WireTime fields on a to-do (U8-SUPPRESSED-ZERO). */
+    @Test fun decisionLaterTimestampsNormalizeToUtc() {
+        val offset = JsonCodec.decodeFromString(
+            Todo.serializer(),
+            """{
+              "id": "t1", "title": "Deferred",
+              "ask": {"outcome": "decide", "asked_at": "2026-12-21T02:00:00Z", "verdict": "Choose"},
+              "decision_later": {"round_at": "2026-12-21T10:00:00+08:00", "later_until": "2026-12-21T20:00:00+08:00", "receipt": "r1"}
+            }""",
+        )
+        assertEquals("2026-12-21T02:00:00Z", offset.decisionLater?.roundAt)
+        assertEquals("2026-12-21T12:00:00Z", offset.decisionLater?.laterUntil)
+        assertEquals("r1", offset.decisionLater?.receipt)
+
+        // Reverse: offset ask/decision_review times normalize too, and a UTC decision_later keeps its instant.
+        val mixed = JsonCodec.decodeFromString(
+            Todo.serializer(),
+            """{
+              "id": "t2", "title": "Deferred",
+              "ask": {"outcome": "decide", "asked_at": "2026-12-21T10:00:00+08:00", "verdict": "Choose"},
+              "decision_review": {"review_at": "2026-12-21T10:00:00+08:00"},
+              "decision_later": {"round_at": "2026-12-21T02:00:00Z", "later_until": "2026-12-21T12:00:00Z", "receipt": "r2"}
+            }""",
+        )
+        assertEquals("2026-12-21T02:00:00Z", mixed.ask?.askedAt)
+        assertEquals("2026-12-21T02:00:00Z", mixed.decisionReview?.reviewAt)
+        assertEquals("2026-12-21T02:00:00Z", mixed.decisionLater?.roundAt)
+        assertEquals("2026-12-21T12:00:00Z", mixed.decisionLater?.laterUntil)
+
+        // Invalid or zero @WireTime values clear to null without discarding the sibling receipt.
+        val invalid = JsonCodec.decodeFromString(
+            Todo.serializer(),
+            """{"id":"t3","title":"Deferred","decision_later":{"round_at":"not-a-timestamp","later_until":"0001-01-01T00:00:00Z","receipt":"r3"}}""",
+        )
+        assertNull(invalid.decisionLater?.roundAt)
+        assertNull(invalid.decisionLater?.laterUntil)
+        assertEquals("r3", invalid.decisionLater?.receipt)
+    }
 }

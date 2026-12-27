@@ -277,6 +277,9 @@ class MainPipelineDockTest {
         assertFalse(MainPipelineDockLogic.needsOwner(parkedTodo))
         assertFalse(MainPipelineDockLogic.needsOwner(waitTodo))
         assertFalse(MainPipelineDockLogic.needsOwner(canWaitTodo))
+        val canWaitListed = MainPipelineDockLogic.visiblePipelines(listOf(canWaitTodo), "main", isMain = true, manager = "m")
+        assertEquals(listOf("canwait"), canWaitListed.map { it.todo.id })
+        assertFalse(MainPipelineDockLogic.needsOwner(canWaitListed.single()))
         assertFalse(MainPipelineDockLogic.needsOwner(parkedWithOwner))
         assertTrue(MainPipelineDockLogic.needsOwner(owner))
         assertTrue(MainPipelineDockLogic.urgencyRank(owner, null) < MainPipelineDockLogic.urgencyRank(parkedWithOwner, null))
@@ -464,5 +467,79 @@ class MainPipelineDockTest {
             )
         )
         assertTrue(MainPipelineDockLogic.needsOwner(stale, stopped = null, deferredDecision = false))
+    }
+
+    @Test fun decisionLaterRoundMatchesAcrossTimestampOffsetsInDockAndNeedsOwner() {
+        val legacy = summary(state = RolePipelineState.NeedsUser, effectiveState = RolePipelineEffectiveState.NeedsUser)
+        // decision_later round_at carries an offset while ask asked_at is UTC: the same instant suppresses the round.
+        val offsetRound = JsonCodec.decodeFromString(
+            Todo.serializer(),
+            """
+            {
+              "id": "t_later_offset",
+              "title": "Deferred offset",
+              "origin": "main",
+              "manager": "m",
+              "ask": {"outcome": "decide", "asked_at": "2026-12-21T02:00:00Z", "verdict": "Choose"},
+              "supervision": {"supervisor": "main", "state": "needs_user"},
+              "decision_later": {"round_at": "2026-12-21T10:00:00+08:00", "later_until": "2026-12-21T20:00:00+08:00", "receipt": "r1"}
+            }
+            """.trimIndent(),
+        ).copy(rolePipeline = legacy)
+        assertEquals("2026-12-21T02:00:00Z", offsetRound.decisionLater?.roundAt)
+        assertEquals("r1", offsetRound.activeDecisionLater()?.receipt)
+        assertEquals(setOf("t_later_offset"), MainPipelineDockLogic.deferredDecisionIds(listOf(offsetRound)))
+        assertFalse(MainPipelineDockLogic.needsOwner(offsetRound, stopped = null, deferredDecision = false))
+        val listed = MainPipelineDockLogic.visiblePipelines(
+            listOf(offsetRound), "main", isMain = true, manager = "m",
+            deferredDecisions = MainPipelineDockLogic.deferredDecisionIds(listOf(offsetRound)),
+        )
+        assertEquals(listOf("t_later_offset"), listed.map { it.todo.id })
+        assertTrue(listed.single().deferredDecision)
+        assertFalse(MainPipelineDockLogic.needsOwner(listed.single()))
+
+        // Reverse: ask asked_at carries the offset while decision_later round_at is UTC.
+        val offsetAsk = JsonCodec.decodeFromString(
+            Todo.serializer(),
+            """
+            {
+              "id": "t_later_zulu",
+              "title": "Deferred zulu",
+              "origin": "main",
+              "manager": "m",
+              "ask": {"outcome": "decide", "asked_at": "2026-12-21T10:00:00+08:00", "verdict": "Choose"},
+              "supervision": {"supervisor": "main", "state": "needs_user"},
+              "decision_later": {"round_at": "2026-12-21T02:00:00Z", "receipt": "r2"}
+            }
+            """.trimIndent(),
+        ).copy(rolePipeline = legacy)
+        assertEquals("2026-12-21T02:00:00Z", offsetAsk.ask?.askedAt)
+        assertEquals("r2", offsetAsk.activeDecisionLater()?.receipt)
+        assertFalse(MainPipelineDockLogic.needsOwner(offsetAsk, stopped = null, deferredDecision = false))
+
+        // decision_review.review_at carries the offset with no ask loaded.
+        val offsetReview = JsonCodec.decodeFromString(
+            Todo.serializer(),
+            """
+            {
+              "id": "t_later_review",
+              "title": "Deferred review",
+              "origin": "main",
+              "manager": "m",
+              "supervision": {"supervisor": "main", "state": "needs_user"},
+              "decision_review": {"review_at": "2026-12-21T10:00:00+08:00"},
+              "decision_later": {"round_at": "2026-12-21T02:00:00Z", "receipt": "r3"}
+            }
+            """.trimIndent(),
+        ).copy(rolePipeline = legacy)
+        assertEquals("2026-12-21T02:00:00Z", offsetReview.decisionReview?.reviewAt)
+        assertEquals("r3", offsetReview.activeDecisionLater()?.receipt)
+        assertFalse(MainPipelineDockLogic.needsOwner(offsetReview, stopped = null, deferredDecision = false))
+
+        // A newer round is never suppressed by the older decision_later.
+        val newerRound = offsetRound.copy(ask = offsetRound.ask?.copy(askedAt = "2026-12-21T03:00:00Z"))
+        assertNull(newerRound.activeDecisionLater())
+        assertTrue(MainPipelineDockLogic.deferredDecisionIds(listOf(newerRound)).isEmpty())
+        assertTrue(MainPipelineDockLogic.needsOwner(newerRound, stopped = null, deferredDecision = false))
     }
 }

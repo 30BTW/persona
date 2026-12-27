@@ -21,6 +21,8 @@ nonisolated struct RolePipelineDockItem: Identifiable, Equatable, Sendable {
     var stopped: RolePipelineStop?
     /// Whether a legacy supervisor `needs_user` round is put off or dismissed on this device; not the owner's action.
     var deferredDecision: Bool = false
+    /// Whether the server's projected view places the task in Can wait: listed in the dock, counted nowhere.
+    var canWait: Bool = false
 
     var id: String { todo.id }
 }
@@ -113,9 +115,16 @@ nonisolated enum RolePipelineDockLogic {
         return base
     }
 
+    /// The task ids whose projected view places them in Can wait (`section == can_wait` or `can_wait == true`): their
+    /// dock rows stay listed, but they count nowhere on owner-attention surfaces (U8-SUPPRESSED-ZERO).
+    static func canWaitIDs(views: [String: TodoSummary]) -> Set<String> {
+        Set(views.filter { $0.value.section == .canWait || $0.value.canWait == true }.keys)
+    }
+
     /// A parked or externally waiting pipeline is handled outside the dock's "needs you" count.
-    static func parked(_ todo: TodoItem) -> Bool {
+    static func parked(_ todo: TodoItem, canWait: Bool = false) -> Bool {
         if todo.supervision?.state == "parked" || todo.supervision?.parked != nil { return true }
+        if canWait { return true }
         if todo.ask?.forBriefing == true { return true }
         if todo.wait != nil && todo.supervision?.state != "needs_user" { return true }
         return false
@@ -137,11 +146,12 @@ nonisolated enum RolePipelineDockLogic {
 
     /// Whether this pipeline belongs in the owner's "needs you" count: visible in the dock, the server (or an older
     /// manager's state) says owner action is required, and it is not parked outside the owner's action.
-    static func needsOwner(_ todo: TodoItem, stopped: RolePipelineStop? = nil, deferredDecision: Bool = false) -> Bool {
+    static func needsOwner(_ todo: TodoItem, stopped: RolePipelineStop? = nil, deferredDecision: Bool = false,
+                           canWait: Bool = false) -> Bool {
         guard let summary = todo.rolePipeline else { return false }
         guard visibleInDock(todo) else { return false }
         guard attention(summary, stopped: stopped) == .ownerActionRequired else { return false }
-        if parked(todo) { return false }
+        if parked(todo, canWait: canWait) { return false }
         // Older managers did not fold a supervisor's own needs_user round into the task's phase; a dismissed or
         // deferred supervisor round is not the owner's action. Newer managers project the authoritative attention_state.
         if summary.attentionState == nil && summary.ownerActionRequired == nil &&
@@ -157,7 +167,7 @@ nonisolated enum RolePipelineDockLogic {
     }
 
     static func needsOwner(_ item: RolePipelineDockItem) -> Bool {
-        needsOwner(item.todo, stopped: item.stopped, deferredDecision: item.deferredDecision)
+        needsOwner(item.todo, stopped: item.stopped, deferredDecision: item.deferredDecision, canWait: item.canWait)
     }
 
     /// Whether the pipeline is handled automatically (Persona, a stage Agent or the supervisor), not by the owner.
@@ -270,13 +280,13 @@ nonisolated enum RolePipelineDockLogic {
     }
 
     /// Urgency order: stopped/needs-owner > rework > running > pending_review > other active > parked > terminal.
-    static func urgencyRank(todo: TodoItem, stopped: RolePipelineStop?) -> Int {
+    static func urgencyRank(todo: TodoItem, stopped: RolePipelineStop?, canWait: Bool = false) -> Int {
         let summary = todo.rolePipeline
         let attention = attention(summary, stopped: stopped)
         if attention == .terminal { return 7 }
         let state = summary.map(effectiveState)
         if state == .taskWaiting || state == .closed { return 7 }
-        if parked(todo) { return 6 }
+        if parked(todo, canWait: canWait) { return 6 }
         if attention == .ownerActionRequired { return stopped?.isRed == true ? 0 : 1 }
         if state == .rework { return 2 }
         if state == .running { return 3 }
@@ -292,6 +302,7 @@ nonisolated enum RolePipelineDockLogic {
         manager: String?,
         lingerIDs: Set<String> = [],
         deferredDecisions: Set<String> = [],
+        canWaitIDs: Set<String> = [],
         handedOut: Set<String> = [],
         statusOf: (TodoItem) -> AssistantEntries.Status? = { _ in nil }
     ) -> [RolePipelineDockItem] {
@@ -311,11 +322,12 @@ nonisolated enum RolePipelineDockLogic {
             }
             let stopped = stoppedState(summary: summary, taskStatus: statusOf(todo))
             return RolePipelineDockItem(todo: todo, summary: summary, stopped: stopped,
-                                        deferredDecision: deferredDecisions.contains(todo.id))
+                                        deferredDecision: deferredDecisions.contains(todo.id),
+                                        canWait: canWaitIDs.contains(todo.id))
         }
         .sorted { lhs, rhs in
-            let lr = urgencyRank(todo: lhs.todo, stopped: lhs.stopped)
-            let rr = urgencyRank(todo: rhs.todo, stopped: rhs.stopped)
+            let lr = urgencyRank(todo: lhs.todo, stopped: lhs.stopped, canWait: lhs.canWait)
+            let rr = urgencyRank(todo: rhs.todo, stopped: rhs.stopped, canWait: rhs.canWait)
             if lr != rr { return lr < rr }
             if lhs.summary.updatedAt != rhs.summary.updatedAt {
                 return lhs.summary.updatedAt > rhs.summary.updatedAt
@@ -348,11 +360,12 @@ nonisolated enum RolePipelineDockLogic {
         isMain: Bool,
         manager: String?,
         deferredDecisions: Set<String> = [],
+        canWaitIDs: Set<String> = [],
         handedOut: Set<String> = [],
         statusOf: (TodoItem) -> AssistantEntries.Status? = { _ in nil }
     ) -> Int {
         visiblePipelines(todos: todos, conversation: conversation, isMain: isMain, manager: manager,
-                         deferredDecisions: deferredDecisions, handedOut: handedOut, statusOf: statusOf)
+                         deferredDecisions: deferredDecisions, canWaitIDs: canWaitIDs, handedOut: handedOut, statusOf: statusOf)
             .filter { needsOwner($0) }.count
     }
 
@@ -503,7 +516,7 @@ nonisolated enum RolePipelineDockLogic {
             } else if effectiveState(rp) == .pendingReview {
                 core = "\(stateLabel(.pendingReview)) · \(pair.total)/\(pair.total)"
             } else if effectiveState(rp) == .needsUser {
-                let word = parked(first.todo) ? String(localized: "Parked") : stateLabel(.needsUser)
+                let word = parked(first.todo, canWait: first.canWait) ? String(localized: "Parked") : stateLabel(.needsUser)
                 core = "\(word) · \(kindWord) \(pair.step)/\(pair.total)"
             } else if effectiveState(rp) == .blocked {
                 core = "\(stateLabel(.blocked)) · \(kindWord) \(pair.step)/\(pair.total)"

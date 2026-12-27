@@ -471,8 +471,8 @@ data class DecisionReview(
  *  Null on older hubs and once the round changed. */
 @Serializable
 data class TodoDecisionLater(
-    @SerialName("round_at") val roundAt: String? = null,
-    @SerialName("later_until") val laterUntil: String? = null,
+    @WireTime @SerialName("round_at") val roundAt: String? = null,
+    @WireTime @SerialName("later_until") val laterUntil: String? = null,
     val receipt: String? = null,
 )
 

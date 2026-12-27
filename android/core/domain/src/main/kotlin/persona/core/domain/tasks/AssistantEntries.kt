@@ -139,14 +139,23 @@ fun Todo.decisionDismissed(): Boolean {
 }
 
 /** The hub's deferred decision covering this row's current round (Web `activeDecisionLater`): null when dismissed,
- *  on an older hub, or after a newer round started. */
+ *  on an older hub, or after a newer round started. Rounds compare as instants so an offset timestamp (for example
+ *  `+08:00`) still matches the same UTC round; malformed legacy strings fall back to raw equality. */
 fun Todo.activeDecisionLater(): TodoDecisionLater? {
     if (!decisionReview?.dismissalId.isNullOrBlank()) return null
     val round = ask?.askedAt?.takeIf(String::isNotBlank)
         ?: decisionReview?.reviewAt?.takeIf(String::isNotBlank)
         ?: return null
     val later = decisionLater ?: return null
-    return later.takeIf { it.roundAt == round }
+    val roundAt = later.roundAt?.takeIf(String::isNotBlank) ?: return null
+    val roundInstant = parseTime(round)
+    val laterInstant = parseTime(roundAt)
+    val matches = if (roundInstant != null && laterInstant != null) {
+        roundInstant == laterInstant
+    } else {
+        roundAt == round
+    }
+    return later.takeIf { matches }
 }
 
 /**

@@ -1571,12 +1571,19 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     /// An ended task cannot keep an old decision card alive.
     var openAsk: TodoAsk? { effectiveDoneAt == nil && ask?.askedAt.isEmpty == false ? ask : nil }
     /// The hub's deferred decision covering this row's current round (Web `activeDecisionLater`): nil when dismissed,
-    /// on an older hub, or after a newer round started.
+    /// on an older hub, or after a newer round started. Rounds compare as instants so an offset timestamp (for example
+    /// `+08:00`) still matches the same UTC round; malformed legacy strings fall back to raw equality.
     var activeDecisionLater: TodoDecisionLater? {
         guard (decisionReview?.dismissalID ?? "").isEmpty else { return nil }
         let round = ask?.askedAt ?? decisionReview?.reviewAt ?? ""
-        guard !round.isEmpty, let later = decisionLater, later.roundAt == round else { return nil }
-        return later
+        guard !round.isEmpty, let later = decisionLater, let laterRound = later.roundAt, !laterRound.isEmpty else { return nil }
+        let matches: Bool
+        if let ordered = JSON.compareOccurrenceTimes(laterRound, round) {
+            matches = ordered == .orderedSame
+        } else {
+            matches = laterRound == round
+        }
+        return matches ? later : nil
     }
     /// "Nobody is working on this" and why, for an open to-do the hub found orphaned (the web's `orphanedLine`); nil
     /// for every other.
