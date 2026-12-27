@@ -2937,6 +2937,41 @@ describe("timeline placement of terminal failed Session.undelivered (#38509 Web 
     expect(isBefore(oldBubble, oldestRow)).toBe(true);
   });
 
+  it("keeps failed undelivered with Retry/Delete when the oldest loaded item carries a far-future sentinel time", async () => {
+    transcript.items = [
+      { id: "u_sentinel", seq: 1, role: "user", kind: "text", text: "Sentinel oldest", ts: "9999-12-31T23:59:59Z" },
+      { id: "u_new", seq: 2, role: "user", kind: "text", text: "Real newest turn", ts: "2026-12-24T10:20:00Z" },
+    ];
+    transcript.hasMore = true;
+    captured.session = {
+      machine_id: "hub",
+      session_id: "c1",
+      title: "Conversation",
+      cwd: "/code",
+      state: "idle",
+      status: "idle",
+      assistant: true,
+      undelivered: [
+        { id: "f_keep", text: "Real failed kept", at: "2026-12-24T10:05:00Z", state: "failed", error: "delivery timed out" },
+      ],
+    } as Session;
+    await letKeptChunkIn();
+    act(() => root.render(<ChatView mid="hub" sid="c1" assistant />)); await flush();
+
+    const bubble = host.querySelector('[data-undelivered="f_keep"]');
+    const newestRow = rowContaining("Real newest turn");
+    expect(bubble).not.toBeNull();
+    expect(newestRow).not.toBeNull();
+    expect(isBefore(bubble, newestRow)).toBe(true);
+
+    const buttons = [...bubble!.querySelectorAll<HTMLButtonElement>('[role="alert"] button')];
+    expect(buttons.map((b) => b.textContent)).toEqual([t("chat-outboxbubbles.retry"), t("chat-outboxbubbles.delete")]);
+    await act(async () => buttons[0].click()); await flush();
+    expect(vi.mocked(fetch).mock.calls.some(([input, init]) =>
+      String(input).includes("/undelivered/f_keep/retry") && (init?.method ?? "GET").toUpperCase() === "POST",
+    )).toBe(true);
+  });
+
   it("keeps failed undelivered visible when a collapsed manual fresh-session hides its earlier anchor", async () => {
     await import("./AutoFreshSegmentNotice");
     const prevFeatures = captured.features;

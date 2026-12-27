@@ -18,6 +18,23 @@ const userLine = (id: string, iso: string): ChatLine => ({
   },
 });
 
+// A user echo sent from this tab: tied to its client_msg_id, with or without the server timestamp it carries once the
+// transcript catches up (the review case for #43886).
+const ownEchoLine = (id: string, cmid: string, iso?: string): ChatLine => ({
+  kind: "segment",
+  id,
+  live: false,
+  seg: {
+    id,
+    steps: [],
+    tools: 0,
+    thoughts: 0,
+    replies: 0,
+    folds: [],
+    user: { id: `${id}u`, text: id, images: [], contexts: [], client_msg_id: cmid, ...(iso === undefined ? {} : { ts: iso }) },
+  },
+});
+
 const undelivered = (
   id: string,
   at: string,
@@ -124,6 +141,42 @@ describe("placeUndelivered (#38509 Web Phase 1)", () => {
     expect(withSentinelLine.rest.map((m) => m.id)).toEqual(["f_real"]);
   });
 
+  it("anchors a failure before this tab's own echo by its send time, even without a server timestamp", () => {
+    const failedAt = Date.parse("2026-12-24T10:05:00Z");
+    const failed = undelivered("f1", new Date(failedAt).toISOString());
+    const echo = ownEchoLine("L_echo", "cmid-echo");
+    const sentAt = (id: string) => (id === "cmid-echo" ? failedAt + 60_000 : undefined);
+
+    // The echo is still only the local send bubble: no server `ts` yet, so server-only anchoring sees no line.
+    const placed = placeUndelivered([echo], [failed], undefined, sentAt);
+    expect([...placed.before.entries()].map(([k, v]) => [k, v.map((m) => m.id)])).toEqual([["L_echo", ["f1"]]]);
+    expect(placed.rest).toEqual([]);
+  });
+
+  it("anchors a failure before an own echo sent within a minute using the send time, not server time minus slack", () => {
+    const failedAt = Date.parse("2026-12-24T10:05:00Z");
+    const sentAtMs = failedAt + 30_000; // the echo leaves this tab 30 seconds after the failure
+    const failed = undelivered("f1", new Date(failedAt).toISOString());
+    const echo = ownEchoLine("L_echo", "cmid-echo", new Date(sentAtMs).toISOString());
+    const sentAt = (id: string) => (id === "cmid-echo" ? sentAtMs : undefined);
+
+    // Server time minus the two-minute clock slack would read 10:03:30, before the 10:05 failure, leaving it in rest.
+    const placed = placeUndelivered([echo], [failed], undefined, sentAt);
+    expect([...placed.before.entries()].map(([k, v]) => [k, v.map((m) => m.id)])).toEqual([["L_echo", ["f1"]]]);
+    expect(placed.rest).toEqual([]);
+  });
+
+  it("keeps the two-minute server slack for lines not sent from this tab", () => {
+    const failedAt = Date.parse("2026-12-24T10:05:00Z");
+    const failed = undelivered("f1", new Date(failedAt).toISOString());
+    const remote = userLine("L_remote", new Date(failedAt + 30_000).toISOString());
+
+    // No client_msg_id / sentAt: the line keeps the existing server-time slack semantics (10:05:30 - 2m = 10:03:30).
+    const placed = placeUndelivered([remote], [failed], undefined, () => undefined);
+    expect(placed.before.size).toBe(0);
+    expect(placed.rest.map((m) => m.id)).toEqual(["f1"]);
+  });
+
   it("supports supervision and server background_fold lines as timeline anchors", () => {
     const supervision: ChatLine = {
       kind: "supervision",
@@ -167,6 +220,26 @@ describe("placeUndelivered (#38509 Web Phase 1)", () => {
       ["L_mid", ["f_at_slack", "f_in_window"]],
     ]);
     expect(full.rest.map((m) => m.id)).toEqual(["w_old", "f_invalid"]);
+  });
+
+  it("does not apply a far-future or more-than-a-day-ahead historyFrom cutoff, keeping real failures visible", () => {
+    const failed = undelivered("f1", "2026-12-24T10:05:00Z");
+    const sentinelFrom = Date.parse("9999-12-31T23:59:59Z");
+    const fastClockFrom = Date.now() + 2 * 86_400_000;
+
+    for (const historyFrom of [sentinelFrom, fastClockFrom, Number.NaN]) {
+      const placed = placeUndelivered(lines, [failed], historyFrom);
+      expect([...placed.before.entries()].map(([k, v]) => [k, v.map((m) => m.id)]), `historyFrom=${historyFrom}`)
+        .toEqual([["L_mid", ["f1"]]]);
+      expect(placed.rest, `historyFrom=${historyFrom}`).toEqual([]);
+    }
+
+    // A real past boundary still cuts the window (the existing rule stays intact).
+    const oldFailure = undelivered("f_old", "2026-12-20T10:00:00Z");
+    const pastFrom = Date.parse("2026-12-24T10:00:00Z");
+    const windowed = placeUndelivered(lines, [failed, oldFailure], pastFrom);
+    expect([...windowed.before.entries()].map(([k, v]) => [k, v.map((m) => m.id)])).toEqual([["L_mid", ["f1"]]]);
+    expect(windowed.rest).toEqual([]);
   });
 
   it("places every in-window row in exactly one bucket with mixed failed and waiting entries", () => {

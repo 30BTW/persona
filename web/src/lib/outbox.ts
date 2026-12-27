@@ -233,14 +233,18 @@ export function noteWritten(id: string, at: number) {
 /** Two minutes' slack for the computer's clock when comparing its times with this page's. */
 export const CLOCK_SLACK_MS = 120_000;
 
+/** The one-day future skew `isMeaningfulTime` allows for another computer's fast clock. */
+const MEANINGFUL_FUTURE_SKEW_MS = 86_400_000;
+
 /** When this tab sent a message, by its client_msg_id, still known after a reload (lib/own-sends.ts). */
 type SentAt = (id: string) => number | undefined;
 
-/** When a line was written: for `placeFailed`, prefers this page's send time then server time with clock slack;
- *  when `meaningful` is true (`placeUndelivered`, #38509), uses only meaningful server timestamps (no sentinels). */
+/** When a line was written: a message this tab sent is taken at its own send time (no clock slack), for both
+ *  `placeFailed` and `placeUndelivered` (#43886). Otherwise `placeFailed` parses the server time with clock slack,
+ *  while `meaningful` (`placeUndelivered`, #38509) uses only meaningful server timestamps (no sentinels). */
 function lineAt(line: ChatLine, sentAt?: SentAt, meaningful?: boolean): number | undefined {
   if (line.kind === "supervision") return line.lines.map((l) => lineAt(l, sentAt, meaningful)).find((at) => at !== undefined);
-  if (!meaningful && line.kind === "segment") {
+  if (line.kind === "segment") {
     const id = line.seg.user?.client_msg_id;
     const mine = id ? written.get(id) ?? sentAt?.(id) : undefined;
     if (mine !== undefined) return mine;
@@ -291,22 +295,34 @@ export interface UndeliveredPlacement {
  * timeline placement. Active `state === "waiting"` entries always stay anchored in `rest` at the bottom.
  *
  * Each terminal failure with a parseable `at` timestamp is placed immediately before the first chronologically later
- * line (using the same two-minute `CLOCK_SLACK_MS` fallback as `placeFailed` and Android `placeUndelivered`).
+ * line (using the same two-minute `CLOCK_SLACK_MS` fallback as `placeFailed` and Android `placeUndelivered`). A line this
+ * tab sent is anchored at its own send time via `sentAt` (or the `written` map), matching `placeFailed`, so a local echo
+ * without a server timestamp or one sent just after the failure still follows it (#43886).
  * Terminal failures older than `historyFrom - CLOCK_SLACK_MS` while older history remains unloaded are omitted (same
- * window rule as `placeFailed`) and return in chronological position once older pages load. Terminal failures with no
- * newer line or without a parseable timestamp stay safely in `rest`.
+ * window rule as `placeFailed`) and return in chronological position once older pages load. An invalid `historyFrom`
+ * (a far-future sentinel or a clock more than a day ahead, per `isMeaningfulTime`) applies no cutoff, so real failures
+ * stay visible. Terminal failures with no newer line or without a parseable timestamp stay safely in `rest`.
  */
 export function placeUndelivered(
   lines: readonly ChatLine[],
   list: readonly UndeliveredMessage[],
   historyFrom?: number,
+  sentAt?: SentAt,
 ): UndeliveredPlacement {
   const before = new Map<string, UndeliveredMessage[]>();
-  const cutoff = Number.isFinite(historyFrom) && historyFrom! >= MEANINGFUL_SINCE_MS ? historyFrom! - CLOCK_SLACK_MS : undefined;
+  // Validate the numeric boundary with the same bounds as isMeaningfulTime: a far-future sentinel or a clock more than
+  // a day ahead is unknown, so it applies no cutoff instead of dropping every real failure (#43886). The comparisons
+  // also reject NaN and Infinity without an extra finite check.
+  const cutoff =
+    typeof historyFrom === "number" &&
+    historyFrom >= MEANINGFUL_SINCE_MS &&
+    historyFrom <= Date.now() + MEANINGFUL_FUTURE_SKEW_MS
+      ? historyFrom - CLOCK_SLACK_MS
+      : undefined;
   const rows = list.map((m) => ({ m, at: m.state === "failed" && isMeaningfulTime(m.at) ? Date.parse(m.at) : undefined, out: false }));
   const terminal = rows.filter((r): r is { m: UndeliveredMessage; at: number; out: boolean } => r.at !== undefined).sort((a, b) => a.at - b.at);
   if (terminal.length) {
-    const after = lines.flatMap((l) => { const at = lineAt(l, undefined, true); return at === undefined ? [] : [{ id: l.id, at }]; });
+    const after = lines.flatMap((l) => { const at = lineAt(l, sentAt, true); return at === undefined ? [] : [{ id: l.id, at }]; });
     for (const r of terminal) {
       if (cutoff !== undefined && r.at < cutoff) { r.out = true; continue; }
       const anchor = after.find((l) => l.at > r.at);

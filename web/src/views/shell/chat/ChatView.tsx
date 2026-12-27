@@ -4206,8 +4206,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // selected anchor and orphan its failed bubble (docs/SUPER_RULES.md Rule 5).
   const { placed, placedUndelivered, failedAnchorIds } = useMemo(() => {
     const visibleLines = assistant ? assistantLines.flatMap((d) => (d.kind === "chat" ? [d.line] : [])) : lines;
-    const nextPlaced = placeFailed(visibleLines, unanchored ? outboxWhileLoading(visibleOutbox) : visibleOutbox, historyFrom, (id) => ownSend(`${mid}/${sid}`, id)?.at);
-    const nextUndelivered = placeUndelivered(visibleLines, detached || viewingHistory ? [] : unanchored ? keptUndelivered.filter((m) => m.state !== "failed") : keptUndelivered, historyFrom);
+    const sentAt = (id: string) => ownSend(`${mid}/${sid}`, id)?.at;
+    const nextPlaced = placeFailed(visibleLines, unanchored ? outboxWhileLoading(visibleOutbox) : visibleOutbox, historyFrom, sentAt);
+    const nextUndelivered = placeUndelivered(visibleLines, detached || viewingHistory ? [] : unanchored ? keptUndelivered.filter((m) => m.state !== "failed") : keptUndelivered, historyFrom, sentAt);
     return {
       placed: nextPlaced,
       placedUndelivered: nextUndelivered,
