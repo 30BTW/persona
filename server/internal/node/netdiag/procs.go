@@ -170,9 +170,12 @@ func parsePS(b []byte) []process {
 			continue
 		}
 		kib, err1 := strconv.ParseInt(f[1], 10, 64)
-		cpu, err2 := strconv.ParseFloat(strings.Replace(f[2], ",", ".", 1), 64)
-		if err1 != nil || err2 != nil || math.IsNaN(cpu) || math.IsInf(cpu, 0) || cpu < 0 {
+		if err1 != nil {
 			continue
+		}
+		var cpuPtr *float64
+		if cpu, err2 := strconv.ParseFloat(strings.Replace(f[2], ",", ".", 1), 64); err2 == nil && !math.IsNaN(cpu) && !math.IsInf(cpu, 0) && cpu >= 0 {
+			cpuPtr = &cpu
 		}
 		// The comm column starts after the third field's text.
 		rest := line
@@ -203,7 +206,7 @@ func parsePS(b []byte) []process {
 		default:
 			rss = kib << 10
 		}
-		out = append(out, process{name: name, rss: rss, cpu: &cpu})
+		out = append(out, process{name: name, rss: rss, cpu: cpuPtr})
 	}
 	return out
 }

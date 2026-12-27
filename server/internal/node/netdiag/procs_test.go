@@ -154,7 +154,8 @@ func TestParsePSUnicodeWhitespaceNonFiniteCPUAndRSSBounds(t *testing.T) {
 		"104 1024 +Inf /bin/infproc\n" +
 		"105 1024 -1.0 /bin/negcpu\n" +
 		"106 -512 0.5 /bin/negrss\n" +
-		"107 9007199254740992 0.5 /bin/hugerss\n")
+		"107 9007199254740992 0.5 /bin/hugerss\n" +
+		"108 1024 - /bin/dashcpu\n")
 	got := parsePS(out)
 	byName := map[string]process{}
 	for _, p := range got {
@@ -166,9 +167,9 @@ func TestParsePSUnicodeWhitespaceNonFiniteCPUAndRSSBounds(t *testing.T) {
 	if p, ok := byName["helper"]; !ok || p.rss != 4096<<10 || p.cpu == nil || *p.cpu != 2.0 {
 		t.Fatalf("helper with vertical whitespace = %+v (ok=%v)", p, ok)
 	}
-	for _, rejected := range []string{"nanproc", "infproc", "negcpu"} {
-		if _, ok := byName[rejected]; ok {
-			t.Fatalf("non-finite or negative CPU line %q should be rejected, got %+v", rejected, byName[rejected])
+	for _, retained := range []string{"nanproc", "infproc", "negcpu", "dashcpu"} {
+		if p, ok := byName[retained]; !ok || p.rss != 1024<<10 || p.cpu != nil {
+			t.Fatalf("invalid CPU line %q should be retained with unknown (nil) CPU, got %+v (ok=%v)", retained, p, ok)
 		}
 	}
 	if p, ok := byName["negrss"]; !ok || p.rss != 0 {
@@ -240,11 +241,14 @@ func TestProcessDiagnosticsProperties(t *testing.T) {
 			rapid.Just(int64(math.MaxInt64>>10)+1),
 			rapid.Just(int64(math.MaxInt64)),
 		).Draw(rt, "rss")
-		cpuStr := rapid.SampledFrom([]string{"0.0", "12.5", "1,5", "NaN", "Inf", "+Inf", "-Inf", "-2.5", "1e308"}).Draw(rt, "cpuStr")
+		cpuStr := rapid.SampledFrom([]string{"0.0", "12.5", "1,5", "NaN", "Inf", "+Inf", "-Inf", "-2.5", "-", "1e308"}).Draw(rt, "cpuStr")
 		comm := rapid.SampledFrom([]string{"/usr/bin/claude", "/Applications/A B/helper", "-zsh", "node"}).Draw(rt, "comm")
 		line := fmt.Sprintf("%d%s%d%s%s%s%s\n", pid, ws, rss, ws, cpuStr, ws, comm)
 
 		procs := parsePS([]byte(line))
+		if len(procs) != 1 {
+			rt.Fatalf("parsePS(%q) returned %d processes, want 1", line, len(procs))
+		}
 		for _, p := range procs {
 			if p.rss < 0 {
 				rt.Fatalf("negative RSS %d from %q", p.rss, line)
