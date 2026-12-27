@@ -245,9 +245,9 @@ describe("conversation tasks in the header", () => {
     expect(getPanel()).toMatchObject({ kind: "conversation-tasks", mid: "hub", sid: "c1" });
   });
 
-  it("folds the unloaded conversation's entry on a phone viewport while keeping desktop regular when a column narrows below 640 px", async () => {
-    media.phone = true;
-    media.headerWidth = 390;
+  it("folds the unloaded conversation's entry at 639 px in a desktop window", async () => {
+    media.phone = false;
+    media.headerWidth = 639;
     chooseManager(TASK_MANAGER);
     act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
     await flush();
@@ -257,15 +257,6 @@ describe("conversation tasks in the header", () => {
     act(() => tasksRow()!.click());
     await flush();
     expect(getPanel()).toEqual({ kind: "conversation-tasks", manager: TASK_MANAGER, mid: "mac", sid: "s1" });
-
-    // A narrow desktop chat column (e.g. side panel or split view open) stays in web:regular instead of flipping to phone.
-    act(() => { closePanel(); root.unmount(); });
-    root = createRoot(host);
-    media.phone = false;
-    media.headerWidth = 639;
-    act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
-    await flush();
-    expect(tasksButton()).not.toBeNull();
   });
 
   it("offers only the toolbar button at 640 px before the session is loaded", async () => {

@@ -1235,17 +1235,20 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
       ],
     };
 
-    // Desktop viewport (phone = false) with chat header narrowed to 550px by an open Git panel or split pane.
+    // Desktop viewport (phone = false) with chat header narrowed to 550px by an open Git panel or split pane:
+    // desktop-hidden entries stay hidden, while desktop-pinned entries not pinned on compact fold into More.
     media.phone = false;
     media.headerWidth = 550;
     act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
     await flush();
 
-    expect(toolbarButtonByLabel(t("chat-chatview.files"))).toBeTruthy();
-    expect(toolbarButtonByLabel(t("sidepanel.conversation_tasks"))).toBeTruthy();
+    expect(toolbarButtonByLabel(t("chat-chatview.files"))).toBeUndefined();
+    expect(toolbarButtonByLabel(t("sidepanel.conversation_tasks"))).toBeUndefined();
 
     await openMoreMenu();
     const desktopMore = allMenuLabels(true);
+    expect(desktopMore).toContain(t("chat-chatview.files"));
+    expect(desktopMore).toContain(t("sidepanel.conversation_tasks"));
     expect(desktopMore).not.toContain("Git");
     expect(desktopMore).not.toContain(t("chat-chatview.review_changes"));
     expect(desktopMore).not.toContain(t("chat-chatview.mute"));
@@ -1270,5 +1273,73 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     expect(phoneMore).toContain(t("chat-chatview.mute"));
     expect(phoneMore).toContain(t("chat-chatview.copy_session_id"));
     expect(phoneMore).toContain(t("chat-chatview.delete_chat"));
+  });
+
+  it("folds desktop pinned entries into More at 639px and exposes them at 640px without reviving desktop-hidden entries (#45099)", async () => {
+    applyCompleteSessions([agentSession], [], { features: [REVIEW_FEATURE] });
+    const regularResolved = [
+      { id: uIPlacementID(CONVERSATION_SESSION_OVERVIEW), visibility: "pinned" as const, source: "released" as const },
+      { id: uIPlacementID(CONVERSATION_FILES), visibility: "pinned" as const, source: "released" as const },
+      { id: uIPlacementID(CONVERSATION_TASKS), visibility: "pinned" as const, source: "released" as const },
+      { id: uIPlacementID(CONVERSATION_MUTE), visibility: "hidden" as const, source: "override" as const },
+      { id: uIPlacementID(CONVERSATION_GIT), visibility: "hidden" as const, source: "released" as const },
+      { id: uIPlacementID(CONVERSATION_REVIEW_CHANGES), visibility: "hidden" as const, source: "override" as const },
+      { id: uIPlacementID(CONVERSATION_COPY_SESSION_ID), visibility: "hidden" as const, source: "released" as const },
+      { id: uIPlacementID(CONVERSATION_DELETE), visibility: "hidden" as const, source: "override" as const },
+    ];
+    const compactResolved = [
+      { id: uIPlacementID(CONVERSATION_SESSION_OVERVIEW), visibility: "pinned" as const, source: "released" as const },
+      { id: uIPlacementID(CONVERSATION_FILES), visibility: "more" as const, source: "released" as const },
+      { id: uIPlacementID(CONVERSATION_TASKS), visibility: "more" as const, source: "released" as const },
+      { id: uIPlacementID(CONVERSATION_MUTE), visibility: "more" as const, source: "released" as const },
+      { id: uIPlacementID(CONVERSATION_GIT), visibility: "more" as const, source: "released" as const },
+      { id: uIPlacementID(CONVERSATION_REVIEW_CHANGES), visibility: "more" as const, source: "released" as const },
+      { id: uIPlacementID(CONVERSATION_COPY_SESSION_ID), visibility: "more" as const, source: "released" as const },
+      { id: uIPlacementID(CONVERSATION_DELETE), visibility: "more" as const, source: "released" as const },
+    ];
+    managed.value = {
+      ...makeSnapshot(),
+      resolved: [
+        { scope: uIPlacementScope("web:regular"), region_id: REGION, count_rule: "overflow", limit: 4, entries: regularResolved },
+        { scope: uIPlacementScope("web:compact"), region_id: REGION, count_rule: "overflow", limit: 4, entries: compactResolved },
+      ],
+    };
+
+    media.phone = false;
+    media.headerWidth = 639;
+    act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
+    await flush();
+    expect(toolbarButtonByLabel(t("chat-chatview.files"))).toBeUndefined();
+    expect(toolbarButtonByLabel(t("sidepanel.conversation_tasks"))).toBeUndefined();
+    await openMoreMenu();
+    const more639 = allMenuLabels(true);
+    expect(more639).toContain(t("chat-chatview.files"));
+    expect(more639).toContain(t("sidepanel.conversation_tasks"));
+    expect(more639).not.toContain("Git");
+    expect(more639).not.toContain(t("chat-chatview.review_changes"));
+    expect(more639).not.toContain(t("chat-chatview.mute"));
+    expect(more639).not.toContain(t("chat-chatview.copy_session_id"));
+    expect(more639).not.toContain(t("chat-chatview.delete_chat"));
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      root.unmount();
+    });
+    root = createRoot(host);
+    media.phone = false;
+    media.headerWidth = 640;
+    act(() => root.render(<ChatView mid="mac" sid="s1" inPage />));
+    await flush();
+    expect(toolbarButtonByLabel(t("chat-chatview.files"))).toBeTruthy();
+    expect(toolbarButtonByLabel(t("sidepanel.conversation_tasks"))).toBeTruthy();
+    await openMoreMenu();
+    const more640 = allMenuLabels(true);
+    expect(more640).not.toContain(t("chat-chatview.files"));
+    expect(more640).not.toContain(t("sidepanel.conversation_tasks"));
+    expect(more640).not.toContain("Git");
+    expect(more640).not.toContain(t("chat-chatview.review_changes"));
+    expect(more640).not.toContain(t("chat-chatview.mute"));
+    expect(more640).not.toContain(t("chat-chatview.copy_session_id"));
+    expect(more640).not.toContain(t("chat-chatview.delete_chat"));
   });
 });

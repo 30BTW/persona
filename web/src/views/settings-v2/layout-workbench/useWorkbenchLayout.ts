@@ -14,7 +14,7 @@ import {
 } from "../../../lib/ui-placements-client";
 import { usePublicUIPlacementsCapabilities } from "../../../lib/ui-placements-plan";
 import type { UIPlacementEdit } from "../../../lib/ui-placements-edits";
-import { scopeLayers, type UIPlacementFormFactor } from "../../../lib/ui-placements-projection";
+import { scopeLayers } from "../../../lib/ui-placements-projection";
 import type { UIPlacementRevision, UIPlacementScope } from "../../../lib/ui-placements-wire";
 import { applyOptimisticPlacementEdits, hasRecommendedPrivateSavedPrompts, resolvePrivateSavedPromptsRegion } from "../interface-layout-model";
 import { useWorkbenchEntryAvailability } from "./module-gating";
@@ -42,12 +42,6 @@ export function withPendingEdits(snapshot: PublicPlacements, previews: readonly 
         : shown,
     snapshot,
   );
-}
-
-function formFactorForScope(scope: UIPlacementScope, fallback: UIPlacementFormFactor): UIPlacementFormFactor {
-  if (scope === "compact" || scope.endsWith(":compact")) return "compact";
-  if (scope === "regular" || scope.endsWith(":regular")) return "regular";
-  return fallback;
 }
 
 export function useWorkbenchLayout(
@@ -112,7 +106,7 @@ export function useWorkbenchLayout(
     },
     [availabilityKey, displaySnapshot, isEntryAvailable],
   );
-  const projected = projectScope(effectiveScope, formFactorForScope(effectiveScope, formFactor));
+  const projected = projectScope(effectiveScope, formFactor);
   const projection = useMemo(
     () => withNavigationPreferences(projected, overviewPrefs, sidebarNavModified, localDirectionBadge, advancedOptions),
     [projected, overviewPrefs, sidebarNavModified, localDirectionBadge, advancedOptions],

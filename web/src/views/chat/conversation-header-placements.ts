@@ -352,9 +352,10 @@ function toHeaderAction({ id, variant: _variant, ...action }: ChatHeaderOfferedA
 }
 
 export function resolveConversationHeaderPlacements(
-  widthOrFormFactor: number | UIPlacementFormFactor,
+  logicalWidth: number,
   offered: readonly ChatHeaderOfferedAction[],
   projected?: ProjectedConversationHeader,
+  viewportFormFactor?: UIPlacementFormFactor,
 ): {
   compact: boolean;
   toolbar: ChatHeaderAction[];
@@ -364,40 +365,58 @@ export function resolveConversationHeaderPlacements(
   /** Placement IDs explicitly projected or bundled as hidden (omitted from both toolbar and More). */
   hiddenIds: ReadonlySet<PlacementID>;
 } {
-  // Keep the 640 px breakpoint when a numeric width is passed directly; live hosts pass their viewport form factor.
-  const compact = typeof widthOrFormFactor === "string"
-    ? widthOrFormFactor === "compact"
-    : widthOrFormFactor > 0 && widthOrFormFactor < 640;
-  const formFactor: UIPlacementFormFactor = compact ? "compact" : "regular";
+  // Window form factor chooses which placement settings apply; a <640 px header only folds exposed actions into More.
+  const narrowHeader = logicalWidth > 0 && logicalWidth < 640;
+  const formFactor: UIPlacementFormFactor = viewportFormFactor ?? (narrowHeader ? "compact" : "regular");
+  const compact = formFactor === "compact" || narrowHeader;
   const offeredById = new Map<PlacementID, ChatHeaderAction>();
   for (const item of offered) {
     if (!isHeaderPlacementID(item.id)) continue;
     if (compact && item.id === CONVERSATION_CHAT_WIDTH) continue;
     offeredById.set(item.id, toHeaderAction(item));
   }
-  const bucket = projected?.[formFactor];
-  const resolve = (limit?: number) => resolveRegionPlacements(
-    undefined,
-    formFactor,
-    asReleasedBy(releasedConversationHeaderSpec(BUNDLED_HEADER_ORDER, bundledHeaderVisibility, formFactor), bucket?.released),
-    {
-      resolvedRegion: bucket?.resolved && limit !== undefined ? { ...bucket.resolved, limit } : bucket?.resolved,
-      bucket: bucket ? { region_id: region, entries: bucket.entries, limit: limit ?? bucket.limit } : undefined,
-      entriesPreFiltered: true,
-      isAvailable: (id) => offeredById.has(id),
-    },
-  );
-  let applied = resolve();
-  const transient = [...offeredById].filter(([id, action]) => action.transient && applied.byId.get(id)?.visibility === "pinned").length;
-  if (transient && applied.limit) applied = resolve(applied.limit + transient);
+  const resolveFor = (targetFormFactor: UIPlacementFormFactor, available: ReadonlyMap<PlacementID, ChatHeaderAction>) => {
+    const bucket = projected?.[targetFormFactor];
+    const resolve = (limit?: number) => resolveRegionPlacements(
+      undefined,
+      targetFormFactor,
+      asReleasedBy(releasedConversationHeaderSpec(BUNDLED_HEADER_ORDER, bundledHeaderVisibility, targetFormFactor), bucket?.released),
+      {
+        resolvedRegion: bucket?.resolved && limit !== undefined ? { ...bucket.resolved, limit } : bucket?.resolved,
+        bucket: bucket ? { region_id: region, entries: bucket.entries, limit: limit ?? bucket.limit } : undefined,
+        entriesPreFiltered: true,
+        isAvailable: (id) => available.has(id),
+      },
+    );
+    let applied = resolve();
+    const transient = [...available].filter(([id, action]) => action.transient && applied.byId.get(id)?.visibility === "pinned").length;
+    if (transient && applied.limit) applied = resolve(applied.limit + transient);
+    return applied;
+  };
 
-  const toolbar: ChatHeaderAction[] = applied.pinned.map((id) => {
+  const applied = resolveFor(formFactor, offeredById);
+  let pinnedIds = applied.pinned;
+  let moreIds = applied.more;
+  if (formFactor === "regular" && narrowHeader) {
+    const pinnedAvailable = new Map(applied.pinned.map((id) => [id, offeredById.get(id)!]));
+    const compactPinned = new Set(resolveFor("compact", pinnedAvailable).pinned);
+    const kept: PlacementID[] = [];
+    const folded: PlacementID[] = [];
+    for (const id of applied.pinned) {
+      if (compactPinned.has(id)) kept.push(id);
+      else folded.push(id);
+    }
+    pinnedIds = kept;
+    moreIds = [...folded, ...applied.more];
+  }
+
+  const toolbar: ChatHeaderAction[] = pinnedIds.map((id) => {
     const action = offeredById.get(id)!;
     const variant = normalizeConversationHeaderVariant(id, applied.byId.get(id)?.variant);
     return variant === "icon-label" ? { ...action, variant: "icon-label" } : action;
   });
-  const overflow: ChatHeaderAction[] = applied.more.map((id) => offeredById.get(id)!);
-  const overflowIds = new Set<PlacementID>(applied.more);
+  const overflow: ChatHeaderAction[] = moreIds.map((id) => offeredById.get(id)!);
+  const overflowIds = new Set<PlacementID>(moreIds);
   const hiddenIds = new Set<PlacementID>(applied.hidden);
 
   return { compact, toolbar, overflow, overflowIds, hiddenIds };

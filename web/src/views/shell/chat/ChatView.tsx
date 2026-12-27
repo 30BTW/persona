@@ -7168,11 +7168,24 @@ export const Header = memo(function Header({
   const layout = useLayout();
   const narrow = useMedia(NARROW);
   const phone = useMedia(PHONE);
+  const headerRef = useRef<HTMLElement>(null);
+  const [logicalWidth, setLogicalWidth] = useState(0);
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const measure = () => setLogicalWidth(header.offsetWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(header, { box: "border-box" });
+    return () => observer.disconnect();
+  }, []);
   const publicPlacements = usePublicUIPlacements();
   const projectedPlacements = useMemo(() => publicPlacements &&
     projectConversationHeaderPlacements(publicPlacements.layout, publicPlacements.recommendation, publicPlacements.effective, resolvedRegionsOf(publicPlacements)), [publicPlacements]);
   // A rail and a phone drawer have no assistant head beside the page. Older hubs have a product head instead.
   const headBesidePage = !narrow && sidebarShown(layout) && !sidebarRail(layout) && identity !== null;
+  const compactHeaderWidth = logicalWidth > 0 && logicalWidth < 640;
   const headerForm = phone ? "compact" : "regular";
   const projected = projectedPlacements?.[headerForm];
   const fixed = projected?.fixed ?? bundledFixedHeader;
@@ -7742,7 +7755,7 @@ export const Header = memo(function Header({
       onSelect: () => setDirectionHandoffOpen(true),
     });
   }
-  const widthControl = chatWidthControl.useModule(!phone && Boolean(projectedPlacements?.regular.entries.some(
+  const widthControl = chatWidthControl.useModule(!phone && !compactHeaderWidth && Boolean(projectedPlacements?.regular.entries.some(
     (entry) => entry.id === CONVERSATION_CHAT_WIDTH && entry.visibility !== "hidden",
   )));
   const chatWidth = useSyncExternalStore(subscribeLook, () => widthControl?.chatWidth(), () => undefined);
@@ -7753,9 +7766,10 @@ export const Header = memo(function Header({
     offeredHeaderActions = offeredHeaderActions.filter((a) => a.id !== CONVERSATION_SHARE && a.id !== CONVERSATION_PIN && a.id !== CONVERSATION_MUTE);
   }
   const { toolbar, overflow, overflowIds } = resolveConversationHeaderPlacements(
-    headerForm,
+    logicalWidth,
     offeredHeaderActions,
     projectedPlacements,
+    headerForm,
   );
   for (const a of toolbar) {
     if (a.key !== CONVERSATION_GROUP) a.onSelect = withUse(a.key, a.onSelect, false, headerForm);
@@ -7985,7 +7999,7 @@ export const Header = memo(function Header({
           <FormerMainMenuLoader manager={session?.manager} currentMainId={session?.session_id} scope={formerScope} onChange={setFormerMainMenu} />
         </Suspense>
       )}
-      <header data-chat-header className={cx(
+      <header ref={headerRef} data-chat-header className={cx(
         "@container relative z-20 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-3 backdrop-blur-md sm:px-4",
         Boolean(topCenter) && "max-sm:h-auto max-sm:flex-wrap max-sm:gap-y-3 max-sm:py-3",
       )}>

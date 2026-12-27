@@ -193,11 +193,12 @@ export function ChatScene({
   const shown = (entry: ReturnType<typeof entryOf>) => isEntryShown(entry, showHidden);
 
   const header = resolveConversationHeaderPlacements(
-    formFactor,
+    chatLogicalWidth,
     chatHeaderRegion.items.flatMap(({ item }) => isHeaderPlacementID(item.id)
       ? [{ id: item.id, label: t(item.titleKey), icon: item.icon, onSelect: () => {} }]
       : []),
     chatHeaderRegion.headerPlacements,
+    formFactor,
   );
   const headerItem = (id: string) => entryOf(chatHeaderRegion, id)!;
   const headerOverflowMenuItems: MenuItem[] = groupAssistantMenu(makeMenuItems(
