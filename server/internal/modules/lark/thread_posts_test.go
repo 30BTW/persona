@@ -5,11 +5,43 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botcard"
 )
+
+type topicDeliveryCall struct {
+	todoID, chatID, threadID, anchor, key, text string
+	err                                         error
+}
+
+type topicDeliveryHost struct {
+	*Service
+	mu    sync.Mutex
+	calls []topicDeliveryCall
+}
+
+func (h *topicDeliveryHost) DeliverTopicLine(_ context.Context, todoID, chatID, threadID, anchor, key, text string, send func() error) error {
+	err := send()
+	h.mu.Lock()
+	h.calls = append(h.calls, topicDeliveryCall{
+		todoID: todoID, chatID: chatID, threadID: threadID,
+		anchor: anchor, key: key, text: text, err: err,
+	})
+	h.mu.Unlock()
+	return err
+}
+
+func (h *topicDeliveryHost) snapshot() []topicDeliveryCall {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]topicDeliveryCall, len(h.calls))
+	copy(out, h.calls)
+	return out
+}
 
 // An agent with no name is "an agent", not two spaces.
 func TestThreadPostTextWithoutAnAgentName(t *testing.T) {
@@ -149,6 +181,8 @@ func TestThreadPostFallsBackToVisibleAnchor(t *testing.T) {
 				return map[string]any{"message_id": "om_line"}, nil
 			})
 			s := newTestService(t, f)
+			rec := &topicDeliveryHost{Service: s}
+			s.layer = New(rec, given(s))
 			s.th().bound["todo_1"] = [2]string{testChat, testThread}
 			ctx := context.Background()
 			s.chat().rememberTopicMessage(ctx, testChat, testThread, "om_visible")
@@ -174,8 +208,43 @@ func TestThreadPostFallsBackToVisibleAnchor(t *testing.T) {
 			if got := s.chat().topicMessage(ctx, testChat, testThread); got != "om_visible" {
 				t.Fatalf("promoted anchor = %q, want om_visible", got)
 			}
+			// Fallback retries inside a single DeliverTopicLine call so one logical topic post
+			// creates and settles one outbound commitment under the base key (no orphan intent).
+			deliveries := rec.snapshot()
+			if len(deliveries) != 1 || deliveries[0].key != firstUUID || deliveries[0].anchor != "om_bad" || deliveries[0].err != nil {
+				t.Fatalf("DeliverTopicLine calls = %+v, want 1 settled call for base key %q", deliveries, firstUUID)
+			}
 		})
 	}
+
+	t.Run("invisible_230050_without_fallback_returns_rejection_once", func(t *testing.T) {
+		f, _ := feishuHub("ou_a", time.Unix(100, 0))
+		f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
+			return FeishuStatus{Ready: true, Enabled: true, Chats: []string{testChat}}, nil
+		})
+		f.answerApp(AppFeishu, FeishuText, func(json.RawMessage) (any, error) {
+			return nil, fmt.Errorf("feishu reply: 230050 The message is invisible to the operator")
+		})
+		s := newTestService(t, f)
+		rec := &topicDeliveryHost{Service: s}
+		s.layer = New(rec, given(s))
+		s.th().bound["todo_1"] = [2]string{testChat, testThread}
+		ctx := context.Background()
+		s.chat().rememberTopicMessage(ctx, testChat, testThread, "om_bad")
+		s.layer.ThreadPost("todo_1", assistantwire.ThreadEvent{Kind: assistantwire.ThreadTodoDone})
+		s.fireLater()
+
+		if lines := f.appParams(AppFeishu, FeishuText); len(lines) != 1 {
+			t.Fatalf("FeishuText calls = %d, want 1 when no fallback exists", len(lines))
+		}
+		if got := s.chat().topicMessage(ctx, testChat, testThread); got != "" {
+			t.Fatalf("unusable anchor was kept: %q", got)
+		}
+		deliveries := rec.snapshot()
+		if len(deliveries) != 1 || botcard.ErrorCode(deliveries[0].err) != 230050 {
+			t.Fatalf("DeliverTopicLine calls = %+v, want 1 call returning 230050", deliveries)
+		}
+	})
 
 	t.Run("non_anchor_error_230002_does_not_retry", func(t *testing.T) {
 		f, _ := feishuHub("ou_a", time.Unix(100, 0))

@@ -155,16 +155,15 @@ func (s core) threadFlush(id string) {
 	// Its own key for every line: the reply's usual key is made of the parent and the words, so two lines that read the
 	// same (two finished turns) under one anchor would be one to Feishu, and the second silently dropped.
 	key := s.threadPostKey(id)
-	_, _, err = formats.RetryTopicAnchor(anchor, key,
-		func(replyTo, uuid string, _ bool) (struct{}, error) {
-			return struct{}{}, s.h.DeliverTopicLine(ctx, id, chatID, threadID, replyTo, uuid, text, func() error {
-				return s.appCall(ctx, assistantwire.FeishuText, targetParams(to, map[string]any{"reply_to": replyTo, "text": text, "uuid": uuid}), nil)
-			})
-		},
-		botcard.ErrorCode,
-		func(bad string) { s.forgetTopicMessage(ctx, chatID, threadID, bad) },
-		func(exclude string) string { return s.nextTopicAnchor(ctx, chatID, threadID, exclude) },
-	)
+	err = s.h.DeliverTopicLine(ctx, id, chatID, threadID, anchor, key, text, func() error {
+		_, _, retryErr := formats.RetryTopicAnchor(anchor, key, func(replyTo, uuid string, _ bool) (struct{}, error) {
+			return struct{}{}, s.appCall(ctx, assistantwire.FeishuText, targetParams(to, map[string]any{"reply_to": replyTo, "text": text, "uuid": uuid}), nil)
+		}, botcard.ErrorCode,
+			func(bad string) { s.forgetTopicMessage(ctx, chatID, threadID, bad) },
+			func(exclude string) string { return s.nextTopicAnchor(ctx, chatID, threadID, exclude) },
+		)
+		return retryErr
+	})
 	switch {
 	case err == nil:
 	case botcard.RecipientInvalid(err):

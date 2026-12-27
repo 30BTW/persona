@@ -136,7 +136,7 @@ func outboundDefinitelyRejected(err error) bool {
 			return rejected
 		}
 	}
-	return botcard.Refused(err) || botcard.ChatRefused(err) || botcard.MessageGone(err) || botcard.RateLimited(err)
+	return botcard.Refused(err) || botcard.ChatRefused(err) || botcard.MessageGone(err) || botcard.RateLimited(err) || botcard.ErrorCode(err) == 230050
 }
 
 // Remove only the fresh intent belonging to this rejected attempt. If the
