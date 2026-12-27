@@ -306,7 +306,7 @@ func unwrappedNumber(text string) string {
 }
 
 // TypedAnswerKinds are the kinds of card ReadAnswer takes a channel's text answer for: what an owner's message in a
-// channel may answer (the hub's owner action for the message, extmgr issueMessageAction).
+// channel may answer (the hub's owner action for the message, extmgr/owneraction Ledger.Message).
 var TypedAnswerKinds = []string{proto.IxPermission, proto.IxPlan, proto.IxScreen, proto.IxQuestion}
 
 // ReadAnswer reads text as the answer to a: the resolution once complete (done), or what to say in l when text does

@@ -614,7 +614,7 @@ func (h *Manager) botMessage(ev botcard.MessageEvent, raw json.RawMessage, since
 	// for server-owned permission proposals. It never broadens legacy typed
 	// answers to plans, permissions or terminal dialogs.
 	content := botcard.ParseContent(msg.MessageType, msg.Content, msg.Mentions)
-	action := h.issueOwnerReplyAction(channel.Feishu, assistantwire.OwnerApprovalProof{
+	action := h.chans.in.actions.Reply(channel.Feishu, assistantwire.OwnerApprovalProof{
 		MessageID: msg.MessageID, ParentID: msg.ParentID, ChatID: msg.ChatID, Text: content.Text,
 	})
 	h.handToAssistant(api, ev, raw, action, "", since, pass, false)
@@ -711,7 +711,7 @@ func (h *Manager) botCardAction(ctx context.Context, source botport.Client, appI
 	// The owner pressed it (checked here): the assistant answers the card with this, once (interactions.resolve).
 	action := ""
 	if a.Str("a") == "ix" && a.Str("id") != "" {
-		action = h.issueOwnerAction(channel.Feishu, a.Str("id"))
+		action = h.chans.in.actions.Press(channel.Feishu, a.Str("id"))
 	}
 	var out json.RawMessage
 	// Feishu waits 3 s: share one callbackDeadline across cardChat and the assistant call. Only the actions that need

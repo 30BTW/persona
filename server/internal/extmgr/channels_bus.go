@@ -86,7 +86,7 @@ func (h *Manager) channelsAppCall(ctx context.Context, p assistantwire.AppCall) 
 			}
 			expected := assistantwire.OwnerApprovalProof{MessageID: a.MessageID, ParentID: a.ParentID, ChatID: a.ChatID, Text: a.Text}
 			var proof assistantwire.OwnerApprovalProof
-			proof, err = h.takeOwnerApproval(a.Action, a.Channel, strings.TrimSpace(a.InteractionID), a.Kind, expected)
+			proof, err = h.chans.in.actions.TakeApproval(a.Action, a.Channel, strings.TrimSpace(a.InteractionID), a.Kind, expected)
 			if err == nil {
 				out = map[string]any{"owner_approval_proof": proof}
 			}
@@ -94,7 +94,7 @@ func (h *Manager) channelsAppCall(ctx context.Context, p assistantwire.AppCall) 
 			// The assistant answers a card from a channel only with the owner's action handed over with that press or
 			// message in that channel (a card's for that card, a message's for a kind it takes typed), once
 			// (fleet_routes.go channelResolve there; kind is the queue's).
-			err = h.takeOwnerAction(a.Action, a.Channel, strings.TrimSpace(a.InteractionID), a.Kind, a.CreatedAt)
+			err = h.chans.in.actions.Take(a.Action, a.Channel, strings.TrimSpace(a.InteractionID), a.Kind, a.CreatedAt)
 			if err == nil && a.Clarify {
 				out = map[string]any{"clarification_proof": h.clarificationProofs.issue(question)}
 			} else {
