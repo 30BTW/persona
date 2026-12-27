@@ -287,8 +287,12 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, w
 		if err != nil {
 			if c.ratesLow() || !isPermanentDetailError(err) {
 				moreDetails = true
+			} else {
+				// Skip unchanged notifications on permanent detail refusals so they
+				// cannot keep consuming the detail budget; a newer updated_at retries.
+				seen[n.ID] = stamp
 			}
-			continue // read again next time
+			continue
 		}
 		thing.Thread, thing.Kind, thing.Label = thread, kind, label
 		if thing.Last == "" { // describe's newest comment or review names a PR's or issue's move; else the notification
@@ -390,7 +394,11 @@ func isPermanentDetailError(err error) bool {
 	if err == nil || archive.RateLimited(nil, err) {
 		return false
 	}
-	_, rest, ok := strings.Cut(err.Error(), ": ")
+	msg := err.Error()
+	if !strings.HasPrefix(msg, "GitHub ") {
+		return false
+	}
+	_, rest, ok := strings.Cut(msg, ": ")
 	if !ok {
 		return false
 	}
@@ -401,6 +409,7 @@ func isPermanentDetailError(err error) bool {
 	}
 	return code >= 400 && code < 500 &&
 		code != http.StatusUnauthorized &&
+		code != http.StatusProxyAuthRequired &&
 		code != http.StatusRequestTimeout &&
 		code != http.StatusTooManyRequests
 }
