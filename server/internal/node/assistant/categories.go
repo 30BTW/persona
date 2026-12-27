@@ -110,7 +110,11 @@ func WriteCategoriesFile(path, value string, known bool) error {
 	if err := os.WriteFile(tmp, []byte(value+"\n"), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // RemoveCategoriesFile removes the file of a process that ended; "" is a process without one.

@@ -1,6 +1,8 @@
 package assistant
 
 import (
+	"errors"
+	"maps"
 	"sync"
 	"time"
 
@@ -26,22 +28,25 @@ func W122NewWindowCatalog() *w122WindowCatalog {
 // error is returned alongside the (possibly nil) windows so the node can log.
 func (c *w122WindowCatalog) Windows(key string, now time.Time, ttl time.Duration, load func() ([]byte, error)) (map[string]int, error) {
 	c.mu.Lock()
-	if at, ok := c.at[key]; ok && now.Sub(at) < ttl {
-		w := c.got[key]
+	if at, ok := c.at[key]; ok && !now.Before(at) && now.Sub(at) < ttl {
+		w := maps.Clone(c.got[key])
 		c.mu.Unlock()
 		return w, nil
 	}
 	c.mu.Unlock()
+	if load == nil {
+		return nil, errors.New("assistant: nil codex window loader")
+	}
 	var windows map[string]int
 	out, err := load()
 	if err == nil {
 		windows, err = assistantrecovery.CodexWindows(out)
 	}
 	c.mu.Lock()
-	if len(c.at) > 64 {
+	if c.at == nil || len(c.at) > 64 {
 		c.at, c.got = map[string]time.Time{}, map[string]map[string]int{}
 	}
-	c.at[key], c.got[key] = now, windows
+	c.at[key], c.got[key] = now, maps.Clone(windows)
 	c.mu.Unlock()
 	return windows, err
 }

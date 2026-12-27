@@ -37,8 +37,13 @@ func SpaceSystemDenyRules(cwd string) []string {
 			addRoot(logicalSpaceRoot(cwd, realCwd, realRoot))
 		}
 	}
-	var rules []string
+	dirs := make([]string, 0, len(roots))
 	for dir := range roots {
+		dirs = append(dirs, dir)
+	}
+	slices.Sort(dirs)
+	var rules []string
+	for _, dir := range dirs {
 		p := filepath.ToSlash(dir)
 		if p == "" {
 			continue

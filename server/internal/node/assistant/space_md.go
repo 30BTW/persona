@@ -145,8 +145,12 @@ func backupSpaceMD(dir, old string, now func() time.Time) error {
 	var path string
 	for {
 		path = filepath.Join(hist, "SPACE-"+t.Format("20060102T150405.000000000Z")+".md")
-		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		_, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
 			break
+		}
+		if err != nil {
+			return err
 		}
 		t = t.Add(time.Nanosecond) // the names sort in time order: never two of one name
 	}
