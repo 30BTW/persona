@@ -7168,25 +7168,13 @@ export const Header = memo(function Header({
   const layout = useLayout();
   const narrow = useMedia(NARROW);
   const phone = useMedia(PHONE);
-  const headerRef = useRef<HTMLElement>(null);
-  const [logicalWidth, setLogicalWidth] = useState(0);
-  useLayoutEffect(() => {
-    const header = headerRef.current;
-    if (!header) return;
-    const measure = () => setLogicalWidth(header.offsetWidth);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(header, { box: "border-box" });
-    return () => observer.disconnect();
-  }, []);
   const publicPlacements = usePublicUIPlacements();
   const projectedPlacements = useMemo(() => publicPlacements &&
     projectConversationHeaderPlacements(publicPlacements.layout, publicPlacements.recommendation, publicPlacements.effective, resolvedRegionsOf(publicPlacements)), [publicPlacements]);
   // A rail and a phone drawer have no assistant head beside the page. Older hubs have a product head instead.
   const headBesidePage = !narrow && sidebarShown(layout) && !sidebarRail(layout) && identity !== null;
-  const compactHeaderWidth = logicalWidth > 0 && logicalWidth < 640;
-  const projected = projectedPlacements?.[compactHeaderWidth ? "compact" : "regular"];
+  const headerForm = phone ? "compact" : "regular";
+  const projected = projectedPlacements?.[headerForm];
   const fixed = projected?.fixed ?? bundledFixedHeader;
   const paneEyebrow = fixed.controls.has("panel-lead") && chrome?.eyebrow;
   const pageActions = !chrome && actions?.type === ChatHeaderContribution && fixed.controls.has(actions.props.source) && actions;
@@ -7261,7 +7249,6 @@ export const Header = memo(function Header({
     const m = executionMid ? s.machines.find((x) => x.id === executionMid) : undefined;
     return Boolean(fixed.controls.has("screen") && m && showsScreen(m) && standaloneOn(SCREEN_PAGE, s));
   });
-  const headerForm = compactHeaderWidth ? "compact" : "regular";
   const screenOpen = panel?.kind === "screen" && panel.mid === executionMid;
   const openScreen = () => {
     if (!executionMid) return;
@@ -7699,7 +7686,7 @@ export const Header = memo(function Header({
       pressed: muted,
       onSelect: () => { void flipMute(); },
     });
-    if (showFiles && (compactHeaderWidth || gitProjectedPinned)) {
+    if (showFiles && (phone || gitProjectedPinned)) {
       offeredHeaderActions.push({
         id: CONVERSATION_GIT,
         menuKey: "git",
@@ -7755,7 +7742,7 @@ export const Header = memo(function Header({
       onSelect: () => setDirectionHandoffOpen(true),
     });
   }
-  const widthControl = chatWidthControl.useModule(!compactHeaderWidth && Boolean(projectedPlacements?.regular.entries.some(
+  const widthControl = chatWidthControl.useModule(!phone && Boolean(projectedPlacements?.regular.entries.some(
     (entry) => entry.id === CONVERSATION_CHAT_WIDTH && entry.visibility !== "hidden",
   )));
   const chatWidth = useSyncExternalStore(subscribeLook, () => widthControl?.chatWidth(), () => undefined);
@@ -7766,7 +7753,7 @@ export const Header = memo(function Header({
     offeredHeaderActions = offeredHeaderActions.filter((a) => a.id !== CONVERSATION_SHARE && a.id !== CONVERSATION_PIN && a.id !== CONVERSATION_MUTE);
   }
   const { toolbar, overflow, overflowIds } = resolveConversationHeaderPlacements(
-    logicalWidth,
+    headerForm,
     offeredHeaderActions,
     projectedPlacements,
   );
@@ -7998,7 +7985,7 @@ export const Header = memo(function Header({
           <FormerMainMenuLoader manager={session?.manager} currentMainId={session?.session_id} scope={formerScope} onChange={setFormerMainMenu} />
         </Suspense>
       )}
-      <header ref={headerRef} data-chat-header className={cx(
+      <header data-chat-header className={cx(
         "@container relative z-20 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-3 backdrop-blur-md sm:px-4",
         Boolean(topCenter) && "max-sm:h-auto max-sm:flex-wrap max-sm:gap-y-3 max-sm:py-3",
       )}>

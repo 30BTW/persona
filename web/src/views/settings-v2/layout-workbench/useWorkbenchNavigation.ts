@@ -107,12 +107,6 @@ export function computeScopeMismatch(
     if (activeRegionId === "core/navigation.mobile-tab-bar" && editingViewport === "regular") {
       return { reason: "region", suggestedScope: scopeForPreview(previewHost, "compact") };
     }
-    if (
-      (activeRegionId.startsWith("core/navigation.sidebar") || activeRegionId === "core/usage.popover") &&
-      editingViewport === "compact"
-    ) {
-      return { reason: "region", suggestedScope: scopeForPreview(previewHost, "regular") };
-    }
     if (focusedItemId) {
       const found = getWorkbenchItem(focusedItemId);
       const restricted = found?.item.formFactors;
@@ -444,7 +438,7 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
   }, [fullscreen]);
 
   const syncCanvasToRegion = useCallback(
-    (regionId: string, opts?: { preserveItem?: boolean; surface?: WorkbenchSelectionSurface }) => {
+    (regionId: string, opts?: { preserveItem?: boolean; surface?: WorkbenchSelectionSurface; revealOnCanvas?: boolean }) => {
       const updateSelection = (targetRegionId: string) => {
         setRawSelection((cur) =>
           opts?.preserveItem && cur.regionId === targetRegionId
@@ -473,7 +467,7 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
       } else if (region.id === "core/navigation.sidebar-conversation-menu") {
         setScene("chat");
       } else if (region.id.startsWith("core/navigation.sidebar") || region.id === "core/usage.popover") {
-        setPreviewViewport("regular");
+        if (opts?.revealOnCanvas) setPreviewViewport("regular");
         setScene("chat");
       } else {
         setScene(region.scene);
@@ -508,7 +502,7 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
 
   const focusRegion = useCallback(
     (regionId: string, opts?: { scrollFeed?: boolean; scrollCanvas?: boolean }) => {
-      syncCanvasToRegion(regionId, { surface: opts?.scrollCanvas ? "feed" : "inspector" });
+      syncCanvasToRegion(regionId, { surface: opts?.scrollCanvas ? "feed" : "inspector", revealOnCanvas: true });
       setOverlayAnchor(null);
       if (!fullscreen && opts?.scrollCanvas) {
         requestAnimationFrame(() => {
@@ -592,7 +586,7 @@ export function useWorkbenchNavigation({ onNavigate }: InterfaceLayoutPageProps)
   const locateTarget = useCallback(
     ({ regionId, itemId, isHidden }: LocateTargetOptions) => {
       locateCancelRef.current?.();
-      syncCanvasToRegion(regionId);
+      syncCanvasToRegion(regionId, { revealOnCanvas: true });
       if (isHidden) setShowHidden(true);
       if (itemId) {
         const catalogHit = getWorkbenchItem(itemId);

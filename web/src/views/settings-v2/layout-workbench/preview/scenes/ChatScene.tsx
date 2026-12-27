@@ -193,7 +193,7 @@ export function ChatScene({
   const shown = (entry: ReturnType<typeof entryOf>) => isEntryShown(entry, showHidden);
 
   const header = resolveConversationHeaderPlacements(
-    chatLogicalWidth,
+    formFactor,
     chatHeaderRegion.items.flatMap(({ item }) => isHeaderPlacementID(item.id)
       ? [{ id: item.id, label: t(item.titleKey), icon: item.icon, onSelect: () => {} }]
       : []),

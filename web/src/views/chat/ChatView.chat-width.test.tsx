@@ -13,11 +13,16 @@ import {
 import { openAgentMore } from "../../test/agent-menu";
 import { CONVERSATION_CHAT_WIDTH, CONVERSATION_HEADER_REGION, chatWidthControl } from "./conversation-header-placements";
 
-vi.hoisted(() => {
+const mediaState = vi.hoisted(() => {
+  const state = { phone: false };
   const g = globalThis as Record<string, unknown>;
   g.matchMedia = (query: string) => ({
     media: query,
-    matches: /pointer: *fine|hover: *hover/.test(query),
+    get matches() {
+      return state.phone
+        ? /max-width: (639|767|1023)px|hover: none|pointer: coarse/.test(query)
+        : /pointer: *fine|hover: *hover/.test(query);
+    },
     onchange: null,
     addListener() {},
     removeListener() {},
@@ -27,6 +32,7 @@ vi.hoisted(() => {
   });
   g.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   g.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } };
+  return state;
 });
 
 const captured = vi.hoisted(() => ({
@@ -72,6 +78,7 @@ const flush = async () => {
 
 beforeEach(async () => {
   await initI18n("en");
+  mediaState.phone = false;
   localStorage.clear();
   captured.placements = undefined;
   captured.session = { machine_id: "hub", session_id: "c1", title: "Conversation", cwd: "/code", status: "idle", state: "idle" };
@@ -122,7 +129,8 @@ function placements(visibility: UIPlacementVisibility | "unadopted", limit = 4):
 
 const toggle = () => host.querySelector<HTMLButtonElement>('[data-testid="chat-width-toggle"]');
 
-async function renderHeader(width = 1024) {
+async function renderHeader(width = 1024, phone = width < 640) {
+  mediaState.phone = phone;
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(width);
   await act(async () => root.render(<Header session={captured.session} title="Conversation" machineName="Hub" siblings={[]} onInterrupt={() => {}} />));
   await flush();

@@ -276,3 +276,115 @@ describe("how Standard and Compact differ", () => {
     expect(hub.patches).toEqual([]);
   });
 });
+
+describe("390px phone single-control edit stability (#45099)", () => {
+  it("keeps Sidebar Header rows, Hidden count (+1 only), and compact preview stable when hiding Split overview at 390px", async () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+    try {
+      const SIDEBAR_HEADER = uIPlacementRegionID("core/navigation.sidebar-header");
+      const COMPACT = uIPlacementScope("web:compact");
+      const OPEN_SPLIT = "core/navigation.open-split";
+      const SEARCH = "core/navigation.search-chats";
+      const THEME = "core/navigation.theme";
+      const FULLSCREEN = "core/navigation.fullscreen";
+      let rev = 1;
+      let openSplitVis: UIPlacementVisibility = "pinned";
+      let tplMode: UIPlacementTemplate = "standard";
+
+      const makeEntries = (scope: "web:regular" | "web:compact") => [
+        { id: uIPlacementID(SEARCH), visibility: "pinned" as const, binding: { hosts: ["web" as const] } },
+        { id: uIPlacementID(OPEN_SPLIT), visibility: scope === "web:compact" ? openSplitVis : ("pinned" as const), binding: { hosts: ["web" as const] } },
+        { id: uIPlacementID(THEME), visibility: "more" as const, binding: { hosts: ["web" as const] } },
+        { id: uIPlacementID(FULLSCREEN), visibility: "hidden" as const, binding: { hosts: ["web" as const] } },
+      ];
+      const view = (): PublicPlacements => {
+        const reg = { scope: REGULAR, region_id: SIDEBAR_HEADER, entries: makeEntries("web:regular") };
+        const cmp = { scope: COMPACT, region_id: SIDEBAR_HEADER, entries: makeEntries("web:compact") };
+        return {
+          layout: {
+            owner: OWNER,
+            revision: uIPlacementRevision(`r${rev}`),
+            baseline: [reg, cmp],
+            overrides: openSplitVis !== "pinned"
+              ? [{ scope: COMPACT, region_id: SIDEBAR_HEADER, entries: [{ id: uIPlacementID(OPEN_SPLIT), visibility: openSplitVis }] }]
+              : [],
+          },
+          recommendation: { digest: "d-phone", baseline: [reg, cmp] },
+          effective: [reg, cmp],
+          resolved: [
+            {
+              scope: REGULAR, region_id: SIDEBAR_HEADER, count_rule: "overflow",
+              entries: makeEntries("web:regular").map(({ id, visibility }) => ({ id, visibility, source: "released" as const })),
+            },
+            {
+              scope: COMPACT, region_id: SIDEBAR_HEADER, count_rule: "overflow",
+              entries: makeEntries("web:compact").map(({ id, visibility }) => ({
+                id, visibility, source: id === OPEN_SPLIT && openSplitVis !== "pinned" ? ("override" as const) : ("released" as const),
+              })),
+            },
+          ],
+          web_template: { mode: tplMode, has_custom: tplMode === "custom" },
+        };
+      };
+
+      let releasePatch!: () => void;
+      const patchGate = new Promise<void>((resolve) => { releasePatch = resolve; });
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), location.origin);
+        if (url.pathname !== "/api/v1/navigation/placements") return Response.json({});
+        if (init?.method !== "PATCH") return Response.json(view());
+        const body = JSON.parse(String(init.body)) as UIPlacementPatch;
+        await patchGate;
+        for (const op of body.operations) {
+          if (op.op === "set_visibility" && op.target.id === OPEN_SPLIT) {
+            openSplitVis = op.visibility;
+            tplMode = "custom";
+          }
+        }
+        rev++;
+        const snap = view();
+        return Response.json({ layout: snap.layout, protected_undo: { revision: snap.layout.revision, scopes: [COMPACT] } });
+      }));
+
+      await openPage();
+      const card = () => find(`[data-feed-slot="${SIDEBAR_HEADER}"]`)!;
+      const rowIds = () => [...card().querySelectorAll<HTMLElement>("[data-deck-row]")].map((el) => el.dataset.deckRow);
+      const hiddenCount = () => {
+        const text = find('[data-feed-filter="hidden"]')?.textContent ?? "";
+        const m = /(\d+)/.exec(text);
+        return m ? Number(m[1]) : -1;
+      };
+
+      expect(byId("uil-scope-trigger")?.dataset.activeScope).toBe("web:compact");
+      expect(byId("uil-scope-strip")).toBeNull();
+      const rowsBefore = rowIds();
+      expect(rowsBefore).not.toContain("protected/sidebar.collapse");
+      const hiddenBefore = hiddenCount();
+      expect(hiddenBefore).toBeGreaterThanOrEqual(0);
+
+      // Click Hide on Split overview; verify both immediate optimistic render and post-save render.
+      const hideBtn = card().querySelector<HTMLButtonElement>(`[data-vis-btn="${OPEN_SPLIT}:hidden"]`)!;
+      expect(hideBtn).not.toBeNull();
+      await act(async () => { hideBtn.click(); });
+      await flush(3);
+
+      // Optimistic state: no desktop-only Collapse sidebar, Hidden count +1 only, no scope-mismatch strip.
+      expect(rowIds()).toEqual(rowsBefore);
+      expect(hiddenCount()).toBe(hiddenBefore + 1);
+      expect(byId("uil-scope-strip")).toBeNull();
+      expect(byId("uil-scope-trigger")?.dataset.activeScope).toBe("web:compact");
+      expect(card().querySelector(`[data-vis-btn="${OPEN_SPLIT}:hidden"]`)?.getAttribute("aria-pressed")).toBe("true");
+
+      // After PATCH completes and GET refreshes: still stable.
+      releasePatch();
+      await flush();
+      expect(rowIds()).toEqual(rowsBefore);
+      expect(hiddenCount()).toBe(hiddenBefore + 1);
+      expect(byId("uil-scope-strip")).toBeNull();
+      expect(card().querySelector(`[data-vis-btn="${OPEN_SPLIT}:hidden"]`)?.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: originalWidth });
+    }
+  });
+});

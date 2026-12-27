@@ -288,12 +288,12 @@ describe("chat placement fidelity", () => {
       visibility: id === CONVERSATION_SHARE ? "more" : id === CONVERSATION_FIND ? "hidden" : "pinned",
     }));
     const { snapshot } = renderChat([{ region_id, scope: uIPlacementScope("global"), entries }], [{
-      region_id, scope: webUIPlacementScope(width < 640 ? "compact" : "regular"), limit,
+      region_id, scope: webUIPlacementScope(factor), limit,
       order: [CONVERSATION_FILES, CONVERSATION_TASKS].map(uIPlacementID),
     }], factor, width);
     const header = host.querySelector<HTMLElement>('[data-testid="uil-preview-chat-header"]')!;
     const offered = ids.filter((id) => factor === "regular" || id !== "core/conversation.locate-in-sidebar");
-    const live = resolveConversationHeaderPlacements(width, offered.map((id) => ({ id, onSelect: vi.fn() })),
+    const live = resolveConversationHeaderPlacements(factor, offered.map((id) => ({ id, onSelect: vi.fn() })),
       projectConversationHeaderPlacements(snapshot.layout, snapshot.recommendation));
     expect(header.dataset.headerExposedIds).toBe(live.toolbar.map((action) => action.key).join(","));
     expect(header.dataset.headerOverflowIds).toBe(live.overflow.map((action) => action.key).join(","));
