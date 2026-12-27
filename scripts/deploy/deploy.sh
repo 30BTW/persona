@@ -8,6 +8,8 @@
 # --fast-web (or PERSONA_DEPLOY_WEB_SCRIPT=build:development) skips test type checks, Brotli and size budgets.
 # Without it, web and full hub deploys use the release build (npm run build).
 # --skip-web (or PERSONA_DEPLOY_SKIP_WEB=1) skips building and uploading the web client during a hub deploy.
+# --reuse-dist (or PERSONA_DEPLOY_REUSE_DIST=1) reuses an existing web/dist/index.html instead of running npm run build
+# and skips the web offset/source-map preparation; the file must already exist.
 # --go-jobs N or --go-jobs=N (or PERSONA_DEPLOY_GO_JOBS) sets concurrent go build jobs (default: 5; 1 for serial).
 # --allow-client-incompat (or PERSONA_DEPLOY_ALLOW_CLIENT_INCOMPAT=1) passes --allow-client-incompat to the Hub's
 # staged `personad upgrade check` and blue-green `hub switch`: deploy proceeds even when registered phones/apps are
@@ -51,6 +53,7 @@ ALL_PLATFORMS=("${PLATFORMS[@]}" "${WINDOWS_PLATFORMS[@]}")
 platform_filter=${PERSONA_DEPLOY_PLATFORMS:-}
 web_script=${PERSONA_DEPLOY_WEB_SCRIPT:-build}
 skip_web=${PERSONA_DEPLOY_SKIP_WEB:-0}
+reuse_dist=${PERSONA_DEPLOY_REUSE_DIST:-0}
 go_jobs=${PERSONA_DEPLOY_GO_JOBS:-5}
 allow_client_incompat=${PERSONA_DEPLOY_ALLOW_CLIENT_INCOMPAT:-0}
 invalid_platform() {
@@ -62,6 +65,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --fast-web) web_script=build:development ;;
     --skip-web) skip_web=1 ;;
+    --reuse-dist) reuse_dist=1 ;;
     --allow-client-incompat) allow_client_incompat=1 ;;
     --go-jobs)
       [ $# -ge 2 ] || { echo "--go-jobs needs a value" >&2; exit 2; }
@@ -91,6 +95,11 @@ case "$skip_web" in
   "" | 0) skip_web=0 ;;
   1) ;;
   *) echo "PERSONA_DEPLOY_SKIP_WEB must be 0 or 1" >&2; exit 2 ;;
+esac
+case "$reuse_dist" in
+  "" | 0) reuse_dist=0 ;;
+  1) ;;
+  *) echo "PERSONA_DEPLOY_REUSE_DIST must be 0 or 1" >&2; exit 2 ;;
 esac
 case "$allow_client_incompat" in
   "" | 0) allow_client_incompat=0 ;;
@@ -199,6 +208,13 @@ web_deps() {
 # nothing is installed, and its output is printed (the prebuild privacy scan prints its hits on stdout).
 build_web() {
   [ -f ../web/package.json ] || return 0
+  if [ "$reuse_dist" = 1 ]; then
+    if [ ! -f ../web/dist/index.html ]; then
+      echo "deploy: --reuse-dist requires an existing web/dist/index.html; run the web build first (or omit --reuse-dist)" >&2
+      exit 2
+    fi
+    return 0
+  fi
   (cd ../web && web_deps && PERSONA_WEB_OFFSETS="${web_offsets:-}" PERSONA_WEB_SOURCEMAPS="${web_maps:-}" npm run "$web_script")
 }
 
@@ -237,12 +253,12 @@ build_assets() {
   # When this deploy builds both the web client and the hub's programs, the web build writes its script index here
   # for relink_manager.
   web_offsets=
-  if [ -n "${hub_plat:-}" ] && [ "${TARGETS[*]}" != web ] && [ "$skip_web" != 1 ] && [ -f ../web/package.json ]; then
+  if [ "$reuse_dist" != 1 ] && [ -n "${hub_plat:-}" ] && [ "${TARGETS[*]}" != web ] && [ "$skip_web" != 1 ] && [ -f ../web/package.json ]; then
     web_offsets="$build_dir/offsets.json"
   fi
   # and its scripts with their source maps for the backend (upload_web_maps), removed with the build directory
   web_maps=
-  if [ "$skip_web" != 1 ] && [ -f ../web/package.json ]; then web_maps="$build_dir/sourcemaps"; fi
+  if [ "$reuse_dist" != 1 ] && [ "$skip_web" != 1 ] && [ -f ../web/package.json ]; then web_maps="$build_dir/sourcemaps"; fi
   if [ "${TARGETS[*]}" != web ]; then
     build_go "$build_dir/packages" >"$build_dir/go.log" 2>&1 &
     go_pid=$!
@@ -274,7 +290,9 @@ build_assets() {
   upload_web_maps
   rm -rf "$build_dir"
   trap - EXIT
-  if [ "$skip_web" != 1 ] && [ -f ../web/package.json ]; then echo "built web"; fi
+  if [ "$skip_web" != 1 ] && [ -f ../web/package.json ]; then
+    if [ "$reuse_dist" = 1 ]; then echo "reused web/dist"; else echo "built web"; fi
+  fi
 }
 
 # upload_web: the built web client (build_web) replaces the old one within the hub's selected state root, keeping the

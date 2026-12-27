@@ -1012,6 +1012,93 @@ esac
         self.assertEqual(res_env.returncode, 2, res_env.stdout + "\n" + res_env.stderr)
         self.assertIn("PERSONA_DEPLOY_SKIP_WEB", res_env.stderr)
 
+    def _prepare_reused_dist(self):
+        dist = self.repo / "web/dist"
+        (dist / "assets").mkdir(parents=True, exist_ok=True)
+        (dist / "index.html").write_text("prebuilt web", encoding="utf-8")
+        (dist / "assets/app-v1.js").write_text("console.log(1)", encoding="utf-8")
+        # npm must never run when the existing dist is reused.
+        executable(self.commands / "npm", f"#!{BASH}\necho 'npm should not run' >&2\nexit 88\n")
+
+    def test_reuse_dist_flag_uses_existing_dist_without_npm_build(self):
+        self._prepare_reused_dist()
+        result = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "web", "--reuse-dist"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + "\n" + result.stderr)
+        self.assertIn("reused web/dist", result.stdout)
+        self.assertNotIn("built web", result.stdout)
+        self.assertEqual((self.state / "web/index.html").read_text(encoding="utf-8"), "prebuilt web")
+
+    def test_reuse_dist_env_uses_existing_dist_without_npm_build(self):
+        self._prepare_reused_dist()
+        env = dict(self.env, PERSONA_DEPLOY_REUSE_DIST="1")
+        result = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "web"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + "\n" + result.stderr)
+        self.assertIn("reused web/dist", result.stdout)
+        self.assertEqual((self.state / "web/index.html").read_text(encoding="utf-8"), "prebuilt web")
+
+    def test_reuse_dist_skips_offset_and_sourcemap_preparation(self):
+        # A hub deploy with --reuse-dist must not pass offsets/sourcemaps to npm and must not relink the manager.
+        self._prepare_reused_dist()
+        config = Path(self.env["PERSONA_CONFIG"])
+        data = json.loads(config.read_text(encoding="utf-8"))
+        data["machines"][0].update(os="linux", arch="amd64")
+        config.write_text(json.dumps(data), encoding="utf-8")
+        result = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "--admin-access", "lan",
+             "--platforms=host", "--reuse-dist", "local-hub"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + "\n" + result.stderr)
+        self.assertIn("reused web/dist", result.stdout)
+        self.assertNotIn("relinked personad and persona-manager", result.stdout + result.stderr)
+
+    def test_invalid_reuse_dist_env_is_rejected(self):
+        result = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "web"],
+            env=dict(self.env, PERSONA_DEPLOY_REUSE_DIST="yes"),
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + "\n" + result.stderr)
+        self.assertIn("PERSONA_DEPLOY_REUSE_DIST must be 0 or 1", result.stderr)
+
+    def test_reuse_dist_without_index_fails_fast(self):
+        result = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "web", "--reuse-dist"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + "\n" + result.stderr)
+        self.assertIn("web/dist/index.html", result.stderr)
+        self.assertFalse((self.state / "web").exists())
+
+    def test_help_documents_reuse_dist(self):
+        result = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "--help"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--reuse-dist", result.stdout)
+        self.assertIn("PERSONA_DEPLOY_REUSE_DIST=1", result.stdout)
+
     def test_go_jobs_validation_and_serial_mode(self):
         for bad in ("0", "-2", "abc"):
             with self.subTest(bad=bad):
