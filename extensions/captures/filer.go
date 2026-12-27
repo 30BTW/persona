@@ -42,6 +42,9 @@ type kbFiler struct {
 }
 
 func (f *kbFiler) File(ctx context.Context, capture Capture) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, fileWait)
 	defer cancel()
 	doc := captureDocument(capture, f.locale)
@@ -71,21 +74,51 @@ func captureDocument(capture Capture, locale string) wire.KBPutDocParams {
 	if capture.SpaceHint != "" {
 		body = append(body, wordsFor(locale).format("doc_space", "{space}", capture.SpaceHint))
 	}
+	title := capture.title()
+	if title == "" {
+		title = wordsFor(locale).text("title")
+	}
+	docBody := strings.Join(body, "\n\n")
+	if strings.TrimSpace(docBody) == "" {
+		docBody = title
+	}
 	create := int64(0)
 	doc := wire.KBPutDocParams{
 		ID:               wire.KBDocID("captures-" + string(capture.ID)),
-		Title:            capture.title(),
-		Body:             strings.Join(body, "\n\n"),
+		Title:            title,
+		Body:             docBody,
 		Sensitive:        capture.Sensitive(),
 		At:               capture.CreatedAt,
 		ExpectedRevision: &create,
 	}
 	// A document has one category, and a reader allowed that category may read it. With several, naming one would hide the
-	// others, so the document is only marked sensitive.
+	// others, so the document is only marked sensitive. Only valid KB category slugs are passed; invalid names stay
+	// protected by Sensitive=true without failing kb.put_doc validation.
 	if categories := capture.VisibleCategories(); len(categories) == 1 {
-		doc.Category = categories[0].Name
+		if cat, ok := normalizeKBCategory(categories[0].Name); ok {
+			doc.Category = cat
+		}
 	}
 	return doc
+}
+
+func normalizeKBCategory(raw string) (string, bool) {
+	c := strings.TrimSpace(strings.ToLower(raw))
+	if c == "" || len(c) > 40 {
+		return "", false
+	}
+	for i := 0; i < len(c); i++ {
+		b := c[i]
+		alnum := b >= 'a' && b <= 'z' || b >= '0' && b <= '9'
+		sep := b == '_' || b == '-'
+		if !alnum && !sep {
+			return "", false
+		}
+		if (i == 0 || i == len(c)-1) && !alnum {
+			return "", false
+		}
+	}
+	return c, true
 }
 
 func filerUnavailable(err error) bool {

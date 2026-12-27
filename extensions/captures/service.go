@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -38,9 +37,6 @@ type Service struct {
 	newID      func() (CaptureID, error)
 	poll       time.Duration
 	wake       chan struct{}
-
-	quickKnown     atomic.Bool
-	quickSupported atomic.Bool
 }
 
 // Option customizes the clock, IDs or classifier in tests and the future manager adapter.
@@ -123,6 +119,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (Receipt, error) {
 	if !s.Available() {
 		return Receipt{}, ErrStoreUnavailable
 	}
+	if err := ctx.Err(); err != nil {
+		return Receipt{}, err
+	}
 	normalized, err := normalizeCreate(in)
 	if err != nil {
 		return Receipt{}, err
@@ -168,6 +167,9 @@ func (s *Service) Operation(ctx context.Context, operation OperationID) (Capture
 	if !s.Available() {
 		return Capture{}, false, ErrStoreUnavailable
 	}
+	if err := ctx.Err(); err != nil {
+		return Capture{}, false, err
+	}
 	if !clientOperationIDPattern.MatchString(string(operation)) {
 		return Capture{}, false, invalidCapture("client_operation_id")
 	}
@@ -211,15 +213,21 @@ func (s *Service) Run(ctx context.Context) {
 				break
 			}
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		for {
 			filed, err := s.FilePending(ctx, sortBatchMost)
-			if err != nil || filed < sortBatchMost {
+			if err != nil || filed < sortBatchMost || ctx.Err() != nil {
 				break // a capture that was not filed waits for the next poll
 			}
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		for {
 			sent, err := s.DeliverNotices(ctx, sortBatchMost)
-			if err != nil || sent < sortBatchMost {
+			if err != nil || sent < sortBatchMost || ctx.Err() != nil {
 				break // a notice that failed waits for the next poll
 			}
 		}
@@ -239,6 +247,9 @@ type ClassificationBatch struct {
 func (s *Service) ClassifyPending(ctx context.Context, limit int) (ClassificationBatch, error) {
 	if !s.Available() || s.classifier == nil || limit <= 0 {
 		return ClassificationBatch{}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return ClassificationBatch{}, err
 	}
 	if limit > sortBatchMost {
 		limit = sortBatchMost
@@ -287,12 +298,18 @@ func (s *Service) FilePending(ctx context.Context, limit int) (int, error) {
 	if !s.Available() || s.filer == nil || limit <= 0 {
 		return 0, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	rows, err := s.store.PendingFilings(ctx, s.scope, limit)
 	if err != nil {
 		return 0, err
 	}
 	filed := 0
 	for _, row := range rows {
+		if ctx.Err() != nil {
+			return filed, ctx.Err()
+		}
 		ref, fileErr := s.filer.File(ctx, row)
 		if ctx.Err() != nil {
 			return filed, ctx.Err()
@@ -320,12 +337,18 @@ func (s *Service) DeliverNotices(ctx context.Context, limit int) (int, error) {
 	if !s.Available() || s.notifier == nil || limit <= 0 {
 		return 0, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	rows, err := s.store.PendingNotices(ctx, s.scope, limit)
 	if err != nil {
 		return 0, err
 	}
 	sent := 0
 	for _, row := range rows {
+		if ctx.Err() != nil {
+			return sent, ctx.Err()
+		}
 		notifyErr := s.notifier.NotifySorted(ctx, row)
 		if ctx.Err() != nil {
 			return sent, ctx.Err()
@@ -351,10 +374,11 @@ func normalizeCategories(input []Category) []Category {
 		if name == "" || len(out) >= 32 || len([]rune(name)) > 64 {
 			continue
 		}
-		if _, exists := seen[name]; exists {
+		key := strings.ToLower(name)
+		if _, exists := seen[key]; exists {
 			continue
 		}
-		seen[name] = struct{}{}
+		seen[key] = struct{}{}
 		out = append(out, Category{Name: name})
 	}
 	return out
@@ -389,6 +413,9 @@ func (s *Service) Active(ctx context.Context) (ActiveList, error) {
 	if !s.Available() {
 		return ActiveList{}, ErrStoreUnavailable
 	}
+	if err := ctx.Err(); err != nil {
+		return ActiveList{}, err
+	}
 	rows, err := s.store.List(ctx, s.scope, Filter{Statuses: ActiveStatuses(), Limit: activeListMost + 1})
 	if err != nil {
 		return ActiveList{}, err
@@ -415,11 +442,14 @@ func (s *Service) Active(ctx context.Context) (ActiveList, error) {
 			out.Categorized++
 			out.Sensitive++
 		default:
-			out.Safe++
-		}
-		if title, ok := row.SafeTitle(); ok {
-			track, _ := row.SafeTrack()
-			out.Entries = append(out.Entries, ActiveEntry{ID: row.ID, Title: title, Track: track, Status: row.Status})
+			if title, ok := row.SafeTitle(); ok {
+				out.Safe++
+				track, _ := row.SafeTrack()
+				out.Entries = append(out.Entries, ActiveEntry{ID: row.ID, Title: title, Track: track, Status: row.Status})
+			} else {
+				// Keep Active consistent with Brief: a tagged row with no nameable text/title is counted as sensitive.
+				out.Sensitive++
+			}
 		}
 	}
 	out.Waiting = out.New + out.Sorted + out.Failed
@@ -446,6 +476,9 @@ type Brief struct {
 func (s *Service) Brief(ctx context.Context, since time.Time) (Brief, error) {
 	if !s.Available() {
 		return Brief{}, ErrStoreUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		return Brief{}, err
 	}
 	waiting, err := s.store.List(ctx, s.scope, Filter{Statuses: []Status{StatusNew, StatusSorted, StatusFailed}, Limit: activeListMost + 1})
 	if err != nil {

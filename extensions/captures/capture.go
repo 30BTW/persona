@@ -158,6 +158,63 @@ func (c Capture) VisibleCategories() []Category {
 	return out
 }
 
+// mergeCategories combines incoming classification tags with existing user-removed tombstones so classification
+// cannot resurrect a tag the owner removed, while bounding tombstones and live tags independently so tombstones
+// can never crowd out a new live sensitive category.
+func mergeCategories(existing, incoming []Category) []Category {
+	const categoryLimit = 32
+	removed := make(map[string]struct{})
+	tombstones := make([]Category, 0, len(existing))
+	addTombstone := func(category Category) {
+		if !category.RemovedByUser || len(tombstones) >= categoryLimit {
+			return
+		}
+		name := strings.TrimSpace(category.Name)
+		if name == "" || len([]rune(name)) > 64 {
+			return
+		}
+		key := strings.ToLower(name)
+		if _, exists := removed[key]; exists {
+			return
+		}
+		removed[key] = struct{}{}
+		tombstones = append(tombstones, Category{Name: name, RemovedByUser: true})
+	}
+	for _, category := range existing {
+		addTombstone(category)
+	}
+	for _, category := range incoming {
+		addTombstone(category)
+	}
+	live := make([]Category, 0, len(incoming))
+	seen := make(map[string]struct{}, len(incoming))
+	for _, category := range incoming {
+		if category.RemovedByUser {
+			continue
+		}
+		name := strings.TrimSpace(category.Name)
+		if name == "" || len([]rune(name)) > 64 {
+			continue
+		}
+		key := strings.ToLower(name)
+		if _, wasRemoved := removed[key]; wasRemoved {
+			continue
+		}
+		if _, exists := seen[key]; exists || len(live) >= categoryLimit {
+			continue
+		}
+		seen[key] = struct{}{}
+		live = append(live, Category{Name: name})
+	}
+	if len(tombstones) == 0 && len(live) == 0 {
+		return nil
+	}
+	out := make([]Category, 0, len(tombstones)+len(live))
+	out = append(out, tombstones...)
+	out = append(out, live...)
+	return out
+}
+
 // Sensitive preserves the current product rule: an untagged capture, or one carrying any live category, is named
 // nowhere outside the owner-only capture list. Such a row contributes only to counts.
 func (c Capture) Sensitive() bool {
@@ -264,10 +321,16 @@ func normalizeCreate(in CreateInput) (normalizedCreate, error) {
 	default:
 		return out, invalidCapture("kind")
 	}
-	if len(out.Text) > textMost {
+	if !utf8.ValidString(out.Text) || len(out.Text) > textMost {
 		return out, invalidCapture("text")
 	}
-	if out.Text == "" && out.URL == "" {
+	if !utf8.ValidString(out.URL) {
+		return out, invalidCapture("url")
+	}
+	if !utf8.ValidString(out.SpaceHint) {
+		return out, invalidCapture("space_hint")
+	}
+	if (out.Text == "" || oneLine(out.Text) == "") && out.URL == "" {
 		return out, invalidCapture("text_or_url")
 	}
 	if out.Kind == KindURL && out.URL == "" {

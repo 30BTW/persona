@@ -159,6 +159,7 @@ func (f *fixtureStore) SaveClassification(_ context.Context, scope Scope, id Cap
 	if notify && row.Status == StatusNew {
 		row.Notice = &Notice{}
 	}
+	result.Categories = mergeCategories(row.Classification.Categories, result.Categories)
 	row.Classification = cloneClassification(result)
 	row.Status = StatusSorted
 	row.UpdatedAt = at
@@ -177,6 +178,9 @@ func (f *fixtureStore) FailClassification(_ context.Context, scope Scope, id Cap
 	row, exists := f.records[keyOf(scope)][id]
 	if !exists {
 		return ErrCaptureNotFound
+	}
+	if row.Status != StatusNew {
+		return nil
 	}
 	row.Attempts++
 	if row.Attempts >= maxSortAttempts {
