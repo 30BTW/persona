@@ -13353,6 +13353,34 @@ const (
 // MemoryErrorCodes are the values of MemoryErrorCode, in order.
 var MemoryErrorCodes = []string{"not_ready", "failed"}
 
+// MemoryCallerScene: the authoritative platform caller scene controlling access to life and health memories. Empty or
+// unrecognized scenes fail closed to work_space.
+// A value this side does not know keeps its raw string and is not Valid.
+type MemoryCallerScene string
+
+const (
+	MemoryCallerSceneOwnerMain         MemoryCallerScene = "owner_main"
+	MemoryCallerSceneOwnerLeader       MemoryCallerScene = "owner_leader"
+	MemoryCallerSceneOwnerPrivateSpace MemoryCallerScene = "owner_private_space"
+	MemoryCallerSceneWorkSpace         MemoryCallerScene = "work_space"
+	MemoryCallerSceneDevAgentHandoff   MemoryCallerScene = "dev_agent_handoff"
+	MemoryCallerSceneOutward           MemoryCallerScene = "outward"
+	MemoryCallerSceneLockscreenPush    MemoryCallerScene = "lockscreen_push"
+	MemoryCallerSceneThirdPartyExt     MemoryCallerScene = "third_party_ext"
+)
+
+// MemoryCallerScenes are the values of MemoryCallerScene, in order.
+var MemoryCallerScenes = []MemoryCallerScene{MemoryCallerSceneOwnerMain, MemoryCallerSceneOwnerLeader, MemoryCallerSceneOwnerPrivateSpace, MemoryCallerSceneWorkSpace, MemoryCallerSceneDevAgentHandoff, MemoryCallerSceneOutward, MemoryCallerSceneLockscreenPush, MemoryCallerSceneThirdPartyExt}
+
+// Valid reports whether v is one of MemoryCallerScenes.
+func (v MemoryCallerScene) Valid() bool {
+	switch v {
+	case MemoryCallerSceneOwnerMain, MemoryCallerSceneOwnerLeader, MemoryCallerSceneOwnerPrivateSpace, MemoryCallerSceneWorkSpace, MemoryCallerSceneDevAgentHandoff, MemoryCallerSceneOutward, MemoryCallerSceneLockscreenPush, MemoryCallerSceneThirdPartyExt:
+		return true
+	}
+	return false
+}
+
 // MemoryEntriesParams: memory.entries: one page of the contribution's entries, most important first (standing ones
 // first, then by rank, then newest). Read-only: answering changes nothing in the program's state.
 type MemoryEntriesParams struct {
@@ -13366,6 +13394,10 @@ type MemoryEntriesParams struct {
 	Query    string   `json:"query,omitempty"`
 	Projects []string `json:"projects,omitempty"`
 	Layers   []string `json:"layers,omitempty"`
+	// The authoritative platform caller scene for scene-scoped reads; omitted for unfiltered full-pool sync.
+	CallerScene MemoryCallerScene `json:"caller_scene,omitempty"`
+	// Optional explicit privacy tiers granted when caller_scene is third_party_ext; ignored for other scenes.
+	AuthorizedTiers []string `json:"authorized_tiers,omitempty"`
 	// The previous page's after, to read on; empty for the first page.
 	After string `json:"after,omitempty"`
 }
@@ -14199,16 +14231,20 @@ type MemoryRecallParams struct {
 	Domain              MemoryBriefDomain    `json:"domain,omitempty"`
 	Space               string               `json:"space,omitempty"`
 	IsOwnerPrivateSpace bool                 `json:"is_owner_private_space,omitempty"`
-	Projects            []string             `json:"projects,omitempty"`
-	Query               string               `json:"query,omitempty"`
-	TaskType            MemoryRecallTaskType `json:"task_type,omitempty"`
-	ToolScopes          []string             `json:"tool_scopes,omitempty"`
-	ErrorSig            string               `json:"error_sig,omitempty"`
-	Kinds               []MemoryRecallKind   `json:"kinds,omitempty"`
-	Entities            []string             `json:"entities,omitempty"`
-	ExcludeIds          []MemoryRecallItemID `json:"exclude_ids,omitempty"`
-	CatalogHandle       string               `json:"catalog_handle,omitempty"`
-	ItemIds             []MemoryRecallItemID `json:"item_ids,omitempty"`
+	// The authoritative platform caller scene controlling access to life and health memories.
+	CallerScene MemoryCallerScene `json:"caller_scene,omitempty"`
+	// Optional explicit privacy tiers granted when caller_scene is third_party_ext; ignored for other scenes.
+	AuthorizedTiers []string             `json:"authorized_tiers,omitempty"`
+	Projects        []string             `json:"projects,omitempty"`
+	Query           string               `json:"query,omitempty"`
+	TaskType        MemoryRecallTaskType `json:"task_type,omitempty"`
+	ToolScopes      []string             `json:"tool_scopes,omitempty"`
+	ErrorSig        string               `json:"error_sig,omitempty"`
+	Kinds           []MemoryRecallKind   `json:"kinds,omitempty"`
+	Entities        []string             `json:"entities,omitempty"`
+	ExcludeIds      []MemoryRecallItemID `json:"exclude_ids,omitempty"`
+	CatalogHandle   string               `json:"catalog_handle,omitempty"`
+	ItemIds         []MemoryRecallItemID `json:"item_ids,omitempty"`
 	// Dynamic recall byte ceiling requested for this trigger.
 	MaxBytes int `json:"max_bytes,omitempty"`
 	// Caller-side work budget in milliseconds.

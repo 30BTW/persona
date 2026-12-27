@@ -384,11 +384,24 @@ func TestDecisionsQueryActiveMemoryRecallEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("health space never calls memory.recall", func(t *testing.T) {
+	t.Run("private health space allows health and blocks life", func(t *testing.T) {
 		ext.resetCalls()
+		ext.mu.Lock()
+		ext.handle = func(_ context.Context, _ string, _ wire.MemoryRecallParams) (wire.MemoryRecallResult, error) {
+			return wire.MemoryRecallResult{
+				Items: []wire.MemoryRecallItem{
+					{ID: "life-blocked", Text: "travel preference", Domain: wire.MemoryBriefDomainLife, Status: wire.MemoryRecallItemStatusActive},
+					{ID: "health-ok", Text: "sleep target 8 hours", Domain: wire.MemoryBriefDomainHealth, Status: wire.MemoryRecallItemStatusActive},
+				},
+			}, nil
+		}
+		ext.mu.Unlock()
 		ids, omitted := callQuery("qa-health", `{"query":"sleep"}`)
-		if len(ids) != 0 || omitted != "" || len(ext.snapshotCalls()) != 0 {
-			t.Fatalf("health space = ids=%v omitted=%q calls=%d", ids, omitted, len(ext.snapshotCalls()))
+		if omitted != "" || !slices.Equal(ids, []string{"health-ok"}) {
+			t.Fatalf("health space = ids=%v omitted=%q", ids, omitted)
+		}
+		if calls := ext.snapshotCalls(); len(calls) != 1 || calls[0].CallerScene != wire.MemoryCallerSceneOwnerPrivateSpace || calls[0].Domain != wire.MemoryBriefDomainHealth || !calls[0].IsOwnerPrivateSpace {
+			t.Fatalf("health calls = %+v", calls)
 		}
 	})
 

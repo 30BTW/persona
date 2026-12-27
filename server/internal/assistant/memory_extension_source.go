@@ -173,6 +173,7 @@ func (s *Service) cachedExtensionMemoryBatch(ctx context.Context) memoryExtensio
 
 // Scene reads are bounded separately from the asynchronous full pool refresh.
 func (s *Service) sceneBatch(ctx context.Context, scene memoryapp.Scene, auto bool, pool memoryExtensionBatch) memoryExtensionBatch {
+	pool.Entries = scene.FilterEntries(pool.Entries)
 	c, ok := s.memoryExtension.(*memoryExtensionCache)
 	if !ok {
 		return pool
@@ -196,10 +197,11 @@ func (s *Service) sceneBatch(ctx context.Context, scene memoryapp.Scene, auto bo
 	b, _ := memoryExtensionMerge(reads)
 	// A cold cache has no trust decision yet.
 	if pool.Entries == nil && pool.Names == nil && pool.Drops == nil && pool.StandingBytes == 0 {
+		b.Entries = scene.FilterEntries(b.Entries)
 		return b
 	}
 	b.Tagged = b.Tagged && pool.Tagged
-	b.Entries = memoryapp.Combine(b.Entries, pool.Entries)
+	b.Entries = scene.Combine(b.Entries, pool.Entries)
 	b.StandingBytes = max(b.StandingBytes, pool.StandingBytes)
 	b.Drops = memoryapp.MergeDrops(b.Drops, pool.Drops)
 	b.Names = memoryapp.MergeIDs(b.Names, pool.Names)

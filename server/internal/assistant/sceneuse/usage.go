@@ -68,6 +68,8 @@ const (
 type InfoUse struct {
 	// Categories are the information categories it carries (normalCategories); none is general.
 	Categories []string
+	// Domain is the optional structured memory domain (such as "work", "life", "health", "general").
+	Domain string
 	// Known: its categories were all told. Information not tagged yet, or whose tagging failed or timed out, is not
 	// known: it is used as usual in its own track and taken for sensitive everywhere else.
 	Known bool
@@ -78,8 +80,10 @@ type InfoUse struct {
 	Rules []assistantwire.TrackUsageRule
 }
 
-// Sensitive: info carries a category other than general, or its categories are not known.
-func (info InfoUse) Sensitive() bool { return !info.Known || len(info.Categories) > 0 }
+// Sensitive: info carries a category other than general, a sensitive domain or origin space, or its categories are not known.
+func (info InfoUse) Sensitive() bool {
+	return !info.Known || len(info.Categories) > 0 || ClassifyMemoryPrivacy(info.Domain, info.Categories, info.SourceTrack, nil).IsSensitive()
+}
 
 // Usage is what info may do in scene sc (docs/assistant/health.md "Using information by scene"); grant is the reading
 // extension's, for sceneExtension only. General information is used as usual everywhere, by relevance outside its

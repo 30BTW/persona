@@ -13793,6 +13793,28 @@ export type MemoryErrorCode = "not_ready" | "failed" | (string & {});
 export const MEMORY_ERROR_CODES = ["not_ready", "failed"] as const;
 
 /**
+ * The authoritative platform caller scene controlling access to life and health memories. Empty or unrecognized
+ * scenes fail closed to work_space.
+ */
+export type MemoryCallerScene = "owner_main" | "owner_leader" | "owner_private_space" | "work_space" | "dev_agent_handoff" | "outward" | "lockscreen_push" | "third_party_ext";
+export const MEMORY_CALLER_SCENES: readonly MemoryCallerScene[] = ["owner_main", "owner_leader", "owner_private_space", "work_space", "dev_agent_handoff", "outward", "lockscreen_push", "third_party_ext"];
+
+/** A MemoryCallerScene this app does not know, kept as it came. */
+export interface UnknownMemoryCallerScene {
+  unknown: string;
+}
+
+/** A raw MemoryCallerScene: one this app knows, or UnknownMemoryCallerScene with the raw value. */
+export function parseMemoryCallerScene(raw: string): MemoryCallerScene | UnknownMemoryCallerScene {
+  const known = MEMORY_CALLER_SCENES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownMemoryCallerScene = { unknown: raw };
+  return unknown;
+}
+
+/**
  * memory.entries: one page of the contribution's entries, most important first (standing ones first, then by rank,
  * then newest). Read-only: answering changes nothing in the program's state.
  */
@@ -13809,6 +13831,10 @@ export interface MemoryEntriesParams {
   query?: string;
   projects?: string[];
   layers?: string[];
+  /** The authoritative platform caller scene for scene-scoped reads; omitted for unfiltered full-pool sync. */
+  caller_scene?: MemoryCallerScene;
+  /** Optional explicit privacy tiers granted when caller_scene is third_party_ext; ignored for other scenes. */
+  authorized_tiers?: string[];
   /** The previous page's after, to read on; empty for the first page. */
   after?: string;
 }
@@ -14649,6 +14675,10 @@ export interface MemoryRecallParams {
   domain?: MemoryBriefDomain;
   space?: string;
   is_owner_private_space?: boolean;
+  /** The authoritative platform caller scene controlling access to life and health memories. */
+  caller_scene?: MemoryCallerScene;
+  /** Optional explicit privacy tiers granted when caller_scene is third_party_ext; ignored for other scenes. */
+  authorized_tiers?: string[];
   projects?: string[];
   query?: string;
   task_type?: MemoryRecallTaskType;

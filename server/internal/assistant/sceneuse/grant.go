@@ -21,10 +21,31 @@ func CategoryGrant(categories []string) Grant { return Grant{categories: slices.
 func (g Grant) CoversEverything() bool { return g.everything }
 
 // covers says whether g lets an extension read sensitive information info: BaseUsage asks it of nothing else. A third
-// party's grant covers info only when its categories are all known and every one of them was granted.
+// party's grant covers info only when its categories are all known, every explicit category was granted, and any
+// domain- or origin-space-classified sensitivity has a matching explicit tier grant ("health" or "life").
 func (g Grant) covers(info InfoUse) bool {
 	if g.everything {
 		return true
 	}
-	return info.Known && !slices.ContainsFunc(info.Categories, func(c string) bool { return !slices.Contains(g.categories, c) })
+	if !info.Known {
+		return false
+	}
+	if slices.ContainsFunc(info.Categories, func(c string) bool { return !slices.Contains(g.categories, c) }) {
+		return false
+	}
+	privacy := ClassifyMemoryPrivacy(info.Domain, info.Categories, info.SourceTrack, nil)
+	if privacy.IsHealth() && !slices.Contains(g.categories, "health") {
+		return false
+	}
+	if len(info.Categories) == 0 && privacy.IsSensitive() {
+		switch {
+		case privacy.IsHealth():
+			return slices.Contains(g.categories, "health")
+		case privacy.IsLife():
+			return slices.Contains(g.categories, "life")
+		default:
+			return false
+		}
+	}
+	return true
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/memorycontrols"
+	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
 )
 
 // EnvMemoryActiveRecall independently enables or disables active
@@ -153,57 +154,67 @@ func MergeRecallProjects(sessionProjects []string, explicitProject string) []str
 	return out
 }
 
-func narrowActiveRecallDomain(ownership SpaceOwnership, requestedDomain string) (wire.MemoryBriefDomain, bool, bool) {
-	if !ownership.ownerPersonal || ownership.guest || ownership.visitor || ownership.outward {
-		return "", false, false
+func narrowActiveRecallDomain(ownership SpaceOwnership, requestedDomain string) (wire.MemoryBriefDomain, wire.MemoryCallerScene, []string, bool, bool) {
+	callerScene := ResolveCallerScene(ownership)
+	authTiers := sceneuse.NormalizeAuthorizedTiers(callerScene, ownership.authorizedTiers)
+	if callerScene != wire.MemoryCallerSceneThirdPartyExt && (!ownership.ownerPersonal || ownership.guest || ownership.visitor || ownership.outward) {
+		return "", callerScene, nil, false, false
 	}
 	baseDomain, ok := ResolveRecallDomainFor(ownership)
 	if !ok {
-		return "", false, false
+		return "", callerScene, nil, false, false
 	}
 	isPrivate := IsOwnerPrivateSpace(ownership)
 	req := strings.ToLower(strings.TrimSpace(requestedDomain))
 	switch req {
 	case "":
-		return baseDomain, isPrivate, true
+		return baseDomain, callerScene, authTiers, isPrivate, true
 	case "health":
-		return "", false, false
+		if !sceneuse.AllowMemoryInScene(sceneuse.MemoryPrivacyOwnerHealth(), callerScene, string(baseDomain), authTiers, false) {
+			return "", callerScene, nil, false, false
+		}
+		return wire.MemoryBriefDomainHealth, callerScene, authTiers, isPrivate, true
 	case "life":
-		if !isPrivate {
-			return "", false, false
+		if !sceneuse.AllowMemoryInScene(sceneuse.MemoryPrivacyOwnerLife(), callerScene, string(baseDomain), authTiers, false) {
+			return "", callerScene, nil, false, false
 		}
-		return wire.MemoryBriefDomainLife, true, true
+		return wire.MemoryBriefDomainLife, callerScene, authTiers, isPrivate, true
 	case "work":
-		if baseDomain == wire.MemoryBriefDomainLife {
-			return "", false, false
+		if baseDomain == wire.MemoryBriefDomainLife || baseDomain == wire.MemoryBriefDomainHealth {
+			return "", callerScene, nil, false, false
 		}
-		return wire.MemoryBriefDomainWork, false, true
+		return wire.MemoryBriefDomainWork, callerScene, authTiers, false, true
 	case "general":
-		return wire.MemoryBriefDomainGeneral, false, true
+		return wire.MemoryBriefDomainGeneral, callerScene, authTiers, false, true
 	default:
-		return "", false, false
+		return "", callerScene, nil, false, false
 	}
 }
 
-func recallItemAllowedForDomain(it wire.MemoryRecallItem, isOwnerPrivate bool, requestedDomain string) bool {
-	if !recallItemAllowed(it, isOwnerPrivate) {
+func recallItemAllowedForSceneDomain(
+	it wire.MemoryRecallItem,
+	callerScene wire.MemoryCallerScene,
+	effectiveDomain string,
+	explicitDomain string,
+	authorizedTiers []string,
+) bool {
+	if !recallItemAllowedForScene(it, callerScene, effectiveDomain, authorizedTiers) {
 		return false
 	}
-	req := strings.ToLower(strings.TrimSpace(requestedDomain))
+	req := strings.ToLower(strings.TrimSpace(explicitDomain))
 	if req == "" {
 		return true
 	}
 	dom := strings.ToLower(strings.TrimSpace(string(it.Domain)))
-	if dom == "" || dom == "general" {
-		return true
-	}
 	switch req {
 	case "general":
-		return false
+		return !classifyRecallItemPrivacy(it).IsSensitive() && (dom == "" || dom == "general")
 	case "work":
-		return dom == "work"
+		return dom == "" || dom == "general" || dom == "work"
 	case "life":
-		return isLifeOrPersonalTag(dom)
+		return dom == "" || dom == "general" || isLifeOrPersonalTag(dom)
+	case "health":
+		return dom == "" || dom == "general" || dom == "health"
 	default:
 		return false
 	}
@@ -227,7 +238,7 @@ func ExecuteActiveRecall(
 	}
 	projects := MergeRecallProjects(in.projects, "")
 	ownership := in.ownership.withProjects(projects)
-	domain, isPrivate, allowed := narrowActiveRecallDomain(ownership, in.requestedDomain)
+	domain, callerScene, authTiers, isPrivate, allowed := narrowActiveRecallDomain(ownership, in.requestedDomain)
 	if !allowed {
 		return ActiveRecallOutcome{}
 	}
@@ -264,6 +275,8 @@ func ExecuteActiveRecall(
 		Domain:              domain,
 		Space:               strings.TrimSpace(in.ownership.space),
 		IsOwnerPrivateSpace: isPrivate,
+		CallerScene:         callerScene,
+		AuthorizedTiers:     authTiers,
 		Projects:            projects,
 		Query:               query,
 		ExcludeIds:          excludeIDs,
@@ -292,6 +305,6 @@ func ExecuteActiveRecall(
 		}
 	}
 
-	items := ledger.SelectAndCommitActiveRecall(session, res.Items, isPrivate, in.requestedDomain, maxItems, maxBytes, norm)
+	items := ledger.SelectAndCommitActiveRecallForScene(session, res.Items, callerScene, string(domain), in.requestedDomain, authTiers, maxItems, maxBytes, norm)
 	return ActiveRecallOutcome{items: items, extension: strings.TrimSpace(extID), called: true}
 }

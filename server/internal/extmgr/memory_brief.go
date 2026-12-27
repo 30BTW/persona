@@ -217,9 +217,7 @@ func (h *Manager) MemoryRecallWithProvider(ctx context.Context, provider string,
 	timeout := memoryrpc.RecallTimeout(params.Trigger, params.BudgetMs)
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	params.Contribution = target.contribution
-	params.MaxBytes = memoryrpc.RecallMaxBytes(params.Trigger, params.MaxBytes)
-	params.BudgetMs = memoryrpc.MethodRemainingMS(callCtx, timeout)
+	memoryrpc.PrepareRecallParams(&params, target.contribution, callCtx, timeout)
 	raw, err := callMemoryMethodRaw(callCtx, target, extwire.MemoryRecallRawMethod, params, timeout)
 	if err != nil {
 		if errors.Is(err, ErrMemoryMethodUnknown) {

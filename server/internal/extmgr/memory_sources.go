@@ -478,7 +478,7 @@ func (t *memorySourcesTracker) readScene(ctx context.Context, hp *hubExtension, 
 	if old := hp.legacyMemoryGeneration.Load(); old != nil && *old == gen {
 		return false
 	}
-	p.Contribution = r.Contribution
+	memoryrpc.PrepareSceneParams(&p, r.Contribution)
 	r.Pages, r.Err = readMemoryQuery(ctx, caller, &p, b, &r.Drops)
 	if t.procGeneration(hp) != gen {
 		r.Pages = nil

@@ -469,14 +469,45 @@ func TestExecuteActiveRecallVisibilityZeroRelaxation(t *testing.T) {
 	workOwn := NewSpaceOwnership("ops", "work").WithOwnerPersonal(true).WithSpaceKnown(true)
 	healthOwn := NewSpaceOwnership("health", "health").WithOwnerPersonal(true).WithSpaceKnown(true)
 
-	t.Run("health space and health domain always blocked", func(t *testing.T) {
+	t.Run("health space and owner health domain allowed while life and work cannot widen to health", func(t *testing.T) {
+		// Owner health space reads health and blocks life.
+		callerHealth := makeCaller()
+		outHealth := ExecuteActiveRecall(t.Context(), callerHealth, NewTurnRecallLedger(16), NewActiveRecallInput(true, "s-health-space", "labs", healthOwn), nil, nil)
+		hCalls := callerHealth.snapshot()
+		if len(hCalls) != 1 || hCalls[0].CallerScene != wire.MemoryCallerSceneOwnerPrivateSpace || hCalls[0].Domain != wire.MemoryBriefDomainHealth || !hCalls[0].IsOwnerPrivateSpace {
+			t.Fatalf("health space params = %+v", hCalls)
+		}
+		for _, it := range outHealth.Items() {
+			if it.ID() == "l1" || it.ID() == "p1" || it.ID() == "p2" || it.ID() == "p3" {
+				t.Fatalf("life item leaked into health space: %+v", it)
+			}
+		}
+		if len(outHealth.Items()) == 0 || outHealth.Items()[0].ID() != "h1" {
+			t.Fatalf("health space items = %+v, want h1 included", outHealth.Items())
+		}
+
+		// Owner main explicitly asking health reads health and drops life.
+		callerMainHealth := makeCaller()
+		outMainHealth := ExecuteActiveRecall(t.Context(), callerMainHealth, NewTurnRecallLedger(16), NewActiveRecallInput(true, "s-main-health", "labs", mainOwn).WithDomain("health"), nil, nil)
+		mhCalls := callerMainHealth.snapshot()
+		if len(mhCalls) != 1 || mhCalls[0].CallerScene != wire.MemoryCallerSceneOwnerMain || mhCalls[0].Domain != wire.MemoryBriefDomainHealth || !mhCalls[0].IsOwnerPrivateSpace {
+			t.Fatalf("main+health params = %+v", mhCalls)
+		}
+		for _, it := range outMainHealth.Items() {
+			if it.ID() == "l1" || it.ID() == "p1" || it.ID() == "p2" || it.ID() == "p3" {
+				t.Fatalf("life item leaked into main+health query: %+v", it)
+			}
+		}
+		if len(outMainHealth.Items()) == 0 || outMainHealth.Items()[0].ID() != "h1" {
+			t.Fatalf("main+health items = %+v, want h1 included", outMainHealth.Items())
+		}
+
+		// Life space and work space asking health stay blocked before RPC.
 		for _, tc := range []struct {
 			name string
 			own  SpaceOwnership
 			dom  string
 		}{
-			{"health space", healthOwn, ""},
-			{"main asking health", mainOwn, "health"},
 			{"life asking health", lifeOwn, "health"},
 			{"work asking health", workOwn, "health"},
 		} {

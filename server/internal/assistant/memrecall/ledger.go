@@ -197,15 +197,36 @@ func (l *TurnRecallLedger) ActiveRecallExcludeIDs(session string) []wire.MemoryR
 }
 
 // SelectAndCommitActiveRecall atomically filters active memory.recall items
-// through recallItemAllowed and normalized-line/ID deduplication against both
-// slot.delivered/slot.normTexts and slot.unified.injectedSet, enforces maxItems
-// and maxBytes, and dual-writes accepted entries to both ledgers without
-// flipping slot.unified.opened.
+// using a legacy boolean private-space flag, delegating to
+// SelectAndCommitActiveRecallForScene.
 func (l *TurnRecallLedger) SelectAndCommitActiveRecall(
 	session string,
 	items []wire.MemoryRecallItem,
 	isOwnerPrivate bool,
 	requestedDomain string,
+	maxItems int,
+	maxBytes int,
+	norm func(string) string,
+) []ActiveRecallItem {
+	sc := wire.MemoryCallerSceneWorkSpace
+	if isOwnerPrivate {
+		sc = wire.MemoryCallerSceneOwnerMain
+	}
+	return l.SelectAndCommitActiveRecallForScene(session, items, sc, requestedDomain, requestedDomain, nil, maxItems, maxBytes, norm)
+}
+
+// SelectAndCommitActiveRecallForScene atomically filters active memory.recall
+// items through recallItemAllowedForSceneDomain and normalized-line/ID
+// deduplication against both slot.delivered/slot.normTexts and
+// slot.unified.injectedSet, enforces maxItems and maxBytes, and dual-writes
+// accepted entries to both ledgers without flipping slot.unified.opened.
+func (l *TurnRecallLedger) SelectAndCommitActiveRecallForScene(
+	session string,
+	items []wire.MemoryRecallItem,
+	callerScene wire.MemoryCallerScene,
+	effectiveDomain string,
+	explicitDomain string,
+	authorizedTiers []string,
 	maxItems int,
 	maxBytes int,
 	norm func(string) string,
@@ -242,7 +263,7 @@ func (l *TurnRecallLedger) SelectAndCommitActiveRecall(
 		if len(accepted) >= maxItems {
 			break
 		}
-		if !recallItemAllowedForDomain(it, isOwnerPrivate, requestedDomain) {
+		if !recallItemAllowedForSceneDomain(it, callerScene, effectiveDomain, explicitDomain, authorizedTiers) {
 			continue
 		}
 		line := formatRecallItemLine(it)

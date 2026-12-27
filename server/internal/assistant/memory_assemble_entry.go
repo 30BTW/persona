@@ -112,13 +112,7 @@ func (s *Service) memoryExtensionEntries(ctx context.Context, personal bool) mem
 // memoryExtensionUses applies the same strict rules: tagged entries keep their track and inherit defaults; untagged ones are unknown-track and sensitive elsewhere; unknown category/track is not known.
 func (s *Service) memoryExtensionUses(ctx context.Context, tagged bool) func(proto.AssistantEntry) infoUse {
 	return func(e proto.AssistantEntry) infoUse {
-		cats, ok := normalCategories(e.Category)
-		if !tagged {
-			return infoUse{Categories: cats, SourceTrack: entryTrackUnknown}
-		}
-		floor, floorOK := s.trackFloor(ctx, e.OriginSpace)
-		cats, _ = normalCategories(append(cats, floor...))
-		return infoUse{Categories: cats, Known: ok && floorOK, SourceTrack: e.OriginSpace}
+		return memoryapp.ExtensionInfoUse(e, tagged, func(space string) ([]string, bool) { return s.trackFloor(ctx, space) }, normalCategories)
 	}
 }
 

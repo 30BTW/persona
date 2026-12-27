@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,12 +38,14 @@ const (
 	RecallDefaultTimeout   = 250 * time.Millisecond
 	RecallToolErrorTimeout = 150 * time.Millisecond
 
-	RecallSessionIDBytesMost = 128
-	RecallQueryBytesMost     = 1024
-	RecallToolScopesMost     = 8
-	RecallKindsMost          = 8
-	RecallItemIDsMost        = 16
-	RecallExcludeIDsMost     = 64
+	RecallSessionIDBytesMost   = 128
+	RecallQueryBytesMost       = 1024
+	RecallCallerSceneBytesMost = 64
+	RecallAuthorizedTiersMost  = 8
+	RecallToolScopesMost       = 8
+	RecallKindsMost            = 8
+	RecallItemIDsMost          = 16
+	RecallExcludeIDsMost       = 64
 
 	SourceRefsMost     = 3
 	SourceRefBytesMost = 128
@@ -159,6 +162,60 @@ func RecallMaxBytes(trigger wire.MemoryRecallTrigger, requested int) int {
 	return limit
 }
 
+// NormalizeCallerScene canonicalizes raw into one of the eight closed
+// wire.MemoryCallerScene values. Empty or unrecognized scenes fail closed to
+// wire.MemoryCallerSceneWorkSpace so scene-scoped RPCs never travel with an
+// empty or unknown caller_scene.
+func NormalizeCallerScene(raw wire.MemoryCallerScene) wire.MemoryCallerScene {
+	s := wire.MemoryCallerScene(strings.ToLower(strings.TrimSpace(string(raw))))
+	if s.Valid() {
+		return s
+	}
+	return wire.MemoryCallerSceneWorkSpace
+}
+
+// NormalizeAuthorizedTiers returns deduplicated, lowercase authorized tiers
+// ("life", "health") when scene is third_party_ext (capped at
+// RecallAuthorizedTiersMost), and nil for every other scene.
+func NormalizeAuthorizedTiers(scene wire.MemoryCallerScene, tiers []string) []string {
+	if NormalizeCallerScene(scene) != wire.MemoryCallerSceneThirdPartyExt || len(tiers) == 0 {
+		return nil
+	}
+	var out []string
+	for _, raw := range tiers {
+		t := strings.ToLower(strings.TrimSpace(raw))
+		if t != "life" && t != "health" {
+			continue
+		}
+		if slices.Contains(out, t) {
+			continue
+		}
+		out = append(out, t)
+		if len(out) >= RecallAuthorizedTiersMost {
+			break
+		}
+	}
+	return out
+}
+
+// PrepareSceneParams fills the verified contribution and fail-closed caller
+// scene metadata on a scene-scoped memory.entries request.
+func PrepareSceneParams(p *wire.MemoryEntriesParams, contribution string) {
+	p.Contribution = contribution
+	p.CallerScene = NormalizeCallerScene(p.CallerScene)
+	p.AuthorizedTiers = NormalizeAuthorizedTiers(p.CallerScene, p.AuthorizedTiers)
+}
+
+// PrepareRecallParams fills the verified contribution, fail-closed caller scene
+// metadata, and clamped byte/time budgets on a memory.recall request.
+func PrepareRecallParams(p *wire.MemoryRecallParams, contribution string, callCtx context.Context, timeout time.Duration) {
+	p.Contribution = contribution
+	p.CallerScene = NormalizeCallerScene(p.CallerScene)
+	p.AuthorizedTiers = NormalizeAuthorizedTiers(p.CallerScene, p.AuthorizedTiers)
+	p.MaxBytes = RecallMaxBytes(p.Trigger, p.MaxBytes)
+	p.BudgetMs = MethodRemainingMS(callCtx, timeout)
+}
+
 // ValidateRecallParams checks protocol bounds before any extension RPC is made.
 func ValidateRecallParams(params wire.MemoryRecallParams) error {
 	trigger := wire.MemoryRecallTrigger(strings.TrimSpace(string(params.Trigger)))
@@ -170,6 +227,12 @@ func ValidateRecallParams(params wire.MemoryRecallParams) error {
 	}
 	if len(params.Query) > RecallQueryBytesMost {
 		return fmt.Errorf("%w: query exceeds %d bytes", ErrRequestInvalid, RecallQueryBytesMost)
+	}
+	if len(params.CallerScene) > RecallCallerSceneBytesMost {
+		return fmt.Errorf("%w: caller_scene exceeds %d bytes", ErrRequestInvalid, RecallCallerSceneBytesMost)
+	}
+	if len(params.AuthorizedTiers) > RecallAuthorizedTiersMost {
+		return fmt.Errorf("%w: authorized_tiers exceeds %d items", ErrRequestInvalid, RecallAuthorizedTiersMost)
 	}
 	if len(params.ToolScopes) > RecallToolScopesMost {
 		return fmt.Errorf("%w: tool_scopes exceeds %d items", ErrRequestInvalid, RecallToolScopesMost)

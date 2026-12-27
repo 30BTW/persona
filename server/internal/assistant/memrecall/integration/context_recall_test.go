@@ -224,7 +224,13 @@ func (s *recallTestStore) ConversationSpaces(_ context.Context, ids []string) (m
 
 func TestContextUnifiedRecallDecoupledFromEntityRecallOpen(t *testing.T) {
 	ctx := t.Context()
-	st := &platformtest.MemStore{}
+	st := &recallTestStore{
+		MemStore: &platformtest.MemStore{},
+		spaces: map[string]string{
+			"qa-main":   "",
+			"qa-leader": "",
+		},
+	}
 	if err := st.PutSetting(ctx, settings.ProfileKey, map[string]any{
 		"main":    "qa-main",
 		"leaders": []string{"qa-leader"},
@@ -277,8 +283,8 @@ func TestContextUnifiedRecallDecoupledFromEntityRecallOpen(t *testing.T) {
 		if len(calls) != 1 {
 			t.Fatalf("direction leader recall calls = %d, want 1", len(calls))
 		}
-		if calls[0].Domain != wire.MemoryBriefDomainWork || calls[0].IsOwnerPrivateSpace {
-			t.Fatalf("direction leader params = %+v, want domain=work private=false", calls[0])
+		if calls[0].Domain != wire.MemoryBriefDomainGeneral || !calls[0].IsOwnerPrivateSpace || calls[0].CallerScene != wire.MemoryCallerSceneOwnerLeader {
+			t.Fatalf("direction leader params = %+v, want domain=general private=true caller_scene=owner_leader", calls[0])
 		}
 		if !strings.Contains(leaderCtx, "qa-recall: verify canary metrics before rollout") {
 			t.Fatalf("direction leader context missing unified recall item:\n%s", leaderCtx)
