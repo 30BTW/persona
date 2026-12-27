@@ -410,6 +410,11 @@ a late release response cannot overwrite a development selection or active insta
 
 Ordinary automatic/manual updates wait for the shared Hub idle check before backup and switching:
 working turns, conversations awaiting blocking user input, and active redeploys can hold the update.
+A local runtime can report `capabilities.independent_turn` on a working session when it observes a turn
+that runs independently of Persona. The session still shows as working. An update can proceed only when the runtime
+confirms that observation again during the native idle check. A missing launch record alone cannot clear a blocker.
+Assistant turns, Persona launches, queued input, outstanding approvals and separate background work still hold the update.
+The companion, node and Hub must all support this check. Older versions continue to wait.
 Non-waiting `ask_user` cards and persistent exact owner-action proposal cards alone do not hold it;
 running turns, blocked terminals and other approvals still do.
 A computer whose terminal app is not running, or not installed, has no terminals to wait for; one whose terminal app

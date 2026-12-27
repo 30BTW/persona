@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -49,7 +50,7 @@ func (b *runtimeRegistry) switchPeers() map[*runtimeConn]*rpc.Peer {
 		c.mu.Lock()
 		p := c.peer
 		packageOnly := c.updateOnly && !c.ready && len(c.sessions) == 0
-		ready := !c.updateOnly && c.ready && c.sessionsListed && c.hello.Caps.CheckIdle && !slices.ContainsFunc(c.sessions, proto.BlocksPlannedSwitch)
+		ready := !c.updateOnly && c.ready && c.sessionsListed && c.hello.Caps.CheckIdle && !slices.ContainsFunc(c.sessions, proto.BlocksHubSwitch)
 		c.mu.Unlock()
 		if c.superseded || (!packageOnly && !ready) || p == nil || c.quarantined() || !p.Quiescent() {
 			return nil
@@ -75,7 +76,7 @@ func (n *Node) verifySwitchIdle(ctx context.Context) bool {
 	pass := newCodexListPass()
 	rows := n.sessionListIn(ctx, false, pass)
 	if ctx.Err() != nil || !hostsCurrent() || n.sessionListIncomplete(pass, false) || len(pass.refreshingHomes) > 0 || len(pass.unavailable)+len(pass.unavailableHomes) > 0 ||
-		slices.ContainsFunc(rows, proto.BlocksPlannedSwitch) {
+		slices.ContainsFunc(rows, proto.BlocksHubSwitch) {
 		return false
 	}
 	r := n.codices
@@ -115,10 +116,7 @@ func (n *Node) verifySwitchIdle(ctx context.Context) bool {
 		return false
 	}
 	for _, peer := range peers {
-		var reply struct {
-			Idle bool `json:"idle"`
-		}
-		if ctx.Err() != nil || peer.Call(ctx, "runtime.check_idle", struct{}{}, &reply) != nil || !reply.Idle {
+		if !runtimeextras.ProbeIdle(ctx, peer) {
 			return false
 		}
 	}

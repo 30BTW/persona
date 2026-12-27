@@ -234,6 +234,9 @@ func AppendSwitchBlockers(out []BusyItem, mid, name string, rows []proto.Session
 // (#42059). Native activity, the runtime's own queue, uncertain states and
 // actual waiting prompts still block.
 func plannedSwitchBlocks(s *proto.Session, cards [2]int) bool {
+	if proto.IndependentRuntimeTurn(*s) {
+		return false
+	}
 	if s.State == proto.StateNeedsYou && waitsOnlyUnwaited(s, cards) {
 		s.State, s.PendingInteractions = "", 0
 	}
@@ -263,6 +266,9 @@ func AppendBlockers(out []BusyItem, mid, name string, info proto.NodeInfo, local
 			}
 			if slot && hubOnly && !local &&
 				(resident || s.Host == proto.EngineHerdr || s.Host == proto.EngineHerdrCore || s.Host == proto.EngineOrca) {
+				continue
+			}
+			if proto.IndependentRuntimeTurn(*s) {
 				continue
 			}
 			// On a turn, not working on in the background (#2228): a server an agent left running would hold the

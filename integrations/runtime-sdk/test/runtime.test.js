@@ -2970,6 +2970,33 @@ test('an idle probe reads the driver again and checks native activity even when 
   assert.deepEqual(await check(), { idle: true })
 })
 
+test('an observed working turn needs fresh native confirmation and cannot hide other work', async t => {
+  const n = await startFakeNode(t)
+  const observed = { session_id: 'external', status: 'working', capabilities: { independent_turn: true } }
+  let rows = [observed]
+  let native = true
+  const driver = minimal({ listSessions: async () => rows, checkIdle: snapshot => native && snapshot === rows })
+  const rt = createRuntime(driver, { runtime: 'observer', name: 'Observer', agent: 'claude', socketPath: n.path })
+  t.after(() => rt.stop())
+  rt.start()
+  await n.ready
+  const idle = async () => (await n.peer.call('runtime.check_idle', {})).idle
+  assert.equal(await idle(), true)
+  native = false
+  assert.equal(await idle(), false)
+  native = true
+  for (const patch of [{ started_by_persona: true }, { assistant: true }, { pending_interactions: 1 },
+    { starting: true }, { queued: ['next'] }, { background_working: true }, { capabilities: {} }]) {
+    rows = [{ ...observed, ...patch }]
+    assert.equal(await idle(), false)
+  }
+  rows = [observed, { session_id: 'another', status: 'working' }]
+  assert.equal(await idle(), false)
+  rows = [observed]
+  delete driver.checkIdle
+  assert.equal(await idle(), false)
+})
+
 test('the processes sessions run in are told when they change, and again to a node that comes back', async (t) => {
   const n = await startFakeNode(t)
   const rt = createRuntime({ listSessions: () => [] }, { runtime: 'fake', socketPath: n.path, retryMs: 20, pushDelayMs: 5, refreshMs: 0 })

@@ -180,7 +180,7 @@ func normalizeRuntimeRows(h *runtimeConn, list []proto.Session, preview func(id,
 	return (*Node)(nil).normalizeRuntimeRowsWithForkDenied(h, list, preview, nil)
 }
 
-func (n *Node) normalizeRuntimeRowsWithForkDenied(h *runtimeConn, list []proto.Session, preview func(id, text string) string, forkDenied map[string]bool) []proto.Session {
+func (n *Node) normalizeRuntimeRowsWithForkDenied(h *runtimeConn, list []proto.Session, preview func(id, text string) string, forkDenied map[string]bool) (rows []proto.Session) {
 	var prevUpdated map[string]time.Time
 	hasZeroUpdated := slices.ContainsFunc(list, func(s proto.Session) bool { return s.UpdatedAt.IsZero() })
 	h.mu.Lock()
@@ -193,6 +193,7 @@ func (n *Node) normalizeRuntimeRowsWithForkDenied(h *runtimeConn, list []proto.S
 	if label == "" {
 		label = rt
 	}
+	defer runtimeextras.IndependentTurns(list, !daemon && !caps.RemoteAgent && caps.CheckIdle).Apply(&rows)
 	noSendReason := label + " 没有开放从手机发消息"
 	_, engine := engineRuntimes[rt]
 	ownWorkspaces := engine && caps.Workspaces && !daemon

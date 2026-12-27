@@ -57,6 +57,9 @@ type SessionCapabilities struct {
 	// turn when asked (stop), and answers what a rewind would do first (session.rewind_preview). Absent on older nodes, which
 	// take only the owner's own messages of an idle conversation.
 	RewindAnyPoint bool `json:"rewind_any_point,omitempty"`
+	// IndependentTurn is a runtime's positive assertion that it only observes
+	// this working turn and the turn survives disconnection. Rechecked at switch time.
+	IndependentTurn bool `json:"independent_turn,omitempty"`
 	// IdleCompactIfFull permits a checked compaction before input on this live idle session only.
 	IdleCompactIfFull bool `json:"idle_compact_if_full,omitempty"`
 	// ModelQueue permits queuing an in-place model change while the session works.

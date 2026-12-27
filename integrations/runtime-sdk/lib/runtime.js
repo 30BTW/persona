@@ -327,20 +327,22 @@ async function request(source, method, params, signal) {
     const rev = bindingRevision
     const rows = await driver.listSessions({ forIdle: true, signal })
     const all = (xs, ok) => xs === undefined || (Array.isArray(xs) && xs.every(ok))
-    const ended = w => !w?.running && !w?.agents_running && ['completed', 'failed', 'killed'].includes(w?.status) &&
+    const ended = w => !w?.running && !w?.agents_running && ["completed", "failed", "killed"].includes(w?.status) &&
       all(w.phase_stats, p => p?.running === 0) &&
-      all(w.agents, a => !a?.running && ['done', 'failed', 'stopped'].includes(a?.status))
+      all(w.agents, a => !a?.running && ["done", "failed", "stopped"].includes(a?.status))
     const empty = xs => xs === undefined || (Array.isArray(xs) && !xs.length)
-    const quiet = row => typeof row?.session_id === 'string' && row.session_id.trim() &&
-      ['idle', 'done', 'offline', 'interrupted'].includes(row.status) &&
-      [undefined, '', 'idle', 'unread', 'offline'].includes(row.state) &&
-      !row.starting && !row.pending_interactions && !row.pending_switch &&
-      (row.compaction === undefined || ['done', 'failed'].includes(row.compaction?.state)) &&
-      !row.background_working && !row.background_waiting && empty(row.background) && empty(row.queued) &&
-      all(row.subagents, s => s?.running === false) && all(row.workflows, ended)
+    const quiet = r => typeof r?.session_id === "string" && r.session_id.trim() &&
+      (["idle", "done", "offline", "interrupted"].includes(r.status) ||
+        (r.status === "working" && r.capabilities?.independent_turn === true &&
+          !r.started_by_persona && !r.assistant && driver.checkIdle)) &&
+      [undefined, "", "idle", "unread", "offline"].includes(r.state) &&
+      !r.starting && !r.pending_interactions && !r.pending_switch &&
+      (r.compaction === undefined || ["done", "failed"].includes(r.compaction?.state)) &&
+      !r.background_working && !r.background_waiting && empty(r.background) && empty(r.queued) &&
+      all(r.subagents, s => s?.running === false) && all(r.workflows, ended)
     return { idle: !signal?.aborted && source === peer && rev === bindingRevision &&
       Array.isArray(rows) && rows.every(quiet) && ![...pending.values()].some(n => n > 0) &&
-      (!driver.checkIdle || driver.checkIdle() === true) }
+      (!driver.checkIdle || driver.checkIdle(rows) === true) }
   }
   if (method === "launchers.orchestrator.check" && typeof driver.checkOrchestrator === "function") {
     return driver.checkOrchestrator(params)

@@ -502,9 +502,15 @@ function savedReply(id, stamp, mtime, index) {
     return true
   } catch { return false }
 }
-function checkIdle() {
+// A separately configured local companion can see turns running in the
+// user's own client. Neither a missing launch record nor an idle ACP alone
+// proves independence. Require fresh native running evidence as well.
+function checkIdle(rows) {
   const all = readConversationStatesChecked()
-  return !profileSummaryFailures.size && ![...all.values()].some(nativeWorking) &&
+  return !profileSummaryFailures.size && ![...all].some(([id, state]) =>
+    nativeWorking(state) && (state.status !== "CASCADE_RUN_STATUS_RUNNING" || state.killed ||
+      [...clients].some(c => c.isSessionLoaded(id)) ||
+      !rows.some(r => r.session_id === toPersonaId(id) && r.capabilities?.independent_turn))) &&
     !turnsBusy() && !summaryReadFailure.count && !pendingSharedStarts.size &&
     !forking.size && !rewinding.size && !checkTurns.size && !cutChecks.size && !autoFallbacks.size &&
     ![...clients].some(c => c.startFlight || c.startFlights?.size)
@@ -5078,6 +5084,12 @@ const appendPollStamps=new Map,appendPollStats={checks:0,skips:0};function appen
         !unsendable && !subagent && !isGuestSession(rawId) && !isInboxSession(rawId) &&
         !isAssistant(rawId, void 0, cwd) && isPersonaManaged(rawId, native)) {
       row.capabilities.idle_compact_if_full = true;
+    } else if (status === "working" && runtimeId !== RUNTIME && !options.remoteAgent && !statesFailed &&
+        native?.status === "CASCADE_RUN_STATUS_RUNNING" && !native.killed && !queuedInputs.unavailable(rawId) &&
+        !hasLiveWork(pid) && !queueHead(pid) && !nativeCuts.has(rawId) && !permissionAsks.get(rawId)?.size && !pendingModels.waiting(rawId) &&
+        !unsendable && !subagent && !isGuestSession(rawId) && !isInboxSession(rawId) &&
+        !isAssistant(rawId, void 0, cwd) && !isPersonaManaged(rawId, native)) {
+      row.capabilities.independent_turn = true;
     }
     if (queueChecks.has(rawId)) await queueChecks.get(rawId);
     const queued = queuedTurns.get(pid);

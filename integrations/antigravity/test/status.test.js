@@ -106,7 +106,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 `, { mode: 0o700 })
   const node = await startFakeNode(t)
   const lines = []
-  const runtime = createAgyRuntime({ home, agyDir, agyBin: binary, socketPath: node.path, listDays: 1, maxSessions: 1, log: (line) => lines.push(line) })
+  const runtime = createAgyRuntime({ home, agyDir, runtime: options.runtime, agyBin: binary, socketPath: node.path, listDays: 1, maxSessions: 1, log: (line) => lines.push(line) })
   t.after(async () => {
     await runtime.stop()
     db?.close()
@@ -687,4 +687,28 @@ test('a legacy placeholder needs the same terminal export and a complete fresh n
   f.state(summary)
   f.write([input, reply, input])
   assert.equal(await check(), false, 'new work after a terminal export')
+})
+
+test('only an independent local companion can attest an externally running native turn', async t => {
+  const running = { status: 'CASCADE_RUN_STATUS_RUNNING' }
+  const steps = [step('PLANNER_RESPONSE', { content: 'Reading', created_at: new Date().toISOString() })]
+  for (const runtime of [undefined, 'separate-client']) {
+    const f = await fixture(t, steps, running, { runtime })
+    const row = f.node.last('runtime.sessions').sessions[0]
+    const idle = async () => (await f.node.peer.call('runtime.check_idle', {})).idle
+    assert.equal(row.status, 'working')
+    assert.equal(!!row.capabilities?.independent_turn, !!runtime)
+    assert.equal(await idle(), !!runtime)
+    f.state({ status: 'CASCADE_RUN_STATUS_CANCELING' })
+    assert.equal(await idle(), false)
+  }
+})
+
+test('a separate companion cannot discount a turn it drives through ACP', async t => {
+  const { node, state } = await fixture(t, [step('PLANNER_RESPONSE', { content: 'Done' })], idle, { runtime: 'separate-client' })
+  await node.peer.call('session.send', { session_id: node.last('runtime.sessions').sessions[0].session_id, text: 'Continue', client_msg_id: 'own-turn' })
+  state({ status: 'CASCADE_RUN_STATUS_RUNNING' })
+  await until('owned turn', () => node.last('runtime.sessions')?.sessions[0]?.status === 'working')
+  assert.equal(!!node.last('runtime.sessions').sessions[0].capabilities?.independent_turn, false)
+  assert.equal((await node.peer.call('runtime.check_idle', {})).idle, false)
 })
