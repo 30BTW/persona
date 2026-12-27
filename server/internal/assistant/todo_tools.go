@@ -756,8 +756,15 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 		if expected != nil || isOutwardReader(ctx) {
 			return "", errors.New("only a direct check from the asking conversation is allowed")
 		}
+		var prior *askTodo
+		if !s.isMain(ctx, self) && !s.outwardReader(ctx, machine, self) {
+			prior = s.routineChecks(ctx).Prior(ctx, s, &s.askTodos, machine, self, t.ID, now, s.privateSeats(ctx, self))
+		}
 		s.todos.writing.Lock()
-		receipt, err := askround.RecordCheck(ctx, s, &s.askTodos, machine, self, t.ID, args, now, s.snapshotStale)
+		if cur, ok := s.todoNow(t.ID); !ok || cur.ReopenedAt != nil {
+			prior = nil
+		}
+		receipt, err := askround.RecordCheck(ctx, s, &s.askTodos, machine, self, t.ID, args, now, s.snapshotStale, prior)
 		s.todos.writing.Unlock()
 		if err == nil {
 			s.askChanged(ctx)

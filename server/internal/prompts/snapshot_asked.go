@@ -46,11 +46,20 @@ func SelectSnapshotAsked(all []SnapshotAsked, max int) ([]SnapshotAsked, int) {
 }
 
 // AskChecks keeps the selected IDs actionable even when the snapshot budget
-// folds the questions into a count. Other askers' rows never become requests.
+// folds the questions into a count. Only the original asker may judge closure.
 func (s Snapshot) AskChecks() []string {
+	return s.checksFor(true)
+}
+
+// RoutineChecks are check-only offers from this routine's earlier conversations.
+func (s Snapshot) RoutineChecks() []string {
+	return s.checksFor(false)
+}
+
+func (s Snapshot) checksFor(mine bool) []string {
 	var ids []string
 	for _, a := range s.Asked {
-		if a.Mine && a.NeedsRecheck {
+		if a.Mine == mine && a.NeedsRecheck {
 			ids = append(ids, a.TodoID)
 		}
 	}

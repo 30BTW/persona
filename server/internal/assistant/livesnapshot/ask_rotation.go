@@ -38,13 +38,18 @@ func (r *AskRotation) Retain(all []prompts.SnapshotAsked) {
 	maps.DeleteFunc(r.offered, func(id string, _ uint64) bool { return !live[id] })
 }
 
-// Select runs after privacy filtering, before truncation. Only this machine
-// and session can consume its rotation; reserve the remaining slots for news.
+// Select runs after privacy filtering, before truncation.
 func (r *AskRotation) Select(s *prompts.Snapshot, machine, self string, limit int, outward bool) {
+	r.SelectForRound(s, machine, self, limit, outward, nil)
+}
+
+// SelectForRound shares the existing budget with verified predecessor checks.
+// They never become Mine: reply routing and closing rights stay with the asker.
+func (r *AskRotation) SelectForRound(s *prompts.Snapshot, machine, self string, limit int, outward bool, inherited map[string]bool) {
 	lines := MarkAskedBy(s.Asked, machine, self)
 	var due []int
 	for i, a := range lines {
-		if !outward && a.Mine && a.NeedsRecheck {
+		if !outward && a.NeedsRecheck && (a.Mine || inherited[a.TodoID]) {
 			due = append(due, i)
 		}
 		lines[i].NeedsRecheck = false

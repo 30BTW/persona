@@ -79,7 +79,7 @@ type checkHost interface {
 
 // RecordCheck saves an open question's latest source assessment, not a
 // decision. The ordinary owner-confirmation and answer paths are untouched.
-func RecordCheck(ctx context.Context, h checkHost, b *AskTodoBook, machine, self, id string, args json.RawMessage, now time.Time, stale func()) (string, error) {
+func RecordCheck(ctx context.Context, h checkHost, b *AskTodoBook, machine, self, id string, args json.RawMessage, now time.Time, stale func(), prior *AskTodo) (string, error) {
 	check, err := parseCheck(args, now)
 	if err != nil {
 		return "", err
@@ -93,10 +93,14 @@ func RecordCheck(ctx context.Context, h checkHost, b *AskTodoBook, machine, self
 		return "", ErrUnreadable
 	}
 	i := IndexAskTodo(b, id)
-	if !IsAskTodo(id) || i < 0 || !b.list[i].asker(machine, self) {
+	if !IsAskTodo(id) || i < 0 {
 		return "", errors.New("only the asking conversation can record a question check")
 	}
 	a := b.list[i]
+	if !a.asker(machine, self) && (prior == nil || prior.TodoID != a.TodoID || prior.SessionID != a.SessionID ||
+		prior.MachineID != a.MachineID || !prior.AskedAt.Equal(a.AskedAt) || !a.recheckDue(now)) {
+		return "", errors.New("only the asker or its scheduled successor can record a question check")
+	}
 	if !a.AskerClosedAt.IsZero() || !a.AnsweredAt.IsZero() || !a.DroppedAt.IsZero() || a.ByDefault || a.Held(now) {
 		return "", errors.New("the question is already being handled")
 	}
