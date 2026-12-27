@@ -330,8 +330,8 @@ func e2eBinding() agentexec.Binding {
 	return agentexec.Binding{SessionID: wireids.SessionID("sess-e2e-1")}
 }
 
-func e2eDelivery(text string) agentexec.Delivery {
-	return agentexec.Delivery{ClientMsgID: wireids.ClientMsgID("msg-client-1"), Text: text}
+func e2eMessage(text string) agentexec.SendRequest {
+	return agentexec.SendRequest{Delivery: agentexec.Delivery{ClientMsgID: wireids.ClientMsgID("msg-client-1"), Text: text}}
 }
 
 func waitDescriptorKeys(t *testing.T, reg *agentexec.Registry, want int) []agentexec.AdapterKey {
@@ -409,12 +409,12 @@ func TestRelayDriverBridgeLifecycleE2E(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	status, err := sender.Send(ctx, e2eBinding(), e2eDelivery("hello over relay"))
+	status, err := sender.Send(ctx, e2eBinding(), e2eMessage("hello over relay"))
 	if err != nil {
 		t.Fatalf("Send through relay: %v", err)
 	}
-	if status != "delivered" {
-		t.Fatalf("Send status = %q, want delivered", status)
+	if status.Outcome != agentexec.SendDelivered {
+		t.Fatalf("Send status = %+v, want delivered", status)
 	}
 	sent := rt1.waitSends(t, 1)
 	if got := sent[0]["text"]; got != "hello over relay" {
@@ -425,14 +425,10 @@ func TestRelayDriverBridgeLifecycleE2E(t *testing.T) {
 	rt1.close()
 	waitDescriptorKeys(t, reg, 0)
 
-	// A call after revocation on the retained driver is a typed away error.
-	_, err = sender.Send(ctx, e2eBinding(), e2eDelivery("after disconnect"))
-	if !errors.Is(err, remotedriver.ErrRuntimeAway) {
-		t.Fatalf("post-disconnect Send err = %v, want ErrRuntimeAway", err)
-	}
-	var away *remotedriver.AwayError
-	if !errors.As(err, &away) || away.Code() != remotedriver.CodeRuntimeAway {
-		t.Fatalf("post-disconnect error = %T %v, want *AwayError runtime_away", err, err)
+	// A call after revocation on the retained driver gives the connection's own error: nothing was sent.
+	_, err = sender.Send(ctx, e2eBinding(), e2eMessage("after disconnect"))
+	if !errors.Is(err, rpc.ErrClosed) || !errors.Is(err, rpc.ErrNotSent) {
+		t.Fatalf("post-disconnect Send err = %v, want the closed connection's, not sent", err)
 	}
 
 	// Reconnect on the same relay endpoint repopulates the registry.
@@ -446,8 +442,8 @@ func TestRelayDriverBridgeLifecycleE2E(t *testing.T) {
 	if !ok {
 		t.Fatal("sender missing after reconnect")
 	}
-	if status, err := sender2.Send(ctx, e2eBinding(), e2eDelivery("again")); err != nil || status != "delivered" {
-		t.Fatalf("reconnect Send = %q, %v", status, err)
+	if status, err := sender2.Send(ctx, e2eBinding(), e2eMessage("again")); err != nil || status.Outcome != agentexec.SendDelivered {
+		t.Fatalf("reconnect Send = %+v, %v", status, err)
 	}
 	rt2.waitSends(t, 1)
 
@@ -502,8 +498,8 @@ func TestRelayDriverBridgeStaleLateLeaveE2E(t *testing.T) {
 		t.Fatal("new sender missing before stale leave")
 	}
 	ctx := context.Background()
-	if _, err := sender1.Send(ctx, e2eBinding(), e2eDelivery("old driver still wired")); !errors.Is(err, remotedriver.ErrRuntimeAway) {
-		t.Fatalf("old driver call after close err = %v, want ErrRuntimeAway", err)
+	if _, err := sender1.Send(ctx, e2eBinding(), e2eMessage("old driver still wired")); !errors.Is(err, rpc.ErrClosed) {
+		t.Fatalf("old driver call after close err = %v, want the closed connection's", err)
 	}
 
 	// Now the old connection's late leave is processed.
@@ -516,8 +512,8 @@ func TestRelayDriverBridgeStaleLateLeaveE2E(t *testing.T) {
 	if !ok {
 		t.Fatal("new sender removed by stale late leave")
 	}
-	if status, err := sender2.Send(ctx, e2eBinding(), e2eDelivery("new driver serves")); err != nil || status != "delivered" {
-		t.Fatalf("new driver Send after stale leave = %q, %v", status, err)
+	if status, err := sender2.Send(ctx, e2eBinding(), e2eMessage("new driver serves")); err != nil || status.Outcome != agentexec.SendDelivered {
+		t.Fatalf("new driver Send after stale leave = %+v, %v", status, err)
 	}
 	rt2.waitSends(t, 1)
 
@@ -581,8 +577,8 @@ func TestRelayDriverSPIFeatureHandshakeE2E(t *testing.T) {
 		t.Fatal("sender missing after driver_spi handshake")
 	}
 	ctx := context.Background()
-	if status, err := sender.Send(ctx, e2eBinding(), e2eDelivery("spi handshake")); err != nil || status != "delivered" {
-		t.Fatalf("Send after driver_spi handshake = %q, %v", status, err)
+	if status, err := sender.Send(ctx, e2eBinding(), e2eMessage("spi handshake")); err != nil || status.Outcome != agentexec.SendDelivered {
+		t.Fatalf("Send after driver_spi handshake = %+v, %v", status, err)
 	}
 	rt.waitSends(t, 1)
 	rt.close()
@@ -676,9 +672,9 @@ func TestRelayDriverDescriptorChangedE2E(t *testing.T) {
 	if !ok {
 		t.Fatal("sender missing after descriptor hot update")
 	}
-	status, err := sender.Send(context.Background(), e2eBinding(), e2eDelivery("post-hot-reload"))
-	if err != nil || status != "delivered" {
-		t.Fatalf("Send after hot reload = %q, %v", status, err)
+	status, err := sender.Send(context.Background(), e2eBinding(), e2eMessage("post-hot-reload"))
+	if err != nil || status.Outcome != agentexec.SendDelivered {
+		t.Fatalf("Send after hot reload = %+v, %v", status, err)
 	}
 	rt.waitSends(t, 1)
 

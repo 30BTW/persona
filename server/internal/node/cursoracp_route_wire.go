@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -408,11 +409,7 @@ func (n *Node) assistantSendCursorACP(ctx context.Context, h *runtimeConn, id, c
 		live = strings.TrimSpace(live + "\n" + selectedSkillInstructions(selected))
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeSendCallTimeout(h))
-	var res struct {
-		OK     bool `json:"ok"`
-		Queued bool `json:"queued"`
-	}
-	err = h.peer.Call(cctx, "session.send", cursor.BuildAssistantSendParams(ctx, id, text, live, images, callerModeExplicit, mode, resolvedModel, eff), &res)
+	res, err := h.sender().Send(cctx, agentexec.SessionBinding(id), cursor.AssistantSend(ctx, id, text, live, images, callerModeExplicit, mode, resolvedModel, eff))
 	cancel()
 	if err != nil {
 		return "", cursor.AssistantError(ctx, err)
@@ -433,7 +430,7 @@ func (n *Node) assistantSendCursorACP(ctx context.Context, h *runtimeConn, id, c
 			return true
 		})
 	}
-	if res.Queued {
+	if res.Queued() {
 		markSendQueued(ctx)
 	}
 	n.notifySessions()

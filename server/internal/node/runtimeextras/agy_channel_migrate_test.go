@@ -76,16 +76,12 @@ func TestWithAgyMigrateAuthMode(t *testing.T) {
 		if !HasAgyMigrateAuthMode(ctx) {
 			t.Fatalf("WithAgyMigrateAuthMode(%s) not marked present", tc.raw)
 		}
-		params := map[string]any{"native_channel": true}
-		if err := ApplyAgyNativeMigrateFromContext(ctx, true, false, params); err != nil {
-			t.Fatalf("ApplyAgyNativeMigrateFromContext(%s): %v", tc.raw, err)
+		spec, err := AgyNativeMigrateChannel(ctx, true, false, nil)
+		if err != nil {
+			t.Fatalf("AgyNativeMigrateChannel(%s): %v", tc.raw, err)
 		}
-		spec, ok := params["channel"].(*panebind.ChannelSpec)
-		if !ok || spec == nil || spec.ID != "native" || spec.AuthMode != tc.want || !spec.Migrate || len(spec.Env) != 0 {
-			t.Fatalf("channel spec for %s = %#v", tc.raw, params["channel"])
-		}
-		if _, has := params["native_channel"]; has {
-			t.Fatalf("native_channel not cleared when applying migrate spec: %v", params)
+		if spec == nil || spec.ID != "native" || spec.AuthMode != tc.want || !spec.Migrate || len(spec.Env) != 0 {
+			t.Fatalf("channel spec for %s = %#v", tc.raw, spec)
 		}
 	}
 
@@ -99,10 +95,10 @@ func TestWithAgyMigrateAuthMode(t *testing.T) {
 		if !HasAgyMigrateAuthMode(ctx) {
 			t.Fatalf("WithAgyMigrateAuthMode(%s) must be present so downstream fails closed", bad)
 		}
-		err := ApplyAgyNativeMigrateFromContext(ctx, true, false, map[string]any{})
+		_, err := AgyNativeMigrateChannel(ctx, true, false, nil)
 		var re *rpc.Error
 		if !errors.As(err, &re) || re.Code != "bad_request" || !sessionexec.ConfirmedNotDelivered(err) {
-			t.Fatalf("ApplyAgyNativeMigrateFromContext(%s) = %+v, want undelivered bad_request", bad, err)
+			t.Fatalf("AgyNativeMigrateChannel(%s) = %+v, want undelivered bad_request", bad, err)
 		}
 	}
 }
@@ -116,35 +112,33 @@ func TestApplyAgyChannelMigrationBoundaries(t *testing.T) {
 			name      string
 			isAgy     bool
 			forbidden bool
-			params    map[string]any
+			ch        *panebind.ChannelSpec
 		}{
-			{"non-agy", false, false, map[string]any{}},
-			{"forbidden", true, true, map[string]any{}},
-			{"nil params", true, false, nil},
-			{"managed channel already set", true, false, map[string]any{"channel": managed}},
+			{"non-agy", false, false, nil},
+			{"forbidden", true, true, nil},
+			{"managed channel already set", true, false, managed},
 		} {
-			err := ApplyAgyNativeMigrateFromContext(ctx, tc.isAgy, tc.forbidden, tc.params)
+			ch, err := AgyNativeMigrateChannel(ctx, tc.isAgy, tc.forbidden, tc.ch)
 			var re *rpc.Error
 			if !errors.As(err, &re) || re.Code != proto.CodeAgyChannelMismatch || !sessionexec.ConfirmedNotDelivered(err) {
 				t.Fatalf("%s: got %+v, want undelivered channel_mismatch", tc.name, err)
 			}
-			if tc.name == "managed channel already set" && tc.params["channel"] != managed {
-				t.Fatalf("managed channel was overwritten: %#v", tc.params["channel"])
+			if ch != nil {
+				t.Fatalf("%s: a refusal gave the channel %#v", tc.name, ch)
 			}
 		}
 	})
 
 	t.Run("assistant turn attaches migrate only for existing native owner sessions", func(t *testing.T) {
-		turn := map[string]any{"native_channel": true}
-		if err := ApplyAgyAssistantChannelFromContext(ctx, turn, true, false, false, false, nil); err != nil {
+		spec, native, err := AgyAssistantChannel(ctx, true, false, false, true, nil)
+		if err != nil {
 			t.Fatalf("valid assistant migrate: %v", err)
 		}
-		spec, ok := turn["channel"].(*panebind.ChannelSpec)
-		if !ok || spec.ID != "native" || spec.AuthMode != proto.AgyAuthModeGeminiAPIKey || !spec.Migrate {
-			t.Fatalf("assistant migrate spec = %#v", turn["channel"])
+		if spec == nil || spec.ID != "native" || spec.AuthMode != proto.AgyAuthModeGeminiAPIKey || !spec.Migrate {
+			t.Fatalf("assistant migrate spec = %#v", spec)
 		}
-		if _, has := turn["native_channel"]; has {
-			t.Fatalf("native_channel remained on migrated assistant turn: %v", turn)
+		if native {
+			t.Fatal("a migrated assistant turn also leaves its account")
 		}
 
 		for _, tc := range []struct {
@@ -159,32 +153,23 @@ func TestApplyAgyChannelMigrationBoundaries(t *testing.T) {
 			{"visitor/noOwnerData", true, false, true, nil},
 			{"managed launcher", true, false, false, managed},
 		} {
-			blocked := map[string]any{}
-			err := ApplyAgyAssistantChannelFromContext(ctx, blocked, tc.isAgy, tc.startedNew, tc.noOwnerData, true, tc.ch)
+			ch, native, err := AgyAssistantChannel(ctx, tc.isAgy, tc.startedNew, tc.noOwnerData, true, tc.ch)
 			var re *rpc.Error
 			if !errors.As(err, &re) || re.Code != proto.CodeAgyChannelMismatch || !sessionexec.ConfirmedNotDelivered(err) {
 				t.Fatalf("%s: got %+v, want undelivered channel_mismatch", tc.name, err)
 			}
-			if _, has := blocked["channel"]; has {
-				t.Fatalf("%s: blocked call attached channel: %v", tc.name, blocked)
+			if ch != nil || native {
+				t.Fatalf("%s: blocked call gave a channel: %v, %v", tc.name, ch, native)
 			}
 		}
 	})
 
 	t.Run("assistant turn without migrate preserves existing channel and native_channel routing", func(t *testing.T) {
-		turnManaged := map[string]any{}
-		if err := ApplyAgyAssistantChannelFromContext(context.Background(), turnManaged, true, false, false, true, managed); err != nil {
-			t.Fatal(err)
+		if ch, native, err := AgyAssistantChannel(context.Background(), true, false, false, true, managed); err != nil || ch != managed || native {
+			t.Fatalf("managed assistant turn = %v, %v, %v", ch, native, err)
 		}
-		if turnManaged["channel"] != managed || turnManaged["native_channel"] != nil {
-			t.Fatalf("managed assistant turn = %v", turnManaged)
-		}
-		turnSwitch := map[string]any{}
-		if err := ApplyAgyAssistantChannelFromContext(context.Background(), turnSwitch, true, false, false, true, nil); err != nil {
-			t.Fatal(err)
-		}
-		if turnSwitch["native_channel"] != true || turnSwitch["channel"] != nil {
-			t.Fatalf("launcher-changed native turn = %v", turnSwitch)
+		if ch, native, err := AgyAssistantChannel(context.Background(), true, false, false, true, nil); err != nil || ch != nil || !native {
+			t.Fatalf("launcher-changed native turn = %v, %v, %v", ch, native, err)
 		}
 	})
 }
@@ -228,14 +213,14 @@ func TestRapidAgyMigrateRoutingInvariants(t *testing.T) {
 		hasManaged := rapid.Bool().Draw(t, "hasManaged")
 		managed := &panebind.ChannelSpec{ID: "corp", AuthMode: "oauth", Rev: "r1"}
 
-		params := map[string]any{}
+		var agyCh *panebind.ChannelSpec
 		if hasManaged {
-			params["channel"] = managed
+			agyCh = managed
 		}
-		errRuntime := ApplyAgyNativeMigrateFromContext(ctx, isAgy, forbidden, params)
+		spec, errRuntime := AgyNativeMigrateChannel(ctx, isAgy, forbidden, agyCh)
 		switch modeKind {
 		case "absent", "null", "empty":
-			if HasAgyMigrateAuthMode(ctx) || errRuntime != nil {
+			if HasAgyMigrateAuthMode(ctx) || errRuntime != nil || spec != agyCh {
 				t.Fatalf("absent/empty modeKind=%s unexpectedly triggered: present=%v err=%v", modeKind, HasAgyMigrateAuthMode(ctx), errRuntime)
 			}
 		case "bad-string", "bad-type":
@@ -249,35 +234,26 @@ func TestRapidAgyMigrateRoutingInvariants(t *testing.T) {
 				if !errors.As(errRuntime, &re) || re.Code != proto.CodeAgyChannelMismatch || !sessionexec.ConfirmedNotDelivered(errRuntime) {
 					t.Fatalf("disallowed runtime migrate must fail closed with channel_mismatch: %+v", errRuntime)
 				}
-				if hasManaged && params["channel"] != managed {
-					t.Fatalf("managed channel mutated on refusal")
-				}
 			} else {
 				if errRuntime != nil {
 					t.Fatalf("valid runtime migrate failed: %v", errRuntime)
 				}
-				spec, _ := params["channel"].(*panebind.ChannelSpec)
 				if spec == nil || spec.ID != "native" || spec.AuthMode != modeKind || !spec.Migrate || len(spec.Env) != 0 {
 					t.Fatalf("unexpected runtime spec: %+v", spec)
 				}
 			}
 		}
 
-		turn := map[string]any{}
-		var agyCh *panebind.ChannelSpec
-		if hasManaged {
-			agyCh = managed
-		}
-		errAsst := ApplyAgyAssistantChannelFromContext(ctx, turn, isAgy, startedNew, noOwnerData, launcherChanged, agyCh)
+		ch, native, errAsst := AgyAssistantChannel(ctx, isAgy, startedNew, noOwnerData, launcherChanged, agyCh)
 		switch modeKind {
 		case "absent", "null", "empty":
 			if errAsst != nil {
 				t.Fatalf("absent/empty assistant modeKind=%s failed: %v", modeKind, errAsst)
 			}
-			if hasManaged && turn["channel"] != managed {
+			if ch != agyCh {
 				t.Fatalf("managed assistant channel lost")
 			}
-			if !hasManaged && isAgy && !startedNew && launcherChanged && turn["native_channel"] != true {
+			if native != (!hasManaged && isAgy && !startedNew && launcherChanged) {
 				t.Fatalf("native_channel flag lost")
 			}
 		case "bad-string", "bad-type":
@@ -295,11 +271,10 @@ func TestRapidAgyMigrateRoutingInvariants(t *testing.T) {
 				if errAsst != nil {
 					t.Fatalf("valid assistant migrate failed: %v", errAsst)
 				}
-				spec, _ := turn["channel"].(*panebind.ChannelSpec)
-				if spec == nil || spec.ID != "native" || spec.AuthMode != modeKind || !spec.Migrate || len(spec.Env) != 0 {
-					t.Fatalf("unexpected assistant spec: %+v", spec)
+				if ch == nil || ch.ID != "native" || ch.AuthMode != modeKind || !ch.Migrate || len(ch.Env) != 0 {
+					t.Fatalf("unexpected assistant spec: %+v", ch)
 				}
-				if _, hasNative := turn["native_channel"]; hasNative {
+				if native {
 					t.Fatalf("native_channel must not coexist with migrate channel")
 				}
 			}

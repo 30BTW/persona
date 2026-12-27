@@ -10,11 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // A Codex answer can pin the pane that showed a particular revision. The
@@ -295,18 +297,16 @@ func OKResult(err error) any {
 	return map[string]any{"ok": true}
 }
 
-// WithFlag adds flag: true to a map result when answer carries that boolean flag.
-func WithFlag(res any, answer json.RawMessage, flag string) any {
-	if m, ok := res.(map[string]any); ok && RuntimeAnswerFlag(answer, flag) {
-		m[flag] = true
+// SentResult is a send's answer to the manager: nil after an error, else ok, and queued when the message only waits.
+func SentResult(queued bool, err error) any {
+	if err != nil {
+		return nil
+	}
+	res := map[string]any{"ok": true}
+	if queued {
+		res["queued"] = true
 	}
 	return res
-}
-
-// RuntimeAnswerFlag reports whether a JSON object answer has field flag set to true.
-func RuntimeAnswerFlag(answer json.RawMessage, flag string) bool {
-	var a map[string]json.RawMessage
-	return len(answer) != 0 && json.Unmarshal(answer, &a) == nil && string(a[flag]) == "true"
 }
 
 // IsRPCError reports whether err wraps *rpc.Error.
@@ -609,31 +609,27 @@ func ValidateRuntimeModesOrigin(model, permMode string, orch *proto.Orchestrator
 	return nil
 }
 
-// BuildRuntimeSendBase constructs the base session.send input map before launcher/cursor/steer augmentation.
-func BuildRuntimeSendBase(sessionID, text, model, permMode string, images []proto.Image, clientMsgID string, syntheticSegment, isAgy, capsModel, enforceRO, isAssistant bool, rowPermMode, savedAgyMode string, modesUnsupported func() error) (map[string]any, error) {
-	input := map[string]any{"session_id": sessionID, "text": text}
-	if len(images) > 0 {
-		input["images"] = images
-	}
+// RuntimeSendBase is a message to a runtime's session before the launcher, Cursor and steering add to it. An empty
+// client_msg_id is sent as one, except for a segment's message, whose id is the node's own.
+func RuntimeSendBase(text, model, permMode string, images []proto.Image, clientMsgID string, syntheticSegment, isAgy, capsModel, enforceRO, isAssistant bool, rowPermMode, savedAgyMode string, modesUnsupported func() error) (agentexec.SendRequest, error) {
+	req := agentexec.SendRequest{Delivery: agentexec.Delivery{Text: text, Images: images}, EmptyID: !syntheticSegment}
 	if !syntheticSegment {
-		input["client_msg_id"] = clientMsgID
+		req.ClientMsgID = wireids.ClientMsgID(clientMsgID)
 	}
-	if isAgy && capsModel && model != "" {
-		input["model"] = model
+	if isAgy && capsModel {
+		req.Model = model
 	}
-	if enforceRO {
-		if permMode != "" && permMode != proto.ModeDefault {
-			return nil, modesUnsupported()
-		}
-		input["mode"] = proto.ModeDefault
-	} else if permMode != "" {
-		input["mode"] = permMode
-	} else if isAgy && !isAssistant {
-		if mode := AgySendMode(rowPermMode, savedAgyMode); mode != "" {
-			input["mode"] = mode
-		}
+	switch {
+	case enforceRO && permMode != "" && permMode != proto.ModeDefault:
+		return agentexec.SendRequest{}, modesUnsupported()
+	case enforceRO:
+		req.Mode = proto.ModeDefault
+	case permMode != "":
+		req.Mode = permMode
+	case isAgy && !isAssistant:
+		req.Mode = AgySendMode(rowPermMode, savedAgyMode)
 	}
-	return input, nil
+	return req, nil
 }
 
 // MarkConfirmedMissing attaches confirmed_missing=true to a not_found RPC error when locallyHeld is false.

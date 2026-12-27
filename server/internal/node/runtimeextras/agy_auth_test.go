@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -145,14 +147,8 @@ func TestNormalizeAgyAuthError(t *testing.T) {
 
 func TestReclaimFailedNewAgySessionAndCopyStartLaunchParams(t *testing.T) {
 	t.Run("CopyStartLaunchParams copies shared keys and optional mode/policy", func(t *testing.T) {
-		turn := map[string]any{
-			"env":          map[string]string{"K": "V"},
-			"channel":      "default",
-			"model":        "m1",
-			"effort":       "high",
-			"orchestrator": "orch-1",
-			"extra":        "ignored",
-		}
+		turn := agentexec.SendRequest{Env: map[string]string{"K": "V"}, Channel: &panebind.ChannelSpec{ID: "corp"}, Model: "m1", Effort: "high",
+			Orchestrator: &proto.OrchestratorConfig{Planner: "p"}, Context: "ignored"}
 		start := map[string]any{}
 		CopyStartLaunchParams(start, turn, "bypass", "policy text", true)
 		for _, key := range []string{"env", "channel", "model", "effort", "orchestrator"} {
@@ -163,13 +159,13 @@ func TestReclaimFailedNewAgySessionAndCopyStartLaunchParams(t *testing.T) {
 		if start["permission_mode"] != "bypass" || start["supervision_instructions"] != "policy text" {
 			t.Fatalf("mode/policy = %v", start)
 		}
-		if _, leaked := start["extra"]; leaked {
+		if len(start) != 7 {
 			t.Fatalf("unexpected non-launch key copied: %v", start)
 		}
 		noPolicy := map[string]any{}
-		CopyStartLaunchParams(noPolicy, map[string]any{}, "", "policy text", false)
-		if _, has := noPolicy["supervision_instructions"]; has {
-			t.Fatalf("supervision_instructions must be omitted when includePolicy=false: %v", noPolicy)
+		CopyStartLaunchParams(noPolicy, agentexec.SendRequest{}, "", "policy text", false)
+		if len(noPolicy) != 0 {
+			t.Fatalf("what the turn does not say must be omitted: %v", noPolicy)
 		}
 	})
 

@@ -19,6 +19,7 @@ import (
 const (
 	methodStart      = "session.start"
 	methodSend       = "session.send"
+	methodSendUnseen = proto.MethodSessionSendUnseen
 	methodInterrupt  = "session.interrupt"
 	methodStop       = "session.close"
 	methodInvoke     = "driver.invoke"
@@ -113,30 +114,6 @@ func (d *Driver) Start(ctx context.Context, plan agentexec.LaunchPlan, p agentex
 		return agentexec.Binding{}, err
 	}
 	return bindingFromSession(out.Session, plan), nil
-}
-
-// Send implements agentexec.Sender.
-func (d *Driver) Send(ctx context.Context, b agentexec.Binding, delivery agentexec.Delivery) (proto.MessageSendStatus, error) {
-	var out sendResultWire
-	wire := sendWire{
-		SessionID:   string(b.SessionID),
-		Text:        delivery.Text,
-		Images:      delivery.Images,
-		ClientMsgID: string(delivery.ClientMsgID),
-	}
-	if err := d.call(ctx, CapSend, methodSend, wire, &out); err != nil {
-		return "", err
-	}
-	// A missing ok is a successful answer (older/simpler runtimes reply
-	// {queued:true} or another ok-less success object); only an explicit
-	// ok:false rejects the send.
-	if out.OK != nil && !*out.OK {
-		return proto.MessageSendFailed, newCallError(methodSend, fmt.Errorf("runtime rejected session.send"))
-	}
-	if out.Queued {
-		return proto.MessageSendProcessing, nil
-	}
-	return proto.MessageSendDelivered, nil
 }
 
 // Interrupt implements agentexec.Interrupter. Unlike the other calls it neither

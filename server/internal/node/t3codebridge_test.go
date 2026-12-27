@@ -698,7 +698,7 @@ func TestRuntimeSteerCapForwarding(t *testing.T) {
 			t.Fatalf("session.send %s: %v", id, err)
 		}
 		sent, stops := rt.got("session.send"), rt.got("session.interrupt")
-		if len(sent) != 1 || runtimeAnswerFlag(sent[0], "steer") != native || len(stops) > 1 || (len(stops) == 0) != native {
+		if len(sent) != 1 || strings.Contains(string(sent[0]), `"steer":true`) != native || len(stops) > 1 || (len(stops) == 0) != native {
 			t.Fatalf("%s got sends %s, interrupts %s", id, sent, stops)
 		}
 	}

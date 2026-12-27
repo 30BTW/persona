@@ -7,6 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -16,16 +17,14 @@ func TestStandingMemorySurvivesCompactionAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"first", "/compact", "continue"} {
-		turn := map[string]any{"text": text}
-		first := ApplyRuntimeMemory(turn, dir, true)
-		rule, _ := turn["memory_instructions"].(string)
-		if first != "" || turn["memory_dir"] != dir || !strings.Contains(rule, dir) ||
+		told, rule, first := RuntimeMemory(dir, true)
+		if first != "" || told == nil || *told != dir || !strings.Contains(rule, dir) ||
 			!strings.Contains(rule, "MEMORY.md") || strings.Contains(rule, "private-index-entry") {
-			t.Fatalf("expected a separate local memory layer: %v", turn)
+			t.Fatalf("expected a separate local memory layer: %v, %q", told, rule)
 		}
 		if text == "first" {
 			start := map[string]any{}
-			CopyStartMemory(start, turn)
+			CopyStartMemory(start, agentexec.SendRequest{MemoryDir: told, MemoryRules: rule})
 			if start["memory_dir"] != dir || start["memory_instructions"] != rule {
 				t.Fatalf("start lost memory: %v", start)
 			}
@@ -36,19 +35,14 @@ func TestStandingMemorySurvivesCompactionAndRevocation(t *testing.T) {
 			}
 		}
 	}
-	off := map[string]any{}
-	ApplyRuntimeMemory(off, "", true)
-	if len(off) != 1 || off["memory_dir"] != "" {
-		t.Fatalf("expected explicit revocation: %v", off)
+	if told, rule, first := RuntimeMemory("", true); told == nil || *told != "" || rule != "" || first != "" {
+		t.Fatalf("expected explicit revocation: %v, %q, %q", told, rule, first)
 	}
-	isolated := map[string]any{}
-	ApplyRuntimeMemory(isolated, "", false)
-	if len(isolated) != 0 {
-		t.Fatalf("unexpected memory in isolated session: %v", isolated)
+	if told, rule, first := RuntimeMemory("", false); told != nil || rule != "" || first != "" {
+		t.Fatalf("unexpected memory in isolated session: %v, %q, %q", told, rule, first)
 	}
-	legacy := map[string]any{}
-	first := ApplyRuntimeMemory(legacy, dir, false)
-	if len(legacy) != 1 || legacy["memory_dir"] != dir ||
+	told, rule, first := RuntimeMemory(dir, false)
+	if told == nil || *told != dir || rule != "" ||
 		!strings.Contains(FirstTurnInstructions(prompts.RuntimeInstructions{Dir: first}), "private-index-entry") {
 		t.Fatal("legacy runtime lost its first-turn index")
 	}

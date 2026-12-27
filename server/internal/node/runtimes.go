@@ -24,6 +24,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/remotedriver"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
@@ -121,7 +122,7 @@ type runtimeHello struct {
 		// SupervisionPolicyRotates: a changed policy moves to a new native session with no model-side context (OpenCode
 		// 2.x keeps only creation-time instructions); node resends full context plus compaction recovery.
 		SupervisionPolicyRotates bool `json:"supervision_policy_rotates,omitempty"`
-		// OpeningRecord: takes the opening parameter beside supervision_instructions (nodeassistant.ApplyRuntimeOpening).
+		// OpeningRecord: takes the opening parameter beside supervision_instructions (nodeassistant.RuntimeOpening).
 		OpeningRecord bool `json:"opening_record,omitempty"`
 		// InboxPolicy: the built-in companion enforces Persona Inbox origin attestation/isolation before tools/turns on origin:inbox.
 		InboxPolicy bool `json:"inbox_policy,omitempty"`
@@ -738,9 +739,19 @@ func (h *runtimeConn) supportsChannelScope() bool {
 	return h.hello.Caps.ChannelScope
 }
 
+// applyAgySessionParams is applyAgySession for a request that is not a message.
 func (n *Node) applyAgySessionParams(ctx context.Context, h *runtimeConn, sid, launcher string, params map[string]any, forceRO, setChannel bool) error {
+	req := runtimeextras.TurnLimits(params)
+	err := n.applyAgySession(ctx, h, sid, launcher, &req, forceRO, setChannel)
+	runtimeextras.PutTurnLimits(params, req)
+	return err
+}
+
+// applyAgySession adds to req the account an Antigravity session runs on and what keeps it from writing.
+func (n *Node) applyAgySession(ctx context.Context, h *runtimeConn, sid, launcher string, req *agentexec.SendRequest, forceRO, setChannel bool) (err error) {
 	if h == nil || h.agent() != agyAgent {
-		return runtimeextras.ApplyAgyNativeMigrateFromContext(ctx, false, false, params)
+		_, err = runtimeextras.AgyNativeMigrateChannel(ctx, false, false, nil)
+		return err
 	}
 	enforceRO := forceRO || (sid != "" && n.isDispatchReadonly(sid))
 	if enforceRO && !n.runtimeSupportsEnforcedReadonlyForLauncher(h, launcher) {
@@ -749,23 +760,21 @@ func (n *Node) applyAgySessionParams(ctx context.Context, h *runtimeConn, sid, l
 	ctx = n.withSessionAgySource(ctx, sid)
 	var ch *agyChannelSpec
 	if launcher != "" && (setChannel || enforceRO) {
-		var err error
 		if ch, err = n.agyChannelForRuntime(ctx, h, launcher); err != nil {
 			return err
 		}
 		if ch != nil && setChannel {
-			params["channel"] = ch
+			req.Channel = ch
 		}
 	}
 	if enforceRO {
-		sb, err := n.agyReadonlySandbox(ch)
-		if err != nil {
+		if req.ReadonlySandbox, err = n.agyReadonlySandbox(ch); err != nil {
 			return readonlyStartUnsupported()
 		}
-		params["enforce_readonly"] = true
-		params["readonly_sandbox"] = sb
+		req.EnforceReadonly = true
 	}
-	return runtimeextras.ApplyAgyNativeMigrateFromContext(ctx, true, !setChannel || (sid != "" && n.isVisitorSession(sid)), params)
+	req.Channel, err = runtimeextras.AgyNativeMigrateChannel(ctx, true, !setChannel || (sid != "" && n.isVisitorSession(sid)), req.Channel)
+	return err
 }
 
 func (b *runtimeRegistry) supportsEnforcedReadonly(agent string) bool {

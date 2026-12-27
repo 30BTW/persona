@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -148,25 +149,19 @@ func (l *ListedTools) Drop(id string) (restore func()) {
 	}
 }
 
-// runtimeOpening is what a runtime with caps.opening_record is told of a conversation's opening record beside
+// RuntimeOpening is what a runtime that takes it (told) is told of record r for a conversation in cwd, beside
 // supervision_instructions: a new revision makes it load the session again, so its MCP servers list the current tools,
-// and HideSkills are the skill directories the record already lists, which it keeps out of its own listing.
-type runtimeOpening struct {
-	Revision   int64    `json:"revision"`
-	HideSkills []string `json:"hide_skills,omitempty"`
-}
-
-// ApplyRuntimeOpening tells a runtime that takes it (told) of record r in turn, for a conversation in cwd. Without a
+// and HideSkills are the skill directories the record already lists, which it keeps out of its own listing. Without a
 // record it is told nothing.
-func ApplyRuntimeOpening(told bool, turn map[string]any, r *OpeningRecord, cwd string) {
+func RuntimeOpening(told bool, r *OpeningRecord, cwd string) *agentexec.Opening {
 	if !told || r == nil {
-		return
+		return nil
 	}
-	opening := runtimeOpening{Revision: r.Revision()}
+	opening := &agentexec.Opening{Revision: r.Revision()}
 	if r.SkillList() != "" {
 		opening.HideSkills = sharedSkillDirs(cwd)
 	}
-	turn["opening"] = opening
+	return opening
 }
 
 // WithRuntimeSkills returns r holding the skills cwd offers now. Without them (none there, or an unreadable directory,

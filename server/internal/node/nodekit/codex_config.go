@@ -270,17 +270,14 @@ func CheckRouterStartResponse(router, routerIsolated bool, permMode string) erro
 
 // CheckRouterSendResponse validates a runtime session.send reply for a router session,
 // failing closed if permission_mode escalated or router_isolated was not confirmed.
-func CheckRouterSendResponse(router bool, raw json.RawMessage) error {
-	if !router {
-		return nil
-	}
-	if pm := ResponsePermissionMode(raw); pm != "" && pm != proto.ModeDefault {
+func CheckRouterSendResponse(permissionMode string, isolated bool) error {
+	if permissionMode != "" && permissionMode != proto.ModeDefault {
 		return &rpc.Error{
 			Code:    assistantwire.CodeRouterPermissionUnsupported,
 			Message: "router runtime session escalated permission mode",
 		}
 	}
-	if !ResponseRouterIsolated(raw) {
+	if !isolated {
 		return &rpc.Error{
 			Code:    assistantwire.CodeRouterRuntimeUnsupported,
 			Message: "router runtime session did not confirm router isolation",

@@ -373,20 +373,6 @@ func BuildIsolatedSettings(configDir, settings, hookPath, cwd, home string, keys
 	return MarshalIsolatedSettings(user, start, ours, keys, excludes, visitor)
 }
 
-// ResponsePermissionMode extracts permission_mode from a runtime JSON reply, or "" if absent/invalid.
-func ResponsePermissionMode(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var resp struct {
-		PermissionMode string `json:"permission_mode"`
-	}
-	if json.Unmarshal(raw, &resp) != nil {
-		return ""
-	}
-	return resp.PermissionMode
-}
-
 // CheckGuestDeleteRoom verifies that a guest_delete target matches the meeting room directory dir.
 func CheckGuestDeleteRoom(dir, guestMeeting, transcript, claudeProj string, isRuntime, known, stRoom bool, stCwd string, revokedInfo func() (string, string, bool), listedInfo func() (string, bool, bool), fold func(string) string) (listedMatched bool, listedRowCwd string, revokedMatched bool, err error) {
 	fdir := fold(dir)

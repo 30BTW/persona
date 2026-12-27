@@ -101,14 +101,24 @@ func (p RuntimeProfile) Sandboxed() bool { return p.active && len(p.sandbox) > 0
 // only to runtimes advertising the write-profiles capability; the sandbox is sent whenever
 // present because the active path already proved the older write-boundary capability.
 func ApplyRuntimeProfile(params map[string]any, p RuntimeProfile, profilesSupported bool) {
-	params["assistant_write_boundary"] = p.active
-	if len(p.sandbox) > 0 {
-		params["assistant_sandbox"] = p.sandbox
+	active, sandbox, key, generation := p.ForRuntime(profilesSupported)
+	params["assistant_write_boundary"] = active
+	if len(sandbox) > 0 {
+		params["assistant_sandbox"] = sandbox
 	}
-	if key := p.ConfinementKey(); key != "" {
+	if key != "" {
 		params["assistant_write_profile"] = key
 	}
-	if profilesSupported && p.generation > 0 {
-		params["assistant_write_generation"] = p.generation
+	if generation > 0 {
+		params["assistant_write_generation"] = generation
 	}
+}
+
+// ForRuntime is what a runtime is told of the profile, each part empty when it is told nothing of it: the generation
+// only when the runtime advertises the write-profiles capability.
+func (p RuntimeProfile) ForRuntime(profilesSupported bool) (active bool, sandbox []string, key string, generation int64) {
+	if profilesSupported {
+		generation = max(p.generation, 0)
+	}
+	return p.active, p.sandbox, p.ConfinementKey(), generation
 }

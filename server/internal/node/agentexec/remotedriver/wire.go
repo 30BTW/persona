@@ -40,27 +40,6 @@ type sessionStartResultWire struct {
 	Instead *proto.StartInstead `json:"instead,omitempty"`
 }
 
-// sendWire is the flat session.send request. session_id and text are always
-// present; images and the idempotency key are added only when set.
-type sendWire struct {
-	SessionID   string        `json:"session_id"`
-	Text        string        `json:"text"`
-	Images      []proto.Image `json:"images,omitempty"`
-	ClientMsgID string        `json:"client_msg_id,omitempty"`
-}
-
-// sendResultWire is the session.send reply ({ok?, queued, context_reset}).
-// OK is a pointer so the bridge can distinguish an explicit false from an
-// omitted ok field. The runtime protocol treats a successful object that
-// omits ok (for example {queued:true}) as success; only an explicit
-// ok:false is a rejection, matching node/runtimes_calls.go's answer-flag
-// handling.
-type sendResultWire struct {
-	OK           *bool `json:"ok,omitempty"`
-	Queued       bool  `json:"queued,omitempty"`
-	ContextReset bool  `json:"context_reset,omitempty"`
-}
-
 // interruptWire is the flat session.interrupt request. interactive is sent only
 // for a person's Stop: older runtimes read its absence as "wait for the turn".
 // source and reason name the initiator; an older runtime ignores them.

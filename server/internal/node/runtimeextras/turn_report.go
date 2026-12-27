@@ -112,8 +112,8 @@ func QueuedInput(session string, in TurnInput) TurnReport {
 }
 
 // QueuedAnswer tells the manager on peer of QueuedInput when a runtime answered the send of in into session queued.
-func QueuedAnswer(peer *rpc.Peer, session string, in TurnInput, answer json.RawMessage, err error) {
-	if err == nil && RuntimeAnswerFlag(answer, "queued") {
+func QueuedAnswer(peer *rpc.Peer, session string, in TurnInput, queued bool, err error) {
+	if err == nil && queued {
 		QueuedInput(session, in).Send(peer)
 	}
 }

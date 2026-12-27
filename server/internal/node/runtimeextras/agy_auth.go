@@ -9,6 +9,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -88,12 +90,41 @@ func NormalizeAgyPreExecError(isAgy bool, err error, launcher string) error {
 	}
 }
 
+// TurnLimits is the account and the write limits already in the parameters of a request that is not a message.
+func TurnLimits(params map[string]any) (req agentexec.SendRequest) {
+	req.Channel, _ = params["channel"].(*panebind.ChannelSpec)
+	return req
+}
+
+// PutTurnLimits puts the account and the write limits of req into such parameters.
+func PutTurnLimits(params map[string]any, req agentexec.SendRequest) {
+	if req.Channel != nil {
+		params["channel"] = req.Channel
+	}
+	if req.EnforceReadonly {
+		params["enforce_readonly"] = true
+	}
+	if req.ReadonlySandbox != nil {
+		params["readonly_sandbox"] = req.ReadonlySandbox
+	}
+}
+
 // CopyStartLaunchParams mirrors shared launch parameters from turn into start before opening a new runtime session.
-func CopyStartLaunchParams(start, turn map[string]any, mode, system string, includePolicy bool) {
-	for _, key := range []string{"env", "channel", "model", "effort", "orchestrator"} {
-		if v, ok := turn[key]; ok {
-			start[key] = v
-		}
+func CopyStartLaunchParams(start map[string]any, turn agentexec.SendRequest, mode, system string, includePolicy bool) {
+	if turn.Env != nil {
+		start["env"] = turn.Env
+	}
+	if turn.Channel != nil {
+		start["channel"] = turn.Channel
+	}
+	if turn.Model != "" {
+		start["model"] = turn.Model
+	}
+	if turn.Effort != "" {
+		start["effort"] = turn.Effort
+	}
+	if turn.Orchestrator != nil {
+		start["orchestrator"] = turn.Orchestrator
 	}
 	if mode != "" {
 		start["permission_mode"] = mode

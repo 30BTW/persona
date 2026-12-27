@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -98,29 +97,24 @@ func (t NodeSendTiming) Via(route string) NodeSendTiming {
 
 // Runtime times call, the node's session.send to the runtime that runs the send (node/assistant_runtime.go): runtime_called
 // when it goes out, runtime_answered when the runtime answers, ok when call's error is nil, and between them the marks
-// the runtime gave in its answer, which call put in answer (runtimeMarks; none when it gave none, #36136). It returns
-// call's error.
-func (t NodeSendTiming) Runtime(answer *json.RawMessage, call func() error) error {
+// the runtime gave in its answer, which call returns (runtimeMarks; none when it gave none, #36136). It returns call's
+// error.
+func (t NodeSendTiming) Runtime(call func() (map[string]float64, error)) error {
 	if t.state == nil {
-		return call()
+		_, err := call()
+		return err
 	}
 	called := time.Since(t.start)
 	t.mark(phaseRuntimeCalled, called, true)
-	err := call()
+	timing, err := call()
 	answered := time.Since(t.start)
 	t.mark(phaseRuntimeAnswered, answered, err == nil)
-	if err != nil || answer == nil {
+	if err != nil {
 		return err
 	}
-	var said struct {
-		Timing map[string]float64 `json:"timing"`
-	}
-	ready, given := 0.0, false
-	if json.Unmarshal(*answer, &said) == nil {
-		ready, given = said.Timing["ready"]
-	}
+	ready, given := timing["ready"]
 	for _, m := range runtimeMarks {
-		if ms, ok := said.Timing[m.key]; given && ok && ms >= 0 && ms <= ready {
+		if ms, ok := timing[m.key]; given && ok && ms >= 0 && ms <= ready {
 			// the runtime's clock between the call and its answer, never before the call went out
 			t.mark(m.phase, max(called, answered-time.Duration((ready-ms)*float64(time.Millisecond))), true)
 		}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	claudedesktop "github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/hooks"
@@ -89,6 +90,17 @@ func (n *Node) readonlyExcludedID(h *runtimeConn, beforeOwned map[string]bool) f
 // readonlyActionGate is the shared entry/late gate for compact, queue and rewind actions. It annotates params
 // before the RPC and only re-validates on a late check; another connection owning the session is always refused.
 func (n *Node) readonlyActionGate(ctx context.Context, h *runtimeConn, id string, expectGen, expectCapGen uint64, prevEnforce, late bool, params map[string]any, fallbackLauncher string, setChannel bool) (bool, error) {
+	if params == nil {
+		return n.readonlySendGate(ctx, h, id, expectGen, expectCapGen, prevEnforce, late, nil, fallbackLauncher, setChannel)
+	}
+	req := runtimeextras.TurnLimits(params)
+	enforce, err := n.readonlySendGate(ctx, h, id, expectGen, expectCapGen, prevEnforce, late, &req, fallbackLauncher, setChannel)
+	runtimeextras.PutTurnLimits(params, req)
+	return enforce, err
+}
+
+// readonlySendGate is readonlyActionGate for a message: it adds to req what keeps the session from writing.
+func (n *Node) readonlySendGate(ctx context.Context, h *runtimeConn, id string, expectGen, expectCapGen uint64, prevEnforce, late bool, req *agentexec.SendRequest, fallbackLauncher string, setChannel bool) (bool, error) {
 	_, enforce, roState, err := n.readonlyCallGate(ctx, h, id, sessionState{}, expectGen, expectCapGen, prevEnforce, "", late, false)
 	if err != nil {
 		return false, err
@@ -98,10 +110,10 @@ func (n *Node) readonlyActionGate(ctx context.Context, h *runtimeConn, id string
 			return false, readonlyStartUnsupported()
 		}
 	}
-	if !late && enforce && params != nil {
+	if !late && enforce && req != nil {
 		if h.agent() != agyAgent {
-			params["enforce_readonly"] = true
-		} else if err = n.applyAgySessionParams(ctx, h, id, cmp.Or(roState.Launcher, fallbackLauncher), params, true, setChannel); err != nil {
+			req.EnforceReadonly = true
+		} else if err = n.applyAgySession(ctx, h, id, cmp.Or(roState.Launcher, fallbackLauncher), req, true, setChannel); err != nil {
 			return false, err
 		}
 	}

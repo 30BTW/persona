@@ -118,10 +118,6 @@ func TestAgyGonePanePlaceholderResolvesToCompanion(t *testing.T) {
 				"items":    []proto.Item{{ID: "i1", Seq: 1, Role: "assistant", Kind: proto.KindText, Text: "Companion reply"}},
 				"has_more": false, "history": "comp-h1", "to_seq": 1,
 			}, nil
-		case "session.send":
-			return map[string]any{"ok": true}, nil
-		case "session.close":
-			return map[string]any{"ok": true}, nil
 		}
 		return map[string]any{"ok": true}, nil
 	}
@@ -133,10 +129,11 @@ func TestAgyGonePanePlaceholderResolvesToCompanion(t *testing.T) {
 
 	n.runtimes = newRuntimeRegistry()
 	companion := n.runtimes.add(nodePeer)
-	companion.ready = true
-	companion.hello = runtimeHello{Runtime: agyAgent, Agent: agyAgent, Name: "Antigravity"}
-	companion.hello.Caps.Send = true
-	companion.hello.Caps.Close = true
+	hello := runtimeHello{Runtime: agyAgent, Agent: agyAgent, Name: "Antigravity"}
+	hello.Caps.Send, hello.Caps.Close = true, true
+	if _, _, err := n.runtimes.registerHello(companion, hello, nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	n.runtimes.setSessions(companion, []proto.Session{
 		{SessionID: convRow, Agent: agyAgent, Cwd: home, Status: proto.StatusDone, Title: "Done work"},
 	})

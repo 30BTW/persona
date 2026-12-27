@@ -6,19 +6,16 @@ import (
 	"strings"
 )
 
-// CompactParams builds the session.send parameters for a standalone compaction.
-func CompactParams(sessionID, command, cwd string, localAgy, silent bool) map[string]any {
-	params := map[string]any{"session_id": sessionID, "text": command}
-	if silent {
-		params["silent_compaction"] = true
+// CompactText is what a runtime is sent to compact a conversation with command, and only whether it must take the text
+// as a compaction alone: agy treats trailing text as a question. The summary-only command goes when the workspace
+// already supplies the instructions, otherwise they are marked as maintenance.
+func CompactText(command, cwd string, localAgy bool) (text string, only bool) {
+	instructions, ok := strings.CutPrefix(command, "/compact ")
+	if !localAgy || !ok || instructions == "" {
+		return command, false
 	}
-	// agy treats trailing text as a question. Use the summary-only command when the
-	// workspace already supplies the instructions, otherwise mark them as maintenance.
-	if instructions, ok := strings.CutPrefix(command, "/compact "); localAgy && ok && instructions != "" {
-		params["compact_only"] = true
-		if rules, err := os.ReadFile(filepath.Join(cwd, "AGENTS.md")); err == nil && strings.Contains(string(rules), instructions) {
-			params["text"] = "/compact"
-		}
+	if rules, err := os.ReadFile(filepath.Join(cwd, "AGENTS.md")); err == nil && strings.Contains(string(rules), instructions) {
+		return "/compact", true
 	}
-	return params
+	return command, true
 }

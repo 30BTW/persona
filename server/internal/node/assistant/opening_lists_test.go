@@ -178,22 +178,17 @@ func TestRuntimeSkillListIsFrozenAndHidesTheSharedOnes(t *testing.T) {
 	if got := WithRuntimeSkills(storeAsJSONB(t, record), cwd, t.Logf).SkillList(); got != first {
 		t.Fatalf("the list changed under an open conversation:\n%s", got)
 	}
-	told := func(r *OpeningRecord) any {
-		turn := map[string]any{}
-		ApplyRuntimeOpening(true, turn, r, cwd)
-		return turn["opening"]
-	}
-	hidden := told(record).(runtimeOpening).HideSkills
+	hidden := RuntimeOpening(true, record, cwd).HideSkills
 	for _, name := range []string{"alpha", "gamma", "manual"} {
 		if !slices.Contains(hidden, filepath.Join(root, name)) {
 			t.Fatalf("%s is not hidden: %v", name, hidden)
 		}
 	}
 	_, plain := CaptureOpening(false, OpeningInputs{})
-	if got, ok := told(plain).(runtimeOpening); !ok || got.HideSkills != nil {
+	if got := RuntimeOpening(true, plain, cwd); got == nil || got.HideSkills != nil {
 		t.Fatalf("a record without a skill list hides skills: %+v", got)
 	}
-	if told(nil) != nil {
-		t.Fatal("a conversation without a record is told of one")
+	if RuntimeOpening(true, nil, cwd) != nil || RuntimeOpening(false, record, cwd) != nil {
+		t.Fatal("a runtime is told of a record that is not there, or that it does not take")
 	}
 }

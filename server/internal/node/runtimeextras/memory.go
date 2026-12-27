@@ -7,31 +7,32 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-// ApplyRuntimeMemory sets the per-turn directory and returns the directory whose index
-// still belongs in the first snapshot. Only local runtimes with standing memory consume
-// an explicit empty directory as revocation.
-func ApplyRuntimeMemory(turn map[string]any, dir string, standing bool) string {
+// RuntimeMemory is what a runtime is told of the memory in dir with each message: told is the folder, nil to say nothing
+// of it, and an empty one takes it back from a runtime that keeps it (standing). Such a runtime gets the rules as a layer
+// of their own; first is the folder whose index goes with the first message for one that does not.
+func RuntimeMemory(dir string, standing bool) (told *string, rules, first string) {
 	if dir != "" || standing {
-		turn["memory_dir"] = dir
+		told = &dir
 	}
 	if !standing {
-		return dir
+		return told, "", dir
 	}
 	if dir != "" {
-		turn["memory_instructions"] = prompts.RenderRuntimeInstructions(prompts.RuntimeInstructions{Dir: dir, Standing: true})
+		rules = prompts.RenderRuntimeInstructions(prompts.RuntimeInstructions{Dir: dir, Standing: true})
 	}
-	return ""
+	return told, rules, ""
 }
 
 // CopyStartMemory prepares the system layer before the runtime opens the session.
 // Legacy runtimes only receive memory_dir on send.
-func CopyStartMemory(start, turn map[string]any) {
-	if instructions, ok := turn["memory_instructions"]; ok {
-		start["memory_dir"] = turn["memory_dir"]
-		start["memory_instructions"] = instructions
+func CopyStartMemory(start map[string]any, turn agentexec.SendRequest) {
+	if turn.MemoryRules != "" {
+		start["memory_dir"] = *turn.MemoryDir
+		start["memory_instructions"] = turn.MemoryRules
 	}
 }
 

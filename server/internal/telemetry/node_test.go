@@ -3,7 +3,6 @@ package telemetry
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -305,7 +304,7 @@ func TestNodeSendTypedRunsOnToTheTranscript(t *testing.T) {
 
 // Runtime marks runtime_called and runtime_answered around the node's call, and between them each mark the runtime gave
 // in its answer, placed back from runtime_answered by how long before its ready it came and never before the call
-// (#36136). A mark past ready or not one of runtimeMarks, an answer without ready or with a timing that is not numbers,
+// (#36136). A mark past ready or not one of runtimeMarks, an answer without ready or without a timing,
 // and a failed call give none; a context without a timing still makes the call.
 func TestNodeSendRuntimePlacesTheRuntimesMarks(t *testing.T) {
 	quietEnv(t)
@@ -320,26 +319,24 @@ func TestNodeSendRuntimePlacesTheRuntimesMarks(t *testing.T) {
 			lines = append(lines, strings.TrimPrefix(fmt.Sprintf(format, args...), "send_timing trace=a1b2c3d4e5f60718 "))
 		}
 		timing := BeginNodeSend(logf, "a1b2c3d4e5f60718", "")
-		var said json.RawMessage
-		runtime := func(answer string, took time.Duration, err error) error {
-			return timing.Runtime(&said, func() error {
+		runtime := func(answer map[string]float64, took time.Duration, err error) error {
+			return timing.Runtime(func() (map[string]float64, error) {
 				<-time.After(took)
-				said = json.RawMessage(answer)
-				return err
+				return answer, err
 			})
 		}
 		<-time.After(5 * time.Millisecond)
 		busy := errors.New("busy")
 		for _, c := range []struct {
-			answer string
+			answer map[string]float64
 			took   time.Duration
 			err    error
 		}{
-			{`{"ok":true,"timing":{"turn":1,"credentials":2,"worker":5.5,"process":12,"session":18,"sent":25,"other":3,"ready":20}}`, 30 * time.Millisecond, nil},
-			{`{"ok":true,"timing":{"turn":0,"session":990,"ready":1000}}`, 10 * time.Millisecond, nil}, // longer than the call
-			{`{"ok":true,"timing":{"turn":3}}`, 0, nil},
-			{`{"ok":true,"timing":{"turn":"soon","ready":4}}`, 0, nil},
-			{`{"ok":true,"timing":{"turn":1,"ready":4}}`, 0, busy},
+			{map[string]float64{"turn": 1, "credentials": 2, "worker": 5.5, "process": 12, "session": 18, "sent": 25, "other": 3, "ready": 20}, 30 * time.Millisecond, nil},
+			{map[string]float64{"turn": 0, "session": 990, "ready": 1000}, 10 * time.Millisecond, nil}, // longer than the call
+			{map[string]float64{"turn": 3}, 0, nil},
+			{nil, 0, nil},
+			{map[string]float64{"turn": 1, "ready": 4}, 0, busy},
 		} {
 			if err := runtime(c.answer, c.took, c.err); err != c.err {
 				t.Errorf("Runtime returned %v, want %v", err, c.err)
@@ -361,7 +358,7 @@ func TestNodeSendRuntimePlacesTheRuntimesMarks(t *testing.T) {
 		}
 	})
 	called := false
-	if err := NodeSendOf(context.Background()).Runtime(nil, func() error { called = true; return errors.New("x") }); err == nil || !called {
+	if err := NodeSendOf(context.Background()).Runtime(func() (map[string]float64, error) { called = true; return nil, errors.New("x") }); err == nil || !called {
 		t.Errorf("without a timing: called %t, err %v", called, err)
 	}
 }

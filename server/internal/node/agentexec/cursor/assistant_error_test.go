@@ -34,7 +34,7 @@ func TestNoticeLangIsNotTheContextsLanguage(t *testing.T) {
 	if got := i18n.From(ctx); got != "" {
 		t.Fatalf("context language = %q, want none", got)
 	}
-	if got := BuildAssistantSendParams(ctx, "s", "hi", "", nil, false, "", "", "").lang; got != i18n.Ja {
+	if got := AssistantSend(ctx, "s", "hi", "", nil, false, "", "", "").Lang; got != i18n.Ja {
 		t.Fatalf("bridge send language = %q", got)
 	}
 }

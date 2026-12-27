@@ -26,18 +26,6 @@ func OnceIDFrom(ctx context.Context) assistantwire.RelayOnceID {
 	return id
 }
 
-// ApplyRuntimeSendIDs populates runtime session.send deduplication fields.
-// client_msg_id is forwarded only when explicitly supplied for an owner/logical message;
-// once_id is forwarded independently and never borrowed as client_msg_id (#33163).
-func ApplyRuntimeSendIDs(ctx context.Context, params map[string]any, clientMsgID string) {
-	if clientMsgID != "" {
-		params["client_msg_id"] = clientMsgID
-	}
-	if onceID := OnceIDFrom(ctx); onceID != "" {
-		params["once_id"] = string(onceID)
-	}
-}
-
 // ResolveAssistantDedupKey returns the node deduplication key for an assistant.send call to session, preferring
 // once_id over client_msg_id, "" with neither. It is the conversation's: the same id sent to another conversation is
 // another message, which goes in, not a repeat answered with the first one's receipt.

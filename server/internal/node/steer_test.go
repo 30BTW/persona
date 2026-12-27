@@ -148,7 +148,7 @@ func TestSteerRuntime(t *testing.T) {
 				if json.Unmarshal(calls[0], &sent) != nil || (sent["steer"] == true) != tc.wantNative || sent["context"] != nil || sent["text"] != "next" {
 					t.Fatalf("runtime input = %s", calls[0])
 				}
-				if !tc.wantNative && !tc.wantInterrupt && !runtimeAnswerFlag(out, "queued") {
+				if !tc.wantNative && !tc.wantInterrupt && string(out) != `{"ok":true,"queued":true}` {
 					t.Fatalf("queue receipt = %s", out)
 				}
 			}

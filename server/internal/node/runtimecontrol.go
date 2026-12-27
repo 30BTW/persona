@@ -9,10 +9,12 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 	"github.com/nwverse/persona/server/internal/textfmt"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // What a runtime that is a machine's engine needs beyond listing and driving its sessions (Paseo, docs/integrations/paseo.md):
@@ -376,17 +378,14 @@ func (n *Node) continueInRuntime(ctx context.Context, id, text string, images []
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
 	defer cancel()
-	sendParams := map[string]any{"session_id": to, "text": text, "client_msg_id": clientMsgID}
-	if len(images) > 0 {
-		sendParams["images"] = images
-	}
+	req := agentexec.SendRequest{Delivery: agentexec.Delivery{ClientMsgID: wireids.ClientMsgID(clientMsgID), Text: text, Images: images}, EmptyID: true}
 	n.invalidateRuntimeReadFlights(to)
 	defer n.invalidateRuntimeReadFlights(to)
 	if id != "" && id != to {
 		n.invalidateRuntimeReadFlights(id)
 		defer n.invalidateRuntimeReadFlights(id)
 	}
-	err = h.peer.Call(runtimeextras.PropagateRuntimeTrace(cctx), "session.send", sendParams, nil)
+	_, err = h.sender().Send(runtimeextras.PropagateRuntimeTrace(cctx), agentexec.SessionBinding(to), req)
 	if err != nil {
 		if !isRPCError(err) {
 			err = fmt.Errorf("%s: %w", h.label(), err)

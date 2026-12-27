@@ -3,7 +3,6 @@ package runtimeextras
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"os"
 	"slices"
 	"strings"
@@ -164,17 +163,6 @@ func CursorModelEffortPatch(currentModel, currentEffort, reportedModel, reported
 		model = currentModel
 	}
 	return model, effort, model != currentModel || effort != currentEffort
-}
-
-// RuntimeSettledMode is the permission mode a runtime's session.send answer says the turn runs in, else sent.
-func RuntimeSettledMode(said json.RawMessage, sent string) string {
-	var r struct {
-		PermissionMode string `json:"permission_mode"`
-	}
-	if len(said) > 0 && json.Unmarshal(said, &r) == nil && r.PermissionMode != "" {
-		return r.PermissionMode
-	}
-	return sent
 }
 
 // SpecificGuestKind returns the first trimmed non-empty guest kind that is not the generic "revoked" fallback.

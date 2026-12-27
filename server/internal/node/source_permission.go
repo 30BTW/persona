@@ -7,7 +7,6 @@ import (
 	"strconv"
 
 	"github.com/nwverse/persona/server/internal/node/nodekit"
-	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -126,10 +125,6 @@ func (n *Node) processAttestor(pid int, id string) nodekit.Attestor {
 		})
 	}
 	return nil
-}
-
-func runtimeSettledMode(said json.RawMessage, sent string) string {
-	return runtimeextras.RuntimeSettledMode(said, sent)
 }
 
 func permissionClass(mode string) string { return nodekit.PermissionClass(mode) }

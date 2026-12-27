@@ -74,53 +74,30 @@ func agyMigrateMismatch() error {
 	}
 }
 
-// ApplyAgyNativeMigrateFromContext applies an explicit native sign-in migration channel from ctx onto params
-// for an Antigravity runtime send. Managed launchers, isolated profiles, non-Antigravity targets, and forbidden
-// callers fail closed before anything reaches the companion (#36259).
-func ApplyAgyNativeMigrateFromContext(ctx context.Context, isAgy, forbidden bool, params map[string]any) error {
+// AgyNativeMigrateChannel is the channel of an Antigravity runtime send: ch, or, when ctx carries an explicit native
+// sign-in migration, that one. Managed launchers, isolated profiles, non-Antigravity targets, and forbidden callers fail
+// closed before anything reaches the companion (#36259).
+func AgyNativeMigrateChannel(ctx context.Context, isAgy, forbidden bool, ch *panebind.ChannelSpec) (*panebind.ChannelSpec, error) {
 	req, _ := ctx.Value(agyMigrateCtxKey{}).(agyMigrateRequest)
 	if !req.present {
-		return nil
+		return ch, nil
 	}
 	if req.invalid {
-		return agyMigrateBadRequest()
+		return nil, agyMigrateBadRequest()
 	}
-	if !isAgy || forbidden || params == nil || params["channel"] != nil {
-		return agyMigrateMismatch()
+	if !isAgy || forbidden || ch != nil {
+		return nil, agyMigrateMismatch()
 	}
 	spec, ok := panebind.NewNativeMigrateChannelSpec(req.authMode)
 	if !ok {
-		return agyMigrateBadRequest()
+		return nil, agyMigrateBadRequest()
 	}
-	params["channel"] = spec
-	delete(params, "native_channel")
-	return nil
+	return spec, nil
 }
 
-// ApplyAgyAssistantChannelFromContext attaches the resolved Antigravity channel (or explicit native sign-in
-// migration channel from ctx) onto an assistant runtime turn payload (#36259).
-func ApplyAgyAssistantChannelFromContext(ctx context.Context, turn map[string]any, isAgy, startedNew, noOwnerData, launcherChanged bool, agyChannel *panebind.ChannelSpec) error {
-	req, _ := ctx.Value(agyMigrateCtxKey{}).(agyMigrateRequest)
-	if req.present {
-		if req.invalid {
-			return agyMigrateBadRequest()
-		}
-		if !isAgy || startedNew || noOwnerData || agyChannel != nil || turn == nil {
-			return agyMigrateMismatch()
-		}
-		spec, ok := panebind.NewNativeMigrateChannelSpec(req.authMode)
-		if !ok {
-			return agyMigrateBadRequest()
-		}
-		turn["channel"] = spec
-		delete(turn, "native_channel")
-		return nil
-	}
-	if agyChannel != nil {
-		turn["channel"] = agyChannel
-	} else if isAgy && !startedNew && launcherChanged {
-		// Omitting the channel keeps a warm worker on its previous account.
-		turn["native_channel"] = true
-	}
-	return nil
+// AgyAssistantChannel is AgyNativeMigrateChannel for an assistant conversation's turn (#36259). native: the turn leaves
+// the account it was routed to, since omitting the channel keeps a warm worker on its previous one.
+func AgyAssistantChannel(ctx context.Context, isAgy, startedNew, noOwnerData, launcherChanged bool, agyChannel *panebind.ChannelSpec) (ch *panebind.ChannelSpec, native bool, err error) {
+	ch, err = AgyNativeMigrateChannel(ctx, isAgy, startedNew || noOwnerData, agyChannel)
+	return ch, err == nil && ch == nil && isAgy && !startedNew && launcherChanged, err
 }

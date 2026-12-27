@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -54,13 +55,7 @@ type guestParams struct {
 
 // guestRuntimePolicy is the engine-agnostic isolation contract forwarded to an attested runtime advertising
 // caps.guest_isolation on session.start and session.send (#20011).
-type guestRuntimePolicy struct {
-	Kind              string   `json:"kind,omitempty"`
-	Tools             []string `json:"tools"`
-	Cwd               string   `json:"cwd"`
-	StripBuiltinTools bool     `json:"strip_builtin_tools"`
-	IsolateOwnerSetup bool     `json:"isolate_owner_setup"`
-}
+type guestRuntimePolicy = agentexec.GuestPolicy
 
 // guestMeeting is the kind of a meeting's room conversation (docs/assistant/meeting-minutes.md "The room
 // conversation"): its own directory below the guest-meeting state directory, and, as every guest, nothing of the
@@ -537,17 +532,23 @@ func (n *Node) noteUnisolatedVisitorStart(before map[string]bool, visitor bool, 
 	return nil
 }
 func (n *Node) beginRuntimeGuestPolicy(h *runtimeConn, params map[string]any, kind string, tools []string, launcher, cwd, roomID, expectedID string, forceDefaultMode bool) *pendingGuestStart {
+	pending, guest := n.beginGuestIsolation(h, kind, tools, launcher, cwd, roomID, expectedID)
+	var env map[string]string
+	if forceDefaultMode {
+		env = n.guestEnvForRuntime(h)
+	}
+	nodekit.ApplyGuestPolicyParams(params, guest.Token, guest.Policy, env, forceDefaultMode)
+	return pending
+}
+
+// beginGuestIsolation waits for h to prove, with the token it is given, that it keeps the session apart by the policy.
+func (n *Node) beginGuestIsolation(h *runtimeConn, kind string, tools []string, launcher, cwd, roomID, expectedID string) (*pendingGuestStart, *agentexec.GuestIsolation) {
 	token := randHex(16)
 	pending := n.runtimes.beginGuestStart(h, token, kind, tools, launcher, cwd, roomID, expectedID)
 	if expectedID == "" {
 		pending.SetKnownBefore(n.sessionsBefore(true))
 	}
-	var env map[string]string
-	if forceDefaultMode {
-		env = n.guestEnvForRuntime(h)
-	}
-	nodekit.ApplyGuestPolicyParams(params, token, guestRuntimePolicy{Kind: kind, Tools: slices.Clone(tools), Cwd: cwd, StripBuiltinTools: true, IsolateOwnerSetup: true}, env, forceDefaultMode)
-	return pending
+	return pending, &agentexec.GuestIsolation{Token: token, Policy: guestRuntimePolicy{Kind: kind, Tools: slices.Clone(tools), Cwd: cwd, StripBuiltinTools: true, IsolateOwnerSetup: true}}
 }
 func (n *Node) abortUnattestedGuest(ctx context.Context, h *runtimeConn, pending *pendingGuestStart, revokeKind string) {
 	if pending == nil {

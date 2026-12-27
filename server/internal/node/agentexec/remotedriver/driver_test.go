@@ -2,6 +2,7 @@ package remotedriver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -29,8 +30,6 @@ type fakeConn struct {
 }
 
 func newFakeConn() *fakeConn { return &fakeConn{done: make(chan struct{})} }
-
-func boolPtr(v bool) *bool { return &v }
 
 func (f *fakeConn) Call(ctx context.Context, method string, params, out any) error {
 	f.mu.Lock()
@@ -75,8 +74,8 @@ func echoHandler(_ context.Context, method string, _ any, out any) error {
 	switch o := out.(type) {
 	case *sessionStartResultWire:
 		o.Session = proto.Session{SessionID: "sess-1", Launcher: "traex"}
-	case *sendResultWire:
-		o.OK = boolPtr(true)
+	case *json.RawMessage:
+		*o = json.RawMessage(`{"ok":true}`)
 	case *invokeResultWire:
 		o.OK = true
 		o.Text = "ok"
@@ -101,8 +100,8 @@ func TestDriverForwardsTypedCalls(t *testing.T) {
 	if got, err := d.Start(ctx, agentexec.LaunchPlan{}, agentexec.StartParams{Initial: agentexec.Delivery{Text: "hi"}}); err != nil || got.SessionID != "sess-1" {
 		t.Fatalf("Start = %+v, %v", got, err)
 	}
-	if status, err := d.Send(ctx, testBinding(), agentexec.Delivery{Text: "go"}); err != nil || status != proto.MessageSendDelivered {
-		t.Fatalf("Send = %q, %v", status, err)
+	if status, err := d.Send(ctx, testBinding(), agentexec.SendRequest{Delivery: agentexec.Delivery{Text: "go"}}); err != nil || status.Outcome != agentexec.SendDelivered {
+		t.Fatalf("Send = %+v, %v", status, err)
 	}
 	if got, err := d.Interrupt(ctx, testBinding(), agentexec.InterruptRequest{}); err != nil || got != agentexec.InterruptCancelling {
 		t.Fatalf("Interrupt = %v, %v", got, err)
@@ -176,8 +175,8 @@ func TestDriverDiscoverServesEventCacheWithoutRPC(t *testing.T) {
 }
 
 // TestDriverMissingCapabilityUnsupported proves the local gate fails closed
-// before touching the Conn and yields the typed unsupported code. Interrupt has
-// no gate of its own (TestDriverInterrupt).
+// before touching the Conn and yields the typed unsupported code. Interrupt
+// and Send have no gate of their own (TestDriverInterrupt, TestSendKeepsTheError).
 func TestDriverMissingCapabilityUnsupported(t *testing.T) {
 	conn := newFakeConn()
 	d := New(conn, Capabilities{}) // every bit false
@@ -188,7 +187,6 @@ func TestDriverMissingCapabilityUnsupported(t *testing.T) {
 		run  func() error
 	}{
 		{"start", func() error { _, e := d.Start(ctx, agentexec.LaunchPlan{}, agentexec.StartParams{}); return e }},
-		{"send", func() error { _, e := d.Send(ctx, testBinding(), agentexec.Delivery{}); return e }},
 		{"stop", func() error { return d.Stop(ctx, testBinding()) }},
 		{"discover", func() error { _, e := d.Discover(ctx); return e }},
 		{"invoke", func() error { _, e := d.Invoke(ctx, agentexec.ModelInvokeRequest{}); return e }},

@@ -1255,11 +1255,11 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		if !ok {
 			t.Fatal("sender missing")
 		}
-		status, err := sender.Send(context.Background(), binding, agentexec.Delivery{
+		status, err := sender.Send(context.Background(), binding, agentexec.SendRequest{Delivery: agentexec.Delivery{
 			ClientMsgID: wireids.ClientMsgID("msg-watch-2"), Text: "watch followup marker",
-		})
-		if err != nil || status != "delivered" {
-			t.Fatalf("Send = %q, %v", status, err)
+		}})
+		if err != nil || status.Outcome != agentexec.SendDelivered {
+			t.Fatalf("Send = %+v, %v", status, err)
 		}
 		rtxWaitItemsText(t, h, newSID, "watch followup marker", 15*time.Second)
 	})
@@ -1415,7 +1415,7 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		rtxWaitDelta(t, h, "rtx-conc-b", "concurrency beta marker", 20*time.Second)
 		// A follow-up send on one session stays isolated.
 		if _, err := sender.Send(context.Background(), agentexec.Binding{SessionID: "rtx-conc-a"},
-			agentexec.Delivery{ClientMsgID: "msg-conc-a2", Text: "alpha second"}); err != nil {
+			agentexec.SendRequest{Delivery: agentexec.Delivery{ClientMsgID: "msg-conc-a2", Text: "alpha second"}}); err != nil {
 			t.Fatalf("concurrent send: %v", err)
 		}
 		rtxWaitDelta(t, h, "rtx-conc-a", "alpha second", 15*time.Second)
