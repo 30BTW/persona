@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -270,6 +271,8 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 	if made := s.later.made(did, m, text); made != nil {
 		return s.saveMinutes(ctx, did, made)
 	}
+	// After the checksum: a speaker named, merged or found since is no other text. Without them the minutes still come.
+	names, _ := s.docs.LabelSpeakers(ctx, string(did), segs, timing)
 	photos, arts, err := s.loadBooks(ctx, did)
 	if err != nil {
 		return nil, err
@@ -282,6 +285,7 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 	zone := s.zoneFor(m)
 	lang := langCode(s.languageOf(m))
 	owner := s.promptOwner(m, lang, photos, arts)
+	owner.Speakers = slices.ContainsFunc(lines, func(l minutesalgo.Line) bool { return l.Speaker != "" })
 	chunks, partial := minutesalgo.ChunkLines(lines, minutesOneCall, minutesChunk, minutesMaxChunks)
 	if len(chunks) == 0 {
 		return nil, ErrRecordingIncomplete
@@ -319,10 +323,12 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 		Start: start, End: end, Day: start.In(zone).Format(time.DateOnly),
 		CalendarLocation: calendarLocation(m), People: people, Joined: joined,
 		CalendarAttendees: calendarAttendees(m),
+		Numbered:          owner.Speakers, StoreSpan: owner.Speakers,
 	})
 	if err != nil {
 		return s.recordMinutesFailure(ctx, did, m, err)
 	}
+	attributeDebates(built.Debates, lines, names)
 	built.Partial = partial
 	built.MaterialsTruncated = materialsTruncated
 	built.References = minutesalgo.BuildReferences(referenceSources(arts), citedSet(built))
@@ -330,10 +336,7 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 		return "[" + start.Add(time.Duration(sec*float64(time.Second))).In(zone).Format("15:04:05") + "] "
 	}
 	renderOpts := minutesRenderOptions(lang, clock, minutesalgo.EscapeStars, func(p minutesalgo.StoredPosition) string {
-		if p.Who != "" {
-			return "（" + p.Who + "）"
-		}
-		return ""
+		return positionWho(p, names, minuteLabelTable[langCode(lang)])
 	})
 	if built.Overview != nil {
 		built.Markdown = minutesalgo.RenderOverview(built, renderOpts)
