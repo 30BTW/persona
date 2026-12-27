@@ -2743,6 +2743,8 @@ nonisolated enum ScreenParser {
         /// A permission prompt for a shell command, as the hub reads it (#5266): nil for any other dialog, and from a hub
         /// before it.
         var commandAsk: CommandAsk?
+        /// Warning and live countdown carried on any screen dialog, including generic cards without `command` (#23311).
+        var notice: ScreenNotice?
 
         init(header: String?, question: String, detail: String?, options: [Option]) {
             self.header = header

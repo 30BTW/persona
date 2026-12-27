@@ -5974,6 +5974,67 @@ nonisolated struct ScreenDialog: Codable, Hashable, Sendable {
         case deadlineAction = "deadline_action", deadlineAt = "deadline_at", held
     }
 
+    init(header: String? = nil, question: String, detail: String? = nil, options: [Option], rev: String,
+         multi: Bool? = nil, submit: String? = nil, steps: [Step]? = nil, review: Bool? = nil, incomplete: Bool? = nil,
+         command: String? = nil, commandDescription: String? = nil, warning: String? = nil, risk: String? = nil,
+         deadline: String? = nil, deadlineAction: String? = nil, deadlineAt: Date? = nil, held: Held? = nil) {
+        self.header = header
+        self.question = question
+        self.detail = detail
+        self.options = options
+        self.rev = rev
+        self.multi = multi
+        self.submit = submit
+        self.steps = steps
+        self.review = review
+        self.incomplete = incomplete
+        self.command = command
+        self.commandDescription = commandDescription
+        self.warning = warning
+        self.risk = risk
+        self.deadline = deadline
+        self.deadlineAction = deadlineAction
+        self.deadlineAt = deadlineAt
+        self.held = held
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        header = try c.decodeIfPresent(String.self, forKey: .header)
+        question = try c.decode(String.self, forKey: .question)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        options = try c.decode([Option].self, forKey: .options)
+        rev = try c.decode(String.self, forKey: .rev)
+        multi = try c.decodeIfPresent(Bool.self, forKey: .multi)
+        submit = try c.decodeIfPresent(String.self, forKey: .submit)
+        steps = try c.decodeIfPresent([Step].self, forKey: .steps)
+        review = try c.decodeIfPresent(Bool.self, forKey: .review)
+        incomplete = try c.decodeIfPresent(Bool.self, forKey: .incomplete)
+        command = try c.decodeIfPresent(String.self, forKey: .command)
+        commandDescription = try c.decodeIfPresent(String.self, forKey: .commandDescription)
+        warning = try c.decodeIfPresent(String.self, forKey: .warning)
+        risk = try c.decodeIfPresent(String.self, forKey: .risk)
+        deadline = try c.decodeIfPresent(String.self, forKey: .deadline)
+        deadlineAction = try c.decodeIfPresent(String.self, forKey: .deadlineAction)
+        deadlineAt = Self.decodeDeadlineAt(in: c)
+        held = try c.decodeIfPresent(Held.self, forKey: .held)
+    }
+
+    /// Empty, unparseable, or placeholder timestamps decode as nil rather than failing the dialog or falling back to
+    /// the 1970 epoch (`JSON.decoder`'s default for bad dates), so a bad `deadline_at` never shows an expired clock.
+    private static func decodeDeadlineAt(in c: KeyedDecodingContainer<CodingKeys>) -> Date? {
+        guard c.contains(.deadlineAt), (try? c.decodeNil(forKey: .deadlineAt)) != true else { return nil }
+        if let raw = try? c.decode(String.self, forKey: .deadlineAt) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, let date = JSON.parseDate(trimmed), date.isMeaningful else { return nil }
+            return date
+        }
+        if let date = try? c.decode(Date.self, forKey: .deadlineAt), date.isMeaningful {
+            return date
+        }
+        return nil
+    }
+
     var parsed: ScreenParser.Dialog {
         var d = ScreenParser.Dialog(
             header: header.flatMap { $0.isEmpty ? nil : $0 }, question: question, detail: detail.flatMap { $0.isEmpty ? nil : $0 },
@@ -5987,6 +6048,8 @@ nonisolated struct ScreenDialog: Codable, Hashable, Sendable {
         d.submit = submit
         d.review = review ?? false
         d.incomplete = incomplete ?? false
+        d.notice = ScreenNotice(warning: warning, risk: risk, deadline: deadline,
+                                deadlineAction: deadlineAction, deadlineAt: deadlineAt)
         d.commandAsk = CommandAsk(command: command, description: commandDescription, warning: warning, risk: risk,
                                   deadline: deadline, deadlineAction: deadlineAction, deadlineAt: deadlineAt)
         return d
