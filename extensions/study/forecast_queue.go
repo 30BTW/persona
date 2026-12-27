@@ -30,6 +30,12 @@ type forecastSnapshot struct {
 }
 
 func (a *app) forecastSnapshot(ctx context.Context) (forecastSnapshot, error) {
+	return a.captureForecast(ctx, nil)
+}
+
+// A caller may collect bounded metadata while the same snapshot is
+// locked. The queue itself never retains a reference to the saved deck.
+func (a *app) captureForecast(ctx context.Context, visit func(*Card)) (forecastSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return forecastSnapshot{}, err
 	}
@@ -47,6 +53,9 @@ func (a *app) forecastSnapshot(ctx context.Context) (forecastSnapshot, error) {
 		}
 		if card == nil || id == "" || card.ID != id {
 			return forecastSnapshot{}, errForecastCards
+		}
+		if visit != nil {
+			visit(card)
 		}
 		if card.Suspended {
 			s.suspended++
@@ -81,6 +90,7 @@ func (h *dueHeap) Pop() any {
 // card goes back onto the same heap as every other scheduled card, including
 // short learning steps that land later in the current session.
 type forecastQueue struct {
+	answered  func(cardID string)
 	scheduled dueHeap
 	unseen    []*forecastCard
 	engine    *fsrs.FSRS
@@ -210,6 +220,9 @@ func (q *forecastQueue) session(ctx context.Context, day int, w studyWindow, loc
 			row.Repeats++
 		default:
 			row.Reviews++
+		}
+		if q.answered != nil {
+			q.answered(card.id)
 		}
 		row.Answers++
 		card.schedule = info.Card

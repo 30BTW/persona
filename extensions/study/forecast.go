@@ -142,7 +142,7 @@ func simulate(ctx context.Context, s forecastSnapshot, opt forecastOptions, wind
 	return summary, rows, nil
 }
 
-func projectWorkload(ctx context.Context, s forecastSnapshot, opt forecastOptions) (forecastReport, error) {
+func sessionClock(s forecastSnapshot, opt forecastOptions) string {
 	at := opt.At
 	if at == "" {
 		at = s.at
@@ -150,6 +150,11 @@ func projectWorkload(ctx context.Context, s forecastSnapshot, opt forecastOption
 			at = defaults().RemindAt
 		}
 	}
+	return at
+}
+
+func projectWorkload(ctx context.Context, s forecastSnapshot, opt forecastOptions) (forecastReport, error) {
+	at := sessionClock(s, opt)
 	selected := s.configured
 	if opt.Limit != nil {
 		selected = *opt.Limit

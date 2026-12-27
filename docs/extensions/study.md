@@ -55,3 +55,70 @@ randomization. Real grades keep the normal scheduling rules.
 The returned numbers contain no questions, answers, topics, source references or
 card IDs. Study runs the projection locally without invoking a model or rereading
 your notes.
+
+## Prepare for an exam
+
+Ask Assistant “My geometry exam is next Friday. I have 15 minutes after
+dinner and Sunday off. Which topics will I miss? Give me three practice
+questions.” Study uses the topics on your knowledge map and your saved
+flashcards. The plan leaves your actual review queue, reminder, grades
+and daily limit alone.
+
+### Compare two schedules
+
+The usual schedule includes all active cards. Time spent on other topics
+still uses the daily budget. The focused estimate considers only the topics
+you choose. Other reviews may pile up if you follow that approach. Both
+estimates account for cards already started today across your whole deck.
+Each uses the same time per answer, assumed rating and available minutes.
+
+Sessions run from today through the day before your exam. A start time
+that passed today moves to now. Breaks between attempts use part of the
+time. A day off has no attempts. Check the local dates and clock adjustments
+when the clocks change.
+
+**Read coverage and workload separately.** Practicing one card three
+times uses three answers and covers one card. Each active card in a topic
+falls into one of the following groups.
+
+| Group | Meaning |
+| --- | --- |
+| Practiced | At least one answer is projected before the exam. |
+| Still new | No first answer fits the schedule. |
+| Missed | An existing review falls before the exam but gets no answer. |
+| Due later | The first scheduled review falls on or after the exam date. |
+
+Suspended cards stay outside these groups. The remaining due count can
+include a practiced card whose next review comes around again. It can
+overlap the coverage groups. No count measures your chance of passing.
+
+For example, if two minutes allow four answers, two repeated attempts on
+one card and two answers on other cards cover three distinct cards. When
+one of those other cards belongs to a different course, the usual plan
+covers two exam cards. The focused estimate uses the available time on
+the exam topics instead. A future due date can still leave time unused.
+
+### Try an ungraded question
+
+The planner offers questions only when asked. It prioritizes reviews
+missed in the usual schedule, then new cards, later reviews and cards
+already covered by that estimate. It alternates between topics within
+each group. After answering, ask to check the saved answer. You can ask
+for another set if the card changed or Study restarted. Rehearsal does
+not generate new material or record a grade.
+
+### Exam tool options
+
+Use `study_exam_plan` with `exam_date` (YYYY-MM-DD, one to 28 local days
+away) and `topics` (one to eight exact names). Options `minutes`,
+`seconds_per_answer`, `session_time`, `days_off`, `rating` and
+`new_per_day` follow the workload forecast above. The exam date itself
+has no study session. A date that does not exist in the local time zone
+needs correction.
+
+Omit `rehearse` to receive counts without card IDs or text. Set it to
+1–10 for questions. The response keeps whole questions within 32 KiB and
+reports `practice_limited` if the size limit reduced the set. Use
+`study_exam_answer` with the returned `card` and `revision` for one saved
+answer. The revision is specific to that question and the current Study
+process. A changed, suspended or removed card needs a new question.

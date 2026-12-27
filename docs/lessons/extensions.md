@@ -31,6 +31,11 @@
   Test a year with week 53, the same local cutoff across a clock change and a
   replacement between index reads. Do not match task identities by title alone.
 
+- A card practiced today can become due again before an exam (#44868).
+  Keep distinct coverage separate from attempts and outstanding reviews.
+  Compare each day of the ordinary schedule against the existing forecast
+  and test a review due exactly at the start of the exam date.
+
 - A new flashcard answered exactly at midnight consumes the next day's
   allowance (#42613). Stop forecast sessions before that grade. Compare
   generated traces against the real review queue, including short learning

@@ -70,6 +70,8 @@ var readTools = []tool{
 			"level":    map[string]any{"type": "integer", "minimum": 1, "maximum": maxHints},
 		})},
 	forecastDefinition(),
+	examPlanDefinition(),
+	examAnswerDefinition(),
 }
 
 var actionTools = []tool{
@@ -190,6 +192,10 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		return "", err
 	}
 	switch name {
+	case examAnswerTool:
+		return a.examAnswer(ctx, raw)
+	case examPlanTool:
+		return a.examPlan(ctx, raw)
 	case forecastTool:
 		return a.forecast(ctx, raw)
 	case "study_practice":
