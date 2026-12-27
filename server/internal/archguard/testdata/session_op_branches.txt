@@ -1,0 +1,47 @@
+# The places where starting, sending to, interrupting and closing a session branch on one CLI, launcher or terminal host
+# in server/internal/node, counted: server/internal/archguard/session_op_branches_test.go says how, and what it does not
+# see. `<operation> judges <name> <count>` is a comparison with the name, `<operation> calls agentexec/<cli> <count>` a
+# call into the CLI's packages. "any" is what Node.handleMethod does for every method, with the steps split out of it that
+# prepare a start, and "sessionexec" the package that holds what an operation does for every CLI (what it has names a
+# history's source in a request, not a session's CLI).
+#
+# The counts only fall. A CLI joins an operation through agentexec's interface for it, not through a branch: Starter,
+# Sender, Interrupter, Stopper. When a branch goes, lower its count or delete its line.
+any calls agentexec/codex 5
+any judges agy 2
+any judges cursor 3
+session.close calls agentexec/cursor 1
+session.close judges codex 1
+session.interrupt calls agentexec/claude 3
+session.interrupt judges claude 1
+session.interrupt judges cursor 1
+session.send calls agentexec/claude 3
+session.send calls agentexec/codex 1
+session.send calls agentexec/cursor 1
+session.send judges agy 1
+session.send judges claude 21
+session.send judges codex 17
+session.send judges cursor 1
+session.send judges traex 2
+session.start calls agentexec/claude 4
+session.start calls agentexec/cursor 1
+session.start judges agy 24
+session.start judges claude 12
+session.start judges codex 6
+session.start judges codex-app 1
+session.start judges cursor 4
+session.start judges herdr 1
+session.start judges herdr-core 1
+session.start judges omp 6
+session.start judges opencode 1
+session.start judges orca 2
+session.start judges pi 2
+session.start judges pi-web 1
+session.start judges t3code 2
+session.start judges traex 2
+sessionexec judges claude 1
+sessionexec judges codex 1
+sessionexec judges codex_app 1
+sessionexec judges cursor 1
+sessionexec judges omp 1
+sessionexec judges traex 1

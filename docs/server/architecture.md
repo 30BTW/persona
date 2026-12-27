@@ -3172,6 +3172,15 @@ does not count, so the ratchets measure state, not only files:
   `node_interface_escapes.txt`. The list only loses lines.
 - **Catch-all packages**: `nodekit` and `runtimeextras` hold no domain. Their non-test files are counted in
   `node_globals.txt` and only fall.
+- **Branches of a session operation**: `TestSessionOperationBranchesOnlyShrink`
+  (`server/internal/archguard/session_op_branches_test.go`) counts where starting, sending to, interrupting and closing a
+  session compare something with one CLI, launcher or terminal host, or call into one CLI's package. The counts are in
+  `session_op_branches.txt` and only fall. A CLI joins an operation through `agentexec`'s interface for it (`Starter`,
+  `Sender`, `Interrupter`, `Stopper`): the connection that runs the session holds the driver, and the node looks up the
+  session's owner, not its CLI. `session.interrupt` works this way for plugins and Codex app-servers (`turnOwner`,
+  `sessionexec.InterruptReply`). The check reads `handleMethod`, the functions its own code was split into (a start's
+  `prepareSessionStart` and `startSession`, listed in the test) and one level of calls below an operation's branch; its
+  comment says what it does not see.
 
 With `CI_BASE_SHA` every count is also held to the merge base. `python3 scripts/ci/lower_baselines.py --only
 node-root,node-globals,node-interface-width,node-interface-escapes` lowers the baselines; nothing raises them.
