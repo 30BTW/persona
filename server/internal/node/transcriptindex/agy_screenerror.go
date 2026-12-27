@@ -84,7 +84,9 @@ func (b *AgyScreenErrorBook) Due(cacheKey string, inputSeq, gap int) bool {
 	if !ok {
 		return true
 	}
-	if slices.ContainsFunc(e.steps, func(s agytranscript.AgyStep) bool { return s.Seq() > inputSeq && s.Seq()-inputSeq <= gap }) {
+	if gap > 0 && slices.ContainsFunc(e.steps, func(s agytranscript.AgyStep) bool {
+		return s.Seq() > inputSeq && uint64(s.Seq())-uint64(inputSeq) <= uint64(gap)
+	}) {
 		return false
 	}
 	return e.input != inputSeq || !e.read
@@ -156,9 +158,14 @@ func AgyScreenErrorStep(conversation string, index int, message string, inputAt 
 
 // WithAgyScreenErrors merges screen-scraped error steps into transcript steps at unoccupied sequence indices.
 func WithAgyScreenErrors(steps, errs []agytranscript.AgyStep) []agytranscript.AgyStep {
+	cloned := false
 	for _, e := range errs {
-		at, found := slices.BinarySearchFunc(steps, e.Seq(), func(s agytranscript.AgyStep, seq int) int { return s.Seq() - seq })
+		at, found := slices.BinarySearchFunc(steps, e.Seq(), func(s agytranscript.AgyStep, seq int) int { return cmp.Compare(s.Seq(), seq) })
 		if !found {
+			if !cloned {
+				steps = slices.Clone(steps)
+				cloned = true
+			}
 			steps = slices.Insert(steps, at, e)
 		}
 	}
