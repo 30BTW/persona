@@ -9,7 +9,7 @@ import (
 	"io"
 )
 
-const wordReviewUsage = "usage: office review file.docx [--excerpts] [--section all|comments|changes|hidden] [--limit 1..100] [--offset N --revision ID]"
+const wordReviewUsage = "usage: office review file.docx [--excerpts] [--section all|comments|changes|hidden|fields] [--limit 1..100] [--offset N --revision ID]"
 
 var errWordReview = errors.New("cannot review this Word file reliably")
 
@@ -21,19 +21,23 @@ type reviewOptions struct {
 }
 
 type wordCounts struct {
-	DetachedDeletion int `json:"detached_deleted_text"`
-	Comments         int `json:"comment_bodies"`
-	References       int `json:"comment_references"`
-	Repeated         int `json:"additional_references"`
-	WithoutBody      int `json:"ids_without_body"`
-	Unreferenced     int `json:"bodies_without_reference"`
-	BrokenRanges     int `json:"ids_with_range_issues"`
-	Insertions       int `json:"insertions"`
-	Deletions        int `json:"deletions"`
-	MovedFrom        int `json:"move_sources"`
-	MovedTo          int `json:"move_destinations"`
-	Formatting       int `json:"property_changes"`
-	Hidden           int `json:"hidden_runs"`
+	Fields                int `json:"fields"`
+	DeletedFields         int `json:"fields_with_deleted_instructions"`
+	IncompleteFields      int `json:"incomplete_fields"`
+	UnmatchedFieldMarkers int `json:"unmatched_field_markers"`
+	DetachedDeletion      int `json:"detached_deleted_text"`
+	Comments              int `json:"comment_bodies"`
+	References            int `json:"comment_references"`
+	Repeated              int `json:"additional_references"`
+	WithoutBody           int `json:"ids_without_body"`
+	Unreferenced          int `json:"bodies_without_reference"`
+	BrokenRanges          int `json:"ids_with_range_issues"`
+	Insertions            int `json:"insertions"`
+	Deletions             int `json:"deletions"`
+	MovedFrom             int `json:"move_sources"`
+	MovedTo               int `json:"move_destinations"`
+	Formatting            int `json:"property_changes"`
+	Hidden                int `json:"hidden_runs"`
 }
 
 type wordLocation struct {
@@ -43,6 +47,11 @@ type wordLocation struct {
 }
 
 type wordFinding struct {
+	FieldKind  string `json:"field_kind,omitempty"`
+	FieldForm  string `json:"field_form,omitempty"`
+	Incomplete bool   `json:"incomplete,omitempty"`
+	Deleted    bool   `json:"deleted_instruction,omitempty"`
+	HasResult  bool   `json:"result_separator,omitempty"`
 	wordLocation
 	Kind       string `json:"kind"`
 	CommentID  string `json:"comment_id,omitempty"`
@@ -104,7 +113,7 @@ func inspectWord(opt reviewOptions, lim checkLimits) (wordReport, error) {
 	if _, err := io.Copy(h, io.NewSectionReader(f, 0, before.Size())); err != nil {
 		return wordReport{}, err
 	}
-	fmt.Fprintf(h, "/word-review-v1/%t/%s", opt.excerpts, opt.section)
+	fmt.Fprintf(h, "/word-review-v2/%t/%s", opt.excerpts, opt.section)
 	reader, err := zip.NewReader(f, before.Size())
 	if err != nil {
 		return wordReport{}, err

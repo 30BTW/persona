@@ -58,6 +58,7 @@ type hiddenRun struct {
 }
 
 type wordPartScan struct {
+	fieldCodes fieldScanner
 	*wordScan
 	wordLocation
 	path           []xml.Name
@@ -99,6 +100,9 @@ func (p *wordPartScan) begin(t xml.StartElement) error {
 			return err
 		}
 		return nil
+	}
+	if err := p.beginField(t); err != nil {
+		return err
 	}
 	switch t.Name.Local {
 	case "body":
@@ -157,8 +161,16 @@ func (p *wordPartScan) begin(t xml.StartElement) error {
 
 func (p *wordPartScan) text(data xml.CharData) error {
 	current := p.path[len(p.path)-1]
-	if current.Space != p.path[0].Space || current.Local != "t" && current.Local != "delText" {
+	if current.Space != p.path[0].Space {
 		return nil
+	}
+	switch current.Local {
+	case "t", "delText", "instrText", "delInstrText":
+	default:
+		return nil
+	}
+	if c := p.fieldCodes.current; c != nil && (current.Local == "instrText" || current.Local == "delInstrText") {
+		c.feed(string(data), p.opts.excerpts)
 	}
 	depth := 0
 	if len(p.runs) > 0 {
@@ -186,17 +198,22 @@ func (p *wordPartScan) text(data xml.CharData) error {
 }
 
 func (p *wordPartScan) end(t xml.EndElement) {
-	for len(p.captures) > 0 {
-		i := len(p.captures) - 1
-		c := p.captures[i]
+	p.endField(t)
+	// A hidden run starts capturing lazily. Its first text may already
+	// be inside a deletion. Finish every capture owned by this exact
+	// element, regardless of when nested captures were registered.
+	keep := p.captures[:0]
+	for _, c := range p.captures {
 		if c.depth != len(p.path) {
-			break
+			keep = append(keep, c)
+			continue
 		}
 		f := &p.report.Findings[c.index]
 		f.Excerpt = string(c.excerpt)
 		f.Clipped = c.clipped
-		p.captures = p.captures[:i]
 	}
+	clear(p.captures[len(keep):])
+	p.captures = keep
 	if t.Name.Space == p.path[0].Space && p.Part != "settings" {
 		switch t.Name.Local {
 		case "r":

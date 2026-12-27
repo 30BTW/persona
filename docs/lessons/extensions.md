@@ -78,6 +78,12 @@
   same worksheet part can have different states. Test both hidden states next to a visible
   entry and a namespaced lookalike attribute. The first row can still contain private data.
 
+- A Word run can become a hidden-text finding when its first text node
+  is already inside a deletion (#45009). Registration order is then the
+  reverse of XML nesting. Close captures by owning depth and check both
+  excerpts against unrelated later text. Keep field marker stacks separate
+  across notes, comments and nested text boxes.
+
 - Turning off Word revision tracking leaves old edit markup in the file
   (#44956). Check the setting and the stored elements separately. Count
   comment bodies, references and range marks by ID. Include an unreferenced

@@ -79,6 +79,31 @@ and 10,000 findings. Check failures produce no partial report. A completed
 scan cannot certify a document safe to share. Check metadata, embedded
 files, images, unsupported markup and the final rendering separately.
 
+### Review stored field instructions
+
+Office 1.5 includes Word fields in the default review. Use
+`office review report.docx --section fields` to list them separately.
+A field can display a page number, date, link or value from another source.
+The report looks only at the stored instruction. It never follows the
+destination or updates the displayed result.
+
+A simple field stores its instruction on one element. A complex field can
+span multiple runs or paragraphs. Its instruction ends at the separator
+before the displayed result, or at the end marker. Nested fields have their
+own entries. Unattached instruction text counts as an incomplete field.
+Unmatched markers are counted separately. A deleted instruction can appear
+both as a field and as an edit. A hidden instruction can also be part of
+a hidden run. These overlapping counts describe different aspects of the
+same content.
+
+The default report gives broad categories such as page, date, reference
+or external content. An ordinary page number can produce a finding. A
+category is a prompt to inspect the field, never a safety verdict.
+Adding `--excerpts` can reveal a stored address, property name or other
+private text. Do this only when you need to check the wording. Excerpts
+for a deletion stop at the end of that deletion even if its enclosing
+hidden run contains more text.
+
 ## Compare two Excel files
 
 From Office 1.3, ask “What changed in the revised budget?” or run

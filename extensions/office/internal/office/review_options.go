@@ -39,7 +39,7 @@ func parseWordReview(args []string) (reviewOptions, bool) {
 		switch arg {
 		case "--section":
 			switch value {
-			case "all", "comments", "changes", "hidden":
+			case "all", "comments", "changes", "hidden", "fields":
 				opt.section = value
 			default:
 				return opt, false
@@ -80,6 +80,8 @@ func (r *wordReport) page(opt reviewOptions) error {
 	for _, f := range r.Findings {
 		category := "changes"
 		switch f.Kind {
+		case "field", "field_marker":
+			category = "fields"
 		case "comment":
 			category = "comments"
 		case "hidden_run":
