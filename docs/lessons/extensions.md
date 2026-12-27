@@ -301,6 +301,12 @@
   starts for the same date. Validate the full set of chosen instants
   before writing any events and reject two choices for one date.
 
+- The first open slot for a flexible interview can be another guest's
+  only option (#45345). Keep a best plan per exact subset of guests so
+  the same calculation can explain the cost of including someone else.
+  Test one extra minute between sessions, both occurrences of a repeated
+  hour, and a trade-off that moves a retained appointment.
+
 - A published free/busy range can be shorter than the dates someone
   wants to check (#45279). Count the union of publication windows
   separately from the time occupied. A local calendar day can differ
