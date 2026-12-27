@@ -95,6 +95,10 @@ func (s *Service) Push(ctx context.Context, by Actor, in PushRequest) (PushResul
 	if len(in.Items) > pushItemsMost {
 		return PushResult{}, errorf(http.StatusRequestEntityTooLarge, CodeBadRequest, "at most 20 items a push")
 	}
+	// One push at a time: sample now under pushMu so overlapping requests cannot observe
+	// out-of-order timestamps, duplicate items add once, and the hourly count holds.
+	s.pushMu.Lock()
+	defer s.pushMu.Unlock()
 	now := s.now()
 	items := make([]Item, 0, len(in.Items))
 	for _, p := range in.Items {
@@ -104,13 +108,14 @@ func (s *Service) Push(ctx context.Context, by Actor, in PushRequest) (PushResul
 		}
 		items = append(items, it)
 	}
-	// One push at a time: two pushes of the same item add it once, and the hourly count holds.
-	s.pushMu.Lock()
-	defer s.pushMu.Unlock()
 	sent := slices.DeleteFunc(s.pushed[by.ID], func(t time.Time) bool {
-		age := now.Sub(t)
-		return age < 0 || age >= time.Hour
+		return now.Sub(t) >= time.Hour
 	})
+	for i, t := range sent {
+		if t.After(now) {
+			sent[i] = now
+		}
+	}
 	if len(sent) == 0 {
 		delete(s.pushed, by.ID)
 	} else {
