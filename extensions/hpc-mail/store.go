@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,61 @@ const (
 )
 
 var errPendingQueueFull = errors.New("pending delivery queue is at bounded capacity")
+
+// maxStateFileBytes bounds how much state.json is read or written. Retention
+// caps item counts and each stored context is clipped, so 64 MiB is far above
+// any legitimate state while still preventing an unbounded read/write.
+var maxStateFileBytes int64 = 64 << 20
+
+// ensureRealDirectory rejects a missing path, a symlinked directory, and a
+// non-directory before the store creates its temp file.
+func ensureRealDirectory(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsDir() {
+		return fmt.Errorf("state directory %q is not a real directory", dir)
+	}
+	return nil
+}
+
+// readStateFile reads the state file without following a planted symlink or
+// trusting its reported size. It stats the path, re-opens it and verifies the
+// opened inode matches (defeating a symlink/TOCTOU swap), then reads at most
+// maxStateFileBytes+1 bytes. A missing file is returned as os.ErrNotExist.
+func readStateFile(path string) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("state file %q is not a regular file", path)
+	}
+	if info.Size() > maxStateFileBytes {
+		return nil, fmt.Errorf("state file %q exceeds %d bytes", path, maxStateFileBytes)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("state file %q changed between stat and open", path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxStateFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > maxStateFileBytes {
+		return nil, fmt.Errorf("state file %q exceeds %d bytes", path, maxStateFileBytes)
+	}
+	return raw, nil
+}
 
 type persistedState struct {
 	Version int                    `json:"version"`
@@ -116,8 +172,11 @@ func openStateStore(dataDir string) (*stateStore, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, err
 	}
+	if err := ensureRealDirectory(dataDir); err != nil {
+		return nil, err
+	}
 	s.path = filepath.Join(dataDir, "state.json")
-	raw, err := os.ReadFile(s.path)
+	raw, err := readStateFile(s.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return s, nil
@@ -1034,8 +1093,14 @@ func (s *stateStore) writeAtomicAndCommitLocked(data persistedState, finalize fu
 	if err != nil {
 		return err
 	}
+	if int64(len(encoded)) > maxStateFileBytes {
+		return fmt.Errorf("state file exceeds %d bytes", maxStateFileBytes)
+	}
 	encoded = append(encoded, '\n')
 	dir := filepath.Dir(s.path)
+	if err := ensureRealDirectory(dir); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(dir, ".state-*.tmp")
 	if err != nil {
 		return err

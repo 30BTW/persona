@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -30,7 +32,29 @@ var (
 	errNotFound      = errors.New("HPC Mail message or attachment was not found")
 	errEdgeBlocked   = errors.New("HPC Mail returned a non-JSON response (possible edge or proxy challenge)")
 	errTooLarge      = errors.New("HPC Mail attachment exceeds the configured max_attachment_bytes limit")
+	errEmptyResponse = errors.New("HPC Mail returned an empty response body")
+	errNoContent     = errors.New("HPC Mail returned HTTP 204 No Content")
+	errNullData      = errors.New("HPC Mail returned null data for a required object")
 )
+
+// redactedError keeps a redacted rendering for Error() while preserving the
+// original error chain through Unwrap(). Wrapping the raw error with %w would
+// append its unredacted Error() text, leaking credentials embedded in transport
+// or parse errors; the chain is still available to errors.Is/As.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+
+func redactedWrap(err error, apiKey string) error {
+	if err == nil {
+		return nil
+	}
+	return &redactedError{msg: redactSecrets(err.Error(), apiKey), err: err}
+}
 
 type rateLimitError struct {
 	Message    string
@@ -120,7 +144,7 @@ func (c *hpcClient) getJSON(ctx context.Context, path string, query url.Values, 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return "", false, errors.New(redactSecrets(err.Error(), c.apiKey))
+		return "", false, redactedWrap(err, c.apiKey)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("Accept", "application/json")
@@ -130,12 +154,19 @@ func (c *hpcClient) getJSON(ctx context.Context, path string, query url.Values, 
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return "", false, errors.New(redactSecrets(err.Error(), c.apiKey))
+		// Do can return a non-nil response alongside a transport error; close
+		// its body so the connection is not leaked. Wrap the original error so
+		// errors.Is(context.Canceled) and other sentinels survive.
+		closeResponseBody(res)
+		return "", false, redactedWrap(err, c.apiKey)
 	}
 	defer res.Body.Close()
 
 	if res.StatusCode == http.StatusNotModified {
 		return res.Header.Get("ETag"), true, nil
+	}
+	if res.StatusCode == http.StatusNoContent {
+		return "", false, errNoContent
 	}
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
 		return "", false, fmt.Errorf("HPC Mail refused unexpected redirect (HTTP %d)", res.StatusCode)
@@ -149,15 +180,57 @@ func (c *hpcClient) getJSON(ctx context.Context, path string, query url.Values, 
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxJSONBytes+1))
 	if err != nil {
-		return "", false, errors.New(redactSecrets(err.Error(), c.apiKey))
+		return "", false, redactedWrap(err, c.apiKey)
 	}
 	if len(body) > maxJSONBytes {
 		return "", false, errors.New("HPC Mail JSON response exceeded 4 MiB limit")
 	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return "", false, errEmptyResponse
+	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return "", false, errors.New(redactSecrets("invalid HPC Mail JSON response: "+err.Error(), c.apiKey))
+		return "", false, &redactedError{msg: redactSecrets("invalid HPC Mail JSON response: "+err.Error(), c.apiKey), err: err}
+	}
+	if err := rejectNullObjectData(body, out); err != nil {
+		return "", false, err
 	}
 	return res.Header.Get("ETag"), false, nil
+}
+
+// envelopeDataKind reports whether the decoded envelope's Data field is a
+// slice (where null/absent means an empty collection) or an object (where
+// null is a malformed/empty answer).
+func envelopeDataKind(out any) reflect.Kind {
+	rv := reflect.ValueOf(out)
+	if rv.Kind() != reflect.Ptr || rv.IsNil() {
+		return reflect.Invalid
+	}
+	ev := rv.Elem()
+	if ev.Kind() != reflect.Struct {
+		return reflect.Invalid
+	}
+	f := ev.FieldByName("Data")
+	if !f.IsValid() {
+		return reflect.Invalid
+	}
+	return f.Type().Kind()
+}
+
+func rejectNullObjectData(body []byte, out any) error {
+	if envelopeDataKind(out) != reflect.Struct {
+		return nil
+	}
+	var head struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &head); err != nil {
+		return errStrictJSON
+	}
+	data := bytes.TrimSpace(head.Data)
+	if len(data) == 0 || bytes.Equal(data, nullLiteral) {
+		return errNullData
+	}
+	return nil
 }
 
 func (c *hpcClient) decodeError(res *http.Response) error {
@@ -414,17 +487,21 @@ func (c *hpcClient) downloadAttachmentGuarded(ctx context.Context, messageID, at
 	reqURL := fmt.Sprintf("%s/v1/messages/%d/attachments/%d", c.baseURL, messageID, attachmentID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return 0, "", "", errors.New(redactSecrets(err.Error(), c.apiKey))
+		return 0, "", "", redactedWrap(err, c.apiKey)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("User-Agent", userAgent)
 
 	res, err := c.http.Do(req)
 	if err != nil {
-		return 0, "", "", errors.New(redactSecrets(err.Error(), c.apiKey))
+		closeResponseBody(res)
+		return 0, "", "", redactedWrap(err, c.apiKey)
 	}
 	defer res.Body.Close()
 
+	if res.StatusCode == http.StatusNoContent {
+		return 0, "", "", errNoContent
+	}
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
 		return 0, "", "", fmt.Errorf("HPC Mail refused unexpected redirect (HTTP %d)", res.StatusCode)
 	}
@@ -455,10 +532,13 @@ func (c *hpcClient) downloadAttachmentGuarded(ctx context.Context, messageID, at
 	limited := io.LimitReader(res.Body, maxBytes+1)
 	n, err := io.Copy(io.MultiWriter(tmp, hasher), limited)
 	if err != nil {
-		return 0, "", "", errors.New(redactSecrets(err.Error(), c.apiKey))
+		return 0, "", "", redactedWrap(err, c.apiKey)
 	}
 	if n > maxBytes {
 		return 0, "", "", fmt.Errorf("%w (> %d bytes)", errTooLarge, maxBytes)
+	}
+	if n == 0 {
+		return 0, "", "", errors.New("HPC Mail attachment body was empty")
 	}
 	if err := tmp.Close(); err != nil {
 		return 0, "", "", err
@@ -484,6 +564,14 @@ func (c *hpcClient) downloadAttachmentGuarded(ctx context.Context, messageID, at
 		return 0, "", "", err
 	}
 	return n, hex.EncodeToString(hasher.Sum(nil)), res.Header.Get("Content-Type"), nil
+}
+
+// closeResponseBody closes a response body when Do returned a response
+// together with an error; it is nil-safe for the common nil-response path.
+func closeResponseBody(res *http.Response) {
+	if res != nil && res.Body != nil {
+		_ = res.Body.Close()
+	}
 }
 
 func filepathDir(p string) string {

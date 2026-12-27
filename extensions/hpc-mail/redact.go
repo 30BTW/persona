@@ -35,12 +35,16 @@ func redactSecrets(text string, secretValues ...string) string {
 	out := pemPattern.ReplaceAllString(text, "[REDACTED PRIVATE KEY]")
 	out = bearerPattern.ReplaceAllString(out, "Bearer [REDACTED]")
 	out = secretPattern.ReplaceAllString(out, "[REDACTED_SECRET]")
+	out = redactURLUserInfo(out)
 	for _, secret := range secretValues {
 		s := strings.TrimSpace(secret)
 		if s == "" {
 			continue
 		}
 		out = strings.ReplaceAll(out, s, "***")
+		if escaped := url.QueryEscape(s); escaped != s {
+			out = strings.ReplaceAll(out, escaped, "***")
+		}
 		r := []rune(s)
 		// Scrub prefix/suffix slices (>=6 runes) so partially truncated upstream errors cannot leak fragments.
 		if len(r) >= 12 {
@@ -48,7 +52,191 @@ func redactSecrets(text string, secretValues ...string) string {
 			out = strings.ReplaceAll(out, string(r[len(r)-6:]), "***")
 		}
 	}
+	for _, keyword := range secretAssignmentKeywords {
+		out = redactAssignedValue(out, keyword)
+	}
+	out = redactBearerScheme(out)
 	return out
+}
+
+// secretAssignmentKeywords are credential-bearing header/query/JSON keys whose
+// assigned value must be scrubbed even when it does not match a known prefix.
+var secretAssignmentKeywords = []string{
+	"proxy-authorization",
+	"x-api-key",
+	"api-key",
+	"api_key",
+	"apikey",
+	"authorization",
+	"access_token",
+	"refresh_token",
+	"api_token",
+	"token",
+	"secret",
+	"password",
+	"passwd",
+}
+
+// asciiEqualFoldAt reports whether text[i:i+len(word)] matches word ignoring
+// ASCII case. Matching stays on the original bytes, so a rune whose lowercase
+// form changes byte length can never shift a slice offset.
+func asciiEqualFoldAt(text string, i int, word string) bool {
+	if i < 0 || i+len(word) > len(text) {
+		return false
+	}
+	for j := 0; j < len(word); j++ {
+		a := text[i+j]
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		b := word[j]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return false
+		}
+	}
+	return true
+}
+
+func isSecretWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+func isSecretStopByte(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\r', '"', '\'', ')', ']', ',', ';', '&', '}', '>':
+		return true
+	default:
+		return false
+	}
+}
+
+func isAuthorityEndByte(b byte) bool {
+	switch b {
+	case '/', '?', '#', '\\', ' ', '\t', '\r', '\n', '"', '\'', ')', ']':
+		return true
+	default:
+		return false
+	}
+}
+
+// redactURLUserInfo removes userinfo (user:password@) from URLs embedded in
+// error text without touching the host, path or query.
+func redactURLUserInfo(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if asciiEqualFoldAt(text, i, "://") {
+			start := i + 3
+			stop := start
+			for stop < len(text) && !isAuthorityEndByte(text[stop]) {
+				stop++
+			}
+			if at := strings.LastIndexByte(text[start:stop], '@'); at >= 0 {
+				b.WriteString(text[i : i+3])
+				b.WriteString("[REDACTED]@")
+				i = start + at + 1
+				continue
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+func skipSpaceTab(text string, k int) int {
+	for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
+		k++
+	}
+	return k
+}
+
+// authSchemePrefix advances past a Bearer/Basic scheme word and every run of
+// following spaces or tabs, returning the credential start. It is only applied
+// to Authorization-style headers so an unrelated value word is never skipped.
+func authSchemePrefix(text string, k int) int {
+	for _, scheme := range []string{"bearer", "basic"} {
+		if asciiEqualFoldAt(text, k, scheme) {
+			p := skipSpaceTab(text, k+len(scheme))
+			if p > k+len(scheme) {
+				return p
+			}
+		}
+	}
+	return k
+}
+
+// redactAssignedValue redacts the value after a header or assignment keyword,
+// accepting an optional JSON key quote before ":"/"=" and an optional opening
+// quote before the value. Only Authorization-style headers skip a scheme.
+func redactAssignedValue(text, keyword string) string {
+	schemeAllowed := keyword == "authorization" || keyword == "proxy-authorization"
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if asciiEqualFoldAt(text, i, keyword) &&
+			(i == 0 || !isSecretWordByte(text[i-1])) {
+			k := skipSpaceTab(text, i+len(keyword))
+			// Optional closing quote of a JSON key, e.g. "api_key": ...
+			if k < len(text) && (text[k] == '"' || text[k] == '\'') {
+				k = skipSpaceTab(text, k+1)
+			}
+			if k < len(text) && (text[k] == ':' || text[k] == '=') {
+				k = skipSpaceTab(text, k+1)
+				// Optional opening quote of a quoted value.
+				if k < len(text) && (text[k] == '"' || text[k] == '\'') {
+					k++
+				}
+				valueStart := k
+				if schemeAllowed {
+					valueStart = authSchemePrefix(text, k)
+				}
+				end := valueStart
+				for end < len(text) && !isSecretStopByte(text[end]) {
+					end++
+				}
+				if end > valueStart {
+					b.WriteString(text[i:k])
+					b.WriteString("[REDACTED]")
+					i = end
+					continue
+				}
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+// redactBearerScheme handles a bare "Bearer <token>" with no separator colon.
+func redactBearerScheme(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if asciiEqualFoldAt(text, i, "bearer") &&
+			(i == 0 || !isSecretWordByte(text[i-1])) {
+			j := i + len("bearer")
+			k := j
+			for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
+				k++
+			}
+			if k > j && k < len(text) && !isSecretStopByte(text[k]) {
+				end := k
+				for end < len(text) && !isSecretStopByte(text[end]) {
+					end++
+				}
+				b.WriteString(text[i:j])
+				b.WriteString(" [REDACTED]")
+				i = end
+				continue
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
 }
 
 func maskVerificationCode(code string) string {

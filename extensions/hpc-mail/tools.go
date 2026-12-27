@@ -302,16 +302,26 @@ func (a *app) callCatalog(ctx context.Context, p wire.ConnectorCatalogCallParams
 }
 
 func decodeStrictArgs(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, nullLiteral) {
+		trimmed = []byte(`{}`)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(out); err != nil {
+	invalid := func(err error) error {
 		return &ext.Error{Code: "invalid_params", Message: fmt.Sprintf("invalid arguments: %v", err)}
 	}
+	if err := checkStrictObject(trimmed, maxToolArgsBytes); err != nil {
+		return invalid(err)
+	}
+	if err := checkKnownSpelling(trimmed, exactJSONNames(out)); err != nil {
+		return invalid(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return invalid(err)
+	}
 	if dec.More() {
-		return &ext.Error{Code: "invalid_params", Message: "invalid arguments: trailing JSON value"}
+		return invalid(errors.New("trailing JSON value"))
 	}
 	return nil
 }
