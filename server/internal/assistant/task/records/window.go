@@ -16,6 +16,9 @@ import (
 const (
 	ResidentAge = 7 * 24 * time.Hour
 	windowBatch = 128
+	// Full lists retain all historical rows anyway. Amortize per-page stage
+	// and brief reads without enlarging targeted reads or eviction sweeps.
+	historyScanBatch = 512
 )
 
 type WindowStore interface {
@@ -163,7 +166,7 @@ func (w *Window[T]) Missing(ctx context.Context, selected map[string]bool) (map[
 	s.mu.RUnlock()
 	after := ""
 	for {
-		ids, err := s.store.TodoHistoryPage(ctx, after, resident, windowBatch)
+		ids, err := s.store.TodoHistoryPage(ctx, after, resident, historyScanBatch)
 		if err != nil || len(ids) == 0 {
 			return out, err
 		}
@@ -172,7 +175,7 @@ func (w *Window[T]) Missing(ctx context.Context, selected map[string]bool) (map[
 			return nil, err
 		}
 		maps.Copy(out, rows)
-		if len(ids) < windowBatch {
+		if len(ids) < historyScanBatch {
 			return out, nil
 		}
 		after = ids[len(ids)-1]

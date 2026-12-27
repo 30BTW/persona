@@ -3,6 +3,8 @@ package records
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -139,5 +141,47 @@ func TestTodoWindowStoredTime(t *testing.T) {
 	at := time.Unix(100, 12_000)
 	if !SameStoredTime(at.Add(999*time.Nanosecond), at) || !SameStoredTime(at, at.Add(time.Nanosecond)) || SameStoredTime(at, at.Add(time.Microsecond)) {
 		t.Fatal("incorrect page version precision")
+	}
+}
+
+type historyScanStore struct {
+	WindowStore
+	ids []string
+}
+
+func (s historyScanStore) TodoHistoryPage(_ context.Context, after string, _ []string, limit int) ([]string, error) {
+	start, found := slices.BinarySearch(s.ids, after)
+	if found {
+		start++
+	}
+	return s.ids[start:min(len(s.ids), start+limit)], nil
+}
+
+func TestHistoryScanBatches(t *testing.T) {
+	st := historyScanStore{ids: make([]string, 1100)}
+	for i := range st.ids {
+		st.ids[i] = fmt.Sprintf("task-%04d", i)
+	}
+	var w Window[int]
+	var seen []string
+	calls := 0
+	w.Bind(st, new(sync.RWMutex), new(atomic.Uint64), map[string]*int{}, func(_ context.Context, ids []string, transient bool) (map[string]*int, error) {
+		if !transient || len(ids) > 512 {
+			t.Fatalf("unbounded or persistent read: %d, %t", len(ids), transient)
+		}
+		calls++
+		seen = append(seen, ids...)
+		rows := map[string]*int{}
+		for _, id := range ids {
+			rows[id] = new(int)
+		}
+		return rows, nil
+	}, nil)
+	rows, err := w.Missing(t.Context(), nil)
+	if err != nil || len(rows) != len(st.ids) || !slices.Equal(seen, st.ids) {
+		t.Fatalf("history mismatch: %d rows, %v", len(rows), err)
+	}
+	if calls > 3 {
+		t.Fatalf("loaded 1100 historical tasks in %d batches, want at most 3", calls)
 	}
 }

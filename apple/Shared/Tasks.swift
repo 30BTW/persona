@@ -2132,6 +2132,8 @@ nonisolated extension APIClient {
     /// The list's answer: the rows, each row's `view` beside it (keyed by the row's id, not in `TodoItem`: a change to a
     /// view alone changes no fact), and the list's `counts` (#10226; docs/protocol/protocol.md, the list's row).
     nonisolated private struct TodosResponse: Decodable, Sendable {
+        var cursor: String?
+        var hasMore: Bool
         var todos: [TodoItem]
         var views: [String: TodoSummary] = [:]
         var counts: TodoCounts?
@@ -2159,10 +2161,16 @@ nonisolated extension APIClient {
                 due = read.flatMap { found in found.groups.contains { TodoBoardDueKey.all.contains($0.key) } ? found : nil }
             }
         }
-        enum CodingKeys: String, CodingKey { case todos, counts, board, todoWriteSeq = "todo_write_seq" }
+        enum CodingKeys: String, CodingKey {
+            case todos, counts, board, todoWriteSeq = "todo_write_seq"
+            case closedCursor = "closed_next_cursor", closedMore = "closed_has_more"
+            case cursor = "next_cursor", more = "has_more"
+        }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            cursor = try c.decodeIfPresent(String.self, forKey: .closedCursor) ?? c.decodeIfPresent(String.self, forKey: .cursor)
+            hasMore = try c.decodeIfPresent(Bool.self, forKey: .closedMore) ?? c.decodeIfPresent(Bool.self, forKey: .more) ?? false
             let rows = try c.decode([Listed].self, forKey: .todos)
             todos = rows.map(\.todo)
             for row in rows { if let view = row.view { views[row.todo.id] = view } }
@@ -2400,15 +2408,41 @@ nonisolated extension APIClient {
     }
 
     private func legacyTodos(etag: String?) async throws -> TodosPage {
-        let answer = try await conditionalGet("/api/v1/todos", query: [:], etag: etag,
-                                              headers: [Self.todoRevisionHeader, Self.todoWriteSeqHeader])
+        // The merged multi-manager envelope has only one cursor. Never truncate that read.
+        let scoped = managerID?.isEmpty == false || managerTaskRouteFeatures.count == 1
+        let headers = [Self.todoRevisionHeader, Self.todoWriteSeqHeader]
+        let answer: (data: Data?, etag: String?, headers: [String: String])
+        do {
+            answer = try await conditionalGet("/api/v1/todos", query: scoped ? ["closed_limit": "50"] : [:],
+                                              etag: etag, headers: headers)
+        } catch let error as APIError where scoped && error.status == 400 && error.fields["code"] == "invalid_todo_closed_limit" {
+            answer = try await conditionalGet("/api/v1/todos", query: [:], etag: etag, headers: headers)
+        }
         let writeSeq = answer.headers[Self.todoWriteSeqHeader].flatMap { UInt64($0) }
         guard let data = answer.data else {
             return TodosPage(list: nil, etag: answer.etag, revision: answer.headers[Self.todoRevisionHeader], writeSeq: writeSeq)
         }
-        let read = try await Task.detached(priority: .userInitiated) { try JSON.decoder.decode(TodosResponse.self, from: data) }.value
-        return TodosPage(list: read.todos, views: read.views, counts: read.counts, due: read.due, etag: answer.etag,
-                         revision: answer.headers[Self.todoRevisionHeader], writeSeq: writeSeq ?? read.todoWriteSeq)
+        var read = try await Task.detached(priority: .userInitiated) { try JSON.decoder.decode(TodosResponse.self, from: data) }.value
+        var seen = Set<String>()
+        var ids = Set(read.todos.map(\.id))
+        while scoped && (read.hasMore || read.cursor?.isEmpty == false) {
+            let incomplete = APIError(status: 502, message: String(localized: "The task list couldn't be read completely. [Tasks]"),
+                                      fields: ["code": "task_list_incomplete"])
+            guard let cursor = read.cursor, !cursor.isEmpty, seen.count < Self.coreTaskPageLimit - 1,
+                  seen.insert(cursor).inserted else { throw incomplete }
+            let next = try await conditionalGet("/api/v1/todos", query: ["limit": "200", "cursor": cursor], etag: nil)
+            guard let data = next.data else { throw incomplete }
+            let page = try await Task.detached(priority: .userInitiated) { try JSON.decoder.decode(TodosResponse.self, from: data) }.value
+            for row in page.todos where ids.insert(row.id).inserted {
+                read.todos.append(row)
+                read.views[row.id] = page.views[row.id]
+            }
+            read.cursor = page.cursor
+            read.hasMore = page.hasMore
+        }
+        return TodosPage(list: read.todos, views: read.views, counts: read.counts, due: read.due,
+                         etag: seen.isEmpty ? answer.etag : nil, revision: seen.isEmpty ? answer.headers[Self.todoRevisionHeader] : nil,
+                         writeSeq: writeSeq ?? read.todoWriteSeq)
     }
 
     /// The headers a capable hub tags the to-do list and its revision with (#13804).

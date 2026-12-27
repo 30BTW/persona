@@ -406,6 +406,20 @@ class ExternalSourcesHttpTest {
         }
     }
 
+    @Test fun legacyTodoPagesKeepTheCursorAndManager() = runBlocking {
+        MockWebServer().use { server ->
+            val repo = HttpExternalSourcesRepository(server.url("/").toString(), "tok-1", OkHttpClient())
+            server.enqueue(MockResponse().setBody("""{"tasks":[]}"""))
+            server.enqueue(MockResponse().setBody("""{"todos":[{"id":"a","title":"A"}],"next_cursor":"c+2","has_more":true}"""))
+            server.enqueue(MockResponse().setBody("""{"todos":[{"id":"b","title":"B"}],"has_more":false}"""))
+            val todos = repo.forManager("m-work").todos()
+            assertEquals(listOf("a", "b"), todos.map { it.id })
+            server.takeRequest()
+            assertEquals("100", server.takeRequest().requestUrl?.queryParameter("limit"))
+            assertEquals("c+2", server.takeRequest().requestUrl?.queryParameter("cursor"))
+        }
+    }
+
     @Test fun todosDoesNotRetryBusinessTaskFailuresUnderTheLegacyPath() = runBlocking {
         MockWebServer().use { server ->
             val repo = HttpExternalSourcesRepository(server.url("/").toString(), "tok-1", OkHttpClient())

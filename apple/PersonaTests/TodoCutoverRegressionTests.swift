@@ -276,6 +276,23 @@ struct TodoCutoverRegressionTests {
 
     // MARK: - P1 3 & 4: owner rows opt-in, honoring header fallback and cursor paging
 
+    @Test func legacyManagerPagesClosedHistoryWithoutRepeatingOpenRows() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/todos") { req in
+            if let cursor = req.query["cursor"] {
+                #expect(cursor == "older")
+                #expect(req.query["limit"] == "200")
+                return Data(#"{"todos":[{"id":"a","title":"Open"},{"id":"b","title":"Older"}],"has_more":false}"#.utf8)
+            }
+            #expect(req.query["closed_limit"] == "50")
+            return Data(#"{"todos":[{"id":"a","title":"Open"}],"closed_has_more":true,"closed_next_cursor":"older"}"#.utf8)
+        }
+        let page = try await hub.client.manager("work").todos(etag: nil)
+        #expect(page.list?.map(\.id) == ["a", "b"])
+        #expect(page.etag == nil)
+        #expect(hub.sent("GET", "/api/v1/todos").count == 2)
+    }
+
     @Test func coreListRequestsOwnerRowsAndPagesThroughCursor() async throws {
         let hub = FakeHub()
         hub.taskRouteFeatures = [coreRead, modules]

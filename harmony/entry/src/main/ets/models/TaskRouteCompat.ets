@@ -587,6 +587,50 @@ export async function readAllCursorPages(
   return { pages, rows, pageCount: pages.length, capped };
 }
 
+/** Legacy lists require an explicit limit to opt into keyset pagination. A scoped
+ * board starts with all open rows and its totals. Its history cursor may revisit
+ * open rows, so merge the tail by ID without replacing the first snapshot. */
+export async function readLegacyTodoPages(
+  path: string, read: (path: string) => Promise<Record<string, Object>>, board: boolean = false
+): Promise<CursorPageReadResult> {
+  const prefix = path + (path.includes('?') ? '&' : '?');
+  const first = prefix + (board ? 'closed_limit=20' : 'limit=200');
+  let initial: Record<string, Object>;
+  try {
+    initial = await read(first);
+  } catch (error) {
+    const e = routeAbsenceEvidenceFromError(error as Object);
+    if ((e?.status === 501 && e.code === 'todos_pagination_unsupported') ||
+        (e?.status === 400 && (e.code === 'todos_pagination_manager_required' ||
+        (board && e.code === 'invalid_todo_closed_limit')))) {
+      return readCompleteCursorPages(path, read);
+    }
+    throw error;
+  }
+  const pages: Record<string, Object>[] = [initial];
+  const rows = domainListRows(initial).slice();
+  const ids = new Set<string>(rows.map((row: Record<string, Object>): string => cleanText(row['id'])));
+  const seen = new Set<string>();
+  let page = initial;
+  let closed = board;
+  while (true) {
+    const cursor = cleanText(page[closed ? 'closed_next_cursor' : 'next_cursor']);
+    if (!cursor && page[closed ? 'closed_has_more' : 'has_more'] !== true) break;
+    if (!cursor || seen.has(cursor) || pages.length >= MAX_TASK_DIRECTORY_PAGES) throw new Error('incomplete_todo_list');
+    seen.add(cursor);
+    page = await read(appendCursor(prefix + 'limit=200', cursor));
+    closed = false;
+    pages.push(page);
+    for (const row of domainListRows(page)) {
+      const id = cleanText(row['id']);
+      if (ids.has(id)) continue;
+      ids.add(id);
+      rows.push(row);
+    }
+  }
+  return { pages, rows, pageCount: pages.length, capped: false };
+}
+
 /** Snapshot consumers must keep their previous data when the directory cannot be exhausted. */
 export async function readCompleteCursorPages(
   basePath: string,

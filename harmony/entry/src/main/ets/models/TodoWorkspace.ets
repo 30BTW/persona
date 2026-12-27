@@ -1,7 +1,7 @@
 import type { TaskStartRecovery } from './TaskStartRecovery';
 import { ClientModel } from './ClientModel';
 import { HubRepository, segment } from './HubRepository';
-import { taskAckRow, domainDetailRow, readCompleteCursorPages, taskRowToWide } from './TaskRouteCompat';
+import { taskAckRow, domainDetailRow, readCompleteCursorPages, readLegacyTodoPages, taskRowToWide } from './TaskRouteCompat';
 import { HttpFailure } from '../platform/HubTransport';
 import { todoDetailPatchAccepted } from './PhoneTodoDetailEditor';
 import { ResourceRow, Wire } from './Wire';
@@ -1427,9 +1427,10 @@ export class TodoWorkspace {
         const detail = await owner.repo.call('/api/v1/tasks/' + pathPart(todo.id) + managerQuery(owner.managerId));
         live = domainDetailRow(detail) || Wire.object(detail, 'todo');
       } else {
-        const list = await owner.repo.call('/api/v1/todos'+managerQuery(owner.managerId));
-        live = Wire.rows(list,'todos').find((row:Record<string,Object>) =>
-          Wire.text(row,'id')===todo.id && Wire.text(row,'manager',owner.managerId)===owner.managerId);
+        const detail = await owner.repo.call('/api/v1/todos/' + pathPart(todo.id) + managerQuery(owner.managerId));
+        const candidate = domainDetailRow(detail);
+        if (candidate && Wire.text(candidate, 'id') === todo.id &&
+          Wire.text(candidate, 'manager', owner.managerId) === owner.managerId) live = candidate;
       }
       if (!current()) return false;
       const row=this.items.find((item:TodoWorkspaceItem)=>item.id===todo.id && (item.manager || owner.managerId)===owner.managerId);
@@ -1729,8 +1730,8 @@ export class TodoWorkspace {
         this.boardDue = undefined;
       } else {
         const widePath = '/api/v1/todos' + managerQuery(owner.managerId);
-        const pages = await readCompleteCursorPages(widePath, (path: string): Promise<Record<string, Object>> =>
-          owner.repo.call(path));
+        const pages = await readLegacyTodoPages(widePath, (path: string): Promise<Record<string, Object>> =>
+          owner.repo.call(path), owner.managerId.length > 0);
         if (!this.ownsListRequest(owner, revision)) return;
         const result = pages.pages[0] || {};
         items = pages.rows.map((item: Record<string, Object>) => new TodoWorkspaceItem(item, owner.managerId));

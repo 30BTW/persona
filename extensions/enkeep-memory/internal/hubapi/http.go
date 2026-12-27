@@ -998,20 +998,42 @@ func taskRouteAbsent(err error) bool {
 }
 
 func (h *HTTP) legacyTodos(ctx context.Context, since time.Time) ([]Todo, error) {
-	var r struct {
-		Todos []hubTodo `json:"todos"`
-	}
-	if err := h.get(ctx, "todos", "/api/v1/todos", nil, &r); err != nil {
-		return nil, err
-	}
-	out := make([]Todo, 0, len(r.Todos))
-	for _, t := range r.Todos {
-		if t.Updated.Before(since) {
-			continue
+	q := url.Values{"limit": {"200"}}
+	seen := map[string]bool{}
+	var out []Todo
+	for {
+		var page struct {
+			Todos   []hubTodo `json:"todos"`
+			Next    string    `json:"next_cursor"`
+			More    bool      `json:"has_more"`
+			Partial bool      `json:"partial"`
 		}
-		out = append(out, todoFromHub(t))
+		if err := h.get(ctx, "todos", "/api/v1/todos", q, &page); err != nil {
+			var e *apiError
+			if q.Has("limit") && !q.Has("cursor") && errors.As(err, &e) && ((e.Status == 501 && e.Code == "todos_pagination_unsupported") || (e.Status == 400 && e.Code == "todos_pagination_manager_required")) {
+				q = url.Values{}
+				continue
+			}
+			return nil, err
+		}
+		if page.Partial {
+			return nil, errors.New("incomplete legacy todo page")
+		}
+		// Creation order is not update order. Filter each page before releasing it.
+		for _, t := range page.Todos {
+			if !t.Updated.Before(since) {
+				out = append(out, todoFromHub(t))
+			}
+		}
+		if page.Next == "" && !page.More {
+			return out, nil
+		}
+		if page.Next == "" || seen[page.Next] || len(page.Todos) == 0 || !q.Has("limit") {
+			return nil, errors.New("invalid legacy todo cursor")
+		}
+		seen[page.Next] = true
+		q.Set("cursor", page.Next)
 	}
-	return out, nil
 }
 
 func todoFromHub(t hubTodo) Todo {

@@ -87,15 +87,16 @@ func (d *DB) TodoGroup(ctx context.Context, id string) ([]string, error) {
 }
 
 // History pages exclude the resident snapshot, including any promoted rows.
-// Never keep a second index of every closed identifier in the manager.
+// Unnest lets PostgreSQL hash the exclusion set even in a generic prepared
+// plan. An array comparison there scans every resident ID for each cold row.
 func (d *DB) TodoHistoryPage(ctx context.Context, after string, resident []string, limit int) ([]string, error) {
-	return d.todoIDs(ctx, `SELECT id FROM `+todosTable+` WHERE id>$1 AND done_at IS NOT NULL AND NOT (id=ANY($2)) ORDER BY id LIMIT $3`, after, resident, limit)
+	return d.todoIDs(ctx, `SELECT id FROM `+todosTable+` WHERE id>$1 AND done_at IS NOT NULL AND id NOT IN (SELECT unnest($2::text[])) ORDER BY id LIMIT $3`, after, resident, limit)
 }
 
 func (d *DB) ColdTodoCount(ctx context.Context, resident []string) (int, error) {
 	var n int
 	err := d.Transaction(ctx, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM `+todosTable+` WHERE done_at IS NOT NULL AND NOT (id=ANY($1))`, resident).Scan(&n)
+		return tx.QueryRow(ctx, `SELECT count(*) FROM `+todosTable+` WHERE done_at IS NOT NULL AND id NOT IN (SELECT unnest($1::text[]))`, resident).Scan(&n)
 	})
 	return n, err
 }

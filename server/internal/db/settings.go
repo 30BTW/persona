@@ -1015,9 +1015,7 @@ func (d *DB) TodoStagesByID(ctx context.Context, ids []string, out any) error {
 		return nil
 	}
 	var raw []byte
-	err := d.pool.QueryRow(ctx, `SELECT coalesce(jsonb_object_agg(id,stage) FILTER (WHERE stage IS NOT NULL),'{}'::jsonb)
- FROM (SELECT requested.id,`+settingmap.Entry("requested.id")+` AS stage FROM settings CROSS JOIN unnest($2::text[]) AS requested(id)
- WHERE key=$1) selected`, TodoStagesKey, ids).Scan(&raw)
+	err := d.pool.QueryRow(ctx, settingmap.SelectedEntries, TodoStagesKey, ids).Scan(&raw)
 	if err != nil {
 		return err
 	}
