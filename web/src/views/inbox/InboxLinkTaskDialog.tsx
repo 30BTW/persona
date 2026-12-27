@@ -84,15 +84,20 @@ export function InboxLinkTaskDialog({
     submitSessionRef.current += 1;
     busyRef.current = false;
     setBusy(false);
-    if (!open) return;
-    const def = defaultEntityFor(items.length === 1 ? items[0] : undefined);
-    setQuery("");
-    setSelectedTaskId("");
-    setMode(!isRebind && items.length === 1 && def?.default_bind ? "entity" : "static");
-    setSelectedEntityKey(def ? entityKey(def) : "");
-    setMarkDone(hasOpenInboxItems(items));
-    setForwardOnce(false);
-    setSubmitError("");
+    if (open) {
+      const def = defaultEntityFor(items.length === 1 ? items[0] : undefined);
+      setQuery("");
+      setSelectedTaskId("");
+      setMode(!isRebind && items.length === 1 && def?.default_bind ? "entity" : "static");
+      setSelectedEntityKey(def ? entityKey(def) : "");
+      setMarkDone(hasOpenInboxItems(items));
+      setForwardOnce(false);
+      setSubmitError("");
+    }
+    return () => {
+      submitSessionRef.current += 1;
+      busyRef.current = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, selectionSignature]);
 

@@ -3,7 +3,7 @@
 // menu, the item's page and the selecting bar; the Inbox page's TodoDialogHost draws it. The item's page and a row's
 // hover offer the choices as a menu instead ("Add to to-dos ⌄", dueMenu): one pick adds it, and "Pick date & time…"
 // or "Add to section…" opens this dialog.
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { addTodos, fromLocalMoment, pickerStart, type DueChoice } from "../../lib/inbox-actions";
 import type { InboxItem } from "../../lib/inbox";
 import {
@@ -16,7 +16,8 @@ import {
 import { t } from "../../i18n";
 import { Button, cx, Dialog, type MenuItem } from "../../ui/atoms";
 
-type Opening = { items: InboxItem[]; done?: () => void; pick?: Pick; section?: string };
+type Opening = { id: number; items: InboxItem[]; done?: () => void; pick?: Pick; section?: string };
+let nextOpeningId = 0;
 let opening: Opening | null = null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
@@ -25,7 +26,8 @@ const emit = () => listeners.forEach((l) => l());
  *  choice it opens on; `section`: optional initial Personal To-dos section. */
 export function openTodoDialog(items: InboxItem[], done?: () => void, pick?: Pick, section?: string) {
   if (!items.length) return;
-  opening = { items, done, pick, section };
+  nextOpeningId += 1;
+  opening = { id: nextOpeningId, items, done, pick, section };
   emit();
 }
 
@@ -86,7 +88,8 @@ export function dueMenu(items: InboxItem[], opts?: DueMenuOptions): MenuItem[] {
   return base;
 }
 
-function closeTodoDialog() {
+export function closeTodoDialog(id?: number) {
+  if (!opening || (id !== undefined && opening.id !== id)) return;
   opening = null;
   emit();
 }
@@ -97,9 +100,10 @@ export function TodoDialogHost() {
   return o ? (
     <TodoDialog
       key={`${o.items.map((it) => it.id).join()}|${o.section ?? ""}`}
+      openingId={o.id}
       items={o.items}
       onDone={o.done}
-      onClose={closeTodoDialog}
+      onClose={() => closeTodoDialog(o.id)}
       initial={o.pick}
       initialSection={o.section}
     />
@@ -109,12 +113,14 @@ export function TodoDialogHost() {
 type Pick = "hour" | "today" | "at" | "none";
 
 export function TodoDialog({
+  openingId,
   items,
   onDone,
   onClose,
   initial = "today",
   initialSection = "",
 }: {
+  openingId?: number;
   items: InboxItem[];
   onDone?: () => void;
   onClose: () => void;
@@ -129,6 +135,23 @@ export function TodoDialog({
     scope.personalTodos ? knownPersonalTodoSections(scope.manager) : [],
   );
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const submitSessionRef = useRef(0);
+  const itemsSignature = items.map((it) => `${it.manager ?? ""}:${it.id}`).join("|");
+
+  useEffect(() => {
+    submitSessionRef.current += 1;
+    busyRef.current = false;
+    setBusy(false);
+    setPick(initial);
+    setAt(pickerStart());
+    setSection(initialSection);
+    return () => {
+      submitSessionRef.current += 1;
+      busyRef.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openingId, itemsSignature]);
 
   // Subscribe & refresh sections from the owning assistant when Personal To-dos is enabled.
   useEffect(() => {
@@ -156,20 +179,34 @@ export function TodoDialog({
     { key: "at", label: t("inbox-inboxlist.todo_pick") },
     { key: "none", label: t("inbox-inboxlist.todo_none") },
   ];
+  const handleClose = () => {
+    if (!busy && !busyRef.current) onClose();
+  };
   const add = async () => {
-    if (!due || sectionTooLong) return;
+    if (busyRef.current || busy || !due || sectionTooLong) return;
+    const session = submitSessionRef.current;
+    const isCurrent = () => submitSessionRef.current === session;
+    busyRef.current = true;
     setBusy(true);
-    const n = await addTodos(items, due, {}, scope.personalTodos ? trimmedSection : undefined);
-    setBusy(false);
-    if (n) onDone?.();
-    onClose();
+    try {
+      const n = await addTodos(items, due, {}, scope.personalTodos ? trimmedSection : undefined);
+      if (isCurrent()) {
+        if (n) onDone?.();
+        onClose();
+      }
+    } finally {
+      if (isCurrent()) {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
   };
   return (
-    <Dialog open onClose={onClose} title={t("inbox-inboxlist.todo_title", { count: items.length })} width={400}
+    <Dialog open onClose={handleClose} title={t("inbox-inboxlist.todo_title", { count: items.length })} width={400}
       footer={
         <>
-          <Button tone="quiet" onClick={onClose}>{t("common.cancel")}</Button>
-          <Button tone="primary" icon="check" busy={busy} disabled={!due || sectionTooLong} onClick={() => void add()}>{t("inbox-inboxlist.todo_add")}</Button>
+          <Button tone="quiet" disabled={busy} onClick={handleClose}>{t("common.cancel")}</Button>
+          <Button tone="primary" icon="check" busy={busy} disabled={busy || !due || sectionTooLong} onClick={() => void add()}>{t("inbox-inboxlist.todo_add")}</Button>
         </>
       }>
       <div role="radiogroup" aria-label={t("inbox-inboxlist.todo_due")} className="flex flex-col gap-1" data-todo-due>

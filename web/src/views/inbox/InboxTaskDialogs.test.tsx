@@ -15,7 +15,7 @@ import { InboxDetail } from "./InboxDetail";
 import { InboxLinkTaskDialog } from "./InboxLinkTaskDialog";
 import { InboxList } from "./InboxList";
 import { closeInboxTaskDialogs, InboxTaskDialogsHost, openLinkTaskDialog, openRebindTaskDialog } from "./InboxTaskDialogsHost";
-import { dueMenu, TodoDialog } from "./InboxTodoDialog";
+import { closeTodoDialog, dueMenu, openTodoDialog, TodoDialog, TodoDialogHost } from "./InboxTodoDialog";
 
 vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({
@@ -1101,5 +1101,196 @@ describe("InboxCreateTaskDialog (#22810 P4-20d)", () => {
     expect(document.querySelector('[data-testid="inbox-create-entity-type"]')?.textContent).toBe("邮件会话");
     expect(document.querySelector('[data-testid="inbox-create-entity-detail"]')?.textContent).toBe("work@example.com · INBOX");
     expect(document.querySelector('[data-testid="inbox-create-mail-grouping-hint"]')).not.toBeNull();
+  });
+
+  it("fences InboxCreateTaskDialog against rapid double submit and stale completion after switch or unmount", async () => {
+    publishWorkspaceRoster(true);
+    let resolveCreate!: (res: Response) => void;
+    let createCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const path = new URL(input, location.origin).pathname;
+        if (path === "/api/v1/tasks") return Response.json({ tasks: [], counts: { open: 0, closed: 0, needs_you: 0 } });
+        if (path === "/api/v1/tasks/from-inbox" && init?.method === "POST") {
+          createCalls += 1;
+          return new Promise<Response>((resolve) => {
+            resolveCreate = resolve;
+          });
+        }
+        if (path.startsWith("/api/v1/inbox/")) return Response.json(prItem);
+        return Response.json({});
+      }),
+    );
+
+    const onDone = vi.fn();
+    const onClose = vi.fn();
+    act(() => {
+      root.render(<InboxCreateTaskDialog open items={[prItem]} onDone={onDone} onClose={onClose} />);
+    });
+    await flush();
+
+    // Two synchronous clicks before React re-renders must only issue one POST.
+    const submitBtn = document.querySelector<HTMLButtonElement>('[data-testid="inbox-create-task-submit"]')!;
+    act(() => {
+      submitBtn.click();
+      submitBtn.click();
+    });
+    expect(createCalls).toBe(1);
+
+    // Switch the dialog to a different item before the first request settles.
+    const onDoneNext = vi.fn();
+    const onCloseNext = vi.fn();
+    act(() => {
+      root.render(<InboxCreateTaskDialog open items={[chatItem]} onDone={onDoneNext} onClose={onCloseNext} />);
+    });
+    await flush();
+
+    // Resolve the stale first request; it must not close or trigger callbacks on the replacement dialog.
+    await act(async () => {
+      resolveCreate(
+        Response.json({
+          task: { id: "task_stale_1", title: "Stale task" },
+          links: [],
+        }),
+      );
+      await flush();
+    });
+    expect(onDone).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onDoneNext).not.toHaveBeenCalled();
+    expect(onCloseNext).not.toHaveBeenCalled();
+
+    // Rejecting a stale submission after unmount must also be ignored cleanly.
+    let rejectCreate!: (err: Error) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const path = new URL(input, location.origin).pathname;
+        if (path === "/api/v1/tasks") return Response.json({ tasks: [], counts: { open: 0, closed: 0, needs_you: 0 } });
+        if (path === "/api/v1/tasks/from-inbox" && init?.method === "POST") {
+          return new Promise<Response>((_resolve, reject) => {
+            rejectCreate = reject;
+          });
+        }
+        return Response.json({});
+      }),
+    );
+    const submitBtnNext = document.querySelector<HTMLButtonElement>('[data-testid="inbox-create-task-submit"]')!;
+    act(() => {
+      submitBtnNext.click();
+    });
+    act(() => {
+      root.render(<></>);
+    });
+    await act(async () => {
+      rejectCreate(new Error("stale network error"));
+      await flush();
+    });
+    expect(onCloseNext).not.toHaveBeenCalled();
+  });
+
+  it("fences TodoDialog against rapid double submit, stale host dismissal, and same-item pick reopening", async () => {
+    publishWorkspaceRoster(false);
+    let resolveTodo!: (res: Response) => void;
+    let todoCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const path = new URL(input, location.origin).pathname;
+        if (path === "/api/v1/inbox/todo" && init?.method === "POST") {
+          todoCalls += 1;
+          return new Promise<Response>((resolve) => {
+            resolveTodo = resolve;
+          });
+        }
+        return Response.json({});
+      }),
+    );
+
+    const onDoneFirst = vi.fn();
+    act(() => {
+      openTodoDialog([prItem], onDoneFirst, "today");
+      root.render(<TodoDialogHost />);
+    });
+    await flush();
+
+    // Synchronous double-click must only submit once.
+    const addBtn = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === "添加")!;
+    act(() => {
+      addBtn.click();
+      addBtn.click();
+    });
+    expect(todoCalls).toBe(1);
+
+    // Reopening the host for the same item with a different initial pick must mount a fresh dialog
+    // and the settling first request must not close the replacement dialog or invoke stale onDone.
+    const onDoneSecond = vi.fn();
+    act(() => {
+      openTodoDialog([prItem], onDoneSecond, "at");
+    });
+    await flush();
+    expect(document.querySelector("input[data-todo-at]")).not.toBeNull();
+
+    await act(async () => {
+      resolveTodo(
+        Response.json({
+          changed: [prItem],
+          todos: [{ item: { id: prItem.id }, todo: { id: "pt_1" } }],
+        }),
+      );
+      await flush();
+    });
+    expect(onDoneFirst).not.toHaveBeenCalled();
+    expect(document.querySelector("input[data-todo-at]")).not.toBeNull();
+
+    act(() => {
+      closeTodoDialog();
+    });
+  });
+
+  it("does not invoke InboxLinkTaskDialog completion callbacks after unmount", async () => {
+    publishWorkspaceRoster(true);
+    let resolveLink!: (res: Response) => void;
+    const activeTasks = [
+      { id: taskID("task_target_2"), manager: taskManagerID("assistant"), title: "Ship Q3 roadmap", phase: "working", updated_at: "2026-12-06T00:00:00Z" },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const path = new URL(input, location.origin).pathname;
+        if (path === "/api/v1/tasks") return Response.json({ tasks: activeTasks, counts: { open: 1, closed: 0, needs_you: 0 } });
+        if (path === "/api/v1/tasks/task_target_2/inbox-items" && init?.method === "POST") {
+          return new Promise<Response>((resolve) => {
+            resolveLink = resolve;
+          });
+        }
+        if (path.startsWith("/api/v1/inbox/")) return Response.json(chatItem);
+        return Response.json({});
+      }),
+    );
+
+    const onDone = vi.fn();
+    const onClose = vi.fn();
+    act(() => {
+      root.render(<InboxLinkTaskDialog open items={[chatItem]} onDone={onDone} onClose={onClose} />);
+    });
+    await flush();
+
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-option"]')!.click());
+    await flush();
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="inbox-link-task-submit"]')!.click());
+
+    // Unmount mid-request, then settle.
+    act(() => {
+      root.render(<></>);
+    });
+    await act(async () => {
+      resolveLink(Response.json({ links: [{ id: "link_1" }] }));
+      await flush();
+    });
+
+    expect(onDone).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

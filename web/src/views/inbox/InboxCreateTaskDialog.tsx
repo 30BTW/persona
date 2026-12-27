@@ -1,7 +1,7 @@
 // Lazy-loaded compact "Create task from Inbox" dialog (#22810 P4-20d).
 // Prefills title and source summary, offers optional task-workspace placement (direction / parent task),
 // optional entity follow-up following server `default_bind`, and navigates directly to `/tasks/:id` on creation.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createTaskFromInbox, listTasks } from "../../features/tasks/api";
 import type { TaskSummary } from "../../features/tasks/types";
 import { t } from "../../i18n";
@@ -51,23 +51,32 @@ export function InboxCreateTaskDialog({
   const [selectedEntityKey, setSelectedEntityKey] = useState("");
   const [markDone, setMarkDone] = useState(true);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const submitSessionRef = useRef(0);
   const [submitError, setSubmitError] = useState("");
 
-  const selectionSignature = items.map((it) => `${it.manager ?? ""}:${it.id}`).join("|");
+  const selectionSignature = `${manager ?? ""}|${items.map((it) => `${it.manager ?? ""}:${it.id}`).join("|")}`;
 
-  // Prefill title, summary, and smart entity follow-up defaults when opened.
+  // Prefill title, summary, and smart entity follow-up defaults when opened, and invalidate stale submissions.
   useEffect(() => {
-    if (!open || !items.length) return;
-    const def = defaultEntityFor(items.length === 1 ? items[0] : undefined);
-    setTitle(items[0]?.title?.trim() ?? "");
-    setNotes(prefillNotesFromInbox(items));
-    setDirectionId("");
-    setPartOf("");
-    setFollowEntity(Boolean(items.length === 1 && def?.default_bind));
-    setSelectedEntityKey(def ? entityKey(def) : "");
-    setMarkDone(hasOpenInboxItems(items));
-    setSubmitError("");
+    submitSessionRef.current += 1;
+    busyRef.current = false;
     setBusy(false);
+    if (open && items.length) {
+      const def = defaultEntityFor(items.length === 1 ? items[0] : undefined);
+      setTitle(items[0]?.title?.trim() ?? "");
+      setNotes(prefillNotesFromInbox(items));
+      setDirectionId("");
+      setPartOf("");
+      setFollowEntity(Boolean(items.length === 1 && def?.default_bind));
+      setSelectedEntityKey(def ? entityKey(def) : "");
+      setMarkDone(hasOpenInboxItems(items));
+      setSubmitError("");
+    }
+    return () => {
+      submitSessionRef.current += 1;
+      busyRef.current = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, selectionSignature]);
 
@@ -101,8 +110,15 @@ export function InboxCreateTaskDialog({
   const trimmedTitle = title.trim();
   const canSubmit = !busy && trimmedTitle.length > 0 && items.length > 0;
 
-  const submit = async () => {
+  const handleClose = () => {
+    if (!busy && !busyRef.current) onClose();
+  };
+
+  const performSubmit = async () => {
     if (!canSubmit) return;
+    const session = submitSessionRef.current;
+    const isCurrent = () => submitSessionRef.current === session;
+    busyRef.current = true;
     setBusy(true);
     setSubmitError("");
     const selections = items.map((it) => ({ id: it.id, ...(it.version ? { version: it.version } : {}) }));
@@ -140,24 +156,34 @@ export function InboxCreateTaskDialog({
           },
         );
       }
-      onDone?.();
-      onClose();
+      if (isCurrent()) {
+        onDone?.();
+        onClose();
+      }
     } catch (e) {
-      setSubmitError(errorText(e));
+      if (isCurrent()) setSubmitError(errorText(e));
     } finally {
-      setBusy(false);
+      if (isCurrent()) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
+  };
+
+  const submit = async () => {
+    if (busyRef.current) return;
+    await performSubmit();
   };
 
   return (
     <Dialog
       open={open}
-      onClose={() => { if (!busy) onClose(); }}
+      onClose={handleClose}
       title={t("inbox-task-link.create_title")}
       width={480}
       footer={
         <>
-          <Button tone="quiet" disabled={busy} onClick={onClose}>{t("common.cancel")}</Button>
+          <Button tone="quiet" disabled={busy} onClick={handleClose}>{t("common.cancel")}</Button>
           <Button
             tone="primary"
             icon="plus"
