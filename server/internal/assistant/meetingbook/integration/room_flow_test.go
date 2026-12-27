@@ -65,6 +65,27 @@ func (h *roomNode) asked(method string) []map[string]any {
 	return h.calls[method]
 }
 
+// putRoomMeeting stores a meeting under way, as change has it, with its room.
+func putRoomMeeting(t *testing.T, store *kb.Store, id string, room *recordingwire.MeetingRoom, change func(*recordingwire.Recording)) {
+	t.Helper()
+	now := time.Now().UTC()
+	rec := recordingwire.Recording{ID: recordingwire.ID(id), Kind: kb.RecordingMeeting, Title: "Weekly", StartedAt: now.Add(-time.Hour), Updated: now}
+	change(&rec)
+	at := filepath.Join(store.Dir, kb.KindRecording, id)
+	if err := os.MkdirAll(at, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]any{"meta.json": rec, "meeting.json": recordingwire.Meeting{Room: room}} {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(at, name), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A meeting's room from its start to its deletion, through the assistant as it runs.
 func TestAMeetingsRoomFromItsStartToItsDeletion(t *testing.T) {
 	const id, other = "44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555"
@@ -75,22 +96,7 @@ func TestAMeetingsRoomFromItsStartToItsDeletion(t *testing.T) {
 	}
 	put := func(id string, room *recordingwire.MeetingRoom, change func(*recordingwire.Recording)) {
 		t.Helper()
-		now := time.Now().UTC()
-		rec := recordingwire.Recording{ID: recordingwire.ID(id), Kind: kb.RecordingMeeting, Title: "Weekly", StartedAt: now.Add(-time.Hour), Updated: now}
-		change(&rec)
-		at := filepath.Join(store.Dir, kb.KindRecording, id)
-		if err := os.MkdirAll(at, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		for name, value := range map[string]any{"meta.json": rec, "meeting.json": recordingwire.Meeting{Room: room}} {
-			raw, err := json.Marshal(value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(at, name), raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
+		putRoomMeeting(t, store, id, room, change)
 	}
 	underWay := func(*recordingwire.Recording) {}
 	put(id, &recordingwire.MeetingRoom{Attendance: "listener", State: recordingwire.RoomStarting}, underWay)

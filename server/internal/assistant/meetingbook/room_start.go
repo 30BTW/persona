@@ -152,7 +152,7 @@ func startRoom(ctx context.Context, host MeetingRoomHost, rec recordingwire.Reco
 		"message_source": &proto.MessageSource{Kind: proto.SourceMeeting, Title: name},
 		"client_msg_id":  "meeting-" + id, "config_dir": roomProfile,
 	}
-	if err := host.ApplyModel(ctx, recordingwire.PurposeMeetingRoom, params); err != nil {
+	if err := host.ApplyModel(models.WithPoolMachine(ctx, at.machine), recordingwire.PurposeMeetingRoom, params); err != nil {
 		return "", err
 	}
 	delete(params, "permission_mode") // a guest's is its own
