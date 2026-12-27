@@ -46,6 +46,15 @@ export interface OnboardingReply { state: OnboardingState; receipt?: OnboardingR
 export interface SetupScope { manager: string; owner: string; token: string }
 export type SetupErrorKind = "forbidden" | "unsupported" | "unavailable" | "conflict" | "error";
 
+// The hub answered a setup route with a body this client cannot use (a mixed-version/proxy reply). It is an internal
+// protocol mismatch, never a message to show a beginner verbatim: the section maps it to a plain-language error.
+export class SetupProtocolError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SetupProtocolError";
+  }
+}
+
 const PRESET_ID_SET = new Set<string>(PRESET_IDS);
 const PRESET_KEY_SET = new Set<string>(PRESET_KEYS);
 const MATRIX_STATES = new Set<string>(["ok", "degraded", "blocked"]);
@@ -120,12 +129,12 @@ export async function fetchOnboardPresets(scope: SetupScope, signal?: AbortSigna
 }
 export async function previewOnboardPreset(scope: SetupScope, req: OnboardPresetRequest, signal?: AbortSignal): Promise<OnboardPresetPreview> {
   const res = await scopedCall<unknown>(scope, "/assistant/onboard-presets/preview", { method: "POST", json: req, signal });
-  if (!isPresetPreview(res)) throw new Error("invalid preset preview response");
+  if (!isPresetPreview(res)) throw new SetupProtocolError("invalid preset preview response");
   return res;
 }
 export async function applyOnboardPreset(scope: SetupScope, req: OnboardPresetRequest, signal?: AbortSignal): Promise<OnboardPresetApplyResponse> {
   const res = await scopedCall<unknown>(scope, "/assistant/onboard-presets/apply", { method: "POST", json: req, signal });
-  if (!isPresetApplyResponse(res)) throw new Error("invalid preset apply response");
+  if (!isPresetApplyResponse(res)) throw new SetupProtocolError("invalid preset apply response");
   return res;
 }
 export async function fetchCapabilityMatrix(scope: SetupScope, signal?: AbortSignal): Promise<CapabilityMatrix | null> {
@@ -140,7 +149,7 @@ export async function startOnboarding(scope: SetupScope, receiptId: string, sign
   const res = await scopedCall<unknown>(scope, "/assistant/onboarding/start", {
     method: "POST", json: { device_id: deviceId().id, receipt_id: receiptId }, signal,
   });
-  if (!isOnboardingReply(res)) throw new Error("invalid onboarding reply");
+  if (!isOnboardingReply(res)) throw new SetupProtocolError("invalid onboarding reply");
   return res;
 }
 export async function settleOnboardingStep(
@@ -149,6 +158,6 @@ export async function settleOnboardingStep(
   const res = await scopedCall<unknown>(scope, `/assistant/onboarding/${action}`, {
     method: "POST", json: { device_id: deviceId().id, receipt_id: receiptId, step_id: stepId }, signal,
   });
-  if (!isOnboardingReply(res)) throw new Error("invalid onboarding reply");
+  if (!isOnboardingReply(res)) throw new SetupProtocolError("invalid onboarding reply");
   return res;
 }

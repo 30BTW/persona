@@ -434,6 +434,270 @@ describe("QuickStartSetupSection", () => {
     expect(host.querySelector('[data-onboarding-step="computer"]')?.getAttribute("aria-current")).toBe("step");
   });
 
+  it("replaces malformed setup replies with plain-language errors, never internal validation strings", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      if (p.endsWith("/onboard-presets")) return json(CATALOG);
+      if (p.endsWith("/capability-matrix")) return json({}, 404);
+      if (p.endsWith("/onboarding")) return json(onboardingReply("not_started"));
+      if (p.endsWith("/onboard-presets/preview")) return json({});
+      if (p.endsWith("/onboarding/start")) return json({});
+      return json({}, 404);
+    }));
+
+    await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="quickstart-advanced-toggle"]')!.click());
+    await flush();
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
+    await flush();
+    const previewError = host.querySelector("[data-preview-error]");
+    expect(previewError).not.toBeNull();
+    expect(previewError!.textContent).toContain("unexpected response");
+    expect(previewError!.textContent).not.toContain("invalid preset preview response");
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="onboarding-start"]')!.click());
+    await flush();
+    const onboardingError = host.querySelector("[data-onboarding-error]");
+    expect(onboardingError).not.toBeNull();
+    expect(onboardingError!.textContent).toContain("unexpected response");
+    expect(onboardingError!.textContent).not.toContain("invalid onboarding reply");
+  });
+
+  it("shows a failed preset apply error exactly once when another preset was applied before", async () => {
+    let applyCalls = 0;
+    const changes: OnboardPresetDiff[] = [
+      { key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      if (p.endsWith("/onboard-presets")) return json(CATALOG);
+      if (p.endsWith("/capability-matrix")) return json({}, 404);
+      if (p.endsWith("/onboarding")) return json({}, 404);
+      if (p.endsWith("/onboard-presets/preview")) {
+        return json({ preset: CATALOG.presets[3], changes });
+      }
+      if (p.endsWith("/onboard-presets/apply")) {
+        applyCalls += 1;
+        if (applyCalls === 1) return json({ applied: true, preview: { preset: CATALOG.presets[3], changes } });
+        return json({ error: "write failed" }, 500);
+      }
+      return json({}, 404);
+    }));
+
+    await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+    await flush();
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="read_only"]')!.click());
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-preset-applied="read_only"]')).not.toBeNull();
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-preset-card="daily"]')!.click());
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="preset-apply-confirm"]')!.click());
+    await flush();
+
+    expect(host.querySelectorAll("[data-preset-apply-error]")).toHaveLength(1);
+  });
+
+  it("clears a stale onboarding error after a successful manual refresh", async () => {
+    let failCompleteOnce = true;
+    const state = onboardingReply("in_progress", "computer");
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      if (p.endsWith("/onboard-presets")) return json({}, 404);
+      if (p.endsWith("/capability-matrix")) return json({}, 404);
+      if (p.endsWith("/onboarding")) return json(state);
+      if (p.endsWith("/onboarding/complete")) {
+        if (failCompleteOnce) { failCompleteOnce = false; return json({ error: "transient" }, 500); }
+        return json(state);
+      }
+      return json({}, 404);
+    }));
+
+    await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="onboarding-complete-computer"]')!.click());
+    await flush();
+    expect(host.querySelector("[data-onboarding-error]")).not.toBeNull();
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="quickstart-refresh"]')!.click());
+    await flush();
+    expect(host.querySelector("[data-onboarding-error]")).toBeNull();
+  });
+
+  it("aborts the 409 reconciliation read when the assistant switches before it settles", async () => {
+    let reconcileSignal: AbortSignal | undefined;
+    let onboardGets = 0;
+    const stateA = onboardingReply("in_progress", "model", { computer: "completed", claude: "completed" });
+    const stateB = onboardingReply("in_progress", "computer", {}, true, "assistant-b");
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      const mgr = headerOf(init, MANAGER_HEADER) ?? "assistant-a";
+      if (p.endsWith("/onboard-presets")) return Promise.resolve(json({}, 404));
+      if (p.endsWith("/capability-matrix")) return Promise.resolve(json({}, 404));
+      if (p.endsWith("/onboarding") && !p.endsWith("/start") && !p.endsWith("/complete") && !p.endsWith("/skip")) {
+        onboardGets += 1;
+        if (mgr === "assistant-b") return Promise.resolve(json(stateB));
+        if (onboardGets === 1) return Promise.resolve(json(stateA));
+        reconcileSignal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {}); // stays pending until aborted
+      }
+      if (p.endsWith("/onboarding/skip")) return Promise.resolve(json({ error: "already settled" }, 409));
+      return Promise.resolve(json({}, 404));
+    }));
+
+    await act(async () => root.render(<QuickStartSetupSection onIntegrations={() => {}} />));
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="onboarding-skip-model"]')!.click());
+    await flush();
+    expect(reconcileSignal).toBeDefined();
+    expect(reconcileSignal?.aborted).toBe(false);
+
+    await act(async () => { chooseManager("assistant-b"); });
+    await flush();
+    expect(reconcileSignal?.aborted).toBe(true);
+  });
+
+  // Bounded seeded interleaving of the read state machine (REVIEW.md "New-FSM anti-rot"): manager switches and manual
+  // refreshes abort the previous read; deferred replies resolve in random order across seeds. The newest accepted read
+  // must always win, an aborted/stale reply must never overwrite it, and no error/alert may survive a healthy drain.
+  it("keeps the onboarding read fenced under bounded seeded switch/refresh interleavings", async () => {
+    const STEP_IDS = ["computer", "claude", "model", "first_message"] as const;
+    const mulberry32 = (seed: number) => () => {
+      seed |= 0;
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const SEEDS = 12;
+    let abortedReads = 0;
+    let staleAfterLatest = 0;
+
+    for (let seed = 1; seed <= SEEDS; seed += 1) {
+      const rnd = mulberry32(seed * 7919 + 13);
+      type PendingRead = { manager: string; resolve: (response: Response) => void; signal?: AbortSignal };
+      const pending: PendingRead[] = [];
+      let current = "assistant-a";
+      const replyFor = (manager: string, step: (typeof STEP_IDS)[number]) =>
+        onboardingReply("in_progress", step, {}, true, manager);
+
+      vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const p = new URL(String(input), "http://localhost").pathname;
+        const manager = headerOf(init, MANAGER_HEADER) ?? "assistant-a";
+        if (p.endsWith("/onboard-presets") || p.endsWith("/capability-matrix")) return Promise.resolve(json({}, 404));
+        if (p.endsWith("/onboarding")) {
+          return new Promise<Response>((resolve) => {
+            pending.push({ manager, resolve, signal: init?.signal ?? undefined });
+          });
+        }
+        return Promise.resolve(json({}, 404));
+      }));
+
+      await act(async () => root.render(<QuickStartSetupSection onIntegrations={() => {}} />));
+      await flush(3);
+      // Settle the initial read so the section (and its refresh button) is mounted.
+      const initial = pending.shift()!;
+      await act(async () => initial.resolve(json(replyFor("assistant-a", "computer"))));
+      await flush();
+
+      let visible = true;
+      const generations = 4 + Math.floor(rnd() * 4); // 4..7 bounded switches/refreshes
+      for (let g = 0; g < generations; g += 1) {
+        // A refresh is clickable only while the section is mounted; a switch always works and resets it to loading.
+        if (visible && rnd() < 0.35) {
+          await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="quickstart-refresh"]')!.click());
+        } else {
+          current = current === "assistant-a" ? "assistant-b" : "assistant-a";
+          await act(async () => { chooseManager(current); });
+        }
+        visible = false;
+        await flush(2);
+
+        // With some probability settle the newest read now (remounts the section); otherwise leave it pending and
+        // let the next switch/refresh abort it. Either way older reads stay queued as stale interleavings.
+        if (rnd() < 0.65) {
+          const newest = pending.pop()!;
+          expect(newest.manager).toBe(current);
+          await act(async () => newest.resolve(json(replyFor(current, STEP_IDS[g % STEP_IDS.length]))));
+          await flush(2);
+          visible = true;
+          if (pending.length > 0 && rnd() < 0.5) {
+            const old = pending.splice(Math.floor(rnd() * pending.length), 1)[0];
+            await act(async () => old.resolve(json(replyFor(old.manager, "computer"))));
+            await flush(1);
+          }
+        }
+      }
+
+      // Settle the current manager's newest read so the final refresh button is mounted; anything left is stale.
+      if (!visible && pending.length > 0) {
+        const currentRead = pending.pop()!;
+        expect(currentRead.manager).toBe(current);
+        await act(async () => currentRead.resolve(json(replyFor(current, "claude"))));
+        await flush(2);
+      }
+
+      // Guarantee one superseded read per seed: switch away and straight back without settling the first read.
+      const other = current === "assistant-a" ? "assistant-b" : "assistant-a";
+      await act(async () => { chooseManager(other); });
+      await flush(1);
+      await act(async () => { chooseManager(current); });
+      await flush(1);
+      const guaranteedCurrent = pending.pop()!;
+      expect(guaranteedCurrent.manager).toBe(current);
+      await act(async () => guaranteedCurrent.resolve(json(replyFor(current, "model"))));
+      await flush(2);
+
+      // Drain stale reads in a seeded random order, reserving one to settle AFTER the final authoritative read.
+      const stale = pending.splice(0, pending.length);
+      const lateStale = stale.pop();
+      for (let i = stale.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(rnd() * (i + 1));
+        [stale[i], stale[j]] = [stale[j], stale[i]];
+      }
+      for (const old of stale) {
+        if (old.signal?.aborted) abortedReads += 1;
+        await act(async () => old.resolve(json(replyFor(old.manager, "computer"))));
+        await flush(1);
+      }
+
+      // A final authoritative read wins and stays visible.
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="quickstart-refresh"]')!.click());
+      await flush(1);
+      const finalRead = pending.pop()!;
+      expect(finalRead.manager).toBe(current);
+      await act(async () => finalRead.resolve(json(replyFor(current, "first_message"))));
+      await flush();
+      expect(host.querySelector("[data-quickstart-manager]")?.getAttribute("data-quickstart-manager")).toBe(current);
+      expect(host.querySelector('[data-onboarding-step="first_message"]')?.getAttribute("aria-current")).toBe("step");
+
+      // Resolve the reserved older read AFTER the latest one: the stale reply must not move the current step.
+      if (lateStale) {
+        staleAfterLatest += 1;
+        if (lateStale.signal?.aborted) abortedReads += 1;
+        await act(async () => lateStale.resolve(json(replyFor(lateStale.manager, "computer"))));
+        await flush();
+        expect(host.querySelector('[data-onboarding-step="first_message"]')?.getAttribute("aria-current")).toBe("step");
+      }
+      expect(host.querySelector("[data-onboarding-error]")).toBeNull();
+      expect(host.querySelector("[data-preview-error]")).toBeNull();
+
+      act(() => root.unmount());
+      root = createRoot(host);
+      resetManagerChoice();
+      setRosterDefault("assistant-a");
+    }
+
+    // Anti-vacuity: every seed produced an aborted read and a stale reply settled after the latest authoritative read.
+    expect(staleAfterLatest).toBe(SEEDS);
+    expect(abortedReads).toBeGreaterThanOrEqual(SEEDS);
+  });
+
   it("folds matrix and presets into a single collapsed disclosure when onboarding is ready, with concise preset summary and zero nested disclosures", async () => {
     const readOnlyChanges = [
       { key: "assistant.readonly_mode", before: { kind: "text", text: "prompt" }, after: { kind: "text", text: "sandbox" } },

@@ -23,6 +23,7 @@
   "preview_title": "Preview: {preset}",
   "preview_loading": "Checking what would change…",
   "preview_error": "Could not preview this preset: {error}",
+  "response_unexpected": "The server returned an unexpected response.",
   "preview_changes_one": "{count} change",
   "preview_changes_other": "{count} changes",
   "preview_summary_one": "Updates {count} setting ({items}).",

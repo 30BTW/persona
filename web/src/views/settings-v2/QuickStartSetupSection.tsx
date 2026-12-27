@@ -17,7 +17,8 @@ import {
   settleOnboardingStep, startOnboarding, type CapabilityMatrix, type CapabilityMatrixAction,
   type CapabilityMatrixId, type CapabilityMatrixState, type OnboardingAction, type OnboardingState,
   type OnboardingStepId, type OnboardPreset, type OnboardPresetDiff, type OnboardPresetId,
-  type OnboardPresetKey, type OnboardPresetPreview, type OnboardPresetRequest, type OnboardPresetValue, type SetupScope,
+  type OnboardPresetKey, type OnboardPresetPreview, type OnboardPresetRequest, type OnboardPresetValue,
+  type SetupScope, SetupProtocolError,
 } from "./quick-start-api";
 
 type Slice<T> = { status: "loading" | "disabled" | "unsupported" | "forbidden" } | { status: "ready"; data: T } | { status: "error"; message: string };
@@ -71,6 +72,12 @@ const buildUndoRequest = (presetId: OnboardPresetId, changes: readonly OnboardPr
 function mapSliceError(err: unknown): Slice<never> {
   const kind = classifySetupError(err);
   return kind === "forbidden" ? { status: "forbidden" } : kind === "unsupported" ? { status: "unsupported" } : kind === "unavailable" ? { status: "disabled" } : { status: "error", message: errorText(err) };
+}
+
+// A protocol mismatch from our own validator carries an English engineering sentence; replace it with the same plain
+// wording for every language. Real ApiErrors already localize through errorText.
+function setupErrorDetail(err: unknown): string {
+  return err instanceof SetupProtocolError ? t("settings-quickstart.response_unexpected") : errorText(err);
 }
 
 export interface QuickStartSetupSectionProps { manager?: string; linkedManager?: string; onIntegrations: () => void }
@@ -128,6 +135,9 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
     if (matrixRes.status === "fulfilled") next.matrix = matrixRes.value ? { status: "ready", data: matrixRes.value } : { status: "unsupported" };
     else if (!isAbort(matrixRes.reason)) next.matrix = mapSliceError(matrixRes.reason);
     if (onboardRes.status === "fulfilled") {
+      // A fresh authoritative read clears a stale mutation error or conflict notice the user has since retried/refresh.
+      next.onboardingError = "";
+      next.onboardingNotice = "";
       const reply = onboardRes.value;
       if (!reply) next.onboarding = { status: "unsupported" };
       else if (!reply.state.enabled) next.onboarding = { status: "disabled" };
@@ -173,7 +183,7 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
       if (isAbort(err) || !isAlive(scope, gen) || previewSeqRef.current !== seq) return;
       patch({
         previewLoading: false, applyReadOnly: view.applyReadOnly || classifySetupError(err) === "forbidden",
-        previewError: t("settings-quickstart.preview_error", { error: errorText(err) }),
+        previewError: t("settings-quickstart.preview_error", { error: setupErrorDetail(err) }),
       });
     }
   };
@@ -206,7 +216,7 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
       const forbidden = classifySetupError(err) === "forbidden";
       patch({
         applying: false, applyReadOnly: view.applyReadOnly || forbidden,
-        applyError: forbidden ? t("settings-quickstart.apply_read_only") : t("settings-quickstart.apply_error", { error: errorText(err) }),
+        applyError: forbidden ? t("settings-quickstart.apply_read_only") : t("settings-quickstart.apply_error", { error: setupErrorDetail(err) }),
       });
     }
   };
@@ -240,9 +250,10 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
       } else if (kind === "conflict") {
         pendingReceiptRef.current = null;
         try {
-          const latest = await fetchOnboarding(scope);
-          if (!isAlive(scope, gen)) return;
-          if (!latest) throw new Error("invalid onboarding reply");
+          // Reconcile over the same controller so a manager switch or unmount cancels this read too.
+          const latest = await fetchOnboarding(scope, controller.signal);
+          if (!isAlive(scope, gen) || controller.signal.aborted) return;
+          if (!latest) throw new SetupProtocolError("invalid onboarding reply");
           patch({
             onboardingBusy: null,
             onboardingNotice: t("settings-quickstart.onboarding_conflict"),
@@ -250,11 +261,11 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
             resumed: latest.state.enabled && latest.state.status === "in_progress",
           });
         } catch (refreshError) {
-          if (isAbort(refreshError) || !isAlive(scope, gen)) return;
-          patch({ onboardingBusy: null, onboardingError: t("settings-quickstart.onboarding_error", { error: errorText(refreshError) }) });
+          if (isAbort(refreshError) || !isAlive(scope, gen) || controller.signal.aborted) return;
+          patch({ onboardingBusy: null, onboardingError: t("settings-quickstart.onboarding_error", { error: setupErrorDetail(refreshError) }) });
         }
       } else {
-        patch({ onboardingBusy: null, onboardingError: t("settings-quickstart.onboarding_error", { error: errorText(err) }) });
+        patch({ onboardingBusy: null, onboardingError: t("settings-quickstart.onboarding_error", { error: setupErrorDetail(err) }) });
       }
     }
   };
@@ -522,7 +533,7 @@ function PresetsBlock({ view, slice, onRetry, onSelect, onClosePreview, onApply,
               )}
             </div>
           )}
-          {view.applied && view.applyError && (
+          {view.applied && view.applyError && !view.selectedPreset && (
             <p role="alert" className="text-submeta text-red" data-preset-apply-error="">{view.applyError}</p>
           )}
           {view.selectedPreset && (

@@ -6,9 +6,9 @@
 // 3. Start & Main Chat (start page, reply animation, starred messages, Needs you auto-open, return position)
 // 4. Templates (named configuration sets applied in one step with preview, shareable by link)
 // 5. About Persona (desktop app local options when available, source code, Developing Persona diagnostics)
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
-import { errorText, getToken } from "../../lib/api";
+import { errorText, getToken, isAbort } from "../../lib/api";
 import { hasSlots } from "../../lib/extension-slots";
 import { setMainChatReturnPosition, useMainChatReturnPosition } from "../../lib/main-chat-return-choice";
 import { otherManager, shownManager, useChosenManager } from "../../lib/manager-choice";
@@ -285,21 +285,32 @@ function TranslationChatPicker({
   const [picked, setPicked] = useState(selected);
   const [choices, setChoices] = useState<Awaited<ReturnType<typeof larkChatChoices>> | null>(null);
   const [error, setError] = useState("");
+  const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    let live = true;
-    larkChatChoices(getToken())
-      .then((list) => live && setChoices(list))
+  const loadChoices = useCallback(() => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setFailed(false);
+    setError("");
+    larkChatChoices(getToken(), controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) setChoices(list);
+      })
       .catch((e) => {
-        if (!live) return;
+        if (isAbort(e) || controller.signal.aborted) return;
         setError(errorText(e));
+        setFailed(true);
         setChoices([]);
       });
-    return () => {
-      live = false;
-    };
   }, []);
+
+  useEffect(() => {
+    loadChoices();
+    return () => abortRef.current?.abort();
+  }, [loadChoices]);
 
   const rows = useMemo(() => {
     const out: TranslateChat[] = [...selected];
@@ -346,18 +357,30 @@ function TranslationChatPicker({
           className="min-w-0 flex-1 bg-transparent text-meta text-ink outline-none placeholder:text-ink-3"
         />
       </label>
-      {error && <p className="mt-2 text-label text-red">{error}</p>}
+      {failed && (
+        <div
+          className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-control bg-inset px-3 py-2"
+          data-lark-chat-load-error=""
+        >
+          <p role="alert" className="min-w-0 flex-1 text-label text-red">{error}</p>
+          <Button size="sm" tone="secondary" icon="retry" testId="lark-chat-retry" onClick={loadChoices}>
+            {t("settings.retry")}
+          </Button>
+        </div>
+      )}
       <div className="mt-2 max-h-[46vh] overflow-y-auto">
         {choices === null && !selected.length ? (
           <div className="py-4">
             <Loading label={t("settings-translationsettings.loading")} />
           </div>
         ) : !rows.length ? (
-          <p className="py-6 text-center text-meta text-ink-3">
-            {query
-              ? t("settings-translationsettings.no_match")
-              : t("settings-translationsettings.no_chats")}
-          </p>
+          failed ? null : (
+            <p className="py-6 text-center text-meta text-ink-3">
+              {query
+                ? t("settings-translationsettings.no_match")
+                : t("settings-translationsettings.no_chats")}
+            </p>
+          )
         ) : (
           rows.map((c) => {
             const on = picked.some((x) => x.id === c.id);

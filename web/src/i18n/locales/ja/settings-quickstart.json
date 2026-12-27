@@ -23,6 +23,7 @@
   "preview_title": "プレビュー：{preset}",
   "preview_loading": "変更内容を確認しています…",
   "preview_error": "このプリセットをプレビューできませんでした：{error}",
+  "response_unexpected": "サーバーから想定外の内容が返されました。",
   "preview_changes_other": "{count} 件の変更",
   "preview_summary_other": "{count} 件の設定（{items}）を調整します。",
   "preview_summary_undo_other": "{count} 件の設定（{items}）を調整します。適用直後なら元に戻せます。",

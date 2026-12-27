@@ -31,7 +31,7 @@ import { defaultReplyMode } from "../../lib/reply-translation-mode";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { keepStartPage } from "../../lib/start-page";
 import { getState, reset as resetStore } from "../../lib/store";
-import { getTranslatePrefs } from "../../lib/translate";
+import { getTranslatePrefs, setTranslatePrefs } from "../../lib/translate";
 import { SettingsV2Shell } from "./SettingsV2Shell";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -121,6 +121,7 @@ afterEach(async () => {
   appShell.remove();
   delete (window as { personaDesktop?: unknown }).personaDesktop;
   localStorage.clear();
+  setTranslatePrefs({ enabled: false });
   writeSettingsScrollMode(false);
   history.replaceState(null, "", "/settings");
   vi.restoreAllMocks();
@@ -382,6 +383,54 @@ describe("Settings v2 GeneralPage", () => {
     await revealGroup("settings-translation");
     expect(host.querySelector('[data-settings-row="translate-auto"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="translate-allow"]')).toBeNull();
+  });
+
+  it("keeps the Lark chat picker recoverable after a load failure without a misleading empty list", async () => {
+    let failConversations = true;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/lark/pinned")) return Promise.resolve(json({ conversations: [] }));
+      if (url.includes("/lark/conversations")) {
+        if (failConversations) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ error: "boom" }), {
+              status: 500,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        return Promise.resolve(json({ conversations: [{ id: "c1", name: "Design review" }] }));
+      }
+      if (url.includes("/model-config/purposes/translate")) {
+        return Promise.resolve(
+          json({ purpose: { id: "translate", can_disable: false, effective: {} }, providers: [] }),
+        );
+      }
+      return Promise.resolve(json({}));
+    }));
+    history.replaceState(null, "", "/settings?tab=general");
+    await act(async () => root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>));
+    await flush();
+    await revealGroup("settings-translation");
+
+    const row = (anchor: string) => host.querySelector<HTMLElement>(`[data-settings-row="${anchor}"]`)!;
+    await act(async () => row("translate-auto").querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+    await flush();
+    await act(async () => row("translate-lark-chats").click());
+    await flush();
+
+    // Dialog portals into document.body.
+    const dialog = document.body;
+    expect(dialog.querySelector("[data-lark-chat-load-error]")).not.toBeNull();
+    expect(dialog.textContent).not.toContain("No Lark chats");
+    const retry = dialog.querySelector<HTMLButtonElement>('[data-testid="lark-chat-retry"]');
+    expect(retry).not.toBeNull();
+
+    failConversations = false;
+    await act(async () => retry!.click());
+    await flush();
+    expect(dialog.querySelector("[data-lark-chat-load-error]")).toBeNull();
+    expect(dialog.textContent).toContain("Design review");
   });
 
   it("keeps Translation in one card when Auto-translate turns on and persists real controls", async () => {

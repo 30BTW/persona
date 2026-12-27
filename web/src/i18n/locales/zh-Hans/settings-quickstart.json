@@ -23,6 +23,7 @@
   "preview_title": "预览：{preset}",
   "preview_loading": "正在检查将要调整的设置…",
   "preview_error": "暂时无法预览该预设：{error}",
+  "response_unexpected": "服务器返回的内容不符合预期。",
   "preview_changes_other": "将调整 {count} 项",
   "preview_summary_other": "将调整 {count} 项设置（{items}）。",
   "preview_summary_undo_other": "将调整 {count} 项设置（{items}），应用后可立即撤销。",
