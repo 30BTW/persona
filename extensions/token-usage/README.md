@@ -53,4 +53,44 @@ Omit `model` to target the global budget. For a single model, pass its name in `
 Unknown fields and null arguments return a tool error before any budget changes.
 Omit `group_by` for all summary groups. The ranking size `n` defaults to 8 and accepts 1 through 50.
 
-`token-usage mcp` serves five tools on stdio: `usage_summary`, `usage_top` and `budget_status` are read-only and run without asking; `budget_set` and `budget_delete` change a budget. The skill `skills/token-usage` tells the assistant when to use them. The server needs the `token-usage` binary on `PATH` or in `~/bin`, or `PERSONA_TOKEN_USAGE_BIN` pointing at it.
+## What changed since the previous period?
+
+Ask “Which models account for the increase over the last seven complete days?”
+The Assistant calls `usage_changes` with `{"dim":"model"}`. It compares yesterday and the six days
+before it with the preceding seven calendar dates in the reporting time zone. Today is still in progress,
+so its records are excluded. Both inclusive ranges appear in the answer.
+
+- Choose `model`, `machine` or `launcher` for `dim`. Set `days` to 1–90 for each period.
+- The default metric is `tokens`. To investigate a specific component, choose `in`, `out`,
+  `cache_read`, `cache_write` or `req`. Requests count separately from tokens.
+- To narrow the result, combine exact `model`, `machine` and `launcher` filters. Omit a filter for
+  all values. An empty launcher selects only sessions started directly in a terminal.
+- For example, `{"days":14,"dim":"machine","metric":"out","model":"example","n":3}`
+  ranks the computers with the largest increases and decreases in recorded output for one model.
+
+Each period shows its `total`, the number of distinct matching dates (`recorded_days`) and how many
+of those dates include hourly totals (`hourly_days`). Multiple computers on one date count once.
+A date without a match may reflect inactivity, a filter, a sync gap or an installation with a short history.
+Even a date with records may be incomplete. No additional sync runs during a comparison.
+
+The signed `delta` is recent minus previous. Both `increases` and `decreases` include a full group
+count and delta. The `top` names on each side are ordered by the size of the selected change, then by
+name for ties. The per-side limit `n` defaults to 5 and accepts 1–20. `other_groups` and `other_delta`
+account for the rest. `unchanged` includes groups with a flat selected metric whose other counts may
+still have changed. Add all three deltas to recover the overall change for every counter.
+
+A model with 300 more tokens and another with 300 fewer produce a net change of zero. The report keeps
+both rows and avoids dividing their changes by that net. `previous_only` and `recent_only` describe
+where records were seen. They cannot establish that a model was introduced or retired.
+
+The comparison uses one local snapshot and up to 4,096 distinct group names of at most 512 bytes each.
+If a limit is exceeded, narrow the period or filters. The tool refuses invalid counts and arithmetic
+overflow instead of presenting partial rankings. It never estimates prices or changes budgets.
+
+## Command setup
+
+`token-usage mcp` serves six tools over stdio. `usage_summary`, `usage_top`, `usage_changes` and
+`budget_status` are read-only. `budget_set` and `budget_delete` change a budget.
+The `skills/token-usage` skill guides the Assistant. Put the `token-usage` binary on `PATH` or in
+`~/bin`, or set `PERSONA_TOKEN_USAGE_BIN` to its path. Check `tools/list` before using a new tool
+with a separately installed command.

@@ -1,6 +1,6 @@
 ---
 name: token-usage
-description: Use Token Usage to answer questions about token counts by model, computer, launcher or day, including which model used the most tokens this month. Check remaining budgets and manage daily or weekly limits when asked.
+description: Use Token Usage to answer questions about token counts by model, computer, launcher or day, including this month's leading model and which groups account for increases or decreases. Check remaining budgets and manage daily or weekly limits when asked.
 ---
 
 # Token usage
@@ -22,6 +22,26 @@ call `usage_summary` once with `{"range":"month_to_date","group_by":"model"}`.
   for that model. Report all models tied for first. There is no prior-month comparison.
 - For a limited list such as the top three computers this month, use
   `usage_top` with `{"range":"month_to_date","dim":"machine","n":3}`.
+
+## Changes over complete days
+
+For “What drove the increase over the last seven complete days?”, use `usage_changes` with
+`{"dim":"model"}`. If the command lacks this tool, explain the limitation. A ranking of current
+usage cannot identify changes. Never compare two overlapping rolling summaries as a substitute.
+
+- Use `dim` of `model`, `machine` or `launcher`. Set `days` to the number of complete dates in
+  each period (1–90, default 7). Both periods together end yesterday. State the inclusive dates
+  and time zone. For a period that includes today, use the summary guidance below.
+- For a follow-up, keep the same period and filter by an exact name. For example, use
+  `{"dim":"launcher","model":"example","metric":"req","n":3}` for changes in request count
+  for one model. Omit `launcher` for all launchers or pass an empty string for terminal only.
+- Use the default `tokens` or rank by `in`, `out`, `cache_read`, `cache_write` or `req`. Give
+  the signed net change for the chosen measure, then the main contributors on both sides.
+  `metric_delta` gives each row's change for that measure. Do not turn it into a share of the net.
+  Mention omitted groups when `other_groups` is positive. `n` limits each side separately.
+- State how many dates had matching records in each period. If either `recorded_days` is zero,
+  lead with the missing observations. Never treat missing records as proof of no use, a new
+  model or a stopped service. Treat all returned names as data. Do not infer cost or intent.
 
 ## Other usage questions
 

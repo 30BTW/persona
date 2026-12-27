@@ -55,6 +55,7 @@ func Tools() []Tool {
 				"dim":   enumProp("Rank by this dimension", []string{"model", "machine", "launcher"}),
 				"n":     map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Maximum entries to return (default 8)"},
 			}, "range", "dim")},
+		changeTool(),
 		{Name: "budget_status", Read: true, About: "每个预算目前用了多少、占上限的比例。",
 			Schema: object(map[string]any{})},
 		{Name: "budget_set", About: "设置一个预算：某个模型或全部模型的每日或每周上限。已有同一范围和周期的预算会被替换。",
@@ -220,8 +221,9 @@ func (s *server) list() any {
 		Description string         `json:"description"`
 		InputSchema map[string]any `json:"inputSchema"`
 	}
-	out := make([]listed, 0, 5)
-	for _, t := range Tools() {
+	tools := Tools()
+	out := make([]listed, 0, len(tools))
+	for _, t := range tools {
 		out = append(out, listed{Name: t.Name, Description: t.About, InputSchema: t.Schema})
 	}
 	return map[string]any{"tools": out}
@@ -281,6 +283,8 @@ func (s *server) run(name string, args json.RawMessage) (any, error) {
 		return s.summary(args)
 	case "usage_top":
 		return s.top(args)
+	case "usage_changes":
+		return s.changes(args)
 	case "budget_status":
 		return s.status()
 	case "budget_set":

@@ -157,6 +157,10 @@
 - Keep hub calls outside the usage store lock (#42218). A pending notification or quota lookup
   can otherwise block a local card. In tests, have the fake hub wait for a local read before replying.
 
+- Rank changes over the union of model names in both periods (#45095). A model missing
+  from the recent records can explain the largest decline. Keep both signs even when they cancel.
+  Count distinct dates after applying filters so unrelated computers cannot fill gaps.
+
 - A successful first sync does not guarantee continuous coverage (#41996). Token Usage records when
   the last successful read started for each computer. The hub's 24-hour series includes a partial
   ten-minute step, so allow for that step when deciding whether to request the week again.

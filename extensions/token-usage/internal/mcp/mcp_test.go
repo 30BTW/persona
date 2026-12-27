@@ -139,7 +139,7 @@ func TestReadToolsDoNotWrite(t *testing.T) {
 			writes = append(writes, tool.Name)
 		}
 	}
-	if strings.Join(reads, ",") != "usage_summary,usage_top,budget_status" {
+	if strings.Join(reads, ",") != "usage_summary,usage_top,usage_changes,budget_status" {
 		t.Fatalf("read tools %v", reads)
 	}
 	if strings.Join(writes, ",") != "budget_set,budget_delete" {
