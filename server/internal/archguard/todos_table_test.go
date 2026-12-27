@@ -118,30 +118,19 @@ func joinedText(e ast.Expr) (string, bool) {
 // module, and each allowance in todosTableLiterals that nothing uses.
 func scanTodosTable(root string) (found, stale []string, err error) {
 	used := map[string]int{}
-	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			if d.Name() == "testdata" || slices.Contains(todosTableSeeds, rel) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || isMigrationStep(rel) {
-			return nil
-		}
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		for _, line := range todosTableQueries(fset, f, rel, used) {
+	under := func(path string) string {
+		rel, _ := filepath.Rel(root, path)
+		return filepath.ToSlash(rel)
+	}
+	// Every file is parsed: a query joined from several literals may hold the table's name in none of them.
+	err = sourceScan{root: root, mode: parser.SkipObjectResolution,
+		skip: func(path string, d fs.DirEntry) bool {
+			return d.Name() == "testdata" || slices.Contains(todosTableSeeds, under(path))
+		},
+		only: func(path string) bool { return !isMigrationStep(under(path)) },
+	}.each(func(f scannedFile) error {
+		rel := under(f.path)
+		for _, line := range todosTableQueries(f.fset, f.ast, rel, used) {
 			found = append(found, rel+":"+strconv.Itoa(line))
 		}
 		return nil
@@ -157,6 +146,7 @@ func scanTodosTable(root string) (found, stale []string, err error) {
 // TestTodosTableStaysInDB keeps the SQL of the to-do table in internal/db, and there one constant names the table, so
 // the storage split (#34278) has one layer and one name to change.
 func TestTodosTableStaysInDB(t *testing.T) {
+	t.Parallel()
 	found, stale, err := scanTodosTable(serverDir)
 	if err != nil {
 		t.Fatal(err)

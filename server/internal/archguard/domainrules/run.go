@@ -54,6 +54,8 @@ func fullLayer(l string) bool {
 // import it, or may declare a Visit method in a package that does, are parsed and checked.
 func Run(pkgs []*Pkg, idx Index, scope string) ([]Finding, Stats, error) {
 	st := Stats{Layers: map[string]int{}}
+	var full []*Pkg
+	var files []*File
 	for _, p := range pkgs {
 		l := idx.layer(p.Path)
 		if l == "" {
@@ -61,11 +63,19 @@ func Run(pkgs []*Pkg, idx Index, scope string) ([]Finding, Stats, error) {
 		}
 		st.Layers[l]++
 		if fullLayer(l) || scope != "" && p.Rel == scope {
-			if err := p.Full(); err != nil {
-				return nil, st, err
-			}
+			full = append(full, p)
+			files = append(files, p.Files...)
 		}
 	}
+	if err := parseAll(files); err != nil {
+		return nil, st, err
+	}
+	for _, p := range full {
+		if err := p.Full(); err != nil {
+			return nil, st, err
+		}
+	}
+	files = nil
 	scoped := idx.pkg(idx.module + "/" + scope)
 	for _, p := range pkgs {
 		visits := false // a file of p may declare a Visit method, and one imports what a visitor of it would visit
@@ -100,11 +110,12 @@ func Run(pkgs []*Pkg, idx Index, scope string) ([]Finding, Stats, error) {
 				}
 			}
 			if parse {
-				if err := f.parse(); err != nil {
-					return nil, st, err
-				}
+				files = append(files, f)
 			}
 		}
+	}
+	if err := parseAll(files); err != nil {
+		return nil, st, err
 	}
 	var all []Finding
 	all = append(all, Layers(pkgs, idx)...)

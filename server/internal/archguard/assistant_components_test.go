@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -151,8 +150,9 @@ func TestComponentTestHooksOnlyShrink(t *testing.T) {
 // Every production file is parsed once for all the rows (productionHookSelectors), not once per row: a walk per row
 // parsed the tree 37 times, about two minutes (#30098). The reports, their number and their order are the ones a walk
 // per row gave: row by row, then file by file in walk order, then selector by selector, and the test still stops at
-// the first row whose hooks.go cannot be read and at the first file a row would read that does not parse.
+// the first row whose hooks.go cannot be read.
 func TestComponentTestHooksAreNotCalledInProduction(t *testing.T) {
+	t.Parallel()
 	// The hook names of the rows up to the first whose hooks.go cannot be read; componentHookNames stops the test there
 	// below, after the rows before it have reported, as a walk per row did.
 	var hooks []string
@@ -163,16 +163,16 @@ func TestComponentTestHooksAreNotCalledInProduction(t *testing.T) {
 		}
 		hooks = append(hooks, names...)
 	}
-	files := productionHookSelectors(hooks)
+	files, err := productionHookSelectors(hooks)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range componentHooks {
 		names := componentHookNames(t, c.file)
 		pkgDir := filepath.Join(serverDir, filepath.Dir(c.file))
 		for _, f := range files {
-			if !f.walkErr && f.dir == pkgDir {
+			if f.dir == pkgDir {
 				continue
-			}
-			if f.err != nil {
-				t.Fatal(f.err)
 			}
 			for _, name := range f.names {
 				if slices.Contains(names, name) {
@@ -185,86 +185,50 @@ func TestComponentTestHooksAreNotCalledInProduction(t *testing.T) {
 }
 
 // hookSelectors is what productionHookSelectors keeps of one production file: its path relative to the server
-// module, its directory, and the names of its selectors that name a hook, in the order ast.Inspect meets them; or the
-// error that reading it gave. A walk error (walkErr) stops every row, a parse error every row but the file's own.
+// module, its directory, and the names of its selectors that name a hook, in the order ast.Inspect meets them.
 type hookSelectors struct {
 	rel, dir string
 	names    []string
-	err      error
-	walkErr  bool
 }
 
 // productionHookSelectors walks the non-test Go files under internal/ once, testdata skipped, as
-// productionFilesOutside does, and keeps of each the selectors that name one of hooks. A file that names none is
-// dropped, so only one file's syntax tree is held at a time. The walk stops at its first walk error, which every row
-// would meet; it goes on past a file that does not parse, which the rows of that file's own package skip.
-func productionHookSelectors(hooks []string) []hookSelectors {
+// productionFilesOutside does, and keeps of each the selectors that name one of hooks. It reads the files whose text
+// holds one of those names, and fails at the first of them that cannot be read or parsed.
+func productionHookSelectors(hooks []string) ([]hookSelectors, error) {
 	want := map[string]bool{}
 	for _, h := range hooks {
 		want[h] = true
 	}
 	var out []hookSelectors
-	err := filepath.WalkDir(filepath.Join(serverDir, "internal"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			out = append(out, hookSelectors{dir: filepath.Dir(path), err: err})
-			return nil
-		}
+	err := sourceScan{root: filepath.Join(serverDir, "internal"), skip: skipTestdata, holds: mentions(hooks...),
+		mode: parser.SkipObjectResolution,
+	}.each(func(f scannedFile) error {
 		var names []string
-		ast.Inspect(f, func(n ast.Node) bool {
+		ast.Inspect(f.ast, func(n ast.Node) bool {
 			if sel, ok := n.(*ast.SelectorExpr); ok && want[sel.Sel.Name] {
 				names = append(names, sel.Sel.Name)
 			}
 			return true
 		})
 		if len(names) > 0 {
-			rel, _ := filepath.Rel(serverDir, path)
-			out = append(out, hookSelectors{rel: rel, dir: filepath.Dir(path), names: names})
+			rel, _ := filepath.Rel(serverDir, f.path)
+			out = append(out, hookSelectors{rel: rel, dir: filepath.Dir(f.path), names: names})
 		}
 		return nil
 	})
-	if err != nil {
-		out = append(out, hookSelectors{err: err, walkErr: true})
-	}
-	return out
+	return out, err
 }
 
-// productionFilesOutside hands fn each non-test Go file under internal/ outside pkg (relative to the server module),
-// parsed, with its path relative to the server module; testdata is skipped.
-func productionFilesOutside(t *testing.T, pkg string, fn func(rel string, f *ast.File)) {
+// productionFilesOutside hands fn each non-test Go file under internal/ outside pkg (relative to the server module)
+// whose text holds word, parsed, with its path relative to the server module; testdata is skipped.
+func productionFilesOutside(t *testing.T, pkg, word string, fn func(rel string, f *ast.File)) {
 	t.Helper()
 	pkgDir := filepath.Join(serverDir, pkg)
-	err := filepath.WalkDir(filepath.Join(serverDir, "internal"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || filepath.Dir(path) == pkgDir {
-			return nil
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(serverDir, path)
-		fn(rel, f)
+	err := sourceScan{root: filepath.Join(serverDir, "internal"), skip: skipTestdata, holds: mentions(word),
+		only: func(path string) bool { return filepath.Dir(path) != pkgDir }, mode: parser.SkipObjectResolution,
+	}.each(func(f scannedFile) error {
+		rel, _ := filepath.Rel(serverDir, f.path)
+		fn(rel, f.ast)
 		return nil
 	})
 	if err != nil {
@@ -367,8 +331,9 @@ func TestComponentTestEntriesOnlyShrink(t *testing.T) {
 // one of its listed entries on the root's field for it (s.knowledge.Request): an entry production code calls can never
 // be deleted. The guard finds a planted call, and not the same names on anything else.
 func TestComponentTestEntriesAreNotCalledInProduction(t *testing.T) {
+	t.Parallel()
 	for _, c := range componentTestEntries {
-		productionFilesOutside(t, c.pkg, func(rel string, f *ast.File) {
+		productionFilesOutside(t, c.pkg, c.field, func(rel string, f *ast.File) {
 			for _, sel := range testEntryCalls(f, c.field, c.names) {
 				t.Errorf("RULE component-test-hooks %s names %s.%s, a test hook of %s WHY production code that calls "+
 					"a hook keeps it alive forever FIX %s", rel, c.field, sel.Sel.Name, c.pkg, componentTestEntriesHint)

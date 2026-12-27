@@ -46,6 +46,7 @@ func TestHistoryUncodedSlowErrorStopsTheImport(t *testing.T) {
 // for the longest very-slow rest instead of stopping, the other chat goes on, and the timed-out chat is read again
 // from the same place after its own backoff, without losing a message.
 func TestHistoryTimeoutDeferredRetryKeepsTheImportRunning(t *testing.T) {
+	t.Parallel()
 	src := twoChatSource("a", "b")
 	src.convs["b"] = historyConv("b", 3000, recentStart(3000, time.Hour), time.Hour) // more than one turn: it runs between the timeouts
 	var timeouts []time.Time
@@ -155,6 +156,7 @@ func TestHistoryVerySlowTwiceStillStopsOtherwise(t *testing.T) {
 // A chat that keeps timing out ends deferred (stalled) after the retry budget, the rest finish, and
 // kb_history_resume with requeue_deferred releases it from the same place.
 func TestHistoryTimeoutStallsToDeferredAndRequeues(t *testing.T) {
+	t.Parallel()
 	src := twoChatSource("a", "b")
 	src.hook = func(n int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
 		if q.Chat == "a" {
@@ -309,6 +311,7 @@ func TestHistoryRunLastDoesNotIdle(t *testing.T) {
 // or recalled), the start probe (one page around position 0) is no longer sent, and the years before the chat are
 // still dropped.
 func TestHistoryWindowAtStartSkipsTheStartProbe(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 	const n = 1150
 	start := now.Add(-8 * 24 * time.Hour)
@@ -375,6 +378,7 @@ func fallbackChat(t *testing.T) (*fakeHistory, []history.SourceMessage, time.Tim
 // A page read forward that claims nothing is older is no evidence of where the conversation began: the start still
 // comes from the start probe, the true first message.
 func TestHistoryForwardPageDoesNotSetTheStart(t *testing.T) {
+	t.Parallel()
 	src, msgs, now := fallbackChat(t)
 	src.post = func(q history.HistoryQuery, p history.HistoryPage) history.HistoryPage {
 		if q.After != "" {

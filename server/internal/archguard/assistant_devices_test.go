@@ -21,6 +21,7 @@ var assistantRootDir = filepath.Join("..", "assistant")
 // (task/supervisionpolicy; their Hosts' NodeReady and NodeAnnounced ask the physical devices) or in the Agents display
 // settings (agentprefs), all once root code.
 func TestOptionalDeviceCapabilitiesAreAskedOfThePhysicalDevices(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob(filepath.Join(assistantRootDir, "*.go"))
 	if err != nil {
 		t.Fatal(err)

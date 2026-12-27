@@ -197,6 +197,7 @@ func TestHistoryAnchorsSummaryCacheUpdatesOnAppendReplaceAndDelete(t *testing.T)
 }
 
 func TestHistoryAnchorsSummaryCacheConcurrentReadWriteRace(t *testing.T) {
+	t.Parallel()
 	src := directChat(2)
 	src.info = history.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true}
 	ht := newHistoryTest(t, src)

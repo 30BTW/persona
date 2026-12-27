@@ -2,7 +2,6 @@ package archguard
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"io/fs"
 	"maps"
@@ -11,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -142,6 +142,7 @@ var startOptOuts = map[string]string{
 var supervisionCalls = []string{"superviseTodo", "supervisePlanTask", "updateSupervision", "adoptAgent", "adoptAgentAs", "quietAgentTask", "ensureSupervisor"}
 
 func TestEveryStartPathIsSupervisedOrOptedOut(t *testing.T) {
+	t.Parallel()
 	funcs, entries := startPaths(t)
 	var missing []string
 	for _, name := range entries {
@@ -189,7 +190,7 @@ func TestEveryStartPathIsSupervisedOrOptedOut(t *testing.T) {
 func startPaths(t *testing.T) (map[string]pkgFunc, []string) {
 	t.Helper()
 	root := filepath.Join("..", "assistant")
-	funcs := parsePackageFuncs(t, root)
+	funcs := maps.Clone(parsePackageFuncs(t, root))
 	entries := startEntries(funcs)
 	for _, tree := range []string{root, filepath.Join("..", "modules")} {
 		err := filepath.WalkDir(tree, func(dir string, d fs.DirEntry, err error) error {
@@ -198,7 +199,7 @@ func startPaths(t *testing.T) (map[string]pkgFunc, []string) {
 			} else if d.Name() == "testdata" {
 				return filepath.SkipDir
 			}
-			component := parsePackageFuncs(t, dir)
+			component := maps.Clone(parsePackageFuncs(t, dir))
 			for name, f := range component { // its own start (k.start) is none: a component starts through its Host
 				f.calls = maps.Clone(f.hostCalls)
 				for c := range f.ownCalls {
@@ -253,35 +254,38 @@ func (f pkgFunc) callsAny(names []string) bool {
 
 func (f pkgFunc) mentions(ident string) bool { return f.idents[ident] }
 
-// parsePackageFuncs reads the package's own files (no tests); a method and a function of one name are merged.
+// parsePackageFuncs are the functions of the package in dir. Several guards read the same packages (the assistant's root
+// and the hub's above all), so each is read once per test binary: a caller that changes the map changes a copy.
 func parsePackageFuncs(t *testing.T, dir string) map[string]pkgFunc {
 	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	once, _ := packageFuncsOnce.LoadOrStore(filepath.Clean(dir), sync.OnceValues(func() (map[string]pkgFunc, error) {
+		return readPackageFuncs(dir)
+	}))
+	funcs, err := once.(func() (map[string]pkgFunc, error))()
 	if err != nil {
 		t.Fatal(err)
 	}
-	fset := token.NewFileSet()
+	return funcs
+}
+
+var packageFuncsOnce sync.Map // a directory -> its func() (map[string]pkgFunc, error)
+
+// readPackageFuncs reads the package's own files (no tests); a method and a function of one name are merged.
+func readPackageFuncs(dir string) (map[string]pkgFunc, error) {
+	constants, err := wireConstantsOnce()
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]pkgFunc{}
-	for _, path := range paths {
-		if strings.HasSuffix(path, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		file, err := parser.ParseFile(fset, path, src, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, d := range file.Decls {
+	err = sourceScan{root: dir, skip: func(path string, _ fs.DirEntry) bool { return path != dir }}.each(func(scanned scannedFile) error {
+		for _, d := range scanned.ast.Decls {
 			fd, ok := d.(*ast.FuncDecl)
 			if !ok || fd.Body == nil {
 				continue
 			}
 			f, ok := out[fd.Name.Name]
 			if !ok {
-				f = pkgFunc{file: path, calls: map[string]bool{}, ownCalls: map[string]bool{}, hostCalls: map[string]bool{}, idents: map[string]bool{}}
+				f = pkgFunc{file: scanned.path, calls: map[string]bool{}, ownCalls: map[string]bool{}, hostCalls: map[string]bool{}, idents: map[string]bool{}}
 			}
 			// A component's methods call each other on their own receiver (c.startScheduledConversation), not on s.
 			self := "s"
@@ -318,7 +322,7 @@ func parsePackageFuncs(t *testing.T, dir string) map[string]pkgFunc {
 					if lit, ok := x.(*ast.BasicLit); ok {
 						value = lit.Value
 					} else if sel := x.(*ast.SelectorExpr); sel.X != nil {
-						value = wireConstantsOnce(t)[sel.Sel.Name]
+						value = constants[sel.Sel.Name]
 					}
 					_, inCase := parents[len(parents)-1].(*ast.CaseClause)
 					cmp, inCmp := parents[len(parents)-1].(*ast.BinaryExpr)
@@ -340,8 +344,9 @@ func parsePackageFuncs(t *testing.T, dir string) map[string]pkgFunc {
 			})
 			out[fd.Name.Name] = f
 		}
-	}
-	return out
+		return nil
+	})
+	return out, err
 }
 
 // hostCall says whether x is a component's Host, as a field or a variable (host, h), or its Starter port (starter).
@@ -409,6 +414,7 @@ func (h fooHost) StartSignedIn() { h.s.startSignedIn() }
 }
 
 func TestRetiredLeaderReworkUsesSupervisedResume(t *testing.T) {
+	t.Parallel()
 	funcs := parsePackageFuncs(t, filepath.Join("..", "assistant"))
 	if !funcs["sendTaskInput"].calls["resumeStoppedTaskAgent"] ||
 		!funcs["resumeStoppedTaskAgent"].calls["resumeAndSend"] || supervisedStarts["resumeAndSend"] != "resumeAndSend" {

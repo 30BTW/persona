@@ -78,6 +78,7 @@ const inboxBookHint = "reach the Inbox through a method of the Inbox core (an in
 // The Inbox's in-memory state (inboxBook, the Service's inbox field) is reached only from the Inbox core, the task
 // bridge's named files and the readers' shrink-only list. Test files are out of scope: S9 moves those with a fake Host.
 func TestInboxBookStaysInTheInbox(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	files := assistantFiles(t, fset)
 	fields, funcs := inboxBookNames(slices.Collect(maps.Values(files)))

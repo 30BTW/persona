@@ -16,6 +16,7 @@ import (
 // Regressions: positions read outside every window are not counted as covered, so a window an anchor found later
 // widens over them reads them again, and nothing within 50 of an anchor goes missing.
 func TestHistoryPositionalWindowWidensOverDroppedReads(t *testing.T) {
+	t.Parallel()
 	const n = 1000
 	msgs := historyConv("g", n, recentStart(n, 10*time.Minute), 10*time.Minute, 850, 990)
 	src := positionalSource("g", msgs, 850, 990)

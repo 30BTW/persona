@@ -45,9 +45,10 @@ func TestUpgradeImportsStayAtInstallationEntryPoints(t *testing.T) {
 }
 
 func TestControlledMigrationMayOnlyBeInvokedByUpgrade(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join("..", "..")
 	for _, file := range serverGoFiles(t) {
-		if file.pkg != "internal/db" && !slices.Contains(file.imports, modulePath+"internal/db") {
+		if !file.mentionsApply || file.pkg != "internal/db" && !slices.Contains(file.imports, modulePath+"internal/db") {
 			continue
 		}
 		fset := token.NewFileSet()
@@ -61,12 +62,15 @@ func TestControlledMigrationMayOnlyBeInvokedByUpgrade(t *testing.T) {
 	}
 }
 
+// controlledMigrationName is the function of internal/db that only the upgrade runner may name.
+const controlledMigrationName = "ApplyControlledMigration"
+
 // A function value can be invoked indirectly, so guard references as well as calls.
 func controlledMigrationReferences(file goFile, tree *ast.File) []token.Pos {
 	if file.pkg == "internal/upgrade" || (file.pkg == "internal/db" && file.test) {
 		return nil
 	}
-	const name = "ApplyControlledMigration"
+	const name = controlledMigrationName
 	alias := ""
 	if file.pkg == "internal/db" {
 		alias = "."

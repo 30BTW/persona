@@ -46,6 +46,7 @@ var (
 )
 
 func TestHubShardTags(t *testing.T) {
+	t.Parallel()
 	names, err := filepath.Glob(filepath.Join("..", "hub", "*.go"))
 	if err != nil || len(names) == 0 {
 		t.Fatalf("no files in internal/hub: %v", err)

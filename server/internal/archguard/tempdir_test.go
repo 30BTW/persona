@@ -4,9 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,31 +24,11 @@ var tempNameAllowed = map[string]bool{
 
 // No new production code joins a fixed name onto os.TempDir().
 func TestNoFixedNamesUnderTempDir(t *testing.T) {
+	t.Parallel()
 	used := map[string]bool{}
-	fset := token.NewFileSet()
-	err := filepath.WalkDir(serverDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
-			return nil
-		}
-		src, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		f, err := parser.ParseFile(fset, p, src, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		rel := serverPath(p)
-		for _, n := range fixedTempNames(f) {
+	err := sourceScan{root: serverDir, skip: skipTestdata, holds: mentions("TempDir"), mode: parser.SkipObjectResolution}.each(func(f scannedFile) error {
+		rel := serverPath(f.path)
+		for _, n := range fixedTempNames(f.ast) {
 			key := rel + " " + n.name
 			if tempNameAllowed[key] {
 				used[key] = true
@@ -59,7 +36,7 @@ func TestNoFixedNamesUnderTempDir(t *testing.T) {
 			}
 			t.Errorf("%s: fixed name %q under os.TempDir(), which is the shared /tmp on Linux: use privateCacheDir "+
 				"(internal/node/cachedir.go) or os.MkdirTemp / os.CreateTemp (docs/lessons/server.md, \"A fixed name in "+
-				"the temp folder is shared on Linux\")", pos(fset, n.node), n.name)
+				"the temp folder is shared on Linux\")", pos(f.fset, n.node), n.name)
 		}
 		return nil
 	})

@@ -1838,3 +1838,21 @@ is a full compile in every test build of `server/internal`. Keep those tests in 
 test-only package next to the subpackage; the compiler then resolves the root once for all of them. `briefingadapt`
 still needs its in-package test scaffolding (`NewInstalledTestRunner` and the fakes behind it) extracted before its
 tests can move.
+
+## A guard that reads the whole server: measure before sharing its syntax trees (2026-12-27, #44270)
+
+`internal/archguard` took four and a half minutes, and type checking was not the main reason. More than half was one test
+running the nested extensions' own tests one after another, and most of that was one extension waiting for its files to reach
+the disk: the same test binary took 58 s on disk and 12 s in memory. A CPU profile shows none of this, since a
+process that waits uses no CPU; compare each test's elapsed time with the CPU time the run used first.
+
+- The server is 6.5 million lines, so keeping every file's syntax tree for all guards costs gigabytes. `sourceScan`
+  (`source_scan_test.go`) instead reads and parses a few files at a time and hands them over in the walk's order, so
+  findings keep their order.
+- Give `sourceScan` a text filter (`mentions`) only when the guard looks for identifiers, which Go writes one way only. A
+  string can be joined from several literals, so the to-do table's guard parses every file.
+- A regular expression over the whole tree can cost more than parsing it. Look for its fixed text first.
+- Ask `go list` once (`serverImportGraph`) and follow the imports in the process; one run per package adds up.
+- `TestDomainLayers` stays serial: it and `TestDomainTyped` hold the most memory, and side by side they took the package
+  from 2.9 GB to 5.3 GB.
+- A panic ends the run early and makes it look fast. Compare the list of tests that ran, not only the time.

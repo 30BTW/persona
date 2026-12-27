@@ -1784,6 +1784,7 @@ var autoScanNameSkip = map[string]map[string]bool{
 }
 
 func TestMovedClustersStayOut(t *testing.T) {
+	t.Parallel()
 	// Many clusters came from the same large package. Parse its sources once per run.
 	type sourceIndex struct {
 		files    []string

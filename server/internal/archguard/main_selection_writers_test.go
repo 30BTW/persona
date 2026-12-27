@@ -84,6 +84,7 @@ func mainConversationKeyUses(f *ast.File) []string {
 }
 
 func TestMainSelectionHasOneWriter(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	keyed := map[string]bool{}
 	root := filepath.Join(serverDir, "internal", "assistant")

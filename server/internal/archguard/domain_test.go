@@ -35,6 +35,7 @@ const domainBaselineMoves = "DOMAIN_LAYERS_MOVES"
 // included), and the lists take no line the merge base's lack that no move carried. It prints the packages it checked
 // per layer and the files it parsed in full, which is its budget, and fails when it inspected nothing.
 func TestDomainLayers(t *testing.T) {
+	// Not parallel: next to TestDomainTyped it would double the memory the package takes.
 	listDir, err := filepath.Abs("testdata")
 	if err != nil {
 		t.Fatal(err)

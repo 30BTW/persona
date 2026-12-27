@@ -815,6 +815,7 @@ func TestLocalAnchorSeedMissingFillGuardClearsPreScheduledRemoteNextCall(t *test
 // seeding for the run and clears the stale local cursor without splitting remote windows or halting remote search,
 // while Pace.Stop stops the import with the same safety semantics as gatherAnchorPage.
 func TestLocalAnchorSeedCursorErrorDoesNotSplitRemoteWindows(t *testing.T) {
+	t.Parallel()
 	t.Run("cursor_invalid_leaves_remote_windows_intact", func(t *testing.T) {
 		const total = 60
 		msgs := historyConv("g1", total, recentStart(total, time.Minute), time.Minute, 30)

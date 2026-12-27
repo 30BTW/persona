@@ -73,6 +73,7 @@ func assistantHubGlobalsProblems(counts, limits, baseCounts, baseLimits map[stri
 }
 
 func TestAssistantHubGlobalsOnlyShrinks(t *testing.T) {
+	t.Parallel()
 	hubFiles := readRootGoFiles(t, filepath.Join(serverDir, "internal", "hub"))
 	assistantFiles := readRootGoFiles(t, filepath.Join(serverDir, "internal", "assistant"))
 	counts, problems := countAssistantHubGlobals(hubFiles, assistantFiles)

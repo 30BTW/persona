@@ -569,6 +569,7 @@ func (r widthRatchet) check(t *testing.T, fix string) {
 
 // TestAssistantHostWidthOnlyShrinks holds every component's Host and the platform's own interfaces to their widths.
 func TestAssistantHostWidthOnlyShrinks(t *testing.T) {
+	t.Parallel()
 	assistantHostWidths.check(t, "Narrow the component Host interface")
 }
 

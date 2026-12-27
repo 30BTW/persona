@@ -1,14 +1,12 @@
 package archguard
 
 import (
-	"bytes"
 	_ "embed"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -45,44 +43,26 @@ func parseGoroutineJoinExemptions(raw string) (map[string]int, error) {
 // returns panics the whole test binary ("Fail/Log in goroutine after Test... has completed") and hides every
 // later test.
 func TestTestGoroutinesAreJoined(t *testing.T) {
+	t.Parallel()
 	serverRoot := filepath.Join("..", "..")
 	exemptions, err := parseGoroutineJoinExemptions(testGoroutineJoinExemptionsBaseline)
 	if err != nil {
 		t.Fatalf("Violated: RULE test-goroutine-join %v", err)
 	}
 	var violations []string
-	err = filepath.WalkDir(serverRoot, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() {
+	err = sourceScan{root: serverRoot, tests: true, mode: parser.ParseComments | parser.SkipObjectResolution,
+		skip: func(_ string, d fs.DirEntry) bool {
 			name := d.Name()
-			if name == "testdata" || name == "vendor" || (name != "." && name != ".." && strings.HasPrefix(name, ".")) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(d.Name(), "_test.go") {
-			return nil
-		}
-		src, err := os.ReadFile(path)
+			return name == "testdata" || name == "vendor" || (name != "." && name != ".." && strings.HasPrefix(name, "."))
+		},
+		only:  func(path string) bool { return strings.HasSuffix(path, "_test.go") },
+		holds: mentions("go func", "\tgo ", " go "), // else it launches no goroutine at all
+	}.each(func(f scannedFile) error {
+		rel, err := filepath.Rel(serverRoot, f.path)
 		if err != nil {
 			return err
 		}
-		// Fast path: skip parsing test files that launch no goroutines at all.
-		if !bytes.Contains(src, []byte("go func")) && !bytes.Contains(src, []byte("\tgo ")) && !bytes.Contains(src, []byte(" go ")) {
-			return nil
-		}
-		rel, err := filepath.Rel(serverRoot, path)
-		if err != nil {
-			return err
-		}
-		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, path, src, parser.ParseComments|parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		violations = append(violations, unjoinedTestGoroutinesWithExemptions(fset, file, filepath.ToSlash(rel), exemptions)...)
+		violations = append(violations, unjoinedTestGoroutinesWithExemptions(f.fset, f.ast, filepath.ToSlash(rel), exemptions)...)
 		return nil
 	})
 	if err != nil {

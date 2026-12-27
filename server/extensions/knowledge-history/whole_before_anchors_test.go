@@ -608,6 +608,7 @@ func TestReadyHistoryYieldsToAnchorSearch(t *testing.T) {
 }
 
 func TestSearchPageBudgets(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ hits, want int }{{0, 3}, {7, 10}, {60, 50}} {
 		ht := interleavedHistory(t)
 		ht.cfg.Sources[0].SwitchChatPages = &history.KBRange{100, 100}

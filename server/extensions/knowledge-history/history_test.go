@@ -585,6 +585,7 @@ func positionalSource(chat string, msgs []history.SourceMessage, anchors ...int)
 // before or after until covered, merged where they overlap, nothing read twice; the gaps get omission lines counted
 // from positions (between windows and below the oldest, none above the newest).
 func TestHistoryPositionalWindows(t *testing.T) {
+	t.Parallel()
 	const n = 1000
 	start := recentStart(n, 10*time.Minute)
 	msgs := historyConv("g", n, start, 10*time.Minute, 100, 160, 600)
@@ -638,6 +639,7 @@ func TestHistoryPositionalWindows(t *testing.T) {
 // A year the search found nothing in is not covered: its part of each anchor chat is read backwards through the
 // filter, that year only.
 func TestHistoryUncoveredYearFallsBack(t *testing.T) {
+	t.Parallel()
 	// A fixed day late in the year, so this year has months of messages whenever the test runs.
 	now := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 	y := now.Year()
@@ -674,6 +676,7 @@ func TestHistoryUncoveredYearFallsBack(t *testing.T) {
 
 // An unreadable chat keeps only the anchors' own messages the search returned, and is not a failure.
 func TestHistoryUnreadableChatKeepsTheHits(t *testing.T) {
+	t.Parallel()
 	msgs := historyConv("gone", 300, recentStart(300, time.Hour), time.Hour, 120)
 	src := positionalSource("gone", msgs, 120)
 	delete(src.convs, "gone") // every read answers unreadable

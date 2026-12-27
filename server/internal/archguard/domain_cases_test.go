@@ -77,6 +77,7 @@ const fleetImport = "\t\"github.com/nwverse/persona/server/internal/assistant/fl
 
 // The in-memory cases: what each one adds to a tree of compliant packages fails (or passes) exactly as written.
 func TestDomainRuleCases(t *testing.T) {
+	t.Parallel()
 	fleet := plantedDirs(t, "internal/agentref", "internal/assistant/fleetcount")
 	quiet := plantedDirs(t, "internal/assistant/quiethours")
 	// The adapter reads the declarations of the contract types it names, so the contract comes with it.
@@ -729,6 +730,7 @@ func TestDomainMoves(t *testing.T) {
 // A removal gives room as it always did; what the moves unexported does not, and an allowance and the carry do not
 // both pay for one type.
 func TestDomainMovedExports(t *testing.T) {
+	t.Parallel()
 	legacy := legacyCore()
 	const edges = "internal/tokenuse imports time\n"
 	const coreLines = "internal/tokenuse core-package-var 2\ninternal/tokenuse out-literal 1\n"
@@ -1712,6 +1714,7 @@ func TestContractOtherPackageTypes(t *testing.T) {
 // replaced sdk/go) referenced by an exported type is listed in domainrules.KnownInterface, and no external named func
 // type escapes unread.
 func TestContractExternalInterfacesListed(t *testing.T) {
+	t.Parallel()
 	lists, err := domainrules.ReadLists("testdata")
 	if err != nil {
 		t.Fatal(err)
@@ -1729,7 +1732,7 @@ func TestContractExternalInterfacesListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	imp, err := sourceTypes.load(listed)
+	imp, err := sourceTypes.load(listed, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -297,6 +297,7 @@ func scanDBTxBoundary(internalRoot string) ([]dbTxBoundaryViolation, error) {
 }
 
 func TestDBTxBoundaryGuardProduction(t *testing.T) {
+	t.Parallel()
 	violations, err := scanDBTxBoundary("..")
 	if err != nil {
 		t.Fatalf("walk server/internal: %v", err)

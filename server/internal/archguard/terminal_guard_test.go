@@ -42,6 +42,7 @@ var terminalClosers = map[string][]string{
 }
 
 func TestOnlyUserActionsCloseAgentTerminals(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob(filepath.Join("..", "assistant", "*.go"))
 	if err != nil {
 		t.Fatal(err)

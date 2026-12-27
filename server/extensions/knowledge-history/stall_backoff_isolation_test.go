@@ -291,6 +291,7 @@ func TestHistoryZeroYieldDeferredCircuitBreaker(t *testing.T) {
 // Real message output clears ZeroYieldRetries, while an empty non-deferred cursor advance preserves it;
 // legacy checkpoints omitting zero_yield_retries still trip cleanly within historyZeroYieldLimit.
 func TestHistoryZeroYieldResetsOnRealMessagesAndLegacyState(t *testing.T) {
+	t.Parallel()
 	ht := retryFixture(t, "a")
 	ht.src.hook = func(n int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
 		switch {

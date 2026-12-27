@@ -144,6 +144,7 @@ func TestHistoryResumeOmittedSlowConservesBackoffUnlessExplicitlyRequested(t *te
 }
 
 func TestHistoryResumeResetPreservesHardAndQuietWaits(t *testing.T) {
+	t.Parallel()
 	ht := newResumeBackoffHistory(t)
 	now := time.Now().UTC()
 	pausedUntil := now.Add(2 * time.Hour).Truncate(time.Second)
@@ -468,6 +469,7 @@ func TestBackoffResetMonotonicVersionAndReadFailure(t *testing.T) {
 }
 
 func TestWaitAndPreparePacerObserveBackoffReset(t *testing.T) {
+	t.Parallel()
 	t.Run("reset before wait resting skips sleep", func(t *testing.T) {
 		ht := newResumeBackoffHistory(t)
 		initResumeBackoffDriver(t, ht)
@@ -653,6 +655,7 @@ func TestWaitAndPreparePacerObserveBackoffReset(t *testing.T) {
 }
 
 func TestDualTrackResetEdgeCases(t *testing.T) {
+	t.Parallel()
 	t.Run("second preparePacer consumes reset and remote does not re-hang stale rest", func(t *testing.T) {
 		src := &fakeHistory{
 			info: history.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},

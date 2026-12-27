@@ -48,6 +48,7 @@ func anchorTimeoutSource(reason string) *anchorTimeoutRun {
 // window: the import does not stop. Each rests at least the existing very-slow rest, the search goes again from
 // the same cursor, and the import finishes with the same windows as without the timeouts.
 func TestHistoryAnchorSearchTimeoutRestsInsteadOfStopping(t *testing.T) {
+	t.Parallel()
 	r := anchorTimeoutSource(historyReadTimeoutReason)
 	ht := newHistoryTest(t, r.src)
 	ht.plan(true, nil)
@@ -88,6 +89,7 @@ func TestHistoryAnchorSearchTimeoutRestsInsteadOfStopping(t *testing.T) {
 
 // Two very slow anchor searches paced for any other reason still stop the import, as before.
 func TestHistoryAnchorSearchVerySlowTwiceStillStops(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"timeout", "rate_limited", ""} {
 		t.Run("reason="+reason, func(t *testing.T) {
 			r := anchorTimeoutSource(reason)

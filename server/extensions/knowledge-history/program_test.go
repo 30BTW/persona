@@ -47,6 +47,7 @@ func TestScheduleOnlyChoosesDueSources(t *testing.T) {
 // A replacement can schedule approved sources only. Preserve both the original
 // plan and the journal's unmerged tail across an interrupted handoff and replay.
 func TestScheduledHistoryResumesExistingAssets(t *testing.T) {
+	t.Parallel()
 	ht := newHistoryTest(t, directChat(1))
 	plan := ht.plan(true, nil).(*testPlan)
 	cache := anchorJournalTestCache()

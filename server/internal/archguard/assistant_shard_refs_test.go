@@ -45,6 +45,7 @@ const (
 )
 
 func TestAssistantShardRefs(t *testing.T) {
+	t.Parallel()
 	if _, err := os.Stat(filepath.Join(serverDir, "..", filepath.FromSlash(assistantShardRefsGood))); err != nil {
 		t.Errorf("assistant-shard-refs's GOOD path %s does not exist: point it at another testkit file", assistantShardRefsGood)
 	}

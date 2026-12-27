@@ -179,6 +179,7 @@ func TestHistoryWriteFailureStillStops(t *testing.T) {
 // The import's other saves a shutdown can reach end the run the same way when they fail then: the chat's state, the
 // anchors the search found, and the plan (its approval taken back).
 func TestHistoryShutdownCutsASaveShort(t *testing.T) {
+	t.Parallel()
 	t.Run("state", func(t *testing.T) {
 		const n = 60
 		src := directChat(n)

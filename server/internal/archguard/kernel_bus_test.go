@@ -62,6 +62,7 @@ const moduleMethodsHint = "a module's bus method is a name nothing else answers:
 // central dispatch, or lies under a prefix it routes, when a name is listed twice, and when the guard cannot read a
 // case's name.
 func TestModuleBusMethodsAreNoCentralCase(t *testing.T) {
+	t.Parallel()
 	failures, err := checkModuleBusMethods(newSourceTree(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +145,7 @@ const knowledgeCentralHint = "register the knowledge base's entry through its mo
 
 // TestCentralLinesNameNoKnowledgeCode fails on an identifier with "knowledge" in it in bus.go or in Service.Run.
 func TestCentralLinesNameNoKnowledgeCode(t *testing.T) {
+	t.Parallel()
 	fset := token.NewFileSet()
 	files := assistantFiles(t, fset)
 	bus, service := files["bus.go"], files["service_run.go"]

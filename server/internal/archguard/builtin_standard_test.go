@@ -29,6 +29,7 @@ func builtinDefaultOn(id string) bool {
 }
 
 func TestBuiltinStandardRegistrations(t *testing.T) {
+	t.Parallel()
 	// Account for each existing nonstandard entry point once, including calls
 	// inside the registry and the bridge from RegisterStandard to AddProgram.
 	remaining := map[string]int{

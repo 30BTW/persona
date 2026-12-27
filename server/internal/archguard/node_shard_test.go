@@ -44,6 +44,7 @@ var (
 )
 
 func TestNodeShardTags(t *testing.T) {
+	t.Parallel()
 	names, err := filepath.Glob(filepath.Join("..", "node", "*.go"))
 	if err != nil || len(names) == 0 {
 		t.Fatalf("no files in internal/node: %v", err)

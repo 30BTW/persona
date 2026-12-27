@@ -1,7 +1,6 @@
 package archguard
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -13,6 +12,7 @@ import (
 // db.sealedSettings (the key rotation re-seals only those, then deletes the old key), and then the count. Values that
 // never reach the database count too (the mail OAuth state in a URL).
 func TestPlacesThatSealAreKnown(t *testing.T) {
+	t.Parallel()
 	want := map[string]int{
 		// the manager's secret.key
 		"internal/assistant/service.go":                              2, // its box; and reg.Seal(), which closes the kernel's registry and holds no key
@@ -67,23 +67,18 @@ func TestPlacesThatSealAreKnown(t *testing.T) {
 	}
 	lineComment := regexp.MustCompile(`(?m)^\s*//.*$`) // comments may name them freely
 	seal := regexp.MustCompile(`\.Seal\(|[sS]ealKey\(|\.encrypt\(|SealWith(AAD)?\(|secretkey\.New`)
+	// Each alternative of seal holds one of these, and looking for them takes a hundredth of the time.
+	sealWords := mentions(".Seal(", "ealKey(", ".encrypt(", "SealWith", "secretkey.New")
 	got := map[string]int{}
 	root := filepath.Join("..", "..")
 	for _, dir := range []string{"internal", "cmd", "extensions"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			rel, _ := filepath.Rel(root, path)
+		err := sourceScan{root: filepath.Join(root, dir), holds: sealWords}.each(func(f scannedFile) error {
+			rel, _ := filepath.Rel(root, f.path)
 			rel = filepath.ToSlash(rel)
 			if strings.HasPrefix(rel, "internal/secretkey/") {
 				return nil
 			}
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			if n := len(seal.FindAllIndex(lineComment.ReplaceAll(b, nil), -1)); n > 0 {
+			if n := len(seal.FindAllIndex(lineComment.ReplaceAll(f.src, nil), -1)); n > 0 {
 				got[rel] = n
 			}
 			return nil

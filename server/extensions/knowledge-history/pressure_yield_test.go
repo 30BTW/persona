@@ -171,6 +171,7 @@ func TestPressureL1StretchesIntervalAndRecovers(t *testing.T) {
 }
 
 func TestPressureL2YieldsInBoundedStepsNeverStopsAndAutoResumes(t *testing.T) {
+	t.Parallel()
 	src := &fakeHistory{
 		chats: []history.HistoryChat{
 			{ID: "c1", Kind: "dm", Estimate: 30},

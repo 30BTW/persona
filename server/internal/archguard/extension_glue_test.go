@@ -295,6 +295,7 @@ func scanExtensionPackage(t *testing.T, root, pkg string) extensionGlue {
 }
 
 func TestExtensionGlueOnlyShrinks(t *testing.T) {
+	t.Parallel()
 	mergeBase := domainMergeBase(t)
 	root := filepath.Join(serverDir, "internal")
 	modapi := scanExtensionPackage(t, root, "modapi")
@@ -677,6 +678,7 @@ func frozenContracts(t *testing.T, name string, permittedAdditions ...[]string) 
 }
 
 func TestExtensionGlueBusinessContracts(t *testing.T) {
+	t.Parallel()
 	ids := businessIDs(t)
 	tree := newSourceTree(nil)
 	var rows []string

@@ -322,6 +322,7 @@ func executionUntypedMaps(file *ast.File) []token.Pos {
 }
 
 func TestExecutionDomainsKeepPayloadsTyped(t *testing.T) {
+	t.Parallel()
 	for _, f := range serverGoFiles(t) {
 		if f.test || !(strictExecutionDomain(f.pkg) || taskWorkspaceLocalExecutor(f.pkg)) {
 			continue

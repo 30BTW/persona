@@ -27,10 +27,24 @@ var counted = []string{"app-exported-record", "app-named-primitive", "app-lifecy
 // are counted: declaring adapter is no way around that count either, and a new adapter starts at zero.
 func Ratchets(pkgs []*Pkg, idx Index) ([]Count, error) {
 	var out []Count
+	countedLayer := func(l string) bool {
+		return l == layerAdapter || l == undeclared || l == layerApp || l == layerSeam || l == layerLibrary
+	}
+	var files []*File
+	for _, p := range pkgs {
+		for _, f := range p.Files {
+			if !f.Test && countedLayer(idx.layer(p.Path)) {
+				files = append(files, f)
+			}
+		}
+	}
+	if err := parseAll(files); err != nil {
+		return nil, err
+	}
 	for _, p := range pkgs {
 		l := idx.layer(p.Path)
 		adapter := l == layerAdapter
-		if !adapter && l != undeclared && l != layerApp && l != layerSeam && l != layerLibrary {
+		if !countedLayer(l) {
 			continue
 		}
 		records := !adapter && !under(p.Rel, "internal/db") && !under(p.Rel, "internal/prompts") && !idx.contracts[p.Path]
@@ -41,9 +55,6 @@ func Ratchets(pkgs []*Pkg, idx Index) ([]Count, error) {
 		for _, f := range p.Files {
 			if f.Test {
 				continue
-			}
-			if err := f.parse(); err != nil {
-				return nil, err
 			}
 			imports := idx.imports(f)
 			ast.Inspect(f.ast, func(n ast.Node) bool {

@@ -122,6 +122,7 @@ func TestHistoryDeepCursorSurvivesRepeatedRestarts(t *testing.T) {
 }
 
 func TestHistoryRetryStalls(t *testing.T) {
+	t.Parallel()
 	for name, estimate := range map[string]int64{"constant": 7, "chat_mode_unknown": 0, "increasing": 1} {
 		t.Run(name, func(t *testing.T) {
 			ht := retryFixture(t, "a")
@@ -270,6 +271,7 @@ func TestHistoryRetryCheckpointBytes(t *testing.T) {
 }
 
 func TestHistoryMissingTopicMetadataWaitsForRequeue(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"unknown-newest-topic", "local_gap"} {
 		t.Run(reason, func(t *testing.T) {
 			ht, w, st := proofFixture(t)

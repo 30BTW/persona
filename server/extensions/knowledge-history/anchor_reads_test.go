@@ -492,6 +492,7 @@ func TestUnreadableCachedImplicitMine(t *testing.T) {
 }
 
 func TestUnreadableRefreshAnchorGuardsAndImplicitMine(t *testing.T) {
+	t.Parallel()
 	t.Run("bot_chat_ignore_bot_senders", func(t *testing.T) {
 		ht, w, st := proofFixture(t)
 		w.chat.Bot, w.need.IgnoreBotSenders = true, true
@@ -581,6 +582,7 @@ func TestUnreadableRefreshAnchorGuardsAndImplicitMine(t *testing.T) {
 }
 
 func TestUnreadableAnchorHitsPreserveOwnerReacted(t *testing.T) {
+	t.Parallel()
 	for _, cached := range []bool{false, true} {
 		name := "refresh"
 		if cached {

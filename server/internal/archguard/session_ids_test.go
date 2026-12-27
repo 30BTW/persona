@@ -35,6 +35,7 @@ var hubSessionTables = map[string]string{"nodeActions": "nodeAction"}
 // session.fork, session.clear, session.modes (a launcher switch's pick), panes.agent or a message with apply_switch
 // (which carries the switch out) without asking fails here, as does a table no function is said to send.
 func TestHubAsksTheManagerBeforeAnyNewSession(t *testing.T) {
+	t.Parallel()
 	funcs := parsePackageFuncs(t, filepath.Join("..", "hub"))
 	sends, tables := hubSessionSends(t, filepath.Join("..", "hub"))
 	if t.Logf("sent by %v; tables %v", sends, tables); len(sends) == 0 {
@@ -74,6 +75,7 @@ var waitingRowSenders = map[string][]string{
 
 // TestAWaitingRowsFirstMessageIsAnOwnersStart: see waitingRowSenders.
 func TestAWaitingRowsFirstMessageIsAnOwnersStart(t *testing.T) {
+	t.Parallel()
 	for _, name := range slices.Sorted(maps.Keys(waitingRowSenders)) {
 		dir, fn, _ := strings.Cut(name, ".")
 		f, ok := parsePackageFuncs(t, filepath.Join("..", dir))[fn]
@@ -142,7 +144,10 @@ func TestOnlyAWaitingRowsMessageIsAFirstMessage(t *testing.T) {
 // tables naming one.
 func hubSessionSends(t *testing.T, dir string) (sends, tables []string) {
 	t.Helper()
-	consts := wireConstantsOnce(t)
+	consts, err := wireConstantsOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
 	makes := func(e ast.Expr) bool {
 		switch x := e.(type) {
 		case *ast.BasicLit:
@@ -195,24 +200,20 @@ func hubSessionSends(t *testing.T, dir string) (sends, tables []string) {
 }
 
 // wireConstantsOnce is wireConstants, read once.
-var wireConstantsOnce = func() func(*testing.T) map[string]string {
-	var once sync.Once
-	var consts map[string]string
-	return func(t *testing.T) map[string]string {
-		once.Do(func() { consts = wireConstants(t) })
-		return consts
-	}
-}()
+var wireConstantsOnce = sync.OnceValues(wireConstants)
 
 // wireConstants are the string constants of the packages naming the node's methods, by name, as quoted literals.
-func wireConstants(t *testing.T) map[string]string {
-	t.Helper()
+func wireConstants() (map[string]string, error) {
 	out := map[string]string{}
 	for _, pkg := range []string{"nodeproto", "devicewire", "proto", "assistantwire"} {
-		for _, path := range nonTestGoFiles(t, filepath.Join("..", pkg)) {
+		paths, err := nonTestGoFilesIn(filepath.Join("..", pkg))
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range paths {
 			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 			if err != nil {
-				t.Fatal(err)
+				return nil, err
 			}
 			for _, d := range file.Decls {
 				if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.CONST {
@@ -230,17 +231,22 @@ func wireConstants(t *testing.T) map[string]string {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // nonTestGoFiles are dir's Go files, tests left out.
 func nonTestGoFiles(t *testing.T, dir string) []string {
 	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	paths, err := nonTestGoFilesIn(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return slices.DeleteFunc(paths, func(p string) bool { return strings.HasSuffix(p, "_test.go") })
+	return paths
+}
+
+func nonTestGoFilesIn(dir string) ([]string, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	return slices.DeleteFunc(paths, func(p string) bool { return strings.HasSuffix(p, "_test.go") }), err
 }
 
 // nodeIDMints are the node's functions that make an id (newUUID, or a Codex thread its app-server starts:
@@ -297,6 +303,7 @@ var nodeIDMints = map[string]string{
 
 // TestEveryIDTheNodeMakesIsListed: see nodeIDMints.
 func TestEveryIDTheNodeMakesIsListed(t *testing.T) {
+	t.Parallel()
 	found := nodeIDMakers(t, filepath.Join("..", "node"))
 	for _, name := range found {
 		if nodeIDMints[name] == "" {
@@ -390,6 +397,7 @@ var switchClocks = []struct{ dir, fn, wait, adds string }{
 // session.send): the hub's wait covers them as long as the node takes the message up within it, and a node lists the
 // switch as picked meanwhile however long. A clock added to those functions, or changed, fails here until named.
 func TestAnOwnersSwitchIsUnderWayWhileItsSessionMayCome(t *testing.T) {
+	t.Parallel()
 	found := append(freshClocks(t, "hub", "send.go", func(fn string) bool { return fn == "sendMessageOnce" }),
 		freshClocks(t, "node", "engine_switch.go", func(string) bool { return true })...)
 	var named []string

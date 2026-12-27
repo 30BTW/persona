@@ -33,6 +33,7 @@ var (
 )
 
 func TestAssistantShardTags(t *testing.T) {
+	t.Parallel()
 	names, err := filepath.Glob(filepath.Join("..", "assistant", "*.go"))
 	if err != nil || len(names) == 0 {
 		t.Fatalf("no files in internal/assistant: %v", err)

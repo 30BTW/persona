@@ -296,6 +296,7 @@ func TestHistoryAnchorsPoisonedLegacyCursorSelfHealsBeforeRequest(t *testing.T) 
 }
 
 func TestHistoryAnchorsAdaptiveSplitAtOversizedCursorAndRejections(t *testing.T) {
+	t.Parallel()
 	since := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	until := time.Date(2026, 4, 9, 23, 59, 59, 0, time.UTC) // 40 days: bisect rather than month-first
 	hitAt := time.Date(2026, 3, 20, 12, 0, 0, 0, time.UTC)
@@ -504,6 +505,7 @@ func TestHistoryAnchorDedupeAndYearAggregate(t *testing.T) {
 }
 
 func TestHistoryUnreadableChatWritesDuplicateSearchHitsOnce(t *testing.T) {
+	t.Parallel()
 	msgs := historyConv("gone", 200, recentStart(200, time.Hour), time.Hour)
 	m := msgs[120]
 	src := &fakeHistory{

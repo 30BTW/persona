@@ -70,6 +70,7 @@ func TestHistoryBackwardIgnoresBotMentionsButKeepsHumanAndMineContext(t *testing
 // nor written. The human search hit at 300 (sender_type=user) keeps its ±8 window [292,308], the
 // owner anchor at 600 keeps its ±50 mine window [550,650], and the bot message at 610 inside it stays.
 func TestHistoryPositionalBotSearchAnchorRejudgedFromAroundPage(t *testing.T) {
+	t.Parallel()
 	const n = 700
 	step := 10 * time.Minute
 	start := recentStart(n, step)
@@ -373,6 +374,7 @@ func TestHistoryPositionalCoexistingBotAndHumanAnchorsNarrowBotPage(t *testing.T
 // and zero mention context spans. Direct named mentions (including messages carrying both Mentioned
 // and MentionedAll), pages that omit mention flags (fail open), and owner Mine anchors stay intact.
 func TestHistoryPositionalIncludeAllFalseDropsAtAllSearchAnchor(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		mentionCtx int

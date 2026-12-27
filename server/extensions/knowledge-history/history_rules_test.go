@@ -84,6 +84,7 @@ func TestHistoryIndependentRulesBackwardMentionWindows(t *testing.T) {
 // The positional (search-anchors) path applies the mentions rule's own context span to mention-only anchors: a
 // mention at 200 with ±8 keeps [192,208], alongside the owner window [550,650] around the owner at 600 (±50).
 func TestHistoryIndependentRulesPositionalMentionWindow(t *testing.T) {
+	t.Parallel()
 	const n = 700
 	step := 10 * time.Minute
 	start := recentStart(n, step)

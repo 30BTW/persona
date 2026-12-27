@@ -288,6 +288,7 @@ func nodeGlobalsProblems(counts, limits, baseCounts, baseLimits map[string]int) 
 }
 
 func TestNodeGlobalsOnlyShrinks(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(serverDir, "internal", "node")
 	files, sub := readRootGoFiles(t, dir), readHostWidthFiles(t, dir)
 	counts, fields, problems := countNodeGlobals(files, sub)

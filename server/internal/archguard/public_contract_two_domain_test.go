@@ -538,6 +538,7 @@ func twoDomainProblems(root fs.FS, current publicContracts, legacy, registered, 
 }
 
 func TestPublicContractTwoDomains(t *testing.T) {
+	t.Parallel()
 	root := os.DirFS(filepath.Join(serverDir, ".."))
 	replacements := readList(t, "contract_replacements.txt")
 	frozen := frozenContracts(t, "public_contract.txt", replacementSuccessorRows(replacements))

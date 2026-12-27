@@ -619,6 +619,7 @@ func judgeAssistantRoot(now assistantRootTree, lists assistantRootLists, base *a
 // TestAssistantRootOnlyShrinks holds the root package to its baseline (judgeAssistantRoot). With
 // ASSISTANT_ROOT_UPDATE set it first lowers the baseline to the counts now, never raising one.
 func TestAssistantRootOnlyShrinks(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(serverDir, filepath.FromSlash(assistantRootPkg))
 	now, err := measureAssistantRoot(readRootGoFiles(t, dir))
 	if err != nil {

@@ -120,6 +120,7 @@ func TestReapInheritedRunsBeforeAnyChildStarts(t *testing.T) {
 // whatever name the file imports osproc (an alias or a dot import), in a package-level func literal, or taken as a
 // value; only a plain osproc.ReapInherited() call in a listed function passes, the shape the test above checks.
 func TestEveryReapInheritedCallSiteIsPinned(t *testing.T) {
+	t.Parallel()
 	pinned := map[string]bool{}
 	for _, s := range reapSites {
 		pinned[s.file+" "+s.fn] = true

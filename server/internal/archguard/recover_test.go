@@ -86,6 +86,7 @@ func (l siteList) message(what, why, fix string) string {
 }
 
 func TestRecoverOnlyAtListedSites(t *testing.T) {
+	t.Parallel()
 	found := scanSites(t, serverDir, []byte("recover"), callsRecover)
 	for _, p := range recoverSites.judge(found, readSites(t, recoverSites)) {
 		t.Error(p)
@@ -93,6 +94,7 @@ func TestRecoverOnlyAtListedSites(t *testing.T) {
 }
 
 func TestCatchOnlyAtListedSites(t *testing.T) {
+	t.Parallel()
 	found := scanSites(t, serverDir, []byte("domainkit/defect"), refersToCatch)
 	for _, p := range catchSites.judge(found, readSites(t, catchSites)) {
 		t.Error(p)

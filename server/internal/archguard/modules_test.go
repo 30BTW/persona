@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"go/build"
 	"go/parser"
-	"go/token"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -38,6 +37,7 @@ type goFile struct {
 	test            bool
 	imports         []string
 	mentionsBuiltin bool // A registry method can be called without importing its package.
+	mentionsApply   bool // It names db.ApplyControlledMigration (controlledMigrationName), or holds its name in some text.
 }
 
 // serverGoFiles are the server module's files as scanGoFiles reads them. Several guards read the whole module, which does
@@ -66,35 +66,20 @@ func scanGoFiles(t *testing.T, root string) []goFile {
 
 func readGoFiles(root string) ([]goFile, error) {
 	var out []goFile
-	fset := token.NewFileSet()
 	extensions := filepath.Join(root, "extensions") + string(filepath.Separator)
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if path != root && !strings.HasPrefix(path, extensions) && (name == "testdata" || name == "vendor" ||
-				name == "node_modules" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(name, ".go") {
-			return nil
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		f, err := parser.ParseFile(fset, path, src, parser.ImportsOnly)
-		if err != nil {
-			return err
-		}
-		dir, _ := filepath.Rel(root, filepath.Dir(path))
+	err := sourceScan{root: root, tests: true, mode: parser.ImportsOnly,
+		skip: func(path string, d fs.DirEntry) bool {
+			name := d.Name()
+			return path != root && !strings.HasPrefix(path, extensions) && (name == "testdata" || name == "vendor" ||
+				name == "node_modules" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_"))
+		},
+	}.each(func(f scannedFile) error {
+		dir, _ := filepath.Rel(root, filepath.Dir(f.path))
+		name := filepath.Base(f.path)
 		g := goFile{pkg: filepath.ToSlash(dir), name: name, test: strings.HasSuffix(name, "_test.go")}
-		g.mentionsBuiltin = bytes.Contains(src, []byte("Builtin"))
-		for _, imp := range f.Imports {
+		g.mentionsBuiltin = bytes.Contains(f.src, []byte("Builtin"))
+		g.mentionsApply = bytes.Contains(f.src, []byte(controlledMigrationName))
+		for _, imp := range f.ast.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)
 			g.imports = append(g.imports, p)
 		}
@@ -154,6 +139,7 @@ func TestStandardExtensionImports(t *testing.T) {
 
 // A successful build can still pull an omitted module in through an indirect host import.
 func TestTrimmedCommandsExcludeOptionalPackages(t *testing.T) {
+	t.Parallel()
 	github := []string{"extensions/github", "internal/modules/github", "internal/extmgr/githubport"}
 	lark := []string{"extensions/lark", "internal/modules/lark"}
 	engines := []string{"extensions/engines-extra", "internal/modules/engines-extra"}
@@ -173,6 +159,7 @@ func TestTrimmedCommandsExcludeOptionalPackages(t *testing.T) {
 		"persona_core_only":                 slices.Concat(engines, github, lark, mail, imessage, history, computeruse),
 	} {
 		t.Run(tag, func(t *testing.T) {
+			t.Parallel()
 			cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-tags", tag, "./cmd/...")
 			cmd.Dir = filepath.Join("..", "..")
 			out, err := cmd.CombinedOutput()
@@ -193,6 +180,7 @@ func TestTrimmedCommandsExcludeOptionalPackages(t *testing.T) {
 // A nested Go module is outside the server's ./... pattern. Check its full
 // test dependency graph offline as well as the direct imports in every build.
 func TestStandardExtensionsArePortable(t *testing.T) {
+	t.Parallel()
 	mods, err := filepath.Glob(filepath.Join("..", "..", "extensions", "*", "go.mod"))
 	if err != nil || len(mods) == 0 {
 		t.Fatalf("find standalone standard extensions: %v, %v", mods, err)
@@ -200,6 +188,7 @@ func TestStandardExtensionsArePortable(t *testing.T) {
 	for _, mod := range mods {
 		dir := filepath.Dir(mod)
 		t.Run(filepath.Base(dir), func(t *testing.T) {
+			t.Parallel()
 			run := func(args ...string) string {
 				t.Helper()
 				cmd := exec.CommandContext(t.Context(), "go", args...)
@@ -547,12 +536,14 @@ func TestStandInsHoldNoModuleCode(t *testing.T) {
 // library, third-party packages, the contracts and the other libraries: no manager, no hub, no node, no module, no
 // store. A module that uses one so reaches no business logic of the core and nothing stateful of it.
 func TestLibrariesAreLeaves(t *testing.T) {
+	t.Parallel()
 	contracts, libraries := readList(t, "contracts.txt"), readList(t, "libraries.txt")
+	graph := serverImportGraph(t)
 	for _, l := range libraries {
 		if slices.Contains(contracts, l) {
 			t.Errorf("testdata/libraries.txt lists %s, which is a contract: delete the line", l)
 		}
-		for _, dep := range goList(t, "{{if not .Standard}}{{.ImportPath}}{{end}}", true, l) {
+		for _, dep := range graph.nonStandardDeps(t, l) {
 			rel, inServer := strings.CutPrefix(dep, modulePath)
 			switch {
 			case dep == importPath(l):

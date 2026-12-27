@@ -158,6 +158,7 @@ func TestHistoryVisibilityExclusionAtEveryAnchorStep(t *testing.T) {
 }
 
 func TestHistoryVisibilityRequeueRechecks(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"manual", "fill"} {
 		t.Run(mode, func(t *testing.T) {
 			ht, _, _ := proofFixture(t)
@@ -197,6 +198,7 @@ func TestHistoryVisibilityRequeueRechecks(t *testing.T) {
 }
 
 func TestHistoryUnreadableRequiresFreshSearchHit(t *testing.T) {
+	t.Parallel()
 	ht, _, _ := proofFixture(t)
 	delete(ht.src.convs, "g")
 	checked := false
@@ -217,6 +219,7 @@ func TestHistoryUnreadableRequiresFreshSearchHit(t *testing.T) {
 }
 
 func TestHistoryDeferredRetryCannotFlushCachedHits(t *testing.T) {
+	t.Parallel()
 	ht, _, _ := proofFixture(t)
 	ht.src.hook = func(n int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
 		if n == 1 {

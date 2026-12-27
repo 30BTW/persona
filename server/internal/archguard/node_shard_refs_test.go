@@ -28,6 +28,7 @@ const (
 )
 
 func TestNodeShardRefs(t *testing.T) {
+	t.Parallel()
 	goodPattern := filepath.Join(serverDir, "..", "server", "internal", "node", "testkit_shard_*_test.go")
 	if matches, err := filepath.Glob(goodPattern); err != nil || len(matches) == 0 {
 		t.Errorf("node-shard-refs's GOOD pattern %s matches no domain testkit: point it at the real consuming domain", goodPattern)

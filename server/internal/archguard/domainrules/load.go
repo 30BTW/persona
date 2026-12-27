@@ -525,17 +525,31 @@ func (t *tree) externalFiles(path, extDir string) ([]*File, error) {
 	return files, nil
 }
 
+// A head is what load reads of a file: its package clause, package comment and imports, and what its text holds.
+type head struct {
+	ast         *ast.File
+	wire, visit bool // File's
+	err         error
+}
+
+func (t *tree) head(rel string) head {
+	src, err := t.read(rel)
+	if err != nil {
+		return head{err: err}
+	}
+	f, err := parser.ParseFile(t.fset, rel, src, parser.ImportsOnly|parser.ParseComments|parser.SkipObjectResolution)
+	return head{ast: f, err: err, wire: strings.Contains(string(src), ".Wire"), visit: strings.Contains(string(src), ") Visit")}
+}
+
 // load reads the files' heads and groups them by directory.
 func (t *tree) load(rels []string) ([]*Pkg, error) {
 	sortStrings(rels)
 	byDir := map[string]*Pkg{}
 	var pkgs []*Pkg
-	for _, rel := range rels {
-		src, err := t.read(rel)
-		if err != nil {
-			return nil, err
-		}
-		f, err := parser.ParseFile(t.fset, rel, src, parser.ImportsOnly|parser.ParseComments|parser.SkipObjectResolution)
+	heads := make([]head, len(rels))
+	atOnce(len(rels), func(i int) { heads[i] = t.head(rels[i]) })
+	for i, rel := range rels {
+		f, err := heads[i].ast, heads[i].err
 		if err != nil {
 			return nil, err
 		}
@@ -560,7 +574,7 @@ func (t *tree) load(rels []string) ([]*Pkg, error) {
 			pkgs = append(pkgs, p)
 		}
 		file := &File{Rel: rel, Test: strings.HasSuffix(rel, "_test.go"), pkg: p,
-			wire: strings.Contains(string(src), ".Wire"), visit: strings.Contains(string(src), ") Visit")}
+			wire: heads[i].wire, visit: heads[i].visit}
 		name := f.Name.Name
 		file.External = file.Test && strings.HasSuffix(name, "_test")
 		if !file.External && p.Name == "" {
@@ -617,25 +631,62 @@ func (t *tree) load(rels []string) ([]*Pkg, error) {
 }
 
 // parse reads f in full, once.
-func (f *File) parse() error {
-	if f.ast != nil {
-		return nil
+func (f *File) parse() error { return parseAll([]*File{f}) }
+
+// parseAll reads files in full, each once, several at a time.
+func parseAll(files []*File) error {
+	var fresh []*File
+	for _, f := range files {
+		if f.ast == nil {
+			fresh = append(fresh, f)
+		}
 	}
+	asts, errs := make([]*ast.File, len(fresh)), make([]error, len(fresh))
+	atOnce(len(fresh), func(i int) {
+		t := fresh[i].pkg.tree
+		var src []byte
+		if src, errs[i] = t.read(fresh[i].Rel); errs[i] == nil {
+			asts[i], errs[i] = parser.ParseFile(t.fset, fresh[i].Rel, src, parser.ParseComments|parser.SkipObjectResolution)
+		}
+	})
+	for i, f := range fresh {
+		if errs[i] != nil {
+			return errs[i]
+		}
+		f.parsed(asts[i])
+	}
+	return nil
+}
+
+// atOnce calls do for 0 to n-1, eight at a time at most, and returns when all are done. do only writes what is its own.
+func atOnce(n int, do func(i int)) {
+	const workers = 8
+	next, done := make(chan int), make(chan struct{})
+	for range min(n, workers) {
+		go func() {
+			for i := range next {
+				do(i)
+			}
+			done <- struct{}{}
+		}()
+	}
+	for i := range n {
+		next <- i
+	}
+	close(next)
+	for range min(n, workers) {
+		<-done
+	}
+}
+
+// parsed keeps a, f in full.
+func (f *File) parsed(a *ast.File) {
 	t := f.pkg.tree
-	src, err := t.read(f.Rel)
-	if err != nil {
-		return err
-	}
-	a, err := parser.ParseFile(t.fset, f.Rel, src, parser.ParseComments|parser.SkipObjectResolution)
-	if err != nil {
-		return err
-	}
 	f.ast = a
 	if len(f.Imports) == 0 && len(a.Imports) > 0 {
 		f.Imports = fileImports(t.fset, a)
 	}
 	t.parsed++
-	return nil
 }
 
 func fileImports(fset *token.FileSet, f *ast.File) []Import {
@@ -656,10 +707,8 @@ func fileImports(fset *token.FileSet, f *ast.File) []Import {
 
 // Full parses every file of p in full and indexes its declarations.
 func (p *Pkg) Full() error {
-	for _, f := range p.Files {
-		if err := f.parse(); err != nil {
-			return err
-		}
+	if err := parseAll(p.Files); err != nil {
+		return err
 	}
 	p.decls = index(p)
 	return nil

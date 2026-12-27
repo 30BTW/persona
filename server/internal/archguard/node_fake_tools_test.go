@@ -262,6 +262,7 @@ func TestNodeFakeToolsGuardCountsHandWrittenScripts(t *testing.T) {
 // internal/node's tests write their fake tools with fakeexe, which makes a program Windows starts too, not as a #! file
 // written by hand (#32726); a file that writes fewer of them by hand lowers its count in the baseline.
 func TestNodeTestsWriteFakeToolsWithFakeexe(t *testing.T) {
+	t.Parallel()
 	handWrittenFakes := map[string]int{}
 	for _, line := range strings.Split(readTestdata(t, "node_hand_written_fakes.txt"), "\n") {
 		if line = strings.TrimSpace(line); line == "" || strings.HasPrefix(line, "#") {

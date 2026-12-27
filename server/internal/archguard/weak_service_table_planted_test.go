@@ -1,8 +1,6 @@
 package archguard
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -162,19 +160,10 @@ func TestWeakSideTableJudgeBlocksNewAndGrowth(t *testing.T) {
 
 // The guard's own pin matches the two real frozen files exactly, proving the baseline is real and the guard passes.
 func TestWeakSideTableFrozenMatchesTree(t *testing.T) {
-	sitesByFile := map[string][]weakServiceSite{}
-	for _, rel := range weakAssistantFiles(t) {
-		src, err := os.ReadFile(filepath.Join(serverDir, filepath.FromSlash(rel)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		sites, err := weakServiceSites(rel, src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(sites) > 0 {
-			sitesByFile[rel] = sites
-		}
+	t.Parallel()
+	sitesByFile, err := weakAssistantSites()
+	if err != nil {
+		t.Fatal(err)
 	}
 	if problems := weakSideTableProblems(sitesByFile); len(problems) != 0 {
 		t.Fatalf("the pinned freeze does not match the tree: %v", problems)

@@ -94,6 +94,8 @@ func TestIMAPReadRecovery(t *testing.T) {
 						}
 						if n == 2 {
 							fmt.Fprint(peer, "* 2 FETCH (UID 2 BODYSTRUCTURE NIL)\r\n")
+							// The client hangs up on it. Closing first can make it see a lost connection instead.
+							_, _ = io.Copy(io.Discard, peer)
 							return
 						}
 						if strings.Contains(line, "BODYSTRUCTURE") != (n == 4) || !strings.Contains(line, "BODY.PEEK") {

@@ -3,14 +3,15 @@ package archguard
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"go/types"
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -96,6 +97,7 @@ func contractSet(module string, entries []string) map[string]bool {
 }
 
 func TestDomainTyped(t *testing.T) {
+	t.Parallel()
 	start := time.Now()
 	lists, err := domainrules.ReadLists("testdata")
 	if err != nil {
@@ -163,6 +165,13 @@ func TestDomainTyped(t *testing.T) {
 			files = append(files, filepath.Join(l.Dir, f))
 		}
 		units = append(units, typedUnit{path: path, layer: layers[path], files: files})
+	}
+	judged := map[string]bool{}
+	for _, path := range targets {
+		judged[path] = true
+	}
+	if _, err := sourceTypes.load(listed, judged); err != nil {
+		t.Fatal(err)
 	}
 	findings, checked, err := typedCheck(units, strict, layers, contracts, listed)
 	if err != nil {
@@ -433,77 +442,66 @@ func TestDomainTypedVisitorCandidates(t *testing.T) {
 	}
 }
 
-// typedCheck type-checks each unit from source, against the types of the listed packages it imports, and runs the
-// rules over it; layers is the layer each package of the tree declares, and contracts is the set of contract package
-// import paths from contracts.txt. It returns the findings and the number of files checked.
+// typedCheck runs the rules over each unit: a listed package as sourceTypes loaded it, one go list does not know (a
+// planted one) type-checked here against the types of the packages it imports. layers is the layer each package of the
+// tree declares, and contracts is the set of contract package import paths from contracts.txt. It returns the findings
+// and the number of files checked.
 func typedCheck(units []typedUnit, strict map[string]bool, layers map[string]string, contracts map[string]bool,
 	listed map[string]listedPkg) ([]typedFinding, int, error) {
-	fset := token.NewFileSet()
-	loaded, err := sourceTypes.load(listed)
+	loaded, err := sourceTypes.load(listed, nil)
 	if err != nil {
 		return nil, 0, err
 	}
-	imp := unitImporter{listed: listed, checked: map[string]*types.Package{}, loaded: loaded}
-	type checkedUnit struct {
-		unit   typedUnit
-		parsed []*ast.File
-		pkg    *types.Package
-		info   *types.Info
-	}
-	checked := make([]checkedUnit, 0, len(units))
+	imp := unitImporter{planted: map[string]*sourcePkg{}, loaded: loaded}
+	checked := make([]*sourcePkg, 0, len(units))
 	files := 0
 	for _, u := range units {
-		var parsed []*ast.File
-		for _, name := range u.files {
-			src, err := os.ReadFile(name)
-			if err != nil {
-				return nil, 0, err
+		p := loaded.pkgs[u.path]
+		if _, known := listed[u.path]; !known {
+			p = &sourcePkg{info: newTypesInfo()}
+			p.types, p.files, p.err = checkSource(sourceTypes.fset, listedPkg{ImportPath: u.path, GoFiles: u.files}, imp, p.info)
+			if p.err != nil {
+				return nil, 0, fmt.Errorf("type-checking %s: %v", u.path, p.err)
 			}
-			f, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution|parser.ParseComments)
-			if err != nil {
-				return nil, 0, err
-			}
-			parsed = append(parsed, f)
+			imp.planted[u.path] = p
+		} else if p.info == nil {
+			return nil, 0, fmt.Errorf("%s was loaded without its syntax", u.path)
 		}
-		info := &types.Info{
-			Types:     map[ast.Expr]types.TypeAndValue{},
-			Defs:      map[*ast.Ident]types.Object{},
-			Uses:      map[*ast.Ident]types.Object{},
-			Instances: map[*ast.Ident]types.Instance{},
-		}
-		conf := types.Config{Importer: imp}
-		pkg, err := conf.Check(u.path, fset, parsed, info)
-		if err != nil {
-			return nil, 0, fmt.Errorf("type-checking %s: %v", u.path, err)
-		}
-		files += len(parsed)
-		imp.checked[u.path] = pkg
-		checked = append(checked, checkedUnit{unit: u, parsed: parsed, pkg: pkg, info: info})
+		files += len(p.files)
+		checked = append(checked, p)
 	}
 	allVisitors, err := strictVisitors(strict, imp)
 	if err != nil {
 		return nil, 0, err
 	}
-	var findings []typedFinding
-	for _, cu := range checked {
-		c := typedChecks{
-			fset:        fset,
-			unit:        cu.unit,
-			pkg:         cu.pkg,
-			info:        cu.info,
-			strict:      strict,
-			layers:      layers,
-			contracts:   contracts,
-			allVisitors: allVisitors,
-		}
-		c.fail = c.failInterface()
-		for _, f := range cu.parsed {
-			c.file(f)
-		}
-		c.visitors(cu.parsed)
-		c.seamContracts()
-		findings = append(findings, c.findings...)
+	found := make([][]typedFinding, len(units))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
+	for i, p := range checked {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			c := typedChecks{
+				fset:        sourceTypes.fset,
+				unit:        units[i],
+				pkg:         p.types,
+				info:        p.info,
+				strict:      strict,
+				layers:      layers,
+				contracts:   contracts,
+				allVisitors: allVisitors,
+			}
+			c.fail = c.failInterface()
+			for _, f := range p.files {
+				c.file(f)
+			}
+			c.visitors(p.files)
+			c.seamContracts()
+			found[i] = c.findings
+		})
 	}
+	wg.Wait()
+	findings := slices.Concat(found...)
 	slices.SortFunc(findings, func(a, b typedFinding) int {
 		return strings.Compare(a.pos.String()+a.rule+a.msg, b.pos.String()+b.rule+b.msg)
 	})
@@ -532,8 +530,27 @@ func strictVisitors(strict map[string]bool, imp types.Importer) ([]*types.TypeNa
 }
 
 // strictVisitorMethodNames returns the set of method names across every exported *Visitor interface of every strict core.
+// It loads the cores and what they import, no more: the packages to judge are only known once it has answered.
 func strictVisitorMethodNames(strict map[string]bool, listed map[string]listedPkg) (map[string]bool, error) {
-	loaded, err := sourceTypes.load(listed)
+	cores := map[string]listedPkg{}
+	var add func(path string)
+	add = func(path string) {
+		p, ok := listed[path]
+		if _, seen := cores[path]; seen || !ok {
+			return
+		}
+		cores[path] = p
+		for _, imp := range p.Imports {
+			if to, ok := p.ImportMap[imp]; ok {
+				imp = to
+			}
+			add(imp)
+		}
+	}
+	for path := range strict {
+		add(path)
+	}
+	loaded, err := sourceTypes.load(cores, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -615,17 +632,16 @@ func containsAnyIdent(src []byte, names map[string]bool) bool {
 	return false
 }
 
-// unitImporter imports a package as it was loaded, or, when go list knows no such package (a planted one), as
-// typedCheck type-checked it from source before: the planted units import one another that way.
+// unitImporter imports a package as it was loaded, or a planted one as typedCheck type-checked it before: the planted
+// units import one another that way.
 type unitImporter struct {
 	loaded  types.Importer
-	listed  map[string]listedPkg
-	checked map[string]*types.Package
+	planted map[string]*sourcePkg
 }
 
 func (u unitImporter) Import(path string) (*types.Package, error) {
-	if _, known := u.listed[path]; !known && u.checked[path] != nil {
-		return u.checked[path], nil
+	if p := u.planted[path]; p != nil {
+		return p.types, nil
 	}
 	return u.loaded.Import(path)
 }

@@ -5,12 +5,11 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
-	"os"
+	"maps"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 )
 
@@ -39,31 +38,18 @@ var listenAllowed = map[string]string{
 // Every listener in the server module's production code comes from osproc.Listen or osproc.FileListener. Left out:
 // osproc itself, which makes them, and a package's test helpers (db/dbtest, voice/voicetest), which only tests import.
 func TestListenersComeFromOsproc(t *testing.T) {
+	t.Parallel()
 	used := map[string]bool{}
-	fset := token.NewFileSet()
-	err := filepath.WalkDir(serverDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if name := d.Name(); name == "testdata" || name == "osproc" || name == filepath.Base(filepath.Dir(p))+"test" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
-			return nil
-		}
-		src, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		f, err := parser.ParseFile(fset, p, src, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		rel := serverPath(p)
-		for _, ref := range listenerRefs(f) {
+	names := slices.Concat(slices.Collect(maps.Values(listenFuncs))...)
+	err := sourceScan{root: serverDir, mode: parser.SkipObjectResolution,
+		holds: mentions(slices.Concat(names, listenMethods, listenTypes)...),
+		skip: func(p string, d fs.DirEntry) bool {
+			name := d.Name()
+			return name == "testdata" || name == "osproc" || name == filepath.Base(filepath.Dir(p))+"test"
+		},
+	}.each(func(f scannedFile) error {
+		rel := serverPath(f.path)
+		for _, ref := range listenerRefs(f.ast) {
 			key := rel + " " + ref.name
 			if _, ok := listenAllowed[key]; ok {
 				used[key] = true
@@ -71,12 +57,12 @@ func TestListenersComeFromOsproc(t *testing.T) {
 			}
 			if ref.typ {
 				t.Errorf("%s: %s is net's listener type, which no listener here is (osproc's keep net's to themselves, "+
-					"#7765): use *osproc.TCPListener or *osproc.UnixListener", pos(fset, ref.node), ref.name)
+					"#7765): use *osproc.TCPListener or *osproc.UnixListener", pos(f.fset, ref.node), ref.name)
 				continue
 			}
 			t.Errorf("%s: %s makes a listener whose connections a process started at that moment inherits on macOS: "+
 				"use osproc.Listen or osproc.FileListener (#7765), or list it in listenAllowed with why nothing it "+
-				"makes accepts a connection", pos(fset, ref.node), ref.name)
+				"makes accepts a connection", pos(f.fset, ref.node), ref.name)
 		}
 		return nil
 	})

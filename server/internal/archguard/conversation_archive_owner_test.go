@@ -75,6 +75,7 @@ func conversationArchiveUses(f *ast.File) (names bool, editors []string) {
 }
 
 func TestConversationArchiveHasOneOwner(t *testing.T) {
+	t.Parallel()
 	readers, editors, owned := map[string]bool{}, map[string]bool{}, false
 	err := filepath.WalkDir(serverDir, func(file string, d fs.DirEntry, err error) error {
 		if err != nil {

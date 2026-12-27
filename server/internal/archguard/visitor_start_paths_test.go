@@ -83,6 +83,7 @@ var visitorRefusals = map[string][2]string{
 var visitorDecisions = []string{"WithVisitor", "DMVisitor", "placementTaskKey", "startFromKey"}
 
 func TestEveryStartPathSaysWhoseTreeItIsIn(t *testing.T) {
+	t.Parallel()
 	funcs, entries := startPaths(t)
 	var missing []string
 	for _, name := range entries {

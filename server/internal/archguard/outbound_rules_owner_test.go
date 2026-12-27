@@ -137,6 +137,7 @@ func receiverName(fn *ast.FuncDecl) string {
 }
 
 func TestOutboundRulesStayWithTheirOwners(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob(filepath.Join(serverDir, "internal", "assistant", "*.go"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no files in internal/assistant: %v", err)

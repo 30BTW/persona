@@ -67,6 +67,7 @@ var sourceTypes = sourceLoader{}
 
 type sourceLoader struct {
 	mu   sync.Mutex
+	fset *token.FileSet
 	pkgs map[string]*sourcePkg
 }
 
@@ -74,6 +75,10 @@ type sourcePkg struct {
 	done  chan struct{} // closed once types or err is set
 	types *types.Package
 	err   error
+	// The syntax of one of this repository's own packages and what go/types says of it, for the rules that read code
+	// (typedCheck); nil when load was told to leave them out.
+	files []*ast.File
+	info  *types.Info
 }
 
 // errImportsBroken is the error of a package that is fine itself, as far as anybody can tell.
@@ -81,9 +86,16 @@ var errImportsBroken = errors.New("it imports a package that does not type-check
 
 // load type-checks the listed packages and returns an importer of them. It fails, naming the packages, when any of them
 // does not type-check: a guard must not judge by half the types.
-func (l *sourceLoader) load(listed map[string]listedPkg) (types.Importer, error) {
+//
+// It keeps the syntax of this repository's packages too, of all of them when judged is nil. Those of the whole server
+// take gigabytes, so the one caller that loads it (TestDomainTyped) names in judged the packages it reads; whatever
+// was loaded before it has its syntax already, and nobody reads the syntax of the rest.
+func (l *sourceLoader) load(listed map[string]listedPkg, judged map[string]bool) (sourceImporter, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.fset == nil {
+		l.fset = token.NewFileSet()
+	}
 	pkgs := maps.Clone(l.pkgs)
 	if pkgs == nil {
 		pkgs = map[string]*sourcePkg{"unsafe": {done: make(chan struct{}), types: types.Unsafe}}
@@ -96,7 +108,7 @@ func (l *sourceLoader) load(listed map[string]listedPkg) (types.Importer, error)
 			fresh = append(fresh, path)
 		}
 	}
-	fset, slots := token.NewFileSet(), make(chan struct{}, runtime.GOMAXPROCS(0))
+	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
 	var wg sync.WaitGroup
 	for _, path := range fresh {
 		wg.Go(func() {
@@ -113,7 +125,13 @@ func (l *sourceLoader) load(listed map[string]listedPkg) (types.Importer, error)
 			}
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			p.types, p.err = checkSource(fset, listed[path], imp)
+			if strings.HasPrefix(path, repoModules) && (judged == nil || judged[path]) {
+				p.info = newTypesInfo()
+			}
+			p.types, p.files, p.err = checkSource(l.fset, listed[path], imp, p.info)
+			if p.info == nil {
+				p.files = nil
+			}
 		})
 	}
 	wg.Wait()
@@ -128,13 +146,24 @@ func (l *sourceLoader) load(listed map[string]listedPkg) (types.Importer, error)
 		}
 	}
 	if len(broken) > 0 {
-		return nil, fmt.Errorf("%w\n(%d packages import them)", errors.Join(broken...), importers)
+		return sourceImporter{}, fmt.Errorf("%w\n(%d packages import them)", errors.Join(broken...), importers)
 	}
 	return sourceImporter{pkgs: pkgs}, nil
 }
 
-// checkSource type-checks one package. Its error holds everything found wrong.
-func checkSource(fset *token.FileSet, p listedPkg, imp types.Importer) (*types.Package, error) {
+// newTypesInfo is what the typed rules read of a package's code.
+func newTypesInfo() *types.Info {
+	return &types.Info{
+		Types:     map[ast.Expr]types.TypeAndValue{},
+		Defs:      map[*ast.Ident]types.Object{},
+		Uses:      map[*ast.Ident]types.Object{},
+		Instances: map[*ast.Ident]types.Instance{},
+	}
+}
+
+// checkSource type-checks one package, filling info unless it is nil, and returns its syntax as well. Its error holds
+// everything found wrong.
+func checkSource(fset *token.FileSet, p listedPkg, imp types.Importer, info *types.Info) (*types.Package, []*ast.File, error) {
 	var files []*ast.File
 	var wrong []error
 	for _, name := range p.GoFiles {
@@ -147,18 +176,18 @@ func checkSource(fset *token.FileSet, p listedPkg, imp types.Importer) (*types.P
 	}
 	conf := types.Config{
 		Importer:         imp,
-		IgnoreFuncBodies: !strings.HasPrefix(p.ImportPath, repoModules),
+		IgnoreFuncBodies: info == nil && !strings.HasPrefix(p.ImportPath, repoModules),
 		Sizes:            types.SizesFor("gc", runtime.GOARCH),
 		Error:            func(err error) { wrong = append(wrong, err) },
 	}
 	if p.Module != nil && p.Module.GoVersion != "" {
 		conf.GoVersion = "go" + p.Module.GoVersion
 	}
-	pkg, err := conf.Check(p.ImportPath, fset, files, nil)
+	pkg, err := conf.Check(p.ImportPath, fset, files, info)
 	if err != nil && len(wrong) == 0 {
 		wrong = append(wrong, err)
 	}
-	return pkg, errors.Join(wrong...)
+	return pkg, files, errors.Join(wrong...)
 }
 
 // sourceImporter imports what a sourceLoader has loaded. renamed is go list's ImportMap of the importing package.
@@ -217,14 +246,14 @@ func TestSourceTypesRefuseWhatDoesNotCompile(t *testing.T) {
 			}
 			var l sourceLoader
 			for range 2 {
-				imp, err := l.load(listed)
+				imp, err := l.load(listed, nil)
 				if c.want == "" {
 					if err != nil {
 						t.Fatal(err)
 					}
 					continue
 				}
-				if err == nil || !strings.Contains(err.Error(), c.want) || imp != nil {
+				if err == nil || !strings.Contains(err.Error(), c.want) || imp.pkgs != nil {
 					t.Fatalf("load = %v, %v; want an error with %q and no types", imp, err, c.want)
 				}
 			}

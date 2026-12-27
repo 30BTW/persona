@@ -29,6 +29,7 @@ func TestCursorBatchLimitClampingAndDefaults(t *testing.T) {
 }
 
 func TestCursorBatchCapsActiveSetAtMostTenAndPreservesSingleChatPagination(t *testing.T) {
+	t.Parallel()
 	const totalChats = 25
 	chats := make([]history.HistoryChat, totalChats)
 	convs := make(map[string][]history.SourceMessage, totalChats)
@@ -197,6 +198,7 @@ func TestCursorBatchConfiguredCustomLimitAndWaitingRotation(t *testing.T) {
 }
 
 func TestCursorBatchPreservesRunLastAcrossMultiTurnRegularChats(t *testing.T) {
+	t.Parallel()
 	t.Run("run_last waits until multi-turn regular chats finish even inside a single batch", func(t *testing.T) {
 		// 2 regular chats + 1 run_last chat (total 3 <= 10), each needing 3 turns (60 msgs, 2 pages/turn, 10 msgs/page).
 		// run_last must NEVER be admitted into the batch or read while regular chats still have ready work.

@@ -239,6 +239,7 @@ func (r nodeRefusals) tableMayHold(v string) bool {
 // fails and names nodeRPC; a session-bound one, a delivery alias and one under a reserved prefix pass, since they stay
 // in the switch; the same method registered through nodeRPC from its own file passes; a pending one passes.
 func TestNodeHandleMethodFreeze(t *testing.T) {
+	t.Parallel()
 	i := slices.IndexFunc(centralLists, func(l centralList) bool { return l.id == "node_handle_method" })
 	if i < 0 {
 		t.Fatal("centralLists has no node_handle_method row")
@@ -334,6 +335,7 @@ func parseGo(t *testing.T, src string) *ast.File {
 // registrations excluded from the current build. The legacy nodeRPC adapter
 // validates its dynamic names at init before it calls Bind.
 func TestNodeRPCBindings(t *testing.T) {
+	t.Parallel()
 	tree := newSourceTree(nil)
 	for _, file := range serverGoFiles(t) {
 		if file.test || file.pkg != "internal/node" && !slices.Contains(file.imports, modulePath+"internal/node") {

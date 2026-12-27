@@ -9,6 +9,7 @@ import (
 )
 
 func TestHistoryWidenBackDaysSearchesOlderUnlistedAnchors(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T, dmItemDays *int) (*historyTest, *fakeHistory, history.SourceMessage) {
 		t.Helper()
 		dmMsgs := dailyConv("a", 120)

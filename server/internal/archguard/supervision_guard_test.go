@@ -9,7 +9,6 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,6 +46,10 @@ func supervisionReferences(path string, src []byte) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return supervisionReferencesIn(path, fset, f)
+}
+
+func supervisionReferencesIn(path string, fset *token.FileSet, f *ast.File) ([]string, error) {
 	var refs []string
 	counts := map[string]int{}
 	for _, decl := range f.Decls {
@@ -113,30 +116,18 @@ func supervisionReferences(path string, src []byte) ([]string, error) {
 // not silently become a blanket permission to add a new role check in tests.
 func scanSupervision(root string) ([]string, error) {
 	var refs []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err := sourceScan{root: root, tests: true, mode: parser.SkipObjectResolution,
+		skip: func(path string, d fs.DirEntry) bool {
+			name := d.Name()
+			return path != root && (name == "testdata" || name == "vendor" || name == "node_modules" ||
+				strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_"))
+		},
+	}.each(func(f scannedFile) error {
+		rel, err := filepath.Rel(root, f.path)
 		if err != nil {
 			return err
 		}
-		name := d.Name()
-		if d.IsDir() {
-			if path != root && (name == "testdata" || name == "vendor" || name == "node_modules" ||
-				strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(name, ".go") {
-			return nil
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		found, err := supervisionReferences("internal/assistant/"+filepath.ToSlash(rel), src)
+		found, err := supervisionReferencesIn("internal/assistant/"+filepath.ToSlash(rel), f.fset, f.ast)
 		refs = append(refs, found...)
 		return err
 	})
@@ -156,6 +147,7 @@ func supervisionBaselineGrowth(now, base map[string]string) []string {
 }
 
 func TestSupervisionReferencesOnlyShrink(t *testing.T) {
+	t.Parallel()
 	found, err := scanSupervision(filepath.Join(serverDir, "internal", "assistant"))
 	if err != nil {
 		t.Fatal(err)

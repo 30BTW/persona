@@ -5,10 +5,10 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -56,6 +56,10 @@ func weakServiceSites(path string, src []byte) ([]weakServiceSite, error) {
 	if err != nil {
 		return nil, err
 	}
+	return weakServiceSitesIn(path, fset, f), nil
+}
+
+func weakServiceSitesIn(path string, fset *token.FileSet, f *ast.File) []weakServiceSite {
 	var sites []weakServiceSite
 	add := func(pos token.Pos, kind string) {
 		sites = append(sites, weakServiceSite{path: path, line: fset.Position(pos).Line, kind: kind})
@@ -78,7 +82,7 @@ func weakServiceSites(path string, src []byte) ([]weakServiceSite, error) {
 		}
 		return true
 	})
-	return sites, nil
+	return sites
 }
 
 // isWeakSelector reports sel is weak.<name> (the weak package is imported as weak in these files).
@@ -90,35 +94,21 @@ func isWeakSelector(sel *ast.SelectorExpr, name string) bool {
 	return ok && id.Name == "weak"
 }
 
-// weakAssistantFiles returns the server-relative paths of every non-test .go production file under internal/assistant.
-func weakAssistantFiles(t *testing.T) []string {
-	t.Helper()
-	var files []string
-	root := filepath.Join(serverDir, "internal", "assistant")
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
-			rel, err := filepath.Rel(serverDir, path)
-			if err != nil {
-				return err
-			}
-			files = append(files, filepath.ToSlash(rel))
+// weakAssistantSites are the sites of every non-test .go file under internal/assistant that has any, by the file's path
+// relative to the server module. Both guards of the tree read them, and neither changes them.
+var weakAssistantSites = sync.OnceValues(func() (map[string][]weakServiceSite, error) {
+	sitesByFile := map[string][]weakServiceSite{}
+	err := sourceScan{root: filepath.Join(serverDir, "internal", "assistant"),
+		skip: func(_ string, d fs.DirEntry) bool { return d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".") },
+	}.each(func(f scannedFile) error {
+		rel := serverPath(f.path)
+		if sites := weakServiceSitesIn(rel, f.fset, f.ast); len(sites) > 0 {
+			sitesByFile[rel] = sites
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return files
-}
+	return sitesByFile, err
+})
 
 // weakSideTableProblems judges scanned sites against the frozen exact counts. It is pure so the planted tests can
 // exercise the blocking logic without a worktree.
@@ -152,17 +142,10 @@ func weakSideTableProblems(sitesByFile map[string][]weakServiceSite) []string {
 }
 
 func TestNoNewWeakServiceSideTables(t *testing.T) {
-	sitesByFile := map[string][]weakServiceSite{}
-	for _, rel := range weakAssistantFiles(t) {
-		src, err := os.ReadFile(filepath.Join(serverDir, filepath.FromSlash(rel)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		sites, err := weakServiceSites(rel, src)
-		if err != nil {
-			t.Fatalf("parse %s: %v", rel, err)
-		}
-		sitesByFile[rel] = sites
+	t.Parallel()
+	sitesByFile, err := weakAssistantSites()
+	if err != nil {
+		t.Fatal(err)
 	}
 	if problems := weakSideTableProblems(sitesByFile); len(problems) > 0 {
 		t.Errorf("assistant keeps a shrink-only freeze on Service-keyed weak/global side tables:\n  %s\n"+
