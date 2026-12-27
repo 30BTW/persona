@@ -11,8 +11,8 @@ Place necessary historical text under its module directory and list it below.
 
 | File | Contents |
 | --- | --- |
-| [`22940-acceptance-rereview.md`](22940-acceptance-rereview.md) | Approved delivery-change supervisor re-review workflow and verification boundaries (#22940) |
-| [`22417-result-first-acceptance-design.md`](22417-result-first-acceptance-design.md) | Result-first acceptance card design gate, delivery-change refusal trace, and incumbent-style prototype review boundaries (#22417) |
+| [`assistant/22940-acceptance-rereview.md`](assistant/22940-acceptance-rereview.md) | Approved delivery-change supervisor re-review workflow and verification boundaries (#22940) |
+| [`assistant/22417-result-first-acceptance-design.md`](assistant/22417-result-first-acceptance-design.md) | Result-first acceptance card design gate, delivery-change refusal trace, and incumbent-style prototype review boundaries (#22417) |
 | [`operations/2026-12-10-user-copy-internal-names-28390.md`](operations/2026-12-10-user-copy-internal-names-28390.md) | Every Persona server, iOS and lost-tasks string reworded to drop node, personad and plugin, before and after in each language, what was kept and why, and how older wordings stay recognizable (#28390) |
 | [`operations/2026-12-10-web-copy-persona-server-28457.md`](operations/2026-12-10-web-copy-persona-server-28457.md) | Every web string on the Settings, admin and Computers pages and the entry points that stopped calling the Persona server "hub", before and after in each language, with the names used and what was kept (#28457) |
 | [`operations/2026-12-10-ios-copy-persona-server-28743.md`](operations/2026-12-10-ios-copy-persona-server-28743.md) | Every iPhone, iPad and Apple Watch catalog string that stopped calling the Persona server "hub", before and after in each language, with what was kept (#28743) |
@@ -86,10 +86,10 @@ Place necessary historical text under its module directory and list it below.
 | [`redesign/research/public-direct-ipv6.md`](redesign/research/public-direct-ipv6.md) | Direct public connectivity, IPv6, TLS, and persistent-connection keepalive: research notes |
 | [`redesign/ux.md`](redesign/ux.md) | Interaction and UI specification (shared by both platforms) |
 | [`apple/2026-11-09-ios-idle-energy.md`](apple/2026-11-09-ios-idle-energy.md) | Six synthetic before/after energy-workload windows, single-flight boundaries, lifecycle regressions and preserved Instruments/device acceptance gaps (#1634 / #1633) |
-| [`native-rewind-5878/acceptance.md`](native-rewind-5878/acceptance.md) | Native conversation rewind for Codex and Antigravity in the web app: native runtime runs, browser checks in both themes at large text, and synthetic completion latency (#5878 / #5919) |
-| [`worktree-mark-6644/acceptance.md`](worktree-mark-6644/acceptance.md) | Worktree rows in the By-repository sidebar without the bare branch glyph: web browser and Android Robolectric screenshots in both themes; iOS not captured (#6644 / #6701) |
+| [`web/native-rewind-5878/acceptance.md`](web/native-rewind-5878/acceptance.md) | Native conversation rewind for Codex and Antigravity in the web app: native runtime runs, browser checks in both themes at large text, and synthetic completion latency (#5878 / #5919) |
+| [`web/worktree-mark-6644/acceptance.md`](web/worktree-mark-6644/acceptance.md) | Worktree rows in the By-repository sidebar without the bare branch glyph: web browser and Android Robolectric screenshots in both themes; iOS not captured (#6644 / #6701) |
 
 The [redesign index](redesign/README.md) groups the retained interaction drafts and [research](redesign/research/README.md).
-The [web update evidence](pr-6923-web-update/README.md) records the locations of the original captures.
+The [web update evidence](operations/pr-6923-web-update/README.md) records the locations of the original captures.
 The retained [chat-header prototype](apple/prototypes/chat-topbar.html) is a text-only historical design, not a production screen.
 The retained [HarmonyOS preview notice](harmony/prototype.html) records the retired earlier four-tab layout; see the [current HarmonyOS client guide](../harmony/harmony.md).

@@ -13,7 +13,7 @@ The original images cover the full App and Hub settings in light/dark, wide/narr
 standard/Large text and update/backup/confirmation states, using a synthetic local API.
 They do not establish production update or restoration behavior.
 
-The [recovery review record](../operations/2026-11-16-web-update-review-6923.md)
+The [recovery review record](../2026-11-16-web-update-review-6923.md)
 describes backend reproductions and remaining acceptance boundaries. Later verification
 is bound to its own exact source revision in the PR. Author inspection does not replace
 maintainer review or human visual approval.

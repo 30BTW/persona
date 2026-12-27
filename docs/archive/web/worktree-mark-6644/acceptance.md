@@ -15,3 +15,6 @@ other worktrees are text-only with tree indentation.
 
 iOS simulator screenshots could not be produced on the available Linux machines (no Xcode);
 the iOS change is view-only and covered by `swiftc -parse` plus the same alignment logic.
+
+The original review PNG files were removed from the repository tree under the screenshot
+policy (#9030) and remain in Git history and PR #6701.

@@ -122,7 +122,7 @@ build gate; targeted fault/real-database tests address these findings. The origi
 crash, cancellation and partial-replacement regressions are rerun and preserved.
 For that earlier follow-up, Web source tree `bc453ef2d738f54b53af919951c4f3b95eceb656`
 was unchanged, so the historical 29-image gallery and its checksums described that UI.
-The [evidence record](../pr-6923-web-update/README.md) points to the PR retaining it.
+The [evidence record](pr-6923-web-update/README.md) points to the PR retaining it.
 The successful browser matrix on `e93b21c52` is reused for the unchanged renderer,
 with the new final head/source binding recorded in the PR.
 
