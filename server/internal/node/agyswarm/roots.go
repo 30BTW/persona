@@ -178,7 +178,7 @@ func HasBrainDir(root string) bool {
 
 // HasConversation reports whether root/brain/conversation exists as a real directory (not a symlink).
 func HasConversation(root, conversation string) bool {
-	if root == "" || conversation == "" {
+	if root == "" || !ValidConversationID(conversation) {
 		return false
 	}
 	st, err := os.Lstat(filepath.Join(root, "brain", conversation))
@@ -231,6 +231,9 @@ func PrefixForRoot(def, rootDir, defaultRuntimeID string, visitRuntimes func(yie
 	if rootDir == "" || visitRuntimes == nil {
 		return ""
 	}
+	if sameDir == nil {
+		sameDir = func(a, b string) bool { return a == b }
+	}
 	def = filepath.Clean(def)
 	var prefix string
 	visitRuntimes(func(runtimeID, dataDir, firstSessionID string) bool {
@@ -254,6 +257,12 @@ func PrefixForRoot(def, rootDir, defaultRuntimeID string, visitRuntimes func(yie
 
 // KnownConversationRoot checks extra[start:] under mu for the first root holding conversation.
 func KnownConversationRoot(mu *sync.Mutex, extra *[]string, conversation string, start int) (string, int) {
+	if mu == nil || extra == nil {
+		return "", 0
+	}
+	if start < 0 {
+		start = 0
+	}
 	mu.Lock()
 	total := len(*extra)
 	var roots []string
@@ -284,8 +293,17 @@ func RememberRoot(mu *sync.Mutex, extra *[]string, def, dir string) {
 
 // ValidTranscriptPath reports whether path is empty or lies under def or any discovered extra root.
 func ValidTranscriptPath(def, path string, mu *sync.Mutex, extra *[]string, scan func(), pathUnder func(root, p string) bool) bool {
-	if path == "" || pathUnder(def, path) {
+	if path == "" {
 		return true
+	}
+	if pathUnder == nil {
+		return false
+	}
+	if pathUnder(def, path) {
+		return true
+	}
+	if mu == nil || extra == nil {
+		return false
 	}
 	mu.Lock()
 	known := slices.Clone(*extra)
@@ -314,6 +332,9 @@ func ValidTranscriptPath(def, path string, mu *sync.Mutex, extra *[]string, scan
 
 // WalkProcRoots performs a bounded BFS over a process tree collecting unique Antigravity data roots.
 func WalkProcRoots(ctx context.Context, roots []int, children map[int][]int, maxProcs int, rootOfPID func(int) string) []string {
+	if rootOfPID == nil {
+		return nil
+	}
 	seen := map[int]bool{}
 	queue := slices.Clone(roots)
 	var out []string
@@ -352,7 +373,7 @@ func (g *ScanGate) recordScanLocked(key string, at time.Time, rescan time.Durati
 			var oldestKey string
 			var oldestAt time.Time
 			for k, t := range g.scanned {
-				if oldestKey == "" || t.Before(oldestAt) {
+				if oldestKey == "" || t.Before(oldestAt) || (t.Equal(oldestAt) && k < oldestKey) {
 					oldestKey, oldestAt = k, t
 				}
 			}
