@@ -35,6 +35,9 @@ func (r ClaudeResult) Usage() aiwire.Usage { return r.usage }
 // run's other models it accepts, else Model. A tier alias may be answered by a model that names no Claude family, but
 // only in a run that used none of Claude's: otherwise the answer is one of those, for match to refuse.
 func (r ClaudeResult) Answered(asked string, match func(string) bool) string {
+	if match == nil {
+		return r.model
+	}
 	claude := func(m string) bool { return strings.Contains(strings.ToLower(m), "claude") }
 	alias := slices.Contains([]string{"opus", "sonnet", "haiku", "fable"}, strings.ToLower(proto.TrimModelWindow(asked)))
 	used := r.first(claude) // a Claude model the run used, else Model
@@ -108,6 +111,7 @@ func parseClaudeResultArray(line string) (ClaudeResult, bool) {
 
 func parseClaudeResultJSON(body string) (ClaudeResult, bool) {
 	var r struct {
+		Type       string                     `json:"type"`
 		Result     string                     `json:"result"`
 		IsError    bool                       `json:"is_error"`
 		Subtype    string                     `json:"subtype"`
@@ -115,7 +119,7 @@ func parseClaudeResultJSON(body string) (ClaudeResult, bool) {
 		ModelUsage map[string]json.RawMessage `json:"modelUsage"`
 		Usage      json.RawMessage            `json:"usage"`
 	}
-	if json.Unmarshal([]byte(strings.TrimSpace(body)), &r) != nil || (r.Result == "" && r.Subtype == "" && r.ModelUsage == nil) {
+	if json.Unmarshal([]byte(strings.TrimSpace(body)), &r) != nil || (r.Type != "" && r.Type != "result") || (r.Result == "" && r.Subtype == "" && r.ModelUsage == nil) {
 		return ClaudeResult{}, false
 	}
 	c := ClaudeResult{result: r.Result, subtype: r.Subtype, isError: r.IsError || (r.Subtype != "" && r.Subtype != "success"), millis: r.DurationMS}

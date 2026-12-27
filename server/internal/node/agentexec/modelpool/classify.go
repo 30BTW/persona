@@ -177,7 +177,7 @@ func ParseCodexExecOutput(out string) CodexExecOut {
 func CodexStderrText(out string) string {
 	var lines []string
 	for line := range strings.SplitSeq(textfmt.StripTerminalEscapes(out), "\n") {
-		line = strings.TrimSpace(line)
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "\ufeff"))
 		if line != "" && !json.Valid([]byte(line)) && !ShellStartupNoise(line) {
 			lines = append(lines, line)
 		}
@@ -372,32 +372,12 @@ func (o AgyStreamOut) HasResult() bool { return o.hasResult }
 // ParseAgyStreamOutput parses `agy --output-format stream-json` NDJSON events (as well as single-envelope
 // `--output-format json`).
 func ParseAgyStreamOutput(out string) AgyStreamOut {
-	var res AgyStreamOut
-	for line := range strings.SplitSeq(textfmt.StripTerminalEscapes(out), "\n") {
-		line = strings.TrimSpace(line)
-		i := strings.IndexByte(line, '{')
-		if i < 0 {
-			continue
-		}
-		raw := []byte(line[i:])
-		var env struct {
-			Event string `json:"event"`
-			Init  *struct {
-				Model string `json:"model"`
-			} `json:"init"`
-			Result *struct {
-				Status        string `json:"status"`
-				StopReason    string `json:"stop_reason"`
-				StopReasonAlt string `json:"stopReason"`
-				Response      string `json:"response"`
-				Error         string `json:"error"`
-				Usage         *struct {
-					InputTokens     int `json:"input_tokens"`
-					OutputTokens    int `json:"output_tokens"`
-					CacheReadTokens int `json:"cache_read_tokens"`
-				} `json:"usage"`
-			} `json:"result"`
-			// Flat single-envelope JSON format fallback (e.g. error envelopes printed directly on startup failure).
+	type agyStreamEnv struct {
+		Event string `json:"event"`
+		Init  *struct {
+			Model string `json:"model"`
+		} `json:"init"`
+		Result *struct {
 			Status        string `json:"status"`
 			StopReason    string `json:"stop_reason"`
 			StopReasonAlt string `json:"stopReason"`
@@ -408,8 +388,38 @@ func ParseAgyStreamOutput(out string) AgyStreamOut {
 				OutputTokens    int `json:"output_tokens"`
 				CacheReadTokens int `json:"cache_read_tokens"`
 			} `json:"usage"`
+		} `json:"result"`
+		// Flat single-envelope JSON format fallback (e.g. error envelopes printed directly on startup failure).
+		Status        string `json:"status"`
+		StopReason    string `json:"stop_reason"`
+		StopReasonAlt string `json:"stopReason"`
+		Response      string `json:"response"`
+		Error         string `json:"error"`
+		Usage         *struct {
+			InputTokens     int `json:"input_tokens"`
+			OutputTokens    int `json:"output_tokens"`
+			CacheReadTokens int `json:"cache_read_tokens"`
+		} `json:"usage"`
+	}
+	var res AgyStreamOut
+	for line := range strings.SplitSeq(textfmt.StripTerminalEscapes(out), "\n") {
+		line = strings.TrimSpace(line)
+		var env agyStreamEnv
+		matched := false
+		for i := strings.IndexByte(line, '{'); i >= 0; {
+			var cand agyStreamEnv
+			if json.Unmarshal([]byte(line[i:]), &cand) == nil {
+				env = cand
+				matched = true
+				break
+			}
+			next := strings.IndexByte(line[i+1:], '{')
+			if next < 0 {
+				break
+			}
+			i += 1 + next
 		}
-		if json.Unmarshal(raw, &env) != nil {
+		if !matched {
 			continue
 		}
 		if env.Event == "init" && env.Init != nil && env.Init.Model != "" {
@@ -452,7 +462,7 @@ func ParseAgyStreamOutput(out string) AgyStreamOut {
 // IsAgyStructuredOutputLine reports whether line is a structured JSON object (e.g. NDJSON init, step_update, or result
 // payload from `agy --output-format stream-json`), which must not be matched by interactive OAuth prompt detection.
 func IsAgyStructuredOutputLine(line string) bool {
-	trimmed := strings.TrimSpace(textfmt.StripTerminalEscapes(line))
+	trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(textfmt.StripTerminalEscapes(line)), "\ufeff"))
 	if !strings.HasPrefix(trimmed, "{") {
 		return false
 	}
