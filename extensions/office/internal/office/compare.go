@@ -120,9 +120,12 @@ type comparison struct {
 }
 
 type compareOptions struct {
-	limit, offset   int
-	values          bool
-	revision, sheet string
+	limit, offset       int
+	values              bool
+	revision, sheet     string
+	keys                []int
+	header, afterHeader int
+	moves               bool
 }
 
 var errCompare = errors.New("cannot compare ambiguous or unsupported workbook content")

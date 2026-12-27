@@ -185,6 +185,12 @@
   exact binary floating-point precision. Verify that a replaced workbook
   invalidates the next page even when the visible sample is unchanged.
 
+- Sorting can move a changed record and move its columns independently
+  (#45239). Resolve key columns by header before comparing typed key
+  components. Keep the original and revised coordinates, including a
+  blank field that gains a value. Test duplicate keys on both sides and
+  a key change that must stay a removal plus an addition.
+
 - An Excel error and a string can both display `#DIV/0!` (#43990). Check the saved type and value.
   Put an unrelated cell inside an XML extension between a real error and the next implicit address.
   Verify that both error locations survive and that a text lookalike adds no warning.

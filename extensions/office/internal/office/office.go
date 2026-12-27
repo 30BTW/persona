@@ -32,6 +32,8 @@ const usage = `usage:
   personad office notes <file.pptx> [--slide N [--text]]    locate saved speaker notes without editing
   personad office review <file.docx>                        find saved edits, comments and hidden runs
   personad office compare <old.xlsx> <new.xlsx>             compare saved cells and sheets without editing
+  personad office compare <old.xlsx> <new.xlsx> --sheet NAME --key A,B [--header N] [--after-header N] [--moves]
+                                                           match records by key and columns by text headers
 Writing prints {"file": <absolute path>, …what check says}. Exit 0 ok, 1 failed, 2 usage.`
 
 const maxInputBytes int64 = 64 << 20 // at most 64 MiB for Markdown, JSON or CSV source input
