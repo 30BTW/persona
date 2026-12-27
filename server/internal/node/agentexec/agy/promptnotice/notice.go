@@ -259,15 +259,20 @@ func RenderedStatus(status string) string {
 	}
 }
 
-// PlannerFailure classifies a PLANNER_RESPONSE error step, mirroring map.js plannerFailure.
+// PlannerFailure classifies a PLANNER_RESPONSE without tool calls.
 func PlannerFailure(status, errorText, content string) Failure {
+	return PlannerStepFailure(status, errorText, content, false)
+}
+
+// PlannerStepFailure mirrors map.js plannerFailure, preserving partial output on cancellation.
+func PlannerStepFailure(status, errorText, content string, hasToolCalls bool) Failure {
 	upper := strings.ToUpper(strings.TrimSpace(status))
 	failed := upper == "ERROR" || upper == "CORTEX_STEP_STATUS_ERROR" || errorText != ""
+	if cancelledStatus(upper) && (failed || (strings.TrimSpace(content) == "" && !hasToolCalls)) {
+		return Failure{kind: FailureCancelled}
+	}
 	if !failed {
 		return Failure{}
-	}
-	if cancelledStatus(upper) {
-		return Failure{kind: FailureCancelled}
 	}
 	text := errorText
 	if text == "" {

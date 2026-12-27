@@ -163,7 +163,7 @@ func ExtractUsage(steps []AgyStep) AgyTranscriptUsage {
 	explicitCompact := false
 	for _, step := range steps {
 		typ := stepType(step.typ)
-		if typ == "PLANNER_RESPONSE" && promptnotice.PlannerFailure(step.status, step.error, step.content).Kind() != "" {
+		if typ == "PLANNER_RESPONSE" && promptnotice.PlannerStepFailure(step.status, step.error, step.content, len(step.toolCalls) > 0).Kind() != "" {
 			pairing.ObserveType(typ)
 			continue
 		}

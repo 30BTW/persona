@@ -19,6 +19,8 @@ func TestPlannerFailureClassification(t *testing.T) {
 		{"status error", "ERROR", "", "", Failure{kind: FailureError, text: "Error"}},
 		{"cortex status error with content", "CORTEX_STEP_STATUS_ERROR", "", "generation failed", Failure{kind: FailureError, text: "generation failed"}},
 		{"error field on done", "DONE", "response encountered a generation error", "", Failure{kind: FailureError, text: "response encountered a generation error"}},
+		{"empty cancellation", "CANCELED", "", " \t", Failure{kind: FailureCancelled}},
+		{"cancelled with output", "CANCELLED", "", "partial", Failure{}},
 		{"cancelled status", "CORTEX_STEP_STATUS_CANCELLED", "Cancelled request", "", Failure{kind: FailureCancelled}},
 		{"interrupted text", "ERROR", "The stream was interrupted. Please continue the task you were working on.", "", Failure{kind: FailureInterrupted}},
 		{"normal step", "DONE", "", "Finished.", Failure{}},
@@ -342,6 +344,22 @@ func TestRapidPromptNoticeReadAndIndexInvariants(t *testing.T) {
 			if a == nil || b == nil || a.Err() == nil || b.Err() == nil || a.Err() == b.Err() {
 				rt.Fatalf("input %d match invariant failed: a=%+v b=%+v", i, a, b)
 			}
+		}
+	})
+}
+
+func TestRapidCancelledPlannerFailure(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		status := rapid.SampledFrom([]string{"CANCELLED", " canceled ", "CORTEX_STEP_STATUS_CANCELED", "CORTEX_STEP_STATUS_CANCELLED"}).Draw(t, "status")
+		content := rapid.SampledFrom([]string{"", " \t\n", "partial"}).Draw(t, "content")
+		hasCalls := rapid.Bool().Draw(t, "calls")
+		errText := rapid.SampledFrom([]string{"", "stopped"}).Draw(t, "error")
+		want := Failure{kind: FailureCancelled}
+		if errText == "" && (content == "partial" || hasCalls) {
+			want = Failure{}
+		}
+		if got := PlannerStepFailure(status, errText, content, hasCalls); got != want {
+			t.Fatalf("got %+v, want %+v", got, want)
 		}
 	})
 }
