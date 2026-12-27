@@ -436,4 +436,33 @@ struct ReplyTextTests {
         #expect(kern(s, at: "正") == expected)
         #expect(expected < -0.17) // the negative tracking grows in magnitude with the font
     }
+
+    /// A reply shown Original and Translation draws each translation line with no letter spacing: the visible
+    /// `personaTranslation` and `personaTranslationHeading` themes replace the paragraph theme without applying
+    /// `markdownTracking(.body)`, so the selection highlight, handles and wrapping must match the visible glyphs
+    /// (PR #43613 review). The original heading and body keep their own level's `.kern`.
+    @Test func bilingualTranslationRunsAreUntracked() {
+        let source = [
+            "# Original heading",
+            String(ReplyTranslationText.headingTranslationLine) + "译文标题",
+            "",
+            "Original body paragraph",
+            String(ReplyTranslationText.translationLine) + "译文段落",
+        ].joined(separator: "\n")
+        let s = reply(source)
+        #expect(kern(s, at: "译文标题") == 0)
+        #expect(kern(s, at: "译文段落") == 0)
+        #expect(kern(s, at: "Original heading") == points(.title, look))
+        #expect(kern(s, at: "Original body") == points(.body, look))
+    }
+
+    /// A plain lift mirrors the tracking of the visible view. The user bubble applies `.lineHeight(.body)`; the
+    /// reply-page card title is a `captionStrong` line in secondary ink with no tracking (PR #43613 review), so its
+    /// `.plain(.secondary)` selection keeps `.kern` at zero.
+    @Test func plainKernFollowsTheVisibleView() {
+        let body = ReplyText.Look(.plain(.primary), traits: UITraitCollection(preferredContentSizeCategory: .large))
+        let caption = ReplyText.Look(.plain(.secondary), traits: UITraitCollection(preferredContentSizeCategory: .large))
+        #expect(kern(ReplyText.plain("Your message", look: body), at: "Your message") == points(.body, body))
+        #expect(kern(ReplyText.plain("Page title", look: caption), at: "Page title") == 0)
+    }
 }
