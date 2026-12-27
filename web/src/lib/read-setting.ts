@@ -1,4 +1,4 @@
-// Settings › Hub › Unread › Manual mark as read (#7356): the switch is the hub's (GET/PUT /read-settings), so every browser
+// Settings › Preferences › Notifications › Unread › Manual mark as read (#7356; moved from Hub in #44167): the switch is the hub's (GET/PUT /read-settings), so every browser
 // and app agrees; off unless turned on. lib/manual-read.ts holds the value the store reads; this keeps it in step with
 // the hub. It is not part of the first screen: the store loads it on each hello and asks it to read the switch again.
 // A hub from before the switch answers 404: it is off there and cannot be turned on.

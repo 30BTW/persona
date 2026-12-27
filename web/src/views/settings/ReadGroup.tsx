@@ -1,4 +1,4 @@
-// Settings › Hub › Unread › Manual mark as read (#7356): off unless turned on. The switch is the hub's, so every
+// Settings › Preferences › Notifications › Unread › Manual mark as read (#7356; moved from Hub in #44167): off unless turned on. The switch is the hub's, so every
 // browser and the apps show the same (lib/read-setting.ts); on, opening a conversation or an Agent leaves it Unread
 // until Mark as read.
 import { t } from "../../i18n";

@@ -1,7 +1,9 @@
 // Settings v2 System & Integrations domain pages (#23508 PR 4):
 // - IntegrationsPage: preserves lazy Integrations boundary, split-pane layout, onPageWide reset, and back callbacks.
 // - DevicesPage: integrates paired Devices, DesktopSettings, This Browser (About), and local device preference guidance.
-// - HubPage: integrates HubSettings, HubList, RecoverySettings subpage, and AgentGroup.
+// - HubPage: integrates HubSettings, HubList, and the RecoverySettings subpage.
+//   Workflow board lives once on Capabilities › Agent, and Manual mark as read lives
+//   with the other reading/notification preferences on Preferences › Notifications (#44167).
 import { Suspense, useEffect } from "react";
 import { t } from "../../i18n";
 import { lazyPage } from "../../lib/lazy-page";
@@ -11,8 +13,6 @@ import { Loading, Pill } from "../../ui/atoms";
 import { HubList } from "../Hubs";
 import { About } from "../settings/About";
 import { Devices } from "../settings/Devices";
-import { AgentGroup } from "../settings/AgentGroup";
-import { ReadGroup } from "../settings/ReadGroup";
 import { DesktopSettings } from "../settings/DesktopSettings";
 import { HubSettings } from "../settings/HubSettings";
 import { decodeIntegrationsRoute } from "../settings/integrations/compat/legacy-routes";
@@ -135,8 +135,6 @@ export function HubPage({
     <div data-settings-v2-page="hub">
       <HubSettings onOpenRecovery={onOpenRecovery} />
       <HubList />
-      <AgentGroup />
-      <ReadGroup />
     </div>
   );
 }

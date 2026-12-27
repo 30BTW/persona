@@ -256,19 +256,20 @@ describe("Settings v2 NotificationsPage", () => {
     await act(async () => vi.dynamicImportSettled());
     await flush();
 
-    // Exactly 4 titled cards, zero untitled cards, zero outer footers.
+    // Exactly 5 titled cards, zero untitled cards, zero outer footers.
     const groups = [...host.querySelectorAll<HTMLElement>("[data-group]")];
-    expect(groups).toHaveLength(4);
+    expect(groups).toHaveLength(5);
     const titles = groups.map((g) => g.querySelector("[data-group-title]")?.textContent?.trim());
     expect(titles).toEqual([
       "Browser & Offline",
       "Sound & Quiet Hours",
       "Agent Alerts",
+      "Unread",
       "Message Sources",
     ]);
     expect(host.querySelectorAll("[data-group-footer]")).toHaveLength(0);
 
-    // SSOT right-rail TOC aligns 1:1 with the 4 cards.
+    // SSOT right-rail TOC aligns 1:1 with the 5 cards.
     const rail = host.querySelector('[data-settings-toc="rail"]');
     expect(rail).not.toBeNull();
     const tocItems = [...rail!.querySelectorAll("button")].map((b) => b.textContent?.trim());
@@ -841,13 +842,14 @@ describe("Settings v2 NotificationsPage", () => {
     expect(extGroup).not.toBeNull();
     expect(extGroup.querySelector<HTMLElement>(":scope > .rounded-card")?.style.boxShadow).toContain("var(--accent)");
 
-    // 1:1 right-rail TOC includes Extension alerts alongside the 4 base cards
+    // 1:1 right-rail TOC includes Extension alerts alongside the 5 base cards
     const rail = host.querySelector('[data-settings-toc="rail"]')!;
     const tocItems = [...rail.querySelectorAll("button")].map((b) => b.textContent?.trim());
     expect(tocItems).toEqual([
       t("settings-v2.section_notify_browser"),
       t("settings-v2.section_notify_sound_quiet"),
       t("settings-v2.section_notify_agents"),
+      t("settings-manualread.group"),
       t("settings-notifications.extension_alerts_title"),
       t("settings-v2.section_notify_messages"),
     ]);
@@ -976,13 +978,14 @@ describe("Settings v2 NotificationsPage", () => {
     const decayGroup = host.querySelector<HTMLElement>('[data-settings-group="attention-decay"]')!;
     expect(decayGroup).not.toBeNull();
 
-    // 1:1 right-rail TOC includes Auto-quiet reminders alongside the 4 base cards
+    // 1:1 right-rail TOC includes Auto-quiet reminders alongside the 5 base cards
     const rail = host.querySelector('[data-settings-toc="rail"]')!;
     const tocItems = [...rail.querySelectorAll("button")].map((b) => b.textContent?.trim());
     expect(tocItems).toEqual([
       t("settings-v2.section_notify_browser"),
       t("settings-v2.section_notify_sound_quiet"),
       t("settings-v2.section_notify_agents"),
+      t("settings-manualread.group"),
       t("settings-notifications.decay_title"),
       t("settings-v2.section_notify_messages"),
     ]);

@@ -28,7 +28,6 @@ vi.mock("./settings/IntegrationDetail", async (original) => {
 });
 vi.mock("./settings/SentSettings", () => ({ SentSettings: () => <div data-page="sent" /> }));
 vi.mock("./settings/HubSettings", () => ({ HubSettings: () => <div data-page="hub" /> }));
-vi.mock("./settings/AgentGroup", () => ({ AgentGroup: () => <div data-page="agent-group" /> }));
 
 import { t } from "../i18n";
 import { chooseManager, resetManagerChoice } from "../lib/manager-choice";

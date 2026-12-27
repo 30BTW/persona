@@ -1,4 +1,4 @@
-// Read-only state and subscription for Settings › General › Agent › Workflow board (#2475).
+// Read-only state and subscription for Settings › Capabilities › Agents › Workflow board (#2475; deduped in #44167).
 // Split from workspace-board-setting.ts so Settings write mutations stay off the cold first screen.
 import { useSyncExternalStore } from "react";
 import { api, ApiError } from "./api";

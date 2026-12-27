@@ -243,7 +243,7 @@ export function useNavPages(readInboxBadge = true) {
   const sidePanels = useMemo(() => sidePanelPlaces.map((p) => ({ ...p, ...(slotManager ? { manager: slotManager } : {}) })), [sidePanelPlaces, slotManager]);
   // Colored sidebar icons (#10822): a built-in page's color, an extension's page the one its manifest names; none otherwise
   const colored = useSidebarIconMode() === "colored";
-  // off unless turned on in Settings › General › Agent (#2475); null until the hub answered
+  // off unless turned on in Settings › Capabilities › Agents (#2475); null until the hub answered
   const board = useWorkspaceBoardSetting().enabled;
   const stars = useStarredCount(useStore((s) => s.features.includes("starred_messages")));
   useModuleStates();

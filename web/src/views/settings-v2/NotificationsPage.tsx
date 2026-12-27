@@ -4,7 +4,8 @@
 // 1. Browser & Offline (browser notification permission, always-show, Web Push status/test, MacBook notch)
 // 2. Sound & Quiet Hours (alert sound, urgent calls ring computers, quiet hours schedule)
 // 3. Agent Alerts (when something needs you, when an agent finishes, all-device low-distraction rule + held pushes)
-// 4. Message Sources (lazy-loaded Messages sidebar entry, discovered sources, AI assistants & coding Agents mix)
+// 4. Unread (manual mark as read, synced on the Persona server; moved here from Persona Server in #44167)
+// 5. Message Sources (lazy-loaded Messages sidebar entry, discovered sources, AI assistants & coding Agents mix)
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { formatDate, t } from "../../i18n";
 import { api, errorText, isAbort, onCredentialChange } from "../../lib/api";
@@ -43,6 +44,7 @@ import { Icon } from "../../ui/icons";
 import { HeldPushesDialog } from "../assistant/HeldPushes";
 import { AttentionDecaySettings } from "../settings/AttentionDecaySettings";
 import { ExtensionAlertSettings } from "../settings/ExtensionAlertSettings";
+import { ReadGroup } from "../settings/ReadGroup";
 import {
   Group,
   Pill,
@@ -494,6 +496,8 @@ export function NotificationsPage() {
 
         <LowDistractionRows />
       </Group>
+
+      <ReadGroup />
 
       <AttentionDecaySettings />
 

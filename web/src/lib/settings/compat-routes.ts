@@ -60,7 +60,7 @@ const ANCHORED_CATEGORIES = {
     "sidebar-keep-place",
   ],
   "interface-layout": ["interface-layout"],
-  notifications: ["messages-entry", "messages-sources", "messages-collab", "messages-collab-lark", "messages-collab-lark-template", "messages-agents", "system", "notify-system", "notify-quiet", "done", "attention-decay", "extension-alerts"],
+  notifications: ["messages-entry", "messages-sources", "messages-collab", "messages-collab-lark", "messages-collab-lark-template", "messages-agents", "system", "notify-system", "notify-quiet", "done", "attention-decay", "extension-alerts", "read-group"],
   shortcuts: ["shortcuts-all", "shortcuts-terminal"],
   assistant: ["avatar", "managers"],
   memory: [
@@ -94,7 +94,7 @@ const ANCHORED_CATEGORIES = {
     "settings-model-groups", "model-profiles", "discovered-tools", "settings-discovered-tools", "execution-channels",
     "main-compact-window", "idle-auto-compact", "agy-idle-auto-compact", "idle-release",
   ],
-  agents: ["settings-claude", "settings-codex", "settings-agy", "settings-omp", "settings-grok", "agent-preferences", "agent-open", "agent-default-view", "agent-details", "highlights"],
+  agents: ["settings-claude", "settings-codex", "settings-agy", "settings-omp", "settings-grok", "agent-preferences", "agent-open", "agent-default-view", "agent-details", "workflow-board", "highlights"],
   repositories: ["repositories", "repository-mirror-defaults", "repository-mirror-default-mode", "repository-mirror-default-interval"],
   skills: ["skills", "cli-skills", "saved-prompts", "context-budget", "tools-mcp", "main-tool-surface"],
   integrations: ["integrations"],
@@ -107,6 +107,8 @@ const ANCHORS = new Map<string, SettingsV2Route>([
   ...CATEGORIES.flatMap((category) => ANCHORED_CATEGORIES[category].map(
     (anchor): [string, SettingsV2Route] => [anchor, { category }],
   )),
+  // The old Hub "Agents" card wrapped the workflow board; its group anchor now lands on the row itself.
+  ["agent-group", { category: "agents", anchor: "workflow-board" }],
   ["meetings", RECORDING],
   ["meeting-reminders", RECORDING],
   ["voice-dictation", VOICE],
@@ -151,7 +153,10 @@ export function resolveSettingsV2Route(
   if (selected.category === "integrations" && anchor === "lark") return { ...selected, anchor: "lark-display" };
   // An explicit detail page owns its fragments, including when it reuses a Settings section's name.
   const anchored = anchor === "direction-notes" && taskWorkspace ? TASK_WORKSPACE : ANCHORS.get(anchor);
-  const canMove = !route || LEGACY_SECTION_TABS.has(tab ?? "") ||
-    (selected.category === "hub" && anchor === "about-persona");
+  // about-persona moved out of Hub to General, read-group (Manual mark as read) to Notifications and
+  // workflow-board to Agents (#44167): old /settings/hub#… links still land on the anchor's new owner.
+  const movedFromHub = selected.category === "hub" &&
+    (anchor === "about-persona" || anchor === "read-group" || anchor === "workflow-board" || anchor === "agent-group");
+  const canMove = !route || LEGACY_SECTION_TABS.has(tab ?? "") || movedFromHub;
   return { ...((canMove && anchored) || selected), anchor };
 }

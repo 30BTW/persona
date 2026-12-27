@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // "Workflow board" is off unless turned on (#2475): no sidebar entry and no discovery polling while off, the entry back once
-// Settings › General › Agent turns it on, and a hub that says the board is on (one used before the switch) shows it.
+// Settings › Capabilities › Agents turns it on, and a hub that says the board is on (one used before the switch) shows it.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +12,7 @@ vi.hoisted(() => {
 });
 import { resetManagerChoice, settleRosterDefault } from "../lib/manager-choice";
 import { getWorkspaceBoardSetting, resetWorkspaceBoardSettingForTest } from "../lib/workspace-board-setting";
-import { AgentGroup } from "./settings/AgentGroup";
+import { WorkflowBoardRow } from "./settings/WorkflowBoardRow";
 import { Sidebar } from "./shell/navigation/Sidebar";
 import { WorkspaceBoard } from "./WorkspaceBoard";
 import { CATALOG_POLL_MS } from "../lib/workspace-catalog";
@@ -87,11 +87,11 @@ describe("the workflow board switch", () => {
 
     const open = [...host.querySelectorAll("button")].find((b) => b.textContent === "打开设置")!;
     act(() => open.click());
-    expect(location.pathname + location.search).toBe("/settings?tab=hub");
+    expect(location.pathname + location.search + location.hash).toBe("/settings?tab=agents#workflow-board");
   });
 
-  it("shows the sidebar entry once 设置 › 通用 › Agent turns it on, and keeps the switch on the hub", async () => {
-    act(() => root.render(<><AgentGroup /><Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} /></>));
+  it("shows the sidebar entry once 设置 › 能力 › Agent turns it on, and keeps the switch on the hub", async () => {
+    act(() => root.render(<><WorkflowBoardRow /><Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} /></>));
     await flush();
     const sw = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="工作流看板"]')!;
     expect(sw.getAttribute("aria-checked")).toBe("false");
@@ -140,7 +140,7 @@ describe("when the hub can't give the switch or the board", () => {
   it("a switch read that fails says why with Retry, on the page and in Settings, instead of loading forever", async () => {
     let failing = true;
     stubHub((path) => (path === "/api/v1/workspace-board/settings" && failing ? json({ error: "database is down", code: "internal" }, 500) : undefined));
-    act(() => root.render(<><AgentGroup /><WorkspaceBoard /></>));
+    act(() => root.render(<><WorkflowBoardRow /><WorkspaceBoard /></>));
     await flush();
     expect(host.textContent).not.toContain("正在检查工作流看板状态");
     expect(host.textContent).toContain("无法读取工作流看板状态");
@@ -161,7 +161,7 @@ describe("when the hub can't give the switch or the board", () => {
   it("an older hub (404): one message to update the hub, none of the board's controls, and Settings says the hub lacks the switch", async () => {
     stubHub((path) => (path.startsWith("/api/v1/workspace-board") ? notFound() : undefined));
     settleRosterDefault();
-    act(() => root.render(<><AgentGroup /><WorkspaceBoard /></>));
+    act(() => root.render(<><WorkflowBoardRow /><WorkspaceBoard /></>));
     await flush();
     // what to do once, in the title; the body only says why
     const title = [...host.querySelectorAll("h2")].find((h) => h.textContent === "更新 Persona 服务器以使用工作流看板");
@@ -209,7 +209,7 @@ describe("when the hub can't give the switch or the board", () => {
 
   it("a push after a switch read that failed: Settings offers the switch, and doesn't call the device read-only", async () => {
     stubHub((path) => (path === "/api/v1/workspace-board/settings" ? json({ error: "database is down", code: "internal" }, 500) : undefined));
-    act(() => root.render(<AgentGroup />));
+    act(() => root.render(<WorkflowBoardRow />));
     await flush();
     act(() => settleRosterDefault()); // the roster names the default manager, whose pushes count
     await flush();
@@ -226,7 +226,7 @@ describe("when the hub can't give the switch or the board", () => {
 
   it("a read-only device is still told it is read-only", async () => {
     stubHub((path) => (path === "/api/v1/workspace-board/settings" ? json({ enabled: true, can_write: false }) : undefined));
-    act(() => root.render(<AgentGroup />));
+    act(() => root.render(<WorkflowBoardRow />));
     await flush();
     expect(host.textContent).toContain("只读设备无法修改此设置");
     expect(host.querySelector<HTMLButtonElement>('button[role="switch"]')!.disabled).toBe(true);

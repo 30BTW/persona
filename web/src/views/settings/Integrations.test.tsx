@@ -213,7 +213,6 @@ vi.mock("./SidebarPages", () => ({ SidebarPagesGroup: () => <div data-page="side
 vi.mock("./StartPage", () => ({ StartPageGroup: () => <div data-page="start-page" /> }));
 vi.mock("./AgentSettings", () => ({ AgentSettings: () => <div data-page="agent" /> }));
 vi.mock("./HubSettings", () => ({ HubSettings: () => <div data-page="hub" /> }));
-vi.mock("./AgentGroup", () => ({ AgentGroup: () => <div data-page="agent-group" /> }));
 vi.mock("../../lib/pwa", async (original) => ({ ...(await original<typeof import("../../lib/pwa")>()), useInstall: () => "installed" }));
 
 import { initI18n, t } from "../../i18n";

@@ -1,4 +1,4 @@
-// Settings › General › Agent › Workflow board write helper (#2475).
+// Settings › Capabilities › Agents › Workflow board write helper (#2475; deduped in #44167).
 // Re-exports workspace-board-read.ts so existing callers stay unchanged while the PUT writer stays off the first screen.
 import { api } from "./api";
 import {
