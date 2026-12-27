@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -23,9 +24,82 @@ type CotEvent struct {
 // cotMaxEventBytes is Feishu's single-event content byte ceiling for message_cot appends.
 const cotMaxEventBytes = 4096
 
+var cotLastTimestampMs atomic.Int64
+
+// cotNowMs returns a strictly monotonic Unix millisecond timestamp so consecutive CoT events
+// generated within the same millisecond never tie or move backward.
+func cotNowMs() int64 {
+	now := time.Now().UnixMilli()
+	for {
+		prev := cotLastTimestampMs.Load()
+		next := now
+		if next <= prev {
+			next = prev + 1
+		}
+		if cotLastTimestampMs.CompareAndSwap(prev, next) {
+			return next
+		}
+	}
+}
+
+func cotRawEvent(typ string, content []byte) CotEvent {
+	return CotEvent{Type: typ, Content: string(content), Timestamp: cotNowMs()}
+}
+
 func cotEvent(typ string, content any) CotEvent {
 	b, _ := json.Marshal(content)
-	return CotEvent{Type: typ, Content: string(b), Timestamp: time.Now().UnixMilli()}
+	return cotRawEvent(typ, b)
+}
+
+func cotPrefixLimit(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for backed := 0; cut > 0 && backed < utf8.UTFMax-1 && !utf8.RuneStart(s[cut]); backed++ {
+		cut--
+	}
+	return s[:cut]
+}
+
+// cotTruncateToFit truncates s on a UTF-8 rune boundary and appends suffix so marshal(truncated)
+// fits within limit bytes, returning the marshaled JSON bytes directly.
+func cotTruncateToFit(s, suffix string, limit int, marshal func(string) []byte) []byte {
+	if len(s) <= limit {
+		if b := marshal(s); len(b) <= limit {
+			return b
+		}
+	}
+	valid := strings.ToValidUTF8(cotPrefixLimit(s, limit), "\uFFFD")
+	starts := make([]int, 0, len(valid)+1)
+	for i := range valid {
+		starts = append(starts, i)
+	}
+	starts = append(starts, len(valid))
+
+	activeSuffix := suffix
+	empty := marshal(activeSuffix)
+	if len(empty) > limit && activeSuffix != "…" {
+		activeSuffix = "…"
+		empty = marshal(activeSuffix)
+	}
+	if len(empty) > limit {
+		return marshal("")
+	}
+
+	lo, hi := 0, len(starts)-1
+	best := empty
+	for lo < hi {
+		mid := lo + (hi-lo+1)/2
+		candidate := marshal(valid[:starts[mid]] + activeSuffix)
+		if len(candidate) <= limit {
+			lo = mid
+			best = candidate
+		} else {
+			hi = mid - 1
+		}
+	}
+	return best
 }
 
 // CotRunStarted opens the run without opening a reasoning span yet.
@@ -59,13 +133,18 @@ func CotParagraph(id, text string) []CotEvent {
 }
 
 // CotToolCall is a tool call under paragraph parent. Feishu draws only its title (not its arguments), so what it did
-// goes there; icon is one of bash, write, read, search, task, default.
+// goes there; icon is one of bash, write, read, search, task, default. Overlong titles are truncated on a UTF-8 rune
+// boundary so the serialized TOOL_CALL_START event stays within Feishu's 4096-byte single-event ceiling.
 func CotToolCall(id, parent, name, title, icon string) []CotEvent {
-	start := map[string]string{"toolCallId": id, "toolCallName": name, "title": title, "icon": icon}
-	if parent != "" {
-		start["parentMessageId"] = parent
-	}
-	return []CotEvent{cotEvent("TOOL_CALL_START", start), cotEvent("TOOL_CALL_END", map[string]string{"toolCallId": id})}
+	startBytes := cotTruncateToFit(title, "…", cotMaxEventBytes, func(t string) []byte {
+		start := map[string]string{"toolCallId": id, "toolCallName": name, "title": t, "icon": icon}
+		if parent != "" {
+			start["parentMessageId"] = parent
+		}
+		b, _ := json.Marshal(start)
+		return b
+	})
+	return []CotEvent{cotRawEvent("TOOL_CALL_START", startBytes), cotEvent("TOOL_CALL_END", map[string]string{"toolCallId": id})}
 }
 
 // CotToolResult settles a tool call: its output as code (defaulting to plaintext), or a line of text (an empty output
@@ -75,13 +154,24 @@ func CotToolResult(id, output string, code bool) CotEvent {
 }
 
 // CotToolResultWithLanguage settles a tool call with a whitelisted syntax-highlighting language for code outputs.
+// When double-JSON encoding would exceed Feishu's 4096-byte single-event ceiling, output is truncated on a UTF-8
+// rune boundary with a trailing ellipsis so the serialized event remains valid JSON within the limit.
 func CotToolResultWithLanguage(id, output string, code bool, language string) CotEvent {
-	body := map[string]string{"type": "text", "text": output}
+	lang := NormalizeCotCodeLanguage(language)
+	suffix := "…"
 	if code {
-		body = map[string]string{"type": "code", "code": output, "language": NormalizeCotCodeLanguage(language)}
+		suffix = "\n…"
 	}
-	b, _ := json.Marshal(body)
-	return cotEvent("TOOL_CALL_RESULT", map[string]string{"messageId": "tr-" + id, "toolCallId": id, "role": "tool", "content": string(b)})
+	content := cotTruncateToFit(output, suffix, cotMaxEventBytes, func(out string) []byte {
+		body := map[string]string{"type": "text", "text": out}
+		if code {
+			body = map[string]string{"type": "code", "code": out, "language": lang}
+		}
+		b, _ := json.Marshal(body)
+		outer, _ := json.Marshal(map[string]string{"messageId": "tr-" + id, "toolCallId": id, "role": "tool", "content": string(b)})
+		return outer
+	})
+	return cotRawEvent("TOOL_CALL_RESULT", content)
 }
 
 // NormalizeCotCodeLanguage maps a language name or file extension into the whitelisted Feishu code-block language set,

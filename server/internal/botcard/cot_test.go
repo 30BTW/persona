@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 )
@@ -204,4 +205,271 @@ func TestCotFinishIsUnchanged(t *testing.T) {
 	if finished["threadId"] != "c1" || finished["runId"] != "run1" || finished["status"] != "done" || len(finished) != 3 {
 		t.Fatalf("RUN_FINISHED = %v", finished)
 	}
+}
+
+func TestCotToolResultEnforcesDoubleJSONByteCeiling(t *testing.T) {
+	t.Run("short output preserved verbatim", func(t *testing.T) {
+		want := "fmt.Println(\"<ok>&\\n\")\n"
+		ev := CotToolResultWithLanguage("tu-short", want, true, "go")
+		if len(ev.Content) > cotMaxEventBytes {
+			t.Fatalf("short event exceeded ceiling: %d", len(ev.Content))
+		}
+		var envelope struct {
+			Content string `json:"content"`
+		}
+		if err := json.Unmarshal([]byte(ev.Content), &envelope); err != nil {
+			t.Fatalf("invalid outer JSON: %v", err)
+		}
+		var payload map[string]string
+		if err := json.Unmarshal([]byte(envelope.Content), &payload); err != nil {
+			t.Fatalf("invalid inner JSON: %v", err)
+		}
+		if payload["code"] != want || payload["language"] != "go" {
+			t.Fatalf("short payload = %v, want code=%q language=go", payload, want)
+		}
+	})
+
+	cases := []struct {
+		name       string
+		output     string
+		code       bool
+		lang       string
+		wantType   string
+		wantField  string
+		wantSuffix string
+	}{
+		{
+			name:       "cjk 1500 runes",
+			output:     strings.Repeat("汉", 1500),
+			code:       true,
+			lang:       "go",
+			wantType:   "code",
+			wantField:  "code",
+			wantSuffix: "\n…",
+		},
+		{
+			name:       "heavy json and html escapes",
+			output:     strings.Repeat(`<tag attr="1">&`+"\n", 1500),
+			code:       true,
+			lang:       "html",
+			wantType:   "code",
+			wantField:  "code",
+			wantSuffix: "\n…",
+		},
+		{
+			name:       "emoji 4-byte boundary offset 0",
+			output:     strings.Repeat("🚀", 1500),
+			code:       true,
+			lang:       "plaintext",
+			wantType:   "code",
+			wantField:  "code",
+			wantSuffix: "\n…",
+		},
+		{
+			name:       "emoji 4-byte boundary offset 1",
+			output:     "a" + strings.Repeat("🚀", 1500),
+			code:       true,
+			lang:       "plaintext",
+			wantType:   "code",
+			wantField:  "code",
+			wantSuffix: "\n…",
+		},
+		{
+			name:       "emoji 4-byte boundary offset 2",
+			output:     "aa" + strings.Repeat("🚀", 1500),
+			code:       true,
+			lang:       "plaintext",
+			wantType:   "code",
+			wantField:  "code",
+			wantSuffix: "\n…",
+		},
+		{
+			name:       "emoji 4-byte boundary offset 3",
+			output:     "aaa" + strings.Repeat("🚀", 1500),
+			code:       true,
+			lang:       "plaintext",
+			wantType:   "code",
+			wantField:  "code",
+			wantSuffix: "\n…",
+		},
+		{
+			name:       "text mode overlong cjk",
+			output:     strings.Repeat("字", 1500),
+			code:       false,
+			lang:       "",
+			wantType:   "text",
+			wantField:  "text",
+			wantSuffix: "…",
+		},
+		{
+			name:       "invalid utf8 bytes",
+			output:     strings.Repeat("a\xff", 3000),
+			code:       true,
+			lang:       "bash",
+			wantType:   "code",
+			wantField:  "code",
+			wantSuffix: "\n…",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := CotToolResultWithLanguage("tu-limit", tc.output, tc.code, tc.lang)
+			if ev.Type != "TOOL_CALL_RESULT" {
+				t.Fatalf("event type = %q, want TOOL_CALL_RESULT", ev.Type)
+			}
+			if len(ev.Content) > cotMaxEventBytes {
+				t.Fatalf("outer event content = %d bytes, exceeds %d", len(ev.Content), cotMaxEventBytes)
+			}
+			if !utf8.ValidString(ev.Content) {
+				t.Fatalf("outer event content is not valid UTF-8")
+			}
+			var envelope struct {
+				MessageID  string `json:"messageId"`
+				ToolCallID string `json:"toolCallId"`
+				Role       string `json:"role"`
+				Content    string `json:"content"`
+			}
+			if err := json.Unmarshal([]byte(ev.Content), &envelope); err != nil {
+				t.Fatalf("invalid outer JSON: %v", err)
+			}
+			if envelope.MessageID != "tr-tu-limit" || envelope.ToolCallID != "tu-limit" || envelope.Role != "tool" {
+				t.Fatalf("unexpected envelope metadata: %+v", envelope)
+			}
+			if len(envelope.Content) > cotMaxEventBytes {
+				t.Fatalf("inner content = %d bytes, exceeds %d", len(envelope.Content), cotMaxEventBytes)
+			}
+			var payload map[string]string
+			if err := json.Unmarshal([]byte(envelope.Content), &payload); err != nil {
+				t.Fatalf("invalid inner JSON: %v", err)
+			}
+			if payload["type"] != tc.wantType {
+				t.Fatalf("payload type = %q, want %q", payload["type"], tc.wantType)
+			}
+			text := payload[tc.wantField]
+			if !utf8.ValidString(text) {
+				t.Fatalf("decoded %s is not valid UTF-8", tc.wantField)
+			}
+			if !strings.HasSuffix(text, tc.wantSuffix) {
+				t.Fatalf("decoded %s does not end with %q", tc.wantField, tc.wantSuffix)
+			}
+			if len(text) <= len(tc.wantSuffix) {
+				t.Fatalf("decoded %s unexpectedly dropped all content: %q", tc.wantField, text)
+			}
+		})
+	}
+}
+
+func TestCotToolCallCapsOverlongTitle(t *testing.T) {
+	t.Run("short title preserved verbatim", func(t *testing.T) {
+		events := CotToolCall("tu1", "p1", "Bash", "Run · ls -la", "bash")
+		if len(events) != 2 || events[0].Type != "TOOL_CALL_START" || events[1].Type != "TOOL_CALL_END" {
+			t.Fatalf("events = %v", events)
+		}
+		var start map[string]string
+		if err := json.Unmarshal([]byte(events[0].Content), &start); err != nil {
+			t.Fatalf("invalid TOOL_CALL_START JSON: %v", err)
+		}
+		if start["title"] != "Run · ls -la" {
+			t.Fatalf("title = %q, want verbatim", start["title"])
+		}
+	})
+
+	for _, tc := range []struct {
+		name  string
+		title string
+	}{
+		{"cjk title", strings.Repeat("读", 2000)},
+		{"escaped title", strings.Repeat(`<cmd arg="1">&`+"\n", 800)},
+		{"emoji title", "a" + strings.Repeat("🔧", 1500)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := CotToolCall("tu1", "p1", "Bash", tc.title, "bash")
+			if len(events) != 2 || events[0].Type != "TOOL_CALL_START" || events[1].Type != "TOOL_CALL_END" {
+				t.Fatalf("unexpected events: %v", events)
+			}
+			if len(events[0].Content) > cotMaxEventBytes {
+				t.Fatalf("TOOL_CALL_START content = %d bytes, exceeds %d", len(events[0].Content), cotMaxEventBytes)
+			}
+			if !utf8.ValidString(events[0].Content) {
+				t.Fatalf("TOOL_CALL_START content is not valid UTF-8")
+			}
+			var start map[string]string
+			if err := json.Unmarshal([]byte(events[0].Content), &start); err != nil {
+				t.Fatalf("invalid TOOL_CALL_START JSON: %v", err)
+			}
+			if start["toolCallId"] != "tu1" || start["parentMessageId"] != "p1" || start["toolCallName"] != "Bash" || start["icon"] != "bash" {
+				t.Fatalf("unexpected TOOL_CALL_START fields: %v", start)
+			}
+			if !utf8.ValidString(start["title"]) {
+				t.Fatalf("truncated title is not valid UTF-8")
+			}
+			if !strings.HasSuffix(start["title"], "…") {
+				t.Fatalf("truncated title does not end with ellipsis")
+			}
+			if len(start["title"]) <= len("…") {
+				t.Fatalf("truncated title dropped all content: %q", start["title"])
+			}
+			if events[1].Timestamp <= events[0].Timestamp {
+				t.Fatalf("TOOL_CALL_END timestamp %d not strictly greater than START %d", events[1].Timestamp, events[0].Timestamp)
+			}
+		})
+	}
+}
+
+func TestCotEventTimestampsStrictlyMonotonic(t *testing.T) {
+	t.Run("sequential burst", func(t *testing.T) {
+		var events []CotEvent
+		for i := 0; i < 40; i++ {
+			events = append(events, CotStart("c1", "run1", "p1")...)
+			events = append(events, CotToolCall("tu1", "p1", "Bash", "ls", "bash")...)
+			events = append(events, CotToolResult("tu1", "ok", true))
+		}
+		for i, ev := range events {
+			if ev.Timestamp <= 0 {
+				t.Fatalf("event %d has non-positive timestamp %d", i, ev.Timestamp)
+			}
+			if i > 0 && ev.Timestamp <= events[i-1].Timestamp {
+				t.Fatalf("event %d timestamp %d <= previous %d", i, ev.Timestamp, events[i-1].Timestamp)
+			}
+		}
+	})
+
+	t.Run("concurrent burst", func(t *testing.T) {
+		const workers = 8
+		const perWorker = 100
+		results := make([][]int64, workers)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func(idx int) {
+				defer wg.Done()
+				seq := make([]int64, perWorker)
+				for i := 0; i < perWorker; i++ {
+					seq[i] = CotToolResult("tu", "ok", false).Timestamp
+				}
+				results[idx] = seq
+			}(w)
+		}
+		wg.Wait()
+
+		seen := make(map[int64]struct{}, workers*perWorker)
+		for w, seq := range results {
+			for i, ts := range seq {
+				if ts <= 0 {
+					t.Fatalf("worker %d event %d has non-positive timestamp %d", w, i, ts)
+				}
+				if i > 0 && ts <= seq[i-1] {
+					t.Fatalf("worker %d event %d timestamp %d <= previous %d", w, i, ts, seq[i-1])
+				}
+				if _, dup := seen[ts]; dup {
+					t.Fatalf("duplicate timestamp %d across concurrent workers", ts)
+				}
+				seen[ts] = struct{}{}
+			}
+		}
+		if len(seen) != workers*perWorker {
+			t.Fatalf("got %d unique timestamps, want %d", len(seen), workers*perWorker)
+		}
+	})
 }
