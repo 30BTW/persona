@@ -9,21 +9,24 @@ import (
 )
 
 const (
-	refusalCodeNotRunning         = "not_running"
-	refusalReasonAgentExited      = "agent_exited"
-	refusalReasonTerminalFinished = "terminal_finished"
+	refusalCodeNotRunning              = "not_running"
+	refusalCodeNotRunningAgentExited   = "not_running_agent_exited"
+	refusalCodeNotRunningDirectoryGone = "not_running_directory_gone"
+	refusalReasonAgentExited           = "agent_exited"
+	refusalReasonDirectoryGone         = "directory_gone"
+	refusalReasonTerminalFinished      = "terminal_finished"
 )
 
 type wireRefusalError interface {
 	WireError() (string, json.RawMessage)
 }
 
-// DeadTerminalRefusal reports whether a node send was refused because the session's agent or terminal is gone.
-// Replaying the same message cannot bring that agent back, so wake delivery must stop instead of scheduling another
-// retry. Only terminal_finished is dead by code alone. A structured data.reason is authoritative: agent_exited and
-// terminal_finished are dead, while any other nonempty reason (resume_timeout, for example) is retryable. Without a
-// reason, only an explicit agent_exited or terminal_finished marker in the text is dead: bare not_running also covers
-// transient resume, runtime-handover and daemon-delivery timeouts.
+// DeadTerminalRefusal reports whether wake delivery should stop because the session's
+// agent, working directory or terminal is gone. Terminal-finished and legacy
+// not_running_agent_exited / not_running_directory_gone codes are permanent by code
+// alone. Otherwise, a nonempty data.reason takes precedence over text.
+// Only agent_exited, directory_gone and terminal_finished are permanent reasons.
+// Bare not_running can also indicate a transient timeout.
 func DeadTerminalRefusal(err error) bool {
 	if err == nil {
 		return false
@@ -39,7 +42,7 @@ func DeadTerminalRefusal(err error) bool {
 		}
 	}
 	code = strings.ToLower(strings.TrimSpace(code))
-	if code == refusalReasonTerminalFinished {
+	if deadTerminalRefusalCode(code) {
 		return true
 	}
 	if len(data) > 0 {
@@ -48,20 +51,27 @@ func DeadTerminalRefusal(err error) bool {
 		}
 		if json.Unmarshal(data, &body) == nil {
 			reason := strings.ToLower(strings.TrimSpace(body.Reason))
-			if reason == refusalReasonAgentExited || reason == refusalReasonTerminalFinished {
-				return true
-			}
 			if reason != "" {
-				return false
+				return reason == refusalReasonAgentExited ||
+					reason == refusalReasonDirectoryGone ||
+					reason == refusalReasonTerminalFinished
 			}
 		}
 	}
 	return deadTerminalRefusalText(err.Error())
 }
 
+func deadTerminalRefusalCode(code string) bool {
+	return code == refusalReasonTerminalFinished ||
+		code == refusalCodeNotRunningAgentExited ||
+		code == refusalCodeNotRunningDirectoryGone
+}
+
+// deadTerminalRefusalText recognizes explicit markers from older peers,
+// including directory_gone in a flattened not_running_directory_gone error.
 func deadTerminalRefusalText(text string) bool {
 	text = strings.ToLower(text)
-	// These two name an exited agent or finished terminal wherever an older peer put them, including as the suffix
-	// of not_running_agent_exited. Neither appears in a transient network, handover or rate-limit failure.
-	return strings.Contains(text, refusalReasonAgentExited) || strings.Contains(text, refusalReasonTerminalFinished)
+	return strings.Contains(text, refusalReasonAgentExited) ||
+		strings.Contains(text, refusalReasonDirectoryGone) ||
+		strings.Contains(text, refusalReasonTerminalFinished)
 }

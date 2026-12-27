@@ -248,6 +248,8 @@ func TestDeliverWakeDeadTerminalRefusalDisarmsRetry(t *testing.T) {
 		err  error
 	}{
 		{"agent exited", &rpc.Error{Code: "not_running", Message: "the agent already exited", Data: json.RawMessage(`{"reason":"agent_exited"}`)}},
+		{"directory gone", &rpc.Error{Code: "not_running", Message: "working directory is gone", Data: json.RawMessage(`{"reason":"directory_gone"}`)}},
+		{"legacy directory gone code", &rpc.Error{Code: "not_running_directory_gone", Message: "folder no longer exists"}},
 		{"terminal finished", &rpc.Error{Code: "not_delivered", Message: "the terminal finished", Data: json.RawMessage(`{"reason":"terminal_finished"}`)}},
 	} {
 		for _, kind := range wakeKinds {
