@@ -205,6 +205,7 @@ type fakeHerdrServer struct {
 	cwd           string
 	agentType     string
 	sessionID     string
+	sessionSource string // who reported sessionID, "" unsaid
 	screen        string
 	started       bool
 	closed        bool
@@ -306,7 +307,7 @@ func (s *fakeHerdrServer) serveConn(c net.Conn) {
 					"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "cwd": s.cwd,
 				}
 				if s.sessionID != "" {
-					agent["agent_session"] = map[string]any{"kind": "id", "value": s.sessionID}
+					agent["agent_session"] = map[string]any{"kind": "id", "value": s.sessionID, "source": s.sessionSource, "agent": kind}
 				}
 				result = map[string]any{
 					"snapshot": map[string]any{
@@ -526,7 +527,12 @@ func newPlanTestHarnessWithHub(t *testing.T, claudeVersion, cwd string, onReq fu
 
 func newPlanTestHarnessWithEvents(t *testing.T, claudeVersion, cwd string, onReq func(context.Context, string, json.RawMessage) (any, error), onEvent func(string, json.RawMessage)) *planTestHarness {
 	t.Helper()
-	rawHome := t.TempDir()
+	// Not t.TempDir: the node may still write there while the test ends, which would fail the test.
+	rawHome, err := os.MkdirTemp("", "plan-home-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(rawHome) })
 	home, err := filepath.EvalSymlinks(rawHome)
 	if err != nil {
 		t.Fatal(err)
