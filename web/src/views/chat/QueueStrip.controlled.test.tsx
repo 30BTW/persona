@@ -142,6 +142,26 @@ describe("QueueStrip and QueuePanel with controlled props", () => {
     expectNoDefaultSingletons();
   });
 
+  it("keeps a controlled posting row visible as unconfirmed without subscribing to global feedback", async () => {
+    const props = {
+      session: makeSession("host-a", "s-1", []),
+      draftKey: "draft-controlled",
+      canEdit: true,
+      optimistic: [{ id: "local", raw: "Pending local send", posting: true }],
+      offline: false,
+    };
+    const header = () => host.querySelector("[data-queue-header]")?.textContent;
+    await renderPanel({ ...props, getSendFeedback: () => "sending" });
+    expect(header()).toContain(t("chat-segmentview.sending"));
+
+    await renderPanel({ ...props, getSendFeedback: (id) => id === "local" ? "unknown" : undefined });
+    expect(header()).toContain(t("chat-queuepanel.unconfirmed"));
+    expect(header()).not.toContain(t("chat-segmentview.sending"));
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].textContent).toContain("Pending local send");
+    expectNoDefaultSingletons();
+  });
+
   it("handles edit, delete, reorder, send-now, photo URL fallback, and optimistic send status with zero default singleton calls", async () => {
     const photoPath = "/workspace/example/screen.png";
     const withPhoto = `Check layout\n[Image #1]\n<attached_images>\npath: ${photoPath}\n</attached_images>`;

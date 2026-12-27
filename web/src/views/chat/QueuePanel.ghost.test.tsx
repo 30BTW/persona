@@ -24,7 +24,7 @@ function setup() {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const memory: { current?: QueueSnapshot } = { current: undefined };
+  const memory: { current: QueueSnapshot | undefined } = { current: undefined };
   let currentPending = pend;
   const removed = vi.fn((ids: string[]) => { currentPending = currentPending.filter((p) => !ids.includes(p.id)); });
   let serverQueue: string[] = [];
@@ -39,7 +39,7 @@ function setup() {
         canEdit: true,
         pending: list,
         optimistic: [],
-        memory: memory as React.RefObject<QueueSnapshot | undefined>,
+        memory,
         onEditQueue: editQueue,
         onQueueRemoved: removed,
         onNotify: vi.fn(),
@@ -81,14 +81,26 @@ it("discards the real surviving id when the old queue snapshot arrives after the
   t.host.remove();
 });
 
-it("does not discard the local message when the delete is refused with queue_taken", async () => {
+it("does not discard the local message when the delete is refused with queue_changed", async () => {
   const t = setup();
-  t.editQueue.mockRejectedValueOnce(new ApiError(409, "queue_taken", { error: "queue_taken" }));
+  t.editQueue.mockRejectedValueOnce(new ApiError(409, "queue_changed", { code: "queue_changed" }));
   await t.render(["SS", "SS"]);
   t.clickDelete(1);
   await t.flush();
   expect(t.removed).not.toHaveBeenCalled();
   expect(t.rows()).toHaveLength(2);
+  t.root.unmount();
+  t.host.remove();
+});
+
+it("retires only the taken id when the server already handed off the second copy", async () => {
+  const t = setup();
+  t.editQueue.mockRejectedValueOnce(new ApiError(409, "taken", { code: "queue_taken" }));
+  await t.render(["SS", "SS"]);
+  t.clickDelete(1);
+  await t.flush();
+  expect(t.removed).toHaveBeenCalledExactlyOnceWith(["two"]);
+  expect(t.pending().map((row) => row.id)).toEqual(["one"]);
   t.root.unmount();
   t.host.remove();
 });

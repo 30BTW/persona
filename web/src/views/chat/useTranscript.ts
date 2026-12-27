@@ -328,8 +328,8 @@ export interface Transcript {
   reload: () => void;
   /** Silent background page read (no spinner or WS resubscribe unless history changed). Resolves true only when a fresh non-fallback page committed. */
   refresh?: () => Promise<boolean | void> | void;
-  /** Recover the newest page. A tracked reply keeps its window across live progress. */
-  catchUp?: (resolved?: (items: Item[]) => boolean, reply?: { canRead: () => boolean; onDone: () => void }, started?: number) => void;
+  /** Recover the newest page. A tracked echo or reply keeps its window across live progress. */
+  catchUp?: (resolved?: (items: Item[]) => boolean, reply?: { canRead: () => boolean; onDone?: () => void }, started?: number) => void;
 }
 
 /** One delta: the reply so far is throttled; "" (the turn's end) goes out at once and drops what was pending. */
@@ -1480,13 +1480,13 @@ export function useTranscript(mid: string, sid: string, opts: {
     // Both counters start at zero and only advance for this watch, so changes cannot cancel in the sum.
     const liveVersion = () => liveDelivery + revs.sending();
     catchUp.current = (resolved, reply, started = Date.now()) => {
-      if (dead || readOnly) { reply?.onDone(); return; }
+      if (dead || readOnly) { reply?.onDone?.(); return; }
       const delivery = liveVersion();
       void import("./transcript-catch-up").then(({ startCatchUp }) =>
         startCatchUp(ctl.signal, started, delivery, liveVersion, () => latest, isHiddenOrOffline,
           (signal) => gapTimer.current === undefined ? gatedPull(() => readPage(false, { catchUp: signal })) : undefined,
           resolved, reply),
-      ).catch(() => reply?.onDone());
+      ).catch(() => reply?.onDone?.());
     };
     const queueGapFill = (delay = 1500) => {
       if (dead || replacing.current) return;

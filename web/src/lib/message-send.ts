@@ -304,6 +304,8 @@ export function useMessageFeedbackDelivered(mid: string, sid: string, id?: strin
 const ATTACHED_IMAGE_RE = /<attached_images>[\s\S]*?<\/attached_images>|\[Image #\d+\]/;
 const itemClaimKey = (item: Item) => (item.id ? `id:${item.id}` : `seq:${item.seq}`);
 function matchesUntaggedInput(e: Flight, item: Item): boolean {
+  // An unanswered write can still fail. A same-text row in a recovery read is not its receipt.
+  if (e.feedback === "unknown" && requests.get(key(e.mid, e.sid, e.id)) === e) return false;
   if (e.baseSeq === undefined || item.seq <= e.baseSeq) return false;
   if (item.client_msg_id && item.client_msg_id !== e.id) return false;
   if (item.role !== "user" || item.queued || item.withdrawn || item.injected || item.source || item.from) return false;
