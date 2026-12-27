@@ -21,6 +21,9 @@ var (
 	errRateLimited = errors.New("OpenProject rate limit reached; try again later")
 )
 
+// workPackagePageSize is the server page size requested for assigned work packages.
+const workPackagePageSize = 50
+
 type client struct {
 	base, token string
 	http        *http.Client
@@ -103,7 +106,7 @@ func (c *client) workPackages(ctx context.Context, userID int64, offset int) (co
 		return collection[workPackage]{}, errors.New("invalid user or offset")
 	}
 	filter, _ := json.Marshal([]map[string]any{{"assigned_to": map[string]any{"operator": "=", "values": []string{strconv.FormatInt(userID, 10)}}}})
-	q := url.Values{"filters": {string(filter)}, "pageSize": {"50"}, "offset": {strconv.Itoa(offset)}, "sortBy": {`[["updatedAt","desc"]]`}}
+	q := url.Values{"filters": {string(filter)}, "pageSize": {strconv.Itoa(workPackagePageSize)}, "offset": {strconv.Itoa(offset)}, "sortBy": {`[["updatedAt","desc"]]`}}
 	var out collection[workPackage]
 	err := c.do(ctx, http.MethodGet, "/api/v3/work_packages", q, nil, &out)
 	return out, err

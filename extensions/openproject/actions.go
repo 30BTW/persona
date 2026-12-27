@@ -72,9 +72,9 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 	if err := in.validate(); err != nil {
 		return nil, err
 	}
-	summary := "Create OpenProject work package\nProject: " + in.ProjectHref + "\nType: " + in.TypeHref + "\nSubject: " + in.Subject
+	summary := "Create OpenProject work package\nProject: " + sanitizeInline(in.ProjectHref) + "\nType: " + sanitizeInline(in.TypeHref) + "\nSubject: " + sanitizeInline(in.Subject)
 	if in.Description != "" {
-		summary += "\nDescription: " + in.Description
+		summary += "\nDescription: " + sanitizeInline(in.Description)
 	}
 	return map[string]any{"action": map[string]any{"name": name, "visible": "owner"}, "summary": summary}, nil
 }
@@ -91,12 +91,12 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		return nil, err
 	}
 	keyData, _ := json.Marshal(in)
-	text, err := a.receipts.commit(requestID, name+":"+string(keyData), func() (string, error) {
+	text, err := a.receipts.commit(ctx, requestID, name+":"+string(keyData), func() (string, error) {
 		item, err := a.client.createWorkPackage(ctx, in.ProjectHref, in.TypeHref, in.Subject, in.Description, in.StartDate, in.DueDate)
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Created OpenProject work package #%d: %s", item.ID, item.Subject), nil
+		return fmt.Sprintf("Created OpenProject work package #%d: %s", item.ID, sanitizeInline(item.Subject)), nil
 	})
 	if err != nil {
 		return nil, err

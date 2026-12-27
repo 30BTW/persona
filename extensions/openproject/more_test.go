@@ -107,8 +107,21 @@ func TestLoadMoreStopsAtViewLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Sections[0].Items) != 250 || v.Sections[0].More != nil {
-		t.Fatalf("view cap: items=%d more=%+v", len(v.Sections[0].Items), v.Sections[0].More)
+	var rows int
+	var notice string
+	for _, comp := range v.Sections[0].Items {
+		if comp.Type == wire.ComponentRow {
+			rows++
+		}
+		if comp.Type == wire.ComponentText && strings.Contains(comp.Text, "first 250") {
+			notice = comp.Text
+		}
+	}
+	if rows != 250 || v.Sections[0].More != nil {
+		t.Fatalf("view cap: rows=%d more=%+v", rows, v.Sections[0].More)
+	}
+	if notice == "" {
+		t.Fatalf("cap did not disclose truncation: %+v", v.Sections[0].Items)
 	}
 	if err := wire.CheckView(v); err != nil {
 		t.Fatal(err)
