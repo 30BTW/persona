@@ -13,6 +13,7 @@ import (
 	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -417,6 +418,89 @@ func TestTransientReadFailureCutsTheStandInSearch(t *testing.T) {
 	}
 }
 
+// A catalog refresh failure the resolver swallowed must not be hidden by the list the cache still serves. After the
+// answer goes stale and the background refresh fails, MachineLaunchers keeps returning the stale list with nil while
+// the cache remembers the failure for FailureTTL. The stand-in search must consult that failure and cut short instead
+// of saying no Agent can start.
+func TestCatalogFailureIsNotMaskedByStaleCachedList(t *testing.T) {
+	launchers := []proto.Launcher{{Name: "agy-first", Agent: "agy", Source: "zshrc"}}
+	c, h := newRoleLaunchComponent(t, launchers...)
+	c.models.Zshrc = map[string][]proto.Launcher{"box": launchers}
+	putRoleLaunchProfile(t, h, map[string]ModelTier{"core": {Launcher: "agy-first"}})
+	dropped := false
+	h.HandleCalls(func(ctx context.Context, _, method string, _ any) (any, error) {
+		if method == assistantwire.DeviceLaunchersList {
+			if dropped {
+				return nil, &rpc.Error{Code: devicewire.CodeMachineOffline, Message: "the node is gone"}
+			}
+			return map[string]any{"launchers": launchers}, nil
+		}
+		return nil, assistantwire.ErrNoDevice
+	})
+	base := time.Now()
+	now := base
+	c.models.LauncherLists.UseClock(func() time.Time { return now })
+	ctx := t.Context()
+	// Seed a readable list at base time.
+	if list, known := c.LaunchersHere(ctx, "box"); !known || len(list) != 1 {
+		t.Fatalf("seed list = %v known=%v", list, known)
+	}
+	// The node drops and the cached answer goes stale: the next read starts a background refresh that fails and records
+	// the failure, while still serving the stale list with no error (cache.go's stale-and-flight branch).
+	dropped = true
+	now = base.Add(launcherlist.CacheTTL + time.Second)
+	if _, err := c.MachineLaunchers(ctx, "box"); err != nil {
+		t.Fatalf("the stale read is served without waiting for the background refresh: %v", err)
+	}
+	waitForT5(t, "the failed background refresh to be recorded", func() bool {
+		return c.models.LauncherLists.RecentFailure("box", "", c.DeviceConnectedAt("box")) != nil
+	})
+	remembered := c.models.LauncherLists.RecentFailure("box", "", c.DeviceConnectedAt("box"))
+	var failureNode *rpc.Error
+	if !errors.As(remembered, &failureNode) || failureNode.Code != devicewire.CodeMachineOffline {
+		t.Fatalf("recorded catalog failure = %v", remembered)
+	}
+	// The cached list is still served with nil despite the recorded failure: the masking the review described.
+	if list, known := c.LaunchersHere(ctx, "box"); !known || len(list) != 1 {
+		t.Fatalf("cached list = %v known=%v; want the stale answer still served", list, known)
+	}
+	refusal := &rpc.Error{Code: "readonly_unsupported", Message: "Antigravity cannot enforce read-only access on box."}
+	wire, _, err := c.readonlyElsewhere(ctx, readonlyStageRequest(assistantwire.LaunchDraftInput{Preset: "@core"}), refusal)
+	var none *assistantwire.NoReadonlyAgentError
+	var cut *assistantwire.ReadonlySearchCutError
+	if wire.LegacyLauncher != "" {
+		t.Fatalf("launch = %+v, %v; nothing should start", wire, err)
+	}
+	if !errors.As(err, &cut) || errors.As(err, &none) {
+		t.Fatalf("err = %T %v; want ReadonlySearchCutError and not NoReadonlyAgentError", err, err)
+	}
+	if !errors.Is(err, refusal) {
+		t.Fatalf("the original refusal must remain the cause: %v", err)
+	}
+	var codes []string
+	var walk func(error)
+	walk = func(e error) {
+		if e == nil {
+			return
+		}
+		var node *rpc.Error
+		if errors.As(e, &node) {
+			codes = append(codes, node.Code)
+		}
+		if joined, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, child := range joined.Unwrap() {
+				walk(child)
+			}
+			return
+		}
+		walk(errors.Unwrap(e))
+	}
+	walk(err)
+	if !slices.Contains(codes, devicewire.CodeMachineOffline) {
+		t.Fatalf("the catalog failure must stay in the cause chain (%v): %v", codes, err)
+	}
+}
+
 // The stand-in budget starts after the launcher list and the role's own Agents have been read. A slow query before the
 // search must not leave the first stand-in untried, while the search still stops launching new ones after the budget.
 func TestStandInBudgetIsForTheSearchNotTheDiscovery(t *testing.T) {
@@ -481,10 +565,11 @@ func TestStandInBudgetIsForTheSearchNotTheDiscovery(t *testing.T) {
 	}
 }
 
-// A web swap sends the launcher, runtime and the default model the page showed. If that default changed by a later
-// retry, the carried model is still the role's default and another Agent may stand in. Without the runtime the model is
-// not provably a default, so the pick stays uncertain and no Agent is switched.
-func TestWebSwapWithAChangedDefaultModelStillStandsIn(t *testing.T) {
+// An explicitly chosen model wins over the tier: even when the launcher and runtime name the role's first candidate, a
+// different model must not be silently cleared and moved to another Agent. Without a provenance marker the server cannot
+// tell that model apart from a stale web default, so the search stays cut short (#42420) rather than switching. A model
+// equal to the role default is the role itself and may still reach a stand-in.
+func TestExplicitModelIsNotReplacedByReadonlyStandIn(t *testing.T) {
 	launchers := []proto.Launcher{
 		{Name: "agy-first", Agent: "agy", Source: "zshrc"},
 		{Name: "claude", Agent: "claude", Source: "zshrc"},
@@ -494,10 +579,12 @@ func TestWebSwapWithAChangedDefaultModelStillStandsIn(t *testing.T) {
 		draft   assistantwire.LaunchDraftInput
 		standin bool
 	}{
-		{name: "the full web projection carries a stale default", standin: true,
-			draft: assistantwire.LaunchDraftInput{Launcher: "agy-first", Runtime: "agy", Model: "the-model-the-page-showed"}},
-		{name: "launcher and model without the runtime stay uncertain",
-			draft: assistantwire.LaunchDraftInput{Launcher: "agy-first", Model: "the-model-the-page-showed"}},
+		{name: "a deliberate different model with the matching runtime is respected",
+			draft: assistantwire.LaunchDraftInput{Launcher: "agy-first", Runtime: "agy", Model: "explicit-custom-model"}},
+		{name: "a model without the runtime is likewise not switched",
+			draft: assistantwire.LaunchDraftInput{Launcher: "agy-first", Model: "explicit-custom-model"}},
+		{name: "the role default model still reaches a stand-in", standin: true,
+			draft: assistantwire.LaunchDraftInput{Launcher: "agy-first", Runtime: "agy", Model: "the-role-s-model"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, h := newRoleLaunchComponent(t, launchers...)
@@ -515,8 +602,8 @@ func TestWebSwapWithAChangedDefaultModelStillStandsIn(t *testing.T) {
 				return
 			}
 			var cut *assistantwire.ReadonlySearchCutError
-			if !errors.As(err, &cut) || wire.LegacyLauncher != "" {
-				t.Fatalf("launch = %+v, %v; want the search cut short and no start", wire, err)
+			if !errors.As(err, &cut) || wire.LegacyLauncher != "" || wire.ReadonlyFallback != nil {
+				t.Fatalf("launch = %+v, %v; want the search cut short and no Agent switched", wire, err)
 			}
 		})
 	}
@@ -544,6 +631,13 @@ func TestSwappedModelSearchNeverStartsWritable(t *testing.T) {
 		model := rapid.SampledFrom([]string{"role-default", "stale-page-model", ""}).Draw(rt, "model the page sent")
 		draft := assistantwire.LaunchDraftInput{Preset: "@core", Launcher: "agy-first", Runtime: runtime, Model: model}
 		wire, _, err := c.ResolveTaskPlacement(t.Context(), readonlyStageRequest(draft))
+		if model != "" && model != "role-default" {
+			// An explicit model different from the tier default wins: no stand-in may replace it.
+			if err == nil || wire.LegacyLauncher != "" || wire.ReadonlyFallback != nil {
+				rt.Fatalf("explicit model %q was replaced by %+v: %v", model, wire, err)
+			}
+			return
+		}
 		if err != nil {
 			if wire.LegacyLauncher != "" {
 				rt.Fatalf("a refused launch names %q", wire.LegacyLauncher)

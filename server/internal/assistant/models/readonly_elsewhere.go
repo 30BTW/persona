@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -46,15 +45,10 @@ func (c *Component) readonlyElsewhere(ctx context.Context, req LaunchResolveReq,
 	}
 	role, swapped := profile.Tiers[name].List(), hasLaunchSelection(req.Draft.Launcher, req.Draft.Runtime, "") || req.Draft.Model != ""
 	if swapped && !c.namesTheRole(ctx, req.Draft, name, role[0]) {
-		if c.namesRoleWithCarriedModel(ctx, req.Draft, name, role[0]) {
-			// The web swap sends the launcher, runtime and model of one role projection. The model here is the default
-			// the page showed; if that default has since changed it is not a model somebody picked. The model is dropped
-			// below with the rest of the role's selection and the search for another Agent goes on.
-		} else if req.Draft.Launcher == role[0].Launcher {
-			return cutShort() // it may be the role as the page showed it: the model it fills in is not known at every moment
-		} else {
-			return refuse()
+		if req.Draft.Launcher == role[0].Launcher {
+			return cutShort() // an explicit model may differ from the role default; do not silently replace that choice
 		}
+		return refuse()
 	}
 	refused := c.refusedReadonly(ctx, req.Draft.Machine, refusal, role)
 	// The role's model and effort belong to the Agent that was refused.
@@ -101,37 +95,17 @@ func (c *Component) readonlyElsewhere(ctx context.Context, req LaunchResolveReq,
 	return assistantwire.ResolvedLaunchWire{}, nil, &assistantwire.NoReadonlyAgentError{Refusal: refusal}
 }
 
-// namesRoleWithCarriedModel reports that a draft names the role's first candidate by launcher and runtime, while the
-// model it carries is the role default the web page showed at swap time. A model is treated as explicitly chosen only when
-// the launcher and runtime do not identify the role candidate; a missing or changed runtime leaves the pick uncertain.
-func (c *Component) namesRoleWithCarriedModel(ctx context.Context, d assistantwire.LaunchDraftInput, name string, first TierCandidate) bool {
-	if strings.TrimSpace(d.Launcher) == "" || strings.TrimSpace(d.Model) == "" {
-		return false
-	}
-	runtime := strings.TrimSpace(d.Runtime)
-	if runtime == "" {
-		return false
-	}
-	matches := func(own TierCandidate) bool {
-		return own.Launcher == d.Launcher && own.Runtime != "" && own.Runtime == runtime
-	}
-	if matches(first) {
-		return true
-	}
-	shown, err := c.RoleSnapshot(ctx)
-	if err != nil || shown == nil {
-		return false
-	}
-	return matches(shown.Tiers[name].First())
-}
-
 // transientLauncherRead returns the error when trying a launcher failed because the computer or its launcher catalog
-// could not be read, and nil when the launcher gave a definitive answer. The resolver can swallow a failed catalog read
-// and answer from its last inventory, so the catalog is read once more here: a read that fails after the attempt leaves
-// the search uncertain rather than proving that no Agent there can run read-only.
+// could not be read, and nil when the launcher gave a definitive answer. The resolver can swallow a failed catalog
+// refresh and answer from its last inventory, and a fresh or stale cached list can make MachineLaunchers return nil even
+// though that refresh failed. The cache remembers the failure for FailureTTL, so consult that record first; a direct
+// MachineLaunchers error is the fallback for a cache without a recorded failure.
 func (c *Component) transientLauncherRead(ctx context.Context, machine string, err error) error {
 	if IsLauncherQueryReconnecting(err) {
 		return err
+	}
+	if readErr := c.models.LauncherLists.RecentFailure(machine, "", c.DeviceConnectedAt(machine)); readErr != nil {
+		return readErr
 	}
 	if _, readErr := c.MachineLaunchers(ctx, machine); readErr != nil {
 		return readErr
