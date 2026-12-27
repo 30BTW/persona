@@ -6,7 +6,6 @@
     "extensions/homeassistant/shortcuts.go": 1,
     "extensions/quickpick/executor.go": 1,
     "extensions/recording/internal/recording/host_client.go": 3,
-    "extensions/telegram/internal/serve/serve.go": 1,
     "extensions/voice/internal/voice/archive.go": 1,
     "extensions/voice/internal/voice/hublink.go": 1,
     "extensions/voice/internal/voice/session_handover.go": 1,

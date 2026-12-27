@@ -63,8 +63,8 @@ func (c *Conn) itemOf(d dialog, m message) itemJSON {
 }
 
 // messagesJSON is telegram_messages for subscriptions: the same page, oldest first.
-func (c *Conn) messagesJSON(ctx context.Context, cl client, chat string, limit, before int) (string, error) {
-	d, err := c.find(ctx, cl, chat)
+func (c *Conn) messagesJSON(ctx context.Context, cl client, epoch uint64, chat string, limit, before int) (string, error) {
+	d, err := c.findFor(ctx, cl, epoch, chat)
 	if err != nil {
 		return "", err
 	}
@@ -88,13 +88,13 @@ func (c *Conn) messagesJSON(ctx context.Context, cl client, chat string, limit, 
 }
 
 // searchJSON is telegram_search for subscriptions: the same messages found, without channels' posts and bots.
-func (c *Conn) searchJSON(ctx context.Context, cl client, query, chat string, limit int) (string, error) {
+func (c *Conn) searchJSON(ctx context.Context, cl client, epoch uint64, query, chat string, limit int) (string, error) {
 	if strings.TrimSpace(query) == "" {
 		return "", fmt.Errorf("query is required")
 	}
 	var in *dialog
 	if chat != "" {
-		d, err := c.find(ctx, cl, chat)
+		d, err := c.findFor(ctx, cl, epoch, chat)
 		if err != nil {
 			return "", err
 		}

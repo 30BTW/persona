@@ -67,6 +67,8 @@ func dialGotd(ctx context.Context, c creds, store sessionStore, g *gate, updated
 	select {
 	case err := <-ready:
 		if err != nil {
+			stop()
+			<-gc.done
 			return nil, err
 		}
 		return gc, nil
@@ -75,6 +77,8 @@ func dialGotd(ctx context.Context, c creds, store sessionStore, g *gate, updated
 		<-gc.done
 		return nil, err
 	case <-ctx.Done():
+		stop()
+		<-gc.done
 		return nil, ctx.Err()
 	}
 }

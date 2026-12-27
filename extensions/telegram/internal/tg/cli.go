@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -65,6 +66,25 @@ var argNames = func() map[string]bool {
 	return out
 }()
 
+// toolArgNames maps each MCP tool name to the exact top-level argument names
+// declared in its schema (additionalProperties: false).
+var toolArgNames = map[string]map[string]bool{
+	"telegram_chats":           {"limit": true, "unread_only": true},
+	"telegram_messages":        {"before": true, "chat": true, "limit": true},
+	"telegram_search":          {"chat": true, "limit": true, "query": true},
+	"telegram_cli":             {"argv": true, "render": true, "result": true, "stdin": true},
+	"telegram_list_chats":      {"limit": true, "unread_only": true},
+	"telegram_read_messages":   {"before": true, "chat": true, "limit": true, "since": true, "until": true},
+	"telegram_search_messages": {"chat": true, "limit": true, "query": true, "since": true, "until": true},
+	"telegram_get_message":     {"chat": true, "id": true},
+	"telegram_get_chat":        {"chat": true},
+	"telegram_list_members":    {"chat": true, "limit": true},
+	"telegram_send":            {"chat": true, "reply_to": true, "text": true},
+	"telegram_forward":         {"chat": true, "ids": true, "to": true},
+	"telegram_react":           {"chat": true, "emoji": true, "id": true},
+	"telegram_mark_read":       {"chat": true, "up_to": true},
+}
+
 // decodeArgs decodes exactly one JSON value into v: an unknown field is refused, and so is anything left after
 // the value (another object, stray tokens), so trailing data cannot silently ride along with the arguments.
 func decodeArgs(args json.RawMessage, v any) error {
@@ -79,24 +99,139 @@ func decodeArgs(args json.RawMessage, v any) error {
 	return nil
 }
 
-func parseArgs(args json.RawMessage) (cliArgs, error) {
-	var a cliArgs
-	if len(args) == 0 {
-		return a, nil
+const maxStrictJSONDepth = 128
+
+// canonicalFoldKey maps each rune to the smallest code point in its
+// unicode.SimpleFold equivalence orbit so any two keys that encoding/json
+// considers equivalent (ASCII case, U+017F, U+212A, etc.) fold identically.
+func canonicalFoldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		minR := r
+		for cur := unicode.SimpleFold(r); cur != r; cur = unicode.SimpleFold(cur) {
+			if cur < minR {
+				minR = cur
+			}
+		}
+		b.WriteRune(minR)
 	}
-	// encoding/json fills a field from a key in any case ("Chat", "CHAT"), but connector_gate's rules look a
-	// field up by its exact name, so a key that is not one of cliArgs' names as written is refused. This one
-	// reads the key names only; decodeArgs below also checks the value is the one and only JSON value.
-	var keys map[string]json.RawMessage
-	if err := json.NewDecoder(bytes.NewReader(args)).Decode(&keys); err != nil {
-		return a, fmt.Errorf("arguments: %w", err)
+	return b.String()
+}
+
+// decodeStrictObject decodes exactly one JSON object into dst. It rejects
+// non-object values (including null, arrays, and primitives), trailing tokens,
+// duplicate or case/Unicode-SimpleFold colliding keys (at top level and in
+// nested objects), and any top-level key not present in allowed (case-sensitively).
+func decodeStrictObject(args json.RawMessage, allowed map[string]bool, dst any) error {
+	trimmed := bytes.TrimSpace(args)
+	if len(trimmed) == 0 {
+		return nil
 	}
-	for k := range keys {
-		if !argNames[k] {
-			return a, fmt.Errorf("arguments: unknown field %q", k)
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return errors.New("expected JSON object")
+	}
+	if err := validateStrictObject(dec, allowed, 0); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("trailing data")
+	}
+	return decodeArgs(trimmed, dst)
+}
+
+func validateStrictObject(dec *json.Decoder, allowed map[string]bool, depth int) error {
+	if depth > maxStrictJSONDepth {
+		return errors.New("JSON nesting too deep")
+	}
+	seen := make(map[string]struct{})
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return errors.New("expected object key")
+		}
+		folded := canonicalFoldKey(key)
+		if _, dup := seen[folded]; dup {
+			return fmt.Errorf("duplicate field %q", key)
+		}
+		seen[folded] = struct{}{}
+		if allowed != nil && !allowed[key] {
+			return fmt.Errorf("unknown field %q", key)
+		}
+		valTok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if err := validateStrictValue(dec, valTok, depth+1); err != nil {
+			return err
 		}
 	}
-	if err := decodeArgs(args, &a); err != nil {
+	endTok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return errors.New("expected end of JSON object")
+	}
+	return nil
+}
+
+func validateStrictValue(dec *json.Decoder, tok json.Token, depth int) error {
+	if depth > maxStrictJSONDepth {
+		return errors.New("JSON nesting too deep")
+	}
+	if delim, ok := tok.(json.Delim); ok {
+		switch delim {
+		case '{':
+			return validateStrictObject(dec, nil, depth)
+		case '[':
+			for dec.More() {
+				elemTok, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				if err := validateStrictValue(dec, elemTok, depth+1); err != nil {
+					return err
+				}
+			}
+			endTok, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			if endDelim, ok := endTok.(json.Delim); !ok || endDelim != ']' {
+				return errors.New("expected end of JSON array")
+			}
+		default:
+			return errors.New("unexpected JSON delimiter")
+		}
+	}
+	return nil
+}
+
+func parseArgs(args json.RawMessage) (cliArgs, error) {
+	var a cliArgs
+	if err := decodeStrictObject(args, argNames, &a); err != nil {
+		return a, fmt.Errorf("arguments: %w", err)
+	}
+	return a, nil
+}
+
+func parseToolArgs(name string, args json.RawMessage) (cliArgs, error) {
+	var a cliArgs
+	allowed := toolArgNames[name]
+	if allowed == nil {
+		allowed = argNames
+	}
+	if err := decodeStrictObject(args, allowed, &a); err != nil {
 		return a, fmt.Errorf("arguments: %w", err)
 	}
 	return a, nil
@@ -220,7 +355,17 @@ func (c *Conn) parseWhen(s, what string) (time.Time, error) {
 
 // cliCall runs one of the CLI's reads.
 func (c *Conn) cliCall(ctx context.Context, cl client, name string, args json.RawMessage) (string, error) {
-	a, err := parseArgs(args)
+	c.box.mu.Lock()
+	epoch := c.box.epoch
+	c.box.mu.Unlock()
+	return c.cliCallFor(ctx, cl, epoch, name, args)
+}
+
+func (c *Conn) cliCallFor(ctx context.Context, cl client, epoch uint64, name string, args json.RawMessage) (string, error) {
+	if !slices.Contains(spec.CLITools, name) {
+		return "", fmt.Errorf("unknown tool %s", name)
+	}
+	a, err := parseToolArgs(name, args)
 	if err != nil {
 		return "", err
 	}
@@ -238,7 +383,7 @@ func (c *Conn) cliCall(ctx context.Context, cl client, name string, args json.Ra
 		if err != nil {
 			return "", err
 		}
-		c.remember(ds)
+		c.rememberFor(epoch, ds)
 		limit := bound(a.Limit, chatsDef, chatsMost)
 		out := struct {
 			Chats []chatOut `json:"chats"`
@@ -256,7 +401,10 @@ func (c *Conn) cliCall(ctx context.Context, cl client, name string, args json.Ra
 		}
 		return jsonOf(out)
 	case "telegram_read_messages":
-		d, err := c.find(ctx, cl, a.Chat)
+		if a.Before < 0 {
+			return "", errors.New("before is a message id")
+		}
+		d, err := c.findFor(ctx, cl, epoch, a.Chat)
 		if err != nil {
 			return "", err
 		}
@@ -285,7 +433,7 @@ func (c *Conn) cliCall(ctx context.Context, cl client, name string, args json.Ra
 		}
 		var in *dialog
 		if a.Chat != "" {
-			d, err := c.find(ctx, cl, a.Chat)
+			d, err := c.findFor(ctx, cl, epoch, a.Chat)
 			if err != nil {
 				return "", err
 			}
@@ -306,13 +454,13 @@ func (c *Conn) cliCall(ctx context.Context, cl client, name string, args json.Ra
 			seen = append(seen, f.Dialog)
 			out.Results = append(out.Results, foundOut{Chat: ref(f.Dialog), Message: c.messageOf(f.Message)})
 		}
-		c.remember(seen)
+		c.rememberFor(epoch, seen)
 		return jsonOf(out)
 	case "telegram_get_message":
 		if a.ID <= 0 {
 			return "", errors.New("id is required")
 		}
-		d, err := c.find(ctx, cl, a.Chat)
+		d, err := c.findFor(ctx, cl, epoch, a.Chat)
 		if err != nil {
 			return "", err
 		}
@@ -328,7 +476,7 @@ func (c *Conn) cliCall(ctx context.Context, cl client, name string, args json.Ra
 			Message messageOut `json:"message"`
 		}{ref(d), c.messageOf(msgs[0])})
 	case "telegram_get_chat":
-		d, err := c.find(ctx, cl, a.Chat)
+		d, err := c.findFor(ctx, cl, epoch, a.Chat)
 		if err != nil {
 			return "", err
 		}
@@ -342,7 +490,7 @@ func (c *Conn) cliCall(ctx context.Context, cl client, name string, args json.Ra
 			Chat chatOut `json:"chat"`
 		}{out})
 	case "telegram_list_members":
-		d, err := c.find(ctx, cl, a.Chat)
+		d, err := c.findFor(ctx, cl, epoch, a.Chat)
 		if err != nil {
 			return "", err
 		}
@@ -371,6 +519,19 @@ func (c *Conn) cliCall(ctx context.Context, cl client, name string, args json.Ra
 func (c *Conn) remember(ds []dialog) {
 	c.box.mu.Lock()
 	defer c.box.mu.Unlock()
+	c.rememberLocked(ds)
+}
+
+func (c *Conn) rememberFor(epoch uint64, ds []dialog) {
+	c.box.mu.Lock()
+	defer c.box.mu.Unlock()
+	if c.box.epoch != epoch {
+		return
+	}
+	c.rememberLocked(ds)
+}
+
+func (c *Conn) rememberLocked(ds []dialog) {
 	if c.box.seen == nil || len(c.box.seen) > locsMost {
 		c.box.seen = map[string]dialog{}
 	}
@@ -389,39 +550,49 @@ var keyForm = regexp.MustCompile(`^[ugc][0-9]+$`)
 // no spaces around it and the @username in the case Telegram keeps it, so connector_gate's rules, which match
 // the written value, see the conversation the write goes to.
 func (c *Conn) target(chat string) (dialog, error) {
+	d, _, err := c.targetWithEpoch(chat)
+	return d, err
+}
+
+func (c *Conn) targetWithEpoch(chat string) (dialog, uint64, error) {
 	if strings.TrimSpace(chat) == "" {
-		return dialog{}, errors.New("chat is required")
+		return dialog{}, 0, errors.New("chat is required")
 	}
 	if chat != strings.TrimSpace(chat) {
-		return dialog{}, fmt.Errorf("会话 %q 前后不能有空白", chat)
+		return dialog{}, 0, fmt.Errorf("会话 %q 前后不能有空白", chat)
 	}
 	c.box.mu.Lock()
 	defer c.box.mu.Unlock()
+	epoch := c.box.epoch
 	user, byUser := strings.CutPrefix(chat, "@")
 	if !byUser && !keyForm.MatchString(chat) {
-		return dialog{}, fmt.Errorf("写操作要用会话的 id（tg chats 或 tg search 给的 u…、g…、c…）或 @用户名，不认名字：%q", chat)
+		return dialog{}, 0, fmt.Errorf("写操作要用会话的 id（tg chats 或 tg search 给的 u…、g…、c…）或 @用户名，不认名字：%q", chat)
 	}
 	for _, d := range slices.Concat(c.box.dialogs, slices.Collect(maps.Values(c.box.seen))) {
 		if !d.kept() {
 			continue
 		}
 		if byUser && d.Username != "" && d.Username == user || !byUser && d.Peer.key() == chat {
-			return d, nil
+			return d, epoch, nil
 		}
 	}
-	return dialog{}, fmt.Errorf("不认识会话 %q：先用 tg chats 或 tg search 找到它", chat)
+	return dialog{}, 0, fmt.Errorf("不认识会话 %q：先用 tg chats 或 tg search 找到它", chat)
 }
 
 // write is one of the CLI's writes as both the card and the write see it: the same arguments make the same one.
 type write struct {
 	name     string
 	to, from dialog
+	epoch    uint64
 	a        cliArgs
 }
 
 // plan checks a write's arguments and finds its conversations; Describe and Do both start from it.
 func (c *Conn) plan(name string, args json.RawMessage) (write, error) {
-	a, err := parseArgs(args)
+	if !slices.Contains(spec.CLIActions, name) {
+		return write{}, fmt.Errorf("unknown action %s", name)
+	}
+	a, err := parseToolArgs(name, args)
 	if err != nil {
 		return write{}, err
 	}
@@ -446,18 +617,28 @@ func (c *Conn) plan(name string, args json.RawMessage) (write, error) {
 		if len(a.IDs) == 0 || len(a.IDs) > forwardMost {
 			return w, fmt.Errorf("ids: 1 to %d message ids", forwardMost)
 		}
-		if w.from, err = c.target(a.Chat); err != nil {
+		for _, id := range a.IDs {
+			if id <= 0 {
+				return w, fmt.Errorf("ids: %d is not a message id", id)
+			}
+		}
+		var fromEpoch, toEpoch uint64
+		if w.from, fromEpoch, err = c.targetWithEpoch(a.Chat); err != nil {
 			return w, err
 		}
-		if w.to, err = c.target(a.To); err != nil {
+		if w.to, toEpoch, err = c.targetWithEpoch(a.To); err != nil {
 			return w, fmt.Errorf("to: %w", err)
 		}
+		if fromEpoch != toEpoch {
+			return w, errNotConnected
+		}
+		w.epoch = toEpoch
 		return w, nil
 	case "telegram_react":
 		if a.ID <= 0 {
 			return w, errors.New("id is required")
 		}
-		if a.Emoji == "" || utf8.RuneCountInString(a.Emoji) > 8 {
+		if a.Emoji == "" || strings.TrimSpace(a.Emoji) != a.Emoji || utf8.RuneCountInString(a.Emoji) > 8 || strings.ContainsFunc(a.Emoji, isUnsafeControl) {
 			return w, errors.New("emoji is one emoji (👍)")
 		}
 	case "telegram_mark_read":
@@ -467,7 +648,7 @@ func (c *Conn) plan(name string, args json.RawMessage) (write, error) {
 	default:
 		return w, fmt.Errorf("unknown action %s", name)
 	}
-	w.to, err = c.target(a.Chat)
+	w.to, w.epoch, err = c.targetWithEpoch(a.Chat)
 	return w, err
 }
 
@@ -477,18 +658,21 @@ func called(d dialog) string {
 	if d.Kind == "group" {
 		kind = "群"
 	}
-	if d.Username != "" {
-		return fmt.Sprintf("%s（%s · @%s · %s）", d.Name, kind, d.Username, d.Peer.key())
+	name := sanitizeInline(d.Name)
+	user := sanitizeInline(d.Username)
+	if user != "" {
+		return fmt.Sprintf("%s（%s · @%s · %s）", name, kind, user, d.Peer.key())
 	}
-	return fmt.Sprintf("%s（%s · %s）", d.Name, kind, d.Peer.key())
+	return fmt.Sprintf("%s（%s · %s）", name, kind, d.Peer.key())
 }
 
 // audience is who sees what is written to d.
 func audience(d dialog) string {
+	name := sanitizeInline(d.Name)
 	if d.Kind == "group" {
-		return d.Name + "的所有成员"
+		return name + "的所有成员"
 	}
-	return d.Name
+	return name
 }
 
 // Describe is the card's words: which conversation, what exactly, who sees it. It asks Telegram nothing.
@@ -500,10 +684,11 @@ func (c *Conn) Describe(_ context.Context, name string, args json.RawMessage) (c
 	act := connector.Action{Name: name, Visible: audience(w.to)}
 	switch name {
 	case "telegram_send":
+		body := sanitizeMultiline(w.a.Text)
 		if w.a.ReplyTo != 0 {
-			return act, fmt.Sprintf("用你的 Telegram 回复 %s里的消息 %d：\n\n%s", called(w.to), w.a.ReplyTo, w.a.Text), nil
+			return act, fmt.Sprintf("用你的 Telegram 回复 %s里的消息 %d：\n\n%s", called(w.to), w.a.ReplyTo, body), nil
 		}
-		return act, fmt.Sprintf("用你的 Telegram 发给 %s：\n\n%s", called(w.to), w.a.Text), nil
+		return act, fmt.Sprintf("用你的 Telegram 发给 %s：\n\n%s", called(w.to), body), nil
 	case "telegram_forward":
 		ids := make([]string, len(w.a.IDs))
 		for i, id := range w.a.IDs {
@@ -511,7 +696,7 @@ func (c *Conn) Describe(_ context.Context, name string, args json.RawMessage) (c
 		}
 		return act, fmt.Sprintf("把 %s里的 %d 条消息（%s）转发到 %s", called(w.from), len(ids), strings.Join(ids, "、"), called(w.to)), nil
 	case "telegram_react":
-		return act, fmt.Sprintf("在 %s的消息 %d 上点 %s", called(w.to), w.a.ID, w.a.Emoji), nil
+		return act, fmt.Sprintf("在 %s的消息 %d 上点 %s", called(w.to), w.a.ID, sanitizeInline(w.a.Emoji)), nil
 	}
 	upTo := "全部"
 	if w.a.UpTo != 0 {
@@ -527,8 +712,8 @@ func (c *Conn) Do(ctx context.Context, name string, args json.RawMessage) (strin
 	if err != nil {
 		return "", err
 	}
-	cl := c.client()
-	if cl == nil {
+	cl, _, curEpoch := c.clientState()
+	if cl == nil || curEpoch != w.epoch {
 		return "", errNotConnected
 	}
 	if left := c.gate.left(); left > 0 {

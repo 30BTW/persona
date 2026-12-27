@@ -93,7 +93,8 @@ func pageMediaOf(mc tg.MessageMediaClass) *pageMedia {
 		if !ok {
 			return &pageMedia{Kind: "file"}
 		}
-		out := &pageMedia{Kind: "file", Mime: d.MimeType, Size: d.Size, Thumb: docThumb(d)}
+		docSize := max(d.Size, 0)
+		out := &pageMedia{Kind: "file", Mime: d.MimeType, Size: docSize, Thumb: docThumb(d)}
 		for _, a := range d.Attributes {
 			switch a := a.(type) {
 			case *tg.DocumentAttributeFilename:
@@ -118,9 +119,9 @@ func pageMediaOf(mc tg.MessageMediaClass) *pageMedia {
 				}
 			}
 		}
-		if out.Kind == "sticker" && d.MimeType == "image/webp" && d.Size <= 1<<20 { // a static sticker: the sticker itself
+		if out.Kind == "sticker" && d.MimeType == "image/webp" && docSize <= 1<<20 { // a static sticker: the sticker itself
 			out.Full = &fileLoc{loc: &tg.InputDocumentFileLocation{ID: d.ID, AccessHash: d.AccessHash, FileReference: d.FileReference},
-				mime: "image/webp", size: d.Size, dc: d.DCID}
+				mime: "image/webp", size: docSize, dc: d.DCID}
 		}
 		return out
 	}

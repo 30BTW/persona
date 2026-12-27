@@ -36,9 +36,11 @@ type dcPools struct {
 }
 
 type dcPool struct {
-	ready chan struct{} // closed once inv or err is set
-	inv   tg.Invoker
-	err   error
+	ready   chan struct{} // closed once inv or err is set
+	cancel  context.CancelFunc
+	inv     tg.Invoker
+	err     error
+	waiters int // guarded by dcPools.mu
 }
 
 // get is data center dc's connection, made now if there is none; every request on it goes through the gate. During a
@@ -53,12 +55,17 @@ func (d *dcPools) get(ctx context.Context, dc int) (tg.Invoker, error) {
 		return nil, errNotConnected
 	}
 	p, ok := d.pools[dc]
+	var openCtx context.Context
+	var openCancel context.CancelFunc
 	if !ok {
 		if d.pools == nil {
 			d.pools = map[int]*dcPool{}
 		}
-		p = &dcPool{ready: make(chan struct{})}
+		openCtx, openCancel = context.WithCancel(ctx)
+		p = &dcPool{ready: make(chan struct{}), cancel: openCancel}
 		d.pools[dc] = p
+	} else {
+		p.waiters++
 	}
 	d.mu.Unlock()
 	if ok {
@@ -68,29 +75,49 @@ func (d *dcPools) get(ctx context.Context, dc int) (tg.Invoker, error) {
 			return nil, ctx.Err()
 		}
 	} else {
-		start := time.Now()
-		inv, err := d.open(ctx, dc)
-		traceOf(ctx).update(func(t *fetchTrace) { t.connect += time.Since(start) })
-		d.mu.Lock()
-		closed := d.closed
-		if closed {
-			if d.pools[dc] == p {
-				delete(d.pools, dc)
+		func() {
+			completed := false
+			defer func() {
+				openCancel()
+				if completed {
+					return
+				}
+				_ = recover()
+				d.mu.Lock()
+				if d.pools[dc] == p {
+					delete(d.pools, dc)
+				}
+				p.cancel = nil
+				p.inv, p.err = nil, errors.New("dc open aborted unexpectedly")
+				d.mu.Unlock()
+				close(p.ready)
+			}()
+			start := time.Now()
+			inv, err := d.open(openCtx, dc)
+			traceOf(ctx).update(func(t *fetchTrace) { t.connect += time.Since(start) })
+			d.mu.Lock()
+			closed := d.closed
+			p.cancel = nil
+			if closed {
+				if d.pools[dc] == p {
+					delete(d.pools, dc)
+				}
+				p.inv, p.err = nil, errNotConnected
+			} else {
+				p.inv, p.err = inv, err
+				if err != nil && d.pools[dc] == p {
+					delete(d.pools, dc)
+				}
 			}
-			p.inv, p.err = nil, errNotConnected
-		} else {
-			p.inv, p.err = inv, err
-			if err != nil && d.pools[dc] == p {
-				delete(d.pools, dc)
+			d.mu.Unlock()
+			if closed && inv != nil {
+				if c, ok := inv.(io.Closer); ok {
+					_ = c.Close()
+				}
 			}
-		}
-		d.mu.Unlock()
-		if closed && inv != nil {
-			if c, ok := inv.(io.Closer); ok {
-				_ = c.Close()
-			}
-		}
-		close(p.ready)
+			completed = true
+			close(p.ready)
+		}()
 	}
 	if p.err != nil {
 		return nil, p.err
@@ -103,17 +130,25 @@ func (d *dcPools) close() {
 	d.mu.Lock()
 	d.closed = true
 	var closers []io.Closer
+	var cancels []context.CancelFunc
 	for dc, p := range d.pools {
 		select {
 		case <-p.ready:
 			if c, ok := p.inv.(io.Closer); ok {
 				closers = append(closers, c)
 			}
-		default: // still connecting: get will close it once open returns
+		default: // still connecting: cancel its open ctx; get will close any invoker once open returns
+			if p.cancel != nil {
+				cancels = append(cancels, p.cancel)
+				p.cancel = nil
+			}
 		}
 		delete(d.pools, dc)
 	}
 	d.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
 	for _, c := range closers {
 		_ = c.Close()
 	}

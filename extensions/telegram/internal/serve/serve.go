@@ -9,6 +9,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/nwverse/persona-extensions/extensions/telegram/internal/connector"
 	"github.com/nwverse/persona-extensions/extensions/telegram/internal/kb"
@@ -250,6 +252,86 @@ type server struct {
 	once writes
 }
 
+// canonicalFoldKey maps each rune to the smallest code point in its
+// unicode.SimpleFold equivalence orbit so any two keys that encoding/json
+// considers equivalent (ASCII case, U+017F, U+212A, etc.) fold identically.
+func canonicalFoldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		minR := r
+		for cur := unicode.SimpleFold(r); cur != r; cur = unicode.SimpleFold(cur) {
+			if cur < minR {
+				minR = cur
+			}
+		}
+		b.WriteRune(minR)
+	}
+	return b.String()
+}
+
+// decodeObject decodes a single JSON object into dst while permitting additive
+// fields for rolling-upgrade compatibility. When allowEmpty is true, empty or
+// whitespace-only params are treated as an empty object. Duplicate or
+// case/Unicode-SimpleFold colliding top-level keys are rejected.
+func decodeObject(params json.RawMessage, dst any, allowEmpty bool) error {
+	trimmed := bytes.TrimSpace(params)
+	if len(trimmed) == 0 {
+		if allowEmpty {
+			return nil
+		}
+		return &ext.Error{Code: "invalid_params", Message: "invalid params: expected JSON object"}
+	}
+	if trimmed[0] != '{' {
+		return &ext.Error{Code: "invalid_params", Message: "invalid params: expected JSON object"}
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return &ext.Error{Code: "invalid_params", Message: "invalid params: " + err.Error()}
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return &ext.Error{Code: "invalid_params", Message: "invalid params: expected JSON object"}
+	}
+	seen := make(map[string]struct{})
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return &ext.Error{Code: "invalid_params", Message: "invalid params: " + err.Error()}
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return &ext.Error{Code: "invalid_params", Message: "invalid params: expected object key"}
+		}
+		folded := canonicalFoldKey(key)
+		if _, dup := seen[folded]; dup {
+			return &ext.Error{Code: "invalid_params", Message: fmt.Sprintf("invalid params: duplicate field %q", key)}
+		}
+		seen[folded] = struct{}{}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return &ext.Error{Code: "invalid_params", Message: "invalid params: " + err.Error()}
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return &ext.Error{Code: "invalid_params", Message: "invalid params: " + err.Error()}
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return &ext.Error{Code: "invalid_params", Message: "invalid params: expected end of JSON object"}
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return &ext.Error{Code: "invalid_params", Message: "invalid params: unexpected trailing data"}
+	}
+	if dst == nil {
+		return nil
+	}
+	if err := json.Unmarshal(trimmed, dst); err != nil {
+		return &ext.Error{Code: "invalid_params", Message: "invalid params: " + err.Error()}
+	}
+	return nil
+}
+
 // handle answers the connector namespace's calls (method without it: "status" for connector.status).
 func (s *server) handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	s.mu.Lock()
@@ -257,6 +339,9 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 	s.mu.Unlock()
 	if c == nil {
 		return nil, &ext.Error{Code: wire.ErrorCodeNotInitialized, Message: "not initialized"}
+	}
+	if err := decodeObject(params, nil, true); err != nil {
+		return nil, err
 	}
 	if want := strings.TrimSpace(ext.Contribution(params)); want != "" && want != c.ID() {
 		return nil, &ext.Error{Code: wire.ErrorCodeNoContribution, Message: "no connector " + want}
@@ -272,7 +357,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, noCapability(c, "login")
 		}
 		var p LoginParams
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeObject(params, &p, true); err != nil {
 			return nil, err
 		}
 		return l.LoginStep(ctx, p.Step, p.Values)
@@ -288,7 +373,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, noCapability(c, "archive")
 		}
 		var p ChangesParams
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeObject(params, &p, true); err != nil {
 			return nil, err
 		}
 		b, next, more, err := a.Changes(ctx, p.Cursor, p.Limit)
@@ -306,7 +391,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, noCapability(c, "inbox")
 		}
 		var p ReplyParams
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeObject(params, &p, false); err != nil {
 			return nil, err
 		}
 		return struct{}{}, in.Reply(ctx, p)
@@ -322,7 +407,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, noCapability(c, "tools")
 		}
 		var p CallParams
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeObject(params, &p, false); err != nil {
 			return nil, err
 		}
 		text, err := t.Call(ctx, p.Name, p.Args)
@@ -347,7 +432,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, noCapability(c, "catalog")
 		}
 		var p connector.CatalogQuery
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeObject(params, &p, false); err != nil {
 			return nil, err
 		}
 		// The same admission as the hub's: only a tool the current catalog lists as read-only is run.
@@ -375,7 +460,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, noCapability(c, "actions")
 		}
 		var p CallParams
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeObject(params, &p, false); err != nil {
 			return nil, err
 		}
 		act, summary, err := a.Describe(ctx, p.Name, p.Args)
@@ -386,7 +471,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, noCapability(c, "threads")
 		}
 		var p ThreadParams
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeObject(params, &p, false); err != nil {
 			return nil, err
 		}
 		return th.Thread(ctx, p.Thread, p.Before, min(max(p.Limit, 1), connector.ThreadMost))
@@ -396,7 +481,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, noCapability(c, "snapshot")
 		}
 		var p SnapshotParams
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeObject(params, &p, true); err != nil {
 			return nil, err
 		}
 		return sn.Snapshot(ctx, p.TZ)
@@ -416,7 +501,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, noCapability(c, "items")
 		}
 		var p DocTitleParams
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeObject(params, &p, false); err != nil {
 			return nil, err
 		}
 		return DocTitleResult{Title: is.ItemSource().DocTitle(ctx, p.URL)}, nil
@@ -426,7 +511,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, noCapability(c, "archive")
 		}
 		var p MediaParams
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeObject(params, &p, false); err != nil {
 			return nil, err
 		}
 		m, err := am.ArchiveMedia(ctx, p.Ref)
@@ -440,7 +525,7 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, noCapability(c, "threads")
 		}
 		var p MediaParams
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeObject(params, &p, false); err != nil {
 			return nil, err
 		}
 		m, err := th.Media(ctx, p.Ref)
@@ -454,13 +539,13 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, noCapability(c, "actions")
 		}
 		var p DoParams
-		if err := json.Unmarshal(params, &p); err != nil {
+		if err := decodeObject(params, &p, false); err != nil {
 			return nil, err
 		}
 		if p.RequestID == "" {
 			return nil, errors.New("actions.do without a request_id")
 		}
-		return s.once.do(p.RequestID, func() (CallResult, error) {
+		return s.once.doCtx(ctx, p.RequestID, func() (CallResult, error) {
 			text, err := a.Do(ctx, p.Name, p.Args)
 			return CallResult{Text: text}, err
 		})
@@ -527,10 +612,12 @@ func (s *server) watch(e connector.Events) {
 			wait = watchFirst
 		}
 		log.Printf("watch stopped (%v), again in %s", err, wait)
+		timer := time.NewTimer(wait)
 		select {
 		case <-s.ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(wait):
+		case <-timer.C:
 		}
 		wait = min(wait*2, watchLast)
 	}
@@ -549,17 +636,27 @@ type writes struct {
 }
 
 type write struct {
-	done chan struct{}
-	res  CallResult
-	err  error
+	done    chan struct{}
+	res     CallResult
+	err     error
+	waiters int // guarded by writes.mu
 }
 
 func (w *writes) do(id string, run func() (CallResult, error)) (CallResult, error) {
+	return w.doCtx(context.Background(), id, run)
+}
+
+func (w *writes) doCtx(ctx context.Context, id string, run func() (CallResult, error)) (res CallResult, err error) {
 	w.mu.Lock()
 	if prev, ok := w.running[id]; ok {
+		prev.waiters++
 		w.mu.Unlock()
-		<-prev.done
-		return prev.res, prev.err
+		select {
+		case <-prev.done:
+			return prev.res, prev.err
+		case <-ctx.Done():
+			return CallResult{}, ctx.Err()
+		}
 	}
 	if prev, ok := w.done[id]; ok {
 		for i, cached := range w.order {
@@ -578,7 +675,28 @@ func (w *writes) do(id string, run func() (CallResult, error)) (CallResult, erro
 	cur := &write{done: make(chan struct{})}
 	w.running[id] = cur
 	w.mu.Unlock()
-	res, err := run()
+
+	completed := false
+	defer func() {
+		if completed {
+			return
+		}
+		if r := recover(); r != nil {
+			err = errors.New("write aborted unexpectedly")
+		}
+		if err == nil {
+			err = errors.New("write aborted unexpectedly")
+		}
+		w.mu.Lock()
+		cur.res, cur.err = CallResult{}, err
+		if w.running[id] == cur {
+			delete(w.running, id)
+		}
+		close(cur.done)
+		w.mu.Unlock()
+	}()
+
+	res, err = run()
 	w.mu.Lock()
 	cur.res, cur.err = res, err
 	delete(w.running, id)
@@ -592,6 +710,7 @@ func (w *writes) do(id string, run func() (CallResult, error)) (CallResult, erro
 		w.order[0] = ""
 		w.order = w.order[1:]
 	}
+	completed = true
 	close(cur.done)
 	w.mu.Unlock()
 	return res, err

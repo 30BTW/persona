@@ -30,6 +30,7 @@ const (
 
 type inboxState struct {
 	mu       sync.Mutex
+	epoch    uint64 // incremented on every clearBox to fence stale async writes
 	dialogs  []dialog
 	contexts map[string]threadContext // peer key -> the context read for a move
 	marks    map[string]markState     // group key -> when its mentions last went up
@@ -51,10 +52,12 @@ type markState struct {
 	top      int // the newest message when they went up: the item's move
 }
 
-// clearBox drops all account-scoped cached conversations, inbox state, and media lookups.
-func (c *Conn) clearBox() {
+// clearBoxLocked drops all account-scoped cached conversations, inbox state,
+// and media lookups while bumping epoch. Caller may hold c.mu.
+func (c *Conn) clearBoxLocked() {
 	c.box.mu.Lock()
 	defer c.box.mu.Unlock()
+	c.box.epoch++
 	c.box.dialogs = nil
 	c.box.contexts = nil
 	c.box.marks = nil
@@ -63,6 +66,11 @@ func (c *Conn) clearBox() {
 	c.box.locs = nil
 	c.box.members = nil
 	c.box.photoDCs = nil
+}
+
+// clearBox drops all account-scoped cached conversations, inbox state, and media lookups.
+func (c *Conn) clearBox() {
+	c.clearBoxLocked()
 }
 
 // Collect gives a thing for each conversation that needs the user or did (so an item read elsewhere closes). Each
@@ -131,6 +139,19 @@ func openURL(d dialog) string {
 func (c *Conn) noteDialogs(ds []dialog) {
 	c.box.mu.Lock()
 	defer c.box.mu.Unlock()
+	c.noteDialogsLocked(ds)
+}
+
+func (c *Conn) noteDialogsFor(epoch uint64, ds []dialog) {
+	c.box.mu.Lock()
+	defer c.box.mu.Unlock()
+	if c.box.epoch != epoch {
+		return
+	}
+	c.noteDialogsLocked(ds)
+}
+
+func (c *Conn) noteDialogsLocked(ds []dialog) {
 	if c.box.marks == nil {
 		c.box.marks, c.box.contexts = map[string]markState{}, map[string]threadContext{}
 	}
@@ -168,26 +189,37 @@ func (c *Conn) noteDialogs(ds []dialog) {
 
 // refreshInbox lists the conversations and reads the context of the things that moved, then the hub is told.
 func (c *Conn) refreshInbox(ctx context.Context) {
-	cl := c.client()
+	cl, _, epoch := c.clientState()
 	if cl == nil || c.gate.left() > 0 { // during a flood wait the inbox stays as last read
 		return
 	}
 	c.box.refresh.Lock()
 	defer c.box.refresh.Unlock()
 	ds, err := cl.Dialogs(ctx, inboxDialogs)
-	if err != nil || c.client() != cl {
+	if err != nil {
 		return
 	}
-	c.noteDialogs(ds)
-	c.readContexts(ctx, cl)
+	c.noteDialogsFor(epoch, ds)
+	c.readContextsFor(ctx, cl, epoch)
 }
 
 // readContexts reads a few messages for each thing whose move has no context yet.
 func (c *Conn) readContexts(ctx context.Context, cl client) {
+	c.box.mu.Lock()
+	epoch := c.box.epoch
+	c.box.mu.Unlock()
+	c.readContextsFor(ctx, cl, epoch)
+}
+
+func (c *Conn) readContextsFor(ctx context.Context, cl client, epoch uint64) {
 	// Every new move adds a context entry (the key is the move's message id), so contexts would grow for the
 	// process's lifetime. It is only a read cache: past inboxMost reset it, and the moves in hand are re-read
 	// below (at most contextsPerRun this round, the rest the next one).
 	c.box.mu.Lock()
+	if c.box.epoch != epoch {
+		c.box.mu.Unlock()
+		return
+	}
 	if len(c.box.contexts) > inboxMost {
 		c.box.contexts = map[string]threadContext{}
 	}
@@ -199,15 +231,22 @@ func (c *Conn) readContexts(ctx context.Context, cl client) {
 			continue
 		}
 		c.box.mu.Lock()
+		if c.box.epoch != epoch {
+			c.box.mu.Unlock()
+			return
+		}
 		have := c.box.contexts[t.Thread].last == t.Last
 		var d dialog
+		found := false
 		for _, x := range c.box.dialogs {
 			if x.Peer.key() == t.Thread {
 				d = x
+				found = true
+				break
 			}
 		}
 		c.box.mu.Unlock()
-		if have {
+		if have || !found {
 			continue
 		}
 		read++
@@ -230,10 +269,11 @@ func (c *Conn) readContexts(ctx context.Context, cl client) {
 			}
 			fmt.Fprintf(&b, "%s %s：%s\n", c.when(m.At), from, clip(oneLine(m.Text), lineCap))
 		}
-		if c.client() != cl {
+		c.box.mu.Lock()
+		if c.box.epoch != epoch {
+			c.box.mu.Unlock()
 			return
 		}
-		c.box.mu.Lock()
 		if c.box.contexts == nil {
 			c.box.contexts = map[string]threadContext{}
 		}

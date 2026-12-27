@@ -18,10 +18,8 @@ func cmdLine(args json.RawMessage) (string, error) {
 		Render string   `json:"render"`
 		Result string   `json:"result"`
 	}
-	if len(args) > 0 {
-		if err := decodeArgs(args, &a); err != nil {
-			return "", fmt.Errorf("%s arguments: %w", spec.CLITool, err)
-		}
+	if err := decodeStrictObject(args, toolArgNames[spec.CLITool], &a); err != nil {
+		return "", fmt.Errorf("%s arguments: %w", spec.CLITool, err)
 	}
 	if a.Render != "" {
 		out, err := tgcli.Render(a.Render, a.Result)

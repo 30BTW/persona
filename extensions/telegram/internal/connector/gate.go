@@ -1,12 +1,15 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"path"
 	"reflect"
 	"strings"
+	"unicode"
 
 	"github.com/nwverse/persona-extensions/extensions/telegram/internal/proto"
 )
@@ -103,14 +106,130 @@ func larkRule(r Rule) (proto.LarkRule, bool) {
 	return lr, true
 }
 
+const maxGateJSONDepth = 128
+
+// canonicalFoldKey maps each rune to the smallest code point in its
+// unicode.SimpleFold equivalence orbit so any two keys that encoding/json
+// considers equivalent (ASCII case, U+017F, U+212A, etc.) fold identically.
+func canonicalFoldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		minR := r
+		for cur := unicode.SimpleFold(r); cur != r; cur = unicode.SimpleFold(cur) {
+			if cur < minR {
+				minR = cur
+			}
+		}
+		b.WriteRune(minR)
+	}
+	return b.String()
+}
+
+// validGateArgs reports whether trimmed is a single JSON object with no
+// duplicate or case/Unicode-SimpleFold colliding keys at the top level or in
+// any nested object, and no trailing tokens.
+func validGateArgs(trimmed []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return false
+	}
+	if !validGateObject(dec, 0) {
+		return false
+	}
+	_, err = dec.Token()
+	return err == io.EOF
+}
+
+func validGateObject(dec *json.Decoder, depth int) bool {
+	if depth > maxGateJSONDepth {
+		return false
+	}
+	seen := make(map[string]struct{})
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return false
+		}
+		folded := canonicalFoldKey(key)
+		if _, dup := seen[folded]; dup {
+			return false
+		}
+		seen[folded] = struct{}{}
+		valTok, err := dec.Token()
+		if err != nil || !validGateValue(dec, valTok, depth+1) {
+			return false
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	endDelim, ok := endTok.(json.Delim)
+	return ok && endDelim == '}'
+}
+
+func validGateValue(dec *json.Decoder, tok json.Token, depth int) bool {
+	if depth > maxGateJSONDepth {
+		return false
+	}
+	if delim, ok := tok.(json.Delim); ok {
+		switch delim {
+		case '{':
+			return validGateObject(dec, depth)
+		case '[':
+			for dec.More() {
+				elemTok, err := dec.Token()
+				if err != nil || !validGateValue(dec, elemTok, depth+1) {
+					return false
+				}
+			}
+			endTok, err := dec.Token()
+			if err != nil {
+				return false
+			}
+			endDelim, ok := endTok.(json.Delim)
+			return ok && endDelim == ']'
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // Decide is what the gate says about the action name of connector id (whose manifest is m) with args: the first
 // matching rule's decision, Confirm when none matches. An action the manifest lists in ConfirmAlways is never
 // Allow: a rule that allows it (a "*" one, say) still has the user confirm on the phone. Deny stays Deny.
 func Decide(rules []Rule, m Manifest, id, name string, args json.RawMessage) string {
 	var fields map[string]any
-	_ = json.Unmarshal(args, &fields)
+	validArgs := true
+	if trimmed := bytes.TrimSpace(args); len(trimmed) > 0 {
+		if !validGateArgs(trimmed) || json.Unmarshal(trimmed, &fields) != nil {
+			validArgs = false
+		}
+	}
 	for _, r := range rules {
-		if matches(r.Connector, id) && matches(r.Action, name) && matchFields(r.Match, fields) {
+		if !matches(r.Connector, id) || !matches(r.Action, name) {
+			continue
+		}
+		if !validArgs {
+			// Malformed, non-object, or duplicate-key arguments cannot be trusted
+			// against field matchers: unconditional Deny still denies, never Allow.
+			if len(r.Match) == 0 && r.Decision == Deny {
+				return Deny
+			}
+			continue
+		}
+		if matchFields(r.Match, fields) {
 			if r.Decision == Allow && m.AlwaysConfirms(name) {
 				return Confirm
 			}
@@ -124,8 +243,55 @@ func Decide(rules []Rule, m Manifest, id, name string, args json.RawMessage) str
 // message or a long comment, and the card says when it was cut.
 const cardMost = 16000
 
+func isBiDiControl(r rune) bool {
+	return r == 0x061C || r == 0x200E || r == 0x200F ||
+		(r >= 0x202A && r <= 0x202E) ||
+		(r >= 0x2066 && r <= 0x2069)
+}
+
+func sanitizeMultiline(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == '\n' || r == '\t':
+			b.WriteRune(r)
+		case r == '\u2028' || r == '\u2029':
+			b.WriteByte('\n')
+		case isBiDiControl(r) || r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+			// Strip BiDi overrides and C0/C1 control characters.
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func sanitizeInline(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	space := false
+	for _, r := range s {
+		switch {
+		case r == '\n' || r == '\r' || r == '\t' || r == '\u0085' || r == '\u2028' || r == '\u2029':
+			if !space && b.Len() > 0 {
+				b.WriteByte(' ')
+				space = true
+			}
+		case isBiDiControl(r) || r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f):
+			// Strip BiDi overrides and C0/C1 control characters.
+		default:
+			b.WriteRune(r)
+			space = false
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // card is Describe's words as the card shows them: at most cardMost runes, saying how much was left out.
 func card(summary string) string {
+	summary = sanitizeMultiline(summary)
 	r := []rune(summary)
 	if len(r) <= cardMost {
 		return summary
@@ -148,8 +314,8 @@ func gate(ctx context.Context, rules []Rule, c Connector, a Actions, name string
 			return &res
 		}
 		summary = card(summary)
-		if act.Visible != "" {
-			summary += "\n\n谁会看到：" + act.Visible
+		if visible := sanitizeInline(act.Visible); visible != "" {
+			summary += "\n\n谁会看到：" + visible
 		}
 		if ask == nil || !ask(ctx, summary, args) {
 			res := proto.TextResult("The user declined "+name+".", true)

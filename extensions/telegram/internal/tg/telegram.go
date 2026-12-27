@@ -119,18 +119,27 @@ type Conn struct {
 	secrets connector.Secrets
 	dial    dialer
 
-	mu     sync.Mutex
-	st     stored
-	loaded bool
-	gen    uint64             // bumped on credential change or logout to invalidate stale connections
-	cl     client             // nil while not connected
-	stop   context.CancelFunc // ends cl
-	status connector.Status
+	// saveMu serializes hub secrets RPCs and c.st commits outside c.mu so
+	// Status() never blocks behind hub storage I/O. Lock order: saveMu -> mu -> box.mu.
+	saveMu sync.Mutex
+
+	mu      sync.Mutex
+	st      stored
+	loaded  bool
+	gen     uint64             // bumped on credential change or logout to invalidate stale connections
+	cl      client             // nil while not connected
+	stop    context.CancelFunc // ends cl (or an in-flight dial)
+	stateCh chan struct{}      // broadcast channel closed whenever cl or gen changes
+	status  connector.Status
 	// lastSync is when the archive last read (Changes): the archive's, not the connection's, so a reconnect or an
 	// error in between does not take it out of the status.
 	lastSync time.Time
-	// pending is the sign-in under way: the phone it asked a code for and the hash that goes with the code.
-	pending struct{ phone, hash string }
+	// pending is the sign-in under way: the phone it asked a code for, the hash that goes with the code, and the
+	// connection generation that issued it.
+	pending struct {
+		phone, hash string
+		gen         uint64
+	}
 	// wake makes Run connect again (the credentials changed, or the user signed out).
 	wake chan struct{}
 	// news is Telegram telling of something new, for Watch.
@@ -209,13 +218,47 @@ func (s stored) via() string {
 	return fmt.Sprintf("api_id %d · api_hash ••••%s", s.APIID, tail)
 }
 
-// load reads what the hub keeps, once.
+// broadcastStateLocked wakes any waitClient goroutines waiting for c.cl or c.gen.
+// Caller must hold c.mu.
+func (c *Conn) broadcastStateLocked() {
+	if c.stateCh != nil {
+		close(c.stateCh)
+		c.stateCh = nil
+	}
+}
+
+// clientState atomically snapshots the active client, connection generation, and box epoch.
+func (c *Conn) clientState() (client, uint64, uint64) {
+	c.mu.Lock()
+	cl, gen := c.cl, c.gen
+	c.box.mu.Lock()
+	epoch := c.box.epoch
+	c.box.mu.Unlock()
+	c.mu.Unlock()
+	return cl, gen, epoch
+}
+
+// load reads what the hub keeps, once, without holding c.mu across hub IPC.
 func (c *Conn) load(ctx context.Context) (stored, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.loaded {
-		return c.st, nil
+		st := c.st
+		c.mu.Unlock()
+		return st, nil
 	}
+	c.mu.Unlock()
+
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+
+	c.mu.Lock()
+	if c.loaded {
+		st := c.st
+		c.mu.Unlock()
+		return st, nil
+	}
+	c.mu.Unlock()
+
 	raw, err := c.secrets.Load(ctx)
 	if err != nil {
 		return stored{}, err
@@ -226,23 +269,44 @@ func (c *Conn) load(ctx context.Context) (stored, error) {
 			return stored{}, errors.New("the stored Telegram sign-in does not read")
 		}
 	}
-	c.st, c.loaded = st, true
+	c.mu.Lock()
+	if !c.loaded {
+		c.st, c.loaded = st, true
+	} else {
+		st = c.st
+	}
+	c.mu.Unlock()
 	return st, nil
+}
+
+// persist writes st to hub secrets. Caller must hold c.saveMu and must NOT hold c.mu.
+func (c *Conn) persist(ctx context.Context, st stored) error {
+	if !st.hasCredentials() && len(st.Session) == 0 {
+		return c.secrets.Delete(ctx)
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return c.secrets.Save(ctx, raw)
 }
 
 // save keeps c.st in the hub, under c.mu.
 func (c *Conn) saveLocked(ctx context.Context) error {
-	if !c.st.hasCredentials() && len(c.st.Session) == 0 {
-		return c.secrets.Delete(ctx)
-	}
-	raw, _ := json.Marshal(c.st)
-	return c.secrets.Save(ctx, raw)
+	return c.persist(ctx, c.st)
 }
 
 // kick makes Run connect again.
 func (c *Conn) kick() {
 	select {
 	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (c *Conn) drainWake() {
+	select {
+	case <-c.wake:
 	default:
 	}
 }
@@ -257,20 +321,10 @@ var (
 func (c *Conn) Run(ctx context.Context) {
 	wait := retryFirst
 	for ctx.Err() == nil {
-		st, err := c.load(ctx)
-		if err != nil {
+		if _, err := c.load(ctx); err != nil {
 			c.setStatus(connector.Status{State: connector.StateError, Error: "读不到存着的 Telegram 登录：" + err.Error()})
 			if !c.sleep(ctx, wait) {
 				return
-			}
-			continue
-		}
-		if !st.hasCredentials() {
-			c.setStatus(connector.Status{State: connector.StateNotSignedIn, Error: "还没填 Telegram 的 API 凭据"})
-			select {
-			case <-ctx.Done():
-				return
-			case <-c.wake:
 			}
 			continue
 		}
@@ -279,10 +333,16 @@ func (c *Conn) Run(ctx context.Context) {
 		// that dropped keeps its ok meanwhile.
 		c.mu.Lock()
 		if !c.st.hasCredentials() {
+			c.status = connector.Status{State: connector.StateNotSignedIn, Error: "还没填 Telegram 的 API 凭据"}
 			c.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return
+			case <-c.wake:
+			}
 			continue
 		}
-		st = c.st
+		st := c.st
 		gen := c.gen
 		if c.status.State != connector.StateOK {
 			why := "正在连 Telegram"
@@ -291,16 +351,27 @@ func (c *Conn) Run(ctx context.Context) {
 			}
 			c.status = connector.Status{State: connector.StateError, Via: st.via(), Error: why}
 		}
-		c.mu.Unlock()
 		cctx, stop := context.WithCancel(ctx)
-		cl, err := c.dial(cctx, creds{st.APIID, st.APIHash}, sessionOf{c}, c.gate, c.updated)
+		c.stop = stop
+		c.drainWake()
+		c.mu.Unlock()
+
+		cl, err := c.dial(cctx, creds{st.APIID, st.APIHash}, fencedSession{c: c, gen: gen}, c.gate, c.updated)
 		if err != nil {
 			stop()
 			c.mu.Lock()
-			if c.gen == gen && c.st.hasCredentials() {
-				c.status = connector.Status{State: connector.StateError, Via: st.via(), Error: "连不上 Telegram：" + explain(err)}
+			stale := c.gen != gen
+			if !stale {
+				c.stop = nil
+				if c.st.hasCredentials() {
+					c.status = connector.Status{State: connector.StateError, Via: st.via(), Error: "连不上 Telegram：" + explain(err)}
+				}
 			}
 			c.mu.Unlock()
+			if stale {
+				wait = retryFirst
+				continue
+			}
 			log.Printf("connect: %s", explain(err))
 			if !c.sleep(ctx, wait) {
 				return
@@ -311,23 +382,31 @@ func (c *Conn) Run(ctx context.Context) {
 		wait = retryFirst
 		c.mu.Lock()
 		if c.gen != gen || !c.st.hasCredentials() {
+			if c.gen == gen {
+				c.stop = nil
+			}
 			c.mu.Unlock()
 			stop()
 			continue
 		}
-		c.cl, c.stop = cl, stop
+		c.cl = cl
+		c.broadcastStateLocked()
 		c.mu.Unlock()
 		c.checkSignedIn(cctx)
 		select {
 		case <-ctx.Done():
+		case <-cctx.Done():
 		case <-cl.Done(): // Telegram dropped it: connect again
-		case <-c.wake:
 		}
 		stop()
 		c.mu.Lock()
 		if c.cl == cl {
-			c.cl, c.stop = nil, nil
+			c.cl = nil
 		}
+		if c.gen == gen {
+			c.stop = nil
+		}
+		c.broadcastStateLocked()
 		c.mu.Unlock()
 	}
 }
@@ -354,27 +433,87 @@ func (c *Conn) checkSignedIn(ctx context.Context) {
 		return
 	}
 	me, ok, err := cl.Me(ctx)
+	if err != nil || !ok {
+		c.mu.Lock()
+		if c.gen == gen && c.cl == cl && c.st.hasCredentials() {
+			if err != nil {
+				c.status = connector.Status{State: connector.StateError, Via: c.st.via(), Error: "Telegram：" + explain(err)}
+			} else {
+				c.status = connector.Status{State: connector.StateNotSignedIn, Via: c.st.via(), Error: "还没登录 Telegram"}
+			}
+		}
+		c.mu.Unlock()
+		return
+	}
+
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+
 	c.mu.Lock()
 	if c.gen != gen || c.cl != cl || !c.st.hasCredentials() {
 		c.mu.Unlock()
 		return
 	}
-	switch {
-	case err != nil:
-		c.status = connector.Status{State: connector.StateError, Via: st.via(), Error: "Telegram：" + explain(err)}
-		c.mu.Unlock()
-	case !ok:
-		c.status = connector.Status{State: connector.StateNotSignedIn, Via: st.via(), Error: "还没登录 Telegram"}
-		c.mu.Unlock()
-	default:
-		if c.st.Account != me {
-			c.st.Account = me
-			_ = c.saveLocked(ctx)
-		}
-		c.status = connector.Status{State: connector.StateOK, Account: me, Via: st.via()}
-		c.mu.Unlock()
-		c.updated() // the inbox and the archive catch up now
+	needSave := c.st.Account != me
+	next := c.st
+	next.Account = me
+	via := c.st.via()
+	c.mu.Unlock()
+
+	if needSave {
+		_ = c.persist(ctx, next)
 	}
+
+	c.mu.Lock()
+	if c.gen != gen || c.cl != cl || !c.st.hasCredentials() {
+		c.mu.Unlock()
+		return
+	}
+	c.st.Account = me
+	c.status = connector.Status{State: connector.StateOK, Account: me, Via: via}
+	c.mu.Unlock()
+	c.updated() // the inbox and the archive catch up now
+}
+
+// fencedSession binds gotd's session storage callbacks to one connection generation so a
+// tearing-down client can never read or overwrite a newer credential set's session.
+type fencedSession struct {
+	c   *Conn
+	gen uint64
+}
+
+func (s fencedSession) LoadSession(context.Context) ([]byte, error) {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	if s.c.gen != s.gen || !s.c.st.hasCredentials() || len(s.c.st.Session) == 0 {
+		return nil, errNoSession
+	}
+	return append([]byte(nil), s.c.st.Session...), nil
+}
+
+func (s fencedSession) StoreSession(ctx context.Context, data []byte) error {
+	s.c.saveMu.Lock()
+	defer s.c.saveMu.Unlock()
+
+	s.c.mu.Lock()
+	if s.c.gen != s.gen || !s.c.st.hasCredentials() {
+		s.c.mu.Unlock()
+		return nil
+	}
+	next := s.c.st
+	next.Session = append([]byte(nil), data...)
+	s.c.mu.Unlock()
+
+	if err := s.c.persist(ctx, next); err != nil {
+		return err
+	}
+
+	s.c.mu.Lock()
+	if s.c.gen == s.gen && s.c.st.hasCredentials() {
+		s.c.st.Session = next.Session
+	}
+	s.c.mu.Unlock()
+	return nil
 }
 
 // sessionOf is gotd's session storage: the session inside what the hub keeps.
@@ -392,11 +531,27 @@ func (s sessionOf) LoadSession(context.Context) ([]byte, error) {
 }
 
 func (s sessionOf) StoreSession(ctx context.Context, data []byte) error {
+	s.c.saveMu.Lock()
+	defer s.c.saveMu.Unlock()
+
 	s.c.mu.Lock()
-	defer s.c.mu.Unlock()
 	if !s.c.st.hasCredentials() {
+		s.c.mu.Unlock()
 		return nil
 	}
-	s.c.st.Session = append([]byte(nil), data...)
-	return s.c.saveLocked(ctx)
+	gen := s.c.gen
+	next := s.c.st
+	next.Session = append([]byte(nil), data...)
+	s.c.mu.Unlock()
+
+	if err := s.c.persist(ctx, next); err != nil {
+		return err
+	}
+
+	s.c.mu.Lock()
+	if s.c.gen == gen && s.c.st.hasCredentials() {
+		s.c.st.Session = next.Session
+	}
+	s.c.mu.Unlock()
+	return nil
 }

@@ -49,7 +49,7 @@ func mediaRef(chat string, id int, thumb bool) string {
 }
 
 func (c *Conn) Thread(ctx context.Context, thread, before string, limit int) (connector.ThreadPage, error) {
-	cl := c.client()
+	cl, _, epoch := c.clientState()
 	if cl == nil {
 		return connector.ThreadPage{}, errNotConnected
 	}
@@ -64,45 +64,53 @@ func (c *Conn) Thread(ctx context.Context, thread, before string, limit int) (co
 		}
 		from = n
 	}
-	d, err := c.find(ctx, cl, thread)
+	d, err := c.findFor(ctx, cl, epoch, thread)
 	if err != nil {
 		return connector.ThreadPage{}, c.writeError(err)
 	}
-	c.remember([]dialog{d}) // a reply from the page names it
+	c.rememberFor(epoch, []dialog{d}) // a reply from the page names it
 	limit = min(max(limit, 1), connector.ThreadMost)
 	msgs, peers, err := cl.Page(ctx, d, from, limit)
 	if err != nil {
 		return connector.ThreadPage{}, c.writeError(err)
 	}
-	c.keepPeers(peers)
+	hasMore := len(msgs) >= limit
+	if len(msgs) > limit {
+		msgs = msgs[len(msgs)-limit:]
+	}
+	c.keepPeersFor(epoch, peers)
 	dcs := map[int64]int{d.Photo: d.PhotoDC}
 	for _, m := range msgs {
 		dcs[m.FromPhoto] = m.FromDC
 	}
-	c.keepPhotoDCs(dcs)
-	page := connector.ThreadPage{Chat: c.threadChat(d), Messages: make([]connector.ThreadMessage, 0, len(msgs))}
-	if len(msgs) == limit {
+	c.keepPhotoDCsFor(epoch, dcs)
+	page := connector.ThreadPage{Chat: c.threadChatFor(epoch, d), Messages: make([]connector.ThreadMessage, 0, len(msgs))}
+	if hasMore && len(msgs) > 0 {
 		page.Before = strconv.Itoa(msgs[0].ID)
 	}
 	quotes := c.quotes(ctx, cl, d, msgs)
 	for _, m := range msgs {
-		page.Messages = append(page.Messages, c.threadMessage(d, m, quotes))
+		page.Messages = append(page.Messages, c.threadMessageFor(epoch, d, m, quotes))
 	}
 	if from == 0 && d.Kind == "group" {
-		page.Chat.Members = c.members(ctx, cl, d) // last: a flood wait here costs the count, not the page
+		page.Chat.Members = c.membersFor(ctx, cl, epoch, d) // last: a flood wait here costs the count, not the page
 	}
 	return page, nil
 }
 
-// members is how many are in group d: what its chat said, else Info's answer, asked at most once in membersFor (a
+// membersFor is how many are in group d: what its chat said, else Info's answer, asked at most once in membersFor (a
 // failure too: an error is not asked again sooner). 0: not known.
-func (c *Conn) members(ctx context.Context, cl client, d dialog) int {
+func (c *Conn) membersFor(ctx context.Context, cl client, epoch uint64, d dialog) int {
 	if d.Members > 0 {
 		return d.Members
 	}
 	key := d.Peer.key()
 	c.box.mu.Lock()
-	h, ok := c.box.members[key]
+	var h headcount
+	var ok bool
+	if c.box.epoch == epoch {
+		h, ok = c.box.members[key]
+	}
 	c.box.mu.Unlock()
 	if ok && time.Since(h.at) < membersFor {
 		return h.n
@@ -116,26 +124,28 @@ func (c *Conn) members(ctx context.Context, cl client, d dialog) int {
 		h.n = 0
 	}
 	c.box.mu.Lock()
-	if c.box.members == nil || len(c.box.members) > peersMost {
-		c.box.members = map[string]headcount{}
+	if c.box.epoch == epoch {
+		if c.box.members == nil || len(c.box.members) > peersMost {
+			c.box.members = map[string]headcount{}
+		}
+		c.box.members[key] = h
 	}
-	c.box.members[key] = h
 	c.box.mu.Unlock()
 	return h.n
 }
 
-func (c *Conn) threadChat(d dialog) connector.ThreadChat {
+func (c *Conn) threadChatFor(epoch uint64, d dialog) connector.ThreadChat {
 	kind := d.Kind
 	if d.Broadcast {
 		kind = "channel"
 	}
 	out := connector.ThreadChat{ID: d.Peer.key(), Name: d.Name, Kind: kind, URL: openURL(d), Avatar: avatarRef(d.Peer, d.Photo),
 		Reply: "telegram_send"}
-	c.keepPeers(map[string]peer{d.Peer.key(): d.Peer})
+	c.keepPeersFor(epoch, map[string]peer{d.Peer.key(): d.Peer})
 	return out
 }
 
-func (c *Conn) threadMessage(d dialog, m pageMessage, quotes map[int]connector.ThreadQuote) connector.ThreadMessage {
+func (c *Conn) threadMessageFor(epoch uint64, d dialog, m pageMessage, quotes map[int]connector.ThreadQuote) connector.ThreadMessage {
 	out := connector.ThreadMessage{ID: strconv.Itoa(m.ID), At: m.At, Mine: m.Out, Event: m.Event, Text: m.Caption, Edited: m.Edited}
 	if !m.Out {
 		out.Sender = connector.ThreadPerson{ID: m.FromKey, Name: m.From, Avatar: avatarRef(m.FromPeer, m.FromPhoto)}
@@ -158,11 +168,11 @@ func (c *Conn) threadMessage(d dialog, m pageMessage, quotes map[int]connector.T
 		key := d.Peer.key()
 		if md.Full != nil {
 			tm.Ref = mediaRef(key, m.ID, false)
-			c.keepLoc(tm.Ref, md.Full)
+			c.keepLocFor(epoch, tm.Ref, md.Full)
 		}
 		if md.Thumb != nil {
 			tm.Thumb = mediaRef(key, m.ID, true)
-			c.keepLoc(tm.Thumb, md.Thumb)
+			c.keepLocFor(epoch, tm.Thumb, md.Thumb)
 		}
 		out.Media = []connector.ThreadMedia{tm}
 	}
@@ -215,6 +225,19 @@ func quoteOf(m message, text string) connector.ThreadQuote {
 func (c *Conn) keepPeers(ps map[string]peer) {
 	c.box.mu.Lock()
 	defer c.box.mu.Unlock()
+	c.keepPeersLocked(ps)
+}
+
+func (c *Conn) keepPeersFor(epoch uint64, ps map[string]peer) {
+	c.box.mu.Lock()
+	defer c.box.mu.Unlock()
+	if c.box.epoch != epoch {
+		return
+	}
+	c.keepPeersLocked(ps)
+}
+
+func (c *Conn) keepPeersLocked(ps map[string]peer) {
 	if c.box.peers == nil || len(c.box.peers) > peersMost {
 		c.box.peers = map[string]peer{}
 	}
@@ -229,6 +252,19 @@ func (c *Conn) keepPeers(ps map[string]peer) {
 func (c *Conn) keepPhotoDCs(dcs map[int64]int) {
 	c.box.mu.Lock()
 	defer c.box.mu.Unlock()
+	c.keepPhotoDCsLocked(dcs)
+}
+
+func (c *Conn) keepPhotoDCsFor(epoch uint64, dcs map[int64]int) {
+	c.box.mu.Lock()
+	defer c.box.mu.Unlock()
+	if c.box.epoch != epoch {
+		return
+	}
+	c.keepPhotoDCsLocked(dcs)
+}
+
+func (c *Conn) keepPhotoDCsLocked(dcs map[int64]int) {
 	if c.box.photoDCs == nil || len(c.box.photoDCs) > peersMost {
 		c.box.photoDCs = map[int64]int{}
 	}
@@ -242,6 +278,19 @@ func (c *Conn) keepPhotoDCs(dcs map[int64]int) {
 func (c *Conn) keepLoc(ref string, f *fileLoc) {
 	c.box.mu.Lock()
 	defer c.box.mu.Unlock()
+	c.keepLocLocked(ref, f)
+}
+
+func (c *Conn) keepLocFor(epoch uint64, ref string, f *fileLoc) {
+	c.box.mu.Lock()
+	defer c.box.mu.Unlock()
+	if c.box.epoch != epoch {
+		return
+	}
+	c.keepLocLocked(ref, f)
+}
+
+func (c *Conn) keepLocLocked(ref string, f *fileLoc) {
 	if c.box.locs == nil || len(c.box.locs) > locsMost {
 		c.box.locs = map[string]*fileLoc{}
 	}
@@ -251,7 +300,7 @@ func (c *Conn) keepLoc(ref string, f *fileLoc) {
 var errNoMedia = errors.New("不认识这个媒体")
 
 func (c *Conn) Media(ctx context.Context, ref string) (connector.Media, error) {
-	cl := c.client()
+	cl, _, epoch := c.clientState()
 	if cl == nil {
 		return connector.Media{}, errNotConnected
 	}
@@ -260,7 +309,7 @@ func (c *Conn) Media(ctx context.Context, ref string) (connector.Media, error) {
 	}
 	ctx, trace := withTrace(ctx)
 	start := time.Now()
-	m, err := c.media(ctx, cl, ref)
+	m, err := c.mediaFor(ctx, cl, epoch, ref)
 	kind := "message picture"
 	if strings.HasPrefix(ref, "a.") {
 		kind = "avatar"
@@ -271,11 +320,11 @@ func (c *Conn) Media(ctx context.Context, ref string) (connector.Media, error) {
 	return m, err
 }
 
-func (c *Conn) media(ctx context.Context, cl client, ref string) (connector.Media, error) {
+func (c *Conn) mediaFor(ctx context.Context, cl client, epoch uint64, ref string) (connector.Media, error) {
 	c.box.mu.Lock()
-	kept := c.box.locs[ref] != nil
+	kept := c.box.epoch == epoch && c.box.locs[ref] != nil
 	c.box.mu.Unlock()
-	f, err := c.locate(ctx, cl, ref)
+	f, err := c.locateFor(ctx, cl, epoch, ref)
 	if err != nil {
 		return connector.Media{}, err
 	}
@@ -283,9 +332,11 @@ func (c *Conn) media(ctx context.Context, cl client, ref string) (connector.Medi
 	if kept && strings.HasPrefix(ref, "m.") && isError(err, "FILE_REFERENCE_EXPIRED", "FILE_REFERENCE_INVALID") {
 		// The file reference kept from its page expired: the message read again has a fresh one.
 		c.box.mu.Lock()
-		delete(c.box.locs, ref)
+		if c.box.epoch == epoch {
+			delete(c.box.locs, ref)
+		}
 		c.box.mu.Unlock()
-		if f, err = c.locate(ctx, cl, ref); err != nil {
+		if f, err = c.locateFor(ctx, cl, epoch, ref); err != nil {
 			return connector.Media{}, err
 		}
 		data, err = cl.Fetch(ctx, f, connector.MediaMost)
@@ -299,10 +350,13 @@ func (c *Conn) media(ctx context.Context, cl client, ref string) (connector.Medi
 	return connector.Media{Mime: f.mime, Data: data}, nil
 }
 
-// locate is where ref's picture is: kept from the page that listed it, else read again (a request).
-func (c *Conn) locate(ctx context.Context, cl client, ref string) (*fileLoc, error) {
+// locateFor is where ref's picture is: kept from the page that listed it, else read again (a request).
+func (c *Conn) locateFor(ctx context.Context, cl client, epoch uint64, ref string) (*fileLoc, error) {
 	c.box.mu.Lock()
-	f := c.box.locs[ref]
+	var f *fileLoc
+	if c.box.epoch == epoch {
+		f = c.box.locs[ref]
+	}
 	c.box.mu.Unlock()
 	if f != nil {
 		return f, nil
@@ -315,11 +369,16 @@ func (c *Conn) locate(ctx context.Context, cl client, ref string) (*fileLoc, err
 			return nil, errNoMedia
 		}
 		c.box.mu.Lock()
-		p, ok := c.box.peers[parts[1]]
-		dc := c.box.photoDCs[photo]
+		var p peer
+		var ok bool
+		var dc int
+		if c.box.epoch == epoch {
+			p, ok = c.box.peers[parts[1]]
+			dc = c.box.photoDCs[photo]
+		}
 		c.box.mu.Unlock()
 		if !ok {
-			if d, err := pick(c.listed(), parts[1]); err == nil {
+			if d, err := pick(c.listedFor(epoch), parts[1]); err == nil {
 				p, ok = d.Peer, true
 				if d.Photo == photo {
 					dc = d.PhotoDC
@@ -335,7 +394,7 @@ func (c *Conn) locate(ctx context.Context, cl client, ref string) (*fileLoc, err
 		if err != nil || id <= 0 {
 			return nil, errNoMedia
 		}
-		d, err := c.find(ctx, cl, parts[1])
+		d, err := c.findFor(ctx, cl, epoch, parts[1])
 		if err != nil {
 			return nil, c.writeError(err)
 		}
@@ -343,7 +402,7 @@ func (c *Conn) locate(ctx context.Context, cl client, ref string) (*fileLoc, err
 		if err != nil {
 			return nil, c.writeError(err)
 		}
-		c.keepLoc(ref, f)
+		c.keepLocFor(epoch, ref, f)
 		return f, nil
 	}
 	return nil, errNoMedia
@@ -353,6 +412,19 @@ func (c *Conn) locate(ctx context.Context, cl client, ref string) (*fileLoc, err
 func (c *Conn) listed() []dialog {
 	c.box.mu.Lock()
 	defer c.box.mu.Unlock()
+	out := slices.Clone(c.box.dialogs)
+	for _, d := range c.box.seen {
+		out = append(out, d)
+	}
+	return out
+}
+
+func (c *Conn) listedFor(epoch uint64) []dialog {
+	c.box.mu.Lock()
+	defer c.box.mu.Unlock()
+	if c.box.epoch != epoch {
+		return nil
+	}
 	out := slices.Clone(c.box.dialogs)
 	for _, d := range c.box.seen {
 		out = append(out, d)

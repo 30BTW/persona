@@ -51,7 +51,7 @@ func (c *Conn) Changes(ctx context.Context, cursor string, limit int) ([]connect
 	if limit <= 0 {
 		limit = 1
 	}
-	cl := c.client()
+	cl, gen, epoch := c.clientState()
 	if cl == nil {
 		return nil, cursor, false, errNotConnected
 	}
@@ -71,19 +71,19 @@ func (c *Conn) Changes(ctx context.Context, cursor string, limit int) ([]connect
 	if err != nil {
 		return nil, cursor, false, scrubbed(err)
 	}
-	c.noteDialogs(ds) // the inbox reads the same list
+	c.noteDialogsFor(epoch, ds) // the inbox reads the same list
 	var batches []connector.ChatBatch
 	more := false
 	for _, d := range ds {
 		key := d.Peer.key()
-		if !d.kept() || d.Top <= cur.Seen[key] {
+		seen := max(cur.Seen[key], 0)
+		if !d.kept() || d.Top <= seen {
 			continue
 		}
 		if len(batches) >= limit {
 			more = true
 			break
 		}
-		seen := cur.Seen[key]
 		var since time.Time
 		if seen == 0 {
 			since = time.Now().Add(-firstDays)
@@ -117,7 +117,9 @@ func (c *Conn) Changes(ctx context.Context, cursor string, limit int) ([]connect
 		}
 	}
 	c.mu.Lock()
-	c.lastSync = time.Now()
+	if c.gen == gen {
+		c.lastSync = time.Now()
+	}
 	c.mu.Unlock()
 	return batches, encodeCursor(cur), more, nil
 }
@@ -179,6 +181,9 @@ func (c *Conn) Watch(ctx context.Context, changed func(connector.Scope)) error {
 	var last time.Time // when the last round started
 	_, _, seen := c.gate.flood()
 	for {
+		if ctx.Err() != nil {
+			return nil
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -192,9 +197,15 @@ func (c *Conn) Watch(ctx context.Context, changed func(connector.Scope)) error {
 		case <-wait.C:
 		}
 		c.drainNews() // what came meanwhile is in this round
+		if ctx.Err() != nil {
+			return nil
+		}
 		last = time.Now()
 		changed(connector.ScopeChats) // the hub archives when it is due
 		c.refreshInbox(ctx)           // the inbox answers from memory: bring it up to date first
+		if ctx.Err() != nil {
+			return nil
+		}
 		changed(connector.ScopeInbox)
 		_, _, until := c.gate.flood()
 		gap = newsGap(gap, until != seen) // any flood wait since the last round: Telegram's limit is the account's

@@ -1,9 +1,9 @@
 package telegram
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -53,7 +53,7 @@ func (c *Conn) call(ctx context.Context, name string, args json.RawMessage, asJS
 	if name == spec.CLITool {
 		return cmdLine(args)
 	}
-	cl := c.client()
+	cl, _, epoch := c.clientState()
 	if cl == nil {
 		return "", errNotConnected
 	}
@@ -61,7 +61,7 @@ func (c *Conn) call(ctx context.Context, name string, args json.RawMessage, asJS
 		return "", heldError{left}
 	}
 	if !slices.Contains(readTools, name) {
-		out, err := c.cliCall(ctx, cl, name, args)
+		out, err := c.cliCallFor(ctx, cl, epoch, name, args)
 		if err != nil {
 			return "", c.writeError(err)
 		}
@@ -74,14 +74,8 @@ func (c *Conn) call(ctx context.Context, name string, args json.RawMessage, asJS
 		Before     int    `json:"before"`
 		Query      string `json:"query"`
 	}
-	if len(args) > 0 {
-		// The tools' schemas say additionalProperties: false, so an argument the schema does not name is an
-		// error, not a silently ignored one (as the unlisted CLI's parseArgs already does).
-		dec := json.NewDecoder(bytes.NewReader(args))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&a); err != nil {
-			return "", fmt.Errorf("arguments: %w", err)
-		}
+	if err := decodeStrictObject(args, toolArgNames[name], &a); err != nil {
+		return "", fmt.Errorf("arguments: %w", err)
 	}
 	var out string
 	var err error
@@ -89,16 +83,19 @@ func (c *Conn) call(ctx context.Context, name string, args json.RawMessage, asJS
 	case "telegram_chats":
 		out, err = c.toolChats(ctx, cl, bound(a.Limit, chatsDef, chatsMost), a.UnreadOnly)
 	case "telegram_messages":
+		if a.Before < 0 {
+			return "", errors.New("before is a message id")
+		}
 		if asJSON {
-			out, err = c.messagesJSON(ctx, cl, a.Chat, bound(a.Limit, messagesDef, messagesMost), a.Before)
+			out, err = c.messagesJSON(ctx, cl, epoch, a.Chat, bound(a.Limit, messagesDef, messagesMost), a.Before)
 		} else {
-			out, err = c.toolMessages(ctx, cl, a.Chat, bound(a.Limit, messagesDef, messagesMost), a.Before)
+			out, err = c.toolMessages(ctx, cl, epoch, a.Chat, bound(a.Limit, messagesDef, messagesMost), a.Before)
 		}
 	case "telegram_search":
 		if asJSON {
-			out, err = c.searchJSON(ctx, cl, a.Query, a.Chat, bound(a.Limit, searchDef, searchMost))
+			out, err = c.searchJSON(ctx, cl, epoch, a.Query, a.Chat, bound(a.Limit, searchDef, searchMost))
 		} else {
-			out, err = c.toolSearch(ctx, cl, a.Query, a.Chat, bound(a.Limit, searchDef, searchMost))
+			out, err = c.toolSearch(ctx, cl, epoch, a.Query, a.Chat, bound(a.Limit, searchDef, searchMost))
 		}
 	default:
 		return "", fmt.Errorf("unknown tool %s", name)
@@ -166,8 +163,8 @@ func (c *Conn) toolChats(ctx context.Context, cl client, limit int, unreadOnly b
 	return b.String(), nil
 }
 
-func (c *Conn) toolMessages(ctx context.Context, cl client, chat string, limit, before int) (string, error) {
-	d, err := c.find(ctx, cl, chat)
+func (c *Conn) toolMessages(ctx context.Context, cl client, epoch uint64, chat string, limit, before int) (string, error) {
+	d, err := c.findFor(ctx, cl, epoch, chat)
 	if err != nil {
 		return "", err
 	}
@@ -193,13 +190,13 @@ func (c *Conn) toolMessages(ctx context.Context, cl client, chat string, limit, 
 	return b.String(), nil
 }
 
-func (c *Conn) toolSearch(ctx context.Context, cl client, query, chat string, limit int) (string, error) {
+func (c *Conn) toolSearch(ctx context.Context, cl client, epoch uint64, query, chat string, limit int) (string, error) {
 	if strings.TrimSpace(query) == "" {
 		return "", fmt.Errorf("query is required")
 	}
 	var in *dialog
 	if chat != "" {
-		d, err := c.find(ctx, cl, chat)
+		d, err := c.findFor(ctx, cl, epoch, chat)
 		if err != nil {
 			return "", err
 		}
@@ -228,18 +225,23 @@ func (c *Conn) toolSearch(ctx context.Context, cl client, query, chat string, li
 	return b.String(), nil
 }
 
-// find is the conversation a tool names: its key (u…, g…, c…), or its exact name. It looks in the list as last read
+// findFor is the conversation a tool names: its key (u…, g…, c…), or its exact name. It looks in the list as last read
 // (the archive's, the inbox's) first, then, by key only, in the ones the CLI's reads returned (tg search finds chats
 // older than any list), and asks Telegram for it only when the conversation is in neither. Those are a few chats
 // out of many, so a name is never taken from them: one there would hide another conversation of the same name.
-func (c *Conn) find(ctx context.Context, cl client, chat string) (dialog, error) {
+func (c *Conn) findFor(ctx context.Context, cl client, epoch uint64, chat string) (dialog, error) {
 	chat = strings.TrimSpace(chat)
 	if chat == "" {
 		return dialog{}, fmt.Errorf("chat is required")
 	}
 	c.box.mu.Lock()
-	last := c.box.dialogs
-	seen, isSeen := c.box.seen[chat]
+	var last []dialog
+	var seen dialog
+	var isSeen bool
+	if c.box.epoch == epoch {
+		last = c.box.dialogs
+		seen, isSeen = c.box.seen[chat]
+	}
 	c.box.mu.Unlock()
 	if d, err := pick(last, chat); err == nil {
 		return d, nil
