@@ -37,7 +37,7 @@ func liveTexts(t *testing.T, svc *docwriter.Service) []string {
 
 func sayHub(t *testing.T, svc *docwriter.Service, start, end float64, text string, exact bool) (at int, back bool) {
 	t.Helper()
-	_, at, back, err := svc.AppendHubLive(context.Background(), testDomain, docwriter.LiveSegment{Start: start, End: end, Text: text}, exact, false)
+	_, at, back, err := svc.AppendHubLive(context.Background(), testDomain, docwriter.LiveSegment{Start: start, End: end, Text: text}, exact, func() bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}

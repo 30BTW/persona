@@ -213,7 +213,9 @@ func (s *Service) setLiveProblem(id, code string, noWait bool) {
 	s.markMu.Unlock()
 	if !told {
 		if docs, err := s.liveDocs(); docs != nil && err == nil {
+			unlock := s.lockRecording(id)                           // after a sentence that is clearing the one before
 			_ = docs.SetLiveProblem(context.Background(), id, code) // the listeners know it either way
+			unlock()
 		}
 		s.broadcast(id, feedEvent{Type: "problem", Code: code})
 	}
@@ -233,16 +235,24 @@ func (s *Service) fallBackNow(id string) {
 	s.checkFallback(context.Background(), id, s.now(), true)
 }
 
-// liveIsBack says the hub's sentences of recording id come again, and reports
-// whether the listeners were told of a problem.
-func (s *Service) liveIsBack(id string) (told bool) {
+// liveIsBack takes a sentence of run's as the hub's sentences of recording id
+// coming again, unless run's service is no longer the chosen one. told reports
+// whether the listeners were told of a problem. A run is marked replaced before
+// the next service is dialed, and not while this holds its lock: a problem of
+// the next one's comes after what is cleared here.
+func (s *Service) liveIsBack(id string, run *LiveTranscriber) (back, told bool) {
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	if run.replaced {
+		return false, false
+	}
 	s.markMu.Lock()
 	defer s.markMu.Unlock()
 	m := s.liveMarks[id]
 	told = m.problem != ""
 	m.problem, m.failedAt, m.noWait, m.fallback = "", time.Time{}, false, false
 	s.liveMarks[id] = m
-	return told
+	return true, told
 }
 
 // fallbackDue reports whether the phone's text is to start filling recording
@@ -882,41 +892,48 @@ func (s *Service) attendedNow(id string) bool {
 // caller holds the sentence lock.
 func (s *Service) storeSentence(id string, h heldSentence, assumed ...docwriter.SpokenSpan) {
 	sg := h.liveSegment
-	late := h.run.wasReplaced()
-	at, back, err := s.appendLiveLine(context.Background(), id, h, late, assumed)
-	if back {
-		s.broadcast(id, feedEvent{Type: "problem"})
-	}
+	at, err := s.appendLiveLine(context.Background(), id, h, assumed)
 	if at >= 0 {
 		s.broadcast(id, feedEvent{Type: "line", N: at, Start: sg.Start, End: sg.End, Text: sg.Text})
 	}
-	if err != nil && !late {
+	if err != nil && !h.run.wasReplaced() {
 		s.setLiveProblem(id, problemPersist, false)
 	}
 }
 
 // appendLiveLine adds sg to the stored live log and publishes what is stored
 // then. The per-recording lock keeps this write ordered with HTTP live appends
-// and uploads.
-func (s *Service) appendLiveLine(ctx context.Context, id string, h heldSentence, late bool, assumed []docwriter.SpokenSpan) (at int, back bool, err error) {
+// and uploads, and what it clears, with the listeners' word of it, before the
+// problem of a service chosen meanwhile.
+func (s *Service) appendLiveLine(ctx context.Context, id string, h heldSentence, assumed []docwriter.SpokenSpan) (at int, err error) {
 	unlock := s.lockRecording(id)
 	defer unlock()
 	docs, err := s.liveDocs()
 	if err != nil {
-		return -1, false, err
+		return -1, err
+	}
+	told := false
+	isBack := func() bool {
+		back, was := s.liveIsBack(id, h.run)
+		told = told || was
+		return back
 	}
 	var l docwriter.Live
+	back := false
 	if docs == nil {
 		l.Segments = append(toStored(s.liveLines(id)), docwriter.LiveSegment(h.liveSegment))
 		at = len(l.Segments) - 1
-	} else if l, at, back, err = docs.AppendHubLive(ctx, id, docwriter.LiveSegment(h.liveSegment), h.exact, late, assumed...); at < 0 && err != nil {
-		return at, false, err
+	} else if l, at, back, err = docs.AppendHubLive(ctx, id, docwriter.LiveSegment(h.liveSegment), h.exact, isBack, assumed...); at < 0 && err != nil {
+		return at, err
 	}
 	s.publishLive(id, l)
-	if err == nil && !late {
-		back = s.liveIsBack(id) || back
+	if err == nil {
+		isBack()
 	}
-	return at, back, err
+	if back || told {
+		s.broadcast(id, feedEvent{Type: "problem"})
+	}
+	return at, err
 }
 
 // broadcast tells everybody who follows recording id of one event.

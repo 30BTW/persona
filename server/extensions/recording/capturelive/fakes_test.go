@@ -229,6 +229,7 @@ type fakeDocs struct {
 	fallback bool
 	over     bool // the recording has no live transcription any more
 	starts   int
+	clearing func() // called between the word that the sentences are back and the clearing of what stands
 	// putHook, when set, overrides the default outcome after the request has
 	// been recorded. Tests use it for stale verdicts and channel barriers.
 	putHook func(docwriter.PutRecordingRequest) (*docwriter.WriteOutcome, error)
@@ -355,14 +356,20 @@ func (d *fakeDocs) UpdateLive(_ context.Context, id string, fn func(*docwriter.L
 	return l, nil
 }
 
-func (d *fakeDocs) AppendHubLive(ctx context.Context, id string, sg docwriter.LiveSegment, _, late bool, _ ...docwriter.SpokenSpan) (docwriter.Live, int, bool, error) {
+func (d *fakeDocs) AppendHubLive(ctx context.Context, id string, sg docwriter.LiveSegment, _ bool, isBack func() bool, _ ...docwriter.SpokenSpan) (docwriter.Live, int, bool, error) {
 	l, err := d.UpdateLive(ctx, id, func(l *docwriter.Live) (bool, error) {
 		l.Segments = append(l.Segments, sg)
 		return true, nil
 	})
 	d.mu.Lock()
+	stands, clearing := err == nil && (d.fallback || d.problem != ""), d.clearing
+	d.mu.Unlock()
+	back := stands && isBack()
+	if back && clearing != nil {
+		clearing()
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
-	back := err == nil && !late && (d.fallback || d.problem != "")
 	if back {
 		d.fallback, d.problem = false, ""
 	}

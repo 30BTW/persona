@@ -132,6 +132,58 @@ func TestAHeldSentenceOfTheServiceBeforeEndsNoProblem(t *testing.T) {
 	r.wantFallback(t, true)
 }
 
+// The service is replaced while a sentence of its own ends a problem that stood: the next one's, of the same kind, comes
+// after that and stands.
+func TestAProblemOfTheNextServiceComesAfterWhatIsBeingCleared(t *testing.T) {
+	p := &liveProvider{dialErr: errors.New("503")}
+	r := newLiveRig(t, p)
+	r.hear(1)
+	r.wantProblem(t, problemUnavailable)
+	p.mu.Lock()
+	p.dialErr, p.silent = nil, true
+	p.mu.Unlock()
+	r.clock.add(liveRedialWait)
+	r.hear(1)
+	r.job(t, 0)
+	r.s.Speaking(context.Background(), "rec", r, true, 1, "Noted.")
+	p.session(t, 0).frames <- sentence(1, 2, "said before the change")
+	failed := make(chan struct{})
+	r.docs.clearing = func() {
+		go func() {
+			defer close(failed)
+			r.replace(t, 0)
+			p.mu.Lock()
+			p.dialErr = errors.New("503")
+			p.mu.Unlock()
+			r.hear(1)
+		}()
+		select {
+		case <-failed:
+		case <-time.After(50 * time.Millisecond): // its problem waits for the clearing
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; <-time.After(time.Millisecond) { // the sentence waits
+		unlock := r.s.lockSentences("rec")
+		n := len(r.s.openSpan("rec").held)
+		unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the sentence does not wait for the end of the answer")
+		}
+	}
+	r.s.Speaking(context.Background(), "rec", r, false, 1.5, "")
+	<-failed
+	r.wantProblem(t, "")
+	r.wantProblem(t, problemUnavailable)
+	if problem, on, _ := r.docs.standing(); problem != problemUnavailable || on {
+		t.Fatalf("problem = %q, fallback = %v; want the next service's problem alone", problem, on)
+	}
+	r.pass(30 * time.Second)
+	r.wantFallback(t, true)
+}
+
 // Nor does one that could not be stored take the place of the problem that stands.
 func TestALostSentenceOfTheServiceBeforeIsNoProblemOfTheNext(t *testing.T) {
 	r := newLiveRig(t, &liveProvider{silent: true})

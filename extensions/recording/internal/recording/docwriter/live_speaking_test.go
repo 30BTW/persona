@@ -27,9 +27,8 @@ type speech struct {
 	asked  chan struct{}
 }
 
-func (s *speech) Dial(context.Context) (capturelive.TranscriptionSession, error) { return s, nil }
-func (s *speech) SendAudio(context.Context, []byte) error                        { return nil }
-func (s *speech) Close() error                                                   { return nil }
+func (s *speech) SendAudio(context.Context, []byte) error { return nil }
+func (s *speech) Close() error                            { return nil }
 func (s *speech) Send(_ context.Context, f wire.TranscriptionFrame) error {
 	if f.Type == wire.TFEnd {
 		go func() { s.frames <- wire.TranscriptionFrame{Type: wire.TFDone} }()
@@ -56,11 +55,44 @@ func (s *speech) say(typ string, start, end float64, text string) {
 	<-s.asked
 }
 
+func newSpeech() *speech {
+	return &speech{frames: make(chan wire.TranscriptionFrame), asked: make(chan struct{})}
+}
+
+// begin answers the job's start.
+func (s *speech) begin() {
+	<-s.asked
+	s.say(wire.TFReady, 0, 0, "")
+}
+
+// chosenSpeech dials the service the owner chose, nil when that is out of reach.
+type chosenSpeech struct {
+	mu  sync.Mutex
+	now *speech
+}
+
+func (c *chosenSpeech) choose(s *speech) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = s
+}
+
+func (c *chosenSpeech) Dial(context.Context) (capturelive.TranscriptionSession, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.now == nil {
+		return nil, errors.New("out of reach")
+	}
+	return c.now, nil
+}
+
 // liveMeeting is testDomain transcribed live by the hub, with minutes of audio heard.
 type liveMeeting struct {
 	docs    *docwriter.Service
 	capture *capturelive.Service
 	speech  *speech
+	chosen  *chosenSpeech
+	samples int64 // of audio heard
 
 	mu            sync.Mutex
 	phone, others []capturelive.FeedEvent
@@ -77,17 +109,23 @@ func newLiveMeeting(t interface {
 		Room: &docwriter.RoomUpload{Attendance: "listener"}}); err != nil {
 		t.Fatal(err)
 	}
-	m := &liveMeeting{docs: docs, speech: &speech{frames: make(chan wire.TranscriptionFrame), asked: make(chan struct{})}}
+	m := &liveMeeting{docs: docs, speech: newSpeech()}
+	m.chosen = &chosenSpeech{now: m.speech}
 	var err error
-	if m.capture, err = capturelive.New(capturelive.WithToken("t"), capturelive.WithDocWriter(docs), capturelive.WithTranscriber(m.speech),
+	if m.capture, err = capturelive.New(capturelive.WithToken("t"), capturelive.WithDocWriter(docs), capturelive.WithTranscriber(m.chosen),
 		capturelive.WithLiveEventSink(func(_ string, ev capturelive.FeedEvent) { m.note(&m.others, ev) })); err != nil {
 		t.Fatal(err)
 	}
 	m.capture.Subscribe(testDomain, func(ev capturelive.FeedEvent) { m.note(&m.phone, ev) })
-	m.capture.IngestPhoneAudio(context.Background(), testDomain, 0, make([]byte, minutes*60*16000*2))
-	<-m.speech.asked
-	m.speech.say(wire.TFReady, 0, 0, "")
+	m.hear(minutes * 60)
+	m.speech.begin()
 	return m
+}
+
+func (m *liveMeeting) hear(seconds int) {
+	from := m.samples
+	m.samples += int64(seconds) * 16000
+	m.capture.IngestPhoneAudio(context.Background(), testDomain, from, make([]byte, seconds*16000*2))
 }
 
 func (m *liveMeeting) note(to *[]capturelive.FeedEvent, ev capturelive.FeedEvent) {

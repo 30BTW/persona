@@ -82,6 +82,9 @@ type memKBStore struct {
 	commitLoseResponse    bool
 	putAssetFail          error
 	updateBookFail        error
+	// beforeWrite, set before the store is used, is told of every write about to be made: an auxiliary file's
+	// name, or "commit".
+	beforeWrite func(what string)
 	// commitCalls counts Commit invocations.
 	commitCalls int
 }
@@ -120,6 +123,9 @@ func (s *memKBStore) CommitWithAux(ctx context.Context, c kbdoc.Commit, aux []kb
 func (s *memKBStore) commitWithAuxInternal(ctx context.Context, c kbdoc.Commit, aux []kbport.AuxChange) (kbdoc.CommitReceipt, error) {
 	if err := ctx.Err(); err != nil {
 		return kbdoc.CommitReceipt{}, err
+	}
+	if s.beforeWrite != nil {
+		s.beforeWrite("commit")
 	}
 	if err := kbdoc.ValidateCommit(c); err != nil {
 		return kbdoc.CommitReceipt{}, err
@@ -445,6 +451,9 @@ func (s *memKBStore) AuxRead(ctx context.Context, id, file string) (bool, []byte
 func (s *memKBStore) AuxWrite(ctx context.Context, id, file string, data []byte, expectedSHA string, createOnly bool) (string, int, error) {
 	if err := ctx.Err(); err != nil {
 		return "", 0, err
+	}
+	if s.beforeWrite != nil {
+		s.beforeWrite(file)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
