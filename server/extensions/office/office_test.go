@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // writePNG makes a w×h picture in dir.
@@ -873,15 +874,15 @@ func TestEmailAutoLinkUsesMailtoInDocxAndPptx(t *testing.T) {
 
 func TestXlsxSheetNameSanitizationAndUTF16Limit(t *testing.T) {
 	emojiName := strings.Repeat("📊", 20) // 20 runes, 40 UTF-16 code units (> 31 Excel limit)
-	spec := map[string]any{
-		"sheets": []map[string]any{
-			{"name": emojiName, "rows": [][]any{{"a"}}},
-			{"name": emojiName, "rows": [][]any{{"b"}}},
-			{"name": "\x00", "rows": [][]any{{"c"}}},
-			{"name": "Summary\x00", "rows": [][]any{{"d"}}},
-			{"name": "Summary", "rows": [][]any{{"e"}}},
-			{"name": "'   '", "rows": [][]any{{"f"}}},
-			{"name": "' History '", "rows": [][]any{{"g"}}},
+	spec := workbookSpec{
+		Sheets: []sheetSpec{
+			{Name: emojiName, Rows: [][]any{{"a"}}},
+			{Name: emojiName, Rows: [][]any{{"b"}}},
+			{Name: "\x00", Rows: [][]any{{"c"}}},
+			{Name: "Summary\x00", Rows: [][]any{{"d"}}},
+			{Name: "Summary", Rows: [][]any{{"e"}}},
+			{Name: "'   '", Rows: [][]any{{"f"}}},
+			{Name: "' History '", Rows: [][]any{{"g"}}},
 		},
 	}
 	rawSpec, err := json.Marshal(spec)
@@ -924,5 +925,21 @@ func TestXlsxSheetNameSanitizationAndUTF16Limit(t *testing.T) {
 			t.Errorf("sheet %d duplicates case-insensitive sheet name %q", i, name)
 		}
 		seen[key] = true
+	}
+}
+
+func TestSheetNameUTF16Boundary(t *testing.T) {
+	cases := []struct{ name, want string }{
+		{strings.Repeat("a", 31), strings.Repeat("a", 31)},
+		{strings.Repeat("a", 32), strings.Repeat("a", 31)},
+		{strings.Repeat("📊", 15) + "a", strings.Repeat("📊", 15) + "a"},
+		{strings.Repeat("📊", 15) + "ab", strings.Repeat("📊", 15) + "a"},
+	}
+	for _, tc := range cases {
+		got := sheetName(tc.name, 0, map[string]bool{})
+		if got != tc.want || excelLen(got) > 31 || !utf8.ValidString(got) {
+			t.Errorf("sheetName(%q) = %q (UTF-16 %d, valid %v), want %q",
+				tc.name, got, excelLen(got), utf8.ValidString(got), tc.want)
+		}
 	}
 }

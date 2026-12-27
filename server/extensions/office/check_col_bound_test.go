@@ -3,6 +3,7 @@ package office
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"runtime"
 	"strings"
@@ -91,6 +92,30 @@ func openZipParts(t *testing.T, data []byte) map[string]*zip.File {
 	return files
 }
 
+type checkedXlsxSheetReport struct {
+	FirstRow []any   `json:"first_row"`
+	Range    string  `json:"range"`
+	Cells    float64 `json:"cells"`
+}
+
+func checkedXlsxSheet(t *testing.T, data []byte) checkedXlsxSheetReport {
+	t.Helper()
+	raw, err := json.Marshal(check(t, data, ".xlsx"))
+	if err != nil {
+		t.Fatalf("marshal check result: %v", err)
+	}
+	var report struct {
+		Sheets []checkedXlsxSheetReport `json:"sheets"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatalf("unmarshal check result: %v", err)
+	}
+	if len(report.Sheets) != 1 {
+		t.Fatalf("got %d sheets, want 1", len(report.Sheets))
+	}
+	return report.Sheets[0]
+}
+
 func TestCheckSheetOutOfRangeColumnCoordsNoOOM(t *testing.T) {
 	t.Run("malformed and overflow refs alongside valid cells", func(t *testing.T) {
 		sheetXML := `<row r="1">` +
@@ -117,9 +142,8 @@ func TestCheckSheetOutOfRangeColumnCoordsNoOOM(t *testing.T) {
 		}
 
 		// End-to-end Check invocation.
-		info := check(t, data, ".xlsx")
-		s := info["sheets"].([]any)[0].(map[string]any)
-		if fmt.Sprint(s["first_row"]) != "[Title Count]" || s["range"] != "A1:B2" || s["cells"] != 6.0 {
+		s := checkedXlsxSheet(t, data)
+		if fmt.Sprint(s.FirstRow) != "[Title Count]" || s.Range != "A1:B2" || s.Cells != 6 {
 			t.Fatalf("Check sheet = %#v", s)
 		}
 	})
@@ -198,12 +222,11 @@ func TestCheckSheetValidWideHeaderSummaryPreserved(t *testing.T) {
 		row.WriteString(`</row>`)
 		data := makeMinimalXlsx(t, row.String(), nil)
 
-		info := check(t, data, ".xlsx")
-		s := info["sheets"].([]any)[0].(map[string]any)
-		if s["range"] != "A1:AD1" {
-			t.Fatalf("range = %v, want A1:AD1", s["range"])
+		s := checkedXlsxSheet(t, data)
+		if s.Range != "A1:AD1" {
+			t.Fatalf("range = %v, want A1:AD1", s.Range)
 		}
-		got := s["first_row"].([]any)
+		got := s.FirstRow
 		if len(got) != firstRowLimit || got[0] != "H1" || got[firstRowLimit-1] != "H30" {
 			t.Fatalf("first_row len=%d [0]=%v [29]=%v", len(got), got[0], got[len(got)-1])
 		}
@@ -218,12 +241,11 @@ func TestCheckSheetValidWideHeaderSummaryPreserved(t *testing.T) {
 		row.WriteString(`</row>`)
 		data := makeMinimalXlsx(t, row.String(), nil)
 
-		info := check(t, data, ".xlsx")
-		s := info["sheets"].([]any)[0].(map[string]any)
-		if s["range"] != "A1:AI1" {
-			t.Fatalf("range = %v, want A1:AI1", s["range"])
+		s := checkedXlsxSheet(t, data)
+		if s.Range != "A1:AI1" {
+			t.Fatalf("range = %v, want A1:AI1", s.Range)
 		}
-		got := s["first_row"].([]any)
+		got := s.FirstRow
 		if len(got) != firstRowLimit+1 || got[0] != "C1" || got[firstRowLimit-1] != "C30" || got[firstRowLimit] != "…（还有 5 个）" {
 			t.Fatalf("first_row = %v", got)
 		}
@@ -256,12 +278,11 @@ func TestCheckSheetValidWideHeaderSummaryPreserved(t *testing.T) {
 			`<c r="A1" t="s"><v>0</v></c>` +
 			`</row>`
 		sparseData := makeMinimalXlsx(t, sparseXML, []string{"Alpha", "Far"})
-		sparseInfo := check(t, sparseData, ".xlsx")
-		s := sparseInfo["sheets"].([]any)[0].(map[string]any)
-		got := s["first_row"].([]any)
-		if s["range"] != "A1:ALL1" || len(got) != firstRowLimit+1 ||
+		s := checkedXlsxSheet(t, sparseData)
+		got := s.FirstRow
+		if s.Range != "A1:ALL1" || len(got) != firstRowLimit+1 ||
 			got[0] != "Alpha" || got[1] != "" || got[2] != "Gamma" || got[29] != "" || got[30] != "…（还有 970 个）" {
-			t.Fatalf("sparse = range:%v first_row:%v", s["range"], got)
+			t.Fatalf("sparse = range:%v first_row:%v", s.Range, got)
 		}
 	})
 
