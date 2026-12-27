@@ -619,6 +619,98 @@ func TestComposerRejectsDangerousAndUnauthorizedLinks(t *testing.T) {
 	}
 }
 
+func TestComposerBareWWWTruncatedTokensDoNotPanic(t *testing.T) {
+	truncatedInputs := []string{
+		"please check www. now",
+		"www...",
+		"www.,",
+		"www., next",
+		"(www.)",
+		"(www.) next",
+		"www.测试",
+		"www.\nnext",
+		"www.a",
+		"www.a.",
+		"www..a",
+		"WWW.!!!",
+	}
+
+	for _, input := range truncatedInputs {
+		t.Run("helpers/"+input, func(t *testing.T) {
+			if targets := collectLinkTargetSet(input); len(targets) != 0 {
+				t.Fatalf("collectLinkTargetSet(%q) = %v, want empty", input, targets)
+			}
+			if targets := extractCandidateLinkTargets(input, unescapeStrictHTMLEntities(input)); len(targets) != 0 {
+				t.Fatalf("extractCandidateLinkTargets(%q) = %v, want empty", input, targets)
+			}
+		})
+
+		t.Run("compose_draft/"+input, func(t *testing.T) {
+			draft := "Reminder: " + input + " before Friday."
+			cand := "Could you review " + input + " before Friday?"
+			comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+				return NewCompletionResponse(cand, "m", 10, 10), nil
+			}})
+			res := comp.Compose(context.Background(), externalMessage(draft), ContextPack{})
+			if !res.Composed() {
+				t.Fatalf("draft %q with candidate %q failed: reason=%s guards=%v", draft, cand, res.Outcome().FallbackReason(), res.Outcome().GuardCodes())
+			}
+		})
+
+		t.Run("compose_candidate/"+input, func(t *testing.T) {
+			draft := "Please review the rollout note before Friday."
+			cand := "Please review " + input + " before Friday."
+			comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+				return NewCompletionResponse(cand, "m", 10, 10), nil
+			}})
+			res := comp.Compose(context.Background(), externalMessage(draft), ContextPack{})
+			if !res.Composed() {
+				t.Fatalf("candidate %q failed unexpectedly: reason=%s guards=%v", cand, res.Outcome().FallbackReason(), res.Outcome().GuardCodes())
+			}
+		})
+	}
+
+	// Normal bare www.<domain> targets must still be extracted and blocked when unauthorized.
+	for _, tc := range []struct {
+		text string
+		want string
+	}{
+		{"Please check www.example.com before Friday.", "www.example.com"},
+		{"Please check WWW.EXAMPLE.COM., before Friday.", "WWW.EXAMPLE.COM"},
+		{"Please check (www.example.com) before Friday.", "www.example.com"},
+		{"请看www.example.com测试", "www.example.com"},
+		{"See www.a.b/path now.", "www.a.b/path"},
+	} {
+		t.Run("valid_bare_www/"+tc.want, func(t *testing.T) {
+			got := extractBareWWWAndNonHTTPURIs(tc.text)
+			if len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("extractBareWWWAndNonHTTPURIs(%q) = %v, want [%q]", tc.text, got, tc.want)
+			}
+			comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+				return NewCompletionResponse(tc.text, "m", 10, 10), nil
+			}})
+			res := comp.Compose(context.Background(), externalMessage("Please review the rollout note before Friday."), ContextPack{})
+			if res.Composed() || res.Outcome().FallbackReason() != FallbackGuard {
+				t.Fatalf("unauthorized bare www %q must fail guard, composed=%v reason=%s", tc.text, res.Composed(), res.Outcome().FallbackReason())
+			}
+		})
+	}
+
+	// Degenerate/truncated inputs across all link, tag, entity, and mention scanners must never panic.
+	edgeInputs := []string{
+		"", "<", "<at", "</at", "<at>", "[]()", "[](", "[](<", "[](<x",
+		"href", "href=", `href="`, "href='", "href=>", "href=\u00a0", "src=",
+		"&", "&#", "&#x", "&#999999999999999999999;", "&;", "&amp",
+		"@", "＠", "a@", "data:", "data:,", "file:", "mailto:", "mailto: ", "ftp://", "http://",
+	}
+	for _, s := range edgeInputs {
+		_ = containsRawNativeAtTag(s)
+		_ = hasDangerousURLScheme(s)
+		_ = collectLinkTargetSet(s)
+		_ = extractStandaloneMentions(s)
+	}
+}
+
 func TestComposerRejectsUnauthorizedStandaloneMentions(t *testing.T) {
 	draft := "Please confirm the rollout window before Friday."
 	for _, cand := range []string{

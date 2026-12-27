@@ -1325,8 +1325,10 @@ func extractBareWWWAndNonHTTPURIs(s string) []string {
 			n-i >= 6 && strings.EqualFold(scrubbed[i:i+4], "www.") {
 			end := scanDraftURLTokenEnd(scrubbed, i)
 			tok := strings.TrimRight(scrubbed[i:end], ".,;:!?")
-			if dot := strings.IndexByte(tok[4:], '.'); dot > 0 && dot+5 < len(tok) {
-				out = append(out, tok)
+			if len(tok) > 4 && strings.EqualFold(tok[:4], "www.") {
+				if dot := strings.IndexByte(tok[4:], '.'); dot > 0 && dot+5 < len(tok) {
+					out = append(out, tok)
+				}
 			}
 			i = end
 			continue
