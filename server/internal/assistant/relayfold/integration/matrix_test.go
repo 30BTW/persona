@@ -28,6 +28,8 @@ type kind struct {
 	send  func(r *rig)
 	// again is the same thing asked for once more after a crash, for a caller that got no answer.
 	again func(r *rig)
+	// retold: the caller is told that it failed, so nothing arriving is no silent loss, and again counts too.
+	retold bool
 	// decide answers each of the n notices of a card and returns how often its operation was allowed.
 	decide func(r *rig, n int) int
 }
@@ -103,7 +105,7 @@ var (
 		}
 	}}
 	approvalResult = kind{name: "approval result", class: once, to: "side", runs: true, prep: func(r *rig) { r.approval(mark) }, send: func(*rig) {}}
-	questionAnswer = kind{name: "answer to a question", class: once, to: "side",
+	questionAnswer = kind{name: "answer to a question", class: once, to: "side", runs: true, retold: true,
 		send: func(r *rig) {
 			r.node.status("side", "idle")
 			r.tool("side", "ask_user", ownerQuestion)
@@ -111,11 +113,16 @@ var (
 			r.node.status("side", "working")
 			r.pass(0)
 			if err := r.answers(r.seen); err != nil {
+				r.toldFailed = true
 				r.t.Logf("the owner is told that the answer failed: %v", err)
 			}
 		},
 		again: func(r *rig) {
-			if err := r.answers(r.seen); err != nil {
+			err := r.answers(r.seen)
+			for end := time.Now().Add(5 * time.Second); err != nil && r.toldFailed && time.Now().Before(end); time.Sleep(50 * time.Millisecond) { // sleep-ok: a new manager puts the question back when it publishes
+				err = r.answers(r.seen)
+			}
+			if err != nil {
 				r.t.Logf("the answer given once more: %v", err)
 			}
 		}}
@@ -474,7 +481,14 @@ func TestMatrix(t *testing.T) {
 						r.recover(k.to, 5*time.Minute)
 						note += fmt.Sprintf(", %d once the caller tried again", r.node.arrived(k.to, mark))
 					}
-					r.judge(k.name+"/"+at.name, k.class, n, note)
+					class := k.class
+					if r.toldFailed && n == 0 {
+						class = onceOrShown
+					}
+					r.judge(k.name+"/"+at.name, class, n, note)
+					if k.retold {
+						r.judge(k.name+"/"+at.name+", answered again", k.class, r.node.arrived(k.to, mark), "")
+					}
 					if k.decide != nil && n > 0 {
 						r.judge(k.name+"/"+at.name+", the answer", once, k.decide(r, n), fmt.Sprintf("answered %d time(s)", n))
 					}

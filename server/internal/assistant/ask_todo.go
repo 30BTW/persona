@@ -13,18 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// An ask_user nobody answers becomes a to-do (#1617, docs/assistant/todos.md "Questions nobody answered"). When a card of
-// the assistant's ask_user expires unanswered (only then: not a dismiss, not "replied in the chat", not the conversation
-// stopping), the assistant opens a to-do for it: the question its title, the options and when and where it was asked its
-// notes, no Agent and no origin: it is no task of the asking conversation (an origin is what makes a to-do one, for the
-// hub and the apps alike, #1852, #1909); that conversation is in its record. It waits for the owner's call in the to-do
-// list, the live snapshot and the next briefing's "Can wait" rows (later.go). The first decision the owner records on it (the apps' decision
-// form, or a reply in the topic it is bound to) goes back to the asking conversation as a new message, and the to-do
-// closes; closing it (or deleting it) without one tells the conversation, once, that the question was dropped.
-//
-// Its id is made from the card's (askTodoID), so the same card never makes two, across a restart or two assistants on
-// one store. What the message needs (who asked, when, what) and whether it was told are kept in the assistant's settings
-// (askTodosKey), not on the to-do: no new column.
+// An ask_user nobody answers becomes a to-do, and the owner's first decision on it goes back to the conversation that asked
+// (#1617, docs/assistant/todos.md "Questions nobody answered"). Its record is in the settings (askTodosKey): no new column.
 
 const (
 	askAnswerTool  = "ask_answer"
@@ -102,8 +92,7 @@ func (s *Service) questionTodo(ctx context.Context, ix proto.Interaction, notes 
 
 // ---- the records ----
 
-// loadAskTodosLocked reads the records once (askround.LoadAskTodos); s.askTodos's lock is held. A failed read leaves
-// them unloaded, and the next call tries again.
+// loadAskTodosLocked reads the records once (askround.LoadAskTodos); s.askTodos's lock is held.
 func (s *Service) loadAskTodosLocked(ctx context.Context) bool {
 	return askround.LoadAskTodos(ctx, s, &s.askTodos)
 }
@@ -134,8 +123,7 @@ func (s *Service) AskTodoStillOpen(ctx context.Context, id string) (open, known 
 }
 
 // claimAskTodo claims the telling of to-do id's question (answered: the owner's call, else that it was dropped), written
-// before it is told; false when it is no such to-do, it was answered (or an answer is being sent), or, for a drop, that
-// was told already.
+// before it is told; false when there is nothing to tell (askround.ClaimAskTodo).
 func (s *Service) claimAskTodo(ctx context.Context, id string, answered bool) (askTodo, bool) {
 	a, claimed, _ := s.claimAskTodoChecked(ctx, id, answered, false)
 	return a, claimed
@@ -180,27 +168,27 @@ func (s *Service) askTarget(ctx context.Context, a askTodo) (machine, to string,
 	return "", "", fmt.Errorf("conversation %s is gone and there is no main conversation", short(string(a.SessionID)))
 }
 
-// relayToAsker puts text into the conversation a came from: now, or queued behind its turn (the queue
-// conversation_send uses, kept across a restart), under the queue's label from. owner: text is the answer the owner
-// just gave on that card, which their presence in the conversation does not hold (relayMsg.Owner).
-func (s *Service) relayToAsker(ctx context.Context, a askTodo, from, text string, owner bool) error {
-	return s.relayToAskerMsg(ctx, a, relayMsg{From: string(a.TodoID), FromTitle: from, Tool: askAnswerTool, Text: text, At: time.Now().UTC(), Owner: owner})
+// askTodoMsg is text for the conversation a came from, under the to-do's own label.
+func askTodoMsg(a askTodo, title, text string) relayMsg {
+	return relayMsg{From: string(a.TodoID), FromTitle: "待办「" + title + "」", Tool: askAnswerTool, Text: text, At: time.Now().UTC()} // i18n-ignore: a label of the relay queue, as a task notice's
 }
 
-// tellAsker is relayToAsker under the to-do's own label.
 func (s *Service) tellAsker(ctx context.Context, a askTodo, title, text string) error {
-	return s.relayToAsker(ctx, a, "待办「"+title+"」", text, false) // i18n-ignore: a label of the relay queue, as a task notice's
+	return s.relayToAskerMsg(ctx, a, askTodoMsg(a, title, text), s.queueRelaySaved)
 }
 
-func (s *Service) relayToAskerMsg(ctx context.Context, a askTodo, msg relayMsg) error {
+// relayToAskerMsg puts msg into the conversation a came from, now or behind its turn once queue took it. After ErrNotSaved
+// the caller may try again: the same words about a question keep one id, so a save committed unheard is not queued twice.
+func (s *Service) relayToAskerMsg(ctx context.Context, a askTodo, msg relayMsg, queue func(to string, msg relayMsg) bool) error {
 	machine, to, err := s.askTarget(ctx, a)
 	if err != nil {
 		return err
 	}
+	msg.OnceID = relayMsgIDText(to, relayMsg{From: msg.From, Tool: msg.Tool}, msg.Text) // without the time of the try
 	c, ok := s.session(ctx, machine, to)
 	if !ok || c.Status == proto.StatusWorking || c.Starting || s.relayWaits(to, msg) {
-		if s.queueRelay(to, msg) == 0 {
-			return errors.New("the relay queue can't be read")
+		if !queue(to, msg) {
+			return askround.ErrNotSaved
 		}
 		s.publish(ctx) // shown waiting above the composer
 		if ok {
@@ -216,8 +204,8 @@ func (s *Service) relayToAskerMsg(ctx context.Context, a askTodo, msg relayMsg) 
 		if s.refusedDirect(ctx, machine, to, msg, err) {
 			return nil // refused for good: it went to the main conversation (relayRefused)
 		}
-		if s.queueRelay(to, msg) == 0 {
-			return fmt.Errorf("%v, and the relay queue can't be read", err)
+		if !queue(to, msg) {
+			return fmt.Errorf("%w (the send: %v)", askround.ErrNotSaved, err)
 		}
 		s.logf("ask_user %s: %v; queued", a.TodoID, err)
 		s.publish(ctx)
@@ -248,28 +236,22 @@ func (s *Service) relayAskDecision(ctx context.Context, row db.TodoDecisionRow, 
 	if !ok {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-		defer cancel()
-		choice := askChoice{Question: row.Question, Choice: row.Choice, Reason: row.Reason}
-		if err := s.returnAskTodoAnswer(ctx, a, title, []askChoice{choice}, run); err != nil {
-			s.logf("ask_user to-do %s: the decision goes nowhere: %v", row.TodoID, err)
-			s.settleAskClaim(ctx, row.TodoID, false)
-		}
-	}()
+	go s.returnAskTodoAnswer(a, title, []askChoice{{Question: row.Question, Choice: row.Choice, Reason: row.Reason}}, run)
 }
 
-// returnAskTodoAnswer is the manual decision form's background delivery. Inline choices instead commit their entire
-// answer, completion and relay together (commitExpiredQuestionAnswer), before starting delivery.
-func (s *Service) returnAskTodoAnswer(ctx context.Context, a askTodo, title string, choices []askChoice, runs ...*db.TodoRun) error {
-	if err := s.tellAsker(ctx, a, title, askround.AnswerTo(a, s.location(ctx), choices, false, false, false)); err != nil {
-		return err
-	}
-	return askround.FinishAnswer(
-		func() { s.recordLateAnswer(a, choices, "", "") },
-		func() error { return s.closeAskTodo(ctx, string(a.TodoID), runs...) },
-		func() { s.settleAskClaim(ctx, string(a.TodoID), true) },
-	)
+// returnAskTodoAnswer delivers the manual decision form's answer; inline choices commit theirs whole (commitExpiredQuestionAnswer).
+func (s *Service) returnAskTodoAnswer(a askTodo, title string, choices []askChoice, runs ...*db.TodoRun) {
+	id := string(a.TodoID)
+	askround.ReturnAnswer(s.runCtx().Done(), relayWriteBackoff, func(ctx context.Context) error {
+		return s.tellAsker(ctx, a, title, askround.AnswerTo(a, s.location(ctx), choices, false, false, false))
+	}, func(ctx context.Context) error {
+		return askround.FinishAnswer(func() { s.recordLateAnswer(a, choices, "", "") },
+			func() error { return s.closeAskTodo(ctx, id, runs...) }, func() { s.settleAskClaim(ctx, id, true) })
+	}, func(ctx context.Context, err error) {
+		s.logf("ask_user to-do %s: the decision was not delivered, the question waits for the owner again: %v", id, err)
+		s.settleAskClaim(ctx, id, false)
+		s.askChanged(ctx)
+	})
 }
 
 // askTodoTopicAnswer is the message a reply in the topic of to-do t hands its conversation when t came from a question
@@ -299,7 +281,9 @@ func (s *Service) askTodoClosed(ctx context.Context, id, title string) {
 	go func() { // the send may wait on the node: the request that closed it does not
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		if err := s.tellAsker(ctx, a, title, askround.AnswerTo(a, s.location(ctx), nil, false, true, false)); err != nil {
+		// Nothing tries this notice again, so a queue that cannot be saved keeps it in memory, as it does other notices.
+		msg := askTodoMsg(a, title, askround.AnswerTo(a, s.location(ctx), nil, false, true, false))
+		if err := s.relayToAskerMsg(ctx, a, msg, func(to string, msg relayMsg) bool { return s.queueRelay(to, msg) > 0 }); err != nil {
 			s.logf("ask_user to-do %s: closing it goes nowhere: %v", id, err)
 		}
 	}()

@@ -61,8 +61,9 @@ type node struct {
 	unread   bool          // reading the transcript fails, sending works
 	reads    int
 	pushes   []assistant.NotifyRequest
-	cards    []proto.Interaction             // as the apps last saw them
-	onSend   func(session, text string) bool // before a send is taken; false: the node never gets it
+	cards    []proto.Interaction              // as the apps last saw them
+	refuse   func(session, text string) error // a refusal for good, before anything is taken
+	onSend   func(session, text string) bool  // before a send is taken; false: the node never gets it
 	onTaken  func(session, text string) error
 }
 
@@ -147,8 +148,13 @@ func (n *node) call(method string, params json.RawMessage) (json.RawMessage, err
 		return json.Marshal(map[string]any{"items": items})
 	case assistant.DeviceSessionSend, assistant.DeviceSessionSendOnce, assistantwire.DeviceAssistantSend:
 		n.mu.Lock()
-		before, after := n.onSend, n.onTaken
+		before, after, refuse := n.onSend, n.onTaken, n.refuse
 		n.mu.Unlock()
+		if refuse != nil {
+			if err := refuse(in.SessionID, in.Text); err != nil {
+				return nil, err
+			}
+		}
 		if before != nil {
 			if !before(in.SessionID, in.Text) {
 				return nil, rpc.ErrClosed
@@ -318,18 +324,19 @@ func (*process) Tell(string, any) error                                   { retu
 
 // rig is one database, one node, and the managers that follow each other on them.
 type rig struct {
-	t        *testing.T
-	dsn      string
-	pg       *db.DB // the test's own reads
-	clock    *clock
-	node     *node
-	p        *process
-	seen     string                             // the card a drill is about
-	fleet    bool                               // the manager knows the node itself, not only through the hub
-	hookCard proto.Interaction                  // the card an Agent's hook asks for
-	allowed  atomic.Int64                       // how often that hook was told to go ahead
-	failed   atomic.Int64                       // the saves a drill made fail
-	hook     func(key string, value any) string // what the saves of the next manager do, from its start
+	t          *testing.T
+	dsn        string
+	pg         *db.DB // the test's own reads
+	clock      *clock
+	node       *node
+	p          *process
+	seen       string                             // the card a drill is about
+	fleet      bool                               // the manager knows the node itself, not only through the hub
+	hookCard   proto.Interaction                  // the card an Agent's hook asks for
+	toldFailed bool                               // the owner heard that their answer was not taken
+	allowed    atomic.Int64                       // how often that hook was told to go ahead
+	failed     atomic.Int64                       // the saves a drill made fail
+	hook       func(key string, value any) string // what the saves of the next manager do, from its start
 }
 
 func newRig(t *testing.T) *rig {

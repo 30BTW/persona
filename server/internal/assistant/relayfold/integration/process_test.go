@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -27,6 +28,9 @@ const personadEnv = "DRILL_PERSONAD" // the real program, built by the runner
 // TestRealProcessKilled runs the real program: a hub that starts its own manager, killed with SIGKILL while the
 // computer holds back the answer to a message it took. The hub starts the next manager by itself.
 func TestRealProcessKilled(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux only: it reads /proc to make sure that the process it kills is its own manager")
+	}
 	program := os.Getenv(personadEnv)
 	if program == "" {
 		t.Skip(personadEnv + " not set: run scripts/test/relay_crash_drill.py")

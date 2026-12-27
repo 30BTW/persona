@@ -130,9 +130,18 @@ func (s *Service) relayRefused(machine, to string, head *relayMsg, err error) (s
 			}
 		}
 	case msg.Tool == "conversation_send" || msg.Tool == "conversation_new":
+		// The notice is saved before the message leaves the queue: after that nobody could write it again.
+		notice, ok := s.relayRefusedNotice(ctx, machine, to, msg, prompts.RelayRefused{Code: code})
+		if notice.OnceID = "relay-refused-" + relayMsgID(to, msg); ok && !s.queueRelaySaved(msg.From, notice) {
+			what = "it stays queued: the notice to its sender could not be saved"
+			return true, nil
+		}
 		what = "its sender is told"
 		s.handovers.Ended(msg.Handover, code) // a hand-over of the owner's words it carried (relayfold/handover.go)
-		return false, func(ctx context.Context) { s.tellRelayRefused(ctx, machine, to, msg, prompts.RelayRefused{Code: code}) }
+		return false, func(ctx context.Context) {
+			s.publish(ctx)
+			s.drainIfIdle(ctx, s.directionMachine(ctx, s.settings(ctx), msg.From), msg.From)
+		}
 	case msg.Tool == noticeTool && strings.HasPrefix(msg.From, coordWakeFrom):
 		what = "it leaves the queue; silent coordination wake does not push"
 		return false, nil
@@ -158,13 +167,19 @@ func (s *Service) relayRefused(machine, to string, head *relayMsg, err error) (s
 
 // moveRelay queues msg, which another conversation refused, for conversation to instead, once: a copy already
 func (s *Service) moveRelay(to string, msg relayMsg) bool {
+	msg.clearAttemptState() // no try of it went to to
+	return s.queueRelaySaved(to, msg)
+}
+
+// queueRelaySaved queues msg for conversation to and reports whether the queue that holds it is saved. When the save
+// fails the queue is as before and the caller still has msg; a copy already there is enough.
+func (s *Service) queueRelaySaved(to string, msg relayMsg) bool {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !s.relayLocked(context.Background()) {
 		return false
 	}
-	msg.clearAttemptState() // no try of it went to to
 	id := relayMsgID(to, msg)
 	q := b.st.Queue[to]
 	if slices.ContainsFunc(q, func(m relayMsg) bool { return relayMsgID(to, m) == id }) {
@@ -222,17 +237,11 @@ func (s *Service) reportRelaySetupHeld(ctx context.Context, machine, on, to, cod
 	s.push(withCard(ctx, cardRelayRefusal), supervisequeue.SetupHeldNotice(lang, machine, to, name, code, launcher, on))
 }
 
-// supervisionUnconfirmedTarget is who hears that a supervision send could not be confirmed. It reuses
-func (s *Service) supervisionUnconfirmedTarget(ctx context.Context, machine, to string) string {
-	target, _ := s.nonOwnerCardTarget(ctx, machine, to)
-	return target
-}
-
 // Repeated unconfirmed notices for the same receiver fold in Later (#33163).
 func (s *Service) reportSupervisionUnconfirmed(ctx context.Context, machine, to string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	target := s.supervisionUnconfirmedTarget(ctx, machine, to)
+	target, _ := s.nonOwnerCardTarget(ctx, machine, to)
 	if target == "" {
 		s.logf("relay to %s: supervision send unconfirmed; no conversation is configured to take the notice", short(to))
 		return
@@ -302,16 +311,23 @@ const relayRefusedTool = "relay_refused"
 
 // tellRelayRefused gives msg's sender one line saying its message to conversation to was not delivered and will not
 func (s *Service) tellRelayRefused(ctx context.Context, machine, to string, msg relayMsg, about prompts.RelayRefused) {
+	if notice, ok := s.relayRefusedNotice(ctx, machine, to, msg, about); ok {
+		s.relayOrQueue(ctx, msg.From, notice)
+	}
+}
+
+// relayRefusedNotice is that line; false when msg has no sender to tell.
+func (s *Service) relayRefusedNotice(ctx context.Context, machine, to string, msg relayMsg, about prompts.RelayRefused) (relayMsg, bool) {
 	if msg.From == "" || msg.From == to {
-		return
+		return relayMsg{}, false
 	}
 	name := short(to)
 	if c, ok := s.session(ctx, machine, to); ok {
 		name = conversationName(c, s.settings(ctx).Main)
 	}
 	about.Language, about.Tool, about.ID, about.Title, about.Excerpt = answerLanguage(s.hello(ctx).Locale), msg.Tool, to, name, clip(oneLine(msg.Text), 120)
-	s.relayOrQueue(ctx, msg.From, relayMsg{From: to, FromTitle: "对话「" + name + "」", Tool: relayRefusedTool, State: supervisequeue.NoticeState(about), Text: prompts.RenderRelayRefused(about), // i18n-ignore: the queue's label, as the task notices'
-		At: time.Now().UTC()})
+	return relayMsg{From: to, FromTitle: "对话「" + name + "」", Tool: relayRefusedTool, State: supervisequeue.NoticeState(about), Text: prompts.RenderRelayRefused(about), // i18n-ignore: the queue's label, as the task notices'
+		At: time.Now().UTC()}, true
 }
 
 // behindHeld is what conversation from is told of a hold on what waits for conversation to, where it just queued a message.

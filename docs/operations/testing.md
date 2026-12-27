@@ -1669,7 +1669,8 @@ DOCKER=<docker client> python3 scripts/ci/module-e2e.py --core-only [--no-build-
 ## Relay crash drill
 
 Run this drill when a change touches how the assistant's manager queues, sends or retires messages. It needs a local
-PostgreSQL server (`initdb`, `postgres`) and nothing of a running Persona.
+PostgreSQL server (`initdb`, `postgres`) and nothing of a running Persona. The cases that kill the real program run on
+Linux only and are skipped elsewhere.
 
 ```sh
 python3 scripts/test/relay_crash_drill.py            # every drill, about 20 minutes

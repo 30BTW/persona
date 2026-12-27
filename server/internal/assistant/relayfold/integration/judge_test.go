@@ -24,7 +24,7 @@ var today = map[string]int{
 	"TestDirectApprovalAnswerLost/node_restarted,_5m_turn":                                         2,
 	"approval result/2c answer lost, node restarted, transcript 60s late":                          2,
 	"answer to a question/2c answer lost, node restarted, transcript 60s late":                     2,
-	"answer to a question/4c queueing refused by the database, manager stopped":                    0,
+	"answer to a question/2c answer lost, node restarted, transcript 60s late, answered again":     2,
 	"card handed over/2a answer lost, node up":                                                     2,
 	"card handed over/2b answer lost, node restarted":                                              2,
 	"card handed over/2c answer lost, node restarted, transcript 60s late":                         2,
@@ -42,9 +42,7 @@ var today = map[string]int{
 	"deployment failure/4c queueing refused by the database, manager stopped":                      0,
 	"real process killed/approval result sent at once, node restarted":                             2,
 	"real process killed/message from another conversation, node restarted, transcript unreadable": 2,
-	"TestUnsavedOwnerAnswer/database_error,_manager_stopped":                                       0,
 	"approval continuation arrived twice/always allowed, the call":                                 2, // known fault: the grant, then the standing rule (#44214, fault 5)
-	"TestUnsavedRefusalNotice":                                                                     0,
 }
 
 // judge compares cell with the brief and with today.

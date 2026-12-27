@@ -162,7 +162,7 @@ func (s *Service) lookForRelay(machine, to string, msg *relayMsg) (bool, time.Du
 		return true, 0
 	}
 	if err != nil {
-		s.logf("relay to %s: transcript check failed: %v", short(to), err)
+		s.logf("relay to %s: message %s: transcript check failed: %v", short(to), relayMsgID(to, *msg), err)
 	}
 	return false, s.advanceRelayLookFor(machine, to, msg)
 }
@@ -395,7 +395,7 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 		return previous, max(time.Until(until), time.Millisecond), nil
 	}
 	if !previous.TriedAt.IsZero() && !supervisequeue.OriginUnavailable(err) {
-		s.logf("relay to %s: no match after %d transcript checks; retried", short(to), relayLookLimit)
+		s.logf("relay to %s: message %s sent again: no receipt for the earlier try and no match after %d transcript checks", short(to), relayMsgID(to, msg), relayLookLimit)
 	}
 	if err != nil && !relayInDoubt(err) {
 		if relayFailureOf(err) == relayFailedSetup && sendNotTaken(err) {

@@ -1000,7 +1000,7 @@ func ownerTurnTimes(t *testing.T, startWait, max time.Duration) {
 
 func stopHolds(t *testing.T, s *Service) {
 	t.Helper()
-	t.Cleanup(func() { stopRelayCallbacks(&s.relays) })
+	quiesceRelaysBeforeRestore(t, s)
 }
 
 func stopRelayCallbacks(b *relayBook) {

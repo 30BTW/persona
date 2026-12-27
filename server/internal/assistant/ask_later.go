@@ -159,7 +159,7 @@ func (s *Service) askLaterEnded(ctx context.Context, q *question, r proto.Resolu
 	if answered {
 		msg.CardQuestion, msg.CardAnswer = cardpolicy.AskAnswerSummary(ix, r)
 	}
-	if err := s.relayToAskerMsg(ctx, a, msg); err != nil {
+	if err := s.relayToAskerMsg(ctx, a, msg, s.queueRelaySaved); err != nil {
 		if time.Since(ix.ExpiresAt) < askround.AskLaterKeep {
 			return err
 		}
