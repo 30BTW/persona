@@ -50,8 +50,8 @@ func validRepo(r string) bool {
 }
 
 func (c *Connector) Call(ctx context.Context, name string, args json.RawMessage) (string, error) {
-	if name == readtools.ReviewChangesTool {
-		return c.compareMyReview(ctx, args, false)
+	if name == readtools.ReviewChangesTool || name == readtools.WorkReportTool {
+		return c.accountRead(ctx, name, args, false)
 	}
 	var a struct {
 		Query    string `json:"query"`

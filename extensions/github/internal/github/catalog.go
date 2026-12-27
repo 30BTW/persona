@@ -29,8 +29,8 @@ func (c *Connector) CatalogCall(ctx context.Context, tool string, args json.RawM
 	if !slices.Contains(readTools, name) {
 		return "", fmt.Errorf("%w: %q", connector.ErrUnknownCatalogTool, tool)
 	}
-	if name == readtools.ReviewChangesTool {
-		return c.compareMyReview(ctx, args, true)
+	if name == readtools.ReviewChangesTool || name == readtools.WorkReportTool {
+		return c.accountRead(ctx, name, args, true)
 	}
 	request := readtools.Request(func(ctx context.Context, method, path string, hdr http.Header, out any) (int, http.Header, error) {
 		return c.request(ctx, method, path, hdr, nil, out)

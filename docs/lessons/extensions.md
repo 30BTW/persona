@@ -11,6 +11,12 @@
   day and the target month's first day. Test the March rebound, a yearly
   leap-day renewal and a charge already entered on the next renewal date.
 
+- GitHub search identifies a pull request by its issue database ID, while
+  the pull detail has a different database ID (#44926). Match the repository,
+  number, author and opening instant across endpoints. Recheck each ID on
+  its own endpoint and deduplicate original commits across pull requests
+  before counting authors. A committer alone cannot establish authorship.
+
 - The GitHub comparison endpoint returns a diff from the common ancestor
   (#42487). Check that ancestor against the submitted review before using the
   files. Test a force push with a convincing patch, a renamed path reused by

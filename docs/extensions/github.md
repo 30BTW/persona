@@ -51,3 +51,67 @@ Each request rechecks the review list, head and account before returning a
 result. A changed credential or an inconsistent read discards the result.
 The connector uses its existing authenticated GET requests, a 25-second
 deadline and no new storage or permissions.
+
+## Count my contributions to one repository
+
+Ask Assistant “Which pull requests did I open last week in
+example-org/example-project? How many were merged?” To check commit
+authorship, add “How many distinct non-merge commits are linked to me?”
+
+The report selects pull requests **opened** by the signed-in GitHub account
+within the requested UTC dates, including both endpoints. It uses the
+current state of those requests. A change opened on Friday and merged the
+following Monday counts as merged in Friday's report. A request opened
+earlier and merged on Friday is outside that report.
+
+Drafts, open requests ready for review, merged requests and closed requests
+without a merge each have their own count. A closed draft appears with
+the closed requests. The report includes numbers and dates. Titles, review
+text, account names, email addresses and commit messages stay out.
+
+### Read a commit audit
+
+A pull request can contain another person's work. The same commit can also
+appear in more than one pull request. For example, two requests with four
+and three commits can have seven appearances but only six unique commits
+if they share one. Three commits linked to you, including one merge, give
+two non-merge commits linked to you.
+
+| Field | Meaning |
+| --- | --- |
+| `appearances` | The sum of the commit counts on the selected pull requests. |
+| `unique` | Each original commit ID counted once across the selected requests. |
+| `present_in_multiple_pulls` | Unique IDs seen on two or more of those requests. |
+| `authored_by_me` | Unique commits whose author GitHub links to the signed-in account. |
+| `other_linked_authors` | Unique commits GitHub links to another author. |
+| `unlinked_authors` | Unique commits without a linked GitHub author. |
+| `merge_commits` | Unique commits with more than one parent, across all authors. |
+| `my_non_merge_commits` | Unique commits linked to you as author with at most one parent. |
+| `in_merged_pulls` | Unique IDs that appear in at least one merged pull request. |
+| `only_in_unmerged_pulls` | Unique IDs found exclusively on pull requests that have not merged. |
+| `in_both` | IDs on both merged and unmerged requests, already included in `in_merged_pulls`. |
+
+The audit uses the commits listed on the original pull requests. A squash
+or rebase can give the default branch different IDs. Commit dates can fall
+outside the opening window. The report does not infer authorship from a
+committer, name, email address or coauthor line. It cannot measure time
+spent or credit every kind of collaboration.
+
+### Scope and limits
+
+Use `github_work_report` in Assistant or `work_report` in the read catalog.
+Supply `repo` as owner/name, plus `from` and `through` as YYYY-MM-DD.
+The range can cover 1–93 days and up to 100 pull requests. Set
+`audit_commits` to true for a period containing at most eight requests
+and up to 250 commits per request. A summary makes four reads. An audit
+adds two detail reads and up to three commit pages per pull request.
+
+Choose a shorter range when the report is too large. A request with
+more than 250 commits needs a separate review. Adding unique counts
+from separate ranges can count the same commit twice.
+
+GitHub search can take time to index recent changes. The report checks
+the account and search results again before returning. An audit also
+checks both branch tips and the size of each commit list. If a read fails
+or changes during collection, retry the complete report. An incomplete
+result never appears as zero.

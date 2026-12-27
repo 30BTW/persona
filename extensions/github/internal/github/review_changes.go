@@ -11,7 +11,7 @@ import (
 // The token can be refreshed by other connector activity, even while no
 // account name is cached. Bind every step after the first identity lookup
 // to that credential and generation. Never persist them in the result.
-func (c *Connector) compareMyReview(ctx context.Context, args json.RawMessage, catalog bool) (string, error) {
+func (c *Connector) accountRead(ctx context.Context, name string, args json.RawMessage, catalog bool) (string, error) {
 	generation := c.authGeneration()
 	if expected, ok := ctx.Value(authEpochContextKey{}).(uint64); ok && expected != generation {
 		return "", ErrAccountChanged
@@ -37,10 +37,10 @@ func (c *Connector) compareMyReview(ctx context.Context, args json.RawMessage, c
 	var err error
 	if catalog {
 		var raw json.RawMessage
-		raw, _, err = request.CallJSON(ctx, readtools.ReviewChangesTool, args, ValidRepo)
+		raw, _, err = request.CallJSON(ctx, name, args, ValidRepo)
 		result = string(raw)
 	} else {
-		result, err = request.Call(ctx, readtools.ReviewChangesTool, args, ValidRepo)
+		result, err = request.Call(ctx, name, args, ValidRepo)
 	}
 	if changed() {
 		return "", ErrAccountChanged
