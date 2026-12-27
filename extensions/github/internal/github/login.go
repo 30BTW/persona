@@ -111,22 +111,32 @@ func (c *Connector) saveDeviceIf(ctx context.Context, change func(*deviceLogin) 
 	return true, nil
 }
 
-// saveDeviceState runs under saving, with d prepared from the current state.
-func (c *Connector) saveDeviceState(ctx context.Context, d deviceLogin) error {
+// persistDeviceStateLocked runs under saving and writes d to secrets when its JSON differs from savedDev.
+// It does not publish c.dev so auth transitions can commit c.dev and authGen under a single c.mu lock.
+func (c *Connector) persistDeviceStateLocked(ctx context.Context, d deviceLogin) (raw []byte, wrote bool, err error) {
 	c.mu.Lock()
 	s := c.secrets
 	c.mu.Unlock()
 	if s == nil {
-		return errors.New("no secrets store")
+		return nil, false, errors.New("no secrets store")
 	}
-	raw, err := json.Marshal(d)
+	raw, err = json.Marshal(d)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
 	if bytes.Equal(raw, c.savedDev) {
-		return nil
+		return raw, false, nil
 	}
 	if err := s.Save(ctx, raw); err != nil {
+		return nil, false, err
+	}
+	return raw, true, nil
+}
+
+// saveDeviceState runs under saving, with d prepared from the current state.
+func (c *Connector) saveDeviceState(ctx context.Context, d deviceLogin) error {
+	raw, wrote, err := c.persistDeviceStateLocked(ctx, d)
+	if err != nil || !wrote {
 		return err
 	}
 	c.savedDev = bytes.Clone(raw)
@@ -134,6 +144,27 @@ func (c *Connector) saveDeviceState(ctx context.Context, d deviceLogin) error {
 	c.dev, c.devLoaded = d, true
 	c.mu.Unlock()
 	return nil
+}
+
+// clearDeviceSecretLocked clears the persisted device token (and optionally legacy inbox cursors)
+// under saving without publishing c.dev yet, so the caller can commit c.dev and authGen atomically.
+func (c *Connector) clearDeviceSecretLocked(ctx context.Context, forgetMessages bool) (next deviceLogin, updated bool, err error) {
+	d := c.loadDevice(ctx)
+	if d.Token == "" && (!forgetMessages || len(d.InboxMessages) == 0) {
+		return deviceLogin{}, false, nil
+	}
+	next = d
+	next.InboxMessages = maps.Clone(d.InboxMessages)
+	next.Token = ""
+	if forgetMessages {
+		next.InboxMessages = nil
+	}
+	raw, _, err := c.persistDeviceStateLocked(ctx, next)
+	if err != nil {
+		return deviceLogin{}, false, err
+	}
+	c.savedDev = bytes.Clone(raw)
+	return next, true, nil
 }
 
 // viaDevice says whether the token in use is the device flow's.
@@ -190,8 +221,8 @@ func (c *Connector) startDevice(ctx context.Context) (connector.Prompt, error) {
 	return p.prompt(""), nil
 }
 
-// pollDeviceAfterSave, when a test sets it, runs in pollDevice after the token save completes and before
-// rechecking whether this pending login is still active.
+// pollDeviceAfterSave, when a test sets it, runs in pollDevice under saving after the token save
+// completes and before rechecking whether this pending login is still active and committing authGen.
 var pollDeviceAfterSave func()
 
 // pollDevice asks GitHub once whether the user has entered the code; the same step while not yet.
@@ -241,40 +272,64 @@ func (c *Connector) pollDevice(ctx context.Context) (connector.Prompt, error) {
 	default:
 		return c.restartDevice(ctx, "GitHub 没有授权（"+r.Error+"）")
 	}
-	saved, err := c.saveDeviceIf(ctx, func(d *deviceLogin) bool {
-		c.mu.Lock()
-		valid := c.pending == p && c.authGen == gen && c.source == SourceDevice
+	c.saving.Lock()
+	d := c.loadDevice(ctx)
+	c.mu.Lock()
+	if c.pending != p || c.authGen != gen || c.source != SourceDevice {
 		c.mu.Unlock()
-		if !valid {
-			return false
-		}
-		d.Token = r.AccessToken
-		return true
-	})
-	if err != nil {
-		return connector.Prompt{}, err
-	}
-	if !saved {
+		c.saving.Unlock()
 		return connector.Prompt{Step: "device", Error: "登录已取消"}, nil
+	}
+	c.mu.Unlock()
+	prevDev := d
+	prevSaved := bytes.Clone(c.savedDev)
+	nextDev := d
+	nextDev.InboxMessages = maps.Clone(d.InboxMessages)
+	nextDev.Token = r.AccessToken
+	raw, wrote, err := c.persistDeviceStateLocked(ctx, nextDev)
+	if err != nil {
+		c.saving.Unlock()
+		return connector.Prompt{}, err
 	}
 	if pollDeviceAfterSave != nil {
 		pollDeviceAfterSave()
 	}
 	c.mu.Lock()
 	if c.pending != p || c.authGen != gen || c.source != SourceDevice {
+		s := c.secrets
 		c.mu.Unlock()
-		_, _ = c.saveDeviceIf(ctx, func(d *deviceLogin) bool {
-			if d.Token != r.AccessToken {
-				return false
+		if wrote && s != nil {
+			prevRaw := prevSaved
+			if len(prevRaw) == 0 {
+				prevRaw, _ = json.Marshal(prevDev)
 			}
-			d.Token = ""
-			return true
-		})
+			if len(prevRaw) > 0 {
+				if s.Save(ctx, prevRaw) == nil {
+					c.savedDev = bytes.Clone(prevRaw)
+				} else {
+					c.savedDev = nil
+				}
+			}
+		}
+		c.saving.Unlock()
 		return connector.Prompt{Step: "device", Error: "登录已取消"}, nil
 	}
+	c.savedDev = bytes.Clone(raw)
+	c.dev, c.devLoaded = nextDev, true
 	c.token, c.pending = r.AccessToken, nil
+	c.scopes, c.scopesKnown = nil, false
+	c.invalidateAccountLocked()
+	newGen := c.authGen
 	c.mu.Unlock()
-	c.check(ctx)
+	c.saving.Unlock()
+	c.clearAccountCaches()
+	c.check(WithAuthEpoch(ctx, newGen))
+	c.mu.Lock()
+	stillMine := c.authGen == newGen && c.source == SourceDevice
+	c.mu.Unlock()
+	if !stillMine {
+		return connector.Prompt{Step: "device", Error: "登录已取消"}, nil
+	}
 	st := c.Status(ctx)
 	if st.State != connector.StateOK {
 		return connector.Prompt{Step: "device", Error: st.Error}, nil
@@ -293,34 +348,28 @@ func (c *Connector) restartDevice(ctx context.Context, why string) (connector.Pr
 // Logout forgets the device flow's token. A computer's gh login is not
 // the hub's to end: choosing another source leaves it (source.go).
 func (c *Connector) Logout(ctx context.Context) error {
-	if err := c.forgetDevice(ctx, c.dataDir != ""); err != nil {
+	c.saving.Lock()
+	nextDev, updated, err := c.clearDeviceSecretLocked(ctx, c.dataDir != "")
+	if err != nil {
+		c.saving.Unlock()
 		return err
 	}
-	c.saving.Lock()
-	c.resetAuthState()
-	err := c.removeDataMessageCursors()
-	c.saving.Unlock()
-	c.check(ctx)
-	return err
-}
-
-func (c *Connector) forgetDevice(ctx context.Context, forgetMessages bool) error {
 	c.mu.Lock()
+	if updated {
+		c.dev, c.devLoaded = nextDev, true
+	}
 	if c.source == SourceDevice {
 		c.token = ""
+		c.scopes, c.scopesKnown = nil, false
 	}
 	c.pending = nil
+	c.invalidateAccountLocked()
 	c.mu.Unlock()
-	d := c.deviceState(ctx)
-	if d.Token == "" && (!forgetMessages || len(d.InboxMessages) == 0) {
-		return nil
-	}
-	return c.saveDevice(ctx, func(d *deviceLogin) {
-		d.Token = ""
-		if forgetMessages {
-			d.InboxMessages = nil
-		}
-	})
+	err = c.removeDataMessageCursors()
+	c.saving.Unlock()
+	c.clearAccountCaches()
+	c.check(ctx)
+	return err
 }
 
 // postForm posts to GitHub's web host (the device flow is not the API's), answers as JSON.

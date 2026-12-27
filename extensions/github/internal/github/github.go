@@ -275,7 +275,8 @@ func New(cfg Config, machine string, fetch TokenSource) *Connector {
 		waiting, source = notSignedIn, SourceDevice
 	}
 	return &Connector{cfg: cfg, machine: machine, machineID: cfg.Auth.FromMachine, fetch: fetch, source: source, api: api,
-		authGen: 1, web: "https://" + cfg.host(), client: httpClient(cfg), opts: cfg.Inbox, now: time.Now,
+		authGen: 1, etags: etagCache{gen: 1}, lists: listCache{gen: 1},
+		web: "https://" + cfg.host(), client: httpClient(cfg), opts: cfg.Inbox, now: time.Now,
 		status: connector.Status{State: connector.StateNotSignedIn, Error: waiting}, poke: make(chan struct{}, 1)}
 }
 
@@ -367,6 +368,11 @@ func WithAuthEpoch(ctx context.Context, epoch uint64) context.Context {
 	return context.WithValue(ctx, authEpochContextKey{}, epoch)
 }
 
+func authEpochMismatch(ctx context.Context, gen uint64) bool {
+	expected, ok := ctx.Value(authEpochContextKey{}).(uint64)
+	return ok && expected != gen
+}
+
 func (c *Connector) authGeneration() uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -389,17 +395,39 @@ func (c *Connector) invalidateAccountLocked() {
 	c.accountID = 0
 }
 
+// syncListsGenLocked discards cached lists and in-flight readers from any older auth generation.
+// Must be called with c.lists.mu held.
+func (c *Connector) syncListsGenLocked() uint64 {
+	cur := c.authGeneration()
+	if c.lists.gen != cur {
+		c.lists.tabs = nil
+		c.lists.reading = nil
+		c.lists.gen = cur
+	}
+	return cur
+}
+
+// syncETagsGenLocked discards cached responses, job logs, readers, and avatars from any older auth generation.
+// Must be called with c.etags.mu held.
+func (c *Connector) syncETagsGenLocked() uint64 {
+	cur := c.authGeneration()
+	if c.etags.gen != cur {
+		c.etags.m = nil
+		c.etags.logs = nil
+		c.etags.reading = nil
+		c.etags.avatars = nil
+		c.etags.gen = cur
+	}
+	return cur
+}
+
 func (c *Connector) clearAccountCaches() {
 	c.etags.mu.Lock()
-	c.etags.m = nil
-	c.etags.logs = nil
-	c.etags.reading = nil
-	c.etags.avatars = nil
+	c.syncETagsGenLocked()
 	c.etags.mu.Unlock()
 
 	c.lists.mu.Lock()
-	c.lists.tabs = nil
-	c.lists.reading = nil
+	c.syncListsGenLocked()
 	c.lists.mu.Unlock()
 
 	c.inbox.mu.Lock()
@@ -531,13 +559,14 @@ func (c *Connector) currentTokenWithGen(ctx context.Context, refresh bool) (stri
 	c.mu.Unlock()
 	if source == SourceDevice {
 		d := c.deviceState(ctx)
-		if d.Token == "" {
-			return "", 0, errNoDeviceLogin
-		}
 		c.mu.Lock()
 		if c.authGen != gen || c.source != SourceDevice {
 			c.mu.Unlock()
 			return "", 0, ErrAccountChanged
+		}
+		if d.Token == "" {
+			c.mu.Unlock()
+			return "", 0, errNoDeviceLogin
 		}
 		c.token = d.Token
 		c.mu.Unlock()
@@ -553,11 +582,12 @@ func (c *Connector) currentTokenWithGen(ctx context.Context, refresh bool) (stri
 	c.mu.Lock()
 	if c.authGen != gen || c.source != SourceMachine {
 		c.mu.Unlock()
-		return "", 0, ErrNotSignedIn
+		return "", 0, ErrAccountChanged
 	}
-	changed := refresh && c.token != fresh && c.status.Account != ""
+	changed := refresh && c.token != fresh && (c.token != "" || c.status.Account != "")
 	c.token = fresh
 	if changed {
+		c.scopes, c.scopesKnown = nil, false
 		c.invalidateAccountLocked()
 		c.status = statusWaiting("Rechecking GitHub sign-in.")
 	}

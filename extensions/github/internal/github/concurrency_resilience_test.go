@@ -274,20 +274,26 @@ func TestPollDeviceRollbackDoesNotWipeNewerDeviceToken(t *testing.T) {
 	}
 
 	var triggered atomic.Bool
+	secondDone := make(chan struct{})
 	oldHook := pollDeviceAfterSave
 	pollDeviceAfterSave = func() {
 		if !triggered.CompareAndSwap(false, true) {
 			return
 		}
-		// A newer device login completes and persists gho_newer_login before the stale attempt checks c.pending.
+		// A newer device login supersedes c.pending while the older attempt still holds saving
+		// after persisting gho_old_attempt; the newer poll completes after rollback releases saving.
 		if _, err := c.LoginStep(context.Background(), "", nil); err != nil {
 			t.Errorf("second startDevice: %v", err)
+			close(secondDone)
 			return
 		}
-		p2, err := c.LoginStep(context.Background(), "device", nil)
-		if err != nil || !p2.Done {
-			t.Errorf("second pollDevice: (%+v, %v)", p2, err)
-		}
+		go func() {
+			defer close(secondDone)
+			p2, err := c.LoginStep(context.Background(), "device", nil)
+			if err != nil || !p2.Done {
+				t.Errorf("second pollDevice: (%+v, %v)", p2, err)
+			}
+		}()
 	}
 	t.Cleanup(func() { pollDeviceAfterSave = oldHook })
 
@@ -298,6 +304,7 @@ func TestPollDeviceRollbackDoesNotWipeNewerDeviceToken(t *testing.T) {
 	if p.Done {
 		t.Fatalf("superseded pollDevice unexpectedly completed: %+v", p)
 	}
+	<-secondDone
 	raw, _ := sec.Load(context.Background())
 	var kept deviceLogin
 	_ = json.Unmarshal(raw, &kept)
