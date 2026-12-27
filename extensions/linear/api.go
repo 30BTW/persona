@@ -152,7 +152,7 @@ const issueQuery = `query Issue($id: String!) {
     id identifier title description priority estimate url branchName dueDate createdAt updatedAt
     state { id name type color } team { id key name } assignee { id name displayName } project { id name }
     cycle { id number name startsAt endsAt } projectMilestone { id name } parent { id identifier title }
-    labels(first: 20) { nodes { id name color } }
+    labels(first: 20) { nodes { id name color } pageInfo { hasNextPage } }
     children(first: 50) { nodes { id identifier title priority state { id name type color } assignee { id name displayName } } }
     attachments(first: 20) { nodes { id title subtitle url sourceType } }
     comments(first: 50) { nodes { id body createdAt user { id name displayName } } }

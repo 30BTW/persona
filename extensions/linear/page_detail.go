@@ -237,23 +237,20 @@ func propertiesSection(t *texts, item issue, teams []team, ws workspace) wire.Se
 		cycles = ensureChoice(cycles, cyc, item.Cycle.title())
 	}
 	sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindChoice, Name: "cycle_id", Label: t.s("cycle"), Value: cyc, Choices: cycles})
-	var labels []wire.Choice
-	for _, l := range ws.Labels {
-		if l.Team == nil || l.Team.ID == item.Team.ID {
-			labels = append(labels, wire.Choice{Value: l.ID, Title: choiceTitle(l.Name)})
+	if have, ok := issueLabelsEditable(item); ok {
+		var labels []wire.Choice
+		for _, l := range ws.Labels {
+			if l.ID != "" && (l.Team == nil || l.Team.ID == item.Team.ID) {
+				labels = append(labels, wire.Choice{Value: l.ID, Title: choiceTitle(l.Name)})
+			}
 		}
-	}
-	var have []string
-	for _, l := range item.Labels.Nodes {
-		if l.ID == "" {
-			continue
+		for _, l := range item.Labels.Nodes {
+			labels = ensureChoice(labels, l.ID, l.Name)
 		}
-		have = append(have, l.ID)
-		labels = ensureChoice(labels, l.ID, l.Name)
-	}
-	if len(labels) > 0 {
-		if bounded, val, ok := boundMultichoice(labels, have); ok {
-			sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindMultichoice, Name: "label_ids", Label: t.s("labels"), Value: val, Choices: bounded})
+		if len(labels) > 0 {
+			if bounded, val, ok := boundMultichoice(labels, have); ok {
+				sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentField, Kind: wire.FieldKindMultichoice, Name: "label_ids", Label: t.s("labels"), Value: val, Choices: bounded})
+			}
 		}
 	}
 	sec.Items = append(sec.Items,

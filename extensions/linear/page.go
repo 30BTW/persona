@@ -428,13 +428,7 @@ func issueChanges(item issue, r *ext.UIRequest) map[string]any {
 		}
 	}
 	if _, ok := v["label_ids"]; ok {
-		have := make([]string, 0, len(item.Labels.Nodes))
-		for _, l := range item.Labels.Nodes {
-			if l.ID != "" {
-				have = append(have, l.ID)
-			}
-		}
-		if multichoiceSelectionFits(have) {
+		if have, ok := issueLabelsEditable(item); ok {
 			want := r.Multi("label_ids")
 			if !sameSet(want, have) {
 				if want == nil {
@@ -714,6 +708,26 @@ func multichoiceSelectionFits(selected []string) bool {
 	}
 	val, err := json.Marshal(orderedSel)
 	return err == nil && utf8.RuneCount(val) <= wire.StringMost
+}
+
+// issueLabelsEditable returns the complete set of label IDs on item when every label
+// was fetched and fits in a multichoice field. When more label pages exist or a label
+// cannot be represented without loss, it fails closed so saves never drop unseen labels.
+func issueLabelsEditable(item issue) ([]string, bool) {
+	if item.Labels.PageInfo.HasNextPage {
+		return nil, false
+	}
+	have := make([]string, 0, len(item.Labels.Nodes))
+	for _, l := range item.Labels.Nodes {
+		if l.ID == "" {
+			return nil, false
+		}
+		have = append(have, l.ID)
+	}
+	if !multichoiceSelectionFits(have) {
+		return nil, false
+	}
+	return have, true
 }
 
 // boundMultichoice enforces wire.MultiChoicesMost (50) and wire.StringMost (2000 runes).
