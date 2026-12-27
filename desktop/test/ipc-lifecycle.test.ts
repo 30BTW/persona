@@ -692,3 +692,51 @@ test("concurrent Hub views keep all bridge channels isolated through cleanup", a
   assert.deepEqual(await handler({ sender: first.webContents, senderFrame: first.webContents.mainFrame }), { ok: false, error: "unavailable" });
   cleanupSecond();
 });
+
+test("throwing Notification.close() does not leak map entries, remaining notifications, or IPC handlers on teardown", async t => {
+  const { state, installDesktopIPC, DesktopNotifications } = await loadIPCWithStubs(t);
+  const hubUrl = "https://hub.example/";
+  const hub = parseHubAddress(hubUrl);
+  const win = createFakeWindow(hubUrl);
+  const notifications = new DesktopNotifications(() => {});
+  const cleanup = installDesktopIPC(win as unknown as BrowserWindow, makeDeps(hubUrl, notifications));
+
+  assert.equal(notifications.show({ title: "First", body: "a", tag: "t1", route: "/s/1" }, hub), true);
+  assert.equal(notifications.show({ title: "Second", body: "b", tag: "t2", route: "/s/2" }, hub), true);
+  assert.equal(state.notifications.length, 2);
+
+  // Replacing a tag whose old notification throws on close() must still succeed.
+  state.notifications[0]!.close = () => { throw new Error("native close failed"); };
+  assert.equal(notifications.show({ title: "First replaced", body: "a2", tag: "t1", route: "/s/1" }, hub), true);
+  assert.equal(state.notifications.length, 3);
+
+  // Make the replacement t1 throw on close() during IPC teardown; t2 must still close and all IPC listeners/handlers must unregister.
+  state.notifications[2]!.close = () => { throw new Error("teardown close failed"); };
+  assert.doesNotThrow(() => cleanup());
+  assert.equal(state.notifications[1]!.closed, true, "remaining notification must still be closed");
+  assert.equal(win.webContents.ipc.listeners.size, 0, "IPC listeners must be removed even when Notification.close() throws");
+  assert.equal(win.webContents.ipc.handlers.size, 0, "IPC handlers must be removed even when Notification.close() throws");
+
+  // Calling closeAll() again must not retry the already-deleted throwing entry.
+  let retried = 0;
+  state.notifications[2]!.close = () => { retried++; };
+  notifications.closeAll();
+  assert.equal(retried, 0, "throwing entry must have been removed from the map");
+
+  // If show() throws and the cleanup close() also throws, show() must still return false and clear the entry.
+  const origShow = FakeNotification.prototype.show;
+  const origClose = FakeNotification.prototype.close;
+  FakeNotification.prototype.show = () => { throw new Error("show failed"); };
+  FakeNotification.prototype.close = () => { throw new Error("cleanup close failed"); };
+  try {
+    assert.equal(notifications.show({ title: "Broken", body: "x", tag: "t3", route: "/s/3" }, hub), false);
+  } finally {
+    FakeNotification.prototype.show = origShow;
+    FakeNotification.prototype.close = origClose;
+  }
+  const broken = state.notifications.at(-1)!;
+  let brokenClosed = 0;
+  broken.close = () => { brokenClosed++; };
+  notifications.closeAll();
+  assert.equal(brokenClosed, 0, "failed show() entry must not remain tracked");
+});

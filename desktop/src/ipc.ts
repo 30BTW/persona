@@ -48,8 +48,13 @@ export class DesktopNotifications {
   }
 
   close(tag: string): void {
-    this.notifications.get(tag)?.close();
+    const notification = this.notifications.get(tag);
     this.notifications.delete(tag);
+    try {
+      notification?.close();
+    } catch {
+      // Native notifications may already be invalidated; keep cleanup and IPC teardown moving.
+    }
   }
 
   closeAll(): void {
