@@ -113,6 +113,96 @@ test("an admin window whose first load failed is not left hidden, but a replaced
   assert.equal(replaced.window, kept);
 });
 
+test("AdminWindow avoids reloading an in-flight URL, allows returning to the committed URL mid-navigation, and fences stale load failures", async () => {
+  type Deferred = { url: string; resolve: () => void; reject: (error: Error) => void };
+  class AsyncWindow implements AdminWindowLike {
+    readonly loads: string[] = [];
+    readonly pending: Deferred[] = [];
+    shows = 0;
+    focuses = 0;
+    destroyed = false;
+    visible = false;
+    url = "";
+    #closed: (() => void) | undefined;
+    readonly webContents = { getURL: () => this.url };
+    isDestroyed() { return this.destroyed; }
+    isVisible() { return this.visible; }
+    show() { this.shows++; }
+    focus() { this.focuses++; }
+    destroy() { this.destroyed = true; this.#closed?.(); }
+    once(_event: "closed", listener: () => void) { this.#closed = listener; return this; }
+    loadURL(url: string) {
+      this.loads.push(url);
+      return new Promise<void>((resolve, reject) => {
+        this.pending.push({
+          url,
+          resolve: () => { this.url = url; resolve(); },
+          reject,
+        });
+      });
+    }
+  }
+
+  const created: AsyncWindow[] = [];
+  const admin = new AdminWindow(() => { const w = new AsyncWindow(); created.push(w); return w; });
+
+  // Rapid repeat open of the same URL while initial load has not committed must not reload.
+  const win = admin.open("https://hub.example/admin");
+  assert.equal(win.webContents.getURL(), "");
+  admin.open("https://hub.example/admin");
+  assert.deepEqual(win.loads, ["https://hub.example/admin"]);
+  assert.equal(win.shows, 1);
+  assert.equal(win.focuses, 1);
+
+  // Superseding with another URL while hidden: stale non-aborted failure from first load must not destroy the window.
+  admin.open("https://hub.example/admin/usage");
+  assert.deepEqual(win.loads, ["https://hub.example/admin", "https://hub.example/admin/usage"]);
+  win.pending[0]!.reject(new Error("ERR_CONNECTION_REFUSED"));
+  await settle();
+  assert.equal(win.destroyed, false, "a stale load failure must not destroy a window superseded by a newer open()");
+  assert.equal(admin.window, win);
+
+  // Commit the second load and mark visible.
+  win.pending[1]!.resolve();
+  win.visible = true;
+  await settle();
+  assert.equal(win.webContents.getURL(), "https://hub.example/admin/usage");
+
+  // While navigating away to /machines (not yet committed), opening the still-committed /usage must cancel it and load /usage.
+  admin.open("https://hub.example/admin/machines");
+  assert.equal(win.webContents.getURL(), "https://hub.example/admin/usage");
+  admin.open("https://hub.example/admin/usage");
+  assert.deepEqual(win.loads, [
+    "https://hub.example/admin",
+    "https://hub.example/admin/usage",
+    "https://hub.example/admin/machines",
+    "https://hub.example/admin/usage",
+  ]);
+  win.pending[2]!.reject(Object.assign(new Error("ERR_ABORTED"), { code: "ERR_ABORTED" }));
+  win.pending[3]!.resolve();
+  await settle();
+
+  // After a failed navigation on a visible window, retrying the same URL must issue loadURL again.
+  admin.open("https://hub.example/admin/tokens");
+  win.pending[4]!.reject(new Error("ERR_CONNECTION_RESET"));
+  await settle();
+  assert.equal(win.destroyed, false);
+  admin.open("https://hub.example/admin/tokens");
+  assert.equal(win.loads.at(-1), "https://hub.example/admin/tokens");
+  assert.equal(win.loads.length, 6);
+  win.pending[5]!.resolve();
+  await settle();
+
+  // If the latest load fails while a window is still hidden, it must be destroyed even if it was the second load.
+  admin.close();
+  const second = admin.open("https://hub.example/admin");
+  admin.open("https://hub.example/admin/billing");
+  second.pending[1]!.reject(new Error("ERR_CONNECTION_REFUSED"));
+  await settle();
+  assert.equal(second.destroyed, true, "the latest failed load on a still-hidden window must clean up the window");
+  assert.equal(admin.window, undefined);
+});
+
 test("other same-hub links and off-hub links keep today's behaviour", () => {
   const a = assistant();
   a.open("https://hub.example/inbox");

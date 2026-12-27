@@ -66,6 +66,8 @@ const aborted = (error: unknown): boolean => (error as { code?: unknown } | unde
  *  Assistant window, whose hub and session the admin window shares. */
 export class AdminWindow<W extends AdminWindowLike> {
   #window: W | undefined;
+  #pendingUrl: string | undefined;
+  #loadSeq = 0;
 
   constructor(private readonly create: () => W) {}
 
@@ -73,27 +75,49 @@ export class AdminWindow<W extends AdminWindowLike> {
     return this.#window && !this.#window.isDestroyed() ? this.#window : undefined;
   }
 
+  #startLoad(target: W, url: string): void {
+    const seq = ++this.#loadSeq;
+    this.#pendingUrl = url;
+    target.loadURL(url).then(
+      () => {
+        if (this.#window === target && this.#loadSeq === seq) this.#pendingUrl = undefined;
+      },
+      error => {
+        if (this.#window !== target || this.#loadSeq !== seq) return;
+        this.#pendingUrl = undefined;
+        // A failed load while the window is still hidden leaves no hidden window behind.
+        if (!aborted(error) && !target.isDestroyed() && !target.isVisible()) target.destroy();
+      },
+    );
+  }
+
   open(url: string): W {
     const open = this.window;
     if (open) {
-      if (open.webContents.getURL() !== url) open.loadURL(url).catch(() => {});
+      const currentTarget = this.#pendingUrl ?? open.webContents.getURL();
+      if (currentTarget !== url) this.#startLoad(open, url);
       open.show();
       open.focus();
       return open;
     }
     const created = this.create();
     this.#window = created;
-    created.once("closed", () => { if (this.#window === created) this.#window = undefined; });
-    // A first load that fails leaves no hidden window behind: the next admin link opens a fresh one.
-    created.loadURL(url).catch(error => {
-      if (!aborted(error) && !created.isDestroyed() && !created.isVisible()) created.destroy();
+    created.once("closed", () => {
+      if (this.#window === created) {
+        this.#window = undefined;
+        this.#pendingUrl = undefined;
+        this.#loadSeq++;
+      }
     });
+    this.#startLoad(created, url);
     return created;
   }
 
   close(): void {
     const open = this.window;
     this.#window = undefined;
+    this.#pendingUrl = undefined;
+    this.#loadSeq++;
     open?.destroy();
   }
 }
