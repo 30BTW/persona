@@ -21,11 +21,16 @@ public nonisolated enum HubFanOut {
                                                        each: @MainActor (Scope, Result<T, Error>) -> Void) async {
         await withTaskGroup(of: (Scope, Result<T, Error>).self, isolation: MainActor.shared) { tasks in
             for g in groups {
-                tasks.addTask {
-                    do { return (g, .success(try await fetch(g))) } catch { return (g, .failure(error)) }
-                }
+                tasks.addTask { (g, await fetched(g, fetch)) }
             }
             for await (g, result) in tasks { each(g, result) }
         }
+    }
+
+    /// One group's answer. The do/catch stays out of the task group's child: a child that returns a tuple from both arms
+    /// of a do/catch is miscompiled at -O by Swift 6.4 (#44905).
+    private static func fetched<Scope: Sendable, T: Sendable>(_ g: Scope, _ fetch: @Sendable (Scope) async throws -> T) async
+        -> Result<T, Error> {
+        do { return .success(try await fetch(g)) } catch { return .failure(error) }
     }
 }

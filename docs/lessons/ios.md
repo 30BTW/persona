@@ -1766,6 +1766,12 @@ Use an invalidation revision as the task key and handle the flag after completio
   callbacks ran in background, and reading `AppModel` triggered isolation checks, crashing every launch (`dispatch_assert_queue_fail`,
   2026-11-06, introduced #4725, fixed #4777). Unit callbacks only modified locals and all passed. Test such helpers from
   `Task.detached`, asserting `Thread.isMainThread` or `MainActor.assertIsolated()` in callback (`HubFanOutTests`), then really launch on simulator.
+- Never return a tuple from both arms of a `do`/`catch` in a task-group child, as in `group.addTask { do { return (id, try await load(id)) }
+  catch { return (id, nil) } }`. Swift 6.4 (Xcode 27.1) at `-O` / `-Osize` drops the child's last stores when the `do` throws and suspends
+  (swiftlang/swift#94708, fixed only in 6.5). Debug builds are correct. Release lost tuple elements, or corrupted the group so the app crashed in
+  `swift::TaskGroup::offer` after Test Availability (#44905). Move the `do`/`catch` into a function that returns the value, a `Result` or a
+  load enum, and build the tuple outside it: `group.addTask { (id, await checked(id)) }`. Check such code in a release build:
+  PersonaIntegrations' `swift test -c release` failed on the old shape.
 - In `[String: Any]` literals, `arr.last ?? 0` on Swift 6.2 / Xcode 26.0 can resolve `arr.last` as `last(where:)`, storing a closure;
   `JSONSerialization` throws `Invalid type in JSON write (__SwiftValue)` and crashes. `FrameStats.stop` crashed every 26.0 build,
   preventing any `-showPagePerf` round (2026-11-03, #674), unlike #343's 27.x measurements. First assign `Any`-bound values to typed constants

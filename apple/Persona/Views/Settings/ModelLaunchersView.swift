@@ -691,15 +691,19 @@ struct ModelLauncherDetailView: View {
         for id in machines { checks[id] = .some(nil) }
         await withTaskGroup(of: (String, LauncherCheck).self) { group in
             for id in machines {
-                group.addTask {
-                    do { return (id, try await api.checkLauncher(name, machine: id.isEmpty ? nil : id)) }
-                    catch { return (id, LauncherCheck.failed(error)) }
-                }
+                group.addTask { (id, await Self.checked(api, name, machine: id)) }
             }
             for await (id, c) in group { checks[id] = .some(c) }
         }
         let allOK = checks.values.allSatisfy { $0?.ok == true }
         if allOK { Haptics.success() } else { Haptics.error() }
+    }
+
+    /// One machine's check, its failure as a failed row. The do/catch stays out of the task group's child: a child that
+    /// returns a tuple from both arms of a do/catch is miscompiled at -O by Swift 6.4, and Release builds crashed (#44905).
+    private nonisolated static func checked(_ api: APIClient, _ name: String, machine id: String) async -> LauncherCheck {
+        do { return try await api.checkLauncher(name, machine: id.isEmpty ? nil : id) }
+        catch { return LauncherCheck.failed(error) }
     }
 
     private var cursorUnifiedTier: String? {
