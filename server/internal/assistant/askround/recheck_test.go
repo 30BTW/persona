@@ -14,7 +14,7 @@ import (
 func TestCheckArguments(t *testing.T) {
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 	rapid.Check(t, func(r *rapid.T) {
-		outcome := rapid.SampledFrom([]string{"valid", "unknown"}).Draw(r, "outcome")
+		outcome := rapid.SampledFrom([]string{"valid", "unknown", "superseded"}).Draw(r, "outcome")
 		basis := rapid.String().Draw(r, "basis")
 		if rapid.Bool().Draw(r, "boundary") {
 			basis = strings.Repeat(rapid.SampledFrom([]string{"界", "a", " ", "\x00", "🐟"}).Draw(r, "rune"), rapid.SampledFrom([]int{0, 1, 499, 500, 501}).Draw(r, "size"))
@@ -48,5 +48,33 @@ func TestCheckArguments(t *testing.T) {
 func TestCheckRejectsDuplicateOutcome(t *testing.T) {
 	if _, err := parseCheck([]byte(`{"id":"a","ask_valid":"first","ask_valid":"replacement"}`), time.Now()); err == nil {
 		t.Fatal("the last duplicate replaced the first source report")
+	}
+}
+
+func TestOnlyLegacyUnknownGetsAnEarlyCheck(t *testing.T) {
+	now := time.Now().UTC()
+	var a AskTodo
+	if err := json.Unmarshal([]byte(`{"machine_id":"m","session_id":"s","routine_check":{"outcome":"unknown","basis":"already answered","reporter":"next"}}`), &a); err != nil {
+		t.Fatal(err)
+	}
+	a.AskedAt = now.Add(-72 * time.Hour)
+	a.RoutineCheck.At = now.Add(-time.Hour)
+	if !a.recheckDue(now) || a.retirement("m", "next", a.RoutineCheck.At) {
+		t.Fatal("old prose must request a new check, not retire a question")
+	}
+	for _, field := range []string{"ask_valid", "ask_unknown", "ask_superseded"} {
+		data, _ := json.Marshal(map[string]string{"id": "a", field: "reply already sent"})
+		c, err := parseCheck(data, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Reporter = "next"
+		a.RoutineCheck = c
+		if a.recheckDue(now) || !a.recheckDue(now.Add(24*time.Hour)) {
+			t.Fatal("wrong next check for " + field)
+		}
+		if a.retirement("m", "next", now) != (field == "ask_superseded") || a.retirement("m", "other", now) || a.retirement("m", "s", now) {
+			t.Fatal("wrong retirement scope for " + field)
+		}
 	}
 }

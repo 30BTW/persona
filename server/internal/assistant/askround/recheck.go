@@ -33,6 +33,8 @@ func (a AskTodo) SourceCheck(reopened *time.Time) assistantwire.DecisionCheck {
 	switch c.Outcome {
 	case askroundwire.RecheckValid:
 		return assistantwire.DecisionCheck{At: c.At, Outcome: assistantwire.DecisionCheckValid}
+	case askroundwire.RecheckSuperseded:
+		return assistantwire.DecisionCheck{At: c.At, Outcome: assistantwire.DecisionCheckSuperseded}
 	case askroundwire.RecheckUnknown:
 		return assistantwire.DecisionCheck{At: c.At, Outcome: assistantwire.DecisionCheckUnknown}
 	}
@@ -41,6 +43,11 @@ func (a AskTodo) SourceCheck(reopened *time.Time) assistantwire.DecisionCheck {
 
 func (a AskTodo) recheckDue(now time.Time) bool {
 	check := a.SourceCheck(nil)
+	// Revisit ambiguous legacy results once through the bounded, authorized
+	// rotation. Never infer supersession by matching words in private notes.
+	if check.Outcome == assistantwire.DecisionCheckUnknown && !a.latestCheck().SupersessionConsidered {
+		return true
+	}
 	return check.At.IsZero() || check.At.After(now) || now.Sub(check.At) >= assistantwire.DecisionCheckPeriod
 }
 
@@ -73,15 +80,19 @@ func parseCheck(raw json.RawMessage, now time.Time) (*askroundwire.AskRecheck, e
 		return nil, err
 	}
 	if len(fields) != 2 || strings.TrimSpace(fields["id"]) == "" {
-		return nil, errors.New("record a question check separately: id and either ask_valid or ask_unknown")
+		return nil, errors.New("record a question check separately: id and exactly one of ask_valid, ask_unknown or ask_superseded")
 	}
 	c := &askroundwire.AskRecheck{At: now.UTC()}
 	if value, ok := fields["ask_valid"]; ok {
 		c.Basis = value
 		c.Outcome = askroundwire.RecheckValid
+	} else if value, ok := fields["ask_superseded"]; ok {
+		c.Basis = value
+		c.Outcome = askroundwire.RecheckSuperseded
 	} else {
 		c.Basis = fields["ask_unknown"]
 		c.Outcome = askroundwire.RecheckUnknown
+		c.SupersessionConsidered = true
 	}
 	if strings.TrimSpace(c.Basis) == "" || utf8.RuneCountInString(c.Basis) > 500 || strings.ContainsRune(c.Basis, 0) {
 		return nil, errors.New("give the source checked or what prevented verification in 1 to 500 characters")

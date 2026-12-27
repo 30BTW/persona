@@ -20,19 +20,22 @@ type AskLater struct {
 
 // AskRecheck is a private source check. Reporter identifies the successor
 // on the asker's machine; original reports keep their implicit author.
-// Neither outcome is a decision or permission to act.
+// No outcome is a decision or permission to act.
 type AskRecheck struct {
 	At       time.Time         `json:"at"`
 	Outcome  RecheckOutcome    `json:"outcome"`
 	Basis    string            `json:"basis"`
 	Reporter wireids.SessionID `json:"reporter,omitempty"`
+	// Older unknown reports included both uncertainty and supersession.
+	SupersessionConsidered bool `json:"supersession_considered,omitempty"`
 }
 
 type RecheckOutcome string
 
 const (
-	RecheckValid   RecheckOutcome = "valid"
-	RecheckUnknown RecheckOutcome = "unknown"
+	RecheckValid      RecheckOutcome = "valid"
+	RecheckUnknown    RecheckOutcome = "unknown"
+	RecheckSuperseded RecheckOutcome = "superseded"
 )
 
 // AskTodo is the record of a question that became a to-do.

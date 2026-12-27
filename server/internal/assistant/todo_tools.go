@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -615,30 +616,13 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 
 func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
 	var a struct {
-		ID                  string             `json:"id"`
-		AskValid            json.RawMessage    `json:"ask_valid"`
-		AskUnknown          json.RawMessage    `json:"ask_unknown"`
-		Title               json.RawMessage    `json:"title"`
-		Notes               json.RawMessage    `json:"notes"`
-		Due                 json.RawMessage    `json:"due"`
-		Remind              json.RawMessage    `json:"remind"`
-		Priority            json.RawMessage    `json:"priority"`
-		Project             json.RawMessage    `json:"project"`
-		Audience            json.RawMessage    `json:"audience"`
-		DirectionID         json.RawMessage    `json:"direction_id"`
-		ConversationID      json.RawMessage    `json:"conversation_id"`
-		WaitingKind         json.RawMessage    `json:"waiting_kind"`
-		WaitingOn           json.RawMessage    `json:"waiting_on"`
-		ItemType            json.RawMessage    `json:"item_type"`
-		PartOf              json.RawMessage    `json:"part_of"`
-		After               json.RawMessage    `json:"after"`
-		TransferSupervision bool               `json:"transfer_supervision"`
-		OutwardReply        *outwardAnnotation `json:"outward_reply"`
+		assistantwire.TodoUpdateFields
+		OutwardReply *outwardAnnotation `json:"outward_reply"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("arguments: %w", err)
 	}
-	t, ok, readErr := s.todo(ctx, strings.TrimSpace(a.ID))
+	t, ok, readErr := s.todo(ctx, strings.TrimSpace(a.ID.String()))
 	if readErr != nil {
 		return "", readErr
 	}
@@ -728,8 +712,7 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 	}
 	e.PartOf, e.After = links.PartOf, links.After
 	changed = changed || !pieces.empty()
-	checking := a.AskValid != nil || a.AskUnknown != nil
-	if !checking && !changed && !a.TransferSupervision && a.OutwardReply == nil {
+	if !a.SourceCheck() && !changed && !a.TransferSupervision && a.OutwardReply == nil {
 		return "", errors.New(tododir.NotSaved(tododir.UnknownArgs(args, a)) + "nothing to change: give title, notes, due, remind, priority, project, audience, direction_id, conversation_id, waiting_kind, waiting_on, part_of, after, transfer_supervision or outward_reply")
 	}
 	if err := taskapp.ValidateWaitingEdit(t.WaitingKind, t.WaitingOn, e); err != nil {
@@ -752,7 +735,7 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 	if ok, outcome, err := s.outboundGate().Confirm(ctx, machine, self, "todo_update", "", t.Title, args); err != nil || !ok {
 		return todoNotAllowed(outcome, err)
 	}
-	if checking {
+	if a.SourceCheck() {
 		if expected != nil || isOutwardReader(ctx) {
 			return "", errors.New("only a direct check from the asking conversation is allowed")
 		}
@@ -766,10 +749,27 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 		}
 		receipt, err := askround.RecordCheck(ctx, s, &s.askTodos, machine, self, t.ID, args, now, s.snapshotStale, prior)
 		s.todos.writing.Unlock()
-		if err == nil {
-			s.askChanged(ctx)
+		if err != nil {
+			return "", err
 		}
-		return receipt, err
+		s.askChanged(ctx)
+		if a.AskSuperseded == nil {
+			return receipt, nil
+		}
+		if _, err := s.toolVisibilityRefusal(ctx, machine, self, "todo_complete", true); err != nil || t.ReopenedAt != nil || t.Supervision != nil ||
+			s.todoCompleteNeedsConfirm(ctx, t, self) || s.taskCloseActivityError(ctx, t, now) != nil || s.todoCloseDeclineError(ctx, t) != nil {
+			return askround.SupersededPending, nil
+		}
+		reason := i18n.T(s.lang(ctx), "assistant-todos.ask_superseded")
+		return askround.RetireSuperseded(ctx, askerCloseHost{s: s}, machine, self, t.ID, t.Title, now, t.UpdatedAt, reason, s.outboundGate(), func(ectx context.Context, e db.TodoEdit) error {
+			_, err := s.editTodoChecked(ectx, t.ID, e, true, todoBlockerBindings{}, func(cur Todo) error {
+				if cur.DoneAt != nil || cur.ReopenedAt != nil || !cur.UpdatedAt.Equal(t.UpdatedAt) {
+					return errors.New("question changed before retirement")
+				}
+				return s.todoCloseDeclineError(ectx, cur)
+			})
+			return err
+		})
 	}
 	if e.Priority != nil && t.OwnerRequested && tododir.PriorityDemoted(*e.Priority) && s.verifiedOwnerRequestTurn(ctx, machine, self) {
 		override := true

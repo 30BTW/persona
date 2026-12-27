@@ -24,21 +24,22 @@ type DecisionCheck struct {
 type DecisionCheckOutcome string
 
 const (
-	DecisionCheckValid   DecisionCheckOutcome = "valid"
-	DecisionCheckUnknown DecisionCheckOutcome = "unknown"
-	DecisionCheckPeriod                       = 24 * time.Hour
+	DecisionCheckValid      DecisionCheckOutcome = "valid"
+	DecisionCheckUnknown    DecisionCheckOutcome = "unknown"
+	DecisionCheckSuperseded DecisionCheckOutcome = "superseded"
+	DecisionCheckPeriod                          = 24 * time.Hour
 )
 
 // A report cannot cover a different round or extend validity from the future.
 func (c DecisionCheck) applies(since, now time.Time) bool {
-	return !c.At.IsZero() && !c.At.Before(since) && !c.At.After(now) && (c.Outcome == DecisionCheckValid || c.Outcome == DecisionCheckUnknown)
+	return !c.At.IsZero() && !c.At.Before(since) && !c.At.After(now) && (c.Outcome == DecisionCheckValid || c.Outcome == DecisionCheckUnknown || c.Outcome == DecisionCheckSuperseded)
 }
 
 // CheckedAt returns a report clock only for an explanation based on the
 // report. In particular, an expired source must not look recently validated.
 func (c DecisionCheck) CheckedAt(reason string) time.Time {
 	switch reason {
-	case "source_valid", "source_unknown", "source_check_due":
+	case "source_valid", "source_unknown", "source_superseded", "source_check_due":
 		return c.At.UTC()
 	}
 	return time.Time{}
@@ -57,6 +58,9 @@ func (c DecisionCheck) DecisionFreshness(state OverviewLifecycleState, expiresAt
 		return TodoFreshnessRecheck, "source_expired"
 	}
 	if waiting && c.applies(waitingSince, now) {
+		if c.Outcome == DecisionCheckSuperseded {
+			return TodoFreshnessRecheck, "source_superseded"
+		}
 		if c.Outcome == DecisionCheckUnknown {
 			return TodoFreshnessRecheck, "source_unknown"
 		}

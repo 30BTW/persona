@@ -1,4 +1,5 @@
 {
+  "ask_superseded": "后续进展已取代原问题，无需再做选择。",
   "action_priority": "将待办 {id} 的优先级设为 {priority} 吗？",
   "action_version": "仅当待办自版本 {version} 起未变更时生效。",
   "action_approve": "确认修改",

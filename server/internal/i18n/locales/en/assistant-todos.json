@@ -1,4 +1,5 @@
 {
+  "ask_superseded": "Later events superseded this question. No answer was submitted.",
   "action_priority": "Set the priority of {id} to {priority}?",
   "action_version": "Apply only if this to-do is unchanged since revision {version}.",
   "action_approve": "Apply change",

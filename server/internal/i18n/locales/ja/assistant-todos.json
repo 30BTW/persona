@@ -1,4 +1,5 @@
 {
+  "ask_superseded": "その後の進展により、この質問への回答は不要になりました。",
   "action_priority": "To-do {id} の優先度を {priority} に変更しますか？",
   "action_version": "バージョン {version} から変更がない場合だけ適用します。",
   "action_approve": "変更を適用",
