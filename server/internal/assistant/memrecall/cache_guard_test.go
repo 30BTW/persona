@@ -64,13 +64,13 @@ func TestBatchCacheGuardKeepsStaleWhileRevalidate(t *testing.T) {
 		mu.Unlock()
 		switch n {
 		case 1:
-			return []string{"v1"}, ReadComplete
+			return []string{"v1"}, ReadOutcome{}
 		case 2:
 			close(refreshStarted)
 			<-releaseRefresh
-			return []string{"v2"}, ReadComplete
+			return []string{"v2"}, ReadOutcome{}
 		default:
-			return []string{"v3"}, ReadComplete
+			return []string{"v3"}, ReadOutcome{}
 		}
 	}, func() uint64 { return 1 }, func(b []string) bool { return len(b) > 0 }, nil)
 
@@ -107,7 +107,7 @@ func TestBatchCacheGuardConcurrent1000(t *testing.T) {
 		current := value
 		sourceMu.Unlock()
 		runtime.Gosched()
-		return []string{strconv.Itoa(current)}, ReadComplete
+		return []string{strconv.Itoa(current)}, ReadOutcome{}
 	}, func() uint64 {
 		sourceMu.Lock()
 		defer sourceMu.Unlock()
@@ -184,9 +184,9 @@ func runOutOfOrderCacheReads(t *testing.T) ([]string, uint64, int) {
 		if n == 1 {
 			close(oldStarted)
 			<-releaseOld
-			return []string{"old"}, ReadComplete
+			return []string{"old"}, ReadOutcome{}
 		}
-		return []string{"new"}, ReadComplete
+		return []string{"new"}, ReadOutcome{}
 	}, func() uint64 { return 2 }, func(b []string) bool { return len(b) > 0 }, nil)
 
 	oldDone, newDone := make(chan struct{}), make(chan struct{})

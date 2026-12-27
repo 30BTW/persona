@@ -25,14 +25,21 @@ func CacheRefreshReasonFromContext(ctx context.Context) string {
 	return reason
 }
 
-// ReadOutcome separates the authority of a completed read from the need to retry.
-type ReadOutcome uint8
+// ReadOutcome distinguishes a complete outage from a partial result. The
+// zero value is a successful read with no configured providers.
+type ReadOutcome struct {
+	answered, failed bool
+}
 
-const (
-	ReadComplete ReadOutcome = iota
-	ReadPartial              // At least one provider answered, possibly with no entries.
-	ReadFailed               // No provider answered; a previous batch may still be used.
-)
+// WithSource records one provider's outcome, independent of its entry count.
+func (o ReadOutcome) WithSource(failed bool) ReadOutcome {
+	o.answered = o.answered || !failed
+	o.failed = o.failed || failed
+	return o
+}
+
+// NeedsRetry reports whether at least one provider failed.
+func (o ReadOutcome) NeedsRetry() bool { return o.failed }
 
 // BatchCache caches the merged batch of a generation-versioned memory source with
 // event-driven invalidation, calendar day-rollover refresh, 15m fallback TTL,
@@ -231,14 +238,14 @@ func (c *BatchCache[T]) runRead(ctx context.Context, gen, inv uint64, done chan 
 	}
 	now := c.now()
 	sameGen := !c.at.IsZero() && c.lastGen == gen
-	c.failed = outcome != ReadComplete
+	c.failed = outcome.NeedsRetry()
 	if !sameGen || !c.failed {
 		c.failures = 0
 	}
 	if c.failed {
 		c.failures++
 	}
-	if outcome != ReadFailed {
+	if !c.failed || outcome.answered {
 		// A successful empty source can withdraw entries. Never roll its
 		// answer back just because a different provider needs a retry.
 		c.batch, c.goodAt, c.staleSince = b, now, time.Time{}

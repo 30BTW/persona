@@ -39,10 +39,7 @@ func (f *fakeBatchSource) read(_ context.Context) ([]string, ReadOutcome) {
 	if hook != nil {
 		hook(n)
 	}
-	if failed {
-		return b, ReadFailed
-	}
-	return b, ReadComplete
+	return b, ReadOutcome{}.WithSource(failed)
 }
 
 func (f *fakeBatchSource) generation() uint64 {
@@ -391,9 +388,9 @@ func TestBatchCacheNotifyChangeCancellation(t *testing.T) {
 				close(started)
 				<-ctx.Done()
 				canceledInRead <- true
-				return nil, ReadFailed
+				return nil, ReadOutcome{}.WithSource(true)
 			}
-			return []string{"unexpected"}, ReadComplete
+			return []string{"unexpected"}, ReadOutcome{}
 		},
 		func() uint64 { return 1 },
 		func(b []string) bool { return len(b) > 0 },

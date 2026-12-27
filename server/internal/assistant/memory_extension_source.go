@@ -81,20 +81,11 @@ func (c *memoryExtensionCache) cache() *memrecall.BatchCache[memoryExtensionBatc
 	c.once.Do(func() {
 		c.bc = memrecall.NewBatchCache(
 			func(ctx context.Context) (memoryExtensionBatch, memrecall.ReadOutcome) {
-				reads := c.r.MemorySourceReads(ctx, memoryReadBounds())
-				b, failed, dropped := memoryExtensionMergeReported(reads)
+				b, outcome, dropped := memoryExtensionMergeReported(c.r.MemorySourceReads(ctx, memoryReadBounds()))
 				if len(dropped) > 0 && c.logf != nil {
 					c.logf("memory: ignored invalid applicability dimensions (entries kept): %s", memoryapp.FormatDrops(dropped))
 				}
-				if !failed {
-					return b, memrecall.ReadComplete
-				}
-				for _, r := range reads {
-					if r.Err == nil {
-						return b, memrecall.ReadPartial
-					}
-				}
-				return b, memrecall.ReadFailed
+				return b, outcome
 			},
 			c.r.MemorySourcesGeneration,
 			func(b memoryExtensionBatch) bool { return len(b.Entries) > 0 },
@@ -123,18 +114,18 @@ func memoryReadBounds() extmgr.MemoryReadBounds {
 
 // memoryExtensionMerge merges sources' reads, dropping duplicate ids (the first wins). A failed source contributes no entries and marks failed; an untagged source's entries move to entryTrackUnknown.
 func memoryExtensionMerge(reads []extmgr.MemorySourceRead) (memoryExtensionBatch, bool) {
-	b, failed, _ := memoryExtensionMergeReported(reads)
-	return b, failed
+	b, outcome, _ := memoryExtensionMergeReported(reads)
+	return b, outcome.NeedsRetry()
 }
 
 // memoryExtensionMergeReported also returns source-prefixed semantic drops for the summary log; wire JSON drops were logged by extmgr.
-func memoryExtensionMergeReported(reads []extmgr.MemorySourceRead) (memoryExtensionBatch, bool, map[string]int) {
+func memoryExtensionMergeReported(reads []extmgr.MemorySourceRead) (memoryExtensionBatch, memrecall.ReadOutcome, map[string]int) {
 	sources := make([]memoryapp.SourceRead, 0, len(reads))
 	for _, r := range reads {
 		sources = append(sources, memoryapp.ReadSource(r.Extension, r.Name, r.Pages, r.Drops, r.SceneMatched, r.Err != nil))
 	}
 	merged := memoryapp.MergeSources(sources)
-	return memoryExtensionBatch{Entries: merged.Entries(), Tagged: merged.Tagged(), Names: merged.Names(), StandingBytes: merged.Budget(), Drops: merged.Drops()}, merged.Failed(), merged.SemanticDrops()
+	return memoryExtensionBatch{Entries: merged.Entries(), Tagged: merged.Tagged(), Names: merged.Names(), StandingBytes: merged.Budget(), Drops: merged.Drops()}, merged.Outcome(), merged.SemanticDrops()
 }
 
 // standingOnly is b with its standing entries only: only those are meant for a standing channel; the others come in by relevance in a recall, a hand-off or the Inbox.
