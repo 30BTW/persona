@@ -20,12 +20,15 @@ const connectorID = "nextcloud"
 const pageUI = "files"
 
 type app struct {
-	mu       sync.RWMutex
-	client   *client
-	hub      hubNotifier
-	receipts *writeStore
-	lastOK   time.Time
-	lastErr  error
+	noteDrafts  []*noteDraft
+	reviewClock func() time.Time
+	noteGate    chan struct{}
+	mu          sync.RWMutex
+	client      *client
+	hub         hubNotifier
+	receipts    *writeStore
+	lastOK      time.Time
+	lastErr     error
 }
 
 type hubNotifier interface{ Invalidate(string) error }
@@ -65,6 +68,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["username"]) == "" && strings.TrimSpace(in.Secrets["app_password"]) == "" {
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		a.dropNoteLocked("")
 		a.client, a.hub, a.receipts = newClient("", "", ""), hub, store
 		a.lastOK, a.lastErr = time.Time{}, nil
 		return nil, nil
@@ -75,6 +79,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.dropNoteLocked("")
 	a.client, a.hub, a.receipts = newClient(base, in.Secrets["username"], in.Secrets["app_password"]), hub, store
 	a.client.locale = in.Hub.Locale
 	a.lastOK, a.lastErr = time.Time{}, nil
@@ -206,12 +211,16 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > maxConnectorParamBytes {
+	limit := maxConnectorParamBytes
+	if method == "tools.call" {
+		limit = maxNoteInputBytes + (16 << 10)
+	}
+	if len(raw) > limit {
 		return nil, &ext.Error{Code: "invalid", Message: "connector parameters exceed limit"}
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-		if err := checkStrictJSONObject(trimmed, maxConnectorParamBytes, true); err != nil {
+		if err := checkStrictJSONObject(trimmed, limit, true); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
 		if err := checkTopLevelKeyCase(trimmed, false, "contribution", "name", "args", "request_id"); err != nil {
@@ -220,6 +229,9 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		if err := json.Unmarshal(trimmed, &in); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
+	}
+	if len(raw) > maxConnectorParamBytes && (in.Name != prepareNoteTool || len(raw)-len(in.Args) > 16<<10) {
+		return nil, &ext.Error{Code: "invalid", Message: "connector parameters exceed limit"}
 	}
 	if in.Contribution != "" && in.Contribution != connectorID {
 		return nil, ext.NoContribution(in.Contribution)
@@ -240,14 +252,14 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.list":
 		return connectorToolsResponse{Tools: actionTools}, nil
 	case "actions.describe":
-		return describeAction(in.Name, in.Args)
+		return a.describeConnectorNote(in.Name, in.Args)
 	case "actions.do":
 		if err := validRequestID(in.RequestID); err != nil {
 			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		return a.doAction(ctx, in.RequestID, in.Name, in.Args)
+		return a.commitConnectorNote(ctx, in.RequestID, in.Name, in.Args)
 	}
 	return nil, ext.UnknownMethod("connector." + method)
 }

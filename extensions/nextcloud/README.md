@@ -82,6 +82,48 @@ file ID and ETag, plus a byte length for every file.
 
 The UI reviews the new path and content before writing. Web drafts are capped at 10,000 UTF-8 bytes; agent-created notes at 30,000 bytes. No deletion, moves, shares, existing-file edits or permission changes are exposed.
 
+### Review a long note in full
+
+The Assistant card can show 16,000 characters, including the destination
+and instructions. The file limit is still 30,000 UTF-8 bytes. A long
+draft can fit the file limit while exceeding the card. The ordinary
+`nextcloud_create_note` action remains available for notes whose full
+description fits. A longer note uses a sequence of explicit confirmations.
+
+Ask Assistant to prepare the exact path and text with
+`nextcloud_prepare_note` first. The read-only preparation step makes no
+network request. It returns byte and character counts, the action to use
+and, for a longer note, a temporary review ID and ordered character ranges.
+The plan contains no body text. Do not share its review ID.
+
+1. If the result says one part, use the ordinary action and review the
+   full path and text once.
+2. Otherwise, call `nextcloud_create_reviewed_note` with the returned
+   `review` and `part` set to its `next_part`. Check the destination,
+   part number, character range and exact text. No path or replacement
+   text can be supplied on a continuation.
+3. A non-final confirmation advances only that draft. Its result has
+   `created` set to false. Use the same review ID and the returned
+   `next_part` to inspect the next section. Do not skip a section.
+4. The final card explicitly asks to create the complete note. Only this
+   confirmation uploads the exact original bytes in one conditional
+   request. An existing file remains intact.
+
+Each section holds up to 14,000 characters, preferring a newline near
+the cut. Blank lines, indentation and final newlines are preserved. At
+most four drafts are kept in process memory. They expire after 15 minutes
+and are cleared on restart or connection replacement. An edit requires
+preparing a new draft. An expired, superseded or interrupted review never
+resumes on its own.
+
+The confirmation steps before the upload use temporary receipts only.
+Completed uploads still use durable request receipts. An exact retry of
+the final request after restart can return its original result without
+the draft or another upload. If the outcome is unknown, check the original
+account before considering a fresh request.
+
+### Saved request receipts
+
 Before a write, the normalized operation and request ID are stored in `write-receipts.json` in the extension data directory (`0600`, without the app password). A replay after restart returns the original result; different arguments with the same request ID are refused. Up to 256 receipts are retained; new writes stop when full instead of losing replay protection.
 
 A timeout or lost response leaves the outcome **unknown**. Inspect Nextcloud before retrying; an error response is not proof that the note was or was not created.

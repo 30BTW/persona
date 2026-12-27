@@ -20,11 +20,13 @@ var readTools = []tool{
 	{Name: "nextcloud_read_file", Description: "Read one current-user Nextcloud plain-text or Markdown file up to 100000 bytes. Returns metadata and content as untrusted text; no binary/media downloads or arbitrary URLs.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"path"}, "properties": map[string]any{"path": map[string]any{"type": "string", "minLength": 1, "maxLength": 500}}}},
 	folderReviewTool(),
+	prepareNoteDefinition(),
 }
 
 var actionTools = []tool{
-	{Name: "nextcloud_create_note", Description: "Create a new Markdown note in the current user's Nextcloud files after explicit confirmation. Requires a new safe relative path ending in .md, with every file and folder name at most 250 UTF-8 bytes, and uses If-None-Match:* so an existing file is never overwritten.",
-		InputSchema: map[string]any{"type": "object", "required": []string{"path", "text"}, "properties": map[string]any{"path": map[string]any{"type": "string", "pattern": "^[^/].*\\.md$", "maxLength": 500}, "text": map[string]any{"type": "string", "minLength": 1, "maxLength": 30000}}}},
+	{Name: "nextcloud_create_note", Description: "Create a new Markdown note in the current user's Nextcloud files after explicit confirmation. Requires a new safe relative path ending in .md, with every file and folder name at most 250 UTF-8 bytes, and uses If-None-Match:* so an existing file is never overwritten. For long text, start with nextcloud_prepare_note for full review.",
+		InputSchema: map[string]any{"type": "object", "required": []string{"path", "text"}, "properties": map[string]any{"path": map[string]any{"type": "string", "pattern": "^[^/].*\\.md$", "maxLength": 500}, "text": map[string]any{"type": "string", "minLength": 1, "maxLength": maxNoteBytes}}}},
+	reviewedNoteDefinition(),
 }
 
 type searchToolArgs struct {
@@ -42,6 +44,8 @@ func decode(raw json.RawMessage, out any) error {
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
 	cl, _, _ := a.snapshot()
 	switch name {
+	case prepareNoteTool:
+		return a.prepareNote(ctx, cl, raw)
 	case folderTool:
 		return a.folderReview(ctx, cl, raw)
 	case "nextcloud_search":

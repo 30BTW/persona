@@ -56,6 +56,12 @@
   root. Keep absent checksums distinct from a positive match. A shared
   file identity can survive a path change.
 
+- A Nextcloud note can fit the 30,000-byte file limit but exceed the
+  connector card's 16,000-character display (#45329). Count the destination
+  and localized instructions too. Verify that the exact displayed portions
+  reconstruct the original text, including final whitespace. Intermediate
+  approvals must not upload anything or store draft text in a receipt.
+
 - Count recurring documents by the stored date, preserving the written
   calendar day of older offset timestamps (#45084). Rebuild every page
   request from the original filters and verify the returned fields.
