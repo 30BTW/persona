@@ -26,6 +26,7 @@ type Regexp struct {
 	gated bool // NewGated: some methods look for gate's literals first
 	once  sync.Once
 	rx    *regexp.Regexp
+	err   error
 	gate  *gate // gate.go: what every match starts with; nil: none
 }
 
@@ -41,15 +42,33 @@ func New(src string) *Regexp {
 	return r
 }
 
-// Regexp is the compiled expression.
-func (r *Regexp) Regexp() *regexp.Regexp {
+// compile performs the one-time compilation with regexp.Compile and stores the
+// error so callers can handle an invalid pattern instead of panicking.
+func (r *Regexp) compile() (*regexp.Regexp, error) {
 	r.once.Do(func() {
-		r.rx = regexp.MustCompile(r.src)
-		if r.gated {
+		r.rx, r.err = regexp.Compile(r.src)
+		if r.err == nil && r.gated {
 			r.gate = newGate(r.src)
 		}
 	})
-	return r.rx
+	return r.rx, r.err
+}
+
+// Compile returns the compiled expression and any compile error without
+// panicking.
+func (r *Regexp) Compile() (*regexp.Regexp, error) {
+	return r.compile()
+}
+
+// Regexp is the compiled expression. The New call sites use static literals,
+// so an invalid source is a programming error that fails fast here; use Compile
+// when the error should be handled.
+func (r *Regexp) Regexp() *regexp.Regexp {
+	rx, err := r.compile()
+	if err != nil {
+		panic(err)
+	}
+	return rx
 }
 
 // String is the source text, as regexp.Regexp's String.

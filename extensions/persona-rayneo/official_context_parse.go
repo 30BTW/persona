@@ -70,7 +70,7 @@ var (
 		for i := range out {
 			out[i] = regexp.QuoteMeta(out[i])
 		}
-		return regexp.MustCompile(`(?:` + strings.Join(out, "|") + `)`)
+		return compileCtxAlternation(out)
 	}()
 
 	ctxEventList = []string{"参加例会", "参加面试", "参加笔试", "参加考试", "提前到场", "提前到", "准时到", "按时到", "早点到", "迟到", "进场", "入场", "签到", "回个电话", "打个电话", "约个时间", "碰个头", "取件", "寄件", "取票", "值机", "登机", "办入住", "退房", "接孩子", "送孩子", "接机", "送修", "退货", "换货", "组会", "例会", "答辩", "面试", "笔试", "考试", "补考", "开题", "彩排", "试讲", "培训", "演讲", "排练", "排班", "集训", "碰面", "见面", "会面", "聚餐", "聚会", "聚一聚", "吃个饭", "看房", "签约", "报到", "见客户", "拜访客户", "出差", "航班", "高铁", "动车", "火车", "飞机", "轮船", "开会", "参会", "到场"}
@@ -85,7 +85,7 @@ var (
 		for i := range out {
 			out[i] = regexp.QuoteMeta(out[i])
 		}
-		return regexp.MustCompile(`(?:` + strings.Join(out, "|") + `)`)
+		return compileCtxAlternation(out)
 	}()
 
 	ctxENVerbRe  = regexp.MustCompile(`(?i)\b(follow up|check|send|submit|confirm|review|finish|schedule|prepare|update|fix|deliver|return|reply|contact|bring|book|call|collect|pick up|email|pay|renew|print|upload|sign)\b`)
@@ -211,7 +211,20 @@ var ctxSafeModifierWords = []string{
 var ctxSafeAddressees = []string{
 	"我", "你", "他", "她", "它", "我们", "你们", "他们", "她们", "咱们", "大家", "自己", "对方", "客户", "老师", "导师", "同事", "经理", "领导", "负责人", "助理", "秘书", "财务", "人事", "行政", "前台", "供应商", "厂商", "物业", "客服", "公司", "团队", "部门", "单位", "学校", "小组", "项目组", "中心", "仓库", "门店", "工厂", "酒店", "机场", "车站", "会场", "家里", "家长", "孩子", "朋友", "乙方", "甲方", "店员", "老板", "主管", "专员", "代表", "同学", "学长", "学姐",
 }
-var ctxSurnames = "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤"
+
+const ctxSurnames = "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤"
+
+// compileCtxAlternation builds a non-capturing alternation from quoted words.
+// The words come from static literals and are QuoteMeta-escaped, so a compile
+// error can only mean the fixed wrapper is malformed. Compile is used (rather
+// than MustCompile) and the error is handled explicitly.
+func compileCtxAlternation(words []string) *regexp.Regexp {
+	re, err := regexp.Compile(`(?:` + strings.Join(words, "|") + `)`)
+	if err != nil {
+		panic(err)
+	}
+	return re
+}
 
 var (
 	ctxSafeModifierSet = func() map[string]bool {

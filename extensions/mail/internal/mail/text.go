@@ -77,7 +77,13 @@ func dropSplitRune(s string) string {
 }
 
 func lazyRegexp(pattern string) func() *regexp.Regexp {
-	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(pattern) })
+	return sync.OnceValue(func() *regexp.Regexp {
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			panic(err)
+		}
+		return re
+	})
 }
 
 // splitReference is the start of an HTML character reference at the end of a text: its "&" and what of the name or
