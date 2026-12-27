@@ -50,6 +50,8 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 		fullHits          int
 		reopenHits        int
 		contentionHits    int
+		overlapReplayHits int
+		overlapFailHits   int
 	)
 
 	for _, seed := range seeds {
@@ -68,6 +70,10 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 		verifyDiskMatchesModel := func(step int) {
 			t.Helper()
 			store.mu.Lock()
+			if len(store.inflight) != 0 {
+				store.mu.Unlock()
+				t.Fatalf("seed=%d step=%d leaked %d inflight entries", seed, step, len(store.inflight))
+			}
 			memCount := len(store.entries)
 			if memCount != len(model) {
 				store.mu.Unlock()
@@ -141,7 +147,7 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 					useKey = "different-key-" + id
 				}
 				called := false
-				text, replayed, err := store.commitWithPreflight(id, useKey, func() error {
+				text, replayed, err := store.commitWithPreflight(t.Context(), id, useKey, func() error {
 					t.Fatalf("preflight must not run on existing receipt %s", id)
 					return nil
 				}, func() (string, error) {
@@ -181,7 +187,7 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 						wantText = strings.Repeat("<", 4096) // forces JSON-escape length clipping
 					}
 				}
-				text, replayed, err := store.commitWithPreflight(id, key, nil, func() (string, error) {
+				text, replayed, err := store.commitWithPreflight(t.Context(), id, key, nil, func() (string, error) {
 					return wantText, nil
 				})
 				if err != nil || replayed {
@@ -195,7 +201,7 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 				okHits++
 
 			case 3: // definite error frees id
-				_, replayed, err := store.commitWithPreflight(id, key, nil, func() (string, error) {
+				_, replayed, err := store.commitWithPreflight(t.Context(), id, key, nil, func() (string, error) {
 					return "", &apiError{Status: 409, Code: "agent_busy", Message: "busy"}
 				})
 				if err == nil || replayed {
@@ -204,7 +210,7 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 				definiteHits++
 
 			case 4: // unknown error leaves pending
-				_, replayed, err := store.commitWithPreflight(id, key, nil, func() (string, error) {
+				_, replayed, err := store.commitWithPreflight(t.Context(), id, key, nil, func() (string, error) {
 					return "", errUnavailable
 				})
 				if err == nil || replayed {
@@ -215,7 +221,7 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 
 			case 5: // read-only preflight failure leaves no receipt
 				fnCalled := false
-				_, replayed, err := store.commitWithPreflight(id, key, func() error {
+				_, replayed, err := store.commitWithPreflight(t.Context(), id, key, func() error {
 					return errUnavailable
 				}, func() (string, error) {
 					fnCalled = true
@@ -231,7 +237,7 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 					t.Fatal(err)
 				}
 				fnCalled := false
-				_, _, err := store.commitWithPreflight(id, key, nil, func() (string, error) {
+				_, _, err := store.commitWithPreflight(t.Context(), id, key, nil, func() (string, error) {
 					fnCalled = true
 					return "nope", nil
 				})
@@ -242,7 +248,7 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 				pendingFailHits++
 
 			case 7: // done persistence fails -> memory rolls back to pending matching disk
-				_, _, err := store.commitWithPreflight(id, key, nil, func() (string, error) {
+				_, _, err := store.commitWithPreflight(t.Context(), id, key, nil, func() (string, error) {
 					if chErr := os.Chmod(dir, 0o500); chErr != nil {
 						return "", chErr
 					}
@@ -256,7 +262,7 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 				doneRollbackHits++
 
 			case 8: // definite error delete persistence fails -> memory restores pending matching disk
-				_, _, err := store.commitWithPreflight(id, key, nil, func() (string, error) {
+				_, _, err := store.commitWithPreflight(t.Context(), id, key, nil, func() (string, error) {
 					if chErr := os.Chmod(dir, 0o500); chErr != nil {
 						return "", chErr
 					}
@@ -269,37 +275,84 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 				model[id] = modelReceipt{key: digest, status: "pending"}
 				delRollbackHits++
 
-			case 9: // concurrent same-ID contention wave: at-most-once execution invariant
+			case 9: // concurrent same-ID contention wave: at-most-once execution AND shared outcome for duplicates
 				const workers = 6
 				start := make(chan struct{})
+				failMode := step % 3 // 0: success, 1: definite error, 2: unknown error
+				var preflightCount atomic.Int32
 				var execCount atomic.Int32
 				var successCount atomic.Int32
+				var replayCount atomic.Int32
+				var errCount atomic.Int32
 				var wg sync.WaitGroup
 				for range workers {
 					wg.Add(1)
 					go func() {
 						defer wg.Done()
 						<-start
-						_, _, cerr := store.commitWithPreflight(id, key, func() error {
+						gotText, replayed, cerr := store.commitWithPreflight(t.Context(), id, key, func() error {
+							preflightCount.Add(1)
 							return nil
 						}, func() (string, error) {
 							execCount.Add(1)
-							return "race-win", nil
+							switch failMode {
+							case 1:
+								return "", errNotFound
+							case 2:
+								return "", errUnavailable
+							default:
+								return "race-win", nil
+							}
 						})
 						if cerr == nil {
+							if gotText != "race-win" {
+								t.Errorf("seed=%d step=%d gotText=%q want race-win", seed, step, gotText)
+							}
 							successCount.Add(1)
+							if replayed {
+								replayCount.Add(1)
+							}
+						} else {
+							if replayed {
+								t.Errorf("seed=%d step=%d replayed=true with err=%v", seed, step, cerr)
+							}
+							errCount.Add(1)
 						}
 					}()
 				}
 				close(start)
 				wg.Wait()
-				if got := execCount.Load(); got != 1 {
-					t.Fatalf("seed=%d step=%d at-most-once violated: fn executed %d times for %s", seed, step, got, id)
+				if failMode == 0 {
+					if got := execCount.Load(); got != 1 {
+						t.Fatalf("seed=%d step=%d at-most-once violated: fn executed %d times for %s", seed, step, got, id)
+					}
+					if got := preflightCount.Load(); got != 1 {
+						t.Fatalf("seed=%d step=%d preflight executed %d times for %s, want 1", seed, step, got, id)
+					}
+					if got := successCount.Load(); got != workers {
+						t.Fatalf("seed=%d step=%d overlapping duplicates succeeded %d/%d times, want all %d", seed, step, got, workers, workers)
+					}
+					if got := replayCount.Load(); got != workers-1 {
+						t.Fatalf("seed=%d step=%d replayCount=%d want %d", seed, step, got, workers-1)
+					}
+					model[id] = modelReceipt{key: digest, status: "done", text: "race-win"}
+					overlapReplayHits++
+				} else if failMode == 1 {
+					// Definite failure frees id after leader exits, so later arrivals may retry cleanly.
+					if got := errCount.Load(); got != workers {
+						t.Fatalf("seed=%d step=%d definite contention errCount=%d want %d", seed, step, got, workers)
+					}
+					overlapFailHits++
+				} else {
+					if got := execCount.Load(); got != 1 {
+						t.Fatalf("seed=%d step=%d unknown contention fn executed %d times, want 1", seed, step, got)
+					}
+					if got := errCount.Load(); got != workers {
+						t.Fatalf("seed=%d step=%d unknown contention errCount=%d want %d", seed, step, got, workers)
+					}
+					model[id] = modelReceipt{key: digest, status: "pending"}
+					overlapFailHits++
 				}
-				if successCount.Load() < 1 {
-					t.Fatalf("seed=%d step=%d expected at least one success in contention wave", seed, step)
-				}
-				model[id] = modelReceipt{key: digest, status: "done", text: "race-win"}
 				contentionHits++
 			}
 			verifyDiskMatchesModel(step)
@@ -309,14 +362,14 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 		for idx := 0; len(model) < maxReceipts; idx++ {
 			id := fmt.Sprintf("fill-%d-%03d", seed, idx)
 			key := "fill-key-" + id
-			if _, _, err := store.commitWithPreflight(id, key, nil, func() (string, error) {
+			if _, _, err := store.commitWithPreflight(t.Context(), id, key, nil, func() (string, error) {
 				return "filled", nil
 			}); err != nil {
 				t.Fatalf("seed=%d fill %s failed: %v", seed, id, err)
 			}
 			model[id] = modelReceipt{key: shaDigest(key), status: "done", text: "filled"}
 		}
-		if _, _, err := store.commitWithPreflight("overflow-id", "overflow-key", nil, func() (string, error) {
+		if _, _, err := store.commitWithPreflight(t.Context(), "overflow-id", "overflow-key", nil, func() (string, error) {
 			t.Fatal("fn must not run when receipt history is full")
 			return "", nil
 		}); err == nil || !strings.Contains(err.Error(), "full") {
@@ -341,6 +394,8 @@ func TestWriteStoreFSMProperty(t *testing.T) {
 		"capacity_full":  fullHits,
 		"reopen":         reopenHits,
 		"contention":     contentionHits,
+		"overlap_replay": overlapReplayHits,
+		"overlap_fail":   overlapFailHits,
 	} {
 		if count == 0 {
 			t.Fatalf("anti-vacuity failure: branch %q was never exercised", name)

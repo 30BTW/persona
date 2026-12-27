@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -85,10 +86,29 @@ func newClient(base, key, proxy string) *client {
 }
 
 func cloneDefaultTransport() *http.Transport {
-	if t, ok := http.DefaultTransport.(*http.Transport); ok && t != nil {
-		return t.Clone()
+	return cloneTransport(http.DefaultTransport)
+}
+
+func cloneTransport(rt http.RoundTripper) *http.Transport {
+	if t, ok := rt.(*http.Transport); ok && t != nil {
+		cloned := t.Clone()
+		if cloned.TLSHandshakeTimeout <= 0 {
+			cloned.TLSHandshakeTimeout = 10 * time.Second
+		}
+		return cloned
 	}
-	return &http.Transport{}
+	return &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
 }
 
 func (c *client) close() {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -33,14 +34,29 @@ type writeReceipt struct {
 	Text      string    `json:"text,omitempty"`
 }
 
+type inflightCommit struct {
+	key         string
+	done        chan struct{}
+	text        string
+	err         error
+	beforeWrite bool
+	panicked    bool
+}
+
 type writeStore struct {
-	mu      sync.Mutex
-	path    string
-	entries map[string]writeReceipt
+	mu             sync.Mutex
+	path           string
+	entries        map[string]writeReceipt
+	inflight       map[string]*inflightCommit
+	onJoinInflight func()
 }
 
 func newWriteStore(path string) *writeStore {
-	return &writeStore{path: path, entries: map[string]writeReceipt{}}
+	return &writeStore{
+		path:     path,
+		entries:  map[string]writeReceipt{},
+		inflight: map[string]*inflightCommit{},
+	}
 }
 
 func validReceiptID(id string) bool {
@@ -100,7 +116,7 @@ func openWriteStore(dir string) (*writeStore, error) {
 
 // commit runs fn at most once per request id; key (the parameters) is stored as a SHA-256 digest only.
 func (s *writeStore) commit(id, key string, fn func() (string, error)) (string, error) {
-	text, _, err := s.commitWithPreflight(id, key, nil, fn)
+	text, _, err := s.commitWithPreflight(context.Background(), id, key, nil, fn)
 	return text, err
 }
 
@@ -119,60 +135,122 @@ func (s *writeStore) lookupLocked(id, digest string) (text string, replayed bool
 }
 
 // commitWithPreflight runs an optional read-only preflight outside the lock before persisting a pending receipt,
-// executes fn outside the lock so independent request_ids do not block one another, and keeps memory aligned with disk
-// when persistence fails.
-func (s *writeStore) commitWithPreflight(id, key string, preflight func() error, fn func() (string, error)) (string, bool, error) {
+// deduplicates overlapping calls for the same request_id so duplicates share the first outcome while independent
+// request_ids execute concurrently, and keeps memory aligned with disk when persistence fails.
+func (s *writeStore) commitWithPreflight(ctx context.Context, id, key string, preflight func() error, fn func() (string, error)) (string, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !validReceiptID(id) {
 		return "", false, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
 	}
 	sum := sha256.Sum256([]byte(key))
 	digest := hex.EncodeToString(sum[:])
 
-	s.mu.Lock()
-	if text, replayed, err, found := s.lookupLocked(id, digest); found {
-		s.mu.Unlock()
-		return text, replayed, err
-	}
-	if len(s.entries) >= maxReceipts {
-		s.mu.Unlock()
-		return "", false, errors.New("Cursor write receipt history is full; preserve it before more changes")
-	}
-	if preflight == nil {
-		pending := writeReceipt{Key: digest, Status: "pending", StartedAt: time.Now().UTC()}
-		s.entries[id] = pending
-		if err := s.write(); err != nil {
-			delete(s.entries, id)
+	for {
+		s.mu.Lock()
+		if call, active := s.inflight[id]; active {
+			onJoin := s.onJoinInflight
+			s.mu.Unlock()
+			if call.key != digest {
+				return "", false, errors.New("request_id was already used for different Cursor parameters")
+			}
+			if onJoin != nil {
+				onJoin()
+			}
+			select {
+			case <-call.done:
+			default:
+				select {
+				case <-call.done:
+				case <-ctx.Done():
+					return "", false, ctx.Err()
+				}
+			}
+			if call.panicked {
+				return "", false, errors.New("the previous Cursor change has an unknown outcome; inspect it before retrying")
+			}
+			if call.err != nil {
+				if call.beforeWrite && errors.Is(call.err, context.Canceled) && ctx.Err() == nil {
+					continue
+				}
+				return "", false, call.err
+			}
+			return call.text, true, nil
+		}
+		if text, replayed, err, found := s.lookupLocked(id, digest); found {
+			s.mu.Unlock()
+			return text, replayed, err
+		}
+		if len(s.entries) >= maxReceipts {
+			s.mu.Unlock()
+			return "", false, errors.New("Cursor write receipt history is full; preserve it before more changes")
+		}
+		if err := ctx.Err(); err != nil {
 			s.mu.Unlock()
 			return "", false, err
 		}
+		if s.inflight == nil {
+			s.inflight = map[string]*inflightCommit{}
+		}
+		call := &inflightCommit{key: digest, done: make(chan struct{})}
+		s.inflight[id] = call
 		s.mu.Unlock()
-		return s.finishCommit(id, pending, fn)
-	}
-	s.mu.Unlock()
 
-	if err := preflight(); err != nil {
-		return "", false, err
+		return s.runInflight(ctx, id, digest, call, preflight, fn)
+	}
+}
+
+func (s *writeStore) runInflight(ctx context.Context, id, digest string, call *inflightCommit, preflight func() error, fn func() (string, error)) (text string, replayed bool, err error) {
+	completed := false
+	beforeWrite := true
+	defer func() {
+		if !completed {
+			call.panicked = true
+		} else {
+			call.text = text
+			call.err = err
+			call.beforeWrite = beforeWrite
+		}
+		s.mu.Lock()
+		if s.inflight[id] == call {
+			delete(s.inflight, id)
+		}
+		s.mu.Unlock()
+		close(call.done)
+	}()
+
+	if preflight != nil {
+		if err = preflight(); err != nil {
+			completed = true
+			return "", false, err
+		}
+		if err = ctx.Err(); err != nil {
+			completed = true
+			return "", false, err
+		}
 	}
 
 	s.mu.Lock()
-	if text, replayed, err, found := s.lookupLocked(id, digest); found {
-		s.mu.Unlock()
-		return text, replayed, err
-	}
 	if len(s.entries) >= maxReceipts {
 		s.mu.Unlock()
+		completed = true
 		return "", false, errors.New("Cursor write receipt history is full; preserve it before more changes")
 	}
 	pending := writeReceipt{Key: digest, Status: "pending", StartedAt: time.Now().UTC()}
 	s.entries[id] = pending
-	if err := s.write(); err != nil {
+	if err = s.write(); err != nil {
 		delete(s.entries, id)
 		s.mu.Unlock()
+		completed = true
 		return "", false, err
 	}
 	s.mu.Unlock()
 
-	return s.finishCommit(id, pending, fn)
+	beforeWrite = false
+	text, replayed, err = s.finishCommit(id, pending, fn)
+	completed = true
+	return text, replayed, err
 }
 
 func (s *writeStore) finishCommit(id string, pending writeReceipt, fn func() (string, error)) (string, bool, error) {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -265,6 +266,212 @@ func TestWriteStoreConcurrencyDurabilityAndSecurity(t *testing.T) {
 		close(releaseLaunch)
 		if err := <-launchDone; err != nil {
 			t.Fatalf("launch failed: %v", err)
+		}
+	})
+
+	t.Run("overlapping duplicate request_id waits for in-flight execution and replays first result", func(t *testing.T) {
+		f := newFakeCursor(t)
+		var postCalls atomic.Int32
+		started := make(chan struct{})
+		release := make(chan struct{})
+		f.set("POST /v1/agents", func(w http.ResponseWriter, r *http.Request) {
+			if postCalls.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, mustJSON(map[string]any{"agent": agentJSON(agentID, runID), "run": runJSON(runID, agentID, "CREATING")}))
+		})
+		store, err := openWriteStore(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &app{client: newClient(f.srv.URL, testKey, ""), receipts: store}
+		args := map[string]any{"prompt": "dedup task", "repository": testRepo}
+
+		type res struct {
+			text string
+			err  error
+		}
+		firstDone := make(chan res, 1)
+		go func() {
+			text, err := do(t, a, "req-overlap-1", "cursorcloud_launch", args)
+			firstDone <- res{text: text, err: err}
+		}()
+		<-started
+
+		// Duplicate with different parameters must reject immediately without waiting.
+		mismatchDone := make(chan error, 1)
+		go func() {
+			_, err := do(t, a, "req-overlap-1", "cursorcloud_launch", map[string]any{"prompt": "other task", "repository": testRepo})
+			mismatchDone <- err
+		}()
+		select {
+		case err := <-mismatchDone:
+			if err == nil || !strings.Contains(err.Error(), "different Cursor parameters") {
+				close(release)
+				t.Fatalf("expected parameter mismatch error, got %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			close(release)
+			t.Fatal("mismatched duplicate blocked on in-flight leader")
+		}
+
+		// Canceled duplicate waiter must unblock immediately without disrupting leader.
+		cancelJoined := make(chan struct{})
+		store.mu.Lock()
+		store.onJoinInflight = func() { close(cancelJoined) }
+		store.mu.Unlock()
+		cancelCtx, cancelWaiter := context.WithCancel(t.Context())
+		cancelDone := make(chan error, 1)
+		go func() {
+			raw, _ := json.Marshal(args)
+			_, err := a.doAction(cancelCtx, "req-overlap-1", "cursorcloud_launch", raw)
+			cancelDone <- err
+		}()
+		<-cancelJoined
+		cancelWaiter()
+		select {
+		case err := <-cancelDone:
+			if !errors.Is(err, context.Canceled) {
+				close(release)
+				t.Fatalf("canceled waiter err = %v, want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			close(release)
+			t.Fatal("canceled waiter did not unblock")
+		}
+
+		// Active identical duplicate must join the in-flight call, wait, and receive the first result.
+		dupJoined := make(chan struct{})
+		store.mu.Lock()
+		store.onJoinInflight = func() { close(dupJoined) }
+		store.mu.Unlock()
+		dupDone := make(chan res, 1)
+		go func() {
+			text, err := do(t, a, "req-overlap-1", "cursorcloud_launch", args)
+			dupDone <- res{text: text, err: err}
+		}()
+		<-dupJoined
+
+		close(release)
+		first := <-firstDone
+		dup := <-dupDone
+		if first.err != nil {
+			t.Fatalf("leader failed: %v", first.err)
+		}
+		if dup.err != nil {
+			t.Fatalf("overlapping duplicate failed instead of replaying: %v", dup.err)
+		}
+		if dup.text != first.text {
+			t.Fatalf("duplicate text = %q, want %q", dup.text, first.text)
+		}
+		if got := postCalls.Load(); got != 1 {
+			t.Fatalf("POST /v1/agents called %d times, want 1", got)
+		}
+	})
+
+	t.Run("leader cancel before write lets active duplicate take over cleanly", func(t *testing.T) {
+		store, err := openWriteStore(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		inPreflight := make(chan struct{})
+		leaderCtx, cancelLeader := context.WithCancel(t.Context())
+		var fnCalls atomic.Int32
+
+		leaderDone := make(chan error, 1)
+		go func() {
+			_, _, err := store.commitWithPreflight(leaderCtx, "req-takeover", "same-key", func() error {
+				close(inPreflight)
+				<-leaderCtx.Done()
+				return leaderCtx.Err()
+			}, func() (string, error) {
+				t.Error("canceled leader must not run fn")
+				return "", nil
+			})
+			leaderDone <- err
+		}()
+		<-inPreflight
+
+		dupJoined := make(chan struct{})
+		store.mu.Lock()
+		store.onJoinInflight = func() { close(dupJoined) }
+		store.mu.Unlock()
+
+		dupDone := make(chan string, 1)
+		dupErr := make(chan error, 1)
+		go func() {
+			text, _, err := store.commitWithPreflight(t.Context(), "req-takeover", "same-key", func() error {
+				return nil
+			}, func() (string, error) {
+				fnCalls.Add(1)
+				return "takeover-ok", nil
+			})
+			dupDone <- text
+			dupErr <- err
+		}()
+		<-dupJoined
+
+		cancelLeader()
+		if err := <-leaderDone; !errors.Is(err, context.Canceled) {
+			t.Fatalf("leader err = %v, want context.Canceled", err)
+		}
+		if err := <-dupErr; err != nil {
+			t.Fatalf("active duplicate failed after leader preflight cancel: %v", err)
+		}
+		if got := <-dupDone; got != "takeover-ok" {
+			t.Fatalf("duplicate text = %q, want takeover-ok", got)
+		}
+		if got := fnCalls.Load(); got != 1 {
+			t.Fatalf("fnCalls = %d, want 1", got)
+		}
+	})
+
+	t.Run("panic in leader wakes overlapping duplicate without deadlocking", func(t *testing.T) {
+		store, err := openWriteStore(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := make(chan struct{})
+		release := make(chan struct{})
+		panicked := make(chan any, 1)
+		go func() {
+			defer func() { panicked <- recover() }()
+			_, _, _ = store.commitWithPreflight(t.Context(), "req-panic", "key", nil, func() (string, error) {
+				close(started)
+				<-release
+				panic("boom")
+			})
+		}()
+		<-started
+
+		waiterJoined := make(chan struct{})
+		store.mu.Lock()
+		store.onJoinInflight = func() { close(waiterJoined) }
+		store.mu.Unlock()
+
+		waiterErr := make(chan error, 1)
+		go func() {
+			_, _, err := store.commitWithPreflight(t.Context(), "req-panic", "key", nil, func() (string, error) {
+				t.Error("waiter must not execute fn after leader panicked mid-write")
+				return "", nil
+			})
+			waiterErr <- err
+		}()
+		<-waiterJoined
+
+		close(release)
+		if r := <-panicked; r != "boom" {
+			t.Fatalf("recover = %v, want boom", r)
+		}
+		select {
+		case err := <-waiterErr:
+			if err == nil || !strings.Contains(err.Error(), "unknown") {
+				t.Fatalf("waiter err = %v, want unknown outcome error", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("waiter deadlocked after leader panic")
 		}
 	})
 
@@ -688,6 +895,29 @@ func TestViewWireBoundsPaginationAndNilSafety(t *testing.T) {
 		}
 		if _, err := a.action(t.Context(), nil); err == nil {
 			t.Fatal("action(nil) succeeded")
+		}
+	})
+
+	t.Run("fallback and cloned transports always bound TLS handshake timeout", func(t *testing.T) {
+		fallback := cloneTransport(nil)
+		if fallback.TLSHandshakeTimeout <= 0 {
+			t.Fatalf("fallback TLSHandshakeTimeout = %v, want > 0", fallback.TLSHandshakeTimeout)
+		}
+		if fallback.IdleConnTimeout <= 0 || fallback.ExpectContinueTimeout <= 0 || fallback.DialContext == nil || fallback.Proxy == nil || !fallback.ForceAttemptHTTP2 {
+			t.Fatalf("fallback transport missing default bounds: %+v", fallback)
+		}
+
+		unbounded := &http.Transport{}
+		cloned := cloneTransport(unbounded)
+		if cloned.TLSHandshakeTimeout <= 0 {
+			t.Fatalf("cloned TLSHandshakeTimeout = %v, want > 0", cloned.TLSHandshakeTimeout)
+		}
+		if unbounded.TLSHandshakeTimeout != 0 {
+			t.Fatalf("cloneTransport mutated source transport: %v", unbounded.TLSHandshakeTimeout)
+		}
+
+		if def := cloneDefaultTransport(); def.TLSHandshakeTimeout <= 0 {
+			t.Fatalf("default clone TLSHandshakeTimeout = %v, want > 0", def.TLSHandshakeTimeout)
 		}
 	})
 

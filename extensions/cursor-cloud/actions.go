@@ -412,7 +412,7 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 	default:
 		return nil, fmt.Errorf("unknown action %q", name)
 	}
-	text, replayed, err := a.store().commitWithPreflight(requestID, key, preflight, fn)
+	text, replayed, err := a.store().commitWithPreflight(ctx, requestID, key, preflight, fn)
 	if !replayed {
 		a.recordFor(c, err)
 	}
