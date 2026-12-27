@@ -1654,13 +1654,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ %2$@\\n\\nOn the server, run ssh-keygen -lf on its host public key and trust it only if the fingerprints match. If the fingerprint changes later, the connection is refused."
+            "value": "%1$@ %2$@\n\nOn the server, run ssh-keygen -lf on its host public key and trust it only if the fingerprints match. If the fingerprint changes later, the connection is refused."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ %2$@\\n\\nサーバーでssh-keygen -lfを実行してホスト公開鍵を確認し、フィンガープリントが一致したら信頼してください。今後フィンガープリントが変わると接続を拒否します。"
+            "value": "%1$@ %2$@\n\nサーバーでssh-keygen -lfを実行してホスト公開鍵を確認し、フィンガープリントが一致したら信頼してください。今後フィンガープリントが変わると接続を拒否します。"
           }
         }
       },
@@ -8187,13 +8187,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@:\\n“%2$@”"
+            "value": "%1$@:\n“%2$@”"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@：\\n「%2$@」"
+            "value": "%1$@：\n「%2$@」"
           }
         }
       },
@@ -107068,13 +107068,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Got it, continuing with your choice.\\n\\n%1$@"
+            "value": "Got it, continuing with your choice.\n\n%1$@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "了解しました。選んだ内容で続けます。\\n\\n%1$@"
+            "value": "了解しました。選んだ内容で続けます。\n\n%1$@"
           }
         },
         "zh-Hans": {
@@ -147804,13 +147804,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New event “%1$@”\\n%2$@ → %3$@"
+            "value": "New event “%1$@”\n%2$@ → %3$@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "新規イベント「%1$@」\\n%2$@ → %3$@"
+            "value": "新規イベント「%1$@」\n%2$@ → %3$@"
           }
         }
       },
@@ -183958,13 +183958,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pinned: %1$@\\nNow: %2$@\\n\\nThe server may have been reinstalled or changed its key, or someone may be in the middle. Trust it only after confirming the server changed its key."
+            "value": "Pinned: %1$@\nNow: %2$@\n\nThe server may have been reinstalled or changed its key, or someone may be in the middle. Trust it only after confirming the server changed its key."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "固定済み：%1$@\\n現在：%2$@\\n\\nサーバーの再インストールや鍵の変更のほか、中間者攻撃の可能性もあります。サーバーの鍵が変わったことを確認してから信頼してください。"
+            "value": "固定済み：%1$@\n現在：%2$@\n\nサーバーの再インストールや鍵の変更のほか、中間者攻撃の可能性もあります。サーバーの鍵が変わったことを確認してから信頼してください。"
           }
         }
       },
@@ -208280,13 +208280,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save to Health: %1$@\\n%2$@"
+            "value": "Save to Health: %1$@\n%2$@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ヘルスケアに書き込み：%1$@\\n%2$@"
+            "value": "ヘルスケアに書き込み：%1$@\n%2$@"
           }
         }
       },
@@ -223203,13 +223203,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sleep"
+            "value": "Weight"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "睡眠"
+            "value": "体重"
           }
         },
         "zh-Hans": {
@@ -293735,13 +293735,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "\\n%1$@: %2$@"
+            "value": "\n%1$@: %2$@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "\\n%1$@：%2$@"
+            "value": "\n%1$@：%2$@"
           }
         }
       },
@@ -293752,13 +293752,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "\\nDue: %1$@"
+            "value": "\nDue: %1$@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "\\n期限：%1$@"
+            "value": "\n期限：%1$@"
           }
         },
         "zh-Hans": {
@@ -293775,13 +293775,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "\\nList: %1$@"
+            "value": "\nList: %1$@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "\\nリスト：%1$@"
+            "value": "\nリスト：%1$@"
           }
         },
         "zh-Hans": {
@@ -293798,13 +293798,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "\\nLocation: %1$@"
+            "value": "\nLocation: %1$@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "\\n場所：%1$@"
+            "value": "\n場所：%1$@"
           }
         },
         "zh-Hans": {
@@ -293890,13 +293890,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "\\nRequest ID: %1$@"
+            "value": "\nRequest ID: %1$@"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "\\nリクエストID：%1$@"
+            "value": "\nリクエストID：%1$@"
           }
         },
         "zh-Hans": {
@@ -293965,13 +293965,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "\\n\\nOn %1$@, %2$@ wrote:\\n"
+            "value": "\n\nOn %1$@, %2$@ wrote:\n"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "\\n\\n%1$@、%2$@さんは書きました：\\n"
+            "value": "\n\n%1$@、%2$@さんは書きました：\n"
           }
         }
       },
@@ -306770,13 +306770,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%1$@”\\nYour message wasn’t sent so it wouldn’t merge with this text. Clear it on the computer and send?"
+            "value": "“%1$@”\nYour message wasn’t sent so it wouldn’t merge with this text. Clear it on the computer and send?"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「%1$@」\\nこのテキストとつながらないよう、メッセージはまだ送信していません。コンピューター上のこのテキストを消去して送信しますか？"
+            "value": "「%1$@」\nこのテキストとつながらないよう、メッセージはまだ送信していません。コンピューター上のこのテキストを消去して送信しますか？"
           }
         },
         "zh-Hans": {
@@ -306793,13 +306793,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%1$@”\\nYour message wasn’t sent so it wouldn’t merge with this text. Deal with it on the computer, then tap the exclamation mark next to your message to resend."
+            "value": "“%1$@”\nYour message wasn’t sent so it wouldn’t merge with this text. Deal with it on the computer, then tap the exclamation mark next to your message to resend."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「%1$@」\\nこのテキストとつながらないよう、メッセージはまだ送信していません。コンピューター上でこのテキストを処理してから、メッセージ横の感嘆符をタップして再送してください。"
+            "value": "「%1$@」\nこのテキストとつながらないよう、メッセージはまだ送信していません。コンピューター上でこのテキストを処理してから、メッセージ横の感嘆符をタップして再送してください。"
           }
         },
         "zh-Hans": {
