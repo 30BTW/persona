@@ -532,8 +532,12 @@ func (c *Connector) jobLog(ctx context.Context, repo string, job int64) (string,
 	e := &c.etags
 	e.mu.Lock()
 	log, ok := e.logs[job]
+	same := c.authGeneration() == gen
 	e.mu.Unlock()
 	if ok {
+		if !same {
+			return "", false
+		}
 		return log, true
 	}
 	raw, err := c.raw(ctx, fmt.Sprintf("/repos/%s/actions/jobs/%d/logs", repo, job))
@@ -541,13 +545,17 @@ func (c *Connector) jobLog(ctx context.Context, repo string, job int64) (string,
 		return "", false
 	}
 	log = tail(raw, pageLogTail)
-	if c.authGeneration() == gen {
-		e.mu.Lock()
+	e.mu.Lock()
+	same = c.authGeneration() == gen
+	if same {
 		if e.logs == nil || len(e.logs) > etagKeep {
 			e.logs = map[int64]string{}
 		}
 		e.logs[job] = log
-		e.mu.Unlock()
+	}
+	e.mu.Unlock()
+	if !same {
+		return "", false
 	}
 	return log, true
 }
@@ -558,6 +566,7 @@ func (c *Connector) jobLog(ctx context.Context, repo string, job int64) (string,
 func (c *Connector) JobLog(repo string, job int64, wait time.Duration, done func()) (log string, pending bool) {
 	e := &c.etags
 	e.mu.Lock()
+	gen := c.authGeneration()
 	if log, ok := e.logs[job]; ok {
 		e.mu.Unlock()
 		return log, false
@@ -570,14 +579,17 @@ func (c *Connector) JobLog(repo string, job int64, wait time.Duration, done func
 		ch = make(chan struct{})
 		e.reading[job] = ch
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), logRead)
+			ctx, cancel := context.WithTimeout(WithAuthEpoch(context.Background(), gen), logRead)
 			defer cancel()
 			_, ok := c.jobLog(ctx, repo, job)
 			e.mu.Lock()
-			delete(e.reading, job)
+			if e.reading[job] == ch {
+				delete(e.reading, job)
+			}
+			same := c.authGeneration() == gen
 			e.mu.Unlock()
 			close(ch)
-			if ok && done != nil {
+			if ok && same && done != nil {
 				done()
 			}
 		}()
@@ -591,7 +603,9 @@ func (c *Connector) JobLog(repo string, job int64, wait time.Duration, done func
 		return "", true
 	}
 	e.mu.Lock()
-	log = e.logs[job]
+	if c.authGeneration() == gen {
+		log = e.logs[job]
+	}
 	e.mu.Unlock()
 	return log, false
 }

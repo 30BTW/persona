@@ -49,8 +49,9 @@ func (c *Connector) UseMachine(ctx context.Context, id, name string, fetch Token
 	c.source, c.machineID, c.machine, c.fetch, c.token = SourceMachine, id, name, fetch, ""
 	c.scopes, c.scopesKnown = nil, false
 	c.status = statusWaiting("正在读取 " + name + " 上的 gh 登录…")
+	c.invalidateAccountLocked()
 	c.mu.Unlock()
-	c.resetAuthState()
+	c.clearAccountCaches()
 	c.kickCheck()
 }
 
@@ -62,10 +63,11 @@ func (c *Connector) UseDevice() {
 	if changed {
 		c.scopes, c.scopesKnown = nil, false
 		c.status = statusWaiting(notSignedIn)
+		c.invalidateAccountLocked()
 	}
 	c.mu.Unlock()
 	if changed {
-		c.resetAuthState()
+		c.clearAccountCaches()
 	}
 	c.kickCheck()
 }

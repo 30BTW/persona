@@ -118,7 +118,7 @@ func (c *Connector) List(ctx context.Context, tab string, fresh bool) (entries [
 		}
 		return cached.entries, cached.at, nil
 	}
-	if r, going := c.lists.reading[tab]; going {
+	if r, going := c.lists.reading[tab]; going && r.gen == gen {
 		readGen := r.gen
 		c.lists.mu.Unlock()
 		select {
@@ -146,24 +146,26 @@ func (c *Connector) List(ctx context.Context, tab string, fresh bool) (entries [
 	c.lists.mu.Unlock()
 	entries, err = c.readList(ctx, tab)
 	now := time.Now()
+	c.lists.mu.Lock()
 	sameAuth := c.authGeneration() == gen
 	if err == nil && !sameAuth {
 		entries, err = nil, ErrAccountChanged
 	}
-	c.lists.mu.Lock()
 	if err == nil && sameAuth {
 		if c.lists.tabs == nil {
 			c.lists.tabs = map[string]pageList{}
 		}
 		c.lists.tabs[tab] = pageList{at: now, entries: entries}
 	}
-	delete(c.lists.reading, tab)
+	if c.lists.reading[tab] == r {
+		delete(c.lists.reading, tab)
+	}
 	r.entries, r.at, r.err = entries, now, err
 	c.lists.mu.Unlock()
 	close(r.done)
 	if err != nil {
-		if errors.Is(err, ErrAccountChanged) {
-			return nil, time.Time{}, err
+		if !sameAuth || errors.Is(err, ErrAccountChanged) {
+			return nil, time.Time{}, ErrAccountChanged
 		}
 		if ok { // what was read before, rather than nothing
 			return cached.entries, cached.at, err

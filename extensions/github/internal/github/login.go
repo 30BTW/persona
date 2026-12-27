@@ -90,12 +90,25 @@ func (c *Connector) loadDevice(ctx context.Context) deviceLogin {
 
 // Serialize changes to the shared sealed record, without caching a write that the store rejected.
 func (c *Connector) saveDevice(ctx context.Context, change func(*deviceLogin)) error {
+	_, err := c.saveDeviceIf(ctx, func(d *deviceLogin) bool {
+		change(d)
+		return true
+	})
+	return err
+}
+
+func (c *Connector) saveDeviceIf(ctx context.Context, change func(*deviceLogin) bool) (bool, error) {
 	c.saving.Lock()
 	defer c.saving.Unlock()
 	d := c.loadDevice(ctx)
 	d.InboxMessages = maps.Clone(d.InboxMessages)
-	change(&d)
-	return c.saveDeviceState(ctx, d)
+	if !change(&d) {
+		return false, nil
+	}
+	if err := c.saveDeviceState(ctx, d); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // saveDeviceState runs under saving, with d prepared from the current state.
@@ -177,6 +190,10 @@ func (c *Connector) startDevice(ctx context.Context) (connector.Prompt, error) {
 	return p.prompt(""), nil
 }
 
+// pollDeviceAfterSave, when a test sets it, runs in pollDevice after the token save completes and before
+// rechecking whether this pending login is still active.
+var pollDeviceAfterSave func()
+
 // pollDevice asks GitHub once whether the user has entered the code; the same step while not yet.
 func (c *Connector) pollDevice(ctx context.Context) (connector.Prompt, error) {
 	c.mu.Lock()
@@ -224,19 +241,35 @@ func (c *Connector) pollDevice(ctx context.Context) (connector.Prompt, error) {
 	default:
 		return c.restartDevice(ctx, "GitHub 没有授权（"+r.Error+"）")
 	}
-	c.mu.Lock()
-	stillValid := c.pending == p && c.authGen == gen && c.source == SourceDevice
-	c.mu.Unlock()
-	if !stillValid {
+	saved, err := c.saveDeviceIf(ctx, func(d *deviceLogin) bool {
+		c.mu.Lock()
+		valid := c.pending == p && c.authGen == gen && c.source == SourceDevice
+		c.mu.Unlock()
+		if !valid {
+			return false
+		}
+		d.Token = r.AccessToken
+		return true
+	})
+	if err != nil {
+		return connector.Prompt{}, err
+	}
+	if !saved {
 		return connector.Prompt{Step: "device", Error: "登录已取消"}, nil
 	}
-	if err := c.saveDevice(ctx, func(d *deviceLogin) { d.Token = r.AccessToken }); err != nil {
-		return connector.Prompt{}, err
+	if pollDeviceAfterSave != nil {
+		pollDeviceAfterSave()
 	}
 	c.mu.Lock()
 	if c.pending != p || c.authGen != gen || c.source != SourceDevice {
 		c.mu.Unlock()
-		_ = c.saveDevice(ctx, func(d *deviceLogin) { d.Token = "" })
+		_, _ = c.saveDeviceIf(ctx, func(d *deviceLogin) bool {
+			if d.Token != r.AccessToken {
+				return false
+			}
+			d.Token = ""
+			return true
+		})
 		return connector.Prompt{Step: "device", Error: "登录已取消"}, nil
 	}
 	c.token, c.pending = r.AccessToken, nil
