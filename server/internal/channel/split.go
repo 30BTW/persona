@@ -117,6 +117,12 @@ func Split(s string, n int) []string {
 					room = n - 8
 					continue
 				}
+				if curLen+len(runes) > n {
+					// flush() retained an un-reopened long original opener whose combined length with the closer
+					// still exceeds n; degrade so opener and closer are emitted in separate within-limit pieces.
+					degrade()
+					closes = false
+				}
 			}
 		}
 		if !opens && !closes {

@@ -113,6 +113,38 @@ func TestSplitNoSpuriousEmptyCodeBlocks(t *testing.T) {
 		}
 	})
 
+	t.Run("empty fence with long info string and long closer stays within n", func(t *testing.T) {
+		opener := "```" + strings.Repeat("a", 150)
+		closer := strings.Repeat("`", 170)
+		src := opener + "\n" + closer
+		parts := Split(src, 200)
+		for i, p := range parts {
+			if l := len([]rune(p)); l > 200 {
+				t.Fatalf("part[%d] has %d runes, want <= 200: %q", i, l, p)
+			}
+		}
+		joined := strings.Join(parts, "\n")
+		if !strings.Contains(joined, opener) || !strings.Contains(joined, closer) {
+			t.Fatalf("lost content: %q", parts)
+		}
+	})
+
+	t.Run("prose before empty fence with long info string and long closer stays within n", func(t *testing.T) {
+		opener := "```" + strings.Repeat("a", 120)
+		closer := strings.Repeat("`", 120)
+		src := "Intro prose\n" + opener + "\n" + closer + "\nOutro"
+		parts := Split(src, 200)
+		for i, p := range parts {
+			if l := len([]rune(p)); l > 200 {
+				t.Fatalf("part[%d] has %d runes, want <= 200: %q", i, l, p)
+			}
+		}
+		joined := strings.Join(parts, "\n")
+		if !strings.Contains(joined, "Intro prose") || !strings.Contains(joined, opener) || !strings.Contains(joined, closer) || !strings.Contains(joined, "Outro") {
+			t.Fatalf("lost content: %q", parts)
+		}
+	})
+
 	t.Run("explicit empty code block in input is preserved", func(t *testing.T) {
 		src := strings.Repeat("p", 20) + "\n```go\n```\n" + strings.Repeat("q", 20)
 		parts := Split(src, 25)
@@ -130,7 +162,7 @@ func TestSplitNoSpuriousEmptyCodeBlocks(t *testing.T) {
 
 func TestSplitMarkdownRapid(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		n := rapid.IntRange(10, 80).Draw(t, "n")
+		n := rapid.IntRange(10, 220).Draw(t, "n")
 		numBlocks := rapid.IntRange(1, 4).Draw(t, "blocks")
 		var b strings.Builder
 		hasExplicitEmptyFence := false
@@ -140,9 +172,13 @@ func TestSplitMarkdownRapid(t *testing.T) {
 			}
 			if rapid.Bool().Draw(t, "is_code") {
 				mark := rapid.SampledFrom([]string{"```", "~~~", "````"}).Draw(t, "mark")
-				info := rapid.SampledFrom([]string{"", "go", "json", "text"}).Draw(t, "info")
+				infoLen := rapid.SampledFrom([]int{0, 2, 4, 25, 80, 150}).Draw(t, "info_len")
+				info := strings.Repeat("a", infoLen)
 				b.WriteString(mark + info + "\n")
-				lines := rapid.IntRange(1, 4).Draw(t, "code_lines")
+				lines := rapid.IntRange(0, 4).Draw(t, "code_lines")
+				if lines == 0 {
+					hasExplicitEmptyFence = true
+				}
 				for range lines {
 					w := rapid.IntRange(1, 50).Draw(t, "line_len")
 					ch := rapid.SampledFrom([]string{"a", "字", "x ", "1"}).Draw(t, "ch")
@@ -150,7 +186,8 @@ func TestSplitMarkdownRapid(t *testing.T) {
 					b.WriteByte('\n')
 				}
 				if rapid.Bool().Draw(t, "closed") {
-					b.WriteString(mark)
+					extraClose := rapid.SampledFrom([]int{0, 0, 1, 20, 160}).Draw(t, "extra_close")
+					b.WriteString(mark + strings.Repeat(mark[:1], extraClose))
 				}
 			} else {
 				w := rapid.IntRange(1, 45).Draw(t, "prose_len")
@@ -172,7 +209,7 @@ func TestSplitMarkdownRapid(t *testing.T) {
 				if len(lines) == 2 {
 					m1, _, _ := fenceLine(lines[0])
 					m2, _, bare2 := fenceLine(lines[1])
-					if m1 != "" && m2 != "" && m1[0] == m2[0] && len(m2) >= len(m1) && bare2 {
+					if m1 != "" && m2 == m1 && bare2 {
 						t.Fatalf("n=%d emitted spurious empty code block in part[%d]: %q (all=%q, src=%q)", n, i, p, parts, src)
 					}
 				}
