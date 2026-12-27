@@ -13,13 +13,18 @@ import (
 // Sys reads the owner and status change time from stat, and the creation time from statx where the
 // file system keeps it (ext4, btrfs, xfs with a 4.11+ kernel; never on tmpfs or older kernels).
 func Sys(info os.FileInfo, path string) Owner {
+	if info == nil {
+		return Owner{}
+	}
 	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
+	if !ok || st == nil {
 		return Owner{}
 	}
 	o := Owner{uid: int(st.Uid), gid: int(st.Gid), ok: true, changeTime: ChangeTime(info)}
 	var sx unix.Statx_t
-	if err := unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BTIME, &sx); err == nil && sx.Mask&unix.STATX_BTIME != 0 {
+	if err := unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BTIME, &sx); err == nil &&
+		sx.Mask&unix.STATX_BTIME != 0 &&
+		(sx.Btime.Sec != 0 || sx.Btime.Nsec != 0) {
 		o.birth, o.birthKnown = time.Unix(sx.Btime.Sec, int64(sx.Btime.Nsec)), true
 	}
 	return o
@@ -27,7 +32,10 @@ func Sys(info os.FileInfo, path string) Owner {
 
 // ChangeTime is the ctime from stat.
 func ChangeTime(info os.FileInfo) time.Time {
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+	if info == nil {
+		return time.Time{}
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
 		return time.Unix(st.Ctim.Unix())
 	}
 	return time.Time{}

@@ -41,6 +41,13 @@ func TestCountItems(t *testing.T) {
 	if _, more := fileinfo.CountItems(filepath.Join(dir, "missing")); more {
 		t.Fatal("missing dir should report no count")
 	}
+	filePath := filepath.Join(dir, "regular.txt")
+	if err := os.WriteFile(filePath, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, more := fileinfo.CountItems(filePath); got != nil || more {
+		t.Fatalf("CountItems(regular file) = (%v, %v), want (nil, false)", got, more)
+	}
 }
 
 func TestUserAndGroupNameFallback(t *testing.T) {

@@ -6,6 +6,8 @@
 package fileinfo
 
 import (
+	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/user"
@@ -73,7 +75,10 @@ func CountItems(dir string) (*int, bool) {
 		names, err := f.Readdirnames(1000)
 		count += len(names)
 		if err != nil {
-			break
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil, false
 		}
 	}
 	if count > maxItems {
@@ -83,43 +88,59 @@ func CountItems(dir string) (*int, bool) {
 	return &count, false
 }
 
+const maxCachedNames = 4096
+
 var (
 	namesMu sync.Mutex
 	users   = map[int]string{}
 	groups  = map[int]string{}
 )
 
+func lookupCached(cache map[int]string, id int, lookup func() string) string {
+	namesMu.Lock()
+	if name, ok := cache[id]; ok {
+		namesMu.Unlock()
+		return name
+	}
+	namesMu.Unlock()
+
+	name := lookup()
+
+	namesMu.Lock()
+	if existing, ok := cache[id]; ok {
+		namesMu.Unlock()
+		return existing
+	}
+	if len(cache) < maxCachedNames {
+		cache[id] = name
+	}
+	namesMu.Unlock()
+	return name
+}
+
 // UserName is a uid's name: this process's own user from user.Current (works without cgo), others
 // from the system tables, else the number. Results are cached.
 func UserName(uid int) string {
-	namesMu.Lock()
-	defer namesMu.Unlock()
-	if name, ok := users[uid]; ok {
-		return name
-	}
-	name := strconv.Itoa(uid)
-	if uid == os.Getuid() {
-		if u, err := user.Current(); err == nil && u.Username != "" {
-			name = u.Username
+	return lookupCached(users, uid, func() string {
+		name := strconv.Itoa(uid)
+		if uid == os.Getuid() {
+			if u, err := user.Current(); err == nil && u.Username != "" {
+				return u.Username
+			}
+		} else if u, err := user.LookupId(name); err == nil && u.Username != "" {
+			return u.Username
 		}
-	} else if u, err := user.LookupId(name); err == nil && u.Username != "" {
-		name = u.Username
-	}
-	users[uid] = name
-	return name
+		return name
+	})
 }
 
 // GroupName is a gid's group name from the system tables, else the number; cached.
 func GroupName(gid int) string {
-	namesMu.Lock()
-	defer namesMu.Unlock()
-	if name, ok := groups[gid]; ok {
+	return lookupCached(groups, gid, func() string {
+		name := strconv.Itoa(gid)
+		if g, err := user.LookupGroupId(name); err == nil && g.Name != "" {
+			return g.Name
+		}
 		return name
-	}
-	name := strconv.Itoa(gid)
-	if g, err := user.LookupGroupId(name); err == nil && g.Name != "" {
-		name = g.Name
-	}
-	groups[gid] = name
-	return name
+	})
 }
