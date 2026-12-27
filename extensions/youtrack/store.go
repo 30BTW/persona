@@ -246,7 +246,8 @@ func (s *writeStore) commitCtx(ctx context.Context, id, key, legacyKey string, f
 		if flight.digest != digest {
 			return "", false, errReceiptMismatch
 		}
-		return waitInFlight(ctx, flight, onWait)
+		text, err := waitFlight(ctx, flight, onWait)
+		return text, true, err
 	}
 	if old, ok := s.entries[id]; ok {
 		s.mu.Unlock()
@@ -289,7 +290,10 @@ func (s *writeStore) commitCtx(ctx context.Context, id, key, legacyKey string, f
 	}()
 	go s.finish(id, flight, pending, resultCh)
 
-	return waitInFlight(ctx, flight, s.onWait)
+	text, err := waitFlight(ctx, flight, nil)
+	// The leader performed the first write, so it must report replayed=false;
+	// only overlapping waiters and done-receipt cache hits report true.
+	return text, false, err
 }
 
 func (s *writeStore) finish(id string, flight *inFlightWrite, pending writeReceipt, resultCh <-chan callResult) {
@@ -299,6 +303,9 @@ func (s *writeStore) finish(id string, flight *inFlightWrite, pending writeRecei
 	defer close(flight.done)
 
 	if res.panicked || res.err != nil {
+		if res.panicked {
+			flight.panicked = true
+		}
 		var pre preWriteErr
 		if res.err != nil && errors.As(res.err, &pre) {
 			delete(s.entries, id)
@@ -326,13 +333,13 @@ func (s *writeStore) finish(id string, flight *inFlightWrite, pending writeRecei
 	}
 }
 
-func waitInFlight(ctx context.Context, flight *inFlightWrite, onWait func()) (string, bool, error) {
+func waitFlight(ctx context.Context, flight *inFlightWrite, onWait func()) (string, error) {
 	select {
 	case <-flight.done:
 		if flight.panicked || flight.err != nil {
-			return "", false, flight.err
+			return "", flight.err
 		}
-		return flight.text, true, nil
+		return flight.text, nil
 	default:
 	}
 	if onWait != nil {
@@ -341,11 +348,11 @@ func waitInFlight(ctx context.Context, flight *inFlightWrite, onWait func()) (st
 	select {
 	case <-flight.done:
 		if flight.panicked || flight.err != nil {
-			return "", false, flight.err
+			return "", flight.err
 		}
-		return flight.text, true, nil
+		return flight.text, nil
 	case <-ctx.Done():
-		return "", false, ctx.Err()
+		return "", ctx.Err()
 	}
 }
 

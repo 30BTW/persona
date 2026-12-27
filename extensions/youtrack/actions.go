@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -87,20 +88,33 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		return nil, err
 	}
 	c, hub, receipts, gen := a.snapshot()
+	// The remote write must not be aborted by the leader's context cancellation:
+	// overlapping waiters share the same in-flight write. Derive a detached,
+	// bounded context for the actual requests while keeping the caller context
+	// for waiting on the singleflight result.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	keyData, _ := json.Marshal(in)
 	key := name + ":" + string(keyData)
 	fn := func() (string, error) {
+		// Only the leader that actually performs the remote write creates this
+		// detached, bounded context, so waiter/replay/early-error paths never
+		// allocate a timer. It is canceled when the write itself finishes and
+		// is unaffected by the leader context being canceled.
+		writeCtx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
+		defer cancelWrite()
 		if c == nil || !c.configured() {
 			return "", asPreWriteErr(errNotConfigured)
 		}
-		project, err := c.project(ctx, in.ProjectID)
+		project, err := c.project(writeCtx, in.ProjectID)
 		if err != nil {
 			return "", asPreWriteErr(err)
 		}
 		if project.Archived {
 			return "", asPreWriteErr(errors.New("cannot create an issue in an archived YouTrack project"))
 		}
-		item, err := c.createIssue(ctx, in.ProjectID, in.Summary, in.Description)
+		item, err := c.createIssue(writeCtx, in.ProjectID, in.Summary, in.Description)
 		if err != nil {
 			return "", err
 		}

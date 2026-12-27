@@ -50,6 +50,9 @@ func checkStrictJSONObject(raw []byte, maxBytes int, caseInsensitive, lowercaseK
 	if len(raw) == 0 || (maxBytes > 0 && len(raw) > maxBytes) {
 		return errStrictJSON
 	}
+	if !utf8.Valid(raw) {
+		return errStrictJSON
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	var frames []jsonFrame
 	started := false

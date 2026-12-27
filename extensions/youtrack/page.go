@@ -109,17 +109,20 @@ const (
 )
 
 // collectIssues reads the batches from the start through the one at skip so Load more answers the whole list,
-// longer. It stops at maxViewRecords to keep the view within the SDK's component limit, and reports whether another
-// batch can be loaded.
-func collectIssues(ctx context.Context, c *client, skip int) ([]issue, bool, error) {
+// longer. It stops at maxViewRecords to keep the view within the SDK's component limit, reports whether another
+// batch can be loaded, and probes one further page at the cap so an exact maxViewRecords total is not reported as
+// truncated while a real 251st item is.
+func collectIssues(ctx context.Context, c *client, skip int) ([]issue, bool, bool, error) {
 	var out []issue
 	last := 0
+	nextSkip := 0
 	for pos := 0; pos <= skip && len(out) < maxViewRecords; pos += 50 {
 		batch, err := c.issues(ctx, pos)
 		if err != nil {
-			return nil, false, err
+			return nil, false, false, err
 		}
 		last = len(batch)
+		nextSkip = pos + 50
 		out = append(out, batch...)
 		if last < 50 {
 			break
@@ -128,24 +131,37 @@ func collectIssues(ctx context.Context, c *client, skip int) ([]issue, bool, err
 	if len(out) > maxViewRecords {
 		out = out[:maxViewRecords]
 	}
-	return out, last == 50 && len(out) < maxViewRecords, nil
+	more := last == 50 && len(out) < maxViewRecords
+	truncated := false
+	if len(out) >= maxViewRecords && last == 50 {
+		// The last rendered batch was full; ask for one more page to tell an
+		// exact cap-sized result apart from a genuinely longer list. The probe
+		// items are discarded and never rendered.
+		probe, err := c.issues(ctx, nextSkip)
+		if err != nil {
+			return nil, false, false, err
+		}
+		truncated = len(probe) > 0
+	}
+	return out, more, truncated, nil
 }
 
 // collectProjects pages through projects, including archived pages that precede
 // active ones, deduplicating by ID. It never loops on a server that repeats a
-// full page and stops at maxViewRecords or maxProjectPages.
-func collectProjects(ctx context.Context, c *client) ([]project, bool, error) {
-	var out []project
+// full page and stops at maxViewRecords or maxProjectPages. A cap-sized result
+// is only called truncated when a further valid active project is observed, a
+// later page is needed, or the full-page limit is reached; an exact
+// maxViewRecords total ends on a short page and is not truncated.
+func collectProjects(ctx context.Context, c *client) (rows []project, truncated bool, err error) {
 	seenAccepted := map[string]bool{}
 	seenAll := map[string]bool{}
-	truncated := false
-	for page := 0; page < maxProjectPages && len(out) < maxViewRecords; page++ {
+	for page := 0; page < maxProjectPages; page++ {
 		batch, err := c.projects(ctx, page*projectPageSize)
 		if err != nil {
 			return nil, false, err
 		}
 		if len(batch) == 0 {
-			break
+			return rows, false, nil
 		}
 		allSeen := true
 		for _, p := range batch {
@@ -159,27 +175,35 @@ func collectProjects(ctx context.Context, c *client) ([]project, bool, error) {
 				continue
 			}
 			seenAccepted[p.ID] = true
-			out = append(out, p)
-			if len(out) >= maxViewRecords {
-				truncated = true
-				break
+			if len(rows) >= maxViewRecords {
+				// The current page contained a 251st valid active project.
+				return rows, true, nil
 			}
+			rows = append(rows, p)
 		}
 		if len(batch) < projectPageSize {
-			break
+			// Short batch: the server has no further page, so an exact cap-sized
+			// result is complete and must not be disclosed as truncated.
+			return rows, false, nil
 		}
 		if allSeen {
-			break
+			// Full page repeated: do not spin forever.
+			return rows, false, nil
+		}
+		if page == maxProjectPages-1 {
+			// Last allowed page was full and non-repeating; unread pages may exist.
+			return rows, true, nil
 		}
 	}
-	if len(out) >= maxViewRecords {
-		truncated = true
-	}
-	return out, truncated, nil
+	return rows, false, nil
 }
 
 func truncatedSection(t *texts, shown int) wire.Section {
 	return wire.Section{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: fmt.Sprintf(t.truncated, shown)}}}
+}
+
+func truncatedEmptySection(t *texts) wire.Section {
+	return wire.Section{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.truncatedEmpty}}}
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
@@ -219,12 +243,17 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 				break
 			}
 		}
-		if len(section.Items) == 0 {
+		shown := len(section.Items)
+		if shown == 0 {
 			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noProjects})
 		}
 		sections := []wire.Section{section}
-		if truncated && len(section.Items) > 0 {
-			sections = append(sections, truncatedSection(t, len(section.Items)))
+		if truncated {
+			if shown > 0 {
+				sections = append(sections, truncatedSection(t, shown))
+			} else {
+				sections = append(sections, truncatedEmptySection(t))
+			}
 		}
 		sections = append(sections, wire.Section{Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}}}})
 		return &wire.View{Title: t.projects, State: ext.EncodeState(st), Sections: sections}, nil
@@ -244,7 +273,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.Mode != "" {
 		return nil, errors.New("invalid issue view")
 	}
-	items, more, err := collectIssues(ctx, c, st.Skip)
+	items, more, truncated, err := collectIssues(ctx, c, st.Skip)
 	a.record(gen, err)
 	if err != nil {
 		return nil, err
@@ -265,15 +294,20 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			break
 		}
 	}
-	if len(section.Items) == 0 {
+	shown := len(section.Items)
+	if shown == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noIssues})
 	}
 	if more {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 	}
 	sections := []wire.Section{section}
-	if len(section.Items) >= maxViewRecords {
-		sections = append(sections, truncatedSection(t, len(section.Items)))
+	if truncated {
+		if shown > 0 {
+			sections = append(sections, truncatedSection(t, shown))
+		} else {
+			sections = append(sections, truncatedEmptySection(t))
+		}
 	}
 	sections = append(sections, wire.Section{Title: t.issues, Items: []wire.Component{
 		{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "projects", Push: &wire.Push{Title: t.projects, State: ext.EncodeState(pageState{Mode: "projects"})}}},
