@@ -260,3 +260,116 @@ test("annotation-mode delegates composer placement to computeComposerPosition an
   assert.match(src, /logic\(\)\.computeComposerPosition\(/);
   assert.match(src, /Math\.max\(6,\s*innerWidth\s*-\s*bw\s*-\s*6\)/);
 });
+
+test("draft-queue submit recovers busy state when payload image() throws and still hides bar without __personaAnnotationSent", async () => {
+  const { readFileSync } = await import("node:fs");
+  const vm = await import("node:vm");
+  const makeEl = (tag) => {
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      type: "",
+      hidden: false,
+      disabled: false,
+      textContent: "",
+      style: {},
+      children: [],
+      attrs: {},
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      addEventListener(type, fn) { listeners.set(type, fn); },
+      click() { listeners.get("click")?.({ isTrusted: true }); },
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      attachShadow() {
+        const root = {
+          children: [],
+          append(...nodes) { this.children.push(...nodes); },
+        };
+        this.shadow = root;
+        return root;
+      },
+    };
+    return el;
+  };
+  const findButtons = (node) => {
+    const out = [];
+    if (node.tagName === "BUTTON") out.push(node);
+    for (const child of node.children || []) out.push(...findButtons(child));
+    return out;
+  };
+  const docEl = makeEl("html");
+  const document = { title: "Example", hidden: false, documentElement: docEl, createElement: makeEl };
+  let disposedPickers = 0;
+  const sandbox = {
+    document,
+    location: { href: "https://example.com/page" },
+    innerWidth: 1280,
+    innerHeight: 800,
+    addEventListener() {},
+    chrome: {
+      i18n: { getMessage: (k) => k, getUILanguage: () => "en" },
+      runtime: {
+        id: "ext-id",
+        onMessage: { addListener() {} },
+        sendMessage: async (msg) => {
+          if (msg.type === "persona.prepareComment") return { ok: true, attempt: { id: "a1" } };
+          if (msg.type === "persona.submitComment") return { ok: true };
+          return { ok: true };
+        },
+      },
+    },
+    PersonaExtensionTheme: { apply() {} },
+    PersonaDestinationPicker: {
+      css: "",
+      create: () => ({
+        section: makeEl("div"),
+        setSelected() {},
+        setDisabled() {},
+        dispose() { disposedPickers += 1; },
+      }),
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(readFileSync(new URL("../lib/draft-queue.js", import.meta.url), "utf8"), sandbox);
+
+  const unhandled = [];
+  const onUnhandled = (reason) => { unhandled.push(reason); };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    // 1. Throwing image() during submit must not wedge busy=true or leave an unhandled rejection.
+    let shouldThrow = true;
+    assert.equal(
+      sandbox.PersonaDrafts.add(
+        { kind: "element", comment: "first" },
+        { rect: () => ({ x: 10, y: 10, width: 20, height: 20 }) },
+        () => { if (shouldThrow) throw new Error("canvas read failed"); return []; },
+      ),
+      "",
+    );
+    const bar = docEl.children[0].shadow.children[1];
+    const sendBtn = findButtons(bar).find((b) => b.className === "primary");
+    assert.ok(sendBtn);
+    sendBtn.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(unhandled, [], "submit() must not emit unhandledRejection when payload image() throws");
+    assert.equal(
+      sandbox.PersonaDrafts.add({ kind: "element", comment: "second" }, { rect: () => ({ x: 20, y: 20, width: 20, height: 20 }) }),
+      "",
+      "draft bar must unlock after a thrown submit payload error",
+    );
+
+    // 2. Successful submit without globalThis.__personaAnnotationSent must still hide bar and dispose picker.
+    shouldThrow = false;
+    const disposedBefore = disposedPickers;
+    const retrySendBtn = findButtons(bar).find((b) => b.className === "primary");
+    assert.ok(retrySendBtn);
+    retrySendBtn.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(unhandled, [], "submit() must not reject when __personaAnnotationSent is missing");
+    assert.equal(bar.hidden, true, "draft bar must hide after successful submit even without __personaAnnotationSent");
+    assert.ok(disposedPickers > disposedBefore, "destination picker must be disposed when bar re-renders hidden");
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
