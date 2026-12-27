@@ -1743,7 +1743,10 @@ Choose a short, executable `TMPDIR` with room for the binaries, snapshots and da
 refuses a folder that would push a Persona socket path over Linux's 107-byte limit, and prints the path and its length.
 A herdr installed on the computer is hidden from the sandbox, so the Node runs without a terminal host.
 
-The scenarios verify ordinary upgrade and rollback without controlled backups, empty-database startup using the
+The scenarios verify ordinary upgrade and rollback without controlled backups. `edge-rollback` freezes a candidate
+that serves but has not confirmed, and the Edge goes back. `watchdog-rollback` runs without an
+Edge and the watchdog goes back from a candidate that cannot start. Both wait for the real three-minute limit. The other
+scenarios verify empty-database startup using the
 same target schema as a `1→4` cutover, controlled cutover and redacted `hub_update` events, automatic rollback
 on a snapshot failure, and recovery after a failed migration assertion beyond `may_commit`. The controlled case
 also installs a same-generation release that replaces `.prev`, then recovers the old programs and databases from

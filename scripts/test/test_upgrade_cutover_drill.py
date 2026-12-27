@@ -219,7 +219,7 @@ class UpgradeCutoverDrillTest(unittest.TestCase):
                 self.assertFalse(drill.rejection(frames, build))
 
     def test_regressions_can_run_individually(self):
-        for scenario in ("fresh-install", "legacy-backup", "plain-packages", "release-confirm-restart", "dev-confirm-restart"):
+        for scenario in (*drill.ORDINARY, "fresh-install", "legacy-backup", "plain-packages", "release-confirm-restart", "dev-confirm-restart"):
             with self.subTest(scenario=scenario):
                 self.assertEqual(drill.parse_args(["--scenario", scenario]).scenario, scenario)
 
@@ -320,9 +320,12 @@ class UpgradeCutoverDrillTest(unittest.TestCase):
         root = Path("/tmp/persona-up-12345678")
         drill.check_socket_paths(root, (*drill.SCENARIOS, "history", *drill.CLIENT_FLOORS))
 
-    def test_the_hub_still_logs_the_line_that_the_drill_waits_for(self):
+    def test_the_hub_still_logs_the_lines_that_the_drill_waits_for(self):
         source = drill.ROOT / "server/internal/hub/updateprogram/finishing.go"
         self.assertIn(drill.UNFINISHED, source.read_text(encoding="utf-8"))
+        self.assertIn(drill.HANDING_OVER, source.with_name("switch_txn.go").read_text(encoding="utf-8"))
+        edge = drill.ROOT / "server/internal/hubedge/edge_loop.go"
+        self.assertIn("the update to build %d " + drill.NOT_CONFIRMED, edge.read_text(encoding="utf-8"))
 
     def test_timed_out_command_is_reaped(self):
         with tempfile.TemporaryDirectory() as directory:
