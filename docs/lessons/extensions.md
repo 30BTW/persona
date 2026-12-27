@@ -1,5 +1,11 @@
 # Lessons: extension settings lifecycle
 
+- A Monday overnight interval still includes Tuesday's early hours when
+  Tuesday is a day off (#45078). Assign the shift by its start weekday
+  and the message count by its actual date. Test the first morning of a
+  review, a partial last hour and a missing end week. Reuse the archive's
+  alignment rules for medians and never sum overlapping snapshots.
+
 - A shallow copy of a template shares its editable fields across spaces
   (#44871). Test a change with a sibling already open, create a third space
   and check that the catalog still matches. For nested tool inputs, compare

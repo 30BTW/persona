@@ -38,7 +38,7 @@ func TestArchiveToolsRejectAmbiguousArguments(t *testing.T) {
 			t.Errorf("accepted %q", tc.input)
 		}
 	}
-	for _, tool := range []historyTool{trendsTool, compareTool, followupTool, projectTool} {
+	for _, tool := range []historyTool{trendsTool, compareTool, followupTool, projectTool, hoursTool} {
 		opts, err := readOptions(tool, nil)
 		if err != nil || opts.showLabels || opts.query.length < 2 {
 			t.Fatal(tool, opts, err)
@@ -54,7 +54,7 @@ func TestWeeklyArchiveToolsConformToTheSDK(t *testing.T) {
 	if err := json.Unmarshal(manifest, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Contributes.McpTools) != 4 {
+	if len(doc.Contributes.McpTools) != 5 {
 		t.Fatal("unexpected tools")
 	}
 	for _, tool := range doc.Contributes.McpTools {
@@ -114,7 +114,7 @@ func TestReadOnlyArchiveCallsUseNoModelLiveSourcesOrMeetingDetails(t *testing.T)
 		f.host.Answer("hub.context", func(json.RawMessage) (any, error) {
 			return wire.HubInfo{Locale: lang, Capabilities: []string{"tool_views"}}, nil
 		})
-		for _, tool := range []historyTool{trendsTool, compareTool, followupTool, projectTool} {
+		for _, tool := range []historyTool{trendsTool, compareTool, followupTool, projectTool, hoursTool} {
 			result := callHistory(t, f, tool, `{}`)
 			if len(result.Views) > 0 {
 				t.Fatal("default read included a card")

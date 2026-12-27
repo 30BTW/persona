@@ -16,6 +16,7 @@ import (
 type historyTool string
 
 const (
+	hoursTool    historyTool = "weeklyreview_hours"
 	compareTool  historyTool = "weeklyreview_compare"
 	trendsTool   historyTool = "weeklyreview_trends"
 	followupTool historyTool = "weeklyreview_followups"
@@ -23,6 +24,7 @@ const (
 )
 
 type historyOptions struct {
+	hours      hourOptions
 	query      historyQuery
 	showLabels bool
 }
@@ -33,6 +35,9 @@ var errHistoryArgs = errors.New("use named weeks and the options advertised for 
 // case aliases and nulls must not turn a numerical request into a named one.
 func readOptions(tool historyTool, raw json.RawMessage) (historyOptions, error) {
 	var options historyOptions
+	if tool == hoursTool {
+		options.hours.primary = officeHours()
+	}
 	options.query.length = defaultHistoryWeeks
 	if tool == compareTool || tool == projectTool {
 		options.query.length = 2
@@ -80,6 +85,23 @@ func readOptions(tool historyTool, raw json.RawMessage) (historyOptions, error) 
 			if options.query.length < 2 || options.query.length > maxHistoryWeeks {
 				return historyOptions{}, errBadPeriod
 			}
+		case "schedule", "compare_schedule":
+			if tool != hoursTool {
+				return historyOptions{}, errHistoryArgs
+			}
+			s, err := parseLocalHours(value)
+			if err != nil {
+				return historyOptions{}, err
+			}
+			if key == "schedule" {
+				options.hours.primary = s
+			} else {
+				options.hours.alternate = &s
+			}
+		case "show_days":
+			if tool != hoursTool || json.Unmarshal(value, &options.hours.days) != nil {
+				return historyOptions{}, errHistoryArgs
+			}
 		case "show_titles":
 			if tool != followupTool || json.Unmarshal(value, &options.showLabels) != nil {
 				return historyOptions{}, errHistoryArgs
@@ -96,6 +118,9 @@ func readOptions(tool historyTool, raw json.RawMessage) (historyOptions, error) 
 		return historyOptions{}, errHistoryArgs
 	}
 	if _, err := decoder.Token(); err != io.EOF {
+		return historyOptions{}, errHistoryArgs
+	}
+	if options.hours.alternate != nil && *options.hours.alternate == options.hours.primary {
 		return historyOptions{}, errHistoryArgs
 	}
 	if seen["weeks"] && seen["against"] {
@@ -120,7 +145,7 @@ func (svc *service) historyCall(ctx context.Context, method string, params json.
 	}
 	tool := historyTool(request.Contribution)
 	switch tool {
-	case compareTool, trendsTool, followupTool, projectTool:
+	case compareTool, trendsTool, followupTool, projectTool, hoursTool:
 	default:
 		return nil, ext.NoContribution(string(request.Contribution))
 	}
@@ -152,6 +177,9 @@ func (svc *service) historyCall(ctx context.Context, method string, params json.
 		// Do not echo storage errors. They can contain blob keys and raw
 		// transport diagnostics that the model does not need.
 		return nil, &ext.Error{Code: "unavailable", Message: "Weekly review archive: " + historyFailure(err)}
+	}
+	if tool == hoursTool {
+		return renderHours(lang, points, opts.hours), nil
 	}
 	return renderHistory(lang, tool, points, opts.showLabels, canDisplay), nil
 }

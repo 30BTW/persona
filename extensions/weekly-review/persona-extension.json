@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "weekly-review",
   "name": "Weekly review",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "icon": "assets/icon.png",
   "description": "Review your last seven days: what got done, what has not moved, where the work went, and when you were active, with an optional review meeting with Persona.",
   "publisher": "nwverse",
@@ -64,6 +64,103 @@
   },
   "contributes": {
     "mcp_tools": [
+      {
+        "id": "weeklyreview_hours",
+        "description": "Count the owner's messages to Persona inside and outside a personal schedule over saved weekly reviews. Use an optional second schedule to reclassify the same messages. Do not infer work duration or add overlapping weeks. No live messages or settings are read or changed.",
+        "access": "read",
+        "sensitivity": "high",
+        "external_data": true,
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "end_week": {
+              "type": "string",
+              "description": "Latest ISO week, such as 2027-W03. Defaults to the latest saved review."
+            },
+            "weeks": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 12,
+              "description": "Number of ISO weeks, including gaps. Default four."
+            },
+            "schedule": {
+              "type": "object",
+              "description": "Personal interval with start and end hours. Default 09:00–18:00 Monday to Friday.",
+              "additionalProperties": false,
+              "required": [
+                "start_hour",
+                "end_hour"
+              ],
+              "properties": {
+                "start_hour": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 23,
+                  "description": "First included local hour. For 09:00 use 9."
+                },
+                "end_hour": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 24,
+                  "description": "Exclusive end. Use 24 for midnight. An earlier hour ends on the following date."
+                },
+                "weekdays": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 7
+                  },
+                  "minItems": 1,
+                  "maxItems": 7,
+                  "uniqueItems": true,
+                  "description": "Days when each shift starts, Monday 1 through Sunday 7. Default Monday through Friday."
+                }
+              }
+            },
+            "compare_schedule": {
+              "type": "object",
+              "description": "Optional different schedule applied to the same saved activity.",
+              "additionalProperties": false,
+              "required": [
+                "start_hour",
+                "end_hour"
+              ],
+              "properties": {
+                "start_hour": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 23,
+                  "description": "First included local hour. For 09:00 use 9."
+                },
+                "end_hour": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 24,
+                  "description": "Exclusive end. Use 24 for midnight. An earlier hour ends on the following date."
+                },
+                "weekdays": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 7
+                  },
+                  "minItems": 1,
+                  "maxItems": 7,
+                  "uniqueItems": true,
+                  "description": "Days when each shift starts, Monday 1 through Sunday 7. Default Monday through Friday."
+                }
+              }
+            },
+            "show_days": {
+              "type": "boolean",
+              "description": "Add a daily breakdown for the latest selected week. Default false."
+            }
+          }
+        }
+      },
       {
         "id": "weeklyreview_projects",
         "description": "Compare project workload in saved reviews. Compare the last two weeks or specify end_week and either an earlier against week or 2–12 consecutive weeks. Counts refer to tasks worked on, not hours. Keep grouped or ambiguous names separate. Set show_projects only when the owner asks to see project names. Names stay in the optional client view.",

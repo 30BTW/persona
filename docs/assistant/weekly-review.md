@@ -56,6 +56,44 @@ different tasks. An ambiguous pair appearing twice in one list is excluded. The
 review exposes at most eight stalled items, so a missing title proves nothing about
 completion. A warning identifies incomplete coverage.
 
+### Check messages outside your chosen hours
+
+Ask Assistant “Over the last four reviews, how many messages did I send
+outside my usual hours? Compare a later start and show the last week
+by day.” This looks at messages you sent to Persona. It reads the saved
+hourly counts without opening your conversations or changing a schedule.
+
+The default interval is Monday through Friday, 09:00 to 18:00. A message
+at 09:00 is inside. One at 18:00 is outside. Choose whole hours because
+the archive has one count per local clock hour. A schedule from 22:00 to
+06:00 on Monday includes early Tuesday. A message at 01:00 Tuesday still
+counts toward Tuesday's daily total. The first morning of a review can
+belong to a shift that started the preceding evening.
+
+The report separates total messages, messages outside the interval and
+days with at least one such message. A run counts consecutive dates with
+outside activity within that review. The busiest outside hour combines
+all seven dates. The earlier clock hour wins a tie. A second schedule
+shows which counts move in each direction using the same messages. The
+comparison does not predict how changing your hours would affect behavior.
+
+Each week retains its saved local dates and cutoff. When the last day ends
+at 17:30, the 17:00 hour contains only the available part of that hour.
+Days on either side of a clock change use the counts already stored under
+those local hours. Repeated wall-clock hours cannot be split again.
+Absent, incomplete or inconsistent observations remain unavailable. The
+report never sums overlapping weeks. It uses the median outside count of
+at least two earlier periods with matching local weekdays and cutoff for
+the primary schedule. An unavailable end week stays unavailable.
+
+The `weeklyreview_hours` read accepts `end_week` and `weeks` (2–12, default
+four). The optional `schedule` and `compare_schedule` each take `start_hour`
+(0–23), `end_hour` (0–24, exclusive) and optional distinct `weekdays`
+(Monday 1 through Sunday 7, default Monday to Friday). Use 24 for midnight.
+A smaller end hour crosses midnight. Use `show_days` to include seven
+daily rows for the selected end week. No titles, projects or review
+narratives appear in the result.
+
 ### Compare projects
 
 The `weeklyreview_projects` tool compares the latest week with the previous one.

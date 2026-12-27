@@ -46,6 +46,7 @@ const (
 var trendMeasures = []measureName{completed, opened, stalled, workedOn, ownerMessages, activeDays, weekendMessages}
 
 type reviewPoint struct {
+	hours    *activityGrid
 	id       reviewID
 	version  int
 	state    string
@@ -264,6 +265,12 @@ func (p *reviewPoint) readActivity(sources []reviewSourceUse, pages map[reviewPa
 	}
 	p.measures[activeDays] = observed(n)
 	p.measures[weekendMessages] = observed(weekends)
+	// Retain only the counts that passed the full rhythm validation.
+	// Own a fixed copy, separate from the stored review and its labels.
+	p.hours = &activityGrid{}
+	for i, day := range page.Days {
+		copy(p.hours[i][:], day.Hours)
+	}
 	p.peak = peak
 }
 
