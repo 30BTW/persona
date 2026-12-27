@@ -68,8 +68,9 @@ func Run(ctx context.Context, p Program, req extwire.ExtensionDrainRequest, item
 // now replaces it, at most RestartWait. Whatever comes of it, the caller goes on: it returns why it did not finish, ""
 // when it did or was not asked. The caller holds no lock and has revoked nothing yet.
 //
-// A program that drained takes no more work until it is told to resume, so the caller must be sure that p is stopped
-// then: by itself, or by whoever takes p over meanwhile.
+// A program that drained takes no more work until it is told to resume, so p must be stopped then, by the caller or by
+// whoever takes p over meanwhile. An extension whose program the caller may keep after all, because something else it
+// does first can fail, must therefore not declare writer_drain: it is not asked, and nothing here knows it by name.
 func BeforeRestart(ctx context.Context, p Program, started, now *extension.Extension) string {
 	if !mayFinish(started, now) {
 		return ""

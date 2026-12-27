@@ -2,6 +2,7 @@ package recordingext
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -67,6 +68,58 @@ func TestARecordingDeletedWhileItsJobOpensSendsNoAudio(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An upload that was stored before the deletion ends after it. What is stored says the recording is gone, so neither the
+// frame whose job is being opened nor the one behind it is sent; uploaded again, the recording is transcribed again.
+func TestALateUploadDoesNotReviveADeletedRecording(t *testing.T) {
+	host, speech := newCaptureHost(t), newSpeechHost(t)
+	speech.opening = make(chan chan struct{}, 8)
+	app := host.start(t)
+	upload(t, app, botMeeting, phoneSays(1))
+	var frames sync.WaitGroup
+	frames.Go(func() { hear(app, 0) })
+	open := <-speech.opening
+	frames.Go(func() { hear(app, 1) })
+	host.mu.Lock()
+	stored := host.recs[botMeeting]
+	delete(host.recs, botMeeting)
+	host.mu.Unlock()
+	changed(t, app, botMeeting)
+	app.capture.DeviceUploaded(t.Context(), botMeeting) // the end of the upload
+	go func() {
+		for close(open); ; close(open) { // a job more than the first is a failure, seen by its audio
+			select {
+			case open = <-speech.opening:
+			case <-t.Context().Done():
+				return
+			}
+		}
+	}()
+	frames.Wait()
+	heard := func() int {
+		speech.mu.Lock()
+		defer speech.mu.Unlock()
+		return speech.audio
+	}
+	select {
+	case job := <-speech.jobs:
+		select {
+		case <-job.gone:
+		case <-time.After(2 * time.Second):
+			t.Error("a job of the deleted recording is open")
+		}
+	case <-time.After(100 * time.Millisecond):
+	}
+	if n := heard(); n != 0 {
+		t.Fatalf("%d frames of the deleted recording were sent", n)
+	}
+	host.mu.Lock()
+	host.recs[botMeeting] = stored
+	host.mu.Unlock()
+	upload(t, app, botMeeting, phoneSays(2))
+	at := 2
+	waitUntil(t, 10*time.Second, "its audio once it was uploaded again", func() bool { hear(app, at); at++; return heard() > 0 })
 }
 
 // A change of a recording that nothing sends the audio of costs no look at it.

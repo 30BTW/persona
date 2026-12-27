@@ -1255,7 +1255,7 @@ func (ps *extensions) reconcileRuntime(ctx context.Context, id string, rollbackF
 		defer h.imessageSettingsMu.unlock()
 		if err := h.retireIMessage(ps.runtimeContext(ctx)); err != nil {
 			ps.logf("imessage: retiring reader: %v", err)
-			return nil, nil
+			return nil, nil // its program stays: it must not declare writer_drain (procdrain.BeforeRestart)
 		}
 		defer h.applyIMessageLocked()
 	}

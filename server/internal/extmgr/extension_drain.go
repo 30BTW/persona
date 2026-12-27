@@ -74,14 +74,14 @@ func (h *Manager) DrainExtensions(ctx context.Context, req ExtensionDrainRequest
 }
 
 // finishBeforeRestart lets extension id's program finish before apply replaces it (procdrain.BeforeRestart), with no lock
-// held and nothing revoked. It asks only a program the apply is sure to stop: an apply over old stops old alone, iMessage
-// keeps its own when its reader cannot be retired, and a package replacement or a restore stops the one it holds.
+// held and nothing revoked. It asks only a program that is sure to be stopped then: an apply over old stops old alone,
+// and a package replacement or a restore stops the one it holds.
 func (ps *extensions) finishBeforeRestart(ctx context.Context, id string, old *hubExtension) {
 	ps.mu.Lock()
 	hp, held := ps.byID[id], ps.packageSwaps[id] != nil // a hold always names the revision it is for
 	ps.mu.Unlock()
 	if hp == nil || hp.proc == nil || held || ps.reg == nil || old != nil && (hp != old || ctx.Err() != nil) ||
-		id == imessageExtensionID || ps.upgradeBackups.restoring(ps.reg.StorageKeyOf(id)) {
+		ps.upgradeBackups.restoring(ps.reg.StorageKeyOf(id)) {
 		return
 	}
 	if why := procdrain.BeforeRestart(ps.runtimeContext(ctx), hp.proc, hp.started, ps.reg.SnapshotExact(id)); why != "" {

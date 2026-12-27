@@ -157,8 +157,8 @@ func TestIMessageManifestAvoidsLegacyConnectorPath(t *testing.T) {
 	needsIMessageModule(t)
 	h := imessageHub(t, newExtensionStore(), "")
 	m := h.imessageRow().Full
-	if m == nil {
-		t.Fatal("expected imessage manifest")
+	if m == nil || m.WriterDrainRequired() { // its program may stay when its reader cannot be retired (reconcileRuntime)
+		t.Fatal("expected imessage manifest, without writer_drain")
 	}
 	if strings.Contains(m.Description, "设置 › 连接器 › 信息") {
 		t.Fatalf("manifest description still hardcodes legacy path: %q", m.Description)
