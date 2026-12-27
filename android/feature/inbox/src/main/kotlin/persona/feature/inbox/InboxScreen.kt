@@ -108,10 +108,6 @@ fun InboxScreen(
     val preferenceWrites = remember(repository) { kotlinx.coroutines.sync.Mutex() }
     val historyManager = assistant.id.takeIf { assistant.roster?.isMulti == true }.orEmpty()
     val activeWaitingIds = remember(snapshot.interactions) { snapshot.interactions.mapTo(HashSet()) { it.id } }
-    val historyState = rememberInboxHistoryState(
-        repository, historyApi, historyManager, assistant.roster?.defaultId, activeTab, activeWaitingIds,
-        historyFocusState, historyFocusTokenState, landedFocusTokenState, focusedEntryState,
-    )
     fun filter(value: InboxPreferences) {
         // Search text appearing sets the choice aside and shows All; cleared (typed away or by Clear filters), it comes back.
         val nextQuery = value.query.takeIf { showSearch }.orEmpty()
@@ -142,8 +138,8 @@ fun InboxScreen(
         val to = landing?.take() ?: return@LaunchedEffect
         if (to == InboxLanding.ENTERED) {
             activeTab = InboxTab.Inbox
-            historyState.focus = null
-            historyState.focusedEntryId = null
+            historyFocusState.value = null
+            focusedEntryState.value = null
             barChosen = ""
             barSaved = ""
             return@LaunchedEffect
@@ -202,10 +198,15 @@ fun InboxScreen(
         val request = landing?.takeHistory() ?: return@LaunchedEffect
         endSelection()
         activeTab = InboxTab.History
-        historyState.focus = request.focus
-        historyState.focusToken = request.token
-        historyState.focusedEntryId = null
+        historyFocusState.value = request.focus
+        historyFocusTokenState.value = request.token
+        focusedEntryState.value = null
     }
+    // After the effect above: taking a request clears the highlight, so the history's own effect has to land it later.
+    val historyState = rememberInboxHistoryState(
+        repository, historyApi, historyManager, assistant.roster?.defaultId, activeTab, activeWaitingIds,
+        historyFocusState, historyFocusTokenState, landedFocusTokenState, focusedEntryState,
+    )
     // Picked rows are the assistant's whose inbox showed them: another assistant ends the selection, so nothing it no
     // longer shows is acted on.
     var selectionOf by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(assistant.id) }

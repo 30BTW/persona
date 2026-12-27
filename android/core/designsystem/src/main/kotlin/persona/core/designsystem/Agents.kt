@@ -969,7 +969,8 @@ private fun rowFactsText(facts: List<RowFact>): AnnotatedString {
 @Composable
 private fun RowMetadata(note: RowNote?, facts: List<RowFact>, indent: Dp, modifier: Modifier = Modifier) {
     val palette = PersonaTheme.palette
-    val textStyle = PersonaTheme.type.caption.copy(fontWeight = FontWeight.Normal)
+    // A packed single line, so no caption tracking: it would cut the last fact on a phone.
+    val textStyle = PersonaTheme.type.caption.copy(fontWeight = FontWeight.Normal, letterSpacing = TypeTracking.label)
     val factsLine = rowFactsText(facts)
     val value = note?.let { rollingText(it.fields.map { field -> field.text() }.filter(String::isNotEmpty).joinToString("   ")) }
     Layout(
