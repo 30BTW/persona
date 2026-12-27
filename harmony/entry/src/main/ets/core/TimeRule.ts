@@ -112,10 +112,13 @@ export const CLOCK_TIME_EXCEPTION_KINDS: readonly TimeRuleClockExceptionKind[] =
   'inbox_processing_chain'
 ];
 
+/** Maximum magnitude of an ECMAScript representable Date timestamp (±8.64e15 ms). */
+const MAX_DATE_MS: number = 8_640_000_000_000_000;
+
 /** Parse ISO-8601 string or epoch milliseconds into finite UTC epoch milliseconds. */
 export function parseTimeMs(value: string | number | undefined | null): number {
   if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : Number.NaN;
+    return Number.isFinite(value) && Math.abs(value) <= MAX_DATE_MS ? value : Number.NaN;
   }
   if (typeof value !== 'string') return Number.NaN;
   const trimmed = value.trim();
@@ -156,6 +159,7 @@ export function calendarDayInZone(isoOrMs: string | number, timeZone?: string): 
   const ms = parseTimeMs(isoOrMs);
   if (!Number.isFinite(ms)) return null;
   const date = new Date(ms);
+  if (!Number.isFinite(date.getTime())) return null;
   try {
     const parts = getDayFormatter(timeZone).formatToParts(date);
     let year = 0;
