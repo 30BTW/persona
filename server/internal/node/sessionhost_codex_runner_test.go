@@ -63,6 +63,15 @@ func TestFakeCodexHandoverAppServer(t *testing.T) {
 	if err != nil {
 		exitNodeTest(2)
 	}
+	// Synthetic persistent queue for Send-now handover tests; delete fails once
+	// per process so the first removal can be uncertain and a retry succeeds.
+	var queue []map[string]any
+	if raw := os.Getenv("PERSONA_FAKE_CODEX_QUEUE"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &queue); err != nil {
+			exitNodeTest(2)
+		}
+	}
+	deleteAttempts := 0
 	say := func(m map[string]any) {
 		m["jsonrpc"] = "2.0"
 		b, _ := json.Marshal(m)
@@ -76,6 +85,7 @@ func TestFakeCodexHandoverAppServer(t *testing.T) {
 		var m struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
 		}
 		if json.Unmarshal(line, &m) != nil || len(m.ID) == 0 {
 			continue // a notification of the node's
@@ -93,6 +103,27 @@ func TestFakeCodexHandoverAppServer(t *testing.T) {
 			result["thread"] = map[string]any{"id": thread}
 		case "turn/start":
 			result["turn"] = map[string]any{"id": "turn-1", "status": "inProgress"}
+		case "thread/queue/list":
+			result["data"] = queue
+		case "thread/queue/delete":
+			var p struct {
+				ID string `json:"queuedSubmissionId"`
+			}
+			_ = json.Unmarshal(m.Params, &p)
+			deleteAttempts++
+			if deleteAttempts == 1 {
+				say(map[string]any{"id": m.ID, "error": map[string]any{"code": -32000, "message": "connection closed before delete"}})
+				continue
+			}
+			for i, e := range queue {
+				if e["id"] == p.ID {
+					queue = append(queue[:i], queue[i+1:]...)
+					break
+				}
+			}
+			result["deleted"] = true
+		case "turn/steer":
+			result["turnId"] = "turn-1"
 		}
 		say(map[string]any{"id": m.ID, "result": result})
 		if m.Method == "turn/start" {
