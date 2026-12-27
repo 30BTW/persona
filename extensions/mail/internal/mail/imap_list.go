@@ -89,7 +89,13 @@ func (s *IMAP) ListMessages(ctx context.Context, opts ListOptions) (*ListResult,
 		if all[i].Date != all[j].Date {
 			return all[i].Date > all[j].Date // RFC3339 sorts lexicographically
 		}
-		return all[i].UID > all[j].UID
+		if all[i].UID != all[j].UID {
+			return all[i].UID > all[j].UID
+		}
+		if all[i].AccountID != all[j].AccountID {
+			return all[i].AccountID < all[j].AccountID
+		}
+		return all[i].Mailbox < all[j].Mailbox
 	})
 	if len(all) > limit {
 		all = all[:limit]
@@ -119,8 +125,12 @@ func (s *IMAP) searchUIDs(ctx context.Context, c *imapclient.Client, a *MailAcco
 	if query != "" && a.Provider == ProviderGmail {
 		// Gmail query syntax needs X-GM-RAW, which the IMAP client library
 		// cannot express; use a short-lived raw connection.
-		if uids, err := s.GmailSearch(ctx, a, mailbox, query, beforeUID); err == nil {
+		uids, err := s.GmailSearch(ctx, a, mailbox, query, beforeUID)
+		if err == nil {
 			return uidSearch{uids: uids}, nil
+		}
+		if ctx.Err() != nil {
+			return uidSearch{}, ctx.Err()
 		}
 		s.host.Logf("mail: X-GM-RAW search failed, falling back to TEXT search")
 	}
@@ -288,7 +298,9 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 			return FailedAt("select "+mailbox, err)
 		}
 		if res == nil || res.UIDValidity != sel.UIDValidity {
-			found, err := s.searchUIDs(ctx, c, a, mailbox, beforeUID, query, limit+1, started)
+			searchCtx, cancelSearch := context.WithDeadline(ctx, deadline)
+			found, err := s.searchUIDs(searchCtx, c, a, mailbox, beforeUID, query, limit+1, started)
+			cancelSearch()
 			if err != nil {
 				return FailedAt("search", err)
 			}
