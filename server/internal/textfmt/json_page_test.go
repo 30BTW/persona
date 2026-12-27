@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"pgregory.net/rapid"
 )
 
 type bytePageEnvelope struct {
@@ -160,4 +162,145 @@ func TestJSONBytePageHonorsOffsetOnSmallText(t *testing.T) {
 	if !last.Complete || last.Data != "" || last.NextOffset != len(text) {
 		t.Fatalf("bad end page: %+v", last)
 	}
+}
+
+type fullBytePageEnvelope struct {
+	Format     string `json:"format"`
+	Tool       string `json:"tool"`
+	Key        string `json:"key"`
+	Offset     int    `json:"offset"`
+	NextOffset int    `json:"next_offset"`
+	TotalBytes int    `json:"total_bytes"`
+	Complete   bool   `json:"complete"`
+	Data       string `json:"data"`
+	Notice     string `json:"notice"`
+}
+
+func TestJSONBytePageKeepsMetadataOnCompleteShortTail(t *testing.T) {
+	text := `{"v":"` + strings.Repeat("a", 300) + `"}`
+	// Final tail is shorter than jsonBytePageMinPayload (256), but fits completely with full metadata.
+	tailOffset := len(text) - 50
+	raw := JSONBytePage(text, tailOffset, 4096, "persona_settings", "appearance.ui_placements")
+	var page fullBytePageEnvelope
+	if err := json.Unmarshal([]byte(raw), &page); err != nil {
+		t.Fatalf("tail page invalid JSON: %v\n%s", err, raw)
+	}
+	if !page.Complete || page.Offset != tailOffset || page.NextOffset != len(text) || page.Data != text[tailOffset:] {
+		t.Fatalf("unexpected tail page slice: %+v", page)
+	}
+	if page.Tool != "persona_settings" || page.Key != "appearance.ui_placements" || page.Notice == "" {
+		t.Fatalf("metadata dropped on complete short tail: tool=%q key=%q notice=%q", page.Tool, page.Key, page.Notice)
+	}
+
+	// Past-the-end continuation also retains metadata when it fits.
+	endRaw := JSONBytePage(text, len(text), 4096, "persona_settings", "appearance.ui_placements")
+	var endPage fullBytePageEnvelope
+	if err := json.Unmarshal([]byte(endRaw), &endPage); err != nil {
+		t.Fatalf("end page invalid JSON: %v\n%s", err, endRaw)
+	}
+	if !endPage.Complete || endPage.Data != "" || endPage.Tool != "persona_settings" || endPage.Key != "appearance.ui_placements" || endPage.Notice == "" {
+		t.Fatalf("metadata dropped on empty end page: %+v", endPage)
+	}
+
+	// When notice does not fit with the complete tail but tool+key does, keep tool+key rather than stripping all metadata.
+	withMetaOnly := len(marshalJSONBytePage(text, tailOffset, len(text), len(text), jsonBytePageMeta{
+		notice: false, tool: "persona_settings", key: "appearance.ui_placements",
+	}))
+	tightRaw := JSONBytePage(text, tailOffset, withMetaOnly, "persona_settings", "appearance.ui_placements")
+	var tight fullBytePageEnvelope
+	if err := json.Unmarshal([]byte(tightRaw), &tight); err != nil {
+		t.Fatalf("tight tail page invalid JSON: %v\n%s", err, tightRaw)
+	}
+	if !tight.Complete || tight.Data != text[tailOffset:] || tight.Tool != "persona_settings" || tight.Key != "appearance.ui_placements" || tight.Notice != "" {
+		t.Fatalf("expected tool+key preserved without notice on tight cap %d, got %+v", withMetaOnly, tight)
+	}
+}
+
+func TestJSONBytePageNeverEmitsNonAdvancingIncompletePage(t *testing.T) {
+	// Multibyte / escaped runes make the first rune cost 3–6 JSON bytes beyond the empty envelope skeleton.
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"cjk", `{"s":"` + strings.Repeat("色", 100) + `"}`},
+		{"escaped control", `"` + strings.Repeat(`\u0000`, 50) + `"`},
+		{"ascii", `{"s":"` + strings.Repeat("x", 300) + `"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for maxBytes := 2; maxBytes <= 220; maxBytes++ {
+				raw := JSONBytePage(tc.text, 0, maxBytes, "persona_settings", "appearance.ui_placements")
+				if !json.Valid([]byte(raw)) {
+					t.Fatalf("cap %d produced invalid JSON: %q", maxBytes, raw)
+				}
+				if len(raw) > maxBytes {
+					t.Fatalf("cap %d exceeded budget (%d bytes): %q", maxBytes, len(raw), raw)
+				}
+				if raw == "{}" {
+					continue
+				}
+				var page fullBytePageEnvelope
+				if err := json.Unmarshal([]byte(raw), &page); err != nil {
+					t.Fatalf("cap %d unmarshal: %v", maxBytes, err)
+				}
+				if page.Format == jsonBytePageFormat && !page.Complete && page.NextOffset <= page.Offset {
+					t.Fatalf("cap %d emitted non-advancing incomplete page: %+v", maxBytes, page)
+				}
+			}
+		})
+	}
+}
+
+func TestRapidJSONBytePageProgressAndMetadata(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		body := rapid.StringOf(rapid.SampledFrom([]rune{'a', 'b', '"', '\\', '\n', '色', 'é', '\x01'})).Draw(rt, "body")
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			rt.Fatal(err)
+		}
+		text := string(encoded)
+		offset := rapid.IntRange(-4, len(text)+4).Draw(rt, "offset")
+		maxBytes := rapid.IntRange(2, 2048).Draw(rt, "maxBytes")
+		label := rapid.SampledFrom([]string{"", "persona_settings"}).Draw(rt, "label")
+		key := rapid.SampledFrom([]string{"", "appearance.ui_placements"}).Draw(rt, "key")
+
+		raw := JSONBytePage(text, offset, maxBytes, label, key)
+		if !utf8.ValidString(raw) || !json.Valid([]byte(raw)) {
+			rt.Fatalf("invalid UTF-8/JSON for offset=%d cap=%d: %q", offset, maxBytes, raw)
+		}
+		if len(raw) > maxBytes {
+			rt.Fatalf("exceeded maxBytes=%d: got %d bytes", maxBytes, len(raw))
+		}
+		if raw == text || raw == "{}" {
+			return
+		}
+		var page fullBytePageEnvelope
+		if err := json.Unmarshal([]byte(raw), &page); err != nil {
+			rt.Fatalf("unmarshal envelope: %v", err)
+		}
+		if page.Format != jsonBytePageFormat {
+			rt.Fatalf("unexpected format %q", page.Format)
+		}
+		if page.TotalBytes != len(text) {
+			rt.Fatalf("total_bytes=%d, want %d", page.TotalBytes, len(text))
+		}
+		if page.Offset < 0 || page.NextOffset < page.Offset || page.NextOffset > len(text) {
+			rt.Fatalf("invalid bounds [%d,%d) for total=%d", page.Offset, page.NextOffset, len(text))
+		}
+		if page.Data != text[page.Offset:page.NextOffset] {
+			rt.Fatalf("data mismatch for [%d,%d)", page.Offset, page.NextOffset)
+		}
+		if !page.Complete && page.NextOffset <= page.Offset {
+			rt.Fatalf("non-advancing incomplete page at offset=%d cap=%d: %+v", offset, maxBytes, page)
+		}
+		if page.Complete {
+			fullWithMeta := marshalJSONBytePage(text, page.Offset, len(text), len(text), jsonBytePageMeta{
+				notice: true, tool: label, key: key,
+			})
+			if len(fullWithMeta) <= maxBytes {
+				if page.Tool != label || page.Key != key || page.Notice == "" {
+					rt.Fatalf("complete page dropped metadata even though full envelope (%d bytes) fits cap %d: %+v", len(fullWithMeta), maxBytes, page)
+				}
+			}
+		}
+	})
 }

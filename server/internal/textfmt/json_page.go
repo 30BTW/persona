@@ -123,9 +123,11 @@ func JSONBytePage(text string, offset, maxBytes int, label, key string) string {
 				hi = mid - 1
 			}
 		}
-		// Keep the guidance only when a useful chunk still fits; otherwise the
-		// next candidate (shorter envelope) carries more payload.
-		if best-offset >= jsonBytePageMinPayload || meta == candidates[len(candidates)-1] {
+		// Keep the metadata when all remaining bytes already fit or a useful chunk fits;
+		// otherwise a shorter envelope carries more payload. When bytes remain and even the
+		// minimal envelope cannot advance past offset, fall through to "{}" instead of
+		// emitting a non-advancing incomplete page.
+		if best == total || best-offset >= jsonBytePageMinPayload || (meta == candidates[len(candidates)-1] && best > offset) {
 			return marshalJSONBytePage(text, offset, best, total, meta)
 		}
 	}
