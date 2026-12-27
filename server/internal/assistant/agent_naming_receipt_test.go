@@ -26,8 +26,7 @@ import (
 const receiptArgs = `{"machine":"mac","session_id":"target-agent","since":"2026-11-14T08:35:48.209Z","before":"2026-11-14T08:44:17.085Z"}`
 const originalAutonameArgs = `{"machine":"mac","session_id":"target-agent"}`
 
-// receiptStore is the receipt tests' fleet store (store): it counts the card pages read (cards) and every write
-// (writes), and page, when set, answers the card pages instead.
+// receiptStore is the receipt tests' fleet store (store): it counts card pages read (cards) and writes, and page answers card pages instead.
 type receiptStore struct {
 	store  *fleetOver
 	cards  int
@@ -82,6 +81,7 @@ func newReceiptFleetTest(t *testing.T, st *receiptStore) *fleetTest {
 	d := newFleetDevs()
 	d.add("mac", "Mac")
 	s := New(Options{Hub: f, Store: func() Store { return st.store }, Logf: testLogf(t), Devices: d})
+	s.agentPrefs().LoadSnoozes(context.Background()) // warm before any list is set, as fleetStart does; its late retry would republish mid-read
 	return &fleetTest{t: t, s: s, d: d, f: f, st: st.store.fleetMem}
 }
 

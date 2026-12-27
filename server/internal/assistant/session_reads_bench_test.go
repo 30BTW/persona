@@ -26,9 +26,8 @@ import (
 
 var updateReads = flag.Bool("update-session-reads", false, "rewrite testdata/session_reads_apps_list.json")
 
-// readsFleet is a manager whose machine "mac" lists n sessions (the last one session-<n-1>), half of them in a pane,
-// none working, none touched for two days, and has archived records more sessions the node no longer lists, as the
-// automatic archive leaves them (3 idle days; never removed).
+// readsFleet is a manager whose machine "mac" lists n sessions (the last one session-<n-1>), half in a pane, none
+// working or touched for two days, plus archived records for sessions the node no longer lists (3 idle days; never removed).
 func readsFleet(tb testing.TB, n, records int) *Service {
 	tb.Helper()
 	d := newFleetDevs()
@@ -39,6 +38,7 @@ func readsFleet(tb testing.TB, n, records int) *Service {
 	f.hello.Assistant.Machines = []string{"mac"}
 	f.devices = []Device{{ID: "mac", Home: "/home/u", Reachable: true}}
 	s := New(Options{Hub: f, Store: func() Store { return st }, Devices: d, Logf: func(string, ...any) {}})
+	s.agentPrefs().LoadSnoozes(context.Background()) // before the first setSessions decorates: its retry would otherwise publish the list mid-read
 	old := time.Now().Add(-48 * time.Hour).UTC()
 	list := make([]proto.Session, n)
 	for i := range list {
