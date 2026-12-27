@@ -105,20 +105,19 @@ private class DirectionDetailController {
     var endedTasks by mutableStateOf<List<DirectionEndedTask>>(emptyList())
     var hasMoreEnded by mutableStateOf(false)
     var loadingMoreEnded by mutableStateOf(false)
-    var movingSession by mutableStateOf(false)
+    var removingSession by mutableStateOf(false)
     var writeForbidden by mutableStateOf(false)
     var showRenameSheet by mutableStateOf(false)
     var showNotesSheet by mutableStateOf(false)
     var actionSession by mutableStateOf<DirectionFiledSession?>(null)
-    var moveSession by mutableStateOf<DirectionFiledSession?>(null)
 }
 
 /**
  * Direction detail page showing direction metadata & notes, full active and collapsible completed tasks,
- * filed sessions (`direction_sessions`) with move/remove + Undo, and external source bindings.
+ * legacy filed sessions (`direction_sessions`) with read/remove + Undo, and external source bindings.
  *
  * Aligned with Web `DirectionDetail.tsx`, `DirectionFiledSessionsCard.tsx`, `DirectionNotes.tsx`,
- * `MoveToDirectionDialog.tsx`, and the completed-tasks direction overview in #31275.
+ * and the completed-tasks direction overview in #31275.
  */
 @Composable
 internal fun DirectionDetailPage(
@@ -173,8 +172,8 @@ internal fun DirectionDetailPage(
         rememberExternalSourceConnectionsState(api, "direction", directionId)
     } else null
 
-    val performMove: (DirectionFiledSession, String, String?) -> Unit = { session, target, targetName ->
-        executeSessionMove(
+    val performRemove: (DirectionFiledSession) -> Unit = { session ->
+        executeSessionRemove(
             api = api,
             scope = scope,
             res = res,
@@ -182,8 +181,6 @@ internal fun DirectionDetailPage(
             state = state,
             directionId = directionId,
             session = session,
-            target = target,
-            targetName = targetName,
             onDirectionChanged = onDirectionChanged,
         )
     }
@@ -305,7 +302,7 @@ internal fun DirectionDetailPage(
         connectionsState = connectionsState,
         onBindingsChanged = onBindingsChanged,
         onDirectionChanged = onDirectionChanged,
-        onMoveSession = performMove,
+        onRemoveSession = performRemove,
     )
 }
 
@@ -394,7 +391,7 @@ private fun loadMoreEndedTasks(
     }
 }
 
-private fun executeSessionMove(
+private fun executeSessionRemove(
     api: ExternalSourcesApi,
     scope: CoroutineScope,
     res: Resources,
@@ -402,32 +399,20 @@ private fun executeSessionMove(
     state: DirectionDetailController,
     directionId: String,
     session: DirectionFiledSession,
-    target: String,
-    targetName: String?,
     onDirectionChanged: (() -> Unit)?,
 ) {
-    if (state.movingSession) return
+    if (state.removingSession) return
     scope.launch {
-        state.movingSession = true
+        state.removingSession = true
         try {
-            val answer = api.fileSessionToDirection(session.machineId, session.sessionId, target)
-            state.moveSession = null
+            val answer = api.fileSessionToDirection(session.machineId, session.sessionId, "")
             reloadDirectionDetailSilent(api, directionId, state)
             onDirectionChanged?.invoke()
 
             if (!answer.changed) {
-                val msg = if (target.isNotEmpty() && !targetName.isNullOrBlank()) {
-                    res.getString(R.string.settings_dir_sessions_already_in, targetName)
-                } else {
-                    res.getString(R.string.settings_dir_sessions_already_own)
-                }
-                toast.show(FeedbackNotice(msg, style = FeedbackStyle.Info))
+                toast.show(FeedbackNotice(res.getString(R.string.settings_dir_sessions_already_own), style = FeedbackStyle.Info))
             } else {
-                val msg = if (target.isNotEmpty() && !targetName.isNullOrBlank()) {
-                    res.getString(R.string.settings_dir_sessions_moved_to, targetName)
-                } else {
-                    res.getString(R.string.settings_dir_sessions_removed)
-                }
+                val msg = res.getString(R.string.settings_dir_sessions_removed)
                 val undo = FeedbackAction(res.getString(R.string.settings_dir_sessions_undo)) {
                     scope.launch {
                         try {
@@ -462,7 +447,6 @@ private fun executeSessionMove(
         } catch (e: Exception) {
             if (isDirectionWriteForbidden(e)) {
                 state.writeForbidden = true
-                state.moveSession = null
             }
             val errMsg = if (isDirectionSessionsUnsupported(e)) {
                 res.getString(R.string.settings_dir_sessions_not_available)
@@ -471,7 +455,7 @@ private fun executeSessionMove(
             }
             toast.show(FeedbackNotice(errMsg, style = FeedbackStyle.Error))
         } finally {
-            state.movingSession = false
+            state.removingSession = false
         }
     }
 }
@@ -790,14 +774,6 @@ private fun LazyListScope.directionFiledSessionsSection(
                     style = PersonaTheme.type.body,
                     color = PersonaTheme.palette.ink2,
                 )
-                if (!isEnded) {
-                    Spacer(Modifier.height(Tokens.Space.xs))
-                    Text(
-                        text = stringResource(R.string.settings_dir_sessions_empty_hint),
-                        style = PersonaTheme.type.caption,
-                        color = PersonaTheme.palette.ink3,
-                    )
-                }
             }
         }
         return
@@ -913,7 +889,7 @@ private fun DirectionDetailOverlays(
     connectionsState: ExternalSourceConnectionsState?,
     onBindingsChanged: (() -> Unit)?,
     onDirectionChanged: (() -> Unit)?,
-    onMoveSession: (DirectionFiledSession, String, String?) -> Unit,
+    onRemoveSession: (DirectionFiledSession) -> Unit,
 ) {
     val res = LocalResources.current
     val fallback = stringResource(R.string.settings_dir_sessions_agent_fallback)
@@ -973,21 +949,7 @@ private fun DirectionDetailOverlays(
         DirectionSessionActionsSheet(
             sessionTitle = label,
             onDismiss = { state.actionSession = null },
-            onMoveToOther = { state.moveSession = target },
-            onRemove = { onMoveSession(target, "", null) },
-        )
-    }
-
-    state.moveSession?.let { target ->
-        val label = target.title.ifBlank { target.agent.ifBlank { fallback } }
-        MoveToDirectionSheet(
-            session = target,
-            sessionTitle = label,
-            currentDirectionId = directionId,
-            directions = state.directions.orEmpty(),
-            busy = state.movingSession,
-            onDismiss = { state.moveSession = null },
-            onPick = { targetDirId, targetName -> onMoveSession(target, targetDirId, targetName) },
+            onRemove = { onRemoveSession(target) },
         )
     }
 

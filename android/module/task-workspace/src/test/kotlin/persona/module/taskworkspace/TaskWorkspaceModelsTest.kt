@@ -88,6 +88,12 @@ class TaskWorkspaceModelsTest {
                 todoIds = listOf(TodoID("t_parent"), TodoID("t_child"), TodoID("t_done")),
             ),
             TodoBoardDirectionGroup(
+                directionId = ConversationID("dir_empty_pinned"),
+                label = "Pinned chat without tasks",
+                counts = TodoBoardDirectionCounts(total = 0),
+                todoIds = emptyList(),
+            ),
+            TodoBoardDirectionGroup(
                 directionId = ConversationID(""),
                 label = "",
                 counts = TodoBoardDirectionCounts(inProgress = 1, total = 1),

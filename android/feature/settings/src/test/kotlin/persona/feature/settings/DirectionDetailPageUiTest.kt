@@ -253,7 +253,7 @@ class DirectionDetailPageUiTest {
         rule.onNodeWithTag("direction-completed-todo-done-1").assertExists()
     }
 
-    @Test fun rendersFiledSessionsOpensSessionAndSupportsMoveRemoveWithUndo() {
+    @Test fun rendersFiledSessionsOpensSessionAndSupportsRemoveWithUndo() {
         val api = FakeDirectionApi(todosList = emptyList())
         val openedSessions = mutableListOf<Triple<String, String, Boolean>>()
 
@@ -275,24 +275,22 @@ class DirectionDetailPageUiTest {
         rule.onNodeWithTag("direction-filed-session-s-2").performClick()
         assertEquals(listOf(Triple("mac-1", "s-2", true)), openedSessions)
 
-        // Open row actions -> Move to another direction -> pick dir-2 -> verify Undo restores dir-1
+        // Open row actions -> only Remove from direction (no Move to another direction) -> verify Undo restores dir-1
         rule.onNodeWithTag("direction-session-actions-s-1").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("direction-session-actions-sheet").assertExists()
-        rule.onNodeWithTag("direction-session-move-action").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithTag("move-to-direction-sheet").assertExists()
-        rule.onNodeWithTag("move-direction-choice-dir-2").performClick()
+        assertEquals(0, rule.onAllNodesWithTag("direction-session-move-action").fetchSemanticsNodes().size)
+        rule.onNodeWithTag("direction-session-remove-action").performClick()
         rule.waitForIdle()
 
-        assertEquals(listOf(Triple("mac-1", "s-1", "dir-2")), api.fileMoves)
+        assertEquals(listOf(Triple("mac-1", "s-1", "")), api.fileMoves)
         assertEquals(0, rule.onAllNodesWithTag("direction-filed-session-s-1").fetchSemanticsNodes().size)
 
         // Tap Undo in Toast to restore previous placement ("dir-1")
         rule.onNodeWithText("Undo").performClick()
         rule.waitForIdle()
         assertEquals(
-            listOf(Triple("mac-1", "s-1", "dir-2"), Triple("mac-1", "s-1", "dir-1")),
+            listOf(Triple("mac-1", "s-1", ""), Triple("mac-1", "s-1", "dir-1")),
             api.fileMoves,
         )
         rule.onNodeWithTag("direction-filed-session-s-1").assertExists()

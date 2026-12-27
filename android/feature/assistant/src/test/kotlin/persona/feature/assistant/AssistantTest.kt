@@ -232,35 +232,34 @@ class AssistantTest {
     }
 
     @Test fun theHistoryRowMenu() {
-        fun labels(leader: Boolean, live: Boolean, act: Boolean, end: Boolean) =
-            conversationActions(resources, leader, live, if (act) ({}) else null, {}, if (end) ({}) else null).map { it.label }
-        assertEquals(listOf("设为方向…", "复制会话 ID", "结束…"), labels(leader = false, live = true, act = true, end = true))
-        assertEquals(listOf("结束方向…", "复制会话 ID"), labels(leader = true, live = false, act = true, end = true))
-        assertEquals("the main conversation is no leader", listOf("复制会话 ID", "结束…"), labels(leader = false, live = true, act = false, end = true))
-        assertEquals(listOf("复制会话 ID"), labels(leader = false, live = true, act = false, end = false))
+        fun labels(leader: Boolean, live: Boolean, pin: Boolean, pinned: Boolean, end: Boolean) =
+            conversationActions(
+                resources, leader, live, {}, if (end) ({}) else null,
+                pinned = pinned, onPin = if (pin) ({}) else null,
+            ).map { it.label }
+        assertEquals(listOf("置顶", "复制会话 ID", "结束…"), labels(leader = false, live = true, pin = true, pinned = false, end = true))
+        assertEquals(listOf("取消置顶", "复制会话 ID"), labels(leader = true, live = false, pin = true, pinned = true, end = true))
+        assertEquals("the main conversation has no pin action", listOf("复制会话 ID", "结束…"), labels(leader = false, live = true, pin = false, pinned = false, end = true))
+        assertEquals(listOf("复制会话 ID"), labels(leader = false, live = true, pin = false, pinned = false, end = false))
         assertEquals(listOf("排列对话", "复制会话 ID"),
-            conversationActions(resources, false, true, null, {}, null, onArrange = {}).map { it.label })
-        assertTrue(conversationActions(resources, false, true, null, {}, {}).last().destructive)
-        // C12 (#4339, #31269): ordinary pin + direction actions, End… last, apart and red.
-        val all = conversationActions(resources, false, true, {}, {}, {}, onArchive = {}, onRename = {}, onDiagnostics = {})
-        assertEquals(listOf("设为方向…", "重命名…", "归档", "复制会话 ID", "复制诊断信息", "结束…"), all.map { it.label })
-        assertEquals(listOf(false, false, false, false, false, true), all.map { it.destructive })
-        assertTrue(all.last().separatorBefore)
-        val pinnedAndLead = conversationActions(
-            resources, leader = false, live = true, onLeader = {}, onCopy = {}, onEnd = {},
+            conversationActions(resources, false, true, {}, null, onArrange = {}).map { it.label })
+        assertTrue(conversationActions(resources, false, true, {}, {}).last().destructive)
+        // Unified instant Pin/Unpin without direction-role transitions; End… last, apart and red.
+        val all = conversationActions(
+            resources, false, true, {}, {}, onArchive = {}, onRename = {}, onDiagnostics = {},
             pinned = false, onPin = {},
         )
-        assertEquals(listOf("置顶", "设为方向…", "复制会话 ID", "结束…"), pinnedAndLead.map { it.label })
-        val directionWithConvert = conversationActions(
-            resources, leader = true, live = true, onLeader = {}, onCopy = {}, onEnd = {},
-            onEndDirectionAndPin = {},
-        )
-        assertEquals(listOf("转为普通置顶…", "结束方向…", "复制会话 ID", "结束…"), directionWithConvert.map { it.label })
+        assertEquals(listOf("置顶", "重命名…", "归档", "复制会话 ID", "复制诊断信息", "结束…"), all.map { it.label })
+        assertEquals(listOf(false, false, false, false, false, true), all.map { it.destructive })
+        assertTrue(all.last().separatorBefore)
         // Each action is the one passed for it.
         val ran = mutableListOf<String>()
-        conversationActions(resources, true, true, { ran += "direction" }, { ran += "copy" }, { ran += "end" }, onArchive = { ran += "archive" },
-            onRename = { ran += "rename" }, onDiagnostics = { ran += "diagnostics" }, onEndDirectionAndPin = { ran += "convert" }).forEach { it.onClick() }
-        assertEquals(listOf("convert", "direction", "rename", "archive", "copy", "diagnostics", "end"), ran)
+        conversationActions(
+            resources, true, true, { ran += "copy" }, { ran += "end" },
+            onArchive = { ran += "archive" }, onRename = { ran += "rename" }, onDiagnostics = { ran += "diagnostics" },
+            pinned = true, onPin = { ran += "pin" },
+        ).forEach { it.onClick() }
+        assertEquals(listOf("pin", "rename", "archive", "copy", "diagnostics", "end"), ran)
     }
 
     /** Copy diagnostics (C12): the conversation's structure, never its words. */

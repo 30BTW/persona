@@ -219,7 +219,6 @@ private fun NarrowMainChatButton(
                 resources = LocalResources.current,
                 leader = false,
                 live = main.isLive,
-                onLeader = null,
                 onCopy = onCopy,
                 onEnd = onEnd,
                 onEditTags = onEditTags,

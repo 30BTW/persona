@@ -167,14 +167,14 @@ internal fun AssistantConversationIdentityBar(
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
             ) {
                 JIcon(
-                    PersonaIcons.goal,
+                    PersonaIcons.pinned,
                     contentDescription = null,
                     size = Tokens.Size.markXS,
                     tint = badgeTint,
                     selected = true,
                 )
                 Text(
-                    stringResource(R.string.assistant_direction_badge),
+                    stringResource(R.string.assistant_pinned),
                     style = PersonaTheme.type.micro,
                     fontWeight = FontWeight.SemiBold,
                     color = badgeTint,

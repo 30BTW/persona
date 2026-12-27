@@ -122,11 +122,13 @@ class ConversationHistoryTest {
     private fun menuOf(row: Int) = rule.onAllNodesWithContentDescription("对话操作")[row].performClick()
 
     @Test fun aLongPressPreviewsTheLastMessageOverIOSsItems() {
-        show()
+        val hub = HistoryHub(main, first, second)
+        hub.assistant.value = hub.assistant.value.copy(conversationPinsSupported = true)
+        show(hub)
         rule.onNode(hasText(first.title) and hasClickAction()).performTouchInput { longClick() }
         // what it last said, as prose, and when, above the items
         rule.onNodeWithText("行程已经排好了：周五出发。").assertExists()
-        val labels = listOf("设为方向…", "重命名…", "归档", "复制会话 ID", "复制诊断信息", "结束…")
+        val labels = listOf("置顶", "重命名…", "归档", "复制会话 ID", "复制诊断信息", "结束…")
         val tops = labels.map { rule.onNode(hasText(it) and hasAnyAncestor(isDialog())).fetchSemanticsNode().boundsInRoot.top }
         assertEquals("iOS's order", tops.sorted(), tops)
         assertTrue("the preview is above the items",
@@ -388,7 +390,7 @@ class ConversationHistoryShotsTest {
                     Box(Modifier.testTag("shot").width(320.dp).height(760.dp).background(PersonaTheme.palette.background)) {
                         AssistantDrawer("", {}, ConversationGroups(main, emptyList(), listOf(inbox, trip), recent = listOf(inbox, trip)),
                             active = null, hasMain = true, onEnd = {}, onMain = {}, onOpen = {}, onInfo = {}, onNew = {},
-                            onSettings = {}, onArchive = {}, onLeader = {}, onRename = {}, onDiagnostics = {},
+                            onSettings = {}, onArchive = {}, onPin = {}, onRename = {}, onDiagnostics = {},
                             archivedCount = archivedCount, onArchived = {})
                     }
                 }

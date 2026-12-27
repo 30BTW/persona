@@ -594,7 +594,7 @@ class AssistantArchiveRaceRegressionTest {
                         AssistantDrawer(
                             query = "", onQuery = {}, groups = groups, active = main.key, hasMain = true,
                             onEnd = null, onMain = {}, onOpen = { openedChats.add(it) }, onInfo = {},
-                            onNew = {}, onSettings = {}, onArchive = { archived.add(it) }, onLeader = {},
+                            onNew = {}, onSettings = {}, onArchive = { archived.add(it) }, onPin = {},
                         )
                     }
                 }

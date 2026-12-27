@@ -131,7 +131,7 @@ internal enum class SidebarTreeMode { Pinned, Main, Conversation }
 internal fun Direction?.hasSidebarChildren(
     mode: SidebarTreeMode = SidebarTreeMode.Conversation,
     hiddenFiledKeys: Set<SessionKey> = emptySet(),
-): Boolean = this != null && (tasks.isNotEmpty() || (mode != SidebarTreeMode.Pinned && sessions.any { it.key !in hiddenFiledKeys }))
+): Boolean = this != null && tasks.isNotEmpty()
 
 /** The visible lines for an expanded home, using the task and agent order the hub supplied. */
 internal fun directionLines(
@@ -163,11 +163,6 @@ internal fun directionLines(
                     addAll(agents(task.id, task.agents, 0).spannedAt(level = 1))
                 }
             }
-        }
-        if (mode != SidebarTreeMode.Pinned) {
-            val taskAgents = direction.tasks.flatMap { it.agents }.flatMap { it.flatten() }.mapTo(HashSet()) { it.key }
-            val filed = direction.sessions.distinctBy { it.key }.filterNot { it.key in taskAgents || it.key in hiddenFiledKeys }
-            addAll(agents(direction.id, filed, depth = -1))
         }
     }.spannedAt(level = 0)
 }

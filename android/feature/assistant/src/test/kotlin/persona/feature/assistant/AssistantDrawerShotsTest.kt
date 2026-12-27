@@ -434,7 +434,7 @@ class AssistantDrawerShotsTest {
                     Box(Modifier.width(400.dp).height(1200.dp).background(PersonaTheme.palette.background)) {
                         AssistantDrawer("", {}, groups, active = active, hasMain = false,
                             onEnd = {}, onMain = {}, onOpen = { openedChats += it }, onInfo = {}, onNew = {}, onSettings = {},
-                            onArchive = {}, onRename = {}, onDiagnostics = {}, onLeader = {}, onOpenAgent = { openedAgents += it },
+                            onArchive = {}, onRename = {}, onDiagnostics = {}, onPin = {}, onOpenAgent = { openedAgents += it },
                             found = found, fullWindowSearch = !compact, shadedPlace = shadedPlace, arranger = arranger)
                     }
                 }
@@ -843,13 +843,13 @@ class AssistantDrawerShotsTest {
         val background = Session(machineId = "hub", sessionId = "bg", title = "Background supervisor", origin = "task",
             status = "working", updatedAt = minutesAgo(3), lastText = "登录页修复：三条验收标准都有证据，已验收。")
         val snapshot = persona.core.contracts.api.AssistantSnapshot(main.key, listOf(main, scheduled, background) + recent,
-            backgroundSupervisor = "bg")
+            backgroundSupervisor = "bg", conversationPinsSupported = true)
         val groups = conversationGroups(snapshot, "", ConversationWords("新对话", "接力", "接力：%s", "后台督办"))
         rule.setContent {
             PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
                 Box(Modifier.testTag("shot").width(400.dp).height(1700.dp).background(PersonaTheme.palette.background)) {
                     AssistantDrawer("", {}, groups, active = null, hasMain = true, onEnd = {}, onMain = {}, onOpen = {},
-                        onInfo = {}, onNew = {}, onSettings = {}, onArchive = {}, onLeader = {})
+                        onInfo = {}, onNew = {}, onSettings = {}, onArchive = {}, onPin = {})
                 }
             }
         }
@@ -871,14 +871,13 @@ class AssistantDrawerShotsTest {
         // background supervisor (3 minutes ago) is first (main conversation's menu lives on the header home icon).
         rule.onAllNodesWithContentDescription("对话操作")[2].performClick()
         rule.onNodeWithText("复制会话 ID").assertExists()
-        rule.onAllNodesWithText("设为方向…").assertCountEquals(0)
         rule.onAllNodesWithText("置顶").assertCountEquals(0)
         rule.onAllNodesWithText("归档").assertCountEquals(0)
         rule.onAllNodesWithText("结束…").assertCountEquals(0)
         rule.onNodeWithText("复制会话 ID").performClick()
         // any other chat there keeps its whole menu
         rule.onAllNodesWithContentDescription("对话操作")[3].performClick()
-        rule.onNodeWithText("设为方向…").assertExists()
+        rule.onNodeWithText("置顶").assertExists()
         rule.onNodeWithText("归档").assertExists()
         rule.onNodeWithText("结束…").assertExists()
     }
@@ -887,13 +886,13 @@ class AssistantDrawerShotsTest {
         val background = Session(machineId = "hub", sessionId = "bg", title = "Background supervisor", origin = "supervisor",
             status = "working", updatedAt = minutesAgo(3), lastText = "登录页修复：三条验收标准都有证据，已验收。")
         val snapshot = persona.core.contracts.api.AssistantSnapshot(main.key, listOf(main, background) + recent,
-            backgroundSupervisor = "bg", recentTaskChats = true)
+            backgroundSupervisor = "bg", recentTaskChats = true, conversationPinsSupported = true)
         val groups = conversationGroups(snapshot, "", ConversationWords("新对话", "接力", "接力：%s", "后台督办"))
         rule.setContent {
             PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
                 Box(Modifier.testTag("shot").width(400.dp).height(900.dp).background(PersonaTheme.palette.background)) {
                     AssistantDrawer("", {}, groups, active = null, hasMain = true, onEnd = {}, onMain = {}, onOpen = {},
-                        onInfo = {}, onNew = {}, onSettings = {}, onArchive = {}, onLeader = {}, onRename = {}, onEditTags = {})
+                        onInfo = {}, onNew = {}, onSettings = {}, onArchive = {}, onPin = {}, onRename = {}, onEditTags = {})
                 }
             }
         }
@@ -910,7 +909,6 @@ class AssistantDrawerShotsTest {
         showRecentBackgroundSupervisor()
         rule.onAllNodesWithContentDescription("对话操作")[0].performClick()
         rule.onNodeWithText("复制会话 ID").assertExists()
-        rule.onAllNodesWithText("设为方向…").assertCountEquals(0)
         rule.onAllNodesWithText("置顶").assertCountEquals(0)
         rule.onAllNodesWithText("归档").assertCountEquals(0)
         rule.onAllNodesWithText("重命名…").assertCountEquals(0)
@@ -919,7 +917,7 @@ class AssistantDrawerShotsTest {
         rule.onNodeWithText("复制会话 ID").performClick()
         // An ordinary Recent row keeps the same management actions.
         rule.onAllNodesWithContentDescription("对话操作")[1].performClick()
-        rule.onNodeWithText("设为方向…").assertExists()
+        rule.onNodeWithText("置顶").assertExists()
         rule.onNodeWithText("归档").assertExists()
         rule.onNodeWithText("重命名…").assertExists()
         rule.onNodeWithText("编辑标签…").assertExists()

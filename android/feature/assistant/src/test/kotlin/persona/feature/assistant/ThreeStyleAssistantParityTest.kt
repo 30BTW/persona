@@ -195,12 +195,12 @@ class ThreeStyleAssistantParityTest {
             resources = res,
             leader = false,
             live = true,
-            onLeader = {},
             onCopy = {},
             onEnd = {},
             onArchive = {},
             onRename = {},
             glass = true,
+            onPin = {},
         )
         val copy = actions.first { it.label == res.getString(R.string.assistant_copy_session_id) }
         val end = actions.first { it.label == res.getString(R.string.assistant_end_menu) }

@@ -218,9 +218,6 @@ fun AssistantSidebarContent(
     }
     var ending by remember { mutableStateOf<Pair<Session, AssistantManagement>?>(null) }
     var busy by remember { mutableStateOf(false) }
-    // Direction role transitions (Make / End / Convert to pinned) ask before the hub call (#6214, #31269).
-    var leaderConfirm by remember { mutableStateOf<DirectionActionConfirm?>(null) }
-    var directionMembership by remember(management, demo) { mutableStateOf<Session?>(null) }
     var leaderArchiveConfirm by remember(management, demo) { mutableStateOf<Session?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     fun failed(error: Exception) {
@@ -419,20 +416,6 @@ fun AssistantSidebarContent(
                 onPin = if (management != null && !demo && received.conversationPinsSupported) ({ session: Session ->
                     mutations.togglePin(session, session.sessionId in groups.pinnedIds, received.conversationPins)
                 }) else null,
-                onLeader = if (management != null && !demo) ({ session: Session ->
-                    if (received.conversationPinsOrthogonal) {
-                        directionMembership = session
-                    } else {
-                        leaderConfirm = if (session.sessionId in received.leaders) {
-                            DirectionActionConfirm.End(session)
-                        } else {
-                            DirectionActionConfirm.Make(session)
-                        }
-                    }
-                }) else null,
-                onEndDirectionAndPin = if (management != null && !demo && received.conversationPinsSupported && !received.conversationPinsOrthogonal) ({ session: Session ->
-                    leaderConfirm = DirectionActionConfirm.EndAndPin(session)
-                }) else null,
                 onRename = if (management != null && !demo) ({ session: Session -> history.renaming = session }) else null,
                 onEditTags = if (management != null && !demo) ({ session: Session -> history.editingTags = session }) else null,
                 onDiagnostics = { copy(conversationDiagnostics(it), resources.getString(R.string.assistant_diagnostics_copied)) },
@@ -475,8 +458,7 @@ fun AssistantSidebarContent(
                 navigation = sidebarNavigation?.state?.collectAsStateWithLifecycle()?.value ?: SidebarNavigationState(sidebarPrefs, sidebarEnabled = sidebarEnabled),
                 onOverview = onOverview, overviewCount = overviewCount, overviewDot = overviewDot,
                 tasksSplit = tasksSplit,
-                onHomeTerminal = onHomeTerminal,
-                orthogonalPins = received.conversationPinsOrthogonal)
+                onHomeTerminal = onHomeTerminal)
             }
             JToastHost(toast, Modifier.align(Alignment.TopCenter))
         }
@@ -532,31 +514,6 @@ fun AssistantSidebarContent(
             onEnded = { ended = ended + session.key; onRetired(session.key); ending = null },
             onDismiss = { if (!busy) ending = null }, onFailed = { failed(it) })
     }
-    DirectionActionConfirmDialog(
-        pending = leaderConfirm,
-        directionNames = received.directionNames,
-        words = words,
-        busy = false,
-        onDismiss = { leaderConfirm = null },
-        onConfirm = { action ->
-            leaderConfirm = null
-            when (action) {
-                is DirectionActionConfirm.Make, is DirectionActionConfirm.End -> mutations.setLeader(action.session, received.leaders)
-                is DirectionActionConfirm.EndAndPin -> mutations.endDirectionAndPin(action.session)
-            }
-        },
-    )
-    DirectionMembershipSheet(
-        session = directionMembership,
-        snapshot = received,
-        words = words,
-        onDismiss = { directionMembership = null },
-        onMakeDirection = { mutations.setLeader(it, received.leaders) },
-        onEndDirection = { mutations.setLeader(it, received.leaders) },
-        onFileToDirection = { session, directionId, directionName ->
-            mutations.fileToDirection(session, directionId, directionName)
-        },
-    )
     LeaderArchiveConfirmDialog(
         pending = leaderArchiveConfirm,
         snapshot = received,

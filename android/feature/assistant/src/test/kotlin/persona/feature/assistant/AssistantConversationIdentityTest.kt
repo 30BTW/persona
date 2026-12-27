@@ -274,7 +274,7 @@ class AssistantConversationIdentityTest {
         rule.waitForIdle()
         rule.onNodeWithTag("assistant-conversation-identity-bar").assertExists()
         rule.onNodeWithTag("assistant-identity-pinned-badge").assertExists()
-        rule.onNodeWithText("Direction").assertExists()
+        rule.onNodeWithText("Pinned").assertExists()
         rule.onNodeWithText("Growth").assertExists()
         assertEquals("Message Growth…", capturedPlaceholder)
         assertEquals(0.dp, capturedTopInset)

@@ -42,23 +42,16 @@
     <string name="settings_dir_discard_title">未保存の変更を破棄しますか？</string>
     <string name="settings_dir_discard_body">編集内容はまだ保存されていません。</string>
     <string name="settings_dir_discard_confirm">破棄</string>
-    <string name="settings_dir_readonly_notice">閲覧専用権限のため、方向の変更やセッション移動はできません。</string>
+    <string name="settings_dir_readonly_notice">閲覧専用権限のため、方向の変更はできません。</string>
 
     <string name="settings_dir_sessions_title">追加されたセッション</string>
-    <string name="settings_dir_sessions_ended_readonly">この方向は終了しています。閲覧のみ可能で、移動はできません。</string>
+    <string name="settings_dir_sessions_ended_readonly">この方向は終了しており、閲覧のみ可能です。</string>
     <string name="settings_dir_sessions_unavailable">追加されたセッションを読み込めませんでした。</string>
     <string name="settings_dir_sessions_empty_title">まだ追加されたセッションはありません</string>
-    <string name="settings_dir_sessions_empty_hint">チャットやエージェントのメニューから「方向へ移動」で追加できます。</string>
     <string name="settings_dir_sessions_agent_fallback">エージェント</string>
     <string name="settings_dir_sessions_source_leader">このチャットから開始</string>
     <string name="settings_dir_sessions_row_actions">「%1$s」の操作</string>
-    <string name="settings_dir_sessions_move_to_other">別の方向へ移動…</string>
     <string name="settings_dir_sessions_remove">方向から外す</string>
-    <string name="settings_dir_sessions_move_title">方向へ移動</string>
-    <string name="settings_dir_sessions_no_directions">現在の方向はまだありません。</string>
-    <string name="settings_dir_sessions_on_its_own">単独にする（方向から外す）</string>
-    <string name="settings_dir_sessions_moved_to">「%1$s」に移動しました</string>
-    <string name="settings_dir_sessions_already_in">すでに「%1$s」にあります</string>
     <string name="settings_dir_sessions_removed">方向から外しました</string>
     <string name="settings_dir_sessions_already_own">すでに単独です</string>
     <string name="settings_dir_sessions_undo">元に戻す</string>

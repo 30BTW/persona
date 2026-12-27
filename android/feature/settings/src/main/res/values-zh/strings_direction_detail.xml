@@ -42,23 +42,16 @@
     <string name="settings_dir_discard_title">放弃未保存的修改？</string>
     <string name="settings_dir_discard_body">当前编辑内容尚未保存，离开将丢失这些改动。</string>
     <string name="settings_dir_discard_confirm">放弃</string>
-    <string name="settings_dir_readonly_notice">当前为只读权限，无法修改方向信息或移动会话。</string>
+    <string name="settings_dir_readonly_notice">当前为只读权限，无法修改方向信息。</string>
 
     <string name="settings_dir_sessions_title">关联会话</string>
-    <string name="settings_dir_sessions_ended_readonly">此方向已结束，仅可查看，无法移动其中的会话。</string>
+    <string name="settings_dir_sessions_ended_readonly">此方向已结束，当前仅可查看。</string>
     <string name="settings_dir_sessions_unavailable">暂时无法读取关联会话。</string>
     <string name="settings_dir_sessions_empty_title">暂无关联会话</string>
-    <string name="settings_dir_sessions_empty_hint">可在对话或 Agent 菜单中使用「移到方向」将其添加到这里。</string>
     <string name="settings_dir_sessions_agent_fallback">Agent</string>
     <string name="settings_dir_sessions_source_leader">由此对话发起</string>
     <string name="settings_dir_sessions_row_actions">「%1$s」的操作</string>
-    <string name="settings_dir_sessions_move_to_other">移到其他方向…</string>
     <string name="settings_dir_sessions_remove">移出方向</string>
-    <string name="settings_dir_sessions_move_title">移到方向</string>
-    <string name="settings_dir_sessions_no_directions">暂无当前方向。</string>
-    <string name="settings_dir_sessions_on_its_own">不归属任何方向（移出）</string>
-    <string name="settings_dir_sessions_moved_to">已移到「%1$s」</string>
-    <string name="settings_dir_sessions_already_in">已在「%1$s」中</string>
     <string name="settings_dir_sessions_removed">已移出方向</string>
     <string name="settings_dir_sessions_already_own">已处于独立状态</string>
     <string name="settings_dir_sessions_undo">撤销</string>

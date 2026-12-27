@@ -1,13 +1,11 @@
 package persona.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,10 +22,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import persona.core.contracts.api.AssistantGovernanceBounds
-import persona.core.contracts.api.DirectionFiledSession
 import persona.core.contracts.api.DirectionNotesConflictException
 import persona.core.contracts.api.DirectionNotesResult
-import persona.core.contracts.api.ExternalDirectionInfo
 import persona.core.contracts.api.ExternalSourcesApi
 import persona.core.contracts.api.isDirectionWriteForbidden
 import persona.core.designsystem.GroupPosition
@@ -37,7 +33,6 @@ import persona.core.designsystem.JButtonSize
 import persona.core.designsystem.JCard
 import persona.core.designsystem.JDialog
 import persona.core.designsystem.JGroupItem
-import persona.core.designsystem.JIcon
 import persona.core.designsystem.JNotice
 import persona.core.designsystem.JRow
 import persona.core.designsystem.JSheet
@@ -382,12 +377,11 @@ private fun NotesConflictCard(
     }
 }
 
-/** Row action sheet for a filed session: move to another direction or remove from this direction. */
+/** Row action sheet for a legacy filed session: remove it from this direction. */
 @Composable
 internal fun DirectionSessionActionsSheet(
     sessionTitle: String,
     onDismiss: () -> Unit,
-    onMoveToOther: () -> Unit,
     onRemove: () -> Unit,
 ) {
     JSheet(
@@ -395,18 +389,7 @@ internal fun DirectionSessionActionsSheet(
         title = sessionTitle,
         modifier = Modifier.testTag("direction-session-actions-sheet"),
     ) {
-        JGroupItem(GroupPosition.of(0, 2)) {
-            JRow(
-                title = stringResource(R.string.settings_dir_sessions_move_to_other),
-                leadingIcon = PersonaIcons.folder,
-                onClick = {
-                    onDismiss()
-                    onMoveToOther()
-                },
-                modifier = Modifier.testTag("direction-session-move-action"),
-            )
-        }
-        JGroupItem(GroupPosition.of(1, 2)) {
+        JGroupItem(GroupPosition.Single) {
             JRow(
                 title = stringResource(R.string.settings_dir_sessions_remove),
                 leadingIcon = PersonaIcons.close,
@@ -419,86 +402,6 @@ internal fun DirectionSessionActionsSheet(
                 modifier = Modifier.testTag("direction-session-remove-action"),
             )
         }
-    }
-}
-
-/** Bottom sheet for picking a target direction (or removing from direction) for a filed session. */
-@Composable
-internal fun MoveToDirectionSheet(
-    session: DirectionFiledSession,
-    sessionTitle: String,
-    currentDirectionId: String,
-    directions: List<ExternalDirectionInfo>,
-    busy: Boolean,
-    onDismiss: () -> Unit,
-    onPick: (targetDirectionId: String, targetName: String?) -> Unit,
-) {
-    val activeDirections = remember(directions) { directions.filter { !it.ended && it.id.isNotBlank() } }
-    val untitled = stringResource(R.string.settings_ext_src_untitled)
-
-    JSheet(
-        onDismiss = onDismiss,
-        title = stringResource(R.string.settings_dir_sessions_move_title),
-        dismissible = !busy,
-        scrollable = true,
-        modifier = Modifier.testTag("move-to-direction-sheet"),
-    ) {
-        Text(
-            text = sessionTitle,
-            style = PersonaTheme.type.caption,
-            color = PersonaTheme.palette.ink2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(Tokens.Space.m))
-        if (activeDirections.isEmpty()) {
-            Text(
-                text = stringResource(R.string.settings_dir_sessions_no_directions),
-                style = PersonaTheme.type.body,
-                color = PersonaTheme.palette.ink3,
-                modifier = Modifier.padding(vertical = Tokens.Space.s),
-            )
-        } else {
-            Column {
-                activeDirections.forEachIndexed { index, dir ->
-                    val label = dir.displayTitle.ifBlank { untitled }
-                    val isCurrent = dir.id == currentDirectionId
-                    JGroupItem(GroupPosition.of(index, activeDirections.size)) {
-                        JRow(
-                            title = label,
-                            leadingIcon = PersonaIcons.goal,
-                            trailing = if (isCurrent) ({
-                                JIcon(PersonaIcons.done, null, tint = PersonaTheme.palette.accent, decorative = true)
-                            }) else null,
-                            chevron = false,
-                            enabled = !busy,
-                            selected = isCurrent,
-                            onClick = { onPick(dir.id, label) },
-                            modifier = Modifier.testTag("move-direction-choice-${dir.id}"),
-                        )
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(Tokens.Space.m))
-        JGroupItem(GroupPosition.Single) {
-            JRow(
-                title = stringResource(R.string.settings_dir_sessions_on_its_own),
-                leadingIcon = PersonaIcons.close,
-                chevron = false,
-                enabled = !busy,
-                onClick = { onPick("", null) },
-                modifier = Modifier.testTag("move-direction-choice-none"),
-            )
-        }
-        Spacer(Modifier.height(Tokens.Space.m))
-        JButton(
-            text = stringResource(R.string.settings_ext_src_cancel),
-            onClick = onDismiss,
-            modifier = Modifier.fillMaxWidth().testTag("move-direction-cancel"),
-            kind = JButtonKind.Secondary,
-            enabled = !busy,
-        )
     }
 }
 

@@ -126,7 +126,7 @@ class LeaderArchiveGuardTest {
                         AssistantDrawer(
                             query = "", onQuery = {}, groups = groups, active = main.key, hasMain = true,
                             onEnd = null, onMain = {}, onOpen = {}, onInfo = {}, onNew = {}, onSettings = {},
-                            onArchive = { archived += it }, onLeader = {},
+                            onArchive = { archived += it }, onPin = {},
                         )
                     }
                 }
@@ -161,7 +161,7 @@ class LeaderArchiveGuardTest {
                         AssistantDrawer(
                             query = "", onQuery = {}, groups = groups, active = main.key, hasMain = true,
                             onEnd = null, onMain = {}, onOpen = {}, onInfo = {}, onNew = {}, onSettings = {},
-                            onArchive = { archived += it }, onLeader = {}, fullWindowSearch = true,
+                            onArchive = { archived += it }, onPin = {}, fullWindowSearch = true,
                         )
                     }
                 }
@@ -214,7 +214,7 @@ class LeaderArchiveGuardTest {
                         AssistantDrawer(
                             query = "数据库迁移", onQuery = {}, groups = groups, active = main.key, hasMain = true,
                             onEnd = null, onMain = {}, onOpen = {}, onInfo = {}, onNew = {}, onSettings = {},
-                            onArchive = { archived += it }, onLeader = {}, found = found,
+                            onArchive = { archived += it }, onPin = {}, found = found,
                         )
                     }
                 }
@@ -281,10 +281,10 @@ class LeaderArchiveGuardTest {
         // Leader menu archive opens confirmation dialog and does NOT call archive API yet.
         rule.onNode(hasText("增长方向") and hasClickAction()).performTouchInput { longClick() }
         rule.onNodeWithText("归档").performClick()
-        rule.onNode(hasText("归档这个方向？") and hasAnyAncestor(isDialog())).assertExists()
+        rule.onNode(hasText("归档这个置顶对话？") and hasAnyAncestor(isDialog())).assertExists()
         rule.onNode(hasText("增长方向", substring = true) and hasAnyAncestor(isDialog())).assertExists()
-        rule.onNode(hasText("同时结束这个方向", substring = true) and hasAnyAncestor(isDialog())).assertExists()
-        rule.onNode(hasText("进行中的任务将尝试交回主对话跟进，不会关闭或删除", substring = true) and hasAnyAncestor(isDialog())).assertExists()
+        rule.onNode(hasText("同时取消置顶", substring = true) and hasAnyAncestor(isDialog())).assertExists()
+        rule.onNode(hasText("进行中的任务尝试交回主对话跟进，不会关闭或删除", substring = true) and hasAnyAncestor(isDialog())).assertExists()
         rule.onNode(hasText("取消归档", substring = true) and hasAnyAncestor(isDialog())).assertExists()
         assertEquals(emptyList<SessionKey>(), archived)
 
@@ -361,7 +361,7 @@ class LeaderArchiveGuardTest {
         // 1. Active conversation switch clears pending dialog.
         rule.onNode(hasText("增长方向") and hasClickAction()).performTouchInput { longClick() }
         rule.onNodeWithText("归档").performClick()
-        rule.onNode(hasText("归档这个方向？") and hasAnyAncestor(isDialog())).assertExists()
+        rule.onNode(hasText("归档这个置顶对话？") and hasAnyAncestor(isDialog())).assertExists()
         rule.runOnIdle { active = chat.key }
         rule.waitForIdle()
         rule.onAllNodes(isDialog()).assertCountEquals(0)
@@ -370,7 +370,7 @@ class LeaderArchiveGuardTest {
         // 2. Closing the drawer clears pending dialog.
         rule.onNode(hasText("增长方向") and hasClickAction()).performTouchInput { longClick() }
         rule.onNodeWithText("归档").performClick()
-        rule.onNode(hasText("归档这个方向？") and hasAnyAncestor(isDialog())).assertExists()
+        rule.onNode(hasText("归档这个置顶对话？") and hasAnyAncestor(isDialog())).assertExists()
         rule.runOnIdle { sidebarHost.opened.value = false }
         rule.waitForIdle()
         rule.onAllNodes(isDialog()).assertCountEquals(0)
@@ -381,7 +381,7 @@ class LeaderArchiveGuardTest {
         // 3. Unpinning externally clears pending dialog.
         rule.onNode(hasText("增长方向") and hasClickAction()).performTouchInput { longClick() }
         rule.onNodeWithText("归档").performClick()
-        rule.onNode(hasText("归档这个方向？") and hasAnyAncestor(isDialog())).assertExists()
+        rule.onNode(hasText("归档这个置顶对话？") and hasAnyAncestor(isDialog())).assertExists()
         rule.runOnIdle { snapshot = snapshot.copy(leaders = emptyList()) }
         rule.waitForIdle()
         rule.onAllNodes(isDialog()).assertCountEquals(0)
@@ -427,8 +427,8 @@ class LeaderArchiveGuardTest {
         // Menu archive on leader opens confirmation dialog; cancel calls nothing.
         rule.onAllNodesWithContentDescription("对话操作")[0].performClick()
         rule.onNodeWithText("归档").performClick()
-        rule.onNode(hasText("归档这个方向？") and hasAnyAncestor(isDialog())).assertExists()
-        rule.onNode(hasText("进行中的任务将尝试交回主对话跟进，不会关闭或删除", substring = true) and hasAnyAncestor(isDialog())).assertExists()
+        rule.onNode(hasText("归档这个置顶对话？") and hasAnyAncestor(isDialog())).assertExists()
+        rule.onNode(hasText("进行中的任务尝试交回主对话跟进，不会关闭或删除", substring = true) and hasAnyAncestor(isDialog())).assertExists()
         rule.onNode(hasText("取消") and hasAnyAncestor(isDialog())).performClick()
         rule.waitForIdle()
         assertEquals(emptyList<SessionKey>(), hub.archived)
@@ -474,7 +474,7 @@ class LeaderArchiveGuardTest {
                             AssistantDrawer(
                                 query = "", onQuery = {}, groups = groups, active = main.key, hasMain = true,
                                 onEnd = null, onMain = {}, onOpen = {}, onInfo = {}, onNew = {}, onSettings = {},
-                                onArchive = { archived += it }, onLeader = {},
+                                onArchive = { archived += it }, onPin = {},
                             )
                         },
                     ) {

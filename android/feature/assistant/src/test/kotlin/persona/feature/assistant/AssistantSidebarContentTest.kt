@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -553,14 +554,17 @@ class AssistantSidebarContentTest {
         rule.onAllNodesWithText("定时日报").assertCountEquals(1)
         rule.onAllNodesWithText("周末出行").assertCountEquals(1)
 
-        // Pure directionLines deduplication hides pinned conversation filed under a direction.
+        // Legacy filed-only direction without tasks has no sidebar tree children or disclosure arrow.
         val filedDirection = dirTree.direction("dir-1")!!
+        assertFalse(filedDirection.hasSidebarChildren())
         val visibleLines = directionLines(filedDirection, emptySet(), SidebarTreeMode.Conversation, hiddenFiledKeys = setOf(pinnedChat.key))
         assertTrue(visibleLines.isEmpty())
 
         // Ordinary chat: Pin takes effect immediately with no confirmation dialog.
         rule.onNodeWithText("周末出行").performTouchInput { longClick() }
         rule.waitForIdle()
+        rule.onAllNodesWithText("设为方向…").assertCountEquals(0)
+        rule.onAllNodesWithText("方向归属…").assertCountEquals(0)
         rule.onNode(hasText("置顶") and hasClickAction() and hasTestTag("sidebar-pinned-heading").not()).performClick()
         rule.waitUntil(5_000) { pinnedCalls == listOf(ordinary.key) }
         rule.waitForIdle()
@@ -569,23 +573,25 @@ class AssistantSidebarContentTest {
         // Pinned chat: Unpin takes effect immediately with no confirmation dialog.
         rule.onNodeWithText("每周计划").performTouchInput { longClick() }
         rule.waitForIdle()
+        rule.onAllNodesWithText("设为方向…").assertCountEquals(0)
+        rule.onAllNodesWithText("方向归属…").assertCountEquals(0)
         rule.onNode(hasText("取消置顶") and hasClickAction()).performClick()
         rule.waitUntil(5_000) { unpinnedCalls == listOf(pinnedChat.key) }
         rule.waitForIdle()
         assertEquals(listOf(pinnedChat.key), unpinnedCalls)
 
-        // Direction row offers "转为普通置顶…" and asks confirmation before calling endDirectionAndPin.
+        // Legacy direction row offers instant Pin and hides retired direction-transition entries.
         rule.onNodeWithText("产品研发").performTouchInput { longClick() }
         rule.waitForIdle()
-        rule.onNode(hasText("转为普通置顶…") and hasClickAction()).performClick()
+        rule.onAllNodesWithText("转为普通置顶…").assertCountEquals(0)
+        rule.onAllNodesWithText("结束方向…").assertCountEquals(0)
+        rule.onAllNodesWithText("方向归属…").assertCountEquals(0)
+        rule.onNode(hasText("置顶") and hasClickAction() and hasTestTag("sidebar-pinned-heading").not()).performClick()
+        rule.waitUntil(5_000) { pinnedCalls == listOf(ordinary.key, dir.key) }
         rule.waitForIdle()
-        rule.onNode(hasText("转为普通置顶？") and hasAnyAncestor(isDialog())).assertExists()
-        rule.onNode(hasText("转为普通置顶") and hasAnyAncestor(isDialog())).performClick()
-        rule.waitUntil(5_000) { convertedCalls == listOf(dir.key) }
-        rule.waitForIdle()
-        assertEquals(listOf(dir.key), convertedCalls)
+        assertEquals(emptyList<SessionKey>(), convertedCalls)
 
-        // When server does not support conversation pins, pin and convert entries are hidden while direction actions remain.
+        // When server does not support conversation pins, pin entry is hidden as well.
         rule.runOnIdle {
             snapshot = snapshot.copy(conversationPinsSupported = false, conversationPins = emptyList())
         }
@@ -594,10 +600,12 @@ class AssistantSidebarContentTest {
         rule.onNodeWithText("产品研发").performTouchInput { longClick() }
         rule.waitForIdle()
         rule.onAllNodesWithText("转为普通置顶…").assertCountEquals(0)
-        rule.onNode(hasText("结束方向…") and hasClickAction()).assertExists()
+        rule.onAllNodesWithText("结束方向…").assertCountEquals(0)
+        rule.onAllNodesWithText("方向归属…").assertCountEquals(0)
+        rule.onAllNodesWithText("置顶").assertCountEquals(0)
     }
 
-    @Test fun orthogonalPinsUnifySidebarToTwoSectionsConsolidateMenuAndFilterDirections() {
+    @Test fun unifiedPinsUseInstantPinUnpinWithoutDirectionMembershipOrFilterChip() {
         val choice = AssistantManagerChoice.current.value
         val main = Session(machineId = "hub", sessionId = "main", title = "主对话", assistant = true, status = "idle")
         val pinnedDir = Session(
@@ -640,6 +648,11 @@ class AssistantSidebarContentTest {
                             state = persona.core.contracts.DirectionTaskState.NeedsYou,
                         ),
                     ),
+                ),
+                persona.core.contracts.Direction(
+                    id = "pin-1",
+                    name = "每周计划",
+                    sessions = listOf(persona.core.contracts.DirectionAgent("hub", "chat-1", title = "周末出行", assistant = true)),
                 ),
             ),
         )
@@ -720,9 +733,8 @@ class AssistantSidebarContentTest {
         // Orthogonal mode removes standalone Directions section while keeping Pinned + Recent.
         rule.onAllNodesWithTag("sidebar-directions-heading").assertCountEquals(0)
         rule.onNodeWithTag("sidebar-pinned-heading").assertExists()
-        // The same live layout controls Pinned and Recent, independently of direction membership.
-        rule.onNodeWithTag("conversation-direction-mark-dir-1", useUnmergedTree = true).assertDoesNotExist()
-        rule.onNodeWithTag("conversation-direction-mark-dir-2", useUnmergedTree = true).assertDoesNotExist()
+
+        // Inline direction badges are retired even when legacy placement overrides exist.
         val badge = SecondaryAction.ConversationDirectionMark
         val bucket = UIPlacementBucket(UIPlacementScope("global"), badge.surface.region.id, entries = listOf(
             UIPlacementEntry(badge.id, UIPlacementBinding(hosts = listOf("android")), UIPlacementVisibility.Hidden),
@@ -733,48 +745,50 @@ class AssistantSidebarContentTest {
         placements.value = UIPlacementEditorState(
             UIPlacementSnapshot(layout, UIPlacementRecommendation("current", listOf(bucket))), UIPlacementAccess.Ready,
         )
-        rule.onNodeWithTag("conversation-direction-mark-dir-1", useUnmergedTree = true).assertExists()
-        rule.onNodeWithTag("conversation-direction-mark-dir-2", useUnmergedTree = true).assertExists()
-        rule.onNodeWithTag("conversation-direction-mark-pin-1", useUnmergedTree = true).assertDoesNotExist()
-        placements.value = UIPlacementEditorState()
+        rule.waitForIdle()
         rule.onNodeWithTag("conversation-direction-mark-dir-1", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("conversation-direction-mark-dir-2", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("conversation-direction-mark-pin-1", useUnmergedTree = true).assertDoesNotExist()
+
+        // Pinned conversation with tasks has disclosure arrow; taskless pinned conversation does not.
+        rule.onNodeWithContentDescription("产品研发 的待办").assertExists()
+        rule.onAllNodesWithContentDescription("每周计划 的待办").assertCountEquals(0)
         rule.onAllNodesWithText("产品研发").assertCountEquals(1)
         rule.onAllNodesWithText("增长实验").assertCountEquals(1)
 
-        // Direction row in Pinned can be unpinned immediately without ending supervision or showing "转为普通置顶…".
+        // Pinned row unpins immediately with no confirmation dialog and no direction-membership menu items.
         rule.onNodeWithText("产品研发").performTouchInput { longClick() }
         rule.waitForIdle()
         rule.onAllNodesWithText("转为普通置顶…").assertCountEquals(0)
-        rule.onNode(hasText("方向归属…") and hasClickAction()).assertExists()
+        rule.onAllNodesWithText("方向归属…").assertCountEquals(0)
+        rule.onAllNodesWithText("结束方向…").assertCountEquals(0)
         rule.onNode(hasText("取消置顶") and hasClickAction()).performClick()
         rule.waitUntil(5_000) { unpinnedCalls == listOf(pinnedDir.key) }
         assertTrue(endedDirections.isEmpty())
 
-        // Unpinned direction in Recent can be pinned immediately.
+        // Unpinned row pins immediately with no confirmation dialog.
         rule.onNodeWithText("增长实验").performTouchInput { longClick() }
         rule.waitForIdle()
+        rule.onAllNodesWithText("方向归属…").assertCountEquals(0)
+        rule.onAllNodesWithText("设为方向…").assertCountEquals(0)
         rule.onNode(hasText("置顶") and hasClickAction() and hasTestTag("sidebar-pinned-heading").not()).performClick()
         rule.waitUntil(5_000) { pinnedCalls == listOf(unpinnedDir.key) }
+        assertTrue(madeDirections.isEmpty())
+        assertTrue(filedCalls.isEmpty())
 
-        // Ordinary chat menu consolidates into Pin + unified "方向归属…" 3-state sheet; filing under dir-1 works.
+        // Ordinary chat menu offers only instant Pin (no Direction… sheet or Make direction…).
         rule.onNodeWithText("周末出行").performTouchInput { longClick() }
         rule.waitForIdle()
         rule.onAllNodesWithText("设为方向…").assertCountEquals(0)
-        rule.onNode(hasText("方向归属…") and hasClickAction()).performClick()
-        rule.waitForIdle()
-        rule.onNodeWithTag("direction-membership-sheet").assertExists()
-        rule.onNodeWithTag("direction-membership-file-dir-1").performClick()
-        rule.waitUntil(5_000) { filedCalls == listOf(ordinary.key to "dir-1") }
+        rule.onAllNodesWithText("方向归属…").assertCountEquals(0)
+        rule.onNode(hasText("置顶") and hasClickAction() and hasTestTag("sidebar-pinned-heading").not()).performClick()
+        rule.waitUntil(5_000) { pinnedCalls == listOf(unpinnedDir.key, ordinary.key) }
         rule.waitForIdle()
 
-        // All chats exposes "仅看方向" filter chip in orthogonal mode.
+        // All chats no longer renders the retired Directions filter chip.
         rule.onNodeWithTag("sidebar-all-chats").performClick()
         rule.waitForIdle()
-        rule.onNodeWithTag("sidebar-all-chats-directions-filter").assertExists()
-        rule.onNodeWithTag("sidebar-all-chats-directions-filter").performClick()
-        rule.waitForIdle()
-        // When Directions-only is active, direction rows are listed under All chats while ordinary non-direction chat is filtered out of All chats.
-        rule.onNodeWithTag("sidebar-all-chats-directions-filter").assertExists()
+        rule.onAllNodesWithTag("sidebar-all-chats-directions-filter").assertCountEquals(0)
     }
 
     private fun testManagement(archived: List<Session>) = object : AssistantManagement {
