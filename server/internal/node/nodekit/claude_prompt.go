@@ -2,7 +2,6 @@ package nodekit
 
 import (
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -15,9 +14,32 @@ const WindowsInlinePromptMax = 2 << 10
 // on Windows with its own file (WriteTaskInstructionFile); beside Persona's inline prompt, which comes last, it never
 // counted. Any other start keeps the launcher's arguments.
 func LauncherArgsBesidePromptFile(goos, dataDir string, launcherArgs, args []string) []string {
-	i := slices.Index(args, "--append-system-prompt-file")
-	if goos != "windows" || i < 0 || i+1 >= len(args) || !slices.Contains(args[:i], "-p") ||
-		filepath.Dir(args[i+1]) != taskInstructionDir(dataDir) {
+	if goos != "windows" {
+		return launcherArgs
+	}
+	hasPrint := false
+	promptFile := ""
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		if arg == "-p" || arg == "--print" {
+			hasPrint = true
+			continue
+		}
+		if arg == "--append-system-prompt-file" {
+			if i+1 < len(args) {
+				promptFile = args[i+1]
+				i++
+			}
+			continue
+		}
+		if path, ok := strings.CutPrefix(arg, "--append-system-prompt-file="); ok {
+			promptFile = path
+		}
+	}
+	if !hasPrint || promptFile == "" || filepath.Clean(filepath.Dir(promptFile)) != filepath.Clean(taskInstructionDir(dataDir)) {
 		return launcherArgs
 	}
 	out := make([]string, 0, len(launcherArgs))

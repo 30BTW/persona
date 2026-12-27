@@ -310,6 +310,7 @@ func LogicalLines(text string) []string {
 	var out []string
 	var cur strings.Builder
 	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSuffix(line, "\r")
 		trailing := len(line) - len(strings.TrimRight(line, `\`))
 		if trailing%2 == 1 && (cur.Len() > 0 || !strings.HasPrefix(strings.TrimSpace(line), "#")) {
 			cur.WriteString(line[:len(line)-1])
