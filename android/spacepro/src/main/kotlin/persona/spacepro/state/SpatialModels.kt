@@ -10,6 +10,7 @@ import persona.core.contracts.Interaction
 import persona.core.contracts.Item
 import persona.core.contracts.Machine
 import persona.core.contracts.MetricSample
+import persona.core.contracts.ProtocolCompatibility
 import persona.core.contracts.SecondOpinionResponse
 import persona.core.contracts.SecondOpinionStatus
 import persona.core.contracts.Session
@@ -577,6 +578,9 @@ sealed interface TranscriptRow {
         val starEligible: Boolean = false,
         val deliveryUnconfirmed: Boolean = false,
     ) : TranscriptRow
+
+    /** Only the display line can reach the timeline, search and inspector, never the model input. */
+    data class SupervisionRow(override val stableId: String, val line: String) : TranscriptRow
 
     data class ToolGroupRow(
         override val stableId: String,
@@ -2569,6 +2573,7 @@ fun projectTranscriptRows(
     for (index in sorted.indices) {
         val item = sorted[index]
         if (item.role == "user" && item.kind == "text") {
+            if (item.injected?.isSupervisionNotice() == true) continue
             val attached = collectAttachedUserPhotos(sorted, index, item.text.orEmpty())
             if (attached.count > 0 || attached.absorbedIndices.isNotEmpty()) {
                 attachedPhotosByTextIndex[index] = attached
@@ -2591,6 +2596,12 @@ fun projectTranscriptRows(
         when (item.kind) {
             "text", "notice", "recap" -> {
                 val isUser = item.role == "user"
+                val notice = item.injected
+                if (isUser && item.kind == "text" && notice?.isSupervisionNotice() == true) {
+                    flushTools()
+                    rows += TranscriptRow.SupervisionRow(item.id, ProtocolCompatibility.stripSupervisionTags(notice.line).trim())
+                    continue
+                }
                 val raw = item.text.orEmpty()
                 val shown = if (isUser && item.kind == "text") PhotoMessage.shown(raw) else null
                 val body = (shown?.text ?: raw).trim()

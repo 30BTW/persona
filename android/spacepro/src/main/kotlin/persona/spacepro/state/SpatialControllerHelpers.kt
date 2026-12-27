@@ -9,6 +9,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import persona.core.contracts.CoreText
 import persona.core.contracts.CoreTextFailure
+import persona.core.contracts.Injected
 import persona.core.contracts.Interaction
 import persona.core.contracts.Item
 import persona.core.contracts.JsonCodec
@@ -20,6 +21,7 @@ import persona.core.contracts.api.UsageDay
 import persona.core.contracts.api.hubCodedFailure
 import persona.core.domain.ServerWordedRefusalCodes
 import persona.core.domain.answer.OutboundSenderRules
+import persona.core.domain.injectedOf
 import persona.core.hub.HubError
 import persona.core.hub.HubFailure
 import persona.core.hub.PairedHub
@@ -155,15 +157,27 @@ internal object SpatialHubEndpoints {
     }
 }
 
+internal fun Injected.isSupervisionNotice(): Boolean = kind == "system" && state == "supervise"
+
 /** Pure stateless session-item merger, parity JSON decoders, and approval-receipt builders. */
 internal object SpatialParityCodecs {
+    // Parse old hub templates once on arrival, not for every previous turn on each streaming update.
+    private fun Item.withLegacySupervision(): Item {
+        if (injected != null || source != null) return this
+        val notice = injectedOf(this)?.takeIf { it.isSupervisionNotice() } ?: return this
+        return copy(injected = notice)
+    }
+
     /**
      * O(k) fast-path incremental merge when [incoming] items strictly append after [existing] with unique IDs
      * (the 99% streaming WS case); falls back to full dedupe+sort for out-of-order or updated items.
      */
     fun mergeSessionItems(existing: List<Item>, incoming: List<Item>): List<Item> {
         if (incoming.isEmpty()) return existing
-        if (existing.isEmpty() && incoming.size == 1) return incoming
+        if (existing.isEmpty() && incoming.size == 1) {
+            val item = incoming.single().withLegacySupervision()
+            return if (item === incoming[0]) incoming else listOf(item)
+        }
         if (existing.isNotEmpty()) {
             val lastExistingSeq = existing.last().seq
             var existingSorted = true
@@ -201,7 +215,7 @@ internal object SpatialParityCodecs {
                         if (noCollision) {
                             return ArrayList<Item>(existing.size + incoming.size).apply {
                                 addAll(existing)
-                                addAll(incoming)
+                                incoming.mapTo(this) { it.withLegacySupervision() }
                             }
                         }
                     }
@@ -224,11 +238,17 @@ internal object SpatialParityCodecs {
             val preservedClientMsgId = chosen.clientMsgId?.takeIf(String::isNotBlank)
                 ?: item.clientMsgId?.takeIf(String::isNotBlank)
                 ?: prev?.clientMsgId?.takeIf(String::isNotBlank)
-            merged[item.id] = if (preservedClientMsgId != null && preservedClientMsgId != chosen.clientMsgId) {
-                chosen.copy(clientMsgId = preservedClientMsgId)
+            val reconciled = if (preservedClientMsgId != null && preservedClientMsgId != chosen.clientMsgId) {
+                // A newer echo can identify the owner of an expanded legacy template. Keep the
+                // full body, but trust the echo's mark instead of a previously inferred notice.
+                val mark = if (keepExpandedPrev && chosen.injected?.isSupervisionNotice() == true) {
+                    item.injected
+                } else chosen.injected
+                chosen.copy(clientMsgId = preservedClientMsgId, injected = mark)
             } else {
                 chosen
             }
+            merged[item.id] = reconciled.withLegacySupervision()
         }
         return merged.values.sortedBy { it.seq }
     }

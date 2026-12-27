@@ -272,6 +272,9 @@ object SpatialTranscriptActionsModel {
                         SpatialSearchableSlice(rowIndex = idx, stableId = row.stableId, searchableText = it)
                     }
                 }
+                is TranscriptRow.SupervisionRow -> redactForClipboard(row.line).takeIf(String::isNotBlank)?.let {
+                    SpatialSearchableSlice(rowIndex = idx, stableId = row.stableId, searchableText = it)
+                }
                 is TranscriptRow.ToolGroupRow -> {
                     val text = row.steps.joinToString(" ") { "${it.name} ${it.detail}" }.trim()
                     val safe = redactForClipboard(text)
