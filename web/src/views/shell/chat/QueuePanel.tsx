@@ -82,6 +82,9 @@ export interface QueuePanelProps {
   resolveDownloadURL?: (path: string, options: { inline?: boolean }) => string;
   /** Controlled per-message transport feedback resolver replacing default `useMessageFeedback`. */
   getSendFeedback?: (id: string) => SendFeedback | undefined;
+  /** Reliable client message ids already rendered in the transcript. A matching own row is hidden at once, without
+   *  waiting for the next queue snapshot (#42900 follow-up). Server placeholder ids (`server:…`) are never matched. */
+  echoedIds?: ReadonlySet<string>;
   /** Explicit offline connection state replacing default `useStore((s) => s.conn === "offline")`. */
   offline?: boolean;
   /** Running shell/monitor background tasks still holding an open turn after the reply was written (#21108). */
@@ -196,6 +199,7 @@ function QueuePanelBody({
   resolveThumbURL,
   resolveDownloadURL,
   getSendFeedback,
+  echoedIds,
   offline,
   waitTasks,
   onStopWait,
@@ -284,7 +288,15 @@ function QueuePanelBody({
   const allDeferred = relayKinds.size === 1 && relayKinds.has("deferred");
   const mixedRelays = relayKinds.size > 1;
   const visibleOptimistic = withdraw?.del ? optimistic.filter((p) => p.id !== withdraw.id) : optimistic;
-  const shown = [...order.map((i) => ownRows[i]), ...visibleOptimistic.map((p): Row => ({ ...p, i: -1, own: true }))];
+  const allShown = [...order.map((i) => ownRows[i]), ...visibleOptimistic.map((p): Row => ({ ...p, i: -1, own: true }))];
+  // The transcript can echo a message before the next queue snapshot removes its row. Hide that row by its reliable
+  // client id immediately. A `server:` placeholder has no such id and is never matched by words. The real queue index
+  // `row.i` stays intact, so edits, deletes and Send now keep their server-side positions.
+  const isEchoedRow = (row: { id: string }) => Boolean(echoedIds && !row.id.startsWith("server:") && echoedIds.has(row.id));
+  const shown = allShown.filter((row) => !isEchoedRow(row));
+  // While the stale queue snapshot still contains rows already echoed, visible positions do not match full queue
+  // indexes. Reordering by those indexes could move the wrong entry; wait for the snapshot to catch up.
+  const echoHidden = shown.length < allShown.length;
   // Codex supports steering even during POST (#21867). Headless Claude can acknowledge the write
   // before command_lifecycle reports its queue. Send now checks for waiting messages itself (#4342).
   const canSend = (row: Row) => !row.unconfirmed && !sentNow.has(row.id) && (
@@ -293,9 +305,12 @@ function QueuePanelBody({
   );
   const nextInput = shown.find(canSend);
   const waiting = visibleOptimistic.filter((p) => !p.queued && !sentNow.has(p.id));
+  // The header names only rows still visible after transcript echoes removed their own row.
+  const postingRow = waiting.find((p) => p.posting && !isEchoedRow(p));
+  const waitingVisible = waiting.some((p) => !isEchoedRow(p));
+  const waitingFirst = waiting.find((p) => !isEchoedRow(p));
   const queuedCount = shown.filter((r) => (r.i >= 0 || r.queued) && !sentNow.has(r.id)).length;
   const summaryCount = queuedCount + relayedRows.length;
-  const postingRow = waiting.find((p) => p.posting);
   const pendingLabel = !postingRow ? t("chat-segmentview.processing") : getSendFeedback
     ? postingLabel(getSendFeedback(postingRow.id))
     : <DefaultPostingLabel mid={session.machine_id} sid={session.session_id} id={postingRow.id} />;
@@ -703,7 +718,7 @@ function QueuePanelBody({
     const to = e.key === "ArrowUp" ? row.i - 1 : e.key === "ArrowDown" ? row.i + 1 : e.key === "Home" ? 0 : e.key === "End" ? own - 1 : null;
     if (to === null) return;
     e.preventDefault();
-    if (locked || optimistic.length > 0) return;
+    if (locked || optimistic.length > 0 || echoHidden) return;
     const keep = e.key.startsWith("Arrow") ? moved(own, row.i, to - row.i) : movedTo(own, row.i, to);
     if (!keep) return;
     // a row moved past the fold stays in view, and its handle keeps the focus as the rows are drawn again
@@ -712,7 +727,7 @@ function QueuePanelBody({
     reorder(keep, row.id);
   };
   const startDrag = (e: React.PointerEvent<HTMLButtonElement>, row: Row) => {
-    if (e.button !== 0 || locked || dragging.current || optimistic.length > 0) return;
+    if (e.button !== 0 || locked || dragging.current || optimistic.length > 0 || echoHidden) return;
     refocus.current = null;
     // the shown own rows' middles, top to bottom: the dragged one goes after every other one above the pointer
     const mids = visible.map((r) => {
@@ -777,7 +792,7 @@ function QueuePanelBody({
       cwd={session.cwd}
       waiting={!row.queued && !sentNow.has(row.id)}
       editable={(editable || withdrawable(row)) && !sentNow.has(row.id)}
-      movable={editable && own > 1 && row.i >= 0 && !sentNow.has(row.id)}
+      movable={editable && own > 1 && row.i >= 0 && !sentNow.has(row.id) && !echoHidden}
       takesNow={takesNow && canSend(row)}
       primary={row === nextInput}
       sendNowTip={sendNowTip}
@@ -926,10 +941,10 @@ function QueuePanelBody({
               ? pendingLabel
               : paused
                 ? t("chat-queuepanel.status_paused")
-                : hasWait || session.queued_unconfirmed?.length || waiting.length
+                : hasWait || session.queued_unconfirmed?.length || waitingVisible
                   ? t("chat-queuepanel.status_short")
                   : t("chat-queuepanel.status")}
-            {waiting.length > 0 && queuedCount > 0 && !hasWait && <> · {pendingLabel}</>}
+            {waitingVisible && queuedCount > 0 && !hasWait && <> · {pendingLabel}</>}
           </span>
           {paused && (
             <>
@@ -1037,13 +1052,13 @@ function QueuePanelBody({
                 {summaryCount > 0
                   ? t("chat-queuepanel.summary", { count: summaryCount })
                   : pendingLabel}
-                {waiting.length > 0 && summaryCount > 0 && <> · {pendingLabel}</>}
+                {waitingVisible && summaryCount > 0 && <> · {pendingLabel}</>}
               </span>
-              {waiting.length > 0 ? (
+              {waitingFirst ? (
                 <QueueSendStatus
                   mid={session.machine_id}
                   sid={session.session_id}
-                  id={waiting[0].id}
+                  id={waitingFirst.id}
                   getSendFeedback={getSendFeedback}
                   offline={offline}
                 />

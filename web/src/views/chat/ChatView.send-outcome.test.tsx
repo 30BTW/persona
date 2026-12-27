@@ -512,6 +512,27 @@ describe("who keeps a message's id, a line or a page", () => {
     }
     const leaves = async () => { await row({ queued: [] }); await settled(500); };
 
+    it("hides the queued row as soon as its own id echoes in the transcript, before the queue snapshot clears", async () => {
+      await queueIt();
+      expect(host.querySelectorAll("[data-queue-row]")).toHaveLength(1);
+      // The items push arrives while Session.queued still names the same text (the observed 0.6–1.6 s overlap).
+      await words({ client_msg_id: sentId() });
+      expect(host.querySelectorAll("[data-queue-row]")).toHaveLength(0);
+      expect([...host.querySelectorAll("[data-user-bubble]")].some((el) => el.textContent?.includes(WORDS))).toBe(true);
+      // The stale queue snapshot still arrives later; hiding again stays harmless.
+      await row({ queued: [WORDS] });
+      expect(host.querySelectorAll("[data-queue-row]")).toHaveLength(0);
+    });
+
+    it("keeps the queued row when the transcript echo carries no message id, waiting for the queue snapshot", async () => {
+      await queueIt();
+      await words();
+      expect(host.querySelectorAll("[data-queue-row]")).toHaveLength(1);
+      await row({ queued: [] });
+      await settled(500);
+      expect(host.querySelectorAll("[data-queue-row]")).toHaveLength(0);
+    });
+
     it.each(["unsure", "refused", "down", "queued"] as const)("is only in the queue, and gone with its own line (%s)", async (how) => {
       await queueIt();
       await act(async () => chooseManager("other"));
