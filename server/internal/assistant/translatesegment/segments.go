@@ -177,6 +177,22 @@ func segLeaf(src []byte, n ast.Node) (segCandidate, bool) {
 		if box := segTaskBox.Find(src[start:end]); box != nil && n.Parent() != nil && n.Parent().Kind() == ast.KindListItem && n.PreviousSibling() == nil {
 			start += len(box)
 			clean = strings.TrimSpace(clean[len(strings.TrimRight(string(box), " \t")):])
+			if start < end && (src[start] == '\r' || src[start] == '\n') {
+				moved := false
+				for i := 1; i < lines.Len(); i++ {
+					if parts[i] != "" {
+						start = lines.At(i).Start
+						for start < end && (src[start] == ' ' || src[start] == '\t') {
+							start++
+						}
+						moved = true
+						break
+					}
+				}
+				if !moved {
+					return segCandidate{}, false
+				}
+			}
 		}
 	}
 	if clean == "" || end <= start {
@@ -265,8 +281,7 @@ func segMask(s string) (string, []string) {
 			if s[i+1] == '[' {
 				closer = `\]`
 			}
-			if j := strings.Index(s[i+2:], closer); j >= 0 {
-				end := i + 2 + j + 2
+			if end := closingEscapedMath(s, i+2, closer); end > 0 {
 				protect(s[i:end])
 				i = end
 				continue
@@ -393,8 +408,34 @@ func runOf(s string, i int, c byte) int {
 	return n
 }
 
+// escapedAt reports whether s[pos] is preceded by an odd number of backslashes.
+func escapedAt(s string, pos int) bool {
+	n := 0
+	for i := pos - 1; i >= 0 && s[i] == '\\'; i-- {
+		n++
+	}
+	return n%2 == 1
+}
+
+// closingEscapedMath returns the index after the next unescaped closer ("\\)" or "\\]")
+// at or after from, or 0 if none is found.
+func closingEscapedMath(s string, from int, closer string) int {
+	for pos := from; pos < len(s); {
+		j := strings.Index(s[pos:], closer)
+		if j < 0 {
+			return 0
+		}
+		at := pos + j
+		if !escapedAt(s, at) {
+			return at + len(closer)
+		}
+		pos = at + len(closer)
+	}
+	return 0
+}
+
 // closingRun is where the next run of exactly n cs at or after from starts, -1 for none. A $ run never closes after
-// a backslash.
+// an unescaped backslash.
 func closingRun(s string, from int, c byte, n int) int {
 	for i := from; i < len(s); {
 		if s[i] != c {
@@ -402,7 +443,7 @@ func closingRun(s string, from int, c byte, n int) int {
 			continue
 		}
 		m := runOf(s, i, c)
-		if m == n && !(c == '$' && s[i-1] == '\\') {
+		if m == n && !(c == '$' && escapedAt(s, i)) {
 			return i
 		}
 		i += m

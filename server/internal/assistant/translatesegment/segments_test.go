@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 )
 
 // segView is a block as a test reads it.
@@ -124,6 +126,11 @@ func TestSegMaskProtectsCodeMathAndAddresses(t *testing.T) {
 		{"Visit <https://example.com/x> or <me@example.com>", "Visit ⟦1⟧ or ⟦2⟧", []string{"<https://example.com/x>", "<me@example.com>"}},
 		{"See https://example.com/a_(b). And www.example.org!", "See ⟦1⟧. And ⟦2⟧!", []string{"https://example.com/a_(b)", "www.example.org"}},
 		{"Energy $E=mc^2$ and $$x$$ and \\(a+b\\) and \\[c\\]", "Energy ⟦1⟧ and ⟦2⟧ and ⟦3⟧ and ⟦4⟧", []string{"$E=mc^2$", "$$x$$", "\\(a+b\\)", "\\[c\\]"}},
+		{"Row break $$a \\\\$$ done", "Row break ⟦1⟧ done", []string{"$$a \\\\$$"}},
+		{"Escaped $$a \\$$ still open$$ done", "Escaped ⟦1⟧ done", []string{"$$a \\$$ still open$$"}},
+		{"Paren math \\(a \\\\) + b\\) done", "Paren math ⟦1⟧ done", []string{"\\(a \\\\) + b\\)"}},
+		{"Bracket math \\[a \\\\] + b\\] done", "Bracket math ⟦1⟧ done", []string{"\\[a \\\\] + b\\]"}},
+		{"Even slashes before close \\(a \\\\\\) done", "Even slashes before close ⟦1⟧ done", []string{"\\(a \\\\\\)"}},
 		{"It costs $5 and $10, US$5", "It costs $5 and $10, US$5", nil},
 		{"Press <kbd>Ctrl</kbd> then <br/> done", "Press ⟦1⟧Ctrl⟦2⟧ then ⟦3⟧ done", []string{"<kbd>", "</kbd>", "<br/>"}},
 		{"A note[^1] here", "A note⟦1⟧ here", []string{"[^1]"}},
@@ -296,4 +303,90 @@ func TestSegmentsOfALongReply(t *testing.T) {
 	if r.whole() != md || len(r.blocks) < 500 {
 		t.Fatalf("%d blocks, rebuilt equal %v", len(r.blocks), r.whole() == md)
 	}
+}
+
+func TestSegmentsMultilineTaskBoxStartsAtTextLine(t *testing.T) {
+	cases := []struct {
+		name     string
+		md       string
+		wantSrc  string
+		wantCont string
+	}{
+		{
+			name:     "lf task box alone on line 0",
+			md:       "- [x] \n  Second line text",
+			wantSrc:  "Second line text",
+			wantCont: "  ",
+		},
+		{
+			name:     "crlf task box alone on line 0",
+			md:       "- [ ] \t\r\n  Second line text\r\n",
+			wantSrc:  "Second line text",
+			wantCont: "  ",
+		},
+		{
+			name:     "quoted task box alone on line 0",
+			md:       "> - [x] \n>   Quoted task text",
+			wantSrc:  "Quoted task text",
+			wantCont: ">   ",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := SegmentReply(tc.md, "zh-Hans")
+			if got := r.whole(); got != tc.md {
+				t.Fatalf("whole() = %q, want %q", got, tc.md)
+			}
+			if len(r.blocks) != 1 {
+				t.Fatalf("blocks = %+v, want 1 block", r.blocks)
+			}
+			b := r.blocks[0]
+			if b.source != tc.wantSrc {
+				t.Fatalf("source = %q, want %q", b.source, tc.wantSrc)
+			}
+			if strings.TrimSpace(b.source) != b.source {
+				t.Fatalf("source %q has surrounding whitespace", b.source)
+			}
+			if b.cont != tc.wantCont {
+				t.Fatalf("cont = %q, want %q", b.cont, tc.wantCont)
+			}
+		})
+	}
+}
+
+func TestSegmentReplyInvariantsProperty(t *testing.T) {
+	prefixes := []string{"", "> ", "- ", "- [x] ", "- [ ] ", "* [X] \t", "> - [x] "}
+	bodies := []string{
+		"Hello world",
+		"Check $$a \\\\$$ here",
+		"Math \\(x \\\\) + y\\) works",
+		"Formula \\[u \\\\] + v\\] ok",
+		"Run `echo hi` and [docs](https://example.com/a)",
+		"\n  Continuation line in English",
+		"\r\n  CRLF continuation line",
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		n := rapid.IntRange(1, 5).Draw(rt, "n")
+		var sb strings.Builder
+		for i := range n {
+			if i > 0 {
+				sb.WriteString("\n\n")
+			}
+			sb.WriteString(rapid.SampledFrom(prefixes).Draw(rt, "prefix"))
+			sb.WriteString(rapid.SampledFrom(bodies).Draw(rt, "body"))
+		}
+		md := sb.String()
+		r := SegmentReply(md, "zh-Hans")
+		if got := r.whole(); got != md {
+			rt.Fatalf("whole() != md:\n got %q\nwant %q", got, md)
+		}
+		for _, b := range r.blocks {
+			if b.source == "" || strings.TrimSpace(b.source) != b.source {
+				rt.Fatalf("block source %q violates trimmed non-empty invariant for md %q", b.source, md)
+			}
+			if restored := Restore(b.masked, b.spans); restored != strings.TrimSpace(restored) {
+				rt.Fatalf("restored %q has surrounding whitespace", restored)
+			}
+		}
+	})
 }
