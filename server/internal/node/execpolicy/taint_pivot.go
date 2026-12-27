@@ -1722,9 +1722,26 @@ func isCredentialPath(raw, home string) bool {
 }
 
 func isSensitiveEnvVar(name string) bool {
-	return name != "" && containsAny(strings.ToUpper(name),
+	if name == "" {
+		return false
+	}
+	upper := strings.ToUpper(name)
+	// Env names are written with more than one separator (API-KEY as well as
+	// API_KEY); fold the common non-alphanumeric separators before matching so
+	// those spellings keep the same credential classification.
+	folded := upper
+	if strings.ContainsAny(folded, "-.") {
+		folded = strings.NewReplacer("-", "_", ".", "_").Replace(folded)
+	}
+	if containsAny(folded,
 		"SECRET", "TOKEN", "PASSWORD", "PASSWD", "API_KEY", "APIKEY", "PRIVATE_KEY", "AUTH_KEY", "ACCESS_KEY", "CREDENTIALS",
-	)
+	) {
+		return true
+	}
+	// PWD abbreviates a password in database variables such as MYSQL_PWD.
+	// Bare PWD/OLDPWD name the working directory and must not be treated as
+	// secrets, since shell commands expand them routinely.
+	return folded != "PWD" && folded != "OLDPWD" && strings.Contains(folded, "PWD")
 }
 
 func isExternalURL(raw string) bool {
