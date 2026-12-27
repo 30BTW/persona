@@ -79,11 +79,14 @@ func isHardURLStopByte(c byte) bool {
 // redactURLUserInfo removes the userinfo (user:password@) from the authority
 // segment of every embedded URL while keeping scheme, host, port and path.
 // The scan stops at hard authority terminators so an '@' inside a path is
-// untouched. Parentheses are handled explicitly: a ')' before the '@' belongs
-// to a password containing ')', while a ')' after the host closes a
-// parenthesized URL and trailing text such as "):foo@bar" is preserved. The
-// last '@' inside the authority is the separator, which keeps a password
-// containing '@' fully redacted. Offsets come from the original bytes.
+// untouched. Parentheses and brackets are resolved explicitly: a close byte
+// before the userinfo '@' belongs to a password, an unmatched ']' after '@' is
+// the outer wrapper of a bracketed URL (an IPv6 literal has a matching '[' in
+// the authority), and a ')' after '@' closes a parenthesized URL. The loop
+// resumes at that close byte instead of skipping the remainder, so a second
+// URL immediately following the wrapper is redacted too. The last '@' inside
+// the authority is the separator, which keeps a password containing '@' fully
+// redacted. Offsets come from the original bytes.
 func redactURLUserInfo(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -98,36 +101,46 @@ func redactURLUserInfo(s string) string {
 		for end < len(s) && !isHardURLStopByte(s[end]) {
 			end++
 		}
-		frag := s[sepEnd:end]
 
-		authEnd := len(frag)
-		if paren := strings.IndexByte(frag, ')'); paren >= 0 {
-			if strings.LastIndexByte(frag[:paren], '@') >= 0 {
-				// The ')' follows the host and closes a parenthesized URL;
-				// redact only up to it and keep the outer trailing text.
-				authEnd = paren
-			} else if at := strings.LastIndexByte(frag, '@'); at >= 0 {
-				// The first ')' is inside the userinfo (a password with
-				// ')'). A later ')' after the host may close the URL.
-				if close := strings.IndexByte(frag[at:], ')'); close >= 0 {
-					authEnd = at + close
+		// The opening '(' or '[' of a wrapped URL precedes the scheme and is
+		// therefore outside the fragment. Track inner '[' depth so IPv6
+		// literals are not mistaken for the outer bracket. Only a close byte
+		// after the userinfo separator and without an inner matching opener
+		// ends the wrapped authority.
+		authEnd := end - sepEnd
+		bracketDepth := 0
+		for pos := sepEnd; pos < end; pos++ {
+			switch s[pos] {
+			case '[':
+				bracketDepth++
+				continue
+			case ']':
+				if bracketDepth > 0 {
+					bracketDepth--
+					continue
 				}
+			}
+			if (s[pos] == ')' || s[pos] == ']') &&
+				strings.LastIndexByte(s[sepEnd:pos], '@') >= 0 {
+				authEnd = pos - sepEnd
+				break
 			}
 		}
 
-		auth := frag[:authEnd]
-		if at := strings.LastIndexByte(auth, '@'); at >= 0 {
+		frag := s[sepEnd : sepEnd+authEnd]
+		if at := strings.LastIndexByte(frag, '@'); at >= 0 {
 			b.WriteString(s[i:start])
 			b.WriteString(s[start:sepEnd])
 			b.WriteString("[REDACTED]")
-			b.WriteString(auth[at:])
+			b.WriteString(frag[at:])
 		} else {
 			b.WriteString(s[i:start])
 			b.WriteString(s[start:sepEnd])
-			b.WriteString(auth)
+			b.WriteString(frag)
 		}
-		b.WriteString(frag[authEnd:])
-		i = end
+		// Resume at the wrapper close (or at the hard stop when there is no
+		// wrapper) so adjacent text and a following URL are processed next.
+		i = sepEnd + authEnd
 	}
 	return b.String()
 }

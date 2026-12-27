@@ -639,6 +639,52 @@ func TestRedactURLUserInfoPasswordWithParen(t *testing.T) {
 	}
 }
 
+// TestRedactURLUserInfoAdjacentURLAfterWrapper ensures a second URL glued to
+// the closing wrapper bracket is still scanned and redacted, and that passwords
+// containing ')' or ']' are not truncated before the real separator.
+func TestRedactURLUserInfoAdjacentURLAfterWrapper(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{
+			"proxy(https://user:secret@host.example)https://admin:hunter2@second.example/x",
+			"proxy(https://[REDACTED]@host.example)https://[REDACTED]@second.example/x",
+		},
+		{
+			"[https://user:secret@host.example]https://admin:hunter2@second.example/x",
+			"[https://[REDACTED]@host.example]https://[REDACTED]@second.example/x",
+		},
+		{
+			"https://user:sec)ret@host.example/x",
+			"https://[REDACTED]@host.example/x",
+		},
+		{
+			"https://user:sec]ret@host.example/x",
+			"https://[REDACTED]@host.example/x",
+		},
+		{
+			"url=https://user:secret@[::1]:8443/x",
+			"url=https://[REDACTED]@[::1]:8443/x",
+		},
+		{
+			"proxy(https://user:secret@host.example):foo@bar",
+			"proxy(https://[REDACTED]@host.example):foo@bar",
+		},
+	}
+	for _, tc := range cases {
+		if got := redactURLUserInfo(tc.in); got != tc.want {
+			t.Errorf("redactURLUserInfo(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		scrubbed := redactSecrets(tc.in, "")
+		for _, leaked := range []string{"secret", "hunter2", "sec)ret", "sec]ret", "admin"} {
+			if strings.Contains(scrubbed, leaked) {
+				t.Errorf("credential or user %q leaked from %q: %q", leaked, tc.in, scrubbed)
+			}
+		}
+	}
+}
+
 func TestUITextLocaleNormalization(t *testing.T) {
 	if got := uiText("EN-US", "recurring_limit", 1); !strings.Contains(got, "Showing") {
 		t.Fatalf("EN-US should map to English: %q", got)
