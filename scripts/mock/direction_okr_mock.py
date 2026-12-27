@@ -1,7 +1,7 @@
 """One direction's OKR board, and the task board that shows it as a card (#42208), MOCK_DIRECTION_OKR=1.
 
 With MOCK_LEADERS=1 every direction answers GET /api/v1/modules/task-workspace/okr/directions/{id} with the same made-up
-cycle and two metrics, shaped as the hub answers (server/internal/modules/task-workspace/okr/okrwire/api.go), and
+cycle and three metrics, shaped as the hub answers (server/internal/modules/task-workspace/okr/okrwire/api.go), and
 GET /api/v1/modules/task-workspace/board has the first direction with one task. GET /mock/direction_okr says how many times the OKR route
 was read since /mock/reset: `DirectionRowsUITests` checks that the app asks, since a board that never loads looks the same
 as a direction without one.
@@ -18,7 +18,7 @@ def _at(**ago):
     return (datetime.now(timezone.utc) - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _metric(lead, metric_id, title, unit, better, baseline, target, current, progress):
+def _metric(lead, metric_id, title, unit, better, baseline, target, current, progress, status="not_achieved"):
     return {
         "metric": {"id": metric_id, "direction_id": lead, "title": title, "unit": unit, "direction": better,
                    "baseline": baseline, "target": target, "definition_version": "v1"},
@@ -27,7 +27,7 @@ def _metric(lead, metric_id, title, unit, better, baseline, target, current, pro
             "series": {"id": metric_id + "-main", "metric_id": metric_id, "env_fingerprint": "ios", "role": "primary"},
             "baseline": baseline, "current": current, "net_change": round(current - baseline, 4),
             "verified_self": round(current - baseline, 4), "verified_external": 0, "unverified": 0,
-            "progress_ratio": progress, "measurement_trust": "trusted", "target_status": "not_achieved",
+            "progress_ratio": progress, "measurement_trust": "trusted", "target_status": status,
             "budget_status": "not_configured", "budget_anomaly": "none", "change_significance": "confirmed_change",
             "attribution_status": "verified_self", "current_observation_id": metric_id + "-1",
             "last_measured_at": _at(minutes=20), "freshness_state": "fresh", "collection_state": "active",
@@ -36,8 +36,10 @@ def _metric(lead, metric_id, title, unit, better, baseline, target, current, pro
 
 
 def _board(lead):
-    metrics = [_metric(lead, "crash-free", "Crash-free sessions", "%", "higher_is_better", 98, 99.5, 99, 0.6667),
-               _metric(lead, "cold-start", "Cold start P95", "ms", "lower_is_better", 2400, 1800, 2000, 0.6667)]
+    # Just short of its target (the same number once rounded), on its way, and past it.
+    metrics = [_metric(lead, "crash-free", "Crash-free sessions", "%", "higher_is_better", 98, 99.5, 99.46, 0.9733),
+               _metric(lead, "cold-start", "Cold start P95", "ms", "lower_is_better", 2400, 1800, 2000, 0.6667),
+               _metric(lead, "app-size", "App size", "MB", "lower_is_better", 188, 160, 158, 1.0714, "achieved")]
     return {
         "direction_id": lead, "tenure_id": "tenure-1", "controls_revision": 1,
         "controls": {"ui_visible": True, "target_accepted": True, "collection_authorized": True, "alerts_subscribed": False},

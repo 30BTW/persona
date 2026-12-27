@@ -486,6 +486,21 @@ final class DirectionRowsUITests: XCTestCase {
         XCTAssertTrue(shown, "no OKR metric on screen:\n\(app.debugDescription)")
         XCTAssertTrue(any[container].firstMatch.exists, "no \(container)")
         XCTAssertTrue(app.buttons["direction-okr-refresh"].firstMatch.exists, "the refresh button lost its identifier")
+        let short = any["direction-okr-metric.crash-free"].firstMatch.label
+        XCTAssertTrue(short.contains("99.46%"), "a value short of its target reads as the target: \(short)")
+        // The bar stops at 100%, so only the number beside it is spoken.
+        let past = any["direction-okr-metric.app-size"].firstMatch
+        XCTAssertTrue(past.label.contains("107%"), "no 107% in \(past.label)")
+        XCTAssertNotEqual(past.value as? String, "100%", "the bar's own value is spoken beside 107%")
+        // Custom Details is hit a finger tall (`tapTargetOutset`, 16 pt past its line on each side), which its frame does
+        // not say: that is the 24 pt line. Two taps outside the frame, 44 pt apart, open and close it. The lower one is
+        // nearer because the open details start 8 pt under the line.
+        let details = app.buttons["direction-okr-presentation-toggle"].firstMatch
+        for (edge, past, value) in [(0.0, -14.0, "已展开"), (1.0, 7.0, "已折叠")] {
+            details.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: edge)).withOffset(CGVector(dx: 0, dy: past)).tap()
+            let changed = expectation(for: NSPredicate(format: "value == %@", value), evaluatedWith: details)
+            wait(for: [changed], timeout: 10)
+        }
     }
 
     // MARK: Navigation (#12603 review, A2)

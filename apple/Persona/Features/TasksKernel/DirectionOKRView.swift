@@ -16,9 +16,14 @@ nonisolated enum DirectionOKRFormat {
     /// Formats the series' current value, returning `"—"` whenever measurement data is absent
     /// (server omitted `current`, `measurement_trust == "missing"`, `target_status == "no_measurement"`,
     /// or a definition-migration / untrusted fallback with no backing observation).
-    static func currentValue(for series: DirectionOKRSeriesState?, unit: String?) -> String {
+    ///
+    /// A value still short of `target` that rounds to the same text as it gets one more decimal, so 99.86% is not shown
+    /// as the 99.9% it has not reached.
+    static func currentValue(for series: DirectionOKRSeriesState?, unit: String?, target: Double? = nil) -> String {
         guard let series, series.hasCurrentMeasurement, let current = series.current else { return "—" }
-        return value(current, unit: unit)
+        let text = value(current, unit: unit)
+        guard series.targetStatus == .notAchieved, let target, text == value(target, unit: unit) else { return text }
+        return value(current, unit: unit, extraDigits: 1)
     }
 
     static func signedDelta(for series: DirectionOKRSeriesState?, unit: String?) -> String {
@@ -41,9 +46,9 @@ nonisolated enum DirectionOKRFormat {
         return clampedProgress(series.progressRatio)
     }
 
-    static func value(_ number: Double, unit: String?) -> String {
+    static func value(_ number: Double, unit: String?, extraDigits: Int = 0) -> String {
         guard number.isFinite else { return "—" }
-        let formatted = formatNumber(number)
+        let formatted = formatNumber(number, extraDigits: extraDigits)
         guard let unit = unit?.trimmingCharacters(in: .whitespacesAndNewlines), !unit.isEmpty else {
             return formatted
         }
@@ -168,11 +173,11 @@ nonisolated enum DirectionOKRFormat {
         return String(localized: "Rows \(range.startRow)–\(range.endRow) of \(range.totalRows) [Direction OKR]")
     }
 
-    private static func formatNumber(_ value: Double) -> String {
+    private static func formatNumber(_ value: Double, extraDigits: Int = 0) -> String {
         let absVal = abs(value)
         let isWhole = value.rounded(.towardZero) == value
-        let maxFrac = (absVal >= 100 || isWhole) ? 0 : (absVal >= 10 ? 1 : 2)
-        let normalized = (absVal < 0.005 && maxFrac == 2) || value == 0 ? 0.0 : value
+        let maxFrac = ((absVal >= 100 || isWhole) ? 0 : (absVal >= 10 ? 1 : 2)) + extraDigits
+        let normalized = absVal < 0.5 * pow(10, -Double(maxFrac)) ? 0.0 : value // never "-0"
         return normalized.formatted(.number.precision(.fractionLength(0...maxFrac)))
     }
 }
@@ -432,7 +437,8 @@ private struct DirectionOKRSectionHeader: View {
 
             Text(title?.isEmpty == false ? title! : String(localized: "OKR [Direction OKR]"))
                 .font(Theme.Font.sectionHeader)
-                .foregroundStyle(.secondary)
+                // A color of its own: a List header is dimmed already, so `.secondary` came out at 1.7:1 there.
+                .foregroundStyle(Theme.Reply.secondaryInk)
                 .lineLimit(1)
 
             Spacer(minLength: Theme.Space.xs)
@@ -565,7 +571,7 @@ private struct DirectionOKRMetricRow: View, Equatable {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
 
-                Text(DirectionOKRFormat.currentValue(for: primary, unit: spec.unit))
+                Text(DirectionOKRFormat.currentValue(for: primary, unit: spec.unit, target: spec.target))
                     .font(Theme.Font.heading.monospacedDigit())
                     .foregroundStyle(hasMeasurement ? .primary : .secondary)
                     .lineLimit(1)
@@ -575,6 +581,7 @@ private struct DirectionOKRMetricRow: View, Equatable {
                 HStack(spacing: Theme.Space.s) {
                     ProgressView(value: clamped)
                         .tint(primary.targetStatus == .achieved ? Theme.positive : Theme.accent)
+                        .accessibilityHidden(true) // stops at 100%; the number beside it is what is read
                     if let pctText = DirectionOKRFormat.percent(for: primary) {
                         Text(pctText)
                             .font(Theme.Font.captionStrong.monospacedDigit())
@@ -679,7 +686,7 @@ private struct DirectionOKRPresentationDisclosure: View {
                     }
                 }
                 .padding(.vertical, Theme.Space.xs)
-                .contentShape(.rect)
+                .tapTargetOutset()
             }
             .buttonStyle(.borderless)
             .accessibilityValue(
