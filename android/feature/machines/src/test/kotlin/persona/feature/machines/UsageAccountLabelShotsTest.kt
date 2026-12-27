@@ -14,10 +14,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertTrue
@@ -143,6 +148,7 @@ class UsageAccountLabelShotsTest {
         accounts: List<UsageAccount>,
         darkTheme: Boolean,
         expectedTexts: List<String>,
+        expectedAfterScrolling: List<String> = emptyList(),
     ) {
         rule.setContent {
             PersonaTheme(darkTheme = darkTheme, reduceMotion = true, style = AppStyle.Glass) {
@@ -169,6 +175,17 @@ class UsageAccountLabelShotsTest {
         expectedTexts.forEach { expected ->
             assertTrue("Expected '$expected' in $fileName", rule.onAllNodesWithText(expected, substring = true).fetchSemanticsNodes().isNotEmpty())
         }
+        capture(fileName)
+        if (expectedAfterScrolling.isEmpty()) return
+        // The list composes only the cards on screen, so a card below the first screen has to be scrolled to.
+        expectedAfterScrolling.forEach { expected ->
+            rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(expected, substring = true))
+            rule.onAllNodesWithText(expected, substring = true).onFirst().assertIsDisplayed()
+        }
+        capture(fileName.replace(".png", "-scrolled.png"))
+    }
+
+    private fun capture(fileName: String) {
         val bitmap = rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap()
         File(outDir(), fileName).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -194,7 +211,8 @@ class UsageAccountLabelShotsTest {
         fileName = "machine-health-quota-compat-en-light.png",
         accounts = compatFixtures,
         darkTheme = false,
-        expectedTexts = listOf("Subscription limits", "Claude", "Claude Max", "research@example.com", "max · Studio", "Codex Pro"),
+        expectedTexts = listOf("Subscription limits", "Claude", "Claude Max", "research@example.com", "max · Studio"),
+        expectedAfterScrolling = listOf("Codex Pro", "team.sandbox@example.com"),
     )
 
     @Config(sdk = [35], qualifiers = "zh-w360dp-h780dp-xhdpi")
@@ -202,6 +220,7 @@ class UsageAccountLabelShotsTest {
         fileName = "machine-health-quota-compat-zh-dark.png",
         accounts = compatFixtures,
         darkTheme = true,
-        expectedTexts = listOf("订阅额度", "Claude", "Claude Max", "research@example.com", "max · Studio", "Codex Pro"),
+        expectedTexts = listOf("订阅额度", "Claude", "Claude Max", "research@example.com", "max · Studio"),
+        expectedAfterScrolling = listOf("Codex Pro", "team.sandbox@example.com"),
     )
 }

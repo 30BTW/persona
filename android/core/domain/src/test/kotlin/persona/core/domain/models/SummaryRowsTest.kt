@@ -275,6 +275,15 @@ class SummaryRowsTest {
         assertFalse(summary.keepingDetails(full.copy(runtimeMarkedUnread = true)).runtimeMarkedUnread)
     }
 
+    @Test fun aSummaryUpdatesAndClearsTheReportedModelMapping() {
+        val old = full.copy(reportedModels = mapOf("gateway/alias" to "model-a"))
+        val summary = Session("mac", "c1", waiting = false)
+
+        val updated = mapOf("gateway/alias" to "model-b")
+        assertEquals(updated, summary.copy(reportedModels = updated).keepingDetails(old).reportedModels)
+        assertNull(summary.keepingDetails(old).reportedModels)
+    }
+
     @Test fun everySessionFieldIsExplicitlyClassifiedForKeepingDetails() {
         // Every instance field on Session must be explicitly classified as either preserved from the held row when
         // omitted on a summary row, or taken directly from the summary row (preventing silent field drops, #38511).
@@ -340,6 +349,8 @@ class SummaryRowsTest {
             // Model, context, and bounded task summaries
             "model", "modelPick", "contextTokens", "contextWindow",
             "work", "todo", "plan", "goal", "loop",
+            // The launcher's configured model aliases: summary rows carry the current map, absent once it is cleared
+            "reportedModels",
             // Summary-only scalar fields
             "waiting", "backgroundCountHint", "runningSubagents", "runningWorkflowsCount",
             "backgroundTasksCount", "workflowProgress",

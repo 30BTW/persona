@@ -379,7 +379,8 @@ class AssistantMenuTest {
         assertEquals(listOf(Triple(side, "assistant", ShareTargetKind.Assistant)), openedCalls)
         rule.onNodeWithTag("agent-share-sheet").assertExists()
         rule.onNodeWithTag("agent-share-form").assertExists()
-        rule.onNodeWithText("Include work details").assertExists()
+        // Shares of a Persona conversation never carry work details, so the sheet has no switch for them (#43901).
+        rule.onNodeWithTag("agent-share-tools-switch").assertDoesNotExist()
     }
 
     @Test fun titleMenuShareDisablesWhenOfflineAndHandlesAuthorityFailure() {

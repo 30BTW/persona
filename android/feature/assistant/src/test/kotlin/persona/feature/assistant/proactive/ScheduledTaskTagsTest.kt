@@ -12,6 +12,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -29,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
@@ -276,6 +278,9 @@ class ScheduledTaskTagsTest {
         }
         rule.waitForIdle()
         rule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("task-editor-tags-card"))
+        rule.waitForIdle()
+        // Bring the whole card above the floating Save button, which otherwise covers the suggestions and takes the tap.
+        rule.onAllNodes(hasScrollAction())[0].performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> val _ = scroll(0f, 300f) }
         rule.waitForIdle()
 
         // Background refresh while user is typing must NOT wipe tagInput

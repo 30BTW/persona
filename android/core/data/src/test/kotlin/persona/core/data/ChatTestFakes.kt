@@ -33,7 +33,7 @@ internal class FakeSessions : SessionsRepository {
 
 /** A disk cache holding [cached]; [saved] is what the repository last wrote. */
 internal class FakeItemsCache(private val cached: CachedChat) : ChatItemsCache {
-    var saved = cached
+    @Volatile var saved = cached // written by the repository's save coroutine, read by the test's thread
     override suspend fun load(session: SessionKey) = cached
     override suspend fun save(session: SessionKey, snapshot: CachedChat) { saved = snapshot }
 }

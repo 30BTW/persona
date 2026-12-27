@@ -48,7 +48,8 @@ class OverviewSidebarEntryTest {
                 LazyColumn {
                     sidebarPageSections(
                         entries = listEntries,
-                        prefs = SidebarPrefs.Empty,
+                        prefs = SidebarPrefs(shown = listOf("home")),
+                        sidebarEnabled = listOf("home"),
                         drawer = false,
                         merged = false,
                         moreExpanded = false,
@@ -83,7 +84,8 @@ class OverviewSidebarEntryTest {
                 LazyColumn {
                     sidebarNavGridSections(
                         entries = gridEntries,
-                        prefs = SidebarPrefs.Empty,
+                        prefs = SidebarPrefs(shown = listOf("home")),
+                        sidebarEnabled = listOf("home"),
                         moreExpanded = false,
                         onToggleMore = {},
                     )
@@ -117,7 +119,8 @@ class OverviewSidebarEntryTest {
                 LazyColumn {
                     sidebarPageSections(
                         entries = listEntries,
-                        prefs = SidebarPrefs.Empty,
+                        prefs = SidebarPrefs(shown = listOf("home")),
+                        sidebarEnabled = listOf("home"),
                         drawer = false,
                         merged = false,
                         moreExpanded = false,
@@ -154,7 +157,8 @@ class OverviewSidebarEntryTest {
                 LazyColumn {
                     sidebarPageSections(
                         entries = listEntries,
-                        prefs = SidebarPrefs.Empty,
+                        prefs = SidebarPrefs(shown = listOf("home")),
+                        sidebarEnabled = listOf("home"),
                         drawer = false,
                         merged = false,
                         moreExpanded = false,
@@ -190,7 +194,8 @@ class OverviewSidebarEntryTest {
                 LazyColumn {
                     sidebarNavGridSections(
                         entries = gridEntries,
-                        prefs = SidebarPrefs.Empty,
+                        prefs = SidebarPrefs(shown = listOf("home")),
+                        sidebarEnabled = listOf("home"),
                         moreExpanded = false,
                         onToggleMore = {},
                     )

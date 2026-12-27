@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
@@ -14,6 +15,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -271,10 +275,10 @@ class ChatItemsRetryAndFallbackTest {
         }
     }
 
+    /** Virtual time: on a busy machine a real 60ms timer could fire before the observer was closed. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun closingObserverCancelsArmedAutoRetryTimer() = runBlocking {
-        val job = SupervisorJob()
-        val scope = CoroutineScope(job + Dispatchers.Default)
+    fun closingObserverCancelsArmedAutoRetryTimer() = runTest {
         val attempts = AtomicInteger(0)
         val transport = FakeChatTransport().apply {
             fetch = {
@@ -287,20 +291,21 @@ class ChatItemsRetryAndFallbackTest {
             connection = newConnection(),
             cache = FakeItemsCache(CachedChat()),
             sessions = FakeSessions(),
-            scope = scope,
+            scope = backgroundScope,
             continuityFactory = { chat, _ -> KotlinContinuityAdapter(chat) },
             itemsAutoRetryDelaysMillis = longArrayOf(60L, 60L, 60L),
         )
+        runCurrent()
         val latest = AtomicReference(ChatSnapshot())
-        val observer = observeAfterStartup(scope, repo, latest)
-        try {
-            awaitUntil { attempts.get() == 1 && latest.get().autoRetryPending }
-            observer.cancelAndJoin()
-            delay(180)
-            assertEquals("Cancelled observer must cancel pending auto-retry job", 1, attempts.get())
-        } finally {
-            job.cancelAndJoin()
-        }
+        val observer = backgroundScope.launch { repo.observe(key).collect { latest.set(it) } }
+        runCurrent()
+        assertEquals(1, attempts.get())
+        assertTrue("the first retry is armed", latest.get().autoRetryPending)
+
+        observer.cancelAndJoin()
+        advanceTimeBy(180)
+        runCurrent()
+        assertEquals("Cancelled observer must cancel pending auto-retry job", 1, attempts.get())
     }
 
     @Test
@@ -484,7 +489,9 @@ class ChatItemsRetryAndFallbackTest {
             pumpFrames(frames) { latest.get().anchored && latest.get().pageError == null && latest.get().items.map { it.seq } == listOf(1, 10, 20) }
             assertFalse(latest.get().partial)
             assertFalse(latest.get().autoRetryPending)
-            assertTrue(cache.saved.items.isNotEmpty())
+            // The repository publishes the page first and saves it from a coroutine of its own.
+            pumpFrames(frames) { cache.saved.items.isNotEmpty() }
+            assertEquals(listOf(1, 10, 20), cache.saved.items.map { it.seq })
         } finally {
             observer.cancelAndJoin()
             job.cancelAndJoin()

@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -248,6 +249,8 @@ class ChatUnanchoredLoadingTest {
 
             assertTrue(latest.get().hasOlder)
             assertEquals(listOf(1, 50), latest.get().items.map { it.seq })
+            // The repository publishes the page first and saves it from a coroutine of its own.
+            awaitUntil { cache.saved.items.isNotEmpty() }
             assertEquals(listOf(1, 50), cache.saved.items.map { it.seq })
         } finally {
             observer.cancelAndJoin()
@@ -255,12 +258,10 @@ class ChatUnanchoredLoadingTest {
         }
     }
 
+    /** Virtual time: the first open's reads all settle before the chat is closed and reopened. */
     @Test
-    fun lingeringUnanchoredReopenFetchesLatestPageInsteadOfSkippingAsWarm() = runBlocking {
-        val job = SupervisorJob()
-        val scope = CoroutineScope(job + Dispatchers.Default)
+    fun lingeringUnanchoredReopenFetchesLatestPageInsteadOfSkippingAsWarm() = runTest {
         val attempts = AtomicInteger(0)
-        val connection = FakeConnection()
         val history = listOf(userItem(1, "Prompt"), assistantItem(2, "Reply"))
         val transport = FakeChatTransport().apply {
             fetch = {
@@ -270,35 +271,35 @@ class ChatUnanchoredLoadingTest {
         }
         val repo = HubChatRepository(
             transport = transport,
-            connection = connection,
+            connection = FakeConnection(),
             cache = FakeItemsCache(CachedChat()),
             sessions = FakeSessions(),
-            scope = scope,
+            scope = backgroundScope,
             releaseAfterMillis = 60_000L,
             continuityFactory = { chat, _ -> KotlinContinuityAdapter(chat) },
             itemsAutoRetryDelaysMillis = longArrayOf(60_000L, 60_000L, 60_000L),
         )
-        val latest = AtomicReference(ChatSnapshot())
-        val firstObserver = observeAfterStartup(scope, connection, repo, latest)
-        try {
-            // Initial attempt fails; observeStructure still subscribes, so entry is subscribed=true & anchored=false.
-            awaitUntil { attempts.get() == 1 && !latest.get().anchored && latest.get().pageError != null }
-            // Close observer -> entry stays lingering (releaseAfterMillis = 60s) and subscribed, still unanchored.
-            firstObserver.cancelAndJoin()
+        runCurrent()
+        val first = mutableListOf<ChatSnapshot>()
+        val firstObserver = backgroundScope.launch { repo.observe(key).collect { first += it } }
+        runCurrent()
+        // Initial attempt fails; observeStructure still subscribes, so entry is subscribed=true & anchored=false.
+        assertEquals(1, attempts.get())
+        assertFalse(first.last().anchored)
+        assertNotNull(first.last().pageError)
+        // Close observer -> entry stays lingering (releaseAfterMillis = 60s) and subscribed, still unanchored.
+        firstObserver.cancelAndJoin()
 
-            // Reopen within the lingering window -> must NOT skip latest() as warm!
-            val reopened = AtomicReference(ChatSnapshot())
-            val secondObserver = scope.launch { repo.observe(key).collect { reopened.set(it) } }
-            try {
-                awaitUntil { attempts.get() >= 2 && reopened.get().anchored && reopened.get().pageError == null }
-                assertEquals(history, reopened.get().items)
-                assertFalse(reopened.get().loading)
-            } finally {
-                secondObserver.cancelAndJoin()
-            }
-        } finally {
-            job.cancelAndJoin()
-        }
+        // Reopen within the lingering window -> must NOT skip latest() as warm!
+        val reopened = mutableListOf<ChatSnapshot>()
+        val secondObserver = backgroundScope.launch { repo.observe(key).collect { reopened += it } }
+        runCurrent()
+        assertEquals(2, attempts.get())
+        assertTrue(reopened.last().anchored)
+        assertNull(reopened.last().pageError)
+        assertEquals(history, reopened.last().items)
+        assertFalse(reopened.last().loading)
+        secondObserver.cancelAndJoin()
     }
 
     @Test
