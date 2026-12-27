@@ -1,0 +1,434 @@
+{
+  "manifest_version": 1,
+  "id": "meeting-times",
+  "name": "Meeting Times",
+  "version": "0.1.0",
+  "icon": "assets/icon.svg",
+  "description": "Find shared time across cities, check a proposed start and prepare a private calendar file. Uses only the schedules you provide.",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/nwverse/persona/tree/main/extensions/meeting-times",
+  "tags": [
+    "Meetings",
+    "Time zones",
+    "Planning"
+  ],
+  "engines": {
+    "extension_protocol": 1,
+    "persona": ">=202612060546"
+  },
+  "activation_events": [
+    "on_call"
+  ],
+  "runtime": {
+    "command": {
+      "linux-amd64": "bin/meeting-times-linux-amd64",
+      "linux-arm64": "bin/meeting-times-linux-arm64",
+      "darwin-amd64": "bin/meeting-times-darwin-amd64",
+      "darwin-arm64": "bin/meeting-times-darwin-arm64"
+    }
+  },
+  "contributes": {
+    "mcp_tools": [
+      {
+        "id": "meetingtimes_find",
+        "access": "read",
+        "audience": "read_only",
+        "description": "Find times that fit everyone's supplied hours. Use IANA time zones and optional local breaks, days off and busy intervals. The first participant sets the search dates. Explain local dates, offsets and conflicts in the user's language. A conflict example is never a proposal. No calendars are read or changed.",
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "participants": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "zone": {
+                    "type": "string",
+                    "description": "A named time zone such as Europe/Paris, Asia/Tokyo or UTC. Never guess an ambiguous abbreviation."
+                  },
+                  "label": {
+                    "type": "string",
+                    "description": "Optional short neutral label. Names and contact information are unnecessary.",
+                    "maxLength": 32
+                  },
+                  "hours": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "start": {
+                          "type": "string",
+                          "description": "First available wall minute, HH:MM."
+                        },
+                        "end": {
+                          "type": "string",
+                          "description": "Exclusive end, HH:MM or 24:00. An earlier end indicates an overnight shift."
+                        },
+                        "weekdays": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 7,
+                            "description": "Monday is 1 and Sunday is 7."
+                          },
+                          "minItems": 1,
+                          "maxItems": 7,
+                          "description": "Weekdays on which the shift starts. Defaults to Monday through Friday.",
+                          "uniqueItems": true
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "end"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "description": "Local availability windows. Omit for weekdays from 09:00 to 17:00."
+                  },
+                  "days_off": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "description": "Local calendar date, YYYY-MM-DD."
+                    },
+                    "minItems": 0,
+                    "maxItems": 28,
+                    "description": "Whole local dates to exclude, including overnight hours on that date.",
+                    "uniqueItems": true
+                  },
+                  "busy": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "start": {
+                          "type": "string",
+                          "description": "Absolute minute as RFC 3339, including seconds 00 and a UTC offset or Z."
+                        },
+                        "end": {
+                          "type": "string",
+                          "description": "Absolute minute as RFC 3339, including seconds 00 and a UTC offset or Z."
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "end"
+                      ]
+                    },
+                    "minItems": 0,
+                    "maxItems": 16,
+                    "description": "Supplied occupied intervals. Start inclusive and end exclusive. Omit private event details."
+                  }
+                },
+                "required": [
+                  "zone"
+                ]
+              },
+              "minItems": 2,
+              "maxItems": 8,
+              "description": "Two to eight local schedules. The first participant sets the organizer time zone and search grid."
+            },
+            "duration_minutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 240,
+              "description": "Actual elapsed meeting duration in minutes. Defaults to 30."
+            },
+            "from": {
+              "type": "string",
+              "description": "Local calendar date, YYYY-MM-DD."
+            },
+            "days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 14,
+              "description": "Search consecutive organizer dates starting with from. Default 7."
+            },
+            "step_minutes": {
+              "type": "integer",
+              "enum": [
+                15,
+                30,
+                60
+              ],
+              "description": "Spacing of local start times on the organizer's clock. Default 30."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5,
+              "description": "Maximum distinct choices, default 3."
+            }
+          },
+          "required": [
+            "participants",
+            "from"
+          ]
+        }
+      },
+      {
+        "id": "meetingtimes_check",
+        "access": "read",
+        "audience": "read_only",
+        "description": "Check one exact start against the stated schedules. Report the local start and finish for each participant, including the date and UTC offset. Use an explicit offset when a local time repeats. A match does not verify anyone's real calendar.",
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "participants": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "zone": {
+                    "type": "string",
+                    "description": "A named time zone such as Europe/Paris, Asia/Tokyo or UTC. Never guess an ambiguous abbreviation."
+                  },
+                  "label": {
+                    "type": "string",
+                    "description": "Optional short neutral label. Names and contact information are unnecessary.",
+                    "maxLength": 32
+                  },
+                  "hours": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "start": {
+                          "type": "string",
+                          "description": "First available wall minute, HH:MM."
+                        },
+                        "end": {
+                          "type": "string",
+                          "description": "Exclusive end, HH:MM or 24:00. An earlier end indicates an overnight shift."
+                        },
+                        "weekdays": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 7,
+                            "description": "Monday is 1 and Sunday is 7."
+                          },
+                          "minItems": 1,
+                          "maxItems": 7,
+                          "description": "Weekdays on which the shift starts. Defaults to Monday through Friday.",
+                          "uniqueItems": true
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "end"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "description": "Local availability windows. Omit for weekdays from 09:00 to 17:00."
+                  },
+                  "days_off": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "description": "Local calendar date, YYYY-MM-DD."
+                    },
+                    "minItems": 0,
+                    "maxItems": 28,
+                    "description": "Whole local dates to exclude, including overnight hours on that date.",
+                    "uniqueItems": true
+                  },
+                  "busy": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "start": {
+                          "type": "string",
+                          "description": "Absolute minute as RFC 3339, including seconds 00 and a UTC offset or Z."
+                        },
+                        "end": {
+                          "type": "string",
+                          "description": "Absolute minute as RFC 3339, including seconds 00 and a UTC offset or Z."
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "end"
+                      ]
+                    },
+                    "minItems": 0,
+                    "maxItems": 16,
+                    "description": "Supplied occupied intervals. Start inclusive and end exclusive. Omit private event details."
+                  }
+                },
+                "required": [
+                  "zone"
+                ]
+              },
+              "minItems": 2,
+              "maxItems": 8,
+              "description": "Two to eight local schedules. The first participant sets the organizer time zone and search grid."
+            },
+            "duration_minutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 240,
+              "description": "Actual elapsed meeting duration in minutes. Defaults to 30."
+            },
+            "start": {
+              "type": "string",
+              "description": "Absolute minute as RFC 3339, including seconds 00 and a UTC offset or Z."
+            }
+          },
+          "required": [
+            "participants",
+            "start"
+          ]
+        }
+      },
+      {
+        "id": "meetingtimes_calendar",
+        "access": "read",
+        "audience": "read_only",
+        "description": "Return private iCalendar text for one future match only when requested. Pass the same participants, duration, chosen start and its preview plus a short event title. Nothing is sent, booked or added to a calendar. Keep all personal availability data private.",
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "participants": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "zone": {
+                    "type": "string",
+                    "description": "A named time zone such as Europe/Paris, Asia/Tokyo or UTC. Never guess an ambiguous abbreviation."
+                  },
+                  "label": {
+                    "type": "string",
+                    "description": "Optional short neutral label. Names and contact information are unnecessary.",
+                    "maxLength": 32
+                  },
+                  "hours": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "start": {
+                          "type": "string",
+                          "description": "First available wall minute, HH:MM."
+                        },
+                        "end": {
+                          "type": "string",
+                          "description": "Exclusive end, HH:MM or 24:00. An earlier end indicates an overnight shift."
+                        },
+                        "weekdays": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 7,
+                            "description": "Monday is 1 and Sunday is 7."
+                          },
+                          "minItems": 1,
+                          "maxItems": 7,
+                          "description": "Weekdays on which the shift starts. Defaults to Monday through Friday.",
+                          "uniqueItems": true
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "end"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "description": "Local availability windows. Omit for weekdays from 09:00 to 17:00."
+                  },
+                  "days_off": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "description": "Local calendar date, YYYY-MM-DD."
+                    },
+                    "minItems": 0,
+                    "maxItems": 28,
+                    "description": "Whole local dates to exclude, including overnight hours on that date.",
+                    "uniqueItems": true
+                  },
+                  "busy": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "start": {
+                          "type": "string",
+                          "description": "Absolute minute as RFC 3339, including seconds 00 and a UTC offset or Z."
+                        },
+                        "end": {
+                          "type": "string",
+                          "description": "Absolute minute as RFC 3339, including seconds 00 and a UTC offset or Z."
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "end"
+                      ]
+                    },
+                    "minItems": 0,
+                    "maxItems": 16,
+                    "description": "Supplied occupied intervals. Start inclusive and end exclusive. Omit private event details."
+                  }
+                },
+                "required": [
+                  "zone"
+                ]
+              },
+              "minItems": 2,
+              "maxItems": 8,
+              "description": "Two to eight local schedules. The first participant sets the organizer time zone and search grid."
+            },
+            "duration_minutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 240,
+              "description": "Actual elapsed meeting duration in minutes. Defaults to 30."
+            },
+            "start": {
+              "type": "string",
+              "description": "Absolute minute as RFC 3339, including seconds 00 and a UTC offset or Z."
+            },
+            "preview": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "Preview from one future match returned by find or check."
+            },
+            "title": {
+              "type": "string",
+              "description": "A short event name approved by the owner.",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          "required": [
+            "participants",
+            "start",
+            "preview",
+            "title"
+          ]
+        }
+      }
+    ]
+  }
+}

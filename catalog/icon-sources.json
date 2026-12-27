@@ -9,6 +9,14 @@
       "license_file": "assets/LICENSE",
       "attribution": "Original bell and pulse artwork for Feishu On-Call."
     },
+    "meeting-times-original": {
+      "repository": "https://github.com/nwverse/persona",
+      "revision": "main",
+      "license": "MIT",
+      "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/LICENSE",
+      "license_file": "assets/LICENSE",
+      "attribution": "Original overlapping clock faces for Meeting Times."
+    },
     "rsi-collect-original": {
       "repository": "https://github.com/nwverse/persona",
       "revision": "main",
@@ -849,6 +857,17 @@
       "height": 512,
       "trademark_owner": "Mealie project",
       "usage": "Exact Raycast extension icon used to identify the corresponding public service."
+    },
+    "meeting-times": {
+      "path": "assets/icon.svg",
+      "source_id": "meeting-times-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/meeting-times/assets/icon.svg",
+      "sha256": "c835c64121e6372a7aec6a2e0f947dfa0552bfa82bea3504faed7d10723ada22",
+      "format": "svg",
+      "width": 256,
+      "height": 256,
+      "trademark_owner": "None",
+      "usage": "Original two-clock symbol for the Meeting Times extension."
     },
     "memos": {
       "path": "assets/icon.png",

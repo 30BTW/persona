@@ -1301,6 +1301,26 @@
       ]
     }
   },
+  "meeting-times": {
+    "en": {
+      "name": "Meeting Times",
+      "description": "Find shared time across cities, check a proposed start and prepare a private calendar file. Uses only the schedules you provide.",
+      "tags": [
+        "Meetings",
+        "Time zones",
+        "Planning"
+      ]
+    },
+    "ja": {
+      "name": "時差を考慮した日程調整",
+      "description": "指定した予定から都市間で共通の空き時間を探し、候補を確認して非公開のカレンダーファイルを作成します。",
+      "tags": [
+        "会議",
+        "タイムゾーン",
+        "日程調整"
+      ]
+    }
+  },
   "memos": {
     "en": {
       "name": "Memos Notes",

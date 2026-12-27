@@ -1,0 +1,20 @@
+{
+  "name": "Meeting Times",
+  "description": "Find shared time across cities, check a proposed start and prepare a private calendar file. Uses only the schedules you provide.",
+  "tags": [
+    "Meetings",
+    "Time zones",
+    "Planning"
+  ],
+  "mcp_tools": {
+    "meetingtimes_find": {
+      "description": "Find times that fit everyone's supplied hours. Use IANA time zones and optional local breaks, days off and busy intervals. The first participant sets the search dates. Explain local dates, offsets and conflicts in the user's language. A conflict example is never a proposal. No calendars are read or changed."
+    },
+    "meetingtimes_check": {
+      "description": "Check one exact start against the stated schedules. Report the local start and finish for each participant, including the date and UTC offset. Use an explicit offset when a local time repeats. A match does not verify anyone's real calendar."
+    },
+    "meetingtimes_calendar": {
+      "description": "Return private iCalendar text for one future match only when requested. Pass the same participants, duration, chosen start and its preview plus a short event title. Nothing is sent, booked or added to a calendar. Keep all personal availability data private."
+    }
+  }
+}

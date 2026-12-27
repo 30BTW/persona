@@ -1,0 +1,8 @@
+{
+  "input": "Check the dates, duration and participant schedules. Supply two to eight participants.",
+  "zone": "Choose a named time zone, such as Europe/Paris or UTC.",
+  "window": "Check each local start, end, weekday and day off. Use 00:00–24:00 for a full day.",
+  "instant": "Use full timestamps with an explicit UTC offset and whole minutes. The end must follow the start.",
+  "selection": "Check the time again and select a future match with its preview and an event title.",
+  "scope": "The meeting time could not be checked. Try again."
+}
