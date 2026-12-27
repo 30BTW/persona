@@ -77,7 +77,7 @@ func (h *ExtHandler) handleCall(raw json.RawMessage) (any, error) {
 	if !tool.Read {
 		return nil, unsupported(fmt.Sprintf("%s 是写工具，请先调用 describe 并在用户确认后调用 do", tool.Name))
 	}
-	srv := &server{st: h.st, loc: h.loc, imp: h.imp}
+	srv := &server{st: h.st, loc: h.loc, imp: h.imp, assistantLocale: &h.locale}
 	data, err := srv.run(tool, json.RawMessage(params.Args))
 	if err != nil {
 		return nil, h.toolError(err)
@@ -180,7 +180,7 @@ func (h *ExtHandler) handleDo(raw json.RawMessage) (any, error) {
 		return nil, &ext.Error{Code: "failed", Message: fmt.Sprintf("无法保存执行回执，操作未执行：%v", err)}
 	}
 
-	srv := &server{st: h.st, loc: h.loc, imp: h.imp}
+	srv := &server{st: h.st, loc: h.loc, imp: h.imp, assistantLocale: &h.locale}
 	data, err := srv.run(tool, json.RawMessage(params.Args))
 	if err != nil {
 		if abortErr := h.receipts.abort(reqID); abortErr != nil {

@@ -90,10 +90,11 @@ var (
 
 // env is what a tool gets: the base, the time of the call and the hub's zone.
 type env struct {
-	b   *kernel.Base
-	now time.Time
-	loc *time.Location
-	imp *imports.Store
+	locale string
+	b      *kernel.Base
+	now    time.Time
+	loc    *time.Location
+	imp    *imports.Store
 	// after holds what a write tool runs once the records were saved (true) or not (false): the second phase of an
 	// import or an undo.
 	after *[]func(ok bool)

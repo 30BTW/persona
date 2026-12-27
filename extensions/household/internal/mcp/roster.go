@@ -146,9 +146,5 @@ func rosterSummary(locale string, result ops.AssignedRoster) (string, error) {
 		lines = append(lines, fmt.Sprintf("• %q → %q · %s", row.Chore, row.Person, load))
 	}
 	lines = append(lines, model.MealText(locale, "roster_persists"))
-	text := strings.Join(lines, "\n")
-	if utf8.RuneCountInString(text) > maxDescribeRunes {
-		return "", model.Conflict(model.MealProblem("roster_long"))
-	}
-	return text, nil
+	return visibleApproval(strings.Join(lines, "\n"), "roster_long")
 }

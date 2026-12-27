@@ -186,6 +186,12 @@
   Check two deliveries against one pending ID and replay the first
   request after a restart. The remainder must not be stocked twice.
 
+- An MCP write description can fit its 2,000-character protocol field
+  while the Assistant only shows 500 characters (#45321). Check the
+  final localized text with quoted names and all warnings. Reject any
+  detailed batch that would lose its last effect. A shorter suggestion
+  needs its own preview and revision.
+
 - A household preview copied through JSON loses the typed relation slices
   until `Base.Check` restores them (#42513). Check the copy before simulating
   a write. Test the same approval against a reopened store. A pending purchase

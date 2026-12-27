@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/household/internal/model"
 	"github.com/nwverse/persona-extensions/extensions/household/internal/ops"
@@ -47,16 +46,11 @@ func (h *ExtHandler) describeMealWrite(b *kernel.Base, tool Tool, raw json.RawMe
 	if err != nil {
 		return "", err
 	}
-	if received, ok := value.(ops.CheckoutReceipt); ok {
-		return checkoutSummary(h.locale, received.Plan)
+	summary, err := batchSummary(h.locale, value)
+	if err == nil && summary == "" {
+		return "", model.MealProblem("unavailable")
 	}
-	if recorded, ok := value.(ops.StocktakeReceipt); ok {
-		return stocktakeSummary(h.locale, recorded)
-	}
-	if assigned, ok := value.(ops.AssignedRoster); ok {
-		return rosterSummary(h.locale, assigned)
-	}
-	return mealSummary(h.locale, value)
+	return summary, err
 }
 
 func mealSummary(locale string, value any) (string, error) {
@@ -99,9 +93,5 @@ func mealSummary(locale string, value any) (string, error) {
 	default:
 		return "", model.MealProblem("unavailable")
 	}
-	text := strings.Join(lines, "\n")
-	if utf8.RuneCountInString(text) > maxDescribeRunes {
-		return "", model.Conflict(model.MealProblem("approval_long"))
-	}
-	return text, nil
+	return visibleApproval(strings.Join(lines, "\n"), "approval_long")
 }

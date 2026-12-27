@@ -59,6 +59,20 @@ has one. The tool never converts units.
 
 ### Confirm the reviewed batch
 
+The Assistant displays up to 500 characters of a detailed approval.
+The preview's `approval` object reports `characters`, `limit` and `fits`
+in the current language. If `fits` is false, the full delivery cannot
+be confirmed. `fitting_prefix_lines` is the largest number of lines
+from the beginning that would fit with their recalculated stock totals.
+Zero means even the first line needs a shorter description.
+
+For example, if three of eight lines fit, request a new preview for
+those three lines or another smaller group. Review its quantities and
+use its new revision. After a save, check remaining purchases again.
+Household never splits a delivery automatically or approves a shortened
+set of effects. Detailed meal, stock count and chore confirmations
+also require all rows and warnings to fit.
+
 Check every line and the stock totals. To accept the example, send
 `household_purchase` the same ordered list of purchase IDs, the original
 lines and the returned revision. Omit `bought` in this mode.

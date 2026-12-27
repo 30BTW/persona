@@ -13,6 +13,7 @@ The sixteen tools are available after installation. `household_status`, `househo
 
 - Use `household_list` to find open purchase IDs and verify their units. For a partial delivery or an amount above the original request, use `household_status` with `checkout` alone. Include only actual positive quantities the owner supplied. Never infer receipt from a shopping plan or a stock count.
 - Show each requested and received amount, the amount left open and the combined stock change per linked item. Explain any fallback, overage, expired stock replacement, untracked item or purchase without an item link. Keep a shortage open unless the owner explicitly declines it.
+- Check `approval.fits` first. An oversized confirmation cannot be submitted. `fitting_prefix_lines` gives the longest initial group that would fit, or zero. Review the smaller group from scratch before approval. Never split or save a batch automatically. Reread the remaining list after each save.
 - After confirmation use `household_purchase` with the preview's ordered `ids` and `checkout` containing the original `lines` and `revision`. Omit `bought`. To change a quantity, unit, choice or selection, preview again. Keep a repeated request on its original request ID. Review the list before retrying any uncertain delivery.
 - For an ordinary whole-line purchase or skip, keep using `ids` with optional `bought` and no `checkout`.
 

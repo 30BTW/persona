@@ -67,9 +67,11 @@ func ServeImports(ctx context.Context, in io.Reader, out io.Writer, st kernel.St
 
 // server holds what every request needs.
 type server struct {
-	st  kernel.Storage
-	loc *time.Location
-	imp *imports.Store
+	// The standalone stdio server has no Assistant approval card.
+	assistantLocale *string
+	st              kernel.Storage
+	loc             *time.Location
+	imp             *imports.Store
 }
 
 // request is one incoming message. ID is nil for a notification; a null id keeps the bytes "null".
@@ -241,9 +243,17 @@ func (s *server) call(params json.RawMessage) (any, *rpcError) {
 func (s *server) run(t Tool, raw json.RawMessage) ([]byte, error) {
 	var out []byte
 	do := func(e env) error {
+		if s.assistantLocale != nil {
+			e.locale = *s.assistantLocale
+		}
 		v, err := t.Run(e, raw)
 		if err != nil {
 			return err
+		}
+		if s.assistantLocale != nil && !t.Read {
+			if _, err := batchSummary(e.locale, v); err != nil {
+				return err
+			}
 		}
 		out, err = json.Marshal(v)
 		return err
