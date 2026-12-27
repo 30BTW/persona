@@ -454,6 +454,11 @@ func (c *Component) resolveBindingFacts(
 			break
 		}
 	}
+	// New Agents on a runtime's launcher the provider list leaves out (agentNewProvider, #44338): its agent and the
+	// computers offering it, for the model rows and the label.
+	if effProvider == nil && id == "agent.new" {
+		effProvider = c.agentNewProvider(ctx, effective.Provider, machineID)
+	}
 	providerName := effective.Provider
 	if effProvider != nil {
 		providerName = cmp.Or(effProvider.Name, effProvider.ID)
@@ -741,11 +746,20 @@ func (s *Component) resolvePurposePermission(ctx context.Context, l i18n.Lang, p
 	var agent string
 	var listed proto.PermissionModeSet
 	if isLauncher && name != "" {
+		found := false
 		for i := range providers {
 			if providers[i].ID == p.Effective.Provider {
 				agent = providers[i].Agent
 				listed = providers[i].PermissionModes
+				found = true
 				break
+			}
+		}
+		// New Agents on a runtime's launcher the provider list leaves out: the same provider ValidateModel checks
+		// against, from the offering computers' pickers (agentNewProvider, #44338).
+		if !found && p.ID == "agent.new" {
+			if v := s.agentNewProvider(ctx, p.Effective.Provider, p.MachineID); v != nil {
+				agent, listed = v.Agent, v.PermissionModes
 			}
 		}
 		for _, st := range stored {

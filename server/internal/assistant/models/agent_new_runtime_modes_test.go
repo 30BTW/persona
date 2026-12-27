@@ -67,3 +67,29 @@ func TestAgentsDefaultOnARuntimeJoinsItsComputersPermissionModes(t *testing.T) {
 		})
 	}
 }
+
+// #44423 review: reading New Agents' purpose resolves the global permission tier against the runtime launcher's own
+// modes, as ValidateModel does: Kiro takes default and Allow all only, so acceptEdits falls back to default.
+func TestAgentsDefaultOnARuntimeResolvesTheTierAgainstItsModes(t *testing.T) {
+	s, f, _ := modelService(t)
+	f.mu.Lock()
+	f.zshrc = map[string][]proto.Launcher{"server": {kiroOn("default", "bypassPermissions"), {Name: "cc", Source: "zshrc"}}}
+	f.zshrc["server"][0].DisplayName = "Kiro CLI"
+	f.mu.Unlock()
+	s.host = &tierHost{serviceHost: f, tier: "acceptEdits"}
+	if code, body := patchAgentNew(t, s, "launcher.kiro"); code != http.StatusOK {
+		t.Fatalf("saving kiro: %d %s", code, body)
+	}
+	p := purposeOf(t, s, "agent.new")
+	// The resolved binding names the runtime's launcher as its picker does, not by its provider id.
+	if p.EffectiveResolved == nil || p.EffectiveResolved.ProviderName != "Kiro CLI" {
+		t.Fatalf("effective resolved on kiro: %+v; want provider name %q", p.EffectiveResolved, "Kiro CLI")
+	}
+	ep := p.EffectivePermission
+	if ep == nil || ep.Mode != proto.ModeDefault {
+		t.Fatalf("effective permission on kiro with tier acceptEdits: %+v; want %q", ep, proto.ModeDefault)
+	}
+	if code, _ := saveAgentNewMode(t, s, ep.Mode); code != http.StatusOK {
+		t.Fatalf("the resolved mode %q does not save", ep.Mode)
+	}
+}
