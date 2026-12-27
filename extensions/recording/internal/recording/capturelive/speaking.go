@@ -81,6 +81,13 @@ func (s *Service) Speaking(ctx context.Context, id string, by any, on bool, at f
 	sp.by = by
 }
 
+// joinTimeline adds t, told by a capture's own connection, to recording id's.
+func (s *Service) joinTimeline(ctx context.Context, id string, t docwriter.MeetingTimeline) {
+	if s.docs != nil {
+		_ = s.docs.MergeTranscriptionTimeline(context.WithoutCancel(ctx), id, &t) // a bot tells it once
+	}
+}
+
 // SpeakerGone is told that the connection by is over: the end of a span it told
 // of may now come with an upload.
 func (s *Service) SpeakerGone(id string, by any) {

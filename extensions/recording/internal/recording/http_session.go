@@ -490,8 +490,20 @@ func liveSegmentsOf(l docwriter.Live) []livealgo.Segment {
 	return out
 }
 
-func (a *recordingAPI) awaitHeard(ctx context.Context, id string, ask docwriter.LiveAsk) (livealgo.Segment, []docwriter.LiveSegment, error) {
+func (a *recordingAPI) awaitHeard(ctx context.Context, id string, ask docwriter.LiveAsk, state *docwriter.RecordingState) (livealgo.Segment, []docwriter.LiveSegment, error) {
 	deadline := time.Now().Add(a.app.askLiveWaitOr())
+	if state.HubTranscribed && ask.At != nil && a.app.capture != nil {
+		ask.LiveNext = nil // the phone counts its own lines; the hub's are waited for by when they were said
+		for !a.app.capture.HeardTo(ctx, id, *ask.At) && time.Now().Before(deadline) {
+			t := time.NewTimer(a.app.askLivePollOr())
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return livealgo.Segment{}, nil, ctx.Err()
+			case <-t.C:
+			}
+		}
+	}
 	for {
 		live, err := a.app.readLiveDoc(ctx, id)
 		if err != nil {
@@ -610,7 +622,7 @@ func (a *recordingAPI) askInRoom(ctx context.Context, id string, ask docwriter.L
 	text, source := ask.Question, ""
 	var heard []docwriter.LiveSegment
 	if ask.QuestionSource == "heard" {
-		_, h, err := a.awaitHeard(ctx, id, ask)
+		_, h, err := a.awaitHeard(ctx, id, ask, state)
 		if err != nil || len(h) == 0 || ask.At == nil {
 			return failedAsk(ask, meetingroom.AskErrorNothingHeard)
 		}
@@ -744,7 +756,7 @@ func (a *recordingAPI) answerAskFromMaterial(ctx context.Context, id string, ask
 	question := ask.Question
 	var heard []docwriter.LiveSegment
 	if ask.QuestionSource == "heard" {
-		_, h, err := a.awaitHeard(ctx, id, ask)
+		_, h, err := a.awaitHeard(ctx, id, ask, state)
 		if err != nil {
 			return failedAsk(ask, meetingroom.AskErrorModelError)
 		}

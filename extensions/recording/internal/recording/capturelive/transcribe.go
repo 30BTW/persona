@@ -100,6 +100,8 @@ type LiveTranscriber struct {
 	ackedTo  int64     // what it acknowledged, in samples
 	ackAt    time.Time // when it last did
 	behindAt time.Time // since when its audio is skipped, zero while it keeps up
+	settled  float64   // the second up to which it said all its sentences are out
+	flushing bool      // it was told to finish its sentences and did not say so yet
 
 	billed float64 // the seconds it was billed so far; the read pump's own
 
@@ -721,6 +723,10 @@ func (lt *LiveTranscriber) handleFrame(frame wire.TranscriptionFrame) {
 		lt.mu.Lock()
 		lt.ackedTo, lt.ackAt = max(lt.ackedTo, int64(*frame.At*audioRate)), lt.s.now()
 		lt.mu.Unlock()
+	case wire.TFFlushed:
+		if frame.At != nil {
+			lt.flushed(*frame.At)
+		}
 	case wire.TFInterim:
 		if frame.Start == nil || frame.Text == nil {
 			return

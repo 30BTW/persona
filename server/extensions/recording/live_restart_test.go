@@ -27,6 +27,7 @@ type speechHost struct {
 	mu     sync.Mutex
 	refuse bool
 	last   string // what a job says between end and done
+	asked  string // what a job says when it is told to finish its sentences
 	jobs   chan *speechJob
 }
 
@@ -100,6 +101,14 @@ func (h *speechHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				j.frame(wire.TranscriptionFrame{Type: wire.TFReady, Features: []string{wire.TranscriptionLive, wire.TranscriptionExactTimes}})
 				h.jobs <- j
 			}
+		case wire.TFFlush:
+			h.mu.Lock()
+			if h.asked != "" {
+				j.say(at-1, at, h.asked)
+			}
+			h.asked = ""
+			h.mu.Unlock()
+			j.frame(wire.TranscriptionFrame{Type: wire.TFFlushed, At: wire.F(at)})
 		case wire.TFEnd:
 			h.mu.Lock()
 			last := h.last

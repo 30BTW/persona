@@ -811,6 +811,20 @@ func (s *Service) FillLiveFromDevice(ctx context.Context, id string) (l Live, ad
 	return l, added, err
 }
 
+// FallbackTo is how far the phone's text of recording id reaches; on says that it
+// is what fills the live log now.
+func (s *Service) FallbackTo(ctx context.Context, id string) (to float64, on bool, err error) {
+	st, err := s.ReadRecordingState(ctx, id)
+	if err != nil || st.Transcription == nil || !st.Transcription.Fallback {
+		return 0, false, err
+	}
+	segs, err := s.ReadSegments(ctx, id)
+	for _, sg := range segs {
+		to = max(to, sg.End)
+	}
+	return to, true, err
+}
+
 // RoleAt is recording id's role at recording second at.
 func (s *Service) RoleAt(ctx context.Context, id string, at float64) (string, error) {
 	did, err := domainID(id)

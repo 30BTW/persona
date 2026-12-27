@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/nwverse/persona/server/extensions/recording/docwriter"
 )
 
 // speakRealtimeRefused is a bot's word that the meeting's live audio was refused
@@ -81,6 +83,7 @@ func (s *Service) handleFeed(w http.ResponseWriter, r *http.Request, id string) 
 		s.feedMu.Lock()
 		delete(s.feeds, f)
 		s.feedMu.Unlock()
+		s.SpeakerGone(id, f)
 	}()
 
 	// The feed starts with the ready frame carrying the resume offset. The
@@ -146,8 +149,11 @@ func (f *feedConn) handleFrame(frame feedFrame) bool {
 		f.mu.Lock()
 		f.started = true
 		f.mu.Unlock()
-		// Timeline is accepted but the live runtime applies it through the
-		// transcription pipeline; no frame is required in reply beyond ready.
+		// No frame is required in reply beyond ready.
+		if tl, ok := docwriter.ParseTimeline(frame.Timeline); ok {
+			f.s.joinTimeline(f.ctx, f.id, tl)
+			f.s.TimelineTold(f.ctx, f.id, tl, false)
+		}
 		return true
 	case "seek":
 		if frame.At == nil || !finiteTime(*frame.At) {
@@ -165,11 +171,18 @@ func (f *feedConn) handleFrame(frame feedFrame) bool {
 				st.attendance = frame.Attendance
 			}
 			f.s.recMu.Unlock()
+			f.s.joinTimeline(f.ctx, f.id, docwriter.MeetingTimeline{Roles: []docwriter.TimelineRole{{At: *frame.At, Attendance: frame.Attendance}}})
+			if frame.Attendance == "off" {
+				f.s.ClearInterim(f.id)
+			}
 		}
 		return true
 	case "speaking":
-		// Speaking spans feed the echo/timeline pipeline; acknowledgement is
-		// not part of the feed protocol (the client never waits on it).
+		// Acknowledgement is not part of the feed protocol (the client never
+		// waits on it).
+		if frame.At != nil && finiteTime(*frame.At) && frame.On != nil {
+			f.s.Speaking(f.ctx, f.id, f, *frame.On, *frame.At, frame.Text)
+		}
 		return true
 	case "speak_unavailable":
 		if frame.Reason == speakRealtimeRefused {

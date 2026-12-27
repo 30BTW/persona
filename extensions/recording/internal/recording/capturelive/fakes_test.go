@@ -369,6 +369,8 @@ func (d *fakeDocs) AppendHubLive(ctx context.Context, id string, sg docwriter.Li
 	return l, len(l.Segments) - 1, back, err
 }
 
+func (d *fakeDocs) FallbackTo(context.Context, string) (float64, bool, error) { return 0, false, nil }
+
 func (d *fakeDocs) RoleAt(context.Context, string, float64) (string, error) { return "listener", nil }
 
 func (d *fakeDocs) SetLiveProblem(_ context.Context, _, code string) error {
