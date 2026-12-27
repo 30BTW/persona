@@ -741,7 +741,7 @@ func h(w http.ResponseWriter, r *http.Request, ch chan int) {
 			want: wantWrite,
 		},
 		{
-			name: "loop back-edge pollutes a variable written in body",
+			name: "loop back-edge with escaped value stays safe",
 			src: `package x
 import ("fmt"; "html"; "net/http")
 func h(w http.ResponseWriter, r *http.Request) {
@@ -752,6 +752,74 @@ func h(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, e)
 		e = html.EscapeString(q)
 	}
+}`,
+			want: nil,
+		},
+		{
+			name: "loop back-edge with unsafe body assignment is tainted",
+			src: `package x
+import ("fmt"; "html"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	q := r.URL.Query().Get("q")
+	e := html.EscapeString(q)
+	for i := 0; i < 3; i++ {
+		fmt.Fprint(w, e)
+		e = r.URL.Path
+	}
+}`,
+			want: wantWrite,
+		},
+		{
+			name: "unsafe post statement assignment is tainted",
+			src: `package x
+import ("fmt"; "html"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	q := r.URL.Query().Get("q")
+	e := html.EscapeString(q)
+	for i := 0; i < 3; e = r.URL.Path {
+		fmt.Fprint(w, e)
+		i++
+	}
+}`,
+			want: wantWrite,
+		},
+		{
+			name: "ordinary non-template buffer write is reported",
+			src: `package x
+import ("bytes"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	var buf bytes.Buffer
+	buf.WriteString(r.URL.Path)
+	w.Write(buf.Bytes())
+}`,
+			want: wantWrite,
+		},
+		{
+			name: "dynamic concatenation with template buffer is reported",
+			src: `package x
+import ("bytes"; "net/http"; "text/template")
+var page = template.Must(template.New("page").Parse("{{.}}"))
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	var b bytes.Buffer
+	page.Execute(&b, nil)
+	w.Write([]byte(b.String() + r.URL.Path))
+}`,
+			want: map[FindingKind]int{
+				xssGuardKindTextTemplateHTML: 1,
+				xssGuardKindUnescapedWrite:   1,
+			},
+		},
+		{
+			name: "flagged star width is detected",
+			src: `package x
+import ("fmt"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	fmt.Fprintf(w, "%-*s", 10, r.URL.Path)
 }`,
 			want: wantWrite,
 		},
@@ -776,6 +844,120 @@ func h(w http.ResponseWriter) {
 	fmt.Fprint(w, true, false)
 }`,
 			want: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			xssGuardAssertCounts(t, tc.name, tc.src, tc.want)
+		})
+	}
+}
+
+// TestXSSGuardP2Review covers the ma-review P2 findings: tuple var
+// declarations, numeric verbs with non-numeric strings, header alias
+// declarations, and package-template fallback shadowing.
+func TestXSSGuardP2Review(t *testing.T) {
+	wantWrite := map[FindingKind]int{xssGuardKindUnescapedWrite: 1}
+
+	cases := []struct {
+		name string
+		src  string
+		want map[FindingKind]int
+	}{
+		{
+			name: "tuple var declaration only first result gets call type",
+			src: `package x
+import ("fmt"; "net/http"; "strconv")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	q := r.URL.Query().Get("q")
+	var n, err = strconv.Atoi(q)
+	fmt.Fprintf(w, "%d", n)
+	fmt.Fprint(w, err)
+}`,
+			want: wantWrite,
+		},
+		{
+			name: "percent d with dynamic string is reported",
+			src: `package x
+import ("fmt"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	s := r.FormValue("q")
+	fmt.Fprintf(w, "%d", s)
+}`,
+			want: wantWrite,
+		},
+		{
+			name: "var header alias is recognized for content type",
+			src: `package x
+import ("fmt"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	var h = w.Header()
+	h.Set("Content-Type", "text/html")
+	fmt.Fprint(w, r.URL.Path)
+}`,
+			want: wantWrite,
+		},
+		{
+			name: "local template shadows package template without fallback",
+			src: `package x
+import ("net/http"; "text/template")
+var page = template.Must(template.New("page").Parse("{{.}}"))
+func getTextTemplate() *template.Template { return page }
+func h(w http.ResponseWriter) {
+	page := getTextTemplate()
+	w.Header().Set("Content-Type", "text/html")
+	page.Execute(w, nil)
+}`,
+			want: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			xssGuardAssertCounts(t, tc.name, tc.src, tc.want)
+		})
+	}
+}
+
+// TestXSSGuardP4Review covers multi-hop loop back-edges and indices placed
+// after width/precision in printf formats.
+func TestXSSGuardP4Review(t *testing.T) {
+	wantWrite := map[FindingKind]int{xssGuardKindUnescapedWrite: 1}
+
+	cases := []struct {
+		name string
+		src  string
+		want map[FindingKind]int
+	}{
+		{
+			name: "multi-hop loop copy chain propagates taint",
+			src: `package x
+import ("fmt"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	a := "ok"
+	b := "ok"
+	for i := 0; i < 3; i++ {
+		fmt.Fprint(w, a)
+		a = b
+		b = r.URL.Path
+	}
+}`,
+			want: wantWrite,
+		},
+		{
+			name: "index after width forces conservative arguments with T verb",
+			src: `package x
+import ("fmt"; "net/http")
+func h(w http.ResponseWriter, r *http.Request) {
+	` + xssGuardHTMLHeader + `
+	q := r.URL.Path
+	fmt.Fprintf(w, "%10[2]s %T", "prefix", q)
+}`,
+			want: wantWrite,
 		},
 	}
 

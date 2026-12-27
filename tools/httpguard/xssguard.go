@@ -565,14 +565,15 @@ func (a *xssGuardAnalyzer) scanTrustCasts() {
 
 // xssGuardFuncCtx is one analyzed function body.
 type xssGuardFuncCtx struct {
-	a          *xssGuardAnalyzer
-	body       *ast.BlockStmt
-	writers    map[string]bool
-	headerVars map[string]bool
-	templates  map[string]string
-	buffers    map[string]bool
-	flush      map[string]bool
-	servesHTML *bool
+	a               *xssGuardAnalyzer
+	body            *ast.BlockStmt
+	writers         map[string]bool
+	headerVars      map[string]bool
+	templates       map[string]string
+	buffers         map[string]bool
+	flush           map[string]bool
+	textTmplBuffers map[string]bool
+	servesHTML      *bool
 }
 
 // xssGuardInspectNoLit walks a function body but does not descend into nested
@@ -588,13 +589,14 @@ func xssGuardInspectNoLit(node ast.Node, fn func(ast.Node) bool) {
 
 func (a *xssGuardAnalyzer) xssGuardNewFuncCtx(ft *ast.FuncType, body *ast.BlockStmt) *xssGuardFuncCtx {
 	ctx := &xssGuardFuncCtx{
-		a:          a,
-		body:       body,
-		writers:    map[string]bool{},
-		headerVars: map[string]bool{},
-		templates:  map[string]string{},
-		buffers:    map[string]bool{},
-		flush:      map[string]bool{},
+		a:               a,
+		body:            body,
+		writers:         map[string]bool{},
+		headerVars:      map[string]bool{},
+		templates:       map[string]string{},
+		buffers:         map[string]bool{},
+		flush:           map[string]bool{},
+		textTmplBuffers: map[string]bool{},
 	}
 	for _, field := range ft.Params.List {
 		for _, name := range field.Names {
@@ -660,17 +662,33 @@ func (a *xssGuardAnalyzer) xssGuardNewFuncCtx(ft *ast.FuncType, body *ast.BlockS
 	// Second pass: header maps obtained from a response writer, after writer
 	// aliases above are known.
 	xssGuardInspectNoLit(body, func(n ast.Node) bool {
-		assign, ok := n.(*ast.AssignStmt)
-		if !ok {
-			return true
-		}
-		for i, lhs := range assign.Lhs {
-			id, ok := lhs.(*ast.Ident)
-			if !ok || i >= len(assign.Rhs) {
-				continue
+		switch node := n.(type) {
+		case *ast.AssignStmt:
+			for i, lhs := range node.Lhs {
+				id, ok := lhs.(*ast.Ident)
+				if !ok || i >= len(node.Rhs) {
+					continue
+				}
+				if xssGuardIsResponseHeaderCall(node.Rhs[i], ctx.writers) {
+					ctx.headerVars[id.Name] = true
+				}
 			}
-			if xssGuardIsResponseHeaderCall(assign.Rhs[i], ctx.writers) {
-				ctx.headerVars[id.Name] = true
+		case *ast.DeclStmt:
+			gen, ok := node.Decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.VAR {
+				return true
+			}
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, name := range vs.Names {
+					if expr := xssGuardSpecValue(vs, i); expr != nil &&
+						xssGuardIsResponseHeaderCall(expr, ctx.writers) {
+						ctx.headerVars[name.Name] = true
+					}
+				}
 			}
 		}
 		return true
@@ -684,6 +702,16 @@ func (a *xssGuardAnalyzer) xssGuardNewFuncCtx(ft *ast.FuncType, body *ast.BlockS
 		sel, ok := call.Fun.(*ast.SelectorExpr)
 		if !ok {
 			return true
+		}
+		// A buffer that is the target of a text/template execution is owned by
+		// rule (b); rule (c) only deduplicates a pure read of exactly that
+		// buffer.
+		if (sel.Sel.Name == "Execute" || sel.Sel.Name == "ExecuteTemplate") && len(call.Args) > 0 {
+			if recv, ok := sel.X.(*ast.Ident); ok && ctx.xssGuardTemplateKindOf(recv) == xssGuardTemplateText {
+				if buf, ok := xssGuardUnwrapIdent(call.Args[0]); ok && ctx.buffers[buf.Name] {
+					ctx.textTmplBuffers[buf.Name] = true
+				}
+			}
 		}
 		// b.WriteTo(w)
 		if sel.Sel.Name == "WriteTo" && len(call.Args) == 1 {
@@ -728,27 +756,72 @@ func xssGuardIsResponseHeaderCall(expr ast.Expr, writers map[string]bool) bool {
 	return ok && writers[id.Name]
 }
 
-// xssGuardExprReadsBuffer reports whether expr reads Bytes()/String() from a
-// known buffer. Such a flush is owned by the template rule (b), not the direct
-// unescaped-write rule (c), avoiding a double report.
-func xssGuardExprReadsBuffer(expr ast.Expr, buffers map[string]bool) bool {
-	found := false
-	xssGuardInspectNoLit(expr, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		id, ok := sel.X.(*ast.Ident)
-		if ok && buffers[id.Name] && (sel.Sel.Name == "Bytes" || sel.Sel.Name == "String") {
-			found = true
-		}
+// xssGuardTemplateKindOf resolves a template variable's kind from local
+// assignments/parameters or, only when the identifier resolves to a
+// package-level variable, the package index. A local that shadows a
+// same-named package-level template must not inherit its kind.
+func (ctx *xssGuardFuncCtx) xssGuardTemplateKindOf(recv *ast.Ident) string {
+	if recv == nil {
+		return ""
+	}
+	if kind := ctx.templates[recv.Name]; kind != "" {
+		return kind
+	}
+	if !ctx.a.xssGuardResolvesPackageLevel(recv) {
+		return ""
+	}
+	if ctx.a.pkg != nil {
+		return ctx.a.pkg.templates[recv.Name]
+	}
+	return ""
+}
+
+// xssGuardResolvesPackageLevel reports whether ident is unresolved by the
+// per-file parser (cross-file package-level) or resolves to a ValueSpec
+// declared directly in a file-level GenDecl.
+func (a *xssGuardAnalyzer) xssGuardResolvesPackageLevel(id *ast.Ident) bool {
+	if id == nil {
+		return false
+	}
+	if id.Obj == nil {
 		return true
-	})
-	return found
+	}
+	vs, ok := id.Obj.Decl.(*ast.ValueSpec)
+	if !ok {
+		return false
+	}
+	for _, decl := range a.file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			if candidate, ok := spec.(*ast.ValueSpec); ok && candidate == vs {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// xssGuardPureTextBufferRead reports whether expr is exactly a Bytes() or
+// String() read of a buffer that was written by a text/template execution.
+// A read embedded in a concatenation or any larger expression returns false,
+// so additional dynamic content is still reported by rule (c).
+func (ctx *xssGuardFuncCtx) xssGuardPureTextBufferRead(expr ast.Expr) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok || !ctx.textTmplBuffers[id.Name] {
+		return false
+	}
+	return sel.Sel.Name == "Bytes" || sel.Sel.Name == "String"
 }
 
 // xssGuardMarkBufferReads marks every known buffer whose Bytes()/String()
@@ -940,10 +1013,7 @@ func (ctx *xssGuardFuncCtx) xssGuardWalkStmt(stmt ast.Stmt, env map[string]xssGu
 			for _, v := range vs.Values {
 				ctx.xssGuardCheckExprCalls(v, env)
 			}
-			for i, name := range vs.Names {
-				expr := xssGuardSpecValue(vs, i)
-				env[name.Name] = ctx.xssGuardClassify(expr, env)
-			}
+			ctx.xssGuardBindValueSpec(vs, env)
 		}
 	case *ast.ExprStmt:
 		ctx.xssGuardCheckExprCalls(s.X, env)
@@ -979,9 +1049,10 @@ func (ctx *xssGuardFuncCtx) xssGuardWalkStmt(stmt ast.Stmt, env map[string]xssGu
 		}
 		ctx.xssGuardCheckExprCalls(s.Cond, env)
 		bodyEnv := xssGuardCloneEnv(env)
-		// Back-edge: every variable written in the body may carry a value from
-		// a previous iteration, so pre-pollute it before analyzing the body.
-		for name := range xssGuardAssignedNames(s.Body) {
+		// Loop back-edge: variables assigned in the body or post statement are
+		// tainted before analyzing the body only when an assignment RHS is
+		// unsafe. A value always produced by an encoder stays safe.
+		for name := range ctx.xssGuardLoopTaint(env, s.Body, s.Post) {
 			bodyEnv[name] = xssCatUnknown
 		}
 		ctx.xssGuardWalkBlock(s.Body, bodyEnv)
@@ -995,7 +1066,7 @@ func (ctx *xssGuardFuncCtx) xssGuardWalkStmt(stmt ast.Stmt, env map[string]xssGu
 		for name := range xssGuardRangeLHSNames(s) {
 			bodyEnv[name] = xssCatUnknown
 		}
-		for name := range xssGuardAssignedNames(s.Body) {
+		for name := range ctx.xssGuardLoopTaint(env, s.Body) {
 			bodyEnv[name] = xssCatUnknown
 		}
 		ctx.xssGuardWalkBlock(s.Body, bodyEnv)
@@ -1142,39 +1213,96 @@ func xssGuardIsSafeCat(c xssGuardVarCat) bool {
 	return c == xssCatStatic || c == xssCatEscaped || c == xssCatNumeric
 }
 
-// xssGuardAssignedNames returns identifiers assigned anywhere in a block,
-// excluding nested function literals. Used to model loop back-edges.
-func xssGuardAssignedNames(block *ast.BlockStmt) map[string]bool {
-	names := map[string]bool{}
-	if block == nil {
-		return names
-	}
-	xssGuardInspectNoLit(block, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.AssignStmt:
-			for _, lhs := range node.Lhs {
-				if id, ok := lhs.(*ast.Ident); ok {
-					names[id.Name] = true
-				}
+// xssGuardLoopTaint returns names assigned in the loop body/post whose value
+// expression is not known-safe. Such variables can carry an unsafe value from
+// a previous iteration and must be pre-tainted before analyzing the body.
+// Nested function literals are excluded.
+// xssGuardLoopAssignment is one loop-body/post binding. A nil rhs marks a
+// secondary result of a multi-valued call, which is always untrusted.
+type xssGuardLoopAssignment struct {
+	name string
+	rhs  ast.Expr
+}
+
+// xssGuardLoopTaint returns names assigned in the loop body/post whose value
+// can become unsafe across iterations. It runs to a fixed point so multi-hop
+// copy chains (a = b; b = untrusted) propagate taint backwards. Nested function
+// literals are excluded.
+func (ctx *xssGuardFuncCtx) xssGuardLoopTaint(env map[string]xssGuardVarCat, nodes ...ast.Node) map[string]bool {
+	work := xssGuardCloneEnv(env)
+	tainted := map[string]bool{}
+	for {
+		var assigns []xssGuardLoopAssignment
+		for _, node := range nodes {
+			if node == nil {
+				continue
 			}
-		case *ast.DeclStmt:
-			gen, ok := node.Decl.(*ast.GenDecl)
-			if !ok {
+			xssGuardInspectNoLit(node, func(n ast.Node) bool {
+				switch a := n.(type) {
+				case *ast.AssignStmt:
+					multiReturn := len(a.Lhs) > 1 && len(a.Rhs) == 1
+					for i, lhs := range a.Lhs {
+						id, ok := lhs.(*ast.Ident)
+						if !ok {
+							continue
+						}
+						if multiReturn && i > 0 {
+							assigns = append(assigns, xssGuardLoopAssignment{name: id.Name})
+							continue
+						}
+						var rhs ast.Expr
+						switch {
+						case i < len(a.Rhs):
+							rhs = a.Rhs[i]
+						case len(a.Rhs) == 1:
+							rhs = a.Rhs[0]
+						}
+						assigns = append(assigns, xssGuardLoopAssignment{name: id.Name, rhs: rhs})
+					}
+				case *ast.DeclStmt:
+					gen, ok := a.Decl.(*ast.GenDecl)
+					if !ok {
+						return true
+					}
+					for _, spec := range gen.Specs {
+						vs, ok := spec.(*ast.ValueSpec)
+						if !ok {
+							continue
+						}
+						multiReturn := len(vs.Names) > 1 && len(vs.Values) == 1
+						for i, name := range vs.Names {
+							if multiReturn && i > 0 {
+								assigns = append(assigns, xssGuardLoopAssignment{name: name.Name})
+								continue
+							}
+							assigns = append(assigns, xssGuardLoopAssignment{
+								name: name.Name,
+								rhs:  xssGuardSpecValue(vs, i),
+							})
+						}
+					}
+				}
 				return true
+			})
+		}
+
+		changed := false
+		for _, a := range assigns {
+			if tainted[a.name] {
+				continue
 			}
-			for _, spec := range gen.Specs {
-				vs, ok := spec.(*ast.ValueSpec)
-				if !ok {
-					continue
-				}
-				for _, name := range vs.Names {
-					names[name.Name] = true
-				}
+			unsafe := a.rhs == nil || !ctx.xssGuardExprSafe(a.rhs, work)
+			if unsafe {
+				tainted[a.name] = true
+				work[a.name] = xssCatUnknown
+				changed = true
 			}
 		}
-		return true
-	})
-	return names
+		if !changed {
+			break
+		}
+	}
+	return tainted
 }
 
 // xssGuardRangeLHSNames returns the key/value identifiers introduced by a
@@ -1222,6 +1350,24 @@ func (ctx *xssGuardFuncCtx) xssGuardBindAssign(s *ast.AssignStmt, env map[string
 				ctx.templates[id.Name] = kind
 			}
 		}
+	}
+}
+
+// xssGuardBindValueSpec binds a var declaration. A tuple declaration from a
+// single multi-valued call (var n, err = strconv.Atoi(q)) gives only the first
+// name the call's inferred category; later results are unknown.
+func (ctx *xssGuardFuncCtx) xssGuardBindValueSpec(vs *ast.ValueSpec, env map[string]xssGuardVarCat) {
+	multiReturn := len(vs.Names) > 1 && len(vs.Values) == 1
+	for i, name := range vs.Names {
+		var cat xssGuardVarCat
+		switch {
+		case multiReturn && i > 0:
+			cat = xssCatUnknown
+		default:
+			expr := xssGuardSpecValue(vs, i)
+			cat = ctx.xssGuardClassify(expr, env)
+		}
+		env[name.Name] = cat
 	}
 }
 
@@ -1357,7 +1503,7 @@ func (ctx *xssGuardFuncCtx) xssGuardCheckCall(call *ast.CallExpr, env map[string
 	case xssGuardIOPath:
 		if fnName == "WriteString" && len(call.Args) >= 2 &&
 			ctx.xssGuardIsResponseWriterArg(call.Args[0], env) &&
-			!xssGuardExprReadsBuffer(call.Args[1], ctx.buffers) &&
+			!ctx.xssGuardPureTextBufferRead(call.Args[1]) &&
 			!ctx.xssGuardExprSafe(call.Args[1], env) {
 			a.addFinding(call.Args[1].Pos(), xssGuardKindUnescapedWrite,
 				"io.WriteString writes dynamic content to a text/html response without HTML escaping")
@@ -1386,7 +1532,7 @@ func (ctx *xssGuardFuncCtx) xssGuardCheckFmtCall(call *ast.CallExpr, env map[str
 	switch name {
 	case "Fprint", "Fprintln":
 		for _, arg := range call.Args[1:] {
-			if xssGuardExprReadsBuffer(arg, ctx.buffers) {
+			if ctx.xssGuardPureTextBufferRead(arg) {
 				continue
 			}
 			if !ctx.xssGuardExprSafe(arg, env) {
@@ -1411,10 +1557,7 @@ func (ctx *xssGuardFuncCtx) xssGuardCheckMethodCall(fun *ast.SelectorExpr, call 
 	// Rule (b): text/template Execute/ExecuteTemplate into the response writer.
 	if fun.Sel.Name == "Execute" || fun.Sel.Name == "ExecuteTemplate" {
 		if recv, ok := fun.X.(*ast.Ident); ok {
-			kind := ctx.templates[recv.Name]
-			if kind == "" && a.pkg != nil {
-				kind = a.pkg.templates[recv.Name]
-			}
+			kind := ctx.xssGuardTemplateKindOf(recv)
 			if kind == xssGuardTemplateText {
 				if len(call.Args) > 0 {
 					arg := call.Args[0]
@@ -1444,7 +1587,7 @@ func (ctx *xssGuardFuncCtx) xssGuardCheckMethodCall(fun *ast.SelectorExpr, call 
 				if converted, ok := xssGuardByteSlicePayload(arg); ok {
 					payload = converted
 				}
-				if xssGuardExprReadsBuffer(payload, ctx.buffers) {
+				if ctx.xssGuardPureTextBufferRead(payload) {
 					return
 				}
 				if !ctx.xssGuardExprSafe(payload, env) {
@@ -1640,10 +1783,12 @@ func (ctx *xssGuardFuncCtx) xssGuardFprintfUnsafe(formatExpr ast.Expr, args []as
 		}
 		verb := format[j]
 		i = j
-		if xssGuardVerbIsString(verb) {
-			if argIdx < len(args) && !ctx.xssGuardArgSafe(args[argIdx], env) {
-				return true
-			}
+		// Every verb that renders the argument value must receive a known-safe
+		// argument; numeric/bool verbs are not exempt, since an invalid value
+		// such as a string under %d is emitted as %!d(string=...). %T prints
+		// only the type and is skipped.
+		if verb != 'T' && argIdx < len(args) && !ctx.xssGuardArgSafe(args[argIdx], env) {
+			return true
 		}
 		argIdx++
 	}
@@ -1659,15 +1804,21 @@ func (ctx *xssGuardFuncCtx) xssGuardFprintfUnsafe(formatExpr ast.Expr, args []as
 // xssGuardArgSafe treats a known buffer read as owned by the template rule and
 // otherwise applies the normal expression-safety check.
 func (ctx *xssGuardFuncCtx) xssGuardArgSafe(arg ast.Expr, env map[string]xssGuardVarCat) bool {
-	if xssGuardExprReadsBuffer(arg, ctx.buffers) {
+	if ctx.xssGuardPureTextBufferRead(arg) {
 		return true
 	}
 	return ctx.xssGuardExprSafe(arg, env)
 }
 
 // xssGuardFormatUsesIndexOrStar reports whether the format uses explicit
-// [n] argument indices or a dynamic * width/precision.
+// [n] argument indices or a dynamic * width/precision. Indices may appear in
+// the positions fmt tolerates (after flags, width or precision), so each
+// position is checked conservatively.
 func xssGuardFormatUsesIndexOrStar(format string) bool {
+	hasIndex := func(pos int) bool {
+		return pos < len(format) && format[pos] == '[' &&
+			strings.IndexByte(format[pos:], ']') >= 0
+	}
 	for i := 0; i < len(format); i++ {
 		if format[i] != '%' {
 			continue
@@ -1677,30 +1828,44 @@ func xssGuardFormatUsesIndexOrStar(format string) bool {
 			continue
 		}
 		j := i + 1
-		if j < len(format) && format[j] == '[' {
+		// Flags come first in the format spec.
+		for j < len(format) && strings.ContainsRune("+-# 0", rune(format[j])) {
+			j++
+		}
+		// Explicit argument index right after the flags.
+		if hasIndex(j) {
+			return true
+		}
+		// Dynamic width.
+		if j < len(format) && format[j] == '*' {
 			return true
 		}
 		for j < len(format) && format[j] >= '0' && format[j] <= '9' {
 			j++
 		}
+		// Index may follow a numeric width, e.g. %10[2]s.
+		if hasIndex(j) {
+			return true
+		}
+		// Precision, possibly dynamic.
 		if j < len(format) && format[j] == '.' {
 			j++
+			// Index may directly follow the dot, e.g. %. [1]*s.
+			if hasIndex(j) {
+				return true
+			}
+			if j < len(format) && format[j] == '*' {
+				return true
+			}
 			for j < len(format) && format[j] >= '0' && format[j] <= '9' {
 				j++
 			}
-		}
-		if j < len(format) && format[j] == '*' {
-			return true
+			// Index may follow the precision, e.g. %.2[2]s.
+			if hasIndex(j) {
+				return true
+			}
 		}
 		i = j
-	}
-	return strings.Contains(format, "[") && strings.Contains(format, "]")
-}
-
-func xssGuardVerbIsString(v byte) bool {
-	switch v {
-	case 's', 'v', 'q', 'c':
-		return true
 	}
 	return false
 }
@@ -1723,15 +1888,14 @@ func (ctx *xssGuardFuncCtx) xssGuardExprSafe(expr ast.Expr, env map[string]xssGu
 		if ctx.writers[e.Name] || ctx.buffers[e.Name] {
 			return false
 		}
-		// Package-level constants and numeric parameters.
-		if e.Obj != nil && e.Obj.Kind == ast.Con {
-			return xssGuardIsStaticStringExpr(e, ctx.a)
+		// Static string resolution safely distinguishes same-file constants
+		// (Obj.Kind == Con), cross-file package constants (Obj == nil) and
+		// shadowing dynamic variables (Obj.Kind == Var, which it rejects).
+		if xssGuardIsStaticStringExpr(e, ctx.a) {
+			return true
 		}
 		// Predeclared boolean constants (parser leaves Obj nil).
 		if e.Obj == nil && (e.Name == "true" || e.Name == "false") {
-			return true
-		}
-		if e.Obj == nil && xssGuardNumericTypes[e.Name] {
 			return true
 		}
 		return false
