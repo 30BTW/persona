@@ -222,13 +222,14 @@ func TestHookBashChecksRunInOrder(t *testing.T) {
 		{name: "ordinary/computer use before everything", command: "cua-driver call click {} extra && " + everything, mode: proto.AssistantWriteConfirm, marked: true, policy: docPolicy,
 			decision: "deny", reason: "could not follow this command's cua-driver call"},
 
-		// A router session may use Persona's tools only. One the node does not take for an assistant's gets its
-		// ordinary Bash calls passed before that is looked at: kept as it is, see the stage 0 report.
+		// A router session may use Persona's tools only, also one the node does not take for an assistant's: none of its
+		// Bash calls passes early.
 		{name: "router/refused before the Bash checks", state: with(assistant, "session_profile", "router"), command: pivotCommand,
 			decision: "deny", reason: nodekit.RouterToolDeniedMessage},
 		{name: "router/not known as an assistant, tainted", state: map[string]any{"session_profile": "router"}, command: pivotCommand,
 			decision: "deny", reason: nodekit.RouterToolDeniedMessage},
-		{name: "router/not known as an assistant, ordinary call", state: map[string]any{"session_profile": "router"}, clean: true, command: pivotCommand},
+		{name: "router/not known as an assistant, ordinary call", state: map[string]any{"session_profile": "router"}, clean: true, command: "echo hi",
+			decision: "deny", reason: nodekit.RouterToolDeniedMessage},
 
 		// The assistant: the command gate (with the write boundary inside, marked or not), then content taint.
 		{name: "assistant/gate rule refuses", state: assistant, command: "ex POST /denied '{}' && " + pivotCommand, policy: gatePolicy,

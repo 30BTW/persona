@@ -193,9 +193,9 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 	// Every Bash call of every agent waits on this hook. Only the assistant's go to larkGate, and another agent's
 	// needs only the cua-driver and op checks below: one that names neither goes on here, before the card's title is
 	// looked up (a re-read of the transcript's tail) and its claude is watched (#2474). Never take this fast path
-	// before hub state finishes loading or for any guest/revoked-guest session.
+	// before hub state finishes loading or for any guest/revoked-guest or router session.
 	isGuestEarly, _, _, _, _ := n.guestSessionInfoFast(sid, in.Cwd)
-	if in.HookEventName == "PreToolUse" && in.ToolName == "Bash" && !bashNamesCua(toolInput) && !bashNamesOp(toolInput) && !larkgateport.MaybeContainsCLIDocWrite(toolInput) && n.recordsLoaded() && !isGuestEarly && !n.isVisitorSession(sid) && !n.isAssistantSession(sid) && !req.WriteBoundary && !n.hasSessionContentTaint(sid) && !n.hasSessionBoundaryConstraints(sid) {
+	if in.HookEventName == "PreToolUse" && in.ToolName == "Bash" && !bashNamesCua(toolInput) && !bashNamesOp(toolInput) && !larkgateport.MaybeContainsCLIDocWrite(toolInput) && n.recordsLoaded() && !isGuestEarly && !n.isVisitorSession(sid) && !n.isRouterSession(sid) && !n.isAssistantSession(sid) && !req.WriteBoundary && !n.hasSessionContentTaint(sid) && !n.hasSessionBoundaryConstraints(sid) {
 		return nil, nil // not a conversation started with the write boundary or content taint either: checked below
 	}
 	createdAt := time.Now().UTC() // legacy client without occurrence transport
