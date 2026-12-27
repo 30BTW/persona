@@ -114,33 +114,41 @@ extension MarkdownUI.Theme {
     /// The reply's paragraph (also `personaBilingual`'s, with a block's translation under it). Its words and headings',
     /// cells' and list items' (paragraphs too) are drawn with their inline formulas on the baseline (`formulaBaselines`).
     @MainActor static func personaParagraph(_ config: BlockConfiguration) -> some View {
+        let markdown = config.content.renderMarkdown()
         // Wide screens cap plain prose at `MarkdownProse.measure`; image-bearing paragraphs opt out inside the helper.
-        config.label
-            .markdownMeasure(config.content)
+        return config.label
+            .inlineFormulaSizing(markdown: markdown)
+            .markdownMeasure(markdown)
             .markdownTracking(.body)
             .lookUpWords(config.content).pressableLinks(config.content).runFonts().formulaBaselines(config.content).fixedSize(horizontal: false, vertical: true).relativeLineSpacing(.em(ReplyMetrics.lineSpacing))
             .markdownMargin(top: 0, bottom: ReplyMetrics.paragraphBottom)
     }
 
     @MainActor static func personaHeading1(_ config: BlockConfiguration) -> some View {
-        config.label
-            .markdownMeasure(config.content)
+        let markdown = config.content.renderMarkdown()
+        return config.label
+            .inlineFormulaSizing(markdown: markdown)
+            .markdownMeasure(markdown)
             .markdownTracking(.title)
             .lookUpWords(config.content).pressableLinks(config.content).runFonts().formulaBaselines(config.content).markdownMargin(top: ReplyMetrics.heading1.top, bottom: ReplyMetrics.heading1.bottom)
             .markdownTextStyle { FontWeight(.bold); FontSize(.em(ReplyMetrics.heading1.size)) }
     }
 
     @MainActor static func personaHeading2(_ config: BlockConfiguration) -> some View {
-        config.label
-            .markdownMeasure(config.content)
+        let markdown = config.content.renderMarkdown()
+        return config.label
+            .inlineFormulaSizing(markdown: markdown)
+            .markdownMeasure(markdown)
             .markdownTracking(.heading)
             .lookUpWords(config.content).pressableLinks(config.content).runFonts().formulaBaselines(config.content).markdownMargin(top: ReplyMetrics.heading2.top, bottom: ReplyMetrics.heading2.bottom)
             .markdownTextStyle { FontWeight(.semibold); FontSize(.em(1)) }
     }
 
     @MainActor static func personaHeading3(_ config: BlockConfiguration) -> some View {
-        config.label
-            .markdownMeasure(config.content)
+        let markdown = config.content.renderMarkdown()
+        return config.label
+            .inlineFormulaSizing(markdown: markdown)
+            .markdownMeasure(markdown)
             .markdownTracking(.heading)
             .lookUpWords(config.content).pressableLinks(config.content).runFonts().formulaBaselines(config.content).markdownMargin(top: ReplyMetrics.heading3.top, bottom: ReplyMetrics.heading3.bottom)
             .markdownTextStyle { FontWeight(.semibold); FontSize(.em(1)) }
@@ -150,8 +158,10 @@ extension MarkdownUI.Theme {
     /// below the third level (the secondary level's size), semibold in the quieter ink, more space above than below.
     /// Its label is built as heading1–3's are: a modifier theirs gains (the style's run fonts, say) belongs here too.
     @MainActor static func minorHeading(_ config: BlockConfiguration) -> some View {
-        config.label
-            .markdownMeasure(config.content)
+        let markdown = config.content.renderMarkdown()
+        return config.label
+            .inlineFormulaSizing(markdown: markdown)
+            .markdownMeasure(markdown)
             .markdownTracking(.secondary)
             .lookUpWords(config.content).pressableLinks(config.content).runFonts().formulaBaselines(config.content).markdownMargin(top: ReplyMetrics.heading4.top, bottom: ReplyMetrics.heading4.bottom)
             .markdownTextStyle {

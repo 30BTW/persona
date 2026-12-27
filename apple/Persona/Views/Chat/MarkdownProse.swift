@@ -128,7 +128,11 @@ struct MarkdownMeasureModifier: ViewModifier {
 extension View {
     /// The block's raw Markdown decides the measure; call this on paragraph and heading labels only.
     func markdownMeasure(_ content: MarkdownContent) -> some View {
-        modifier(MarkdownMeasureModifier(markdown: content.renderMarkdown()))
+        markdownMeasure(content.renderMarkdown())
+    }
+
+    func markdownMeasure(_ markdown: String) -> some View {
+        modifier(MarkdownMeasureModifier(markdown: markdown))
     }
 }
 
