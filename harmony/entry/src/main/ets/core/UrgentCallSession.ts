@@ -831,6 +831,14 @@ export class UrgentCallStateMachine {
   outcome: string = '';
   threeTierPolicy: boolean = false;
   private nextLineId: number = 1;
+  private endedElapsedSec: number = -1;
+
+  private isAnsweredPhase(): boolean {
+    return this.phase === 'connecting' ||
+      this.phase === 'speaking' ||
+      this.phase === 'listening' ||
+      this.phase === 'confirming';
+  }
 
   setThreeTierPolicy(enabled: boolean): void {
     this.threeTierPolicy = enabled;
@@ -848,6 +856,7 @@ export class UrgentCallStateMachine {
     this.outcome = '';
     this.threeTierPolicy = !!info.context_packet;
     this.nextLineId = 1;
+    this.endedElapsedSec = -1;
   }
 
   attachCard(card: UrgentCallCardInput | undefined): void {
@@ -878,13 +887,13 @@ export class UrgentCallStateMachine {
   }
 
   answer(nowMs: number): void {
-    if (this.phase === 'ended') return;
-    this.answeredAtMs = nowMs;
+    if (this.phase !== 'ringing') return;
+    this.answeredAtMs = Number.isFinite(nowMs) && nowMs > 0 ? nowMs : 0;
     this.phase = 'connecting';
   }
 
   beginSpeaking(text: string): void {
-    if (this.phase === 'ended') return;
+    if (!this.isAnsweredPhase()) return;
     // Preserve `'confirming'` while reading back a pending decision so the UI and confirm gate stay aligned.
     if (!this.pending) {
       this.phase = 'speaking';
@@ -893,12 +902,12 @@ export class UrgentCallStateMachine {
   }
 
   finishSpeaking(): void {
-    if (this.phase === 'ended') return;
+    if (!this.isAnsweredPhase()) return;
     this.phase = this.pending ? 'confirming' : 'listening';
   }
 
   beginListening(): void {
-    if (this.phase === 'ended') return;
+    if (!this.isAnsweredPhase()) return;
     this.phase = this.pending ? 'confirming' : 'listening';
   }
 
@@ -921,7 +930,7 @@ export class UrgentCallStateMachine {
    * Never resolves immediately — requires an explicit `confirm` read-back step.
    */
   offerDecision(reply: UrgentCallReply, fromTap: boolean = false): UrgentCallTurnOutcome {
-    if (this.phase === 'ended') {
+    if (!this.isAnsweredPhase()) {
       this.pending = undefined;
       return { kind: 'noop', prompt: '', forwardedText: '', resolvedCardId: '', resolvedSaid: '' };
     }
@@ -999,7 +1008,7 @@ export class UrgentCallStateMachine {
    * Handles read-back confirmation (either spoken text or explicit Confirm/Cancel tap).
    */
   handleReadBack(said: string, explicitConfirm?: boolean): UrgentCallTurnOutcome {
-    if (this.phase === 'ended') {
+    if (!this.isAnsweredPhase()) {
       this.pending = undefined;
       return { kind: 'noop', prompt: '', forwardedText: '', resolvedCardId: '', resolvedSaid: '' };
     }
@@ -1052,7 +1061,7 @@ export class UrgentCallStateMachine {
    */
   handleOwnerTurn(said: string): UrgentCallTurnOutcome {
     const trimmed = (said || '').trim();
-    if (!trimmed || this.phase === 'ended') {
+    if (!trimmed || !this.isAnsweredPhase()) {
       return { kind: 'noop', prompt: '', forwardedText: '', resolvedCardId: '', resolvedSaid: '' };
     }
     this.addLine('owner', trimmed);
@@ -1088,12 +1097,16 @@ export class UrgentCallStateMachine {
   }
 
   end(nowMs: number, youLabel: string = 'You'): Record<string, Object> {
-    this.phase = 'ended';
-    this.card = undefined;
-    this.pending = undefined;
-    const elapsedSec = this.answeredAtMs > 0
-      ? Math.max(0, Math.floor((nowMs - this.answeredAtMs) / 1000))
-      : 0;
+    if (this.phase !== 'ended') {
+      this.phase = 'ended';
+      this.card = undefined;
+      this.pending = undefined;
+      const safeNow = Number.isFinite(nowMs) ? nowMs : this.answeredAtMs;
+      this.endedElapsedSec = this.answeredAtMs > 0
+        ? Math.max(0, Math.floor((safeNow - this.answeredAtMs) / 1000))
+        : 0;
+    }
+    const elapsedSec = this.endedElapsedSec >= 0 ? this.endedElapsedSec : 0;
     return buildUrgentCallStateBody(
       'ended',
       elapsedSec,

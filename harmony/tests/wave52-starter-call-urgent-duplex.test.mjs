@@ -903,3 +903,134 @@ test('Wave 52 obeys Harmony wiring, ArkTS strictness, governance patterns, and 4
     }
   }
 });
+
+test('UrgentCallStateMachine ignores duplicate answer(), blocks pre-answer resolution, and makes end() idempotent/NaN-safe', () => {
+  const sm = new UrgentCallStateMachine();
+  const info = parseUrgentCallInfo({
+    id: 'call_lifecycle', title: 'Approve deploy', body: '', why: 'rule', happening: '',
+    machine_id: 'm1', conversation_id: 'c1', interaction_id: 'ix_life',
+    state: 'ringing', attempt: 1, created_at: '2026-12-27T08:00:00Z'
+  });
+
+  // 1. Pre-ringing (idle): answer() and turns/decisions must no-op.
+  sm.answer(500);
+  assert.equal(sm.phase, 'idle');
+  assert.equal(sm.answeredAtMs, 0);
+  sm.attachCard({ id: 'ix_life', kind: 'permission', answerableHere: true, question: '', options: [], summary: 'Run deploy' });
+  assert.equal(sm.handleOwnerTurn('approve').kind, 'noop');
+  assert.equal(sm.offerDecision({ kind: 'allow', value: '' }, true).kind, 'noop');
+  assert.equal(sm.phase, 'idle');
+  assert.equal(sm.lines.length, 0);
+
+  // 2. While ringing (pre-answer): speaking/listening/decision/turn must not leave ringing or resolve card.
+  sm.startRinging(info);
+  sm.attachCard({ id: 'ix_life', kind: 'permission', answerableHere: true, question: '', options: [], summary: 'Run deploy' });
+  sm.beginSpeaking('Should not start before answer');
+  sm.finishSpeaking();
+  sm.beginListening();
+  assert.equal(sm.phase, 'ringing');
+  assert.equal(sm.lines.length, 0);
+  assert.equal(sm.offerDecision({ kind: 'allow', value: '' }, true).kind, 'noop');
+  assert.equal(sm.handleOwnerTurn('approve').kind, 'noop');
+  assert.equal(sm.phase, 'ringing');
+  assert.equal(sm.pending, undefined);
+  assert.ok(sm.card);
+
+  // 3. After answer(1000), entering confirming and receiving a duplicate answer(9000) must preserve answeredAtMs and confirming phase.
+  sm.answer(1000);
+  assert.equal(sm.phase, 'connecting');
+  assert.equal(sm.answeredAtMs, 1000);
+  assert.equal(sm.offerDecision({ kind: 'allow', value: '' }, true).kind, 'confirm_needed');
+  assert.equal(sm.phase, 'confirming');
+  sm.answer(9000);
+  assert.equal(sm.phase, 'confirming', 'duplicate answer() must not reset confirming phase back to connecting');
+  assert.equal(sm.answeredAtMs, 1000, 'duplicate answer() must not overwrite answeredAtMs');
+
+  // 4. First end() latches elapsed seconds; duplicate end() with later timestamp preserves exact duration.
+  const firstEnd = sm.end(26000, 'You');
+  assert.equal(firstEnd['seconds'], 25);
+  const secondEnd = sm.end(99000, 'You');
+  assert.equal(secondEnd['seconds'], 25, 'repeated end() must remain idempotent');
+
+  // 5. Non-finite end timestamp must never produce NaN seconds.
+  sm.startRinging(info);
+  sm.answer(2000);
+  const nanEnd = sm.end(Number.NaN, 'You');
+  assert.equal(nanEnd['seconds'], 0);
+  assert.equal(Number.isFinite(Number(nanEnd['seconds'])), true);
+});
+
+test('UrgentCallStateMachine bounded seeded state-machine preserves phase, answer, confirmation, and idempotent end invariants', () => {
+  const nextRand = (s) => {
+    s.v = (s.v * 1664525 + 1013904223) >>> 0;
+    return s.v / 0x100000000;
+  };
+  const info = parseUrgentCallInfo({
+    id: 'call_seed', title: 'Seeded check', body: '', why: 'rule', happening: '',
+    machine_id: 'm1', conversation_id: 'c1', interaction_id: 'ix_seed',
+    state: 'ringing', attempt: 1, created_at: '2026-12-27T08:00:00Z'
+  });
+  const card = {
+    id: 'ix_seed', kind: 'permission', answerableHere: true,
+    question: '', options: [], summary: 'Run deploy'
+  };
+
+  for (let seed = 0; seed < 40; seed++) {
+    const rng = { v: seed + 1 };
+    const sm = new UrgentCallStateMachine();
+    let expectedAnsweredAt = 0;
+    let firstEndSeconds = null;
+    let now = 1000;
+
+    for (let step = 0; step < 25; step++) {
+      now += 1000;
+      const op = Math.floor(nextRand(rng) * 9);
+      const prevPhase = sm.phase;
+
+      if (op === 0) {
+        sm.startRinging(info);
+        expectedAnsweredAt = 0;
+        firstEndSeconds = null;
+      } else if (op === 1) {
+        sm.attachCard(nextRand(rng) < 0.7 ? card : undefined);
+      } else if (op === 2) {
+        const ts = nextRand(rng) < 0.1 ? Number.NaN : now;
+        sm.answer(ts);
+        if (prevPhase === 'ringing') {
+          expectedAnsweredAt = Number.isFinite(ts) && ts > 0 ? ts : 0;
+        }
+      } else if (op === 3) {
+        sm.beginSpeaking('Hello');
+      } else if (op === 4) {
+        sm.finishSpeaking();
+      } else if (op === 5) {
+        sm.beginListening();
+      } else if (op === 6) {
+        const res = sm.offerDecision({ kind: 'allow', value: '' }, true);
+        if (prevPhase === 'idle' || prevPhase === 'ringing' || prevPhase === 'ended') {
+          assert.equal(res.kind, 'noop', `seed=${seed} step=${step}: offerDecision must noop in ${prevPhase}`);
+        }
+      } else if (op === 7) {
+        const res = sm.handleOwnerTurn(nextRand(rng) < 0.5 ? 'approve' : 'confirm');
+        if (prevPhase === 'idle' || prevPhase === 'ringing' || prevPhase === 'ended') {
+          assert.equal(res.kind, 'noop', `seed=${seed} step=${step}: handleOwnerTurn must noop in ${prevPhase}`);
+        }
+      } else {
+        const ts = nextRand(rng) < 0.15 ? Number.NaN : now;
+        const body = sm.end(ts, 'You');
+        const secs = Number(body['seconds']);
+        assert.equal(Number.isFinite(secs) && secs >= 0, true, `seed=${seed} step=${step}: non-finite end seconds`);
+        if (firstEndSeconds === null) firstEndSeconds = secs;
+        else assert.equal(secs, firstEndSeconds, `seed=${seed} step=${step}: end() seconds drifted`);
+      }
+
+      assert.equal(sm.answeredAtMs, expectedAnsweredAt, `seed=${seed} step=${step}: answeredAtMs drifted`);
+      if (sm.phase === 'confirming') {
+        assert.ok(sm.pending, `seed=${seed} step=${step}: confirming phase without pending decision`);
+      }
+      if (sm.phase === 'idle' || sm.phase === 'ringing' || sm.phase === 'ended') {
+        assert.equal(sm.pending, undefined, `seed=${seed} step=${step}: pending decision leaked in ${sm.phase}`);
+      }
+    }
+  }
+});
