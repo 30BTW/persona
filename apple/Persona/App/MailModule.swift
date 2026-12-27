@@ -60,13 +60,19 @@ enum MailModule {
 /// Settings › Connectors › Mail: itself while mail is live, else the one line. It reads the access where it draws, so
 /// the page behind it does not depend on the module registry and asks the hub nothing while mail is off.
 struct MailSettingsGate<Content: View>: View {
+    var manager: String? = nil
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         if MailModule.access.offersMail {
             content()
         } else {
-            ModuleOffPage(title: String(localized: "Mail [Mail Views 730752]"), line: MailModule.settingsOffLine)
+            ModuleOffPage(
+                title: String(localized: "Mail [Mail Views 730752]"),
+                line: MailModule.settingsOffLine,
+                installExtensionID: "mail",
+                manager: manager
+            )
         }
     }
 }

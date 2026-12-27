@@ -993,6 +993,14 @@
       "value": "拡張機能マーケット"
     },
     {
+      "name": "connector_not_installed_hint",
+      "value": "このサーバーにはこの拡張機能がまだインストールされていません。"
+    },
+    {
+      "name": "install_from_extension_market",
+      "value": "拡張機能マーケットからインストール"
+    },
+    {
       "name": "operation",
       "value": "操作"
     },

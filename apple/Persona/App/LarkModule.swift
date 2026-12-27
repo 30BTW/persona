@@ -58,10 +58,13 @@ enum LarkModule {
 }
 
 /// A settings page that belongs to a hub module which is off, reached by a link or a saved place: the page's own title
-/// and one calm line. It asks the hub nothing, so there is no error and no Retry that cannot succeed.
+/// and one calm line. When `installExtensionID` is given and the hub supports the extension marketplace, offers a link
+/// directly to the existing marketplace install page (which shows permissions and confirmation) or the marketplace list.
 struct ModuleOffPage: View {
     var title: String
     var line: String
+    var installExtensionID: String? = nil
+    var manager: String? = nil
 
     var body: some View {
         SettingsForm {
@@ -69,10 +72,46 @@ struct ModuleOffPage: View {
                 Text(line).foregroundStyle(.secondary)
                     .accessibilityIdentifier("module-off-line")
             }
+            if let installExtensionID {
+                MissingExtensionInstallSection(extensionID: installExtensionID, manager: manager)
+            }
         }
         .themedPage()
         .detailTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Offers a navigation row to the existing official marketplace install page for a missing extension,
+/// falling back to the marketplace list when the catalog is unavailable. Hidden on hubs without markets.
+struct MissingExtensionInstallSection: View {
+    @Environment(AppModel.self) private var model
+    var extensionID: String
+    var manager: String? = nil
+    @State private var catalog: ExtensionCatalog?
+
+    private var destination: SettingsPage? {
+        MissingExtensionInstallRoute.destination(
+            extensionID: extensionID,
+            features: model.hubFeatures,
+            catalog: catalog
+        )
+    }
+
+    var body: some View {
+        if let destination {
+            Section {
+                NavigationLink(value: destination) {
+                    Label { Text("Install from Extension Market").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.pluginMarket) }
+                }
+                .accessibilityIdentifier("missing-extension-install-\(extensionID)")
+            }
+            .task(id: extensionID) {
+                guard model.hubFeatures.hasExtensionFeature("manager"),
+                      let api = model.api?.manager(manager) else { return }
+                catalog = try? await api.pluginCatalog(query: extensionID)
+            }
+        }
     }
 }
 

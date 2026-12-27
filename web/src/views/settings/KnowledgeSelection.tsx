@@ -6,6 +6,9 @@ import type { HubConnector } from "../../lib/connectors";
 import type { KBDetailResponse, KBList } from "../../lib/kb";
 import { groupSelectionRule, moveSelectionLevel, selectionItemKey, selectChatSources, isSelectionSources, validSelection, type KBSelection, type SelectionCandidates, type SelectionSources, type SelectionItem, type SelectionRules } from "../../lib/kb-selection";
 import { defaultManager, MANAGER_HEADER, messageManager } from "../../lib/manager-choice";
+import { hubHasExt } from "../../lib/extension-api";
+import { navigate } from "../../lib/router";
+import { integrationHref } from "../../lib/settings-href";
 import { onHubEvent, useStore } from "../../lib/store";
 import { Button, Loading } from "../../ui/atoms";
 import { ConfigurationManager } from "./ConfigurationManager";
@@ -239,7 +242,10 @@ function ItemPicker({ kind, request, current, items, onAdd, manager }: {
     // Request ownership is immutable for the lifetime of this picker.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const canInstallMarket = useStore((s) => hubHasExt(s.features, "manager"));
   const sourceList = selectChatSources(sources, manager, defaultManager(), advertised);
+  const historyUnavailable = kind === "chat" && advertised !== null && !advertised.available && advertised.reason === "history_unavailable";
+  const openHistoryInstall = () => navigate(integrationHref({ kind: "extension", id: "knowledge-history" }, manager !== defaultManager() ? manager : undefined));
   async function chats(id: string) {
     setSource(id); setChoices([]); setError(""); setCached(false);
     const seq = ++epoch.current;
@@ -277,7 +283,15 @@ function ItemPicker({ kind, request, current, items, onAdd, manager }: {
     {busy && <Loading />}
     {error && <p role="alert" className="mt-2 text-[12px] text-red">{error}</p>}
     {cached && <p className="mt-2 text-[12px] text-ink-3">{text("cached")}</p>}
-    {!busy && !error && kind === "chat" && sourceList.length === 0 && <p className="mt-2 text-[12px] text-ink-3">{text("no_sources")}</p>}
+    {!busy && !error && historyUnavailable && canInstallMarket && (
+      <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="knowledge-history-missing">
+        <p className="text-[12px] text-ink-3">{text("history_extension_missing")}</p>
+        <Button size="sm" tone="secondary" onClick={openHistoryInstall} testId="knowledge-history-install">
+          {text("install_history_extension")}
+        </Button>
+      </div>
+    )}
+    {!busy && !error && kind === "chat" && !(historyUnavailable && canInstallMarket) && sourceList.length === 0 && <p className="mt-2 text-[12px] text-ink-3">{text("no_sources")}</p>}
     {!busy && <div className="mt-2 max-h-64 overflow-y-auto">
       {kind === "chat" ? choices.filter((it) => `${it.name} ${it.id}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map((it) => <Row key={selectionItemKey(it)} label={it.name || it.id} hint={`${it.source} · ${it.id}`} wrapHint><Button disabled={exists(it)} onClick={() => onAdd(it)}>{text(exists(it) ? "added" : "add")}</Button></Row>) : docs?.filter((it) => `${it.name} ${it.id}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map((it) => <Row key={it.id} label={it.name} hint={it.id} wrapHint><Button onClick={() => void document(it.id, it.name)}>{text("add")}</Button></Row>)}
       {((kind === "doc" && !docs?.length) || (kind === "chat" && source && choices.length === 0)) && <p className="text-[12px] text-ink-3">{text("no_candidates")}</p>}

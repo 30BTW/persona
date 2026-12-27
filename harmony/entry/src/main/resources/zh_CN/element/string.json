@@ -993,6 +993,14 @@
       "value": "扩展市场"
     },
     {
+      "name": "connector_not_installed_hint",
+      "value": "此服务器尚未安装该扩展。"
+    },
+    {
+      "name": "install_from_extension_market",
+      "value": "前往扩展市场安装"
+    },
+    {
       "name": "operation",
       "value": "操作"
     },

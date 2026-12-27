@@ -12,6 +12,9 @@ import persona.core.contracts.api.ExtensionRemoval
 import persona.core.contracts.api.ExtensionManagement
 import persona.core.contracts.api.ExtensionMarket
 import persona.core.contracts.api.ExtensionMarkets
+import persona.core.navigation.ExtensionCatalogRoute
+import persona.core.navigation.ExtensionMarketRoute
+import androidx.navigation3.runtime.NavKey
 import persona.core.contracts.api.HubExtension
 import persona.core.contracts.api.ExtensionOperation
 import persona.core.contracts.api.ExtensionPreview
@@ -184,6 +187,38 @@ internal object OfficialMarket {
         return c.copy(markets = c.markets.map { named(res, it) },
             extensions = c.extensions.map { if (it.market in official) it.copy(marketName = name) else it })
     }
+}
+
+/**
+ * Finds an installable, not-yet-installed extension matching [extensionId] in an error-free official
+ * market, preferring verified signed markets when present. Never hardcodes a list of extension IDs.
+ */
+internal fun findOfficialMarketInstallItem(catalog: ExtensionCatalog?, extensionId: String): CatalogExtension? {
+    val target = extensionId.trim()
+    if (catalog == null || target.isEmpty()) return null
+    val officialMarkets = catalog.markets.filter { it.official && it.error.isNullOrBlank() }
+    if (officialMarkets.isEmpty()) return null
+    val signedOfficial = officialMarkets.filter { it.signature?.verified == true }.mapTo(HashSet()) { it.id }
+    val allOfficial = officialMarkets.mapTo(HashSet()) { it.id }
+    fun pick(allowed: Set<String>): CatalogExtension? = catalog.extensions.firstOrNull {
+        it.market in allowed && it.id == target && it.installed.isNullOrBlank() && it.problem.isNullOrBlank()
+    }
+    return (if (signedOfficial.isNotEmpty()) pick(signedOfficial) else null) ?: pick(allOfficial)
+}
+
+/**
+ * Resolves the existing marketplace destination for an entry whose backing extension is not installed.
+ * Returns null on older hubs without extension management.
+ */
+internal fun resolveMissingExtensionRoute(
+    extensionId: String,
+    hasExtensionManager: Boolean,
+    catalog: ExtensionCatalog?,
+    manager: String? = null,
+): NavKey? {
+    if (!hasExtensionManager) return null
+    val item = findOfficialMarketInstallItem(catalog, extensionId)
+    return if (item != null) ExtensionCatalogRoute(item.market, item.id, manager = manager) else ExtensionMarketRoute
 }
 
 /** "Extension market": the catalog, searched and narrowed to a market by the hub. */

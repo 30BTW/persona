@@ -413,4 +413,57 @@ struct ExtensionViewModelTests {
         await other.load()
         #expect(!other.unsupported && other.error == "no such plugin")
     }
+
+    @Test func missingExtensionRouteOpensOfficialMarketInstallPageAndRespectsHubCapabilities() throws {
+        let json = #"""
+        {"markets":[
+            {"id":"official","spec":"github:nwverse/persona-extensions","name":"Official","official":true,"has_token":false},
+            {"id":"broken","spec":"github:nwverse/broken","name":"Broken","official":true,"has_token":false,"error":"offline"},
+            {"id":"community","spec":"https://plugins.example.com/","name":"Community","official":false,"has_token":false}
+        ],
+        "extensions":[
+            {"market":"official","id":"mail","name":"Mail","version":"1.0.0"},
+            {"market":"official","id":"github","name":"GitHub","version":"0.8.0"},
+            {"market":"official","id":"recording","name":"Recording","version":"1.2.0","installed":"1.2.0"},
+            {"market":"official","id":"briefing","name":"Briefing","version":"1.0.0","problem":"needs newer hub"},
+            {"market":"broken","id":"second-opinion","name":"Second Opinion","version":"1.0.0"},
+            {"market":"community","id":"web-publishing","name":"Web Publishing","version":"1.0.0"}
+        ]}
+        """#
+        let catalog = try JSON.decoder.decode(ExtensionCatalog.self, from: Data(json.utf8))
+        let withMarket: Set<String> = ["modules", "extension_manager"]
+        let withoutMarket: Set<String> = ["modules"]
+
+        // Direct official install page for missing extensions (mail, github).
+        #expect(
+            MissingExtensionInstallRoute.destination(extensionID: "mail", features: withMarket, catalog: catalog)
+                == .marketExtension(market: "official", id: "mail")
+        )
+        #expect(
+            MissingExtensionInstallRoute.destination(extensionID: "github", features: withMarket, catalog: catalog)
+                == .marketExtension(market: "official", id: "github")
+        )
+        // Already installed, problematic, errored market, or unofficial market fall back to the marketplace list.
+        #expect(
+            MissingExtensionInstallRoute.destination(extensionID: "recording", features: withMarket, catalog: catalog)
+                == .pluginMarket
+        )
+        #expect(
+            MissingExtensionInstallRoute.destination(extensionID: "briefing", features: withMarket, catalog: catalog)
+                == .pluginMarket
+        )
+        #expect(
+            MissingExtensionInstallRoute.destination(extensionID: "second-opinion", features: withMarket, catalog: catalog)
+                == .pluginMarket
+        )
+        #expect(
+            MissingExtensionInstallRoute.destination(extensionID: "web-publishing", features: withMarket, catalog: catalog)
+                == .pluginMarket
+        )
+        // Older hub without extension_manager offers no marketplace route.
+        #expect(
+            MissingExtensionInstallRoute.destination(extensionID: "mail", features: withoutMarket, catalog: catalog)
+                == nil
+        )
+    }
 }

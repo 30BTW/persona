@@ -777,6 +777,7 @@ struct HubConnectorView: View {
     @State private var loading = true
     @State private var loadGeneration = 0
     @State private var failure: String?
+    @State private var notInstalled = false
     /// The manager's name on another manager's copy, for the page to say whose it is.
     @State private var managerName: String?
     /// Its source subscriptions (#2041): the entry row's counts, nil while it is hidden.
@@ -835,6 +836,9 @@ struct HubConnectorView: View {
             }
             if connector != nil {
                 SubscriptionsEntrySection(counts: subscriptions, state: SubscriptionsUI.state(connector: id), manager: manager)
+            }
+            if notInstalled {
+                MissingExtensionInstallSection(extensionID: id, manager: manager)
             }
             // Telegram switched off lists nothing until it runs: its switch is here all the same.
             if id == "github", let connector, connector.signsInHere {
@@ -909,7 +913,10 @@ struct HubConnectorView: View {
     private var tint: Color { ConnectorText.tone(connector) }
 
     private var stateText: String {
-        guard let connector else { return loading ? String(localized: "Checking…") : String(localized: "Couldn't get status") }
+        guard let connector else {
+            if loading { return String(localized: "Checking…") }
+            return notInstalled ? String(localized: "Not Installed") : String(localized: "Couldn't get status")
+        }
         // Another manager's copy says whose it is (the default's page is as before).
         return [ConnectorText.state(connector), managerName].compactMap { $0 }.joined(separator: " · ")
     }
@@ -928,9 +935,12 @@ struct HubConnectorView: View {
             let found = try await api.connectors().first { $0.id == id }
             guard generation == loadGeneration else { return }
             connector = found
-            failure = found == nil ? String(localized: "The hub doesn't have this connector") : nil
+            let hasMarket = model.hubFeatures.hasExtensionFeature("manager")
+            notInstalled = found == nil && hasMarket
+            failure = found == nil && !hasMarket ? String(localized: "The hub doesn't have this connector") : nil
         } catch {
             guard generation == loadGeneration else { return }
+            notInstalled = false
             failure = error.shown.map { String(localized: "Couldn't get the connector's status: \($0)") }
         }
         if let name = await name, generation == loadGeneration { managerName = name }

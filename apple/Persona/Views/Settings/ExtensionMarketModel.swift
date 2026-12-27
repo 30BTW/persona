@@ -154,6 +154,32 @@ nonisolated struct ExtensionCatalog: Decodable, Sendable {
             plugins[i].marketName = ExtensionMarket.officialTitle
         }
     }
+
+    /// Finds an installable, not-yet-installed entry matching `extensionID` in an error-free official market.
+    /// Never hardcodes a list of extension IDs.
+    nonisolated func officialInstallItem(id extensionID: String) -> ExtensionCatalogItem? {
+        let target = extensionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return nil }
+        let officialMarkets = Set(markets.filter { $0.official == true && ($0.error?.isEmpty ?? true) }.map(\.id))
+        guard !officialMarkets.isEmpty else { return nil }
+        return plugins.first {
+            officialMarkets.contains($0.market) &&
+            $0.pluginID == target &&
+            $0.installed == nil &&
+            ($0.problem?.isEmpty ?? true)
+        }
+    }
+}
+
+/// Resolves the existing marketplace destination for an entry whose backing extension is not installed.
+enum MissingExtensionInstallRoute {
+    static func destination(extensionID: String, features: Set<String>, catalog: ExtensionCatalog?) -> SettingsPage? {
+        guard features.hasExtensionFeature("manager") else { return nil }
+        if let item = catalog?.officialInstallItem(id: extensionID) {
+            return .marketExtension(market: item.market, id: item.pluginID)
+        }
+        return .pluginMarket
+    }
 }
 
 /// What installing (or upgrading to) a plugin of a market would be: downloaded and checked, its permissions to agree to.

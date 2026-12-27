@@ -86,6 +86,9 @@
     <string name="settings_knowledge_selection_add_document_title">ドキュメントを追加</string>
     <string name="settings_knowledge_selection_picker_search">名前</string>
     <string name="settings_knowledge_selection_no_sources">このアシスタントにはチャット履歴ソースがありません。</string>
+    <string name="settings_knowledge_selection_history_missing">このサーバーにはチャット履歴インポート拡張機能がまだインストールされていません。</string>
+    <string name="settings_missing_extension_install">拡張機能マーケットからインストール</string>
+    <string name="settings_src_connector_not_installed">このサーバーにはこのコネクタがまだインストールされていません。</string>
     <string name="settings_knowledge_selection_no_candidates">選択できる項目がありません。</string>
     <string name="settings_knowledge_selection_no_chats">このソースには選択できるチャットがありません。</string>
     <string name="settings_knowledge_selection_no_documents">ナレッジにドキュメントが保存されると、ここで個別に設定できます。</string>

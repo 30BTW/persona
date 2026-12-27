@@ -351,3 +351,27 @@ it("offers override sources from the connector roster when the sources advertise
   await flush();
   expect([...overrideSelect().options].map((o) => o.value)).toEqual(["", "example-chat"]);
 });
+
+it("offers an install button when chat history import is absent (history_unavailable)", async () => {
+  hello.features = ["modules", "module.knowledge-ui", "extension_manager"];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname.endsWith("/kb/selection/sources")) {
+      return response({ available: false, reason: "history_unavailable", sources: [] });
+    }
+    return fetcher(input, init);
+  }));
+  await render();
+  await click("add_chat");
+  expect(host.querySelector('[data-testid="knowledge-history-missing"]')).not.toBeNull();
+  const installBtn = host.querySelector<HTMLButtonElement>('[data-testid="knowledge-history-install"]');
+  expect(installBtn).not.toBeNull();
+  const pushState = vi.spyOn(history, "pushState");
+  await act(async () => { installBtn!.click(); });
+  expect(pushState).toHaveBeenCalledWith(
+    null,
+    "",
+    expect.stringContaining("ext%3Aknowledge-history"),
+  );
+  pushState.mockRestore();
+});

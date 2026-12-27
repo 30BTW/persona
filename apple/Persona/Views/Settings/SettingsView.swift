@@ -650,11 +650,11 @@ private struct SettingsDestinations: ViewModifier {
             #else
             EmptyView()
             #endif
-        case .mail(let manager): MailSettingsGate { MailAccountsView(inSheet: false, manager: manager) }
+        case .mail(let manager): MailSettingsGate(manager: manager) { MailAccountsView(inSheet: false, manager: manager) }
         case .feishu(let manager): FeishuConnectorView(manager: manager)
         case .connector(let id, let manager):
             if id == "mail" {
-                MailSettingsGate { MailAccountsView(inSheet: false, manager: manager) }
+                MailSettingsGate(manager: manager) { MailAccountsView(inSheet: false, manager: manager) }
             } else if id == "imessage" {
                 MessagesConnectorView(manager: manager ?? model.assistantManagerID)
             } else {
@@ -665,7 +665,15 @@ private struct SettingsDestinations: ViewModifier {
         case .health:
             if model.loadsHealth { WorkoutReportSettingsView() } else { Text("Health is switched off.") }
         case .meetings:
-            if RecordingModule.allowance.offersWrites { MeetingSettingsView() } else { Text("Meeting recording is off on this hub.") }
+            if RecordingModule.allowance.offersWrites {
+                MeetingSettingsView()
+            } else {
+                ModuleOffPage(
+                    title: String(localized: "Meetings"),
+                    line: String(localized: "Meeting recording is off on this hub."),
+                    installExtensionID: "recording"
+                )
+            }
         case .alarms: AlarmsPage()
         case .v2Category(let category): SettingsV2CategoryView(category: category)
         case .repositories: RepositoriesCatalogPage()

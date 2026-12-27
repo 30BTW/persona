@@ -190,7 +190,7 @@ export function ProfileAccess({ online, managerOnline, Link }: { online: boolean
       <AccessRow Link={Link} icon="phone" label={t("assistant-profile.reach_iphone")} to={settingsHref("devices", null, false)}
         badge={online && canReadDevices && reads.mobile ? deviceCount(reads.mobile.paired, reads.mobile.online) : waiting(canReadDevices && reads.mobile === undefined)} />
       <AccessRow Link={Link} icon="mail" label={t("assistant-profile.reach_mail")}
-        to={integrationHref(hasMail ? { kind: "builtin", id: "mail" } : { kind: "list" }, chosen)}
+        to={integrationHref({ kind: "builtin", id: "mail" }, chosen)}
         badge={managerOnline && hasMail && reads.mail ? mailCount(reads.mail) : waiting(managerOnline && hasMail && reads.mail === undefined)} />
       <AccessRow Link={Link} icon="call" label={t("assistant-profile.reach_phone")} to={settingsHref("notifications", null, false)}
         badge={managerOnline && reads.calls != null

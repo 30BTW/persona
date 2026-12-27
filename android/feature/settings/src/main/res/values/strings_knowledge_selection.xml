@@ -87,6 +87,9 @@
     <string name="settings_knowledge_selection_add_document_title">Add document</string>
     <string name="settings_knowledge_selection_picker_search">Name</string>
     <string name="settings_knowledge_selection_no_sources">No chat-history sources for this assistant.</string>
+    <string name="settings_knowledge_selection_history_missing">Chat history import is not installed on this server yet.</string>
+    <string name="settings_missing_extension_install">Install from Extension Market</string>
+    <string name="settings_src_connector_not_installed">This connector is not installed on this server yet.</string>
     <string name="settings_knowledge_selection_no_candidates">No items available.</string>
     <string name="settings_knowledge_selection_no_chats">No chats are available from this source.</string>
     <string name="settings_knowledge_selection_no_documents">Once the knowledge base has stored a document, you can give it a setting of its own here.</string>

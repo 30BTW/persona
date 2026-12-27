@@ -81,7 +81,8 @@ fun EntryProviderScope<NavKey>.settingsDetailEntries(navigator: Navigator, servi
             extensions = services.extensions.takeUnless { demo },
             onSubscriptions = { navigator.navigate(subscriptionsRoute(subscriptionsTitle, connector = route.connectorId)) },
             externalSources = extSources,
-            onOpenTodo = { id -> navigator.navigate(persona.core.navigation.TodoDetailRoute(id)) })
+            onOpenTodo = { id -> navigator.navigate(persona.core.navigation.TodoDetailRoute(id)) },
+            onNavigate = navigator::navigate)
     }
     entry<CapabilityDetailRoute> { route ->
         val current = currentAssistant()
@@ -96,6 +97,7 @@ fun EntryProviderScope<NavKey>.settingsDetailEntries(navigator: Navigator, servi
             onBack = navigator::back,
             onNavigate = navigator::navigate,
             onOpenPage = { page -> navigator.navigate(persona.core.navigation.SettingsPageRoute(page)) },
+            markets = services.extensions.takeUnless { demo },
         )
     }
     entry<ExtensionUiRoute> { route ->

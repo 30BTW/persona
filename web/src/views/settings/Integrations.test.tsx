@@ -3072,4 +3072,78 @@ describe("Integrations starter pack lazy discovery", () => {
     expect(host.querySelector('[data-testid="starter-pack-card"]')).toBeNull();
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
+
+  it("renders StarterPackCard on a fresh capabilities_catalog_v1 hub with zero installed extensions", async () => {
+    setPairedToken("tok-fresh-cap");
+    state.features = ["extensions", "extension_manager", "extension_market_spec", "modules"];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const path = new URL(String(input), location.origin).pathname;
+      if (path === "/api/v1/managers") {
+        return new Response(JSON.stringify({
+          default: "assistant",
+          managers: [{ id: "assistant", name: "助手", online: true, builtin: true, capabilities_catalog_v1: true }],
+        }));
+      }
+      if (path === "/api/v1/assistant/capabilities") {
+        return new Response(JSON.stringify({ items: [], categories: [], total: 0 }));
+      }
+      if (path === "/api/v1/extensions/-/markets" || path === "/api/v1/plugins/-/markets") {
+        return new Response(JSON.stringify({ markets: fullCatalogBody.markets }));
+      }
+      if (path === "/api/v1/extensions/-/catalog" || path === "/api/v1/plugins/-/catalog") {
+        return new Response(JSON.stringify(fullCatalogBody));
+      }
+      return new Response(JSON.stringify({}));
+    }));
+    const onOpen = vi.fn();
+    await act(async () => root.render(show(null, { onOpen })));
+    await flush();
+
+    expect(host.querySelector('[data-testid="starter-pack-card"]')).not.toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="starter-pack-preview"]')!.click());
+    expect(onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ view: { kind: "item", market: "official", id: "essentials-pack" } }),
+      undefined,
+    );
+  });
+
+  it("redirects a missing capability detail (404) to its official marketplace install page", async () => {
+    setPairedToken("tok-missing-cap");
+    state.features = ["extensions", "extension_manager", "extension_market_spec", "modules"];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const path = new URL(String(input), location.origin).pathname;
+      if (path === "/api/v1/managers") {
+        return new Response(JSON.stringify({
+          default: "assistant",
+          managers: [{ id: "assistant", name: "助手", online: true, builtin: true, capabilities_catalog_v1: true }],
+        }));
+      }
+      if (path === "/api/v1/assistant/capabilities") {
+        return new Response(JSON.stringify({ items: [], categories: [], total: 0 }));
+      }
+      if (path === "/api/v1/assistant/capabilities/connector/github") {
+        return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+      }
+      if (path === "/api/v1/extensions/-/markets" || path === "/api/v1/plugins/-/markets") {
+        return new Response(JSON.stringify({ markets: fullCatalogBody.markets }));
+      }
+      if (path === "/api/v1/extensions/-/catalog" || path === "/api/v1/plugins/-/catalog") {
+        return new Response(JSON.stringify({
+          ...fullCatalogBody,
+          extensions: [
+            { market: "official", market_name: "Official extensions", id: "github", name: "GitHub", version: "0.8.0" },
+          ],
+        }));
+      }
+      return new Response(JSON.stringify({}));
+    }));
+    const onOpen = vi.fn();
+    await act(async () => root.render(show("builtin:github", { onOpen })));
+    await flush();
+
+    expect(onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ view: { kind: "item", market: "official", id: "github" } }),
+      "replace",
+    );
+  });
 });

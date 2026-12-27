@@ -213,6 +213,7 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
   const activeCatalogErrorRaw = capabilities ? capCatalog.errorRaw : v1Catalog.errorRaw;
   const activeCatalogLoading = capabilities ? capCatalog.loading : v1Catalog.loading;
   const activeDetailError = useCapabilityDetail ? capDetail.error : v1Detail.error;
+  const activeDetailNotFound = useCapabilityDetail ? capDetail.notFound : useV1Detail ? v1Detail.notFound : false;
   const moduleDetailError = moduleId && !ready
     ? capabilities ? capCatalog.error
       : legacyModules.error ?? (needsLegacyModules && !legacyModules.loading
@@ -235,6 +236,7 @@ export function useIntegrationData(route: IntegrationsRoute, manager: string, sp
     refresh: mode.mode === "error" ? mode.retry : reloadCatalog,
     detail: {
       ready, model, target: target && { ...target, manager }, source,
+      notFound: mode.mode !== "error" && activeDetailNotFound,
       error: mode.mode === "error" ? mode.error : activeDetailError ?? moduleDetailError ??
         (sourceState && !catalogReadyForSource ? activeCatalogError : undefined),
       refresh: mode.mode === "error" ? mode.retry : reloadDetail,

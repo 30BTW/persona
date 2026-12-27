@@ -86,6 +86,9 @@
     <string name="settings_knowledge_selection_add_document_title">添加文档</string>
     <string name="settings_knowledge_selection_picker_search">名称</string>
     <string name="settings_knowledge_selection_no_sources">此助手没有支持聊天历史的来源。</string>
+    <string name="settings_knowledge_selection_history_missing">此服务器尚未安装聊天历史导入扩展。</string>
+    <string name="settings_missing_extension_install">前往扩展市场安装</string>
+    <string name="settings_src_connector_not_installed">此服务器尚未安装该连接器。</string>
     <string name="settings_knowledge_selection_no_candidates">暂无可选项目。</string>
     <string name="settings_knowledge_selection_no_chats">此来源暂无可选聊天。</string>
     <string name="settings_knowledge_selection_no_documents">知识库保存过文档后，就能在这里给它单独设置。</string>

@@ -591,7 +591,7 @@ private fun SettingsPageContent(
             mainReadiness = services.readiness.takeUnless { services.demo }, skipWelcome = true)
         "capsule" -> CapsuleSettingsPage(services.capsule, back)
         "digital-assistant" -> DigitalAssistantSettingsPage(services.digitalAssistantModel, connection, services.demo, back)
-        "knowledge-selection" -> KnowledgeSelectionPage(knowledgeSelection, connectorsService, back)
+        "knowledge-selection" -> KnowledgeSelectionPage(knowledgeSelection, connectorsService, back, markets = mine.extensions.takeUnless { services.demo }, onNavigate = onNavigate)
         // The current assistant's computers alone: their Claude Code / Codex / Antigravity settings.
         "claude" -> ClaudeSettingsPage(services.sessions, services.machines.takeUnless { services.demo }, back, owns = { assistant.ownsOn(it.id, it.manager) })
         "codex" -> ClaudeSettingsPage(services.sessions, services.machines.takeUnless { services.demo }, back, AgentSettingsKind.Codex,
@@ -829,9 +829,16 @@ private fun SettingsPageContent(
         "triage" -> TriageSettingsPage(mine.triage.takeUnless { services.demo }, mine.models.takeUnless { services.demo }, onBack = back,
             onModel = { onNavigate?.invoke(persona.core.navigation.ModelPurposeRoute("agent.triage", owner)) ?: run {
                 purposeManager = owner; purpose = "agent.triage"; page = "models" } })
-        // The hub's mail module is off (#15995): a link or a saved page lands on one line, and no mail route is asked.
-        "mail", "mail-add" -> if (mailAccess == MailAccess.StoredOnly) ModuleOffPage(stringResource(R.string.settings_src_mail_title),
-            stringResource(R.string.settings_mail_module_off), back)
+        // The hub's mail module is off (#15995): a link or a saved page lands on one line, and offers the marketplace install page.
+        "mail", "mail-add" -> if (mailAccess == MailAccess.StoredOnly) ModuleOffPage(
+            title = stringResource(R.string.settings_src_mail_title),
+            line = stringResource(R.string.settings_mail_module_off),
+            onBack = back,
+            installExtensionId = "mail",
+            markets = mine.extensions.takeUnless { services.demo },
+            manager = owner,
+            onNavigate = onNavigate,
+        )
             else if (page == "mail") MailAccountsPage(connectorsService, onBack = back, onAdd = { page = "mail-add" }, externalSources = externalSourcesApi, onOpenTodo = openTodo)
             else AddMailAccountPage(connectorsService, onBack = { page = "mail" }, onAdded = { page = "mail" })
         "feishu-bot" -> FeishuBotPage(mine.feishuBot.takeUnless { services.demo }, back, larkBot)
@@ -843,7 +850,7 @@ private fun SettingsPageContent(
         else -> if (page == "connector/imessage") {
             MessagesConnectorPage(connectorsService, onBack = back)
         } else if (page.startsWith("connector/")) {
-            HubConnectorPage(connectorsService, connectorId = page.removePrefix("connector/"), onBack = back, manager = connectorManager, externalSources = externalSourcesApi, onOpenTodo = openTodo)
+            HubConnectorPage(connectorsService, connectorId = page.removePrefix("connector/"), onBack = back, manager = connectorManager, extensions = mine.extensions.takeUnless { services.demo }, externalSources = externalSourcesApi, onOpenTodo = openTodo, onNavigate = onNavigate)
         } else if (page.startsWith("capability/")) {
             val rest = page.removePrefix("capability/")
             val capKind = rest.substringBefore('/')
@@ -858,6 +865,7 @@ private fun SettingsPageContent(
                 onBack = back,
                 onNavigate = onNavigate,
                 onOpenPage = ::open,
+                markets = mine.extensions.takeUnless { services.demo },
             )
         } else SettingsHomePage(
             services, searchQuery, { searchQuery = it }, extensionsAvailable, inboxSources, extensionSummary, channelsAvailable, channelList,

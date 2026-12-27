@@ -343,6 +343,26 @@ export function findStarterPack(catalog?: Catalog | null): CatalogItem | null {
   );
 }
 
+/**
+ * Find an installable, not-yet-installed extension matching `id` in an error-free official market.
+ * Prefers signed official markets when present, falling back to any error-free official market on
+ * older hubs. Never hardcodes a list of extension IDs.
+ */
+export function findOfficialMarketExtension(catalog: Catalog | null | undefined, id: string): CatalogItem | null {
+  const target = id.trim();
+  if (!catalog || !target) return null;
+  const officialMarkets = (catalog.markets ?? []).filter((m) => m.official && !m.error);
+  if (officialMarkets.length === 0) return null;
+  const signedOfficial = new Set(
+    officialMarkets.filter((m) => m.signature?.state === "signed").map((m) => m.id),
+  );
+  const allOfficial = new Set(officialMarkets.map((m) => m.id));
+  const extensions = catalog.extensions ?? [];
+  const pick = (allowed: ReadonlySet<string>) =>
+    extensions.find((it) => allowed.has(it.market) && it.id === target && !it.problem && !it.installed) ?? null;
+  return (signedOfficial.size > 0 ? pick(signedOfficial) : null) ?? pick(allOfficial);
+}
+
 /** Hub origin + base prefix used to scope starter-pack dismissal per hub and manager. */
 export function currentHubScope(): string {
   const origin = typeof globalThis.location?.origin === "string" ? globalThis.location.origin : "";

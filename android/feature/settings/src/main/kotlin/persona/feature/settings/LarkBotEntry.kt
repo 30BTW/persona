@@ -1,13 +1,28 @@
 package persona.feature.settings
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.navigation3.runtime.NavKey
+import kotlinx.coroutines.CancellationException
 import persona.core.contracts.api.ChannelManagement
+import persona.core.contracts.api.ExtensionCatalog
+import persona.core.contracts.api.ExtensionMarkets
 import persona.core.contracts.api.HubChannel
+import persona.core.designsystem.JButton
+import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JListPage
 import persona.core.designsystem.JNotice
 import persona.core.designsystem.LocalHubFeatures
+import persona.core.designsystem.Tokens
 import persona.core.moduleapi.HubModule
 import persona.core.moduleapi.ModuleRegistry
 
@@ -70,10 +85,68 @@ internal fun rememberLarkBotEntry(): LarkBotEntry {
 @Composable
 internal fun LarkBotOffPage(title: String, onBack: () -> Unit) = ModuleOffPage(title, stringResource(R.string.settings_lark_bot_module_off), onBack)
 
-/** A settings page of a hub module that is off there: its [title], its way back and [line], nothing to press. */
+/** A settings page of a hub module that is off there: its [title], its way back and [line], plus an optional install link. */
 @Composable
-internal fun ModuleOffPage(title: String, line: String, onBack: () -> Unit) {
+internal fun ModuleOffPage(
+    title: String,
+    line: String,
+    onBack: () -> Unit,
+    installExtensionId: String? = null,
+    markets: ExtensionMarkets? = null,
+    manager: String? = null,
+    onNavigate: ((NavKey) -> Unit)? = null,
+) {
     JListPage(title = title, onBack = onBack) {
         item("module-off") { JNotice(line) }
+        if (installExtensionId != null && markets != null && onNavigate != null) {
+            item("missing-extension-install") {
+                MissingExtensionInstallAction(
+                    extensionId = installExtensionId,
+                    markets = markets,
+                    manager = manager,
+                    onNavigate = onNavigate,
+                    modifier = Modifier.padding(top = Tokens.Space.m),
+                )
+            }
+        }
     }
+}
+
+/**
+ * Resolves [extensionId] in the official marketplace catalog and offers one button opening the existing
+ * marketplace install page (which shows permissions and confirmation), or the marketplace list on fallback.
+ */
+@Composable
+internal fun MissingExtensionInstallAction(
+    extensionId: String,
+    markets: ExtensionMarkets?,
+    manager: String? = null,
+    onNavigate: ((NavKey) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    if (markets == null || onNavigate == null) return
+    val features = LocalHubFeatures.current
+    val hasMarket = remember(features) { "extension_manager" in features || "plugin_manager" in features }
+    if (!hasMarket) return
+    var catalog by remember(markets, extensionId) { mutableStateOf<ExtensionCatalog?>(null) }
+    LaunchedEffect(markets, extensionId) {
+        catalog = try {
+            markets.catalog(query = extensionId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+    val destination = remember(extensionId, hasMarket, catalog, manager) {
+        resolveMissingExtensionRoute(extensionId, hasMarket, catalog, manager)
+    } ?: return
+    JButton(
+        text = stringResource(R.string.settings_missing_extension_install),
+        onClick = { onNavigate(destination) },
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("missing-extension-install-$extensionId"),
+        kind = JButtonKind.Secondary,
+    )
 }

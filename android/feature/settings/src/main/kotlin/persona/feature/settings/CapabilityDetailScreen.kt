@@ -31,6 +31,8 @@ import androidx.navigation3.runtime.NavKey
 import kotlinx.coroutines.launch
 import persona.core.contracts.api.AssistantModulesApi
 import persona.core.contracts.api.CapabilitiesCatalogApi
+import persona.core.contracts.api.ExtensionMarkets
+import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.HubManagers
 import persona.core.contracts.api.SUBSCRIPTIONS_UI
 import persona.core.contracts.generated.CapabilityCatalogItem
@@ -89,6 +91,7 @@ internal fun CapabilityDetailPage(
     onBack: () -> Unit,
     onNavigate: ((NavKey) -> Unit)? = null,
     onOpenPage: ((SettingsPage) -> Unit)? = null,
+    markets: ExtensionMarkets? = null,
 ) {
     val res = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -122,6 +125,7 @@ internal fun CapabilityDetailPage(
         onRefresh = { scope.launch { model.load() } },
     ) {
         if (state.loadError != null) {
+            val notFound = (state.loadError as? HubCodedFailure)?.status == 404
             item("cap-detail-error") {
                 JNotice(
                     text = capabilityErrorMessage(res, state.loadError!!, detail = true),
@@ -133,6 +137,17 @@ internal fun CapabilityDetailPage(
                     actionLabel = stringResource(R.string.settings_src_retry),
                     onAction = { scope.launch { model.load() } },
                 )
+            }
+            if (notFound && markets != null && onNavigate != null) {
+                item("cap-detail-install") {
+                    MissingExtensionInstallAction(
+                        extensionId = id,
+                        markets = markets,
+                        manager = managerId.takeIf { it.isNotBlank() },
+                        onNavigate = onNavigate,
+                        modifier = Modifier.padding(top = Tokens.Space.m),
+                    )
+                }
             }
             return@JListPage
         }

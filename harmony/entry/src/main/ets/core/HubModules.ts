@@ -129,3 +129,59 @@ export function hasRegisteredPushRoute(hasPushRegistration: boolean): boolean {
 export function shouldEndLiveViewOnBackground(hasPushRoute: boolean, isDemo: boolean, active: boolean): boolean {
   return active && !isDemo && !hasPushRoute;
 }
+
+/** Whether the connected Hub advertises the extension manager / marketplace capability. */
+export function hasExtensionManagerFeature(features: readonly string[]): boolean {
+  if (!features || features.length === 0) return false;
+  return features.includes('extension_manager') || features.includes('plugin_manager');
+}
+
+export interface OfficialMarketInstallEntry {
+  market: string;
+  id: string;
+}
+
+/**
+ * Finds an installable, not-yet-installed extension matching `extensionId` in an error-free official
+ * market, preferring verified signed markets when present. Never hardcodes a list of extension IDs.
+ */
+export function findOfficialMarketInstallEntry(
+  markets: readonly Record<string, Object>[],
+  extensions: readonly Record<string, Object>[],
+  extensionId: string
+): OfficialMarketInstallEntry | null {
+  const target = (extensionId || '').trim().toLowerCase();
+  if (!target || !Array.isArray(markets) || !Array.isArray(extensions)) return null;
+  const officialMarkets = markets.filter((m: Record<string, Object>) => {
+    const official = m['official'] === true;
+    const err = typeof m['error'] === 'string' ? (m['error'] as string).trim() : '';
+    return official && !err;
+  });
+  if (officialMarkets.length === 0) return null;
+  const signedOfficial = new Set<string>();
+  const allOfficial = new Set<string>();
+  for (let i = 0; i < officialMarkets.length; i++) {
+    const m = officialMarkets[i];
+    const id = typeof m['id'] === 'string' ? (m['id'] as string).trim() : '';
+    if (!id) continue;
+    allOfficial.add(id);
+    const sig = m['signature'] as Record<string, Object> | undefined;
+    if (sig && typeof sig === 'object' && sig['state'] === 'signed') {
+      signedOfficial.add(id);
+    }
+  }
+  const pick = (allowed: Set<string>): OfficialMarketInstallEntry | null => {
+    for (let i = 0; i < extensions.length; i++) {
+      const ext = extensions[i];
+      const market = typeof ext['market'] === 'string' ? (ext['market'] as string).trim() : '';
+      const id = typeof ext['id'] === 'string' ? (ext['id'] as string).trim() : '';
+      const installed = typeof ext['installed'] === 'string' ? (ext['installed'] as string).trim() : '';
+      const problem = typeof ext['problem'] === 'string' ? (ext['problem'] as string).trim() : '';
+      if (allowed.has(market) && id.toLowerCase() === target && !installed && !problem) {
+        return { market, id };
+      }
+    }
+    return null;
+  };
+  return (signedOfficial.size > 0 ? pick(signedOfficial) : null) ?? pick(allOfficial);
+}

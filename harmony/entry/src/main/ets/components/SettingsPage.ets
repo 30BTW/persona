@@ -1,4 +1,5 @@
 import { SelectiveBackgroundUnreadRow } from './PhoneAgentSettingsPage';
+import { findOfficialMarketInstallEntry, hasExtensionManagerFeature } from '../core/HubModules';
 import { pendingModelNote } from '../core/QueuedModelChange';
 import { DeviceMark } from '../design/DeviceMark';
 import type { MachinePlatform } from '../models/DeviceIdentity';
@@ -361,7 +362,23 @@ export struct SettingsPage {
       }
     }
     else if (page === 'channel_detail') await this.management.openChannel(owner, row);
-    else if (page === 'extension_catalog') await this.management.loadExtensionCatalog(owner);
+    else if (page === 'extension_catalog') {
+      const targetId = row.detail.trim();
+      await this.management.loadExtensionCatalog(owner, targetId);
+      if (current() && targetId) {
+        const match = findOfficialMarketInstallEntry(
+          this.management.catalogMarkets,
+          this.management.catalogRows.map((item: ManagementRow) => item.raw),
+          targetId
+        );
+        if (match) {
+          const matchedRow = this.management.catalogRows.find(
+            (item: ManagementRow) => item.id === match.id && Wire.text(item.raw, 'market') === match.market
+          );
+          if (matchedRow) this.previewCatalogRow(matchedRow);
+        }
+      }
+    }
     if (!current()) return;
     this.purposeIndex = Math.max(0, this.management.catalogPurposes.findIndex((item: Record<string, Object>) => Wire.text(item, 'id') === this.management.selectedId));
     if (['session_permissions', 'session_effort', 'session_model', 'session_speed'].includes(page) && owner.target() !== sessionTarget) return;
@@ -766,6 +783,14 @@ export struct SettingsPage {
   }
   private async openCatalog(): Promise<void> {
     this.openDetail('extension_catalog');
+  }
+  private openCatalogForExtension(extensionId: string): void {
+    const targetId = extensionId.trim();
+    if (!targetId) {
+      this.openDetail('extension_catalog');
+      return;
+    }
+    this.openDetail('extension_catalog', new ManagementRow('catalog', tr('extension_market'), targetId, Wire.payload([], [])));
   }
   private previewCatalogRow(row: ManagementRow): void {
     this.management.previewExtension(this.model, row).then((ok: boolean) => {
@@ -3377,13 +3402,27 @@ export struct SettingsPage {
   }
   @Builder connectorDetailPage() {
     List() {
-      if (!this.connectorAllowed(this.management.selectedId)) {
+      if (!this.connectorAllowed(this.management.selectedId) || (!this.management.loading && !this.selectedConnector())) {
         ListItem() {
-          Text(tr('read_only'))
-            .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('secondary'))
-            .maxFontScale(Tokens.typeMaxScale('secondary'))
-            .fontColor($r('sys.color.font_secondary')).padding(Tokens.inset)
+          Column({ space: Tokens.spaceM }) {
+            Text(tr('connector_not_installed_hint'))
+              .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('secondary'))
+              .maxFontScale(Tokens.typeMaxScale('secondary'))
+              .fontColor($r('sys.color.font_secondary'))
+              .width('100%')
+              .id('connector.missing.hint')
+            if (hasExtensionManagerFeature(this.model.features)) {
+              Button(tr('install_from_extension_market'))
+                .attributeModifier(ButtonStyles.secondary)
+                .width('100%')
+                .onClick(() => this.openCatalogForExtension(this.management.selectedId))
+                .id('connector.missing.install')
+            }
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding(Tokens.inset)
         }
       } else {
       if (Wire.text(this.selectedConnector()?.raw || {}, 'status')) ListItem() {

@@ -109,7 +109,7 @@ import { image } from '@kit.ImageKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { toastCenter } from '../models/ToastCenter';
 import { KBChatInboxPage, KBChatInboxPiece, KBInboxItem, kbInboxLine, kbInboxTier, parseChatInboxPage } from '../core/KBChatInbox';
-import { isHubPageHidden } from '../core/HubModules';
+import { hasExtensionManagerFeature, isHubPageHidden } from '../core/HubModules';
 import { PersonaSectionLabel, PersonaStatusPill, PersonaStatusTone } from '../design/NormalizedPrimitives';
 import { i18n } from '@kit.LocalizationKit';
 import { KnowledgeLandingMenu, knowledgeInk, knowledgePriorityTone, knowledgeRelevanceTone, knowledgeWash } from '../models/KnowledgeListPresentation';
@@ -2541,6 +2541,7 @@ export struct KnowledgeWorkspacePage {
     return this.filterWidth>0 && this.filterWidth<215*Math.min(nativeEnvironment.fontScale,Tokens.interfaceScaleFor(14));
   }
   @Event onAllMeetings: () => void = () => { this.localMeetings = true; this.workspace.setKind('meetings'); };
+  @Event onOpenExtensionMarket: () => void = () => {};
   private localOwner: string = '';
   private localOpening: Promise<void> | undefined;
   @Event onOpenResource: (row: ResourceRow) => void = (_row: ResourceRow) => {};
@@ -3532,15 +3533,30 @@ export struct KnowledgeWorkspacePage {
             }).id('recordings.capture')
         }.width('100%').padding({top:4,bottom:4}).id('knowledge.recording.open')
       } else {
-        Text(tr('xiaoyi_recording_module_off'))
-          .fontSize(Tokens.typeSize('secondary', this.listCompact()))
-          .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
-          .fontColor(Colors.secondary)
-          .width('100%')
-          .padding({left:16,right:16,top:12,bottom:12})
-          .backgroundColor(Colors.surface)
-          .borderRadius(Tokens.radiusCard)
-          .id('recordings.module.off')
+        Column({ space: Tokens.spaceS }) {
+          Text(tr('xiaoyi_recording_module_off'))
+            .fontSize(Tokens.typeSize('secondary', this.listCompact()))
+            .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontColor(Colors.secondary)
+            .width('100%')
+          if (hasExtensionManagerFeature(this.model.features)) {
+            Button(tr('install_from_extension_market'))
+              .fontSize(Tokens.typeSize('secondary', this.listCompact()))
+              .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+              .constraintSize({ minHeight: 44 })
+              .width('100%')
+              .fontColor(Colors.ink)
+              .backgroundColor(Colors.grouped)
+              .onClick(() => this.onOpenExtensionMarket())
+              .id('recordings.module.off.install')
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({left:16,right:16,top:12,bottom:12})
+        .backgroundColor(Colors.surface)
+        .borderRadius(Tokens.radiusCard)
+        .id('recordings.module.off')
       }
     }.width('100%').height('100%').padding({left:this.knowledgeSidePadding(),right:this.knowledgeSidePadding(),top:4,bottom:14}).backgroundColor(Colors.grouped).id('recordings.home')
       .onAreaChange((_: Area, next: Area) => {

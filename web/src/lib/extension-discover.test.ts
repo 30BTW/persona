@@ -6,6 +6,7 @@ import {
   discoverQuery,
   dismissStarterPack,
   findCatalogOffer,
+  findOfficialMarketExtension,
   findStarterPack,
   hasPreservedMembers,
   isStarterPackDismissed,
@@ -312,6 +313,74 @@ describe("findStarterPack", () => {
         markets: [officialMarket(), thirdParty],
         extensions: [catalogItem({ market: "community" })],
       }),
+    ).toBeNull();
+  });
+});
+
+describe("findOfficialMarketExtension", () => {
+  const market = (extra: Partial<Market> = {}): Market => ({
+    id: "official",
+    spec: "github:nwverse/persona-extensions",
+    name: "Official extensions",
+    has_token: false,
+    extensions: 7,
+    official: true,
+    signature: { state: "signed", key_id: "k1" },
+    ...extra,
+  });
+  const ext = (extra: Partial<CatalogItem> = {}): CatalogItem => ({
+    market: "official",
+    market_name: "Official extensions",
+    id: "github",
+    name: "GitHub",
+    version: "0.8.0",
+    ...extra,
+  });
+
+  it("matches an installable extension in an official market and prefers signed markets", () => {
+    const unsignedOfficial = market({ id: "official-unsigned", signature: undefined });
+    const signedOfficial = market({ id: "official-signed", signature: { state: "signed", key_id: "k1" } });
+    const found = findOfficialMarketExtension(
+      {
+        markets: [unsignedOfficial, signedOfficial],
+        extensions: [ext({ market: "official-unsigned" }), ext({ market: "official-signed" })],
+      },
+      "github",
+    );
+    expect(found?.market).toBe("official-signed");
+    expect(found?.id).toBe("github");
+  });
+
+  it("falls back to an error-free official market without signature metadata and skips installed, problematic, or unofficial items", () => {
+    expect(
+      findOfficialMarketExtension(
+        { markets: [market({ signature: undefined })], extensions: [ext({ id: "mail" })] },
+        "mail",
+      )?.id,
+    ).toBe("mail");
+    expect(
+      findOfficialMarketExtension(
+        { markets: [market()], extensions: [ext({ id: "mail", installed: "1.0.0" })] },
+        "mail",
+      ),
+    ).toBeNull();
+    expect(
+      findOfficialMarketExtension(
+        { markets: [market()], extensions: [ext({ id: "mail", problem: "needs newer hub" })] },
+        "mail",
+      ),
+    ).toBeNull();
+    expect(
+      findOfficialMarketExtension(
+        { markets: [market({ official: false })], extensions: [ext({ id: "mail" })] },
+        "mail",
+      ),
+    ).toBeNull();
+    expect(
+      findOfficialMarketExtension(
+        { markets: [market({ error: "rate limited" })], extensions: [ext({ id: "mail" })] },
+        "mail",
+      ),
     ).toBeNull();
   });
 });

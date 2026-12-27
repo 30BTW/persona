@@ -89,7 +89,7 @@ export function useIntegrationProjectionMode(manager: string) {
   };
 }
 
-type IntegrationRead<T> = { key: string; routing: string; attempt: number; value?: T; error?: string; errorRaw?: boolean };
+type IntegrationRead<T> = { key: string; routing: string; attempt: number; value?: T; error?: string; errorRaw?: boolean; errorStatus?: number };
 
 export function useIntegrationRead<T>(
   manager: string, kind: string, id: string, read?: (client: ScopedAssistantClient, fresh: boolean) => Promise<T>,
@@ -115,9 +115,10 @@ export function useIntegrationRead<T>(
       (error: unknown) => {
         if (!active) return;
         const failure = readError(error);
+        const errorStatus = error instanceof ApiError ? error.status : undefined;
         setSnapshot((previous) => ({
           ...request, value: temporary(error) && previous?.key === request.key ? previous.value : undefined,
-          error: failure.error, errorRaw: failure.raw,
+          error: failure.error, errorRaw: failure.raw, errorStatus,
         }));
       },
     );
@@ -130,7 +131,8 @@ export function useIntegrationRead<T>(
   const visible = value !== undefined && (loading || current?.error) && keepWhileUnavailable && !keepWhileUnavailable(value)
     ? undefined : value;
   const error = !loading || visible !== undefined ? current?.error : undefined;
-  return { value: visible, error, errorRaw: error !== undefined && current?.errorRaw === true, loading, refresh };
+  const notFound = !loading && visible === undefined && current?.errorStatus === 404;
+  return { value: visible, error, errorRaw: error !== undefined && current?.errorRaw === true, notFound, loading, refresh };
 }
 
 const catalogHasRows = (value: IntegrationCatalog) => value.items.some((item) => item.availability.state !== "module_off");

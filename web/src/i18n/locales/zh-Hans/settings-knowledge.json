@@ -38,6 +38,8 @@
   "search": "按名称或 ID 查找",
   "cached": "在导入运行或停止期间，此处展示历史导入计划中的聊天。",
   "no_sources": "当前助手暂无支持聊天历史同步的来源。",
+  "history_extension_missing": "此服务器尚未安装聊天历史导入扩展。",
+  "install_history_extension": "前往安装",
   "no_candidates": "暂无可选项目。",
   "missing_identity": "此文档缺少来源标识，无法安全添加单项设置。",
   "unsupported": "当前知识库选择配置不受支持或格式无效，未替换任何内容。请检查 Persona 服务器版本后重新加载。",

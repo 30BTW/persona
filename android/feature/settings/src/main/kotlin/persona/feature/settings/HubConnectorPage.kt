@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.navigation3.runtime.NavKey
 import persona.core.contracts.api.*
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PhIcons
@@ -32,18 +33,20 @@ internal fun HubConnectorPage(
     onSubscriptions: (() -> Unit)? = null,
     externalSources: ExternalSourcesApi? = null,
     onOpenTodo: ((String) -> Unit)? = null,
+    onNavigate: ((NavKey) -> Unit)? = null,
 ) {
     val owner = manager?.takeIf { it.isNotBlank() } ?: LocalManagerRoster.current?.defaultManagerId.orEmpty()
     val subscriptions = rememberSubscriptionCounts(extensions.takeIf { manager.isNullOrBlank() && onSubscriptions != null }) { it.connector == connectorId }
     key(connectors, connectorId, owner) {
-        HubConnectorDetails(connectors, connectorId, onBack, owner, subscriptions, onSubscriptions ?: {}, externalSources, onOpenTodo)
+        HubConnectorDetails(connectors, connectorId, onBack, owner, subscriptions, onSubscriptions ?: {}, externalSources, onOpenTodo, extensions, onNavigate)
     }
 }
 
 @Composable
 private fun HubConnectorDetails(connectors: ConnectorsManagement?, connectorId: String, onBack: () -> Unit, owner: String,
                                 subscriptions: Pair<Int, Int>?, onSubscriptions: () -> Unit,
-                                externalSources: ExternalSourcesApi? = null, onOpenTodo: ((String) -> Unit)? = null) {
+                                externalSources: ExternalSourcesApi? = null, onOpenTodo: ((String) -> Unit)? = null,
+                                extensions: ExtensionMarkets? = null, onNavigate: ((NavKey) -> Unit)? = null) {
     val requestManager = remember(owner) { RequestManager(owner) }
     val scope = rememberCoroutineScope { requestManager }
     val feedback = LocalAppFeedback.current
@@ -308,6 +311,19 @@ private fun HubConnectorDetails(connectors: ConnectorsManagement?, connectorId: 
             }
             if (c.id == "github") inboxEditor?.let { gitHubInbox(it) }
             embeddedExternalSourcesItems(externalHost, scope, onOpenTodo = onOpenTodo)
+        } else if (error == null) {
+            item("not-installed") {
+                JNotice(stringResource(R.string.settings_src_connector_not_installed))
+            }
+            item("not-installed-action") {
+                MissingExtensionInstallAction(
+                    extensionId = connectorId,
+                    markets = extensions,
+                    manager = owner.takeIf { it.isNotBlank() },
+                    onNavigate = onNavigate,
+                    modifier = Modifier.padding(top = Tokens.Space.m),
+                )
+            }
         }
         error?.let { err ->
             item("error") {

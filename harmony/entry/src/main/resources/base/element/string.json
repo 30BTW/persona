@@ -993,6 +993,14 @@
       "value": "Extension market"
     },
     {
+      "name": "connector_not_installed_hint",
+      "value": "This extension is not installed on this server yet."
+    },
+    {
+      "name": "install_from_extension_market",
+      "value": "Install from Extension Market"
+    },
+    {
       "name": "operation",
       "value": "Operation"
     },

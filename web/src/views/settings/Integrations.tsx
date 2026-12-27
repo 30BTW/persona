@@ -9,12 +9,15 @@ import { connectorBrand } from "../../lib/connectors";
 import {
   currentHubScope,
   dismissStarterPack,
+  findOfficialMarketExtension,
   findStarterPack,
   isStarterPackDismissed,
   STARTER_PACK_ID,
   starterPackScopeKey,
 } from "../../lib/extension-discover";
+import { hubHasExt } from "../../lib/extension-api";
 import { getCatalog, type CatalogItem } from "../../lib/extension-market";
+import { useStore } from "../../lib/store";
 import { extensionDetail, type HubExtensionDetail, type JsonObject } from "../../lib/extensions";
 import { ExtensionOwnerScope } from "../../lib/extension-owner";
 import type { IntegrationCategoryID } from "../../lib/capabilities-catalog-wire";
@@ -498,6 +501,42 @@ function IntegrationsForManager({
   // Built-in features that move to the marketplace once the owner confirms: one entry above the list.
   const handoffs = useHandoffReview(starterMarketClient, view.kind === "list" && !compactList && loaded && Boolean(markets) && !offline && !isCrossAssistant && !!getToken());
   const [reviewing, setReviewing] = useState(false);
+
+  // When a direct entry points to a missing integration/connector/extension (404 or dormant built-in without
+  // compiled module controls), look up its official marketplace package and open the existing install page.
+  const hasExtensionManager = useStore((s) => hubHasExt(s.features, "manager"));
+  const missingDetailId = useMemo(() => {
+    if (!showDetail || isCrossAssistant || Boolean(offline) || !getToken() || !(markets || hasExtensionManager)) return "";
+    if (data.detail.notFound && (view.kind === "builtin" || view.kind === "connector" || view.kind === "extension" || view.kind === "builtin_module")) {
+      return view.id;
+    }
+    if (data.detail.ready && data.detail.target?.kind === "builtin" && data.detail.model?.moduleOff && !data.detail.model?.moduleLifecycle) {
+      return data.detail.target.id;
+    }
+    return "";
+  }, [showDetail, isCrossAssistant, offline, markets, hasExtensionManager, data.detail.notFound, data.detail.ready, data.detail.target, data.detail.model, view]);
+  const missingLookupKey = missingDetailId ? `${managerId}\0${missingDetailId}` : "";
+  const [missingLookup, setMissingLookup] = useState<{ key: string; done: boolean }>({ key: "", done: false });
+  const resolvingMissing = Boolean(missingLookupKey && missingLookup.key !== missingLookupKey);
+
+  useEffect(() => {
+    if (!missingLookupKey || !missingDetailId) return;
+    let live = true;
+    void getCatalog(missingDetailId, "", false, owner, starterMarketClient)
+      .then((cat) => {
+        if (!live) return;
+        const match = findOfficialMarketExtension(cat, missingDetailId);
+        if (match) {
+          go({ kind: "item", market: match.market, id: match.id }, "replace");
+          return;
+        }
+        setMissingLookup({ key: missingLookupKey, done: true });
+      })
+      .catch(() => {
+        if (live) setMissingLookup({ key: missingLookupKey, done: true });
+      });
+    return () => { live = false; };
+  }, [missingLookupKey, missingDetailId, owner, starterMarketClient, go]);
 
   const [attentionFilter, setAttentionFilter] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<IntegrationSourceFilter>("all");
@@ -1334,7 +1373,7 @@ function IntegrationsForManager({
     : undefined;
   const detailClose = compactList ? closeDetail : undefined;
 
-  const detailPane = showDetail && !data.detail.ready ? (
+  const detailPane = showDetail && (resolvingMissing || !data.detail.ready) ? (
     <>
       {(pendingBack || detailClose) && (
         <div data-integration-detail-bar className="mb-3 flex flex-wrap items-center gap-2">
@@ -1358,7 +1397,7 @@ function IntegrationsForManager({
           onSwitchAssistant={switchDetailAssistant}
         />
       )}
-      {detailProblem || <Loading />}
+      {resolvingMissing ? <Loading /> : detailProblem || <Loading />}
     </>
   ) : source ? (
     <>
