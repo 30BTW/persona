@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -16,7 +17,7 @@ import (
 // server that runs here on its own, and where Docker keeps it for one in a container here, which is found by the port it
 // publishes. ok is false when that cannot be told: the server is on another computer, or its files are inside a
 // container and on none of its mounts. A directory this user may not look into counts when Docker runs no such container.
-func HostPath(ctx context.Context, run Runner, databaseURL, dir string) (path string, ok bool) {
+func HostPath(ctx context.Context, run Runner, databaseURL, dir string) (hostPath string, ok bool) {
 	u, err := url.Parse(databaseURL)
 	if err != nil || dir == "" || u.Query().Has("host") || u.Query().Has("hostaddr") || u.Query().Has("port") {
 		return "", false
@@ -49,10 +50,19 @@ func HostPath(ctx context.Context, run Runner, databaseURL, dir string) (path st
 // throughMounts is dir of a container on the computer that runs it. mounts are, in turn, where the container has each
 // one and where it is outside.
 func throughMounts(mounts []string, dir string) (string, bool) {
+	dir = strings.TrimSpace(dir)
+	if !strings.HasPrefix(dir, "/") {
+		return "", false
+	}
+	dir = path.Clean(dir)
 	inside, outside := "", ""
 	for i := 0; i+1 < len(mounts); i += 2 {
 		at, from := strings.TrimSpace(mounts[i]), strings.TrimSpace(mounts[i+1])
-		if at == "" || from == "" || len(at) < len(inside) || dir != at && !strings.HasPrefix(dir, strings.TrimSuffix(at, "/")+"/") {
+		if !strings.HasPrefix(at, "/") || from == "" {
+			continue
+		}
+		at = path.Clean(at)
+		if len(at) < len(inside) || dir != at && !strings.HasPrefix(dir, strings.TrimSuffix(at, "/")+"/") {
 			continue
 		}
 		inside, outside = at, from
@@ -60,5 +70,6 @@ func throughMounts(mounts []string, dir string) (string, bool) {
 	if inside == "" {
 		return "", false
 	}
-	return filepath.Join(outside, strings.TrimPrefix(dir, inside)), true
+	rel := strings.TrimPrefix(strings.TrimPrefix(dir, inside), "/")
+	return filepath.Join(outside, filepath.FromSlash(rel)), true
 }

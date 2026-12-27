@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 func TestHostPath(t *testing.T) {
@@ -61,4 +64,164 @@ func TestHostPath(t *testing.T) {
 			t.Errorf("%s: %q %v, want %q", tc.name, got, ok, tc.want)
 		}
 	}
+}
+
+func TestThroughMountsNormalizationAndSpecificity(t *testing.T) {
+	cases := []struct {
+		name   string
+		mounts []string
+		dir    string
+		want   string
+		ok     bool
+	}{
+		{
+			name:   "trailing slash on mount destination matches exact dir",
+			mounts: []string{"/var/lib/postgresql/", "/host/pgdata"},
+			dir:    "/var/lib/postgresql",
+			want:   filepath.Join("/host/pgdata"),
+			ok:     true,
+		},
+		{
+			name:   "trailing slash on mount destination beats root mount",
+			mounts: []string{"/", "/host/root", "/var/lib/postgresql/", "/host/pgdata"},
+			dir:    "/var/lib/postgresql",
+			want:   filepath.Join("/host/pgdata"),
+			ok:     true,
+		},
+		{
+			name:   "redundant slashes do not inflate mount specificity",
+			mounts: []string{"/var/lib/postgresql////", "/host/parent", "/var/lib/postgresql/18", "/host/v18"},
+			dir:    "/var/lib/postgresql/18/docker",
+			want:   filepath.Join("/host/v18", "docker"),
+			ok:     true,
+		},
+		{
+			name:   "redundant slashes after deeper mount still keep deeper mount",
+			mounts: []string{"/var/lib/postgresql/18", "/host/v18", "/var/lib/postgresql////", "/host/parent"},
+			dir:    "/var/lib/postgresql/18/docker",
+			want:   filepath.Join("/host/v18", "docker"),
+			ok:     true,
+		},
+		{
+			name:   "non-canonical target dir matches normalized mount",
+			mounts: []string{"/var/lib/postgresql/18", "/host/v18"},
+			dir:    "/var/lib/postgresql//18/tmp/../docker/",
+			want:   filepath.Join("/host/v18", "docker"),
+			ok:     true,
+		},
+		{
+			name:   "root mount matches root and nested dir",
+			mounts: []string{"///", "/host/root"},
+			dir:    "/var/lib/postgresql/",
+			want:   filepath.Join("/host/root", "var", "lib", "postgresql"),
+			ok:     true,
+		},
+		{
+			name:   "root mount matches root dir itself",
+			mounts: []string{"/", "/host/root"},
+			dir:    "/",
+			want:   filepath.Join("/host/root"),
+			ok:     true,
+		},
+		{
+			name:   "sibling prefix does not match mount with trailing slash",
+			mounts: []string{"/var/lib/postgresql/", "/host/pgdata"},
+			dir:    "/var/lib/postgresql-other/data",
+			want:   "",
+			ok:     false,
+		},
+		{
+			name:   "non-absolute container paths are ignored",
+			mounts: []string{"var/lib/postgresql", "/host/pgdata"},
+			dir:    "var/lib/postgresql/data",
+			want:   "",
+			ok:     false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := throughMounts(tc.mounts, tc.dir)
+			if ok != tc.ok || got != tc.want {
+				t.Fatalf("throughMounts(%q, %q) = (%q, %v); want (%q, %v)", tc.mounts, tc.dir, got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
+
+func TestRapidThroughMountsNormalization(t *testing.T) {
+	segGen := rapid.StringMatching(`[a-z0-9]{1,6}`)
+	slashNoise := func(rt *rapid.T, clean string, label string) string {
+		parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
+		var b strings.Builder
+		b.WriteString(strings.Repeat("/", rapid.IntRange(1, 3).Draw(rt, label+"_lead")))
+		for i, p := range parts {
+			if p == "" {
+				continue
+			}
+			if rapid.Bool().Draw(rt, label+"_dot") {
+				b.WriteString("./")
+			}
+			b.WriteString(p)
+			if i+1 < len(parts) {
+				b.WriteString(strings.Repeat("/", rapid.IntRange(1, 3).Draw(rt, label+"_sep")))
+			}
+		}
+		b.WriteString(strings.Repeat("/", rapid.IntRange(0, 3).Draw(rt, label+"_trail")))
+		return b.String()
+	}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		nMounts := rapid.IntRange(1, 5).Draw(rt, "n_mounts")
+		cleanMounts := make([]string, 0, nMounts*2)
+		noisyMounts := make([]string, 0, nMounts*2)
+		for i := range nMounts {
+			depth := rapid.IntRange(0, 3).Draw(rt, "depth")
+			segs := make([]string, depth)
+			for j := range segs {
+				segs[j] = segGen.Draw(rt, "mseg")
+			}
+			cleanAt := "/" + strings.Join(segs, "/")
+			outside := filepath.Join("/host", segGen.Draw(rt, "host"))
+			cleanMounts = append(cleanMounts, cleanAt, outside)
+			noisyMounts = append(noisyMounts, slashNoise(rt, cleanAt, "at"), outside)
+			_ = i
+		}
+		dirDepth := rapid.IntRange(0, 4).Draw(rt, "dir_depth")
+		dirSegs := make([]string, dirDepth)
+		for j := range dirSegs {
+			dirSegs[j] = segGen.Draw(rt, "dseg")
+		}
+		cleanDir := "/" + strings.Join(dirSegs, "/")
+		noisyDir := slashNoise(rt, cleanDir, "dir")
+
+		gotNoisy, okNoisy := throughMounts(noisyMounts, noisyDir)
+		gotClean, okClean := throughMounts(cleanMounts, cleanDir)
+		if okNoisy != okClean || gotNoisy != gotClean {
+			rt.Fatalf("noisy (%q, %v) != clean (%q, %v) for mounts=%q dir=%q",
+				gotNoisy, okNoisy, gotClean, okClean, noisyMounts, noisyDir)
+		}
+
+		// Verify against reference longest-cleaned-prefix oracle.
+		wantInside, wantOutside := "", ""
+		for i := 0; i+1 < len(cleanMounts); i += 2 {
+			at, from := path.Clean(cleanMounts[i]), cleanMounts[i+1]
+			if len(at) < len(wantInside) {
+				continue
+			}
+			if cleanDir == at || strings.HasPrefix(cleanDir, strings.TrimSuffix(at, "/")+"/") {
+				wantInside, wantOutside = at, from
+			}
+		}
+		if wantInside == "" {
+			if okClean {
+				rt.Fatalf("unexpected match %q for mounts=%q dir=%q", gotClean, cleanMounts, cleanDir)
+			}
+			return
+		}
+		rel := strings.TrimPrefix(strings.TrimPrefix(cleanDir, wantInside), "/")
+		want := filepath.Join(wantOutside, filepath.FromSlash(rel))
+		if !okClean || gotClean != want {
+			rt.Fatalf("got (%q, %v), want (%q, true)", gotClean, okClean, want)
+		}
+	})
 }
