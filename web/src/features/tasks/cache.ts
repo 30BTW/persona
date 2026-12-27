@@ -210,6 +210,10 @@ function projectDetailToTaskSummary(existing: TaskSummary, task: TaskDetailRow):
   if (task.role_pipeline !== undefined) next.role_pipeline = task.role_pipeline;
   const createdAt = task.created_at || existing.created_at;
   if (createdAt) next.created_at = createdAt;
+  if (task.done_by) next.done_by = task.done_by;
+  if (task.done_reason) next.done_reason = task.done_reason;
+  if (task.cancelled_reason) next.cancelled_reason = task.cancelled_reason;
+  if (typeof task.reopened_at === "string" && task.reopened_at) next.reopened_at = task.reopened_at;
   if (typeof task.done_at === "string" && task.done_at) next.done_at = task.done_at;
   if (typeof task.cancelled_at === "string" && task.cancelled_at) next.cancelled_at = task.cancelled_at;
   if (task.due_at) next.due_at = task.due_at;

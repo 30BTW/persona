@@ -69,6 +69,7 @@ function corePhase(todo: Todo): string | undefined {
  *  decided here. The rich fields a summary does not carry (view, agents, supervision) always keep the read's. */
 const FROM_SUMMARY: Record<Exclude<keyof TaskSummary, "id" | "manager">, boolean> = {
   title: true, phase: true, updated_at: true, created_at: true, done_at: true, cancelled_at: true, due_at: true,
+  done_by: true, done_reason: true, cancelled_reason: true, reopened_at: true,
   priority: true, quiet: true, project: true, effective_direction_id: true, effective_direction_name: true,
   origin: true, supervisor: true,
   ask_pending: true, idle: true, working: true, needs: true, freshness: false, freshness_reason: false, freshness_checked_at: false,
@@ -94,6 +95,17 @@ export function withLive(read: Todo, live: Todo): Todo {
   };
   const from = live as unknown as Record<string, unknown>;
   for (const [key, take] of Object.entries(FROM_SUMMARY)) if (take && key in from) next[key] = from[key];
+  if (phase !== "done" && phase !== "cancelled") {
+    if (!("done_by" in from)) next.done_by = undefined;
+    if (!("done_reason" in from)) next.done_reason = undefined;
+    if (!("cancelled_reason" in from)) next.cancelled_reason = undefined;
+  } else if (phase === "done") {
+    if (!("cancelled_reason" in from)) next.cancelled_reason = undefined;
+    if (!("done_by" in from) && read.done_by === "cancelled") next.done_by = undefined;
+  } else if (phase === "cancelled" && !read.cancelled_at) {
+    if (!("done_reason" in from)) next.done_reason = undefined;
+    if (!("done_by" in from)) next.done_by = undefined;
+  }
   if (live.close_guard_known) {
     next.close_guard = live.close_guard;
     next.close_guard_known = true;
