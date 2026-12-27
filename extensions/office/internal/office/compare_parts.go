@@ -22,7 +22,7 @@ func compareLimits() comparisonLimits {
 	return comparisonLimits{checkLimits: defaultCheckLimits(), cells: maxComparisonCells, strings: 100000, contentBytes: 32 << 20}
 }
 
-func openComparison(name string, lim comparisonLimits) (*os.File, os.FileInfo, error) {
+func openInspectionFile(name string, lim checkLimits) (*os.File, os.FileInfo, error) {
 	// Check before opening a named pipe and recheck the open handle.
 	check := func(fi os.FileInfo, err error) error {
 		if err != nil || !fi.Mode().IsRegular() {
@@ -67,7 +67,7 @@ func readComparedBook(name string, opt compareOptions) (comparedBook, error) {
 }
 
 func readLimitedBook(name string, opt compareOptions, lim comparisonLimits) (comparedBook, error) {
-	f, current, err := openComparison(name, lim)
+	f, current, err := openInspectionFile(name, lim.checkLimits)
 	if err != nil {
 		return comparedBook{}, err
 	}

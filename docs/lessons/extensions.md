@@ -61,6 +61,12 @@
   same worksheet part can have different states. Test both hidden states next to a visible
   entry and a namespaced lookalike attribute. The first row can still contain private data.
 
+- Turning off Word revision tracking leaves old edit markup in the file
+  (#44956). Check the setting and the stored elements separately. Count
+  comment bodies, references and range marks by ID. Include an unreferenced
+  reply and a nonstandard internal part, then check that default output
+  includes neither document text nor the part's filename.
+
 - The same saved number can survive replacing a formula with a constant
   (#44910). Compare formula presence and text before cached values. Include
   a change at the far corner of a sparse sheet and two integers beyond
