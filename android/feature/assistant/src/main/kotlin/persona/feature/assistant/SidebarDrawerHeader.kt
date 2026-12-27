@@ -513,7 +513,11 @@ internal fun WideSidebarHead(
     if (switcher != null) switcher(headPadding, headTrailing, plainHead) else plainHead()
 }
 
-/** Bottom footer for Merged and wide-column sidebars (omitted in the narrow non-merged drawer). */
+/**
+ * Bottom footer for sidebars. In narrow non-merged drawers (where New chat lives on the Persona Chats header), renders
+ * only the host-protected Settings button so Settings stays reachable even when the optional sidebar `settings` row is
+ * hidden by default (#44362 / #44500).
+ */
 @Composable
 internal fun SidebarDrawerFooter(
     drawer: Boolean,
@@ -524,11 +528,12 @@ internal fun SidebarDrawerFooter(
     settingsCount: Int,
     settingsDot: Boolean,
     settingsBadge: String?,
+    narrowDrawer: Boolean = false,
 ) {
     merged?.usage?.invoke()
     val footerPadding = Modifier
-        .then(if (drawer) Modifier.padding(horizontal = Tokens.Space.l) else Modifier)
-        .padding(vertical = if (drawer) Tokens.Space.m else Tokens.Space.s)
+        .then(if (drawer && !narrowDrawer) Modifier.padding(horizontal = Tokens.Space.l) else Modifier.padding(horizontal = Tokens.Space.xs))
+        .padding(vertical = if (drawer && !narrowDrawer) Tokens.Space.m else Tokens.Space.s)
     val newChatLabel = stringResource(R.string.assistant_new_conversation)
     val settings: @Composable () -> Unit = {
         Box {
@@ -536,7 +541,8 @@ internal fun SidebarDrawerFooter(
                 icon = PersonaIcons.settings,
                 contentDescription = stringResource(R.string.assistant_open_settings),
                 onClick = onSettings,
-                raised = drawer && merged == null,
+                modifier = Modifier.testTag("sidebar-footer-settings"),
+                raised = drawer && merged == null && !narrowDrawer,
             )
             when {
                 settingsBadge != null -> JTag(settingsBadge, Modifier.align(Alignment.TopEnd))
@@ -553,6 +559,11 @@ internal fun SidebarDrawerFooter(
                 onClick = onFullSearch,
                 raised = false,
             )
+            settings()
+        }
+    } else if (narrowDrawer) {
+        Row(Modifier.fillMaxWidth().then(footerPadding), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
             settings()
         }
     } else {

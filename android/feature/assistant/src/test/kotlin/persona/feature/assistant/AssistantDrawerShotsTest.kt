@@ -129,9 +129,14 @@ class AssistantDrawerShotsTest {
     @Test fun omissionsHideOnlyEntriesInBothDrawersAndLeaveInboxRoutesAvailable() {
         val record = NavigationWire.decode("""{
             "pages":{"hidden":["todos","kb"],"shown":["p:ext/notes"]},
+            "sidebar_enabled":["inbox","todos","kb","settings"],
             "sidebar_omitted":["inbox","kb","p:ext/notes","settings"]
         }""")
-        val navigation = SidebarNavigationState(requireNotNull(record.pages), requireNotNull(record.sidebarOmitted))
+        val navigation = SidebarNavigationState(
+            prefs = requireNotNull(record.pages),
+            sidebarOmitted = requireNotNull(record.sidebarOmitted),
+            sidebarEnabled = requireNotNull(record.sidebarEnabled),
+        )
         var regular by mutableStateOf(false)
         var dark by mutableStateOf(false)
         var scale by mutableFloatStateOf(1f)
@@ -156,8 +161,10 @@ class AssistantDrawerShotsTest {
             rule.onAllNodesWithText("Notes").assertCountEquals(0)
             rule.onAllNodesWithText("Work").assertCountEquals(0)
             rule.onAllNodesWithTag("sidebar-more-item-kb").assertCountEquals(0)
+            rule.onAllNodesWithTag("sidebar-more-item-settings").assertCountEquals(0)
             rule.onNodeWithTag("sidebar-more-item-todos").assertExists()
-            rule.onNodeWithTag("sidebar-more-item-settings").performClick()
+            // Even with the sidebar `settings` row omitted, Settings stays reachable via the drawer footer.
+            rule.onNodeWithTag("sidebar-footer-settings").performClick()
             assertTrue(opened)
             opened = false
             for (night in listOf(false, true)) for (size in listOf(1f, 2f)) {
@@ -190,6 +197,10 @@ class AssistantDrawerShotsTest {
                         onEnd = null, onMain = { mainTapped = true }, onOpen = { opened = it }, onInfo = { info = it },
                         onNew = {}, onSettings = { settingsTapped = true }, onTodos = {}, todoCount = 2,
                         onInbox = { inboxTapped = true }, inboxCount = 5, settingsDot = true,
+                        navigation = SidebarNavigationState(
+                            prefs = persona.core.contracts.api.SidebarPrefs(shown = listOf("inbox", "todos")),
+                            sidebarEnabled = listOf("inbox", "todos", "machines", "extension", "settings"),
+                        ),
                         pages = listOf(
                             NavItem("machines", "电脑", PhIcons.Desktop, badge = 2),
                             NavItem("extension", "扩展", PhIcons.PuzzlePiece, dot = true),
@@ -270,7 +281,12 @@ class AssistantDrawerShotsTest {
                     Box(Modifier.width(320.dp).height(800.dp).background(PersonaTheme.palette.background)) {
                         AssistantDrawer("", {}, ConversationGroups(null, emptyList(), emptyList()), active = null,
                             hasMain = false, onEnd = null, onMain = {}, onOpen = {}, onInfo = {}, onNew = {},
-                            onSettings = {}, onInbox = {}, inboxCount = 2, showTodos = false, fullWindowSearch = true, pages = listOf(
+                            onSettings = {}, onInbox = {}, inboxCount = 2, showTodos = false, fullWindowSearch = true,
+                            navigation = SidebarNavigationState(
+                                prefs = persona.core.contracts.api.SidebarPrefs(shown = listOf("inbox")),
+                                sidebarEnabled = listOf("inbox", "machines", "extension"),
+                            ),
+                            pages = listOf(
                                 NavItem("machines", "电脑", PhIcons.Desktop, badge = 2),
                                 NavItem("extension", "扩展", PhIcons.PuzzlePiece, badge = 2),
                             ), onPage = { opened = it })

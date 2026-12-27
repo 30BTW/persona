@@ -334,6 +334,7 @@ class HealthEntryRouteAndOffStateScreenTest {
                         onPage = {},
                         onRetired = {},
                         management = null,
+                        sidebarEnabled = listOf("health"),
                         hubConnected = false,
                     )
                 }

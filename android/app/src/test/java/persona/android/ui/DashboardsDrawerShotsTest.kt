@@ -143,7 +143,8 @@ class DashboardsDrawerShotsTest {
                                     onOpen = {}, onAction = {}, onSettings = {}, onInbox = {}, onKnowledge = {},
                                     onTodos = null, todoCount = 0, showTodos = false, inboxCount = 0,
                                     settingsCount = 0, settingsDot = false, settingsBadge = null, pages = rows(w, pages),
-                                    onPage = {}, onRetired = {})
+                                    onPage = {}, onRetired = {},
+                                    sidebarEnabled = listOf("machines"))
                             }
                         }
                     }

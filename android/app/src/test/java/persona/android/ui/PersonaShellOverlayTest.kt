@@ -272,7 +272,9 @@ class PersonaShellOverlayTest {
         awaitText("The trip outline is ready.")
     }
 
-    @Test fun leavingTheAgentsOverlayForAPersonaTodoKeepsThePreviousAgentInItsStack() = shell(agents = true, withCoreTasks = true) { scenario ->
+    @Test fun leavingTheAgentsOverlayForAPersonaTodoKeepsThePreviousAgentInItsStack() = shell(
+        agents = true, withCoreTasks = true, sidebarEnabled = listOf("tasks"), sidebarShown = listOf("tasks"),
+    ) { scenario ->
         awaitText("The trip outline is ready.")
         sidebar()
         close().assertExists()
@@ -523,7 +525,7 @@ class PersonaShellOverlayTest {
         val app = ApplicationProvider.getApplicationContext<OverlayTestApplication>()
         val styleStore = AppStyleStore(app).apply { setLarkHomeMessages(false) }
         val messages = listedMessagesRepository()
-        shell(styleStore = styleStore, larkMessagesRepository = messages) { scenario ->
+        shell(styleStore = styleStore, larkMessagesRepository = messages, sidebarEnabled = listOf("messages")) { scenario ->
             awaitText("The trip outline is ready.")
             sidebar()
             rule.onAllNodesWithText("Messages").assertCountEquals(0)
@@ -590,7 +592,7 @@ class PersonaShellOverlayTest {
         val app = ApplicationProvider.getApplicationContext<OverlayTestApplication>()
         val styleStore = AppStyleStore(app).apply { setLarkHomeMessages(true) }
         val messages = MutableStateFlow<LarkMessagesRepository?>(null)
-        shell(styleStore = styleStore, larkMessagesFlow = messages) {
+        shell(styleStore = styleStore, larkMessagesFlow = messages, sidebarEnabled = listOf("messages")) {
             awaitText("The trip outline is ready.")
             sidebar()
             rule.onNodeWithTag("sidebar-more-toggle").performClick()
@@ -623,7 +625,7 @@ class PersonaShellOverlayTest {
 
     @Config(qualifiers = "en-w411dp-h951dp-mdpi")
     @Test fun mergedDrawerPicksAPlaceAsRootAndKeepsItsDrillDownBack() {
-        shell(withCoreTasks = true, sidebarLayout = SidebarLayout.Merged) { scenario ->
+        shell(withCoreTasks = true, sidebarLayout = SidebarLayout.Merged, sidebarEnabled = listOf("tasks"), sidebarShown = listOf("tasks")) { scenario ->
             awaitText("The trip outline is ready.")
             rule.onNodeWithTag("home-switcher").assertDoesNotExist()
             sidebar()
@@ -649,7 +651,8 @@ class PersonaShellOverlayTest {
         val app = ApplicationProvider.getApplicationContext<OverlayTestApplication>()
         val styleStore = AppStyleStore(app).apply { setLarkHomeMessages(true) }
         shell(styleStore = styleStore, larkMessagesRepository = listedMessagesRepository(),
-            sidebarLayout = SidebarLayout.Merged, withComputers = true, hubFeatures = setOf("modules", "module.health")) { scenario ->
+            sidebarLayout = SidebarLayout.Merged, withComputers = true, hubFeatures = setOf("modules", "module.health"),
+            sidebarEnabled = listOf("health", "messages", "machines")) { scenario ->
             awaitText("The trip outline is ready.")
             sidebar()
             rule.onNodeWithTag("merged-sidebar-list").performScrollToNode(hasTestTag("sidebar-more-toggle"))
@@ -844,6 +847,8 @@ class PersonaShellOverlayTest {
         files: SessionFiles? = null, assistantReply: String? = null,
         onConversationReady: ((() -> Unit) -> Unit)? = null,
         hubFeatures: Set<String> = emptySet(),
+        sidebarEnabled: List<String> = emptyList(),
+        sidebarShown: List<String> = emptyList(),
         content: (@Composable (ShellSession) -> Unit)? = null,
         check: (ActivityScenario<ComponentActivity>) -> Unit) {
         AssistantManagerChoice.choose("hub", null, "assistant")
@@ -955,12 +960,27 @@ class PersonaShellOverlayTest {
         }
         val preferences = preferences()
         if (groupByTodo) kotlinx.coroutines.runBlocking { preferences.grouping(persona.core.domain.sort.AgentGrouping.Todo) }
+        val sidebarNavStore = if (sidebarEnabled.isNotEmpty() || sidebarShown.isNotEmpty()) {
+            val initialState = persona.core.contracts.api.SidebarNavigationState(
+                prefs = persona.core.contracts.api.SidebarPrefs(shown = sidebarShown),
+                syncStatus = persona.core.contracts.api.NavigationSyncStatus.Synced,
+                sidebarEnabled = sidebarEnabled,
+            )
+            object : persona.core.contracts.api.SidebarNavigationStore {
+                override val state = MutableStateFlow(initialState)
+                override suspend fun refresh() = Unit
+                override suspend fun update(prefs: persona.core.contracts.api.SidebarPrefs) = true
+                override suspend fun setOmitted(page: String, omitted: Boolean) = true
+                override fun clearError() = Unit
+            }
+        } else null
         val session = ShellSession(hubScope.path, connection, repositories, chat, interactions, sender, assistant, inbox, preferences,
             metrics = if (withComputers) object : MachineMetricsApi {
                 override suspend fun dashboard() = error("No metrics in this fixture")
                 override suspend fun history(machineId: String, range: MetricRange) = error("No metrics in this fixture")
             } else null,
-            features = MutableStateFlow(hubFeatures), tasks = tasks, coreTasksApi = if (withCoreTasks) tripCoreTasksApi(todo) else null)
+            features = MutableStateFlow(hubFeatures), tasks = tasks, coreTasksApi = if (withCoreTasks) tripCoreTasksApi(todo) else null,
+            sidebarNavigation = sidebarNavStore)
         val host = object : ShellHost {
             override val automation = automation
             override val posture = mutableStateOf<String?>(null)

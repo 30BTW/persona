@@ -137,6 +137,7 @@ class LarkMessagesShellShotsTest {
                                     pages = pages, onPage = { opened += it }, onRetired = {},
                                     shadedPlace = AssistantSidebarShade.None,
                                     merged = merged,
+                                    sidebarEnabled = listOf("health", "messages", "machines"),
                                 )
                             }
                         }

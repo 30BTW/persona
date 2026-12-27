@@ -122,14 +122,15 @@ internal fun SidebarPagesSettingsPage(
     val groups = remember(allPages, prefs) { sidebarPageGroups(allPages, prefs) { it.group } }
     val groupIds = remember(groups) { groups.map { it.id } }
     val visibility = rememberSidebarVisibility(store, state, allPages, toast)
-    val arranged = remember(allPages, prefs, orderedKeys, state.sidebarOmitted) {
-        // Show every page (visible or under More) inside its assigned group in user order, matching Web.
+    val arranged = remember(allPages, prefs, orderedKeys, state.sidebarOmitted, state.sidebarEnabled) {
+        // Show every currently visible page (main list or More) inside its assigned group in user order, matching Web.
         arrangeSidebarSections(
             pages = allPages,
             prefs = prefs.copy(hidden = emptyList(), shown = orderedKeys),
             keyOf = { it.key },
             groupOf = { it.group },
-            sidebarOmitted = visibility.hidden.map { it.key },
+            sidebarOmitted = state.sidebarOmitted,
+            sidebarEnabled = state.sidebarEnabled,
         )
     }
 
@@ -147,16 +148,21 @@ internal fun SidebarPagesSettingsPage(
             title = stringResource(R.string.settings_sidebar_pages_title),
             onBack = onBack,
             actions = {
-                if (prefs.isChosen && !readOnly) {
+                val restore: () -> Unit = {
+                    scope.launch {
+                        val visibilityReset = if (state.sidebarEnabled.isNotEmpty() || state.sidebarOmitted.isNotEmpty()) {
+                            store.resetVisibility()
+                        } else true
+                        val pagesReset = if (prefs.isChosen) store.reset() else true
+                        if (visibilityReset && pagesReset) {
+                            toast.show(FeedbackNotice(resources.getString(R.string.settings_sidebar_pages_reset_done)))
+                        }
+                    }
+                }
+                if ((prefs.isChosen || state.sidebarEnabled.isNotEmpty() || state.sidebarOmitted.isNotEmpty()) && !readOnly) {
                     JButton(
                         text = stringResource(R.string.settings_sidebar_pages_reset),
-                        onClick = {
-                            scope.launch {
-                                if (store.reset()) {
-                                    toast.show(FeedbackNotice(resources.getString(R.string.settings_sidebar_pages_reset_done)))
-                                }
-                            }
-                        },
+                        onClick = restore,
                         kind = JButtonKind.Quiet,
                         size = JButtonSize.Small,
                         modifier = Modifier.testTag("sidebar-organizer-reset"),

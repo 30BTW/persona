@@ -23,14 +23,17 @@ import persona.core.contracts.api.SidebarNavigationState
 import persona.core.contracts.api.SidebarNavigationStore
 import persona.core.contracts.api.SidebarPrefs
 import persona.core.contracts.api.canEditSidebarVisibility
+import persona.core.contracts.api.canEditSidebarVisibilityV2
 import persona.core.contracts.api.canOmitSidebarPage
 import persona.core.contracts.api.canonicalSidebarPageKey
+import persona.core.contracts.api.normalizedSidebarPageKeys
 import java.util.concurrent.atomic.AtomicLong
 
 @Serializable
 private data class CachedSidebarNavigation(
     val prefs: SidebarPrefs = SidebarPrefs.Empty,
     val sidebarOmitted: List<String> = emptyList(),
+    val sidebarEnabled: List<String> = emptyList(),
     val pendingUpload: Boolean = false,
 )
 
@@ -64,7 +67,11 @@ class SidebarNavigationRepository(
         val cached = snapshots.restore<CachedSidebarNavigation>(SNAPSHOT_KEY) ?: return@async
         pendingUpload = cached.pendingUpload
         mutableState.update {
-            it.copy(prefs = if (editSeq.get() == 0L) cached.prefs else it.prefs, sidebarOmitted = cached.sidebarOmitted)
+            it.copy(
+                prefs = if (editSeq.get() == 0L) cached.prefs else it.prefs,
+                sidebarOmitted = normalizedSidebarPageKeys(cached.sidebarOmitted),
+                sidebarEnabled = normalizedSidebarPageKeys(cached.sidebarEnabled),
+            )
         }
     }
 
@@ -75,8 +82,15 @@ class SidebarNavigationRepository(
         connection?.let { conn ->
             scope.launch {
                 conn.currentHello.collect { session ->
-                    val available = api != null && session?.hello?.canEditSidebarVisibility() == true
-                    mutableState.update { it.copy(sidebarVisibilityAvailable = available) }
+                    val hello = session?.hello
+                    val available = api != null && hello?.canEditSidebarVisibility() == true
+                    val availableV2 = api != null && hello?.canEditSidebarVisibilityV2() == true
+                    mutableState.update {
+                        it.copy(
+                            sidebarVisibilityAvailable = available,
+                            sidebarVisibilityV2Available = availableV2,
+                        )
+                    }
                 }
             }
             scope.launch {
@@ -113,8 +127,19 @@ class SidebarNavigationRepository(
                 mutableState.update { it.copy(syncStatus = NavigationSyncStatus.LocalOnly, errorMessage = null) }
             }
             is NavigationFetchResult.Loaded -> {
-                fetched.sidebarOmitted?.let { omitted -> mutableState.update { it.copy(sidebarOmitted = omitted) } }
-                if (editSeq.get() != seqAtStart) return@withLock
+                val visibilityChanged = fetched.sidebarOmitted != null || fetched.sidebarEnabled != null
+                if (visibilityChanged) {
+                    mutableState.update {
+                        it.copy(
+                            sidebarOmitted = fetched.sidebarOmitted ?: it.sidebarOmitted,
+                            sidebarEnabled = fetched.sidebarEnabled ?: it.sidebarEnabled,
+                        )
+                    }
+                }
+                if (editSeq.get() != seqAtStart) {
+                    if (visibilityChanged) saveCache(mutableState.value.prefs, pending = pendingUpload || mutableState.value.saving)
+                    return@withLock
+                }
                 val remotePages = fetched.pages
                 authoritativeRemote = remotePages
                 // A 403 ReadOnly is this device's hub-granted role for the whole session: a later successful GET
@@ -141,7 +166,7 @@ class SidebarNavigationRepository(
                     // authoritativeRemote stays null so a 403 ReadOnly keeps the device's cached prefs intact.
                     pushLocked(remoteApi, mutableState.value.prefs, seqAtStart)
                 } else {
-                    if (fetched.sidebarOmitted != null) saveCache(mutableState.value.prefs, pending = false)
+                    if (visibilityChanged) saveCache(mutableState.value.prefs, pending = false)
                     mutableState.update {
                         it.copy(syncStatus = fetchStatus, errorMessage = null)
                     }
@@ -194,7 +219,7 @@ class SidebarNavigationRepository(
         when (result) {
             is NavigationSaveResult.Saved -> {
                 val keys = result.sidebarOmitted ?: return@withLock false
-                acceptOmissions(keys)
+                acceptVisibility(sidebarOmitted = keys, sidebarEnabled = result.sidebarEnabled)
                 (key in keys) == omitted
             }
             NavigationSaveResult.ReadOnly -> {
@@ -208,10 +233,105 @@ class SidebarNavigationRepository(
         }
     }
 
-    private suspend fun acceptOmissions(keys: List<String>) {
+    override suspend fun setEnabled(page: String, enabled: Boolean): Boolean = lock.withLock {
+        restored.await()
+        val key = canonicalSidebarPageKey(page)
+        if (!canOmitSidebarPage(key)) return@withLock false
+        val remoteApi = api
+        val currentState = state.value
+        val hasRemoteV2 = remoteApi != null && currentState.canEditEnabled &&
+            connection?.currentHello?.value?.hello?.canEditSidebarVisibilityV2() == true
+        if (!hasRemoteV2) {
+            // Read-only devices cannot mutate shared or local visibility; older hubs without v2 fall back to device-local cache.
+            if (currentState.syncStatus == NavigationSyncStatus.ReadOnly ||
+                connection?.currentHello?.value?.hello?.readOnly == true) return@withLock false
+            val next = if (enabled) (currentState.sidebarEnabled + key).distinct() else currentState.sidebarEnabled.filterNot { it == key }
+            acceptVisibility(sidebarEnabled = next)
+            return@withLock true
+        }
+        val result = try {
+            remoteApi.patchSidebarEnabled(key, enabled)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@withLock false
+        }
+        when (result) {
+            is NavigationSaveResult.Saved -> {
+                val keys = result.sidebarEnabled ?: return@withLock false
+                acceptVisibility(sidebarOmitted = result.sidebarOmitted, sidebarEnabled = keys)
+                (key in keys) == enabled
+            }
+            NavigationSaveResult.ReadOnly -> {
+                mutableState.update { it.copy(syncStatus = NavigationSyncStatus.ReadOnly) }
+                false
+            }
+            NavigationSaveResult.Unsupported -> {
+                mutableState.update { it.copy(sidebarVisibilityV2Available = false) }
+                false
+            }
+        }
+    }
+
+    override suspend fun resetVisibility(): Boolean = lock.withLock {
+        restored.await()
+        val currentState = state.value
+        val remoteApi = api
+        val hello = connection?.currentHello?.value?.hello
+        if (currentState.syncStatus == NavigationSyncStatus.ReadOnly || hello?.readOnly == true) return@withLock false
+        val canPutV2 = remoteApi != null && currentState.canEditEnabled && hello?.canEditSidebarVisibilityV2() == true
+        val canPutV1 = remoteApi != null && currentState.canEditVisibility && hello?.canEditSidebarVisibility() == true
+        if (!canPutV2 && !canPutV1) {
+            acceptVisibility(sidebarOmitted = emptyList(), sidebarEnabled = emptyList())
+            return@withLock true
+        }
+        val result = try {
+            remoteApi!!.putSidebarVisibility(
+                sidebarEnabled = if (canPutV2) emptyList() else null,
+                sidebarOmitted = if (canPutV1) emptyList() else null,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return@withLock false
+        }
+        when (result) {
+            is NavigationSaveResult.Saved -> {
+                val nextOmitted = result.sidebarOmitted ?: if (canPutV1) emptyList() else currentState.sidebarOmitted
+                val nextEnabled = result.sidebarEnabled ?: emptyList()
+                acceptVisibility(sidebarOmitted = nextOmitted, sidebarEnabled = nextEnabled)
+                true
+            }
+            NavigationSaveResult.ReadOnly -> {
+                mutableState.update { it.copy(syncStatus = NavigationSyncStatus.ReadOnly) }
+                false
+            }
+            NavigationSaveResult.Unsupported -> {
+                mutableState.update {
+                    it.copy(
+                        sidebarVisibilityAvailable = if (canPutV1) false else it.sidebarVisibilityAvailable,
+                        sidebarVisibilityV2Available = if (canPutV2) false else it.sidebarVisibilityV2Available,
+                    )
+                }
+                false
+            }
+        }
+    }
+
+    private suspend fun acceptVisibility(
+        sidebarOmitted: List<String>? = null,
+        sidebarEnabled: List<String>? = null,
+    ) {
         val current = state.value
-        saveCache(current.prefs, pending = pendingUpload || current.saving, sidebarOmitted = keys)
-        mutableState.update { it.copy(sidebarOmitted = keys) }
+        val nextOmitted = sidebarOmitted ?: current.sidebarOmitted
+        val nextEnabled = sidebarEnabled ?: current.sidebarEnabled
+        saveCache(
+            current.prefs,
+            pending = pendingUpload || current.saving,
+            sidebarOmitted = nextOmitted,
+            sidebarEnabled = nextEnabled,
+        )
+        mutableState.update { it.copy(sidebarOmitted = nextOmitted, sidebarEnabled = nextEnabled) }
     }
 
     override fun clearError() {
@@ -222,16 +342,20 @@ class SidebarNavigationRepository(
         restored.await()
         val remotePrefs = record.pages
         val omitted = record.sidebarOmitted ?: mutableState.value.sidebarOmitted
+        val enabled = record.sidebarEnabled ?: mutableState.value.sidebarEnabled
         if (remotePrefs == null || pendingUpload || mutableState.value.saving) {
-            record.sidebarOmitted?.let { acceptOmissions(it) }
+            if (record.sidebarOmitted != null || record.sidebarEnabled != null) {
+                acceptVisibility(sidebarOmitted = record.sidebarOmitted, sidebarEnabled = record.sidebarEnabled)
+            }
             return@withLock
         }
         authoritativeRemote = remotePrefs
-        saveCache(remotePrefs, pending = false, sidebarOmitted = omitted)
+        saveCache(remotePrefs, pending = false, sidebarOmitted = omitted, sidebarEnabled = enabled)
         mutableState.update {
             it.copy(
                 prefs = remotePrefs,
                 sidebarOmitted = omitted,
+                sidebarEnabled = enabled,
                 syncStatus = if (it.syncStatus == NavigationSyncStatus.ReadOnly) {
                     NavigationSyncStatus.ReadOnly
                 } else {
@@ -269,13 +393,15 @@ class SidebarNavigationRepository(
             is NavigationSaveResult.Saved -> {
                 val settled = result.pages ?: prefs
                 val omitted = result.sidebarOmitted ?: mutableState.value.sidebarOmitted
+                val enabled = result.sidebarEnabled ?: mutableState.value.sidebarEnabled
                 authoritativeRemote = settled
                 pendingUpload = false
-                saveCache(settled, pending = false, sidebarOmitted = omitted)
+                saveCache(settled, pending = false, sidebarOmitted = omitted, sidebarEnabled = enabled)
                 mutableState.update {
                     it.copy(
                         prefs = if (editSeq.get() == seq) settled else it.prefs,
                         sidebarOmitted = omitted,
+                        sidebarEnabled = enabled,
                         syncStatus = NavigationSyncStatus.Synced,
                         saving = editSeq.get() != seq,
                         errorMessage = null,
@@ -330,8 +456,9 @@ class SidebarNavigationRepository(
         prefs: SidebarPrefs,
         pending: Boolean,
         sidebarOmitted: List<String> = mutableState.value.sidebarOmitted,
+        sidebarEnabled: List<String> = mutableState.value.sidebarEnabled,
     ) {
-        snapshots.save(SNAPSHOT_KEY, CachedSidebarNavigation(prefs, sidebarOmitted, pending))
+        snapshots.save(SNAPSHOT_KEY, CachedSidebarNavigation(prefs, sidebarOmitted, sidebarEnabled, pending))
     }
 
     private companion object {

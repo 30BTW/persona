@@ -88,10 +88,23 @@ class SidebarPagesSettingsPageTest {
         override val state: StateFlow<SidebarNavigationState> = mutable.asStateFlow()
         val updates = mutableListOf<SidebarPrefs>()
         val visibilityEdits = mutableListOf<Pair<String, Boolean>>()
+        val enabledEdits = mutableListOf<Pair<String, Boolean>>()
+        var visibilityResets = 0
         override suspend fun setOmitted(page: String, omitted: Boolean): Boolean {
             visibilityEdits += page to omitted
             val keys = mutable.value.sidebarOmitted
-            mutable.value = mutable.value.copy(sidebarOmitted = if (omitted) keys + page else keys - page)
+            mutable.value = mutable.value.copy(sidebarOmitted = if (omitted) (keys + page).distinct() else keys - page)
+            return true
+        }
+        override suspend fun setEnabled(page: String, enabled: Boolean): Boolean {
+            enabledEdits += page to enabled
+            val keys = mutable.value.sidebarEnabled
+            mutable.value = mutable.value.copy(sidebarEnabled = if (enabled) (keys + page).distinct() else keys - page)
+            return true
+        }
+        override suspend fun resetVisibility(): Boolean {
+            visibilityResets++
+            mutable.value = mutable.value.copy(sidebarEnabled = emptyList(), sidebarOmitted = emptyList())
             return true
         }
         var refreshes = 0
@@ -115,34 +128,56 @@ class SidebarPagesSettingsPageTest {
         SidebarOrganizerPage("settings", "Settings", PersonaIcons.settings),
     )
 
+    private val allSampleBuiltIns = listOf("inbox", "todos", "routines", "settings")
+
     @Test fun hiddenEntriesCanBeRestoredWithoutChangingMoreOrTheGroupOrder() {
         val prefs = SidebarPrefs(order = listOf("todos", "inbox"), hidden = listOf("inbox"))
-        val store = FakeStore(SidebarNavigationState(prefs, listOf("inbox", "settings", "p:fin/budget", "unavailable"),
-            NavigationSyncStatus.Synced, sidebarVisibilityAvailable = true))
+        val store = FakeStore(
+            SidebarNavigationState(
+                prefs = prefs,
+                sidebarOmitted = listOf("inbox", "settings", "p:fin/budget", "unavailable"),
+                syncStatus = NavigationSyncStatus.Synced,
+                sidebarVisibilityAvailable = true,
+                sidebarEnabled = listOf("todos", "routines"),
+                sidebarVisibilityV2Available = true,
+            ),
+        )
         rule.setContent {
             PersonaTheme(reduceMotion = true) { SidebarPagesSettingsPage(store, samplePages(), {}) }
         }
         rule.onNodeWithText("Hidden sidebar entries").assertExists()
         rule.onNodeWithContentDescription("Restore Budget to its previous location").assertIsEnabled()
-        rule.onNodeWithContentDescription("Restore Settings to its previous location").assertDoesNotExist()
+        // Settings is now opt-in and omittable too (#44362 / #44500).
+        rule.onNodeWithContentDescription("Restore Settings to its previous location").assertIsEnabled()
         rule.onNodeWithText("unavailable").assertDoesNotExist()
         rule.onNodeWithContentDescription("Restore Inbox to its previous location").performClick()
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-inbox"))
         rule.onNodeWithTag("sidebar-organizer-toggle-inbox").assertIsOff().assert(SemanticsMatcher.expectValue(
             SemanticsProperties.StateDescription, "Under More"))
         rule.onNodeWithContentDescription("Hide Inbox from the sidebar and More").performScrollTo().assertIsDisplayed().performClick()
+        // Opting Settings in shows it in the organizer with its Hide control enabled.
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Restore Settings to its previous location"))
+        rule.onNodeWithContentDescription("Restore Settings to its previous location").performClick()
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-settings"))
-        rule.onNodeWithContentDescription("Hide Settings from the sidebar and More").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Hide Settings from the sidebar and More").performScrollTo().assertIsEnabled()
         rule.onNodeWithTag("sidebar-organizer-toggle-settings").assertIsEnabled()
-        assertEquals(listOf("inbox" to false, "inbox" to true), store.visibilityEdits)
-        assertEquals(prefs, store.state.value.prefs)
-        assertTrue(store.updates.isEmpty())
+        assertEquals(listOf("inbox" to true, "inbox" to false, "settings" to true), store.enabledEdits)
+        assertEquals(listOf("inbox" to false, "settings" to false), store.visibilityEdits)
+        assertEquals(listOf("settings"), store.state.value.prefs.shown)
+        assertEquals(1, store.updates.size)
     }
 
     @Test fun restoringPublishedPagesRecordsAChoiceWithoutReordering() {
         val prefs = SidebarPrefs(order = listOf("todos", "published", "inbox"))
-        val store = FakeStore(SidebarNavigationState(prefs, syncStatus = NavigationSyncStatus.Synced,
-            sidebarVisibilityAvailable = true))
+        val store = FakeStore(
+            SidebarNavigationState(
+                prefs = prefs,
+                syncStatus = NavigationSyncStatus.Synced,
+                sidebarVisibilityAvailable = true,
+                sidebarEnabled = allSampleBuiltIns,
+                sidebarVisibilityV2Available = true,
+            ),
+        )
         val pages = samplePages() + SidebarOrganizerPage("published", "Published pages", PersonaIcons.servedPage)
         rule.setContent {
             PersonaTheme(reduceMotion = true) { SidebarPagesSettingsPage(store, pages, {}) }
@@ -152,31 +187,46 @@ class SidebarPagesSettingsPageTest {
         rule.waitForIdle()
         assertEquals(listOf("published"), store.state.value.prefs.shown)
         assertEquals(prefs.order, store.state.value.prefs.order)
+        assertEquals(listOf("published" to true), store.enabledEdits)
         assertTrue(store.visibilityEdits.isEmpty())
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-published"))
         rule.onNodeWithContentDescription("Hide Published pages from the sidebar and More").performScrollTo().performClick()
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription(restore))
         rule.onNodeWithContentDescription(restore).performClick()
         rule.waitForIdle()
-        assertEquals(listOf("published" to true, "published" to false), store.visibilityEdits)
+        assertEquals(listOf("published" to true, "published" to false, "published" to true), store.enabledEdits)
         assertEquals(1, store.updates.size)
     }
 
     @Test fun oldHubShowsCachedOmissionsWithoutOfferingVisibilityWrites() {
-        val store = FakeStore(SidebarNavigationState(sidebarOmitted = listOf("inbox"), syncStatus = NavigationSyncStatus.Synced))
+        val store = FakeStore(
+            SidebarNavigationState(
+                sidebarOmitted = listOf("inbox"),
+                sidebarEnabled = listOf("todos"),
+                syncStatus = NavigationSyncStatus.Synced,
+            ),
+        )
         rule.setContent {
             PersonaTheme(reduceMotion = true) { SidebarPagesSettingsPage(store, samplePages(), {}) }
         }
         rule.onNodeWithText("Hidden sidebar entries").assertExists()
         rule.onNodeWithText("Inbox").assertExists()
         rule.onNodeWithText("Restore").assertDoesNotExist()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-todos"))
         rule.onNodeWithTag("sidebar-organizer-toggle-todos").assertIsEnabled()
         rule.onNodeWithText("Hide").assertDoesNotExist()
         assertTrue(store.visibilityEdits.isEmpty())
+        assertTrue(store.enabledEdits.isEmpty())
     }
 
     @Test fun defaultSwitchesMatchWebAndSettingsCanToggleGroupAndReset() {
-        val store = FakeStore()
+        val store = FakeStore(
+            SidebarNavigationState(
+                syncStatus = NavigationSyncStatus.Synced,
+                sidebarVisibilityAvailable = true,
+                sidebarVisibilityV2Available = true,
+            ),
+        )
         rule.setContent {
             PersonaTheme(reduceMotion = true) {
                 SidebarPagesSettingsPage(store = store, availablePages = samplePages(), onBack = {})
@@ -185,28 +235,35 @@ class SidebarPagesSettingsPageTest {
         rule.waitForIdle()
         assertEquals(1, store.refreshes)
 
-        // Fresh default parity with Web #19696: Inbox, To-dos, and grouped extension Budget start ON;
-        // Scheduled tasks, ungrouped Quick Notes, and Settings start OFF ("Under More").
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-inbox"))
-        rule.onNodeWithTag("sidebar-organizer-toggle-inbox").assertIsOn()
-        rule.onNodeWithTag("sidebar-organizer-toggle-todos").assertIsOn()
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-routines"))
-        rule.onNodeWithTag("sidebar-organizer-toggle-routines").assertIsOff()
+        // Fresh default parity with Web #44362: all built-in pages (including Settings) start hidden until opted in;
+        // grouped extension Budget starts ON while ungrouped Quick Notes starts OFF ("Under More").
+        rule.onNodeWithContentDescription("Restore Inbox to its previous location").assertExists()
+        rule.onNodeWithContentDescription("Restore To-dos to its previous location").assertExists()
+        rule.onNodeWithContentDescription("Restore Settings to its previous location").assertExists()
+        rule.onAllNodesWithTag("sidebar-organizer-row-inbox").assertCountEquals(0)
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-p:ext/ungrouped"))
         rule.onNodeWithTag("sidebar-organizer-toggle-p:ext/ungrouped").assertIsOff()
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-p:fin/budget"))
         rule.onNodeWithTag("sidebar-organizer-toggle-p:fin/budget").assertIsOn()
 
-        // Settings is no longer locked: starts OFF ("Under More"), switch is enabled, and group picker is available.
+        // Opt in Inbox, To-dos, and Settings on demand.
+        for (label in listOf("Inbox", "To-dos", "Settings")) {
+            rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Restore $label to its previous location"))
+            rule.onNodeWithContentDescription("Restore $label to its previous location").performClick()
+            rule.waitForIdle()
+        }
+        assertEquals(listOf("inbox", "todos", "settings"), store.state.value.sidebarEnabled)
+
+        // Newly enabled Settings is shown in list and has group picker + Hide button available.
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-settings"))
-        rule.onNodeWithTag("sidebar-organizer-toggle-settings").assertIsEnabled().assertIsOff()
+        rule.onNodeWithTag("sidebar-organizer-toggle-settings").assertIsEnabled().assertIsOn()
         rule.onNodeWithTag("sidebar-organizer-group-settings").assertExists()
 
-        // Toggle Settings ON -> persisted in shown and reflected immediately.
+        // Toggle Settings OFF -> moves to Under More while staying enabled.
         rule.onNodeWithTag("sidebar-organizer-toggle-settings").performClick()
         rule.waitForIdle()
-        assertEquals(listOf("settings"), store.state.value.prefs.shown)
-        rule.onNodeWithTag("sidebar-organizer-toggle-settings").assertIsOn()
+        assertTrue("settings" in store.state.value.prefs.hidden)
+        rule.onNodeWithTag("sidebar-organizer-toggle-settings").assertIsOff()
 
         // Move To-dos up -> swaps with Inbox.
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-todos"))
@@ -233,17 +290,27 @@ class SidebarPagesSettingsPageTest {
         rule.waitForIdle()
         assertEquals(workGroup.id, store.state.value.prefs.assign["settings"])
 
-        // Reset restores defaults (Settings returns OFF / Under More).
+        // Reset restores defaults (both pages and visibility: sidebar_enabled = [], sidebar_omitted = []).
         rule.onNodeWithTag("sidebar-organizer-reset").performClick()
         rule.waitForIdle()
+        assertEquals(1, store.visibilityResets)
         assertEquals(SidebarPrefs.Empty, store.state.value.prefs)
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-settings"))
-        rule.onNodeWithTag("sidebar-organizer-toggle-settings").assertIsOff()
+        assertTrue(store.state.value.sidebarEnabled.isEmpty())
+        assertTrue(store.state.value.sidebarOmitted.isEmpty())
+        rule.onAllNodesWithTag("sidebar-organizer-row-settings").assertCountEquals(0)
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Restore Settings to its previous location"))
+        rule.onNodeWithContentDescription("Restore Settings to its previous location").assertExists()
     }
 
     @Test fun organizerReorderKeepsThePositionOfARestoredPage() {
         val prefs = SidebarPrefs(order = listOf("inbox", "health", "todos", "routines", "settings"))
-        val store = FakeStore(SidebarNavigationState(prefs = prefs, syncStatus = NavigationSyncStatus.Synced))
+        val store = FakeStore(
+            SidebarNavigationState(
+                prefs = prefs,
+                syncStatus = NavigationSyncStatus.Synced,
+                sidebarEnabled = listOf("inbox", "health", "todos", "routines", "settings"),
+            ),
+        )
         val original = samplePages().filter { it.key in setOf("inbox", "todos", "routines", "settings") }
         val available = mutableStateOf(original)
         rule.setContent {
@@ -280,6 +347,7 @@ class SidebarPagesSettingsPageTest {
                     assign = mapOf("settings" to ""),
                 ),
                 syncStatus = NavigationSyncStatus.Synced,
+                sidebarEnabled = allSampleBuiltIns,
             ),
         )
         rule.setContent {
@@ -319,6 +387,8 @@ class SidebarPagesSettingsPageTest {
                 prefs = SidebarPrefs(hidden = listOf("routines")),
                 syncStatus = NavigationSyncStatus.ReadOnly,
                 sidebarVisibilityAvailable = true,
+                sidebarEnabled = allSampleBuiltIns,
+                sidebarVisibilityV2Available = true,
             ),
         )
         rule.setContent {
@@ -329,6 +399,7 @@ class SidebarPagesSettingsPageTest {
         rule.onNodeWithTag("sidebar-organizer-readonly").assertExists()
         rule.onNodeWithText("Hide").assertDoesNotExist()
         rule.onNodeWithText("Read-only device").assertExists()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("sidebar-organizer-row-inbox"))
         rule.onNodeWithTag("sidebar-organizer-toggle-inbox").assertIsNotEnabled()
         rule.onAllNodesWithTag("sidebar-organizer-reset").assertCountEquals(0)
         rule.onAllNodesWithTag("sidebar-organizer-new-group").assertCountEquals(0)
@@ -395,8 +466,16 @@ class SidebarPagesSettingsPageTest {
     @Test fun interfaceLayoutAndSidebarAtLargeText() = layoutFlow(2f)
 
     private fun layoutFlow(scale: Float) {
-        val store = FakeStore(SidebarNavigationState(sidebarOmitted = listOf("inbox"), syncStatus = NavigationSyncStatus.Synced,
-            sidebarVisibilityAvailable = true))
+        val store = FakeStore(
+            SidebarNavigationState(
+                prefs = SidebarPrefs(shown = listOf("inbox")),
+                sidebarOmitted = listOf("inbox"),
+                syncStatus = NavigationSyncStatus.Synced,
+                sidebarVisibilityAvailable = true,
+                sidebarEnabled = listOf("todos", "routines", "settings"),
+                sidebarVisibilityV2Available = true,
+            ),
+        )
         val services = services(store).copy(uiPlacements = object : UIPlacementEditor {
             override val state = MutableStateFlow(UIPlacementEditorState())
             override fun refresh() = Unit
@@ -428,6 +507,7 @@ class SidebarPagesSettingsPageTest {
         rule.onNodeWithText("Other pages").assertExists()
         rule.onNodeWithContentDescription("Restore Inbox to its previous location").performClick()
         rule.onNodeWithText("No entries are hidden.").assertExists()
+        assertEquals(listOf("inbox" to true), store.enabledEdits)
         assertEquals(listOf("inbox" to false), store.visibilityEdits)
         rule.mainClock.advanceTimeBy(5000)
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Terminal"))

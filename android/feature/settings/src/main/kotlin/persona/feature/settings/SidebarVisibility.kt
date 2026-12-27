@@ -16,13 +16,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.launch
-import persona.core.domain.navigation.needsSidebarOptIn
-import persona.core.domain.navigation.sidebarOmissions
+import persona.core.domain.navigation.isSidebarPageVisible
 import persona.core.domain.navigation.withTurnedOnSidebarPage
+import persona.core.contracts.api.NavigationSyncStatus
 import persona.core.contracts.api.SidebarNavigationState
 import persona.core.contracts.api.SidebarNavigationStore
 import persona.core.contracts.api.canOmitSidebarPage
 import persona.core.contracts.api.canonicalSidebarPageKey
+import persona.core.contracts.api.isBuiltInSidebarPage
 import persona.core.designsystem.FeedbackNotice
 import persona.core.designsystem.FeedbackStyle
 import persona.core.designsystem.GroupPosition
@@ -39,7 +40,9 @@ import persona.core.designsystem.Tokens
 internal class SidebarVisibility(
     val hidden: List<SidebarOrganizerPage>,
     val editable: Boolean,
+    val editableBuiltIn: Boolean,
     val saving: String?,
+    val canEditPage: (SidebarOrganizerPage) -> Boolean,
     val change: (SidebarOrganizerPage, Boolean) -> Unit,
 )
 
@@ -53,24 +56,50 @@ internal fun rememberSidebarVisibility(
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
     var saving by remember(store) { mutableStateOf<String?>(null) }
-    val hidden = remember(pages, state.prefs, state.sidebarOmitted) {
-        val available = pages.associateBy { canonicalSidebarPageKey(it.key) }
-        state.prefs.sidebarOmissions(state.sidebarOmitted).filter(::canOmitSidebarPage).mapNotNull { available[it] }
+    val hidden = remember(pages, state.sidebarOmitted, state.sidebarEnabled) {
+        val omittedSet = state.sidebarOmitted.mapTo(HashSet(), ::canonicalSidebarPageKey)
+        val enabledSet = state.sidebarEnabled.mapTo(HashSet(), ::canonicalSidebarPageKey)
+        pages.filter { page ->
+            val key = canonicalSidebarPageKey(page.key)
+            canOmitSidebarPage(key) && !isSidebarPageVisible(key, enabledSet, omittedSet)
+        }
     }
-    return SidebarVisibility(hidden, state.canEditVisibility, saving) { page, omitted ->
+    val readOnly = state.syncStatus == NavigationSyncStatus.ReadOnly
+    val editableBuiltIn = state.canEditEnabled ||
+        (!readOnly && state.syncStatus == NavigationSyncStatus.LocalOnly)
+    val editable = state.canEditVisibility || editableBuiltIn
+    val canEditPage: (SidebarOrganizerPage) -> Boolean = { page ->
+        val key = canonicalSidebarPageKey(page.key)
+        canOmitSidebarPage(key) && if (isBuiltInSidebarPage(key)) editableBuiltIn else state.canEditVisibility
+    }
+    return SidebarVisibility(hidden, editable, editableBuiltIn, saving, canEditPage) { page, hide ->
         if (saving == null) {
             saving = page.key
             scope.launch {
                 try {
                     val current = store.state.value
-                    val saved = if (!omitted && current.prefs.needsSidebarOptIn(page.key)) {
-                        // Removing a default omission needs an explicit location, even after a reset.
-                        store.update(current.prefs.withTurnedOnSidebarPage(page.key)) &&
-                            (page.key !in current.sidebarOmitted || store.setOmitted(page.key, false))
-                    } else store.setOmitted(page.key, omitted)
+                    val key = canonicalSidebarPageKey(page.key)
+                    val builtIn = isBuiltInSidebarPage(key)
+                    val saved = if (builtIn) {
+                        val enableOk = store.setEnabled(key, !hide)
+                        if (!enableOk) {
+                            false
+                        } else {
+                            val clearOmitOk = if (!hide && key in current.sidebarOmitted.map(::canonicalSidebarPageKey)) {
+                                if (current.canEditVisibility) store.setOmitted(key, false) else true
+                            } else true
+                            if (clearOmitOk && !hide) {
+                                val nextPrefs = current.prefs.withTurnedOnSidebarPage(key)
+                                if (nextPrefs != current.prefs) store.update(nextPrefs)
+                            }
+                            clearOmitOk
+                        }
+                    } else {
+                        store.setOmitted(key, hide)
+                    }
                     val message = when {
                         !saved -> R.string.settings_sidebar_visibility_failed
-                        omitted -> R.string.settings_sidebar_hidden_done
+                        hide -> R.string.settings_sidebar_hidden_done
                         else -> R.string.settings_sidebar_restored_done
                     }
                     toast.show(FeedbackNotice(resources.getString(message, page.label),
@@ -100,7 +129,7 @@ internal fun LazyListScope.hiddenSidebarEntries(visibility: SidebarVisibility) {
                 val hidden = stringResource(R.string.settings_sidebar_hidden_title)
                 JRow(page.label, Modifier.semantics(mergeDescendants = true) { stateDescription = hidden },
                     leadingIcon = page.icon, titleLines = Int.MAX_VALUE, trailing = {
-                        if (visibility.editable) SidebarVisibilityButton(page, visibility, omitted = false)
+                        if (visibility.canEditPage(page)) SidebarVisibilityButton(page, visibility, omitted = false)
                     })
             }
         }
@@ -109,6 +138,7 @@ internal fun LazyListScope.hiddenSidebarEntries(visibility: SidebarVisibility) {
 
 @Composable
 internal fun SidebarVisibilityButton(page: SidebarOrganizerPage, visibility: SidebarVisibility, omitted: Boolean) {
+    if (!visibility.canEditPage(page)) return
     val description = stringResource(if (omitted) R.string.settings_sidebar_hide_page else R.string.settings_sidebar_restore_page, page.label)
     val busy = visibility.saving == page.key
     val saving = stringResource(R.string.settings_layout_saving)

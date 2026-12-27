@@ -17,45 +17,69 @@ import persona.core.contracts.api.SidebarPrefs
 import persona.core.contracts.api.canonicalSidebarPageKey
 
 class NavigationEventContractTest {
-    @Test fun editingPagesPreservesIndependentOmissionsAndFutureFields() {
+    @Test fun editingPagesPreservesIndependentVisibilityAndFutureFields() {
         val raw = """{
             "start":"inbox", "future":{"version":2,"data":[null,true]},
             "sidebar_omitted":["settings","inbox","extension:example/notes","p:example/notes","knowledge","schedules","kb","future-page"],
+            "sidebar_enabled":["settings","knowledge","schedules","token_usage","kb"],
             "pages":{"shown":["inbox"],"hidden":["kb"],"more":false,"future_order":[3,1],
                 "groups":[{"id":"u:daily","title":"Daily","icon":{"name":"sun"}}]}
         }"""
         val record = NavigationWire.decode(raw)
         val pages = requireNotNull(record.pages)
-        assertEquals(listOf("inbox", "p:example/notes", "kb", "routines", "future-page"), record.sidebarOmitted)
+        assertEquals(listOf("settings", "inbox", "p:example/notes", "kb", "routines", "future-page"), record.sidebarOmitted)
+        assertEquals(listOf("settings", "kb", "routines", "machines"), record.sidebarEnabled)
         val edited = pages.copy(order = listOf("kb", "inbox"), groups = listOf(pages.groups.single().copy(title = "Work")))
         val updated = record.copy(pages = edited)
         val encoded = NavigationWire.encode(updated)
         assertEquals(updated, NavigationWire.decode(encoded))
         val root = JsonCodec.parseToJsonElement(encoded) as JsonObject
         assertEquals(JsonCodec.parseToJsonElement("""{"version":2,"data":[null,true]}"""), root["future"])
-        assertEquals(JsonCodec.parseToJsonElement("""["inbox","p:example/notes","kb","routines","future-page"]"""), root["sidebar_omitted"])
+        assertEquals(JsonCodec.parseToJsonElement("""["settings","inbox","p:example/notes","kb","routines","future-page"]"""), root["sidebar_omitted"])
+        assertEquals(JsonCodec.parseToJsonElement("""["settings","kb","routines","machines"]"""), root["sidebar_enabled"])
         val body = JsonCodec.parseToJsonElement(NavigationWire.encodePagesUpdate(edited)) as JsonObject
         assertEquals(setOf("pages"), body.keys)
         assertEquals(root["pages"], body["pages"])
         val stored = body["pages"] as JsonObject
         assertFalse("sidebar_omitted" in stored)
+        assertFalse("sidebar_enabled" in stored)
         assertEquals(JsonPrimitive(false), stored["more"])
         assertEquals(JsonCodec.parseToJsonElement("[3,1]"), stored["future_order"])
         assertEquals(JsonCodec.parseToJsonElement("""[{"id":"u:daily","title":"Work","icon":{"name":"sun"}}]"""), stored["groups"])
     }
 
-    @Test fun preservesMissingVersusClearedMaskAndMaskOnlyEvents() {
+    @Test fun preservesMissingVersusClearedVisibilityAndVisibilityOnlyEvents() {
         val legacy = NavigationWire.decode("""{"pages":{"hidden":["kb"]}}""")
         assertNull(legacy.sidebarOmitted)
+        assertNull(legacy.sidebarEnabled)
         assertFalse("sidebar_omitted" in NavigationWire.encode(legacy))
-        val cleared = NavigationWire.decode("""{"sidebar_omitted":[]}""")
+        assertFalse("sidebar_enabled" in NavigationWire.encode(legacy))
+        val cleared = NavigationWire.decode("""{"sidebar_omitted":[],"sidebar_enabled":[]}""")
         assertNull(cleared.pages)
-        assertEquals(emptyList<String>(), NavigationWire.decode(NavigationWire.encode(cleared)).sidebarOmitted)
-        val event = ServerEvent.decode("""{"type":"navigation","sidebar_omitted":["inbox","settings"],"future":42}""") as NavigationEvent
+        val clearedRoundTrip = NavigationWire.decode(NavigationWire.encode(cleared))
+        assertEquals(emptyList<String>(), clearedRoundTrip.sidebarOmitted)
+        assertEquals(emptyList<String>(), clearedRoundTrip.sidebarEnabled)
+        val event = ServerEvent.decode("""{"type":"navigation","sidebar_omitted":["inbox","settings"],"sidebar_enabled":["knowledge","settings"],"future":42}""") as NavigationEvent
         assertNull(event.pages)
-        assertEquals(listOf("inbox"), event.record.sidebarOmitted)
+        assertEquals(listOf("inbox", "settings"), event.record.sidebarOmitted)
+        assertEquals(listOf("kb", "settings"), event.record.sidebarEnabled)
         val encoded = JsonCodec.encodeToString(ServerEventSerializer, event)
-        assertEquals(JsonCodec.parseToJsonElement("""{"type":"navigation","sidebar_omitted":["inbox"],"future":42}"""), JsonCodec.parseToJsonElement(encoded))
+        assertEquals(
+            JsonCodec.parseToJsonElement("""{"type":"navigation","sidebar_omitted":["inbox","settings"],"sidebar_enabled":["kb","settings"],"future":42}"""),
+            JsonCodec.parseToJsonElement(encoded),
+        )
+        assertEquals(
+            JsonCodec.parseToJsonElement("""{"op":"enable_page","page":"kb"}"""),
+            JsonCodec.parseToJsonElement(NavigationWire.encodeSidebarEnabled("knowledge", true)),
+        )
+        assertEquals(
+            JsonCodec.parseToJsonElement("""{"op":"disable_page","page":"settings"}"""),
+            JsonCodec.parseToJsonElement(NavigationWire.encodeSidebarEnabled("settings", false)),
+        )
+        assertEquals(
+            JsonCodec.parseToJsonElement("""{"sidebar_omitted":[],"sidebar_enabled":[]}"""),
+            JsonCodec.parseToJsonElement(NavigationWire.encodeSidebarVisibilityUpdate(sidebarEnabled = emptyList(), sidebarOmitted = emptyList())),
+        )
     }
 
     @Test fun decodesAndRoundTripsTypedNavigationEvent() {

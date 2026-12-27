@@ -46,6 +46,7 @@ import persona.core.contracts.api.AssistantSearchHit
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.LeaderCounts
+import persona.core.contracts.api.SidebarNavigationState
 import persona.core.contracts.api.SidebarPageGroup
 import persona.core.contracts.api.SidebarPrefs
 import persona.core.designsystem.AppStyle
@@ -110,9 +111,14 @@ class NarrowSidebarDrawerTest {
         var active by mutableStateOf<SessionKey?>(SessionKey("hub", "main"))
         var mainClicked = 0
         var newClicked = 0
+        var settingsClicked = 0
         var copiedMain = false
         val main = Session(machineId = "hub", sessionId = "main", title = "主对话", status = "idle")
         val chat = Session(machineId = "hub", sessionId = "c1", title = "周报整理", status = "idle")
+        val enabledNav = SidebarNavigationState(
+            prefs = SidebarPrefs(shown = listOf("inbox", "todos")),
+            sidebarEnabled = listOf("inbox", "todos", "routines", "settings"),
+        )
         rule.setContent {
             PersonaTheme(style = style, darkTheme = true, reduceMotion = true) {
                 CompositionLocalProvider(LocalHomeDrawer provides (style == AppStyle.Glass)) {
@@ -128,12 +134,13 @@ class NarrowSidebarDrawerTest {
                             onOpen = {},
                             onInfo = {},
                             onNew = { newClicked++ },
-                            onSettings = {},
+                            onSettings = { settingsClicked++ },
                             onCopy = { if (it.sessionId == "main") copiedMain = true },
                             onInbox = {},
                             inboxCount = 2,
                             onTodos = {},
                             todoCount = 1,
+                            navigation = enabledNav,
                             switcher = { head, trailing, _ ->
                                 JAssistantSwitcherHeader(
                                     name = "助手",
@@ -187,6 +194,9 @@ class NarrowSidebarDrawerTest {
         assertTrue(copiedMain)
         rule.onNodeWithTag("sidebar-new-chat").performClick()
         assertEquals(1, newClicked)
+        // Host-protected Settings button stays reachable in the narrow drawer footer.
+        rule.onNodeWithTag("sidebar-footer-settings").performClick()
+        assertEquals(1, settingsClicked)
 
         // Moving active away from main clears main button selection.
         rule.runOnIdle { active = chat.key }
@@ -222,6 +232,7 @@ class NarrowSidebarDrawerTest {
                             prefs = hideAll,
                             moreExpanded = moreExpanded,
                             iconMode = iconMode,
+                            sidebarEnabled = listOf("inbox", "todos", "machines", "settings"),
                             onToggleMore = { moreExpanded = !moreExpanded },
                         )
                     }
@@ -270,7 +281,13 @@ class NarrowSidebarDrawerTest {
                         onSettings = {},
                     )
                     LazyColumn {
-                        sidebarNavGridSections(entries = entries, prefs = prefs, moreExpanded = false, onToggleMore = {})
+                        sidebarNavGridSections(
+                            entries = entries,
+                            prefs = prefs,
+                            moreExpanded = false,
+                            sidebarEnabled = listOf("inbox", "machines", "settings"),
+                            onToggleMore = {},
+                        )
                     }
                 }
             }
@@ -509,6 +526,7 @@ class NarrowSidebarDrawerTest {
                         settingsDot = settingsDot,
                         settingsBadge = settingsBadge,
                         fullWindowSearch = fullWindowSearch,
+                        navigation = SidebarNavigationState(sidebarEnabled = listOf("settings")),
                     )
                 }
             }
@@ -532,12 +550,14 @@ class NarrowSidebarDrawerTest {
         rule.waitForIdle()
         rule.onAllNodesWithTag("sidebar-more-dot", useUnmergedTree = true).assertCountEquals(0)
 
-        // Narrow drawer (no bottom Settings gear) still surfaces settingsDot and settingsCount on More / Settings.
+        // Narrow drawer also has the host-protected footer Settings gear (#44500), so badges live once on the footer
+        // gear and are never duplicated on the optional sidebar Settings row or More tile.
         rule.runOnIdle { fullWindowSearch = false }
         rule.waitForIdle()
+        rule.onNodeWithTag("sidebar-footer-settings").assertExists()
         rule.onNodeWithTag("sidebar-more-toggle").performClick()
         rule.waitForIdle()
-        rule.onAllNodesWithTag("sidebar-page-dot-settings", useUnmergedTree = true).assertCountEquals(1)
+        rule.onAllNodesWithTag("sidebar-page-dot-settings", useUnmergedTree = true).assertCountEquals(0)
 
         rule.runOnIdle {
             settingsDot = false
@@ -549,6 +569,39 @@ class NarrowSidebarDrawerTest {
         rule.onNodeWithTag("sidebar-more-toggle").performClick()
         rule.waitForIdle()
         rule.onAllNodesWithText("4").assertCountEquals(1)
+    }
+
+    @Test fun narrowDrawerDefaultHiddenBuiltInsStillKeepSettingsReachableViaFooter() {
+        var settingsOpened = 0
+        val main = Session(machineId = "hub", sessionId = "main", title = "主对话", status = "idle")
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = true, reduceMotion = true) {
+                Box(Modifier.width(340.dp).height(900.dp).background(PersonaTheme.palette.background)) {
+                    AssistantDrawer(
+                        query = "",
+                        onQuery = {},
+                        groups = ConversationGroups(main, emptyList(), emptyList()),
+                        active = main.key,
+                        hasMain = true,
+                        onEnd = null,
+                        onMain = {},
+                        onOpen = {},
+                        onInfo = {},
+                        onNew = {},
+                        onSettings = { settingsOpened++ },
+                        onInbox = {},
+                        onTodos = {},
+                        navigation = SidebarNavigationState(),
+                    )
+                }
+            }
+        }
+        // All built-in pages (including the sidebar Settings row) are hidden by default: no NavGrid or More tile.
+        rule.onAllNodesWithTag("sidebar-nav-grid").assertCountEquals(0)
+        rule.onAllNodesWithTag("sidebar-more-toggle").assertCountEquals(0)
+        // Host-protected Settings footer entry remains directly reachable.
+        rule.onNodeWithTag("sidebar-footer-settings").assertExists().performClick()
+        assertEquals(1, settingsOpened)
     }
 
     @Test fun compactConversationDotStatusRespectsShowStateAndPrioritizesOwnState() {

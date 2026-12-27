@@ -177,6 +177,10 @@ class SidebarIconColorsRenderTest {
                                 sidebarPageSections(
                                     entries = entries,
                                     prefs = hideAll,
+                                    sidebarEnabled = listOf(
+                                        "inbox", "todos", "routines", "kb", "health", "settings",
+                                        "messages", "machines", "starred",
+                                    ),
                                     drawer = style == AppStyle.Glass,
                                     merged = false,
                                     moreExpanded = true,

@@ -102,7 +102,6 @@ internal fun buildSidebarPageEntries(
             icon = PersonaIcons.goal,
             badge = todoCount,
             selected = shadedPlace == AssistantSidebarShade.Tasks,
-            top = true,
             onClick = tasksSplit.onCoreTasks,
         ))
         tasksSplit.onPersonalTodos?.let { openPersonal ->
@@ -111,7 +110,6 @@ internal fun buildSidebarPageEntries(
                 label = stringResource(R.string.assistant_personal_todos),
                 icon = PersonaIcons.todo,
                 selected = shadedPlace == AssistantSidebarShade.PersonalTodos,
-                top = true,
                 onClick = openPersonal,
             ))
         }
@@ -201,6 +199,22 @@ internal fun buildSidebarPageEntries(
     }
 }
 
+internal fun hasVisibleSidebarPages(
+    entries: List<SidebarPageEntry>,
+    navigation: persona.core.contracts.api.SidebarNavigationState,
+): Boolean {
+    val arranged = persona.core.domain.navigation.arrangeSidebarPages(
+        pages = entries,
+        prefs = navigation.prefs,
+        keyOf = { it.navKey },
+        groupOf = { it.group },
+        topOf = { it.top },
+        sidebarOmitted = navigation.sidebarOmitted,
+        sidebarEnabled = navigation.sidebarEnabled,
+    )
+    return arranged.shown.isNotEmpty() || arranged.more.isNotEmpty()
+}
+
 /**
  * Draws the sidebar's page sections in synced user order and groups, folding secondary and unplaced pages into an
  * expandable More section at the end of the default Pages group (single source of truth with Web `sidebar-pages.ts`).
@@ -213,11 +227,12 @@ internal fun LazyListScope.sidebarPageSections(
     moreExpanded: Boolean,
     iconMode: SidebarIconMode? = null,
     sidebarOmitted: List<String> = emptyList(),
+    sidebarEnabled: List<String> = emptyList(),
     narrowDrawer: Boolean = false,
     onToggleMore: () -> Unit,
 ) {
     if (narrowDrawer) {
-        sidebarNavGridSections(entries, prefs, moreExpanded, iconMode, sidebarOmitted, onToggleMore)
+        sidebarNavGridSections(entries, prefs, moreExpanded, iconMode, sidebarOmitted, sidebarEnabled, onToggleMore)
         return
     }
     val arranged = arrangeSidebarSections(
@@ -227,6 +242,7 @@ internal fun LazyListScope.sidebarPageSections(
         groupOf = { it.group },
         topOf = { it.top },
         sidebarOmitted = sidebarOmitted,
+        sidebarEnabled = sidebarEnabled,
     )
     val visibleSections = arranged.sections.filter { section ->
         section.pages.isNotEmpty() || (section.id == "" && arranged.more.isNotEmpty())

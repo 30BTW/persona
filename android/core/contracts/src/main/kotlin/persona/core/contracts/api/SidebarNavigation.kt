@@ -34,18 +34,24 @@ private val SidebarGroupIdPattern =
 /** Whether [key] identifies an extension `nav_page` (`p:<extension>/<page>`). */
 fun isExtensionSidebarPage(key: String): Boolean = key.startsWith("p:")
 
+/** Whether [key] identifies a built-in (non-extension) sidebar page (#44362). */
+fun isBuiltInSidebarPage(key: String): Boolean = !isExtensionSidebarPage(key)
+
 /** Converts an Android sidebar item key (including `extension:<ext>/<id>`) to its `/api/v1/navigation` page key. */
 fun canonicalSidebarPageKey(key: String): String = when (key) {
     "knowledge" -> "kb"
     "schedules" -> "routines"
+    "token_usage" -> "machines"
     else -> if (key.startsWith("extension:")) "p:" + key.removePrefix("extension:") else key
 }
 
 fun Hello.canEditSidebarVisibility() = !readOnly && "navigation_sidebar_visibility_v1" in features
 
-fun canOmitSidebarPage(key: String) = key != "settings" && isValidSidebarPageKey(key)
+fun Hello.canEditSidebarVisibilityV2() = !readOnly && "navigation_sidebar_visibility_v2" in features
 
-private fun normalizedSidebarOmissions(keys: List<String>): List<String> =
+fun canOmitSidebarPage(key: String) = isValidSidebarPageKey(key)
+
+fun normalizedSidebarPageKeys(keys: List<String>): List<String> =
     keys.asSequence().map(::canonicalSidebarPageKey)
         .filter(::canOmitSidebarPage)
         .distinct().take(SIDEBAR_PAGES_MAX).toList()
@@ -165,7 +171,7 @@ class SidebarPrefs private constructor(
             extraFields: Map<String, JsonElement> = emptyMap(),
         ): SidebarPrefs {
             fun cleanKeys(keys: List<String>): List<String> =
-                keys.asSequence().filter(::isValidSidebarPageKey).distinct().take(SIDEBAR_PAGES_MAX).toList()
+                keys.asSequence().map(::canonicalSidebarPageKey).filter(::isValidSidebarPageKey).distinct().take(SIDEBAR_PAGES_MAX).toList()
 
             val seenGroups = LinkedHashSet<String>()
             val cleanGroups = groups.mapNotNull { g ->
@@ -177,10 +183,15 @@ class SidebarPrefs private constructor(
                 g.copy(title = title)
             }.take(SIDEBAR_GROUPS_MAX)
 
-            val cleanAssign = assign.entries.asSequence()
-                .filter { (k, v) -> isValidSidebarPageKey(k) && isValidSidebarGroupId(v) }
-                .take(SIDEBAR_PAGES_MAX)
-                .associate { it.key to it.value }
+            val cleanAssign = linkedMapOf<String, String>()
+            for ((rawKey, groupId) in assign) {
+                val canonical = canonicalSidebarPageKey(rawKey)
+                if (!isValidSidebarPageKey(canonical) || !isValidSidebarGroupId(groupId)) continue
+                if (rawKey == canonical || canonical !in cleanAssign) {
+                    if (canonical !in cleanAssign && cleanAssign.size >= SIDEBAR_PAGES_MAX) continue
+                    cleanAssign[canonical] = groupId
+                }
+            }
 
             val cleanRemoved = removed.asSequence()
                 .filter { it.isNotEmpty() && !it.startsWith("u:") && isValidSidebarGroupId(it) }
@@ -297,6 +308,7 @@ object SidebarPrefsSerializer : KSerializer<SidebarPrefs> {
 data class NavigationRecord(
     val pages: SidebarPrefs? = null,
     val sidebarOmitted: List<String>? = null,
+    val sidebarEnabled: List<String>? = null,
     val start: String? = null,
     val overview: JsonElement? = null,
     internal val extraFields: Map<String, JsonElement> = emptyMap(),
@@ -310,16 +322,18 @@ object NavigationWire {
 
     internal fun decode(root: JsonObject) = NavigationRecord(
         pages = decodeSidebarPrefsOrNull(root["pages"]),
-        sidebarOmitted = (root["sidebar_omitted"] as? JsonArray)?.let { normalizedSidebarOmissions(it.asNonEmptyStrings()) },
+        sidebarOmitted = (root["sidebar_omitted"] as? JsonArray)?.let { normalizedSidebarPageKeys(it.asNonEmptyStrings()) },
+        sidebarEnabled = (root["sidebar_enabled"] as? JsonArray)?.let { normalizedSidebarPageKeys(it.asNonEmptyStrings()) },
         start = (root["start"] as? JsonPrimitive)?.takeIf { it.isString }?.content,
         overview = root["overview"]?.takeUnless { it is JsonNull },
-        extraFields = root - setOf("pages", "sidebar_omitted", "start", "overview"),
+        extraFields = root - setOf("pages", "sidebar_omitted", "sidebar_enabled", "start", "overview"),
     )
 
     internal fun json(record: NavigationRecord) = buildJsonObject {
         record.extraFields.forEach { (name, value) -> put(name, value) }
         record.pages?.let { put("pages", encodeSidebarPrefsJson(it)) }
-        record.sidebarOmitted?.let { put("sidebar_omitted", JsonArray(normalizedSidebarOmissions(it).map(::JsonPrimitive))) }
+        record.sidebarOmitted?.let { put("sidebar_omitted", JsonArray(normalizedSidebarPageKeys(it).map(::JsonPrimitive))) }
+        record.sidebarEnabled?.let { put("sidebar_enabled", JsonArray(normalizedSidebarPageKeys(it).map(::JsonPrimitive))) }
         record.start?.let { put("start", it) }
         record.overview?.let { put("overview", it) }
     }
@@ -328,10 +342,25 @@ object NavigationWire {
 
     fun encodePagesUpdate(pages: SidebarPrefs): String = encode(NavigationRecord(pages = pages))
 
+    fun encodeSidebarVisibilityUpdate(
+        sidebarEnabled: List<String>? = null,
+        sidebarOmitted: List<String>? = null,
+    ): String {
+        require(sidebarEnabled != null || sidebarOmitted != null)
+        return encode(NavigationRecord(sidebarOmitted = sidebarOmitted, sidebarEnabled = sidebarEnabled))
+    }
+
     fun encodeSidebarVisibility(page: String, omitted: Boolean): String = buildJsonObject {
         val key = canonicalSidebarPageKey(page)
         require(canOmitSidebarPage(key))
         put("op", if (omitted) "omit_page" else "restore_page")
+        put("page", key)
+    }.toString()
+
+    fun encodeSidebarEnabled(page: String, enabled: Boolean): String = buildJsonObject {
+        val key = canonicalSidebarPageKey(page)
+        require(canOmitSidebarPage(key))
+        put("op", if (enabled) "enable_page" else "disable_page")
         put("page", key)
     }.toString()
 }
@@ -358,23 +387,36 @@ data class SidebarNavigationState(
     val saving: Boolean = false,
     val errorMessage: String? = null,
     val sidebarVisibilityAvailable: Boolean = false,
+    val sidebarEnabled: List<String> = emptyList(),
+    val sidebarVisibilityV2Available: Boolean = false,
 ) {
     val canEditVisibility: Boolean get() = sidebarVisibilityAvailable &&
+        syncStatus != NavigationSyncStatus.ReadOnly && syncStatus != NavigationSyncStatus.LocalOnly
+
+    val canEditEnabled: Boolean get() = sidebarVisibilityV2Available &&
         syncStatus != NavigationSyncStatus.ReadOnly && syncStatus != NavigationSyncStatus.LocalOnly
 }
 
 /** Outcome of `GET /api/v1/navigation`. */
 sealed interface NavigationFetchResult {
     /** Route supported; [pages] is null when no sidebar arrangement has been stored on the hub yet. */
-    data class Loaded(val pages: SidebarPrefs?, val sidebarOmitted: List<String>? = null) : NavigationFetchResult
+    data class Loaded(
+        val pages: SidebarPrefs?,
+        val sidebarOmitted: List<String>? = null,
+        val sidebarEnabled: List<String>? = null,
+    ) : NavigationFetchResult
     /** Hub does not expose `/api/v1/navigation` (HTTP 404 or 405). */
     data object Unsupported : NavigationFetchResult
 }
 
-/** Outcome of `PUT /api/v1/navigation` for the `pages` field. */
+/** Outcome of `PUT` / `PATCH /api/v1/navigation`. */
 sealed interface NavigationSaveResult {
-    /** Hub stored the change and returned the resulting typed [pages] arrangement. */
-    data class Saved(val pages: SidebarPrefs?, val sidebarOmitted: List<String>? = null) : NavigationSaveResult
+    /** Hub stored the change and returned the resulting typed fields. */
+    data class Saved(
+        val pages: SidebarPrefs?,
+        val sidebarOmitted: List<String>? = null,
+        val sidebarEnabled: List<String>? = null,
+    ) : NavigationSaveResult
     /** Hub does not expose `/api/v1/navigation` (HTTP 404 or 405). */
     data object Unsupported : NavigationSaveResult
     /** Device lacks write permission on the hub (HTTP 403 / `forbidden`). */
@@ -386,6 +428,12 @@ interface NavigationPreferencesApi {
     suspend fun readNavigation(): NavigationFetchResult
     suspend fun putSidebarPages(pages: SidebarPrefs): NavigationSaveResult
     suspend fun patchSidebarVisibility(page: String, omitted: Boolean): NavigationSaveResult
+    suspend fun patchSidebarEnabled(page: String, enabled: Boolean): NavigationSaveResult =
+        NavigationSaveResult.Unsupported
+    suspend fun putSidebarVisibility(
+        sidebarEnabled: List<String>? = null,
+        sidebarOmitted: List<String>? = null,
+    ): NavigationSaveResult = NavigationSaveResult.Unsupported
 }
 
 /** Live sidebar navigation store shared by the sidebar and Settings › Organize sidebar. */
@@ -394,6 +442,8 @@ interface SidebarNavigationStore {
     suspend fun refresh()
     suspend fun update(prefs: SidebarPrefs): Boolean
     suspend fun setOmitted(page: String, omitted: Boolean): Boolean
+    suspend fun setEnabled(page: String, enabled: Boolean): Boolean = false
+    suspend fun resetVisibility(): Boolean = false
     suspend fun reset(): Boolean = update(SidebarPrefs(extraFields = state.value.prefs.extraFields))
     fun clearError()
 }

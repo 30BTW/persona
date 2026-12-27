@@ -118,8 +118,9 @@ class AssistantSidebarContentTest {
         rule.onNodeWithText("Saved conversation").assertExists()
         rule.onNodeWithText("全部对话").performClick()
         rule.onAllNodesWithText("Saved conversation").assertCountEquals(2)
-        rule.onNodeWithTag("sidebar-more-toggle").performClick()
-        rule.onNodeWithTag("sidebar-more-item-settings").performClick()
+        // Default v2 hides built-in sidebar pages (including Settings row), while Settings stays reachable via footer.
+        rule.onAllNodesWithTag("sidebar-more-toggle").assertCountEquals(0)
+        rule.onNodeWithTag("sidebar-footer-settings").performClick()
         assertTrue(settings)
         assertEquals(listOf(AssistantRoute, TodoDetailRoute("unsaved-draft")), hidden)
         rule.onAllNodesWithText("Saved conversation")[0].performClick()

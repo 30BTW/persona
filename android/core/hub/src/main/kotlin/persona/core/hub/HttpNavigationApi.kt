@@ -16,6 +16,7 @@ import persona.core.contracts.api.OverviewSaveResult
 import persona.core.contracts.api.RequestManager
 import persona.core.contracts.api.SidebarPrefs
 import persona.core.contracts.api.canEditSidebarVisibility
+import persona.core.contracts.api.canEditSidebarVisibilityV2
 
 /**
  * Hub HTTP transport for `GET`/`PUT /api/v1/navigation` (default manager, docs/protocol/protocol.md "Navigation").
@@ -35,7 +36,7 @@ class HttpNavigationApi(
                 response.body?.string().orEmpty()
             }
             val record = NavigationWire.decode(raw)
-            NavigationFetchResult.Loaded(record.pages, record.sidebarOmitted)
+            NavigationFetchResult.Loaded(record.pages, record.sidebarOmitted, record.sidebarEnabled)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: HubFailure) {
@@ -52,6 +53,22 @@ class HttpNavigationApi(
         return writeNavigation("PATCH", NavigationWire.encodeSidebarVisibility(page, omitted), null)
     }
 
+    override suspend fun patchSidebarEnabled(page: String, enabled: Boolean): NavigationSaveResult {
+        if (connection.currentHello.value?.hello?.canEditSidebarVisibilityV2() != true) return NavigationSaveResult.Unsupported
+        return writeNavigation("PATCH", NavigationWire.encodeSidebarEnabled(page, enabled), null)
+    }
+
+    override suspend fun putSidebarVisibility(
+        sidebarEnabled: List<String>?,
+        sidebarOmitted: List<String>?,
+    ): NavigationSaveResult {
+        val hello = connection.currentHello.value?.hello ?: return NavigationSaveResult.Unsupported
+        if (sidebarOmitted != null && !hello.canEditSidebarVisibility()) return NavigationSaveResult.Unsupported
+        if (sidebarEnabled != null && !hello.canEditSidebarVisibilityV2()) return NavigationSaveResult.Unsupported
+        if (sidebarEnabled == null && sidebarOmitted == null) return NavigationSaveResult.Unsupported
+        return writeNavigation("PUT", NavigationWire.encodeSidebarVisibilityUpdate(sidebarEnabled, sidebarOmitted), null)
+    }
+
     private suspend fun writeNavigation(method: String, payload: String, pages: SidebarPrefs?) = withContext(RequestManager("")) {
         if (!isCurrent()) throw CancellationException("Pairing changed")
         try {
@@ -60,7 +77,7 @@ class HttpNavigationApi(
                 response.body?.string().orEmpty()
             }
             val record = NavigationWire.decode(raw)
-            NavigationSaveResult.Saved(record.pages ?: pages, record.sidebarOmitted)
+            NavigationSaveResult.Saved(record.pages ?: pages, record.sidebarOmitted, record.sidebarEnabled)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: HubFailure) {

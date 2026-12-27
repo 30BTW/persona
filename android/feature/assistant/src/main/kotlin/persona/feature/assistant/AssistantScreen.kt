@@ -2867,12 +2867,10 @@ internal fun AssistantDrawer(
             onInbox = onInbox, inboxCount = inboxCount, showTodos = showTodos, onTodos = onTodos, todoCount = todoCount,
             showSchedule = showSchedule, showKnowledge = merged?.showKnowledge != false, onHealth = onHealth,
             onInfo = onInfo, pages = pages, onPage = onPage, shadedPlace = shadedPlace, onSettings = onSettings,
-            settingsCount = if (narrowDrawer) settingsCount else 0,
-            settingsDot = narrowDrawer && (settingsDot || settingsBadge != null),
             onOverview = onOverview, overviewCount = overviewCount, overviewDot = overviewDot,
-            tasksSplit = tasksSplit,
-            onHomeTerminal = onHomeTerminal,
+            tasksSplit = tasksSplit, onHomeTerminal = onHomeTerminal,
         )
+        val hasVisiblePages = hasVisibleSidebarPages(sidebarPageEntries, navigation)
         val chatRows: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
             // Regular window: the field lives in full-window search; any stale query typed before unfolding remains clearable.
             if (!narrowDrawer && !arranging && merged == null && query.isNotBlank()) {
@@ -3195,20 +3193,15 @@ internal fun AssistantDrawer(
                 mainRow()
                 if (!narrowDrawer && merged == null) JDivider(Modifier.padding(vertical = Tokens.Space.s))
             }
-            if (merged != null) item(key = "sidebar-pages") {
+            if (merged != null && hasVisiblePages) item(key = "sidebar-pages") {
                 JSidebarSectionHeading(stringResource(R.string.assistant_sidebar_pages), open = !pagesFolded,
                     onToggle = { pagesFolded = !pagesFolded; foldStore.setPagesFolded(pagesFolded) })
             }
-            if (merged == null || !pagesFolded) {
+            if (hasVisiblePages && (merged == null || !pagesFolded)) {
                 sidebarPageSections(
-                    entries = sidebarPageEntries,
-                    prefs = navigation.prefs,
-                    sidebarOmitted = navigation.sidebarOmitted,
-                    drawer = drawer,
-                    narrowDrawer = narrowDrawer,
-                    merged = merged != null,
-                    moreExpanded = morePagesExpanded,
-                    onToggleMore = { morePagesExpanded = !morePagesExpanded },
+                    sidebarPageEntries, navigation.prefs, drawer, merged != null, morePagesExpanded,
+                    sidebarOmitted = navigation.sidebarOmitted, sidebarEnabled = navigation.sidebarEnabled,
+                    narrowDrawer = narrowDrawer, onToggleMore = { morePagesExpanded = !morePagesExpanded },
                 )
             }
             if (spaces != null && onSpace != null) {
@@ -3242,14 +3235,12 @@ internal fun AssistantDrawer(
             }
         }
         val footer: @Composable () -> Unit = {
-            SidebarDrawerFooter(drawer, merged, onNew, onFullSearch, onSettings, settingsCount, settingsDot, settingsBadge)
+            SidebarDrawerFooter(drawer, merged, onNew, onFullSearch, onSettings, settingsCount, settingsDot, settingsBadge, narrowDrawer)
         }
         if (merged != null) {
             Box(Modifier.weight(1f)) { merged.list(listState, assistantRows, footer, onAgentSearch) }
-        } else if (narrowDrawer) {
-            LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = Tokens.Space.l), content = assistantRows)
         } else {
-            LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 12.dp.dense), content = assistantRows)
+            LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = if (narrowDrawer) Tokens.Space.s else 12.dp.dense), content = assistantRows)
             footer()
         }
     }
