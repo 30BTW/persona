@@ -26,8 +26,8 @@ import SwiftUI
             value = state.kbTopics ?? true
             problem = nil
         } catch {
-            guard read == revision, let shown = error.shown else { return }
-            problem = String(localized: "Couldn't read the setting: \(shown)")
+            guard read == revision, !error.isQuiet else { return }
+            problem = String(localized: "Couldn't read the setting: \(error.settingsFailureText)")
         }
     }
 
@@ -48,7 +48,9 @@ import SwiftUI
         } catch {
             guard write == revision else { return }
             value = was
-            deps.toast(Toast(String(localized: "Couldn't save: \(error.shown ?? error.localizedDescription)"), style: .error))
+            if !error.isCancellation {
+                deps.toast(Toast(String(localized: "Couldn't save: \(error.settingsFailureText)"), style: .error))
+            }
         }
     }
 }

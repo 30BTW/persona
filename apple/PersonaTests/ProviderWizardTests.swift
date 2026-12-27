@@ -293,6 +293,35 @@ struct ProviderWizardTests {
         #expect(!m.outdated && m.error == "离线")
     }
 
+    @Test func aTransportFailureWhileReadingLaunchersShowsPlainLanguage() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/launchers/import") { _ in throw URLError(.badServerResponse) }
+        let m = LauncherImportModel(deps: .init(api: { hub.client }))
+        m.machine = "m"
+        await m.load()
+        #expect(m.phase == .machine && !m.outdated)
+        let text = try #require(m.error)
+        #expect(text == String(localized: "Can't reach the hub"))
+        #expect(!text.contains("NSURLErrorDomain") && !text.contains("error -"))
+    }
+
+    @Test func aTransportFailureWhileImportingShowsPlainLanguage() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/launchers/import", json: #"""
+        {"machine":"m","providers":[{"name":"cc_plain","has_key":false}]}
+        """#)
+        hub.on("POST", "/api/v1/launchers/import") { _ in throw URLError(.badServerResponse) }
+        let m = LauncherImportModel(deps: .init(api: { hub.client }))
+        m.machine = "m"
+        await m.load()
+        #expect(m.canImport)
+        await m.runImport()
+        #expect(m.phase == .preview)
+        let text = try #require(m.error)
+        #expect(text.contains(String(localized: "Can't reach the hub")))
+        #expect(!text.contains("NSURLErrorDomain") && !text.contains("error -"))
+    }
+
     // MARK: How It Runs
 
     private static let assistant = #"""

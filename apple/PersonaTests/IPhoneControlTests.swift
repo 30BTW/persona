@@ -4,6 +4,32 @@ import Testing
 @testable import Persona
 import PersonaWire
 
+/// Holds an async route until the test releases it, so two calls can be ordered deterministically.
+@MainActor
+private final class ConsentGate {
+    private var entered = false
+    private var enter: CheckedContinuation<Void, Never>?
+    private var releases: [CheckedContinuation<Void, Never>] = []
+
+    func hold() async {
+        entered = true
+        enter?.resume()
+        enter = nil
+        await withCheckedContinuation { releases.append($0) }
+    }
+
+    func waitForEntered() async {
+        if entered { return }
+        await withCheckedContinuation { enter = $0 }
+    }
+
+    func open() {
+        let all = releases
+        releases.removeAll()
+        all.forEach { $0.resume() }
+    }
+}
+
 /// Phone control in the app (docs/extensions/iphone.md): what the hub sends decodes, this iPhone finds itself among the
 /// iPhones the computers list only by an exact model and version (several alike: the user picks; none: no switch),
 /// the consent goes out only for the iPhone matched, and the tools read as steps. Made-up values.
@@ -85,6 +111,100 @@ struct IPhoneControlTests {
         await several.setAllowed(true)
         #expect(sent.count == 1 && sent[0] == ("dev-1", true))
         if case .this(let me, _) = several.match { #expect(me.consented) } else { Issue.record("picked") }
+    }
+
+    // MARK: consent error wording and read/write races
+
+    @Test func aCancelledListLoadLeavesNoError() async {
+        let m = IPhoneConsentModel(deps: .init(
+            list: { throw CancellationError() },
+            consent: { _, _ in throw APIError(status: 500, message: "never sent") },
+            model: "iPhone18,1", ios: "26.1", picked: { nil }, pick: { _ in }))
+        await m.load()
+        #expect(m.error == nil, "a cancelled load must not surface CancellationError to the user")
+        #expect(m.loaded)
+    }
+
+    @Test func aTransportFailureShowsPlainLanguageInsteadOfTheNSErrorDomain() async throws {
+        let m = IPhoneConsentModel(deps: .init(
+            list: { throw URLError(.badServerResponse) },
+            consent: { _, _ in throw APIError(status: 500, message: "never sent") },
+            model: "iPhone18,1", ios: "26.1", picked: { nil }, pick: { _ in }))
+        await m.load()
+        let text = try #require(m.error)
+        #expect(text == String(localized: "Can't reach the hub"))
+        #expect(!text.contains("NSURLErrorDomain") && !text.contains("error -"))
+    }
+
+    @Test func aHubRefusalKeepsTheHubsOwnWords() async {
+        let m = IPhoneConsentModel(deps: .init(
+            list: { throw APIError(status: 503, message: "hub down") },
+            consent: { _, _ in throw APIError(status: 500, message: "never sent") },
+            model: "iPhone18,1", ios: "26.1", picked: { nil }, pick: { _ in }))
+        await m.load()
+        #expect(m.error?.contains("hub down") == true)
+    }
+
+    @Test func rapidTogglesWhileSavingSendConsentOnce() async throws {
+        let l = try decoded()
+        let gate = ConsentGate()
+        var calls = 0
+        let model = IPhoneConsentModel(deps: .init(
+            list: { l },
+            consent: { device, allowed in
+                calls += 1
+                await gate.hold()
+                var seen = l.devices.first { $0.id == device }!
+                seen.consented = allowed
+                seen.device.allowed = allowed
+                return seen
+            },
+            model: "iPhone18,1", ios: "26.1", picked: { l.devices[0].id }, pick: { _ in }))
+        await model.load()
+        let first = Task { await model.setAllowed(true) }
+        await gate.waitForEntered()
+        #expect(model.saving)
+        let second = Task { await model.setAllowed(false) }
+        for _ in 0..<10 { await Task.yield() }
+        #expect(calls == 1, "the saving guard drops a second rapid toggle")
+        gate.open()
+        await first.value
+        await second.value
+        #expect(calls == 1)
+        #expect(!model.saving)
+    }
+
+    @Test func aLateListLoadDoesNotOverwriteTheConsentWrite() async throws {
+        let l = try decoded()
+        let gate = ConsentGate()
+        var calls = 0
+        let model = IPhoneConsentModel(deps: .init(
+            list: {
+                calls += 1
+                if calls == 1 { return l }
+                await gate.hold()
+                return l
+            },
+            consent: { device, allowed in
+                var seen = l.devices.first { $0.id == device }!
+                seen.consented = allowed
+                seen.device.allowed = allowed
+                return seen
+            },
+            model: "iPhone18,1", ios: "26.1", picked: { l.devices[0].id }, pick: { _ in }))
+        await model.load()
+        let lateLoad = Task { await model.load() }
+        await gate.waitForEntered()
+        await model.setAllowed(true)
+        if case .this(let me, _) = model.match {
+            #expect(me.consented)
+        } else { Issue.record("matched this iPhone before the late load") }
+        gate.open()
+        await lateLoad.value
+        if case .this(let me, _) = model.match {
+            #expect(me.consented, "the stale list must not overwrite the just-saved consent")
+        } else { Issue.record("matched this iPhone after the late load") }
+        #expect(model.error == nil)
     }
 
     /// The consent carries this app's own bundle id and name, read from the bundle, so the hub keeps the assistant

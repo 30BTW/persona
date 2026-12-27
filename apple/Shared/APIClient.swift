@@ -4278,6 +4278,18 @@ extension Error {
 
     /// The message to show, or nil for a cancellation, a timeout or no network.
     nonisolated var shown: String? { isQuiet ? nil : localizedDescription }
+
+    /// Plain-language text for a Settings read or write failure. The hub's own `APIError` wording is kept when it
+    /// has one; any other error (a lost connection, a decode failure) gets one short generic sentence, because its
+    /// `localizedDescription` names technical domains such as `NSURLErrorDomain`. Callers that must stay silent on
+    /// cancellation check `isCancellation` first.
+    nonisolated var settingsFailureText: String {
+        if let api = self as? APIError,
+           let text = api.shown?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            return text
+        }
+        return String(localized: "Can't reach the hub")
+    }
 }
 
 /// Spaces ("machine/space name") and agents ("machine/session") kept at the top of Develop.

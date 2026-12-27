@@ -20,6 +20,8 @@ import SwiftUI
     private(set) var saving = false
     private(set) var error: String?
     @ObservationIgnored private let deps: Deps
+    /// Monotonic generation: an in-flight read older than a switch write must not overwrite the saved prefs.
+    @ObservationIgnored private var revision = 0
 
     init(id: String, deps: Deps = .live) {
         self.id = id
@@ -33,10 +35,15 @@ import SwiftUI
 
     func load() async {
         guard let api = deps.api() else { return }
+        revision += 1
+        let read = revision
         do {
-            prefs = try await api.notifyPrefs(device: deps.device())
+            let loaded = try await api.notifyPrefs(device: deps.device())
+            guard read == revision else { return }
+            prefs = loaded
             error = nil
         } catch {
+            guard read == revision else { return }
             if !error.isCancellation { self.error = error.shown }
         }
     }
@@ -49,16 +56,22 @@ import SwiftUI
         if !on { muted.append(id) }
         next.mutedManagers = muted
         prefs = next
+        revision += 1
+        let write = revision
         saving = true
         defer { saving = false }
         do {
             let saved = try await api.setMutedManagers(device: deps.device(), muted)
+            guard write == revision else { return }
             prefs = saved
             deps.shared(saved)
             error = nil
         } catch {
+            guard write == revision else { return }
             prefs = before
-            self.error = String(localized: "Couldn't change notifications: \(error.shown ?? error.localizedDescription)")
+            if !error.isCancellation {
+                self.error = String(localized: "Couldn't change notifications: \(error.settingsFailureText)")
+            }
         }
     }
 }

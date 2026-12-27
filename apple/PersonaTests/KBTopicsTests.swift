@@ -139,4 +139,31 @@ struct KnowledgeTopicsModelTests {
         await m.set(false)
         #expect(m.value == nil && toasts.isEmpty)
     }
+
+    @Test func aTransportFailureWhileReadingShowsPlainLanguage() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant") { _ in throw URLError(.badServerResponse) }
+        var toasts: [Toast] = []
+        let m = KnowledgeTopicsModel(deps: AssistantDeps(api: { hub.client }, report: { _ in }, toast: { toasts.append($0) }, open: { _ in }))
+        await m.load()
+        let problem = try #require(m.problem)
+        #expect(problem.contains(String(localized: "Can't reach the hub")))
+        #expect(!problem.contains("NSURLErrorDomain") && !problem.contains("error -"))
+    }
+
+    @Test func aTransportFailureWhileSavingToastsPlainLanguageAndRollsBack() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: #"{"machine_id":"m","launcher":"m","cwd":"/","conversations":[],"kb_topics":true}"#)
+        hub.on("PUT", "/api/v1/assistant") { _ in throw URLError(.badServerResponse) }
+        var toasts: [Toast] = []
+        let m = KnowledgeTopicsModel(deps: AssistantDeps(api: { hub.client }, report: { _ in }, toast: { toasts.append($0) }, open: { _ in }))
+        await m.load()
+        #expect(m.value == true)
+        await m.set(false)
+        #expect(m.value == true, "the toggle is put back after a failed save")
+        #expect(!m.saving)
+        let toast = try #require(toasts.last)
+        #expect(toast.message.contains(String(localized: "Can't reach the hub")))
+        #expect(!toast.message.contains("NSURLErrorDomain") && !toast.message.contains("error -"))
+    }
 }

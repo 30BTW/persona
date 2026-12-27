@@ -3,6 +3,32 @@ import Testing
 @testable import Persona
 import PersonaWire
 
+/// Holds the second prefs read until the test releases it, to order a stale load behind a switch write.
+@MainActor
+private final class PushGate {
+    private var entered = false
+    private var enter: CheckedContinuation<Void, Never>?
+    private var releases: [CheckedContinuation<Void, Never>] = []
+
+    func hold() async {
+        entered = true
+        enter?.resume()
+        enter = nil
+        await withCheckedContinuation { releases.append($0) }
+    }
+
+    func waitForEntered() async {
+        if entered { return }
+        await withCheckedContinuation { enter = $0 }
+    }
+
+    func open() {
+        let all = releases
+        releases.removeAll()
+        all.forEach { $0.resume() }
+    }
+}
+
 /// This device's notifications per manager and its quiet hours (#1863, the device prefs' `muted_managers` and `quiet`):
 /// each goes alone in its PUT so the hub merges nothing else, a hub without the field shows no switch, a refused change
 /// is put back, and Settings › Notifications' own save never sends either. Made-up values.
@@ -46,6 +72,50 @@ struct ManagerPushTests {
         await push.load()
         await push.set(false)
         #expect(push.on && push.error?.contains("down") == true)
+    }
+
+    @Test func aLatePrefsLoadDoesNotOverwriteASwitchSet() async throws {
+        let hub = FakeHub()
+        let path = Self.path
+        let gate = PushGate()
+        var gets = 0
+        hub.onAsync("GET", path) { _ in
+            gets += 1
+            let json = Data(#"{"input":true,"done":"long","muted_managers":[]}"#.utf8)
+            if gets == 1 { return json }
+            await gate.hold()
+            return json
+        }
+        hub.on("PUT", path) { req in
+            let sent = try JSONSerialization.jsonObject(with: req.body ?? Data()) as? [String: Any]
+            let muted = try JSONSerialization.data(withJSONObject: sent?["muted_managers"] ?? [])
+            return Data(#"{"input":true,"done":"long","muted_managers":"#.utf8) + muted + Data("}".utf8)
+        }
+        let push = ManagerPushModel(id: "m-1", deps: .init(api: { hub.client }, device: { "dev1" }, shared: { _ in }))
+        await push.load()
+        #expect(push.available)
+        let lateLoad = Task { await push.load() }
+        await gate.waitForEntered()
+        await push.set(false)
+        #expect(!push.on, "the switch is shown off after the write")
+        gate.open()
+        await lateLoad.value
+        #expect(!push.on, "a stale read must not clobber the just-saved switch")
+        #expect(push.error == nil)
+    }
+
+    @Test func aTransportFailureOnSaveShowsPlainLanguage() async throws {
+        let hub = FakeHub()
+        let path = Self.path
+        hub.on("GET", path, json: #"{"input":true,"done":"long","muted_managers":[]}"#)
+        hub.on("PUT", path) { _ in throw URLError(.badServerResponse) }
+        let push = ManagerPushModel(id: "m-1", deps: .init(api: { hub.client }, device: { "dev1" }, shared: { _ in }))
+        await push.load()
+        await push.set(false)
+        let text = try #require(push.error)
+        #expect(text.contains(String(localized: "Can't reach the hub")))
+        #expect(!text.contains("NSURLErrorDomain") && !text.contains("error -"))
+        #expect(push.on, "the switch is put back after a failed save")
     }
 
     @Test func noSwitchOnAHubWithoutIt() async {
