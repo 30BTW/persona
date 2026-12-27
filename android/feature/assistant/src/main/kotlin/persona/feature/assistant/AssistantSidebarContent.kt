@@ -527,23 +527,10 @@ fun AssistantSidebarContent(
         onDeleted = onRetired,
         notice = { feedback?.notice(it, persona.core.designsystem.FeedbackStyle.Success) }, failure = ::failed)
     ending?.let { (session, target) ->
-        JDialog(onDismiss = { if (!busy) ending = null }, title = stringResource(R.string.assistant_end_title),
-            text = stringResource(R.string.assistant_end_text, session.conversationTitle(words)),
-            destructive = true, confirmEnabled = !busy,
-            confirm = stringResource(R.string.assistant_end) to {
-                busy = true
-                operationScope.launch {
-                    try {
-                        target.endConversation(session.key)
-                        ended = ended + session.key
-                        onRetired(session.key)
-                        ending = null
-                        repository.refresh()
-                    } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (error: Exception) { failed(error) }
-                    finally { busy = false }
-                }
-            }, dismiss = stringResource(R.string.assistant_cancel) to { if (!busy) ending = null })
+        EndConversationDialog(session, target, repository, operationScope, words, busy,
+            onBusy = { busy = it },
+            onEnded = { ended = ended + session.key; onRetired(session.key); ending = null },
+            onDismiss = { if (!busy) ending = null }, onFailed = { failed(it) })
     }
     DirectionActionConfirmDialog(
         pending = leaderConfirm,
@@ -587,4 +574,35 @@ fun AssistantSidebarContent(
             }
         },
     )
+}
+
+/** Asks before [session] ends for good. The caller holds [busy] and keeps the dialog open while the hub answers. */
+@Composable
+private fun EndConversationDialog(
+    session: Session,
+    target: AssistantManagement,
+    repository: AssistantRepository,
+    operationScope: CoroutineScope,
+    words: ConversationWords,
+    busy: Boolean,
+    onBusy: (Boolean) -> Unit,
+    onEnded: () -> Unit,
+    onDismiss: () -> Unit,
+    onFailed: (Exception) -> Unit,
+) {
+    JDialog(onDismiss = onDismiss, title = stringResource(R.string.assistant_end_title),
+        text = stringResource(R.string.assistant_end_text, session.conversationTitle(words)),
+        destructive = true, confirmEnabled = !busy,
+        confirm = stringResource(R.string.assistant_end) to {
+            onBusy(true)
+            operationScope.launch {
+                try {
+                    target.endConversation(session.key)
+                    onEnded()
+                    repository.refresh()
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Exception) { onFailed(error) }
+                finally { onBusy(false) }
+            }
+        }, dismiss = stringResource(R.string.assistant_cancel) to onDismiss)
 }

@@ -45,6 +45,7 @@ import persona.core.contracts.TodoAgent
 import persona.core.contracts.TodoDecision
 import persona.core.contracts.api.AgentLauncher
 import persona.core.contracts.api.CoreTaskAccept
+import persona.core.contracts.api.CoreTaskContent
 import persona.core.contracts.api.CoreTaskDetail
 import persona.core.contracts.api.CoreTaskDoneCheck
 import persona.core.contracts.api.CoreTaskGate
@@ -136,19 +137,7 @@ fun CoreTaskDetailScreen(
 
     val detail = detailRead.value.takeIf { detailRead.key == address.id }
     val detailContent = detail?.task?.content
-    LaunchedEffect(dismissReceipt, detailContent?.ask?.askedAt, detailContent?.ask?.outcome, detailContent?.decisionReview) {
-        val current = dismissReceipt ?: return@LaunchedEffect
-        val decisionAsk = detailContent?.ask?.outcome == "decide"
-        val serverReview = detailContent?.decisionReview
-        val currentReviewAt = CoreTaskDetailFormat.effectiveReviewAt(serverReview, detailContent?.ask)
-        if (
-            !decisionAsk ||
-            (serverReview != null && serverReview.dismissalId.isNullOrBlank()) ||
-            (currentReviewAt != null && current.reviewAt != currentReviewAt)
-        ) {
-            dismissReceipt = null
-        }
-    }
+    DismissReceiptExpiryEffect(dismissReceipt, detailContent) { dismissReceipt = null }
     val title = detail?.task?.summary?.title?.raw ?: stringResource(R.string.agents_tasks_kernel_detail_title)
     val doneCheck = doneCheckPair?.takeIf { it.first == address.id }?.second
     val imagesState = rememberCoreTaskImagesState(
@@ -521,6 +510,24 @@ fun CoreTaskDetailScreen(
         onDeleted = { (onDeleted ?: onBack)?.invoke() },
     )
     CoreTaskCommunicationGrantsDialog(commGrantsState, machines)
+}
+
+/** Drops the local receipt of a set-aside decision once the task's own state no longer matches it. */
+@Composable
+private fun DismissReceiptExpiryEffect(dismissReceipt: DecisionReview?, detailContent: CoreTaskContent?, onExpired: () -> Unit) {
+    LaunchedEffect(dismissReceipt, detailContent?.ask?.askedAt, detailContent?.ask?.outcome, detailContent?.decisionReview) {
+        val current = dismissReceipt ?: return@LaunchedEffect
+        val decisionAsk = detailContent?.ask?.outcome == "decide"
+        val serverReview = detailContent?.decisionReview
+        val currentReviewAt = CoreTaskDetailFormat.effectiveReviewAt(serverReview, detailContent?.ask)
+        if (
+            !decisionAsk ||
+            (serverReview != null && serverReview.dismissalId.isNullOrBlank()) ||
+            (currentReviewAt != null && current.reviewAt != currentReviewAt)
+        ) {
+            onExpired()
+        }
+    }
 }
 
 private fun activeDecisionDismissal(

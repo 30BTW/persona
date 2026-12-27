@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -389,12 +390,15 @@ class TaskDecisionAnswersTest {
 
         rule.setContent {
             PersonaTheme(reduceMotion = true) {
-                TaskDecisionAnswers(
-                    todo = todo,
-                    ask = ask,
-                    host = host,
-                    onExpandedChange = { expandedEvents += it },
-                )
+                // The pages that show this card scroll; expanded, it is taller than the screen.
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    TaskDecisionAnswers(
+                        todo = todo,
+                        ask = ask,
+                        host = host,
+                        onExpandedChange = { expandedEvents += it },
+                    )
+                }
             }
         }
         rule.waitForIdle()
@@ -417,7 +421,7 @@ class TaskDecisionAnswersTest {
         assertTrue("expected onExpandedChange(true)", expandedEvents.lastOrNull() == true)
         assertTrue("toggling expand should not submit an answer", api.answers.isEmpty())
 
-        rule.onNodeWithTag("decision-expand-toggle").performClick()
+        rule.onNodeWithTag("decision-expand-toggle").performScrollTo().performClick()
         rule.waitForIdle()
 
         assertTrue("expected question to re-clamp after collapsing", questionOverflows())
