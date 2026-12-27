@@ -79,7 +79,7 @@ export function resolveRelativeResourcePath(dir: string, ref: string): string {
   if (decoded.indexOf('\u0000') >= 0) return '';
   clean = decoded.replace(/\\/g, '/');
 
-  const parts = dir.replace(/\\/g, '/').split('/').filter((seg: string) => seg.length > 0);
+  const parts = normalizePosixDir(dir).split('/').filter((seg: string) => seg.length > 0);
   const relSegments = clean.split('/');
   for (let i = 0; i < relSegments.length; i++) {
     const seg = relSegments[i];
@@ -100,9 +100,16 @@ export function parentDirectoryOf(path: string): string {
 }
 
 export function mimeTypeForResourcePath(path: string): string {
-  const dot = path.lastIndexOf('.');
-  if (dot < 0 || dot === path.length - 1) return 'application/octet-stream';
-  const ext = path.slice(dot + 1).toLowerCase();
+  let clean = path.trim();
+  const queryAt = clean.indexOf('?');
+  const hashAt = clean.indexOf('#');
+  const cut = queryAt >= 0 && hashAt >= 0 ? Math.min(queryAt, hashAt) : Math.max(queryAt, hashAt);
+  if (cut >= 0) clean = clean.slice(0, cut);
+  const slash = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
+  const base = slash >= 0 ? clean.slice(slash + 1) : clean;
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot === base.length - 1) return 'application/octet-stream';
+  const ext = base.slice(dot + 1).toLowerCase();
   return MIME_MAP.get(ext) || 'application/octet-stream';
 }
 
@@ -185,15 +192,15 @@ function decodeUtf8(bytes: Uint8Array): string {
 }
 
 function readTagAttribute(tag: string, name: string): string | undefined {
-  const re = new RegExp('\\s' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>"\']+))', 'i');
+  const re = new RegExp('\\s' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|((?:[^\\s>"\'/]|/(?!>))+))', 'i');
   const m = re.exec(tag);
   if (!m) return undefined;
   return m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3];
 }
 
 function replaceTagAttribute(tag: string, name: string, value: string): string {
-  const re = new RegExp('(\\s' + name + '\\s*=\\s*)(?:"[^"]*"|\'[^\']*\'|[^\\s>]+)', 'i');
-  return tag.replace(re, '$1"' + value + '"');
+  const re = new RegExp('(\\s' + name + '\\s*=\\s*)(?:"[^"]*"|\'[^\']*\'|(?:[^\\s>"\'/]|/(?!>))+)', 'i');
+  return tag.replace(re, (_match: string, prefix: string): string => prefix + '"' + value + '"');
 }
 
 class ResourceReader {

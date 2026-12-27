@@ -97,6 +97,8 @@ const {
   HTML_INLINE_MAX_IMPORT_DEPTH,
   HTML_INLINE_MAX_TOTAL_BYTES,
   inlineHTMLFileResources,
+  mimeTypeForResourcePath,
+  resolveRelativeResourcePath,
   wrapIsolatedHTMLFile
 } = await import('../entry/src/main/ets/core/HTMLFileResources.ts');
 
@@ -439,4 +441,26 @@ test('NotebookFile sanitizes HTML snippets against meta-refresh, active tags, an
   );
   assert.equal(stripNotebookHtmlToText('Visible<script>unclosed_secret()'), 'Visible');
   assert.equal(stripNotebookHtmlToText('Visible<!-- unclosed comment'), 'Visible');
+});
+
+test('HTMLFileResources handles unquoted self-closing attributes, unnormalized base dir, and query/dot MIME paths', async () => {
+  assert.equal(resolveRelativeResourcePath('/workspace/sub/..', 'img/logo.png'), '/workspace/img/logo.png');
+  assert.equal(resolveRelativeResourcePath('/workspace/./sub', '../app.css'), '/workspace/app.css');
+
+  assert.equal(mimeTypeForResourcePath('/assets/logo.png?v=2#icon'), 'image/png');
+  assert.equal(mimeTypeForResourcePath('/assets/v1.0/README'), 'application/octet-stream');
+  assert.equal(mimeTypeForResourcePath('/assets/.css'), 'application/octet-stream');
+
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+  const cssBytes = new TextEncoder().encode('body { color: red; }');
+  const files = new Map([
+    ['/workspace/img/logo.png', pngBytes],
+    ['/workspace/app.css', cssBytes]
+  ]);
+  const html = '<link rel=stylesheet href=app.css/><img src=img/logo.png/>';
+  const res = await inlineHTMLFileResources(html, '/workspace/sub/..', async (path) => files.get(path));
+  assert.equal(res.loaded, 2);
+  assert.equal(res.missing, 0);
+  assert.ok(res.html.includes('<style>\nbody { color: red; }\n</style>'), res.html);
+  assert.ok(res.html.includes('<img src="data:image/png;base64,iVBORw=="/>'), res.html);
 });
