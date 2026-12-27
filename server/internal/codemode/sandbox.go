@@ -276,6 +276,11 @@ func (r *sandboxRun) addPlanItem(req WriteRequest) (map[string]any, string, stri
 }
 
 func (r *sandboxRun) preparePlan(summary string) (map[string]any, string, string) {
+	if r.exec.planHook == nil {
+		code, msg := "plan_not_allowed", "write plans are not enabled for this session"
+		r.recordError("plan.prepare", code, msg)
+		return nil, code, msg
+	}
 	r.planMu.Lock()
 	if r.planPrepared {
 		r.planMu.Unlock()
@@ -289,24 +294,15 @@ func (r *sandboxRun) preparePlan(summary string) (map[string]any, string, string
 		r.recordError("plan.prepare", code, msg)
 		return nil, code, msg
 	}
+	if err := r.acquireWriteAndCallSlots(); err != nil {
+		r.planMu.Unlock()
+		code, msg := sanitizeError(err)
+		r.recordError("plan.prepare", code, msg)
+		return nil, code, msg
+	}
 	r.planPrepared = true
 	items := append([]WriteRequest(nil), r.planItems...)
 	r.planMu.Unlock()
-	if err := r.acquireWriteSlot(); err != nil {
-		code, msg := sanitizeError(err)
-		r.recordError("plan.prepare", code, msg)
-		return nil, code, msg
-	}
-	if r.exec.planHook == nil {
-		code, msg := "plan_not_allowed", "write plans are not enabled for this session"
-		r.recordError("plan.prepare", code, msg)
-		return nil, code, msg
-	}
-	if err := r.acquireCallSlot(); err != nil {
-		code, msg := sanitizeError(err)
-		r.recordError("plan.prepare", code, msg)
-		return nil, code, msg
-	}
 	result, err := r.exec.planHook.HandlePlan(r.ctx, NewPlanRequest(summary, items))
 	if err != nil {
 		code, msg := sanitizeError(err)
@@ -382,6 +378,17 @@ func (r *sandboxRun) acquireWriteSlot() error {
 			return nil
 		}
 	}
+}
+
+func (r *sandboxRun) acquireWriteAndCallSlots() error {
+	if err := r.acquireWriteSlot(); err != nil {
+		return err
+	}
+	if err := r.acquireCallSlot(); err != nil {
+		r.writesUsed.Add(-1)
+		return err
+	}
+	return nil
 }
 
 func sanitizePublicText(s, fallback string, maxRunes int) string {
@@ -469,11 +476,6 @@ func (r *sandboxRun) invokeRead(name string, params map[string]any) (any, string
 		r.recordError(tool, code, msg)
 		return nil, code, msg
 	}
-	if err := r.acquireCallSlot(); err != nil {
-		code, msg := sanitizeError(err)
-		r.recordError(tool, code, msg)
-		return nil, code, msg
-	}
 	if r.exec.caller == nil {
 		code, msg := "unavailable", "tool caller is unavailable"
 		r.recordError(tool, code, msg)
@@ -483,6 +485,11 @@ func (r *sandboxRun) invokeRead(name string, params map[string]any) (any, string
 	argsJSON, err := marshalArgsObject(params)
 	if err != nil {
 		code, msg := "invalid_params", "failed to encode tool arguments"
+		r.recordError(tool, code, msg)
+		return nil, code, msg
+	}
+	if err := r.acquireCallSlot(); err != nil {
+		code, msg := sanitizeError(err)
 		r.recordError(tool, code, msg)
 		return nil, code, msg
 	}
@@ -531,16 +538,6 @@ func (r *sandboxRun) invokeWrite(name string, params map[string]any, reason stri
 	}
 	r.writeMu.Lock()
 	defer r.writeMu.Unlock()
-	if err := r.acquireWriteSlot(); err != nil {
-		code, msg := sanitizeError(err)
-		r.recordError(tool, code, msg)
-		return nil, code, msg
-	}
-	if err := r.acquireCallSlot(); err != nil {
-		code, msg := sanitizeError(err)
-		r.recordError(tool, code, msg)
-		return nil, code, msg
-	}
 
 	argsJSON, err := marshalArgsObject(params)
 	if err != nil {
@@ -556,6 +553,11 @@ func (r *sandboxRun) invokeWrite(name string, params map[string]any, reason stri
 	key := tool + "\x00" + string(argsJSON)
 	if _, seen := r.writeIntents[key]; seen {
 		code, msg := "duplicate_write", "the write has already been requested in this script"
+		r.recordError(tool, code, msg)
+		return nil, code, msg
+	}
+	if err := r.acquireWriteAndCallSlots(); err != nil {
+		code, msg := sanitizeError(err)
 		r.recordError(tool, code, msg)
 		return nil, code, msg
 	}
