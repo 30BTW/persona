@@ -7,9 +7,12 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"pgregory.net/rapid"
 )
 
 // v2 builds a version 2 header: command (0 LOCAL, 1 PROXY), family/transport byte, then payload.
@@ -83,6 +86,12 @@ func TestReadHeaderRejects(t *testing.T) {
 		{"TLS", []byte("\x16\x03\x01\x02\x00"), ErrNoHeader},
 		{"HTTP", []byte("GET / HTTP/1.1\r\n"), ErrNoHeader},
 		{"HTTP starting with P", []byte("POST / HTTP/1.1\r\n"), ErrNoHeader},
+		{"short line starting with P", []byte("PING\n"), ErrNoHeader},
+		{"short CRLF line starting with P", []byte("P\r\n"), ErrNoHeader},
+		{"short PUT line", []byte("PUT\r\n"), ErrNoHeader},
+		{"short non-PROXY EOF", []byte("PONG"), ErrNoHeader},
+		{"PROXY without trailing space", []byte("PROXY\r\n"), ErrNoHeader},
+		{"v1 truncated signature", []byte("PROX"), io.ErrUnexpectedEOF},
 		{"stray CR", []byte("\r\nGET / HTTP/1.1\r\n\r\n"), ErrNoHeader},
 		{"empty", nil, io.ErrUnexpectedEOF},
 		{"v1 truncated", []byte("PROXY TCP4 203.0.113.7 192.0.2.10 1"), io.ErrUnexpectedEOF},
@@ -93,6 +102,9 @@ func TestReadHeaderRejects(t *testing.T) {
 		{"v1 TCP6 with IPv4", []byte("PROXY TCP6 203.0.113.7 192.0.2.10 1 2\r\n"), ErrMalformed},
 		{"v1 zone", []byte("PROXY TCP6 fe80::1%eth0 2001:db8::10 1 2\r\n"), ErrMalformed},
 		{"v1 port out of range", []byte("PROXY TCP4 203.0.113.7 192.0.2.10 65536 2\r\n"), ErrMalformed},
+		{"v1 leading zero src port", []byte("PROXY TCP4 203.0.113.7 192.0.2.10 080 443\r\n"), ErrMalformed},
+		{"v1 leading zero dst port", []byte("PROXY TCP4 203.0.113.7 192.0.2.10 80 00443\r\n"), ErrMalformed},
+		{"v1 double zero port", []byte("PROXY TCP4 203.0.113.7 192.0.2.10 00 443\r\n"), ErrMalformed},
 		{"v1 signed port", []byte("PROXY TCP4 203.0.113.7 192.0.2.10 +1 2\r\n"), ErrMalformed},
 		{"v1 double space", []byte("PROXY TCP4  203.0.113.7 192.0.2.10 1 2\r\n"), ErrMalformed},
 		{"v1 missing port", []byte("PROXY TCP4 203.0.113.7 192.0.2.10 1\r\n"), ErrMalformed},
@@ -191,4 +203,36 @@ func TestAppendV2RoundTrips(t *testing.T) {
 	if err != nil || !h.Local {
 		t.Fatalf("no addresses: %+v %v, want LOCAL", h, err)
 	}
+}
+
+func TestRapidReadV1PrefixAndPorts(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		// Any non-PROXY input starting with 'P' (even shorter than 6 bytes or ending in '\n')
+		// must fail fast with ErrNoHeader, never ErrMalformed or UnexpectedEOF.
+		tail := rapid.SliceOfN(rapid.Byte(), 1, 10).Draw(rt, "tail")
+		raw := append([]byte{'P'}, tail...)
+		if !bytes.HasPrefix(raw, []byte("PROXY ")) && !bytes.HasPrefix([]byte("PROXY "), raw) {
+			_, err := Read(bufio.NewReader(bytes.NewReader(raw)))
+			if !errors.Is(err, ErrNoHeader) {
+				rt.Fatalf("Read(%q) = %v, want ErrNoHeader", raw, err)
+			}
+		}
+
+		// Leading-zero v1 ports must be rejected while canonical decimal ports (including 0) pass.
+		sp := rapid.Uint16().Draw(rt, "sp")
+		dp := rapid.Uint16().Draw(rt, "dp")
+		validLine := []byte("PROXY TCP4 203.0.113.7 192.0.2.10 " + strconv.Itoa(int(sp)) + " " + strconv.Itoa(int(dp)) + "\r\n")
+		got, err := Read(bufio.NewReader(bytes.NewReader(validLine)))
+		if err != nil || got.Source.Port() != sp || got.Destination.Port() != dp {
+			rt.Fatalf("Read(%q) = %+v, %v", validLine, got, err)
+		}
+		badSrc := []byte("PROXY TCP4 203.0.113.7 192.0.2.10 0" + strconv.Itoa(int(sp)) + " " + strconv.Itoa(int(dp)) + "\r\n")
+		if _, err := Read(bufio.NewReader(bytes.NewReader(badSrc))); !errors.Is(err, ErrMalformed) {
+			rt.Fatalf("Read(%q) = %v, want ErrMalformed", badSrc, err)
+		}
+		badDst := []byte("PROXY TCP4 203.0.113.7 192.0.2.10 " + strconv.Itoa(int(sp)) + " 0" + strconv.Itoa(int(dp)) + "\r\n")
+		if _, err := Read(bufio.NewReader(bytes.NewReader(badDst))); !errors.Is(err, ErrMalformed) {
+			rt.Fatalf("Read(%q) = %v, want ErrMalformed", badDst, err)
+		}
+	})
 }

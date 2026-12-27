@@ -65,10 +65,12 @@ func readErr(err error) error {
 	return fmt.Errorf("proxyproto: reading the header: %w", err)
 }
 
+const v1Signature = "PROXY "
+
 func readV1(r *bufio.Reader) (Header, error) {
 	// Inspect only buffered bytes so a complete short header never waits for payload.
 	p, _ := r.Peek(min(r.Buffered(), V1MaxLen))
-	if bytes.HasPrefix(p, []byte("PROXY ")) {
+	if bytes.HasPrefix(p, []byte(v1Signature)) {
 		if i := bytes.IndexByte(p, '\n'); i >= 0 {
 			h, err := parseV1(p[:i+1])
 			_, _ = r.Discard(i + 1)
@@ -82,7 +84,7 @@ func readV1(r *bufio.Reader) (Header, error) {
 			return Header{}, readErr(err)
 		}
 		line[i] = b
-		if i == 5 && string(line[:6]) != "PROXY " {
+		if i < len(v1Signature) && b != v1Signature[i] {
 			return Header{}, ErrNoHeader
 		}
 		if b == '\n' {
@@ -117,7 +119,7 @@ func parseV1(line []byte) (Header, error) {
 }
 
 func decimal(p []byte, maxValue int) (uint16, bool) {
-	if len(p) == 0 || len(p) > 5 {
+	if len(p) == 0 || len(p) > 5 || len(p) > 1 && p[0] == '0' {
 		return 0, false
 	}
 	n := 0
