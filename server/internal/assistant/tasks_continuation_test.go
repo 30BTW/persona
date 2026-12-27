@@ -516,22 +516,38 @@ func failedWritableCodexContinuation(t *testing.T, e *threadEnv) (string, string
 	return id, original.ID, plan
 }
 
-func TestContinuationRetryAdoptsConfirmedSession(t *testing.T) {
-	e := newThreadEnv(t, nil)
-	id, _, _ := failedWritableCodexContinuation(t, e)
-	e.sessions("box", proto.Session{SessionID: "late", Agent: "codex", Status: proto.StatusWorking})
-	e.f.answerNode(proto.MethodStartStatus, func(string, json.RawMessage) (any, error) {
-		return proto.StartStatus{State: proto.StartStatusStarted, SessionID: "late"}, nil
-	})
-	before := len(e.f.started())
-	_, err := e.s.retryTask(t.Context(), id)
-	mustDo(t, err)
-	todo := todoNow(e.s, id)
-	if len(e.f.started()) != before || len(todo.Agents) != 2 || todo.Agents[0].active() || !todo.Agents[1].active() || todo.Agents[1].SessionID != "late" {
-		t.Fatalf("expected a single adopted replacement: %+v", todo.Agents)
-	}
-	if h := e.s.latestTodoContextHandoff(t.Context(), id); h == nil || h.DeliveryStatus != handoffDeliveryAccepted || h.TargetSession.String() != "late" {
-		t.Fatalf("adoption was not recorded: %+v", h)
+// The failed continuation's start had opened session late, which the node knows by the handoff's id. A retry adopts it
+// while it runs, and once it has stopped starts one Agent under a fresh op id. Either replaces the predecessor.
+func TestContinuationRetryAdoptsOrReplacesConfirmedSession(t *testing.T) {
+	for _, late := range []proto.Session{
+		{SessionID: "late", Agent: "codex", Status: proto.StatusWorking},
+		{SessionID: "late", Agent: "codex", Status: proto.StatusOffline, Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true}},
+	} {
+		e := newThreadEnv(t, nil)
+		id, _, _ := failedWritableCodexContinuation(t, e)
+		before, handoff := len(e.f.started()), e.s.latestTodoContextHandoff(t.Context(), id)
+		e.sessions("box", late)
+		e.f.answerNode(proto.MethodStartStatus, func(_ string, raw json.RawMessage) (any, error) {
+			if !strings.Contains(string(raw), string(handoff.ID)) {
+				return proto.StartStatus{State: proto.StartStatusUnknown}, nil
+			}
+			return proto.StartStatus{State: proto.StartStatusStarted, SessionID: "late"}, nil
+		})
+		_, err := e.s.retryTask(t.Context(), id)
+		mustDo(t, err)
+		queueSettle(t, e.s)
+		todo, starts := todoNow(e.s, id), e.f.started()[before:]
+		if len(todo.Agents) != 2 || todo.Agents[0].active() || !todo.Agents[1].active() {
+			t.Fatalf("%s: expected a single replacement: %+v", late.Status, todo.Agents)
+		}
+		target, adopt := todo.Agents[1].SessionID, late.Status == proto.StatusWorking
+		if adopt != (target == "late") || adopt && len(starts) != 0 ||
+			!adopt && (len(starts) != 1 || starts[0]["op_id"] == nil || starts[0]["op_id"] == string(handoff.ID)) {
+			t.Fatalf("%s: replacement %s after starts %v; the handoff is %s", late.Status, target, starts, handoff.ID)
+		}
+		if h := e.s.latestTodoContextHandoff(t.Context(), id); h == nil || h.DeliveryStatus != handoffDeliveryAccepted || h.TargetSession.String() != target {
+			t.Fatalf("%s: the replacement was not recorded: %+v", late.Status, h)
+		}
 	}
 }
 
