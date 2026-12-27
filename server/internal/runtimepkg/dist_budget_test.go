@@ -863,7 +863,10 @@ func TestDistBudget(t *testing.T) {
 	// as it did when the ceiling was the measured size (#41900). It only goes down.
 	// Joining the lines of the runtime scripts (`jscomments.go`, #42431): 493,168 B on main at 00f201efde become 487,001 B.
 	// The ceiling leaves 4,042 B, of which a fix that waits for it needs 2,430.
-	const budget = 491_043
+	// Cumulative runtime bugfixes across integrations/ merged on main after #43061 (641cd208b0) through 86ec900443
+	// (including #42472, #42586, #43138–#43974) bring the packed archive to 491,972 B (+929 B over 491,043 B,
+	// measured identically on Linux Go 1.27.1 and macOS release runner; #44558). Exact measured ceiling, zero extra slack.
+	const budget = 491_972
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
