@@ -20,9 +20,10 @@ var (
 // binding. Title is only a fallback when the foreground is not a shell, so a
 // stale "Claude Code" title left by an exited program cannot claim the pane.
 func detectClaude(snap agentexec.TerminalSnapshot) (agentexec.PaneClaim, bool) {
-	argv := snap.ForegroundArgv
-	argvClaude := host.IsClaudeCmd(argv) || claudeCLIPathArgv(argv)
-	argvID := claudeSessionID(argv)
+	cmd := unwrapEnvArgv(snap.ForegroundArgv)
+	hostClaude := len(cmd) > 0 && !(isJSInterpreter(argvBase(cmd[0])) && len(cmd) > 1 && strings.HasPrefix(cmd[1], "-")) && host.IsClaudeCmd(cmd)
+	argvClaude := hostClaude || claudeCLIPathArgv(cmd)
+	argvID := claudeSessionID(cmd)
 	envID := ""
 	if id := snap.Env["CLAUDE_CODE_SESSION_ID"]; validSessionID(id) {
 		envID = id
@@ -52,7 +53,7 @@ func detectClaude(snap agentexec.TerminalSnapshot) (agentexec.PaneClaim, bool) {
 		ev := []agentexec.ClaimEvidence{{Kind: agentexec.EvidenceEnv, Detail: "Claude environment marker"}}
 		return claim(snap.Ref, claudeAdapter, agentexec.SessionID(envID), agentexec.ConfidenceMedium, ev...), true
 	}
-	if titleClaude && hasNonShellForeground(argv) {
+	if titleClaude && hasNonShellForeground(cmd) {
 		return claim(snap.Ref, claudeAdapter, "", agentexec.ConfidenceLow,
 			agentexec.ClaimEvidence{Kind: agentexec.EvidenceTitle, Detail: "default Claude Code title"}), true
 	}
@@ -67,28 +68,16 @@ func detectClaude(snap agentexec.TerminalSnapshot) (agentexec.PaneClaim, bool) {
 // wrapper. A "claude" token anywhere else is an argument to another program
 // (`vim claude`, `codex exec claude`) and must never identify Claude Code.
 func claudeCLIPathArgv(argv []string) bool {
-	if len(argv) == 0 {
+	cmd := unwrapEnvArgv(argv)
+	if len(cmd) == 0 {
 		return false
 	}
-	if isClaudeCLIProgramToken(argv[0]) {
+	if isClaudeCLIProgramToken(cmd[0]) {
 		return true
 	}
-	if isJSInterpreter(argvBase(argv[0])) {
-		if idx := jsScriptIndex(argv); idx > 0 && isClaudeCLIProgramToken(argv[idx]) {
+	if isJSInterpreter(argvBase(cmd[0])) {
+		if idx := jsScriptIndex(cmd); idx > 0 && isClaudeCLIProgramToken(cmd[idx]) {
 			return true
-		}
-	}
-	if argvBase(argv[0]) == "env" {
-		if idx := envCommandIndex(argv); idx >= 0 {
-			if isClaudeCLIProgramToken(argv[idx]) {
-				return true
-			}
-			if isJSInterpreter(argvBase(argv[idx])) {
-				rest := argv[idx:]
-				if j := jsScriptIndex(rest); j > 0 && isClaudeCLIProgramToken(rest[j]) {
-					return true
-				}
-			}
 		}
 	}
 	return false
@@ -119,6 +108,20 @@ func isJSInterpreter(base string) bool {
 	}
 }
 
+// unwrapEnvArgv strips one or more leading POSIX env(1) wrappers, returning the
+// inner command slice or nil if an env wrapper has no command after its flags.
+func unwrapEnvArgv(argv []string) []string {
+	cmd := argv
+	for len(cmd) > 0 && argvBase(cmd[0]) == "env" {
+		idx := envCommandIndex(cmd)
+		if idx <= 0 || idx >= len(cmd) {
+			return nil
+		}
+		cmd = cmd[idx:]
+	}
+	return cmd
+}
+
 // envCommandIndex returns the index of the command `env` executes after its
 // options and NAME=VALUE assignments, or -1 when no command follows. It only
 // skips the small, stable env(1) option grammar; unknown options are treated as
@@ -136,7 +139,11 @@ func envCommandIndex(argv []string) int {
 			}
 			return i
 		}
-		if strings.HasPrefix(a, "-") && a != "-" {
+		if a == "-" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
 			if _, _, hasInline := strings.Cut(a, "="); !hasInline && envOptionTakesValue(a) {
 				i += 2 // option plus its separate value
 				continue
@@ -234,9 +241,9 @@ func isClaudeTitle(title string) bool {
 // family literal, so it corroborates an identified claim rather than naming the
 // family alone.
 func detectCodex(snap agentexec.TerminalSnapshot) (agentexec.PaneClaim, bool) {
-	argv := snap.ForegroundArgv
-	argvCodex := codexArgv(argv)
-	resumeID := codexResumeID(argv)
+	cmd := unwrapEnvArgv(snap.ForegroundArgv)
+	argvCodex := codexArgv(cmd)
+	resumeID := codexResumeID(cmd)
 	envID := ""
 	if id := snap.Env["CODEX_THREAD_ID"]; validSessionID(id) {
 		envID = id
@@ -277,25 +284,26 @@ func detectCodex(snap agentexec.TerminalSnapshot) (agentexec.PaneClaim, bool) {
 // heavier discovery package. Shell wrappers (`sh -c`, `ssh host codex`) are
 // intentionally not unwrapped, matching the established negatives.
 func codexArgv(argv []string) bool {
-	if len(argv) == 0 {
+	cmd := unwrapEnvArgv(argv)
+	if len(cmd) == 0 {
 		return false
 	}
-	if host.AgentOfCmd(argv) == "codex" {
+	if !(isJSInterpreter(argvBase(cmd[0])) && len(cmd) > 1 && strings.HasPrefix(cmd[1], "-")) && host.AgentOfCmd(cmd) == "codex" {
 		return true
 	}
-	b := argvBase(argv[0])
+	b := argvBase(cmd[0])
 	if b == "codex" {
 		return true
 	}
-	if strings.ContainsAny(argv[0], "/\\") && (strings.HasPrefix(b, "codex-") || strings.HasPrefix(b, "codex_")) {
+	if strings.ContainsAny(cmd[0], "/\\") && (strings.HasPrefix(b, "codex-") || strings.HasPrefix(b, "codex_")) {
 		return true
 	}
 	switch b {
 	case "node", "nodejs", "bun":
-		if idx := jsScriptIndex(argv); idx > 0 {
-			sb := argvBase(argv[idx])
+		if idx := jsScriptIndex(cmd); idx > 0 {
+			sb := argvBase(cmd[idx])
 			if sb == "codex" || sb == "codex.js" || sb == "codex.mjs" || sb == "codex.cjs" ||
-				strings.Contains(strings.ToLower(strings.ReplaceAll(argv[idx], "\\", "/")), "/codex/") {
+				strings.Contains(strings.ToLower(strings.ReplaceAll(cmd[idx], "\\", "/")), "/codex/") {
 				return true
 			}
 		}
@@ -311,7 +319,8 @@ func jsScriptIndex(argv []string) int {
 		"-r": true, "--require": true, "--import": true, "--loader": true,
 		"--experimental-loader": true, "-C": true, "--conditions": true,
 		"--env-file": true, "--env-file-if-exists": true, "--title": true,
-		"--max-old-space-size": true, "--eval": true, "--print": true,
+		"--max-old-space-size": true, "--input-type": true, "--preload": true,
+		"--eval": true, "--print": true,
 	}
 	for i := 1; i < len(argv); i++ {
 		a := argv[i]
@@ -322,8 +331,7 @@ func jsScriptIndex(argv []string) int {
 			return -1
 		}
 		if strings.HasPrefix(a, "-") {
-			if a == "-e" || a == "--eval" || a == "-p" || a == "--print" || a == "-c" || a == "--check" ||
-				strings.HasPrefix(a, "--eval=") || strings.HasPrefix(a, "--print=") {
+			if isJSInlineEvalFlag(a) {
 				return -1
 			}
 			if !strings.Contains(a, "=") && runtimeFlagsValue[a] && i+1 < len(argv) {
@@ -334,6 +342,28 @@ func jsScriptIndex(argv []string) int {
 		return i
 	}
 	return -1
+}
+
+func isJSInlineEvalFlag(a string) bool {
+	if a == "--eval" || a == "--print" || a == "--check" ||
+		strings.HasPrefix(a, "--eval=") || strings.HasPrefix(a, "--print=") {
+		return true
+	}
+	if len(a) < 2 || a[0] != '-' || a[1] == '-' {
+		return false
+	}
+	short, _, _ := strings.Cut(a[1:], "=")
+	if short == "" {
+		return false
+	}
+	for i := 0; i < len(short); i++ {
+		switch short[i] {
+		case 'e', 'p', 'c':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // codexResumeID extracts the real codex resume form (`codex resume <thread>`,
@@ -352,6 +382,10 @@ func codexResumeID(argv []string) string {
 			return argv[i+1]
 		case a == "--thread" && i+1 < len(argv) && validSessionID(argv[i+1]):
 			return argv[i+1]
+		case strings.HasPrefix(a, "--thread="):
+			if v := strings.TrimPrefix(a, "--thread="); validSessionID(v) {
+				return v
+			}
 		case a == "--resume" && i+1 < len(argv) && validSessionID(argv[i+1]):
 			return argv[i+1]
 		case strings.HasPrefix(a, "--resume="):
@@ -374,9 +408,9 @@ func codexTitleNamed(title string) bool {
 // companion server and is flagged SharedWriter so the arbitrator refuses to
 // bind it to one terminal without an exclusive conversation argv.
 func detectAgy(snap agentexec.TerminalSnapshot) (agentexec.PaneClaim, bool) {
-	argv := snap.ForegroundArgv
-	isAgy := len(argv) > 0 && argvBase(argv[0]) == "agy"
-	convArg := agyConversationID(argv)
+	cmd := unwrapEnvArgv(snap.ForegroundArgv)
+	isAgy := len(cmd) > 0 && argvBase(cmd[0]) == "agy"
+	convArg := agyConversationID(cmd)
 	envConv := ""
 	if id := snap.Env["ANTIGRAVITY_CONVERSATION_ID"]; validUUID(id) {
 		envConv = id
@@ -386,7 +420,7 @@ func detectAgy(snap agentexec.TerminalSnapshot) (agentexec.PaneClaim, bool) {
 	// ACP parsing scans argument positions for "acp", so it must only run when
 	// the executable itself is agy; otherwise `vim acp` or `codex ... acp` would
 	// be misread as the shared Agy ACP writer.
-	if isAgy && agyArgvIsACP(argv) {
+	if isAgy && agyArgvIsACP(cmd) {
 		// Shared companion writer: never a single-pane claim on its own.
 		c := claim(snap.Ref, agyAdapter, agentexec.SessionID(firstNonEmpty(convArg, envConv)),
 			agentexec.ConfidenceHigh,
@@ -429,6 +463,12 @@ func agyConversationID(argv []string) string {
 			return v
 		}
 		if v, ok := strings.CutPrefix(a, "-r="); ok && validUUID(v) {
+			return v
+		}
+		if v, ok := strings.CutPrefix(a, "--resume="); ok && validUUID(v) {
+			return v
+		}
+		if v, ok := strings.CutPrefix(a, "-resume="); ok && validUUID(v) {
 			return v
 		}
 		switch a {
