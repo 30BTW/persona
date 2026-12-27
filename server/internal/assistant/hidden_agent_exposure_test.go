@@ -5,7 +5,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -188,18 +187,9 @@ func TestHiddenDirectoryColdSupervision(t *testing.T) {
 	}
 }
 
-type visibilityTodoReadFailure struct{}
-
-func (*visibilityTodoReadFailure) ListTodos(context.Context) ([]db.TodoRow, error) {
-	return nil, errors.New("task inventory unavailable")
-}
-
-// setStore binds the to-do state machine on a store with UseTodoState (#18538); this unreadable one has no database.
-func (*visibilityTodoReadFailure) UseTodoState(db.TodoStateMachine) {}
-
 func TestHiddenDirectoryKeepsUnknownSupervisionVisible(t *testing.T) {
 	ft := newFleetTest(t)
-	ft.s.setStore(func() Store { return overrideDB(nil, &visibilityTodoReadFailure{}) })
+	ft.s.setStore(func() Store { return newFailTodoLoadStore() })
 	if !ft.s.directorySessionSupervised("mac", "agent") {
 		t.Fatal("unreadable inventory must not hide potentially supervised work")
 	}
