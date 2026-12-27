@@ -2146,3 +2146,19 @@ A real sign-in attempt through ego lite ran into four walls in a row:
   day between two refusals would have lost the message at the second one. A stretch of refusals ends with a long pause.
 - A mark for "the owner was told" that is kept for a computer outlives the conversation it was told about, and hides the next
   problem. It is kept with the conversations that wait, and counts while one of them does.
+
+## Do not hold a message back for what only a new process can change
+
+A kept message waited for hours behind a Monitor, retried with back-off and refused each time. The conversation had
+supervised a to-do; closing it changed its role, the role is in the system prompt, and only a new process takes a new
+prompt. The node would not kill the Monitor, so it refused the message. Information categories in the process
+environment did the same.
+
+- For each value fixed at a process's start, decide what a message does while background tasks run. Refuse only what
+  must not reach the old process (a delivery for the new role, a security boundary). Deliver the rest, and replace the
+  process once it settled.
+- When a value must be current for safety, find a path that is read later than the process start. Bash commands source
+  `CLAUDE_ENV_FILE` each time, so a constant block there can read a file the node replaces. Use it only after the hook
+  confirmed the block, and leave the variable unset when the file is missing.
+- "Background tasks only" is not a stable state: each task that ends wakes a turn. A rule that lets a message in only
+  between turns still refuses many retries.

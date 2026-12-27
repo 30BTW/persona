@@ -1,8 +1,12 @@
 package assistant
 
 import (
+	"crypto/rand"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
@@ -67,4 +71,51 @@ func CategoriesStricter(haveValue string, haveKnown bool, wantValue string, want
 		}
 	}
 	return false
+}
+
+// categoriesFileMaxAge is when a file no process removed (a crash) is swept. Removing one still in use fails closed:
+// its commands then take the categories as unknown.
+const categoriesFileMaxAge = 30 * 24 * time.Hour
+
+// NewCategoriesFile makes the private file one Claude process's Bash commands read PERSONA_CATEGORIES from
+// (nodeclient.CategoriesFileEnv), under dataDir/run, and returns its path, or "" when it cannot be made.
+func NewCategoriesFile(dataDir, value string, known bool) string {
+	dir := filepath.Join(dataDir, "run", "assistant-categories")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ""
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > categoriesFileMaxAge {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+	path := filepath.Join(dir, rand.Text())
+	if WriteCategoriesFile(path, value, known) != nil {
+		return ""
+	}
+	return path
+}
+
+// WriteCategoriesFile replaces the categories in path as a whole. Unknown categories leave no file, so a command that
+// starts from then on has no PERSONA_CATEGORIES and takes them as unknown.
+func WriteCategoriesFile(path, value string, known bool) error {
+	if !known {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, []byte(value+"\n"), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// RemoveCategoriesFile removes the file of a process that ended; "" is a process without one.
+func RemoveCategoriesFile(path string) {
+	if path != "" {
+		_ = os.Remove(path)
+	}
 }

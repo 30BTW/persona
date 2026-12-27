@@ -1,4 +1,4 @@
-package node
+package assistant
 
 import (
 	"bytes"
@@ -10,24 +10,24 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// bgMarkerSet is every marker bgMatch looks for, as scanBackground tested them one by one before.
+// bgMarkerSet is every marker BackgroundMatch looks for, as ScanBackground tested them one by one before.
 func bgMarkerSet() [][]byte {
-	return slices.Concat(bgMarkers, transcript.GoalMarkers, transcript.UltracodeMarkers, transcript.PlanMarkers)
+	return slices.Concat(BackgroundMarkers, transcript.GoalMarkers, transcript.UltracodeMarkers, transcript.PlanMarkers)
 }
 
 // The one-pass matcher says what testing each marker in turn says: on every line of the transcript samples, on each
 // marker alone, inside other text and cut short by a byte, and where markers overlap or share a start.
 func TestBGMatchSameAsContainsAny(t *testing.T) {
-	markers, m := bgMarkerSet(), bgMatch()
+	markers, m := bgMarkerSet(), BackgroundMatch()
 	check := func(what string, line []byte) bool {
 		t.Helper()
-		want := containsAny(line, markers)
+		want := ContainsAny(line, markers)
 		if got := m.Match(line); got != want {
-			t.Fatalf("%s: match %v, containsAny %v on %.200q", what, got, want, line)
+			t.Fatalf("%s: match %v, ContainsAny %v on %.200q", what, got, want, line)
 		}
 		return want
 	}
-	files, err := filepath.Glob(filepath.Join("..", "transcript", "testdata", "*.jsonl"))
+	files, err := filepath.Glob(filepath.Join("..", "..", "transcript", "testdata", "*.jsonl"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no transcript samples: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestBGMatchSameAsContainsAny(t *testing.T) {
 	}
 }
 
-// FuzzBGMatch: on any line the matcher agrees with containsAny over all the markers.
+// FuzzBGMatch: on any line the matcher agrees with ContainsAny over all the markers.
 func FuzzBGMatch(f *testing.F) {
 	markers := bgMarkerSet()
 	for _, k := range markers {
@@ -68,8 +68,8 @@ func FuzzBGMatch(f *testing.F) {
 	}
 	f.Add([]byte(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"TaskCreate","input":{}}]}}`))
 	f.Fuzz(func(t *testing.T, line []byte) {
-		if got, want := bgMatch().Match(line), containsAny(line, markers); got != want {
-			t.Fatalf("match %v, containsAny %v on %q", got, want, line)
+		if got, want := BackgroundMatch().Match(line), ContainsAny(line, markers); got != want {
+			t.Fatalf("match %v, ContainsAny %v on %q", got, want, line)
 		}
 	})
 }
@@ -78,14 +78,14 @@ func FuzzBGMatch(f *testing.F) {
 // the 30 markers; 256 columns would be 406,528). The bound is that plus 3%: a new marker that needs more says so here.
 func TestBGMatchTableIsCompact(t *testing.T) {
 	const most = 68_697
-	if b := bgMatch().TableBytes(); b > most {
+	if b := BackgroundMatch().TableBytes(); b > most {
 		t.Fatalf("the table takes %d bytes, want at most %d", b, most)
 	}
 }
 
 // BenchmarkBGMatch is the per-line marker test of a node's first scan, over the transcript samples' lines.
 func BenchmarkBGMatch(b *testing.B) {
-	files, _ := filepath.Glob(filepath.Join("..", "transcript", "testdata", "*.jsonl"))
+	files, _ := filepath.Glob(filepath.Join("..", "..", "transcript", "testdata", "*.jsonl"))
 	var lines [][]byte
 	size := 0
 	for _, f := range files {
@@ -100,7 +100,7 @@ func BenchmarkBGMatch(b *testing.B) {
 	for _, c := range []struct {
 		name  string
 		match func([]byte) bool
-	}{{"containsAny", func(l []byte) bool { return containsAny(l, markers) }}, {"matcher", bgMatch().Match}} {
+	}{{"ContainsAny", func(l []byte) bool { return ContainsAny(l, markers) }}, {"matcher", BackgroundMatch().Match}} {
 		b.Run(c.name, func(b *testing.B) {
 			b.SetBytes(int64(size))
 			for b.Loop() {

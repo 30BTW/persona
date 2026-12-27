@@ -528,7 +528,7 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	if toolSearch.env != "" {
 		startEnv = append(startEnv, toolSearchEnv+"="+toolSearch.env)
 	}
-	env := identity.Environment(withoutEnv(os.Environ(), []string{toolSearchEnv, categoriesEnv}), append(startEnv, compaction.env()...)...)
+	env := identity.Environment(withoutEnv(os.Environ(), []string{toolSearchEnv, categoriesEnv, categoriesFileEnv}), append(startEnv, compaction.env()...)...)
 	env = n.claudeProcessEnv(env, configDir)
 	if cacheProxy != nil {
 		env = identity.Environment(env,
@@ -542,7 +542,11 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	if !isolated {
 		gateEnv, releaseGates = n.assistantLarkEnv(cwd, id) // its addresses at the gate proxy go with the process
 	}
-	categories := categoriesFromEnv(gateEnv)
+	categories, categoriesFile := categoriesFromEnv(gateEnv), ""
+	if !isolated && !proto.IsExternalLauncher(launcher) {
+		categoriesFile = nodeassistant.NewCategoriesFile(n.dir, categories.value, categories.known)
+		gateEnv = append(gateEnv, categoriesFileEnv+"="+categoriesFile) // "" when it could not be made: a change needs a new process
+	}
 	cleanupMCP := func() {}
 	cleanupAdapter := func() {}
 	started := false
@@ -551,6 +555,7 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 			cleanupMCP()
 			cleanupAdapter()
 			releaseGates()
+			nodeassistant.RemoveCategoriesFile(categoriesFile)
 		}
 	}()
 	if runner != nil {
@@ -655,7 +660,7 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	// receive its ACK before the user's first input, just as for live changes.
 	p := &assistantProc{fixedEffort: fixedEffort, runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}),
 		stderrDone: make(chan struct{}), stdoutDone: nodekit.NewDoneOnce(), born: time.Now(), lastActive: time.Now(), mode: startMode, canBypass: startMode == proto.ModeBypass, model: processExecution, fingerprint: n.executionFingerprint(launcher, processExecution), procKey: procKey,
-		catalogDigest: catalog, noAskSkills: noAskSkills, noAsk: noAsk, personaMCPOnly: !legacyMCP, categories: categories, guest: guest, visitor: visitor, direct: compaction.direct, origin: procOrigin, compactIdleAt: compaction.idle(), declaredWindow: compaction.declared(),
+		catalogDigest: catalog, noAskSkills: noAskSkills, noAsk: noAsk, personaMCPOnly: !legacyMCP, categories: categories, categoriesFile: categoriesFile, guest: guest, visitor: visitor, direct: compaction.direct, origin: procOrigin, compactIdleAt: compaction.idle(), declaredWindow: compaction.declared(),
 		writeLaunchPolicy: writePolicy,
 		mcpRevision:       mounts.Revision,
 		round:             round.anchor != "" && !round.rewind, requireInit: round.anchor != "", toolSet: round.toolSet, toolSearch: toolSearch, endpoint: compaction.endpoint, tui: tui, inputJournal: inputJournal, tuiNote: tuiNote,
@@ -737,6 +742,7 @@ func (n *Node) watchClaudeExit(p *assistantProc, cmd *exec.Cmd, cacheProxy assis
 	cleanupMCP()
 	cleanupAdapter()
 	releaseGates()
+	nodeassistant.RemoveCategoriesFile(p.categoriesFile)
 	liveAssistants.Delete(p)
 	close(p.exited)
 	n.retireAuthority(true, p, false) // kept by a handover while its group was being swept

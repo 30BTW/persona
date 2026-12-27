@@ -28,7 +28,7 @@ import { runShortcut } from "../../../lib/shortcuts";
 import { openLink } from "../../../lib/links";
 import { closePanel, directoryPanelKey, getPanel, openPanel, preloadSidePanel, togglePanel, usePanel, useSidePanelHeader, type Panel } from "../../../lib/panel";
 import { usePhoneNavMode } from "../../../lib/phone-nav";
-import { backgroundPanelOf, isWorkflowsCommand, latestWorkflowRun, openBackgroundPanel, provideBackgroundChat, WORKFLOWS_COMMAND } from "../../../lib/background-panel";
+import { backgroundPanelOf, hasBackgroundWork, isWorkflowsCommand, latestWorkflowRun, openBackgroundPanel, provideBackgroundChat, toggleBackgroundPanel, WORKFLOWS_COMMAND } from "../../../lib/background-panel";
 import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../../lib/mesh";
 import { sidebarRail, sidebarShown, useLayout } from "../../../lib/layout";
 import { hasModes, isMuted, listedModesOf, nativeCodexModes, toggleMute } from "../../../lib/session-actions";
@@ -5708,6 +5708,14 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const overview = useMemo(() => showOverview
     ? { id: overviewId, open: overviewOpen, toggle: () => setOverviewOpen((open) => !open) }
     : undefined, [overviewId, overviewOpen, showOverview]);
+  // An Agent's Session overview lists its background work. An Assistant conversation has no overview: while it has such
+  // work, the button there opens the list of it in the side panel.
+  const backgroundNow = useNow(30_000, Boolean(assistant && session?.workflows?.length));
+  const backgroundOpen = Boolean(panelDrawn && backgroundPanelOf(panel, mid, sid));
+  const backgroundHere = Boolean(assistant && !embedded && session && (backgroundOpen || hasBackgroundWork(session, backgroundNow)));
+  const backgroundOverview = useMemo(() => backgroundHere
+    ? { background: true, open: backgroundOpen, toggle: () => toggleBackgroundPanel(mid, sid) }
+    : undefined, [backgroundHere, backgroundOpen, mid, sid]);
   // drawn from its first opening on, so that it closes with its motion too (SessionOverview)
   const [overviewMounted, setOverviewMounted] = useState(false);
   if (overview?.open && !overviewMounted) setOverviewMounted(true);
@@ -5895,7 +5903,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         locateTarget={locateTarget}
         starting={starting}
         interactions={interactions}
-        overview={overview}
+        overview={overview ?? backgroundOverview}
         title={title}
         direction={directionName !== undefined && !isMain && !notFound}
         freshAction={freshAction}
@@ -6897,7 +6905,8 @@ export const Header = memo(function Header({
   locateTarget?: SidebarLocateTarget | null;
   starting?: boolean;
   interactions?: Interaction[];
-  overview?: { id: string; open: boolean; toggle: () => void };
+  /** background: an Assistant conversation's list of background tasks in the side panel, in the overview's place. */
+  overview?: { id?: string; background?: boolean; open: boolean; toggle: () => void };
   title: string;
   machineName: string;
   assistant?: boolean;
@@ -7096,7 +7105,7 @@ export const Header = memo(function Header({
   const backToChat = () => {
     if (terminalVisible) onView?.("chat");
     if (panelVisible) closePanel();
-    if (overview?.open) overview.toggle();
+    if (overview?.open && !overview.background) overview.toggle();
   };
   const openSideTerminal = panelHeader.openTerminal;
   const openPanelTerminal = chrome && openSideTerminal && session && !showTerminal && !assistant && canShowTerminal(session)
@@ -7110,7 +7119,7 @@ export const Header = memo(function Header({
   // tabs (⌘J and ⋯ still switch the middle). Main Chat and Directions resume their own worker instead of the
   // shortcut's last panel, which can belong to another conversation.
   const workspaceEnabled = useWorkspaceLab();
-  const workspaceAgent = !chrome && Boolean(overview) && workspaceEnabled;
+  const workspaceAgent = !chrome && Boolean(overview && !overview.background) && workspaceEnabled;
   const workspace = workspaceAgent || Boolean(!chrome && assistant && placement && workspaceEnabled);
   const toWorkspace = (first: () => void) => ({
     label: t("chat-chatview.workspace"),
@@ -7186,7 +7195,7 @@ export const Header = memo(function Header({
   const othersNeed = others.some((s) => stateOf(s) === "needs_you");
   // the Agent's background work (#5421): the button shows while there is some, the loop mark while a /loop drives it
   const now = useNow(30_000, Boolean(session?.loop && !assistant));
-  const running = session && !assistant ? backgroundCount(session) : 0;
+  const running = session && overview ? backgroundCount(session) : 0;
   // a runtime's session renames where its node says it can (capabilities.rename, #6294), as Close goes by capabilities.close
   const canRename = Boolean(session && !main && !builtIn && sessionCanRename(session));
   const renamePrimaryTab = preferTab && Boolean(primaryTab);
@@ -7277,6 +7286,7 @@ export const Header = memo(function Header({
     offeredHeaderActions.push({
       id: CONVERSATION_SESSION_OVERVIEW,
       overviewTrigger: true,
+      ...(overview.background && { label: t("sidepanel.background"), icon: "activity" as const, transient: true, onIntent: preloadSidePanel }),
       active: showingSubagent,
       pressed: overview.open,
       checked: overview.open,

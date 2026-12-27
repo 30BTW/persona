@@ -198,6 +198,8 @@ export interface ChatHeaderAction extends HeaderMenuTrigger {
   attentionDot?: { title?: string; terminalWaits?: boolean };
   className?: string;
   overviewTrigger?: boolean;
+  /** Offered only at times: outside the toolbar's limit, so it never pushes a pinned button into More. */
+  transient?: boolean;
   ariaDescription?: string;
   ariaControls?: string;
   badgeCount?: number;
@@ -228,6 +230,8 @@ export interface ChatHeaderOfferedAction extends HeaderMenuTrigger {
   attentionDot?: { title?: string; terminalWaits?: boolean };
   className?: string;
   overviewTrigger?: boolean;
+  /** Offered only at times: outside the toolbar's limit, so it never pushes a pinned button into More. */
+  transient?: boolean;
   ariaDescription?: string;
   ariaControls?: string;
   badgeCount?: number;
@@ -365,17 +369,20 @@ export function resolveConversationHeaderPlacements(
     offeredById.set(item.id, toHeaderAction(item));
   }
   const bucket = projected?.[formFactor];
-  const applied = resolveRegionPlacements(
+  const resolve = (limit?: number) => resolveRegionPlacements(
     undefined,
     formFactor,
     releasedConversationHeaderSpec(BUNDLED_HEADER_ORDER, bundledHeaderVisibility, formFactor),
     {
-      resolvedRegion: bucket?.resolved,
-      bucket: bucket ? { region_id: region, entries: bucket.entries, limit: bucket.limit } : undefined,
+      resolvedRegion: bucket?.resolved && limit !== undefined ? { ...bucket.resolved, limit } : bucket?.resolved,
+      bucket: bucket ? { region_id: region, entries: bucket.entries, limit: limit ?? bucket.limit } : undefined,
       entriesPreFiltered: true,
       isAvailable: (id) => offeredById.has(id),
     },
   );
+  let applied = resolve();
+  const transient = [...offeredById].filter(([id, action]) => action.transient && applied.byId.get(id)?.visibility === "pinned").length;
+  if (transient && applied.limit) applied = resolve(applied.limit + transient);
 
   const toolbar: ChatHeaderAction[] = applied.pinned.map((id) => {
     const action = offeredById.get(id)!;

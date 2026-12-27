@@ -103,6 +103,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 			}
 			return nil, nil
 		case "Stop", "SessionStart", "UserPromptSubmit":
+			noteLiveCategories(req.CategoriesFile)
 			n.receipts.Boundary(in.HookEventName, sid, string(in.AgentID), in.Source, req.Resume)
 			if in.HookEventName == "SessionStart" && in.Source == "compact" && n.hooks.HasIdleCompact(sid) {
 				n.notifySessions()

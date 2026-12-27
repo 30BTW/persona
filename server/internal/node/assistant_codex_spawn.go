@@ -299,7 +299,7 @@ func (p codexSparePort) Lock(id string) func() { return p.n.assistantExec().Life
 type w123bCodexCommandDeps struct{ n *Node }
 
 func (d w123bCodexCommandDeps) BaseEnv() []string {
-	return withoutEnv(os.Environ(), []string{categoriesEnv})
+	return withoutEnv(os.Environ(), []string{categoriesEnv, categoriesFileEnv})
 }
 func (d w123bCodexCommandDeps) ClearEnv(env, clear []string) []string { return withoutEnv(env, clear) }
 func (d w123bCodexCommandDeps) NodeDir() string                       { return d.n.dir }

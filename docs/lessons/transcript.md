@@ -418,7 +418,7 @@ A view that fetches once per id cannot recover when the store puts the same id b
 
 ## The background scan never sees a long line (2026-11-13, #6003)
 
-- The node's background scan (`node/bgscan.go`) parses only lines of at most 64 KiB that name a marker: request blobs
+- The node's background scan (`node/assistant/background_scan.go`) parses only lines of at most 64 KiB that name a marker: request blobs
   repeat the whole conversation, markers included, and are 100–500 KB each. Lines over its 256 KiB buffer come in
   pieces and are skipped too. Anything the session list needs from that scan has to be readable from a short line.
 - A Workflow call carries its script inline (`input.script`), so the call is as long as the script: a 42 KB script

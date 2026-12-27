@@ -415,10 +415,13 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	}
 	openingPending := supportsPolicy && !noOwnerData && id != "" && known && (refreshed || prevFixed != effFixed || prevPolicy != policy || st.StyleInstructions != style || st.SystemPrompt != customPrompt)
 	revision := roleKnown && prompts.SameRolePolicyRevision(prevPolicy, policy, st.SupervisionRole, role)
-	canDefer := prevPolicy == policy || revision || (roleKnown && policy != "" && nodeassistant.FirstRegistrationBaseline(st.SupervisionRole, prevPolicy))
+	// An ordinary message goes in on the policy the runtime runs, also after the role changed; a supervision delivery for
+	// a new role waits for the current work.
+	ordinary := roleKnown && ctx.Value(supervisionDeliveryKey{}) != true
+	canDefer := prevPolicy == policy || revision || ordinary || (roleKnown && policy != "" && nodeassistant.FirstRegistrationBaseline(st.SupervisionRole, prevPolicy))
 	deferOpening := func() {
 		if prevPolicy != policy {
-			n.logf("assistant %s: %s", short(id), nodeassistant.DeferredPolicyNotice(revision, role))
+			n.logf("assistant %s: %s", short(id), nodeassistant.DeferredPolicyNotice(revision, st.SupervisionRole, role))
 		}
 		effFixed, policy, style, customPrompt = prevFixed, prevPolicy, st.StyleInstructions, st.SystemPrompt
 		nextOpening, openingPending, roleKnown = nil, false, false
@@ -1484,7 +1487,9 @@ func runtimePolicyRotates(rotating, carriesPolicy bool, sending, running string)
 // keeps credential leases, the phone outcome type and process preparation.
 type w123GateDeps struct{ n *Node }
 
-func (d w123GateDeps) BaseEnv() []string { return withoutEnv(os.Environ(), []string{categoriesEnv}) }
+func (d w123GateDeps) BaseEnv() []string {
+	return withoutEnv(os.Environ(), []string{categoriesEnv, categoriesFileEnv})
+}
 func (d w123GateDeps) PrepareCommand(cmd *exec.Cmd) {
 	killGroupOnCancel(cmd)
 	osproc.MSYSCmdLine(cmd)

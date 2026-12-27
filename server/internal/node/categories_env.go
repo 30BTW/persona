@@ -5,14 +5,18 @@ import (
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
 // The information categories of an assistant process's conversation (#13246, docs/extensions/extensions.md
 // "Assistant"): next to PERSONA_SPACE and PERSONA_TRACK_KIND, the process gets PERSONA_CATEGORIES. Pure normalization,
 // env extraction and strictness rules live in internal/node/assistant/categories.go; this file keeps only Node's lock
-// and per-session state map.
+// and per-session state map. An idle process restarts when its categories become stricter. A working Claude process whose
+// Bash commands read them live (updateLiveCategories) takes them in place, so background work never holds a message back;
+// any other one refuses the message.
 
-const categoriesEnv = nodeassistant.CategoriesEnv
+// categoriesEnv is the variable, and categoriesFileEnv the file a Claude process's Bash commands read it from.
+const categoriesEnv, categoriesFileEnv = nodeassistant.CategoriesEnv, nodeclient.CategoriesFileEnv
 
 // sessionCategoriesState is the last manager-attested categories state for one assistant conversation.
 type sessionCategoriesState struct {
@@ -83,6 +87,40 @@ func categoriesStricter(have, want sessionCategoriesState) bool {
 	return nodeassistant.CategoriesStricter(have.value, have.known, want.value, want.known)
 }
 
+// currentCategories is what commands p starts now get. It moves only for a process that reads them live.
+func (p *assistantProc) currentCategories() sessionCategoriesState {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.categories
+}
+
+// noteLiveCategories: the SessionStart hook of the process that owns file made its Bash commands read them from it.
+func noteLiveCategories(file string) {
+	liveAssistants.Range(func(k, _ any) bool {
+		if p := k.(*assistantProc); file != "" && p.categoriesFile == file {
+			p.mu.Lock()
+			p.categoriesLive = true
+			p.mu.Unlock()
+		}
+		return true
+	})
+}
+
+// updateLiveCategories gives the commands p starts from now on the categories its conversation has now, without a new
+// process, and reports whether they have them. False: p's commands do not read them live (an older hook, Codex, Windows).
+func (n *Node) updateLiveCategories(p *assistantProc, cwd string) bool {
+	n.mu.Lock()
+	want := n.processCategoriesLocked(cmp.Or(cwd, p.cwd), p.id)
+	n.mu.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.categoriesLive || want != p.categories && nodeassistant.WriteCategoriesFile(p.categoriesFile, want.value, want.known) != nil {
+		return false
+	}
+	p.categories = want
+	return true
+}
+
 func (n *Node) categoriesStale(p *assistantProc, cwd string) bool {
 	if p == nil || p.guest {
 		return false
@@ -90,19 +128,20 @@ func (n *Node) categoriesStale(p *assistantProc, cwd string) bool {
 	n.mu.Lock()
 	want := n.processCategoriesLocked(cmp.Or(cwd, p.cwd), p.id)
 	n.mu.Unlock()
-	return categoriesStricter(p.categories, want)
+	return categoriesStricter(p.currentCategories(), want)
 }
 
 func (n *Node) categoriesStaleSpareLocked(p *assistantProc) bool {
 	if p == nil || p.guest {
 		return false
 	}
-	return p.categories != n.processCategoriesLocked(p.cwd, "")
+	return p.currentCategories() != n.processCategoriesLocked(p.cwd, "")
 }
 
 func (n *Node) categoriesChangeWord(p *assistantProc, cwd string) string {
 	n.mu.Lock()
 	want := n.processCategoriesLocked(cmp.Or(cwd, p.cwd), p.id)
 	n.mu.Unlock()
-	return runtimeextras.CategoriesChangeWord(p.categories.value, p.categories.known, want.value, want.known, categoriesStricter(p.categories, want))
+	have := p.currentCategories()
+	return runtimeextras.CategoriesChangeWord(have.value, have.known, want.value, want.known, categoriesStricter(have, want))
 }
