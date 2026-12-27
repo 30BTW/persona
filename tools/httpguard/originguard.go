@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -21,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -1147,17 +1149,36 @@ type originGuardCORSState struct {
 	// false positives across mutually exclusive if/else branches.
 	credsTrue bool
 	wildcard  bool
+	// pathCond is the conjunction of branch-condition polarities enclosing the
+	// current path (key -> required truthiness). credsGuards/wildcardGuards are
+	// the pathCond snapshot under which each flag was written, so a later branch
+	// that contradicts a guard can discard that flag instead of pairing values
+	// set only on the opposite mutually exclusive path.
+	pathCond       map[string]bool
+	credsGuards    map[string]bool
+	wildcardGuards map[string]bool
 }
 
 func originGuardNewCORSState() *originGuardCORSState {
 	return &originGuardCORSState{
-		validated: map[string]bool{},
-		origins:   map[*ast.Object]string{},
-		hosts:     map[*ast.Object]string{},
-		headers:   map[*ast.Object]bool{},
-		requests:  map[*ast.Object]bool{},
-		writers:   map[*ast.Object]bool{},
+		validated:      map[string]bool{},
+		origins:        map[*ast.Object]string{},
+		hosts:          map[*ast.Object]string{},
+		headers:        map[*ast.Object]bool{},
+		requests:       map[*ast.Object]bool{},
+		writers:        map[*ast.Object]bool{},
+		pathCond:       map[string]bool{},
+		credsGuards:    map[string]bool{},
+		wildcardGuards: map[string]bool{},
 	}
+}
+
+func originGuardCloneBoolMap(in map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 func (s *originGuardCORSState) clone() *originGuardCORSState {
@@ -1182,7 +1203,120 @@ func (s *originGuardCORSState) clone() *originGuardCORSState {
 	}
 	c.credsTrue = s.credsTrue
 	c.wildcard = s.wildcard
+	c.pathCond = originGuardCloneBoolMap(s.pathCond)
+	c.credsGuards = originGuardCloneBoolMap(s.credsGuards)
+	c.wildcardGuards = originGuardCloneBoolMap(s.wildcardGuards)
 	return c
+}
+
+// enterCondition records the polarity of a branch condition on the current
+// path and drops header flags that were only established under a condition
+// contradictory to this one (for example creds set in `if cond` when entering
+// `if !cond`).
+func (s *originGuardCORSState) enterCondition(key string, polarity bool) {
+	if key == "" {
+		return
+	}
+	s.pathCond[key] = polarity
+	if s.guardsContradicted(s.credsGuards) {
+		s.credsTrue = false
+		s.credsGuards = map[string]bool{}
+	}
+	if s.guardsContradicted(s.wildcardGuards) {
+		s.wildcard = false
+		s.wildcardGuards = map[string]bool{}
+	}
+}
+
+func (s *originGuardCORSState) guardsContradicted(guards map[string]bool) bool {
+	for key, polarity := range guards {
+		if current, ok := s.pathCond[key]; ok && current != polarity {
+			return true
+		}
+	}
+	return false
+}
+
+// adoptFlags copies credential/wildcard facts from another state when this
+// state does not already carry them, retaining the source condition guards.
+func (s *originGuardCORSState) adoptFlags(from *originGuardCORSState) {
+	if !s.credsTrue && from.credsTrue {
+		s.credsTrue = true
+		s.credsGuards = originGuardCloneBoolMap(from.credsGuards)
+	}
+	if !s.wildcard && from.wildcard {
+		s.wildcard = true
+		s.wildcardGuards = originGuardCloneBoolMap(from.wildcardGuards)
+	}
+}
+
+// relaxGuards updates a flag's guards when it is written again on the current
+// path: the guards become the intersection with the enclosing branch
+// conditions. A write on an unguarded main path therefore clears a stale
+// branch polarity instead of carrying it forever.
+func originGuardRelaxGuards(guards, pathCond map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for key, polarity := range guards {
+		if current, ok := pathCond[key]; ok && current == polarity {
+			out[key] = polarity
+		}
+	}
+	return out
+}
+
+// invalidateConditionVariable drops condition keys that mention a reassigned
+// identifier. A condition variable rebound after a branch no longer denotes
+// the value the earlier guards were based on, so its polarity must not be
+// carried into later branches.
+func (s *originGuardCORSState) invalidateConditionVariable(name string) {
+	drop := func(m map[string]bool) {
+		for key := range m {
+			if originGuardKeyMentions(key, name) {
+				delete(m, key)
+			}
+		}
+	}
+	drop(s.pathCond)
+	drop(s.credsGuards)
+	drop(s.wildcardGuards)
+}
+
+func originGuardKeyMentions(key, name string) bool {
+	if key == name {
+		return true
+	}
+	pattern := `(?:^|[^A-Za-z0-9_])` + regexp.QuoteMeta(name) + `(?:[^A-Za-z0-9_]|$)`
+	matched, err := regexp.MatchString(pattern, key)
+	return err == nil && matched
+}
+
+// originGuardConditionPolarity canonicalizes an if/switch condition and returns
+// its key plus the polarity that holds when the branch is entered. A leading
+// logical not flips the polarity while sharing the same key.
+func originGuardConditionPolarity(expr ast.Expr) (string, bool) {
+	polarity := true
+	for {
+		switch e := expr.(type) {
+		case *ast.ParenExpr:
+			expr = e.X
+		case *ast.UnaryExpr:
+			if e.Op != token.NOT {
+				return originGuardCanonicalExpr(expr), true
+			}
+			polarity = !polarity
+			expr = e.X
+		default:
+			return originGuardCanonicalExpr(expr), polarity
+		}
+	}
+}
+
+func originGuardCanonicalExpr(expr ast.Expr) string {
+	var buf strings.Builder
+	if err := format.Node(&buf, token.NewFileSet(), expr); err != nil {
+		return ""
+	}
+	return buf.String()
 }
 
 // merge combines reachable branch states conservatively: a key is validated or
@@ -1220,15 +1354,70 @@ func (s *originGuardCORSState) merge(others ...*originGuardCORSState) *originGua
 				delete(merged.writers, k)
 			}
 		}
-		// These flags are OR-merged: a header write inside one branch is a real
-		// possibility once a later, unconditional complementary write is
-		// reached. Mutually exclusive if/else branches never see each other's
-		// writes because each clause is cloned, so pairing is only reported at
-		// a write site, and an OR-merged pair without a later write emits nothing.
-		merged.credsTrue = merged.credsTrue || o.credsTrue
-		merged.wildcard = merged.wildcard || o.wildcard
 	}
+	// Path polarity survives only when every reachable branch agrees on it,
+	// which drops a condition added by the if/else branches and restores the
+	// outer path context after the merge.
+	merged.pathCond = originGuardIntersectBoolMaps(originGuardAllStates(s, others...), func(st *originGuardCORSState) map[string]bool {
+		return st.pathCond
+	})
+	// A flag exists after the merge when any reachable branch set it; its
+	// guards are the condition keys common to every branch that set it, so a
+	// condition satisfied only on one branch keeps that polarity guard.
+	merged.credsTrue, merged.credsGuards = originGuardMergeCondFlag(s, others,
+		func(st *originGuardCORSState) bool { return st.credsTrue },
+		func(st *originGuardCORSState) map[string]bool { return st.credsGuards })
+	merged.wildcard, merged.wildcardGuards = originGuardMergeCondFlag(s, others,
+		func(st *originGuardCORSState) bool { return st.wildcard },
+		func(st *originGuardCORSState) map[string]bool { return st.wildcardGuards })
 	return merged
+}
+
+func originGuardAllStates(first *originGuardCORSState, rest ...*originGuardCORSState) []*originGuardCORSState {
+	return append([]*originGuardCORSState{first}, rest...)
+}
+
+// originGuardIntersectBoolMaps keeps only keys present with the same polarity
+// in every state's map.
+func originGuardIntersectBoolMaps(states []*originGuardCORSState, pick func(*originGuardCORSState) map[string]bool) map[string]bool {
+	out := originGuardCloneBoolMap(pick(states[0]))
+	for _, st := range states[1:] {
+		other := pick(st)
+		for key, value := range out {
+			if got, ok := other[key]; !ok || got != value {
+				delete(out, key)
+			}
+		}
+	}
+	return out
+}
+
+// originGuardMergeCondFlag OR-merges a header flag across reachable branches
+// and intersects the condition guards of the branches that set it.
+func originGuardMergeCondFlag(first *originGuardCORSState, rest []*originGuardCORSState,
+	present func(*originGuardCORSState) bool, guards func(*originGuardCORSState) map[string]bool) (bool, map[string]bool) {
+	var setting []*originGuardCORSState
+	if present(first) {
+		setting = append(setting, first)
+	}
+	for _, st := range rest {
+		if present(st) {
+			setting = append(setting, st)
+		}
+	}
+	if len(setting) == 0 {
+		return false, map[string]bool{}
+	}
+	merged := originGuardCloneBoolMap(guards(setting[0]))
+	for _, st := range setting[1:] {
+		other := guards(st)
+		for key, value := range merged {
+			if got, ok := other[key]; !ok || got != value {
+				delete(merged, key)
+			}
+		}
+	}
+	return true, merged
 }
 
 type originGuardCORSFn struct {
@@ -1333,7 +1522,14 @@ func (c *originGuardCORSFn) applyHeaderWrite(name string, value ast.Expr, state 
 	switch name {
 	case originGuardACAC:
 		if c.headerValueIsTrue(value) {
-			state.credsTrue = true
+			if !state.credsTrue {
+				state.credsTrue = true
+				state.credsGuards = originGuardCloneBoolMap(state.pathCond)
+			} else {
+				// A repeated write on the current path supersedes a stale
+				// branch polarity (e.g. an unconditional rewrite on main).
+				state.credsGuards = originGuardRelaxGuards(state.credsGuards, state.pathCond)
+			}
 			if state.wildcard {
 				c.a.add(pos, OriginGuardKindCORSWildcardCreds,
 					"Access-Control-Allow-Credentials=\"true\" is set together with Access-Control-Allow-Origin=\"*\"")
@@ -1422,6 +1618,30 @@ func (c *originGuardCORSFn) headerIndexWrite(stmt *ast.AssignStmt) (name string,
 	return "", nil, false
 }
 
+// originGuardLoopExits reports whether the loop body contains an unlabeled
+// break that exits this loop. Breaks nested inside another for/range/switch/
+// select are absorbed by that inner construct and do not count.
+func originGuardLoopExits(body *ast.BlockStmt) bool {
+	if body == nil {
+		return false
+	}
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+			// Skip the subtree: a break here targets the inner construct.
+			return false
+		case *ast.BranchStmt:
+			b := n.(*ast.BranchStmt)
+			if b.Tok == token.BREAK && b.Label == nil {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
 func (c *originGuardCORSFn) walkBlock(stmts []ast.Stmt, state *originGuardCORSState) (end *originGuardCORSState, terminates bool) {
 	cur := state
 	for _, stmt := range stmts {
@@ -1472,22 +1692,27 @@ func (c *originGuardCORSFn) walkStmt(stmt ast.Stmt, state *originGuardCORSState)
 		if s.Init != nil {
 			loopState, _ = c.walkStmt(s.Init, loopState)
 		}
-		bodyState := loopState.clone()
-		c.walkBlock(s.Body.List, bodyState)
-		if s.Post != nil {
-			c.walkStmt(s.Post, bodyState)
+		// Init runs once even when the condition is false (zero iterations), so
+		// its header writes are reachable after the loop.
+		state.adoptFlags(loopState)
+		bodyEnd, bodyTerm := c.walkBlock(s.Body.List, loopState.clone())
+		hasBreak := originGuardLoopExits(s.Body)
+		if !bodyTerm || hasBreak {
+			if !bodyTerm && s.Post != nil {
+				bodyEnd, _ = c.walkStmt(s.Post, bodyEnd)
+			}
+			// A normal fall-through or a break that exits this loop carries the
+			// body writes to the code after the loop.
+			state.adoptFlags(bodyEnd)
 		}
-		// Validation/proven keys stay isolated inside the loop, but credential
-		// and wildcard writes may be reachable after it, so OR them back to catch
-		// a later complementary header write.
-		state.credsTrue = state.credsTrue || bodyState.credsTrue
-		state.wildcard = state.wildcard || bodyState.wildcard
+		// If every body path terminates and no break exits this loop, only the
+		// zero-iteration path reaches afterwards and body writes did not run.
 		return state, false
 	case *ast.RangeStmt:
-		bodyState := state.clone()
-		c.walkBlock(s.Body.List, bodyState)
-		state.credsTrue = state.credsTrue || bodyState.credsTrue
-		state.wildcard = state.wildcard || bodyState.wildcard
+		bodyEnd, bodyTerm := c.walkBlock(s.Body.List, state.clone())
+		if !bodyTerm || originGuardLoopExits(s.Body) {
+			state.adoptFlags(bodyEnd)
+		}
 		return state, false
 	case *ast.SwitchStmt:
 		return c.handleSwitch(s.Body, state)
@@ -1529,7 +1754,9 @@ func (c *originGuardCORSFn) handleIf(s *ast.IfStmt, state *originGuardCORSState)
 		state, _ = c.walkStmt(s.Init, state)
 	}
 	trueKeys, falseKeys := originGuardConditionKeys(s.Cond, state, c.a)
+	condKey, condPolarity := originGuardConditionPolarity(s.Cond)
 	thenState := state.clone()
+	thenState.enterCondition(condKey, condPolarity)
 	for _, k := range trueKeys {
 		thenState.validated[k] = true
 	}
@@ -1540,6 +1767,7 @@ func (c *originGuardCORSFn) handleIf(s *ast.IfStmt, state *originGuardCORSState)
 	hasElse := s.Else != nil
 	if hasElse {
 		elseState := state.clone()
+		elseState.enterCondition(condKey, !condPolarity)
 		for _, k := range falseKeys {
 			elseState.validated[k] = true
 		}
@@ -1552,6 +1780,7 @@ func (c *originGuardCORSFn) handleIf(s *ast.IfStmt, state *originGuardCORSState)
 	} else {
 		// Implicit else: the condition was false, so falseKeys hold.
 		elseState := state.clone()
+		elseState.enterCondition(condKey, !condPolarity)
 		for _, k := range falseKeys {
 			elseState.validated[k] = true
 		}
@@ -1643,6 +1872,9 @@ func (c *originGuardCORSFn) handleAssign(stmt *ast.AssignStmt, state *originGuar
 			if l.Obj == nil {
 				continue
 			}
+			// Rebinding a condition variable invalidates guards keyed on it;
+			// its later value is a new condition even if the name is unchanged.
+			state.invalidateConditionVariable(l.Name)
 			c.bindValue(l.Obj, rhs, state)
 		case *ast.IndexExpr:
 			if name, value, ok := c.headerIndexWrite(stmt); ok {
@@ -1704,7 +1936,12 @@ func (c *originGuardCORSFn) checkACAOValue(name string, value ast.Expr, state *o
 	for _, element := range originGuardValueElements(value) {
 		if literal, ok := c.a.constString(element); ok {
 			if literal == "*" {
-				state.wildcard = true
+				if !state.wildcard {
+					state.wildcard = true
+					state.wildcardGuards = originGuardCloneBoolMap(state.pathCond)
+				} else {
+					state.wildcardGuards = originGuardRelaxGuards(state.wildcardGuards, state.pathCond)
+				}
 				if state.credsTrue {
 					c.a.add(pos, OriginGuardKindCORSWildcardCreds,
 						"Access-Control-Allow-Origin=\"*\" is set together with Access-Control-Allow-Credentials=\"true\"")

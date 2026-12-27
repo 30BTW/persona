@@ -1274,3 +1274,184 @@ func h(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 }
+
+// TestOriginGuardRoundFourRegressions covers terminating loop bodies and
+// mutually exclusive branch polarity when pairing credentials with a wildcard
+// origin written on a later branch.
+func TestOriginGuardRoundFourRegressions(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		kind OriginGuardKind
+		want int
+	}{
+		{
+			name: "for body always returns does not propagate credentials after loop",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	for i := 0; i < 3; i++ {
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+}`,
+			want: 0,
+		},
+		{
+			name: "range body always returns does not propagate credentials after loop",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	for _, v := range []string{"a"} {
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+		_ = v
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+}`,
+			want: 0,
+		},
+		{
+			name: "break exits loop and keeps credentials reachable after loop",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	for i := 0; i < 3; i++ {
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+		break
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+}`,
+			kind: OriginGuardKindCORSWildcardCreds, want: 1,
+		},
+		{
+			name: "break inside conditional before return keeps credentials reachable",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	for {
+		if r.Header.Get("X") == "a" {
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			break
+		}
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+}`,
+			kind: OriginGuardKindCORSWildcardCreds, want: 1,
+		},
+		{
+			name: "exclusive if else flags are not paired by a later opposite branch",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	cond := r.Header.Get("X") == "a"
+	if cond {
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	} else {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
+	if !cond {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
+}`,
+			want: 0,
+		},
+		{
+			name: "conditional credentials still pair with unconditional wildcard",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	cond := r.Header.Get("X") == "a"
+	if cond {
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	}
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+}`,
+			kind: OriginGuardKindCORSWildcardCreds, want: 1,
+		},
+		{
+			name: "same polarity branch still pairs the earlier exclusive flag",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	cond := r.Header.Get("X") == "a"
+	if cond {
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	} else {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
+	if cond {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
+}`,
+			kind: OriginGuardKindCORSWildcardCreds, want: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			findings := originGuardScanSrc(t, tc.src)
+			if tc.want == 0 {
+				originGuardRequireNoFindings(t, findings)
+				return
+			}
+			originGuardRequireKindCount(t, findings, tc.kind, tc.want)
+		})
+	}
+}
+
+// TestOriginGuardRoundFiveRegressions covers guard relaxation on repeated
+// unconditional writes and invalidation when a condition variable is rebound.
+func TestOriginGuardRoundFiveRegressions(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		kind OriginGuardKind
+		want int
+	}{
+		{
+			name: "unconditional rewrite relaxes stale branch guard",
+			src: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {
+	cond := r.Header.Get("X") == "a"
+	if cond {
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	}
+	w.Header().Set("Access-Control-Allow-Credentials", "true")
+	if !cond {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
+}`,
+			kind: OriginGuardKindCORSWildcardCreds, want: 1,
+		},
+		{
+			name: "reassigned condition variable drops stale polarity guard",
+			src: `package p
+import "net/http"
+func other() bool { return false }
+func h(w http.ResponseWriter, r *http.Request) {
+	cond := r.Header.Get("X") == "a"
+	if cond {
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	}
+	cond = other()
+	if !cond {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
+}`,
+			kind: OriginGuardKindCORSWildcardCreds, want: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			findings := originGuardScanSrc(t, tc.src)
+			if tc.want == 0 {
+				originGuardRequireNoFindings(t, findings)
+				return
+			}
+			originGuardRequireKindCount(t, findings, tc.kind, tc.want)
+		})
+	}
+}
