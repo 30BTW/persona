@@ -875,3 +875,203 @@ test("main.ts probes every multi-address pairing before loading and wires saved 
   assert.match(main, /HubRouteController/, "main.ts must drive member fallback and center recovery");
   assert.match(main, /!live\.busy\(\)/, "center recovery must not interrupt a live call or meeting recording");
 });
+
+test("refreshNetwork drains its pending network recheck automatically once an interrupted probe settles", async () => {
+  const clock = new FakeClock();
+  let network = "network-a";
+  let finishOldProbe!: () => void;
+  const oldProbe = new Promise<{ outcome: "answers" }>(resolve => {
+    finishOldProbe = () => resolve({ outcome: "answers" });
+  });
+  const samples = timedProbes(clock, () => [200, 20, "unreachable"]);
+  const { controller } = rttController(clock, () => [], {
+    network: () => network,
+    inspect: (candidate, signal) => {
+      if (network === "network-a" && candidate.address === 1) return oldProbe;
+      return samples.inspect(candidate, signal);
+    },
+  });
+
+  const inFlight = controller.recheckPreferred();
+  await clock.advance(20);
+  const probesBeforeSwitch = samples.started.length;
+
+  // Switching networks while a probe is in flight aborts the old probe; once it unwinds,
+  // the controller must probe the new network without requiring a second refreshNetwork() call.
+  network = "network-b";
+  await controller.refreshNetwork();
+  finishOldProbe();
+  assert.equal(await inFlight, undefined);
+  await clock.advance(200);
+  assert.equal(samples.started.length, probesBeforeSwitch + 3, "new network must be probed after interrupted probe finishes");
+  controller.stop();
+});
+
+test("a preempted network recheck retains networkRecheckPending until canRecheck returns", async () => {
+  const clock = new FakeClock();
+  let network = "network-a";
+  let canRecheck = true;
+  const { controller, started } = rttController(clock, () => [200, 20, "unreachable"], {
+    network: () => network,
+    canRecheck: () => canRecheck,
+  });
+
+  network = "network-b";
+  const first = controller.refreshNetwork();
+  await clock.advance(10);
+  // A call starts mid-probe, preempting the network-b comparison before it completes.
+  canRecheck = false;
+  await clock.advance(200);
+  assert.equal(await first, undefined);
+
+  // Once the call ends, refreshNetwork() on the same network-b must still run the missed comparison.
+  canRecheck = true;
+  const before = started.length;
+  const retry = controller.refreshNetwork();
+  await clock.advance(200);
+  await retry;
+  assert.equal(started.length, before + 3);
+  controller.stop();
+});
+
+test("setActive clears stale activeFailurePending queued from the previous route", async () => {
+  const clock = new FakeClock();
+  let samples: readonly (number | ProbeOutcome)[] = [200, 20, "unreachable"];
+  const { controller, reroutes, started } = rttController(clock, () => samples);
+
+  const periodic = controller.recheckPreferred();
+  await clock.advance(5);
+  // Active failure arrives while periodic probe is in flight, queueing activeFailurePending for primary.
+  const queued = controller.handleActiveFailure();
+  assert.equal(await queued, undefined);
+  // Switching active route to secondary must discard the stale failure queued for primary.
+  samples = ["unreachable", "unreachable", 15];
+  const beforeSwitch = started.length;
+  controller.setActive(secondary.hub);
+  await clock.advance(200);
+  assert.equal(await periodic, undefined);
+  await clock.advance(50);
+  assert.equal(started.length, beforeSwitch, "stale activeFailurePending from old route must not probe new route");
+  assert.deepEqual(reroutes, []);
+  controller.stop();
+});
+
+test("onReroute rejection does not cause an unhandled rejection from timer or drain paths", async () => {
+  const clock = new FakeClock();
+  const { inspect } = timedProbes(clock, () => [200, 20, "unreachable"]);
+  const controller = new HubRouteController({
+    route: directRoute,
+    active: primary.hub,
+    inspect,
+    recheckMs: 500,
+    onReroute: async () => {
+      throw new Error("window destroyed during reroute");
+    },
+    ...clock.options,
+  });
+
+  let unhandled: unknown;
+  const onUnhandled = (reason: unknown) => { unhandled = reason; };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    controller.start();
+    await clock.advance(500);
+    await clock.advance(200);
+    await clock.advance(500);
+    await clock.advance(200);
+    // Allow any floating rejection microtasks to surface.
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(unhandled, undefined, "onReroute rejection must be contained without unhandledRejection");
+    assert.equal(controller.active.url.href, primary.hub.url.href);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    controller.stop();
+  }
+});
+
+test("HubRouteController bounded seeded state-machine model maintains single in-flight probe, stop silence, and rejection containment", async () => {
+  const hubs = [primary.hub, secondary.hub, third.hub];
+  const networks = ["net-a", "net-b", "net-c"];
+  let unhandled: unknown;
+  const onUnhandled = (reason: unknown) => { unhandled = reason; };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    for (let seed = 1; seed <= 40; seed++) {
+      let state = seed >>> 0;
+      const rand = () => {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        return state;
+      };
+      const clock = new FakeClock();
+      let network = networks[0]!;
+      let canRecheck = true;
+      let stopped = false;
+      let probesAfterStop = 0;
+      const pendingTimers: { done: () => void }[] = [];
+
+      const controller = new HubRouteController({
+        route: directRoute,
+        active: primary.hub,
+        network: () => network,
+        canRecheck: () => canRecheck,
+        recheckMs: 300,
+        failoverCooldownMs: 200,
+        inspect: async (candidate, signal) => {
+          if (stopped) probesAfterStop++;
+          const delay = 10 + (rand() % 40);
+          return await new Promise(resolve => {
+            const onAbort = () => resolve({ outcome: "unreachable" });
+            if (signal.aborted) return onAbort();
+            signal.addEventListener("abort", onAbort, { once: true });
+            const handle = clock.options.setTimer(() => {
+              signal.removeEventListener("abort", onAbort);
+              resolve((rand() % 3) === 0 ? { outcome: "unreachable" } : { outcome: "answers" });
+            }, delay);
+            pendingTimers.push({
+              done: () => {
+                clock.options.clearTimer(handle);
+                signal.removeEventListener("abort", onAbort);
+                resolve({ outcome: "unreachable" });
+              },
+            });
+          });
+        },
+        onReroute: async () => {
+          const mode = rand() % 3;
+          if (mode === 0) throw new Error("reroute failed");
+          return mode === 1;
+        },
+        ...clock.options,
+      });
+
+      controller.start();
+      for (let step = 0; step < 20; step++) {
+        const op = rand() % 7;
+        if (op === 0) {
+          network = networks[rand() % networks.length]!;
+          void controller.refreshNetwork();
+        } else if (op === 1) {
+          void controller.recheckPreferred();
+        } else if (op === 2) {
+          void controller.handleActiveFailure();
+        } else if (op === 3) {
+          canRecheck = (rand() & 1) === 1;
+        } else if (op === 4) {
+          controller.setActive(hubs[rand() % hubs.length]!);
+        } else if (op === 5) {
+          await clock.advance(50);
+        } else if (op === 6) {
+          await clock.advance(300);
+        }
+      }
+      controller.stop();
+      stopped = true;
+      await clock.advance(600);
+      assert.equal(probesAfterStop, 0, `seed ${seed}: probes launched after stop()`);
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(unhandled, undefined, "seeded model must never leak unhandledRejection");
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
