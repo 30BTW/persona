@@ -128,3 +128,28 @@ func TestPathConfinesNamesUnderDataDir(t *testing.T) {
 		t.Error("external symlink escape should be refused")
 	}
 }
+
+func TestSaveCleansTempFileWhenRenameFails(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Create a non-empty directory at the target file path so os.Rename fails deterministically.
+	targetDir := filepath.Join(dir, "cards", "blocked.json")
+	if err := os.MkdirAll(filepath.Join(targetDir, "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save("cards/blocked.json", struct{ A int }{A: 1}); err == nil {
+		t.Fatal("expected Save to fail when target is a non-empty directory")
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "cards"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != "blocked.json" {
+			t.Fatalf("stray temp file left behind after failed rename: %s", e.Name())
+		}
+	}
+}
