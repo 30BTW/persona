@@ -1454,7 +1454,7 @@ function ModelRow({ m, showEffort, isDefault, onChange, onDefault }: { m: FormMo
               aria-label={t("settings-providerwizard.reported_model_aria", { id: m.id })}
               autoComplete="off"
               spellCheck={false}
-              className={cx(SMALL, "min-w-0 w-[180px] max-w-full font-mono")}
+              className={cx(SMALL, "min-w-0 w-44 max-w-full font-mono")}
             />
             {m.reported_model && (
               <button

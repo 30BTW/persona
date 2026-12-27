@@ -1010,6 +1010,8 @@ describe("ProviderWizard with many models", () => {
       `input[aria-label="${t("settings-providerwizard.reported_model_aria", { id: "gateway/team-model-alpha-cc" })}"]`,
     )!;
     expect(reportedInput().value).toBe("model-alpha-20261118");
+    expect(reportedInput().className).toContain("w-44");
+    expect(reportedInput().className).not.toMatch(/\bw-\[\d+px\]/);
 
     // Manual edit persists on save.
     type(reportedInput(), "model-alpha-custom");
