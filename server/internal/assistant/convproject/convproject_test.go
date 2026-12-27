@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 type memStore struct {
@@ -159,5 +161,105 @@ func TestRoutes(t *testing.T) {
 	do(http.MethodPut, "/api/v1/assistant/conversations/conv1/project", `{"project":""}`)
 	if p := b.Project(context.Background(), h.st, "conv1"); p != "" {
 		t.Fatalf("unbound: %q", p)
+	}
+}
+
+func TestBookNilStoreReadDoesNotPoisonLaterLoadOrWipePersistedBindings(t *testing.T) {
+	ctx, st, now := context.Background(), &memStore{}, time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	var writer Book
+	if changed, err := writer.Set(ctx, st, "box", "existing", "release", "user", now); err != nil || !changed {
+		t.Fatalf("seed write: %v %v", changed, err)
+	}
+
+	var b Book
+	if got := b.Project(ctx, nil, "existing"); got != "" {
+		t.Fatalf("nil store read = %q, want empty", got)
+	}
+	if got := b.Project(ctx, st, "existing"); got != "release" {
+		t.Fatalf("read after nil store = %q, want %q", got, "release")
+	}
+
+	var b2 Book
+	_ = b2.Project(ctx, nil, "existing")
+	if changed, err := b2.Set(ctx, st, "box", "second", "garden", "user", now); err != nil || !changed {
+		t.Fatalf("set after nil store: %v %v", changed, err)
+	}
+	var verify Book
+	if got := verify.Project(ctx, st, "existing"); got != "release" {
+		t.Fatalf("persisted binding wiped after nil-store read: got %q, want %q", got, "release")
+	}
+	if got := verify.Project(ctx, st, "second"); got != "garden" {
+		t.Fatalf("new binding missing: got %q, want %q", got, "garden")
+	}
+}
+
+func TestToolRejectsJSONNullWithoutUnbinding(t *testing.T) {
+	ctx, h := context.Background(), newFakeHost(t)
+	var b Book
+	if _, _, err := b.Bind(ctx, h, "box", "conv1", "garden", "user"); err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	confirmCalled := false
+	_, err := b.Tool(ctx, h, "box", "conv1", json.RawMessage(`null`), func(string) error {
+		confirmCalled = true
+		return nil
+	})
+	if err == nil {
+		t.Fatal("Tool accepted JSON null")
+	}
+	if confirmCalled {
+		t.Fatal("confirm called for JSON null")
+	}
+	if got := b.Project(ctx, h.st, "conv1"); got != "garden" {
+		t.Fatalf("JSON null modified binding: got %q, want %q", got, "garden")
+	}
+}
+
+type failingConvHost struct {
+	fakeHost
+	convErr error
+}
+
+func (h failingConvHost) Conversation(ctx context.Context, id string) (string, []string, error) {
+	if h.convErr != nil {
+		return "", nil, h.convErr
+	}
+	return h.fakeHost.Conversation(ctx, id)
+}
+
+func TestRouteSetPreservesConversationErrorAndMapsStoreFailureTo503(t *testing.T) {
+	base := newFakeHost(t)
+	var b Book
+	serve := func(h Host) *httptest.ResponseRecorder {
+		mux := http.NewServeMux()
+		Routes(func(p string, f http.HandlerFunc) { mux.HandleFunc(p, f) }, &b, h)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/v1/assistant/conversations/conv1/project", strings.NewReader(`{"project":"garden"}`)))
+		return w
+	}
+
+	// Localized domain refusal from h.Conversation (e.g. restricted web-bundle session) returns 400.
+	w := serve(failingConvHost{fakeHost: base, convErr: i18n.Err("web-bundle.restricted_session")})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("localized conversation refusal: status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// Deleted conversation (*rpc.Error) returns the RPC refusal status/code instead of 404.
+	wDel := serve(failingConvHost{fakeHost: base, convErr: &rpc.Error{Code: "conversation_deleted", Message: "deleted"}})
+	if wDel.Code == http.StatusNotFound || !strings.Contains(wDel.Body.String(), `"conversation_deleted"`) {
+		t.Fatalf("deleted conversation refusal: status=%d body=%s", wDel.Code, wDel.Body.String())
+	}
+
+	// Raw database/storage failure during h.Conversation lookup maps to sanitized 503 (never leaks raw text or 400).
+	wLookupDB := serve(failingConvHost{fakeHost: base, convErr: errors.New("pq: deletion ledger connection refused")})
+	if wLookupDB.Code != http.StatusServiceUnavailable || strings.Contains(wLookupDB.Body.String(), "deletion ledger") {
+		t.Fatalf("conversation lookup db error: status=%d body=%s", wLookupDB.Code, wLookupDB.Body.String())
+	}
+
+	// Settings store write failure maps to sanitized 503.
+	base.st.fail = errors.New("database connection refused")
+	wStore := serve(base)
+	if wStore.Code != http.StatusServiceUnavailable || strings.Contains(wStore.Body.String(), "database connection refused") {
+		t.Fatalf("store error status/leak: status=%d body=%s", wStore.Code, wStore.Body.String())
 	}
 }

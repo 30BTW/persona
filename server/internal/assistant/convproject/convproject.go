@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -37,6 +38,11 @@ const Key = "assistant.conversation_projects"
 
 // ErrNoStore: the book can't be saved without a settings store.
 var ErrNoStore = errors.New("conversation projects can't be saved: no store")
+
+type storeError struct{ err error }
+
+func (e *storeError) Error() string { return e.err.Error() }
+func (e *storeError) Unwrap() error { return e.err }
 
 type binding struct {
 	MachineID string    `json:"machine_id,omitempty"`
@@ -63,11 +69,12 @@ func (b *Book) loadLocked(ctx context.Context, st Store) (map[string]binding, er
 	if b.loaded {
 		return b.m, nil
 	}
+	if st == nil {
+		return map[string]binding{}, nil
+	}
 	m := map[string]binding{}
-	if st != nil {
-		if _, err := st.Setting(ctx, Key, &m); err != nil {
-			return nil, fmt.Errorf("read conversation projects: %w", err)
-		}
+	if _, err := st.Setting(ctx, Key, &m); err != nil {
+		return nil, fmt.Errorf("read conversation projects: %w", &storeError{err: err})
 	}
 	if m == nil {
 		m = map[string]binding{}
@@ -126,7 +133,7 @@ func (b *Book) Set(ctx context.Context, st Store, machine, id, slug, by string, 
 	}
 	if err := st.PutSetting(ctx, Key, next); err != nil {
 		b.loaded = false // what the store holds now is not known: read it again next time
-		return false, err
+		return false, &storeError{err: err}
 	}
 	b.m = next
 	return true, nil
@@ -263,14 +270,14 @@ func (b *Book) List(ctx context.Context, h Host) (assistantwire.ConversationProj
 // Tool is conversation_tags_set's optional project for conversation id on machine: raw is a JSON string (slug, name
 // or alias) that puts it in that project, "" taking it out. confirm runs first (the cross-space approval).
 func (b *Book) Tool(ctx context.Context, h Host, machine, id string, raw json.RawMessage, confirm func(project string) error) (string, error) {
-	var project string
-	if err := json.Unmarshal(raw, &project); err != nil {
+	var project *string
+	if err := json.Unmarshal(raw, &project); err != nil || project == nil {
 		return "", errors.New("project must be a string: a project's slug or name, or \"\" to unbind")
 	}
-	if err := confirm(project); err != nil {
+	if err := confirm(*project); err != nil {
 		return "", err
 	}
-	slug, changed, err := b.Bind(ctx, h, machine, id, project, "assistant")
+	slug, changed, err := b.Bind(ctx, h, machine, id, *project, "assistant")
 	switch {
 	case err != nil:
 		return "", err
@@ -315,21 +322,41 @@ func Routes(handle func(string, http.HandlerFunc), b *Book, h Host) {
 			return
 		}
 		machine, _, err := h.Conversation(r.Context(), id)
-		if machine == "" {
-			err = ErrNoConversation
-		} else if err == nil {
-			_, _, err = b.Bind(r.Context(), h, machine, id, in.Project, "user")
-		}
 		if err != nil {
-			code := http.StatusBadRequest
-			if errors.Is(err, ErrNoConversation) {
-				code = http.StatusNotFound
+			writeConversationErr(w, err)
+			return
+		}
+		if machine == "" {
+			apierr.Write(w, http.StatusNotFound, ErrNoConversation)
+			return
+		}
+		if _, _, err = b.Bind(r.Context(), h, machine, id, in.Project, "user"); err != nil {
+			var se *storeError
+			switch {
+			case errors.Is(err, ErrNoStore), errors.As(err, &se):
+				apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
+			default:
+				apierr.Write(w, http.StatusBadRequest, err)
 			}
-			apierr.Write(w, code, err)
 			return
 		}
 		writeView(w, r, b, h, id)
 	})
+}
+
+func writeConversationErr(w http.ResponseWriter, err error) {
+	var re *rpc.Error
+	var msg *i18n.Message
+	switch {
+	case errors.Is(err, ErrNoConversation):
+		apierr.Write(w, http.StatusNotFound, err)
+	case errors.As(err, &re):
+		apierr.Call(w, err)
+	case errors.As(err, &msg):
+		apierr.Write(w, http.StatusBadRequest, err)
+	default:
+		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
+	}
 }
 
 func writeView(w http.ResponseWriter, r *http.Request, b *Book, h Host, id string) {
