@@ -24,6 +24,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 )
 
 // publicIP is what the test resolver answers for a host on "the internet"; the test dialler connects it to the
@@ -687,4 +689,105 @@ func TestPerCallerLimiterBoundsBucketsAndBackwardClock(t *testing.T) {
 	if _, ok := l.take("after-sweep"); !ok {
 		t.Fatal("new caller refused after window elapsed and sweep should have reclaimed buckets")
 	}
+}
+
+func TestPerCallerLimiterSweepsExpiredBucketsAtCapBeforeSweepCooldown(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	l := newLimiter(3, time.Minute, func() time.Time { return now })
+
+	// Cross limiterSweepAbove at t0 so l.swept is anchored at t0.
+	for i := range 300 {
+		if _, ok := l.take(fmt.Sprintf("batch0-%d", i)); !ok {
+			t.Fatalf("batch0-%d refused", i)
+		}
+	}
+	// Fill remaining capacity at t0+30s.
+	now = now.Add(30 * time.Second)
+	for i := range limiterMaxBuckets - 300 {
+		if _, ok := l.take(fmt.Sprintf("batch1-%d", i)); !ok {
+			t.Fatalf("batch1-%d refused", i)
+		}
+	}
+	// At t0+61s, batch0 expires and is swept, advancing l.swept to t0+61s.
+	now = now.Add(31 * time.Second)
+	for i := range 300 {
+		if _, ok := l.take(fmt.Sprintf("batch2-%d", i)); !ok {
+			t.Fatalf("batch2-%d refused", i)
+		}
+	}
+	if len(l.buckets) != limiterMaxBuckets {
+		t.Fatalf("len(buckets) = %d, want %d", len(l.buckets), limiterMaxBuckets)
+	}
+
+	// At t0+91s, batch1 (from t0+30s) has expired (> 60s old), even though l.swept was only 30s ago.
+	// A new caller must trigger cap expiration sweep and succeed instead of returning 429.
+	now = now.Add(30 * time.Second)
+	if wait, ok := l.take("fresh-after-batch1-expiry"); !ok {
+		t.Fatalf("new caller refused at cap despite expired buckets (wait=%v, len=%d)", wait, len(l.buckets))
+	}
+	if got, want := len(l.buckets), 301; got != want {
+		t.Fatalf("len(buckets) after cap sweep = %d, want %d", got, want)
+	}
+}
+
+func TestPerCallerLimiterBackwardClockStepBoundsCapExpiry(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	l := newLimiter(3, time.Minute, func() time.Time { return now })
+	for i := range limiterMaxBuckets {
+		if _, ok := l.take(fmt.Sprintf("c-%d", i)); !ok {
+			t.Fatalf("c-%d refused", i)
+		}
+	}
+
+	// Step clock back 2 hours; a probe at cap clamps future bucket timestamps to now.
+	now = now.Add(-2 * time.Hour)
+	if _, ok := l.take("at-step-back"); ok {
+		t.Fatal("expected refusal while all buckets are still active at stepped-back time")
+	}
+
+	// After one window + 1s from the stepped-back time, clamped buckets must expire cleanly.
+	now = now.Add(time.Minute + time.Second)
+	if wait, ok := l.take("after-window"); !ok {
+		t.Fatalf("caller refused one window after backward clock step (wait=%v, len=%d)", wait, len(l.buckets))
+	}
+}
+
+func TestRapidPerCallerLimiterCapAndExpiryInvariants(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		now := time.Unix(1_700_000_000, 0)
+		l := newLimiter(3, time.Minute, func() time.Time { return now })
+		l.maxBuckets = 16
+		l.sweepAbove = 4
+
+		steps := rapid.IntRange(10, 60).Draw(rt, "steps")
+		for range steps {
+			delta := time.Duration(rapid.IntRange(-180, 120).Draw(rt, "delta_sec")) * time.Second
+			now = now.Add(delta)
+			caller := fmt.Sprintf("caller-%d", rapid.IntRange(0, 23).Draw(rt, "caller"))
+
+			_, existed := l.buckets[caller]
+			wait, ok := l.take(caller)
+
+			if len(l.buckets) > l.maxBuckets {
+				rt.Fatalf("len(buckets)=%d exceeds cap %d", len(l.buckets), l.maxBuckets)
+			}
+			if ok && wait != 0 {
+				rt.Fatalf("accepted take returned nonzero wait %v", wait)
+			}
+			if !ok && wait <= 0 {
+				rt.Fatalf("rejected take returned non-positive wait %v", wait)
+			}
+			if !ok && !existed {
+				// A new caller may only be rejected at cap when no expired bucket remains.
+				if len(l.buckets) < l.maxBuckets {
+					rt.Fatalf("new caller rejected below cap: len=%d cap=%d", len(l.buckets), l.maxBuckets)
+				}
+				for k, v := range l.buckets {
+					if now.Sub(v.at) > l.window {
+						rt.Fatalf("new caller rejected at cap while expired bucket %q remained (age=%v > %v)", k, now.Sub(v.at), l.window)
+					}
+				}
+			}
+		}
+	})
 }
