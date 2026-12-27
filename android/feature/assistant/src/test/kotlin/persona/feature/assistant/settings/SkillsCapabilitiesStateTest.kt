@@ -362,6 +362,30 @@ class SkillsCapabilitiesStateTest {
         return SkillsCapabilitiesController(api, "assistant") to gate
     }
 
+    /** In-flight usage and MCP reads that stay suspended until the test releases their gates. */
+    private data class FencedReads(
+        val controller: SkillsCapabilitiesController,
+        val api: FakeCapabilitiesApi,
+        val usageGate: CompletableDeferred<CapabilityUsage>,
+        val mcpGate: CompletableDeferred<ManagedMcpServers>,
+    )
+
+    private fun fencedReads(): FencedReads {
+        val usageGate = CompletableDeferred<CapabilityUsage>()
+        val mcpGate = CompletableDeferred<ManagedMcpServers>()
+        val api = FakeCapabilitiesApi().apply {
+            usageHandler = { _, _ -> usageGate.await() }
+            mcpHandler = { mcpGate.await() }
+        }
+        return FencedReads(SkillsCapabilitiesController(api, "assistant"), api, usageGate, mcpGate)
+    }
+
+    private val failedMcpUpdate = McpServerUpdate(
+        name = "docs",
+        source = McpServerSource.CUSTOM,
+        enabled = McpServerEnablement.ENABLED,
+    )
+
     @Test fun staleToolSurfaceReadReturningAfterModeWriteDoesNotOverwrite() = runTest {
         val initial = ToolSurfaceStatus(ToolSurfaceMode.LEGACY, ToolSurfaceMode.LEGACY, ToolSurfaceSource.DEFAULT)
         val stale = initial.copy(configuredMode = ToolSurfaceMode.LEGACY, effectiveMode = ToolSurfaceMode.LEGACY)
@@ -463,6 +487,92 @@ class SkillsCapabilitiesStateTest {
         staleRead.await()
         assertEquals(1111, controller.state.value.usage?.eagerContextBytes)
         assertTrue(controller.state.value.overrides.isEmpty())
+    }
+
+    @Test fun failedPinWriteWhileUsageReadInFlightClearsLoadingAfterStaleRead() = runTest {
+        val fenced = fencedReads()
+        fenced.api.updatePinHandler = { throw syntheticHttp500() }
+        val staleUsage = async { fenced.controller.loadUsage() }
+        runCurrent()
+        assertTrue(fenced.controller.state.value.usageLoading)
+
+        fenced.controller.setToolPin(toolEntry(), CapabilityPinMode.PINNED)
+
+        // The write fails without a refresh, so it must clear the spinner itself before the stale read returns.
+        assertFalse(fenced.controller.state.value.usageLoading)
+        assertTrue(fenced.controller.state.value.notice?.error == true)
+
+        fenced.usageGate.complete(usageReport(CapabilityScene.MAIN, 9999))
+        staleUsage.await()
+        assertFalse(fenced.controller.state.value.usageLoading)
+        assertTrue(fenced.controller.state.value.notice?.error == true)
+    }
+
+    @Test fun failedVisibilityWriteWhileUsageReadInFlightClearsLoadingAfterStaleRead() = runTest {
+        val fenced = fencedReads()
+        fenced.api.updateVisibilityHandler = { throw syntheticHttp500() }
+        val staleUsage = async { fenced.controller.loadUsage() }
+        runCurrent()
+        assertTrue(fenced.controller.state.value.usageLoading)
+
+        fenced.controller.toggleToolVisibility("search_web", enabled = false)
+
+        assertFalse(fenced.controller.state.value.usageLoading)
+        assertTrue(fenced.controller.state.value.notice?.error == true)
+
+        fenced.usageGate.complete(usageReport(CapabilityScene.MAIN, 9999))
+        staleUsage.await()
+        assertFalse(fenced.controller.state.value.usageLoading)
+        assertTrue(fenced.controller.state.value.notice?.error == true)
+    }
+
+    @Test fun failedResetWhileUsageAndMcpReadsInFlightClearsBothLoadingsAfterStaleReads() = runTest {
+        val fenced = fencedReads()
+        fenced.api.updatePinHandler = { throw syntheticHttp500() }
+        val staleUsage = async { fenced.controller.loadUsage() }
+        val staleMcp = async { fenced.controller.loadMcpServers() }
+        runCurrent()
+        assertTrue(fenced.controller.state.value.usageLoading)
+        assertTrue(fenced.controller.state.value.mcpLoading)
+
+        fenced.controller.resetAllPins()
+
+        assertFalse(fenced.controller.state.value.usageLoading)
+        assertFalse(fenced.controller.state.value.mcpLoading)
+        assertFalse(fenced.controller.state.value.resetting)
+        assertTrue(fenced.controller.state.value.notice?.error == true)
+
+        fenced.usageGate.complete(usageReport(CapabilityScene.MAIN, 9999))
+        fenced.mcpGate.complete(ManagedMcpServers())
+        staleUsage.await()
+        staleMcp.await()
+        assertFalse(fenced.controller.state.value.usageLoading)
+        assertFalse(fenced.controller.state.value.mcpLoading)
+        assertTrue(fenced.controller.state.value.notice?.error == true)
+    }
+
+    @Test fun failedMcpSaveWhileUsageAndMcpReadsInFlightClearsBothLoadingsAfterStaleReads() = runTest {
+        val fenced = fencedReads()
+        fenced.api.updateMcpHandler = { throw syntheticHttp500() }
+        val staleUsage = async { fenced.controller.loadUsage() }
+        val staleMcp = async { fenced.controller.loadMcpServers() }
+        runCurrent()
+        assertTrue(fenced.controller.state.value.usageLoading)
+        assertTrue(fenced.controller.state.value.mcpLoading)
+
+        assertEquals("", fenced.controller.saveMcpServer(failedMcpUpdate))
+
+        assertFalse(fenced.controller.state.value.usageLoading)
+        assertFalse(fenced.controller.state.value.mcpLoading)
+        assertTrue(fenced.controller.state.value.notice?.error == true)
+
+        fenced.usageGate.complete(usageReport(CapabilityScene.MAIN, 9999))
+        fenced.mcpGate.complete(ManagedMcpServers())
+        staleUsage.await()
+        staleMcp.await()
+        assertFalse(fenced.controller.state.value.usageLoading)
+        assertFalse(fenced.controller.state.value.mcpLoading)
+        assertTrue(fenced.controller.state.value.notice?.error == true)
     }
 
     // ------------------------------------------------------------------ plain-language failures

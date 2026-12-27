@@ -451,7 +451,7 @@ internal class SkillsCapabilitiesController(
         usageGeneration++
         val key = "pin:tool:${entry.name}"
         val sceneAtStart = current.scene
-        set { copy(busyKey = key, notice = null) }
+        set { copy(busyKey = key, usageLoading = false, notice = null) }
         try {
             val payload = buildPinUpdatePayload(
                 kind = CapabilityUsageKind.TOOL,
@@ -494,7 +494,7 @@ internal class SkillsCapabilitiesController(
         // Fence a usage read still in flight so it cannot clobber the visibility change.
         usageGeneration++
         val key = "vis:$toolName"
-        set { copy(busyKey = key, notice = null) }
+        set { copy(busyKey = key, usageLoading = false, notice = null) }
         try {
             val existing = api.toolVisibility()
             val next = applyToolVisibilityToggle(existing, role, toolName, enabled)
@@ -524,7 +524,7 @@ internal class SkillsCapabilitiesController(
         // Reset clears tool and MCP pins; fence both reads so stale replies cannot restore them.
         usageGeneration++
         mcpGeneration++
-        set { copy(resetting = true, notice = null) }
+        set { copy(resetting = true, usageLoading = false, mcpLoading = false, notice = null) }
         try {
             val updated = api.updateCapabilityPinning(CapabilityPinUpdate.ResetAll)
             currentCoroutineContext().ensureActive()
@@ -564,7 +564,7 @@ internal class SkillsCapabilitiesController(
         // Fence MCP and usage reads still in flight so stale replies cannot overwrite the save.
         mcpGeneration++
         usageGeneration++
-        set { copy(busyKey = key, mcpLoading = false, notice = null) }
+        set { copy(busyKey = key, mcpLoading = false, usageLoading = false, notice = null) }
         return try {
             val next = api.updateManagedMcpServer(update)
             currentCoroutineContext().ensureActive()
