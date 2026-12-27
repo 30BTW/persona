@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -158,41 +160,7 @@ internal fun PublishedPagesScreenContent(
     var previewTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reviewDraft by remember { mutableStateOf<ArtifactDraftDetailResponse?>(null) }
 
-    var pendingExportPayload by remember { mutableStateOf<ArtifactStateExportResult?>(null) }
-    var pendingExportDeferred by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
-
-    val exportDocumentLauncher = if (LocalActivityResultRegistryOwner.current != null) {
-        rememberLauncherForActivityResult(
-            ActivityResultContracts.CreateDocument("application/json"),
-        ) { uri: Uri? ->
-            val payload = pendingExportPayload
-            val deferred = pendingExportDeferred
-            pendingExportPayload = null
-            pendingExportDeferred = null
-            if (payload == null || deferred == null) return@rememberLauncherForActivityResult
-            if (uri == null) {
-                val _ = deferred.complete(false)
-                return@rememberLauncherForActivityResult
-            }
-            scope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        val out = context.contentResolver.openOutputStream(uri)
-                            ?: throw java.io.IOException("Unable to open output stream")
-                        out.use { it.write(payload.bytes) }
-                    }
-                    val _ = deferred.complete(true)
-                } catch (cancelled: CancellationException) {
-                    deferred.cancel(cancelled)
-                    throw cancelled
-                } catch (error: Exception) {
-                    val _ = deferred.completeExceptionally(error)
-                }
-            }
-        }
-    } else {
-        null
-    }
+    val exportJsonFile = rememberJsonFileExporter(scope, onExportJsonFile)
 
     val linkCopiedText = stringResource(DesignR.string.designsystem_web_publishing_link_copied)
     val unsafeOriginText = stringResource(DesignR.string.designsystem_web_publishing_preview_unsafe_origin)
@@ -219,45 +187,6 @@ internal fun PublishedPagesScreenContent(
             allowedPublishingOrigin = state.config?.publicOrigin.orEmpty(),
             hubOrigins = hubOrigins(),
         )
-    }
-
-    suspend fun exportJsonFile(export: ArtifactStateExportResult): Boolean {
-        if (onExportJsonFile != null) {
-            return onExportJsonFile(export)
-        }
-        val launcher = exportDocumentLauncher
-        if (launcher == null) {
-            return withContext(Dispatchers.IO) {
-                shareExportedJsonViaFileProvider(context, export)
-            }
-        }
-        val previous = pendingExportDeferred
-        if (previous != null && !previous.isCompleted) {
-            val _ = previous.complete(false)
-        }
-        val deferred = CompletableDeferred<Boolean>()
-        pendingExportPayload = export
-        pendingExportDeferred = deferred
-        return try {
-            try {
-                launcher.launch(sanitizeExportFileName(export.filename))
-            } catch (_: ActivityNotFoundException) {
-                if (pendingExportDeferred === deferred) {
-                    pendingExportPayload = null
-                    pendingExportDeferred = null
-                }
-                val _ = deferred.complete(false)
-                return withContext(Dispatchers.IO) {
-                    shareExportedJsonViaFileProvider(context, export)
-                }
-            }
-            deferred.await()
-        } finally {
-            if (pendingExportDeferred === deferred) {
-                pendingExportPayload = null
-                pendingExportDeferred = null
-            }
-        }
     }
 
     fun launchAction(block: suspend () -> Unit) {
@@ -437,130 +366,28 @@ internal fun PublishedPagesScreenContent(
             )
         },
     ) {
-        when {
-            state.loading -> {
-                item(key = "loading") { JLoading() }
-            }
-            state.needsApproval -> {
-                item(key = "needs-approval") {
-                    JEmptyState(
-                        title = stringResource(DesignR.string.designsystem_web_publishing_owner_enrollment_title),
-                        description = stringResource(DesignR.string.designsystem_web_publishing_owner_enrollment_detail),
-                        icon = PersonaIcons.locked,
-                        action = {
-                            JButton(
-                                text = stringResource(DesignR.string.designsystem_web_publishing_retry),
-                                onClick = { scope.launch { store.load(isRefresh = true) } },
-                                kind = JButtonKind.Secondary,
-                                size = JButtonSize.Medium,
-                            )
-                        },
-                    )
+        publishedPagesItems(
+            store = store,
+            state = state,
+            actionError = actionError,
+            cardActions = cardActions,
+            scope = scope,
+            onReviewDraft = { draft ->
+                launchAction {
+                    reviewDraft = store.loadDraftDetail(draft.draftId)
                 }
-            }
-            state.unsupportedHub || (state.config != null && !state.enabled) -> {
-                item(key = "disabled") {
-                    JEmptyState(
-                        title = stringResource(DesignR.string.designsystem_web_publishing_disabled_title),
-                        description = stringResource(DesignR.string.designsystem_web_publishing_disabled_detail),
-                        icon = PersonaIcons.servedPage,
-                    )
+            },
+            onDeclineDraft = { draft ->
+                launchAction {
+                    store.declineDraft(draft)
+                    feedback?.notice(draftDeclinedText, FeedbackStyle.Info)
                 }
-            }
-            state.error != null -> {
-                val loadError = state.error.orEmpty()
-                item(key = "load-error") {
-                    JNotice(
-                        text = loadError,
-                        status = Status.Offline,
-                        icon = PersonaIcons.error,
-                        actionLabel = stringResource(DesignR.string.designsystem_web_publishing_retry),
-                        onAction = { scope.launch { store.load(isRefresh = true) } },
-                    )
-                }
-            }
-            else -> {
-                if (state.globallyPaused) {
-                    item(key = "globally-paused") {
-                        JNotice(
-                            text = stringResource(DesignR.string.designsystem_web_publishing_paused_banner),
-                            status = Status.NeedsYou,
-                            icon = PersonaIcons.error,
-                            modifier = Modifier.testTag("published-pages-paused-banner"),
-                        )
-                    }
-                }
-                actionError?.let { err ->
-                    item(key = "action-error") {
-                        JNotice(text = err, status = Status.Offline, icon = PersonaIcons.error)
-                    }
-                }
-                if (state.pendingDrafts.isNotEmpty()) {
-                    item(key = "pending-drafts-header") {
-                        JSectionHeader(
-                            title = stringResource(DesignR.string.designsystem_web_publishing_pending_drafts_heading),
-                            count = state.pendingDrafts.size,
-                        )
-                    }
-                    items(state.pendingDrafts.size, key = { "draft-${state.pendingDrafts[it].draftId}" }) { index ->
-                        val draft = state.pendingDrafts[index]
-                        PendingDraftRowCard(
-                            draft = draft,
-                            onReview = {
-                                launchAction {
-                                    reviewDraft = store.loadDraftDetail(draft.draftId)
-                                }
-                            },
-                            onDecline = {
-                                launchAction {
-                                    store.declineDraft(draft)
-                                    feedback?.notice(draftDeclinedText, FeedbackStyle.Info)
-                                }
-                            },
-                        )
-                    }
-                }
-                item(key = "search-and-filters") {
-                    PublishedPagesFilters(
-                        query = state.query,
-                        filter = state.filter,
-                        counts = state.counts,
-                        origin = state.config?.publicOrigin.orEmpty(),
-                        onQueryChange = store::setQuery,
-                        onFilterChange = store::setFilter,
-                        onSignOutAllPages = {
-                            signOutAllError = null
-                            signOutAllOpen = true
-                        },
-                    )
-                }
-                val visible = state.filteredArtifacts
-                if (visible.isEmpty()) {
-                    item(key = "empty") {
-                        val filteredEmpty = state.query.isNotBlank() || state.filter != ArtifactFilter.All
-                        JEmptyState(
-                            title = stringResource(
-                                if (filteredEmpty) DesignR.string.designsystem_web_publishing_empty_filtered
-                                else DesignR.string.designsystem_web_publishing_empty_title,
-                            ),
-                            description = if (filteredEmpty) "" else stringResource(DesignR.string.designsystem_web_publishing_empty_detail),
-                            icon = if (filteredEmpty) PersonaIcons.search else PersonaIcons.servedPage,
-                        )
-                    }
-                } else {
-                    items(visible.size, key = { visible[it].artifactId }) { index ->
-                        val artifact = visible[index]
-                        PublishedPageCard(
-                            artifact = artifact,
-                            busy = state.busyArtifactId == artifact.artifactId,
-                            republishedUrl = state.republishedLinks[artifact.artifactId],
-                            actions = cardActions,
-                            modifier = Modifier.padding(bottom = Tokens.Space.s),
-                        )
-                    }
-                }
-            }
-        }
+            },
+            onSignOutAllPages = {
+                signOutAllError = null
+                signOutAllOpen = true
+            },
+        )
     }
 
     val dataArtifact = dataArtifactId?.let { id -> state.artifacts.firstOrNull { it.artifactId == id } }
@@ -590,7 +417,7 @@ internal fun PublishedPagesScreenContent(
         onOpenSafeUrl = ::openSafeUrl,
         onCopyUrl = { url -> copy(url, linkCopiedText) },
         onShareUrl = ::shareUrl,
-        onExportJson = ::exportJsonFile,
+        onExportJson = exportJsonFile,
         onLaunchAction = ::launchAction,
         onDismissExtend = { extendingArtifact = null },
         onDismissVersions = { versionsArtifact = null },
@@ -681,6 +508,219 @@ internal fun PublishedPagesScreenContent(
         },
         onDismissReview = { reviewDraft = null },
     )
+}
+
+/**
+ * Saves an exported JSON through [onExportJsonFile], else the system's file picker, else the share sheet. True once it is
+ * saved or shared.
+ */
+@Composable
+private fun rememberJsonFileExporter(
+    scope: CoroutineScope,
+    onExportJsonFile: (suspend (ArtifactStateExportResult) -> Boolean)?,
+): suspend (ArtifactStateExportResult) -> Boolean {
+    val context = LocalContext.current
+    var pendingExportPayload by remember { mutableStateOf<ArtifactStateExportResult?>(null) }
+    var pendingExportDeferred by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+
+    val exportDocumentLauncher = if (LocalActivityResultRegistryOwner.current != null) {
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("application/json"),
+        ) { uri: Uri? ->
+            val payload = pendingExportPayload
+            val deferred = pendingExportDeferred
+            pendingExportPayload = null
+            pendingExportDeferred = null
+            if (payload == null || deferred == null) return@rememberLauncherForActivityResult
+            if (uri == null) {
+                val _ = deferred.complete(false)
+                return@rememberLauncherForActivityResult
+            }
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val out = context.contentResolver.openOutputStream(uri)
+                            ?: throw java.io.IOException("Unable to open output stream")
+                        out.use { it.write(payload.bytes) }
+                    }
+                    val _ = deferred.complete(true)
+                } catch (cancelled: CancellationException) {
+                    deferred.cancel(cancelled)
+                    throw cancelled
+                } catch (error: Exception) {
+                    val _ = deferred.completeExceptionally(error)
+                }
+            }
+        }
+    } else {
+        null
+    }
+
+    suspend fun exportJsonFile(export: ArtifactStateExportResult): Boolean {
+        if (onExportJsonFile != null) {
+            return onExportJsonFile(export)
+        }
+        val launcher = exportDocumentLauncher
+        if (launcher == null) {
+            return withContext(Dispatchers.IO) {
+                shareExportedJsonViaFileProvider(context, export)
+            }
+        }
+        val previous = pendingExportDeferred
+        if (previous != null && !previous.isCompleted) {
+            val _ = previous.complete(false)
+        }
+        val deferred = CompletableDeferred<Boolean>()
+        pendingExportPayload = export
+        pendingExportDeferred = deferred
+        return try {
+            try {
+                launcher.launch(sanitizeExportFileName(export.filename))
+            } catch (_: ActivityNotFoundException) {
+                if (pendingExportDeferred === deferred) {
+                    pendingExportPayload = null
+                    pendingExportDeferred = null
+                }
+                val _ = deferred.complete(false)
+                return withContext(Dispatchers.IO) {
+                    shareExportedJsonViaFileProvider(context, export)
+                }
+            }
+            deferred.await()
+        } finally {
+            if (pendingExportDeferred === deferred) {
+                pendingExportPayload = null
+                pendingExportDeferred = null
+            }
+        }
+    }
+
+    return ::exportJsonFile
+}
+
+/** The page's list: what stands in for it while there is none, else notices, drafts to review, filters and the pages. */
+private fun LazyListScope.publishedPagesItems(
+    store: PublishedPagesStore,
+    state: PublishedPagesState,
+    actionError: String?,
+    cardActions: PublishedPageCardActions,
+    scope: CoroutineScope,
+    onReviewDraft: (ArtifactDraft) -> Unit,
+    onDeclineDraft: (ArtifactDraft) -> Unit,
+    onSignOutAllPages: () -> Unit,
+) {
+    when {
+        state.loading -> {
+            item(key = "loading") { JLoading() }
+        }
+        state.needsApproval -> {
+            item(key = "needs-approval") {
+                JEmptyState(
+                    title = stringResource(DesignR.string.designsystem_web_publishing_owner_enrollment_title),
+                    description = stringResource(DesignR.string.designsystem_web_publishing_owner_enrollment_detail),
+                    icon = PersonaIcons.locked,
+                    action = {
+                        JButton(
+                            text = stringResource(DesignR.string.designsystem_web_publishing_retry),
+                            onClick = { scope.launch { store.load(isRefresh = true) } },
+                            kind = JButtonKind.Secondary,
+                            size = JButtonSize.Medium,
+                        )
+                    },
+                )
+            }
+        }
+        state.unsupportedHub || (state.config != null && !state.enabled) -> {
+            item(key = "disabled") {
+                JEmptyState(
+                    title = stringResource(DesignR.string.designsystem_web_publishing_disabled_title),
+                    description = stringResource(DesignR.string.designsystem_web_publishing_disabled_detail),
+                    icon = PersonaIcons.servedPage,
+                )
+            }
+        }
+        state.error != null -> {
+            val loadError = state.error.orEmpty()
+            item(key = "load-error") {
+                JNotice(
+                    text = loadError,
+                    status = Status.Offline,
+                    icon = PersonaIcons.error,
+                    actionLabel = stringResource(DesignR.string.designsystem_web_publishing_retry),
+                    onAction = { scope.launch { store.load(isRefresh = true) } },
+                )
+            }
+        }
+        else -> {
+            if (state.globallyPaused) {
+                item(key = "globally-paused") {
+                    JNotice(
+                        text = stringResource(DesignR.string.designsystem_web_publishing_paused_banner),
+                        status = Status.NeedsYou,
+                        icon = PersonaIcons.error,
+                        modifier = Modifier.testTag("published-pages-paused-banner"),
+                    )
+                }
+            }
+            actionError?.let { err ->
+                item(key = "action-error") {
+                    JNotice(text = err, status = Status.Offline, icon = PersonaIcons.error)
+                }
+            }
+            if (state.pendingDrafts.isNotEmpty()) {
+                item(key = "pending-drafts-header") {
+                    JSectionHeader(
+                        title = stringResource(DesignR.string.designsystem_web_publishing_pending_drafts_heading),
+                        count = state.pendingDrafts.size,
+                    )
+                }
+                items(state.pendingDrafts.size, key = { "draft-${state.pendingDrafts[it].draftId}" }) { index ->
+                    val draft = state.pendingDrafts[index]
+                    PendingDraftRowCard(
+                        draft = draft,
+                        onReview = { onReviewDraft(draft) },
+                        onDecline = { onDeclineDraft(draft) },
+                    )
+                }
+            }
+            item(key = "search-and-filters") {
+                PublishedPagesFilters(
+                    query = state.query,
+                    filter = state.filter,
+                    counts = state.counts,
+                    origin = state.config?.publicOrigin.orEmpty(),
+                    onQueryChange = store::setQuery,
+                    onFilterChange = store::setFilter,
+                    onSignOutAllPages = onSignOutAllPages,
+                )
+            }
+            val visible = state.filteredArtifacts
+            if (visible.isEmpty()) {
+                item(key = "empty") {
+                    val filteredEmpty = state.query.isNotBlank() || state.filter != ArtifactFilter.All
+                    JEmptyState(
+                        title = stringResource(
+                            if (filteredEmpty) DesignR.string.designsystem_web_publishing_empty_filtered
+                            else DesignR.string.designsystem_web_publishing_empty_title,
+                        ),
+                        description = if (filteredEmpty) "" else stringResource(DesignR.string.designsystem_web_publishing_empty_detail),
+                        icon = if (filteredEmpty) PersonaIcons.search else PersonaIcons.servedPage,
+                    )
+                }
+            } else {
+                items(visible.size, key = { visible[it].artifactId }) { index ->
+                    val artifact = visible[index]
+                    PublishedPageCard(
+                        artifact = artifact,
+                        busy = state.busyArtifactId == artifact.artifactId,
+                        republishedUrl = state.republishedLinks[artifact.artifactId],
+                        actions = cardActions,
+                        modifier = Modifier.padding(bottom = Tokens.Space.s),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
