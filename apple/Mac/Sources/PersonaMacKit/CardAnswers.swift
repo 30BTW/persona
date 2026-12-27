@@ -15,12 +15,22 @@ public enum CardAnswers {
         card["delegating"] as? Bool == true && card["kind"] as? String != "question"
     }
 
+    /// A card whose manager requires opening the complete card before quick Allow is offered (`requires_review: true`
+    /// on the interaction or its generated `PendingCard`).
+    public static func requiresReview(_ card: [String: Any]) -> Bool {
+        if card["requires_review"] as? Bool == true { return true }
+        if let pending = card["card"] as? [String: Any], pending["requires_review"] as? Bool == true { return true }
+        return false
+    }
+
     /// Whether a card (the hub's interaction JSON) may be answered with a bare `{"allow": true|false}`: a permission
-    /// card that asks for no field values, offers no sender choice, carries no editable outbound text or voice-lint
-    /// hard blocks, is not a card-only tool, and that no task supervisor holds (`delegating`).
+    /// card that asks for no field values, does not require full-card review (`requires_review`), offers no sender
+    /// choice, carries no editable outbound text or voice-lint hard blocks, is not a card-only tool, and that no task
+    /// supervisor holds (`delegating`).
     public static func quickPermission(_ card: [String: Any]) -> Bool {
         guard card["kind"] as? String == "permission" else { return false }
         if supervisorHeld(card) { return false }
+        if requiresReview(card) { return false }
         if let fields = card["fields"] as? [Any], !fields.isEmpty { return false }
         if let senders = card["sender_options"] as? [Any], !senders.isEmpty { return false }
         if let editable = card["editable_text"], !(editable is NSNull) { return false }

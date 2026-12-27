@@ -150,6 +150,13 @@ nonisolated enum PushCrypto {
         return obj
     }
 
+    /// True when a push payload marks the card `requires_review: true` (top-level or on `card`).
+    static func payloadRequiresReview(_ payload: [AnyHashable: Any]) -> Bool {
+        if payload["requires_review"] as? Bool == true { return true }
+        if let card = payload["card"] as? [AnyHashable: Any], card["requires_review"] as? Bool == true { return true }
+        return false
+    }
+
     /// Puts an opened payload on the notification: the texts, the buttons (category), the thread, how loud, the sound, and
     /// the ids the app reads when it is tapped. Only what the payload has replaces the fallback, except the sound: the
     /// relay's fallback always rings, and a sealed aps without one (`notify --silent`, quiet hours) is a quiet notification.
@@ -163,6 +170,10 @@ nonisolated enum PushCrypto {
             content.body = alert
         }
         if let v = aps["category"] as? String { content.categoryIdentifier = v }
+        if payloadRequiresReview(payload),
+           content.categoryIdentifier == "INTERACTION_PERMISSION" || content.categoryIdentifier == "INTERACTION_PLAN" {
+            content.categoryIdentifier = "INTERACTION_INPUT"
+        }
         if let v = aps["thread-id"] as? String { content.threadIdentifier = v }
         switch aps["interruption-level"] as? String {
         case "time-sensitive": content.interruptionLevel = .timeSensitive

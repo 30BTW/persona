@@ -20,6 +20,30 @@ nonisolated enum SecretRun {
     static let tool = "secret_run"
 }
 
+/// Permission-card decision rule shared by Apple Watch (`WatchInteractionView`, `WatchModel.resolve`) and unit tests:
+/// cards requiring in-app input or full-card review (`requires_review: true` or interactive outbound approval) never
+/// allow one-tap approval on the wrist, while Deny stays available.
+nonisolated enum WatchPermissionPolicy {
+    enum Action: Equatable, Sendable {
+        case allow
+        case reviewOnPhone
+        case fillOnPhoneOrComputer
+    }
+
+    static func action(for interaction: Interaction, latest: Interaction? = nil) -> Action {
+        let needsInput = interaction.requiresInput || latest?.requiresInput == true
+        guard needsInput else { return .allow }
+        let reviewOnPhone = interaction.requiresInteractiveApproval || interaction.requiresFullCardReview
+            || latest?.requiresInteractiveApproval == true || latest?.requiresFullCardReview == true
+        return reviewOnPhone ? .reviewOnPhone : .fillOnPhoneOrComputer
+    }
+
+    static func canResolve(_ interaction: Interaction, latest: Interaction? = nil, resolution: Resolution) -> Bool {
+        if (resolution.allow == true || resolution.approve == true), action(for: interaction, latest: latest) != .allow { return false }
+        return true
+    }
+}
+
 nonisolated extension Interaction {
     /// The password card. Its raw tool name is never shown: its title names it, its summary says what it runs.
     var isSecretRun: Bool { kind == .permission && toolName == SecretRun.tool }

@@ -212,6 +212,31 @@
                     }
                   ]
                 }
+              },
+              {
+                "kind": "permission",
+                "machine_id": "laptop",
+                "session_id": "s-1",
+                "session_title": "Fix the build",
+                "created_at": "2026-12-06T09:00:12Z",
+                "id": "rr1",
+                "tool_name": "persona_settings",
+                "summary": "Review tone card update",
+                "requires_review": true
+              },
+              {
+                "kind": "permission",
+                "machine_id": "laptop",
+                "session_id": "s-1",
+                "session_title": "Fix the build",
+                "created_at": "2026-12-06T09:00:13Z",
+                "id": "rr2",
+                "tool_name": "persona_settings",
+                "summary": "Review mirrored tone card update",
+                "card": {
+                  "card_class": "approve",
+                  "requires_review": true
+                }
               }
             ]
           },

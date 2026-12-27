@@ -291,26 +291,41 @@ struct InteractionPreviewCard: View {
         }
     }
 
+    enum QuickPermissionPresentation: Equatable, Sendable {
+        case openToFillIn
+        case openToReview
+        case quickAllowDeny
+    }
+
+    nonisolated static func permissionPresentation(for interaction: Interaction) -> QuickPermissionPresentation {
+        guard interaction.requiresInput else { return .quickAllowDeny }
+        return interaction.requiresFieldInput ? .openToFillIn : .openToReview
+    }
+
+    @ViewBuilder private func openButton(_ title: String) -> some View {
+        Button { open() } label: {
+            Text(title).lineLimit(1)
+        }
+        .themedButton(prominent: true)
+    }
+
     @ViewBuilder private var quickAnswers: some View {
         switch interaction.kind {
         case .question:
-            if interaction.isWebPublish || interaction.hasQuestionBody {
-                Button { open() } label: {
-                    Text("Open to Review").lineLimit(1)
-                }
-                .themedButton(prominent: true)
+            if interaction.isWebPublish || interaction.hasQuestionBody || interaction.requiresFullCardReview {
+                openButton(String(localized: "Open to Review"))
             } else if !interaction.isSessionReview, let qs = interaction.questions, qs.count == 1, let q = qs.first, !q.multiSelect, q.options.count <= 4 {
                 FlowButtons(labels: q.options.map(\.label)) { label in
                     Task { await model.resolve(interaction, Resolution(answers: [q.question: label])) }
                 }
             }
         case .permission:
-            if interaction.requiresInput {
-                Button { open() } label: {
-                    Text(interaction.requiresFieldInput ? String(localized: "Open to Fill In") : String(localized: "Open to Review")).lineLimit(1)
-                }
-                .themedButton(prominent: true)
-            } else {
+            switch Self.permissionPresentation(for: interaction) {
+            case .openToFillIn:
+                openButton(String(localized: "Open to Fill In"))
+            case .openToReview:
+                openButton(String(localized: "Open to Review"))
+            case .quickAllowDeny:
                 HStack {
                     Button(interaction.agentName == nil ? String(localized: "Allow [Notification Actions ce7ef2]") : String(localized: "Approve [Interaction Views 905819]")) { Task { await model.resolve(interaction, Resolution(allow: true)) } }
                         .themedButton(prominent: true)
@@ -320,8 +335,10 @@ struct InteractionPreviewCard: View {
                 .controlSize(.small)
             }
         case .screen:
-            // Only when the hub read the dialog too (it checks the screen before pressing the key).
-            if let held = interaction.heldMessage {
+            if interaction.requiresFullCardReview {
+                openButton(String(localized: "Open to Review"))
+            } else if let held = interaction.heldMessage {
+                // Only when the hub read the dialog too (it checks the screen before pressing the key).
                 // A held message (#25971): only its own Deliver and Don't Deliver, and neither when a key is unknown.
                 if held.pressable, let deliver = held.held.deliver, let deny = held.held.deny {
                     HStack {

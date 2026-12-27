@@ -416,7 +416,9 @@ final class WatchModel {
     func resolve(_ ix: Interaction, _ r: Resolution) async {
         let current = interactions.first { $0.uid == ix.uid } ?? ix
         // To the hub of the interaction's own group.
-        guard canAnswer(current), !current.answerLocked, !current.hasQuestionBody, let api = api(ix.group) else { return }
+        guard canAnswer(current), !current.answerLocked, !current.hasQuestionBody,
+              WatchPermissionPolicy.canResolve(ix, latest: current, resolution: r),
+              let api = api(ix.group) else { return }
         do {
             let result = try await api.resolve(ix.id, r, occurrence: ix.createdAtWire, canQueue: ix.canQueueAnswer == true)
             if result.status == AnswerDelivery.queued.rawValue {
@@ -964,20 +966,27 @@ struct WatchInteractionView: View {
                         Label("Some questions are unanswered", systemImage: Theme.Icon.error).font(Theme.Font.caption).foregroundStyle(Theme.caution)
                     }
                 case .plan:
-                    Text(WatchText.shown(interaction.plan ?? "")).font(.footnote)
-                    // acceptEdits like the phone's lock-screen buttons: commands still ask. Auto-run stays on the phone.
-                    Button("Approve & Run") { act(Resolution(approve: true, mode: "acceptEdits")) }
-                        .lineLimit(1).minimumScaleFactor(0.8).buttonStyle(.borderedProminent).tint(Theme.accent)
-                    Button("Send Back [Notification Actions a20f13]") { act(Resolution(approve: false, feedback: "请重新考虑这个计划")) }.lineLimit(1) // i18n-ignore: feedback sent to the agent
-                case .permission:
-                    Text(interaction.summary ?? "").font(.caption2.monospaced())
-                    if interaction.requiresInput {
-                        // The hub takes no values or sender selections from the watch's answer-only credential (#1581).
-                        Text(interaction.requiresInteractiveApproval
-                             ? String(localized: "Open Persona on your iPhone to review and allow")
-                             : String(localized: "Fill this in on your iPhone or computer to allow it"))
+                    Text(WatchText.shown(currentInteraction.plan ?? "")).font(.footnote)
+                    if WatchPermissionPolicy.action(for: interaction, latest: currentInteraction) != .allow {
+                        Text("Open Persona on your iPhone to review and allow")
                             .font(Theme.Font.caption)
                     } else {
+                        // acceptEdits like the phone's lock-screen buttons: commands still ask. Auto-run stays on the phone.
+                        Button("Approve & Run") { act(Resolution(approve: true, mode: "acceptEdits")) }
+                            .lineLimit(1).minimumScaleFactor(0.8).buttonStyle(.borderedProminent).tint(Theme.accent)
+                    }
+                    Button("Send Back [Notification Actions a20f13]") { act(Resolution(approve: false, feedback: "请重新考虑这个计划")) }.lineLimit(1) // i18n-ignore: feedback sent to the agent
+                case .permission:
+                    Text(currentInteraction.summary ?? "").font(.caption2.monospaced())
+                    switch WatchPermissionPolicy.action(for: interaction, latest: currentInteraction) {
+                    case .reviewOnPhone:
+                        // The hub takes no values, sender selections, or unreviewed approvals from the watch (#1581).
+                        Text("Open Persona on your iPhone to review and allow")
+                            .font(Theme.Font.caption)
+                    case .fillOnPhoneOrComputer:
+                        Text("Fill this in on your iPhone or computer to allow it")
+                            .font(Theme.Font.caption)
+                    case .allow:
                         Button { act(Resolution(allow: true)) } label: { Text("Allow [Notification Actions ce7ef2]").lineLimit(1) }
                             .buttonStyle(.borderedProminent).tint(Theme.accent)
                     }

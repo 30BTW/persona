@@ -13,6 +13,8 @@ final class CardAnswersTests: XCTestCase {
             "fields": [Any](),
             "sender_options": [Any](),
             "delegating": false,
+            "requires_review": false,
+            "card": ["card_class": "approve", "requires_review": false],
             "editable_text": NSNull(),
             "lint_report": ["lang": "zh", "hard_blocks": [Any](), "soft_hints": [["code": "EMOJI", "msg": "Avoid emoji"]]],
         ])))
@@ -25,6 +27,8 @@ final class CardAnswersTests: XCTestCase {
             ("editable_text", with(["editable_text": "Draft reply"])),
             ("empty editable_text", with(["editable_text": ""])),
             ("voice lint hard blocks", with(["lint_report": ["lang": "zh", "hard_blocks": [["code": "POLARITY_FLIP", "msg": "Polarity changed"]]]])),
+            ("requires_review", with(["requires_review": true])),
+            ("card requires_review", with(["card": ["card_class": "approve", "requires_review": true]])),
             ("secret_run", with(["tool_name": "secret_run"])),
             ("secret_handoff", with(["tool_name": "secret_handoff"])),
             ("command_input", with(["tool_name": "command_input"])),

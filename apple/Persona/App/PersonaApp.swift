@@ -758,6 +758,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let text = (response as? UNTextInputNotificationResponse)?.userText
         let ixID = info["interaction_id"] as? String
         let ixCreatedAt = info["interaction_created_at"] as? String
+        let ixRequiresReview = PushCrypto.payloadRequiresReview(info)
         let extensionNotice = info["extension_notification"] != nil
         let pair = PairPush(info) // a pairing receipt (#4199); nil from an older hub: a plain notification
         let decision = NotificationActions.decision(action: action, info: info) // Take Recommendation on a decision's push
@@ -830,11 +831,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     AppDelegate.inBackground("take-recommendation", done: done) { await NotificationActions.take(decision, group: key?.group ?? ref?.group) }
                     return
                 }
+                let pending = AppModel.shared.pendingInteractions
                 if let ixID, let resolution = NotificationActions.resolution(action: action, text: text),
-                   NotificationActions.answerable(ixID, occurrence: ixCreatedAt, action: action, among: AppModel.shared.pendingInteractions) {
+                   NotificationActions.answerable(ixID, occurrence: ixCreatedAt, action: action, requiresReview: ixRequiresReview, among: pending) {
                     // A button on the notification: settle it in the background, the app stays where it is. A card its
-                    // task's supervisor holds is not settled from here: the tap opens its session below, as a plain tap does.
-                    AppDelegate.resolveFromNotification(ixID, group: key?.group ?? ref?.group, resolution, occurrence: ixCreatedAt, action: action, done: done)
+                    // task's supervisor holds or one requiring in-app review is not settled from here: the tap opens its
+                    // session below, as a plain tap does.
+                    AppDelegate.resolveFromNotification(ixID, group: key?.group ?? ref?.group, resolution, occurrence: ixCreatedAt, action: action, loaded: pending, done: done)
                     return
                 }
                 #if os(iOS)
@@ -874,10 +877,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// Runs a notification button against the hub. iOS may have launched the app in the background just for this, so
     /// hold a background task until the request is answered; a failure comes back as a local notification, because
     /// the user is not looking at the app.
-    static func resolveFromNotification(_ id: String, group: String?, _ resolution: Resolution, occurrence: String? = nil, action: String, done: @escaping () -> Void) {
+    static func resolveFromNotification(_ id: String, group: String?, _ resolution: Resolution, occurrence: String? = nil,
+                                        action: String, loaded: [Interaction] = [], done: @escaping () -> Void) {
         inBackground("resolve-interaction", done: done) {
             do {
-                try await AppModel.shared.outside(HubStore.client(group: group)) { try await $0.resolve(id, resolution, occurrence: occurrence) }
+                let client = try HubStore.client(group: group)
+                try await AppModel.shared.outside(client) { api in
+                    try await NotificationActions.resolveAction(
+                        id, group: client.group, resolution, occurrence: occurrence, action: action, loaded: loaded,
+                        fetchCards: { try await api.interactions() },
+                        resolve: { try await api.resolve(id, $0, occurrence: occurrence) }
+                    )
+                }
             } catch {
                 await NotificationActions.reportFailure(id: id, title: NotificationActions.failureTitle(action: action), error: error)
             }

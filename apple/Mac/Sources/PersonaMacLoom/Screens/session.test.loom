@@ -10,7 +10,7 @@ test "question, plan and other sessions' cards are not drawn as permission cards
     set(params: ["mid": "laptop", "sid": "s-1"])
     handle("appear")
     advance(20)
-    expect(count(state("cards")) == 7)
+    expect(count(state("cards")) == 9)
     expect(!element("card-q1").exists && !element("card-pl1").exists && !element("card-p2").exists)
 }
 
@@ -42,6 +42,8 @@ test "permission cards that need input or a supervisor holds open the web page i
     expect(element("card-dg1").exists && element("answer-dg1").exists && !element("allow-dg1").exists && !element("deny-dg1").exists)
     expect(element("card-et1").exists && element("answer-et1").exists && !element("allow-et1").exists && !element("deny-et1").exists)
     expect(element("card-vl1").exists && element("answer-vl1").exists && !element("allow-vl1").exists && !element("deny-vl1").exists)
+    expect(element("card-rr1").exists && element("answer-rr1").exists && !element("allow-rr1").exists && !element("deny-rr1").exists)
+    expect(element("card-rr2").exists && element("answer-rr2").exists && !element("allow-rr2").exists && !element("deny-rr2").exists)
     expect(element("card-vls1").exists && element("allow-vls1").exists && element("deny-vls1").exists && !element("answer-vls1").exists)
     expect(element("allow-p1").exists && !element("answer-p1").exists)
     tap("answer-f1")

@@ -236,6 +236,19 @@ nonisolated struct FleetState: Codable, Hashable, Sendable {
         return s
     }
 
+    /// Clears quick-action bindings on items whose pending card requires in-app input or full-card review
+    /// (`Interaction.requiresInput`), leaving the Live Activity row visible so tapping opens the card.
+    func strippingQuickActions(for blockedInteractionIDs: Set<String>) -> FleetState {
+        guard !blockedInteractionIDs.isEmpty else { return self }
+        var s = self
+        for i in s.items.indices {
+            guard let id = s.items[i].interaction, blockedInteractionIDs.contains(id) else { continue }
+            s.items[i].interaction = nil
+            s.items[i].interactionCreatedAt = nil
+        }
+        return s
+    }
+
     var isEmpty: Bool { phase == .none }
     /// A device's version of the fleet (`tailored`) has nothing to draw: no agent counts, and the assistant is not
     /// answering on a side of its island. Only the assistant answering is something to show where the island shows it

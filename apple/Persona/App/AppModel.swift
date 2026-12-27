@@ -5091,6 +5091,8 @@ final class AppModel {
                             updated.terminalOnly = ix.terminalOnly
                             updated.answerIn = ix.answerIn
                             updated.questionSourceUnavailable = ix.questionSourceUnavailable
+                            updated.requiresReview = ix.requiresReview
+                            if let card = ix.card { updated.card = card }
                             interactionSourceObservedAt[ix.uid] = sourceObservedAt
                         }
                     }

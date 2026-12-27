@@ -1184,10 +1184,11 @@ extension AppModel {
     }
 
     private func quietless(_ fleet: FleetState, group: String) -> FleetState {
-        fleet.leavingOut { item in
+        let blocked = Set(pendingInteractions.filter { $0.group == group && $0.requiresInput }.map(\.id))
+        return fleet.leavingOut { item in
             guard let k = item.key else { return false }
             return isQuiet(SessionKey(group: group, machineID: k.machine, sessionID: k.session))
-        }
+        }.strippingQuickActions(for: blocked)
     }
 
     // MARK: Watch
