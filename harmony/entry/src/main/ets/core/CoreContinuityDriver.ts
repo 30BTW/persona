@@ -484,7 +484,8 @@ export class CoreContinuityDriver {
         core.dispatch(closeChatAction(this.activeChatId));
       } catch (_) {}
     }
-    this.activeChatId = this.nextScopedChatId();
+    const openedChat = this.nextScopedChatId();
+    this.activeChatId = openedChat;
     this.chatOpened = true;
     this.initializedPatch = false;
     this._items = Object.freeze([]);
@@ -494,19 +495,23 @@ export class CoreContinuityDriver {
     this._loadedOnce = snapshot?.loadedOnce === true;
     this._verified = false;
     this._version = 0;
+    this._acked = null;
     this._contentVersion++;
     let dispatched = false;
     try {
-      dispatched = core.dispatch(openChatAction(this.activeChatId, snapshot));
+      dispatched = core.dispatch(openChatAction(openedChat, snapshot));
     } catch (_) {
       dispatched = false;
     }
     if (!dispatched) {
-      this.chatOpened = false;
-      this.activeChatId = '';
+      if (this.activeChatId === openedChat) {
+        this.chatOpened = false;
+        this.activeChatId = '';
+      }
       return '';
     }
-    return this.activeChatId;
+    if (this._closed || this.activeChatId !== openedChat) return '';
+    return openedChat;
   }
 
   private ensureChatOpenedInRust(): string {
@@ -531,7 +536,7 @@ export class CoreContinuityDriver {
     } catch (_) {
       dispatched = false;
     }
-    if (!dispatched || this._closed || gen !== this._generation) {
+    if (!dispatched || this._closed || gen !== this._generation || this.activeChatId !== chat) {
       this.removeAckWaiter(seq, false);
       return Promise.resolve(false);
     }
@@ -541,7 +546,7 @@ export class CoreContinuityDriver {
     } catch (_) {
       acked = false;
     }
-    if (!acked) {
+    if (!acked || this._closed || gen !== this._generation || this.activeChatId !== chat) {
       this.removeAckWaiter(seq, false);
       return Promise.resolve(false);
     }
@@ -598,15 +603,16 @@ export class CoreContinuityDriver {
 
   private handleChanged(gen: number, chat: string, _version: number, isGlobalWake: boolean): void {
     if (this._closed || gen !== this._generation || !this.core) return;
-    if (!this.activeChatId) return;
-    if (!isGlobalWake && chat !== this.activeChatId) return;
+    const targetChat = this.activeChatId;
+    if (!targetChat) return;
+    if (!isGlobalWake && chat !== targetChat) return;
     let patch: ChatPatch | null = null;
     try {
-      patch = this.core.drain(this.activeChatId);
+      patch = this.core.drain(targetChat);
     } catch (_) {
       return;
     }
-    if (!patch || patch.version === 0 || this._closed || gen !== this._generation) return;
+    if (!patch || patch.version === 0 || this._closed || gen !== this._generation || this.activeChatId !== targetChat) return;
 
     const opsCount = patch.ops.length;
     const opsChanged = opsCount > 0;
@@ -618,6 +624,10 @@ export class CoreContinuityDriver {
       this._hasMore !== patch.has_more ||
       this._loadedOnce !== patch.loaded_once ||
       this._verified !== patch.verified;
+    const ackedSeq = patch.acked;
+    if (ackedSeq !== null && ackedSeq !== undefined) {
+      this._acked = ackedSeq;
+    }
 
     if (opsChanged || metadataChanged) {
       this.initializedPatch = true;
@@ -638,9 +648,8 @@ export class CoreContinuityDriver {
       this._version = patch.version;
     }
 
-    if (patch.acked !== null && patch.acked !== undefined) {
-      this._acked = patch.acked;
-      this.resolveAckWaitersUpTo(patch.acked);
+    if (ackedSeq !== null && ackedSeq !== undefined && !this._closed && gen === this._generation && this.activeChatId === targetChat) {
+      this.resolveAckWaitersUpTo(ackedSeq);
     }
   }
 
@@ -676,7 +685,7 @@ export class CoreContinuityDriver {
       } catch (_) {
         dispatched = false;
       }
-      if (!dispatched || this._closed || gen !== this._generation) {
+      if (!dispatched || this._closed || gen !== this._generation || this.activeChatId !== chat) {
         this.removeAckWaiter(seq, false);
         return;
       }
@@ -931,7 +940,7 @@ export class CoreContinuityDriver {
       } catch (_) {
         dispatched = false;
       }
-      if (!dispatched || this._closed || gen !== this._generation) {
+      if (!dispatched || this._closed || gen !== this._generation || this.activeChatId !== chat) {
         this.removeAckWaiter(targetSeq, false);
       }
       await promise;
@@ -955,6 +964,7 @@ export class CoreContinuityDriver {
     this._loadedOnce = false;
     this._verified = false;
     this._version = 0;
+    this._acked = null;
     this._contentVersion++;
     if (core !== null) {
       try {
