@@ -1107,3 +1107,511 @@ func fB(db *sql.DB) { db.Query(queryB) }
 		t.Fatalf("expected no findings for package constants, got %+v", findings)
 	}
 }
+
+// TestSQLGuardReviewRoundThree locks in the third review-round fixes.
+func TestSQLGuardReviewRoundThree(t *testing.T) {
+	safe := map[string]string{
+		"append ellipsis with static middle element": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB) {
+	ph := []string{"?"}
+	more := []string{"?"}
+	ph = append(ph, "?", more...)
+	db.Query(strings.Join(ph, ", "))
+}`,
+		"break in switch skips unreachable dynamic code": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c int) {
+	q := "SELECT 1"
+	switch c {
+	case 1:
+		break
+		q = "SELECT " + col
+	}
+	db.Query(q)
+}`,
+		"break in loop skips unreachable dynamic code": `package p
+import "database/sql"
+func f(db *sql.DB, col string) {
+	q := "SELECT 1"
+	for i := 0; i < 1; i++ {
+		q = "SELECT 2"
+		break
+		q = "SELECT " + col
+	}
+	db.Query(q)
+}`,
+		"continue keeps every exit static": `package p
+import "database/sql"
+func f(db *sql.DB, c bool) {
+	q := "SELECT 1"
+	for i := 0; i < 2; i++ {
+		if c && i == 0 {
+			continue
+		}
+		q = "SELECT 2"
+	}
+	db.Query(q)
+}`,
+		"local slice passed to len stays static": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB) {
+	ph := []string{"?"}
+	_ = len(ph)
+	db.Query(strings.Join(ph, ", "))
+}`,
+		"dot import pgx typed receiver static": `package p
+import (
+	"context"
+	. "github.com/jackc/pgx/v5"
+)
+func f(ctx context.Context) {
+	var conn *Conn
+	conn.Query(ctx, "SELECT 1")
+}`,
+		"strings.Replace ignores dynamic count": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB, n int) {
+	db.Query(strings.Replace("SELECT 1", "1", "2", n))
+}`,
+		"range assignment to existing static slice value": `package p
+import "database/sql"
+func f(db *sql.DB) {
+	parts := []string{"a", "b"}
+	var q string
+	for _, q = range parts {
+		_ = q
+	}
+	db.Query(q)
+}`,
+		"WriteRune and WriteByte accept literals": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB) {
+	b := &strings.Builder{}
+	b.WriteRune('a')
+	b.WriteByte('b')
+	db.Query(b.String())
+}`,
+	}
+	for name, src := range safe {
+		t.Run("safe/"+name, func(t *testing.T) {
+			if findings := sqlGuardScanSrc(t, src); len(findings) != 0 {
+				t.Fatalf("expected no findings, got %+v", findings)
+			}
+		})
+	}
+
+	dynamic := map[string]string{
+		"append ellipsis validates middle element": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB, col string) {
+	ph := []string{"?"}
+	more := []string{"?"}
+	ph = append(ph, col, more...)
+	db.Query(strings.Join(ph, ", "))
+}`,
+		"package var static write does not leak to next function": `package p
+import "database/sql"
+var q string
+func f1(db *sql.DB) { q = "SELECT 1" }
+func f2(db *sql.DB) { db.Query(q) }`,
+		"break path with dynamic assignment is reported": `package p
+import "database/sql"
+func f(db *sql.DB, col string) {
+	q := "SELECT 1"
+	for {
+		q = "SELECT " + col
+		break
+	}
+	db.Query(q)
+}`,
+		"switch break path with dynamic assignment reported": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c int) {
+	q := "SELECT 1"
+	switch c {
+	case 1:
+		q = "SELECT " + col
+		break
+	}
+	db.Query(q)
+}`,
+		"continue path with dynamic assignment reported": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c bool) {
+	q := "SELECT 1"
+	for i := 0; i < 2; i++ {
+		if c && i == 0 {
+			continue
+		}
+		q = "SELECT " + col
+	}
+	db.Query(q)
+}`,
+		"local slice passed to unknown callee invalidated": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func mutate([]string) {}
+func f(db *sql.DB) {
+	ph := []string{"?"}
+	mutate(ph)
+	db.Query(strings.Join(ph, ", "))
+}`,
+		"dot import pgx bare constructor dynamic": `package p
+import (
+	"context"
+	. "github.com/jackc/pgx/v5"
+)
+func f(ctx context.Context, col string) {
+	conn, _ := Connect(ctx, "dsn")
+	conn.Query(ctx, "SELECT " + col)
+}`,
+		"strings.Replace still checks replacement text": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB, col string) {
+	db.Query(strings.Replace("SELECT 1", "1", col, 1))
+}`,
+		"range assignment from dynamic slice is unknown": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB, col string) {
+	parts := strings.Split(col, ",")
+	var q string
+	for _, q = range parts {
+		_ = q
+	}
+	db.Query(q)
+}`,
+		"WriteRune with variable is dynamic": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB, r rune) {
+	b := &strings.Builder{}
+	b.WriteRune(r)
+	db.Query(b.String())
+}`,
+	}
+	for name, src := range dynamic {
+		t.Run("dynamic/"+name, func(t *testing.T) {
+			findings := sqlGuardScanSrc(t, src)
+			if len(findings) == 0 {
+				t.Fatalf("expected a finding, got none")
+			}
+		})
+	}
+}
+
+// TestSQLGuardReviewRoundFour locks in the fourth review-round fixes.
+func TestSQLGuardReviewRoundFour(t *testing.T) {
+	safe := map[string]string{
+		"loop with static baseline and static assignment stays static": `package p
+import "database/sql"
+func f(db *sql.DB, n int) {
+	q := "SELECT 1"
+	for i := 0; i < n; i++ {
+		q = "SELECT 2"
+	}
+	db.Query(q)
+}`,
+		"break plus return arms skip unreachable tail": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c bool) {
+	q := "SELECT 1"
+	for i := 0; i < 1; i++ {
+		if c {
+			break
+		} else {
+			return
+		}
+		q = "SELECT " + col
+	}
+	db.Query(q)
+}`,
+		"range assignment to slice index over static slice stays static": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB) {
+	ph := []string{"?"}
+	parts := []string{"a"}
+	for _, ph[0] = range parts {
+		_ = ph[0]
+	}
+	db.Query(strings.Join(ph, ", "))
+}`,
+	}
+	for name, src := range safe {
+		t.Run("safe/"+name, func(t *testing.T) {
+			if findings := sqlGuardScanSrc(t, src); len(findings) != 0 {
+				t.Fatalf("expected no findings, got %+v", findings)
+			}
+		})
+	}
+
+	dynamic := map[string]string{
+		"loop break path dynamic even if tail resets static": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c bool) {
+	q := "SELECT 1"
+	for i := 0; i < 1; i++ {
+		if c {
+			q = "SELECT " + col
+			break
+		}
+		q = "SELECT 2"
+	}
+	db.Query(q)
+}`,
+		"loop zero iterations keeps dynamic baseline": `package p
+import "database/sql"
+func f(db *sql.DB, col string, n int) {
+	q := col
+	for i := 0; i < n; i++ {
+		q = "SELECT 1"
+	}
+	db.Query(q)
+}`,
+		"loop break path taints slice even if tail resets": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB, col string, c bool) {
+	ph := []string{"?"}
+	more := strings.Split(col, ",")
+	for i := 0; i < 1; i++ {
+		if c {
+			ph = append(ph, more...)
+			break
+		}
+		ph = append(ph, "?")
+	}
+	db.Query(strings.Join(ph, ", "))
+}`,
+		"package var assignment inside first function stays unknown": `package p
+import "database/sql"
+var q string
+func f(db *sql.DB) {
+	q = "SELECT 1"
+	db.Query(q)
+}`,
+		"range assignment to slice index from dynamic slice taints": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB, col string) {
+	ph := []string{"?"}
+	parts := strings.Split(col, ",")
+	for _, ph[0] = range parts {
+		_ = ph[0]
+	}
+	db.Query(strings.Join(ph, ", "))
+}`,
+		"range assignment keeps dynamic prior value": `package p
+import "database/sql"
+func f(db *sql.DB, col string) {
+	q := col
+	parts := []string{"a"}
+	for _, q = range parts {
+		_ = q
+	}
+	db.Query(q)
+}`,
+		"address of slice passed to unknown callee taints": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func mutatePtr(*[]string) {}
+func f(db *sql.DB) {
+	ph := []string{"?"}
+	mutatePtr(&ph)
+	db.Query(strings.Join(ph, ", "))
+}`,
+		"full slice expression passed to unknown callee taints": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func mutate([]string) {}
+func f(db *sql.DB) {
+	ph := []string{"?"}
+	mutate(ph[:])
+	db.Query(strings.Join(ph, ", "))
+}`,
+		"shadowed len is not the builtin": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB) {
+	len := func(s []string) int { return 0 }
+	ph := []string{"?"}
+	_ = len(ph)
+	db.Query(strings.Join(ph, ", "))
+}`,
+	}
+	for name, src := range dynamic {
+		t.Run("dynamic/"+name, func(t *testing.T) {
+			findings := sqlGuardScanSrc(t, src)
+			if len(findings) == 0 {
+				t.Fatalf("expected a finding, got none")
+			}
+		})
+	}
+}
+
+// TestSQLGuardReviewRoundFive locks in the fifth review-round fixes.
+func TestSQLGuardReviewRoundFive(t *testing.T) {
+	safe := map[string]string{
+		"loop post with static assignment stays static": `package p
+import "database/sql"
+func f(db *sql.DB) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = "SELECT 2" {
+		db.Query(q)
+	}
+}`,
+		"continue plus break with static post stays static": `package p
+import "database/sql"
+func f(db *sql.DB, c bool) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = "SELECT 2" {
+		if c {
+			continue
+		}
+		break
+	}
+	db.Query(q)
+}`,
+	}
+	for name, src := range safe {
+		t.Run("safe/"+name, func(t *testing.T) {
+			if findings := sqlGuardScanSrc(t, src); len(findings) != 0 {
+				t.Fatalf("expected no findings, got %+v", findings)
+			}
+		})
+	}
+
+	dynamic := map[string]string{
+		"loop post assignment is pre-tainted for back edge": `package p
+import "database/sql"
+func f(db *sql.DB, col string) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = col {
+		db.Query(q)
+	}
+}`,
+		"continue path still runs dynamic post statement": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c bool) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = col {
+		if c {
+			continue
+		}
+		break
+	}
+	db.Query(q)
+}`,
+		"break and continue arms still run dynamic post": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c bool) {
+	q := "SELECT 1"
+	for i := 0; i < 2; q = col {
+		if c {
+			break
+		} else {
+			continue
+		}
+	}
+	db.Query(q)
+}`,
+		"range key index target taints slice": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB) {
+	ph := []string{"?"}
+	for ph[0], _ = range []string{"a"} {
+		_ = ph[0]
+	}
+	db.Query(strings.Join(ph, ", "))
+}`,
+		"nested range assign is pre-tainted across outer iterations": `package p
+import (
+	"database/sql"
+	"strings"
+)
+func f(db *sql.DB, col string) {
+	q := "SELECT 1"
+	parts := strings.Split(col, ",")
+	for i := 0; i < 2; i++ {
+		db.Query(q)
+		for _, q = range parts {
+			_ = q
+		}
+	}
+}`,
+		"goto does not skip conservative pre-taint of later write": `package p
+import "database/sql"
+func f(db *sql.DB, col string) {
+	q := "SELECT 1"
+	for i := 0; i < 2; i++ {
+		db.Query(q)
+		goto done
+		q = "SELECT " + col
+	done:
+		_ = i
+	}
+}`,
+		"fallthrough does not skip conservative pre-taint": `package p
+import "database/sql"
+func f(db *sql.DB, col string, c int) {
+	q := "SELECT 1"
+	switch c {
+	case 1:
+		q = "SELECT 2"
+		fallthrough
+	case 2:
+		q = "SELECT " + col
+	}
+	db.Query(q)
+}`,
+	}
+	for name, src := range dynamic {
+		t.Run("dynamic/"+name, func(t *testing.T) {
+			findings := sqlGuardScanSrc(t, src)
+			if len(findings) == 0 {
+				t.Fatalf("expected a finding, got none")
+			}
+		})
+	}
+}
