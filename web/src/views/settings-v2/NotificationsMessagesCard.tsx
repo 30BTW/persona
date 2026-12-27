@@ -66,6 +66,7 @@ export function NotificationsMessagesCard() {
               tone="secondary"
               testId="messaging-sources-retry"
               className="pointer-coarse:min-h-11"
+              busy={discovered.loading}
               onClick={retry}
             >
               {t("settings-messages.sources_retry")}

@@ -30,7 +30,7 @@ import { loadPages } from "../../lib/lazy-page";
 import { resetSourceConversationsForTest } from "../../lib/messaging-sources";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { getState, reset as resetStore } from "../../lib/store";
-import { NotificationsPage } from "./NotificationsPage";
+import { NotificationsPage, plainErrorText } from "./NotificationsPage";
 import { Toasts } from "../../ui/atoms";
 import { SettingsAdvancedReveal } from "../settings/SettingsParts";
 import { SettingsV2Shell } from "./SettingsV2Shell";
@@ -410,6 +410,73 @@ describe("Settings v2 NotificationsPage", () => {
 
     expect(host.querySelector('[data-messaging-source="feishu"]')).not.toBeNull();
     expect(messagesGroup.textContent).not.toContain(t("settings-messages.sources_load_failed"));
+  });
+
+  it("shows pending feedback and locks retry while message discovery is reloading", async () => {
+    let messagingMode: "fail" | "hold" | "ok" = "fail";
+    let resolveHeld: ((response: Response) => void) | null = null;
+    let messagingCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/devices/") && url.includes("/prefs")) {
+          return json({ input: true, done: "long", quiet: { enabled: false, start: "23:00", end: "07:00" } });
+        }
+        if (url.includes("/push/ln-mode")) return json({ enabled: false });
+        if (url.includes("/assistant/urgent-call")) {
+          return json({ can_write: true, settings: { ring_computers: false } });
+        }
+        if (url.includes("/api/v1/messaging")) {
+          messagingCalls += 1;
+          if (messagingMode === "fail") return json({ error: "gateway timeout" }, 502);
+          if (messagingMode === "hold") {
+            return new Promise<Response>((resolve) => {
+              resolveHeld = resolve;
+            });
+          }
+          return json({
+            sources: [{ id: "feishu", name: "Feishu", capabilities: ["read", "send"] }],
+          });
+        }
+        return json({});
+      }),
+    );
+
+    await renderNotifications();
+
+    const messagesGroup = host.querySelector<HTMLElement>('[data-settings-group="messages-sources"]')!;
+    expect(messagesGroup.textContent).toContain(t("settings-messages.sources_load_failed"));
+
+    messagingMode = "hold";
+    const findRetry = () =>
+      [...messagesGroup.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes(t("settings-messages.sources_retry")),
+      );
+    await act(async () => findRetry()!.click());
+
+    // While the slow retry is in flight the control must read as busy/disabled, not idle and clickable.
+    const pendingRetry = findRetry()!;
+    expect(pendingRetry).toBeDefined();
+    expect(pendingRetry.disabled).toBe(true);
+    expect(pendingRetry.getAttribute("aria-busy")).toBe("true");
+    expect(pendingRetry.querySelector("span[aria-hidden]")).not.toBeNull();
+    expect(pendingRetry.textContent).toContain(t("settings-messages.sources_retry"));
+    const callsWhilePending = messagingCalls;
+
+    // A second activation must not start another discovery request (disabled button + inflight dedupe).
+    await act(async () => {
+      pendingRetry.click();
+      await Promise.resolve();
+    });
+    expect(messagingCalls).toBe(callsWhilePending);
+
+    await act(async () => resolveHeld!(json({ sources: [{ id: "feishu", name: "Feishu" }] })));
+    await flush();
+
+    expect(host.querySelector('[data-messaging-source="feishu"]')).not.toBeNull();
+    expect(messagesGroup.textContent).not.toContain(t("settings-messages.sources_load_failed"));
+    expect(messagesGroup.querySelector('[data-testid="messaging-sources-retry"]')).toBeNull();
   });
 
   it("rolls back the urgent-computers switch and shows a plain-language error when the save fails", async () => {
@@ -1103,5 +1170,48 @@ describe("Settings v2 NotificationsPage", () => {
     expect(puts).toHaveLength(1);
     expect(puts[0].body).toEqual({ decay: { restore: { source_key: "assistant", kind: "notify_user" } } });
     expect(decayGroup.querySelector('[data-testid="attention-decay-restore-assistant-notify_user"]')).toBeNull();
+  });
+});
+
+describe("plainErrorText", () => {
+  it.each([
+    { locale: "en", key: "lib-api.server_error" },
+    { locale: "zh-Hans", key: "lib-api.server_error" },
+    { locale: "ja", key: "lib-api.hub_unavailable" },
+  ] as const)("strips the localized HTTP status tail from the real $locale template", async ({ locale, key }) => {
+    await initI18n(locale);
+    const raw = t(key, { detail: "HTTP 500" });
+    // The localized template wraps {detail} in ASCII parens (en) or full-width parens (zh-Hans/ja).
+    expect(raw).toMatch(/[（(]\s*HTTP\s*\d{3}[）)]\s*$/);
+    const cleaned = plainErrorText(new Error(raw));
+    expect(cleaned).not.toMatch(/HTTP\s*\d{3}/);
+    expect(raw.startsWith(cleaned)).toBe(true);
+    expect(cleaned.length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    [
+      "The service ran into a problem. Try again later. (HTTP 500)",
+      "The service ran into a problem. Try again later.",
+    ],
+    [
+      "服务出现异常，请稍后重试。（HTTP 500）",
+      "服务出现异常，请稍后重试。",
+    ],
+    [
+      "服务未能完成此次请求，请稍后重试。（HTTP 500，req-1）",
+      "服务未能完成此次请求，请稍后重试。",
+    ],
+    [
+      "サービスで問題が発生しました。（HTTP 502, req-1）",
+      "サービスで問題が発生しました。",
+    ],
+  ])("keeps the Hub sentence and strips the trailing diagnostic for %s", (raw, expected) => {
+    expect(plainErrorText(new Error(raw))).toBe(expected);
+  });
+
+  it("falls back to the original text when the whole message is only the status tail", () => {
+    expect(plainErrorText(new Error("（HTTP 500）"))).toBe("（HTTP 500）");
+    expect(plainErrorText(new Error("(HTTP 500)"))).toBe("(HTTP 500)");
   });
 });

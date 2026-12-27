@@ -117,10 +117,11 @@ function pushFailure(e: unknown): string {
   return t("settings-notifications.webpush_auto_failed", { error: plainErrorText(e) });
 }
 
-/** Keep the hub's own sentence for the reader, but drop the diagnostic `(HTTP 500, <request id>)` tail. */
-function plainErrorText(e: unknown): string {
+/** Keep the hub's own sentence for the reader, but drop the diagnostic `(HTTP 500, <request id>)` tail.
+ *  zh-Hans and ja templates wrap `{detail}` in full-width parens, so accept both bracket forms. */
+export function plainErrorText(e: unknown): string {
   const text = errorText(e).trim();
-  const withoutStatus = text.replace(/\(\s*HTTP\s*\d{3}[^)]*\)\s*$/, "").trim();
+  const withoutStatus = text.replace(/[(（]\s*HTTP\s*\d{3}[^)）]*[)）]\s*$/i, "").trim();
   return withoutStatus || text;
 }
 
