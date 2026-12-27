@@ -667,9 +667,13 @@ func (a *app) scheduleRecallIndexBuild() {
 // recall index builder and returns a done channel closed when that worker exits
 // (nil if closed, if no snapshot/fallback state is available, or if the current
 // snapshot version is already stored with sidecars).
-func (a *app) triggerRecallIndexBuild(fallbackState *store.State) <-chan struct{} {
+func (a *app) triggerRecallIndexBuild(fallbackState *store.State, warmAfter ...bool) <-chan struct{} {
 	if a == nil {
 		return nil
+	}
+	var warmState *store.State
+	if len(warmAfter) > 0 && warmAfter[0] {
+		warmState = fallbackState
 	}
 	snapSeq, deltaGen, memGen, hasVer := a.currentRecallBuildVersion()
 	if !hasVer && fallbackState == nil {
@@ -687,6 +691,9 @@ func (a *app) triggerRecallIndexBuild(fallbackState *store.State) <-chan struct{
 	if a.recallBuildRunning {
 		if fallbackState != nil {
 			a.recallBuildFallback = fallbackState
+		}
+		if warmState != nil {
+			a.recallBuildWarmPool = warmState
 		}
 		if !hasVer || !a.recallBuildHasVer ||
 			snapSeq != a.recallBuildSnapSeq ||
@@ -707,6 +714,7 @@ func (a *app) triggerRecallIndexBuild(fallbackState *store.State) <-chan struct{
 	a.recallBuildMemGen = memGen
 	a.recallBuildHasVer = hasVer
 	a.recallBuildFallback = fallbackState
+	a.recallBuildWarmPool = warmState
 	a.recallBuildCancel = buildCancel
 	a.recallBuildDone = done
 	a.recallBuildMu.Unlock()
@@ -731,6 +739,7 @@ func (a *app) clearRecallBuildLocked(done chan struct{}) {
 	a.recallBuildPending = false
 	a.recallBuildHasVer = false
 	a.recallBuildFallback = nil
+	a.recallBuildWarmPool = nil
 	if a.recallBuildDone == done {
 		a.recallBuildCancel = nil
 		a.recallBuildDone = nil
@@ -806,13 +815,19 @@ func (a *app) runRecallIndexBuilder(ctx context.Context, cancel context.CancelFu
 				a.recallBuildMu.Unlock()
 				builtAny = false
 				a.reclaimAfterRecallIndexBuild()
-				closed = a.isClosed()
 				a.recallBuildMu.Lock()
-				if !a.recallBuildClosed && ctx.Err() == nil && !closed && a.recallBuildPending {
-					a.recallBuildPending = false
-					a.recallBuildMu.Unlock()
-					continue
-				}
+			}
+			if !a.recallBuildClosed && ctx.Err() == nil && !a.isClosed() && !draining && !a.recallBuildPending && a.recallBuildWarmPool != nil {
+				warmSt := a.recallBuildWarmPool
+				a.recallBuildWarmPool = nil
+				a.recallBuildMu.Unlock()
+				a.warmMemoryPoolForSnapshot(warmSt)
+				a.recallBuildMu.Lock()
+			}
+			if !a.recallBuildClosed && ctx.Err() == nil && !a.isClosed() && a.recallBuildPending {
+				a.recallBuildPending = false
+				a.recallBuildMu.Unlock()
+				continue
 			}
 		}
 		endActivity()

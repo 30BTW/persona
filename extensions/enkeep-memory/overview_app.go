@@ -355,13 +355,11 @@ func (a *app) runPublishRefreshWithMode(st *store.State, startupInitial bool, st
 	if a.isClosed() {
 		return
 	}
-	// Warm the memory pool FIRST so its transient working set is released before
-	// launching the non-blocking single-flight background recall index builder.
-	// Readers continue serving from the previous index with live withdrawal and
-	// quarantine validation while the background worker runs, and DrainPublish
-	// never blocks waiting for the recall index build.
-	a.warmMemoryPoolForSnapshot(st)
-	_ = a.triggerRecallIndexBuild(st)
+	// Update RecallCatalog before warming the pool so the warmed room view matches
+	// the first real read; DrainPublish stays non-blocking while the worker runs.
+	if a.triggerRecallIndexBuild(st, true) == nil {
+		a.warmMemoryPoolForSnapshot(st)
+	}
 }
 
 func (a *app) reloadOverviewChanged() bool {

@@ -49,7 +49,9 @@ var ErrDailyInFlight = errors.New("the daily pass is writing the memory; try aga
 
 // reloadIfPoisonedLocked reads the store again when a stopped daily pass left memory the disk does not hold, and
 // publishes the committed state. Call it with c.St's lock held.
-func (c *Curator) reloadIfPoisonedLocked() error {
+func (c *Curator) reloadIfPoisonedLocked() error { return c.reloadIfPoisoned(true) }
+
+func (c *Curator) reloadIfPoisoned(publish bool) error {
 	if c == nil || c.St == nil || !c.St.TxnPoisoned() {
 		return nil
 	}
@@ -58,7 +60,9 @@ func (c *Curator) reloadIfPoisonedLocked() error {
 		return err
 	}
 	c.logf("store: state read again from the disk after a daily pass stopped before its commit")
-	c.Publish()
+	if publish {
+		c.Publish()
+	}
 	return nil
 }
 

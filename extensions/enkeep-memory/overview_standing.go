@@ -246,5 +246,5 @@ func (a *app) syncOverviewSingleSource(st *store.State) {
 		log.Printf("enkeep-memory: overview single-source sync: %d rule(s), %d claim(s), %d version(s), %d review item(s)",
 			mig.Stats.RulesNew, mig.Stats.ClaimsNew, n, mig.Stats.ReviewItems)
 	}
-	a.invalidateMemoryCaches()
+	a.invalidateMemoryCaches("overview_sync")
 }

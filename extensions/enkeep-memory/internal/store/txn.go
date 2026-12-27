@@ -294,10 +294,10 @@ func (s *Store) ReloadFromDiskLocked() error {
 	if fresh.cold == nil {
 		fresh.coldLoaded = true
 	}
-	fresh.replayHistoryStageLocked()
+	replayedHist := fresh.replayHistoryStageLocked()
 	fresh.S.quotes = s.quoteSidecar
-	fresh.S.wireReadCacheToSidecars()
 	s.S = fresh.S
+	s.lastReloadHist = replayedHist
 	if s.publishedGen > 0 {
 		// The state read is shared with no snapshot yet: its domains may be changed in place until the next
 		// publish (as after Replace).
@@ -311,19 +311,29 @@ func (s *Store) ReloadFromDiskLocked() error {
 	s.histStageSize, s.histStageBase = fresh.histStageSize, fresh.histStageBase
 	s.histStageMu.Unlock()
 	s.saveMu.Lock()
-	if s.split != nil {
-		if s.split.ev != nil {
-			_ = s.split.ev.Close()
+	swappedSplit := false
+	if s.split != nil && fresh.split != nil && s.split.man != nil && fresh.split.man != nil &&
+		s.split.man.Seq == fresh.split.man.Seq && s.split.man.Evidence == fresh.split.man.Evidence &&
+		s.split.man.HotEntries == fresh.split.man.HotEntries && s.split.man.MemberSummaries == fresh.split.man.MemberSummaries {
+		s.S.evSidecar, s.S.hotSidecar, s.S.msSidecar = s.split.ev, s.split.hot, s.split.ms
+	} else if s.split != nil || fresh.split != nil {
+		s.split, fresh.split = fresh.split, s.split
+		swappedSplit = true
+	}
+	s.lastReloadSwappedSplit = swappedSplit
+	if fresh.split != nil {
+		if fresh.split.ev != nil {
+			_ = fresh.split.ev.Close()
 		}
-		if s.split.hot != nil {
-			_ = s.split.hot.Close()
+		if fresh.split.hot != nil {
+			_ = fresh.split.hot.Close()
 		}
-		if s.split.ms != nil {
-			_ = s.split.ms.Close()
+		if fresh.split.ms != nil {
+			_ = fresh.split.ms.Close()
 		}
 	}
-	s.split = fresh.split
-	s.splitOn.Store(fresh.split != nil)
+	s.S.wireReadCacheToSidecars()
+	s.splitOn.Store(s.split != nil)
 	if fresh.saveSeq > s.saveSeq {
 		s.saveSeq = fresh.saveSeq
 	}
@@ -366,3 +376,6 @@ func (s *Store) TxnReloads() int64 {
 	}
 	return s.txnReloads.Load()
 }
+
+func (s *Store) LastReloadReplayedHistory() int { return s.lastReloadHist }
+func (s *Store) LastReloadSwappedSplit() bool   { return s != nil && s.lastReloadSwappedSplit }

@@ -862,13 +862,15 @@ type Store struct {
 	// The daily pass's transaction (txn.go): txnActive fences the writes (also set while poisoned), txnPoisoned
 	// says an abort left memory the disk does not hold, txnEvents stages events, txnItemsStaged says the Items were
 	// released to the staged sidecar, txnDone keeps the Done records other holders released meanwhile.
-	txnActive      atomic.Bool
-	txnPoisoned    atomic.Bool
-	txnFenced      atomic.Int64
-	txnReloads     atomic.Int64
-	txnEvents      bool
-	txnItemsStaged atomic.Bool
-	txnDone        []*Done
+	txnActive              atomic.Bool
+	txnPoisoned            atomic.Bool
+	txnFenced              atomic.Int64
+	txnReloads             atomic.Int64
+	lastReloadHist         int
+	lastReloadSwappedSplit bool
+	txnEvents              bool
+	txnItemsStaged         atomic.Bool
+	txnDone                []*Done
 	// doneJournal notes the keys PutDone writes while doneJournalOn (guarded by doneMu).
 	doneJournal   []string
 	doneJournalOn bool

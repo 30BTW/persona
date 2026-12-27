@@ -291,6 +291,7 @@ type memorySourceCache struct {
 	invLogWindow     time.Duration
 	invLogf          func(string, ...any)
 	invLogNow        func() time.Time
+	lastReason       string
 }
 
 func normalizeInvalidationReason(raw string) string {
@@ -380,13 +381,14 @@ func (a *app) invalidateLocalMemoryCaches() {
 	if a == nil {
 		return
 	}
-	a.invalidateLocalMemoryCachesCore()
+	a.invalidateLocalMemoryCachesCore("local")
 	a.logMemoryInvalidation("local", "local")
 }
 
-func (a *app) invalidateLocalMemoryCachesCore() {
+func (a *app) invalidateLocalMemoryCachesCore(reason string) {
 	a.memCacheMu.Lock()
 	a.memCache.gen++
+	a.memCache.lastReason = normalizeInvalidationReason(reason)
 	a.memCache.ppKey = personPortraitsCacheKey{}
 	a.memCache.ppValid = false
 	a.memCache.ppItems = nil
@@ -427,15 +429,25 @@ func (a *app) invalidateMemoryCaches(reason ...string) {
 	if a == nil {
 		return
 	}
-	a.invalidateLocalMemoryCachesCore()
 	why := ""
 	if len(reason) > 0 {
 		why = reason[0]
 	}
+	a.invalidateLocalMemoryCachesCore(why)
 	a.logMemoryInvalidation("memory", why)
 	// All local caches are invalidated before the hub event is queued. The notifier never calls
 	// Hub.Notify synchronously and never propagates a delivery failure.
 	a.notifyMemoryChanged(why)
+}
+
+func (a *app) setPrePoolDiag(p *memsrc.Params, eff *store.State, start time.Time, ev0, ms0 int64) {
+	a.memCacheMu.RLock()
+	p.InvalidationReason = a.memCache.lastReason
+	a.memCacheMu.RUnlock()
+	if p.InvalidationReason == "" {
+		p.InvalidationReason = "cold"
+	}
+	p.PrePoolDiag = [3]int64{time.Since(start).Milliseconds(), eff.EvidenceDiskReads() - ev0, eff.MemberSummaryDiskReads() - ms0}
 }
 
 func (a *app) liveDeltaGen() uint64 {
@@ -1637,6 +1649,7 @@ func (a *app) memoryPageCtx(ctx context.Context, p memsrc.Params) (memsrc.Result
 		return memsrc.Result{}, memsrc.Counts{}, &ext.Error{Code: "not_ready", Message: "enkeep memory has not loaded its entries yet"}
 	}
 	eff := a.effectiveState(snap.State)
+	preStart, preEv0, preMS0 := time.Now(), eff.EvidenceDiskReads(), eff.MemberSummaryDiskReads()
 	asOfDay := p.AsOfDay
 	if asOfDay == "" {
 		asOfDay = a.serviceAsOfDay()
@@ -1726,6 +1739,7 @@ func (a *app) memoryPageCtx(ctx context.Context, p memsrc.Params) (memsrc.Result
 	if p.ExitQuarantine == nil {
 		p.ExitQuarantine = a.currentExitQuarantine()
 	}
+	a.setPrePoolDiag(&p, eff, preStart, preEv0, preMS0)
 	res, counts, err := memsrc.HubPageWithContext(ctx, eff, a.c.ProfileForSnapshot(snap), extras, p)
 	if err == nil && active && counts.WireAudit != nil {
 		a.recordWireApplicabilityAudit(auditEpoch, snap.Seq, wireApplicabilityPoolKey(p), counts.WireAudit)
@@ -1751,6 +1765,7 @@ func (a *app) warmMemoryPoolForSnapshot(st *store.State) {
 	}
 	residentBytes := a.cfg().ResidentBytes
 	eff := a.effectiveState(snap.State)
+	preStart, preEv0, preMS0 := time.Now(), eff.EvidenceDiskReads(), eff.MemberSummaryDiskReads()
 	asOfDay := a.serviceAsOfDay()
 	profile := a.standingProfile()
 	isUnified := isUnifiedStandingProfile(profile)
@@ -1791,6 +1806,7 @@ func (a *app) warmMemoryPoolForSnapshot(st *store.State) {
 		ActiveSources:     snap.RetiredSources,
 		WireApplicability: active,
 		WireHubReincluded: reincluded,
+		ExitQuarantine:    a.currentExitQuarantine(),
 	}
 	// Inject the Seg 4 value-free catalog for the nucleus4k warm build so the
 	// cached room view carries it and the catalog cache fingerprint varies
@@ -1820,6 +1836,7 @@ func (a *app) warmMemoryPoolForSnapshot(st *store.State) {
 	if a.isClosed() || a.c.Live.Snapshot() != snap || a.memCacheGeneration() != memGen {
 		return
 	}
+	a.setPrePoolDiag(&wp, eff, preStart, preEv0, preMS0)
 	_, counts, err := memsrc.HubPageWith(eff, a.c.ProfileForSnapshot(snap), extras, wp)
 	if err == nil && active && !selfCardServing && counts.WireAudit != nil {
 		a.recordWireApplicabilityAudit(auditEpoch, snap.Seq, wireApplicabilityPoolKey(wp), counts.WireAudit)

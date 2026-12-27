@@ -515,7 +515,7 @@ func pageWithSelfCardSurface(ctx context.Context, st *store.State, base *poolBas
 		if selfCardWireKey != "" {
 			ck := selfCardWireCacheKey{selfCardHash: selfCardSurfaceFingerprint(selfCardSurface), wireAppKey: selfCardWireKey}
 			var err error
-			wireState, err = view.getOrBuildSelfCardWireStateCtx(ctx, ck, buildWire)
+			wireState, err = view.getOrBuildSelfCardWireStateCtx(ctx, ck, wireOpts.PlaceIndex, buildWire)
 			if err != nil {
 				return Result{}, Counts{}, err
 			}

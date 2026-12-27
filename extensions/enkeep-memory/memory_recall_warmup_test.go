@@ -1288,13 +1288,13 @@ func TestMemoryRecallAsyncWarmup_ColdNotReadySkipsDerivedAndQuarantine(t *testin
 	}
 }
 
-// TestMemoryRecallAsyncWarmup_WarmPoolCompletesBeforeRecallBuildOnStartupAndPublish
-// verifies without wall-clock assertions (catching M9 and M12) that:
+// TestMemoryRecallAsyncWarmup_WarmPoolCompletesAfterRecallBuildOnStartupAndPublish
+// verifies without wall-clock assertions that:
 //  1. Default app.init immediately kicks the publish worker on the standard path
 //     (leaving pubTimer nil instead of waiting for publishRefreshDebounceDefault).
-//  2. Both startup and subsequent real c.Publish() run warmMemoryPoolForSnapshot
-//     to completion strictly before launching the recall index builder.
-func TestMemoryRecallAsyncWarmup_WarmPoolCompletesBeforeRecallBuildOnStartupAndPublish(t *testing.T) {
+//  2. Both startup and subsequent real c.Publish() run the recall index builder
+//     (updating RecallCatalog) strictly before running warmMemoryPoolForSnapshot.
+func TestMemoryRecallAsyncWarmup_WarmPoolCompletesAfterRecallBuildOnStartupAndPublish(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
@@ -1324,16 +1324,12 @@ func TestMemoryRecallAsyncWarmup_WarmPoolCompletesBeforeRecallBuildOnStartupAndP
 
 	var eventsMu sync.Mutex
 	var events []string
-	var recallRunningAtWarmDone atomic.Bool
+	var warmIndices []*recallIndexBundle
 	var buildStarts atomic.Int32
 	a.onWarmMemoryPoolDone = func() {
-		a.recallBuildMu.Lock()
-		running := a.recallBuildRunning
-		a.recallBuildMu.Unlock()
-		if running {
-			recallRunningAtWarmDone.Store(true)
-		}
+		idx := a.recallIndex.Load()
 		eventsMu.Lock()
+		warmIndices = append(warmIndices, idx)
 		events = append(events, "warm_done")
 		eventsMu.Unlock()
 	}
@@ -1358,7 +1354,7 @@ func TestMemoryRecallAsyncWarmup_WarmPoolCompletesBeforeRecallBuildOnStartupAndP
 		t.Fatalf("app.init: %v", err)
 	}
 
-	// M9: startup must immediately kick the publish worker instead of leaving
+	// Startup must immediately kick the publish worker instead of leaving
 	// pubTimer armed for publishRefreshDebounceDefault.
 	a.pubMu.Lock()
 	timerArmed := a.pubTimer != nil
@@ -1372,15 +1368,17 @@ func TestMemoryRecallAsyncWarmup_WarmPoolCompletesBeforeRecallBuildOnStartupAndP
 
 	eventsMu.Lock()
 	startupEvents := append([]string(nil), events...)
+	startupWarm := append([]*recallIndexBundle(nil), warmIndices...)
 	eventsMu.Unlock()
-	if recallRunningAtWarmDone.Load() {
-		t.Fatalf("recall builder was already running before warmMemoryPoolForSnapshot returned (events=%v)", startupEvents)
+	if len(startupWarm) != 1 || startupWarm[0] == nil {
+		t.Fatalf("recall index was not stored before startup warmMemoryPoolForSnapshot completed (events=%v, warm=%d)", startupEvents, len(startupWarm))
 	}
-	if len(startupEvents) != 2 || startupEvents[0] != "warm_done" || startupEvents[1] != "recall_build_start" {
-		t.Fatalf("startup event order = %v, want [warm_done recall_build_start]", startupEvents)
+	if len(startupEvents) != 2 || startupEvents[0] != "recall_build_start" || startupEvents[1] != "warm_done" {
+		t.Fatalf("startup event order = %v, want [recall_build_start warm_done]", startupEvents)
 	}
 
-	// Regular publish path must preserve the exact same warm_done -> recall_build_start ordering.
+	// Regular publish path must preserve the exact same recall_build_start -> warm_done ordering,
+	// and warmMemoryPoolForSnapshot must observe the strictly newer rebuilt RecallIndex.
 	a.pubMu.Lock()
 	a.pubDebounce = -1
 	a.pubMu.Unlock()
@@ -1401,11 +1399,9 @@ func TestMemoryRecallAsyncWarmup_WarmPoolCompletesBeforeRecallBuildOnStartupAndP
 
 	eventsMu.Lock()
 	allEvents := append([]string(nil), events...)
+	allWarm := append([]*recallIndexBundle(nil), warmIndices...)
 	eventsMu.Unlock()
-	if recallRunningAtWarmDone.Load() {
-		t.Fatalf("recall builder was already running before warmMemoryPoolForSnapshot returned on publish (events=%v)", allEvents)
-	}
-	want := []string{"warm_done", "recall_build_start", "warm_done", "recall_build_start"}
+	want := []string{"recall_build_start", "warm_done", "recall_build_start", "warm_done"}
 	if len(allEvents) != len(want) {
 		t.Fatalf("event sequence = %v, want %v", allEvents, want)
 	}
@@ -1413,6 +1409,23 @@ func TestMemoryRecallAsyncWarmup_WarmPoolCompletesBeforeRecallBuildOnStartupAndP
 		if allEvents[i] != want[i] {
 			t.Fatalf("event[%d] = %q, want %q (full=%v)", i, allEvents[i], want[i], allEvents)
 		}
+	}
+	if len(allWarm) != 2 || allWarm[1] == nil || allWarm[1] == allWarm[0] {
+		var second *recallIndexBundle
+		if len(allWarm) > 1 {
+			second = allWarm[1]
+		}
+		t.Fatalf("second warm_done did not observe a strictly newer RecallIndex: len=%d first=%p second=%p", len(allWarm), allWarm[0], second)
+	}
+	var foundV2 bool
+	for _, it := range allWarm[1].ItemsView() {
+		if it.ID == "wf-order-2" {
+			foundV2 = true
+			break
+		}
+	}
+	if !foundV2 {
+		t.Fatal("RecallIndex observed at second warm_done is missing newly published wf-order-2")
 	}
 	if got := buildStarts.Load(); got != 2 {
 		t.Fatalf("expected 2 recall index builds (startup + publish), got %d", got)

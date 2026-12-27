@@ -407,35 +407,20 @@ func (a *app) wireSessionPlacesFetcherLocked() WireSessionPlacesFetcher {
 	return unavailableWireSessionPlacesFetcher{}
 }
 
-// publishWirePlaceIndex stores idx atomically only if its monotonic build
-// generation is strictly newer than the last published generation and the app
-// has not closed. Uses leaf mutex wirePlaces.mu strictly around the generation
-// guard and lock-free atomic.Pointer store.
 func (a *app) publishWirePlaceIndex(gen uint64, idx *memsrc.WirePlaceIndex) bool {
-	if a == nil || idx == nil {
-		return false
-	}
-	a.wirePlaces.mu.Lock()
-	defer a.wirePlaces.mu.Unlock()
-	if a.wirePlaces.closed || gen <= a.wirePlaces.publishedGen {
-		return false
-	}
-	a.wirePlaces.publishedGen = gen
-	prev := a.wirePlaceIndexSnapshot()
-	if prev != nil && prev.Version == idx.Version {
-		return false
-	}
-	a.setWirePlaceIndex(idx)
-	return true
+	return a.publishWirePlaceIndexGuard(gen, 0, false, idx)
+}
+func (a *app) publishWirePlaceIndexForPass(gen, passCancelGen uint64, idx *memsrc.WirePlaceIndex) bool {
+	return a.publishWirePlaceIndexGuard(gen, passCancelGen, true, idx)
 }
 
-func (a *app) publishWirePlaceIndexForPass(gen, passCancelGen uint64, idx *memsrc.WirePlaceIndex) bool {
+func (a *app) publishWirePlaceIndexGuard(gen, passCancelGen uint64, checkCancel bool, idx *memsrc.WirePlaceIndex) bool {
 	if a == nil || idx == nil {
 		return false
 	}
 	a.wirePlaces.mu.Lock()
 	defer a.wirePlaces.mu.Unlock()
-	if a.wirePlaces.closed || a.wirePlaces.cancelGen != passCancelGen || gen <= a.wirePlaces.publishedGen {
+	if a.wirePlaces.closed || (checkCancel && a.wirePlaces.cancelGen != passCancelGen) || gen <= a.wirePlaces.publishedGen {
 		return false
 	}
 	a.wirePlaces.publishedGen = gen
@@ -443,8 +428,9 @@ func (a *app) publishWirePlaceIndexForPass(gen, passCancelGen uint64, idx *memsr
 	if prev != nil && prev.Version == idx.Version {
 		return false
 	}
+	changed := idx.Reconcile(prev)
 	a.setWirePlaceIndex(idx)
-	return true
+	return changed
 }
 
 // openWirePlaces loads wire-places-cache.json at startup and publishes the
@@ -541,7 +527,7 @@ func (a *app) syncWirePlaceIndexForState(st *store.State) {
 		return
 	}
 	if a.syncWirePlaceIndexProjectsSync(st) {
-		a.invalidateMemoryCaches()
+		a.invalidateMemoryCaches("wire_places")
 	}
 	now := time.Now().UTC()
 	a.wirePlaces.mu.Lock()
@@ -585,7 +571,7 @@ func (a *app) noteKBProjectsFetched(projects []entry.KBProject) {
 
 	idx := memsrc.BuildWirePlaceIndex(projects, nil, sc.Sessions, sc.Conversations)
 	if a.publishWirePlaceIndex(gen, idx) {
-		a.invalidateMemoryCaches()
+		a.invalidateMemoryCaches("wire_places")
 	}
 }
 
@@ -1033,7 +1019,7 @@ func (a *app) executeWirePlacesRefresh(
 
 	idx := memsrc.BuildWirePlaceIndex(effectiveProjects, nil, sessions, convs)
 	if a.publishWirePlaceIndexForPass(gen, passCancelGen, idx) {
-		a.invalidateMemoryCaches()
+		a.invalidateMemoryCaches("wire_places")
 	}
 }
 

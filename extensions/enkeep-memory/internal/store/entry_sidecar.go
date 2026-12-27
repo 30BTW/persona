@@ -2166,6 +2166,13 @@ func (ms *memberSummarySidecar) lookupCached(id string) (*entry.MemberSummary, b
 	return m, ok, err
 }
 
+func (s *State) MemberSummaryDiskReads() int64 {
+	if s == nil || s.msSidecar == nil {
+		return 0
+	}
+	return s.msSidecar.reads.Load()
+}
+
 func (ms *memberSummarySidecar) lookupNoCount(id string) (*entry.MemberSummary, bool, error) {
 	if ms == nil || id == "" {
 		return nil, false, nil

@@ -2072,12 +2072,17 @@ func (v *poolRoomView) lookupSelfCardWireState(ck selfCardWireCacheKey) (*wirePo
 	return nil, false
 }
 
-func (v *poolRoomView) getOrBuildSelfCardWireState(ck selfCardWireCacheKey, build func() *wirePoolState) *wirePoolState {
-	ws, _ := v.getOrBuildSelfCardWireStateCtx(context.Background(), ck, build)
+type selfCardWireBuildKey struct {
+	ck       selfCardWireCacheKey
+	placeVer string
+}
+
+func (v *poolRoomView) getOrBuildSelfCardWireState(ck selfCardWireCacheKey, placeIndex *WirePlaceIndex, build func() *wirePoolState) *wirePoolState {
+	ws, _ := v.getOrBuildSelfCardWireStateCtx(context.Background(), ck, placeIndex, build)
 	return ws
 }
 
-func (v *poolRoomView) getOrBuildSelfCardWireStateCtx(ctx context.Context, ck selfCardWireCacheKey, build func() *wirePoolState) (*wirePoolState, error) {
+func (v *poolRoomView) getOrBuildSelfCardWireStateCtx(ctx context.Context, ck selfCardWireCacheKey, placeIndex *WirePlaceIndex, build func() *wirePoolState) (*wirePoolState, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -2089,11 +2094,18 @@ func (v *poolRoomView) getOrBuildSelfCardWireStateCtx(ctx context.Context, ck se
 	if ws, ok := v.lookupSelfCardWireState(ck); ok {
 		return ws, nil
 	}
-	return v.selfCardWireSF.DoCtx(ctx, ck, func() *wirePoolState {
+	var placeVer string
+	if placeIndex != nil {
+		placeVer = placeIndex.Version
+	}
+	return v.selfCardWireSF.DoCtx(ctx, selfCardWireBuildKey{ck: ck, placeVer: placeVer}, func() *wirePoolState {
 		if ws, ok := v.lookupSelfCardWireState(ck); ok {
 			return ws
 		}
 		ws := build()
+		if !placeIndex.Cacheable() {
+			return ws
+		}
 		for {
 			curPtr := v.selfCardWireCache.Load()
 			var cur []selfCardWireCacheEntry

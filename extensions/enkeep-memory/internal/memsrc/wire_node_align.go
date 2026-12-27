@@ -6,7 +6,10 @@ import (
 	"path"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
@@ -69,10 +72,28 @@ type WireConversationPlace struct {
 	Project string `json:"project,omitempty"`
 }
 
+type wireLookupRes[T comparable] struct {
+	v  T
+	ok bool
+}
+
+type wirePlaceTracker struct {
+	mu    sync.RWMutex
+	owner *WirePlaceIndex
+	proj  map[string]wireLookupRes[string]
+	sess  map[string]wireLookupRes[WireSessionPlace]
+	conv  map[string]wireLookupRes[WireConversationPlace]
+}
+
+var wirePlaceImpactSeq atomic.Uint64
+
+func nextImpactVer() string { return "imp:" + strconv.FormatUint(wirePlaceImpactSeq.Add(1), 10) }
+
 // WirePlaceIndex is an immutable snapshot of deterministic coordinate mappings
 // consumed by AlignWireWhereForHub on the memory.entries read path.
 type WirePlaceIndex struct {
-	Version       string                           // deterministic fingerprint for pool cache keys
+	Version       string                           // full index content fingerprint (swaps snapshot when changed)
+	ImpactVersion string                           // cache-key version preserved across irrelevant index refreshes
 	Sessions      map[string]WireSessionPlace      // normalized bare session/conversation ID -> resolved coords
 	Conversations map[string]WireConversationPlace // normalized "<convID>" -> resolved coords
 	// projectKeys maps normalized exact project keys (ID, KBSlug(ID), Name,
@@ -80,6 +101,92 @@ type WirePlaceIndex struct {
 	// unique KB project slug. An empty string value poisons an ambiguous key
 	// shared by two or more KB projects. Substring matching is never used.
 	projectKeys map[string]string
+	tracker     *wirePlaceTracker
+	superseded  atomic.Bool
+}
+
+func (idx *WirePlaceIndex) EffectiveVersion() string {
+	if idx == nil {
+		return ""
+	}
+	if idx.ImpactVersion != "" {
+		return idx.ImpactVersion
+	}
+	return idx.Version
+}
+
+func (idx *WirePlaceIndex) Cacheable() bool { return idx == nil || !idx.superseded.Load() }
+
+func wireFoldPlaceVersion(wo *WireFoldOptions) string {
+	if wo == nil || wo.PlaceIndex == nil {
+		return ""
+	}
+	return wo.PlaceIndex.Version
+}
+
+func recordWireLookup[T comparable](idx *WirePlaceIndex, m *map[string]wireLookupRes[T], k string, v T, ok bool) {
+	t := idx.tracker
+	if t == nil || idx.superseded.Load() {
+		return
+	}
+	want := wireLookupRes[T]{v: v, ok: ok}
+	t.mu.RLock()
+	got, hit := (*m)[k]
+	hit = hit && t.owner == idx && got == want
+	t.mu.RUnlock()
+	if hit {
+		return
+	}
+	t.mu.Lock()
+	if t.owner == idx && !idx.superseded.Load() {
+		if *m == nil {
+			*m = make(map[string]wireLookupRes[T])
+		}
+		(*m)[k] = want
+	}
+	t.mu.Unlock()
+}
+
+func wireLookupsChanged[T comparable](m map[string]wireLookupRes[T], fn func(string) (T, bool)) bool {
+	for k, want := range m {
+		if v, ok := fn(k); (wireLookupRes[T]{v: v, ok: ok}) != want {
+			return true
+		}
+	}
+	return false
+}
+
+// Reconcile replays keys observed on prev against idx; if all match it inherits
+// prev's ImpactVersion and tracker (returning false), else allocates a fresh one.
+func (idx *WirePlaceIndex) Reconcile(prev *WirePlaceIndex) bool {
+	if idx == nil || prev == idx {
+		return false
+	}
+	if prev == nil || prev.tracker == nil {
+		if prev != nil {
+			prev.superseded.Store(true)
+		}
+		if idx.ImpactVersion == "" {
+			idx.ImpactVersion = nextImpactVer()
+		}
+		return true
+	}
+	t := prev.tracker
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	prev.superseded.Store(true)
+	if t.owner != prev ||
+		wireLookupsChanged(t.sess, func(k string) (WireSessionPlace, bool) { sp, ok := idx.Sessions[k]; return sp, ok }) ||
+		wireLookupsChanged(t.conv, func(k string) (WireConversationPlace, bool) { cp, ok := idx.Conversations[k]; return cp, ok }) ||
+		wireLookupsChanged(t.proj, idx.lookupKBProjectRaw) {
+		if t.owner == prev {
+			t.owner = nil
+		}
+		idx.ImpactVersion = nextImpactVer()
+		return true
+	}
+	t.owner, idx.tracker, idx.ImpactVersion = idx, t, prev.EffectiveVersion()
+	return false
 }
 
 // BuildWirePlaceIndex builds an immutable WirePlaceIndex from known KB
@@ -174,6 +281,7 @@ func BuildWirePlaceIndex(projects []entry.KBProject, projectDirs map[string][]st
 		}
 	}
 	idx.Version = computeWirePlaceIndexVersion(idx)
+	idx.tracker = &wirePlaceTracker{owner: idx}
 	return idx
 }
 
@@ -193,7 +301,7 @@ func parseWireKBDirPath(raw string) string {
 }
 
 func (idx *WirePlaceIndex) lookupSession(rawID string) (WireSessionPlace, bool) {
-	if idx == nil || len(idx.Sessions) == 0 {
+	if idx == nil {
 		return WireSessionPlace{}, false
 	}
 	k := normalizeWirePlaceID(rawID)
@@ -201,11 +309,14 @@ func (idx *WirePlaceIndex) lookupSession(rawID string) (WireSessionPlace, bool) 
 		return WireSessionPlace{}, false
 	}
 	sp, ok := idx.Sessions[k]
+	if idx.tracker != nil {
+		recordWireLookup(idx, &idx.tracker.sess, k, sp, ok)
+	}
 	return sp, ok
 }
 
 func (idx *WirePlaceIndex) lookupConversation(convID string) (WireConversationPlace, bool) {
-	if idx == nil || len(idx.Conversations) == 0 {
+	if idx == nil {
 		return WireConversationPlace{}, false
 	}
 	k := normalizeWirePlaceID(convID)
@@ -213,18 +324,14 @@ func (idx *WirePlaceIndex) lookupConversation(convID string) (WireConversationPl
 		return WireConversationPlace{}, false
 	}
 	cp, ok := idx.Conversations[k]
+	if idx.tracker != nil {
+		recordWireLookup(idx, &idx.tracker.conv, k, cp, ok)
+	}
 	return cp, ok
 }
 
-// LookupKBProject resolves a project identifier deterministically against the
-// exact poisoned KB project index (never using substring matching). Returns
-// ("", false) when unknown or ambiguous across two or more projects.
-func (idx *WirePlaceIndex) LookupKBProject(raw string) (string, bool) {
-	if idx == nil || len(idx.projectKeys) == 0 {
-		return "", false
-	}
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+func (idx *WirePlaceIndex) lookupKBProjectRaw(trimmed string) (string, bool) {
+	if idx == nil || len(idx.projectKeys) == 0 || trimmed == "" {
 		return "", false
 	}
 	cands := []string{trimmed}
@@ -251,6 +358,24 @@ func (idx *WirePlaceIndex) LookupKBProject(raw string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// LookupKBProject resolves a project identifier deterministically against the
+// exact poisoned KB project index (never using substring matching). Returns
+// ("", false) when unknown or ambiguous across two or more projects.
+func (idx *WirePlaceIndex) LookupKBProject(raw string) (string, bool) {
+	if idx == nil {
+		return "", false
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	slug, ok := idx.lookupKBProjectRaw(trimmed)
+	if idx.tracker != nil {
+		recordWireLookup(idx, &idx.tracker.proj, trimmed, slug, ok)
+	}
+	return slug, ok
 }
 
 func stripWireProjectPrefix(raw string) string {

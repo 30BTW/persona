@@ -408,6 +408,7 @@ func newConfigPublishRaceApp(t *testing.T) (*app, *configPublishProbe) {
 
 func assertNewestConfigPublishRefresh(t *testing.T, a *app, probe *configPublishProbe, start int, want *store.State) {
 	t.Helper()
+	a.waitRecallIndexBuild()
 	states, warmReached := probe.from(start)
 	if len(states) == 0 {
 		t.Fatal("publish worker did not run")
