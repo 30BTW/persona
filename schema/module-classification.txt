@@ -619,6 +619,7 @@ go server/internal/assistant/todo/journey core
 go server/internal/assistant/todo/journey/integration core
 go server/internal/assistant/todo/projection core
 go server/internal/assistant/todo/projection/integration core
+go server/internal/assistant/todo/projection/needsyoutest core
 go server/internal/assistant/todo/projecttodo core
 go server/internal/assistant/todo/queuedplans core
 go server/internal/assistant/todo/roundread core
