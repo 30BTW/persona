@@ -149,9 +149,9 @@ func TestMCPAssistantSurfacesDispatchAndRollback(t *testing.T) {
 		!hasTool(leader, toolfold.AdvancedSendTool, true) || !dispatchOffersTodo(leader) {
 		t.Fatal("direction discovery did not advertise its compact core")
 	}
-	for _, legacy := range []string{"todo_get", "todo_list", "todo_create", "todo_update"} {
-		if slices.ContainsFunc(leader.Tools, func(tool proto.Tool) bool { return tool.Name == legacy }) {
-			t.Fatalf("direction discovery still lists the legacy alias %s", legacy)
+	for name, folded := range map[string]bool{"todo_get": true, "todo_update": true, "todo_list": false, "todo_create": false} {
+		if hasTool(leader, name, false) || hasTool(leader, name, true) != folded {
+			t.Fatalf("direction discovery: %s must be absent from startup, folded=%t", name, folded)
 		}
 	}
 	if reply := list(mainID, true, false); !reply.SOTASurface || reply.SOTAScene != "" ||

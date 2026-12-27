@@ -61,7 +61,9 @@ func (c Catalog) projectSOTASurface(scene toolfold.Scene, p pins, declared func(
 	requested := make([]toolfold.SOTACandidate, 0, len(permitted))
 	defaults := make([]toolfold.SOTACandidate, 0, len(permitted))
 	for _, tool := range permitted {
-		if visible[tool.Name] || !foldadapt.SOTAVisibilityAllows(visibility, tool.Name) {
+		// Review operations remain callable by their original names, but their pins
+		// and calls already belong to the canonical task_* rows.
+		if toolfold.LegacyTaskTool(tool.Name) || visible[tool.Name] || !foldadapt.SOTAVisibilityAllows(visibility, tool.Name) {
 			continue
 		}
 		visible[tool.Name] = true
@@ -74,7 +76,7 @@ func (c Catalog) projectSOTASurface(scene toolfold.Scene, p pins, declared func(
 		defaults = append(defaults, toolfold.NewSOTACandidate(tool.Name, size, "", locked))
 	}
 	for _, tool := range adapt(c.tools, language) {
-		if _, seen := sizes[tool.Name]; !seen {
+		if _, seen := sizes[tool.Name]; !seen && !toolfold.LegacyTaskTool(tool.Name) {
 			tool = toolschema.SOTADefinition(tool, language)
 			sizes[tool.Name], definitions[tool.Name] = weighted(tool), tool
 		}
