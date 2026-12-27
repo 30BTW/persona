@@ -24,9 +24,10 @@ import { isProtectedNavPage } from "./sidebar-display";
 
 const KEY = "sidebar.pages";
 
-/** Built-in pages that stay in the sidebar list by default once enabled. Empty since #44362: all built-in pages
- *  default to hidden until explicitly enabled in Settings › Appearance › Show in sidebar & More (or Interface Layout). */
-export const TOP_PAGES: ReadonlySet<string> = new Set([]);
+/** Everyday built-in pages that stay in the sidebar list by default (unless moved to a group, put under More or hidden).
+ *  The hub shows the same pages by default (navprefs.DefaultSidebarEnabled); Tasks and Personal To-dos stand in To-dos'
+ *  place while it is split. */
+export const TOP_PAGES: ReadonlySet<string> = new Set(["home", "inbox", "todos", "tasks", "personal-todos", "kb", "machines", "routines", "settings"]);
 
 /** How many extension pages the list takes before the next ones wait under More (the user's own choices aside). */
 export const EXTENSION_CAP = 3;
