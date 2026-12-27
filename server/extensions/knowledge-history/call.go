@@ -259,7 +259,11 @@ func (d *historyDriver) wait(ctx context.Context, pc *historyPacer, dur time.Dur
 					d.setStatus(d.source, func(st *sourceStatus) { st.State, st.Until = "running", time.Time{} })
 					return errLocalWorkReady
 				}
-				if d.dualTrack && pc == d.remotePacer && (state == "quiet" || state == "resting") && d.useLocalHistoryPace() {
+				if d.dualTrack && pc == d.remotePacer && (state == "quiet" || state == "resting") && d.useLocalHistoryPace() &&
+					(!d.callPacing || !pc.notBefore.After(d.now())) {
+					// The scheduler's own idle wait may wake on local work and reschedule. While pacing a real
+					// remote request, however, a still-future carried rest/quiet deadline must keep the wait going
+					// (pc.notBefore intact) so no remote request leaves early; the pre-send check re-verifies it too.
 					d.setStatus(d.source, func(st *sourceStatus) { st.State, st.Until = "running", time.Time{} })
 					return nil
 				}
@@ -427,6 +431,8 @@ func (d *historyDriver) callWithDetails(ctx context.Context, pc *historyPacer, m
 	if pc == d.localPacer {
 		d.localPaceUsed = true
 	}
+	d.callPacing = true
+	defer func() { d.callPacing = false }()
 	// A hit leaves the remote interval paid. Respect local batch and I/O
 	// limits before another potential hit, then check remote safety last.
 	if method == "history" && pc == d.remotePacer && pc.ready && d.localPacer != nil {
@@ -447,9 +453,12 @@ func (d *historyDriver) callWithDetails(ctx context.Context, pc *historyPacer, m
 				return Call{}, err
 			}
 		}
-		// The interval or lock wait can cross a quiet boundary or a long-rest deadline.
+		// The interval or lock wait can cross a quiet boundary or a long-rest deadline. A carried source-wide
+		// rest/quiet deadline (pc.notBefore, including one another wait path returned early with) must also be
+		// rechecked before sending: never let a local-work wake release the remote request early.
 		now := d.now()
-		if pc.quietUntil(now).IsZero() && !pc.longRestDue(now) {
+		restPending := pc.notBefore.After(now) && (pc.waiting == "resting" || pc.waiting == "quiet")
+		if pc.quietUntil(now).IsZero() && !pc.longRestDue(now) && !restPending {
 			break
 		}
 		d.calls.Unlock()

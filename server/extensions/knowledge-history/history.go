@@ -98,7 +98,10 @@ type historyDriver struct {
 	localAnchorSeedDisabled bool
 	// dualTrack is true inside workLoop when local work (local anchor seed or archive.history) and remote anchor
 	// search run side by side.
-	dualTrack   bool
+	dualTrack bool
+	// callPacing is true while callWithDetails is waiting on a pacer before a real request. A local-work wake may
+	// abort the scheduler's own idle wait, but it must not release the in-flight request before the deadline.
+	callPacing  bool
 	pausedSince time.Time
 	halted      error // a halt an image download met inside a page's write, acted on after it
 	beatAt      time.Time
