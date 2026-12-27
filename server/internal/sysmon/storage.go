@@ -23,38 +23,22 @@ type storageMountEntry struct {
 //   - explicit temporary mounts (/tmp, /var/tmp) even when backed by tmpfs
 func storageMountinfo(b []byte) []storageMountEntry {
 	seenDev := map[string]bool{}
-	seenMount := map[string]bool{}
 	var out []storageMountEntry
-	for _, line := range strings.Split(string(b), "\n") {
-		pre, post, ok := strings.Cut(line, " - ")
-		f, g := strings.Fields(pre), strings.Fields(post)
-		if !ok || len(f) < 6 || len(g) < 2 {
+	for _, row := range parseActiveMountinfo(b, 6) {
+		if !includeLinuxStorageMount(row.point, row.source, row.fstype, row.root) {
 			continue
 		}
-		dev, root, point, opts := f[2], unescapeMount(f[3]), unescapeMount(f[4]), f[5]
-		fstype, source := g[0], unescapeMount(g[1])
-		superOpts := ""
-		if len(g) >= 3 {
-			superOpts = g[2]
-		}
-		if !includeLinuxStorageMount(point, source, fstype, root) {
-			continue
-		}
-		if seenMount[point] {
-			continue
-		}
-		if isBlockStorageDevice(source, fstype) {
-			if seenDev[dev] {
+		if isBlockStorageDevice(row.source, row.fstype) {
+			if seenDev[row.dev] {
 				continue
 			}
-			seenDev[dev] = true
+			seenDev[row.dev] = true
 		}
-		seenMount[point] = true
 		out = append(out, storageMountEntry{
-			Mount:    point,
-			Device:   source,
-			FSType:   fstype,
-			ReadOnly: hasReadOnlyOption(opts) || hasReadOnlyOption(superOpts),
+			Mount:    row.point,
+			Device:   row.source,
+			FSType:   row.fstype,
+			ReadOnly: hasReadOnlyOption(row.opts) || hasReadOnlyOption(row.superOpts),
 		})
 	}
 	sortStorageMountEntries(out)
@@ -64,32 +48,22 @@ func storageMountinfo(b []byte) []storageMountEntry {
 // storageMountsFallback parses /proc/self/mounts when /proc/self/mountinfo is unavailable.
 func storageMountsFallback(b []byte) []storageMountEntry {
 	seenSource := map[string]bool{}
-	seenMount := map[string]bool{}
 	var out []storageMountEntry
-	for _, line := range strings.Split(string(b), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 4 {
+	for _, row := range parseActiveMounts(b, 4) {
+		if !includeLinuxStorageMount(row.point, row.source, row.fstype, "/") {
 			continue
 		}
-		source, point, fstype, opts := unescapeMount(f[0]), unescapeMount(f[1]), f[2], f[3]
-		if !includeLinuxStorageMount(point, source, fstype, "/") {
-			continue
-		}
-		if seenMount[point] {
-			continue
-		}
-		if isBlockStorageDevice(source, fstype) {
-			if seenSource[source] {
+		if isBlockStorageDevice(row.source, row.fstype) {
+			if seenSource[row.source] {
 				continue
 			}
-			seenSource[source] = true
+			seenSource[row.source] = true
 		}
-		seenMount[point] = true
 		out = append(out, storageMountEntry{
-			Mount:    point,
-			Device:   source,
-			FSType:   fstype,
-			ReadOnly: hasReadOnlyOption(opts),
+			Mount:    row.point,
+			Device:   row.source,
+			FSType:   row.fstype,
+			ReadOnly: hasReadOnlyOption(row.opts),
 		})
 	}
 	sortStorageMountEntries(out)

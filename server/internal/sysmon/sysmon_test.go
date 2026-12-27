@@ -326,6 +326,34 @@ func TestDiskMountinfo(t *testing.T) {
 	if got := strings.Join(diskMountinfo([]byte(btrfs)), "|"); got != "/|/srv" {
 		t.Fatalf("btrfs mounts %q", got)
 	}
+	// Overmounts: stacking a second block device on /data00 must not emit /data00 twice,
+	// shadowing / with overlay must not suppress /dev/sda1 mounted on /host,
+	// and shadowing /scratch with tmpfs must drop /scratch rather than measuring tmpfs as a disk.
+	overmounted := "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n" +
+		"21 20 0:42 / / rw - overlay overlay rw\n" +
+		"22 21 8:1 / /host rw - ext4 /dev/sda1 rw\n" +
+		"23 21 8:16 / /data00 rw - ext4 /dev/sdb1 rw\n" +
+		"24 23 8:32 / /data00 rw - xfs /dev/sdc1 rw\n" +
+		"25 21 8:48 / /scratch rw - ext4 /dev/sdd1 rw\n" +
+		"26 25 0:55 / /scratch rw - tmpfs tmpfs rw\n"
+	if got := strings.Join(diskMountinfo([]byte(overmounted)), "|"); got != "/host|/data00" {
+		t.Fatalf("overmounted mountinfo %q, want %q", got, "/host|/data00")
+	}
+}
+
+func TestDiskMountsOvermountAndEscapedSource(t *testing.T) {
+	mounts := "/dev/sda1 / ext4 rw 0 0\n" +
+		"overlay / overlay rw 0 0\n" +
+		"/dev/sda1 /host ext4 rw 0 0\n" +
+		"/dev/sdb1 /data00 ext4 rw 0 0\n" +
+		"/dev/sdc1 /data00 xfs rw 0 0\n" +
+		"/dev/sdd1 /scratch ext4 rw 0 0\n" +
+		"tmpfs /scratch tmpfs rw 0 0\n" +
+		"/dev/disk/by-label/My\\040Data /mnt/data ext4 rw 0 0\n" +
+		"/dev/disk/by-label/My\\040Data /mnt/bind ext4 rw 0 0\n"
+	if got := strings.Join(diskMounts([]byte(mounts)), "|"); got != "/host|/data00|/mnt/data" {
+		t.Fatalf("overmounted mounts %q, want %q", got, "/host|/data00|/mnt/data")
+	}
 }
 
 func TestCgroupMemory(t *testing.T) {

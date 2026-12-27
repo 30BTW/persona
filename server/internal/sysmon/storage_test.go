@@ -1,8 +1,12 @@
 package sysmon
 
 import (
+	"fmt"
 	"runtime"
+	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 func TestStorageMountinfoFiltersPseudoAndBindMounts(t *testing.T) {
@@ -66,6 +70,230 @@ tmpfs /run tmpfs rw 0 0
 	if got[0].Mount != "/" || got[1].Mount != "/data00" || got[2].Mount != "/tmp" {
 		t.Fatalf("unexpected fallback mounts: %+v", got)
 	}
+}
+
+func TestStorageMountinfoResolvesTopmostOvermount(t *testing.T) {
+	// / is mounted ro from /dev/vda1 and then overmounted rw by overlay; /dev/vda1 is also actively mounted on /host.
+	// /data00 is mounted ro from /dev/vdb and then overmounted rw by /dev/vdc (xfs).
+	// /scratch is mounted from /dev/vdd and then shadowed by a non-temp tmpfs, while /dev/vdd remains active on /archive.
+	// /tmp is mounted from /dev/vde and then overmounted by tmpfs.
+	raw := []byte(`20 1 253:1 / / ro,relatime - ext4 /dev/vda1 ro
+21 20 0:42 / / rw,relatime - overlay overlay rw
+22 21 253:1 / /host rw,relatime - ext4 /dev/vda1 rw
+23 21 253:16 / /data00 ro,relatime - ext4 /dev/vdb ro
+24 23 253:32 / /data00 rw,relatime - xfs /dev/vdc rw
+25 21 253:48 / /scratch rw,relatime - ext4 /dev/vdd rw
+26 25 0:55 / /scratch rw,nosuid - tmpfs tmpfs rw
+27 21 253:48 / /archive rw,relatime - ext4 /dev/vdd rw
+28 21 253:64 / /tmp rw,relatime - ext4 /dev/vde rw
+29 28 0:56 / /tmp rw,nosuid - tmpfs tmpfs rw
+`)
+	got := storageMountinfo(raw)
+	want := []storageMountEntry{
+		{Mount: "/", Device: "overlay", FSType: "overlay", ReadOnly: false},
+		{Mount: "/archive", Device: "/dev/vdd", FSType: "ext4", ReadOnly: false},
+		{Mount: "/data00", Device: "/dev/vdc", FSType: "xfs", ReadOnly: false},
+		{Mount: "/host", Device: "/dev/vda1", FSType: "ext4", ReadOnly: false},
+		{Mount: "/tmp", Device: "tmpfs", FSType: "tmpfs", ReadOnly: false},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("storageMountinfo overmounts = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("entry[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestStorageMountsFallbackResolvesTopmostOvermount(t *testing.T) {
+	raw := []byte(`/dev/vda1 / ext4 ro,relatime 0 0
+overlay / overlay rw,relatime 0 0
+/dev/vda1 /host ext4 rw,relatime 0 0
+/dev/vdb /data00 ext4 ro,relatime 0 0
+/dev/vdc /data00 xfs rw,relatime 0 0
+/dev/vdd /scratch ext4 rw,relatime 0 0
+tmpfs /scratch tmpfs rw 0 0
+/dev/vdd /archive ext4 rw,relatime 0 0
+/dev/vde /tmp ext4 rw,relatime 0 0
+tmpfs /tmp tmpfs rw 0 0
+`)
+	got := storageMountsFallback(raw)
+	want := []storageMountEntry{
+		{Mount: "/", Device: "overlay", FSType: "overlay", ReadOnly: false},
+		{Mount: "/archive", Device: "/dev/vdd", FSType: "ext4", ReadOnly: false},
+		{Mount: "/data00", Device: "/dev/vdc", FSType: "xfs", ReadOnly: false},
+		{Mount: "/host", Device: "/dev/vda1", FSType: "ext4", ReadOnly: false},
+		{Mount: "/tmp", Device: "tmpfs", FSType: "tmpfs", ReadOnly: false},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("storageMountsFallback overmounts = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("entry[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestRapidLinuxMountTablesReflectTopmostActiveMounts(t *testing.T) {
+	type spec struct {
+		dev, root, point, fstype, source, opts string
+	}
+	points := []string{"/", "/data00", "/host", "/scratch", "/tmp", "/var/tmp", "/mnt/my disk"}
+	sources := []struct {
+		dev, source, fstype string
+	}{
+		{"253:1", "/dev/vda1", "ext4"},
+		{"253:2", "/dev/vdb", "xfs"},
+		{"253:3", "/dev/vdc", "btrfs"},
+		{"0:42", "overlay", "overlay"},
+		{"0:43", "tmpfs", "tmpfs"},
+		{"0:44", "proc", "proc"},
+		{"7:0", "/dev/loop0", "squashfs"},
+	}
+	roots := []string{"/", "/sub/bind"}
+	optChoices := []string{"rw,relatime", "ro,relatime"}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		n := rapid.IntRange(1, 18).Draw(rt, "n")
+		var mi, mf strings.Builder
+		top := make(map[string]spec)
+		for i := range n {
+			p := rapid.SampledFrom(points).Draw(rt, fmt.Sprintf("p%d", i))
+			src := rapid.SampledFrom(sources).Draw(rt, fmt.Sprintf("s%d", i))
+			root := rapid.SampledFrom(roots).Draw(rt, fmt.Sprintf("r%d", i))
+			opts := rapid.SampledFrom(optChoices).Draw(rt, fmt.Sprintf("o%d", i))
+			sp := spec{dev: src.dev, root: root, point: p, fstype: src.fstype, source: src.source, opts: opts}
+			top[p] = sp
+
+			escPoint := strings.ReplaceAll(p, " ", `\040`)
+			fmt.Fprintf(&mi, "%d 1 %s %s %s %s - %s %s %s\n", 10+i, sp.dev, sp.root, escPoint, sp.opts, sp.fstype, sp.source, sp.opts)
+			fmt.Fprintf(&mf, "%s %s %s %s 0 0\n", sp.source, escPoint, sp.fstype, sp.opts)
+		}
+
+		// storageMountinfo invariants: unique mountpoints, exact topmost metadata, unique block devices,
+		// and every active eligible mount's block device is represented.
+		gotMI := storageMountinfo([]byte(mi.String()))
+		seenMIMount := map[string]bool{}
+		seenMIDev := map[string]bool{}
+		for _, e := range gotMI {
+			if seenMIMount[e.Mount] {
+				rt.Fatalf("storageMountinfo duplicate mount %q in %+v", e.Mount, gotMI)
+			}
+			seenMIMount[e.Mount] = true
+			sp := top[e.Mount]
+			if !includeLinuxStorageMount(sp.point, sp.source, sp.fstype, sp.root) {
+				rt.Fatalf("storageMountinfo emitted excluded topmost mount %q: %+v (top=%+v)", e.Mount, e, sp)
+			}
+			if e.Device != sp.source || e.FSType != sp.fstype || e.ReadOnly != hasReadOnlyOption(sp.opts) {
+				rt.Fatalf("storageMountinfo shadowed entry for %q: got=%+v top=%+v", e.Mount, e, sp)
+			}
+			if isBlockStorageDevice(sp.source, sp.fstype) {
+				if seenMIDev[sp.dev] {
+					rt.Fatalf("storageMountinfo duplicate block device %q in %+v", sp.dev, gotMI)
+				}
+				seenMIDev[sp.dev] = true
+			}
+		}
+		for p, sp := range top {
+			if !includeLinuxStorageMount(sp.point, sp.source, sp.fstype, sp.root) {
+				continue
+			}
+			if isBlockStorageDevice(sp.source, sp.fstype) {
+				if !seenMIDev[sp.dev] {
+					rt.Fatalf("storageMountinfo dropped active block device %q at %q", sp.dev, p)
+				}
+			} else if !seenMIMount[p] {
+				rt.Fatalf("storageMountinfo dropped active non-block storage mount %q", p)
+			}
+		}
+
+		// diskMountinfo invariants: unique mountpoints, topmost entry is an eligible block mount, unique block devices.
+		gotDiskMI := diskMountinfo([]byte(mi.String()))
+		seenDiskMIMount := map[string]bool{}
+		seenDiskMIDev := map[string]bool{}
+		for _, p := range gotDiskMI {
+			if seenDiskMIMount[p] {
+				rt.Fatalf("diskMountinfo duplicate mount %q in %v", p, gotDiskMI)
+			}
+			seenDiskMIMount[p] = true
+			sp := top[p]
+			if !diskDevice(sp.source, sp.fstype) || (sp.root != "/" && sp.point != "/" && sp.fstype != "btrfs") {
+				rt.Fatalf("diskMountinfo emitted ineligible topmost mount %q (top=%+v)", p, sp)
+			}
+			if seenDiskMIDev[sp.dev] {
+				rt.Fatalf("diskMountinfo duplicate block device %q in %v", sp.dev, gotDiskMI)
+			}
+			seenDiskMIDev[sp.dev] = true
+		}
+		for p, sp := range top {
+			if diskDevice(sp.source, sp.fstype) && (sp.root == "/" || sp.point == "/" || sp.fstype == "btrfs") {
+				if !seenDiskMIDev[sp.dev] {
+					rt.Fatalf("diskMountinfo dropped active block device %q at %q", sp.dev, p)
+				}
+			}
+		}
+
+		// storageMountsFallback and diskMounts invariants over /proc/self/mounts.
+		gotMF := storageMountsFallback([]byte(mf.String()))
+		seenMFMount := map[string]bool{}
+		seenMFSrc := map[string]bool{}
+		for _, e := range gotMF {
+			if seenMFMount[e.Mount] {
+				rt.Fatalf("storageMountsFallback duplicate mount %q in %+v", e.Mount, gotMF)
+			}
+			seenMFMount[e.Mount] = true
+			sp := top[e.Mount]
+			if !includeLinuxStorageMount(sp.point, sp.source, sp.fstype, "/") {
+				rt.Fatalf("storageMountsFallback emitted excluded topmost mount %q: %+v (top=%+v)", e.Mount, e, sp)
+			}
+			if e.Device != sp.source || e.FSType != sp.fstype || e.ReadOnly != hasReadOnlyOption(sp.opts) {
+				rt.Fatalf("storageMountsFallback shadowed entry for %q: got=%+v top=%+v", e.Mount, e, sp)
+			}
+			if isBlockStorageDevice(sp.source, sp.fstype) {
+				if seenMFSrc[sp.source] {
+					rt.Fatalf("storageMountsFallback duplicate block source %q in %+v", sp.source, gotMF)
+				}
+				seenMFSrc[sp.source] = true
+			}
+		}
+		for p, sp := range top {
+			if !includeLinuxStorageMount(sp.point, sp.source, sp.fstype, "/") {
+				continue
+			}
+			if isBlockStorageDevice(sp.source, sp.fstype) {
+				if !seenMFSrc[sp.source] {
+					rt.Fatalf("storageMountsFallback dropped active block source %q at %q", sp.source, p)
+				}
+			} else if !seenMFMount[p] {
+				rt.Fatalf("storageMountsFallback dropped active non-block storage mount %q", p)
+			}
+		}
+
+		gotDiskMF := diskMounts([]byte(mf.String()))
+		seenDiskMFMount := map[string]bool{}
+		seenDiskMFSrc := map[string]bool{}
+		for _, p := range gotDiskMF {
+			if seenDiskMFMount[p] {
+				rt.Fatalf("diskMounts duplicate mount %q in %v", p, gotDiskMF)
+			}
+			seenDiskMFMount[p] = true
+			sp := top[p]
+			if !diskDevice(sp.source, sp.fstype) {
+				rt.Fatalf("diskMounts emitted ineligible topmost mount %q (top=%+v)", p, sp)
+			}
+			if seenDiskMFSrc[sp.source] {
+				rt.Fatalf("diskMounts duplicate block source %q in %v", sp.source, gotDiskMF)
+			}
+			seenDiskMFSrc[sp.source] = true
+		}
+		for p, sp := range top {
+			if diskDevice(sp.source, sp.fstype) && !seenDiskMFSrc[sp.source] {
+				rt.Fatalf("diskMounts dropped active block source %q at %q", sp.source, p)
+			}
+		}
+	})
 }
 
 func TestDarwinIncludeMount(t *testing.T) {
