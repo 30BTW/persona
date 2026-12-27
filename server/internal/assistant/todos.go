@@ -471,7 +471,10 @@ func (s *Service) loadTodosLocked(ctx context.Context) error {
 	history := records.NewTodoHistory(st, decodeSupervision)
 
 	stages := s.todoStages(ctx)
-	if _, ok := st.(records.WindowStore); ok && stages == nil {
+	if stages == nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return errTodosUnavailable
 	}
 
@@ -1359,6 +1362,10 @@ func (s *Service) taskOf(ctx context.Context, mid, sid string) (Todo, bool) {
 	if s.ensureTodosLoaded(ctx) != nil {
 		return Todo{}, false
 	}
+	return s.loadedTaskOf(mid, sid)
+}
+
+func (s *Service) loadedTaskOf(mid, sid string) (Todo, bool) {
 	s.todos.mu.RLock()
 	defer s.todos.mu.RUnlock()
 	id, ok := s.todos.activeBySession[[2]string{mid, sid}]

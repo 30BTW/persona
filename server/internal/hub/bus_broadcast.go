@@ -528,18 +528,8 @@ func relayHTTPTimeout(pattern string) time.Duration {
 
 // readsBusReply covers in-place body handling and the writers that capture replies for a merge or a receipt.
 func readsBusReply(w http.ResponseWriter, r *http.Request) bool {
-	path := r.URL.Path
-	switch {
-	case r.Method == http.MethodGet && path == "/api/v1/assistant/search",
-		r.Method == http.MethodPost && path == "/api/v1/assistant/conversations",
-		r.Method == http.MethodPost && path == assistantwire.AiSearchPath,
-		strings.HasPrefix(path, "/api/v1/inbox"), strings.HasPrefix(path, "/api/v1/translate"),
-		strings.HasPrefix(path, "/api/v1/machines/") && strings.HasSuffix(path, "/deploy"):
+	if bus.ReadsReplyBody(r.Method, r.URL.Path) {
 		return true
-	case r.Method == http.MethodDelete:
-		if id, ok := strings.CutPrefix(path, "/api/v1/assistant/conversations/"); ok && id != "" && !strings.Contains(id, "/") {
-			return true
-		}
 	}
 	for {
 		switch x := w.(type) {
@@ -672,6 +662,7 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 	if changes {
 		h.inboxAnswers.changed(id)
 	}
+	started := time.Now()
 	var res assistantwire.HTTPResponse
 	var bodyErr error
 	if direct {
@@ -686,6 +677,7 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		writeBodyErr(w, bodyErr, bodyErr)
 		return
 	}
+	bus.LogForwardResult(ctx, h.logf, started, res.Status, err, errBusDropped, errBusOffline)
 	if err != nil {
 		writeOffline := func() {
 			// Only delivery-aware forwarding distinguishes a dropped reply from non-dispatch.
@@ -731,6 +723,7 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 	res.Header = replyHeader
 	if readReply || !acceptsClientGzip {
 		if err := decodeBusReplyGzip(&res, replyHeader); err != nil {
+			bus.LogInvalidReply(ctx, h.logf, started)
 			if capture, ok := w.(*bufferedWriter); ok {
 				capture.busDecodeFailed = true
 			}
@@ -739,6 +732,7 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 		}
 	}
 	if err := h.acceptConversationDeletionReply(id, r, body, res); err != nil {
+		bus.LogInvalidReply(ctx, h.logf, started)
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}

@@ -212,7 +212,9 @@ func (s *Service) visitor(ctx context.Context, machine, session string) string {
 			for _, r := range s.custodyRows(ctx, m, id) {
 				from = append(from, [2]string{s.canonical(r.ParentMachine), r.ParentSession})
 			}
-			if t, ok := s.taskOf(ctx, m, id); ok {
+			if s.ensureTodosLoaded(ctx) != nil {
+				unknown = true
+			} else if t, ok := s.loadedTaskOf(m, id); ok {
 				from = append(from, [2]string{"", t.Origin})
 			}
 		}

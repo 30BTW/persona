@@ -1229,7 +1229,9 @@ func (s *Service) startRoutes() {
 			launch := p
 			launch.Start.StartOpID = opID
 			execCtx, attempt := startops.Track(execCtx, store)
+			started := time.Now()
 			result, err := s.launchAppConversation(execCtx, launch)
+			attempt.LogFailure(execCtx, s.logf, started, err)
 			if launch.Start.Task && result.Session.SessionID != "" && err != nil {
 				return taskapp.ConversationFailure(lang, result.Session, err)
 			}

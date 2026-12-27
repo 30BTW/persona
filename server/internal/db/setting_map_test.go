@@ -348,6 +348,14 @@ func TestSettingMapReleaseOrdersLeaseBeforeProtection(t *testing.T) {
 	}
 }
 
+func TestTodoStagesByIDEmptySelection(t *testing.T) {
+	for _, got := range []map[string]string{nil, {"stale": "old"}} {
+		if err := (*DB)(nil).TodoStagesByID(t.Context(), nil, &got); err != nil || got == nil || len(got) != 0 {
+			t.Fatalf("empty selection: %v, %v", got, err)
+		}
+	}
+}
+
 func TestTodoStagesByIDLargeLegacyMap(t *testing.T) {
 	d := open(t)
 	// Force a toasted document. Per-ID extraction repeatedly decompresses
@@ -392,7 +400,7 @@ func TestTodoStagesByIDStorageFormats(t *testing.T) {
 				t.Fatalf("single %s: got %v, %v", id, one, err)
 			}
 		}
-		var got map[string]any
+		got := map[string]any{"stale": true}
 		if err := d.TodoStagesByID(ctx, []string{"a", "missing", "a", "c"}, &got); err != nil {
 			t.Fatal(err)
 		}

@@ -1012,12 +1012,11 @@ func (d *DB) PutTodoStage(ctx context.Context, id string, value any, extra map[s
 // TodoStagesByID projects selected members of both legacy and split maps.
 func (d *DB) TodoStagesByID(ctx context.Context, ids []string, out any) error {
 	if len(ids) == 0 {
-		return nil
+		// Match pgx's JSON scan, which resets a reused destination first.
+		if err := json.Unmarshal([]byte("null"), out); err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte("{}"), out)
 	}
-	var raw []byte
-	err := d.pool.QueryRow(ctx, settingmap.SelectedEntries, TodoStagesKey, ids).Scan(&raw)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(raw, out)
+	return d.pool.QueryRow(ctx, settingmap.SelectedEntries, TodoStagesKey, ids).Scan(out)
 }

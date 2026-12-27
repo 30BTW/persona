@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
@@ -132,6 +133,35 @@ func HistoryRows[T, B, S any](ctx context.Context, st WindowStore, transient boo
 type settings interface {
 	PutSetting(context.Context, string, any) error
 	Setting(context.Context, string, any) (bool, error)
+}
+
+// LoadStagesLocked drops the book lock during both the read and the wait.
+// A partial decode belongs only to the reader. Publish under the book lock
+// before releasing waiters, and always return with the caller's lock held.
+func LoadStagesLocked[T any](ctx context.Context, gate *InventoryLoad, mu *sync.Mutex, loaded *bool, stages *map[string]T, st settings, logf func(string, ...any)) bool {
+	mu.Unlock()
+	defer mu.Lock()
+	_, err := LoadOnce(ctx, gate, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return *loaded
+	}, func(ctx context.Context) error {
+		var next map[string]T
+		if st != nil {
+			if err := ReadStages(ctx, st, &next); err != nil {
+				logf("todo stages: read failed")
+				return err
+			}
+		}
+		if next == nil {
+			next = make(map[string]T)
+		}
+		mu.Lock()
+		*stages, *loaded = next, true
+		mu.Unlock()
+		return nil
+	})
+	return err == nil
 }
 
 func ReadStages[T any](ctx context.Context, st settings, out *map[string]T) error {

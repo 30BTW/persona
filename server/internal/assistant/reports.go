@@ -373,6 +373,7 @@ type reportItem struct {
 }
 
 type reportBook struct {
+	stageLoading records.InventoryLoad
 	stageWriting sync.Mutex // serialize stage/delivery storage through todo publication
 	mu           sync.Mutex
 	sending      sync.Mutex             // serializes sendReports: a later timer must not take a batch while a post is still in flight
@@ -766,21 +767,7 @@ func (st *todoStage) bindPR(pr string) bool {
 // other task's stage, PR and delivery.
 func (s *Service) loadStagesLocked(ctx context.Context) bool {
 	b := &s.reports
-	if b.loaded {
-		return true
-	}
-	stages := map[string]todoStage{}
-	if st := s.store(); st != nil {
-		if err := records.ReadStages(ctx, st, &stages); err != nil {
-			s.logf("todo stages: %v", err)
-			return false
-		}
-		if stages == nil {
-			stages = map[string]todoStage{}
-		}
-	}
-	b.stages, b.loaded = stages, true
-	return true
+	return b.loaded || records.LoadStagesLocked(ctx, &b.stageLoading, &b.mu, &b.loaded, &b.stages, s.store(), s.logf)
 }
 
 // readonlyStage reads one persisted dispatch flag. A failed load must not
@@ -810,11 +797,7 @@ func (s *Service) todoStages(ctx context.Context) map[string]todoStage {
 	if !s.loadStagesLocked(ctx) {
 		return nil
 	}
-	out := make(map[string]todoStage, len(b.stages))
-	for k, v := range b.stages {
-		out[k] = v
-	}
-	return out
+	return maps.Clone(b.stages)
 }
 
 // sendReports sends the changes noted since the last card: one card, the decisions first. Nothing goes out while the
