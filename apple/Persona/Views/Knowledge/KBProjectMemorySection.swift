@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import PersonaWire
 
 /// Project memory section on a Knowledge Base project page (#33599, #44155), aligned with Web and Android.
 /// It stays hidden on old hubs whose GET route is absent; load failures stay visible with a retry action.
@@ -210,23 +211,10 @@ final class KBProjectMemoryModel {
         type == "pitfall" ? Theme.needsYou : Theme.accent
     }
 
-    private static let dateParser: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-
-    private static let fallbackDateParser: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter
-    }()
-
     static func dateText(_ raw: String?) -> String {
-        guard let raw else { return "" }
-        guard let date = dateParser.date(from: raw) ?? fallbackDateParser.date(from: raw) else {
-            return ""
-        }
+        // The hub writes Go RFC3339Nano (up to nine fraction digits); the shared parser handles every precision
+        // and falls back to the same formatters as before.
+        guard let raw, let date = JSON.parseDate(raw) else { return "" }
         return date.formatted(date: .abbreviated, time: .omitted)
     }
 }

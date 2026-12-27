@@ -235,4 +235,35 @@ struct KBProjectMemoryTests {
         #expect(model.reason == "why")
         #expect(model.entries.map(\.id) == ["record-1"])
     }
+
+    @Test(arguments: [
+        "2026-12-27T18:10:50.123456789Z",
+        "2026-12-27T18:10:50.123456+08:00",
+        "2026-12-27T18:10:50.123Z",
+        "2026-12-27T18:10:50Z",
+    ])
+    func dateTextFormatsRFC3339Timestamps(_ raw: String) {
+        #expect(KBProjectMemoryModel.dateText(raw) != "")
+    }
+
+    @Test func dateTextKeepsNanosecondInstant() {
+        // The hub writes Go RFC3339Nano (up to nine digits); it is the same instant once cut to milliseconds.
+        let nanosecond = KBProjectMemoryModel.dateText("2026-12-27T18:10:50.123456789Z")
+        #expect(nanosecond != "")
+        #expect(nanosecond == KBProjectMemoryModel.dateText("2026-12-27T18:10:50.123Z"))
+    }
+
+    @Test func dateTextKeepsMicrosecondOffsetInstant() {
+        // 18:10:50 +08:00 is 10:10:50 UTC.
+        let offset = KBProjectMemoryModel.dateText("2026-12-27T18:10:50.123456+08:00")
+        #expect(offset != "")
+        #expect(offset == KBProjectMemoryModel.dateText("2026-12-27T10:10:50.123Z"))
+    }
+
+    @Test func dateTextSafelyReturnsEmptyForMissingOrInvalid() {
+        #expect(KBProjectMemoryModel.dateText(nil) == "")
+        #expect(KBProjectMemoryModel.dateText("") == "")
+        #expect(KBProjectMemoryModel.dateText("not-a-date") == "")
+        #expect(KBProjectMemoryModel.dateText("2026-13-40T99:99:99Z") == "")
+    }
 }
