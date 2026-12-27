@@ -14,14 +14,11 @@ func TestNewConversationProfileEffortIgnoresBareStartEffort(t *testing.T) {
 	setup := func(t *testing.T, binding ModelBinding) (*Service, *fakeHub) {
 		t.Helper()
 		s, f := pickFixture(t)
-		putLaunchers(t, s,
-			models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
-				Name:    "gw",
-				BaseURL: "https://gw.example",
-				Model:   "claude-opus-5-5[1m]",
-				Effort:  "high",
-			}},
-		)
+		// Health is default-off since #38778; the health-space start case below must claim it.
+		newClaimedHealthExt(s)
+		putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
+			Name: "gw", BaseURL: "https://gw.example", Model: "claude-opus-5-5[1m]", Effort: "high",
+		}})
 		setModel(t, s, "assistant", binding)
 		return s, f
 	}

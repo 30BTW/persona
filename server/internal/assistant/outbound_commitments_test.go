@@ -623,8 +623,7 @@ func TestOutboundPromiseInboxLocalRepeatIsNotAnotherDelivery(t *testing.T) {
 			if len(original) != 1 || original[0].SentAt.IsZero() {
 				t.Fatalf("missing initial delivery: %+v", original)
 			}
-			// A second client request is a local repeat by text, not a new
-			// provider delivery or a readback for that second send ID.
+			// A second client request is a local repeat by text, not a new provider delivery or a readback for that send ID.
 			_, err = h.Service.replyInboxDo(ctx, it.ID, text, "22222222-2222-4222-8222-222222222222", false, false)
 			mustDo(t, err)
 			got := outwardReceipts(t, h.Service.store())
@@ -1005,8 +1004,7 @@ func TestOutboundPromiseUntrackedOldProviderReplayCannotFulfillNewerPromise(t *t
 	h.collectInbox(ctx, roundPoll)
 	it := openItem(t, h)
 	const oldText = "The earlier results are available."
-	// The provider remembers a successful update from before tracking started.
-	// Its first Persona intent is created only when it is retried later.
+	// The provider remembers a successful update from before tracking started; its first intent is created on retry.
 	sendID := replySendID(it.ID, oldText, "old-untracked-update", nil)
 	_, err := h.in.sendOnce(sendID, func() error {
 		return c.Reply(ctx, connector.InboxReply{Thread: it.Connector.Thread, Text: oldText})
@@ -1023,7 +1021,7 @@ func TestOutboundPromiseUntrackedOldProviderReplayCannotFulfillNewerPromise(t *t
 }
 
 func TestOutboundPromiseColdReceipt(t *testing.T) {
-	st := taskRecoveryDatabase(t)
+	st := todoTestDB(t)
 	ctx := t.Context()
 	old := time.Now().UTC().Add(-8 * 24 * time.Hour)
 	reply := outboundReply{ID: "receipt", Topic: "topic", Origin: "conv1", Text: "Send an update"}
@@ -1033,6 +1031,8 @@ func TestOutboundPromiseColdReceipt(t *testing.T) {
 		ID: id, Title: "Update", Notes: original, Origin: reply.Origin,
 		CreatedAt: old, UpdatedAt: old, DoneAt: &old,
 	})
+	_, err := st.LinkTodoAgentOfDoneTask(ctx, id, "box", "session", "", "", "", "", "", "", old)
+	mustDo(t, err)
 	entry := outboundCommitment{Reply: reply, Promise: true, PreparedAt: old}
 	mustDo(t, st.PutSetting(ctx, outboundCommitmentsKey, []outboundCommitment{entry}))
 	restart := func() *Service {

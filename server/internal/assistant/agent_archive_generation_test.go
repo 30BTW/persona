@@ -275,9 +275,7 @@ func TestAgentArchiveGenerationAutomaticConcurrentReadersRestart(t *testing.T) {
 		t.Fatalf("restart regressed the automatic restore: loaded=%+v present=%v restore=%+v", loaded, ok, restoreWrite.record)
 	}
 	rows, changedAfterRestart, err := restarted.s.archivedSessions(t.Context(), "mac", []proto.Session{active}, restarted.s.archiveMark())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	if changedAfterRestart || len(rows) != 1 || rows[0].Archived || rows[0].ArchiveChangedAt == nil || !rows[0].ArchiveChangedAt.Equal(restoreWrite.record.ChangedAt) {
 		t.Fatalf("restart did not preserve the restore ordering: changed=%v rows=%+v", changedAfterRestart, rows)
 	}
@@ -538,6 +536,8 @@ func TestAgentArchiveGenerationForcePublishUsesCompletionMark(t *testing.T) {
 		t.Fatalf("newer re-archive: %+v present=%v", newer, ok)
 	}
 	archiveGenerationAfter(t, "re-archive after close completion", started.ChangedAt, newer.ChangedAt)
+	row.Status, row.State = proto.StatusOffline, proto.StateOffline
+	ft.d.setSessions(row.MachineID, []proto.Session{row})
 	ft.s.fleet.sentMu.Unlock()
 	locked = false
 	if err := <-done; err != nil {

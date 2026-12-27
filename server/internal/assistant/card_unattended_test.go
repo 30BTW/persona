@@ -288,7 +288,7 @@ func TestUnattendedPermissionPreservesOwnerBoundaries(t *testing.T) {
 			case "spending":
 				ix.DecisionClass = proto.DecisionMoney
 			case "delete":
-				ix.Summary = "delete user records permanently"
+				ix.ToolInput, _ = json.Marshal(map[string]string{"command": "delete user records permanently"}) // #38030: structured command, not Summary
 			case "private":
 				ix.Private = true
 			}

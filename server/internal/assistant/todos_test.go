@@ -901,9 +901,7 @@ func TestDelayedDoneCreationStoreKeepsManualChoice(t *testing.T) {
 		t.Fatalf("memory overrode the later manual choice: %+v", got.Agents)
 	}
 	rows, err := database.ListAllTodoAgents(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	for _, row := range rows {
 		if row.MachineID == "box" && row.SessionID == "s_choice" && (row.TodoID != "t_hand" || row.ReleasedAt != nil) {
 			t.Fatalf("database membership = %+v", row)
@@ -1053,6 +1051,8 @@ func TestProjectTodoColdHistoryAfterRestart(t *testing.T) {
 		_, err := tx.Exec(ctx, `UPDATE todos SET done_at = now() - interval '8 days', updated_at = now() - interval '8 days' WHERE id = $1`, id)
 		return err
 	}))
+	_, err = d.LinkTodoAgentOfDoneTask(ctx, id, mgr, "cold-history-session", "", "/home/owner", "", "", "", "", time.Now().Add(-8*24*time.Hour))
+	must(err)
 	s2 := start() // the restart
 	if mem, ok := s2.todoNow(id); !ok || mem.Notes != "" || !s2.todos.history.Cold(id) {
 		t.Fatalf("precondition: the restarted book keeps it as cold history (notes %q, cold %v)", mem.Notes, s2.todos.history.Cold(id))
