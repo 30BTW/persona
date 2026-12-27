@@ -83,7 +83,7 @@ func IsPublicOrigin(raw string) bool {
 	if err != nil {
 		return false
 	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	host := normalizeCompatibleHost(strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")))
 	if host == "" {
 		return false
 	}
@@ -109,6 +109,30 @@ func IsPublicOrigin(raw string) bool {
 	return true
 }
 
+// normalizeCompatibleHost folds the UTS #46 compatibility characters that URL
+// parsers canonicalize but netip.ParseAddr rejects: the ideographic and
+// halfwidth ideographic full stops (U+3002, U+FF61) become ".", and the
+// fullwidth ASCII compatibility block (U+FF01..U+FF5E, including fullwidth
+// digits, letters and the fullwidth full stop) maps to its ASCII equivalent.
+// Ordinary Unicode labels are left untouched so internationalized domains keep
+// their existing classification.
+func normalizeCompatibleHost(host string) string {
+	var b strings.Builder
+	b.Grow(len(host))
+	for _, r := range host {
+		if r == '。' || r == '｡' {
+			b.WriteByte('.')
+			continue
+		}
+		if r >= 0xFF01 && r <= 0xFF5E {
+			b.WriteRune(r - 0xFEE0)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // isAmbiguousIPv4Literal reports whether host is a dotted, all-numeric literal
 // that netip.ParseAddr rejects but URL parsers still interpret as an IPv4
 // address using shorthand, octal or hexadecimal notation (e.g. "127.1",
@@ -131,7 +155,7 @@ func isNumericIPv4Label(label string) bool {
 	if label == "" {
 		return false
 	}
-	if hex, ok := strings.CutPrefix(label, "0x"); ok {
+	if hex, ok := strings.CutPrefix(strings.ToLower(label), "0x"); ok {
 		if hex == "" {
 			return false
 		}

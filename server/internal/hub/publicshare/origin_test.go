@@ -102,6 +102,16 @@ func TestIsPublicOrigin(t *testing.T) {
 		"http://192.168.1:18660",
 		"http://0177.0.0.1:18660",
 		"http://0x7f.0.0.1:18660",
+		// UTS #46 compatibility dots and fullwidth digits normalize to loopback
+		// or shorthand IPv4; the classifier must normalize before judging.
+		"http://127。0.0.1:18660",
+		"http://127．1:18660",
+		"http://127｡0｡0｡1:18660",
+		"http://１２７.０.０.１:18660",
+		"http://０ｘ７ｆ．０．０．１:18660",
+		"http://0x7f。0.0.1:18660",
+		"http://localhost。local",
+		"http://foo。local",
 	}
 	for _, raw := range private {
 		if IsPublicOrigin(raw) {
@@ -112,6 +122,8 @@ func TestIsPublicOrigin(t *testing.T) {
 		"https://share.example.test",
 		"http://203.0.113.7:18660",
 		"https://[2001:db8::1]",
+		"https://xn--bcher-kva.example",
+		"https://bücher.example",
 	} {
 		if !IsPublicOrigin(raw) {
 			t.Fatalf("IsPublicOrigin(%q) = false, want true", raw)
@@ -187,6 +199,38 @@ func TestRapidPublicOriginRejectsNumericIPLiterals(t *testing.T) {
 		}
 		if checked != 3 {
 			t.Fatalf("only checked %d numeric-literal classes, want 3", checked)
+		}
+
+		// Fixed UTS #46 compatibility cases run on every iteration (also under
+		// -short) so the Unicode dot/fullwidth fold is never skipped.
+		unicodeCases := []string{
+			"http://127。0.0.1:18660",
+			"http://127．1:18660",
+			"http://127｡0｡0｡1:18660",
+			"http://１２７.０.０.１:18660",
+			"http://０ｘ７ｆ．０．０．１:18660",
+			"http://0X7f。0.0.1:18660",
+			"http://localhost。local",
+			"http://foo。local",
+		}
+		unicodeChecked := 0
+		for _, raw := range unicodeCases {
+			unicodeChecked++
+			if IsPublicOrigin(raw) {
+				t.Fatalf("unicode/compatibility private origin accepted: %q", raw)
+			}
+		}
+		// Legal Punycode/IDN public domains must survive normalization.
+		for _, raw := range []string{
+			"https://xn--bcher-kva.example",
+			"https://bücher.example",
+		} {
+			if !IsPublicOrigin(raw) {
+				t.Fatalf("legal IDN public origin rejected: %q", raw)
+			}
+		}
+		if unicodeChecked != len(unicodeCases) {
+			t.Fatalf("unicode cases checked %d of %d", unicodeChecked, len(unicodeCases))
 		}
 	})
 }
