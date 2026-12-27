@@ -49,12 +49,12 @@ export interface AgentRowMenuActions extends ArchiveCloseActions {
 }
 export interface AgentRowMenuItemsOptions extends AgentRowMenuActions {
   pinned: boolean; muted: boolean; onRename: (s: Session) => void; onDelete: (s: Session) => void;
-  onLinkTodo?: (s: Session) => void; onMoveToDirection?: (s: Session) => void; canMoveToDirection?: boolean;
+  onLinkTodo?: (s: Session) => void;
   features?: readonly string[]; machineName?: string;
 }
 export interface AgentRowMenuProps extends AgentRowMenuActions {
   s: Session; anchor: HTMLElement; at?: MenuAt; onClose: () => void; onRename: (s: Session) => void; onDelete: (s: Session) => void;
-  onLinkTodo?: (s: Session) => void; onMoveToDirection?: (s: Session) => void; canMoveToDirection?: boolean;
+  onLinkTodo?: (s: Session) => void;
   pinned?: boolean; muted?: boolean; features?: readonly string[]; online?: boolean;
   machineName?: string; nodeDeps?: NodeActionDeps; nodeItems?: MenuItem[]; preloadDialogs?: boolean;
 }

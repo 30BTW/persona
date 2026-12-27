@@ -4,6 +4,24 @@ The history of the rules in `docs/design/DESIGN_SYSTEM.md`: what was decided, wh
 
 ## 2026-12
 
+- **12-27 Direction membership is unified with conversation pinning; manual direction filing UI is retired** (#44826,
+  supersedes the 12-13 entry of #31269). All Assistant conversations are equal work conversations that can dispatch and
+  supervise their own tasks and unfold their task tree whenever they have open work. Pinning is now the single explicit
+  resident switch: `POST`/`PUT /api/v1/assistant/conversations/{id}/pin` atomically pins the chat in
+  `pinned_conversations` and promotes it into `assistant.leaders` under one shared cap of 100, and
+  `DELETE /api/v1/assistant/conversations/{id}/pin` atomically removes both **without** handing open tasks back to the
+  main chat (active tasks remain supervised by the conversation under live side supervision, handing back to main only
+  on archive, delete, or inactivity timeout). Across Web, Apple (iOS/macOS), Android, and HarmonyOS, conversation menus
+  offer instant **Pin** / **Unpin** with no confirmation dialog, retiring the 3-state **Direction…** sheet/dialog,
+  **Move to direction…** menus on conversations and Agents, inline direction badges, and the All Chats **Directions**
+  filter chip. Legacy direction endpoints (`/directions/{id}/make`, `/end`, `/end-and-pin`) and read-only
+  `direction_sessions` paths remain on the server for rolling-upgrade compatibility and existing outside directions.
+  Rejected: keeping separate Pin, Direction, and manual filing concepts in everyday Assistant menus (overlapping
+  organization roles with extra modals and badges) or forcing active tasks back to main on unpin (destructive). Where:
+  `docs/design/DESIGN_SYSTEM.md` ("Directions and pinned chats"), `docs/assistant/assistant.md`,
+  `docs/assistant/unified-entry.md`, `docs/protocol/protocol.md`, `docs/protocol/rolling-upgrade-compatibility.md`,
+  `docs/web/web.md`, `docs/apple/sidebar.md`, `docs/apple/ios.md`, `docs/android/android.md`, `docs/harmony/harmony.md`,
+  `docs/cross-client-tracking.md`.
 - **12-26 Only an Agent that an Agent or Persona started is a herdr tab's worker** (#42305, narrows the 11-12 entry of
   #5180). The pane's position alone made every Agent outside a tab's first pane a worker, so conversations the user had
   opened side by side in splits were in no list and no count. A tab's worker now also has to be `agent_introduced`

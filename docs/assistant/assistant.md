@@ -3383,27 +3383,36 @@ Each assistant chat records origin (`assistant/origins.go`, settings `assistant.
 
 ## Managing its own conversations
 
-**Conversation pins (#31269, #32533).** People can keep a chat handy or move it out of Pinned without
-changing who supervises their tasks. Each manager stores navigation in `pinned_conversations` and supervision in
-`leaders`. A chat can belong to both. The main chat, background supervisor, outside directions and private
-working sessions cannot be pinned. Agent session pins, model choices, tags and `conversation_order` stay separate.
+**Conversation pins (#31269, #32533, unified in #44826).** Pinning is the single explicit resident switch across all
+clients. Each manager stores pinned order in `pinned_conversations` and resident leader membership in `leaders`,
+sharing one unified cap of 100 (`convpins.Limit = 100`, aligned with `leadersMost`). `POST` and `PUT
+/api/v1/assistant/conversations/{id}/pin` atomically pin the conversation at the front of `pinned_conversations` and
+add it to `leaders` (when eligible and within capacity; repeating the call on an already-pinned conversation also
+ensures leader membership without reordering pins). `DELETE /api/v1/assistant/conversations/{id}/pin` atomically
+removes the conversation from both `pinned_conversations` and `leaders` **without** handing open tasks back to the
+main chat: active tasks stay supervised by the conversation under live side supervision (`side_handover.go`) and hand
+back to main only on archive, delete, or inactivity timeout. The main chat, background supervisor, outside directions
+(protected with 409 `conversation_role_conflict`), and private working sessions cannot be pinned or unpinned. Agent
+session pins, model choices, tags and `conversation_order` stay separate.
 
 The first profile edit or load of an existing direction list appends active conversation-backed leads in
 leader order after the user's pins. The manager includes offline leads using their recorded computers and
 excludes archived and deleted chats. It saves `pinned_directions_migrated` in the same profile commit, so
-unpinning survives restarts. The upgrade preserves every eligible pin even above the manual limit of 50.
-New pins go first. Making a direction pins its chat when there is room and keeps an existing pin in place.
-Repeating the request respects an unpin. Ending a direction preserves the chat's current placement.
+unpinning survives restarts. The upgrade preserves every eligible pin even above the manual limit of 100.
+New pins go first. Legacy leader routes (`/directions/{id}/make`, `/start`, `/end`, and `/end-and-pin`) remain
+supported for rolling-upgrade compatibility with older clients: making a direction still auto-pins its chat when
+there is room, and `end-and-pin` still ends supervision (handing open tasks back to main) while ensuring a pin in a
+single profile edit.
 
-`conversation_new(pin=true)` still requests approval to make a direction after the first turn.
-Neither that tool nor `persona_settings` edits the navigation list directly. Older clients can still use
-`end-and-pin` to end supervision and ensure a pin in a single profile edit.
+`conversation_new(pin=true)` still requests approval to add the conversation to `assistant.leaders` after the first
+turn. Neither that tool nor `persona_settings` edits `pinned_conversations` directly.
 
-The manager checks profile, archive and deletion revisions together. Archiving removes the pin in that
-transaction. Restoring leaves the chat unpinned. Deletion hides the reference at tombstone commit and drops
-it during retryable cleanup. Active leads and pinned chats enter the explicit Keep list once per session
-before logical-to-physical resolution, outside the allowance of 64 extra chats. If the underlying evidence
-cannot be read, the manager omits Keep so nodes retain their previous lists.
+The manager checks profile, archive and deletion revisions together. Archiving removes the pin and ends resident
+leader membership in that transaction (handing open tasks back to main). Restoring leaves the chat unpinned. Deletion
+hides the reference at tombstone commit and drops it during retryable cleanup; pinned conversations and active leads
+remain protected from deletion (`400 conversation_protected`) until unpinned. Active leads and pinned chats enter the
+explicit Keep list once per session before logical-to-physical resolution, outside the allowance of 64 extra chats. If
+the underlying evidence cannot be read, the manager omits Keep so nodes retain their previous lists.
 
 Requested: "Can the Persona assistant manage its own chat history—rename title, delete (archive), new, send messages to sessions / threads?"
 Assistant MCP tools (`assistant/conversations.go`, descriptions `prompts/mcp/assistant/conversation*.md`), identical for Claude / Codex:
@@ -3423,7 +3432,7 @@ Assistant MCP tools (`assistant/conversations.go`, descriptions `prompts/mcp/ass
   - **Archive itself**: allowed ("We're done, archive this" in a side chat is natural). Finish the turn normally; an open chat on iOS, Android or the web stays open and is only hidden from lists;
     new user messages restore it (`Archive.ReopenForMessage` in `assistant/conversation/archive`), as does another chat's `conversation_send`.
   - node lists only recent sessions: old archived chats can disappear from Archived (as they do from normal lists), but archive records remain and `conversation_unarchive` can retrieve by id.
-- **Delete a conversation** (#6172, server and web): after confirmation, an ordinary or archived former main chat disappears permanently from Persona lists and history reads. A Postgres setting (`assistant.deleted_conversations`) retains only machine/session identity, space and deletion time. Old links say **Conversation deleted**; task plans, to-dos, run records, saved briefs and extracted knowledge keep their references and content, and delegated Agents continue untouched. The computer's transcript file is retained; this is not an erasure of previously derived knowledge or a filesystem cleanup. A new node inventory, send or unarchive never restores a deleted chat. Active turns, compaction, queued messages and pending requests must finish or be stopped first. A chat that still owns or supervises an unfinished task also refuses deletion (409); finish or move that task first. Former-main work uses the existing handover once a successor main exists, so a historical reference alone does not block deletion; an idle process is allowed because later Persona sends, tool calls and reads are refused. The main chat, the built-in supervisor and a current direction's lead conversation cannot be deleted (400 `conversation_protected`). End the direction first (#11392); ordinary pins do not block deletion. To remove the main chat's previous history, use **Clear context**, then delete the archived former main chat. Native deletion controls are not included in this phase; native Clear context remains #5100.
+- **Delete a conversation** (#6172, server and web): after confirmation, an ordinary or archived former main chat disappears permanently from Persona lists and history reads. A Postgres setting (`assistant.deleted_conversations`) retains only machine/session identity, space and deletion time. Old links say **Conversation deleted**; task plans, to-dos, run records, saved briefs and extracted knowledge keep their references and content, and delegated Agents continue untouched. The computer's transcript file is retained; this is not an erasure of previously derived knowledge or a filesystem cleanup. A new node inventory, send or unarchive never restores a deleted chat. Active turns, compaction, queued messages and pending requests must finish or be stopped first. A chat that still owns or supervises an unfinished task also refuses deletion (409); finish or move that task first. Former-main work uses the existing handover once a successor main exists, so a historical reference alone does not block deletion; an idle process is allowed because later Persona sends, tool calls and reads are refused. The main chat, the built-in supervisor, pinned conversations and a current direction's lead conversation cannot be deleted (400 `conversation_protected`). Unpin the conversation (or end a legacy direction) first (#11392, #40579, #44826). To remove the main chat's previous history, use **Clear context**, then delete the archived former main chat. Native deletion controls are not included in this phase; native Clear context remains #5100.
 - **Conversation tags** (#9719, server and web): user-defined labels on a chat, zero or more short strings each. They live only in the assistant's settings store as `assistant.conversation_tags` (session id → machine id, tag list, change time, actor `user` / `assistant`), the same shape and lazy-loaded book as `assistant.archived`; no database table or migration. Every write trims surrounding whitespace, drops empty entries and de-duplicates to the first occurrence; a tag is at most 32 runes and a chat carries at most 10 tags, an over-limit write refused (HTTP 400 / tool error) before anything changes. An empty tag set deletes the record; deleting the chat deletes its tags with it. The main space cannot tag a hidden health chat. Tagging an accessible chat across spaces can require the owner's approval; the card shows the resolved target and the tags to save. Decorated session rows carry the tags over the same snapshot / push path as titles and archives, so the apps' lists update live; `GET /api/v1/assistant?tag=<tag>` filters the list to one exact tag, and `PUT /api/v1/assistant/conversations/{id}/tags` (full-role only) replaces a chat's tags with `{"tags": [...]}`. The web "All chats" page shows one filter chip per tag in use, each row's tags, and an "Edit tags" dialog from the row menu (the main chat is taggable; the built-in supervisor is not). Default: no chat has tags.
 - **Conversation projects** (#31854, server and web): any chat, not only a direction, can be put in one knowledge-base project, and one project can hold many chats. The binding lives in the assistant's settings store as `assistant.conversation_projects` (session id → machine id, project slug, change time, actor), like `assistant.archived`; no table or migration. A `task_plan` task or a `todo_create` to-do that names no project inherits the calling chat's project while that project is still live, so the Tasks board's "By project" groups it there at once; an explicit project always wins, and a project removed since is inherited by nobody and fails no call. `GET /api/v1/assistant/conversation-projects` lists every binding with the project's name; `GET /api/v1/assistant/conversations/{id}/project` answers one chat's binding, or, while it has none, up to three suggested projects whose name, slug or alias its title or tags contain (`kb.ProjectLookup.Suggest`: an exact tag counts 3, a mention 1). The book, the routes and the inheritance rule live in `server/internal/assistant/convproject`; `PUT` there with `{"project": …}` binds it (`""` unbinds). Session rows do not carry the binding because `proto.Session` is at its allocation size class. `conversations_list` shows `project: <slug>`, and the web chat menu's "Project…" dialog offers the suggestions first, any other project by search, and removal. The main chat and the built-in supervisor have none: they hand out every kind of work.
 - **Conversation groups** (#25940, `assistant/convtags`): a sidebar group is a tag. `conversation_groups` holds up to 20 ordered `{tag, color}` entries, using `assistantwire.ConversationGroupColors`. When the list has never been set, the sidebar projects `conversation_tag_filters` in order without saving them. An explicitly saved `[]` means no groups, even if filters still exist.

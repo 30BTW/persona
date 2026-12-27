@@ -409,11 +409,9 @@ describe("UI placement usage coverage derived from WEB_UI_PLACEMENT_REGISTRY", (
       onRename: vi.fn(),
       onDelete: vi.fn(),
       onLinkTodo: vi.fn(),
-      onMoveToDirection: vi.fn(),
       onCopy: vi.fn(),
       onInterrupt: vi.fn(),
       onMarkSeen: vi.fn(),
-      canMoveToDirection: true,
       formFactor: "compact",
     });
 

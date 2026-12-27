@@ -98,8 +98,6 @@ export interface ConversationRowMenuDeps {
   subscribeScopeKey?: (listener: () => void) => () => void;
   /** Controlled delete eligibility or reader (bypasses `useCanDeleteConversation` when supplied). */
   canDelete?: boolean | ((s: Session, options: { main: boolean; builtIn?: boolean }) => boolean);
-  /** Controlled direction-filing eligibility (bypasses `useDirectionSessionsOn` / `useDirectionTree` when supplied). */
-  canMoveToDirection?: boolean;
   /** Subscribe to delete eligibility updates when `canDelete` is a reader. */
   subscribeCanDelete?: (listener: () => void) => () => void;
   /** Controlled main-chat capabilities or reader (bypasses `useStore` when supplied). */

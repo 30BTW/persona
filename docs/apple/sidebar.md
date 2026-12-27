@@ -166,28 +166,19 @@ before the tree is read) the rows are plain. No leaders means no Directions head
   other readers (the sidebar container, other directions, and the To-dos and Agents groupings), which compare the tree as
   before #11516 (P5). Recent reads only which
   of Persona's chats are filed (`DirectionFilings.filedChats`), so the sidebar is drawn again when one comes or goes.
-- **Move To…** (移到… / 移動…, #11516): the long-press menu of a conversation row, here and in All Chats, after Pin,
-  and the Agent menus (row and the chat's ⋯, after the to-do's own entries) file the session under one of the current
-  directions, by name in the tree's order, or **On Its Own**. Not offered on the main conversation, the background
-  supervisor, a current leader conversation, an Agent of an open supervised to-do or a session under one (it follows
-  its task; the hub's 409 `direction_supervised_task` covers a lag), or another hub's session; an Agent on the owner's own
-  unsupervised to-do is offered it, and nothing is offered while a pick of the same session is out (one at a time).
-  Where the session is drawn under a direction (this row, the page) it moves at once and says Moving… until the hub
-  answers; a refusal puts it back with the hub's sentence (the hub's wording, which still names the group: #11395's to
-  change). A change shows a toast with Undo (`Toast` with an action, as the calendar's move), which sends the answer's
-  `previous` exactly, `null` written out, through the client the move went out with; the same place again says where
-  it already is, without Undo. It is sent once, only while the hub is reachable, never held for later; a lost answer
-  (cut off, timed out, `delivered: "unknown"`, or 503 `assistant_offline`, a cut link between hub and manager) reads
-  the tree and the page again and offers no Undo (`DirectionFilings`). A switch of hub or assistant drops the moves
-  out, their late answers and their toasts' Undo. A manager that answers the routes 404 or 405 without their codes
-  hides that hub's entries until its next hello.
-- **Ending a direction** keeps its filings, whether or not the owner converts the chat to a pin. They reappear
-  if the chat becomes a direction again (`docs/assistant/unified-entry.md` "The direction tree").
+- **Unified Pin / Unpin and retired manual filing UI** (#44826): conversation long-press menus in the sidebar and All
+  Chats expose only instant **Pin** / **Unpin** (`POST`/`DELETE /api/v1/assistant/conversations/{id}/pin`, refreshing the
+  direction tree afterward, with legacy leader fallback on pre-pin hubs) and require no confirmation dialog. The 3-state
+  `DirectionMembershipSheet`, `DirectionRowIndicator` inline direction badges, `MoveToMenu` on conversations and Agents,
+  `Set as Direction…` / `End Direction…` / `Convert to Pinned…` confirmations, and the All Chats `Directions Only` filter
+  chip are retired. Existing read-only `direction_sessions` display (`DirectionPage` and live `sessions` in the tree)
+  remains compatible for hubs with existing filings.
 - **Code**: `AssistantSidebarDirections.swift` (`AssistantSidebarDirection`, the rows `DirectionTaskRow`,
-  `DirectionAgentRow`, `DirectionFiledRows`), `DirectionPage.swift` (the page, `MoveToMenu`), `DirectionFilings.swift`;
-  `AssistantSidebar.swift` only places them where the direction rows were and resolves conversation-backed versus outside
-  entries by direction id. Tests: `DirectionTreeTests`, `DirectionFilingsTests`, `AgentActionMenuTests`,
-  `AssistantTopBarTests`, `AssistantLeadersTests`, `OutsideDirectionsTests` and `DirectionRowsUITests` (with
+  `DirectionAgentRow`, `DirectionFiledRows`), `DirectionPage.swift` (the read-only direction detail page),
+  `DirectionFilings.swift`; `AssistantSidebar.swift` places them where the pinned/direction rows sit and resolves
+  conversation-backed versus outside entries by direction id. Tests: `ConversationPinsTests`, `DirectionTreeTests`,
+  `DirectionFilingsTests`, `AgentActionMenuTests`, `AssistantTopBarTests`, `AssistantLeadersTests`,
+  `OutsideDirectionsTests`, `TaskWorkspaceBoardTests`, `OrthogonalPinsUITests`, and `DirectionRowsUITests` (with
   `MOCK_DIRECTION_SESSIONS=1`); the opt-in outside-direction mock's real row interactions and sidebar / To-dos / Agents
   captures are in `OutsideDirectionsUITests` (`MOCK_OUTSIDE_DIRECTIONS=1`).
 

@@ -237,7 +237,7 @@ function AgentRowMenuView({ s, anchor, at, onClose, pinned, muted, features, onl
   const before = useMemo(
     () => agentRowMenuItems(s, { pinned, muted, features, placements: publicPlacements, formFactor, ...o }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `o` carries inline callbacks per render; recompute cleanly with placement changes
-    [s, pinned, muted, features, publicPlacements, formFactor, o.onRename, o.onDelete, o.onLinkTodo, o.onMoveToDirection, o.onSelectRow, o.onCustomSnooze, o.onSnooze, o.onUnsnooze],
+    [s, pinned, muted, features, publicPlacements, formFactor, o.onRename, o.onDelete, o.onLinkTodo, o.onSelectRow, o.onCustomSnooze, o.onSnooze, o.onUnsnooze],
   );
   const place = at ?? { anchor };
   const menuKey = `${s.machine_id}/${s.session_id}`;

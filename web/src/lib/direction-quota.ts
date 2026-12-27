@@ -1,5 +1,5 @@
 // Shared direction quota, name length, and active-direction resolution helpers
-// reused by DirectionAssignmentDialog and CreateDirectionDialog.
+// used by CreateDirectionDialog.
 import { leaderDirections, type Direction, type DirectionTree } from "./direction-tree";
 import type { AssistantInfo } from "./types";
 

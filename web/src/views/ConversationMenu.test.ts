@@ -58,7 +58,7 @@ describe("a Persona conversation's sidebar menu (iOS AssistantSidebar)", () => {
   });
 
   it("offers instant Unpin without confirmation for pinned conversations including active leaders (#44826)", () => {
-    const items = conversationMenuItems(conv(), { main: false, pinned: true, leader: true, canPin: true, orthogonalPins: true });
+    const items = conversationMenuItems(conv(), { main: false, pinned: true, leader: true, canPin: true });
     expect(items.map((i) => i.label)).toEqual(["在新标签页打开", "取消置顶", "重命名…", "归档", "复制会话 ID", "结束…"]);
     expect(items.find((i) => i.key === "pin")).toMatchObject({ accel: "p" });
     expect(items.find((i) => i.key === "pin")?.confirm).toBeUndefined();

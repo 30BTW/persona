@@ -691,27 +691,39 @@ on a new transport, through the same relays:
 
 Nothing is stored: tokens live in each process's memory, so a restarted manager or node connects anew.
 
-### Conversation pins (#31269, #32533)
+### Conversation pins (#31269, #32533, unified in #44826)
 
 The hub removes client-supplied `X-Persona-Conversation-Pins` and sets it to `1` on full-device profile
-requests when it routes all three operations. Both capabilities use this same trusted signal. A manager
-with a revision-aware store advertises `conversation_pins_supported` for the routes it implements and
-`conversation_pins_orthogonal` when it allows direction leads in the pin list.
+requests when it routes the pin operations (`POST`/`PUT`/`DELETE /api/v1/assistant/conversations/{id}/pin` and
+legacy `POST /api/v1/assistant/directions/{id}/end-and-pin`). Both capabilities use this same trusted signal. A
+manager with a revision-aware store advertises `conversation_pins_supported` and `conversation_pins_orthogonal`
+together.
 
-- Without route support, clients disable pin writes. Cached pins and another manager's profile grant no access.
-- With route support alone, clients keep Directions, Pinned and Recent separate and offer pins only on ordinary chats.
-- With both flags, clients can pin or unpin a lead without ending the direction. Older clients still list leads in
-  Directions and omit duplicates from Pinned. Their `end-and-pin` request also works on an already pinned lead.
+- Without route support, clients disable pin writes (or fall back to legacy leader routes where supported). Cached pins and another manager's profile grant no access.
+- With route support alone (older intermediate managers), clients keep Directions, Pinned and Recent separate.
+- With both flags on a current (#44826) manager, `POST`/`PUT …/pin` atomically syncs `pinned_conversations` and
+  `assistant.leaders` (shared cap 100), and `DELETE …/pin` removes both without handing open tasks back to main
+  (active tasks stay under live side supervision). Current clients expose only instant **Pin** / **Unpin** and retire
+  manual direction-filing UI.
+- Older clients continue to interoperate during rolling upgrades: legacy `/directions/{id}/make`, `/start`, `/end`,
+  and `/end-and-pin` routes and read-only `direction_sessions` read paths remain live on the manager. Older clients
+  still list leads in Directions, omit duplicates from Pinned, and can call `end-and-pin` (including on an already
+  pinned lead, still handing open tasks back to main).
 - On rollback, never retry a failed conversion as `end` with a body flag or as separate end and pin calls.
+- Because #44826 raised `convpins.Limit` from 50 to 100 to match `leadersMost`, rolling back to an older manager with
+  more than 50 pins preserves the existing list while blocking additional manual pins until the count falls below 50.
 
 The first upgrade appends active lead chats without importing client-local IDs. Preserving writers carry the
 migration marker through unrelated edits. A manager that enforces mutual exclusion can still remove a lead's pin
 on a profile write during rollback. Re-upgrade respects the saved marker and never reapplies defaults to those
 directions. Archive and deletion records continue to hide inactive references.
 
-### Direction session filings (#11463, #11490)
+### Direction session filings (#11463, #11490; UI retired in #44826)
 
-Since #11463 the assistant manager's filing book (settings `assistant.direction_sessions`) keeps three fields per entry
+Client UI for manual direction filing (`Move to direction…`, 3-state `Direction…` dialogs/sheets) was retired in
+#44826, while the server retains the `assistant.direction_sessions` read paths (`GET /api/v1/assistant/directions/{id}`
+and `GET /api/v1/assistant/directions/tree` additive `sessions`) and write route for rolling-upgrade compatibility
+with older clients and existing filed data. Since #11463 the assistant manager's filing book (settings `assistant.direction_sessions`) keeps three fields per entry
 that a manager from before does not know: `parent` (a Codex sub-agent session's parent, for placement rule 1),
 `was` (the entry the write replaced, for its Undo) and `removed_at` (an entry taken out, kept seven days for its
 Undo). Every manager answers the filing route and keeps its own book: the hub relays a write to the manager the request

@@ -2,8 +2,8 @@
 
 Status for #3465. H1 shipped in #3494, #3519 and #3530, H2 in #3561 (`docs/assistant/todos.md` "Concerns"), and P1 in #3609.
 The H3 New agent and progress work shipped in #3608 and #3679. The New chat offer strip proposed below never shipped,
-and #11700 removed its background classifier from #3607. The owner makes a chat a direction explicitly; pinning
-does not give it a leadership role (#31269). See `docs/assistant/unified-entry.md` "Ordinary pins and directions",
+and #11700 removed its background classifier from #3607. Pinning and resident direction membership were later unified
+in #44826 (superseding #31269's separate roles). See `docs/assistant/unified-entry.md` "Unified pins and directions",
 "New agent goes under a leader" and "Names and progress".
 The proposal covers the hub, prompts, web, iOS, Mac and Android plus a contract with work-log extensions.
 

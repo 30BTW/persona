@@ -149,7 +149,7 @@ describe("ConversationRowMenu stability and sidebar direction actions (#38815)",
       expect(mounts).toHaveBeenCalledTimes(1);
       expect(unmounts).toHaveBeenCalledTimes(0);
 
-      // Flip leader to false while menu stays open (no deps.canMoveToDirection override).
+      // Flip leader to false while menu stays open.
       act(() => {
         root.render(
           <ConversationRowMenu

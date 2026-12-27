@@ -129,7 +129,7 @@ describe("Persona sidebar context", () => {
     let items: ConversationRowMenuViewProps["items"] = [];
     const render = (builtIn = false) => act(() => root.render(
       <ConversationRowMenu s={s} main={false} builtIn={builtIn} anchor={anchor} onClose={vi.fn()}
-        deps={{ canDelete: false, canMoveToDirection: false, renderView: (view) => { items = view.items; return null; } }} />,
+        deps={{ canDelete: false, renderView: (view) => { items = view.items; return null; } }} />,
     ));
     getState().features = ["assistant_new_segment"];
     render();

@@ -374,11 +374,14 @@ Tapping a partially visible button scrolls it into view.
 
 ## Native data updates
 
-**Conversation pins (#31269).** `ClientModel` refreshes the active manager's `pinned_conversations` on
-`assistant_settings`. Offline snapshots keep the list for display but strip `conversation_pins_supported`.
-Only a live `true` enables Pin, Unpin and conversion. `AllChatActions` keeps making and ending directions
-separate and never retries a failed conversion as an ordinary end. `SidebarNavigation` excludes both profile
-fields from navigation writes.
+**Conversation pins (#31269, unified in #44826).** `ClientModel` refreshes the active manager's
+`pinned_conversations` on `assistant_settings`. Offline snapshots keep the list for display but strip
+`conversation_pins_supported`. Only a live `true` enables instant **Pin** / **Unpin** (`POST`/`DELETE
+/api/v1/assistant/conversations/{id}/pin`, with no confirmation dialog); `DirectionMembershipSheet`, legacy
+direction-role dialogs, manual filing menus, inline direction badges, and the All Chats `Directions` filter chip
+were retired in #44850. Pinned conversations and legacy leaders share one `Pinned` section, sidebar branch chevrons
+appear only when tasks exist, and taskless pinned conversations are omitted from task-board direction groupings.
+`SidebarNavigation` excludes both profile fields from navigation writes.
 
 When a different worktree has an unresolved rename, the phone can check its original request and the current host inventory. If the original workspace has been removed and the current workspace is uniquely identified, the rename form offers to close the old local record. Confirming rechecks both identities and preserves the old request. The current name is submitted only when the user confirms the new form.
 

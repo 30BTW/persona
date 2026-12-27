@@ -1,7 +1,7 @@
 // A Persona conversation's menu in the sidebar (matching iOS AssistantSidebar):
-// - Non-main conversations: pin/unpin as direction leader, Rename…, Archive, Copy session ID, Delete, and End… while live.
+// - Non-main conversations: instant Pin / Unpin (unified with resident direction membership, #44826), Rename…, Archive, Copy session ID, Delete, and End… while live.
 // - Main conversation: capability-gated Compact context, Clear context, and New main chat… (matching iOS MainConversationMenu),
-//   plus Copy session ID and End… while live; never made a leader, renamed, archived, or deleted.
+//   plus Copy session ID and End… while live; never pinned, renamed, archived, or deleted.
 // - Built-in background supervisor (#5082, lib/background-supervisor.ts): only Copy session ID.
 import { api, enc, errorText, sessionPath } from "../lib/api";
 import { COMPACT_REQUESTED_EVENT, compactBody, compactPath } from "../lib/compaction";
@@ -21,10 +21,8 @@ export interface ConversationMenuDeps {
   refresh: () => Promise<unknown>;
   /** Makes the conversation a direction leader or ends it, on the hub for every device. */
   lead: (s: Session, on: boolean) => Promise<unknown>;
-  /** Pins or unpins an ordinary conversation on the hub for every device (#31269). */
+  /** Pins or unpins a conversation on the hub for every device (#31269, unified in #44826). */
   pin?: (s: Session, on: boolean) => Promise<unknown>;
-  /** Atomically ends a real direction and pins the conversation (#31269). */
-  endAndPin?: (s: Session) => Promise<unknown>;
   /** Compacts the conversation's context on the hub. */
   compact?: (s: Session) => Promise<unknown>;
   /** Clears the main conversation's context in place on the hub. */
@@ -101,17 +99,9 @@ export interface ConversationMenuOptions {
   leader?: boolean;
   pinned?: boolean;
   canPin?: boolean;
-  canConvertToPin?: boolean;
-  /** True when the Hub advertises `conversation_pins_orthogonal` (unified Pin + Direction… menu, #32533). */
-  orthogonalPins?: boolean;
   builtIn?: boolean;
   canDelete?: boolean;
   onDelete?: () => void;
-  onMoveToDirection?: () => void;
-  /** Opens the unified 3-state Direction assignment dialog in orthogonal mode (#32533). */
-  onManageDirection?: () => void;
-  /** Whether any active legacy directions exist for filing (orthogonal mode hides Direction… on ordinary chats when none exist, #40579). */
-  hasDirections?: boolean;
   canCompact?: boolean;
   canClearMain?: boolean;
   canNewMain?: boolean;
