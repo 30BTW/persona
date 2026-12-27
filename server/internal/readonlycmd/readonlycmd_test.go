@@ -1344,6 +1344,12 @@ func TestReadonlyCmdCLIQueriesFalsePositives(t *testing.T) {
 		`yq -o=json '.name' config.yaml`,
 		`yq -r -M '.items[0]' config.yaml`,
 		`cat config.yaml | yq -o json -P '.name'`,
+		`cat config.yaml | yq '.name' -r`,
+		`cat config.yaml | yq '.items[0]' -o json`,
+		`yq '.items[0]' config.yaml -o json`,
+		`yq '.name' config.yaml -r -P -I 2`,
+		`yq eval '.metadata' deploy.yaml --output-format=json`,
+		`yq -p json '.name' data.json -o yaml`,
 		`tree --inodes --device --nolinks -L 2 src`,
 	} {
 		raw, _ := json.Marshal(map[string]string{"command": cmd})
@@ -1368,6 +1374,10 @@ func TestReadonlyCmdCLIQueriesFalsePositives(t *testing.T) {
 		`ps --sort -E`,
 		`ps auxef`,
 		`yq -i '.name' config.yaml`,
+		`yq '.name' config.yaml -i`,
+		`yq '.name' config.yaml --inplace`,
+		`yq '.name' config.yaml -o=shell`,
+		`yq '.name' .env -o json`,
 		`yq -o=shell '.name' config.yaml`,
 		`yq -o=json '.name' .env`,
 		`yq -o=json '.name' ../.env`,

@@ -931,6 +931,9 @@ func TestCLIQueryReadOnlyFalsePositives(t *testing.T) {
 		{"yq", "e", "-r", "-e", ".version"},
 		{"yq", "-c", "-C", ".name"},
 		{"yq", "-r", "--", ".name"},
+		{"yq", ".name", "-r"},
+		{"yq", ".items[0]", "-o", "json"},
+		{"yq", "eval", ".metadata.name", "--output-format=json", "-I", "2"},
 	}
 	for _, w := range allowedYqQuery {
 		if !YqQuery(w) {
@@ -974,6 +977,9 @@ func TestCLIQueryReadOnlyFalsePositives(t *testing.T) {
 		{"-o", "json", "-P", "-I", "2", ".", "a.yaml", "b.yaml"},
 		{"eval", "-o=json", ".version", "--", "config.yaml"},
 		{"-p=json", "-o=yaml", ".", "-"},
+		{".items[0]", "config.yaml", "-o", "json"},
+		{"eval", ".name", "config.yaml", "-r", "-P", "-I", "2"},
+		{"-p", "json", ".name", "data.json", "-o", "yaml"},
 	}
 	for _, args := range allowedYqReads {
 		if !YqReads(args) {

@@ -106,4 +106,63 @@ func TestYqFilterRapidProperties(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("post-expression and post-file safe flags accepted while unsafe flags rejected", func(t *testing.T) {
+		rapid.Check(t, func(t *rapid.T) {
+			field := genSafeYqField(t)
+			safeFlags := rapid.SampledFrom([][]string{
+				{"-r"},
+				{"-o", "json"},
+				{"-o=json"},
+				{"--output-format", "json"},
+				{"--output-format=yaml"},
+				{"-p", "json", "-o", "yaml"},
+				{"-P", "-I", "2"},
+				{"-M", "-N", "--unwrapScalar"},
+			}).Draw(t, "safeFlags")
+			sub := rapid.SampledFrom([][]string{nil, {"eval"}, {"e"}}).Draw(t, "sub")
+			file := rapid.SampledFrom([]string{"config.yaml", "deploy/app.yml", "values.json"}).Draw(t, "file")
+
+			// Stdin query with safe flags placed after the expression.
+			stdinCmd := append([]string{"yq"}, sub...)
+			stdinCmd = append(stdinCmd, field)
+			stdinCmd = append(stdinCmd, safeFlags...)
+			if !YqQuery(stdinCmd) {
+				t.Fatalf("YqQuery rejected post-expression safe flags: %q", stdinCmd)
+			}
+			if !YqReads(stdinCmd[1:]) {
+				t.Fatalf("YqReads rejected post-expression safe flags: %q", stdinCmd[1:])
+			}
+
+			// File query with safe flags after the file operand.
+			fileArgs := append([]string{}, sub...)
+			fileArgs = append(fileArgs, field, file)
+			fileArgs = append(fileArgs, safeFlags...)
+			if !YqReads(fileArgs) {
+				t.Fatalf("YqReads rejected post-file safe flags: %q", fileArgs)
+			}
+			if YqQuery(append([]string{"yq"}, fileArgs...)) {
+				t.Fatalf("YqQuery accepted file-bearing yq args: %q", fileArgs)
+			}
+
+			// Unsafe flags placed after the expression or file must stay rejected.
+			badFlag := rapid.SampledFrom([][]string{
+				{"-i"},
+				{"--inplace"},
+				{"--in-place"},
+				{"-o", "shell"},
+				{"--from-file", "q.yq"},
+				{"--front-matter=extract"},
+			}).Draw(t, "badFlag")
+			badArgs := append([]string{}, sub...)
+			badArgs = append(badArgs, field, file)
+			badArgs = append(badArgs, badFlag...)
+			if YqReads(badArgs) {
+				t.Fatalf("YqReads accepted unsafe trailing flag: %q", badArgs)
+			}
+			if YqQuery(append([]string{"yq"}, badArgs...)) {
+				t.Fatalf("YqQuery accepted unsafe trailing flag: %q", badArgs)
+			}
+		})
+	})
 }
