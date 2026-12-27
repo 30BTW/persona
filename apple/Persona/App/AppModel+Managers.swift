@@ -30,14 +30,30 @@ extension AppModel {
     /// The same for conversation `key`: another assistant's conversation opened from elsewhere names its own.
     func assistantTitleName(in key: SessionKey?) -> String { key.flatMap { otherAssistant(of: $0) }?.name ?? assistantTitleName }
 
+    /// Reserves a roster read sequence synchronously so a queued task (`hello`, `managers` push, pull-to-refresh)
+    /// cannot steal a newer sequence from a `refreshManagerRoster` call started before the task executes.
+    @discardableResult
+    func scheduleManagerRosterRefresh(_ group: String) -> Task<Void, Never> {
+        let read = managerRosterReads[group, default: 0] + 1
+        managerRosterReads[group] = read
+        return Task { await refreshManagerRoster(group, scheduledRead: read) }
+    }
+
     /// Reads group's roster again. A hub without one (404) has none; one that can't be read now keeps the last.
-    func refreshManagerRoster(_ group: String) async {
+    func refreshManagerRoster(_ group: String, scheduledRead: Int? = nil) async {
+        let read: Int
+        if let scheduledRead {
+            guard scheduledRead == managerRosterReads[group] else { return }
+            read = scheduledRead
+        } else {
+            guard api(group) != nil else { return }
+            read = managerRosterReads[group, default: 0] + 1
+            managerRosterReads[group] = read
+        }
         guard let api = api(group) else { return }
         let connection = link(group)
         let generation = connection?.live.generation
         let countsKey = connection.flatMap { self.countsKey(for: $0) }
-        let read = managerRosterReads[group, default: 0] + 1
-        managerRosterReads[group] = read
         let answer = await ManagerRoster.ask(api)
         guard read == managerRosterReads[group], connection === link(group), generation == connection?.live.generation else { return }
         #if os(iOS)

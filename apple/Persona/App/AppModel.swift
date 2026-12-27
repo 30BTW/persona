@@ -5614,7 +5614,7 @@ final class AppModel {
             }
             #endif
             Task { await refreshInAppTunnel(group) }
-            let rosterRead = Task { await refreshManagerRoster(group) }
+            let rosterRead = scheduleManagerRosterRefresh(group)
             // Back on the hub: an install that moved on while the connection was down shows where it is now (#3307).
             if isHub, Set(hello.features).hasExtensionFeature("operations") {
                 Task {
@@ -5815,7 +5815,7 @@ final class AppModel {
             // Settings › Managers reads the roster again (ManagersView watches this).
             if isHub { managersRevision += 1 }
             if isHub { textLookup.refresh() }
-            Task { await refreshManagerRoster(group) }
+            scheduleManagerRosterRefresh(group)
         case .directions:
             // The direction tree changed (#4352): read it again. Its answer is the default manager's alone, so another
             // manager's page keeps what GET leaders gave it (docs/assistant/managers.md "Clients").
@@ -8946,7 +8946,7 @@ final class AppModel {
         // The assistant's settings too, once read: one changed on another device (Show Scheduled Task Chats, #8324)
         // shows here when the user comes back.
         if assistantConfig != nil { Task { await refreshAssistant() } }
-        for link in links { Task { await refreshManagerRoster(link.group) } }
+        for link in links { scheduleManagerRosterRefresh(link.group) }
         for link in links { if let api = self.api(link.group) { Task { await TranslationSwitch.shared.read(api) } } }
         Task {
             let writes = muteWrites, saves = notifyPrefsWrites
