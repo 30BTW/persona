@@ -797,10 +797,13 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 			}
 		}
 	} else {
-		if provider == nil {
+		// The provider list leaves out a runtime's launchers (listedRCLauncher): New Agents may default to one a
+		// computer's New Agent picker offers (#44338), as the main chat may (#11772).
+		runtimeAgentDefault := provider == nil && p.ID == "agent.new" && s.agentNewOffers(ctx, b.Provider, p.MachineID)
+		if provider == nil && !runtimeAgentDefault {
 			return i18n.Err("assistant-models.err_provider_missing")
 		}
-		if !slices.Contains(p.ProviderIDs, b.Provider) {
+		if !runtimeAgentDefault && !slices.Contains(p.ProviderIDs, b.Provider) {
 			return purposeUnsupportedError(p.ID)
 		}
 	}

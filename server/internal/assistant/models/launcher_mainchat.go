@@ -328,6 +328,9 @@ func (c *Component) mainChatOffers(ctx context.Context, p ModelPurpose) bool {
 }
 
 func (c *Component) purposeMachineOffers(ctx context.Context, p ModelPurpose) bool {
+	if p.ID == "agent.new" {
+		return c.agentNewOffers(ctx, p.Effective.Provider, p.MachineID)
+	}
 	if !headlessPurpose(p) || p.ID == kb.PurposeMeetingRoom || p.MachineID == "" {
 		return false
 	}
@@ -356,6 +359,31 @@ func (c *Component) purposeMachineOffersFor(ctx context.Context, p ModelPurpose,
 	}
 	allowed, err := c.purposeProviders(ctx, p.MachineID, purposeID, picker)
 	return err == nil && allowed[name]
+}
+
+// agentNewOffers: provider names a runtime's launcher (Kiro, DSH…), which the provider list leaves out
+// (listedRCLauncher), that a computer's New Agent picker offers, on machine or, with none, on any computer (#44338).
+// New Agents are one setting for the whole hub, and the picker lists what a start there can run. Each computer's
+// launchers are the ones it last reported (ZshrcLaunchersLastSeen) and no node is asked, so saving the setting or
+// reading its status never waits on an offline or slow computer; one never seen offers nothing.
+func (c *Component) agentNewOffers(ctx context.Context, provider, machine string) bool {
+	name, ok := strings.CutPrefix(provider, "launcher.")
+	if !ok || name == "" || proto.IsExternalLauncher(name) {
+		return false
+	}
+	ctx = WithUnhidden(ctx, name)
+	snapshot, _ := c.ZshrcLaunchersLastSeen(ctx)
+	for _, m := range snapshot {
+		if machine != "" && m.MachineID != machine {
+			continue
+		}
+		if slices.ContainsFunc(c.pickerLaunchersSeen(ctx, m.MachineID, m.Launchers, false), func(l assistantwire.ConfiguredLauncher) bool {
+			return l.Name == name && l.Source != proto.ExternalLauncherSource && RuntimeSource(l.Source)
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // FinishMainChatModel validates the binding after model resolution, including a default or a legacy fallback that
