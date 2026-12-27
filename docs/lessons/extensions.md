@@ -44,6 +44,12 @@
   test two assets with identical filenames and times but different IDs.
   Ship the named time-zone fallback for hosts without system zoneinfo.
 
+- Count recurring documents by the stored date, preserving the written
+  calendar day of older offset timestamps (#45084). Rebuild every page
+  request from the original filters and verify the returned fields.
+  An unchanged total can hide a replaced record. Compare both lists,
+  including modification times, before publishing empty periods.
+
 - An album cursor can repeat an asset while the album size stays constant
   (#44989). Count unique IDs, reject conflicting repeats, and separate
   visible dates from missing timestamps and excluded assets. Test a clock

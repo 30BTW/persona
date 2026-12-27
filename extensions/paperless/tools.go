@@ -29,6 +29,7 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"page": map[string]any{"type": "integer", "minimum": 1}}}},
 	{Name: "paperless_correspondents", Description: "List accessible Paperless-ngx correspondents and visible document counts to help identify archived documents.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"page": map[string]any{"type": "integer", "minimum": 1}}}},
+	periodDefinition(),
 }
 
 type searchToolArgs struct {
@@ -85,6 +86,8 @@ func formatTagIDs(tags []int64) string {
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
 	c, gen := a.snapshot()
 	switch name {
+	case periodTool:
+		return a.periodCoverage(ctx, c, gen, raw)
 	case "paperless_search":
 		var in searchToolArgs
 		if err := decodeStrictObject(raw, &in, maxToolArgBytes, true); err != nil {
