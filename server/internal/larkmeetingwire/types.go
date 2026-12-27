@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Named identifier types for Feishu video conferencing (VC) bot APIs and events.
@@ -304,24 +305,79 @@ type ConfigureResult struct {
 // IsEndedStatus reports whether a status string returned by bots/events unambiguously indicates the meeting
 // has ended. Live or unknown values return false so transient or unrecognized statuses never terminate a live session.
 func IsEndedStatus(status string) bool {
-	s := strings.ToLower(strings.TrimSpace(status))
-	if s == "" {
+	trimmed := strings.TrimSpace(status)
+	if trimmed == "" {
 		return false
 	}
-	if s == "3" {
+	if trimmed == "3" {
 		return true
 	}
-	for _, live := range []string{"ongoing", "start", "in_meeting", "in meeting", "active", "join"} {
-		if strings.Contains(s, live) {
+	tokens := statusTokens(trimmed)
+	for i, tok := range tokens {
+		switch tok {
+		case "ongoing", "start", "started", "starting", "active", "join", "joining", "joined",
+			"calling", "ringing", "live", "running", "pending":
 			return false
+		case "in":
+			if i+1 < len(tokens) && tokens[i+1] == "meeting" {
+				return false
+			}
 		}
 	}
-	for _, ended := range []string{"ended", "finished", "finish", "over", "closed", "end"} {
-		if strings.Contains(s, ended) {
-			return true
+	for i, tok := range tokens {
+		switch tok {
+		case "ended", "finished", "finish", "over", "closed", "end":
+			if !isNegatedEndedToken(tokens, i) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func isNegatedEndedToken(tokens []string, idx int) bool {
+	if idx <= 0 {
+		return false
+	}
+	switch tokens[idx-1] {
+	case "not", "no", "never", "non":
+		return true
+	case "yet":
+		return idx >= 2 && tokens[idx-2] == "not"
+	}
+	return false
+}
+
+func statusTokens(s string) []string {
+	runes := []rune(s)
+	var out []string
+	start := -1
+	flush := func(end int) {
+		if start >= 0 && start < end {
+			out = append(out, strings.ToLower(string(runes[start:end])))
+		}
+		start = -1
+	}
+	for i, r := range runes {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			flush(i)
+			continue
+		}
+		if start < 0 {
+			start = i
+			continue
+		}
+		prev := runes[i-1]
+		isBoundary := (unicode.IsLower(prev) && unicode.IsUpper(r)) ||
+			(unicode.IsUpper(prev) && unicode.IsUpper(r) && i+1 < len(runes) && unicode.IsLower(runes[i+1])) ||
+			(unicode.IsDigit(prev) != unicode.IsDigit(r))
+		if isBoundary {
+			flush(i)
+			start = i
+		}
+	}
+	flush(len(runes))
+	return out
 }
 
 // IsMeetingEndedMessage reports whether an Open Platform error message states that the meeting has ended.

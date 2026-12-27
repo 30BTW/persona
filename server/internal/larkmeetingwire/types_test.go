@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 func TestDecodeInviteWrappedEnvelope(t *testing.T) {
@@ -154,16 +156,92 @@ func TestMaterialApplyURL(t *testing.T) {
 }
 
 func TestIsEndedStatus(t *testing.T) {
-	for _, live := range []string{"", "ongoing", "MEETING_STATUS_ONGOING", "in_meeting", "started", "active", "weird_unknown"} {
+	for _, live := range []string{
+		"", "ongoing", "MEETING_STATUS_ONGOING", "in_meeting", "in-meeting", "inMeeting",
+		"started", "active", "weird_unknown",
+		"pending", "MEETING_STATUS_PENDING", "MeetingPending",
+		"attending", "recovering", "handover", "failover", "discovering",
+		"suspended", "extended", "sending", "hovering", "override",
+		"unended", "ending", "not_ended", "not_yet_ended", "not_finished", "not_over", "not_closed",
+		"in_meeting_overtime", "active_closed_caption",
+	} {
 		if IsEndedStatus(live) {
 			t.Errorf("IsEndedStatus(%q) = true, want false", live)
 		}
 	}
-	for _, ended := range []string{"ended", "finished", "MEETING_STATUS_ENDED", "over", "closed", "3"} {
+	for _, ended := range []string{
+		"ended", "end", "finished", "finish", "MEETING_STATUS_ENDED", "MEETING_END",
+		"meeting-ended", "meetingEnded", "VCMeetingEnded", "MeetingFinished", "meetingOver", "meetingClosed",
+		"inactive_ended", "ended_no_audio", "over", "closed", "3", " 3 ",
+	} {
 		if !IsEndedStatus(ended) {
 			t.Errorf("IsEndedStatus(%q) = false, want true", ended)
 		}
 	}
+}
+
+func TestIsEndedStatusTokenBoundaryProperty(t *testing.T) {
+	benignSubstringWords := []string{
+		"pending", "attending", "recovering", "handover", "failover",
+		"discovering", "suspended", "extended", "sending", "hovering",
+		"override", "unended", "ending", "calling", "waiting", "ringing",
+	}
+	neutralWords := []string{"meeting", "status", "vc", "room", "bot", "inactive"}
+	liveWords := []string{"ongoing", "start", "started", "active", "join", "joining", "in_meeting", "inMeeting"}
+	endedWords := []string{"ended", "end", "finished", "finish", "over", "closed"}
+	seps := []string{"_", "-", " ", ":", "."}
+
+	camel := func(a, b string) string {
+		return a + strings.ToUpper(b[:1]) + b[1:]
+	}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		sep := rapid.SampledFrom(seps).Draw(rt, "sep")
+		upper := rapid.Bool().Draw(rt, "upper")
+		useCamel := rapid.Bool().Draw(rt, "camel")
+
+		// 1. Benign words that merely contain "end" or "over" as substrings must never match ended.
+		w1 := rapid.SampledFrom(benignSubstringWords).Draw(rt, "benign1")
+		w2 := rapid.SampledFrom(benignSubstringWords).Draw(rt, "benign2")
+		sBenign := w1 + sep + w2
+		if useCamel {
+			sBenign = camel(w1, w2)
+		} else if upper {
+			sBenign = strings.ToUpper(sBenign)
+		}
+		if IsEndedStatus(sBenign) {
+			rt.Fatalf("IsEndedStatus(%q) = true for non-ended substring status", sBenign)
+		}
+
+		// 2. Neutral prefix + ended token must match ended.
+		pref := rapid.SampledFrom(neutralWords).Draw(rt, "pref")
+		endTok := rapid.SampledFrom(endedWords).Draw(rt, "endTok")
+		sEnded := pref + sep + endTok
+		if useCamel {
+			sEnded = camel(pref, endTok)
+		} else if upper {
+			sEnded = strings.ToUpper(sEnded)
+		}
+		if !IsEndedStatus(sEnded) {
+			rt.Fatalf("IsEndedStatus(%q) = false for valid ended status", sEnded)
+		}
+
+		// 3. Live token takes precedence over any ended token.
+		liveTok := rapid.SampledFrom(liveWords).Draw(rt, "liveTok")
+		sLive := liveTok + sep + endTok
+		if IsEndedStatus(sLive) {
+			rt.Fatalf("IsEndedStatus(%q) = true despite live marker %q", sLive, liveTok)
+		}
+
+		// 4. Negated ended token must not match ended.
+		sNeg := "not" + sep + endTok
+		if useCamel {
+			sNeg = camel("not", endTok)
+		}
+		if IsEndedStatus(sNeg) {
+			rt.Fatalf("IsEndedStatus(%q) = true for negated ended status", sNeg)
+		}
+	})
 }
 
 func TestIsMeetingEndedMessage(t *testing.T) {
