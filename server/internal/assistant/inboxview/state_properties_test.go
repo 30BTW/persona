@@ -461,8 +461,10 @@ func TestRapidListMemoCurrentSingleEditAndSnapshotsStateMachine(t *testing.T) {
 		}
 	})
 
-	if singleEditHits == 0 || currentListHits == 0 || deltaMatches == 0 ||
-		staleCommitsBlocked == 0 || firstSubsetReads == 0 || doneCutApplied == 0 || sourceCacheHits == 0 {
+	// rapid.Check cuts the check count from 100 to 20 under -short, so a rare
+	// Draw-driven branch can be missed by chance. Full runs enforce the floor.
+	if !testing.Short() && (singleEditHits == 0 || currentListHits == 0 || deltaMatches == 0 ||
+		staleCommitsBlocked == 0 || firstSubsetReads == 0 || doneCutApplied == 0 || sourceCacheHits == 0) {
 		t.Fatalf("insufficient state-machine coverage: singleEdit=%d currentHit=%d delta=%d staleBlocked=%d first=%d doneCut=%d sources=%d",
 			singleEditHits, currentListHits, deltaMatches, staleCommitsBlocked, firstSubsetReads, doneCutApplied, sourceCacheHits)
 	}
