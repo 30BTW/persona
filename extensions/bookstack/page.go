@@ -43,14 +43,47 @@ func validMode(mode string) bool {
 }
 
 func readState(r *ext.UIRequest) (pageState, error) {
+	if r == nil {
+		return pageState{}, errors.New("invalid page request")
+	}
+	if len(r.State) > wire.StateMost {
+		return pageState{}, errors.New("invalid page state")
+	}
 	var st pageState
-	if err := r.DecodeState(&st); err != nil || !validMode(st.Mode) || st.BookID < 0 || st.PageID < 0 || st.Offset < 0 || st.SearchPage < 0 || len([]rune(st.BookName)) > maxBookNameChars || len(st.DraftID) > 128 || len([]rune(st.Name)) > maxTitleChars || utf8.RuneCountInString(st.Markdown) > maxMarkdownChars || len([]rune(st.Search)) > maxQueryChars {
+	if strings.TrimSpace(r.State) != "" {
+		if err := decodeStrictJSONObject([]byte(r.State), &st, strictJSONOptions{
+			allowUnknown:    false,
+			exactStructKeys: true,
+		}); err != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	}
+	if !validMode(st.Mode) ||
+		st.BookID < 0 || st.PageID < 0 ||
+		st.Offset < 0 || st.Offset > maxPaginationOffset ||
+		st.SearchPage < 0 || st.SearchPage > maxSearchPage ||
+		utf8.RuneCountInString(st.BookName) > maxBookNameChars || strings.ContainsFunc(st.BookName, isForbiddenSingleLineRune) ||
+		(st.DraftID != "" && !validDraftID(st.DraftID)) ||
+		utf8.RuneCountInString(st.Name) > maxTitleChars || strings.ContainsFunc(st.Name, isForbiddenSingleLineRune) ||
+		utf8.RuneCountInString(st.Markdown) > maxMarkdownChars || strings.ContainsFunc(st.Markdown, isForbiddenMarkdownRune) ||
+		utf8.RuneCountInString(st.Search) > maxQueryChars || strings.ContainsFunc(st.Search, isForbiddenSingleLineRune) {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
 }
 
+func encodeBoundedState(st pageState) (string, error) {
+	encoded := ext.EncodeState(st)
+	if len(encoded) > wire.StateMost {
+		return "", errors.New("page draft exceeds page state limit")
+	}
+	return encoded, nil
+}
+
 func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
+	if a == nil {
+		return nil, errors.New("BookStack connector is unavailable")
+	}
 	st, err := readState(r)
 	if err != nil {
 		return nil, err
@@ -59,42 +92,66 @@ func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 }
 
 func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+	if a == nil {
+		return nil, errors.New("BookStack connector is unavailable")
+	}
 	st, err := readState(r)
 	if err != nil {
 		return nil, err
 	}
 	switch r.Action {
 	case "search":
-		if strings.TrimSpace(r.Values["q"]) == "" {
+		q := sanitizeSingleLine(r.Values["q"])
+		if q == "" {
 			st = pageState{}
 		} else {
-			st.Search, st.SearchPage, st.Mode = clipText(r.Values["q"], maxQueryChars), 1, "search"
+			st = pageState{Mode: "search", Search: clipText(q, maxQueryChars), SearchPage: 1}
 		}
 	case "more-search":
-		st.SearchPage++
+		if st.Mode != "search" || strings.TrimSpace(st.Search) == "" {
+			return nil, errors.New("invalid search state")
+		}
+		if st.SearchPage < 1 {
+			st.SearchPage = 1
+		}
+		if st.SearchPage < maxViewRecords/50 {
+			st.SearchPage++
+		}
 	case "book":
 		id, err := strconv.ParseInt(r.Values["id"], 10, 64)
-		if err != nil || id <= 0 || r.Values["name"] == "" || len([]rune(r.Values["name"])) > maxBookNameChars {
+		name := sanitizeSingleLine(r.Values["name"])
+		if err != nil || id <= 0 || name == "" || utf8.RuneCountInString(name) > maxBookNameChars {
 			return nil, errors.New("invalid book")
 		}
-		st = pageState{Mode: "pages", BookID: id, BookName: r.Values["name"]}
+		st = pageState{Mode: "pages", BookID: id, BookName: name}
 	case "books":
 		st = pageState{}
 	case "more":
-		st.Offset += 50
+		if st.Mode != "" && st.Mode != "pages" {
+			return nil, errors.New("invalid list state")
+		}
+		if st.Offset <= maxPaginationOffset-50 && st.Offset < maxViewRecords-50 {
+			st.Offset += 50
+		}
 	case "detail":
 		id, err := strconv.ParseInt(r.Values["id"], 10, 64)
 		if err != nil || id <= 0 {
 			return nil, errors.New("invalid page ID")
 		}
-		st.Mode, st.PageID = "detail", id
+		st.Mode, st.PageID, st.DraftID, st.Name, st.Markdown = "detail", id, "", "", ""
 	case "create":
+		if st.BookID <= 0 {
+			return nil, errors.New("invalid book")
+		}
 		if st.Mode != "review-create" {
 			st = pageState{Mode: "create", BookID: st.BookID, BookName: st.BookName, DraftID: randomID()}
 		} else {
 			st.Mode = "create"
 		}
 	case "edit":
+		if st.PageID <= 0 {
+			return nil, errors.New("invalid page ID")
+		}
 		st.Mode = "edit"
 		if st.DraftID == "" {
 			st.DraftID = randomID()
@@ -110,43 +167,67 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		st.PageID, st.DraftID, st.Name, st.Markdown = 0, "", "", ""
 	case "review-create":
+		if st.Mode != "create" && st.Mode != "review-create" {
+			return nil, errors.New("invalid create state")
+		}
 		in := createArgs{BookID: st.BookID, Name: r.Values["name"], Markdown: r.Values["markdown"]}
 		if err := in.validate(); err != nil {
 			return nil, err
 		}
 		st.Name, st.Markdown, st.Mode = in.Name, in.Markdown, "review-create"
-		if len(ext.EncodeState(st)) > wire.StateMost {
-			return nil, errors.New("page draft exceeds page state limit")
+		if st.DraftID == "" {
+			st.DraftID = randomID()
+		}
+		if _, err := encodeBoundedState(st); err != nil {
+			return nil, err
 		}
 	case "review-edit":
+		if st.Mode != "edit" && st.Mode != "review-edit" {
+			return nil, errors.New("invalid edit state")
+		}
 		in := updateArgs{PageID: st.PageID, Name: r.Values["name"], Markdown: r.Values["markdown"]}
 		if err := in.validate(); err != nil {
 			return nil, err
 		}
 		st.Name, st.Markdown, st.Mode = in.Name, in.Markdown, "review-edit"
-		if len(ext.EncodeState(st)) > wire.StateMost {
-			return nil, errors.New("page draft exceeds page state limit")
+		if st.DraftID == "" {
+			st.DraftID = randomID()
+		}
+		if _, err := encodeBoundedState(st); err != nil {
+			return nil, err
 		}
 	case "confirm-create":
-		if strings.TrimSpace(st.DraftID) == "" {
+		if st.Mode != "review-create" {
+			return nil, errors.New("review the page before saving")
+		}
+		if !validDraftID(st.DraftID) {
 			return nil, errors.New("missing draft ID")
 		}
-		raw, _ := json.Marshal(createArgs{BookID: st.BookID, Name: st.Name, Markdown: st.Markdown})
+		raw, err := json.Marshal(createArgs{BookID: st.BookID, Name: st.Name, Markdown: st.Markdown})
+		if err != nil {
+			return nil, err
+		}
 		out, err := a.doAction(ctx, "ui-create:"+st.DraftID, "bookstack_create_page", raw)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		return &wire.ActionResult{Toast: out.Text, Pop: true}, nil
 	case "confirm-edit":
-		if strings.TrimSpace(st.DraftID) == "" {
+		if st.Mode != "review-edit" {
+			return nil, errors.New("review the page before saving")
+		}
+		if !validDraftID(st.DraftID) {
 			return nil, errors.New("missing draft ID")
 		}
-		raw, _ := json.Marshal(updateArgs{PageID: st.PageID, Name: st.Name, Markdown: st.Markdown})
+		raw, err := json.Marshal(updateArgs{PageID: st.PageID, Name: st.Name, Markdown: st.Markdown})
+		if err != nil {
+			return nil, err
+		}
 		out, err := a.doAction(ctx, "ui-edit:"+st.DraftID, "bookstack_update_page", raw)
 		if err != nil {
 			return nil, err
 		}
-		return &wire.ActionResult{Toast: out["text"].(string), Pop: true}, nil
+		return &wire.ActionResult{Toast: out.Text, Pop: true}, nil
 	default:
 		return nil, fmt.Errorf("unknown page action %q", r.Action)
 	}
@@ -157,10 +238,18 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 const maxViewRecords = 250
 
 // collectBatches accumulates a whole UI view through the current batch, capped so extra actions fit the view limit.
-func collectBatches[T any](start, current, step int, fetch func(int) (listPage[T], error)) ([]T, bool, error) {
+func collectBatches[T any](ctx context.Context, start, current, step int, fetch func(int) (listPage[T], error)) ([]T, bool, error) {
+	if step <= 0 {
+		return nil, false, errors.New("invalid batch step")
+	}
 	var out []T
 	last := 0
 	for pos := start; pos <= current && len(out) < maxViewRecords; pos += step {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, false, err
+			}
+		}
 		page, err := fetch(pos)
 		if err != nil {
 			return nil, false, err
@@ -168,6 +257,9 @@ func collectBatches[T any](start, current, step int, fetch func(int) (listPage[T
 		last = len(page.Data)
 		out = append(out, page.Data...)
 		if last < 50 {
+			break
+		}
+		if pos > current-step {
 			break
 		}
 	}
@@ -178,52 +270,76 @@ func collectBatches[T any](start, current, step int, fetch func(int) (listPage[T
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+	if a == nil || r == nil {
+		return nil, errors.New("invalid page request")
+	}
 	t := textsFor(r.Locale)
-	if a.client.base == "" || a.client.tokenID == "" || a.client.tokenSecret == "" {
+	c, _, _ := a.snapshot()
+	if c == nil || !c.configured() {
 		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
 	}
 	if st.Mode == "create" || st.Mode == "review-create" || st.Mode == "edit" || st.Mode == "review-edit" {
 		return a.editorView(r, st)
 	}
 	if st.Mode == "search" {
-		return a.searchView(ctx, r, st)
+		return a.searchView(ctx, c, r, st)
 	}
 	if st.Mode == "detail" {
-		item, err := a.client.page(ctx, st.PageID)
-		a.record(err)
+		if err := validID(st.PageID); err != nil {
+			return nil, err
+		}
+		item, err := c.page(ctx, st.PageID)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
 		text := item.Markdown
 		if text == "" {
-			text, err = a.client.pageText(ctx, st.PageID)
+			text, err = c.pageText(ctx, st.PageID)
+			a.record(c, err)
 			if err != nil {
 				return nil, err
 			}
 		}
-		item.URL = pageLink(a.client.base, st.PageID)
-		st.DraftID = randomID()
+		item.URL = pageLink(c.base, st.PageID)
+		st.DraftID, st.Name, st.Markdown = "", "", ""
+		if _, err := encodeBoundedState(st); err != nil {
+			return nil, err
+		}
 		return detailView(r, st, item, text), nil
 	}
 	if st.Mode == "pages" {
 		if err := validID(st.BookID); err != nil {
 			return nil, err
 		}
-		items, more, err := collectBatches(st.Offset%50, st.Offset, 50, func(offset int) (listPage[page], error) {
-			return a.client.pages(ctx, st.BookID, offset)
+		if err := validOffset(st.Offset); err != nil {
+			return nil, err
+		}
+		st.DraftID, st.Name, st.Markdown = "", "", ""
+		stateStr, err := encodeBoundedState(st)
+		if err != nil {
+			return nil, err
+		}
+		items, more, err := collectBatches(ctx, st.Offset%50, st.Offset, 50, func(offset int) (listPage[page], error) {
+			return c.pages(ctx, st.BookID, offset)
 		})
-		a.record(err)
+		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
 		section := wire.Section{}
 		seen := map[int64]bool{}
 		for _, item := range items {
-			if item.ID <= 0 || item.Name == "" || seen[item.ID] {
+			name := clipText(sanitizeSingleLine(item.Name), 1800)
+			if item.ID <= 0 || name == "" || seen[item.ID] {
 				continue
 			}
 			seen[item.ID] = true
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "page-" + fmt.Sprint(item.ID), Title: clipText(item.Name, 1800), Subtitle: clipText(item.UpdatedAt, 100), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": fmt.Sprint(item.ID)}}})
+			section.Items = append(section.Items, wire.Component{
+				Type: wire.ComponentRow, Key: "page-" + fmt.Sprint(item.ID),
+				Title: name, Subtitle: clipText(sanitizeSingleLine(item.UpdatedAt), 100),
+				Action: &wire.Action{ID: "detail", Values: map[string]string{"id": fmt.Sprint(item.ID)}},
+			})
 		}
 		section.Title = fmt.Sprintf(t.pages, len(section.Items))
 		if len(section.Items) == 0 {
@@ -232,8 +348,13 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if more {
 			section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 		}
-		v := &wire.View{Title: clipText(st.BookName, 1800), State: ext.EncodeState(st), Sections: []wire.Section{section, {Items: []wire.Component{
-			{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "create", Push: &wire.Push{Title: t.create, State: ext.EncodeState(pageState{Mode: "create", BookID: st.BookID, BookName: st.BookName, DraftID: randomID()})}}},
+		bookName := clipText(sanitizeSingleLine(st.BookName), maxBookNameChars)
+		createPush, err := encodeBoundedState(pageState{Mode: "create", BookID: st.BookID, BookName: bookName, DraftID: randomID()})
+		if err != nil {
+			return nil, err
+		}
+		v := &wire.View{Title: clipText(bookName, 1800), State: stateStr, Sections: []wire.Section{section, {Items: []wire.Component{
+			{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "create", Push: &wire.Push{Title: t.create, State: createPush}}},
 			{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "books"}},
 		}}}}
 		return v, nil
@@ -241,21 +362,34 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.Mode != "" {
 		return nil, errors.New("invalid knowledge view")
 	}
-	items, more, err := collectBatches(st.Offset%50, st.Offset, 50, func(offset int) (listPage[book], error) {
-		return a.client.books(ctx, offset)
+	if err := validOffset(st.Offset); err != nil {
+		return nil, err
+	}
+	st.DraftID, st.Name, st.Markdown = "", "", ""
+	stateStr, err := encodeBoundedState(st)
+	if err != nil {
+		return nil, err
+	}
+	items, more, err := collectBatches(ctx, st.Offset%50, st.Offset, 50, func(offset int) (listPage[book], error) {
+		return c.books(ctx, offset)
 	})
-	a.record(err)
+	a.record(c, err)
 	if err != nil {
 		return nil, err
 	}
 	section := wire.Section{Title: t.books}
 	seenBooks := map[int64]bool{}
 	for _, item := range items {
-		if item.ID <= 0 || item.Name == "" || seenBooks[item.ID] {
+		cleanName := sanitizeSingleLine(item.Name)
+		if item.ID <= 0 || cleanName == "" || seenBooks[item.ID] {
 			continue
 		}
 		seenBooks[item.ID] = true
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "book-" + fmt.Sprint(item.ID), Title: clipText(item.Name, 1800), Subtitle: clipText(item.Description, 500), Action: &wire.Action{ID: "book", Values: map[string]string{"id": fmt.Sprint(item.ID), "name": clipText(item.Name, maxBookNameChars)}}})
+		section.Items = append(section.Items, wire.Component{
+			Type: wire.ComponentRow, Key: "book-" + fmt.Sprint(item.ID),
+			Title: clipText(cleanName, 1800), Subtitle: clipText(sanitizeSingleLine(item.Description), 500),
+			Action: &wire.Action{ID: "book", Values: map[string]string{"id": fmt.Sprint(item.ID), "name": clipText(cleanName, maxBookNameChars)}},
+		})
 	}
 	if len(section.Items) == 0 {
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noBooks})
@@ -263,39 +397,52 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if more {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 	}
-	v := &wire.View{Title: t.knowledge, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Search, Action: wire.Action{ID: "search"}}, Sections: []wire.Section{section}}
+	v := &wire.View{Title: t.knowledge, State: stateStr, Search: &wire.Search{Placeholder: t.search, Value: clipText(sanitizeSingleLine(st.Search), maxQueryChars), Action: wire.Action{ID: "search"}}, Sections: []wire.Section{section}}
 	return v, nil
 }
 
-func (a *app) searchView(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
+func (a *app) searchView(ctx context.Context, c *client, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
+	if err := validSearchQuery(st.Search); err != nil {
+		return nil, err
+	}
 	if st.SearchPage < 1 {
 		st.SearchPage = 1
 	}
-	items, more, err := collectBatches(1, st.SearchPage, 1, func(pageNumber int) (listPage[searchResult], error) {
-		return a.client.search(ctx, st.Search, pageNumber)
+	if err := validSearchPage(st.SearchPage); err != nil {
+		return nil, err
+	}
+	st.DraftID, st.Name, st.Markdown = "", "", ""
+	stateStr, err := encodeBoundedState(st)
+	if err != nil {
+		return nil, err
+	}
+	items, more, err := collectBatches(ctx, 1, st.SearchPage, 1, func(pageNumber int) (listPage[searchResult], error) {
+		return c.search(ctx, st.Search, pageNumber)
 	})
-	a.record(err)
+	a.record(c, err)
 	if err != nil {
 		return nil, err
 	}
 	section := wire.Section{}
 	seen := map[string]bool{}
 	for _, item := range items {
-		if item.ID <= 0 || item.Name == "" {
+		cleanName := clipText(sanitizeSingleLine(item.Name), 1800)
+		if item.ID <= 0 || cleanName == "" {
 			continue
 		}
-		dedupKey := item.Type + ":" + fmt.Sprint(item.ID)
+		cleanType := sanitizeSingleLine(item.Type)
+		dedupKey := cleanType + ":" + fmt.Sprint(item.ID)
 		if seen[dedupKey] {
 			continue
 		}
 		seen[dedupKey] = true
-		key := boundedKey(item.Type+"-", fmt.Sprint(item.ID))
-		row := wire.Component{Type: wire.ComponentRow, Key: key, Title: clipText(item.Name, 1800), Subtitle: clipText(item.Type, 200)}
+		key := boundedKey(cleanType+"-", fmt.Sprint(item.ID))
+		row := wire.Component{Type: wire.ComponentRow, Key: key, Title: cleanName, Subtitle: clipText(cleanType, 200)}
 		if item.Type == "page" {
 			row.Action = &wire.Action{ID: "detail", Values: map[string]string{"id": fmt.Sprint(item.ID)}}
-		} else if link := safePageLink(item.URL); link != "" {
-			row = wire.Component{Type: wire.ComponentLink, Key: key, Title: clipText(item.Name, 1800), URL: link}
+		} else if link := safePageLinkForBase(c.base, item.URL); link != "" {
+			row = wire.Component{Type: wire.ComponentLink, Key: key, Title: cleanName, URL: link}
 		}
 		section.Items = append(section.Items, row)
 	}
@@ -306,11 +453,15 @@ func (a *app) searchView(ctx context.Context, r *ext.UIRequest, st pageState) (*
 	if more {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more-search"}}
 	}
-	return &wire.View{Title: t.search, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Search, Action: wire.Action{ID: "search"}}, Sections: []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "books"}}}}}}, nil
+	return &wire.View{Title: t.search, State: stateStr, Search: &wire.Search{Placeholder: t.search, Value: clipText(sanitizeSingleLine(st.Search), maxQueryChars), Action: wire.Action{ID: "search"}}, Sections: []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "books"}}}}}}, nil
 }
 
 func (a *app) editorView(r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
+	stateStr, err := encodeBoundedState(st)
+	if err != nil {
+		return nil, err
+	}
 	if st.Mode == "review-create" || st.Mode == "review-edit" {
 		action := "confirm-create"
 		if st.Mode == "review-create" {
@@ -324,22 +475,36 @@ func (a *app) editorView(r *ext.UIRequest, st pageState) (*wire.View, error) {
 			}
 		}
 		var items []wire.Component
-		if st.Name != "" {
-			items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(st.Name, 1800)})
+		cleanName := clipText(sanitizeSingleLine(st.Name), 1800)
+		if cleanName != "" {
+			items = append(items, wire.Component{Type: wire.ComponentText, Text: cleanName})
 		}
-		items = append(items, textComponents(st.Markdown)...)
+		items = append(items, textComponents(sanitizeMultiline(st.Markdown))...)
 		confirm := t.save
-		if st.Name != "" {
-			confirm = clipText(t.save+"\n"+st.Name, wire.StringMost)
+		if cleanName != "" {
+			confirm = clipText(t.save+"\n"+cleanName, wire.StringMost)
 		}
-		items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.save, Action: &wire.Action{ID: action, Confirm: confirm}}, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: map[bool]string{true: "edit", false: "create"}[st.Mode == "review-edit"]}})
-		return &wire.View{Title: t.review, State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.review, Items: items}}}, nil
+		backAction := "create"
+		if st.Mode == "review-edit" {
+			backAction = "edit"
+		}
+		items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.save, Action: &wire.Action{ID: action, Confirm: confirm}}, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: backAction}})
+		return &wire.View{Title: t.review, State: stateStr, Sections: []wire.Section{{Title: t.review, Items: items}}}, nil
+	}
+	if st.Mode == "create" {
+		if err := validID(st.BookID); err != nil {
+			return nil, err
+		}
+	} else if st.Mode == "edit" {
+		if err := validID(st.PageID); err != nil {
+			return nil, err
+		}
 	}
 	action, title := "review-create", t.create
 	if st.Mode == "edit" {
 		action, title = "review-edit", t.edit
 	}
-	return &wire.View{Title: title, State: ext.EncodeState(st), Sections: []wire.Section{{Items: []wire.Component{
+	return &wire.View{Title: title, State: stateStr, Sections: []wire.Section{{Items: []wire.Component{
 		{Type: wire.ComponentField, Kind: "text", Name: "name", Label: t.name, Value: clipText(st.Name, wire.StringMost)},
 		{Type: wire.ComponentField, Kind: "text", Name: "markdown", Label: t.content, Value: clipText(st.Markdown, wire.StringMost)},
 		{Type: wire.ComponentButton, Title: t.review, Action: &wire.Action{ID: action, Submit: true}},
@@ -348,20 +513,30 @@ func (a *app) editorView(r *ext.UIRequest, st pageState) (*wire.View, error) {
 }
 
 func detailView(r *ext.UIRequest, st pageState, item page, text string) *wire.View {
-	t := textsFor(r.Locale)
+	locale := ""
+	if r != nil {
+		locale = r.Locale
+	}
+	t := textsFor(locale)
 	var items []wire.Component
-	if item.UpdatedAt != "" {
-		items = append(items, wire.Component{Type: wire.ComponentText, Text: clipText(item.UpdatedAt, 100)})
+	if updated := clipText(sanitizeSingleLine(item.UpdatedAt), 100); updated != "" {
+		items = append(items, wire.Component{Type: wire.ComponentText, Text: updated})
 	}
 	if link := safePageLink(item.URL); link != "" {
 		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.open, URL: link})
 	}
-	if item.Markdown != "" && utf8.RuneCountInString(item.Markdown) <= 10000 {
+	cleanMarkdown := sanitizeMultiline(item.Markdown)
+	if cleanMarkdown != "" && utf8.RuneCountInString(cleanMarkdown) <= 10000 {
 		bookID := st.BookID
 		if bookID == 0 && st.Search == "" {
 			bookID = item.BookID
 		}
-		pushState := ext.EncodeState(pageState{Mode: "edit", BookID: bookID, BookName: st.BookName, Search: st.Search, SearchPage: st.SearchPage, PageID: item.ID, Name: clipText(item.Name, maxTitleChars), Markdown: item.Markdown, DraftID: randomID()})
+		pushState := ext.EncodeState(pageState{
+			Mode: "edit", BookID: bookID, BookName: clipText(sanitizeSingleLine(st.BookName), maxBookNameChars),
+			Search: clipText(sanitizeSingleLine(st.Search), maxQueryChars), SearchPage: st.SearchPage,
+			PageID: item.ID, Name: clipText(sanitizeSingleLine(item.Name), maxTitleChars),
+			Markdown: cleanMarkdown, DraftID: randomID(),
+		})
 		if len(pushState) <= wire.StateMost {
 			items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.edit, Action: &wire.Action{ID: "edit", Push: &wire.Push{Title: t.edit, State: pushState}}})
 		}
@@ -369,13 +544,16 @@ func detailView(r *ext.UIRequest, st pageState, item page, text string) *wire.Vi
 		items = append(items, wire.Component{Type: wire.ComponentText, Text: t.noMarkdown, Style: wire.TextStyleSecondary})
 	}
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
-	title := clipText(item.Name, 1800)
+	title := clipText(sanitizeSingleLine(item.Name), 1800)
 	if title == "" {
 		title = fmt.Sprintf("#%d", item.ID)
 	}
-	v := &wire.View{Title: title, State: ext.EncodeState(st), Sections: []wire.Section{{Title: t.page, Items: items}}}
-	if text != "" {
-		v.Sections = append(v.Sections, wire.Section{Title: t.content, Items: textComponents(clipText(text, 60000))})
+	viewState := st
+	viewState.DraftID, viewState.Name, viewState.Markdown = "", "", ""
+	v := &wire.View{Title: title, State: ext.EncodeState(viewState), Sections: []wire.Section{{Title: t.page, Items: items}}}
+	cleanText := sanitizeMultiline(text)
+	if cleanText != "" {
+		v.Sections = append(v.Sections, wire.Section{Title: t.content, Items: textComponents(clipText(cleanText, 60000))})
 	} else {
 		v.Sections = append(v.Sections, wire.Section{Title: t.content, Items: []wire.Component{{Type: wire.ComponentText, Text: t.noContent, Style: wire.TextStyleSecondary}}})
 	}
