@@ -75,6 +75,9 @@ type magpieWindow struct {
 	ResetsAt  string   `json:"resetsAt"`
 	Text      bool     `json:"text"`
 	Unlimited bool     `json:"unlimited"`
+	// NotReadSince is the reset a kept window passed without being read again. Magpie then sends used 0 for routing;
+	// what the window holds now is unknown.
+	NotReadSince string `json:"notReadSince"`
 }
 
 type account struct {
@@ -97,9 +100,16 @@ type window struct {
 	Title         string     `json:"title,omitempty"`
 }
 
+// providerMapping is one row of provider_mappings: Magpie's exact provider identifier and the Persona provider to show.
+type providerMapping struct {
+	Magpie  string `json:"magpie_provider"`
+	Persona string `json:"persona_provider"`
+}
+
 type mapOptions struct {
 	includeProviders map[string]bool
 	excludeProviders map[string]bool
+	personaProviders map[string]string // by Magpie's identifier as sent
 	anonymousNames   bool
 }
 
@@ -121,11 +131,12 @@ func program() ext.Program {
 		ID: "magpie-usage", Version: version, Manifest: manifest,
 		Init: func(_ context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
 			cfg := struct {
-				Local            string   `json:"local_address"`
-				Remote           string   `json:"remote_address"`
-				IncludeProviders []string `json:"include_providers"`
-				ExcludeProviders []string `json:"exclude_providers"`
-				AnonymousNames   bool     `json:"anonymous_names"`
+				Local            string            `json:"local_address"`
+				Remote           string            `json:"remote_address"`
+				IncludeProviders []string          `json:"include_providers"`
+				ExcludeProviders []string          `json:"exclude_providers"`
+				ProviderMappings []providerMapping `json:"provider_mappings"`
+				AnonymousNames   bool              `json:"anonymous_names"`
 			}{Local: defaultMagpieURL}
 			if err := in.Config(&cfg); err != nil {
 				return nil, errors.New("invalid Magpie configuration")
@@ -139,7 +150,7 @@ func program() ext.Program {
 				nextBase, nextRemote = cfg.Remote, true
 				nextQuotaKey = strings.TrimSpace(in.Secrets["magpie_quota_key"])
 			}
-			nextOpts := buildMapOptions(cfg.IncludeProviders, cfg.ExcludeProviders, cfg.AnonymousNames)
+			nextOpts := buildMapOptions(cfg.IncludeProviders, cfg.ExcludeProviders, cfg.ProviderMappings, cfg.AnonymousNames)
 			dir := in.Info().DataDir
 			if dir == "" {
 				// The standalone Persona conformance runner provides the directory through the environment.
@@ -183,8 +194,11 @@ func program() ext.Program {
 	}
 }
 
-func buildMapOptions(include, exclude []string, anonymous bool) mapOptions {
-	opts := mapOptions{anonymousNames: anonymous}
+func buildMapOptions(include, exclude []string, mappings []providerMapping, anonymous bool) mapOptions {
+	opts := mapOptions{anonymousNames: anonymous, personaProviders: make(map[string]string, len(mappings))}
+	for _, m := range mappings {
+		opts.personaProviders[m.Magpie] = m.Persona
+	}
 	for _, raw := range include {
 		if p := normalizeProvider(raw); p != "" {
 			if opts.includeProviders == nil {
@@ -297,9 +311,10 @@ func mapQuotas(body string, secret []byte, scope, lang string, opts mapOptions) 
 			continue
 		}
 		parsedWindows := parseAccountWindows(src.Windows)
-		if len(parsedWindows) == 0 {
+		if len(parsedWindows) == 0 && !hasUnreadWindow(src.Windows) {
 			continue
 		}
+		// Identity and filters use Magpie's own provider, so a mapping never merges or hides accounts.
 		mac := hmac.New(sha256.New, secret)
 		mac.Write([]byte(scope + "\x00" + provider + "\x00" + identity))
 		if from := strings.TrimSpace(src.From); from != "" {
@@ -312,7 +327,7 @@ func mapQuotas(body string, secret []byte, scope, lang string, opts mapOptions) 
 		seen[id] = true
 		a := account{
 			ID:       id,
-			Provider: provider,
+			Provider: cmp.Or(opts.personaProviders[src.Provider], provider),
 			Name:     displayName(src, id, opts.anonymousNames),
 			Plan:     normalizePlan(src.Plan, opts.anonymousNames),
 			Windows:  []window{},
@@ -499,7 +514,7 @@ func parseAccountWindows(raw []magpieWindow) []window {
 	scopeCount := make(map[string]int)
 	for _, w := range raw {
 		pw, ok := parseMagpieWindow(w)
-		if !ok {
+		if !ok || w.NotReadSince != "" {
 			continue
 		}
 		items = append(items, pw)
@@ -554,6 +569,14 @@ func parseAccountWindows(raw []magpieWindow) []window {
 		out = append(out, ws...)
 	}
 	return out
+}
+
+// hasUnreadWindow reports whether the account has a periodic window whose current use Magpie has not read.
+func hasUnreadWindow(raw []magpieWindow) bool {
+	return slices.ContainsFunc(raw, func(w magpieWindow) bool {
+		_, ok := parseMagpieWindow(w)
+		return ok && w.NotReadSince != ""
+	})
 }
 
 func parseMagpieWindow(w magpieWindow) (parsedWindow, bool) {

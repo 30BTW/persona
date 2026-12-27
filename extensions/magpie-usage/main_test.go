@@ -202,7 +202,7 @@ func TestProviderFiltersAndAnonymousMode(t *testing.T) {
 	}
 
 	// Include only claude + zhipu, then also exclude zhipu (exclude wins).
-	opts := buildMapOptions([]string{"Claude", "Zhipu"}, []string{"zhipu"}, false)
+	opts := buildMapOptions([]string{"Claude", "Zhipu"}, []string{"zhipu"}, nil, false)
 	filtered, err := mapQuotas(testQuotas, make([]byte, 32), "scope", "en", opts)
 	if err != nil {
 		t.Fatal(err)
