@@ -29,6 +29,9 @@ type speechHost struct {
 	last   string // what a job says between end and done
 	asked  string // what a job says when it is told to finish its sentences
 	jobs   chan *speechJob
+	audio  int // the frames of audio it was sent
+
+	opening chan chan struct{} // set: a job is opened once the test closes what this gives it
 }
 
 type speechJob struct {
@@ -74,6 +77,11 @@ func (h *speechHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(wire.TranscriptionInfo{Protocol: wire.TranscriptionProtocol, Features: []string{wire.TranscriptionLive}})
 		return
 	}
+	if h.opening != nil {
+		open := make(chan struct{})
+		h.opening <- open
+		<-open
+	}
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -88,6 +96,9 @@ func (h *speechHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if typ == websocket.MessageBinary {
+			h.mu.Lock()
+			h.audio++
+			h.mu.Unlock()
 			at += float64(len(raw)/2) / audioRate
 			j.frame(wire.TranscriptionFrame{Type: wire.TFAck, At: wire.F(at)})
 			continue

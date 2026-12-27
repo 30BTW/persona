@@ -41,6 +41,19 @@ func useSandboxProbe(t *testing.T, probe func() sandbox.Support) {
 	t.Cleanup(func() { sandboxProbe = old })
 }
 
+// sandboxThatMayWork has the probes cut short until works is set, and workingSandbox's answer from then on.
+func sandboxThatMayWork(t *testing.T) (works *atomic.Bool, real bool) {
+	works = new(atomic.Bool)
+	sup, real := workingSandbox()
+	useSandboxProbe(t, func() sandbox.Support {
+		if works.Load() {
+			return sup
+		}
+		return killedProbe
+	})
+	return works, real
+}
+
 // installBoxed installs the boxed package from its directory with the sandbox's default on.
 func installBoxed(t *testing.T, h *Manager) http.Handler {
 	t.Helper()
@@ -96,14 +109,7 @@ func checkStarted(t *testing.T, h *Manager, real bool) {
 // A probe cut short by a busy machine leaves the extension waiting, and it starts by itself once a probe answers; the
 // hub is told, or it would not relay the extension's API.
 func TestSandboxedExtensionStartsAfterCutShortProbe(t *testing.T) {
-	sup, real := workingSandbox()
-	var works atomic.Bool
-	useSandboxProbe(t, func() sandbox.Support {
-		if works.Load() {
-			return sup
-		}
-		return killedProbe
-	})
+	works, real := sandboxThatMayWork(t)
 	h, _ := extensionTestHub(t)
 	mux := installBoxed(t, h)
 	checkWaiting(t, h, mux)
@@ -119,14 +125,7 @@ func TestSandboxedExtensionStartsAfterCutShortProbe(t *testing.T) {
 
 // The clients are told once the pages of an extension that waited are there: the places they read meanwhile lack them.
 func TestSandboxRetryTellsClientsOfPages(t *testing.T) {
-	sup, real := workingSandbox()
-	var works atomic.Bool
-	useSandboxProbe(t, func() sandbox.Support {
-		if works.Load() {
-			return sup
-		}
-		return killedProbe
-	})
+	works, real := sandboxThatMayWork(t)
 	dir := boxedPackage(t)
 	file := filepath.Join(dir, extension.ManifestFile)
 	raw, err := os.ReadFile(file)
@@ -162,14 +161,7 @@ func TestSandboxRetryTellsClientsOfPages(t *testing.T) {
 
 // A restart, a sandbox switched off or an upgrade that comes as the retry ends keeps the runtime it started.
 func TestSandboxRetryLeavesNewerRuntime(t *testing.T) {
-	sup, _ := workingSandbox()
-	var works atomic.Bool
-	useSandboxProbe(t, func() sandbox.Support {
-		if works.Load() {
-			return sup
-		}
-		return killedProbe
-	})
+	works, _ := sandboxThatMayWork(t)
 	h, _ := extensionTestHub(t)
 	installBoxed(t, h)
 	ps := h.extensions

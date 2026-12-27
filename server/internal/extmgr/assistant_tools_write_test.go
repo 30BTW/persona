@@ -375,15 +375,7 @@ func TestMCPWriteLateApprovalAfterContributionDisabledStale(t *testing.T) {
 
 	res, handled := h.CallTool(t.Context(), "server", "sess-write-stale-off", "mcptest_save",
 		json.RawMessage(`{"title":"note"}`), true)
-	if !handled {
-		t.Fatal("CallTool did not handle mcptest_save")
-	}
-	if res.IsError {
-		t.Fatalf("the clarifying outcome must be non-final and not an error: %+v", res)
-	}
-	if *asked != 1 {
-		t.Fatalf("AskPrepared calls = %d, want 1", *asked)
-	}
+	askedOnce(t, handled, res.IsError, *asked)
 
 	mux := h.routes()
 	code, out := call(t, mux, "PUT", "/api/v1/extensions/mcptest/-/contributions/mcp_tools/mcptest_save",
@@ -473,15 +465,7 @@ func TestMCPWriteLateApprovalAfterContributionReplacedStale(t *testing.T) {
 
 	res, handled := h.CallTool(t.Context(), "server", "sess-write-stale-replace", "mcptest_save",
 		json.RawMessage(`{"title":"note"}`), true)
-	if !handled {
-		t.Fatal("CallTool did not handle mcptest_save")
-	}
-	if res.IsError {
-		t.Fatalf("the clarifying outcome must be non-final and not an error: %+v", res)
-	}
-	if *asked != 1 {
-		t.Fatalf("AskPrepared calls = %d, want 1", *asked)
-	}
+	askedOnce(t, handled, res.IsError, *asked)
 
 	installMCPToolsReplacementPackage(t, h, callLog, doLog, ctxLog, "1.0.1", "Save a thing (write, replaced)")
 	waitLong(t, "the replaced mcptest_save offer reports version 1.0.1", func() bool {
@@ -516,15 +500,7 @@ func TestMCPWriteLateApprovalAfterShadowedStale(t *testing.T) {
 
 	res, handled := h.CallTool(t.Context(), "server", "sess-write-stale-shadow", "mcptest_save",
 		json.RawMessage(`{"title":"note"}`), true)
-	if !handled {
-		t.Fatal("CallTool did not handle mcptest_save")
-	}
-	if res.IsError {
-		t.Fatalf("the clarifying outcome must be non-final and not an error: %+v", res)
-	}
-	if *asked != 1 {
-		t.Fatalf("AskPrepared calls = %d, want 1", *asked)
-	}
+	askedOnce(t, handled, res.IsError, *asked)
 
 	// The assistant's own tool now takes the name; the extension offer is dropped on the next live walk.
 	h.opts.AssistantTools = func() []proto.Tool {
@@ -784,15 +760,7 @@ func TestMCPWriteLateApprovalAfterSameVersionReinstallStale(t *testing.T) {
 	op, asked := clarifyMCPWritePrepared(t, h)
 	res, handled := h.CallTool(t.Context(), "server", "sess-write-stale-reinstall", "mcptest_save",
 		json.RawMessage(`{"title":"note"}`), true)
-	if !handled {
-		t.Fatal("CallTool did not handle mcptest_save")
-	}
-	if res.IsError {
-		t.Fatalf("the clarifying outcome must be non-final and not an error: %+v", res)
-	}
-	if *asked != 1 {
-		t.Fatalf("AskPrepared calls = %d, want 1", *asked)
-	}
+	askedOnce(t, handled, res.IsError, *asked)
 
 	mux := h.routes()
 	if code, out := call(t, mux, "DELETE", "/api/v1/extensions/mcptest/-/", h.cfg.Token, ""); code != 200 {
@@ -842,15 +810,7 @@ func TestMCPWriteLateApprovalAfterConfigChangeStale(t *testing.T) {
 	op, asked := clarifyMCPWritePrepared(t, h)
 	res, handled := h.CallTool(t.Context(), "server", "sess-write-stale-config", "mcptest_save",
 		json.RawMessage(`{"title":"note"}`), true)
-	if !handled {
-		t.Fatal("CallTool did not handle mcptest_save")
-	}
-	if res.IsError {
-		t.Fatalf("the clarifying outcome must be non-final and not an error: %+v", res)
-	}
-	if *asked != 1 {
-		t.Fatalf("AskPrepared calls = %d, want 1", *asked)
-	}
+	askedOnce(t, handled, res.IsError, *asked)
 
 	mux := h.routes()
 	if code, out := call(t, mux, "PUT", "/api/v1/extensions/mcptest/-/config", h.cfg.Token,
@@ -890,15 +850,7 @@ func TestMCPWriteLateApprovalAfterRuntimeRevisionMismatchStale(t *testing.T) {
 	op, asked := clarifyMCPWritePrepared(t, h)
 	res, handled := h.CallTool(t.Context(), "server", "sess-write-stale-runtime-rev", "mcptest_save",
 		json.RawMessage(`{"title":"note"}`), true)
-	if !handled {
-		t.Fatal("CallTool did not handle mcptest_save")
-	}
-	if res.IsError {
-		t.Fatalf("the clarifying outcome must be non-final and not an error: %+v", res)
-	}
-	if *asked != 1 {
-		t.Fatalf("AskPrepared calls = %d, want 1", *asked)
-	}
+	askedOnce(t, handled, res.IsError, *asked)
 
 	hp := h.extensions.get("mcptest")
 	if hp == nil || hp.proc == nil {
@@ -956,5 +908,13 @@ func TestDescribeReadOnlySingleDo(t *testing.T) {
 		if !handled || res.IsError || *prepared != i || len(countMCPWriteRequestIDs(t, mcpWriteDoLogPath(log))) != i+1 {
 			t.Fatalf("args=%s cards=%d result=%+v", arg, *prepared, res)
 		}
+	}
+}
+
+// askedOnce checks a call of mcptest_save that the owner is asked about once, and which is not over with that.
+func askedOnce(t *testing.T, handled, isError bool, asked int) {
+	t.Helper()
+	if !handled || isError || asked != 1 {
+		t.Fatalf("mcptest_save: handled %v, error %v (the clarifying outcome is none), asked %d times, want 1", handled, isError, asked)
 	}
 }

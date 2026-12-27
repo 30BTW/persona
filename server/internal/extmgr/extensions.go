@@ -954,7 +954,7 @@ func (ps *extensions) changed(c extension.Change) {
 		rollbackFrom = c.Old
 	}
 	if c.Old == nil { // a change of settings; the others hold the package lock, and an upgrade drained the old program
-		ps.finishBeforeRestart(ctx, c.ID)
+		ps.finishBeforeRestart(ctx, c.ID, nil)
 	}
 	p, hp := ps.reconcileRuntime(ctx, c.ID, rollbackFrom, nil)
 	if ps.h != nil && (hasUIPlaces(c.Old) || hasUIPlaces(p)) {
@@ -1228,7 +1228,7 @@ func (ps *extensions) apply(ctx context.Context, id string) { ps.applyOver(ctx, 
 // still id's runtime, or it would stop the one that a restart, a setting or an upgrade started meanwhile.
 func (ps *extensions) applyOver(ctx context.Context, id string, old *hubExtension) (*extension.Extension, *hubExtension) {
 	restart := id == imessageExtensionID && ps.h != nil && ps.h.imessageProvider.Load() != nil
-	ps.finishBeforeRestart(ctx, id)
+	ps.finishBeforeRestart(ctx, id, old)
 	p, hp := ps.reconcileRuntime(ctx, id, nil, old)
 	// Role and connector restarts have no registry change to resync the Mac.
 	if !restart {

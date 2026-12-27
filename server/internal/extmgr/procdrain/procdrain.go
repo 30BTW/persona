@@ -67,6 +67,9 @@ func Run(ctx context.Context, p Program, req extwire.ExtensionDrainRequest, item
 // BeforeRestart lets p, the program of the extension as it was started, finish before a run of the extension as it is
 // now replaces it, at most RestartWait. Whatever comes of it, the caller goes on: it returns why it did not finish, ""
 // when it did or was not asked. The caller holds no lock and has revoked nothing yet.
+//
+// A program that drained takes no more work until it is told to resume, so the caller must be sure that p is stopped
+// then: by itself, or by whoever takes p over meanwhile.
 func BeforeRestart(ctx context.Context, p Program, started, now *extension.Extension) string {
 	if !mayFinish(started, now) {
 		return ""

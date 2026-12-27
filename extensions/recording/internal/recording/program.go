@@ -73,8 +73,8 @@ func ProgramWithManifest(manifestBytes []byte) ext.Program {
 					if json.Unmarshal(params, &ev) == nil && ev.Kind == "recordings" && ev.ID != "" {
 						app.kickRoom(ev.ID)
 						checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hostEventWait)
+						app.stopIfGone(checkCtx, ev.ID) // first: the other waits for the frame a phone is sending
 						app.checkPhoneStopped(checkCtx, ev.ID)
-						app.stopIfGone(checkCtx, ev.ID)
 						cancel()
 					}
 				}
@@ -259,19 +259,19 @@ func (g *recordingGateway) drainRPC(ctx context.Context, req wire.DrainParams) (
 		// The process stops after a restart's or the hub's drain, so nobody's connection is waited for. The phones' go
 		// first: what one sends from here on would be stored and not heard, and it sends it to the next run instead.
 		stopping := req.Reason == drainRestart || req.Reason == drainShutdown
-		if stopping {
-			app.dropPhones()
-		}
 		// The live jobs end beside the rest, which a socket that stays open holds to the limit.
 		var live sync.WaitGroup
-		if app.capture != nil {
-			live.Go(func() {
+		live.Go(func() {
+			if stopping {
+				app.dropPhones()
+			}
+			if app.capture != nil {
 				_ = app.capture.EndLiveTranscriptions(ctx) // Drain reports a run that did not end
 				if stopping {
 					app.capture.DropFeeds() // a bot does not send again: what it said until now is stored
 				}
-			})
-		}
+			}
+		})
 		var backgroundErr, finalErr, maintenanceErr, captureErr error
 		if app.background != nil {
 			backgroundErr = app.background.drain(ctx)

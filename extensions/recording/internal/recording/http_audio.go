@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -589,7 +588,11 @@ func (p *phoneAudioSocket) closeWith(status websocket.StatusCode) {
 		p.writeMu.Lock()
 		p.closed = true
 		p.writeMu.Unlock()
-		_ = p.conn.Close(status, "")
+		if p.ctx.Err() != nil { // dropped: nobody is waited for
+			_ = p.conn.CloseNow()
+		} else {
+			_ = p.conn.Close(status, "")
+		}
 		p.cancel()
 	})
 }
@@ -713,23 +716,23 @@ func (app *runtimeApp) stopPhoneAudio(id, code string) {
 	}
 }
 
-// dropPhones closes the phones' sockets as a dropped link does, each once the frame it is storing is stored: a phone
-// connects again by itself and sends on from the end of the stored audio.
+// dropPhones ends the phones' sockets as a dropped link does: a phone connects again by itself and sends on from the end
+// of the stored audio. When it returns, the frame each was storing is stored and heard, and none is taken any more. A
+// phone that does not read holds up nothing: what is being written to it is given up.
 func (app *runtimeApp) dropPhones() {
 	app.phoneMu.Lock()
-	ids := slices.Collect(maps.Keys(app.phones))
+	phones := maps.Clone(app.phones)
 	app.phoneMu.Unlock()
-	for _, id := range ids {
-		unlock := app.lockPhoneID(id)
-		app.phoneMu.Lock()
-		p := app.phones[id]
-		app.phoneMu.Unlock()
-		if p != nil {
-			p.markStopped("hub_failed") // which a phone tries again after, should it still be told
-			p.closeNow()
-		}
-		unlock()
+	var stored sync.WaitGroup
+	for id, p := range phones {
+		p.cancel()
+		go p.closeNow()
+		stored.Go(func() {
+			defer app.lockPhoneID(id)()
+			p.markStopped("hub_failed")
+		})
 	}
+	stored.Wait()
 }
 
 // checkPhoneStopped re-reads the recording after a kb.changed event and stops

@@ -225,10 +225,10 @@ func (f *finalCoordinator) isRunning(id string) bool {
 }
 
 // stopIfGone ends what still transcribes recording id, its final pass and its live job, once it was deleted or
-// trimmed: no more of its audio is sent.
+// trimmed: no more of its audio is sent, also not by a job that is only being opened. The recording is read only when
+// something may be sending its audio: a pass, a job or whoever brings audio.
 func (a *runtimeApp) stopIfGone(ctx context.Context, id string) {
-	live := a.capture != nil && a.capture.Transcribing(id)
-	if !live && !a.final.isRunning(id) {
+	if !a.final.isRunning(id) && !a.hasAttachedPhone(id) && (a.capture == nil || !a.capture.Transcribing(id)) {
 		return
 	}
 	state, err := a.recordingState(ctx, id)
@@ -242,9 +242,9 @@ func (a *runtimeApp) stopIfGone(ctx context.Context, id string) {
 		return
 	}
 	a.final.cancel(id)
-	if live {
+	if a.capture != nil {
+		a.capture.DropLiveTranscription(id)
 		a.capture.EndFeeds(id, code)
-		go a.capture.DropLiveTranscription(id)
 	}
 }
 
