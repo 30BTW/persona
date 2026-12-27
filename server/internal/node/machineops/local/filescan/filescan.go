@@ -67,12 +67,15 @@ func NewScanner(home string, guard OffLimits) *Scanner {
 }
 
 func (s *Scanner) guarded(p string) bool {
-	return s.guard != nil && s.guard(p) != nil
+	return s != nil && s.guard != nil && s.guard(p) != nil
 }
 
 // List returns the git listing when the directory is inside a work tree and git succeeds, otherwise
 // the bounded breadth-first walk.
 func (s *Scanner) List(ctx context.Context, real string, limit int) *Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if res := s.gitFiles(ctx, real, limit); res != nil {
 		return res
 	}
@@ -82,6 +85,9 @@ func (s *Scanner) List(ctx context.Context, real string, limit int) *Result {
 // gitFiles is git ls-files for a directory inside a work tree, or nil when it is not one (or git is
 // unavailable).
 func (s *Scanner) gitFiles(ctx context.Context, real string, limit int) *Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(ctx, GitBudget)
 	defer cancel()
 	cmd := local.GitCmd(ctx, real, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
@@ -125,10 +131,13 @@ func (s *Scanner) gitFiles(ctx context.Context, real string, limit int) *Result 
 		}
 		res.files = append(res.files, rel)
 	}
-	if res.truncated || sc.Err() != nil {
+	if sc.Err() != nil {
+		res.truncated = true
+		cancel() // stop git; the rest is not wanted
+	} else if res.truncated {
 		cancel() // stop git; the rest is not wanted
 	}
-	if err := cmd.Wait(); err != nil && !res.truncated && sc.Err() == nil {
+	if err := cmd.Wait(); err != nil && !res.truncated {
 		return nil // not a repository (exit 128), or git failed
 	}
 	return res
@@ -136,8 +145,12 @@ func (s *Scanner) gitFiles(ctx context.Context, real string, limit int) *Result 
 
 // walkFiles lists real breadth first, so a tree too big for the caps keeps its shallow files.
 func (s *Scanner) walkFiles(ctx context.Context, real string, limit int) *Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(ctx, WalkBudget)
 	defer cancel()
+	skipHomeLibrary := s != nil && s.home != "" && filepath.Clean(real) == filepath.Clean(s.home)
 	res := &Result{source: "walk", files: []string{}}
 	queue := []string{""}
 	for len(queue) > 0 {
@@ -163,7 +176,7 @@ func (s *Scanner) walkFiles(ctx context.Context, real string, limit int) *Result
 				continue
 			}
 			if e.IsDir() { // a link to a directory is not IsDir: listed as a file and not entered
-				if !skipDirs[name] && !(rel == "" && s.home != "" && real == filepath.Clean(s.home) && name == "Library") {
+				if !skipDirs[name] && !(rel == "" && skipHomeLibrary && name == "Library") {
 					dirs = append(dirs, child)
 				}
 				continue
