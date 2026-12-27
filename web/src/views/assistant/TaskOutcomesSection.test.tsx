@@ -461,6 +461,7 @@ describe("TaskOutcomesSection on", () => {
     await act(async () => openChip.click());
     expect(host.querySelector("[data-task-row=t_1]")).toBeNull();
     expect(host.querySelector("[data-task-row=t_2]")).not.toBeNull();
+    expect(host.querySelector("[data-outcome-headline]")?.textContent).toContain("1 个任务缺少验收记录");
   });
 
   it("clears old tasks, metrics, gaps and the open detail when a window reload returns 403", async () => {
@@ -916,12 +917,76 @@ describe("TaskOutcomesSection primary-model comparison", () => {
     expect(host.querySelector("[data-task-row=t_a2]")).not.toBeNull();
   });
 
-  it("does not imply a winner when only one model has tasks without rework", async () => {
+  it("requires explicit zeros for a no-rework headline", async () => {
     hub.fixture = { ...modelFixture(), tasks: [modelFixture().tasks[0]] };
     await show(<TaskOutcomesSection range={2} />);
-    expect(host.querySelector("[data-outcome-headline]")?.textContent).toContain("没有质量返工记录");
+    expect(host.querySelector("[data-outcome-headline]")?.textContent).toContain("这批任务都没有返工");
     expect(host.querySelector('[data-ui-placement$=".focus"]')).toBeNull();
     expect(host.querySelector("[data-model-compare-row]")?.textContent).not.toContain("100%");
+  });
+
+  it("reports missing rework for both absent outcomes and null counts", async () => {
+    const [a, b] = modelFixture().tasks;
+    hub.fixture = { ...modelFixture(), tasks: [
+      { ...a, outcome: null }, { ...b, outcome: { quality_reworks: null } },
+    ] };
+    await show(<TaskOutcomesSection range={2} />);
+    expect(host.querySelector("[data-outcome-headline]")?.textContent).toContain("2 个任务缺少验收记录");
+    expect(host.querySelector("[data-rework-cell]")?.textContent).toBe("2 个无记录");
+    expect(host.querySelector<HTMLElement>("[data-rework-cell]")?.title).not.toContain("返工 0 次");
+  });
+
+  it("reports missing rework alongside an explicit zero", async () => {
+    const [a, b] = modelFixture().tasks;
+    hub.fixture = { ...modelFixture(), tasks: [a, { ...b, outcome: null }] };
+    await show(<TaskOutcomesSection range={2} />);
+    expect(host.querySelector("[data-outcome-headline]")?.textContent).toContain("1 个任务缺少验收记录");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-model-compare-row]")!.click());
+    expect(host.querySelector('[tabindex="-1"] h3')?.parentElement?.textContent).toContain("1 个任务缺少验收记录");
+    expect(host.textContent).not.toContain("返工 0 次");
+  });
+
+  it("shows a lower bound and confirmed model with sufficient partial records", async () => {
+    const [passed, reworked] = modelFixture().tasks;
+    const other = { ...passed, models: [{ requested_model: "model-beta", tokens: { input: 100 } }] };
+    hub.fixture = { ...modelFixture(), tasks: [
+      ...Array.from({ length: 3 }, (_, i) => ({ ...passed, todo_id: "passed_" + i })),
+      reworked, { ...reworked, todo_id: "another_rework" },
+      ...Array.from({ length: 7 }, (_, i) => ({ ...other, todo_id: "other_" + i })),
+      { ...other, todo_id: "missing", outcome: null },
+    ] };
+    await show(<TaskOutcomesSection range={2} />);
+    // 600 / 1700 includes the missing task in the denominator. Never round a lower bound up.
+    expect(host.querySelector("[data-outcome-headline]")?.textContent).toBe("已确认 2 个任务有返工，至少占已交付任务净用量的 35.2%。另有 1 个任务缺少验收记录。");
+    expect(host.textContent).toContain("已确认有返工的任务中，Model Alpha 组有 2 个");
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-ui-placement$=".focus"]')!.click());
+    expect(host.querySelectorAll("[data-task-row]")).toHaveLength(2);
+    expect(host.querySelector("[data-task-row=missing]")).toBeNull();
+  });
+
+  it("keeps confirmed rework separate from missing records when filtering", async () => {
+    const [a, b, c] = modelFixture().tasks;
+    hub.fixture = { ...modelFixture(), tasks: [a, b, { ...c, outcome: null }] };
+    await show(<TaskOutcomesSection range={2} />);
+    expect(host.querySelector("[data-outcome-headline]")?.textContent).toBe("已确认 1 个任务有返工，另有 1 个任务缺少验收记录");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-filter=rework]")!.click());
+    expect(host.querySelectorAll("[data-task-row]")).toHaveLength(1);
+    expect(host.querySelector("[data-task-row=t_a2]")).not.toBeNull();
+  });
+
+  it("sorts missing rework after confirmed zeros in tasks and models", async () => {
+    const [a, , c] = modelFixture().tasks;
+    hub.fixture = { ...modelFixture(), tasks: [{ ...c, outcome: null }, a] };
+    await show(<TaskOutcomesSection range={2} />);
+    for (const suffix of ["order", "sort"]) {
+      const select = host.querySelector<HTMLSelectElement>(`select[data-ui-placement$=".${suffix}"]`)!;
+      await act(async () => {
+        select.value = "rework";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    }
+    expect(host.querySelector("[data-task-row]")?.getAttribute("data-task-row")).toBe("t_a1");
+    expect(host.querySelector("[data-model-compare-row]")?.getAttribute("data-model-compare-row")).toBe("model-alpha");
   });
 
   it("suppresses usage comparisons on a reconciliation mismatch", async () => {

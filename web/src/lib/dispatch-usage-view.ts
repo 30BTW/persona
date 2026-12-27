@@ -104,6 +104,7 @@ export interface PrimaryModelSummary {
   firstPass: Rate | null;
   /** 0 < judged < 5: the rate is too small to read as a verdict. */
   smallSample: boolean;
+  missingRework: number;
   /** Tasks carrying at least one quality rework. */
   reworkTasks: number;
   /** Entire usage of tasks with quality rework, including the initial work. */
@@ -126,6 +127,7 @@ export function summarizeByPrimaryModel(tasks: OutcomeTask[]): PrimaryModelSumma
     tasks: number;
     judged: number;
     passed: number;
+    missingRework: number;
     reworkTasks: number;
     reworkTokens: number;
     reworkCount: number;
@@ -141,7 +143,7 @@ export function summarizeByPrimaryModel(tasks: OutcomeTask[]): PrimaryModelSumma
     if (!b) {
       b = {
         model: primary.short, technicalIds: [], tasks: 0, judged: 0, passed: 0,
-        reworkTasks: 0, reworkTokens: 0, reworkCount: 0, netTokens: 0, promptTokens: 0, cacheReadTokens: 0, durations: [],
+        missingRework: 0, reworkTasks: 0, reworkTokens: 0, reworkCount: 0, netTokens: 0, promptTokens: 0, cacheReadTokens: 0, durations: [],
       };
       buckets.set(key, b);
     }
@@ -154,8 +156,9 @@ export function summarizeByPrimaryModel(tasks: OutcomeTask[]): PrimaryModelSumma
       b.judged += 1;
       if (firstPass) b.passed += 1;
     }
-    const reworks = task.outcome?.qualityReworks ?? 0;
-    if (reworks > 0) {
+    const reworks = task.outcome?.qualityReworks;
+    if (reworks == null) b.missingRework += 1;
+    else if (reworks > 0) {
       b.reworkTasks += 1;
       b.reworkCount += reworks;
       b.reworkTokens += taskNetTokens(task);
@@ -180,6 +183,7 @@ export function summarizeByPrimaryModel(tasks: OutcomeTask[]): PrimaryModelSumma
         judged: b.judged,
         firstPass,
         smallSample: denominator > 0 && denominator < SMALL_SAMPLE_DENOMINATOR,
+        missingRework: b.missingRework,
         reworkTasks: b.reworkTasks,
         reworkCount: b.reworkCount,
         reworkTokens: b.reworkTokens,
