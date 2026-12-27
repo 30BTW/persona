@@ -3,7 +3,7 @@
 import "./admission.css";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
+import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { useStore } from "../../lib/store";
 import { Button, IconButton, Loading, Pill, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -12,6 +12,7 @@ import { scrollBehavior } from "../../ui/stream/motion";
 import { ConfigurationManager } from "../settings/ConfigurationManager";
 import { Group, RowFailed, SettingsHint, settingsInputClass } from "../settings/SettingsParts";
 import { SETTINGS_TOC_REVEAL_EVENT } from "../settings/SettingsToc";
+import { plainErrorText } from "./plain-error-text";
 import {
   buildValidatedSettings,
   createWindowDraft,
@@ -221,7 +222,7 @@ function AdmissionSettingsInner({ manager }: { manager: string }) {
 
       if (mode === "initial") setLoading(true);
       else setRefreshing(true);
-      setLoadError("");
+      // Keep a previous load error mounted while a retry/refresh is in flight; applyView clears it on success.
 
       try {
         const next = await fetchAdmissionView(manager, { signal: controller.signal, dedupe: false });
@@ -229,7 +230,7 @@ function AdmissionSettingsInner({ manager }: { manager: string }) {
         applyView(next);
       } catch (err) {
         if (!mountedRef.current || controller.signal.aborted || gen !== loadGenRef.current) return;
-        setLoadError(errorText(err));
+        setLoadError(plainErrorText(err));
       } finally {
         if (mountedRef.current && gen === loadGenRef.current) {
           setLoading(false);
@@ -338,7 +339,7 @@ function AdmissionSettingsInner({ manager }: { manager: string }) {
       if (isAdmissionConflictError(err)) {
         setConflict(true);
       } else {
-        setSaveError(t("settings-admission.save_failed", { error: errorText(err) }));
+        setSaveError(t("settings-admission.save_failed", { error: plainErrorText(err) }));
       }
     } finally {
       if (mountedRef.current && gen === loadGenRef.current) {
@@ -357,7 +358,7 @@ function AdmissionSettingsInner({ manager }: { manager: string }) {
     });
   };
 
-  if (loading && !view) {
+  if (loading && !view && !loadError) {
     return (
       <div className="sv2-admission-page px-1 py-4" data-settings-v2-page="automation-admission">
         <Loading />
@@ -372,6 +373,7 @@ function AdmissionSettingsInner({ manager }: { manager: string }) {
           <RowFailed
             text={t("settings-admission.load_failed", { error: loadError })}
             retry={t("settings-admission.refresh")}
+            busy={loading}
             onRetry={() => void load("initial")}
           />
         </Group>

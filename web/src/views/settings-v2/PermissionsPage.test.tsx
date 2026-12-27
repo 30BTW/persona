@@ -129,7 +129,7 @@ function installApi({
   onPut,
   onGet,
 }: {
-  profile?: Partial<typeof defaultProfile>;
+  profile?: Partial<typeof defaultProfile> & { agent_card_supervision?: string };
   onPut?: (patch: Record<string, unknown>) => Response | Promise<Response> | undefined;
   onGet?: (callCount: number) => Response | Promise<Response> | undefined;
 } = {}) {
@@ -518,6 +518,59 @@ describe("Settings v2 PermissionsPage expert disclosure", () => {
     expect(
       host.querySelector<HTMLSelectElement>('[data-settings-row="readonly-mode"] select'),
     ).not.toBeNull();
+  });
+
+  it("strips the HTTP status tail from an Agent approval routing save failure", async () => {
+    installApi({
+      profile: { agent_card_supervision: "main_only" },
+      onPut: (patch) =>
+        "agent_card_supervision" in patch
+          ? json({ user_message: "Routing save failed" }, 500)
+          : undefined,
+    });
+    await renderPermissions();
+
+    const select = host.querySelector<HTMLSelectElement>(
+      `select[aria-label="${t("settings-agent-approval-routing.title")}"]`,
+    );
+    expect(select).not.toBeNull();
+    await act(async () => {
+      select!.value = "all";
+      select!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+
+    const errorCalls = vi.mocked(toast).mock.calls.filter((call) => call[1] === "error");
+    expect(errorCalls.length).toBeGreaterThan(0);
+    const message = String(errorCalls[0][0]);
+    expect(message).toContain("Routing save failed");
+    expect(message).not.toMatch(/HTTP\s*\d{3}/);
+  });
+
+  it("strips the full-width HTTP tail from an Agent approval routing save failure in zh-Hans", async () => {
+    await initI18n("zh-Hans");
+    installApi({
+      profile: { agent_card_supervision: "main_only" },
+      onPut: (patch) =>
+        "agent_card_supervision" in patch ? json({}, 500) : undefined,
+    });
+    await renderPermissions();
+
+    const select = host.querySelector<HTMLSelectElement>(
+      `select[aria-label="${t("settings-agent-approval-routing.title")}"]`,
+    );
+    expect(select).not.toBeNull();
+    await act(async () => {
+      select!.value = "supervised";
+      select!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+
+    const errorCalls = vi.mocked(toast).mock.calls.filter((call) => call[1] === "error");
+    expect(errorCalls.length).toBeGreaterThan(0);
+    const message = String(errorCalls[0][0]);
+    expect(message).toContain("服务出现异常");
+    expect(message).not.toMatch(/HTTP\s*\d{3}/);
   });
 });
 

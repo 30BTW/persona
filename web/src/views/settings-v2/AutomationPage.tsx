@@ -7,7 +7,7 @@ import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExter
 import { moduleById, moduleOn, useModuleStates } from "../../core/module-host";
 import { moduleSwitchedOff } from "../../core/module-switch";
 import { currentLanguage, t } from "../../i18n";
-import { api, credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
+import { api, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { ASSISTANT_PAGES_FEATURE } from "../../lib/extension-ui";
 import { lazyPage } from "../../lib/lazy-page";
 import { MANAGER_HEADER, useKnownDefault } from "../../lib/manager-choice";
@@ -53,6 +53,16 @@ import {
   type SupervisionDigestPatch,
   type SupervisionDigestState,
 } from "../settings/SupervisionDigestRows";
+import { plainErrorText } from "./plain-error-text";
+
+/** A profile read may apply only while mounted, not aborted, and no /assistant mutation landed after it started. */
+export function automationProfileReadAllowed(
+  readSeq: number,
+  mutationSeq: number,
+  state: { aborted: boolean; mounted: boolean },
+): boolean {
+  return state.mounted && !state.aborted && readSeq === mutationSeq;
+}
 
 const InboxTwinSettings = lazyPage(() => import("../settings/InboxTwinSettings").then((m) => m.InboxTwinSettings));
 const WorkspaceNaming = lazyPage(() => import("../../ui/WorkspaceNaming").then((m) => m.WorkspaceNamingSettingsGroup));
@@ -210,9 +220,15 @@ function AutomationPageInner({
 
   const [info, setInfo] = useState<AutomationProfile | null>(null);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [busyField, setBusyField] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  // Monotonic fence for /assistant reads: a GET captured before a newer mutation must not overwrite it.
+  const profileMutationSeqRef = useRef(0);
+  const bumpProfileMutation = useCallback(() => {
+    profileMutationSeqRef.current += 1;
+  }, []);
   const [inboxTwinEnabled, setInboxTwinEnabled] = useState<boolean>();
   const inboxSignalsHintId = useId();
   const triageHintId = useId();
@@ -225,10 +241,27 @@ function AutomationPageInner({
 
   useEffect(() => {
     const controller = new AbortController();
-    setError("");
+    const readSeq = profileMutationSeqRef.current;
+    setLoading(true);
+    // Keep a previous error banner mounted while a retry is in flight; the Retry button shows busy state.
     scopedApi<AutomationProfile>("/assistant", { signal: controller.signal }).then(
-      (r) => { if (!controller.signal.aborted) setInfo(r); },
-      (e) => { if (!controller.signal.aborted) setError(errorText(e)); },
+      (r) => {
+        if (!automationProfileReadAllowed(readSeq, profileMutationSeqRef.current, {
+          aborted: controller.signal.aborted,
+          mounted: mountedRef.current,
+        })) return;
+        setInfo(r);
+        setError("");
+        setLoading(false);
+      },
+      (e) => {
+        if (!automationProfileReadAllowed(readSeq, profileMutationSeqRef.current, {
+          aborted: controller.signal.aborted,
+          mounted: mountedRef.current,
+        })) return;
+        setError(plainErrorText(e));
+        setLoading(false);
+      },
     );
     scopedApi<{ tasks: Task[] }>("/assistant/tasks", { signal: controller.signal }).then(
       (r) => { if (!controller.signal.aborted) setTasks(r.tasks ?? []); },
@@ -246,6 +279,7 @@ function AutomationPageInner({
       if (busyField) return;
       const before = info;
       setBusyField(field);
+      bumpProfileMutation();
       setInfo((cur) => (cur ? { ...cur, ...body } : cur));
       try {
         const r = await scopedApi<AutomationProfile>("/assistant", { method: "PUT", json: body });
@@ -259,8 +293,9 @@ function AutomationPageInner({
         if (opts?.refresh) void Promise.resolve(refreshAssistant()).catch(() => {});
       } catch (e) {
         setInfo(before);
-        toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+        toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
       } finally {
+        bumpProfileMutation();
         setBusyField(null);
       }
     },
@@ -277,14 +312,16 @@ function AutomationPageInner({
     ) => {
       if (busyField) return;
       setBusyField(field);
+      bumpProfileMutation();
       try {
         const r = await scopedApi<AutomationProfile>("/assistant", { method: "PUT", json: body });
         if (r.manager !== manager || !isConfirmed(r)) throw new Error(t(unconfirmedKey));
         setInfo((cur) => (cur ? { ...cur, ...r } : r));
         if (opts?.refresh) void Promise.resolve(refreshAssistant()).catch(() => {});
       } catch (e) {
-        toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+        toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
       } finally {
+        bumpProfileMutation();
         setBusyField(null);
       }
     },
@@ -301,12 +338,17 @@ function AutomationPageInner({
   };
 
   const saveAutoCompact = async (patch: AutoCompactProfile) => {
-    const saved = await scopedApi<AutomationProfile>("/assistant", { method: "PUT", json: patch });
-    if (saved.manager !== manager) throw new Error(t("settings-autocompact.wrong_assistant"));
-    const fields = Object.keys(patch) as (keyof AutoCompactProfile)[];
-    const confirmed = Object.fromEntries(fields.map((f) => [f, saved[f]]));
-    setInfo((cur) => (cur ? { ...cur, ...confirmed } : cur));
-    return saved;
+    bumpProfileMutation();
+    try {
+      const saved = await scopedApi<AutomationProfile>("/assistant", { method: "PUT", json: patch });
+      if (saved.manager !== manager) throw new Error(t("settings-autocompact.wrong_assistant"));
+      const fields = Object.keys(patch) as (keyof AutoCompactProfile)[];
+      const confirmed = Object.fromEntries(fields.map((f) => [f, saved[f]]));
+      setInfo((cur) => (cur ? { ...cur, ...confirmed } : cur));
+      return saved;
+    } finally {
+      bumpProfileMutation();
+    }
   };
 
   const saveWorkspaceCleanupRetention = async (value: string) => {
@@ -314,6 +356,7 @@ function AutomationPageInner({
     if (value === resolveWorkspaceCleanupRetention(info.workspace_cleanup_retention)) return;
     const previous = info.workspace_cleanup_retention;
     setBusyField("workspace_cleanup_retention");
+    bumpProfileMutation();
     setInfo((cur) => (cur ? { ...cur, workspace_cleanup_retention: value } : cur));
     try {
       const r = await scopedApi<AutomationProfile>("/assistant", {
@@ -328,8 +371,9 @@ function AutomationPageInner({
     } catch (e) {
       if (!mountedRef.current) return;
       setInfo((cur) => (cur ? { ...cur, workspace_cleanup_retention: previous } : cur));
-      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+      toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
+      bumpProfileMutation();
       if (mountedRef.current) setBusyField(null);
     }
   };
@@ -340,6 +384,7 @@ function AutomationPageInner({
     const value = patch[key as keyof WorkspaceCleanupPolicyPatch];
     const previous = info[key];
     setBusyField(key);
+    bumpProfileMutation();
     setInfo((cur) => (cur ? { ...cur, ...patch } : cur));
     try {
       const r = await scopedApi<AutomationProfile>("/assistant", {
@@ -354,8 +399,9 @@ function AutomationPageInner({
     } catch (e) {
       if (!mountedRef.current) return;
       setInfo((cur) => (cur ? { ...cur, [key]: previous } : cur));
-      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+      toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
+      bumpProfileMutation();
       if (mountedRef.current) setBusyField(null);
     }
   };
@@ -364,6 +410,7 @@ function AutomationPageInner({
     if (readOnly || busyField || !info) return;
     const previous = info;
     setBusyField("supervision_digest");
+    bumpProfileMutation();
     setInfo((cur) => (cur ? { ...cur, ...patch } : cur));
     try {
       const r = await scopedApi<AutomationProfile>("/assistant", { method: "PUT", json: patch });
@@ -375,8 +422,9 @@ function AutomationPageInner({
     } catch (e) {
       if (!mountedRef.current) return;
       setInfo(previous);
-      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+      toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
+      bumpProfileMutation();
       if (mountedRef.current) setBusyField(null);
     }
   };
@@ -472,7 +520,7 @@ function AutomationPageInner({
       {error && (
         <div className="mb-4 flex items-center gap-3 rounded-card bg-surface px-4 py-3 shadow-card">
           <p role="alert" className="min-w-0 flex-1 break-words text-meta text-red">{error}</p>
-          <Button tone="secondary" icon="retry" onClick={() => setReload((n) => n + 1)}>
+          <Button tone="secondary" icon="retry" busy={loading} onClick={() => setReload((n) => n + 1)}>
             {t("settings-assistantsettings.retry")}
           </Button>
         </div>
@@ -527,12 +575,12 @@ function AutomationPageInner({
           </Row>
         </Group>
       ) : (
-        <ParkWatchAutoApprove manager={manager} profile={info} onSaved={(saved) => setInfo((current) => current ? { ...current, ...saved } : current)} />
+        <ParkWatchAutoApprove manager={manager} profile={info} onSaved={(saved) => { bumpProfileMutation(); setInfo((current) => current ? { ...current, ...saved } : current); }} />
       )}
-      <WatchStallSettings manager={manager} profile={info} onSaved={(saved) => setInfo((current) => current ? { ...current, ...saved } : current)} />
+      <WatchStallSettings manager={manager} profile={info} onSaved={(saved) => { bumpProfileMutation(); setInfo((current) => current ? { ...current, ...saved } : current); }} />
 
       {/* 2. Conversation & follow-up flow: consolidates legacy single-switch cards & footers */}
-      {!info && !error ? (
+      {loading && !info && !error ? (
         <Group title={t("settings-v2.section_conversation_flow")} anchor="quiet-tasks">
           <div className="px-4 py-3"><Loading /></div>
         </Group>
@@ -709,7 +757,7 @@ function AutomationPageInner({
           )}
           {info.auto_fresh_segment && (
             <AutoFreshSegmentControl key={manager} manager={manager} value={info.auto_fresh_segment} disabled={readOnlySession || readOnly}
-              onSaved={(setting) => setInfo((current) => current && { ...current, auto_fresh_segment: setting })} />
+              onSaved={(setting) => { bumpProfileMutation(); setInfo((current) => current && { ...current, auto_fresh_segment: setting }); }} />
           )}
         </Group>
       )}
@@ -854,7 +902,7 @@ function AutomationPageInner({
         <TaskAttentionSettingsCard
           manager={manager}
           initialSettings={info}
-          onPrefsSaved={(patch) => setInfo((cur) => (cur ? { ...cur, ...patch } : cur))}
+          onPrefsSaved={(patch) => { bumpProfileMutation(); setInfo((cur) => (cur ? { ...cur, ...patch } : cur)); }}
         />
       )}
 
@@ -866,7 +914,7 @@ function AutomationPageInner({
               info={info}
               manager={manager}
               owner={owner}
-              onSaved={(p) => setInfo((cur) => (cur ? { ...cur, ...p } : cur))}
+              onSaved={(p) => { bumpProfileMutation(); setInfo((cur) => (cur ? { ...cur, ...p } : cur)); }}
             />
           )}
           {typeof info.agent_tasks === "boolean" && (
@@ -1498,7 +1546,7 @@ function SessionCompactionGroup({
       setDraft({});
       setFeedback({ kind: "saved" });
     } catch (error) {
-      setFeedback({ kind: "error", text: t("settings-autocompact.save_error", { error: errorText(error) }) });
+      setFeedback({ kind: "error", text: t("settings-autocompact.save_error", { error: plainErrorText(error) }) });
     }
   }
 

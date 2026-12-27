@@ -1,8 +1,9 @@
 import { useId, useState } from "react";
 import { t } from "../../i18n";
-import { errorText, type api } from "../../lib/api";
+import { type api } from "../../lib/api";
 import { toast } from "../../ui/atoms";
 import { Group, Row, settingsFieldClass } from "../settings/SettingsParts";
+import { plainErrorText } from "./plain-error-text";
 
 export interface AgentRoutingProfile {
   agent_card_supervision?: string;
@@ -48,7 +49,7 @@ export function AgentApprovalRouting({ info, manager, scopedApi, onSaved }: {
       }
       onSaved({ agent_card_supervision: r.agent_card_supervision, agent_cards_to_owner: r.agent_cards_to_owner });
     } catch (error) {
-      toast(t("settings-assistantsettings.save_failed", { error: errorText(error) }), "error");
+      toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(error) }), "error");
     } finally {
       setBusy(false);
     }

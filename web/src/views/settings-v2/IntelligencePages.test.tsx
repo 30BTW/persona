@@ -997,3 +997,91 @@ describe("Settings v2 Knowledge expert folds", () => {
     expectSettingsGroupOpen("knowledge-messages", false);
   });
 });
+
+describe("Settings v2 KnowledgePage error recovery", () => {
+  const selectionAlert = (needle: string) =>
+    [...host.querySelectorAll<HTMLElement>('[role="alert"]')].find((node) =>
+      node.textContent?.includes(needle),
+    ) ?? null;
+
+  it("strips the half-width HTTP tail from the selection load and keeps Reload busy", async () => {
+    const base = installHubFetch();
+    let gets = 0;
+    let resolveReload!: (response: Response) => void;
+    const reloadResponse = new Promise<Response>((resolve) => {
+      resolveReload = resolve;
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname.endsWith("/kb/selection") && (init?.method ?? "GET") === "GET") {
+        gets += 1;
+        if (gets === 1) return json({ user_message: "Knowledge could not be read" }, 500);
+        return reloadResponse;
+      }
+      return base.fetchMock(input, init);
+    }));
+
+    await renderSettings("/settings?tab=knowledge");
+
+    const alert = selectionAlert("Knowledge could not be read");
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).not.toMatch(/HTTP\s*\d{3}/);
+    const reloadButton = alert!.querySelector<HTMLButtonElement>("button")!;
+    expect(reloadButton.textContent).toContain(t("settings-knowledge.reload"));
+
+    await act(async () => reloadButton.click());
+    await flush(3);
+
+    // The error row stays mounted while the reload is in flight and the button reports busy.
+    const pendingAlert = selectionAlert("Knowledge could not be read");
+    expect(pendingAlert).not.toBeNull();
+    const busyButton = pendingAlert!.querySelector<HTMLButtonElement>("button")!;
+    expect(busyButton.disabled).toBe(true);
+    expect(busyButton.getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => {
+      resolveReload(json(SAMPLE_KB_SELECTION));
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(selectionAlert("Knowledge could not be read")).toBeNull();
+    expect(host.querySelector('[data-settings-group="knowledge-items"]')).not.toBeNull();
+  });
+
+  it("strips the full-width HTTP tail from the selection load in zh-Hans", async () => {
+    await initI18n("zh-Hans");
+    const base = installHubFetch();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname.endsWith("/kb/selection") && (init?.method ?? "GET") === "GET") {
+        return json({}, 500);
+      }
+      return base.fetchMock(input, init);
+    }));
+
+    await renderSettings("/settings?tab=knowledge");
+
+    const alert = selectionAlert("服务出现异常");
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).not.toMatch(/HTTP\s*\d{3}/);
+  });
+
+  it("strips the HTTP tail from the knowledge-topic config read hint", async () => {
+    const base = installHubFetch();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname.endsWith("/assistant") && (init?.method ?? "GET") === "GET") {
+        return json({ user_message: "Topics could not be read" }, 500);
+      }
+      return base.fetchMock(input, init);
+    }));
+
+    await renderSettings("/settings?tab=knowledge");
+
+    const row = host.querySelector<HTMLElement>('[data-settings-row="knowledge-topics-switch"]');
+    expect(row).not.toBeNull();
+    expect(row!.textContent).toContain("Topics could not be read");
+    expect(row!.textContent).not.toMatch(/HTTP\s*\d{3}/);
+  });
+});

@@ -781,3 +781,122 @@ describe("Settings v2 AdmissionSettingsPage", () => {
     expect(limitsHint).not.toMatch(/turn off|disable gate|set to 0|关闭保护|禁用闸门|设为\s*0|保護をオフ|無効化/i);
   });
 });
+
+describe("Settings v2 AdmissionSettingsPage load errors", () => {
+  const admissionFetch = (
+    view: AdmissionView,
+    admission: (callCount: number) => Response | Promise<Response>,
+  ) => {
+    const base = installAdmissionFetch(view);
+    let calls = 0;
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (path.endsWith("/assistant/admission") && method === "GET") {
+        calls += 1;
+        return admission(calls);
+      }
+      return base(input);
+    });
+  };
+
+  it("strips the half-width HTTP tail and keeps Refresh busy without replacing the row", async () => {
+    const view = makeView();
+    let resolveRetry!: (response: Response) => void;
+    const retryResponse = new Promise<Response>((resolve) => {
+      resolveRetry = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      admissionFetch(view, (count) =>
+        count === 1
+          ? json({ user_message: "Could not read admission settings" }, 500)
+          : retryResponse,
+      ),
+    );
+
+    await act(async () => root.render(<AdmissionSettingsPage manager="assistant" />));
+    await flush();
+
+    const errorGroup = () =>
+      host.querySelector<HTMLElement>('[data-settings-group="admission-error"]');
+    const alert = errorGroup()?.querySelector<HTMLElement>('[role="alert"]');
+    expect(alert?.textContent).toContain("Could not read admission settings");
+    expect(alert?.textContent).not.toMatch(/HTTP\s*\d{3}/);
+
+    const refresh = errorGroup()!.querySelector<HTMLButtonElement>("button")!;
+    expect(refresh.disabled).toBe(false);
+
+    await act(async () => refresh.click());
+    await flush(3);
+
+    // The error group stays mounted (no full-page Loading flash) and Refresh reports busy.
+    const pendingGroup = errorGroup();
+    expect(pendingGroup).not.toBeNull();
+    const busy = pendingGroup!.querySelector<HTMLButtonElement>("button")!;
+    expect(busy.disabled).toBe(true);
+    expect(busy.getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => {
+      resolveRetry(json(view));
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(errorGroup()).toBeNull();
+    expect(host.querySelector('[data-settings-group="admission-global"]')).not.toBeNull();
+  });
+
+  it("strips the full-width HTTP tail in zh-Hans", async () => {
+    await initI18n("zh-Hans");
+    vi.stubGlobal(
+      "fetch",
+      admissionFetch(makeView(), () => json({}, 500)),
+    );
+
+    await act(async () => root.render(<AdmissionSettingsPage manager="assistant" />));
+    await flush();
+
+    const alert = host.querySelector<HTMLElement>(
+      '[data-settings-group="admission-error"] [role="alert"]',
+    );
+    expect(alert?.textContent).toContain("服务出现异常");
+    expect(alert?.textContent).not.toMatch(/HTTP\s*\d{3}/);
+  });
+
+  it("strips the HTTP tail from a failed save", async () => {
+    const view = makeView();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input).split("?")[0];
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (path.endsWith("/assistant/admission") && method === "GET") return json(view);
+        if (path.endsWith("/assistant/admission") && method === "PUT") {
+          return json({ user_message: "Admission save failed" }, 500);
+        }
+        return json({});
+      }),
+    );
+
+    await act(async () => root.render(<AdmissionSettingsPage manager="assistant" />));
+    await flush();
+
+    const memInput = host.querySelector<HTMLInputElement>(
+      '[data-admission-input="global-min-memory"]',
+    )!;
+    await act(async () => setInputValue(memInput, "16"));
+    await flush();
+
+    const saveButton = host.querySelector<HTMLButtonElement>('[data-testid="admission-save-btn"]')!;
+    expect(saveButton.disabled).toBe(false);
+    await act(async () => saveButton.click());
+    await flush();
+
+    const alert = [...host.querySelectorAll<HTMLElement>('[role="alert"]')].find((node) =>
+      node.textContent?.includes("Admission save failed"),
+    );
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).not.toMatch(/HTTP\s*\d{3}/);
+  });
+});
