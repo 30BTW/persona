@@ -122,8 +122,11 @@ func (n *Node) releaseReadonlyReports() {
 	reg.RevokeAllOwned()
 }
 
+// A connection that has ended sweeps nothing: its view is old, and its successor shares the grants (carry.go).
 func (n *Node) revokeExitedReadonlyReportsLocked(resolved readonlyreport.CodexSessions) {
-	n.readonlyReports.Prune(n.readonlyPresenceLocked().WithCodexSessions(resolved))
+	if n.serveCtx == nil || n.serveCtx.Err() == nil {
+		n.readonlyReports.Prune(n.readonlyPresenceLocked().WithCodexSessions(resolved))
+	}
 }
 
 func (n *Node) readonlyReportSocketRPC(ctx context.Context, req sockRequest, peerPID int) any {

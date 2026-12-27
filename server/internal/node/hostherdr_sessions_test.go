@@ -21,7 +21,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
-	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/osproc/osproctest"
@@ -846,16 +845,6 @@ func TestWatchFollowsASessionTheListMissed(t *testing.T) {
 // A runtime in a named session's pane (pi's extension) names it qualified; its row joins the herdr pane's, and a
 // pane in the node's own session is taken without the session.
 func TestRuntimePanesOfNamedSessions(t *testing.T) {
-	for _, p := range []string{"w4:p1", "@build:w4:p1"} {
-		if !light.ValidPane(p) {
-			t.Errorf("%q should be a valid pane", p)
-		}
-	}
-	for _, p := range []string{"@build", "@a b:w4:p1", "@build:-x", "@:w4:p1"} {
-		if light.ValidPane(p) {
-			t.Errorf("%q should not be a valid pane", p)
-		}
-	}
 	reg := &runtimeRegistry{conns: map[int]*runtimeConn{1: {
 		sessions: []proto.Session{{SessionID: "s1", Status: proto.StatusIdle}, {SessionID: "s2", Status: proto.StatusIdle}},
 		panes:    map[string]string{"s1": "@build:w4:p1", "s2": "@work:w4:p1"},

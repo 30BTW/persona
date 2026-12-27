@@ -85,9 +85,6 @@ func (n *Node) adoptFinishedTerminals(c *finishedCarry) {
 	since, terms, roots, marks, blocked := c.finishedSince, c.agentTerms, c.agentRoots, c.herdrTabMarks, c.blockedAt
 	c.finishedSince, c.agentTerms, c.agentRoots, c.herdrTabMarks, c.blockedAt = nil, nil, nil, nil, nil
 	c.mu.Unlock()
-	if len(since)+len(terms)+len(roots)+len(marks)+len(blocked) == 0 {
-		return
-	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.finishedSince = mergeCarryMap(n.finishedSince, since)
