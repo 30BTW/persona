@@ -276,19 +276,20 @@ func (n *Node) runtimeClose(ctx context.Context, h *runtimeConn, id string, extr
 }
 
 func (n *Node) closeRuntimeWithCauseToken(ctx context.Context, h *runtimeConn, id string, cause proto.StopCause, extra ...map[string]any) (closed bool, token string, err error) {
+	prev, _ := h.stopCause(id)
 	if cause == proto.StopUser {
 		if err := n.runtimeStopCause(ctx, h, id, proto.StopUser, true); err != nil {
 			return false, "", err
 		}
-		defer func() { _ = n.runtimeStopCause(ctx, h, id, proto.StopUser, false) }()
 	} else {
 		_ = n.runtimeStopCause(ctx, h, id, proto.StopUnknown, false)
-		defer func() {
-			if closed {
-				_ = n.runtimeStopCause(ctx, h, id, cause, false)
-			}
-		}()
 	}
+	defer func() {
+		if !closed {
+			cause = prev // it still runs
+		}
+		_ = n.runtimeStopCause(ctx, h, id, cause, false)
+	}()
 	return n.runtimeClose(ctx, h, id, extra...)
 }
 

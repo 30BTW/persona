@@ -290,6 +290,9 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 	if err != nil {
 		ctx = n.withResumeHost(ctx, id)
 	}
+	if rpcCode(err) == codeRouteUnavailable {
+		return err // the leased pane is not this session's: no resume, no new terminal
+	}
 	if err != nil && (n.codexPath(id) != "" || n.traexPath(id) != "") {
 		return n.stoppedRefusal(id) // a stopped Codex or TRAE CLI takes no messages (stopped.go, #4754)
 	}

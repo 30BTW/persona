@@ -4037,7 +4037,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				}
 			}
 			if s, _, listed := n.runtimes.rowOf(p.SessionID); listed && s.Status == proto.StatusWorking {
-				_ = n.assistantInterruptRuntime(ctx, p.SessionID, "session_close", "assistant_session_close")
+				if err := n.assistantInterruptRuntime(ctx, p.SessionID, "session_close", "assistant_session_close"); err != nil && rpcCode(err) != proto.CodeTurnOverBackground {
+					return nil, err
+				}
 			}
 			return ok(nil)
 		}
