@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,7 @@ type Service struct {
 
 	mu             sync.Mutex
 	ctx            context.Context
+	runCancel      context.CancelFunc
 	extHub         *ext.Hub
 	store          *store.Store
 	hub            *hub.Client
@@ -44,12 +46,25 @@ type Service struct {
 	clientFactory  func(appID, appSecret, domain string) *feishu.Client
 	nowFn          func() time.Time
 	runners        map[string]*botRunner
-	regPollers     map[string]context.CancelFunc
+	regPollers     map[string]*pollerHandle
 	regGates       map[string]chan struct{}
-	calAuthPollers map[string]context.CancelFunc
+	calAuthPollers map[string]*pollerHandle
 	calAuthGates   map[string]chan struct{}
 	seenMsg        map[string]time.Time
 	receipts       map[string]writeReceipt
+	receiptOrder   []string
+	inFlightWrites map[string]*inFlightWrite
+}
+
+type pollerHandle struct {
+	cancel context.CancelFunc
+}
+
+type inFlightWrite struct {
+	key    string
+	done   chan struct{}
+	result wire.MCPToolCallResult
+	err    error
 }
 
 type writeReceipt struct {
@@ -78,14 +93,61 @@ func (a hubSecretAdapter) PutIfAbsent(ctx context.Context, key, value string) (b
 }
 
 type botRunner struct {
+	botID     string
+	appID     string
+	appSecret string
+	domain    string
+
+	cfgMu  sync.RWMutex
 	cfg    store.BotConfig
 	client *feishu.Client
 	conn   *feishu.Conn
 	info   feishu.BotInfo
+	ctx    context.Context
 	cancel context.CancelFunc
 
 	chatMu    sync.Mutex
 	chatCache map[string]cachedChat
+}
+
+func (r *botRunner) id() string {
+	if r.botID != "" {
+		return r.botID
+	}
+	r.cfgMu.RLock()
+	id := r.cfg.ID
+	r.cfgMu.RUnlock()
+	return id
+}
+
+func (r *botRunner) appIDValue() string {
+	if r.appID != "" {
+		return r.appID
+	}
+	r.cfgMu.RLock()
+	id := r.cfg.AppID
+	r.cfgMu.RUnlock()
+	return id
+}
+
+func (r *botRunner) config() store.BotConfig {
+	r.cfgMu.RLock()
+	cfg := r.cfg
+	r.cfgMu.RUnlock()
+	return cfg
+}
+
+func (r *botRunner) setConfig(cfg store.BotConfig) {
+	r.cfgMu.Lock()
+	r.cfg = cfg
+	r.cfgMu.Unlock()
+}
+
+func (r *botRunner) baseContext() context.Context {
+	if r != nil && r.ctx != nil {
+		return r.ctx
+	}
+	return context.Background()
 }
 
 type cachedChat struct {
@@ -104,12 +166,13 @@ func New(version string, manifest json.RawMessage) *Service {
 		userOAuth:      feishu.NewUserOAuthClient(),
 		nowFn:          func() time.Time { return time.Now().UTC() },
 		runners:        map[string]*botRunner{},
-		regPollers:     map[string]context.CancelFunc{},
+		regPollers:     map[string]*pollerHandle{},
 		regGates:       map[string]chan struct{}{},
-		calAuthPollers: map[string]context.CancelFunc{},
+		calAuthPollers: map[string]*pollerHandle{},
 		calAuthGates:   map[string]chan struct{}{},
 		seenMsg:        map[string]time.Time{},
 		receipts:       map[string]writeReceipt{},
+		inFlightWrites: map[string]*inFlightWrite{},
 	}
 }
 
@@ -151,6 +214,20 @@ func (s *Service) now() time.Time {
 	return time.Now().UTC()
 }
 
+func (s *Service) nowLocked() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now().UTC()
+}
+
+func (s *Service) snapshotDeps() (*store.Store, *hub.Client, *meeting.Manager) {
+	s.mu.Lock()
+	st, hc, mgr := s.store, s.hub, s.meeting
+	s.mu.Unlock()
+	return st, hc, mgr
+}
+
 func (s *Service) getRegistrar() *feishu.Registrar {
 	s.mu.Lock()
 	r := s.registrar
@@ -184,12 +261,13 @@ func (s *Service) newFeishuClient(appID, appSecret, domain string) *feishu.Clien
 }
 
 func (s *Service) ensureKeyRing(ctx context.Context) error {
-	if s.store == nil || s.store.HasKeyRing() {
-		return nil
-	}
 	s.mu.Lock()
+	st := s.store
 	eh := s.extHub
 	s.mu.Unlock()
+	if st == nil || st.HasKeyRing() {
+		return nil
+	}
 	if eh == nil {
 		return nil
 	}
@@ -198,7 +276,7 @@ func (s *Service) ensureKeyRing(ctx context.Context) error {
 		return err
 	}
 	if kr != nil {
-		if serr := s.store.SetKeyRing(kr); serr != nil {
+		if serr := st.SetKeyRing(kr); serr != nil {
 			s.logf("feishu-bots: keyring setup warning: %v", serr)
 		}
 	}
@@ -229,7 +307,17 @@ func (s *Service) Program() ext.Program {
 }
 
 func (s *Service) init(ctx context.Context, in *ext.Init, extHub *ext.Hub) (map[string]any, error) {
-	dataDir := in.Info().DataDir
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var dataDir, fallbackKey, hubURL, hubToken string
+	if in != nil {
+		dataDir = in.Info().DataDir
+		if in.Secrets != nil {
+			fallbackKey = in.Secrets[store.SecretKeyName]
+		}
+		hubURL, hubToken = in.Hub.URL, in.Hub.Token
+	}
 	if strings.TrimSpace(dataDir) == "" {
 		dataDir = ext.Env().Data
 	}
@@ -241,10 +329,6 @@ func (s *Service) init(ctx context.Context, in *ext.Init, extHub *ext.Hub) (map[
 		return nil, err
 	}
 
-	fallbackKey := ""
-	if in != nil && in.Secrets != nil {
-		fallbackKey = in.Secrets[store.SecretKeyName]
-	}
 	if fallbackKey == "" {
 		fallbackKey = ext.Env().Secrets[store.SecretKeyName]
 	}
@@ -264,7 +348,6 @@ func (s *Service) init(ctx context.Context, in *ext.Init, extHub *ext.Hub) (map[
 		}
 	}
 
-	hubURL, hubToken := in.Hub.URL, in.Hub.Token
 	if hubURL == "" || hubToken == "" {
 		env := ext.Env()
 		if hubURL == "" {
@@ -276,12 +359,35 @@ func (s *Service) init(ctx context.Context, in *ext.Init, extHub *ext.Hub) (map[
 	}
 	hc := hub.New(hubURL, hubToken)
 
+	runCtx, runCancel := context.WithCancel(ctx)
 	mgr := meeting.NewManager(st, hc, s.logf)
-	mgr.SetShutdownContext(ctx)
+	mgr.SetShutdownContext(runCtx)
 	mgr.SetCalendarTokenRefresher(s.refreshBotCalendarToken)
 
 	s.mu.Lock()
-	s.ctx = ctx
+	if s.runCancel != nil {
+		s.runCancel()
+	}
+	for id, r := range s.runners {
+		if r != nil && r.cancel != nil {
+			r.cancel()
+		}
+		delete(s.runners, id)
+	}
+	for id, h := range s.regPollers {
+		if h != nil && h.cancel != nil {
+			h.cancel()
+		}
+		delete(s.regPollers, id)
+	}
+	for id, h := range s.calAuthPollers {
+		if h != nil && h.cancel != nil {
+			h.cancel()
+		}
+		delete(s.calAuthPollers, id)
+	}
+	s.ctx = runCtx
+	s.runCancel = runCancel
 	s.extHub = extHub
 	s.store = st
 	s.hub = hc
@@ -289,35 +395,39 @@ func (s *Service) init(ctx context.Context, in *ext.Init, extHub *ext.Hub) (map[
 	s.mu.Unlock()
 
 	s.syncAllRunners()
-	go mgr.RecoverActiveMeetings(ctx, st.ListBots(), s.clientFor)
+	go mgr.RecoverActiveMeetings(runCtx, st.ListBots(), s.clientFor)
 	s.resumePendingRegistrations()
 	s.resumePendingCalendarAuths()
-	go s.dynamicJoinPollLoop(ctx)
+	go s.dynamicJoinPollLoop(runCtx)
 
 	return nil, nil
 }
 
 func (s *Service) syncAllRunners() {
-	if s.store == nil {
+	st, _, _ := s.snapshotDeps()
+	if st == nil {
 		return
 	}
-	bots := s.store.ListBots()
+	bots := st.ListBots()
 	want := map[string]store.BotConfig{}
 	for _, b := range bots {
-		if b.Enabled && b.AppID != "" && b.AppSecret != "" && !store.IsSealed(b.AppSecret) && s.store.BotSecretError(b.ID) == "" {
+		if b.Enabled && b.AppID != "" && b.AppSecret != "" && !store.IsSealed(b.AppSecret) && st.BotSecretError(b.ID) == "" {
 			want[b.ID] = b
 		}
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.store != st {
+		return
+	}
 	for id, r := range s.runners {
 		next, ok := want[id]
-		if !ok || r.cfg.AppID != next.AppID || r.cfg.AppSecret != next.AppSecret || r.cfg.Domain != next.Domain {
+		if !ok || r.appID != next.AppID || r.appSecret != next.AppSecret || r.domain != next.Domain {
 			r.cancel()
 			delete(s.runners, id)
 		} else {
-			r.cfg = next
+			r.setConfig(next)
 		}
 	}
 	if s.ctx == nil {
@@ -341,8 +451,13 @@ func (s *Service) startRunnerLocked(cfg store.BotConfig) {
 		client = feishu.NewClient(cfg.AppID, cfg.AppSecret, cfg.Domain)
 	}
 	runner := &botRunner{
+		botID:     cfg.ID,
+		appID:     cfg.AppID,
+		appSecret: cfg.AppSecret,
+		domain:    cfg.Domain,
 		cfg:       cfg,
 		client:    client,
+		ctx:       rctx,
 		cancel:    cancel,
 		chatCache: map[string]cachedChat{},
 	}
@@ -350,6 +465,7 @@ func (s *Service) startRunnerLocked(cfg store.BotConfig) {
 		return s.onFeishuPayload(ctx, runner, payload)
 	}, s.logf)
 	s.runners[cfg.ID] = runner
+	mgr := s.meeting
 
 	go func() {
 		infoCtx, infoCancel := context.WithTimeout(rctx, 10*time.Second)
@@ -357,8 +473,8 @@ func (s *Service) startRunnerLocked(cfg store.BotConfig) {
 			runner.chatMu.Lock()
 			runner.info = info
 			runner.chatMu.Unlock()
-			if s.meeting != nil {
-				s.meeting.SetBotIdentity(cfg.ID, info.OpenID, info.AppName)
+			if mgr != nil {
+				mgr.SetBotIdentity(cfg.ID, info.OpenID, info.AppName)
 			}
 		}
 		infoCancel()
@@ -379,26 +495,55 @@ func (s *Service) clientFor(bot store.BotConfig) *feishu.Client {
 	if bot.AppID == "" || bot.AppSecret == "" || store.IsSealed(bot.AppSecret) {
 		return nil
 	}
-	if s.store != nil && s.store.BotSecretError(bot.ID) != "" {
+	st, _, _ := s.snapshotDeps()
+	if st != nil && st.BotSecretError(bot.ID) != "" {
 		return nil
 	}
 	return s.newFeishuClient(bot.AppID, bot.AppSecret, bot.Domain)
 }
 
+const (
+	dedupeTTL  = 15 * time.Minute
+	maxSeenMsg = 2000
+)
+
 func (s *Service) dedupe(key string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
-	if len(s.seenMsg) > 1000 {
-		cutoff := now.Add(-15 * time.Minute)
+	now := s.nowLocked()
+	if t, ok := s.seenMsg[key]; ok {
+		if now.Sub(t) < dedupeTTL {
+			return false
+		}
+		delete(s.seenMsg, key)
+	}
+	if len(s.seenMsg) >= maxSeenMsg {
+		cutoff := now.Add(-dedupeTTL)
 		for k, t := range s.seenMsg {
-			if t.Before(cutoff) {
+			if !t.After(cutoff) {
 				delete(s.seenMsg, k)
 			}
 		}
-	}
-	if _, ok := s.seenMsg[key]; ok {
-		return false
+		if len(s.seenMsg) >= maxSeenMsg {
+			type seenItem struct {
+				k string
+				t time.Time
+			}
+			all := make([]seenItem, 0, len(s.seenMsg))
+			for k, t := range s.seenMsg {
+				all = append(all, seenItem{k: k, t: t})
+			}
+			sort.Slice(all, func(i, j int) bool {
+				if all[i].t.Equal(all[j].t) {
+					return all[i].k < all[j].k
+				}
+				return all[i].t.Before(all[j].t)
+			})
+			target := maxSeenMsg - maxSeenMsg/10
+			for _, item := range all[:len(all)-target] {
+				delete(s.seenMsg, item.k)
+			}
+		}
 	}
 	s.seenMsg[key] = now
 	return true
@@ -409,13 +554,20 @@ func (s *Service) onFeishuPayload(ctx context.Context, runner *botRunner, payloa
 	if err := json.Unmarshal(payload, &env); err != nil {
 		return nil, err
 	}
+	botID := runner.id()
+	expectedAppID := runner.appIDValue()
+	if hdrAppID := strings.TrimSpace(env.Header.AppID); hdrAppID != "" && expectedAppID != "" && hdrAppID != expectedAppID {
+		s.logf("feishu-bots [%s]: ignoring event %s for mismatched app_id %q (expected %q)", botID, env.Header.EventType, hdrAppID, expectedAppID)
+		return nil, nil
+	}
+	st, _, mgr := s.snapshotDeps()
 	switch env.Header.EventType {
 	case "im.message.receive_v1":
 		var ev feishu.MessageEvent
 		if err := json.Unmarshal(env.Event, &ev); err != nil {
 			return nil, err
 		}
-		if ev.Message.MessageID == "" || !s.dedupe(runner.cfg.ID+":msg:"+ev.Message.MessageID) {
+		if ev.Message.MessageID == "" || !s.dedupe(botID+":msg:"+ev.Message.MessageID) {
 			return nil, nil
 		}
 		go s.handleMessageEvent(runner, ev)
@@ -426,7 +578,7 @@ func (s *Service) onFeishuPayload(ctx context.Context, runner *botRunner, payloa
 		if err := json.Unmarshal(env.Event, &ev); err != nil {
 			return nil, err
 		}
-		if ev.ChatID != "" && s.dedupe(runner.cfg.ID+":join:"+ev.ChatID) {
+		if ev.ChatID != "" && s.dedupe(botID+":join:"+ev.ChatID) {
 			go s.handleBotAdded(runner, ev.ChatID)
 		}
 		return nil, nil
@@ -434,14 +586,16 @@ func (s *Service) onFeishuPayload(ctx context.Context, runner *botRunner, payloa
 	case "vc.bot.meeting_invited_v1":
 		ev, err := feishu.ParseMeetingInvitedEvent(env.Event)
 		if err != nil {
-			_ = s.store.SaveMeeting(store.MeetingRecord{
-				ID:       store.NewID("mt"),
-				BotID:    runner.cfg.ID,
-				Status:   "failed",
-				JoinedAt: time.Now().UTC(),
-				EndedAt:  time.Now().UTC(),
-				Error:    "parse invite error: " + err.Error(),
-			})
+			if st != nil {
+				_ = st.SaveMeeting(store.MeetingRecord{
+					ID:       store.NewID("mt"),
+					BotID:    botID,
+					Status:   "failed",
+					JoinedAt: time.Now().UTC(),
+					EndedAt:  time.Now().UTC(),
+					Error:    "parse invite error: " + err.Error(),
+				})
+			}
 			return nil, err
 		}
 		dedupeKey := strings.TrimSpace(ev.CallID)
@@ -454,15 +608,19 @@ func (s *Service) onFeishuPayload(ctx context.Context, runner *botRunner, payloa
 		if dedupeKey == "" {
 			dedupeKey = strings.TrimSpace(ev.MeetingID)
 		}
-		if dedupeKey != "" && s.dedupe(runner.cfg.ID+":mt:"+dedupeKey) {
+		if dedupeKey != "" && mgr != nil && s.dedupe(botID+":mt:"+dedupeKey) {
 			go func() {
-				cfg, ok := s.store.GetBot(runner.cfg.ID)
-				if !ok {
-					cfg = runner.cfg
+				var cfg store.BotConfig
+				var ok bool
+				if st != nil {
+					cfg, ok = st.GetBot(botID)
 				}
-				jctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				if !ok {
+					cfg = runner.config()
+				}
+				jctx, cancel := context.WithTimeout(runner.baseContext(), 20*time.Second)
 				defer cancel()
-				if _, err := s.meeting.JoinByInvite(jctx, cfg, runner.client, ev); err != nil {
+				if _, err := mgr.JoinByInvite(jctx, cfg, runner.client, ev); err != nil {
 					s.logf("feishu-bots [%s]: meeting invite error: %v", cfg.ID, err)
 				}
 			}()
@@ -470,12 +628,12 @@ func (s *Service) onFeishuPayload(ctx context.Context, runner *botRunner, payloa
 		return nil, nil
 
 	case "vc.bot.meeting_ended_v1":
-		if ev, err := feishu.ParseMeetingEndedEvent(env.Event); err == nil {
+		if ev, err := feishu.ParseMeetingEndedEvent(env.Event); err == nil && mgr != nil {
 			if ev.MeetingID != "" {
-				s.meeting.OnMeetingEnded(ev.MeetingID)
+				mgr.OnMeetingEnded(ev.MeetingID)
 			}
 			if ev.MeetingNo != "" {
-				s.meeting.OnMeetingEnded(ev.MeetingNo)
+				mgr.OnMeetingEnded(ev.MeetingNo)
 			}
 		}
 		return nil, nil
@@ -483,10 +641,10 @@ func (s *Service) onFeishuPayload(ctx context.Context, runner *botRunner, payloa
 	case "vc.bot.meeting_activity_v1":
 		evs, err := feishu.ParseMeetingActivityEvents(env.Header.EventID, env.Event)
 		if err != nil {
-			s.logf("feishu-bots [%s]: parse vc.bot.meeting_activity_v1 (event_id=%s) failed: %v", runner.cfg.ID, env.Header.EventID, err)
+			s.logf("feishu-bots [%s]: parse vc.bot.meeting_activity_v1 (event_id=%s) failed: %v", botID, env.Header.EventID, err)
 			return nil, err
 		}
-		if len(evs) > 0 && s.meeting != nil {
+		if len(evs) > 0 && mgr != nil {
 			runner.chatMu.Lock()
 			botOpenID := runner.info.OpenID
 			botAppName := runner.info.AppName
@@ -496,7 +654,7 @@ func (s *Service) onFeishuPayload(ctx context.Context, runner *botRunner, payloa
 					continue
 				}
 				evCopy := ev
-				go s.meeting.OnMeetingActivity(runner.cfg.ID, botOpenID, botAppName, evCopy)
+				go mgr.OnMeetingActivity(botID, botOpenID, botAppName, evCopy)
 			}
 		}
 		return nil, nil
@@ -530,7 +688,11 @@ func (s *Service) getChatInfo(ctx context.Context, runner *botRunner, chatID str
 }
 
 func (s *Service) handleMessageEvent(runner *botRunner, ev feishu.MessageEvent) {
-	cfg, ok := s.store.GetBot(runner.cfg.ID)
+	st, _, _ := s.snapshotDeps()
+	if st == nil {
+		return
+	}
+	cfg, ok := st.GetBot(runner.id())
 	if !ok || !cfg.Enabled {
 		return
 	}
@@ -580,7 +742,7 @@ func (s *Service) handleMessageEvent(runner *botRunner, ev feishu.MessageEvent) 
 	}
 
 	// Unmentioned group message -> proactive L1/L2/L2.5/L3 rule engine.
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(runner.baseContext(), 15*time.Second)
 	chat := s.getChatInfo(ctx, runner, ev.Message.ChatID)
 	cancel()
 	mr := proactive.MatchRule(cfg, chat, text, isBotSender, false)
@@ -595,11 +757,15 @@ func (s *Service) handleMessageEvent(runner *botRunner, ev feishu.MessageEvent) 
 }
 
 func (s *Service) handleBotAdded(runner *botRunner, chatID string) {
-	cfg, ok := s.store.GetBot(runner.cfg.ID)
+	st, _, _ := s.snapshotDeps()
+	if st == nil {
+		return
+	}
+	cfg, ok := st.GetBot(runner.id())
 	if !ok || !cfg.Enabled {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(runner.baseContext(), 20*time.Second)
 	chat := s.getChatInfo(ctx, runner, chatID)
 	msgs, _ := runner.client.ListChatMessages(ctx, chatID, 15)
 	cancel()
@@ -648,10 +814,11 @@ func (s *Service) dynamicJoinPollLoop(ctx context.Context) {
 }
 
 func (s *Service) pollDynamicJoins(ctx context.Context) {
-	if s.store == nil {
+	st, _, _ := s.snapshotDeps()
+	if st == nil {
 		return
 	}
-	for _, cfg := range s.store.ListBots() {
+	for _, cfg := range st.ListBots() {
 		if !cfg.Enabled {
 			continue
 		}
@@ -679,7 +846,7 @@ func (s *Service) pollDynamicJoins(ctx context.Context) {
 		for _, c := range chats {
 			ids = append(ids, c.ChatID)
 		}
-		newly, _, err := s.store.MarkChatsSeen(cfg.ID, ids)
+		newly, _, err := st.MarkChatsSeen(cfg.ID, ids)
 		if err != nil {
 			continue
 		}
@@ -692,39 +859,43 @@ func (s *Service) pollDynamicJoins(ctx context.Context) {
 }
 
 func (s *Service) handleSlashCommand(cfg store.BotConfig, runner *botRunner, ev feishu.MessageEvent, text string) bool {
+	st, hc, _ := s.snapshotDeps()
+	if st == nil {
+		return false
+	}
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
 		return false
 	}
 	cmd := strings.ToLower(fields[0])
 	routeKey := routeKeyFor(cfg.RouteMode, ev.Message.ChatID, ev.Message.ThreadID, ev.Message.RootID, ev.Message.MessageID)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(runner.baseContext(), 15*time.Second)
 	defer cancel()
 
 	switch cmd {
 	case "/clear", "/new":
-		_ = s.store.DeleteSession(cfg.ID, routeKey)
+		_ = st.DeleteSession(cfg.ID, routeKey)
 		_, _ = runner.client.ReplyMessage(ctx, ev.Message.MessageID, "text", feishu.TextContent("已清空当前机器人会话上下文，下一条消息将开启新的独立对话（不进入主对话）。"), ev.Message.ThreadID != "", "")
 		return true
 	case "/stop", "/abort":
-		if sess, ok := s.store.GetSession(cfg.ID, routeKey); ok && s.hub != nil {
-			_ = s.hub.Interrupt(ctx, hub.SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID})
+		if sess, ok := st.GetSession(cfg.ID, routeKey); ok && hc != nil {
+			_ = hc.Interrupt(ctx, hub.SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID})
 			_, _ = runner.client.ReplyMessage(ctx, ev.Message.MessageID, "text", feishu.TextContent("已发送中断信号。"), ev.Message.ThreadID != "", "")
 		} else {
 			_, _ = runner.client.ReplyMessage(ctx, ev.Message.MessageID, "text", feishu.TextContent("当前没有运行中的会话。"), ev.Message.ThreadID != "", "")
 		}
 		return true
 	case "/status":
-		st := runner.conn.State()
+		stConn := runner.conn.State()
 		summary := fmt.Sprintf("Bot: %s (%s)\n路由模式: %s（独立非主对话）\n放行模式: %s\n规则数: %d | 默认L1预研: %v\n自动入会: %v | 接收邀请: %v | 会中问答: %v\n长连接: %v",
-			cfg.Name, cfg.ID, cfg.RouteMode, cfg.PermitMode, len(cfg.Rules), cfg.DefaultShadow, cfg.Meeting.AutoJoin, cfg.Meeting.AcceptInvites, cfg.Meeting.QAEnabled, st.Connected)
+			cfg.Name, cfg.ID, cfg.RouteMode, cfg.PermitMode, len(cfg.Rules), cfg.DefaultShadow, cfg.Meeting.AutoJoin, cfg.Meeting.AcceptInvites, cfg.Meeting.QAEnabled, stConn.Connected)
 		_, _ = runner.client.ReplyMessage(ctx, ev.Message.MessageID, "text", feishu.TextContent(summary), ev.Message.ThreadID != "", "")
 		return true
 	case "/permit":
 		if len(fields) >= 2 {
 			switch strings.ToLower(fields[1]) {
 			case "allow_chat":
-				_ = s.store.GrantPermit(cfg.ID, ev.Message.ChatID, "")
+				_ = st.GrantPermit(cfg.ID, ev.Message.ChatID, "")
 				_, _ = runner.client.ReplyMessage(ctx, ev.Message.MessageID, "text", feishu.TextContent("已对本群永久放行非 Owner 成员 @ 本机器人。"), ev.Message.ThreadID != "", "")
 				return true
 			}
@@ -735,19 +906,23 @@ func (s *Service) handleSlashCommand(cfg store.BotConfig, runner *botRunner, ev 
 }
 
 func (s *Service) authorizeNonOwner(cfg store.BotConfig, runner *botRunner, ev feishu.MessageEvent, text string) bool {
+	st, _, _ := s.snapshotDeps()
 	switch cfg.PermitMode {
 	case store.PermitAllowAll:
 		return true
 	case store.PermitOwnerOnly:
 		return false
 	default: // PermitAskOwner
-		if s.store.IsPermitted(cfg.ID, ev.Message.ChatID, ev.Sender.SenderID.OpenID) {
+		if st == nil {
+			return false
+		}
+		if st.IsPermitted(cfg.ID, ev.Message.ChatID, ev.Sender.SenderID.OpenID) {
 			return true
 		}
 		if cfg.OwnerOpenID == "" {
 			return false
 		}
-		pm, err := s.store.SavePendingPermit(store.PendingPermit{
+		pm, err := st.SavePendingPermit(store.PendingPermit{
 			BotID:        cfg.ID,
 			ChatID:       ev.Message.ChatID,
 			ThreadID:     ev.Message.ThreadID,
@@ -768,7 +943,7 @@ func (s *Service) authorizeNonOwner(cfg store.BotConfig, runner *botRunner, ev f
 			feishu.CardButton{Text: "本群永久放行", Type: "default", Value: map[string]string{"action": "permit_chat", "id": pm.ID}},
 			feishu.CardButton{Text: "拒绝", Type: "danger", Value: map[string]string{"action": "permit_deny", "id": pm.ID}},
 		)
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(runner.baseContext(), 10*time.Second)
 		_, _ = runner.client.SendMessage(ctx, "open_id", cfg.OwnerOpenID, "interactive", card, "pm-"+pm.ID)
 		cancel()
 		return false
@@ -776,18 +951,24 @@ func (s *Service) authorizeNonOwner(cfg store.BotConfig, runner *botRunner, ev f
 }
 
 func (s *Service) runInteractiveTurn(cfg store.BotConfig, runner *botRunner, ev feishu.MessageEvent, text string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	ctx, cancel := context.WithTimeout(runner.baseContext(), 6*time.Minute)
 	defer cancel()
 
 	reactionID, _ := runner.client.AddReaction(ctx, ev.Message.MessageID, "OnIt")
 	defer func() {
 		if reactionID != "" {
-			_ = runner.client.DeleteReaction(context.Background(), ev.Message.MessageID, reactionID)
+			dctx, dcancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = runner.client.DeleteReaction(dctx, ev.Message.MessageID, reactionID)
+			dcancel()
 		}
 	}()
 
 	// Recall any L1 shadow briefs cached for this chat / thread / quoted message.
-	briefs := s.store.RecallShadowBriefs(cfg.ID, ev.Message.ChatID, ev.Message.ThreadID, ev.Message.ParentID, ev.Message.RootID, time.Now())
+	st, _, _ := s.snapshotDeps()
+	var briefs []store.ShadowBrief
+	if st != nil {
+		briefs = st.RecallShadowBriefs(cfg.ID, ev.Message.ChatID, ev.Message.ThreadID, ev.Message.ParentID, ev.Message.RootID, time.Now())
+	}
 
 	routeKey := routeKeyFor(cfg.RouteMode, ev.Message.ChatID, ev.Message.ThreadID, ev.Message.RootID, ev.Message.MessageID)
 	prompt := buildBotPrompt(cfg, text, "", briefs, "")
@@ -801,7 +982,11 @@ func (s *Service) runInteractiveTurn(cfg store.BotConfig, runner *botRunner, ev 
 		}
 	})
 	if err != nil {
-		errCard := feishu.BuildMarkdownCard(cfg.Name+" · 处理失败", "red", "执行失败："+err.Error())
+		errMsg := err.Error()
+		if ev.Message.ChatType != "p2p" {
+			errMsg = proactive.SanitizeOutbound(errMsg)
+		}
+		errCard := feishu.BuildMarkdownCard(cfg.Name+" · 处理失败", "red", "执行失败："+clipText(errMsg, 800))
 		if progressMsgID != "" {
 			_ = runner.client.UpdateCard(ctx, progressMsgID, errCard)
 		} else {
@@ -826,7 +1011,7 @@ func (s *Service) runProactiveTurn(cfg store.BotConfig, runner *botRunner, chat 
 	replied := false
 	defer func() { release(replied) }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(runner.baseContext(), 4*time.Minute)
 	defer cancel()
 
 	var modeInstruction string
@@ -855,8 +1040,9 @@ func (s *Service) runProactiveTurn(cfg store.BotConfig, runner *botRunner, chat 
 	sanitized := proactive.SanitizeOutbound(answer)
 
 	// Always cache L1/L2 conclusions for subsequent 3-layer @mention recall.
-	if mr.Mode == store.ModeShadow || mr.Mode == store.ModeConfirm {
-		_ = s.store.AddShadowBrief(store.ShadowBrief{
+	st, _, _ := s.snapshotDeps()
+	if st != nil && (mr.Mode == store.ModeShadow || mr.Mode == store.ModeConfirm) {
+		_ = st.AddShadowBrief(store.ShadowBrief{
 			BotID:           cfg.ID,
 			ChatID:          chat.ChatID,
 			ThreadID:        threadID,
@@ -874,11 +1060,11 @@ func (s *Service) runProactiveTurn(cfg store.BotConfig, runner *botRunner, chat 
 		return
 
 	case store.ModeConfirm:
-		if cfg.OwnerOpenID == "" || proactive.IsNoReply(sanitized) {
+		if st == nil || cfg.OwnerOpenID == "" || proactive.IsNoReply(sanitized) {
 			return
 		}
 		replyInThread := threadID != "" || chat.ChatMode == "topic"
-		cf, err := s.store.SaveConfirm(store.PendingConfirm{
+		cf, err := st.SaveConfirm(store.PendingConfirm{
 			BotID:           cfg.ID,
 			ChatID:          chat.ChatID,
 			ThreadID:        threadID,
@@ -934,11 +1120,17 @@ func (s *Service) runProactiveTurn(cfg store.BotConfig, runner *botRunner, chat 
 }
 
 func (s *Service) handleCardAction(ctx context.Context, runner *botRunner, ev feishu.CardActionEvent) any {
-	cfg, ok := s.store.GetBot(runner.cfg.ID)
+	st, _, _ := s.snapshotDeps()
+	if st == nil {
+		return toastResp("扩展尚未初始化")
+	}
+	cfg, ok := st.GetBot(runner.id())
 	if !ok {
 		return toastResp("机器人配置不存在")
 	}
-	if cfg.OwnerOpenID != "" && ev.Operator.OpenID != cfg.OwnerOpenID {
+	ownerOpenID := strings.TrimSpace(cfg.OwnerOpenID)
+	operatorOpenID := strings.TrimSpace(ev.Operator.OpenID)
+	if ownerOpenID == "" || operatorOpenID == "" || operatorOpenID != ownerOpenID {
 		return toastResp("仅机器人 Owner 可操作此卡片")
 	}
 	act := ev.Action.Value["action"]
@@ -946,12 +1138,12 @@ func (s *Service) handleCardAction(ctx context.Context, runner *botRunner, ev fe
 
 	switch act {
 	case "confirm_send":
-		cf, ok, _ := s.store.ClaimConfirm(id, "sent")
+		cf, ok, _ := st.ClaimConfirmForBot(cfg.ID, id, "sent")
 		if !ok {
 			return toastResp("该确认草稿已处理")
 		}
 		go func() {
-			sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			sctx, cancel := context.WithTimeout(runner.baseContext(), 15*time.Second)
 			defer cancel()
 			card := feishu.BuildMarkdownCard(cfg.Name, "blue", cf.Draft)
 			if cf.SourceMessageID != "" {
@@ -967,13 +1159,13 @@ func (s *Service) handleCardAction(ctx context.Context, runner *botRunner, ev fe
 		return toastResp("正在发送到原群…")
 
 	case "confirm_dismiss":
-		cf, ok, _ := s.store.ClaimConfirm(id, "dismissed")
+		cf, ok, _ := st.ClaimConfirmForBot(cfg.ID, id, "dismissed")
 		if !ok {
 			return toastResp("该确认草稿已处理")
 		}
 		if ev.Context.OpenMessageID != "" {
 			go func() {
-				sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				sctx, cancel := context.WithTimeout(runner.baseContext(), 10*time.Second)
 				defer cancel()
 				done := feishu.BuildMarkdownCard("已忽略 · "+cfg.Name, "grey", cf.Draft)
 				_ = runner.client.UpdateCard(sctx, ev.Context.OpenMessageID, done)
@@ -982,14 +1174,14 @@ func (s *Service) handleCardAction(ctx context.Context, runner *botRunner, ev fe
 		return toastResp("已忽略")
 
 	case "permit_once", "permit_user", "permit_chat":
-		pm, ok, _ := s.store.ClaimPendingPermit(id, "allowed")
+		pm, ok, _ := st.ClaimPendingPermitForBot(cfg.ID, id, "allowed")
 		if !ok {
 			return toastResp("该授权请求已处理")
 		}
 		if act == "permit_user" {
-			_ = s.store.GrantPermit(cfg.ID, "", pm.SenderOpenID)
+			_ = st.GrantPermit(cfg.ID, "", pm.SenderOpenID)
 		} else if act == "permit_chat" {
-			_ = s.store.GrantPermit(cfg.ID, pm.ChatID, "")
+			_ = st.GrantPermit(cfg.ID, pm.ChatID, "")
 		}
 		go func() {
 			var replay feishu.MessageEvent
@@ -1005,7 +1197,7 @@ func (s *Service) handleCardAction(ctx context.Context, runner *botRunner, ev fe
 		return toastResp("已放行，正在处理原消息…")
 
 	case "permit_deny":
-		_, ok, _ := s.store.ClaimPendingPermit(id, "denied")
+		_, ok, _ := st.ClaimPendingPermitForBot(cfg.ID, id, "denied")
 		if !ok {
 			return toastResp("该授权请求已处理")
 		}
@@ -1024,7 +1216,8 @@ func toastResp(msg string) map[string]any {
 }
 
 func (s *Service) executeConversationTurn(ctx context.Context, cfg store.BotConfig, routeKey, prompt, msgID string, onProgress func(time.Duration)) (string, error) {
-	if s.hub == nil || !s.hub.Ready() {
+	st, hc, _ := s.snapshotDeps()
+	if hc == nil || !hc.Ready() {
 		return "", errors.New("persona hub API token unavailable (grant assistant.ask, agents.read, agents.control)")
 	}
 	clientMsgID := ""
@@ -1032,18 +1225,18 @@ func (s *Service) executeConversationTurn(ctx context.Context, cfg store.BotConf
 		clientMsgID = "feishubots-" + cfg.ID + "-" + msgID
 	}
 
-	if cfg.RouteMode != store.RouteNewEach {
-		if existing, ok := s.store.GetSession(cfg.ID, routeKey); ok && existing.SessionID != "" {
+	if cfg.RouteMode != store.RouteNewEach && st != nil {
+		if existing, ok := st.GetSession(cfg.ID, routeKey); ok && existing.SessionID != "" {
 			ref := hub.SessionRef{MachineID: existing.MachineID, SessionID: existing.SessionID}
-			if err := s.hub.SendMessage(ctx, ref, prompt, clientMsgID); err == nil {
-				_ = s.store.SaveSession(existing)
-				return s.hub.WaitForAnswer(ctx, ref, clientMsgID, 2*time.Second, onProgress)
+			if err := hc.SendMessage(ctx, ref, prompt, clientMsgID); err == nil {
+				_ = st.SaveSession(existing)
+				return hc.WaitForAnswer(ctx, ref, clientMsgID, 2*time.Second, onProgress)
 			}
 			// Fall through to open a fresh isolated conversation if the old session expired.
 		}
 	}
 
-	ref, err := s.hub.StartConversation(ctx, hub.StartRequest{
+	ref, err := hc.StartConversation(ctx, hub.StartRequest{
 		Prompt:    prompt,
 		Space:     cfg.Space,
 		Launcher:  cfg.Launcher,
@@ -1052,15 +1245,15 @@ func (s *Service) executeConversationTurn(ctx context.Context, cfg store.BotConf
 	if err != nil {
 		return "", err
 	}
-	if cfg.RouteMode != store.RouteNewEach {
-		_ = s.store.SaveSession(store.SessionBinding{
+	if cfg.RouteMode != store.RouteNewEach && st != nil {
+		_ = st.SaveSession(store.SessionBinding{
 			BotID:     cfg.ID,
 			RouteKey:  routeKey,
 			MachineID: ref.MachineID,
 			SessionID: ref.SessionID,
 		})
 	}
-	return s.hub.WaitForAnswer(ctx, ref, "", 2*time.Second, onProgress)
+	return hc.WaitForAnswer(ctx, ref, "", 2*time.Second, onProgress)
 }
 
 func buildBotPrompt(cfg store.BotConfig, userText, modeInstruction string, briefs []store.ShadowBrief, chatName string) string {
@@ -1123,10 +1316,11 @@ func routeKeyFor(mode, chatID, threadID, rootID, msgID string) string {
 }
 
 func (s *Service) runMeetingSchedule(ctx context.Context, _ *ext.Hub, _ wire.ScheduleRunParams) (wire.ScheduleRunResult, error) {
-	if s.store == nil || s.meeting == nil {
+	st, _, mgr := s.snapshotDeps()
+	if st == nil || mgr == nil {
 		return wire.ScheduleRunResult{}, nil
 	}
-	s.meeting.ScanAutoJoin(ctx, s.store.ListBots(), s.clientFor)
+	mgr.ScanAutoJoin(ctx, st.ListBots(), s.clientFor)
 	return wire.ScheduleRunResult{}, nil
 }
 

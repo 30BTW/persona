@@ -448,8 +448,8 @@ func (m *Manager) JoinByInvite(ctx context.Context, bot store.BotConfig, client 
 	if !bot.Meeting.AcceptInvites {
 		return store.MeetingRecord{}, fmt.Errorf("bot %q has meeting invites disabled", bot.ID)
 	}
-	if bot.OwnerOpenID != "" && ev.Inviter.OpenID != "" && ev.Inviter.OpenID != bot.OwnerOpenID {
-		return store.MeetingRecord{}, fmt.Errorf("meeting invite ignored: inviter %s is not owner", ev.Inviter.OpenID)
+	if owner := strings.TrimSpace(bot.OwnerOpenID); owner != "" && strings.TrimSpace(ev.Inviter.OpenID) != owner {
+		return store.MeetingRecord{}, fmt.Errorf("meeting invite ignored: inviter %q is not owner", ev.Inviter.OpenID)
 	}
 	return m.join(ctx, bot, client, ev.CallID, feishu.ExtractMeetingNo(ev.MeetingNo), "", ev.Topic, ev.MeetingID, ev.InviterName, ev.Inviter.OpenID, "")
 }
@@ -1039,12 +1039,18 @@ func (m *Manager) OnMeetingEnded(meetingID string) {
 
 // Leave stops a bot's active meeting session and calls BotLeaveMeeting.
 func (m *Manager) Leave(ctx context.Context, botID, meetingID string) error {
+	botID = strings.TrimSpace(botID)
+	meetingID = strings.TrimSpace(meetingID)
 	m.mu.Lock()
 	var sess *activeSession
 	if meetingID != "" {
 		sess = m.activeByMeeting[meetingID]
 	} else {
 		sess = m.activeByBot[botID]
+	}
+	if sess != nil && botID != "" && sess.bot.ID != botID {
+		m.mu.Unlock()
+		return fmt.Errorf("meeting %s is owned by bot %q, not %q", meetingID, sess.bot.ID, botID)
 	}
 	m.mu.Unlock()
 	if sess == nil {
@@ -1275,6 +1281,7 @@ func (m *Manager) watchLoop(ctx, shutdownCtx context.Context, sess *activeSessio
 	if shutdownCtx == nil {
 		shutdownCtx = context.Background()
 	}
+	defer sess.cancel()
 	defer func() {
 		m.mu.Lock()
 		if m.activeByBot[sess.bot.ID] == sess {
@@ -2320,6 +2327,7 @@ func (m *Manager) finalizeWithReason(sess *activeSession, reason string) {
 	}
 	sess.mu.Unlock()
 	sess.persistMu.Unlock()
+	sess.cancel()
 
 	if sess.client != nil && strings.TrimSpace(rec.MeetingID) != "" {
 		lctx, lcancel := context.WithTimeout(context.Background(), 15*time.Second)

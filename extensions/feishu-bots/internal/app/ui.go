@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/feishu"
 	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/meeting"
@@ -22,6 +23,13 @@ const (
 
 	newModeQuick  = "quick"
 	newModeManual = "manual"
+
+	maxViewStringRunes     = 2000
+	maxViewKeyBytes        = 128
+	maxViewComponents      = 300
+	maxRenderedSideBots    = 100
+	maxRenderedBotRules    = 100
+	maxRenderedPendingRegs = 30
 )
 
 type pageState struct {
@@ -107,11 +115,22 @@ func botHasRule(b store.BotConfig, ruleID string) bool {
 }
 
 func (s *Service) renderUI(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
-	st := decodePageState(r)
-	return s.buildView(st), nil
+	st, _, _ := s.snapshotDeps()
+	if st == nil {
+		return nil, &ext.Error{Code: wire.ErrorCodeNotInitialized, Message: "extension is not initialized"}
+	}
+	pst := decodePageState(r)
+	return s.buildView(pst), nil
 }
 
 func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+	if r == nil {
+		return nil, &ext.Error{Code: "invalid", Message: "ui request is required"}
+	}
+	storeRef, _, mgr := s.snapshotDeps()
+	if storeRef == nil {
+		return nil, &ext.Error{Code: wire.ErrorCodeNotInitialized, Message: "extension is not initialized"}
+	}
 	st := decodePageState(r)
 
 	switch r.Action {
@@ -141,7 +160,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		return &wire.ActionResult{View: s.buildView(st)}, nil
 
 	case "save_settings":
-		cur := s.store.GetSettings()
+		cur := storeRef.GetSettings()
 		if v := strings.TrimSpace(r.Values["default_domain"]); v != "" {
 			cur.DefaultDomain = feishu.NormalizeRegion(v)
 		}
@@ -178,7 +197,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if v, ok := r.Values["default_meeting_exclude_keywords"]; ok {
 			cur.DefaultMeetingExcludeKeywords = splitCSV(v)
 		}
-		if _, err := s.store.SaveSettings(cur); err != nil {
+		if _, err := storeRef.SaveSettings(cur); err != nil {
 			return &wire.ActionResult{Toast: "保存插件设置失败：" + err.Error(), View: s.buildView(pageState{Tab: tabSettings, NewMode: st.NewMode})}, nil
 		}
 		return &wire.ActionResult{
@@ -191,9 +210,9 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if botID == "" {
 			return &wire.ActionResult{Toast: "请填写 Bot ID", View: s.buildView(pageState{Tab: tabNew, NewMode: newModeQuick})}, nil
 		}
-		cfg, exists := s.store.GetBot(botID)
+		cfg, exists := storeRef.GetBot(botID)
 		if !exists {
-			cfg = s.store.GetSettings().NewBotConfig(botID, false)
+			cfg = storeRef.GetSettings().NewBotConfig(botID, false)
 		}
 		if v := strings.TrimSpace(r.Values["quick_name"]); v != "" {
 			cfg.Name = v
@@ -248,7 +267,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 			}
 		}
 
-		saved, err := s.store.UpsertBot(cfg)
+		saved, err := storeRef.UpsertBot(cfg)
 		if err != nil {
 			return &wire.ActionResult{Toast: "保存机器人草稿失败：" + err.Error(), View: s.buildView(pageState{Tab: tabNew, NewMode: newModeQuick})}, nil
 		}
@@ -274,7 +293,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if botID == "" {
 			botID = st.BotID
 		}
-		cfg, ok := s.store.GetBot(botID)
+		cfg, ok := storeRef.GetBot(botID)
 		if !ok {
 			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
 		}
@@ -354,12 +373,12 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if botID == "" {
 			botID = st.BotID
 		}
-		cfg, ok := s.store.GetBot(botID)
+		cfg, ok := storeRef.GetBot(botID)
 		if !ok {
 			return &wire.ActionResult{Toast: "未找到机器人", View: s.buildView(st)}, nil
 		}
 		cfg.Enabled = !cfg.Enabled
-		if _, err := s.store.UpsertBot(cfg); err != nil {
+		if _, err := storeRef.UpsertBot(cfg); err != nil {
 			return &wire.ActionResult{Toast: "切换失败：" + err.Error(), View: s.buildView(st)}, nil
 		}
 		s.syncAllRunners()
@@ -372,7 +391,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 
 	case "toggle_meeting_auto_join":
 		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
-		cfg, ok := s.store.GetBot(botID)
+		cfg, ok := storeRef.GetBot(botID)
 		if !ok {
 			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
 		}
@@ -380,7 +399,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if cfg.Meeting.AutoJoin && !cfg.Meeting.AcceptInvites {
 			cfg.Meeting.AcceptInvites = true
 		}
-		saved, err := s.store.UpsertBot(cfg)
+		saved, err := storeRef.UpsertBot(cfg)
 		if err != nil {
 			return &wire.ActionResult{Toast: "切换自动入会失败：" + err.Error(), View: s.buildView(st)}, nil
 		}
@@ -405,7 +424,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 
 	case "start_calendar_auth":
 		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
-		cfg, ok := s.store.GetBot(botID)
+		cfg, ok := storeRef.GetBot(botID)
 		if !ok {
 			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
 		}
@@ -482,7 +501,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		s.stopRegistrationPoller(botID)
 		s.stopCalAuthPoller(botID)
-		deleted, err := s.store.DeleteBot(botID)
+		deleted, err := storeRef.DeleteBot(botID)
 		if err != nil {
 			return &wire.ActionResult{Toast: "删除失败：" + err.Error(), View: s.buildView(st)}, nil
 		}
@@ -493,7 +512,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		// Choose the next remaining bot or fall back to plugin settings.
 		nextState := st
 		if st.Tab == "" || (st.Tab == tabBot && st.BotID == botID) {
-			remaining := s.store.ListBots()
+			remaining := storeRef.ListBots()
 			if len(remaining) > 0 {
 				nextState = pageState{Tab: tabBot, BotID: remaining[0].ID, NewMode: st.NewMode}
 			} else {
@@ -514,7 +533,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 	case "toggle_rule":
 		botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
 		ruleID := strings.TrimSpace(r.Values["rule_id"])
-		cfg, ok := s.store.GetBot(botID)
+		cfg, ok := storeRef.GetBot(botID)
 		if !ok {
 			return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
 		}
@@ -530,7 +549,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if target == nil {
 			return &wire.ActionResult{Toast: "未找到规则 " + ruleID, View: s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode})}, nil
 		}
-		if _, err := s.store.UpsertRule(botID, *target, false); err != nil {
+		if _, err := storeRef.UpsertRule(botID, *target, false); err != nil {
 			return &wire.ActionResult{Toast: "切换规则失败：" + err.Error(), View: s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode})}, nil
 		}
 		s.syncAllRunners()
@@ -549,7 +568,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if botID == "" || ruleID == "" {
 			return &wire.ActionResult{Toast: "缺少机器人或规则 ID", View: s.buildView(st)}, nil
 		}
-		if _, err := s.store.UpsertRule(botID, store.TriggerRule{ID: ruleID}, true); err != nil {
+		if _, err := storeRef.UpsertRule(botID, store.TriggerRule{ID: ruleID}, true); err != nil {
 			return &wire.ActionResult{Toast: "删除规则失败：" + err.Error(), View: s.buildView(pageState{Tab: tabBot, BotID: botID, NewMode: st.NewMode})}, nil
 		}
 		s.syncAllRunners()
@@ -563,7 +582,10 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}, nil
 
 	case "scan_meetings":
-		sum := s.meeting.ScanAutoJoinWithSummary(ctx, s.store.ListBots(), s.clientFor)
+		if mgr == nil {
+			return &wire.ActionResult{Toast: "会议管理器尚未就绪", View: s.buildView(st)}, nil
+		}
+		sum := mgr.ScanAutoJoinWithSummary(ctx, storeRef.ListBots(), s.clientFor)
 		return &wire.ActionResult{Toast: formatScanMeetingsToast(sum), View: s.buildView(st)}, nil
 	}
 
@@ -571,6 +593,10 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 }
 
 func (s *Service) handleSaveBot(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.ActionResult, error) {
+	storeRef, _, _ := s.snapshotDeps()
+	if storeRef == nil {
+		return nil, &ext.Error{Code: wire.ErrorCodeNotInitialized, Message: "extension is not initialized"}
+	}
 	botID := strings.TrimSpace(r.Values["bot_id"])
 	if botID == "" && st.Tab == tabBot {
 		botID = st.BotID
@@ -578,9 +604,9 @@ func (s *Service) handleSaveBot(ctx context.Context, r *ext.UIRequest, st pageSt
 	if botID == "" {
 		return &wire.ActionResult{Toast: "请填写 Bot ID", View: s.buildView(st)}, nil
 	}
-	cfg, exists := s.store.GetBot(botID)
+	cfg, exists := storeRef.GetBot(botID)
 	if !exists {
-		cfg = s.store.GetSettings().NewBotConfig(botID, true)
+		cfg = storeRef.GetSettings().NewBotConfig(botID, true)
 	}
 	if v := strings.TrimSpace(r.Values["name"]); v != "" {
 		cfg.Name = v
@@ -602,7 +628,9 @@ func (s *Service) handleSaveBot(ctx context.Context, r *ext.UIRequest, st pageSt
 		}
 	}
 	if v, ok := r.Values["system_prompt"]; ok {
-		cfg.SystemPrompt = v
+		if v != "" || utf8.RuneCountInString(cfg.SystemPrompt) <= maxViewStringRunes {
+			cfg.SystemPrompt = v
+		}
 	}
 	if v := strings.TrimSpace(r.Values["route_mode"]); v != "" {
 		cfg.RouteMode = v
@@ -632,10 +660,10 @@ func (s *Service) handleSaveBot(ctx context.Context, r *ext.UIRequest, st pageSt
 	if err := applyMeetingValues(&cfg.Meeting, r.Values, exists, st.Tab == tabBot); err != nil {
 		return &wire.ActionResult{Toast: "保存失败：" + err.Error(), View: s.buildView(st)}, nil
 	}
-	if (cfg.AppSecret != "" || cfg.Meeting.CalendarUserToken != "") && !s.store.HasKeyRing() {
+	if (cfg.AppSecret != "" || cfg.Meeting.CalendarUserToken != "") && !storeRef.HasKeyRing() {
 		_ = s.ensureKeyRing(ctx)
 	}
-	saved, err := s.store.UpsertBot(cfg)
+	saved, err := storeRef.UpsertBot(cfg)
 	if err != nil {
 		return &wire.ActionResult{Toast: "保存失败：" + err.Error(), View: s.buildView(st)}, nil
 	}
@@ -645,8 +673,12 @@ func (s *Service) handleSaveBot(ctx context.Context, r *ext.UIRequest, st pageSt
 }
 
 func (s *Service) handleSaveBotMeeting(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.ActionResult, error) {
+	storeRef, _, _ := s.snapshotDeps()
+	if storeRef == nil {
+		return nil, &ext.Error{Code: wire.ErrorCodeNotInitialized, Message: "extension is not initialized"}
+	}
 	botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
-	cfg, ok := s.store.GetBot(botID)
+	cfg, ok := storeRef.GetBot(botID)
 	if !ok {
 		return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
 	}
@@ -654,10 +686,10 @@ func (s *Service) handleSaveBotMeeting(ctx context.Context, r *ext.UIRequest, st
 	if err := applyMeetingValues(&cfg.Meeting, r.Values, true, true); err != nil {
 		return &wire.ActionResult{Toast: "保存会议配置失败：" + err.Error(), View: s.buildView(nextState)}, nil
 	}
-	if cfg.Meeting.CalendarUserToken != "" && !s.store.HasKeyRing() {
+	if cfg.Meeting.CalendarUserToken != "" && !storeRef.HasKeyRing() {
 		_ = s.ensureKeyRing(ctx)
 	}
-	saved, err := s.store.UpsertBot(cfg)
+	saved, err := storeRef.UpsertBot(cfg)
 	if err != nil {
 		return &wire.ActionResult{Toast: "保存会议配置失败：" + err.Error(), View: s.buildView(nextState)}, nil
 	}
@@ -694,7 +726,7 @@ func applyMeetingValues(m *store.MeetingConfig, values map[string]string, exists
 					m.AcceptInvites = true
 				}
 			}
-		} else if explicitForm || !exists {
+		} else if (explicitForm || !exists) && utf8.RuneCountInString(strings.Join(m.TitleKeywords, ", ")) <= maxViewStringRunes {
 			m.TitleKeywords = nil
 		}
 	}
@@ -702,7 +734,7 @@ func applyMeetingValues(m *store.MeetingConfig, values map[string]string, exists
 		trimmed := strings.TrimSpace(v)
 		if trimmed != "" {
 			m.ExcludeKeywords = splitCSV(trimmed)
-		} else if explicitForm || !exists {
+		} else if (explicitForm || !exists) && utf8.RuneCountInString(strings.Join(m.ExcludeKeywords, ", ")) <= maxViewStringRunes {
 			m.ExcludeKeywords = nil
 		}
 	}
@@ -712,8 +744,11 @@ func applyMeetingValues(m *store.MeetingConfig, values map[string]string, exists
 		}
 	}
 	if v, ok := values["meeting_summary_prompt"]; ok {
-		if explicitForm || strings.TrimSpace(v) != "" {
-			m.SummaryPrompt = strings.TrimSpace(v)
+		trimmed := strings.TrimSpace(v)
+		if trimmed != "" {
+			m.SummaryPrompt = trimmed
+		} else if explicitForm && utf8.RuneCountInString(m.SummaryPrompt) <= maxViewStringRunes {
+			m.SummaryPrompt = ""
 		}
 	}
 	if v, ok := values["meeting_qa_enabled"]; ok && strings.TrimSpace(v) != "" {
@@ -723,7 +758,7 @@ func applyMeetingValues(m *store.MeetingConfig, values map[string]string, exists
 		trimmed := strings.TrimSpace(v)
 		if trimmed != "" {
 			m.WakeKeywords = splitCSV(trimmed)
-		} else if explicitForm || !exists {
+		} else if (explicitForm || !exists) && utf8.RuneCountInString(strings.Join(m.WakeKeywords, ", ")) <= maxViewStringRunes {
 			m.WakeKeywords = nil
 		}
 	}
@@ -771,8 +806,12 @@ func applyMeetingValues(m *store.MeetingConfig, values map[string]string, exists
 }
 
 func (s *Service) handleSaveRule(r *ext.UIRequest, st pageState) (*wire.ActionResult, error) {
+	storeRef, _, _ := s.snapshotDeps()
+	if storeRef == nil {
+		return nil, &ext.Error{Code: wire.ErrorCodeNotInitialized, Message: "extension is not initialized"}
+	}
 	botID := firstNonEmpty(strings.TrimSpace(r.Values["bot_id"]), st.BotID)
-	cfg, ok := s.store.GetBot(botID)
+	cfg, ok := storeRef.GetBot(botID)
 	if !ok {
 		return &wire.ActionResult{Toast: "未找到机器人 " + botID, View: s.buildView(st)}, nil
 	}
@@ -794,6 +833,15 @@ func (s *Service) handleSaveRule(r *ext.UIRequest, st pageState) (*wire.ActionRe
 	if v, exists := r.Values["rule_enabled"]; exists && strings.TrimSpace(v) != "" {
 		enabled = parseBoolFlag(v)
 	}
+	rulePrompt := r.Values["rule_prompt"]
+	if rulePrompt == "" {
+		for _, existingRule := range cfg.Rules {
+			if existingRule.ID == ruleID && utf8.RuneCountInString(existingRule.Prompt) > maxViewStringRunes {
+				rulePrompt = existingRule.Prompt
+				break
+			}
+		}
+	}
 	rule := store.TriggerRule{
 		ID:                 ruleID,
 		Name:               strings.TrimSpace(r.Values["rule_name"]),
@@ -801,7 +849,7 @@ func (s *Service) handleSaveRule(r *ext.UIRequest, st pageState) (*wire.ActionRe
 		ChatNamePattern:    strings.TrimSpace(r.Values["rule_chat_name_pattern"]),
 		ChatExcludePattern: strings.TrimSpace(r.Values["rule_chat_exclude_pattern"]),
 		Pattern:            strings.TrimSpace(r.Values["rule_pattern"]),
-		Prompt:             r.Values["rule_prompt"],
+		Prompt:             rulePrompt,
 		Mode:               strings.TrimSpace(r.Values["rule_mode"]),
 		Enabled:            enabled,
 		TriggerOnJoin:      parseBoolFlag(r.Values["rule_trigger_on_join"]),
@@ -811,7 +859,7 @@ func (s *Service) handleSaveRule(r *ext.UIRequest, st pageState) (*wire.ActionRe
 	if rule.ChatID == "" {
 		rule.ChatID = store.WildcardChatID
 	}
-	if _, err := s.store.UpsertRule(cfg.ID, rule, false); err != nil {
+	if _, err := storeRef.UpsertRule(cfg.ID, rule, false); err != nil {
 		return &wire.ActionResult{Toast: "保存规则失败：" + err.Error(), View: s.buildView(nextState)}, nil
 	}
 	s.syncAllRunners()
@@ -850,10 +898,12 @@ func splitCSV(raw string) []string {
 	return out
 }
 
-func (s *Service) botStatus(b store.BotConfig, reg store.PendingRegistration, hasReg bool) (string, string) {
+func (s *Service) botStatus(storeRef *store.Store, b store.BotConfig, reg store.PendingRegistration, hasReg bool) (string, string) {
 	missingCreds := strings.TrimSpace(b.AppID) == "" || strings.TrimSpace(b.AppSecret) == ""
-	if secErr := s.store.BotSecretError(b.ID); secErr != "" {
-		return "密钥错误", wire.ToneDanger
+	if storeRef != nil {
+		if secErr := storeRef.BotSecretError(b.ID); secErr != "" {
+			return "密钥错误", wire.ToneDanger
+		}
 	}
 	if store.IsSealed(b.AppSecret) || store.IsSealed(b.Meeting.CalendarUserToken) || store.IsSealed(b.Meeting.CalendarRefreshToken) {
 		return "凭据已锁定", wire.ToneDanger
@@ -880,10 +930,21 @@ func (s *Service) botStatus(b store.BotConfig, reg store.PendingRegistration, ha
 }
 
 func (s *Service) buildView(rawState pageState) *wire.View {
+	storeRef, _, _ := s.snapshotDeps()
+	if storeRef == nil {
+		return &wire.View{
+			Title:  "飞书多机器人",
+			Layout: wire.LayoutSplit,
+			Sections: []wire.Section{
+				{Key: "side-uninit", Pane: wire.PaneSide, Title: "状态", Items: []wire.Component{{Type: wire.ComponentText, Key: "side-uninit-msg", Text: "正在初始化…"}}},
+				{Key: "main-uninit", Pane: wire.PaneMain, Title: "飞书多机器人", Items: []wire.Component{{Type: wire.ComponentText, Key: "main-uninit-msg", Text: "扩展尚未初始化，请稍后重试。"}}},
+			},
+		}
+	}
 	now := s.now()
-	bots := s.store.ListBots()
-	regs := s.store.ListRegistrations()
-	settings := s.store.GetSettings()
+	bots := storeRef.ListBots()
+	regs := storeRef.ListRegistrations()
+	settings := storeRef.GetSettings()
 
 	regByBot := make(map[string]store.PendingRegistration, len(regs))
 	for _, r := range regs {
@@ -892,41 +953,145 @@ func (s *Service) buildView(rawState pageState) *wire.View {
 
 	st := s.resolvePageState(rawState, bots, regs)
 
-	sideSections := s.renderSidePane(st, bots, regByBot)
+	sideSections := s.renderSidePane(storeRef, st, bots, regByBot)
 	var mainSections []wire.Section
 	switch st.Tab {
 	case tabSettings:
-		mainSections = s.renderSettingsMain(now, settings, bots, regs, regByBot)
+		mainSections = s.renderSettingsMain(storeRef, now, settings, bots, regs, regByBot)
 	case tabNew:
 		mainSections = s.renderNewBotMain(st, settings)
 	case tabBot:
-		if b, ok := s.store.GetBot(st.BotID); ok {
+		if b, ok := storeRef.GetBot(st.BotID); ok {
 			reg, hasReg := regByBot[b.ID]
-			mainSections = s.renderBotMain(now, st, b, reg, hasReg)
+			mainSections = s.renderBotMain(storeRef, now, st, b, reg, hasReg)
 		} else {
 			st = pageState{Tab: tabSettings, NewMode: st.NewMode}
-			sideSections = s.renderSidePane(st, bots, regByBot)
-			mainSections = s.renderSettingsMain(now, settings, bots, regs, regByBot)
+			sideSections = s.renderSidePane(storeRef, st, bots, regByBot)
+			mainSections = s.renderSettingsMain(storeRef, now, settings, bots, regs, regByBot)
 		}
 	default:
 		st = pageState{Tab: tabSettings, NewMode: st.NewMode}
-		sideSections = s.renderSidePane(st, bots, regByBot)
-		mainSections = s.renderSettingsMain(now, settings, bots, regs, regByBot)
+		sideSections = s.renderSidePane(storeRef, st, bots, regByBot)
+		mainSections = s.renderSettingsMain(storeRef, now, settings, bots, regs, regByBot)
 	}
 
 	sections := make([]wire.Section, 0, len(sideSections)+len(mainSections))
 	sections = append(sections, sideSections...)
 	sections = append(sections, mainSections...)
 
-	return &wire.View{
+	view := &wire.View{
 		Title:    "飞书多机器人",
 		Layout:   wire.LayoutSplit,
 		Sections: sections,
 		State:    ext.EncodeState(st),
 	}
+	sanitizeViewBounds(view)
+	return view
 }
 
-func (s *Service) renderSidePane(st pageState, bots []store.BotConfig, regByBot map[string]store.PendingRegistration) []wire.Section {
+func clipRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	r := []rune(s)
+	if maxRunes == 1 {
+		return string(r[:1])
+	}
+	return string(r[:maxRunes-1]) + "…"
+}
+
+func clipKey(s string) string {
+	if len(s) <= maxViewKeyBytes {
+		return s
+	}
+	// Trim on a valid UTF-8 rune boundary within maxViewKeyBytes.
+	n := 0
+	for i := range s {
+		if i > maxViewKeyBytes {
+			break
+		}
+		n = i
+	}
+	if n == 0 {
+		return s[:maxViewKeyBytes]
+	}
+	return s[:n]
+}
+
+func boundLongFieldValue(stored, defaultPlaceholder string) (string, string) {
+	n := utf8.RuneCountInString(stored)
+	if n <= maxViewStringRunes {
+		return stored, defaultPlaceholder
+	}
+	return "", fmt.Sprintf("当前已保存 %d 字符（超过表单 %d 字回填上限）；留空保持原内容不变，输入新内容则覆盖", n, maxViewStringRunes)
+}
+
+func sanitizeViewBounds(v *wire.View) {
+	if v == nil {
+		return
+	}
+	v.Title = clipRunes(v.Title, maxViewStringRunes)
+	remaining := maxViewComponents
+	outSections := make([]wire.Section, 0, len(v.Sections))
+	for _, sec := range v.Sections {
+		if remaining <= 0 {
+			break
+		}
+		sec.Key = clipKey(sec.Key)
+		sec.Title = clipRunes(sec.Title, maxViewStringRunes)
+		sec.Footer = clipRunes(sec.Footer, maxViewStringRunes)
+		items := make([]wire.Component, 0, min(len(sec.Items), remaining))
+		for _, it := range sec.Items {
+			cost := max(1, len(it.Tiles)+len(it.Nodes)+len(it.Pins)+len(it.Markers))
+			if cost > remaining {
+				break
+			}
+			sanitizeComponentBounds(&it)
+			items = append(items, it)
+			remaining -= cost
+		}
+		if len(items) > 0 {
+			sec.Items = items
+			outSections = append(outSections, sec)
+		}
+	}
+	v.Sections = outSections
+}
+
+func sanitizeComponentBounds(it *wire.Component) {
+	it.Key = clipKey(it.Key)
+	it.Title = clipRunes(it.Title, maxViewStringRunes)
+	it.Subtitle = clipRunes(it.Subtitle, maxViewStringRunes)
+	it.Text = clipRunes(it.Text, maxViewStringRunes)
+	it.Label = clipRunes(it.Label, maxViewStringRunes)
+	it.Value = clipRunes(it.Value, maxViewStringRunes)
+	it.Placeholder = clipRunes(it.Placeholder, maxViewStringRunes)
+	it.Detail = clipRunes(it.Detail, maxViewStringRunes)
+	if it.Badge != nil {
+		b := *it.Badge
+		b.Text = clipRunes(b.Text, maxViewStringRunes)
+		it.Badge = &b
+	}
+	if it.Action != nil {
+		a := *it.Action
+		a.Confirm = clipRunes(a.Confirm, maxViewStringRunes)
+		it.Action = &a
+	}
+	for i := range it.Actions {
+		it.Actions[i].Title = clipRunes(it.Actions[i].Title, maxViewStringRunes)
+		it.Actions[i].Action.Confirm = clipRunes(it.Actions[i].Action.Confirm, maxViewStringRunes)
+	}
+	for i := range it.Stats {
+		it.Stats[i].Label = clipRunes(it.Stats[i].Label, maxViewStringRunes)
+		it.Stats[i].Value = clipRunes(it.Stats[i].Value, maxViewStringRunes)
+	}
+	for i := range it.Choices {
+		it.Choices[i].Title = clipRunes(it.Choices[i].Title, maxViewStringRunes)
+		it.Choices[i].Value = clipRunes(it.Choices[i].Value, maxViewStringRunes)
+	}
+}
+
+func (s *Service) renderSidePane(storeRef *store.Store, st pageState, bots []store.BotConfig, regByBot map[string]store.PendingRegistration) []wire.Section {
 	settingsRow := wire.Component{
 		Type:     wire.ComponentRow,
 		Key:      "side-nav-settings",
@@ -962,7 +1127,7 @@ func (s *Service) renderSidePane(st pageState, bots []store.BotConfig, regByBot 
 		Items: []wire.Component{settingsRow, newRow},
 	}
 
-	botRows := make([]wire.Component, 0, max(1, len(bots)))
+	botRows := make([]wire.Component, 0, min(max(1, len(bots)), maxRenderedSideBots+1))
 	if len(bots) == 0 {
 		botRows = append(botRows, wire.Component{
 			Type:  wire.ComponentText,
@@ -971,9 +1136,30 @@ func (s *Service) renderSidePane(st pageState, bots []store.BotConfig, regByBot 
 			Text:  "尚无机器人，点上方「新建机器人」快速上线。",
 		})
 	} else {
-		for _, b := range bots {
+		visibleBots := bots
+		clippedBots := false
+		if len(bots) > maxRenderedSideBots {
+			clippedBots = true
+			visibleBots = make([]store.BotConfig, 0, maxRenderedSideBots)
+			selectedIncluded := false
+			for _, b := range bots {
+				if len(visibleBots) < maxRenderedSideBots {
+					visibleBots = append(visibleBots, b)
+					if st.Tab == tabBot && st.BotID == b.ID {
+						selectedIncluded = true
+					}
+					continue
+				}
+				if st.Tab == tabBot && st.BotID == b.ID && !selectedIncluded {
+					visibleBots[maxRenderedSideBots-1] = b
+					selectedIncluded = true
+					break
+				}
+			}
+		}
+		for _, b := range visibleBots {
 			reg, hasReg := regByBot[b.ID]
-			statusText, statusTone := s.botStatus(b, reg, hasReg)
+			statusText, statusTone := s.botStatus(storeRef, b, reg, hasReg)
 			active := st.Tab == tabBot && st.BotID == b.ID
 			title := firstNonEmpty(b.Name, b.ID)
 			sub := b.ID
@@ -1002,6 +1188,14 @@ func (s *Service) renderSidePane(st pageState, bots []store.BotConfig, regByBot 
 				Action:    &wire.Action{ID: "select_tab", Values: map[string]string{"tab": tabBot, "bot_id": b.ID}},
 			})
 		}
+		if clippedBots {
+			botRows = append(botRows, wire.Component{
+				Type:  wire.ComponentText,
+				Key:   "side-bots-truncated",
+				Style: wire.TextStyleSecondary,
+				Text:  fmt.Sprintf("仅展示 %d / %d 个机器人（其余可通过 MCP 工具管理）。", len(visibleBots), len(bots)),
+			})
+		}
 	}
 
 	sideBots := wire.Section{
@@ -1015,6 +1209,7 @@ func (s *Service) renderSidePane(st pageState, bots []store.BotConfig, regByBot 
 }
 
 func (s *Service) renderSettingsMain(
+	storeRef *store.Store,
 	now time.Time,
 	settings store.PluginSettings,
 	bots []store.BotConfig,
@@ -1025,7 +1220,7 @@ func (s *Service) renderSettingsMain(
 	pendingRegCount := 0
 	for _, b := range bots {
 		reg, hasReg := regByBot[b.ID]
-		statusText, _ := s.botStatus(b, reg, hasReg)
+		statusText, _ := s.botStatus(storeRef, b, reg, hasReg)
 		if statusText == "已连接" {
 			connectedCount++
 		}
@@ -1040,7 +1235,7 @@ func (s *Service) renderSettingsMain(
 
 	keyLabel := "未就绪"
 	keyTone := wire.ToneCaution
-	if s.store.HasKeyRing() {
+	if storeRef.HasKeyRing() {
 		keyLabel = "托管正常"
 		keyTone = wire.TonePositive
 	}
@@ -1145,8 +1340,9 @@ func (s *Service) renderSettingsMain(
 	}
 
 	if len(pendingRegs) > 0 {
-		items := make([]wire.Component, 0, len(pendingRegs))
-		for _, reg := range pendingRegs {
+		limit := min(len(pendingRegs), maxRenderedPendingRegs)
+		items := make([]wire.Component, 0, limit+1)
+		for _, reg := range pendingRegs[:limit] {
 			badgeText, badgeTone := registrationBadge(reg, now)
 			items = append(items, wire.Component{
 				Type:     wire.ComponentRow,
@@ -1158,6 +1354,14 @@ func (s *Service) renderSettingsMain(
 				Action:   &wire.Action{ID: "select_tab", Values: map[string]string{"tab": tabBot, "bot_id": reg.BotID}},
 			})
 		}
+		if len(pendingRegs) > limit {
+			items = append(items, wire.Component{
+				Type:  wire.ComponentText,
+				Key:   "settings-pending-truncated",
+				Style: wire.TextStyleSecondary,
+				Text:  fmt.Sprintf("仅展示前 %d / %d 个待授权任务。", limit, len(pendingRegs)),
+			})
+		}
 		sections = append(sections, wire.Section{
 			Key:   "settings-pending-regs",
 			Pane:  wire.PaneMain,
@@ -1166,7 +1370,7 @@ func (s *Service) renderSettingsMain(
 		})
 	}
 
-	sections = append(sections, s.renderMeetingsSection("settings-meetings", "飞书会议全局参会记录", "", true))
+	sections = append(sections, s.renderMeetingsSection(storeRef, "settings-meetings", "飞书会议全局参会记录", "", true))
 	return sections
 }
 
@@ -1329,15 +1533,16 @@ func (s *Service) renderNewBotMain(st pageState, settings store.PluginSettings) 
 }
 
 func (s *Service) renderBotMain(
+	storeRef *store.Store,
 	now time.Time,
 	st pageState,
 	b store.BotConfig,
 	reg store.PendingRegistration,
 	hasReg bool,
 ) []wire.Section {
-	statusText, statusTone := s.botStatus(b, reg, hasReg)
+	statusText, statusTone := s.botStatus(storeRef, b, reg, hasReg)
 	missingCreds := strings.TrimSpace(b.AppID) == "" || strings.TrimSpace(b.AppSecret) == ""
-	calAuth, hasCalAuthRec := s.store.GetCalendarAuth(b.ID)
+	calAuth, hasCalAuthRec := storeRef.GetCalendarAuth(b.ID)
 
 	sections := make([]wire.Section, 0, 5)
 
@@ -1536,13 +1741,14 @@ func (s *Service) renderBotMain(
 	if b.AppSecret != "" {
 		secretPlaceholder = "已保存加密凭据；留空则保留原 App Secret"
 	}
+	sysPromptVal, sysPromptPlaceholder := boundLongFieldValue(b.SystemPrompt, "输入该机器人的角色定位、回复风格、诊断纪律…")
 	sections = append(sections, wire.Section{
 		Key:   "bot-basic",
 		Pane:  wire.PaneMain,
 		Title: "基础信息与专属系统提示词",
 		Items: []wire.Component{
 			{Type: wire.ComponentField, Key: "f-b-name", Kind: wire.FieldKindText, Name: "name", Label: "机器人名称", Value: b.Name, Placeholder: "例如 Oncall 排查助手"},
-			{Type: wire.ComponentField, Key: "f-b-prompt", Kind: wire.FieldKindMultiline, Name: "system_prompt", Label: "专属系统提示词", Value: b.SystemPrompt, Placeholder: "输入该机器人的角色定位、回复风格、诊断纪律…"},
+			{Type: wire.ComponentField, Key: "f-b-prompt", Kind: wire.FieldKindMultiline, Name: "system_prompt", Label: "专属系统提示词", Value: sysPromptVal, Placeholder: sysPromptPlaceholder},
 			{
 				Type: wire.ComponentField, Key: "f-b-domain", Name: "domain", Label: "飞书账号域",
 				Kind: wire.FieldKindChoice, Value: firstNonEmpty(b.Domain, "feishu"),
@@ -1580,7 +1786,7 @@ func (s *Service) renderBotMain(
 
 	// 5. Per-bot Feishu meeting configuration & history.
 	sections = append(sections, s.renderBotMeetingConfigSection(now, b, calAuth, hasCalAuthRec))
-	sections = append(sections, s.renderMeetingsSection("bot-meetings-"+b.ID, "本机器人参会记录", b.ID, false))
+	sections = append(sections, s.renderMeetingsSection(storeRef, "bot-meetings-"+b.ID, "本机器人参会记录", b.ID, false))
 
 	return sections
 }
@@ -1595,7 +1801,28 @@ func (s *Service) renderBotRulesSection(b store.BotConfig, editingRuleID string)
 			Text:  "暂无群主动分诊规则。可使用下方表单为本机器人添加 L1 暗中预研、L2 确认卡、L2.5 智能分诊或 L3 自动回复规则。",
 		})
 	} else {
-		for _, rule := range b.Rules {
+		visibleRules := b.Rules
+		clippedRules := false
+		if len(b.Rules) > maxRenderedBotRules {
+			clippedRules = true
+			visibleRules = make([]store.TriggerRule, 0, maxRenderedBotRules)
+			editIncluded := false
+			for _, rule := range b.Rules {
+				if len(visibleRules) < maxRenderedBotRules {
+					visibleRules = append(visibleRules, rule)
+					if editingRuleID != "" && rule.ID == editingRuleID {
+						editIncluded = true
+					}
+					continue
+				}
+				if editingRuleID != "" && rule.ID == editingRuleID && !editIncluded {
+					visibleRules[maxRenderedBotRules-1] = rule
+					editIncluded = true
+					break
+				}
+			}
+		}
+		for _, rule := range visibleRules {
 			badgeText := "已启用"
 			badgeTone := wire.TonePositive
 			if !rule.Enabled {
@@ -1646,6 +1873,14 @@ func (s *Service) renderBotRulesSection(b store.BotConfig, editingRuleID string)
 				},
 			})
 		}
+		if clippedRules {
+			items = append(items, wire.Component{
+				Type:  wire.ComponentText,
+				Key:   "rules-truncated-" + b.ID,
+				Style: wire.TextStyleSecondary,
+				Text:  fmt.Sprintf("仅展示 %d / %d 条规则（其余可通过 MCP 工具管理）。", len(visibleRules), len(b.Rules)),
+			})
+		}
 	}
 
 	// Prefill editing rule if one is selected; otherwise prepare clean defaults for a new rule.
@@ -1671,6 +1906,7 @@ func (s *Service) renderBotRulesSection(b store.BotConfig, editingRuleID string)
 		cooldownVal = strconv.Itoa(edit.CooldownSec)
 	}
 
+	rulePromptVal, rulePromptPlaceholder := boundLongFieldValue(edit.Prompt, "补充该规则的分析重点与回复约束…")
 	items = append(items,
 		wire.Component{Type: wire.ComponentDivider, Key: "rules-div-" + b.ID},
 		wire.Component{Type: wire.ComponentText, Key: "rules-form-hint-" + b.ID, Style: wire.TextStyleSecondary, Text: formHint},
@@ -1690,7 +1926,7 @@ func (s *Service) renderBotRulesSection(b store.BotConfig, editingRuleID string)
 				{Value: store.ModeReply, Title: "L3 直接自动回复（reply）"},
 			},
 		},
-		wire.Component{Type: wire.ComponentField, Key: "f-r-prompt", Kind: wire.FieldKindMultiline, Name: "rule_prompt", Label: "规则专属提示词（可选）", Value: edit.Prompt, Placeholder: "补充该规则的分析重点与回复约束…"},
+		wire.Component{Type: wire.ComponentField, Key: "f-r-prompt", Kind: wire.FieldKindMultiline, Name: "rule_prompt", Label: "规则专属提示词（可选）", Value: rulePromptVal, Placeholder: rulePromptPlaceholder},
 		wire.Component{Type: wire.ComponentField, Key: "f-r-enabled", Kind: wire.FieldKindToggle, Name: "rule_enabled", Label: "启用本规则", Value: boolStr(edit.Enabled)},
 		wire.Component{Type: wire.ComponentField, Key: "f-r-join", Kind: wire.FieldKindToggle, Name: "rule_trigger_on_join", Label: "进群时自动触发首轮分诊", Value: boolStr(edit.TriggerOnJoin)},
 		wire.Component{Type: wire.ComponentField, Key: "f-r-bots", Kind: wire.FieldKindToggle, Name: "rule_include_bots", Label: "包含其他机器人发送的消息（告警机器人群）", Value: boolStr(edit.IncludeBots)},
@@ -1752,11 +1988,13 @@ func (s *Service) renderBotMeetingConfigSection(
 			)
 		}
 	}
+	titleKWVal, titleKWPlaceholder := boundLongFieldValue(strings.Join(m.TitleKeywords, ", "), "例如 评审, 复盘, 周会")
+	exclKWVal, exclKWPlaceholder := boundLongFieldValue(strings.Join(m.ExcludeKeywords, ", "), "例如 1v1, 面试")
 	items = append(items,
 		wire.Component{Type: wire.ComponentField, Key: "f-mt-auto", Kind: wire.FieldKindToggle, Name: "meeting_auto_join", Label: "自动加入会议（支持外部触发器或飞书日历按规则自动入会）", Value: boolStr(m.AutoJoin)},
 		wire.Component{Type: wire.ComponentField, Key: "f-mt-invite", Kind: wire.FieldKindToggle, Name: "meeting_accept_invites", Label: "自动接受飞书会议邀请", Value: boolStr(m.AcceptInvites)},
-		wire.Component{Type: wire.ComponentField, Key: "f-mt-kw", Kind: wire.FieldKindText, Name: "meeting_keywords", Label: "自动入会标题关键词（逗号分隔）", Value: strings.Join(m.TitleKeywords, ", "), Placeholder: "例如 评审, 复盘, 周会"},
-		wire.Component{Type: wire.ComponentField, Key: "f-mt-exkw", Kind: wire.FieldKindText, Name: "meeting_exclude_keywords", Label: "自动入会排除关键词（逗号分隔）", Value: strings.Join(m.ExcludeKeywords, ", "), Placeholder: "例如 1v1, 面试"},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-kw", Kind: wire.FieldKindText, Name: "meeting_keywords", Label: "自动入会标题关键词（逗号分隔）", Value: titleKWVal, Placeholder: titleKWPlaceholder},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-exkw", Kind: wire.FieldKindText, Name: "meeting_exclude_keywords", Label: "自动入会排除关键词（逗号分隔）", Value: exclKWVal, Placeholder: exclKWPlaceholder},
 		wire.Component{Type: wire.ComponentDivider, Key: "mt-cal-div-" + b.ID},
 		wire.Component{
 			Type:     wire.ComponentRow,
@@ -1826,10 +2064,12 @@ func (s *Service) renderBotMeetingConfigSection(
 		})
 	}
 
+	wakeKWVal, wakeKWPlaceholder := boundLongFieldValue(strings.Join(m.WakeKeywords, ", "), "例如 助手, 小助, bot")
+	sumPromptVal, sumPromptPlaceholder := boundLongFieldValue(m.SummaryPrompt, "输入会后纪要模板与行动项提取要求…")
 	items = append(items,
 		wire.Component{Type: wire.ComponentField, Key: "f-mt-cal", Kind: wire.FieldKindSecret, Name: "meeting_calendar_user_token", Label: "飞书日历 User Token（手工回退，加密保存）", Placeholder: calPlaceholder},
 		wire.Component{Type: wire.ComponentField, Key: "f-mt-qa", Kind: wire.FieldKindToggle, Name: "meeting_qa_enabled", Label: "会中只读文字问答（仅显式唤醒触发）", Value: boolStr(m.QAEnabled)},
-		wire.Component{Type: wire.ComponentField, Key: "f-mt-wake", Kind: wire.FieldKindText, Name: "meeting_wake_keywords", Label: "会中唤醒词（逗号分隔，留空回退机器人名称或 @）", Value: strings.Join(m.WakeKeywords, ", "), Placeholder: "例如 助手, 小助, bot"},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-wake", Kind: wire.FieldKindText, Name: "meeting_wake_keywords", Label: "会中唤醒词（逗号分隔，留空回退机器人名称或 @）", Value: wakeKWVal, Placeholder: wakeKWPlaceholder},
 		wire.Component{Type: wire.ComponentField, Key: "f-mt-cool", Kind: wire.FieldKindNumber, Name: "meeting_qa_cooldown_sec", Label: "会中问答冷却秒数（默认 10 秒）", Value: cooldownVal, Placeholder: "10"},
 		wire.Component{Type: wire.ComponentField, Key: "f-mt-space", Kind: wire.FieldKindText, Name: "meeting_space", Label: "会议 Space（可选，留空回退机器人 Space）", Value: m.Space, Placeholder: "留空使用默认"},
 		wire.Component{Type: wire.ComponentField, Key: "f-mt-launcher", Kind: wire.FieldKindText, Name: "meeting_launcher", Label: "会议 Launcher（可选，低延迟推荐）", Value: m.Launcher, Placeholder: "留空回退机器人默认执行器"},
@@ -1852,7 +2092,7 @@ func (s *Service) renderBotMeetingConfigSection(
 		},
 		wire.Component{Type: wire.ComponentField, Key: "f-mt-ack", Kind: wire.FieldKindText, Name: "meeting_ack_reaction", Label: "会中唤醒确认表情（飞书表情 key，留空不发）", Value: m.AckReaction, Placeholder: "例如 OK、THUMBSUP 或 Get"},
 		wire.Component{Type: wire.ComponentField, Key: "f-mt-greet", Kind: wire.FieldKindText, Name: "meeting_greeting", Label: "入会欢迎语（可选）", Value: m.Greeting, Placeholder: "例如 大家好，会议纪要助手已加入"},
-		wire.Component{Type: wire.ComponentField, Key: "f-mt-sum", Kind: wire.FieldKindMultiline, Name: "meeting_summary_prompt", Label: "会后总结提示词（可选）", Value: m.SummaryPrompt, Placeholder: "输入会后纪要模板与行动项提取要求…"},
+		wire.Component{Type: wire.ComponentField, Key: "f-mt-sum", Kind: wire.FieldKindMultiline, Name: "meeting_summary_prompt", Label: "会后总结提示词（可选）", Value: sumPromptVal, Placeholder: sumPromptPlaceholder},
 		wire.Component{
 			Type:   wire.ComponentButton,
 			Key:    "btn-save-meeting-" + b.ID,
@@ -1870,8 +2110,8 @@ func (s *Service) renderBotMeetingConfigSection(
 	}
 }
 
-func (s *Service) renderMeetingsSection(sectionKey, title, botID string, includeScanButton bool) wire.Section {
-	meetings := s.store.ListMeetings(botID)
+func (s *Service) renderMeetingsSection(storeRef *store.Store, sectionKey, title, botID string, includeScanButton bool) wire.Section {
+	meetings := storeRef.ListMeetings(botID)
 	var items []wire.Component
 	if len(meetings) == 0 {
 		emptyMsg := "暂无参会记录。可为任意机器人配置自动参会关键词（或直接邀请机器人入会），同场会议会自动互斥避免 121007 冲突。"

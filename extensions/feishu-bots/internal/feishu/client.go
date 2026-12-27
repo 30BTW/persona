@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,9 +57,12 @@ type Client struct {
 	domain    string
 	http      *http.Client
 
-	mu      sync.Mutex
-	token   string
-	expires time.Time
+	mu         sync.Mutex
+	token      string
+	expires    time.Time
+	refresh    chan struct{}
+	generation uint64
+	now        func() time.Time
 }
 
 // NewClient constructs a Client for one Feishu app.
@@ -96,31 +100,154 @@ func (c *Client) WithBaseURL(base string) *Client {
 func (c *Client) AppID() string  { return c.appID }
 func (c *Client) Domain() string { return c.domain }
 
-func (c *Client) tenantToken(ctx context.Context, force bool) (string, error) {
-	c.mu.Lock()
-	if !force && c.token != "" && time.Now().Before(c.expires) {
-		tok := c.token
-		c.mu.Unlock()
-		return tok, nil
+func (c *Client) nowTime() time.Time {
+	if c.now != nil {
+		return c.now()
 	}
-	c.mu.Unlock()
+	return time.Now()
+}
 
+func tokenTTL(expireSec int) time.Duration {
+	switch {
+	case expireSec <= 0:
+		return 60 * time.Second
+	case expireSec > 360:
+		return time.Duration(expireSec-300) * time.Second
+	case expireSec > 60:
+		return 60 * time.Second
+	case expireSec > 5:
+		return time.Duration(expireSec-5) * time.Second
+	default:
+		return time.Duration(expireSec) * time.Second
+	}
+}
+
+var feishuPageTokenParamRe = regexp.MustCompile(`(?i)([?&]page_token=)[^&\s"'<>]+`)
+
+func redactFeishuText(s string, secrets ...string) string {
+	out := feishuPageTokenParamRe.ReplaceAllString(s, "${1}[REDACTED]")
+	for _, secret := range secrets {
+		if sec := strings.TrimSpace(secret); sec != "" {
+			out = strings.ReplaceAll(out, sec, "[REDACTED]")
+		}
+	}
+	return out
+}
+
+func redactFeishuError(err error, secrets ...string) error {
+	if err == nil {
+		return nil
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) && ue != nil {
+		redURL := redactFeishuText(ue.URL, secrets...)
+		redInner := redactFeishuError(ue.Err, secrets...)
+		if redURL != ue.URL || redInner != ue.Err {
+			return &url.Error{Op: ue.Op, URL: redURL, Err: redInner}
+		}
+		return err
+	}
+	var ae *APIError
+	if errors.As(err, &ae) && ae != nil {
+		redMsg := redactFeishuText(ae.Msg, secrets...)
+		if redMsg != ae.Msg {
+			return &APIError{Op: ae.Op, Code: ae.Code, Msg: redMsg}
+		}
+		return err
+	}
+	orig := err.Error()
+	red := redactFeishuText(orig, secrets...)
+	if red != orig {
+		return errors.New(red)
+	}
+	return err
+}
+
+func (c *Client) tenantToken(ctx context.Context, force bool) (string, error) {
+	tok, _, err := c.tenantTokenGen(ctx, force, 0)
+	return tok, err
+}
+
+func (c *Client) tenantTokenGen(ctx context.Context, force bool, failedGen uint64) (string, uint64, error) {
+	var waited bool
+	var seenGen uint64
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", 0, err
+		}
+		c.mu.Lock()
+		if force && failedGen > 0 && c.generation > failedGen {
+			// Another caller already rotated past the invalidated token generation.
+			force = false
+		}
+		if waited && c.generation != seenGen {
+			// The in-flight refresh we waited on succeeded.
+			force = false
+		}
+		if pending := c.refresh; pending != nil {
+			waited = true
+			seenGen = c.generation
+			c.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return "", 0, ctx.Err()
+			case <-pending:
+				continue
+			}
+		}
+		if !force && c.token != "" && c.nowTime().Before(c.expires) {
+			tok, gen := c.token, c.generation
+			c.mu.Unlock()
+			return tok, gen, nil
+		}
+		pending := make(chan struct{})
+		c.refresh = pending
+		c.mu.Unlock()
+
+		var (
+			tok       string
+			ttl       time.Duration
+			err       error
+			gen       uint64
+			completed bool
+		)
+		func() {
+			defer func() {
+				c.mu.Lock()
+				if completed && err == nil && tok != "" {
+					c.token = tok
+					c.expires = c.nowTime().Add(ttl)
+					c.generation++
+					gen = c.generation
+				}
+				c.refresh = nil
+				close(pending)
+				c.mu.Unlock()
+			}()
+			tok, ttl, err = c.fetchTenantToken(ctx)
+			completed = true
+		}()
+		return tok, gen, err
+	}
+}
+
+func (c *Client) fetchTenantToken(ctx context.Context) (string, time.Duration, error) {
 	body, _ := json.Marshal(map[string]string{
 		"app_id":     c.appID,
 		"app_secret": c.appSecret,
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.domain+"/open-apis/auth/v3/tenant_access_token/internal", bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", 0, redactFeishuError(err, c.appSecret)
 	}
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", err
+		return "", 0, redactFeishuError(err, c.appSecret)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return "", fmt.Errorf("feishu token: HTTP %d: %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+		return "", 0, fmt.Errorf("feishu token: HTTP %d: %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 
 	var out struct {
@@ -130,18 +257,12 @@ func (c *Client) tenantToken(ctx context.Context, force bool) (string, error) {
 		Expire int    `json:"expire"`
 	}
 	if err := decodeJSON(resp.Body, &out); err != nil {
-		return "", fmt.Errorf("feishu token: HTTP %d: %w", resp.StatusCode, err)
+		return "", 0, fmt.Errorf("feishu token: HTTP %d: %w", resp.StatusCode, err)
 	}
 	if out.Code != 0 || out.Token == "" {
-		return "", &APIError{Op: "tenant_token", Code: out.Code, Msg: out.Msg}
+		return "", 0, redactFeishuError(&APIError{Op: "tenant_token", Code: out.Code, Msg: out.Msg}, c.appSecret)
 	}
-
-	ttl := time.Duration(max(out.Expire-300, 60)) * time.Second
-	c.mu.Lock()
-	c.token = out.Token
-	c.expires = time.Now().Add(ttl)
-	c.mu.Unlock()
-	return out.Token, nil
+	return out.Token, tokenTTL(out.Expire), nil
 }
 
 func (c *Client) call(ctx context.Context, op, method, path string, in, out any) error {
@@ -165,11 +286,12 @@ func (c *Client) callWithToken(ctx context.Context, explicitToken, op, method, p
 		}
 	}
 
+	var lastGen uint64
 	for attempt := 0; attempt < 2; attempt++ {
 		tok := explicitToken
 		if tok == "" {
 			var err error
-			tok, err = c.tenantToken(ctx, attempt > 0)
+			tok, lastGen, err = c.tenantTokenGen(ctx, attempt > 0, lastGen)
 			if err != nil {
 				return err
 			}
@@ -181,7 +303,7 @@ func (c *Client) callWithToken(ctx context.Context, explicitToken, op, method, p
 		}
 		req, err := http.NewRequestWithContext(ctx, method, c.domain+path, bodyReader)
 		if err != nil {
-			return err
+			return redactFeishuError(err, c.appSecret, tok)
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
 		if len(payload) > 0 {
@@ -189,12 +311,12 @@ func (c *Client) callWithToken(ctx context.Context, explicitToken, op, method, p
 		}
 		resp, err := c.http.Do(req)
 		if err != nil {
-			return err
+			return redactFeishuError(err, c.appSecret, tok)
 		}
 		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
 		resp.Body.Close()
 		if readErr != nil {
-			return readErr
+			return redactFeishuError(readErr, c.appSecret, tok)
 		}
 		if len(raw) > responseLimit {
 			return fmt.Errorf("feishu %s: response exceeded %d bytes", op, responseLimit)
@@ -217,7 +339,7 @@ func (c *Client) callWithToken(ctx context.Context, explicitToken, op, method, p
 			if explicitToken == "" && attempt == 0 && (env.Code == 99991663 || env.Code == 99991664 || env.Code == 99991661) {
 				continue
 			}
-			return &APIError{Op: op, Code: env.Code, Msg: env.Msg}
+			return redactFeishuError(&APIError{Op: op, Code: env.Code, Msg: env.Msg}, c.appSecret, tok)
 		}
 		if out != nil {
 			target := env.Data

@@ -40,22 +40,35 @@ type Conn struct {
 	handler Handler
 	logf    func(string, ...any)
 
-	mu    sync.Mutex
-	state ConnState
-	ping  time.Duration
-	parts map[string]*partialFrame
+	mu           sync.Mutex
+	state        ConnState
+	ping         time.Duration
+	parts        map[string]*partialFrame
+	partialBytes int
+	now          func() time.Time
 }
 
 type partialFrame struct {
-	bufs [][]byte
-	at   time.Time
+	bufs      [][]byte
+	bytes     int
+	at        time.Time
+	createdAt time.Time
 }
 
 const (
-	defaultPingInterval = 2 * time.Minute
-	pongGrace           = 5 * time.Second
-	minReconnectBackoff = 2 * time.Second
-	maxReconnectBackoff = time.Minute
+	defaultPingInterval  = 2 * time.Minute
+	minPingInterval      = 5 * time.Second
+	maxPingInterval      = 10 * time.Minute
+	pongGrace            = 5 * time.Second
+	minReconnectBackoff  = 2 * time.Second
+	maxReconnectBackoff  = time.Minute
+	partialIdleTTL       = 30 * time.Second
+	partialMaxAge        = 2 * time.Minute
+	maxPartialParts      = 256
+	maxCombinedBytes     = 16 << 20
+	maxPartialTotalBytes = 32 << 20
+	maxPartialMessages   = 64
+	maxConcurrentFrames  = 64
 )
 
 // NewConn creates a long-connection runner for api.
@@ -69,7 +82,15 @@ func NewConn(api *Client, handler Handler, logf func(string, ...any)) *Conn {
 		logf:    logf,
 		ping:    defaultPingInterval,
 		parts:   map[string]*partialFrame{},
+		now:     time.Now,
 	}
+}
+
+func (c *Conn) nowTime() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 // State returns a snapshot of the current connection state.
@@ -122,15 +143,18 @@ func (c *Conn) fetchEndpoint(ctx context.Context) (string, *wsClientConfig, erro
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.api.domain+"/callback/ws/endpoint", bytes.NewReader(body))
 	if err != nil {
-		return "", nil, err
+		return "", nil, redactFeishuError(err, c.api.appSecret)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("locale", "zh")
 	resp, err := c.api.http.Do(req)
 	if err != nil {
-		return "", nil, err
+		return "", nil, redactFeishuError(err, c.api.appSecret)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return "", nil, fmt.Errorf("endpoint HTTP %d: %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+	}
 
 	var out struct {
 		Code int    `json:"code"`
@@ -143,16 +167,62 @@ func (c *Conn) fetchEndpoint(ctx context.Context) (string, *wsClientConfig, erro
 	if err := decodeJSON(resp.Body, &out); err != nil {
 		return "", nil, fmt.Errorf("endpoint HTTP %d: %w", resp.StatusCode, err)
 	}
-	if out.Code != 0 || out.Data == nil || out.Data.URL == "" {
-		return "", nil, &APIError{Op: "ws_endpoint", Code: out.Code, Msg: out.Msg}
+	if out.Code != 0 {
+		return "", nil, redactFeishuError(&APIError{Op: "ws_endpoint", Code: out.Code, Msg: out.Msg}, c.api.appSecret)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", nil, fmt.Errorf("endpoint HTTP %d: %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+	}
+	if out.Data == nil || out.Data.URL == "" {
+		return "", nil, redactFeishuError(&APIError{Op: "ws_endpoint", Code: out.Code, Msg: out.Msg}, c.api.appSecret)
 	}
 	return out.Data.URL, out.Data.ClientConfig, nil
+}
+
+func validateWSEndpoint(apiDomain, rawURL string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "wss" && u.Scheme != "ws") || u.Hostname() == "" {
+		return nil, errors.New("feishu ws: invalid endpoint url")
+	}
+	apiURL, err := url.Parse(strings.TrimSpace(apiDomain))
+	if err != nil || apiURL.Hostname() == "" {
+		return nil, errors.New("feishu ws: invalid api domain")
+	}
+	wsHost := strings.ToLower(u.Hostname())
+	apiHost := strings.ToLower(apiURL.Hostname())
+	if strings.EqualFold(apiURL.Scheme, "https") {
+		if u.Scheme != "wss" {
+			return nil, errors.New("feishu ws: refusing plaintext ws downgrade from https origin")
+		}
+		if !allowedWSHostForHTTPS(apiDomain, apiHost, wsHost) {
+			return nil, fmt.Errorf("feishu ws: refusing endpoint host %q outside %q", wsHost, apiHost)
+		}
+		return u, nil
+	}
+	if wsHost != apiHost {
+		return nil, fmt.Errorf("feishu ws: refusing cross-host endpoint %q for %q", wsHost, apiHost)
+	}
+	return u, nil
+}
+
+func allowedWSHostForHTTPS(apiDomain, apiHost, wsHost string) bool {
+	switch apiDomain {
+	case DomainFeishu, DomainLark:
+		cloud := strings.TrimPrefix(apiHost, "open.")
+		return hostMatchesDomain(wsHost, cloud)
+	default:
+		return hostMatchesDomain(wsHost, apiHost)
+	}
+}
+
+func hostMatchesDomain(host, domain string) bool {
+	return host == domain || strings.HasSuffix(host, "."+domain)
 }
 
 func (c *Conn) pingEvery() time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.ping <= 0 {
+	if c.ping < minPingInterval || c.ping > maxPingInterval {
 		return defaultPingInterval
 	}
 	return c.ping
@@ -162,8 +232,16 @@ func (c *Conn) setPing(cfg *wsClientConfig) {
 	if cfg == nil || cfg.PingInterval <= 0 {
 		return
 	}
+	minSec := int(minPingInterval / time.Second)
+	maxSec := int(maxPingInterval / time.Second)
+	sec := cfg.PingInterval
+	if sec < minSec {
+		sec = minSec
+	} else if sec > maxSec {
+		sec = maxSec
+	}
 	c.mu.Lock()
-	c.ping = time.Duration(cfg.PingInterval) * time.Second
+	c.ping = time.Duration(sec) * time.Second
 	c.mu.Unlock()
 }
 
@@ -176,14 +254,14 @@ func (c *Conn) runOnce(ctx context.Context) error {
 	}
 	c.setPing(cfg)
 
-	u, err := url.Parse(rawURL)
-	if err != nil || (u.Scheme != "wss" && u.Scheme != "ws") {
-		return errors.New("feishu ws: invalid endpoint url")
+	u, err := validateWSEndpoint(c.api.domain, rawURL)
+	if err != nil {
+		return err
 	}
 	serviceID, _ := strconv.ParseInt(u.Query().Get("service_id"), 10, 32)
 
 	dctx, dcancel := context.WithTimeout(ctx, 15*time.Second)
-	ws, resp, err := websocket.Dial(dctx, rawURL, &websocket.DialOptions{HTTPClient: c.api.http})
+	ws, resp, err := websocket.Dial(dctx, u.String(), &websocket.DialOptions{HTTPClient: c.api.http})
 	dcancel()
 	if err != nil {
 		if resp != nil && resp.Header.Get("Handshake-Status") != "" {
@@ -191,13 +269,22 @@ func (c *Conn) runOnce(ctx context.Context) error {
 		}
 		return fmt.Errorf("dial: %w", err)
 	}
+	defer func() {
+		c.mu.Lock()
+		c.state.Connected = false
+		c.state.Since = c.nowTime()
+		c.mu.Unlock()
+	}()
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	defer ws.CloseNow()
-	ws.SetReadLimit(16 << 20)
+	ws.SetReadLimit(maxCombinedBytes)
 
 	c.mu.Lock()
 	clear(c.parts)
+	c.partialBytes = 0
 	c.state.Connected = true
-	c.state.Since = time.Now()
+	c.state.Since = c.nowTime()
 	c.state.Error = ""
 	c.mu.Unlock()
 	c.logf("feishu-bots [%s]: ws connected", c.api.AppID())
@@ -214,7 +301,9 @@ func (c *Conn) runOnce(ctx context.Context) error {
 		return ws.Write(wctx, websocket.MessageBinary, f.Marshal())
 	}
 
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		for {
 			ping := &Frame{
 				Service: int32(serviceID),
@@ -236,6 +325,7 @@ func (c *Conn) runOnce(ctx context.Context) error {
 		}
 	}()
 
+	frameSem := make(chan struct{}, maxConcurrentFrames)
 	for {
 		rctx, rcancel := context.WithTimeout(cctx, 2*c.pingEvery()+pongGrace)
 		typ, data, err := ws.Read(rctx)
@@ -262,7 +352,17 @@ func (c *Conn) runOnce(ctx context.Context) error {
 				}
 			}
 		case FrameData:
-			go c.handleDataFrame(cctx, f, writeFrame)
+			select {
+			case frameSem <- struct{}{}:
+				wg.Add(1)
+				go func(frame *Frame) {
+					defer wg.Done()
+					defer func() { <-frameSem }()
+					c.handleDataFrame(cctx, frame, writeFrame)
+				}(f)
+			case <-cctx.Done():
+				return errors.New("connection closed")
+			}
 		}
 	}
 }
@@ -333,40 +433,83 @@ func (c *Conn) handleDataFrame(ctx context.Context, f *Frame, writeFrame func(*F
 }
 
 func (c *Conn) combineParts(msgID string, sum, seq int, part []byte) []byte {
-	if msgID == "" || sum <= 1 || sum > 256 || seq < 0 || seq >= sum {
+	if msgID == "" || sum <= 1 || sum > maxPartialParts || seq < 0 || seq >= sum {
 		return nil
 	}
+	now := c.nowTime()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	p := c.parts[msgID]
-	if p == nil || len(p.bufs) != sum {
-		p = &partialFrame{bufs: make([][]byte, sum)}
-		c.parts[msgID] = p
+
+	if p := c.parts[msgID]; p != nil && now.Sub(p.createdAt) > partialMaxAge {
+		c.dropPartialLocked(msgID)
+		return nil
 	}
-	p.bufs[seq] = append([]byte(nil), part...)
-	p.at = time.Now()
-	total := 0
+	for k, q := range c.parts {
+		if k != msgID && (now.Sub(q.at) > partialIdleTTL || now.Sub(q.createdAt) > partialMaxAge) {
+			c.dropPartialLocked(k)
+		}
+	}
+
+	if part == nil {
+		part = []byte{}
+	}
+	p := c.parts[msgID]
+	messageBytes := len(part)
+	if p != nil && len(p.bufs) == sum {
+		messageBytes = p.bytes - len(p.bufs[seq]) + len(part)
+	}
+	totalBytes := c.partialBytes + messageBytes
+	if p == nil {
+		totalBytes += len(msgID)
+	} else {
+		totalBytes -= p.bytes
+	}
+	if messageBytes > maxCombinedBytes {
+		c.dropPartialLocked(msgID)
+		return nil
+	}
+	if totalBytes > maxPartialTotalBytes || (p == nil && len(c.parts) >= maxPartialMessages) {
+		return nil
+	}
+
+	if p == nil {
+		p = &partialFrame{bufs: make([][]byte, sum), createdAt: now}
+		c.parts[msgID] = p
+	} else if len(p.bufs) != sum {
+		p.bufs = make([][]byte, sum)
+	}
+	p.bufs[seq] = append([]byte{}, part...)
+	p.bytes = messageBytes
+	p.at = now
+	c.partialBytes = totalBytes
+
 	for _, b := range p.bufs {
 		if b == nil {
 			return nil
 		}
-		total += len(b)
 	}
-	delete(c.parts, msgID)
-	combined := make([]byte, 0, total)
+	combined := make([]byte, 0, p.bytes)
 	for _, b := range p.bufs {
 		combined = append(combined, b...)
 	}
+	c.dropPartialLocked(msgID)
 	return combined
 }
 
+func (c *Conn) dropPartialLocked(msgID string) {
+	if p := c.parts[msgID]; p != nil {
+		c.partialBytes -= p.bytes + len(msgID)
+		delete(c.parts, msgID)
+	}
+}
+
 func (c *Conn) sweepParts() {
-	cutoff := time.Now().Add(-30 * time.Second)
+	now := c.nowTime()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for id, p := range c.parts {
-		if p.at.Before(cutoff) {
-			delete(c.parts, id)
+		if now.Sub(p.at) > partialIdleTTL || now.Sub(p.createdAt) > partialMaxAge {
+			c.dropPartialLocked(id)
 		}
 	}
 }

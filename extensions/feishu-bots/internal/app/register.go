@@ -56,7 +56,8 @@ func (s *Service) acquireRegGate(ctx context.Context, botID string) (func(), err
 // StartRegistration begins a Feishu/Lark device-code app registration for an existing bot config,
 // persists the sealed PendingRegistration, and launches background polling.
 func (s *Service) StartRegistration(ctx context.Context, opts RegisterStartOpts) (store.PendingRegistration, error) {
-	if s.store == nil {
+	st, _, _ := s.snapshotDeps()
+	if st == nil {
 		return store.PendingRegistration{}, errors.New("feishu-bots: store not initialized")
 	}
 	botID := strings.TrimSpace(opts.BotID)
@@ -70,7 +71,7 @@ func (s *Service) StartRegistration(ctx context.Context, opts RegisterStartOpts)
 	}
 	defer release()
 
-	cfg, ok := s.store.GetBot(botID)
+	cfg, ok := st.GetBot(botID)
 	if !ok {
 		return store.PendingRegistration{}, fmt.Errorf("bot %q not found", botID)
 	}
@@ -123,7 +124,7 @@ func (s *Service) StartRegistration(ctx context.Context, opts RegisterStartOpts)
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
-	saved, err := s.store.SaveRegistration(reg)
+	saved, err := st.SaveRegistration(reg)
 	if err != nil {
 		return store.PendingRegistration{}, err
 	}
@@ -134,7 +135,8 @@ func (s *Service) StartRegistration(ctx context.Context, opts RegisterStartOpts)
 // PollRegistrationOnce advances a bot's pending registration by one poll (or finishes
 // writing credentials if they were already obtained and a previous finish attempt failed).
 func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store.PendingRegistration, bool, error) {
-	if s.store == nil {
+	st, _, _ := s.snapshotDeps()
+	if st == nil {
 		return store.PendingRegistration{}, false, errors.New("feishu-bots: store not initialized")
 	}
 	botID = strings.TrimSpace(botID)
@@ -148,7 +150,7 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 	}
 	defer release()
 
-	reg, ok := s.store.GetRegistration(botID)
+	reg, ok := st.GetRegistration(botID)
 	if !ok {
 		return store.PendingRegistration{}, false, nil
 	}
@@ -159,12 +161,12 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 	if err := s.ensureKeyRing(ctx); err != nil {
 		s.logf("feishu-bots: registration keyring warning (%s): %v", botID, err)
 	}
-	if secErr := s.store.RegistrationSecretError(botID); secErr != "" {
+	if secErr := st.RegistrationSecretError(botID); secErr != "" {
 		reg.Status = store.RegStatusFailed
 		reg.LastError = "注册凭据解密失败：" + secErr
 		reg.DeviceCode = ""
 		reg.AppSecret = ""
-		saved, _ := s.store.SaveRegistration(reg)
+		saved, _ := st.SaveRegistration(reg)
 		s.stopRegistrationPoller(botID)
 		return saved.Redacted(), true, nil
 	}
@@ -176,7 +178,7 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 	// If credentials were already obtained on a prior poll (for example, a restart or
 	// transient save failure happened mid-finish), retry finishing without creating another app.
 	if reg.AppID != "" && reg.AppSecret != "" {
-		done, ferr := s.finishRegistration(ctx, reg)
+		done, ferr := s.finishRegistration(ctx, st, reg)
 		return done.Redacted(), true, ferr
 	}
 
@@ -185,7 +187,7 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 		reg.LastError = "飞书授权已过期，请重新发起一键创建。"
 		reg.DeviceCode = ""
 		reg.AppSecret = ""
-		saved, _ := s.store.SaveRegistration(reg)
+		saved, _ := st.SaveRegistration(reg)
 		s.stopRegistrationPoller(botID)
 		return saved.Redacted(), true, nil
 	}
@@ -193,7 +195,7 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 	if strings.TrimSpace(reg.DeviceCode) == "" {
 		reg.Status = store.RegStatusFailed
 		reg.LastError = "缺少设备码，请重新发起一键创建。"
-		saved, _ := s.store.SaveRegistration(reg)
+		saved, _ := st.SaveRegistration(reg)
 		s.stopRegistrationPoller(botID)
 		return saved.Redacted(), true, nil
 	}
@@ -205,7 +207,7 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 		}
 		// Transient network error: keep pending so the next poll retries.
 		reg.LastError = "轮询网络异常：" + err.Error()
-		saved, _ := s.store.SaveRegistration(reg)
+		saved, _ := st.SaveRegistration(reg)
 		return saved.Redacted(), true, nil
 	}
 
@@ -222,12 +224,12 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 		reg.LastError = ""
 		// Persist obtained credentials (sealed) before applying to BotConfig so a crash
 		// or failed write can retry cleanly without creating a duplicate Feishu app.
-		if saved, serr := s.store.SaveRegistration(reg); serr == nil {
+		if saved, serr := st.SaveRegistration(reg); serr == nil {
 			reg = saved
 		} else {
 			return reg.Redacted(), true, serr
 		}
-		done, ferr := s.finishRegistration(ctx, reg)
+		done, ferr := s.finishRegistration(ctx, st, reg)
 		return done.Redacted(), true, ferr
 
 	case feishu.PollPending:
@@ -235,12 +237,12 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 		// pending (or empty credentials), switch region immediately and keep polling.
 		if switchRegistrationRegion(&reg, ticket.TenantBrand) {
 			reg.LastError = ""
-			saved, _ := s.store.SaveRegistration(reg)
+			saved, _ := st.SaveRegistration(reg)
 			return saved.Redacted(), true, nil
 		}
 		if reg.LastError != "" {
 			reg.LastError = ""
-			saved, _ := s.store.SaveRegistration(reg)
+			saved, _ := st.SaveRegistration(reg)
 			return saved.Redacted(), true, nil
 		}
 		return reg.Redacted(), true, nil
@@ -252,7 +254,7 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 		reg.IntervalSec += slowDownIncrement
 		switchRegistrationRegion(&reg, ticket.TenantBrand)
 		reg.LastError = ""
-		saved, _ := s.store.SaveRegistration(reg)
+		saved, _ := st.SaveRegistration(reg)
 		return saved.Redacted(), true, nil
 
 	case feishu.PollExpired:
@@ -260,7 +262,7 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 		reg.LastError = "飞书侧授权码已过期，请重新发起一键创建。"
 		reg.DeviceCode = ""
 		reg.AppSecret = ""
-		saved, _ := s.store.SaveRegistration(reg)
+		saved, _ := st.SaveRegistration(reg)
 		s.stopRegistrationPoller(botID)
 		return saved.Redacted(), true, nil
 
@@ -269,7 +271,7 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 		reg.LastError = "已在飞书端拒绝授权，如需绑定请重新发起。"
 		reg.DeviceCode = ""
 		reg.AppSecret = ""
-		saved, _ := s.store.SaveRegistration(reg)
+		saved, _ := st.SaveRegistration(reg)
 		s.stopRegistrationPoller(botID)
 		return saved.Redacted(), true, nil
 
@@ -279,7 +281,7 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 		reg.LastError = firstNonEmpty(ticket.ErrorDescription, "授权码无效（invalid_grant），请重新发起一键创建。")
 		reg.DeviceCode = ""
 		reg.AppSecret = ""
-		saved, _ := s.store.SaveRegistration(reg)
+		saved, _ := st.SaveRegistration(reg)
 		s.stopRegistrationPoller(botID)
 		return saved.Redacted(), true, nil
 
@@ -287,14 +289,14 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 		// Unrecognized error: if tenant_brand indicates the other cloud, switch region and keep polling.
 		if switchRegistrationRegion(&reg, ticket.TenantBrand) {
 			reg.LastError = ""
-			saved, _ := s.store.SaveRegistration(reg)
+			saved, _ := st.SaveRegistration(reg)
 			return saved.Redacted(), true, nil
 		}
 		reg.Status = store.RegStatusFailed
 		reg.LastError = firstNonEmpty(ticket.ErrorDescription, ticket.Error, "飞书返回未知授权状态，请重新发起。")
 		reg.DeviceCode = ""
 		reg.AppSecret = ""
-		saved, _ := s.store.SaveRegistration(reg)
+		saved, _ := st.SaveRegistration(reg)
 		s.stopRegistrationPoller(botID)
 		return saved.Redacted(), true, nil
 	}
@@ -312,10 +314,10 @@ func switchRegistrationRegion(reg *store.PendingRegistration, tenantBrand string
 	return true
 }
 
-func (s *Service) finishRegistration(ctx context.Context, reg store.PendingRegistration) (store.PendingRegistration, error) {
-	cfg, ok := s.store.GetBot(reg.BotID)
+func (s *Service) finishRegistration(ctx context.Context, st *store.Store, reg store.PendingRegistration) (store.PendingRegistration, error) {
+	cfg, ok := st.GetBot(reg.BotID)
 	if !ok {
-		cfg = s.store.GetSettings().NewBotConfig(reg.BotID, true)
+		cfg = st.GetSettings().NewBotConfig(reg.BotID, true)
 		cfg.Name = reg.BotID
 	}
 	cfg.AppID = reg.AppID
@@ -329,10 +331,10 @@ func (s *Service) finishRegistration(ctx context.Context, reg store.PendingRegis
 		cfg.Meeting.AcceptInvites = true
 	}
 
-	if _, err := s.store.UpsertBot(cfg); err != nil {
+	if _, err := st.UpsertBot(cfg); err != nil {
 		// Keep reg.Status = pending with sealed AppID/AppSecret intact so next poll retries cleanly.
 		reg.LastError = "写入机器人配置失败（将自动重试）：" + err.Error()
-		saved, _ := s.store.SaveRegistration(reg)
+		saved, _ := st.SaveRegistration(reg)
 		return saved, err
 	}
 
@@ -358,7 +360,7 @@ func (s *Service) finishRegistration(ctx context.Context, reg store.PendingRegis
 	reg.ConfigureNote = rep.Note
 	reg.DeviceCode = ""
 	reg.AppSecret = ""
-	saved, err := s.store.SaveRegistration(reg)
+	saved, err := st.SaveRegistration(reg)
 	s.stopRegistrationPoller(reg.BotID)
 	if err != nil {
 		return reg, err
@@ -368,7 +370,8 @@ func (s *Service) finishRegistration(ctx context.Context, reg store.PendingRegis
 
 // CancelRegistration stops background polling and removes the pending registration for botID.
 func (s *Service) CancelRegistration(ctx context.Context, botID string) (bool, error) {
-	if s.store == nil {
+	st, _, _ := s.snapshotDeps()
+	if st == nil {
 		return false, errors.New("feishu-bots: store not initialized")
 	}
 	botID = strings.TrimSpace(botID)
@@ -382,16 +385,17 @@ func (s *Service) CancelRegistration(ctx context.Context, botID string) (bool, e
 	defer release()
 
 	s.stopRegistrationPoller(botID)
-	return s.store.DeleteRegistration(botID)
+	return st.DeleteRegistration(botID)
 }
 
 // resumePendingRegistrations restarts background pollers for all unexpired pending registrations on startup.
 func (s *Service) resumePendingRegistrations() {
-	if s.store == nil {
+	st, _, _ := s.snapshotDeps()
+	if st == nil {
 		return
 	}
 	now := s.now()
-	for _, reg := range s.store.ListRegistrations() {
+	for _, reg := range st.ListRegistrations() {
 		if reg.Status != store.RegStatusPending {
 			continue
 		}
@@ -400,7 +404,7 @@ func (s *Service) resumePendingRegistrations() {
 			reg.LastError = "飞书授权已过期，请重新发起一键创建。"
 			reg.DeviceCode = ""
 			reg.AppSecret = ""
-			_, _ = s.store.SaveRegistration(reg)
+			_, _ = st.SaveRegistration(reg)
 			continue
 		}
 		s.startRegistrationPoller(reg.BotID)
@@ -414,38 +418,45 @@ func (s *Service) startRegistrationPoller(botID string) {
 		s.mu.Unlock()
 		return
 	}
-	if prev, ok := s.regPollers[botID]; ok {
-		prev()
+	if prev, ok := s.regPollers[botID]; ok && prev != nil {
+		prev.cancel()
 	}
 	pctx, cancel := context.WithCancel(baseCtx)
-	s.regPollers[botID] = cancel
+	handle := &pollerHandle{cancel: cancel}
+	s.regPollers[botID] = handle
 	s.mu.Unlock()
 
-	go s.runRegistrationPoller(pctx, botID)
+	go s.runRegistrationPoller(pctx, botID, handle)
 }
 
 func (s *Service) stopRegistrationPoller(botID string) {
 	s.mu.Lock()
-	if cancel, ok := s.regPollers[botID]; ok {
-		cancel()
+	if handle, ok := s.regPollers[botID]; ok {
+		if handle != nil {
+			handle.cancel()
+		}
 		delete(s.regPollers, botID)
 	}
 	s.mu.Unlock()
 }
 
-func (s *Service) runRegistrationPoller(ctx context.Context, botID string) {
+func (s *Service) runRegistrationPoller(ctx context.Context, botID string, handle *pollerHandle) {
 	defer func() {
+		handle.cancel()
 		s.mu.Lock()
-		// Clean up map entry only if ctx was already canceled or finished.
-		if ctx.Err() != nil {
+		if s.regPollers[botID] == handle {
 			delete(s.regPollers, botID)
 		}
 		s.mu.Unlock()
 	}()
 
 	for {
+		st, _, _ := s.snapshotDeps()
+		if st == nil {
+			return
+		}
 		interval := defaultRegInterval
-		if reg, ok := s.store.GetRegistration(botID); ok {
+		if reg, ok := st.GetRegistration(botID); ok {
 			if reg.Status != store.RegStatusPending {
 				return
 			}

@@ -346,6 +346,18 @@ func (c *Client) NotifyOwner(ctx context.Context, title, body string) error {
 	}, nil)
 }
 
+const (
+	hubResponseLimit     = 4 << 20
+	maxHubErrorBodyRunes = 512
+)
+
+func (c *Client) redactToken(s string) string {
+	if c.token != "" {
+		return strings.ReplaceAll(s, c.token, "[REDACTED]")
+	}
+	return s
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) error {
 	var bodyReader io.Reader
 	if in != nil {
@@ -367,15 +379,25 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		if c.token != "" && strings.Contains(err.Error(), c.token) {
+			return errors.New(c.redactToken(err.Error()))
+		}
 		return err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, hubResponseLimit+1))
 	if err != nil {
 		return err
 	}
+	if len(raw) > hubResponseLimit {
+		return fmt.Errorf("hub %s %s: response exceeded %d bytes", method, path, hubResponseLimit)
+	}
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("hub %s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(raw)))
+		snippet := c.redactToken(strings.TrimSpace(string(raw)))
+		if runes := []rune(snippet); len(runes) > maxHubErrorBodyRunes {
+			snippet = strings.TrimSpace(string(runes[:maxHubErrorBodyRunes])) + "…"
+		}
+		return fmt.Errorf("hub %s %s: HTTP %d: %s", method, path, resp.StatusCode, snippet)
 	}
 	if out != nil && len(raw) > 0 {
 		return json.Unmarshal(raw, out)
