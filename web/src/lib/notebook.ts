@@ -61,11 +61,30 @@ const V3_MIME: ReadonlyArray<readonly [string, string]> = [
   ["text", "text/plain"],
 ];
 
+function decodeV3Json(raw: unknown): { ok: true; value: unknown } | { ok: false } {
+  if (raw == null) return { ok: false };
+  if (typeof raw === "string" || (Array.isArray(raw) && raw.length > 0 && raw.every((x): x is string => typeof x === "string"))) {
+    const text = Array.isArray(raw) ? raw.join("") : raw;
+    if (!text.trim()) return { ok: false };
+    try {
+      return { ok: true, value: JSON.parse(text) };
+    } catch {
+      return { ok: false };
+    }
+  }
+  return { ok: true, value: raw };
+}
+
 function v3RichData(o: Json): Json {
   const data: Json = { ...o };
   for (const [short, mime] of V3_MIME) {
     if (!Object.hasOwn(data, mime) && Object.hasOwn(o, short) && o[short] !== undefined) {
-      data[mime] = o[short];
+      if (short === "json") {
+        const decoded = decodeV3Json(o[short]);
+        if (decoded.ok) data[mime] = decoded.value;
+      } else {
+        data[mime] = o[short];
+      }
     }
   }
   return data;

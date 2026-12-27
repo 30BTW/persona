@@ -212,6 +212,45 @@ describe("parseNotebook", () => {
     ]);
   });
 
+  it("decodes JSON-encoded string and multiline-array nbformat 3 json outputs without double-encoding", () => {
+    const parsed = parseNotebook(
+      JSON.stringify({
+        nbformat: 3,
+        nbformat_minor: 0,
+        worksheets: [
+          {
+            cells: [
+              {
+                cell_type: "code",
+                input: "",
+                outputs: [
+                  { output_type: "pyout", json: '{"ok":true,"n":2}' },
+                  { output_type: "display_data", json: ['{\n', '  "items": [1, 2]\n', '}'] },
+                  { output_type: "display_data", json: "null" },
+                  { output_type: "display_data", json: '"hello"' },
+                  { output_type: "display_data", json: "   ", text: "after-blank-json" },
+                  { output_type: "display_data", json: null, text: "after-null-json" },
+                  { output_type: "display_data", json: "{broken", text: "after-invalid-json" },
+                  { output_type: "display_data", json: { already: "decoded" } },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(parsed.cells[0].outputs).toEqual([
+      { kind: "json", text: '{\n  "ok": true,\n  "n": 2\n}' },
+      { kind: "json", text: '{\n  "items": [\n    1,\n    2\n  ]\n}' },
+      { kind: "json", text: "null" },
+      { kind: "json", text: '"hello"' },
+      { kind: "text", text: "after-blank-json" },
+      { kind: "text", text: "after-null-json" },
+      { kind: "text", text: "after-invalid-json" },
+      { kind: "json", text: '{\n  "already": "decoded"\n}' },
+    ]);
+  });
+
   it("falls through whitespace-only text/html and text/markdown outputs to populated representations", () => {
     const [cell] = parseNotebook(
       nb([
