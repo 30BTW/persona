@@ -3,7 +3,9 @@ package probe
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"html"
 	"io"
 	"os"
 	"os/exec"
@@ -79,9 +81,15 @@ func (t *ServiceTailBuffer) Write(p []byte) (int, error) {
 	if n == 0 {
 		return 0, nil
 	}
-	if n >= t.limit {
-		t.buf = append(t.buf[:0], p[n-t.limit:]...)
+	if t.limit <= 0 {
 		t.truncated = true
+		return n, nil
+	}
+	if n >= t.limit {
+		if len(t.buf) > 0 || n > t.limit {
+			t.truncated = true
+		}
+		t.buf = append(t.buf[:0], p[n-t.limit:]...)
 		return n, nil
 	}
 	if len(t.buf)+n > t.limit {
@@ -412,6 +420,18 @@ func parseLaunchdList(output string, userLabels map[string]bool) []proto.Machine
 
 var plistLogPathRe = lazyre.New(`(?s)<key>(?:StandardErrorPath|StandardOutPath)</key>\s*<string>([^<]+)</string>`)
 
+func isSafeLaunchdLogPath(p string) bool {
+	if p == "" || strings.ContainsRune(p, 0) || !filepath.IsAbs(p) {
+		return false
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(p), "/") {
+		if seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *machineServiceRunner) launchdLogs(ctx context.Context, label proto.ServiceID, lines int) (proto.MachineServiceLogsResult, error) {
 	rawLabel := label.String()
 	res := proto.MachineServiceLogsResult{
@@ -424,13 +444,14 @@ func (r *machineServiceRunner) launchdLogs(ctx context.Context, label proto.Serv
 		plistPath := filepath.Join(r.home, "Library", "LaunchAgents", rawLabel+".plist")
 		if plistBytes, err := r.readFile(plistPath); err == nil {
 			for _, m := range plistLogPathRe.FindAllStringSubmatch(string(plistBytes), -1) {
-				logPath := strings.TrimSpace(m[1])
-				if logPath == "" || strings.Contains(logPath, "..") {
+				logPath := strings.TrimSpace(html.UnescapeString(m[1]))
+				if !isSafeLaunchdLogPath(logPath) {
 					continue
 				}
 				if data, trunc, rerr := readTailFile(logPath, proto.ServiceLogsMaxBytes); rerr == nil {
 					res.Source = "file"
-					res.Content, res.Truncated = trimLogLines(string(data), lines, trunc)
+					content, byteTrimmed := trimLogBytes(data, trunc)
+					res.Content, res.Truncated = trimLogLines(content, lines, byteTrimmed)
 					return res, nil
 				}
 			}
@@ -487,8 +508,8 @@ func (r *machineServiceRunner) listDocker(ctx context.Context) (proto.ServiceMan
 func parseDockerContainers(output string) []proto.MachineServiceItem {
 	var items []proto.MachineServiceItem
 	for _, rawLine := range strings.Split(output, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" {
+		line := strings.TrimRight(rawLine, "\r")
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
 		parts := strings.Split(line, "\t")
@@ -656,19 +677,39 @@ func sortServiceItems(items []proto.MachineServiceItem) {
 		if ri != rj {
 			return ri < rj
 		}
-		return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name)
+		if li, lj := strings.ToLower(items[i].Name), strings.ToLower(items[j].Name); li != lj {
+			return li < lj
+		}
+		if items[i].Name != items[j].Name {
+			return items[i].Name < items[j].Name
+		}
+		return items[i].ID < items[j].ID
 	})
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		cut = i
+	}
+	return s[:cut]
 }
 
 // FirstErrorLine returns a bounded service manager error for the caller.
 func FirstErrorLine(out []byte, err error) string {
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(strings.ToValidUTF8(string(out), ""), "\n") {
 		line = strings.TrimSpace(line)
 		if line != "" {
-			if len(line) > 200 {
-				return line[:200]
-			}
-			return line
+			return truncateUTF8Bytes(line, 200)
 		}
 	}
 	if err != nil {
@@ -696,6 +737,9 @@ func trimLogLines(content string, maxLines int, truncated bool) (string, bool) {
 	if len(lines) == 1 && lines[0] == "" {
 		return "", truncated
 	}
+	if maxLines <= 0 {
+		return "", true
+	}
 	if len(lines) > maxLines {
 		lines = lines[len(lines)-maxLines:]
 		truncated = true
@@ -704,6 +748,9 @@ func trimLogLines(content string, maxLines int, truncated bool) (string, bool) {
 }
 
 func readTailFile(path string, maxBytes int64) ([]byte, bool, error) {
+	if maxBytes <= 0 {
+		return nil, false, errors.New("maxBytes must be positive")
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, false, err
@@ -713,6 +760,9 @@ func readTailFile(path string, maxBytes int64) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
+	if !info.Mode().IsRegular() {
+		return nil, false, errors.New("not a regular file")
+	}
 	truncated := false
 	size := info.Size()
 	if size > maxBytes {
@@ -721,9 +771,13 @@ func readTailFile(path string, maxBytes int64) ([]byte, bool, error) {
 		}
 		truncated = true
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes))
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return nil, false, err
+	}
+	if int64(len(data)) > maxBytes {
+		data = data[len(data)-int(maxBytes):]
+		truncated = true
 	}
 	return data, truncated, nil
 }
