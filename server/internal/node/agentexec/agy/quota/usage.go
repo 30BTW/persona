@@ -79,12 +79,23 @@ func decodeNativeBucket(raw json.RawMessage) (bucket, bool) {
 	return bucket(b), true
 }
 
-func firstResetTime(primary, fallback any) any {
-	if s, ok := primary.(string); ok && strings.TrimSpace(s) != "" {
-		return s
+func firstNonBlank(primary, fallback string) string {
+	if strings.TrimSpace(primary) != "" {
+		return primary
 	}
-	if s, ok := fallback.(string); ok && strings.TrimSpace(s) != "" {
-		return s
+	return fallback
+}
+
+func firstResetTime(primary, fallback any) any {
+	if s, ok := primary.(string); ok {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			return trimmed
+		}
+	}
+	if s, ok := fallback.(string); ok {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			return trimmed
+		}
 	}
 	return cmp.Or(primary, fallback)
 }
@@ -107,8 +118,12 @@ func decodeCLIBucket(raw json.RawMessage) (bucket, bool) {
 		return bucket{}, false
 	}
 	return bucket{
-		ID: cmp.Or(b.ID, b.BucketID), Window: b.Window, RemainingFraction: cmp.Or(b.RemainingFraction, b.RemainingCamel),
-		ResetTime: firstResetTime(b.ResetTime, b.ResetCamel), ModelID: cmp.Or(b.ModelID, b.ModelCamel), Disabled: b.Disabled,
+		ID:                firstNonBlank(b.ID, b.BucketID),
+		Window:            b.Window,
+		RemainingFraction: cmp.Or(b.RemainingFraction, b.RemainingCamel),
+		ResetTime:         firstResetTime(b.ResetTime, b.ResetCamel),
+		ModelID:           firstNonBlank(b.ModelID, b.ModelCamel),
+		Disabled:          b.Disabled,
 	}, true
 }
 
@@ -138,7 +153,7 @@ func windows(groups []group, decode func(json.RawMessage) (bucket, bool), now ti
 			}
 			var resetsAt *time.Time
 			if value, ok := bucket.ResetTime.(string); ok {
-				if reset, err := time.Parse(time.RFC3339Nano, value); err == nil && reset.After(time.Unix(0, 0)) {
+				if reset, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(value)); err == nil && reset.After(time.Unix(0, 0)) {
 					if !reset.After(now) {
 						continue
 					}
@@ -217,7 +232,7 @@ func ParseCLIUsage(stdout, stderr []byte, exited bool, now time.Time) ([]proto.U
 	}
 	groups := []group{{Buckets: []json.RawMessage(env.Command.Data.Buckets)}}
 	for _, g := range env.Command.Data.Groups {
-		groups = append(groups, group{Name: cmp.Or(g.Name, g.DisplayName), Buckets: []json.RawMessage(g.Buckets)})
+		groups = append(groups, group{Name: firstNonBlank(g.Name, g.DisplayName), Buckets: []json.RawMessage(g.Buckets)})
 	}
 	return windows(groups, decodeCLIBucket, now), CLIStatusRead
 }

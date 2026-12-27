@@ -208,6 +208,92 @@ func TestRapidDecodeCLIBucketResetTimeFallback(t *testing.T) {
 	})
 }
 
+func TestWhitespacePaddedResetTimeAndBlankPrimaryFallbacks(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	future := "2026-12-27T18:00:00Z"
+	past := "2026-12-27T06:00:00Z"
+
+	t.Run("CLI active padded reset_time preserves ResetsAt and elapsed padded reset_time is dropped", func(t *testing.T) {
+		stdout := []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"buckets":[` +
+			`{"id":"  ","bucketId":"gemini-5h","remaining_fraction":0.4,"reset_time":"  ` + future + `\t","model_id":" \n ","modelId":"gemini-4-pro"},` +
+			`{"id":"expired-7d","window":"7d","remaining_fraction":0.1,"reset_time":" ` + past + ` ","model_id":"expired-model"}` +
+			`],"groups":[{"name":"   ","displayName":"Fallback Group","buckets":[` +
+			`{"id":"g1","window":"1d","remaining_fraction":0.25,"resetTime":"\t` + future + ` "}` +
+			`]}]}}}`)
+		wins, status := ParseCLIUsage(stdout, nil, true, now)
+		if status != CLIStatusRead {
+			t.Fatalf("status = %d, want CLIStatusRead", status)
+		}
+		if len(wins) != 2 {
+			t.Fatalf("got %d windows (%+v), want 2 (elapsed padded window must be dropped)", len(wins), wins)
+		}
+		if wins[0].WindowMinutes != 300 || wins[0].Model != "gemini-4-pro" {
+			t.Fatalf("wins[0] = %+v, want 300m model gemini-4-pro", wins[0])
+		}
+		if wins[0].ResetsAt == nil || wins[0].ResetsAt.Format(time.RFC3339) != future {
+			t.Fatalf("wins[0].ResetsAt = %v, want %s", wins[0].ResetsAt, future)
+		}
+		if wins[1].WindowMinutes != 1440 || wins[1].Model != "Fallback Group" {
+			t.Fatalf("wins[1] = %+v, want 1440m model Fallback Group", wins[1])
+		}
+		if wins[1].ResetsAt == nil || wins[1].ResetsAt.Format(time.RFC3339) != future {
+			t.Fatalf("wins[1].ResetsAt = %v, want %s", wins[1].ResetsAt, future)
+		}
+	})
+
+	t.Run("native ParseQuotaWindows trims padded resetTime for both active and elapsed windows", func(t *testing.T) {
+		payload := []byte(`{"response":{"buckets":[` +
+			`{"bucketId":"gemini-5h","remainingFraction":0.5,"resetTime":" ` + future + ` ","modelId":"m-live"},` +
+			`{"bucketId":"gemini-7d","remainingFraction":0.2,"resetTime":"\n ` + past + `\t","modelId":"m-expired"}` +
+			`]}}`)
+		wins := ParseQuotaWindows(payload, now)
+		if len(wins) != 1 {
+			t.Fatalf("got %d windows (%+v), want 1 (expired padded window must be dropped)", len(wins), wins)
+		}
+		if wins[0].Model != "m-live" || wins[0].ResetsAt == nil || wins[0].ResetsAt.Format(time.RFC3339) != future {
+			t.Fatalf("wins[0] = %+v, want m-live with ResetsAt=%s", wins[0], future)
+		}
+	})
+}
+
+func TestRapidPaddedResetTimeAndBlankFallbacks(t *testing.T) {
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	rapid.Check(t, func(rt *rapid.T) {
+		pad := func(name string) string {
+			return rapid.SampledFrom([]string{"", " ", "  ", "\t", "\n", " \t "}).Draw(rt, name)
+		}
+		deltaSec := rapid.IntRange(-7200, 7200).Draw(rt, "deltaSec")
+		ts := now.Add(time.Duration(deltaSec) * time.Second).UTC().Format(time.RFC3339)
+		paddedTS, _ := json.Marshal(pad("pre") + ts + pad("post"))
+		blankID, _ := json.Marshal(pad("blankID"))
+		blankModel, _ := json.Marshal(pad("blankModel"))
+		blankGroup, _ := json.Marshal(pad("blankGroup"))
+
+		stdout := []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":` + string(blankGroup) + `,"displayName":"GroupA","buckets":[` +
+			`{"id":` + string(blankID) + `,"bucketId":"gemini-5h","remaining_fraction":0.5,"reset_time":` + string(paddedTS) + `,"model_id":` + string(blankModel) + `,"modelId":"ModelA"}` +
+			`]}]}}}`)
+		wins, status := ParseCLIUsage(stdout, nil, true, now)
+		if status != CLIStatusRead {
+			rt.Fatalf("status = %d, want CLIStatusRead", status)
+		}
+		if deltaSec <= 0 {
+			if len(wins) != 0 {
+				rt.Fatalf("elapsed padded reset %s (delta=%ds) leaked window: %+v", paddedTS, deltaSec, wins)
+			}
+			return
+		}
+		if len(wins) != 1 {
+			rt.Fatalf("active padded reset %s (delta=%ds) got %d windows", paddedTS, deltaSec, len(wins))
+		}
+		if wins[0].WindowMinutes != 300 || wins[0].Model != "ModelA" {
+			rt.Fatalf("got window=%+v, want 300m ModelA", wins[0])
+		}
+		if wins[0].ResetsAt == nil || wins[0].ResetsAt.Format(time.RFC3339) != ts {
+			rt.Fatalf("ResetsAt = %v, want %s", wins[0].ResetsAt, ts)
+		}
+	})
+}
+
 func joinComma(parts []string) string {
 	out := ""
 	for i, p := range parts {
