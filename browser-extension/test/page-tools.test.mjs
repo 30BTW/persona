@@ -374,3 +374,25 @@ test("site-disable button resets when popover reopens and blocks untrusted or mi
   await new Promise(setImmediate);
   assert.equal(disableBtn.disabled, false);
 });
+
+test("selection comment popover ignores IME composition Escape and Cmd+Enter", async () => {
+  const p = await popoverPage();
+  assert.equal(p.open().ok, true);
+  const popover = p.popover();
+  const commentInput = popover.querySelector(".comment-input");
+
+  let prevented = false;
+  commentInput.dispatch("keydown", { isTrusted: true, isComposing: true, key: "Escape", preventDefault() { prevented = true; } });
+  commentInput.dispatch("keydown", { isTrusted: true, keyCode: 229, key: "Escape", preventDefault() { prevented = true; } });
+  assert.equal(popover.hidden, false, "IME Escape must not close the comment popover");
+  assert.equal(prevented, false);
+
+  commentInput.dispatch("keydown", { isTrusted: true, isComposing: true, metaKey: true, key: "Enter", preventDefault() { prevented = true; } });
+  await new Promise(setImmediate);
+  assert.equal(p.requests.filter(r => r.type === "persona.prepareComment").length, 0, "IME Cmd+Enter must not submit");
+
+  // Non-composing Escape still closes the popover.
+  commentInput.dispatch("keydown", { isTrusted: true, isComposing: false, key: "Escape", preventDefault() { prevented = true; } });
+  assert.equal(popover.hidden, true);
+  assert.equal(prevented, true);
+});

@@ -557,3 +557,157 @@ test("Space passthrough resets on window blur and document visibilitychange and 
   assert.equal(run.winListeners.has("blur"), false, "stopAnnotation must remove blur listener");
   assert.equal(run.docListeners.has("visibilitychange"), false, "stopAnnotation must remove visibilitychange listener");
 });
+
+test("annotation composer focuses textarea only after screenshot capture unhides host and ignores IME composition keys", async () => {
+  const el = {
+    nodeType: 1, tagName: "BUTTON", id: "cta", isConnected: true, classList: [],
+    getAttribute: () => null, innerText: "Click",
+    getBoundingClientRect: () => ({ x: 50, y: 80, width: 100, height: 32 }),
+  };
+  const focusWhenVisible = [];
+  let hostHidden = false;
+  let captureCallback = null;
+  const scheduled = [];
+  const docListeners = new Map();
+  let shadowRef = null;
+  let sendCount = 0;
+
+  function makeNode(tag) {
+    const children = [];
+    const classes = new Set();
+    const nodeListeners = new Map();
+    const props = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      isConnected: true,
+      className: "",
+      textContent: "",
+      value: "",
+      hidden: false,
+      disabled: false,
+      style: {
+        setProperty(k, v) { props.set(k, v); if (k === "visibility") hostHidden = v === "hidden"; },
+        removeProperty(k) { props.delete(k); if (k === "visibility") hostHidden = false; },
+        getPropertyValue(k) { return props.get(k) || ""; },
+        get visibility() { return props.get("visibility") || ""; },
+      },
+      classList: {
+        add(...names) { for (const n of names) classes.add(n); },
+        remove(...names) { for (const n of names) classes.delete(n); },
+        contains(n) { return classes.has(n); },
+        toggle(n, force) { const on = force === undefined ? !classes.has(n) : Boolean(force); if (on) classes.add(n); else classes.delete(n); return on; },
+      },
+      setAttribute() {},
+      addEventListener(type, fn) { nodeListeners.set(type, fn); },
+      dispatch(type, ev = {}) { nodeListeners.get(type)?.(ev); },
+      contains(target) { return target === node || children.some((c) => c.contains?.(target)); },
+      remove() { this.isConnected = false; },
+      _children: children,
+      append(...items) { for (const item of items) { item.parentNode = node; children.push(item); } },
+      appendChild(item) { item.parentNode = node; children.push(item); return item; },
+      insertBefore(item) { item.parentNode = node; children.unshift(item); return item; },
+      focus() { if (tag === "textarea") focusWhenVisible.push(!hostHidden); },
+      matches() { return false; },
+      querySelector(sel) {
+        if (node._innerParts?.has(sel)) return node._innerParts.get(sel);
+        const matchNode = (n) => sel.startsWith(".") ? n.className.split(/\s+/).includes(sel.slice(1)) : n.tagName.toLowerCase() === sel.toLowerCase();
+        for (const c of children) {
+          if (matchNode(c)) return c;
+          const nested = c.querySelector?.(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      querySelectorAll() { return []; },
+      attachShadow() { const s = makeNode("shadow"); shadowRef = s; return s; },
+    };
+    Object.defineProperty(node, "innerHTML", {
+      set() {
+        node._innerParts = new Map([
+          ["h4", makeNode("h4")],
+          [".meta", makeNode("div")],
+          ["textarea", makeNode("textarea")],
+          [".destination", makeNode("div")],
+          [".err", makeNode("div")],
+          [".cancel", makeNode("button")],
+          [".draft", makeNode("button")],
+          [".send", makeNode("button")],
+        ]);
+      },
+      get() { return ""; },
+    });
+    return node;
+  }
+
+  const docEl = makeNode("html");
+  const document = {
+    hidden: false, visibilityState: "visible", title: "Test", documentElement: docEl,
+    elementFromPoint: () => el,
+    addEventListener(type, fn) { docListeners.set(type, fn); },
+    removeEventListener(type, fn) { if (docListeners.get(type) === fn) docListeners.delete(type); },
+    createElement(tag) {
+      if (tag === "canvas") return { width: 0, height: 0, getContext: () => ({ drawImage() {} }), toDataURL: () => "data:image/jpeg;base64,AA" };
+      return makeNode(tag);
+    },
+  };
+  class FakeImage {
+    set src(_v) { this.width = 1000; this.height = 700; queueMicrotask(() => this.onload?.()); }
+  }
+  const world = vm.createContext({
+    document, Image: FakeImage, URL,
+    DOMRect: class { constructor(x, y, width, height) { Object.assign(this, { x, y, width, height }); } },
+    location: { href: "https://example.com/page" }, innerWidth: 1000, innerHeight: 700, scrollX: 0, scrollY: 0, devicePixelRatio: 1,
+    scrollTo() {}, addEventListener() {}, removeEventListener() {},
+    setTimeout(fn, ms = 0) { scheduled.push({ fn, ms }); return scheduled.length; },
+    clearTimeout() {},
+    chrome: {
+      i18n: { getMessage: (k) => k },
+      runtime: {
+        id: "test-ext",
+        sendMessage(msg, cb) { if (msg?.type === "persona.captureScreenshot") captureCallback = cb; },
+      },
+    },
+    PersonaExtensionTheme: { apply() {} },
+    PersonaDestinationPicker: { css: "" },
+    PersonaDrafts: {
+      hideForCapture: () => () => {},
+      destinationControl: () => ({ section: makeNode("div"), setDisabled() {}, dispose() {} }),
+      sender: () => ({ locked: () => false, send: async () => { sendCount += 1; return { ok: true }; } }),
+      destination: () => null,
+    },
+  });
+  world.globalThis = world;
+  world.window = world;
+  for (const script of ["lib/compatibility.js", "lib/annotation-logic.js", "annotation-mode.js"]) {
+    vm.runInContext(read(script), world, { filename: script });
+  }
+
+  assert.equal(world.__personaStartAnnotation(), true);
+  docListeners.get("mouseup")({ button: 0, clientX: 60, clientY: 90, shiftKey: false, composedPath: () => [], preventDefault() {}, stopPropagation() {} });
+
+  // Run any short 30ms timers while the host is still hidden awaiting the 60ms capture delay + screenshot.
+  for (const t of scheduled.filter((entry) => entry.ms < 60)) t.fn();
+  assert.equal(hostHidden, true);
+  assert.equal(focusWhenVisible.includes(false), false, "must not call ta.focus() while host is visibility:hidden");
+
+  // Complete capture delay + screenshot reply so host unhides.
+  for (const t of scheduled.filter((entry) => entry.ms >= 60 && entry.ms < 500)) t.fn();
+  await new Promise(setImmediate);
+  captureCallback({ ok: true, dataUrl: "data:image/png;base64,FULL" });
+  for (let i = 0; i < 6; i++) await new Promise(setImmediate);
+
+  assert.equal(hostHidden, false);
+  assert.deepEqual(focusWhenVisible, [true], "ta.focus() must run once the host overlay is visible again");
+
+  const composer = shadowRef.querySelector(".composer");
+  const ta = composer.querySelector("textarea");
+  // IME composition Escape and Cmd+Enter must neither close annotation mode nor submit.
+  ta.dispatch("keydown", { isTrusted: true, isComposing: true, key: "Escape", preventDefault() {} });
+  ta.dispatch("keydown", { isTrusted: true, keyCode: 229, key: "Escape", preventDefault() {} });
+  assert.equal(composer.isConnected, true, "IME Escape must not close annotation composer");
+  ta.dispatch("keydown", { isTrusted: true, isComposing: true, metaKey: true, key: "Enter", preventDefault() {} });
+  await new Promise(setImmediate);
+  assert.equal(sendCount, 0, "IME Cmd+Enter must not submit annotation");
+
+  world.__personaStopAnnotation();
+});

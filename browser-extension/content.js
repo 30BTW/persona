@@ -528,6 +528,7 @@
       if (event.isTrusted) void submitComment();
     });
     commentInput.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape" && !sending) {
         e.preventDefault();
         closePopover();

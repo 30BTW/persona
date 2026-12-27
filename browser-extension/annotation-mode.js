@@ -274,7 +274,7 @@
   }
 
   function onKeyDown(e) {
-    if (eventInsideComposer(e)) return;
+    if (e.isComposing || e.keyCode === 229 || eventInsideComposer(e)) return;
     if (e.code === "Space") {
       e.preventDefault();
       spaceDown = true;
@@ -574,6 +574,13 @@
     };
     shadow.appendChild(box);
     placeNear();
+    const focusComposer = () => {
+      if (!box.isConnected) return;
+      const vis = host?.style?.getPropertyValue?.("visibility") ?? host?.style?.visibility;
+      if (vis === "hidden") return;
+      if (shadow?.activeElement && box.contains(shadow.activeElement)) return;
+      ta.focus();
+    };
     // Attach the crop whenever capture finishes; send awaits it if still pending.
     if (shotPromise) {
       shotPromise.then((s) => {
@@ -586,9 +593,10 @@
           box.insertBefore(img, box.querySelector(".meta"));
           placeNear();
         }
-      }).catch(() => {});
+      }).catch(() => {}).finally(focusComposer);
+    } else {
+      focusComposer();
     }
-    setTimeout(() => ta.focus(), 30);
 
     box.querySelector(".cancel").addEventListener("click", () => { box.remove(); stopAnnotation(); });
     const sender = drafts.sender();
@@ -633,7 +641,7 @@
     }
     sendBtn.addEventListener("click", (event) => { if (event.isTrusted) void submit(); });
     ta.addEventListener("keydown", (e) => {
-      if (!e.isTrusted) return;
+      if (!e.isTrusted || e.isComposing || e.keyCode === 229) return;
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void submit(); }
       if (e.key === "Escape") stopAnnotation();
     });
