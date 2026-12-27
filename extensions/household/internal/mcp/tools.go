@@ -40,13 +40,13 @@ var destructive = map[string]bool{
 // arguments {} fail validation with invalid_params before touching imports.Store. The import tools are in imports.go.
 var table = []Tool{
 	{Name: "household_status", Read: true, Input: statusInput, Run: runStatus,
-		About: "Review household supplies, shopping, due chores and meals. To plan chore responsibilities, pass roster alone with available people and dates. Existing owners keep their work. Explain gaps and overloads before suggesting assignments."},
+		About: "Review household supplies, shopping, due chores and meals. To plan chore responsibilities, pass roster alone with available people and dates. Existing owners keep their work. Explain gaps and overloads before suggesting assignments. To compare actual stock with today's estimates, pass stocktake alone with absolute counts including zero. Never infer a delivery from a discrepancy."},
 	{Name: "household_list", Read: true, Input: listInput, Run: runList,
 		About: "列出一类记录：位置、物品、采购、家务、菜谱或餐食；可以只看标题里有某段文字的。物品带有估算数量、状态和所在位置。"},
 	{Name: "household_meal_suggest", Read: true, Input: suggestInput, Run: runSuggest,
 		About: "Suggest recipes from stock or preview one of recipe_id (portions), days (groceries), meal_id (cook today), menu (fill up to seven slots from measured recipes). Explain occupied slots, uncertain meals, possible gaps and search limits. Never count pending purchases as stock. Only household_meal_update can save changes."},
 	{Name: "household_save", Input: saveInput, Run: runSave,
-		About: "Create or update a household record. Use household_purchase to receive shopping. For approved chore assignments only, pass roster alone with the people, days, revision and exact selected suggestions from household_status. The saved person stays assigned until changed."},
+		About: "Create or update a household record. Use household_purchase to receive shopping. For approved chore assignments only, pass roster alone with the people, days, revision and exact selected suggestions from household_status. The saved person stays assigned until changed. For confirmed counts only, pass stocktake alone with the original counts, revision and selected item IDs. Never mark a purchase as bought from a count."},
 	{Name: "household_use", Input: useInput, Run: runUse,
 		About: "用掉物品的一部分：估算数量减去这个数量，并把数量的记录日期设为今天。"},
 	{Name: "household_restock", Input: restockInput, Run: runRestock,
@@ -175,7 +175,9 @@ func typeProp(desc string) map[string]any {
 	return map[string]any{"type": "string", "enum": typeKeys, "description": desc}
 }
 
-func statusInput() map[string]any { return object(map[string]any{"roster": rosterSchema(false)}) }
+func statusInput() map[string]any {
+	return object(map[string]any{"roster": rosterSchema(false), "stocktake": stocktakeSchema(false)})
+}
 
 func listInput() map[string]any {
 	return object(map[string]any{
@@ -196,12 +198,13 @@ func suggestInput() map[string]any {
 
 func saveInput() map[string]any {
 	return object(map[string]any{
-		"roster": rosterSchema(true),
-		"id":     str("记录编号：填写则修改这条记录，不填则新建"),
-		"type":   typeProp("类型（只用于新建）"),
-		"title":  map[string]any{"type": "string", "maxLength": kernel.MaxTitle, "description": "名称"},
-		"status": str("状态：采购为 待买、已买、不买；餐食为 计划、已做、取消"),
-		"values": map[string]any{"type": "object", "description": "属性值：键为属性名，合并写入，null 清除。例如物品的 qty、unit、expires、place"},
+		"roster":    rosterSchema(true),
+		"stocktake": stocktakeSchema(true),
+		"id":        str("记录编号：填写则修改这条记录，不填则新建"),
+		"type":      typeProp("类型（只用于新建）"),
+		"title":     map[string]any{"type": "string", "maxLength": kernel.MaxTitle, "description": "名称"},
+		"status":    str("状态：采购为 待买、已买、不买；餐食为 计划、已做、取消"),
+		"values":    map[string]any{"type": "object", "description": "属性值：键为属性名，合并写入，null 清除。例如物品的 qty、unit、expires、place"},
 	})
 }
 
@@ -547,6 +550,9 @@ func idsOf(es []*kernel.Entity) []string {
 // ---- status ----
 
 func runStatus(e env, raw json.RawMessage) (any, error) {
+	if hasStocktake(raw) {
+		return runStocktake(e, raw)
+	}
 	if hasRoster(raw) {
 		return runRoster(e, raw)
 	}
@@ -640,6 +646,9 @@ func suggestIdeas(e env, raw json.RawMessage) (any, error) {
 // ---- writes ----
 
 func runSave(e env, raw json.RawMessage) (any, error) {
+	if hasStocktake(raw) {
+		return runRecordCounts(e, raw)
+	}
 	if hasRoster(raw) {
 		return runAssign(e, raw)
 	}

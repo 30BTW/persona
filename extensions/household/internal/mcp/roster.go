@@ -13,13 +13,16 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/household/internal/rules"
 )
 
-func hasRoster(raw json.RawMessage) bool {
+func hasRoster(raw json.RawMessage) bool    { return hasSaveMode(raw, "roster") }
+func hasStocktake(raw json.RawMessage) bool { return hasSaveMode(raw, "stocktake") }
+
+func hasSaveMode(raw json.RawMessage, mode string) bool {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
 		return false
 	}
 	for k := range fields {
-		if strings.EqualFold(k, "roster") {
+		if strings.EqualFold(k, mode) {
 			return true
 		}
 	}

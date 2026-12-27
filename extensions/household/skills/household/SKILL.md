@@ -9,6 +9,13 @@ description: 用户的家庭管家：家里的库存（食材、调味、日用�
 
 The sixteen tools are available after installation. `household_status`, `household_list`, `household_meal_suggest`, `household_import_preview`, `household_import_list` and `household_advise` are reads. Import preview holds a temporary draft for 24 hours and keeps formal records unchanged. Persona shows a confirmation card before each of the ten writes.
 
+### Reconcile a stock count
+
+- Use `household_list` to verify exact item IDs and units. Only use physical counts the owner supplies. Zero is valid. Never guess a conversion or treat a pending purchase as a delivery.
+- Call `household_status` with `stocktake` alone. Supply 1–24 distinct `counts` with `item_id`, the exact `unit` (omit only if absent) and absolute `quantity`. Compare to today's estimate, distinguish the first count from zero and highlight rows requiring review.
+- Explain the proposed date, replacement quantities and remaining restock findings in the owner's language. A count changes neither expiry dates nor daily use. It does not receive, create or cancel purchases.
+- With approval use `household_save` with `stocktake` alone. Include the original `counts`, `revision` and 1–12 `selected_ids` with `can_record` true. Review a shorter selection if the confirmation is too long. Recheck current records after a stale or uncertain save.
+
 ### Share recurring chores
 
 - For a division of chores use `household_status` with `roster` as the only argument. Inside `roster` provide `days` (1–14 including today) and `people` (1–8). Each person needs a distinct short `name`, `daily_minutes` and any `days_off` as local YYYY-MM-DD dates in the period. Use the owner's actual availability. Do not infer it from contacts, calendars or names. The usual empty status call still gives the overview.

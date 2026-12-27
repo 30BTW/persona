@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "household",
   "name": "家庭管家",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "icon": "assets/icon.png",
   "description": "管家里的库存、采购、家务和餐食：物品少了、快过期或用完时提醒，一键补货，家务到期提醒，按库存推荐今天吃什么。页面和总览卡片在 Persona 里直接用；助手可以查库存、记用量、补货、完成家务和排餐食；把小票、冰箱照片、订单截图或一段文字发给助手，它会整理成一份待确认的导入，你点头后才写进去，记错了可以撤销。页面上也能直接粘贴清单。每天按库存、过期日和家务给出今天的建议：先吃什么、能做什么菜、该买什么、哪些家务到期，每条都写明原因。",
   "publisher": "nwverse",
@@ -25,11 +25,51 @@
     "mcp_tools": [
       {
         "id": "household_status",
-        "description": "Review household supplies, shopping, due chores and meals. To plan chore responsibilities, pass roster alone with available people and dates. Existing owners keep their work. Explain gaps and overloads before suggesting assignments.",
+        "description": "Review household supplies, shopping, due chores and meals. To plan chore responsibilities, pass roster alone with available people and dates. Existing owners keep their work. Explain gaps and overloads before suggesting assignments. To compare actual stock with today's estimates, pass stocktake alone with absolute counts including zero. Never infer a delivery from a discrepancy.",
         "access": "read",
         "input_schema": {
           "additionalProperties": false,
           "properties": {
+            "stocktake": {
+              "additionalProperties": false,
+              "description": "Compare actual counts with today's estimates. Pass stocktake alone. No records change.",
+              "properties": {
+                "counts": {
+                  "description": "One physical count per item, in the same order as the preview.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "item_id": {
+                        "description": "Exact item ID from household_list.",
+                        "type": "string"
+                      },
+                      "quantity": {
+                        "description": "Physical quantity now, including zero. Use decimal notation with up to three decimal places.",
+                        "maximum": 1000000,
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "unit": {
+                        "description": "Exact saved stock unit. Omit only for a unitless item.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "item_id",
+                      "quantity"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 24,
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "counts"
+              ],
+              "type": "object"
+            },
             "roster": {
               "additionalProperties": false,
               "description": "Optional chore preview. Supply alone with a period and available people.",
@@ -204,7 +244,7 @@
       },
       {
         "id": "household_save",
-        "description": "Create or update a household record. Use household_purchase to receive shopping. For approved chore assignments only, pass roster alone with the people, days, revision and exact selected suggestions from household_status. The saved person stays assigned until changed.",
+        "description": "Create or update a household record. Use household_purchase to receive shopping. For approved chore assignments only, pass roster alone with the people, days, revision and exact selected suggestions from household_status. The saved person stays assigned until changed. For confirmed counts only, pass stocktake alone with the original counts, revision and selected item IDs. Never mark a purchase as bought from a count.",
         "access": "write",
         "input_schema": {
           "additionalProperties": false,
@@ -212,6 +252,63 @@
             "id": {
               "description": "记录编号：填写则修改这条记录，不填则新建",
               "type": "string"
+            },
+            "stocktake": {
+              "additionalProperties": false,
+              "description": "Record selected absolute counts for today after approval. Pass stocktake alone.",
+              "properties": {
+                "counts": {
+                  "description": "One physical count per item, in the same order as the preview.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "item_id": {
+                        "description": "Exact item ID from household_list.",
+                        "type": "string"
+                      },
+                      "quantity": {
+                        "description": "Physical quantity now, including zero. Use decimal notation with up to three decimal places.",
+                        "maximum": 1000000,
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "unit": {
+                        "description": "Exact saved stock unit. Omit only for a unitless item.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "item_id",
+                      "quantity"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 24,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "revision": {
+                  "description": "Exact revision from the stocktake preview.",
+                  "type": "string"
+                },
+                "selected_ids": {
+                  "description": "Save only these physical counts. Pending purchases stay unchanged.",
+                  "items": {
+                    "description": "A recordable item ID chosen by the owner.",
+                    "type": "string"
+                  },
+                  "maxItems": 12,
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "counts",
+                "revision",
+                "selected_ids"
+              ],
+              "type": "object"
             },
             "roster": {
               "additionalProperties": false,

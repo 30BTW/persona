@@ -9,6 +9,61 @@ time zone. The daily notification becomes eligible after that time.
 
 [Reminder preferences](../../extensions/household/persona-extension.json)
 
+## Count household stock
+
+Ask Assistant “I counted 1.25 kg of flour and no tea bags. How does that
+compare with our records?” Choose the exact items and check the saved
+units first. No shopping or stock changes occur during the comparison.
+
+The report compares each **physical quantity** with today's estimate on the
+household server. For example, if you last counted 2 kg three days ago and
+recorded daily use of 0.2 kg, the estimate is 1.4 kg. A physical count of
+1.25 kg is 0.15 kg lower. A first count has no previous estimate or difference.
+A count of zero is a recorded quantity.
+
+- Check the previous count date, estimated quantity, observed quantity and
+  difference. A matching estimate can still be worth recording on a new day.
+  An identical count already recorded today needs no further change.
+- Review the findings before and after the count. Expiry dates still apply.
+  Pending purchases are counted separately and never added to the estimate.
+  `would_restock` means the existing restock rule would suggest a purchase
+  after this count and there is no open purchase for the item.
+- A missing item, a different unit or a count dated in the future needs
+  review. The comparison never converts units or subtracts purchases.
+
+**Save a selection.** The confirmation lists each selected item, ID and
+change. Saving sets the observed quantities and count date together. Daily
+use continues from that day. Locations, daily rates, thresholds, expiry
+dates, recipes and purchases stay as they were. To receive an order, use
+the purchase flow separately. If a reviewed quantity or the local day
+changes, check the counts again.
+
+For a preview, call `household_status` with `stocktake` alone. For example,
+
+```json
+{
+  "stocktake": {
+    "counts": [
+      {"item_id": "e2", "unit": "kg", "quantity": 1.25},
+      {"item_id": "e3", "quantity": 0}
+    ]
+  }
+}
+```
+
+Replace the example IDs with exact values from `household_list`. Supply
+one entry per item, up to 24 items. Omit `unit` only for a unitless item.
+Use ordinary decimal notation from 0 to 1,000,000 with at most three decimal
+places. The estimate and difference can show up to nine decimal places.
+
+After confirmation, call `household_save` with `stocktake` alone. Repeat the
+original `counts` in order, and include the preview's `revision` and a list
+of 1–12 distinct `selected_ids` inside `stocktake`. Select only rows marked
+`can_record`. Shorten the selection if the confirmation cannot show every
+line. The normal host request receipt protects retries, including after a
+restart. If the result is uncertain, read current quantities before trying
+another request.
+
 ## Share recurring chores
 
 Ask Assistant to divide the coming week's chores among the people at home.

@@ -40,5 +40,12 @@
   "roster_long": "Choose fewer chores at a time to show every assignment in full.",
   "roster_assign": "Assign {count} chores? Estimated work from {from} through {through}",
   "roster_load": "{times} times, {minutes} minutes in total",
-  "roster_persists": "The assignment stays in place until you change it, including future repeats. Due dates and completion records stay the same. Nobody will be contacted."
+  "roster_persists": "The assignment stays in place until you change it, including future repeats. Due dates and completion records stay the same. Nobody will be contacted.",
+  "invalid_stocktake": "Enter one physical count per item, in its saved unit. Use 0 to 1,000,000 with up to three decimal places.",
+  "invalid_count_selection": "Choose up to 12 distinct items marked ready to record in this stocktake.",
+  "stale_stocktake": "Stock, units or the local date changed. Check the counts again.",
+  "stocktake_approve": "Record {count} physical counts for {date}? Each line shows the estimate followed by the actual count.",
+  "stocktake_untracked": "No recorded quantity",
+  "stocktake_effect": "Only the selected quantities and count dates will change. Pending purchases, daily use and expiry dates stay as recorded.",
+  "stocktake_long": "Choose fewer items so every count fits in the confirmation."
 }
