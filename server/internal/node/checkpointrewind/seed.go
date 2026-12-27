@@ -21,32 +21,26 @@ func SeedIndex(gitDir string) (string, error) {
 		return "", err
 	}
 	path := f.Name()
-	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
-		return "", err
-	}
 	src, err := os.Open(filepath.Join(gitDir, "index"))
 	if errors.Is(err, os.ErrNotExist) {
+		_ = f.Close()
 		_ = os.Remove(path)
 		return path, nil
 	}
 	if err != nil {
+		_ = f.Close()
 		_ = os.Remove(path)
 		return "", err
 	}
 	defer src.Close()
 	info, err := src.Stat()
 	if err != nil {
+		_ = f.Close()
 		_ = os.Remove(path)
 		return "", err
 	}
-	dst, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
-	if err != nil {
-		_ = os.Remove(path)
-		return "", err
-	}
-	_, copyErr := io.Copy(dst, src)
-	closeErr := dst.Close()
+	_, copyErr := io.Copy(f, src)
+	closeErr := f.Close()
 	if copyErr != nil {
 		_ = os.Remove(path)
 		return "", copyErr
@@ -55,7 +49,8 @@ func SeedIndex(gitDir string) (string, error) {
 		_ = os.Remove(path)
 		return "", closeErr
 	}
-	_ = os.Chmod(path, info.Mode().Perm())
+	// Preserve the 0600 permissions created by os.CreateTemp so the private temporary index
+	// stays owner-writable even if the repository's index is read-only.
 	_ = os.Chtimes(path, info.ModTime(), info.ModTime())
 	return path, nil
 }

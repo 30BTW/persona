@@ -2,6 +2,7 @@ package checkpointrewind
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -25,6 +26,11 @@ const settleTimeout = 10 * time.Second
 // The write has its own deadline (timeout), not the caller's: with the objects published, stopping it halfway saves
 // nothing, and a git killed there (Windows) keeps the ref's lock.
 func CreateRef(ctx context.Context, git gitFunc, root, ref, commit string, timeout time.Duration) (keep bool, err error) {
+	ref = strings.TrimSpace(ref)
+	commit = strings.TrimSpace(commit)
+	if ref == "" || commit == "" {
+		return false, errors.New("checkpointrewind: ref and commit are required")
+	}
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	if _, err = git(wctx, root, nil, "update-ref", ref, commit, strings.Repeat("0", len(commit))); err == nil {
@@ -33,12 +39,16 @@ func CreateRef(ctx context.Context, git gitFunc, root, ref, commit string, timeo
 	rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer rcancel()
 	// for-each-ref prints nothing for an absent ref where rev-parse fails, so a failed read is never taken for absence.
-	out, readErr := git(rctx, root, nil, "for-each-ref", "--format=%(objectname)", ref)
+	// Check %(refname) as well because for-each-ref matches by path prefix rather than exact ref equality.
+	out, readErr := git(rctx, root, nil, "for-each-ref", "--format=%(refname) %(objectname)", ref)
 	if readErr != nil {
 		return true, err
 	}
-	if strings.TrimSpace(out) == commit {
-		return true, nil
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && f[0] == ref && f[1] == commit {
+			return true, nil
+		}
 	}
 	return false, err
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 )
 
 const missingCommit = "0e4ad7347448970d5631bc6287ac76c8f7572454"
@@ -156,5 +158,112 @@ func TestDropBrokenOnceReadsARepositoryOnce(t *testing.T) {
 	DropBrokenOnce(context.Background(), port.Git, gitStdin, dir, common, logf)
 	if got := refValue(t, port, "refs/persona/checkpoints/session-1/10"); got != missingCommit || len(logged) != 1 {
 		t.Fatalf("second DropBrokenOnce: ref %q, log %q; want no second pass", got, logged)
+	}
+}
+
+func TestCreateRefRejectsEmptyCommitAndNestedPrefixCollision(t *testing.T) {
+	dir, port, head := committedRepo(t)
+	const ref = "refs/persona/checkpoints/session-1/1"
+
+	// 1. Empty or whitespace commit must never be treated as a committed ref.
+	for _, empty := range []string{"", "   \n"} {
+		keep, err := CreateRef(context.Background(), port.Git, dir, ref, empty, time.Minute)
+		if keep || err == nil {
+			t.Fatalf("CreateRef(commit=%q) = (%v, %v), want (false, non-nil error)", empty, keep, err)
+		}
+	}
+
+	// 2. A nested ref under ref/ causes update-ref D/F conflict while for-each-ref prefix matches nested ref.
+	nested := ref + "/nested"
+	writeRefFile(t, dir, nested, head)
+	keep, err := CreateRef(context.Background(), port.Git, dir, ref, head, time.Minute)
+	if keep || err == nil {
+		t.Fatalf("CreateRef with colliding nested ref %s = (%v, %v), want (false, non-nil error)", nested, keep, err)
+	}
+
+	// 3. Trailing newline on commit should be trimmed cleanly.
+	const ref2 = "refs/persona/checkpoints/session-1/2"
+	keep, err = CreateRef(context.Background(), port.Git, dir, ref2, head+"\n", time.Minute)
+	if !keep || err != nil {
+		t.Fatalf("CreateRef with trailing newline commit = (%v, %v), want (true, nil)", keep, err)
+	}
+	if got := refValue(t, port, ref2); got != head {
+		t.Fatalf("%s = %q, want %s", ref2, got, head)
+	}
+}
+
+func TestCreateRefReadbackExactMatchProperty(t *testing.T) {
+	const targetRef = "refs/persona/checkpoints/session-1/7"
+	const targetCommit = "1111111111111111111111111111111111111111"
+	const otherCommit = "2222222222222222222222222222222222222222"
+
+	rapid.Check(t, func(rt *rapid.T) {
+		n := rapid.IntRange(0, 8).Draw(rt, "rows")
+		var lines []string
+		wantExact := false
+		for i := 0; i < n; i++ {
+			kind := rapid.IntRange(0, 4).Draw(rt, "kind")
+			switch kind {
+			case 0: // exact ref + exact commit
+				lines = append(lines, targetRef+" "+targetCommit)
+				wantExact = true
+			case 1: // exact ref + different commit
+				lines = append(lines, targetRef+" "+otherCommit)
+			case 2: // nested prefix ref + exact commit
+				suffix := rapid.SampledFrom([]string{"/nested", "/sub/7", "/extra"}).Draw(rt, "suffix")
+				lines = append(lines, targetRef+suffix+" "+targetCommit)
+			case 3: // sibling ref + exact commit
+				lines = append(lines, "refs/persona/checkpoints/session-1/70 "+targetCommit)
+			case 4: // malformed line
+				lines = append(lines, rapid.SampledFrom([]string{"", targetRef, targetRef + " " + targetCommit + " extra"}).Draw(rt, "bad"))
+			}
+		}
+		readback := strings.Join(lines, "\n")
+		updateErr := errors.New("update-ref failed")
+		git := func(_ context.Context, _ string, _ []string, args ...string) (string, error) {
+			if len(args) > 0 && args[0] == "update-ref" {
+				return "", updateErr
+			}
+			return readback, nil
+		}
+		keep, err := CreateRef(context.Background(), git, ".", targetRef, targetCommit, time.Minute)
+		if wantExact {
+			if !keep || err != nil {
+				rt.Fatalf("expected exact readback match to succeed: keep=%v err=%v rows=%q", keep, err, readback)
+			}
+		} else {
+			if keep || !errors.Is(err, updateErr) {
+				rt.Fatalf("expected non-exact readback to return (false, updateErr): keep=%v err=%v rows=%q", keep, err, readback)
+			}
+		}
+	})
+}
+
+func TestSeedIndexKeepsTempIndexWritableWhenRepoIndexIsReadOnly(t *testing.T) {
+	dir, port, _ := committedRepo(t)
+	gitDir := filepath.Join(dir, ".git")
+	indexPath := filepath.Join(gitDir, "index")
+	if err := os.Chmod(indexPath, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(indexPath, 0o644) })
+
+	seeded, err := SeedIndex(gitDir)
+	if err != nil {
+		t.Fatalf("SeedIndex failed on read-only repo index: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(seeded) })
+
+	info, err := os.Stat(seeded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o200 == 0 {
+		t.Fatalf("SeedIndex created non-writable temp index with mode %o", info.Mode().Perm())
+	}
+
+	port.write("b.txt", "two\n")
+	if _, err := port.Git(context.Background(), dir, []string{"GIT_INDEX_FILE=" + seeded}, "add", "b.txt"); err != nil {
+		t.Fatalf("git add against seeded temp index failed: %v", err)
 	}
 }
