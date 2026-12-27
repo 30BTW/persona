@@ -89,6 +89,7 @@ func Start(cfg Config) (*Relay, string, error) {
 	}
 	if err := hardenEndpoint(cfg.socketPath); err != nil {
 		_ = ln.Close()
+		removeEndpoint(cfg.socketPath)
 		return nil, "", err
 	}
 
@@ -164,15 +165,39 @@ func (r *Relay) acceptLoop() {
 // plain bidirectional copying. It parses no protocol.
 func (r *Relay) serveConn(c net.Conn) {
 	defer c.Close()
+	select {
+	case <-r.done:
+		return
+	default:
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+	watchDone := make(chan struct{})
+	watchExited := make(chan struct{})
+	go func() {
+		defer close(watchExited)
+		select {
+		case <-r.done:
+			cancel()
+		case <-watchDone:
+		}
+	}()
 	up, err := r.cfg.target(ctx)
+	close(watchDone)
+	<-watchExited
 	cancel()
 	if err != nil {
 		return
 	}
 	defer up.Close()
-	// Either direction ending ends both: the runtime protocol has no half-open
-	// state across this bridge.
+	select {
+	case <-r.done:
+		return
+	default:
+	}
+	// Either direction ending, or Relay.Close, ends both: the runtime protocol
+	// has no half-open state across this bridge. Close both sides and wait for
+	// both copy goroutines to unwind so Relay.Close never returns with live
+	// forwarding goroutines.
 	done := make(chan struct{}, 2)
 	pipe := func(dst, src net.Conn) {
 		_, _ = io.Copy(dst, src)
@@ -180,7 +205,17 @@ func (r *Relay) serveConn(c net.Conn) {
 	}
 	go pipe(up, c)
 	go pipe(c, up)
-	<-done
+	select {
+	case <-done:
+		_ = up.Close()
+		_ = c.Close()
+		<-done
+	case <-r.done:
+		_ = up.Close()
+		_ = c.Close()
+		<-done
+		<-done
+	}
 }
 
 // Close stops the listener, closes every in-flight relay connection, withdraws
