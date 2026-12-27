@@ -72,13 +72,23 @@ func TrimLeadingPartialRune(b []byte) []byte {
 	return b
 }
 
-// TrimTrailingPartialRune removes up to 4 trailing bytes until the slice is valid UTF-8 (or empty).
+// TrimTrailingPartialRune removes an incomplete trailing multi-byte UTF-8 sequence (at most 3 bytes)
+// without disturbing valid trailing characters or masking illegal non-UTF-8 bytes.
 func TrimTrailingPartialRune(b []byte) []byte {
-	for i := 0; i < 4 && len(b) > 0; i++ {
-		if utf8.Valid(b) {
-			return b
-		}
-		b = b[:len(b)-1]
+	n := len(b)
+	if n == 0 {
+		return b
+	}
+	// Walk back over at most 3 trailing continuation bytes (10xxxxxx) to reach a potential lead byte.
+	i := n - 1
+	for count := 0; i >= 0 && count < 3 && (b[i]&0xc0) == 0x80; count++ {
+		i--
+	}
+	if i < 0 {
+		return b
+	}
+	if b[i] >= 0xc2 && b[i] <= 0xf4 && !utf8.FullRune(b[i:]) {
+		return b[:i]
 	}
 	return b
 }
@@ -86,6 +96,7 @@ func TrimTrailingPartialRune(b []byte) []byte {
 // StreamedMIME reports whether a MIME type's bytes are never shown as text, so a file.read stream
 // skips reading a page of it. SVG stays text so it can be previewed as markup.
 func StreamedMIME(m string) bool {
+	m = strings.ToLower(strings.TrimSpace(m))
 	switch {
 	case strings.HasPrefix(m, "image/svg"):
 		return false
