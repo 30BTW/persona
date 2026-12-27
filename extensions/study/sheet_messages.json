@@ -1,13 +1,25 @@
 {
   "en": {
+    "columns": "Questions come from column %d and answers from column %d.",
+    "topic": "Topics come from column %d.",
+    "skip_header": "The header is skipped.",
+    "data_first": "Row 1 is the first record in the file.",
     "approval": "Save the selected rows (%d) from %q as Study drafts. Rows %s will stay out of the review schedule.",
     "saved": "Study added the selected drafts (%d). Choose which to keep before they join your schedule."
   },
   "zh-Hans": {
+    "columns": "第 %d 列是问题，第 %d 列是答案。",
+    "topic": "第 %d 列是主题。",
+    "skip_header": "跳过表头。",
+    "data_first": "从文件的第一条记录开始编号。",
     "approval": "向学习的待确认列表添加 %d 张卡片，来源为 %q，选择的行号为 %s。现有复习日期保持不变。",
     "saved": "已添加 %d 张待确认卡片。请在学习页面确认后再加入复习计划。"
   },
   "ja": {
+    "columns": "%d 列目を質問、%d 列目を回答として読み込みます。",
+    "topic": "%d 列目をトピックに使います。",
+    "skip_header": "見出し行は除きます。",
+    "data_first": "ファイルの先頭のレコードを 1 行目として数えます。",
     "approval": "学習の確認待ちリストに %d 枚追加します。対象は %q の %s 行目です。復習日は変わりません。",
     "saved": "%d 枚のカードを確認待ちリストに追加しました。学習ページで確認すると復習予定に入ります。"
   }

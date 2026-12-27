@@ -87,6 +87,11 @@
   Compare each day of the ordinary schedule against the existing forecast
   and test a review due exactly at the start of the exam date.
 
+- Study table size is measured after JSON decoding (#45173). An ampersand
+  can take six bytes in the host envelope. Send the exact decoded boundary
+  through the SDK and try one extra byte. Copy selected CSV cells before
+  caching them because they can share storage with unselected columns.
+
 - A quoted Study answer can span lines (#45116). Keep record numbers separate
   from source lines. If a later answer disagrees with the first one, block every
   copy of that question. Recheck the selection under the save lock and validate

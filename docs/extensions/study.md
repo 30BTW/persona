@@ -14,7 +14,7 @@ how many new ones you started today.
 ## Import a table of flashcards
 
 Ask Assistant to check a CSV or tab-separated table before adding questions to Study.
-Use the first row for `front`, `back` and an optional `topic` column in any order.
+By default, use the first row for `front`, `back` and an optional `topic` column in any order.
 The title names the source and supplies the topic when the topic cell is blank.
 For example, the following table has two eligible records and a repeated question.
 
@@ -48,8 +48,45 @@ never asks a model to rewrite a cell. Each table holds 1–100 records and at mo
 per topic or source title. Use smaller batches for large tables. Bad headers or
 broken quoting stop the preview without returning a partial list.
 
-**Save selected records.** Choose the ready record numbers, for example 1 and 2
-above. The Assistant passes the preview identifier and `rows` to
+### Choose columns from an export
+
+If the table already has extra fields, different header names or no header,
+tell the Assistant which columns contain your questions, answers and topics.
+Count columns from 1. For example, suppose the first column is an internal
+ID, the second is the answer, the third is the question, the fourth holds a
+private note and the fifth is a topic. To preview it, use these tool arguments
+with the original table text.
+
+```json
+{
+  "title": "Vocabulary",
+  "format": "csv",
+  "columns": {"front": 3, "back": 2, "topic": 5},
+  "header": true,
+  "table": "ID,Meaning,Term,Note,Unit\n1,A small boat,Canoe,Example,Travel"
+}
+```
+
+- The first record sets the width. With `header` true (the default), it is
+  skipped. With `header` false, supply explicit column positions. The first
+  record then becomes data row 1. Study never guesses whether a header exists.
+- Select distinct positions within the original record, up to 32 columns.
+  Omit `topic` to use the source title. A record of the wrong width is flagged
+  even if the missing cells would have been skipped.
+- Check `layout` in the preview and the positions in the approval. To switch
+  columns or change header handling, request a fresh preview. The save action
+  cannot replace the reviewed mapping.
+- The table supplied to the Assistant includes every column. Remove sensitive
+  fields before sharing. Study retains only eligible selected cells in its
+  short-lived preview. The preview result excludes cell text and header names.
+- The 64 KiB limit applies to the decoded UTF-8 table, including ignored cells
+  and headers. HTML punctuation such as `<` or `&` can take more bytes in transit.
+  That transport escaping leaves the data allowance unchanged.
+
+### Save selected records
+
+Choose the ready record numbers, for example 1 and 2 in the first
+table. The Assistant passes the preview identifier and `rows` to
 `study_save_table_drafts`. The approval shows the source, count and selection.
 The saved drafts keep the table order. They have no review date until you keep
 them in Study. A changed question or too little space cancels the whole selection.

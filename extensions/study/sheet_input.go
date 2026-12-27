@@ -1,11 +1,9 @@
 package main
 
 import (
-	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"slices"
 	"strings"
 	"unicode"
@@ -25,6 +23,7 @@ var (
 )
 
 type sheetInput struct {
+	layout          sheetLayout
 	title, language string
 	rows            []sheetRow
 	cards           map[int]cardText
@@ -62,11 +61,15 @@ func readSheetSelection(raw json.RawMessage) (sheetSelection, error) {
 }
 
 func parseSheetInput(raw json.RawMessage) (sheetInput, error) {
-	m, err := studyFields(raw, 2*maxSheetBytes, errSheetInput)
+	m, err := studyFields(raw, maxSheetWireBytes, errSheetInput, "title", "table", "format", "language", "header", "columns")
 	if err != nil {
 		return sheetInput{}, err
 	}
 	in := sheetInput{language: "en", cards: map[int]cardText{}}
+	in.layout, err = readSheetLayout(m["columns"], m["header"])
+	if err != nil {
+		return sheetInput{}, err
+	}
 	var table, format string
 	for k, v := range m {
 		var dst *string
@@ -77,6 +80,8 @@ func parseSheetInput(raw json.RawMessage) (sheetInput, error) {
 			dst = &table
 		case "format":
 			dst = &format
+		case "columns", "header":
+			continue
 		case "language":
 			dst = &in.language
 		default:
@@ -95,55 +100,9 @@ func parseSheetInput(raw json.RawMessage) (sheetInput, error) {
 		(in.language != "en" && in.language != "zh-Hans" && in.language != "ja") {
 		return sheetInput{}, errSheetInput
 	}
-	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(table, "\ufeff")))
-	if format == "tsv" {
-		reader.Comma = '\t'
+	if err := in.readRecords(table, format); err != nil {
+		return sheetInput{}, err
 	}
-	reader.FieldsPerRecord = -1
-	header, err := reader.Read()
-	if err != nil || (len(header) != 2 && len(header) != 3) {
-		return sheetInput{}, errSheetColumns
-	}
-	columns := map[string]int{}
-	for i, field := range header {
-		key := strings.ToLower(strings.TrimSpace(field))
-		if _, ok := columns[key]; ok || (key != "front" && key != "back" && key != "topic") {
-			return sheetInput{}, errSheetColumns
-		}
-		columns[key] = i
-	}
-	if _, ok := columns["front"]; !ok {
-		return sheetInput{}, errSheetColumns
-	}
-	if _, ok := columns["back"]; !ok {
-		return sheetInput{}, errSheetColumns
-	}
-	for {
-		record, err := reader.Read()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil || len(in.rows) >= maxSheetRows {
-			return sheetInput{}, errSheetParse
-		}
-		line, _ := reader.FieldPos(0)
-		row := sheetRow{Row: len(in.rows) + 1, Line: line, Status: "wrong_columns"}
-		if len(record) == len(header) {
-			card := cardText{Front: strings.TrimSpace(record[columns["front"]]), Back: strings.TrimSpace(record[columns["back"]])}
-			if i, ok := columns["topic"]; ok {
-				card.Topic = strings.Join(strings.Fields(record[i]), " ")
-			}
-			row.Status = sheetCardStatus(card)
-			if row.Status == "ready" {
-				in.cards[row.Row] = card
-			}
-		}
-		in.rows = append(in.rows, row)
-	}
-	if len(in.rows) == 0 {
-		return sheetInput{}, errSheetParse
-	}
-	in.groupQuestions()
 	return in, nil
 }
 

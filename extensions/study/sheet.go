@@ -24,14 +24,16 @@ var (
 )
 
 type sheetReport struct {
-	Preview   string     `json:"preview,omitempty"`
-	Expires   time.Time  `json:"expires_at,omitzero"`
-	Rows      []sheetRow `json:"rows"`
-	Ready     int        `json:"ready"`
-	Available int        `json:"available_draft_slots"`
+	Layout    sheetLayout `json:"layout"`
+	Preview   string      `json:"preview,omitempty"`
+	Expires   time.Time   `json:"expires_at,omitzero"`
+	Rows      []sheetRow  `json:"rows"`
+	Ready     int         `json:"ready"`
+	Available int         `json:"available_draft_slots"`
 }
 
 type pendingSheet struct {
+	layout          sheetLayout
 	id              string
 	expires         time.Time
 	title, language string
@@ -98,7 +100,7 @@ func (a *app) previewSheet(ctx context.Context, raw json.RawMessage) (string, er
 			delete(in.cards, n)
 		}
 	}
-	report := sheetReport{Rows: in.rows, Ready: len(in.cards), Available: max(0, maxDrafts-len(a.st.Drafts))}
+	report := sheetReport{Layout: in.layout, Rows: in.rows, Ready: len(in.cards), Available: max(0, maxDrafts-len(a.st.Drafts))}
 	if report.Ready > 0 && report.Available > 0 {
 		var token [16]byte
 		if _, err := rand.Read(token[:]); err != nil {
@@ -110,7 +112,7 @@ func (a *app) previewSheet(ctx context.Context, raw json.RawMessage) (string, er
 			a.sheets = slices.Delete(a.sheets, 0, 1)
 		}
 		a.sheets = append(a.sheets, pendingSheet{
-			id: report.Preview, expires: report.Expires, title: in.title, language: in.language, cards: in.cards,
+			layout: in.layout, id: report.Preview, expires: report.Expires, title: in.title, language: in.language, cards: in.cards,
 		})
 	}
 	data, err := json.Marshal(report)
@@ -118,6 +120,7 @@ func (a *app) previewSheet(ctx context.Context, raw json.RawMessage) (string, er
 }
 
 type sheetBatch struct {
+	layout   sheetLayout
 	index    int
 	source   Source
 	language string
@@ -139,7 +142,7 @@ func (a *app) selectBatch(ctx context.Context, sel sheetSelection, now time.Time
 	if len(sel.Rows) > maxDrafts-len(a.st.Drafts) {
 		return sheetBatch{}, errSheetCapacity
 	}
-	batch := sheetBatch{index: i, source: Source{Kind: srcManual, Ref: "sheet", Title: p.title}, language: p.language}
+	batch := sheetBatch{layout: p.layout, index: i, source: Source{Kind: srcManual, Ref: "sheet", Title: p.title}, language: p.language}
 	selected := make(map[int]cardText, len(sel.Rows))
 	for _, n := range sel.Rows {
 		c, ok := p.cards[n]

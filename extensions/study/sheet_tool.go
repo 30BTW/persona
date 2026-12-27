@@ -15,8 +15,10 @@ const (
 
 func sheetPreviewDefinition() tool {
 	return tool{Name: sheetPreviewTool,
-		Description: "Check a learner-supplied CSV or TSV table of questions and answers without saving any cards. Supply the actual text, never a path. Use front and back headers, with an optional topic. The first data record is row 1. Report rejected and conflicting rows in the learner's language. A preview is temporary. Save selected ready rows only after the learner agrees.",
+		Description: "Check a learner-supplied CSV or TSV table of questions and answers without saving any cards. Supply the actual text, never a path. Use front and back headers, or supply explicit column positions. Set header=false only for headerless data. The first data record is row 1. Report rejected and conflicting rows in the learner's language. A preview is temporary. Save selected ready rows only after the learner agrees.",
 		InputSchema: obj([]string{"title", "format", "table"}, map[string]any{
+			"columns":  sheetColumnSchema(),
+			"header":   map[string]any{"type": "boolean", "description": "Defaults to true. Set false with an explicit mapping to keep the first row as data."},
 			"title":    map[string]any{"type": "string", "minLength": 1, "maxLength": maxTopic, "description": "Short source label and fallback topic for blank topic cells"},
 			"format":   map[string]any{"type": "string", "enum": []string{"csv", "tsv"}},
 			"table":    map[string]any{"type": "string", "minLength": 1, "maxLength": maxSheetBytes, "description": "Up to 100 data rows and 64 KiB in UTF-8, including the header. Preserve quoted fields."},
@@ -38,8 +40,12 @@ func sheetSaveDefinition() tool {
 var sheetMessageData []byte
 
 type sheetCopy struct {
-	Approval string `json:"approval"`
-	Saved    string `json:"saved"`
+	Columns    string `json:"columns"`
+	Topic      string `json:"topic"`
+	SkipHeader string `json:"skip_header"`
+	DataFirst  string `json:"data_first"`
+	Approval   string `json:"approval"`
+	Saved      string `json:"saved"`
 }
 
 var sheetMessages = func() map[string]sheetCopy {
@@ -66,7 +72,22 @@ func sheetApproval(batch sheetBatch, rows []int) string {
 		ranges = append(ranges, label)
 		i = end + 1
 	}
-	return fmt.Sprintf(sheetMessages[batch.language].Approval, len(rows), batch.source.Title, strings.Join(ranges, ", "))
+	labels := sheetMessages[batch.language]
+	summary := fmt.Sprintf(labels.Approval, len(rows), batch.source.Title, strings.Join(ranges, ", "))
+	layout := batch.layout
+	if !layout.Mapped {
+		return summary
+	}
+	parts := []string{summary, fmt.Sprintf(labels.Columns, layout.Front, layout.Back)}
+	if layout.Topic != 0 {
+		parts = append(parts, fmt.Sprintf(labels.Topic, layout.Topic))
+	}
+	if layout.Header {
+		parts = append(parts, labels.SkipHeader)
+	} else {
+		parts = append(parts, labels.DataFirst)
+	}
+	return strings.Join(parts, " ")
 }
 
 func sheetSaved(batch sheetBatch) string {
