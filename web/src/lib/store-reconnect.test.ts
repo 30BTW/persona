@@ -9,10 +9,12 @@ import { messageFeedback } from "./message-send";
 import { clientInstance } from "./device-id";
 
 let firstMessages: Promise<void> | undefined;
+let mainPending = false;
 vi.mock("./first-screen-gate", () => ({
   afterFirstMessages: () => firstMessages ?? Promise.resolve(),
   isFirstScreenGateOpen: () => firstMessages === undefined,
-  isMainFirstScreenPending: () => false,
+  isMainFirstScreenPending: () => mainPending,
+  startupSidebarRead: (_current: unknown, read: () => Promise<void>) => read,
 }));
 
 class FakeSocket {
@@ -54,6 +56,7 @@ let fetcher: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  mainPending = false;
   firstMessages = undefined;
   FakeSocket.all = [];
   vi.stubGlobal("WebSocket", FakeSocket);
@@ -483,6 +486,57 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     .filter(([url]) => new URL(String(url), "http://hub").pathname === `/api/v1${path}`)
     .map(([, init]) => new Headers(init?.headers).get("If-None-Match"));
   const todoValidators = () => validators("/todos");
+
+  it("waits for task discovery even when another sidebar caller reads before hello", async () => {
+    mainPending = true;
+    const held = holdFetch(["/assistant", "/tasks"]);
+    connect();
+    mainPending = false;
+    const pending = refreshTodos({ coalesce: true });
+    await settle();
+    expect(fetched(fetcher)).not.toContain("/api/v1/todos");
+    last().open();
+    last().push({ type: "hello", features: ["tasks_contracts_v1"] });
+    await settle();
+    expect(fetched(fetcher)).toContain("/api/v1/tasks");
+    const headers = { "X-Persona-Tasks-Owner-Rows": "1" };
+    for (const reply of held["/tasks"]) reply({ tasks: [] }, { headers });
+    await settle();
+    for (const reply of held["/tasks"]) reply({ tasks: [] }, { headers });
+    await pending;
+    expect(fetched(fetcher)).not.toContain("/api/v1/todos");
+  });
+
+  it("does not assume a legacy hub when hello precedes manager registration", async () => {
+    mainPending = true;
+    const held = holdFetch(["/assistant", "/tasks"]);
+    online([]);
+    await settle();
+    expect(fetched(fetcher)).not.toContain("/api/v1/todos");
+    held["/assistant"][0]({ main: "main", tasks_kernel: true });
+    await settle();
+    expect(fetched(fetcher)).toContain("/api/v1/tasks");
+    expect(fetched(fetcher)).not.toContain("/api/v1/todos");
+  });
+
+  it("bounds the wait for an older hub and drops a deferred read at logout", async () => {
+    mainPending = true;
+    holdFetch(["/assistant"]);
+    connect();
+    const pending = refreshTodos();
+    await settle();
+    expect(fetched(fetcher)).not.toContain("/api/v1/todos");
+    await vi.advanceTimersByTimeAsync(4000);
+    await pending;
+    expect(todoValidators()).toHaveLength(1);
+    reset();
+    connect();
+    const stale = refreshTodos();
+    reset();
+    await vi.advanceTimersByTimeAsync(4000);
+    await stale;
+    expect(todoValidators()).toHaveLength(1);
+  });
 
   it("starts both cold sidebar reads before the socket opens and waits for them on hello", async () => {
     const turns = holdFetch(["/assistant", "/todos"]);

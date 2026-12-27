@@ -2304,7 +2304,10 @@ export function useTranscript(mid: string, sid: string, opts: {
         const read = () => {
           sent = revs.sending();
           asked = updatedAt.current;
-          return api<ItemsPage>(`${pageReadKey}/items?${pageQuery}`, { signal: pageCtl.signal, dedupe: false });
+          // A stalled manual reload disables Retry over an already readable page. Keep the
+          // full deadline for first loads, gap recovery and automatic background reads.
+          const timeout = options?.forceResubscribe && itemsRef.current.length ? 8_000 : undefined;
+          return api<ItemsPage>(`${pageReadKey}/items?${pageQuery}`, { signal: pageCtl.signal, dedupe: false, timeout });
         };
         const early = isFirstPageRead && !options?.autoRetry
           ? takeEarlyItems(pageReadKey, credentialOwner(), { replacing: replacing.current, foldBackground: foldBackgroundRef.current, query: pageQuery }) : undefined;

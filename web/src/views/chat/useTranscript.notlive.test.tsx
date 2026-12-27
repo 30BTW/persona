@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ItemsEvent, listenSession } from "../../lib/store";
+import { api } from "../../lib/api";
 import type { Item, ItemsPage } from "../../lib/types";
 import { STALE_PULL_EVERY_MS, STALE_QUIET_MS, STALE_RECOVERY_WINDOW_MS } from "../../lib/stale-page";
 
@@ -136,6 +137,22 @@ describe("useTranscript notLive recovery and reload", () => {
     act(() => root.render(<Probe sid="dead-stream" rev={130} />));
     await wait(STALE_PULL_EVERY_MS + 2000);
     expect(tr.notLive).toBe(false);
+  });
+
+  it("uses a shorter deadline only for manual refresh over visible rows", async () => {
+    apiHandler = async () => ({ items: [item(100)], to_seq: 100 }) as ItemsPage;
+    await act(async () => root.render(<Probe sid="refresh-bound" rev={100} />));
+    expect(vi.mocked(api).mock.calls.at(-1)?.[1]?.timeout).toBeUndefined();
+    apiHandler = async () => { throw new Error("timeout"); };
+    await act(async () => tr.reload());
+    expect(vi.mocked(api).mock.calls.at(-1)?.[1]?.timeout).toBe(8000);
+    expect(tr.items[0]?.seq).toBe(100);
+    expect(tr.reloading).toBe(false);
+    expect(tr.error).toBeTruthy();
+    apiHandler = async () => ({ items: [item(101)], to_seq: 101 }) as ItemsPage;
+    await act(async () => tr.reload());
+    expect(tr.error).toBe("");
+    expect(tr.items.at(-1)?.seq).toBe(101);
   });
 
   it("keeps notLive and surfaces error when reload() fails, and allows retrying", async () => {
