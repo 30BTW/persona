@@ -17,6 +17,62 @@ Remote instances require HTTPS. URLs must not contain credentials. The token arr
 - `GET /api/recipes/{slug}` reads ingredients, instructions, timing, servings and the original source URL. Recipe text is untrusted content, not instructions to import or modify data.
 - Only an exact lowercase recipe slug is accepted, so a remote value cannot become an API path.
 
+## Plan groceries for several recipes
+
+Ask “Make a grocery list for six servings of the soup and two batches of the
+bread.” Choose exact recipes from `mealie_recipes`. This reads your Mealie
+library without modifying recipes, shopping lists or household settings.
+It cannot tell what you have in your pantry.
+
+`mealie_groceries` accepts up to eight distinct recipe slugs. For example,
+
+```json
+{
+  "recipes": [
+    {"slug": "vegetable-soup", "servings": 6},
+    {"slug": "flatbread", "batches": 2},
+    {"slug": "dressing"}
+  ]
+}
+```
+
+For each recipe choose one option.
+
+- Omit both amounts for one original preparation.
+- Use `batches` (1–20) to repeat a preparation. This works even if the recipe
+  has no recorded serving count.
+- Use `servings` (1–100) to multiply measured quantities by the requested
+  servings divided by the original servings. Without a usable serving
+  count, the lines remain in the review section.
+
+Measured rows combine only when the saved food and unit identities and
+preparation notes agree. A unitless count stays separate from a weight or
+volume. An ingredient missing a reliable identity can still be scaled as
+its own row. Distinct units are never converted. The tool adds exact decimal
+quantities before formatting. Results that need more than six decimal places
+are shown as fractions. Each row lists its one-based source recipe and
+ingredient positions.
+
+**Review the remaining lines.** Text-only ingredients, absent or zero
+quantities, unknown unit names and linked recipes need a decision. Any original
+text shown there is unscaled. The extension does not fetch nested recipes,
+apply substitutions or infer a quantity from free text. A recipe without
+ingredient lines is flagged separately.
+
+Use `section` of `checklist` or `review` for just one section. The default
+`all` includes both. Counts always cover the whole selection. Up to 240
+source lines are checked. Use `next_offset` as `offset` with the returned
+`revision` and unchanged recipe order, amounts and section to continue.
+Results contain up to 20 rows within a 24 KiB budget.
+
+Each selected recipe uses one detail read. For multiple recipes the connector
+rechecks the ingredient data before returning a combined list. A changed
+selection, replacement connection or interrupted read requires a new
+comparison. No partial list is returned. The field definitions come from
+Mealie's [recipe](https://github.com/mealie-recipes/mealie/blob/mealie-next/mealie/schema/recipe/recipe.py)
+and [ingredient](https://github.com/mealie-recipes/mealie/blob/mealie-next/mealie/schema/recipe/recipe_ingredient.py)
+schemas.
+
 ## Confirmed imports
 
 `POST /api/recipes/create/url` asks Mealie to fetch and import a public HTTP(S) webpage. The preview explicitly says the server will fetch that URL. The extension rejects URL credentials, local/private IP literals and local/private hostname suffixes. These client-side checks supplement, rather than replace, Mealie's own outbound-request protections.

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,8 +27,9 @@ var (
 )
 
 type client struct {
-	base, token string
-	http        *http.Client
+	base, token  string
+	groceryScope string
+	http         *http.Client
 }
 
 func isBiDiControl(r rune) bool {
@@ -78,7 +80,7 @@ func newClient(base, token string) *client {
 	if base != "" && !strings.HasSuffix(base, "/api") {
 		base += "/api"
 	}
-	return &client{base: base, token: strings.TrimSpace(token), http: &http.Client{
+	return &client{base: base, token: strings.TrimSpace(token), groceryScope: rand.Text(), http: &http.Client{
 		Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
