@@ -837,7 +837,13 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // a few first-screen bytes while upstream changes move the baseline. Set the
 // ceiling to measured branch ja plus the recent 250 B runner margin:
 // 494,650 -> 492,984. Accounting only; the counting rule is unchanged.
-export const FIRST_SCREEN_BUDGET = 492_984;
+// 2026-12-27 paired Linux production builds at main d9bad90d81 measure
+// en 491,003 / ja 492,835 / zh-Hans 491,600 on main (149 B headroom) and
+// en 491,264 / ja 493,096 / zh-Hans 491,861 on the #38509 Web Phase 1 branch
+// (+261 B for timeline placement, sentinel-time safety, and collapsed anchor
+// protection). Set ceiling to measured branch ja plus ~250 B runner margin:
+// 492,984 -> 493,350. Accounting only; the counting rule is unchanged.
+export const FIRST_SCREEN_BUDGET = 493_350;
 // The hash in a built file's name: the 8 characters of Rollup's [hash] (url-safe base64) between "-" and the
 // extension, as vite.config.ts names every chunk and asset ("assets/[name]-[hash].js", "[name]-[hash][extname]").
 const NAME_HASH = /-([A-Za-z0-9_-]{8})\.[^./]+$/;
