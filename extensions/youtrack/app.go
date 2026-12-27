@@ -1,14 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
@@ -21,6 +26,7 @@ type app struct {
 	client   *client
 	hub      hubNotifier
 	receipts *writeStore
+	gen      uint64
 	lastOK   time.Time
 	lastErr  error
 }
@@ -29,17 +35,61 @@ type hubNotifier interface{ Invalidate(string) error }
 
 func newApp() *app { return &app{client: newClient("", ""), receipts: newWriteStore("")} }
 
+func toHubNotifier(hub *ext.Hub) hubNotifier {
+	if hub == nil {
+		return nil
+	}
+	return hub
+}
+
+func (a *app) snapshot() (*client, hubNotifier, *writeStore, uint64) {
+	if a == nil {
+		return nil, nil, nil, 0
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.client, a.hub, a.receipts, a.gen
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if a == nil {
+		return nil, errors.New("missing application state")
+	}
+	if in == nil {
+		return nil, errors.New("missing initialization parameters")
+	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
+	}
+	if rawCfg := bytes.TrimSpace(in.InitializeParams.Config); len(rawCfg) > 0 && !bytes.Equal(rawCfg, []byte("null")) {
+		if err := checkStrictJSONObject(rawCfg, maxArgsBytes, true, false); err != nil {
+			return nil, errors.New("invalid YouTrack configuration JSON")
+		}
 	}
 	if err := in.Config(&cfg); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["access_token"]) == "" {
+	token, err := parseToken(in.Secrets["access_token"])
+	if err != nil {
+		return nil, err
+	}
+	rawURL := strings.TrimSpace(cfg.InstanceURL)
+	if rawURL != "" {
+		if _, err := instanceURL(rawURL); err != nil {
+			return nil, err
+		}
+	}
+	if rawURL == "" && token == "" {
+		a.mu.Lock()
+		a.gen++
+		a.client = newClient("", "")
+		a.hub = toHubNotifier(hub)
+		a.receipts = newWriteStore("")
+		a.lastOK, a.lastErr = time.Time{}, nil
+		a.mu.Unlock()
 		return nil, nil
 	}
-	base, err := instanceURL(cfg.InstanceURL)
+	base, err := instanceURL(rawURL)
 	if err != nil {
 		return nil, err
 	}
@@ -49,24 +99,81 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.client, a.hub, a.receipts = newClient(base, in.Secrets["access_token"]), hub, store
+	a.gen++
+	a.client = newClient(base, token)
+	a.hub = toHubNotifier(hub)
+	a.receipts = store
+	a.lastOK, a.lastErr = time.Time{}, nil
 	return nil, nil
 }
 
+func cleanURL(raw string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 2048 || !utf8.ValidString(trimmed) {
+		return nil, errors.New("invalid URL")
+	}
+	if strings.ContainsAny(trimmed, "?#\\") {
+		return nil, errors.New("invalid URL")
+	}
+	for _, r := range trimmed {
+		if unicode.IsControl(r) || unicode.IsSpace(r) || isBiDiControl(r) {
+			return nil, errors.New("invalid URL")
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u == nil || u.Opaque != "" || u.Host == "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.HasSuffix(u.Host, ":") {
+		return nil, errors.New("YouTrack instance URL must be a clean absolute address")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return nil, errors.New("invalid URL")
+	}
+	if port := u.Port(); port != "" {
+		p, perr := strconv.Atoi(port)
+		if perr != nil || p < 1 || p > 65535 {
+			return nil, errors.New("invalid port")
+		}
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+			return nil, errors.New("disallowed network address")
+		}
+	}
+	isLoopback := host == "127.0.0.1" || host == "localhost" || host == "::1"
+	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopback) {
+		return nil, errors.New("YouTrack requires HTTPS except on the local machine")
+	}
+	escapedLower := strings.ToLower(u.EscapedPath())
+	if strings.Contains(escapedLower, "%2f") || strings.Contains(escapedLower, "%5c") || strings.Contains(escapedLower, "%2e") {
+		return nil, errors.New("invalid URL path")
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == "." || seg == ".." {
+			return nil, errors.New("invalid URL path")
+		}
+	}
+	return u, nil
+}
+
 func instanceURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("YouTrack instance URL must be a clean absolute address")
+	u, err := cleanURL(raw)
+	if err != nil {
+		return "", err
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")) {
-		return "", errors.New("YouTrack requires HTTPS except on the local machine")
-	}
+	u.Path = strings.TrimRight(u.Path, "/")
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-func (a *app) record(err error) {
+func (a *app) record(gen uint64, err error) {
+	if a == nil || errors.Is(err, context.Canceled) {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if gen != a.gen {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
@@ -75,39 +182,66 @@ func (a *app) record(err error) {
 }
 
 func (a *app) status() map[string]any {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
 	state := "ok"
-	if a.client.token == "" {
+	var token string
+	var lastOK time.Time
+	var lastErr error
+	if a == nil {
 		state = "not_configured"
+	} else {
+		a.mu.RLock()
+		switch {
+		case a.client == nil:
+			state = "not_configured"
+		case a.client.tokenInvalid:
+			state = "not_signed_in"
+		case !a.client.configured():
+			state = "not_configured"
+		default:
+			token = a.client.token
+		}
+		lastOK, lastErr = a.lastOK, a.lastErr
+		a.mu.RUnlock()
 	}
 	out := map[string]any{"state": state, "account": "YouTrack 分配给我的未解决工作项"}
-	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+	if lastErr != nil {
+		out["error"] = clipText(redactSecrets(lastErr.Error(), token), 200)
 		switch {
-		case errors.Is(a.lastErr, errToken):
+		case errors.Is(lastErr, errToken) || errors.Is(lastErr, errInvalidToken):
 			out["state"] = "not_signed_in"
-		case errors.Is(a.lastErr, errRateLimited):
+		case errors.Is(lastErr, errRateLimited):
 			out["state"] = "rate_limited"
 		case state == "ok":
 			out["state"] = "error"
 		}
+	} else if state == "not_signed_in" {
+		out["error"] = errInvalidToken.Error()
 	}
-	if !a.lastOK.IsZero() {
-		out["last_sync"] = a.lastOK
+	if !lastOK.IsZero() {
+		out["last_sync"] = lastOK
 	}
 	return out
 }
 
 func (a *app) connector(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var in struct {
 		Contribution string          `json:"contribution"`
 		Name         string          `json:"name"`
 		Args         json.RawMessage `json:"args"`
 		RequestID    string          `json:"request_id"`
 	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &in); err != nil {
+	if len(raw) > maxConnectorParamBytes {
+		return nil, &ext.Error{Code: "invalid", Message: "connector parameters exceed limit"}
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := checkStrictJSONObject(trimmed, maxConnectorParamBytes, true, false); err != nil {
+			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
+		}
+		if err := json.Unmarshal(trimmed, &in); err != nil {
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
 	}
@@ -132,8 +266,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.describe":
 		return describeAction(in.Name, in.Args)
 	case "actions.do":
-		if len(in.RequestID) == 0 || len(in.RequestID) > 128 || strings.TrimSpace(in.RequestID) == "" {
-			return nil, errors.New("actions.do needs a nonempty request_id of at most 128 characters")
+		if err := validRequestID(in.RequestID); err != nil {
+			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -150,6 +284,9 @@ func main() {
 var about = func() (out struct{ ID, Version string }) {
 	if err := json.Unmarshal(manifest, &out); err != nil {
 		panic(err)
+	}
+	if out.ID == "" || out.Version == "" {
+		panic("invalid embedded extension manifest: missing id or version")
 	}
 	return out
 }()
