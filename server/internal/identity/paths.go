@@ -150,7 +150,12 @@ func PrepareHome(home string) (string, error) {
 }
 
 func SocketDir(home string) string {
-	dir := DataDir(home)
+	return SocketDirForData(home, DataDir(home))
+}
+
+// SocketDirForData is SocketDir when the data directory is known. A custom PERSONA_HOME stays
+// where it is; only a default state directory may leave a filesystem that rejects Unix sockets.
+func SocketDirForData(home, dir string) string {
 	// Generated hooks repeat PERSONA_HOME even for the default store.
 	if dir != filepath.Join(home, ".persona") && dir != filepath.Join(home, compat.StateDir) {
 		return dir

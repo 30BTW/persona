@@ -23,3 +23,13 @@ func LegacySocketPath() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(identity.SocketDir(home), "node.sock")
 }
+
+// socketPathFor is SocketPath for the node using dataDir. Unlike SocketPath it does not read
+// PERSONA_HOME, so a second node can probe another data directory.
+func socketPathFor(dataDir string) string {
+	return filepath.Join(dataDir, "run", "sock", "node.sock")
+}
+
+func socketPathsFor(dataDir string) []string {
+	return []string{socketPathFor(dataDir), filepath.Join(dataDir, "node.sock")}
+}

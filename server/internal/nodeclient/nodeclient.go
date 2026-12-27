@@ -217,6 +217,32 @@ func DialAt(ctx context.Context, path string, req any) ([]byte, error) {
 	return dial(ctx, path, req, false)
 }
 
+// nodeListeningWait bounds a probe of another data directory's node socket.
+const nodeListeningWait = 300 * time.Millisecond
+
+// NodeListeningIn reports whether a node accepts a connection on dataDir's socket. A directory,
+// process or stale socket entry does not count. No request is sent; the node sees an immediate
+// EOF. Windows also probes the former top-level socket for N/N-1 rolling upgrades.
+func NodeListeningIn(dataDir string) bool {
+	if dataDir == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), nodeListeningWait)
+	defer cancel()
+	for _, path := range socketPathsFor(dataDir) {
+		var d net.Dialer
+		c, err := d.DialContext(ctx, "unix", path)
+		if err == nil {
+			_ = c.Close()
+			return true
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return false
+}
+
 func dialWithFallback(ctx context.Context, primary, legacy string, req any, hangUpOnCancel bool) ([]byte, error) {
 	line, err := dial(ctx, primary, req, hangUpOnCancel)
 	if err == nil || legacy == "" || legacy == primary || !errors.Is(err, ErrNoNode) || errors.Is(err, errNodeAway) {

@@ -2,6 +2,7 @@ package codexhooks
 
 import (
 	"encoding/json"
+	"log"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -69,6 +70,10 @@ func InstallHooks(path, launcher string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
+		if owner, held := runningOtherOwner(*events, commandDir(launcher, runtime.GOOS)); held {
+			log.Printf("codex hooks (%s): left unchanged; the node using data directory %s is running", filepath.Dir(path), owner)
+			return false, nil
+		}
 		command := registeredCommand(*events, launcher)
 		wanted := make(map[string]json.RawMessage, len(Events))
 		for _, event := range Events {
@@ -114,10 +119,8 @@ func InstallHooks(path, launcher string) (bool, error) {
 	})
 }
 
-// registeredCommand is the command Persona's handlers in events get: the one they all have when it runs the installed
-// node, else launcher. Both are the same in every version, and Codex keys the owner's trust on the command's text, so
-// moving from one to the other would only make Codex ask for a new review (#39963).
-func registeredCommand(events JSONObject, launcher string) string {
+// personaHookCommands returns the command of every Persona handler in events, in file order.
+func personaHookCommands(events JSONObject) []string {
 	var commands []string
 	for _, event := range events {
 		var groups []json.RawMessage
@@ -138,6 +141,42 @@ func registeredCommand(events JSONObject, launcher string) string {
 			}
 		}
 	}
+	return commands
+}
+
+// runningOtherOwner reports whether every Persona handler names one absolute data directory
+// other than ownDir and a node accepts a socket there. Mixed or unreadable directories return
+// false, so the install takes over exactly as before.
+func runningOtherOwner(events JSONObject, ownDir string) (string, bool) {
+	if !filepath.IsAbs(ownDir) {
+		return "", false
+	}
+	var owner string
+	for _, command := range personaHookCommands(events) {
+		dir := commandDir(command, runtime.GOOS)
+		if !filepath.IsAbs(dir) {
+			return "", false
+		}
+		if localpath.SameDir(dir, ownDir) {
+			return "", false
+		}
+		if owner == "" {
+			owner = dir
+		} else if !localpath.SameDir(dir, owner) {
+			return "", false
+		}
+	}
+	if owner == "" || !nodeclient.NodeListeningIn(owner) {
+		return "", false
+	}
+	return owner, true
+}
+
+// registeredCommand is the command Persona's handlers in events get: the one they all have when it runs the installed
+// node, else launcher. Both are the same in every version, and Codex keys the owner's trust on the command's text, so
+// moving from one to the other would only make Codex ask for a new review (#39963).
+func registeredCommand(events JSONObject, launcher string) string {
+	commands := personaHookCommands(events)
 	if commands = slices.Compact(commands); len(commands) == 1 && runsInstalledNode(commands[0], launcher) {
 		return commands[0]
 	}
