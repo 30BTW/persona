@@ -258,7 +258,7 @@
   "health_claim_confirm_body_empty": "即将将 Health 管理权切换给官方 Health 扩展（版本 {version}）。当前无历史记录需要迁移。",
   "health_claim_confirm_body_rows": "即将迁移 {formatted} 条 Health 记录，并将管理权切换给官方 Health 扩展（版本 {version}）。",
   "health_claim_confirm_body_settings": "即将迁移已有的 Health 设置与关联数据，并将管理权切换给官方 Health 扩展（版本 {version}）。",
-  "health_claim_confirm_irreversible": "接管一旦完成将无法回退。旧版内置 Health 会保留为只读归档，不再接受新写入。",
+  "health_claim_confirm_irreversible": "接管完成后无法回退，Persona 必须使用 v0.28 或更新版本，不能退回 v0.27 及更早版本。如需退回，只能恢复接管前的备份，接管后新增的记录会丢失。旧版内置 Health 会保留为只读归档。",
   "health_claim_confirm_ack": "我已了解此次切换不可逆，确认由官方 Health 扩展接管数据。",
   "health_claim_confirm_submit": "确认并开始接管",
   "health_claim_completed_toast": "Health 数据已切换为由官方扩展接管",

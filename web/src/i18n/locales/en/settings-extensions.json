@@ -265,7 +265,7 @@
   "health_claim_confirm_body_rows_one": "Migrate {formatted} Health record and switch ownership to the official Health extension (version {version}).",
   "health_claim_confirm_body_rows_other": "Migrate {formatted} Health records and switch ownership to the official Health extension (version {version}).",
   "health_claim_confirm_body_settings": "Migrate your existing Health settings and related data, and switch ownership to the official Health extension (version {version}).",
-  "health_claim_confirm_irreversible": "Once completed, this switch cannot be undone. Built-in Health will remain read-only and will not accept new writes.",
+  "health_claim_confirm_irreversible": "Once completed, this switch cannot be undone, and Persona requires v0.28 or newer — it cannot be downgraded to v0.27 or earlier. To go back, restore a backup from before the takeover; records added after it will be lost. Built-in Health remains as a read-only archive.",
   "health_claim_confirm_ack": "I understand this switch is permanent and confirm transferring Health data to the official extension.",
   "health_claim_confirm_submit": "Confirm and take over",
   "health_claim_completed_toast": "Health data is now managed by the official extension",

@@ -494,6 +494,20 @@ to place the Done as planned card in the report's actual conversation. With neit
 with a sentence or a machine photo. A failed assembly uses the stored prompt. Other activities retain the exact
 existing report prompt. Three scenarios in English, Simplified Chinese and Japanese have caller-level goldens.
 
+## Claiming Health and downgrading Persona
+
+The explicit takeover of Health by the standalone extension (the X5-A claim) is one-way. A committed claim writes
+the generation-3 authority marker (`HealthAuthorityDataGeneration` in `server/internal/db/health_authority.go`)
+into the assistant's database; only Persona v0.28.0-beta.1 and later recognize it. After a takeover, v0.27 and earlier
+releases cannot start that assistant database — the assistant repeatedly fails to start and health requests answer
+503. The data is not damaged: installing a current release again brings all records back.
+
+Downgrading to an older Persona release after the claim is not supported. The only way back is to restore a backup
+taken before the takeover; records added after the takeover are then lost. Restoring a backup taken after the
+takeover into new databases for an older release does not recover health data either: v0.26.0 refuses the assistant
+database because of the marker and falls back to the empty health tables in the hub's database, so the Health page
+shows zero records and new writes go there. The built-in Health archive remains read-only after the claim.
+
 ## Water and protein
 
 Persona keeps water and protein entries in the default assistant manager's database (#13175).
