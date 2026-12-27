@@ -310,7 +310,7 @@ func (c *ctx) editFold(t *kernel.Type, e *kernel.Entity) wire.Section {
 	items := []wire.Component{{Type: wire.ComponentField, Name: "title", Label: "标题", Kind: wire.FieldKindText, Value: e.Title}}
 	for i := range t.Props {
 		p := t.Props[i]
-		if travel.CalendarField(t, p.Key) || travel.LedgerField(c.sp, t, p.Key) {
+		if travel.CalendarField(t, p.Key) || travel.HiddenField(c.sp, t, p.Key) {
 			continue
 		}
 		name := "p_" + p.Key
@@ -414,7 +414,7 @@ func actUpdate(c *ctx, _ string) (*wire.ActionResult, error) {
 	vals := map[string]any{}
 	for i := range t.Props {
 		p := t.Props[i]
-		if travel.CalendarField(t, p.Key) || travel.LedgerField(c.sp, t, p.Key) {
+		if travel.CalendarField(t, p.Key) || travel.HiddenField(c.sp, t, p.Key) {
 			continue
 		}
 		k, ok := kernel.KindOf(p.Kind)

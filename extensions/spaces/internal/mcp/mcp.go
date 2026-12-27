@@ -677,10 +677,15 @@ func queryOne(b *kernel.Base, a queryArgs) (any, error) {
 			return nil, fmt.Errorf("记录「%s」不在空间「%s」里", a.ID, want.ID)
 		}
 	}
+	pub := travel.PublicSpace(sp)
+	w := kernel.Open(pub)
+	if pe := w.Entity(e.ID); pe != nil {
+		e = pe
+	}
 	return briefly(queryOut{
 		Total:    1,
 		Groups:   []groupOut{{Count: 1}},
-		Entities: []entityOut{entityOf(sp, kernel.Open(travel.PublicSpace(sp)), e)},
+		Entities: []entityOut{entityOf(sp, w, e)},
 	}, a.Brief), nil
 }
 
@@ -690,13 +695,7 @@ func checkQueryFields(sp *kernel.Space, t *kernel.Type, q kernel.Query) error {
 		return nil
 	}
 	check := func(field string) error {
-		if travel.LedgerField(sp, t, field) {
-			return travel.ErrLedgerFields
-		}
-		if travel.InternalCalendarValue(t, field) {
-			return errors.New("Calendar links are managed by booking import and recovery.")
-		}
-		return nil
+		return travel.CheckPublicField(sp, t, field)
 	}
 	for _, c := range q.Where {
 		if err := check(c.Field); err != nil {

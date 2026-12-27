@@ -468,3 +468,209 @@ func TestHiddenFieldAndPublicSpace(t *testing.T) {
 		t.Fatalf("missing entities in public space: trip=%v plan=%v", foundTrip, foundPlan)
 	}
 }
+
+func TestHiddenFieldAndPublicSpaceFailClosedAfterSchemaEdits(t *testing.T) {
+	dropProp := func(t *testing.T, sp *kernel.Space, typeKey, propKey string) *kernel.Type {
+		t.Helper()
+		var orig *kernel.Type
+		for _, ty := range sp.Types {
+			if ty != nil && ty.Key == typeKey {
+				orig = ty
+				break
+			}
+		}
+		if orig == nil {
+			t.Fatalf("missing type %s", typeKey)
+		}
+		nt := *orig
+		nt.Card = kernel.Card{}
+		nt.Views = nil
+		nt.Props = slices.DeleteFunc(slices.Clone(orig.Props), func(p kernel.Prop) bool {
+			return p.Key == propKey
+		})
+		if err := sp.PutType(nt, fixed); err != nil {
+			t.Fatalf("PutType(%s drop %s): %v", typeKey, propKey, err)
+		}
+		for _, ty := range sp.Types {
+			if ty != nil && ty.Key == typeKey {
+				return ty
+			}
+		}
+		t.Fatalf("type %s vanished", typeKey)
+		return nil
+	}
+	typeBy := func(sp *kernel.Space, key string) *kernel.Type {
+		for _, ty := range sp.Types {
+			if ty != nil && ty.Key == key {
+				return ty
+			}
+		}
+		return nil
+	}
+
+	setupFull := func(t *testing.T) (*fixture, string) {
+		t.Helper()
+		f := makeTrip(t, "UTC")
+		planID := importFile(t, f, invitation(meeting("fc-1", "Train", 1, trainTimes))).Changed[0].PlanID
+		f.edit(t, planID, map[string]any{"cost": 30.0})
+		applyCosts(t, f, setupGroup())
+		applyCosts(t, f, LedgerEdit{Assignments: []ExpenseEdit{assignment(planID, 1, settle.Equal)}})
+		applyCosts(t, f, LedgerEdit{Repayment: &settle.Payment{From: 2, To: 1, Amount: "5.00"}})
+		return f, planID
+	}
+
+	t.Run("delete_sibling_cost_field", func(t *testing.T) {
+		f, planID := setupFull(t)
+		tripTyp := dropProp(t, f.sp, "trip", paymentsField)
+		planTyp := typeBy(f.sp, "plan")
+		if LedgerField(f.sp, tripTyp, ledgerField) {
+			t.Fatal("precondition: expected strict LedgerField to return false after dropping trip_repayments")
+		}
+		if !HiddenField(f.sp, tripTyp, ledgerField) || !HiddenField(f.sp, planTyp, assignmentField) {
+			t.Fatal("expected HiddenField to stay true after dropping sibling cost field")
+		}
+		if err := CheckPublicField(f.sp, tripTyp, ledgerField); !errors.Is(err, ErrLedgerFields) {
+			t.Fatalf("CheckPublicField(trip_split_group) = %v, want ErrLedgerFields", err)
+		}
+		if err := CheckPublicField(f.sp, planTyp, assignmentField); !errors.Is(err, ErrLedgerFields) {
+			t.Fatalf("CheckPublicField(trip_cost_share) = %v, want ErrLedgerFields", err)
+		}
+		origBefore := snapshot(t, f)
+		pub := PublicSpace(f.sp)
+		if snapshot(t, f) != origBefore {
+			t.Fatal("PublicSpace mutated original space")
+		}
+		for _, e := range pub.Entities {
+			if e.ID == f.id && e.Values[ledgerField] != nil {
+				t.Fatalf("surviving trip_split_group leaked in PublicSpace: %+v", e.Values)
+			}
+			if e.ID == planID && e.Values[assignmentField] != nil {
+				t.Fatalf("surviving trip_cost_share leaked in PublicSpace: %+v", e.Values)
+			}
+		}
+		// Deriving a trip after schema edit must not copy surviving serialized ledger payloads.
+		derived, err := f.sp.Derive(f.b, f.id, "trip", "Copy", fixed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		derived, err = DetachCopy(f.sp, tripTyp, derived, fixed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if derived.Values[ledgerField] != nil {
+			t.Fatalf("DetachCopy leaked surviving ledger payload on edited schema: %+v", derived.Values)
+		}
+	})
+
+	t.Run("delete_base_travel_and_calendar_fields", func(t *testing.T) {
+		f, planID := setupFull(t)
+		tripTyp := dropProp(t, f.sp, "trip", "budget")
+		planTyp := dropProp(t, f.sp, "plan", calendarSource)
+		if LedgerField(f.sp, tripTyp, ledgerField) || CalendarField(planTyp, calendarLink) {
+			t.Fatal("precondition: expected strict LedgerField and CalendarField to return false after dropping base/sibling fields")
+		}
+		for _, tc := range []struct {
+			typ *kernel.Type
+			key string
+		}{
+			{tripTyp, ledgerField},
+			{tripTyp, paymentsField},
+			{planTyp, assignmentField},
+			{planTyp, calendarLink},
+		} {
+			if !HiddenField(f.sp, tc.typ, tc.key) {
+				t.Fatalf("HiddenField(%s, %s) = false, want true", tc.typ.Key, tc.key)
+			}
+			if err := CheckPublicField(f.sp, tc.typ, tc.key); err == nil {
+				t.Fatalf("CheckPublicField(%s, %s) = nil, want error", tc.typ.Key, tc.key)
+			}
+		}
+		pub := PublicSpace(f.sp)
+		for _, e := range pub.Entities {
+			if e.ID == f.id && (e.Values[ledgerField] != nil || e.Values[paymentsField] != nil) {
+				t.Fatalf("trip ledger values leaked in PublicSpace: %+v", e.Values)
+			}
+			if e.ID == planID && (e.Values[assignmentField] != nil || e.Values[calendarLink] != nil) {
+				t.Fatalf("plan hidden values leaked in PublicSpace: %+v", e.Values)
+			}
+		}
+	})
+
+	t.Run("residual_values_and_custom_non_travel_space", func(t *testing.T) {
+		// Residual serialized payloads in entity Values must be redacted even without a declared property.
+		sp := &kernel.Space{
+			ID: "s1",
+			Types: []*kernel.Type{{
+				Key:   "note",
+				Name:  "Note",
+				Props: []kernel.Prop{{Key: "body", Name: "Body", Kind: kernel.KindText}},
+			}},
+			Entities: []*kernel.Entity{{
+				ID:    "e1",
+				Type:  "note",
+				Title: "Memo",
+				Values: map[string]any{
+					"body":       "normal text",
+					ledgerField:  ledgerMarker + `{"trip":"t1","group":{"names":["Secret Alice"]}}`,
+					calendarLink: marker + `{"key":"abc"}`,
+				},
+			}},
+		}
+		pub := PublicSpace(sp)
+		if pub == sp {
+			t.Fatal("expected PublicSpace to redact residual serialized payloads")
+		}
+		if got := pub.Entities[0].Values; got["body"] != "normal text" || got[ledgerField] != nil || got[calendarLink] != nil {
+			t.Fatalf("unexpected redacted values: %+v", got)
+		}
+		if sp.Entities[0].Values[ledgerField] == nil || sp.Entities[0].Values[calendarLink] == nil {
+			t.Fatal("PublicSpace mutated original entity values")
+		}
+
+		// Ordinary non-travel custom space with identically named plain text fields is untouched.
+		custom := &kernel.Space{
+			ID: "s2",
+			Types: []*kernel.Type{
+				{
+					Key:  "trip",
+					Name: "Custom Trip",
+					Props: []kernel.Prop{
+						{Key: ledgerField, Name: "Group", Kind: kernel.KindText},
+						{Key: paymentsField, Name: "Payments", Kind: kernel.KindText},
+					},
+				},
+				{
+					Key:  "plan",
+					Name: "Custom Plan",
+					Props: []kernel.Prop{
+						{Key: assignmentField, Name: "Share", Kind: kernel.KindText},
+						{Key: calendarLink, Name: "Link", Kind: kernel.KindText},
+					},
+				},
+			},
+			Entities: []*kernel.Entity{
+				{ID: "e1", Type: "trip", Title: "Roadtrip", Values: map[string]any{ledgerField: "Family", paymentsField: "Settled"}},
+				{ID: "e2", Type: "plan", Title: "Hotel", Values: map[string]any{assignmentField: "Half", calendarLink: "https://hotel.example/123"}},
+			},
+		}
+		for _, tc := range []struct {
+			typ *kernel.Type
+			key string
+		}{
+			{custom.Types[0], ledgerField},
+			{custom.Types[0], paymentsField},
+			{custom.Types[1], assignmentField},
+			{custom.Types[1], calendarLink},
+		} {
+			if HiddenField(custom, tc.typ, tc.key) {
+				t.Fatalf("custom space field (%s, %s) falsely hidden", tc.typ.Key, tc.key)
+			}
+			if err := CheckPublicField(custom, tc.typ, tc.key); err != nil {
+				t.Fatalf("custom space field (%s, %s) refused: %v", tc.typ.Key, tc.key, err)
+			}
+		}
+		if PublicSpace(custom) != custom {
+			t.Fatal("expected PublicSpace passthrough for ordinary custom space")
+		}
+	})
+}
