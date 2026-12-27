@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -35,9 +36,12 @@ type Reader struct {
 	home, sqlitePath string
 	via, executable  string
 
-	mu       sync.Mutex
-	contacts *contacts
-	loaded   time.Time
+	mu               sync.Mutex
+	contacts         *contacts
+	loaded           time.Time
+	loading          *contactsLoad
+	maxStdout        int64                                                                // optional per-reader cap (test seam)
+	loadContactsHook func(ctx context.Context, home, sqliteBin string) (*contacts, error) // test seam
 }
 
 // New creates a reader for home using sqlitePath (the system sqlite3 when empty).
@@ -125,17 +129,88 @@ func (r *Reader) denied(st Status) Status {
 	return st
 }
 
+// Bounded output limits for sqlite3 invocations.
+const (
+	defaultMaxSQLiteStdoutBytes int64 = 128 << 20 // 128 MiB
+	maxSQLiteStderrBytes              = 64 << 10  // 64 KiB
+)
+
+type limitedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if remain := b.limit - b.buf.Len(); remain > 0 {
+		if len(p) > remain {
+			p = p[:remain]
+		}
+		_, _ = b.buf.Write(p)
+	}
+	return n, nil
+}
+
+func (b *limitedBuffer) String() string { return b.buf.String() }
+
+// safeSQLiteDBPath rejects empty or NUL-containing paths and prevents a leading hyphen from being parsed by
+// sqlite3 as a command-line option.
+func safeSQLiteDBPath(db string) (string, error) {
+	if db == "" || strings.ContainsRune(db, 0) {
+		return "", errors.New("invalid database path")
+	}
+	if strings.HasPrefix(db, "-") {
+		return "./" + db, nil
+	}
+	return db, nil
+}
+
 // query runs one SELECT read-only and decodes its rows (sqlite3's -json) into out, a pointer to a slice of structs.
 // Every value spliced into SQL is an integer or a checked identifier: nothing from a request reaches it as text.
 func (r *Reader) query(ctx context.Context, db, sql string, out any) error {
+	return queryWithSQLiteLimit(ctx, r.sqlite(), db, sql, r.maxStdout, out)
+}
+
+func queryWithSQLite(ctx context.Context, sqliteBin, db, sql string, out any) error {
+	return queryWithSQLiteLimit(ctx, sqliteBin, db, sql, 0, out)
+}
+
+func queryWithSQLiteLimit(ctx context.Context, sqliteBin, db, sql string, stdoutLimit int64, out any) error {
+	safeDB, err := safeSQLiteDBPath(db)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, r.sqlite(), "-readonly", "-bail", "-json", "-cmd", ".timeout 3000", db)
+	cmd := exec.CommandContext(ctx, sqliteBin, "-readonly", "-bail", "-json", "-cmd", ".timeout 3000", safeDB)
 	cmd.Stdin = strings.NewReader(sql)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	raw, err := cmd.Output()
+	stderr := &limitedBuffer{limit: maxSQLiteStderrBytes}
+	cmd.Stderr = stderr
+	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if errors.Is(ctxErr, context.DeadlineExceeded) {
+				return fmt.Errorf("sqlite3 took too long: %w", ctxErr)
+			}
+			return ctxErr
+		}
+		return fmt.Errorf("sqlite3: %s", firstLine(stderr.String(), err))
+	}
+	limit := stdoutLimit
+	if limit <= 0 {
+		limit = defaultMaxSQLiteStdoutBytes
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(stdoutPipe, limit+1))
+	if int64(len(raw)) > limit {
+		cancel()
+		_ = cmd.Wait()
+		return errors.New("sqlite3: output exceeds limit")
+	}
+	waitErr := cmd.Wait()
+	if waitErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			if errors.Is(ctxErr, context.DeadlineExceeded) {
 				return fmt.Errorf("sqlite3 took too long: %w", ctxErr)
@@ -148,8 +223,11 @@ func (r *Reader) query(ctx context.Context, db, sql string, out any) error {
 			strings.Contains(msg, "unable to open database"):
 			return ErrNoPermission
 		}
-		// The error names the database's path at most, never a row.
-		return fmt.Errorf("sqlite3: %s", firstLine(stderr.String(), err))
+		// The error names the database path at most, never a row.
+		return fmt.Errorf("sqlite3: %s", firstLine(stderr.String(), waitErr))
+	}
+	if readErr != nil {
+		return readErr
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil // no rows: sqlite3 prints nothing
@@ -213,20 +291,112 @@ func isContextErr(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
-// names are this Mac's contacts, read again every few minutes.
+// contactsLoad coordinates concurrent address-book refreshes without holding r.mu across subprocess I/O.
+type contactsLoad struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	aborted bool
+	res     *contacts
+	err     error
+}
+
+// names are this Mac's contacts, read again every few minutes. Concurrent callers coalesce onto a single
+// lock-free in-flight load while respecting individual caller cancellation: canceling one peer unblocks it
+// immediately without aborting the load for remaining peers, and only the last waiter leaving cancels the
+// underlying sqlite3 subprocess.
 func (r *Reader) names(ctx context.Context) (*contacts, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.contacts != nil && time.Since(r.loaded) < 5*time.Minute {
-		return r.contacts, nil
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
-	c, err := r.loadContacts(ctx)
+
+	r.mu.Lock()
+	if r.contacts != nil && time.Since(r.loaded) < 5*time.Minute {
+		c := r.contacts
+		r.mu.Unlock()
+		return c, nil
+	}
+	load := r.loading
+	if load != nil {
+		load.waiters++
+		r.mu.Unlock()
+	} else {
+		loadCtx, cancel := context.WithCancel(context.Background())
+		load = &contactsLoad{done: make(chan struct{}), cancel: cancel, waiters: 1}
+		r.loading = load
+		home, sqliteBin, hook := r.home, r.sqlite(), r.loadContactsHook
+		r.mu.Unlock()
+		go r.runContactsLoad(load, loadCtx, home, sqliteBin, hook)
+	}
+
+	var doneCh <-chan struct{}
+	if ctx != nil {
+		doneCh = ctx.Done()
+	}
+	select {
+	case <-load.done:
+		return load.res, load.err
+	case <-doneCh:
+		var cancelLoad context.CancelFunc
+		r.mu.Lock()
+		load.waiters--
+		if load.waiters == 0 {
+			load.aborted = true
+			cancelLoad = load.cancel
+			if r.loading == load {
+				r.loading = nil
+			}
+		}
+		r.mu.Unlock()
+		if cancelLoad != nil {
+			cancelLoad()
+		}
+		return nil, ctx.Err()
+	}
+}
+
+func (r *Reader) runContactsLoad(load *contactsLoad, loadCtx context.Context, home, sqliteBin string,
+	hook func(context.Context, string, string) (*contacts, error)) {
+	defer load.cancel()
+	// Wake waiters when the load finishes or panics; a panic is left to surface as a process defect rather
+	// than swallowed at an unlisted recover site.
+	defer func() {
+		r.mu.Lock()
+		if r.loading == load {
+			r.loading = nil
+		}
+		r.mu.Unlock()
+		close(load.done)
+	}()
+
+	var (
+		c   *contacts
+		err error
+	)
+	if hook != nil {
+		c, err = hook(loadCtx, home, sqliteBin)
+	} else {
+		c, err = r.loadContactsFrom(loadCtx, home, sqliteBin)
+	}
 	if err != nil {
-		if isContextErr(ctx, err) {
-			return nil, err
+		if isContextErr(loadCtx, err) {
+			load.err = err
+			return
 		}
 		c = &contacts{} // no names: numbers are shown instead
 	}
-	r.contacts, r.loaded = c, time.Now()
-	return c, nil
+	if c == nil {
+		c = &contacts{}
+	}
+
+	r.mu.Lock()
+	if !load.aborted && r.loading == load && loadCtx.Err() == nil {
+		r.contacts, r.loaded = c, time.Now()
+		load.res = c
+	} else if loadCtx.Err() != nil {
+		load.err = loadCtx.Err()
+	} else {
+		load.err = context.Canceled
+	}
+	r.mu.Unlock()
 }

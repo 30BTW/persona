@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"os"
 	"runtime"
-	"strings"
 	"sync"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -31,10 +30,10 @@ func nodeProgram(goos string, open func() (*reader.Reader, error)) ext.Program {
 			if goos != "darwin" {
 				return nil, ext.Unsupported("Messages requires macOS")
 			}
-			var cfg struct {
-				Machines []string `json:"machines"`
+			if init.Info().ID != reader.ID {
+				return nil, &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "Messages requires one selected Mac"}
 			}
-			if init.Info().ID != reader.ID || init.Config(&cfg) != nil || len(cfg.Machines) != 1 || strings.TrimSpace(cfg.Machines[0]) == "" {
+			if _, ok := decodeSelectedMachine(init.InitializeParams.Config); !ok {
 				return nil, &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "Messages requires one selected Mac"}
 			}
 			if len(init.Secrets) != 0 || init.Granted.Secrets != nil || len(init.Granted.Network) != 0 || init.Granted.HubAPI || init.Hub.Token != "" {

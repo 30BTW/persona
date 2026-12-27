@@ -21,11 +21,25 @@ import (
 func (c *Remote) SetAI(on bool) {
 	c.ai.Store(on)
 	if !on {
-		c.revocations.Add(1)
+		// Increment the generation under the same lock that clears memory so an in-flight read from the
+		// previous generation cannot interleave a stale write with the clear.
 		c.inboxMu.Lock()
-		c.things, c.contexts = nil, map[string]string{}
+		c.revocations.Add(1)
+		c.things = []wire.ConnectorInboxThing{}
+		c.contexts = map[string]string{}
 		c.inboxMu.Unlock()
 	}
+}
+
+// revokeGeneration advances the revocation generation and clears Inbox memory only if no newer revocation has
+// already superseded generation, so a stale in-flight not_handed response cannot clear data written after resume.
+func (c *Remote) revokeGeneration(generation uint64) {
+	c.inboxMu.Lock()
+	if c.revocations.CompareAndSwap(generation, generation+1) {
+		c.things = []wire.ConnectorInboxThing{}
+		c.contexts = map[string]string{}
+	}
+	c.inboxMu.Unlock()
 }
 
 // AI says whether the messages go to Persona.
@@ -142,11 +156,15 @@ func describe(a reader.Attachment) string {
 // elsewhere or answered closes it).
 func (c *Remote) Collect(context.Context) ([]wire.ConnectorInboxThing, error) {
 	if !c.AI() {
-		return nil, nil
+		return []wire.ConnectorInboxThing{}, nil
 	}
 	c.inboxMu.Lock()
 	defer c.inboxMu.Unlock()
-	return slices.Clone(c.things), nil
+	things := slices.Clone(c.things)
+	if things == nil {
+		things = []wire.ConnectorInboxThing{}
+	}
+	return things, nil
 }
 
 // ErrNotHanded is returned when access was revoked, even if restored during the read.
@@ -177,8 +195,14 @@ func (c *Remote) wakeWatch() {
 // status says why), so the hub does not restart and log this every few minutes.
 func (c *Remote) Watch(ctx context.Context, changed func(string)) error {
 	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if c.AI() && c.Status(ctx).State == wire.ConnectorStateOk {
 			c.Look(ctx, changed)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		select {
 		case <-ctx.Done():
@@ -190,16 +214,31 @@ func (c *Remote) Watch(ctx context.Context, changed func(string)) error {
 }
 
 func (c *Remote) Look(ctx context.Context, changed func(string)) {
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
+	seq := c.lookSeq.Add(1)
 	generation := c.revocations.Load()
 	things, newest, err := c.rows(ctx)
 	if err != nil {
 		return
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
+	if things == nil {
+		things = []wire.ConnectorInboxThing{}
 	}
 	c.inboxMu.Lock()
 	if !c.handedSince(generation) {
 		c.inboxMu.Unlock()
 		return
 	}
+	if seq < c.appliedLookSeq {
+		c.inboxMu.Unlock()
+		return
+	}
+	c.appliedLookSeq = seq
 	moved := !newest.Equal(c.newest)
 	same := slices.EqualFunc(things, c.things, func(a, b wire.ConnectorInboxThing) bool {
 		return a.Thread == b.Thread && a.Last == b.Last && a.Read == b.Read && a.Done == b.Done
@@ -207,6 +246,9 @@ func (c *Remote) Look(ctx context.Context, changed func(string)) {
 	c.newest = newest
 	c.things = things
 	c.inboxMu.Unlock()
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
 	if moved {
 		changed(wire.ConnectorScopeChats)
 	}
@@ -224,8 +266,11 @@ func (c *Remote) rows(ctx context.Context) ([]wire.ConnectorInboxThing, time.Tim
 		return nil, time.Time{}, err
 	}
 	var newest time.Time
-	var things []wire.ConnectorInboxThing
+	things := []wire.ConnectorInboxThing{}
 	for _, chat := range page.Chats {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, time.Time{}, ctx.Err()
+		}
 		if chat.Last.After(newest) {
 			newest = chat.Last
 		}
@@ -257,7 +302,9 @@ func (c *Remote) thing(ctx context.Context, chat reader.Chat) wire.ConnectorInbo
 		t.Extra = &wire.ConnectorThingExtra{RuleTier: wire.ConnectorTierAction}
 	}
 	if !chat.Group && len(chat.Members) == 1 {
-		t.OpenURL = "sms:" + chat.Members[0].Handle
+		if handle := safeSMSHandle(chat.Members[0].Handle); handle != "" {
+			t.OpenURL = "sms:" + handle
+		}
 	}
 	switch {
 	case chat.FromMe:
@@ -278,6 +325,9 @@ func (c *Remote) thing(ctx context.Context, chat reader.Chat) wire.ConnectorInbo
 
 // context is a conversation's last messages as text, read once for each newest message.
 func (c *Remote) context(ctx context.Context, chat, last string) string {
+	if ctx != nil && ctx.Err() != nil {
+		return ""
+	}
 	generation := c.revocations.Load()
 	if !c.AI() {
 		return ""
@@ -339,6 +389,12 @@ func (c *Remote) Catalog(context.Context) ([]wire.ConnectorCatalogSource, error)
 func (c *Remote) CatalogCall(ctx context.Context, q wire.ConnectorCatalogCallParams) (string, error) {
 	if q.Source != "" && q.Source != ID {
 		return "", errors.New("unknown catalog source")
+	}
+	if err := strictValidateObject(q.Args, strictOptions{AllowEmpty: true, AllowUnknown: true}); err != nil {
+		if errors.Is(err, strictErrNotObject) {
+			return "", errors.New("catalog.call args must be an object")
+		}
+		return "", fmt.Errorf("catalog.call args: %w", err)
 	}
 	if q.Tool == InboxThings {
 		if !c.AI() {
@@ -419,26 +475,35 @@ func (c *Remote) answer(ctx context.Context, name string, args json.RawMessage) 
 	if !c.AI() {
 		return nil, ErrNotHanded
 	}
-	var a struct {
-		Chat   string `json:"chat"`
-		Before string `json:"before"`
-		Query  string `json:"query"`
-		Limit  int    `json:"limit"`
-		Days   int    `json:"days"`
-	}
-	if len(args) > 0 {
-		if err := json.Unmarshal(args, &a); err != nil {
-			return nil, fmt.Errorf("arguments: %w", err)
-		}
-	}
 	switch name {
 	case "imessage_chats":
+		var a struct {
+			Before string `json:"before"`
+			Limit  int    `json:"limit"`
+		}
+		if err := strictDecodeObject(args, &a, strictOptions{
+			AllowEmpty:      true,
+			AllowedTopLevel: []string{"before", "limit"},
+		}); err != nil {
+			return nil, fmt.Errorf("arguments: %w", err)
+		}
 		var page reader.ChatsPage
 		if err := c.readForPersona(ctx, "connector.chats", map[string]any{"limit": clamp(a.Limit, 30, 100), "before": a.Before}, &page); err != nil {
 			return nil, errors.New(c.Explain(err))
 		}
 		return page, nil
 	case "imessage_read":
+		var a struct {
+			Chat   string `json:"chat"`
+			Before string `json:"before"`
+			Limit  int    `json:"limit"`
+		}
+		if err := strictDecodeObject(args, &a, strictOptions{
+			AllowEmpty:      true,
+			AllowedTopLevel: []string{"chat", "before", "limit"},
+		}); err != nil {
+			return nil, fmt.Errorf("arguments: %w", err)
+		}
 		chat := strings.TrimSpace(a.Chat)
 		if !chatID.MatchString(chat) {
 			return nil, errors.New("chat must be a conversation id from imessage_chats or imessage_search (imessage-<12 hex>)")
@@ -449,6 +514,17 @@ func (c *Remote) answer(ctx context.Context, name string, args json.RawMessage) 
 		}
 		return page, nil
 	case "imessage_search":
+		var a struct {
+			Query string `json:"query"`
+			Limit int    `json:"limit"`
+			Days  int    `json:"days"`
+		}
+		if err := strictDecodeObject(args, &a, strictOptions{
+			AllowEmpty:      true,
+			AllowedTopLevel: []string{"query", "limit", "days"},
+		}); err != nil {
+			return nil, fmt.Errorf("arguments: %w", err)
+		}
 		if strings.TrimSpace(a.Query) == "" {
 			return nil, errors.New("query is empty")
 		}

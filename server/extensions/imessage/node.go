@@ -1,7 +1,6 @@
 package imessage
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +17,36 @@ func ServeReader(ctx context.Context, r *reader.Reader, method string, params js
 }
 
 func read(ctx context.Context, r *reader.Reader, method string, params json.RawMessage, packaged bool) (any, error) {
+	if method == "connector.list" {
+		// connector.list takes no required parameters; plugin.node.call handoff forwards omitted params as
+		// JSON null. Accept omitted/empty/null while still rejecting malformed, non-object non-null, trailing,
+		// and duplicate/Unicode-folded JSON objects.
+		if err := strictValidateObject(params, strictOptions{
+			AllowEmpty:   true,
+			AllowNull:    true,
+			AllowUnknown: true,
+		}); err != nil {
+			return nil, &ext.Error{Message: "invalid parameters"}
+		}
+		type entry struct {
+			ID string `json:"id"`
+			reader.Status
+		}
+		list := []entry{}
+		if r != nil {
+			list = append(list, entry{ID: reader.ID, Status: r.Status(ctx)})
+		}
+		return struct {
+			Connectors []entry `json:"connectors"`
+		}{Connectors: list}, nil
+	}
+	switch method {
+	case "connector.chats", "connector.older", "connector.changes", "connector.search":
+	default:
+		// Unknown methods are reported before decoding content-read parameters, so a bad payload on an unknown
+		// method keeps its unknown-method error.
+		return nil, &ext.Error{Message: "unknown method " + method}
+	}
 	var p struct {
 		ID     string `json:"id"`
 		Chat   string `json:"chat"`
@@ -28,25 +57,12 @@ func read(ctx context.Context, r *reader.Reader, method string, params json.RawM
 		Days   int    `json:"days"` // connector.changes: where the first page starts; connector.search: how far back
 		Keep   string `json:"keep"` // contacts (default) | all
 	}
-	if raw := bytes.TrimSpace(params); len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return nil, &ext.Error{Message: "invalid parameters"}
-		}
-	}
-	switch method {
-	case "connector.list":
-		type entry struct {
-			ID string `json:"id"`
-			reader.Status
-		}
-		list := []entry{}
-		if r != nil {
-			list = append(list, entry{ID: reader.ID, Status: r.Status(ctx)})
-		}
-		return map[string]any{"connectors": list}, nil
-	case "connector.chats", "connector.older", "connector.changes", "connector.search":
-	default:
-		return nil, &ext.Error{Message: "unknown method " + method}
+	if err := strictDecodeObject(params, &p, strictOptions{
+		AllowEmpty:      true,
+		AllowUnknown:    true,
+		AllowedTopLevel: []string{"id", "chat", "before", "limit", "cursor", "query", "days", "keep"},
+	}); err != nil {
+		return nil, &ext.Error{Message: "invalid parameters"}
 	}
 	if r == nil || p.ID != reader.ID {
 		return nil, &ext.Error{Message: "no connector " + p.ID + " on this machine"}

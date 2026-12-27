@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -121,27 +120,22 @@ func ManagerProgram() ext.Program {
 	}.For()
 	return ext.Program{ID: ID, Version: "1.0.0", Manifest: Manifest,
 		Init: func(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
-			var cfg struct {
-				Machines []string `json:"machines"`
-			}
-			if in.Info().ID != ID || !in.On("connectors", ID) || in.Config(&cfg) != nil || len(cfg.Machines) != 1 || strings.TrimSpace(cfg.Machines[0]) == "" {
+			id, ok := decodeSelectedMachine(in.InitializeParams.Config)
+			if in.Info().ID != ID || !in.On("connectors", ID) || !ok {
 				return nil, &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "Messages requires one selected Mac"}
 			}
 			if len(in.Secrets) != 0 || in.Granted.Secrets != nil || len(in.Granted.Network) != 0 || in.Granted.HubAPI {
 				return nil, &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "Messages accepts no secrets or network access"}
 			}
-			id := cfg.Machines[0]
 			// Host calls are available after initialize. A name is display text only.
 			remote = NewRemote(id, id, func(ctx context.Context, method string, params, out any) error {
 				return hub.Call(ctx, "nodes.call", map[string]any{"machine": id, "method": method, "params": params}, out)
 			})
-			remote.name = sync.OnceValue(func() string {
-				var machine wire.MachinesStatusResult
-				if slices.Contains(in.Granted.Hub, "machines.read") && hub.Call(ctx, "machines.status", wire.MachinesStatusParams{MachineID: id}, &machine) == nil && machine.MachineID == id && machine.Name != "" {
-					return machine.Name
-				}
-				return id
-			})
+			// Display-name resolution runs outside the status mutex with a bounded singleflight loader; Cached
+			// is non-blocking so status reads never wait on a host RPC.
+			resolver := newMachineNameResolver(id, slices.Contains(in.Granted.Hub, "machines.read"), ctx, hub)
+			remote.name = resolver.Cached
+			remote.resolveName = resolver.Resolve
 			if zone, err := time.LoadLocation(in.Hub.Timezone); err == nil {
 				remote.SetZone(func() *time.Location { return zone })
 			}
@@ -152,8 +146,15 @@ func ManagerProgram() ext.Program {
 		Namespaces: map[string]ext.Handler{ext.ConnectorNamespace: func(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 			// The catalog source is a lookup key. No call can supply an archive
 			// source or redirect the reader to another computer.
-			var target struct{ Contribution, Source, Machine string }
-			if err := json.Unmarshal(raw, &target); err != nil {
+			var target struct {
+				Contribution string `json:"contribution"`
+				Source       string `json:"source"`
+				Machine      string `json:"machine"`
+			}
+			if err := strictDecodeObject(raw, &target, strictOptions{
+				AllowUnknown:    true,
+				AllowedTopLevel: []string{"contribution", "source", "machine"},
+			}); err != nil {
 				return nil, ext.Unsupported("invalid parameters")
 			}
 			if target.Contribution != ID {

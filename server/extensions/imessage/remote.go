@@ -18,25 +18,30 @@ const ID = reader.ID
 // Remote reads one computer through the caller the host bound to it. Only
 // contact-scoped reads are available through the Manager protocol.
 type Remote struct {
-	machineID string
-	name      func() string
-	call      func(context.Context, string, any, any) error
+	machineID   string
+	name        func() string
+	resolveName func(context.Context, string) string
+	call        func(context.Context, string, any, any) error
 
-	mu       sync.Mutex
-	status   wire.ConnectorStatus
-	via      string
-	poke     chan struct{}
-	watchNow chan struct{}
+	mu              sync.Mutex
+	status          wire.ConnectorStatus
+	via             string
+	poke            chan struct{}
+	watchNow        chan struct{}
+	appliedCheckSeq uint64
+	checkSeq        atomic.Uint64
 
 	// location is the user's time zone, for the times the models read (the hub's userLocation).
 	location func() *time.Location
 
-	ai          atomic.Bool // "Hand to Persona" (persona.go)
-	revocations atomic.Uint64
-	inboxMu     sync.Mutex
-	things      []wire.ConnectorInboxThing
-	contexts    map[string]string // conversation + newest message → its last messages as text
-	newest      time.Time         // the newest conversation Watch saw
+	ai             atomic.Bool // "Hand to Persona" (persona.go)
+	revocations    atomic.Uint64
+	lookSeq        atomic.Uint64
+	inboxMu        sync.Mutex
+	things         []wire.ConnectorInboxThing
+	contexts       map[string]string // conversation + newest message → its last messages as text
+	newest         time.Time         // the newest conversation Watch saw
+	appliedLookSeq uint64
 }
 
 func NewRemote(id, machine string, call func(context.Context, string, any, any) error) *Remote {
@@ -96,7 +101,13 @@ const (
 // Run checks the Mac now and then until ctx ends.
 func (c *Remote) Run(ctx context.Context) {
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		c.Check(ctx)
+		if ctx.Err() != nil {
+			return
+		}
 		wait := checkOK
 		if c.Status(ctx).State != wire.ConnectorStateOk {
 			wait = checkRetry
@@ -110,8 +121,26 @@ func (c *Remote) Run(ctx context.Context) {
 	}
 }
 
-// Check asks the Mac whether its Messages can be read, and keeps the answer for Status and Detail.
+// Check asks the Mac whether its Messages can be read, and keeps the answer for Status and Detail. A monotonic
+// sequence fence prevents an older in-flight check from overwriting a newer status; caller cancellation or
+// deadline expiry on one request leaves the shared status untouched.
 func (c *Remote) Check(ctx context.Context) {
+	seq := c.checkSeq.Add(1)
+	if c.machineID == "" {
+		c.mu.Lock()
+		if seq >= c.appliedCheckSeq {
+			c.appliedCheckSeq = seq
+			c.status.Guide, c.via = nil, ""
+			c.status.State = wire.ConnectorStateNotConfigured
+			c.status.Error = "不是 Mac，或者上面没有「信息」的数据"
+		}
+		c.mu.Unlock()
+		return
+	}
+	var resolvedName string
+	if c.resolveName != nil {
+		resolvedName = c.resolveName(ctx, c.machineID)
+	}
 	var list struct {
 		Connectors []struct {
 			ID string `json:"id"`
@@ -119,30 +148,75 @@ func (c *Remote) Check(ctx context.Context) {
 		} `json:"connectors"`
 	}
 	err := c.call(ctx, "connector.list", map[string]any{}, &list)
-	// Resolve the display name outside the lock. In a package it comes from the host.
-	name := c.name()
+	if err != nil && ctx != nil && ctx.Err() != nil &&
+		(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		// One canceled request must never poison a healthy or otherwise current status.
+		return
+	}
+	if errors.Is(err, ErrNotHanded) {
+		// connector.list is a status read and is never gated; if the host still answers not_handed, keep the
+		// last status instead of replacing it with an error.
+		return
+	}
+	name := resolvedName
+	if name == "" {
+		name = c.name()
+	}
+
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	if seq < c.appliedCheckSeq {
+		c.mu.Unlock()
+		return
+	}
+	c.appliedCheckSeq = seq
 	wasOK := c.status.State == wire.ConnectorStateOk
 	c.status.Guide, c.via = nil, ""
 	if err != nil {
 		c.status.State, c.status.Error = wire.ConnectorStateError, c.Explain(err)
+		c.mu.Unlock()
 		return
 	}
+	found := false
+	becameOK := false
 	for _, l := range list.Connectors {
 		if l.ID == ID {
+			found = true
+			if !validReaderState(string(l.State)) {
+				c.status = wire.ConnectorStatus{
+					State:    wire.ConnectorStateError,
+					Error:    "读不了 " + name + " 上的「信息」：invalid reader state",
+					LastSync: c.status.LastSync,
+				}
+				break
+			}
 			c.status = wire.ConnectorStatus{State: string(l.State), Error: string(l.Error), LastSync: c.status.LastSync}
-			if l.State == wire.ConnectorStateOk {
+			if l.State == reader.StateOK {
 				c.status.LastSync = time.Now().UTC()
 			}
-			c.status.Guide, c.via = l.Guide, l.Via
-			if l.State == wire.ConnectorStateOk && !wasOK {
-				c.wakeWatch()
-			}
-			return
+			c.status.Guide = slices.Clone(l.Guide)
+			c.via = l.Via
+			becameOK = l.State == reader.StateOK && !wasOK
+			break
 		}
 	}
-	c.status = wire.ConnectorStatus{State: wire.ConnectorStateNotConfigured, Error: name + " 不是 Mac，或者上面没有「信息」的数据"}
+	if !found {
+		c.status = wire.ConnectorStatus{State: wire.ConnectorStateNotConfigured, Error: name + " 不是 Mac，或者上面没有「信息」的数据"}
+	}
+	c.mu.Unlock()
+
+	if becameOK {
+		c.wakeWatch()
+	}
+}
+
+func validReaderState(state string) bool {
+	switch state {
+	case string(reader.StateOK), string(reader.StateNotConfigured),
+		string(reader.StateNoPermission), string(reader.StateError):
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *Remote) Explain(err error) string {
@@ -173,6 +247,9 @@ func (c *Remote) readForPersona(ctx context.Context, method string, params map[s
 	if errors.As(err, &failure) {
 		switch failure.Code {
 		case "not_handed":
+			// Atomically revoke this generation and clear memory; a stale call from an earlier generation
+			// loses the CAS and cannot clear data that arrived after sharing resumed.
+			c.revokeGeneration(generation)
 			return ErrNotHanded
 		case "no_permission", "node_too_old", "offline":
 			c.Refresh()

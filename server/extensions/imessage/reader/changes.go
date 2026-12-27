@@ -328,6 +328,9 @@ ORDER BY m.date DESC, m.ROWID DESC, j.chat_id LIMIT %d`, appleNanos(since), scan
 		ids = append(ids, m.Handle)
 	}
 	found = unique
+	if len(hitConvs) == 0 {
+		return []Hit{}, nil
+	}
 	people, err := r.members(ctx, hitConvs)
 	if err != nil {
 		return nil, err
