@@ -5555,7 +5555,7 @@ final class AppModel {
         ModuleState.shared.heard(features, from: group, isHub: isHub)
         agentSwitch.updateHubFeatures(group, features: features)
         #if os(iOS) && canImport(PersonaNavigationSchedules)
-        if isHub { SidebarNavigationController.shared.noteHubFeatures(features) }
+        if isHub { SidebarNavigationController.shared.noteHubFeatures(features, authoritative: true) }
         #endif
     }
 

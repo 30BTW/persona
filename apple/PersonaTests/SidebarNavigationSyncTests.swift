@@ -365,6 +365,7 @@ import Testing
         #expect(freshEditor.hidden.contains { $0.id == settings })
 
         // Explicitly enabled pages move into `pages`, unless also listed in `omitted`.
+        // Fixed destinations (e.g. settings, home) do not expose arrangement controls (`supportsArrangement == false`).
         let editor = SidebarNavigationCatalog.EditorPages(
             pages,
             arrangement: arrangement,
@@ -372,9 +373,66 @@ import Testing
             enabled: [inbox, todos, home, settings]
         )
         #expect(editor.pages.map(\.id) == [todos, settings])
+        #expect(editor.pages.first(where: { $0.id == todos })?.supportsArrangement == true)
+        #expect(editor.pages.first(where: { $0.id == settings })?.supportsArrangement == false)
+        #expect(editor.hidden.first(where: { $0.id == home })?.supportsArrangement == false)
         #expect(editor.hidden.contains { $0.id == inbox })
         #expect(editor.hidden.contains { $0.id == home })
         #expect(!editor.pages.contains { $0.id == inbox })
+    }
+
+    @Test func demoModeAllowsLocalSidebarVisibilityTogglingAndReset() {
+        let controller = SidebarNavigationController()
+        let demoAPI = APIClient(config: .demo)
+        controller.bind(group: "demo", linkID: nil, api: demoAPI, hasFullAccess: false)
+        #expect(controller.isDemoMode)
+        #expect(!controller.isBound)
+        #expect(controller.canToggleLocalSidebarVisibility(features: []))
+        #expect(controller.effectiveSidebarEnabled(features: []).isEmpty)
+
+        _ = controller.setPageVisible(SidebarNavigationCatalog.inbox, visible: true, features: [])
+        _ = controller.setPageVisible(SidebarNavigationCatalog.settings, visible: true, features: [])
+        #expect(controller.effectiveSidebarEnabled(features: []) == [SidebarNavigationCatalog.inbox, SidebarNavigationCatalog.settings])
+
+        _ = controller.setPageVisible(SidebarNavigationCatalog.inbox, visible: false, features: [])
+        #expect(controller.effectiveSidebarEnabled(features: []) == [SidebarNavigationCatalog.settings])
+
+        _ = controller.resetSidebarVisibility(features: [])
+        #expect(controller.effectiveSidebarEnabled(features: []).isEmpty)
+    }
+
+    @Test func coldOfflineStartupRestoresCachedSyncedEnabledPagesBeforeHello() async throws {
+        let group = "cached-v2-\(UUID().uuidString)"
+        let syncedKey = SidebarNavigationController.syncedCacheKey(group: group)
+        let localKey = SidebarNavigationController.localEnabledCacheKey(group: group)
+        defer {
+            StateCache.remove(syncedKey)
+            StateCache.remove(localKey)
+        }
+
+        // 1. First session negotiates v2 and syncs sidebar_enabled = [inbox, kb].
+        let hub = FakeHub()
+        hub.on("GET", Self.path, json: #"{"pages":{"order":[],"shown":[],"hidden":[]},"sidebar_enabled":["inbox","kb"],"sidebar_omitted":[]}"#)
+        let writer = SidebarNavigationController()
+        writer.bind(group: group, linkID: nil, api: hub.client)
+        writer.noteHubFeatures([NavigationSidebarVisibility.v2Feature], authoritative: true)
+        await writer.refresh()?.value
+        await CacheWrites.drain()
+        #expect(writer.effectiveSidebarEnabled(features: [NavigationSidebarVisibility.v2Feature]) == [SidebarNavigationCatalog.inbox, SidebarNavigationCatalog.knowledge])
+
+        // 2. Cold offline startup before hello arrives (features = []): cached synced enabled pages are preserved.
+        let offline = SidebarNavigationController()
+        offline.bind(group: group, linkID: nil, api: hub.client)
+        for _ in 0..<40 where offline.effectiveSidebarEnabled(features: []).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(offline.negotiatedV2)
+        #expect(offline.effectiveSidebarEnabled(features: []) == [SidebarNavigationCatalog.inbox, SidebarNavigationCatalog.knowledge])
+
+        // 3. If an authoritative live hello later proves the hub lacks v2, controller falls back to local opt-in set.
+        offline.noteHubFeatures(["navigation_sidebar_visibility_v1"], authoritative: true)
+        #expect(!offline.negotiatedV2)
+        #expect(offline.effectiveSidebarEnabled(features: ["navigation_sidebar_visibility_v1"]).isEmpty)
     }
 
     /// Meetings is offered with its library (`RecordingModule.showsLibrary`: a current grant, or meetings to read) or
@@ -477,6 +535,10 @@ import Testing
     @Test func replaysSharedSidebarDefaultHiddenFixtureThroughIOSCatalog() throws {
         struct Fixture: Decodable {
             struct CatalogEntry: Decodable { let k: String }
+            struct Input: Decodable {
+                let catalog: [CatalogEntry]
+                let record: NavigationPreferences
+            }
             struct Expected: Decodable {
                 let shown: [String]
                 let more: [String]
@@ -484,10 +546,10 @@ import Testing
             }
             struct Case: Decodable {
                 let name: String
-                let catalog: [CatalogEntry]
-                let record: NavigationPreferences
+                let input: Input
                 let expected: Expected
             }
+            let version: Int
             let capability: String
             let cases: [Case]
         }
@@ -497,11 +559,12 @@ import Testing
             .deletingLastPathComponent()
         let data = try Data(contentsOf: repoRoot.appending(path: "spec/fixtures/navigation/sidebar-default-hidden.json"))
         let fixture = try JSONDecoder().decode(Fixture.self, from: data)
+        #expect(fixture.version == 1)
         #expect(fixture.capability == NavigationSidebarVisibility.v2Feature)
         for tc in fixture.cases {
-            let omitted = Set(tc.record.sidebarOmitted ?? [])
-            let enabled = Set(tc.record.sidebarEnabled ?? [])
-            let items = tc.catalog.map { entry in
+            let omitted = Set(tc.input.record.sidebarOmitted ?? [])
+            let enabled = Set(tc.input.record.sidebarEnabled ?? [])
+            let items = tc.input.catalog.map { entry in
                 SidebarNavigationCatalog.PageItem(
                     id: NavigationPageID(rawValue: entry.k),
                     title: entry.k,
@@ -511,12 +574,12 @@ import Testing
                     isExtension: entry.k.hasPrefix("p:")
                 )
             }
-            let arrangement = tc.record.pages ?? NavigationArrangement()
+            let arrangement = tc.input.record.pages ?? NavigationArrangement()
             let visibleIDs = SidebarNavigationCatalog.orderedCatalog(items, using: arrangement)
                 .filter { SidebarNavigationCatalog.showsEntry($0.id.rawValue, omitting: omitted, enabling: enabled) }
                 .map(\.id.rawValue)
             #expect(Set(visibleIDs) == Set(tc.expected.visible_keys), "\(tc.name) visible_keys")
-            let projected = NavigationSidebarVisibility.projectCatalog(items.map(\.id), record: tc.record)
+            let projected = NavigationSidebarVisibility.projectCatalog(items.map(\.id), record: tc.input.record)
             #expect(projected.shown.map(\.rawValue) == tc.expected.shown, "\(tc.name) shown")
             #expect(projected.more.map(\.rawValue) == tc.expected.more, "\(tc.name) more")
         }

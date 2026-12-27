@@ -458,6 +458,10 @@ private actor ControlledNavigationHub {
 @Test func replaysSharedSidebarDefaultHiddenFixture() throws {
     struct Fixture: Decodable {
         struct CatalogEntry: Decodable { let k: String }
+        struct Input: Decodable {
+            let catalog: [CatalogEntry]
+            let record: NavigationPreferences
+        }
         struct Expected: Decodable {
             let shown: [String]
             let more: [String]
@@ -465,10 +469,10 @@ private actor ControlledNavigationHub {
         }
         struct Case: Decodable {
             let name: String
-            let catalog: [CatalogEntry]
-            let record: NavigationPreferences
+            let input: Input
             let expected: Expected
         }
+        let version: Int
         let capability: String
         let cases: [Case]
     }
@@ -481,11 +485,12 @@ private actor ControlledNavigationHub {
         .deletingLastPathComponent() // repo root
     let url = repoRoot.appending(path: "spec/fixtures/navigation/sidebar-default-hidden.json")
     let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
+    #expect(fixture.version == 1)
     #expect(fixture.capability == NavigationSidebarVisibility.v2Feature)
     #expect(fixture.cases.count >= 4)
     for tc in fixture.cases {
-        let catalog = tc.catalog.map { NavigationPageID(rawValue: $0.k) }
-        let projected = NavigationSidebarVisibility.projectCatalog(catalog, record: tc.record)
+        let catalog = tc.input.catalog.map { NavigationPageID(rawValue: $0.k) }
+        let projected = NavigationSidebarVisibility.projectCatalog(catalog, record: tc.input.record)
         #expect(projected.shown.map(\.rawValue) == tc.expected.shown, "\(tc.name) shown")
         #expect(projected.more.map(\.rawValue) == tc.expected.more, "\(tc.name) more")
         #expect(projected.visibleKeys.map(\.rawValue) == tc.expected.visible_keys, "\(tc.name) visible_keys")

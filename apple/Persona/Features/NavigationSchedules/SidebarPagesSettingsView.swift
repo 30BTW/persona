@@ -13,7 +13,7 @@ struct SidebarPagesSettingsView: View {
     private var canEdit: Bool { controller.canEdit }
     private var canUpdateSidebar: Bool {
         controller.canUpdateSidebar(features: model.hubFeatures)
-            || (controller.isBound && controller.hasFullAccess && !controller.usesSyncedSidebarEnabled(features: model.hubFeatures))
+            || controller.canToggleLocalSidebarVisibility(features: model.hubFeatures)
     }
     private var effectiveEnabled: Set<NavigationPageID> { controller.effectiveSidebarEnabled(features: model.hubFeatures) }
     private var hasVisibilityOverrides: Bool { !effectiveEnabled.isEmpty || !snapshot.sidebarOmitted.isEmpty }
@@ -245,14 +245,20 @@ struct SidebarPagesSettingsView: View {
 
     private func move(_ source: IndexSet, to destination: Int, in pages: [SidebarNavigationCatalog.PageItem]) {
         guard canEdit, !busy else { return }
-        var reordered = pages.map(\.id)
-        reordered.move(fromOffsets: source, toOffset: destination)
+        var reordered = pages.filter(\.supportsArrangement).map(\.id)
+        let arrangeableIndices = pages.enumerated().compactMap { $0.element.supportsArrangement ? $0.offset : nil }
+        guard !arrangeableIndices.isEmpty else { return }
+        let mappedSource = IndexSet(source.compactMap { arrangeableIndices.firstIndex(of: $0) })
+        guard !mappedSource.isEmpty else { return }
+        let mappedDestination = arrangeableIndices.prefix(while: { $0 < destination }).count
+        reordered.move(fromOffsets: mappedSource, toOffset: mappedDestination)
         Haptics.tap()
         controller.apply(.reorder(reordered))
     }
 
     private func pagesSection(_ pages: [SidebarNavigationCatalog.PageItem]) -> some View {
-        Section {
+        let arrangeableCount = pages.filter(\.supportsArrangement).count
+        return Section {
             if snapshot.access == .unloaded && snapshot.isRefreshing && pages.isEmpty {
                 HStack(spacing: Theme.Space.m) {
                     ProgressView()
@@ -262,10 +268,14 @@ struct SidebarPagesSettingsView: View {
                 }
             } else {
                 ForEach(Array(pages.enumerated()), id: \.element.id) { index, page in
+                    let rowCanEdit = canEdit && page.supportsArrangement
                     SidebarPageArrangementRow(
-                        page: page, index: index, count: pages.count,
+                        page: page,
+                        index: index,
+                        count: page.supportsArrangement ? arrangeableCount : pages.count,
                         visibility: snapshot.arrangement.visibility(of: page.id),
-                        canEdit: canEdit, canOmit: canUpdateSidebar && (!page.isExtension || controller.canUpdateSidebar(features: model.hubFeatures)),
+                        canEdit: rowCanEdit,
+                        canOmit: canUpdateSidebar && (!page.isExtension || controller.canUpdateSidebar(features: model.hubFeatures)),
                         onMove: { offset in move(IndexSet(integer: index), to: offset, in: pages) },
                         onOmit: { update(.omit, page: page) },
                         onSelectVisibility: { next in
@@ -275,7 +285,7 @@ struct SidebarPagesSettingsView: View {
                     )
                     .disabled(busy)
                     .deleteDisabled(true)
-                    .moveDisabled(!canEdit || busy)
+                    .moveDisabled(!rowCanEdit || busy)
                 }
                 .onMove { move($0, to: $1, in: pages) }
             }
@@ -426,7 +436,8 @@ private struct SidebarPageArrangementRow: View {
                     }
                 } label: {
                     HStack(spacing: Theme.Space.xs) {
-                        Text(SidebarNavigationText.visibilityTitle(visibility)).font(Theme.Font.captionMedium).lineLimit(1)
+                        Text(page.supportsArrangement ? SidebarNavigationText.visibilityTitle(visibility) : SidebarNavigationText.visibilityTitle(.shown))
+                            .font(Theme.Font.captionMedium).lineLimit(1)
                         ThemedIcon(Theme.Icon.moreMenu)
                     }
                     .fixedSize()
@@ -435,11 +446,13 @@ private struct SidebarPageArrangementRow: View {
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(page.title)
-                .accessibilityValue("\(SidebarNavigationText.visibilityTitle(visibility)), \(index + 1) of \(count)")
+                .accessibilityValue(page.supportsArrangement
+                    ? "\(SidebarNavigationText.visibilityTitle(visibility)), \(index + 1) of \(count)"
+                    : SidebarNavigationText.visibilityTitle(.shown))
                 .accessibilityHint(canEdit ? Text("Move this page or change its visibility.") : Text("Hide from Sidebar"))
                 .accessibilityIdentifier("sidebar-page-visibility-\(page.id.rawValue)")
             } else {
-                Text(SidebarNavigationText.visibilityTitle(visibility))
+                Text(page.supportsArrangement ? SidebarNavigationText.visibilityTitle(visibility) : SidebarNavigationText.visibilityTitle(.shown))
                     .font(Theme.Font.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

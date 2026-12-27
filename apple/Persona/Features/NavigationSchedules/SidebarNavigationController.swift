@@ -16,6 +16,25 @@ enum SidebarNavigationCatalog {
         let symbol: String
         let defaultVisible: Bool
         let isExtension: Bool
+        let supportsArrangement: Bool
+
+        init(
+            id: NavigationPageID,
+            title: String,
+            subtitle: String?,
+            symbol: String,
+            defaultVisible: Bool,
+            isExtension: Bool,
+            supportsArrangement: Bool = true
+        ) {
+            self.id = id
+            self.title = title
+            self.subtitle = subtitle
+            self.symbol = symbol
+            self.defaultVisible = defaultVisible
+            self.isExtension = isExtension
+            self.supportsArrangement = supportsArrangement
+        }
     }
 
     nonisolated static let inbox = NavigationPageID(rawValue: "inbox")
@@ -145,7 +164,15 @@ enum SidebarNavigationCatalog {
             for (raw, title, symbol) in fixedBuiltIn where places.offers(raw) {
                 let id = NavigationPageID(rawValue: raw)
                 guard seen.insert(id).inserted else { continue }
-                let item = PageItem(id: id, title: title, subtitle: nil, symbol: symbol, defaultVisible: false, isExtension: false)
+                let item = PageItem(
+                    id: id,
+                    title: title,
+                    subtitle: nil,
+                    symbol: symbol,
+                    defaultVisible: false,
+                    isExtension: false,
+                    supportsArrangement: false
+                )
                 if SidebarNavigationCatalog.showsEntry(raw, omitting: omitted, enabling: enabled) {
                     pages.append(item)
                 } else {
@@ -162,7 +189,15 @@ enum SidebarNavigationCatalog {
                 case "published-pages": (title, symbol) = (String(localized: "Published Pages [Web Publishing]"), Theme.Icon.web)
                 default: continue
                 }
-                hidden.append(PageItem(id: id, title: title, subtitle: nil, symbol: symbol, defaultVisible: false, isExtension: false))
+                hidden.append(PageItem(
+                    id: id,
+                    title: title,
+                    subtitle: nil,
+                    symbol: symbol,
+                    defaultVisible: false,
+                    isExtension: false,
+                    supportsArrangement: false
+                ))
             }
         }
     }
@@ -385,19 +420,23 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
     private(set) var snapshot: Snapshot = .empty
     private(set) var hasFullAccess = false
     private(set) var isBound = false
+    private(set) var isDemoMode = false
     private(set) var updatingEntry: NavigationPageID?
     private(set) var sidebarFailure: NavigationFailure?
-    /// Local opt-in built-in page keys used only when the bound hub lacks `navigation_sidebar_visibility_v2`.
+    /// Local opt-in built-in page keys used when the bound hub lacks `navigation_sidebar_visibility_v2` or in Demo Mode.
     private(set) var localEnabledPages: Set<NavigationPageID> = []
+    /// Latched once `navigation_sidebar_visibility_v2` is observed or restored from the persisted cache for this hub
+    /// binding, so cold offline launches and reconnects keep showing the hub's cached `sidebar_enabled` until a live
+    /// `hello` proves the hub lacks v2.
+    private(set) var negotiatedV2 = false
 
     @ObservationIgnored private var store: NavigationStore?
     @ObservationIgnored private var binding: BindingKey?
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var pendingEdits: Task<Void, Never>?
     @ObservationIgnored private var activeRefresh: Task<Void, Never>?
-    /// Latched once `navigation_sidebar_visibility_v2` is observed on the current binding so transient reconnects
-    /// keep showing the hub's cached `sidebar_enabled` instead of flipping back to the local fallback set.
-    @ObservationIgnored private var negotiatedV2 = false
+    /// Distinguishes "no `hello` has arrived yet on this binding" from a live `hello` that explicitly omitted v2.
+    @ObservationIgnored private var receivedLiveHello = false
     @ObservationIgnored var onConfirmedChange: ((NavigationArrangement, String, ObjectIdentifier?) -> Void)?
 
     /// Trivial initializer (P3): no network, IO or timers on creation.
@@ -411,6 +450,7 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
 
     /// Whether the current binding uses hub-synced `sidebar_enabled` (`navigation_sidebar_visibility_v2`).
     func usesSyncedSidebarEnabled(features: Set<String>) -> Bool {
+        if isDemoMode { return false }
         if features.contains(NavigationSidebarVisibility.v2Feature) {
             return true
         }
@@ -418,16 +458,31 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
     }
 
     /// Effective `sidebar_enabled` set for rendering the sidebar / More and Settings editor:
-    /// hub-synced when `navigation_sidebar_visibility_v2` is advertised (or was negotiated on this binding),
-    /// otherwise device-local fallback cached in `StateCache`.
+    /// hub-synced when `navigation_sidebar_visibility_v2` is advertised (or cached/negotiated on this binding),
+    /// otherwise device-local fallback cached in `StateCache` (including Demo Mode).
     func effectiveSidebarEnabled(features: Set<String>) -> Set<NavigationPageID> {
         usesSyncedSidebarEnabled(features: features) ? snapshot.sidebarEnabled : localEnabledPages
     }
 
-    /// Records `hello.features` for the current hub binding so reconnects keep negotiated v2 visibility.
-    func noteHubFeatures(_ features: Set<String>) {
+    /// Whether the user can toggle built-in sidebar visibility (via v2 hub sync, v1/legacy local fallback, or Demo Mode).
+    func canToggleLocalSidebarVisibility(features: Set<String>) -> Bool {
+        if isDemoMode { return true }
+        return isBound && hasFullAccess && !usesSyncedSidebarEnabled(features: features)
+    }
+
+    /// Records `hello.features` for the current hub binding.
+    /// A non-empty `hello` with `navigation_sidebar_visibility_v2` latches synced mode; an authoritative live `hello`
+    /// without v2 clears a previously cached v2 assumption so older hubs fall back cleanly to local opt-in state.
+    func noteHubFeatures(_ features: Set<String>, authoritative: Bool = false) {
         if features.contains(NavigationSidebarVisibility.v2Feature) {
+            receivedLiveHello = true
             negotiatedV2 = true
+            if let group = binding?.group {
+                persistSyncedCache(group: group, enabled: snapshot.sidebarEnabled, omitted: snapshot.sidebarOmitted, negotiatedV2: true)
+            }
+        } else if authoritative {
+            receivedLiveHello = true
+            negotiatedV2 = false
         }
     }
 
@@ -442,6 +497,27 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
     private nonisolated struct CachedSidebarVisibility: Codable, Sendable {
         let sidebarEnabled: [String]
         let sidebarOmitted: [String]
+        let negotiatedV2: Bool?
+
+        init(sidebarEnabled: [String], sidebarOmitted: [String], negotiatedV2: Bool = false) {
+            self.sidebarEnabled = sidebarEnabled
+            self.sidebarOmitted = sidebarOmitted
+            self.negotiatedV2 = negotiatedV2
+        }
+    }
+
+    private func persistSyncedCache(
+        group: String,
+        enabled: Set<NavigationPageID>,
+        omitted: Set<NavigationPageID>,
+        negotiatedV2: Bool
+    ) {
+        let cached = CachedSidebarVisibility(
+            sidebarEnabled: enabled.map(\.rawValue).sorted(),
+            sidebarOmitted: omitted.map(\.rawValue).sorted(),
+            negotiatedV2: negotiatedV2
+        )
+        StateCache.saveIfChanged(Self.syncedCacheKey(group: group), cached)
     }
 
     /// Scoped `APIClient` transport adapter mapping `APIError.status` so `NavigationClient` distinguishes 404/405 fallback from failures.
@@ -472,8 +548,13 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
     }
 
     /// Binds to the selected hub and link, replacing the underlying `NavigationStore` on any pairing, credential, role or link change.
+    /// Demo hubs enter `isDemoMode` with device-local in-memory opt-in toggling so users can still enable/hide any built-in page.
     func bind(group: String?, linkID: ObjectIdentifier?, api: APIClient?, hasFullAccess: Bool = true) {
-        guard let group, let api, !api.config.isDemo else {
+        if let api, api.config.isDemo {
+            enterDemoMode()
+            return
+        }
+        guard let group, let api else {
             resetBinding()
             return
         }
@@ -487,8 +568,10 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         activeRefresh = nil
         binding = next
         isBound = true
+        isDemoMode = false
         self.hasFullAccess = hasFullAccess
         negotiatedV2 = false
+        receivedLiveHello = false
         let client = Self.makeClient(api: api)
         store = NavigationStore(client: client)
         tabsClient = client
@@ -496,7 +579,7 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         sidebarFailure = nil
         localEnabledPages = []
         snapshot = .empty
-        // Load cached sidebar visibility off the main actor (P1/P2) so first-frame rendering stays fast.
+        // Load cached sidebar visibility off the main actor (P1/P2) so cold/offline launch renders cached opt-ins immediately.
         let localKey = Self.localEnabledCacheKey(group: group)
         let syncedKey = Self.syncedCacheKey(group: group)
         Task.detached(priority: .utility) {
@@ -505,10 +588,14 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
             let localSet = Set(NavigationSidebarVisibility.normalizeKeys(localKeys))
             let cachedEnabled = cached.map { Set(NavigationSidebarVisibility.normalizeKeys($0.sidebarEnabled)) }
             let cachedOmitted = cached.map { Set(NavigationSidebarVisibility.normalizeKeys($0.sidebarOmitted)) }
+            let cachedWasV2 = cached.map { $0.negotiatedV2 == true || !$0.sidebarEnabled.isEmpty } ?? false
             await MainActor.run { [weak self] in
                 guard let self, self.generation == gen else { return }
                 if self.localEnabledPages.isEmpty && !localSet.isEmpty {
                     self.localEnabledPages = localSet
+                }
+                if !self.receivedLiveHello && cachedWasV2 {
+                    self.negotiatedV2 = true
                 }
                 if self.snapshot.access == .unloaded {
                     if let cachedEnabled, !cachedEnabled.isEmpty, self.snapshot.sidebarEnabled.isEmpty {
@@ -523,15 +610,19 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
     }
 
     func bind(hub: HubLink?, hasFullAccess: Bool = true) {
-        guard let hub, !hub.isDemo else {
+        guard let hub else {
             resetBinding()
+            return
+        }
+        if hub.isDemo {
+            enterDemoMode()
             return
         }
         bind(group: hub.group, linkID: ObjectIdentifier(hub), api: hub.api.showing(nil), hasFullAccess: hasFullAccess)
     }
 
-    private func resetBinding() {
-        guard binding != nil || isBound || snapshot != .empty || !localEnabledPages.isEmpty else { return }
+    private func enterDemoMode() {
+        if isDemoMode && binding == nil && !isBound { return }
         generation &+= 1
         pendingEdits?.cancel()
         pendingEdits = nil
@@ -541,8 +632,31 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         store = nil
         tabsClient = nil
         isBound = false
+        isDemoMode = true
         hasFullAccess = false
         negotiatedV2 = false
+        receivedLiveHello = false
+        updatingEntry = nil
+        sidebarFailure = nil
+        localEnabledPages = []
+        snapshot = .empty
+    }
+
+    private func resetBinding() {
+        guard binding != nil || isBound || isDemoMode || snapshot != .empty || !localEnabledPages.isEmpty else { return }
+        generation &+= 1
+        pendingEdits?.cancel()
+        pendingEdits = nil
+        activeRefresh?.cancel()
+        activeRefresh = nil
+        binding = nil
+        store = nil
+        tabsClient = nil
+        isBound = false
+        isDemoMode = false
+        hasFullAccess = false
+        negotiatedV2 = false
+        receivedLiveHello = false
         updatingEntry = nil
         sidebarFailure = nil
         localEnabledPages = []
@@ -848,11 +962,15 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
     private func publish(_ latest: Snapshot, previousConfirmed: NavigationArrangement, binding: BindingKey) {
         if snapshot != latest { snapshot = latest }
         if latest.access == .editable || latest.access == .visibilityOnly {
-            let cached = CachedSidebarVisibility(
-                sidebarEnabled: latest.sidebarEnabled.map(\.rawValue).sorted(),
-                sidebarOmitted: latest.sidebarOmitted.map(\.rawValue).sorted()
+            if !latest.sidebarEnabled.isEmpty && !receivedLiveHello {
+                negotiatedV2 = true
+            }
+            persistSyncedCache(
+                group: binding.group,
+                enabled: latest.sidebarEnabled,
+                omitted: latest.sidebarOmitted,
+                negotiatedV2: negotiatedV2
             )
-            StateCache.saveIfChanged(Self.syncedCacheKey(group: binding.group), cached)
         }
         if latest.confirmedArrangement != previousConfirmed {
             onConfirmedChange?(latest.confirmedArrangement, binding.group, binding.linkID)
