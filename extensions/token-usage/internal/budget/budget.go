@@ -278,14 +278,20 @@ func spikes(st *store.State, now time.Time, loc *time.Location, sent map[string]
 			}
 		}
 	}
+	models := make([]string, 0, len(current))
+	for model := range current {
+		models = append(models, model)
+	}
+	slices.Sort(models)
 	var out []Notice
-	for model, now := range current {
+	for _, model := range models {
+		cur := current[model]
 		a := past[model]
 		if a == nil || len(a.days) == 0 {
 			continue
 		}
 		mean := float64(a.sum) / float64(len(a.days))
-		if mean <= 0 || float64(now) <= SpikeTimes*mean || now < SpikeMin {
+		if mean <= 0 || float64(cur) <= SpikeTimes*mean || cur < SpikeMin {
 			continue
 		}
 		key := "spike:" + model
@@ -296,13 +302,13 @@ func spikes(st *store.State, now time.Time, loc *time.Location, sent map[string]
 			out = append(out, Notice{
 				Key:   key,
 				Title: fmt.Sprintf("Unusual hourly usage for model %s", modelName(model, true)),
-				Body:  fmt.Sprintf("%s tokens this hour, %.0fx the 7-day average for this hour.", comma(now), float64(now)/mean),
+				Body:  fmt.Sprintf("%s tokens this hour, %.0fx the 7-day average for this hour.", comma(cur), float64(cur)/mean),
 			})
 		} else {
 			out = append(out, Notice{
 				Key:   key,
 				Title: fmt.Sprintf("模型 %s 本小时用量异常", modelName(model, false)),
-				Body:  fmt.Sprintf("本小时 %s，是过去 7 天同一小时均值的 %.0f 倍。", comma(now), float64(now)/mean),
+				Body:  fmt.Sprintf("本小时 %s，是过去 7 天同一小时均值的 %.0f 倍。", comma(cur), float64(cur)/mean),
 			})
 		}
 	}
@@ -469,9 +475,12 @@ func (f *File) loadLocked() (*State, error) {
 	if st.Format != format {
 		return nil, fmt.Errorf("预算文件 %s 的格式是 %d，只能读取格式 %d", f.path(), st.Format, format)
 	}
-	// Edits and alert keys both assume one limit per model and span.
+	// Edits and alert keys both assume one limit per model and span, and only day/week spans are understood.
 	seen := make(map[string]bool, len(st.Budgets))
 	for _, b := range st.Budgets {
+		if b.Span != Daily && b.Span != Weekly {
+			return nil, fmt.Errorf("预算文件 %s 含有不支持的周期 %q，已拒绝读取", f.path(), b.Span)
+		}
 		id := b.ID()
 		if seen[id] {
 			return nil, errors.New("duplicate budget for the same model and span")
