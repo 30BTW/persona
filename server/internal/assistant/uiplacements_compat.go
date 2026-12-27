@@ -91,10 +91,12 @@ func (s *Service) applyLegacyBackgroundFold(ctx context.Context, v *Settings, wr
 func (s *Service) setMainBackgroundFolded(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 	saved, autoSwitch := s.settings(ctx), s.reversibleSettingsEnabled(ctx)
 	auto := autoSwitch || s.hello(ctx).Assistant.InternalFleetAutonomy
-	prep, batchEdit, err := settings.PrepareBackgroundFoldSetting[Settings, storedSettings](ctx, raw, auto, autoSwitch, s.mainBackgroundFolded, reversibleSettingJSON(saved.MainBackgroundFolded), func(v Settings) json.RawMessage { return reversibleSettingJSON(v.MainBackgroundFolded) }, s.autoApproveReversibleSettings, func() bool { return s.store() != nil }, uiplacementshttp.BackgroundFoldLoader(s.hello(ctx), s.managerIdentity(), s.uiPlacementsStore(), quietOn(saved.MainBackgroundFolded), raw, auto, settings.NewAdoptedFoldInput), func(ctx context.Context, fn func(*Settings, settings.ProfileEdit) error, check func(Settings) error) error {
+	prep, batchEdit, err := settings.PrepareBackgroundFoldSetting[Settings, storedSettings](ctx, raw, auto, autoSwitch, s.mainBackgroundFolded, reversibleSettingJSON(saved.MainBackgroundFolded), func(v Settings) json.RawMessage { return reversibleSettingJSON(v.MainBackgroundFolded) }, func(v *Settings, on bool) { v.MainBackgroundFolded = &on }, s.autoApproveReversibleSettings, func() bool { return s.store() != nil }, uiplacementshttp.BackgroundFoldLoader(s.hello(ctx), s.managerIdentity(), s.uiPlacementsStore(), s.publishPlacements, quietOn(saved.MainBackgroundFolded), raw, auto, settings.NewAdoptedFoldInput), func(ctx context.Context, fn func(*Settings, settings.ProfileEdit) error, check func(Settings) error) error {
 		_, err := s.updateProfile(ctx, fn, profileEditOptions{check: check})
 		return err
-	}, s.applyLegacyBackgroundFold, s.settingsChanged)
+	}, func(ctx context.Context, v *Settings, write settings.ProfileEdit, target *bool, expectedRaw json.RawMessage, fixedRev string, staleErr error) (func(context.Context), error) {
+		return uiplacementshttp.ApplyProfileLegacyFoldWithRevision(ctx, s.hello(ctx), s.managerIdentity(), settings.GuardedReader(write), write.Stage, s.publishPlacements, &v.MainBackgroundFolded, target, expectedRaw, fixedRev, staleErr)
+	}, s.settingsChanged)
 	if err != nil {
 		return nil, err
 	}

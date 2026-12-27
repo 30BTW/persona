@@ -530,16 +530,17 @@ func TestLegacyFoldToolReadFailureReturnsErrorWithoutWriting(t *testing.T) {
 			ctx, json.RawMessage(`false`), false, false,
 			func(context.Context) bool { return true }, json.RawMessage(`true`),
 			func(p testProfile) json.RawMessage { return settings.SettingJSON(p.MainBackgroundFolded) },
+			func(p *testProfile, on bool) { p.MainBackgroundFolded = &on },
 			func(context.Context, testProfile) bool { return false },
 			func() bool { return true },
-			BackgroundFoldLoader(hello, "public-mgr", st, true, json.RawMessage(`false`), false, settings.NewAdoptedFoldInput),
+			BackgroundFoldLoader(hello, "public-mgr", st, nil, true, json.RawMessage(`false`), false, settings.NewAdoptedFoldInput),
 			func(context.Context, func(*testProfile, settings.ProfileEdit) error, func(testProfile) error) error {
 				writes++
 				return nil
 			},
-			func(ctx context.Context, v *testProfile, w settings.ProfileEdit, target *bool) (func(context.Context), error) {
+			func(ctx context.Context, v *testProfile, w settings.ProfileEdit, target *bool, expectedRaw json.RawMessage, fixedRev string, staleErr error) (func(context.Context), error) {
 				writes++
-				return ApplyProfileLegacyFold(ctx, hello, "public-mgr", settings.GuardedReader(w), w.Stage, func(context.Context, assistantwire.UIPlacementInvalidation) {}, &v.MainBackgroundFolded, target)
+				return ApplyProfileLegacyFoldWithRevision(ctx, hello, "public-mgr", settings.GuardedReader(w), w.Stage, func(context.Context, assistantwire.UIPlacementInvalidation) {}, &v.MainBackgroundFolded, target, expectedRaw, fixedRev, staleErr)
 			},
 			func(context.Context) {},
 		)
@@ -568,16 +569,17 @@ func TestLegacyFoldToolReadFailureReturnsErrorWithoutWriting(t *testing.T) {
 			ctx, json.RawMessage(`false`), false, false,
 			func(context.Context) bool { return true }, json.RawMessage(`true`),
 			func(p testProfile) json.RawMessage { return settings.SettingJSON(p.MainBackgroundFolded) },
+			func(p *testProfile, on bool) { p.MainBackgroundFolded = &on },
 			func(context.Context, testProfile) bool { return false },
 			func() bool { return true },
-			BackgroundFoldLoader(hello, "public-mgr", st, true, json.RawMessage(`false`), false, settings.NewAdoptedFoldInput),
+			BackgroundFoldLoader(hello, "public-mgr", st, nil, true, json.RawMessage(`false`), false, settings.NewAdoptedFoldInput),
 			func(context.Context, func(*testProfile, settings.ProfileEdit) error, func(testProfile) error) error {
 				writes++
 				return nil
 			},
-			func(ctx context.Context, v *testProfile, w settings.ProfileEdit, target *bool) (func(context.Context), error) {
+			func(ctx context.Context, v *testProfile, w settings.ProfileEdit, target *bool, expectedRaw json.RawMessage, fixedRev string, staleErr error) (func(context.Context), error) {
 				writes++
-				return ApplyProfileLegacyFold(ctx, hello, "public-mgr", settings.GuardedReader(w), w.Stage, func(context.Context, assistantwire.UIPlacementInvalidation) {}, &v.MainBackgroundFolded, target)
+				return ApplyProfileLegacyFoldWithRevision(ctx, hello, "public-mgr", settings.GuardedReader(w), w.Stage, func(context.Context, assistantwire.UIPlacementInvalidation) {}, &v.MainBackgroundFolded, target, expectedRaw, fixedRev, staleErr)
 			},
 			func(context.Context) {},
 		)
@@ -615,9 +617,9 @@ func TestBackgroundFoldSettingPreparedUnadoptedThenTakenOverBeforeCommit(t *test
 				t.Fatalf("expected unadopted initial layout: %+v", initial.Layout.Timeline)
 			}
 
-			applyFold := func(ctx context.Context, v *testProfile, w settings.ProfileEdit, target *bool) (func(context.Context), error) {
-				return ApplyProfileLegacyFold(ctx, hello, "public-mgr", settings.GuardedReader(w), w.Stage,
-					func(context.Context, assistantwire.UIPlacementInvalidation) { published++ }, &v.MainBackgroundFolded, target)
+			applyFold := func(ctx context.Context, v *testProfile, w settings.ProfileEdit, target *bool, expectedRaw json.RawMessage, fixedRev string, staleErr error) (func(context.Context), error) {
+				return ApplyProfileLegacyFoldWithRevision(ctx, hello, "public-mgr", settings.GuardedReader(w), w.Stage,
+					func(context.Context, assistantwire.UIPlacementInvalidation) { published++ }, &v.MainBackgroundFolded, target, expectedRaw, fixedRev, staleErr)
 			}
 			updateProfile := func(ctx context.Context, fn func(*testProfile, settings.ProfileEdit) error, check func(testProfile) error) error {
 				var cur testProfile
@@ -645,9 +647,10 @@ func TestBackgroundFoldSettingPreparedUnadoptedThenTakenOverBeforeCommit(t *test
 				ctx, json.RawMessage(`false`), mode == "auto_reversible_custom_save", false,
 				func(context.Context) bool { return true }, json.RawMessage(`true`),
 				func(p testProfile) json.RawMessage { return settings.SettingJSON(p.MainBackgroundFolded) },
+				func(p *testProfile, on bool) { p.MainBackgroundFolded = &on },
 				func(context.Context, testProfile) bool { return true },
 				func() bool { return true },
-				BackgroundFoldLoader(hello, "public-mgr", st, true, json.RawMessage(`false`), mode == "auto_reversible_custom_save", settings.NewAdoptedFoldInput),
+				BackgroundFoldLoader(hello, "public-mgr", st, func(context.Context, assistantwire.UIPlacementInvalidation) { published++ }, true, json.RawMessage(`false`), mode == "auto_reversible_custom_save", settings.NewAdoptedFoldInput),
 				updateProfile, applyFold, func(context.Context) {},
 			)
 			if err != nil || prep.ApplyFunc() == nil || batchEdit == nil {

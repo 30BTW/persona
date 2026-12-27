@@ -236,11 +236,8 @@ func (s *Service) preparedOwnChange(ctx context.Context, prepared settings.Prepa
 	if restoreArgs := r.RestoreArgs(); len(restoreArgs) > 0 {
 		reversible.restoreArgs = restoreArgs
 	}
-	return &ownChange{
-		cardText:   prepared.CardText(),
-		apply:      apply,
-		reversible: reversible,
-	}
+	return &ownChange{cardText: prepared.CardText(), apply: apply, reversible: reversible,
+		applyChecksProposal: prepared.ApplyChecksProposal(), layoutRestore: prepared.LayoutRestore(), stage: prepared.StageFunc()}
 }
 
 // card is what the approval card says in l.
@@ -793,18 +790,16 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 	if layout := s.layoutSetting(); layout.Available(ctx) {
 		own = append(own, ownSetting{Setting: settings.ManagerEntry(settings.UIPlacementsKey, []string{"get", "set", "reset"}), get: layout.Get,
 			change: func(ctx context.Context, action string, v json.RawMessage) (*ownChange, error) {
-				edit, err := layout.Prepare(ctx, action, v)
+				batch, lk := settings.BatchFrom[Settings, storedSettings](ctx), layout.StorageKey(ctx)
+				edit, err := layout.PrepareInBatch(ctx, action, v, batch.InitialRaw(lk), batch.CurrentRaw(lk), batch.StagedFold(), batch.LayoutScopes())
 				if err != nil || edit == nil {
 					return &ownChange{summary: settings.UIPlacementsKey + " is unchanged"}, err
 				}
 				before, after, undo := edit.Audit()
 				return &ownChange{applyChecksProposal: true, cardText: edit.Card, apply: edit.Apply, proposalDigest: edit.Digest(), layoutRestore: undo,
 					stage: func(b *settings.BatchRows) error {
-						b.AfterCommit(edit.Publish)
-						if folded, sync := edit.BackgroundFold(); sync {
-							settings.BatchFrom[Settings, storedSettings](ctx).Fold(func(v *Settings) error { v.MainBackgroundFolded = &folded; return nil })
-						}
-						return edit.Stage(ctx, b.Replace)
+						folded, sync := edit.BackgroundFold()
+						return batch.StageLayout(b, edit.Publish, edit.ScopeStrings(), sync, func(v *Settings) error { v.MainBackgroundFolded = &folded; return nil }, func(r func(string, json.RawMessage, json.RawMessage) error) error { return edit.Stage(ctx, r) })
 					},
 					reversible: &reversibleSetting{before: before, after: after, restoreArgs: undo, customSave: edit.Apply}}, nil
 			}})

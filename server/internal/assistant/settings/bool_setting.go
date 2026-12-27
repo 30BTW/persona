@@ -71,21 +71,33 @@ func PrepareBoolSetting[S any](
 
 // AdoptedFoldInput carries the layout-side fold preparation result into PrepareBackgroundFoldSetting.
 type AdoptedFoldInput struct {
-	adopted   bool
-	unchanged bool
-	before    bool
-	after     bool
+	adopted       bool
+	unchanged     bool
+	before        bool
+	after         bool
+	layoutKey     string
+	layoutRaw     json.RawMessage
+	stored        json.RawMessage
+	nextRev       string
+	scopes        []string
+	layoutRestore json.RawMessage
+	publish       func(context.Context)
 }
 
 // NewAdoptedFoldInput builds an AdoptedFoldInput for PrepareBackgroundFoldSetting.
-func NewAdoptedFoldInput(adopted, unchanged, before, after bool) AdoptedFoldInput {
-	return AdoptedFoldInput{adopted: adopted, unchanged: unchanged, before: before, after: after}
+func NewAdoptedFoldInput(adopted, unchanged, before, after bool, layoutKey string, layoutRaw, stored json.RawMessage, nextRev string, scopes []string, layoutRestore json.RawMessage, publish func(context.Context)) AdoptedFoldInput {
+	return AdoptedFoldInput{
+		adopted: adopted, unchanged: unchanged, before: before, after: after,
+		layoutKey: layoutKey, layoutRaw: layoutRaw, stored: stored,
+		nextRev: nextRev, scopes: scopes, layoutRestore: layoutRestore, publish: publish,
+	}
 }
 
 // PrepareBackgroundFoldSetting prepares persona_settings writes to assistant.main_background_folded.
 // Every commit path (single write, confirmation card, automatic reversible write, batch, restore, and undo)
-// runs through applyFold inside updateProfile so unadopted writes and mid-flight takeovers follow the single
-// unified fold rule without a separate direct-write path.
+// runs through the unified fold rule. On an adopted timeline, the write binds its committed layout revision to
+// a layout restore inverse so autonomous rollback and reversible restore recover the exact pre-write layout and
+// fold value atomically, and in-batch edits compose sequentially on top of any earlier layout edit.
 func PrepareBackgroundFoldSetting[S, Stored any](
 	ctx context.Context,
 	raw json.RawMessage,
@@ -94,19 +106,17 @@ func PrepareBackgroundFoldSetting[S, Stored any](
 	current func(context.Context) bool,
 	beforeRaw json.RawMessage,
 	readRaw func(S) json.RawMessage,
+	writeFold func(*S, bool),
 	autoEnabled func(context.Context, S) bool,
 	hasStore func() bool,
-	prepareAdopted func(context.Context, func(string) json.RawMessage) (AdoptedFoldInput, error),
+	prepareAdopted func(context.Context, func(string) (json.RawMessage, json.RawMessage, []string)) (AdoptedFoldInput, error),
 	updateProfile func(context.Context, func(*S, ProfileEdit) error, func(S) error) error,
-	applyFold func(context.Context, *S, ProfileEdit, *bool) (func(context.Context), error),
+	applyFold func(context.Context, *S, ProfileEdit, *bool, json.RawMessage, string, error) (func(context.Context), error),
 	changed func(context.Context),
 ) (PreparedChange[S], func(context.Context, *S, ProfileEdit) (func(context.Context), error), error) {
 	batch := BatchFrom[S, Stored](ctx)
-	snap := func(key string) json.RawMessage {
-		if ptr, ok := batch.Snapshot(key).(*json.RawMessage); ok && ptr != nil {
-			return *ptr
-		}
-		return nil
+	snap := func(key string) (json.RawMessage, json.RawMessage, []string) {
+		return batch.InitialRaw(key), batch.CurrentRaw(key), batch.LayoutScopes()
 	}
 	tool, err := prepareAdopted(ctx, snap)
 	if err != nil {
@@ -115,6 +125,9 @@ func PrepareBackgroundFoldSetting[S, Stored any](
 	var next *bool
 	if err := json.Unmarshal(raw, &next); err != nil {
 		return PreparedChange[S]{}, nil, errors.New("value must be true or false")
+	}
+	if batch != nil && batch.HasFold() {
+		return PreparedChange[S]{}, nil, errors.New("conflicting background visibility changes")
 	}
 	if next == nil && !auto {
 		next = new(bool)
@@ -144,11 +157,17 @@ func PrepareBackgroundFoldSetting[S, Stored any](
 	}
 	word := map[bool]string{true: "assistant-settings_tool.on", false: "assistant-settings_tool.off"}
 	message := fmt.Sprintf("assistant.main_background_folded is %v; the apps redraw the main conversation with it.", after)
+	var expectedRaw json.RawMessage
+	var fixedRev string
+	if tool.adopted && len(tool.layoutRestore) > 0 {
+		expectedRaw = tool.layoutRaw
+		fixedRev = tool.nextRev
+	}
 	commit := func(ctx context.Context, check func(S) error) error {
 		var publish func(context.Context)
 		if err := updateProfile(ctx, func(v *S, w ProfileEdit) error {
 			var err error
-			publish, err = applyFold(ctx, v, w, target)
+			publish, err = applyFold(ctx, v, w, target, expectedRaw, fixedRev, approval.ErrStale)
 			return err
 		}, check); err != nil {
 			return err
@@ -173,8 +192,37 @@ func PrepareBackgroundFoldSetting[S, Stored any](
 		}
 		return message, nil
 	}
-	batchEdit := func(ctx context.Context, v *S, w ProfileEdit) (func(context.Context), error) {
-		return applyFold(ctx, v, w, target)
+	rev := &PreparedReversible[S]{
+		rawBefore:  auditBefore,
+		rawAfter:   auditAfter,
+		rawCurrent: readRaw,
+		applied:    message,
+		customSave: autoSave,
+	}
+	if tool.adopted && len(tool.layoutRestore) > 0 {
+		rev.restoreArgs = tool.layoutRestore
+	}
+	var stage func(*BatchRows) error
+	var batchEdit func(context.Context, *S, ProfileEdit) (func(context.Context), error)
+	if tool.adopted && batch != nil && len(tool.stored) > 0 && tool.layoutKey != "" && writeFold != nil {
+		// In a batch on an adopted timeline, stage the composed layout row directly onto BatchRows so
+		// an unrelated appearance.ui_placements edit in either order composes on top of it and commits once.
+		stagedAfter := after
+		rev.assign = func(v *S) error {
+			writeFold(v, stagedAfter)
+			return nil
+		}
+		stage = func(b *BatchRows) error {
+			b.SetLayoutNotify(tool.publish)
+			batch.SetStagedFold(stagedAfter)
+			batch.RecordLayoutScopes(tool.scopes)
+			b.Put(tool.layoutKey, tool.stored)
+			return b.err
+		}
+	} else {
+		batchEdit = func(ctx context.Context, v *S, w ProfileEdit) (func(context.Context), error) {
+			return applyFold(ctx, v, w, target, expectedRaw, fixedRev, approval.ErrStale)
+		}
 	}
 	return PreparedChange[S]{
 		cardText: func(l i18n.Lang) string {
@@ -186,12 +234,9 @@ func PrepareBackgroundFoldSetting[S, Stored any](
 			}
 			return message, nil
 		},
-		reversible: &PreparedReversible[S]{
-			rawBefore:  auditBefore,
-			rawAfter:   auditAfter,
-			rawCurrent: readRaw,
-			applied:    message,
-			customSave: autoSave,
-		},
+		reversible:          rev,
+		applyChecksProposal: tool.adopted && len(tool.layoutRestore) > 0,
+		layoutRestore:       tool.layoutRestore,
+		stage:               stage,
 	}, batchEdit, nil
 }

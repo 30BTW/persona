@@ -1,6 +1,7 @@
 package uiplacementshttp
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -46,7 +47,10 @@ func NewBackgroundLinkedSetting(manager string, hello func(context.Context) w.He
 	return NewSetting(manager, hello, store, publish).WithBackgroundActivityBridge(bridge)
 }
 
-var errLayoutChanged = errors.New("Interface Layout changed. Get the current layout and try again")
+// ErrLayoutChanged reports that the public layout row moved before a prepared edit or restore could commit.
+var ErrLayoutChanged = errors.New("Interface Layout changed. Get the current layout and try again")
+
+var errLayoutChanged = ErrLayoutChanged
 
 var ErrUnavailable = errors.New("shared Interface Layout is unavailable on this manager")
 
@@ -65,33 +69,54 @@ func (s Setting) Available(ctx context.Context) bool {
 }
 
 func (s Setting) read(ctx context.Context) (w.UIPlacementState, json.RawMessage, json.RawMessage, bool, bool, error) {
+	state, raw, workingRaw, effectiveFold, _, adopted, err := s.readInBatch(ctx, nil, nil, nil)
+	return state, raw, workingRaw, effectiveFold, adopted, err
+}
+
+func (s Setting) readInBatch(ctx context.Context, initialRaw, currentRaw json.RawMessage, stagedFold *bool) (w.UIPlacementState, json.RawMessage, json.RawMessage, bool, bool, bool, error) {
 	owner, st := s.source(ctx)
 	if st == nil {
-		return w.UIPlacementState{}, nil, nil, true, false, ErrUnavailable
+		return w.UIPlacementState{}, nil, nil, true, true, false, ErrUnavailable
 	}
 	var raw json.RawMessage
-	found, err := st.Setting(ctx, settingKey(owner), &raw)
-	if err != nil {
-		return w.UIPlacementState{}, nil, nil, true, false, err
-	}
-	if !found {
-		// Preview the same initial state as the apps without committing a row before approval.
-		initial, err := uiplacementsadapt.Initialize(uiplacementsadapt.Record{}, owner, "initial", UpgradeBaseline())
+	if len(currentRaw) > 0 {
+		raw = currentRaw
+	} else {
+		found, err := st.Setting(ctx, settingKey(owner), &raw)
 		if err != nil {
-			return w.UIPlacementState{}, nil, nil, true, false, err
+			return w.UIPlacementState{}, nil, nil, true, true, false, err
 		}
-		raw = initial.Stored
+		if !found {
+			// Preview the same initial state as the apps without committing a row before approval.
+			initial, err := uiplacementsadapt.Initialize(uiplacementsadapt.Record{}, owner, "initial", UpgradeBaseline())
+			if err != nil {
+				return w.UIPlacementState{}, nil, nil, true, true, false, err
+			}
+			raw = initial.Stored
+		}
 	}
-	profileFold := true
+	dbProfileFold := true
 	if s.backgroundActivity != nil {
 		if folded, foldErr := s.backgroundActivity.Folded(ctx); foldErr == nil {
-			profileFold = folded
+			dbProfileFold = folded
 		}
+	}
+	profileFold := dbProfileFold
+	if stagedFold != nil {
+		profileFold = *stagedFold
 	}
 	view := presentationPlacementView()
 	reconciled, effectiveFold, adopted, err := reconcileReadWithFold(raw, view, profileFold)
 	if err != nil {
-		return w.UIPlacementState{}, nil, nil, true, false, err
+		return w.UIPlacementState{}, nil, nil, true, true, false, err
+	}
+	preBatchFold := effectiveFold
+	if len(initialRaw) > 0 && !bytes.Equal(initialRaw, raw) {
+		_, initialFold, _, initErr := reconcileReadWithFold(initialRaw, view, dbProfileFold)
+		if initErr != nil {
+			return w.UIPlacementState{}, nil, nil, true, true, false, initErr
+		}
+		preBatchFold = initialFold
 	}
 	workingRaw := raw
 	if reconciled.TimelineDiverged {
@@ -104,7 +129,7 @@ func (s Setting) read(ctx context.Context) (w.UIPlacementState, json.RawMessage,
 	if err == nil && (adopted || s.backgroundActivity != nil) {
 		ReconcileBackgroundActivityState(&state, effectiveFold)
 	}
-	return state, raw, workingRaw, effectiveFold, adopted, err
+	return state, raw, workingRaw, effectiveFold, preBatchFold, adopted, err
 }
 
 func readPresentation(raw json.RawMessage) (w.UIPlacementState, error) {
@@ -144,13 +169,20 @@ type proposal struct {
 	// before/after visibility diff instead.
 	backgroundOps []w.UIPlacementOp
 	// targetFold carries the derived fold boolean to commit alongside the layout row when the timeline is adopted.
-	targetFold *bool
-	adopted    bool
+	targetFold  *bool
+	adopted     bool
+	foldChanged bool
 }
 
 // Prepare validates the entire edit in memory. A nil proposal means no visible change.
 func (s Setting) Prepare(ctx context.Context, action string, value json.RawMessage) (*proposal, error) {
-	state, raw, workingRaw, _, adopted, err := s.read(ctx)
+	return s.PrepareInBatch(ctx, action, value, nil, nil, nil, nil)
+}
+
+// PrepareInBatch validates an edit in memory, composing on top of currentRaw when an earlier item in the same
+// persona_settings batch already staged a layout update while binding undoLayout.Previous to initialRaw.
+func (s Setting) PrepareInBatch(ctx context.Context, action string, value json.RawMessage, initialRaw, currentRaw json.RawMessage, stagedFold *bool, priorScopes []string) (*proposal, error) {
+	state, raw, workingRaw, effectiveFold, preBatchFold, adopted, err := s.readInBatch(ctx, initialRaw, currentRaw, stagedFold)
 	if err != nil {
 		return nil, err
 	}
@@ -158,11 +190,20 @@ func (s Setting) Prepare(ctx context.Context, action string, value json.RawMessa
 	if err != nil || len(ops) == 0 && restore == nil {
 		return nil, err
 	}
-	p := &proposal{setting: s, owner: state.Layout.Owner, base: state.Layout.Revision, undo: undoLayout{Nonce: newRevision(), Previous: raw}, adopted: adopted}
+	undoPrev := raw
+	if len(initialRaw) > 0 {
+		undoPrev = initialRaw
+	}
+	p := &proposal{setting: s, owner: state.Layout.Owner, base: state.Layout.Revision, undo: undoLayout{Nonce: newRevision(), Previous: undoPrev}, adopted: adopted}
 	if restore != nil {
 		p.scopes = restore.Scopes
 	} else {
 		p.scopes = changedScopes(ops)
+	}
+	for _, scope := range priorScopes {
+		if sc := w.UIPlacementScope(scope); sc != "" && !slices.Contains(p.scopes, sc) {
+			p.scopes = append(p.scopes, sc)
+		}
 	}
 	p.undo.Scopes = p.scopes
 	p.next = p.undo.revision()
@@ -184,6 +225,7 @@ func (s Setting) Prepare(ctx context.Context, action string, value json.RawMessa
 			p.adopted = true
 			p.targetFold = restoredRec.TargetFold
 			p.stored = restoredRec.Stored
+			p.foldChanged = p.targetFold != nil && *p.targetFold != effectiveFold
 		}
 	} else {
 		req := w.UIPlacementPatch{Owner: p.owner, Revision: p.base, Operations: ops}
@@ -201,11 +243,15 @@ func (s Setting) Prepare(ctx context.Context, action string, value json.RawMessa
 		p.stored = result.Stored
 		p.backgroundOps = ops
 		p.targetFold = result.TargetFold
+		p.foldChanged = result.FoldChanged || (adopted && backgroundActivityVisibilityTouched(ops) && result.TargetFold != nil && *result.TargetFold != preBatchFold)
 		for _, scope := range result.Scopes {
 			if scope != "" && !slices.Contains(p.scopes, scope) {
 				p.scopes = append(p.scopes, scope)
 			}
 		}
+	}
+	if stagedFold != nil && p.foldChanged {
+		return nil, errors.New("conflicting background visibility changes")
 	}
 	if len(p.stored) > maxRecordBytes {
 		return nil, errRecordTooLarge
@@ -227,14 +273,56 @@ func (s Setting) Prepare(ctx context.Context, action string, value json.RawMessa
 	} else {
 		p.changes = diffLayouts(state.Effective, after.Effective, p.scopes)
 	}
+	if restore != nil && len(p.changes) == 0 && (p.adopted || adopted) && timelineSectionChanged(workingRaw, p.stored) {
+		afterFold := effectiveFold
+		if p.targetFold != nil {
+			afterFold = *p.targetFold
+		}
+		p.changes = append(p.changes, layoutDiff{
+			target: w.UIPlacementTarget{Scope: "global", RegionID: messageProcessBlocks, ID: messageBackgroundActivity},
+			before: presentation{UIPlacementEntry: w.UIPlacementEntry{ID: messageBackgroundActivity, Visibility: BackgroundActivityVisibility(effectiveFold)}},
+			after:  presentation{UIPlacementEntry: w.UIPlacementEntry{ID: messageBackgroundActivity, Visibility: BackgroundActivityVisibility(afterFold)}},
+		})
+	}
 	if len(p.changes) == 0 {
 		return nil, nil
 	}
-	// Approval replay must compare the complete proposal without its fresh revision.
-	after.Layout.Revision = p.base
+	// Approval replay must compare the complete proposal without its fresh revision (and without any
+	// ephemeral in-batch intermediate revision from an earlier fold step).
+	digestBase := p.base
+	if len(initialRaw) > 0 && !bytes.Equal(initialRaw, raw) {
+		var hdr struct {
+			Revision w.UIPlacementRevision `json:"revision"`
+		}
+		if json.Unmarshal(initialRaw, &hdr) == nil && hdr.Revision != "" {
+			digestBase = hdr.Revision
+		}
+	}
+	after.Layout.Revision = digestBase
 	b, _ := json.Marshal(after.Layout)
 	p.digest = fmt.Sprintf("%x", sha256.Sum256(b))
 	return p, nil
+}
+
+func timelineSectionChanged(beforeRaw, afterRaw json.RawMessage) bool {
+	var before, after struct {
+		Timeline json.RawMessage `json:"timeline"`
+	}
+	if json.Unmarshal(beforeRaw, &before) != nil || json.Unmarshal(afterRaw, &after) != nil {
+		return true
+	}
+	return !bytes.Equal(bytes.TrimSpace(before.Timeline), bytes.TrimSpace(after.Timeline))
+}
+
+// ScopeStrings returns the proposal's affected scopes as plain strings for batch coordination.
+func (p *proposal) ScopeStrings() []string {
+	out := make([]string, 0, len(p.scopes))
+	for _, s := range p.scopes {
+		if s != "" {
+			out = append(out, s.String())
+		}
+	}
+	return out
 }
 
 // Digest identifies the exact proposed state for durable and batch approvals.
@@ -279,12 +367,16 @@ func (s Setting) StorageKey(ctx context.Context) string {
 	return settingKey(s.hello(ctx).UIPlacementsOwner)
 }
 
-// BackgroundFold includes the linked profile change in the same transaction as the layout.
+// BackgroundFold reports whether this layout proposal changes the canonical background fold boolean so
+// batch orchestration can link (or detect conflicts with) assistant.main_background_folded.
 func (p *proposal) BackgroundFold() (bool, bool) {
 	if p.setting.backgroundActivity == nil {
 		return false, false
 	}
-	if p.targetFold != nil {
+	if p.adopted {
+		if !p.foldChanged || p.targetFold == nil {
+			return false, false
+		}
 		return *p.targetFold, true
 	}
 	target, sync := backgroundCommittedSync(p.undo.Previous, p.stored, presentationPlacementView(), p.backgroundOps)
@@ -310,6 +402,9 @@ func (p *proposal) Apply(ctx context.Context) (string, error) {
 		return "", errLayoutChanged
 	}
 	targetFold, writeFold := p.BackgroundFold()
+	if !writeFold && p.setting.backgroundActivity != nil && p.targetFold != nil {
+		targetFold, writeFold = *p.targetFold, true
+	}
 	layoutKey := settingKey(p.owner)
 	if checked, ok := st.(checkedSettingsStore); ok {
 		for attempt := 1; ; attempt++ {

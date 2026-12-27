@@ -25,6 +25,7 @@ type BatchRows struct {
 	rows, values map[string]any
 	expected     map[string]int64
 	after        []func(context.Context)
+	layoutNotify func(context.Context)
 	err          error
 }
 
@@ -34,6 +35,31 @@ func (b *BatchRows) Writing(key string) bool {
 }
 
 func (b *BatchRows) Snapshot(key string) any { return b.rows[key] }
+
+// Initial returns the pre-batch raw JSON snapshot captured for key by BeginBatch.
+func (b *BatchRows) Initial(key string) json.RawMessage {
+	if ptr, ok := b.rows[key].(*json.RawMessage); ok && ptr != nil {
+		return *ptr
+	}
+	return nil
+}
+
+// Current returns the staged replacement for key when an earlier item in this batch already
+// updated it, or otherwise the pre-batch snapshot captured by BeginBatch.
+func (b *BatchRows) Current(key string) json.RawMessage {
+	if v, ok := b.values[key]; ok {
+		if raw, ok := v.(json.RawMessage); ok {
+			return raw
+		}
+	}
+	return b.Initial(key)
+}
+
+// SetLayoutNotify records the post-commit invalidation callback for the layout row, replacing
+// any earlier layout callback in the same batch so one commit emits one invalidation event.
+func (b *BatchRows) SetLayoutNotify(notify func(context.Context)) {
+	b.layoutNotify = notify
+}
 
 func (b *BatchRows) Put(key string, value any) {
 	if _, guarded := b.expected[key]; !guarded {
@@ -64,6 +90,8 @@ type BatchWrites[P, S any] struct {
 	profileEdits  []func(context.Context, *P, ProfileEdit) (func(context.Context), error)
 	notifyProfile bool
 	fold          bool
+	stagedFold    *bool
+	layoutScopes  []string
 	guard         func(map[string]any, func() error) error
 }
 
@@ -114,6 +142,67 @@ func (b *BatchWrites[P, S]) Snapshot(key string) any {
 		return nil
 	}
 	return b.batch.Snapshot(key)
+}
+
+func (b *BatchWrites[P, S]) InitialRaw(key string) json.RawMessage {
+	if b == nil {
+		return nil
+	}
+	return b.batch.Initial(key)
+}
+
+func (b *BatchWrites[P, S]) CurrentRaw(key string) json.RawMessage {
+	if b == nil {
+		return nil
+	}
+	return b.batch.Current(key)
+}
+
+func (b *BatchWrites[P, S]) HasFold() bool {
+	return b != nil && b.fold
+}
+
+func (b *BatchWrites[P, S]) StagedFold() *bool {
+	if b == nil {
+		return nil
+	}
+	return b.stagedFold
+}
+
+func (b *BatchWrites[P, S]) SetStagedFold(folded bool) {
+	if b == nil {
+		return
+	}
+	v := folded
+	b.stagedFold = &v
+}
+
+func (b *BatchWrites[P, S]) LayoutScopes() []string {
+	if b == nil {
+		return nil
+	}
+	return b.layoutScopes
+}
+
+func (b *BatchWrites[P, S]) RecordLayoutScopes(scopes []string) {
+	if b == nil {
+		return
+	}
+	for _, scope := range scopes {
+		if scope != "" && !slices.Contains(b.layoutScopes, scope) {
+			b.layoutScopes = append(b.layoutScopes, scope)
+		}
+	}
+}
+
+// StageLayout records a layout edit's notification, scopes, optional fold link, and row replacement on rows.
+func (b *BatchWrites[P, S]) StageLayout(rows *BatchRows, notify func(context.Context), scopes []string, foldSync bool, foldAssign func(*P) error, stage func(func(string, json.RawMessage, json.RawMessage) error) error) error {
+	rows.SetLayoutNotify(notify)
+	b.RecordLayoutScopes(scopes)
+	if foldSync {
+		b.Fold(foldAssign)
+	}
+	return stage(rows.Replace)
 }
 
 // Stage defers unsupported-combination errors until the effective item count
@@ -263,6 +352,9 @@ func (b *BatchWrites[P, S]) Prepare(trust map[string]bool, saveProfile func(cont
 		}
 		for _, notify := range b.batch.after {
 			notify(ctx)
+		}
+		if b.batch.layoutNotify != nil {
+			b.batch.layoutNotify(ctx)
 		}
 		if b.notifyProfile {
 			changed(ctx)

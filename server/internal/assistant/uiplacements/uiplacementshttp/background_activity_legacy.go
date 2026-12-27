@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementsadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -33,14 +34,23 @@ func BackgroundFoldLoader[T any](
 	hello assistantwire.Hello,
 	manager string,
 	st Store,
+	publish func(context.Context, assistantwire.UIPlacementInvalidation),
 	profileFold bool,
 	raw json.RawMessage,
 	auto bool,
-	build func(adopted, unchanged, before, after bool) T,
-) func(context.Context, func(string) json.RawMessage) (T, error) {
-	return func(ctx context.Context, snap func(string) json.RawMessage) (T, error) {
-		t, _, err := LoadAndPrepareLegacyFoldTool(ctx, hello, manager, st, snap, profileFold, raw, auto)
-		return build(t.Adopted(), t.Unchanged(), t.Before(), t.After()), err
+	build func(adopted, unchanged, before, after bool, layoutKey string, layoutRaw, stored json.RawMessage, nextRev string, scopes []string, layoutRestore json.RawMessage, notify func(context.Context)) T,
+) func(context.Context, func(string) (json.RawMessage, json.RawMessage, []string)) (T, error) {
+	return func(ctx context.Context, snap func(string) (json.RawMessage, json.RawMessage, []string)) (T, error) {
+		t, key, err := LoadAndPrepareLegacyFoldToolInBatch(ctx, hello, manager, st, snap, profileFold, raw, auto)
+		var notify func(context.Context)
+		if t.Adopted() && t.Layout().Changed() && publish != nil {
+			inv := t.Layout().Invalidation()
+			notify = func(ctx context.Context) { publish(ctx, inv) }
+		}
+		return build(
+			t.Adopted(), t.Unchanged(), t.Before(), t.After(),
+			key, t.LayoutRaw(), t.Layout().Stored(), t.NextRevision().String(), t.Scopes(), t.LayoutRestore(), notify,
+		), err
 	}
 }
 
@@ -93,7 +103,21 @@ func PlanLegacyFoldWrite(
 	profileFold bool,
 	targetFold bool,
 ) (LegacyFoldPlan, error) {
-	nextRev := newRevision()
+	return PlanLegacyFoldWriteWithRevision(layoutRaw, owner, profileFold, targetFold, newRevision())
+}
+
+// PlanLegacyFoldWriteWithRevision runs PlanLegacyFoldWrite using nextRev as the committed layout revision
+// (used when a persona_settings undo token binds the committed revision in advance).
+func PlanLegacyFoldWriteWithRevision(
+	layoutRaw json.RawMessage,
+	owner assistantwire.UIPlacementOwnerRef,
+	profileFold bool,
+	targetFold bool,
+	nextRev assistantwire.UIPlacementRevision,
+) (LegacyFoldPlan, error) {
+	if nextRev == "" {
+		nextRev = newRevision()
+	}
 	updated, err := uiplacementsadapt.ApplyLegacyFold(
 		uiplacementsadapt.Record{Stored: layoutRaw, EntryPresentation: true, ComposerSlots: true, IncludeTimeline: true},
 		PublicTimelineRecommendation(),
@@ -126,20 +150,26 @@ func PlanLegacyFoldWrite(
 
 // LegacyFoldToolPlan describes a validated persona_settings change to assistant.main_background_folded after takeover.
 type LegacyFoldToolPlan struct {
-	adopted   bool
-	unchanged bool
-	before    bool
-	after     bool
-	layout    LegacyFoldPlan
-	layoutRaw json.RawMessage
+	adopted       bool
+	unchanged     bool
+	before        bool
+	after         bool
+	layout        LegacyFoldPlan
+	layoutRaw     json.RawMessage
+	nextRev       assistantwire.UIPlacementRevision
+	layoutRestore json.RawMessage
+	scopes        []string
 }
 
-func (p LegacyFoldToolPlan) Adopted() bool              { return p.adopted }
-func (p LegacyFoldToolPlan) Unchanged() bool            { return p.unchanged }
-func (p LegacyFoldToolPlan) Before() bool               { return p.before }
-func (p LegacyFoldToolPlan) After() bool                { return p.after }
-func (p LegacyFoldToolPlan) Layout() LegacyFoldPlan     { return p.layout }
-func (p LegacyFoldToolPlan) LayoutRaw() json.RawMessage { return p.layoutRaw }
+func (p LegacyFoldToolPlan) Adopted() bool                                   { return p.adopted }
+func (p LegacyFoldToolPlan) Unchanged() bool                                 { return p.unchanged }
+func (p LegacyFoldToolPlan) Before() bool                                    { return p.before }
+func (p LegacyFoldToolPlan) After() bool                                     { return p.after }
+func (p LegacyFoldToolPlan) Layout() LegacyFoldPlan                          { return p.layout }
+func (p LegacyFoldToolPlan) LayoutRaw() json.RawMessage                      { return p.layoutRaw }
+func (p LegacyFoldToolPlan) NextRevision() assistantwire.UIPlacementRevision { return p.nextRev }
+func (p LegacyFoldToolPlan) LayoutRestore() json.RawMessage                  { return p.layoutRestore }
+func (p LegacyFoldToolPlan) Scopes() []string                                { return p.scopes }
 
 // PrepareLegacyFoldTool validates a persona_settings write to assistant.main_background_folded against an adopted
 // timeline row. When the timeline is unadopted, Adopted=false and the caller falls back to its legacy bool path.
@@ -150,8 +180,22 @@ func PrepareLegacyFoldTool(
 	raw json.RawMessage,
 	auto bool,
 ) (LegacyFoldToolPlan, error) {
+	return PrepareLegacyFoldToolWithBatch(layoutRaw, layoutRaw, owner, profileFold, raw, auto, nil)
+}
+
+// PrepareLegacyFoldToolWithBatch validates a persona_settings fold write on top of currentRaw (which may carry
+// an earlier layout edit from the same batch), binding the layout restore inverse to initialRaw.
+func PrepareLegacyFoldToolWithBatch(
+	initialRaw json.RawMessage,
+	currentRaw json.RawMessage,
+	owner assistantwire.UIPlacementOwnerRef,
+	profileFold bool,
+	raw json.RawMessage,
+	auto bool,
+	priorScopes []string,
+) (LegacyFoldToolPlan, error) {
 	reconciled, err := uiplacementsadapt.ReconcileTimelineFold(
-		uiplacementsadapt.Record{Stored: layoutRaw, EntryPresentation: true, ComposerSlots: true, IncludeTimeline: true},
+		uiplacementsadapt.Record{Stored: currentRaw, EntryPresentation: true, ComposerSlots: true, IncludeTimeline: true},
 		PublicTimelineRecommendation(),
 		profileFold,
 	)
@@ -179,16 +223,44 @@ func PrepareLegacyFoldTool(
 	if after == before && !reconciled.TimelineDiverged {
 		return LegacyFoldToolPlan{adopted: true, unchanged: true, before: before, after: after}, nil
 	}
-	plan, err := PlanLegacyFoldWrite(layoutRaw, owner, profileFold, after)
+	scopes := []assistantwire.UIPlacementScope{"global", "compact", "regular"}
+	for _, scope := range priorScopes {
+		if sc := assistantwire.UIPlacementScope(scope); sc != "" && !slices.Contains(scopes, sc) {
+			scopes = append(scopes, sc)
+		}
+	}
+	undoPrev := currentRaw
+	if len(initialRaw) > 0 {
+		undoPrev = initialRaw
+	}
+	undo := undoLayout{Nonce: newRevision(), Scopes: scopes, Previous: undoPrev}
+	nextRev := undo.revision()
+	plan, err := PlanLegacyFoldWriteWithRevision(currentRaw, owner, profileFold, after, nextRev)
 	if err != nil {
 		return LegacyFoldToolPlan{adopted: true}, err
 	}
+	var restoreArgs json.RawMessage
+	if plan.changed {
+		plan.invalidation.Scopes = scopes
+		restoreArgs, _ = json.Marshal(map[string]any{
+			"action": "set",
+			"key":    "appearance.ui_placements",
+			"value":  map[string]any{"restore": undo},
+		})
+	}
+	scopeStrs := make([]string, 0, len(scopes))
+	for _, sc := range scopes {
+		scopeStrs = append(scopeStrs, sc.String())
+	}
 	return LegacyFoldToolPlan{
-		adopted:   true,
-		before:    before,
-		after:     plan.derivedFold,
-		layout:    plan,
-		layoutRaw: layoutRaw,
+		adopted:       true,
+		before:        before,
+		after:         plan.derivedFold,
+		layout:        plan,
+		layoutRaw:     currentRaw,
+		nextRev:       nextRev,
+		layoutRestore: restoreArgs,
+		scopes:        scopeStrs,
 	}, nil
 }
 
@@ -205,6 +277,25 @@ func ApplyProfileLegacyFold(
 	currentPtr **bool,
 	target *bool,
 ) (func(context.Context), error) {
+	return ApplyProfileLegacyFoldWithRevision(ctx, hello, manager, readGuarded, stage, publish, currentPtr, target, nil, "", nil)
+}
+
+// ApplyProfileLegacyFoldWithRevision executes ApplyProfileLegacyFold, and when fixedRev is non-empty verifies
+// that the live layout row still matches expectedRaw (returning staleErr when non-nil, else ErrLayoutChanged)
+// and commits with fixedRev so the bound restore inverse matches.
+func ApplyProfileLegacyFoldWithRevision(
+	ctx context.Context,
+	hello assistantwire.Hello,
+	manager string,
+	readGuarded func(context.Context, string, any) error,
+	stage func(string, any),
+	publish func(context.Context, assistantwire.UIPlacementInvalidation),
+	currentPtr **bool,
+	target *bool,
+	expectedRaw json.RawMessage,
+	fixedRev string,
+	staleErr error,
+) (func(context.Context), error) {
 	owner, key, ok := PublicOwner(hello, manager)
 	if !ok || readGuarded == nil {
 		*currentPtr = target
@@ -214,9 +305,15 @@ func ApplyProfileLegacyFold(
 	if err := readGuarded(ctx, key, &raw); err != nil {
 		return nil, err
 	}
+	if fixedRev != "" && !slices.Equal(raw, expectedRaw) {
+		if staleErr != nil {
+			return nil, staleErr
+		}
+		return nil, ErrLayoutChanged
+	}
 	profileFold := *currentPtr == nil || **currentPtr
 	wantFold := target == nil || *target
-	plan, err := PlanLegacyFoldWrite(raw, owner, profileFold, wantFold)
+	plan, err := PlanLegacyFoldWriteWithRevision(raw, owner, profileFold, wantFold, assistantwire.UIPlacementRevision(fixedRev))
 	if err != nil {
 		return nil, err
 	}
@@ -245,16 +342,41 @@ func LoadAndPrepareLegacyFoldTool(
 	raw json.RawMessage,
 	auto bool,
 ) (LegacyFoldToolPlan, string, error) {
+	return LoadAndPrepareLegacyFoldToolInBatch(ctx, hello, manager, st, func(key string) (json.RawMessage, json.RawMessage, []string) {
+		r := snap(key)
+		return r, r, nil
+	}, profileFold, raw, auto)
+}
+
+// LoadAndPrepareLegacyFoldToolInBatch loads the public layout row (preferring an in-batch staged row if present)
+// and runs PrepareLegacyFoldToolWithBatch for assistant.main_background_folded.
+func LoadAndPrepareLegacyFoldToolInBatch(
+	ctx context.Context,
+	hello assistantwire.Hello,
+	manager string,
+	st Store,
+	snap func(string) (json.RawMessage, json.RawMessage, []string),
+	profileFold bool,
+	raw json.RawMessage,
+	auto bool,
+) (LegacyFoldToolPlan, string, error) {
 	owner, key, ok := PublicOwner(hello, manager)
 	if !ok || st == nil {
 		return LegacyFoldToolPlan{}, "", nil
 	}
-	layoutRaw := snap(key)
-	if len(layoutRaw) == 0 {
-		if _, err := st.Setting(ctx, key, &layoutRaw); err != nil {
+	var initialRaw, currentRaw json.RawMessage
+	var priorScopes []string
+	if snap != nil {
+		initialRaw, currentRaw, priorScopes = snap(key)
+	}
+	if len(currentRaw) == 0 {
+		if _, err := st.Setting(ctx, key, &currentRaw); err != nil {
 			return LegacyFoldToolPlan{}, key, err
 		}
+		if len(initialRaw) == 0 {
+			initialRaw = currentRaw
+		}
 	}
-	plan, err := PrepareLegacyFoldTool(layoutRaw, owner, profileFold, raw, auto)
+	plan, err := PrepareLegacyFoldToolWithBatch(initialRaw, currentRaw, owner, profileFold, raw, auto, priorScopes)
 	return plan, key, err
 }

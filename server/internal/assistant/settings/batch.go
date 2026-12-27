@@ -378,7 +378,7 @@ func PrepareBatch(ctx context.Context, req BatchRequest, l i18n.Lang, hooks Batc
 			skipped = append(skipped, msg)
 			continue
 		}
-		if c.key == UIPlacementsKey {
+		if len(prep.layoutRestore) > 0 {
 			layoutRestore = prep.layoutRestore
 		}
 		batchClass = proto.HigherDecisionClass(batchClass, prep.decisionClass)

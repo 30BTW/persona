@@ -273,6 +273,140 @@ func TestRollbackOldSwitchToggleAndReupgradeReconciliation(t *testing.T) {
 	requireMirroredFoldRaw(t, solidified.Stored, false)
 }
 
+// TestLegacyAdoptedTimelineWithoutMirroredFoldPreservesTimelineOnFirstUpgrade pins the intentional
+// first-upgrade contract for rows adopted under pre-Slice-4 timeline_v1 (where mirrored_fold did not
+// exist and the legacy boolean was independent of the timeline): missing mirrored_fold treats the
+// stored timeline as authoritative instead of overwriting it from profileFold, and the first write
+// backfills mirrored_fold.
+func TestLegacyAdoptedTimelineWithoutMirroredFoldPreservesTimelineOnFirstUpgrade(t *testing.T) {
+	rec := fullTimelineRecommendation()
+	stripMirroredFold := func(t *testing.T, raw json.RawMessage) json.RawMessage {
+		t.Helper()
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		var tl map[string]json.RawMessage
+		if err := json.Unmarshal(doc["timeline"], &tl); err != nil {
+			t.Fatal(err)
+		}
+		delete(tl, "mirrored_fold")
+		tlBytes, err := json.Marshal(tl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc["timeline"] = tlBytes
+		out, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(out), "mirrored_fold") {
+			t.Fatalf("failed to strip mirrored_fold: %s", out)
+		}
+		return out
+	}
+
+	t.Run("derived_true_preserved_when_profile_false", func(t *testing.T) {
+		row, err := uiplacementsadapt.Initialize(uiplacementsadapt.Record{}, presentationOwner(), "r1", mixedComposerBaseline())
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.EntryPresentation = true
+		taken, err := uiplacementsadapt.TakeOverTimeline(row, rec, presentationOwner(), "r1", rec.Digest, false, true, []assistantwire.UIPlacementOp{
+			mixedPosition("global", "supervision", "outside"),
+			mixedPosition("global", "patrol_followup", "outside"),
+			mixedPosition("global", "mode_change", "inside"),
+		}, "r2")
+		if err != nil || taken.Rejection != nil {
+			t.Fatalf("TakeOverTimeline: err=%v rejection=%+v", err, taken.Rejection)
+		}
+		legacyRaw := stripMirroredFold(t, taken.Stored)
+
+		reconciled, err := uiplacementsadapt.ReconcileTimelineFold(
+			uiplacementsadapt.Record{Stored: legacyRaw, EntryPresentation: true, IncludeTimeline: true},
+			rec, false,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reconciled.TimelineAdopted || reconciled.TimelineDiverged {
+			t.Fatalf("reconciled adopted=%v diverged=%v, want adopted=true diverged=false", reconciled.TimelineAdopted, reconciled.TimelineDiverged)
+		}
+		if reconciled.TargetFold == nil || !*reconciled.TargetFold {
+			t.Fatalf("reconciled TargetFold = %v, want true (derived from timeline)", reconciled.TargetFold)
+		}
+		state, err := uiplacementsadapt.Read(reconciled, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pos := effectiveTimelinePosition(state, "global", "supervision"); pos != "outside" {
+			t.Fatalf("global supervision = %q, want outside", pos)
+		}
+		if pos := effectiveTimelinePosition(state, "global", "patrol_followup"); pos != "outside" {
+			t.Fatalf("global patrol_followup = %q, want outside", pos)
+		}
+		if pos := effectiveTimelinePosition(state, "global", "scheduled_task"); pos != "inside" {
+			t.Fatalf("global scheduled_task = %q, want inside", pos)
+		}
+		if pos := effectiveTimelinePosition(state, "global", "mode_change"); pos != "inside" {
+			t.Fatalf("global mode_change = %q, want inside", pos)
+		}
+
+		// First subsequent timeline write backfills mirrored_fold.
+		patched, err := uiplacementsadapt.Patch(
+			uiplacementsadapt.Record{Stored: legacyRaw, EntryPresentation: true, IncludeTimeline: true},
+			rec,
+			assistantwire.UIPlacementPatch{
+				Owner: presentationOwner(), Revision: "r2",
+				Operations: []assistantwire.UIPlacementOp{mixedPosition("global", "mode_change", "outside")},
+			},
+			"r3",
+		)
+		if err != nil || patched.Rejection != nil {
+			t.Fatalf("Patch backfill: err=%v rejection=%+v", err, patched.Rejection)
+		}
+		requireMirroredFoldRaw(t, patched.Stored, true)
+	})
+
+	t.Run("derived_false_preserved_when_profile_true", func(t *testing.T) {
+		row, err := uiplacementsadapt.Initialize(uiplacementsadapt.Record{}, presentationOwner(), "r1", mixedComposerBaseline())
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.EntryPresentation = true
+		taken, err := uiplacementsadapt.TakeOverTimeline(row, rec, presentationOwner(), "r1", rec.Digest, false, false, nil, "r2")
+		if err != nil || taken.Rejection != nil {
+			t.Fatalf("TakeOverTimeline: err=%v rejection=%+v", err, taken.Rejection)
+		}
+		legacyRaw := stripMirroredFold(t, taken.Stored)
+
+		reconciled, err := uiplacementsadapt.ReconcileTimelineFold(
+			uiplacementsadapt.Record{Stored: legacyRaw, EntryPresentation: true, IncludeTimeline: true},
+			rec, true,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reconciled.TimelineAdopted || reconciled.TimelineDiverged {
+			t.Fatalf("reconciled adopted=%v diverged=%v, want adopted=true diverged=false", reconciled.TimelineAdopted, reconciled.TimelineDiverged)
+		}
+		if reconciled.TargetFold == nil || *reconciled.TargetFold {
+			t.Fatalf("reconciled TargetFold = %v, want false (derived from timeline)", reconciled.TargetFold)
+		}
+		state, err := uiplacementsadapt.Read(reconciled, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, class := range []assistantwire.UIPlacementTimelineClassID{
+			"supervision", "conversation_relay", "patrol_followup", "scheduled_task", "settled_approval", "extension_info", "task_done_notice",
+		} {
+			if pos := effectiveTimelinePosition(state, "global", class); pos != "outside" {
+				t.Fatalf("global %s = %q, want outside", class, pos)
+			}
+		}
+	})
+}
+
 func effectiveTimelinePosition(state assistantwire.UIPlacementState, scope assistantwire.UIPlacementScope, class assistantwire.UIPlacementTimelineClassID) assistantwire.UIPlacementTimelinePosition {
 	for _, b := range state.EffectiveTimeline {
 		if b.Scope != scope {
