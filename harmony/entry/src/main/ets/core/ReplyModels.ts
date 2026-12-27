@@ -116,18 +116,26 @@ export interface ReplyLabel {
 
 const WINDOW_SUFFIX_RE = /\s*(?:\[\d+(?:\.\d+)?[km]\]|\(\s*\d+(?:\.\d+)?[km]\s+context\s*\))$/i;
 
+function ownReportedModel(reportedModels: JsonObject, key: string): string {
+  if (!key || !Object.prototype.hasOwnProperty.call(reportedModels, key)) return '';
+  const val = reportedModels[key];
+  if (typeof val !== 'string') return '';
+  return val.trim();
+}
+
 function expectedReportedModel(pick: string, reportedModels?: JsonObject): string {
   const clean = cleanModelRef(pick);
   if (!clean || !reportedModels) return '';
   const base = clean.replace(WINDOW_SUFFIX_RE, '').trim();
-  const direct = reportedModels[clean] ?? (base && base !== clean ? reportedModels[base] : undefined);
-  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+  const direct = ownReportedModel(reportedModels, clean) || (base && base !== clean ? ownReportedModel(reportedModels, base) : '');
+  if (direct) return direct;
   const cleanLower = clean.toLowerCase();
   const baseLower = base.toLowerCase();
   for (const [k, v] of Object.entries(reportedModels)) {
     const key = k.trim().toLowerCase();
-    if ((key === cleanLower || (baseLower && key === baseLower)) && typeof v === 'string' && v.trim()) {
-      return v.trim();
+    if ((key === cleanLower || (baseLower && key === baseLower)) && typeof v === 'string') {
+      const trimmed = v.trim();
+      if (trimmed) return trimmed;
     }
   }
   return '';

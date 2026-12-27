@@ -194,6 +194,17 @@ export function effectiveRequestedModel(
 
 const REPLY_WINDOW_SUFFIX_RE = /\s*(?:\[\d+(?:\.\d+)?[km]\]|\(\s*\d+(?:\.\d+)?[km]\s+context\s*\))$/i;
 
+function ownReportedModel(
+  reportedModels: Readonly<Record<string, string>>,
+  key: string,
+): string | undefined {
+  if (!key || !Object.hasOwn(reportedModels, key)) return undefined;
+  const val: unknown = reportedModels[key];
+  if (typeof val !== "string") return undefined;
+  const trimmed = val.trim();
+  return trimmed || undefined;
+}
+
 /** Returns the configured upstream echoed model ID expected for `pick` on this session's launcher (#43195), if any.
  *  Matches only the exact configured pick ID (optionally ignoring a trailing window marker like `[1m]` and letter case)
  *  so switching to another model never inherits the previous model's alias expectation. */
@@ -205,13 +216,16 @@ export function expectedReportedModel(
   const clean = cleanModelRef(pick);
   if (!clean) return undefined;
   const base = clean.replace(REPLY_WINDOW_SUFFIX_RE, "").trim();
-  const direct = reportedModels[clean] ?? (base && base !== clean ? reportedModels[base] : undefined);
-  if (direct?.trim()) return direct.trim();
+  const direct = ownReportedModel(reportedModels, clean) ?? (base && base !== clean ? ownReportedModel(reportedModels, base) : undefined);
+  if (direct) return direct;
   const cleanLower = clean.toLowerCase();
   const baseLower = base.toLowerCase();
   for (const [k, v] of Object.entries(reportedModels)) {
     const key = k.trim().toLowerCase();
-    if ((key === cleanLower || (baseLower && key === baseLower)) && v?.trim()) return v.trim();
+    if ((key === cleanLower || (baseLower && key === baseLower)) && typeof v === "string") {
+      const trimmed = v.trim();
+      if (trimmed) return trimmed;
+    }
   }
   return undefined;
 }

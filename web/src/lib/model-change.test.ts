@@ -387,5 +387,28 @@ describe("provider reported_model matching (#43195)", () => {
       { answered: UPSTREAM_ALPHA, picked: BETA, switched: BETA, off: true },
     ]);
   });
+
+  it("ignores inherited Object.prototype property names and non-string runtime values without crashing (#44111)", () => {
+    const inheritedPicks = ["constructor", "toString", "valueOf", "__proto__", "constructor[1m]"];
+    for (const pick of inheritedPicks) {
+      expect(expectedReportedModel(pick, reportedModels)).toBeUndefined();
+      const lines = chatLines([user(1, "q1"), said(2, UPSTREAM_ALPHA)], { asked: pick, reportedModels });
+      const models = lines.flatMap((l) => (l.kind === "segment" && l.seg.replyModel ? [l.seg.replyModel] : []));
+      expect(models).toEqual([{ answered: UPSTREAM_ALPHA, picked: pick, off: true }]);
+    }
+
+    // Even when an inherited string property exists on a prototype, only own properties may match.
+    const protoWithString = Object.assign(Object.create({ inheritedAlias: UPSTREAM_ALPHA }), { [ALIAS]: UPSTREAM_ALPHA }) as Record<string, string>;
+    expect(expectedReportedModel("inheritedAlias", protoWithString)).toBeUndefined();
+    expect(expectedReportedModel(ALIAS, protoWithString)).toBe(UPSTREAM_ALPHA);
+
+    // Malformed non-string entries at runtime must not throw in direct or case-insensitive fallback lookups.
+    const malformed = { [ALIAS]: 123, "Gateway/Mixed-Case": { bad: true } } as unknown as Record<string, string>;
+    expect(expectedReportedModel(ALIAS, malformed)).toBeUndefined();
+    expect(expectedReportedModel("gateway/mixed-case", malformed)).toBeUndefined();
+
+    // Whitespace-only own exact key must fall back cleanly to valid base key.
+    expect(expectedReportedModel(ALIAS_1M, { [ALIAS_1M]: "   ", [ALIAS]: UPSTREAM_ALPHA })).toBe(UPSTREAM_ALPHA);
+  });
 });
 

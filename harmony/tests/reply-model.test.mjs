@@ -203,6 +203,24 @@ test('configured reported_models suppresses alias false positives while keeping 
   assert.equal(afterSwitch.labels[1].mismatch,true);
 });
 
+test('reported_models ignores inherited Object.prototype keys and inherited string properties (#44111)',()=>{
+  const alias='gateway/team-model-alpha-cc', alpha='model-alpha-20261118';
+  const reportedModels={[alias]:alpha};
+  for (const pick of ['constructor','toString','valueOf','__proto__','constructor[1m]']) {
+    const out=render([ask(1),say(2,alpha)],{requested_model:pick,reported_models:reportedModels});
+    assert.equal(out.labels[0].picked,pick);
+    assert.equal(out.labels[0].answered,alpha);
+    assert.equal(out.labels[0].mismatch,true);
+  }
+  const protoReported=Object.assign(Object.create({inheritedAlias:alpha}),{[alias]:alpha});
+  const inherited=render([ask(1),say(2,alpha)],{requested_model:'inheritedAlias',reported_models:protoReported});
+  assert.equal(inherited.labels[0].mismatch,true);
+  const own=render([ask(1),say(2,alpha)],{requested_model:alias,reported_models:protoReported});
+  assert.equal(own.labels[0].mismatch,false);
+  const fallbackBase=render([ask(1),say(2,alpha)],{requested_model:`${alias}[1m]`,reported_models:{[`${alias}[1m]`]:'   ',[alias]:alpha}});
+  assert.equal(fallbackBase.labels[0].mismatch,false);
+});
+
 
 test('a supervision request applies only to its reply even if the next answer uses the same model', () => {
   const helium = 'gemini-helium-medium', neon = 'gemini-4-neon-high';
