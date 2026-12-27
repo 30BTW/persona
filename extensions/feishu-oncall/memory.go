@@ -231,21 +231,23 @@ func syncPublicMemoryIndex(dataDir string, store *oncallStore) {
 		return
 	}
 	_, casesDir, _, casesIndexPath, _, activeJSONPath, _ := memoryPaths(dataDir)
-	all, err := store.ListCases(80, "")
+	all, err := store.ListCases(50, "")
 	if err != nil {
 		return
 	}
-	active := make([]oncallCase, 0, len(all))
-	for _, c := range all {
-		if c.Status != "closed" {
-			active = append(active, c)
-		}
+	active, err := store.ListCases(30, "active")
+	if err != nil {
+		return
+	}
+	total, activeCount, err := store.CountCases()
+	if err != nil {
+		return
 	}
 
 	lines := []string{
 		"# 诊断助手 · 公共 Oncall 排障档案索引",
 		"",
-		fmt.Sprintf("> 最后更新：%s ｜ 活跃未闭环：%d 起 ｜ 累计记录：%d 起", fmtMemoryTime(time.Now().UnixMilli()), len(active), len(all)),
+		fmt.Sprintf("> 最后更新：%s ｜ 活跃未闭环：%d 起 ｜ 累计记录：%d 起", fmtMemoryTime(time.Now().UnixMilli()), activeCount, total),
 		"> 诊断助手公共排障档案（可挂载至 Persona 主 Agent 只读消费）。",
 		"",
 	}
@@ -256,11 +258,7 @@ func syncPublicMemoryIndex(dataDir string, store *oncallStore) {
 			"| # | 级别 | 状态 | 标题 / 群 | 根因摘要 | 需代码变更 | 更新时间 |",
 			"| --- | --- | --- | --- | --- | --- | --- |",
 		)
-		limit := len(all)
-		if limit > 50 {
-			limit = 50
-		}
-		for _, c := range all[:limit] {
+		for _, c := range all {
 			titleSafe := truncRunesRaw(strings.ReplaceAll(nonEmpty(c.Title, nonEmpty(c.ChatName, c.ID)), "|", "/"), 50)
 			rcRaw := nonEmpty(c.RootCause, nonEmpty(c.Summary, "排查中"))
 			rcSafe := truncRunesRaw(strings.Join(strings.Fields(strings.ReplaceAll(rcRaw, "|", "/")), " "), 80)
@@ -297,12 +295,8 @@ func syncPublicMemoryIndex(dataDir string, store *oncallStore) {
 		ReportPath        string   `json:"report_path"`
 		UpdatedAt         int64    `json:"updated_at"`
 	}
-	activeLimit := len(active)
-	if activeLimit > 30 {
-		activeLimit = 30
-	}
-	activeItems := make([]activeItem, 0, activeLimit)
-	for _, c := range active[:activeLimit] {
+	activeItems := make([]activeItem, 0, len(active))
+	for _, c := range active {
 		activeItems = append(activeItems, activeItem{
 			ID:                c.ID,
 			Seq:               c.Seq,
@@ -330,8 +324,8 @@ func syncPublicMemoryIndex(dataDir string, store *oncallStore) {
 	payload := map[string]any{
 		"updated_at":   time.Now().UnixMilli(),
 		"agent_name":   "诊断助手",
-		"total_cases":  len(all),
-		"active_count": len(active),
+		"total_cases":  total,
+		"active_count": activeCount,
 		"active_cases": activeItems,
 	}
 	if raw, err := json.MarshalIndent(payload, "", "  "); err == nil {

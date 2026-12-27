@@ -3,18 +3,20 @@ package main
 import (
 	"crypto/rand"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
 
 type oncallBotChannels struct {
@@ -427,6 +429,7 @@ CREATE TABLE IF NOT EXISTS oncall_cases (
 	closed_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_cases_chat_thread ON oncall_cases(chat_id, thread_id);
+CREATE INDEX IF NOT EXISTS idx_cases_seq ON oncall_cases(seq);
 CREATE INDEX IF NOT EXISTS idx_cases_updated ON oncall_cases(updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS oncall_incidents (
@@ -1042,22 +1045,74 @@ func (p casePatch) apply(db interface {
 	return err
 }
 
+// SQLite lower() only folds ASCII. Keep the same Unicode and decoded ID
+// matching as the original Go search, including literal '%' and '_'.
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("oncall_search_text", 3, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, _ := args[0].(string)
+		business, _ := args[1].(string)
+		logs, _ := args[2].(string)
+		return strings.ToLower(strings.Join([]string{text, strings.Join(safeStringSlice(business), " "), strings.Join(safeStringSlice(logs), " ")}, " ")), nil
+	})
+}
+
+type caseFilter struct {
+	Seq                         int
+	ChatID, Status, Query       string
+	NeedsCodeChange, Actionable bool
+}
+
+const actionableSQL = "status != 'closed' AND (needs_code_change != 0 OR severity = 'P0' OR status = 'needs_correction')"
+
 func (s *oncallStore) ListCases(limit int, status string) ([]oncallCase, error) {
+	return s.searchCases(caseFilter{Status: status}, limit, nil)
+}
+
+func (s *oncallStore) searchCases(f caseFilter, limit int, after *oncallCase) ([]oncallCase, error) {
 	if limit <= 0 {
 		limit = 60
 	}
+	query := "SELECT " + selectCaseCols + " FROM oncall_cases WHERE 1"
+	var args []any
+	if f.Seq > 0 {
+		query += " AND seq = ?"
+		args = append(args, f.Seq)
+	}
+	if chat := strings.TrimSpace(f.ChatID); chat != "" {
+		query += " AND chat_id = ?"
+		args = append(args, chat)
+	}
+	switch status := strings.ToLower(strings.TrimSpace(f.Status)); status {
+	case "", "all":
+	case "active":
+		query += " AND status != 'closed'"
+	default:
+		query += " AND lower(status) = ?"
+		args = append(args, status)
+	}
+	if f.NeedsCodeChange {
+		query += " AND needs_code_change != 0"
+	}
+	if f.Actionable {
+		query += " AND " + actionableSQL
+	}
+	if q := strings.ToLower(strings.TrimSpace(f.Query)); q != "" {
+		query += ` AND instr(oncall_search_text(concat_ws(' ', '#'||seq, id, title, chat_name,
+			chat_id, service, region, summary, root_cause, recommended_action),
+			business_ids_json, log_ids_json), ?) > 0`
+		args = append(args, q)
+	}
+	if after != nil {
+		query += " AND (updated_at, id) < (?, ?)"
+		args = append(args, after.UpdatedAt, after.ID)
+	}
+	query += " ORDER BY updated_at DESC, id DESC LIMIT ?"
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
 		return nil, fmt.Errorf("store closed")
 	}
-	var rows *sql.Rows
-	var err error
-	if strings.TrimSpace(status) != "" {
-		rows, err = s.db.Query("SELECT "+selectCaseCols+" FROM oncall_cases WHERE status = ? ORDER BY updated_at DESC LIMIT ?", strings.TrimSpace(status), limit)
-	} else {
-		rows, err = s.db.Query("SELECT "+selectCaseCols+" FROM oncall_cases ORDER BY updated_at DESC LIMIT ?", limit)
-	}
+	rows, err := s.db.Query(query, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1074,13 +1129,19 @@ func (s *oncallStore) ListCases(limit int, status string) ([]oncallCase, error) 
 }
 
 func (s *oncallStore) CountCases() (total int, active int, err error) {
+	total, active, _, err = s.caseCounts()
+	return
+}
+
+func (s *oncallStore) caseCounts() (total, active, actionable int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
-		return 0, 0, fmt.Errorf("store closed")
+		return 0, 0, 0, fmt.Errorf("store closed")
 	}
-	err = s.db.QueryRow("SELECT COUNT(*), COALESCE(SUM(CASE WHEN status != 'closed' THEN 1 ELSE 0 END), 0) FROM oncall_cases").Scan(&total, &active)
-	return total, active, err
+	err = s.db.QueryRow(`SELECT COUNT(*), COUNT(*) FILTER (WHERE status != 'closed'),
+		COUNT(*) FILTER (WHERE `+actionableSQL+`) FROM oncall_cases`).Scan(&total, &active, &actionable)
+	return
 }
 
 func (s *oncallStore) CreateRun(in createRunInput) (*oncallRun, error) {
@@ -1148,13 +1209,17 @@ func (s *oncallStore) ListRuns(caseID string, limit int) ([]oncallRun, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.listRunsLocked(strings.TrimSpace(caseID), limit, 0)
+}
+
+func (s *oncallStore) listRunsLocked(caseID string, limit, offset int) ([]oncallRun, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("store closed")
 	}
 	var rows *sql.Rows
 	var err error
-	if strings.TrimSpace(caseID) != "" {
-		rows, err = s.db.Query("SELECT "+selectRunCols+" FROM oncall_runs WHERE case_id = ? ORDER BY started_at ASC LIMIT ?", strings.TrimSpace(caseID), limit)
+	if caseID != "" {
+		rows, err = s.db.Query("SELECT "+selectRunCols+" FROM oncall_runs WHERE case_id = ? ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?", caseID, limit, offset)
 	} else {
 		rows, err = s.db.Query("SELECT "+selectRunCols+" FROM oncall_runs ORDER BY started_at DESC LIMIT ?", limit)
 	}
@@ -1169,6 +1234,9 @@ func (s *oncallStore) ListRuns(caseID string, limit int) ([]oncallRun, error) {
 			return nil, err
 		}
 		out = append(out, r)
+	}
+	if caseID != "" {
+		slices.Reverse(out)
 	}
 	return out, rows.Err()
 }

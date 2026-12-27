@@ -107,6 +107,29 @@ func (s *oncallStore) loadJobTriggersForCase(caseID string) map[string]string {
 	return out
 }
 
+// Message 1 is the overview. Run n contributes positions 2n and 2n+1.
+// Keep cursors relative to the oldest run so appending a run between pages
+// does not shift earlier positions. Read only the runs covering this page.
+func (s *oncallStore) messageRuns(caseID string, before, limit int) ([]oncallRun, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, 0, fmt.Errorf("store closed")
+	}
+	var count int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM oncall_runs WHERE case_id = ?", caseID).Scan(&count); err != nil {
+		return nil, 0, err
+	}
+	end := 2*count + 1
+	if before > 0 {
+		end = min(end, before-1)
+	}
+	skip := max(0, (end-limit-1)/2)
+	last := end / 2
+	runs, err := s.listRunsLocked(caseID, last-skip, count-last)
+	return runs, 2 * skip, err
+}
+
 func (s *oncallStore) agentMessages(key, cursor string, limit int, dataDir string) (map[string]any, error) {
 	c, err := s.agentCaseForSessionKey(key)
 	if err != nil {
@@ -124,7 +147,7 @@ func (s *oncallStore) agentMessages(key, cursor string, limit int, dataDir strin
 	}
 	limit = min(limit, 200)
 
-	runs, err := s.ListRuns(c.ID, 200)
+	runs, offset, err := s.messageRuns(c.ID, before, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -210,12 +233,12 @@ func (s *oncallStore) agentMessages(key, cursor string, limit int, dataDir strin
 	}
 
 	for i := range all {
-		all[i]["position"] = i + 1
+		all[i]["position"] = offset + i + 1
 	}
 
 	end := len(all)
-	if before > 0 && before-1 < end {
-		end = before - 1
+	if before > 0 {
+		end = min(end, before-1-offset)
 	}
 	start := 0
 	more := false

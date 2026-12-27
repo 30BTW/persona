@@ -294,13 +294,16 @@ func (a *extensionApp) pollOnce(_ context.Context) {
 		return
 	}
 	cfg := a.currentConfig()
-	actionable := 0
+	_, active, actionable, err := store.caseCounts()
+	if err != nil {
+		return
+	}
+	if cfg.InboxAllOpen {
+		actionable = active
+	}
 	var b strings.Builder
 	for _, c := range cases {
 		fmt.Fprintf(&b, "%s:%s:%d:%t|", c.ID, c.Status, c.UpdatedAt, c.NeedsCodeChange)
-		if isActionableCase(c, cfg.InboxAllOpen) {
-			actionable++
-		}
 	}
 	digest := b.String()
 	badge := ""
@@ -372,16 +375,13 @@ func (a *extensionApp) connectorHandler() ext.Handler {
 			if store == nil {
 				return wire.ConnectorCollectResult{}, &ext.Error{Code: "not_ready", Message: "oncall store not initialized"}
 			}
-			cases, err := store.ListCases(80, "")
+			filter := caseFilter{Status: "active", Actionable: !a.currentConfig().InboxAllOpen}
+			cases, err := store.searchCases(filter, 30, nil)
 			if err != nil {
 				return wire.ConnectorCollectResult{}, &ext.Error{Code: "failed", Message: err.Error()}
 			}
-			cfg := a.currentConfig()
 			things := make([]wire.ConnectorInboxThing, 0)
 			for _, c := range cases {
-				if !isActionableCase(c, cfg.InboxAllOpen) {
-					continue
-				}
 				tag := c.Severity
 				if c.NeedsCodeChange {
 					tag += " 需改码"
@@ -430,9 +430,6 @@ func (a *extensionApp) connectorHandler() ext.Handler {
 					Last:      fmt.Sprintf("%d:%s:%d", c.UpdatedAt, c.Status, c.TurnCount),
 					Tier:      wire.ConnectorTierAction,
 				})
-				if len(things) >= 30 {
-					break
-				}
 			}
 			return wire.ConnectorCollectResult{Things: things}, nil
 		}),
@@ -999,36 +996,33 @@ func (a *extensionApp) mcpCall(ctx context.Context, req wire.MCPToolCallParams) 
 			data, _ := json.Marshal(visible)
 			return wire.MCPToolCallResult{Text: string(data)}, nil
 		}
-		cases, err := store.ListCases(200, "")
-		if err != nil {
-			return wire.MCPToolCallResult{}, &ext.Error{Code: "failed", Message: err.Error()}
+		filter := caseFilter{
+			Seq: args.Seq, ChatID: args.ChatID, Status: args.Status,
+			Query: args.Query, NeedsCodeChange: args.NeedsCodeChange,
 		}
-		q := strings.ToLower(strings.TrimSpace(args.Query))
-		stFilter := strings.ToLower(strings.TrimSpace(args.Status))
 		filtered := make([]oncallCase, 0, args.Limit)
-		for _, c := range cases {
-			if bot == nil || !bot.canReadHistory(c.ChatID, c.ChatName) || (args.ChatID != "" && c.ChatID != strings.TrimSpace(args.ChatID)) {
-				continue
+		// History policy can read the store. Check it outside the query lock
+		// and keep paging until we have enough visible matches.
+		var after *oncallCase
+		batch := args.Limit
+		for len(filtered) < args.Limit {
+			cases, err := store.searchCases(filter, batch, after)
+			if err != nil {
+				return wire.MCPToolCallResult{}, &ext.Error{Code: "failed", Message: err.Error()}
 			}
-			if stFilter == "active" && c.Status == "closed" {
-				continue
+			for _, c := range cases {
+				if bot.canReadHistory(c.ChatID, c.ChatName) {
+					filtered = append(filtered, c)
+					if len(filtered) == args.Limit {
+						break
+					}
+				}
 			}
-			if stFilter != "" && stFilter != "active" && stFilter != "all" && strings.ToLower(c.Status) != stFilter {
-				continue
-			}
-			if args.NeedsCodeChange && !c.NeedsCodeChange {
-				continue
-			}
-			if args.Seq > 0 && c.Seq != args.Seq {
-				continue
-			}
-			if q != "" && !caseMatchesQuery(c, q) {
-				continue
-			}
-			filtered = append(filtered, c)
-			if len(filtered) >= args.Limit {
+			if len(cases) < batch || args.Seq > 0 {
 				break
 			}
+			after = &cases[len(cases)-1]
+			batch = 100
 		}
 		if len(filtered) == 0 {
 			return wire.MCPToolCallResult{Text: "未匹配到符合条件的诊断助手 Case。"}, nil
@@ -1600,27 +1594,6 @@ func (a *extensionApp) healthWithStartupGrace(ctx context.Context) (*oncallHealt
 		}
 	}
 	return bot.Health(), nil
-}
-
-func caseMatchesQuery(c oncallCase, q string) bool {
-	if q == "" {
-		return true
-	}
-	hay := strings.ToLower(strings.Join([]string{
-		fmt.Sprintf("#%d", c.Seq),
-		c.ID,
-		c.Title,
-		c.ChatName,
-		c.ChatID,
-		c.Service,
-		c.Region,
-		c.Summary,
-		c.RootCause,
-		c.RecommendedAction,
-		strings.Join(c.BusinessIDs, " "),
-		strings.Join(c.LogIDs, " "),
-	}, " "))
-	return strings.Contains(hay, q)
 }
 
 func sanitizeMemID(raw string) string {

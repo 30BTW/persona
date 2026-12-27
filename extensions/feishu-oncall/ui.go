@@ -452,14 +452,6 @@ func (a *extensionApp) renderHome(_ context.Context, r *ext.UIRequest) (*wire.Vi
 		healthErr = fmt.Errorf("%s", uiText(r, "诊断助手尚未初始化"))
 	}
 
-	var cases []oncallCase
-	var casesErr error
-	if store != nil {
-		cases, casesErr = store.ListCases(100, "")
-	} else {
-		casesErr = fmt.Errorf("%s", uiText(r, "oncall.db 尚未打开"))
-	}
-
 	if s.Open != "" && bot != nil {
 		detail, err := bot.GetCaseDetail(s.Open)
 		if err == nil && detail != nil {
@@ -471,18 +463,12 @@ func (a *extensionApp) renderHome(_ context.Context, r *ext.UIRequest) (*wire.Vi
 		}
 	}
 
-	activeCount := 0
-	codeChangeCount := 0
-	closedCount := 0
-	for _, c := range cases {
-		if c.Status == "closed" {
-			closedCount++
-		} else {
-			activeCount++
-			if isActionableCase(c, false) {
-				codeChangeCount++
-			}
-		}
+	var activeCount, codeChangeCount int
+	var casesErr error
+	if store != nil {
+		_, activeCount, codeChangeCount, casesErr = store.caseCounts()
+	} else {
+		casesErr = fmt.Errorf("%s", uiText(r, "oncall.db 尚未打开"))
 	}
 
 	botState := uiText(r, "离线")
@@ -552,7 +538,15 @@ func (a *extensionApp) renderHome(_ context.Context, r *ext.UIRequest) (*wire.Vi
 		}, nil
 	}
 
-	sections = append(sections, a.renderCasesSection(r, s, cases, casesErr))
+	var cases []oncallCase
+	if casesErr == nil {
+		filter := caseFilter{Query: s.Q, Status: s.Tab}
+		if s.Tab == "action" {
+			filter.Status, filter.Actionable = "", true
+		}
+		cases, casesErr = store.searchCases(filter, 40, nil)
+	}
+	sections = append(sections, a.renderCasesSection(r, cases, casesErr))
 	sections = append(sections, a.renderOpsSection(r, health))
 
 	v := &wire.View{
@@ -847,35 +841,15 @@ func sortedExtraChatIDs(staticSet, fileSet map[string]bool) []string {
 	return out
 }
 
-func (a *extensionApp) renderCasesSection(r *ext.UIRequest, s uiState, cases []oncallCase, casesErr error) wire.Section {
+func (a *extensionApp) renderCasesSection(r *ext.UIRequest, cases []oncallCase, casesErr error) wire.Section {
 	if casesErr != nil {
 		return wire.Section{
 			Title: uiText(r, "值班 Case 列表"),
 			Items: []wire.Component{{Type: wire.ComponentText, Text: uiText(r, "加载 Case 列表失败：") + truncRunes(casesErr.Error(), 300)}},
 		}
 	}
-	q := strings.ToLower(strings.TrimSpace(s.Q))
 	rows := []wire.Component{}
-	caseCount := 0
 	for _, c := range cases {
-		switch s.Tab {
-		case "action":
-			if !isActionableCase(c, false) {
-				continue
-			}
-		case "active":
-			if c.Status == "closed" {
-				continue
-			}
-		case "closed":
-			if c.Status != "closed" {
-				continue
-			}
-		}
-		if q != "" && !caseMatchesQuery(c, q) {
-			continue
-		}
-
 		badgeText := c.Severity + " · " + c.Status
 		badgeTone := wire.ToneNeutral
 		if c.NeedsCodeChange && c.Status != "closed" {
@@ -910,19 +884,15 @@ func (a *extensionApp) renderCasesSection(r *ext.UIRequest, s uiState, cases []o
 				URL:   chatURL,
 			})
 		}
-		caseCount++
-		if caseCount >= 40 {
-			break
-		}
 	}
-	if caseCount == 0 {
+	if len(cases) == 0 {
 		rows = append(rows, wire.Component{
 			Type: wire.ComponentText,
 			Text: uiText(r, "当前筛选条件下没有诊断助手 Case。"),
 		})
 	}
 	return wire.Section{
-		Title: fmt.Sprintf(uiText(r, "值班 Case 列表（%d）"), caseCount),
+		Title: fmt.Sprintf(uiText(r, "值班 Case 列表（%d）"), len(cases)),
 		Items: rows,
 	}
 }
@@ -1248,32 +1218,19 @@ func (a *extensionApp) renderOverviewCard(_ context.Context, r *ext.UIRequest) (
 	}
 
 	health := bot.Health()
-	cases, _ := store.ListCases(50, "")
-
-	actionable := make([]oncallCase, 0)
-	active := 0
-	for _, c := range cases {
-		if c.Status != "closed" {
-			active++
-			if isActionableCase(c, false) {
-				actionable = append(actionable, c)
-			}
-		}
-	}
+	_, active, actionableCount, _ := store.caseCounts()
+	actionable, _ := store.searchCases(caseFilter{Actionable: true}, 3, nil)
 
 	connText := uiText(r, "重连中")
 	if health.Bot.Connected {
 		connText = uiText(r, "在线")
 	}
-	summary := fmt.Sprintf(uiText(r, "%s · 活跃 %d ｜ 需改码 %d ｜ 纯 Go 内置"), connText, active, len(actionable))
+	summary := fmt.Sprintf(uiText(r, "%s · 活跃 %d ｜ 需改码 %d ｜ 纯 Go 内置"), connText, active, actionableCount)
 
 	items := []wire.Component{
 		{Type: wire.ComponentText, Text: summary},
 	}
-	for i, c := range actionable {
-		if i >= 3 {
-			break
-		}
+	for _, c := range actionable {
 		items = append(items, wire.Component{
 			Type:     wire.ComponentRow,
 			Icon:     rowIcon(r, "shield"),
