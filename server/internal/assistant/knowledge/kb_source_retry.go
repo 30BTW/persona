@@ -30,9 +30,11 @@ func (f *pullFailures) fail(id string) {
 	(*f)[id] = (*f)[id].failed()
 }
 
-func (f pullFailures) due(now time.Time) bool {
-	for _, retry := range f {
-		if retry.ready(now) {
+// Discovery omits both disabled and temporarily unavailable sources. A
+// missing ID neither cancels a retry nor warrants another catalog read.
+func (f pullFailures) due(now time.Time, available []string) bool {
+	for _, id := range available {
+		if retry, failed := f[id]; failed && retry.ready(now) {
 			return true
 		}
 	}
@@ -41,11 +43,11 @@ func (f pullFailures) due(now time.Time) bool {
 
 // Only a normal poll or a change kick should bring healthy sources forward.
 // A retry still enumerates the current sources: a disabled one is never read.
-func (s *Component) collectDueItems(ctx context.Context, e *kb.Engine, r *Rounds) {
+func (s *Component) collectDueItems(ctx context.Context, e *kb.Engine, r *Rounds, available []string) {
 	now := time.Now()
 	if r.itemListing.ready(now) {
 		full := s.kbItemsDue(r.items)
-		if full || r.itemFailures.due(now) {
+		if full || r.itemFailures.due(now, available) {
 			s.collectItems(ctx, e, r, full)
 			return
 		}

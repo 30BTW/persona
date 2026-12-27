@@ -95,11 +95,58 @@ func TestKBItemRetryDiscoveryAndInFlightChange(t *testing.T) {
 		r := &Rounds{items: time.Now().Add(-5 * time.Minute)}
 		changed()
 		for range 5 {
-			s.collectDueItems(context.Background(), e, r)
+			available := []string{"example"}
+			if discoveries >= 4 {
+				available = nil
+			}
+			s.collectDueItems(context.Background(), e, r, available)
 			<-time.After(time.Minute)
 		}
 		if discoveries != 4 || reads != 2 {
 			t.Fatalf("catalog reads=%d, source reads=%d; want recovery, new change and then removal", discoveries, reads)
+		}
+	})
+}
+
+func TestKBRetryAfterTransientCatalogOmission(t *testing.T) {
+	f := newFakeHub()
+	s := newKBService(t, f)
+	e := kbEng(t, s)
+	available := true
+	f.answerApp(assistantwire.AppConnectors, assistantwire.ConnectorsArchives, func(json.RawMessage) (any, error) {
+		if !available {
+			return assistantwire.Archives{}, nil
+		}
+		return assistantwire.Archives{Archives: []assistantwire.ArchiveSource{{ID: "source"}}, Items: []string{"source"}}, nil
+	})
+	var chats, items int
+	f.answerApp(assistantwire.AppConnectors, assistantwire.ConnectorsChanges, func(json.RawMessage) (any, error) {
+		chats++
+		if chats == 1 {
+			return nil, errors.New("temporary chat outage")
+		}
+		return assistantwire.ChangesResult{Next: "done"}, nil
+	})
+	f.answerApp(assistantwire.AppConnectors, assistantwire.ConnectorsItems, func(json.RawMessage) (any, error) {
+		items++
+		if items == 1 {
+			return nil, errors.New("temporary item outage")
+		}
+		return assistantwire.KBItems{}, nil
+	})
+	synctest.Test(t, func(t *testing.T) {
+		r := &Rounds{}
+		step := func() { s.kbArchiveLane(context.Background(), e, r); <-time.After(kbPoll) }
+		step()
+		available = false
+		step()
+		if chats != 1 || items != 1 {
+			t.Fatalf("absent connector read: %d chats, %d items", chats, items)
+		}
+		available = true
+		step()
+		if chats != 2 || items != 2 {
+			t.Fatalf("return without kick: got %d chats, %d items, want 2 each", chats, items)
 		}
 	})
 }

@@ -35,31 +35,26 @@ const (
 
 // Connectors archives what moved in every connector the hub lists (signed in, "Send to knowledge base" on) that is due: its
 // manifest's Poll, else kbConnectorPoll, since it was last asked; or, when it said its chats changed (kb.kick),
-// kbChangedFloor.
-func (c *Component) Connectors(ctx context.Context, e *kb.Engine) {
+// kbChangedFloor. The same catalog tells the archive lane which item retries could run now.
+func (c *Component) Connectors(ctx context.Context, e *kb.Engine) []string {
 	c.kb.sourceWrites.Lock()
 	defer c.kb.sourceWrites.Unlock()
 	if err := c.restoreArchiveReservations(e); err != nil {
 		c.host.Logf("kb: archive reservation recovery: %v", err)
-		return
+		return nil
 	}
 	failedCleanup := c.RetryArchiveReservations(ctx)
 	if !c.Writable(ctx) {
-		return
+		return nil
 	}
 	var list assistantwire.Archives
 	if err := c.host.AppCall(ctx, assistantwire.AppConnectors, assistantwire.ConnectorsArchives, map[string]any{}, &list); err != nil {
 		c.host.Logf("kb: the connectors to archive: %v", err)
-		return
-	}
-	for id := range c.kb.chatFailures {
-		if !slices.ContainsFunc(list.Archives, func(src assistantwire.ArchiveSource) bool { return src.ID == id }) {
-			delete(c.kb.chatFailures, id)
-		}
+		return nil
 	}
 	for _, src := range list.Archives {
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
 		if failedCleanup[src.ID] {
 			continue
@@ -100,6 +95,7 @@ func (c *Component) Connectors(ctx context.Context, e *kb.Engine) {
 			delete(c.kb.chatFailures, src.ID)
 		}
 	}
+	return list.Items
 }
 
 // CollectItems records every connector's items (documents, meetings and events) and tags new ones; more: untagged
@@ -131,11 +127,6 @@ func (c *Component) collectItems(ctx context.Context, e *kb.Engine, r *Rounds, f
 	r.itemListing = pullRetry{}
 	if full {
 		r.items = time.Now()
-	}
-	for id := range r.itemFailures {
-		if !slices.Contains(list.Items, id) {
-			delete(r.itemFailures, id)
-		}
 	}
 	for _, id := range list.Items {
 		if retry, failed := r.itemFailures[id]; !full && !failed || !retry.ready(time.Now()) {

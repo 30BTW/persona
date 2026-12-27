@@ -658,7 +658,8 @@ func (s *Component) kbArchiveLane(ctx context.Context, e *kb.Engine, r *Rounds) 
 	if runMaintenance {
 		s.kbStartupPasses(ctx, e)
 	}
-	s.guarded(ctx, func() { s.Connectors(ctx, e) }) // mail, GitHub, the plugins'…, each when it is due
+	var availableItems []string
+	s.guarded(ctx, func() { availableItems = s.Connectors(ctx, e) })
 	if !runMaintenance {
 		s.guarded(ctx, func() {
 			s.host.MeetingRoomsSweep(ctx, e) // the rooms of transcripts cut, and of recordings gone (meeting_room.go)
@@ -729,7 +730,7 @@ func (s *Component) kbArchiveLane(ctx context.Context, e *kb.Engine, r *Rounds) 
 			}
 		})
 	}
-	s.guarded(ctx, func() { s.collectDueItems(ctx, e, r) })
+	s.guarded(ctx, func() { s.collectDueItems(ctx, e, r, availableItems) })
 	// The owner's Lark minutes and document titles, through lark-cli (kb.lark_minutes, off by default).
 	s.guarded(ctx, func() { s.LarkMinutes(ctx, e, r) })
 	daily := time.Since(r.prune) >= 24*time.Hour
