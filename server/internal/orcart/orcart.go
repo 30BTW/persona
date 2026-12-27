@@ -298,6 +298,32 @@ func (c *Client) Call(ctx context.Context, timeout time.Duration, method string,
 	return err
 }
 
+// ChangeProjectGroup writes once to the runtime whose catalog the caller just verified.
+// Group operations have no replay key. A restart requires a fresh inventory and user action.
+func (c *Client) ChangeProjectGroup(ctx context.Context, runtimeID, method string, params, out any) error {
+	switch method {
+	case "projectGroup.create", "projectGroup.update", "projectGroup.delete", "projectGroup.moveProject":
+	default:
+		return errors.New("orca: invalid project group operation")
+	}
+	if c.ReadOnly {
+		return errors.New("orca: refused, the client is read-only")
+	}
+	c.mu.Lock()
+	m := c.meta
+	c.mu.Unlock()
+	if m == nil || runtimeID == "" || m.runtimeID != runtimeID {
+		return ErrNotRunning
+	}
+	if err := c.checkCompat(ctx, m); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.callOnce(ctx, m, CallTimeout, method, params, out)
+}
+
 // gaveUp: the caller's context ended, or its deadline passed (the connection's deadline, set from it, may fire a
 // moment before the context notices).
 func gaveUp(ctx context.Context) bool {

@@ -778,6 +778,7 @@
         },
         "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentsDirectoryBar.kt": {"builders": ["agentsDirectoryBarItem"], "bindings": ["AgentsDirectoryBar"]},
         "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentsBots.kt": {"builders": ["agentsBotsItems"], "bindings": ["BotRow"]},
+        "android/feature/agents/src/main/kotlin/persona/feature/agents/OrcaWorktreeUi.kt": {"builders": ["menuActions"], "bindings": ["WorktreeMenuSheet", "OrcaWorktreeDialogs"]},
         "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentsScreen.kt": {"builders": ["AgentsListSettingsMenu"]}
       }
     },

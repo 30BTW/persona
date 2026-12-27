@@ -14096,6 +14096,7 @@
             "count_rule": "overflow",
             "order": [
               "core/agents.worktree-new-child",
+              "core/agents.worktree-project-groups",
               "core/agents.worktree-rename",
               "core/agents.worktree-copy-name",
               "core/agents.worktree-copy-path",
@@ -14106,6 +14107,7 @@
             "count_rule": "overflow",
             "order": [
               "core/agents.worktree-new-child",
+              "core/agents.worktree-project-groups",
               "core/agents.worktree-rename",
               "core/agents.worktree-copy-name",
               "core/agents.worktree-copy-path",
@@ -14118,6 +14120,7 @@
             "count_rule": "overflow",
             "order": [
               "core/agents.worktree-new-child",
+              "core/agents.worktree-project-groups",
               "core/agents.worktree-rename",
               "core/agents.worktree-copy-name",
               "core/agents.worktree-copy-path",
@@ -14128,6 +14131,7 @@
             "count_rule": "overflow",
             "order": [
               "core/agents.worktree-new-child",
+              "core/agents.worktree-project-groups",
               "core/agents.worktree-rename",
               "core/agents.worktree-copy-name",
               "core/agents.worktree-copy-path",
@@ -14258,6 +14262,7 @@
               "core/agents.worktree-open",
               "core/agents.worktree-new-agent",
               "core/agents.worktree-new-child",
+              "core/agents.worktree-project-groups",
               "core/agents.worktree-rename",
               "core/agents.worktree-copy-name",
               "core/agents.worktree-copy-path",
@@ -14273,6 +14278,7 @@
               "core/agents.worktree-open",
               "core/agents.worktree-new-agent",
               "core/agents.worktree-new-child",
+              "core/agents.worktree-project-groups",
               "core/agents.worktree-rename",
               "core/agents.worktree-copy-name",
               "core/agents.worktree-copy-path",
@@ -14290,6 +14296,7 @@
               "core/agents.worktree-open",
               "core/agents.worktree-new-agent",
               "core/agents.worktree-new-child",
+              "core/agents.worktree-project-groups",
               "core/agents.worktree-rename",
               "core/agents.worktree-copy-name",
               "core/agents.worktree-copy-path",
@@ -14305,6 +14312,7 @@
               "core/agents.worktree-open",
               "core/agents.worktree-new-agent",
               "core/agents.worktree-new-child",
+              "core/agents.worktree-project-groups",
               "core/agents.worktree-rename",
               "core/agents.worktree-copy-name",
               "core/agents.worktree-copy-path",
@@ -14488,6 +14496,43 @@
               },
               "recommended": {
                 "visibility": "more"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/agents.worktree-project-groups",
+          "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "web:compact": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "web:regular": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
               }
             }
           }

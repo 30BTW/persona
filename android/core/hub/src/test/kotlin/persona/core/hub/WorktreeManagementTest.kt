@@ -106,6 +106,44 @@ class WorktreeManagementTest {
         }
     }
 
+    @Test fun projectGroupsUseTheExactComputerAndRevisionAndOnlyTheChosenOperationFields() = runBlocking {
+        MockWebServer().use { server ->
+            val api = routedWorktreeManagement { machine ->
+                assertEquals("box~group", machine)
+                service(server) to "box"
+            }
+            val catalog = """{"revision":"snapshot","groups":[{"id":"g","name":"Team","path":"Projects / Team",
+                "parent_id":"projects","can_delete":false,"project_count":0}],"projects":[{"id":"repo","name":"Notes","path":"/code/notes"}]}"""
+            suspend fun check(change: ProjectGroupChange?, operation: String, vararg fields: Pair<String, String>) {
+                server.enqueue(MockResponse().setBody(catalog))
+                val result = api.projectGroups("box~group", "repo::/code/notes", change)
+                assertEquals("snapshot", result.revision)
+                assertFalse(result.groups.single().canDelete)
+                assertEquals("projects", result.groups.single().parentId)
+                assertNull(result.projects.single().groupId)
+                assertEquals("POST /api/v1/machines/box/worktree/project-groups" to buildJsonObject {
+                    put("op", operation)
+                    put("kind", "orca")
+                    put("workspace_id", "repo::/code/notes")
+                    if (change != null) put("revision", "snapshot")
+                    if (operation == "delete") put("confirm", true)
+                    for ((key, value) in fields) put(key, value)
+                }, body(server))
+            }
+            check(null, "list")
+            check(ProjectGroupChange.Create("snapshot", "Team", null), "create", "name" to "Team")
+            check(ProjectGroupChange.Create("snapshot", "Team", "g"), "create", "name" to "Team", "parent_id" to "g")
+            check(ProjectGroupChange.Rename("snapshot", "g", "Plans"), "rename", "group_id" to "g", "name" to "Plans")
+            check(ProjectGroupChange.Move("snapshot", "repo", "g"), "move", "project_id" to "repo", "group_id" to "g")
+            check(ProjectGroupChange.Ungroup("snapshot", "repo"), "ungroup", "project_id" to "repo")
+            check(ProjectGroupChange.ConfirmDelete("snapshot", "g"), "delete", "group_id" to "g")
+            server.enqueue(MockResponse().setBody(catalog.replace("snapshot", "")))
+            assertTrue(runCatching { api.projectGroups("box~group", "repo::/code/notes") }.isFailure)
+            assertTrue(runCatching { api.projectGroups("box~group", "repo::/code/notes", ProjectGroupChange.ConfirmDelete("", "g")) }.isFailure)
+            assertEquals(8, server.requestCount)
+        }
+    }
+
     @Test fun sourcesPresetsAndAccessRead() = runBlocking {
         MockWebServer().use { server ->
             val api = service(server)

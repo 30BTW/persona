@@ -300,6 +300,8 @@
   "item_agents_wt_open_desc": "この worktree の稼働中エージェントを開くか新規開始。",
   "item_agents_wt_parent": "親ワークスペースを開く",
   "item_agents_wt_parent_desc": "親リポジトリのワークスペースへ移動。",
+  "item_agents_wt_groups": "プロジェクトグループを管理",
+  "item_agents_wt_groups_desc": "ワークツリーのメニューでプロジェクトを移動したり、グループを作成、名前変更、削除したりできます。",
   "item_agents_wt_rename": "Worktree 名を変更",
   "item_agents_wt_rename_desc": "この worktree の表示ラベルを変更。",
   "item_background_mark_seen": "既読にする",

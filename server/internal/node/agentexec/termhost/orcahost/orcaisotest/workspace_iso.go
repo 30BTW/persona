@@ -68,4 +68,29 @@ func (o *Runtime) CheckGroupedWorktree(t *testing.T, request WorkspaceRequest, r
 		!strings.Contains(o.Git(t, o.Repo, "branch", "--list", "isolation"), "isolation") {
 		t.Fatalf("wanted only the child checkout removed: %+v", after)
 	}
+	// Go through the node RPC, including its locale and action validation. A stale
+	// confirmation must not dissolve the renamed group or change the main checkout.
+	groups := func(op string, fields orcarttest.Params) (orcarttest.Params, error) {
+		fields["kind"], fields["workspace_id"], fields["op"], fields["locale"] = "orca", o.Space, op, "en"
+		return request("worktree.project_groups", fields)
+	}
+	list, err := groups("list", orcarttest.Params{})
+	if err != nil || list["revision"] == nil {
+		t.Fatalf("list groups: %v %v", list, err)
+	}
+	renamed, err := groups("rename", orcarttest.Params{"group_id": created.Group.ID, "name": "  Studio  ", "revision": list["revision"]})
+	if err != nil || renamed["changed_group_id"] != created.Group.ID || read()[o.Space].ProjectGroupName != "Studio" {
+		t.Fatalf("rename group: %v %v", renamed, err)
+	}
+	confirmation := orcarttest.Params{"group_id": created.Group.ID, "revision": list["revision"], "confirm": true}
+	if _, err := groups("delete", confirmation); err == nil || read()[o.Space].ProjectGroupName != "Studio" {
+		t.Fatal("stale confirmation changed group membership")
+	}
+	confirmation["revision"] = renamed["revision"]
+	if _, err := groups("delete", confirmation); err != nil {
+		t.Fatal(err)
+	}
+	if main := read()[o.Space]; main.ProjectID != repo || main.ProjectGroupID != "" || main.Cwd != o.Repo {
+		t.Fatalf("expected the original ungrouped checkout: %+v", main)
+	}
 }

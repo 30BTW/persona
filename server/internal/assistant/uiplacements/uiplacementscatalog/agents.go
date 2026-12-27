@@ -152,6 +152,7 @@ func agentRegionDecls() []regionDecl {
 				hostedEntry("core/agents.worktree-open", more, "web", "harmony", "ios"),
 				hostedEntry("core/agents.worktree-new-agent", more, "web", "harmony", "ios"),
 				hostedEntry("core/agents.worktree-new-child", more, "web", "android", "harmony", "ios"),
+				hostedEntry("core/agents.worktree-project-groups", hidden, "web", "android"),
 				hostedEntry("core/agents.worktree-rename", more, "web", "android", "harmony", "ios"),
 				hostedEntry("core/agents.worktree-copy-name", more, "web", "android", "harmony", "ios"),
 				hostedEntry("core/agents.worktree-copy-path", more, "web", "android", "harmony", "ios"),

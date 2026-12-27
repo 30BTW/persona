@@ -27,6 +27,7 @@ internal class HttpWorktreeManagement(
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).readTimeout(45, TimeUnit.SECONDS).build()
     private val slow = http.newBuilder().readTimeout(165, TimeUnit.SECONDS).build()
+    private val groups = http.newBuilder().readTimeout(55, TimeUnit.SECONDS).build()
 
     private fun url(vararg segments: String) = base.newBuilder().apply { segments.forEach(::addPathSegment) }.build()
     private fun checkScope() { if (!isCurrent()) throw CancellationException("Pairing changed") }
@@ -139,6 +140,48 @@ internal class HttpWorktreeManagement(
             if (deletion.force) put("force", true)
             if (deletion.deleteBranch) put("delete_branch", true)
         }, slow))
+
+    override suspend fun projectGroups(machineId: String, workspaceId: String, change: ProjectGroupChange?): ProjectGroupCatalog {
+        require(workspaceId.isNotBlank() && (change == null || change.revision.isNotBlank()))
+        val answer = action(machineId, "project-groups", buildJsonObject {
+            put("kind", "orca")
+            put("workspace_id", workspaceId)
+            if (change != null) put("revision", change.revision)
+            when (change) {
+                null -> put("op", "list")
+                is ProjectGroupChange.Create -> {
+                    put("op", "create")
+                    put("name", change.name)
+                    change.parentId?.let { put("parent_id", it) }
+                }
+                is ProjectGroupChange.Rename -> {
+                    put("op", "rename")
+                    put("group_id", change.groupId)
+                    put("name", change.name)
+                }
+                is ProjectGroupChange.ConfirmDelete -> {
+                    put("op", "delete")
+                    put("group_id", change.groupId)
+                    put("confirm", true)
+                }
+                is ProjectGroupChange.Move -> {
+                    put("op", "move")
+                    put("project_id", change.projectId)
+                    put("group_id", change.groupId)
+                }
+                is ProjectGroupChange.Ungroup -> {
+                    put("op", "ungroup")
+                    put("project_id", change.projectId)
+                }
+            }
+        }, groups)
+        val catalog = JsonCodec.decodeFromJsonElement<ProjectGroupCatalog>(answer)
+        if (catalog.revision.isBlank() || catalog.groups.any { it.id.isBlank() || it.name.isBlank() || it.path.isBlank() || it.projectCount < 0 } ||
+            catalog.projects.any { it.id.isBlank() || it.name.isBlank() || it.path.isBlank() } ||
+            catalog.groups.distinctBy { it.id }.size != catalog.groups.size || catalog.projects.distinctBy { it.id }.size != catalog.projects.size)
+            throw HubFailure(HubError.Protocol)
+        return catalog
+    }
 
     internal companion object {
         /** The fields a request sets, as the web's `creationBody` writes them: nothing empty or false is sent. */

@@ -97,7 +97,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
     },
     {
       ...items("core/agents.worktree-actions", "core/agents.worktree-open", "core/agents.worktree-new-agent",
-        "core/agents.worktree-new-child", "core/agents.worktree-rename", "core/agents.worktree-copy-name",
+        "core/agents.worktree-new-child", "core/agents.worktree-project-groups", "core/agents.worktree-rename", "core/agents.worktree-copy-name",
         "core/agents.worktree-copy-path", "core/agents.worktree-parent", "core/agents.worktree-close",
         "core/agents.worktree-delete", "core/agents.worktree-close-space"),
       migratedHosts: [

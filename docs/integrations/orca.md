@@ -86,7 +86,7 @@ local `worktree.ps` rows to `projectGroup.list` through `repo.list` or, for a st
 Folder workspaces can share a synthetic repository ID, so the join uses each folder ID. The node follows group
 parents in tab order, includes ancestors in the label and numbers projects by the host's order. These bulk reads
 share 500 ms and stay out of the session polling loop. Incomplete or ambiguous metadata leaves a flat listing.
-Group membership is read-only. The existing parent relationship still places a child under a workspace in another project.
+Reading the sidebar never writes back. The existing parent relationship still places a child under a workspace in another project.
 
 For a standalone folder, a worktree's parent can appear only in `workspaceLineage`. The node joins it to a unique
 local folder when the parent and child instances match. Renaming such a folder uses `folderWorkspace.update`
@@ -102,6 +102,26 @@ If a running Orca cannot confirm its catalog, refresh it before removing a close
 
 `TestOrcaIsolatedGroupedWorktree` creates a group in a disposable profile, moves the project into it, and drives
 creation, rename, lookup, removal with preview and branch retention through the node.
+
+### Managing project groups (#43899)
+
+For people using Agents on Web or Android, enable **Manage project groups** in the worktree actions under
+**Settings › Interface layout**. Open the actions for an Orca worktree on the computer to organize.
+Create a group at the top level or within another group, rename it, or move a project to a group or out of it.
+Changing membership affects all of that project's checkouts. The regular picker and sidebar follow the next
+inventory refresh. Empty groups are available in the manager even though they have no sidebar rows.
+
+On demand, the node fetches the group, repository and standalone folder inventories. It serializes writes to
+the host, checks the revision and exact IDs, makes one native call and verifies the receipt against a fresh read.
+Orca 1.4.323 can remove descendant groups and standalone folder registrations when deleting a group. Persona
+therefore offers deletion only for ordinary leaf groups without protected settings, hooks, linked directories,
+standalone folders or hidden or unsupported members. Confirming deletion dissolves the group and ungroups
+its visible Git projects. It leaves their repositories, files and worktrees in place. Use Orca itself for groups
+with protected contents. Orca has no atomic conditional delete, so an independent desktop edit during the native
+request can still race the node. Refresh after an uncertain result to see what Orca kept.
+
+The operation is documented in [protocol.md](../protocol/protocol.md), "Managing workspace project groups (#43899)".
+`TestOrcaIsolatedProjectGroupLifecycle` exercises empty and nested groups in a disposable Orca profile.
 
 ### Findings
 

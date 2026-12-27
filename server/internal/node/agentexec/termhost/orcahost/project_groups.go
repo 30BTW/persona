@@ -27,15 +27,34 @@ func (r sidebarRow) local() bool {
 
 type projectGroup struct {
 	sidebarRow
-	Name   string  `json:"name"`
-	Parent string  `json:"parentGroupId"`
-	Order  float64 `json:"tabOrder"`
+	Name       string    `json:"name"`
+	Parent     string    `json:"parentGroupId"`
+	Order      float64   `json:"tabOrder"`
+	Created    int64     `json:"createdAt"`
+	Origin     string    `json:"createdFrom"`
+	ParentPath string    `json:"parentPath"`
+	Hooks      *struct{} `json:"hookSettings"` // Presence matters for deletion. Never collect the scripts.
 }
 
 type projectMember struct {
 	sidebarRow
 	Group string   `json:"projectGroupId"`
 	Order *float64 `json:"projectGroupOrder"`
+	Name  string   `json:"displayName"`
+	Path  string   `json:"path"`
+	Kind  string   `json:"kind"`
+	Added int64    `json:"addedAt"`
+}
+
+func sortProjectMembers(rows []projectMember) {
+	// Orca falls back to the repository's position in the list in steps of 1000.
+	for i := range rows {
+		if rows[i].Order == nil {
+			fallback := float64(i * 1000)
+			rows[i].Order = &fallback
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b projectMember) int { return cmp.Compare(*a.Order, *b.Order) })
 }
 
 // placeProjects annotates the workspace catalog only. It leaves worktree.ps order (including pins),
@@ -93,14 +112,7 @@ func (h *Host) placeProjects(ctx context.Context, spaces []host.Space) {
 			DeferInlineIcons bool `json:"deferInlineIcons"`
 		}{true}
 		if err := h.c.Call(ctx, orcart.ListTimeout, "repo.list", params, &repos); err == nil {
-			// Orca falls back to the repository's position in the list in steps of 1000.
-			for i := range repos.Repos {
-				if repos.Repos[i].Order == nil {
-					fallback := float64(i * 1000)
-					repos.Repos[i].Order = &fallback
-				}
-			}
-			slices.SortStableFunc(repos.Repos, func(a, b projectMember) int { return cmp.Compare(*a.Order, *b.Order) })
+			sortProjectMembers(repos.Repos)
 			place(repos.Repos, projects)
 		}
 	}

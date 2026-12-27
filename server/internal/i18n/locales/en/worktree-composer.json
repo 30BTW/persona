@@ -1,4 +1,9 @@
 {
+  "group_unsupported": "Update Orca to manage project groups from Persona.",
+  "group_changed": "Projects or groups changed. Refresh the list before trying again.",
+  "group_protected": "This group has other workspaces, subgroups or settings. Review it in Orca before deleting it.",
+  "group_unconfirmed": "Persona couldn’t confirm the change. Refresh the list to see what Orca saved before trying again.",
+  "group_invalid": "Check the group name, project and destination, then try again.",
   "workspace_required": "An Orca workspace is required",
   "unavailable": "Orca is not available",
   "workspace_missing": "The workspace is no longer available in Orca",

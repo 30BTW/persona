@@ -105,18 +105,19 @@
 1. **Client changes** (`feature`):
    - Read the optional project group ID, display path and both host ranks from the workspace catalog.
    - Use the group to find a project and to distinguish similar worktree targets. Keep pins and workspace identities intact.
+   - Offer project group management as a hidden worktree action. Read a fresh catalog and confirm the impact before deletion.
 2. **Impact**: People who group projects on their computer can find the same projects in Agents.
-3. **Rollout**: Older clients ignore the placement. Older nodes keep the original flat list.
+3. **Rollout**: Older clients ignore the placement. Group management requires a successful list from a supporting host and explicit opt-in.
 4. **Client status**:
-   - **Server** (`shipped`): The node joins local project and folder membership to the host catalog. Snapshots keep it offline.
-   - **Web** (`shipped`): By repo, workspace search, New Agent and worktree actions show group context.
+   - **Server** (`shipped`): The node joins membership to the catalog and verifies group mutations against fresh host state.
+   - **Web** (`shipped`): By repo, workspace search and New Agent show groups. Worktree actions can open the group manager.
    - **iOS** (`gap`): The workspace list shows individual projects without native group headings.
-   - **Android** (`shipped`): The Agents list and workspace picker show groups and support group search.
+   - **Android** (`shipped`): The Agents list and picker support group search. The worktree menu can open the group manager.
    - **Harmony** (`gap`): The project directory still groups by project alone.
 5. **Exit bar**: All clients preserve native groups and target the selected workspace by identity.
 6. **Evidence**:
-   - Issues: [#43704](https://github.com/nwverse/persona/issues/43704)
-   - Paths: `server/internal/proto/workspaces.go`, `server/internal/node/agentexec/termhost/orcahost/project_groups.go`, `web/src/lib/workspace-projects.ts`, `android/core/domain/src/main/kotlin/persona/core/domain/sort/WorkspaceProject.kt`
+   - Issues: [#43704](https://github.com/nwverse/persona/issues/43704), [#43899](https://github.com/nwverse/persona/issues/43899)
+   - Paths: `server/internal/proto/workspaces.go`, `server/internal/proto/project_groups.go`, `server/internal/node/agentexec/termhost/orcahost/project_groups.go`, `web/src/lib/workspace-projects.ts`, `android/core/domain/src/main/kotlin/persona/core/domain/sort/WorkspaceProject.kt`
 
 ### orca-bot-rows
 

@@ -254,6 +254,7 @@ POST /api/v1/machines/{mid}/worktree/create
 POST /api/v1/machines/{mid}/worktree/delete
 POST /api/v1/machines/{mid}/worktree/prepare
 POST /api/v1/machines/{mid}/worktree/preset
+POST /api/v1/machines/{mid}/worktree/project-groups
 POST /api/v1/machines/{mid}/worktree/remove
 POST /api/v1/machines/{mid}/worktree/rename
 POST /api/v1/machines/{mid}/worktree/source

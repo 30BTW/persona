@@ -145,6 +145,11 @@ The prefix `folder:` alone is ambiguous (#43832). A repository called `folder` h
 and Orca registers it later, retain the parent selector from before creation. A fresh lookup by path could attach
 the child to a replacement workspace.
 
+Orca 1.4.323 can accept a missing parent on group creation and silently ungroup a project moved to an unknown
+destination (#43899). Confirm both IDs against the host's complete current lists. Deleting a group can also
+drop descendant groups and standalone folder registrations. An empty worktree list cannot prove a group is
+empty. Keep the delete decision and membership count together on the host adapter.
+
 ## Orca's schema is not its behavior: fences, folders and tab names (#17043)
 
 On Orca 1.4.277's local socket, `terminal.split` and `terminal.closeTab` accept `expectedIncarnationId` but do not

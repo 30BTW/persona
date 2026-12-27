@@ -1242,6 +1242,13 @@ on upgrade; existing shared structured-question components and explicit decision
   show the group name above the matching repositories. The workspace picker, search and action confirmations
   use the same context to distinguish projects with similar names. Keep headings separate from editable names,
   honor pinned workspaces and user folds, and keep the previous layout when the host supplies no group.
+  Web and Android users can opt into **Manage project groups** in worktree actions (#43899). This action starts
+  hidden. Show the computer, distinguish identically named destinations, and separate removing a project's
+  membership from deleting the group. A deletion confirmation names the group and says how many projects
+  will become ungrouped. Require a fresh read after an uncertain result.
+  On Android, use `JActionSheetEntry.Detail` for a sheet row that opens a form and needs to show its project.
+  Keep the label, context and disclosure mark in one tap target. Project it through the same menu as ordinary
+  `JAction` rows so the user's visibility and ordering choices apply to the whole sheet.
 
 - **Native workspace pins** (#9300): the Agents workspace tree shows a host-pinned workspace with the existing pin mark,
   ordered before its unpinned siblings (newest pin first, then the existing stable order). Its repository moves ahead

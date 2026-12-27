@@ -41,7 +41,7 @@ class SecondaryPlacementTest {
             | row-seen row-attach row-pin row-rename row-mute row-hand-off row-link-todo row-unlink-todo
             row-copy-folder row-copy-resume row-archive row-close row-delete | row-share row-fork
         """,
-        "agents.worktree-actions" to "| worktree-new-child worktree-rename worktree-copy-name worktree-copy-path worktree-delete",
+        "agents.worktree-actions" to "| worktree-new-child worktree-rename worktree-copy-name worktree-copy-path worktree-delete | worktree-project-groups",
         "agents.history-actions" to "history-filter history-resume history-refresh history-restore | history-compare-runs",
         "agents.workspace-board-toolbar" to "board-select | board-move board-pin board-rename board-reorder",
         "terminal.history-and-pane-actions" to "new settings | wrap | find line-input shortcuts",
@@ -173,6 +173,7 @@ class SecondaryPlacementTest {
         val actions = listOf(
             SecondaryAction.InboxCollaboration, SecondaryAction.NewCollaboration, SecondaryAction.CollaborationMentions,
             SecondaryAction.WorkspaceReview, SecondaryAction.SelectMessages, SecondaryAction.ExportImage,
+            SecondaryAction.WorktreeProjectGroups,
             SecondaryAction.TaskWorkspace, SecondaryAction.DirectoryIncludeHidden, SecondaryAction.DirectoryBots, SecondaryAction.CalendarDeviceEvents,
             SecondaryAction.PageData, SecondaryAction.PageDelete, SecondaryAction.StopBackgroundAndSend,
         )

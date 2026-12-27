@@ -7,29 +7,31 @@ items:
     client_changes:
       - Read the optional project group ID, display path and both host ranks from the workspace catalog.
       - Use the group to find a project and to distinguish similar worktree targets. Keep pins and workspace identities intact.
+      - Offer project group management as a hidden worktree action. Read a fresh catalog and confirm the impact before deletion.
     impact: People who group projects on their computer can find the same projects in Agents.
-    rollout: Older clients ignore the placement. Older nodes keep the original flat list.
+    rollout: Older clients ignore the placement. Group management requires a successful list from a supporting host and explicit opt-in.
     clients:
       server:
         status: shipped
-        note: The node joins local project and folder membership to the host catalog. Snapshots keep it offline.
+        note: The node joins membership to the catalog and verifies group mutations against fresh host state.
       web:
         status: shipped
-        note: By repo, workspace search, New Agent and worktree actions show group context.
+        note: By repo, workspace search and New Agent show groups. Worktree actions can open the group manager.
       ios:
         status: gap
         note: The workspace list shows individual projects without native group headings.
       android:
         status: shipped
-        note: The Agents list and workspace picker show groups and support group search.
+        note: The Agents list and picker support group search. The worktree menu can open the group manager.
       harmony:
         status: gap
         note: The project directory still groups by project alone.
     exit_bar: All clients preserve native groups and target the selected workspace by identity.
     evidence:
-      issues: [43704]
+      issues: [43704, 43899]
       paths:
         - server/internal/proto/workspaces.go
+        - server/internal/proto/project_groups.go
         - server/internal/node/agentexec/termhost/orcahost/project_groups.go
         - web/src/lib/workspace-projects.ts
         - android/core/domain/src/main/kotlin/persona/core/domain/sort/WorkspaceProject.kt

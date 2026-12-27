@@ -2475,6 +2475,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "core/agents.worktree-open", titleKey: "settings-ui-layout.item_agents_wt_open", descKey: "settings-ui-layout.item_agents_wt_open_desc", icon: "folder", defaultVisibility: "more" },
       { id: "core/agents.worktree-new-agent", titleKey: "settings-ui-layout.item_agents_wt_new_agent", descKey: "settings-ui-layout.item_agents_wt_new_agent_desc", icon: "agent", defaultVisibility: "more" },
       { id: "core/agents.worktree-new-child", titleKey: "settings-ui-layout.item_agents_wt_new_child", descKey: "settings-ui-layout.item_agents_wt_new_child_desc", icon: "branch", defaultVisibility: "more" },
+      { id: "core/agents.worktree-project-groups", titleKey: "settings-ui-layout.item_agents_wt_groups", descKey: "settings-ui-layout.item_agents_wt_groups_desc", icon: "folder", defaultVisibility: "hidden" },
       { id: "core/agents.worktree-rename", titleKey: "settings-ui-layout.item_agents_wt_rename", descKey: "settings-ui-layout.item_agents_wt_rename_desc", icon: "pencil", defaultVisibility: "more" },
       { id: "core/agents.worktree-copy-name", titleKey: "settings-ui-layout.item_agents_wt_copy_name", descKey: "settings-ui-layout.item_agents_wt_copy_name_desc", icon: "copy", defaultVisibility: "more" },
       { id: "core/agents.worktree-copy-path", titleKey: "settings-ui-layout.item_agents_wt_copy_path", descKey: "settings-ui-layout.item_agents_wt_copy_path_desc", icon: "copy", defaultVisibility: "more" },

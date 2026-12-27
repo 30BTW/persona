@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import persona.core.moduleapi.SecondaryAction.*
+import persona.core.moduleapi.SecondaryAction
 import persona.core.moduleapi.SecondaryPlacement
 import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.rememberSecondaryPlacement
@@ -42,6 +43,7 @@ import persona.core.contracts.api.WorktreeManagement
 import persona.core.contracts.api.WorktreePrepare
 import persona.core.designsystem.JAction
 import persona.core.designsystem.JActionSheet
+import persona.core.designsystem.JActionSheetEntry
 import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
@@ -75,6 +77,7 @@ import persona.feature.chat.LocalHostAbilities
 internal sealed interface WorktreeDialog {
     val target: WorktreeTarget
     data class Create(override val target: WorktreeTarget) : WorktreeDialog
+    data class Groups(override val target: WorktreeTarget) : WorktreeDialog
     data class Rename(override val target: WorktreeTarget) : WorktreeDialog
     data class Delete(override val target: WorktreeTarget) : WorktreeDialog
 }
@@ -172,7 +175,7 @@ internal fun OrcaWorktreeActions.offersMenu(target: WorktreeTarget, placement: S
  * disabled; [note] says why. [section] titles them when they follow other actions.
  */
 @Composable
-internal fun OrcaWorktreeActions.menuActions(target: WorktreeTarget, section: Boolean = false): List<JAction> {
+internal fun OrcaWorktreeActions.menuActions(target: WorktreeTarget, section: Boolean = false): List<JActionSheetEntry> {
     LaunchedEffect(api, target.machineId) { registry.ensureAccess(api, target.machineId) }
     val gate = gate(target)
     val dispatched = target.key in this.dispatched
@@ -180,8 +183,13 @@ internal fun OrcaWorktreeActions.menuActions(target: WorktreeTarget, section: Bo
     val name = gate.workspace?.label ?: target.label
     val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.AgentWorktree)
     val label = stringResource(R.string.agents_worktree_section)
-    val actions = placement.menu(buildList {
+    val actions = placement.menu(buildList<Pair<SecondaryAction?, JActionSheetEntry>> {
         add(WorktreeNewChild to JAction(stringResource(R.string.agents_worktree_new_child), PersonaIcons.gitBranch, enabled = gate.canCreate) { dialog = WorktreeDialog.Create(target) })
+        val workspace = gate.workspace
+        if (!dispatched && workspace?.source == ORCA_KIND) add(placement.bind(WorktreeProjectGroups,
+            JActionSheetEntry.Detail(stringResource(R.string.agents_groups_manage),
+                workspace.projectContext(stringResource(R.string.agents_new_recent_separator)) ?: workspace.projectName,
+                PersonaIcons.folder, enabled = gate.writable) { dialog = WorktreeDialog.Groups(target) }))
         if (!dispatched) add(WorktreeRename to JAction(stringResource(R.string.agents_worktree_rename), PersonaIcons.compose, enabled = gate.canRename) {
             dialog = WorktreeDialog.Rename(target)
         })
@@ -194,7 +202,7 @@ internal fun OrcaWorktreeActions.menuActions(target: WorktreeTarget, section: Bo
             dialog = WorktreeDialog.Delete(target)
         })
     })
-    return if (!section || actions.isEmpty()) actions else listOf(actions.first().copy(section = label)) + actions.drop(1)
+    return if (!section || actions.isEmpty()) actions else listOf(actions.first().inSection(label)) + actions.drop(1)
 }
 
 /**
@@ -218,6 +226,17 @@ internal fun OrcaWorktreeActions.newWorktreeAction(target: WorktreeTarget): JAct
     }
 }
 
+/** A collapsed repository supplies its own rows with the projected worktree section already in place. */
+@Composable
+internal fun WorktreeMenuSheet(
+    owner: OrcaWorktreeActions?, target: WorktreeTarget?, title: String,
+    entries: List<JActionSheetEntry>? = null, onDismiss: () -> Unit,
+) {
+    val actions = entries ?: if (owner != null && target != null) owner.menuActions(target) else emptyList()
+    val explanation = if (owner != null && target != null) owner.note(target) else null
+    JActionSheet(actions, onDismiss, title = title, note = explanation)
+}
+
 /** The open worktree dialog, if any. */
 @Composable
 internal fun OrcaWorktreeDialogs(actions: OrcaWorktreeActions?) {
@@ -225,6 +244,11 @@ internal fun OrcaWorktreeDialogs(actions: OrcaWorktreeActions?) {
     val close = { actions.dialog = null }
     when (dialog) {
         is WorktreeDialog.Create -> NewWorktreeSheet(actions.creation(dialog.target), actions.gate(dialog.target), actions.rows, close)
+        is WorktreeDialog.Groups -> {
+            val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.AgentWorktree)
+            if (placement.shown(WorktreeProjectGroups)) ProjectGroupSheet(actions, dialog.target, close)
+            else LaunchedEffect(dialog) { close() }
+        }
         is WorktreeDialog.Rename -> {
             val mutation = remember(dialog) { actions.mutation(dialog.target) }
             DisposableEffect(mutation) { onDispose { actions.registry.release(mutation) } }

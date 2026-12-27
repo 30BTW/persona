@@ -306,6 +306,8 @@
   "item_agents_wt_open_desc": "Jump to the active agent in this worktree or start one.",
   "item_agents_wt_parent": "Open Parent",
   "item_agents_wt_parent_desc": "Navigate to the parent repository workspace.",
+  "item_agents_wt_groups": "Manage Project Groups",
+  "item_agents_wt_groups_desc": "Move projects and create, rename or delete groups from the worktree menu.",
   "item_agents_wt_rename": "Rename Worktree",
   "item_agents_wt_rename_desc": "Rename the display label of this worktree.",
   "item_background_mark_seen": "Mark seen",

@@ -43,6 +43,10 @@ interface WorktreeManagement {
 
     /** Confirms a previewed deletion, or checks it with [WorktreeDeletion.reconcile] after an uncertain answer. */
     suspend fun deleteWorktree(machineId: String, deletion: WorktreeDeletion): WorktreeDeletionResult
+
+    /** A read when [change] is absent. Every confirmed edit returns a fresh catalog for this computer. */
+    suspend fun projectGroups(machineId: String, workspaceId: String, change: ProjectGroupChange? = null): ProjectGroupCatalog =
+        throw UnsupportedOperationException()
 }
 
 /** A sparse checkout preset of the repository (`{id, name?, directories}`). */
@@ -202,4 +206,6 @@ fun routedWorktreeManagement(route: (machineId: String) -> Pair<WorktreeManageme
             route(machineId).let { (to, id) -> to.previewWorktreeDeletion(id, workspaceId, kind) }
         override suspend fun deleteWorktree(machineId: String, deletion: WorktreeDeletion) =
             route(machineId).let { (to, id) -> to.deleteWorktree(id, deletion) }
+        override suspend fun projectGroups(machineId: String, workspaceId: String, change: ProjectGroupChange?) =
+            route(machineId).let { (to, id) -> to.projectGroups(id, workspaceId, change) }
     }

@@ -32,6 +32,8 @@ import (
 // so every write that carries text first makes sure the agent is in front (front), and refuses with nothing typed
 // when it cannot tell.
 type Host struct {
+	groupWrites chan struct{} // one project group writer, independent of terminal polls
+
 	c        *orcart.Client
 	local    Local
 	goos     string // "" uses runtime.GOOS; tests set "windows" or "linux" to exercise platform branches anywhere
@@ -122,7 +124,7 @@ var (
 )
 
 func New(client *orcart.Client, local Local) *Host {
-	return &Host{c: client, local: local}
+	return &Host{c: client, local: local, groupWrites: make(chan struct{}, 1)}
 }
 
 // Orca's pane variables in the processes of its terminals: the pane key, and the alias Claude Code does not scrub.

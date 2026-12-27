@@ -7255,6 +7255,7 @@ hub → node requests:
 | `panes.home` | `{reuse, cwd}` → `{pane, terminal, tab_id}` (capability `pane_home_space`; an older node answers it as an unknown method): a shell in the computer's home space, the workspace labelled `Persona ~/` on its own classic herdr server (never herdr's own `~`, its name for a workspace opened in the home folder), which `panes.list` marks `role: "home"`. Calls take turns; each looks at herdr afresh, then makes the space when it is missing (`workspace.create` in the home folder, label `Persona ~/`, no focus, first tab `shell`). `reuse` answers with the space's highest-numbered tab of plain shells only, else opens one; without it a new `shell` tab opens in `cwd` (checked as `panes.new` checks it) or the home folder. Refusals: `engine_missing` (herdr not answering), `home_space_unavailable` (no classic herdr host). Its panes get no `persona_tab` mark. `space.rename` and `worktree.rename` refuse the home space `home_space_rename`, and give `Persona ~` to any other workspace renamed `Persona ~/` ([terminal.md](../integrations/terminal.md) "Home space") |
 | `panes.close` / `panes.split` / `panes.agent` / `panes.git` / `tabs.close` / `tabs.rename` | node menu actions, params as in the REST above. The pane / tab must be one the host lists (if not, take a snapshot first and check again); the directory is the pane's own. Closing an Agent's pane goes through `session.close` (asks it to exit first). `panes.agent` reuses the whole new-Agent launch flow (same launcher command, wait for the session to be ready, bind); on failure the pane is not closed |
 | `panes.close_finished` | `{panes?, preview?}`: "Close finished terminals", as the REST above (`node/stopped.go`) |
+| `worktree.project_groups` | Full-device project group inventory and updates, including empty groups. See "Managing workspace project groups (#43899)". |
 | `claude.auth_status` | `{name, purpose?, config_dir?, conversation?}` (launcher; empty means `claude`) → `{state: logged_in\|not_logged_in\|unknown, auth_method?, api_provider?, key_source?, version?, reason?}` (#4048, #14424): runs `claude auth status --json` with the same command and the same `--settings` used to open a chat; sends no model request. Without assistant fields it checks the launcher's machine-default command (`launcherCommand`); with `purpose: "assistant"` (and optional `config_dir` / `conversation`) it checks the resolved assistant Claude profile (`assistantAuthProfile`, read-only: the scoped node's profile, the wrapper's own `CLAUDE_CONFIG_DIR`, the conversation's recorded/transcript profile unless it belongs to another launcher's private profile, else the new-conversation profile — `config_dir` such as `"legacy"` or Persona's private `<data dir>/profiles/<launcher>`). Older nodes ignore the extra fields. `auth_method` is Claude Code's `authMethod` (`claude.ai`, `api_key`, `api_key_helper`, `oauth_token`, `third_party`, `none`); `key_source` is only the variable name (`ANTHROPIC_API_KEY`); email, organization and keys are never returned. `reason` for `unknown`: `old_claude` (before 2.1.41 there's no `claude auth`; not run), `not_claude` (the launcher runs Codex / a runtime), `unreadable` (status can't be read: claude not found, the launcher swallowed the arguments), `timeout` (20 seconds). A name that isn't a launcher on this computer errors without running; old nodes return `unknown method` |
 | `node.doctor` / `node.doctor.fix` | `{fix?: bool, preflight?: bool, locale?: string}` / `{}` → the same `DoctorReport` shape as `personad node doctor --json` (#2429): checks run inside the node process. Absent `locale` preserves the canonical zh-Hans report byte for byte, including for the assistant's readiness; an explicit supported locale words only human `detail` / `hint` / human `items` in that language, leaving names, statuses, states, fixed identifiers, order and machine items unchanged. Older nodes ignore `locale`. `node.doctor` without `fix` writes nothing; `fix` (or `node.doctor.fix`) only rewrites files Persona itself generated (`writeGeneratedConfig`) and then checks again; never the LaunchAgent (#5944). `preflight: false` leaves the `path-access` check out (the assistant's readiness passes it without a locale: it only reads `claude-version`; older nodes ignore it). The hub's GET never passes `fix` and forwards `locale` only from an explicit `Accept-Language` |
 | `machine.diagnose` | `{sections?: ["processes","disk","tools"]}` → `Diagnosis` without `machine_id` (see `GET /api/v1/machines/{mid}/diagnosis`): process groups from `/proc/<pid>/stat` (Linux, CPU over two readings half a second apart) or `ps -axo pid=,rss=,pcpu=,comm=` (macOS), names only; the home directory's folders and the cache catalog sized within 20 s on one filesystem without following links (`partial` when cut short); the tool catalog's versions, probed at most every 10 minutes. An unknown section is refused with code `bad_request`. Capability `machine_diagnose` |
@@ -10258,6 +10259,33 @@ Each `workspaces.list` / `GET /api/v1/workspaces` workspace may carry `parent_so
 
 `POST /machines/{mid}/worktree/rename` is a full-device node action: `{workspace_id, name, kind?, locale?}` changes a listed worktree's display name through its host (its refusals in `locale`, which the hub fills in). It does not rename its branch, directory or Agents. The name is a trimmed single line of at most 80 characters. Orca uses `worktree.set` with only `displayName`; Paseo sets the workspace's title (runtime ↔ node `workspace.rename`, #6297); Agent tab names use `terminal.rename` instead. Missing or foreign targets are refused.
 
+
+### Managing workspace project groups (#43899)
+
+People using Agents on Web and Android can opt into **Manage project groups** in the worktree actions layout.
+`POST /api/v1/machines/{mid}/worktree/project-groups` relays `worktree.project_groups` to that computer.
+Only full devices may call it. Session-scoped nodes refuse it. Every request names the source `kind` (currently
+`orca`), a local `workspace_id` from its catalog, an `op` and optionally `locale`. The workspace selects the
+host inventory. A project move can target any eligible project listed in that inventory.
+
+| Operation | Additional request fields |
+| --- | --- |
+| `list` | None. Require a successful list before offering changes. |
+| `create` | `revision`, `name`, optional `parent_id` for a nested group |
+| `rename` | `revision`, `group_id`, `name` |
+| `move` | `revision`, `project_id`, destination `group_id` |
+| `ungroup` | `revision`, `project_id` |
+| `delete` | `revision`, `group_id`, `confirm: true` after showing the impact |
+
+A success returns a fresh `revision`, ordered `groups` and `projects` arrays and optionally `changed_group_id`.
+Groups have `id`, editable `name`, display breadcrumb `path`, optional `parent_id`, `project_count` and `can_delete`.
+Projects have `id`, `name`, folder `path` and optional `group_id`. Only IDs select targets. Names are trimmed,
+nonempty and at most 120 Unicode code points, without control characters.
+
+The server checks a fresh inventory against the opaque revision the user saw. Delete is available for eligible
+leaf groups and leaves their ordinary Git projects ungrouped. If the catalog changes or an answer is lost,
+refresh before another attempt. Never replay a write automatically. Older hubs and nodes do not recognize
+this dedicated action and cannot mistake it for a worktree mutation.
 
 ### Orca worktree composer and removal
 
