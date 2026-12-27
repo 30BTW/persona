@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerates the cockpit's alert sounds (WAV) and layered 3D launcher icon (PNG) with the Python standard library.
 
-    python3 pico/spatial-cockpit/scripts/generate_assets.py
+    python3 native/pico-spatial-cockpit/scripts/generate_assets.py
 
 The output is deterministic: the WAV files come out byte for byte and the PNGs pixel for pixel (their compressed
 bytes can differ between zlib builds).

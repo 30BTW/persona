@@ -229,8 +229,11 @@ def is_excluded_guide_path(relpath):
 # ---------------------------------------------------------------------------
 
 UI_CLIENT_ROOTS = frozenset({
-    "web", "apple", "android", "harmony", "desktop", "browser-extension", "site", "pico",
+    "web", "apple", "android", "harmony", "desktop", "browser-extension", "site",
 })
+UI_CLIENT_PREFIXES = (
+    "native/pico-spatial-cockpit/",
+)
 UI_PROJECTION_PREFIXES = (
     "server/internal/linktray/",
     "server/internal/assistant/uiplacements/",
@@ -307,6 +310,8 @@ def _is_review_guide(path):
 def _is_ui_path(path):
     segments = path.split("/")
     if segments[0] in UI_CLIENT_ROOTS:
+        return True
+    if _matches_prefix(path, UI_CLIENT_PREFIXES):
         return True
     if _matches_prefix(path, UI_PROJECTION_PREFIXES):
         return True

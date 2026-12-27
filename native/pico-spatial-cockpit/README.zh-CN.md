@@ -35,7 +35,7 @@
 构建 `:spacepro` 的版本一致），`android/settings.gradle.kts` 不包含它。
 
 ```bash
-cd pico/spatial-cockpit
+cd native/pico-spatial-cockpit
 # 需要安装 platform 35 的 Android SDK；local.properties 不要提交。
 echo "sdk.dir=<你的 Android SDK 路径>" > local.properties
 

@@ -73,7 +73,7 @@ The project is its own Gradle build (Gradle 9.8.2, AGP 9.5.0, Kotlin 2.4.21, JDK
 uses for `:spacepro` with PICO Spatial BOM 6.3.4). `android/settings.gradle.kts` does not include it.
 
 ```bash
-cd pico/spatial-cockpit
+cd native/pico-spatial-cockpit
 # Android SDK with platform 35; keep local.properties out of git.
 echo "sdk.dir=<path to your Android SDK>" > local.properties
 

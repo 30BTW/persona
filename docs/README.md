@@ -28,11 +28,12 @@ Read the local `CLAUDE.md` when present. For reviews, apply [review guidance](..
 | [`integrations/`](../integrations/) | Runtime adapters and runtime SDKs | [Agents and runtimes](#agents-and-runtimes) |
 | [`apple/`](../apple/) | iOS, Apple Watch, visionOS, widgets and shared packages | [Apple](#apple) |
 | ↳ [`apple/Mac/`](../apple/Mac/), [`PersonaLink/`](../apple/PersonaLink/) | Native Loom client and the separate Mac connector | [Desktop](#desktop) |
-| [`android/`](../android/), [`pico/`](../pico/) | Android, Space Pro and the standalone Spatial Cockpit prototype | [Android and PICO](#android-and-pico) |
+| [`android/`](../android/) | Android and PICO Space Pro clients | [Android and PICO](#android-and-pico) |
 | [`harmony/`](../harmony/) | HarmonyOS phone and foldable client | [HarmonyOS](#harmonyos) |
 | [`native/app-core/`](../native/app-core/) | Shared Rust client core | [Build and bindings](../native/app-core/README.md) |
 | [`native/iphone-bridge/`](../native/iphone-bridge/) | Optional Rust bridge on the node | [Device control](#device-control) |
 | [`native/persona-screen/`](../native/persona-screen/) | Capture and encode live video | [Screen helper](../native/persona-screen/README.md) |
+| [`native/pico-spatial-cockpit/`](../native/pico-spatial-cockpit/) | Standalone PICO OS 6 Spatial Cockpit prototype | [Prototype guide](../native/pico-spatial-cockpit/README.md) |
 | [`native/terminal-vt/`](../native/terminal-vt/) | Parse terminal data and produce viewport snapshots | [Terminal library](../native/terminal-vt/README.md) |
 | [`.claude/skills/`](../.claude/skills/), [`.agents/skills`](../.agents/skills) | Reusable Agent instructions (symlinked via `.agents/skills`) | [Space Pro setup](../.claude/skills/persona-spacepro/SKILL.md) |
 | [`web/`](../web/), [`browser-extension/`](../browser-extension/) | Hub web app and browser extension | [Web](#web) |
@@ -345,7 +346,7 @@ See the [Apple project](../apple/project.yml), [Apple guidance](../apple/CLAUDE.
 
 ### Android and PICO
 
-See [Android guidance](../android/CLAUDE.md), [Space Pro guidance](../android/spacepro/CLAUDE.md) and the [Spatial Cockpit prototype](../pico/spatial-cockpit/README.md).
+See [Android guidance](../android/CLAUDE.md), [Space Pro guidance](../android/spacepro/CLAUDE.md) and the [Spatial Cockpit prototype](../native/pico-spatial-cockpit/README.md).
 
 - [`docs/android/android.md`](android/android.md) Android app, build and verification
 - [`docs/android/android-design.md`](android/android-design.md) Interface styles and design system

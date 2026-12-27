@@ -1391,6 +1391,8 @@ class ScanLensRoutingTests(unittest.TestCase):
             "web/src/views/X.tsx": ("ux",),
             "apple/Persona/App/View.swift": ("ux",),
             "android/app/src/main/java/persona/android/Main.kt": ("ux",),
+            "native/pico-spatial-cockpit/app/src/main/kotlin/persona/spatialcockpit/app/Main.kt": ("ux",),
+            "pico/legacy/Main.kt": ("correctness",),
             "scripts/test/test_x.py": ("architecture",),
             "docs/architecture/evolution-guide.md": ("architecture",),
             "REVIEW.md": ("architecture",),
