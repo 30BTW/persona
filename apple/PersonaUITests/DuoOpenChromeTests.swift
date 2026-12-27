@@ -101,6 +101,27 @@ final class DuoOpenChromeTests: XCTestCase {
         XCTAssertTrue(fold.waitForExistence(timeout: 5), "the button in the status bar's row did not open the column")
     }
 
+    /// Upright, what stands at the trailing end of the Assistant's bar is beside the clock and battery, not under them, in
+    /// both layouts: under them iOS takes the tap for Control Center, and Session Info could not be opened.
+    @MainActor func testTheBarsTrailingButtonIsNotUnderTheClockUpright() throws {
+        let window = app.windows.firstMatch.frame
+        guard window.height > window.width else { throw XCTSkip("upright only") }
+        let arguments = app.launchArguments.filter { $0 != "-app.navigation" && $0 != "separate" }
+        for layout in ["separate", "sidebar"] {
+            app.terminate()
+            app.launchArguments = arguments + ["-app.navigation", layout, "-openAssistant", "server/b2e4d6f8-0000-4000-8000-000000000001"]
+            app.launchPinned()
+            let info = element("assistant-top-info"), title = element("persona-avatar"), fold = element("sidebar-fold-column")
+            XCTAssertTrue(info.waitForExistence(timeout: 20), "\(layout): no Session Info in the bar:\n\(app.debugDescription)")
+            if fold.exists, fold.isHittable { fold.tap() } // the column lies over the page
+            XCTAssertTrue(info.isHittable, "\(layout): Session Info is covered: \(info.frame)")
+            XCTAssertLessThanOrEqual(title.frame.maxX, info.frame.minX, "\(layout): the name runs under the button")
+            shot("trailing-button-\(layout)")
+            info.tap()
+            XCTAssertTrue(app.navigationBars["会话概览"].waitForExistence(timeout: 5), "\(layout): the tap did not open Session Info")
+        }
+    }
+
     /// Search covers the window, as ChatGPT's (#3705), from the column's foot (#4206): its field at the foot over the
     /// keyboard with × beside it, Chats and Agents over the results; what is typed narrows them, a row opens its
     /// conversation, × closes.

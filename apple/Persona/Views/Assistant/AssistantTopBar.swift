@@ -420,10 +420,12 @@ struct AssistantTopBar: View {
         }
         .animation(Theme.Motion.standard, value: hint)
         .task(id: hint) { await clearHint() }
-        .padding(.horizontal, Theme.Space.m)
+        // Clear of the clock and battery where the bar shares their row (the open iPhone Duo upright, #7682).
+        .padding(.leading, max(Theme.Space.m, statusRow.leading))
+        .padding(.trailing, max(Theme.Space.m, statusRow.trailing))
         .padding(.top, Self.topInset)
         .frame(maxWidth: .infinity, minHeight: Self.height, alignment: .top)
-        .barScreenshotBanner(name: ownName)
+        .barScreenshotBanner(name: ownName, beside: statusRow)
         .background(alignment: .top) {
             BarFog(solid: nil, fade: Theme.Space.l, opaqueSolid: true)
         }
