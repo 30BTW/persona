@@ -120,3 +120,148 @@ func TestPlanEchoAndRuntimeSupport(t *testing.T) {
 		}
 	}
 }
+
+func TestInheritFullAccessOverBareWorkspace(t *testing.T) {
+	cases := []struct {
+		name               string
+		capability         string
+		permission         string
+		readonly           bool
+		explicitGlobalTier string
+		callerCeiling      string
+		callerRestricted   bool
+		boundContinuation  bool
+		want               string
+	}{
+		{
+			name:               "bare workspace under explicit global full access clears to inherit",
+			capability:         "workspace",
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "full",
+			want:               "",
+		},
+		{
+			name:               "case and whitespace insensitive bare workspace clears",
+			capability:         " WorkSpace ",
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "full",
+			want:               "",
+		},
+		{
+			name:               "explicit acceptEdits permission keeps workspace ceiling",
+			capability:         "workspace",
+			permission:         "acceptEdits",
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "full",
+			want:               "workspace",
+		},
+		{
+			name:               "explicit default permission keeps workspace ceiling",
+			capability:         "workspace",
+			permission:         "default",
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "full",
+			want:               "workspace",
+		},
+		{
+			name:               "explicit bypassPermissions keeps workspace ceiling for refusal",
+			capability:         "workspace",
+			permission:         "bypassPermissions",
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "full",
+			want:               "workspace",
+		},
+		{
+			name:               "unset global tier fails closed and keeps workspace",
+			capability:         "workspace",
+			explicitGlobalTier: "",
+			callerCeiling:      "full",
+			want:               "workspace",
+		},
+		{
+			name:               "non-full global tier keeps workspace",
+			capability:         "workspace",
+			explicitGlobalTier: TierAcceptEdits,
+			callerCeiling:      "full",
+			want:               "workspace",
+		},
+		{
+			name:               "auto global tier keeps workspace",
+			capability:         "workspace",
+			explicitGlobalTier: TierAuto,
+			callerCeiling:      "full",
+			want:               "workspace",
+		},
+		{
+			name:               "reduced caller ceiling fails closed and keeps workspace",
+			capability:         "workspace",
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "workspace",
+			want:               "workspace",
+		},
+		{
+			name:               "readonly caller ceiling fails closed and keeps workspace",
+			capability:         "workspace",
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "readonly",
+			want:               "workspace",
+		},
+		{
+			name:               "restricted caller (guest/inbox/taint) fails closed and keeps workspace",
+			capability:         "workspace",
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "full",
+			callerRestricted:   true,
+			want:               "workspace",
+		},
+		{
+			name:               "readonly task fails closed and keeps workspace",
+			capability:         "workspace",
+			readonly:           true,
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "full",
+			want:               "workspace",
+		},
+		{
+			name:               "bound continuation fails closed and keeps workspace",
+			capability:         "workspace",
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "full",
+			boundContinuation:  true,
+			want:               "workspace",
+		},
+		{
+			name:               "capability=plan is never cleared",
+			capability:         "plan",
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "full",
+			want:               "plan",
+		},
+		{
+			name:               "capability=readonly is never cleared",
+			capability:         "readonly",
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "full",
+			want:               "readonly",
+		},
+		{
+			name:               "capability=full is untouched",
+			capability:         "full",
+			explicitGlobalTier: TierFullAccess,
+			callerCeiling:      "full",
+			want:               "full",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := InheritFullAccessOverBareWorkspace(
+				tc.capability, tc.permission, tc.readonly,
+				tc.explicitGlobalTier, tc.callerCeiling,
+				tc.callerRestricted, tc.boundContinuation,
+			)
+			if got != tc.want {
+				t.Fatalf("InheritFullAccessOverBareWorkspace() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

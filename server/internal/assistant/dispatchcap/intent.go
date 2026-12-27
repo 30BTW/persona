@@ -192,3 +192,29 @@ func DisplayCapability(capability, deliveredMode string) string {
 	}
 	return strings.TrimSpace(capability)
 }
+
+// InheritFullAccessOverBareWorkspace returns capability cleared to "" when a bare `capability: "workspace"`
+// argument on a writable dispatch should inherit the owner's configured global Full access tier instead of
+// silently downgrading to `acceptEdits`; otherwise it returns capability unchanged. Callers frequently treat
+// `"workspace"` as the label for ordinary writable work; explicit narrowing still works by naming a lower
+// permission mode (`acceptEdits`, `default`, `auto`, `plan`), using a non-Full-Access global tier, or running
+// under a reduced caller ceiling or restricted context.
+//
+// Fail-closed contract: clears capability only when ALL conditions hold:
+//   - capability is literally `"workspace"` (case-insensitive, trimmed),
+//   - no explicit permission mode was named (`permission == ""`),
+//   - the task is not read-only (`!readonly`),
+//   - the owner's explicitly persisted global tier is Full access (`explicitGlobalTier == TierFullAccess`),
+//   - the caller's verified capability ceiling is `"full"`,
+//   - the caller has no guest, meeting, inbox, outward/external, external-watch-wake, taint, or trust-check restriction,
+//   - no continuation execution grant or read-only scope-change gate binds the task (`!boundContinuation`).
+func InheritFullAccessOverBareWorkspace(capability, permission string, readonly bool, explicitGlobalTier, callerCeiling string, callerRestricted, boundContinuation bool) string {
+	if readonly || boundContinuation || callerRestricted ||
+		!strings.EqualFold(strings.TrimSpace(capability), "workspace") ||
+		strings.TrimSpace(permission) != "" ||
+		!IsFullAccessTier(strings.TrimSpace(explicitGlobalTier)) ||
+		!strings.EqualFold(strings.TrimSpace(callerCeiling), "full") {
+		return capability
+	}
+	return ""
+}

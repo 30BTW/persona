@@ -2757,7 +2757,7 @@ func (s *Service) prepareRolePlanStart(ctx context.Context, t *PlanTask, stage a
 	t.Tier, t.Launcher, t.Channel, t.Model, t.Effort, t.Speed = strings.TrimPrefix(string(stage.Role), "@"), "", "", "", "", ""
 	t.callerPick, t.Resolved = nil, nil
 	if stage.ReadOnly {
-		t.Readonly, t.Permission, t.Capability = true, "plan", "readonly"
+		t.Readonly, t.Permission, t.Capability, t.CallerPermission = true, "plan", "readonly", nil
 	}
 	if stage.Worktree && !t.usesPreparedWorkspace() && (t.Workspace == nil || t.Workspace.Mode != workspaceNew) {
 		t.Workspace = &TaskWorkspace{Mode: workspaceNew}

@@ -344,6 +344,10 @@ type LaunchResolveReq struct {
 	// Codex sandbox) are unaffected.
 	FailClosedReadonly bool
 	requirePlanPhase   bool // A writable successor must preserve a pending approval.
+	// InheritFullAccessOverBareWorkspace permits clearing a bare capability="workspace" (with no explicit
+	// permission mode) after read-only role checks pass so unrestricted global Full access dispatches do not
+	// silently downgrade to acceptEdits.
+	InheritFullAccessOverBareWorkspace bool
 }
 
 func (c *Component) modelStartDefaults(ctx context.Context, skipModel bool) assistantwire.LaunchDefaultsInput {
@@ -974,6 +978,8 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 		if presetInput != nil {
 			presetInput.Capability = "readonly"
 		}
+	} else if req.InheritFullAccessOverBareWorkspace {
+		draftIn.Capability = dispatchcap.InheritFullAccessOverBareWorkspace(draftIn.Capability, draftIn.LegacyPermissionMode, draftIn.ReadonlyWork, c.host.Settings(ctx).permissionTier, req.Caller.Ceiling, false, false)
 	}
 	selLauncher, selModel, presetLauncher, presetPerm := strings.TrimSpace(draftIn.Launcher), strings.TrimSpace(draftIn.Model), "", ""
 	if presetInput != nil {

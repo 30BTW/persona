@@ -656,6 +656,25 @@ EOF
 			wantOwner: false,
 			wantClass: "",
 		},
+		// --- Arbitrary interpreter heredocs / scripts MUST stay fail-closed (never allowlisted) ---
+		{
+			name:      "fail_closed_python3_heredoc_with_deleted_literal",
+			command:   "python3 -I - <<'PY'\nfor l in lines:\n    if l.startswith(('diff --git', 'new file mode', 'deleted file mode', 'rename ')):\n        print(l)\nPY",
+			wantOwner: true,
+			wantClass: proto.DecisionIrreversible,
+		},
+		{
+			name:      "fail_closed_python3_script_delete_py",
+			command:   `python3 delete.py --all`,
+			wantOwner: true,
+			wantClass: proto.DecisionIrreversible,
+		},
+		{
+			name:      "fail_closed_python3_inline_delete_call",
+			command:   `python3 -c 'import pathlib; delete_all = True'`,
+			wantOwner: true,
+			wantClass: proto.DecisionIrreversible,
+		},
 	}
 
 	for _, tc := range cases {

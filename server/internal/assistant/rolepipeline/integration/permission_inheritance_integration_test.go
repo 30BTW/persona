@@ -156,7 +156,39 @@ func TestRolePipelineWritableStageInheritsGlobalFullAccess(t *testing.T) {
 }
 
 func TestRolePipelineWritableStageRespectsExplicitRestrictionsAndLowerTiers(t *testing.T) {
-	t.Run("explicit workspace capability on plan stays acceptEdits under global full access", func(t *testing.T) {
+	t.Run("bare workspace capability on plan inherits global full access when unrestricted", func(t *testing.T) {
+		roles := map[string]assistantwire.ModelTier{
+			"codeinsight": {Launcher: "claude", DisplayName: "Code Insight", Readonly: true},
+			"dev":         {Launcher: "claude", DisplayName: "Developer"},
+		}
+		env := newRolePermEnv(t, dispatchcap.TierFullAccess, roles, nil)
+		env.planAndStart(t, "conv1", map[string]any{
+			"title": "Bare workspace pipeline", "readonly": false, "role": "worker",
+			"machine": "box", "cwd": "/code/app", "workspace": "none", "capability": "workspace",
+			"why": "box has the repo", "user_requested": true,
+			"prompt": "Routine writable edit.", "done_when": []string{"Updated"},
+			"role_pipeline": map[string]any{
+				"enabled": true,
+				"stages": []map[string]any{
+					{"role": "@codeinsight", "prompt": "Read first.", "readonly": true},
+					{"role": "@dev", "prompt": "Edit inheriting global full access."},
+				},
+			},
+		})
+		env.hub.waitStarts(t, 1)
+		waitLinkedSession(t, env.svc, env.hub, "rp-sess-1")
+		env.reportStageDone(t, "rp-sess-1", map[string]any{
+			"kind": "done", "text": "Read done.", "artifact_ref": "notes.md", "findings": []string{},
+		})
+		env.hub.waitStarts(t, 2)
+		waitLinkedSession(t, env.svc, env.hub, "rp-sess-2")
+		s1 := env.hub.startAt(1)
+		if s1["permission_mode"] != proto.ModeBypass || s1["enforce_readonly"] == true {
+			t.Fatalf("bare workspace pipeline stage 1 params = %+v, want permission_mode=bypassPermissions", s1)
+		}
+	})
+
+	t.Run("explicit acceptEdits permission with workspace capability stays acceptEdits under global full access", func(t *testing.T) {
 		roles := map[string]assistantwire.ModelTier{
 			"codeinsight": {Launcher: "claude", DisplayName: "Code Insight", Readonly: true},
 			"dev":         {Launcher: "claude", DisplayName: "Developer"},
@@ -165,7 +197,8 @@ func TestRolePipelineWritableStageRespectsExplicitRestrictionsAndLowerTiers(t *t
 		env.planAndStart(t, "conv1", map[string]any{
 			"title": "Workspace narrowed pipeline", "readonly": false, "role": "worker",
 			"machine": "box", "cwd": "/code/app", "workspace": "none", "capability": "workspace",
-			"why": "box has the repo", "user_requested": true,
+			"permission": string(proto.DriverPermissionModeAcceptEdits),
+			"why":        "box has the repo", "user_requested": true,
 			"prompt": "Narrowed edit.", "done_when": []string{"Updated"},
 			"role_pipeline": map[string]any{
 				"enabled": true,
@@ -184,7 +217,7 @@ func TestRolePipelineWritableStageRespectsExplicitRestrictionsAndLowerTiers(t *t
 		waitLinkedSession(t, env.svc, env.hub, "rp-sess-2")
 		s1 := env.hub.startAt(1)
 		if s1["permission_mode"] != string(proto.DriverPermissionModeAcceptEdits) {
-			t.Fatalf("explicit workspace pipeline stage 1 permission_mode = %v, want acceptEdits (params=%+v)", s1["permission_mode"], s1)
+			t.Fatalf("explicit acceptEdits pipeline stage 1 permission_mode = %v, want acceptEdits (params=%+v)", s1["permission_mode"], s1)
 		}
 	})
 
@@ -434,4 +467,227 @@ func TestRolePipelineInitialStageDoesNotPanicWhenCollaborationRolesDisabledBefor
 	if !strings.Contains(prompt, "Investigate Stage 0 carefully.") {
 		t.Fatalf("stage 0 prompt missing rendered stage message: %q", prompt)
 	}
+}
+
+// Regression for #45010: under explicitly configured global Full access (permission_tier=bypassPermissions),
+// a bare `capability: "workspace"` without an explicit lower `permission` must not silently downgrade routine
+// writable dispatches (task_plan, agent_start, leader_task_plan) to Claude acceptEdits, while explicit narrowing
+// (`permission: "acceptEdits"`), non-Full-Access tiers, restricted/guest callers, and read-only tasks stay fail-closed.
+func TestBareWorkspaceCapabilityInheritsGlobalFullAccessAcrossDispatches(t *testing.T) {
+	roles := map[string]assistantwire.ModelTier{
+		"codeinsight": {Launcher: "claude", DisplayName: "Code Insight", Readonly: true},
+		"dev":         {Launcher: "claude", DisplayName: "Developer"},
+	}
+
+	t.Run("task_plan bare capability=workspace inherits bypassPermissions under global full access", func(t *testing.T) {
+		env := newRolePermEnv(t, dispatchcap.TierFullAccess, roles, nil)
+		env.planAndStart(t, "conv1", map[string]any{
+			"title": "Verify compatibility", "readonly": false, "role": "worker",
+			"machine": "box", "cwd": "/code/app", "workspace": "none", "capability": "workspace",
+			"why": "box has the repo", "user_requested": true,
+			"prompt": "Run compatibility checks.", "done_when": []string{"Checks verified"},
+		})
+		env.hub.waitStarts(t, 1)
+		s0 := env.hub.startAt(0)
+		if s0["permission_mode"] != proto.ModeBypass || s0["enforce_readonly"] == true {
+			t.Fatalf("task_plan bare workspace params = %+v, want permission_mode=bypassPermissions", s0)
+		}
+	})
+
+	t.Run("task_plan explicit permission=acceptEdits with capability=workspace stays acceptEdits", func(t *testing.T) {
+		env := newRolePermEnv(t, dispatchcap.TierFullAccess, roles, nil)
+		env.planAndStart(t, "conv1", map[string]any{
+			"title": "Explicitly narrowed", "readonly": false, "role": "worker",
+			"machine": "box", "cwd": "/code/app", "workspace": "none",
+			"capability": "workspace", "permission": string(proto.DriverPermissionModeAcceptEdits),
+			"why": "box has the repo", "user_requested": true,
+			"prompt": "Edit with acceptEdits.", "done_when": []string{"Updated"},
+		})
+		env.hub.waitStarts(t, 1)
+		s0 := env.hub.startAt(0)
+		if s0["permission_mode"] != string(proto.DriverPermissionModeAcceptEdits) {
+			t.Fatalf("explicit acceptEdits params = %+v, want permission_mode=acceptEdits", s0)
+		}
+	})
+
+	t.Run("task_plan bare capability=workspace under non-full global tier stays acceptEdits", func(t *testing.T) {
+		env := newRolePermEnv(t, dispatchcap.TierAcceptEdits, roles, nil)
+		env.planAndStart(t, "conv1", map[string]any{
+			"title": "AcceptEdits tier task", "readonly": false, "role": "worker",
+			"machine": "box", "cwd": "/code/app", "workspace": "none", "capability": "workspace",
+			"why": "box has the repo", "user_requested": true,
+			"prompt": "Edit under acceptEdits tier.", "done_when": []string{"Updated"},
+		})
+		env.hub.waitStarts(t, 1)
+		s0 := env.hub.startAt(0)
+		if s0["permission_mode"] != string(proto.DriverPermissionModeAcceptEdits) {
+			t.Fatalf("non-full tier bare workspace params = %+v, want permission_mode=acceptEdits", s0)
+		}
+	})
+
+	t.Run("task_plan bare capability=workspace from guest/meeting caller stays acceptEdits", func(t *testing.T) {
+		sessions := []proto.Session{
+			{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/assistant", PermissionMode: dispatchcap.TierFullAccess},
+			{SessionID: "guest-conv", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/assistant", Origin: assistant.OriginMeeting, PermissionMode: dispatchcap.TierFullAccess},
+		}
+		env := newRolePermEnv(t, dispatchcap.TierFullAccess, roles, sessions)
+		if err := env.st.PutSetting(context.Background(), "assistant.origins", map[string]any{
+			"guest-conv": map[string]any{"origin": assistant.OriginMeeting, "machine_id": "server", "by": "start"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		env.planAndStart(t, "guest-conv", map[string]any{
+			"title": "Guest bare workspace", "readonly": false, "role": "worker",
+			"machine": "box", "cwd": "/code/app", "workspace": "none", "capability": "workspace",
+			"why": "box has the repo", "user_requested": true,
+			"prompt": "Guest edit.", "done_when": []string{"Updated"},
+		})
+		env.hub.waitStarts(t, 1)
+		s0 := env.hub.startAt(0)
+		if s0["permission_mode"] == proto.ModeBypass {
+			t.Fatalf("guest/meeting bare workspace escalated to bypassPermissions: %+v", s0)
+		}
+		if s0["permission_mode"] != string(proto.DriverPermissionModeAcceptEdits) {
+			t.Fatalf("guest/meeting bare workspace params = %+v, want permission_mode=acceptEdits", s0)
+		}
+	})
+
+	t.Run("task_plan bare capability=workspace on readonly role is still refused", func(t *testing.T) {
+		env := newRolePermEnv(t, dispatchcap.TierFullAccess, roles, nil)
+		args, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
+			"title": "Readonly role write", "readonly": false, "role": "worker", "tier": "@codeinsight",
+			"machine": "box", "cwd": "/code/app", "workspace": "none", "capability": "workspace",
+			"why": "box has the repo", "user_requested": true,
+			"prompt": "Attempt write.", "done_when": []string{"Updated"},
+		}}})
+		res := env.svc.Tool(context.Background(), assistant.ToolCall{
+			Name: "task_plan", MachineID: "server", SessionID: "conv1", Arguments: args,
+		})
+		if !res.IsError {
+			t.Fatalf("expected readonly role to refuse bare capability=workspace, got: %s", toolResultText(res))
+		}
+	})
+
+	t.Run("agent_start bare capability=workspace inherits bypassPermissions and still refuses readonly role", func(t *testing.T) {
+		env := newRolePermEnv(t, dispatchcap.TierFullAccess, roles, nil)
+		// Readonly role must still refuse bare capability=workspace before normalization.
+		roArgs, _ := json.Marshal(map[string]any{
+			"machine": "box", "cwd": "/code/app", "tier": "@codeinsight",
+			"capability": "workspace", "prompt": "Should fail on readonly role.",
+		})
+		roRes := env.svc.Tool(context.Background(), assistant.ToolCall{
+			Name: "agent_start", MachineID: "server", SessionID: "conv1", Arguments: roArgs,
+		})
+		if !roRes.IsError {
+			t.Fatalf("expected agent_start on readonly role to refuse capability=workspace, got: %s", toolResultText(roRes))
+		}
+
+		// Unrestricted writable role inherits global Full access.
+		okArgs, _ := json.Marshal(map[string]any{
+			"machine": "box", "cwd": "/code/app", "tier": "@dev",
+			"capability": "workspace", "prompt": "Run verification script.",
+		})
+		okRes := env.svc.Tool(context.Background(), assistant.ToolCall{
+			Name: "agent_start", MachineID: "server", SessionID: "conv1", Arguments: okArgs,
+		})
+		if okRes.IsError {
+			t.Fatalf("agent_start failed: %s", toolResultText(okRes))
+		}
+		env.hub.waitStarts(t, 1)
+		s0 := env.hub.startAt(0)
+		if s0["permission_mode"] != proto.ModeBypass {
+			t.Fatalf("agent_start bare workspace params = %+v, want permission_mode=bypassPermissions", s0)
+		}
+	})
+
+	t.Run("leader_task_plan decodes capability=workspace and inherits bypassPermissions under global full access", func(t *testing.T) {
+		env := newRolePermEnv(t, dispatchcap.TierFullAccess, roles, nil)
+		// First start a task leader so leader_task_plan is authorized.
+		env.planAndStart(t, "conv1", map[string]any{
+			"title": "Lead task", "readonly": false, "role": "leader",
+			"machine": "box", "cwd": "/code/app", "workspace": "none",
+			"why": "box has the repo", "user_requested": true,
+			"prompt": "Coordinate workers.", "done_when": []string{"Workers finished"},
+		})
+		env.hub.waitStarts(t, 1)
+		waitLinkedSession(t, env.svc, env.hub, "rp-sess-1")
+
+		// Leader calls task_plan with bare capability="workspace".
+		workerArgs, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
+			"title": "Subtask check", "prompt": "Run checks.", "role": "worker",
+			"readonly": false, "capability": "workspace", "done_when": []string{"Checked"},
+		}}})
+		mcpReq, _ := json.Marshal(map[string]any{
+			"session_id": "rp-sess-1", "name": "task_plan",
+			"args": json.RawMessage(workerArgs), "assistant": false,
+		})
+		rawOut, handled, err := env.svc.NodeRequest(context.Background(), "box", "mcp.call", mcpReq)
+		if err != nil || !handled {
+			t.Fatalf("leader task_plan failed: handled=%t err=%v", handled, err)
+		}
+		if res, ok := rawOut.(proto.ToolResult); !ok || res.IsError {
+			t.Fatalf("leader task_plan returned error: %#v", rawOut)
+		}
+		env.hub.waitStarts(t, 2)
+		s1 := env.hub.startAt(1)
+		if s1["permission_mode"] != proto.ModeBypass {
+			t.Fatalf("leader worker bare workspace params = %+v, want permission_mode=bypassPermissions", s1)
+		}
+	})
+
+	t.Run("dispatch_start bare capability=workspace inherits bypassPermissions when caller has full ceiling", func(t *testing.T) {
+		ctx := context.Background()
+		sessions := []proto.Session{
+			{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/assistant", PermissionMode: dispatchcap.TierFullAccess},
+			{SessionID: "caller-full", MachineID: "server", Assistant: false, Status: proto.StatusWorking, Cwd: "/code/app", Launcher: "claude", Agent: "claude", PermissionMode: proto.ModeBypass},
+			{SessionID: "caller-ws", MachineID: "server", Assistant: false, Status: proto.StatusWorking, Cwd: "/code/app", Launcher: "claude", Agent: "claude", PermissionMode: string(proto.DriverPermissionModeAcceptEdits)},
+		}
+		env := newRolePermEnv(t, dispatchcap.TierFullAccess, roles, sessions)
+		env.hub.dispatchEnabled = true
+		// Full-ceiling caller passing bare capability="workspace" inherits bypassPermissions.
+		fullArgs, _ := json.Marshal(map[string]any{
+			"machine": "box", "cwd": "/code/app", "capability": "workspace",
+			"prompt": "Run cross-machine check.", "message_id": "msg-full-ws",
+		})
+		fullProof := proto.SourcePermission{At: time.Now().UTC(), Session: "caller-full", Generation: "synthetic-process-1", Class: "bypass", Digest: proto.SourceCallDigest("dispatch_start", fullArgs)}
+		mcpFull, _ := json.Marshal(map[string]any{
+			"session_id": "caller-full", "name": "dispatch_start",
+			"args": json.RawMessage(fullArgs), "assistant": false, "source_permission": fullProof,
+		})
+		rawFull, handled, err := env.svc.NodeRequest(ctx, "server", "mcp.call", mcpFull)
+		if err != nil || !handled {
+			t.Fatalf("dispatch_start (full caller) failed: handled=%t err=%v", handled, err)
+		}
+		if res, ok := rawFull.(proto.ToolResult); !ok || res.IsError {
+			t.Fatalf("dispatch_start (full caller) error: %#v", rawFull)
+		}
+		env.hub.waitStarts(t, 1)
+		s0 := env.hub.startAt(0)
+		if s0["permission_mode"] != proto.ModeBypass {
+			t.Fatalf("dispatch_start (full caller) bare workspace params = %+v, want permission_mode=bypassPermissions", s0)
+		}
+
+		// Workspace-ceiling caller passing capability="workspace" must NOT escalate to bypassPermissions.
+		wsArgs, _ := json.Marshal(map[string]any{
+			"machine": "box", "cwd": "/code/app", "capability": "workspace",
+			"prompt": "Run capped check.", "message_id": "msg-ws-capped",
+		})
+		wsProof := proto.SourcePermission{At: time.Now().UTC(), Session: "caller-ws", Generation: "synthetic-process-1", Class: "prompting", Digest: proto.SourceCallDigest("dispatch_start", wsArgs)}
+		mcpWS, _ := json.Marshal(map[string]any{
+			"session_id": "caller-ws", "name": "dispatch_start",
+			"args": json.RawMessage(wsArgs), "assistant": false, "source_permission": wsProof,
+		})
+		rawWS, handled, err := env.svc.NodeRequest(ctx, "server", "mcp.call", mcpWS)
+		if err != nil || !handled {
+			t.Fatalf("dispatch_start (ws caller) failed: handled=%t err=%v", handled, err)
+		}
+		if res, ok := rawWS.(proto.ToolResult); !ok || res.IsError {
+			t.Fatalf("dispatch_start (ws caller) error: %#v", rawWS)
+		}
+		env.hub.waitStarts(t, 2)
+		s1 := env.hub.startAt(1)
+		if s1["permission_mode"] == proto.ModeBypass {
+			t.Fatalf("dispatch_start (ws caller) escalated to bypassPermissions: %+v", s1)
+		}
+	})
 }

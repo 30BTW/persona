@@ -132,9 +132,21 @@ type roleBoundaryHub struct {
 	roleTestHub
 	mu              sync.Mutex
 	boundaryCapable bool
+	dispatchEnabled bool
 	starts          []map[string]any
 	startCh         chan struct{}
 	nextSeq         int
+}
+
+func (h *roleBoundaryHub) Hello(ctx context.Context) (assistant.Hello, error) {
+	hello, err := h.roleTestHub.Hello(ctx)
+	h.mu.Lock()
+	if h.dispatchEnabled {
+		on := true
+		hello.Agents.Dispatch.Enabled = &on
+	}
+	h.mu.Unlock()
+	return hello, err
 }
 
 func (h *roleBoundaryHub) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
@@ -170,6 +182,19 @@ func (h *roleBoundaryHub) DeviceCall(ctx context.Context, p assistant.DeviceCall
 		}
 		h.roleTestHub.mu.Unlock()
 		return json.Marshal(map[string]any{"sessions": sessions})
+	case assistantwire.DeviceSessionGet:
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = json.Unmarshal(p.Params, &in)
+		h.roleTestHub.mu.Lock()
+		defer h.roleTestHub.mu.Unlock()
+		for _, sess := range h.roleTestHub.sessions {
+			if (p.Device == "" || sess.MachineID == p.Device) && sess.SessionID == in.SessionID {
+				return json.Marshal(map[string]any{"ok": true, "session": sess})
+			}
+		}
+		return json.Marshal(map[string]any{"ok": false})
 	case assistantwire.DeviceSessionStart:
 		var params map[string]any
 		_ = json.Unmarshal(p.Params, &params)

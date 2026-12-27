@@ -225,7 +225,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 			DraftFn: launchadapt.DraftFromDispatchStart, EntryPoint: "dispatch_start", Target: &am, RequireCompatibleEffort: true,
 			OutAgent:               &fit,
 			Caller:                 assistantwire.LaunchCallerInput{Ceiling: callerCeiling, CeilingSource: callerCeilingSource, ParentMachine: machine, ParentSession: session, Outbound: "allowed"},
-			IgnorePresetPermission: true, AllowUnlistedExplicitLauncher: true, AllowManagedAgyReadonly: true, FailClosedReadonly: true,
+			IgnorePresetPermission: true, AllowUnlistedExplicitLauncher: true, AllowManagedAgyReadonly: true, FailClosedReadonly: true, InheritFullAccessOverBareWorkspace: s.callerRestrictions(ctx, s.canonical(machine), session) == (callerRestrictions{}),
 		})
 		if rerr != nil {
 			var re *rpc.Error
