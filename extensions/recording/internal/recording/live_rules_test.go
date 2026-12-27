@@ -242,3 +242,54 @@ func TestTheGuardHearsWhatIsSaidWhileTheRoleIsOff(t *testing.T) {
 		}
 	}
 }
+
+// The service chosen in the middle of a meeting is out of reach, and the one before still has sentences to say. They
+// are kept, and the phone's text fills in as soon, and as long, as without them.
+func TestLateSentencesOfTheServiceBeforeDoNotHoldUpThePhonesText(t *testing.T) {
+	host, speech := newCaptureHost(t), newSpeechHost(t)
+	app := host.start(t)
+	upload(t, app, botMeeting, phoneSays(1))
+	events := listen(t, app)
+	hear(app, 0)
+	old := speech.job(t)
+	speech.set(true, "")
+	old.frame(wire.TranscriptionFrame{Type: wire.TFEnd}) // the host's word that another one is chosen
+	for at, told := 1, false; !told; at++ {
+		if at > 1000 {
+			t.Fatal("the service out of reach is no problem")
+		}
+		hear(app, at)
+		select {
+		case ev := <-events.ch:
+			told = ev.Type == "problem" && ev.Code == "upstream_unavailable"
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	standing := func(when string, fallback any) {
+		t.Helper()
+		tr := host.doc(t, botMeeting, kbdoc.DocMeeting)["transcription"].(map[string]any)
+		if tr["problem"] != "upstream_unavailable" || tr["fallback"] != fallback {
+			t.Fatalf("%s: problem %v, fallback %v; want upstream_unavailable and %v", when, tr["problem"], tr["fallback"], fallback)
+		}
+	}
+	after := func(d time.Duration) {
+		app.capture.SweepIdleLiveTranscriptions(t.Context(), time.Now().Add(d), func(string) bool { return true }, time.Hour, time.Hour)
+	}
+
+	old.say(0, 1, "the last but one")
+	events.next(t, "line")
+	standing("after a late sentence", nil)
+	heard := []any{seg(0, 1, "the last but one, on the phone"), seg(2, 4, "said after the change")}
+	upload(t, app, botMeeting, phoneSays(2, heard...))
+	after(29 * time.Second)
+	wantStored(t, host, "live.json", "the last but one")
+	after(31 * time.Second)
+	wantStored(t, host, "live.json", "the last but one", "said after the change")
+
+	old.say(1, 2, "the last one")
+	events.next(t, "line")
+	standing("after one during the fallback", true)
+	upload(t, app, botMeeting, phoneSays(3, append(heard, seg(4, 6, "and later"))...))
+	wantStored(t, host, "live.json", "the last but one", "said after the change", "the last one", "and later")
+	wantStored(t, host, "hub_segments.json", "the last but one", "the last one")
+}

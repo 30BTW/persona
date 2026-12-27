@@ -355,14 +355,14 @@ func (d *fakeDocs) UpdateLive(_ context.Context, id string, fn func(*docwriter.L
 	return l, nil
 }
 
-func (d *fakeDocs) AppendHubLive(ctx context.Context, id string, sg docwriter.LiveSegment, _ bool, _ ...docwriter.SpokenSpan) (docwriter.Live, int, bool, error) {
+func (d *fakeDocs) AppendHubLive(ctx context.Context, id string, sg docwriter.LiveSegment, _, late bool, _ ...docwriter.SpokenSpan) (docwriter.Live, int, bool, error) {
 	l, err := d.UpdateLive(ctx, id, func(l *docwriter.Live) (bool, error) {
 		l.Segments = append(l.Segments, sg)
 		return true, nil
 	})
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	back := err == nil && (d.fallback || d.problem != "")
+	back := err == nil && !late && (d.fallback || d.problem != "")
 	if back {
 		d.fallback, d.problem = false, ""
 	}
