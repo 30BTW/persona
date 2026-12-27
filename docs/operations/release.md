@@ -536,6 +536,29 @@ curl -fsSL <publish.site_url>/install.sh | sh   # install to ~/.persona/bin/pers
 4. Only after the post-merge run succeeds does `release-publish.yml` start through `workflow_run`. It rereads the merged PR, resolves its pinned target commit from `.github/release-prs/<version>.json`, requires both the merged release PR commit and its pinned target commit to remain ancestors of the current `main`, and verifies the new plan (`commit` and `merge_commit`) and every artifact digest. Ordinary PRs may merge during that build: they do not replace the release source, and the tag remains bound to the verified pinned target commit, never to a later `main` tip. It then creates the immutable annotated tag once at that exact pinned target commit. An existing tag for another source is a hard failure, never moved. The existing tag-triggered `release.yml` builds the container and creates the stable/prerelease GitHub Release. The publication job uploads the verified artifacts, compares remote SHA-256, independently downloads and compares every artifact, and only then advances the beta pointer. Stable `releases/latest` and stable metadata never come from a beta PR.
 5. TestFlight and release attachments are separate results. A completed release PR does not deploy the production Hub/site, submit an App Store production version or install on a phone. Repeating a failed publication is an administrator-only `release-publish` dispatch for the same merged release PR and its verified merge commit, which must remain an ancestor of current main; it never selects another source.
 
+### Stable release notes for Hubs on v0.25.0 and v0.26.0
+
+Before preparing the next stable release notes, check whether the target commit descends from
+v0.25.0 (`6db17b5246b5`) and v0.26.0 (`badd1b9f41a3`).
+[v0.27.0](https://github.com/nwverse/persona/releases/tag/v0.27.0) was built from `main` and lists neither commit in `ancestors`.
+The **running** Hub decides whether to install automatically. Neither old version reads
+[`supersedes`](hub-update.md#no-regression-2026-11-02-454), so listing those commits there cannot lift the hold.
+
+If the release owner chooses the manual recovery in [#44678](https://github.com/nwverse/persona/issues/44678),
+confirm that the stable target is on `main` and supports a direct upgrade. Include only versions missing
+from `ancestors`. Start the release PR descriptor's `notes` with a notice like this:
+
+> **Persona server v0.25.0 or v0.26.0? Update once by hand.** If you used the installer and follow the
+> stable channel, the update appears but won't install automatically. Open **Settings › Persona server**,
+> select **Check for updates**, then **Update Persona server** (**Update Hub** on some clients).
+> Follow the prompts. After the restart, check that the new version is running. If enabled, automatic
+> updates can resume for later compatible releases.
+
+In the generated `latest.json`, confirm the affected versions against the six-byte entries in the
+base64-decoded `ancestors` list. Check that the notice appears in `notes` after any required
+[bridge instructions](hub-update.md#pin-this-message-first-in-manifestnotes-and-release-notes).
+After publication, verify it in the stable GitHub Release body as well. This checklist does not publish the notice.
+
 ### Protected environment
 
 `persona-release` holds the release-PR token and the signing/build values used by these jobs. `RELEASE_PR_TOKEN` creates release PRs as `chyroc`; after all checks pass, the same protected identity performs the release merge, creates the immutable tag and marks its Release as owned by that PR. The last two operations are required so the tag-triggered `release.yml` can verify its administrator actor and the signing jobs can recognize the verified release-PR artifacts. Prefer a GitHub App installation token for that account, restricted to this repository with only **Contents: read and write** and **Pull requests: read and write**; a short-lived fine-grained token with exactly the same repository and permissions is the alternative. It needs no administration, packages, signing, Actions or organization access. The scheduler exchanges it only through the protected environment and never writes it to the repository or logs. Do not reuse the current interactive `gh` credential as a permanent release token. Android uses `PERSONA_ANDROID_APPLICATION_ID`, `PERSONA_ANDROID_CERTIFICATE_SHA256`, `PERSONA_ANDROID_KEYSTORE_BASE64`, `PERSONA_ANDROID_KEY_ALIAS`, `PERSONA_ANDROID_KEYSTORE_PASSWORD` and `PERSONA_ANDROID_KEY_PASSWORD`; the private `ci_release_config.py` writes a temporary mode-0600 signer configuration and keystore only inside the runner. Apple uses `PERSONA_APPLE_API_KEY`, `PERSONA_APPLE_API_KEY_ID`, `PERSONA_APPLE_API_ISSUER`, `PERSONA_APPLE_APP_ID`, `PERSONA_APPLE_TEAM_ID`, `PERSONA_APP_BUNDLE_ID`, `PERSONA_TESTFLIGHT_FEEDBACK_EMAIL`, `PERSONA_TESTFLIGHT_EXTERNAL_JSON`, `PERSONA_PUSH_RELAY` (the push relay the App registers with, `app.push_relay`: an https URL such as `https://<website domain>/relay`; without a usable one the config step fails, #25892), and optional `PERSONA_APP_GROUP`, `PERSONA_WATCH_APP_GROUP`, `PERSONA_WATCH_WIDGET_BUNDLE_ID`. Windows desktop uses the existing `PERSONA_DESKTOP_APP_ID`, `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` prerequisites. Never commit these values, put them in PR text, or include the temporary configuration in an artifact.
