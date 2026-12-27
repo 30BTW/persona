@@ -430,9 +430,10 @@ func (f *Fetcher) doGet(ctx context.Context, url string) ([]byte, error) {
 	req.Header.Set("Accept", "application/json, application/xml, text/xml, */*")
 	resp, err := f.Client.Do(req)
 	if err != nil {
-		// On a transport/redirect error the response body can still be
-		// non-nil; close it so the connection is not leaked.
-		if resp != nil {
+		// On a transport/redirect error the response can still be non-nil;
+		// close it so the connection is not leaked. Both the response and
+		// its Body are checked because transports may return a nil Body.
+		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
 		return nil, err

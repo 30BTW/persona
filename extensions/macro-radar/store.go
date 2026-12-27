@@ -20,11 +20,12 @@ import (
 )
 
 var (
-	errNotFound   = errors.New("未找到对应记录")
-	errBadInput   = errors.New("参数无效")
-	errCorrupt    = errors.New("数据文件损坏，拒绝覆盖以防数据丢失")
-	dataFileName  = "macro-radar.json"
-	retentionDays = 90
+	errNotFound      = errors.New("未找到对应记录")
+	errBadInput      = errors.New("参数无效")
+	errCorrupt       = errors.New("数据文件损坏，拒绝覆盖以防数据丢失")
+	errStoreTooLarge = errors.New("数据超过 8 MiB 上限，拒绝写入")
+	dataFileName     = "macro-radar.json"
+	retentionDays    = 90
 )
 
 const (
@@ -185,6 +186,13 @@ func (s *Store) saveLocked() error {
 		return err
 	}
 	b = append(b, '\n')
+	// Mirror the load-time cap: a payload over maxStoreBytes can be written
+	// but would be rejected as corrupt on the next start. Fail before
+	// touching the file so commitLocked rolls memory back to the last good
+	// snapshot and the durable file stays loadable.
+	if len(b) > maxStoreBytes {
+		return errStoreTooLarge
+	}
 	if s.writeFn != nil {
 		return s.writeFn(s.path, b)
 	}

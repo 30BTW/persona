@@ -66,7 +66,7 @@ func isURLStopByte(c byte) bool {
 		return true
 	}
 	switch c {
-	case '/', '?', '#', '"', '\'', '<', '>', '`', '\\':
+	case '/', '?', '#', '"', '\'', '<', '>', '`', '\\', ')', ']':
 		return true
 	}
 	return false
@@ -167,11 +167,14 @@ func redactAuthHeaders(s string) string {
 
 // redactSecrets strips the local API token, proxy credentials and any URL
 // userinfo or authorization header value from an error string before it is
-// surfaced to the user or persisted into source health.
+// surfaced to the user or persisted into source health. URL userinfo is
+// removed first so an authority embedded in an authorization header or
+// wrapped in parentheses cannot escape the byte-safe URL scanner.
 func redactSecrets(text, token string) string {
 	if text == "" {
 		return ""
 	}
+	text = redactURLUserInfo(text)
 	text = redactAuthHeaders(text)
 	if token != "" {
 		text = strings.ReplaceAll(text, token, "[REDACTED]")
@@ -196,7 +199,7 @@ func redactSecrets(text, token string) string {
 			}
 		}
 	}
-	return redactURLUserInfo(text)
+	return text
 }
 
 // sanitizeError is the app-level boundary redactor; an empty token still

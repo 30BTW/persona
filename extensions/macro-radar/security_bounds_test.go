@@ -274,7 +274,7 @@ func TestConnectorStrictArgsPerTool(t *testing.T) {
 		{connectorID + "_status", json.RawMessage(`{"extra":1}`)},
 		{connectorID + "_detail", json.RawMessage(`{"id":"bad\x00id"}`)},
 		{connectorID + "_impact_trend", json.RawMessage(`{"month":"2026-13"}`)},
-		{connectorID + "_upcoming", json.RawMessage(`{"theme":"bad‮"}`)},
+		{connectorID + "_upcoming", json.RawMessage("{\"theme\":\"bad\u202e\"}")},
 	}
 	for _, tc := range invalid {
 		_, err := a.connToolsCall(ctx, wire.ConnectorCallParams{Name: tc.name, Args: tc.args})
@@ -369,7 +369,7 @@ func TestStatusErrorIsBoundedTo200Runes(t *testing.T) {
 func TestNormalizePageStateRejectsBadFields(t *testing.T) {
 	bad := pageState{
 		Page: "evil", ID: "bad id", Month: "2026-13", SelectedDay: "abc",
-		Region: "US\x00", Q: "ok‮", Tab: "nope", ChartMode: "evil",
+		Region: "US\x00", Q: "ok\u202e", Tab: "nope", ChartMode: "evil",
 	}
 	got := normalizePageState(bad)
 	if got.Page != "" || got.ID != "" || got.Month != "" || got.SelectedDay != "" ||
@@ -495,5 +495,340 @@ func TestHTTPQueryAndMarketValidation(t *testing.T) {
 	}
 	if code := get("/events?region=US&days=30"); code != http.StatusOK {
 		t.Fatalf("valid request code = %d, want 200", code)
+	}
+}
+
+// ---------- review round 1 regressions ----------
+
+func TestHTTPWriteRejectsEmptyAndNullBody(t *testing.T) {
+	// Unit boundary: HTTP write decoding must reject empty/null explicitly;
+	// the connector envelope decoder keeps accepting them by design.
+	var in CustomEventInput
+	if err := decodeStrict([]byte(""), &in); err == nil || !strings.Contains(err.Error(), "不能为空") {
+		t.Fatalf("empty body error = %v", err)
+	}
+	if err := decodeStrict([]byte("   \n\t"), &in); err == nil || !strings.Contains(err.Error(), "不能为空") {
+		t.Fatalf("whitespace body error = %v", err)
+	}
+	if err := decodeStrict([]byte("null"), &in); err == nil || !strings.Contains(err.Error(), "JSON 对象") {
+		t.Fatalf("null body error = %v", err)
+	}
+	var envelope map[string]any
+	if err := decodeStrictObject([]byte(""), &envelope); err != nil {
+		t.Fatalf("connector envelope empty body must remain allowed: %v", err)
+	}
+	if err := decodeStrictObject([]byte("null"), &envelope); err != nil {
+		t.Fatalf("connector envelope null body must remain allowed: %v", err)
+	}
+	if err := decodeStrict([]byte(`{"title":"valid","date":"2026-12-20"}`), &in); err != nil {
+		t.Fatalf("valid object rejected: %v", err)
+	}
+
+	a := hardeningApp(t)
+	h := a.httpHandler()
+	post := func(body string) (int, string) {
+		req := httptest.NewRequest(http.MethodPost, "/events", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+a.token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	for _, body := range []string{"", "   ", "null"} {
+		code, resp := post(body)
+		if code != http.StatusBadRequest {
+			t.Fatalf("body %q code = %d, want 400 (body=%s)", body, code, resp)
+		}
+		if !strings.Contains(resp, "不能为空") && !strings.Contains(resp, "JSON 对象") {
+			t.Fatalf("body %q was rejected by field validation instead of the empty/null guard: %s", body, resp)
+		}
+	}
+	code, resp := post(`{"title":"valid","date":"2026-12-20"}`)
+	if code != http.StatusOK {
+		t.Fatalf("valid object code = %d, want 200 (body=%s)", code, resp)
+	}
+}
+
+func TestDoGetHandlesTransportError(t *testing.T) {
+	f := newFetcher()
+	f.Client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		// A response paired with an error must not be leaked or dereferenced.
+		return &http.Response{StatusCode: http.StatusInternalServerError, Body: io.NopCloser(strings.NewReader("x"))}, errors.New("transport boom")
+	})}
+	if _, err := f.doGet(context.Background(), "http://example.invalid/"); err == nil {
+		t.Fatal("expected transport error")
+	}
+}
+
+func TestDoGetClosesResponseWhenRedirectCheckFails(t *testing.T) {
+	// net/http returns the last response together with the CheckRedirect
+	// error; doGet must close that response without panicking on an
+	// already-closed body.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/target", http.StatusFound)
+	}))
+	defer srv.Close()
+	f := newFetcher()
+	f.Client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return errors.New("redirect blocked by test")
+	}}
+	if _, err := f.doGet(context.Background(), srv.URL+"/start"); err == nil {
+		t.Fatal("expected CheckRedirect error")
+	}
+}
+
+func TestRedactURLInsideParenthesesStopsAtClose(t *testing.T) {
+	// No path segment: the closing parenthesis is the only authority
+	// terminator, so without it the scanner swallows "):foo@bar" and the last
+	// '@' shifts redaction past the password.
+	in := "proxy(https://user:secret@host.example):foo@bar"
+	out := redactSecrets(in, "")
+	if strings.Contains(out, "secret") {
+		t.Fatalf("password leaked: %q", out)
+	}
+	if !strings.Contains(out, "host.example") {
+		t.Fatalf("host must survive authority scan: %q", out)
+	}
+	if !strings.Contains(out, "):foo@bar") {
+		t.Fatalf("text after the closing parenthesis must be preserved: %q", out)
+	}
+
+	// Bracketed IPv6 authority terminates at ']'.
+	in6 := "url=https://user:secret@[::1]:8443/x"
+	out6 := redactSecrets(in6, "")
+	if strings.Contains(out6, "secret") {
+		t.Fatalf("IPv6 password leaked: %q", out6)
+	}
+	if !strings.Contains(out6, "[::1]:8443/x") {
+		t.Fatalf("IPv6 host/path must survive: %q", out6)
+	}
+}
+
+func TestUITextLocaleNormalization(t *testing.T) {
+	if got := uiText("EN-US", "recurring_limit", 1); !strings.Contains(got, "Showing") {
+		t.Fatalf("EN-US should map to English: %q", got)
+	}
+	if got := uiText("JA-JP", "recurring_limit", 1); !strings.Contains(got, "最初の") {
+		t.Fatalf("JA-JP should map to Japanese: %q", got)
+	}
+	if got := uiText("zh-Hans", "recurring_limit", 1); !strings.Contains(got, "仅展示前") {
+		t.Fatalf("zh-Hans should map to Simplified Chinese: %q", got)
+	}
+	if got := uiText("zh-hans-CN", "recurring_limit", 1); !strings.Contains(got, "仅展示前") {
+		t.Fatalf("zh-hans-CN should map to Simplified Chinese: %q", got)
+	}
+	if got := uiText("", "recurring_limit", 1); !strings.Contains(got, "仅展示前") {
+		t.Fatalf("unknown locale should fall back to Simplified Chinese: %q", got)
+	}
+}
+
+func TestResetRuntimeClearsCredentials(t *testing.T) {
+	a := hardeningApp(t)
+	tok := a.token
+	if !a.authorized("Bearer " + tok) {
+		t.Fatal("token should authorize before reset")
+	}
+	a.resetRuntime()
+	if a.token != "" || a.dataDir != "" {
+		t.Fatalf("reset must clear token and data dir: token=%q dir=%q", a.token, a.dataDir)
+	}
+	if a.authorized("Bearer " + tok) {
+		t.Fatal("old bearer token must not authorize after reset")
+	}
+}
+
+func TestLoadTokenRejectsOversizeWithoutOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	big := strings.Repeat("a", maxTokenBytes+1)
+	p := filepath.Join(dir, "api-token")
+	if err := os.WriteFile(p, []byte(big), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadOrCreateToken(dir); err == nil {
+		t.Fatal("oversized token file must be rejected")
+	}
+	got, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != big {
+		t.Fatal("oversized or replaced token file must not be silently overwritten")
+	}
+}
+
+func TestLoadTokenRejectsSwapInLstatOpenGap(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "api-token")
+	original := strings.Repeat("a", 64)
+	if err := os.WriteFile(p, []byte(original+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "other-token-file")
+	if err := os.WriteFile(other, []byte("different-inode"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate the path being replaced between Lstat and Open: the descriptor
+	// returned by Open refers to a different file than the one we lstat'ed.
+	oldOpener := openTokenFile
+	openTokenFile = func(name string) (*os.File, error) {
+		if name != p {
+			t.Fatalf("unexpected open path %q", name)
+		}
+		return os.Open(other)
+	}
+	t.Cleanup(func() { openTokenFile = oldOpener })
+
+	if _, err := loadOrCreateToken(dir); !errors.Is(err, errUnsafeTokenFile) {
+		t.Fatalf("swap in the Lstat-to-Open gap must be rejected, got %v", err)
+	}
+	got, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(got)) != original {
+		t.Fatalf("replaced token file must not be regenerated/overwritten: %q", got)
+	}
+}
+
+// ---------- upstream review follow-ups (store cap, legacy colon ids) ----------
+
+func TestSaveLockedRejectsOversizedPayloadBeforeWrite(t *testing.T) {
+	a := hardeningApp(t)
+	st := a.getStore()
+	before := len(st.Snapshot().Events)
+	writes := 0
+	st.writeFn = func(path string, data []byte) error {
+		writes++
+		return nil
+	}
+	oversized := strings.Repeat("x", int(maxStoreBytes)+1)
+
+	err := st.commitLocked(func() {
+		st.data.Events = append(st.data.Events, Event{
+			ID: "oversized-event", Title: oversized, Date: "2026-12-20",
+		})
+	})
+	if !errors.Is(err, errStoreTooLarge) {
+		t.Fatalf("oversized payload must fail with errStoreTooLarge, got %v", err)
+	}
+	if writes != 0 {
+		t.Fatalf("writer must not run before the size check, got %d calls", writes)
+	}
+	if got := len(st.Snapshot().Events); got != before {
+		t.Fatalf("commitLocked must roll memory back: events %d -> %d", before, got)
+	}
+
+	// The previous good file must still load (the failed write never touched it).
+	reloaded, err := openStore(a.dataDir, hardeningLoc(), fixedClock)
+	if err != nil {
+		t.Fatalf("durable store must remain loadable after rejected save: %v", err)
+	}
+	if got := len(reloaded.Snapshot().Events); got != before {
+		t.Fatalf("durable file must keep %d events, got %d", before, got)
+	}
+}
+
+func TestValidIDAcceptsLegacyColonAndRejectsTraversal(t *testing.T) {
+	for _, id := range []string{
+		"wscn:123456",
+		"legacy:rule:v1",
+		"a:b-c_d.e",
+		"2026:01:02",
+	} {
+		if !validID(id) {
+			t.Fatalf("legacy colon id %q must be accepted", id)
+		}
+	}
+	for _, id := range []string{
+		"", " ", "a/b", `a\b`, "..", "a..b", "../x", `a\..\b`,
+		"a b", "a\x00b", "bad\u202e",
+	} {
+		if validID(id) {
+			t.Fatalf("id %q must be rejected", id)
+		}
+	}
+}
+
+// TestLegacyColonIDsRemainOperable covers records written by older builds,
+// whose ids contain ':'. They must load, update, archive over HTTP and persist.
+func TestLegacyColonIDsRemainOperable(t *testing.T) {
+	dir := t.TempDir()
+	legacy := `{
+  "schema_version": 1,
+  "events": [{
+    "id": "legacy:wscn:1", "title": "old colon event", "region": "US",
+    "kind": "data", "source": "wallstreetcn", "date": "2026-12-20",
+    "scheduled_at": "2026-12-20T10:00:00+08:00", "importance": 3
+  }],
+  "recurring_rules": [{
+    "id": "legacy:rule:1", "title": "old colon rule",
+    "day_of_month": 1, "hour": 9, "minute": 0, "enabled": true
+  }]
+}`
+	if err := os.WriteFile(filepath.Join(dir, dataFileName), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := newTestApp(t)
+	if err := a.setup(dir, hardeningLoc(), defaultConfig(), nil); err != nil {
+		t.Fatal(err)
+	}
+	st := a.getStore()
+
+	snap := st.Snapshot()
+	found := false
+	for _, ev := range snap.Events {
+		if ev.ID == "legacy:wscn:1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("legacy colon event did not load")
+	}
+	if _, err := st.MutateEvent("legacy:wscn:1", func(e *Event) { e.Pinned = true }); err != nil {
+		t.Fatalf("update colon-id event: %v", err)
+	}
+	updated, err := st.UpsertRecurring(RecurringRule{
+		ID: "legacy:rule:1", Title: "old colon rule updated",
+		DayOfMonth: 2, Hour: 10, Minute: 30,
+	})
+	if err != nil {
+		t.Fatalf("update colon-id recurring rule: %v", err)
+	}
+	if updated.Title != "old colon rule updated" {
+		t.Fatalf("rule title not updated: %q", updated.Title)
+	}
+
+	// Archive through the real HTTP route, matching macro-radar-api.sh.
+	req := httptest.NewRequest(http.MethodPost, "/events/legacy:wscn:1/archive", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+a.token)
+	rec := httptest.NewRecorder()
+	a.httpHandler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("archive via HTTP code = %d, body=%s", rec.Code, rec.Body.String())
+	}
+
+	reloaded, err := openStore(dir, hardeningLoc(), fixedClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event Event
+	haveEvent := false
+	for _, ev := range reloaded.Snapshot().Events {
+		if ev.ID == "legacy:wscn:1" {
+			event = ev
+			haveEvent = true
+		}
+	}
+	if !haveEvent || !event.Archived || !event.Pinned {
+		t.Fatalf("archived/pinned state did not persist: %+v", event)
+	}
+	ruleFound := false
+	for _, r := range reloaded.Snapshot().RecurringRules {
+		if r.ID == "legacy:rule:1" && r.Title == "old colon rule updated" {
+			ruleFound = true
+		}
+	}
+	if !ruleFound {
+		t.Fatal("colon-id recurring rule update did not persist")
 	}
 }

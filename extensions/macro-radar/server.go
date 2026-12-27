@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -240,6 +241,15 @@ func (a *app) authorized(header string) bool {
 }
 
 func decodeStrict(body []byte, dst any) error {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return errors.New("请求体不能为空")
+	}
+	// HTTP write endpoints require an object; unlike connector argument
+	// envelopes, an explicit null body must not silently become {}.
+	if bytes.Equal(trimmed, []byte("null")) {
+		return errors.New("请求体必须是 JSON 对象")
+	}
 	return decodeStrictObject(body, dst)
 }
 

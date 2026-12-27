@@ -102,6 +102,8 @@ func (a *app) resetRuntime() {
 	old := a.fetcher
 	a.store = nil
 	a.hub = nil
+	a.token = ""
+	a.dataDir = ""
 	a.lastSyncErr = ""
 	a.gen++
 	a.mu.Unlock()
@@ -212,15 +214,14 @@ func (a *app) syncLoop(ctx context.Context) {
 }
 
 func (a *app) syncNow(ctx context.Context) (int, int, map[string]SourceSync) {
-	st := a.getStore()
+	// Read every runtime handle in one critical section so a re-init between
+	// the reads cannot mix an old generation's store with a new config/location.
+	cfg, st, loc, _, _, _, gen := a.atomicState()
 	if st == nil || a.fetcher == nil {
 		return 0, 0, nil
 	}
-	gen := a.currentGeneration()
 	d := st.Snapshot()
-	cfg := a.getConfig()
 	now := a.now()
-	loc := a.getLoc()
 
 	syncCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
@@ -242,10 +243,10 @@ func (a *app) syncNow(ctx context.Context) (int, int, map[string]SourceSync) {
 	a.redactStats(stats)
 	added, updated, err := st.MergeSynced(fetched, markets, stats)
 	if err == nil {
-		a.recordSyncHealth(stats)
-		a.notifyUpdated()
+		a.recordSyncHealth(gen, stats)
+		a.notifyUpdatedFor(gen)
 	} else {
-		a.setLastSyncErr(a.sanitizeError(err.Error()))
+		a.setLastSyncErr(gen, a.sanitizeError(err.Error()))
 	}
 	return added, updated, stats
 }
@@ -261,8 +262,9 @@ func (a *app) redactStats(stats map[string]SourceSync) {
 	}
 }
 
-// recordSyncHealth keeps the most recent non-empty source error for status.
-func (a *app) recordSyncHealth(stats map[string]SourceSync) {
+// recordSyncHealth keeps the most recent non-empty source error for status,
+// but only when the refresh still belongs to the current generation.
+func (a *app) recordSyncHealth(gen uint64, stats map[string]SourceSync) {
 	lastErr := ""
 	for _, stat := range stats {
 		if stat.LastError != "" {
@@ -271,18 +273,37 @@ func (a *app) recordSyncHealth(stats map[string]SourceSync) {
 		}
 	}
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.gen != gen {
+		return
+	}
 	a.lastSyncErr = lastErr
-	a.mu.Unlock()
 }
 
-func (a *app) setLastSyncErr(msg string) {
+func (a *app) setLastSyncErr(gen uint64, msg string) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.gen != gen {
+		return
+	}
 	a.lastSyncErr = clipRunes(msg, 200)
-	a.mu.Unlock()
 }
 
+// notifyUpdated reflects the current generation. UI/HTTP callers have no
+// background generation, so they notify whatever generation is current.
 func (a *app) notifyUpdated() {
+	_, _, _, _, _, _, gen := a.atomicState()
+	a.notifyUpdatedFor(gen)
+}
+
+// notifyUpdatedFor only publishes hub updates if gen is still current. The
+// generation check happens under the lock before any hub call.
+func (a *app) notifyUpdatedFor(gen uint64) {
 	a.mu.RLock()
+	if a.gen != gen {
+		a.mu.RUnlock()
+		return
+	}
 	hub := a.hub
 	st := a.store
 	cfg := a.cfg
@@ -309,26 +330,56 @@ func (a *app) notifyUpdated() {
 
 const maxTokenBytes = 1 << 10
 
+var errUnsafeTokenFile = errors.New("本地调用令牌文件不安全")
+
+// openTokenFile is a test seam: production opens via os.Open. Tests replace
+// it to simulate the path being swapped in the Lstat-to-Open gap.
+var openTokenFile = os.Open
+
 func loadOrCreateToken(dir string) (string, error) {
 	p := filepath.Join(dir, "api-token")
-	if lstat, err := os.Lstat(p); err == nil {
-		if lstat.Mode()&os.ModeSymlink != 0 || !lstat.Mode().IsRegular() || lstat.Size() > maxTokenBytes {
-			return "", errors.New("本地调用令牌文件不安全")
-		}
-		if f, err := os.Open(p); err == nil {
-			info, statErr := f.Stat()
-			raw, readErr := io.ReadAll(io.LimitReader(f, maxTokenBytes+1))
-			_ = f.Close()
-			if statErr == nil && readErr == nil && info.Mode().IsRegular() &&
-				info.Size() <= maxTokenBytes && os.SameFile(lstat, info) {
-				if t := strings.TrimSpace(string(raw)); len(t) >= 32 && validTokenText(t) {
-					return t, nil
-				}
-			}
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	lstat, err := os.Lstat(p)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		// No token yet; create one below.
+	case err != nil:
 		return "", err
+	default:
+		if lstat.Mode()&os.ModeSymlink != 0 || !lstat.Mode().IsRegular() || lstat.Size() > maxTokenBytes {
+			return "", errUnsafeTokenFile
+		}
+		f, openErr := openTokenFile(p)
+		if openErr != nil {
+			// Do not silently create a replacement after the path vanished or
+			// became unreadable in the Lstat-to-Open gap.
+			return "", openErr
+		}
+		info, statErr := f.Stat()
+		if statErr != nil {
+			_ = f.Close()
+			return "", statErr
+		}
+		// Verify the descriptor points at the exact regular file we lstat'ed
+		// before reading, closing the replacement/symlink TOCTOU window.
+		if !info.Mode().IsRegular() || info.Size() > maxTokenBytes || !os.SameFile(lstat, info) {
+			_ = f.Close()
+			return "", errUnsafeTokenFile
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(f, maxTokenBytes+1))
+		_ = f.Close()
+		if readErr != nil {
+			return "", readErr
+		}
+		if len(raw) > maxTokenBytes {
+			return "", errUnsafeTokenFile
+		}
+		if t := strings.TrimSpace(string(raw)); len(t) >= 32 && validTokenText(t) {
+			return t, nil
+		}
+		// Same regular file but the stored value is missing or malformed;
+		// regenerate it atomically below.
 	}
+
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
