@@ -141,6 +141,7 @@ func (c *officialHTTP) Query(ctx context.Context, t, ck string) (string, *offici
 func (c *officialHTTP) do(req *http.Request) ([]byte, error) {
 	resp, err := c.hc.Do(req)
 	if err != nil {
+		closeResponseOnError(resp, err)
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -152,6 +153,13 @@ func (c *officialHTTP) do(req *http.Request) ([]byte, error) {
 		return nil, fmt.Errorf("passport HTTP %d", resp.StatusCode)
 	}
 	return body, nil
+}
+
+// closeIdle releases pooled connections during re-initialization.
+func (c *officialHTTP) closeIdle() {
+	if c != nil && c.hc != nil {
+		c.hc.CloseIdleConnections()
+	}
 }
 
 // parseOfficialBizExt decodes the base64 bizExt. The payload is normally
@@ -192,21 +200,15 @@ type storedToken struct {
 }
 
 func (s *tokenStore) save(t *officialToken, now time.Time) error {
-	if err := ensurePrivateDir(dirOf(s.path)); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(storedToken{officialToken: *t, ObtainedAt: now.UTC().Format(time.RFC3339)}, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := osWriteFile(s.path, b, 0o600); err != nil {
-		return err
-	}
-	return nil
+	return writePrivateFile(s.path, b, maxTokenFileBytes)
 }
 
 func (s *tokenStore) load() (*storedToken, error) {
-	b, err := osReadFile(s.path)
+	b, err := readRegularFile(s.path, maxTokenFileBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -219,20 +221,17 @@ func (s *tokenStore) load() (*storedToken, error) {
 
 // saveWeb persists the normalized web token record used by the native client.
 func (s *tokenStore) saveWeb(t *webTokenRecord) error {
-	if err := ensurePrivateDir(dirOf(s.path)); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		return err
 	}
-	return osWriteFile(s.path, b, 0o600)
+	return writePrivateFile(s.path, b, maxTokenFileBytes)
 }
 
 // loadWeb reads either the native web record or the earlier
 // officialToken/pds_login_result shape produced by login.
 func (s *tokenStore) loadWeb() (*webTokenRecord, error) {
-	b, err := osReadFile(s.path)
+	b, err := readRegularFile(s.path, maxTokenFileBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -263,20 +262,17 @@ func (s *tokenStore) loadWeb() (*webTokenRecord, error) {
 
 // saveOpen persists the formal Open Platform OAuth token (0600).
 func (s *tokenStore) saveOpen(t *openTokenRecord) error {
-	if err := ensurePrivateDir(dirOf(s.path)); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		return err
 	}
 	// Separate file so web-protocol and Open Platform tokens never overwrite.
-	return osWriteFile(openTokenPath(s.path), b, 0o600)
+	return writePrivateFile(openTokenPath(s.path), b, maxTokenFileBytes)
 }
 
 // loadOpen reads the Open Platform OAuth token.
 func (s *tokenStore) loadOpen() (*openTokenRecord, error) {
-	b, err := osReadFile(openTokenPath(s.path))
+	b, err := readRegularFile(openTokenPath(s.path), maxTokenFileBytes)
 	if err != nil {
 		return nil, err
 	}

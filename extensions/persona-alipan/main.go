@@ -9,11 +9,13 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -85,6 +87,7 @@ func (c hubConfig) confirmationRequired() bool {
 // app holds the hub-side runtime state.
 type app struct {
 	mu        sync.RWMutex
+	epoch     atomic.Uint64
 	cfg       hubConfig
 	hub       *ext.Hub
 	dataDir   string
@@ -99,8 +102,130 @@ type app struct {
 	now func() time.Time
 }
 
+// runtime is an immutable-by-generation snapshot of the credential-bearing
+// collaborators. It is read under the app lock so a request never observes a
+// field while Init replaces it.
+type runtime struct {
+	cfg       hubConfig
+	hub       *ext.Hub
+	dataDir   string
+	audit     *auditLog
+	login     *officialLoginSession
+	web       *webClient
+	open      *openClient
+	openLogin *openAuthSession
+	openCreds openCredentials
+	gen       uint64
+}
+
+func (a *app) snapshot() runtime {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return runtime{
+		cfg:       a.cfg,
+		hub:       a.hub,
+		dataDir:   a.dataDir,
+		audit:     a.audit,
+		login:     a.login,
+		web:       a.web,
+		open:      a.open,
+		openLogin: a.openLogin,
+		openCreds: a.openCreds,
+		gen:       a.epoch.Load(),
+	}
+}
+
+// install atomically replaces the runtime and returns the previous snapshot so
+// its idle connections can be closed outside the lock.
+func (a *app) install(next runtime) runtime {
+	a.mu.Lock()
+	old := runtime{
+		cfg:       a.cfg,
+		hub:       a.hub,
+		dataDir:   a.dataDir,
+		audit:     a.audit,
+		login:     a.login,
+		web:       a.web,
+		open:      a.open,
+		openLogin: a.openLogin,
+		openCreds: a.openCreds,
+		gen:       a.epoch.Load(),
+	}
+	a.cfg = next.cfg
+	a.hub = next.hub
+	a.dataDir = next.dataDir
+	a.audit = next.audit
+	a.login = next.login
+	a.web = next.web
+	a.open = next.open
+	a.openLogin = next.openLogin
+	a.openCreds = next.openCreds
+	a.mu.Unlock()
+	return old
+}
+
+// closeIdle releases pooled connections of a replaced generation. It must run
+// outside a.mu.
+func closeIdle(rt runtime) {
+	if rt.web != nil {
+		rt.web.closeIdle()
+	}
+	if rt.open != nil {
+		rt.open.closeIdle()
+	}
+	if rt.login != nil {
+		rt.login.closeIdle()
+	}
+}
+
 func newApp() *app {
 	return &app{now: time.Now}
+}
+
+// init rebuilds every credential-bearing collaborator for the hub. A rejected
+// configuration or missing parameters install an empty runtime and close the
+// previous clients so stale credentials/paths are never reused.
+func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if a == nil || in == nil {
+		return nil, errors.New("initialize parameters are missing")
+	}
+	now := a.now
+	if now == nil {
+		now = time.Now
+	}
+	cfg, err := decodeHubConfig(in.InitializeParams.Config)
+	if err != nil {
+		gen := a.epoch.Add(1)
+		old := a.install(runtime{gen: gen})
+		closeIdle(old)
+		return nil, err
+	}
+	gen := a.epoch.Add(1)
+	dataDir := in.Info().DataDir
+	audit := newAuditLog(dataDir)
+	store := &tokenStore{path: filepath.Join(dataDir, "official-token.json")}
+	login := newOfficialLoginSession(dataDir, now, &a.epoch, gen)
+	web := newWebClient(store)
+	openCreds := openCredentials{
+		AppID:     strings.TrimSpace(in.Secrets["alipan_app_id"]),
+		AppSecret: strings.TrimSpace(in.Secrets["alipan_app_secret"]),
+	}
+	open := newOpenClient(openCreds, store)
+	openLogin := newOpenAuthSession(open, dataDir, now, &a.epoch, gen)
+	old := a.install(runtime{
+		cfg:       cfg,
+		hub:       hub,
+		dataDir:   dataDir,
+		audit:     audit,
+		login:     login,
+		web:       web,
+		open:      open,
+		openLogin: openLogin,
+		openCreds: openCreds,
+		gen:       gen,
+	})
+	closeIdle(old)
+	return nil, nil
 }
 
 func main() {
@@ -109,28 +234,7 @@ func main() {
 		ID:       about.ID,
 		Version:  about.Version,
 		Manifest: manifest,
-		Init: func(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
-			var cfg hubConfig
-			if err := in.Config(&cfg); err != nil {
-				return nil, err
-			}
-			a.mu.Lock()
-			a.cfg = cfg
-			a.hub = hub
-			a.dataDir = in.Info().DataDir
-			a.audit = newAuditLog(a.dataDir)
-			a.login = newOfficialLoginSession(a.dataDir, a.now)
-			store := &tokenStore{path: filepath.Join(a.dataDir, "official-token.json")}
-			a.web = newWebClient(store)
-			a.openCreds = openCredentials{
-				AppID:     strings.TrimSpace(in.Secrets["alipan_app_id"]),
-				AppSecret: strings.TrimSpace(in.Secrets["alipan_app_secret"]),
-			}
-			a.open = newOpenClient(a.openCreds, store)
-			a.openLogin = newOpenAuthSession(a.open, a.dataDir, a.now)
-			a.mu.Unlock()
-			return nil, nil
-		},
+		Init:     a.init,
 		Namespaces: map[string]ext.Handler{
 			"connector": func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 				return a.handleConnector(ctx, method, params)

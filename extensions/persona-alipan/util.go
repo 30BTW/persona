@@ -10,3 +10,17 @@ func clip(s string, n int) string {
 	}
 	return s[:n] + "…[truncated]"
 }
+
+// safeErr redacts transport/response material before clipping into a
+// model-visible failure message.
+func safeErr(err error, n int) string {
+	if err == nil {
+		return ""
+	}
+	return clip(redactOutput(err.Error()), n)
+}
+
+// safeText redacts free-form text before clipping (paths, targets, summaries).
+func safeText(s string, n int) string {
+	return clip(redactOutput(s), n)
+}

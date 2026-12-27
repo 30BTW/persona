@@ -50,7 +50,7 @@ func (a *auditLog) append(e auditEntry) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	f, err := os.OpenFile(a.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := openAppendPrivate(a.path)
 	if err != nil {
 		return
 	}
@@ -58,6 +58,16 @@ func (a *auditLog) append(e auditEntry) {
 	b, err := json.Marshal(e)
 	if err != nil {
 		return
+	}
+	if len(b) > maxAuditLineBytes {
+		// Never persist an oversized line; keep a bounded record instead.
+		e.Error = clip(e.Error, 200)
+		e.Argv = nil
+		e.Target = clip(e.Target, 200)
+		b, err = json.Marshal(e)
+		if err != nil || len(b) > maxAuditLineBytes {
+			return
+		}
 	}
 	b = append(b, '\n')
 	_, _ = f.Write(b)
@@ -69,7 +79,7 @@ func (a *auditLog) tail(limit int) []auditEntry {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	raw, err := os.ReadFile(a.path)
+	raw, err := readTailBounded(a.path, maxAuditReadBytes)
 	if err != nil {
 		return nil
 	}

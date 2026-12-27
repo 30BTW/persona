@@ -8,6 +8,7 @@ import (
 // doctor reports native official-API login health. The native backend has no
 // runtime dependency on the aliyunpan CLI or any third-party relay.
 func (a *app) doctor(_ context.Context) map[string]any {
+	rt := a.snapshot()
 	out := map[string]any{
 		"extension":    about.ID,
 		"version":      about.Version,
@@ -16,10 +17,10 @@ func (a *app) doctor(_ context.Context) map[string]any {
 		"third_party":  "none",
 	}
 	// Open Platform status (formal route for permanent private shares).
-	openConfigured := a.open != nil && a.open.configured()
+	openConfigured := rt.open != nil && rt.open.configured()
 	out["open_platform_configured"] = openConfigured
-	if a.open != nil {
-		if ot, err := a.open.loadToken(); err == nil && ot.AccessToken != "" {
+	if rt.open != nil {
+		if ot, err := rt.open.loadToken(); err == nil && ot.AccessToken != "" {
 			out["open_platform_logged_in"] = true
 			out["open_platform_account"] = firstNonEmpty(ot.Nickname, ot.UserID)
 			if !ot.ExpireAt.IsZero() {

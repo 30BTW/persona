@@ -10,15 +10,19 @@ import (
 // not invoke the aliyunpan CLI and never contact tickstep.
 
 func (a *app) nativeWhoami(ctx context.Context) (any, error) {
-	u, err := a.web.getUserInfo(ctx)
+	rt := a.snapshot()
+	if rt.web == nil {
+		return map[string]any{"ok": false, "error": "not_initialized"}, nil
+	}
+	u, err := rt.web.getUserInfo(ctx)
 	if err != nil {
-		return map[string]any{"ok": false, "error": "whoami_failed", "message": clip(err.Error(), 500)}, nil
+		return map[string]any{"ok": false, "error": "whoami_failed", "message": safeErr(err, 500)}, nil
 	}
 	// The user host returns the resource drive that backs the web "All files"
 	// view; the api host only returns the backup/default drive.
 	resourceDrive := u.ResourceDriveID
 	if resourceDrive == "" {
-		if rid, _, rerr := a.web.resolveWorkDrive(ctx); rerr == nil {
+		if rid, _, rerr := rt.web.resolveWorkDrive(ctx); rerr == nil {
 			resourceDrive = rid
 		}
 	}
@@ -34,21 +38,25 @@ func (a *app) nativeWhoami(ctx context.Context) (any, error) {
 }
 
 func (a *app) nativeList(ctx context.Context, args toolArgs) (any, error) {
+	rt := a.snapshot()
+	if rt.web == nil {
+		return map[string]any{"ok": false, "error": "not_initialized"}, nil
+	}
 	p := strings.TrimSpace(args.Path)
 	if p == "" {
 		p = "/"
 	}
-	driveID, _, err := a.web.resolveWorkDrive(ctx)
+	driveID, _, err := rt.web.resolveWorkDrive(ctx)
 	if err != nil {
-		return map[string]any{"ok": false, "error": "not_logged_in", "message": err.Error()}, nil
+		return map[string]any{"ok": false, "error": "not_logged_in", "message": safeErr(err, 500)}, nil
 	}
-	_, parentID, _, err := a.web.resolvePath(ctx, driveID, p)
+	_, parentID, _, err := rt.web.resolvePath(ctx, driveID, p)
 	if err != nil {
-		return map[string]any{"ok": false, "error": "not_found", "path": p, "message": err.Error()}, nil
+		return map[string]any{"ok": false, "error": "not_found", "path": p, "message": safeErr(err, 500)}, nil
 	}
-	files, marker, err := a.web.listDir(ctx, driveID, parentID, 200)
+	files, marker, truncated, err := rt.web.listDir(ctx, driveID, parentID, 200)
 	if err != nil {
-		return map[string]any{"ok": false, "error": "list_failed", "message": clip(err.Error(), 500)}, nil
+		return map[string]any{"ok": false, "error": "list_failed", "message": safeErr(err, 500)}, nil
 	}
 	entries := make([]fileEntry, 0, len(files))
 	fileCount, dirCount := 0, 0
@@ -75,11 +83,16 @@ func (a *app) nativeList(ctx context.Context, args toolArgs) (any, error) {
 		"file_count":  fileCount,
 		"dir_count":   dirCount,
 		"next_marker": marker,
+		"truncated":   truncated,
 		"source":      "official_web_api",
 	}, nil
 }
 
 func (a *app) nativeMkdir(ctx context.Context, args toolArgs) (any, error) {
+	rt := a.snapshot()
+	if rt.web == nil {
+		return map[string]any{"ok": false, "error": "not_initialized"}, nil
+	}
 	p := strings.TrimSpace(args.Path)
 	if p == "" {
 		return map[string]any{"ok": false, "error": "bad_args", "message": "path is required"}, nil
@@ -87,14 +100,18 @@ func (a *app) nativeMkdir(ctx context.Context, args toolArgs) (any, error) {
 	if err := validateRemotePath(p); err != nil {
 		return map[string]any{"ok": false, "error": "bad_path", "message": err.Error()}, nil
 	}
-	id, err := a.web.mkdirPath(ctx, "", p)
+	id, err := rt.web.mkdirPath(ctx, "", p)
 	if err != nil {
-		return map[string]any{"ok": false, "error": "mkdir_failed", "path": p, "message": clip(err.Error(), 600)}, nil
+		return map[string]any{"ok": false, "error": "mkdir_failed", "path": p, "message": safeErr(err, 600)}, nil
 	}
 	return map[string]any{"ok": true, "path": p, "file_id": id, "source": "official_web_api"}, nil
 }
 
 func (a *app) nativeShareCreate(ctx context.Context, args toolArgs) (any, error) {
+	rt := a.snapshot()
+	if rt.web == nil {
+		return map[string]any{"ok": false, "error": "not_initialized"}, nil
+	}
 	p := strings.TrimSpace(args.Path)
 	if p == "" {
 		return map[string]any{"ok": false, "error": "bad_args", "message": "path is required"}, nil
@@ -113,22 +130,22 @@ func (a *app) nativeShareCreate(ctx context.Context, args toolArgs) (any, error)
 	if !passwordRe.MatchString(code) {
 		return map[string]any{"ok": false, "error": "bad_password", "message": "password must be exactly 4 alphanumeric chars"}, nil
 	}
-	driveID, _, err := a.web.resolveWorkDrive(ctx)
+	driveID, _, err := rt.web.resolveWorkDrive(ctx)
 	if err != nil {
-		return map[string]any{"ok": false, "error": "not_logged_in", "message": err.Error()}, nil
+		return map[string]any{"ok": false, "error": "not_logged_in", "message": safeErr(err, 500)}, nil
 	}
 	// Resolve the shared path to a file id.
-	_, fileID, resolvedDrive, err := a.web.resolvePath(ctx, driveID, p)
+	_, fileID, resolvedDrive, err := rt.web.resolvePath(ctx, driveID, p)
 	if err != nil {
-		return map[string]any{"ok": false, "error": "not_found", "path": p, "message": err.Error()}, nil
+		return map[string]any{"ok": false, "error": "not_found", "path": p, "message": safeErr(err, 500)}, nil
 	}
 	driveID = resolvedDrive
 	// Prefer the formal Open Platform route when its app credentials and
 	// OAuth token are available; it is the route that permits permanent
 	// password shares and is not behind the web-protocol client gate.
-	if a.open != nil && a.open.configured() {
-		if _, oerr := a.open.loadToken(); oerr == nil {
-			oc, oerr := a.open.createShare(ctx, driveID, []string{fileID}, code)
+	if rt.open != nil && rt.open.configured() {
+		if _, oerr := rt.open.loadToken(); oerr == nil {
+			oc, oerr := rt.open.createShare(ctx, driveID, []string{fileID}, code)
 			if oerr == nil && oc != nil {
 				return map[string]any{
 					"ok": true, "path": p, "url": oc.ShareURL,
@@ -142,15 +159,15 @@ func (a *app) nativeShareCreate(ctx context.Context, args toolArgs) (any, error)
 			// Fall through to the web route and its structured gate only for
 			// non-auth errors; an open-platform token failure is reported.
 			if oerr != nil {
-				msg := clip(oerr.Error(), 600)
+				msg := safeErr(oerr, 600)
 				return map[string]any{"ok": false, "error": "open_share_failed", "path": p, "message": msg}, nil
 			}
 		}
 	}
 
-	created, err := a.web.createPrivatePermanentShare(ctx, driveID, []string{fileID}, code)
+	created, err := rt.web.createPrivatePermanentShare(ctx, driveID, []string{fileID}, code)
 	if err != nil {
-		msg := clip(err.Error(), 600)
+		msg := safeErr(err, 600)
 		if isShareClientGate(msg) {
 			// 2026-12-18 root-caused with a same-token/same-headers controlled
 			// test: this gate is drive-scoped. The token default_drive_id is the
@@ -187,13 +204,17 @@ func (a *app) nativeShareCreate(ctx context.Context, args toolArgs) (any, error)
 }
 
 func (a *app) nativeShareList(ctx context.Context) (any, error) {
-	rec, err := a.web.token(ctx)
-	if err != nil {
-		return map[string]any{"ok": false, "error": "not_logged_in", "message": err.Error()}, nil
+	rt := a.snapshot()
+	if rt.web == nil {
+		return map[string]any{"ok": false, "error": "not_initialized"}, nil
 	}
-	items, err := a.web.listShares(ctx, rec.UserID)
+	rec, err := rt.web.token(ctx)
 	if err != nil {
-		return map[string]any{"ok": false, "error": "share_list_failed", "message": clip(err.Error(), 600)}, nil
+		return map[string]any{"ok": false, "error": "not_logged_in", "message": safeErr(err, 500)}, nil
+	}
+	items, err := rt.web.listShares(ctx, rec.UserID)
+	if err != nil {
+		return map[string]any{"ok": false, "error": "share_list_failed", "message": safeErr(err, 600)}, nil
 	}
 	recs := make([]shareRecord, 0, len(items))
 	for i, it := range items {

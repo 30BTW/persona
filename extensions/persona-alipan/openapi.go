@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
@@ -97,14 +98,20 @@ type openQRChallenge struct {
 type openAuthSession struct {
 	mu      sync.Mutex
 	client  *openClient
+	epoch   *atomic.Uint64
+	gen     uint64
 	status  string
 	message string
 	qrPath  string
 	qr      *openQRChallenge
 }
 
-func newOpenAuthSession(c *openClient, dataDir string, now func() time.Time) *openAuthSession {
-	return &openAuthSession{client: c, status: loginIdle}
+func newOpenAuthSession(c *openClient, dataDir string, now func() time.Time, epoch *atomic.Uint64, gen uint64) *openAuthSession {
+	return &openAuthSession{client: c, epoch: epoch, gen: gen, status: loginIdle}
+}
+
+func (s *openAuthSession) staleGeneration() bool {
+	return s.epoch != nil && s.epoch.Load() != s.gen
 }
 
 func newCodeVerifier() (string, error) {
@@ -142,7 +149,7 @@ func (s *openAuthSession) start(ctx context.Context, dataDir string) (map[string
 	raw, err := s.client.postJSON(ctx, "/oauth/authorize/qrcode", "", body)
 	if err != nil {
 		s.status = loginFailed
-		s.message = "开放平台二维码创建失败: " + err.Error()
+		s.message = "开放平台二维码创建失败: " + safeErr(err, 300)
 		return s.snapshotLocked(), nil
 	}
 	var resp struct {
@@ -173,7 +180,7 @@ func (s *openAuthSession) start(ctx context.Context, dataDir string) (map[string
 		return nil, err
 	}
 	path := qrDir + "/open-" + s.client.now().Format("20060102-150405") + ".png"
-	if err := osWriteFile(path, png, 0o600); err != nil {
+	if err := writePrivateFile(path, png, maxQRBytes); err != nil {
 		return nil, err
 	}
 	s.qr = &openQRChallenge{SID: resp.SID, QRCodeURL: resp.QRCodeURL, CodeVerifier: verifier}
@@ -189,9 +196,14 @@ func (s *openAuthSession) poll(ctx context.Context) (map[string]any, error) {
 	if s.qr == nil || s.status == loginSuccess || s.status == loginFailed {
 		return s.snapshotLocked(), nil
 	}
+	if s.staleGeneration() {
+		s.status = loginFailed
+		s.message = "开放平台授权会话已失效，请重新开始。"
+		return s.snapshotLocked(), nil
+	}
 	raw, err := s.client.getJSON(ctx, "/oauth/qrcode/"+s.qr.SID+"/status")
 	if err != nil {
-		s.message = "开放平台状态查询暂时失败: " + err.Error()
+		s.message = "开放平台状态查询暂时失败: " + safeErr(err, 300)
 		return s.snapshotLocked(), nil
 	}
 	var st struct {
@@ -215,15 +227,20 @@ func (s *openAuthSession) poll(ctx context.Context) (map[string]any, error) {
 			s.message = "授权成功但未返回 authCode"
 			return s.snapshotLocked(), nil
 		}
+		if s.staleGeneration() {
+			s.status = loginFailed
+			s.message = "授权会话已被新的初始化取代，未保存令牌，请重新授权。"
+			return s.snapshotLocked(), nil
+		}
 		rec, err := s.client.exchangeCode(ctx, st.AuthCode, s.qr.CodeVerifier)
 		if err != nil {
 			s.status = loginFailed
-			s.message = "换取开放平台令牌失败: " + err.Error()
+			s.message = "换取开放平台令牌失败: " + safeErr(err, 300)
 			return s.snapshotLocked(), nil
 		}
 		if err := s.client.saveToken(rec); err != nil {
 			s.status = loginFailed
-			s.message = "保存开放平台令牌失败: " + err.Error()
+			s.message = "保存开放平台令牌失败: " + safeErr(err, 300)
 			return s.snapshotLocked(), nil
 		}
 		s.status = loginSuccess
@@ -372,6 +389,7 @@ func (c *openClient) postJSON(ctx context.Context, path, bearer string, body any
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		closeResponseOnError(resp, err)
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -380,7 +398,10 @@ func (c *openClient) postJSON(ctx context.Context, path, bearer string, body any
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return raw, &apiError{Status: resp.StatusCode, Code: "http_error", Message: clip(string(raw), 400)}
+		return raw, &apiError{Status: resp.StatusCode, Code: "http_error", Message: redactedSnippet(raw, 400)}
+	}
+	if err := validateJSONBody(resp.StatusCode, raw); err != nil {
+		return raw, &apiError{Status: resp.StatusCode, Code: "empty_response", Message: err.Error()}
 	}
 	return raw, nil
 }
@@ -394,6 +415,7 @@ func (c *openClient) getJSON(ctx context.Context, path string) ([]byte, error) {
 	req.Header.Set("User-Agent", webUserAgent)
 	resp, err := c.http.Do(req)
 	if err != nil {
+		closeResponseOnError(resp, err)
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -402,9 +424,19 @@ func (c *openClient) getJSON(ctx context.Context, path string) ([]byte, error) {
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return raw, &apiError{Status: resp.StatusCode, Code: "http_error", Message: clip(string(raw), 400)}
+		return raw, &apiError{Status: resp.StatusCode, Code: "http_error", Message: redactedSnippet(raw, 400)}
+	}
+	if err := validateJSONBody(resp.StatusCode, raw); err != nil {
+		return raw, &apiError{Status: resp.StatusCode, Code: "empty_response", Message: err.Error()}
 	}
 	return raw, nil
+}
+
+// closeIdle releases pooled keep-alive connections during re-initialization.
+func (c *openClient) closeIdle() {
+	if c != nil && c.http != nil {
+		c.http.CloseIdleConnections()
+	}
 }
 
 // createShare calls the formal Open Platform share endpoint. An empty

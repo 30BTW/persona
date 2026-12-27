@@ -76,6 +76,13 @@ func newWebClient(store *tokenStore) *webClient {
 	}
 }
 
+// closeIdle releases pooled keep-alive connections during credential rotation.
+func (c *webClient) closeIdle() {
+	if c != nil && c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+}
+
 // workDrive returns the drive the extension should operate on.
 //
 // Aliyun Drive accounts expose two personal drives: the "backup" drive whose id
@@ -227,6 +234,7 @@ func (c *webClient) postJSON(ctx context.Context, url string, token string, payl
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		closeResponseOnError(resp, err)
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -235,7 +243,10 @@ func (c *webClient) postJSON(ctx context.Context, url string, token string, payl
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return raw, &apiError{Status: resp.StatusCode, Code: "http_error", Message: clip(string(raw), 300)}
+		return raw, &apiError{Status: resp.StatusCode, Code: "http_error", Message: redactedSnippet(raw, 300)}
+	}
+	if err := validateJSONBody(resp.StatusCode, raw); err != nil {
+		return raw, &apiError{Status: resp.StatusCode, Code: "empty_response", Message: err.Error()}
 	}
 	// Aliyun returns 200 with a code/message on business errors.
 	var probe struct {

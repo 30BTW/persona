@@ -21,15 +21,6 @@ func (a *app) configDir() string {
 	return a.dataPath("aliyunpan-config")
 }
 
-// ensurePrivateDir creates a directory with 0700 and tightens it even if it
-// already existed with looser permissions.
-func ensurePrivateDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	return os.Chmod(dir, 0o700)
-}
-
 // sanitizeName turns an arbitrary remote path segment into a safe local file
 // name component for QR/session files. It preserves CJK letters.
 func sanitizeName(s string) string {
@@ -54,18 +45,5 @@ func sanitizeName(s string) string {
 	if out == "" {
 		return "default"
 	}
-	return out
-}
-
-// redactTokenLike removes long bearer/access-token-looking strings from command
-// output before it is stored or returned. The aliyunpan CLI normally prints no
-// tokens, but defense in depth.
-func redactTokenLike(s string) string {
-	if s == "" {
-		return s
-	}
-	// Common JWT-ish / hex token shapes, and explicit key=value secrets.
-	out := tokenPattern.ReplaceAllString(s, "${1}<redacted>")
-	out = bearerPattern.ReplaceAllString(out, "Bearer <redacted>")
 	return out
 }

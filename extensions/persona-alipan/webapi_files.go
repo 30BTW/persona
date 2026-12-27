@@ -71,8 +71,15 @@ type webFileListResp struct {
 	NextMarker string    `json:"next_marker"`
 }
 
+// maxListPages bounds how many marker pages one directory listing follows.
+var maxListPages = 50
+
 // listDir lists one directory, following markers up to a bounded page count.
-func (c *webClient) listDir(ctx context.Context, driveID, parentID string, limit int) ([]webFile, string, error) {
+// It returns the files, the next marker when a fresh cursor is available, and
+// truncated=true when the local page cap or a cycling marker stopped the walk.
+// An empty page carrying a new marker is not EOF: the server can return an
+// empty page before more results.
+func (c *webClient) listDir(ctx context.Context, driveID, parentID string, limit int) ([]webFile, string, bool, error) {
 	if parentID == "" {
 		parentID = "root"
 	}
@@ -81,7 +88,8 @@ func (c *webClient) listDir(ctx context.Context, driveID, parentID string, limit
 	}
 	var out []webFile
 	marker := ""
-	for page := 0; page < 50; page++ {
+	seen := map[string]struct{}{}
+	for page := 0; page < maxListPages; page++ {
 		payload := map[string]any{
 			"drive_id":        driveID,
 			"parent_file_id":  parentID,
@@ -94,19 +102,25 @@ func (c *webClient) listDir(ctx context.Context, driveID, parentID string, limit
 		}
 		raw, _, err := c.do(ctx, c.base()+"/adrive/v3/file/list", payload)
 		if err != nil {
-			return nil, "", err
+			return nil, "", false, err
 		}
 		var resp webFileListResp
 		if err := jsonUnmarshal(raw, &resp); err != nil {
-			return nil, "", err
+			return nil, "", false, err
 		}
 		out = append(out, resp.Items...)
-		if resp.NextMarker == "" || len(resp.Items) == 0 {
-			return out, "", nil
+		if resp.NextMarker == "" {
+			return out, "", false, nil
 		}
+		// A repeated cursor means the server is cycling; stop without offering
+		// an invalid "more" marker and flag the listing as truncated.
+		if _, duplicate := seen[resp.NextMarker]; duplicate {
+			return out, "", true, nil
+		}
+		seen[resp.NextMarker] = struct{}{}
 		marker = resp.NextMarker
 	}
-	return out, marker, nil
+	return out, marker, true, nil
 }
 
 // resolvePath walks /a/b to a file id, returning id + drive id.
@@ -122,7 +136,7 @@ func (c *webClient) resolvePath(ctx context.Context, driveID, path string) (file
 	parts := splitRemotePath(path)
 	parent := "root"
 	for _, name := range parts {
-		items, _, lerr := c.listDir(ctx, driveID, parent, 200)
+		items, _, _, lerr := c.listDir(ctx, driveID, parent, 200)
 		if lerr != nil {
 			return "", "", "", lerr
 		}
@@ -194,7 +208,7 @@ func (c *webClient) mkdirPath(ctx context.Context, driveID, path string) (string
 	}
 	parent := "root"
 	for _, name := range parts {
-		items, _, err := c.listDir(ctx, driveID, parent, 200)
+		items, _, _, err := c.listDir(ctx, driveID, parent, 200)
 		if err != nil {
 			return "", err
 		}

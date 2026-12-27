@@ -25,8 +25,10 @@ import (
 // is required for this path (verified against chyroc/go-aliyundrive). Device
 // session signing can be added if the live account triggers risk control.
 
-const nativePartSize = 1024 * 1024 * 8 // 8 MiB parts (well under the 1 GiB max)
-const rapidHashPrefix = 1024 * 1024    // SHA-1 of first 1 MiB used as pre_hash
+// nativePartSize is the chunk size. It is a variable so tests can exercise
+// boundary behavior quickly; production uses 8 MiB (well under the 1 GiB max).
+var nativePartSize int64 = 1024 * 1024 * 8 // 8 MiB parts
+const rapidHashPrefix = 1024 * 1024        // SHA-1 of first 1 MiB used as pre_hash
 
 type uploadPartInfo struct {
 	PartNumber int    `json:"part_number"`
@@ -68,17 +70,15 @@ type uploadResult struct {
 	UploadedParts int    `json:"uploaded_parts"`
 }
 
-// uploadFile uploads one local file into parentID.
+// uploadFile uploads one local file into parentID. The local path must be a
+// real regular file; symlinks and directories are rejected before any network
+// request so a linked host file is never read or uploaded.
 func (c *webClient) uploadFile(ctx context.Context, driveID, parentID, localPath, name string) (*uploadResult, error) {
-	f, err := os.Open(localPath)
+	f, st, err := openRegularFile(localPath)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
 	size := st.Size()
 	if driveID == "" {
 		rec, err := c.token(ctx)
@@ -175,12 +175,13 @@ func (c *webClient) putPart(ctx context.Context, uploadURL string, data []byte) 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		closeResponseOnError(resp, err)
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 && resp.StatusCode != 201 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
-		return fmt.Errorf("part PUT status %d: %s", resp.StatusCode, clip(string(b), 300))
+		return fmt.Errorf("part PUT status %d: %s", resp.StatusCode, redactedSnippet(b, 300))
 	}
 	return nil
 }
@@ -197,6 +198,7 @@ func hashPrefixSHA1(r io.Reader, n int64) (string, error) {
 
 // nativeUpload is the tool entry: create remote folders, recursively upload.
 func (a *app) nativeUpload(ctx context.Context, args toolArgs) (any, error) {
+	rt := a.snapshot()
 	local := strings.TrimSpace(args.LocalPath)
 	remote := strings.TrimSpace(args.RemoteDir)
 	if local == "" || remote == "" {
@@ -205,30 +207,33 @@ func (a *app) nativeUpload(ctx context.Context, args toolArgs) (any, error) {
 	if err := validateRemotePath(remote); err != nil {
 		return map[string]any{"ok": false, "error": "bad_path", "message": err.Error()}, nil
 	}
-	info, err := os.Stat(local)
+	info, err := os.Lstat(local)
 	if err != nil {
-		return map[string]any{"ok": false, "error": "local_not_found", "message": err.Error()}, nil
+		return map[string]any{"ok": false, "error": "local_not_found", "message": safeErr(err, 300)}, nil
 	}
-	if a.web == nil {
+	if info.Mode()&os.ModeSymlink != 0 {
+		return map[string]any{"ok": false, "error": "local_not_regular", "message": "local_path must not be a symbolic link"}, nil
+	}
+	if rt.web == nil {
 		return map[string]any{"ok": false, "error": "not_initialized", "message": "web client unavailable"}, nil
 	}
-	driveID, _, err := a.web.resolveWorkDrive(ctx)
+	driveID, _, err := rt.web.resolveWorkDrive(ctx)
 	if err != nil {
-		return map[string]any{"ok": false, "error": "not_logged_in", "message": err.Error()}, nil
+		return map[string]any{"ok": false, "error": "not_logged_in", "message": safeErr(err, 500)}, nil
 	}
 
 	// Resolve/create the target remote directory (idempotent).
-	targetID, err := a.web.mkdirPath(ctx, driveID, remote)
+	targetID, err := rt.web.mkdirPath(ctx, driveID, remote)
 	if err != nil {
-		return map[string]any{"ok": false, "error": "mkdir_failed", "message": clip(err.Error(), 600)}, nil
+		return map[string]any{"ok": false, "error": "mkdir_failed", "message": safeErr(err, 600)}, nil
 	}
 
 	localFiles, localBytes, _ := countLocalTree(local)
 	if !info.IsDir() {
 		// Single file: place directly in remote dir.
-		res, uerr := a.web.uploadFile(ctx, driveID, targetID, local, filepath.Base(local))
+		res, uerr := rt.web.uploadFile(ctx, driveID, targetID, local, filepath.Base(local))
 		if uerr != nil {
-			return map[string]any{"ok": false, "error": "upload_failed", "message": clip(uerr.Error(), 600)}, nil
+			return map[string]any{"ok": false, "error": "upload_failed", "message": safeErr(uerr, 600)}, nil
 		}
 		return map[string]any{
 			"ok": true, "local_path": local, "remote_dir": remote,
@@ -245,20 +250,26 @@ func (a *app) nativeUpload(ctx context.Context, args toolArgs) (any, error) {
 	rapid := 0
 	walkErr := filepath.WalkDir(local, func(path string, d os.DirEntry, werr error) error {
 		if werr != nil {
-			failed = append(failed, path+": "+werr.Error())
+			failed = append(failed, path+": "+safeErr(werr, 300))
 			return nil
 		}
 		rel, rerr := filepath.Rel(local, path)
 		if rerr != nil {
-			failed = append(failed, path+": "+rerr.Error())
+			failed = append(failed, path+": "+safeErr(rerr, 300))
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+		if d.Type()&os.ModeSymlink != 0 {
+			// Never follow a symlink out of the requested tree: record it and
+			// continue with the rest of the directory.
+			failed = append(failed, rel+": symbolic links are not uploaded")
+			return nil
+		}
 		if d.IsDir() {
 			if rel != "." {
 				remoteSub := strings.TrimSuffix(remote, "/") + "/" + rel
-				if _, merr := a.web.mkdirPath(ctx, driveID, remoteSub); merr != nil {
-					failed = append(failed, rel+": "+merr.Error())
+				if _, merr := rt.web.mkdirPath(ctx, driveID, remoteSub); merr != nil {
+					failed = append(failed, rel+": "+safeErr(merr, 300))
 				}
 			}
 			return nil
@@ -268,14 +279,14 @@ func (a *app) nativeUpload(ctx context.Context, args toolArgs) (any, error) {
 		if dirRel != "." {
 			parentRemote = strings.TrimSuffix(remote, "/") + "/" + filepath.ToSlash(dirRel)
 		}
-		parentID, perr := a.web.mkdirPath(ctx, driveID, parentRemote)
+		parentID, perr := rt.web.mkdirPath(ctx, driveID, parentRemote)
 		if perr != nil {
-			failed = append(failed, rel+": "+perr.Error())
+			failed = append(failed, rel+": "+safeErr(perr, 300))
 			return nil
 		}
-		res, uerr := a.web.uploadFile(ctx, driveID, parentID, path, d.Name())
+		res, uerr := rt.web.uploadFile(ctx, driveID, parentID, path, d.Name())
 		if uerr != nil {
-			failed = append(failed, rel+": "+uerr.Error())
+			failed = append(failed, rel+": "+safeErr(uerr, 300))
 			return nil
 		}
 		uploaded++
@@ -286,7 +297,7 @@ func (a *app) nativeUpload(ctx context.Context, args toolArgs) (any, error) {
 		return nil
 	})
 	if walkErr != nil {
-		failed = append(failed, walkErr.Error())
+		failed = append(failed, safeErr(walkErr, 300))
 	}
 	return map[string]any{
 		"ok":                 len(failed) == 0,

@@ -88,7 +88,7 @@ func TestOpenCreateShareContract(t *testing.T) {
 
 func TestOpenAuthStartMissingCredentials(t *testing.T) {
 	dir := t.TempDir()
-	sess := newOpenAuthSession(newOpenClient(openCredentials{}, &tokenStore{path: filepath.Join(dir, "t.json")}), dir, time.Now)
+	sess := newOpenAuthSession(newOpenClient(openCredentials{}, &tokenStore{path: filepath.Join(dir, "t.json")}), dir, time.Now, nil, 0)
 	out, err := sess.start(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
