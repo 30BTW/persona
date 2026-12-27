@@ -1115,6 +1115,7 @@ type Entry struct {
 	UpdatedAt       string            `json:"updated_at,omitempty"`
 	SpeakerVerified *bool             `json:"speaker_verified,omitempty"`
 	Supersedes      string            `json:"supersedes,omitempty"`
+	PrivacyTier     entry.PrivacyTier `json:"-"`
 }
 
 // ErrBadAfter is an after this source did not give.

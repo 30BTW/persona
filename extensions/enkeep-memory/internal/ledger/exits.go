@@ -219,6 +219,16 @@ func toResidentItemWithBatch(s *State, st *store.State, r *LedgerRule, asOfDay s
 	}
 	hotEligible := s.hotSlotEligibleWith(r, st, asOfDay, pol, preserveCoreProfile, batch)
 
+	var privLookup entry.PrivacyLookup
+	var privExp map[string]string
+	var privRV int
+	if st != nil {
+		privRV = st.DomainRelabelVersion
+		if idx := st.PrivacyIndex(); !idx.Empty() {
+			privLookup, privExp = idx.Lookup, idx.Explicit
+		}
+	}
+	privTier, _ := ComputeRulePrivacyTier(r, privLookup, privRV, privExp)
 	item := entry.ResidentLedgerItem{
 		ID:                         r.ID,
 		Kind:                       string(r.Kind),
@@ -243,6 +253,7 @@ func toResidentItemWithBatch(s *State, st *store.State, r *LedgerRule, asOfDay s
 		LastEvidenceAt:             r.LastEvidenceAt,
 		LastViolationAt:            r.LastViolationAt,
 		UserEdited:                 r.UserEdited,
+		PrivacyTier:                privTier,
 		StandingDisqualified:       standingDisqualified,
 		StandingDisqualifiedReason: standingDisqualifiedReason,
 		HotSlotEligible:            hotEligible,

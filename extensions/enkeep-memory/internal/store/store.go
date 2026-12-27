@@ -507,6 +507,7 @@ type State struct {
 	// Entry.ObservedUserWeeks, Entry.ObservedSceneTypes, and MemberSummary.
 	SessionBackfillVersion int `json:"session_backfill_version,omitempty"`
 	ProvenanceCacheVersion int `json:"provenance_cache_version,omitempty"`
+	DomainRelabelVersion   int `json:"domain_relabel_version,omitempty"`
 
 	// quotes resolves externalized entry.Evidence.QuoteRef on demand from quotes-v3.jsonl (never serialized).
 	quotes *QuoteSidecar
@@ -560,6 +561,20 @@ type State struct {
 	quoteHints         map[string]entry.SessionQuoteHint
 	quoteHintsWarmed   bool
 	s3ReadIssues       []S3SessionReadIssue
+	privacyIdx         *PrivacyIndex
+}
+
+func (s *State) PrivacyIndex() *PrivacyIndex {
+	if s != nil {
+		return s.privacyIdx
+	}
+	return nil
+}
+func (s *State) PrivacyLookup() entry.PrivacyLookup {
+	if s != nil && !s.privacyIdx.Empty() {
+		return s.privacyIdx.Lookup
+	}
+	return nil
 }
 
 // IsProjection reports whether s is an immutable CoW snapshot returned by Store.ReadProjection.
@@ -882,6 +897,8 @@ type Store struct {
 	txnEvents              bool
 	txnItemsStaged         atomic.Bool
 	txnDone                []*Done
+	coldPrivacyIdx         *ColdPrivacyIndex
+	privacyExplicit        map[string]string
 	// doneJournal notes the keys PutDone writes while doneJournalOn (guarded by doneMu).
 	doneJournal   []string
 	doneJournalOn bool
@@ -979,7 +996,7 @@ func OpenWithOptions(dir string, opts OpenOptions) (*Store, error) {
 		return nil, err
 	}
 	cleanupOrphanTemps(dir)
-	st := &Store{Dir: dir, Now: time.Now, openOpts: opts}
+	st := &Store{Dir: dir, Now: time.Now, openOpts: opts, privacyExplicit: maps.Clone(opts.PrivacyExplicit)}
 	if err := st.loadStateLocked(); err != nil {
 		return nil, err
 	}
@@ -998,6 +1015,9 @@ func OpenWithOptions(dir string, opts OpenOptions) (*Store, error) {
 		st.coldLoaded = true // nothing cold: every entry is in state.json
 	}
 	st.replayHistoryStageLocked()
+	if err := st.refreshPrivacyIndexLocked(); err != nil {
+		return nil, err
+	}
 	return st, nil
 }
 
@@ -1337,8 +1357,11 @@ func (s *Store) LockWithin(d time.Duration) bool {
 // Save writes the state atomically using true field-by-field streaming JSON encoding (avoiding whole-state buffers).
 // Call it with the lock held.
 func (s *Store) Save() error {
-	if s.Dir == "" || s.fenced() {
+	if s.fenced() {
 		return nil
+	}
+	if s.Dir == "" {
+		return s.refreshPrivacyIndexLocked()
 	}
 	if s.NeedsColdRetier() {
 		// Re-tier at a coldRefs==0 commit boundary whenever:
@@ -1369,7 +1392,7 @@ func (s *Store) SaveHotStateOnly() (bool, error) {
 		return false, nil
 	}
 	if s.Dir == "" {
-		return true, nil
+		return true, s.refreshPrivacyIndexLocked()
 	}
 	if s.fenced() {
 		return false, nil

@@ -482,6 +482,7 @@ type ResidentLedgerItem struct {
 	LastEvidenceAt  string       `json:"last_evidence_at,omitempty"`  // YYYY-MM-DD or RFC 3339
 	LastViolationAt string       `json:"last_violation_at,omitempty"` // YYYY-MM-DD or RFC 3339
 	UserEdited      bool         `json:"user_edited,omitempty"`       // T0 user-edited wording lock
+	PrivacyTier     PrivacyTier  `json:"-"`                           // in-memory scene privacy tier computed per publish snapshot
 
 	// v0.6 standing qualification, Band 0 hot-slot, conflict, and ranking metadata (all omitempty).
 	StandingDisqualified bool    `json:"standing_disqualified,omitempty"` // legacy StatusActive failing the automatic standing promotion gate (stays recall/hot-slot only)
@@ -626,6 +627,9 @@ type PersonPortraitExport struct {
 	EvidenceIDs      []string       `json:"evidence_ids,omitempty"`
 	OriginSpace      string         `json:"origin_space,omitempty"`
 	UpdatedAt        string         `json:"updated_at,omitempty"`
+
+	FactPrivacyTier    PrivacyTier `json:"-"`
+	PrivatePrivacyTier PrivacyTier `json:"-"`
 }
 
 // ExitTrace disposition and exclusion reason constants.

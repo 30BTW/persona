@@ -263,6 +263,32 @@ type LedgerRule struct {
 	BoundClasses []string `json:"bound_classes,omitempty"`
 }
 
+func ComputeRulePrivacyTier(r *LedgerRule, lookup entry.PrivacyLookup, relabelVer int, explicit map[string]string) (entry.PrivacyTier, string) {
+	if r == nil {
+		return entry.PrivacyUnset, "nil_rule"
+	}
+	exempt := r.GuardrailExempt && entry.CanExemptGuardrailTexts(r.Text, r.CompactText, r.Exception, r.Situation)
+	own, ownReason := entry.ClassifyOwnMeta("", "", r.OriginSpace, r.Categories, explicit, exempt, relabelVer, r.Text, r.CompactText, r.Exception, r.Situation)
+	mode := entry.DerivedRuleAuto
+	if r.UserEdited || r.Origin == "user_authored" || r.Origin == "seed_confirmed" || r.ConfirmedBy == "user" {
+		mode = entry.DerivedRuleUserOwned
+	}
+	t, reason, _ := entry.ResolveDerivedTier(own, ownReason, mode, append(slices.Clone(r.EvidenceIDs), r.BoundClasses...), "", "", lookup, nil)
+	return t, reason
+}
+func RulePrivacyLookup(s *State, lookup entry.PrivacyLookup, relabelVer int, explicit map[string]string) entry.PrivacyLookup {
+	if s == nil || len(s.Rules) == 0 {
+		return nil
+	}
+	return func(id string) (entry.PrivacyTier, entry.SourceKind) {
+		if r := s.Resolve(entry.BaseEntryID(id)); r != nil {
+			t, _ := ComputeRulePrivacyTier(r, lookup, relabelVer, explicit)
+			return t, entry.SourceNormal
+		}
+		return entry.PrivacyOwnerLife, entry.SourceMissing
+	}
+}
+
 // EffectiveText returns CompactText when present, otherwise Text.
 func (r *LedgerRule) EffectiveText() string {
 	if r == nil {

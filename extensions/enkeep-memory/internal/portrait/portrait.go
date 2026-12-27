@@ -235,6 +235,13 @@ type PortraitClaim struct {
 	LedgerRef string `json:"ledger_ref,omitempty"`
 }
 
+func ComputeClaimPrivacyTier(c PortraitClaim, lookup, ruleLookup entry.PrivacyLookup, relabelVer int, explicit map[string]string) (entry.PrivacyTier, string) {
+	exempt := c.GuardrailExempt && entry.CanExemptGuardrailTexts(c.Shown(), c.Text)
+	own, ownReason := entry.ClassifyOwnMeta("", c.Dimension, c.OriginSpace, c.Categories, explicit, exempt, relabelVer, c.Shown(), c.Text)
+	t, reason, _ := entry.ResolveDerivedTier(own, ownReason, entry.DerivedStrict, c.EvidenceIDs, c.ID, c.LedgerRef, lookup, ruleLookup)
+	return t, reason
+}
+
 // Shown returns the user's edited wording when set, otherwise Text.
 func (c PortraitClaim) Shown() string {
 	if c.UserEdit != nil && strings.TrimSpace(c.UserEdit.Text) != "" {
