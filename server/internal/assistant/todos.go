@@ -264,7 +264,6 @@ type todoStore interface {
 	AutoSeeTodo(ctx context.Context, id string, doneAt time.Time, reopenedAt *time.Time, at time.Time) (*db.TodoRow, bool, error)
 	RestoreTodo(ctx context.Context, id string, at time.Time) (*db.TodoRow, error)
 	SetTodoSomeday(ctx context.Context, id string, until *time.Time) (*db.TodoRow, error)
-	ClaimTodoReminder(ctx context.Context, id string, remindAt, now time.Time) (bool, error)
 	RetitleTodo(ctx context.Context, id, from, to string, at time.Time) (*db.TodoRow, bool, error)
 	FailTodo(ctx context.Context, id, startError string, at time.Time, runs ...*db.TodoRun) (*db.TodoRow, error)
 	AutoDoneTodo(ctx context.Context, id, reason string, at, workSince time.Time, guard func() error, runs ...*db.TodoRun) (*db.TodoRow, bool, error)
@@ -739,18 +738,15 @@ func (s *Service) quietTask(ctx context.Context, origin string) bool {
 // apps; db.ErrTodoNotFound when it is not there. The DELETE route and the code that must take back a todo it just
 // made (a topic that turned out to be taken, the lark module's thread_open.go) both go through it.
 func (s *Service) removeTodo(ctx context.Context, id string) error {
-	return s.removeTodoCheckedOpts(ctx, id, nil, true)
+	return s.removeTodoIn(ctx, nil, id, nil, true)
 }
 
 func (s *Service) removeTodoRollback(ctx context.Context, id string) error {
-	return s.removeTodoCheckedOpts(ctx, id, nil, false)
+	return s.removeTodoIn(ctx, nil, id, nil, false)
 }
 
-func (s *Service) removeTodoChecked(ctx context.Context, id string, check func(Todo) error) error {
-	return s.removeTodoCheckedOpts(ctx, id, check, true)
-}
-
-func (s *Service) removeTodoCheckedOpts(ctx context.Context, id string, check func(Todo) error, recordReplenishDelete bool) error {
+// removeTodoIn deletes through personal when the caller knows the to-do is one; nil otherwise.
+func (s *Service) removeTodoIn(ctx context.Context, personal db.PersonalTodoStore, id string, check func(Todo) error, recordReplenishDelete bool) error {
 	if err := s.todos.warm(ctx, id); err != nil {
 		return err
 	}
@@ -800,7 +796,11 @@ func (s *Service) removeTodoCheckedOpts(ctx context.Context, id string, check fu
 		}
 	}
 	if st := s.todoDB(); st != nil {
-		if err := st.DeleteTodo(ctx, id); err != nil {
+		remove := st.DeleteTodo
+		if personal != nil {
+			remove = personal.DeletePersonalTodo
+		}
+		if err := remove(ctx, id); err != nil {
 			if len(archivedParents) > 0 {
 				_, _ = setDeletedFollowUpAbandonmentsLocked(context.WithoutCancel(ctx), s, archivedChild, false, archivedParents...)
 			}

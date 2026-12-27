@@ -64,7 +64,7 @@ func TestTodoTableReadsForOtherPackages(t *testing.T) {
 		t.Error("LockTodoDoneAtTx left the row open to a share lock")
 	}
 	due := func(tx pgx.Tx) error {
-		got, err := LockPersonalTodoDueTx(ctx, tx, "mine")
+		got, err := d.LockPersonalTodoDueTx(ctx, tx, "mine")
 		if !got.Equal(at) {
 			t.Errorf("due %v, want %v", got, at)
 		}
@@ -109,7 +109,7 @@ func TestTodoTableReadsForOtherPackages(t *testing.T) {
 		"lock":     func(tx pgx.Tx) error { _, err := LockTodoDoneAtTx(ctx, tx, "gone"); return err },
 		"closure":  func(tx pgx.Tx) error { _, _, _, err := TodoClosureTx(ctx, tx, "gone"); return err },
 		"thread":   func(tx pgx.Tx) error { _, err := TodoOfThreadTx(ctx, tx, "feishu", "chat", "gone"); return err },
-		"due":      func(tx pgx.Tx) error { _, err := LockPersonalTodoDueTx(ctx, tx, "task"); return err },
+		"due":      func(tx pgx.Tx) error { _, err := d.LockPersonalTodoDueTx(ctx, tx, "task"); return err },
 		"type":     func(tx pgx.Tx) error { _, err := ShareTodoItemTypeTx(ctx, tx, "gone"); return err },
 		"personal": func(tx pgx.Tx) error { return ShareTaskTx(ctx, tx, "mine") },
 		"rules":    func(tx pgx.Tx) error { _, _, err := ReadTodoWorkspaceRules(ctx, tx, "gone"); return err },

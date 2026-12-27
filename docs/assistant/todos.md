@@ -2404,6 +2404,12 @@ of `db`. A read of many rows returns `pgx.Rows` when its caller does its own dec
 Tests, the soak test's seed (`server/scripts/fleetsoak`) and migrations may spell it. So may the few strings that
 recognize a database from before the split, each listed in the test with its reason.
 
+Callers that know they hold a personal to-do read and write it through `db.PersonalTodoStore`
+(`server/internal/db/personal_todo_store.go`), which `*db.DB` implements on the same table: the personal module, an Inbox
+item made into a to-do, the Reminders import, source creation, due reminders, delegation and the weekly review's booking.
+archguard's `TestPersonalTodosUseTheirStore` keeps them off the writes shared with tasks. Loading the whole list and
+changing a to-do by id alone still use the shared functions, because only the row says which kind it is.
+
 ## Task Workspace module
 
 Task Workspace serves people coordinating multiple Agent tasks. It starts off. During the Tasks Kernel experiment

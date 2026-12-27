@@ -217,6 +217,11 @@ func (s *Service) editTodoWithBlockers(ctx context.Context, id string, e db.Todo
 
 // editTodoChecked runs an entry point's restriction against the current row while the ledger writer is held.
 func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit, checkActivity bool, blockers todoBlockerBindings, check func(Todo) error) (Todo, error) {
+	return s.editTodoIn(ctx, nil, id, e, checkActivity, blockers, check)
+}
+
+// editTodoIn is editTodoChecked written through personal when the caller knows the to-do is one; nil otherwise.
+func (s *Service) editTodoIn(ctx context.Context, personal db.PersonalTodoStore, id string, e db.TodoEdit, checkActivity bool, blockers todoBlockerBindings, check func(Todo) error) (Todo, error) {
 	if e.Audience != nil {
 		if err := db.ValidateTodoAudience(*e.Audience); err != nil {
 			return Todo{}, err
@@ -374,7 +379,9 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 	if st := s.todoDB(); st != nil {
 		var err error
 		if links || len(blockers) > 0 || reopening {
-			row, err = s.editTodoAndBlockers(ctx, id, e, blockers, now)
+			row, err = s.editTodoAndBlockers(ctx, personal, id, e, blockers, now)
+		} else if personal != nil {
+			row, err = personal.EditPersonalTodo(ctx, id, e, now)
 		} else {
 			row, err = st.EditTodo(ctx, id, e, now)
 		}
@@ -481,7 +488,7 @@ func (s *Service) editTodoChecked(ctx context.Context, id string, e db.TodoEdit,
 	return out, nil
 }
 
-func (s *Service) editTodoAndBlockers(ctx context.Context, id string, edit db.TodoEdit, blockers todoBlockerBindings, at time.Time) (*db.TodoRow, error) {
+func (s *Service) editTodoAndBlockers(ctx context.Context, personal db.PersonalTodoStore, id string, edit db.TodoEdit, blockers todoBlockerBindings, at time.Time) (*db.TodoRow, error) {
 	st, ok := s.store().(topology.Store)
 	if !ok {
 		return nil, errors.New("to-do store does not support topology transactions")
@@ -495,6 +502,7 @@ func (s *Service) editTodoAndBlockers(ctx context.Context, id string, edit db.To
 	}
 	var row *db.TodoRow
 	err := topology.TransactGraph(ctx, st, at, func(w topology.Write) error {
+		w = w.Personal(personal)
 		var err error
 		if edit.Done != nil && !*edit.Done {
 			row, err = w.EditReopening(ctx, id, edit, ids)
@@ -518,6 +526,11 @@ func (s *Service) deleteTodo(ctx context.Context, id string) error {
 }
 
 func (s *Service) deleteTodoChecked(ctx context.Context, id string, check func(Todo) error) error {
+	return s.deleteTodoIn(ctx, nil, id, check)
+}
+
+// deleteTodoIn is deleteTodoChecked written through personal when the caller knows the to-do is one; nil otherwise.
+func (s *Service) deleteTodoIn(ctx context.Context, personal db.PersonalTodoStore, id string, check func(Todo) error) error {
 	cur, ok := s.todoNow(id)
 	if !ok {
 		return db.ErrTodoNotFound
@@ -525,7 +538,7 @@ func (s *Service) deleteTodoChecked(ctx context.Context, id string, check func(T
 	if s.outsideBackingPending(id) {
 		return errOutsideDecisionPending
 	}
-	if err := s.removeTodoChecked(ctx, id, check); err != nil {
+	if err := s.removeTodoIn(ctx, personal, id, check, true); err != nil {
 		return err
 	}
 	afterTodoRemoved(ctx, s, cur)
@@ -603,7 +616,7 @@ func (s *Service) remindDue(ctx context.Context, now time.Time) time.Time {
 // restart, may have pushed it), marked in memory either way so it is not looked at again.
 func (s *Service) remind(ctx context.Context, id string, at, now time.Time) {
 	claimed := true
-	if st := s.todoDB(); st != nil {
+	if st := s.personalStore(); st != nil {
 		ok, err := st.ClaimTodoReminder(ctx, id, at, now.UTC())
 		if err != nil {
 			s.logf("todo %s: reminder: %v", id, err) // looked at again on the next round
