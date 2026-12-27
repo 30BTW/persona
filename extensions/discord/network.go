@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -30,10 +31,30 @@ func parseProxy(raw string) (*url.URL, error) {
 	if u.Hostname() == "" || u.Port() == "" {
 		return nil, errors.New("no host or port")
 	}
-	if u.Path != "" && u.Path != "/" || u.RawQuery != "" {
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1 || port > 65535 {
+		return nil, errors.New("invalid port")
+	}
+	if u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("a path or query")
 	}
 	return u, nil
+}
+
+// proxySecrets returns sensitive credential values embedded in the proxy URL for error redaction.
+func (n network) proxySecrets() []string {
+	if n.proxy == nil || n.proxy.User == nil {
+		return nil
+	}
+	pw, ok := n.proxy.User.Password()
+	if !ok || pw == "" {
+		return nil
+	}
+	out := []string{pw}
+	if esc := url.QueryEscape(pw); esc != pw {
+		out = append(out, esc)
+	}
+	return out
 }
 
 // httpClient is the client for Discord's REST API. Every request also has the deadline of its call.

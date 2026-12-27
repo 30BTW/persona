@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -56,11 +57,13 @@ type session struct {
 	api   *api
 	stop  context.CancelFunc
 
-	dmu  sync.Mutex // one discovery at a time
-	disc *discovery
+	dmu      sync.Mutex // guards disc and discWait
+	disc     *discovery
+	discWait chan struct{}
 
 	rmu       sync.Mutex
 	roleCache map[snowflake]roleNames
+	roleWait  map[snowflake]chan struct{}
 
 	hmu  sync.Mutex
 	held map[snowflake]hold // conversations left alone for now
@@ -68,6 +71,8 @@ type session struct {
 	wake chan struct{} // asks the health check to look now
 
 }
+
+const maxHeldEntries = 2000
 
 // hold is a conversation left alone until its next message or a time, whichever comes first: it was refused (403,
 // 404), showed nothing, or its read failed.
@@ -81,11 +86,34 @@ type hold struct {
 func (s *session) hold(v view, d time.Duration, refused bool) {
 	s.hmu.Lock()
 	defer s.hmu.Unlock()
+	if s.held == nil {
+		s.held = map[snowflake]hold{}
+	}
 	now := time.Now()
-	if len(s.held) >= 1000 { // channels deleted while held are never asked about again
+	if _, exists := s.held[v.ID]; !exists && len(s.held) >= maxHeldEntries {
 		for id, h := range s.held {
 			if !h.until.After(now) {
 				delete(s.held, id)
+			}
+		}
+		if len(s.held) >= maxHeldEntries {
+			var evict snowflake
+			var earliest time.Time
+			foundNonRefused := false
+			first := true
+			for id, h := range s.held {
+				if !h.refused {
+					if !foundNonRefused || h.until.Before(earliest) {
+						evict, earliest, foundNonRefused, first = id, h.until, true, false
+					}
+					continue
+				}
+				if !foundNonRefused && (first || h.until.Before(earliest)) {
+					evict, earliest, first = id, h.until, false
+				}
+			}
+			if !first {
+				delete(s.held, evict)
 			}
 		}
 	}
@@ -143,17 +171,22 @@ type conn struct {
 	readyOnce sync.Once
 	startGate chan struct{}
 
+	// authMu serializes hub secret mutations with in-memory session commits across loginStep and logout.
+	authMu sync.Mutex
+
 	// guarded by mu
-	ctx      context.Context
-	hub      *ext.Hub
-	cfg      config
-	tx       *texts
-	zone     *time.Location
-	net      network
-	proxyErr string
+	ctx           context.Context
+	hub           *ext.Hub
+	cfg           config
+	tx            *texts
+	zone          *time.Location
+	net           network
+	proxyFromInit bool
+	proxyErr      string
+	startStop     context.CancelFunc
 
 	mu       sync.Mutex
-	gen      int    // counts sign-ins and logouts: a sign-in read at start that is older than one is dropped
+	gen      int    // counts inits, sign-ins and logouts: a sign-in read at start that is older than one is dropped
 	loaded   bool   // the sign-in was read from the hub
 	loadErr  string // why it could not be
 	sess     *session
@@ -183,6 +216,12 @@ func (c *conn) program(version string) ext.Program {
 
 // init reads what the hub sent and starts reading the sign-in.
 func (c *conn) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if in == nil {
+		in = &ext.Init{}
+	}
 	var cfg config
 	if err := in.Config(&cfg); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
@@ -207,15 +246,28 @@ func (c *conn) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string
 		}
 	}
 	c.mu.Lock()
+	c.gen++
+	gen := c.gen
+	c.stopStartLocked()
+	c.stopLocked()
 	c.cfg = cfg
 	c.ctx, c.hub = ctx, hub
 	c.tx, c.zone = tx, zone
 	if hasProxy {
 		c.net = netCfg
+		c.proxyFromInit = true
+	} else if c.proxyFromInit {
+		c.net = network{}
+		c.proxyFromInit = false
 	}
 	c.proxyErr = proxyErr
+	c.loaded, c.loadErr, c.trouble = false, "", nil
+	c.lastSync = time.Time{}
+	startCtx, startCancel := context.WithCancel(ctx)
+	c.startStop = startCancel
+	gate := c.startGate
 	c.mu.Unlock()
-	go c.start(ctx, hub)
+	go c.start(startCtx, hub, gen, gate)
 	c.readyOnce.Do(func() { close(c.ready) })
 	return nil, nil
 }
@@ -241,20 +293,35 @@ func (c *conn) location() *time.Location {
 	return c.zone
 }
 
+// stopStartLocked cancels any in-flight startup secret loader. Callers hold c.mu.
+func (c *conn) stopStartLocked() {
+	if c.startStop != nil {
+		c.startStop()
+		c.startStop = nil
+	}
+}
+
 // start reads the sign-in kept in the hub and, when there is one, starts its session. A failure to read it (the
-// hub busy) is tried again, waiting longer each time; a sign-in or logout meanwhile decides instead.
-func (c *conn) start(rootCtx context.Context, hub *ext.Hub) {
-	if c.startGate != nil {
-		<-c.startGate
+// hub busy) is tried again, waiting longer each time; a sign-in, logout or re-init meanwhile decides instead.
+func (c *conn) start(rootCtx context.Context, hub *ext.Hub, gen int, gate <-chan struct{}) {
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-rootCtx.Done():
+			return
+		}
 	}
 	if hub == nil {
 		return
 	}
-	c.mu.Lock()
-	gen := c.gen
-	c.mu.Unlock()
 	wait := c.loadRetry
 	for {
+		c.mu.Lock()
+		stale := c.gen != gen || rootCtx.Err() != nil
+		c.mu.Unlock()
+		if stale {
+			return
+		}
 		ctx, cancel := context.WithTimeout(rootCtx, 30*time.Second)
 		raw, err := hub.LoadSecret(ctx, connectorID)
 		cancel()
@@ -269,7 +336,7 @@ func (c *conn) start(rootCtx context.Context, hub *ext.Hub) {
 			var in signIn
 			switch {
 			case len(raw) == 0:
-			case json.Unmarshal(raw, &in) != nil || in.Token == "":
+			case json.Unmarshal(raw, &in) != nil || !validToken(in.Token):
 				c.loadErr = c.tx.secretRejected
 			default:
 				c.startLocked(in)
@@ -297,8 +364,14 @@ func (c *conn) startLocked(in signIn) {
 	c.stopLocked()
 	bot, _ := parseSnowflake(in.BotID)
 	owner, _ := parseSnowflake(in.OwnerID)
-	ctx, cancel := context.WithCancel(c.ctx)
-	s := &session{in: in, bot: bot, owner: owner, api: newAPI(c.ep.API, in.Token, version, c.net.httpClient()), stop: cancel,
+	baseCtx := c.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(baseCtx)
+	s := &session{in: in, bot: bot, owner: owner,
+		api:       newAPI(c.ep.API, in.Token, version, c.net.httpClient(), c.net.proxySecrets()...),
+		stop:      cancel,
 		roleCache: map[snowflake]roleNames{}, held: map[snowflake]hold{}, wake: make(chan struct{}, 1)}
 	c.sess, c.trouble = s, nil
 	if c.proxyErr == "" {
@@ -310,6 +383,9 @@ func (c *conn) startLocked(in signIn) {
 func (c *conn) stopLocked() {
 	if c.sess != nil {
 		c.sess.stop()
+		if c.sess.api != nil && c.sess.api.hc != nil {
+			c.sess.api.hc.CloseIdleConnections()
+		}
 		c.sess = nil
 	}
 }
@@ -484,7 +560,7 @@ func (c *conn) inviteURL(s *session) string {
 // off or the bot in no server yet, it signs in and the status says what to do, until a check finds it done.
 func (c *conn) loginStep(ctx context.Context, p wire.ConnectorLoginParams) (wire.ConnectorPrompt, error) {
 	c.mu.Lock()
-	tx, proxyErr, netCfg, hub := c.tx, c.proxyErr, c.net, c.hub
+	tx, proxyErr, netCfg := c.tx, c.proxyErr, c.net
 	c.mu.Unlock()
 	ask := func(why string) wire.ConnectorPrompt {
 		return wire.ConnectorPrompt{Step: "token", Hint: tx.tokenHint, Error: why,
@@ -500,8 +576,13 @@ func (c *conn) loginStep(ctx context.Context, p wire.ConnectorLoginParams) (wire
 	if token == "" {
 		return ask(tx.tokenEmpty), nil
 	}
+	if !validToken(token) {
+		return ask(tx.tokenWrong), nil
+	}
 	actx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	app, err := newAPI(c.ep.API, token, version, netCfg.httpClient()).application(actx)
+	hc := netCfg.httpClient()
+	defer hc.CloseIdleConnections()
+	app, err := newAPI(c.ep.API, token, version, hc, netCfg.proxySecrets()...).application(actx)
 	cancel()
 	if err != nil {
 		if statusOf(err) == 401 {
@@ -521,12 +602,31 @@ func (c *conn) loginStep(ctx context.Context, p wire.ConnectorLoginParams) (wire
 		in.OwnerID = app.Owner.ID.String()
 	}
 	raw, _ := json.Marshal(in)
+
+	c.authMu.Lock()
+	defer c.authMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return wire.ConnectorPrompt{}, err
+	}
+	c.mu.Lock()
+	tx, proxyErr, hub := c.tx, c.proxyErr, c.hub
+	c.mu.Unlock()
+	if proxyErr != "" {
+		return ask(proxyErr), nil
+	}
+	if hub == nil {
+		return wire.ConnectorPrompt{}, errors.New("connector is not initialized")
+	}
 	if err := hub.SaveSecret(ctx, connectorID, raw); err != nil {
 		return wire.ConnectorPrompt{}, fmt.Errorf("keeping the sign-in in the hub: %w", err)
 	}
 	c.mu.Lock()
 	c.gen++
+	c.stopStartLocked()
 	c.loaded, c.loadErr = true, ""
+	if c.sess == nil || c.sess.in.BotID != in.BotID {
+		c.lastSync = time.Time{}
+	}
 	c.startLocked(in)
 	c.mu.Unlock()
 	return wire.ConnectorPrompt{Done: true, Account: fmt.Sprintf(tx.account, in.BotName)}, nil
@@ -536,20 +636,41 @@ func (c *conn) loginStep(ctx context.Context, p wire.ConnectorLoginParams) (wire
 func cleanToken(s string) string {
 	s = strings.Trim(strings.TrimSpace(s), `"'`)
 	if len(s) > 4 && strings.EqualFold(s[:4], "bot ") {
-		s = strings.TrimSpace(s[4:])
+		s = strings.Trim(strings.TrimSpace(s[4:]), `"'`)
 	}
 	return s
 }
 
+// validToken rejects empty tokens and tokens containing non-printable ASCII, control characters,
+// or whitespace that could break HTTP Authorization header framing.
+func validToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x21 || r > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
 // logout ends the session and forgets the token.
 func (c *conn) logout(ctx context.Context, _ wire.ConnectorParams) (wire.Empty, error) {
+	c.authMu.Lock()
+	defer c.authMu.Unlock()
 	c.mu.Lock()
 	c.gen++
+	c.stopStartLocked()
 	c.loaded = true
 	c.stopLocked()
 	c.trouble, c.loadErr = nil, ""
+	c.lastSync = time.Time{}
 	hub := c.hub
 	c.mu.Unlock()
+	if hub == nil {
+		return wire.Empty{}, errors.New("connector is not initialized")
+	}
 	if err := hub.DeleteSecret(ctx, connectorID); err != nil {
 		return wire.Empty{}, fmt.Errorf("forgetting the sign-in in the hub: %w", err)
 	}

@@ -72,6 +72,13 @@ func readCursor(s string) (cur cursor, ok bool) {
 	}
 	if cur.List == nil {
 		cur.List = map[string]listPos{}
+	} else {
+		for k, lp := range cur.List {
+			if lp.Upto < 0 {
+				lp.Upto = 0
+				cur.List[k] = lp
+			}
+		}
 	}
 	if cur.Owe == nil {
 		cur.Owe = map[string]owed{}
@@ -105,6 +112,7 @@ func snowflakeAt(t time.Time) snowflake {
 type listing struct {
 	parent  view
 	pos     listPos
+	since   int64  // unix ms lower bound for this listing
 	threads []view // archived since the listing's start point, newest archived first
 	end     bool   // the page reached that point, or was the last
 }
@@ -225,6 +233,8 @@ func (c *conn) changes(ctx context.Context, p wire.ConnectorChangesParams) (wire
 	keep := map[snowflake]bool{}
 	for _, l := range listed {
 		key, pos, done, walked := l.parent.ID.String(), l.pos, l.end, true
+		var minAt int64
+		hasMinAt := false
 		for _, t := range l.threads {
 			keep[t.ID] = true
 			if _, active := d.views[t.ID]; !active && t.LastMessageID > cur.entry(t.ID) {
@@ -235,21 +245,42 @@ func (c *conn) changes(ctx context.Context, p wire.ConnectorChangesParams) (wire
 				cur.Owe[t.ID.String()] = owed{Last: t.LastMessageID.String(), Parent: l.parent.ID.String(), Name: t.Name}
 			}
 			if at := archivedAt(t); !at.IsZero() {
-				pos.Upto = at.UnixMilli()
+				if ms := at.UnixMilli(); ms > 0 && (!hasMinAt || ms < minAt) {
+					minAt, hasMinAt = ms, true
+				}
 			}
 		}
-		switch {
-		case done:
+		if !done {
+			switch {
+			case walked:
+				if !hasMinAt {
+					// No thread on this page carries a valid archive timestamp; cannot paginate further safely.
+					done = true
+				} else if l.pos.Upto > 0 {
+					switch {
+					case minAt > l.pos.Upto:
+						// Upstream ignored before and returned timestamps newer than the cursor.
+						done = true
+					case minAt == l.pos.Upto:
+						// A whole page archived at the exact same millisecond: step 1ms past it.
+						pos.Upto = l.pos.Upto - 1
+					default:
+						pos.Upto = minAt
+					}
+				} else {
+					pos.Upto = minAt
+				}
+				if !done && (pos.Upto <= 0 || (l.since > 0 && pos.Upto < l.since)) {
+					done = true
+				}
+			case hasMinAt && (l.pos.Upto <= 0 || minAt < l.pos.Upto):
+				pos.Upto = minAt
+			}
+		}
+		if done {
 			cur.Seen[key] = pos.Start
 			delete(cur.List, key)
-		case walked && pos.Upto == l.pos.Upto && len(l.threads) > 0:
-			// A whole page archived at the very moment it went on from: step past it, or it would be listed forever.
-			pos.Upto--
-			cur.List[key] = pos
-			if stop == nil {
-				res.More = true
-			}
-		default:
+		} else {
 			cur.List[key] = pos
 			if walked && stop == nil {
 				res.More = true
@@ -334,6 +365,7 @@ func (c *conn) archiveOrder(s *session, d *discovery, found map[snowflake]view, 
 // readAfter reads the messages after after, oldest first, a page at a time (afterPages at most): what it read, the
 // newest id read (0: none), and whether there is more. What was read before an error is answered with the error.
 func (c *conn) readAfter(ctx context.Context, s *session, ch, after snowflake) ([]message, snowflake, bool, error) {
+	const afterMost = afterPages * pageSize
 	var out []message
 	var last snowflake
 	anchor := after
@@ -343,11 +375,20 @@ func (c *conn) readAfter(ctx context.Context, s *session, ch, after snowflake) (
 			return out, last, false, err
 		}
 		slices.SortFunc(p.msgs, func(a, b message) int { return cmpID(a.ID, b.ID) })
+		capped := false
 		for _, m := range p.msgs {
-			if m.ID > anchor {
-				out = append(out, m)
-				last = m.ID
+			if m.ID <= anchor || (last != 0 && m.ID <= last) {
+				continue
 			}
+			if len(out) >= afterMost {
+				capped = true
+				break
+			}
+			out = append(out, m)
+			last = m.ID
+		}
+		if capped {
+			return out, last, true, nil
 		}
 		if p.newest <= anchor {
 			if anchor > after {
@@ -444,8 +485,9 @@ func (c *conn) listArchived(ctx context.Context, s *session, d *discovery, cur c
 				since = t
 			}
 		}
+		l.since = since.UnixMilli()
 		var before time.Time
-		if l.pos.Upto != 0 {
+		if l.pos.Upto > 0 {
 			before = time.UnixMilli(l.pos.Upto + 1) // the last one again: one archived at the same moment is not skipped
 		}
 		threads, more, err := s.api.archivedThreads(ctx, p.ID, before)
@@ -462,6 +504,9 @@ func (c *conn) listArchived(ctx context.Context, s *session, d *discovery, cur c
 		}
 		l.end = !more || len(threads) == 0
 		for _, t := range threads {
+			if t.ID == 0 {
+				continue
+			}
 			t.GuildID = p.GuildID
 			v := view{channel: t, guildName: p.guildName, parentName: p.Name}
 			if at := archivedAt(v); !at.IsZero() && at.Before(since) {
@@ -524,6 +569,9 @@ func prune(cur cursor, d *discovery, keep map[snowflake]bool, cutoff time.Time) 
 			delete(cur.Ch, key)
 			continue
 		}
+		if d.partial {
+			continue
+		}
 		if _, there := d.views[id]; !there && !keep[id] && last.Time().Before(old) {
 			delete(cur.Ch, key)
 		}
@@ -534,13 +582,13 @@ func prune(cur cursor, d *discovery, keep map[snowflake]bool, cutoff time.Time) 
 	}
 	for key, at := range cur.Seen {
 		id, ok := parseSnowflake(key)
-		if !ok || !parents[id] && time.Unix(at, 0).Before(old) {
+		if !ok || (!d.partial && !parents[id] && time.Unix(at, 0).Before(old)) {
 			delete(cur.Seen, key)
 		}
 	}
 	for key, l := range cur.List {
 		id, ok := parseSnowflake(key)
-		if !ok || !parents[id] && time.Unix(l.Start, 0).Before(old) {
+		if !ok || (!d.partial && !parents[id] && time.Unix(l.Start, 0).Before(old)) {
 			delete(cur.List, key)
 		}
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 // never outlives the hub's call timeout. Its errors never carry the token or a response body.
 type api struct {
 	base, token, agent string
+	secrets            []string
 	hc                 *http.Client
 
 	mu     sync.Mutex
@@ -29,10 +31,11 @@ type api struct {
 }
 
 const (
-	retryMost     = 5 * time.Second // a 429 asking to wait longer is answered, not waited out
-	rateLimitMost = time.Hour       // cap upstream Retry-After / X-RateLimit-Reset-After to prevent int64 overflow or lockout
-	bodyMost      = 16 << 20
-	guildsPages   = 100
+	retryMost       = 5 * time.Second // a 429 asking to wait longer is answered, not waited out
+	rateLimitMost   = time.Hour       // cap upstream Retry-After / X-RateLimit-Reset-After to prevent int64 overflow or lockout
+	bodyMost        = 16 << 20
+	guildsPages     = 100
+	maxUntilEntries = 1000
 )
 
 func boundDelay(secs float64) (time.Duration, bool) {
@@ -45,9 +48,50 @@ func boundDelay(secs float64) (time.Duration, bool) {
 	return time.Duration(secs * float64(time.Second)), true
 }
 
-func newAPI(base, token, version string, hc *http.Client) *api {
-	return &api{base: base, token: token, hc: hc, until: map[string]time.Time{},
+func newAPI(base, token, version string, hc *http.Client, extraSecrets ...string) *api {
+	secrets := make([]string, 0, 1+len(extraSecrets))
+	if token != "" {
+		secrets = append(secrets, token)
+	}
+	for _, s := range extraSecrets {
+		if s != "" {
+			secrets = append(secrets, s)
+		}
+	}
+	return &api{base: base, token: token, secrets: secrets, hc: hc, until: map[string]time.Time{},
 		agent: "DiscordBot (https://github.com/nwverse/persona-extensions, " + version + ")"}
+}
+
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+
+func (a *api) redact(s string) string {
+	if s == "" {
+		return s
+	}
+	for _, sec := range a.secrets {
+		if sec != "" && strings.Contains(s, sec) {
+			s = strings.ReplaceAll(s, sec, "[REDACTED]")
+		}
+	}
+	return s
+}
+
+func (a *api) redactErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	orig := err.Error()
+	scrubbed := a.redact(orig)
+	if scrubbed == orig {
+		return err
+	}
+	return &redactedError{msg: scrubbed, err: err}
 }
 
 // apiError is an answer of Discord's that is not a success.
@@ -68,6 +112,8 @@ type badAnswer struct {
 func (b *badAnswer) Error() string {
 	return fmt.Sprintf("reading Discord's answer to %s: %v", b.path, b.err)
 }
+
+func (b *badAnswer) Unwrap() error { return b.err }
 
 // local says whether err is about one request only (Discord answered: a refusal, a failure, a route's rate limit,
 // an unreadable body), as against the network, the token or a global rate limit, which are about every request.
@@ -113,8 +159,14 @@ func seconds(d time.Duration) int { return max(int((d+time.Second-1)/time.Second
 // answers 202 while Discord is still indexing).
 func (a *api) get(ctx context.Context, path string, q url.Values, out any) (int, error) {
 	for try := 0; ; try++ {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		if wait, global := a.wait(path); wait > 0 {
 			if wait > retryMost || !sleep(ctx, wait) {
+				if err := ctx.Err(); err != nil {
+					return 0, err
+				}
 				return 0, &apiError{Status: http.StatusTooManyRequests, RetryAfter: wait, Global: global}
 			}
 		}
@@ -124,32 +176,41 @@ func (a *api) get(ctx context.Context, path string, q url.Values, out any) (int,
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
-			return 0, err
+			return 0, a.redactErr(err)
 		}
 		req.Header.Set("Authorization", "Bot "+a.token)
 		req.Header.Set("User-Agent", a.agent)
 		resp, err := a.hc.Do(req)
 		if err != nil {
-			return 0, err // a *url.Error: the URL, never the header
+			return 0, a.redactErr(err) // a *url.Error: scrubbed of any secrets
 		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, bodyMost+1))
 		resp.Body.Close()
 		if err != nil {
-			return 0, err
+			return 0, a.redactErr(err)
 		}
 		a.note(path, resp.Header)
 		if resp.StatusCode == http.StatusTooManyRequests {
 			e := rateLimited(resp.Header, body)
+			e.Message = a.redact(e.Message)
+			now := time.Now()
+			until := now.Add(e.RetryAfter)
+			a.mu.Lock()
 			if e.Global {
-				until := time.Now().Add(e.RetryAfter)
-				a.mu.Lock()
 				if until.After(a.global) {
 					a.global = until
 				}
-				a.mu.Unlock()
+			} else {
+				a.setRouteUntilLocked(path, until, now)
 			}
-			if try == 0 && e.RetryAfter <= retryMost && sleep(ctx, e.RetryAfter) {
-				continue
+			a.mu.Unlock()
+			if try == 0 && e.RetryAfter <= retryMost {
+				if sleep(ctx, e.RetryAfter) {
+					continue
+				}
+				if err := ctx.Err(); err != nil {
+					return 0, err
+				}
 			}
 			return 0, e
 		}
@@ -160,16 +221,20 @@ func (a *api) get(ctx context.Context, path string, q url.Values, out any) (int,
 				Message string `json:"message"`
 			}
 			if json.Unmarshal(body, &b) == nil {
-				e.Code, e.Message = b.Code, b.Message
+				e.Code, e.Message = b.Code, a.redact(b.Message)
 			}
 			return 0, e
 		}
 		if len(body) > bodyMost {
-			return 0, errors.New("Discord's answer is too large")
+			return 0, &badAnswer{path: path, err: errors.New("Discord's answer is too large")}
 		}
-		if out != nil && len(body) > 0 {
-			if err := json.Unmarshal(body, out); err != nil {
-				return 0, &badAnswer{path: path, err: err}
+		if out != nil {
+			trimmed := bytes.TrimSpace(body)
+			if len(trimmed) == 0 {
+				return 0, &badAnswer{path: path, err: errors.New("empty response body")}
+			}
+			if err := json.Unmarshal(trimmed, out); err != nil {
+				return 0, &badAnswer{path: path, err: a.redactErr(err)}
 			}
 		}
 		return resp.StatusCode, nil
@@ -196,10 +261,10 @@ func (a *api) wait(route string) (time.Duration, bool) {
 
 // note keeps what Discord said about route's bucket: when it ran out, the time until it resets.
 func (a *api) note(route string, h http.Header) {
-	if h.Get("X-RateLimit-Remaining") != "0" {
+	if strings.TrimSpace(h.Get("X-RateLimit-Remaining")) != "0" {
 		return
 	}
-	after, err := strconv.ParseFloat(h.Get("X-RateLimit-Reset-After"), 64)
+	after, err := strconv.ParseFloat(strings.TrimSpace(h.Get("X-RateLimit-Reset-After")), 64)
 	if err != nil {
 		return
 	}
@@ -210,14 +275,41 @@ func (a *api) note(route string, h http.Header) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
-	if len(a.until) >= 1000 { // routes never asked again
+	a.setRouteUntilLocked(route, now.Add(wait), now)
+}
+
+// setRouteUntilLocked updates a route's bucket reset deadline monotonically and bounds map size.
+func (a *api) setRouteUntilLocked(route string, until, now time.Time) {
+	if a.until == nil {
+		a.until = map[string]time.Time{}
+	}
+	if cur, ok := a.until[route]; ok {
+		if until.After(cur) {
+			a.until[route] = until
+		}
+		return
+	}
+	if len(a.until) >= maxUntilEntries {
 		for r, at := range a.until {
 			if !at.After(now) {
 				delete(a.until, r)
 			}
 		}
 	}
-	a.until[route] = now.Add(wait)
+	if len(a.until) >= maxUntilEntries {
+		var evict string
+		var earliest time.Time
+		first := true
+		for r, at := range a.until {
+			if first || at.Before(earliest) {
+				evict, earliest, first = r, at, false
+			}
+		}
+		if !first {
+			delete(a.until, evict)
+		}
+	}
+	a.until[route] = until
 }
 
 // rateLimited is a 429 as an error.
@@ -230,12 +322,15 @@ func rateLimited(h http.Header, body []byte) *apiError {
 	_ = json.Unmarshal(body, &b)
 	wait, ok := boundDelay(b.RetryAfter)
 	if !ok {
-		if hdr, err := strconv.ParseFloat(h.Get("Retry-After"), 64); err == nil {
+		rawHdr := strings.TrimSpace(h.Get("Retry-After"))
+		if hdr, err := strconv.ParseFloat(rawHdr, 64); err == nil {
 			wait, _ = boundDelay(hdr)
+		} else if t, err := http.ParseTime(rawHdr); err == nil {
+			wait, _ = boundDelay(time.Until(t).Seconds())
 		}
 	}
 	return &apiError{Status: http.StatusTooManyRequests, Message: b.Message, RetryAfter: max(wait, time.Second),
-		Global: b.Global || h.Get("X-RateLimit-Global") == "true"}
+		Global: b.Global || strings.EqualFold(strings.TrimSpace(h.Get("X-RateLimit-Global")), "true")}
 }
 
 // sleep waits d unless ctx ends first or its deadline comes before; it says whether it waited.
@@ -258,7 +353,13 @@ func sleep(ctx context.Context, d time.Duration) bool {
 func (a *api) application(ctx context.Context) (application, error) {
 	var app application
 	_, err := a.get(ctx, "/applications/@me", nil, &app)
-	return app, err
+	if err != nil {
+		return application{}, err
+	}
+	if app.ID == 0 {
+		return application{}, &badAnswer{path: "/applications/@me", err: errors.New("missing application id")}
+	}
+	return app, nil
 }
 
 // guilds are the servers the bot is in, all of them (200 a page).

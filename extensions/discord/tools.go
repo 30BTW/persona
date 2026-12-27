@@ -5,7 +5,9 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"path"
@@ -64,25 +66,109 @@ func refusal(format string, args ...any) error {
 	return &ext.Error{Message: fmt.Sprintf(format, args...)}
 }
 
+type toolArgs struct {
+	Server  string
+	Channel string
+	Before  string
+	Query   string
+	Limit   *int
+}
+
+func decodeStrictString(raw json.RawMessage) (string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return "", nil
+	}
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err != nil {
+		return "", err
+	}
+	return s, nil
+}
+
+func decodeStrictOptInt(raw json.RawMessage) (*int, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	var n int
+	if err := json.Unmarshal(trimmed, &n); err != nil {
+		return nil, err
+	}
+	return &n, nil
+}
+
+// decodeToolArgs strictly decodes a single JSON object (or empty/null) with exact case-sensitive keys,
+// rejecting duplicate keys, unknown keys, non-object values, and trailing JSON tokens.
+func decodeToolArgs(raw json.RawMessage) (toolArgs, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return toolArgs{}, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := dec.Token()
+	if err != nil {
+		return toolArgs{}, err
+	}
+	if tok != json.Delim('{') {
+		return toolArgs{}, errors.New("expected a JSON object")
+	}
+	var out toolArgs
+	seen := map[string]struct{}{}
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return toolArgs{}, err
+		}
+		key, ok := kt.(string)
+		if !ok {
+			return toolArgs{}, errors.New("expected a field name")
+		}
+		if _, dup := seen[key]; dup {
+			return toolArgs{}, fmt.Errorf("duplicate argument %q", key)
+		}
+		seen[key] = struct{}{}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return toolArgs{}, err
+		}
+		switch key {
+		case "server":
+			out.Server, err = decodeStrictString(val)
+		case "channel":
+			out.Channel, err = decodeStrictString(val)
+		case "before":
+			out.Before, err = decodeStrictString(val)
+		case "query":
+			out.Query, err = decodeStrictString(val)
+		case "limit":
+			out.Limit, err = decodeStrictOptInt(val)
+		default:
+			return toolArgs{}, fmt.Errorf("unknown argument %q", key)
+		}
+		if err != nil {
+			return toolArgs{}, fmt.Errorf("argument %q: %w", key, err)
+		}
+	}
+	if tok, err = dec.Token(); err != nil || tok != json.Delim('}') {
+		return toolArgs{}, errors.New("expected end of JSON object")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return toolArgs{}, errors.New("unexpected trailing JSON data")
+	}
+	return out, nil
+}
+
 func (c *conn) toolsCall(ctx context.Context, p wire.ConnectorCallParams) (wire.ConnectorCallResult, error) {
 	s := c.session()
 	if s == nil {
 		return wire.ConnectorCallResult{}, c.notSignedIn()
 	}
-	var a struct {
-		Server  string `json:"server"`
-		Channel string `json:"channel"`
-		Before  string `json:"before"`
-		Query   string `json:"query"`
-		Limit   int    `json:"limit"`
-	}
-	if len(p.Args) > 0 && string(p.Args) != "null" {
-		if err := json.Unmarshal(p.Args, &a); err != nil {
-			return wire.ConnectorCallResult{}, refusal("the arguments do not fit the tool's schema: %v", err)
-		}
+	a, err := decodeToolArgs(p.Args)
+	if err != nil {
+		return wire.ConnectorCallResult{}, refusal("the arguments do not fit the tool's schema: %v", err)
 	}
 	var text string
-	var err error
 	switch p.Name {
 	case "discord_channels":
 		text, err = c.channelsTool(ctx, s, a.Server)
@@ -130,14 +216,15 @@ func (c *conn) when(id snowflake) string {
 // words: a line break in one must not start a line of its own).
 func placeName(v view) string {
 	if v.thread() {
-		return "#" + oneLine(v.parentName) + " › " + oneLine(v.Name)
+		return "#" + clip(oneLine(v.parentName), 200) + " › " + clip(oneLine(v.Name), 200)
 	}
-	return "#" + oneLine(v.Name)
+	return "#" + clip(oneLine(v.Name), 200)
 }
 
 // channelsTool lists the servers and their channels, most recently active first, and how to invite the bot to
 // another server.
 func (c *conn) channelsTool(ctx context.Context, s *session, server string) (string, error) {
+	server = strings.TrimSpace(server)
 	d, err := s.discover(ctx)
 	if err != nil {
 		return "", err
@@ -165,10 +252,15 @@ func (c *conn) channelsTool(ctx context.Context, s *session, server string) (str
 	shown := 0
 outer:
 	for _, g := range guilds {
-		fmt.Fprintf(&b, "\n%s (server %s)\n", oneLine(g.Name), g.ID)
 		list := byGuild[g.ID]
+		if shown == 300 {
+			b.WriteString("- … more channels left out\n")
+			break outer
+		}
+		fmt.Fprintf(&b, "\n%s (server %s)\n", clip(oneLine(g.Name), 200), g.ID)
 		slices.SortFunc(list, func(x, y view) int { return cmpID(y.LastMessageID, x.LastMessageID) })
 		if len(list) == 0 {
+			shown++
 			b.WriteString("- no channel the bot can read (it needs View Channels and Read Message History)\n")
 		}
 		for _, v := range list {
@@ -190,7 +282,7 @@ outer:
 
 // messagesTool reads a conversation's messages, before a message or the newest, oldest first. Any id the bot may
 // read works, archived threads and forum posts too (they are not in discovery); Discord refuses the others.
-func (c *conn) messagesTool(ctx context.Context, s *session, channel, before string, limit int) (string, error) {
+func (c *conn) messagesTool(ctx context.Context, s *session, channel, before string, limitOpt *int) (string, error) {
 	id, ok := parseSnowflake(channel)
 	if !ok {
 		return "", refusal("channel is a channel, thread or forum post id from discord_channels or discord_search")
@@ -201,10 +293,13 @@ func (c *conn) messagesTool(ctx context.Context, s *session, channel, before str
 			return "", refusal("before is a message id")
 		}
 	}
-	if limit <= 0 {
-		limit = 30
+	limit := 30
+	if limitOpt != nil {
+		if *limitOpt < 1 {
+			return "", refusal("limit must be at least 1")
+		}
+		limit = min(*limitOpt, 100)
 	}
-	limit = min(limit, 100)
 	d, err := s.discover(ctx)
 	if err != nil {
 		return "", err
@@ -215,11 +310,18 @@ func (c *conn) messagesTool(ctx context.Context, s *session, channel, before str
 	}
 	msgs := p.msgs
 	slices.SortFunc(msgs, func(a, b message) int { return cmpID(a.ID, b.ID) })
+	oldest := p.oldest
+	hasMore := p.n >= limit
+	if len(msgs) > limit {
+		msgs = msgs[len(msgs)-limit:]
+		oldest = msgs[0].ID
+		hasMore = true
+	}
 	var b strings.Builder
 	var guild snowflake
 	if v, known := d.views[id]; known {
 		guild = v.GuildID
-		fmt.Fprintf(&b, "%s in %s, oldest first:\n", placeName(v), oneLine(v.guildName))
+		fmt.Fprintf(&b, "%s in %s, oldest first:\n", placeName(v), clip(oneLine(v.guildName), 200))
 	} else {
 		fmt.Fprintf(&b, "Channel %s, oldest first:\n", id)
 	}
@@ -230,8 +332,8 @@ func (c *conn) messagesTool(ctx context.Context, s *session, channel, before str
 	for _, m := range msgs {
 		c.writeMessage(ctx, &b, s, d, guild, m, "")
 	}
-	if p.n == limit && p.oldest != 0 {
-		fmt.Fprintf(&b, "Older messages: call again with before=%s.\n", p.oldest)
+	if hasMore && oldest != 0 {
+		fmt.Fprintf(&b, "Older messages: call again with before=%s.\n", oldest)
 	}
 	return b.String(), nil
 }
@@ -248,7 +350,7 @@ func (c *conn) writeMessage(ctx context.Context, b *strings.Builder, s *session,
 		where = " " + where
 	}
 	text = lineBreaks.Replace(text)
-	who := strconv.Quote(m.Author.name())
+	who := strconv.Quote(clip(m.Author.name(), 100))
 	if s.owner != 0 && m.Author.ID == s.owner {
 		who += " (the user)"
 	}
@@ -267,15 +369,19 @@ const searchMost = 5
 
 // searchTool searches with Discord's own search, one request per server (in one server, or the first few). A server
 // that cannot be searched now is noted; the others still answer.
-func (c *conn) searchTool(ctx context.Context, s *session, query, server, channel string, limit int) (string, error) {
+func (c *conn) searchTool(ctx context.Context, s *session, query, server, channel string, limitOpt *int) (string, error) {
 	query = strings.TrimSpace(query)
+	server = strings.TrimSpace(server)
 	if query == "" {
 		return "", refusal("query is the words to look for")
 	}
-	if limit <= 0 {
-		limit = 10
+	limit := 10
+	if limitOpt != nil {
+		if *limitOpt < 1 {
+			return "", refusal("limit must be at least 1")
+		}
+		limit = min(*limitOpt, 25)
 	}
-	limit = min(limit, 25)
 	d, err := s.discover(ctx)
 	if err != nil {
 		return "", err
@@ -311,31 +417,34 @@ func (c *conn) searchTool(ctx context.Context, s *session, query, server, channe
 		case err != nil && !local(err):
 			return "", err // the network, the token or a global rate limit
 		case statusOf(err) == 403:
-			notes = append(notes, fmt.Sprintf("%s: the bot may not search this server.", oneLine(g.Name)))
+			notes = append(notes, fmt.Sprintf("%s: the bot may not search this server.", clip(oneLine(g.Name), 200)))
 			continue
 		case err != nil:
-			notes = append(notes, fmt.Sprintf("%s: could not be searched now (%s).", oneLine(g.Name), clip(oneLine(err.Error()), 120)))
+			notes = append(notes, fmt.Sprintf("%s: could not be searched now (%s).", clip(oneLine(g.Name), 200), clip(oneLine(err.Error()), 120)))
 			continue
 		case indexing:
-			notes = append(notes, fmt.Sprintf("%s: Discord is still indexing this server for search. Its archived messages are in the knowledge base: search there instead, or try again later.", oneLine(g.Name)))
+			notes = append(notes, fmt.Sprintf("%s: Discord is still indexing this server for search. Its archived messages are in the knowledge base: search there instead, or try again later.", clip(oneLine(g.Name), 200)))
 			continue
 		}
 		var hits []message
 		for _, group := range res.Messages {
 			if len(group) > 0 {
 				hits = append(hits, group[0])
+				if len(hits) >= limit {
+					break
+				}
 			}
 		}
 		if len(hits) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "\n%s (server %s), %d of %d matches:\n", oneLine(g.Name), g.ID, len(hits), res.TotalResults)
+		fmt.Fprintf(&b, "\n%s (server %s), %d of %d matches:\n", clip(oneLine(g.Name), 200), g.ID, len(hits), res.TotalResults)
 		for _, m := range hits {
 			where := "a thread or forum post"
 			if v, ok := d.views[m.ChannelID]; ok {
 				where = placeName(v)
 			} else if name := d.names[m.ChannelID]; name != "" {
-				where = "#" + oneLine(name)
+				where = "#" + clip(oneLine(name), 200)
 			}
 			c.writeMessage(ctx, &b, s, d, g.ID, m, fmt.Sprintf("%s (channel %s)", strconv.Quote(where), m.ChannelID)) // a thread's name is anyone's words
 			found++

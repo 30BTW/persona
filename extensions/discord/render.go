@@ -9,15 +9,18 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
-var (
-	userMention    = regexp.MustCompile(`<@!?(\d+)>`)
-	roleMention    = regexp.MustCompile(`<@&(\d+)>`)
-	channelMention = regexp.MustCompile(`<#(\d+)>`)
-	customEmoji    = regexp.MustCompile(`<a?:(\w+):\d+>`)
-	timestampTag   = regexp.MustCompile(`<t:(-?\d+)(?::[tTdDfFR])?>`)
-	commandMention = regexp.MustCompile(`</([\w -]+):\d+>`)
+var discordMarkup = regexp.MustCompile(`<@!?(\d+)>|<@&(\d+)>|<#(\d+)>|<a?:(\w+):\d+>|<t:(-?\d+)(?::[tTdDfFR])?>|</([\w -]+):\d+>`)
+
+const (
+	maxRenderAttachments = 50
+	maxRenderStickers    = 20
+	maxRenderEmbeds      = 20
+	maxRenderSnapshots   = 10
+	maxComponentNodes    = 4096
+	maxComponentRunes    = 2001
 )
 
 // Message types (https://discord.com/developers/docs/resources/message#message-object-message-types).
@@ -46,10 +49,13 @@ func (c *conn) render(ctx context.Context, tx *texts, s *session, d *discovery, 
 	var parts []string
 	if r := m.ReferencedMessage; r != nil && m.Type == msgReply {
 		said, _ := c.body(ctx, tx, s, d, guildID, *r)
-		parts = append(parts, fmt.Sprintf(tx.replyTo, r.Author.name(), clip(oneLine(said), 80)))
+		parts = append(parts, fmt.Sprintf(tx.replyTo, clip(oneLine(r.Author.name()), 80), clip(oneLine(said), 80)))
 	}
 	text, kind := c.body(ctx, tx, s, d, guildID, m)
-	for _, snap := range m.MessageSnapshots {
+	for i, snap := range m.MessageSnapshots {
+		if i >= maxRenderSnapshots {
+			break
+		}
 		if fwd, _ := c.body(ctx, tx, s, d, guildID, snap.Message); fwd != "" {
 			text = strings.TrimSpace(text + "\n" + tx.forwarded + fwd)
 		}
@@ -67,32 +73,41 @@ func (c *conn) body(ctx context.Context, tx *texts, s *session, d *discovery, gu
 		lines = append(lines, t)
 	}
 	images := 0
-	for _, a := range m.Attachments {
-		lines = append(lines, fmt.Sprintf(tx.attachment, a.Filename))
+	for i, a := range m.Attachments {
+		if i < maxRenderAttachments {
+			lines = append(lines, fmt.Sprintf(tx.attachment, clip(oneLine(a.Filename), 200)))
+		}
 		if strings.HasPrefix(a.ContentType, "image/") {
 			images++
 		}
 	}
-	for _, st := range m.StickerItems {
-		lines = append(lines, fmt.Sprintf(tx.sticker, st.Name))
+	for i, st := range m.StickerItems {
+		if i >= maxRenderStickers {
+			break
+		}
+		lines = append(lines, fmt.Sprintf(tx.sticker, clip(oneLine(st.Name), 100)))
 	}
 	if m.Poll != nil {
-		lines = append(lines, fmt.Sprintf(tx.poll, m.Poll.Question.Text))
+		lines = append(lines, fmt.Sprintf(tx.poll, clip(oneLine(m.Poll.Question.Text), 300)))
 	}
 	embeds := 0
-	for _, e := range m.Embeds {
+	for i, e := range m.Embeds {
+		if i >= maxRenderEmbeds {
+			break
+		}
 		if e.URL != "" && strings.Contains(m.Content, e.URL) {
 			continue // a link's preview: the link is in the text already
 		}
-		title := strings.TrimSpace(e.Title)
+		title := clip(oneLine(strings.TrimSpace(e.Title)), 200)
+		u := clip(oneLine(strings.TrimSpace(e.URL)), 500)
 		var note []string
 		switch {
-		case title != "" && e.URL != "":
-			note = append(note, fmt.Sprintf(tx.embed, title+" "+e.URL))
+		case title != "" && u != "":
+			note = append(note, fmt.Sprintf(tx.embed, title+" "+u))
 		case title != "":
 			note = append(note, fmt.Sprintf(tx.embed, title))
-		case e.URL != "":
-			note = append(note, fmt.Sprintf(tx.embed, e.URL))
+		case u != "":
+			note = append(note, fmt.Sprintf(tx.embed, u))
 		}
 		if desc := strings.TrimSpace(e.Description); desc != "" {
 			note = append(note, clip(desc, 500))
@@ -133,16 +148,35 @@ func (c *conn) body(ctx context.Context, tx *texts, s *session, d *discovery, gu
 func componentText(components []json.RawMessage) string {
 	const maxDepth = 32
 	var lines []string
+	nodes := 0
+	runes := 0
 	var walk func(v any, depth int)
 	walk = func(v any, depth int) {
-		if depth > maxDepth {
+		if depth > maxDepth || nodes >= maxComponentNodes || runes >= maxComponentRunes {
 			return
 		}
+		nodes++
 		switch x := v.(type) {
 		case map[string]any:
 			if t, _ := x["type"].(float64); t == 10 {
 				if s, _ := x["content"].(string); strings.TrimSpace(s) != "" {
-					lines = append(lines, strings.TrimSpace(s))
+					trimmed := strings.TrimSpace(s)
+					rem := maxComponentRunes - runes
+					if len(lines) > 0 {
+						rem--
+					}
+					if rem <= 0 {
+						return
+					}
+					if utf8.RuneCountInString(trimmed) > rem {
+						r := []rune(trimmed)
+						trimmed = string(r[:rem])
+					}
+					if len(lines) > 0 {
+						runes++
+					}
+					runes += utf8.RuneCountInString(trimmed)
+					lines = append(lines, trimmed)
 				}
 			}
 			keys := make([]string, 0, len(x))
@@ -151,15 +185,24 @@ func componentText(components []json.RawMessage) string {
 			}
 			slices.Sort(keys)
 			for _, k := range keys {
+				if nodes >= maxComponentNodes || runes >= maxComponentRunes {
+					return
+				}
 				walk(x[k], depth+1)
 			}
 		case []any:
 			for _, child := range x {
+				if nodes >= maxComponentNodes || runes >= maxComponentRunes {
+					return
+				}
 				walk(child, depth+1)
 			}
 		}
 	}
 	for _, raw := range components {
+		if nodes >= maxComponentNodes || runes >= maxComponentRunes {
+			break
+		}
 		var v any
 		if json.Unmarshal(raw, &v) == nil {
 			walk(v, 0)
@@ -168,54 +211,62 @@ func componentText(components []json.RawMessage) string {
 	return strings.Join(lines, "\n")
 }
 
-// resolve is a message's text with Discord's markup for mentions, emoji and times made readable.
+// resolve is a message's text with Discord's markup for mentions, emoji and times made readable in one pass,
+// so replacement text such as display or channel names is never re-scanned as markup.
 func (c *conn) resolve(ctx context.Context, s *session, d *discovery, guildID snowflake, m message) string {
-	t := m.Content
-	if t == "" {
+	if m.Content == "" {
 		return ""
 	}
-	t = userMention.ReplaceAllStringFunc(t, func(tag string) string {
-		id, _ := parseSnowflake(userMention.FindStringSubmatch(tag)[1])
-		for _, u := range m.Mentions {
-			if u.ID == id {
-				return "@" + u.name()
+	return discordMarkup.ReplaceAllStringFunc(m.Content, func(tag string) string {
+		sub := discordMarkup.FindStringSubmatch(tag)
+		switch {
+		case sub[1] != "":
+			id, _ := parseSnowflake(sub[1])
+			for _, u := range m.Mentions {
+				if u.ID == id {
+					return "@" + u.name()
+				}
 			}
-		}
-		return "@?"
-	})
-	t = roleMention.ReplaceAllStringFunc(t, func(tag string) string {
-		id, _ := parseSnowflake(roleMention.FindStringSubmatch(tag)[1])
-		if s != nil && guildID != 0 {
-			if name := s.roleName(ctx, guildID, id); name != "" {
-				return "@" + name
+			return "@?"
+		case sub[2] != "":
+			id, _ := parseSnowflake(sub[2])
+			if s != nil && guildID != 0 {
+				name, err := s.roleName(ctx, guildID, id)
+				if err != nil {
+					c.refused(s, err)
+				}
+				if name != "" {
+					return "@" + name
+				}
 			}
-		}
-		return "@?"
-	})
-	t = channelMention.ReplaceAllStringFunc(t, func(tag string) string {
-		id, _ := parseSnowflake(channelMention.FindStringSubmatch(tag)[1])
-		if d != nil {
-			if name := d.names[id]; name != "" {
-				return "#" + name
+			return "@?"
+		case sub[3] != "":
+			id, _ := parseSnowflake(sub[3])
+			if d != nil {
+				if name := d.names[id]; name != "" {
+					return "#" + name
+				}
 			}
-		}
-		for _, mc := range m.MentionChannels {
-			if mc.ID == id {
-				return "#" + mc.Name
+			for _, mc := range m.MentionChannels {
+				if mc.ID == id {
+					return "#" + mc.Name
+				}
 			}
-		}
-		return "#?"
-	})
-	t = customEmoji.ReplaceAllString(t, ":$1:")
-	t = commandMention.ReplaceAllString(t, "/$1")
-	t = timestampTag.ReplaceAllStringFunc(t, func(tag string) string {
-		sec, err := strconv.ParseInt(timestampTag.FindStringSubmatch(tag)[1], 10, 64)
-		if err != nil {
+			return "#?"
+		case sub[4] != "":
+			return ":" + sub[4] + ":"
+		case sub[5] != "":
+			sec, err := strconv.ParseInt(sub[5], 10, 64)
+			if err != nil {
+				return tag
+			}
+			return time.Unix(sec, 0).In(c.location()).Format("2006-01-02 15:04")
+		case sub[6] != "":
+			return "/" + sub[6]
+		default:
 			return tag
 		}
-		return time.Unix(sec, 0).In(c.location()).Format("2006-01-02 15:04")
 	})
-	return t
 }
 
 // oneLine joins s's lines with spaces.

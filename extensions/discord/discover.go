@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -12,8 +13,9 @@ import (
 // events, so nothing drifts: a role, a permission or a channel changed in Discord shows at the next discovery.
 
 const (
-	discoveryTTL  = 2 * time.Minute // the hub's back-to-back calls of one run share it
-	discoveryJobs = 4               // servers asked at once
+	discoveryTTL        = 2 * time.Minute // the hub's back-to-back calls of one run share it
+	discoveryJobs       = 4               // servers asked at once
+	maxRoleCacheEntries = 500
 )
 
 // view is a channel (or thread, or forum post) as the archive and the tools see it.
@@ -41,14 +43,58 @@ type discovery struct {
 }
 
 // discover answers the last discovery if it is recent, else asks Discord: the bot's servers, then each server's
-// channels and active threads. A server that fails is left out of this one (its channels wait for the next); it
-// fails only when no server could be read, or Discord refused the token.
+// channels and active threads. Concurrent callers coalesce without holding the lock across network I/O and respect
+// ctx cancellation while waiting. A server with a local failure is left out of this one; cancellation, a refused
+// token, or a non-local failure (such as a global rate limit) fails without poisoning the cache.
 func (s *session) discover(ctx context.Context) (*discovery, error) {
-	s.dmu.Lock()
-	defer s.dmu.Unlock() // one discovery at a time; the others wait for it and share it
-	if s.disc != nil && time.Since(s.disc.at) < discoveryTTL {
-		return s.disc, nil
+	for {
+		s.dmu.Lock()
+		if s.disc != nil && time.Since(s.disc.at) < discoveryTTL {
+			d := s.disc
+			s.dmu.Unlock()
+			return d, nil
+		}
+		if s.discWait != nil {
+			wait := s.discWait
+			s.dmu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			s.dmu.Unlock()
+			return nil, err
+		}
+		if s.api == nil {
+			s.dmu.Unlock()
+			return nil, errors.New("not signed in")
+		}
+		wait := make(chan struct{})
+		s.discWait = wait
+		s.dmu.Unlock()
+
+		var d *discovery
+		var err error
+		func() {
+			defer func() {
+				s.dmu.Lock()
+				if err == nil && d != nil {
+					s.disc = d
+				}
+				s.discWait = nil
+				close(wait)
+				s.dmu.Unlock()
+			}()
+			d, err = s.fetchDiscovery(ctx)
+		}()
+		return d, err
 	}
+}
+
+func (s *session) fetchDiscovery(ctx context.Context) (*discovery, error) {
 	guilds, err := s.api.guilds(ctx)
 	if err != nil {
 		return nil, err
@@ -58,9 +104,14 @@ func (s *session) discover(ctx context.Context) (*discovery, error) {
 	var failed []error
 	var wg sync.WaitGroup
 	jobs := make(chan struct{}, discoveryJobs)
+dispatch:
 	for _, g := range guilds {
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case jobs <- struct{}{}:
+		}
 		wg.Add(1)
-		jobs <- struct{}{}
 		go func(g guild) {
 			defer wg.Done()
 			defer func() { <-jobs }()
@@ -85,13 +136,20 @@ func (s *session) discover(ctx context.Context) (*discovery, error) {
 	}
 	wg.Wait()
 	for _, err := range failed {
-		if statusOf(err) == 401 || len(failed) == len(guilds) {
+		if statusOf(err) == 401 {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for _, err := range failed {
+		if !local(err) || len(failed) == len(guilds) {
 			return nil, err
 		}
 	}
 	d.partial = len(failed) > 0
 	slices.SortFunc(d.parents, func(a, b view) int { return cmpID(b.LastMessageID, a.LastMessageID) })
-	s.disc = d
 	return d, nil
 }
 
@@ -99,6 +157,9 @@ func (s *session) discover(ctx context.Context) (*discovery, error) {
 func (d *discovery) add(g guild, chans, threads []channel) {
 	byID := map[snowflake]channel{}
 	for _, c := range chans {
+		if c.ID == 0 {
+			continue
+		}
 		c.GuildID = g.ID
 		byID[c.ID] = c
 		d.names[c.ID] = c.Name
@@ -111,6 +172,9 @@ func (d *discovery) add(g guild, chans, threads []channel) {
 		}
 	}
 	for _, t := range threads {
+		if t.ID == 0 {
+			continue
+		}
 		t.GuildID = g.ID
 		d.names[t.ID] = t.Name
 		d.views[t.ID] = view{channel: t, guildName: g.Name, parentName: byID[t.ParentID].Name}
@@ -138,23 +202,101 @@ func cmpID(a, b snowflake) int {
 }
 
 // roleName is a role's name for an @role mention, asked once an hour per server and only when a message has one
-// ("" when not known).
-func (s *session) roleName(ctx context.Context, g, id snowflake) string {
-	s.rmu.Lock()
-	defer s.rmu.Unlock()
-	r, ok := s.roleCache[g]
-	if !ok || time.Now().After(r.until) {
-		roles, err := s.api.roles(ctx, g)
-		r = roleNames{until: time.Now().Add(time.Hour), names: map[snowflake]string{}}
+// ("" when not known). Network fetches run without holding s.rmu, coalesce per server, respect ctx cancellation,
+// never poison the cache on caller cancellation, and keep roleCache bounded.
+func (s *session) roleName(ctx context.Context, g, id snowflake) (string, error) {
+	for {
+		s.rmu.Lock()
+		if r, ok := s.roleCache[g]; ok && !time.Now().After(r.until) {
+			name := r.names[id]
+			s.rmu.Unlock()
+			return name, nil
+		}
+		if s.api == nil {
+			s.rmu.Unlock()
+			return "", nil
+		}
+		if wait, busy := s.roleWait[g]; busy {
+			s.rmu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			s.rmu.Unlock()
+			return "", err
+		}
+		if s.roleWait == nil {
+			s.roleWait = map[snowflake]chan struct{}{}
+		}
+		wait := make(chan struct{})
+		s.roleWait[g] = wait
+		s.rmu.Unlock()
+
+		var roles []role
+		var err error
+		completed := false
+		func() {
+			defer func() {
+				if !completed {
+					s.rmu.Lock()
+					delete(s.roleWait, g)
+					close(wait)
+					s.rmu.Unlock()
+				}
+			}()
+			roles, err = s.api.roles(ctx, g)
+			completed = true
+		}()
+
+		s.rmu.Lock()
+		delete(s.roleWait, g)
+		close(wait)
+		if err != nil && ctx.Err() != nil {
+			s.rmu.Unlock()
+			return "", err
+		}
+		now := time.Now()
+		r := roleNames{until: now.Add(time.Hour), names: map[snowflake]string{}}
 		if err != nil {
-			r.until = time.Now().Add(time.Minute) // asked again soon, not left as "@?" for an hour
+			r.until = now.Add(time.Minute) // asked again soon, not left as "@?" for an hour
 		}
 		for _, x := range roles {
-			r.names[x.ID] = x.Name
+			if x.ID != 0 {
+				r.names[x.ID] = x.Name
+			}
+		}
+		if s.roleCache == nil {
+			s.roleCache = map[snowflake]roleNames{}
+		}
+		if _, exists := s.roleCache[g]; !exists && len(s.roleCache) >= maxRoleCacheEntries {
+			for gid, cached := range s.roleCache {
+				if !cached.until.After(now) {
+					delete(s.roleCache, gid)
+				}
+			}
+			if len(s.roleCache) >= maxRoleCacheEntries {
+				var evict snowflake
+				var earliest time.Time
+				first := true
+				for gid, cached := range s.roleCache {
+					if first || cached.until.Before(earliest) {
+						evict, earliest, first = gid, cached.until, false
+					}
+				}
+				if !first {
+					delete(s.roleCache, evict)
+				}
+			}
 		}
 		s.roleCache[g] = r
+		name := r.names[id]
+		s.rmu.Unlock()
+		return name, err
 	}
-	return r.names[id]
 }
 
 type roleNames struct {
