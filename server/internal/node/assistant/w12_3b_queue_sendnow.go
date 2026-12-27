@@ -38,14 +38,21 @@ func CodexSendNow(ctx context.Context, call CodexQueueCallFunc, d CodexSendNowDe
 	if thread == "" {
 		return queueRefusal("nothing_queued", "nothing is queued for the conversation any more", nil)
 	}
+	// Read the unknown-delivery state before any queue read: a read failure
+	// while removal is unconfirmed must keep delivered="unknown", not report
+	// "none" and invite another steer (#44285).
+	doubtID, doubtCID, hasDoubt := d.SendNowDoubt(thread)
 	entries, err := ListCodexQueue(ctx, call, thread)
 	if err != nil {
+		if hasDoubt && doubtID != "" {
+			return inDoubtRefusal("the Codex message was steered in but Persona could not read its queue to confirm removal: " + err.Error())
+		}
 		return queueRefusal("codex_read_only", "Persona could not read Codex's queue: "+err.Error(), nil)
 	}
 	// A previous steer was acknowledged but its removal is unconfirmed. Retry
 	// only verifies or finishes that removal; steering again would insert the
 	// same message twice (#44285).
-	if doubtID, doubtCID, ok := d.SendNowDoubt(thread); ok && doubtID != "" {
+	if hasDoubt && doubtID != "" {
 		return reconcileSendNowDoubt(ctx, call, d, thread, doubtID, doubtCID, entries)
 	}
 	if len(entries) == 0 {

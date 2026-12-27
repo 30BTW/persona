@@ -28,6 +28,7 @@ type scriptCodexQueue struct {
 	// steerFail/deleteFail make the matching call fail without mutating the queue.
 	steerFail  string
 	deleteFail string
+	listFail   string
 	// deleteMutateFail removes the row but returns an error (lost reply).
 	deleteMutateFail bool
 }
@@ -74,6 +75,9 @@ func (q *scriptCodexQueue) install(f *fakeAppServer, thread string) {
 		defer q.mu.Unlock()
 		switch method {
 		case "thread/queue/list":
+			if q.listFail != "" {
+				return nil, &codexError{Code: -32000, Message: q.listFail}, true
+			}
 			return map[string]any{"data": q.entries}, nil, true
 		case "thread/queue/delete":
 			var p struct {
@@ -453,6 +457,21 @@ func TestAssistantCodexSendNowFailuresPreserveQueue(t *testing.T) {
 		if storedDoubt == nil || storedDoubt.submissionID != "qa" || storedDoubt.clientMsgID != "client-qa" {
 			t.Fatalf("in-doubt identity not retained: %+v", storedDoubt)
 		}
+
+		// A failed queue read on retry must keep delivery unknown, not report none.
+		q.listFail = "connection reset"
+		err = n.assistantSendNow(context.Background(), testThread)
+		if refusalCode(err) != "send_now_in_doubt" {
+			t.Fatalf("list failure with doubt = %v, want send_now_in_doubt", err)
+		}
+		if rpcErr, ok := err.(*rpc.Error); !ok || json.Unmarshal(rpcErr.Data, &doubt) != nil || doubt.Delivered != "unknown" {
+			t.Fatalf("list failure must preserve delivered=unknown, got %v", err)
+		}
+		entries, deleted, _, steers, _ = q.snapshot()
+		if len(steers) != 1 || len(deleted) != 0 || len(entries) != 1 {
+			t.Fatalf("list failure mutated queue: entries=%#v deleted=%v steers=%v", entries, deleted, steers)
+		}
+		q.listFail = ""
 
 		// Connection restored: retry must not steer the same message again; it
 		// only completes the deletion and clears the doubt.
