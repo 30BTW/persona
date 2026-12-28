@@ -48,7 +48,9 @@ export struct FileEditSheet {
   @Local private errorText: string = '';
   @Local private saving: boolean = false;
   private mounted: boolean = true;
+  private casLoadSeq: number = 0;
   private previewSeq: number = 0;
+  private opSeq: number = 0;
 
   @Computed get isCompact(): boolean { return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth); }
   @Computed get isDirty(): boolean {
@@ -61,6 +63,11 @@ export struct FileEditSheet {
 
   aboutToAppear(): void {
     this.mounted = true;
+    this.saving = false;
+    this.loadingCas = false;
+    this.casLoadSeq++;
+    this.previewSeq++;
+    this.opSeq++;
     this.errorText = '';
     this.conflictDetail = undefined;
     this.remoteConflictText = '';
@@ -88,18 +95,23 @@ export struct FileEditSheet {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.saving = false;
+    this.loadingCas = false;
+    this.casLoadSeq++;
     this.previewSeq++;
+    this.opSeq++;
   }
 
   private async loadCasBaseline(): Promise<boolean> {
+    if (!this.mounted) return false;
     const path = this.targetPath();
     if (!path) return false;
-    const seq = ++this.previewSeq;
+    const seq = ++this.casLoadSeq;
     this.loadingCas = true;
     this.errorText = '';
     try {
       const res = await this.workspace.loadMachineFilePreview(path, '', true);
-      if (!this.mounted || seq !== this.previewSeq) return false;
+      if (!this.mounted || seq !== this.casLoadSeq) return false;
       if (!res.ok || !res.preview) {
         this.errorText = trError(res.error || 'failed');
         return false;
@@ -128,17 +140,27 @@ export struct FileEditSheet {
       this.remoteConflictText = '';
       if (preview.name) this.fileNameDraft = preview.name;
       return true;
+    } catch (err) {
+      if (this.mounted && seq === this.casLoadSeq) {
+        this.errorText = trError(err instanceof Error ? err.message : 'failed');
+      }
+      return false;
     } finally {
-      if (this.mounted && seq === this.previewSeq) this.loadingCas = false;
+      if (seq === this.casLoadSeq) this.loadingCas = false;
     }
   }
 
   private async inspectCasRemoteVersion(path: string): Promise<void> {
+    if (!this.mounted || !path) return;
     const seq = ++this.previewSeq;
-    const res = await this.workspace.loadMachineFilePreview(path, '', false);
-    if (!this.mounted || seq !== this.previewSeq) return;
-    if (res.ok && res.preview && !res.preview.binary) {
-      this.remoteConflictText = res.preview.text;
+    try {
+      const res = await this.workspace.loadMachineFilePreview(path, '', false);
+      if (!this.mounted || seq !== this.previewSeq) return;
+      if (res.ok && res.preview && !res.preview.binary) {
+        this.remoteConflictText = res.preview.text;
+      }
+    } catch (_) {
+      // Best-effort remote conflict preview; keep the conflict panel open.
     }
   }
 
@@ -162,13 +184,16 @@ export struct FileEditSheet {
   }
 
   private async save(forceOverwrite: boolean = false, confirmSensitive: boolean = false): Promise<void> {
-    if (this.saving || this.loadingCas) return;
+    if (!this.mounted || this.saving || this.loadingCas) return;
     const path = this.targetPath();
     if (!path) return;
+    const seq = ++this.opSeq;
+    const submittedText = this.draftText;
+    const ending: 'lf' | 'crlf' = this.lineMeta.crlf ? 'crlf' : 'lf';
+    const hasBom = this.lineMeta.bom;
     this.saving = true;
     this.errorText = '';
     try {
-      const ending: 'lf' | 'crlf' = this.lineMeta.crlf ? 'crlf' : 'lf';
       if (this.mode === 'cas') {
         if (!this.casMtime || !this.casSha256) {
           this.errorText = tr('file_edit_save_failed').replace('{error}', trError('invalid_request'));
@@ -176,27 +201,30 @@ export struct FileEditSheet {
         }
         const res = await this.workspace.saveMachineFileContent(
           path,
-          this.draftText,
+          submittedText,
           this.casMtime,
           this.casSha256,
           this.casRevision,
           confirmSensitive,
           '',
           ending,
-          this.lineMeta.bom
+          hasBom
         );
+        if (!this.mounted || seq !== this.opSeq) return;
         if (res.ok) {
           this.conflictDetail = undefined;
           this.remoteConflictText = '';
           this.sensitivePending = false;
-          this.baselineBody = this.draftText;
+          this.baselineBody = submittedText;
           if (res.mtime) this.casMtime = res.mtime;
           if (res.sha256) this.casSha256 = res.sha256;
           if (res.revision) this.casRevision = res.revision;
-          Haptics.success();
-          toastCenter.success(tr('file_edit_saved'));
-          this.onSaved(path);
-          this.onClose();
+          if (this.draftText === submittedText) {
+            Haptics.success();
+            toastCenter.success(tr('file_edit_saved'));
+            this.onSaved(path);
+            this.onClose();
+          }
           return;
         }
         if (res.sensitiveConfirmationRequired) {
@@ -216,21 +244,24 @@ export struct FileEditSheet {
 
       const res = await this.workspace.writeQuickFile(
         path,
-        this.draftText,
+        submittedText,
         this.mode === 'create',
         this.mode === 'create' ? '' : this.workspace.selectedFileRevision,
         this.mode === 'create' ? '' : this.workspace.selectedFileSha256,
         forceOverwrite,
         ending,
-        this.lineMeta.bom
+        hasBom
       );
+      if (!this.mounted || seq !== this.opSeq) return;
       if (res.ok) {
         this.conflictDetail = undefined;
-        this.baselineBody = this.draftText;
-        Haptics.success();
-        toastCenter.success(tr('file_edit_saved'));
-        this.onSaved(res.path || path);
-        this.onClose();
+        this.baselineBody = submittedText;
+        if (this.draftText === submittedText) {
+          Haptics.success();
+          toastCenter.success(tr('file_edit_saved'));
+          this.onSaved(res.path || path);
+          this.onClose();
+        }
         return;
       }
       if (res.status === 409 && res.conflict) {
@@ -238,18 +269,26 @@ export struct FileEditSheet {
         return;
       }
       this.errorText = tr('file_edit_save_failed').replace('{error}', trError(res.error || 'failed'));
+    } catch (err) {
+      if (this.mounted && seq === this.opSeq) {
+        this.errorText = tr('file_edit_save_failed').replace('{error}', trError(err instanceof Error ? err.message : 'failed'));
+      }
     } finally {
-      this.saving = false;
+      if (seq === this.opSeq) this.saving = false;
     }
   }
 
   private async saveAsCopy(): Promise<void> {
-    if (this.saving) return;
+    if (!this.mounted || this.saving || this.loadingCas) return;
+    const seq = ++this.opSeq;
+    const submittedText = this.draftText;
+    const ending: 'lf' | 'crlf' = this.lineMeta.crlf ? 'crlf' : 'lf';
+    const hasBom = this.lineMeta.bom;
     this.saving = true;
     this.errorText = '';
     try {
-      const ending: 'lf' | 'crlf' = this.lineMeta.crlf ? 'crlf' : 'lf';
-      const outcome = await this.workspace.saveSelectedAsCopy(this.draftText, ending, this.lineMeta.bom);
+      const outcome = await this.workspace.saveSelectedAsCopy(submittedText, ending, hasBom);
+      if (!this.mounted || seq !== this.opSeq) return;
       if (outcome.ok) {
         this.conflictDetail = undefined;
         this.remoteConflictText = '';
@@ -261,22 +300,30 @@ export struct FileEditSheet {
         return;
       }
       this.errorText = tr('file_edit_save_failed').replace('{error}', trError(outcome.error || 'failed'));
+    } catch (err) {
+      if (this.mounted && seq === this.opSeq) {
+        this.errorText = tr('file_edit_save_failed').replace('{error}', trError(err instanceof Error ? err.message : 'failed'));
+      }
     } finally {
-      this.saving = false;
+      if (seq === this.opSeq) this.saving = false;
     }
   }
 
   private async reloadRemote(): Promise<void> {
-    if (this.saving || this.loadingCas) return;
+    if (!this.mounted || this.saving || this.loadingCas) return;
+    const seq = ++this.opSeq;
+    const expectedFile = this.workspace.selectedFile;
     this.saving = true;
     this.errorText = '';
     try {
       if (this.mode === 'cas') {
         const ok = await this.loadCasBaseline();
-        if (ok) Haptics.selection();
+        if (ok && this.mounted && seq === this.opSeq) Haptics.selection();
         return;
       }
       const ok = await this.workspace.reloadSelectedFile();
+      if (!this.mounted || seq !== this.opSeq) return;
+      if (this.workspace.selectedFile !== expectedFile) return;
       if (ok) {
         const normalized = normalizeEditText(this.workspace.selectedFileText || '');
         this.lineMeta = normalized;
@@ -287,8 +334,12 @@ export struct FileEditSheet {
       } else {
         this.errorText = trError(this.workspace.fileError || 'failed');
       }
+    } catch (err) {
+      if (this.mounted && seq === this.opSeq) {
+        this.errorText = trError(err instanceof Error ? err.message : 'failed');
+      }
     } finally {
-      this.saving = false;
+      if (seq === this.opSeq) this.saving = false;
     }
   }
 
