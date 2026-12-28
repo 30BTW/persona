@@ -58,6 +58,24 @@ func isBriefRelevantItem(it proto.Item) bool {
 	return it.Role == "user" && it.Kind == proto.KindText && (it.Task == nil || it.Wake)
 }
 
+// CompactTurnOriginItems returns a newly allocated ascending slice containing only the items that
+// ExtractTurnOrigin can read from a prefix of already-read rows: its first item (the oldest block of a group at the
+// edge, which may itself be neither a user nor a brief item) and every item matching isTurnOriginUserItem or
+// isBriefRelevantItem. Non-relevant payloads (large tool results, assistant steps, ...) are dropped so a long read
+// prefix can be released before the next batch. The result is a copy and never aliases items' backing array.
+func CompactTurnOriginItems(items []proto.Item) []proto.Item {
+	if len(items) == 0 {
+		return nil
+	}
+	kept := make([]proto.Item, 0, len(items))
+	for i, it := range items {
+		if i == 0 || isTurnOriginUserItem(it) || isBriefRelevantItem(it) {
+			kept = append(kept, it)
+		}
+	}
+	return kept
+}
+
 func sameTurnOriginEntry(prev, cur proto.Item) bool {
 	if cur.Seq > 0 && prev.Seq == cur.Seq {
 		return true

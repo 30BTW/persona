@@ -21,7 +21,9 @@ const (
 // When the opening user input is already inside items (and items starts at whole line boundaries, as ConversationItems
 // guarantees), it extracts TurnOrigin directly without extra queries. When a single long turn exceeded the 2,000-row
 // page cap, it walks backwards through covered stored rows in bounded batches to find the opening entry and every
-// non-tool-result user item through the tail. Any gap, read error, or budget exhaustion fails closed (Complete=false).
+// non-tool-result user item through the tail. Each batch is reduced with transcript.CompactTurnOriginItems before the
+// next read, so the full batch payloads are released instead of being accumulated until the scan ends. Any gap, read
+// error, or budget exhaustion fails closed (Complete=false).
 func (c *Component) durableTurnOrigin(ctx context.Context, st PageStore, h *db.ConversationHistory, items []proto.Item, pageFrom, requestedFrom, rowsRead, limit int) *proto.TurnOrigin {
 	if len(items) == 0 {
 		return nil
@@ -44,9 +46,8 @@ func (c *Component) durableTurnOrigin(ctx context.Context, st PageStore, h *db.C
 	read, cancel := c.DurableRead(logread.WithHistoryPageSource(ctx, logread.HistoryPageSourcePage()))
 	defer cancel()
 
-	var chunks [][]proto.Item
-	// Keep only the current page items (already in ascending order).
-	chunks = append(chunks, items)
+	// Keep only the entries the extraction can still use from the current page.
+	tail := transcript.CompactTurnOriginItems(items)
 	through := items[0].Seq - 1
 	for batch := 0; batch < durableTurnOriginMaxBatches && through > requestedFrom; batch++ {
 		if !logread.Covers(h.Coverage, requestedFrom, through) {
@@ -65,11 +66,20 @@ func (c *Component) durableTurnOrigin(ctx context.Context, st PageStore, h *db.C
 		for _, row := range older {
 			olderItems = append(olderItems, historyItem(row, h))
 		}
-		chunks = append(chunks, olderItems)
 		atStart := len(older) < durableTurnOriginBatchRows || olderItems[0].Seq <= requestedFrom+1
-		// Check whether this batch contains the turn opener.
-		if origin := extractCombinedTurnOrigin(chunks, atStart); origin != nil && origin.Complete {
+		// The batch is older than tail; combine in ascending order and check whether it contains the opener.
+		combined := make([]proto.Item, 0, len(olderItems)+len(tail))
+		combined = append(combined, olderItems...)
+		combined = append(combined, tail...)
+		// ConversationItems widens every read to whole sequence groups, so combined starts on a whole line boundary.
+		// ExtractTurnOrigin with reachedStart=true is therefore safe even when the opener sits at index 0.
+		if origin := transcript.ExtractTurnOrigin(combined, true); origin != nil && origin.Complete {
 			return origin
+		}
+		if !atStart {
+			// Shrink the combined prefix before reading the next older batch, releasing every row the extraction
+			// cannot use. A user-item cap is judged by the next/final extraction, not carried as special state.
+			tail = transcript.CompactTurnOriginItems(combined)
 		}
 		if atStart {
 			return &proto.TurnOrigin{Complete: false}
@@ -95,25 +105,4 @@ func withoutTurnOriginImageData(origin *proto.TurnOrigin) *proto.TurnOrigin {
 		cp.BriefItems = proto.WithoutImageData(cp.BriefItems)
 	}
 	return cp
-}
-
-func extractCombinedTurnOrigin(newestFirst [][]proto.Item, reachedStart bool) *proto.TurnOrigin {
-	total := 0
-	for _, ch := range newestFirst {
-		total += len(ch)
-	}
-	combined := make([]proto.Item, 0, total)
-	for i := len(newestFirst) - 1; i >= 0; i-- {
-		combined = append(combined, newestFirst[i]...)
-	}
-	// Because ConversationItems always widens to whole Seq groups, combined begins on a whole line boundary.
-	// Use ExtractTurnOrigin with reachedStart=true only when either we reached start OR the opening entry is
-	// strictly past index 0; if the opening sits at index 0 of a whole-line batch, no earlier Seq can share its Seq.
-	if origin := transcript.ExtractTurnOrigin(combined, true); origin != nil && origin.Complete {
-		return origin
-	}
-	if reachedStart {
-		return &proto.TurnOrigin{Complete: false}
-	}
-	return nil
 }
