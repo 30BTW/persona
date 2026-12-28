@@ -24,8 +24,7 @@ const (
 	maxCodeLen  = 4000
 	defaultLim  = 25
 	maxLimitCap = 100
-	// maxStateFileBytes bounds the state file read into memory; maxLocatorFileBytes bounds the data-dir pointer.
-	maxStateFileBytes   = 32 << 20
+	// maxLocatorFileBytes bounds the data-dir pointer read into memory.
 	maxLocatorFileBytes = 64 << 10
 	// maxDescriptionRunes matches the page form limit for a recipe description.
 	maxDescriptionRunes = 2000
@@ -36,6 +35,27 @@ const (
 	// maxExternalCodeBytes bounds pipeline code supplied through the HTTP API, MCP tools and the page code form.
 	// Saved recipes use maxCodeLen; history reruns accept any compiled listing produced within these bounds.
 	maxExternalCodeBytes = 64 << 10
+)
+
+// maxStateFileBytes bounds the state file read and written to memory; a var so tests can shrink it.
+var maxStateFileBytes = int64(32 << 20)
+
+// Bounds of metadata copied into persisted search results so a transcript with huge fields cannot make the state
+// file unreadable. Normal search results stay far below them.
+const (
+	maxPersistedFieldRunes   = 200
+	maxPersistedPathRunes    = 512
+	maxPersistedIDRunes      = 256
+	maxPersistedSnippetRunes = 400
+	maxPersistedSnippets     = 8
+	maxPersistedFiles        = 24
+	maxPersistedCorrelated   = 8
+	maxPersistedHits         = maxLimitCap
+	maxPersistedGroups       = 200
+	maxPersistedMachines     = 200
+	maxPersistedTraces       = 64
+	maxPersistedQueryBytes   = 256 << 10
+	maxPersistedCodeBytes    = 512 << 10
 )
 
 var validID = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,47}$`)
@@ -398,23 +418,241 @@ func (st *State) deleteRecipe(id string) error {
 }
 
 func (st *State) recordRun(res *ExecutionResult, now time.Time) {
-	st.LastRun = res
-	sum := RunSummary{
+	stored := persistedResult(res)
+	st.LastRun = stored
+	sum := persistedSummary(RunSummary{
 		ID:              fmt.Sprintf("run-%d", now.UnixMilli()),
-		Title:           res.Program.Title,
-		Query:           res.Program.Query,
-		RecipeID:        res.Program.RecipeID,
-		Scope:           res.Program.Scope,
-		Code:            res.Program.CodeListing,
+		Title:           stored.Program.Title,
+		Query:           stored.Program.Query,
+		RecipeID:        stored.Program.RecipeID,
+		Scope:           stored.Program.Scope,
+		Code:            stored.Program.CodeListing,
 		TotalMatches:    res.TotalMatches,
-		StepCount:       len(res.StepTraces),
+		StepCount:       len(stored.StepTraces),
 		TotalDurationMs: res.TotalDurationMs,
 		RanAt:           now,
-	}
+	})
 	st.History = append([]RunSummary{sum}, st.History...)
 	if len(st.History) > maxHistory {
 		st.History = st.History[:maxHistory]
 	}
+}
+
+// clipBytes shortens s to at most maxBytes at a UTF-8 rune boundary.
+func clipBytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+func persistedHit(h *SearchHit) *SearchHit {
+	if h == nil {
+		return nil
+	}
+	cp := *h
+	cp.ID = clipRunes(h.ID, maxPersistedIDRunes)
+	cp.SessionID = clipRunes(h.SessionID, maxPersistedIDRunes)
+	cp.Title = clipRunes(h.Title, maxPersistedFieldRunes)
+	cp.Project = clipRunes(h.Project, maxPersistedFieldRunes)
+	cp.CWD = clipRunes(h.CWD, maxPersistedPathRunes)
+	cp.Branch = clipRunes(h.Branch, maxPersistedFieldRunes)
+	cp.Harness = clipRunes(h.Harness, maxPersistedFieldRunes)
+	cp.Model = clipRunes(h.Model, maxPersistedFieldRunes)
+	cp.ErrorKind = clipRunes(h.ErrorKind, maxPersistedFieldRunes)
+	cp.Location = clipRunes(h.Location, maxPersistedFieldRunes)
+	cp.EntryID = clipRunes(h.EntryID, maxPersistedIDRunes)
+	cp.OriginalPath = clipRunes(h.OriginalPath, maxPersistedPathRunes)
+	cp.Machine = clipRunes(h.Machine, maxPersistedIDRunes)
+	cp.MachineName = clipRunes(h.MachineName, maxPersistedFieldRunes)
+	if h.Files != nil {
+		files := h.Files
+		if len(files) > maxPersistedFiles {
+			files = files[:maxPersistedFiles]
+		}
+		cp.Files = make([]string, len(files))
+		for i, f := range files {
+			cp.Files[i] = clipRunes(f, maxPersistedPathRunes)
+		}
+	}
+	if h.Snippets != nil {
+		snips := h.Snippets
+		if len(snips) > maxPersistedSnippets {
+			snips = snips[:maxPersistedSnippets]
+		}
+		cp.Snippets = make([]EvidenceSnippet, len(snips))
+		for i, sn := range snips {
+			cp.Snippets[i] = EvidenceSnippet{
+				Role: clipRunes(sn.Role, 32), Line: sn.Line, Text: clipRunes(sn.Text, maxPersistedSnippetRunes), Semantic: sn.Semantic,
+			}
+		}
+	}
+	if h.Correlated != nil {
+		refs := h.Correlated
+		if len(refs) > maxPersistedCorrelated {
+			refs = refs[:maxPersistedCorrelated]
+		}
+		cp.Correlated = make([]CorrelatedRef, len(refs))
+		for i, cr := range refs {
+			cp.Correlated[i] = CorrelatedRef{
+				ID: clipRunes(cr.ID, maxPersistedIDRunes), Title: clipRunes(cr.Title, maxPersistedFieldRunes),
+				Kind: clipRunes(cr.Kind, 32), SharedKey: clipRunes(cr.SharedKey, maxPersistedPathRunes),
+				Reason: clipRunes(cr.Reason, maxPersistedSnippetRunes),
+			}
+		}
+	}
+	return &cp
+}
+
+func persistedProgram(p SearchProgram) SearchProgram {
+	p.Title = clipRunes(p.Title, maxPersistedFieldRunes)
+	p.Query = clipBytes(p.Query, maxPersistedQueryBytes)
+	p.CodeListing = clipBytes(p.CodeListing, maxPersistedCodeBytes)
+	if p.Steps != nil {
+		steps := p.Steps
+		if len(steps) > maxSteps {
+			steps = steps[:maxSteps]
+		}
+		out := make([]StepSpec, len(steps))
+		for i, step := range steps {
+			out[i].Op = step.Op
+			if step.Args != nil {
+				args := make(map[string]string, len(step.Args))
+				for k, v := range step.Args {
+					args[clipRunes(k, 64)] = clipBytes(v, maxPersistedQueryBytes)
+				}
+				out[i].Args = args
+			}
+		}
+		p.Steps = out
+	}
+	return p
+}
+
+func persistedResult(res *ExecutionResult) *ExecutionResult {
+	if res == nil {
+		return nil
+	}
+	cp := *res
+	cp.Program = persistedProgram(res.Program)
+	if res.StepTraces != nil {
+		traces := res.StepTraces
+		if len(traces) > maxPersistedTraces {
+			traces = traces[:maxPersistedTraces]
+		}
+		cp.StepTraces = make([]StepTrace, len(traces))
+		for i, tr := range traces {
+			tr.Code = clipBytes(tr.Code, maxPersistedCodeBytes)
+			tr.Note = clipRunes(tr.Note, maxPersistedSnippetRunes)
+			cp.StepTraces[i] = tr
+		}
+	}
+	if res.Groups != nil {
+		groups := res.Groups
+		if len(groups) > maxPersistedGroups {
+			groups = groups[:maxPersistedGroups]
+		}
+		cp.Groups = make([]GroupSummary, len(groups))
+		for i, g := range groups {
+			g.Field = clipRunes(g.Field, 64)
+			g.Key = clipRunes(g.Key, maxPersistedFieldRunes)
+			if len(g.Samples) > 3 {
+				g.Samples = g.Samples[:3]
+			}
+			samples := make([]string, len(g.Samples))
+			for j, sm := range g.Samples {
+				samples[j] = clipRunes(sm, maxPersistedFieldRunes)
+			}
+			g.Samples = samples
+			cp.Groups[i] = g
+		}
+	}
+	if res.Hits != nil {
+		hits := res.Hits
+		if len(hits) > maxPersistedHits {
+			hits = hits[:maxPersistedHits]
+		}
+		cp.Hits = make([]*SearchHit, len(hits))
+		for i, h := range hits {
+			cp.Hits[i] = persistedHit(h)
+		}
+	}
+	if res.Machines != nil {
+		machines := res.Machines
+		if len(machines) > maxPersistedMachines {
+			machines = machines[:maxPersistedMachines]
+		}
+		cp.Machines = make([]MachineRun, len(machines))
+		for i, m := range machines {
+			m.ID = clipRunes(m.ID, maxPersistedIDRunes)
+			m.Name = clipRunes(m.Name, maxPersistedFieldRunes)
+			m.Key = clipRunes(m.Key, maxPersistedFieldRunes)
+			m.Note = clipRunes(m.Note, maxPersistedSnippetRunes)
+			cp.Machines[i] = m
+		}
+	}
+	return &cp
+}
+
+func persistedSummary(s RunSummary) RunSummary {
+	s.Title = clipRunes(s.Title, maxPersistedFieldRunes)
+	s.Query = clipBytes(s.Query, maxPersistedQueryBytes)
+	s.RecipeID = clipRunes(s.RecipeID, 64)
+	s.Scope = clipRunes(s.Scope, 32)
+	s.Code = clipBytes(s.Code, maxPersistedCodeBytes)
+	return s
+}
+
+func persistedState(st *State) *State {
+	cp := *st
+	if st.LastRun != nil {
+		cp.LastRun = persistedResult(st.LastRun)
+	}
+	if st.History != nil {
+		history := st.History
+		if len(history) > maxHistory {
+			history = history[:maxHistory]
+		}
+		out := make([]RunSummary, len(history))
+		for i, s := range history {
+			out[i] = persistedSummary(s)
+		}
+		cp.History = out
+	}
+	return &cp
+}
+
+// marshalPersistedState serializes st within maxStateFileBytes, first with bounded metadata and then, if needed,
+// by progressively dropping the regenerable LastRun result while keeping recipes, settings and sources intact.
+func marshalPersistedState(st *State) ([]byte, error) {
+	candidates := []*State{persistedState(st)}
+	if st.LastRun != nil {
+		noHits := persistedState(st)
+		if noHits.LastRun != nil {
+			lr := *noHits.LastRun
+			lr.Hits = nil
+			lr.Groups = nil
+			noHits.LastRun = &lr
+			candidates = append(candidates, noHits)
+		}
+		noLast := persistedState(st)
+		noLast.LastRun = nil
+		candidates = append(candidates, noLast)
+	}
+	for _, cand := range candidates {
+		raw, err := json.MarshalIndent(cand, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(raw))+1 <= maxStateFileBytes {
+			return raw, nil
+		}
+	}
+	return nil, errFileTooLarge
 }
 
 func slugify(s string) string {
@@ -591,17 +829,23 @@ func (s *store) load() (*State, error) {
 }
 
 func (s *store) save(st *State) error {
-	raw, err := json.MarshalIndent(st, "", "  ")
+	raw, err := marshalPersistedState(st)
 	if err != nil {
 		return err
+	}
+	if int64(len(raw))+1 > maxStateFileBytes {
+		return errFileTooLarge
 	}
 	if s.dir == "" {
 		s.mem = raw
 		return nil
 	}
 	err = writeFileAtomic(s.path(), append(raw, '\n'), 0o600)
+	if err != nil {
+		return err
+	}
 	s.seen = s.stat()
-	return err
+	return nil
 }
 
 // locatorFile is where the extension the hub runs leaves its data directory for `search-as-code mcp` on the same computer.

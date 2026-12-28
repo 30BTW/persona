@@ -70,7 +70,7 @@ func TestAPIReportsStateLoadFailureAsServerError(t *testing.T) {
 
 func TestStoreStateFileRejectsOversizedFile(t *testing.T) {
 	dir := t.TempDir()
-	body := append([]byte(`{"default_scope":"all","recipes":[]}`), bytes.Repeat([]byte(" "), maxStateFileBytes)...)
+	body := append([]byte(`{"default_scope":"all","recipes":[]}`), bytes.Repeat([]byte(" "), int(maxStateFileBytes))...)
 	if err := os.WriteFile(filepath.Join(dir, stateFile), body, 0o600); err != nil {
 		t.Fatal(err)
 	}
