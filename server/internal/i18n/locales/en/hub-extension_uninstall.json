@@ -1,6 +1,8 @@
 {
   "not_found": "No such extension",
   "member_not_from_market": "Member “{name}” wasn’t installed from a marketplace. Remove it on the computer running the Persona server or in the admin page",
+  "hand_back_first": "“{id}” runs the sync now. Give the sync back to Persona first, then uninstall or replace it",
+  "owner_unknown": "Persona can’t tell who runs the sync right now, so “{id}” stays installed. Try again later",
   "none": "none",
   "list_separator": ", ",
   "partial": "Removal didn’t finish. Removed members: {removed}. Not removed: {failed}. The pack is still installed, so you can try again."

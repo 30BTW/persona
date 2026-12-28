@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/extensions/lark/syncstore"
@@ -63,13 +64,27 @@ func (h *switchHost) PushLocalized(func(i18n.Lang) map[string]any, string)      
 func (h *switchHost) IsMember() bool                                            { return false }
 func (h *switchHost) SyncSuccessor(context.Context) (larksync.Successor, error) { return h, nil }
 
+func (h *switchHost) VerifyToken(context.Context) error { return nil }
+
 // Every start and stop is another process of the extension's storage: the one before can no longer write.
-func (h *switchHost) Stop(ctx context.Context) (r syncstore.Records, err error) {
-	h.next, err = h.next.restart(ctx)
-	return h.next, err
+func (h *switchHost) Stop(ctx context.Context) (larksyncwire.SyncRecords, error) {
+	next, err := h.next.restart(ctx)
+	h.next = next
+	return pgWireRecords{next}, err
 }
-func (h *switchHost) Start(ctx context.Context) (syncstore.Records, error) { return h.Stop(ctx) }
-func (h *switchHost) Records(context.Context) (syncstore.Records, error)   { return h.next, nil }
+func (h *switchHost) Start(ctx context.Context) (larksyncwire.SyncRecords, error) {
+	return h.Stop(ctx)
+}
+func (h *switchHost) Records(context.Context) (larksyncwire.SyncRecords, error) {
+	return pgWireRecords{h.next}, nil
+}
+
+// pgWireRecords adapts the extension store's ext batch commit to the wire contract.
+type pgWireRecords struct{ *extensionRecords }
+
+func (w pgWireRecords) RecordsCommit(ctx context.Context, p wire.RecordsCommitParams) (wire.RecordsCommitResult, error) {
+	return w.extensionRecords.RecordsCommit(ctx, ext.RecordBatch{RequestID: p.RequestID, Guards: p.Guards, Ops: p.Ops})
+}
 
 // sums reads both sides' stores to the same kind of digest.
 type hubSaved struct {

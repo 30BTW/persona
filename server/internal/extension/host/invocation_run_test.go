@@ -34,7 +34,7 @@ func TestInvocationRunBindsInitializationAndExactTransportAttempt(t *testing.T) 
 		t.Fatal("initialization has no trusted run identity")
 	}
 	var callback string
-	if err := p.Call(ctx, "demo.ask", nil, &callback); err != nil || callback != first {
+	if err := p.Call(ctx, "demo.ask", nil, &callback); err != nil || callback != first || p.Run() != first {
 		t.Fatal("callback identity differs from its initialized transport", callback, err)
 	}
 	var ignored any

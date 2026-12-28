@@ -265,13 +265,16 @@ type Registry struct {
 	// shape alone never prove its source. The composition root owns the product-specific shape; nil keeps the
 	// generic gate for every package.
 	TriageRulesExempt func(m *Manifest, source Source, verifiedOfficial bool) bool
-	// HostManagedTool reports that the host composition owns a reserved mcp_tools
-	// name for extensionID (its definition and execution are offered through the
-	// host-managed seam). Such an extension may still declare the same name in its
-	// manifest for older managers that lack the host offer; the manager deduplicates
-	// the two declarations at listing. Any other extension remains refused by the
-	// exact-name and family reservations. Nil keeps the strict hub-ownership rule.
-	HostManagedTool func(extensionID, toolID string) bool
+	// HostClaim reports whether package m (with its install source and the market's
+	// verifiedOfficial signature) may declare contribution id under point even though
+	// the hub reserves that id, because the composition has a host-managed offer or a
+	// verified successor for the slot. The composition owns the product-specific rule;
+	// the manifest id alone never proves the source. Nil keeps the strict hub-ownership
+	// rule for every point.
+	HostClaim func(m *Manifest, source Source, verifiedOfficial bool, point, id string) bool
+	// MayRemove says why the installed extension id may not leave now, nil when it may: asked before it is uninstalled,
+	// whether its data stays or not, and before an upgrade or a rollback gives its slot another id. Nil: any may.
+	MayRemove func(ctx context.Context, id string) error
 
 	operationMu sync.Mutex // serializes package/record changes, including plan recovery and cleanup
 	planProblem error      // while a commit confirmation or package recovery is unresolved, no new writes; wait for a reload
@@ -419,7 +422,7 @@ func (r *Registry) addBuiltin(m *Manifest, dir string, enabled bool, translation
 	}
 	var disabled []string
 	if standard {
-		if err := r.conflicts(m); err != nil {
+		if err := r.conflictsBuiltin(m); err != nil {
 			return err
 		}
 		disabled = m.StartsOff(nil, nil)

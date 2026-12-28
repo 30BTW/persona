@@ -192,6 +192,42 @@ func identityFixture(t *testing.T, permissionFree bool, signed ...bool) (*Regist
 	return reg, store, preview
 }
 
+// Another id for the slot takes the extension away as an uninstall does, so the host is asked about both ways.
+func TestARenameAsksWhetherTheOldIDMayGo(t *testing.T) {
+	r, _, preview := identityFixture(t, true)
+	stays := errors.New("it stays")
+	var asked []string
+	refuse := true
+	r.MayRemove = func(_ context.Context, id string) error {
+		if asked = append(asked, id); refuse {
+			return stays
+		}
+		return nil
+	}
+	pv, err := preview("new-example", "old-example", "example-market")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.UpgradePlan(t.Context(), "old-example", pv.ID, pv.Digest, nil, "test"); !errors.Is(err, stays) || r.GetExact("old-example") == nil || r.GetExact("new-example") != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	refuse = false
+	if _, err := r.UpgradePlan(t.Context(), "old-example", pv.ID, pv.Digest, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	refuse = true
+	if _, err := r.Rollback(t.Context(), "new-example", "test"); !errors.Is(err, stays) || r.GetExact("new-example") == nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if want := []string{"old-example", "old-example", "new-example"}; !reflect.DeepEqual(asked, want) {
+		t.Fatalf("asked about %v, want %v", asked, want)
+	}
+	refuse = false
+	if _, err := r.Rollback(t.Context(), "new-example", "test"); err != nil || r.GetExact("old-example") == nil {
+		t.Fatalf("rollback: %v", err)
+	}
+}
+
 func TestIdentityRenameExplicitConfirmation(t *testing.T) {
 	for _, free := range []bool{false, true} {
 		t.Run(fmt.Sprint(free), func(t *testing.T) {

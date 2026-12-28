@@ -106,7 +106,7 @@ func (h *Manager) ownerRecordPage(w http.ResponseWriter, r *http.Request) {
 	collection, limit := extension.RecordCollection(q.Get("collection")), ownerRecordPage
 	after, err := extension.RecordSequence(0), error(nil)
 	if q.Has("after") {
-		after, err = parseRecordWireSequence(q.Get("after"))
+		after, err = storage.ParseRecordWireSequence(q.Get("after"))
 	}
 	if err == nil && q.Has("limit") {
 		limit, err = strconv.Atoi(q.Get("limit"))

@@ -53,6 +53,7 @@ type Preview struct {
 	replaces              string    // source declaration pinned at preview
 	previous              *Manifest // immutable consent baseline captured when the preview was staged
 	source                Source
+	official              bool // the market signed this package with an official key
 	marketSpec, marketKey string
 	builtinHandoff        bool
 	marketRebind          bool         // same-version upgrade rebinding a non-market install to a market
@@ -282,7 +283,7 @@ func (r *Registry) preview(ctx context.Context, src Source, upgrade string, stag
 func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, renameFrom string, verifiedOfficial bool, stage func(dir string) (string, error), candidates ...*Manifest) (*Preview, error) {
 	upgrade = r.CanonicalID(upgrade)
 	r.expire()
-	pv := &Preview{ID: newID(), source: src, ExpiresAt: r.now().Add(previewFor)}
+	pv := &Preview{ID: newID(), source: src, official: verifiedOfficial, ExpiresAt: r.now().Add(previewFor)}
 	var m *Manifest
 	var err error
 	if src.Kind == "remote" {
@@ -427,7 +428,7 @@ func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, ren
 		candidates = joint
 	}
 	candidates = previewCandidates(m, candidates)
-	if err := r.conflictsCandidates(m, candidates); err != nil {
+	if err := r.conflictsCandidates(m, candidates, src, verifiedOfficial); err != nil {
 		return fail(err)
 	}
 	if err := r.checkDependencyGraph(candidates...); err != nil {
@@ -550,12 +551,47 @@ func checkProgram(root, at, cmd string) error {
 	return nil
 }
 
-// conflicts says which contribution of m another plugin or the hub has already. Called with r.mu held.
+// conflicts says which contribution of m another plugin or the hub has already. Called with r.mu held. Provenance comes
+// from the installed row when the package is an upgrade, settings change or rollback; a new package passes its preview
+// source through conflictsCandidates.
 func (r *Registry) conflicts(m *Manifest) error {
-	return r.conflictsCandidates(m, nil)
+	source, official := r.provenance(m.ID)
+	return r.conflictsCandidates(m, nil, source, official)
 }
 
-func (r *Registry) conflictsCandidates(m *Manifest, candidates []*Manifest) error {
+// conflictsBuiltin checks a package compiled into personad, whose provenance is the built-in build.
+func (r *Registry) conflictsBuiltin(m *Manifest) error {
+	return r.conflictsCandidates(m, nil, Source{Kind: SourceBuiltin}, true)
+}
+
+// provenance is the source a conflict check uses for an installed or upgrading extension.
+func (r *Registry) provenance(id string) (Source, bool) {
+	return ProvenanceOf(r.extensions[id])
+}
+
+// ProvenanceOf is the install source and official-signature provenance of an installed extension, for host rules
+// that must tell a verified package from a same-id local one.
+func ProvenanceOf(p *Extension) (Source, bool) {
+	if p == nil {
+		return Source{}, false
+	}
+	row := p.Record
+	switch row.Source {
+	case SourceBuiltin:
+		return Source{Kind: SourceBuiltin}, true
+	case SourceInstalled:
+		if market := FromMarket(row.Origin); market != "" {
+			official := market == officialMarketID() || row.MarketKey == Official.SigningKey ||
+				slices.Contains(Official.PreviousSigningKeys, row.MarketKey)
+			return Source{Kind: "market", Path: market}, official
+		}
+		return Source{Kind: "installed", Path: row.Origin}, false
+	default:
+		return Source{Kind: row.Source}, false
+	}
+}
+
+func (r *Registry) conflictsCandidates(m *Manifest, candidates []*Manifest, source Source, official bool) error {
 	if hold := r.moduleHolds[m.ID]; hold.off || hold.builtin != nil {
 		return ErrIdentity
 	}
@@ -570,9 +606,9 @@ func (r *Registry) conflictsCandidates(m *Manifest, candidates []*Manifest) erro
 	for point, ids := range m.Contributions() {
 		for _, id := range ids {
 			if who, ok := r.reserved[point][id]; ok {
-				// The host-managed implementation owner may carry the declaration for
-				// older managers; extmgr deduplicates it against the host offer.
-				if point != "mcp_tools" || !r.hostManagedTool(m.ID, id) {
+				// The composition's verified successor or host-managed offer may carry the
+				// reserved declaration; extmgr deduplicates the host-managed tool at listing.
+				if !r.hostClaims(m, source, official, point, id) {
 					errs = append(errs, fmt.Errorf("%s 里的 %q 已经是 %s 的", point, id, who))
 				}
 			}
@@ -602,7 +638,7 @@ func (r *Registry) conflictsCandidates(m *Manifest, candidates []*Manifest) erro
 	if err := checkRepositoryHostClash(m, saved(m.ID), held); err != nil {
 		errs = append(errs, err)
 	}
-	errs = append(errs, r.mcpToolFamilyClashes(m)...)
+	errs = append(errs, r.mcpToolFamilyClashes(m, source, official)...)
 	return errors.Join(errs...)
 }
 

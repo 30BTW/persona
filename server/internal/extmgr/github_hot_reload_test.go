@@ -70,7 +70,7 @@ func TestGitHubModuleJoinsWatcherBeforeRapidReenable(t *testing.T) {
 		requested := make(chan struct{})
 		go func() {
 			close(requested)
-			if err := h.addExtensionConnector(t.Context(), next, false); err != nil {
+			if err := h.addExtensionConnector(t.Context(), "", next, false); err != nil {
 				t.Error(err)
 			}
 			close(reenabled)
@@ -114,7 +114,7 @@ func TestGitHubModuleLeavesInstalledConnectorInPlace(t *testing.T) {
 			thirdParty := proc.New(proc.Config{ID: id, Name: "GitHub extension", Manifest: connector.Manifest{
 				Capabilities: []connector.Capability{connector.CapStatus}, Hosts: []string{"github.com"},
 			}})
-			if err := h.addExtensionConnector(h.ctx, thirdParty, false); err != nil {
+			if err := h.addExtensionConnector(h.ctx, "", thirdParty, false); err != nil {
 				t.Fatal(err)
 			}
 			for _, choice := range []moduleswitch.Set{off, on, off} {

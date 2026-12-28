@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/extensions/lark/syncstore"
@@ -20,16 +22,23 @@ import (
 // error before the new owner is saved leaves the old one at work. After that the sync rests until somebody asks for either
 // again, and both can be asked again at any time.
 
-// Successor is the one extension that may take the sync over. The host answers for it: the program is the one released
-// with Persona to replace this module, and it holds the primary app's secret, as the provider of its tokens.
-type Successor interface {
-	// Stop ends the extension's process, gives the connector back to the hub, and returns the extension's storage. From
-	// then on only the caller can write there, also if a process should still be about.
-	Stop(ctx context.Context) (syncstore.Records, error)
-	// Start starts the extension with the connector as its own, and returns its storage beside it.
-	Start(ctx context.Context) (syncstore.Records, error)
-	// Records is the storage beside the running extension, for the accounts the hub writes there.
-	Records(ctx context.Context) (syncstore.Records, error)
+// Successor is the host's verified implementation of the extension side of the handover; its records use the pure
+// wire contract, which newSyncStore adapts to the extension's ext.RecordBatch surface.
+type Successor = larksyncwire.SyncSuccessor
+
+// syncRecords adapts the host's wire records to syncstore.Records (the SDK ext batch shape).
+type syncRecords struct {
+	larksyncwire.SyncRecords
+}
+
+func (r syncRecords) RecordsCommit(ctx context.Context, batch ext.RecordBatch) (wire.RecordsCommitResult, error) {
+	return r.SyncRecords.RecordsCommit(ctx, wire.RecordsCommitParams{
+		RequestID: batch.RequestID, Guards: batch.Guards, Ops: batch.Ops,
+	})
+}
+
+func newSyncStore(records larksyncwire.SyncRecords, clock func() time.Time) *syncstore.Store {
+	return syncstore.New(syncRecords{records}, clock)
 }
 
 // successorHost is a Host that has a verified successor. Any other keeps the sync here.
@@ -38,7 +47,7 @@ type successorHost interface {
 }
 
 var (
-	errNoSuccessor = errors.New("lark sync: no verified extension can take it over")
+	errNoSuccessor = larksyncwire.ErrNoSuccessor
 	errOtherApp    = errors.New("lark sync: an account reads through a sync app of its own, whose secret the extension does not have")
 	errChanged     = errors.New("lark sync: the copy differs from its source")
 )
@@ -96,6 +105,13 @@ func (s *Service) HandOver(ctx context.Context) error {
 	} else if app.Tokens == nil {
 		return fmt.Errorf("%w: the app's secret is still here", errNoSuccessor)
 	}
+	if held.Owner == larksyncwire.OwnerBuiltin {
+		// The token source can stop working after it was chosen (network or grants changed). Try a real exchange once
+		// more before moving anything; on failure nothing below runs and the built-in sync goes on.
+		if err := next.VerifyToken(ctx); err != nil {
+			return err
+		}
+	}
 	release, err := s.holdRuns()
 	if err != nil {
 		return err
@@ -120,7 +136,7 @@ func (s *Service) HandOver(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	theirs := syncstore.New(records, s.clock)
+	theirs := newSyncStore(records, s.clock)
 	if err := s.tellMessages(ctx, theirs, held); err != nil {
 		return err
 	}
@@ -132,7 +148,7 @@ func (s *Service) copyOver(ctx context.Context, next Successor, store larksyncwi
 	if err != nil {
 		return now, err
 	}
-	theirs := syncstore.New(records, s.clock)
+	theirs := newSyncStore(records, s.clock)
 	if err := theirs.Fill(ctx, func(to syncstore.Saved) error { return store.ReadLarkSync(ctx, fromHub{to}) }); err != nil {
 		return now, err
 	}
@@ -182,17 +198,29 @@ func (s *Service) accountsFor(ctx context.Context, st *syncState, theirs []syncs
 }
 
 // TakeBack brings the sync back from the extension, whose process and permission to write end first. Until the tables and
-// the owner are saved together the sync stays with the extension, which rests.
+// the owner are saved together the sync stays with the extension.
 func (s *Service) TakeBack(ctx context.Context) error {
 	next, store, held, err := s.successor(ctx)
 	if err != nil || held.Owner != larksyncwire.OwnerExtension {
 		return err
 	}
+	if err := s.copyBack(ctx, next, store, held); err != nil {
+		// The extension still has the sync, and still trades the app's tokens.
+		_, startErr := next.Start(context.WithoutCancel(ctx))
+		return errors.Join(err, startErr)
+	}
+	s.host.Logf("lark sync: back from the extension")
+	// It still trades the app's tokens, and without accounts it reads nothing.
+	_, err = next.Start(ctx)
+	return err
+}
+
+func (s *Service) copyBack(ctx context.Context, next Successor, store larksyncwire.SwitchStore, held larksyncwire.Tenure) error {
 	records, err := next.Stop(ctx)
 	if err != nil {
 		return err
 	}
-	theirs := syncstore.New(records, s.clock)
+	theirs := newSyncStore(records, s.clock)
 	accounts, err := theirs.Accounts(ctx)
 	if err != nil {
 		return err
@@ -207,12 +235,7 @@ func (s *Service) TakeBack(ctx context.Context) error {
 	if err := theirs.Read(ctx, &kept); err != nil {
 		return err
 	}
-	if _, err := store.TakeBackLarkSync(ctx, held, func(to larksyncwire.Saved) error { return theirs.Read(ctx, toHub{to}) }, fromHub{&sameAs{want: &kept}}); err != nil {
-		return err
-	}
-	s.host.Logf("lark sync: back from the extension")
-	// It still trades the app's tokens, and without accounts it reads nothing.
-	_, err = next.Start(ctx)
+	_, err = store.TakeBackLarkSync(ctx, held, func(to larksyncwire.Saved) error { return theirs.Read(ctx, toHub{to}) }, fromHub{&sameAs{want: &kept}})
 	return err
 }
 
@@ -228,7 +251,7 @@ func (s *Service) attend(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	theirs := syncstore.New(records, s.clock)
+	theirs := newSyncStore(records, s.clock)
 	accounts, err := theirs.Accounts(ctx)
 	if err != nil || len(accounts) == 0 {
 		return err

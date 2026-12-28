@@ -1,6 +1,8 @@
 {
   "not_found": "没有这个扩展",
   "member_not_from_market": "成员「{name}」不是从市场安装的，请在运行 Persona 服务器的电脑上或管理界面卸载",
+  "hand_back_first": "同步现在由「{id}」负责。请先把同步交还给 Persona，再卸载或更换它",
+  "owner_unknown": "现在读不到同步由谁负责，「{id}」先保留。请稍后再试",
   "none": "无",
   "list_separator": "、",
   "partial": "卸载未完成。已卸载成员：{removed}；未卸载：{failed}。合集仍保留，可以重试。"

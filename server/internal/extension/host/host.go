@@ -402,6 +402,16 @@ func (p *Proc) Generation() uint64 {
 	return p.generation
 }
 
+// Run is the identity InvocationRun has in the active initialized run's callbacks, "" while none is ready.
+func (p *Proc) Run() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.sess == nil || !p.ready {
+		return ""
+	}
+	return p.sess.run
+}
+
 // Spec is what the plugin runs as.
 func (p *Proc) Spec() Spec { return p.spec }
 

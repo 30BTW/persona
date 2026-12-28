@@ -250,6 +250,11 @@ func (r *Registry) commitPlan(ctx context.Context, id, previewID, digest string,
 				return nil, nil, &PlanError{"校验", errors.New("预览后远端清单变了，请重新预览")}
 			}
 		}
+		if plan.old != nil && plan.old.Record.ID != plan.row.ID {
+			if err = r.mayRemove(ctx, plan.old.Record.ID); err != nil {
+				return nil, nil, err
+			}
+		}
 		if plan.row.Enabled {
 			if err = r.canEnable(ctx, plan.row, plan.preview.Manifest); err != nil {
 				return nil, nil, &PlanError{"校验", err}
@@ -703,13 +708,13 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		if err := checkRepositoryHostClash(m, combined[m.ID].Record.Config, held); err != nil {
 			return nil, err
 		}
-		if errs := r.mcpToolFamilyClashes(m); len(errs) > 0 {
+		if errs := r.mcpToolFamilyClashes(m, plan.preview.source, plan.preview.official); len(errs) > 0 {
 			return nil, errors.Join(errs...)
 		}
 		for point, ids := range m.Contributions() {
 			for _, cid := range ids {
 				if owner := r.reserved[point][cid]; owner != "" {
-					if point != "mcp_tools" || !r.hostManagedTool(m.ID, cid) {
+					if !r.hostClaims(m, plan.preview.source, plan.preview.official, point, cid) {
 						return nil, fmt.Errorf("%s 的 %s 已由 %s 使用", point, cid, owner)
 					}
 				}

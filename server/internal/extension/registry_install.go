@@ -189,6 +189,11 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 	if m.ID != previousID || m.Version != prev {
 		return nil, ErrIdentity
 	}
+	if previousID != id {
+		if err := r.mayRemove(ctx, id); err != nil {
+			return nil, err
+		}
+	}
 	sealed, err := verifyWebPackage(ctx, m, previousDir, r.platform)
 	if err != nil {
 		return nil, err
@@ -288,6 +293,13 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 	return p, nil
 }
 
+func (r *Registry) mayRemove(ctx context.Context, id string) error {
+	if r.MayRemove == nil {
+		return nil
+	}
+	return r.MayRemove(ctx, id)
+}
+
 // Uninstall removes an installed plugin: its row and secrets, its packages and (unless keepData) its data.
 func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, actor string) error {
 	unlock, err := r.beginOperation()
@@ -316,6 +328,9 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 	id = old.Record.ID
 	if keepData && errors.Is(old.problemErr, ErrIdentity) {
 		return ErrIdentity
+	}
+	if err := r.mayRemove(ctx, id); err != nil {
+		return err
 	}
 	mutation := r.settingsWrite(id)
 	defer mutation.finish()

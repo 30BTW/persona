@@ -527,3 +527,14 @@ shared bot handler's event switch is listed too. The test reads all of `server/i
 A new manager file fails it by name, by import or by declaration, including the types in its signatures and fields, so
 renaming a file does not hide it. A migration that creates a Lark table also needs an owner.
 Update the tables in the same PR that moves or removes a source. Check both old and new paths before transferring state.
+
+## Successor wiring entries
+
+The verified-successor source rule, owner-gated connector registration and pre-handover token check added for the
+sync handover; the candidate stays unregistered in production.
+
+| Step | File | Entries | Responsibility and handoff |
+| --- | --- | --- | --- |
+| B-L05 | extmgr/larksync_host.go | larkSyncHost.SyncSuccessor, Manager.successorRule, wireSuccessor.VerifyToken, wireSuccessor.Stop, wireSuccessor.Start, wireSuccessor.Records, Manager.savedSyncOwner, syncRuntime.Record, syncRuntime.Proc, syncRuntime.Apply, syncRuntime.StopRuntime, syncRuntime.Backend, syncRuntime.VerifyToken, Manager.stopSyncSuccessor | Answer the sync service's successor port through the normal runtime, storage run and connector paths; the rule only reads the saved owner and verified source. |
+| B-L13 | all/lark.go | botport.Provider.SyncSuccessor, larksyncwire.SyncSuccessorDecl.Capability, larksyncwire.SyncSuccessorDecl.ExtensionID, larksyncwire.SyncSuccessorDecl.ConnectorID, larksyncwire.SuccessorExtensionID, larksyncwire.SuccessorConnectorID, larkext.Program | Declare the successor extension and connector once, from the Lark module composition. |
+| B-L03 | larksync/service_switch.go | syncRecords.RecordsCommit | Adapt the host wire records to the extension store's commit batch during the handover copy. |
