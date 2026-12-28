@@ -9,7 +9,10 @@
 package serve
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -422,10 +425,10 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		if p.RequestID == "" {
+		if strings.TrimSpace(p.RequestID) == "" {
 			return nil, errors.New("recall.do without a request_id")
 		}
-		return s.recallOnce.doContextKeep(ctx, p.RequestID, func() (wire.ConnectorRecallDoResult, error) {
+		return s.recallOnce.doContextKeepFingerprint(ctx, p.RequestID, recallFingerprint(p.Action, p.MessageRef, p.Target), func() (wire.ConnectorRecallDoResult, error) {
 			return recallDo(ctx, recall, p), nil
 		}, cacheRecallResult)
 	case MActions:
@@ -581,10 +584,10 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		if p.RequestID == "" {
+		if strings.TrimSpace(p.RequestID) == "" {
 			return nil, errors.New("actions.do without a request_id")
 		}
-		return s.once.doContext(ctx, p.RequestID, func() (CallResult, error) {
+		return s.once.doContextFingerprint(ctx, p.RequestID, actionFingerprint(p.Name, p.Args), func() (CallResult, error) {
 			out, err := a.Do(ctx, p.Name, p.Args)
 			return CallResult{Text: out.Text, MessageRef: out.MessageRef}, err
 		})
@@ -710,9 +713,10 @@ type writes[T any] struct {
 }
 
 type write[T any] struct {
-	done chan struct{}
-	res  T
-	err  error
+	fingerprint string
+	done        chan struct{}
+	res         T
+	err         error
 }
 
 func (w *writes[T]) do(id string, run func() (T, error)) (T, error) {
@@ -720,15 +724,30 @@ func (w *writes[T]) do(id string, run func() (T, error)) (T, error) {
 }
 
 func (w *writes[T]) doContext(ctx context.Context, id string, run func() (T, error)) (T, error) {
-	return w.doContextKeep(ctx, id, run, func(T, error) bool { return true })
+	return w.doContextKeepFingerprint(ctx, id, "", run, func(T, error) bool { return true })
+}
+
+func (w *writes[T]) doContextFingerprint(ctx context.Context, id, fingerprint string, run func() (T, error)) (T, error) {
+	return w.doContextKeepFingerprint(ctx, id, fingerprint, run, func(T, error) bool { return true })
 }
 
 // doContextKeep also chooses whether a completed result enters the replay cache. Concurrent callers still share the
 // running operation; a result that is not kept can be tried again under the same id after it finishes.
 func (w *writes[T]) doContextKeep(ctx context.Context, id string, run func() (T, error), keep func(T, error) bool) (T, error) {
+	return w.doContextKeepFingerprint(ctx, id, "", run, keep)
+}
+
+func (w *writes[T]) doContextKeepFingerprint(ctx context.Context, id, fingerprint string, run func() (T, error), keep func(T, error) bool) (T, error) {
 	var zero T
+	if strings.TrimSpace(id) == "" {
+		return zero, ext.Unsupported("request_id required")
+	}
 	w.mu.Lock()
 	if prev, ok := w.running[id]; ok {
+		if prev.fingerprint != fingerprint {
+			w.mu.Unlock()
+			return zero, &ext.Error{Code: "conflict", Message: "request_id already used with a different action or arguments"}
+		}
 		w.mu.Unlock()
 		select {
 		case <-prev.done:
@@ -738,6 +757,10 @@ func (w *writes[T]) doContextKeep(ctx context.Context, id string, run func() (T,
 		}
 	}
 	if prev, ok := w.done[id]; ok {
+		if prev.fingerprint != fingerprint {
+			w.mu.Unlock()
+			return zero, &ext.Error{Code: "conflict", Message: "request_id already used with a different action or arguments"}
+		}
 		for i, cached := range w.order {
 			if cached == id {
 				copy(w.order[i:], w.order[i+1:])
@@ -751,13 +774,31 @@ func (w *writes[T]) doContextKeep(ctx context.Context, id string, run func() (T,
 	if w.running == nil {
 		w.running = map[string]*write[T]{}
 	}
-	cur := &write[T]{done: make(chan struct{})}
+	cur := &write[T]{fingerprint: fingerprint, done: make(chan struct{})}
 	w.running[id] = cur
 	w.mu.Unlock()
+
+	finished := false
+	defer func() {
+		if finished {
+			return
+		}
+		w.mu.Lock()
+		if w.running[id] == cur {
+			delete(w.running, id)
+		}
+		cur.err = errors.New("write aborted")
+		close(cur.done)
+		w.mu.Unlock()
+	}()
+
 	res, err := run()
+	finished = true
 	w.mu.Lock()
 	cur.res, cur.err = res, err
-	delete(w.running, id)
+	if w.running[id] == cur {
+		delete(w.running, id)
+	}
 	if keep(res, err) {
 		if w.done == nil {
 			w.done = map[string]*write[T]{}
@@ -768,11 +809,53 @@ func (w *writes[T]) doContextKeep(ctx context.Context, id string, run func() (T,
 			delete(w.done, w.order[0])
 			w.order[0] = ""
 			w.order = w.order[1:]
+			if cap(w.order) > doneMost*2 && len(w.order) <= doneMost {
+				w.order = append([]string(nil), w.order...)
+			}
 		}
 	}
 	close(cur.done)
 	w.mu.Unlock()
 	return res, err
+}
+
+func actionFingerprint(name string, args json.RawMessage) string {
+	return writeFingerprint("action", name, canonicalJSON(args))
+}
+
+func recallFingerprint(action, messageRef string, target map[string]json.RawMessage) string {
+	raw, _ := json.Marshal(target)
+	return writeFingerprint("recall", action, messageRef, canonicalJSON(raw))
+}
+
+func canonicalJSON(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return string(trimmed)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return string(trimmed)
+	}
+	canon, err := json.Marshal(v)
+	if err != nil {
+		return string(trimmed)
+	}
+	return string(canon)
+}
+
+func writeFingerprint(parts ...string) string {
+	h := sha256.New()
+	for _, p := range parts {
+		_, _ = fmt.Fprintf(h, "%d:%s|", len(p), p)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // ManifestOf is c's manifest on the wire.
