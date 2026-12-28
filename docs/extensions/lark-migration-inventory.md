@@ -125,7 +125,7 @@ Many of these files also serve other channels. The step covers only their Lark p
 | A-L02 | Command classification | extmgr/assistant_gate_rules.go, extmgr/extension_assistant.go, extmgr/serve.go | Collect the command rules from the running extensions and hand them to the assistant's computer. |
 | B-L13 | Provider activation | extmgr/connectors_migrate.go, extmgr/connectors_list.go, extmgr/extension_api.go, extmgr/extensions.go, extmgr/extension_ui.go, extmgr/inbox_read.go, extmgr/sourcesubs/builtin.go, extmgr/integration_reads.go | Let an extension take over the old ID, and give it back. See [Takeover of the old ID](#takeover-of-the-old-id). |
 | ROOT | Root package direction | extmgr/collab_lark.go, extmgr/collab_lark_consent.go, extmgr/collab_lark_delivery.go | Round tables started from a group. |
-| LARKX | larkx direction | extmgr/larkxdm/receive.go, extmgr/larkxdm/rules.go, extmgr/larkxdm/service.go, extmgr/larkxdm/workspace.go, extmgr/guestdm/port.go, extmgr/assistant_apps.go, extmgr/channels_extension.go, extmgr/workspace_bind.go | Admit private-message guests and connect them to the manager. |
+| LARKX | larkx direction | extmgr/larkxdm/receive.go, extmgr/larkxdm/rules.go, extmgr/larkxdm/service.go, extmgr/larkxdm/workspace.go, extmgr/guestdm/port.go, extmgr/channels_extension.go, extmgr/workspace_bind.go | Admit private-message guests and connect them to the manager. |
 
 | Step | Site | Entries | Single active path |
 | --- | --- | --- | --- |

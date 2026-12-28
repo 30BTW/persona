@@ -32,7 +32,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
-	"github.com/nwverse/persona/server/internal/extmgr/guestdm"
 	"github.com/nwverse/persona/server/internal/extmgr/mailhost"
 	"github.com/nwverse/persona/server/internal/extmgr/memoryhost"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
@@ -909,14 +908,12 @@ func (ps *extensions) changed(c extension.Change) {
 	}
 	ps.memoryHost().ConfigChanged(c)
 	if ps.h != nil {
-		ps.h.guestDM.CancelWorkspace(c.ID)
+		changedIDs := []string{c.ID}
 		if c.Old != nil && c.Old.Record.ID != c.ID {
-			ps.h.guestDM.CancelWorkspace(c.Old.Record.ID)
+			changedIDs = append(changedIDs, c.Old.Record.ID)
 		}
-		if c.ID == guestdm.Channel || c.ID == guestdm.WorkspaceProviderID ||
-			(c.Old != nil && (c.Old.Record.ID == guestdm.Channel || c.Old.Record.ID == guestdm.WorkspaceProviderID)) {
-			// Off the registry change path: the assistant rechecks revisions and stops native guest processes.
-			go ps.h.notifyLarkxWorkspaceRevoked()
+		if ps.h.guestDM.CancelWorkspace(changedIDs...) {
+			go guestHost{h: ps.h}.NotifyWorkspaceRevoked(context.Background())
 		}
 		prune := c.Old != nil && c.Old.Full != nil && len(c.Old.Full.WebBundleItems()) != 0
 		if c.Kind == "enabled" && !prune {
