@@ -201,7 +201,11 @@ func StaticReadRequest(args []string) bool {
 					i++
 					val = args[i]
 				}
-				if strings.HasPrefix(val, "@") {
+				if key == "--url-query" {
+					if urlQueryReadsFile(val) {
+						return false
+					}
+				} else if strings.HasPrefix(val, "@") {
 					return false
 				}
 			default:
@@ -234,4 +238,17 @@ func StaticReadRequest(args []string) bool {
 		}
 	}
 	return true
+}
+
+// urlQueryReadsFile reports whether a curl --url-query argument reads a local
+// file (@file, +@file, name@file, or +name@file). Literal assignments (=val and
+// name=val, including values containing '@' such as email addresses) return false.
+func urlQueryReadsFile(val string) bool {
+	v := strings.TrimPrefix(val, "+")
+	at := strings.IndexByte(v, '@')
+	if at < 0 {
+		return false
+	}
+	eq := strings.IndexByte(v, '=')
+	return eq < 0 || at < eq
 }
