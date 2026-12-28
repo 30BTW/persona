@@ -655,18 +655,60 @@ export async function prunePendingWidgetTogglesForHub(
   } catch (_) {}
 }
 
+let activeWidgetTodoToggleDrain: Promise<number> | null = null;
+
 /**
  * Reconciles interactive todo completion toggles queued from `TodosInteractiveWidget`:
- * - Strictly scopes execution to `(model.profile.id, model.profile.manager, model.demo)`.
+ * - Serializes overlapping drains so foreground/reconnect triggers never duplicate Hub mutations.
+ * - Strictly scopes execution to `(model.profile.id, model.profile.manager, model.demo, generation, scope)`
+ *   and re-checks scope before each toggle so mid-drain Hub/manager/demo switches never cross-dispatch.
  * - Expires entries older than 24h and drops entries for forgotten profiles or permanent 4xx errors.
  * - Preserves valid entries belonging to other paired Hubs until those Hubs become active.
  * - Retains retryable network/5xx errors in SQLite WAL for the next reconnect.
  */
-export async function drainPendingWidgetTodoToggles(
+export function drainPendingWidgetTodoToggles(
+  context: common.Context,
+  model: ClientModel
+): Promise<number> {
+  const prev = activeWidgetTodoToggleDrain;
+  const run = (async (): Promise<number> => {
+    if (prev) {
+      try {
+        await prev;
+      } catch (_) {}
+    }
+    return await runDrainPendingWidgetTodoToggles(context, model);
+  })();
+  activeWidgetTodoToggleDrain = run;
+  return run.finally(() => {
+    if (activeWidgetTodoToggleDrain === run) {
+      activeWidgetTodoToggleDrain = null;
+    }
+  });
+}
+
+async function runDrainPendingWidgetTodoToggles(
   context: common.Context,
   model: ClientModel
 ): Promise<number> {
   if (!model.ready || (!model.connected && !model.demo)) return 0;
+  const activeProfileId = model.profile?.id || '';
+  const activeManagerId = model.profile?.manager || '';
+  const activeDemo = model.demo;
+  const hasGen = typeof model.connectionGeneration === 'function';
+  const hasScope = typeof model.scope === 'function';
+  const hasOwns = typeof model.owns === 'function';
+  const generation = hasGen ? model.connectionGeneration() : -1;
+  const scope = hasScope ? model.scope() : '';
+  const stillSameScope = (): boolean => {
+    if (!model.ready || (!model.connected && !model.demo)) return false;
+    if ((model.profile?.id || '') !== activeProfileId) return false;
+    if ((model.profile?.manager || '') !== activeManagerId) return false;
+    if (model.demo !== activeDemo) return false;
+    if (hasOwns && hasGen && hasScope && !model.owns(generation, scope)) return false;
+    return true;
+  };
+
   let appliedCount = 0;
   let droppedCount = 0;
   try {
@@ -675,6 +717,7 @@ export async function drainPendingWidgetTodoToggles(
       WIDGET_STORE_PENDING_TOGGLES_KEY,
       WIDGET_PREFS_NAME
     );
+    if (!stillSameScope()) return 0;
     const pending = parsePendingTodoToggles(rawPending);
     if (pending.length === 0) return 0;
 
@@ -687,13 +730,11 @@ export async function drainPendingWidgetTodoToggles(
         }
       }
     }
-    const activeProfileId = model.profile?.id || '';
-    const activeManagerId = model.profile?.manager || '';
     const partitioned = partitionPendingTodoToggles(
       pending,
       activeProfileId,
       activeManagerId,
-      model.demo,
+      activeDemo,
       knownProfileIds,
       Date.now()
     );
@@ -701,50 +742,53 @@ export async function drainPendingWidgetTodoToggles(
 
     const resolvedByKey = new Map<string, ResolvedTodoToggle>();
     for (let i = 0; i < partitioned.toApply.length; i++) {
+      if (!stillSameScope()) break;
       const entry = partitioned.toApply[i];
       const status = await model.applyWidgetTodoToggle(entry.todoId, entry.done, entry.managerId);
       const entryKey = `${entry.profileId}\0${entry.managerId}\0${entry.demoMode ? '1' : '0'}\0${entry.todoId}`;
       if (status === 'applied') {
         appliedCount++;
         resolvedByKey.set(entryKey, { done: entry.done, queuedAt: entry.queuedAt });
-      } else if (status === 'drop') {
+      } else if (status === 'drop' && stillSameScope()) {
         droppedCount++;
         resolvedByKey.set(entryKey, { done: entry.done, queuedAt: entry.queuedAt });
       }
     }
 
-    // Re-read inside an atomic transaction so any NEW toggle clicked while network calls ran is preserved!
-    await widgetSharedStore.update<void>(
-      context,
-      [WIDGET_STORE_PENDING_TOGGLES_KEY],
-      (current: Record<string, string>): WidgetStoreMutation<void> => {
-        const latest = parsePendingTodoToggles(current[WIDGET_STORE_PENDING_TOGGLES_KEY] || '');
-        const latestPart = partitionPendingTodoToggles(
-          latest,
-          activeProfileId,
-          activeManagerId,
-          model.demo,
-          knownProfileIds,
-          Date.now()
-        );
-        const keptActive: WidgetPendingTodoToggle[] = [];
-        for (let i = 0; i < latestPart.toApply.length; i++) {
-          const e = latestPart.toApply[i];
-          const k = `${e.profileId}\0${e.managerId}\0${e.demoMode ? '1' : '0'}\0${e.todoId}`;
-          const resolved = resolvedByKey.get(k);
-          if (!resolved || e.done !== resolved.done || e.queuedAt > resolved.queuedAt) {
-            keptActive.push(e);
+    if (resolvedByKey.size > 0 || partitioned.droppedCount > 0) {
+      // Re-read inside an atomic transaction so any NEW toggle clicked while network calls ran is preserved!
+      await widgetSharedStore.update<void>(
+        context,
+        [WIDGET_STORE_PENDING_TOGGLES_KEY],
+        (current: Record<string, string>): WidgetStoreMutation<void> => {
+          const latest = parsePendingTodoToggles(current[WIDGET_STORE_PENDING_TOGGLES_KEY] || '');
+          const latestPart = partitionPendingTodoToggles(
+            latest,
+            activeProfileId,
+            activeManagerId,
+            activeDemo,
+            knownProfileIds,
+            Date.now()
+          );
+          const keptActive: WidgetPendingTodoToggle[] = [];
+          for (let i = 0; i < latestPart.toApply.length; i++) {
+            const e = latestPart.toApply[i];
+            const k = `${e.profileId}\0${e.managerId}\0${e.demoMode ? '1' : '0'}\0${e.todoId}`;
+            const resolved = resolvedByKey.get(k);
+            if (!resolved || e.done !== resolved.done || e.queuedAt > resolved.queuedAt) {
+              keptActive.push(e);
+            }
           }
-        }
-        const merged = latestPart.keepForOtherProfiles.concat(keptActive);
-        const writes: Record<string, string> = {};
-        writes[WIDGET_STORE_PENDING_TOGGLES_KEY] = serializePendingTodoToggles(merged);
-        return { writes: writes, result: undefined };
-      },
-      WIDGET_PREFS_NAME
-    );
+          const merged = latestPart.keepForOtherProfiles.concat(keptActive);
+          const writes: Record<string, string> = {};
+          writes[WIDGET_STORE_PENDING_TOGGLES_KEY] = serializePendingTodoToggles(merged);
+          return { writes: writes, result: undefined };
+        },
+        WIDGET_PREFS_NAME
+      );
+    }
 
-    if (appliedCount > 0 || droppedCount > 0) {
+    if ((appliedCount > 0 || droppedCount > 0) && stillSameScope()) {
       await refreshWidgetFromModelNow(context, model);
     }
   } catch (_) {}
