@@ -49,18 +49,27 @@ export struct AudioFileView {
   private tempFd: number = -1;
   private tempPath: string = '';
   private generation: number = 0;
+  private mounted: boolean = false;
+  private disposed: boolean = false;
 
   aboutToAppear(): void {
+    this.mounted = true;
+    this.disposed = false;
     void this.preparePlayer();
   }
 
   aboutToDisappear(): void {
+    this.mounted = false;
+    this.disposed = true;
     this.generation++;
+    this.loading = false;
+    this.failed = false;
     void this.teardownPlayer();
   }
 
   @Monitor('bytes', 'fileName')
   sourceChanged(): void {
+    if (!this.mounted || this.disposed) return;
     void this.preparePlayer();
   }
 
@@ -90,15 +99,26 @@ export struct AudioFileView {
     }
   }
 
+  private failPlayer(ticket: number): void {
+    if (this.disposed || ticket !== this.generation) return;
+    this.generation++;
+    this.loading = false;
+    this.failed = true;
+    void this.teardownPlayer();
+  }
+
   private async preparePlayer(): Promise<void> {
+    if (this.disposed) return;
     const ticket = ++this.generation;
+    const audioBytes = this.bytes;
+    const audioName = this.fileName;
     await this.teardownPlayer();
-    if (ticket !== this.generation) return;
+    if (this.disposed || ticket !== this.generation) return;
 
     this.loading = true;
     this.failed = false;
 
-    if (!this.bytes || this.bytes.byteLength === 0) {
+    if (!audioBytes || audioBytes.byteLength === 0) {
       this.loading = false;
       this.failed = true;
       return;
@@ -120,13 +140,14 @@ export struct AudioFileView {
       try { fileIo.mkdirSync(dirPath, true); } catch (_ignored) {}
     }
 
-    const filePath = dirPath + '/' + util.generateRandomUUID() + safeAudioExtension(this.fileName);
+    const filePath = dirPath + '/' + util.generateRandomUUID() + safeAudioExtension(audioName);
     let openedFd = -1;
     let avPlayer: media.AVPlayer | undefined = undefined;
+    let committedPlayer: media.AVPlayer | undefined = undefined;
     try {
       const writeFile = fileIo.openSync(filePath, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
       try {
-        fileIo.writeSync(writeFile.fd, this.bytes);
+        fileIo.writeSync(writeFile.fd, audioBytes);
       } finally {
         fileIo.closeSync(writeFile.fd);
       }
@@ -134,7 +155,7 @@ export struct AudioFileView {
       const readFile = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY);
       openedFd = readFile.fd;
 
-      if (ticket !== this.generation) {
+      if (this.disposed || ticket !== this.generation) {
         try { fileIo.closeSync(openedFd); } catch (_) {}
         try { fileIo.unlinkSync(filePath); } catch (_) {}
         return;
@@ -142,7 +163,7 @@ export struct AudioFileView {
 
       const boundPlayer = await media.createAVPlayer();
       avPlayer = boundPlayer;
-      if (ticket !== this.generation) {
+      if (this.disposed || ticket !== this.generation) {
         avPlayer = undefined;
         try { await boundPlayer.release(); } catch (_) {}
         try { fileIo.closeSync(openedFd); } catch (_) {}
@@ -151,13 +172,10 @@ export struct AudioFileView {
       }
 
       boundPlayer.on('stateChange', (state: media.AVPlayerState): void => {
-        if (ticket !== this.generation) return;
+        if (this.disposed || ticket !== this.generation) return;
         if (state === 'initialized') {
           void boundPlayer.prepare().catch((): void => {
-            if (ticket === this.generation) {
-              this.loading = false;
-              this.failed = true;
-            }
+            this.failPlayer(ticket);
           });
         } else if (state === 'prepared') {
           const durationMs = boundPlayer.duration;
@@ -174,47 +192,48 @@ export struct AudioFileView {
           this.positionSeconds = 0;
           try { boundPlayer.seek(0); } catch (_) {}
         } else if (state === 'error') {
-          this.loading = false;
-          this.failed = true;
-          this.playing = false;
+          this.failPlayer(ticket);
         }
       });
 
       boundPlayer.on('timeUpdate', (timeMs: number): void => {
-        if (ticket === this.generation && this.scrubSeconds < 0 && Number.isFinite(timeMs) && timeMs >= 0) {
+        if (!this.disposed && ticket === this.generation && this.scrubSeconds < 0 && Number.isFinite(timeMs) && timeMs >= 0) {
           this.positionSeconds = timeMs / 1000;
         }
       });
 
       boundPlayer.on('durationUpdate', (durationMs: number): void => {
-        if (ticket === this.generation && Number.isFinite(durationMs) && durationMs > 0) {
+        if (!this.disposed && ticket === this.generation && Number.isFinite(durationMs) && durationMs > 0) {
           this.durationSeconds = durationMs / 1000;
         }
       });
 
       boundPlayer.on('error', (): void => {
-        if (ticket === this.generation) {
-          this.loading = false;
-          this.failed = true;
-          this.playing = false;
-        }
+        this.failPlayer(ticket);
       });
 
-      boundPlayer.fdSrc = { fd: openedFd, offset: 0, length: this.bytes.byteLength };
       this.tempPath = filePath;
       this.tempFd = openedFd;
       this.player = boundPlayer;
+      committedPlayer = boundPlayer;
       avPlayer = undefined;
       openedFd = -1;
+      boundPlayer.fdSrc = { fd: this.tempFd, offset: 0, length: audioBytes.byteLength };
     } catch (_) {
-      if (avPlayer) {
-        try { await avPlayer.release(); } catch (_e0) {}
+      if (committedPlayer) {
+        if (this.player === committedPlayer) {
+          await this.teardownPlayer();
+        }
+      } else {
+        if (avPlayer) {
+          try { await avPlayer.release(); } catch (_e0) {}
+        }
+        if (openedFd >= 0) {
+          try { fileIo.closeSync(openedFd); } catch (_e) {}
+        }
+        try { fileIo.unlinkSync(filePath); } catch (_e2) {}
       }
-      if (openedFd >= 0) {
-        try { fileIo.closeSync(openedFd); } catch (_e) {}
-      }
-      try { fileIo.unlinkSync(filePath); } catch (_e2) {}
-      if (ticket === this.generation) {
+      if (!this.disposed && ticket === this.generation) {
         this.loading = false;
         this.failed = true;
       }
@@ -222,6 +241,7 @@ export struct AudioFileView {
   }
 
   private applySpeed(): void {
+    if (this.disposed || !this.ready) return;
     const rate = AUDIO_PLAYBACK_SPEEDS[this.speedIndex] ?? 1;
     try {
       this.player?.setSpeed(toPlaybackSpeed(rate));
@@ -229,18 +249,22 @@ export struct AudioFileView {
   }
 
   private togglePlayPause(): void {
+    if (this.disposed) return;
     const avPlayer = this.player;
     if (!avPlayer || !this.ready) return;
+    const ticket = this.generation;
     if (this.playing) {
       void avPlayer.pause().catch((): void => {});
     } else {
       void avPlayer.play().then((): void => {
+        if (this.disposed || ticket !== this.generation || this.player !== avPlayer || !this.ready) return;
         this.applySpeed();
       }).catch((): void => {});
     }
   }
 
   private seekToSeconds(targetSeconds: number): void {
+    if (this.disposed) return;
     const avPlayer = this.player;
     if (!avPlayer || !this.ready) return;
     const bounded = Math.max(0, Math.min(this.durationSeconds > 0 ? this.durationSeconds : targetSeconds, targetSeconds));
@@ -251,6 +275,7 @@ export struct AudioFileView {
   }
 
   private cycleSpeed(): void {
+    if (this.disposed) return;
     this.speedIndex = (this.speedIndex + 1) % AUDIO_PLAYBACK_SPEEDS.length;
     this.applySpeed();
   }
