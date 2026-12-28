@@ -9664,11 +9664,11 @@ struct Composer: View, Equatable {
     }
 
     private var contexts: Binding<[ContextRef]> {
-        Binding(get: { model.composerContexts[key] ?? [] }, set: { model.composerContexts[key] = $0.isEmpty ? nil : $0 })
+        Binding(get: { model.composerContexts[key] ?? [] }, set: { model.setComposerContexts($0, for: key) })
     }
 
     private var comments: Binding<[MessageComment]> {
-        Binding(get: { model.composerComments[key] ?? [] }, set: { model.composerComments[key] = $0.isEmpty ? nil : $0 })
+        Binding(get: { model.composerComments[key] ?? [] }, set: { model.setComposerComments($0, for: key) })
     }
 
     /// The notes over the box, the attachments and the box itself (`body` adds what happens around them). In a voice
@@ -10524,7 +10524,11 @@ struct Composer: View, Equatable {
     private func load(_ items: [PhotosPickerItem]) async {
         let movies = items.filter(PickedMovie.isVideo) // sent as files (VideoAttach.swift)
         if !movies.isEmpty { videos.start(movies, machine: key.machineRef, model: model) }
-        await MessagePhotos.load(items.filter { !PickedMovie.isVideo($0) }, model: model) { add($0) }
+        let currentLimits = limits
+        await MessagePhotos.loadEncoded(items.filter { !PickedMovie.isVideo($0) }, maxSide: CGFloat(currentLimits.maxSide), model: model) { original, encoded in
+            MessagePhotos.addPreencoded(encoded, original: original, to: &images, model: model, limits: currentLimits,
+                                        spill: MessagePhotos.spill(into: files, machine: key.machineRef, model: model, dest: uploadDest))
+        }
         picks = []
     }
 

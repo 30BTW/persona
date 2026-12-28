@@ -160,6 +160,29 @@ nonisolated struct RecordingDayMark: Codable, Sendable, Equatable {
     var label: String
 }
 
+/// Hot sync/upload cursor state stored in `sync-state.json` (~1–2 KB) alongside `day.json`.
+nonisolated struct RecordingDaySyncOverlay: Codable, Sendable, Equatable {
+    var baseHash: UInt64
+    var parts: [RecordingDayPart]
+    var problem: String?
+    var unsupportedUntilHello: Bool
+    var audioUploadedParts: [Int: [Int]]
+}
+
+/// One append-only transcript/position delta line in `transcripts.jsonl`.
+nonisolated struct RecordingDayTranscriptDelta: Codable, Sendable, Equatable {
+    var baseHash: UInt64
+    var chunks: [Chunk]
+
+    nonisolated struct Chunk: Codable, Sendable, Equatable {
+        var seq: Int
+        var state: RecordingDayChunk.State
+        var attempts: Int
+        var sentences: [RecordingSentence]?
+        var positions: [RecordingDayPosition]?
+    }
+}
+
 /// Everything the phone holds of one day recording (`day.json`).
 nonisolated struct RecordingDayRecord: Sendable, Equatable {
     var id: UUID
@@ -915,7 +938,19 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
     private var lastUse: [UUID: Int] = [:]
     private var uses = 0
     private var dirty: Set<UUID> = []
+    /// Days whose hot sync-state (`parts`, `problem`, `unsupportedUntilHello`, `audioUploadedParts`) awaits a
+    /// lightweight `sync-state.json` write (~1–2 KB) instead of rewriting the whole multi-MB `day.json`.
+    private var syncDirty: Set<UUID> = []
+    /// Days whose in-memory state differs from `day.json` only via durable overlays (`sync-state.json` / `transcripts.jsonl`)
+    /// and/or sidecar arrivals, waiting for delayed compaction (`arrivalWriteDelay`, background, or `flush`).
+    private var overlayPending: Set<UUID> = []
+    /// Days with structural edits not representable by hot overlays (erases, audio drops, etc.): must compact to `day.json`.
+    private var structuralDirty: Set<UUID> = []
+    /// FNV-1a 64-bit hash of the `day.json` bytes last read or written for each day: stamped onto overlays so a crash
+    /// between atomic `day.json` compaction and overlay deletion never replays stale overlays (immune to clock rollback).
+    private var dayHashes: [UUID: UInt64] = [:]
     private var writeScheduled = false
+    private var syncWriteScheduled = false
     private var arrivalWriteScheduled = false
     /// When a refused chunk or event last asked the watch to delete its day (`refuse`), per day.
     private var refusals: [UUID: Date] = [:]
@@ -939,6 +974,8 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
     /// MB of text, and fourteen are kept.
     private static let cacheLimit = 4
     private static let dayFile = "day.json"
+    private static let syncStateFile = "sync-state.json"
+    private static let transcriptsFile = "transcripts.jsonl"
     private static let eventsFile = "events.log"
     private static let erasesFile = "erases.json"
     private static let unreadableFile = "day-unreadable.json"
@@ -981,6 +1018,8 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
     func audioURL(_ id: UUID, seq: Int) -> URL { folder(id).appendingPathComponent(RecordingSegment.fileName(seq)) }
     private func sidecarURL(_ id: UUID, seq: Int) -> URL { folder(id).appendingPathComponent(String(format: "seg-%03d.json", seq)) }
     private func dayURL(_ id: UUID) -> URL { folder(id).appendingPathComponent(Self.dayFile) }
+    private func syncStateURL(_ id: UUID) -> URL { folder(id).appendingPathComponent(Self.syncStateFile) }
+    private func transcriptsURL(_ id: UUID) -> URL { folder(id).appendingPathComponent(Self.transcriptsFile) }
     private func eventsURL(_ id: UUID) -> URL { folder(id).appendingPathComponent(Self.eventsFile) }
     private func erasesURL(_ id: UUID) -> URL { folder(id).appendingPathComponent(Self.erasesFile) }
     private func journalURL(_ id: UUID) -> URL { folder(id).appendingPathComponent(Self.journalFile) }
@@ -1063,9 +1102,38 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
         await onQueue { self.write(id) }
     }
 
+    /// Persists hot sync/upload cursor state (`sync-state.json`, ~1–2 KB) without rewriting a multi-megabyte `day.json`
+    /// when `day.json` already exists and only hot sync/transcript deltas are pending. Falls back to full `day.json`
+    /// write before the first `day.json` exists or when structural edits are pending.
+    @discardableResult func flushSyncState(_ id: UUID) async -> Bool {
+        await onQueue { self.writeSyncStateIfPossible(id) }
+    }
+
     /// Writes every day changed since its last write (the app is about to be suspended).
     func flushAll() async {
         await onQueue { self.writeDirty() }
+    }
+
+    /// Synchronous flush for `willTerminateNotification`, where async tasks may not finish before process exit.
+    func flushAllSync() {
+        queue.sync { self.writeDirty() }
+    }
+
+    /// Reads the durable on-disk state of a day (`day.json` + matching `transcripts.jsonl` + matching `sync-state.json`)
+    /// without mutating files or in-memory state. Useful for crash-recovery verification in tests.
+    static func readDurableOnDisk(root: URL, id: UUID) -> RecordingDayRecord? {
+        let dir = root.appendingPathComponent(id.uuidString, isDirectory: true)
+        let dayURL = dir.appendingPathComponent(Self.dayFile)
+        guard let data = try? Data(contentsOf: dayURL),
+              var record = try? Self.dayDecoder().decode(RecordingDayRecord.self, from: data),
+              record.id == id else { return nil }
+        let hash = Self.fnv1a64(data)
+        let transcripts = Self.readTranscriptDeltas(at: dir.appendingPathComponent(Self.transcriptsFile))
+        Self.applyTranscriptDeltas(transcripts, baseHash: hash, into: &record)
+        if let sync = Self.readSyncState(at: dir.appendingPathComponent(Self.syncStateFile)), sync.baseHash == hash {
+            Self.applySyncState(sync, into: &record)
+        }
+        return record
     }
 
     /// Deletes these chunks' audio (retention); their records, text and sidecars stay. A chunk keeps `hasAudio` until its
@@ -1601,6 +1669,38 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
         next.id = id
         next.keepSettled(from: record)
         guard next != record else { return }
+        // Fast hot-delta path: once `day.json` exists on disk, route frequent transcript/position and sync-cursor
+        // updates to append-only `transcripts.jsonl` and ~1 KB `sync-state.json`, deferring full `day.json` compaction.
+        if let baseHash = dayHashes[id], !structuralDirty.contains(id),
+           let delta = Self.hotDelta(from: record, to: next, baseHash: baseHash) {
+            cache[id] = next
+            touch(id)
+            dayChanges.yield(id)
+            var wroteDelta = true
+            if !delta.transcriptChunks.isEmpty {
+                let line = RecordingDayTranscriptDelta(baseHash: baseHash, chunks: delta.transcriptChunks)
+                if let encoded = try? Self.dayEncoder().encode(line) {
+                    do {
+                        try makeFolder(id)
+                        try appendLine(encoded, to: transcriptsURL(id))
+                    } catch {
+                        wroteDelta = false
+                    }
+                } else {
+                    wroteDelta = false
+                }
+            }
+            if wroteDelta {
+                dirty.insert(id)
+                overlayPending.insert(id)
+                if delta.syncChanged {
+                    syncDirty.insert(id)
+                    scheduleSyncWrite()
+                }
+                markCompactionNeeded(id)
+                return
+            }
+        }
         keep(next)
     }
 
@@ -1624,8 +1724,10 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
         var erases = false
         /// An erase's request to the watch may not be on disk, though `day.json` holds the erase (`unasked`).
         var asks = false
+        var syncState = false
+        var transcripts = false
 
-        var isEmpty: Bool { seqs.isEmpty && !events && !erases && !asks }
+        var isEmpty: Bool { seqs.isEmpty && !events && !erases && !asks && !syncState && !transcripts }
     }
 
     /// The day from memory, else from its folder. The first read of a day in this process brings it up to its folder
@@ -1667,8 +1769,16 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
     }
 
     private func readDayFile(_ id: UUID) -> RecordingDayRecord? {
+        readDayFileWithHash(id)?.record
+    }
+
+    private func readDayFileWithHash(_ id: UUID) -> (record: RecordingDayRecord, hash: UInt64)? {
         guard let data = try? Data(contentsOf: dayURL(id)) else { return nil }
-        if let record = try? Self.dayDecoder().decode(RecordingDayRecord.self, from: data), record.id == id { return record }
+        if let record = try? Self.dayDecoder().decode(RecordingDayRecord.self, from: data), record.id == id {
+            let hash = Self.fnv1a64(data)
+            dayHashes[id] = hash
+            return (record, hash)
+        }
         // Written by a build that reads it differently: kept aside, not overwritten, and the day rebuilt from its folder.
         let aside = folder(id).appendingPathComponent(Self.unreadableFile)
         try? FileManager.default.removeItem(at: aside)
@@ -1700,6 +1810,8 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
         var eventsWrittenAt: Date?
         var erasesWrittenAt: Date?
         var hasJournal = false
+        var hasSyncState = false
+        var hasTranscripts = false
 
         /// A day recording's folder (clips and rolling recordings share the root).
         var isDay: Bool { !sidecars.isEmpty || dayWrittenAt != nil || eventsWrittenAt != nil || erasesWrittenAt != nil }
@@ -1724,6 +1836,8 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
             case Self.eventsFile: listing.eventsWrittenAt = modified
             case Self.erasesFile: listing.erasesWrittenAt = modified
             case Self.journalFile: listing.hasJournal = true
+            case Self.syncStateFile: listing.hasSyncState = true
+            case Self.transcriptsFile: listing.hasTranscripts = true
             default:
                 if let seq = Self.seq(in: name, ext: "json") {
                     listing.sidecars[seq] = (file, modified)
@@ -1747,6 +1861,13 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
     /// `unsaved` names them, then brings the audio flags to the files on disk. Merging what the record already holds
     /// changes nothing: a held seq is never stored twice, an event never applied twice, an erase never repeated.
     private func merge(_ listing: Listing, _ unsaved: Unsaved, allSidecars: Bool, into record: inout RecordingDayRecord?, _ id: UUID) {
+        mergeSidecars(listing, unsaved, allSidecars: allSidecars, into: &record, id)
+        mergeEventsAndErases(listing, unsaved, into: &record, id)
+    }
+
+    /// Loads unsaved (or all) `seg-*.json` sidecars into `record.chunks` so newly arrived chunks exist before
+    /// hot overlays (`transcripts.jsonl` / `sync-state.json`) and events/erases are applied.
+    private func mergeSidecars(_ listing: Listing, _ unsaved: Unsaved, allSidecars: Bool, into record: inout RecordingDayRecord?, _ id: UUID) {
         for (seq, file) in listing.sidecars.sorted(by: { $0.key < $1.key }) where allSidecars || unsaved.seqs.contains(seq) {
             // A sidecar names its own recording and seq; one that doesn't is not this day's.
             guard let sidecar = readSidecar(file.url), sidecar.header.recording == id, sidecar.header.seq == seq else { continue }
@@ -1758,6 +1879,10 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
             }
             record = current
         }
+    }
+
+    /// Replays `events.log` and `erases.json` against post-overlay chunks and reconciles audio files on disk.
+    private func mergeEventsAndErases(_ listing: Listing, _ unsaved: Unsaved, into record: inout RecordingDayRecord?, _ id: UUID) {
         if unsaved.events {
             for envelope in readEvents(id) where envelope.recording == id {
                 var current = record ?? RecordingDayRecord(envelope: envelope)
@@ -1840,14 +1965,38 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
         }
         let unsaved = unsavedChanges(listing, id)
         if listing.dayWrittenAt != nil, unsaved.isEmpty { return (nil, false) }
-        let current = listing.dayWrittenAt == nil ? nil : readDayFile(id)
+        let read = listing.dayWrittenAt == nil ? nil : readDayFileWithHash(id)
+        let current = read?.record
+        let dayHash = read?.hash
         // Without a readable record everything counts; with one, only what it may not hold.
+        // Strict 3-phase order:
+        // 1) `mergeSidecars` first so newly arrived `seg-*.json` chunks exist in `merged.chunks`;
+        // 2) apply hot overlays (`transcripts.jsonl`, `sync-state.json`) onto those chunks;
+        // 3) `mergeEventsAndErases` last so erasures operate on post-overlay sentences and set `needsRepair = true`
+        //    after `applySyncState`.
         var merged = current
         let all = current == nil
-        merge(listing, all ? Unsaved(events: true, erases: true) : unsaved, allSidecars: all, into: &merged, id)
+        let effectiveUnsaved = all ? Unsaved(events: true, erases: true) : unsaved
+        mergeSidecars(listing, effectiveUnsaved, allSidecars: all, into: &merged, id)
+        if let dayHash, var record = merged {
+            if unsaved.transcripts {
+                let deltas = Self.readTranscriptDeltas(at: transcriptsURL(id))
+                Self.applyTranscriptDeltas(deltas, baseHash: dayHash, into: &record)
+            }
+            if unsaved.syncState, let sync = Self.readSyncState(at: syncStateURL(id)), sync.baseHash == dayHash {
+                Self.applySyncState(sync, into: &record)
+            }
+            merged = record
+        }
+        mergeEventsAndErases(listing, effectiveUnsaved, into: &merged, id)
         // Asked again and on disk, with nothing else new: the journal has nothing left to say (no write of the day
         // follows to remove it), so later launches don't ask again.
         if unsaved.asks, merged == current, !unasked.contains(id) { try? FileManager.default.removeItem(at: journalURL(id)) }
+        // Stale overlays left behind by a crash right after atomic `day.json` compaction: remove them so later launches skip them.
+        if merged == current, current != nil {
+            if unsaved.transcripts { try? FileManager.default.removeItem(at: transcriptsURL(id)) }
+            if unsaved.syncState { try? FileManager.default.removeItem(at: syncStateURL(id)) }
+        }
         return (merged, merged != current)
     }
 
@@ -1855,6 +2004,8 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
     /// after it or a little before (in case a crash of the whole system lost a journal line).
     private func unsavedChanges(_ listing: Listing, _ id: UUID) -> Unsaved {
         var unsaved = listing.hasJournal ? readJournal(id) : Unsaved()
+        unsaved.syncState = listing.hasSyncState
+        unsaved.transcripts = listing.hasTranscripts
         guard let since = listing.dayWrittenAt?.addingTimeInterval(-Self.clockSlack) else { return unsaved }
         let dated = listing.written(since: since)
         unsaved.seqs.formUnion(dated.seqs)
@@ -1884,6 +2035,8 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
     private func markDirty(_ id: UUID, soon: Bool = true) {
         dirty.insert(id)
         if soon {
+            structuralDirty.insert(id)
+            overlayPending.remove(id)
             guard !writeScheduled else { return }
             writeScheduled = true
             queue.asyncAfter(deadline: .now() + writeDelay) { [weak self] in
@@ -1902,6 +2055,54 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
         }
     }
 
+    private func markCompactionNeeded(_ id: UUID) {
+        guard !writeScheduled, !arrivalWriteScheduled else { return }
+        arrivalWriteScheduled = true
+        queue.asyncAfter(deadline: .now() + arrivalWriteDelay) { [weak self] in
+            guard let self else { return }
+            self.arrivalWriteScheduled = false
+            self.writeDirty()
+        }
+    }
+
+    private func scheduleSyncWrite() {
+        guard !syncWriteScheduled else { return }
+        syncWriteScheduled = true
+        queue.asyncAfter(deadline: .now() + writeDelay) { [weak self] in
+            guard let self else { return }
+            self.syncWriteScheduled = false
+            for id in self.syncDirty.sorted(by: { $0.uuidString < $1.uuidString }) {
+                _ = self.writeSyncStateIfPossible(id)
+            }
+        }
+    }
+
+    /// Writes `sync-state.json` (~1–2 KB) when `day.json` exists and only hot overlays are pending; otherwise falls
+    /// back to compacting `day.json` so structural edits or the day's first write are durable.
+    @discardableResult private func writeSyncStateIfPossible(_ id: UUID) -> Bool {
+        guard !forgetIfDeleted(id) else { return false }
+        guard dirty.contains(id) || syncDirty.contains(id) else { return true }
+        guard let baseHash = dayHashes[id], !structuralDirty.contains(id), overlayPending.contains(id) else {
+            return write(id)
+        }
+        guard syncDirty.contains(id) else { return true }
+        guard let record = cache[id] else {
+            syncDirty.remove(id)
+            return false
+        }
+        let state = Self.makeSyncState(from: record, baseHash: baseHash)
+        do {
+            let data = try Self.dayEncoder().encode(state)
+            try makeFolder(id)
+            try data.write(to: syncStateURL(id), options: Self.writing)
+        } catch {
+            return false
+        }
+        syncDirty.remove(id)
+        markCompactionNeeded(id)
+        return !removeIfDeleted(id)
+    }
+
     private func writeDirty() {
         for id in dirty.sorted(by: { $0.uuidString < $1.uuidString }) { write(id) }
         trimCache()
@@ -1917,6 +2118,7 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
             dirty.remove(id)
             return false
         }
+        let writtenHash: UInt64
         let writeStart = Date()
         var writtenBytes = 0
         do {
@@ -1924,6 +2126,7 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
             writtenBytes = data.count
             try makeFolder(id)
             try data.write(to: dayURL(id), options: Self.writing)
+            writtenHash = Self.fnv1a64(data)
         } catch {
             let writeEnd = Date()
             let durationMS = writeEnd.timeIntervalSince(writeStart) * 1000
@@ -1940,6 +2143,7 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
             }
             return false
         }
+        dayHashes[id] = writtenHash
         let writeEnd = Date()
         let durationMS = writeEnd.timeIntervalSince(writeStart) * 1000
         if durationMS >= SDKTelemetry.slowOperationFloorMS {
@@ -1953,10 +2157,16 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
             )
         }
         dirty.remove(id)
-        // `day.json` now holds every line of the journal: the record in `cache` took in everything this process wrote,
-        // and what an earlier run left was merged in when the day was first read (`reconcile`). One left behind only
-        // costs a few file reads at the next launch.
+        syncDirty.remove(id)
+        overlayPending.remove(id)
+        structuralDirty.remove(id)
+        // `day.json` now holds every line of the journal and every hot overlay: the record in `cache` took in everything
+        // this process wrote, and what an earlier run left was merged in when the day was first read (`reconcile`).
+        // Removing overlays only AFTER `day.json` succeeds ensures zero data loss on crash; `baseHash` guards a crash
+        // in the narrow window before removal finishes.
         try? FileManager.default.removeItem(at: journalURL(id))
+        try? FileManager.default.removeItem(at: transcriptsURL(id))
+        try? FileManager.default.removeItem(at: syncStateURL(id))
         if unasked.contains(id) {
             if requestsSaved { unasked.remove(id) } else { try? note(Self.asksEntry, in: id) }
         }
@@ -2007,6 +2217,138 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
         cache[id] = nil
         lastUse[id] = nil
         dirty.remove(id)
+        syncDirty.remove(id)
+        overlayPending.remove(id)
+        structuralDirty.remove(id)
+        dayHashes[id] = nil
+    }
+
+    // MARK: Hot overlay helpers (`sync-state.json` & `transcripts.jsonl`)
+
+    private nonisolated struct HotDelta {
+        var syncChanged: Bool
+        var transcriptChunks: [RecordingDayTranscriptDelta.Chunk]
+    }
+
+    private static func hotDelta(from old: RecordingDayRecord, to new: RecordingDayRecord, baseHash: UInt64) -> HotDelta? {
+        _ = baseHash
+        guard old.chunks.count == new.chunks.count else { return nil }
+        var projected = old
+        var syncChanged = false
+        if old.parts != new.parts { projected.parts = new.parts; syncChanged = true }
+        if old.problem != new.problem { projected.problem = new.problem; syncChanged = true }
+        if old.unsupportedUntilHello != new.unsupportedUntilHello {
+            projected.unsupportedUntilHello = new.unsupportedUntilHello
+            syncChanged = true
+        }
+        var transcriptChunks: [RecordingDayTranscriptDelta.Chunk] = []
+        for (seq, newChunk) in new.chunks {
+            guard var oldChunk = projected.chunks[seq] else { return nil }
+            if oldChunk == newChunk { continue }
+            if oldChunk.audioUploadedParts != newChunk.audioUploadedParts {
+                oldChunk.audioUploadedParts = newChunk.audioUploadedParts
+                syncChanged = true
+            }
+            let transcriptDiffers = oldChunk.state != newChunk.state
+                || oldChunk.attempts != newChunk.attempts
+                || oldChunk.sentences != newChunk.sentences
+                || oldChunk.positions != newChunk.positions
+            if transcriptDiffers {
+                oldChunk.state = newChunk.state
+                oldChunk.attempts = newChunk.attempts
+                oldChunk.sentences = newChunk.sentences
+                oldChunk.positions = newChunk.positions
+                transcriptChunks.append(.init(
+                    seq: seq, state: newChunk.state, attempts: newChunk.attempts,
+                    sentences: newChunk.sentences, positions: newChunk.positions
+                ))
+            }
+            if oldChunk != newChunk { return nil }
+            projected.chunks[seq] = oldChunk
+        }
+        guard projected == new else { return nil }
+        transcriptChunks.sort { $0.seq < $1.seq }
+        return HotDelta(syncChanged: syncChanged, transcriptChunks: transcriptChunks)
+    }
+
+    private static func makeSyncState(from record: RecordingDayRecord, baseHash: UInt64) -> RecordingDaySyncOverlay {
+        var uploaded: [Int: [Int]] = [:]
+        for (seq, chunk) in record.chunks {
+            if let parts = chunk.audioUploadedParts { uploaded[seq] = parts }
+        }
+        return RecordingDaySyncOverlay(
+            baseHash: baseHash,
+            parts: record.parts,
+            problem: record.problem,
+            unsupportedUntilHello: record.unsupportedUntilHello,
+            audioUploadedParts: uploaded
+        )
+    }
+
+    private static func readSyncState(at url: URL) -> RecordingDaySyncOverlay? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? Self.dayDecoder().decode(RecordingDaySyncOverlay.self, from: data)
+    }
+
+    private static func readTranscriptDeltas(at url: URL) -> [RecordingDayTranscriptDelta] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        let decoder = Self.dayDecoder()
+        return data.split(separator: UInt8(ascii: "\n")).compactMap { line in
+            try? decoder.decode(RecordingDayTranscriptDelta.self, from: Data(line))
+        }
+    }
+
+    private static func applyTranscriptDeltas(_ deltas: [RecordingDayTranscriptDelta], baseHash: UInt64, into record: inout RecordingDayRecord) {
+        let settled = record
+        for delta in deltas where delta.baseHash == baseHash {
+            for c in delta.chunks {
+                guard var chunk = record.chunks[c.seq], !chunk.isErasedOrLost else { continue }
+                chunk.state = c.state
+                chunk.attempts = c.attempts
+                chunk.sentences = c.sentences
+                chunk.positions = c.positions
+                record.chunks[c.seq] = chunk
+            }
+        }
+        record.keepSettled(from: settled)
+    }
+
+    private static func applySyncState(_ state: RecordingDaySyncOverlay, into record: inout RecordingDayRecord) {
+        struct PartKey: Hashable {
+            let hubID: UUID
+            let part: Int
+        }
+        let settled = record
+        let existingRepair = Dictionary(
+            record.parts.map { (PartKey(hubID: $0.hubID, part: $0.part), $0.needsRepair) },
+            uniquingKeysWith: { $0 || $1 }
+        )
+        // Defense-in-depth: never clear an already-true `needsRepair` flag when applying a sync overlay.
+        record.parts = state.parts.map { part in
+            var merged = part
+            if existingRepair[PartKey(hubID: part.hubID, part: part.part)] == true {
+                merged.needsRepair = true
+            }
+            return merged
+        }
+        record.problem = state.problem
+        record.unsupportedUntilHello = state.unsupportedUntilHello
+        for seq in Array(record.chunks.keys) {
+            let parts = state.audioUploadedParts[seq]
+            if record.chunks[seq]?.audioUploadedParts != parts {
+                record.chunks[seq]?.audioUploadedParts = parts
+            }
+        }
+        record.keepSettled(from: settled)
+    }
+
+    private static func fnv1a64(_ data: Data) -> UInt64 {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in data {
+            hash ^= UInt64(byte)
+            hash &*= 0x100000001b3
+        }
+        return hash
     }
 
     private func touch(_ id: UUID) {

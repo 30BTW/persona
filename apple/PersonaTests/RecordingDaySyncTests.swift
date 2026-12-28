@@ -262,10 +262,9 @@ private final class Gate: Sendable {
 
     func record() async throws -> RecordingDayRecord { try #require(await store.record(id)) }
     func part(_ number: Int = 1) async throws -> RecordingDayPart { try #require(try await record().parts.first { $0.part == number }) }
-    /// The day as `day.json` holds it now: what a crash would leave.
+    /// The day as durable files on disk hold it now (`day.json` + matching overlays): what a crash would leave.
     nonisolated static func onDisk(_ root: URL, _ id: UUID) -> RecordingDayRecord? {
-        let url = root.appendingPathComponent(id.uuidString).appendingPathComponent("day.json")
-        return (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(RecordingDayRecord.self, from: $0) }
+        RecordingDayStore.readDurableOnDisk(root: root, id: id)
     }
     func cleanUp() { try? FileManager.default.removeItem(at: root) }
 }
