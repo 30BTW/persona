@@ -86,9 +86,18 @@ export struct PersonalAgentsSheet {
   @Local private prefsHubBacked: boolean = true;
   @Local private pinSaving: boolean = false;
   @Local private removingFromList: boolean = false;
+  private mounted: boolean = false;
+  private lastScope: string = '';
   private loadSerial: number = 0;
   private detailSerial: number = 0;
   private settingsSerial: number = 0;
+  private prefsSerial: number = 0;
+  private sendSerial: number = 0;
+  private busySerial: number = 0;
+  private pinSerial: number = 0;
+  private removeSerial: number = 0;
+  private pendingPinScope: string = '';
+  private pendingPinPrevious: PersonalAgentPrefsState | undefined = undefined;
 
   @Computed get isCompact(): boolean { return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth); }
 
@@ -99,8 +108,108 @@ export struct PersonalAgentsSheet {
     }
   }
 
+  private rollbackPendingPin(targetScope?: string): void {
+    if (!this.pendingPinScope || !this.pendingPinPrevious) return;
+    if (targetScope === undefined || this.pendingPinScope === targetScope) {
+      this.prefs = this.pendingPinPrevious;
+      this.pendingPinScope = '';
+      this.pendingPinPrevious = undefined;
+    }
+  }
+
   aboutToAppear(): void {
+    this.mounted = true;
+    this.lastScope = this.model.scope();
+    this.loading = false;
+    this.messagesLoading = false;
+    this.sending = false;
+    this.busySessionId = '';
+    this.pinSaving = false;
+    this.removingFromList = false;
+    this.pendingPinScope = '';
+    this.pendingPinPrevious = undefined;
+    this.loadSerial++;
+    this.detailSerial++;
+    this.settingsSerial++;
+    this.prefsSerial++;
+    this.sendSerial++;
+    this.busySerial++;
+    this.pinSerial++;
+    this.removeSerial++;
     this.loadAll().catch(() => undefined);
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.rollbackPendingPin(this.model.scope());
+    this.loadSerial++;
+    this.detailSerial++;
+    this.settingsSerial++;
+    this.prefsSerial++;
+    this.sendSerial++;
+    this.busySerial++;
+    this.pinSerial++;
+    this.removeSerial++;
+    this.loading = false;
+    this.messagesLoading = false;
+    this.sending = false;
+    this.busySessionId = '';
+    this.pinSaving = false;
+    this.removingFromList = false;
+  }
+
+  @Monitor('model', 'model.profile', 'model.connected')
+  onScopeChanged(): void {
+    const scope = this.model.scope();
+    if (scope !== this.lastScope) {
+      this.lastScope = scope;
+      this.pendingPinScope = '';
+      this.pendingPinPrevious = undefined;
+      this.loadSerial++;
+      this.detailSerial++;
+      this.settingsSerial++;
+      this.prefsSerial++;
+      this.sendSerial++;
+      this.busySerial++;
+      this.pinSerial++;
+      this.removeSerial++;
+      this.loading = false;
+      this.loadError = '';
+      this.sources = [];
+      this.sessions = [];
+      this.hiddenSessions = [];
+      this.activeSession = undefined;
+      this.messages = [];
+      this.messagesLoading = false;
+      this.replyDraft = '';
+      this.sending = false;
+      this.busySessionId = '';
+      this.settingsOpen = false;
+      this.settingsExtensionOpen = false;
+      this.accountPage = undefined;
+      this.prefs = parsePersonalAgentPrefs(undefined);
+      this.prefsHubBacked = true;
+      this.pinSaving = false;
+      this.removingFromList = false;
+    } else if (!this.model.connected && !this.model.demo) {
+      this.rollbackPendingPin(scope);
+      this.loadSerial++;
+      this.detailSerial++;
+      this.settingsSerial++;
+      this.sendSerial++;
+      this.busySerial++;
+      this.pinSerial++;
+      this.removeSerial++;
+      this.loading = false;
+      this.messagesLoading = false;
+      this.sending = false;
+      this.busySessionId = '';
+      this.pinSaving = false;
+      this.removingFromList = false;
+    }
+    if (this.mounted) {
+      this.loadAll().catch(() => undefined);
+    }
   }
 
   private async loadLocalPrefs(owner: ClientModel): Promise<PersonalAgentPrefsState> {
@@ -118,7 +227,9 @@ export struct PersonalAgentsSheet {
   }
 
   private async loadAll(): Promise<void> {
+    if (!this.mounted) return;
     const serial = ++this.loadSerial;
+    const prefsToken = this.prefsSerial;
     const owner = this.model;
     const scope = owner.scope();
     const generation = owner.connectionGeneration();
@@ -127,6 +238,8 @@ export struct PersonalAgentsSheet {
       this.loadError = 'offline';
       return;
     }
+    const stillValid = (): boolean =>
+      this.mounted && serial === this.loadSerial && owner === this.model && owner.owns(generation, scope);
     this.loading = true;
     this.loadError = '';
     let prefsErrStatus = 0;
@@ -134,10 +247,10 @@ export struct PersonalAgentsSheet {
     try {
       const repo = owner.repo();
       const results = await Promise.all([
-        repo.call('/api/v1/agents'),
-        repo.call('/api/v1/agents/sessions'),
-        repo.call('/api/v1/agents/hidden').catch((): Record<string, Object> => ({})),
-        repo.call(PERSONAL_AGENT_PREFS_PATH).then((res: Record<string, Object>) => {
+        repo.call('/api/v1/agents', 'GET', undefined, undefined, stillValid),
+        repo.call('/api/v1/agents/sessions', 'GET', undefined, undefined, stillValid),
+        repo.call('/api/v1/agents/hidden', 'GET', undefined, undefined, stillValid).catch((): Record<string, Object> => ({})),
+        repo.call(PERSONAL_AGENT_PREFS_PATH, 'GET', undefined, undefined, stillValid).then((res: Record<string, Object>) => {
           prefsLoadedFromHub = true;
           return res;
         }).catch((err: Error): Record<string, Object> => {
@@ -145,22 +258,30 @@ export struct PersonalAgentsSheet {
           return {};
         })
       ]);
-      if (serial !== this.loadSerial || !owner.owns(generation, scope)) return;
+      if (!stillValid()) return;
       this.sources = parsePersonalAgentSources(results[0]);
       this.sessions = parsePersonalAgentSessionsPage(results[1]).sessions;
       this.hiddenSessions = parsePersonalAgentSessionsPage(results[2]).sessions;
-      if (prefsLoadedFromHub) {
-        this.prefsHubBacked = true;
-        this.prefs = parsePersonalAgentPrefs(results[3]);
-        await this.saveLocalPrefs(owner, this.prefs);
-      } else if (isPersonalAgentPrefsUnsupportedStatus(prefsErrStatus)) {
-        this.prefsHubBacked = false;
-        this.prefs = await this.loadLocalPrefs(owner);
-      } else {
-        this.prefs = await this.loadLocalPrefs(owner);
+      if (prefsToken === this.prefsSerial && !this.pinSaving) {
+        if (prefsLoadedFromHub) {
+          this.prefsHubBacked = true;
+          this.prefs = parsePersonalAgentPrefs(results[3]);
+          await this.saveLocalPrefs(owner, this.prefs);
+        } else if (isPersonalAgentPrefsUnsupportedStatus(prefsErrStatus)) {
+          this.prefsHubBacked = false;
+          const loaded = await this.loadLocalPrefs(owner);
+          if (stillValid() && prefsToken === this.prefsSerial && !this.pinSaving) {
+            this.prefs = loaded;
+          }
+        } else {
+          const loaded = await this.loadLocalPrefs(owner);
+          if (stillValid() && prefsToken === this.prefsSerial && !this.pinSaving) {
+            this.prefs = loaded;
+          }
+        }
       }
     } catch (_) {
-      if (serial !== this.loadSerial || !owner.owns(generation, scope)) return;
+      if (!stillValid()) return;
       this.loadError = 'failed';
     } finally {
       if (serial === this.loadSerial) {
@@ -170,6 +291,7 @@ export struct PersonalAgentsSheet {
   }
 
   private async openSession(session: PersonalAgentSession): Promise<void> {
+    if (!this.mounted) return;
     Haptics.tap();
     this.activeSession = session;
     this.messages = [];
@@ -179,21 +301,23 @@ export struct PersonalAgentsSheet {
     const owner = this.model;
     const scope = owner.scope();
     const generation = owner.connectionGeneration();
+    const stillValid = (): boolean =>
+      this.mounted && serial === this.detailSerial && owner === this.model && owner.owns(generation, scope);
     try {
       const repo = owner.repo();
       const path = personalAgentSessionPath(session.id);
-      const raw = await repo.call(path + '/messages?limit=30');
-      if (serial !== this.detailSerial || !owner.owns(generation, scope)) return;
+      const raw = await repo.call(path + '/messages?limit=30', 'GET', undefined, undefined, stillValid);
+      if (!stillValid()) return;
       const updatedSession = parsePersonalAgentSession(raw['session']);
       if (updatedSession) {
         this.activeSession = updatedSession;
       }
       this.messages = parsePersonalAgentMessages(raw);
       if (session.unreadCount > 0) {
-        repo.call(path + '/read', 'POST', {}).catch(() => undefined);
+        repo.call(path + '/read', 'POST', {}, undefined, stillValid).catch(() => undefined);
       }
     } catch (_) {
-      if (serial !== this.detailSerial || !owner.owns(generation, scope)) return;
+      if (!stillValid()) return;
     } finally {
       if (serial === this.detailSerial) {
         this.messagesLoading = false;
@@ -204,26 +328,32 @@ export struct PersonalAgentsSheet {
   private async sendReply(): Promise<void> {
     const session = this.activeSession;
     const text = this.replyDraft.trim();
-    if (!session || !session.canSend || !text || this.sending) return;
-    this.sending = true;
+    if (!this.mounted || !session || !session.canSend || !text || this.sending || (!this.model.connected && !this.model.demo)) return;
     const owner = this.model;
     const scope = owner.scope();
     const generation = owner.connectionGeneration();
+    const token = ++this.sendSerial;
+    const stillValid = (): boolean =>
+      this.mounted && token === this.sendSerial && owner === this.model && owner.owns(generation, scope);
+    this.sending = true;
     try {
       const clientId = util.generateRandomUUID();
       await owner.repo().call(
         personalAgentSessionPath(session.id) + '/messages',
         'POST',
         Wire.payload(['clientId', 'text'], [clientId, text]),
-        clientId
+        clientId,
+        stillValid
       );
-      if (!owner.owns(generation, scope) || this.activeSession?.id !== session.id) return;
+      if (!stillValid() || this.activeSession?.id !== session.id) return;
       this.replyDraft = '';
       await this.openSession(session);
     } catch (_) {
       // Keep draft on failure so user can retry.
     } finally {
-      this.sending = false;
+      if (token === this.sendSerial) {
+        this.sending = false;
+      }
     }
   }
 
@@ -231,20 +361,23 @@ export struct PersonalAgentsSheet {
     const owner = this.model;
     const scope = owner.scope();
     const generation = owner.connectionGeneration();
-    if (this.busySessionId || !owner.owns(generation, scope)) return;
+    if (!this.mounted || this.busySessionId || !owner.owns(generation, scope) || (!owner.connected && !owner.demo)) return;
+    const token = ++this.busySerial;
+    const stillValid = (): boolean =>
+      this.mounted && token === this.busySerial && owner === this.model && owner.owns(generation, scope);
     this.busySessionId = session.id;
     try {
-      await owner.repo().call(personalAgentSessionPath(session.id) + '/hide', 'POST', {});
-      if (this.model !== owner || !owner.owns(generation, scope)) return;
+      await owner.repo().call(personalAgentSessionPath(session.id) + '/hide', 'POST', {}, undefined, stillValid);
+      if (!stillValid()) return;
       this.sessions = this.sessions.filter((item: PersonalAgentSession) => item.id !== session.id);
       this.hiddenSessions = [session].concat(this.hiddenSessions.filter((item: PersonalAgentSession) => item.id !== session.id));
       this.onChanged();
     } catch (_) {
-      if (this.model !== owner || !owner.owns(generation, scope)) return;
+      if (!stillValid()) return;
       // Reload to reconcile.
       await this.loadAll();
     } finally {
-      if (this.busySessionId === session.id) {
+      if (token === this.busySerial && this.busySessionId === session.id) {
         this.busySessionId = '';
       }
     }
@@ -254,20 +387,23 @@ export struct PersonalAgentsSheet {
     const owner = this.model;
     const scope = owner.scope();
     const generation = owner.connectionGeneration();
-    if (this.busySessionId || !owner.owns(generation, scope)) return;
+    if (!this.mounted || this.busySessionId || !owner.owns(generation, scope) || (!owner.connected && !owner.demo)) return;
+    const token = ++this.busySerial;
+    const stillValid = (): boolean =>
+      this.mounted && token === this.busySerial && owner === this.model && owner.owns(generation, scope);
     this.busySessionId = session.id;
     try {
-      await owner.repo().call(personalAgentSessionPath(session.id) + '/unhide', 'POST', {});
-      if (this.model !== owner || !owner.owns(generation, scope)) return;
+      await owner.repo().call(personalAgentSessionPath(session.id) + '/unhide', 'POST', {}, undefined, stillValid);
+      if (!stillValid()) return;
       this.hiddenSessions = this.hiddenSessions.filter((item: PersonalAgentSession) => item.id !== session.id);
       await this.loadAll();
-      if (this.model !== owner || !owner.owns(generation, scope)) return;
+      if (!stillValid()) return;
       this.onChanged();
     } catch (_) {
-      if (this.model !== owner || !owner.owns(generation, scope)) return;
+      if (!stillValid()) return;
       await this.loadAll();
     } finally {
-      if (this.busySessionId === session.id) {
+      if (token === this.busySerial && this.busySessionId === session.id) {
         this.busySessionId = '';
       }
     }
@@ -347,83 +483,128 @@ export struct PersonalAgentsSheet {
   }
 
   private async openConversationSettings(session: PersonalAgentSession): Promise<void> {
+    if (!this.mounted) return;
     Haptics.tap();
     this.settingsExtensionOpen = false;
     this.accountPage = undefined;
     this.removingFromList = false;
     this.settingsOpen = true;
     const serial = ++this.settingsSerial;
+    const prefsToken = this.prefsSerial;
     const owner = this.model;
     const scope = owner.scope();
     const generation = owner.connectionGeneration();
     if (!owner.profile.id || (!owner.connected && !owner.demo)) return;
+    const stillValid = (): boolean =>
+      this.mounted && serial === this.settingsSerial && owner === this.model && owner.owns(generation, scope);
     try {
       const repo = owner.repo();
-      const sourcesRes = await repo.call('/api/v1/agents').catch((): Record<string, Object> => ({}));
+      const sourcesRes = await repo.call('/api/v1/agents', 'GET', undefined, undefined, stillValid).catch((): Record<string, Object> => ({}));
       let hubPrefsOk = false;
       let prefsStatus = 0;
-      const prefsRes = await repo.call(PERSONAL_AGENT_PREFS_PATH).then((res: Record<string, Object>) => {
+      const prefsRes = await repo.call(PERSONAL_AGENT_PREFS_PATH, 'GET', undefined, undefined, stillValid).then((res: Record<string, Object>) => {
         hubPrefsOk = true;
         return res;
       }).catch((err: Error): Record<string, Object> => {
         prefsStatus = err instanceof HttpFailure ? err.status : -1;
         return {};
       });
-      if (serial !== this.settingsSerial || !owner.owns(generation, scope)) return;
+      if (!stillValid()) return;
       const parsedSources = parsePersonalAgentSources(sourcesRes);
       if (parsedSources.length > 0) this.sources = parsedSources;
-      if (hubPrefsOk) {
-        this.prefsHubBacked = true;
-        this.prefs = parsePersonalAgentPrefs(prefsRes);
-        await this.saveLocalPrefs(owner, this.prefs);
-      } else if (isPersonalAgentPrefsUnsupportedStatus(prefsStatus)) {
-        this.prefsHubBacked = false;
-        this.prefs = await this.loadLocalPrefs(owner);
+      if (prefsToken === this.prefsSerial && !this.pinSaving) {
+        if (hubPrefsOk) {
+          this.prefsHubBacked = true;
+          this.prefs = parsePersonalAgentPrefs(prefsRes);
+          await this.saveLocalPrefs(owner, this.prefs);
+        } else if (isPersonalAgentPrefsUnsupportedStatus(prefsStatus)) {
+          this.prefsHubBacked = false;
+          const loaded = await this.loadLocalPrefs(owner);
+          if (stillValid() && prefsToken === this.prefsSerial && !this.pinSaving) {
+            this.prefs = loaded;
+          }
+        }
       }
+      if (!stillValid()) return;
       const extId = personalAgentExtensionIdOf(session, this.sources);
       if (extId && session.accountId) {
         const uiPath = '/api/v1/' + (owner.features.includes('extensions') ? 'extensions' : 'plugins') + '/-/ui';
-        const uiList = await repo.call(uiPath).catch((): Record<string, Object> => ({}));
-        if (serial !== this.settingsSerial || !owner.owns(generation, scope)) return;
+        const uiList = await repo.call(uiPath, 'GET', undefined, undefined, stillValid).catch((): Record<string, Object> => ({}));
+        if (!stillValid()) return;
         this.accountPage = findPersonalAgentAccountsUIPage(uiList, extId);
       }
     } catch (_) {}
   }
 
   private async togglePin(session: PersonalAgentSession): Promise<void> {
-    if (this.pinSaving) return;
+    if (!this.mounted || this.pinSaving) return;
     const owner = this.model;
     const scope = owner.scope();
     const generation = owner.connectionGeneration();
     if (!owner.owns(generation, scope) || (!owner.connected && !owner.demo)) return;
+    const token = ++this.pinSerial;
+    this.prefsSerial++;
+    const stillValid = (): boolean =>
+      this.mounted && token === this.pinSerial && owner === this.model && owner.owns(generation, scope);
     const previous = this.prefs;
     const next = togglePersonalAgentPin(previous, session.id);
+    this.pendingPinScope = scope;
+    this.pendingPinPrevious = previous;
     this.prefs = next;
     this.pinSaving = true;
-    await this.saveLocalPrefs(owner, next);
-    if (!this.prefsHubBacked || owner.demo) {
-      this.pinSaving = false;
-      this.onChanged();
-      return;
-    }
     try {
-      const saved = await owner.repo().call(PERSONAL_AGENT_PREFS_PATH, 'PUT', next.raw);
-      if (!owner.owns(generation, scope)) return;
+      await this.saveLocalPrefs(owner, next);
+      if (!stillValid()) {
+        if (owner === this.model && owner.scope() === scope) {
+          this.rollbackPendingPin(scope);
+          await this.saveLocalPrefs(owner, previous);
+        }
+        return;
+      }
+      if (!this.prefsHubBacked || owner.demo) {
+        this.pendingPinScope = '';
+        this.pendingPinPrevious = undefined;
+        this.onChanged();
+        return;
+      }
+      const saved = await owner.repo().call(PERSONAL_AGENT_PREFS_PATH, 'PUT', next.raw, undefined, stillValid);
+      if (!stillValid()) {
+        if (owner === this.model && owner.scope() === scope) {
+          this.rollbackPendingPin(scope);
+          await this.saveLocalPrefs(owner, previous);
+        }
+        return;
+      }
+      this.pendingPinScope = '';
+      this.pendingPinPrevious = undefined;
       this.prefs = parsePersonalAgentPrefs(saved);
       await this.saveLocalPrefs(owner, this.prefs);
-      this.onChanged();
+      if (stillValid()) this.onChanged();
     } catch (err) {
-      if (!owner.owns(generation, scope)) return;
+      if (!stillValid()) {
+        if (owner === this.model && owner.scope() === scope) {
+          this.rollbackPendingPin(scope);
+          await this.saveLocalPrefs(owner, previous);
+        }
+        return;
+      }
+      this.pendingPinScope = '';
+      this.pendingPinPrevious = undefined;
       if (err instanceof HttpFailure && isPersonalAgentPrefsUnsupportedStatus(err.status)) {
         this.prefsHubBacked = false;
         this.onChanged();
       } else {
         this.prefs = previous;
         await this.saveLocalPrefs(owner, previous);
-        toastCenter.error(tr('failed'));
+        if (stillValid()) toastCenter.error(tr('failed'));
       }
     } finally {
-      this.pinSaving = false;
+      if (token === this.pinSerial) {
+        if (owner === this.model && owner.scope() === scope) {
+          this.rollbackPendingPin(scope);
+        }
+        this.pinSaving = false;
+      }
     }
   }
 
@@ -435,31 +616,38 @@ export struct PersonalAgentsSheet {
   }
 
   private async removeFromSettings(session: PersonalAgentSession): Promise<void> {
-    if (this.removingFromList) return;
+    if (!this.mounted || this.removingFromList) return;
     const owner = this.model;
     const scope = owner.scope();
     const generation = owner.connectionGeneration();
-    if (!owner.owns(generation, scope)) return;
+    if (!owner.owns(generation, scope) || (!owner.connected && !owner.demo)) return;
+    const token = ++this.removeSerial;
+    const stillValid = (): boolean =>
+      this.mounted && token === this.removeSerial && owner === this.model && owner.owns(generation, scope);
     this.removingFromList = true;
     try {
-      await owner.repo().call(personalAgentSessionPath(session.id) + '/hide', 'POST', {});
-      if (this.model !== owner || !owner.owns(generation, scope)) return;
+      await owner.repo().call(personalAgentSessionPath(session.id) + '/hide', 'POST', {}, undefined, stillValid);
+      if (!stillValid()) return;
       this.sessions = this.sessions.filter((item: PersonalAgentSession) => item.id !== session.id);
       this.hiddenSessions = [session].concat(this.hiddenSessions.filter((item: PersonalAgentSession) => item.id !== session.id));
       toastCenter.success(tr('personal_agent_removed_toast').replace('{title}', this.sessionTitle(session)));
-      this.settingsExtensionOpen = false;
-      this.settingsOpen = false;
-      this.detailSerial++;
-      this.activeSession = undefined;
-      this.messages = [];
-      this.replyDraft = '';
+      if (this.activeSession?.id === session.id) {
+        this.settingsExtensionOpen = false;
+        this.settingsOpen = false;
+        this.detailSerial++;
+        this.activeSession = undefined;
+        this.messages = [];
+        this.replyDraft = '';
+      }
       this.onChanged();
     } catch (_) {
-      if (owner.owns(generation, scope)) {
+      if (stillValid()) {
         toastCenter.error(tr('failed'));
       }
     } finally {
-      this.removingFromList = false;
+      if (token === this.removeSerial) {
+        this.removingFromList = false;
+      }
     }
   }
 
