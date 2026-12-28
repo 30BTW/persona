@@ -417,22 +417,52 @@ interface WorkspaceSnapshot {
   fetchedAt: number;
 }
 
-const snapshots = new Map<string, WorkspaceSnapshot>();
+type SnapshotField = "board" | "directions" | "repositories";
 
-onCredentialChange(() => {
+interface SnapshotWriteTicket {
+  owner: string;
+  manager: string | undefined;
+  field: SnapshotField;
+  epoch: number;
+  seq: number;
+}
+
+let snapshotEpoch = 0;
+let snapshotSeq = 0;
+const snapshots = new Map<string, WorkspaceSnapshot>();
+const snapshotFieldSeq = new Map<string, number>();
+
+function resetSnapshots(): void {
+  snapshotEpoch += 1;
   snapshots.clear();
-});
+  snapshotFieldSeq.clear();
+}
+
+onCredentialChange(resetSnapshots);
 
 export function clearWorkspaceCache(): void {
-  snapshots.clear();
+  resetSnapshots();
 }
 
 export function getCachedWorkspaceSnapshot(owner: string, manager?: string): WorkspaceSnapshot | undefined {
   return snapshots.get(scopeKey(owner, manager));
 }
 
-function mergeSnapshot(owner: string, manager: string | undefined, patch: Partial<WorkspaceSnapshot>): void {
-  const key = scopeKey(owner, manager);
+function beginSnapshotWrite(owner: string, manager: string | undefined, field: SnapshotField): SnapshotWriteTicket {
+  return { owner, manager, field, epoch: snapshotEpoch, seq: ++snapshotSeq };
+}
+
+function commitSnapshotWrite(
+  ticket: SnapshotWriteTicket,
+  patch: Partial<WorkspaceSnapshot>,
+  signal?: AbortSignal,
+): void {
+  if (signal?.aborted || ticket.epoch !== snapshotEpoch || ticket.owner !== credentialOwner()) return;
+  const key = scopeKey(ticket.owner, ticket.manager);
+  const fieldKey = `${key}\u0000${ticket.field}`;
+  const applied = snapshotFieldSeq.get(fieldKey) ?? 0;
+  if (ticket.seq < applied) return;
+  snapshotFieldSeq.set(fieldKey, ticket.seq);
   const prev = snapshots.get(key);
   snapshots.set(key, {
     ...prev,
@@ -517,17 +547,19 @@ export async function fetchWorkspaceBoard(opts: WorkspaceBoardQuery = {}): Promi
       params.set("stale_hours", String(opts.staleHours));
     }
   }
+  const owner = opts.owner ?? credentialOwner();
+  const cacheable = !dir && selectedRepos.length === 0 && !opts.stale && includeOpenChildren;
+  const writeTicket = cacheable ? beginSnapshotWrite(owner, opts.manager, "board") : null;
   const qs = params.toString();
   const raw = await api<TodoBoardProjection>(qs ? `${PREFIX}/board?${qs}` : `${PREFIX}/board`, {
     headers: managerHeaders(opts.manager),
     signal: opts.signal,
     dedupe: false,
-    isAuthContextCurrent: authFence(opts.owner),
+    isAuthContextCurrent: authFence(owner),
   });
   const board = normalizeBoard(raw);
-  const owner = opts.owner ?? credentialOwner();
-  if (!dir && selectedRepos.length === 0 && !opts.stale && includeOpenChildren && owner === credentialOwner()) {
-    mergeSnapshot(owner, opts.manager, { board });
+  if (writeTicket) {
+    commitSnapshotWrite(writeTicket, { board }, opts.signal);
   }
   return board;
 }
@@ -645,36 +677,34 @@ export async function fetchWorkspaceHistory(opts: WorkspaceHistoryQuery = {}): P
 export async function fetchWorkspaceDirections(
   opts: { manager?: string; signal?: AbortSignal; owner?: string } = {},
 ): Promise<WorkspaceDirectionItem[]> {
+  const owner = opts.owner ?? credentialOwner();
+  const writeTicket = beginSnapshotWrite(owner, opts.manager, "directions");
   const res = await api<{ directions?: WorkspaceDirectionItem[] }>(`${PREFIX}/directions`, {
     headers: managerHeaders(opts.manager),
     signal: opts.signal,
-    isAuthContextCurrent: authFence(opts.owner),
+    isAuthContextCurrent: authFence(owner),
   });
   const directions = Array.isArray(res.directions) ? res.directions : [];
-  const owner = opts.owner ?? credentialOwner();
-  if (owner === credentialOwner()) {
-    mergeSnapshot(owner, opts.manager, { directions });
-  }
+  commitSnapshotWrite(writeTicket, { directions }, opts.signal);
   return directions;
 }
 
 export async function fetchWorkspaceRepositories(
   opts: { manager?: string; signal?: AbortSignal; owner?: string } = {},
 ): Promise<WorkspaceRepositoryItem[]> {
+  const owner = opts.owner ?? credentialOwner();
+  const writeTicket = beginSnapshotWrite(owner, opts.manager, "repositories");
   // Unverified references can also be bound to tasks.
   const res = await api<{ repositories?: WorkspaceRepositoryItem[] }>(
     "/assistant/repositories?include_references=true",
     {
       headers: managerHeaders(opts.manager),
       signal: opts.signal,
-      isAuthContextCurrent: authFence(opts.owner),
+      isAuthContextCurrent: authFence(owner),
     },
   );
   const repositories = Array.isArray(res.repositories) ? res.repositories : [];
-  const owner = opts.owner ?? credentialOwner();
-  if (owner === credentialOwner()) {
-    mergeSnapshot(owner, opts.manager, { repositories });
-  }
+  commitSnapshotWrite(writeTicket, { repositories }, opts.signal);
   return repositories;
 }
 
