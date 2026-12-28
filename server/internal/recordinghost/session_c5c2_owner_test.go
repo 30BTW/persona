@@ -1,10 +1,7 @@
-package extmgr
+package recordinghost
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -113,41 +110,3 @@ func (f *countingGrantFake) ConsumeOwnerActionGrant(context.Context, string, str
 
 func (f *c5c2GrantFake) Setting(context.Context, string, any) (bool, error) { return false, nil }
 func (f *c5c2GrantFake) PutSetting(context.Context, string, any) error      { return nil }
-
-func TestIssueRecordingHandoffRefOnlyForOwnerHandoff(t *testing.T) {
-	grants := &c5c2GrantFake{approver: "phone-1"}
-	h := &Manager{store: grants, extensions: &extensions{}, sessionBridge: &sessionBridge{seqByExt: map[string]uint64{recordingExtensionID: 4}}}
-	body := `{"machine_id":"m1","session_id":"agent-9","title":"Agent"}`
-	newReq := func(method, target, role string) *http.Request {
-		r := httptest.NewRequest(method, target, strings.NewReader(body))
-		return r.WithContext(withPrincipal(r.Context(), principal{Role: role, ID: "phone-1"}))
-	}
-	hp := &hubExtension{id: recordingExtensionID}
-
-	r := h.issueRecordingHandoffRef(newReq(http.MethodPost, "/api/v1/recordings/rec-1/handoff", roleFull), hp)
-	if r.Header.Get(recordingOwnerActionHeader) == "" {
-		t.Fatal("owner handoff received no ref")
-	}
-	if grants.issued.RecordingID != "rec-1" || grants.issued.MachineID != "m1" || grants.issued.SessionID != "agent-9" ||
-		grants.issued.ApproverDevice != "phone-1" || grants.issued.Generation != "4" || grants.issued.ExtensionKey != recordingExtensionID {
-		t.Fatalf("issued binding = %+v", grants.issued)
-	}
-
-	for _, tc := range []struct {
-		name   string
-		method string
-		path   string
-		role   string
-	}{
-		{"extension caller", http.MethodPost, "/api/v1/recordings/rec-1/handoff", roleExtension},
-		{"other route", http.MethodPost, "/api/v1/recordings/rec-1/just-me", roleFull},
-		{"GET", http.MethodGet, "/api/v1/recordings/rec-1/handoff", roleFull},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := h.issueRecordingHandoffRef(newReq(tc.method, tc.path, tc.role), hp)
-			if r.Header.Get(recordingOwnerActionHeader) != "" {
-				t.Fatal("ref issued outside the owner handoff entry")
-			}
-		})
-	}
-}

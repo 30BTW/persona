@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -31,25 +32,25 @@ type recordingHandoffBody struct {
 	SessionID string `json:"session_id"`
 }
 
-// c5c2RunBinding returns the installed storage key and the current per-run session grant generation. "" generation
-// means no live grant; issuance then deliberately does not happen.
+// c5c2OwnerActions is the durable one-time owner-approval store. *db.DB
+// satisfies it; a Manager without the store issues nothing.
+type c5c2OwnerActions interface {
+	PutOwnerActionGrant(ctx context.Context, raw string, action db.RecordingOwnerAction) error
+	ConsumeOwnerActionGrant(ctx context.Context, raw, recordingID, purpose, machineID, sessionID,
+		extensionKey, generation string, now time.Time) (db.RecordingOwnerActionClaim, error)
+}
+
+// The production store must satisfy the grant port.
+var _ c5c2OwnerActions = (*db.DB)(nil)
+
+// c5c2RunBinding returns the installed storage key and the current per-run
+// session grant generation. The module-owned runtime supplies the generation.
 func (h *Manager) c5c2RunBinding(extID string) (storageKey, generation string) {
 	storageKey = extID
-	if h == nil || h.extensions == nil {
+	if h == nil || h.opts.Runtime == nil {
 		return storageKey, ""
 	}
-	h.extensions.mu.Lock()
-	reg := h.extensions.reg
-	h.extensions.mu.Unlock()
-	if reg != nil {
-		if snap := reg.Snapshot(extID); snap != nil {
-			storageKey = snap.Record.StorageKey()
-		}
-	}
-	if h.sessionBridge == nil {
-		return storageKey, ""
-	}
-	return storageKey, h.sessionBridge.generationOf(extID)
+	return h.opts.Runtime.RunBinding(extID)
 }
 
 func (h *Manager) recordingOwnerActionStore() c5c2OwnerActions {

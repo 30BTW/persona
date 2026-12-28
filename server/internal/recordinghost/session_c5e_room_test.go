@@ -1,4 +1,4 @@
-package extmgr
+package recordinghost
 
 import (
 	"context"
@@ -24,7 +24,7 @@ func (f *c5eRoomBackendFake) EarlierRoomTool(context.Context, meetingbook.RoomTo
 // callRoomEarlier asks for the earlier meetings as extension ext, whose run is bound to bound while the Manager's
 // current recording run is current; how often the backend was asked.
 func callRoomEarlier(ext, body string, bound, current uint64) (w *httptest.ResponseRecorder, calls int) {
-	bridge, backend := &sessionBridge{grants: map[string]*bridgeGrant{}, seqByExt: map[string]uint64{}}, &c5eRoomBackendFake{}
+	bridge, backend := &sessionBridge{grants: map[string]*bridgeGrant{}, seqByExt: map[string]uint64{}, servedID: moduleID}, &c5eRoomBackendFake{}
 	bridge.setC5c2Backend(backend)
 	bridge.setC5c2ProcessGeneration(func() uint64 { return current })
 	_, token := bridge.issue(ext)
@@ -43,12 +43,12 @@ func TestC5eRoomDataRequiresCurrentRunGeneration(t *testing.T) {
 		bound, current uint64
 		status, calls  int
 	}{
-		"current":           {recordingExtensionID, body, 7, 7, http.StatusOK, 1},
-		"stale":             {recordingExtensionID, body, 7, 8, http.StatusForbidden, 0},
-		"zero current":      {recordingExtensionID, body, 7, 0, http.StatusForbidden, 0},
-		"zero bound":        {recordingExtensionID, body, 0, 7, http.StatusForbidden, 0},
+		"current":           {moduleID, body, 7, 7, http.StatusOK, 1},
+		"stale":             {moduleID, body, 7, 8, http.StatusForbidden, 0},
+		"zero current":      {moduleID, body, 7, 0, http.StatusForbidden, 0},
+		"zero bound":        {moduleID, body, 0, 7, http.StatusForbidden, 0},
 		"other extension":   {"other-extension", body, 7, 7, http.StatusForbidden, 0},
-		"missing recording": {recordingExtensionID, `{"recording_id":"","args":{}}`, 7, 7, http.StatusBadRequest, 0},
+		"missing recording": {moduleID, `{"recording_id":"","args":{}}`, 7, 7, http.StatusBadRequest, 0},
 	} {
 		if w, calls := callRoomEarlier(tc.ext, tc.body, tc.bound, tc.current); w.Code != tc.status || calls != tc.calls {
 			t.Errorf("%s: status=%d calls=%d body=%s", name, w.Code, calls, w.Body.String())
@@ -66,7 +66,7 @@ func TestRapidC5eRoomGenerationGate(t *testing.T) {
 		if bound != 0 && current != 0 && bound == current {
 			status, calls = http.StatusOK, 1
 		}
-		if w, got := callRoomEarlier(recordingExtensionID, `{"recording_id":"rec-1","args":{}}`, bound, current); w.Code != status || got != calls {
+		if w, got := callRoomEarlier(moduleID, `{"recording_id":"rec-1","args":{}}`, bound, current); w.Code != status || got != calls {
 			rt.Fatalf("generations (%d,%d): status=%d calls=%d body=%s", bound, current, w.Code, got, w.Body.String())
 		}
 	})
@@ -94,7 +94,7 @@ func TestRoomRoutes(t *testing.T) {
 	fake := &roomBackendFake{}
 	h, _ := newC5c2Harness(t, fake, true)
 	h.bridge.setC5c2ProcessGeneration(func() uint64 { return 7 })
-	h.bridge.bindRunGeneration(recordingExtensionID, 7)
+	h.bridge.bindRunGeneration(moduleID, 7)
 	ref := meetingbook.DomainRef{RecordingID: "rec-1"}
 	room := meetingbook.RoomRequest{DomainRef: ref, Target: meetingbook.SessionRef{MachineID: "m1", SessionID: "s1"}}
 	for _, tc := range []struct {

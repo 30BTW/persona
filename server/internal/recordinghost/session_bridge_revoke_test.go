@@ -1,4 +1,4 @@
-package extmgr
+package recordinghost
 
 import (
 	"bytes"

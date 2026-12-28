@@ -12,10 +12,16 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
-// recordingUploadClassifier is implemented by the Assistant's recording Ports. It reports whether a PUT upload must
+// uploadOwnershipClassifier is implemented by the Assistant's recording Ports. It reports whether a PUT upload must
 // use the legacy track/KB writer. The Manager only classifies; it never parses or stores recording business data.
 type uploadOwnershipClassifier interface {
 	ClassifyUpload(ctx context.Context, id string, body []byte) (int, error)
+}
+
+// c5c2Provider is the optional dedicated C5c2 backend supplied by the host
+// Ports. It remains in the manager until the upload/route PR moves it.
+type c5c2Provider interface {
+	HostC5c2Port() any
 }
 
 // recordingHostRaw returns the current independent host provider, falling back to the legacy Capture for embedders

@@ -70,8 +70,8 @@ func TestMain(m *testing.M) {
 		serveTranscriptionExtensionForTest()
 		return
 	}
-	// Wave C2c bridge fixtures: the real transcribeport client in a separate process, and scripted providers
-	// (transcription_bridge_test.go).
+	// Wave C2c bridge fixtures: the wire-format transcription client in a separate process, and scripted
+	// providers (transcription_bridge_test.go).
 	switch os.Getenv("PERSONA_TEST_PLUGIN") {
 	case "c2ctranscript":
 		serveC2CTranscriptForTest()
@@ -81,9 +81,6 @@ func TestMain(m *testing.M) {
 		return
 	case "c2cclosewatch":
 		serveC2CCloseWatchProviderForTest()
-		return
-	case "audioclient":
-		serveAudioClientForTest()
 		return
 	case "quick":
 		serveQuickExtensionForTest()

@@ -1,4 +1,4 @@
-package extmgr
+package recordinghost
 
 import (
 	"encoding/json"
@@ -76,26 +76,7 @@ type audioBridge struct {
 	closed   bool
 }
 
-// StartAudioBridge starts the seam on path (empty: the manager's data
-// directory) backed by ranges. It is idempotent: a second call returns the
-// running bridge. Composition wiring for the recording cutover arrives in a
-// later Wave C PR; tests and the dual-process harness start it directly.
-func (h *Manager) StartAudioBridge(path string, ranges audioRangeBackend, allowedConsumers ...string) (*audioBridge, error) {
-	if h.audioBridge != nil {
-		return h.audioBridge, nil
-	}
-	if path == "" {
-		path = filepath.Join(h.cfg.dir, "audio-bridge.sock")
-	}
-	b, err := startAudioBridge(path, ranges, h.logf, allowedConsumers...)
-	if err != nil {
-		return nil, err
-	}
-	h.audioBridge = b
-	return b, nil
-}
-
-// startAudioBridge listens and serves without a Manager; used by tests.
+// startAudioBridge listens and serves without a Manager; used by tests and the service.
 func startAudioBridge(path string, ranges audioRangeBackend, logf func(string, ...any), allowedConsumers ...string) (*audioBridge, error) {
 	if ranges == nil {
 		return nil, errors.New("audio bridge: nil range backend")
@@ -224,15 +205,10 @@ func (b *audioBridge) authenticate(header string) (*bridgeGrant, bool) {
 	return g, true
 }
 
-// bindAudioBridge injects the grant environment and exit revocation into an
-// extension run spec. No-op when the bridge is absent or the extension id is
-// not an approved consumer.
-func (h *Manager) bindAudioBridge(id string, spec *host.Spec) {
-	b := h.audioBridge
-	if b == nil {
-		return
-	}
-	if !b.consumers.allows(id) {
+// bindRun injects the grant environment and exit revocation into an extension
+// run spec. No-op when the id is not an approved consumer.
+func (b *audioBridge) bindRun(id string, spec *host.Spec) {
+	if b == nil || !b.consumers.allows(id) {
 		return
 	}
 	prevStart := spec.StartEnv
@@ -277,13 +253,6 @@ func (b *audioBridge) revokeExtensionRun(extID string, generation uint64) {
 	b.mu.Unlock()
 	for _, g := range dead {
 		g.revoke()
-	}
-}
-
-// revokeAudioBridge is the Manager-facing no-op-safe revocation.
-func (h *Manager) revokeAudioBridge(id string) {
-	if h.audioBridge != nil {
-		h.audioBridge.revokeExtension(id)
 	}
 }
 

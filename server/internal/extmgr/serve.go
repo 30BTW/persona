@@ -89,7 +89,11 @@ func (h *Manager) Run(ctx context.Context) error {
 	h.extensions.stats.redact = h.redactOwnSecrets
 	h.startTokenRecord(ctx) // before any extension starts with a token (extension_scopes.go)
 	h.startConnectors(ctx)  // the extensions' connectors join here (attachExtensions)
-	h.startRecordingBridges()
+	if h.opts.Runtime != nil {
+		if admission := h.opts.Runtime.Start(); admission != nil {
+			h.opts.AudioStreamAdmission = admission
+		}
+	}
 	h.startExtensions(ctx)
 	h.startSpacesMigration(ctx) // existing users only; an installed/disabled choice wins
 	h.startSubscriptions(ctx)   // after the connectors it pulls from
@@ -162,9 +166,9 @@ func (h *Manager) shutdown() {
 		h.DrainExtensions(context.Background(), ExtensionDrainRequest{Reason: "manager_shutdown", TimeoutMS: int(shutdownDrainGrace.Milliseconds())})
 	}
 	h.stopExtensions()
-	h.closeSessionBridge()
-	h.closeAudioBridge()
-	h.closeTranscriptionBridge()
+	if h.opts.Runtime != nil {
+		h.opts.Runtime.Close()
+	}
 	if h.opts.RecordingRuntime != nil {
 		h.opts.RecordingRuntime.CloseCandidateCapture()
 	}

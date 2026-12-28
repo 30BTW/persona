@@ -1,4 +1,4 @@
-package extmgr
+package recordinghost
 
 import (
 	"context"
@@ -78,6 +78,7 @@ type sessionBridge struct {
 	mux       *http.ServeMux
 	logf      func(string, ...any)
 	consumers bridgeConsumers
+	servedID  string
 
 	mu       sync.Mutex
 	grants   map[string]*bridgeGrant // token hash -> live grant
@@ -91,30 +92,11 @@ type sessionBridge struct {
 	c5c2Mu    sync.RWMutex
 	c5c2      any
 	c5c2Scope func(extID, scope string) bool
-	// c5c2OwnerActions redeems OwnerActionRefs against the Manager's durable store. Nil in unit harnesses fails closed.
-	c5c2OwnerActions c5c2OwnerActions
-	c5c2RunBinding   func(extID string) (storageKey, generation string)
+	// OwnerActions redeems OwnerActionRefs against the Manager's durable store. Nil in unit harnesses fails closed.
+	OwnerActions   OwnerActions
+	c5c2RunBinding func(extID string) (storageKey, generation string)
 	// c5c2ProcessGeneration names the current candidate process for room-data reads. Nil fails those reads closed.
 	c5c2ProcessGeneration func() uint64
-}
-
-// StartSessionBridge starts the session seam on path (empty: the manager's data
-// directory), backed by the single resident PortAdapter. It is idempotent: a
-// second call returns the running bridge. Production traffic is not switched
-// here; later Wave C wiring decides when the extension uses it.
-func (h *Manager) StartSessionBridge(path string, port sessionBridgeBackend, allowedConsumers ...string) (*sessionBridge, error) {
-	if h.sessionBridge != nil {
-		return h.sessionBridge, nil
-	}
-	if path == "" {
-		path = filepath.Join(h.cfg.dir, "session-bridge.sock")
-	}
-	b, err := startSessionBridge(path, port, h.logf, allowedConsumers...)
-	if err != nil {
-		return nil, err
-	}
-	h.sessionBridge = b
-	return b, nil
 }
 
 // startSessionBridge listens and serves without a Manager; used by tests.
@@ -131,12 +113,19 @@ func startSessionBridge(path string, port sessionBridgeBackend, logf func(string
 		return nil, err
 	}
 	_ = os.Chmod(path, 0o600)
+	consumers := newBridgeConsumers(allowedConsumers...)
+	servedID := ""
+	for id := range consumers {
+		servedID = id
+		break
+	}
 	b := &sessionBridge{
 		path:      path,
 		ln:        ln,
 		port:      port,
 		logf:      logf,
-		consumers: newBridgeConsumers(allowedConsumers...),
+		consumers: consumers,
+		servedID:  servedID,
 		grants:    map[string]*bridgeGrant{},
 		seqByExt:  map[string]uint64{},
 		marks:     map[string]sessionMark{},
@@ -342,14 +331,10 @@ func (b *sessionBridge) authorize(w http.ResponseWriter, r *http.Request) (*brid
 	return g, true
 }
 
-// bindSessionBridge injects the grant environment and exit revocation into an
-// approved recording run. No-op without a bridge or for any other extension.
-func (h *Manager) bindSessionBridge(id string, spec *host.Spec) {
-	b := h.sessionBridge
-	if b == nil {
-		return
-	}
-	if !b.consumers.allows(id) {
+// bindRun injects the grant environment and exit revocation into an approved
+// run. No-op for any other extension.
+func (b *sessionBridge) bindRun(id string, spec *host.Spec) {
+	if b == nil || !b.consumers.allows(id) {
 		return
 	}
 	prevStart := spec.StartEnv
@@ -364,18 +349,6 @@ func (h *Manager) bindSessionBridge(id string, spec *host.Spec) {
 	}
 	prevObserve := spec.Observe
 	spec.Observe = &bridgeRunObserver{next: prevObserve, bridge: b, id: id}
-}
-
-func (h *Manager) revokeSessionBridge(id string) {
-	if h.sessionBridge != nil {
-		h.sessionBridge.revokeExtension(id)
-	}
-}
-
-func (h *Manager) closeSessionBridge() {
-	if h.sessionBridge != nil {
-		h.sessionBridge.Close()
-	}
 }
 
 // ---- wire documents ----

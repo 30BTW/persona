@@ -1,4 +1,4 @@
-package extmgr
+package recordinghost
 
 import (
 	"context"
@@ -69,17 +69,6 @@ type c5c2DeliverBackend interface {
 	Deliver(ctx context.Context, req meetingbook.DeliverRequest) (meetingbook.DeliverResult, error)
 }
 
-// c5c2OwnerActions is the durable one-time owner-approval store. *db.DB implements it. A Manager without the store
-// (unit harness) issues nothing and fails agent-mode consumption closed.
-type c5c2OwnerActions interface {
-	PutOwnerActionGrant(ctx context.Context, raw string, action db.RecordingOwnerAction) error
-	ConsumeOwnerActionGrant(ctx context.Context, raw, recordingID, purpose, machineID, sessionID,
-		extensionKey, generation string, now time.Time) (db.RecordingOwnerActionClaim, error)
-}
-
-// The production store must satisfy the grant port; this fails at compile time if the DB signature moves.
-var _ c5c2OwnerActions = (*db.DB)(nil)
-
 // c5c2Provider is the optional dedicated backend returned by a recording host provider. When absent the provider
 // itself is asserted against the capability interfaces.
 type c5c2Provider interface {
@@ -105,9 +94,9 @@ func (b *sessionBridge) setC5c2ModelScope(check func(extID, scope string) bool) 
 	b.c5c2Mu.Unlock()
 }
 
-func (b *sessionBridge) setC5c2OwnerActions(store c5c2OwnerActions, binding func(string) (string, string)) {
+func (b *sessionBridge) setC5c2OwnerActions(store OwnerActions, binding func(string) (string, string)) {
 	b.c5c2Mu.Lock()
-	b.c5c2OwnerActions = store
+	b.OwnerActions = store
 	b.c5c2RunBinding = binding
 	b.c5c2Mu.Unlock()
 }
@@ -123,7 +112,7 @@ func (b *sessionBridge) setC5c2ProcessGeneration(current func() uint64) {
 func (b *sessionBridge) ownerActionContext(ctx context.Context, g *bridgeGrant, recordingID, machineID,
 	sessionID, ref string) (context.Context, error) {
 	b.c5c2Mu.RLock()
-	store, binding := b.c5c2OwnerActions, b.c5c2RunBinding
+	store, binding := b.OwnerActions, b.c5c2RunBinding
 	b.c5c2Mu.RUnlock()
 	if ref == "" {
 		return ctx, meetingbook.ErrOwnerActionRequired
@@ -159,7 +148,7 @@ func (b *sessionBridge) c5c2ModelsGranted(extID string) bool {
 }
 
 // installSessionC5c2 binds the current Assistant provider and the live models-scope check to the session listener.
-func (h *Manager) installSessionC5c2(session *sessionBridge, provider captureHostProvider) {
+func (s *Service) installSessionC5c2(session *sessionBridge, provider HostPorts) {
 	if session == nil {
 		return
 	}
@@ -168,25 +157,12 @@ func (h *Manager) installSessionC5c2(session *sessionBridge, provider captureHos
 		raw = dedicated.HostC5c2Port()
 	}
 	session.setC5c2Backend(raw)
-	session.setC5c2OwnerActions(h.recordingOwnerActionStore(), h.c5c2RunBinding)
+	session.setC5c2OwnerActions(s.deps.OwnerActions, s.runBinding)
 	session.setC5c2ProcessGeneration(func() uint64 {
-		if h == nil || h.extensions == nil {
-			return 0
-		}
-		hp := h.extensions.get(recordingExtensionID)
-		if hp == nil || hp.proc == nil {
-			return 0
-		}
-		return hp.proc.Generation()
+		return s.InstanceGeneration(s.deps.ID)
 	})
 	session.setC5c2ModelScope(func(extID, scope string) bool {
-		if h == nil || h.extensions == nil {
-			return false
-		}
-		h.extensions.mu.Lock()
-		reg := h.extensions.reg
-		h.extensions.mu.Unlock()
-		return reg != nil && reg.HubScopeGranted(extID, scope)
+		return s.InstanceScopeGranted(extID, scope)
 	})
 }
 
@@ -213,7 +189,7 @@ func (b *sessionBridge) authorizeC5c2(w http.ResponseWriter, r *http.Request) (*
 	if !ok {
 		return nil, false
 	}
-	if g.extID != recordingExtensionID {
+	if b.servedID != "" && g.extID != b.servedID {
 		writeDomainBridgeError(w, http.StatusForbidden, "forbidden", "this host port belongs to the recording extension")
 		return nil, false
 	}

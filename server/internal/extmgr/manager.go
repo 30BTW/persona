@@ -137,6 +137,9 @@ type Options struct {
 	// AudioStreamAdmission applies the Manager writer-lease gate before a migratable audio WebSocket is proxied to a
 	// candidate extension. The legacy Assistant socket applies the same gate itself. nil (tests) admits directly.
 	AudioStreamAdmission func() (release func(), ok bool)
+	// Runtime is the module-owned private runtime (local bridges and run
+	// credentials). The composition root supplies one; nil disables its seams.
+	Runtime RuntimeSeams
 	// RecordingCapture returns the assistant's server-internal meeting capture port (a recordingwire.Capture);
 	// nil when recording is absent or switched off (tests).
 	RecordingCapture func() any
@@ -155,11 +158,6 @@ type Options struct {
 	// TranscriptionChanged invalidates the assistant's availability cache after an extension registry change, and when the
 	// recording extension starts or stops. It must not block or call back into the registry; nil means no observer.
 	TranscriptionChanged func()
-	// TranscriptionBridgeTarget resolves the owner's chosen transcription contribution ref and the installation
-	// identity that choice is pinned to, for the runtime-instance-scoped transcription stream seam (Wave C2c,
-	// Tracking #36339). The bridge verifies the pin against TranscriptionInstall before dialing. Nil makes the seam
-	// fail closed; the composition root wires this to the assistant's current choice.
-	TranscriptionBridgeTarget func(ctx context.Context) (ref, pinnedInstall string, err error)
 	// TracksChanged invalidates the headless track registry after extension contributions change.
 	TracksChanged func()
 	// MCPToolsChanged tells the assistant its extensions' tools may have changed, so running personad mcp processes
@@ -337,16 +335,9 @@ type Manager struct {
 	hostCLIMu     sync.Mutex
 	hostCLIState  *hostCLIState
 	extTokens     extTokens
-	// transcriptionBridge is the controlled per-run-instance transcription stream seam (Wave C2c); nil until
-	// StartTranscriptionBridge. It grants the recording extension run a bearer token over a local Unix socket.
-	transcriptionBridge *transcriptionBridge
-	// audioBridge is the Wave C2b in-place PCM range stream seam; nil until StartAudioBridge. Same per-run grant
-	// pattern, backed by the Core kb audio-range primitives.
-	audioBridge *audioBridge
-	// sessionBridge is the Wave C4a-1 meeting-session command/query seam; nil
-	// until StartSessionBridge. It binds the extension to the one resident
-	// meetingsessionapp.Service through its PortAdapter.
-	sessionBridge    *sessionBridge
+	// Private per-module sockets and run credentials live in the module-owned
+	// Runtime supplied through Options; the manager reaches them only through
+	// that generic interface.
 	legacyCalls      legacyCalls
 	lastLeaseRenewAt atomic.Int64 // unix nanos of last extensionLeaseLoop round (#18578)
 	uiPages          pageSessions

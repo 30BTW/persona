@@ -1,4 +1,4 @@
-package extmgr
+package recordinghost
 
 import (
 	"bytes"
@@ -121,7 +121,7 @@ func newC5c2Harness(t *testing.T, backend any, models bool) (*sessionBridgeHarne
 	fake, _ := backend.(*c5c2FakeBackend)
 	h.bridge.setC5c2Backend(backend)
 	h.bridge.setC5c2ModelScope(func(extID, scope string) bool {
-		return extID == recordingExtensionID && scope == "models" && models
+		return extID == moduleID && scope == "models" && models
 	})
 	return h, fake
 }
@@ -160,7 +160,7 @@ func TestSessionC5c2AuthRejectsMissingWrongOtherAndOldGeneration(t *testing.T) {
 	otherPath, otherToken := h.bridge.issue("other")
 	_ = otherPath
 	oldToken := h.token
-	_, currentToken := h.bridge.issue(recordingExtensionID)
+	_, currentToken := h.bridge.issue(moduleID)
 
 	for _, tc := range []struct {
 		name  string
@@ -182,7 +182,7 @@ func TestSessionC5c2AuthRejectsMissingWrongOtherAndOldGeneration(t *testing.T) {
 		})
 	}
 
-	h.bridge.revokeExtension(recordingExtensionID)
+	h.bridge.revokeExtension(moduleID)
 	for _, route := range c5c2Routes {
 		status, _ := h.bridge.c5c2Raw(t, currentToken, route.path, route.body)
 		if status != http.StatusUnauthorized {
@@ -285,7 +285,7 @@ func TestSessionC5c2HappyPathsReachBackend(t *testing.T) {
 		Sources: []meetingbook.RoomTurnSource{{Kind: "recording", ID: "r1"}}}
 	status, raw, wire := h.bridge.c5c2Call(t, h.token, "/session/room/turn/result", c5c2ValidRoomTurn)
 	if status != http.StatusOK || fake.roomTurnReq.ClientMessageID != "ask-1" ||
-		fake.roomTurnRun != h.bridge.generationOf(recordingExtensionID) {
+		fake.roomTurnRun != h.bridge.generationOf(moduleID) {
 		t.Fatalf("room turn status=%d wire=%+v req=%+v run=%q", status, wire, fake.roomTurnReq, fake.roomTurnRun)
 	}
 	var roomOut meetingbook.RoomTurnResult
@@ -330,7 +330,7 @@ func TestSessionC5c2RoomTurnErrorClassifications(t *testing.T) {
 func TestSessionC5c2UnsupportedIsStable503(t *testing.T) {
 	h, _ := newC5c2Harness(t, nil, true)
 	h.bridge.setC5c2ProcessGeneration(func() uint64 { return 7 })
-	h.bridge.bindRunGeneration(recordingExtensionID, 7)
+	h.bridge.bindRunGeneration(moduleID, 7)
 	for _, route := range c5c2Routes {
 		status, wire := h.bridge.c5c2Raw(t, h.token, route.path, route.body)
 		if status != http.StatusServiceUnavailable || wire.Error != "unsupported" {
@@ -357,19 +357,14 @@ func TestSessionC5c2WrongMethodAndMalformedJSON(t *testing.T) {
 
 func TestSessionC5c2StartsWithRecordingBridgeWithoutCapture(t *testing.T) {
 	adapter := meetingsessionapp.NewPortAdapter(nil, nil)
-	provider := &recordingBridgeProviderFake{session: adapter, targetRef: "transcribe.test", targetPin: "install-1"}
-	manager := New(Options{
-		Dir:             shortTempDir(t),
-		RecordingBridge: func() any { return provider },
-	})
-	manager.startRecordingBridges()
-	defer manager.closeAudioBridge()
-	defer manager.closeTranscriptionBridge()
-	defer manager.closeSessionBridge()
-	if manager.sessionBridge == nil {
-		t.Fatal("session bridge did not start from RecordingBridge while RecordingCapture was nil")
+	provider := &bridgeProviderFake{session: adapter, targetRef: "transcribe.test", targetPin: "install-1"}
+	svc := New("", shortTempDir(t), WithProvider(func() HostPorts { return provider }))
+	defer svc.Close()
+	svc.Start()
+	if svc.session == nil {
+		t.Fatal("session bridge did not start from the provider")
 	}
-	if manager.sessionBridge.c5c2Backend() == nil {
+	if svc.session.c5c2Backend() == nil {
 		t.Fatal("C5c2 backend was not installed from the independent provider")
 	}
 }

@@ -187,11 +187,8 @@ type hubExtension struct {
 	client *http.Client
 	// proxyTransport is proxy's: closeIdle closes its idle connections.
 	proxyTransport *http.Transport
-
-	// recordingCaptureToken is the current run's shared credential injected only into trusted declared recording API
-	// requests after the caller's Authorization header has been removed. Generic page traffic never receives it.
-	recordingCaptureToken atomic.Pointer[string]
-	recordingRunID        atomic.Pointer[string]
+	// seams is the module-owned runtime the proxy uses for per-run credentials.
+	seams RuntimeSeams
 
 	pending bool         // made before the plugins start (newExtensions): startExtensions runs it
 	proc    *host.Proc   // nil while it does not run (disabled, needs setup, incompatible, nothing to run)
@@ -244,8 +241,19 @@ func (p *hubExtension) stopGeneration(gen uint64) bool {
 		}
 	}
 	p.closeIdle()
-	p.recordingCaptureToken.Store(nil)
-	p.recordingRunID.Store(nil)
+	// Revocation follows the stop mode:
+	//   - gen != 0 is a compare-and-stop (writer trial/package drain). The
+	//     package gate proves this proc is still the current run, so revoke only
+	//     that generation. Generations restart at 1 for every host.Proc and
+	//     cannot distinguish two hubExtension instances, so this branch must
+	//     not be used for an unconditional stop.
+	//   - gen == 0 is an unconditional stop: backup data copy, hub shutdown
+	//     (serve.stopExtensions), bots/imessage handoff and reconcile's old
+	//     process. Clear every grant and credential for the id, including an
+	//     unbound or restarted run; applyRuntime also revokes around old.stop.
+	if p.seams != nil {
+		p.seams.RevokeRun(p.id, gen)
+	}
 	return true
 }
 
@@ -429,6 +437,9 @@ func newExtensionsWith(dir string, cfgs []ExtensionConfig, logf func(string, ...
 		}
 		// Known before it runs: its socket (the model settings ask a voice plugin for its models through it).
 		hp := &hubExtension{id: c.ID, kind: kind, socket: socket, status: host.StateStarting, pending: true, stats: ps.stats.of(c.ID)}
+		if ps.h != nil {
+			hp.seams = ps.h.opts.Runtime
+		}
 		if c.Disabled {
 			hp.status = extensionDisabled
 		}
@@ -1318,9 +1329,9 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 		// Switched off, upgraded (maybe to fewer scopes), uninstalled or reconfigured: its token goes now, and a new
 		// one comes with its next start.
 		ps.h.extTokens.revoke(id, why)
-		ps.h.revokeTranscriptionBridge(id)
-		ps.h.revokeAudioBridge(id)
-		ps.h.revokeSessionBridge(id)
+		if ps.h.opts.Runtime != nil {
+			ps.h.opts.Runtime.RevokeRun(id, 0)
+		}
 	}
 	ps.forgetEgress(id) // the same for its proxy credential (extension_sandbox.go)
 	if ps.h != nil {
@@ -1338,9 +1349,9 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 	if ps.h != nil {
 		// Stop waits for the old start/initialize callbacks too: a token minted during shutdown must not survive.
 		ps.h.extTokens.revoke(id, why)
-		ps.h.revokeTranscriptionBridge(id)
-		ps.h.revokeAudioBridge(id)
-		ps.h.revokeSessionBridge(id)
+		if ps.h.opts.Runtime != nil {
+			ps.h.opts.Runtime.RevokeRun(id, 0)
+		}
 	}
 	if restore != nil {
 		// The restore runs before the old program is constructed or started;
@@ -1366,6 +1377,9 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 	candidateSelected := ps.h != nil && ps.h.recordingCandidateSelected()
 	p.Record.Enabled = recordingRuntimeEnabledFor(id, p.Record.Enabled, candidateSelected)
 	hp := &hubExtension{id: id, kind: p.Manifest.Kind(), stats: ps.stats.of(id), recordUpdatedAt: p.Record.UpdatedAt, started: p, settingsEpoch: &epoch}
+	if ps.h != nil {
+		hp.seams = ps.h.opts.Runtime
+	}
 	hp.webBundleActions.most = 8
 	hp.webBundleActions.window = webBundleActionWindow
 	hp.webBundleQueries.most = 32
@@ -1420,13 +1434,9 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 		// environment and revoked when the run exits or is replaced. No-op for every other extension and until the
 		// bridge is started.
 		if ps.h != nil {
-			ps.h.bindTranscriptionBridge(id, &spec)
-			// Wave C2b: the same per-run grant pattern for the in-place audio range binary stream.
-			ps.h.bindAudioBridge(id, &spec)
-			// Wave C4a-1: meeting-session commands and reads reach the one resident Core book.
-			ps.h.bindSessionBridge(id, &spec)
-			// The declared recording API authenticates itself to the child with this run-scoped capture token.
-			ps.h.bindRecordingCaptureToken(hp, id, &spec)
+			if ps.h.opts.Runtime != nil {
+				ps.h.opts.Runtime.BindRun(id, &spec)
+			}
 		}
 		if ps.h != nil {
 			name := func(l i18n.Lang) string { return p.L10n.Name(l, p.Full.Name) }
@@ -1546,11 +1556,13 @@ func (hp *hubExtension) setProxy(id string) {
 			if id == recordingExtensionID && trustedRecordingProxyRequest(r.In) {
 				if run, ok := recordingProxyRunFrom(r.In); ok {
 					r.Out.Header.Set("Authorization", "Bearer "+run.token)
-				} else if hp.recordingRunID.Load() == nil {
-					// Older embedder/tests without C5d run binding retain the direct per-process credential. A C5d run
-					// admitted without its pinned context gets no credential rather than the newest token.
-					if token := hp.recordingCaptureToken.Load(); token != nil && *token != "" {
-						r.Out.Header.Set("Authorization", "Bearer "+*token)
+				} else if hp.seams != nil {
+					generation := uint64(0)
+					if hp.proc != nil {
+						generation = hp.proc.Generation()
+					}
+					if _, token, ok := hp.seams.RunCredential(id, generation); ok {
+						r.Out.Header.Set("Authorization", "Bearer "+token)
 					}
 				}
 			}

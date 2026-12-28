@@ -1,13 +1,13 @@
-package extmgr
+package recordinghost
 
 import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +17,6 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
 	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
-	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionapp"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
@@ -99,7 +98,7 @@ func (f *recordingKBDocStoreFake) List(_ context.Context, q kbdoc.ListQuery) (kb
 }
 
 type recordingBridgeProviderFake struct {
-	captureHostProvider
+	HostPorts
 	mu        sync.Mutex
 	docs      []recordingwire.KBDocStore
 	docCalls  int
@@ -321,7 +320,7 @@ func TestRecordingNarrowFilesAndDayAudioUseCASAndSameGrants(t *testing.T) {
 		t.Fatalf("aux read status=%d body=%s", status, raw)
 	}
 	var read recordingAuxReadResponse
-	if err := jsonUnmarshal(raw, &read); err != nil || !read.Found || string(read.Data) != "hello" {
+	if err := json.Unmarshal(raw, &read); err != nil || !read.Found || string(read.Data) != "hello" {
 		t.Fatalf("aux read = %+v, %v", read, err)
 	}
 
@@ -357,105 +356,26 @@ func TestRecordingNarrowFilesAndDayAudioUseCASAndSameGrants(t *testing.T) {
 	}
 }
 
-type recordingRoundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f recordingRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func TestRecordingCaptureTokenOnlyOnTrustedDeclaredAPI(t *testing.T) {
-	hp := &hubExtension{id: recordingExtensionID}
-	hp.setProxy(recordingExtensionID)
-	const token = "run-capture-token"
-	hp.recordingCaptureToken.Store(stringPointer(token))
-	var got []string
-	hp.proxy.Transport = recordingRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-		got = append(got, r.Header.Get("Authorization"))
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("ok")), Request: r}, nil
-	})
-
-	serve := func(id string, trusted bool) {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodPut, "http://hub/api/v1/extensions/"+id+"/recordings/day-audio-upload", nil)
-		req.Header.Set("Authorization", "Bearer caller-secret")
-		if trusted {
-			req = withTrustedRecordingProxy(req)
-		}
-		w := httptest.NewRecorder()
-		hp.proxy.ServeHTTP(w, req)
-		if w.Code != http.StatusOK {
-			t.Fatalf("proxy status = %d body=%s", w.Code, w.Body.String())
-		}
-	}
-	serve(recordingExtensionID, true)
-	serve(recordingExtensionID, false)
-	other := &hubExtension{id: "other"}
-	other.setProxy("other")
-	other.proxy.Transport = hp.proxy.Transport
-	req := httptest.NewRequest(http.MethodGet, "http://hub/api/v1/extensions/other/page", nil)
-	req = withTrustedRecordingProxy(req)
-	w := httptest.NewRecorder()
-	other.proxy.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("other proxy status = %d", w.Code)
-	}
-	want := []string{"Bearer " + token, "", ""}
-	if len(got) != len(want) {
-		t.Fatalf("authorization headers = %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("authorization headers = %v, want %v", got, want)
-		}
-	}
-
-	manager := &Manager{}
-	spec := &host.Spec{StartEnv: func() []string { return []string{"EXISTING=1"} }}
-	manager.bindRecordingCaptureToken(hp, recordingExtensionID, spec)
-	env := spec.StartEnv()
-	found := false
-	for _, entry := range env {
-		if strings.HasPrefix(entry, recordingCaptureTokenEnv+"=") && len(entry) > len(recordingCaptureTokenEnv)+1 {
-			found = true
-		}
-		if entry == "EXISTING=1" {
-			continue
-		}
-	}
-	if !found || len(env) != 2 {
-		t.Fatalf("start env = %v, want existing value and capture token", env)
-	}
-}
-
-func stringPointer(v string) *string { return &v }
-
-type recordingStartupCapture struct {
-	recordingwire.Capture
-	captureHostProvider
-}
-
-func TestRecordingBridgesStartAndCloseWithManager(t *testing.T) {
+func TestRecordingBridgesStartAndClose(t *testing.T) {
 	adapter := meetingsessionapp.NewPortAdapter(nil, nil)
-	provider := &recordingBridgeProviderFake{session: adapter, targetRef: "transcribe.test", targetPin: "install-1"}
-	capture := &recordingStartupCapture{captureHostProvider: provider}
-	manager := New(Options{
-		Dir:              shortTempDir(t),
-		RecordingCapture: func() any { return capture },
-	})
-	manager.startRecordingBridges()
-	if manager.audioBridge == nil || manager.transcriptionBridge == nil || manager.sessionBridge == nil {
-		t.Fatalf("bridges not started: audio=%v transcription=%v session=%v", manager.audioBridge, manager.transcriptionBridge, manager.sessionBridge)
+	provider := &bridgeProviderFake{session: adapter, targetRef: "transcribe.test", targetPin: "install-1"}
+	svc := New("", shortTempDir(t), WithProvider(func() HostPorts { return provider }))
+	admission := svc.Start()
+	defer svc.Close()
+	if svc.audio == nil || svc.transcription == nil || svc.session == nil {
+		t.Fatalf("bridges not started: audio=%v transcription=%v session=%v", svc.audio, svc.transcription, svc.session)
 	}
-	if manager.opts.TranscriptionBridgeTarget == nil {
+	if svc.transcription.target == nil {
 		t.Fatal("authoritative transcription target was not installed")
 	}
-	ref, pin, err := manager.opts.TranscriptionBridgeTarget(context.Background())
+	ref, pin, err := svc.transcription.target(context.Background())
 	if err != nil || ref != "transcribe.test" || pin != "install-1" {
 		t.Fatalf("target = %q, %q, %v", ref, pin, err)
 	}
-	sessionPath := manager.sessionBridge.path
-	manager.closeAudioBridge()
-	manager.closeTranscriptionBridge()
-	manager.closeSessionBridge()
-	if _, err := os.Stat(sessionPath); !errorsIsNotExist(err) {
+	_ = admission
+	sessionPath := svc.session.path
+	svc.Close()
+	if _, err := os.Stat(sessionPath); !os.IsNotExist(err) {
 		t.Fatalf("session socket still present after close: %v", err)
 	}
 }

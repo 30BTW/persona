@@ -1,4 +1,4 @@
-package extmgr
+package recordinghost
 
 import (
 	"bytes"
@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/extensions/recording/sessionport"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionapp"
 	"github.com/nwverse/persona/server/internal/meetingsessionwire"
@@ -51,9 +50,9 @@ func newSessionBridgeHarness(t *testing.T) *sessionBridgeHarness {
 	return &sessionBridgeHarness{t: t, bridge: b, svc: svc, port: adapter, path: path, token: token}
 }
 
-func (h *sessionBridgeHarness) client(t *testing.T, token string) *sessionport.Client {
+func (h *sessionBridgeHarness) client(t *testing.T, token string) *wireSessionClient {
 	t.Helper()
-	c, err := sessionport.NewClient(h.path, token)
+	c, err := wireSessionNewClient(h.path, token)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,8 +148,8 @@ func TestSessionBridgeAuthRotationAndRevocation(t *testing.T) {
 	if newPath != h.path || newToken == "" || newToken == h.token {
 		t.Fatalf("rotation returned path %q token len %d", newPath, len(newToken))
 	}
-	if _, err := oldClient.SessionTurnRunning(ctx, "m", "s"); err == nil || sessionport.AsError(err) == nil ||
-		!sessionport.AsError(err).Unauthorized() {
+	if _, err := oldClient.SessionTurnRunning(ctx, "m", "s"); err == nil || wireSessionAsError(err) == nil ||
+		!wireSessionAsError(err).Unauthorized() {
 		t.Fatalf("old token after rotation err = %v, want unauthorized", err)
 	}
 	newClient := h.client(t, newToken)
@@ -168,7 +167,7 @@ func TestSessionBridgeAuthRotationAndRevocation(t *testing.T) {
 		t.Fatalf("marks after revoke = %d, want 0", got)
 	}
 	if _, err := newClient.SessionTurnRunning(ctx, "m", "s"); err == nil ||
-		!sessionport.AsError(err).Unauthorized() {
+		!wireSessionAsError(err).Unauthorized() {
 		t.Fatalf("revoked token err = %v, want unauthorized", err)
 	}
 }
@@ -499,7 +498,7 @@ func TestSessionBridgeConsumersFailClosed(t *testing.T) {
 	t.Cleanup(b.Close)
 
 	spec := host.Spec{}
-	(&Manager{sessionBridge: b}).bindSessionBridge("recording", &spec)
+	b.bindRun(moduleID, &spec)
 	if spec.StartEnv != nil || spec.Observe != nil {
 		t.Fatal("bridge without allowed consumers granted a token")
 	}
@@ -520,16 +519,15 @@ func TestBridgeConsumers(t *testing.T) {
 
 func TestSessionBridgeAllowlistAndRunObserver(t *testing.T) {
 	h := newSessionBridgeHarness(t)
-	m := &Manager{sessionBridge: h.bridge}
 
 	other := host.Spec{}
-	m.bindSessionBridge("other", &other)
+	h.bridge.bindRun("other", &other)
 	if other.StartEnv != nil || other.Observe != nil {
 		t.Fatal("non-recording extension received a session grant")
 	}
 
 	approved := host.Spec{}
-	m.bindSessionBridge("recording", &approved)
+	h.bridge.bindRun(moduleID, &approved)
 	if approved.StartEnv == nil || approved.Observe == nil {
 		t.Fatal("recording run was not bound")
 	}
@@ -549,7 +547,7 @@ func TestSessionBridgeAllowlistAndRunObserver(t *testing.T) {
 	approved.Observe.Run(host.RunExit, "exit")
 	client := h.client(t, token)
 	if _, err := client.SessionTurnRunning(context.Background(), "m", "s"); err == nil ||
-		!sessionport.AsError(err).Unauthorized() {
+		!wireSessionAsError(err).Unauthorized() {
 		t.Fatalf("token after run exit err = %v, want unauthorized", err)
 	}
 }

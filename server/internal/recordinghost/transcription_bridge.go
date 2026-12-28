@@ -1,4 +1,4 @@
-package extmgr
+package recordinghost
 
 import (
 	"context"
@@ -65,7 +65,8 @@ var ErrBridgeInstallMismatch = errors.New("transcription bridge: chosen transcri
 // transcriptionBridge is the host side of the seam. Its HTTP server listens on a
 // 0600 Unix socket; every request presents a live per-run token.
 type transcriptionBridge struct {
-	h         *Manager
+	h         Host
+	target    func(ctx context.Context) (ref, pinnedInstall string, err error)
 	path      string
 	ln        net.Listener
 	srv       *http.Server
@@ -74,8 +75,6 @@ type transcriptionBridge struct {
 	mu       sync.Mutex
 	grants   map[string]*bridgeGrant // token hash -> live grant
 	seqByExt map[string]uint64       // latest run sequence per extension id
-	active   int                     // live proxy sessions
-	change   chan struct{}           // closed and replaced on every active change
 	closed   bool
 }
 
@@ -160,16 +159,10 @@ func (g *bridgeGrant) isRevoked() bool {
 	return g.revoked
 }
 
-// StartTranscriptionBridge starts the seam on path (empty: the manager's data
-// directory). It is idempotent: a second call returns the running bridge. The
-// composition root assembles it for the controlled wiring; the production
-// recording cutover (later Wave C PRs) is what makes the extension use it.
-func (h *Manager) StartTranscriptionBridge(path string, allowedConsumers ...string) (*transcriptionBridge, error) {
-	if h.transcriptionBridge != nil {
-		return h.transcriptionBridge, nil
-	}
+// startTranscriptionBridge listens on path (empty: the host data directory).
+func startTranscriptionBridge(path string, h Host, target func(context.Context) (string, string, error), allowedConsumers ...string) (*transcriptionBridge, error) {
 	if path == "" {
-		path = filepath.Join(h.cfg.dir, "transcription-bridge.sock")
+		path = filepath.Join(h.DataDir(), "transcription-bridge.sock")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
@@ -184,12 +177,12 @@ func (h *Manager) StartTranscriptionBridge(path string, allowedConsumers ...stri
 	_ = os.Chmod(path, 0o600)
 	b := &transcriptionBridge{
 		h:         h,
+		target:    target,
 		path:      path,
 		ln:        ln,
 		consumers: newBridgeConsumers(allowedConsumers...),
 		grants:    map[string]*bridgeGrant{},
 		seqByExt:  map[string]uint64{},
-		change:    make(chan struct{}),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/transcription/info", b.handleInfo)
@@ -197,10 +190,9 @@ func (h *Manager) StartTranscriptionBridge(path string, allowedConsumers ...stri
 	b.srv = &http.Server{Handler: mux}
 	go func() {
 		if err := b.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			h.logf("transcription bridge: %v", err)
+			h.Logf("transcription bridge: %v", err)
 		}
 	}()
-	h.transcriptionBridge = b
 	return b, nil
 }
 
@@ -327,11 +319,9 @@ func (b *transcriptionBridge) authenticate(header string) (*bridgeGrant, bool) {
 	return g, true
 }
 
-// bindTranscriptionBridge injects the grant environment and exit revocation
-// into an extension run spec. No-op when the bridge is absent or the extension
-// id is not an approved consumer.
-func (h *Manager) bindTranscriptionBridge(id string, spec *host.Spec) {
-	b := h.transcriptionBridge
+// bindRun injects the grant environment and exit revocation into a run spec.
+// No-op when the bridge is absent or the id is not an approved consumer.
+func (b *transcriptionBridge) bindRun(id string, spec *host.Spec) {
 	if b == nil {
 		return
 	}
@@ -350,13 +340,6 @@ func (h *Manager) bindTranscriptionBridge(id string, spec *host.Spec) {
 	}
 	prevObserve := spec.Observe
 	spec.Observe = &bridgeRunObserver{next: prevObserve, bridge: b, id: id}
-}
-
-// revokeTranscriptionBridge is the Manager-facing no-op-safe revocation.
-func (h *Manager) revokeTranscriptionBridge(id string) {
-	if h.transcriptionBridge != nil {
-		h.transcriptionBridge.revokeExtension(id)
-	}
 }
 
 // bridgeRevoker is the per-run grant revocation both the transcription and
@@ -438,17 +421,10 @@ func (o *bridgeRunObserver) Log(source, line string) {
 // authoritative injected target. The empty ref is the built-in/device-default
 // choice and stays unpinned.
 func (b *transcriptionBridge) resolveTarget(ctx context.Context) (ref, pinnedInstall string, err error) {
-	if b.h.opts.TranscriptionBridgeTarget != nil {
-		return b.h.opts.TranscriptionBridgeTarget(ctx)
+	if b.target != nil {
+		return b.target(ctx)
 	}
-	choice, ok := b.h.meetingChoice(ctx)
-	if !ok {
-		return "", "", ErrBridgeTargetUnavailable
-	}
-	if choice.Extension == "" {
-		return "", "", nil
-	}
-	return "", "", fmt.Errorf("%w: external transcription extension %q must be resolved with its persisted installation pin via the authoritative target", ErrBridgeTargetUnavailable, choice.Extension)
+	return "", "", ErrBridgeTargetUnavailable
 }
 
 // checkInstall enforces the pinned installation identity. An empty pin means
@@ -537,23 +513,19 @@ func (b *transcriptionBridge) handleWS(w http.ResponseWriter, r *http.Request) {
 		doneUp()
 		return
 	}
-	b.addActive()
 	defer func() {
 		doneUp()
 		g.remove(sess)
-		b.removeActive()
 	}()
 	sess.Run()
 }
 
-// TranscriptionChoiceChanged is told that the owner's transcription choice, or
-// the installation it is pinned to, may have changed: the live jobs of a service
-// no longer chosen are ended. It does not wait for them.
-func (h *Manager) TranscriptionChoiceChanged() {
-	if !h.startedNow() || h.transcriptionBridge == nil {
+// choiceChanged ends the live jobs of a transcription contribution no longer
+// chosen. It does not wait for them.
+func (b *transcriptionBridge) choiceChanged() {
+	if b == nil {
 		return
 	}
-	b := h.transcriptionBridge
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, g := range b.grants {
@@ -569,45 +541,6 @@ func (h *Manager) TranscriptionChoiceChanged() {
 func (b *transcriptionBridge) chooses(ctx context.Context, ref, pinned string) bool {
 	nowRef, nowPinned, err := b.resolveTarget(ctx)
 	return err == nil && nowRef == ref && nowPinned == pinned && b.checkInstall(ref, pinned) == nil
-}
-
-func (b *transcriptionBridge) addActive() {
-	b.mu.Lock()
-	b.active++
-	b.broadcastLocked()
-	b.mu.Unlock()
-}
-
-func (b *transcriptionBridge) removeActive() {
-	b.mu.Lock()
-	b.active--
-	b.broadcastLocked()
-	b.mu.Unlock()
-}
-
-// broadcastLocked wakes waitActive; the caller holds b.mu.
-func (b *transcriptionBridge) broadcastLocked() {
-	close(b.change)
-	b.change = make(chan struct{})
-}
-
-// waitActive blocks until the live session count equals want or ctx ends. It is
-// event-driven (broadcast on every change), so tests need no fixed sleeps.
-func (b *transcriptionBridge) waitActive(ctx context.Context, want int) error {
-	for {
-		b.mu.Lock()
-		cur := b.active
-		ch := b.change
-		b.mu.Unlock()
-		if cur == want {
-			return nil
-		}
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
 }
 
 func writeBridgeError(w http.ResponseWriter, status int, code, msg string) {

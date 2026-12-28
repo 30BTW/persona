@@ -1142,6 +1142,7 @@ go server/internal/quotacli core
 go server/internal/readonlycmd core
 go server/internal/readonlycmd/readonlywire core
 go server/internal/recordingcli core
+go server/internal/recordinghost recording
 go server/internal/recordingwire core
 go server/internal/recordingspeakers core
 go server/internal/recordingspeakers/recordingspeakersadapt core

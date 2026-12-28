@@ -22,6 +22,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/managerhost"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/builtinext"
@@ -96,12 +97,15 @@ func newRecordingHub(t *testing.T) *recordingHub {
 			off = append(off, program.Module)
 		}
 	}
-	manager := extmgr.New(extmgr.Options{
+	opts := extmgr.Options{
 		Dir: filepath.Join(dir, "m"), Config: &extmgr.Config{Listen: ":18660", Token: "test"}, Modules: moduleswitch.Off(off...),
 		Lang: func() i18n.Lang { return i18n.En }, Logf: logf,
 		RecordingBridge: svc.RecordingBridge, RecordingRuntime: svc.RecordingRuntime(),
 		RecordingCapture: func() any { return svc.RecordingCapture() },
-	})
+	}
+	var manager *extmgr.Manager
+	opts.Runtime = managerhost.NewRecordingRuntime(opts, func() *extmgr.Manager { return manager })
+	manager = extmgr.New(opts)
 	svc.SetExtensions(manager)
 	h.ext = manager
 	ctx, cancel := context.WithCancel(context.Background())
