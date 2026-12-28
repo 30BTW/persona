@@ -106,7 +106,8 @@ def validate_inputs(build, update_url):
 
 def is_unittest_suite(path):
     """True for scripts/**/test_*.py files that define unittest suites, matching scripts/ci/python-tests.py."""
-    return 'unittest' in path.read_text(encoding='utf-8', errors='replace')
+    text = path.read_text(encoding='utf-8', errors='replace')
+    return 'unittest' in text and ('TestCase' in text or 'unittest.main' in text)
 
 
 def write_json(path, value):
