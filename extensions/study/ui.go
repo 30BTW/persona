@@ -40,6 +40,7 @@ const (
 	modeTutor    = "tutor"
 	modeGuide    = "guide"
 	modeMap      = "map"
+	modeExport   = "export"
 )
 
 type pageState struct {
@@ -60,6 +61,8 @@ type pageState struct {
 	Section      int    `json:"sec,omitempty"`
 	GuideChecked bool   `json:"gc,omitempty"`
 	GuideAns     string `json:"ga,omitempty"`
+	ExportFormat string `json:"ef,omitempty"` // the export format (csv, tsv, markdown)
+	ExportStatus string `json:"es,omitempty"` // the export filter (all, due, weak, drafts)
 }
 
 func readState(r *ext.UIRequest) (pageState, error) {
@@ -69,7 +72,8 @@ func readState(r *ext.UIRequest) (pageState, error) {
 		utf8.RuneCountInString(st.NBTitle) > 300 ||
 		utf8.RuneCountInString(st.Topic) > maxTopic || len(st.Exercise) > 64 || st.Hints < 0 || st.Hints > maxHints || st.Done < 0 ||
 		(st.Status != "" && !validStatus(st.Status)) || (st.Kind != "" && !validKind(st.Kind)) ||
-		len(st.Guide) > 64 || st.Section < 0 || st.Section >= maxGuideSection || utf8.RuneCountInString(st.GuideAns) > maxCheckText {
+		len(st.Guide) > 64 || st.Section < 0 || st.Section >= maxGuideSection || utf8.RuneCountInString(st.GuideAns) > maxCheckText ||
+		(st.ExportFormat != "" && !validExportFormat(st.ExportFormat)) || (st.ExportStatus != "" && !validExportUIFilter(st.ExportStatus)) {
 		return pageState{}, errors.New("invalid page state")
 	}
 	return st, nil
@@ -136,6 +140,8 @@ func pushTarget(id string, values map[string]string, fallbackTitle string) (*pag
 		case modeMap:
 			t := cleanTopic(values["topic"])
 			return &pageState{Mode: m, Topic: t}, cmp.Or(t, "知识地图")
+		case modeExport:
+			return &pageState{Mode: m}, cmp.Or(fallbackTitle, "导出卡片")
 		case modeTutor:
 			if len(values["card"]) <= 64 {
 				return &pageState{Mode: m, Topic: cleanTopic(values["topic"]), Card: values["card"], Kind: kindConcept}, "Tutor 练习"
@@ -204,7 +210,7 @@ func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 	if err != nil {
 		return nil, err
 	}
-	return a.view(ctx, st, "")
+	return a.viewWith(ctx, st, "", r.UIVersion, r.Locale)
 }
 
 func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
@@ -214,12 +220,35 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	}
 	v := r.Values
 	toast := ""
+	// Only the export pickers carry the chosen value in the action ID for
+	// older clients; every other action keeps its exact name.
+	if base, arg, ok := strings.Cut(r.Action, ":"); ok && (base == "export_format" || base == "export_status") {
+		if arg == "" {
+			return nil, fmt.Errorf("unknown page action %q", r.Action)
+		}
+		if base == "export_format" {
+			if !validExportFormat(arg) {
+				return nil, errors.New("unknown export format")
+			}
+			st.ExportFormat = arg
+		} else {
+			if !validExportUIFilter(arg) {
+				return nil, errors.New("unknown export filter")
+			}
+			st.ExportStatus = arg
+		}
+		view, err := a.viewWith(ctx, st, toast, r.UIVersion, r.Locale)
+		if err != nil {
+			return nil, err
+		}
+		return &wire.ActionResult{View: view, Toast: toast}, nil
+	}
 	switch r.Action {
 	case "home":
 		st = pageState{}
 	case "go":
 		switch m := v["mode"]; m {
-		case modeReview, modeDrafts, modeTopics, modeNotion, modeObsidian, modeNLM, modeCards, modeWrite, modeLogseq, modeWeak, modeGuide:
+		case modeReview, modeDrafts, modeTopics, modeNotion, modeObsidian, modeNLM, modeCards, modeWrite, modeLogseq, modeWeak, modeGuide, modeExport:
 			st = pageState{Mode: m}
 		case modeMap:
 			st = pageState{Mode: m, Topic: cleanTopic(v["topic"])}
@@ -361,6 +390,18 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			return nil, errors.New("unknown filter")
 		}
 		st.Status = f
+	case "export_format":
+		f := v["format"]
+		if !validExportFormat(f) {
+			return nil, errors.New("unknown export format")
+		}
+		st.ExportFormat = f
+	case "export_status":
+		f := v["status"]
+		if !validExportUIFilter(f) {
+			return nil, errors.New("unknown export filter")
+		}
+		st.ExportStatus = f
 	case "go_topic":
 		st = pageState{Mode: modeWeak, Topic: cleanTopic(v["topic"])}
 	case "weak_topic":
@@ -525,7 +566,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	default:
 		return nil, fmt.Errorf("unknown page action %q", r.Action)
 	}
-	view, err := a.view(ctx, st, toast)
+	view, err := a.viewWith(ctx, st, toast, r.UIVersion, r.Locale)
 	if err != nil {
 		return nil, err
 	}
@@ -538,7 +579,11 @@ func (a *app) draftCount() int {
 	return len(a.st.Drafts)
 }
 
-func (a *app) view(ctx context.Context, st pageState, _ string) (*wire.View, error) {
+func (a *app) view(ctx context.Context, st pageState, toast string) (*wire.View, error) {
+	return a.viewWith(ctx, st, toast, 4, "")
+}
+
+func (a *app) viewWith(ctx context.Context, st pageState, _ string, uiVersion int, locale string) (*wire.View, error) {
 	var v *wire.View
 	var err error
 	switch st.Mode {
@@ -570,8 +615,10 @@ func (a *app) view(ctx context.Context, st pageState, _ string) (*wire.View, err
 		v = a.guideView(st)
 	case modeMap:
 		v = a.mapView(st)
+	case modeExport:
+		v = a.exportView(st, uiVersion, locale)
 	default:
-		v = a.homeView(st)
+		v = a.homeView(st, locale)
 	}
 	if err != nil {
 		v = &wire.View{Title: "学习", Sections: []wire.Section{
@@ -615,7 +662,7 @@ func sourceTile(key, title, subtitle, icon, color, mode string) wire.Tile {
 	}
 }
 
-func (a *app) homeView(_ pageState) *wire.View {
+func (a *app) homeView(_ pageState, locale string) *wire.View {
 	a.mu.Lock()
 	s := computeStats(a.st, a.now(), a.loc, a.cfg.NewPerDay)
 	a.mu.Unlock()
@@ -694,9 +741,17 @@ func (a *app) homeView(_ pageState) *wire.View {
 		sections = append(sections, wire.Section{Items: []wire.Component{
 			iconRow("全部卡片", fmt.Sprintf("%d 张，新卡 %d，学习中 %d，暂停 %d", s.Total, s.New, s.Learning, s.Suspended),
 				wire.NavIconList, wire.ColorGray, "go", map[string]string{"mode": modeCards}),
+			exportEntryRow(locale),
 		}})
+	} else {
+		sections = append(sections, wire.Section{Items: []wire.Component{exportEntryRow(locale)}})
 	}
 	return &wire.View{Title: "学习", Sections: sections}
+}
+
+func exportEntryRow(locale string) wire.Component {
+	t := exportTextsFor(locale)
+	return iconRow(t.EntryTitle, t.EntrySubtitle, wire.NavIconDoc, wire.ColorGray, "go", map[string]string{"mode": modeExport})
 }
 
 func (a *app) reviewView(st pageState) (*wire.View, pageState) {
@@ -1040,6 +1095,89 @@ func writeView(_ pageState) *wire.View {
 		{Type: wire.ComponentField, Name: "back", Label: "答案", Kind: wire.FieldKindMultiline},
 		{Type: wire.ComponentButton, Title: "加上", Action: &wire.Action{ID: "write", Submit: true}},
 	}}, backSection()}}
+}
+
+// ---- export ----
+
+const (
+	minSegmentedUIVersion = 2
+	minEmptyUIVersion     = 3
+	minCodeUIVersion      = 4
+)
+
+func exportPickerItems(uiVersion int, name, action string, choices []wire.Choice, value, current string) []wire.Component {
+	if uiVersion >= minSegmentedUIVersion {
+		return []wire.Component{{Type: wire.ComponentSegmented, Name: name, Choices: choices, Value: value, Action: &wire.Action{ID: action}}}
+	}
+	items := make([]wire.Component, 0, len(choices))
+	for _, choice := range choices {
+		row := wire.Component{Type: wire.ComponentRow, Title: choice.Title, Action: &wire.Action{ID: action + ":" + choice.Value}}
+		if choice.Value == value {
+			row.Badge = &wire.Badge{Text: current, Tone: wire.TonePositive}
+		}
+		items = append(items, row)
+	}
+	return items
+}
+
+// exportView draws the read-only export preview. Older clients get rows for
+// pickers, text for the empty state and code-styled text for the preview.
+func (a *app) exportView(st pageState, uiVersion int, locale string) *wire.View {
+	t := exportTextsFor(locale)
+	format := st.ExportFormat
+	if !validExportFormat(format) {
+		format = "csv"
+	}
+	status := st.ExportStatus
+	if !validExportUIFilter(status) {
+		status = "all"
+	}
+	q := exportQuery{format: format, status: status, limit: maxExportLimit}
+	a.mu.Lock()
+	entries, total := collectExport(a.st, a.sched, a.now(), a.loc, a.cfg.NewPerDay, q)
+	a.mu.Unlock()
+	preview, exported, truncated := buildExport(q, entries, total, maxPreviewBytes)
+
+	formatChoices := []wire.Choice{
+		{Value: "csv", Title: t.FormatCSV},
+		{Value: "tsv", Title: t.FormatTSV},
+		{Value: "markdown", Title: t.FormatMD},
+	}
+	statusChoices := []wire.Choice{
+		{Value: "all", Title: t.StatusAll},
+		{Value: "due", Title: t.StatusDue},
+		{Value: "weak", Title: t.StatusWeak},
+		{Value: "drafts", Title: t.StatusDrafts},
+	}
+	result := []wire.Component{text(fmt.Sprintf(t.Count, total, exported), wire.TextStyleSecondary)}
+	if total == 0 {
+		if uiVersion >= minEmptyUIVersion {
+			result = append(result, wire.Component{Type: wire.ComponentEmpty, Title: t.Empty, Detail: t.EmptyDetail})
+		} else {
+			result = append(result, text(t.Empty, wire.TextStyleBody), text(t.EmptyDetail, wire.TextStyleSecondary))
+		}
+	} else {
+		result = append(result, text(t.PreviewHint, wire.TextStyleSecondary))
+		if uiVersion >= minCodeUIVersion {
+			result = append(result, wire.Component{Type: wire.ComponentCode, Language: format, Text: preview})
+		} else {
+			result = append(result, text(preview, wire.TextStyleCode))
+		}
+		if truncated {
+			notice := t.TruncatedNone
+			if exported > 0 {
+				notice = fmt.Sprintf(t.Truncated, exported, total)
+			}
+			result = append(result, text(notice, wire.TextStyleSecondary))
+		}
+	}
+	sections := []wire.Section{
+		{Title: t.Format, Items: exportPickerItems(uiVersion, "format", "export_format", formatChoices, format, t.Current)},
+		{Title: t.Status, Items: exportPickerItems(uiVersion, "status", "export_status", statusChoices, status, t.Current)},
+		{Items: result},
+		{Items: []wire.Component{button(t.Back, "home", nil)}},
+	}
+	return &wire.View{Title: t.Title, Sections: sections}
 }
 
 // ---- overview card & widget ----

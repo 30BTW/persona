@@ -23,7 +23,7 @@ import (
 // Every page the extension draws, in every state it can be in, must pass wire.CheckView (what the apps accept),
 // survive a JSON round trip through wire.CheckViewJSON, and keep the rules the schema cannot say on its own.
 
-var allModes = []string{modeHome, modeReview, modeDrafts, modeTopics, modeNotion, modeObsidian, modeNLM, modeCards, modeCard, modeWrite, modeLogseq, modeWeak, modeTutor, modeGuide, modeMap}
+var allModes = []string{modeHome, modeReview, modeDrafts, modeTopics, modeNotion, modeObsidian, modeNLM, modeCards, modeCard, modeWrite, modeLogseq, modeWeak, modeTutor, modeGuide, modeMap, modeExport}
 
 // checkPage holds one view to everything an app checks, and to this extension's own promises.
 func checkPage(t *testing.T, label string, v *wire.View) {
