@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createRuntime, interactionId, light, page, RpcError } from '../../runtime-sdk/index.js'
 import { extractShellGates, matchShellGate } from '../../runtime-sdk/lib/shell-gates.js'
 import { acpArgs, KiroAcp } from './acp.js'
-import { assistantMcpServers, hasCommandField, isAssistantCwd, isMemoryWrite, isReadOnlyKind, isShellKind, isWriteKind, personadBinary, shellCommand } from './assistant.js'
+import { assistantMcpServers, hasCommandField, isAssistantCwd, isFileWriteCommand, isMemoryWrite, isReadOnlyKind, isShellKind, isWriteKind, objectInput, personadBinary, shellCommand } from './assistant.js'
 import { effortsFor, listModels, listNativeSessions } from './catalog.js'
 import { identities, modeStore, nativeID, personaID, stateHome } from './identity.js'
 import { addItem, applyUpdate, creditNotice, flush, insertCreditNotices, isUserText, reconcileReplay, restoreFailures, toolInput, toolName, transcript, withFilePath } from './items.js'
@@ -1027,14 +1027,6 @@ export function createKiroRuntime({
     if (s.content.items.length !== before) publish(s, before)
   }
 
-  function permissionInput(call, tracked) {
-    const input = {}
-    for (const value of [tracked?.item?.tool_input, call?.rawInput]) {
-      if (value && typeof value === 'object' && !Array.isArray(value)) Object.assign(input, value)
-    }
-    return input
-  }
-
   function allowOnce(options) {
     const allowed = options.find((option) => option.kind === 'allow_once')
     return allowed ? { outcome: 'selected', optionId: allowed.optionId } : cancelled
@@ -1111,11 +1103,9 @@ export function createKiroRuntime({
     }
     const kind = typeof call.kind === 'string' && call.kind ? call.kind : tracked?.kind
     const named = kind ? { ...call, kind } : call
-    const input = permissionInput(call, tracked)
-    const shell = isShellKind(kind)
-    // A command in the input meets the gates whatever the tool kind, so a request whose
-    // kind is unknown cannot slip a gated command past them.
-    const command = shellCommand(input)
+    const input = Object.assign({}, objectInput(tracked?.item?.tool_input), objectInput(call.rawInput))
+    const writeOp = isFileWriteCommand(kind, input)
+    const command = writeOp ? undefined : shellCommand(input)
     // Persona command gates deny first, in every mode, so a gated Lark command can never
     // be run through the shell. If the tool list is unavailable the command is not
     // auto-approved; it falls through to the phone.
@@ -1145,10 +1135,8 @@ export function createKiroRuntime({
     if (s.mode === 'auto' || s.mode === 'bypassPermissions') {
       // A node offering its command gate (assistant_command_gate) decides every shell command itself,
       // allowing an ungated one in bypassPermissions, as for Antigravity; the card goes to it.
-      const nodeGate = rt.nodeHas('assistant_command_gate') && (shell || hasCommandField(input))
-      // A shell tool, or any tool whose input carries a command, is auto-approved only when
-      // that command could be checked against a loaded gate list.
-      if (!nodeGate && (!(shell || hasCommandField(input)) || (command && gates.ready))) return allowOnce(options)
+      if (!isShellKind(kind) && (writeOp || !hasCommandField(input))) return allowOnce(options)
+      if (!rt.nodeHas('assistant_command_gate') && command && gates.ready) return allowOnce(options)
     }
     return askPermission(s, turn, named, call, input, options)
   }
