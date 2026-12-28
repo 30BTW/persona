@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -199,5 +200,98 @@ func TestRetirePrivateSummariesCanonicalizesLegacySharedVisibility(t *testing.T)
 	}
 	if !reloaded.Documents["private"].Superseded {
 		t.Fatal("save did not persist legacy private summary retirement")
+	}
+}
+
+func TestLedgerSaveRejectsOversizedStateWithoutReplacingValidLedger(t *testing.T) {
+	b := newLedgerBank(t)
+	b.state = bankState{
+		Created:    true,
+		Generation: 7,
+		Documents: map[string]documentRecord{
+			"doc-valid": {Source: sourceRef{ID: "valid-source", Revision: 3}, Scope: scope{"project", "atlas"}, Visibility: "shared", Digest: "valid-digest"},
+		},
+		Models: map[string]modelRecord{},
+		Receipts: map[string]savedReceipt{
+			"op-valid": {Fingerprint: "valid-fingerprint", Scope: scope{"project", "atlas"}, Visibility: "shared", Result: receipt{OperationID: "op-valid", Status: "complete", BankID: b.id, DocumentID: "doc-valid", Revision: 3}},
+		},
+	}
+	if err := b.save(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(b.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before) == 0 || int64(len(before)) > maxLedgerBytes {
+		t.Fatalf("initial ledger size = %d", len(before))
+	}
+
+	oversized := bankState{
+		Created:    true,
+		Generation: 8,
+		Documents: map[string]documentRecord{
+			"doc-oversized": {Topic: strings.Repeat("x", maxLedgerBytes+1), Source: sourceRef{ID: "oversized", Revision: 1}, Scope: scope{"project", "atlas"}, Visibility: "shared", Digest: "oversized-digest"},
+		},
+		Models:   map[string]modelRecord{},
+		Receipts: map[string]savedReceipt{},
+	}
+	err = b.update(context.Background(), func() error {
+		b.state = oversized
+		return b.save()
+	})
+	if err == nil {
+		t.Fatal("oversized ledger save succeeded")
+	}
+	assertErrorCode(t, err, "failed")
+	if err.Error() != stateError().Error() {
+		t.Fatalf("oversized save error = %q, want %q", err.Error(), stateError().Error())
+	}
+	after, err := os.ReadFile(b.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(after, before) {
+		t.Fatal("failed oversized save replaced the valid ledger")
+	}
+	entries, err := os.ReadDir(filepath.Dir(b.file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".ledger-") {
+			t.Fatalf("failed oversized save left temporary file %q", entry.Name())
+		}
+	}
+	reloaded, err := b.loadState()
+	if err != nil {
+		t.Fatalf("valid ledger unreadable after oversized save: %v", err)
+	}
+	if !reloaded.Created || reloaded.Generation != 7 {
+		t.Fatalf("reloaded state = %+v", reloaded)
+	}
+	if _, ok := reloaded.Documents["doc-valid"]; !ok {
+		t.Fatal("valid document lost")
+	}
+	if _, ok := reloaded.Documents["doc-oversized"]; ok {
+		t.Fatal("oversized document persisted")
+	}
+	if saved := reloaded.Receipts["op-valid"]; saved.Result.Status != "complete" || saved.Result.DocumentID != "doc-valid" {
+		t.Fatalf("valid receipt changed: %+v", saved)
+	}
+	if err := b.update(context.Background(), func() error {
+		b.state = reloaded
+		b.state.Generation++
+		b.state.Receipts["op-after"] = savedReceipt{Fingerprint: "after", Scope: scope{"project", "atlas"}, Visibility: "shared", Result: receipt{OperationID: "op-after", Status: "complete", BankID: b.id, DocumentID: "doc-valid", Revision: 3}}
+		return b.save()
+	}); err != nil {
+		t.Fatalf("normal save after rejected oversized state: %v", err)
+	}
+	final, err := b.loadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.Generation != 8 || final.Receipts["op-after"].Result.Status != "complete" || len(final.Documents) != 1 {
+		t.Fatalf("final state = %+v", final)
 	}
 }

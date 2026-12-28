@@ -416,7 +416,7 @@ func (b *bank) update(ctx context.Context, fn func() error) error {
 func (b *bank) save() error {
 	b.state.retirePrivateSummaries()
 	raw, err := json.Marshal(b.state)
-	if err != nil {
+	if err != nil || int64(len(raw)) > maxLedgerBytes {
 		return stateError()
 	}
 	dir := filepath.Dir(b.file)

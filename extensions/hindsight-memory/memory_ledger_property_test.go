@@ -2,14 +2,46 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
+
+const windowsErrorPrivilegeNotHeld = syscall.Errno(1314)
+
+func symlinkCreationUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrPermission) || os.IsPermission(err) {
+		return true
+	}
+	var errno syscall.Errno
+	return runtime.GOOS == "windows" && errors.As(err, &errno) && errno == windowsErrorPrivilegeNotHeld
+}
+
+func symlinksAvailable(t *testing.T) bool {
+	t.Helper()
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "link")); err != nil {
+		if symlinkCreationUnavailable(err) {
+			return false
+		}
+		t.Fatalf("symlink probe failed: %v", err)
+	}
+	return true
+}
 
 type propertyCounters struct {
 	steps              int
@@ -32,6 +64,7 @@ type propertyCounters struct {
 
 func TestBoundedLedgerSafetyAndRecallCompatibilityProperty(t *testing.T) {
 	seeds := []uint64{7, 18, 31, 46, 61, 74, 89, 106, 127, 150, 173, 198, 223, 246, 269, 294}
+	symlinkAvailable := symlinksAvailable(t)
 	counters := propertyCounters{}
 	for _, seed := range seeds {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
@@ -117,14 +150,20 @@ func TestBoundedLedgerSafetyAndRecallCompatibilityProperty(t *testing.T) {
 				t.Fatal("readLedgerFile accepted file above limit")
 			}
 			counters.sizeRejected++
-			link := filepath.Join(t.TempDir(), "ledger-link.json")
-			if err := os.Symlink(b.file, link); err != nil {
-				t.Fatal(err)
+			if symlinkAvailable {
+				link := filepath.Join(t.TempDir(), "ledger-link.json")
+				if err := os.Symlink(b.file, link); err != nil {
+					if !symlinkCreationUnavailable(err) {
+						t.Fatalf("create symlink: %v", err)
+					}
+					symlinkAvailable = false
+				} else {
+					if _, err := readLedgerFile(link, maxLedgerBytes); err == nil {
+						t.Fatal("readLedgerFile followed a symlink")
+					}
+					counters.symlinkRejected++
+				}
 			}
-			if _, err := readLedgerFile(link, maxLedgerBytes); err == nil {
-				t.Fatal("readLedgerFile followed a symlink")
-			}
-			counters.symlinkRejected++
 
 			f, e := newFake(t)
 			spaceSource := fmt.Sprintf("prop-space-%d", seed)
@@ -268,7 +307,6 @@ func TestBoundedLedgerSafetyAndRecallCompatibilityProperty(t *testing.T) {
 		"retiredCanonical":   len(seeds) / 4,
 		"kept":               len(seeds),
 		"sizeRejected":       len(seeds),
-		"symlinkRejected":    len(seeds),
 		"legacySpaceRecalls": len(seeds) * 3,
 		"prunedPolls":        len(seeds),
 		"fenceChecks":        len(seeds),
@@ -276,6 +314,9 @@ func TestBoundedLedgerSafetyAndRecallCompatibilityProperty(t *testing.T) {
 		"fenceSync":          len(seeds) / 2,
 		"fencePurges":        len(seeds),
 		"fencePostChecks":    len(seeds),
+	}
+	if symlinkAvailable {
+		minimums["symlinkRejected"] = len(seeds)
 	}
 	actuals := map[string]int{
 		"saves":              counters.saves,
