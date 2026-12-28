@@ -471,6 +471,7 @@ type PendingRegistration struct {
 	EnableGroupAllMsg bool      `json:"enable_group_all_msg,omitempty"`
 	EnableMeeting     bool      `json:"enable_meeting,omitempty"`
 	EnableCalendar    bool      `json:"enable_calendar,omitempty"`
+	LifecycleID       string    `json:"lifecycle_id,omitempty"`
 	CreatedAt         time.Time `json:"created_at,omitzero"`
 	UpdatedAt         time.Time `json:"updated_at,omitzero"`
 }
@@ -883,6 +884,9 @@ var (
 	ErrBotAppChanged = errors.New("bot app credentials changed")
 	// ErrCalendarAuthChanged reports that the stored calendar refresh token changed or was cleared.
 	ErrCalendarAuthChanged = errors.New("calendar auth changed")
+	// ErrRegistrationStale reports that a pending registration was removed, replaced,
+	// or belongs to a bot that was deleted or recreated.
+	ErrRegistrationStale = errors.New("registration is no longer current")
 )
 
 // UpdateBotCalendarToken atomically updates only the calendar OAuth fields on an existing bot,
@@ -938,9 +942,64 @@ func (s *Store) updateBotCalendarToken(botID, expectedAppID string, expectedRefr
 // ApplyRegistrationCredentials atomically binds one-click registration credentials to an
 // existing bot, refusing to resurrect a deleted bot or overwrite a concurrent AppID rebind.
 // expectedBaseAppID is nil for legacy pending registrations created before the fence existed.
+// It also requires a current pending registration carrying the same credentials so a late
+// poll result cannot apply to a bot recreated under the same ID.
 func (s *Store) ApplyRegistrationCredentials(botID string, expectedBaseAppID *string, appID, appSecret, ownerOpenID, domain string, acceptInvites bool) (BotConfig, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	id := strings.TrimSpace(botID)
+	cur, ok := s.data.PendingRegistrations[id]
+	if !ok ||
+		strings.TrimSpace(cur.AppID) != strings.TrimSpace(appID) ||
+		strings.TrimSpace(cur.AppSecret) != strings.TrimSpace(appSecret) ||
+		!sameOptionalString(cur.BaseAppID, expectedBaseAppID) {
+		return BotConfig{}, fmt.Errorf("%w: registration for %q was removed or replaced", ErrRegistrationStale, id)
+	}
+	return s.applyRegistrationCredentialsLocked(id, expectedBaseAppID, appID, appSecret, ownerOpenID, domain, acceptInvites)
+}
+
+// ApplyRegistrationCredentialsFor binds credentials only while reg is still the current
+// pending registration for an existing bot. domain must already be normalized by the caller.
+func (s *Store) ApplyRegistrationCredentialsFor(reg PendingRegistration, domain string) (BotConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireCurrentRegistrationLocked(reg); err != nil {
+		return BotConfig{}, err
+	}
+	return s.applyRegistrationCredentialsLocked(
+		strings.TrimSpace(reg.BotID),
+		reg.BaseAppID,
+		reg.AppID,
+		reg.AppSecret,
+		reg.OwnerOpenID,
+		domain,
+		reg.EnableMeeting,
+	)
+}
+
+func sameOptionalString(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return strings.TrimSpace(*a) == strings.TrimSpace(*b)
+}
+
+func (s *Store) requireCurrentRegistrationLocked(reg PendingRegistration) error {
+	id := strings.TrimSpace(reg.BotID)
+	if _, ok := s.data.Bots[id]; !ok {
+		return fmt.Errorf("%w: bot %q was removed", ErrRegistrationStale, id)
+	}
+	cur, ok := s.data.PendingRegistrations[id]
+	if !ok ||
+		reg.CreatedAt.IsZero() ||
+		!cur.CreatedAt.Equal(reg.CreatedAt) ||
+		cur.LifecycleID != reg.LifecycleID {
+		return fmt.Errorf("%w: registration for %q was removed or replaced", ErrRegistrationStale, id)
+	}
+	return nil
+}
+
+func (s *Store) applyRegistrationCredentialsLocked(botID string, expectedBaseAppID *string, appID, appSecret, ownerOpenID, domain string, acceptInvites bool) (BotConfig, error) {
 	id := strings.TrimSpace(botID)
 	prev, ok := s.data.Bots[id]
 	if !ok {
@@ -1803,6 +1862,38 @@ func (s *Store) RecordExternalMeetingEvent(key string, now time.Time, retention 
 func (s *Store) SaveRegistration(reg PendingRegistration) (PendingRegistration, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.saveRegistrationLocked(reg)
+}
+
+// SaveRegistrationForBot persists a new registration only while the bot still exists with
+// the same UpdatedAt snapshot captured before the registration began.
+func (s *Store) SaveRegistrationForBot(reg PendingRegistration, expectedBotUpdatedAt time.Time) (PendingRegistration, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := strings.TrimSpace(reg.BotID)
+	bot, ok := s.data.Bots[id]
+	if !ok {
+		return PendingRegistration{}, fmt.Errorf("%w: bot %q was removed", ErrRegistrationStale, id)
+	}
+	if !expectedBotUpdatedAt.IsZero() && !bot.UpdatedAt.Equal(expectedBotUpdatedAt) {
+		return PendingRegistration{}, fmt.Errorf("%w: bot %q changed", ErrRegistrationStale, id)
+	}
+	return s.saveRegistrationLocked(reg)
+}
+
+// SaveRegistrationIfCurrent updates a pending registration only while the bot and the same
+// registration lifecycle (CreatedAt) are still present, so late poll results cannot recreate
+// deleted registrations or write to a bot recreated under the same ID.
+func (s *Store) SaveRegistrationIfCurrent(reg PendingRegistration) (PendingRegistration, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireCurrentRegistrationLocked(reg); err != nil {
+		return PendingRegistration{}, err
+	}
+	return s.saveRegistrationLocked(reg)
+}
+
+func (s *Store) saveRegistrationLocked(reg PendingRegistration) (PendingRegistration, error) {
 	reg = clonePendingRegistration(reg)
 	reg.BotID = strings.TrimSpace(reg.BotID)
 	if !validID.MatchString(reg.BotID) {
@@ -1815,15 +1906,18 @@ func (s *Store) SaveRegistration(reg PendingRegistration) (PendingRegistration, 
 		reg.Status = RegStatusPending
 	}
 	now := time.Now().UTC()
+	prev, hadPrev := s.data.PendingRegistrations[reg.BotID]
 	if reg.CreatedAt.IsZero() {
-		if prev, ok := s.data.PendingRegistrations[reg.BotID]; ok && !prev.CreatedAt.IsZero() {
+		if hadPrev && !prev.CreatedAt.IsZero() {
 			reg.CreatedAt = prev.CreatedAt
 		} else {
 			reg.CreatedAt = now
 		}
 	}
+	if reg.LifecycleID == "" && hadPrev {
+		reg.LifecycleID = prev.LifecycleID
+	}
 	reg.UpdatedAt = now
-	prev, hadPrev := s.data.PendingRegistrations[reg.BotID]
 	s.data.PendingRegistrations[reg.BotID] = reg
 	if err := s.saveLocked(); err != nil {
 		if hadPrev {

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/feishu"
 	"github.com/nwverse/persona-extensions/extensions/feishu-bots/internal/store"
@@ -14,9 +16,12 @@ import (
 )
 
 type registrationPollControl struct {
-	entered chan struct{}
-	release chan struct{}
-	onPoll  func()
+	entered          chan struct{}
+	release          chan struct{}
+	onPoll           func()
+	configureEntered chan struct{}
+	configureRelease chan struct{}
+	configureOnce    sync.Once
 }
 
 func newRegistrationFenceService(t *testing.T, ctl *registrationPollControl) (*Service, *store.Store, context.Context) {
@@ -54,6 +59,10 @@ func newRegistrationFenceService(t *testing.T, ctl *registrationPollControl) (*S
 	t.Cleanup(accounts.Close)
 
 	openAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && ctl.configureEntered != nil {
+			ctl.configureOnce.Do(func() { close(ctl.configureEntered) })
+			<-ctl.configureRelease
+		}
 		switch r.URL.Path {
 		case "/open-apis/auth/v3/tenant_access_token/internal":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "tok_fence", "expire": 7200})
@@ -180,6 +189,115 @@ func TestPollRegistrationFencesConcurrentAppRebindAndPreservesEdits(t *testing.T
 	reg, hasReg := st.GetRegistration("reg-bot")
 	if !hasReg || reg.Status != store.RegStatusFailed {
 		t.Fatalf("expected failed registration record after AppID rebind, got ok=%v reg=%+v", hasReg, reg)
+	}
+}
+
+func TestRegistrationFinishNormalizesRegionToDomain(t *testing.T) {
+	cases := []struct {
+		name       string
+		region     string
+		wantDomain string
+	}{
+		{name: "uppercase_lark", region: "LARK", wantDomain: "lark"},
+		{name: "uppercase_feishu", region: "FEISHU", wantDomain: "feishu"},
+		{name: "empty_region", region: "", wantDomain: "feishu"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctl := &registrationPollControl{entered: make(chan struct{}, 1), release: make(chan struct{})}
+			svc, st, ctx := newRegistrationFenceService(t, ctl)
+			if _, err := st.UpsertBot(store.BotConfig{ID: "reg-bot", Name: "Reg Bot", Domain: "lark"}); err != nil {
+				t.Fatal(err)
+			}
+			emptyBase := ""
+			saved, err := st.SaveRegistration(store.PendingRegistration{
+				BotID:       "reg-bot",
+				Region:      "feishu",
+				Status:      store.RegStatusPending,
+				AppID:       "cli_reg_new",
+				AppSecret:   "sec_reg_new",
+				OwnerOpenID: "ou_reg_owner",
+				BaseAppID:   &emptyBase,
+				LifecycleID: store.NewID("rg"),
+				CreatedAt:   time.Now().UTC(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved.Region = tc.region
+			done, keep, finishErr := svc.finishRegistration(ctx, st, saved)
+			if finishErr != nil || !keep || done.Status != store.RegStatusCompleted {
+				t.Fatalf("finishRegistration = (%+v, %v, %v), want completed", done, keep, finishErr)
+			}
+			got, exists := st.GetBot("reg-bot")
+			if !exists {
+				t.Fatal("bot missing after finishRegistration")
+			}
+			if got.Domain != tc.wantDomain {
+				t.Fatalf("bot domain = %q, want %q", got.Domain, tc.wantDomain)
+			}
+			if got.AppID != "cli_reg_new" || got.AppSecret != "sec_reg_new" || !got.Enabled {
+				t.Fatalf("unexpected bot after finishRegistration: %+v", got)
+			}
+		})
+	}
+}
+
+func TestRegistrationCompletionDoesNotResurrectAfterDeleteAndRecreate(t *testing.T) {
+	ctl := &registrationPollControl{
+		entered:          make(chan struct{}, 1),
+		release:          make(chan struct{}),
+		configureEntered: make(chan struct{}),
+		configureRelease: make(chan struct{}),
+	}
+	svc, st, ctx := newRegistrationFenceService(t, ctl)
+	if _, err := st.UpsertBot(store.BotConfig{ID: "reg-bot", Name: "Reg Bot"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.StartRegistration(ctx, RegisterStartOpts{BotID: "reg-bot"}); err != nil {
+		t.Fatalf("StartRegistration failed: %v", err)
+	}
+	svc.stopRegistrationPoller("reg-bot")
+
+	type pollResult struct {
+		reg store.PendingRegistration
+		ok  bool
+		err error
+	}
+	done := make(chan pollResult, 1)
+	go func() {
+		reg, ok, err := svc.PollRegistrationOnce(ctx, "reg-bot")
+		done <- pollResult{reg, ok, err}
+	}()
+	close(ctl.release)
+	released := false
+	defer func() {
+		if !released {
+			close(ctl.configureRelease)
+		}
+	}()
+	<-ctl.configureEntered
+	if _, err := st.DeleteBot("reg-bot"); err != nil {
+		t.Fatalf("DeleteBot failed: %v", err)
+	}
+	if _, err := st.UpsertBot(store.BotConfig{ID: "reg-bot", Name: "Recreated Bot"}); err != nil {
+		t.Fatalf("recreate UpsertBot failed: %v", err)
+	}
+	released = true
+	close(ctl.configureRelease)
+	res := <-done
+	if res.ok || res.err != nil {
+		t.Fatalf("stale registration completion returned ok=%v err=%v", res.ok, res.err)
+	}
+	if _, exists := st.GetRegistration("reg-bot"); exists {
+		t.Fatal("stale registration completion recreated state for recreated bot")
+	}
+	got, exists := st.GetBot("reg-bot")
+	if !exists {
+		t.Fatal("recreated bot missing")
+	}
+	if got.Name != "Recreated Bot" || got.AppID != "" || got.AppSecret != "" {
+		t.Fatalf("stale registration mutated recreated bot: %+v", got)
 	}
 }
 
