@@ -4938,6 +4938,7 @@ export class ClientModel {
       try {
         const result = await repo.call('/api/v1/ops/' + segment(record.id));
         if (!current()) return;
+        if (record.path === '/api/v1/mail/send' && !repo.mutations?.ownsReceipt(record.id, record.path, result)) continue;
         const state = Wire.text(result, 'state');
         if (['done', 'failed', 'unknown', 'pending'].includes(state)) {
           const journal = repo.mutations;
@@ -4972,6 +4973,7 @@ export class ClientModel {
       try {
         const result = await repo.call('/api/v1/ops/' + segment(id)); if (!current()) return;
         const state = Wire.text(result, 'state'), record = repo.mutations?.blocked().find((item: MutationRecord): boolean => item.id === id);
+        if (record?.path === '/api/v1/mail/send' && !repo.mutations?.ownsReceipt(id, record.path, result)) return;
         if (state !== 'unknown') {
           if (record && ['done', 'failed', 'pending'].includes(state)) await repo.mutations?.finish(record, state);
           if (current() && (state === 'done' || state === 'failed')) await this.reconcileForwardReceipts(new Set<string>(), record ? [record] : []);
@@ -5042,27 +5044,41 @@ export class ClientModel {
   }
   private captureViewPath(path: string): ClientViewLease {
     const local = this.local, epoch = local.revision(path);
-    const valid = (): boolean => local.accepts(path, epoch);
+    let session: Object | undefined = local.storageSession?.();
+    const resolve = (): LocalStore => {
+      if (typeof local.storageSession !== 'function') return local;
+      const currentSession = local.storageSession();
+      if (session !== undefined && currentSession !== session) throw new Error('request_updated');
+      if (local.storageSession(true)) { session = local.storageSession(true); return local; }
+      const peer = typeof local.activeHandle === 'function' ? local.activeHandle() : undefined;
+      if (peer && peer.storageSession(true) && (session === undefined || peer.storageSession() === session)) {
+        session = peer.storageSession(true);
+        return peer;
+      }
+      throw new Error('storage_unavailable');
+    };
+    const valid = (): boolean => local.accepts(path, epoch) &&
+      (typeof local.storageSession !== 'function' || session === undefined || local.storageSession() === session);
     return { storageOwner: local.storageOwner?.() || local, storageKey: path, epoch: epoch, valid: valid,
       read: async (): Promise<string> => {
         if (!valid()) throw new Error('request_updated');
-        const result = await local.get(path);
+        const result = await resolve().get(path);
         if (!valid()) throw new Error('request_updated');
         return result;
       },
       write: async (value: string): Promise<void> => {
         if (!valid()) throw new Error('request_updated');
-        await local.put(path, value, epoch);
+        await resolve().put(path, value, epoch);
         if (!valid()) throw new Error('request_updated');
       },
       compareAndWrite: async (expected: string, value: string, guard?: () => boolean): Promise<void> => {
         const writes = new Map<string, string>(); writes.set(path, value);
         const prior = new Map<string, string>(); prior.set(path, expected);
         const admitted = (): boolean => valid() && (!guard || guard());
-        await local.updateRecords(path, epoch, writes, [], admitted, prior);
+        await resolve().updateRecords(path, epoch, writes, [], admitted, prior);
       },
       clearIfUnchanged: async (expected: string, guard?: () => boolean): Promise<void> => {
-        if (valid() && (!guard || guard())) await local.remove(path, epoch, expected, guard);
+        if (valid() && (!guard || guard())) await resolve().remove(path, epoch, expected, guard);
       } };
   }
   async saveView(key: string, value: string, expectedEpoch: number = this.viewRevision(key)): Promise<void> { await this.local.put(this.viewKey(key), value, expectedEpoch); }

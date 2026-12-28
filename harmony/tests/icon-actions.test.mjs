@@ -8,16 +8,27 @@ const w=fileURLToPath(new URL('../entry/src/main/ets',import.meta.url));
 
 test('action icons distinguish approvals, uncertain writes and the operation that is actually sending',()=>{
 const inbox=fs.readFileSync(w+'/components/InboxWorkspacePage.ets','utf8');
-function method(src,name){
- const hit=src.indexOf('private '+name+'(): string {');assert(hit>=0,name);const start=src.indexOf('{',hit);let level=0,quote='',escaped=false;
+function method(src,name,result='string',access='private '){
+ const hit=src.indexOf(access+name+'(): '+result+' {');assert(hit>=0,name);const start=src.indexOf('{',hit);let level=0,quote='',escaped=false;
  for(let i=start;i<src.length;i++){const ch=src[i];if(quote){if(escaped)escaped=false;else if(ch==='\\')escaped=true;else if(ch===quote)quote='';continue;}if(ch==='"'||ch==="'"){quote=ch;continue;}if(ch==='{')level++;if(ch==='}'&&--level===0)return new Function(src.slice(start+1,i));}throw new Error(name);
 }
 
-const context=state=>({workspace:{writeState:'',attachmentBusy:false,handoffBusy:false,mailComposeState:'',mailComposeBusy:false,...state}});
+const replyNeedsReview=method(inbox,'replyNeedsReview','boolean');
+const replyChangesStale=method(fs.readFileSync(w+'/models/InboxWorkspace.ets','utf8'),'replyChangesStale','boolean','');
+const context=state=>({replyNeedsReview, workspace:{
+ writeState:'',attachmentBusy:false,handoffBusy:false,mailComposeState:'',mailComposeBusy:false,
+ replyDraftChoices:[],pendingReplyChanges:[],replyChangesTarget:'current',replyTargetSnapshot:()=>'current',
+ replyChangesStale,...state
+}});
 const cases=[
  ['conversationSendKey',{},'send'],['conversationSendKey',{writeState:'sending'},'sending'],
  ['conversationSendKey',{writeState:'unknown'},'result_unknown'],['conversationSendKey',{writeState:'pending'},'pending'],
  ['conversationSendKey',{writeState:'sending',attachmentBusy:true},'send'],
+ ['conversationSendKey',{replyDraftChoices:[{text:'first'},{text:'second'}]},'review'],
+ ['conversationSendKey',{pendingReplyChanges:[{ref:'document'}],replyChangesTarget:'previous'},'review'],
+ ['conversationSendKey',{pendingReplyChanges:[{ref:'document'}]},'send'],
+ ['conversationSendKey',{replyDraftChoices:[{}],writeState:'unknown'},'result_unknown'],
+ ['conversationSendKey',{replyDraftChoices:[{}],writeState:'pending'},'pending'],
  ['attachmentSendKey',{writeState:'sending',attachmentBusy:false},'inbox_send_attachment'],
  ['attachmentSendKey',{writeState:'sending',attachmentBusy:true},'sending'],
  ['mailSendKey',{mailComposeState:'sending',mailComposeBusy:false},'sending'],

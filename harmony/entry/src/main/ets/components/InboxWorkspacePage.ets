@@ -23,11 +23,12 @@ import { fileIo, picker } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
 import { ComposeListItemV2, ContentItemV2, LengthMetrics } from '@kit.ArkUI';
 import { ClientModel, ClientViewLease } from '../models/ClientModel';
+import type { InboxReplyPreview } from '../models/InboxWorkspace';
+import type { InboxReplyChoice } from '../models/InboxDraftStore';
 import {
   InboxAttachmentDraft,
   inboxDisplaySourceLabel,
   InboxListSection,
-  InboxMailComposeSnapshot,
   InboxMailMessage,
   InboxMessage,
   InboxQuickFilter,
@@ -61,14 +62,13 @@ import { isHubPageHidden } from '../core/HubModules';
 import { InboxKBChatLink, parseInboxKBChat } from '../core/KBChatInbox';
 import type {
   InboxBulkActionKind,
-  InboxBulkReply,
   InboxDocChange,
   InboxDueKind,
   InboxItemTarget
 } from '../core/InboxActions';
 import { canMergeCount, normalizeInboxBulkTier } from '../core/InboxActions';
 import { InboxHandoffDestinationPicker } from './InboxHandoffDestinationPicker';
-import type { InboxFolderTreeNode } from '../core/InboxFolders';
+import type { InboxFolderMoveMode, InboxFolderTreeNode } from '../core/InboxFolders';
 import {
   INBOX_FOLDER_UNFILED,
   itemFolderBy,
@@ -387,11 +387,13 @@ export struct InboxWorkspacePage {
   private foldLease:ClientViewLease|undefined;
   private rowBindingOwner: Object | undefined;
   private rowBindingScope: string = '';
+  private presentedTierScope: string = '';
   @Local detailOpen: boolean = false;
   @Local sheetOpen: boolean = false;
   @Local connectorThreadOpen: boolean = false;
   @Local todoDueOpen: boolean = false;
   @Local todoDueTargets: InboxItemTarget[] = [];
+  private todoDueCurrent: (() => boolean) | undefined;
   @Local sameMatterOpen: boolean = false;
   @Local sameMatterItem: Record<string, Object> = {};
   @Local rulesOpen: boolean = false;
@@ -399,8 +401,13 @@ export struct InboxWorkspacePage {
   @Local rulesSeedItem: Record<string, Object> | null = null;
   @Local draftReplyOpen: boolean = false;
   @Local draftReplyItemId: string = '';
+  private draftReplyRow: ResourceRow | undefined = undefined;
+  @Local private draftReplyRequest: number = 0;
+  @Local private draftReplyEditor: InboxWorkspace | undefined = undefined;
   @Local moveFolderOpen: boolean = false;
   @Local moveFolderItemId: string = '';
+  private moveFolderRow: ResourceRow | undefined = undefined;
+  private moveFolderCurrent: (() => boolean) | undefined = undefined;
   @Local moveFolderCurrentPath: string = '';
   @Local moveFolderCurrentBy: string = '';
   @Local moveFolderDraft: string = '';
@@ -423,6 +430,7 @@ export struct InboxWorkspacePage {
   private handoffLoaded: boolean = false;
   private initialOpenDone: boolean = false;
   private pendingBgRefresh: boolean = false;
+  private pendingMetaRefresh: boolean = false;
   private lastHandledRefreshRev: number = 0;
   private bgRefreshTimer: number = -1;
   private stopEvents: (() => void) | undefined;
@@ -436,7 +444,10 @@ export struct InboxWorkspacePage {
     if (this.bgRefreshTimer !== -1) clearTimeout(this.bgRefreshTimer);
     this.bgRefreshTimer = setTimeout(() => {
       this.bgRefreshTimer = -1;
-      if (this.active && this.visible && this.list) this.workspace.refresh(false).catch(() => undefined);
+      if (!this.active || !this.visible || !this.list) return;
+      const force = this.pendingMetaRefresh;
+      this.pendingMetaRefresh = false;
+      void this.workspace.refresh(force);
     }, 300);
   }
 
@@ -455,11 +466,15 @@ export struct InboxWorkspacePage {
     this.activeTab = this.tabRequestSeq > 0 ? this.requestedTab : defaultInboxTab();
     this.onTabChanged(this.activeTab);
     this.active = true; this.pendingHandoff = this.handoffRequested; this.handoffLoaded = false;
-    this.initialOpenDone = false; this.pendingBgRefresh = false;
+    this.initialOpenDone = false; this.pendingBgRefresh = false; this.pendingMetaRefresh = false;
     this.lastHandledRefreshRev = this.refreshRevision;
     this.stopEvents = this.model.observeEvents((payload: string): void => {
       if (!this.active || !this.visible || !this.list) return;
-      try { if (Wire.text(Wire.parse(payload), 'type') === 'inbox') this.scheduleBackgroundRefresh(); } catch (_) {}
+      try {
+        if (Wire.text(Wire.parse(payload), 'type') !== 'inbox') return;
+      } catch (_) { return; }
+      this.pendingMetaRefresh = true;
+      this.scheduleBackgroundRefresh();
     });
     this.detailOpen = !this.list && !!this.row;
     this.syncItemRows();
@@ -488,20 +503,33 @@ export struct InboxWorkspacePage {
     this.setSuggestionInputFocused(false);
     this.shiftHeld = false;
     if (this.bgRefreshTimer !== -1) { clearTimeout(this.bgRefreshTimer); this.bgRefreshTimer = -1; }
+    this.closeDraftReply();
+    this.closeMoveFolder();
     this.active = false; this.connectorThreadOpen = false; this.stopEvents?.(); this.stopEvents = undefined; this.workspace.close();
   }
 
   @Monitor('model.connected') connectionChanged(): void {
     if (!this.active) return;
-    if (!this.model.connected) this.workspace.onDisconnected();
+    if (!this.model.connected) { this.closeDraftReply(); this.workspace.onDisconnected(); }
     else this.workspace.reconnect(this.row);
   }
 
   @Monitor('model.profile') profileChanged(): void {
     if (!this.active) return;
+    this.closeDraftReply();
+    this.closeMoveFolder();
+    this.todoDueOpen = false;
+    this.todoDueCurrent = undefined;
+    this.todoDueTargets = [];
+    this.sameMatterOpen = false;
+    this.sameMatterItem = {};
+    this.rulesOpen = false;
+    this.rulesSeedItem = null;
+    this.folderSettingsOpen = false;
     this.connectorThreadOpen = false;
     this.initialOpenDone = false;
     this.pendingBgRefresh = false;
+    this.pendingMetaRefresh = false;
     if (this.bgRefreshTimer !== -1) { clearTimeout(this.bgRefreshTimer); this.bgRefreshTimer = -1; }
     this.syncItemRows();
     this.workspace.close().then(() => {
@@ -521,7 +549,8 @@ export struct InboxWorkspacePage {
     if (this.refreshRevision !== this.lastHandledRefreshRev) {
       this.lastHandledRefreshRev = this.refreshRevision;
       if (this.bgRefreshTimer !== -1) { clearTimeout(this.bgRefreshTimer); this.bgRefreshTimer = -1; }
-      this.workspace.refresh(true).catch(() => undefined);
+      this.pendingMetaRefresh = false;
+      void this.workspace.refresh(true);
       return;
     }
     this.scheduleBackgroundRefresh();
@@ -737,7 +766,10 @@ export struct InboxWorkspacePage {
     const scope = JSON.stringify([this.model.scope(), this.model.profile.id, this.model.profile.manager]);
     const view=this.workspace.listView(tr('phone_inbox_mention'),(row:ResourceRow) => this.requestLabel(row), this.grouping.byTime);
     const same=this.model === this.rowBindingOwner && scope === this.rowBindingScope;
-    const previous=same ? this.sections : [];
+    const previous = new Map<string, BoundInboxSection>();
+    if (same) {
+      for (const section of this.sections) previous.set(section.key, section);
+    }
     if (!same) this.restoreFolds();
     this.choices=view.choices;
     const rows=view.sections.flatMap((section:InboxListSection) => section.rows);
@@ -746,25 +778,48 @@ export struct InboxWorkspacePage {
     if (nextBindings !== this.itemRowBindings) this.itemRowBindings = nextBindings;
     const bindings=new Map<string,BoundRow<ResourceRow>>();
     this.itemRowBindings.forEach((b:BoundRow<ResourceRow>) => bindings.set(inboxLineKey(b.value),b));
-    const next:BoundInboxSection[]=[];
+    const next: BoundInboxSection[] = [];
     for (const section of view.sections) {
-      const top=previous.find((s:BoundInboxSection) => s.key===section.key) || new BoundInboxSection(section.key,'');
-      top.count=section.rows.length;
-      top.rows=section.groups.length ? [] : section.rows.map((row:ResourceRow) => bindings.get(inboxLineKey(row))!);
+      const top = previous.get(section.key) || new BoundInboxSection(section.key, '');
+      top.count = section.rows.length;
+      top.rows = section.groups.length ? [] : section.rows.map((row: ResourceRow) => bindings.get(inboxLineKey(row))!);
       next.push(top);
       for (const group of section.groups) {
-        const sub=previous.find((s:BoundInboxSection) => s.tier===section.key && s.sourceGroup===group.key) || new BoundInboxSection(section.key,group.key);
-        sub.count=group.rows.length;sub.rows=group.rows.map((row:ResourceRow) => bindings.get(inboxLineKey(row))!);next.push(sub);
+        const sub = previous.get(section.key + '/' + group.key) || new BoundInboxSection(section.key, group.key);
+        sub.count = group.rows.length;
+        sub.rows = group.rows.map((row: ResourceRow) => bindings.get(inboxLineKey(row))!);
+        next.push(sub);
       }
     }
-    this.sections=next;
-    this.cachedVisibleInboxRows = rows.filter((r: ResourceRow) => r.kind === 'inbox' && !!r.id);
+    this.sections = next;
+    this.presentedTierScope = this.clearTierScope();
+    this.syncVisibleInboxRows();
     this.cachedChannelOptions = this.workspace.channelOptions;
     this.cachedLabelFilterOptions = this.workspace.labelFilterOptions;
     this.cachedSourceAccounts = this.workspace.sourceAccounts;
     this.cachedFolderTreeNodes = this.workspace.folderTreeNodes();
     this.cachedUnfiledOpen = this.workspace.unfiledCounts().open;
     this.rowBindingOwner = this.model; this.rowBindingScope = scope;
+  }
+
+  // Selection shortcuts follow the rendered groups, including locally changed
+  // folds. Explicit picks remain selected when hidden by a fold or filter.
+  private syncVisibleInboxRows(): void {
+    const focused = this.focusedInboxKey();
+    const collapsed = new Set<string>(this.collapsedSources);
+    const visible: ResourceRow[] = [];
+    for (const section of this.sections) {
+      if (!this.groupOpen(section.tier) || collapsed.has(section.key)) continue;
+      for (const binding of section.rows) {
+        const row = binding.value;
+        if (row.kind === 'inbox' && row.id) visible.push(row);
+      }
+    }
+    this.cachedVisibleInboxRows = visible;
+    if (this.focusedRowIndex >= 0) {
+      const index = visible.findIndex((row: ResourceRow) => row.key() === focused);
+      this.focusedRowIndex = index >= 0 ? index : Math.min(this.focusedRowIndex, visible.length - 1);
+    }
   }
 
   @Monitor('sheetOpen') sheetChanged(): void {
@@ -847,8 +902,7 @@ export struct InboxWorkspacePage {
     .constraintSize({ minWidth: 76 })
     .borderRadius(PhoneStyle.cardRadius)
     .onClick(() => {
-      Haptics.success();
-      this.workspace.processInboxRow(row).catch(() => undefined);
+      if (this.canSwipeInboxRow(row)) void this.runDoneBatchForRow(row);
     })
   }
   @Builder inboxSwipeEnd(row: ResourceRow) {
@@ -897,6 +951,7 @@ export struct InboxWorkspacePage {
   }
 
   private confirmReply(): void {
+    if (this.reviewReplyBeforeSend()) return;
     const value = this.workspace.replyDraft.trim();
     const changes = this.workspace.pendingReplyChanges.slice();
     const senderState = this.workspace.outboundSenderState();
@@ -912,7 +967,62 @@ export struct InboxWorkspacePage {
       } } });
   }
 
+  // Recovery is a separate confirmation step on the existing reply action.
+  // Choosing a version never submits it or resumes a previous send.
+  private reviewReplyBeforeSend(): boolean {
+    const workspace = this.workspace;
+    if (workspace.replyDraftChoices.length) {
+      this.reviewReplyVersion(workspace.replyDraftChoices, 0);
+      return true;
+    }
+    if (!workspace.replyChangesStale()) return false;
+    const confirmation = workspace.replyConfirmationSnapshot(workspace.replyDraft);
+    this.getUIContext().showAlertDialog({
+      title: tr('inbox_reply_remove_changes'),
+      message: tr('inbox_reply_stale_changes') + '\n\n' + workspace.pendingReplyChanges.map(
+        (change: InboxDocChange): string => change.label).join('\n'),
+      primaryButton: { value: tr('cancel'), action: () => {} },
+      secondaryButton: { value: tr('inbox_reply_remove_changes'), action: () => {
+        if (this.active && this.visible && workspace === this.workspace && workspace.replyChangesStale() &&
+          confirmation === workspace.replyConfirmationSnapshot(workspace.replyDraft)) workspace.setPendingReplyChanges([]);
+      } }
+    });
+    return true;
+  }
+
+  private reviewReplyVersion(choices: InboxReplyChoice[], index: number): void {
+    const choice = choices[index];
+    if (!this.active || !this.visible || !choice || !this.workspace.replyDraftChoices.includes(choice)) return;
+    this.getUIContext().showAlertDialog({
+      title: tr('review') + ' · ' + String(index + 1) + '/' + String(choices.length),
+      message: choice.summary || tr('inbox_reply_empty_draft'),
+      buttons: [
+        { value: tr('cancel'), action: () => {} },
+        { value: tr('inbox_reply_next_draft'), action: () => this.reviewReplyVersion(choices, (index + 1) % choices.length) },
+        { value: tr('inbox_reply_use_draft'), action: () => this.confirmReplyChoice(choice) }
+      ]
+    });
+  }
+
+  private confirmReplyChoice(choice: InboxReplyChoice): void {
+    const workspace = this.workspace, model = this.model;
+    const generation = model.connectionGeneration(), scope = model.scope();
+    let pending = true;
+    this.getUIContext().showAlertDialog({
+      title: tr('inbox_reply_use_draft'),
+      message: tr('inbox_reply_keep_confirm') + '\n\n' + (choice.summary || tr('inbox_reply_empty_draft')),
+      primaryButton: { value: tr('cancel'), action: () => { pending = false; } },
+      secondaryButton: { value: tr('inbox_reply_use_draft'), action: () => {
+        if (!pending) return;
+        pending = false;
+        if (this.active && this.visible && model === this.model && workspace === this.workspace && model.connected &&
+          generation === model.connectionGeneration() && scope === model.scope()) void workspace.chooseReplyDraft(choice);
+      } }
+    });
+  }
+
   private confirmConversationSend(): void {
+    if (this.reviewReplyBeforeSend()) return;
     const value = this.workspace.replyDraft.trim();
     const senderState = this.workspace.outboundSenderState();
     if (!value || !this.workspace.canSendGeneric() || !senderState.canSend) return;
@@ -971,7 +1081,11 @@ export struct InboxWorkspacePage {
     this.getUIContext().showAlertDialog({ title: tr('confirm_send'), message: message,
       primaryButton: { value: tr('cancel'), action: () => {} },
       secondaryButton: { value: tr('send'), action: () => {
-        this.workspace.sendMailCompose(snapshot, confirmation).then((sent: boolean) => { if (sent) { this.sheetOpen = false; this.acknowledged(true); } });
+        this.workspace.sendMailCompose(snapshot, confirmation).then((sent: boolean) => {
+          if (!sent || !this.active) return;
+          if (this.activeSheet === 'mail' && !this.workspace.mailComposeOpen) this.sheetOpen = false;
+          this.acknowledged(true);
+        });
       } } });
   }
 
@@ -1186,13 +1300,32 @@ export struct InboxWorkspacePage {
     return this.cachedVisibleInboxRows;
   }
 
+  private selectableVisibleRows(): ResourceRow[] {
+    return this.cachedVisibleInboxRows.filter((r: ResourceRow) => this.workspace.isLocalInboxRow(r));
+  }
+
+  private selectableVisibleRowKeys(): string[] {
+    return this.selectableVisibleRows().map((r: ResourceRow) => r.key());
+  }
+
   private visibleInboxIds(): string[] {
     return this.cachedVisibleInboxRows.map((r: ResourceRow) => r.id);
+  }
+
+  private inboxSelectionCountScope(): number {
+    // The bar compares total and selected counts. Include hidden explicit
+    // picks in both counts, without counting them as visible selections.
+    return new Set<string>(this.selectableVisibleRowKeys().concat(this.workspace.selectedRowKeys())).size;
   }
 
   private focusedInboxId(): string {
     if (this.focusedRowIndex < 0 || this.focusedRowIndex >= this.cachedVisibleInboxRows.length) return '';
     return this.cachedVisibleInboxRows[this.focusedRowIndex].id;
+  }
+
+  private focusedInboxKey(): string {
+    if (this.focusedRowIndex < 0 || this.focusedRowIndex >= this.cachedVisibleInboxRows.length) return '';
+    return this.cachedVisibleInboxRows[this.focusedRowIndex].key();
   }
 
   private shiftFromClick(event?: ClickEvent): boolean {
@@ -1205,23 +1338,39 @@ export struct InboxWorkspacePage {
     return fromClick || this.shiftHeld;
   }
 
-  private toggleInboxSelectionWithShift(id: string, event?: ClickEvent): void {
-    const ordered = this.visibleInboxIds();
+  private toggleInboxSelectionWithShift(target: ResourceRow | string, event?: ClickEvent): void {
+    let targetKey = '';
+    if (typeof target !== 'string') {
+      if (!this.workspace.isLocalInboxRow(target)) return;
+      targetKey = target.key();
+    } else {
+      const exact = this.cachedVisibleInboxRows.find((r: ResourceRow) => r.key() === target);
+      if (exact) {
+        if (!this.workspace.isLocalInboxRow(exact)) return;
+        targetKey = exact.key();
+      } else {
+        const localRow = this.selectableVisibleRows().find((r: ResourceRow) => r.id === target) ||
+          this.workspace.selectedInboxRows().find((r: ResourceRow) => r.id === target);
+        if (!localRow) return;
+        targetKey = localRow.key();
+      }
+    }
+    const ordered = this.selectableVisibleRowKeys();
     const next = toggleBatchItem(
-      { active: this.workspace.selecting, selectedIds: this.workspace.selectedIds, anchorId: this.batchAnchorId },
-      id,
+      { active: this.workspace.selecting, selectedIds: this.workspace.selectedRowKeys(), anchorId: this.batchAnchorId },
+      targetKey,
       ordered,
       this.shiftFromClick(event)
     );
     this.workspace.selecting = next.active;
-    this.workspace.selectedIds = next.selectedIds.slice();
+    this.workspace.selectRowKeys(next.selectedIds, this.visibleInboxRows(), true);
     this.batchAnchorId = next.anchorId;
   }
 
   private selectAllVisibleInbox(): void {
-    const next = selectAllBatchItems(this.visibleInboxIds());
+    const next = selectAllBatchItems(this.selectableVisibleRowKeys());
     this.workspace.selecting = true;
-    this.workspace.selectedIds = next.selectedIds.slice();
+    this.workspace.selectRowKeys(next.selectedIds, this.visibleInboxRows());
     this.batchAnchorId = next.anchorId;
   }
 
@@ -1246,7 +1395,7 @@ export struct InboxWorkspacePage {
   }
 
   private inboxBatchActions(): BatchActionDescriptor[] {
-    const meta: BatchDomainItemMeta[] = this.visibleInboxRows().map((r: ResourceRow): BatchDomainItemMeta => ({
+    const meta: BatchDomainItemMeta[] = this.workspace.selectedInboxRows().map((r: ResourceRow): BatchDomainItemMeta => ({
       id: r.id,
       done: this.workspace.isHandled(r),
       canHandoff: true
@@ -1307,8 +1456,7 @@ export struct InboxWorkspacePage {
     } else if (actionId === 'merge') {
       void this.mergeSelected();
     } else if (actionId === 'handoff') {
-      const selectedSet = new Set<string>(this.workspace.selectedIds);
-      const picked = this.visibleInboxRows().filter((r: ResourceRow) => selectedSet.has(r.id));
+      const picked = this.workspace.selectedInboxRows();
       if (picked.length === 1) {
         this.workspace.exitSelecting();
         this.batchAnchorId = '';
@@ -1334,11 +1482,11 @@ export struct InboxWorkspacePage {
 
   private inboxSectionKey(section: BoundInboxSection): string {
     const selectedInSection = this.workspace.selecting
-      ? section.rows.filter((b: BoundRow<ResourceRow>) => this.workspace.selectedIds.includes(b.value.id)).length
+      ? section.rows.filter((b: BoundRow<ResourceRow>) => this.workspace.hasRowPick(b.value)).length
       : 0;
-    const focusId = this.focusedInboxId();
-    const hasFocus = !!focusId && section.rows.some((b: BoundRow<ResourceRow>) => b.value.id === focusId);
-    return section.key + ':' + (this.workspace.selecting ? 's' : 'n') + ':' + String(selectedInSection) + ':' + (hasFocus ? focusId : '0');
+    const focusKey = this.focusedInboxKey();
+    const hasFocus = !!focusKey && section.rows.some((b: BoundRow<ResourceRow>) => b.value.key() === focusKey);
+    return section.key + ':' + (this.workspace.selecting ? 's' : 'n') + ':' + String(selectedInSection) + ':' + (hasFocus ? focusKey : '0');
   }
 
   @Monitor('keyboardSeq')
@@ -1398,75 +1546,152 @@ export struct InboxWorkspacePage {
   private openDraftReplyFor(row: ResourceRow): void {
     Haptics.tap();
     if (!row.id) return;
+    if (!this.workspace.isLocalInboxRow(row)) {
+      this.workspace.error = 'request_updated';
+      return;
+    }
+    this.closeDraftReply();
     this.draftReplyItemId = row.id;
-    this.draftReplyOpen = true;
+    this.draftReplyRow = row;
+    const req = this.draftReplyRequest;
+    // A list sheet owns a temporary detail reader. It shares the persisted
+    // draft with the detail page without changing the list's route or lifetime.
+    if (this.list) this.draftReplyEditor = new InboxWorkspace();
+    const editor = this.draftReplyEditor || this.workspace;
+    if (editor.selected.key() === row.key() && editor.draftReady) {
+      this.draftReplyOpen = true;
+      return;
+    }
+    const opening = this.list ? editor.open(this.model, row) : editor.openRow(row);
+    void opening.then(() => {
+      if (!this.active || req !== this.draftReplyRequest || this.draftReplyItemId !== row.id) return;
+      if (editor.selected.key() === row.key() && editor.draftReady) {
+        this.draftReplyOpen = true;
+      } else {
+        this.workspace.error = editor.error || 'request_updated';
+        this.closeDraftReply();
+      }
+    }).catch(() => {
+      if (this.active && req === this.draftReplyRequest) {
+        this.workspace.error = 'draft_restore_failed';
+        this.closeDraftReply();
+      }
+    });
   }
 
-  private openSameMatterFor(item: Record<string, Object>): void {
+  private closeDraftReply(): void {
+    this.draftReplyRequest++;
+    this.draftReplyOpen = false;
+    this.draftReplyItemId = '';
+    this.draftReplyRow = undefined;
+    const editor = this.draftReplyEditor;
+    this.draftReplyEditor = undefined;
+    if (editor) void editor.close();
+  }
+
+  private makeDraftCloseHandler(request: number): () => void {
+    return (): void => {
+      if (this.draftReplyRequest === request) this.closeDraftReply();
+    };
+  }
+
+  private openSameMatterFor(item: Record<string, Object>, row?: ResourceRow): void {
+    if ((row && !this.workspace.isLocalInboxRow(row)) || !this.workspace.isLocalInboxItem(item)) {
+      this.workspace.error = 'request_updated';
+      return;
+    }
     Haptics.tap();
     this.sameMatterItem = item;
     const id = Wire.text(item, 'id');
     if (id && this.workspace.selected.id !== id) {
-      void this.workspace.loadTree('inbox', id);
+      void this.workspace.loadTree('inbox', id, row);
     }
     this.sameMatterOpen = true;
   }
 
   private openTodoDueFor(targets: InboxItemTarget[]): void {
     if (!targets.length) return;
+    if (targets.some((target: InboxItemTarget) => !target.id.trim() || !target.version?.trim())) {
+      this.workspace.error = 'request_updated';
+      return;
+    }
     Haptics.tap();
+    this.todoDueCurrent = this.captureInboxAction();
     this.todoDueTargets = targets;
     this.todoDueOpen = true;
   }
 
+  private captureInboxAction(): () => boolean {
+    const model = this.model, workspace = this.workspace, scope = model.scope(), generation = model.connectionGeneration();
+    const profileId = model.profile?.id || '', managerId = model.profile?.manager || '';
+    return (): boolean => this.active && model === this.model && workspace === this.workspace &&
+      model.connected && scope === model.scope() && generation === model.connectionGeneration() &&
+      profileId === (model.profile?.id || '') && managerId === (model.profile?.manager || '');
+  }
+
   private async confirmTodoDue(dueKind: InboxDueKind, pickedAt: Date): Promise<void> {
+    const current = this.todoDueCurrent;
+    if (!current || !this.todoDueOpen) return;
+    if (!current()) {
+      this.todoDueOpen = false;
+      this.todoDueCurrent = undefined;
+      this.workspace.error = 'request_updated';
+      return;
+    }
     const targets = this.todoDueTargets.slice();
     if (!targets.length) return;
     const reply = await this.workspace.addTodos(targets, dueKind, pickedAt);
-    if (reply) {
+    if (!reply || !current()) return;
+    if (this.todoDueCurrent === current) {
       this.todoDueOpen = false;
-      this.workspace.exitSelecting();
-      Haptics.success();
-      const count = reply.todos.length || targets.length;
-      const undoItems = reply.undoItems.slice();
-      toastCenter.success(
-        tr('inbox_todos_added_toast').replace('{count}', String(count)),
-        undoItems.length ? tr('undo') : '',
-        undoItems.length ? () => {
-          void this.workspace.undoTodos(undoItems).then((ok: boolean) => {
-            if (ok) toastCenter.info(tr('inbox_todo_undone_toast'));
-          });
-        } : undefined
-      );
+      this.todoDueCurrent = undefined;
+      this.todoDueTargets = [];
     }
+    if (!reply.todos.length) return;
+    Haptics.success();
+    const undoItems = reply.undoItems.slice();
+    toastCenter.success(
+      tr('inbox_todos_added_toast').replace('{count}', String(reply.todos.length)),
+      undoItems.length ? tr('undo') : '',
+      undoItems.length ? () => {
+        if (!current()) return;
+        void this.workspace.undoTodos(undoItems).then((ok: boolean) => {
+          if (current() && ok) toastCenter.info(tr('inbox_todo_undone_toast'));
+        });
+      } : undefined
+    );
   }
 
   private async mergeSelected(): Promise<void> {
     const targets = this.workspace.selectedItemTargets();
     if (!canMergeCount(targets.length)) return;
+    const current = this.captureInboxAction();
     const reply = await this.workspace.mergeItems(targets);
-    if (reply) {
-      this.workspace.exitSelecting();
-      Haptics.success();
-      const undoId = reply.undoId;
-      toastCenter.success(
-        formatCount(tr, 'inbox_merged_toast_one', 'inbox_merged_toast', targets.length),
-        undoId ? tr('undo') : '',
-        undoId ? () => {
-          void this.workspace.undoMerge(undoId).then((ok: boolean) => {
-            if (ok) toastCenter.info(tr('inbox_merge_undo'));
-          });
-        } : undefined
-      );
-    }
+    if (!reply || !current()) return;
+    const count = this.workspace.settleMerge(targets, reply);
+    if (!count) return;
+    Haptics.success();
+    const undoId = reply.undoId;
+    toastCenter.success(
+      formatCount(tr, 'inbox_merged_toast_one', 'inbox_merged_toast', count),
+      undoId ? tr('undo') : '',
+      undoId ? () => {
+        if (!current()) return;
+        void this.workspace.undoMerge(undoId).then((ok: boolean) => {
+          if (current() && ok) toastCenter.info(tr('inbox_merge_undo'));
+        });
+      } : undefined
+    );
   }
 
   private async bulkSelected(action: InboxBulkActionKind): Promise<void> {
     const targets = this.workspace.selectedItemTargets();
     if (!targets.length) return;
-    const reply = await this.workspace.bulkAction(action, targets);
-    if (reply) {
-      this.workspace.exitSelecting();
+    const model = this.model, workspace = this.workspace, scope = model.scope(), generation = model.connectionGeneration();
+    const current = (): boolean => this.active && model === this.model && workspace === this.workspace &&
+      scope === model.scope() && generation === model.connectionGeneration();
+    const reply = await workspace.bulkAction(action, targets);
+    if (reply && current() && workspace.settleBulkAction(targets, reply, true)) {
       Haptics.success();
       if (action === 'done' || action === 'dismiss') {
         const undoIds = reply.undoIds.length ? reply.undoIds.slice() : reply.ids.slice();
@@ -1474,18 +1699,24 @@ export struct InboxWorkspacePage {
           toastCenter.success(
             tr(action === 'done' ? 'inbox_bulk_done' : 'inbox_bulk_dismiss') + ' · ' + String(undoIds.length),
             tr('undo'),
-            () => { void this.workspace.bulkAction('reopen', undefined, undoIds); }
+            () => { if (current()) void workspace.bulkAction('reopen', undefined, undoIds); }
           );
         }
       }
     }
   }
 
+  // The gesture may finish after selection mode or another write began.
+  private canSwipeInboxRow(row: ResourceRow): boolean {
+    return !this.workspace.selecting && this.workspace.isLocalInboxRow(row) && this.model.connected &&
+      !this.workspace.actionBusy && this.workspace.canWrite();
+  }
+
   private async runDoneBatchForRow(row: ResourceRow): Promise<void> {
-    if (row.kind !== 'inbox' || !row.id) return;
-    const targetDone = !this.workspace.isHandled(row);
-    const res = await this.workspace.doneBatch(targetDone, [this.workspace.itemTargetFor(row)]);
-    if (res) Haptics.success();
+    const current = this.captureInboxAction();
+    if (!current() || !this.visible) return;
+    const changed = await this.workspace.processInboxRow(row);
+    if (changed && current() && this.visible) Haptics.success();
   }
 
   private resolvedClearTier(): string | null {
@@ -1494,7 +1725,20 @@ export struct InboxWorkspacePage {
   }
 
   private canClearTierInView(): boolean {
-    return this.resolvedClearTier() !== null;
+    const tier = this.resolvedClearTier();
+    return tier !== null && this.sections.some((section: BoundInboxSection) => section.tier === tier &&
+      section.rows.some((binding: BoundRow<ResourceRow>) => this.workspace.isLocalInboxRow(binding.value)));
+  }
+
+  private presentedTierRows(tier: string): ResourceRow[] {
+    const rows: ResourceRow[] = [];
+    for (const section of this.sections) {
+      if (section.tier !== tier) continue;
+      for (const binding of section.rows) {
+        if (binding.value.kind === 'inbox') rows.push(binding.value);
+      }
+    }
+    return rows;
   }
 
   private applySourceFilter(nextSource: string, nextAccount: string = this.workspace.accountFilter, forceReset: boolean = false): void {
@@ -1506,65 +1750,120 @@ export struct InboxWorkspacePage {
     }
   }
 
+  private clearableTargetsForTier(tier: string): InboxItemTarget[] {
+    if (this.presentedTierScope && this.presentedTierScope !== this.clearTierScope()) {
+      this.workspace.error = 'request_updated';
+      return [];
+    }
+    const targets = this.workspace.clearableTargetsForTier(tier, tr('phone_inbox_mention'), new Date(),
+      this.presentedTierRows(tier));
+    // An empty version gives the Hub permission to file an unseen revision.
+    if (targets.some((target: InboxItemTarget) => !target.id || !target.version?.trim())) {
+      this.workspace.error = 'request_updated';
+      return [];
+    }
+    return targets;
+  }
+
+  private clearTierScope(): string {
+    const view = this.workspace;
+    return JSON.stringify([view.statusFilter, view.sourceFilter, view.accountFilter, view.kindFilter,
+      view.folderFilter, view.search.trim()]);
+  }
+
   private async clearTierInView(): Promise<void> {
     const tier = this.resolvedClearTier();
-    if (tier === null) return;
-    const selectedLabel = inboxSourceLabelFilter(this.workspace.sourceFilter);
-    let res: InboxBulkReply | null = null;
-    if (selectedLabel) {
-      const targets = this.workspace.clearableTargetsForTier(tier);
-      if (!targets.length) return;
-      res = await this.workspace.bulkAction('done', targets);
-    } else {
-      res = await this.workspace.bulkAction('done', undefined, undefined, {
-        sources: 'all',
-        source: this.workspace.sourceFilter !== 'all' ? this.workspace.sourceFilter : undefined,
-        account: this.workspace.accountFilter !== 'all' ? this.workspace.accountFilter : undefined,
-        tier
-      }, this.workspace.listAsOf || new Date().toISOString());
-    }
-    if (res) {
+    if (tier === null || this.workspace.actionBusy) return;
+    const targets = this.clearableTargetsForTier(tier);
+    if (!targets.length) return;
+    const model = this.model, workspace = this.workspace, scope = model.scope();
+    const generation = model.connectionGeneration(), filters = this.clearTierScope();
+    const current = (): boolean => this.active && this.visible && this.list && this.workspace === workspace &&
+      this.model === model && model.connected && model.scope() === scope && model.connectionGeneration() === generation;
+    const submit = async (): Promise<void> => {
+      if (!current() || workspace.actionBusy) return;
+      if (this.clearTierScope() !== filters) { workspace.error = 'request_updated'; return; }
+      const reply = await workspace.bulkAction('done', targets);
+      if (!reply || !current() || !workspace.settleBulkAction(targets, reply, false)) return;
       Haptics.success();
-      const undoIds = res.undoIds.length ? res.undoIds.slice() : res.ids.slice();
+      const undoIds = reply.undoIds.length ? reply.undoIds.slice() : reply.ids.slice();
       if (undoIds.length) {
-        toastCenter.success(
-          tr('inbox_bulk_clear_tier') + ' · ' + String(undoIds.length),
-          tr('undo'),
-          () => { void this.workspace.bulkAction('reopen', undefined, undoIds); }
-        );
+        toastCenter.success(tr('inbox_bulk_done') + ' · ' + String(undoIds.length), tr('undo'), () => {
+          if (current()) void workspace.bulkAction('reopen', undefined, undoIds);
+        });
       }
-    }
+    };
+    if (targets.length < 10) { await submit(); return; }
+
+    // This command covers the filtered tier, including folded matches. Keyboard
+    // Select All and explicit picks each have a different scope.
+    const ids = new Set<string>(targets.map((target: InboxItemTarget) => target.id));
+    const visible = this.visibleInboxRows().filter((row: ResourceRow) =>
+      (!row.manager || row.manager === model.profile.manager) && (!row.group || row.group === model.profile.id) &&
+      ids.has(row.id)).length;
+    const message = tr('inbox_bulk_tier_scope').replace('{tier}', tr(inboxTierLabel(tier)))
+      .replace('{count}', String(targets.length)).replace('{visible}', String(visible))
+      .replace('{selected}', String(workspace.selectedIds.length));
+    let pending = true;
+    this.getUIContext().showAlertDialog({
+      title: tr('inbox_bulk_done') + ' · ' + String(targets.length),
+      message: message,
+      primaryButton: { value: tr('cancel'), action: () => { pending = false; } },
+      secondaryButton: { value: tr('inbox_bulk_done'), action: () => {
+        if (!pending) return;
+        pending = false;
+        void submit();
+      } }
+    });
   }
 
   @Builder rowContextMenu(row: ResourceRow) {
     Menu() {
       if (row.kind === 'inbox') {
         MenuItem({ content: tr('inbox_ai_draft_reply') })
+          .enabled(this.workspace.isLocalInboxRow(row))
           .onClick(() => { this.openDraftReplyFor(row); })
           .id('inbox.ctx.draft')
         if (this.inboxDetailPlacement.visibility.get('core/inbox.create-todo') !== 'hidden') MenuItem({ content: tr('inbox_add_to_todos') })
+          .enabled(this.workspace.isLocalInboxRow(row))
           .onClick(() => { this.openTodoDueFor([this.workspace.itemTargetFor(row)]); })
           .id('inbox.ctx.todo')
         MenuItem({ content: tr('inbox_same_matter') })
-          .onClick(() => { this.openSameMatterFor(row.data()); })
+          .enabled(this.workspace.isLocalInboxRow(row))
+          .onClick(() => { this.openSameMatterFor(row.data(), row); })
           .id('inbox.ctx.same_matter')
         MenuItem({ content: tr('inbox_folder_move_action') })
-          .onClick(() => { this.openMoveFolderFor(row.id, row.data()); })
+          .enabled(this.workspace.isLocalInboxRow(row))
+          .onClick(() => {
+            if (this.workspace.isLocalInboxRow(row)) this.openMoveFolderFor(row.id, row.data(), row);
+            else this.workspace.error = 'request_updated';
+          })
           .id('inbox.ctx.move_folder')
         MenuItem({ content: tr('inbox_rules_title') })
-          .onClick(() => { Haptics.tap(); this.rulesInitialTab = 'rules'; this.rulesSeedItem = row.data(); this.rulesOpen = true; })
+          .enabled(this.workspace.isLocalInboxRow(row))
+          .onClick(() => {
+            if (!this.workspace.isLocalInboxRow(row)) { this.workspace.error = 'request_updated'; return; }
+            Haptics.tap(); this.rulesInitialTab = 'rules'; this.rulesSeedItem = row.data(); this.rulesOpen = true;
+          })
           .id('inbox.ctx.rules')
         MenuItem({ content: tr('inbox_mutes_title') })
-          .onClick(() => { Haptics.tap(); this.rulesInitialTab = 'mutes'; this.rulesSeedItem = row.data(); this.rulesOpen = true; })
+          .enabled(this.workspace.isLocalInboxRow(row))
+          .onClick(() => {
+            if (!this.workspace.isLocalInboxRow(row)) { this.workspace.error = 'request_updated'; return; }
+            Haptics.tap(); this.rulesInitialTab = 'mutes'; this.rulesSeedItem = row.data(); this.rulesOpen = true;
+          })
           .id('inbox.ctx.mutes')
         MenuItem({ content: tr(this.workspace.isHandled(row) ? 'inbox_bulk_reopen' : 'inbox_bulk_done') })
+          .enabled(this.workspace.isLocalInboxRow(row))
           .onClick(() => { void this.runDoneBatchForRow(row); })
           .id('inbox.ctx.done')
         if (this.inboxListPlacement.visibility.get('core/inbox.selection-actions') !== 'hidden') MenuItem({ content: tr('batch_select_row') })
+          .enabled(this.workspace.isLocalInboxRow(row))
           .onClick(() => {
             Haptics.tap();
+            if (!this.workspace.isLocalInboxRow(row)) return;
             if (!this.workspace.selecting) this.workspace.toggleSelecting();
-            this.toggleInboxSelectionWithShift(row.id);
+            this.toggleInboxSelectionWithShift(row);
           })
           .id('inbox.ctx.select')
       }
@@ -1863,6 +2162,7 @@ export struct InboxWorkspacePage {
       if (!raw || !this.active || this.foldLease!==lease || revision!==this.foldRevision) return;
       const saved=Wire.parse(raw);
       this.expandedTiers=Wire.strings(saved,'expanded');this.collapsedSources=Wire.strings(saved,'collapsed');
+      this.syncVisibleInboxRows();
     }).catch(() => {});
   }
   private toggleSection(section:BoundInboxSection):void {
@@ -1871,12 +2171,14 @@ export struct InboxWorkspacePage {
       Motion.run(this.getUIContext(), Motion.state(this.environment.reduceMotion), () => {
         this.collapsedSources=this.collapsedSources.includes(section.key) ? this.collapsedSources.filter((s:string) => s!==section.key) :
           this.collapsedSources.concat([section.key]);
+        this.syncVisibleInboxRows();
       });
     } else if (this.workspace.statusFilter==='all' && ['done','noise'].includes(section.tier)) {
       Haptics.tap();
       Motion.run(this.getUIContext(), Motion.state(this.environment.reduceMotion), () => {
         this.expandedTiers=this.expandedTiers.includes(section.tier) ? this.expandedTiers.filter((s:string) => s!==section.tier) :
           this.expandedTiers.concat([section.tier]);
+        this.syncVisibleInboxRows();
       });
     } else return;
     this.foldRevision++;
@@ -1986,7 +2288,7 @@ export struct InboxWorkspacePage {
           .onClick(() => this.toggleSelection())
           .id('inbox.toolbar.select')
           if (this.inboxListControlShown('core/inbox.filters') && !['done','working'].includes(this.workspace.statusFilter)) this.groupingButton()
-          if (this.inboxListControlShown('core/inbox.filters') && !this.toolbarActions) this.inboxActions()
+          if (this.inboxListControlShown('core/inbox.filters')) this.inboxActions()
         }
         .width('100%')
         .height(PhoneStyle.sidebarMetric(44, this.environment.fontScale))
@@ -2032,10 +2334,10 @@ export struct InboxWorkspacePage {
                   Circle()
                     .width(22)
                     .height(22)
-                    .fill(this.workspace.selectedIds.includes(binding.value.id) ? Colors.action : Color.Transparent)
-                    .stroke(this.workspace.selectedIds.includes(binding.value.id) ? Colors.action : Colors.secondary)
+                    .fill(this.workspace.hasRowPick(binding.value) ? Colors.action : Color.Transparent)
+                    .stroke(this.workspace.hasRowPick(binding.value) ? Colors.action : Colors.secondary)
                     .strokeWidth(1.5)
-                  if (this.workspace.selectedIds.includes(binding.value.id)) {
+                  if (this.workspace.hasRowPick(binding.value)) {
                     SymbolGlyph(Symbols.check).fontSize('12vp').fontColor([Colors.onAction])
                   }
                 }.width(24).height(24).flexShrink(0).id('inbox.row.check.' + binding.value.id)
@@ -2075,31 +2377,30 @@ export struct InboxWorkspacePage {
             }.width('100%').constraintSize({minHeight:PhoneStyle.formSize(76,96,this.environment.fontScale)}).alignItems(VerticalAlign.Top)
               .padding(Colors.styleID === 'beautiful' ? {left:14,right:14,top:12,bottom:12} : {left:this.inboxSidePadding(),right:12,top:12,bottom:12})
               .backgroundColor(
-                this.workspace.selecting && this.workspace.selectedIds.includes(binding.value.id)
+                this.workspace.selecting && this.workspace.hasRowPick(binding.value)
                   ? Colors.selection
-                  : this.focusedInboxId() === binding.value.id
+                  : this.focusedInboxKey() === binding.value.key()
                     ? Colors.needsWash
                     : Colors.styleID === 'beautiful' ? Colors.surface : Color.Transparent
               )
               .borderRadius(Colors.styleID === 'beautiful' ? PhoneStyle.cardRadius : 0)
               .border(Colors.styleID === 'beautiful' ? {
-                width: (this.workspace.selecting && this.workspace.selectedIds.includes(binding.value.id)) || this.focusedInboxId() === binding.value.id
+                width: (this.workspace.selecting && this.workspace.hasRowPick(binding.value)) || this.focusedInboxKey() === binding.value.key()
                   ? 1.5
                   : PhoneStyle.surfaceEdgeWidth(0.5),
-                color: (this.workspace.selecting && this.workspace.selectedIds.includes(binding.value.id)) || this.focusedInboxId() === binding.value.id
+                color: (this.workspace.selecting && this.workspace.hasRowPick(binding.value)) || this.focusedInboxKey() === binding.value.key()
                   ? Colors.link
                   : PhoneStyle.cardBorder(this.environment.dark),
                 radius: PhoneStyle.cardRadius
               } : { width: 0 })
               .shadow(Colors.styleID === 'beautiful' ? PhoneStyle.cardElevation(this.environment.dark) : { radius: 0, color: Color.Transparent })
-          }.swipeAction(!this.workspace.selecting && binding.value.kind === 'inbox' && this.model.connected && this.workspace.canWrite() ? {
+          }.swipeAction(this.canSwipeInboxRow(binding.value) ? {
             start: {
               builder: () => this.inboxSwipeStart(binding.value),
               actionAreaDistance: 56,
               onEnterActionArea: () => Haptics.selection(),
               onAction: () => {
-                Haptics.success();
-                this.workspace.processInboxRow(binding.value).catch(() => undefined);
+                if (this.canSwipeInboxRow(binding.value)) void this.runDoneBatchForRow(binding.value);
               }
             },
             end: {
@@ -2120,13 +2421,13 @@ export struct InboxWorkspacePage {
             if (this.workspace.selecting) {
               if (binding.value.kind === 'inbox') {
                 Haptics.selection();
-                this.toggleInboxSelectionWithShift(binding.value.id, event);
+                this.toggleInboxSelectionWithShift(binding.value, event);
               }
               return;
             }
             this.openRow(binding.value);
           }).accessibilityGroup(true).id('inbox.' + inboxLineKey(binding.value))
-        }, (binding: BoundRow<ResourceRow>) => binding.key + ':' + (this.workspace.selecting ? 's' : 'n') + ':' + (this.workspace.selectedIds.includes(binding.value.id) ? '1' : '0') + ':' + (this.focusedInboxId() === binding.value.id ? 'f' : '0'))
+        }, (binding: BoundRow<ResourceRow>) => binding.key + ':' + (this.workspace.selecting ? 's' : 'n') + ':' + (this.workspace.hasRowPick(binding.value) ? '1' : '0') + ':' + (this.focusedInboxKey() === binding.value.key() ? 'f' : '0'))
             }
           }
           .divider(Colors.styleID === 'beautiful' || this.inboxColumns() > 1 ? null : {
@@ -2211,7 +2512,7 @@ export struct InboxWorkspacePage {
       Column() {
         BatchSelectionBar({
           selectedCount: this.workspace.selectedIds.length,
-          totalCount: this.visibleInboxIds().length,
+          totalCount: this.inboxSelectionCountScope(),
           busy: this.workspace.actionBusy,
           actions: this.inboxBatchActions(),
           barIdentity: 'inbox.batch.bar',
@@ -2274,7 +2575,7 @@ export struct InboxWorkspacePage {
           .fontColor(Colors.link)
           .onClick(() => {
             if (!this.workspace.isReference() && this.workspace.selected.id) {
-              this.openMoveFolderFor(this.workspace.selected.id, this.workspace.detail);
+              this.openMoveFolderFor(this.workspace.selected.id, this.workspace.detail, this.workspace.selected);
             }
           })
           .id('inbox.detail.folder_badge')
@@ -2289,7 +2590,7 @@ export struct InboxWorkspacePage {
           .minFontScale(Tokens.typeMinScale('caption'))
           .maxFontScale(Tokens.typeMaxScale('caption'))
           .onClick(() => {
-            this.openMoveFolderFor(this.workspace.selected.id, this.workspace.detail);
+            this.openMoveFolderFor(this.workspace.selected.id, this.workspace.detail, this.workspace.selected);
           })
           .id('inbox.detail.move_folder')
       }
@@ -2912,7 +3213,13 @@ export struct InboxWorkspacePage {
     })
   }
 
+  private replyNeedsReview(): boolean {
+    return !['unknown', 'pending', 'sending'].includes(this.workspace.writeState) &&
+      (this.workspace.replyDraftChoices.length > 0 || this.workspace.replyChangesStale());
+  }
+
   private conversationSendKey(): string {
+    if (this.replyNeedsReview()) return 'review';
     if (this.workspace.writeState === 'unknown') return 'result_unknown';
     if (this.workspace.attachmentBusy || this.workspace.handoffBusy) return 'send';
     return ['sending', 'pending'].includes(this.workspace.writeState) ? this.workspace.writeState : 'send';
@@ -2935,7 +3242,13 @@ export struct InboxWorkspacePage {
       : this.workspace.canReplyToItem() || this.workspace.isGeneric()) && !this.workspace.isHandled() &&
       !(this.workspace.isGeneric() && this.workspace.threadRoot && !this.workspace.threadReplyTo)) {
       Column({ space: Tokens.gap }) {
-        if (this.workspace.replyTargetChanged) Text(tr('inbox_reply_target_changed'))
+        if (this.workspace.replyDraftChoices.length) {
+          Text(tr('inbox_reply_draft_conflict'))
+            .fontSize(Tokens.typeSize('secondary', this.listCompact()))
+            .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+            .fontColor(Colors.ink).width('100%')
+        }
+        if (this.workspace.replyTargetChanged || this.workspace.replyChangesStale()) Text(tr('inbox_reply_target_changed'))
           .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
           .fontColor($r('app.color.persona_danger')).width('100%')
         if (this.workspace.threadReplyTo) Row({ space: Tokens.gap }) {
@@ -2978,7 +3291,8 @@ export struct InboxWorkspacePage {
               .enabled(this.workspace.draftReady && !this.workspace.draftLoading && !['sending', 'pending', 'unknown'].includes(this.workspace.writeState))
               .onChange((value: string) => this.workspace.setReplyDraft(value)).id('inbox.reply')
             Button({ type: ButtonType.Circle }) { if (IconActions.busy(this.conversationSendKey())) LoadingProgress().width(Tokens.symbol).height(Tokens.symbol).color(Colors.onAction); else SymbolGlyph(IconActions.symbol(this.conversationSendKey())).fontSize(Tokens.symbolFont).fontColor([IconActions.color(this.conversationSendKey(), true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr(this.conversationSendKey())).bindTips(tr(this.conversationSendKey()))
-              .enabled(this.workspace.replyDraft.trim().length > 0 && this.workspace.canSendGeneric() && this.workspace.outboundSenderState().canSend && !['sending', 'pending', 'unknown'].includes(this.workspace.writeState))
+              .enabled(this.replyNeedsReview() ? this.model.connected && !this.workspace.choosingReplyDraft :
+                this.workspace.replyDraft.trim().length > 0 && this.workspace.canSendGeneric() && this.workspace.outboundSenderState().canSend && !['sending', 'pending', 'unknown'].includes(this.workspace.writeState))
               .onClick(() => this.confirmConversationSend())
           }.width('100%').alignItems(VerticalAlign.Bottom)
         } else {
@@ -2991,7 +3305,8 @@ export struct InboxWorkspacePage {
               .enabled(this.workspace.draftReady && !this.workspace.draftLoading && !['sending', 'pending', 'unknown'].includes(this.workspace.writeState))
               .onChange((value: string) => this.workspace.setReplyDraft(value)).id('inbox.reply')
             Button({ type: ButtonType.Circle }) { if (IconActions.busy(this.conversationSendKey())) LoadingProgress().width(Tokens.symbol).height(Tokens.symbol).color(Colors.onAction); else SymbolGlyph(IconActions.symbol(this.conversationSendKey())).fontSize(Tokens.symbolFont).fontColor([IconActions.color(this.conversationSendKey(), true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr(this.conversationSendKey())).bindTips(tr(this.conversationSendKey()))
-              .enabled((this.workspace.replyDraft.trim().length > 0 || this.workspace.pendingReplyChanges.length > 0) && this.workspace.draftReady && this.workspace.canWrite() && this.workspace.outboundSenderState().canSend)
+              .enabled(this.replyNeedsReview() ? this.model.connected && !this.workspace.choosingReplyDraft :
+                (this.workspace.replyDraft.trim().length > 0 || this.workspace.pendingReplyChanges.length > 0) && this.workspace.draftReady && this.workspace.canWrite() && this.workspace.outboundSenderState().canSend)
               .onClick(() => this.confirmReply())
           }.width('100%').alignItems(VerticalAlign.Bottom)
         }
@@ -3109,7 +3424,7 @@ export struct InboxWorkspacePage {
                   this.openRow(row);
                 },
                 onPickSameMatter: () => {
-                  this.openSameMatterFor(this.workspace.detail);
+                  this.openSameMatterFor(this.workspace.detail, this.workspace.selected);
                 }
               })
             }
@@ -3168,20 +3483,44 @@ export struct InboxWorkspacePage {
     InboxRulesSheet({
       workspace: this.workspace,
       initialTab: this.rulesInitialTab,
-      seedItem: this.rulesSeedItem,
+      seedItem: this.rulesSeedItem && this.workspace.isLocalInboxItem(this.rulesSeedItem) &&
+        (this.rulesSeedItem !== this.workspace.detail || this.workspace.isLocalInboxRow(this.workspace.selected))
+        ? this.rulesSeedItem : null,
       onClose: () => { this.rulesOpen = false; }
     })
   }
 
+  private makeDraftApplyHandler(
+    boundId: string,
+    boundRow: ResourceRow | undefined,
+    boundReq: number
+  ): (text: string, changes: InboxDocChange[], preview: InboxReplyPreview) => boolean {
+    const editor = this.draftReplyEditor || this.workspace;
+    const scope = this.model.scope(), generation = this.model.connectionGeneration();
+    return (text: string, changes: InboxDocChange[], preview: InboxReplyPreview): boolean => {
+      const current = (): boolean => this.active && !!boundId && boundReq === this.draftReplyRequest &&
+        boundId === this.draftReplyItemId;
+      if (!current() || !boundRow || boundRow.id !== boundId ||
+        editor.selected.key() !== boundRow.key() || !preview.current()) return false;
+      void editor.applyGeneratedDraft(boundRow, boundId, text, changes, current, preview).then((error: string): void => {
+        if (error && this.active && this.model.scope() === scope && this.model.connectionGeneration() === generation) {
+          this.workspace.error = error;
+        }
+      }).catch((): void => {
+        if (this.active && this.model.scope() === scope && this.model.connectionGeneration() === generation) {
+          this.workspace.error = 'draft_save_failed';
+        }
+      });
+      return true;
+    };
+  }
+
   @Builder draftReplySheetBuilder() {
     InboxDraftReplySheet({
-      workspace: this.workspace,
+      inbox: this.draftReplyEditor || this.workspace,
       itemId: this.draftReplyItemId,
-      onApplyDraft: (text: string, changes: InboxDocChange[]) => {
-        this.workspace.setReplyDraft(text);
-        this.workspace.setPendingReplyChanges(changes);
-      },
-      onClose: () => { this.draftReplyOpen = false; }
+      onApplyDraft: this.makeDraftApplyHandler(this.draftReplyItemId, this.draftReplyRow, this.draftReplyRequest),
+      onClose: this.makeDraftCloseHandler(this.draftReplyRequest)
     })
   }
 
@@ -3197,23 +3536,23 @@ export struct InboxWorkspacePage {
       TextInput({ text: this.workspace.mailComposeTo, placeholder: tr('to') })
         .fontSize(Tokens.typeSize('bodyUi', this.listCompact())).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
         .enabled(this.workspace.mailComposeReady && !this.workspace.mailComposeBlocked)
-        .onChange((value: string) => this.workspace.setMailComposeField('to', value))
+        .onChange(this.workspace.mailComposeFieldChanged('to'))
       TextInput({ text: this.workspace.mailComposeCc, placeholder: tr('cc') })
         .fontSize(Tokens.typeSize('bodyUi', this.listCompact())).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
         .enabled(this.workspace.mailComposeReady && !this.workspace.mailComposeBlocked)
-        .onChange((value: string) => this.workspace.setMailComposeField('cc', value))
+        .onChange(this.workspace.mailComposeFieldChanged('cc'))
       TextInput({ text: this.workspace.mailComposeBcc, placeholder: tr('bcc') })
         .fontSize(Tokens.typeSize('bodyUi', this.listCompact())).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
         .enabled(this.workspace.mailComposeReady && !this.workspace.mailComposeBlocked)
-        .onChange((value: string) => this.workspace.setMailComposeField('bcc', value))
+        .onChange(this.workspace.mailComposeFieldChanged('bcc'))
       TextInput({ text: this.workspace.mailComposeSubject, placeholder: tr('subject') })
         .fontSize(Tokens.typeSize('bodyUi', this.listCompact())).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
         .enabled(this.workspace.mailComposeReady && !this.workspace.mailComposeBlocked)
-        .onChange((value: string) => this.workspace.setMailComposeField('subject', value))
+        .onChange(this.workspace.mailComposeFieldChanged('subject'))
       TextArea({ text: this.workspace.mailComposeText, placeholder: tr('message') })
         .fontSize(Tokens.typeSize('bodyReading', this.listCompact())).minFontScale(Tokens.typeMinScale('bodyReading')).maxFontScale(Tokens.typeMaxScale('bodyReading'))
         .constraintSize({ minHeight: Tokens.inputExpanded })
-        .enabled(this.workspace.mailComposeReady && !this.workspace.mailComposeBlocked).onChange((value: string) => this.workspace.setMailComposeField('text', value))
+        .enabled(this.workspace.mailComposeReady && !this.workspace.mailComposeBlocked).onChange(this.workspace.mailComposeFieldChanged('text'))
       if (this.workspace.mailComposeError) Text(tr(this.workspace.mailComposeError))
         .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
         .fontColor($r('app.color.persona_danger'))
@@ -3224,10 +3563,27 @@ export struct InboxWorkspacePage {
     }.width('100%').padding(Tokens.page).alignItems(HorizontalAlign.Start)
   }
 
-  private openMoveFolderFor(itemId: string, data: Record<string, Object>): void {
+  private closeMoveFolder(): void {
+    this.moveFolderOpen = false;
+    this.moveFolderItemId = '';
+    this.moveFolderRow = undefined;
+    this.moveFolderCurrent = undefined;
+    this.moveFolderError = '';
+  }
+
+  private openMoveFolderFor(itemId: string, data: Record<string, Object>, row?: ResourceRow): void {
     if (!itemId) return;
+    if ((row && !this.workspace.isLocalInboxRow(row)) ||
+      (!row && !this.workspace.isLocalInboxItem(data)) ||
+      (!row && data === this.workspace.detail && !this.workspace.isLocalInboxRow(this.workspace.selected))) {
+      this.workspace.error = 'request_updated';
+      return;
+    }
     Haptics.tap();
     this.moveFolderItemId = itemId;
+    this.moveFolderRow = row || (this.workspace.selected.kind === 'inbox' && this.workspace.selected.id === itemId
+      ? this.workspace.selected : undefined);
+    this.moveFolderCurrent = this.captureInboxAction();
     this.moveFolderCurrentPath = itemFolderPath(data);
     this.moveFolderCurrentBy = itemFolderBy(data);
     this.moveFolderDraft = this.moveFolderCurrentPath;
@@ -3249,48 +3605,50 @@ export struct InboxWorkspacePage {
     });
   }
 
+  private async runMoveFolder(mode: InboxFolderMoveMode, folderPath: string = ''): Promise<void> {
+    const current = this.moveFolderCurrent, itemId = this.moveFolderItemId, row = this.moveFolderRow;
+    if (!this.moveFolderOpen || !current || !current()) {
+      this.closeMoveFolder();
+      this.workspace.error = 'request_updated';
+      return;
+    }
+    this.moveFolderError = '';
+    const ok = await this.workspace.moveItemToFolder(itemId, mode, folderPath, row);
+    if (!current()) {
+      if (this.moveFolderCurrent === current) this.closeMoveFolder();
+      return;
+    }
+    if (ok) {
+      Haptics.success();
+      if (this.moveFolderCurrent === current) this.closeMoveFolder();
+      toastCenter.success(tr('inbox_folder_saved'));
+      this.onChanged();
+    } else {
+      this.moveFolderError = trError(this.workspace.foldersError || this.workspace.error || 'failed');
+    }
+  }
+
   private async submitMoveFolder(): Promise<void> {
+    const current = this.moveFolderCurrent;
+    if (!this.moveFolderOpen || !current || !current()) {
+      this.closeMoveFolder();
+      this.workspace.error = 'request_updated';
+      return;
+    }
     const check = validateInboxFolderPath(this.moveFolderDraft);
     if (!check.ok) {
       this.moveFolderError = tr(check.errorKey);
       return;
     }
-    this.moveFolderError = '';
-    const ok = await this.workspace.moveItemToFolder(this.moveFolderItemId, 'move', check.normalized);
-    if (ok) {
-      Haptics.success();
-      this.moveFolderOpen = false;
-      toastCenter.success(tr('inbox_folder_saved'));
-      this.onChanged();
-    } else {
-      this.moveFolderError = trError(this.workspace.foldersError || 'failed');
-    }
+    await this.runMoveFolder('move', check.normalized);
   }
 
   private async submitUnfileFolder(): Promise<void> {
-    this.moveFolderError = '';
-    const ok = await this.workspace.moveItemToFolder(this.moveFolderItemId, 'unfile');
-    if (ok) {
-      Haptics.success();
-      this.moveFolderOpen = false;
-      toastCenter.success(tr('inbox_folder_saved'));
-      this.onChanged();
-    } else {
-      this.moveFolderError = trError(this.workspace.foldersError || 'failed');
-    }
+    await this.runMoveFolder('unfile');
   }
 
   private async submitAutoClassifyFolder(): Promise<void> {
-    this.moveFolderError = '';
-    const ok = await this.workspace.moveItemToFolder(this.moveFolderItemId, 'auto');
-    if (ok) {
-      Haptics.success();
-      this.moveFolderOpen = false;
-      toastCenter.success(tr('inbox_folder_saved'));
-      this.onChanged();
-    } else {
-      this.moveFolderError = trError(this.workspace.foldersError || 'failed');
-    }
+    await this.runMoveFolder('auto');
   }
 
   private async submitFolderSettings(): Promise<void> {
@@ -3699,7 +4057,8 @@ export struct InboxWorkspacePage {
         .bindSheet($$this.draftReplyOpen, this.draftReplySheetBuilder(), {
           height: SheetSize.LARGE,
           showClose: false,
-          backgroundColor: Colors.sheetBackground
+          backgroundColor: Colors.sheetBackground,
+          onDisappear: this.makeDraftCloseHandler(this.draftReplyRequest)
         })
       Column() {}.width(0).height(0)
         .bindSheet($$this.moveFolderOpen, this.moveFolderSheetBuilder(), {
