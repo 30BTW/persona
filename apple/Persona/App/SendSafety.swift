@@ -607,12 +607,21 @@ extension AppModel {
     }
 
     /// Flushes any coalesced draft, quote, or comment persistence before leaving the foreground or terminating.
-    /// Never overwrites disk with partial in-memory dictionaries before async boot draft load completes.
+    /// If early edits/clears occurred before async boot draft load completed, synchronously loads and merges on-disk
+    /// state right now so untouched disk drafts are never truncated AND early edits are immediately durable.
     func flushDraftCaches() {
         #if os(iOS)
         phoneChats.starterWriter.flush()
         #endif
-        guard bootDraftsLoaded else { return }
+        if !bootDraftsLoaded {
+            guard pendingBootDraftsSave || pendingBootContextsSave || pendingBootCommentsSave else { return }
+            applyLoadedComposerDrafts(
+                drafts: Self.savedDrafts(in: stateFolder),
+                contexts: Self.savedContexts(in: stateFolder),
+                comments: Self.savedComments(in: stateFolder)
+            )
+            return
+        }
         draftWriter.flush()
         contextWriter.flush()
         commentWriter.flush()

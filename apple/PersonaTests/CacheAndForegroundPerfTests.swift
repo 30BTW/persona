@@ -475,4 +475,163 @@ struct CacheAndForegroundPerfTests {
         #expect(store.items.map(\.text) == ["fresh-1", "fresh-2"])
         #expect(!store.hasMore)
     }
+
+    @Test func staleTailSliceRecoversNewerItemsAndCoveredFromFullCache() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chat-stale-tail-newer-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let key = SessionKey(machineID: "m1", sessionID: "stale-tail-newer")
+        ChatPrewarmCache.shared.invalidate(key, in: dir)
+
+        let body = String(repeating: "abcdefghij", count: 400)
+        // 1) Write initial 1...80 cache and capture the older `.tail.json` (51...80, covered: 80).
+        let olderItems = (1...80).map { makeItem($0, text: "msg-\($0) \(body)") }
+        ChatCache.save(key, items: olderItems, hasMore: false, history: "h1", covered: 80, in: dir)
+        let tailURL = try #require(ChatCache.tailURL(key, in: dir))
+        let staleTailBytes = try Data(contentsOf: tailURL)
+
+        // 2) Write newer 1...95 full cache, then restore the stale `.tail.json` (simulating crash between writes).
+        let newerItems = (1...95).map { makeItem($0, text: "msg-\($0) \(body)") }
+        ChatCache.save(key, items: newerItems, hasMore: false, history: "h1", covered: 95, in: dir)
+        try staleTailBytes.write(to: tailURL, options: .atomic)
+        ChatPrewarmCache.shared.invalidate(key, in: dir)
+
+        // 3) Offline open: starts on stale tail 51...80, then reconciles to full 1...95 and repairs `.tail.json`.
+        let store = ChatStore(key: key, cacheFolder: dir)
+        #expect(store.loadingCachedHistory)
+        #expect(store.items.last?.seq == 80)
+
+        for _ in 0..<100 where store.loadingCachedHistory {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        store.flushCache()
+        await CacheWrites.drain()
+
+        #expect(store.items.count == 95)
+        #expect(store.items.first?.seq == 1)
+        #expect(store.items.last?.seq == 95)
+        #expect(store.covered == 95)
+        #expect(!store.hasMore)
+
+        let repairedTail = try #require(ChatCache.loadTail(key, in: dir))
+        #expect(repairedTail.items.last?.seq == 95)
+        #expect(repairedTail.covered == 95)
+    }
+
+    @Test func staleTailSliceReconcilesClearFloorAndHistoryChangeFromFullCache() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chat-stale-tail-clear-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let body = String(repeating: "abcdefghij", count: 400)
+
+        // Part A: stale `.tail.json` has pre-clear items 51...80 while `.json` has `clearFloorSeq: 80` and `[81]`.
+        let keyClear = SessionKey(machineID: "m1", sessionID: "stale-tail-clear")
+        ChatPrewarmCache.shared.invalidate(keyClear, in: dir)
+        let preClear = (1...80).map { makeItem($0, text: "pre-\($0) \(body)") }
+        ChatCache.save(keyClear, items: preClear, hasMore: false, history: "h1", covered: 80, in: dir)
+        let clearTailURL = try #require(ChatCache.tailURL(keyClear, in: dir))
+        let staleClearTail = try Data(contentsOf: clearTailURL)
+
+        ChatCache.save(keyClear, items: [makeItem(81, text: "post-clear")], hasMore: false, history: "h1", covered: 81, clearFloorSeq: 80, in: dir)
+        try staleClearTail.write(to: clearTailURL, options: .atomic)
+        ChatPrewarmCache.shared.invalidate(keyClear, in: dir)
+
+        let clearStore = ChatStore(key: keyClear, cacheFolder: dir)
+        #expect(clearStore.loadingCachedHistory)
+        for _ in 0..<100 where clearStore.loadingCachedHistory {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        clearStore.flushCache()
+        await CacheWrites.drain()
+
+        #expect(clearStore.clearFloorSeq == 80)
+        #expect(clearStore.items.map(\.seq) == [81])
+        #expect(clearStore.covered == 81)
+        #expect(!clearStore.hasMore)
+        #expect(!FileManager.default.fileExists(atPath: clearTailURL.path))
+
+        // Part B: stale `.tail.json` has `history: "h1"` while `.json` has `history: "h2"` (`1...5`).
+        let keyHist = SessionKey(machineID: "m1", sessionID: "stale-tail-history")
+        ChatPrewarmCache.shared.invalidate(keyHist, in: dir)
+        ChatCache.save(keyHist, items: preClear, hasMore: false, history: "h1", covered: 80, in: dir)
+        let histTailURL = try #require(ChatCache.tailURL(keyHist, in: dir))
+        let staleHistTail = try Data(contentsOf: histTailURL)
+
+        let freshHistoryItems = (1...5).map { makeItem($0, text: "h2-\($0)") }
+        ChatCache.save(keyHist, items: freshHistoryItems, hasMore: false, history: "h2", covered: 5, in: dir)
+        try staleHistTail.write(to: histTailURL, options: .atomic)
+        ChatPrewarmCache.shared.invalidate(keyHist, in: dir)
+
+        let histStore = ChatStore(key: keyHist, cacheFolder: dir)
+        #expect(histStore.loadingCachedHistory)
+        for _ in 0..<100 where histStore.loadingCachedHistory {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        histStore.flushCache()
+        await CacheWrites.drain()
+
+        #expect(histStore.history == "h2")
+        #expect(histStore.items.map(\.seq) == [1, 2, 3, 4, 5])
+        #expect(histStore.covered == 5)
+        #expect(!histStore.hasMore)
+    }
+
+    @Test func earlyComposerEditFlushBeforeBootLoadCompletesPreservesDiskAndPersistsEdit() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("boot-draft-durable-flush-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let keyA = SessionKey(group: "g1", machineID: "m1", sessionID: "a")
+        let keyB = SessionKey(group: "g1", machineID: "m1", sessionID: "b")
+        let keyC = SessionKey(group: "g1", machineID: "m1", sessionID: "c")
+        let ctxA = ContextRef(kind: "context", title: "DocA", url: "https://example.com/a", text: "a")
+        let ctxC = ContextRef(kind: "context", title: "DocC", url: "https://example.com/c", text: "c")
+        let cmtB = MessageComment(quoted: "qb", note: "nb")
+        let cmtC = MessageComment(quoted: "qc", note: "nc")
+
+        let seeder = AppModel(stateFolder: dir)
+        seeder.setDraft("saved-a", for: keyA)
+        seeder.setDraft("saved-b", for: keyB)
+        seeder.setComposerContexts([ctxA], for: keyA)
+        seeder.setComposerComments([cmtB], for: keyB)
+        seeder.flushDraftCaches()
+        await CacheWrites.drain()
+
+        let model = AppModel(stateFolder: dir, deferBootDraftsLoad: true)
+        #expect(!model.bootDraftsLoaded)
+
+        // Flushing with NO early edits stays async (no unnecessary sync disk read).
+        model.flushDraftCaches()
+        #expect(!model.bootDraftsLoaded)
+
+        // Early edit followed by `flushDraftCaches()` before async boot load completes MUST be immediately durable
+        // AND keep untouched disk drafts/contexts/comments intact.
+        model.setDraft("early-c", for: keyC)
+        model.setComposerContexts([ctxC], for: keyC)
+        model.setComposerComments([cmtC], for: keyC)
+        model.flushDraftCaches()
+        await CacheWrites.drain()
+
+        #expect(model.bootDraftsLoaded)
+        let savedDrafts = AppModel.savedDrafts(in: dir)
+        #expect(savedDrafts[keyA] == "saved-a")
+        #expect(savedDrafts[keyB] == "saved-b")
+        #expect(savedDrafts[keyC] == "early-c")
+        let savedContexts = AppModel.savedContexts(in: dir)
+        #expect(savedContexts[keyA] == [ctxA])
+        #expect(savedContexts[keyC] == [ctxC])
+        let savedComments = AppModel.savedComments(in: dir)
+        #expect(savedComments[keyB] == [cmtB])
+        #expect(savedComments[keyC] == [cmtC])
+
+        // A late-arriving async boot callback must be a harmless no-op and never overwrite C.
+        model.applyLoadedComposerDrafts(
+            drafts: [keyA: "stale-a", keyC: "stale-c"],
+            contexts: [:],
+            comments: [:]
+        )
+        #expect(model.drafts[keyC] == "early-c")
+    }
 }

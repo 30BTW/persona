@@ -1051,6 +1051,8 @@ final class ChatStore {
             loadingCachedHistory = true
             let expectedHistory = tail.history
             let expectedClearFloor = tail.clearFloorSeq
+            let expectedCovered = tail.covered ?? (tail.items.last?.seq ?? 0)
+            let expectedLastSeq = tail.items.last?.seq
             let expectedResets = resets
             fullHistoryLoadTask = Task { [weak self] in
                 let full = await Task.detached(priority: .userInitiated) {
@@ -1069,6 +1071,8 @@ final class ChatStore {
                     full,
                     expectedHistory: expectedHistory,
                     expectedClearFloor: expectedClearFloor,
+                    expectedCovered: expectedCovered,
+                    expectedLastSeq: expectedLastSeq,
                     expectedResets: expectedResets
                 )
             }
@@ -1083,6 +1087,7 @@ final class ChatStore {
         // current group's hub.
         items = Self.withImageRefs(cached.items, key)
         reindexItems()
+        branchGroupsByItemID = [:]
         for it in items {
             if let bg = it.branchGroup { branchGroupsByItemID[it.id] = bg }
         }
@@ -1109,12 +1114,14 @@ final class ChatStore {
         _ full: (items: [Item], hasMore: Bool, history: String?, covered: Int?, clearFloorSeq: Int?)?,
         expectedHistory: String?,
         expectedClearFloor: Int?,
+        expectedCovered: Int,
+        expectedLastSeq: Int?,
         expectedResets: Int
     ) {
         guard !Task.isCancelled, resets == expectedResets else { return }
         loadingCachedHistory = false
         fullHistoryLoadTask = nil
-        let shouldSave = pendingSaveAfterFullHistory
+        var shouldSave = pendingSaveAfterFullHistory
         let shouldFlush = pendingFlushAfterFullHistory
         pendingSaveAfterFullHistory = false
         pendingFlushAfterFullHistory = false
@@ -1124,23 +1131,73 @@ final class ChatStore {
                 if shouldFlush { cacheSaver.flush() }
             }
         }
-        guard let full, history == expectedHistory, clearFloorSeq == expectedClearFloor else { return }
-        let floor = clearFloorSeq ?? 0
-        let earliestSeq = items.first?.seq
-        let older = full.items.filter { item in
-            guard item.seq > floor else { return false }
-            if let earliestSeq, item.seq >= earliestSeq { return false }
-            return itemRevisions[item.id] == nil
+        guard let full else { return }
+        let fullCovered = full.covered ?? (full.items.last?.seq ?? 0)
+        let tailWasStale = full.history != expectedHistory
+            || full.clearFloorSeq != expectedClearFloor
+            || fullCovered > expectedCovered
+            || (full.items.last?.seq ?? 0) > (expectedLastSeq ?? 0)
+
+        // Full `.json` is always written before `.tail.json`. If no live server state arrived yet and `.tail.json`
+        // lagged behind `.json` (different history, newer clearFloorSeq, higher covered, or newer items), reconcile
+        // directly from `full` and schedule a background `.tail.json` refresh.
+        if arrivedAt == nil, !loadedOnce, history == expectedHistory, clearFloorSeq == expectedClearFloor {
+            if tailWasStale {
+                applyCachedPayload(full)
+                shouldSave = true
+                return
+            }
         }
+
+        // If live server data already established a different history, do not overwrite it with a mismatched cache.
+        guard full.history == history else { return }
+
+        let currentFloor = clearFloorSeq ?? -1
+        let fullFloor = full.clearFloorSeq ?? -1
+        var clearReconciled = false
+        if fullFloor > currentFloor {
+            clearFloorSeq = full.clearFloorSeq
+            let beforeCount = items.count
+            items.removeAll { $0.seq <= fullFloor }
+            if items.count != beforeCount { reindexItems() }
+            clearReconciled = true
+        }
+
+        let effectiveFloor = clearFloorSeq ?? 0
+        // Merge all items from `full` missing from `items` (both `< earliestSeq` and any newer seqs omitted by a
+        // stale `.tail.json`), keeping live/existing items authoritative on equal `seq` or `id`.
+        let existingSeqs = Set(items.map(\.seq))
+        let missing = full.items.filter { item in
+            guard item.seq > effectiveFloor else { return false }
+            return itemRevisions[item.id] == nil && !existingSeqs.contains(item.seq)
+        }
+        let nextCovered = max(covered, fullCovered)
         let nextHasMore = hasAuthoritativeStart ? hasMore : full.hasMore
-        guard !older.isEmpty || nextHasMore != hasMore else { return }
-        if !older.isEmpty {
-            items = older + items
+        if tailWasStale { shouldSave = true }
+        guard clearReconciled || !missing.isEmpty || nextCovered != covered || nextHasMore != hasMore else { return }
+
+        if !missing.isEmpty {
+            var merged: [Item] = []
+            merged.reserveCapacity(items.count + missing.count)
+            var i = 0, j = 0
+            while i < missing.count && j < items.count {
+                if missing[i].seq < items[j].seq {
+                    merged.append(missing[i])
+                    i += 1
+                } else {
+                    merged.append(items[j])
+                    j += 1
+                }
+            }
+            if i < missing.count { merged.append(contentsOf: missing[i...]) }
+            if j < items.count { merged.append(contentsOf: items[j...]) }
+            items = merged
             reindexItems()
-            for it in older {
+            for it in missing {
                 if let bg = it.branchGroup { branchGroupsByItemID[it.id] = bg }
             }
         }
+        covered = nextCovered
         hasMore = nextHasMore
         rows = ChatStore.buildRows(items)
         blocks = ChatBlock.build(rows)

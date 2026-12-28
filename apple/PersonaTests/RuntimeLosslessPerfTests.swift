@@ -203,4 +203,60 @@ struct RuntimeLosslessPerfTests {
         #expect(edited.done == expectedEdited.done)
         #expect(edited.tail == expectedEdited.tail)
     }
+
+    @MainActor
+    @Test func sessionsChangedFastPathSkipsFoldedParentPreservingSideRollup() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sessions-sidefold-fastpath-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let model = AppModel(stateFolder: dir)
+        model.linkHooksForTests = (transport: try #require(FakeHub().client.transport), socket: { SyncSocket() })
+        model.connectOnly(.demo)
+        defer { model.link("")?.received(HubHello(features: ["sessions_list"])) }
+        model.link("")?.received(HubHello(features: ["sessions_list", SideFold.feature]))
+        model.refoldSides()
+
+        let ref = MachineRef(group: "", id: "mac")
+        let parentOld = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"mac","session_id":"p1","title":"Parent","cwd":"/tmp","status":"idle","state":"idle","last_text":"parent step 1","rev":1,"pending_interactions":0,"updated_at":"2027-01-15T08:00:00Z"}"#.utf8
+        ))
+        let side = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"mac","session_id":"s1","title":"Side","cwd":"/tmp","status":"idle","state":"needs_you","folded_under":"p1","folded_as":"side","parent_agent_id":"p1","pending_interactions":2,"updated_at":"2027-01-15T08:05:00Z"}"#.utf8
+        ))
+        model.applySessions([ref: [parentOld, side]])
+
+        let initialParent = try #require(model.allSessions.first { $0.sessionID == "p1" })
+        #expect(model.allSessions.count == 1)
+        #expect(initialParent.state == .needsYou)
+        #expect(initialParent.pendingInteractions == 2)
+        #expect(initialParent.updatedAt == side.updatedAt)
+        #expect(initialParent.children?.sides == 1)
+        #expect(initialParent.children?.sidesNeedsYou == 1)
+
+        // Single-session tick on the raw parent must NOT take the O(1) fast path and overwrite the folded row.
+        let beforeFast = model.sessionsChangedFastPathCount
+        var parentTick = parentOld
+        parentTick.rev = 2
+        parentTick.lastText = "parent step 2"
+        parentTick.updatedAt = Date(timeIntervalSince1970: (parentOld.updatedAt?.timeIntervalSince1970 ?? 0) + 10)
+        model.applySessions([ref: [parentTick, side]])
+
+        #expect(model.sessionsChangedFastPathCount == beforeFast)
+        let afterParent = try #require(model.allSessions.first { $0.sessionID == "p1" })
+        #expect(afterParent.state == .needsYou)
+        #expect(afterParent.pendingInteractions == 2)
+        #expect(afterParent.updatedAt == side.updatedAt)
+        #expect(afterParent.children?.sides == 1)
+        #expect(afterParent.children?.sidesNeedsYou == 1)
+        #expect(afterParent.lastText == "parent step 2")
+
+        // Pure classifier also rejects paged parents carrying `children.sides > 0` when side folding is on.
+        let pagedParent = try JSON.decoder.decode(Session.self, from: Data(
+            #"{"machine_id":"mac","session_id":"p2","title":"Paged","cwd":"/tmp","status":"idle","state":"idle","rev":1,"children":{"total":1,"sides":1,"sides_needs_you":1},"updated_at":"2027-01-15T08:00:00Z"}"#.utf8
+        ))
+        var pagedTick = pagedParent
+        pagedTick.rev = 2
+        #expect(!SessionIncrementalUpdate.canFastPath(old: pagedParent, new: pagedTick, foldsSides: true))
+    }
 }

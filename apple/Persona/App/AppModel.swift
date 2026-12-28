@@ -336,6 +336,12 @@ final class AppModel {
         case .singleUpdate(let old, let new):
             let key = new.key
             guard sessionIndex[key] != nil else { return false }
+            // Folded parents carry rolled-up side state, pending count, children rollup, and newest-side timestamp
+            // in `allSessions`; never overwrite a folded row with a raw hub session on the O(1) fast path.
+            if sideFold.rollups[key] != nil || sideFold.sides[key] != nil || sideFold.unreadSummaries[key] != nil
+                || (old.children?.sides ?? 0) > 0 || (new.children?.sides ?? 0) > 0 {
+                return false
+            }
             let oldParent = ChildSessions.parentKey(old)
             let newParent = ChildSessions.parentKey(new)
             guard oldParent == newParent else { return false }
@@ -10112,7 +10118,11 @@ nonisolated enum SessionIncrementalUpdate {
 
     static func canFastPath(old: Session, new: Session, foldsSides: Bool) -> Bool {
         guard old.key == new.key, !old.assistant, !new.assistant else { return false }
-        if foldsSides, SideFold.isSideRow(old) || SideFold.isSideRow(new) { return false }
+        if foldsSides,
+           SideFold.isSideRow(old) || SideFold.isSideRow(new)
+            || (old.children?.sides ?? 0) > 0 || (new.children?.sides ?? 0) > 0 {
+            return false
+        }
         // Tick-only (`rev`, `updatedAt`) is always safe; preview/activityAt-only changes are safe when fields read
         // by `SideFold`, `DockAgent.going`, `countBadges`, `sessionCells`, `workflowCells`, and `spaceCells` are equal.
         if Session.sameApartFromTicks(old, new) { return true }
