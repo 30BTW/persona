@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/agentwait"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
@@ -732,7 +733,7 @@ func TestNodeEventOldDoneDoesNotSettleLaterSendWait(t *testing.T) {
 	ft.s.stopSuperviseTimers()
 	ft.d.machines["mac"].connected = time.Now().Add(-time.Hour)
 	logicalhistorytest.NewEvents(ft.s.inOrder, ft.sessions).Reply(t, agentSendWakeSession("x", "Worker"), func(row proto.Session) {
-		ft.s.trackAgentSendReplyWait(t.Context(), "sender", "mac", row, time.Now(), "new-input")
+		ft.s.trackAgentSendReplyWait(t.Context(), "sender", "mac", row, time.Now(), agentwait.NewReplyWakePolicy(agentwait.ReplyWakeImmediate), "new-input")
 	}, func() int { return len(pendingAgentSendWakes(ft.s)) })
 	if _, valid := ft.s.agentSendReplyStillValid(pendingAgentSendWakes(ft.s)[0], false); !valid {
 		t.Fatal("new reply wake is invalid")

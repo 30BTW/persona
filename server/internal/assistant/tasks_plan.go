@@ -966,7 +966,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	links := s.planReceiptLinks(ctx, started.Tasks)
 	if wait > 0 && len(started.Tasks) == 1 && scope == nil && started.Tasks[0].Error == "" && started.Tasks[0].Queue == nil {
 		t := started.Tasks[0]
-		receipt := s.waitAgentReply(ctx, b.String()+links, t.WaitInputID, wait, func(ctx context.Context) (string, string, error) {
+		receipt, _ := agentwait.Wait(ctx, s, b.String()+links, t.WaitInputID, wait, agentwait.PollInterval, func(ctx context.Context) (string, string, error) {
 			todo, ok, err := s.todo(ctx, t.TodoID)
 			if !ok || err != nil {
 				return "", "", nil
@@ -979,7 +979,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 				return a.MachineID, a.SessionID, nil
 			}
 			return "", "", nil
-		})
+		}, questionSummary)
 		if settled, err := s.loadPlan(ctx, started.ID); err == nil && len(settled.Tasks) == 1 && settled.Tasks[0].Dispatch != nil {
 			return receipt + taskPlanRoutingNotes(s.lang(ctx), settled.Tasks), nil
 		}

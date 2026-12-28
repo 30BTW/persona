@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/agentwait"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/duphints"
@@ -505,7 +506,7 @@ type tasksState struct {
 	}
 	budget         atomic.Pointer[workflowbudget.Controller]
 	stopLoss       atomic.Pointer[stoploss.Controller]
-	agentSendWaits agentSendWaitTracker
+	replyWaits     agentwait.ReplyWaits
 	mu             sync.Mutex
 	closedTurnLogs []closedTurnLog // least recently seen first, protected by mu
 	// recoverBefore excludes starts admitted by this service before its background loops begin.

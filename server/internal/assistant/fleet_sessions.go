@@ -152,7 +152,7 @@ func (s *Service) setSessionsFromNode(machine string, list []proto.Session, p lo
 			defer s.meetingHooks().JustMeEnded(machine, sess.SessionID, backgroundRunning(sess))
 			s.clearDeliveryFollowupTurn(sess.SessionID)
 			s.turnEndSeen(machine, sess, now, after)
-			s.noteAgentSendReplyObserved(machine, sess, now)
+			s.applyReplyWakes(nil, s.tasks.replyWaits.Observe(machine, sess, now, s.logf))
 		case (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle) &&
 			(sess.Status != prev || sess.Rev != was.Rev || sess.LastText != was.LastText || !sess.UpdatedAt.Equal(was.UpdatedAt)) &&
 			s.takeTaskAnswerRetry(machine, sess.SessionID):
@@ -310,7 +310,7 @@ func (s *Service) reconnectedTurnEnd(machine string, sess proto.Session, observe
 		return // no longer listed, or working again: that is its turn now
 	}
 	s.turnEndSeen(machine, sess, time.Now(), s.inOrder)
-	s.noteAgentSendReplyObserved(machine, sess, observedAt)
+	s.applyReplyWakes(nil, s.tasks.replyWaits.Observe(machine, sess, observedAt, s.logf))
 	s.meetingHooks().JustMeEnded(machine, sess.SessionID, backgroundRunning(sess))
 }
 
@@ -334,7 +334,7 @@ func (s *Service) reconnectedTaskEnd(machine, todo string, conn time.Time, group
 	}
 	s.turnEndSeen(machine, rep, time.Now(), s.inOrder)
 	for _, sess := range group {
-		s.noteAgentSendReplyObserved(machine, sess, observedAt)
+		s.applyReplyWakes(nil, s.tasks.replyWaits.Observe(machine, sess, observedAt, s.logf))
 		s.meetingHooks().JustMeEnded(machine, sess.SessionID, backgroundRunning(sess))
 	}
 }

@@ -196,11 +196,11 @@ type superviseSignal struct {
 	failedClaim string
 	Detail, Ask string
 	// AgentSendIncomplete records whether any target settled without a reply.
-	AgentSendIncomplete        bool                   `json:"agent_send_incomplete,omitempty"`
-	AgentSendTargets           []agentSendWakeTarget  `json:"agent_send_targets,omitempty"`
-	AgentSendReplyWake         agentSendReplyWakeMode `json:"agent_send_reply_wake,omitzero"`
-	AgentSendReplyWakeInterval time.Duration          `json:"agent_send_reply_wake_interval_ns,omitempty"`
-	agentSendTracked           bool                   // created by this manager's live reply tracker
+	AgentSendIncomplete        bool                        `json:"agent_send_incomplete,omitempty"`
+	AgentSendTargets           []agentwait.ReplyWakeTarget `json:"agent_send_targets,omitempty"`
+	AgentSendReplyWake         agentwait.ReplyWakeMode     `json:"agent_send_reply_wake,omitzero"`
+	AgentSendReplyWakeInterval time.Duration               `json:"agent_send_reply_wake_interval_ns,omitempty"`
+	agentSendTracked           bool                        // created by this manager's live reply tracker
 	// Unlinked identifies the unreadable panes. Candidate conversations are resolved only for the final recipient.
 	Unlinked []unlinkedPane `json:"unlinked,omitempty"`
 	Minutes  int
@@ -372,7 +372,10 @@ func (g superviseSignal) id() string {
 		}
 		return id
 	}
-	if g.Kind == sigAsk || g.Kind == sigAgentSendReplies { // each recipient is an entry of its own
+	if g.Kind == sigAgentSendReplies {
+		return agentwait.ReplyWakeID(g.Todo, g.To)
+	}
+	if g.Kind == sigAsk { // each recipient is an entry of its own
 		return g.Todo + "|" + g.Kind + "@" + g.To
 	}
 	if g.Kind == sigEscalated && len(g.Cards) > 0 { // a leader's escalated cards, apart from its needs_user
@@ -650,15 +653,13 @@ func (s *Service) restoreSupervisePending(ctx context.Context) {
 		b.mu.Unlock()
 		return
 	}
-	w := &s.tasks.agentSendWaits
-	w.mu.Lock()
+	var wakeKeys []string
 	for _, g := range slices.Concat(queued, slices.Collect(maps.Values(persisted))) {
 		if g.Kind == sigAgentSendReplies {
-			w.handled.ObserveWakeKey(g.Key)
+			wakeKeys = append(wakeKeys, g.Key)
 		}
 	}
-	w.handled.ObserveWakeKeys(legacyWakeKeys)
-	w.mu.Unlock()
+	s.tasks.replyWaits.ObserveRestored(wakeKeys, legacyWakeKeys)
 	b.mu.Lock()
 	b.init()
 	now := time.Now()
@@ -795,7 +796,7 @@ func (s *Service) ackSupervisePending(list []superviseSignal) {
 	s.updateSupervisePending(func(pending map[string]superviseSignal) {
 		ackSupervisePendingLocked(pending, list)
 	})
-	s.retireAgentSendReplyWakes(list)
+	s.applyReplyWakes(nil, s.tasks.replyWaits.Retire(replyNotices(list), time.Now()))
 }
 
 const startUnknownDetail = "启动结果还没确认；待办会按 creation_id 补联，不要重复开 Agent" // i18n-ignore: legacy supervisor diagnostic
@@ -1859,7 +1860,7 @@ func (s *Service) superviseLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			s.pruneExpiredAgentSendWaits(now)
+			s.tasks.replyWaits.Prune(now)
 			s.sweepAgentSendReplyWaits(now)
 		}
 		s.rehomeLeaderlessWorkers(ctx) // a worker whose leader's task closed is rehomed even with no signal of its own

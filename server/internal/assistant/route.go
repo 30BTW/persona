@@ -765,7 +765,7 @@ func (h directionHandoffHost) TransferSupervision(ctx context.Context, oldID, ne
 			_, err := s.appendFeedAt(ctx, newID, feedTask, taskID, taskCardBody{Wake: wakeActive, Reason: "handover"}, cardAt)
 			return err
 		},
-		s.retargetAgentSendWaits, s.retargetDirectionSignalsLocked,
+		s.tasks.replyWaits.Retarget, s.retargetDirectionSignalsLocked,
 		func(taskID, newID, key string) {
 			s.signalHandedOverReview(taskID, newID, key, "方向对话已交接，这个任务转给你验收") // i18n-ignore: the supervision message is the assistant's prompt
 		},

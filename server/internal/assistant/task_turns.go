@@ -1936,15 +1936,7 @@ func confirmUnconfirmedIdle(ctx context.Context, s *Service, tp *Todo, suppresse
 		}, func() { unconfirmedStart(ctx, s, t.ID, "", true, false) })
 }
 func resumedSendAndTimerState(s *Service, t Todo) (extra []time.Time, timer bool) {
-	roundbind.RunLocked(&s.tasks.agentSendWaits.mu, func() {
-		for k, wb := range s.tasks.agentSendWaits.batches {
-			for _, tgt := range wb.targets {
-				if k.TodoID == t.ID && !tgt.settled {
-					extra = append(extra, tgt.sentAt)
-				}
-			}
-		}
-	})
+	extra = s.tasks.replyWaits.PendingTimes(t.ID)
 	roundbind.RunLocked(&s.tasks.mu, func() {
 		for _, a := range activeUnsupersededAgents(t, nil) {
 			canon := s.canonical(a.MachineID)
