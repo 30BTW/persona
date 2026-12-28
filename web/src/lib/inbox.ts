@@ -806,7 +806,9 @@ function start() {
     };
   });
   deferredRead = { promise, launch };
-  void afterFirstMessages().then(launch);
+  // A badge can yield to the other first-page listeners. Opening the Inbox
+  // explicitly still takes the deferred read immediately.
+  void afterFirstMessages().then(() => queueMicrotask(launch));
 }
 
 /** The route announces demand before the lazy view mounts, even on a direct cold open. A search still asks

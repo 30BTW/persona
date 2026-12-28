@@ -1488,7 +1488,8 @@ export function useTranscript(mid: string, sid: string, opts: {
           resolved, reply),
       ).catch(() => reply?.onDone?.());
     };
-    const queueGapFill = (delay = 1500) => {
+    let firstRecovery = Boolean(opts.onFirstItemsRead) && !readOnly;
+    const queueGapFill = (delay?: number) => {
       if (dead || replacing.current) return;
       tailOwed = true;
       // Defer gap fills discovered while any readPage() is in flight (including commitPage() itself) until reads settle.
@@ -1497,6 +1498,9 @@ export function useTranscript(mid: string, sid: string, opts: {
         return;
       }
       pendingGapFill = false;
+      // A degraded first page is already behind. Give the main transcript
+      // one prompt pull, retaining normal coalescing for real sequence gaps.
+      const recover = firstRecovery && partialPage && !everAuthoritative && delay === undefined;
       // Schedule once per gap so frequent pushes cannot postpone the fill.
       gapTimer.current ??= window.setTimeout(() => {
         gapTimer.current = undefined;
@@ -1506,9 +1510,17 @@ export function useTranscript(mid: string, sid: string, opts: {
           return;
         }
         const asking = gatedPull(pull);
-        if (asking) void asking.catch(() => {});
-        else queueGapFill(pullWait(gateKey, Date.now()));
-      }, delay);
+        if (!asking) {
+          queueGapFill(pullWait(gateKey, Date.now()));
+          return;
+        }
+        if (recover) firstRecovery = false;
+        const version = pageRequest;
+        void asking.then(() => {
+          // An early pull can itself be provisional during node handover.
+          if (recover && version === pageRequest && partialPage && !everAuthoritative) queueGapFill();
+        }).catch(() => {});
+      }, delay ?? (recover ? 0 : 1500));
     };
     const keepExpanded = (batch: Item[]) => batch.filter(i => {
       const open = expanded.current.get(i.id);
