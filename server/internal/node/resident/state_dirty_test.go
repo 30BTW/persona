@@ -303,53 +303,81 @@ func TestStateMatchesRemoteTracksRouterFieldsAsDurable(t *testing.T) {
 	}
 }
 
-func TestReadonlyReconcile(t *testing.T) {
-	type state struct {
-		Model    string `json:"model"`
-		Dispatch bool   `json:"dispatch_readonly,omitempty"`
-		Runtime  string `json:"enforce_readonly_runtime,omitempty"`
-		Sandbox  bool   `json:"enforce_readonly_os_sandbox,omitempty"`
+type readonlySnapshot struct {
+	Model    string `json:"model"`
+	Dispatch bool   `json:"dispatch_readonly,omitempty"`
+	Runtime  string `json:"enforce_readonly_runtime,omitempty"`
+	Sandbox  bool   `json:"enforce_readonly_os_sandbox,omitempty"`
+}
+
+// Each connection starts with empty memory. Only the pending record and the manager's reply survive.
+func reconnectReadonly(sd *resident.StateDirty, remote readonlySnapshot, send func(readonlySnapshot)) readonlySnapshot {
+	sd.NextConnEpoch()
+	var cur readonlySnapshot
+	resident.ReconcileMerged(sd, map[string]readonlySnapshot{"s": remote},
+		func(rows map[string]readonlySnapshot) {
+			if cur == (readonlySnapshot{}) {
+				cur = rows["s"]
+			}
+		},
+		func(string) (readonlySnapshot, bool, bool) { return cur, cur != (readonlySnapshot{}), false },
+		func(readonlySnapshot) bool { return false },
+		func(_ string, v readonlySnapshot, _, _ uint64) { send(v) })
+	return cur
+}
+
+func TestReadonlyReconcileAfterLostWrite(t *testing.T) {
+	sd := resident.NewStateDirty()
+	local := readonlySnapshot{Model: "m", Dispatch: true, Runtime: "agy", Sandbox: true}
+	stored := readonlySnapshot{Model: "m"}
+	resident.RecordState(sd, "s", local)
+	for i, want := range []struct{ sends, pending int }{{1, 1}, {1, 1}, {0, 0}} {
+		var sends []readonlySnapshot
+		cur := reconnectReadonly(sd, stored, func(v readonlySnapshot) {
+			sends = append(sends, v)
+			if i == 1 { // The first notification was lost. Only the next connection's write reaches storage.
+				stored = v
+			}
+		})
+		if cur != local || len(sends) != want.sends || (want.sends > 0 && sends[0] != local) {
+			t.Fatalf("reconnect %d: restored %+v, sent %+v, want %+v and %d sends", i+1, cur, sends, local, want.sends)
+		}
+		if pending := len(sd.SnapshotDirty()); pending != want.pending {
+			t.Fatalf("reconnect %d: %d pending records, expected confirmation on the third load", i+1, pending)
+		}
 	}
-	for name, local := range map[string]state{
+}
+
+func TestReadonlyReconcile(t *testing.T) {
+	for name, local := range map[string]readonlySnapshot{
 		"builtin":  {Model: "m", Dispatch: true},
 		"external": {Model: "m", Dispatch: true, Runtime: "agy", Sandbox: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rapid.Check(t, func(t *rapid.T) {
 				sd := resident.NewStateDirty()
-				// Each connection starts with empty memory. An old hub never echoes the new fields.
-				reconnect := func(remote state, want int) {
+				reconnect := func(remote readonlySnapshot, want int) {
 					t.Helper()
-					sd.NextConnEpoch()
-					var cur state
-					var sends []state
-					resident.ReconcileMerged(sd, map[string]state{"s": remote},
-						func(rows map[string]state) {
-							if cur == (state{}) {
-								cur = rows["s"]
-							}
-						},
-						func(string) (state, bool, bool) { return cur, cur != (state{}), false },
-						func(state) bool { return false },
-						func(_ string, v state, _, _ uint64) { sends = append(sends, v) })
+					var sends []readonlySnapshot
+					cur := reconnectReadonly(sd, remote, func(v readonlySnapshot) { sends = append(sends, v) })
 					if cur != local || len(sends) != want || (want > 0 && sends[0] != local) {
 						t.Fatalf("remote %+v: restored %+v, sent %+v, want %+v and %d sends", remote, cur, sends, local, want)
 					}
 				}
-				legacy := state{Model: "m"}
+				legacy := readonlySnapshot{Model: "m"}
 				for range rapid.IntRange(2, 5).Draw(t, "versions") {
 					resident.RecordState(sd, "s", local)
 					reconnect(legacy, 1)
-					reconnect(legacy, 0)
-					reconnect(legacy, 0)
+					reconnect(legacy, 1)
+					reconnect(legacy, 1)
 					for range rapid.IntRange(1, 5).Draw(t, "reconnects") {
 						switch rapid.IntRange(0, 2).Draw(t, "snapshot") {
 						case 0:
-							reconnect(legacy, 0)
+							reconnect(legacy, 1)
 						case 1:
-							reconnect(state{Model: "older"}, 1) // unrelated differences must still be sent
+							reconnect(readonlySnapshot{Model: "older"}, 1) // unrelated differences must still be sent
 						case 2:
-							reconnect(state{Model: "m", Runtime: "other"}, 1) // a conflicting binding is not an omission
+							reconnect(readonlySnapshot{Model: "m", Runtime: "other"}, 1) // a conflicting binding is not an omission
 						}
 					}
 				}
