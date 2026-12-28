@@ -163,7 +163,7 @@ func (h *hubAPI) callWithHeaders(ctx context.Context, method, path string, heade
 	}
 	req, err := http.NewRequestWithContext(ctx, method, h.base+path, body)
 	if err != nil {
-		return 0, err
+		return 0, redactHubTransportError(err, h.token)
 	}
 	if query != nil {
 		req.URL.RawQuery = query.Encode()
@@ -179,6 +179,9 @@ func (h *hubAPI) callWithHeaders(ctx context.Context, method, path string, heade
 	}
 	resp, err := h.http.Do(req)
 	if err != nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		return 0, redactHubTransportError(err, h.token)
 	}
 	defer resp.Body.Close()
