@@ -186,7 +186,7 @@ interface SecondaryProjection {
 }
 
 /** Both content and controls use the host's resolved bucket. Older Hubs and
- * receipt previews inherit only the active bindings from the accepted layout. */
+ * receipt previews inherit active bindings and valid limits from the accepted layout. */
 function secondaryProjection(read: UIPlacementRead | undefined, formFactor: UIPlacementFormFactor,
   region: UIPlacementRegion): SecondaryProjection | undefined {
   if (!read) return undefined;
@@ -198,7 +198,7 @@ function secondaryProjection(read: UIPlacementRead | undefined, formFactor: UIPl
     fallback = read.effective?.find((bucket: UIPlacementBucket) => bucket?.scope === scope && bucket.region_id === region.id);
     if (!fallback) {
       const projected = projectUIPlacements(read.layout, read.recommendation, region, formFactor);
-      if (!projected.entries?.length || projected.limit === undefined) return undefined;
+      if (projected.limit === undefined) return undefined;
       fallback = projected;
     }
   }

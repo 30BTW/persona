@@ -193,3 +193,68 @@ test('B43 sidebar regular scope reserves the explicit ordinary-chat limit indepe
   shell.syncConversationRows();
   assert.deepEqual(boundIds(shell.recentConversationRowBindings), ['a', 'b', 'c', 'd', 'g']);
 });
+
+function overrideOnlySnapshot(overrides, baseline = []) {
+  const value = decodePlacementRead({
+    layout: { owner, revision: 'r1', baseline, overrides },
+    recommendation: { digest: 'catalog', baseline: [] },
+  }, owner);
+  assert.ok(value);
+  return value;
+}
+
+for (const [limit, count] of [[2, 2], [0, chats.length]]) {
+  test('sidebar applies limit-only override (' + limit + ') with empty entries when resolved and effective are absent', () => {
+    const read = overrideOnlySnapshot([{ scope: 'harmony:compact', region_id: sidebarRegion, limit }]);
+    assert.equal(secondary.sidebarRecentLimit(read, 'compact'), limit);
+    const shell = sidebar(read);
+    shell.syncConversationRows();
+    assert.deepEqual(boundIds(shell.recentConversationRowBindings), chats.slice(0, count));
+  });
+}
+
+test('sidebar applies global-scope limit-only override and ignores invalid limits without resolved/effective', () => {
+  const globalLimit = overrideOnlySnapshot([{ scope: 'global', region_id: sidebarRegion, limit: 3 }]);
+  assert.equal(secondary.sidebarRecentLimit(globalLimit, 'compact'), 3);
+  const shell = sidebar(globalLimit);
+  shell.syncConversationRows();
+  assert.deepEqual(boundIds(shell.recentConversationRowBindings), chats.slice(0, 3));
+
+  const invalidLimit = overrideOnlySnapshot([{ scope: 'harmony:compact', region_id: sidebarRegion, limit: -1 }]);
+  assert.equal(secondary.sidebarRecentLimit(invalidLimit, 'compact'), undefined);
+  const fallbackShell = sidebar(invalidLimit);
+  fallbackShell.syncConversationRows();
+  assert.deepEqual(boundIds(fallbackShell.recentConversationRowBindings), chats.slice(0, 5));
+});
+
+for (const limit of [1, 0]) {
+  test('Inbox list applies limit-only override (' + limit + ') with empty entries when resolved and effective are absent', () => {
+    const read = overrideOnlySnapshot([{ scope: 'harmony:compact', region_id: listRegion, limit }]);
+    const view = inbox(read);
+    const shown = ['history', 'filters', 'search', 'source-scopes', 'selection-actions']
+      .filter(name => view.inboxListPlacement.visibility.get(inboxId(name)) === 'pinned');
+    assert.deepEqual(shown, limit ? ['history'] : []);
+  });
+
+  test('Inbox detail applies limit-only override (' + limit + ') with empty entries when resolved and effective are absent', () => {
+    const read = overrideOnlySnapshot([{ scope: 'harmony:compact', region_id: detailRegion, limit }]);
+    const view = inbox(read);
+    const pinned = controlIds(view.inboxDetailActions('pinned'));
+    const more = controlIds(view.inboxDetailActions('more'));
+    assert.deepEqual([pinned, more], [
+      (limit ? ['detail-status'] : []).map(inboxId),
+      (limit ? ['hand-off', 'create-todo'] : ['detail-status', 'hand-off', 'create-todo']).map(inboxId),
+    ]);
+    assert.equal(view.inboxDetailPlacement.visibility.get(inboxId('reply-quote')), limit ? 'pinned' : 'more');
+  });
+}
+
+test('embedded history refresh applies limit-only override (0) with empty entries when resolved and effective are absent', () => {
+  const History = page('components/AssistantNotificationsPage.ets', ['historyRefreshPlacement'], secondary);
+  const view = new History();
+  view.placementFormFactor = 'regular';
+  view.model = {
+    publicPlacementRead: overrideOnlySnapshot([{ scope: 'harmony:regular', region_id: listRegion, limit: 0 }]),
+  };
+  assert.equal(view.historyRefreshPlacement, 'hidden');
+});

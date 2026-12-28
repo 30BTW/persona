@@ -1872,9 +1872,9 @@ export class ClientModel {
     } finally {
       if (this.backgroundFoldEdit === edit) {
         this.backgroundFoldEdit = undefined;
-        // Reconcile the active transcript even if the placement carrier became unavailable
-        // or reconnected mid-PATCH, so the open chat never retains an unconfirmed preview.
-        if (this.connected && !this.demo && this.owns(generation, scope) && this.repository === repo) {
+        // Reconcile the active transcript even if the placement carrier became unavailable,
+        // disconnected, or reconnected mid-edit, so the open chat never retains an unconfirmed preview.
+        if (!this.demo && this.owns(generation, scope) && this.repository === repo) {
           this.syncTranscriptBackgroundFold();
         }
       }
