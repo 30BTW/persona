@@ -109,6 +109,25 @@ func isWriteTool(name string) bool {
 }
 
 func (a *app) resolveActionTaskDevice(ctx context.Context, st appConfig, rawDevice, taskID string) (deviceEntry, error) {
+	sel, err := validDeviceSelector(rawDevice)
+	if err != nil {
+		return deviceEntry{}, err
+	}
+	if sel == "" && st.runner != nil {
+		if mt := st.runner.find("", taskID); mt != nil {
+			if devices, derr := a.discoverDevices(ctx, false); derr == nil {
+				if dev, ok := deviceByIDFromList(devices, mt.deviceID); ok {
+					return dev, nil
+				}
+			}
+			return deviceEntry{
+				id:     mt.deviceID,
+				name:   firstNonEmpty(mt.deviceName, mt.deviceID),
+				model:  mt.deviceModel,
+				online: false,
+			}, nil
+		}
+	}
 	dev, _, err := a.resolveDevice(ctx, rawDevice, false)
 	if err == nil {
 		return dev, nil

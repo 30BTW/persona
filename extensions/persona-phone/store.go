@@ -112,6 +112,9 @@ func openWriteStore(dir string) (*writeStore, error) {
 			return nil, errors.New("invalid Persona Phone write receipt")
 		}
 	}
+	if len(s.entries) > maxReceiptEntries {
+		return nil, errors.New("invalid Persona Phone write receipt: receipt history exceeds capacity")
+	}
 	return s, nil
 }
 
