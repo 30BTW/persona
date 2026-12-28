@@ -463,24 +463,28 @@ func (s *Service) closeLiveRun(ctx context.Context, id string) error {
 	s.liveMu.Lock()
 	lt := s.liveRuns[id]
 	s.liveMu.Unlock()
-	if lt == nil {
+	return s.closeLiveRunRef(ctx, liveRunRef{id: id, lt: lt})
+}
+
+func (s *Service) closeLiveRunRef(ctx context.Context, run liveRunRef) error {
+	if run.lt == nil {
 		return nil
 	}
-	lt.end(ctx, s.liveEndWait)
+	run.lt.end(ctx, s.liveEndWait)
 
 	var errs []error
-	if err := lt.closeAll(); err != nil {
-		errs = append(errs, fmt.Errorf("close transcription %s: %w", id, err))
+	if err := run.lt.closeAll(); err != nil {
+		errs = append(errs, fmt.Errorf("close transcription %s: %w", run.id, err))
 	}
 	ctx, cancel := context.WithTimeout(ctx, liveCloseWait)
 	defer cancel()
-	if err := lt.waitAllDone(ctx); err != nil {
-		errs = append(errs, fmt.Errorf("wait for transcription %s: %w", id, err))
+	if err := run.lt.waitAllDone(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("wait for transcription %s: %w", run.id, err))
 	}
-	if lt.allDoneClosed() {
+	if run.lt.allDoneClosed() {
 		s.liveMu.Lock()
-		if s.liveRuns[id] == lt {
-			delete(s.liveRuns, id)
+		if s.liveRuns[run.id] == run.lt {
+			delete(s.liveRuns, run.id)
 		}
 		s.liveMu.Unlock()
 	}
@@ -727,7 +731,7 @@ func (s *Service) SweepIdleLiveTranscriptions(ctx context.Context, now time.Time
 	isAttached := func(id string) bool { return s.hasActiveFeed(id) || (hasAttached != nil && hasAttached(id)) }
 	var wg sync.WaitGroup // side by side: one slow service holds up no other recording
 	s.liveMu.Lock()
-	var expired []string
+	var expired []liveRunRef
 	for id, lt := range s.liveRuns {
 		if lt == nil {
 			continue
@@ -737,7 +741,7 @@ func (s *Service) SweepIdleLiveTranscriptions(ctx context.Context, now time.Time
 		closed := lt.closed
 		lt.mu.Unlock()
 		if closed {
-			expired = append(expired, id)
+			expired = append(expired, liveRunRef{id: id, lt: lt})
 			continue
 		}
 		limit := awayIdleLimit
@@ -745,7 +749,7 @@ func (s *Service) SweepIdleLiveTranscriptions(ctx context.Context, now time.Time
 			limit = idleLimit
 		}
 		if !last.IsZero() && now.Sub(last) >= limit {
-			expired = append(expired, id)
+			expired = append(expired, liveRunRef{id: id, lt: lt})
 			continue
 		}
 		if code, redialAt := lt.hung(now); code != "" {
@@ -758,8 +762,11 @@ func (s *Service) SweepIdleLiveTranscriptions(ctx context.Context, now time.Time
 		}
 	}
 	s.liveMu.Unlock()
-	for _, id := range expired {
-		wg.Go(func() { _ = s.closeLiveRun(ctx, id) })
+	if s.beforeIdleSweepClose != nil {
+		s.beforeIdleSweepClose()
+	}
+	for _, run := range expired {
+		wg.Go(func() { _ = s.closeLiveRunRef(ctx, run) })
 	}
 	wg.Wait()
 	s.checkSpeaking(now)
