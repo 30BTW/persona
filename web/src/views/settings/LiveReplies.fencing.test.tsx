@@ -101,7 +101,7 @@ describe("LiveReplies concurrency fencing", () => {
     // Start PUT on m-1 (turning off).
     act(() => sw()!.click());
     const m1Put = puts()[0]!;
-    expect(m1Put.path).toBe("/machines/m-1/claude-live-replies");
+    expect(m1Put.path).toBe("/machines/m-1/live-replies");
 
     // Switch to m-2 in place while m-1 PUT is still in flight.
     await act(async () => root.render(<LiveReplies mid="m-2" name={name} others={[]} />));

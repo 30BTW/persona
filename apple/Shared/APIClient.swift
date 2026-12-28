@@ -4053,15 +4053,28 @@ nonisolated struct APIClient: Sendable {
 
     /// Settings › Claude Code › Live Replies (#1309, docs/integrations/claude-integration.md "Live replies (MessageDisplay)"):
     /// whether the Claude sessions Persona starts on the machine send their replies as Claude writes them. On unless
-    /// turned off; an older hub has no such route (404).
+    /// turned off. The general `live-replies` route also names the other engines; only `on` (Claude's choice) is read
+    /// here. A hub before v0.18.0 has only the old `claude-live-replies` route: when the new one is provably absent
+    /// (the router's pre-handler 404/405 signature, not a business refusal such as an unknown machine), the old route
+    /// is tried once.
     struct LiveReplies: Codable, Sendable, Equatable { var on: Bool }
-    func claudeLiveReplies(machine: String) async throws -> Bool {
-        try await get("/api/v1/machines/\(machine)/claude-live-replies", as: LiveReplies.self).on
+    func liveReplies(machine: String) async throws -> Bool {
+        do {
+            return try await get("/api/v1/machines/\(machine)/live-replies", as: LiveReplies.self).on
+        } catch let error as APIError where TaskRouteFallback.isPreHandlerRouteMissing(error) {
+            return try await get("/api/v1/machines/\(machine)/claude-live-replies", as: LiveReplies.self).on
+        }
     }
-    /// What the hub keeps after the change.
-    func setClaudeLiveReplies(machine: String, on: Bool) async throws -> Bool {
-        try JSON.decoder.decode(LiveReplies.self, from: try await request("PUT", "/api/v1/machines/\(machine)/claude-live-replies",
-            body: LiveReplies(on: on))).on
+    /// What the hub keeps after the change. PUT sends only `on`, which sets Claude's engine as the old route did.
+    func setLiveReplies(machine: String, on: Bool) async throws -> Bool {
+        let body = LiveReplies(on: on)
+        do {
+            return try JSON.decoder.decode(LiveReplies.self, from: try await request("PUT", "/api/v1/machines/\(machine)/live-replies",
+                body: body)).on
+        } catch let error as APIError where TaskRouteFallback.isPreHandlerRouteMissing(error) {
+            return try JSON.decoder.decode(LiveReplies.self, from: try await request("PUT", "/api/v1/machines/\(machine)/claude-live-replies",
+                body: body)).on
+        }
     }
 
     func interactions() async throws -> [Interaction] {

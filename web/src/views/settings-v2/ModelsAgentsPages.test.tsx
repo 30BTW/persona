@@ -167,7 +167,7 @@ function stubApiFetch(opts?: {
         if (opts?.failEngine) return json({ error: "read failed" }, 500);
         return json({ settings: [{ key: "model", title: "Default model", detail: "Model used by new sessions", type: "string", value: "claude-sonnet-4-5" }] });
       }
-      if (url.includes("/claude-live-replies")) {
+      if (url.includes("/live-replies")) {
         return json({ on: true });
       }
       if (url.includes("/claude-dirs")) {

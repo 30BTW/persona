@@ -1621,7 +1621,9 @@ if os.environ.get("MOCK_TREE"):
                 TREE_MUTED.append("%s/%s" % (mid, sid))
 # "Show botmux sessions too" per machine (PUT /api/v1/machines/{mid}/botmux); unset is on, as on a real hub.
 BOTMUX_ON: dict = {}
-# Settings › Claude Code › Live replies per machine (PUT /api/v1/machines/{mid}/claude-live-replies, #1309); unset is on.
+# Settings › Claude Code › Live replies per machine (PUT /api/v1/machines/{mid}/live-replies, #1309/#26900); unset is on.
+# The old claude-live-replies route stays for hubs before v0.18.0; clients fall back to it once when the new route
+# is absent, which the client tests simulate with a router 404/405.
 LIVE_REPLIES_ON: dict = {}
 
 # MOCK_BOTMUX=1: a botmux session (docs/integrations/engines.md "botmux") that needs you, with botmux's reason and its Feishu topic
@@ -28024,6 +28026,10 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"text": FAKE_SCREEN["clipboard"]})  # the Mac's clipboard through its node (#1343)
         if p.startswith("/api/v1/machines/") and p.endswith("/botmux"):  # "Show botmux sessions too" (#2575): on by default
             return self.send_json({"on": BOTMUX_ON.get(p.split("/")[4], True)})
+        if p.startswith("/api/v1/machines/") and p.endswith("/live-replies"):  # live replies (#26900): Claude on plus engines
+            mid = p.split("/")[4]
+            on = LIVE_REPLIES_ON.get(mid, True)
+            return self.send_json({"on": on, "engines": {"claude": on, "agy": on}})
         if p.startswith("/api/v1/machines/") and p.endswith("/claude-live-replies"):  # live replies (#1309): on by default
             return self.send_json({"on": LIVE_REPLIES_ON.get(p.split("/")[4], True)})
         if p.startswith("/api/v1/machines/") and p.endswith("/computer"):  # the plugin cua (MOCK_COMPUTER)
@@ -29742,6 +29748,12 @@ class H(BaseHTTPRequestHandler):
             if not isinstance(body.get("on"), bool): return self.send_json({"error": "需要 on"}, 400)
             BOTMUX_ON[p.split("/")[4]] = body["on"]
             return self.send_json({"on": body["on"]})
+        if self.command == "PUT" and p.startswith("/api/v1/machines/") and p.endswith("/live-replies"):
+            body = json.loads(self.last_body or b"{}")
+            if not isinstance(body.get("on"), bool): return self.send_json({"error": "on is required"}, 400)
+            mid = p.split("/")[4]
+            LIVE_REPLIES_ON[mid] = body["on"]
+            return self.send_json({"on": body["on"], "engines": {"claude": body["on"], "agy": body["on"]}})
         if self.command == "PUT" and p.startswith("/api/v1/machines/") and p.endswith("/claude-live-replies"):
             body = json.loads(self.last_body or b"{}")
             if not isinstance(body.get("on"), bool): return self.send_json({"error": "on is required"}, 400)
