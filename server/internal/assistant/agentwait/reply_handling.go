@@ -140,6 +140,7 @@ func (w *ReplyWaits) Answer(self string, ref assistantwire.SessionRef, sess prot
 			} else {
 				retracts = append(retracts, ReplyNotice{todo: key.todo, to: key.supervisor, mode: key.mode})
 			}
+			delete(batch.retired, ref)
 			target.settled, target.outcome, target.settledAt = false, "", time.Time{}
 			target.sawWorking = false
 			target.sentAt, target.inputID = at, ""
@@ -214,7 +215,29 @@ func (w *ReplyWaits) Validate(g ReplyNotice, detail string, tracked, rewound, tr
 		}
 		if batch := w.batches[g.batch()]; batch != nil {
 			if batch.wakeKey != "" && batch.wakeKey == g.key {
-				return g.targets, true
+				if len(g.targets) == 0 || len(batch.retired) == 0 {
+					return g.targets, true
+				}
+				live := make([]ReplyWakeTarget, 0, len(g.targets))
+				for _, dt := range g.targets {
+					ref := assistantwire.SessionRef{MachineID: dt.MachineID(), SessionID: dt.SessionID()}
+					if retiredAt, retired := batch.retired[ref]; retired && (dt.SentAt().IsZero() || retiredAt.IsZero() || !dt.SentAt().After(retiredAt)) {
+						continue
+					}
+					live = append(live, dt)
+				}
+				if len(live) == 0 {
+					return nil, false
+				}
+				if g.mode == ReplyWakeNone {
+					if _, incomplete, _, _ := FormatReplyWakeTargets(live); !incomplete {
+						return nil, false
+					}
+				}
+				if len(live) == len(g.targets) {
+					return g.targets, true
+				}
+				return live, true
 			}
 			return nil, false
 		}
@@ -257,6 +280,7 @@ func (b *replyBatch) removeDelivered(g ReplyNotice) bool {
 func (w *ReplyWaits) retireDeferred(key batchKey, batch *replyBatch, g ReplyNotice) []ReplyNotice {
 	batch.removeDelivered(g)
 	batch.replyWake.Reset()
+	batch.retired = nil
 	if len(batch.targets) == 0 {
 		delete(w.batches, key)
 		return nil
@@ -320,6 +344,7 @@ func (w *ReplyWaits) Delivered(list []ReplyNotice, now time.Time) ([]ReplyNotice
 			continue
 		}
 		batch.epoch, batch.wakeKey = w.handled.NextEpoch(), ""
+		batch.retired = nil
 		if next, _, ok := batch.completedSignal(key, w.handled.NextEpoch); ok {
 			wakes = append(wakes, next)
 		}

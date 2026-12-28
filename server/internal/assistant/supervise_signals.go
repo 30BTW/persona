@@ -1488,7 +1488,8 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 	b := &s.supervise
 	b.mu.Lock()
 	b.init()
-	if _, valid := s.agentSendReplyStillValid(g, false); !valid {
+	var valid bool
+	if g, valid = s.agentSendReplyStillValid(g, false); !valid {
 		b.mu.Unlock()
 		return false // a newer send registered before this completed batch reached the gather
 	}

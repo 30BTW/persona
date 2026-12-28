@@ -2,7 +2,6 @@ package agentwait
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -61,6 +60,7 @@ type ReplyWaits struct {
 
 type replyBatch struct {
 	targets    map[assistantwire.SessionRef]*replyTarget
+	retired    map[assistantwire.SessionRef]time.Time // targets retired from this batch by RetireMerged while a newer wakeKey is still in flight
 	lastSentAt time.Time
 	epoch      uint64
 	replyWake  ReplyWakeWindow
@@ -128,7 +128,7 @@ func (w *ReplyWaits) Track(self, todo, machine string, pre proto.Session, sentAt
 	}
 	batch := w.batches[key]
 	if batch == nil {
-		if restored != nil {
+		if restored != nil && restored.batch() == key {
 			batch = restoredBatch(*restored, key.mode)
 		} else {
 			batch = &replyBatch{targets: make(map[assistantwire.SessionRef]*replyTarget), replyWake: NewReplyWakeWindow(policy)}
@@ -157,6 +157,7 @@ func (w *ReplyWaits) Track(self, todo, machine string, pre proto.Session, sentAt
 	if sentAt.After(batch.lastSentAt) {
 		batch.lastSentAt = sentAt
 	}
+	delete(batch.retired, ref)
 	batch.targets[ref] = &replyTarget{
 		sentAt: sentAt, inputID: inputID, baselineRev: pre.Rev, baselineUpdatedAt: pre.UpdatedAt, label: label,
 	}
@@ -189,16 +190,17 @@ func (b *replyBatch) completedSignal(key batchKey, nextEpoch func() uint64) (Rep
 	}
 	detail, incomplete, at, sorted := FormatReplyWakeTargets(targets)
 	urgent := incomplete || b.wakeKey != "" && b.replyWake.Deadline().IsZero()
-	decision := b.replyWake.Decide(at, urgent)
 	if !b.replyWake.Admit(b.wakeKey, len(b.targets), len(targets), newSettled, incomplete) {
 		if key.mode == ReplyWakeNone && newSettled && len(targets) > 0 {
-			return ReplyNotice{}, decision, false
+			return ReplyNotice{}, b.replyWake.Decide(at, urgent), false
 		}
 		return ReplyNotice{}, ReplyWakeDecision{}, false
 	}
-	if key.mode == ReplyWakeDeferred && b.wakeKey != "" {
+	decision := b.replyWake.Decide(at, urgent)
+	if key.mode != ReplyWakeImmediate && b.wakeKey != "" {
 		b.epoch = nextEpoch()
 	}
+	b.retired = nil
 	b.wakeKey = fmt.Sprintf("%d@%d", b.lastSentAt.UnixNano(), b.epoch)
 	for _, target := range b.targets {
 		if target.settled {
@@ -213,15 +215,64 @@ func (b *replyBatch) completedSignal(key batchKey, nextEpoch func() uint64) (Rep
 	}, decision, true
 }
 
+func (b *replyBatch) markRetired(ref assistantwire.SessionRef, sentAt time.Time) {
+	if b.retired == nil {
+		b.retired = make(map[assistantwire.SessionRef]time.Time)
+	}
+	if prev, ok := b.retired[ref]; !ok || sentAt.IsZero() || (!prev.IsZero() && sentAt.After(prev)) {
+		b.retired[ref] = sentAt
+	}
+}
+
 func (w *ReplyWaits) RetireMerged(other, merged ReplyNotice) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if otherBatch := w.batches[other.batch()]; ShouldRetireMergedReplyWake(other.mode, merged.mode, other.key, merged.key) && otherBatch != nil {
-		maps.DeleteFunc(otherBatch.targets, func(_ assistantwire.SessionRef, target *replyTarget) bool { return target.settled })
-		if len(otherBatch.targets) == 0 {
+	if !ShouldRetireMergedReplyWake(other.mode, merged.mode, other.key, merged.key) {
+		return
+	}
+	if mergedBatch := w.batches[merged.batch()]; mergedBatch != nil && len(mergedBatch.retired) > 0 {
+		if len(other.targets) == 0 {
+			mergedBatch.retired = nil
+		} else {
+			for _, dt := range other.targets {
+				delete(mergedBatch.retired, assistantwire.SessionRef{MachineID: dt.MachineID(), SessionID: dt.SessionID()})
+			}
+		}
+	}
+	if otherBatch := w.batches[other.batch()]; otherBatch != nil {
+		w.handled.MarkRetracted(other.id(), other.key, time.Now())
+		recordRetired := otherBatch.wakeKey != other.key
+		if len(other.targets) > 0 {
+			for _, dt := range other.targets {
+				ref := assistantwire.SessionRef{MachineID: dt.MachineID(), SessionID: dt.SessionID()}
+				if cur := otherBatch.targets[ref]; cur != nil && cur.settled && (dt.SentAt().IsZero() || !cur.sentAt.After(dt.SentAt())) {
+					delete(otherBatch.targets, ref)
+					if recordRetired {
+						otherBatch.markRetired(ref, cur.sentAt)
+					}
+				}
+			}
+		} else {
+			for ref, target := range otherBatch.targets {
+				if target.settled && (target.wakeKey == "" || target.wakeKey == other.key) {
+					delete(otherBatch.targets, ref)
+					if recordRetired {
+						otherBatch.markRetired(ref, target.sentAt)
+					}
+				}
+			}
+		}
+		if otherBatch.wakeKey == other.key {
+			otherBatch.replyWake.Reset()
+			otherBatch.retired = nil
+			if len(otherBatch.targets) == 0 {
+				delete(w.batches, other.batch())
+			} else {
+				otherBatch.epoch, otherBatch.wakeKey = w.handled.NextEpoch(), ""
+			}
+		} else if len(otherBatch.targets) == 0 {
 			delete(w.batches, other.batch())
 		}
-		w.handled.MarkRetracted(other.id(), other.key, time.Now())
 	}
 }
 
@@ -327,6 +378,7 @@ func (w *ReplyWaits) Prune(now time.Time) {
 // wake if remaining targets in the batch are already settled. w.mu is held.
 func (w *ReplyWaits) removeTarget(key batchKey, batch *replyBatch, ref assistantwire.SessionRef, at time.Time, retracts *[]ReplyNotice, wakes *[]ReplyNotice) {
 	delete(batch.targets, ref)
+	delete(batch.retired, ref)
 	oldWakeKey := batch.wakeKey
 	if oldWakeKey != "" {
 		old := ReplyNotice{todo: key.todo, to: key.supervisor, key: oldWakeKey, mode: key.mode}
