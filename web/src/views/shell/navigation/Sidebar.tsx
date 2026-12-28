@@ -2398,6 +2398,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const rowOrder = agentRowOrder(sort, shownGrouping, { structural: structuralOrder, updated: activity.byUpdated, priority: byPriority, smart: bySmart });
   const listed = useMemo(() => heldAsWorking(withoutBotmux(all, botmuxHidden), interactions), [all, botmuxHidden, interactions]);
   const previewListed = useMemo(() => [...withoutBotmux(previewAll, botmuxHidden)].sort(rowOrder), [previewAll, botmuxHidden, rowOrder]);
+  const previewBase = useMemo(() => heldAsWorking(withoutBotmux(previewAll, botmuxHidden), interactions), [previewAll, botmuxHidden, interactions]);
   // the list menu's Filter (agentListItems below), and the filters' rules with the chat-list view's rows: a chunk of
   // their own (chatListParts), loaded once the view, a filter or the Filter's menu needs it, none of which is on at
   // first paint; a filter applies once its rules are in
@@ -2429,7 +2430,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   useEffect(() => {
     noteShownUnseen(needsSeen, live);
   }, [needsSeen, live]);
-  const snoozeClock = useNow(30_000, live.some((s) => Boolean(s.snoozed_until)) || offline.some((s) => Boolean(s.snoozed_until)));
+  const snoozeClock = useNow(30_000, sessions.some((s) => Boolean(s.snoozed_until)) || previewBase.some((s) => Boolean(s.snoozed_until)));
   const snoozedLiveKeys = useMemo(() => {
     const nowMs = Date.now();
     const keys = new Set<string>();
@@ -2494,8 +2495,26 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- snoozeClock refreshes expiry boundaries
     [filter, shown, offline, snoozeClock],
   );
-  // a pinned agent shows once, under "Pinned" (an offline one too, unless a filter is on); the groups below are the rest
-  const pinnedAgents = useMemo(() => pinnedSessions(filter !== "all" ? shown : [...shown, ...offline], pins).filter((s) => !snoozedKeySet.has(agentKey(s))), [filter, shown, offline, pins, snoozedKeySet]);
+  const pinnedChipSessions = useMemo(() => {
+    const nowMs = Date.now();
+    let base: Session[];
+    if (loaded || snapshot || !pagedTransport) {
+      base = activeOnly ? live : sessions;
+    } else {
+      const preview = parts && dimActive ? parts.applyDimensionFilters(previewBase, dimFilters, evalCtx).sessions : previewBase;
+      base = activeOnly ? runningNow(preview, currentMachines) : preview;
+    }
+    return base.filter((s) => !snoozedKeySet.has(agentKey(s)) && !isSessionSnoozed(s, nowMs));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- snoozeClock refreshes expiry boundaries
+  }, [loaded, snapshot, pagedTransport, activeOnly, live, sessions, parts, dimActive, previewBase, dimFilters, evalCtx, currentMachines, snoozedKeySet, snoozeClock]);
+  // a pinned agent shows once, under "Pinned" (an offline one too, unless a filter or active-only look is on); the groups below are the rest
+  const pinnedAgents = useMemo(
+    () => pinnedSessions(filter !== "all" ? shown : activeOnly ? live : sessions, pins)
+      .filter((s) => !snoozedKeySet.has(agentKey(s)))
+      .filter((s) => !isSessionSnoozed(s, Date.now())),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- snoozeClock refreshes expiry boundaries
+    [filter, shown, activeOnly, live, sessions, pins, snoozedKeySet, snoozeClock],
+  );
   const unpinned = useMemo(() => {
     const keys = new Set([...pinnedAgents.map(agentKey), ...snoozedKeySet]);
     return keys.size ? shown.filter((s) => !keys.has(agentKey(s))) : shown;
@@ -2765,7 +2784,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
           <span className={AGENTS_TITLE}>Agents</span>
         )}
         {folded && agentsPlacement.showCounts && <span data-ui-placement={NAV_SIDEBAR_AGENTS_COUNTS} className="flex items-center gap-1"><SessionTally sessions={live} folded /><UnreadTally n={codeProjects ? codeProjects.other.filter(conversationUnread).length + [...codeProjects.byRepo.values()].flat().filter(conversationUnread).length : 0} /></span>}
-        {!folded && agentsPlacement.showPinnedChip && <PinnedAgentsButton onNavigate={onNavigate} sessions={all} placementId={NAV_SIDEBAR_AGENTS_PINNED_CHIP} />}
+        {!folded && agentsPlacement.showPinnedChip && <PinnedAgentsButton onNavigate={onNavigate} sessions={pinnedChipSessions} placementId={NAV_SIDEBAR_AGENTS_PINNED_CHIP} />}
         {!folded && <QuickSortButton sort={sort} hover={hover} />}
         {/* Filter and fold all are rows of the ⋯ (2026-12-02), which carries the filters' count (#6589) */}
         {agentsPlacement.showDisplay && <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={{ filters: dimFilters, chatList }} placementId={NAV_SIDEBAR_AGENTS_DISPLAY} />}
