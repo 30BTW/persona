@@ -489,7 +489,7 @@ type ownerBuiltinPrepareResult struct {
 	err  error
 }
 
-func prepareOwnerBuiltins(t *testing.T, s *Service, book *ownerActionBook, items []map[string]any, allow bool) (ownerActionBatch, string, []proto.Interaction) {
+func prepareOwnerBuiltins(t *testing.T, s *Service, book *ownerActionBook, items []map[string]any, allow bool, reason ...string) (ownerActionBatch, string, []proto.Interaction) {
 	t.Helper()
 	args := managedJSON(t, map[string]any{"items": items})
 	done := make(chan ownerBuiltinPrepareResult, 1)
@@ -525,7 +525,7 @@ func prepareOwnerBuiltins(t *testing.T, s *Service, book *ownerActionBook, items
 	if batchCard.ID == "" {
 		t.Fatalf("no built-in batch card: %+v", cards)
 	}
-	if err := s.resolveApproved(context.Background(), batchCard.ID, proto.Resolution{Allow: &allow}, nil); err != nil {
+	if err := s.resolveApproved(context.Background(), batchCard.ID, proto.Resolution{Allow: &allow, Message: strings.Join(reason, "")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	select {
