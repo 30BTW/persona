@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -510,18 +511,65 @@ func TestGetMessageBoundaryMultiSectionAndTransportError(t *testing.T) {
 		})
 
 		_, err := s.GetMessage(ctx, "p1-lit", 1, "INBOX", 0)
-		var tooLarge *MessageTooLargeError
-		if !errors.As(err, &tooLarge) || tooLarge.Size != 0 || tooLarge.Limit != MaxMessageBytes {
-			t.Fatalf("Phase 1 giant literal err = %v (%#v), want MessageTooLargeError with Size=0", err, tooLarge)
+		if !errors.Is(err, ErrUnexpectedFetchResponse) {
+			t.Fatalf("Phase 1 giant literal err = %v, want ErrUnexpectedFetchResponse", err)
+		}
+		if errors.Is(err, ErrMessageTooLarge) {
+			t.Fatalf("Phase 1 giant literal on small email misclassified as ErrMessageTooLarge: %v", err)
+		}
+		var unreachable *UnreachableError
+		if errors.As(err, &unreachable) {
+			t.Fatalf("Phase 1 giant literal masked as UnreachableError: %v", err)
+		}
+		if got := dials.Load(); got != 1 {
+			t.Fatalf("Phase 1 giant literal dials = %d, want 1", got)
 		}
 		if got := bytesSent.Load(); got > 512<<10 {
 			t.Fatalf("Phase 1 transferred %d bytes, want <= 512 KiB", got)
 		}
 		// Second call exercises cumulative Phase 1 cap across two 3 KiB unexpected literals.
-		if _, err := s.GetMessage(ctx, "p1-lit", 1, "INBOX", 0); !errors.Is(err, ErrMessageTooLarge) {
-			t.Fatalf("Phase 1 cumulative unexpected literals err = %v, want ErrMessageTooLarge", err)
+		_, err = s.GetMessage(ctx, "p1-lit", 1, "INBOX", 0)
+		if !errors.Is(err, ErrUnexpectedFetchResponse) {
+			t.Fatalf("Phase 1 cumulative unexpected literals err = %v, want ErrUnexpectedFetchResponse", err)
+		}
+		if errors.Is(err, ErrMessageTooLarge) {
+			t.Fatalf("Phase 1 cumulative unexpected literals misclassified as ErrMessageTooLarge: %v", err)
+		}
+		if got := dials.Load(); got != 2 {
+			t.Fatalf("Phase 1 cumulative dials = %d, want 2", got)
+		}
+		if host.cached.client != nil {
+			t.Fatal("polluted connection remained cached after Phase 1 abort")
 		}
 	})
+}
+
+type fastCloseSpyConn struct {
+	net.Conn
+	streaming             *atomic.Bool
+	writesDuringStream    *atomic.Int32
+	deadlinesDuringStream *atomic.Int32
+	closeOnce             sync.Once
+	closed                chan struct{}
+}
+
+func (c *fastCloseSpyConn) Write(p []byte) (int, error) {
+	if c.streaming.Load() {
+		c.writesDuringStream.Add(1)
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *fastCloseSpyConn) SetWriteDeadline(t time.Time) error {
+	if c.streaming.Load() && !t.IsZero() {
+		c.deadlinesDuringStream.Add(1)
+	}
+	return c.Conn.SetWriteDeadline(t)
+}
+
+func (c *fastCloseSpyConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return c.Conn.Close()
 }
 
 func TestAbortFetchOverTLSClosesImmediatelyWithoutCloseNotifyStall(t *testing.T) {
@@ -552,19 +600,32 @@ func TestAbortFetchOverTLSClosesImmediatelyWithoutCloseNotifyStall(t *testing.T)
 	cliTLS := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: "example.test", RootCAs: roots}
 
 	// Peer stops reading while streaming an oversized literal over TLS.
-	// Without fastCloseTLSConn, tls.Conn.Close() would block 5s in closeNotify().
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	// fastCloseTLSConn must close the raw transport directly without calling
+	// tls.Conn.closeNotify() (which would set a write deadline and write an alert).
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	a := &MailAccount{ID: "tls-abort", Email: "me@example.com", Username: "me", Password: "pw", IMAPHost: "example.test", IMAPPort: 993, IMAPSecurity: "tls"}
 	var wg sync.WaitGroup
 	var bytesWritten atomic.Int64
+	var streaming atomic.Bool
+	var writesDuringStream, deadlinesDuringStream atomic.Int32
+	rawClosed := make(chan struct{})
+	peerDone := make(chan struct{})
 	chunk := make([]byte, 32<<10)
 	host := newReaderHost(t, a)
 	host.dial = func(ctx context.Context, _ *MailAccount) (*imapclient.Client, error) {
 		rawClient, rawPeer := net.Pipe()
+		spy := &fastCloseSpyConn{
+			Conn:                  rawClient,
+			streaming:             &streaming,
+			writesDuringStream:    &writesDuringStream,
+			deadlinesDuringStream: &deadlinesDuringStream,
+			closed:                rawClosed,
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer close(peerDone)
 			defer rawPeer.Close()
 			tlsPeer := tls.Server(rawPeer, srvTLS)
 			if err := tlsPeer.HandshakeContext(ctx); err != nil {
@@ -585,7 +646,9 @@ func TestAbortFetchOverTLSClosesImmediatelyWithoutCloseNotifyStall(t *testing.T)
 					if !strings.Contains(line, "BODY.PEEK") {
 						fmt.Fprint(tlsPeer, "* 1 FETCH (UID 1 RFC822.SIZE 100)\r\n")
 					} else {
-						// Stream 52 MiB without reading client writes (so closeNotify would stall if sent).
+						// Stream 52 MiB without reading client writes; any closeNotify write
+						// on the client side would register on fastCloseSpyConn and block.
+						streaming.Store(true)
 						fmt.Fprintf(tlsPeer, "* 1 FETCH (UID 1 FLAGS () BODY[] {%d}\r\n", 52<<20)
 						rem := 52 << 20
 						for rem > 0 {
@@ -604,12 +667,12 @@ func TestAbortFetchOverTLSClosesImmediatelyWithoutCloseNotifyStall(t *testing.T)
 				}
 			}
 		}()
-		tc := tls.Client(rawClient, cliTLS)
+		tc := tls.Client(spy, cliTLS)
 		if err := tc.HandshakeContext(ctx); err != nil {
-			rawClient.Close()
+			spy.Close()
 			return nil, err
 		}
-		c := imapclient.New(&fastCloseTLSConn{Conn: tc, raw: rawClient}, nil)
+		c := imapclient.New(&fastCloseTLSConn{Conn: tc, raw: spy}, nil)
 		return c, c.WaitGreeting()
 	}
 	s := NewIMAP(host, IMAPLimits{MaxAge: time.Hour, IdleTimeout: 10 * time.Minute, ProbeAfter: time.Minute, ProbeWait: time.Second})
@@ -620,14 +683,25 @@ func TestAbortFetchOverTLSClosesImmediatelyWithoutCloseNotifyStall(t *testing.T)
 		wg.Wait()
 	})
 
-	start := time.Now()
 	_, err = s.GetMessage(ctx, "tls-abort", 1, "INBOX", 0)
-	elapsed := time.Since(start)
 	if !errors.Is(err, ErrMessageTooLarge) {
 		t.Fatalf("TLS GetMessage err = %v, want ErrMessageTooLarge", err)
 	}
-	if elapsed > 2*time.Second {
-		t.Fatalf("TLS abort took %v (likely stalled in tls.Conn.closeNotify)", elapsed)
+	select {
+	case <-rawClosed:
+	default:
+		t.Fatal("raw transport was not closed before GetMessage returned")
+	}
+	if got := writesDuringStream.Load(); got != 0 {
+		t.Fatalf("raw transport saw %d Write calls during TLS abort (closeNotify should be bypassed)", got)
+	}
+	if got := deadlinesDuringStream.Load(); got != 0 {
+		t.Fatalf("raw transport saw %d SetWriteDeadline calls during TLS abort (closeNotify should be bypassed)", got)
+	}
+	select {
+	case <-peerDone:
+	case <-ctx.Done():
+		t.Fatal("TLS peer goroutine did not unblock after fast close")
 	}
 	if got := bytesWritten.Load(); got > 512<<10 {
 		t.Fatalf("TLS abort streamed %d bytes, want <= 512 KiB", got)
@@ -654,6 +728,8 @@ func TestListOneBoundsOversizedHeaderAndFallsBack(t *testing.T) {
 	const hugeHeaderBytes = 4 << 20
 	var dials atomic.Int32
 	var headerBytesSent atomic.Int64
+	var fetchMu sync.Mutex
+	var recordedFetches []string
 	var wg sync.WaitGroup
 	chunk := make([]byte, 32<<10)
 	for i := range chunk {
@@ -686,30 +762,43 @@ func TestListOneBoundsOversizedHeaderAndFallsBack(t *testing.T) {
 					case "SEARCH":
 						fmt.Fprint(peer, "* SEARCH 1 2\r\n")
 					case "FETCH":
-						if strings.Contains(line, "BODY.PEEK") {
-							// First message in the batch succeeds, second overflows: staging must prevent duplicates.
-							fmt.Fprint(peer, `* 2 FETCH (UID 2 FLAGS () ENVELOPE ("Tue, 03 Jan 2006 15:04:05 -0700" "Healthy" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<h@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {26}`+"\r\nContent-Type: text/plain\r\n BODY[TEXT]<0> {2}\r\nok)\r\n")
-							prefix := "Content-Type: text/plain; x="
-							fmt.Fprintf(peer, `* 1 FETCH (UID 1 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "Poison Header" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<p@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s", hugeHeaderBytes, prefix)
-							rem := hugeHeaderBytes - len(prefix)
-							for rem > 0 {
-								n := min(len(chunk), rem)
-								w, err := peer.Write(chunk[:n])
-								headerBytesSent.Add(int64(w))
-								if err != nil {
-									return
+						reqUIDs := parseTestUIDSet(fields[3])
+						hasPeek := strings.Contains(line, "BODY.PEEK")
+						fetchMu.Lock()
+						recordedFetches = append(recordedFetches, fmt.Sprintf("%v peek=%t", reqUIDs, hasPeek))
+						fetchMu.Unlock()
+						// Reply strictly for the requested UIDs in descending order so UID 2
+						// completes before UID 1 overflows when both are fetched together.
+						replyUIDs := slices.Clone(reqUIDs)
+						slices.Reverse(replyUIDs)
+						for _, u := range replyUIDs {
+							switch u {
+							case 2:
+								if hasPeek {
+									fmt.Fprint(peer, `* 2 FETCH (UID 2 FLAGS () ENVELOPE ("Tue, 03 Jan 2006 15:04:05 -0700" "Healthy" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<h@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {26}`+"\r\nContent-Type: text/plain\r\n BODY[TEXT]<0> {2}\r\nok)\r\n")
+								} else {
+									fmt.Fprint(peer, `* 2 FETCH (UID 2 FLAGS () ENVELOPE ("Tue, 03 Jan 2006 15:04:05 -0700" "Healthy" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<h@example.com>"))`+"\r\n")
 								}
-								rem -= w
-							}
-							if _, err := io.WriteString(peer, " BODY[TEXT]<0> {4}\r\nhola)\r\n"); err != nil {
-								return
-							}
-						} else {
-							if strings.Contains(fields[3], "2") {
-								fmt.Fprint(peer, `* 2 FETCH (UID 2 FLAGS () ENVELOPE ("Tue, 03 Jan 2006 15:04:05 -0700" "Healthy" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<h@example.com>"))`+"\r\n")
-							}
-							if strings.Contains(fields[3], "1") {
-								fmt.Fprint(peer, `* 1 FETCH (UID 1 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "Poison Header" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<p@example.com>"))`+"\r\n")
+							case 1:
+								if hasPeek {
+									prefix := "Content-Type: text/plain; x="
+									fmt.Fprintf(peer, `* 1 FETCH (UID 1 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "Poison Header" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<p@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s", hugeHeaderBytes, prefix)
+									rem := hugeHeaderBytes - len(prefix)
+									for rem > 0 {
+										n := min(len(chunk), rem)
+										w, err := peer.Write(chunk[:n])
+										headerBytesSent.Add(int64(w))
+										if err != nil {
+											return
+										}
+										rem -= w
+									}
+									if _, err := io.WriteString(peer, " BODY[TEXT]<0> {4}\r\nhola)\r\n"); err != nil {
+										return
+									}
+								} else {
+									fmt.Fprint(peer, `* 1 FETCH (UID 1 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "Poison Header" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<p@example.com>"))`+"\r\n")
+								}
 							}
 						}
 					}
@@ -755,6 +844,13 @@ func TestListOneBoundsOversizedHeaderAndFallsBack(t *testing.T) {
 	}
 	if got := dials.Load(); got != 2 {
 		t.Fatalf("dials = %d, want 2 (abort polluted conn + isolated fallback for UID 1)", got)
+	}
+	fetchMu.Lock()
+	gotFetches := slices.Clone(recordedFetches)
+	fetchMu.Unlock()
+	wantFetches := []string{"[1 2] peek=true", "[1] peek=false"}
+	if !slices.Equal(gotFetches, wantFetches) {
+		t.Fatalf("fetches = %v, want %v (only poison UID 1 should retry without BODY.PEEK)", gotFetches, wantFetches)
 	}
 }
 
@@ -981,6 +1077,8 @@ func TestListOneIsolatesPoisonUIDAcrossBatchesAndCapsGlobalOverflow(t *testing.T
 		const hugeHeaderBytes = 4 << 20
 		var dials atomic.Int32
 		var headerBytesSent atomic.Int64
+		var fetchMu sync.Mutex
+		var recordedFetches []string
 		var wg sync.WaitGroup
 		chunk := make([]byte, 32<<10)
 		for i := range chunk {
@@ -1015,6 +1113,9 @@ func TestListOneIsolatesPoisonUIDAcrossBatchesAndCapsGlobalOverflow(t *testing.T
 						case "FETCH":
 							reqUIDs := parseTestUIDSet(fields[3])
 							hasPeek := strings.Contains(line, "BODY.PEEK")
+							fetchMu.Lock()
+							recordedFetches = append(recordedFetches, fmt.Sprintf("%v peek=%t", reqUIDs, hasPeek))
+							fetchMu.Unlock()
 							hdr := "Content-Type: text/plain\r\n\r\n"
 							for _, u := range reqUIDs {
 								if hasPeek && u == 5 {
@@ -1094,6 +1195,13 @@ func TestListOneIsolatesPoisonUIDAcrossBatchesAndCapsGlobalOverflow(t *testing.T
 		}
 		if got := headerBytesSent.Load(); got > 512<<10 {
 			t.Fatalf("transferred %d bytes for poison header, want <= 512 KiB", got)
+		}
+		fetchMu.Lock()
+		gotFetches := slices.Clone(recordedFetches)
+		fetchMu.Unlock()
+		wantFetches := []string{"[4 5 6] peek=true", "[5] peek=false", "[6] peek=true", "[1 2 3] peek=true"}
+		if !slices.Equal(gotFetches, wantFetches) {
+			t.Fatalf("fetches = %v, want %v", gotFetches, wantFetches)
 		}
 	})
 
@@ -1238,6 +1346,7 @@ func TestListOneMidLiteralTruncationReconnectAndExhaustion(t *testing.T) {
 						case "SEARCH":
 							fmt.Fprint(peer, "* SEARCH 1 2\r\n")
 						case "FETCH":
+							reqUIDs := parseTestUIDSet(fields[3])
 							hdr := "Content-Type: text/plain\r\n\r\n"
 							if n == 1 {
 								fmt.Fprintf(peer, `* 2 FETCH (UID 2 FLAGS () ENVELOPE ("Tue, 03 Jan 2006 15:04:05 -0700" "Second" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<t2@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s BODY[TEXT]<0> {6}\r\nsnip-2)\r\n", len(hdr), hdr)
@@ -1245,8 +1354,14 @@ func TestListOneMidLiteralTruncationReconnectAndExhaustion(t *testing.T) {
 								fmt.Fprint(peer, `* 1 FETCH (UID 1 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "First" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<t1@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {4096}`+"\r\nContent-Type: text/plain")
 								return
 							}
-							fmt.Fprintf(peer, `* 2 FETCH (UID 2 FLAGS () ENVELOPE ("Tue, 03 Jan 2006 15:04:05 -0700" "Second" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<t2@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s BODY[TEXT]<0> {6}\r\nsnip-2)\r\n", len(hdr), hdr)
-							fmt.Fprintf(peer, `* 1 FETCH (UID 1 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "First" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<t1@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s BODY[TEXT]<0> {6}\r\nsnip-1)\r\n", len(hdr), hdr)
+							for _, u := range reqUIDs {
+								switch u {
+								case 2:
+									fmt.Fprintf(peer, `* 2 FETCH (UID 2 FLAGS () ENVELOPE ("Tue, 03 Jan 2006 15:04:05 -0700" "Second" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<t2@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s BODY[TEXT]<0> {6}\r\nsnip-2)\r\n", len(hdr), hdr)
+								case 1:
+									fmt.Fprintf(peer, `* 1 FETCH (UID 1 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "First" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<t1@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s BODY[TEXT]<0> {6}\r\nsnip-1)\r\n", len(hdr), hdr)
+								}
+							}
 						}
 					}
 					if _, err := fmt.Fprintf(peer, "%s OK done\r\n", fields[0]); err != nil {

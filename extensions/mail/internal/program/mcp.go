@@ -164,6 +164,16 @@ func toolError(ctx context.Context, err error) string {
 	if errors.As(err, &unreachable) {
 		return i18n.Localize(unreachable, i18n.From(ctx))
 	}
+	var tooLarge *MessageTooLargeError
+	if errors.As(err, &tooLarge) {
+		return i18n.Localize(localizedMessageTooLarge{tooLarge}, i18n.From(ctx))
+	}
+	if errors.Is(err, ErrMessageTooLarge) {
+		return i18n.Localize(localizedMessageTooLarge{&MessageTooLargeError{Limit: portable.MaxMessageBytes}}, i18n.From(ctx))
+	}
+	if errors.Is(err, ErrAttachmentTooLarge) {
+		return i18n.Localize(localizedAttachmentTooLarge{err}, i18n.From(ctx))
+	}
 	var validity *UIDValidityError
 	if errors.As(err, &validity) {
 		return validity.Code() + ": " + validity.Error()

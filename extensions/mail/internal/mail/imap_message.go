@@ -28,6 +28,10 @@ var ErrMessageTooLarge = errors.New("message too large")
 // the caller-supplied generation, so cached UIDs may refer to different mail.
 var ErrUIDValidityChanged = errors.New("mail: mailbox was renumbered")
 
+// ErrUnexpectedFetchResponse reports an IMAP metadata probe that returned
+// unexpected literal data exceeding the probe safety bound.
+var ErrUnexpectedFetchResponse = errors.New("mail: unexpected literal in message size probe")
+
 // UIDValidityError describes an operation refused because the selected
 // mailbox's UIDVALIDITY did not match the caller's expected value.
 type UIDValidityError struct {
@@ -310,6 +314,28 @@ func (s *IMAP) fetchMessageSize(accountID string, c *imapclient.Client, uid imap
 		reportedSize   int64
 		unexpectedLeft = int64(maxUnexpectedLiteral)
 	)
+	drainUnexpected := func(msg *imapclient.FetchMessageData, lit imap.LiteralReader, gotUID imap.UID, size int64) error {
+		if lit == nil {
+			return nil
+		}
+		_, consumed, exceeded, rerr := readCappedAndDrainLiteral(lit, 0, unexpectedLeft)
+		if rerr != nil {
+			<-c.Closed()
+			return FailedAt("fetch", rerr)
+		}
+		if exceeded {
+			s.abortFetch(accountID, c, fetch, msg, lit, consumed)
+			if gotUID == uid && size > maxBytes {
+				return &MessageTooLargeError{Size: size, Limit: maxBytes}
+			}
+			if found && reportedSize > maxBytes {
+				return &MessageTooLargeError{Size: reportedSize, Limit: maxBytes}
+			}
+			return FailedAt("fetch", ErrUnexpectedFetchResponse)
+		}
+		unexpectedLeft -= consumed
+		return nil
+	}
 	for msg := fetch.Next(); msg != nil; msg = fetch.Next() {
 		var (
 			gotUID imap.UID
@@ -322,38 +348,12 @@ func (s *IMAP) fetchMessageSize(accountID string, c *imapclient.Client, uid imap
 			case imapclient.FetchItemDataRFC822Size:
 				size = item.Size
 			case imapclient.FetchItemDataBodySection:
-				if item.Literal != nil {
-					_, consumed, exceeded, rerr := readCappedAndDrainLiteral(item.Literal, 0, unexpectedLeft)
-					if rerr != nil {
-						<-c.Closed()
-						return 0, false, FailedAt("fetch", rerr)
-					}
-					if exceeded {
-						var reported int64
-						if s := item.Literal.Size(); s > maxBytes {
-							reported = s
-						}
-						s.abortFetch(accountID, c, fetch, msg, item.Literal, consumed)
-						return 0, false, &MessageTooLargeError{Size: reported, Limit: maxBytes}
-					}
-					unexpectedLeft -= consumed
+				if err := drainUnexpected(msg, item.Literal, gotUID, size); err != nil {
+					return 0, false, err
 				}
 			case imapclient.FetchItemDataBinarySection:
-				if item.Literal != nil {
-					_, consumed, exceeded, rerr := readCappedAndDrainLiteral(item.Literal, 0, unexpectedLeft)
-					if rerr != nil {
-						<-c.Closed()
-						return 0, false, FailedAt("fetch", rerr)
-					}
-					if exceeded {
-						var reported int64
-						if s := item.Literal.Size(); s > maxBytes {
-							reported = s
-						}
-						s.abortFetch(accountID, c, fetch, msg, item.Literal, consumed)
-						return 0, false, &MessageTooLargeError{Size: reported, Limit: maxBytes}
-					}
-					unexpectedLeft -= consumed
+				if err := drainUnexpected(msg, item.Literal, gotUID, size); err != nil {
+					return 0, false, err
 				}
 			}
 		}

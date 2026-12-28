@@ -217,7 +217,13 @@ func writeError(w http.ResponseWriter, status int, err error) {
 		writeCode(w, status, unreachable.Code(), unreachable)
 		return
 	case errors.As(err, &tooLarge):
-		writeCode(w, status, tooLarge.Code(), tooLarge)
+		writeCode(w, status, tooLarge.Code(), localizedMessageTooLarge{tooLarge})
+		return
+	case errors.Is(err, ErrMessageTooLarge):
+		writeCode(w, status, "mail_message_too_large", localizedMessageTooLarge{&MessageTooLargeError{Limit: portable.MaxMessageBytes}})
+		return
+	case errors.Is(err, ErrAttachmentTooLarge):
+		writeCode(w, status, "mail_attachment_too_large", localizedAttachmentTooLarge{err})
 		return
 	case errors.As(err, &validity):
 		writeCode(w, status, validity.Code(), validity)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -333,6 +334,10 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 		noSectionUIDs    map[imap.UID]struct{}
 		sectionOverflows int
 	)
+	defaultBodySections := []*imap.FetchItemBodySection{
+		{Specifier: imap.PartSpecifierHeader, HeaderFields: []string{"Content-Type", "Content-Transfer-Encoding"}, Peek: true},
+		{Specifier: imap.PartSpecifierText, Partial: &imap.SectionPartial{Offset: 0, Size: SnippetBytes}, Peek: true},
+	}
 	options := imap.FetchOptions{
 		UID:           true,
 		Envelope:      true,
@@ -340,10 +345,7 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 		InternalDate:  true,
 		RFC822Size:    true,
 		BodyStructure: &imap.FetchItemBodyStructure{Extended: true},
-		BodySection: []*imap.FetchItemBodySection{
-			{Specifier: imap.PartSpecifierHeader, HeaderFields: []string{"Content-Type", "Content-Transfer-Encoding"}, Peek: true},
-			{Specifier: imap.PartSpecifierText, Partial: &imap.SectionPartial{Offset: 0, Size: SnippetBytes}, Peek: true},
-		},
+		BodySection:   defaultBodySections,
 	}
 	err := s.withConnAt(ctx, a, op, func(c *imapclient.Client, deadline time.Time) error {
 		// When the operation began, connecting included (a cold login to a slow server takes seconds), and not again
@@ -367,18 +369,19 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 				return FailedAt("search", err)
 			}
 			uids, nextBatch = found.uids, 0
-			doneUIDs = make(map[imap.UID]struct{}, len(uids))
 			noSectionUIDs = nil
 			sectionOverflows = 0
+			options.BodySection = defaultBodySections
 			res = &ListResult{Messages: []MailSummary{}, HeadersOnly: found.headersOnly, UIDValidity: sel.UIDValidity, UIDNext: uint32(sel.UIDNext)}
 			switch {
 			case len(uids) > limit:
-				uids = uids[len(uids)-limit:]
+				uids = slices.Clone(uids[len(uids)-limit:])
 				res.HasMore, res.NextBeforeUID = true, uint32(uids[0])
 			case found.scannedTo > 0:
 				// A local search ran out of its page's Budget: carry on below the last message it looked at.
 				res.HasMore, res.NextBeforeUID = true, uint32(found.scannedTo)
 			}
+			doneUIDs = make(map[imap.UID]struct{}, len(uids))
 			sort.Slice(uids, func(i, j int) bool { return uids[i] > uids[j] })
 		}
 
@@ -462,7 +465,8 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 						// overflow, preserving previews for healthy messages on the same page.
 						// Fall back page-wide on a second section overflow (e.g. a server
 						// ignoring Partial on every message) so listing still finishes within
-						// the fixed ConnTries+2 budget even after a prior connect or parser retry.
+						// the fixed ConnTries+maxFallbackReconnects budget even after both a
+						// transport retry and a BODYSTRUCTURE fallback.
 						firstOverflow := sectionOverflows == 0
 						sectionOverflows++
 						switch {

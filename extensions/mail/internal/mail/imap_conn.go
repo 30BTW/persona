@@ -211,8 +211,14 @@ func (s *IMAP) ReleaseAccount(id string, l AccountLock, used bool) {
 // ConnTries is the ordinary connection budget: the first try and one reconnect.
 const ConnTries = 2
 
-// reconnectForFallback lets a read change its request after a decoder failure even if a transport retry was used.
-// It grants at most one extra reconnect within the same operation deadline.
+// maxFallbackReconnects caps how many request-downgrade retries (BODYSTRUCTURE
+// omission, single-UID/batch preview isolation, and page-wide preview omission)
+// a single read operation may add on top of ConnTries within the same deadline.
+const maxFallbackReconnects = 3
+
+// reconnectForFallback lets a read change its request after a decoder failure
+// or preview section overflow even if a transport retry was used. It grants at
+// most maxFallbackReconnects extra reconnects within the same operation deadline.
 type reconnectForFallback struct{ error }
 
 func (e *reconnectForFallback) Unwrap() error { return e.error }
@@ -301,7 +307,7 @@ func (s *IMAP) WithConnTimeoutRetry(ctx context.Context, a *MailAccount, op stri
 			// conflicts also must not retry or mask the error as UnreachableError.
 			var fallback *reconnectForFallback
 			isFallback := errors.As(err, &fallback)
-			if errors.Is(err, ErrUIDValidityChanged) {
+			if errors.Is(err, ErrUIDValidityChanged) || errors.Is(err, ErrUnexpectedFetchResponse) {
 				if ConnEnded(c, err) {
 					why = s.Discard(a.ID.String(), c)
 				}
@@ -309,7 +315,7 @@ func (s *IMAP) WithConnTimeoutRetry(ctx context.Context, a *MailAccount, op stri
 				why = s.Discard(a.ID.String(), c)
 				retryable = true
 				lost = !errors.Is(err, ErrMessageTooLarge)
-				if isFallback && maxTries < ConnTries+2 {
+				if isFallback && maxTries < ConnTries+maxFallbackReconnects {
 					maxTries++
 				}
 			}
