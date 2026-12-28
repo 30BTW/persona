@@ -8,28 +8,49 @@ const wifiPref='phone.meeting.transcription.wifi';
 @ObservedV2
 export class MeetingAudioNetwork {
   @Trace wifiOnly:boolean=false;
+  private persistedWifiOnly:boolean=false;
   private initialized:boolean=false;
   private prefs:LocalStore=new LocalStore();
   private load:Promise<void>|undefined;
   private prefWrite:Promise<void>=Promise.resolve();
   private prefVersion:number=0;
   async initialize(context:common.UIAbilityContext):Promise<void> {
-    if (!this.load) this.load=this.prefs.open(context).then(async ():Promise<void>=>{
-      const stored=(await this.prefs.get(wifiPref))==='true';
-      if(this.prefVersion===0 || stored)this.wifiOnly=stored;
-      this.initialized=true;
-    })
-      .catch((error:Error):void=>{this.load=undefined;throw error;});
+    if (!this.load) {
+      let opened = false;
+      this.load = this.prefs.open(context).then(async ():Promise<void> => {
+        opened = true;
+        const stored = (await this.prefs.get(wifiPref)) === 'true';
+        this.persistedWifiOnly = stored;
+        if (this.prefVersion === 0 || stored) this.wifiOnly = stored;
+        this.initialized = true;
+      }).catch(async (error:Error):Promise<void> => {
+        this.load = undefined;
+        if (opened) {
+          try { await this.prefs.close(); } catch (_) {}
+        }
+        throw error;
+      });
+    }
     await this.load;
   }
   async setWifiOnly(value:boolean):Promise<void> {
-    if(!this.load)throw new Error('storage_unavailable');
-    const version=++this.prefVersion;
-    if(value)this.wifiOnly=true;
-    await this.load;
-    const write=this.prefWrite.catch(()=>{}).then(async():Promise<void>=>{await this.prefs.put(wifiPref,String(value));});
-    this.prefWrite=write;await write;
-    if(version===this.prefVersion)this.wifiOnly=value;
+    const load = this.load;
+    if (!load) throw new Error('storage_unavailable');
+    const version = ++this.prefVersion;
+    if (value) this.wifiOnly = true;
+    try {
+      await load;
+      const write = this.prefWrite.catch(() => {}).then(async ():Promise<void> => {
+        await this.prefs.put(wifiPref, String(value));
+        this.persistedWifiOnly = value;
+      });
+      this.prefWrite = write;
+      await write;
+      if (version === this.prefVersion) this.wifiOnly = value;
+    } catch (error) {
+      if (version === this.prefVersion) this.wifiOnly = this.persistedWifiOnly;
+      throw error as Error;
+    }
   }
   key(sessionWifiOnly:boolean):string {
     if(!this.initialized)return '';
@@ -38,7 +59,7 @@ export class MeetingAudioNetwork {
       const restricted=sessionWifiOnly || this.wifiOnly;
       if(!restricted)return 'any:'+String(net.netId);
       const caps=connection.getNetCapabilitiesSync(net);
-      if(connection.isDefaultNetMeteredSync() || caps.bearerTypes.includes(connection.NetBearType.BEARER_VPN) || caps.bearerTypes.includes(connection.NetBearType.BEARER_CELLULAR) ||
+      if(!caps || !Array.isArray(caps.bearerTypes) || connection.isDefaultNetMeteredSync() || caps.bearerTypes.includes(connection.NetBearType.BEARER_VPN) || caps.bearerTypes.includes(connection.NetBearType.BEARER_CELLULAR) ||
         !caps.bearerTypes.some((b:connection.NetBearType)=>b===connection.NetBearType.BEARER_WIFI || b===connection.NetBearType.BEARER_ETHERNET))return '';
       return 'wifi:'+String(net.netId);
     }catch(_){return '';}
@@ -60,7 +81,9 @@ class BoundMeetingNetwork implements StreamNetworkRule {
   async bind(tcp:socket.TCPSocket):Promise<void> {
     if(!this.current())throw new Error('network_changed');
     if(this.directOnly){
-      const net=connection.getDefaultNetSync();await net.bindSocket(tcp);
+      const net=connection.getDefaultNetSync();
+      if(!net || net.netId<=0 || 'wifi:'+String(net.netId)!==this.key)throw new Error('network_changed');
+      await net.bindSocket(tcp);
       if(!this.current())throw new Error('network_changed');
     }
   }
