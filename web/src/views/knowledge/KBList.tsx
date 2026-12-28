@@ -73,6 +73,13 @@ export function ListPane({
   // Recordings are existing knowledge data: the Meetings list and search keep them when the recording module is off.
   const key = listKey(kind, tag);
   const [list, setList] = useState<KBList | undefined>(() => lists.get(key));
+  const markedReady = useRef(false);
+  useEffect(() => {
+    if (list && !markedReady.current) {
+      markedReady.current = true;
+      try { performance.mark("persona.kb.ready"); } catch {}
+    }
+  }, [list]);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [activeRecordingIds, setActiveRecordingIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -273,7 +280,7 @@ export function ListPane({
     <section className={cx("min-h-0 min-w-0 flex-col @3xl:w-[400px] @3xl:shrink-0 @3xl:border-r @3xl:border-line", detailOpen ? "hidden @3xl:flex" : "flex w-full")}>
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
         <IconButton icon="sidebar" label={t("knowledge-kblist.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
-        <h1 className="flex-1 truncate text-[14px] font-semibold text-ink">{t("knowledge-kblist.title")}</h1>
+        <h1 elementtiming="persona-kb-heading" className="flex-1 truncate text-[14px] font-semibold text-ink">{t("knowledge-kblist.title")}</h1>
         <Button tone="secondary" icon="branch" title={t("knowledge-kblist.map_title")} onClick={() => navigate({ name: "kb", kind: "map" })}>
           {t("knowledge-kblist.map")}
         </Button>

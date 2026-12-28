@@ -87,9 +87,46 @@ describe("operation names", () => {
       "POST /sessions/:id/:id/rewind": "/sessions/mac-1/sess-9/rewind",
       "POST /sessions/:id/:id/close": "/sessions/mac-1/sess-9/close",
       "POST /interactions/:id/resolve": "/interactions/ix-1/resolve",
+      "POST /assistant/conversations/:id/today": "/assistant/conversations/conv-1/today",
+      "POST /assistant/feed/:id/dismiss": "/assistant/feed/item-9/dismiss",
+      "POST /assistant/notifications/seen": "/assistant/notifications/seen",
+      "POST /inbox/done": "/inbox/done",
+      "POST /inbox/bulk": "/inbox/bulk",
+      "POST /inbox/refresh": "/inbox/refresh",
+      "POST /inbox/merge": "/inbox/merge",
+      "POST /inbox/todo": "/inbox/todo",
+      "GET /modules/task-workspace/board": "/modules/task-workspace/board",
+      "GET /tasks/revision": "/tasks/revision",
+      "POST /tasks": "/tasks",
+      "PATCH /tasks/:id": "/tasks/task-42",
+      "POST /tasks/from-inbox": "/tasks/from-inbox",
+      "POST /tasks/:id/accept": "/tasks/task-42/accept",
+      "POST /modules/personal-todos/items": "/modules/personal-todos/items",
+      "PATCH /modules/personal-todos/items/:id": "/modules/personal-todos/items/td-7",
+      "DELETE /modules/personal-todos/items/:id": "/modules/personal-todos/items/td-7",
+      "POST /todos": "/todos",
+      "PATCH /todos/:id": "/todos/td-7",
+      "GET /kb-search": "/kb-search",
+      "GET /kb/stats": "/kb/stats",
+      "PUT /kb/projects/:id": "/kb/projects/proj-1",
+      "GET /recordings": "/recordings",
+      "POST /recordings/:id/stop": "/recordings/rec-1/stop",
+      "POST /recordings/:id/handoff": "/recordings/rec-1/handoff",
+      "POST /meetings/join": "/meetings/join",
+      "POST /meetings/bookings": "/meetings/bookings",
+      "GET /assistant/search": "/assistant/search",
+      "POST /assistant/ai-search": "/assistant/ai-search",
+      "GET /machines/:id/fs/find": "/machines/mac-1/fs/find",
+      "GET /machines/:id/file/convert": "/machines/mac-1/file/convert",
+      "GET /machines/:id/metrics": "/machines/mac-1/metrics",
+      "GET /machines/:id/panes": "/machines/mac-1/panes",
+      "POST /machines/:id/reconnect": "/machines/mac-1/reconnect",
     };
     expect(Object.keys(samples).sort()).toEqual(Object.keys(OP_BY_REQUEST).sort());
-    for (const [key, path] of Object.entries(samples)) expect(`POST ${pathPattern(path)}`).toBe(key);
+    for (const [key, path] of Object.entries(samples)) {
+      const [method] = key.split(" ");
+      expect(`${method} ${pathPattern(path)}`).toBe(key);
+    }
   });
 
   it("take a testid only as a whole value in the table", () => {

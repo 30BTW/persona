@@ -43,16 +43,18 @@ export function OverviewHeadlineAtom({
   headline,
   footnote,
   className,
+  elementTiming,
 }: {
   eyebrow: ReactNode;
   headline: ReactNode;
   footnote?: ReactNode;
   className?: string;
+  elementTiming?: string;
 }) {
   return (
     <div className={className ?? "mb-10"}>
       <p className="text-meta text-ink-3">{eyebrow}</p>
-      <h1 className="mt-1.5 text-2xl leading-snug font-semibold tracking-tight text-ink">{headline}</h1>
+      <h1 elementtiming={elementTiming} className="mt-1.5 text-2xl leading-snug font-semibold tracking-tight text-ink">{headline}</h1>
       {footnote}
     </div>
   );

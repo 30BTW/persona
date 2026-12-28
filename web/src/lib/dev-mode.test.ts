@@ -53,6 +53,7 @@ describe("scrubbing", () => {
     const source = readFileSync(new URL("./error-reports.ts", import.meta.url), "utf8");
     const words = /const API_WORDS = new Set\(\s*\(([\s\S]*?)\)\.split/.exec(source)![1].split("\"").filter((_, i) => i % 2 === 1).join("");
     expect(new Set(words.split(" "))).toEqual(DEV_API_WORDS);
+    expect(DEV_API_WORDS.has("")).toBe(false);
   });
 
   it("records routes as patterns and only code-chosen words", () => {

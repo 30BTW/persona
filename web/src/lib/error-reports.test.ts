@@ -135,6 +135,20 @@ describe("scrubbing", () => {
     expect(pathPattern("/sessions/my-box/0b5c-11/items/abc/full")).toBe("/sessions/:id/:id/items/:id/full");
     expect(pathPattern("/machines/box1/panes?x=1")).toBe("/machines/:id/panes");
     expect(pathPattern("/api/v1/todos/123")).toBe("/todos/:id");
+    expect(pathPattern("/api/v1/modules/task-workspace/board")).toBe("/modules/task-workspace/board");
+    expect(pathPattern("/api/v1/modules/personal-todos/items/td-99")).toBe("/modules/personal-todos/items/:id");
+    expect(pathPattern("/api/v1/tasks/revision")).toBe("/tasks/revision");
+    expect(pathPattern("/api/v1/assistant/directions/tree")).toBe("/assistant/directions/tree");
+    expect(pathPattern("/api/v1/assistant/conversations/conv-9/segments")).toBe("/assistant/conversations/:id/segments");
+    expect(pathPattern("/api/v1/assistant/conversations/conv-9/swarm")).toBe("/assistant/conversations/:id/swarm");
+    expect(pathPattern("/api/v1/assistant/conversations/conv-9/feed")).toBe("/assistant/conversations/:id/feed");
+    expect(pathPattern("/api/v1/deliverables/del-1")).toBe("/deliverables/:id");
+    expect(pathPattern("/api/v1/model-roles")).toBe("/model-roles");
+    expect(pathPattern("/api/v1/display-settings")).toBe("/display-settings");
+    expect(pathPattern("/api/v1/quotas")).toBe("/quotas");
+    expect(pathPattern("/api/v1/mode-changes")).toBe("/mode-changes");
+    expect(pathPattern("/api/v1/agy-profiles")).toBe("/agy-profiles");
+    expect(pathPattern("/api/v1/recordings/rec-42/stop")).toBe("/recordings/:id/stop");
   });
   it("tells the system coarsely", () => {
     expect(osOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit")).toEqual({ os: "macos", os_version: "10" });

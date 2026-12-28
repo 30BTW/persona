@@ -143,6 +143,7 @@ export function usePaletteAiSearch({
 
       setStatus("loading");
       setError("");
+      try { performance.mark("persona.palette.ai_search.start"); } catch {}
 
       void runAiSessionSearch(
         {
@@ -158,6 +159,7 @@ export function usePaletteAiSearch({
       )
         .then((res) => {
           if (ac.signal.aborted) return;
+          try { performance.mark("persona.palette.ai_search.ready"); } catch {}
           setResult(res);
           setStatus("done");
         })

@@ -366,6 +366,11 @@ export function startFreezeWatch(opts: FreezeWatchOptions): FreezeWatchStop {
           accepted = false;
         }
         if (accepted) {
+          try {
+            performance.mark("persona.health.anr", { detail: { mechanism: hit.mechanism, duration_ms: Math.round(hit.durationMs) } });
+          } catch {
+            try { performance.mark("persona.health.anr"); } catch {}
+          }
           hold();
           return;
         }

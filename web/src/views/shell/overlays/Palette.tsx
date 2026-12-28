@@ -947,7 +947,10 @@ function PaletteView({
   useCloseOnBack(open && !managing, onClose, closeOnBack && narrow);
   // the field takes the focus on every open (opened again on its way out, it is not mounted anew)
   useEffect(() => {
-    if (open && !managing) input.current?.focus({ preventScroll: true });
+    if (open && !managing) {
+      input.current?.focus({ preventScroll: true });
+      try { performance.mark("persona.palette.open"); } catch {}
+    }
   }, [open, managing]);
 
   const command = mode === "command";
