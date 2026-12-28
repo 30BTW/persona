@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -253,8 +254,11 @@ class ExtensionUploadUiTest {
 
         // 2) Valid file fails over network: error shown, retry succeeds cleanly.
         rule.onNodeWithText("Import books").performClick()
-        rule.waitUntil(5_000) { uploadCalls == 1 }
-        rule.waitForIdle()
+        // Wait for the failure banner itself: uploadCalls increments before the stub throws and the
+        // coroutine commits the error state, so counting the call alone can race the assertion under load.
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("extension-upload-error").fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithTag("extension-upload-error").assertIsDisplayed()
         rule.onNodeWithTag("extension-upload-error").assertTextContains("Couldn't upload:", substring = true)
         assertEquals(0, actionCalls)
