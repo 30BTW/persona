@@ -83,6 +83,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	a.mu.Lock()
 	old := a.client
 	a.client, a.hub, a.receipts = nextClient, hub, store
+	a.lastOK = time.Time{}
 	a.lastErr = nil
 	a.mu.Unlock()
 	old.close()
@@ -154,11 +155,18 @@ func instanceURL(raw string) (string, error) {
 }
 
 func (a *app) record(err error) {
-	if err != nil && errors.Is(err, context.Canceled) {
+	a.recordFor(nil, err)
+}
+
+func (a *app) recordFor(c *client, err error) {
+	if err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, errNotFound)) {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if c != nil && a.client != c {
+		return
+	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
