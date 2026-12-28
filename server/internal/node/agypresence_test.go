@@ -111,6 +111,22 @@ func TestAgyCompanionRowCallsGoToItsPane(t *testing.T) {
 	}
 }
 
+// A message addressed to one conversation is refused, with nothing typed, when the pane has another one open.
+func TestAgyPaneSendRefusesAnotherConversationsEcho(t *testing.T) {
+	n, f, home := herdrNode(t)
+	seedAgents(t, n, f, agyTestAgent(agyTestPane, home, agyTestID))
+	stubAgyNativePrompt(t, n, f, agyTestPane, agyTestID)
+	a, ok := n.agent(agyTestRow)
+	if !ok {
+		t.Fatal("pane agent missing")
+	}
+	_, err, handled := n.workAgentCalls(context.Background(), "session.send", agyTestRow, a, json.RawMessage(`{"text":"hello"}`),
+		paneMessage{Text: "hello", EchoSession: agyAgent + "-" + agyOtherTestID})
+	if !handled || refusalCode(err) != proto.CodeStaleRoute || len(f.trace("agent.prompt")) != 0 {
+		t.Fatalf("handled=%v err=%v prompts=%v", handled, err, f.trace("agent.prompt"))
+	}
+}
+
 // With no pane the node knows, a held presence lock (or recent external transcript write when no lock table can be read)
 // keeps the companion out of the conversation; a lock left behind by an exited agy does not.
 func TestAgyCompanionRowRefusedWhileATerminalHoldsIt(t *testing.T) {

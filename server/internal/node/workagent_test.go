@@ -427,6 +427,31 @@ func TestWorkAgentStartPromptsThroughHerdr(t *testing.T) {
 	}
 }
 
+// Cursor takes its effort in the concrete model id, so a start that names one neither types nor records it separately.
+func TestCursorStartRecordsNoSeparateEffort(t *testing.T) {
+	n, f, home := herdrNode(t)
+	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+	f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})
+	f.after(func(c herdrCall) {
+		if c.Method == "pane.send_input" && strings.Contains(c.String(), "HERDR_AGENT=cursor") {
+			f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("cursor", "", proto.StatusIdle, "w1:p2", "w1:t2", "w1", home, "cursor")}, nil))
+		}
+	})
+	s, err := n.startWorkAgent(context.Background(), n.hosts.Get(host.Herdr).(*herdrHost), home, "cursor", cursorAgent, "", "high", "", "", "w1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := n.state.get(s.SessionID)
+	if !ok || st.ModelEffort != "" {
+		t.Fatalf("recorded %v, effort %q, want none", ok, st.ModelEffort)
+	}
+	for _, c := range f.trace("pane.send_input") {
+		if strings.Contains(c, "effort") {
+			t.Errorf("the start typed an effort: %s", c)
+		}
+	}
+}
+
 // A pi whose extension never lists the session is quit and keeps its tab; the first message is not typed into the pane.
 func TestPiStartWithoutExtensionQuitsAgentAndKeepsTheTab(t *testing.T) {
 	t.Run("hi in the temporary path", func(t *testing.T) {

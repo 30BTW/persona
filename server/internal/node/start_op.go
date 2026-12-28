@@ -821,7 +821,7 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 	}
 	if work.runtime != nil {
 		rp.Model = work.runtimeModel
-		if !p.Orchestrator.Empty() && work.runtime.agent() != agyAgent {
+		if !p.Orchestrator.Empty() && !workAgentFamily(work.runtime.agent()).Orchestrator {
 			return nil, refusal("orchestrator_unsupported", "Orchestrator settings require an Antigravity launcher", nil)
 		}
 		s, instead, err := n.runtimeStartOn(ctx, work.runtime, rp)
@@ -883,7 +883,7 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 	// The terminal worker owns the echo, including when the RPC returns before it starts.
 	terminalEcho := echo
 	echo = nil
-	if n.startAgentType(p.Launcher, p.AgentType) == agyAgent &&
+	if workAgentFamily(n.startAgentType(p.Launcher, p.AgentType)).ReadonlyStartUnsupported &&
 		(p.EnforceReadonly || (p.ResumeSessionID != "" && n.isDispatchReadonly(p.ResumeSessionID))) {
 		return nil, readonlyStartUnsupported()
 	}

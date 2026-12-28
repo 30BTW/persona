@@ -415,12 +415,6 @@ func (n *Node) agyConversation(id, pane string) string {
 	return agy.PaneConversation(n.paneFSMDeps(), id, pane)
 }
 
-// agyNotice is a pane's history while its conversation is not known: one notice, in the node's own language like its
-// other lines (one watch serves every client of the session); the hub says it in each client's (transcript_text.go).
-func agyNotice(id string) agyHistory {
-	return agy.PaneNotice(id)
-}
-
 type agyWatch struct {
 	pane, fixedConv, history, clientHistory, conversation string
 	since                                                 int
@@ -432,10 +426,6 @@ type agyWatchBaseline struct {
 	history    string
 	stepHashes map[int][32]byte
 	fromWatch  bool
-}
-
-func agyCopyStepHashes(src map[int][32]byte, maxSeq int) map[int][32]byte {
-	return agy.PaneCopyStepHashes(src, maxSeq)
 }
 
 func (n *Node) agyWatchBaselineFor(id string) (agyWatchBaseline, bool) {
@@ -483,28 +473,12 @@ func agyLightItems(items []proto.Item) []proto.Item {
 	return agy.PaneLightItems(items)
 }
 
-func agyHistoryWithOutputFullSizes(h agyHistory, root *os.Root, items []proto.Item) {
-	agy.PaneHistoryWithOutputFullSizes(h, root, items)
-}
-
 func agyIndex(items []proto.Item, seq int) int {
 	return panebind.Index(items, seq)
 }
 
 func agyAfter(items []proto.Item, seq int) int {
 	return panebind.After(items, seq)
-}
-
-func agyHistoryAfter(h agyHistory, since int) (items []proto.Item, span transcript.Span, more bool) {
-	return agy.PaneHistoryAfter(h, since)
-}
-
-func agyUserInput(it proto.Item) bool {
-	return panebind.UserInput(it)
-}
-
-func agyHistoryToolUses(h agyHistory) map[string]proto.Item {
-	return agy.PaneHistoryToolUses(h)
 }
 
 // agyWrapPanePage assembles the node-owned untyped span payload for a typed
@@ -797,12 +771,4 @@ func (n *Node) pollAgyPane(w *watch) {
 	a.conversation = state.Conversation
 	a.file = state.File
 	a.stepHashes = state.StepHashes
-}
-
-func agyLastTurnItems(items []proto.Item) []proto.Item {
-	return agy.PaneLastTurnItems(items, itemSize)
-}
-
-func agyCanInlineInitialBind(items []proto.Item) bool {
-	return agy.PaneCanInlineInitialBind(items, itemSize)
 }
