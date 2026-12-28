@@ -11,7 +11,6 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"os"
 	"path/filepath"
 	"sort"
