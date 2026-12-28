@@ -326,19 +326,24 @@ func (s *okrStore) manualRunResult(ctx context.Context, direction, tenure string
 	return result
 }
 
-func (s *okrStore) loadManualRequest(ctx context.Context, direction, tenure, requestID string) (*manualCollectionRequest, error) {
+func (s *okrStore) loadManualRequestRecord(ctx context.Context, direction, tenure, requestID string) (*manualCollectionRequest, *modapi.StorageRecord, error) {
 	record, err := s.get(ctx, okrStateCollection, okrManualKey(direction, tenure, requestID))
 	if err != nil || record == nil {
-		return nil, err
+		return nil, nil, err
 	}
 	request, err := okrDecode[manualCollectionRequest](record)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if request.DirectionID != direction || request.TenureID != tenure || request.RequestID != requestID {
-		return nil, errOKRForbidden
+		return nil, nil, errOKRForbidden
 	}
-	return &request, nil
+	return &request, record, nil
+}
+
+func (s *okrStore) loadManualRequest(ctx context.Context, direction, tenure, requestID string) (*manualCollectionRequest, error) {
+	request, _, err := s.loadManualRequestRecord(ctx, direction, tenure, requestID)
+	return request, err
 }
 
 func (s *okrStore) putManualRequest(ctx context.Context, request manualCollectionRequest, expected modapi.RecordRevision) error {
@@ -386,34 +391,27 @@ func (s *okrStore) latestActiveManualRequest(ctx context.Context, direction, ten
 // the same stable run id is idempotent; any terminal state refuses execution.
 func (s *okrStore) markManualExecution(ctx context.Context, direction, scopeTenure string, occurrence modapi.ScheduleOccurrence) error {
 	requestID := string(occurrence.RequestID)
-	request, err := s.loadManualRequest(ctx, direction, scopeTenure, requestID)
-	if err != nil {
-		return err
-	}
-	if request == nil {
-		return modapi.ErrScheduleNotEligible
-	}
-	switch request.State {
-	case modapi.ManualStateExecution:
-		if request.RunID == string(occurrence.RunID) {
-			return nil
-		}
-		return errOKRConflict
-	case modapi.ManualStateAccepted:
-	default:
-		return modapi.ErrScheduleNotEligible
-	}
-	request.State = modapi.ManualStateExecution
-	request.RunID = string(occurrence.RunID)
-	request.UpdatedAt = s.now().UTC()
 	for attempt := 0; attempt < 3; attempt++ {
-		record, err := s.get(ctx, okrStateCollection, okrManualKey(direction, scopeTenure, requestID))
+		request, record, err := s.loadManualRequestRecord(ctx, direction, scopeTenure, requestID)
 		if err != nil {
 			return err
 		}
-		if record == nil {
+		if request == nil {
 			return modapi.ErrScheduleNotEligible
 		}
+		switch request.State {
+		case modapi.ManualStateExecution:
+			if request.RunID == string(occurrence.RunID) {
+				return nil
+			}
+			return errOKRConflict
+		case modapi.ManualStateAccepted:
+		default:
+			return modapi.ErrScheduleNotEligible
+		}
+		request.State = modapi.ManualStateExecution
+		request.RunID = string(occurrence.RunID)
+		request.UpdatedAt = s.now().UTC()
 		expected := revisionOf(record)
 		op, err := okrPut(okrStateCollection, okrManualKey(direction, scopeTenure, requestID), expected,
 			okrManualSortKey(direction, scopeTenure, requestID, request.UpdatedAt), request)
@@ -422,25 +420,24 @@ func (s *okrStore) markManualExecution(ctx context.Context, direction, scopeTenu
 		}
 		if err := s.commit(ctx, []modapi.RecordOperation{op}); err != nil {
 			if errors.Is(err, errOKRConflict) {
-				// Another writer advanced the same request; reload and decide.
-				current, loadErr := s.loadManualRequest(ctx, direction, scopeTenure, requestID)
-				if loadErr != nil {
-					return loadErr
-				}
-				if current == nil {
-					return modapi.ErrScheduleNotEligible
-				}
-				if current.State == modapi.ManualStateExecution && current.RunID == string(occurrence.RunID) {
-					return nil
-				}
-				if current.State == modapi.ManualStateAccepted {
-					continue
-				}
-				return modapi.ErrScheduleNotEligible
+				continue
 			}
 			return err
 		}
 		return nil
+	}
+	current, err := s.loadManualRequest(ctx, direction, scopeTenure, requestID)
+	if err != nil {
+		return err
+	}
+	if current == nil {
+		return modapi.ErrScheduleNotEligible
+	}
+	if current.State == modapi.ManualStateExecution && current.RunID == string(occurrence.RunID) {
+		return nil
+	}
+	if current.State != modapi.ManualStateAccepted && current.State != modapi.ManualStateExecution {
+		return modapi.ErrScheduleNotEligible
 	}
 	return errOKRConflict
 }
@@ -449,7 +446,7 @@ func (s *okrStore) markManualExecution(ctx context.Context, direction, scopeTenu
 // accepted or execution. A committed request is never downgraded.
 func (s *okrStore) terminalizeManualRequest(ctx context.Context, direction, tenure, requestID, state, reason string) error {
 	for attempt := 0; attempt < 3; attempt++ {
-		request, err := s.loadManualRequest(ctx, direction, tenure, requestID)
+		request, record, err := s.loadManualRequestRecord(ctx, direction, tenure, requestID)
 		if err != nil || request == nil {
 			return err
 		}
@@ -462,10 +459,6 @@ func (s *okrStore) terminalizeManualRequest(ctx context.Context, direction, tenu
 		request.State = state
 		request.Reason = reason
 		request.UpdatedAt = s.now().UTC()
-		record, err := s.get(ctx, okrStateCollection, okrManualKey(direction, tenure, requestID))
-		if err != nil {
-			return err
-		}
 		expected := revisionOf(record)
 		op, err := okrPut(okrStateCollection, okrManualKey(direction, tenure, requestID), expected,
 			okrManualSortKey(direction, tenure, requestID, request.UpdatedAt), request)
@@ -557,7 +550,7 @@ func (s *okrStore) DispatchArtifact(ctx context.Context, occurrence modapi.Sched
 	var admission *boundAdmissionCommit
 	if occurrence.RequestID != "" {
 		requestID := string(occurrence.RequestID)
-		request, loadErr := s.loadManualRequest(ctx, binding.Direction, scopeTenure, requestID)
+		request, requestRecord, loadErr := s.loadManualRequestRecord(ctx, binding.Direction, scopeTenure, requestID)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -565,19 +558,12 @@ func (s *okrStore) DispatchArtifact(ctx context.Context, occurrence modapi.Sched
 			request.RunID != string(occurrence.RunID) {
 			return modapi.ErrScheduleNotEligible
 		}
-		requestRecord, getErr := s.get(ctx, okrStateCollection, okrManualKey(binding.Direction, scopeTenure, requestID))
-		if getErr != nil {
-			return getErr
-		}
-		if requestRecord == nil {
-			return modapi.ErrScheduleNotEligible
-		}
 		admission, err = s.commitManualAdmission(*request, requestRecord)
 		if err != nil {
 			return err
 		}
 	} else if occurrence.EventKey != "" {
-		eventAdmission, loadErr := s.loadMergeEvent(ctx, binding.Direction, scopeTenure, occurrence.EventKey)
+		eventAdmission, eventRecord, loadErr := s.loadMergeEventRecord(ctx, binding.Direction, scopeTenure, occurrence.EventKey)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -591,7 +577,7 @@ func (s *okrStore) DispatchArtifact(ctx context.Context, occurrence modapi.Sched
 			}
 			// The receipt replay below is idempotent and writes no new evidence.
 		} else {
-			admission, err = s.commitMergeEvent(ctx, binding.Direction, scopeTenure, occurrence, ticket)
+			admission, err = s.commitMergeEvent(ctx, binding.Direction, scopeTenure, occurrence, ticket, eventAdmission, eventRecord)
 			if err != nil {
 				return err
 			}

@@ -1213,3 +1213,121 @@ func TestRapidMergeEventCycleRecovery(t *testing.T) {
 		}
 	})
 }
+
+func TestMergeEventCASTOCTOUPreventsDowngradeAndResurrection(t *testing.T) {
+	t.Run("terminalize cannot downgrade concurrently committed merge event", func(t *testing.T) {
+		ctx := t.Context()
+		s, _, _, b, proof := mergeEventFixture(t)
+		eventKey := seedMergeAdmission(t, s, b, proof, modapi.ManualStateExecution, "run-1")
+		base := s.records
+		key := okrMergeEventKey(b.Direction, testScopeTenure, eventKey)
+		s.records = &afterGetKeyHook{
+			RecordsPort: base,
+			targetKey:   key,
+			once: func() {
+				direct := *s
+				direct.records = base
+				rec, err := direct.get(ctx, okrStateCollection, key)
+				if err != nil || rec == nil {
+					t.Errorf("concurrent load: rec=%v err=%v", rec, err)
+					return
+				}
+				adm, err := okrDecode[mergeEventAdmission](rec)
+				if err != nil {
+					t.Errorf("concurrent decode: %v", err)
+					return
+				}
+				adm.State = modapi.ManualStateCommitted
+				adm.UpdatedAt = s.now().UTC().Add(time.Second)
+				if err := direct.putMergeEvent(ctx, adm, revisionOf(rec)); err != nil {
+					t.Errorf("concurrent commit: %v", err)
+				}
+			},
+		}
+
+		if err := s.terminalizeMergeEvent(ctx, b.Direction, testScopeTenure, eventKey, modapi.ManualStateFailed, "execution_failed"); err != nil {
+			t.Fatalf("terminalizeMergeEvent: %v", err)
+		}
+		s.records = base
+		got := loadMergeAdmission(t, s, b, eventKey)
+		if got.State != modapi.ManualStateCommitted {
+			t.Fatalf("committed merge event downgraded to %q (reason=%q)", got.State, got.Reason)
+		}
+	})
+
+	t.Run("markEventExecution cannot resurrect concurrently failed merge event", func(t *testing.T) {
+		ctx := t.Context()
+		s, _, _, b, proof := mergeEventFixture(t)
+		eventKey := seedMergeAdmission(t, s, b, proof, modapi.ManualStateAccepted, "")
+		base := s.records
+		key := okrMergeEventKey(b.Direction, testScopeTenure, eventKey)
+		s.records = &afterGetKeyHook{
+			RecordsPort: base,
+			targetKey:   key,
+			once: func() {
+				direct := *s
+				direct.records = base
+				if err := direct.terminalizeMergeEvent(ctx, b.Direction, testScopeTenure, eventKey, modapi.ManualStateFailed, "not_eligible"); err != nil {
+					t.Errorf("concurrent terminalize: %v", err)
+				}
+			},
+		}
+
+		occ := modapi.ScheduleOccurrence{
+			OwnerKey: directionCollectionKey(b.Direction),
+			RunID:    "run-event-1",
+			EventKey: eventKey,
+		}
+		err := s.markEventExecution(ctx, b, testScopeTenure, occ)
+		if !errors.Is(err, modapi.ErrScheduleNotEligible) {
+			t.Fatalf("markEventExecution err = %v, want ErrScheduleNotEligible", err)
+		}
+		s.records = base
+		got := loadMergeAdmission(t, s, b, eventKey)
+		if got.State != modapi.ManualStateFailed {
+			t.Fatalf("terminal merge event resurrected to %q (run=%q)", got.State, got.RunID)
+		}
+	})
+
+	t.Run("DispatchArtifact cannot commit concurrently failed merge event", func(t *testing.T) {
+		ctx := t.Context()
+		s, _, _, b, proof := mergeEventFixture(t)
+		eventKey := seedMergeAdmission(t, s, b, proof, modapi.ManualStateExecution, "run-event-2")
+		base := s.records
+		key := okrMergeEventKey(b.Direction, testScopeTenure, eventKey)
+		gets := 0
+		s.records = &afterGetKeyHook{
+			RecordsPort: base,
+			targetKey:   key,
+			onGet:       func() { gets++ },
+			once: func() {
+				direct := *s
+				direct.records = base
+				if err := direct.terminalizeMergeEvent(ctx, b.Direction, testScopeTenure, eventKey, modapi.ManualStateFailed, "execution_failed"); err != nil {
+					t.Errorf("concurrent terminalize: %v", err)
+				}
+			},
+		}
+
+		occ := modapi.ScheduleOccurrence{
+			OwnerKey: directionCollectionKey(b.Direction),
+			RunID:    "run-event-2",
+			EventKey: eventKey,
+		}
+		err := s.DispatchArtifact(ctx, occ, manualPayload(t, s))
+		if !errors.Is(err, errOKRConflict) && !errors.Is(err, modapi.ErrScheduleNotEligible) {
+			t.Fatalf("DispatchArtifact err = %v, want conflict or ErrScheduleNotEligible", err)
+		}
+		if gets != 1 {
+			t.Fatalf("DispatchArtifact read merge event %d times, want 1 single-read CAS", gets)
+		}
+		s.records = base
+		got := loadMergeAdmission(t, s, b, eventKey)
+		if got.State != modapi.ManualStateFailed {
+			t.Fatalf("failed merge event overwritten to %q by DispatchArtifact", got.State)
+		}
+		if rows, err := s.loadObservations(ctx, b.Direction, testScopeTenure, "cycle"); err != nil || len(rows) != 0 {
+			t.Fatalf("conflicting DispatchArtifact wrote %d observations: %v", len(rows), err)
+		}
+	})
+}

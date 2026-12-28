@@ -286,19 +286,24 @@ func (s *okrStore) driveMergeEvent(ctx context.Context, admission mergeEventAdmi
 	return false, nil
 }
 
-func (s *okrStore) loadMergeEvent(ctx context.Context, direction, tenure, eventKey string) (*mergeEventAdmission, error) {
+func (s *okrStore) loadMergeEventRecord(ctx context.Context, direction, tenure, eventKey string) (*mergeEventAdmission, *modapi.StorageRecord, error) {
 	record, err := s.get(ctx, okrStateCollection, okrMergeEventKey(direction, tenure, eventKey))
 	if err != nil || record == nil {
-		return nil, err
+		return nil, nil, err
 	}
 	admission, err := okrDecode[mergeEventAdmission](record)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if admission.DirectionID != direction || admission.TenureID != tenure || admission.EventKey != eventKey {
-		return nil, errOKRForbidden
+		return nil, nil, errOKRForbidden
 	}
-	return &admission, nil
+	return &admission, record, nil
+}
+
+func (s *okrStore) loadMergeEvent(ctx context.Context, direction, tenure, eventKey string) (*mergeEventAdmission, error) {
+	admission, _, err := s.loadMergeEventRecord(ctx, direction, tenure, eventKey)
+	return admission, err
 }
 
 func (s *okrStore) putMergeEvent(ctx context.Context, admission mergeEventAdmission, expected modapi.RecordRevision) error {
@@ -348,45 +353,45 @@ func (s *okrStore) latestActiveMergeEvent(ctx context.Context, direction, tenure
 // stable run id is idempotent; any terminal or mismatched admission refuses.
 func (s *okrStore) markEventExecution(ctx context.Context, b collectionBinding, scopeTenure string, occurrence modapi.ScheduleOccurrence) error {
 	eventKey := occurrence.EventKey
-	admission, err := s.loadMergeEvent(ctx, b.Direction, scopeTenure, eventKey)
-	if err != nil {
-		return err
-	}
-	if admission == nil {
-		return modapi.ErrScheduleNotEligible
-	}
-	switch admission.State {
-	case modapi.ManualStateExecution:
-		if admission.RunID != string(occurrence.RunID) {
-			return errOKRConflict
-		}
-	case modapi.ManualStateAccepted:
-	default:
-		return modapi.ErrScheduleNotEligible
-	}
-	cycleID, current, err := s.mergeEventCycleCurrent(ctx, *admission)
-	if err != nil {
-		return err
-	}
-	if !current {
-		return modapi.ErrScheduleNotEligible
-	}
-	admission.CycleID = cycleID
-	if err := s.confirmEventProof(ctx, b, admission); err != nil {
-		return err
-	}
-
-	admission.State = modapi.ManualStateExecution
-	admission.RunID = string(occurrence.RunID)
-	admission.UpdatedAt = s.now().UTC()
+	proofConfirmed := false
 	for attempt := 0; attempt < 3; attempt++ {
-		record, err := s.get(ctx, okrStateCollection, okrMergeEventKey(b.Direction, scopeTenure, eventKey))
+		admission, record, err := s.loadMergeEventRecord(ctx, b.Direction, scopeTenure, eventKey)
 		if err != nil {
 			return err
 		}
-		if record == nil {
+		if admission == nil {
 			return modapi.ErrScheduleNotEligible
 		}
+		switch admission.State {
+		case modapi.ManualStateExecution:
+			if admission.RunID != string(occurrence.RunID) {
+				return errOKRConflict
+			}
+			if proofConfirmed {
+				return nil
+			}
+		case modapi.ManualStateAccepted:
+		default:
+			return modapi.ErrScheduleNotEligible
+		}
+		cycleID, current, err := s.mergeEventCycleCurrent(ctx, *admission)
+		if err != nil {
+			return err
+		}
+		if !current {
+			return modapi.ErrScheduleNotEligible
+		}
+		admission.CycleID = cycleID
+		if !proofConfirmed {
+			if err := s.confirmEventProof(ctx, b, admission); err != nil {
+				return err
+			}
+			proofConfirmed = true
+		}
+
+		admission.State = modapi.ManualStateExecution
+		admission.RunID = string(occurrence.RunID)
+		admission.UpdatedAt = s.now().UTC()
 		expected := revisionOf(record)
 		op, err := okrPut(okrStateCollection, okrMergeEventKey(b.Direction, scopeTenure, eventKey), expected,
 			okrMergeEventSortKey(b.Direction, scopeTenure, eventKey, admission.UpdatedAt), admission)
@@ -395,24 +400,24 @@ func (s *okrStore) markEventExecution(ctx context.Context, b collectionBinding, 
 		}
 		if err := s.commit(ctx, []modapi.RecordOperation{op}); err != nil {
 			if errors.Is(err, errOKRConflict) {
-				current, loadErr := s.loadMergeEvent(ctx, b.Direction, scopeTenure, eventKey)
-				if loadErr != nil {
-					return loadErr
-				}
-				if current == nil {
-					return modapi.ErrScheduleNotEligible
-				}
-				if current.State == modapi.ManualStateExecution && current.RunID == string(occurrence.RunID) {
-					return nil
-				}
-				if current.State == modapi.ManualStateAccepted {
-					continue
-				}
-				return modapi.ErrScheduleNotEligible
+				continue
 			}
 			return err
 		}
 		return nil
+	}
+	current, err := s.loadMergeEvent(ctx, b.Direction, scopeTenure, eventKey)
+	if err != nil {
+		return err
+	}
+	if current == nil {
+		return modapi.ErrScheduleNotEligible
+	}
+	if proofConfirmed && current.State == modapi.ManualStateExecution && current.RunID == string(occurrence.RunID) {
+		return nil
+	}
+	if current.State != modapi.ManualStateAccepted && current.State != modapi.ManualStateExecution {
+		return modapi.ErrScheduleNotEligible
 	}
 	return errOKRConflict
 }
@@ -459,14 +464,11 @@ func mergeProofEqual(a, b modapi.WorkspaceMergeProof) bool {
 }
 
 // commitMergeEvent validates the execution admission and encodes its
-// committed state for the shared ledger batch.
-func (s *okrStore) commitMergeEvent(ctx context.Context, direction, scopeTenure string, occurrence modapi.ScheduleOccurrence, ticket collectionAdmission) (*boundAdmissionCommit, error) {
+// committed state for the shared ledger batch using the record revision from
+// the same read.
+func (s *okrStore) commitMergeEvent(ctx context.Context, direction, scopeTenure string, occurrence modapi.ScheduleOccurrence, ticket collectionAdmission, admission *mergeEventAdmission, record *modapi.StorageRecord) (*boundAdmissionCommit, error) {
 	eventKey := occurrence.EventKey
-	admission, err := s.loadMergeEvent(ctx, direction, scopeTenure, eventKey)
-	if err != nil {
-		return nil, err
-	}
-	if admission == nil || admission.State != modapi.ManualStateExecution || admission.RunID != string(occurrence.RunID) {
+	if admission == nil || record == nil || admission.State != modapi.ManualStateExecution || admission.RunID != string(occurrence.RunID) {
 		return nil, modapi.ErrScheduleNotEligible
 	}
 	if admission.CycleID != ticket.cycle {
@@ -477,13 +479,6 @@ func (s *okrStore) commitMergeEvent(ctx context.Context, direction, scopeTenure 
 			modapi.ManualStateFailed, mergeEventCycleClosedReason); terminalErr != nil {
 			return nil, terminalErr
 		}
-		return nil, modapi.ErrScheduleNotEligible
-	}
-	record, err := s.get(ctx, okrStateCollection, okrMergeEventKey(direction, scopeTenure, eventKey))
-	if err != nil {
-		return nil, err
-	}
-	if record == nil {
 		return nil, modapi.ErrScheduleNotEligible
 	}
 	committed := *admission
@@ -506,7 +501,7 @@ func (s *okrStore) commitMergeEvent(ctx context.Context, direction, scopeTenure 
 // execution. A committed admission is never downgraded.
 func (s *okrStore) terminalizeMergeEvent(ctx context.Context, direction, tenure, eventKey, state, reason string) error {
 	for attempt := 0; attempt < 3; attempt++ {
-		admission, err := s.loadMergeEvent(ctx, direction, tenure, eventKey)
+		admission, record, err := s.loadMergeEventRecord(ctx, direction, tenure, eventKey)
 		if err != nil || admission == nil {
 			return err
 		}
@@ -518,10 +513,6 @@ func (s *okrStore) terminalizeMergeEvent(ctx context.Context, direction, tenure,
 		admission.State = state
 		admission.Reason = reason
 		admission.UpdatedAt = s.now().UTC()
-		record, err := s.get(ctx, okrStateCollection, okrMergeEventKey(direction, tenure, eventKey))
-		if err != nil {
-			return err
-		}
 		expected := revisionOf(record)
 		op, err := okrPut(okrStateCollection, okrMergeEventKey(direction, tenure, eventKey), expected,
 			okrMergeEventSortKey(direction, tenure, eventKey, admission.UpdatedAt), admission)
