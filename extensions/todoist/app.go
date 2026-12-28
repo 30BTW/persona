@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,26 +38,51 @@ func newApp() *app {
 }
 
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
-	if in == nil {
+	if a == nil {
 		return nil, errors.New("missing Todoist initialization parameters")
+	}
+	if in == nil {
+		err := errors.New("missing Todoist initialization parameters")
+		a.reset(err)
+		return nil, err
 	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
+		a.reset(err)
 		return nil, err
 	}
 	next := newClient(apiBase, in.Secrets["api_token"])
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.client, a.receipts = next, store
+	var notifier hubNotifier
 	if hub != nil {
-		a.hub = hub
-	} else {
-		a.hub = nil
+		notifier = hub
 	}
+	a.mu.Lock()
+	prev := a.client
+	a.client, a.receipts, a.hub = next, store, notifier
 	a.context, a.at = contextData{}, time.Time{}
 	a.lastOK, a.lastErr = time.Time{}, next.err
-	a.timezone = in.Hub.Timezone
+	a.timezone = strings.TrimSpace(in.Hub.Timezone)
+	a.mu.Unlock()
+	closeClientIdle(prev, next)
 	return nil, nil
+}
+
+func (a *app) reset(err error) {
+	next := newClient(apiBase, "")
+	a.mu.Lock()
+	prev := a.client
+	a.client, a.receipts, a.hub = next, nil, nil
+	a.context, a.at = contextData{}, time.Time{}
+	a.lastOK, a.lastErr = time.Time{}, err
+	a.timezone = ""
+	a.mu.Unlock()
+	closeClientIdle(prev, next)
+}
+
+func closeClientIdle(prev, next *client) {
+	if prev != nil && prev != next && prev.http != nil {
+		prev.http.CloseIdleConnections()
+	}
 }
 
 func (a *app) api() *client {
@@ -99,7 +125,7 @@ func (a *app) recordFor(c *client, err error) {
 }
 
 func (a *app) recordLocked(c *client, err error) {
-	if c != nil && a.client != c {
+	if a.client != c {
 		return
 	}
 	if err == nil {
@@ -139,12 +165,16 @@ func (a *app) status() map[string]any {
 		state = "not_configured"
 	}
 	out := map[string]any{"state": state, "account": "Todoist 个人任务"}
-	if a.lastErr != nil {
-		out["error"] = clipText(a.client.redact(a.lastErr.Error()), 200)
+	lastErr := a.lastErr
+	if lastErr == nil && a.client != nil {
+		lastErr = a.client.err
+	}
+	if lastErr != nil {
+		out["error"] = clipText(a.client.redact(lastErr.Error()), 200)
 		switch {
-		case errors.Is(a.lastErr, errToken), errors.Is(a.lastErr, errBadToken):
+		case errors.Is(lastErr, errToken), errors.Is(lastErr, errBadToken):
 			out["state"] = "not_signed_in"
-		case errors.Is(a.lastErr, errRateLimited):
+		case errors.Is(lastErr, errRateLimited):
 			out["state"] = "rate_limited"
 		case state == "ok":
 			out["state"] = "error"
