@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PersonaKit
 
-/// Live Apple chat timeline convergence (`U7.LiveTimeline`): unanchored/missing-anchor hold, anchor resolution,
+/// Live Apple chat timeline convergence (`U7.LiveTimeline`): chronological cards, missing-anchor hold, anchor resolution,
 /// settled fallback and error reveal, clear_floor_seq inclusive mapping, branch rewind defer/promote across pagination,
 /// scope switches and before-clear, chained rewind proof invalidation and out-of-order convergence.
 struct ChatTimelineU7LiveTests {
@@ -32,7 +32,7 @@ struct ChatTimelineU7LiveTests {
         }
     }
 
-    // MARK: - Unanchored / missing-anchor hold and settled fallback
+    // MARK: - Chronological cards, missing-anchor hold and settled fallback
 
     @Test func liveTimelineHoldsCardsUntilAnchorVisibleOrSettledError() {
         let timeline = U7.LiveTimeline(conversation: "conv-hold")
@@ -43,25 +43,25 @@ struct ChatTimelineU7LiveTests {
         let anchored = card("f-anchor", causalSeq: 77, turnID: "u2", after: "u2", ns: 2_200_000_000)
         let unanchored = card("f-unanchored", causalSeq: 78, turnID: nil, after: nil, ns: 3_000_000_000)
 
-        // Anchor u2 is not loaded yet and the transcript is still live: both cards stay held and never render.
+        // Only the explicit anchor waits for u2.
         let live = timeline.project(U7.LiveProjectInput(
             entries: entries([u1, a1]), cards: [anchored, unanchored], transcriptItems: [u1, a1],
             settled: false, error: false, hasMore: false
         ))
         #expect(live.causalActive)
-        #expect(live.order == ["u1", "a1"])
-        #expect(live.held == ["f-anchor", "f-unanchored"])
+        #expect(live.order == ["u1", "a1", "f-unanchored"])
+        #expect(live.held == ["f-anchor"])
         #expect(Set(live.order).isDisjoint(with: Set(live.held)))
 
-        // Settled with older history still pending: the unanchored card settles after the known user item, while the
-        // missing-anchor card stays held for the page that may contain its anchor.
+        // The missing anchor may still arrive on an older page.
         let settledPending = timeline.project(U7.LiveProjectInput(
             entries: entries([u1, a1]), cards: [anchored, unanchored], transcriptItems: [u1, a1],
             settled: true, error: false, hasMore: true
         ))
         #expect(settledPending.order == ["u1", "a1", "f-unanchored"])
         #expect(settledPending.held == ["f-anchor"])
-        #expect(settledPending.settled.contains("f-unanchored"))
+        #expect(settledPending.settled.isEmpty)
+        #expect(timeline.settledFallbackIDs.isEmpty)
         #expect(!settledPending.order.contains("f-anchor"))
         #expect(settledPending.order.firstIndex(of: "u1")! < settledPending.order.firstIndex(of: "f-unanchored")!)
 
@@ -96,6 +96,87 @@ struct ChatTimelineU7LiveTests {
     }
 
     // MARK: - Clear floor mapping
+
+    @Test func onlyMissingAnchorsPersistAndChangingToChronologicalDropsFallback() {
+        let timeline = U7.LiveTimeline(conversation: "changed-anchor")
+        let first = item("first", .user, turn: 1, ns: 100)
+        let next = item("next", .user, turn: 2, ns: 200)
+        let missing = card("missing", causalSeq: 8, after: "absent", ns: 120)
+        let free = card("free", causalSeq: 9, after: "", ns: 130)
+        let idle = timeline.project(.init(entries: entries([first]), cards: [missing, free], transcriptItems: [first], settled: true))
+        #expect(idle.order == ["first", "missing", "free"])
+        #expect(timeline.settledFallbackIDs == ["missing"])
+        let items = [first, next]
+        var input = U7.LiveProjectInput(entries: entries(items), cards: [missing, free], transcriptItems: items)
+        let working = timeline.project(input)
+        #expect(working.order == ["first", "free", "next", "missing"])
+        #expect(working.settled == ["missing"])
+        input.cards[0].afterItemID = nil
+        let changed = timeline.project(input)
+        #expect(changed.order == ["first", "missing", "free", "next"])
+        #expect(changed.held.isEmpty && changed.settled.isEmpty)
+        #expect(timeline.settledFallbackIDs.isEmpty)
+    }
+
+    @Test func chronologicalWindowRespectsProcessEndsAndBoundsSkewByNextInput() {
+        let timeline = U7.LiveTimeline(conversation: "mixed-window")
+        let items = [item("first", .user, turn: 1, ns: 100), item("reply", .assistant, turn: 1, ns: 150),
+                     item("second", .user, turn: 2, ns: 200)]
+        let cards = [
+            card("after", causalSeq: 7, ns: 210), card("old", causalSeq: 1, ns: 50),
+            card("edge", causalSeq: 2, ns: 100), card("record", causalSeq: 3, ns: 120),
+            card("task", causalSeq: 4, ns: 130), card("anchor", causalSeq: 5, after: "first", ns: 300),
+            card("tie", causalSeq: 6, ns: 200), card("held", causalSeq: 8, after: "unknown", ns: 90),
+        ]
+        var input = U7.LiveProjectInput(entries: entries(items), cards: cards, transcriptItems: items, hasMore: true)
+        input.earliest = items[0].timestamp
+        input.processEnds = ["reply": items[1].timestamp]
+        input.processRecords = ["record"]
+        let partial = timeline.project(input)
+        #expect(partial.order == ["first", "edge", "record", "reply", "task", "anchor", "second", "tie", "after"])
+        #expect(partial.held == ["held"])
+        input.earliest = nil
+        input.processEnds = [:]
+        let full = timeline.project(input)
+        #expect(full.order == ["old", "first", "reply", "edge", "record", "task", "anchor", "second", "tie", "after"])
+        #expect(full.held == ["held"])
+    }
+
+    @Test func stampedOnlyFeedAdvancesFenceWithoutAnyTranscript() {
+        let timeline = U7.LiveTimeline(conversation: "empty-direction")
+        let old = card("old", causalSeq: 11, epoch: 3, ns: 900)
+        let initial = timeline.project(.init(cards: [old]))
+        #expect(initial.causalActive && initial.order == ["old"])
+        timeline.recordClearBoundary(clearFloorSeq: 100, clearFloorAtNs: 500)
+        #expect(timeline.feedClearFence == U7.FeedClearFence(clearEpoch: 4, clearBeforeSeq: 11))
+        let fresh = card("fresh", causalSeq: 12, epoch: 4, ns: 400)
+        let legacy = card("legacy", epoch: nil, ns: 500)
+        let newer = card("newer", epoch: nil, ns: 501)
+        for settled in [false, true] {
+            let result = timeline.project(.init(cards: [old, fresh, legacy, newer], settled: settled))
+            #expect(result.order == ["fresh", "newer"])
+            #expect(result.held.isEmpty && result.settled.isEmpty && result.clipped.isEmpty)
+            #expect(timeline.settledFallbackIDs.isEmpty)
+        }
+        let history = timeline.project(.init(cards: [old, legacy], beforeClear: true))
+        #expect(history.order == ["legacy", "old"])
+    }
+
+    @Test func chronologicalRewindRetiresByTurnButKeepsExplicitReplacement() {
+        let timeline = U7.LiveTimeline(conversation: "turn-replacement")
+        let first = item("first", .user, turn: 1, turnID: "kept", ns: 100)
+        let next = item("next", .user, turn: 2, turnID: "removed", ns: 200)
+        let old = card("old", causalSeq: 2, turnID: "removed", ns: 220)
+        let replacement = card("replacement", causalSeq: 3, epoch: 2, turnID: "removed", ns: 230)
+        timeline.syncTranscript([first, next])
+        timeline.syncFeed([old])
+        timeline.applyBranchRewind(toTurn: 1, replacementCards: [replacement])
+        let result = timeline.project(.init(entries: entries([first]), cards: [old, replacement], transcriptItems: [first]))
+        #expect(timeline.cardIsRetiredByActiveRewind(old))
+        #expect(!timeline.cardIsRetiredByActiveRewind(replacement))
+        #expect(result.order == ["first", "replacement"])
+        #expect(result.held.isEmpty && result.settled.isEmpty)
+    }
 
     @Test func liveClearFloorUsesInclusiveWireMappingAndClearsRewindState() {
         let timeline = U7.LiveTimeline(conversation: "conv-floor")
@@ -360,8 +441,8 @@ struct ChatTimelineU7LiveTests {
         let before = timeline.project(U7.LiveProjectInput(
             entries: entries([u1]), cards: [preUnanchored, preAnchored], transcriptItems: [u1], settled: false
         ))
-        #expect(before.order == ["u1", "pre-anchored"])
-        #expect(before.held == ["pre-unanchored"])
+        #expect(before.order == ["u1", "pre-anchored", "pre-unanchored"])
+        #expect(before.held.isEmpty)
         timeline.recordClearBoundary(clearFloorSeq: 100, clearFloorAtNs: 4_000_000_000)
         #expect(timeline.feedClearFence == U7.FeedClearFence(clearEpoch: 2, clearBeforeSeq: 12))
         let postCard = card("post-card", causalSeq: 13, epoch: 2, turnID: "turn-2", after: "u2", ns: 6_000_000_000)
@@ -388,7 +469,7 @@ struct ChatTimelineU7LiveTests {
         ))
         #expect(historyRead.order.contains("pre-anchored"))
         #expect(historyRead.order.contains("pre-unanchored"))
-        #expect(historyRead.settled.contains("pre-unanchored"))
+        #expect(!historyRead.settled.contains("pre-unanchored"))
 
         // An empty-store clear aligns its provisional fence upward once to the first post-clear generation.
         let fresh = U7.LiveTimeline(conversation: "conv-fence-align")
@@ -670,7 +751,7 @@ struct ChatTimelineU7LiveTests {
         let after = timeline.project(U7.LiveProjectInput(
             entries: entries([u2]), cards: [postEpoch2, preEpoch1], transcriptItems: [u2], settled: true
         ))
-        #expect(after.order == ["u2", "post-e2"])
+        #expect(after.order == ["post-e2", "u2"])
         #expect(!after.order.contains("pre-e1"))
 
         // The same boundary ordering holds for a second clear: the live post-clear epoch-4 card survives.
@@ -690,7 +771,7 @@ struct ChatTimelineU7LiveTests {
         let secondAfter = secondTimeline.project(U7.LiveProjectInput(
             entries: entries([uB]), cards: [postEpoch4, preEpoch2b], transcriptItems: [uB], settled: true
         ))
-        #expect(secondAfter.order == ["uB", "post-e4c"])
+        #expect(secondAfter.order == ["post-e4c", "uB"])
         #expect(!secondAfter.order.contains("pre-e2c"))
     }
 
@@ -716,7 +797,7 @@ struct ChatTimelineU7LiveTests {
             entries: entries([u2]), cards: [newLiveEpoch4, delayedEpoch3, cachedPreEpoch3],
             transcriptItems: [u2], settled: true
         ))
-        #expect(afterClear.order == ["u2", "new-live-e4"])
+        #expect(afterClear.order == ["new-live-e4", "u2"])
         #expect(!afterClear.order.contains("delayed-e3"))
         #expect(!afterClear.order.contains("cached-e3"))
         #expect(afterClear.held.isEmpty)
@@ -781,7 +862,7 @@ struct ChatTimelineU7LiveTests {
         let afterReload = timeline.project(U7.LiveProjectInput(
             entries: entries([u2]), cards: [liveEpoch4, staleEpoch1], transcriptItems: [u2], settled: true
         ))
-        #expect(afterReload.order == ["u2", "live-e4"])
+        #expect(afterReload.order == ["live-e4", "u2"])
         #expect(!afterReload.order.contains("replay-e1"))
         #expect(timeline.feedClearFence == U7.FeedClearFence(clearEpoch: 2, clearBeforeSeq: 0))
     }
@@ -813,7 +894,7 @@ struct ChatTimelineU7LiveTests {
             entries: entries([u2]), cards: [liveEpoch4, delayedEpoch3, cachedPreEpoch3],
             transcriptItems: [u2], settled: true
         ))
-        #expect(afterClear.order == ["u2", "live-e4"])
+        #expect(afterClear.order == ["live-e4", "u2"])
         #expect(!afterClear.order.contains("delayed-e3"))
         #expect(!afterClear.order.contains("cached-e3"))
         #expect(afterClear.held.isEmpty)
@@ -872,7 +953,7 @@ struct ChatTimelineU7LiveTests {
             entries: entries([u2]), cards: [liveEpoch4, delayedEpoch3], transcriptItems: [u2], settled: true,
             stateCards: [hiddenPreEpoch3, liveEpoch4, delayedEpoch3]
         ))
-        #expect(afterClear.order == ["u2", "live-e4"])
+        #expect(afterClear.order == ["live-e4", "u2"])
         #expect(!afterClear.order.contains("delayed-e3"))
         #expect(!afterClear.order.contains("hidden-receipt-e3"))
         #expect(timeline.feedClearFence == U7.FeedClearFence(clearEpoch: 4, clearBeforeSeq: 50))

@@ -2135,23 +2135,16 @@ extension ChatLines {
                           processRecords: Set<String>? = nil) -> [ChatLine] {
         // nil is the standard timeline. The phone may have an open work disclosure even with no receipts.
         func legacy() -> [ChatLine] {
-            let window = earliest.map { cutoff in feed.filter { $0.at >= cutoff } } ?? feed
+            let window = feed.filter { item in
+                if let earliest, item.at < earliest { return false }
+                guard let u7, !u7.beforeClear, let timeline = u7.timeline else { return true }
+                return timeline.cardSurvivesFeedClearFence(item.u7Card)
+            }
             let shown = compactBackgroundSources ? withoutDuplicateInboxForwards(window, in: lines) : window
             return weaveLegacyFeedCards(lines, shown, processRecords: processRecords ?? [])
         }
         guard let u7, let timeline = u7.timeline else { return legacy() }
         let shown = compactBackgroundSources ? withoutDuplicateInboxForwards(feed, in: lines) : feed
-        var causalCards: [U7.FeedCard] = []
-        var feedByID: [String: FeedItem] = [:]
-        var legacyCards: [FeedItem] = []
-        for item in shown {
-            if item.u7HasCausalFields {
-                causalCards.append(item.u7Card)
-                feedByID[item.id] = item
-            } else {
-                legacyCards.append(item)
-            }
-        }
         // Disclosure children have no sequence of their own. Keep them with the header that owns their anchors;
         // otherwise sorting or clipping an open trace can move its steps into a different exchange.
         var details: [String: [ChatLine]] = [:]
@@ -2159,12 +2152,10 @@ extension ChatLines {
         let roots = phone ? phoneCausalRoots(lines, details: &details) : lines
         let lineEntries = causalLineEntries(roots, rawItems: u7.items, phone: phone)
         // Rebuild causal state from the complete cached feed when provided, while rendering only the drawn subset.
-        let stateCards = u7.stateFeed.map { feed in
-            feed.filter(\.u7HasCausalFields).map(\.u7Card)
-        }
-        let projection = timeline.project(U7.LiveProjectInput(
+        let stateCards = u7.stateFeed?.map(\.u7Card)
+        var input = U7.LiveProjectInput(
             entries: lineEntries.map(\.entry),
-            cards: causalCards,
+            cards: shown.map(\.u7Card),
             transcriptItems: u7.items.u7Items(),
             settled: u7.settled,
             error: u7.error,
@@ -2175,11 +2166,30 @@ extension ChatLines {
             transcriptAuthoritative: u7.transcriptAuthoritative,
             liveCardIDs: u7.liveCardIDs,
             stateCards: stateCards
-        ))
+        )
+        input.earliest = U7.Timestamp(date: earliest)
+        input.processRecords = processRecords ?? []
+        if shown.contains(where: { U7.nonEmpty($0.afterItemID) == nil }) {
+            var times: [String: U7.Timestamp] = [:]
+            for line in roots {
+                if let at = inputTime(line) {
+                    times[line.id] = U7.Timestamp(date: at)
+                } else if !input.processRecords.isEmpty {
+                    switch line.content {
+                    case .row(.assistant), .row(.page), .row(.notice), .apiError:
+                        input.processEnds[line.id] = U7.Timestamp(date: time(line))
+                    default: break
+                    }
+                }
+            }
+            input.inputTimes = times
+        }
+        let projection = timeline.project(input)
         guard projection.causalActive else { return legacy() }
+        let feedByID = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { _, newer in newer })
         let lineByID = Dictionary(lineEntries.map { ($0.entry.id, $0.line) }, uniquingKeysWith: { first, _ in first })
         var out: [ChatLine] = []
-        out.reserveCapacity(projection.order.count + legacyCards.count)
+        out.reserveCapacity(projection.order.count)
         for id in projection.order {
             if let line = lineByID[id] {
                 out.append(line)
@@ -2188,10 +2198,7 @@ extension ChatLines {
                 out.append(.feed(item))
             }
         }
-        // Only cards without causal fields use wall time. Never reinsert a held, retired or clipped card.
-        let legacyWindow = earliest.map { cutoff in legacyCards.filter { $0.at >= cutoff } } ?? legacyCards
-        let ordered = legacyWindow.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
-        return weaveLegacyFeedCards(out, ordered, processRecords: processRecords ?? [])
+        return out
     }
 
     private static func phoneCausalRoots(_ lines: [ChatLine], details: inout [String: [ChatLine]]) -> [ChatLine] {

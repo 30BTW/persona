@@ -648,9 +648,14 @@ final class TasksStore {
         // An authoritative push or write receipt wins over a snapshot already in flight, including a no-op Undo.
         if item.kind == .message { messageWrites[item.id, default: 0] &+= 1 }
         if !awaitingFeedFloor.contains(item.conversation) {
-            if item.at > (feedFloors[item.conversation] ?? .distantPast) {
-                let survivesFence = !item.hasCausalFields
-                    || ChatTimelineU7Store.shared.cardSurvivesClearFence(item.conversation, item)
+            let survivesFence = !item.hasCausalFields
+                || ChatTimelineU7Store.shared.cardSurvivesClearFence(item.conversation, item)
+            let afterFloor = item.at > (feedFloors[item.conversation] ?? .distantPast)
+            if let index = earlierFeeds[item.conversation]?.firstIndex(where: { $0.id == item.id }) {
+                earlierFeeds[item.conversation]?[index] = item
+                viewStore.receive(item, group: group)
+            } else if afterFloor || (survivesFence && (item.causalEpoch ?? 0) > 0 && (item.causalSeq ?? 0) > 0
+                && ChatTimelineU7Store.shared.timeline(for: item.conversation).hasConfirmedFeedClearFence) {
                 let retiredByRewind = ChatTimelineU7Store.shared.cardIsRetiredByActiveRewind(
                     item.conversation, card: item
                 )
@@ -658,9 +663,6 @@ final class TasksStore {
                     viewStore.receive(item, group: group)
                     merge([item], into: item.conversation, group: group, live: true)
                 }
-            } else if let index = earlierFeeds[item.conversation]?.firstIndex(where: { $0.id == item.id }) {
-                earlierFeeds[item.conversation]?[index] = item
-                viewStore.receive(item, group: group)
             }
         }
         // As a `todos` push: spaced, and only when the hub's revision moved (`TodoStore.pushed`). A plan waiting for the

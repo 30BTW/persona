@@ -272,7 +272,7 @@ struct ChatTimelineU7Tests {
         _ items: [Item], feed: [FeedItem], timeline: U7.LiveTimeline,
         settled: Bool = true, error: Bool = false, hasMore: Bool = false,
         clearFloor: Int64? = nil, beforeClear: Bool = false, liveCardIDs: Set<String> = [],
-        stateFeed: [FeedItem]? = nil
+        stateFeed: [FeedItem]? = nil, earliest: Date? = nil
     ) -> [ChatLine] {
         let blocks = ChatStore.rebuild(items, settled: nil).blocks
         let builder = ChatLines(openWork: [], foldSupervision: true, main: true)
@@ -286,7 +286,7 @@ struct ChatTimelineU7Tests {
             clearFloor: clearFloor, beforeClear: beforeClear, liveCardIDs: liveCardIDs,
             stateFeed: stateFeed ?? drawnFeed
         )
-        return ChatLines.mergeFeed(lines, drawnFeed, earliest: nil, compactBackgroundSources: false, u7: context)
+        return ChatLines.mergeFeed(lines, drawnFeed, earliest: earliest, compactBackgroundSources: false, u7: context)
     }
 
     @Test func chatLinesHoldAnchoredCardUntilEchoAndNeverPlaceItAheadOfMessages() {
@@ -318,18 +318,87 @@ struct ChatTimelineU7Tests {
         #expect(ids == ["u1#0", "a1#0", "u2#0", "a2#0", "feed-f-turn2", "u3#0"])
     }
 
-    @Test func chatLinesHoldUnanchoredCardsUntilSettledAndRevealOnError() {
+    @Test func chatLinesKeepStampedAndLegacyCardsInTheirExchange() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = item("first#0", seq: 1, role: "user", text: "one", at: start, causalSeq: 1)
+        let reply = item("reply#0", seq: 2, role: "assistant", text: "first", at: start.addingTimeInterval(1), causalSeq: 1)
+        let next = item("next#0", seq: 3, role: "user", text: "two", at: start.addingTimeInterval(20), causalSeq: 2)
+        let answer = item("answer#0", seq: 4, role: "assistant", text: "second", at: start.addingTimeInterval(25), causalSeq: 2)
+        let last = item("last#0", seq: 5, role: "user", text: "three", at: start.addingTimeInterval(40), causalSeq: 3)
+        let kinds: [FeedItem.Kind] = [.task, .plan, .routed, .view, .notice]
+        let expected = [first.id, reply.id, "feed-task", "feed-plan", "feed-routed", "feed-view", "feed-notice"]
+        for stamped in [true, false] {
+            let timeline = U7.LiveTimeline(conversation: "c1")
+            let feed = kinds.enumerated().map { index, kind in
+                card(kind.rawValue, at: start.addingTimeInterval(Double(index + 2)), kind: kind,
+                     turnID: stamped ? "one" : nil, causalSeq: stamped ? index + 1 : nil, causalEpoch: stamped ? 1 : nil)
+            }
+            func rows(_ items: [Item], settled: Bool) -> [String] {
+                merged(items, feed: feed, timeline: timeline, settled: settled).map(\.id)
+            }
+            #expect(rows([first, reply], settled: false) == expected)
+            #expect(rows([first, reply], settled: true) == expected)
+            #expect(rows([first, reply, next], settled: false) == expected + [next.id])
+            #expect(rows([first, reply, next, answer], settled: true) == expected + [next.id, answer.id])
+            #expect(rows([first, reply, next, answer, last], settled: false) == expected + [next.id, answer.id, last.id])
+            #expect(timeline.hubCausal == stamped)
+            #expect(timeline.settledFallbackIDs.isEmpty)
+        }
+    }
+
+    @Test func chronologicalWindowAndSkewRespectTheNextInput() {
+        let timeline = U7.LiveTimeline(conversation: "c1")
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let older = item("older#0", seq: 1, role: "user", text: "old", at: start.addingTimeInterval(-14400), causalSeq: 1)
+        let first = item("first#0", seq: 2, role: "user", text: "one", at: start, causalSeq: 2)
+        let next = item("next#0", seq: 3, role: "user", text: "two", at: start.addingTimeInterval(10), causalSeq: 3)
+        let feed = [
+            card("late", at: start.addingTimeInterval(11), kind: .routed, causalSeq: 5, causalEpoch: 1),
+            card("old", at: start.addingTimeInterval(-10800), kind: .task, causalSeq: 1, causalEpoch: 1),
+            card("behind", at: start.addingTimeInterval(-10), after: first.id, causalSeq: 2, causalEpoch: 1),
+            card("ahead", at: start.addingTimeInterval(15), after: first.id, causalSeq: 3, causalEpoch: 1),
+            card("edge", at: start, after: "", causalSeq: 4, causalEpoch: 1),
+            card("tie", at: start.addingTimeInterval(10), causalSeq: 6, causalEpoch: 1),
+        ]
+        let expected = [first.id, "feed-behind", "feed-edge", "feed-ahead", next.id, "feed-tie", "feed-late"]
+        let partial = merged([first, next], feed: feed, timeline: timeline, settled: false, hasMore: true, earliest: start)
+        #expect(partial.map(\.id) == expected)
+        let full = merged([older, first, next], feed: feed, timeline: timeline)
+        #expect(full.map(\.id) == [older.id, "feed-old"] + expected)
+    }
+
+    @Test func phoneFoldsStampedReceiptsOnceBeforeReplyWithoutReinsertingHeldCards() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let user = item("user#0", seq: 1, role: "user", text: "question", at: start, causalSeq: 1)
+        let reply = item("reply#0", seq: 2, role: "assistant", text: "reply", at: start.addingTimeInterval(5), causalSeq: 1)
+        let items = [user, reply]
+        let builder = ChatLines(openWork: [], foldSupervision: true, phoneProcess: true)
+        let lines = builder.build(ChatStore.rebuild(items, settled: nil).blocks, live: nil)
+        let context = ChatLines.U7Context(items: items, timeline: U7.LiveTimeline(conversation: "c1"), hasMore: true)
+        let feed = [
+            card("receipt", at: start.addingTimeInterval(1), kind: .answered, causalSeq: 1, causalEpoch: 1,
+                 body: .object(["answer": .string("Yes")])),
+            card("held", at: start.addingTimeInterval(2), after: "unknown", causalSeq: 2, causalEpoch: 1),
+            card("task", at: start.addingTimeInterval(3), kind: .task, causalSeq: 3, causalEpoch: 1),
+        ]
+        let rows = builder.assistantTimeline(lines, feed: feed, evidence: builder.feedEvidence([]), u7: context)
+        #expect(rows.flatMap(\.processRecords).map(\.id) == ["feed-receipt"])
+        #expect(rows.filter { !$0.id.hasPrefix("day-") }.map(\.id) == [user.id, "process-feed-receipt", reply.id, "feed-task"])
+    }
+
+    @Test func chatLinesHoldMissingAnchorsUntilSettledAndRevealOnError() {
         let timeline = U7.LiveTimeline(conversation: "u7-unanchored-\(UUID().uuidString)")
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         let u1 = item("u1#0", seq: 1, role: "user", text: "one", at: t0, causalSeq: 1, turnID: "turn-1")
         let a1 = item("a1#0", seq: 2, role: "assistant", text: "first", at: t0.addingTimeInterval(1), causalSeq: 1)
-        let unanchored = card(
+        let unresolved = card(
             "f-loose", conversation: "c", at: t0.addingTimeInterval(1.5), kind: .notice,
-            turnID: nil, causalSeq: 30, causalEpoch: 1, body: .object(["text": .string("loose")])
+            after: "absent#0", causalSeq: 30, causalEpoch: 1, body: .object(["text": .string("loose")])
         )
-        let held = merged([u1, a1], feed: [unanchored], timeline: timeline, settled: false)
+        let held = merged([u1, a1], feed: [unresolved], timeline: timeline, settled: false)
         #expect(!held.contains { $0.id == "feed-f-loose" })
-        let settled = merged([u1, a1], feed: [unanchored], timeline: timeline, settled: true)
+        let settled = merged([u1, a1], feed: [unresolved], timeline: timeline, settled: true)
+        #expect(timeline.settledFallbackIDs == ["f-loose"])
         let ids = settled.map(\.id)
         #expect(ids.contains("feed-f-loose"))
         #expect(ids.firstIndex(of: "u1#0")! < ids.firstIndex(of: "feed-f-loose")!, "fallback never jumps before a user")
@@ -954,6 +1023,49 @@ struct ChatTimelineU7Tests {
         return row
     }
 
+    @Test func tasksStoreKeepsReplayedHistoryBehindProvisionalClearFence() async throws {
+        let hub = FakeHub()
+        let store = TasksStore(todoStore: TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {}))
+        let conversation = "u7-cold-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.reset(conversation)
+        }
+        let path = "/api/v1/assistant/conversations/\(conversation)/feed"
+        let floor = #""clear_floor_seq":100,"clear_floor_at":"2027-01-15T08:00:00Z""#
+        hub.on("GET", path, json: #"{"items":[],\#(floor)}"#)
+        let load = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await load.value
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(timeline.feedClearFence == U7.FeedClearFence(clearEpoch: 2, clearBeforeSeq: 0))
+        #expect(!timeline.hasConfirmedFeedClearFence)
+        let replay = card("old", conversation: conversation, at: Date(timeIntervalSince1970: 1_700_000_000),
+                          causalSeq: 11, causalEpoch: 2, body: .object(["text": .string("updated")]))
+        store.received(replay)
+        #expect(store.feed(conversation, includeBeforeClear: true).isEmpty)
+        hub.on("GET", path, json: #"""
+        {"items":[{"id":"old","conversation":"\#(conversation)","at":"2023-11-14T22:13:20Z","kind":"notice",
+        "causal_seq":11,"causal_epoch":2,"body":{"text":"original"}}],\#(floor)}
+        """#)
+        try await store.loadEarlierFeed(conversation, api: hub.client)
+        #expect(store.feed(conversation, includeBeforeClear: true).map(\.id) == ["old"])
+        store.received(replay)
+        #expect(store.feed(conversation, includeBeforeClear: true) == [replay])
+        #expect(store.feed(conversation).isEmpty)
+        for settled in [false, true] {
+            #expect(merged([], feed: store.feed(conversation), timeline: timeline, settled: settled, clearFloor: 101).isEmpty)
+        }
+        let post = U7.FeedCard(id: "post", kind: "notice", causalSeq: 12, causalEpoch: 3)
+        _ = timeline.syncFeed([post], live: false)
+        #expect(timeline.hasConfirmedFeedClearFence && timeline.feedClearFence?.clearEpoch == 3)
+        let historyUpdate = card("old", conversation: conversation, at: replay.at, causalSeq: 13, causalEpoch: 3)
+        store.received(historyUpdate)
+        #expect(store.feed(conversation).isEmpty)
+        #expect(store.feed(conversation, includeBeforeClear: true) == [historyUpdate])
+        store.received(card("skewed", conversation: conversation, at: replay.at, causalSeq: 14, causalEpoch: 3))
+        #expect(store.feed(conversation).map(\.id) == ["skewed"])
+    }
+
     @Test func tasksStoreAndTimelineRejectPreClearCausalReplayByClearFence() async throws {
         let hub = FakeHub()
         let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
@@ -985,6 +1097,17 @@ struct ChatTimelineU7Tests {
         )
         store.received(stale, group: "")
         #expect(!(store.feeds[conversation]?.contains { $0.id == "stale" } ?? false))
+        let skewed = card("skewed", conversation: conversation, at: Date(timeIntervalSince1970: 1_700_000_000),
+                          kind: .routed, causalSeq: 14, causalEpoch: 2)
+        #expect(timeline.hasConfirmedFeedClearFence)
+        store.received(skewed)
+        store.received(card("legacy-old", conversation: conversation, at: skewed.at))
+        store.received(card("replay", conversation: conversation, at: future, causalSeq: 11, causalEpoch: 1))
+        for settled in [false, true] {
+            let empty = merged([], feed: store.feed(conversation), timeline: timeline, settled: settled,
+                               hasMore: true, clearFloor: 101)
+            #expect(empty.map(\.id) == ["feed-skewed"])
+        }
         let u2 = item(
             "u2#0", seq: 101, role: "user", text: "after",
             at: future.addingTimeInterval(-100), causalSeq: 101, turnID: "turn-2"
