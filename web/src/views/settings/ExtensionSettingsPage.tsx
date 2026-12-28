@@ -1,13 +1,51 @@
-import { useEffect, useId, useState } from "react";
-import { errorText } from "../../lib/api";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { ago, safeWebURL } from "../../lib/format";
 import { extensionTypeText, extensionUpgrades, sourceText, upgradeAction, upgradeDetail, upgradeNote, type ExtensionUpgrade, type HubExtensionDetail } from "../../lib/extensions";
 import { getCatalog, marketOf, type CatalogItem } from "../../lib/extension-market";
 import { toolText } from "../../lib/extension-auth";
+import { chosenManager, useChosenManager } from "../../lib/manager-choice";
 import { formatNumber, t } from "../../i18n";
 import { packageDownloads } from "../../ui/ExtensionDownloads";
 import { Button } from "../../ui/atoms";
 import { Row, Switch, SettingsHint } from "./SettingsParts";
+
+interface UpdatesState {
+  scope: string;
+  version: string;
+  checking: boolean;
+  checkError: string;
+  checked: boolean;
+  candidate: CatalogItem | null;
+  missing: boolean;
+  globalAuto: boolean | null;
+}
+
+const emptyUpdatesState = (scope: string, version: string): UpdatesState => ({
+  scope,
+  version,
+  checking: false,
+  checkError: "",
+  checked: false,
+  candidate: null,
+  missing: false,
+  globalAuto: null,
+});
+
+function upgradeFromCandidate(d: HubExtensionDetail, market: string, candidate: CatalogItem | null): ExtensionUpgrade | null {
+  if (d.upgrade) return d.upgrade;
+  if (!candidate?.upgradable) return null;
+  // A version under a new ID is never installed automatically: it waits for the owner's confirmation.
+  const renamed = candidate.id !== d.id;
+  return {
+    id: d.id,
+    market,
+    from: candidate.installed || d.version || "",
+    to: candidate.version,
+    state: renamed ? "needs_permission" : "available",
+    rename_to: renamed ? candidate.id : undefined,
+  };
+}
 
 export { HealthClaimSection } from "./HealthClaimSection";
 export { isOfficialHealthExtension } from "../../lib/health-claim";
@@ -36,53 +74,142 @@ export function Updates({ d, manager, busy, market, canCheck, automatic, reason,
   onToggle: (on: boolean) => void; onUpgrade: (market: string, id: string) => void; onChecked: () => Promise<void>;
   onUpgradeDetected?: (upgrade: ExtensionUpgrade | null) => void;
 }) {
-  const [checking, setChecking] = useState(false);
-  const [checkError, setCheckError] = useState("");
-  const [checked, setChecked] = useState(false);
-  const [candidate, setCandidate] = useState<CatalogItem | null>(null);
-  const [missing, setMissing] = useState(false);
-  const [globalAuto, setGlobalAuto] = useState<boolean | null>(null);
-  useEffect(() => { setCandidate(null); setChecked(false); setMissing(false); }, [d.version]);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const chosen = useChosenManager();
+  const effectiveManager = manager ?? chosen ?? "";
+  const scopeKey = JSON.stringify([owner, effectiveManager, d.id, market]);
+  const versionKey = d.version ?? "";
+
+  const [state, setState] = useState<UpdatesState>(() => emptyUpdatesState(scopeKey, versionKey));
+  const active: UpdatesState = state.scope !== scopeKey
+    ? emptyUpdatesState(scopeKey, versionKey)
+    : state.version !== versionKey
+      ? { ...state, version: versionKey, candidate: null, checked: false, missing: false }
+      : state;
+
+  if (state.scope !== scopeKey || state.version !== versionKey) {
+    setState(active);
+  }
+
+  const mountedRef = useRef(true);
+  const prevScopeRef = useRef(scopeKey);
+  const scopeEpochRef = useRef(0);
+  const checkingRef = useRef(false);
+  const globalAutoSeqRef = useRef(0);
+  const callbacksRef = useRef({ onChecked, onUpgradeDetected });
+  callbacksRef.current = { onChecked, onUpgradeDetected };
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      checkingRef.current = false;
+      globalAutoSeqRef.current += 1;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (prevScopeRef.current !== scopeKey) {
+      prevScopeRef.current = scopeKey;
+      scopeEpochRef.current += 1;
+      checkingRef.current = false;
+      globalAutoSeqRef.current += 1;
+    }
+  }, [scopeKey]);
+
+  const { checking, checkError, checked, candidate, missing, globalAuto } = active;
   // Its market dropped it and the official market carries it: the hub offers that version for confirmation (#36381).
   const moved = !!d.upgrade?.moved_from;
   useEffect(() => {
-    if (!automatic) return;
-    let live = true;
-    setGlobalAuto(null);
-    void extensionUpgrades(manager).then((auto) => live && setGlobalAuto(auto));
-    return () => { live = false; };
-  }, [automatic, manager]);
+    const reqSeq = ++globalAutoSeqRef.current;
+    if (!automatic) {
+      setState((cur) => (cur.scope === scopeKey && cur.globalAuto !== null ? { ...cur, globalAuto: null } : cur));
+      return;
+    }
+    const reqOwner = credentialOwner();
+    if (reqOwner !== owner) return;
+    const reqScope = scopeKey;
+    const reqEpoch = scopeEpochRef.current;
+    setState((cur) => (cur.scope === reqScope && cur.globalAuto !== null ? { ...cur, globalAuto: null } : cur));
+    void extensionUpgrades(manager).then(
+      (auto) => {
+        if (
+          mountedRef.current &&
+          prevScopeRef.current === reqScope &&
+          scopeEpochRef.current === reqEpoch &&
+          globalAutoSeqRef.current === reqSeq &&
+          credentialOwner() === reqOwner
+        ) {
+          setState((cur) => (cur.scope === reqScope ? { ...cur, globalAuto: auto } : cur));
+        }
+      },
+      () => {
+        // Older hubs or transient failures leave globalAuto unknown (null) rather than rejecting unhandled.
+      },
+    );
+  }, [automatic, manager, owner, scopeKey]);
+
   const check = async () => {
-    if (!canCheck || checking || busy) return;
-    setChecking(true);
-    setCheckError("");
-    setChecked(false);
-    setMissing(false);
+    const reqOwner = credentialOwner();
+    const reqExplicitManager = manager;
+    const reqChosen = chosenManager();
+    const reqScope = scopeKey;
+    const reqVersion = versionKey;
+    const reqDetail = d;
+    const reqMarket = market;
+    if (!canCheck || checkingRef.current || checking || busy || reqOwner !== owner || prevScopeRef.current !== reqScope) return;
+    const reqEpoch = scopeEpochRef.current;
+    checkingRef.current = true;
+    setState((cur) => ({
+      ...(cur.scope === reqScope ? cur : emptyUpdatesState(reqScope, reqVersion)),
+      checking: true,
+      checkError: "",
+      checked: false,
+      missing: false,
+    }));
+    const isSameScope = () =>
+      scopeEpochRef.current === reqEpoch &&
+      credentialOwner() === reqOwner &&
+      (reqExplicitManager !== undefined || chosenManager() === reqChosen);
+    const isLocalCurrent = () => mountedRef.current && prevScopeRef.current === reqScope && isSameScope();
     try {
-      const catalog = await getCatalog(undefined, market, true, manager);
-      const source = catalog.markets.find((m) => m.id === market);
+      const catalog = await getCatalog(undefined, reqMarket, true, reqExplicitManager);
+      if (!isSameScope()) return;
+      const source = catalog.markets.find((m) => m.id === reqMarket);
       if (!source || source.error) throw new Error(t("settings-extensions.market_unavailable"));
       // A renamed extension is in its market under its new ID (#2511).
-      const item = catalog.extensions.find((e) => e.market === market && e.id === d.id) ?? catalog.extensions.find((e) => e.market === market && e.rename_from === d.id);
+      const item = catalog.extensions.find((e) => e.market === reqMarket && e.id === reqDetail.id)
+        ?? catalog.extensions.find((e) => e.market === reqMarket && e.rename_from === reqDetail.id);
       if (!item) {
-        // The details read again say whether it moved to the official market (`moved_from`), which the market's list cannot.
-        await onChecked();
-        setMissing(true);
+        // Local disclosure unmount is not a scope switch: still refresh detail so moved_from can reconcile.
+        await callbacksRef.current.onChecked();
+        if (isLocalCurrent()) {
+          setState((cur) => (cur.scope === reqScope ? { ...cur, missing: true } : cur));
+        }
         return;
       }
-      await onChecked();
-      setCandidate(item);
-      setChecked(true);
+      await callbacksRef.current.onChecked();
+      if (!isSameScope()) return;
+      if (isLocalCurrent()) {
+        setState((cur) => (cur.scope === reqScope ? { ...cur, candidate: item, checked: true, missing: false } : cur));
+      } else {
+        // Reconcile parent's collapsed DisclosureRow badge after a local unmount in the same scope.
+        callbacksRef.current.onUpgradeDetected?.(upgradeFromCandidate(reqDetail, reqMarket, item));
+      }
     } catch (error) {
-      setCheckError(errorText(error));
+      if (isLocalCurrent()) {
+        setState((cur) => (cur.scope === reqScope ? { ...cur, checkError: errorText(error) } : cur));
+      }
     } finally {
-      setChecking(false);
+      if (prevScopeRef.current === reqScope && isSameScope()) {
+        checkingRef.current = false;
+      }
+      if (isLocalCurrent()) {
+        setState((cur) => (cur.scope === reqScope && cur.checking ? { ...cur, checking: false } : cur));
+      }
     }
   };
-  // A version under a new ID is never installed automatically: it waits for the owner's confirmation.
-  const renamed = !!candidate && candidate.id !== d.id;
-  const u: ExtensionUpgrade | null = d.upgrade || (candidate?.upgradable ? { id: d.id, market, from: candidate.installed || d.version || "", to: candidate.version,
-    state: renamed ? "needs_permission" : "available", rename_to: renamed ? candidate.id : undefined } : null);
+  const u = upgradeFromCandidate(d, market, candidate);
   const detectedTo = u?.to;
   const detectedState = u?.state;
   const detectedMarket = u?.market;
