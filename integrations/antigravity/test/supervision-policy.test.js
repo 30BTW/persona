@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -924,4 +924,81 @@ test('losing optional directory support retires the previous Assistant memory gr
   assert.equal(resumes().at(-1).params.additionalDirectories, undefined)
   assert.equal(existsSync(rule), false)
   assert.ok(!['once', 'always'].includes(await readIndex()))
+})
+
+test('syncPolicy pre-validates overflow/stale part dirs and meta before mutating primary files, and replaces hardlinks', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'agy-policy-preval-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const root = join(base, 'root')
+  const outside = join(base, 'outside')
+  mkdirSync(root, { recursive: true })
+  mkdirSync(outside, { recursive: true })
+
+  // 1. Multi-part write fails BEFORE mutating AGENTS.md when overflow part dir p2 is a symlink.
+  const idSymPart = 'sess-sym-part'
+  syncPolicy(root, idSymPart, 'ORIGINAL_POLICY', 32)
+  const dirSymPart = policyDirOf(root, idSymPart)
+  symlinkSync(outside, join(dirSymPart, 'p2'))
+  const multiPartPolicy = 'Line for multi-part policy.\n'.repeat(6) // > 64 bytes -> requires p2
+  assert.throws(
+    () => syncPolicy(root, idSymPart, multiPartPolicy, 32),
+    (err) => err.code === SUPERVISION_ERROR_CODE,
+  )
+  assert.equal(readFileSync(join(dirSymPart, 'AGENTS.md'), 'utf8'), 'ORIGINAL_POLICY', 'primary AGENTS.md must stay untouched when p2 is a symlink')
+
+  // 2. Multi-part write fails BEFORE mutating AGENTS.md when p2/AGENTS.md is a directory.
+  const idDirInPart = 'sess-dir-in-part'
+  syncPolicy(root, idDirInPart, 'KEEP_INTACT', 32)
+  const dirInPart = policyDirOf(root, idDirInPart)
+  mkdirSync(join(dirInPart, 'p2', 'AGENTS.md'), { recursive: true })
+  assert.throws(
+    () => syncPolicy(root, idDirInPart, multiPartPolicy, 32),
+    (err) => err.code === SUPERVISION_ERROR_CODE,
+  )
+  assert.equal(readFileSync(join(dirInPart, 'AGENTS.md'), 'utf8'), 'KEEP_INTACT', 'primary AGENTS.md must stay untouched when p2/AGENTS.md is a directory')
+
+  // 3. Shrinking write fails BEFORE mutating AGENTS.md when stale p2 is a symlink.
+  const idStaleSym = 'sess-stale-sym'
+  syncPolicy(root, idStaleSym, 'KEEP_BEFORE_SHRINK', 32)
+  const dirStaleSym = policyDirOf(root, idStaleSym)
+  symlinkSync(outside, join(dirStaleSym, 'p2'))
+  assert.throws(
+    () => syncPolicy(root, idStaleSym, 'NEW_SHORT', 32),
+    (err) => err.code === SUPERVISION_ERROR_CODE,
+  )
+  assert.equal(readFileSync(join(dirStaleSym, 'AGENTS.md'), 'utf8'), 'KEEP_BEFORE_SHRINK', 'primary AGENTS.md must stay untouched when stale p2 is a symlink')
+
+  // 4. Write fails BEFORE mutating AGENTS.md when .policy-meta.json is a directory.
+  const idBadMeta = 'sess-bad-meta'
+  syncPolicy(root, idBadMeta, 'KEEP_META_CHECK', 32)
+  const dirBadMeta = policyDirOf(root, idBadMeta)
+  rmSync(join(dirBadMeta, POLICY_META_FILE))
+  mkdirSync(join(dirBadMeta, POLICY_META_FILE))
+  assert.throws(
+    () => syncPolicy(root, idBadMeta, 'NEW_POLICY_TEXT', 32),
+    (err) => err.code === SUPERVISION_ERROR_CODE,
+  )
+  assert.equal(readFileSync(join(dirBadMeta, 'AGENTS.md'), 'utf8'), 'KEEP_META_CHECK', 'primary AGENTS.md must stay untouched when .policy-meta.json is a directory')
+
+  // 5. Hardlinked AGENTS.md and .policy-meta.json with matching content are replaced with isolated single-link files.
+  const idHard = 'sess-hardlink'
+  const dirHard = policyDirOf(root, idHard)
+  mkdirSync(dirHard, { recursive: true })
+  const victim = join(outside, 'victim-policy.md')
+  writeFileSync(victim, 'MATCHING_POLICY')
+  linkSync(victim, join(dirHard, 'AGENTS.md'))
+  assert.equal(lstatSync(join(dirHard, 'AGENTS.md')).nlink, 2)
+
+  syncPolicy(root, idHard, 'MATCHING_POLICY')
+  const primaryStat = lstatSync(join(dirHard, 'AGENTS.md'))
+  assert.equal(primaryStat.nlink, 1, 'hardlinked AGENTS.md must be replaced atomically even when content matches')
+  assert.notEqual(primaryStat.ino, lstatSync(victim).ino)
+
+  const metaPath = join(dirHard, POLICY_META_FILE)
+  const victimMeta = join(outside, 'victim-meta.json')
+  linkSync(metaPath, victimMeta)
+  assert.equal(lstatSync(metaPath).nlink, 2)
+  syncPolicy(root, idHard, 'MATCHING_POLICY')
+  assert.equal(lstatSync(metaPath).nlink, 1, 'hardlinked .policy-meta.json must be replaced atomically even when metadata matches')
+  assert.notEqual(lstatSync(metaPath).ino, lstatSync(victimMeta).ino)
 })
