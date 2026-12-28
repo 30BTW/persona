@@ -463,6 +463,9 @@ func (s *service) toolSnapshotsText(cfg Config, limit int) string {
 		return words.text(snapshotStateMessageKey(list.State))
 	}
 	if len(list.Entries) == 0 {
+		if list.ScanTruncated {
+			return words.format("tool_snapshots_scan_capped", "{n}", strconv.Itoa(maxSnapshotScanEntries))
+		}
 		return words.text("tool_snapshots_empty")
 	}
 	var b strings.Builder

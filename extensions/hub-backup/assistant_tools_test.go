@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -329,6 +331,46 @@ func TestStatusToolHealthStates(t *testing.T) {
 			if !strings.Contains(text, want) {
 				t.Errorf("operator output missing %q:\n%s", want, text)
 			}
+		}
+	})
+
+	t.Run("failed_redacts_database_auth_usernames", func(t *testing.T) {
+		raw := []byte(`{
+			"snapshot":"2026-12-28T033000+0000",
+			"started_at":"2026-12-28T03:30:00Z",
+			"local_ok":false,
+			"error":"FATAL: password authentication failed for user \"alice\"; role \"bob\" does not exist; user=carol"
+		}`)
+		cfg := Config{Mode: ModeBuiltin, StatusFile: "/home/tester/status.json", StaleAfterHours: 36, Builtin: BuiltinConfig{BackupDir: "/home/tester/backups"}}
+		svc := newToolTestService(now, func(string, int64) ([]byte, error) { return raw, nil })
+		text := svc.toolStatusText(cfg, statusToolArgs{IncludeProblems: true})
+		for _, leak := range []string{"alice", "bob", "carol"} {
+			if strings.Contains(text, leak) {
+				t.Errorf("status output leaked username %q:\n%s", leak, text)
+			}
+		}
+		for _, want := range []string{`for user "[REDACTED]"`, `role "[REDACTED]" does not exist`, `user=[REDACTED]`} {
+			if !strings.Contains(text, want) {
+				t.Errorf("status output missing redacted phrase %q:\n%s", want, text)
+			}
+		}
+	})
+
+	t.Run("external_redacts_pure_word_resolve_hostname", func(t *testing.T) {
+		raw := []byte(`{
+			"snapshot":"2026-12-28T033000+0000",
+			"started_at":"2026-12-28T03:30:00Z",
+			"local_ok":false,
+			"error":"ssh: Could not resolve hostname backup: Name or service not known"
+		}`)
+		cfg := Config{Mode: ModeExternal, StatusFile: "/var/lib/persona/status.json", StaleAfterHours: 36}
+		svc := newToolTestService(now, func(string, int64) ([]byte, error) { return raw, nil })
+		text := svc.toolStatusText(cfg, statusToolArgs{IncludeProblems: true})
+		if strings.Contains(text, "hostname backup") || strings.Contains(text, "backup: Name or service") {
+			t.Errorf("status output leaked pure-word host alias:\n%s", text)
+		}
+		if !strings.Contains(text, "Could not resolve hostname [REDACTED_HOST]: Name or service not known") {
+			t.Errorf("status output missing redacted hostname phrase:\n%s", text)
 		}
 	})
 
@@ -832,5 +874,62 @@ func TestToolOutputsJapaneseSpacing(t *testing.T) {
 	snapText := svc.toolSnapshotsText(cfg, 10)
 	if loc := jaSpace.FindString(snapText); loc != "" {
 		t.Fatalf("ja snapshots output has space between Japanese and Latin/digits: %q in:\n%s", loc, snapText)
+	}
+}
+
+func TestSnapshotsToolAndViewReportScanCapWhenNoEntries(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	mustMkdirAll(t, backupDir)
+	for i := 0; i < maxSnapshotScanEntries+5; i++ {
+		mustWriteFile(t, filepath.Join(backupDir, fmt.Sprintf("junk-%03d", i)), "x")
+	}
+	cfg := Config{
+		Mode:            ModeBuiltin,
+		StatusFile:      filepath.Join(backupDir, "status.json"),
+		StaleAfterHours: 36,
+		Builtin:         BuiltinConfig{BackupDir: backupDir},
+	}
+	svc := newToolTestService(now, nil)
+	svc.config.Store(&cfg)
+
+	list := scanSnapshots(cfg, 10)
+	if list.State != SnapshotStateOK || len(list.Entries) != 0 || !list.ScanTruncated {
+		t.Fatalf("precondition failed: state=%s entries=%d truncated=%v", list.State, len(list.Entries), list.ScanTruncated)
+	}
+
+	for _, locale := range []string{"en", "zh-Hans", "ja"} {
+		t.Run(locale, func(t *testing.T) {
+			words := wordsFor(locale)
+			want := words.format("tool_snapshots_scan_capped", "{n}", strconv.Itoa(maxSnapshotScanEntries))
+			empty := words.text("tool_snapshots_empty")
+			svc.setLocale(locale)
+			toolText := svc.toolSnapshotsText(cfg, 10)
+			if toolText != want {
+				t.Fatalf("tool text = %q, want scan cap notice %q", toolText, want)
+			}
+			if strings.Contains(toolText, empty) {
+				t.Fatalf("tool text falsely reported empty snapshots: %q", toolText)
+			}
+			if strings.Contains(toolText, backupDir) {
+				t.Fatalf("tool text leaked backup dir: %q", toolText)
+			}
+
+			view := renderDetailForTest(t, svc, locale, 1)
+			sec := findSection(view, words.text("sec_snapshots"))
+			if sec == nil || len(sec.Items) != 1 || sec.Items[0].Type != wire.ComponentText {
+				t.Fatalf("snapshot section = %+v, want single text", sec)
+			}
+			if sec.Items[0].Text != want {
+				t.Fatalf("view snapshot text = %q, want %q", sec.Items[0].Text, want)
+			}
+			if strings.Contains(sec.Items[0].Text, empty) {
+				t.Fatalf("view falsely reported empty snapshots: %q", sec.Items[0].Text)
+			}
+			raw, _ := json.Marshal(view)
+			if strings.Contains(string(raw), backupDir) {
+				t.Fatalf("view leaked backup dir")
+			}
+		})
 	}
 }

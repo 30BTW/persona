@@ -416,10 +416,14 @@ func snapshotSection(words copyTable, snapshots SnapshotList, cfg Config) wire.S
 		return sec
 	}
 	if len(snapshots.Entries) == 0 {
+		text := words.text("tool_snapshots_empty")
+		if snapshots.ScanTruncated {
+			text = words.format("tool_snapshots_scan_capped", "{n}", strconv.Itoa(maxSnapshotScanEntries))
+		}
 		sec.Items = []wire.Component{{
 			Type:  wire.ComponentText,
 			Style: wire.TextStyleSecondary,
-			Text:  words.text("tool_snapshots_empty"),
+			Text:  text,
 		}}
 		return sec
 	}

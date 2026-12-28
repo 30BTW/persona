@@ -438,3 +438,194 @@ func TestToolOutputsKeepFixedCopyWhenConfigSharesCommonWords(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactToolTextScrubsDatabaseAuthUsernames(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		leaks    []string
+		preserve []string
+	}{
+		{
+			name:     "pg_fatal_for_user_quoted",
+			input:    `FATAL: password authentication failed for user "alice"`,
+			leaks:    []string{"alice"},
+			preserve: []string{`password authentication failed for user `, `[REDACTED]`},
+		},
+		{
+			name:     "role_quoted_does_not_exist",
+			input:    `role "alice" does not exist`,
+			leaks:    []string{"alice"},
+			preserve: []string{`role `, `does not exist`, `[REDACTED]`},
+		},
+		{
+			name:     "for_user_single_quote",
+			input:    `for user 'alice'`,
+			leaks:    []string{"alice"},
+			preserve: []string{`for user `, `[REDACTED]`},
+		},
+		{
+			name:     "for_user_bare",
+			input:    `for user alice`,
+			leaks:    []string{"alice"},
+			preserve: []string{`for user `, `[REDACTED]`},
+		},
+		{
+			name:     "role_bare_does_not_exist",
+			input:    `role alice does not exist`,
+			leaks:    []string{"alice"},
+			preserve: []string{`role `, `does not exist`, `[REDACTED]`},
+		},
+		{
+			name:     "user_assignment",
+			input:    `user=alice`,
+			leaks:    []string{"alice"},
+			preserve: []string{`user=`, `[REDACTED]`},
+		},
+		{
+			name:     "username_assignment",
+			input:    `username=alice`,
+			leaks:    []string{"alice"},
+			preserve: []string{`username=`, `[REDACTED]`},
+		},
+		{
+			name:     "pguser_assignment",
+			input:    `PGUSER=alice`,
+			leaks:    []string{"alice"},
+			preserve: []string{`PGUSER=`, `[REDACTED]`},
+		},
+		{
+			name:     "quoted_user_assignment",
+			input:    `user="alice"`,
+			leaks:    []string{"alice"},
+			preserve: []string{`user="`, `[REDACTED]`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactToolText(tc.input)
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Errorf("RedactToolText leaked %q in %q", leak, got)
+				}
+			}
+			for _, keep := range tc.preserve {
+				if !strings.Contains(got, keep) {
+					t.Errorf("RedactToolText dropped %q in %q", keep, got)
+				}
+			}
+			if again := RedactToolText(got); again != got {
+				t.Errorf("RedactToolText is not idempotent for %q: once=%q twice=%q", tc.input, got, again)
+			}
+		})
+	}
+}
+
+func TestRedactToolTextScrubsPureWordResolveHostnameAliases(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		leaks    []string
+		preserve []string
+	}{
+		{
+			name:     "resolve_hostname_colon",
+			input:    `ssh: Could not resolve hostname backup: Name or service not known`,
+			leaks:    []string{"hostname backup", "backup:"},
+			preserve: []string{`Could not resolve hostname `, `Name or service not known`, `[REDACTED_HOST]`},
+		},
+		{
+			name:     "host_colon",
+			input:    `ssh: connect to host backup: Connection refused`,
+			leaks:    []string{"host backup"},
+			preserve: []string{`connect to host `, `Connection refused`, `[REDACTED_HOST]`},
+		},
+		{
+			name:     "host_quoted",
+			input:    `ssh: connect to host "backup" failed`,
+			leaks:    []string{`"backup"`},
+			preserve: []string{`host "`, `[REDACTED_HOST]`},
+		},
+		{
+			name:     "hostname_eol",
+			input:    `ssh: Could not resolve hostname backup`,
+			leaks:    []string{"hostname backup"},
+			preserve: []string{`Could not resolve hostname `, `[REDACTED_HOST]`},
+		},
+		{
+			name:     "host_punctuation",
+			input:    `connect to host backup, then failed`,
+			leaks:    []string{"host backup"},
+			preserve: []string{`[REDACTED_HOST]`, `then failed`},
+		},
+		{
+			name:     "host_error_phrase",
+			input:    `connect to host backup timed out`,
+			leaks:    []string{"host backup"},
+			preserve: []string{`[REDACTED_HOST]`, `timed out`},
+		},
+		{
+			name:     "resolve_host_eol",
+			input:    `resolve host backup`,
+			leaks:    []string{"host backup"},
+			preserve: []string{`resolve host `, `[REDACTED_HOST]`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactToolText(tc.input)
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Errorf("RedactToolText leaked %q in %q", leak, got)
+				}
+			}
+			for _, keep := range tc.preserve {
+				if !strings.Contains(got, keep) {
+					t.Errorf("RedactToolText dropped %q in %q", keep, got)
+				}
+			}
+			if again := RedactToolText(got); again != got {
+				t.Errorf("RedactToolText is not idempotent for %q: once=%q twice=%q", tc.input, got, again)
+			}
+		})
+	}
+}
+
+func TestRedactToolTextLeavesFixedCopyIntact(t *testing.T) {
+	for _, fixed := range []string{
+		wordsFor("en").text("tool_hint_sandbox"),
+		wordsFor("en").text("tool_hint_degraded"),
+		wordsFor("en").text("tool_hint_failed"),
+		wordsFor("en").text("tool_status_title"),
+		wordsFor("en").text("tool_snapshots_title"),
+		"Host access was denied. Disable the extension sandbox for Hub Backup in extension settings, then retry.",
+		"Persona Hub backup check",
+		"Recent Hub backup snapshots",
+	} {
+		if got := RedactToolText(fixed); got != fixed {
+			t.Errorf("RedactToolText altered fixed copy:\n in: %q\nout: %q", fixed, got)
+		}
+	}
+}
+
+func TestRedactToolTextScrubsOpenSSHHostPortPhrase(t *testing.T) {
+	input := `ssh: connect to host backup port 2222: Connection refused`
+	want := `ssh: connect to host [REDACTED_HOST] port [REDACTED_PORT]: Connection refused`
+	got := RedactToolText(input)
+	if got != want {
+		t.Fatalf("RedactToolText(%q) = %q, want %q", input, got, want)
+	}
+	for _, leak := range []string{"host backup", "backup port", "2222"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("RedactToolText leaked %q in %q", leak, got)
+		}
+	}
+	for _, keep := range []string{`connect to host `, `port `, `: Connection refused`} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("RedactToolText dropped %q in %q", keep, got)
+		}
+	}
+	if again := RedactToolText(got); again != got {
+		t.Fatalf("RedactToolText is not idempotent: once=%q twice=%q", got, again)
+	}
+}
