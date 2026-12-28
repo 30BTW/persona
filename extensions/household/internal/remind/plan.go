@@ -196,6 +196,9 @@ func (r *Reminder) notify(ctx context.Context, st *state, h *model.Home, now tim
 	if !ok {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := r.Hub.Notify(ctx, Notice{Title: title, Body: body, ID: "household-" + string(today), UI: "household"}); err != nil {
 		return err
 	}
@@ -218,12 +221,20 @@ func (r *Reminder) todos(ctx context.Context, st *state, h *model.Home, today mo
 		alerts = Alerts(h, today)
 	}
 	live := make(map[string]bool, len(alerts))
-	var errs []error
-	attempts := 0
 	for _, a := range alerts {
 		live[a.Key] = true
+	}
+	var errs []error
+	ctxErrRecorded := false
+	attempts := 0
+	for _, a := range alerts {
 		if _, ok := st.Todos[a.Key]; ok || st.Quarantined[a.Key] || attempts == maxTodos {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+			ctxErrRecorded = true
+			break
 		}
 		attempts++
 		id, err := r.Hub.CreateTodo(ctx, Todo{Title: a.Title, Notes: a.Notes, DueDate: string(today)})
@@ -244,6 +255,12 @@ func (r *Reminder) todos(ctx context.Context, st *state, h *model.Home, today mo
 	for _, k := range slices.Sorted(maps.Keys(st.Todos)) {
 		if live[k] {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			if !ctxErrRecorded {
+				errs = append(errs, err)
+			}
+			break
 		}
 		if err := r.Hub.DoneTodo(ctx, st.Todos[k]); err != nil {
 			errs = append(errs, fmt.Errorf("完成待办 %s：%w", st.Todos[k], err))
