@@ -47,6 +47,43 @@ export struct SideQuestionTabsBar {
   @Local private promoting: boolean = false;
   @Local private draftErrorKey: string = '';
   @Local private env: NativeEnvironment = nativeEnvironment;
+  private mounted: boolean = false;
+  private submitSeq: number = 0;
+  private promoteSeq: number = 0;
+  private lastParentKey: string = '';
+
+  private parentIdentity(model: ClientModel, row: ResourceRow): string {
+    return model.scope() + '|' + String(model.connectionGeneration()) + '|' +
+      String(model.demo) + '|' + row.machine + '|' + (row.session || row.id);
+  }
+
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.lastParentKey = this.parentIdentity(this.parentModel, this.parentRow);
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.submitSeq++;
+    this.promoteSeq++;
+    this.sendingDraft = false;
+    this.promoting = false;
+    this.historyOpen = false;
+  }
+
+  @Monitor('parentModel', 'parentModel.profile', 'parentModel.demo', 'parentRow', 'activeTabId')
+  onScopeOrTabChanged(): void {
+    this.draftErrorKey = '';
+    const nextParentKey = this.parentIdentity(this.parentModel, this.parentRow);
+    if (nextParentKey !== this.lastParentKey) {
+      this.lastParentKey = nextParentKey;
+      this.submitSeq++;
+      this.promoteSeq++;
+      this.sendingDraft = false;
+      this.promoting = false;
+      this.historyOpen = false;
+    }
+  }
 
   private openTabs(): readonly SideQuestionTab[] {
     return this.tabsStore.tabsFor(this.parentModel, this.parentRow);
@@ -141,30 +178,52 @@ export struct SideQuestionTabsBar {
   }
 
   private async submitDraft(draft: SideQuestionDraftState): Promise<void> {
-    if (this.sendingDraft) return;
+    if (!this.mounted || this.sendingDraft) return;
     const prompt = formatSideQuestionPrompt(draft.question, draft.quotes);
     const check = validateSidePrompt(prompt);
     if (!check.valid) {
       this.draftErrorKey = check.errorKey;
       return;
     }
+    const owner = this.parentModel;
+    const parentRow = this.parentRow;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const parentKey = this.parentIdentity(owner, parentRow);
+    const seq = ++this.submitSeq;
+    const isSameParent = (): boolean => (
+      this.mounted &&
+      seq === this.submitSeq &&
+      this.parentModel === owner &&
+      owner.owns(generation, scope) &&
+      this.parentIdentity(this.parentModel, this.parentRow) === parentKey
+    );
     this.sendingDraft = true;
     this.draftErrorKey = '';
     try {
-      const created = await this.parentModel.askOnTheSide(this.parentRow, check.trimmed);
+      const created = await owner.askOnTheSide(parentRow, check.trimmed);
+      if (!owner.owns(generation, scope)) return;
       const createdId = created.session || created.id;
       if (createdId) {
-        this.tabsStore.replaceDraftWithSession(this.parentModel, this.parentRow, draft.id, createdId);
+        this.tabsStore.replaceDraftWithSession(owner, parentRow, draft.id, createdId);
+      }
+      if (!isSameParent()) return;
+      if (createdId && this.activeTabId === draft.id) {
         this.onSelectSide(created);
         this.onSelectTab(createdId);
       }
       Haptics.success();
     } catch (err) {
+      if (!isSameParent()) return;
       Haptics.error();
-      const msg = (err as Error)?.message || 'side_chat_failed';
-      this.draftErrorKey = msg;
+      if (this.activeTabId === draft.id) {
+        const msg = (err as Error)?.message || 'side_chat_failed';
+        this.draftErrorKey = msg;
+      }
     } finally {
-      this.sendingDraft = false;
+      if (this.mounted && seq === this.submitSeq) {
+        this.sendingDraft = false;
+      }
     }
   }
 
@@ -183,8 +242,16 @@ export struct SideQuestionTabsBar {
   }
 
   private confirmPromote(): void {
+    if (!this.mounted) return;
     const row = this.activeSideRow;
     if (!row || !this.canPromoteActiveSide()) return;
+    const owner = this.parentModel;
+    const parentRow = this.parentRow;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const parentKey = this.parentIdentity(owner, parentRow);
+    const rowId = row.session || row.id;
+    const rowMachine = row.machine;
     Haptics.tap();
     this.getUIContext().showAlertDialog({
       title: tr('side_question_promote'),
@@ -193,6 +260,15 @@ export struct SideQuestionTabsBar {
       secondaryButton: {
         value: tr('side_question_promote'),
         action: () => {
+          if (
+            !this.mounted ||
+            this.parentModel !== owner ||
+            !owner.owns(generation, scope) ||
+            this.parentIdentity(this.parentModel, this.parentRow) !== parentKey
+          ) return;
+          const activeRow = this.activeSideRow;
+          if (!activeRow || (activeRow.session || activeRow.id) !== rowId || activeRow.machine !== rowMachine) return;
+          if (!this.canPromoteActiveSide()) return;
           void this.performPromote(row);
         }
       }
@@ -200,21 +276,40 @@ export struct SideQuestionTabsBar {
   }
 
   private async performPromote(row: ResourceRow): Promise<void> {
+    if (!this.mounted || this.promoting) return;
+    const owner = this.parentModel;
+    const parentRow = this.parentRow;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const parentKey = this.parentIdentity(owner, parentRow);
+    const seq = ++this.promoteSeq;
+    const isSameParent = (): boolean => (
+      this.mounted &&
+      seq === this.promoteSeq &&
+      this.parentModel === owner &&
+      owner.owns(generation, scope) &&
+      this.parentIdentity(this.parentModel, this.parentRow) === parentKey
+    );
     this.promoting = true;
     try {
-      const promoted = await this.parentModel.promoteSideQuestion(row);
+      const promoted = await owner.promoteSideQuestion(row);
+      if (!owner.owns(generation, scope)) return;
       const oldId = row.session || row.id;
       if (oldId) {
-        this.tabsStore.closeTab(this.parentModel, this.parentRow, oldId);
+        this.tabsStore.closeTab(owner, parentRow, oldId);
       }
+      if (!isSameParent()) return;
       Haptics.success();
       this.onPromoted(promoted);
     } catch (err) {
+      if (!isSameParent()) return;
       Haptics.error();
       const detail = (err as Error)?.message || tr('failed');
       toastCenter.error(tr('side_question_promote_failed').replace('{error}', detail));
     } finally {
-      this.promoting = false;
+      if (this.mounted && seq === this.promoteSeq) {
+        this.promoting = false;
+      }
     }
   }
 
