@@ -30,7 +30,7 @@ internal data class InboxPendingReply(
     val error: String? = null,
     /** The server's copy has been seen in a chat window: the entry stays only as the receipt for dedupe (#4687). */
     val seen: Boolean = false,
-    /** The item's manager captured when it was queued. Older entries may lack a stamp. */
+    /** The item's manager, or the one a chat was written to as, captured when it was queued. Older entries may lack a stamp. */
     val manager: String? = null,
 ) {
     // A mail target change is a definite refusal: nothing was sent and it needs a new identifier.

@@ -1329,8 +1329,7 @@ cache-restore policy without a cache migration or data deletion.
 
 In memory, `LarkInboxRepository` keeps the windows on screen and the last four closed ones. `RealInboxRepository` has a copy of
 the messages of the last eight chats opened (`acceptLarkWindow`, `trimWindows`), for Hand to AI and for the manager a chat was
-opened as; a chat with a reply still to send keeps its copy until the reply is out, and one with a refused reply for as long
-as the outbox holds it.
+opened as. A reply to a chat records that manager in the outbox as it is queued, so its retry does not need the copy.
 
 Inbox/assistant JSON requests stream into the decoder on `Dispatchers.IO`, without first retaining a complete byte array and string. A process-wide permit covers request through decoding, so simultaneous repositories and pairing scopes cannot accumulate buffered responses while waiting to parse. Waiting callers are cancellable; decoding checks both coroutine cancellation and the current pairing before reading chunks and before returning a result.
 
