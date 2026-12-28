@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { lazyPage } from "../../lib/lazy-page";
@@ -36,7 +36,16 @@ export function DirectionDetail({ id, manager: named, onToggleSidebar, backRoute
   const directionTree = useDirectionTree();
   const showFiledSessions = useDirectionSessionsOn();
   const directionOutlineOn = useDirectionOutlineLab();
-  const [filedDetail, setFiledDetail] = useState<DirectionDetailRead | null>(null);
+  const scope = `${id}\0${manager ?? ""}`;
+  const [filedDetailState, setFiledDetailState] = useState<{ scope: string; detail: DirectionDetailRead } | null>(null);
+  const filedDetail = filedDetailState?.scope === scope ? filedDetailState.detail : null;
+  useEffect(() => {
+    setFiledDetailState((prev) => (prev?.scope === scope ? prev : null));
+  }, [scope]);
+  const handleFiledDetailLoaded = useCallback(
+    (detail: DirectionDetailRead) => setFiledDetailState({ scope, detail }),
+    [scope],
+  );
   const directions = useExternalRead(useCallback((signal: AbortSignal) => readExternalDirections(manager, signal), [manager]));
   const direction = directions.data?.find((entry) => entry.id === id);
   const treeNode = useMemo(() => directionTree?.directions.find((d) => d.id === id && !d.secretary), [directionTree, id]);
@@ -122,7 +131,7 @@ export function DirectionDetail({ id, manager: named, onToggleSidebar, backRoute
         )}
         {showFiledSessions && (
           <Suspense fallback={null}>
-            <DirectionFiledSessionsCard id={id} manager={manager} onDetailLoaded={setFiledDetail} />
+            <DirectionFiledSessionsCard id={id} manager={manager} onDetailLoaded={handleFiledDetailLoaded} />
           </Suspense>
         )}
         {directions.loading && <Loading />}

@@ -181,4 +181,34 @@ describe("Direction detail", () => {
       tasks.map((task) => task.title),
     );
   });
+
+  it("clears the previous direction's filed detail title when navigating to another direction", async () => {
+    let resolveBeta!: (value: unknown) => void;
+    apiMock.mockImplementation((path) => {
+      if (path === "/assistant/leaders") return Promise.resolve({ leaders: [] });
+      if (path === "/assistant/directions/dir_alpha") {
+        return Promise.resolve({ id: "dir_alpha", name: "Alpha Initiative", sessions: [] });
+      }
+      if (path === "/assistant/directions/dir_beta") {
+        return new Promise((resolve) => {
+          resolveBeta = resolve;
+        });
+      }
+      return Promise.resolve({});
+    });
+    seed({ features: ["direction_sessions"], todos: [], assistant: { machine_id: "m1", main: "main", conversations: [] } });
+
+    await act(async () => root.render(<DirectionDetail id="dir_alpha" />));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await flush();
+    expect(host.querySelector("h1")?.textContent).toBe("Alpha Initiative");
+
+    await act(async () => root.render(<DirectionDetail id="dir_beta" />));
+    await flush();
+    expect(host.querySelector("h1")?.textContent).toBe(t("external-sources.direction_details"));
+
+    resolveBeta({ id: "dir_beta", name: "Beta Launch", sessions: [] });
+    await flush();
+    expect(host.querySelector("h1")?.textContent).toBe("Beta Launch");
+  });
 });

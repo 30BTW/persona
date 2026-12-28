@@ -2,7 +2,7 @@
 // displays first 5 sessions + "Show all N", standing wording, source badge, and deep links (read-only after manual direction filing retirement).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
-import { ApiError, errorText } from "../../lib/api";
+import { ApiError, credentialOwner, errorText } from "../../lib/api";
 import {
   filedSessionRoute,
   filedSessionStanding,
@@ -93,6 +93,7 @@ export function DirectionFiledSessionsCard({
     const ac = new AbortController();
     abortRef.current = ac;
     const seq = ++seqRef.current;
+    const owner = credentialOwner();
     setLoading(true);
     setError(undefined);
     setGone(false);
@@ -101,14 +102,14 @@ export function DirectionFiledSessionsCard({
       : readDirectionDetail(id, { signal: ac.signal, headers });
     reader.then(
       (res) => {
-        if (seq !== seqRef.current) return;
+        if (ac.signal.aborted || seq !== seqRef.current || credentialOwner() !== owner) return;
         setDetail(res);
         setLoading(false);
         setError(undefined);
         onDetailLoadedRef.current?.(res);
       },
       (err: unknown) => {
-        if (ac.signal.aborted || seq !== seqRef.current) return;
+        if (ac.signal.aborted || seq !== seqRef.current || credentialOwner() !== owner) return;
         setLoading(false);
         if (err instanceof ApiError && err.status === 404 && err.code === "direction_not_found") {
           setGone(true);
@@ -129,6 +130,7 @@ export function DirectionFiledSessionsCard({
     setCollapsed(false);
     load();
     return () => {
+      seqRef.current += 1;
       abortRef.current?.abort();
     };
   }, [load]);
