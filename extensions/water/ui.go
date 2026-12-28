@@ -48,6 +48,9 @@ func (a *app) lowDistraction(ctx context.Context) *bool {
 }
 
 func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
+	if r == nil {
+		return nil, fmt.Errorf("missing UI request")
+	}
 	ln := a.lowDistraction(ctx)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -201,6 +204,9 @@ func progressToast(c config, s state, now time.Time) string {
 }
 
 func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
+	if r == nil {
+		return nil, fmt.Errorf("missing UI request")
+	}
 	ln := a.lowDistraction(ctx)
 	a.mu.Lock()
 	defer a.mu.Unlock()
