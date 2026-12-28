@@ -52,11 +52,39 @@ func (a *app) snapshot() (*client, string, hubNotifier, *writeStore, uint64) {
 	return a.client, a.workspace, a.hub, a.receipts, a.gen
 }
 
+func (a *app) install(cli *client, workspace string, hub *ext.Hub, receipts *writeStore) {
+	if a == nil {
+		return
+	}
+	if cli == nil {
+		cli = newClient("", "")
+	}
+	if receipts == nil {
+		receipts = newWriteStore("")
+	}
+	a.mu.Lock()
+	prev := a.client
+	a.gen++
+	a.client = cli
+	a.workspace = workspace
+	a.hub = toHubNotifier(hub)
+	a.receipts = receipts
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	if prev != nil && prev != cli && prev.http != nil {
+		prev.http.CloseIdleConnections()
+	}
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
 	if a == nil {
 		return nil, errors.New("missing application state")
 	}
+	clearState := func() {
+		a.install(newClient("", ""), "", nil, newWriteStore(""))
+	}
 	if in == nil {
+		clearState()
 		return nil, errors.New("missing initialization parameters")
 	}
 	var cfg struct {
@@ -65,31 +93,28 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	}
 	if rawCfg := bytes.TrimSpace(in.InitializeParams.Config); len(rawCfg) > 0 && !bytes.Equal(rawCfg, []byte("null")) {
 		if err := checkStrictJSONObject(rawCfg, maxArgsBytes, true, false); err != nil {
+			clearState()
 			return nil, errors.New("invalid Plane configuration JSON")
 		}
 	}
 	if err := in.Config(&cfg); err != nil {
+		clearState()
 		return nil, err
 	}
 	apiKey, err := parseAPIKey(in.Secrets["api_key"])
 	if err != nil {
+		clearState()
 		return nil, err
 	}
 	rawURL := strings.TrimSpace(cfg.InstanceURL)
 	if rawURL != "" {
 		if _, err := instanceURL(rawURL); err != nil {
+			clearState()
 			return nil, err
 		}
 	}
 	if apiKey == "" && strings.TrimSpace(cfg.WorkspaceSlug) == "" {
-		a.mu.Lock()
-		a.gen++
-		a.client = newClient("", "")
-		a.workspace = ""
-		a.hub = toHubNotifier(hub)
-		a.receipts = newWriteStore("")
-		a.lastOK, a.lastErr = time.Time{}, nil
-		a.mu.Unlock()
+		a.install(newClient("", ""), "", hub, newWriteStore(""))
 		return nil, nil
 	}
 	if rawURL == "" {
@@ -97,23 +122,19 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	}
 	base, err := instanceURL(rawURL)
 	if err != nil {
+		clearState()
 		return nil, err
 	}
 	if err := validSlug(cfg.WorkspaceSlug); err != nil {
+		clearState()
 		return nil, err
 	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
+		clearState()
 		return nil, err
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.gen++
-	a.client = newClient(base, apiKey)
-	a.workspace = cfg.WorkspaceSlug
-	a.hub = toHubNotifier(hub)
-	a.receipts = store
-	a.lastOK, a.lastErr = time.Time{}, nil
+	a.install(newClient(base, apiKey), cfg.WorkspaceSlug, hub, store)
 	return nil, nil
 }
 
