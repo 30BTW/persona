@@ -153,10 +153,10 @@ export interface CoreTaskWorking {
  * What a needs_you task asks of the owner (#38669), the kinds of the To-dos view's asks (todo-view.schema.json
  * OwnerAskKind). The task's own asks: decision, verify (check the result), retry (a start that failed), signin,
  * steps_proposed, duplicate. Its Agent's asks: question, plan (approve its plan), tool (approve a tool), secret,
- * form. A kind the manager does not know leaves needs out.
+ * form, terminal (it waits in its terminal). A kind the manager does not know leaves needs out.
  */
-export type CoreTaskNeedsKind = "decision" | "verify" | "retry" | "signin" | "steps_proposed" | "duplicate" | "question" | "plan" | "tool" | "secret" | "form";
-export const CORE_TASK_NEEDS_KINDS: readonly CoreTaskNeedsKind[] = ["decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form"];
+export type CoreTaskNeedsKind = "decision" | "verify" | "retry" | "signin" | "steps_proposed" | "duplicate" | "question" | "plan" | "tool" | "secret" | "form" | "terminal";
+export const CORE_TASK_NEEDS_KINDS: readonly CoreTaskNeedsKind[] = ["decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form", "terminal"];
 
 /** A CoreTaskNeedsKind this app does not know, kept as it came. */
 export interface UnknownCoreTaskNeedsKind {

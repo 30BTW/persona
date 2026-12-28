@@ -235,8 +235,8 @@ data class CoreTaskWorking(
  * What a needs_you task asks of the owner (#38669), the kinds of the To-dos view's asks (todo-view.schema.json
  * OwnerAskKind). The task's own asks: decision, verify (check the result), retry (a start that failed), signin,
  * steps_proposed, duplicate. Its Agent's asks: question, plan (approve its plan), tool (approve a tool), secret,
- * form. A kind the manager does not know leaves needs out. A value this app does not know decodes to Unknown with the
- * raw value, and encodes back as it came.
+ * form, terminal (it waits in its terminal). A kind the manager does not know leaves needs out. A value this app does
+ * not know decodes to Unknown with the raw value, and encodes back as it came.
  */
 @Serializable(with = CoreTaskNeedsKindSerializer::class)
 sealed interface CoreTaskNeedsKind {
@@ -253,12 +253,13 @@ sealed interface CoreTaskNeedsKind {
     data object Tool : CoreTaskNeedsKind { override val raw: String = "tool" }
     data object Secret : CoreTaskNeedsKind { override val raw: String = "secret" }
     data object Form : CoreTaskNeedsKind { override val raw: String = "form" }
+    data object Terminal : CoreTaskNeedsKind { override val raw: String = "terminal" }
 
     /** A value this app does not know, kept as it came. */
     data class Unknown(override val raw: String) : CoreTaskNeedsKind
 
     companion object {
-        val ALL: List<CoreTaskNeedsKind> = listOf(CoreTaskNeedsKind.Decision, CoreTaskNeedsKind.Verify, CoreTaskNeedsKind.Retry, CoreTaskNeedsKind.Signin, CoreTaskNeedsKind.StepsProposed, CoreTaskNeedsKind.Duplicate, CoreTaskNeedsKind.Question, CoreTaskNeedsKind.Plan, CoreTaskNeedsKind.Tool, CoreTaskNeedsKind.Secret, CoreTaskNeedsKind.Form)
+        val ALL: List<CoreTaskNeedsKind> = listOf(CoreTaskNeedsKind.Decision, CoreTaskNeedsKind.Verify, CoreTaskNeedsKind.Retry, CoreTaskNeedsKind.Signin, CoreTaskNeedsKind.StepsProposed, CoreTaskNeedsKind.Duplicate, CoreTaskNeedsKind.Question, CoreTaskNeedsKind.Plan, CoreTaskNeedsKind.Tool, CoreTaskNeedsKind.Secret, CoreTaskNeedsKind.Form, CoreTaskNeedsKind.Terminal)
 
         fun of(raw: String): CoreTaskNeedsKind = when (raw) {
             "decision" -> CoreTaskNeedsKind.Decision
@@ -272,6 +273,7 @@ sealed interface CoreTaskNeedsKind {
             "tool" -> CoreTaskNeedsKind.Tool
             "secret" -> CoreTaskNeedsKind.Secret
             "form" -> CoreTaskNeedsKind.Form
+            "terminal" -> CoreTaskNeedsKind.Terminal
             else -> CoreTaskNeedsKind.Unknown(raw)
         }
     }

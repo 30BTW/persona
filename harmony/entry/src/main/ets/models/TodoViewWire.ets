@@ -169,11 +169,12 @@ export interface TodoRunRef {
 
 /**
  * What an ask wants from the owner. The to-do's own asks: decision, verify (Check the result), retry (a start that
- * failed), signin, steps_proposed, duplicate. A run's asks: question, plan, tool (an approval), secret, form. Open: a
- * newer hub may send other values.
+ * failed), signin, steps_proposed, duplicate. A run's asks: question, plan, tool (an approval), secret, form,
+ * terminal (it waits, no card can be answered here and it did not say what it asks: its terminal does). Open: a newer
+ * hub may send other values.
  */
 export type OwnerAskKind = string;
-export const OWNER_ASK_KINDS: readonly string[] = ["decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form"];
+export const OWNER_ASK_KINDS: readonly string[] = ["decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form", "terminal"];
 
 /**
  * Where the ask's full card lives (proposal 3.7): todo, on the to-do's page under its state line; run, at the foot of

@@ -55,10 +55,18 @@ type run struct {
 	orphaned bool
 	kind     runKind
 	card     *proto.Interaction
+	carded   bool // the hub holds a card of this run, also one that card does not name
 }
 
 // noSession is the session of a run the hub does not list: the zero session, never written.
 var noSession proto.Session
+
+// waitsInTerminal says whether what the run waits for can only be answered in its terminal: the hub holds no card of it, its
+// reply asked nothing, a message would not start it, and there is a terminal to go to.
+func (r run) waitsInTerminal() bool {
+	return !r.carded && r.card == nil && r.s.Asks == "" && !r.s.AwaitingFirstMessage &&
+		r.s.PaneID != "" && (r.s.Capabilities == nil || r.s.Capabilities.Terminal)
+}
 
 // title is the run's title as the session list has it, else as the link recorded it.
 func (r run) title() string {
@@ -151,6 +159,7 @@ func activeRuns(f *Facts, now time.Time) []run {
 		if linked == nil && r.found && (r.s.Archived || r.s.IsDeleted()) {
 			continue
 		}
+		r.carded = slices.ContainsFunc(f.Interactions, func(c proto.Interaction) bool { return cardForRun(&c, a) })
 		if f.Canonical != nil {
 			if f.Canonical.ExecutionState == "waiting_agent_input" {
 				for i := range f.Interactions {

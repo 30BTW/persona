@@ -313,7 +313,7 @@ public nonisolated struct CoreTaskWorking: Codable, Hashable, Sendable {
 /// What a needs_you task asks of the owner (#38669), the kinds of the To-dos view's asks (todo-view.schema.json
 /// OwnerAskKind). The task's own asks: decision, verify (check the result), retry (a start that failed), signin,
 /// steps_proposed, duplicate. Its Agent's asks: question, plan (approve its plan), tool (approve a tool), secret,
-/// form. A kind the manager does not know leaves needs out.
+/// form, terminal (it waits in its terminal). A kind the manager does not know leaves needs out.
 /// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
 public nonisolated enum CoreTaskNeedsKind: Codable, Hashable, Sendable {
     case decision
@@ -327,10 +327,11 @@ public nonisolated enum CoreTaskNeedsKind: Codable, Hashable, Sendable {
     case tool
     case secret
     case form
+    case terminal
     /// A value this app does not know, kept as it came.
     case unknown(String)
 
-    public static let all: [CoreTaskNeedsKind] = [.decision, .verify, .retry, .signin, .stepsProposed, .duplicate, .question, .plan, .tool, .secret, .form]
+    public static let all: [CoreTaskNeedsKind] = [.decision, .verify, .retry, .signin, .stepsProposed, .duplicate, .question, .plan, .tool, .secret, .form, .terminal]
 
     public init(rawValue: String) {
         switch rawValue {
@@ -345,6 +346,7 @@ public nonisolated enum CoreTaskNeedsKind: Codable, Hashable, Sendable {
         case "tool": self = .tool
         case "secret": self = .secret
         case "form": self = .form
+        case "terminal": self = .terminal
         default: self = .unknown(rawValue)
         }
     }
@@ -362,6 +364,7 @@ public nonisolated enum CoreTaskNeedsKind: Codable, Hashable, Sendable {
         case .tool: "tool"
         case .secret: "secret"
         case .form: "form"
+        case .terminal: "terminal"
         case .unknown(let raw): raw
         }
     }

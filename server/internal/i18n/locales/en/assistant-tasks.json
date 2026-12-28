@@ -52,6 +52,7 @@
   "draft_decision_undo": "Undo the decision not to handle this draft; return it to pending without sending a reply.",
   "plan_waiting": "{n} things are waiting for you to start",
   "plan_waiting_single": "Something is waiting for you to start",
+  "codex_plan_waits": "Codex has a plan for “{task}”. Only you can approve it: open the Agent of this task in Persona.",
   "worker_plan_covered": "This work is in progress or awaiting review. View the original task.",
   "worker_plan_rejected": "This assignment did not pass the checks. Ask the leader to dispatch it again.",
   "automatic_start_overlap": "This work overlaps an existing task. Ask Persona to continue that task or explain what should run separately.",

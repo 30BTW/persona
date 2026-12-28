@@ -81,8 +81,8 @@
       "type": "string",
       "x-enum": "closed",
       "x-unknown": "count",
-      "enum": ["decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form"],
-      "description": "What a needs_you task asks of the owner (#38669), the kinds of the To-dos view's asks (todo-view.schema.json OwnerAskKind). The task's own asks: decision, verify (check the result), retry (a start that failed), signin, steps_proposed, duplicate. Its Agent's asks: question, plan (approve its plan), tool (approve a tool), secret, form. A kind the manager does not know leaves needs out."
+      "enum": ["decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form", "terminal"],
+      "description": "What a needs_you task asks of the owner (#38669), the kinds of the To-dos view's asks (todo-view.schema.json OwnerAskKind). The task's own asks: decision, verify (check the result), retry (a start that failed), signin, steps_proposed, duplicate. Its Agent's asks: question, plan (approve its plan), tool (approve a tool), secret, form, terminal (it waits in its terminal). A kind the manager does not know leaves needs out."
     },
     "CoreTaskNeeds": {
       "type": "object",

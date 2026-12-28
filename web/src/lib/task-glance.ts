@@ -142,7 +142,7 @@ export function glanceProgress(sup: Supervision | undefined, lead: Session | und
 /** Whether an ask has words of its own. One this build does not know, or that the card says as another state, reads as
  *  the owner being needed. A plain table, so the wire's own lists stay out of the first screen. */
 const WORDED: Readonly<Record<CoreTaskNeedsKind, boolean>> = {
-  question: true, plan: true, tool: true, secret: true, form: true, decision: true, signin: true, steps_proposed: true, duplicate: true, verify: false, retry: false,
+  question: true, plan: true, tool: true, secret: true, form: true, terminal: true, decision: true, signin: true, steps_proposed: true, duplicate: true, verify: false, retry: false,
 };
 
 const needsWords = (ask: GlanceAsk) => ask && WORDED[ask]

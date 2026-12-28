@@ -185,9 +185,9 @@ func DelegateRedLine(texts ...string) bool {
 // DelegateBlockedInteraction enforces hard P0 exclusions before any delegation attempt:
 // web_publish confirmation cards, IxPermission/IxPlan/IxScreen, structured forms (Fields),
 // secrets/private/outward/owner proposals, irreversible/visible_to_others, owner_action,
-// send-as-user, and credential prompts.
+// send-as-user, credential prompts, and a shared Codex's cards, whose node takes the owner's answer only.
 func DelegateBlockedInteraction(ix proto.Interaction) bool {
-	if ix.ToolName == assistantwire.ArtifactToolName {
+	if ix.ToolName == assistantwire.ArtifactToolName || CodexObserverCard(ix) {
 		return true
 	}
 	if ix.Kind != proto.IxQuestion || len(ix.Questions) == 0 || len(ix.Fields) > 0 {

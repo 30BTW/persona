@@ -24,6 +24,7 @@
   "needs_decision": "Needs you: make a decision",
   "needs_signin": "Needs you: sign in again",
   "needs_steps_proposed": "Needs you: confirm the steps",
+  "needs_terminal": "Needs you: approve or answer in its terminal",
   "needs_duplicate": "Needs you: is it a duplicate?",
   "asked": "asked {when}",
   "verify": "Ready for you to check",

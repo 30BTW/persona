@@ -2256,7 +2256,7 @@ func (s *Service) setAgentCardsToOwner(ctx context.Context, v json.RawMessage) (
 // The older switch is kept in step (scope == off) for older readers and downgrades.
 func (s *Service) setAgentCardSupervision(ctx context.Context, v json.RawMessage) (*ownChange, error) {
 	var scope string
-	if err := json.Unmarshal(v, &scope); err != nil || !slices.Contains(agentCardSupervisionScopes, scope) {
+	if err := json.Unmarshal(v, &scope); err != nil || !slices.Contains(cardpolicy.SupervisionScopes(), scope) {
 		return nil, errors.New("value must be off, main_only, supervised or all")
 	}
 	before := s.agentCardSupervision(ctx)

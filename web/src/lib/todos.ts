@@ -764,9 +764,9 @@ export function todoSupervisorLabel(todo: Todo, status: TodoStatus, lookup?: Ses
   return held ? t("lib-todos.supervisor_processing") : undefined;
 }
 
-/** The Agent's own asks among a Core summary's `needs` kinds (a question, its plan, a tool, a secret, a form): the
+/** The Agent's own asks among a Core summary's `needs` kinds (a question, its plan, a tool, a secret, a form, its terminal): the
  *  To-dos page's agent_asks; the others are the task's asks of the owner, which its supervision or ask say. */
-const AGENT_ASK_KINDS: ReadonlySet<string> = new Set(["question", "plan", "tool", "secret", "form"]);
+const AGENT_ASK_KINDS: ReadonlySet<string> = new Set(["question", "plan", "tool", "secret", "form", "terminal"]);
 
 /** The waits of a Core summary row, in the To-dos wait's words, that come from an Agent's run (coreWaitToTodoWait). */
 const AGENT_RUN_WAITS: ReadonlySet<string> = new Set(["external_event", "agent"]);

@@ -277,7 +277,8 @@ type TodoRunRef struct {
 
 // OwnerAskKind: what an ask wants from the owner. The to-do's own asks: decision, verify (Check the result), retry (a
 // start that failed), signin, steps_proposed, duplicate. A run's asks: question, plan, tool (an approval), secret,
-// form. Open: a newer hub may send other values.
+// form, terminal (it waits, no card can be answered here and it did not say what it asks: its terminal does). Open: a
+// newer hub may send other values.
 const (
 	OwnerAskKindDecision      = "decision"
 	OwnerAskKindVerify        = "verify"
@@ -290,10 +291,11 @@ const (
 	OwnerAskKindTool          = "tool"
 	OwnerAskKindSecret        = "secret"
 	OwnerAskKindForm          = "form"
+	OwnerAskKindTerminal      = "terminal"
 )
 
 // OwnerAskKinds are the values of OwnerAskKind, in order.
-var OwnerAskKinds = []string{"decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form"}
+var OwnerAskKinds = []string{"decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form", "terminal"}
 
 // OwnerAskHome: where the ask's full card lives (proposal 3.7): todo, on the to-do's page under its state line; run,
 // at the foot of the run's session. Every other place that shows the ask is a door to that home.

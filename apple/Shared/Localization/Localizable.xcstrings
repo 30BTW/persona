@@ -34145,6 +34145,29 @@
       },
       "extractionState": "manual"
     },
+    "Answer in its terminal [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answer in its terminal"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末で対応"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "到它的终端里处理"
+          }
+        }
+      }
+    },
     "Answer question [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {

@@ -347,7 +347,7 @@ func (s *Service) quietNoticeRefused(ctx context.Context, msg relayMsg) {
 		if ix.Kind == proto.IxPermission && s.handNonOwnerCard(ix) {
 			return
 		}
-		if !s.muted(ix.MachineID, ix.SessionID) {
+		if !s.pushQuietPlan(s.withTask(ix)) && !s.muted(ix.MachineID, ix.SessionID) {
 			if esc, wasEsc := s.escalatedCardOf(ctx, ix); wasEsc {
 				if esc.inApp {
 					return

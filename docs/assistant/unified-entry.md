@@ -1722,7 +1722,7 @@ card"): the scope never sends them straight to the owner. Without configured lea
 goes to its to-do's supervisor. A space's conversation is told by its directory (`tracks/<slug>`), as its node lists it.
 
 For shared Codex app-server approvals, the owner decides when the node reports no native parent, including on
-directly dispatched tasks. The session's read-only restrictions still apply before a card is raised.
+directly dispatched tasks. Its questions, forms and plans are always the owner's: the node passes on no other answer. The session's read-only restrictions still apply before a card is raised.
 
 A native Codex child thread can use its dispatched ancestor's card route even when the child has no direct to-do
 link. Persona uses the node's same-machine parent identity, including a parent the inventory identifies by its

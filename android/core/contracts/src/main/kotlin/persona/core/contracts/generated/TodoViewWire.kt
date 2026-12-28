@@ -394,8 +394,9 @@ data class TodoRunRef(
 
 /**
  * What an ask wants from the owner. The to-do's own asks: decision, verify (Check the result), retry (a start that
- * failed), signin, steps_proposed, duplicate. A run's asks: question, plan, tool (an approval), secret, form. Open: a
- * newer hub may send other values.
+ * failed), signin, steps_proposed, duplicate. A run's asks: question, plan, tool (an approval), secret, form,
+ * terminal (it waits, no card can be answered here and it did not say what it asks: its terminal does). Open: a newer
+ * hub may send other values.
  */
 object OwnerAskKind {
     const val DECISION = "decision"
@@ -409,7 +410,8 @@ object OwnerAskKind {
     const val TOOL = "tool"
     const val SECRET = "secret"
     const val FORM = "form"
-    val ALL = listOf("decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form")
+    const val TERMINAL = "terminal"
+    val ALL = listOf("decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form", "terminal")
 }
 
 /**

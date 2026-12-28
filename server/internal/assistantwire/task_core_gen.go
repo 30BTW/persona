@@ -176,7 +176,7 @@ type CoreTaskWorking struct {
 // CoreTaskNeedsKind: what a needs_you task asks of the owner (#38669), the kinds of the To-dos view's asks
 // (todo-view.schema.json OwnerAskKind). The task's own asks: decision, verify (check the result), retry (a start that
 // failed), signin, steps_proposed, duplicate. Its Agent's asks: question, plan (approve its plan), tool (approve a
-// tool), secret, form. A kind the manager does not know leaves needs out.
+// tool), secret, form, terminal (it waits in its terminal). A kind the manager does not know leaves needs out.
 // A value this side does not know keeps its raw string and is not Valid.
 type CoreTaskNeedsKind string
 
@@ -192,15 +192,16 @@ const (
 	CoreTaskNeedsKindTool          CoreTaskNeedsKind = "tool"
 	CoreTaskNeedsKindSecret        CoreTaskNeedsKind = "secret"
 	CoreTaskNeedsKindForm          CoreTaskNeedsKind = "form"
+	CoreTaskNeedsKindTerminal      CoreTaskNeedsKind = "terminal"
 )
 
 // CoreTaskNeedsKinds are the values of CoreTaskNeedsKind, in order.
-var CoreTaskNeedsKinds = []CoreTaskNeedsKind{CoreTaskNeedsKindDecision, CoreTaskNeedsKindVerify, CoreTaskNeedsKindRetry, CoreTaskNeedsKindSignin, CoreTaskNeedsKindStepsProposed, CoreTaskNeedsKindDuplicate, CoreTaskNeedsKindQuestion, CoreTaskNeedsKindPlan, CoreTaskNeedsKindTool, CoreTaskNeedsKindSecret, CoreTaskNeedsKindForm}
+var CoreTaskNeedsKinds = []CoreTaskNeedsKind{CoreTaskNeedsKindDecision, CoreTaskNeedsKindVerify, CoreTaskNeedsKindRetry, CoreTaskNeedsKindSignin, CoreTaskNeedsKindStepsProposed, CoreTaskNeedsKindDuplicate, CoreTaskNeedsKindQuestion, CoreTaskNeedsKindPlan, CoreTaskNeedsKindTool, CoreTaskNeedsKindSecret, CoreTaskNeedsKindForm, CoreTaskNeedsKindTerminal}
 
 // Valid reports whether v is one of CoreTaskNeedsKinds.
 func (v CoreTaskNeedsKind) Valid() bool {
 	switch v {
-	case CoreTaskNeedsKindDecision, CoreTaskNeedsKindVerify, CoreTaskNeedsKindRetry, CoreTaskNeedsKindSignin, CoreTaskNeedsKindStepsProposed, CoreTaskNeedsKindDuplicate, CoreTaskNeedsKindQuestion, CoreTaskNeedsKindPlan, CoreTaskNeedsKindTool, CoreTaskNeedsKindSecret, CoreTaskNeedsKindForm:
+	case CoreTaskNeedsKindDecision, CoreTaskNeedsKindVerify, CoreTaskNeedsKindRetry, CoreTaskNeedsKindSignin, CoreTaskNeedsKindStepsProposed, CoreTaskNeedsKindDuplicate, CoreTaskNeedsKindQuestion, CoreTaskNeedsKindPlan, CoreTaskNeedsKindTool, CoreTaskNeedsKindSecret, CoreTaskNeedsKindForm, CoreTaskNeedsKindTerminal:
 		return true
 	}
 	return false

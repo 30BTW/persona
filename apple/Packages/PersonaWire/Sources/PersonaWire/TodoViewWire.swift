@@ -462,8 +462,9 @@ public nonisolated struct TodoRunRef: Codable, Hashable, Sendable {
 }
 
 /// What an ask wants from the owner. The to-do's own asks: decision, verify (Check the result), retry (a start that
-/// failed), signin, steps_proposed, duplicate. A run's asks: question, plan, tool (an approval), secret, form. Open:
-/// a newer hub may send other values.
+/// failed), signin, steps_proposed, duplicate. A run's asks: question, plan, tool (an approval), secret, form,
+/// terminal (it waits, no card can be answered here and it did not say what it asks: its terminal does). Open: a
+/// newer hub may send other values.
 public nonisolated enum OwnerAskKind {
     public static let decision = "decision"
     public static let verify = "verify"
@@ -476,7 +477,8 @@ public nonisolated enum OwnerAskKind {
     public static let tool = "tool"
     public static let secret = "secret"
     public static let form = "form"
-    public static let all = ["decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form"]
+    public static let terminal = "terminal"
+    public static let all = ["decision", "verify", "retry", "signin", "steps_proposed", "duplicate", "question", "plan", "tool", "secret", "form", "terminal"]
 }
 
 /// Where the ask's full card lives (proposal 3.7): todo, on the to-do's page under its state line; run, at the foot

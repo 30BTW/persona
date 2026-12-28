@@ -473,10 +473,27 @@ func (s *Service) tell(ix proto.Interaction) {
 	}
 	if s.quietSession(ix.MachineID, ix.SessionID) {
 		// A quiet task's question is no push, bot card or channel message: the main conversation is told (#1731).
-		go s.InteractionRaised(context.Background(), InteractionRaised{Interaction: ix})
+		go func() {
+			s.InteractionRaised(context.Background(), InteractionRaised{Interaction: ix})
+			s.pushQuietPlan(ix)
+		}()
 		return
 	}
 	s.tellUser(ix, true)
+}
+
+// pushQuietPlan is the one push of a quiet task's card, a plan that only the owner can answer (cardpolicy.PlanRings), and says whether ix is
+// one. It names the main conversation: the apps show no push about a quiet task's Agent, and a reply to one would take the plan back.
+func (s *Service) pushQuietPlan(ix proto.Interaction) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	title, body, ok := cardpolicy.QuietPlan(s.lang(ctx), ix)
+	_, hushed := s.cardBurstTracker().ShouldSuppressNotification(ix.ID)
+	if _, waits := s.pendingUnroutedIx(ix.ID); ok && waits && !hushed && !s.muted(ix.MachineID, ix.SessionID) {
+		machine, main := s.mainChat(ctx)
+		s.push(withCard(ctx, cardAgentCardsToOwner), Notification{CardID: ix.ID, ForCard: true, DeviceID: machine, SessionID: main, Subtitle: s.machineName(ix.MachineID), Title: title, Body: body})
+	}
+	return ok
 }
 
 // tellApps makes card ix the user's on the apps (pending.told), named with its task; the card as told.
@@ -800,8 +817,8 @@ func (s *Service) nodeInteraction(ctx context.Context, ix proto.Interaction) (pr
 			return r, nil
 		}
 	}
-	if screencard.NativePermission(ix) && func() bool { parent, _ := s.nativeCodexRoute(ctx, ix); return parent == "" }() {
-		return s.waitInteraction(ctx, ix) // The observer cannot apply an autonomous or remembered answer.
+	if cardpolicy.CodexObserverCard(ix) {
+		return s.waitInteraction(ctx, ix) // The observer cannot apply an autonomous or remembered answer, a child's neither.
 	}
 	if r, ok := s.tryAutonomousAgentCard(ctx, ix, confirms); ok {
 		return r, nil
@@ -1715,6 +1732,10 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 		// A custody-chain denial can bypass routing. Reject it before claiming an owner-only observer request.
 		if cur != nil && r.AnsweredBy == proto.AnsweredByAssistant && (cur.handedToOwner || cur.nativeCodex == nil && screencard.NativePermission(cur.ix) || expected != nil && expected.supervisorDecision && cur.nativeCodex != nil && !r.ValidSupervisorPermissionDecision(cur.nativeCodex.declineOkay)) {
 			earlyErr = errCardHandedToOwner
+			return
+		}
+		if cur != nil && r.AnsweredBy == proto.AnsweredByAssistant && !r.Dismiss && cur.ix.Kind != proto.IxPermission && cardpolicy.CodexObserverCard(cur.ix) {
+			earlyErr = cardpolicy.ErrOnlyTheirAnswer
 			return
 		}
 		if cur != nil && cur.prepared != nil {
