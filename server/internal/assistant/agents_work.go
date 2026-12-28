@@ -546,7 +546,7 @@ func (s *Service) loadWork(ctx context.Context) bool {
 			forgot = append(forgot, e)
 			continue
 		}
-		if c, ok := v.session(e.MachineID, e.SessionID); ok {
+		if c, ok := agentdelivery.RetrySession(e, v.session); ok {
 			if retired, recovered := retiredRetry(c, e); recovered {
 				rows[i] = retired
 				forgot = append(forgot, retired)
