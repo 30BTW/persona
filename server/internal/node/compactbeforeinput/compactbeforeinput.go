@@ -293,25 +293,27 @@ func RunIdle(ctx context.Context, g Gate, id string, in IdleInput) error {
 		c.ContextTokens < 10000 || c.ContextTokens > 10000000 || in.source == nil || v.agent != "claude" {
 		return nil
 	}
-	busy, compacting, tokens := v.busy, v.compacting, v.contextTokens
-	if busy && !compacting {
+	compacting := v.hasCompaction()
+	if v.turnBusy() && !compacting {
 		return nil
 	}
-	if tokens > 0 {
-		g.RecordIdleContext(id, tokens)
+	if v.contextTokens > 0 {
+		g.RecordIdleContext(id, v.contextTokens)
 	}
-	if !compacting {
-		now := time.Now().UTC()
-		if !g.ClaimIdleAttempt(id, c, now) {
-			return nil
-		}
-		if err := g.StartCompaction(ctx, now, "auto"); err != nil {
-			return err
-		}
-		g.Logf("assistant %s: compacting before unattended delivery", g.ShortID(id))
-	} else {
+	if compacting {
 		return g.Refusal(assistantwire.CodeConversationCompacting, i18n.T(i18n.From(ctx), "assistant-start.compacting"), nil)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	if !g.ClaimIdleAttempt(id, c, now) {
+		return nil
+	}
+	if err := g.StartCompaction(ctx, now, "auto"); err != nil {
+		return err
+	}
+	g.Logf("assistant %s: compacting before unattended delivery", g.ShortID(id))
 
 	tick := time.NewTicker(PollInterval)
 	defer tick.Stop()
