@@ -2,7 +2,7 @@ import { isAppLink } from "../../lib/compatibility";
 // "Linked hubs" (under "Advanced"): other hubs this one links with (docs/archive/operations/plan-hub-mesh.md 2.7) and which of the group is the center
 // (docs/archive/operations/plan-hub-center.md 2). Most people never need it: one hub, the node service on every other computer. A hub
 // without the API answers 501 not_implemented and this page says so.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
 import { ago } from "../../lib/format";
@@ -136,16 +136,29 @@ export function Peers() {
 function PeerRow({ p, onGone }: { p: Peer; onGone: () => void }) {
   const st = peerStatus(p);
   const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
+  const busyRef = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      busyRef.current = false;
+    };
+  }, []);
   const drop = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       await adminApi(`/peers/${encodeURIComponent(p.hub_id)}`, "DELETE");
+      if (!mounted.current) return;
       toast(t("admin-pages-peers.disconnected"), "ok");
       onGone();
     } catch (e) {
-      toast(errorText(e), "error");
+      if (mounted.current) toast(errorText(e), "error");
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
     }
   };
   return (
@@ -228,31 +241,49 @@ function SetCenter({ mesh, target, onClose, onDone }: { mesh: MeshView; target: 
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const epoch = useRef(0);
+  const busyRef = useRef(false);
+  const targetId = target?.hub_id;
   useEffect(() => {
-    if (!target) return;
-    setOffline(!mesh.center.online);
-    setError("");
+    epoch.current++;
+    busyRef.current = false;
+    setBusy(false);
+    if (target) {
+      setOffline(!mesh.center.online);
+      setError("");
+    }
+    return () => {
+      epoch.current++;
+      busyRef.current = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target]);
+  }, [targetId]);
   const old = centerName(mesh);
   // Each sentence has a form for this hub and one for a named hub: languages place and capitalize the two differently.
   const say = (key: string, vars: Record<string, string> = {}) => (target ? t(`${key}_${target.self ? "self" : "named"}`, { name: target.name, ...vars }) : "");
   const go = async () => {
-    if (!target) return;
+    if (!target || busyRef.current) return;
+    const gen = epoch.current;
+    busyRef.current = true;
     setBusy(true);
     setError("");
     try {
       const m = await setCenter(target.hub_id, offline);
+      if (gen !== epoch.current) return;
       share({ mesh: m });
       toast(say("admin-pages-peers.now_center"), "ok");
       onDone();
       onClose();
     } catch (e) {
+      if (gen !== epoch.current) return;
       if (e instanceof AdminError && e.code === "confirm_required") setOffline(true);
       else if (e instanceof AdminError && e.code === "unreachable") setError(say("admin-pages-peers.set_unreachable"));
       else setError(errorText(e));
     } finally {
-      setBusy(false);
+      if (gen === epoch.current) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
   return (
@@ -340,46 +371,71 @@ function AddPeer({ target, onClose, onJoined }: { target: DiscoveredHub | true |
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const probeSeq = useRef(0);
+  const dialogEpoch = useRef(0);
+  const joinBusyRef = useRef(false);
 
   const check = async (addr = address) => {
     const a = addr.trim();
     if (!a) return;
+    const seq = ++probeSeq.current;
+    const epoch = dialogEpoch.current;
     setProbing(true);
     setProbe(null);
     setError("");
     try {
-      setProbe(await adminApi<PeerProbe>("/peers/probe", "POST", { address: a }));
+      const res = await adminApi<PeerProbe>("/peers/probe", "POST", { address: a });
+      if (seq !== probeSeq.current || epoch !== dialogEpoch.current) return;
+      setProbe(res);
     } catch (e) {
-      setError(errorText(e));
+      if (seq === probeSeq.current && epoch === dialogEpoch.current) setError(errorText(e));
     } finally {
-      setProbing(false);
+      if (seq === probeSeq.current && epoch === dialogEpoch.current) setProbing(false);
     }
   };
 
   // A discovered hub starts at its first address, checked right away.
   useEffect(() => {
-    if (!target) return;
-    const first = target === true ? "" : (target.addresses[0] ?? "");
-    setAddress(first);
-    setProbe(null);
-    setCode("");
-    setError("");
-    if (first) void check(first);
+    dialogEpoch.current++;
+    probeSeq.current++;
+    joinBusyRef.current = false;
+    setBusy(false);
+    setProbing(false);
+    if (target) {
+      const first = target === true ? "" : (target.addresses[0] ?? "");
+      setAddress(first);
+      setProbe(null);
+      setCode("");
+      setError("");
+      if (first) void check(first);
+    }
+    return () => {
+      dialogEpoch.current++;
+      probeSeq.current++;
+      joinBusyRef.current = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target]);
 
   const join = async () => {
+    if (joinBusyRef.current) return;
+    const epoch = dialogEpoch.current;
+    joinBusyRef.current = true;
     setBusy(true);
     setError("");
     try {
       const p = await adminApi<Peer>("/peers", "POST", { code: code.trim() });
+      if (epoch !== dialogEpoch.current) return;
       toast(t("admin-pages-peers.linked_with", { name: p.name }), "ok");
       onJoined();
       onClose();
     } catch (e) {
-      setError(errorText(e));
+      if (epoch === dialogEpoch.current) setError(errorText(e));
     } finally {
-      setBusy(false);
+      if (epoch === dialogEpoch.current) {
+        joinBusyRef.current = false;
+        setBusy(false);
+      }
     }
   };
 
@@ -413,7 +469,12 @@ function AddPeer({ target, onClose, onJoined }: { target: DiscoveredHub | true |
             <Field
               label={t("admin-pages-peers.step_address")}
               value={address}
-              onChange={(v) => (setAddress(v), setProbe(null))}
+              onChange={(v) => {
+                probeSeq.current++;
+                setProbing(false);
+                setAddress(v);
+                setProbe(null);
+              }}
               placeholder={t("admin-pages-peers.address_placeholder")}
               mono
               autoFocus={target === true}
