@@ -605,3 +605,129 @@ test('upgrade() destroys the socket and returns null when 101 write fails or soc
     assert.equal(sock.destroyed, true)
   }
 })
+
+test('WsConnection drops post-close data, clears buffered rx/parts on finish, handles destroyed sockets, and force-destroys after half-close', async (t) => {
+  const timers = []
+  const origSetTimeout = globalThis.setTimeout
+  const origClearTimeout = globalThis.clearTimeout
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (ms === 1000) {
+      const handle = { fn, cleared: false, fired: false, unref() { return this } }
+      timers.push(handle)
+      return handle
+    }
+    return origSetTimeout(fn, ms, ...args)
+  })
+  t.mock.method(globalThis, 'clearTimeout', (handle) => {
+    if (handle && typeof handle === 'object' && 'cleared' in handle) {
+      handle.cleared = true
+      return
+    }
+    return origClearTimeout(handle)
+  })
+
+  // 1. Mid-fragment protocol error (oversized next frame) must clear partial fragments and rx, and ignore post-close floods.
+  const floodSock = fakeSocket()
+  const floodConn = new WsConnection(floodSock)
+  let floodClosed = 0
+  floodConn.on('close', () => { floodClosed++ })
+  // Send an initial valid fragment (fin=false), then a continuation header announcing >64 MiB + trailing flood bytes.
+  floodSock.emit('data', frame(0x1, Buffer.alloc(4096, 'a'), { fin: false }))
+  assert.equal(floodConn.parts.length, 1)
+  assert.equal(floodConn.size, 4096)
+  const oversized = Buffer.alloc(10)
+  oversized[0] = 0x80 // continuation, fin=true
+  oversized[1] = 0x80 | 127 // masked, 64-bit length
+  oversized.writeBigUInt64BE(BigInt(65 * 1024 * 1024), 2)
+  floodSock.emit('data', Buffer.concat([oversized, Buffer.alloc(8192, 'x')]))
+  assert.equal(floodConn.destroyed, true)
+  assert.equal(floodClosed, 1)
+  assert.equal(floodConn.rx.length, 0, 'finish() must release unread rx bytes')
+  assert.equal(floodConn.parts.length, 0, 'finish() must release partial fragment buffers')
+  assert.equal(floodConn.size, 0, 'finish() must reset accumulated fragment size')
+
+  // Additional chunks arriving during the half-open window must not be buffered.
+  floodSock.emit('data', Buffer.alloc(65536, 'z'))
+  assert.equal(floodConn.rx.length, 0, 'post-close socket data must be ignored rather than buffered')
+
+  // 2. Calling destroy() on an already half-closed connection cancels endTimer and destroys the socket immediately.
+  const halfCloseTimer = timers.at(-1)
+  assert.ok(halfCloseTimer && !halfCloseTimer.cleared)
+  assert.notEqual(floodSock.destroyed, true)
+  floodConn.destroy()
+  assert.equal(halfCloseTimer.cleared, true, 'destroy() after half-close must cancel fallback endTimer')
+  assert.equal(floodSock.destroyed, true, 'destroy() after half-close must destroy the lingering socket')
+  assert.equal(floodClosed, 1)
+
+  // 3. Constructing WsConnection on an already-destroyed socket marks it closed immediately and emits close once.
+  const deadSock = Object.assign(fakeSocket(), { destroyed: true })
+  const deadConn = new WsConnection(deadSock, frame(0x1, Buffer.from('ignored')))
+  let deadClosed = 0
+  deadConn.on('close', () => { deadClosed++ })
+  assert.equal(deadConn.destroyed, true)
+  assert.equal(deadConn.rx.length, 0)
+  assert.equal(deadSock.listenerCount('data'), 0)
+  await Promise.resolve()
+  assert.equal(deadClosed, 1)
+
+  // 4. Deterministic 40-seed interleaving of frames, errors, end(), destroy(), socket close, and post-close floods.
+  for (let seed = 1; seed <= 40; seed++) {
+    let rng = seed >>> 0
+    const nextInt = (max) => {
+      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0
+      return rng % max
+    }
+    const startTimerCount = timers.length
+    const sock = fakeSocket()
+    let hasHead = nextInt(2) === 1
+    const head = hasHead ? frame(0x1, Buffer.from('head-msg')) : undefined
+    const conn = new WsConnection(sock, head)
+    let closes = 0
+    conn.on('close', () => { closes++ })
+
+    for (let step = 0; step < 18; step++) {
+      const op = nextInt(8)
+      if (op === 0) {
+        sock.emit('data', frame(0x1, Buffer.from(`m-${step}`)))
+      } else if (op === 1) {
+        sock.emit('data', frame(0x1, Buffer.from('frag-'), { fin: false }))
+      } else if (op === 2) {
+        // Protocol error (unmasked frame)
+        sock.emit('data', frame(0x1, Buffer.from('bad'), { mask: false }))
+      } else if (op === 3) {
+        sock.emit('data', frame(0x8, Buffer.from([0x03, 0xe8])))
+      } else if (op === 4) {
+        conn.end()
+      } else if (op === 5) {
+        conn.destroy()
+      } else if (op === 6) {
+        sock.emit('close')
+      } else {
+        const pending = timers.slice(startTimerCount).find((entry) => !entry.cleared && !entry.fired)
+        if (pending) {
+          pending.fired = true
+          pending.fn()
+        }
+      }
+      if (conn.destroyed) {
+        assert.equal(conn.rx.length, 0, `seed=${seed} step=${step}: closed conn must not retain rx bytes`)
+        assert.equal(conn.parts.length, 0, `seed=${seed} step=${step}: closed conn must not retain partial fragments`)
+        assert.equal(conn.size, 0, `seed=${seed} step=${step}: closed conn must reset size`)
+        // Post-close flood must stay at 0.
+        sock.emit('data', Buffer.alloc(1024, 'q'))
+        assert.equal(conn.rx.length, 0, `seed=${seed} step=${step}: post-close data must not grow rx`)
+      }
+      assert.ok(closes <= 1, `seed=${seed} step=${step}: close must fire at most once`)
+    }
+
+    conn.destroy()
+    sock.emit('close')
+    await Promise.resolve()
+    assert.equal(closes, 1, `seed=${seed}: close must fire exactly once`)
+    assert.equal(conn.rx.length, 0)
+    assert.equal(conn.parts.length, 0)
+    assert.equal(conn.size, 0)
+    assert.equal(timers.slice(startTimerCount).filter((entry) => !entry.cleared && !entry.fired).length, 0,
+      `seed=${seed}: no active endTimer may remain after socket close`)
+  }
+})
