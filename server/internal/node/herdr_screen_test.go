@@ -30,8 +30,8 @@ func TestHerdrTUISetModePressesShiftTabUntilTheFooterShowsIt(t *testing.T) {
 	}
 	assertTrace(t, f.trace(), []string{
 		readVisible("w1:p1"), // check for an approval before entering the mode cycle
-		readVisible("w1:p1"), sendKeys("w1:p1", "shift+tab"),
-		readVisible("w1:p1"), sendKeys("w1:p1", "shift+tab"),
+		readVisible("w1:p1"), shiftTab("w1:p1"),
+		readVisible("w1:p1"), shiftTab("w1:p1"),
 		readVisible("w1:p1"),
 	})
 
@@ -63,7 +63,7 @@ func TestHerdrTUISetModeGivesUpOnBypass(t *testing.T) {
 	}
 	want := []string{readVisible("w1:p1")}
 	for range 6 { // a full TUI mode cycle plus one extra shift+tab
-		want = append(want, readVisible("w1:p1"), sendKeys("w1:p1", "shift+tab"))
+		want = append(want, readVisible("w1:p1"), shiftTab("w1:p1"))
 	}
 	assertTrace(t, f.trace(), want)
 }
