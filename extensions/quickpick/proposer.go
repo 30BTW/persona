@@ -95,6 +95,9 @@ func (c *hubSessionClient) Session(ctx context.Context, machineID, sessionID str
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	resp, err := c.client.Do(req)
 	if err != nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -134,6 +137,9 @@ func (c *hubSessionClient) InboxItem(ctx context.Context, id string) (*hubInboxI
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	resp, err := c.client.Do(req)
 	if err != nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
@@ -308,7 +314,9 @@ func (pr *Proposer) HandleEvent(ctx context.Context, method string, raw json.Raw
 		}
 		if !inboxDraftReady(item) {
 			if pr.store != nil {
-				_, _ = pr.store.ExpirePendingPrefix(inboxDedupePrefix(item.ID))
+				if expired, _ := pr.store.ExpirePendingPrefix(inboxDedupePrefix(item.ID)); expired > 0 && pr.onUpdate != nil {
+					pr.onUpdate()
+				}
 			}
 			return struct{}{}, nil
 		}
@@ -339,7 +347,9 @@ func (pr *Proposer) HandleEvent(ctx context.Context, method string, raw json.Raw
 			ExpiresAt: &exp,
 		})
 		if errors.Is(err, ErrCategoryCooldown) && pr.store != nil {
-			_, _ = pr.store.ExpirePendingPrefix(inboxDedupePrefix(item.ID))
+			if expired, _ := pr.store.ExpirePendingPrefix(inboxDedupePrefix(item.ID)); expired > 0 && pr.onUpdate != nil {
+				pr.onUpdate()
+			}
 		}
 	}
 	return struct{}{}, nil
@@ -426,6 +436,9 @@ func (pr *Proposer) SeedSampleBatch(ctx context.Context) int {
 
 // StartDigestLoop periodically refreshes expiration state and emits a digest hook when enabled.
 func (pr *Proposer) StartDigestLoop(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cfg := pr.store.Config()
 	if !cfg.DigestEnabled {
 		return

@@ -41,7 +41,12 @@ func (a *app) routes() http.Handler {
 }
 
 func (a *app) handleDeck(w http.ResponseWriter, _ *http.Request) {
-	pending, stats, taste, err := a.store.Deck()
+	store, _, _ := a.deps()
+	if store == nil {
+		writeJSON(w, http.StatusServiceUnavailable, apiError{Code: "unavailable", Error: "store not initialized"})
+		return
+	}
+	pending, stats, taste, err := store.Deck()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, apiError{Code: "internal", Error: "failed to read deck"})
 		return
@@ -77,7 +82,12 @@ func (a *app) handleDecide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := a.executor.Decide(id, req.Decision, did, req.Note)
+	_, executor, _ := a.deps()
+	if executor == nil {
+		writeJSON(w, http.StatusServiceUnavailable, apiError{Code: "unavailable", Error: "executor not initialized"})
+		return
+	}
+	res, err := executor.Decide(id, req.Decision, did, req.Note)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -91,7 +101,12 @@ func (a *app) handleUndo(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Code: "invalid_id", Error: err.Error()})
 		return
 	}
-	p, err := a.executor.Undo(id)
+	_, executor, _ := a.deps()
+	if executor == nil {
+		writeJSON(w, http.StatusServiceUnavailable, apiError{Code: "unavailable", Error: "executor not initialized"})
+		return
+	}
+	p, err := executor.Undo(id)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -105,7 +120,12 @@ func (a *app) handleRequeue(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Code: "invalid_id", Error: err.Error()})
 		return
 	}
-	p, err := a.executor.Requeue(id)
+	_, executor, _ := a.deps()
+	if executor == nil {
+		writeJSON(w, http.StatusServiceUnavailable, apiError{Code: "unavailable", Error: "executor not initialized"})
+		return
+	}
+	p, err := executor.Requeue(id)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -132,7 +152,12 @@ func (a *app) handleHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	items := a.store.History(filter, limit)
+	store, _, _ := a.deps()
+	if store == nil {
+		writeJSON(w, http.StatusServiceUnavailable, apiError{Code: "unavailable", Error: "store not initialized"})
+		return
+	}
+	items := store.History(filter, limit)
 	if items == nil {
 		items = []Proposal{}
 	}
@@ -145,7 +170,12 @@ func (a *app) handlePropose(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Code: "invalid_body", Error: err.Error()})
 		return
 	}
-	p, err := a.proposer.Propose(r.Context(), in)
+	_, _, proposer := a.deps()
+	if proposer == nil {
+		writeJSON(w, http.StatusServiceUnavailable, apiError{Code: "unavailable", Error: "proposer not initialized"})
+		return
+	}
+	p, err := proposer.Propose(r.Context(), in)
 	if err != nil {
 		writeDomainError(w, err)
 		return
