@@ -378,6 +378,7 @@ func (c *Curator) RunFast(ctx context.Context) (int, error) {
 	cfg := c.Config()
 	factCueEnabled := cfg.SettleV2Active()
 	factCueHits := 0
+	digestIncomplete := false
 
 	for i := range units {
 		if ctx.Err() != nil {
@@ -458,10 +459,11 @@ func (c *Curator) RunFast(ctx context.Context) (int, error) {
 				return stageC.digest(ctx, metered, b, u, d, part, owner, known, run)
 			}); err != nil {
 				c.logf("fast path: %s: %v", u.Meta.Name, err)
+				digestIncomplete = true
 				break
 			}
 		}
-		if ctx.Err() != nil {
+		if digestIncomplete || ctx.Err() != nil {
 			// The digest did not finish: do not advance this unit's cursor or count it as a completed cue.
 			break
 		}
@@ -523,7 +525,15 @@ func (c *Curator) RunFast(ctx context.Context) (int, error) {
 	// authoritative log. The explicit mark-wrong/page verdict tombstones in
 	// marks.go are independent and persist in every mode.
 	if factCueEnabled {
-		c.recordFastFactCorrections(base, stageSt.S, run, nowRFC)
+		staged := stageSt.S
+		if digestIncomplete {
+			// The failed unit may have staged some valid parts. Corrections follow only the completed units' deltas.
+			staged = &store.State{Entries: map[string]*entry.Entry{}}
+			for _, ev := range deltaBatch {
+				staged.Entries[ev.Entry.ID] = ev.Entry
+			}
+		}
+		c.recordFastFactCorrections(base, staged, run, nowRFC)
 		if factCueHits > 0 {
 			run.Counts["fast_fact_cue_hits"] = factCueHits
 		}
@@ -551,7 +561,10 @@ func (c *Curator) RunFast(ctx context.Context) (int, error) {
 	} else if refusedSkipped > 0 {
 		c.logf("fast path %s: 0 correction(s), skipped %d refused conversation(s)", day, refusedSkipped)
 	}
-	if ctx.Err() == nil && fastSrc != nil {
+	if digestIncomplete {
+		c.logf("fast path %s: attempts=%d completed=%d pending_units=1", day, metered.AttemptsCount(), n)
+	}
+	if !digestIncomplete && ctx.Err() == nil && fastSrc != nil {
 		for _, ref := range fastSrc.RewrittenAgentRefs() {
 			if handledUnits[ref] {
 				continue
@@ -627,7 +640,7 @@ func (c *Curator) RunFast(ctx context.Context) (int, error) {
 		if fastSrc == nil {
 			return
 		}
-		if !stopped {
+		if !stopped && !digestIncomplete {
 			fastSrc.CommitRewrites(nil)
 			return
 		}

@@ -775,13 +775,16 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 		stageLedger = &ld
 	}
 	var pw *prefetchWindow
+	var prefetchedAttempts int
 	closePrefetch := func() {
 		if pw != nil {
 			pw.Close()
+			prefetchedAttempts = pw.attempted // Close joined the workers.
 			pw = nil
 			m = metered
 		}
 	}
+	attemptsAtStart := metered.AttemptsCount()
 	if m != nil && !modelDown && c.workers() > 1 {
 		prefetchOpts := c.prefetchOpts
 		prefetchOpts.lang = stageLang
@@ -852,6 +855,7 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 	s2HighDone, s2HighTotal := cp.s2HighWater()
 	tS2 := time.Now()
 	nAdmitted := len(admitted)
+	visited := 0
 	if prog != nil {
 		prog.NoteUnits(0, nAdmitted)
 	}
@@ -918,7 +922,8 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 			run.Counts["digest_skipped_no_model"]++
 			continue
 		}
-		live.progress(func(p *Progress) { p.Done, p.Unit = p.Done+1, u.Meta.Name })
+		visited++
+		live.progress(func(p *Progress) { p.Unit = u.Meta.Name })
 		var recTrack *recordingDigestTrack
 		if isRecordingUnit(u) {
 			var rerr error
@@ -988,7 +993,7 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 				run.Notes = append(run.Notes, "模型等闸（hub 压闸："+h.Message+"）：没读完的段放回队列，闸开后这一天接着读")
 			} else if errors.Is(err, model.ErrUnavailable) {
 				run.Notes = append(run.Notes, "模型不可用（"+modelReason(err)+"）：只做了分拣和确定性检查")
-			} else {
+			} else if !errors.Is(err, model.ErrUnreadableOutput) {
 				run.Notes = append(run.Notes, fmt.Sprintf("%s：%v（这一天稍后从这里接着读）", u.Meta.Name, err))
 				run.Counts["digest_errors"]++
 			}
@@ -1019,7 +1024,10 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 		if pw != nil {
 			pw.noteUnitProgress(ui + 1)
 		}
-		live.progress(func(p *Progress) { p.Refused = countRefusalsOnly(run.Refusals) })
+		live.progress(func(p *Progress) {
+			p.Done = ui + 1
+			p.Refused = countRefusalsOnly(run.Refusals)
+		})
 		if prog != nil {
 			prog.NoteUnits(ui+1, len(admitted))
 		}
@@ -1050,11 +1058,25 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 		}
 	}
 	closePrefetch()
+	digestProgress := DailyDigestProgress{
+		ModelAttempts: metered.AttemptsCount() - attemptsAtStart + prefetchedAttempts,
+		VisitedUnits:  visited,
+		SavedParts:    run.Counts["digested"] - run.Counts["digest_raw_reused"],
+		PendingParts:  run.Counts["daily_unreadable_pending"],
+	}
+	cp.setDigestProgress(digestProgress)
+	c.logf("daily %s extraction: attempts=%d visited=%d raw_saved=%d pending_parts=%d", day,
+		digestProgress.ModelAttempts, digestProgress.VisitedUnits, digestProgress.SavedParts, digestProgress.PendingParts)
 	if m != nil && modelDown {
 		// The model went away before every admitted unit was read (or before the rules' open cases were triaged): the
 		// day is not done. What was read is kept; the day runs again when the model is back, from where it stopped.
 		if downErr == nil {
 			downErr = model.ErrUnavailable
+		}
+		if errors.Is(downErr, model.ErrUnreadableOutput) {
+			// The unfinished checkpoint is retried by the normal daily backoff.
+			// Its accepted raw parts can be replayed, and source cursors stay at the prior commit.
+			return nil, downErr
 		}
 		if dry {
 			return nil, c.notePause(day, downErr)
@@ -1905,7 +1927,7 @@ func buildDigestRequest(snap digestReqSnapshot, u *Unit, d triage.Decision, owne
 		userJSON = schema.Must(dailyInputWithLexicon{DailyInput: in, RecordingLexicon: lexicon})
 	}
 	return model.Request{Step: "daily", Tier: tier(snap.cfg.DailyTier), System: prompts.Daily,
-		User: userJSON, MaxTokens: dailyMaxTokens, Schema: prompts.DailySchema}, key
+		User: userJSON, MaxTokens: dailyMaxTokens, Schema: prompts.DailySchema, RequireValidOutput: true}, key
 }
 
 // appendDailySigLine writes one shown line into the signature that feeds the Done key. The exact
@@ -1973,6 +1995,10 @@ func parseDailyOutput(raw []byte) (schema.DailyOutput, error) {
 	var out schema.DailyOutput
 	if err := json.Unmarshal(trimmed, &out); err != nil {
 		return schema.DailyOutput{}, err
+	}
+	if out.Summary == nil && out.Facts == nil && out.Mentions == nil && out.Assertions == nil &&
+		out.Observations == nil && out.Practices == nil && out.Knowledge == nil && out.Judgements == nil && out.Rules == nil {
+		return schema.DailyOutput{}, errors.New("daily output has no extraction arrays")
 	}
 	return out, nil
 }
@@ -2329,6 +2355,9 @@ func (c *Curator) digestWithTrackLexiconAndKey(ctx context.Context, m model.Mode
 	if !reusedRaw {
 		resp, err := m.Complete(ctx, req)
 		if err != nil {
+			return err
+		}
+		if err := resp.OutputError(); err != nil {
 			return err
 		}
 		if _, perr := parseDailyOutput([]byte(resp.Text)); perr != nil {
