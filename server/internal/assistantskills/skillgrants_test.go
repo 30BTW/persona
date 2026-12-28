@@ -573,3 +573,55 @@ func TestGrantedSkillUpdateKeepsItsPlace(t *testing.T) {
 		t.Fatalf("the new copy is not granted: %v", got)
 	}
 }
+
+// Upgrading from an older personad that symlinked a user's persona-office skill (or repairing a live symlink placed at
+// the granted skill path) must install the granted copy on the very first Sync without mutating the symlink target.
+func TestGrantedSkillReplacesLiveSymlinkOnSync(t *testing.T) {
+	t.Run("upgrade over legacy user symlink", func(t *testing.T) {
+		g := newGrantSetup(t)
+		skill(t, g.user, officeSkillName, "mine")
+		writeFile(t, filepath.Join(g.user, officeSkillName, "bin", "office"), "#!/bin/sh\necho mine\n")
+		if err := os.MkdirAll(g.dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(g.user, officeSkillName), g.office()); err != nil {
+			t.Fatal(err)
+		}
+		g.apply(grantedOffice("build 1"))
+		g.sync()
+		g.granted("first sync over legacy user symlink")
+		if b, _ := os.ReadFile(g.program()); string(b) != "build 1" {
+			t.Fatalf("program = %q, want %q", b, "build 1")
+		}
+		if b, _ := os.ReadFile(filepath.Join(g.user, officeSkillName, "bin", "office")); !strings.Contains(string(b), "mine") {
+			t.Fatal("user skill target was modified")
+		}
+	})
+
+	t.Run("repairs live symlink pointing elsewhere", func(t *testing.T) {
+		g := newGrantSetup(t)
+		g.apply(grantedOffice("build 1"))
+		g.sync()
+		g.granted("initial")
+
+		other := filepath.Join(t.TempDir(), officeSkillName)
+		if err := copyDir(filepath.Join(g.plugins, officeSkillName), other); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(g.office()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(other, g.office()); err != nil {
+			t.Fatal(err)
+		}
+		if got := NoAskAssistantPrograms(g.dir); len(got) != 0 {
+			t.Fatalf("symlinked copy unexpectedly granted: %v", got)
+		}
+
+		g.sync()
+		g.granted("repaired after symlink replacement")
+		if _, err := os.Stat(filepath.Join(other, "SKILL.md")); err != nil {
+			t.Fatalf("symlink target was damaged: %v", err)
+		}
+	})
+}
