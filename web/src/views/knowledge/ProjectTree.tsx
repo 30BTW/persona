@@ -1,9 +1,9 @@
 // The knowledge map's "Project tree" view (#12927; lib/kb-tree.ts): the data, the moves (drag, Move to…) with their
 // Undo, the node menu (Move to…, Rename, Milestone) and the side panel, which is the project's home: where it sits, the
 // projects under it, its milestones and its own yesterday's notes (a parent's are not inherited).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatDate, t } from "../../i18n";
-import { api, enc, isAbort } from "../../lib/api";
+import { api, credentialOwner, enc, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { type KBDetailResponse } from "../../lib/kb";
 import { personaLine, type MapNode } from "../../lib/kb-map";
 import {
@@ -41,65 +41,162 @@ export interface TreeData {
   place: (id: string, parent: string | null) => void;
 }
 
+interface TreeState {
+  owner: string;
+  list: TreeEntry[] | null;
+  parents: Map<string, string>;
+  error: string;
+}
+
+const emptyTreeState = (owner: string): TreeState => ({
+  owner,
+  list: null,
+  parents: new Map<string, string>(),
+  error: "",
+});
+
 /** The project list with parents and milestones, read when the view opens and again on refresh(). */
 export function useTreeData(active: boolean, reload: number): TreeData {
-  const [list, setList] = useState<TreeEntry[] | null>(null);
-  const [parents, setParents] = useState(new Map<string, string>());
-  const [error, setError] = useState("");
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const [state, setState] = useState<TreeState>(() => emptyTreeState(owner));
   const [n, setN] = useState(0);
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
+  const mountedRef = useRef(true);
+  const seqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      seqRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
+
   useEffect(() => {
-    if (!active) return;
+    const reqOwner = credentialOwner();
+    if (!active || reqOwner !== owner) return;
+    const seq = ++seqRef.current;
+    abortRef.current?.abort();
     const ac = new AbortController();
+    abortRef.current = ac;
+    setState((cur) => (cur.owner === reqOwner ? cur : emptyTreeState(reqOwner)));
+    const isCurrent = () =>
+      mountedRef.current &&
+      !ac.signal.aborted &&
+      seqRef.current === seq &&
+      credentialOwner() === reqOwner;
     api<{ items: TreeEntry[] | null }>("/kb/projects", { signal: ac.signal })
       .then((r) => {
+        if (abortRef.current === ac) abortRef.current = null;
+        if (!isCurrent()) return;
         const items = r.items ?? [];
-        setList(items);
-        setParents(treeOf(items).parents);
-        setError("");
+        setState({ owner: reqOwner, list: items, parents: treeOf(items).parents, error: "" });
       })
       .catch((e) => {
-        if (!isAbort(e)) setError(plainErrorText(e));
+        if (abortRef.current === ac) abortRef.current = null;
+        if (!isCurrent() || isAbort(e)) return;
+        setState((cur) => ({ ...(cur.owner === reqOwner ? cur : emptyTreeState(reqOwner)), error: plainErrorText(e) }));
       });
-    return () => ac.abort();
-  }, [active, reload, n]);
+    return () => {
+      ac.abort();
+      if (abortRef.current === ac) abortRef.current = null;
+      if (seqRef.current === seq) seqRef.current += 1;
+    };
+  }, [active, reload, n, owner]);
+
+  const current = state.owner === owner ? state : emptyTreeState(owner);
   const refresh = useCallback(() => setN((x) => x + 1), []);
-  const place = useCallback((id: string, parent: string | null) => setParents((p) => moved(p, id, parent)), []);
-  return { list, parents, error, refresh, place };
+  const place = useCallback((id: string, parent: string | null) => {
+    const activeOwner = ownerRef.current;
+    setState((cur) => {
+      const base = cur.owner === activeOwner ? cur : emptyTreeState(activeOwner);
+      return { ...base, parents: moved(base.parents, id, parent) };
+    });
+  }, []);
+  return { list: current.list, parents: current.parents, error: current.error, refresh, place };
 }
 
 const nameOf = (list: TreeEntry[], id: string | null | undefined) => (id ? list.find((e) => e.id === id)?.name ?? id : "");
+const inFlightMoves = new WeakMap<object, Set<string>>();
 
 /** Moves a project (null: to the top level) as the user: at once on the map, then on the hub; an Undo toast, or back
  *  where it was with the hub's reason. */
 export async function moveProject(data: TreeData, id: string, target: string | null, quiet = false) {
+  const reqOwner = credentialOwner();
+  let locks = inFlightMoves.get(data.refresh);
+  if (!locks) {
+    locks = new Set<string>();
+    inFlightMoves.set(data.refresh, locks);
+  }
+  const lockKey = `${reqOwner}\0${id}`;
+  if (locks.has(lockKey)) return;
+  locks.add(lockKey);
   const list = data.list ?? [];
   const was = data.parents.get(id) ?? null;
   data.place(id, target);
   try {
     await putProject(id, { parent: target ?? "" });
+    if (credentialOwner() !== reqOwner) return;
     if (!quiet) {
       const text = target ? t("knowledge-projecttree.moved_under", { name: nameOf(list, id), parent: nameOf(list, target) }) : t("knowledge-projecttree.moved_top", { name: nameOf(list, id) });
-      toast(text, "ok", { label: t("knowledge-projecttree.undo"), run: () => void moveProject(data, id, was, true) });
+      let undone = false;
+      toast(text, "ok", {
+        label: t("knowledge-projecttree.undo"),
+        run: () => {
+          if (undone || credentialOwner() !== reqOwner) return;
+          undone = true;
+          void moveProject(data, id, was, true);
+        },
+      });
     }
+    data.refresh();
   } catch (e) {
+    if (credentialOwner() !== reqOwner) return;
     data.place(id, was);
     toast(t("knowledge-projecttree.move_failed", { reason: plainErrorText(e) }), "error");
+    data.refresh();
+  } finally {
+    locks.delete(lockKey);
   }
-  data.refresh();
 }
 
 /** Saves a milestone change, with an Undo that puts the list back as it was. Refreshing the data is separate from
  *  closing the editor, so a late answer never closes an editor opened for another project or milestone. */
 export async function saveMilestone(data: TreeData, id: string, body: Record<string, unknown>, done: string, closeEditor?: () => void, refresh?: () => void) {
+  const reqOwner = credentialOwner();
   let saved = false;
   try {
     const r = await putProject(id, body);
+    if (credentialOwner() !== reqOwner) return;
     saved = true;
     const undo = r.undo;
-    toast(done, "ok", undo?.milestones ? { label: t("knowledge-projecttree.undo"), run: () => void putProject(id, { milestones: undo.milestones }).then(() => { data.refresh(); refresh?.(); }, (e) => toast(plainErrorText(e), "error")) } : undefined);
+    let undone = false;
+    toast(done, "ok", undo?.milestones ? {
+      label: t("knowledge-projecttree.undo"),
+      run: () => {
+        if (undone || credentialOwner() !== reqOwner) return;
+        undone = true;
+        void putProject(id, { milestones: undo.milestones }).then(
+          () => {
+            if (credentialOwner() !== reqOwner) return;
+            data.refresh();
+            refresh?.();
+          },
+          (e) => {
+            if (credentialOwner() === reqOwner) toast(plainErrorText(e), "error");
+          },
+        );
+      },
+    } : undefined);
   } catch (e) {
+    if (credentialOwner() !== reqOwner) return;
     toast(plainErrorText(e), "error");
   }
+  if (credentialOwner() !== reqOwner) return;
   data.refresh();
   refresh?.();
   if (saved) closeEditor?.();
@@ -115,13 +212,16 @@ export interface MilestoneControl {
 }
 
 export function useMilestoneControl(): MilestoneControl {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
   const [pending, setPending] = useState<ReadonlyMap<string, MilestonePending>>(() => new Map());
   const inflight = useRef(new Map<string, Promise<void>>());
   const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const pendingFor = useCallback((projectId: string, target: string) => pending.get(`${projectId}:${target}`) ?? null, [pending]);
+  useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const pendingFor = useCallback((projectId: string, target: string) => pending.get(`${owner}\0${projectId}:${target}`) ?? null, [owner, pending]);
   const run = useCallback((projectId: string, target: string, kind: MilestonePending, action: () => Promise<void>): Promise<void> => {
-    const key = `${projectId}:${target}`;
+    const key = `${ownerRef.current}\0${projectId}:${target}`;
     const existing = inflight.current.get(key);
     if (existing) return existing;
     setPending((prev) => { const next = new Map(prev); next.set(key, kind); return next; });
@@ -203,20 +303,61 @@ export function ProjectHome({ node, data, onOpen, onMenu, milestoneAsk, mileston
   milestoneControl?: MilestoneControl;
 }) {
   const e = node.project!;
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const detailScope = JSON.stringify([owner, e.id]);
   const ownMilestoneControl = useMilestoneControl();
   const milestonesControl = milestoneControl ?? ownMilestoneControl;
-  const [detail, setDetail] = useState<{ tree?: ProjectTree; log: string[] } | null>(null);
-  const [failed, setFailed] = useState("");
+  const [detailState, setDetailState] = useState<{ scope: string; tree?: ProjectTree; log: string[] } | null>(null);
+  const [failedState, setFailedState] = useState<{ scope: string; error: string } | null>(null);
   const [n, setN] = useState(0);
   const change = useRef<HTMLButtonElement>(null);
+  const mountedRef = useRef(true);
+  const readSeqRef = useRef(0);
+  const readAbortRef = useRef<AbortController | null>(null);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      readSeqRef.current += 1;
+      readAbortRef.current?.abort();
+      readAbortRef.current = null;
+    };
+  }, []);
+
   useEffect(() => {
+    const reqOwner = credentialOwner();
+    if (reqOwner !== owner) return;
+    const seq = ++readSeqRef.current;
+    readAbortRef.current?.abort();
     const ac = new AbortController();
-    setFailed("");
+    readAbortRef.current = ac;
+    setFailedState((cur) => (cur?.scope === detailScope ? null : cur));
+    const isCurrent = () =>
+      mountedRef.current &&
+      !ac.signal.aborted &&
+      readSeqRef.current === seq &&
+      credentialOwner() === reqOwner;
     api<KBDetailResponse & { tree?: ProjectTree }>(`/kb/projects/${enc(e.id)}`, { signal: ac.signal })
-      .then((r) => setDetail({ tree: r.tree, log: r.detail.log ?? [] }))
-      .catch((x) => { if (!isAbort(x)) setFailed(plainErrorText(x)); });
-    return () => ac.abort();
-  }, [e.id, n, data.list]);
+      .then((r) => {
+        if (readAbortRef.current === ac) readAbortRef.current = null;
+        if (!isCurrent()) return;
+        setDetailState({ scope: detailScope, tree: r.tree, log: r.detail.log ?? [] });
+        setFailedState(null);
+      })
+      .catch((x) => {
+        if (readAbortRef.current === ac) readAbortRef.current = null;
+        if (!isCurrent() || isAbort(x)) return;
+        setFailedState({ scope: detailScope, error: plainErrorText(x) });
+      });
+    return () => {
+      ac.abort();
+      if (readAbortRef.current === ac) readAbortRef.current = null;
+      if (readSeqRef.current === seq) readSeqRef.current += 1;
+    };
+  }, [e.id, owner, detailScope, n, data.list]);
+  const detail = detailState?.scope === detailScope ? detailState : null;
+  const failed = failedState?.scope === detailScope ? failedState.error : "";
   const again = () => setN((x) => x + 1);
   const list = data.list ?? [];
   const tree = detail?.tree;
@@ -270,7 +411,7 @@ export function ProjectHome({ node, data, onOpen, onMenu, milestoneAsk, mileston
           </div>
         )) : <p className="px-1 text-label text-ink-3">{t("knowledge-projecttree.no_children")}</p>}
       </section>
-      <Milestones id={e.id} list={milestones} data={data} ask={milestoneAsk} onSaved={again} control={milestonesControl} />
+      <Milestones id={e.id} owner={owner} list={milestones} data={data} ask={milestoneAsk} onSaved={again} control={milestonesControl} />
       <section className="mb-4">
         <SectionTitle title={t("knowledge-projecttree.yesterday")} />
         {!detail && !failed ? <Loading /> : failed ? <p className="px-1 text-label text-orange">{failed}</p>
@@ -285,7 +426,7 @@ export function ProjectHome({ node, data, onOpen, onMenu, milestoneAsk, mileston
 
 const STATE_TONE: Record<MilestoneState, "neutral" | "accent" | "orange"> = { open: "neutral", accepted: "accent", not_accepted: "orange" };
 
-function Milestones({ id, list, data, ask, onSaved, control }: { id: string; list: Milestone[]; data: TreeData; ask: number; onSaved: () => void; control: MilestoneControl }) {
+function Milestones({ id, owner, list, data, ask, onSaved, control }: { id: string; owner: string; list: Milestone[]; data: TreeData; ask: number; onSaved: () => void; control: MilestoneControl }) {
   const [editing, setEditing] = useState<string | null>(null); // a milestone's id, "new", or none
   const editorToken = useRef(0);
   const first = useRef(ask);
@@ -300,7 +441,7 @@ function Milestones({ id, list, data, ask, onSaved, control }: { id: string; lis
   useEffect(() => {
     editorToken.current += 1;
     setEditing(null);
-  }, [id]);
+  }, [id, owner]);
   const submit = (target: string, kind: MilestonePending, body: Record<string, unknown>, done: string) => {
     const token = editorToken.current;
     return control.run(id, target, kind, async () => {
