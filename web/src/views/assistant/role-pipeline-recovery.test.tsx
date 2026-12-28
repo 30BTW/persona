@@ -393,7 +393,7 @@ describe("PipelineRecoveryActions concurrency and scope fencing", () => {
 
       const pendingConfirms: PendingConfirm[] = [];
       const pendingRecovers: PendingRecover[] = [];
-      const revisions = scopes.map((sc) => sc.revision);
+      const revisions: number[] = scopes.map((sc) => sc.revision);
       let mounted = true;
       let scopeIdx = 0;
       let prevScopeIdx = -1;

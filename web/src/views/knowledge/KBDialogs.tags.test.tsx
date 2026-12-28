@@ -17,7 +17,7 @@ let root: Root;
 const saved = vi.fn();
 const closed = vi.fn();
 const entry: KBEntry = { kind: "people", id: "example", name: "Example entry", importance: "P1", relevance: 50, tags: ["existing"] };
-const entryB: KBEntry = { kind: "projects", id: "proj-b", name: "Project B", importance: "P2", relevance: 80, tags: ["beta"], project_kind: "work", status: "active" };
+const entryB: KBEntry = { kind: "projects", id: "proj-b", name: "Project B", importance: "P2", relevance: 80, tags: ["beta"], extra: "short · active" };
 
 const puts = () => requests.filter((r) => r.init.method === "PUT");
 const enter = () => act(() => {
@@ -124,8 +124,8 @@ it("drops already-aborted stale responses in DayDialog and MomentDialog", async 
 
   // 2. MomentDialog: switch from m1 to m2 while m1's fetch is pending; rejecting m1 late with a non-abort error must not leak into m2.
   requests.length = 0;
-  const m1: KBMomentRef = { id: "m1", feed: "Feed 1" };
-  const m2: KBMomentRef = { id: "m2", feed: "Feed 2" };
+  const m1: KBMomentRef = { id: "m1", author: "Example author", text: "Example post", comments: 0, feed: "Feed 1" };
+  const m2: KBMomentRef = { id: "m2", author: "Example author", text: "Example post", comments: 0, feed: "Feed 2" };
   await act(async () => root.render(<MomentDialog moment={m1} onClose={() => {}} />));
   await flush();
   const m1Req = requests[0]!;
@@ -152,13 +152,13 @@ it("maintains single-flight TagEditor saves and stale-response isolation across 
   const entries: KBEntry[] = [
     { kind: "people", id: "e1", name: "Entry 1", importance: "P1", relevance: 50, tags: ["t1"] },
     { kind: "people", id: "e2", name: "Entry 2", importance: "P2", relevance: 60, tags: ["t2"] },
-    { kind: "projects", id: "e3", name: "Entry 3", importance: "P0", relevance: 90, tags: ["t3"], project_kind: "work", status: "active" },
+    { kind: "projects", id: "e3", name: "Entry 3", importance: "P0", relevance: 90, tags: ["t3"], extra: "short · active" },
   ];
   const days = ["2026-12-01", "2026-12-02", "2026-12-03"] as const;
   const moments: KBMomentRef[] = [
-    { id: "m1", feed: "Moments 1" },
-    { id: "m2", feed: "Moments 2" },
-    { id: "m3", feed: "Moments 3" },
+    { id: "m1", author: "Example author", text: "Example post", comments: 0, feed: "Moments 1" },
+    { id: "m2", author: "Example author", text: "Example post", comments: 0, feed: "Moments 2" },
+    { id: "m3", author: "Example author", text: "Example post", comments: 0, feed: "Moments 3" },
   ];
 
   const hits = {

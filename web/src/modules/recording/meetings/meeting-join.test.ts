@@ -994,7 +994,7 @@ describe("bounded seeded model-based concurrency exploration", () => {
                 refStripJoinState(m, req.provider, req.eventId);
                 pushJoinMovedRead();
               }
-            } else {
+            } else if (action.outcome === "cancelled" || action.outcome === "joined" || action.outcome === "waiting" || action.outcome === "failed") {
               if (sameIdNewGen && action.outcome === "cancelled") coverage.staleCancelAfterLeaveRejoinSameIdOk++;
               if (sameIdNewGen && action.outcome === "joined") coverage.staleCancelAfterLeaveRejoinSameIdJoined++;
               const answer: Partial<MeetingJoin> = {
@@ -1019,6 +1019,8 @@ describe("bounded seeded model-based concurrency exploration", () => {
                   pushJoinMovedRead();
                 }
               }
+            } else {
+              throw new Error(`a join cancel cannot settle as ${action.outcome}`);
             }
           }
         }
