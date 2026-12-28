@@ -453,6 +453,12 @@ func (r *Registry) Load(ctx context.Context) error {
 	if r.store == nil {
 		return nil
 	}
+	// Before reading rows, restore the row a removed default-on built-in would
+	// have had on a server that really ran it; Load then sets it aside as the
+	// orphan the existing takeover adopts (#45504).
+	if backfill, ok := r.store.(RetiredBuiltinBackfillStore); ok {
+		r.backfillRetiredBuiltins(ctx, backfill)
+	}
 	rows, err := r.store.Extensions(ctx)
 	if err != nil {
 		return err
