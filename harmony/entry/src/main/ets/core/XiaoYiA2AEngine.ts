@@ -1363,6 +1363,18 @@ export class XiaoYiA2AEngine {
             chunkCount++;
             if (isLast) emittedFinalChunk = true;
           }
+        } else if (emittedText) {
+          // Explicit retraction: replace previously streamed text with an empty artifact and reset chunk state.
+          emittedText = '';
+          chunkCount = 0;
+          sink.addArtifact(req.taskId, {
+            artifactId: artifactId,
+            name: 'persona_answer',
+            parts: [{ text: '', mediaType: 'text/plain' }],
+            append: false,
+            lastChunk: done
+          });
+          if (done) emittedFinalChunk = true;
         } else if (done && chunkCount > 0 && !emittedFinalChunk) {
           sink.addArtifact(req.taskId, {
             artifactId: artifactId,
@@ -1433,14 +1445,15 @@ export class XiaoYiA2AEngine {
         const extras: Record<string, Object> = {};
         extras['delivery'] = askResult.delivery || 'pending';
         extras['pending'] = true;
+        const keepStreamed = chunkCount > 0 && !!askResult.answer;
         sink.addArtifact(req.taskId, {
           artifactId: artifactId, name: 'persona_answer',
-          parts: [{ text: (chunkCount ? '\n\n' : '') + notice, mediaType: 'text/plain' }],
+          parts: [{ text: (keepStreamed ? '\n\n' : '') + notice, mediaType: 'text/plain' }],
           metadata: buildCardMetadata('receipt', askResult.deepLinkUri, extras),
-          append: chunkCount > 0, lastChunk: true
+          append: keepStreamed, lastChunk: true
         });
         // A committed send with no answer is a failed read, never an answerable question.
-        const unreadable = askResult.delivery === 'submitted' && !askResult.answer && !chunkCount;
+        const unreadable = askResult.delivery === 'submitted' && !askResult.answer && !keepStreamed;
         sink.updateStatus(req.taskId, unreadable ? A2ATaskState.FAILED : A2ATaskState.INPUT_REQUIRED, notice);
         return;
       }
