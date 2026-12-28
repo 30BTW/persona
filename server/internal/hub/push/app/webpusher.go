@@ -627,7 +627,8 @@ func (w *WebPusher) Subscribe(s Subscription) error {
 		for len(next) > WebPushMax {
 			oldest := ""
 			for id, other := range next {
-				if id != s.Device && (oldest == "" || other.UpdatedAt.Before(next[oldest].UpdatedAt)) {
+				if id != s.Device && (oldest == "" || other.UpdatedAt.Before(next[oldest].UpdatedAt) ||
+					(other.UpdatedAt.Equal(next[oldest].UpdatedAt) && id < oldest)) {
 					oldest = id
 				}
 			}
@@ -689,9 +690,15 @@ func (w *WebPusher) SignedOut(credential string) {
 
 // ForgetIfCurrent drops a subscription the push service says is no more, while it is still that one.
 func (w *WebPusher) ForgetIfCurrent(s Subscription) {
+	w.forgetIfCurrentEpoch(s, 0, false)
+}
+
+func (w *WebPusher) forgetIfCurrentEpoch(s Subscription, gen uint64, checkGen bool) {
 	w.mu.Lock()
-	still := w.currentLocked(s)
-	gen := w.regEpochs.Current(s.Device)
+	still := w.currentLocked(s) && (!checkGen || w.regEpochs.Matches(s.Device, gen))
+	if still && !checkGen {
+		gen = w.regEpochs.Current(s.Device)
+	}
 	w.mu.Unlock()
 	if !still {
 		return
@@ -741,9 +748,13 @@ func (w *WebPusher) Delivery(device string) Delivery {
 
 // Noted records how a push to s went (status 0 with err: the network's error).
 func (w *WebPusher) Noted(s Subscription, status int, err error) {
+	w.notedAt(s, 0, false, status, err)
+}
+
+func (w *WebPusher) notedAt(s Subscription, gen uint64, checkGen bool, status int, err error) {
 	at := w.nowTime().UTC()
 	w.mu.Lock()
-	if cur, ok := w.subs[s.Device]; ok && sameWebRegistration(cur, s) {
+	if cur, ok := w.subs[s.Device]; ok && sameWebRegistration(cur, s) && (!checkGen || w.regEpochs.Matches(s.Device, gen)) {
 		d := w.last[s.Device]
 		if err == nil {
 			d.OKAt, d.FailedAt, d.Status, d.Error = &at, nil, status, ""
@@ -770,8 +781,16 @@ func (w *WebPusher) deliverAt(ctx context.Context, s Subscription, gen uint64, c
 	if w.isDRQuarantined() {
 		return 0, false, errors.New("hub is in DR quarantine safe mode")
 	}
+	if !checkGen {
+		w.mu.Lock()
+		if w.currentLocked(s) {
+			gen = w.regEpochs.Current(s.Device)
+			checkGen = true
+		}
+		w.mu.Unlock()
+	}
 	if !w.isCurrentRegistration(s, gen, checkGen) {
-		w.Noted(s, -1, ErrWebPushRetired)
+		w.notedAt(s, gen, checkGen, -1, ErrWebPushRetired)
 		return -1, false, ErrWebPushRetired
 	}
 	keys, deferred, err := w.keyOrDefer(ctx, onPaused)
@@ -779,12 +798,12 @@ func (w *WebPusher) deliverAt(ctx context.Context, s Subscription, gen uint64, c
 		return 0, true, nil
 	}
 	if err != nil {
-		w.Noted(s, 0, err)
+		w.notedAt(s, gen, checkGen, 0, err)
 		return 0, false, err
 	}
 	if s.Key != "" && s.Key != keys.Public {
 		err := errors.New("subscribed with another key")
-		w.Noted(s, 0, err)
+		w.notedAt(s, gen, checkGen, 0, err)
 		return 0, false, err
 	}
 	status, err := w.postOnceAt(ctx, s, gen, checkGen, keys, plaintext, m)
@@ -803,11 +822,11 @@ retry:
 		status, err = w.postOnceAt(ctx, s, gen, checkGen, keys, plaintext, m)
 	}
 	if webpush.Gone(status) {
-		w.ForgetIfCurrent(s) // before Noted: what it tells (tests) finds the subscription gone
-		w.Noted(s, status, err)
+		w.forgetIfCurrentEpoch(s, gen, checkGen) // before notedAt: what it tells (tests) finds the subscription gone
+		w.notedAt(s, gen, checkGen, status, err)
 		return status, false, err
 	}
-	w.Noted(s, status, err)
+	w.notedAt(s, gen, checkGen, status, err)
 	if err != nil {
 		w.logf("web push %s: %v", cmp.Or(s.Browser, s.Device), err)
 	}
@@ -914,7 +933,7 @@ func (w *WebPusher) runQueued(key webPushSubscription, previous, queued *webPush
 		w.mu.Unlock()
 	})
 	if deferred && !enqueued {
-		w.Noted(queued.sub, -1, ErrWebPushRetired)
+		w.notedAt(queued.sub, queued.gen, true, -1, ErrWebPushRetired)
 	}
 }
 
