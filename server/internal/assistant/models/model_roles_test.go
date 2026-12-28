@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,7 +37,15 @@ func (s *profileRouteTestStore) PutSettings(ctx context.Context, values map[stri
 
 type profileRouteTestHost struct {
 	*reviewCodeHost
-	store *profileRouteTestStore
+	store     *profileRouteTestStore
+	onAppCall func(appID, method string)
+}
+
+func (h *profileRouteTestHost) AppCall(ctx context.Context, app, method string, params, out any) error {
+	if h.onAppCall != nil {
+		h.onAppCall(app, method)
+	}
+	return h.reviewCodeHost.AppCall(ctx, app, method, params, out)
 }
 
 func (h *profileRouteTestHost) Store() platform.Store                           { return h.store }
@@ -568,4 +577,32 @@ func TestModelProfilePutCrossVersionTolerantDecoding(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestModelRolesSkipsVoicePluginRPC(t *testing.T) {
+	c, h := newProfileRouteTestComponent(t)
+	var voiceCalls atomic.Int64
+	h.onAppCall = func(appID, method string) {
+		if appID == assistantwire.AppPlugins && method == assistantwire.PluginsVoice {
+			voiceCalls.Add(1)
+		}
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/model-roles", nil)
+	h.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/model-roles = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := voiceCalls.Load(); got != 0 {
+		t.Fatalf("GET /api/v1/model-roles called plugins.voice %d times, want 0", got)
+	}
+	// Sanity check: modelRolesView still populated default built-in supervise role.
+	var view modelRolesView
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatalf("unmarshal view: %v", err)
+	}
+	if _, ok := view.Roles[SuperviseRole]; !ok {
+		t.Fatalf("missing %s role in view: %+v", SuperviseRole, view.Roles)
+	}
+	_ = c
 }

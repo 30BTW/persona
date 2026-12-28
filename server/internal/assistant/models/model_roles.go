@@ -410,7 +410,8 @@ func (c *Component) modelRolesView(ctx context.Context) (modelRolesView, error) 
 		return modelRolesView{}, err
 	}
 	ctx = WithManagedSnapshot(ctx, stored)
-	providers := c.ModelProviders(ctx)
+	// Collaboration roles are Agent/LLM-only and never bind voice plugins.
+	providers := c.launcherProviders(ctx)
 	lang := c.RequestCtxLang(ctx)
 	effectiveDefault := assistantwire.CollaborationRoleHandle(EffectiveDefaultRole(profile.Tiers, string(profile.DefaultRole)))
 	out := modelRolesView{

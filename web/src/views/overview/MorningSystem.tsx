@@ -4,7 +4,7 @@
 // routines, the extensions and the hub's update status. Nothing here changes anything.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatDate, t } from "../../i18n";
-import { api, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
+import { api, ApiError, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { listExtensions, isProblem, type HubExtension } from "../../lib/extensions";
 import { hubUpdate, type HubUpdateStatus } from "../../lib/hub-update";
 import { LIST_KINDS, type KBEntry, type KBKind, type KBList } from "../../lib/kb";
@@ -312,11 +312,16 @@ export function Tokens() {
 const KB_ICON: Record<KBKind, IconName> = { projects: "layers", topics: "light", chats: "chat", people: "person", docs: "read", meetings: "video", events: "calendar", recordings: "mic" };
 
 /** The knowledge base's last day: how many entries changed and the newest three. Read once when Overview opens. */
+interface KBRecentResponse {
+  count: number;
+  items: Pick<KBEntry, "kind" | "id" | "name" | "updated">[];
+}
+
 export function Knowledge() {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const manager = useShownManager();
   const scope = JSON.stringify([owner, manager]);
-  const [recentState, setRecentState] = useState<{ scope: string; entries: KBEntry[] | null }>({ scope, entries: null });
+  const [recentState, setRecentState] = useState<{ scope: string; recent: KBRecentResponse | null }>({ scope, recent: null });
   const hasStats = useStore((st) => st.features.includes("kb_stats"));
   const [statsState, setStatsState] = useState<{ scope: string; stats: KBStats | null }>({ scope, stats: null });
   const scopeRef = useRef(scope);
@@ -374,35 +379,64 @@ export function Knowledge() {
     const reqScope = scope;
     const seq = ++recentSeqRef.current;
     const since = Date.now() - 86_400_000;
-    setRecentState((s) => (s.scope === reqScope ? s : { scope: reqScope, entries: null }));
-    void Promise.all(LIST_KINDS.map((k) => api<KBList>(`/kb/${k}`, { signal: ctrl.signal }).then((r) => (r.items ?? []).map((e) => ({ ...e, kind: e.kind || k })), () => [] as KBEntry[]))).then((lists) => {
-      if (
-        !alive ||
-        ctrl.signal.aborted ||
-        recentSeqRef.current !== seq ||
-        scopeRef.current !== reqScope ||
-        credentialOwner() !== reqOwner
-      ) return;
-      setRecentState({
-        scope: reqScope,
-        entries: lists.flat().filter((e) => e.updated && Date.parse(e.updated) >= since).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")),
-      });
+    const isCurrent = () =>
+      alive &&
+      !ctrl.signal.aborted &&
+      recentSeqRef.current === seq &&
+      scopeRef.current === reqScope &&
+      credentialOwner() === reqOwner;
+    setRecentState((s) => (s.scope === reqScope ? s : { scope: reqScope, recent: null }));
+    const params = new URLSearchParams({
+      since: new Date(since).toISOString(),
+      limit: "3",
+      kinds: LIST_KINDS.join(","),
     });
+    const fallback = () =>
+      Promise.all(
+        LIST_KINDS.map((k) =>
+          api<KBList>(`/kb/${k}`, { signal: ctrl.signal }).then(
+            (r) => (r.items ?? []).map((e) => ({ ...e, kind: e.kind || k })),
+            () => [] as KBEntry[],
+          ),
+        ),
+      ).then((lists) => {
+        if (!isCurrent()) return;
+        const matched = lists
+          .flat()
+          .filter((e) => e.updated && Date.parse(e.updated) >= since)
+          .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
+        setRecentState({ scope: reqScope, recent: { count: matched.length, items: matched.slice(0, 3) } });
+      });
+    void api<KBRecentResponse>(`/kb/recent?${params}`, { signal: ctrl.signal }).then(
+      (r) => {
+        if (!isCurrent()) return;
+        const items = r.items ?? [];
+        setRecentState({ scope: reqScope, recent: { count: r.count ?? items.length, items } });
+      },
+      (err) => {
+        if (!isCurrent()) return;
+        if (err instanceof ApiError && err.status === 404) {
+          void fallback();
+          return;
+        }
+        setRecentState({ scope: reqScope, recent: { count: 0, items: [] } });
+      },
+    );
     return () => {
       alive = false;
       recentSeqRef.current += 1;
       ctrl.abort();
     };
   }, [owner, manager, scope]);
-  const recent = recentState.scope === scope ? recentState.entries : null;
+  const recent = recentState.scope === scope ? recentState.recent : null;
   const stats = hasStats && statsState.scope === scope ? statsState.stats : null;
   return (
     <section>
       <Rule title={t("overview-morning.knowledge")} link={{ to: { name: "kb" }, label: t("overview-morning.open") }} />
-      {recent && (recent.length === 0 ? <Quiet>{t("overview-morning.kb_quiet")}</Quiet> : (
+      {recent && (recent.count === 0 ? <Quiet>{t("overview-morning.kb_quiet")}</Quiet> : (
         <>
-          <p className="mb-1 text-meta text-ink-2">{t("overview-morning.kb_changed", { count: recent.length })}</p>
-          {recent.slice(0, 3).map((e) => {
+          <p className="mb-1 text-meta text-ink-2">{t("overview-morning.kb_changed", { count: recent.count })}</p>
+          {recent.items.slice(0, 3).map((e) => {
             const to: Route = { name: "kb", kind: e.kind, id: e.id };
             return (
               <a key={`${e.kind}/${e.id}`} href={href(to)} onClick={(ev) => onLinkClick(ev, to)} className="flex items-center gap-2.5 py-1.5 hover:underline">

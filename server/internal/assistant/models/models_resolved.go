@@ -71,6 +71,7 @@ type resolvedPermission struct {
 
 const (
 	localDefaultTTL          = 30 * time.Second
+	localDefaultNegativeTTL  = 15 * time.Second
 	localDefaultProbeTimeout = 1500 * time.Millisecond
 )
 
@@ -101,7 +102,7 @@ func cloneLocalDefault(d *proto.LocalCLIDefault) *proto.LocalCLIDefault {
 	return &copied
 }
 
-func (s *Component) cacheLauncherLocalDefault(ctx context.Context, machine, launcher, agent string, d *proto.LocalCLIDefault) {
+func (s *Component) cacheLauncherLocalDefault(_ context.Context, machine, launcher, agent string, d *proto.LocalCLIDefault) {
 	if machine == "" || d == nil {
 		return
 	}
@@ -109,19 +110,89 @@ func (s *Component) cacheLauncherLocalDefault(ctx context.Context, machine, laun
 	c := &s.models
 	c.CacheMu.Lock()
 	defer c.CacheMu.Unlock()
-	if c.LocalDefaults == nil {
-		c.LocalDefaults, c.LocalDefaultsAt = map[string]*proto.LocalCLIDefault{}, map[string]time.Time{}
+	if c.LocalDefaults == nil || len(c.LocalDefaults) > 128 {
+		c.LocalDefaults = map[string]*proto.LocalCLIDefault{}
+		c.LocalDefaultsAt = map[string]time.Time{}
+		c.localDefaultsAgent = map[string]string{}
 	}
-	if len(c.LocalDefaults) > 128 {
-		c.LocalDefaults, c.LocalDefaultsAt = map[string]*proto.LocalCLIDefault{}, map[string]time.Time{}
+	if c.localDefaultsAgent == nil {
+		c.localDefaultsAgent = map[string]string{}
 	}
+	resolvedAgent := cmp.Or(agent, InferAgentFromLauncherName(launcher))
 	if launcher != "" {
 		k := machine + "\x00" + launcher
 		c.LocalDefaults[k], c.LocalDefaultsAt[k] = cloneLocalDefault(d), now
+		if resolvedAgent != "" {
+			c.localDefaultsAgent[k] = resolvedAgent
+		}
 	}
-	if agent != "" {
-		k := machine + "\x00agent:" + agent
+	if resolvedAgent != "" {
+		k := machine + "\x00agent:" + resolvedAgent
 		c.LocalDefaults[k], c.LocalDefaultsAt[k] = cloneLocalDefault(d), now
+		c.localDefaultsAgent[k] = resolvedAgent
+	}
+}
+
+func (s *Component) cacheLauncherLocalDefaultNegative(machine, agent string) {
+	if machine == "" || agent == "" {
+		return
+	}
+	now := time.Now()
+	c := &s.models
+	c.CacheMu.Lock()
+	defer c.CacheMu.Unlock()
+	if c.LocalDefaults == nil || len(c.LocalDefaults) > 128 {
+		c.LocalDefaults = map[string]*proto.LocalCLIDefault{}
+		c.LocalDefaultsAt = map[string]time.Time{}
+		c.localDefaultsAgent = map[string]string{}
+	}
+	if c.localDefaultsAgent == nil {
+		c.localDefaultsAgent = map[string]string{}
+	}
+	k := machine + "\x00agent:" + agent
+	c.LocalDefaults[k], c.LocalDefaultsAt[k] = nil, now
+	c.localDefaultsAgent[k] = agent
+}
+
+// InvalidateLocalDefault clears cached local CLI defaults (positive and negative) for machine and agent.
+// An empty agent clears all entries for machine; an empty machine clears the entire cache.
+func (s *Component) InvalidateLocalDefault(machine, agent string) {
+	c := &s.models
+	c.CacheMu.Lock()
+	defer c.CacheMu.Unlock()
+	if c.LocalDefaults == nil || c.LocalDefaultsAt == nil {
+		return
+	}
+	if machine == "" {
+		c.LocalDefaults, c.LocalDefaultsAt, c.localDefaultsAgent = nil, nil, nil
+		return
+	}
+	if agent == "" {
+		prefix := machine + "\x00"
+		for k := range c.LocalDefaultsAt {
+			if strings.HasPrefix(k, prefix) {
+				delete(c.LocalDefaults, k)
+				delete(c.LocalDefaultsAt, k)
+				delete(c.localDefaultsAgent, k)
+			}
+		}
+		return
+	}
+	agentKey := machine + "\x00agent:" + agent
+	delete(c.LocalDefaults, agentKey)
+	delete(c.LocalDefaultsAt, agentKey)
+	delete(c.localDefaultsAgent, agentKey)
+	prefix := machine + "\x00"
+	for k := range c.LocalDefaultsAt {
+		if !strings.HasPrefix(k, prefix) || strings.HasPrefix(k, prefix+"agent:") {
+			continue
+		}
+		launcher := strings.TrimPrefix(k, prefix)
+		if c.localDefaultsAgent[k] == agent || launcher == agent || InferAgentFromLauncherName(launcher) == agent {
+			delete(c.LocalDefaults, k)
+			delete(c.LocalDefaultsAt, k)
+			delete(c.localDefaultsAgent, k)
+		}
 	}
 }
 
@@ -142,10 +213,32 @@ func (s *Component) cachedLocalDefault(machine, launcher, agent string) (*proto.
 	if agent != "" {
 		keys = append(keys, machine+"\x00agent:"+agent)
 	}
+	var (
+		found   bool
+		bestAt  time.Time
+		bestVal *proto.LocalCLIDefault
+	)
 	for _, k := range keys {
-		if at, ok := c.LocalDefaultsAt[k]; ok && time.Since(at) < localDefaultTTL {
-			return cloneLocalDefault(c.LocalDefaults[k]), true
+		at, ok := c.LocalDefaultsAt[k]
+		if !ok {
+			continue
 		}
+		val := c.LocalDefaults[k]
+		ttl := localDefaultTTL
+		if val == nil {
+			ttl = localDefaultNegativeTTL
+		}
+		if time.Since(at) >= ttl {
+			continue
+		}
+		if !found || at.After(bestAt) || (at.Equal(bestAt) && bestVal == nil && val != nil) {
+			found = true
+			bestAt = at
+			bestVal = val
+		}
+	}
+	if found {
+		return cloneLocalDefault(bestVal), true
 	}
 	return nil, false
 }
@@ -242,6 +335,8 @@ func (c *Component) launcherLocalDefault(ctx context.Context, machine, launcherN
 	memo.mu.Unlock()
 	if probed != nil {
 		c.cacheLauncherLocalDefault(ctx, machine, launcherName, agent, probed)
+	} else if ctx.Err() == nil {
+		c.cacheLauncherLocalDefaultNegative(machine, agent)
 	}
 	return probed
 }

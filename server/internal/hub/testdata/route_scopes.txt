@@ -511,6 +511,7 @@ kb.read              GET /api/v1/kb/moments/{id}
 -                    GET /api/v1/kb/organizing/settings
 -                    GET /api/v1/kb/projects/{id}/lessons
 -                    GET /api/v1/kb/projects/{id}/memory
+kb.read              GET /api/v1/kb/recent
 -                    GET /api/v1/kb/selection
 -                    GET /api/v1/kb/selection/candidates
 -                    GET /api/v1/kb/selection/sources

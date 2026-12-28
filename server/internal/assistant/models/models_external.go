@@ -465,6 +465,7 @@ func (s *Component) externalLauncherSet(machine string) map[string]bool {
 // Model caches are machine-scoped; the existing snapshot refresher owns persistence.
 func (s *Component) LaunchersChanged(machine string) {
 	s.InvalidateLauncherListCache(machine)
+	s.InvalidateLocalDefault(machine, "")
 	c := &s.models
 	c.CacheMu.Lock()
 	for key := range c.CacheAt {

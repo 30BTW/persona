@@ -925,6 +925,7 @@ func (ps *extensions) changed(c extension.Change) {
 		if c.Old != nil && c.Old.Record.ID != c.ID {
 			changedIDs = append(changedIDs, c.Old.Record.ID)
 		}
+		ps.h.voiceModels.Invalidate(changedIDs...)
 		if ps.h.guestDM.CancelWorkspace(changedIDs...) {
 			go guestHost{h: ps.h}.NotifyWorkspaceRevoked(context.Background())
 		}
@@ -1323,6 +1324,7 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 	ps.mu.Unlock()
 	why := tokenStopReason(ps.reg.SnapshotExact(id))
 	if ps.h != nil {
+		ps.h.voiceModels.Invalidate(id)
 		ps.h.widgetsDropExtension(id)
 		// Wake after the replacement is published, so a catalog refresh sees the new contributions.
 		defer ps.h.widgetsWake(id, nil, true)
@@ -1498,6 +1500,9 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 	ps.mu.Lock()
 	ps.byID[id] = hp
 	ps.mu.Unlock()
+	if ps.h != nil {
+		ps.h.voiceModels.Invalidate(id)
+	}
 	if hp.sandboxRetry != nil {
 		go ps.retrySandboxed(ctx, id, hp)
 	}
@@ -1723,6 +1728,9 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 				}
 				ps.memoryHost().SourceUp(hp, p)
 			}
+		}
+		if hp.kind == "voice" {
+			s.OnUp = ps.h.voiceModels.ChainOnUp(s.OnUp, id)
 		}
 		s.Observe = &runtimeObserver{Observer: s.Observe, release: s.Release, onRun: onRun}
 	}
