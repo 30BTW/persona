@@ -656,6 +656,35 @@ func TestRedactSecretsCoversSchemesAndAssignments(t *testing.T) {
 	}
 }
 
+func TestRedactSecretsHeaderParenAndQueryLeaks(t *testing.T) {
+	cases := []struct {
+		name, in, want string
+	}{
+		{"letter authorization secret", "Authorization: mysecretkey failed", "Authorization: [REDACTED] failed"},
+		{"letter proxy-authorization secret", "Proxy-Authorization: myproxytoken failed", "Proxy-Authorization: [REDACTED] failed"},
+		{"letter bearer colon secret", "Bearer: mysecretkey failed", "Bearer: [REDACTED] failed"},
+		{"letter basic colon secret", "Basic: mybasicsecret failed", "Basic: [REDACTED] failed"},
+		{"known bearer scheme kept", "Authorization: Bearer mysecretkey failed", "Authorization: Bearer [REDACTED] failed"},
+		{"known basic scheme kept", "Proxy-Authorization: Basic mybasicsecret failed", "Proxy-Authorization: Basic [REDACTED] failed"},
+		{"paren in proxy password", "Post \"https://user:sec)ret@proxy.example:8080/v1/audio/speech\"", "Post \"https://[REDACTED]@proxy.example:8080/v1/audio/speech\""},
+		{"proxy wrapper paren keeps outer", "proxy(https://u:secretpw@h):a@b", "proxy(https://[REDACTED]@h):a@b"},
+		{"query key param", "Post \"https://api.example/v1/audio/speech?key=secretval&model=tts-1\"", "Post \"https://api.example/v1/audio/speech?key=[REDACTED]&model=tts-1\""},
+		{"query api-key param", "Post \"https://api.example/v1/audio/transcriptions?api-key=azuresecret&api-version=2024\"", "Post \"https://api.example/v1/audio/transcriptions?api-key=[REDACTED]&api-version=2024\""},
+		{"query api_key preserves next param", "Post \"https://api.example/v1/audio/speech?api_key=mysecret&model=tts-1\"", "Post \"https://api.example/v1/audio/speech?api_key=[REDACTED]&model=tts-1\""},
+		{"query access_token param", "https://api.example/v1/audio/speech?access_token=tok123&voice=alloy", "https://api.example/v1/audio/speech?access_token=[REDACTED]&voice=alloy"},
+		{"query token inside paren", "proxy(https://api.example/v1/audio/speech?token=secret123)", "proxy(https://api.example/v1/audio/speech?token=[REDACTED])"},
+		{"basic prefix is ordinary word", "basically ok", "basically ok"},
+		{"basic underscore is not scheme", "basic_auth=1", "basic_auth=1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := redactSecrets(tc.in, ""); got != tc.want {
+				t.Errorf("redactSecrets(%q)\n got %q\nwant %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 // ---- Speak PCM byte circuit breaker ----
 
 func TestSpeakCapsStreamedPCM(t *testing.T) {
