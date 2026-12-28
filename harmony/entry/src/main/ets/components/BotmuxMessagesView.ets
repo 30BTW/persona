@@ -119,17 +119,37 @@ export struct BotmuxMessagesView {
   @Local private fullText: string = '';
   @Local private loadingFull: boolean = false;
   @Local private fullError: string = '';
+  private mounted: boolean = false;
+  private loadSeq: number = 0;
 
-  @Monitor('itemId')
+  aboutToAppear(): void {
+    this.mounted = true;
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.loadSeq++;
+    this.loadingFull = false;
+  }
+
+  aboutToRecycle(): void {
+    this.mounted = false;
+    this.loadSeq++;
+    this.loadingFull = false;
+  }
+
+  @Monitor('itemId', 'rawText', 'clipped')
   itemChanged(): void {
     this.resetDisclosureState();
   }
 
   aboutToReuse(): void {
+    this.mounted = true;
     this.resetDisclosureState();
   }
 
   private resetDisclosureState(): void {
+    this.loadSeq++;
     this.rawOpen = false;
     this.fullText = '';
     this.loadingFull = false;
@@ -160,19 +180,28 @@ export struct BotmuxMessagesView {
   }
 
   private async loadRawIfClipped(): Promise<void> {
-    if (!this.clipped || this.fullText || this.loadingFull) return;
+    if (!this.mounted || !this.clipped || this.fullText || this.loadingFull) return;
     const reqItemId = this.itemId;
+    const reqRawText = this.rawText;
+    const seq = ++this.loadSeq;
+    const isCurrent = (): boolean => (
+      this.mounted &&
+      seq === this.loadSeq &&
+      this.itemId === reqItemId &&
+      this.rawText === reqRawText &&
+      this.clipped
+    );
     this.loadingFull = true;
     this.fullError = '';
     try {
       const loaded = await this.onReadOriginal();
-      if (this.itemId !== reqItemId) return;
+      if (!isCurrent()) return;
       if (loaded) this.fullText = loaded;
     } catch (_) {
-      if (this.itemId !== reqItemId) return;
+      if (!isCurrent()) return;
       this.fullError = tr('failed');
     } finally {
-      if (this.itemId === reqItemId) this.loadingFull = false;
+      if (this.mounted && seq === this.loadSeq) this.loadingFull = false;
     }
   }
 
