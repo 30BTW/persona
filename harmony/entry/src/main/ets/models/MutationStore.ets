@@ -18,37 +18,78 @@ export class MutationRecord {
   createdAt: string = '';
 }
 
+// Only state and serialization belong to the database. Each caller does I/O on
+// its own handle, so closing either window leaves the other one usable.
+class MutationJournal {
+  readonly handles: WeakMap<LocalStore, MutationStore> = new WeakMap();
+  readonly terminalObservers: Map<MutationRecord, Set<(record: MutationRecord) => void>> = new Map();
+  session: Object | undefined;
+  records: MutationRecord[] = [];
+  retired: boolean = false;
+  loaded: boolean = false;
+  loading: Promise<void> | undefined;
+  writing: Promise<void> = Promise.resolve();
+  retire(): void {
+    this.retired = true;
+    this.terminalObservers.clear();
+    this.records.forEach((record: MutationRecord) => record.payload = '');
+    this.records = [];
+  }
+}
+
 // Persist before admission. A restart or lost reply never silently creates a replacement write.
 export class MutationStore {
-  // An ephemeral LocalStore must not outlive its window just because it opened a repository.
-  private static stores: WeakMap<LocalStore, Map<string, MutationStore>> = new WeakMap();
+  private static stores: WeakMap<Object, Map<string, MutationJournal>> = new WeakMap();
   static forgetHub(local: LocalStore, hub: string): void {
-    const scopes = MutationStore.stores.get(local); if (!scopes) return;
+    const scopes = MutationStore.stores.get(local.storageOwner?.() || local); if (!scopes) return;
     for (const scope of scopes.keys()) if (isHubStateKey('mutations:' + scope, hub)) {
       scopes.get(scope)?.retire(); scopes.delete(scope);
     }
   }
   static shared(local: LocalStore, scope: string): MutationStore {
-    let scopes = MutationStore.stores.get(local);
-    if (!scopes) { scopes = new Map(); MutationStore.stores.set(local, scopes); }
-    let store = scopes.get(scope); if (!store) { store = new MutationStore(local, scope); scopes.set(scope, store); }
+    const owner = local.storageOwner?.() || local;
+    const session = local.storageSession?.();
+    let scopes = MutationStore.stores.get(owner);
+    if (!scopes) { scopes = new Map(); MutationStore.stores.set(owner, scopes); }
+    let journal = scopes.get(scope);
+    if (!journal || (journal.session !== undefined && journal.session !== session)) {
+      journal?.retire();
+      journal = new MutationJournal();
+      scopes.set(scope, journal);
+    }
+    journal.session = session;
+    let store = journal.handles.get(local);
+    if (!store) {
+      store = new MutationStore(local, scope, journal);
+      journal.handles.set(local, store);
+    }
     return store;
   }
-  private records: MutationRecord[] = [];
-  private retired: boolean = false;
-  get scopeRetired(): boolean { return this.retired; }
-  private retire(): void { this.retired = true; this.records.forEach((record: MutationRecord) => record.payload = ''); this.records = []; }
-  private assertActive(): void { if (this.retired) throw new HttpFailure(0, 'scope_retired', true); }
-  private loaded: boolean = false;
-  private loading: Promise<void> | undefined;
-  private writing: Promise<void> = Promise.resolve();
+  private readonly journal: MutationJournal;
+  private get records(): MutationRecord[] { return this.journal.records; }
+  private set records(value: MutationRecord[]) { this.journal.records = value; }
+  get scopeRetired(): boolean {
+    return this.journal.retired || (this.journal.session !== undefined && this.journal.session !== this.local.storageSession?.());
+  }
+  private assertActive(): void {
+    if (this.scopeRetired) throw new HttpFailure(0, 'scope_retired', true);
+    // A repository can be constructed before open(). Bind at first use in that case.
+    if (typeof this.local.storageSession === 'function') {
+      const active = this.local.storageSession(true);
+      if (!active) throw new HttpFailure(0, 'storage_unavailable', true);
+      this.journal.session = active;
+    }
+  }
   private transaction<T>(action: () => Promise<T>): Promise<T> {
-    const result = this.writing.then(() => { this.assertActive(); return action(); }); this.writing = result.then(() => {}, () => {}); return result;
+    const result = this.journal.writing.then(() => { this.assertActive(); return action(); });
+    this.journal.writing = result.then(() => {}, () => {});
+    return result;
   }
   private key: string;
   private local: LocalStore;
   private readonly scopeManager: string;
-  constructor(local: LocalStore, scope: string) {
+  constructor(local: LocalStore, scope: string, journal: MutationJournal = new MutationJournal()) {
+    this.journal = journal;
     this.local = local; this.key = 'mutations:' + scope;
     // HubRepository scopes the journal by JSON [hubId, managerId]; extracting the manager lets
     // canonicalization collapse a redundant ?manager=<own scope> onto legacy no-query records.
@@ -65,10 +106,10 @@ export class MutationStore {
   }
   async load(): Promise<void> {
     this.assertActive();
-    if (this.loaded) return;
-    if (this.loading) return this.loading;
-    this.loading = this.restore();
-    try { await this.loading; } finally { this.loading = undefined; }
+    if (this.journal.loaded) return;
+    if (this.journal.loading) return this.journal.loading;
+    this.journal.loading = this.restore();
+    try { await this.journal.loading; } finally { this.journal.loading = undefined; }
   }
   private decode(value: Record<string, Object>): MutationRecord {
     const record = new MutationRecord(); record.id = Wire.text(value, 'id');
@@ -80,25 +121,42 @@ export class MutationStore {
     record.state = Wire.text(value, 'state', 'unknown'); record.confirmedPending = Wire.bool(value, 'confirmedPending');
     record.requiresReceipt = Wire.bool(value, 'requiresReceipt', record.state === 'pending'); return record;
   }
+  private sameOperation(a: MutationRecord, b: MutationRecord): boolean {
+    return a.path === b.path && a.method === b.method &&
+      (a.manager || this.scopeManager) === (b.manager || this.scopeManager);
+  }
   private async restore(): Promise<void> {
     const raw = await this.local.get(this.key);
     this.assertActive();
     // Local payloads are individually bounded at admission, rather than as one growing network response.
     const saved: Record<string, Object> = raw ? Wire.record(JSON.parse(raw) as Object) : {};
     this.records = [];
+    // Older retries appended the same ID while replacing its one durable row.
+    // Keep the last position so pruning cannot delete a still-indexed receipt.
+    const ids = new Set<string>();
     for (const id of Wire.strings(saved, 'ids')) {
+      ids.delete(id);
+      ids.add(id);
+    }
+    for (const id of ids) {
       const value = await this.local.get(this.key + ':' + id);
       this.assertActive();
       if (!value) throw new Error('storage_unavailable');
       const record = this.decode(Wire.record(JSON.parse(value) as Object));
+      if (!id || record.id !== id) throw new Error('storage_unavailable');
       if (record.state === 'pending' && !record.confirmedPending) record.state = 'unknown'; this.records.push(record);
     }
     // Migrate the original single-row development format without discarding an uncertain operation.
     for (const value of Wire.rows(saved, 'records')) {
       const record = this.decode(value); if (record.state === 'pending' && !record.confirmedPending) record.state = 'unknown';
-      if (['pending', 'unknown'].includes(record.state)) { this.records.push(record); await this.persist(record); }
+      if (!['pending', 'unknown'].includes(record.state)) continue;
+      const existing = this.record(record.id);
+      if (!record.id || (existing && !this.sameOperation(existing, record))) throw new Error('storage_unavailable');
+      if (existing) continue;
+      this.records.push(record);
+      await this.persist(record);
     }
-    await this.saveIndex(); this.loaded = true;
+    await this.saveIndex(); this.journal.loaded = true;
   }
   private async persist(record: MutationRecord): Promise<void> { this.assertActive(); await this.local.put(this.key + ':' + record.id, JSON.stringify(record)); }
   private async saveIndex(recent?: MutationRecord): Promise<void> {
@@ -108,11 +166,54 @@ export class MutationStore {
     const removed = terminal.slice(0, Math.max(0, terminal.length - 100));
     const retained = ordered.filter((item: MutationRecord) => !removed.includes(item));
     await this.local.put(this.key, JSON.stringify(Wire.payload(['ids'], [retained.map((item: MutationRecord) => item.id)])));
+    this.assertActive();
     this.records = retained;
-    for (const record of removed) { try { await this.local.remove(this.key + ':' + record.id); } catch (_) { /* Orphaned terminal rows are safe to clean on a later maintenance pass. */ } }
+    for (const record of removed) {
+      this.assertActive();
+      try { await this.local.remove(this.key + ':' + record.id); }
+      catch (_) { /* Orphaned terminal rows are safe to clean on a later maintenance pass. */ }
+    }
   }
   blocked(): MutationRecord[] { return this.records.filter((item: MutationRecord) => item.state === 'pending' || item.state === 'unknown'); }
   record(id: string): MutationRecord | undefined { return this.records.find((item: MutationRecord) => item.id === id); }
+  // A manager-scoped operation with no other query parameters. Go ClientOpTarget
+  // stores the path and the encoded query separately, including the original manager.
+  ownsReceipt(id: string, path: string, receipt: Record<string, Object>): boolean {
+    const target = Wire.object(receipt, 'target');
+    const encodedManager = encodeURIComponent(this.scopeManager)
+      .replace(/%20/g, '+')
+      .replace(/[!'()*]/g, (ch: string): string => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
+    const query = this.scopeManager ? 'manager=' + encodedManager : '';
+    return !this.scopeRetired && !!id && Wire.text(receipt, 'id') === id.toLowerCase() && Wire.text(target, 'path') === path &&
+      Wire.text(target, 'query') === query;
+  }
+  // A listener owns one admitted attempt, even when two windows share its journal.
+  // Reusing an ID after a definite failure must never move the subscription to the retry.
+  observeTerminal(record: MutationRecord, receive: (record: MutationRecord) => void): () => void {
+    const observers = this.journal.terminalObservers;
+    if (this.scopeRetired || this.record(record.id) !== record) return (): void => {};
+    if (record.state !== 'pending' && record.state !== 'unknown') {
+      receive(record);
+      return (): void => {};
+    }
+    const listeners = observers.get(record) || new Set<(row: MutationRecord) => void>();
+    listeners.add(receive);
+    observers.set(record, listeners);
+    return (): void => {
+      listeners.delete(receive);
+      if (!listeners.size) observers.delete(record);
+    };
+  }
+  private notifyTerminal(record: MutationRecord): void {
+    if (this.scopeRetired || record.state === 'pending' || record.state === 'unknown') return;
+    const listeners = this.journal.terminalObservers.get(record);
+    if (!listeners) return;
+    this.journal.terminalObservers.delete(record);
+    listeners.forEach((receive: (row: MutationRecord) => void): void => {
+      try { receive(record); }
+      catch (err) { console.warn('mutation:observer_failed', err instanceof Error ? err.message : 'error'); }
+    });
+  }
   async begin(path: string, method: string, payload: string, id: string = '', manager: string = ''): Promise<MutationRecord> {
     await this.load();
     return this.transaction(() => this.admit(path, method, payload, id, manager));
@@ -127,6 +228,15 @@ export class MutationStore {
       mutationIntentKey(item.path, item.method, this.scopeManager) === intent))
       throw new HttpFailure(0, 'pending_action', true);
     const record = new MutationRecord(); record.id = id || util.generateRandomUUID(); record.path = canonicalPath; record.method = method; record.manager = manager;
+    const previous = this.record(record.id);
+    if (previous) {
+      // A stable client message ID can be retried only after a definite failure
+      // for this same owner and operation. Give the new attempt its own handle.
+      if (previous.state !== 'failed' || !this.sameOperation(previous, record)) {
+        throw new HttpFailure(0, 'pending_action', true);
+      }
+      this.records = this.records.filter((item: MutationRecord) => item !== previous);
+    }
     // This journal never replays a body. Draft stores own user content; photo Base64 cannot fit a readable RDB row.
     record.payload = '';
     record.createdAt = new Date().toISOString(); this.records.push(record);
@@ -139,12 +249,13 @@ export class MutationStore {
     }
   }
   async finish(record: MutationRecord, state: string, admit?: () => boolean): Promise<void> {
-    return this.transaction(async () => {
+    await this.transaction(async () => {
       if (!admit || admit()) await this.settle(record, state);
     });
+    this.notifyTerminal(record);
   }
   private async settle(record: MutationRecord, state: string): Promise<void> {
-    if (record.state === 'done') return;
+    if (record.state === 'done' || this.record(record.id) !== record) return;
     if (state === 'checked' && (record.state !== 'unknown' || record.requiresReceipt)) return;
     const updated = this.decode(Wire.record(JSON.parse(JSON.stringify(record)) as Object)); updated.state = state; updated.confirmedPending = state === 'pending';
     updated.requiresReceipt = state === 'pending';
@@ -173,7 +284,7 @@ export class MutationStore {
   /** Record the local review without erasing its request, its saved form, or any terminal history. */
   async acknowledgeRemovedRename(record:MutationRecord, viewScope:string, oldFormKey:string, snapshot:string, currentFormKey:string,
     admit:()=>boolean):Promise<boolean> {
-    return this.transaction(async ():Promise<boolean>=>{
+    const acknowledged = await this.transaction(async ():Promise<boolean>=>{
       const prefix='view:'+viewScope+':worktree-request:';
       const allowed=():boolean=>this.record(record.id)===record && record.state==='unknown' && record.method==='POST' &&
         record.path.endsWith('/worktree/rename') && record.confirmedPending===false && record.requiresReceipt===false &&
@@ -201,6 +312,8 @@ export class MutationStore {
       await this.local.updateRecords(key,this.local.revision(key),values,[],allowed,expected,unique);
       record.state='checked';this.records=ordered;return true;
     });
+    if (acknowledged) this.notifyTerminal(record);
+    return acknowledged;
   }
   async acknowledge(id: string, admit?: () => boolean): Promise<void> {
     const record = this.record(id);
@@ -217,5 +330,6 @@ export class MutationStore {
       }
       await this.settle(record, 'checked');
     });
+    this.notifyTerminal(record);
   }
 }

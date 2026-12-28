@@ -211,6 +211,13 @@ const mockModules = new Map([
         return out;
       }
     };
+  `],
+  ['w77:draft-store', `
+    export class DraftForwardImage {
+      constructor(id = '', mime = '', data = '', item = '') {
+        this.id = id; this.mime = mime; this.data = data; this.item = item;
+      }
+    }
   `]
 ]);
 
@@ -223,6 +230,7 @@ registerHooks({
     if (context.parentURL?.endsWith('/ChatAttachments.ets')) {
       if (specifier === '../platform/HubTransport') return { url: 'w77-mod:w77:transport', shortCircuit: true };
       if (specifier === '../platform/LocalStore') return { url: 'w77-mod:w77:local-store', shortCircuit: true };
+      if (specifier === './ChatDraftStore') return { url: 'w77-mod:w77:draft-store', shortCircuit: true };
       if (specifier === './Wire') return { url: 'w77-mod:w77:wire', shortCircuit: true };
     }
     if ((specifier.startsWith('./') || specifier.startsWith('../')) && !/\.(ts|ets|mjs|js)$/.test(specifier)) {

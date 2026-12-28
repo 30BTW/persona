@@ -2985,6 +2985,7 @@ export class ClientModel {
   }
   updateDraft(text: string): void { this.messaging.updateDraft(text); }
   async persistDraft(): Promise<void> { return this.messaging.persistDraft(); }
+  queueDraftStore(): ChatDraftStore { return new ChatDraftStore(this.local); }
   async restoreLocalDelivery(): Promise<void> { return this.messaging.restoreLocalDelivery(); }
   private restoreOutbox(generation: number, scope: string): Promise<void> {
     return this.messaging.restoreOutbox(generation, scope);

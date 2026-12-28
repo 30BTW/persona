@@ -292,6 +292,7 @@ test('runtime: ChatAttachments.copyIntoSandbox isolates output close failure and
     '../platform/HubTransport': 'export class HttpFailure extends Error {}',
     '../platform/LocalStore': 'export class LocalStore {}',
     '../design/Strings': 'export const tr = k => k;',
+    './ChatDraftStore': 'export class DraftForwardImage { constructor(id = "", mime = "", data = "", item = "") { this.id = id; this.mime = mime; this.data = data; this.item = item; } }',
     './Wire': 'export class ImageLimits {} export class ResourceRow {} export const Wire = {};'
   };
   const hooks = registerHooks({
