@@ -225,7 +225,7 @@ const hooks = registerHooks({
       export class FrameCallback {}
       export const UIContext = {}, window = {};
       export const taskpool = {Task: class {constructor(fn) { this.fn = fn; }}, execute: task => task.fn()};
-      export const hidebug = {}, hiAppEvent = {}, displaySync = {};
+      export const hidebug = {}, hiAppEvent = {}, displaySync = {}, hilog = { info() {}, warn() {}, error() {}, debug() {} };
     ` };
     if (url.endsWith('.ets')) return { format: 'module', shortCircuit: true,
       source: stripTypeScriptTypes(readFileSync(new URL(url), 'utf8').replace('@Concurrent', '')) };

@@ -119,6 +119,14 @@ import { toAlphanumericVisionScope } from '../core/LocalRagEngine';
 import type { LocalRagCitation, VisualSearchHit } from '../core/LocalRagEngine';
 import type { ClientModel } from './ClientModel';
 
+const FRESH_MANAGERS_PROBE_TTL_MS: number = 5000;
+
+interface ManagersFetchOutcome {
+  readonly rows: ResourceRow[] | undefined;
+  readonly ok: boolean;
+  readonly defaultId: string | undefined;
+}
+
 /** Retain the first eligible row when a legacy conversation omits the machine. */
 class ConversationRowIndex {
   private source: readonly ResourceRow[] | undefined;
@@ -338,6 +346,14 @@ export class ClientSessionStore {
   private lastSettingsRefreshAt: number = 0;
   private lastInteractionsRefreshAt: number = 0;
   private rosterRefreshDirty: boolean = true;
+  private rosterRefreshDirtyEpoch: number = 0;
+  private managerRosterRequestSeq: number = 0;
+  private managerRosterCommittedSeq: number = 0;
+  private managersProbeGeneration: number = -1;
+  private managersProbeScope: string = '';
+  private managersProbeTransport: Object | undefined = undefined;
+  private managersProbeAtMs: number = 0;
+  private managersProbeRequestSeq: number = 0;
   private todoRefreshDirty: boolean = true;
   private inboxRefreshDirty: boolean = true;
   private settingsRefreshDirty: boolean = true;
@@ -380,6 +396,7 @@ export class ClientSessionStore {
   private set localMessages(value: ChatOutboxEntry[]) { this.host.setLocalMessages(value); }
 
   resetArchives(): void {
+    this.clearManagersProbe();
     this.model.archives = new SessionArchive();
     this.model.conversationTrays.clear();
     this.model.conversationTrayRevision++;
@@ -389,7 +406,7 @@ export class ClientSessionStore {
     this.computerStatusPending.clear();
   }
 
-  resetRefreshThrottles(): void {
+  resetRefreshThrottles(preserveGeneration?: number, preserveScope?: string, preserveTransport?: Object): void {
     this.lastBackgroundRefreshAt = 0;
     this.backgroundBurstCount = 0;
     this.lastRosterRefreshAt = 0;
@@ -400,6 +417,15 @@ export class ClientSessionStore {
     this.lastSnapshotSaveAt = 0;
     this.lastArchiveIndexAt = 0;
     this.rosterRefreshDirty = true;
+    this.rosterRefreshDirtyEpoch++;
+    const keepProbe = preserveGeneration !== undefined &&
+      preserveScope !== undefined &&
+      this.managersProbeGeneration === preserveGeneration &&
+      this.managersProbeScope === preserveScope &&
+      (this.managersProbeTransport === undefined || this.managersProbeTransport === preserveTransport);
+    if (!keepProbe) {
+      this.clearManagersProbe();
+    }
     this.todoRefreshDirty = true;
     this.inboxRefreshDirty = true;
     this.settingsRefreshDirty = true;
@@ -408,7 +434,45 @@ export class ClientSessionStore {
 
   markTodoRefreshDirty(): void { this.todoRefreshDirty = true; }
   markInboxRefreshDirty(): void { this.inboxRefreshDirty = true; }
-  markRosterRefreshDirty(): void { this.rosterRefreshDirty = true; }
+  markRosterRefreshDirty(): void {
+    this.rosterRefreshDirty = true;
+    this.rosterRefreshDirtyEpoch++;
+    this.clearManagersProbe();
+  }
+
+  /** Record a fresh `/api/v1/managers` probe from `selectProfile()` so the immediate post-hello sync skips a duplicate fetch. */
+  recordManagersProbe(generation: number, scope: string, transport?: Object, atMs: number = Date.now()): void {
+    const seq = ++this.managerRosterRequestSeq;
+    this.managerRosterCommittedSeq = Math.max(this.managerRosterCommittedSeq, seq);
+    this.managersProbeGeneration = generation;
+    this.managersProbeScope = scope;
+    this.managersProbeTransport = transport;
+    this.managersProbeAtMs = Number.isFinite(atMs) && atMs > 0 ? atMs : 0;
+    this.managersProbeRequestSeq = seq;
+  }
+
+  clearManagersProbe(): void {
+    this.managersProbeGeneration = -1;
+    this.managersProbeScope = '';
+    this.managersProbeTransport = undefined;
+    this.managersProbeAtMs = 0;
+    this.managersProbeRequestSeq = 0;
+  }
+
+  private consumeFreshManagersProbe(generation: number, scope: string, transport: Object | undefined, nowMs: number): number {
+    const transportMatches = this.managersProbeTransport === undefined || this.managersProbeTransport === transport;
+    const matched = this.managersProbeGeneration === generation &&
+      this.managersProbeScope === scope &&
+      transportMatches &&
+      this.managersProbeRequestSeq > 0 &&
+      this.managersProbeAtMs > 0 &&
+      nowMs >= this.managersProbeAtMs &&
+      (nowMs - this.managersProbeAtMs) <= FRESH_MANAGERS_PROBE_TTL_MS;
+    if (!matched) return 0;
+    const seq = this.managersProbeRequestSeq;
+    this.clearManagersProbe();
+    return seq;
+  }
   markSettingsRefreshDirty(): void { this.settingsRefreshDirty = true; }
   markInteractionsRefreshDirty(): void { this.interactionsRefreshDirty = true; }
 
@@ -1233,15 +1297,18 @@ export class ClientSessionStore {
     if (!this.model.connected && !this.model.demo) return;
     const current = this.captureRosterOwner();
     const repo = this.model.repo();
-    let rosterDefault = this.model.rosterDefaultId;
+    const requestSeq = ++this.managerRosterRequestSeq;
+    let rosterDefault: string = '';
     try {
       const managers = await repo.list('/api/v1/managers', 'managers', 'manager', false, (roster: Record<string, Object>): void => {
         const def = Wire.text(roster, 'default');
         if (def) rosterDefault = def;
       });
-      if (!current()) return;
+      if (!current() || requestSeq < this.managerRosterCommittedSeq) return;
+      this.clearManagersProbe();
+      this.managerRosterCommittedSeq = requestSeq;
       this.model.managers = ResourceRow.reconcile(this.model.managers, managers);
-      this.model.rosterDefaultId = rosterDefault;
+      if (rosterDefault) this.model.rosterDefaultId = rosterDefault;
       this.rememberRunningModules();
       this.host.updatePrivatePlacementAvailability();
       this.host.applyCountsRosterReconcile(this.activeHubKey());
@@ -1399,19 +1466,54 @@ export class ClientSessionStore {
       if (!ownsRead() || this.model.rosterMembershipRead !== membership) return;
       const sessions = fetched[0], assistant = fetched[1];
       const nowMs = Date.now();
+      const dirtyEpochAtStart = this.rosterRefreshDirtyEpoch;
       const shouldFetchRoster = !directoryEvent || this.rosterRefreshDirty || !this.model.machines.length || (nowMs - this.lastRosterRefreshAt >= 30000);
-      if (shouldFetchRoster) this.rosterRefreshDirty = false;
-      const machines = shouldFetchRoster ? await repo.machines() : this.model.machines;
+      const probeSeq = (shouldFetchRoster && !directoryEvent && this.model.managers.length > 0)
+        ? this.consumeFreshManagersProbe(generation, scope, repo.transport, nowMs)
+        : 0;
+      const canReuseProbeManagers = probeSeq > 0;
+      const shouldFetchManagers = shouldFetchRoster && !canReuseProbeManagers &&
+        (this.model.managers.length > 0 || this.model.features.includes('sessions_manager') || this.model.features.includes('managers'));
+      const managersRequestSeq = shouldFetchManagers ? ++this.managerRosterRequestSeq : probeSeq;
+      const machinesPromise: Promise<ResourceRow[] | undefined> = shouldFetchRoster ? repo.machines() : Promise.resolve(undefined);
+      let fetchedRosterDefault: string | undefined = undefined;
+      const managersPromise: Promise<ManagersFetchOutcome | undefined> = shouldFetchManagers
+        ? repo.list('/api/v1/managers', 'managers', 'manager', false, (roster: Record<string, Object>): void => {
+            fetchedRosterDefault = Wire.text(roster, 'default');
+          }).then((rows: ResourceRow[]): ManagersFetchOutcome => ({
+            rows: rows,
+            ok: true,
+            defaultId: fetchedRosterDefault
+          })).catch((error: Error): ManagersFetchOutcome => {
+            if (error instanceof HttpFailure && (error.status === 404 || error.status === 501)) {
+              return { rows: undefined, ok: false, defaultId: undefined };
+            }
+            throw error;
+          })
+        : Promise.resolve(undefined);
+      const rosterFetched = await Promise.all([machinesPromise, managersPromise]);
       if (!ownsRead() || this.model.rosterMembershipRead !== membership) return;
-      let managers: ResourceRow[] = this.model.managers;
-      let managersReadOk = false;
-      let rosterDefault = this.model.rosterDefaultId;
-      if (shouldFetchRoster && (this.model.managers.length || this.model.features.includes('sessions_manager') || this.model.features.includes('managers'))) {
-        try { managers = await repo.list('/api/v1/managers', 'managers', 'manager', false, (roster: Record<string,Object>): void => { rosterDefault = Wire.text(roster,'default'); }); managersReadOk = true; }
-        catch (error) { if (!(error instanceof HttpFailure) || ![404,501].includes(error.status)) throw error as Error; }
+      const machines: ResourceRow[] = rosterFetched[0] ?? this.model.machines;
+      const managersOutcome = rosterFetched[1];
+      // Symmetric Lamport request ordering: commit managers only when no newer managers request
+      // (from either `refreshManagerRoster()` or a later `refreshCurrent()`) has already committed.
+      const managersFresh = managersRequestSeq > 0 && managersRequestSeq >= this.managerRosterCommittedSeq;
+      const fetchedRows = managersOutcome?.rows;
+      const applyFetchedManagers = managersFresh && managersOutcome !== undefined && managersOutcome.ok && fetchedRows !== undefined;
+      if (applyFetchedManagers) {
+        this.managerRosterCommittedSeq = managersRequestSeq;
       }
-      if (!ownsRead() || this.model.rosterMembershipRead !== membership) return;
-      if (shouldFetchRoster) this.lastRosterRefreshAt = nowMs;
+      const managers: ResourceRow[] = applyFetchedManagers ? fetchedRows : this.model.managers;
+      const managersReadOk: boolean = applyFetchedManagers || (canReuseProbeManagers && managersFresh);
+      const rosterDefault: string = (applyFetchedManagers && managersOutcome.defaultId !== undefined)
+        ? managersOutcome.defaultId
+        : this.model.rosterDefaultId;
+      if (shouldFetchRoster) {
+        if (this.rosterRefreshDirtyEpoch === dirtyEpochAtStart) {
+          this.rosterRefreshDirty = false;
+        }
+        this.lastRosterRefreshAt = nowMs;
+      }
       if (heldRevision !== this.host.heldRevision(scope, owner)) { this.host.queueRefresh(); return; }
       const rawSessions = sessions.filter((row: ResourceRow): boolean => !Wire.bool(row.readData(), 'deleted'));
       const deleted = this.deletedConversationIds(assistant);

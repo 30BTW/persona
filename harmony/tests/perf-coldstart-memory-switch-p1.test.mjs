@@ -108,7 +108,7 @@ const hooks = registerHooks({
         shortCircuit: true,
         source: `
           export class FrameCallback {}
-          export const UIContext = {}, window = {}, displaySync = {}, hiAppEvent = {}, hidebug = {};
+          export const UIContext = {}, window = {}, displaySync = {}, hiAppEvent = {}, hidebug = {}, hilog = { info() {}, warn() {}, error() {}, debug() {} };
           export const systemDateTime = {}, taskpool = { Task: class { constructor(fn){ this.fn = fn; } }, execute: t => t.fn() };
           export const util = { generateRandomUUID: () => 'uuid-1' };
         `

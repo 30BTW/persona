@@ -203,6 +203,25 @@ interface ConversationDeletion {
   observed: boolean;
 }
 
+interface VaultLookupResult {
+  readonly ok: boolean;
+  readonly token: string | null;
+  readonly access: HubAccess | undefined;
+  readonly error?: Error;
+}
+
+interface ProfileStartupReadEntry {
+  readonly ok: boolean;
+  readonly value: string;
+}
+
+interface ProfileStartupReads {
+  readonly hubModules: ProfileStartupReadEntry;
+  readonly counts: ProfileStartupReadEntry;
+  readonly hint: ProfileStartupReadEntry;
+  readonly display: ProfileStartupReadEntry;
+}
+
 export class ClientConnectionController {
   // A reconnect replaces the transport, not the logical event subscription.
   // Never use a profile ID, credential or endpoint as the telemetry key.
@@ -238,6 +257,11 @@ export class ClientConnectionController {
   private routePreferences = new HubRoutePreferences();
   private routeProfileKey: string = '';
   private activeRouteProxied: boolean = false;
+  private persistedProfilesJson: string | undefined = undefined;
+  private persistedProfilesLocal: LocalStore | undefined = undefined;
+  private persistedProfilesSession: Object | undefined = undefined;
+  private persistedProfilesEpoch: number = -1;
+  private persistedProfilesWriteRev: number = -1;
 
   constructor(model: ClientModel, host: ClientConnectionHost, sessions: ClientSessionStore) {
     this.model = model;
@@ -676,13 +700,23 @@ export class ClientConnectionController {
     this.model.ssh.initialize(context);
     this.vault = new CredentialVault(context);
     this.model.confidentialVault = new ConfidentialVault(context);
+    this.invalidatePersistedProfilesCache();
+    let profilesReadRev: number = -1;
+    let profilesReadPending: boolean = false;
+    let profilesReadSession: Object | undefined = undefined;
     const canRunDeferred = (): boolean => !this.isShutDown && epoch === this.lifecycleEpoch && !this.host.retired() && !this.model.isDetached();
     const phase = await executeColdStartStages({
       openStore: (): Promise<void> => this.host.local().open(context),
       readQuestionCardHeight: (): Promise<string> => this.host.local().get('ui.questionCardHeight'),
       readPreferences: (): Promise<string> => this.host.local().get('preferences'),
       initializeNotifications: (): Promise<void> => canRunDeferred() ? nativeNotifications.initialize(context) : Promise.resolve(),
-      readProfiles: (): Promise<string> => this.host.local().get('profiles'),
+      readProfiles: (): Promise<string> => {
+        const local = this.host.local();
+        profilesReadRev = typeof local.profilesWriteRevision === 'function' ? local.profilesWriteRevision() : -1;
+        profilesReadPending = typeof local.hasPendingProfilesWrite === 'function' ? local.hasPendingProfilesWrite() : false;
+        profilesReadSession = typeof local.storageSession === 'function' ? local.storageSession(true) : undefined;
+        return local.get('profiles');
+      },
       restoreCleanup: (): Promise<void> => this.host.restoreCleanup(),
       openArchiveStore: (): Promise<void> => {
         if (!canRunDeferred()) return Promise.resolve();
@@ -749,6 +783,26 @@ export class ClientConnectionController {
       return profile;
     });
     this.model.ready = true;
+    const loadedActive = Wire.text(saved, 'active');
+    if (phase.profilesRaw && profilesReadRev >= 0 && !profilesReadPending && profilesReadSession !== undefined) {
+      const local = this.host.local();
+      const currentSession = typeof local.storageSession === 'function' ? local.storageSession(true) : undefined;
+      const pendingNow = typeof local.hasPendingProfilesWrite === 'function' ? local.hasPendingProfilesWrite() : false;
+      if (!pendingNow &&
+          typeof local.profilesWriteRevision === 'function' &&
+          local.profilesWriteRevision() === profilesReadRev &&
+          currentSession !== undefined &&
+          currentSession === profilesReadSession) {
+        const canonicalLoaded = this.serializeProfilesPayloadForActive(loadedActive);
+        if (phase.profilesRaw === canonicalLoaded) {
+          this.persistedProfilesJson = phase.profilesRaw;
+          this.persistedProfilesLocal = local;
+          this.persistedProfilesSession = currentSession;
+          this.persistedProfilesEpoch = typeof local.revision === 'function' ? local.revision('profiles') : -1;
+          this.persistedProfilesWriteRev = profilesReadRev;
+        }
+      }
+    }
     this.model.bootstrapMetrics = finalizeColdStartMetrics(
       phase.openMs,
       phase.parallelStageMs,
@@ -878,6 +932,69 @@ export class ClientConnectionController {
       this.model.error = localErr ? localErr : ['offline', 'pending_action', 'personal_todos_module_off'].includes(error.message) ? error.message : 'failed';
     }
   }
+  private invalidatePersistedProfilesCache(): void {
+    this.persistedProfilesJson = undefined;
+    this.persistedProfilesLocal = undefined;
+    this.persistedProfilesSession = undefined;
+    this.persistedProfilesEpoch = -1;
+    this.persistedProfilesWriteRev = -1;
+  }
+
+  private serializeProfilesPayloadForActive(activeId: string, addressEdit?: HubProfile, owner?: HubProfile): string {
+    const emptyPins: Record<string, string> = {};
+    const profiles = this.model.profiles.map((p: HubProfile): Record<string, Object> => {
+      const routes = p === owner && addressEdit ? addressEdit : p;
+      return Wire.payload(
+        ['id', 'name', 'baseUrl', 'addresses', 'viaAddresses', 'viaPins', 'hubId', 'pin', 'tlsPort', 'pinNext', 'viaPinNexts', 'manager', 'label', 'manualAddressOrder'],
+        [p.id, p.name, p.baseUrl, routes.addresses, p.viaAddresses || [], p.viaPins || emptyPins, p.hubId, p.pin,
+          p.tlsPort || 0, p.pinNext || '', p.viaPinNexts || emptyPins, p.manager, this.host.workspaceNames().get(p.id) || '', routes.manualAddressOrder]);
+    });
+    return JSON.stringify({ profiles: profiles, active: activeId });
+  }
+
+  private async readProfileStartupKeys(
+    local: LocalStore,
+    hubModulesKey: string,
+    countsKey: string,
+    hintKey: string,
+    displayKey: string
+  ): Promise<ProfileStartupReads> {
+    if (typeof local.getMany === 'function') {
+      try {
+        const keys: string[] = [hubModulesKey, hintKey, displayKey];
+        if (countsKey) keys.push(countsKey);
+        const batch = await local.getMany(keys);
+        return {
+          hubModules: { ok: true, value: batch.get(hubModulesKey) || '' },
+          counts: { ok: true, value: countsKey ? (batch.get(countsKey) || '') : '' },
+          hint: { ok: true, value: batch.get(hintKey) || '' },
+          display: { ok: true, value: batch.get(displayKey) || '' }
+        };
+      } catch (_) {
+        return {
+          hubModules: { ok: false, value: '' },
+          counts: { ok: false, value: '' },
+          hint: { ok: false, value: '' },
+          display: { ok: false, value: '' }
+        };
+      }
+    }
+    const settled = await Promise.allSettled([
+      local.get(hubModulesKey),
+      countsKey ? local.get(countsKey) : Promise.resolve(''),
+      local.get(hintKey),
+      local.get(displayKey)
+    ]);
+    const entry = (res: PromiseSettledResult<string>): ProfileStartupReadEntry =>
+      res.status === 'fulfilled' ? { ok: true, value: res.value } : { ok: false, value: '' };
+    return {
+      hubModules: entry(settled[0]),
+      counts: entry(settled[1]),
+      hint: entry(settled[2]),
+      display: entry(settled[3])
+    };
+  }
+
   async saveProfiles(addressEdit?: HubProfile): Promise<void> {
     if (this.model.isDetached()) return;
     const owner = addressEdit ? this.editingAddresses.get(addressEdit.id) : undefined;
@@ -889,15 +1006,50 @@ export class ClientConnectionController {
     // address edit must see the committed routes, even when that edit failed.
     await this.host.changePreferences(async (): Promise<void> => {
       if (addressEdit && !canPublish()) throw new Error('request_updated');
-      const emptyPins: Record<string, string> = {};
-      const profiles = this.model.profiles.map((p: HubProfile): Record<string, Object> => {
-        const routes = p === owner && addressEdit ? addressEdit : p;
-        return Wire.payload(
-          ['id', 'name', 'baseUrl', 'addresses', 'viaAddresses', 'viaPins', 'hubId', 'pin', 'tlsPort', 'pinNext', 'viaPinNexts', 'manager', 'label', 'manualAddressOrder'],
-          [p.id, p.name, p.baseUrl, routes.addresses, p.viaAddresses || [], p.viaPins || emptyPins, p.hubId, p.pin,
-            p.tlsPort || 0, p.pinNext || '', p.viaPinNexts || emptyPins, p.manager, this.host.workspaceNames().get(p.id) || '', routes.manualAddressOrder]);
-      });
-      await this.host.local().put('profiles', JSON.stringify({ profiles: profiles, active: this.model.profile.id }));
+      const payload = this.serializeProfilesPayloadForActive(this.model.profile.id, addressEdit, owner);
+      const local = this.host.local();
+      const hasWriteRev = typeof local.profilesWriteRevision === 'function';
+      const hasPendingCheck = typeof local.hasPendingProfilesWrite === 'function';
+      const writeRev = hasWriteRev ? local.profilesWriteRevision() : -1;
+      const pendingBefore = hasPendingCheck ? local.hasPendingProfilesWrite() : false;
+      const storeEpoch = typeof local.revision === 'function' ? local.revision('profiles') : -1;
+      const storeSession = typeof local.storageSession === 'function' ? local.storageSession(true) : undefined;
+      const canSkipWrite = !addressEdit &&
+        hasWriteRev &&
+        !pendingBefore &&
+        storeSession !== undefined &&
+        this.persistedProfilesJson === payload &&
+        this.persistedProfilesLocal === local &&
+        this.persistedProfilesSession === storeSession &&
+        this.persistedProfilesEpoch === storeEpoch &&
+        this.persistedProfilesWriteRev === writeRev;
+      if (!canSkipWrite) {
+        // Clear cached persisted payload BEFORE awaiting disk write so any write failure
+        // leaves the cache invalidated and forces subsequent retries to write cleanly.
+        this.invalidatePersistedProfilesCache();
+        const writeRevBefore = writeRev;
+        await local.put('profiles', payload);
+        const writeRevAfter = hasWriteRev ? local.profilesWriteRevision() : -1;
+        const pendingAfter = hasPendingCheck ? local.hasPendingProfilesWrite() : false;
+        const sessionAfter = typeof local.storageSession === 'function' ? local.storageSession(true) : undefined;
+        const epochAfter = typeof local.revision === 'function' ? local.revision('profiles') : -1;
+        // Cache only if no external `'profiles'` write was queued/committed before or after our commit
+        // (our own put bumps revision exactly +2: +1 on enqueue, +1 on commit).
+        if (hasWriteRev &&
+            !pendingBefore &&
+            !pendingAfter &&
+            sessionAfter !== undefined &&
+            writeRevBefore >= 0 &&
+            writeRevAfter === writeRevBefore + 2 &&
+            sessionAfter === storeSession &&
+            epochAfter === storeEpoch) {
+          this.persistedProfilesJson = payload;
+          this.persistedProfilesLocal = local;
+          this.persistedProfilesSession = sessionAfter;
+          this.persistedProfilesEpoch = epochAfter;
+          this.persistedProfilesWriteRev = writeRevAfter;
+        }
+      }
       if (addressEdit && owner && canPublish()) {
         owner.addresses = addressEdit.addresses.slice();
         owner.manualAddressOrder = addressEdit.manualAddressOrder;
@@ -985,6 +1137,7 @@ export class ClientConnectionController {
       this.pendingNotification = undefined; this.notificationEpoch++;
     }
     if (this.model.demo) {
+      this.invalidatePersistedProfilesCache();
       void this.model.clearOnDemo();
     }
     this.host.local().allowHub(profile.id); ChatAttachments.allowHub(profile.hubId || profile.id);
@@ -1011,6 +1164,7 @@ export class ClientConnectionController {
     this.sessions.invalidateTodayTokens();
     const saved = this.model.persistDraft(); const flushed = this.flushBackgroundCallbacks();
     const generation = this.host.advanceConnection(); const selection = this.model.selected;
+    if (typeof this.sessions.clearManagersProbe === 'function') this.sessions.clearManagersProbe();
     this.model.navigationSaving = false;
     this.model.sidebarVisibilitySaving = false;
     this.model.sidebarVisibilityError = '';
@@ -1094,18 +1248,27 @@ export class ClientConnectionController {
     const displayRevAtStart = this.sessions.agentsDisplayRevision;
     const hubKey = this.sessions.activeHubKey();
     const shouldLoadCounts = !this.model.isDetached() && !!hubKey && !this.model.countsViews[hubKey];
-    const profileReads = await Promise.allSettled([
-      this.host.local().get(this.hubModulesKey(ownerId)),
-      shouldLoadCounts ? this.host.local().get(this.host.countsViewsKey(hubKey)) : Promise.resolve(''),
-      this.host.local().get('agents-introduced-unread-hint-dismissed'),
-      this.host.local().get(this.host.agentsDisplayKey(ownerId))
-    ]);
+    const local = this.host.local();
+    // Overlap independent AssetStore vault lookup with batched LocalStore profile metadata reads
+    // when foregrounded; settle internally so early scope retirement never leaks unhandled rejections.
+    let prefetchedAccess: HubAccess | undefined;
+    const vaultPrefetch: Promise<VaultLookupResult> | undefined = this.foreground && this.vault
+      ? this.vault.get(profile.id, (value: HubAccess | undefined): void => { prefetchedAccess = value; })
+          .then((value: string | null): VaultLookupResult => ({ ok: true, token: value, access: prefetchedAccess }))
+          .catch((error: Error): VaultLookupResult => ({ ok: false, token: null, access: undefined, error: error }))
+      : undefined;
+    const profileReads = await this.readProfileStartupKeys(
+      local,
+      this.hubModulesKey(ownerId),
+      shouldLoadCounts ? this.host.countsViewsKey(hubKey) : '',
+      'agents-introduced-unread-hint-dismissed',
+      this.host.agentsDisplayKey(ownerId)
+    );
     if (!selected() || ownerId !== this.model.profile.id) return;
-    const displayRes = profileReads[3] as PromiseSettledResult<string>;
-    if (displayRes.status === 'fulfilled' && displayRes.value &&
+    if (profileReads.display.ok && profileReads.display.value &&
         !this.sessions.anyDisplaySettingSaving() && displayRevAtStart === this.sessions.agentsDisplayRevision) {
       try {
-        const p = Wire.parse(displayRes.value);
+        const p = Wire.parse(profileReads.display.value);
         if (typeof p['use_herdr_tab_name'] === 'boolean') {
           this.model.useHerdrTabName = p['use_herdr_tab_name'] === true;
           this.model.agentsDisplaySupported = true;
@@ -1142,33 +1305,39 @@ export class ClientConnectionController {
         }
       } catch (_) {}
     }
-    const hubModulesRes = profileReads[0] as PromiseSettledResult<string>;
-    const countsRes = profileReads[1] as PromiseSettledResult<string>;
-    const hintRes = profileReads[2] as PromiseSettledResult<string>;
-    if (hubModulesRes.status === 'fulfilled') {
-      try { this.model.rememberedHubModules = parseStoredHubModules(hubModulesRes.value); } catch (_) { this.model.rememberedHubModules = null; }
+    if (profileReads.hubModules.ok) {
+      try { this.model.rememberedHubModules = parseStoredHubModules(profileReads.hubModules.value); } catch (_) { this.model.rememberedHubModules = null; }
     } else {
       this.model.rememberedHubModules = null;
     }
-    if (shouldLoadCounts && countsRes.status === 'fulfilled' && countsRes.value) {
+    if (shouldLoadCounts && profileReads.counts.ok && profileReads.counts.value) {
       try {
-        const decodedCounts = decodeStoredCountsViews(countsRes.value, hubKey);
+        const decodedCounts = decodeStoredCountsViews(profileReads.counts.value, hubKey);
         if (decodedCounts[hubKey]) {
           this.model.countsViews = decodedCounts;
           this.model.countsRevision++;
         }
       } catch (_) {}
     }
-    if (hintRes.status === 'fulfilled' && hintRes.value === '1') {
+    if (profileReads.hint.ok && profileReads.hint.value === '1') {
       this.model.agentIntroducedUnreadHintDismissed = true;
     }
     await this.host.saveProfiles(); if (!selected() || !this.foreground) return;
     let access: HubAccess | undefined;
-    const token = await this.vault?.get(profile.id, (value: HubAccess | undefined): void => { access = value; });
-    if (!selected()) return;
+    let token: string | null | undefined;
+    if (vaultPrefetch) {
+      const vaultRes = await vaultPrefetch;
+      if (!selected()) return;
+      if (!vaultRes.ok) throw vaultRes.error as Error;
+      token = vaultRes.token;
+      access = vaultRes.access;
+    } else {
+      token = await this.vault?.get(profile.id, (value: HubAccess | undefined): void => { access = value; });
+      if (!selected()) return;
+    }
     if (!token) { this.model.error = 'workspace_pair_again'; this.pairingRequired = true; this.reconnectPaused = true; return; }
     const restore = !keep || !this.model.sessionsReady;
-    if (profile.manager && restore) await this.host.restoreSnapshot(generation, scope);
+    const shouldRestoreBeforeRoute = !!profile.manager && restore;
     let proxy: SshProxyLease | undefined;
     const networkRevision = this.networkRouteRevision, transport = this.routeTransport();
     let activeAddress = profile.baseUrl;
@@ -1182,8 +1351,27 @@ export class ClientConnectionController {
     const ownsRoute = (): boolean => this.model.owns(generation, scope) && this.foreground && routeSocket !== undefined &&
       this.liveSocket === routeSocket && this.repository?.transport === routeSocket;
     const current = (): boolean => selected() && this.foreground && this.networkRouteRevision === networkRevision;
+    // Overlap independent local snapshot restore, SSH view bind, and mutation journal preload.
+    // Preserve exact error routing: restore errors propagate outside SSH's catch; SSH errors route to connectionFailure.
+    let restoreError: Error | undefined;
+    let sshBindError: Error | undefined;
+    const restoreTask: Promise<void> = shouldRestoreBeforeRoute
+      ? this.host.restoreSnapshot(generation, scope).catch((error: Error): void => { restoreError = error; })
+      : Promise.resolve();
+    const sshBindTask: Promise<void> = current()
+      ? this.model.ssh.bind(
+          this.model,
+          (): boolean => this.foreground && !this.host.retired() && !this.host.forgettingProfiles().has(profile.id)
+        ).catch((error: Error): void => { sshBindError = error; })
+      : Promise.resolve();
+    if (!this.model.isDetached() && profile.hubId && profile.manager && current()) {
+      void MutationStore.shared(local, JSON.stringify([profile.hubId, profile.manager])).load().catch((): void => {});
+    }
+    await Promise.all([restoreTask, sshBindTask]);
+    if (restoreError) throw restoreError;
+    if (!selected()) return;
     try {
-      await this.model.ssh.bind(this.model, (): boolean => this.foreground && !this.host.retired() && !this.host.forgettingProfiles().has(profile.id));
+      if (sshBindError) throw sshBindError;
       if (!current()) return;
       const direct = async (required: boolean, admit: () => boolean, bearer: HubRouteTransport): Promise<MeshRouteCandidate> => {
         const activeProfile = this.model.profile.id === profile.id ? this.model.profile : profile;
@@ -1274,6 +1462,7 @@ export class ClientConnectionController {
     let defaultOwner = '';
     this.host.setSessionToken(token);
     let probe: HubTransport | undefined;
+    let managersProbeAtMs: number = 0;
     try {
       probe = new HubTransport(new EndpointConfig(activeAddress, profile.hubId, token, activePin, '', [], proxy, access, [], '', false, '', 0, undefined, activePinNext));
       const roster = Wire.parse(await probe.request('/api/v1/managers'));
@@ -1287,6 +1476,7 @@ export class ClientConnectionController {
         await this.model.selectProfile(canonical); return;
       }
       this.model.managers = Wire.rows(roster, 'managers').map((item: Record<string,Object>): ResourceRow => ResourceRow.from(item,'manager'));
+      managersProbeAtMs = Date.now();
       this.host.applyCountsRosterReconcile(this.sessions.activeHubKey());
     } catch (error) {
       if (!current()) return;
@@ -1302,6 +1492,9 @@ export class ClientConnectionController {
     } catch (error) {
       if (current()) dialFailure(error as Error);
       return;
+    }
+    if (managersProbeAtMs > 0 && typeof this.sessions.recordManagersProbe === 'function') {
+      this.sessions.recordManagersProbe(generation, scope, repository.transport, managersProbeAtMs);
     }
     // Keep the generic todo list domain-consistent with the write path: merge the personal module page only when
     // this manager/Hub advertises it (roster module_features authoritative, hello features fallback).
@@ -2197,7 +2390,7 @@ export class ClientConnectionController {
         const helloCurrent = (): boolean => this.model.owns(generation, scope) && this.repository === repo &&
           repo?.transport === admitted && this.model.connected;
         this.connectPlacements(data, true);
-        this.sessions.resetRefreshThrottles();
+        this.sessions.resetRefreshThrottles(generation, scope, admitted);
         this.model.reconcileWrites().then(async (): Promise<void> => {
           if (helloCurrent()) await this.host.hydrateSessionListAfterHello(generation, scope);
         }).then(async (): Promise<void> => { if (helloCurrent()) await this.host.flushNotification(); }).then((): void => { if (helloCurrent()) void this.model.drainAutoSendOfflineQueue(); }).catch((error: Error): void => { if (helloCurrent()) this.failure(error); });
@@ -2471,6 +2664,7 @@ export class ClientConnectionController {
   async shutdown(): Promise<void> {
     this.lifecycleEpoch++;
     this.isShutDown = true;
+    this.invalidatePersistedProfilesCache();
     this.cancelDeferredColdStart?.();
     this.cancelDeferredColdStart = undefined;
     await this.model.background();
