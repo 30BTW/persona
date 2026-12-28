@@ -53,6 +53,8 @@ class SecondaryPlacementTest {
         "todos.calendar-options" to "|| device-events",
         "published.card-actions" to "|| manage-data permanent-delete",
         "conversation.delivery-actions" to "|| stop-background-and-send",
+        "conversation.header-overflow" to "|| todo-detail take-over continue-takeover review-session review-session-with attach-live side-sessions resume-terminal peers fork-session",
+        "projects.spaces-actions" to "|| space-edit-readme space-archive",
     )
 
     private val host = UIPlacementBinding(hosts = listOf("web", "android"))
@@ -81,6 +83,10 @@ class SecondaryPlacementTest {
         SecondaryAction.FileTerminalHere, SecondaryAction.FileFolderZip, SecondaryAction.FileCompress,
         SecondaryAction.FileBrowserShare, SecondaryAction.FilePreviewShare,
         SecondaryAction.LinkOpenApp, SecondaryAction.LinkShare,
+        SecondaryAction.OverflowTodo, SecondaryAction.TakeOver, SecondaryAction.ContinueTakeover,
+        SecondaryAction.ReviewSession, SecondaryAction.ReviewSessionWith, SecondaryAction.AttachLive,
+        SecondaryAction.SideSessionsMenu, SecondaryAction.ResumeTerminal, SecondaryAction.Peers,
+        SecondaryAction.ForkSession, SecondaryAction.SpaceEditReadme, SecondaryAction.SpaceArchive,
     )
 
     @Test fun directionBadgeRequiresAnAcceptedPinInTheCurrentWindow() {
@@ -104,21 +110,31 @@ class SecondaryPlacementTest {
         for (action in existingMenuActions) for (form in UIPlacementFormFactor.entries) {
             val surface = action.surface
             val region = surface.region
-            val peer = surface.actions.first()
+            val peer = surface.actions.firstOrNull { it != action } ?: continue
             val legacy = snapshot(baseline = emptyList())
             val native = SecondaryPlacement(legacy, form, surface)
             val menu = listOf(native.bind(action, "tool"), null to "back", peer to "peer")
             assertEquals(Hidden, action.defaultVisibility)
             assertEquals(listOf("tool", "back", "peer"), native.menu(menu))
             val move = requireNotNull(legacy.moveBefore(region, form, peer.id, action.id)).patch(legacy)
-            val keep = move.operations.filterIsInstance<UIPlacementSetVisibility>().single()
+            val keep = move.operations.filterIsInstance<UIPlacementSetVisibility>()
+                .first { it.target.id == action.id }
             assertEquals(action.id, keep.target.id)
             assertEquals(form.clientScope, keep.target.scope)
             assertEquals(More, keep.visibility)
             val selected = snapshot(overrides = listOf(UIPlacementBucket(form.clientScope, region.id,
-                entries = listOf(UIPlacementEntry(action.id, visibility = More)), order = listOf(peer.id, action.id))))
+                entries = listOf(
+                    UIPlacementEntry(action.id, UIPlacementBinding(hosts = listOf("android")), More),
+                    UIPlacementEntry(peer.id, UIPlacementBinding(hosts = listOf("android")), More),
+                ), order = listOf(peer.id, action.id))))
             assertEquals(listOf("peer", "back", "tool"), SecondaryPlacement(selected, form, surface).menu(menu))
-            assertEquals(listOf("back", "peer"), SecondaryPlacement(snapshot(), form, surface).menu(menu))
+            val fixtureVisibility = catalog.first { it.regionId == region.id }.entries.orEmpty()
+                .associate { it.id to it.visibility }
+            val expectedFull = buildList {
+                add("back")
+                if (fixtureVisibility[peer.id] != Hidden) add("peer")
+            }
+            assertEquals(expectedFull, SecondaryPlacement(snapshot(), form, surface).menu(menu))
         }
     }
 
@@ -167,6 +183,51 @@ class SecondaryPlacementTest {
             assertEquals(listOf("back or retry"), hidden.menu(native))
             assertTrue(hidden.menu(native.filter { it.first != null }).isEmpty())
         }
+    }
+
+    @Test fun shippedHeaderOverflowActionsKeepPreAdoptionVisibilityUntilAccepted() {
+        val menuActions = listOf(
+            SecondaryAction.OverflowTodo, SecondaryAction.TakeOver, SecondaryAction.ContinueTakeover,
+            SecondaryAction.ReviewSession, SecondaryAction.ReviewSessionWith, SecondaryAction.AttachLive,
+            SecondaryAction.SideSessionsMenu, SecondaryAction.ResumeTerminal, SecondaryAction.Peers,
+            SecondaryAction.ForkSession, SecondaryAction.SpaceEditReadme, SecondaryAction.SpaceArchive,
+        )
+        val region = SecondaryPlacementRegion.HeaderOverflow
+        val form = UIPlacementFormFactor.Compact
+
+        // No layout data and an old Hub that never recommends the ids keep the shipped positions.
+        for (input in listOf<UIPlacementSnapshot?>(null, UIPlacementSnapshot(
+            UIPlacementLayout(revision = UIPlacementRevision("old")),
+            UIPlacementRecommendation("old", emptyList()),
+        ))) {
+            val placement = SecondaryPlacement(input, form, region)
+            for (action in menuActions) assertEquals(More, placement.choice(action))
+        }
+
+        // Adopting a different entry does not activate or hide the untouched ones.
+        val adoptedOther = UIPlacementBucket(form.clientScope, region.region.id, entries = listOf(
+            UIPlacementEntry(SecondaryAction.OverflowTodo.id, UIPlacementBinding(hosts = listOf("android")), Hidden),
+        ))
+        val afterOther = SecondaryPlacement(snapshot(baseline = listOf(adoptedOther)), form, region)
+        assertEquals(Hidden, afterOther.choice(SecondaryAction.OverflowTodo))
+        assertEquals(More, afterOther.choice(SecondaryAction.AttachLive))
+
+        // Explicit hide removes the entry; restoring the empty layout brings the native value back.
+        val hidden = UIPlacementBucket(form.clientScope, region.region.id, entries = listOf(
+            UIPlacementEntry(SecondaryAction.AttachLive.id, UIPlacementBinding(hosts = listOf("android")), Hidden),
+        ))
+        val hiddenPlacement = SecondaryPlacement(snapshot(baseline = listOf(hidden)), form, region)
+        assertFalse(hiddenPlacement.shown(SecondaryAction.AttachLive))
+        assertEquals(listOf("todo"), hiddenPlacement.menu(listOf(
+            SecondaryAction.AttachLive to "live", SecondaryAction.OverflowTodo to "todo",
+        )))
+        val restored = SecondaryPlacement(snapshot(baseline = emptyList()), form, region)
+        assertTrue(restored.shown(SecondaryAction.AttachLive))
+        assertEquals(More, restored.choice(SecondaryAction.AttachLive))
+
+        // Menu order stays the native declaration order before adoption.
+        val nativeMenu = SecondaryPlacement(null, form, region).menu(menuActions.map { it to it.name })
+        assertEquals(menuActions.map { it.name }, nativeMenu)
     }
 
     @Test fun newAndroidActionsAreOptInForEachWindowEvenWithAnExistingWebLayout() {

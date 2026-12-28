@@ -121,4 +121,18 @@
     <string name="settings_layout_action_files_share">分享</string>
     <string name="settings_layout_action_chat_link_lark_app">在飞书中打开</string>
     <string name="settings_layout_action_chat_link_share">分享</string>
+    <string name="settings_layout_header_actions">对话头部操作</string>
+    <string name="settings_layout_spaces_actions">空间菜单</string>
+    <string name="settings_layout_action_overflow_todo">待办</string>
+    <string name="settings_layout_action_take_over">接管</string>
+    <string name="settings_layout_action_continue_takeover">在新会话中继续</string>
+    <string name="settings_layout_action_review_session">独立审查这项工作</string>
+    <string name="settings_layout_action_review_session_with">指定评审员…</string>
+    <string name="settings_layout_action_attach_live">实时接入</string>
+    <string name="settings_layout_action_side_sessions">分支会话</string>
+    <string name="settings_layout_action_resume_terminal">在终端里恢复</string>
+    <string name="settings_layout_action_peers">同伴</string>
+    <string name="settings_layout_action_fork_session">分支到新聊天</string>
+    <string name="settings_layout_action_space_edit">编辑</string>
+    <string name="settings_layout_action_space_archive">归档</string>
 </resources>

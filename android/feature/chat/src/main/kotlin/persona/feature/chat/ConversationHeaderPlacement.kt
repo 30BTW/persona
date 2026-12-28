@@ -27,15 +27,26 @@ enum class ConversationHeaderAction(
     Knowledge("knowledge", R.string.chat_layout_knowledge, PersonaIcons.knowledge),
     Rename("rename", R.string.chat_chrome_rename, PersonaIcons.compose),
     Topics("topics", R.string.chat_topics_entry_available, PersonaIcons.conversation, UIPlacementVisibility.Pinned),
-    Terminal("terminal", R.string.chat_chrome_terminal, PersonaIcons.terminal);
+    Terminal("terminal", R.string.chat_chrome_terminal, PersonaIcons.terminal),
+    // Shipped in the More sheet before they were governed (#45619); catalog releases them hidden with an
+    // Android pre_adoption mount, and the native fallback keeps the menu entry until the binding is accepted.
+    Git("git", R.string.chat_chrome_git, PersonaIcons.folder, UIPlacementVisibility.Hidden),
+    BackgroundTasks("background-activity", R.string.chat_background_title, PersonaIcons.backgroundTasks, UIPlacementVisibility.Hidden);
 
     val id = UIPlacementID("core/conversation.$placementName")
+
+    /** Visibility before the Hub accepts the binding; mirrors the catalog pre_adoption mount. */
+    internal val nativeVisibility: UIPlacementVisibility
+        get() = when (this) {
+            Git, BackgroundTasks -> UIPlacementVisibility.More
+            else -> defaultVisibility
+        }
 }
 
 internal val conversationHeader = UIPlacementRegion(
     UIPlacementRegionID("core/conversation.header"),
     ConversationHeaderAction.entries.mapTo(linkedSetOf()) { it.id },
-    nativeVisibility = ConversationHeaderAction.entries.associate { it.id to it.defaultVisibility },
+    nativeVisibility = ConversationHeaderAction.entries.associate { it.id to it.nativeVisibility },
 )
 
 /** Both Android window sizes pin New Chat and Topics. Each host supplies the actions it can offer. */
@@ -46,7 +57,7 @@ class ConversationHeaderPlacement internal constructor(
     private val projection = snapshot?.project(conversationHeader, form)
     private val choices = projection?.entries.orEmpty().associate { it.id to it.visibility }
 
-    fun choice(action: ConversationHeaderAction): UIPlacementVisibility = choices[action.id] ?: action.defaultVisibility
+    fun choice(action: ConversationHeaderAction): UIPlacementVisibility = choices[action.id] ?: action.nativeVisibility
 
     fun restore() = snapshot?.restoreRegion(conversationHeader, form)
 

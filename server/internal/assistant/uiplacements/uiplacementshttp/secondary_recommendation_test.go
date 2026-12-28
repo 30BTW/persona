@@ -1,6 +1,7 @@
 package uiplacementshttp
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementscatalog"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -298,11 +300,14 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 		{region: "core/overview.header"},
 		{region: "core/schedules.automation-toolbar"},
 		{region: "core/devices.actions"},
-		{region: "core/projects.spaces-actions"},
+		{region: "core/projects.spaces-actions", android: "space-edit-readme=hidden space-archive=hidden"},
 		{region: "core/messages.workspace-toolbar", android: "new-collaboration=hidden collaboration-mentions=hidden"},
 		{region: "core/todos.calendar-options", android: "device-events=hidden"},
 		{region: "core/published.card-actions", android: "manage-data=hidden permanent-delete=hidden"},
 		{region: "core/conversation.delivery-actions", android: "stop-background-and-send=hidden"},
+		{region: "core/conversation.header-overflow", android: `
+			todo-detail=hidden attach-live=hidden side-sessions=hidden resume-terminal=hidden take-over=hidden
+			continue-takeover=hidden review-session=hidden review-session-with=hidden peers=hidden fork-session=hidden`},
 	} {
 		t.Run(tc.region.String(), func(t *testing.T) {
 			harmonyRegular := tc.harmony
@@ -442,5 +447,65 @@ func TestAndroidWorkspaceReviewAdoptionIsScoped(t *testing.T) {
 		if got := placementsOn(after.Effective, scope, region, host); !slices.Equal(got, want) {
 			t.Errorf("%s got %v, want %v", scope, got, want)
 		}
+	}
+}
+
+// Android pre-adoption entries must stay visible even after the same shared leaf is adopted and hidden
+// on Web, and adopting a different Android entry must not activate or hide the others (#45619).
+func TestAndroidHeaderOverflowPreAdoptionIsScoped(t *testing.T) {
+	const hub = "example-hub"
+	region := assistantwire.UIPlacementRegionID("core/conversation.header-overflow")
+	attach := assistantwire.UIPlacementID("core/conversation.attach-live")
+	todo := assistantwire.UIPlacementID("core/conversation.todo-detail")
+	owner := assistantwire.UIPlacementOwnerRef{
+		Kind: assistantwire.UIPlacementOwnerKindHubPublic, HubScope: hub, ManagerID: "carrier",
+	}
+
+	// A Web adoption/hide lives in the web scope; an Android adoption of a different entry lives in the
+	// android scope. Neither may activate or hide the unadopted Android pre-adoption entries.
+	layout := assistantwire.UIPlacementLayout{Owner: owner, Revision: "seeded-cross-scope", Baseline: []assistantwire.UIPlacementBucket{
+		{Scope: "web:compact", RegionID: region, Entries: []assistantwire.UIPlacementEntry{
+			hostedPlacement(attach, hidden, "web"),
+		}},
+		{Scope: "android:compact", RegionID: region, Entries: []assistantwire.UIPlacementEntry{
+			hostedPlacement(todo, hidden, "android"),
+		}},
+	}}
+	store := &platformtest.MemStore{}
+	key, original := settingKey(owner), encode(t, layout)
+	store.SetRaw(key, original)
+	mux := http.NewServeMux()
+	Routes(muxBinder(mux), "carrier", func() Store { return store }, nil, nil,
+		WithReleasedCatalog(uiplacementscatalog.DefaultReleasedSource()))
+	get := func() assistantwire.UIPlacementState {
+		return response[assistantwire.UIPlacementState](t,
+			uiPlacementRequest(mux, http.MethodGet, assistantwire.UIPlacementsPath+"?view="+assistantwire.CapabilityUIPlacementsEntryPresentationV1+"&resolved=android", hub, "full", nil), http.StatusOK)
+	}
+	find := func(buckets []assistantwire.UIPlacementResolvedBucket, scope assistantwire.UIPlacementScope,
+		id assistantwire.UIPlacementID) assistantwire.UIPlacementResolvedEntry {
+		for _, b := range buckets {
+			if b.Scope == scope && b.RegionID == region && b.Mount == "" {
+				for _, e := range b.Entries {
+					if e.ID == id {
+						return e
+					}
+				}
+			}
+		}
+		t.Fatalf("missing %s in %s resolved buckets", id, scope)
+		return assistantwire.UIPlacementResolvedEntry{}
+	}
+
+	got := get()
+	for _, scope := range []assistantwire.UIPlacementScope{"android:compact", "android:regular"} {
+		if e := find(got.Resolved, scope, attach); e.Visibility != more {
+			t.Fatalf("%s attach resolved = %+v, want pre-adoption more despite Web hide", scope, e)
+		}
+	}
+	if e := find(got.Resolved, "android:compact", todo); e.Visibility != hidden {
+		t.Fatalf("android-adopted todo resolved = %+v, want hidden", e)
+	}
+	if raw, _ := store.Raw(key); !bytes.Equal(raw, original) {
+		t.Fatal("resolved read rewrote the stored layout")
 	}
 }

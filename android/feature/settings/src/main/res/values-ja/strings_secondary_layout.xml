@@ -121,4 +121,18 @@
     <string name="settings_layout_action_files_share">共有</string>
     <string name="settings_layout_action_chat_link_lark_app">Larkで開く</string>
     <string name="settings_layout_action_chat_link_share">共有</string>
+    <string name="settings_layout_header_actions">会話ヘッダー操作</string>
+    <string name="settings_layout_spaces_actions">スペースメニュー</string>
+    <string name="settings_layout_action_overflow_todo">ToDo</string>
+    <string name="settings_layout_action_take_over">引き継ぐ</string>
+    <string name="settings_layout_action_continue_takeover">新しいセッションで続ける</string>
+    <string name="settings_layout_action_review_session">この作業を独立レビュー</string>
+    <string name="settings_layout_action_review_session_with">レビュアーを指定…</string>
+    <string name="settings_layout_action_attach_live">ライブ接続</string>
+    <string name="settings_layout_action_side_sessions">サイドセッション</string>
+    <string name="settings_layout_action_resume_terminal">ターミナルで再開</string>
+    <string name="settings_layout_action_peers">同じスペース</string>
+    <string name="settings_layout_action_fork_session">新しいチャットに分岐</string>
+    <string name="settings_layout_action_space_edit">編集</string>
+    <string name="settings_layout_action_space_archive">アーカイブ</string>
 </resources>

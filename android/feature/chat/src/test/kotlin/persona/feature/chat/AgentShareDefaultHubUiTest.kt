@@ -369,6 +369,7 @@ class AgentShareDefaultHubUiTest {
                         onConnectionDetails = null,
                         onOverlay = {},
                         agentShares = { ShareModelApi().apply { targetKind = ShareTargetKind.Assistant } },
+                        onGit = {},
                         menuOpen = menuOpen,
                     )
                 }
@@ -379,6 +380,8 @@ class AgentShareDefaultHubUiTest {
         rule.onNodeWithContentDescription("More actions").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Share conversation").assertExists()
+        // Before adoption the Git row keeps its original text-only label and placement.
+        rule.onNodeWithText("Git").assertExists()
         rule.onNodeWithText("Developer").assertExists()
         rule.onNodeWithText("Copy resume command").assertDoesNotExist()
         rule.onNodeWithText("Copy folder path").assertDoesNotExist()

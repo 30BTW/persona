@@ -1,6 +1,8 @@
 package persona.feature.assistant
 
 import persona.core.moduleapi.SecondaryAction
+import persona.core.moduleapi.SecondaryPlacementRegion
+import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.moduleapi.serves
 import persona.feature.chat.ConversationHeaderAction as HeaderAction
 import persona.feature.chat.ConversationHeaderPlacement
@@ -1466,6 +1468,7 @@ private fun AssistantBodyPane(ctx: AssistantPageContext, headerActions: Assistan
 @Composable
 @NonRestartableComposable
 private fun AssistantTopBar(ctx: AssistantPageContext, headerActions: AssistantHeaderActions, wide: Boolean) {
+    val spacesPlacement = rememberSecondaryPlacement(SecondaryPlacementRegion.SpacesActions)
     val inputs = ctx.inputs
     val view = ctx.view
     val flags = ctx.flags
@@ -1498,16 +1501,19 @@ private fun AssistantTopBar(ctx: AssistantPageContext, headerActions: AssistantH
                         onClick = { ctx.swarmBoardFilter.value = persona.feature.chat.SwarmBoardFilter.All },
                     )
                 }
-                if (ctx.spacePage && ctx.spacesApi != null && ctx.spaces?.track(homeSpace.orEmpty())?.builtin == false) Box {
+                val canEditSpace = spacesPlacement.shown(SecondaryAction.SpaceEditReadme)
+                val canArchiveSpace = spacesPlacement.shown(SecondaryAction.SpaceArchive)
+                if (ctx.spacePage && ctx.spacesApi != null && ctx.spaces?.track(homeSpace.orEmpty())?.builtin == false &&
+                    (canEditSpace || canArchiveSpace)) Box {
                     JIconButton(PersonaIcons.more, stringResource(R.string.assistant_spaces_actions), { flags.spaceMenu.value = true })
-                    JMenu(flags.spaceMenu.value, { flags.spaceMenu.value = false }, listOf(
-                        JAction(stringResource(R.string.assistant_spaces_md_edit), PersonaIcons.edit) {
+                    JMenu(flags.spaceMenu.value, { flags.spaceMenu.value = false }, buildList {
+                        if (canEditSpace) add(JAction(stringResource(R.string.assistant_spaces_md_edit), PersonaIcons.edit) {
                             flags.spaceMenu.value = false; view.spaceMdEditing.value = homeSpace
-                        },
-                        JAction(stringResource(R.string.assistant_spaces_archive), PersonaIcons.archive) {
+                        })
+                        if (canArchiveSpace) add(JAction(stringResource(R.string.assistant_spaces_archive), PersonaIcons.archive) {
                             flags.spaceMenu.value = false; view.spaceArchiving.value = homeSpace?.let { ctx.spaces.track(it) }
-                        },
-                    ))
+                        })
+                    })
                 }
                 for (action in headerActions.pinned) {
                     if (action == HeaderAction.Topics) continue

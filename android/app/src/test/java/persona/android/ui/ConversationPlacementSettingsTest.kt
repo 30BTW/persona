@@ -813,6 +813,17 @@ class ConversationPlacementSettingsTest {
         }
     }
 
+    @Test fun shippedHeaderOverflowActionsAreListedUnderTheHeaderGroup() {
+        showSecondaryPages(secondarySnapshot("old", accepted = false))
+        rule.onNodeWithText("Conversation header actions").performScrollTo()
+        open("Conversation header actions")
+        row("Join live", "Move to More").assertIsEnabled()
+        row("Review this work", "Move to More").assertIsEnabled()
+        rule.onNodeWithText("Spaces menu").performScrollTo()
+        open("Spaces menu")
+        rule.onNode(hasText("Edit") and hasText("Move to More")).performScrollTo().assertIsEnabled()
+    }
+
     /** The Bots section on top of Agents (#41195): off until it is turned on here, for this kind of window. */
     @Test fun botsAreShownOnTopOfAgentsOrHiddenAndHaveNoOverflowMenu() {
         showSecondaryPages(secondarySnapshot("old", accepted = false))

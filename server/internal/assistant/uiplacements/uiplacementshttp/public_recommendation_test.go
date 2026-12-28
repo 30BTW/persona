@@ -214,8 +214,24 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 				continue
 			}
 			want := []string{"web"}
-			if entry.ID == "core/navigation.conversation-row-direction-badge" {
-				want = append(want, "android", "harmony", "ios", "macos")
+			// Entries whose Android pre-adoption binding was added (#45619): the catalog keeps their released
+			// visibility hidden with an android pre_adoption mount, while the binding hosts grow to include android.
+			androidExpanded := map[assistantwire.UIPlacementID][]string{
+				"core/navigation.conversation-row-direction-badge": {"web", "android", "harmony", "ios", "macos"},
+				"core/conversation.attach-live":                    {"web", "android"},
+				"core/conversation.side-sessions":                  {"web", "android"},
+				"core/conversation.resume-terminal":                {"web", "android"},
+				"core/conversation.take-over":                      {"web", "android"},
+				"core/conversation.continue-takeover":              {"web", "android"},
+				"core/conversation.review-session":                 {"web", "android"},
+				"core/conversation.review-session-with":            {"web", "android"},
+				"core/conversation.todo-detail":                    {"web", "android"},
+				"core/conversation.background-activity":            {"web", "android"},
+				"core/conversation.peers":                          {"android"},
+				"core/conversation.fork-session":                   {"android"},
+			}
+			if hosts, ok := androidExpanded[entry.ID]; ok {
+				want = hosts
 			}
 			if entry.Binding == nil || !slices.Equal(entry.Binding.Hosts, want) {
 				t.Errorf("%s binding = %+v, want hosts %v", entry.ID, entry.Binding, want)
@@ -291,11 +307,13 @@ func TestPublicRecommendationPreservesNativeHeaderDefaults(t *testing.T) {
 		{"android:compact", `
 			core/conversation.session-overview=more core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more
 			core/conversation.find=more core/conversation.knowledge=more core/conversation.rename=more
-			core/conversation.topics=pinned core/conversation.terminal=more`},
+			core/conversation.topics=pinned core/conversation.terminal=more
+			core/conversation.git=hidden core/conversation.background-activity=hidden`},
 		{"android:regular", `
 			core/conversation.session-overview=more core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more
 			core/conversation.find=more core/conversation.knowledge=more core/conversation.rename=more
-			core/conversation.topics=pinned core/conversation.terminal=more`},
+			core/conversation.topics=pinned core/conversation.terminal=more
+			core/conversation.git=hidden core/conversation.background-activity=hidden`},
 		{"harmony:compact", `
 			core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more core/conversation.ask-on-side=more
 			core/conversation.export=more core/conversation.topics=more core/conversation.terminal=more`},

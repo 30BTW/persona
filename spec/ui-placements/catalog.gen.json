@@ -19,7 +19,9 @@
               "core/conversation.knowledge",
               "core/conversation.rename",
               "core/conversation.topics",
-              "core/conversation.terminal"
+              "core/conversation.terminal",
+              "core/conversation.git",
+              "core/conversation.background-activity"
             ]
           },
           "recommended": {
@@ -34,7 +36,9 @@
               "core/conversation.knowledge",
               "core/conversation.rename",
               "core/conversation.topics",
-              "core/conversation.terminal"
+              "core/conversation.terminal",
+              "core/conversation.git",
+              "core/conversation.background-activity"
             ]
           }
         },
@@ -50,7 +54,9 @@
               "core/conversation.knowledge",
               "core/conversation.rename",
               "core/conversation.topics",
-              "core/conversation.terminal"
+              "core/conversation.terminal",
+              "core/conversation.git",
+              "core/conversation.background-activity"
             ]
           },
           "recommended": {
@@ -65,7 +71,9 @@
               "core/conversation.knowledge",
               "core/conversation.rename",
               "core/conversation.topics",
-              "core/conversation.terminal"
+              "core/conversation.terminal",
+              "core/conversation.git",
+              "core/conversation.background-activity"
             ]
           }
         },
@@ -1157,6 +1165,32 @@
         {
           "id": "core/conversation.git",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "more"
@@ -1262,6 +1296,32 @@
         {
           "id": "core/conversation.background-activity",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "more"
@@ -1725,6 +1785,70 @@
       "domain": "chat",
       "count_rule": "none",
       "scopes": {
+        "android:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.todo-detail",
+              "core/conversation.attach-live",
+              "core/conversation.side-sessions",
+              "core/conversation.resume-terminal",
+              "core/conversation.take-over",
+              "core/conversation.continue-takeover",
+              "core/conversation.review-session",
+              "core/conversation.review-session-with",
+              "core/conversation.peers",
+              "core/conversation.fork-session"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.todo-detail",
+              "core/conversation.attach-live",
+              "core/conversation.side-sessions",
+              "core/conversation.resume-terminal",
+              "core/conversation.take-over",
+              "core/conversation.continue-takeover",
+              "core/conversation.review-session",
+              "core/conversation.review-session-with",
+              "core/conversation.peers",
+              "core/conversation.fork-session"
+            ]
+          }
+        },
+        "android:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.todo-detail",
+              "core/conversation.attach-live",
+              "core/conversation.side-sessions",
+              "core/conversation.resume-terminal",
+              "core/conversation.take-over",
+              "core/conversation.continue-takeover",
+              "core/conversation.review-session",
+              "core/conversation.review-session-with",
+              "core/conversation.peers",
+              "core/conversation.fork-session"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.todo-detail",
+              "core/conversation.attach-live",
+              "core/conversation.side-sessions",
+              "core/conversation.resume-terminal",
+              "core/conversation.take-over",
+              "core/conversation.continue-takeover",
+              "core/conversation.review-session",
+              "core/conversation.review-session-with",
+              "core/conversation.peers",
+              "core/conversation.fork-session"
+            ]
+          }
+        },
         "web:compact": {
           "released": {
             "count_rule": "none",
@@ -2095,6 +2219,32 @@
         {
           "id": "core/conversation.todo-detail",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -2219,6 +2369,32 @@
         {
           "id": "core/conversation.attach-live",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -2250,6 +2426,32 @@
         {
           "id": "core/conversation.side-sessions",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -2281,6 +2483,32 @@
         {
           "id": "core/conversation.resume-terminal",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -2312,6 +2540,32 @@
         {
           "id": "core/conversation.take-over",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -2343,6 +2597,32 @@
         {
           "id": "core/conversation.continue-takeover",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -2374,6 +2654,32 @@
         {
           "id": "core/conversation.review-session",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -2405,6 +2711,32 @@
         {
           "id": "core/conversation.review-session-with",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -2423,6 +2755,68 @@
                 "visibility": "hidden",
                 "mounts": {
                   "fixed": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/conversation.peers",
+          "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/conversation.fork-session",
+          "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
                     "visibility": "more"
                   }
                 }
@@ -21376,6 +21770,38 @@
       "domain": "secondary",
       "count_rule": "overflow",
       "scopes": {
+        "android:compact": {
+          "released": {
+            "count_rule": "overflow",
+            "order": [
+              "core/projects.space-edit-readme",
+              "core/projects.space-archive"
+            ]
+          },
+          "recommended": {
+            "count_rule": "overflow",
+            "order": [
+              "core/projects.space-edit-readme",
+              "core/projects.space-archive"
+            ]
+          }
+        },
+        "android:regular": {
+          "released": {
+            "count_rule": "overflow",
+            "order": [
+              "core/projects.space-edit-readme",
+              "core/projects.space-archive"
+            ]
+          },
+          "recommended": {
+            "count_rule": "overflow",
+            "order": [
+              "core/projects.space-edit-readme",
+              "core/projects.space-archive"
+            ]
+          }
+        },
         "web:compact": {
           "released": {
             "count_rule": "overflow",
@@ -21546,6 +21972,32 @@
         {
           "id": "core/projects.space-edit-readme",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "more"
@@ -21567,6 +22019,32 @@
         {
           "id": "core/projects.space-archive",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "more"

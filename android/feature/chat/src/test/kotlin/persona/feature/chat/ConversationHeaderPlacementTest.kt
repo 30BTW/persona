@@ -38,7 +38,8 @@ class ConversationHeaderPlacementTest {
             val pinned = projection.pinned(all)
             assertEquals(defaults, pinned)
             assertEquals(
-                setOf(Action.Overview, Action.Files, Action.Share, Action.Find, Action.Knowledge, Action.Rename, Action.Terminal),
+                setOf(Action.Overview, Action.Files, Action.Share, Action.Find, Action.Knowledge, Action.Rename, Action.Terminal,
+                    Action.Git, Action.BackgroundTasks),
                 all.filter { projection.inMore(it, pinned) }.toSet(),
             )
         }
