@@ -1760,9 +1760,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if err != nil {
 				return nil, err
 			}
-			return sessionexec.InterruptReply(outcome == agentexec.InterruptCancelling, outcome == agentexec.InterruptSettled), nil
+			return sessionexec.InterruptReply(outcome == agentexec.InterruptCancelling, outcome == agentexec.InterruptSettled, outcome == agentexec.InterruptNotRunning), nil
 		}
-		runtimeMethod = "" // no connection has the turn: that is settled, and only the terminals and the assistant are left
+		runtimeMethod = "" // no connection has the turn: only the assistant and the panes with calls of their own are left
 	}
 	forceAppServer := hasRoute && route.Kind == proto.SessionRouteAppServer
 	if n.codexServes(p.SessionID, route, hasRoute) {
@@ -3068,64 +3068,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "assistant.permissions.reset":
 		restart, err := n.resetAssistantPermissions(ctx, p.SessionID)
 		return map[string]any{"ok": err == nil, "restart_required": restart}, err
-	case "session.interrupt":
-		if n.isAssistantSession(p.SessionID) {
-			return ok(n.assistantInterruptAt(p.SessionID, p.HubInputAt))
+	case "session.interrupt": // the assistant's: turnOwner found whoever has any other turn
+		if !n.isAssistantSession(p.SessionID) { // its pane closed after turnOwner left it to a branch above
+			return nil, fmt.Errorf("session %s is not running", p.SessionID)
 		}
-		if _, live := n.agent(p.SessionID); !live {
-			// A claude outside Persona's panes (the desktop app's, another terminal's): through its inbox (claudebg.go).
-			if handled, err := n.interruptOutside(ctx, p.SessionID); handled {
-				return ok(err)
-			}
-		}
-		if err := n.switchingRefusal(p.SessionID); err != nil { // as keys says it, before the turn's state
-			return nil, err
-		}
-		// Resolve once, then judge the agent on that actual route. paneFor may discover a host agent or an outside
-		// tmux Claude that the first lookup did not know; both need the same no-Esc-on-idle guard (#10827).
-		pane, err := n.paneFor(ctx, p.SessionID)
-		over := n.turnOver(p.SessionID) // before the key: the Escape itself may end a turn
-		background := over && n.backgroundRuns(p.SessionID)
-		settled := false
-		if err == nil {
-			if a, ok := n.agent(p.SessionID); ok {
-				settled = !n.escStops(ctx, p.SessionID, a)
-			} else if c, ok := n.outsideClaude(p.SessionID); ok && outsidePane(c) == pane {
-				settled = !n.outsideEscStops(ctx, pane, c)
-				// There is no host agent for turnOver here: Claude's own idle/shell status proves the foreground is over.
-				// Keep the background-specific result on this route too, instead of reporting plain not_running (#10828).
-				background = settled && n.backgroundRuns(p.SessionID)
-			}
-		}
-		if settled {
-			if background {
-				// No Escape goes into a finished turn's box (#10827), but a background command still running is not a
-				// successful interruption either: keep #10828's explicit outcome and terminal recovery instruction.
-				return ok(refusal(proto.CodeTurnOverBackground, i18n.T(i18n.From(ctx), "rpc-errors."+proto.CodeTurnOverBackground), nil))
-			}
-			return map[string]any{"ok": true, "settled": true, "not_running": true}, nil
-		}
-		var qPath string
-		var qStat os.FileInfo
-		if qPath = n.transcriptPath(p.SessionID); qPath != "" {
-			qStat, _ = os.Stat(qPath)
-		}
-		n.dropSuggestion(p.SessionID)
-		if err == nil {
-			n.logf("session %s: sending Esc source=session.interrupt at_ms=%d", p.SessionID, time.Now().UnixMilli())
-			err = n.sendKeys(ctx, pane, "esc")
-			if err == nil {
-				n.withdraws.rearm(p.SessionID)
-			}
-		}
-		if err == nil && qPath != "" {
-			n.forgetMeta(qPath)
-			n.notifySessionsSoon()
-			if qStat != nil {
-				n.watchQueueSettle(qPath, qStat.Size(), qStat.ModTime())
-			}
-		}
-		return ok(err)
+		return ok(n.assistantInterruptAt(p.SessionID, p.HubInputAt))
 	case "session.screen.before":
 		var a struct {
 			SessionID string   `json:"session_id"`

@@ -52,6 +52,11 @@ func (c codexSend) send(ctx context.Context, pane string) error {
 	return c.deliver(ctx, pane)
 }
 
+// traexSend sends to a TRAE CLI: Codex's terminal, without its app-server and its switch.
+type traexSend struct{ codexSend }
+
+func (t traexSend) send(ctx context.Context, pane string) error { return t.deliver(ctx, pane) }
+
 // deliver types the message into the box and sees it leave.
 func (c codexSend) deliver(ctx context.Context, pane string) error {
 	n, id := c.n, c.id

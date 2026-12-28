@@ -49,6 +49,30 @@ func (h *paneDriverHost) Close(_ context.Context, pane host.PaneRef, space, slot
 func (h *paneDriverHost) RenameSpace(_ context.Context, _, _ string) error { return nil }
 func (h *paneDriverHost) RenameSlot(_ context.Context, _, _ string) error  { return nil }
 
+func TestPaneDriverInterrupt(t *testing.T) {
+	pane := host.PaneRef{Kind: host.Herdr, ID: "w1:p1"}
+	for _, c := range []struct {
+		name string
+		err  error
+		want agentexec.InterruptOutcome
+	}{
+		{"one esc", nil, agentexec.InterruptRequested},
+		{"a refused key", errors.New("busy"), 0},
+		{"a gone pane", &herdr.Error{Code: "pane_not_found", Message: "pane not found"}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := &paneDriverHost{err: c.err}
+			got, err := NewPaneDriver(h, pane).Interrupt(t.Context(), agentexec.SessionBinding("sess-1"), agentexec.InterruptRequest{})
+			if got != c.want || err != c.err {
+				t.Errorf("Interrupt = %v, %v; want %v and the host's own error %v", got, err, c.want, c.err)
+			}
+			if keys := keyNames(h.keys); len(keys) != 1 || keys[0] != "esc" || len(h.keys[0]) != 1 {
+				t.Errorf("keys = %v, want one esc", h.keys)
+			}
+		})
+	}
+}
+
 func TestPaneDriverCloseSequence(t *testing.T) {
 	pane := host.PaneRef{Kind: host.Herdr, ID: "w1:p1"}
 	notFound := &herdr.Error{Code: "pane_not_found", Message: "pane not found"}

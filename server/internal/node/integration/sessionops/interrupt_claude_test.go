@@ -12,7 +12,7 @@ import (
 )
 
 // Interrupting a working Claude with an open turn presses exactly one Esc and answers ok. The transcript carries an
-// open turn with assistant progress so escStops does not take the idle guard.
+// open turn with assistant progress so the idle guard does not hold the Esc back.
 func TestInterruptClaudeWorkingPressesEsc(t *testing.T) {
 	n, h, cwd := claudeTerminal(t, proto.StatusWorking)
 	writeClaudeTranscript(t, os.Getenv("HOME"), cwd, claudeID, claudeProgressLines(cwd)...)

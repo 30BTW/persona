@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"errors"
 	"os"
 	"time"
 
@@ -25,43 +24,23 @@ func (n *Node) agent(id string) (host.Agent, bool) {
 	return a, ok
 }
 
-var interruptStat = os.Stat
-
-// escStops: Esc may be sent to live agent a (its status as liveStatus says) as "stop". A Claude whose turn is running
-// or whose screen waits on a dialog takes it. Idle or done alone is not enough: the host can be stale through a long,
-// quiet tool call, so the transcript must also have no open turn. Unknown keeps the old Esc behavior rather than
-// suppressing a turn whose state cannot be proved. Other agents are not judged here (#10827).
-func (n *Node) escStops(ctx context.Context, id string, a host.Agent) bool {
-	if a.Agent != "claude" || a.AgentStatus == proto.StatusWorking || a.AgentStatus == proto.StatusBlocked || a.AgentStatus == proto.StatusUnknown {
-		return true
+// escStops is Claude Code's answer (claude.EscStops), from its live row, the screen and the transcript. A row that names
+// no agent, or a pane that is not the tmux one of a Claude outside Persona's panes, keeps the Esc: nothing proves rest.
+func (c claudeSend) escStops(ctx context.Context, pane string, a host.Agent, live bool) bool {
+	n, id := c.n, c.id
+	if !live {
+		p, ok := n.outsideClaude(id)
+		return !ok || outsidePane(p) != pane || claude.EscStopsOutside(p.Status, func() bool { return n.dialogShown(ctx, pane) })
 	}
-	if a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusDone {
-		return false
-	}
-	if n.waitsOnUser(ctx, id) {
-		return true
-	}
-	p := n.transcriptPath(id)
-	if p == "" {
-		return false
-	}
-	st, err := interruptStat(p)
-	if err != nil {
-		// Absence is an empty conversation, not an open turn. Any other failure is uncertainty: retain Esc rather than
-		// claiming rest without being able to read the evidence.
-		return !errors.Is(err, os.ErrNotExist)
-	}
-	m := n.meta(p, st)
-	return m.claudeTurn && !m.turnClosed
-}
-
-// outsideEscStops is the tmux form of escStops. Claude's own status file is direct evidence of busy/waiting versus
-// idle/shell; an unrecognized status keeps the old Esc behavior. A dialog on an otherwise resting pane still takes Esc.
-func (n *Node) outsideEscStops(ctx context.Context, pane string, c claudeProc) bool {
-	if c.Status != "idle" && c.Status != "shell" {
-		return true
-	}
-	return n.dialogShown(ctx, pane)
+	return a.Agent == "" || claude.EscStops(a.AgentStatus, func() bool { return n.waitsOnUser(ctx, id) }, func() (bool, error) {
+		p := n.transcriptPath(id)
+		st, err := os.Stat(p) // no path is no transcript
+		if err != nil {
+			return false, err
+		}
+		m := n.meta(p, st)
+		return m.claudeTurn && !m.turnClosed, nil
+	})
 }
 
 // liveStatus is an agent's status with its own signs of work over its host's: a Claude's as claudeStatusIn says, a
@@ -171,16 +150,9 @@ func (n *Node) codexRolloutWorkingOverBlocked(ctx context.Context, id, pane, pat
 	return screen.ParseDialog(text) == nil && !screen.Choosing(text)
 }
 
-// claudeFresh: how recently a Claude transcript with an open turn must have been written to count as at work.
-const claudeFresh = hooks.ClaudeFresh
-
 // claudeTranscriptWorkingOverBlocked heals a stale host status only while the transcript advances without a request.
 func (n *Node) claudeTranscriptWorkingOverBlocked(ctx context.Context, id string, a host.Agent, path string, m quickMeta, blockedSince, now time.Time) bool {
-	latest := m.turnActivityAt
-	if latest.IsZero() {
-		latest = m.lastTextAt
-	}
-	if !m.turnOpen || m.turnClosed || !claude.WorkedSinceBlocked(blockedSince, latest, now) {
+	if !claude.AdvancedPastBlock(m.turnOpen, m.turnClosed, m.turnActivityAt, m.lastTextAt, blockedSince, now) {
 		return false
 	}
 	if n.activeAskTable().Active(id) || n.ccPlugins.hasActivePermission(id) || n.allowDialog(id) != "" {
@@ -205,7 +177,7 @@ func (n *Node) claudeTranscriptWorkingOverBlocked(ctx context.Context, id string
 //     answered is working, a Stop with no prompt after it is not;
 //   - otherwise, or while the hooks have said nothing yet, it is working while its terminal title shows Claude Code's
 //     spinner, or its transcript has a turn started and not finished (no turn_duration, no interrupt) written to
-//     within claudeFresh. A transcript whose turn has finished keeps the host's word: a title read just before Claude
+//     within hooks.ClaudeFresh. A transcript whose turn has finished keeps the host's word: a title read just before Claude
 //     redrew it says nothing then;
 //   - before both, a turn whose message Claude Code took back (Esc before any reply, judged from the transcript and
 //     the terminal together: withdrawn.go) is over, hooks or not.
@@ -240,7 +212,7 @@ func (n *Node) claudeStatusIn(id string, a host.Agent, now time.Time, pass *code
 	if !m.contentAt.IsZero() {
 		mod = m.contentAt
 	}
-	fresh := hasFile && now.Sub(mod) < claudeFresh
+	fresh := hasFile && now.Sub(mod) < hooks.ClaudeFresh
 	spinner := claude.SpinnerTitle(a.RawTitle)
 	// An open turn whose message Claude took back is over; one that may be is looked at in the terminal (withdrawn.go).
 	if hasFile && m.claudeTurn && !m.turnClosed && n.atRestOpen(id, a, m) {
@@ -271,12 +243,8 @@ func (n *Node) claudeStatusIn(id string, a host.Agent, now time.Time, pass *code
 // state (ternAgent, rexAgent), so a Claude there was judged by its transcript alone (#6312): a question it asked read as working
 // while the transcript was fresh, then as unknown, which the overview does not list, and it never needed the user.
 // Claude Code keeps its own state in its sessions/<pid>.json (the pid of the block's claude, the file that names its
-// session): busy, idle (or shell: idle with background commands running), or waiting while a dialog of its own has the
-// keyboard (a question, a permission, a picker; claudebg.go reads the same field for the claudes no engine shows).
-// Waiting is blocked, and its screen card is made as for herdr's. Idle is a turn that ended, done as herdr calls a
-// finished turn nobody has looked at, once there is a transcript (hasFile); before its first message it is idle.
-// Nothing to go by (no pid found for the block yet, a file that names another session after a /clear, an older Claude
-// Code that writes no status) is "".
+// session): claude.BlockStatus. Its screen card is made as for herdr's. Nothing to go by (no pid found for the block
+// yet, a file that names another session after a /clear, an older Claude Code that writes no status) is "".
 func (n *Node) ternClaudeStatusIn(id, pane string, hasFile bool, pass *codexListPass) string {
 	n.mu.Lock()
 	pid := n.panePIDs[pane].pid
@@ -297,11 +265,7 @@ func (n *Node) ternClaudeStatusIn(id, pane string, hasFile bool, pass *codexList
 	if !ok || f.SessionID != id {
 		return ""
 	}
-	s := claude.MapBgStatus(f.Status)
-	if s == proto.StatusIdle && hasFile {
-		return proto.StatusDone
-	}
-	return s
+	return claude.BlockStatus(f.Status, hasFile)
 }
 
 // restingClaude: a Claude Code in a herdr, Tern or Orca pane whose host says its turn is over (or does not know), so a

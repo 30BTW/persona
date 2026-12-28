@@ -305,7 +305,7 @@ Decisions (when herdr says `done` / `idle` / `unknown`; `blocked` and `working` 
    turn is over at once, with or without hooks, and the message's items are marked withdrawn.
 1. The end of the transcript has an end marker written **after** this prompt (`[Request interrupted by user]` or `turn_duration`): ended.
 2. The title has no spinner glyph, the transcript has been quiet for 8 seconds since the prompt or the last write, and the title shows Claude's waiting mark ✳: ended (✳ is Claude's own "waiting for input" mark, strong enough evidence).
-3. Same but the title isn't recognizable (old version, user-changed title): ends only after 90 seconds of quiet (`2 × claudeFresh`), because long tool calls can go a long time without writing the transcript.
+3. Same but the title isn't recognizable (old version, user-changed title): ends only after 90 seconds of quiet (`2 × hooks.ClaudeFresh`), because long tool calls can go a long time without writing the transcript.
 4. The title has a spinner glyph: counts as Working indefinitely, so long silent tool calls aren't misjudged.
 
 A `UserPromptSubmit` without a `Stop` (whether local commands do this hasn't been tested) takes the same path.

@@ -4,6 +4,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/screen"
 )
 
 // SpinnerTitle: the terminal title starts with the spinner Claude Code shows in it while it works — a quarter
@@ -26,8 +29,42 @@ const (
 	freshWorking = 45 * time.Second
 )
 
-// WorkedSinceBlocked reports whether an open turn's latest activity is fresh and went on well after blocked began, so
-// the host's blocked is stale.
-func WorkedSinceBlocked(blockedSince, latest, now time.Time) bool {
-	return !blockedSince.IsZero() && !latest.IsZero() && latest.After(blockedSince.Add(blockedStaleGrace)) && now.Sub(latest) < freshWorking
+// AdvancedPastBlock says whether the transcript of a Claude Code whose host has called it blocked since blockedSince
+// shows its turn going on anyway: a turn is open, and its latest activity (its latest text when the transcript times no
+// activity) is recent and came clearly after the block. Whether a request still waits is the caller's to check.
+func AdvancedPastBlock(turnOpen, turnClosed bool, activity, lastText, blockedSince, now time.Time) bool {
+	if blockedSince.IsZero() || !turnOpen || turnClosed {
+		return false
+	}
+	latest := activity
+	if latest.IsZero() {
+		latest = lastText
+	}
+	return !latest.IsZero() && latest.After(blockedSince.Add(blockedStaleGrace)) && now.Sub(latest) < freshWorking
+}
+
+// BlockStatus is the status of a Claude Code in a terminal block whose host reports none, from the one it writes itself:
+// busy, idle (or shell: idle with background commands running), or waiting while a dialog of its own has the keyboard (a
+// question, a permission, a picker). Waiting is blocked. Idle is a turn that ended, done as herdr calls a finished turn
+// nobody has looked at, once there is a transcript; before its first message it is idle. An unknown word is "".
+func BlockStatus(raw string, transcript bool) string {
+	s := MapBgStatus(raw)
+	if s == proto.StatusIdle && transcript {
+		return proto.StatusDone
+	}
+	return s
+}
+
+// AtRestOnScreen: no work line above Claude's input box, and no "esc to interrupt" under it.
+func AtRestOnScreen(ansi string) bool {
+	if _, working := ParseStatus(ansi); working {
+		return false
+	}
+	lines := strings.Split(screen.Plain(ansi), "\n")
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-4; i-- {
+		if strings.Contains(lines[i], "esc to interrupt") {
+			return false
+		}
+	}
+	return true
 }

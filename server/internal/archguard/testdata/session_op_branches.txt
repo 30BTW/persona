@@ -12,8 +12,6 @@ any judges agy 2
 any judges cursor 3
 session.close calls agentexec/cursor 1
 session.close judges codex 1
-session.interrupt calls agentexec/claude 3
-session.interrupt judges claude 1
 session.interrupt judges cursor 1
 session.send calls agentexec/claude 3
 session.send calls agentexec/codex 1

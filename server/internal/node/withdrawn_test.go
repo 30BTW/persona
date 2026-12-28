@@ -342,20 +342,26 @@ func TestWithdrawnOnSend(t *testing.T) {
 	}
 }
 
+// A Stop looks for the returned prompt again. While the host still says idle, only the Stop itself can bring that about:
+// reading a working status does it too.
 func TestWithdrawnAfterStop(t *testing.T) {
-	at := time.Now().Add(-time.Second)
-	sim := newWithdrawSim("")
-	sim.status = proto.StatusWorking
-	n, _ := withdrawNode(t, sim, withdrawLines(at))
-	n.withdraws.first(withdrawID, at)
-	if _, err := request(t, n, "session.interrupt", map[string]any{"session_id": withdrawID}); err != nil {
-		t.Fatal(err)
-	}
-	sim.set(func(s *withdrawSim) { s.status, s.box = proto.StatusIdle, "按这个做" })
-	a, _ := sim.Agent(t.Context(), host.PaneRef{})
-	n.liveStatus(withdrawID, *a, time.Now())
-	eventually(t, "Stop detects the returned prompt", func() bool { return n.isWithdrawn(t, "u2") })
-	if sim.pressed() != "esc" || len(sim.sent) != 0 || sim.box == "" {
-		t.Fatal("Stop resubmitted or cleared the prompt")
+	for _, status := range []string{proto.StatusWorking, proto.StatusIdle} {
+		t.Run(status, func(t *testing.T) {
+			at := time.Now().Add(-time.Second)
+			sim := newWithdrawSim("")
+			sim.status = status
+			n, _ := withdrawNode(t, sim, withdrawLines(at))
+			n.withdraws.first(withdrawID, at)
+			if _, err := request(t, n, "session.interrupt", map[string]any{"session_id": withdrawID}); err != nil {
+				t.Fatal(err)
+			}
+			sim.set(func(s *withdrawSim) { s.status, s.box = proto.StatusIdle, "按这个做" })
+			a, _ := sim.Agent(t.Context(), host.PaneRef{})
+			n.liveStatus(withdrawID, *a, time.Now())
+			eventually(t, "Stop detects the returned prompt", func() bool { return n.isWithdrawn(t, "u2") })
+			if sim.pressed() != "esc" || len(sim.sent) != 0 || sim.box == "" {
+				t.Fatal("Stop resubmitted or cleared the prompt")
+			}
+		})
 	}
 }

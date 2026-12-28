@@ -5,5 +5,5 @@
 #   test_assigned_vars: package-level variables that only test files assign.
 # Lower a number when the glue is removed; do not raise it.
 forwarders 1749
-subpackage_aliases 503
-test_assigned_vars 284
+subpackage_aliases 502
+test_assigned_vars 283

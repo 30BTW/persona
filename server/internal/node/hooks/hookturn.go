@@ -20,6 +20,7 @@ import (
 
 // Tunables of the judgement.
 const (
+	// ClaudeFresh: how recently a Claude transcript with an open turn must have been written to count as at work.
 	ClaudeFresh = 45 * time.Second
 	// hookStopGrace: how long after a Stop the transcript may still be written by the turn that Stop ended (the closing
 	// lines are flushed around the hook); only a write later than this is a new turn the hooks did not announce.

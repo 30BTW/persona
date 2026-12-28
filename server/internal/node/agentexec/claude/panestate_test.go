@@ -17,3 +17,17 @@ func TestClaudeDesktopUsesProcessCompactionBudget(t *testing.T) {
 		t.Fatal("unknown override erased the budget")
 	}
 }
+
+func TestPaneTitles(t *testing.T) {
+	for _, c := range []struct {
+		title            string
+		spinner, waiting bool
+	}{
+		{"◐ fix", true, false}, {"◓ fix", true, false}, {" ⠋ fix", true, false},
+		{"✳ fix", false, true}, {"fix ◐", false, false}, {"fix ✳", false, false}, {"", false, false},
+	} {
+		if s, w := SpinnerTitle(c.title), WaitingTitle(c.title); s != c.spinner || w != c.waiting {
+			t.Errorf("%q: spinner %v, waiting %v; want %v, %v", c.title, s, w, c.spinner, c.waiting)
+		}
+	}
+}

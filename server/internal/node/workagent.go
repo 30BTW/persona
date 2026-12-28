@@ -722,7 +722,7 @@ func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Age
 			},
 			OnceID:      opts.OnceID,
 			Steer:       opts.Steer,
-			EchoSession: msg.EchoSession,
+			EchoSession: wireids.SessionID(msg.EchoSession),
 			Source:      msg.Source,
 		})
 		if err != nil {
@@ -820,7 +820,7 @@ func (o agyPaneOwner) Send(ctx context.Context, b agentexec.Binding, req agentex
 				beforeQueued = len(nodekit.ParseAgyQueuedLines(screen))
 			}
 		}
-		if req.EchoSession != "" && req.EchoSession != agyAgent+"-"+n.agyConversation(id, a.PaneID) {
+		if req.EchoSession != "" && string(req.EchoSession) != agyAgent+"-"+n.agyConversation(id, a.PaneID) {
 			return refusal(proto.CodeStaleRoute, i18n.T(i18n.From(ctx), "rpc-errors.agent_stopped"), map[string]any{"delivered": "none"})
 		}
 		if err := n.promptWorkAgent(ctx, id, a.PaneID, text, beforeScreen); err != nil {
@@ -834,7 +834,7 @@ func (o agyPaneOwner) Send(ctx context.Context, b agentexec.Binding, req agentex
 	clientMsgID := string(req.ClientMsgID)
 	if clientMsgID != "" && !nodeassistant.IsSyntheticSegmentMsgID(clientMsgID) {
 		after := n.agyEchoBase(id, a.PaneID)
-		if err := n.sendWithEcho(cmp.Or(req.EchoSession, id), clientMsgID, rawText, len(req.Images), after, req.Source, nil, send); err != nil {
+		if err := n.sendWithEcho(cmp.Or(string(req.EchoSession), id), clientMsgID, rawText, len(req.Images), after, req.Source, nil, send); err != nil {
 			return agentexec.SendAnswer{}, err
 		}
 	} else if err := send(); err != nil {
