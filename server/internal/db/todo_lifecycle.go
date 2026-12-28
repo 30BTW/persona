@@ -119,7 +119,7 @@ func (d *DB) ListOpenTodoLifecycleByID(ctx context.Context, ids []string) ([]Tod
 		return nil, nil
 	}
 	rows, err := d.pool.Query(ctx, `SELECT id, COALESCE(lifecycle_state, ''), expires_at, review_at, last_reviewed_at
-		FROM `+todosTable+` WHERE done_at IS NULL AND ($1::text[] IS NULL OR id=ANY($1)) ORDER BY id`, ids)
+		FROM `+todosTable+` WHERE done_at IS NULL AND (`+selectedTodoFilter+`) ORDER BY id`, ids)
 	if err != nil {
 		return nil, err
 	}

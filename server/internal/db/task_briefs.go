@@ -129,7 +129,7 @@ func (d *DB) TaskBriefsByID(ctx context.Context, ids []string) ([]TaskBriefRow, 
 }
 
 func (d *DB) taskBriefLinks(ctx context.Context) ([]TaskBriefTodoRow, error) {
-	rows, err := d.pool.Query(ctx, `SELECT todo_id, brief_id, continues, reason, linked_at FROM task_brief_todos WHERE $1::text[] IS NULL OR todo_id=ANY($1) ORDER BY linked_at, todo_id`, selectedTodos(ctx).ids)
+	rows, err := d.pool.Query(ctx, `SELECT todo_id, brief_id, continues, reason, linked_at FROM task_brief_todos WHERE `+selectedTodoLinkFilter+` ORDER BY linked_at, todo_id`, selectedTodos(ctx).ids)
 	if err != nil {
 		return nil, err
 	}

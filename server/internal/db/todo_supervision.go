@@ -164,7 +164,7 @@ func (d *DB) ListTodoSupervision(ctx context.Context) ([]TodoSupervisionRow, err
  CASE WHEN reviews->0 IS NOT NULL THEN jsonb_build_array(reviews->-1) ELSE '[]'::jsonb END,
  NULL::jsonb,NULL::jsonb,NULL::jsonb,updated_at,NULL::jsonb,NULL::timestamptz,supervisor_source,NULL::timestamptz,NULL::jsonb,NULL::timestamptz,NULL::timestamptz,NULL::timestamptz,NULL::timestamptz`
 	}
-	rows, err := d.pool.Query(ctx, `SELECT `+columns+` FROM todo_supervision WHERE $1::text[] IS NULL OR todo_id=ANY($1)`, sel.ids)
+	rows, err := d.pool.Query(ctx, `SELECT `+columns+` FROM todo_supervision WHERE `+selectedTodoLinkFilter, sel.ids)
 	if err != nil {
 		return nil, err
 	}

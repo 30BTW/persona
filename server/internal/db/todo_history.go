@@ -67,6 +67,14 @@ func selectedTodos(ctx context.Context) todoSelection {
 
 func SelectedTodoIDs(ctx context.Context) []string { return selectedTodos(ctx).ids }
 
+// Keep the optional filter hashable even when PostgreSQL switches a prepared
+// inventory read to a generic plan. Scanning a page of IDs for every row adds
+// up across all the tables read to assemble one task list.
+const (
+	selectedTodoFilter     = "$1::text[] IS NULL OR id IN (SELECT unnest($1::text[]))"
+	selectedTodoLinkFilter = "$1::text[] IS NULL OR todo_id IN (SELECT unnest($1::text[]))"
+)
+
 type terminalHeadersKey struct{}
 
 // WithTerminalHeaders opts a workspace inventory into the compact state projection.
