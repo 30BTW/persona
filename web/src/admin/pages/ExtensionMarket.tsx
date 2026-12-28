@@ -40,7 +40,7 @@ export function ExtensionMarkets({ onChanged }: { onChanged: () => void }) {
   const [tokenFor, setTokenFor] = useState<Market | null>(null);
   const [keysFor, setKeysFor] = useState<Market | null>(null);
   const [refreshing, setRefreshing] = useState("");
-  const [catalogKey, setCatalogKey] = useState(0);
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
   const loadSeq = useRef(0);
   const scopeEpoch = useRef(0);
   const refreshingRef = useRef("");
@@ -86,7 +86,7 @@ export function ExtensionMarkets({ onChanged }: { onChanged: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [assistantId]);
   const put = (m: Market) => setMarkets((l) => (l ?? []).map((x) => (x.id === m.id ? m : x)));
-  const changed = () => (void load(), setCatalogKey((k) => k + 1));
+  const changed = () => (void load(), setCatalogRefresh((k) => k + 1));
 
   const refresh = async (m: Market) => {
     if (refreshingRef.current === m.id) return;
@@ -98,7 +98,7 @@ export function ExtensionMarkets({ onChanged }: { onChanged: () => void }) {
       const updated = await refreshMarket(m.id, targetAssistant);
       if (epoch !== scopeEpoch.current) return;
       put(updated);
-      setCatalogKey((k) => k + 1);
+      setCatalogRefresh((k) => k + 1);
       toast(t("admin-pages-extensionmarket.reread", { name: m.name }), "ok");
     } catch (e) {
       if (epoch !== scopeEpoch.current) return;
@@ -205,7 +205,17 @@ export function ExtensionMarkets({ onChanged }: { onChanged: () => void }) {
           ))
         )}
       </Card>
-      {markets && markets.length > 0 && <MarketCatalog key={catalogKey} markets={markets} onChanged={() => (onChanged(), setCatalogKey((k) => k + 1))} />}
+      {markets && markets.length > 0 && (
+        <MarketCatalog
+          key={assistantId ?? ""}
+          markets={markets}
+          refreshSignal={catalogRefresh}
+          onChanged={() => {
+            onChanged();
+            setCatalogRefresh((k) => k + 1);
+          }}
+        />
+      )}
       <AddMarketDialog
         open={adding}
         onClose={() => setAdding(false)}
@@ -221,7 +231,7 @@ export function ExtensionMarkets({ onChanged }: { onChanged: () => void }) {
         onDone={(m, sameDialog) => {
           put(m);
           if (sameDialog) setTokenFor(null);
-          setCatalogKey((k) => k + 1);
+          setCatalogRefresh((k) => k + 1);
           void load();
         }}
       />
@@ -231,14 +241,14 @@ export function ExtensionMarkets({ onChanged }: { onChanged: () => void }) {
         onChanged={(m) => {
           put(m);
           setKeysFor((cur) => (cur?.id === m.id ? m : cur));
-          setCatalogKey((k) => k + 1);
+          setCatalogRefresh((k) => k + 1);
         }}
       />
     </>
   );
 }
 
-function MarketCatalog({ markets, onChanged }: { markets: Market[]; onChanged: () => void }) {
+function MarketCatalog({ markets, refreshSignal, onChanged }: { markets: Market[]; refreshSignal: number; onChanged: () => void }) {
   const assistantId = useAdminExtensionAssistant();
   const [q, setQ] = useState("");
   const [market, setMarket] = useState("");
@@ -247,29 +257,48 @@ function MarketCatalog({ markets, onChanged }: { markets: Market[]; onChanged: (
   const [loading, setLoading] = useState(false);
   const [picked, setPicked] = useState<CatalogItem | null>(null);
   const seq = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevQ = useRef(q);
+  const activeMarket = market && markets.some((m) => m.id === market) ? market : "";
+  useEffect(() => {
+    if (market && !markets.some((m) => m.id === market)) setMarket("");
+  }, [market, markets]);
   const load = (refresh = false) => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     const n = ++seq.current;
     setLoading(true);
-    getCatalog(q, market, refresh, assistantId).then(
+    getCatalog(q, activeMarket, refresh, assistantId).then(
       (c) => {
         if (n !== seq.current) return;
         setData(c);
         setError(null);
         setLoading(false);
         // Dev only (screenshots): ?dialog=market previews the first extension it can upgrade or install.
-        if (devDialog() === "market" && !picked && !q && !market) setPicked(c.extensions.find((x) => itemState(x).kind === "upgrade") ?? c.extensions.find((x) => itemState(x).kind === "install") ?? null);
+        if (devDialog() === "market" && !picked && !q && !activeMarket) setPicked(c.extensions.find((x) => itemState(x).kind === "upgrade") ?? c.extensions.find((x) => itemState(x).kind === "install") ?? null);
       },
       (e) => n === seq.current && (setError(e), setLoading(false)),
     );
   };
   useEffect(() => {
-    const timer = setTimeout(() => load(), q ? 250 : 0);
+    const qChanged = prevQ.current !== q;
+    prevQ.current = q;
+    const delay = qChanged && q ? 250 : 0;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      load();
+    }, delay);
     return () => {
-      clearTimeout(timer);
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
       seq.current++;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, market, assistantId]);
+  }, [q, activeMarket, assistantId, refreshSignal]);
 
   return (
     <Card
@@ -290,7 +319,7 @@ function MarketCatalog({ markets, onChanged }: { markets: Market[]; onChanged: (
           />
         </label>
         {markets.length > 1 && (
-          <Segmented value={market || "-"} options={[{ value: "-", label: t("admin-pages-extensionmarket.all") }, ...markets.map((m) => ({ value: m.id, label: m.name }))]} onChange={(v) => setMarket(v === "-" ? "" : v)} label={t("admin-pages-extensionmarket.filter_by_market")} />
+          <Segmented value={activeMarket || "-"} options={[{ value: "-", label: t("admin-pages-extensionmarket.all") }, ...markets.map((m) => ({ value: m.id, label: m.name }))]} onChange={(v) => setMarket(v === "-" ? "" : v)} label={t("admin-pages-extensionmarket.filter_by_market")} />
         )}
       </div>
       {!data ? (
@@ -298,7 +327,7 @@ function MarketCatalog({ markets, onChanged }: { markets: Market[]; onChanged: (
       ) : data.extensions.length === 0 ? (
         <p className="px-4 py-6 text-center text-tree-row text-ink-3">{q.trim()
             ? t("admin-pages-extensionmarket.not_found", { query: q.trim() })
-            : markets.some((m) => m.error && (!market || m.id === market))
+            : markets.some((m) => m.error && (!activeMarket || m.id === activeMarket))
               ? t("admin-pages-extensionmarket.catalog_unreadable")
               : t("admin-pages-extensionmarket.catalog_empty")}</p>
       ) : (
@@ -360,6 +389,8 @@ function MarketInstallDialog({ item, onClose, onDone }: { item: CatalogItem | nu
   const scopeEpoch = useRef(0);
   const seq = useRef(0);
   const agreeingRef = useRef(false);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
   useEffect(() => {
     scopeEpoch.current++;
     return () => {
@@ -411,7 +442,7 @@ function MarketInstallDialog({ item, onClose, onDone }: { item: CatalogItem | nu
       const p = pv.upgrade ? await upgradeExtension(item.id, pv, assistantId) : await installExtension(pv, assistantId);
       if (scope !== scopeEpoch.current) return;
       toast(pv.upgrade ? t("admin-pages-extensionmarket.upgraded", { name: p.name, version: p.version ?? "" }) : t("admin-pages-extensionmarket.installed", { name: p.name }), "ok");
-      onDone(n === seq.current);
+      onDoneRef.current(n === seq.current);
     } catch (e) {
       if (n === seq.current) setError(errorText(e));
     } finally {

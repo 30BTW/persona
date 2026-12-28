@@ -621,4 +621,473 @@ describe("the admin page's markets", () => {
     expect(text()).toContain("1 把公钥");
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("签名公钥 · team-b");
   });
+
+  it("refreshes MarketCatalog in-place without wiping search, market filter, open preview dialog, or an in-flight install", async () => {
+    const deferred = <T,>() => {
+      let resolve!: (v: T) => void;
+      const promise = new Promise<T>((r) => { resolve = r; });
+      return { promise, resolve };
+    };
+    const tokenSaveGate = deferred<Response>();
+    const installBGate = deferred<Response>();
+    const catalogQueries: { q: string; market: string }[] = [];
+    const onChanged = vi.fn();
+    const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+
+    const mA = github("team-a");
+    const mB = github("team-b");
+    let serverMarkets: Market[] = [mA, mB];
+    const catalogItems = [
+      { id: "ext-a", name: "Alpha Tool", version: "1.0.0", market: "team-a", market_name: "team-a", installed: false },
+      { id: "ext-b", name: "Beta Tool", version: "2.0.0", market: "team-b", market_name: "team-b", installed: false },
+    ];
+    let betaInstalled = false;
+
+    setTransport(async (url, init) => {
+      const parsed = new URL(url, "http://persona.invalid");
+      const path = parsed.pathname.replace("/api/v1/admin", "");
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (path === "/extensions") {
+        if (new Headers(init?.headers).get("X-Persona-Manager") === "!") return reply({ code: "invalid_manager" }, 400);
+        return reply({ extensions: [] });
+      }
+      if (path === "/extensions/-/markets" && (init?.method ?? "GET") === "GET") {
+        return reply({ markets: serverMarkets });
+      }
+      if (path === "/extensions/-/markets/team-a/token" && init?.method === "PUT") {
+        return tokenSaveGate.promise;
+      }
+      if (path === "/extensions/-/catalog") {
+        const q = parsed.searchParams.get("q") ?? "";
+        const market = parsed.searchParams.get("market") ?? "";
+        catalogQueries.push({ q, market });
+        const filtered = catalogItems
+          .filter((it) => (!market || it.market === market) && (!q || it.name.toLowerCase().includes(q.toLowerCase())))
+          .map((it) => (it.id === "ext-b" ? { ...it, installed: betaInstalled } : it));
+        return reply({ extensions: filtered });
+      }
+      if (path === "/extensions/-/catalog/preview") {
+        return reply({
+          preview_id: `pv-${body.extension}`,
+          manifest: { id: body.extension, name: body.extension === "ext-b" ? "Beta Tool" : "Alpha Tool", version: "2.0.0" },
+          permissions: [{ key: "perm-read", title: "Read workspace" }],
+          permissions_digest: `digest-${body.extension}`,
+          expires_at: "2099-01-01T00:00:00Z",
+        });
+      }
+      if (path === "/extensions/install") {
+        return installBGate.promise;
+      }
+      return reply({}, 404);
+    });
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => root.render(<ExtensionMarkets onChanged={onChanged} />));
+    await flush();
+
+    // 1. Start saving a token for team-a, then close TokenDialog while the PUT is still in flight.
+    const tokenBtns = [...host.querySelectorAll("button")].filter((b) => b.textContent?.includes("添加 token"));
+    act(() => tokenBtns[0].click());
+    await flush();
+    const tokInput = document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+    act(() => {
+      setter.call(tokInput, "ghp_pending_save");
+      tokInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const saveBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === "保存") as HTMLButtonElement;
+    act(() => saveBtn.click());
+    await flush();
+    const cancelBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === "取消") as HTMLButtonElement;
+    act(() => cancelBtn.click());
+    await flush();
+
+    // 2. Filter catalog by market "team-b", type search query "beta", and open Beta Tool's install dialog.
+    const marketTabB = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "team-b") as HTMLButtonElement;
+    expect(marketTabB).toBeTruthy();
+    act(() => marketTabB.click());
+    const searchInput = host.querySelector<HTMLInputElement>('input[aria-label="搜索扩展"]')!;
+    expect(searchInput).toBeTruthy();
+    act(() => {
+      setter.call(searchInput, "beta");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 280)); });
+    await flush();
+
+    const installBetaBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "安装") as HTMLButtonElement;
+    expect(installBetaBtn).toBeTruthy();
+    act(() => installBetaBtn.click());
+    await flush();
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Beta Tool");
+
+    // Start installing Beta Tool so an install mutation is also in flight when the old token save finishes.
+    const agreeBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.includes("同意并安装")) as HTMLButtonElement;
+    expect(agreeBtn).toBeTruthy();
+    act(() => agreeBtn.click());
+    await flush();
+
+    // 3. Old token save succeeds: must reload catalog in-place WITHOUT remounting MarketCatalog,
+    // preserving the search input, market filter, open Beta Tool dialog, and Beta Tool's in-flight install.
+    const beforeQueries = catalogQueries.length;
+    const updatedA = { ...mA, has_token: true };
+    serverMarkets = [updatedA, mB];
+    act(() => tokenSaveGate.resolve(reply(updatedA)));
+    await flush();
+
+    const currentSearch = host.querySelector<HTMLInputElement>('input[aria-label="搜索扩展"]')!;
+    expect(currentSearch.value).toBe("beta");
+    const activeTabB = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "team-b")!;
+    expect(activeTabB.getAttribute("aria-pressed") ?? activeTabB.getAttribute("aria-checked")).toBe("true");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Beta Tool");
+    expect(catalogQueries.slice(beforeQueries)).toContainEqual({ q: "beta", market: "team-b" });
+
+    // 4. Beta Tool's in-flight install now finishes: must still notify parent onChanged and close its dialog.
+    betaInstalled = true;
+    act(() => installBGate.resolve(reply({ id: "ext-b", name: "Beta Tool", version: "2.0.0" })));
+    await flush();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="搜索扩展"]')!.value).toBe("beta");
+  });
+
+  it("preserves search, filter, open preview, and install settlement across seeded interleavings of mutations and catalog reads", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const mulberry32 = (seed: number) => {
+      let state = seed >>> 0;
+      return () => {
+        state = (state + 0x6d2b79f5) >>> 0;
+        let value = state;
+        value = Math.imul(value ^ (value >>> 15), value | 1);
+        value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+        return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+      };
+    };
+
+    const tick = async (n = 4) => {
+      for (let i = 0; i < n; i++) {
+        await act(async () => {
+          vi.advanceTimersByTime(0);
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+      }
+    };
+
+    try {
+
+    const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+
+    const hits = {
+      tokenSettledWhileSearchAndFilterActive: 0,
+      tokenSettledWhilePreviewOpen: 0,
+      oldInstallSettledWhileOtherPreviewOpen: 0,
+      catalogOutOfOrderDropped: 0,
+      inFlightInstallCompletedAfterExternalRefresh: 0,
+    };
+
+    for (let seed = 1; seed <= 16; seed++) {
+      const rng = mulberry32(seed * 2654435761);
+      const mA = github("team-a");
+      const mB = github("team-b");
+      let serverMarkets: Market[] = [mA, mB];
+      const onChanged = vi.fn();
+
+      type PendingKind = "token" | "refresh" | "catalog" | "install";
+      interface PendingOp {
+        id: number;
+        kind: PendingKind;
+        version: number;
+        marketId?: string;
+        extId?: string;
+        q?: string;
+        marketFilter?: string;
+        resolve: (r: Response) => void;
+      }
+
+      const pending: PendingOp[] = [];
+      let nextOpId = 1;
+      let catalogVer = 0;
+      let highestAppliedCatalogVer = 0;
+      let activeSearch = "";
+      let activeFilter = "";
+      let openPreviewExt: "ext-a" | "ext-b" | null = null;
+      let expectedInstalls = 0;
+      let installedA = false;
+      let installedB = false;
+
+      const buildCatalog = (q: string, mf: string, ver: number) => {
+        const list = [
+          { id: "ext-a", name: `Alpha-v${ver}`, version: "1.0.0", market: "team-a", market_name: "team-a", installed: installedA },
+          { id: "ext-b", name: `Beta-v${ver}`, version: "2.0.0", market: "team-b", market_name: "team-b", installed: installedB },
+        ];
+        return list.filter((it) => (!mf || it.market === mf) && (!q || it.name.toLowerCase().includes(q.toLowerCase())));
+      };
+
+      setTransport(async (url, init) => {
+        const parsed = new URL(url, "http://persona.invalid");
+        const path = parsed.pathname.replace("/api/v1/admin", "");
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+
+        const defer = (op: Omit<PendingOp, "id" | "resolve">) =>
+          new Promise<Response>((resolve) => {
+            pending.push({ ...op, id: nextOpId++, resolve });
+          });
+
+        if (path === "/extensions") {
+          if (new Headers(init?.headers).get("X-Persona-Manager") === "!") return reply({ code: "invalid_manager" }, 400);
+          return reply({ extensions: [] });
+        }
+        if (path === "/extensions/-/markets" && method === "GET") {
+          return reply({ markets: serverMarkets });
+        }
+        if (path === "/extensions/-/markets/team-a/token" && method === "PUT") {
+          return defer({ kind: "token", version: 1, marketId: "team-a" });
+        }
+        if (path === "/extensions/-/markets/team-a/refresh" && method === "POST") {
+          return defer({ kind: "refresh", version: 1, marketId: "team-a" });
+        }
+        if (path === "/extensions/-/catalog" && method === "GET") {
+          const q = parsed.searchParams.get("q") ?? "";
+          const mf = parsed.searchParams.get("market") ?? "";
+          return defer({ kind: "catalog", version: ++catalogVer, q, marketFilter: mf });
+        }
+        if (path === "/extensions/-/catalog/preview" && method === "POST") {
+          const extId = String(body.extension);
+          return reply({
+            preview_id: `pv-${extId}`,
+            manifest: { id: extId, name: extId === "ext-b" ? "Beta" : "Alpha", version: "1.0.0" },
+            permissions: [{ key: "perm-read", title: "Read" }],
+            permissions_digest: `digest-${extId}`,
+            expires_at: "2099-01-01T00:00:00Z",
+          });
+        }
+        if (path === "/extensions/install" && method === "POST") {
+          const extId = String(body.preview_id).replace(/^pv-/, "");
+          return defer({ kind: "install", version: 1, extId });
+        }
+        return reply({}, 404);
+      });
+
+      const assertInvariants = (label: string) => {
+        const searchEl = host.querySelector<HTMLInputElement>('input[aria-label="搜索扩展"]');
+        expect(searchEl, `seed=${seed} ${label}: search input missing`).toBeTruthy();
+        expect(searchEl!.value, `seed=${seed} ${label}: search wiped`).toBe(activeSearch);
+
+        if (activeFilter) {
+          const tab = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === activeFilter);
+          expect(tab?.getAttribute("aria-pressed") ?? tab?.getAttribute("aria-checked"), `seed=${seed} ${label}: market filter wiped`).toBe("true");
+        }
+
+        const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? "";
+        if (openPreviewExt === "ext-a") expect(dialogText, `seed=${seed} ${label}: Alpha dialog wiped`).toContain("Alpha");
+        if (openPreviewExt === "ext-b") expect(dialogText, `seed=${seed} ${label}: Beta dialog wiped`).toContain("Beta");
+
+        // Verify catalog version shown never regressed
+        const matches = [...(host.textContent ?? "").matchAll(/(?:Alpha|Beta)-v(\d+)/g)];
+        for (const m of matches) {
+          const v = Number(m[1]);
+          expect(v, `seed=${seed} ${label}: catalog regressed from v${highestAppliedCatalogVer} to v${v}`).toBeGreaterThanOrEqual(
+            highestAppliedCatalogVer,
+          );
+        }
+      };
+
+      const settleOp = async (idx: number) => {
+        const [op] = pending.splice(idx, 1);
+        if (!op) return;
+        const hadInFlightInstall = pending.some((p) => p.kind === "install");
+        const isOlderCatalog = op.kind === "catalog" && op.version < highestAppliedCatalogVer;
+        if (isOlderCatalog) hits.catalogOutOfOrderDropped++;
+        if ((op.kind === "token" || op.kind === "refresh") && (activeSearch || activeFilter)) {
+          hits.tokenSettledWhileSearchAndFilterActive++;
+        }
+        if ((op.kind === "token" || op.kind === "refresh") && openPreviewExt) {
+          hits.tokenSettledWhilePreviewOpen++;
+        }
+        if (op.kind === "install" && openPreviewExt && openPreviewExt !== op.extId) {
+          hits.oldInstallSettledWhileOtherPreviewOpen++;
+        }
+
+        act(() => {
+          if (op.kind === "token") {
+            const updated = { ...serverMarkets[0], has_token: true };
+            serverMarkets = [updated, serverMarkets[1]];
+            op.resolve(reply(updated));
+          } else if (op.kind === "refresh") {
+            op.resolve(reply(serverMarkets[0]));
+          } else if (op.kind === "catalog") {
+            op.resolve(reply({ extensions: buildCatalog(op.q ?? "", op.marketFilter ?? "", op.version) }));
+          } else if (op.kind === "install") {
+            if (op.extId === "ext-a") installedA = true;
+            if (op.extId === "ext-b") installedB = true;
+            expectedInstalls++;
+            if (openPreviewExt === op.extId) openPreviewExt = null;
+            op.resolve(reply({ id: op.extId, name: op.extId === "ext-b" ? "Beta" : "Alpha", version: "1.0.0" }));
+          }
+        });
+        await tick(4);
+
+        if (op.kind === "catalog" && op.version === catalogVer) {
+          highestAppliedCatalogVer = Math.max(highestAppliedCatalogVer, op.version);
+        }
+        if (op.kind === "install") {
+          expect(onChanged).toHaveBeenCalledTimes(expectedInstalls);
+          if (!hadInFlightInstall && (activeSearch || activeFilter)) {
+            hits.inFlightInstallCompletedAfterExternalRefresh++;
+          }
+        }
+        assertInvariants(`after-settle-${op.kind}-id${op.id}`);
+      };
+
+      const settleLatestCatalog = async () => {
+        const cats = pending.map((op, i) => ({ op, i })).filter((x) => x.op.kind === "catalog").sort((a, b) => b.op.version - a.op.version);
+        if (cats.length > 0) await settleOp(cats[0]!.i);
+      };
+
+      act(() => root.render(<ExtensionMarkets onChanged={onChanged} />));
+      await tick(4);
+      await settleLatestCatalog();
+
+      for (let step = 0; step < 12; step++) {
+        const roll = rng();
+
+        if (roll < 0.2) {
+          // Start token save or market refresh, then close TokenDialog while pending
+          if (!openPreviewExt && !pending.some((p) => p.kind === "token")) {
+            const tokBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("token"));
+            if (tokBtn) {
+              act(() => tokBtn.click());
+              await tick(2);
+              const tokInput = document.querySelector<HTMLInputElement>('[role="dialog"] input');
+              if (tokInput) {
+                act(() => {
+                  setter.call(tokInput, `ghp_seed_${seed}_${step}`);
+                  tokInput.dispatchEvent(new Event("input", { bubbles: true }));
+                });
+                const saveBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === "保存") as HTMLButtonElement | undefined;
+                if (saveBtn) {
+                  act(() => saveBtn.click());
+                  await tick(2);
+                }
+                const cancelBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === "取消") as HTMLButtonElement | undefined;
+                if (cancelBtn) {
+                  act(() => cancelBtn.click());
+                  await tick(2);
+                }
+              }
+            }
+          } else {
+            const refreshBtn = host.querySelector<HTMLButtonElement>('button[aria-label*="team-a"]');
+            if (refreshBtn && !refreshBtn.disabled) {
+              act(() => refreshBtn.click());
+              await tick(2);
+            }
+          }
+        } else if (roll < 0.42) {
+          // Change market filter or search query
+          if (rng() < 0.5) {
+            const nextFilter = activeFilter === "team-b" ? "" : "team-b";
+            const label = nextFilter || "全部";
+            const tab = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
+            if (tab) {
+              activeFilter = nextFilter;
+              act(() => tab.click());
+              await tick(3);
+            }
+          } else {
+            const nextQ = activeSearch ? "" : "b";
+            const searchEl = host.querySelector<HTMLInputElement>('input[aria-label="搜索扩展"]');
+            if (searchEl) {
+              activeSearch = nextQ;
+              act(() => {
+                setter.call(searchEl, nextQ);
+                searchEl.dispatchEvent(new Event("input", { bubbles: true }));
+              });
+              if (nextQ) {
+                await act(async () => {
+                  vi.advanceTimersByTime(260);
+                  await Promise.resolve();
+                });
+              }
+              await tick(2);
+            }
+          }
+          assertInvariants(`after-filter-step-${step}`);
+        } else if (roll < 0.68) {
+          // Open preview dialog for ext-a or ext-b and start install (possibly closing while in flight)
+          if (!openPreviewExt) {
+            await settleLatestCatalog();
+            const installBtns = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "安装");
+            if (installBtns.length > 0) {
+              const targetBtn = installBtns[Math.floor(rng() * installBtns.length)]!;
+              const rowText = targetBtn.closest("div")?.textContent ?? "";
+              const targetExt: "ext-a" | "ext-b" = rowText.includes("Beta") ? "ext-b" : "ext-a";
+              act(() => targetBtn.click());
+              await tick(3);
+              openPreviewExt = targetExt;
+              const agreeBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.includes("同意并安装")) as HTMLButtonElement | undefined;
+              if (agreeBtn && !agreeBtn.disabled) {
+                act(() => agreeBtn.click());
+                await tick(2);
+                // Half the time, close the dialog while install is pending so another preview can be opened
+                if (rng() < 0.55) {
+                  const cancelBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === "取消") as HTMLButtonElement | undefined;
+                  if (cancelBtn) {
+                    act(() => cancelBtn.click());
+                    await tick(2);
+                    openPreviewExt = null;
+                  }
+                }
+              }
+            }
+          } else {
+            // Close open preview dialog
+            const cancelBtn = [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === "取消") as HTMLButtonElement | undefined;
+            if (cancelBtn) {
+              act(() => cancelBtn.click());
+              await tick(2);
+              openPreviewExt = null;
+            }
+          }
+        } else if (pending.length > 0) {
+          // Settle a pending op; if multiple catalog ops exist, prefer settling the NEWEST first so older ones are tested out-of-order
+          const cats = pending.map((op, i) => ({ op, i })).filter((x) => x.op.kind === "catalog").sort((a, b) => b.op.version - a.op.version);
+          if (cats.length >= 2 && rng() < 0.7) {
+            await settleOp(cats[0]!.i);
+            const olderIdx = pending.findIndex((p) => p.kind === "catalog" && p.version < highestAppliedCatalogVer);
+            if (olderIdx >= 0) await settleOp(olderIdx);
+          } else {
+            // Prefer settling token/refresh while search/filter/preview is active
+            const mutIdx = pending.findIndex((p) => p.kind === "token" || p.kind === "refresh");
+            const pickIdx = mutIdx >= 0 && rng() < 0.7 ? mutIdx : Math.floor(rng() * pending.length);
+            await settleOp(pickIdx);
+          }
+        }
+      }
+
+      // Drain remaining pending ops (newest catalog first when multiple, then rest)
+      while (pending.length > 0) {
+        const cats = pending.map((op, i) => ({ op, i })).filter((x) => x.op.kind === "catalog").sort((a, b) => b.op.version - a.op.version);
+        if (cats.length >= 2) {
+          await settleOp(cats[0]!.i);
+        } else {
+          await settleOp(Math.floor(rng() * pending.length));
+        }
+      }
+
+      expect(onChanged).toHaveBeenCalledTimes(expectedInstalls);
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+
+    expect(hits.tokenSettledWhileSearchAndFilterActive).toBeGreaterThanOrEqual(4);
+    expect(hits.tokenSettledWhilePreviewOpen).toBeGreaterThanOrEqual(3);
+    expect(hits.catalogOutOfOrderDropped).toBeGreaterThanOrEqual(3);
+    expect(hits.inFlightInstallCompletedAfterExternalRefresh).toBeGreaterThanOrEqual(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
