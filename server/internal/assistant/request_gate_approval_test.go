@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -31,22 +33,22 @@ func TestRequestGateOwnerReplyRound(t *testing.T) {
 	dep := &Todo{ID: "dep", PartOf: "root", DoneAt: &closed, DoneBy: db.DoneByReview,
 		Supervision: &Supervision{State: reviewAccepted, Reviews: []TaskReview{{Verdict: reviewAccepted, UserCheck: true}}}}
 	s.todos.todos = map[string]*Todo{"root": {ID: "root", RequireAcceptedAfter: true}, "piece": {ID: "piece", PartOf: "root", After: []string{"dep"}}, "dep": dep}
-	s.accept.loaded = true
 	task := PlanTask{TodoID: "piece", RequestGate: "root"}
 	for _, tc := range []struct {
 		name        string
-		ask         acceptAsk
+		ask         acceptance.Ask
 		reopen      *time.Time
 		wantBlocked bool
 	}{
-		{"owner passes pending card after review", acceptAsk{AskedAt: asked, AcceptedAt: answered}, nil, false},
-		{"assistant", acceptAsk{AskedAt: closed, AcceptedAt: answered, ByAssistant: true}, nil, true},
-		{"owner passed before review", acceptAsk{AskedAt: asked, AcceptedAt: asked}, nil, true},
-		{"card from before reopen", acceptAsk{AskedAt: asked, AcceptedAt: answered}, &closed, true},
+		{"owner passes pending card after review", acceptance.Ask{AskedAt: asked, AcceptedAt: answered}, nil, false},
+		{"assistant", acceptance.Ask{AskedAt: closed, AcceptedAt: answered, ByAssistant: true}, nil, true},
+		{"owner passed before review", acceptance.Ask{AskedAt: asked, AcceptedAt: asked}, nil, true},
+		{"card from before reopen", acceptance.Ask{AskedAt: asked, AcceptedAt: answered}, &closed, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dep.ReopenedAt = tc.reopen
-			s.accept.asks = map[string]*acceptAsk{"dep": &tc.ask}
+			s.accept = newAcceptance(&s)
+			acceptancetest.PutAll(s.accept, map[string]*acceptance.Ask{"dep": &tc.ask})
 			if got := s.requestBlockers(t.Context(), task); (len(got) > 0) != tc.wantBlocked {
 				t.Fatalf("blockers = %v, want blocked %t", got, tc.wantBlocked)
 			}

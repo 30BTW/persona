@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -137,7 +138,7 @@ func (s *allStoppedReadStore) SessionWorks(ctx context.Context, since time.Time)
 }
 
 func (s *allStoppedReadStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == acceptanceKey && s.failCards.Load() {
+	if key == acceptancetest.Key && s.failCards.Load() {
 		return false, errors.New("card ledger unavailable")
 	}
 	return s.memStore.Setting(ctx, key, out)
@@ -182,9 +183,7 @@ func TestAllStoppedTransientReadMustRetry(t *testing.T) {
 				s.work.mu.Unlock()
 				store.failWork.Store(true)
 			case "cards":
-				s.accept.mu.Lock()
-				s.accept.loaded = false
-				s.accept.mu.Unlock()
+				rereadAsks(s)
 				store.failCards.Store(true)
 			}
 			s.sendDigest(ctx)

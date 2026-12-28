@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -207,10 +208,10 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 			dismissed := decision != nil && decision.DismissalID != ""
 			atRest := st == "followup" || st == "unread" || st == "not_started"
 			switch {
-			case t.Delivery.waitsForOwner() || !dismissed && (review == reviewNeedsUser || ask != nil && (ask.Outcome == outcomeDecide || ask.Outcome == outcomeCannot)):
+			case t.Delivery.waitsForOwner() || !dismissed && (review == reviewNeedsUser || ask != nil && (ask.Outcome == acceptance.OutcomeDecide || ask.Outcome == acceptance.OutcomeCannot)):
 				st = "owner_wait"
 			case atRest && (st == "unread" || review == reviewPending || deliveryAwaitsReview(t, agents) ||
-				ask != nil && (ask.Outcome == "" || ask.Outcome == outcomeDone)):
+				ask != nil && (ask.Outcome == "" || ask.Outcome == acceptance.OutcomeDone)):
 				st = "awaiting_review"
 			}
 			// The hub snapshot follows the same owner / Accepted / Seen decision table as every client. In particular,
@@ -329,7 +330,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 		task.Delivery = clip(oneLine(deliverySummary(t)), 80)
 		var rank int
 		task.Health, rank = taskHealth(t, agents, now) // supervised tasks: what needs the assistant first (supervise.go)
-		if dismissed, err := s.decisionDismissed(ctx, t); err == nil && dismissed && !t.Delivery.waitsForOwner() {
+		if dismissed, err := s.dismissals.Dismissed(ctx, t.ID, currentDecisionReview(t)); err == nil && dismissed && !t.Delivery.waitsForOwner() {
 			// The owner chose Don't handle on this decision: not theirs to answer now, so it is not raised again. An
 			// independent delivery approval is a different owner wait and keeps both its state and its priority (#5732).
 			task.Health, rank = "你选了不处理这个决定", 6 // i18n-ignore: the snapshot's words, as taskHealth has them
@@ -425,12 +426,12 @@ func taskState(t Todo, agents []proto.Session) string {
 // snapshotDoneRule reuses the clients' triage decision table for owner decisions and the two open-at-rest Done
 // transitions the snapshot needs: accepted and ordinarily Seen. Working, concern, open-PR and acceptance-required rows
 // keep their existing snapshot projection instead of getting a second, divergent copy of those rules here.
-func snapshotDoneRule(t Todo, agents []proto.Session, ask *todoAsk, decision *decisionReview, now time.Time, loc *time.Location) string {
+func snapshotDoneRule(t Todo, agents []proto.Session, ask *todoAsk, decision *projection.DecisionReview, now time.Time, loc *time.Location) string {
 	rule, _ := snapshotDoneRuleWithConfig(t, agents, ask, decision, nil, now, loc, Settings{})
 	return rule
 }
 
-func snapshotDoneRuleWithConfig(t Todo, agents []proto.Session, ask *todoAsk, decision *decisionReview, activeBlockers []assistantwire.TodoActiveBlocker, now time.Time, loc *time.Location, cfg Settings) (rule string, canWait bool) {
+func snapshotDoneRuleWithConfig(t Todo, agents []proto.Session, ask *todoAsk, decision *projection.DecisionReview, activeBlockers []assistantwire.TodoActiveBlocker, now time.Time, loc *time.Location, cfg Settings) (rule string, canWait bool) {
 	lookup := func(machine, session string) (proto.Session, bool) {
 		for _, c := range agents {
 			if c.MachineID == machine && c.SessionID == session {

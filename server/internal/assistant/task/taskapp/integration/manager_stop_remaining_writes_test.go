@@ -657,7 +657,7 @@ func TestManagerStopGatesTaskReviewDismissals(t *testing.T) {
 		s1 := newStopGateService(t, hub, database, nil, nil)
 		stopMgr, stopped, _ := startBusHubRun(t, s1, helloHub(t))
 
-		// Dismiss while running so prepareDismissalForAnswer returns the completion closure.
+		// Dismiss while running so Dismissals.Answering returns the completion closure.
 		if code, body := resumeHTTPJSON(t, s1, http.MethodPost, "/api/v1/todos/"+todoID+"/decision-dismiss", map[string]any{
 			"review_at": reviewAt.Format(time.RFC3339Nano),
 		}); code != http.StatusOK {

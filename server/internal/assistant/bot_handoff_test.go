@@ -79,24 +79,13 @@ func TestHandoffDecisionIsTheBotsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &s.accept
-	b.mu.Lock()
-	var ask *acceptAsk
-	var caller string
-	for _, a := range b.asks {
-		if a.OutsideID == id {
-			ask = a
-		}
+	rec, err := s.accept.OutsideFor(ctx, "bot:feishu", id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if rec := b.outside[id]; rec != nil {
-		caller = rec.Caller
-	}
-	b.mu.Unlock()
+	ask := askOf(s, rec.AskTodoID)
 	if ask == nil || ask.WhyOwner != "visible_to_others" || ask.DefaultAllowed || ask.Reversible {
 		t.Fatalf("decision: %+v", ask)
-	}
-	if caller != "bot:feishu" {
-		t.Fatalf("caller: %s", caller)
 	}
 	// Another caller's answer is not a handoff's: the module is not asked.
 	s.handoffDecided(ctx, "extension:someone", "handoff:bh_one", "Post the reply")

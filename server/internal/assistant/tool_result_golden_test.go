@@ -175,9 +175,6 @@ func TestGoldenTaskReviewResults(t *testing.T) {
 		s, f, todo, _, _ := conclusionService(t, false)
 		briefingOn(s, true)
 		waitsForReview(t, s, f, todo.ID, "两种走法。")
-		s.accept.mu.Lock()
-		s.loadAcceptLocked(context.Background())
-		s.accept.mu.Unlock()
 		st := acceptPutFails()
 		if err := st.memStore.PutSetting(context.Background(), settingsKey, s.settings(context.Background())); err != nil {
 			t.Fatal(err)

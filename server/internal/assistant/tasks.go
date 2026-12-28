@@ -531,6 +531,8 @@ type tasksState struct {
 	// at service construction so in-flight rechecks never read package globals mutated by another test.
 	limitLooks map[SessionRef]time.Time
 	rechecks   taskapp.TimerGroup
+	// replyImages keeps the images sent with the owner's answers where the store takes none.
+	replyImages taskapp.ReplyImageCache
 	// settle tracks each session's pending task-turn settlement timer (scheduleTaskTurnSettle).
 	settle        taskapp.SettleTimers[SessionRef]
 	reachAttempts int

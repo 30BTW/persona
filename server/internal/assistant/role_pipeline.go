@@ -538,7 +538,7 @@ func (s *Service) readRolePipelineTask(ctx context.Context, id string, doc *assi
 	ids, _ := s.todoDetailNeighborhood(id, false)
 	unavailable := rolepipeline.TaskFacts{ReadFailed: true}
 	// The list tolerates an unavailable decision ledger by omitting asks. An action cannot.
-	if _, readable, _ := s.askCopyReadable(id); !ok || ids == nil || !readable {
+	if _, readable, _ := s.accept.Read(id); !ok || ids == nil || !readable {
 		return unavailable, nil
 	}
 	legacy := !rolepipeline.TaskRoute(ctx)

@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/sidebar"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -853,9 +854,7 @@ func (tb *treeBuild) treeDeadlines() {
 		}
 	}
 	asks.Unlock()
-	tb.s.accept.mu.Lock()
-	tb.result.partial = tb.result.partial || !tb.s.accept.loaded
-	tb.s.accept.mu.Unlock()
+	tb.result.partial = tb.result.partial || !tb.s.accept.Loaded()
 	tb.s.titles.mu.Lock()
 	tb.result.partial = tb.result.partial || !tb.s.titles.loaded
 	tb.s.titles.mu.Unlock()
@@ -1281,7 +1280,7 @@ func (tb *treeBuild) stateWithRunning(t listedTodo, running bool) string {
 		}
 	}
 	ask := triageOpenAsk(t.Ask)
-	verifyAsk := ask != nil && (ask.Outcome == "" || ask.Outcome == outcomeDone)
+	verifyAsk := ask != nil && (ask.Outcome == "" || ask.Outcome == acceptance.OutcomeDone)
 	switch {
 	case needsYou:
 		return treeNeedsYou

@@ -16,6 +16,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -129,9 +131,6 @@ func TestDecisionThatCannotBeKeptAsHeldIsPushed(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	briefingOn(s, true)
 	waitsForReview(t, s, f, todo.ID, "两种走法。")
-	s.accept.mu.Lock()
-	s.loadAcceptLocked(context.Background())
-	s.accept.mu.Unlock()
 	st := acceptPutFails()
 	// Only the acceptance write fails: keep the settings so the replacement store cannot reset the briefing's time zone.
 	if err := st.memStore.PutSetting(context.Background(), settingsKey, s.settings(context.Background())); err != nil {
@@ -181,7 +180,7 @@ func TestBriefingListsADecisionThatWaited(t *testing.T) {
 	if len(facts.Accept) != 1 || facts.Accept[0].ID != todo.ID {
 		t.Fatalf("the briefing's rows: %+v", facts.Accept)
 	}
-	if row := s.briefBodyOf(facts, "morning").Accept[0]; row.Outcome != outcomeDecide || row.Recommend != "先灰度 10%" || row.AskedAt.IsZero() {
+	if row := s.briefBodyOf(facts, "morning").Accept[0]; row.Outcome != acceptance.OutcomeDecide || row.Recommend != "先灰度 10%" || row.AskedAt.IsZero() {
 		t.Fatalf("the brief item's row: %+v", row)
 	}
 	// A run whose facts were made for another round changes nothing.
@@ -208,9 +207,7 @@ func TestHeldDecisionIsPushedWhenNoBriefingListsIt(t *testing.T) {
 	briefingOn(s, true)
 	waitsForReview(t, s, f, todo.ID, "两种走法。")
 	reviewTask(t, s, todo.ID, waitingDecision())
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].Deadline = time.Time{} // only what is tested ends the wait
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.Deadline = time.Time{} }) // only what is tested ends the wait
 	s.sweepWaitingDecisions(time.Now().Add(time.Minute))
 	if n := deadlinePushes(f, todo.ID); n != 0 {
 		t.Fatalf("pushed while a briefing was still to come")
@@ -250,9 +247,7 @@ func TestHeldDecisionsCardIsRetriedFromThePush(t *testing.T) {
 	briefingOn(s, true)
 	waitsForReview(t, s, f, todo.ID, "两种走法。")
 	reviewTask(t, s, todo.ID, waitingDecision())
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].Deadline = time.Time{}
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.Deadline = time.Time{} })
 	at := time.Now().Add(directionwake.WaitFor)
 	s.sweepWaitingDecisions(at)
 	away := true
@@ -329,17 +324,21 @@ func ageDecision(s *Service, id string, by time.Duration) {
 	turn.At, turn.RecoveredEndAt = turn.At.Add(-by), time.Time{}
 	s.tasks.turns.doc.Turns[id] = turn
 	s.tasks.turns.mu.Unlock()
-	s.accept.mu.Lock()
-	defer s.accept.mu.Unlock()
-	s.todos.mu.Lock()
-	defer s.todos.mu.Unlock()
-	a, reviews := s.accept.asks[id], s.todos.todos[id].Supervision.Reviews
-	r := &reviews[len(reviews)-1]
-	for _, at := range []*time.Time{&a.AskedAt, &a.Deadline, &a.DueAt, &a.PushedAt, &a.RecheckAt, &a.RaisedAt, &r.At, &r.RecheckAt} {
-		if !at.IsZero() {
-			*at = at.Add(-by)
+	age := func(times ...*time.Time) {
+		for _, at := range times {
+			if !at.IsZero() {
+				*at = at.Add(-by)
+			}
 		}
 	}
+	acceptancetest.Edit(s.accept, id, func(a *acceptance.Ask) {
+		age(&a.AskedAt, &a.Deadline, &a.DueAt, &a.PushedAt, &a.RecheckAt, &a.RaisedAt)
+	})
+	s.todos.mu.Lock()
+	defer s.todos.mu.Unlock()
+	reviews := s.todos.todos[id].Supervision.Reviews
+	r := &reviews[len(reviews)-1]
+	age(&r.At, &r.RecheckAt)
 }
 
 // Until the owner answers it, a decision is in Needs you or a push or a briefing brought it to them, whatever its deadline and recommendation, held or not, with the briefing on, off or switched, with pushes the hub does not take, and with immersive mode, which holds a push back for good. It goes to its supervisor only after the owner was told of it, with WaitNotice to answer one that waited; let lie there, it is back in Needs you a day later, without a default, and pushed, at most once in RemindEvery until it is answered.
@@ -622,11 +621,7 @@ func TestHeldMainNoticeWiring(t *testing.T) {
 		return s, f, todo
 	}
 	setAsked := func(s *Service, id string, at time.Time) {
-		s.accept.mu.Lock()
-		defer s.accept.mu.Unlock()
-		if a := s.accept.asks[id]; a != nil {
-			a.AskedAt = at
-		}
+		acceptancetest.Edit(s.accept, id, func(a *acceptance.Ask) { a.AskedAt = at })
 	}
 	review := func(t *testing.T, s *Service, f *fakeHub, todo Todo) string {
 		args := waitingDecision()
@@ -701,9 +696,7 @@ func TestHeldMainNoticeWiring(t *testing.T) {
 		if !strings.Contains(n, "2h no-briefing fallback") || strings.Contains(n, "blocking the direction") {
 			t.Fatalf("B wording = %s", n)
 		}
-		s.accept.mu.Lock()
-		s.accept.loaded, s.accept.asks, s.accept.outside = false, nil, nil
-		s.accept.mu.Unlock()
+		rereadAsks(s)
 		setAsked(s, todo.ID, time.Now().Add(-directionwake.FallbackAfter-2*time.Minute))
 		s.sweepWaitingDecisions(time.Now().Add(time.Hour))
 		flushSuperviseDigest(t, context.Background(), s)

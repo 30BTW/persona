@@ -13,6 +13,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
@@ -373,8 +375,8 @@ func testPureCoreParentAsk(t *testing.T) {
 	}})
 	mustDo(t, err)
 	mustDo(t, st.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: child, Supervisor: "conv1", State: reviewNeedsUser, Reviews: reviews, UpdatedAt: now}))
-	mustDo(t, st.PutSetting(ctx, acceptanceKey, map[string]*acceptAsk{
-		child: {AskedAt: now, Conclusion: true, Outcome: outcomeDecide, NoCard: true, Reason: "Which rollout?",
+	mustDo(t, st.PutSetting(ctx, acceptancetest.Key, map[string]*acceptance.Ask{
+		child: {AskedAt: now, Conclusion: true, Outcome: acceptance.OutcomeDecide, NoCard: true, Reason: "Which rollout?",
 			Recommend: "Staged", Options: options, MachineID: "box", SessionID: "rollout_agent"},
 	}))
 	e := pureCoreEnv(t, st, nil)

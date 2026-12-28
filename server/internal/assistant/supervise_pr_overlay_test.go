@@ -664,7 +664,7 @@ func TestAcceptedReviewDeferredScope(t *testing.T) {
 			before := todoNow(s, todo.ID)
 			result, err := s.runTool(ctx, "server", "conv1", "task_review", reviewRaw(t, todo.ID, fields))
 			cur := todoNow(s, todo.ID)
-			ask, hasAsk := s.askCopy(todo.ID)
+			ask, hasAsk := s.accept.Ask(todo.ID)
 			switch route {
 			case "bare", "unlinked", "closed", "user_check":
 				if err == nil {
@@ -688,7 +688,7 @@ func TestAcceptedReviewDeferredScope(t *testing.T) {
 				}
 			case "existing_decide":
 				if err != nil || cur.Supervision.State != reviewNeedsUser || len(cur.Supervision.Reviews) != len(before.Supervision.Reviews) ||
-					!hasAsk || !decisionOpen(&ask, cur) {
+					!hasAsk || !ask.Open(taskFacts(cur)) {
 					t.Fatalf("acceptance displaced the existing decision: %s, %v, %+v", result, err, ask)
 				}
 			}

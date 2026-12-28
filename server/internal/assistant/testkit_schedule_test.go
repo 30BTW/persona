@@ -21,6 +21,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/schedule/scheduletest"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -115,7 +117,6 @@ func briefRunEnvWith(t *testing.T, facts bool, more func(e *briefRunEnv), off ..
 	e.s = withSettings(t, f, New(Options{Hub: f, Logf: testLogf(t), ModulesOff: off}))
 	e.s.fleet.interactions = map[string]*pending{}
 	e.s.todos.loaded, e.s.todos.todos, e.s.todos.activeBySession = true, map[string]*Todo{}, map[[2]string]string{}
-	e.s.accept.loaded, e.s.accept.asks = true, map[string]*acceptAsk{}
 	setTasks(e.s, schedule.Task{ID: "morning", Title: "早报", Prompt: "给我今天的早报", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true, Facts: facts})
 
 	e.waiting("ix_old", "旧的问题", 90*time.Minute)
@@ -144,8 +145,8 @@ func (e *briefRunEnv) waiting(id, question string, age time.Duration) {
 
 func (e *briefRunEnv) verify(id, title, changed string, age time.Duration) {
 	e.s.todos.todos[id] = &Todo{ID: id, Title: title, Origin: "conv1"}
-	e.s.accept.asks[id] = &acceptAsk{MessageID: "om_" + id, Messages: []string{"om_" + id}, AskedAt: time.Now().Add(-age), MachineID: "server",
-		SessionID: "ag_" + id, Changed: changed}
+	acceptancetest.Put(e.s.accept, id, acceptance.Ask{MessageID: "om_" + id, Messages: []string{"om_" + id}, AskedAt: time.Now().Add(-age), MachineID: "server",
+		SessionID: "ag_" + id, Changed: changed})
 }
 
 // features changes what the bot's owner has switched on.
@@ -203,9 +204,6 @@ func initBriefFallbackState(s *Service) {
 	s.todos.mu.Lock()
 	s.todos.loaded, s.todos.todos, s.todos.activeBySession = true, map[string]*Todo{}, map[[2]string]string{}
 	s.todos.mu.Unlock()
-	s.accept.mu.Lock()
-	s.accept.loaded, s.accept.asks = true, map[string]*acceptAsk{}
-	s.accept.mu.Unlock()
 	s.fleetUp.Store(true)
 }
 
@@ -373,15 +371,14 @@ func newBriefEnv(t *testing.T) *briefEnv {
 	t.Helper()
 	needsBriefingModule(t)
 	e := &briefEnv{newBoardEnv(t)}
-	e.s.accept.loaded, e.s.accept.asks = true, map[string]*acceptAsk{}
 	return e
 }
 
 // verify is a task waiting for the owner to verify it, asked age ago.
 func (e *briefEnv) verify(id, title string, age time.Duration) {
 	e.s.todos.todos[id] = &Todo{ID: id, Title: title, Origin: "conv1"}
-	e.s.accept.asks[id] = &acceptAsk{MessageID: "om_" + id, Messages: []string{"om_" + id}, AskedAt: e.clk.Now().Add(-age),
-		MachineID: "box", SessionID: "ag1", Changed: title + " changed", Link: testWeb + "/todos?id=" + id}
+	acceptancetest.Put(e.s.accept, id, acceptance.Ask{MessageID: "om_" + id, Messages: []string{"om_" + id}, AskedAt: e.clk.Now().Add(-age),
+		MachineID: "box", SessionID: "ag1", Changed: title + " changed", Link: testWeb + "/todos?id=" + id})
 }
 
 // closed is a task closed age ago (startError: it never started).
@@ -964,7 +961,7 @@ func assessTodoRun(t *testing.T, s *Service, id string, change func()) (schedule
 // assessTodoBaseline runs task id's first linked check, which only sets the baseline the next one compares with.
 // checkAskedTwice runs todo's progress check until it found no progress twice and so asked the owner, and returns the
 // check and that decision.
-func checkAskedTwice(t *testing.T, s *Service, todo string) (schedule.Task, *acceptAsk) {
+func checkAskedTwice(t *testing.T, s *Service, todo string) (schedule.Task, *acceptance.Ask) {
 	t.Helper()
 	s.todoAskAfter = time.Nanosecond
 	task := todoProgressTask(todo)

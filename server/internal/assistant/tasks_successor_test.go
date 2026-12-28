@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery/deliverytest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -549,9 +550,9 @@ func TestTaskSuccessorRuntimeFromOwnerCard(t *testing.T) {
 func TestRoleStageStartLeavesAnOwnerAnswerAlone(t *testing.T) {
 	s, f, todo, _, _ := conclusionServiceOn(t, todoTestDB(t), false)
 	before, saves := len(startCalls(f)), 0
-	answer := decisionAnswerReceipt{Delivery: decisionAnswerPending, ProbeMachine: "box", ProbeSession: "old", ProbeID: "msg"}
+	answer := agentdelivery.DecisionAnswerReceipt{Delivery: decisionAnswerPending, ProbeMachine: "box", ProbeSession: "old", ProbeID: "msg"}
 	was := answer
-	ctx := answer.WithProbe(t.Context(), func(_, _ *decisionAnswerReceipt) error { saves++; return nil })
+	ctx := answer.WithProbe(t.Context(), func(_, _ *agentdelivery.DecisionAnswerReceipt) error { saves++; return nil })
 	resolved := assistantwire.ResolvedLaunchWire{Machine: "box", Todo: todo.ID, Runtime: "claude", LegacyLauncher: "claude", Workdir: "/code"}
 	if _, err := s.startRoleWorker(ctx, todo, resolved, nil, nil, "Check the fix.", "Review", ""); err != nil {
 		t.Fatal(err)

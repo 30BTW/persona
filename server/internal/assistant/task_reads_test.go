@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -135,9 +137,9 @@ func TestCoreTaskReadsFilterBeforePagination(t *testing.T) {
 		e.must(http.MethodPatch, "/api/v1/todos/"+recent.ID, `{"done":true}`)
 
 		now := e.s.todoViewNow()
-		asks := map[string]*acceptAsk{
-			deferred.ID: {Conclusion: true, Outcome: outcomeDecide, AskedAt: now, Reason: "Choose a color", ForBriefing: true},
-			quiet.ID:    {Conclusion: true, Outcome: outcomeDecide, AskedAt: now, Reason: "Review the draft"},
+		asks := map[string]*acceptance.Ask{
+			deferred.ID: {Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: now, Reason: "Choose a color", ForBriefing: true},
+			quiet.ID:    {Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: now, Reason: "Review the draft"},
 		}
 		for id, ask := range asks {
 			if _, _, err := e.s.updateSupervision(t.Context(), id, func(v *Supervision) bool {
@@ -152,10 +154,7 @@ func TestCoreTaskReadsFilterBeforePagination(t *testing.T) {
 				})
 			}
 		}
-		e.s.accept.mu.Lock()
-		e.s.accept.loaded = true
-		e.s.accept.asks = asks
-		e.s.accept.mu.Unlock()
+		acceptancetest.PutAll(e.s.accept, asks)
 
 		legacy := decodeTaskReply[todosList](t, e.must(http.MethodGet, "/api/v1/todos", ""))
 		i := slices.IndexFunc(legacy.Todos, func(todo listedTodo) bool { return todo.ID == deferred.ID })
@@ -692,13 +691,12 @@ func TestCoreTaskDetailExposesDecisionReviewDismissal(t *testing.T) {
 	e.s.todos.todos = map[string]*Todo{"task": {ID: "task", Title: "Example task", Supervision: &Supervision{
 		State: reviewNeedsUser, Reviews: []TaskReview{{At: at, Verdict: reviewNeedsUser, Note: "Original explanation"}},
 	}}}
-	e.s.accept.loaded = true
-	e.s.accept.asks = map[string]*acceptAsk{"task": {
-		AskedAt: at.Add(time.Second), Conclusion: true, Outcome: outcomeDecide,
+	acceptancetest.PutAll(e.s.accept, map[string]*acceptance.Ask{"task": {
+		AskedAt: at.Add(time.Second), Conclusion: true, Outcome: acceptance.OutcomeDecide,
 		Reason: "Which option?", Recommend: "Option A",
 		Options:  []DecisionOption{{Label: "Option A"}, {Label: "Option B"}},
 		Deadline: at.Add(-time.Minute), Reversible: true,
-	}}
+	}})
 	enableCoreTaskReads(t, e.s)
 
 	readDetail := func() taskDetails {
@@ -717,7 +715,7 @@ func TestCoreTaskDetailExposesDecisionReviewDismissal(t *testing.T) {
 	}
 
 	dismissed := e.must(http.MethodPost, "/api/v1/tasks/task/decision-dismiss", dismissalBody(at, ""))
-	var receipt decisionReview
+	var receipt projection.DecisionReview
 	if err := json.Unmarshal(dismissed.Body.Bytes(), &receipt); err != nil || receipt.DismissalID == "" || !receipt.ReviewAt.Equal(at) {
 		t.Fatalf("dismiss receipt: %s (%v)", dismissed.Body, err)
 	}

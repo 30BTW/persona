@@ -114,7 +114,7 @@ func TestAcceptVerificationsNeverAnswersADecision(t *testing.T) {
 	raiseDecision(t, s, f, td, todos, releaseDecision())
 	setSettings(t, s, func(v *Settings) { v.Main = "main_chat" })
 	a := askOf(s, td.ID)
-	if a == nil || !decideAsk(a) {
+	if a == nil || !a.IsDecision() {
 		t.Fatalf("no decision raised: %+v", a)
 	}
 	got := decodeAcceptVerifications(t, postAcceptVerifications(s, "", acceptVerificationsBody("main_chat",

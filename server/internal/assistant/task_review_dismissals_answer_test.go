@@ -6,10 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nwverse/persona/server/internal/proto"
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func mutateAnswerTodo(e *todoEnv, fn func(*Todo)) {
@@ -17,12 +20,7 @@ func mutateAnswerTodo(e *todoEnv, fn func(*Todo)) {
 	defer e.s.todos.mu.Unlock()
 	fn(e.s.todos.todos["task"])
 }
-func mutateAnswerBook(e *todoEnv, fn func()) {
-	e.s.accept.mu.Lock()
-	defer e.s.accept.mu.Unlock()
-	fn()
-}
-func dismissalAnswerEnv(t *testing.T) (*todoEnv, *memStore, taskReviewDismissal) {
+func dismissalAnswerEnv(t *testing.T) (*todoEnv, *memStore, acceptancetest.Dismissal) {
 	t.Helper()
 	at := time.Now().UTC().Add(-time.Hour)
 	st := &memStore{}
@@ -33,28 +31,28 @@ func dismissalAnswerEnv(t *testing.T) (*todoEnv, *memStore, taskReviewDismissal)
 	mutateAnswerTodo(e, func(t *Todo) { t.Agents = []TodoAgent{{MachineID: "server", SessionID: "worker"}} })
 	e.f.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "worker", Status: proto.StatusIdle}}
 	dismissReview(t, e, at)
-	return e, st, e.s.reviewDismissals.byTodo["task"]
+	return e, st, acceptancetest.StoredDismissal(t, e.s.store(), "task")
 }
 
 func TestTaskReviewDismissalInvalidAcceptanceKeepsIt(t *testing.T) {
 	for _, kind := range []string{"missing ask", "zero ask", "accepted", "old card", "no recommendation", "reopened", "closed", "ended review", "ask read failure"} {
 		t.Run(kind, func(t *testing.T) {
 			e, st, before := dismissalAnswerEnv(t)
-			a := e.s.accept.asks["task"]
 			card := ""
 			switch kind {
 			case "missing ask":
-				mutateAnswerBook(e, func() { delete(e.s.accept.asks, "task") })
+				e.s.accept.DropEnded(context.Background(), map[string]time.Time{"task": askOf(e.s, "task").AskedAt})
 			case "zero ask":
-				mutateAnswerBook(e, func() { a.AskedAt = time.Time{} })
+				e.s.accept.DropEnded(context.Background(), map[string]time.Time{"task": askOf(e.s, "task").AskedAt})
+				acceptancetest.Claim(e.s.accept, "task")
 			case "accepted":
-				mutateAnswerBook(e, func() { a.AcceptedAt = time.Now() })
+				acceptancetest.Edit(e.s.accept, "task", func(a *acceptance.Ask) { a.AcceptedAt = time.Now() })
 			case "old card":
-				mutateAnswerBook(e, func() { a.MessageID, a.Messages, card = "current", []string{"current"}, "old" })
+				acceptancetest.Edit(e.s.accept, "task", func(a *acceptance.Ask) { a.MessageID, a.Messages, card = "current", []string{"current"}, "old" })
 			case "no recommendation":
-				mutateAnswerBook(e, func() { a.Recommend = "" })
+				acceptancetest.Edit(e.s.accept, "task", func(a *acceptance.Ask) { a.Recommend = "" })
 			case "reopened":
-				at := a.AskedAt.Add(time.Second)
+				at := askOf(e.s, "task").AskedAt.Add(time.Second)
 				mutateAnswerTodo(e, func(t *Todo) { t.ReopenedAt = &at })
 			case "closed":
 				at := time.Now()
@@ -62,14 +60,14 @@ func TestTaskReviewDismissalInvalidAcceptanceKeepsIt(t *testing.T) {
 			case "ended review":
 				mutateAnswerTodo(e, func(t *Todo) { t.Supervision.State = reviewRework })
 			case "ask read failure":
-				mutateAnswerBook(e, func() { e.s.accept.loaded = false })
-				st.FailKey(acceptanceKey, errors.New("ask read failed"))
+				rereadAsks(e.s)
+				st.FailKey(acceptancetest.Key, errors.New("ask read failed"))
 			}
 			result, err := e.s.acceptTry(context.Background(), "task", card)
-			if result.taken || kind == "ask read failure" && !errors.Is(err, errAcceptStore) || kind != "ask read failure" && err != nil {
+			if result.taken || kind == "ask read failure" && !errors.Is(err, acceptance.ErrStore) || kind != "ask read failure" && err != nil {
 				t.Fatalf("invalid acceptance: %v, %v", result, err)
 			}
-			assertAnswerDismissal(t, e.s, st, "task", before)
+			assertAnswerDismissal(t, e.s, "task", before)
 			if len(sentToAgent(e.f)) != 0 {
 				t.Fatal("invalid acceptance reached the agent")
 			}
@@ -81,8 +79,8 @@ func TestTaskReviewDismissalInvalidAnswersKeepIt(t *testing.T) {
 	for _, entry := range []string{"option", "owner response", "already told"} {
 		for _, kind := range []string{"invalid value", "stale ask", "accepted", "closed", "ended review"} {
 			t.Run(entry+"/"+kind, func(t *testing.T) {
-				e, st, before := dismissalAnswerEnv(t)
-				a := e.s.accept.asks["task"]
+				e, _, before := dismissalAnswerEnv(t)
+				a := askOf(e.s, "task")
 				asked, label, response := a.AskedAt.Format(timeKeyLayout), "Option B", respondExplainFirst
 				switch kind {
 				case "invalid value":
@@ -95,7 +93,7 @@ func TestTaskReviewDismissalInvalidAnswersKeepIt(t *testing.T) {
 						asked = a.AskedAt.Add(-time.Second).Format(timeKeyLayout)
 					}
 				case "accepted":
-					mutateAnswerBook(e, func() { a.AcceptedAt = time.Now() })
+					acceptancetest.Edit(e.s.accept, "task", func(a *acceptance.Ask) { a.AcceptedAt = time.Now() })
 				case "closed":
 					at := time.Now()
 					mutateAnswerTodo(e, func(t *Todo) { t.DoneAt = &at })
@@ -118,7 +116,7 @@ func TestTaskReviewDismissalInvalidAnswersKeepIt(t *testing.T) {
 				if ok || wantOptionError && !errors.Is(err, errDecisionOption) || !wantOptionError && err != nil {
 					t.Fatalf("invalid answer: %v, %v", ok, err)
 				}
-				assertAnswerDismissal(t, e.s, st, "task", before)
+				assertAnswerDismissal(t, e.s, "task", before)
 			})
 		}
 	}
@@ -153,8 +151,8 @@ func TestTaskReviewDismissalAnswerDelivery(t *testing.T) {
 				e, st, before := dismissalAnswerEnv(t)
 				switch failure {
 				case "dismissal read":
-					e.s.reviewDismissals.loaded = false
-					st.FailKey(taskReviewDismissalsKey, errors.New("read failed"))
+					e.s.dismissals = newDismissals(e.s) // unread, as after a restart
+					st.FailKey("assistant.task_review_dismissals", errors.New("read failed"))
 				case "dismissal write":
 					st.FailPuts(errors.New("write failed"))
 				case "delivery":
@@ -162,16 +160,16 @@ func TestTaskReviewDismissalAnswerDelivery(t *testing.T) {
 				}
 				ok, err := dismissalAnswer(e.s, entry)
 				if failure != "" && failure != "delivery" { // a refused delivery leaves the answer recorded (#24952)
-					if ok || !errors.Is(err, errAcceptStore) {
+					if ok || !errors.Is(err, acceptance.ErrStore) {
 						t.Fatalf("failed answer: %v, %v", ok, err)
 					}
-					st.FailKey(taskReviewDismissalsKey, nil)
+					st.FailKey("assistant.task_review_dismissals", nil)
 					st.FailPuts(nil)
-					assertAnswerDismissal(t, e.s, st, "task", before)
+					assertAnswerDismissal(t, e.s, "task", before)
 					if len(sentToAgent(e.f)) != 0 {
 						t.Fatal("a failed answer was delivered")
 					}
-					if a, _ := e.s.askCopy("task"); !a.AcceptedAt.IsZero() {
+					if a, _ := e.s.accept.Ask("task"); !a.AcceptedAt.IsZero() {
 						t.Fatal("failed answer accepted the ask")
 					}
 					return
@@ -180,9 +178,9 @@ func TestTaskReviewDismissalAnswerDelivery(t *testing.T) {
 					t.Fatalf("valid answer: %v, %v", ok, err)
 				}
 				before.Undone = true
-				assertAnswerDismissal(t, e.s, st, "task", before)
+				assertAnswerDismissal(t, e.s, "task", before)
 				sent := len(sentToAgent(e.f))
-				if a, _ := e.s.askCopy("task"); failure == "delivery" && (sent != 0 || a.Answer == nil || a.Answer.Delivery == decisionAnswerSent) {
+				if a, _ := e.s.accept.Ask("task"); failure == "delivery" && (sent != 0 || a.Answer == nil || a.Answer.Delivery == decisionAnswerSent) {
 					t.Fatalf("a refused delivery: %d sends, receipt %+v", sent, a.Answer)
 				}
 				if ok, err := dismissalAnswer(e.s, entry); ok || err != nil || len(sentToAgent(e.f)) != sent {
@@ -206,7 +204,7 @@ func TestTaskReviewDismissalNoAgentHandoffUndoesIt(t *testing.T) {
 			if _, err := s.changeDecisionDismissal(context.Background(), todo.ID, review.ReviewAt, "", false); err != nil {
 				t.Fatal(err)
 			}
-			before := s.reviewDismissals.byTodo[todo.ID]
+			before := acceptancetest.StoredDismissal(t, s.store(), todo.ID)
 			f.setSessions("box")
 			// The handoff skips the fixture's one-hour gather (#17099): hold the digest timer so it is still pending
 			// when read below, instead of already told to the main conversation.
@@ -217,7 +215,7 @@ func TestTaskReviewDismissalNoAgentHandoffUndoesIt(t *testing.T) {
 				t.Fatalf("supervisor handoff: %d %s (%v)", w.Code, w.Body, err)
 			}
 			before.Undone = true
-			assertAnswerDismissal(t, s, database, todo.ID, before)
+			assertAnswerDismissal(t, s, todo.ID, before)
 			rows, err := database.ListTodoDecisions(context.Background(), todo.ID, true)
 			if err != nil || len(rows) != 1 || rows[0].Choice != option {
 				t.Fatalf("recorded choice: %+v, %v", rows, err)
@@ -255,9 +253,16 @@ type dismissalAnswerWriteFails struct {
 	onlyUndone bool
 }
 
+func undoneIn(value any) bool {
+	var rows map[string]acceptancetest.Dismissal
+	raw, _ := json.Marshal(value)
+	_ = json.Unmarshal(raw, &rows)
+	return rows["task"].Undone
+}
+
 func (st *dismissalAnswerWriteFails) PutSetting(ctx context.Context, key string, value any) error {
 	if key == st.key {
-		if !st.onlyUndone || value.(map[string]taskReviewDismissal)["task"].Undone {
+		if !st.onlyUndone || undoneIn(value) {
 			return errors.New("test write refused")
 		}
 	}
@@ -265,13 +270,13 @@ func (st *dismissalAnswerWriteFails) PutSetting(ctx context.Context, key string,
 }
 
 func TestTaskReviewDismissalAcceptanceSaveFailureKeepsIt(t *testing.T) {
-	e, st, before := dismissalAnswerEnv(t)
+	e, _, before := dismissalAnswerEnv(t)
 	base := e.s.store()
-	e.s.setStore(func() Store { return &dismissalAnswerWriteFails{Store: base, key: acceptanceKey} })
-	if result, err := e.s.acceptTry(context.Background(), "task", ""); result.taken || !errors.Is(err, errAcceptStore) {
+	e.s.setStore(func() Store { return &dismissalAnswerWriteFails{Store: base, key: acceptancetest.Key} })
+	if result, err := e.s.acceptTry(context.Background(), "task", ""); result.taken || !errors.Is(err, acceptance.ErrStore) {
 		t.Fatalf("unsaved acceptance: %v, %v", result, err)
 	}
-	assertAnswerDismissal(t, e.s, st, "task", before)
+	assertAnswerDismissal(t, e.s, "task", before)
 	if len(sentToAgent(e.f)) != 0 {
 		t.Fatal("unsaved acceptance was delivered")
 	}
@@ -291,21 +296,21 @@ func TestTaskReviewDismissalAgentReplyAndLaterAnswer(t *testing.T) {
 			if _, err := s.changeDecisionDismissal(ctx, todo.ID, review.ReviewAt, "", false); err != nil {
 				t.Fatal(err)
 			}
-			before := s.reviewDismissals.byTodo[todo.ID]
+			before := acceptancetest.StoredDismissal(t, s.store(), todo.ID)
 			a := askOf(s, todo.ID)
 			s.UserSpoke(ctx, SessionRef{MachineID: a.MachineID, SessionID: a.SessionID})
 			paused := askOf(s, todo.ID)
 			if paused.AgentReply == nil || paused.DueAt.IsZero() || !paused.AcceptedAt.IsZero() {
 				t.Fatalf("Agent chat did not pause the pending default: %+v", paused)
 			}
-			assertAnswerDismissal(t, s, database, todo.ID, before)
+			assertAnswerDismissal(t, s, todo.ID, before)
 			pastDeadline(t, s, todo.ID)
 			sent := len(sentToAgent(f))
 			s.sweepTaskDeadlines(time.Now())
 			if result, err := s.acceptTryAs(ctx, todo.ID, "", true); result.taken || err != nil {
 				t.Fatalf("paused, dismissed default was taken: %+v %v", result, err)
 			}
-			assertAnswerDismissal(t, s, database, todo.ID, before)
+			assertAnswerDismissal(t, s, todo.ID, before)
 			if len(sentToAgent(f)) != sent {
 				t.Fatal("paused default reached the Agent")
 			}
@@ -314,7 +319,7 @@ func TestTaskReviewDismissalAgentReplyAndLaterAnswer(t *testing.T) {
 			switch answer {
 			case "acceptance save failure":
 				base := s.store()
-				s.setStore(func() Store { return &dismissalAnswerWriteFails{Store: base, key: acceptanceKey} })
+				s.setStore(func() Store { return &dismissalAnswerWriteFails{Store: base, key: acceptancetest.Key} })
 			case "delivery failure":
 				failSends(f, errors.New("retryable send failure"))
 			}
@@ -334,7 +339,7 @@ func TestTaskReviewDismissalAgentReplyAndLaterAnswer(t *testing.T) {
 					t.Fatalf("delivery failure did not record pending answer: %+v %v", result, err)
 				}
 				before.Undone = true
-				assertAnswerDismissal(t, s, database, todo.ID, before)
+				assertAnswerDismissal(t, s, todo.ID, before)
 				if got := askOf(s, todo.ID); got == nil || got.AgentReply == nil || got.AcceptedAt.IsZero() || got.Answer == nil || got.Answer.Delivery != decisionAnswerPending {
 					t.Fatalf("pending recorded answer missing: %+v", got)
 				}
@@ -358,16 +363,16 @@ func TestTaskReviewDismissalAgentReplyAndLaterAnswer(t *testing.T) {
 					t.Fatalf("pending delivery was not confirmed: %+v", got)
 				}
 			} else if answer == "acceptance save failure" {
-				if !errors.Is(err, errAcceptStore) {
+				if !errors.Is(err, acceptance.ErrStore) {
 					t.Fatalf("answer failure was hidden: %v", err)
 				}
-				assertAnswerDismissal(t, s, database, todo.ID, before)
+				assertAnswerDismissal(t, s, todo.ID, before)
 				failed := askOf(s, todo.ID)
-				if failed.AgentReply == nil || !failed.DueAt.Equal(paused.DueAt) || !failed.AcceptedAt.IsZero() || taskDeadlineDue(failed, time.Now()) {
+				if failed.AgentReply == nil || !failed.DueAt.Equal(paused.DueAt) || !failed.AcceptedAt.IsZero() || failed.DeadlineDue(time.Now()) {
 					t.Fatalf("failed answer lost the Agent-chat pause: %+v", failed)
 				}
-				var saved map[string]*acceptAsk
-				if _, err := database.Setting(ctx, acceptanceKey, &saved); err != nil {
+				var saved map[string]*acceptance.Ask
+				if _, err := database.Setting(ctx, acceptancetest.Key, &saved); err != nil {
 					t.Fatal(err)
 				}
 				if saved[todo.ID] == nil || saved[todo.ID].AgentReply == nil || !saved[todo.ID].DueAt.Equal(paused.DueAt) || !saved[todo.ID].AcceptedAt.IsZero() {
@@ -384,7 +389,7 @@ func TestTaskReviewDismissalAgentReplyAndLaterAnswer(t *testing.T) {
 				t.Fatalf("later explicit answer was rejected: %v", err)
 			}
 			before.Undone = true
-			assertAnswerDismissal(t, s, database, todo.ID, before)
+			assertAnswerDismissal(t, s, todo.ID, before)
 			answered := askOf(s, todo.ID)
 			if answered.AgentReply == nil || answered.AcceptedAt.IsZero() || answered.ByDefault {
 				t.Fatalf("explicit answer did not end the paused round: %+v", answered)
@@ -403,15 +408,15 @@ func TestTaskReviewDismissalAgentReplyAndLaterAnswer(t *testing.T) {
 func TestTaskReviewDismissalCompletionWriteFailureDoesNotResend(t *testing.T) {
 	for _, entry := range []string{"accept", "recommended option", "alternative option", "owner response", "already told"} {
 		t.Run(entry, func(t *testing.T) {
-			e, st, before := dismissalAnswerEnv(t)
+			e, _, before := dismissalAnswerEnv(t)
 			base := e.s.store()
 			e.s.setStore(func() Store {
-				return &dismissalAnswerWriteFails{Store: base, key: taskReviewDismissalsKey, onlyUndone: true}
+				return &dismissalAnswerWriteFails{Store: base, key: "assistant.task_review_dismissals", onlyUndone: true}
 			})
 			if ok, err := dismissalAnswer(e.s, entry); !ok || err != nil {
 				t.Fatalf("already-delivered answer became retryable: %v, %v", ok, err)
 			}
-			assertAnswerDismissal(t, e.s, st, "task", before)
+			assertAnswerDismissal(t, e.s, "task", before)
 			sent := len(sentToAgent(e.f))
 			if ok, err := dismissalAnswer(e.s, entry); ok || err != nil || len(sentToAgent(e.f)) != sent {
 				t.Fatalf("answer replay: %v, %v", ok, err)

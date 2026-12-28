@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -35,15 +37,16 @@ func TestLegacyTerminalResumeDecisionRemindedOnceAtDeadline(t *testing.T) {
 			at := time.Now().UTC().Add(-time.Hour)
 			e := dismissalEnv(t, &memStore{}, at, true)
 			e.s.todos.todos["task"].Origin = "conv"
-			a := e.s.accept.asks["task"]
 			e.f.mu.Lock()
 			e.f.hello.Locale = tc.lang
 			e.f.mu.Unlock()
-			a.Recommend, a.Options[0].Label = tc.label, tc.label
-			a.WhyOwner = whyPriority
 			l := e.s.lang(t.Context())
 			loc := e.s.location(t.Context())
-			a.Deadline = time.Now().UTC().Add(time.Hour)
+			acceptancetest.Edit(e.s.accept, "task", func(a *acceptance.Ask) {
+				a.Recommend, a.Options[0].Label, a.WhyOwner = tc.label, tc.label, whyPriority
+				a.Deadline = time.Now().UTC().Add(time.Hour)
+			})
+			a := askOf(e.s, "task")
 			if row := e.s.todoAsks(t.Context())["task"]; row.Risk != assistantwire.OwnerAskRiskOpen || row.Default != defaultNever {
 				t.Fatalf("manual recommendation before deadline: risk %q, default %q", row.Risk, row.Default)
 			}
@@ -55,14 +58,15 @@ func TestLegacyTerminalResumeDecisionRemindedOnceAtDeadline(t *testing.T) {
 			if initial.Todo.Lockscreen != assistantwire.OwnerAskLockscreenOpenOnly || !strings.Contains(initial.Body, before) {
 				t.Fatalf("initial push: lockscreen %q, body %q", initial.Todo.Lockscreen, initial.Body)
 			}
-			a.Deadline = at
+			acceptancetest.Edit(e.s.accept, "task", func(a *acceptance.Ask) { a.Deadline = at })
+			a = askOf(e.s, "task")
 			if row := e.s.todoAsks(t.Context())["task"]; row.Default != defaultNever {
 				t.Errorf("manual recommendation advertised as default %q", row.Default)
 			}
 			for range 3 {
 				e.s.sweepTaskDeadlines(time.Now())
 			}
-			cur, _ := e.s.askCopy("task")
+			cur, _ := e.s.accept.Ask("task")
 			if cur.DueAt.IsZero() || !cur.AcceptedAt.IsZero() || cur.ByDefault {
 				t.Errorf("deadline not handled as a reminder: %+v", cur)
 			}
@@ -86,14 +90,15 @@ func TestLegacyTerminalResumePressRefusedBeforeAnyWrite(t *testing.T) {
 			at := time.Now().UTC().Add(-time.Hour)
 			st := &memStore{}
 			e := dismissalEnv(t, st, at, true)
-			a := e.s.accept.asks["task"]
-			a.Options[1].Label = legacyTerminalOption
-			if recommended {
-				a.Recommend = legacyTerminalOption
-				a.Options[0], a.Options[1] = a.Options[1], a.Options[0]
-			}
+			acceptancetest.Edit(e.s.accept, "task", func(a *acceptance.Ask) {
+				a.Options[1].Label = legacyTerminalOption
+				if recommended {
+					a.Recommend = legacyTerminalOption
+					a.Options[0], a.Options[1] = a.Options[1], a.Options[0]
+				}
+			})
 			dismissed := dismissReview(t, e, at)
-			before, _ := e.s.askCopy("task")
+			before, _ := e.s.accept.Ask("task")
 			puts, calls := st.Puts(), e.f.callCount()
 			if recommended {
 				if _, err := e.s.acceptTry(t.Context(), "task", ""); !manualResumeRefused(err) {
@@ -106,7 +111,7 @@ func TestLegacyTerminalResumePressRefusedBeforeAnyWrite(t *testing.T) {
 			if got := st.Puts(); got != puts {
 				t.Fatalf("a refused press wrote %d settings", got-puts)
 			}
-			if after, _ := e.s.askCopy("task"); !reflect.DeepEqual(before, after) {
+			if after, _ := e.s.accept.Ask("task"); !reflect.DeepEqual(before, after) {
 				t.Fatalf("a refused press changed the decision: %+v", after)
 			}
 			if e.f.sent() != 0 || e.f.callCount() != calls {
@@ -127,11 +132,10 @@ func TestTerminalResumeReplacesDueDefault(t *testing.T) {
 	e := dismissalEnv(t, &memStore{}, at, true)
 	e.s.todos.todos["task"].Origin = "conv"
 	e.s.deadlineDefaultHook = func(id string) {
-		e.s.accept.mu.Lock()
-		defer e.s.accept.mu.Unlock()
-		a := e.s.accept.asks[id]
-		a.AskedAt = a.AskedAt.Add(time.Second)
-		a.Recommend, a.Options[0].Label = legacyTerminalOption, legacyTerminalOption
+		acceptancetest.Edit(e.s.accept, id, func(a *acceptance.Ask) {
+			a.AskedAt = a.AskedAt.Add(time.Second)
+			a.Recommend, a.Options[0].Label = legacyTerminalOption, legacyTerminalOption
+		})
 	}
 	e.s.sweepTaskDeadlines(time.Now())
 	e.s.deadlineDefaultHook = nil
@@ -154,12 +158,12 @@ func TestTerminalResumeDeadlineRespectsDismissalAndRecheck(t *testing.T) {
 			}
 			e := dismissalEnv(t, &memStore{}, at, true)
 			e.s.todos.todos["task"].Origin = "conv"
-			a := e.s.accept.asks["task"]
-			a.Recommend, a.Options[0].Label = legacyTerminalOption, legacyTerminalOption
+			acceptancetest.Edit(e.s.accept, "task", func(a *acceptance.Ask) { a.Recommend, a.Options[0].Label = legacyTerminalOption, legacyTerminalOption })
 			if scenario == "dismissed during sweep" {
 				e.s.deadlineDefaultHook = func(string) { dismissReview(t, e, at) }
 			}
 			e.s.sweepTaskDeadlines(now)
+			a := askOf(e.s, "task")
 			if got := len(e.f.pushed()); got != 0 || !a.DueAt.IsZero() {
 				t.Fatalf("handled a quiet deadline: pushes %d, handled at %v", got, a.DueAt)
 			}
@@ -178,18 +182,18 @@ func TestTerminalResumeDeadlineLoadsTasksBeforeRecordingReminder(t *testing.T) {
 	if err := st.DB.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: id, Supervisor: "conv", State: reviewNeedsUser, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	asks := map[string]acceptAsk{id: {
-		Conclusion: true, Outcome: outcomeDecide, Recommend: legacyTerminalOption, Reversible: true,
+	asks := map[string]acceptance.Ask{id: {
+		Conclusion: true, Outcome: acceptance.OutcomeDecide, Recommend: legacyTerminalOption, Reversible: true,
 		AskedAt: now.Add(-time.Hour), Deadline: now.Add(-time.Minute),
 	}}
-	if err := st.DB.PutSetting(ctx, acceptanceKey, asks); err != nil {
+	if err := st.DB.PutSetting(ctx, acceptancetest.Key, asks); err != nil {
 		t.Fatal(err)
 	}
 	st.failLoad.Store(true)
 	e := newTodoEnv(t, overrideDB(st.DB, st))
 	e.s.sweepTaskDeadlines(now)
-	var saved map[string]acceptAsk
-	if found, err := st.DB.Setting(ctx, acceptanceKey, &saved); err != nil || !found || !saved[id].DueAt.IsZero() || deadlinePushes(e.f, id) != 0 {
+	var saved map[string]acceptance.Ask
+	if found, err := st.DB.Setting(ctx, acceptancetest.Key, &saved); err != nil || !found || !saved[id].DueAt.IsZero() || deadlinePushes(e.f, id) != 0 {
 		t.Fatalf("unreadable tasks consumed the reminder: ask %+v, found %v, error %v", saved[id], found, err)
 	}
 
@@ -197,7 +201,7 @@ func TestTerminalResumeDeadlineLoadsTasksBeforeRecordingReminder(t *testing.T) {
 	for range 2 {
 		e.s.sweepTaskDeadlines(now)
 	}
-	if found, err := st.DB.Setting(ctx, acceptanceKey, &saved); err != nil || !found || saved[id].DueAt.IsZero() || deadlinePushes(e.f, id) != 1 {
+	if found, err := st.DB.Setting(ctx, acceptancetest.Key, &saved); err != nil || !found || saved[id].DueAt.IsZero() || deadlinePushes(e.f, id) != 1 {
 		t.Fatalf("after reload: ask %+v, pushes %d, found %v, error %v", saved[id], deadlinePushes(e.f, id), found, err)
 	}
 }
@@ -208,8 +212,7 @@ func TestTerminalResumeDeadlineRechecksTaskBeforeReminder(t *testing.T) {
 			now := time.Now().UTC()
 			e := dismissalEnv(t, &memStore{}, now.Add(-time.Hour), true)
 			e.s.todos.todos["task"].Origin = "conv"
-			a := e.s.accept.asks["task"]
-			a.Recommend, a.Options[0].Label = legacyTerminalOption, legacyTerminalOption
+			acceptancetest.Edit(e.s.accept, "task", func(a *acceptance.Ask) { a.Recommend, a.Options[0].Label = legacyTerminalOption, legacyTerminalOption })
 			changed := false
 			e.s.deadlineDefaultHook = func(id string) {
 				changed = true
@@ -238,12 +241,11 @@ func TestTerminalResumeDeadlineRechecksTaskBeforeReminder(t *testing.T) {
 					}
 					e.s.todos.mu.Unlock()
 				case "agent reply":
-					e.s.accept.mu.Lock()
-					a.AgentReply = &decisionAgentReply{At: now}
-					e.s.accept.mu.Unlock()
+					acceptancetest.Edit(e.s.accept, id, func(a *acceptance.Ask) { a.AgentReply = &acceptance.DecisionAgentReply{At: now} })
 				}
 			}
 			e.s.sweepTaskDeadlines(now)
+			a := askOf(e.s, "task")
 			if !changed || !a.DueAt.IsZero() || deadlinePushes(e.f, "task") != 0 {
 				t.Fatalf("task changed %v, handled at %v, overdue pushes %d", changed, a.DueAt, deadlinePushes(e.f, "task"))
 			}
@@ -276,8 +278,10 @@ func TestTerminalResumeOverduePushRechecksRoundAndTask(t *testing.T) {
 			at := time.Now().UTC().Add(-time.Hour)
 			e := dismissalEnv(t, &memStore{}, at, true)
 			e.s.todos.todos["task"].Origin = "conv"
-			a := e.s.accept.asks["task"]
-			a.Recommend, a.Options[0].Label, a.DueAt = legacyTerminalOption, legacyTerminalOption, time.Now().UTC()
+			acceptancetest.Edit(e.s.accept, "task", func(a *acceptance.Ask) {
+				a.Recommend, a.Options[0].Label, a.DueAt = legacyTerminalOption, legacyTerminalOption, time.Now().UTC()
+			})
+			a := askOf(e.s, "task")
 			checked, err := e.s.askRound(t.Context(), "task", a.AskedAt.Format(timeKeyLayout))
 			if err != nil || checked == nil || checked.DueAt.IsZero() {
 				t.Fatalf("fixture has no handled deadline: %+v, %v", checked, err)
@@ -286,9 +290,7 @@ func TestTerminalResumeOverduePushRechecksRoundAndTask(t *testing.T) {
 			case "close":
 				e.must("PATCH", "/api/v1/todos/task", `{"done":true}`)
 			case "replace":
-				e.s.accept.mu.Lock()
-				a.AskedAt = a.AskedAt.Add(time.Minute)
-				e.s.accept.mu.Unlock()
+				acceptancetest.Edit(e.s.accept, "task", func(a *acceptance.Ask) { a.AskedAt = a.AskedAt.Add(time.Minute) })
 			}
 			sent, err := e.s.pushDecisionAbout(t.Context(), "task", checked.AskedAt)
 			if err != nil || sent || deadlinePushes(e.f, "task") != 0 {

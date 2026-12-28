@@ -14,6 +14,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
@@ -246,17 +249,13 @@ func safePriorityDecision(headline, detail, recommend, alt, link, cost string) m
 }
 
 func clearAskRecommend(s *Service, todoID string) {
-	s.accept.mu.Lock()
-	if a := s.accept.asks[todoID]; a != nil {
-		a.Recommend = ""
-	}
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todoID, func(a *acceptance.Ask) { a.Recommend = "" })
 }
 
 // TestLarkBatchDecisionGroupingAndSafetyIsolation verifies that /decisions groups reversible
 // recommended P1 decisions under their shared cause with a botcard.Confirm dialog and M2
 // decisionHeadlineAndDetail + botcard.Collapsible formatting, while strictly excluding every
-// P0, neverDefault (irreversible / visible_to_others), only_owner_knows, acceptance,
+// P0, acceptance.NeverDefault (irreversible / visible_to_others), only_owner_knows, acceptance,
 // non-reversible, and unrecommended decision from every batch button payload.
 func TestLarkBatchDecisionGroupingAndSafetyIsolation(t *testing.T) {
 	needsLarkLayer(t)
@@ -565,11 +564,7 @@ func TestLarkBatchDecisionCallbackStaleEpochPartialSuccess(t *testing.T) {
 	raiseDecision(t, s, f, todos[1], todos, safePriorityDecision("Enable trace sampling on staging?", "", "Enable", "Skip", sharedPR, ""))
 	setTodoPRURL(s, sharedPR, todos[0], todos[1])
 	// Ensure round 1's timestamp is strictly earlier than round 2 without sleeping.
-	s.accept.mu.Lock()
-	if a := s.accept.asks[todos[1].ID]; a != nil {
-		a.AskedAt = a.AskedAt.Add(-time.Second)
-	}
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todos[1].ID, func(a *acceptance.Ask) { a.AskedAt = a.AskedAt.Add(-time.Second) })
 
 	cards, _ := s.decisionGroupsCards(ctx)
 	_, buttons, _, _ := inspectBatchCardJSON(t, cards[0].JSON())
@@ -1170,15 +1165,11 @@ func TestLarkBatchDecisionDismissTOCTOUBlocked(t *testing.T) {
 	if rev == nil {
 		t.Fatalf("expected active decision review on %s", todos[1].ID)
 	}
-	s.reviewDismissals.mu.Lock()
-	s.reviewDismissals.loaded = true
-	if s.reviewDismissals.byTodo == nil {
-		s.reviewDismissals.byTodo = map[string]taskReviewDismissal{}
+	kept := &memStore{} // a dismissal needs storage, which this service has none of
+	s.dismissals = acceptance.NewDismissals(func() roundbind.RoundStore { return kept }, new(roundbind.Judging), s.logf)
+	if _, err := s.changeDecisionDismissal(ctx, td1.ID, rev.ReviewAt, "", false); err != nil {
+		t.Fatal(err)
 	}
-	s.reviewDismissals.byTodo[todos[1].ID] = taskReviewDismissal{
-		decisionReview: decisionReview{ReviewAt: rev.ReviewAt, DismissalID: "dism_test_1"},
-	}
-	s.reviewDismissals.mu.Unlock()
 
 	sentBefore := len(sentToAgent(f))
 	resp := pressBatchCard(t, s, oldVal, "om_dismiss_toctou")
@@ -1194,7 +1185,7 @@ func TestLarkBatchDecisionDismissTOCTOUBlocked(t *testing.T) {
 	if a, _ := s.askRound(ctx, todos[1].ID, ""); a == nil {
 		t.Fatalf("dismissed todo %s ask must not be answered by stale batch card", todos[1].ID)
 	}
-	dismissed, err := s.decisionDismissed(ctx, todoNow(s, todos[1].ID))
+	dismissed, err := s.dismissals.Dismissed(ctx, td1.ID, currentDecisionReview(todoNow(s, td1.ID)))
 	if err != nil || !dismissed {
 		t.Fatalf("todos[1] must remain dismissed (dismissed=%v err=%v)", dismissed, err)
 	}
@@ -1335,11 +1326,7 @@ func TestLarkBatchDecisionPageBtnAndTrimmedOptionAlignment(t *testing.T) {
 	}
 
 	// 2. When ask.Link is empty, falls back to /todos/<id> and also uses botcard.PageBtn.
-	s.accept.mu.Lock()
-	if a := s.accept.asks[todos[0].ID]; a != nil {
-		a.Link = ""
-	}
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todos[0].ID, func(a *acceptance.Ask) { a.Link = "" })
 	cardsTodo, _ := s.decisionGroupsCards(ctx)
 	jsTodo := cardsTodo[0].JSON()
 	if !strings.Contains(jsTodo, "applink.feishu.cn/client/web_url/open?mode=sidebar-semi") || !strings.Contains(jsTodo, "/todos/"+todos[0].ID) {

@@ -51,7 +51,7 @@ func TestBlockedRoundStaysOpenUntilAnsweredAgain(t *testing.T) {
 	pending, _ := s.pendingDecisionEntries(ctx, false)
 	r := *askOf(s, todo.ID)
 	r.Deadline = r.AskedAt
-	if len(s.awaitingAcceptance(ctx)) != 0 || len(s.acceptanceRounds(ctx, true)) != 0 || len(pending) != 0 || taskDeadlineDue(&r, r.AskedAt.Add(time.Hour)) {
+	if len(s.awaitingAcceptance(ctx)) != 0 || len(s.acceptanceRounds(ctx, true)) != 0 || len(pending) != 0 || r.DeadlineDue(r.AskedAt.Add(time.Hour)) {
 		t.Fatalf("taken up again: board %d, sweeps %d, batch %d", len(s.awaitingAcceptance(ctx)), len(s.acceptanceRounds(ctx, true)), len(pending))
 	}
 	failSends(f, nil)

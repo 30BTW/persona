@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -178,8 +179,8 @@ func TestLarkSupervisionCardTitles(t *testing.T) {
 	stuck, _ := e.s.goalCard(ctx, []*reportItem{it})
 	cards := map[string]*botcard.Card{
 		"progress": reports[0], "stuck": stuck,
-		"conclusion": e.s.conclusionCard(ctx, e.todo, acceptAsk{Conclusion: true, Outcome: outcomeDone}),
-		"verify":     e.s.acceptCard(ctx, e.todo, acceptAsk{}, false),
+		"conclusion": e.s.conclusionCard(ctx, e.todo, acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDone}),
+		"verify":     e.s.acceptCard(ctx, e.todo, acceptance.Ask{}, false),
 		"waiting":    e.s.interactionCard(ctx, askQuestion("q1", "worker-1")),
 	}
 	for label, c := range cards {

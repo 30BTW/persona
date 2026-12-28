@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -359,7 +361,7 @@ func TestTodosV2AttentionDecisionGroups(t *testing.T) {
 	now := time.Now().UTC()
 	doneAt := now.Add(-time.Minute)
 
-	seedTodo := func(id, title, prURL, partOf, dirID, reason string, done bool, ask *acceptAsk) {
+	seedTodo := func(id, title, prURL, partOf, dirID, reason string, done bool, ask *acceptance.Ask) {
 		td := &Todo{
 			ID:          id,
 			Title:       title,
@@ -384,17 +386,15 @@ func TestTodosV2AttentionDecisionGroups(t *testing.T) {
 		s.todos.mu.Unlock()
 		if ask != nil {
 			ask.AskedAt, ask.Reason = now, reason
-			s.accept.mu.Lock()
-			defer s.accept.mu.Unlock()
-			if !s.loadAcceptLocked(ctx) {
+			if !s.accept.Ready(context.Background()) {
 				t.Fatal("could not load the acceptance book")
 			}
-			s.accept.asks[id] = ask
+			acceptancetest.Put(s.accept, id, *ask)
 		}
 	}
 	seedNeedsUser := func(id, title, prURL, partOf, dirID, reason string, done bool) {
-		seedTodo(id, title, prURL, partOf, dirID, reason, done, &acceptAsk{
-			Conclusion: true, Outcome: outcomeDecide, Recommend: "Proceed",
+		seedTodo(id, title, prURL, partOf, dirID, reason, done, &acceptance.Ask{
+			Conclusion: true, Outcome: acceptance.OutcomeDecide, Recommend: "Proceed",
 			Options: []DecisionOption{{Label: "Proceed"}, {Label: "Wait"}},
 		})
 	}
@@ -443,9 +443,9 @@ func TestTodosV2AttentionDecisionGroups(t *testing.T) {
 
 	// Completed item must be excluded.
 	seedNeedsUser("t_done", "Completed decision", sharedPR, "", "dir1", "Old question", true)
-	seedTodo("t_verify", "Verify deployment", sharedPR, "", "dir1", "Check the result", false, &acceptAsk{})
-	seedTodo("t_cannot", "Unavailable", sharedPR, "", "dir1", "Cannot be done", false, &acceptAsk{Conclusion: true, Outcome: outcomeCannot})
-	seedTodo("t_legacy", "Old decision", sharedPR, "", "dir1", "Old question", false, &acceptAsk{Conclusion: true, Outcome: outcomeDecide, Recommend: "Proceed"})
+	seedTodo("t_verify", "Verify deployment", sharedPR, "", "dir1", "Check the result", false, &acceptance.Ask{})
+	seedTodo("t_cannot", "Unavailable", sharedPR, "", "dir1", "Cannot be done", false, &acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeCannot})
+	seedTodo("t_legacy", "Old decision", sharedPR, "", "dir1", "Old question", false, &acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, Recommend: "Proceed"})
 	seedTodo("t_review", "Review without an ask", sharedPR, "", "dir1", "Which option?", false, nil)
 
 	w := getGroups()

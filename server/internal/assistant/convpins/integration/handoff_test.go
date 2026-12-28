@@ -1060,7 +1060,7 @@ func TestDirectionHandoffRoutesPendingNeedsUserSignalsAndParkedWakeups(t *testin
 		}
 	}
 
-	// 2. acceptAsk.RaisedBy updated from dir-a to dir-b.
+	// 2. Ask.RaisedBy updated from dir-a to dir-b.
 	asks := g.Read[map[string]map[string]any](t, store, "assistant.acceptance")
 	if got := asks["todo_needs_user"]["raised_by"]; got != "dir-b" {
 		t.Fatalf("acceptAsk.raised_by = %v, want dir-b", got)

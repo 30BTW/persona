@@ -2953,7 +2953,7 @@ func (s *Service) reopenTodo(ctx context.Context, id string) error {
 		if userCheckAsked(cur) {
 			anchors = append(anchors, cur.Supervision.Reviews[len(cur.Supervision.Reviews)-1].At)
 		}
-		if ask, ok := s.askCopy(id); ok {
+		if ask, ok := s.accept.Ask(id); ok {
 			anchors = append(anchors, ask.AskedAt)
 		}
 		restart := taskapp.RestartWorkTime(time.Now().UTC(), anchors...)
@@ -3150,7 +3150,7 @@ func (h projectTodoHost) CompletionBlocked(ctx context.Context, id string) error
 		return db.ErrTodoNotFound
 	case t.isConcern() || t.Supervision != nil || len(t.Agents) > 0 || len(t.Spaces) > 0 || t.PlanID != "" || t.StartError != "":
 		return errProjectTodoNotPlain // the mainline's close path has work here the integration does not do
-	case h.s.outsideBackingPending(id):
+	case h.s.accept.OutsideWaits(id):
 		return errOutsideDecisionPending
 	}
 	if err := h.s.investigationCloseErrorWithProbe(ctx, t, nil, false); err != nil {

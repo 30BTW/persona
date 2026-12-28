@@ -5,16 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nwverse/persona/server/internal/assistant/askround"
-	"github.com/nwverse/persona/server/internal/assistant/cardreport"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/askround"
+	"github.com/nwverse/persona/server/internal/assistant/cardreport"
+
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/visualevidence"
@@ -32,25 +34,15 @@ import (
 // task's "Please verify" (acceptance.go), so the briefing, the board and the web app list it the same way, with the same
 // verdict line; a deployed task keeps its "Please verify" card, which says the verdict on top of its three lines.
 
-// The verdicts of a conclusion (acceptAsk.Outcome).
-const (
-	outcomeDone   = "done"
-	outcomeCannot = "cannot"
-	outcomeDecide = "decide"
-)
-
-// decideAsk says a is a conclusion that waits for the owner's decision.
-func decideAsk(a *acceptAsk) bool { return a.Conclusion && a.Outcome == outcomeDecide }
-
 // verdictText is an ask's verdict line: the same words on its Lark card, the briefing's card and `brief` item, the board
 // and the snapshot. A verification ask (!a.Conclusion) reflects the to-do's effective delivery state.
-func verdictText(l i18n.Lang, a *acceptAsk, delivery *TodoDelivery) string {
-	label := i18n.T(l, "assistant-reports.verdict_"+cmp.Or(a.Outcome, outcomeDone))
+func verdictText(l i18n.Lang, a *acceptance.Ask, delivery *TodoDelivery) string {
+	label := i18n.T(l, "assistant-reports.verdict_"+cmp.Or(a.Outcome, acceptance.OutcomeDone))
 	reason := a.Reason
 	switch {
 	case !a.Conclusion:
 		reason = verifyReason(l, delivery)
-	case decideAsk(a):
+	case a.IsDecision():
 		reason, _ = decisionHeadlineAndDetail(a)
 	}
 	if reason == "" {
@@ -81,15 +73,15 @@ func verifyReason(l i18n.Lang, delivery *TodoDelivery) string {
 }
 
 // recommendText is a decision's recommended option as a line ("" when it is not a decision or recommends nothing).
-func recommendText(l i18n.Lang, a *acceptAsk) string {
-	if !decideAsk(a) || a.Recommend == "" {
+func recommendText(l i18n.Lang, a *acceptance.Ask) string {
+	if !a.IsDecision() || a.Recommend == "" {
 		return ""
 	}
 	return i18n.T(l, "assistant-reports.verdict_recommend", i18n.Args{"option": a.Recommend})
 }
 
 // askSummary is the plain line a card of ask a falls back to, and what the chat list shows of it.
-func askSummary(l i18n.Lang, a *acceptAsk) string {
+func askSummary(l i18n.Lang, a *acceptance.Ask) string {
 	if a.Conclusion {
 		return clip(oneLine(verdictText(l, a, nil)), decisionSummaryMaxRunes)
 	}
@@ -98,12 +90,12 @@ func askSummary(l i18n.Lang, a *acceptAsk) string {
 
 // checkOptionTaken identifies a check's recommendation or an explicitly recorded option. Older nonempty Chosen
 // text cannot establish an option selection, even if it spells a label.
-func checkOptionTaken(a *acceptAsk) bool {
+func checkOptionTaken(a *acceptance.Ask) bool {
 	return a.Check != "" && (a.Chosen == "" || a.OptionTaken)
 }
 
 // acceptedNote is what the bot answers under a card the owner passed.
-func acceptedNote(l i18n.Lang, a *acceptAsk) string {
+func acceptedNote(l i18n.Lang, a *acceptance.Ask) string {
 	switch {
 	case a.OutsideID != "" && !a.WithdrawnAt.IsZero():
 		return i18n.T(l, "assistant-reports.outside_withdrawn")
@@ -111,36 +103,36 @@ func acceptedNote(l i18n.Lang, a *acceptAsk) string {
 		return i18n.T(l, "assistant-reports.outside_answered_default")
 	case a.OutsideID != "":
 		return i18n.T(l, "assistant-reports.outside_answered")
-	case decideAsk(a) && a.Superseded:
+	case a.IsDecision() && a.Superseded:
 		if a.SupersededReason != "" {
 			return i18n.T(l, "assistant-reports.decision_superseded_reason", i18n.Args{"reason": a.SupersededReason})
 		}
 		return i18n.T(l, "assistant-reports.decision_superseded")
-	case decideAsk(a) && a.AgentReply != nil && a.AgentReply.Handled:
+	case a.IsDecision() && a.AgentReply != nil && a.AgentReply.Handled:
 		return i18n.T(l, "assistant-reports.decision_handled_in_agent")
-	case decideAsk(a) && a.ByDefault:
+	case a.IsDecision() && a.ByDefault:
 		return i18n.T(l, "assistant-reports.verdict_taken_default")
-	case decideAsk(a) && a.Answer.InQueue() && a.Chosen != "":
+	case a.IsDecision() && a.Answer.InQueue() && a.Chosen != "":
 		return i18n.T(l, "assistant-reports.decision_chosen_queued", i18n.Args{"option": a.Chosen})
-	case decideAsk(a) && a.Answer != nil && (a.Answer.Delivery == decisionAnswerPending || a.Answer.Delivery == decisionAnswerBlocked) && a.Chosen != "":
+	case a.IsDecision() && a.Answer != nil && (a.Answer.Delivery == decisionAnswerPending || a.Answer.Delivery == decisionAnswerBlocked) && a.Chosen != "":
 		return i18n.T(l, "assistant-reports.decision_chosen_pending_delivery", i18n.Args{"option": a.Chosen})
-	case decideAsk(a) && a.TextDelivery == decisionTextAgent && a.Chosen != "":
+	case a.IsDecision() && a.TextDelivery == acceptance.TextAgent && a.Chosen != "":
 		return i18n.T(l, "assistant-reports.decision_chosen_noted", i18n.Args{"option": a.Chosen})
-	case decideAsk(a) && a.TextDelivery == decisionTextRecorded && a.Chosen != "":
+	case a.IsDecision() && a.TextDelivery == acceptance.TextRecorded && a.Chosen != "":
 		return i18n.T(l, "assistant-reports.decision_chosen_for_supervisor", i18n.Args{"option": a.Chosen})
-	case decideAsk(a) && a.TextDelivery != "" && a.Chosen != "": // unknown future outcome: do not invent delivery
+	case a.IsDecision() && a.TextDelivery != "" && a.Chosen != "": // unknown future outcome: do not invent delivery
 		return i18n.T(l, "assistant-reports.decision_chosen_recorded", i18n.Args{"option": a.Chosen})
-	case decideAsk(a) && checkOptionTaken(a) && a.Chosen != "": // a check's option went to the supervisor
+	case a.IsDecision() && checkOptionTaken(a) && a.Chosen != "": // a check's option went to the supervisor
 		return i18n.T(l, "assistant-reports.decision_chosen_supervisor", i18n.Args{"option": a.Chosen})
-	case decideAsk(a) && checkOptionTaken(a) && a.Response == "": // its OK: to the supervisor, not the Agent
+	case a.IsDecision() && checkOptionTaken(a) && a.Response == "": // its OK: to the supervisor, not the Agent
 		return i18n.T(l, "assistant-reports.verdict_taken_supervisor")
-	case decideAsk(a) && !a.OptionTaken && a.Chosen != "": // older text has no stored selection or delivery evidence
+	case a.IsDecision() && !a.OptionTaken && a.Chosen != "": // older text has no stored selection or delivery evidence
 		return i18n.T(l, "assistant-reports.decision_chosen_recorded", i18n.Args{"option": a.Chosen})
-	case decideAsk(a) && a.Chosen != "":
+	case a.IsDecision() && a.Chosen != "":
 		return i18n.T(l, "assistant-reports.decision_chosen_noted", i18n.Args{"option": a.Chosen})
-	case decideAsk(a) && a.Response != "":
+	case a.IsDecision() && a.Response != "":
 		return i18n.T(l, "assistant-reports.decision_response_noted", i18n.Args{"response": i18n.T(l, "assistant-reports.decision_response_"+a.Response)})
-	case decideAsk(a):
+	case a.IsDecision():
 		return i18n.T(l, "assistant-reports.verdict_taken")
 	case a.BySupervisor:
 		return i18n.T(l, "assistant-reports.accepted_by_supervisor")
@@ -151,11 +143,11 @@ func acceptedNote(l i18n.Lang, a *acceptAsk) string {
 }
 
 // conclusionCard is a conclusion's card: for non-decision outcomes, the verdict line, the link, and "Got it";
-// for decisions (outcomeDecide), a dedicated decision header/tag, concise first-screen headline and compact
+// for decisions (acceptance.OutcomeDecide), a dedicated decision header/tag, concise first-screen headline and compact
 // options (strictly bounded so primary buttons stay in the mobile first screen), and a collapsed detail panel
 // holding evidence_detail, verification metrics, raw URLs, and full source/request context.
-func (s *Service) conclusionCard(ctx context.Context, t Todo, a acceptAsk) *botcard.Card {
-	if decideAsk(&a) {
+func (s *Service) conclusionCard(ctx context.Context, t Todo, a acceptance.Ask) *botcard.Card {
+	if a.IsDecision() {
 		return s.decisionConclusionCard(ctx, t, a)
 	}
 	l := s.botLang(ctx)
@@ -164,7 +156,7 @@ func (s *Service) conclusionCard(ctx context.Context, t Todo, a acceptAsk) *botc
 	switch {
 	case !a.AcceptedAt.IsZero(): // passed: over
 		color = botcard.Grey
-	case a.Outcome == outcomeCannot:
+	case a.Outcome == acceptance.OutcomeCannot:
 		color = botcard.Red
 	}
 	delivery := currentDelivery(t)
@@ -222,7 +214,7 @@ func (s *Service) conclusionCard(ctx context.Context, t Todo, a acceptAsk) *botc
 
 // decisionConclusionCard budgets headline, options and meta separately; pending story context follows the buttons so it cannot displace them.
 // Full evidence, option details and historical context stay in the bordered collapsible panel.
-func (s *Service) decisionConclusionCard(ctx context.Context, t Todo, a acceptAsk) *botcard.Card {
+func (s *Service) decisionConclusionCard(ctx context.Context, t Todo, a acceptance.Ask) *botcard.Card {
 	l := s.botLang(ctx)
 	loc := s.location(ctx)
 	title := s.feishuDirection(ctx, t, s.feishuDirections(ctx)) + i18n.T(l, "assistant-reports.decision_title", i18n.Args{"task": clipWordSafe(oneLine(t.Title), 28)})
@@ -293,7 +285,7 @@ func (s *Service) decisionConclusionCard(ctx context.Context, t Todo, a acceptAs
 
 	var deadlineLine string
 	if a.AcceptedAt.IsZero() {
-		if d := a.deadlineText(l, loc, time.Now(), t.Agents); d != "" && a.AgentReply == nil {
+		if d := askDeadlineText(&a, l, loc, time.Now(), t.Agents); d != "" && a.AgentReply == nil {
 			deadlineLine = d
 		} else if neverTaken(&a) {
 			deadlineLine = i18n.T(l, "assistant-reports.decision_never_default")
@@ -454,7 +446,7 @@ func (s *Service) decisionConclusionCard(ctx context.Context, t Todo, a acceptAs
 }
 
 // fitDecisionOptions formats a decision's options to fit within budget runes (decisionformat.FitOptions).
-func fitDecisionOptions(l i18n.Lang, a *acceptAsk, budget int) (string, bool) {
+func fitDecisionOptions(l i18n.Lang, a *acceptance.Ask, budget int) (string, bool) {
 	return decisionformat.FitOptions(l, a.Options, a.Recommend, budget)
 }
 
@@ -485,15 +477,15 @@ func liveText(l i18n.Lang, st todoStage) string {
 
 // conclusionInput is what a review says of a task's result, for its conclusion card.
 type conclusionInput struct {
-	AskedAt        time.Time       // the review that raised this decision
-	Outcome        string          // outcomeDone, outcomeCannot or outcomeDecide
-	Headline       string          // concise first-screen decision headline (<= 120 runes)
-	Reason         string          // one sentence of why (the review's note when it gave none; legacy decision question)
-	EvidenceDetail string          // optional longer rationale / verification numbers (collapsed on Feishu cards)
-	VisualEvidence *visualEvidence // optional structured screenshots, before/after metrics, and preview links
-	Links          []visualLink    // individually actionable deliverables, separate from folded evidence
-	Link           string          // the link it gave ("" or not a web address: one is found, see conclusionLink)
-	Recommend      string          // a decision's recommended option
+	AskedAt        time.Time                  // the review that raised this decision
+	Outcome        string                     // acceptance.OutcomeDone, acceptance.OutcomeCannot or acceptance.OutcomeDecide
+	Headline       string                     // concise first-screen decision headline (<= 120 runes)
+	Reason         string                     // one sentence of why (the review's note when it gave none; legacy decision question)
+	EvidenceDetail string                     // optional longer rationale / verification numbers (collapsed on Feishu cards)
+	VisualEvidence *acceptance.VisualEvidence // optional structured screenshots, before/after metrics, and preview links
+	Links          []visualLink               // individually actionable deliverables, separate from folded evidence
+	Link           string                     // the link it gave ("" or not a web address: one is found, see conclusionLink)
+	Recommend      string                     // a decision's recommended option
 	Note           string
 	Checks         []ReviewCheck
 	// Deadline and Reversible: a decision's deadline and whether it can be undone (#3127, decision_deadline.go).
@@ -504,9 +496,9 @@ type conclusionInput struct {
 	Reviewer string // the supervisor raising this decision, for its pending manual-resume refusal
 	// ForBriefing: the decision can wait and is held for the next briefing: no card now (#4930, decision_wait.go).
 	ForBriefing bool
-	// RaisedBy: the leader conversation or background supervisor that raised it, kept while it is held (acceptAsk).
+	// RaisedBy: the leader conversation or background supervisor that raised it, kept while it is held (acceptance.Ask).
 	RaisedBy string
-	// Check: the recurring schedule whose progress check raised the decision (acceptAsk.Check).
+	// Check: the recurring schedule whose progress check raised the decision (acceptance.Ask.Check).
 	Check string
 	// Verified: the supervisor checked the evidence (supervisorVerified): a done or cannot conclusion tells the owner and
 	// is not left for them to acknowledge (#3240).
@@ -527,37 +519,11 @@ func (s *Service) ownerResultNotice(ctx context.Context, t Todo, result string) 
 // work asks to be verified this round gets no second card for a done one: that "Please verify" card says the verdict on
 // top (a decision still asks, as its own card).
 func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput) bool {
-	b := &s.accept
-	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
-		b.mu.Unlock()
+	earlier, askedAt, ok := s.accept.ClaimConclusion(ctx, t.ID, taskFacts(t), in.Outcome == acceptance.OutcomeDecide, in.AskedAt)
+	if !ok {
 		return false
 	}
-	var earlier []string
-	if old := b.asks[t.ID]; old != nil {
-		if old.Answer.HandbackPending() && !acceptAskStale(old, t) {
-			b.mu.Unlock()
-			return false
-		}
-		if in.Outcome != outcomeDecide && (old.AskedAt.IsZero() || !old.Conclusion && !acceptAskStale(old, t)) {
-			// A "Please verify" card is going out, or is up for this round: it is this conclusion. A decision is not: it
-			// stands in for a "Please verify" still being written, which then gives way (postAsk, #3804).
-			b.mu.Unlock()
-			return false
-		}
-		earlier = lastOf(slices.Concat(old.Earlier, old.Messages), acceptEarlierMost)
-	}
-	askedAt := in.AskedAt
-	if askedAt.IsZero() {
-		askedAt = time.Now().UTC()
-	}
-	claim := &acceptAsk{Earlier: earlier} // as askAcceptance does
-	if in.Outcome == outcomeDecide {
-		claim.deciding = askedAt
-	}
-	b.asks[t.ID] = claim
-	b.mu.Unlock()
-	if in.Outcome == outcomeDecide {
+	if in.Outcome == acceptance.OutcomeDecide {
 		s.revokeCompositeOneShotsForTodo(t.ID)
 	}
 	l := s.botLang(ctx)
@@ -565,7 +531,7 @@ func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput)
 	rawReason := cmp.Or(strings.TrimSpace(in.Reason), note)
 	cleanedReason := clip(oneLine(rawReason), 120)
 	var headline, evidenceDetail string
-	if in.Outcome == outcomeDecide {
+	if in.Outcome == acceptance.OutcomeDecide {
 		cleanHead := cleanDecisionText(in.Headline)
 		rawDecisionReason := strings.TrimSpace(in.Reason)
 		if cleanHead == "" {
@@ -589,19 +555,19 @@ func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput)
 			evidenceDetail = appendDecisionDetail(reasonOverflow, in.EvidenceDetail)
 		}
 	}
-	a := acceptAsk{Conclusion: true, Outcome: in.Outcome, Headline: headline, Reason: cleanedReason,
+	a := acceptance.Ask{Conclusion: true, Outcome: in.Outcome, Headline: headline, Reason: cleanedReason,
 		EvidenceDetail: evidenceDetail, Recommend: clipWordSafe(oneLine(in.Recommend), 120), NoCard: in.KeepOffChat,
 		Link: s.conclusionLink(ctx, t, in), AskedAt: askedAt, Earlier: earlier}
 	if len(in.Links) > 0 {
 		a.Links = cardreport.NormalizeWithLegacy(in.Link, in.Links)
 	}
-	if in.Outcome == outcomeDecide && a.Recommend != "" {
+	if in.Outcome == acceptance.OutcomeDecide && a.Recommend != "" {
 		a.Deadline, a.Reversible = in.Deadline, in.Reversible
 	}
 	if ag := lastAgent(t); ag.SessionID != "" {
 		a.MachineID, a.SessionID = ag.MachineID, ag.SessionID
 	}
-	if in.Outcome == outcomeDecide {
+	if in.Outcome == acceptance.OutcomeDecide {
 		if in.Check == "" && in.Reviewer != "" {
 			a.ResumeTerminal = s.todos.takeResumeTerminal(t.ID, in.Reviewer, a.AskedAt)
 		}
@@ -631,10 +597,10 @@ func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput)
 		}
 		a.Story = s.decisionStoryNoticeFor(ctx, t, &a)
 	}
-	if a.Reason == "" && in.Outcome == outcomeDone {
+	if a.Reason == "" && in.Outcome == acceptance.OutcomeDone {
 		a.Reason = i18n.T(l, "assistant-reports.verdict_done_default")
 	}
-	if in.Verified && in.Outcome != outcomeDecide {
+	if in.Verified && in.Outcome != acceptance.OutcomeDecide {
 		a.AcceptedAt, a.BySupervisor = a.AskedAt, true
 	}
 	return s.postAsk(ctx, t, a)
@@ -720,68 +686,21 @@ func (s *Service) conclusionLink(ctx context.Context, t Todo, in conclusionInput
 	return todoLink(web, t.ID)
 }
 
-// dropDecision ends task id's decision still waiting, once its review moved on (rework, cancelled): it is no longer
-// listed, its button takes nothing, and a reply to its card is answered "already handled".
-func (s *Service) dropDecision(ctx context.Context, id string) {
-	s.supersedeDecision(ctx, id, "")
-}
-
-// supersedeDecision clears task id's open needs_user decision ask when supervision transitions the review via
-// task_review, recording the natural-language reason (never fabricating an owner selection), notifying clients so it
-// leaves "Needs you", and redrawing any Lark cards to remove buttons and display the supersession note (#13112).
+// supersedeDecision clears task id's open needs_user decision ask once its review moved on (rework, cancelled) or
+// supervision settled it via task_review, recording the natural-language reason if any (never fabricating an owner
+// selection), notifying clients so it leaves "Needs you", and redrawing any Lark cards to remove buttons and display the
+// supersession note (#13112).
 func (s *Service) supersedeDecision(ctx context.Context, id, reason string) {
-	reason = clip(oneLine(strings.TrimSpace(reason)), 300)
-	b := &s.accept
-	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
-		b.mu.Unlock()
+	ended, ok := s.accept.Supersede(ctx, id, clip(oneLine(strings.TrimSpace(reason)), 300))
+	if !ok {
 		return
 	}
-	a := b.asks[id]
-	if a == nil || !decideAsk(a) || !a.AcceptedAt.IsZero() {
-		b.mu.Unlock()
-		return
-	}
-	now := time.Now().UTC()
-	a.AcceptedAt = now
-	if !a.Deadline.IsZero() && a.DueAt.IsZero() {
-		a.DueAt = now
-	}
-	a.Superseded = true
-	a.SupersededReason = reason
-	s.saveAcceptLocked(ctx)
-	cp := *a
-	b.mu.Unlock()
 	s.askChanged(ctx)
 	s.todoPushOver(id) // a later decision of the task rings again
 	s.revokeCompositeOneShotsForTodo(id)
-	if len(cp.Messages) > 0 {
-		s.updateAskCards(ctx, id, cp)
+	if len(ended.Messages) > 0 {
+		s.updateAskCards(ctx, id, ended)
 	}
-}
-
-// askCopy is task id's ask as it is now (false: none, or a claim still going out).
-func (s *Service) askCopy(id string) (acceptAsk, bool) {
-	a, _, ok := s.askCopyReadable(id)
-	return a, ok
-}
-
-// askCopyReadable is the three-state form of askCopy. readable is false when the acceptance book could not be read
-// (a transient settings-store failure), which is not evidence that no owner card exists: callers that would spend a
-// once-per-round marker on that conclusion must hold off and retry rather than treat an unreadable ledger as card-less.
-// ok is false both for an unreadable book and for a readable one with no ask; the distinction is readable.
-func (s *Service) askCopyReadable(id string) (ask acceptAsk, readable, ok bool) {
-	b := &s.accept
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.loadAcceptLocked(context.Background()) {
-		return acceptAsk{}, false, false
-	}
-	a := b.asks[id]
-	if a == nil || a.AskedAt.IsZero() {
-		return acceptAsk{}, true, false
-	}
-	return *a, true, true
 }
 
 // takeRecommendation: the owner took decision a's recommended option for task id (or, a.ByDefault, nobody answered by its
@@ -791,7 +710,7 @@ func (s *Service) askCopyReadable(id string) (ask acceptAsk, readable, ok bool) 
 // failed automatic default keeps the old rollback and owner-reminder behavior. A decision a recurring check raised
 // (a.Check) is about the supervisor's approach, not the Agent's work: it is recorded and goes to the supervisor with
 // what the option leads to, and the Agent hears only what the supervisor then tells it (checkDecided, #11587).
-func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptAsk) (acceptResult, error) {
+func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptance.Ask) (acceptResult, error) {
 	t, ok := s.todoNow(id)
 	if !ok {
 		return acceptResult{}, db.ErrTodoNotFound
@@ -816,7 +735,7 @@ func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptAsk
 		}
 		sendCtx := withTaskDecisionSend(ctx, a.AskedAt)
 		if _, err := s.relayToTask(sendCtx, cmp.Or(t.Origin, supervisorOf(t)), id, msg, a.Recommend, func(cur Todo) bool {
-			return cur.DoneAt == nil && !acceptAskStale(&a, cur)
+			return cur.DoneAt == nil && !a.Stale(taskFacts(cur))
 		}); err != nil {
 			s.logf("task %s: conclusion to agent: %v", id, err)
 			if a.ByDefault || !decisionWaitsForSupervisor(err) {
@@ -888,7 +807,7 @@ func (s *Service) userDecided(ctx context.Context, id string, askedAt time.Time)
 		return true
 	}, db.TodoSupervisionGuard{AnswerAskID: projection.DecisionAskID(askedAt)})
 	if errors.Is(err, db.ErrTodoStateConflict) {
-		return errAskStale
+		return acceptance.ErrRoundOver
 	}
 	return err
 }

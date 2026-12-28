@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -26,7 +27,7 @@ func (s *Service) todoAcceptRoute() {
 	// (#17431). Any other failed send is 502 accept_not_taken (423 with the node's code when the node refused it, such as
 	// dialog_open, #7343), and asks that cannot be read or an acceptance that
 	// cannot be saved is 503. Delivery and verification-round conflicts are retryable 422 responses; no approval
-	// is consumed in either case (conclusion.go, errAcceptStore). A send whose answer may have
+	// is consumed in either case (conclusion.go, acceptance.ErrStore). A send whose answer may have
 	// reached the agent, or did before what followed failed, is 502 send_in_doubt (todo_write_outcome.go). A decision also takes
 	// {"option"}: the label of the option chosen (the recommended one is what the plain press takes; no such option is
 	// 400), or {"response"}: decide_yourself, not_what_i_asked or explain_first, which takes nothing and goes to the
@@ -72,7 +73,7 @@ func (s *Service) todoAcceptRoute() {
 			if found && errors.Is(err, errDecisionOption) {
 				// The round is already settled: a different option is stale, not a validation error against options that
 				// no longer need to be actionable.
-				return acceptResult{}, true, errAskStale
+				return acceptResult{}, true, acceptance.ErrRoundOver
 			}
 			return result, found, err
 		}(); found {
@@ -129,7 +130,7 @@ func (s *Service) todoAcceptRoute() {
 			writeTypedNothing(w, http.StatusUnprocessableEntity, "todo_accept_delivery_changed", i18n.Err("assistant-reports.accept_delivery_changed"))
 			return
 		}
-		if errors.Is(err, errAskStale) {
+		if errors.Is(err, acceptance.ErrRoundOver) {
 			// The round the card names is over or no longer the current one. Answer like the asks route: 409
 			// ask_stale with the row as it is now, so the client reconciles the card instead of offering a retry
 			// that can never succeed.
@@ -149,7 +150,7 @@ func (s *Service) todoAcceptRoute() {
 			writeTypedNothing(w, http.StatusServiceUnavailable, "accept_not_taken", err)
 			return
 		}
-		if errors.Is(err, errAcceptStore) { // nothing accepted: the button works again once the store answers
+		if errors.Is(err, acceptance.ErrStore) { // nothing accepted: the button works again once the store answers
 			s.logf("task %s: acceptance store failure: %v", r.PathValue("id"), err)
 			writeTypedNothing(w, http.StatusServiceUnavailable, "todo_accept_store_unavailable", i18n.Err("assistant-reports.accept_store_unavailable"))
 			return
@@ -184,10 +185,10 @@ func (s *Service) todoAcceptRoute() {
 			return
 		}
 		if !result.taken {
-			if a, ok := s.askCopy(r.PathValue("id")); ok && decideAsk(&a) {
+			if a, ok := s.accept.Ask(r.PathValue("id")); ok && a.IsDecision() {
 				// A decision ended between askRound and the claim (another device, a supervisor review, withdrawal).
 				// Name the same stale conflict as the asks route and carry the current row.
-				s.writeAskStale(w, r, r.PathValue("id"), errAskStale)
+				s.writeAskStale(w, r, r.PathValue("id"), acceptance.ErrRoundOver)
 				return
 			}
 			apierr.Write(w, http.StatusConflict, i18n.Err("assistant-feishu_cards.already_handled"))
@@ -231,7 +232,7 @@ func nodeRefusal(err error) bool { return permconfirm.NodeRefusal(err) }
 // dialog open in the terminal, a draft in its input box: 423), a send that may have reached the Agent (send_in_doubt),
 // or the task's own state (completed, not found, the store).
 func decisionWaitsForSupervisor(err error) bool {
-	return permconfirm.DecisionWaitsForSupervisor(err, noAgentCanTake(err), writeDelivered(err), errAcceptStore)
+	return permconfirm.DecisionWaitsForSupervisor(err, noAgentCanTake(err), writeDelivered(err), acceptance.ErrStore)
 }
 
 // decisionNotDeliveredReason is why a recorded decision did not reach its Agent, as the owner and the supervisor read it: one
@@ -254,7 +255,7 @@ const timeKeyLayout = time.RFC3339Nano
 // acceptReviewRound accepts task id when the round the button was made for
 // (askedAt, as the card wrote it) is the round that waits now. The card is not one of the ask's own messages, so
 // acceptTry cannot tell an old round's button from a current one by its message id. The errors are acceptTry's: a
-// decision whose recommendation did not reach the agent, or errAcceptStore (the asks cannot be read or the acceptance
+// decision whose recommendation did not reach the agent, or acceptance.ErrStore (the asks cannot be read or the acceptance
 // saved), which is not "another round".
 func (s *Service) acceptReviewRound(ctx context.Context, id, askedAt string) (acceptResult, error) {
 	ctx = withoutCompositeOneShot(ctx)
@@ -262,7 +263,7 @@ func (s *Service) acceptReviewRound(ctx context.Context, id, askedAt string) (ac
 	if err != nil {
 		return acceptResult{}, nil
 	}
-	s.reviewDismissals.actions.acquire(id)
-	defer s.reviewDismissals.actions.release(id)
+	turn := s.accept.BeginTurn(id)
+	defer turn.End()
 	return s.acceptTryAsDismissalLocked(ctx, id, "", at, false)
 }

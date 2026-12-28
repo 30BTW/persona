@@ -718,7 +718,7 @@ func (s *Service) sendLeaderSupervision(ctx context.Context, lead TodoAgent, tex
 		return err
 	}
 	params := sendParams(lead.SessionID, text, false)
-	if err := s.accept.replyImages.LoadSignalImagesToParams(ctx, s.store(), params, taskapp.EncodeSignalImageRefs(list, func(g superviseSignal) (string, string) { return g.Todo, g.DecisionImageAskKey })); err != nil {
+	if err := s.tasks.replyImages.LoadSignalImagesToParams(ctx, s.store(), params, taskapp.EncodeSignalImageRefs(list, func(g superviseSignal) (string, string) { return g.Todo, g.DecisionImageAskKey })); err != nil {
 		return beforeNodeWrite(DeviceSessionSend, err)
 	}
 	var reply todoNodeReceipt

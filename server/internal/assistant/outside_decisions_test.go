@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -434,10 +436,7 @@ func TestOutsideDecisionFeishuReply(t *testing.T) {
 	e := newTodoEnv(t, nil)
 	d := raiseOutside(t, e, "release-script", outsideFixture())
 	const cardID = "message_outside_decision"
-	e.s.accept.mu.Lock()
-	a := e.s.accept.asks[string(d.AskTodoID)]
-	a.MessageID, a.Messages = cardID, []string{cardID}
-	e.s.accept.mu.Unlock()
+	acceptancetest.Edit(e.s.accept, string(d.AskTodoID), func(a *acceptance.Ask) { a.MessageID, a.Messages = cardID, []string{cardID} })
 
 	const answer = "Hold until the notes are checked"
 	if !e.s.acceptReply(t.Context(), "message_outside_reply", answer, false, cardID) {
@@ -493,13 +492,7 @@ func TestOutsideDecisionDefaultRule(t *testing.T) {
 	t.Run("deadline", func(t *testing.T) {
 		e := newTodoEnv(t, nil)
 		d := raiseOutside(t, e, "nightly", outsideFixture())
-		b := &e.s.accept
-		b.mu.Lock()
-		b.asks[string(d.AskTodoID)].Deadline = time.Now().Add(-time.Minute).UTC()
-		if err := e.s.saveAcceptErrLocked(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		b.mu.Unlock()
+		acceptancetest.Edit(e.s.accept, string(d.AskTodoID), func(a *acceptance.Ask) { a.Deadline = time.Now().Add(-time.Minute).UTC() })
 		e.s.sweepTaskDeadlines(time.Now())
 		got := pollOutside(t, e, "nightly", d.ID)
 		if got.State != assistantwire.OutsideDecisionAnswered || got.Answer == nil || got.Answer.Option != "Hold" ||
@@ -745,7 +738,7 @@ func TestOutsideActionLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			askID := string(decision.AskTodoID)
-			approve := actionDecision(env.s.botLang(ctx), &outsideAction{}).Options[0].Label
+			approve := actionDecision(env.s.botLang(ctx), &acceptance.OutsideAction{}).Options[0].Label
 			params := map[string]string{"option": approve}
 			if status == "declined" {
 				params = map[string]string{}
@@ -840,7 +833,7 @@ func TestOutsideActionOwnerRequestPriority(t *testing.T) {
 			if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &reply) != nil || reply.Decision == nil {
 				t.Fatal(response.Code, response.Body)
 			}
-			approve := actionDecision(env.s.botLang(t.Context()), &outsideAction{}).Options[0].Label
+			approve := actionDecision(env.s.botLang(t.Context()), &acceptance.OutsideAction{}).Options[0].Label
 			if result := answerAsk(env.s, string(reply.Decision.AskTodoID), map[string]string{"option": approve}); result.Code != 200 {
 				t.Fatal(result.Code, result.Body)
 			}

@@ -266,18 +266,6 @@ func ForgetLink[L, B any](links map[string]L, briefs map[string]*B, id string, k
 
 func SelectedIDs[T any](rows map[string]*T) []string { return slices.Collect(maps.Keys(rows)) }
 
-// DueRounds snapshots the keys and round timestamps while the caller holds
-// the book lock. Recheck the timestamps after loading the tasks.
-func DueRounds[A any](asks map[string]*A, due func(*A) bool, at func(*A) time.Time) ([]string, map[string]time.Time) {
-	seen := map[string]time.Time{}
-	for id, a := range asks {
-		if due(a) {
-			seen[id] = at(a)
-		}
-	}
-	return slices.Sorted(maps.Keys(seen)), seen
-}
-
 // SameStoredTime compares both snapshots at PostgreSQL timestamp precision.
 func SameStoredTime(a, b time.Time) bool {
 	return a.Truncate(time.Microsecond).Equal(b.Truncate(time.Microsecond))

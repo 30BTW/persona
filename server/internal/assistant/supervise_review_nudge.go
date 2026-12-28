@@ -46,9 +46,9 @@ func (s *Service) signalPendingReviewNudge(ctx context.Context, t Todo, agents [
 	if age < nudgeAfter || age >= escalateAfter {
 		return
 	}
-	if a, readable, ok := s.askCopyReadable(t.ID); !readable {
+	if a, readable, ok := s.accept.Read(t.ID); !readable {
 		return
-	} else if ok && !acceptAskStale(&a, t) && a.AcceptedAt.IsZero() {
+	} else if ok && !a.Stale(taskFacts(t)) && a.AcceptedAt.IsZero() {
 		return
 	}
 	if !cardlessAgentsReachable(t, lists) || !cardlessWorkersStopped(agents) {

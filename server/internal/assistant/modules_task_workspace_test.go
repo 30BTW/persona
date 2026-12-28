@@ -13,6 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -227,7 +229,7 @@ func TestTaskWorkspaceBoardRepositoryUnionPostgres(t *testing.T) {
 	const release, docs = "dir_release", "dir_docs"
 	now := time.Now().UTC().Truncate(time.Second)
 	old, fresh := now.Add(-96*time.Hour), now.Add(-time.Hour)
-	asks := make(map[string]acceptAsk)
+	asks := make(map[string]acceptance.Ask)
 	for _, seed := range []struct {
 		id, direction string
 		createdAt     time.Time
@@ -251,7 +253,7 @@ func TestTaskWorkspaceBoardRepositoryUnionPostgres(t *testing.T) {
 			}))
 		}
 		if seed.needsDecision {
-			asks[seed.id] = acceptAsk{AskedAt: now, Conclusion: true, Outcome: outcomeDecide,
+			asks[seed.id] = acceptance.Ask{AskedAt: now, Conclusion: true, Outcome: acceptance.OutcomeDecide,
 				Reason: "When should we ship?", Options: []DecisionOption{{Label: "Friday"}, {Label: "Monday"}}}
 			mustDo(t, st.PutTodoSupervision(ctx, db.TodoSupervisionRow{
 				TodoID: seed.id, State: reviewNeedsUser, UpdatedAt: now,
@@ -261,7 +263,7 @@ func TestTaskWorkspaceBoardRepositoryUnionPostgres(t *testing.T) {
 			})
 		}
 	}
-	mustDo(t, st.PutSetting(ctx, acceptanceKey, asks))
+	mustDo(t, st.PutSetting(ctx, acceptancetest.Key, asks))
 	e := taskWorkspaceEnv(t, st)
 	e.s.tview.now = func() time.Time { return now }
 

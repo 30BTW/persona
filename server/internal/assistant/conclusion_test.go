@@ -13,8 +13,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery/deliverytest"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -52,7 +54,7 @@ func TestSupervisedCannotBeDoneIsOneConclusionCard(t *testing.T) {
 		t.Fatalf("not a conclusion card:\n%s", card)
 	}
 	a := askOf(s, todo.ID)
-	if a == nil || !a.Conclusion || a.Outcome != outcomeCannot || a.MessageID == "" || a.AcceptedAt.IsZero() || !a.BySupervisor {
+	if a == nil || !a.Conclusion || a.Outcome != acceptance.OutcomeCannot || a.MessageID == "" || a.AcceptedAt.IsZero() || !a.BySupervisor {
 		t.Fatalf("ask %+v", a)
 	}
 	ctx := context.Background()
@@ -227,7 +229,7 @@ func TestBriefingSaysTheSameVerdictAsTheCard(t *testing.T) {
 				row = &body.Accept[i]
 			}
 		}
-		if row == nil || row.Verdict != verdict || row.Outcome != outcomeCannot {
+		if row == nil || row.Verdict != verdict || row.Outcome != acceptance.OutcomeCannot {
 			t.Fatalf("the brief's row %+v", row)
 		}
 		card, _, _ := s.briefCard(facts, "早报", "")
@@ -410,7 +412,7 @@ func TestRecommendationIsRecordedOnlyOnceItReachedTheAgent(t *testing.T) {
 		}
 		return list
 	}
-	a := acceptAsk{Conclusion: true, Outcome: outcomeDecide, Reason: "先灰度还是直接全量", Recommend: "先灰度 10%"}
+	a := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, Reason: "先灰度还是直接全量", Recommend: "先灰度 10%"}
 	f.mu.Lock()
 	f.failSend = errors.New("node down")
 	f.mu.Unlock()
@@ -512,11 +514,11 @@ func TestDecisionAnsweredInWordsStaysDecidedWhenTheSendFails(t *testing.T) {
 					s = newServiceOn(t, f, database)
 					s.stopSuperviseTimers()
 					setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
-					if _, err := s.acceptAskLocked(todo.ID); err != nil {
-						t.Fatal(err)
+					if !s.accept.Ready(context.Background()) {
+						t.Fatal("the book could not be read")
 					}
 				},
-				Receipt: func() *decisionAnswerReceipt { return askOf(s, todo.ID).Answer },
+				Receipt: func() *agentdelivery.DecisionAnswerReceipt { return askOf(s, todo.ID).Answer },
 				Wake:    func() { wakeRound(s) },
 				Sent:    func() []map[string]any { return assistantSendsTo(f, "conv1") },
 			},
@@ -571,7 +573,7 @@ func TestFeishuConclusionQuestionGoesToSupervisorWithoutAnswering(t *testing.T) 
 
 // Verification asks (!a.Conclusion) reflect the to-do's effective delivery state across locales and every surface (Lark card, GET /todos ask, briefing feed, briefing card, snapshot), while preserving empty outcome (#14539).
 func TestConclusionVerificationCopyFollowsDeliveryState(t *testing.T) {
-	verifyAsk := &acceptAsk{}
+	verifyAsk := &acceptance.Ask{}
 	for _, tc := range []struct {
 		name     string
 		lang     i18n.Lang
@@ -604,7 +606,7 @@ func TestConclusionVerificationCopyFollowsDeliveryState(t *testing.T) {
 		})
 	}
 	// A conclusion keeps its own reason regardless of delivery state.
-	concl := &acceptAsk{Conclusion: true, Outcome: outcomeDone, Reason: "已完成方案"}
+	concl := &acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDone, Reason: "已完成方案"}
 	if got := verdictText(i18n.ZhHans, concl, &TodoDelivery{State: deliveryMerged}); got != "✅ 做完了：已完成方案" {
 		t.Fatalf("conclusion verdictText = %q", got)
 	}

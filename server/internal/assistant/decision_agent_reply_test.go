@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -150,13 +152,8 @@ func TestDecisionPromptDoesNotBlockOnAcceptActionLock(t *testing.T) {
 	s, _, todo := decisionAgentReplyService(t)
 	a := askOf(s, todo.ID)
 	params, _ := json.Marshal(map[string]any{"session_id": a.SessionID, "event": "UserPromptSubmit", "prompt_source": "user"})
-	s.reviewDismissals.actions.acquire(todo.ID)
-	locked := true
-	defer func() {
-		if locked {
-			s.reviewDismissals.actions.release(todo.ID)
-		}
-	}()
+	turn := s.accept.BeginTurn(todo.ID)
+	defer turn.End()
 	answered := make(chan bool, 1)
 	go func() { answered <- s.NodeEvent(a.MachineID, "hook.event", params) }()
 	select {
@@ -167,8 +164,7 @@ func TestDecisionPromptDoesNotBlockOnAcceptActionLock(t *testing.T) {
 	case <-time.After(250 * time.Millisecond):
 		t.Fatal("NodeEvent waited for the accept action lock on the read loop")
 	}
-	s.reviewDismissals.actions.release(todo.ID)
-	locked = false
+	turn.End()
 	waitFor(t, "the ordered decision hook", func() bool {
 		got := askOf(s, todo.ID)
 		return got != nil && got.AgentReply != nil && !got.DueAt.IsZero()
@@ -292,8 +288,8 @@ func TestDecisionAgentReplyPauseSurvivesReload(t *testing.T) {
 	s.supervise.pending = map[string]superviseSignal{}
 	s.supervise.mu.Unlock()
 	s.supervise.digestMu.Unlock()
-	var stored map[string]*acceptAsk
-	if _, err := database.Setting(context.Background(), acceptanceKey, &stored); err != nil {
+	var stored map[string]*acceptance.Ask
+	if _, err := database.Setting(context.Background(), acceptancetest.Key, &stored); err != nil {
 		t.Fatal(err)
 	}
 	paused := stored[todo.ID]
@@ -306,10 +302,10 @@ func TestDecisionAgentReplyPauseSurvivesReload(t *testing.T) {
 	}
 	reloaded.sweepDecisionDeadlines(time.Now().Add(48 * time.Hour))
 	waitFor(t, "the recovered supervisor handoff", func() bool {
-		a, ok := reloaded.askCopy(todo.ID)
+		a, ok := reloaded.accept.Ask(todo.ID)
 		return ok && a.AgentReply != nil && !a.AgentReply.ToldAt.IsZero()
 	})
-	again, ok := reloaded.askCopy(todo.ID)
+	again, ok := reloaded.accept.Ask(todo.ID)
 	if !ok || again.AgentReply == nil || again.DueAt.IsZero() || !again.AcceptedAt.IsZero() || again.ByDefault {
 		t.Fatalf("reloaded decision lost the pause: %+v", again)
 	}

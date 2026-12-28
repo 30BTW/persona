@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -209,10 +211,7 @@ func TestAllStoppedNeedsUserTaskCard(t *testing.T) {
 	if _, ok := allStoppedSignal(task, view.tasks, view.sessions, now); !ok {
 		t.Fatal("needs_user without a card blocked supervision")
 	}
-	s.accept.mu.Lock()
-	s.accept.loaded = true
-	s.accept.asks = map[string]*acceptAsk{task.ID: {AskedAt: now, Conclusion: true, Outcome: outcomeDecide, Recommend: "Use the smaller change"}}
-	s.accept.mu.Unlock()
+	acceptancetest.PutAll(s.accept, map[string]*acceptance.Ask{task.ID: {AskedAt: now, Conclusion: true, Outcome: acceptance.OutcomeDecide, Recommend: "Use the smaller change"}})
 	view = s.allStoppedGroup(ctx, task, []Todo{task}, machineSessions{})
 	if _, ok := allStoppedSignal(task, view.tasks, view.sessions, now); ok {
 		t.Fatal("an answerable task-decision card was ignored")

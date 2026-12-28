@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue/integration"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -80,9 +82,7 @@ func deadlineFixture(t *testing.T) integration.Deadline {
 				s.ownerWaits.cards["card"] = ownerActionWait{TodoID: id}
 				s.ownerWaits.mu.Unlock()
 			case "decision":
-				s.accept.mu.Lock()
-				s.accept.asks[id] = &acceptAsk{Conclusion: true, Outcome: outcomeDecide, AskedAt: now}
-				s.accept.mu.Unlock()
+				acceptancetest.Put(s.accept, id, acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: now})
 			default:
 				s.todos.mu.Lock()
 				defer s.todos.mu.Unlock()

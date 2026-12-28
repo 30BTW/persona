@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -35,7 +37,7 @@ func cardlessService(t *testing.T, st FeishuStatus) (*Service, *fakeHub, func() 
 var botNotSetUp = FeishuStatus{}
 
 // deployedCardless runs the deploying turn and waits for the ask the hub keeps.
-func deployedCardless(t *testing.T, s *Service, f *fakeHub, id string) *acceptAsk {
+func deployedCardless(t *testing.T, s *Service, f *fakeHub, id string) *acceptance.Ask {
 	t.Helper()
 	turnWithRecordedDeployment(t, s, f)
 	waitFor(t, "the ask", func() bool { a := askOf(s, id); return a != nil && !a.AskedAt.IsZero() })
@@ -191,9 +193,7 @@ func TestCardlessAskIsNotReminded(t *testing.T) {
 		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_me", PublicURL: cardlessWeb, Features: FeishuFeatures{Main: true, Cards: true, Reports: true}}, nil
 	})
 	s.larkModule().ForgetStatus()
-	s.accept.mu.Lock()
-	s.accept.asks[id].AskedAt = time.Now().Add(-30 * time.Hour)
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, id, func(a *acceptance.Ask) { a.AskedAt = time.Now().Add(-30 * time.Hour) })
 	loc := s.location(ctx)
 	now := time.Now().In(loc)
 	s.remindAcceptance(time.Date(now.Year(), now.Month(), now.Day(), 10, 0, 0, 0, loc))
@@ -265,10 +265,7 @@ func TestCardlessAcceptSaysSoInTheTopic(t *testing.T) {
 	ctx := context.Background()
 	e := newPostEnv(t)
 	id := e.bound("验收", testThread)
-	e.s.accept.mu.Lock()
-	e.s.loadAcceptLocked(ctx)
-	e.s.accept.asks[id] = &acceptAsk{AskedAt: time.Now(), NoCard: true}
-	e.s.accept.mu.Unlock()
+	acceptancetest.Put(e.s.accept, id, acceptance.Ask{AskedAt: time.Now(), NoCard: true})
 	if !e.s.accepted(ctx, id, "") {
 		t.Fatal("not accepted")
 	}
@@ -288,13 +285,7 @@ func TestCardlessAcceptPlansTheSourceReport(t *testing.T) {
 		if _, ok := e.s.applyTodoRow(ctx, id, db.TodoRow{ID: id, Title: "修登录崩溃", DoneAt: &done, UpdatedAt: done}, nil); !ok {
 			t.Fatal("not applied")
 		}
-		e.s.accept.mu.Lock()
-		e.s.loadAcceptLocked(ctx)
-		if e.s.accept.asks == nil {
-			e.s.accept.asks = map[string]*acceptAsk{}
-		}
-		e.s.accept.asks[id] = &acceptAsk{AskedAt: time.Now(), NoCard: true}
-		e.s.accept.mu.Unlock()
+		acceptancetest.Put(e.s.accept, id, acceptance.Ask{AskedAt: time.Now(), NoCard: true})
 		if !e.s.accepted(ctx, id, "") {
 			t.Fatal("not accepted")
 		}
@@ -309,10 +300,7 @@ func TestCardlessAcceptPlansTheSourceReport(t *testing.T) {
 func TestAcceptanceClaimInFlightIsNotAnAsk(t *testing.T) {
 	ctx := context.Background()
 	s, _, _, id := cardlessService(t, botNotSetUp)
-	s.accept.mu.Lock()
-	s.loadAcceptLocked(ctx)
-	s.accept.asks[id] = &acceptAsk{}
-	s.accept.mu.Unlock()
+	acceptancetest.Claim(s.accept, id)
 	if rows := s.awaitingAcceptance(ctx); len(rows) != 0 {
 		t.Fatalf("awaiting: %+v", rows)
 	}

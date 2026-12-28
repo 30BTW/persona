@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -83,7 +85,7 @@ func TestReviewCardlessWaitSkipsOpenAsk(t *testing.T) {
 	waitsForReview(t, s, f, todo.ID, "做完了。")
 	// In the fake hub the bot card send fails, but the ask is still kept in the acceptance book (as the undecidable
 	// tests rely on): the book is what the backstop reads.
-	s.askConclusion(ctx, todoNow(s, todo.ID), conclusionInput{Outcome: outcomeDecide, Reason: "要不要发布", Recommend: "发布"})
+	s.askConclusion(ctx, todoNow(s, todo.ID), conclusionInput{Outcome: acceptance.OutcomeDecide, Reason: "要不要发布", Recommend: "发布"})
 	if a := askOf(s, todo.ID); a == nil {
 		t.Fatal("the conclusion ask was not kept")
 	}
@@ -267,7 +269,7 @@ func TestOwnerWaitCardlessSupervisionGuards(t *testing.T) {
 			}
 		}},
 		{name: "open_ask", at: pastOwnerWait, edit: func(ctx context.Context, s *Service, _ *fakeHub, todo Todo) {
-			s.askConclusion(ctx, todoNow(s, todo.ID), conclusionInput{Outcome: outcomeDecide, Reason: "要不要发布", Recommend: "发布"})
+			s.askConclusion(ctx, todoNow(s, todo.ID), conclusionInput{Outcome: acceptance.OutcomeDecide, Reason: "要不要发布", Recommend: "发布"})
 		}},
 		{name: "worker_working", at: pastOwnerWait, edit: func(_ context.Context, _ *Service, f *fakeHub, _ Todo) {
 			f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Status: proto.StatusWorking, State: proto.StateWorking})
@@ -332,7 +334,7 @@ func TestOwnerWaitCardlessDigestDropsStaleClaim(t *testing.T) {
 			f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Status: proto.StatusWorking, State: proto.StateWorking})
 		}},
 		{name: "open_ask", edit: func(ctx context.Context, s *Service, _ *fakeHub, todo Todo) {
-			s.askConclusion(ctx, todoNow(s, todo.ID), conclusionInput{Outcome: outcomeDecide, Reason: "要不要发布", Recommend: "发布"})
+			s.askConclusion(ctx, todoNow(s, todo.ID), conclusionInput{Outcome: acceptance.OutcomeDecide, Reason: "要不要发布", Recommend: "发布"})
 		}},
 		{name: "wait_cleared", edit: func(ctx context.Context, s *Service, _ *fakeHub, todo Todo) {
 			if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Waits = nil; return true }); err != nil {
@@ -438,7 +440,7 @@ func TestCardlessDigestDropsWhenACardAppears(t *testing.T) {
 		t.Fatal("the card-less entry did not render while still card-less")
 	}
 	// An owner-answerable ask now stands; the same queued entry must be suppressed on the next render.
-	s.askConclusion(ctx, todoNow(s, todo.ID), conclusionInput{Outcome: outcomeDecide, Reason: "要不要发布", Recommend: "发布"})
+	s.askConclusion(ctx, todoNow(s, todo.ID), conclusionInput{Outcome: acceptance.OutcomeDecide, Reason: "要不要发布", Recommend: "发布"})
 	failSupervisionIf(t, askOf(s, todo.ID) == nil, "the conclusion ask was not kept")
 	if _, ok := s.digestEntry(ctx, g, ""); ok {
 		t.Fatal("the stale card-less entry rendered after an owner card appeared")
@@ -497,9 +499,7 @@ func TestReviewCardlessWaitHoldsWhenAcceptBookUnreadable(t *testing.T) {
 	s.stopSuperviseTimers()
 	// Drop the copy the first snapshot cached, so the next acceptance-book read fails rather than report an empty map.
 	st.fail.Store(true)
-	s.accept.mu.Lock()
-	s.accept.loaded = false
-	s.accept.mu.Unlock()
+	rereadAsks(s)
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Hour))
 	failSupervisionIf(t, slices.Contains(pendingKinds(s, todo.ID), sigCardlessWait), "the hand-back fired while the acceptance book was unreadable")
 	failSupervisionIf(t, todoNow(s, todo.ID).Supervision.CardlessToldAt != nil, "the round marker was stamped while the acceptance book was unreadable")
@@ -527,17 +527,13 @@ func TestCardlessDigestRetriesWhenAcceptBookUnreadable(t *testing.T) {
 		t.Fatal("the card-less entry did not render while the book was readable and card-less")
 	}
 	st.fail.Store(true)
-	s.accept.mu.Lock()
-	s.accept.loaded = false
-	s.accept.mu.Unlock()
+	rereadAsks(s)
 	failSupervisionIf(t, !s.cardlessDigestShouldRetry(g), "an unreadable acceptance book should mark the card-less entry for delivery retry")
 	if _, ok, deferRetry := s.digestEntryChecked(ctx, g, ""); ok || !deferRetry {
 		t.Fatalf("unreadable book: got ok=%v deferRetry=%v, want ok=false deferRetry=true", ok, deferRetry)
 	}
 	st.fail.Store(false)
-	s.accept.mu.Lock()
-	s.accept.loaded = false
-	s.accept.mu.Unlock()
+	rereadAsks(s)
 	failSupervisionIf(t, s.cardlessDigestShouldRetry(g), "a readable acceptance book must not mark the entry for retry")
 	if _, ok := s.digestEntry(ctx, g, ""); !ok {
 		t.Fatal("the card-less entry did not render after the acceptance book recovered")
@@ -552,7 +548,7 @@ type acceptReadFailStore struct {
 }
 
 func (s *acceptReadFailStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == acceptanceKey && s.fail.Load() {
+	if key == acceptancetest.Key && s.fail.Load() {
 		return false, errors.New("synthetic acceptance store outage")
 	}
 	return s.Store.Setting(ctx, key, out)

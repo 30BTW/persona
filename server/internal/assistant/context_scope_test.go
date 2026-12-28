@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -46,16 +48,12 @@ func scopeFixture(t *testing.T) (*Service, *fakeHub) {
 		Supervision: &Supervision{Supervisor: "lead"}})
 	putTodo(s, Todo{ID: "todo_lead_watch", Title: "leader supervises", Origin: "main", CreatedAt: old, UpdatedAt: old,
 		Supervision: &Supervision{Supervisor: "lead"}})
-	b := &s.accept
-	b.mu.Lock()
-	if !s.loadAcceptLocked(context.Background()) {
-		b.mu.Unlock()
+	if !s.accept.Ready(context.Background()) {
 		t.Fatal("acceptance book not loaded")
 	}
 	for i, id := range []string{"todo_other_00", "todo_side_open", "todo_other_01"} {
-		b.asks[id] = &acceptAsk{Changed: "changed " + id, AskedAt: now.Add(time.Duration(i-10) * time.Hour)}
+		acceptancetest.Put(s.accept, id, acceptance.Ask{Changed: "changed " + id, AskedAt: now.Add(time.Duration(i-10) * time.Hour)})
 	}
-	b.mu.Unlock()
 	return s, f
 }
 

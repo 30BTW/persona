@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -25,7 +27,7 @@ func TestTaskWorkspaceDecisionFencesPostgres(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	old := now.Add(-time.Minute)
 	options := []DecisionOption{{Label: "Stage the rollout"}, {Label: "Wait"}}
-	asks := make(map[string]acceptAsk)
+	asks := make(map[string]acceptance.Ask)
 	for _, id := range []string{first, second, personal} {
 		row := db.TodoRow{ID: id, Title: id, Project: "release", CreatedAt: old, UpdatedAt: now}
 		var supervisor string
@@ -44,10 +46,10 @@ func TestTaskWorkspaceDecisionFencesPostgres(t *testing.T) {
 		mustDo(t, st.PutTodoSupervision(ctx, db.TodoSupervisionRow{
 			TodoID: id, Supervisor: supervisor, State: reviewNeedsUser, Reviews: reviews, UpdatedAt: now,
 		}))
-		asks[id] = acceptAsk{AskedAt: now, Conclusion: true, Outcome: outcomeDecide, NoCard: true,
+		asks[id] = acceptance.Ask{AskedAt: now, Conclusion: true, Outcome: acceptance.OutcomeDecide, NoCard: true,
 			Reason: "When should we ship?", Options: options, Recommend: options[0].Label}
 	}
-	mustDo(t, st.PutSetting(ctx, acceptanceKey, asks))
+	mustDo(t, st.PutSetting(ctx, acceptancetest.Key, asks))
 	e := taskWorkspaceEnv(t, st)
 	t.Cleanup(e.s.stopQuietTimers)
 	e.f.setSessions("box", proto.Session{MachineID: "box", SessionID: first, Status: proto.StatusIdle},

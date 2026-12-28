@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	"github.com/nwverse/persona/server/internal/assistant/todo/visual"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -110,7 +111,7 @@ func (s *Service) todoDecisionRoutes() {
 			return
 		}
 		// This legacy manual route has no trusted card options. Never accept a scope from the request.
-		if findingDropCard(row.Question, nil) && ownerFindingDropRequest(r) &&
+		if acceptance.IsFindingDrop(row.Question, nil) && ownerFindingDropRequest(r) &&
 			row.Source == db.DecisionManual && row.SourceMachine == "" && row.Choice == "Drop" {
 			// A model can relay an answer and write a manual decision, but this
 			// provenance is minted only for a direct owner-app decision.

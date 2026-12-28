@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -99,19 +100,19 @@ func (p workspaceGovernancePort) AnswerDecision(ctx context.Context, in modapi.W
 	}
 	status := batchDecisionErrStatus(err)
 	var code assistantwire.WorkspaceDecisionErrorCode
-	if status == http.StatusConflict && (errors.Is(err, errAskStale) || errors.Is(err, db.ErrTodoCompleted)) {
+	if status == http.StatusConflict && (errors.Is(err, acceptance.ErrRoundOver) || errors.Is(err, db.ErrTodoCompleted)) {
 		code = assistantwire.WorkspaceDecisionAskStale
 	}
 	return reject(status, code, err)
 }
 
-func (p workspaceGovernancePort) workspaceDecisionStillPending(ctx context.Context, t Todo, _ *acceptAsk, _ batchDecisionItem) error {
+func (p workspaceGovernancePort) workspaceDecisionStillPending(ctx context.Context, t Todo, _ *acceptance.Ask, _ batchDecisionItem) error {
 	if !workspaceHasTaskWork(t, false) && len(p.s.loadOpenTodoRepositories(ctx, []string{t.ID})[t.ID]) == 0 {
 		return db.ErrTodoNotFound
 	}
-	dismissed, err := p.s.decisionDismissed(ctx, t)
+	dismissed, err := p.s.dismissals.Dismissed(ctx, t.ID, currentDecisionReview(t))
 	if dismissed {
-		return errAskStale
+		return acceptance.ErrRoundOver
 	}
 	return err
 }

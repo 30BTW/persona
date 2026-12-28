@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -32,7 +34,7 @@ func findingHTTP(s *Service, method, path, body string) *httptest.ResponseRecord
 	return rec
 }
 
-func findingHTTPPass(s *Service, id string, ask *acceptAsk) *httptest.ResponseRecorder {
+func findingHTTPPass(s *Service, id string, ask *acceptance.Ask) *httptest.ResponseRecorder {
 	return findingHTTP(s, http.MethodPost, "/api/v1/todos/"+id+"/accept", `{"asked_at":"`+ask.AskedAt.UTC().Format(timeKeyLayout)+`"}`)
 }
 
@@ -616,7 +618,7 @@ func TestInvestigationAcceptanceRequiresFindingDecisionDestination(t *testing.T)
 		t.Fatalf("owner could not verify investigation: %+v %v", got, err)
 	}
 	child := todoNow(s, decision.ID)
-	if ask, ok := s.askCopy(decision.ID); !ok || !decisionOpen(&ask, child) {
+	if ask, ok := s.accept.Ask(decision.ID); !ok || !ask.Open(taskFacts(child)) {
 		t.Fatal("accepting the investigation retired the separate decision")
 	}
 }
@@ -640,9 +642,7 @@ func TestInvestigationFindingsResumedOwnerPassStillChecksFindings(t *testing.T) 
 				t.Fatal("no verification request")
 			}
 			now := time.Now().UTC()
-			s.accept.mu.Lock()
-			s.accept.asks[todo.ID].AcceptedAt = now
-			s.accept.mu.Unlock()
+			acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AcceptedAt = now })
 			s.todos.mu.Lock()
 			s.todos.todos[todo.ID].DoneAt = &now
 			s.todos.todos[todo.ID].Supervision.State = tc.state
@@ -944,7 +944,7 @@ func TestInvestigationFindingsOwnerDropRequiresOwnerAppIdentity(t *testing.T) {
 func TestInvestigationFindingsClosedFollowUpAllowsOwnerPassAndSupervisorAccept(t *testing.T) {
 	ctx := context.Background()
 
-	setupInvestigationWithFollowUp := func(t *testing.T, finding investigationFinding) (*Service, Todo, Todo, *investigationFindings, *acceptAsk) {
+	setupInvestigationWithFollowUp := func(t *testing.T, finding investigationFinding) (*Service, Todo, Todo, *investigationFindings, *acceptance.Ask) {
 		t.Helper()
 		s, todo := findingTask(t, todoTestDB(t))
 		r := reportFindings(t, s, todo, []investigationFinding{finding})
@@ -1201,7 +1201,7 @@ func TestInvestigationConfirmedStaleDeadWorkerUnblocksPassCloseDeleteAndFailsClo
 		f          *fakeHub
 		primary    Todo
 		followUpID string
-		ask        *acceptAsk
+		ask        *acceptance.Ask
 	}
 
 	mustNoErr := func(t *testing.T, err error) {
@@ -1276,7 +1276,7 @@ func TestInvestigationConfirmedStaleDeadWorkerUnblocksPassCloseDeleteAndFailsClo
 		return findingHTTP(s, http.MethodDelete, "/api/v1/todos/"+id, "")
 	}
 
-	assertAllBlocked := func(t *testing.T, s *Service, id string, ask *acceptAsk, label string) {
+	assertAllBlocked := func(t *testing.T, s *Service, id string, ask *acceptance.Ask, label string) {
 		t.Helper()
 		if rec := httpPass(s, id, ask); rec.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("Pass %s = %d %s, want 422", label, rec.Code, rec.Body.String())
@@ -1571,14 +1571,12 @@ func TestInvestigationConfirmedStaleDeadWorkerUnblocksPassCloseDeleteAndFailsClo
 		assertAllBlocked(t, s, primary.ID, ask, "with unanswered needs_user child")
 
 		// Once the child decision is durably answered -> Pass succeeds!
-		childAsk, ok := s.askCopy(decisionTodo.ID)
+		childAsk, ok := s.accept.Ask(decisionTodo.ID)
 		if !ok {
 			t.Fatal("missing child decision ask")
 		}
 		answeredAt := childAsk.AskedAt.Add(time.Second)
-		s.accept.mu.Lock()
-		s.accept.asks[decisionTodo.ID].AcceptedAt = answeredAt
-		s.accept.mu.Unlock()
+		acceptancetest.Edit(s.accept, decisionTodo.ID, func(a *acceptance.Ask) { a.AcceptedAt = answeredAt })
 		if _, err := store.InsertTodoDecision(ctx, db.TodoDecisionRow{
 			ID: "dec_child_answered", TodoID: decisionTodo.ID,
 			Question: findingA.Next, Choice: "Proceed", Reason: "Owner approved.",
@@ -1844,7 +1842,7 @@ func TestMainFindingsTakeoverForUnavailableParentSupervisor(t *testing.T) {
 			case "missing_side_session":
 				f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}, proto.Session{SessionID: "side2", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 			}
-			if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": child.ID, "verdict": reviewAccepted, "outcome": outcomeCannot, "note": "Blocked"}); err == nil || !strings.Contains(err.Error(), "Complete or reassign the investigation finding") {
+			if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": child.ID, "verdict": reviewAccepted, "outcome": acceptance.OutcomeCannot, "note": "Blocked"}); err == nil || !strings.Contains(err.Error(), "Complete or reassign the investigation finding") {
 				t.Fatalf("expected follow-up close deadlock, got %v", err)
 			}
 			_, err := reviewFindingsAs(t, s, "side2", parent.ID, findingDisposition{ID: investigateLogs.ID, FollowUp: reassigned.ID})
@@ -1859,7 +1857,7 @@ func TestMainFindingsTakeoverForUnavailableParentSupervisor(t *testing.T) {
 			}
 			_, err = reviewFindingsAs(t, s, "conv1", parent.ID, findingDisposition{ID: investigateLogs.ID, FollowUp: reassigned.ID})
 			must(t, err)
-			_, err = runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": child.ID, "verdict": reviewAccepted, "outcome": outcomeCannot, "note": "Reassigned"})
+			_, err = runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": child.ID, "verdict": reviewAccepted, "outcome": acceptance.OutcomeCannot, "note": "Reassigned"})
 			must(t, err)
 			if todoNow(s, child.ID).DoneAt == nil {
 				t.Fatal("child follow-up did not close")
@@ -1914,7 +1912,7 @@ func TestMainFindingsTakeoverForUnavailableParentSupervisor(t *testing.T) {
 		if got, ok := s.session(ctx, "server", "dir1"); !ok || got.LogicalPlaceholder || !got.Assistant {
 			t.Fatalf("session.get = (%+v, %v), want JSON-stripped placeholder row", got, ok)
 		}
-		if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": child.ID, "verdict": reviewAccepted, "outcome": outcomeCannot, "note": "Blocked"}); err == nil || !strings.Contains(err.Error(), "Complete or reassign the investigation finding") {
+		if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": child.ID, "verdict": reviewAccepted, "outcome": acceptance.OutcomeCannot, "note": "Blocked"}); err == nil || !strings.Contains(err.Error(), "Complete or reassign the investigation finding") {
 			t.Fatalf("expected follow-up close deadlock, got %v", err)
 		}
 		_, err := reviewFindingsAs(t, s, "side2", parent.ID, findingDisposition{ID: investigateLogs.ID, FollowUp: reassigned.ID})
@@ -1923,7 +1921,7 @@ func TestMainFindingsTakeoverForUnavailableParentSupervisor(t *testing.T) {
 		assertNotHandedOut(t, err, "main executed non-findings verdict on logical placeholder parent")
 		_, err = reviewFindingsAs(t, s, "conv1", parent.ID, findingDisposition{ID: investigateLogs.ID, FollowUp: reassigned.ID})
 		must(t, err)
-		_, err = runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": child.ID, "verdict": reviewAccepted, "outcome": outcomeCannot, "note": "Reassigned"})
+		_, err = runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": child.ID, "verdict": reviewAccepted, "outcome": acceptance.OutcomeCannot, "note": "Reassigned"})
 		must(t, err)
 		if todoNow(s, child.ID).DoneAt == nil {
 			t.Fatal("child follow-up did not close after main logical-placeholder takeover")

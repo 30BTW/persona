@@ -141,7 +141,7 @@ func WithRound(ctx context.Context, round string) context.Context {
 type scheduledCheckKey struct{}
 
 // WithScheduledCheck marks the progress check a decision came from. raiseScheduledTodo raises its decision through
-// task_review, whose conclusion keeps the schedule's ID on the ask (acceptAsk.Check), so the owner's answer goes to
+// task_review, whose conclusion keeps the schedule's ID on the ask (acceptance.Ask.Check), so the owner's answer goes to
 // the supervisor (checkDecided).
 func WithScheduledCheck(ctx context.Context, schedule, streak string) context.Context {
 	return context.WithValue(WithRound(ctx, streak), scheduledCheckKey{}, schedule)

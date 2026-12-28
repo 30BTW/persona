@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -58,7 +59,7 @@ func TestCardLinksReviewPropagation(t *testing.T) {
 				}
 				// Reload the JSON persistence shape, including the durable review used for recovery.
 				raw, _ := json.Marshal(a)
-				var restored acceptAsk
+				var restored acceptance.Ask
 				_ = json.Unmarshal(raw, &restored)
 				if !reflect.DeepEqual(restored.Links, want) {
 					t.Fatalf("persistence lost links: %s", raw)

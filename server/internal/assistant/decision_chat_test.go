@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -27,7 +29,7 @@ func TestDecisionChatAnswerSettlesOnlyItsOriginalRound(t *testing.T) {
 	if _, err := s.changeDecisionDismissal(context.Background(), todo.ID, review.ReviewAt, "", false); err != nil {
 		t.Fatal(err)
 	}
-	before := s.reviewDismissals.byTodo[todo.ID]
+	before := acceptancetest.StoredDismissal(t, s.store(), todo.ID)
 	asked := askOf(s, todo.ID).AskedAt
 	// A cached Web tab can answer immediately after the service restarts, before it lists to-dos again.
 	s = newServiceOn(t, f, database)
@@ -50,10 +52,10 @@ func TestDecisionChatAnswerSettlesOnlyItsOriginalRound(t *testing.T) {
 		t.Fatal("a stale round sent an answer or removed the card")
 	}
 	// Load the dismissal book as a restarted service would, even if the stale answer never needed it.
-	if _, err := s.decisionDismissed(context.Background(), todoNow(s, todo.ID)); err != nil {
+	if _, err := s.dismissals.Dismissed(context.Background(), todo.ID, review); err != nil {
 		t.Fatal(err)
 	}
-	assertAnswerDismissal(t, s, database, todo.ID, before)
+	assertAnswerDismissal(t, s, todo.ID, before)
 	if w := reply(asked.Format(timeKeyLayout)); w.Code != http.StatusOK {
 		t.Fatalf("chat answer: %d %s", w.Code, w.Body.String())
 	}
@@ -70,7 +72,7 @@ func TestDecisionChatAnswerSettlesOnlyItsOriginalRound(t *testing.T) {
 		t.Fatal("the answer was not delivered exactly once")
 	}
 	before.Undone = true
-	assertAnswerDismissal(t, s, database, todo.ID, before)
+	assertAnswerDismissal(t, s, todo.ID, before)
 	if w := reply(asked.Format(timeKeyLayout)); w.Code != http.StatusConflict || len(sentToAgent(f)) != sent+1 {
 		t.Fatalf("a replay answered twice: %d", w.Code)
 	}
@@ -103,7 +105,7 @@ func TestDecisionChatFailedDeliveryKeepsTheCard(t *testing.T) {
 	if _, err := s.changeDecisionDismissal(context.Background(), todo.ID, review.ReviewAt, "", false); err != nil {
 		t.Fatal(err)
 	}
-	before := s.reviewDismissals.byTodo[todo.ID]
+	before := acceptancetest.StoredDismissal(t, s.store(), todo.ID)
 	f.mu.Lock()
 	f.failSend = errors.New("test delivery refused")
 	f.mu.Unlock()
@@ -117,7 +119,7 @@ func TestDecisionChatFailedDeliveryKeepsTheCard(t *testing.T) {
 		t.Fatalf("recorded answer did not settle the round: %+v, %v", rows, err)
 	}
 	before.Undone = true // the completed answer clears the temporary dismissal, persisted with the round
-	assertAnswerDismissal(t, s, database, todo.ID, before)
+	assertAnswerDismissal(t, s, todo.ID, before)
 }
 
 func TestDecisionChatEndedAskKeepsDismissal(t *testing.T) {
@@ -133,12 +135,10 @@ func TestDecisionChatEndedAskKeepsDismissal(t *testing.T) {
 			if _, err := s.changeDecisionDismissal(context.Background(), todo.ID, review.ReviewAt, "", false); err != nil {
 				t.Fatal(err)
 			}
-			before := s.reviewDismissals.byTodo[todo.ID]
+			before := acceptancetest.StoredDismissal(t, s.store(), todo.ID)
 			asked := askOf(s, todo.ID).AskedAt
 			if kind == "accepted" {
-				s.accept.mu.Lock()
-				s.accept.asks[todo.ID].AcceptedAt = time.Now()
-				s.accept.mu.Unlock()
+				acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AcceptedAt = time.Now() })
 			} else {
 				s.todos.mu.Lock()
 				switch kind {
@@ -158,7 +158,7 @@ func TestDecisionChatEndedAskKeepsDismissal(t *testing.T) {
 			if err == nil || err.Error() != i18n.Err("assistant-feishu_cards.already_handled").Error() {
 				t.Fatalf("ended ask: %v", err)
 			}
-			assertAnswerDismissal(t, s, database, todo.ID, before)
+			assertAnswerDismissal(t, s, todo.ID, before)
 			if len(sentToAgent(f)) != sent {
 				t.Fatal("ended ask delivered an answer")
 			}
@@ -177,7 +177,7 @@ func TestDecisionChatCheckedRoutingKeepsDismissal(t *testing.T) {
 	if _, err := s.changeDecisionDismissal(context.Background(), todo.ID, review.ReviewAt, "", false); err != nil {
 		t.Fatal(err)
 	}
-	before := s.reviewDismissals.byTodo[todo.ID]
+	before := acceptancetest.StoredDismissal(t, s.store(), todo.ID)
 	asked := askOf(s, todo.ID).AskedAt
 	f.mu.Lock()
 	f.afterList = map[string]func(){todo.Agents[0].MachineID: func() {
@@ -193,7 +193,7 @@ func TestDecisionChatCheckedRoutingKeepsDismissal(t *testing.T) {
 	if _, _, err := s.routeDecisionAnswer(ctx, "conv1", todo.ID, asked.Format(timeKeyLayout), "Use the alternative."); !errors.Is(err, db.ErrTodoCompleted) {
 		t.Fatalf("checked routing: %v", err)
 	}
-	assertAnswerDismissal(t, s, database, todo.ID, before)
+	assertAnswerDismissal(t, s, todo.ID, before)
 	if len(sentToAgent(f)) != sent {
 		t.Fatal("checked routing sent a stale answer")
 	}

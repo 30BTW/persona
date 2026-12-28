@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -222,19 +223,19 @@ func (s *Service) stampCardlessClaimLocked(ctx context.Context, g superviseSigna
 	return v, err
 }
 
-func cardlessPendingAsk(t Todo, a acceptAsk, ok bool) bool {
-	return ok && !acceptAskStale(&a, t) && a.AcceptedAt.IsZero()
+func cardlessPendingAsk(t Todo, a acceptance.Ask, ok bool) bool {
+	return ok && !a.Stale(taskFacts(t)) && a.AcceptedAt.IsZero()
 }
 
 func (s *Service) cardlessAskStops(t Todo, readableRequired bool) (stops, retry bool) {
 	if readableRequired {
-		a, readable, ok := s.askCopyReadable(t.ID)
+		a, readable, ok := s.accept.Read(t.ID)
 		if !readable {
 			return false, true
 		}
 		return cardlessPendingAsk(t, a, ok), false
 	}
-	a, ok := s.askCopy(t.ID)
+	a, ok := s.accept.Ask(t.ID)
 	return cardlessPendingAsk(t, a, ok), false
 }
 

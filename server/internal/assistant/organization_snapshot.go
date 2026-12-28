@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/organization"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -159,7 +160,7 @@ func (t orgTask) OwnerDecision() (string, time.Time, bool) {
 	if v != nil && v.state(t.t.Todo) == reviewNeedsUser && !ownerDecisionReturned(v) {
 		return "current_needs_user_review", v.UpdatedAt, true
 	}
-	if t.t.Ask != nil && (t.t.Ask.Outcome == outcomeDecide || len(t.t.Ask.Questions) > 0) {
+	if t.t.Ask != nil && (t.t.Ask.Outcome == acceptance.OutcomeDecide || len(t.t.Ask.Questions) > 0) {
 		return "open_acceptance_decision", t.t.Ask.AskedAt, true
 	}
 	return "", time.Time{}, false
@@ -218,7 +219,7 @@ func (a orgAcceptance) Machine() string    { return a.round.machine }
 func (a orgAcceptance) Session() string    { return a.round.session }
 func (a orgAcceptance) AskedAt() time.Time { return a.round.ask.AskedAt }
 func (a orgAcceptance) P0() bool {
-	return decideAsk(&a.round.ask) && decisionPushLevel(a.round.ask.WhyOwner) == "P0"
+	return a.round.ask.IsDecision() && decisionPushLevel(a.round.ask.WhyOwner) == "P0"
 }
 
 type orgHost struct {
@@ -365,9 +366,7 @@ func (h *orgHost) ListInteractions() ([]proto.Interaction, error) {
 }
 func (h *orgHost) Admission() (assistantwire.AdmissionSettings, map[string]int, map[string]int, bool) {
 	cfg := h.s.admissionSettings(h.ctx)
-	h.s.accept.mu.Lock()
-	loaded := h.s.accept.loaded
-	h.s.accept.mu.Unlock()
+	loaded := h.s.accept.Loaded()
 	h.s.admission.mu.Lock()
 	defer h.s.admission.mu.Unlock()
 	machines := make(map[string]int, len(h.s.admission.machineClaims))

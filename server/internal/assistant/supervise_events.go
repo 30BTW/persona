@@ -367,7 +367,7 @@ func (s *Service) noteOwnerWait(ctx context.Context, t Todo, work time.Time, rea
 		// otherwise a late judgment can recreate Waits after acceptance and then be closed with that wait still live.
 		closed = current.DoneAt != nil || reviewClosedSince(current.Supervision, work)
 		keepAutoHold = ok && e.State == turnDone && e.Work.Equal(work) && current.automaticReviewFollowsTurn(e.RecoveredEndAt, work)
-		return !closed && (current.Supervision.state(current) != reviewNeedsUser || !s.currentDecisionCardPending(current))
+		return !closed && (current.Supervision.state(current) != reviewNeedsUser || !s.accept.DecisionPending(current.ID, taskFacts(current)))
 	}, func(v *Supervision) bool {
 		if v.State == reviewUserCheck || v.Waits != nil && v.Waits.Work.Equal(work) && v.ResumedAt == nil {
 			untold = v.State != reviewUserCheck && ok && e.State == turnDone && e.Work.Equal(work) && !e.Signal.matches(g) // a manager stopped right after saving it

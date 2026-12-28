@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -22,7 +23,7 @@ func TestLegacyCheckDecisionDeliveryCard(t *testing.T) {
 			t.Run(string(lang)+"/"+tc.name, func(t *testing.T) {
 				s, _, st := modelService(t)
 				ctx := context.Background()
-				// Use the old JSON shape, rather than serializing today's acceptAsk with an accidentally supplied default.
+				// Use the old JSON shape, rather than serializing today's acceptance.Ask with an accidentally supplied default.
 				raw := map[string]any{"conclusion": true, "outcome": "decide", "check": "scheduled-check",
 					"asked_at": "2026-11-01T09:00:00Z", "accepted_at": "2026-11-01T09:01:00Z", "chosen": tc.chosen,
 					"options": []map[string]string{{"label": "Continue"}, {"label": "Pause"}}}
@@ -32,10 +33,10 @@ func TestLegacyCheckDecisionDeliveryCard(t *testing.T) {
 				if tc.delivery != "" {
 					raw["text_delivery"] = tc.delivery
 				}
-				if err := st.PutSetting(ctx, acceptanceKey, map[string]any{"todo_legacy": raw}); err != nil {
+				if err := st.PutSetting(ctx, acceptancetest.Key, map[string]any{"todo_legacy": raw}); err != nil {
 					t.Fatal(err)
 				}
-				a, ok := s.askCopy("todo_legacy")
+				a, ok := s.accept.Ask("todo_legacy")
 				if !ok {
 					t.Fatal("legacy acceptance record was lost")
 				}

@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/devicelist"
@@ -331,7 +333,7 @@ func (h larkHost) AcceptAction(ctx context.Context, a *botcard.CardAction) (stri
 	l, id, card := s.botLang(ctx), a.Str("id"), a.Context.MessageID
 	var result acceptResult
 	var err error
-	ask, hasAsk := s.askCopy(id)
+	ask, hasAsk := s.accept.Ask(id)
 	// Carry the card's round through the action lock so a later replacement cannot inherit this press.
 	cardRound := ""
 	if hasAsk {
@@ -362,7 +364,7 @@ func (h larkHost) AcceptAction(ctx context.Context, a *botcard.CardAction) (stri
 	} else {
 		result, err = s.acceptTry(ownerPassContext(s, answerCtx, id, card, ""), id, card)
 	}
-	if errors.Is(err, errAcceptStore) { // the asks could not be read or saved: not accepted, the button works again
+	if errors.Is(err, acceptance.ErrStore) { // the asks could not be read or saved: not accepted, the button works again
 		return "error", i18n.T(l, "http-status.unavailable")
 	}
 	if note := inDoubtNote(l, err); note != "" { // it may be with the agent already: look before pressing again
@@ -379,13 +381,13 @@ func (h larkHost) AcceptAction(ctx context.Context, a *botcard.CardAction) (stri
 		return "success", i18n.T(l, "assistant-reports.accept_decided_not_sent", i18n.Args{"error": why})
 	}
 	if result.supervisorHandled {
-		if cur, ok := s.askCopy(id); ok {
+		if cur, ok := s.accept.Ask(id); ok {
 			ask = cur
 		}
 		return "success", acceptedNote(l, &ask)
 	}
 	if result.taken {
-		if cur, ok := s.askCopy(id); ok && cur.Answer != nil {
+		if cur, ok := s.accept.Ask(id); ok && cur.Answer != nil {
 			ask = cur
 		}
 		return "success", acceptedNote(l, &ask) // "verified", "got it", or the recommendation taken (conclusion.go)

@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -1130,7 +1131,7 @@ func (s *Service) cardlessDigestShouldRetry(g superviseSignal) bool {
 	if !known || told == nil {
 		return false // the marker is not committed yet; completeCardlessClaim owns that step
 	}
-	_, readable, _ := s.askCopyReadable(t.ID)
+	_, readable, _ := s.accept.Read(t.ID)
 	return !readable
 }
 
@@ -1293,7 +1294,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		v.Progress != nil && v.Progress.At.After(park.At)) {
 		return prompts.SuperviseEntry{}, false, false
 	}
-	var replyAsk acceptAsk
+	var replyAsk acceptance.Ask
 	var draft *TodoPRStatus
 	if g.Kind == sigReport && strings.HasPrefix(g.Key, "promise:") && !s.outboundSignalHolds(ctx, g) {
 		return prompts.SuperviseEntry{}, false, false
@@ -1352,15 +1353,15 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false, false
 		}
 	case sigDecisionReply:
-		a, ok := s.askCopy(t.ID)
-		if !ok || a.AgentReply == nil || !triedQueued && !g.queuedCopy && !a.AgentReply.ToldAt.IsZero() || agentDecisionReplyKey(a) != g.Key || acceptAskStale(&a, t) {
+		a, ok := s.accept.Ask(t.ID)
+		if !ok || a.AgentReply == nil || !triedQueued && !g.queuedCopy && !a.AgentReply.ToldAt.IsZero() || a.ReplyKey() != g.Key || a.Stale(taskFacts(t)) {
 			return prompts.SuperviseEntry{}, false, false
 		}
 		if a.AgentReply.Handled {
 			if r := triageLatestReview(v); st != reviewPending || r == nil || r.At.After(a.AskedAt) {
 				return prompts.SuperviseEntry{}, false, false
 			}
-		} else if !a.AcceptedAt.IsZero() || acceptAskEnded(&a, t) {
+		} else if !a.AcceptedAt.IsZero() || a.Ended(taskFacts(t), "") {
 			return prompts.SuperviseEntry{}, false, false
 		}
 		replyAsk = a
@@ -1423,8 +1424,8 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		if len(g.Cards) != 0 || st != reviewNeedsUser || ownerDecisionReturned(v) {
 			return prompts.SuperviseEntry{}, false, false
 		}
-		a, readable, found := s.askCopyReadable(t.ID)
-		pending := found && decisionOpen(&a, t) && a.AgentReply == nil && a.RecheckAt.IsZero()
+		a, readable, found := s.accept.Read(t.ID)
+		pending := found && a.Open(taskFacts(t)) && a.AgentReply == nil && a.RecheckAt.IsZero()
 		decision := supervisequeue.NewDecision(a.AskedAt, pending, a.MessageID, a.ForBriefing)
 		if !readable || !decision.NeedsMain(g.DecisionAskedAt, g.At, g.Held) {
 			return prompts.SuperviseEntry{}, false, !readable
@@ -1560,7 +1561,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		// Re-run the conditions that made the signal valid against current data: a card or active worker can have
 		// appeared while the entry waited in a queued/batched digest, in which case the "no card" claim is stale and
 		// must not be rendered (#12648 semantic review).
-		if a, ok := s.askCopy(t.ID); ok && !acceptAskStale(&a, t) && a.AcceptedAt.IsZero() {
+		if a, ok := s.accept.Ask(t.ID); ok && !a.Stale(taskFacts(t)) && a.AcceptedAt.IsZero() {
 			return prompts.SuperviseEntry{}, false, false // an owner answer now stands
 		}
 		// taskAgents, like taskAgentsIn, omits a machine whose session list cannot be read; a machine that went
@@ -1575,7 +1576,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false, false // reviewed, parked, delivered or held anew meanwhile
 		}
 	case sigRecheck:
-		if a, ok := s.askCopy(t.ID); st != reviewNeedsUser || !ok || !a.AcceptedAt.IsZero() || a.AgentReply != nil ||
+		if a, ok := s.accept.Ask(t.ID); st != reviewNeedsUser || !ok || !a.AcceptedAt.IsZero() || a.AgentReply != nil ||
 			"recheck@"+a.AskedAt.UTC().Format(time.RFC3339Nano) != g.Key {
 			return prompts.SuperviseEntry{}, false, false // answered, or asked again, meanwhile
 		}

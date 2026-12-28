@@ -167,7 +167,7 @@ func TestOutboundPromiseEscalationAndExactTopicFulfillment(t *testing.T) {
 	if closed, err := s.reviewDoneTodo(ctx, task.ID, "Accepted", true); closed || err == nil {
 		t.Fatal("supervisor acceptance silently retired an unfulfilled outward promise")
 	}
-	if ask, ok := s.askCopy(task.ID); !ok || ask.Recommend == "" || len(ask.Options) != 2 {
+	if ask, ok := s.accept.Ask(task.ID); !ok || ask.Recommend == "" || len(ask.Options) != 2 {
 		t.Fatalf("Needs you has no answerable decision: %+v, exists=%v", ask, ok)
 	}
 	other := *r

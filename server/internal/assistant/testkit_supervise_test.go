@@ -18,6 +18,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -50,7 +52,7 @@ type conclusionFailStore struct {
 }
 
 func (s *conclusionFailStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == acceptanceKey && (s.unavailable.Load() || ctx.Err() != nil) {
+	if key == acceptancetest.Key && (s.unavailable.Load() || ctx.Err() != nil) {
 		return errors.New("synthetic acceptance store unavailable")
 	}
 	return s.Store.PutSetting(ctx, key, value)
@@ -96,17 +98,20 @@ func acceptService(t *testing.T, stores ...Store) (*Service, *fakeHub, func() []
 	return s, f, posts
 }
 
-// askOf is task id's "Please verify" ask as it is now (nil: none), read under the lock the hub's goroutines write it under.
-func askOf(s *Service, id string) *acceptAsk {
-	s.accept.mu.Lock()
-	defer s.accept.mu.Unlock()
-	a, ok := s.accept.asks[id]
-	if !ok {
+// askOf is a copy of task id's round, nil while there is none. A claim still going out reads as a round asked at no time.
+func askOf(s *Service, id string) *acceptance.Ask {
+	a, ok := s.accept.Ask(id)
+	if !ok && !s.accept.Concerns(context.Background(), id, time.Now(), acceptance.Task{}) {
 		return nil
 	}
-	cp := *a
-	cp.EvidenceDetail = stripFixtureBrief(cp.EvidenceDetail)
-	return &cp
+	a.EvidenceDetail = stripFixtureBrief(a.EvidenceDetail)
+	return &a
+}
+
+// rereadAsks has s read the acceptance book from its store again, as after a restart.
+func rereadAsks(s *Service) {
+	s.waitSpaceBackfillScan() // it publishes, and so reads the book
+	s.accept = newAcceptance(s)
 }
 
 const fixturePriorDecision, fixtureNewContext = "none in fixture", "new fixture context"
@@ -300,7 +305,7 @@ func judgeConcluded(t *testing.T, s *Service, todo string) {
 		t.Fatalf("close: %v %v", ok, err)
 	}
 	cur := todoNow(s, todo)
-	s.askConclusion(ctx, cur, conclusionInput{Outcome: outcomeCannot, Reason: "对方接口不对外开放", Link: "https://docs.example.com/api",
+	s.askConclusion(ctx, cur, conclusionInput{Outcome: acceptance.OutcomeCannot, Reason: "对方接口不对外开放", Link: "https://docs.example.com/api",
 		Verified: supervisorVerified(cur)})
 }
 func completeReviewChecks(todo Todo) []ReviewCheck {

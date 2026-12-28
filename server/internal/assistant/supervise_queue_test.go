@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -25,9 +27,7 @@ func TestQueuedLeaderDecisionFreshness(t *testing.T) {
 	stuck := superviseSignal{Todo: task.ID, Kind: sigLeaderStuck, To: "conv1", Key: "stuck"}
 	msg := digestRelayMsg([]superviseSignal{decision, stuck}, time.Now())
 	failSupervisionIf(t, s.queueRelay("conv1", msg) != 1, "decision did not enter the queue")
-	s.accept.mu.Lock()
-	s.accept.asks[task.ID].AcceptedAt = time.Now()
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, task.ID, func(a *acceptance.Ask) { a.AcceptedAt = time.Now() })
 	drainQueuedDigest(t, s, f)
 	failSupervisionIf(t, s.queuedFor("conv1") != 0, "completed decision still queued")
 	got := f.noticesTo("conv1")[before:]

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -111,8 +113,7 @@ func TestBoardOrdersByWaitAndSaysWhoAsked(t *testing.T) {
 	e.card("ix_short", "box", "ag1", "短的问题", 2*time.Minute)
 	e.card("ix_long", "server", "asm", "长的问题", 80*time.Minute)
 	e.card("ix_mid", "box", "ag2", "中的问题", 20*time.Minute)
-	e.s.accept.loaded = true
-	e.s.accept.asks = map[string]*acceptAsk{"todo_v": {MessageID: "om_v", AskedAt: e.clk.Now().Add(-72 * time.Hour), MachineID: "box", SessionID: "ag1"}}
+	acceptancetest.PutAll(e.s.accept, map[string]*acceptance.Ask{"todo_v": {MessageID: "om_v", AskedAt: e.clk.Now().Add(-72 * time.Hour), MachineID: "box", SessionID: "ag1"}})
 	e.s.todos.todos["todo_v"] = &Todo{ID: "todo_v", Title: "修登录崩溃"}
 	e.tasks("/tasks")
 	card := cardOf(e.posts[0])
@@ -403,11 +404,8 @@ func TestBoardFollowsPleaseVerify(t *testing.T) {
 	e.s.reports.mu.Lock()
 	e.s.reports.loaded, e.s.reports.stages = true, map[string]todoStage{"todo_v": {Stage: "verify"}, "todo_w": {Stage: "verify"}}
 	e.s.reports.mu.Unlock()
-	e.s.accept.mu.Lock()
-	e.s.loadAcceptLocked(ctx)
-	e.s.accept.asks["todo_v"] = &acceptAsk{MessageID: "om_v", Messages: []string{"om_v"}, AskedAt: e.clk.Now().Add(-time.Hour)}
-	e.s.accept.asks["todo_w"] = &acceptAsk{MessageID: "om_w", Messages: []string{"om_w"}, AskedAt: e.clk.Now().Add(-time.Hour)}
-	e.s.accept.mu.Unlock()
+	acceptancetest.Put(e.s.accept, "todo_v", acceptance.Ask{MessageID: "om_v", Messages: []string{"om_v"}, AskedAt: e.clk.Now().Add(-time.Hour)})
+	acceptancetest.Put(e.s.accept, "todo_w", acceptance.Ask{MessageID: "om_w", Messages: []string{"om_w"}, AskedAt: e.clk.Now().Add(-time.Hour)})
 	e.s.boardChanged() // what askAcceptance does once the card is out
 	e.clk.advance(boardSettle)
 	for _, want := range []string{"请验收：修登录崩溃", "请验收：改文案"} {

@@ -7,6 +7,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/a2ahop"
@@ -92,6 +101,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/suggestnext"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/swarmboard"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/todo/categories"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
@@ -125,14 +135,6 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/secretkey"
 	"golang.org/x/sync/singleflight"
-	"maps"
-	"net/http"
-	"slices"
-	"sort"
-	"strings"
-	"sync"
-	"sync/atomic"
-	"time"
 )
 
 // Options are what a Service runs with. OrcaChats is what the models ask of the computers' switches: the devices'.
@@ -514,8 +516,8 @@ type Service struct {
 	poolOwners        poolOwnerBook             // pool_owners.go: which execution pool started which work
 	placementSched    placementSchedulerBook    // placement_queue.go: pending_placement scheduler leases and fallback loop
 	adoptMu           sync.Mutex                // agent_control.go: one agent_supervise at a time
-	accept            acceptBook                // acceptance.go
-	decisionSends     decisionAnswerSendBook    // decision_answer_receipt.go
+	accept            *acceptance.Book          // the rounds the owner is asked to settle, and the outside decisions
+	decisionSends     agentdelivery.SendBook    // decision_answer_receipt.go
 	pushQuiet         quietSwitch               // push_quiet.go: the hub's low-distraction switch as last read
 	attention         attentionClock            // attention.go: the attention mode as last read, and its end
 	deploy            deployProbe               // deploy_check.go: is the work in the running hub
@@ -526,7 +528,7 @@ type Service struct {
 	upReports         supervisequeue.ReportRate // agent_control.go: report_to_supervisor
 	noteRate          supervisequeue.ReportRate // todo_decisions.go: todo_decision_add
 	topicFollowups    topicFollowupBook         // topic_followup.go: activity in already linked task topics
-	reviewDismissals  taskReviewDismissalBook   // task_review_dismissals.go
+	dismissals        *acceptance.Dismissals    // the reviews the owner hid or put off (task_review_dismissals.go)
 	supervisorSettles supervisorSettleBook      // decision_supervisor_reply.go: exact choices waiting for their send (#13041)
 	repoRootsMu       sync.Mutex                // pr_number_ref.go: one write of the repository roots at a time
 	// ownerVerifiesAll: every deployed task asks the owner to verify, not only the big ones (ownerVerifies; tests).
@@ -795,6 +797,8 @@ func New(o Options) *Service {
 	s.tasks.timings = o.TaskTimings
 	s.reports.delay, s.reports.retry = o.TaskTimings.ReportDelay, o.TaskTimings.ReportRetry
 	s.setStore(o.Store)
+	s.dismissals = newDismissals(s)
+	s.accept = newAcceptance(s)
 	s.writerLease.SetFence(o.WriterLeaseFence)
 	s.tasks.turns.judging.Observe(s.observeStoreWriteErr) // a supervision write the writer lease refused stops the manager
 	s.tasks.turns.judging.Bind(s.writerLease.Bind)        // task supervision's model, node and card calls end with the writer lease

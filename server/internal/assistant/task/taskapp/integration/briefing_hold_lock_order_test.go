@@ -18,7 +18,7 @@ import (
 )
 
 // holdAcceptanceWriteStore stops the first acceptance book write after it is armed until release. The manager holds
-// s.accept.mu across that write, as it does across every write of the book.
+// the book's lock across that write, as it does across every write of the book.
 type holdAcceptanceWriteStore struct {
 	*db.DB
 	armed   atomic.Bool
@@ -79,7 +79,7 @@ func createTodo(s *assistant.Service, title string) (id <-chan string, done <-ch
 	return ids, finished
 }
 
-// While the acceptance book is being written (s.accept.mu held), a to-do write that recounts the conversations' work
+// While the acceptance book is being written (its lock held), a to-do write that recounts the conversations' work
 // waits for the book's held decisions before it takes s.todos.mu, never under it, so another to-do write can still
 // take s.todos.mu: the order that keeps a write of the book that then takes s.todos.mu (an outside decision with an
 // action) from deadlocking against it (#39237). loadedTodoReport reads that work through the same withTodoWorkSource.

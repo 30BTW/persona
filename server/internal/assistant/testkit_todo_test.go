@@ -29,6 +29,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
@@ -461,13 +463,11 @@ func decisionAgentReplyService(t *testing.T) (*Service, *fakeHub, Todo) {
 // pastDeadline moves task id's decision deadline into the past, as if it had passed.
 func pastDeadline(t *testing.T, s *Service, id string) {
 	t.Helper()
-	s.accept.mu.Lock()
-	defer s.accept.mu.Unlock()
-	a := s.accept.asks[id]
+	a := askOf(s, id)
 	if a == nil || a.Deadline.IsZero() {
 		t.Fatalf("task %s has no decision with a deadline: %+v", id, a)
 	}
-	a.Deadline = time.Now().Add(-time.Minute)
+	acceptancetest.Edit(s.accept, id, func(a *acceptance.Ask) { a.Deadline = time.Now().Add(-time.Minute) })
 }
 
 const askDeadlineArgsJSON = `{"why_owner":"priority","prior_decision":"none","new_context":"new fixture context","deadline":"%s","reversible":%s,"questions":[{"question":"Merge the release PR now?","header":"Merge",` +
@@ -1758,12 +1758,9 @@ func batchPlansService(tb testing.TB, st *countingBatchPlanStore, omit ...string
 	askAt := at(2*batchPlansPieces + batchPlansPlain).Add(time.Minute)
 	s.todos.todos[askTodoID].Supervision = &Supervision{State: reviewNeedsUser, UpdatedAt: askAt}
 	s.todos.mu.Unlock()
-	s.accept.mu.Lock()
-	s.accept.loaded = true
-	s.accept.asks = map[string]*acceptAsk{askTodoID: {
-		Conclusion: true, Outcome: outcomeDecide, AskedAt: askAt, Reason: "Choose the rollout order", Recommend: "Use the first option",
-	}}
-	s.accept.mu.Unlock()
+	acceptancetest.PutAll(s.accept, map[string]*acceptance.Ask{askTodoID: {
+		Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: askAt, Reason: "Choose the rollout order", Recommend: "Use the first option",
+	}})
 	return s
 }
 
@@ -3913,7 +3910,7 @@ func waitingDecision() map[string]any {
 func acceptPutFails() *memOver {
 	m := &memOver{memStore: &memStore{}}
 	m.putSetting = func(ctx context.Context, key string, v any) error {
-		if key == acceptanceKey {
+		if key == acceptancetest.Key {
 			return errors.New("the store is away")
 		}
 		return m.memStore.PutSetting(ctx, key, v)

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -102,7 +104,7 @@ func (s *Service) currentRecheckDelivery(ctx context.Context, t Todo) (*reviewDe
 	return s.deliveryProof(ctx, t, brief.CompletionModeNow, revision, prs, issues)
 }
 
-func (s *Service) attestationForAnswer(ctx context.Context, t Todo, a *acceptAsk, label, id string) *assistantwire.TodoOwnerAttestation { // #33743
+func (s *Service) attestationForAnswer(ctx context.Context, t Todo, a *acceptance.Ask, label, id string) *assistantwire.TodoOwnerAttestation { // #33743
 	if a == nil || a.ByDefault {
 		return nil
 	}
@@ -119,7 +121,7 @@ func (s *Service) attestationForAnswer(ctx context.Context, t Todo, a *acceptAsk
 }
 
 func (s *Service) liftingAttestation(t Todo, p *reviewDelivery) *assistantwire.TodoOwnerAttestation {
-	a, ok := s.askCopy(t.ID)
+	a, ok := s.accept.Ask(t.ID)
 	if !ok || a.Answer == nil || a.Answer.Attestation == nil || p == nil || t.ReopenedAt != nil && a.Answer.Attestation.AttestedAt.Before(*t.ReopenedAt) {
 		return nil
 	}
@@ -130,7 +132,7 @@ func (s *Service) liftingAttestation(t Todo, p *reviewDelivery) *assistantwire.T
 	return nil
 }
 
-func (s *Service) finishAcceptanceAttestation(ctx context.Context, id string, askedAt time.Time, a *acceptAsk, receipt decisionAnswerReceipt) (acceptResult, error) {
+func (s *Service) finishAcceptanceAttestation(ctx context.Context, id string, askedAt time.Time, a *acceptance.Ask, receipt agentdelivery.DecisionAnswerReceipt) (acceptResult, error) {
 	receipt.Delivery = decisionAnswerNone
 	if err := s.updateDecisionAnswerDelivery(ctx, id, askedAt, receipt); err != nil {
 		return acceptResult{}, err

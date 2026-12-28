@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -163,7 +164,7 @@ func TestAcceptedNeedsTheTasksPRLive(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if tc.extra["outcome"] == outcomeCannot {
+			if tc.extra["outcome"] == acceptance.OutcomeCannot {
 				if _, err := acceptReview(s, todo.ID, map[string]any{"outcome": "cannot", "reason": "No access", "user_check": true}); err == nil || !strings.Contains(err.Error(), "user_check") {
 					t.Fatalf("cannot requested Pass: %v", err)
 				}
@@ -177,9 +178,9 @@ func TestAcceptedNeedsTheTasksPRLive(t *testing.T) {
 				if got.DoneAt == nil {
 					t.Fatalf("not closed: %s", res)
 				}
-				if tc.extra["outcome"] == outcomeCannot {
+				if tc.extra["outcome"] == acceptance.OutcomeCannot {
 					review := triageLatestReview(got.Supervision)
-					if _, ready, err := s.prerequisiteSatisfied(t.Context(), got, true, true); err != nil || ready || !review.Cannot || review.VerifiedDelivery != nil || review.DeliveryVerification != nil || !acceptAskStale(&acceptAsk{AskedAt: todo.CreatedAt}, got) {
+					if _, ready, err := s.prerequisiteSatisfied(t.Context(), got, true, true); err != nil || ready || !review.Cannot || review.VerifiedDelivery != nil || review.DeliveryVerification != nil || !(&acceptance.Ask{AskedAt: todo.CreatedAt}).Stale(taskFacts(got)) {
 						t.Fatalf("cannot counted as delivery: %+v, %v", review, err)
 					}
 				}

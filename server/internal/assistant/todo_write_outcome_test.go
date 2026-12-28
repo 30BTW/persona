@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -277,8 +279,8 @@ func TestWriteDeliveredReadsEachKind(t *testing.T) {
 		// A message that waited for a new Agent's start in doubt, and typed nothing itself (#11274).
 		{i18n.Err("assistant-tasks.route_waited_unconfirmed"), "none"},
 		{db.ErrTodoCompleted, "none"},
-		{errAcceptStore, "none"},
-		{fmt.Errorf("%w: %w", errAcceptStore, context.DeadlineExceeded), "none"}, // a save that timed out sent nothing
+		{acceptance.ErrStore, "none"},
+		{fmt.Errorf("%w: %w", acceptance.ErrStore, context.DeadlineExceeded), "none"}, // a save that timed out sent nothing
 	} {
 		if got := writeDelivered(c.err); got != c.want {
 			t.Errorf("%v: %s, want %s", c.err, got, c.want)
@@ -321,7 +323,7 @@ func TestConversationRouteAnswerRecordedSaysPendingOrRefused(t *testing.T) {
 				}
 			}
 			at, _ := time.Parse(timeKeyLayout, round)
-			if ref := decisionAnswerSendKey(todo.ID, at); c.want["delivered"] == "pending" && reply["delivery_ref"] != ref {
+			if ref := agentdelivery.SendKey(todo.ID, at); c.want["delivered"] == "pending" && reply["delivery_ref"] != ref {
 				t.Fatalf("delivery_ref %v, want %q", reply["delivery_ref"], ref)
 			}
 		})

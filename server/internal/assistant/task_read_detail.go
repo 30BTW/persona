@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -47,7 +48,7 @@ type taskDetailRow struct {
 	Brief          *TaskBrief                       `json:"brief,omitempty"`
 	Supervision    *Supervision                     `json:"supervision,omitempty"`
 	Ask            *todoAsk                         `json:"ask,omitempty"`
-	DecisionReview *decisionReview                  `json:"decision_review,omitempty"`
+	DecisionReview *projection.DecisionReview       `json:"decision_review,omitempty"`
 	DecisionLater  *assistantwire.TodoDecisionLater `json:"decision_later,omitempty"`
 	Delivery       *TodoDelivery                    `json:"delivery,omitempty"`
 	Check          *TodoCheck                       `json:"check,omitempty"`

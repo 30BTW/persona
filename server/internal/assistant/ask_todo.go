@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -138,7 +139,7 @@ func (s *Service) claimAskTodoChecked(ctx context.Context, id string, answered, 
 	// snapshotStale: the turn the answer starts must not read "still waiting for the user's call".
 	prev, claimed, err := askround.Claim(ctx, s, &s.askTodos, id, answered, inline, s.readTodoRun, s.snapshotStale, s.directionTreeSoon)
 	if errors.Is(err, askround.ErrUnreadable) {
-		return askTodo{}, false, errAcceptStore
+		return askTodo{}, false, acceptance.ErrStore
 	}
 	return prev, claimed, err
 }
@@ -330,7 +331,7 @@ type askerCloseHost struct{ s *Service }
 func (h askerCloseHost) LookupAskTodo(ctx context.Context, id string) (askround.AskTodo, bool, error) {
 	a, ok, err := askround.FindAskTodoRecordChecked(ctx, h.s, &h.s.askTodos, id)
 	if errors.Is(err, askround.ErrUnreadable) {
-		return askround.AskTodo{}, false, errAcceptStore
+		return askround.AskTodo{}, false, acceptance.ErrStore
 	}
 	return a, ok, err
 }

@@ -8,117 +8,39 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
-
-const (
-	taskDecisionLatersKey = "assistant.task_decision_laters"
-	decisionLaterDuration = 2 * time.Hour
-)
-
-var errDecisionLaterStale = i18n.ErrEnglish("assistant-tasks.decision_review_changed")
 
 func (row listedTodo) decisionHidden() bool {
 	return row.DecisionLater != nil || (row.DecisionReview != nil && row.DecisionReview.DismissalID != "")
 }
 
-// decisionLaterRound names the open ask itself when there is one. Older reviews may only have a note.
-func decisionLaterRound(row listedTodo) time.Time {
-	if r := row.DecisionReview; r != nil && r.DismissalID != "" {
-		return time.Time{}
-	}
-	if a := row.Ask; a != nil {
-		return a.AskedAt
-	}
-	if r := row.DecisionReview; r != nil {
-		return r.ReviewAt
-	}
-	return time.Time{}
-}
-
-// The review book's lock protects this manager's settings record. The store enforces its writer lease.
-func (s *Service) loadDecisionLatersLocked(ctx context.Context) error {
-	b := &s.reviewDismissals
-	if b.laterLoaded {
-		return nil
-	}
-	if st := s.store(); st != nil {
-		var rows map[string]assistantwire.TodoDecisionLater
-		if _, err := st.Setting(ctx, taskDecisionLatersKey, &rows); err != nil {
-			return errAcceptStore
-		}
-		b.laterByTodo = rows
-	}
-	b.laterLoaded = true
-	return nil
-}
-
-func (s *Service) changeDecisionLater(ctx context.Context, id string, in assistantwire.TodoDecisionLaterRequest, undo bool) (assistantwire.TodoDecisionLater, bool, error) {
-	var zero assistantwire.TodoDecisionLater
-	b := &s.reviewDismissals
-	b.actions.acquire(id)
-	defer b.actions.release(id)
+func (s *Service) changeDecisionLater(ctx context.Context, id string, in assistantwire.TodoDecisionLaterRequest, undo bool) (state assistantwire.TodoDecisionLater, changed bool, err error) {
+	turn := s.accept.BeginTurn(id)
+	defer turn.End()
 
 	todo, found, err := s.todo(ctx, id)
 	if err != nil {
-		return zero, false, errAcceptStore
+		return state, false, acceptance.ErrStore
 	}
 	if !found {
-		return zero, false, errDecisionLaterStale
+		return state, false, acceptance.ErrReviewChanged
 	}
-	if _, err := s.acceptAskLocked(id); err != nil {
-		return zero, false, err
+	if !s.accept.Ready(context.WithoutCancel(ctx)) {
+		return state, false, acceptance.ErrStore
 	}
-	row := []listedTodo{{Todo: todo}}
+	var asked time.Time
 	if a, exists := s.todoAsksInZone(ctx, s.location(ctx), map[string]bool{id: true})[id]; exists {
-		row[0].Ask = &a
+		asked = a.AskedAt
 	}
-	if err := s.listDecisionReviews(ctx, row); err != nil {
-		return zero, false, err
+	waiting, now := acceptance.NewWaiting(id, currentDecisionReview(todo), asked), s.todoViewNow().UTC()
+	if undo {
+		changed, err = s.dismissals.BringBack(ctx, turn, waiting, in.RoundAt, in.Receipt, now)
+		return state, changed, err
 	}
-	round := decisionLaterRound(row[0])
-	if round.IsZero() || !round.Equal(in.RoundAt) {
-		return zero, false, errDecisionLaterStale
-	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	now := s.todoViewNow().UTC()
-	old := b.laterByTodo[id]
-	active := old.RoundAt.Equal(round) && old.LaterUntil.After(now)
-	switch {
-	case undo && !active:
-		return zero, false, nil
-	case undo && old.Receipt != in.Receipt:
-		return zero, false, errDecisionLaterStale
-	case !undo && active:
-		return old, false, nil
-	}
-	st := s.store()
-	if st == nil {
-		return zero, false, errAcceptStore
-	}
-	// Prune expired rows on writes. Publish the new snapshot only once Postgres has accepted it.
-	next := make(map[string]assistantwire.TodoDecisionLater, len(b.laterByTodo)+1)
-	for key, value := range b.laterByTodo {
-		if key != id && value.LaterUntil.After(now) {
-			next[key] = value
-		}
-	}
-	state := zero
-	if !undo {
-		state = assistantwire.TodoDecisionLater{
-			RoundAt: round, LaterUntil: now.Add(decisionLaterDuration),
-			Receipt: assistantwire.DecisionLaterReceipt("later_" + randomHex(16)),
-		}
-		next[id] = state
-	}
-	if err := st.PutSetting(ctx, taskDecisionLatersKey, next); err != nil {
-		return zero, false, errAcceptStore
-	}
-	b.laterByTodo = next
-	return state, true, nil
+	return s.dismissals.PutOff(ctx, turn, waiting, in.RoundAt, now)
 }
 
 func (s *Service) taskDecisionLaterRoutes() {
@@ -136,7 +58,7 @@ func (s *Service) taskDecisionLaterRoutes() {
 				return
 			}
 			state, changed, err := s.changeDecisionLater(r.Context(), r.PathValue("id"), in, undo)
-			if errors.Is(err, errAcceptStore) {
+			if errors.Is(err, acceptance.ErrStore) {
 				apierr.Write(w, http.StatusServiceUnavailable, err)
 				return
 			}

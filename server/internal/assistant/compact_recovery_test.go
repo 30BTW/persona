@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -460,14 +461,14 @@ func prepareRecovery(t *testing.T, s *Service, machine, sid string, data compact
 func TestCompactRecoveryRetiresHistoricalCardlessReview(t *testing.T) {
 	old := time.Now().AddDate(0, 0, -9)
 	todo := Todo{DoneAt: &old, DoneBy: db.DoneByReview, Supervision: &Supervision{State: reviewAccepted}}
-	ask := acceptAsk{AskedAt: old, NoCard: true, Conclusion: true}
+	ask := acceptance.Ask{AskedAt: old, NoCard: true, Conclusion: true}
 	for _, policy := range []string{"", "guided", "autonomous"} {
-		if acceptRoundWaits(&ask, todo, false, policy) || !ask.AcceptedAt.IsZero() {
+		if ask.Waits(taskFacts(todo), policy, false) || !ask.AcceptedAt.IsZero() {
 			t.Fatal(policy)
 		}
 	}
 	ask.MessageID = "card"
-	if !acceptRoundWaits(&ask, todo, false, "guided") {
+	if !ask.Waits(taskFacts(todo), "guided", false) {
 		t.Fatal("live card lost")
 	}
 }

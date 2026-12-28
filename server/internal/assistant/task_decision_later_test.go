@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -92,7 +94,7 @@ func TestTaskDecisionLaterSurvivesRestartAndExpires(t *testing.T) {
 	}
 	deferRound(at)
 	newAt := at.Add(time.Minute)
-	env.s.accept.asks["task"].AskedAt = newAt
+	acceptancetest.Edit(env.s.accept, "task", func(a *acceptance.Ask) { a.AskedAt = newAt })
 	env.s.askChanged(t.Context())
 	if got := read(); got.DecisionLater != nil || got.View.Section != assistantwire.TodoListSectionNeedsYou {
 		t.Fatalf("new ask: Later=%+v view=%+v", got.DecisionLater, got.View)

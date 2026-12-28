@@ -1020,9 +1020,7 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 			f.Ask.Options = append(f.Ask.Options, assistantwire.OwnerAskOption{Label: o.Label, LeadsTo: o.LeadsTo, ExecutionPermission: o.ExecutionPermission})
 		}
 	}
-	if r := t.DecisionReview; r != nil {
-		f.DecisionReview = &projection.DecisionReview{ReviewAt: r.ReviewAt, DismissalID: r.DismissalID}
-	}
+	f.DecisionReview = t.DecisionReview
 	if later := t.DecisionLater; later != nil {
 		f.DecisionLaterUntil = later.LaterUntil
 	}

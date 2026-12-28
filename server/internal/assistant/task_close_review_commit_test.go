@@ -11,6 +11,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 )
 
 func TestTaskReviewOfAlreadyClosedTaskSurvivesRestart(t *testing.T) {
@@ -90,12 +93,9 @@ func TestTaskReviewLateOwnerActivityCommitsNothing(t *testing.T) {
 						if _, err := s.ensureTaskBrief(ctx, todo); err != nil {
 							t.Fatal(err)
 						}
-						s.accept.mu.Lock()
-						s.accept.loaded = true
-						s.accept.asks = map[string]*acceptAsk{todo.ID: {
-							Conclusion: true, Outcome: outcomeDecide, AskedAt: time.Now().UTC(), Recommend: "Wait for approval",
-						}}
-						s.accept.mu.Unlock()
+						acceptancetest.PutAll(s.accept, map[string]*acceptance.Ask{todo.ID: {
+							Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: time.Now().UTC(), Recommend: "Wait for approval",
+						}})
 						agent := todo.Agents[0]
 						args := map[string]any{"todo_id": todo.ID, "verdict": verdict}
 						if todo.Supervision != nil {

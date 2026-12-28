@@ -81,7 +81,7 @@ func newNeedsUserTaskWithLark(t *testing.T, st Store) (*Service, *fakeHub, Todo,
 	if got := todoNow(s, todo.ID); got.Supervision == nil || got.Supervision.State != reviewNeedsUser {
 		t.Fatalf("expected reviewNeedsUser, got %+v", got.Supervision)
 	}
-	if a := askOf(s, todo.ID); a == nil || !decideAsk(a) || !a.AcceptedAt.IsZero() {
+	if a := askOf(s, todo.ID); a == nil || !a.IsDecision() || !a.AcceptedAt.IsZero() {
 		t.Fatalf("expected open decision ask, got %+v", a)
 	}
 	return s, f, todoNow(s, todo.ID), posts, updates

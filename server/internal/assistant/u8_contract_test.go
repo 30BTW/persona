@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection/needsyoutest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -107,36 +109,21 @@ func u8OwnerSupervisor(owner string) (supervisor, direction string) {
 }
 
 func (w *u8World) seedAsk(taskID string, forBriefing bool) {
-	b := &w.e.s.accept
-	b.mu.Lock()
-	if b.asks == nil {
-		b.asks = map[string]*acceptAsk{}
-	}
-	b.loaded = true
-	b.asks[taskID] = &acceptAsk{Conclusion: true, Outcome: outcomeDecide, Reason: "Choose one", AskedAt: w.recent, ForBriefing: forBriefing}
-	b.mu.Unlock()
+	acceptancetest.Put(w.e.s.accept, taskID, acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, Reason: "Choose one", AskedAt: w.recent, ForBriefing: forBriefing})
 }
 
-func (w *u8World) seedDismissal(taskID string) {
-	b := &w.e.s.reviewDismissals
-	b.mu.Lock()
-	if b.byTodo == nil {
-		b.byTodo = map[string]taskReviewDismissal{}
+func u8Dismiss(t *testing.T, s *Service, taskID string) {
+	t.Helper()
+	if _, err := s.changeDecisionDismissal(context.Background(), taskID, currentDecisionReview(todoNow(s, taskID)).ReviewAt, "", false); err != nil {
+		t.Fatal(err)
 	}
-	b.loaded = true
-	b.byTodo[taskID] = taskReviewDismissal{decisionReview: decisionReview{ReviewAt: w.recent, DismissalID: "dismiss-1"}}
-	b.mu.Unlock()
 }
 
-func (w *u8World) seedLater(taskID string) {
-	b := &w.e.s.reviewDismissals
-	b.mu.Lock()
-	if b.laterByTodo == nil {
-		b.laterByTodo = map[string]assistantwire.TodoDecisionLater{}
+func u8Later(t *testing.T, s *Service, taskID string, asked time.Time) {
+	t.Helper()
+	if _, _, err := s.changeDecisionLater(context.Background(), taskID, assistantwire.TodoDecisionLaterRequest{RoundAt: asked}, false); err != nil {
+		t.Fatal(err)
 	}
-	b.laterLoaded = true
-	b.laterByTodo[taskID] = assistantwire.TodoDecisionLater{RoundAt: w.recent, LaterUntil: w.now.Add(2 * time.Hour), Receipt: "later-1"}
-	b.mu.Unlock()
 }
 
 // u8SeedCards puts cards in the fleet's pending cards as they are, Delegating included: a card raised through the service
@@ -288,9 +275,9 @@ func (w *u8World) buildTask(req *needsyoutest.Request, id string) string {
 	case "can_wait":
 		w.seedAsk(taskID, true)
 	case "dismissed":
-		w.seedDismissal(taskID)
+		u8Dismiss(w.t, w.e.s, taskID)
 	case "deferred":
-		w.seedLater(taskID)
+		u8Later(w.t, w.e.s, taskID, w.recent)
 	}
 	// Agent sessions for interrupted, archived, and bot-home requests.
 	switch w.c.Name {
@@ -382,14 +369,7 @@ func u8AddTask(t *testing.T, e *todoEventEnv, spec needsyoutest.TaskSpec, now, r
 
 	// Ask book entries for open owner decisions.
 	seedAsk := func(forBriefing bool) {
-		b := &e.s.accept
-		b.mu.Lock()
-		if b.asks == nil {
-			b.asks = map[string]*acceptAsk{}
-		}
-		b.loaded = true
-		b.asks[spec.ID] = &acceptAsk{Conclusion: true, Outcome: outcomeDecide, Reason: "Choose", AskedAt: recent, ForBriefing: forBriefing}
-		b.mu.Unlock()
+		acceptancetest.Put(e.s.accept, spec.ID, acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, Reason: "Choose", AskedAt: recent, ForBriefing: forBriefing})
 	}
 	switch spec.Kind {
 	case needsyoutest.TaskActive, needsyoutest.TaskQuiet:
@@ -398,24 +378,10 @@ func u8AddTask(t *testing.T, e *todoEventEnv, spec needsyoutest.TaskSpec, now, r
 		seedAsk(true)
 	case needsyoutest.TaskDismissed:
 		seedAsk(false)
-		b := &e.s.reviewDismissals
-		b.mu.Lock()
-		if b.byTodo == nil {
-			b.byTodo = map[string]taskReviewDismissal{}
-		}
-		b.loaded = true
-		b.byTodo[spec.ID] = taskReviewDismissal{decisionReview: decisionReview{ReviewAt: recent, DismissalID: "d-1"}}
-		b.mu.Unlock()
+		u8Dismiss(t, e.s, spec.ID)
 	case needsyoutest.TaskDeferred:
 		seedAsk(false)
-		b := &e.s.reviewDismissals
-		b.mu.Lock()
-		if b.laterByTodo == nil {
-			b.laterByTodo = map[string]assistantwire.TodoDecisionLater{}
-		}
-		b.laterLoaded = true
-		b.laterByTodo[spec.ID] = assistantwire.TodoDecisionLater{RoundAt: recent, LaterUntil: now.Add(2 * time.Hour), Receipt: "l-1"}
-		b.mu.Unlock()
+		u8Later(t, e.s, spec.ID, recent)
 	}
 	return spec.ID
 }
@@ -502,13 +468,7 @@ func TestU8DirectionTreeGenerationFencing(t *testing.T) {
 		td.DirectionID = "conv_lead_a"
 		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
 	})
-	e.s.accept.mu.Lock()
-	e.s.accept.loaded = true
-	if e.s.accept.asks == nil {
-		e.s.accept.asks = map[string]*acceptAsk{}
-	}
-	e.s.accept.asks[first] = &acceptAsk{Outcome: outcomeDecide, Reason: "Choose one", AskedAt: recent}
-	e.s.accept.mu.Unlock()
+	acceptancetest.Put(e.s.accept, first, acceptance.Ask{Outcome: acceptance.OutcomeDecide, Reason: "Choose one", AskedAt: recent})
 	res := e.s.directionTreeRead(ctx)
 	if res == nil {
 		t.Fatal("direction tree read returned nil")
@@ -524,9 +484,7 @@ func TestU8DirectionTreeGenerationFencing(t *testing.T) {
 		td.DirectionID = "conv_lead_a"
 		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
 	})
-	e.s.accept.mu.Lock()
-	e.s.accept.asks[second] = &acceptAsk{Outcome: outcomeDecide, Reason: "Choose one", AskedAt: recent}
-	e.s.accept.mu.Unlock()
+	acceptancetest.Put(e.s.accept, second, acceptance.Ask{Outcome: acceptance.OutcomeDecide, Reason: "Choose one", AskedAt: recent})
 	e.s.directionTreeSoon()
 	if e.s.dtree.gen <= oldGen {
 		t.Fatalf("direction tree generation did not advance: %d <= %d", e.s.dtree.gen, oldGen)

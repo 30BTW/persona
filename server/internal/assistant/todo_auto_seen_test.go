@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -82,7 +83,7 @@ func TestTodosV2AutoSeenOnReviewAccept(t *testing.T) {
 		},
 		{
 			name: "todos_v2 on autonomous with outcome=cannot never auto-sees", todosV2: true, audience: db.AudienceAutonomous,
-			outcome: outcomeCannot, workerStatus: proto.StatusDone, workerState: proto.StateUnread, wantTodoSeen: false,
+			outcome: acceptance.OutcomeCannot, workerStatus: proto.StatusDone, workerState: proto.StateUnread, wantTodoSeen: false,
 			wantWorkerSeen: false,
 		},
 		{
@@ -205,7 +206,7 @@ func TestTodosV2AutoSeenUndoProtection(t *testing.T) {
 	if err != nil || got.DoneAt != nil || got.SeenAt != nil || got.AutoSeenUndone {
 		t.Fatalf("reopen did not clear completion marks: todo=%+v err=%v", got, err)
 	}
-	s.autoSeeAcceptedTodo(ctx, completionOf(prior), outcomeDone, false)
+	s.autoSeeAcceptedTodo(ctx, completionOf(prior), acceptance.OutcomeDone, false)
 	got, _ = s.todoNow(todo.ID)
 	if got.SeenAt != nil {
 		t.Fatalf("late auto-seen marked an open to-do: %v", got.SeenAt)
@@ -248,7 +249,7 @@ func TestTodosV2AutoSeenUndoSurvivesRestart(t *testing.T) {
 	}
 
 	// Re-acceptance after restart still respects persisted AutoSeenUndone.
-	reloaded.autoSeeAcceptedTodo(context.Background(), completionOf(got), outcomeDone, false)
+	reloaded.autoSeeAcceptedTodo(context.Background(), completionOf(got), acceptance.OutcomeDone, false)
 	got, _ = reloaded.todoNow(todo.ID)
 	if got.SeenAt != nil {
 		t.Fatalf("autoSeeAcceptedTodo after restart overwrote Undo: seen_at=%v", got.SeenAt)

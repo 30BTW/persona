@@ -150,7 +150,7 @@ type timedResponse struct {
 }
 
 // responseKey is the stable todo ask-round identity shared by the two write paths. Interaction created_at
-// and acceptAsk.AskedAt identify the round; rounding matches Postgres timestamptz with JSON's nanoseconds.
+// and acceptance.Ask.AskedAt identify the round; rounding matches Postgres timestamptz with JSON's nanoseconds.
 func responseKey(todo string, questionAt time.Time) string {
 	if todo == "" || questionAt.IsZero() {
 		return ""

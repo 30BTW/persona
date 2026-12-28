@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -132,19 +134,17 @@ func addSecondSupervisedTodo(t *testing.T, s *Service) Todo {
 		Agents:      []TodoAgent{},
 	}
 	putTodo(s, second)
-	s.accept.mu.Lock()
-	defer s.accept.mu.Unlock()
-	if !s.accept.loaded {
+	if !s.accept.Loaded() {
 		t.Fatal("accept book not loaded")
 	}
-	s.accept.asks[second.ID] = &acceptAsk{
-		Conclusion: true, Outcome: outcomeDecide, Reason: "rollback strategy",
+	acceptancetest.Put(s.accept, second.ID, acceptance.Ask{
+		Conclusion: true, Outcome: acceptance.OutcomeDecide, Reason: "rollback strategy",
 		Recommend: "snapshot", AskedAt: now, DueAt: now.Add(time.Hour),
 		Options: []DecisionOption{
 			{Label: "snapshot", LeadsTo: "restore a snapshot"},
 			{Label: "redeploy", LeadsTo: "ship the previous build"},
 		},
-	}
+	})
 	return second
 }
 
@@ -181,19 +181,17 @@ func putLeaderDecisionTodo(t *testing.T, s *Service) Todo {
 		Agents:      []TodoAgent{},
 	}
 	putTodo(s, leader)
-	s.accept.mu.Lock()
-	defer s.accept.mu.Unlock()
-	if !s.accept.loaded {
+	if !s.accept.Loaded() {
 		t.Fatal("accept book not loaded")
 	}
-	s.accept.asks[leader.ID] = &acceptAsk{
-		Conclusion: true, Outcome: outcomeDecide, Reason: "rollback strategy",
+	acceptancetest.Put(s.accept, leader.ID, acceptance.Ask{
+		Conclusion: true, Outcome: acceptance.OutcomeDecide, Reason: "rollback strategy",
 		Recommend: "snapshot", AskedAt: now, DueAt: now.Add(time.Hour),
 		Options: []DecisionOption{
 			{Label: "snapshot", LeadsTo: "restore a snapshot"},
 			{Label: "redeploy", LeadsTo: "ship the previous build"},
 		},
-	}
+	})
 	return leader
 }
 
@@ -316,12 +314,9 @@ func TestSupervisorHandBackRoutingSurvivesRestart(t *testing.T) {
 	st := &memStore{}
 	first, f := newQuietServiceTimed(t, st, heldSuperviseTimings())
 	setSettings(t, first, func(v *Settings) { v.Leaders = []string{"lead1"} })
-	first.accept.mu.Lock()
-	if !first.loadAcceptLocked(context.Background()) {
-		first.accept.mu.Unlock()
+	if !first.accept.Ready(context.Background()) {
 		t.Fatal("the accept book could not be loaded")
 	}
-	first.accept.mu.Unlock()
 	leader := putLeaderDecisionTodo(t, first)
 	first.userSpokeText(context.Background(), leaderDirectionRef(), "let me think about the rollout risk first")
 	waitFor(t, "the leader hand-off", func() bool {
@@ -349,7 +344,7 @@ func TestSupervisorHandBackRoutingSurvivesRestart(t *testing.T) {
 func TestBriefingHoldChangesReachCountedWork(t *testing.T) {
 	for _, change := range []func(*Service, Todo){
 		func(s *Service, todo Todo) {
-			mustDo(t, s.answeredInWordsErr(context.Background(), todo.ID, askOf(s, todo.ID).AskedAt))
+			mustDo(t, s.answeredInWords(context.Background(), todo.ID, askOf(s, todo.ID).AskedAt))
 		},
 		func(s *Service, _ Todo) {
 			setSettings(t, s, func(v *Settings) { v.TodosV2CanWaitSLAHours = intPtr(24) })
@@ -359,10 +354,9 @@ func TestBriefingHoldChangesReachCountedWork(t *testing.T) {
 		work := func() string {
 			return fmt.Sprint(s.todos.workCache.TodoWorkCached(time.Now(), s.todos.gen.Load(), s.withTodoWorkSource))
 		}
-		s.accept.mu.Lock()
-		a := s.accept.asks[todo.ID]
-		a.ForBriefing, a.NoCard, a.AskedAt = true, true, time.Now().Add(-30*time.Hour) // held under the 48-hour default
-		s.accept.mu.Unlock()
+		acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) {
+			a.ForBriefing, a.NoCard, a.AskedAt = true, true, time.Now().Add(-30*time.Hour) // held under the 48-hour default
+		})
 		s.todos.workCache.Invalidate()
 		held := work()
 		change(s, todo)
@@ -377,14 +371,7 @@ func TestBriefingHoldChangesReachCountedWork(t *testing.T) {
 // A can_wait decision held for a briefing has no card and the owner has never seen this round. Any message in its supervisor conversation must leave the hold, the card and the ask untouched: neither release it for hand-back nor settle an option label.
 func TestHeldForBriefingDecisionIgnoresSupervisorConversation(t *testing.T) {
 	s, f, todo := decisionAgentReplyService(t)
-	s.accept.mu.Lock()
-	a := s.accept.asks[todo.ID]
-	if a == nil {
-		s.accept.mu.Unlock()
-		t.Fatal("no decide ask to hold for a briefing")
-	}
-	a.ForBriefing, a.NoCard = true, true
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.ForBriefing, a.NoCard = true, true })
 	if heldNow, _ := s.briefingHolds()(todo.ID); !heldNow {
 		t.Fatal("the fixture ask is not held for a briefing")
 	}
@@ -408,7 +395,7 @@ func TestHeldForBriefingDecisionIgnoresSupervisorConversation(t *testing.T) {
 
 // An active "Don't handle" dismissal hides the round from the supervisor reverse-lookup: neither an exact option label nor free text may reopen, hand back or settle it. Undoing the dismissal restores normal answering.
 func TestDismissedDecisionIgnoresSupervisorConversation(t *testing.T) {
-	// A real store is required: with no store, chooseOption fails on errAcceptStore before it can
+	// A real store is required: with no store, chooseOption fails on acceptance.ErrStore before it can
 	// deliver or record, which would mask whether the dismissal gate actually blocks settlement.
 	// The fixture is built by hand because memStore has no task_plans table for the plan flow.
 	st := &memStore{}
@@ -420,33 +407,25 @@ func TestDismissedDecisionIgnoresSupervisorConversation(t *testing.T) {
 			Reviews: []TaskReview{{At: now, Verdict: reviewNeedsUser, Note: "needs an owner choice"}}},
 	}
 	putTodo(s, todo)
-	s.accept.mu.Lock()
-	if !s.loadAcceptLocked(context.Background()) {
-		s.accept.mu.Unlock()
+	if !s.accept.Ready(context.Background()) {
 		t.Fatal("the accept book could not be loaded")
 	}
-	s.accept.asks[todo.ID] = &acceptAsk{
-		Conclusion: true, Outcome: outcomeDecide, Reason: "rollback strategy",
+	acceptancetest.Put(s.accept, todo.ID, acceptance.Ask{
+		Conclusion: true, Outcome: acceptance.OutcomeDecide, Reason: "rollback strategy",
 		Recommend: "snapshot", AskedAt: now, DueAt: now.Add(time.Hour),
 		Options: []DecisionOption{
 			{Label: "snapshot", LeadsTo: "restore a snapshot"},
 			{Label: "redeploy", LeadsTo: "ship the previous build"},
 		},
-	}
-	s.accept.mu.Unlock()
+	})
 	review := triageLatestReview(todoNow(s, todo.ID).Supervision)
 	if review == nil {
 		t.Fatal("the fixture has no needs_user review")
 	}
-	dismiss := func(undone bool) {
-		s.reviewDismissals.mu.Lock()
-		s.reviewDismissals.loaded = true
-		s.reviewDismissals.byTodo = map[string]taskReviewDismissal{
-			todo.ID: {decisionReview: decisionReview{ReviewAt: review.At, DismissalID: "dismiss-1"}, Undone: undone},
-		}
-		s.reviewDismissals.mu.Unlock()
+	hidden, err := s.changeDecisionDismissal(context.Background(), todo.ID, review.At, "", false)
+	if err != nil {
+		t.Fatal(err)
 	}
-	dismiss(false)
 	want := "redeploy" // the non-recommended option, so chooseOption takes its full delivery path
 	deliveredSupervisorChoice(t, s, supervisorRef(), want, "dismissed-choice-1")
 	if got := askOf(s, todo.ID); got == nil || got.Chosen != "" || !got.AcceptedAt.IsZero() || got.AgentReply != nil {
@@ -466,7 +445,9 @@ func TestDismissedDecisionIgnoresSupervisorConversation(t *testing.T) {
 		t.Fatal("the dismissed decision left needs_user")
 	}
 	// Undo restores the ordinary path: the same exact label now settles the round once delivered.
-	dismiss(true)
+	if _, err := s.changeDecisionDismissal(context.Background(), todo.ID, review.At, hidden.DismissalID, true); err != nil {
+		t.Fatal(err)
+	}
 	deliveredSupervisorChoice(t, s, supervisorRef(), want, "dismissed-choice-2")
 	if got := askOf(s, todo.ID); got == nil || got.AcceptedAt.IsZero() || got.Chosen != want {
 		t.Fatalf("the decision did not answer after Undo: %+v", got)

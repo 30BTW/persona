@@ -575,7 +575,7 @@ func (s *Service) OverviewDigestInput(ctx context.Context) (assistantwire.Overvi
 		if t.Ask != nil {
 			overviewdigest.ApplyAskHydration(&item, t.ID, t.Ask.TodoDecisionAsk)
 			item.SourceCheck = t.Ask.SourceCheck
-		} else if strings.HasPrefix(t.ID, "todo_od_") && s.outsideBackingPending(t.ID) {
+		} else if strings.HasPrefix(t.ID, "todo_od_") && s.accept.OutsideWaits(t.ID) {
 			// An outside decision's backing to-do may not carry the hydrated ask in this read; the accept book
 			// is the durable pending truth.
 			item.AskWaiting = true

@@ -58,22 +58,8 @@ func (s *Service) retargetDirectionSignalsLocked(ctx context.Context, oldID, tar
 	if oldID == "" || target == "" || oldID == target || len(todos) == 0 {
 		return nil
 	}
-	b := &s.accept
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.loadAcceptLocked(ctx) {
-		return nil
-	}
-	dirty := false
-	for id := range todos {
-		if a := b.asks[id]; a != nil && a.AcceptedAt.IsZero() && a.RaisedBy == oldID {
-			a.RaisedBy, dirty = target, true
-		}
-	}
-	if dirty {
-		if err := s.saveAcceptErrLocked(ctx); err != nil {
-			s.logf("direction handoff %s -> %s: update ask RaisedBy: %v", short(oldID), short(target), err)
-		}
+	if err := s.accept.Retarget(ctx, oldID, target, todos); err != nil {
+		s.logf("direction handoff %s -> %s: update ask RaisedBy: %v", short(oldID), short(target), err)
 	}
 	return nil
 }
