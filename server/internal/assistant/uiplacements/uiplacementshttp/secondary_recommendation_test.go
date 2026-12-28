@@ -187,13 +187,13 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 		{
 			region:  "core/tasks.board-toolbar",
 			android: "board-find=pinned open-detail=pinned open-workspace=hidden",
-			harmony: "board-find=pinned open-detail=pinned",
+			harmony: "board-find=pinned open-detail=pinned create=hidden board-refresh=hidden",
 			ios:     "board-find=pinned open-detail=pinned",
 		},
 		{
 			region:  "core/tasks.detail-toolbar",
 			android: "done-check=pinned quiet=more delete=more",
-			harmony: "done-check=pinned quiet=pinned delete=pinned open-deliverables=pinned handoff=pinned",
+			harmony: "add-gate=hidden external-run=hidden done-check=pinned quiet=pinned delete=pinned open-deliverables=pinned handoff=pinned mark-seen=hidden",
 			ios:     "quiet=more delete=more handoff=pinned",
 		},
 		{
@@ -307,7 +307,8 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 		{region: "core/conversation.delivery-actions", android: "stop-background-and-send=hidden"},
 		{region: "core/conversation.header-overflow", android: `
 			todo-detail=hidden attach-live=hidden side-sessions=hidden resume-terminal=hidden take-over=hidden
-			continue-takeover=hidden review-session=hidden review-session-with=hidden peers=hidden fork-session=hidden`},
+			continue-takeover=hidden review-session=hidden review-session-with=hidden peers=hidden fork-session=hidden`,
+			harmony: "review-session=hidden review-session-with=hidden"},
 	} {
 		t.Run(tc.region.String(), func(t *testing.T) {
 			harmonyRegular := tc.harmony

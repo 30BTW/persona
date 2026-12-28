@@ -1,3 +1,4 @@
+import { regionActionVisibility } from '../core/ConversationPlacements';
 import { secondaryAction, secondaryActionKey, secondaryActions, secondaryPlacementLayout } from '../core/SecondaryPlacements';
 import type { SecondaryAction } from '../core/SecondaryPlacements';
 import type { NativePlacementActions, UIPlacementFormFactor } from '../core/UIPlacementProjection';
@@ -3143,7 +3144,7 @@ export struct InboxWorkspacePage {
           Text(Wire.text(reaction, 'key') + ' · ' + String(Wire.number(reaction, 'count')))
             .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
             .fontFeature(Tokens.tabularNumerals)
-        }.constraintSize({ minHeight: Tokens.touch }).onClick(() => this.workspace.react(message, Wire.text(reaction, 'key')))
+        }.constraintSize({ minHeight: Tokens.touch }).onClick(() => this.workspace.react(message, Wire.text(reaction, 'key'))).visibility(regionActionVisibility(this.model.publicPlacementRead, this.placementFormFactor, 'core/message.footer', 'core/message.react') !== 'hidden' ? Visibility.Visible : Visibility.None)
         else Text(Wire.text(reaction, 'key') + ' · ' + String(Wire.number(reaction, 'count')))
           .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
           .fontFeature(Tokens.tabularNumerals)
@@ -3175,7 +3176,7 @@ export struct InboxWorkspacePage {
           ForEach(this.workspace.quickReactions, (key: string) => {
             Button(key, { buttonStyle: ButtonStyleMode.TEXTUAL })
               .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
-              .constraintSize({ minHeight: Tokens.touch }).onClick(() => this.workspace.react(message, key))
+              .constraintSize({ minHeight: Tokens.touch }).onClick(() => this.workspace.react(message, key)).visibility(regionActionVisibility(this.model.publicPlacementRead, this.placementFormFactor, 'core/message.footer', 'core/message.react') !== 'hidden' ? Visibility.Visible : Visibility.None)
           }, (key: string) => key)
         }.width('100%')
       }

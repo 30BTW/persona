@@ -313,7 +313,7 @@ test('all-released server resolved from HARMONY_UI_PLACEMENTS_RELEASED matches n
     },
   };
 
-  const secondaryGroups = ['sidebar', 'inbox', 'tasks', 'agents', 'terminal', 'files'];
+  const secondaryGroups = ['sidebar', 'inbox', 'tasks', 'agents', 'terminal', 'files', 'headerMenu'];
   const allSecondarySections = secondaryGroups.flatMap(group => secondaryPlacementSections(group));
   const coveredRegions = new Set();
 

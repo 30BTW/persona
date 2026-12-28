@@ -44,6 +44,10 @@ func navigationRegionDecls() []regionDecl {
 			id: "core/navigation.sidebar-header", domain: "navigation", countRule: CountRuleOverflow,
 			entries: []entryDecl{
 				webEntry("core/navigation.search-chats", pinned).webVariant("icon"),
+				hostedEntry("core/navigation.quick-palette", hidden).
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", pinned),
 				webEntry("core/navigation.open-split", pinned).webVariant("icon"),
 				webEntry("core/navigation.theme", pinned).webBoth(more).webVariant("icon"),
 				webEntry("core/navigation.fullscreen", hidden).webVariant("icon"),

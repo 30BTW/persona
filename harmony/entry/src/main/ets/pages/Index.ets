@@ -153,6 +153,7 @@ import { NativeFloatWindow, nativeFloatWindow } from '../platform/NativeFloatWin
 import { clipboardOfferWatcher, NativeClipboardOfferWatcher } from '../platform/NativeClipboardOffer';
 import { ConversationTopicsSection } from '../components/ConversationTopicsSection';
 import type { ConversationHeaderLayout } from '../core/ConversationPlacements';
+import { headerMenuActionVisible, regionActionVisibility } from '../core/ConversationPlacements';
 import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { toastCenter } from '../models/ToastCenter';
 import { SessionReviewMenuState } from '../models/SessionReviewMenuState';
@@ -603,7 +604,7 @@ struct Index {
             }, (comp: AssistantLaunchComputer) => comp.id)
           }
         }
-        if (this.model.mainActivityRow()) {
+        if (this.model.mainActivityRow() && this.headerMenuEntryVisible('background-activity-menu')) {
           MenuItem({content:tr('background_activity')}).onClick(() => this.openActivity()).id('background-activity-menu')
         }
       } else {
@@ -801,6 +802,9 @@ struct Index {
           },(input:MeetingInputChoice)=>String(input.id))
         }
       } else if (this.moduleMenuKind==='inbox') {
+        // Independent inbox-surface copy. It is intentionally not bound to
+        // core/conversation.background-activity: hiding the chat header entry
+        // must not remove this inbox module-menu item.
         if (this.model.mainActivityRow()) {
           MenuItem({content:tr('background_activity')}).onClick(() => { if (this.menuCurrent('inbox')) this.openActivity(); })
             .id('inbox-background-activity')
@@ -850,7 +854,7 @@ struct Index {
       action: this.phone.sessionActionSize(), gap: this.phone.compactChromeGap(), minTouch: Tokens.touch, minSpace: Tokens.spaceS,
       width: this.phone.phoneWidth, horizontalPadding: this.phone.compactBarHorizontalPadding(),
       pinnedCount: this.pinnedChatActions(this.phoneTop, this.phoneParam).length,
-      hasScreenAction: !!this.selectedComputer() && (this.detailModel.selected.kind === 'session' || this.detailModel.selected.kind === 'conversation'), swarm: this.compactSwarmStatus });
+      hasScreenAction: !!this.selectedComputer() && this.screenEntryVisible() && (this.detailModel.selected.kind === 'session' || this.detailModel.selected.kind === 'conversation'), swarm: this.compactSwarmStatus });
   }
   private compactTitleSidePadding(): number {
     const base = Math.max(PhoneStyle.bar, this.phone.peerActionSize()) + this.phone.compactChromeGap();
@@ -928,7 +932,8 @@ struct Index {
           } else if (this.compactChatMenu(this.phoneTop) && !this.mainDestination(this.phoneTop,this.phoneParam)) {
             Row({ space: this.phone.compactChromeGap() }) {
               this.placedChatTitleActions(this.phoneTop, this.phoneParam, this.phone.sessionActionSize())
-              if (this.selectedComputer() && (this.detailModel.selected.kind === 'session' || this.detailModel.selected.kind === 'conversation')) {
+              if (this.selectedComputer() && this.screenEntryVisible() &&
+                (this.detailModel.selected.kind === 'session' || this.detailModel.selected.kind === 'conversation')) {
                 PhoneIconButton({
                   symbol: $r('sys.symbol.display'),
                   label: tr(this.inChatScreenOpen ? 'in_chat_screen_close' : 'in_chat_screen_open'),
@@ -1169,7 +1174,12 @@ struct Index {
       openStorageMap: (): void => { this.sheets.storageUsageRow = undefined; this.sheets.storageUsageSheetShown = true; }
     });
   }
+  private paletteEntryVisible(): boolean {
+    return regionActionVisibility(this.model.publicPlacementRead, this.placementFormFactor(),
+      'core/navigation.sidebar-header', 'core/navigation.quick-palette') !== 'hidden';
+  }
   @Builder quickPaletteButton(diameter: number = PhoneStyle.bar, compactWide: boolean = false) {
+    if (this.paletteEntryVisible()) {
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph(Symbols.search)
         .fontSize(compactWide ? '16vp' : String(Math.round(18 * diameter / PhoneStyle.bar)) + 'vp')
@@ -1198,6 +1208,7 @@ struct Index {
     .bindTips(tr('quick_palette_title'))
     .onClick(() => this.openQuickPalette())
     .id('shell.quick.palette')
+    }
   }
   @Builder quickPaletteSheet() {
     WithTheme({ theme: nativeLookTheme(this.look, this.model.style, this.environment.dark), colorMode: this.environment.dark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
@@ -1904,7 +1915,8 @@ struct Index {
             if (this.activeChild===this.childKey(name,param) && this.targetReady(name,param)) this.recordingEditRevision++;
           }).id('destination.action.0')
       } else {
-        if ((name === 'session' || name === 'conversation' || name === 'tools') && this.selectedComputer()) {
+        if ((name === 'session' || name === 'conversation' || name === 'tools') &&
+          this.selectedComputer() && this.screenEntryVisible()) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.display'))
               .fontSize(Tokens.symbolFont)
@@ -2362,6 +2374,14 @@ struct Index {
       overflowConversationActions(this.chatMenuActions, this.chatHeaderLayout, this.pinnedChatActions(this.shownName, this.shownParam)));
   }
   private placementFormFactor(): UIPlacementFormFactor { return this.wide() ? 'regular' : 'compact'; }
+  private headerMenuEntryVisible(identity: string): boolean {
+    return headerMenuActionVisible(this.model.publicPlacementRead, this.placementFormFactor(), identity);
+  }
+  private screenEntryVisible(): boolean {
+    return regionActionVisibility(this.model.publicPlacementRead, this.placementFormFactor(),
+      'core/conversation.header-actions',
+      'core/conversation.screen') !== 'hidden';
+  }
   @Builder chatActionsMenu() {
     TitleSessionActionsMenu({ model: this.detailModel, reviewMenu: this.sessionReviewMenu, actions: this.placedChatMenuActions, revision: this.chatMenuRevision })
   }
@@ -2431,7 +2451,8 @@ struct Index {
       });
     }
     const main = this.model.mainActivityRow();
-    if (main && name === 'conversation' && owner.target(owner.selected) === this.model.target(main)) {
+    if (main && name === 'conversation' && owner.target(owner.selected) === this.model.target(main) &&
+      this.headerMenuEntryVisible('background-activity-menu')) {
       sheets.push({ title: tr('background_activity'), identity: 'background-activity-menu', group:'workspace', symbol:$r('sys.symbol.bolt'), action: () => { if (valid()) this.openActivity(); } });
     }
     if (owner.isChat() && owner.selected.machine) sheets.push({ title: tr('interaction_history'), group:'workspace', symbol:$r('sys.symbol.clock'), action: () => { if (valid()) this.routes.openHistory(); } });

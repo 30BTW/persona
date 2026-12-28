@@ -87,7 +87,7 @@ import { SessionRelations } from './SessionRelations';
 import { SessionArchive } from './SessionArchive';
 import type { TraySyncSnapshot } from './AssistantTrays';
 import { HubRepository, segment } from './HubRepository';
-import { backgroundActivityFolded, backgroundActivityFoldPatch, backgroundActivityPlacementVisibility, composerModelVariantPatch, conversationHeaderPatch, conversationPlacementPatch, conversationPlacementReset } from '../core/ConversationPlacements';
+import { backgroundActivityFolded, backgroundActivityFoldPatch, backgroundActivityPlacementVisibility, composerModelVariantPatch, conversationHeaderPatch, conversationPlacementPatch, conversationPlacementReset, regionActionVisibility } from '../core/ConversationPlacements';
 import type { ComposerModelChoice, ConversationHeaderAction, ConversationPlacementSection } from '../core/ConversationPlacements';
 import { savedPromptPlacementPatch, savedPromptPlacementReset } from '../core/SavedPromptPlacements';
 import type { UIPlacementChoice, UIPlacementFormFactor } from '../core/UIPlacementProjection';
@@ -1882,6 +1882,11 @@ export class ClientModel {
       }
       return false;
     }
+  }
+
+  /** Visibility for an action in any managed placement region using the active form factor. */
+  placementRegionActionVisible(regionId: string, id: string): boolean {
+    return regionActionVisibility(this.publicPlacementRead, this.backgroundFoldFormFactor, regionId, id) !== 'hidden';
   }
 
   async editConversationHeader(formFactor: UIPlacementFormFactor, id: ConversationHeaderAction, edit: UIPlacementChoice): Promise<void> {

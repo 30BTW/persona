@@ -79,6 +79,7 @@
     { "name": "core_tasks_blocker_search_empty", "value": "没有匹配的进行中任务" },
     { "name": "core_tasks_blocker_pr_placeholder", "value": "拉取请求链接" },
     { "name": "core_tasks_blocker_manual_placeholder", "value": "等待的事项，例如审批通过" },
-    { "name": "core_tasks_blocker_open_tasks_hint", "value": "所选任务完成后，此任务将开始。" }
+    { "name": "core_tasks_blocker_open_tasks_hint", "value": "所选任务完成后，此任务将开始。" },
+    { "name": "message_react", "value": "快捷反应" }
   ]
 }

@@ -87,7 +87,11 @@
               "core/conversation.export",
               "core/conversation.topics",
               "core/conversation.files",
-              "core/conversation.terminal"
+              "core/conversation.terminal",
+              "core/conversation.pin",
+              "core/conversation.delete",
+              "core/conversation.background-activity",
+              "core/conversation.developer-share"
             ]
           },
           "recommended": {
@@ -100,7 +104,11 @@
               "core/conversation.ask-on-side",
               "core/conversation.export",
               "core/conversation.topics",
-              "core/conversation.terminal"
+              "core/conversation.terminal",
+              "core/conversation.pin",
+              "core/conversation.delete",
+              "core/conversation.background-activity",
+              "core/conversation.developer-share"
             ]
           }
         },
@@ -112,7 +120,11 @@
               "core/conversation.share",
               "core/conversation.ask-on-side",
               "core/conversation.export",
-              "core/conversation.topics"
+              "core/conversation.topics",
+              "core/conversation.pin",
+              "core/conversation.delete",
+              "core/conversation.background-activity",
+              "core/conversation.developer-share"
             ]
           },
           "recommended": {
@@ -123,7 +135,11 @@
               "core/conversation.share",
               "core/conversation.ask-on-side",
               "core/conversation.export",
-              "core/conversation.topics"
+              "core/conversation.topics",
+              "core/conversation.pin",
+              "core/conversation.delete",
+              "core/conversation.background-activity",
+              "core/conversation.developer-share"
             ]
           }
         },
@@ -1102,6 +1118,32 @@
         {
           "id": "core/conversation.pin",
           "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "more"
@@ -1254,6 +1296,32 @@
         {
           "id": "core/conversation.delete",
           "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "more"
@@ -1322,6 +1390,32 @@
                 "visibility": "hidden"
               }
             },
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "more"
@@ -1336,6 +1430,37 @@
               },
               "recommended": {
                 "visibility": "more"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/conversation.developer-share",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
               }
             }
           }
@@ -1402,6 +1527,34 @@
       "domain": "chat",
       "count_rule": "none",
       "scopes": {
+        "harmony:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.screen"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.screen"
+            ]
+          }
+        },
+        "harmony:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.screen"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.screen"
+            ]
+          }
+        },
         "web:compact": {
           "released": {
             "count_rule": "none",
@@ -1502,6 +1655,32 @@
         {
           "id": "core/conversation.screen",
           "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -1846,6 +2025,38 @@
               "core/conversation.review-session-with",
               "core/conversation.peers",
               "core/conversation.fork-session"
+            ]
+          }
+        },
+        "harmony:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.review-session",
+              "core/conversation.review-session-with"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.review-session",
+              "core/conversation.review-session-with"
+            ]
+          }
+        },
+        "harmony:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.review-session",
+              "core/conversation.review-session-with"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/conversation.review-session",
+              "core/conversation.review-session-with"
             ]
           }
         },
@@ -2680,6 +2891,32 @@
                 "visibility": "hidden"
               }
             },
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -2725,6 +2962,32 @@
               }
             },
             "android:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
               "released": {
                 "visibility": "hidden",
                 "mounts": {
@@ -4331,7 +4594,8 @@
               "core/message.fork",
               "core/message.rewind-conversation",
               "core/message.rewind-code",
-              "core/message.turn-usage"
+              "core/message.turn-usage",
+              "core/message.react"
             ]
           },
           "recommended": {
@@ -4349,6 +4613,7 @@
               "core/message.use-as-context",
               "core/message.rewind-conversation",
               "core/message.rewind-code",
+              "core/message.react",
               "core/message.ask-on-side",
               "core/message.send-to-main"
             ]
@@ -4371,7 +4636,8 @@
               "core/message.fork",
               "core/message.rewind-conversation",
               "core/message.rewind-code",
-              "core/message.turn-usage"
+              "core/message.turn-usage",
+              "core/message.react"
             ]
           },
           "recommended": {
@@ -4389,6 +4655,7 @@
               "core/message.use-as-context",
               "core/message.rewind-conversation",
               "core/message.rewind-code",
+              "core/message.react",
               "core/message.ask-on-side",
               "core/message.send-to-main"
             ]
@@ -5572,6 +5839,32 @@
             "android:regular": {
               "released": {
                 "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
               },
               "recommended": {
                 "visibility": "hidden"
@@ -9193,6 +9486,34 @@
       "domain": "navigation",
       "count_rule": "overflow",
       "scopes": {
+        "harmony:compact": {
+          "released": {
+            "count_rule": "overflow",
+            "order": [
+              "core/navigation.quick-palette"
+            ]
+          },
+          "recommended": {
+            "count_rule": "overflow",
+            "order": [
+              "core/navigation.quick-palette"
+            ]
+          }
+        },
+        "harmony:regular": {
+          "released": {
+            "count_rule": "overflow",
+            "order": [
+              "core/navigation.quick-palette"
+            ]
+          },
+          "recommended": {
+            "count_rule": "overflow",
+            "order": [
+              "core/navigation.quick-palette"
+            ]
+          }
+        },
         "web:compact": {
           "released": {
             "count_rule": "overflow",
@@ -9256,6 +9577,37 @@
               "recommended": {
                 "visibility": "pinned",
                 "variant": "icon"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/navigation.quick-palette",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
               }
             }
           }
@@ -19599,14 +19951,18 @@
             "count_rule": "truncate",
             "order": [
               "core/tasks.board-find",
-              "core/tasks.open-detail"
+              "core/tasks.open-detail",
+              "core/tasks.create",
+              "core/tasks.board-refresh"
             ]
           },
           "recommended": {
             "count_rule": "truncate",
             "order": [
               "core/tasks.board-find",
-              "core/tasks.open-detail"
+              "core/tasks.open-detail",
+              "core/tasks.create",
+              "core/tasks.board-refresh"
             ]
           }
         },
@@ -19615,14 +19971,18 @@
             "count_rule": "truncate",
             "order": [
               "core/tasks.board-find",
-              "core/tasks.open-detail"
+              "core/tasks.open-detail",
+              "core/tasks.create",
+              "core/tasks.board-refresh"
             ]
           },
           "recommended": {
             "count_rule": "truncate",
             "order": [
               "core/tasks.board-find",
-              "core/tasks.open-detail"
+              "core/tasks.open-detail",
+              "core/tasks.create",
+              "core/tasks.board-refresh"
             ]
           }
         },
@@ -19850,6 +20210,68 @@
               }
             }
           }
+        },
+        {
+          "id": "core/tasks.create",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/tasks.board-refresh",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
         }
       ]
     },
@@ -19985,14 +20407,20 @@
               "core/tasks.done-check",
               "core/tasks.quiet",
               "core/tasks.open-deliverables",
+              "core/tasks.external-run",
+              "core/tasks.add-gate",
+              "core/tasks.mark-seen",
               "core/tasks.delete"
             ]
           },
           "recommended": {
             "count_rule": "overflow",
             "order": [
+              "core/tasks.add-gate",
+              "core/tasks.external-run",
               "core/tasks.done-check",
               "core/tasks.quiet",
+              "core/tasks.mark-seen",
               "core/tasks.delete",
               "core/tasks.open-deliverables",
               "core/tasks.handoff"
@@ -20007,14 +20435,20 @@
               "core/tasks.done-check",
               "core/tasks.quiet",
               "core/tasks.open-deliverables",
+              "core/tasks.external-run",
+              "core/tasks.add-gate",
+              "core/tasks.mark-seen",
               "core/tasks.delete"
             ]
           },
           "recommended": {
             "count_rule": "overflow",
             "order": [
+              "core/tasks.add-gate",
+              "core/tasks.external-run",
               "core/tasks.done-check",
               "core/tasks.quiet",
+              "core/tasks.mark-seen",
               "core/tasks.delete",
               "core/tasks.open-deliverables",
               "core/tasks.handoff"
@@ -20361,6 +20795,32 @@
         {
           "id": "core/tasks.add-gate",
           "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -20423,6 +20883,32 @@
         {
           "id": "core/tasks.external-run",
           "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden",
@@ -20590,6 +21076,37 @@
               },
               "recommended": {
                 "visibility": "more"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/tasks.mark-seen",
+          "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
               }
             }
           }

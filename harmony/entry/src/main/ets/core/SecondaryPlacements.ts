@@ -6,9 +6,10 @@ import type { UIPlacementRead } from './UIPlacementsLegacyCompat';
 import type { UIPlacementEditorStatus } from './UIPlacementReads';
 import type { UIPlacementBucket, UIPlacementID, UIPlacementOp, UIPlacementPatch, UIPlacementTarget, UIPlacementVariantChoices, UIPlacementVisibility } from '../models/UIPlacementsWire';
 
-export type SecondaryPlacementGroup = 'sidebar' | 'inbox' | 'tasks' | 'agents' | 'terminal' | 'files';
+export type SecondaryPlacementGroup = 'sidebar' | 'inbox' | 'tasks' | 'agents' | 'terminal' | 'files' | 'headerMenu';
 export type SecondaryPlacementSection = 'sidebarConversations' | 'inboxList' | 'inboxDetail' | 'taskBoard' | 'taskDetail' |
-  'agentDirectory' | 'agentRow' | 'worktree' | 'agentHistory' | 'terminal' | 'filePreview' | 'fileBrowser' | 'workspaceTabs';
+  'agentDirectory' | 'agentRow' | 'worktree' | 'agentHistory' | 'terminal' | 'filePreview' | 'fileBrowser' | 'workspaceTabs' |
+  'headerOverflow' | 'headerActions' | 'sidebarHeader';
 
 interface SecondaryOption extends UIPlacementOption {
   regular?: UIPlacementVisibility;
@@ -24,8 +25,12 @@ interface SecondaryRegion {
 }
 
 function option(id: UIPlacementID, label: string, defaultVisibility: UIPlacementVisibility = 'pinned',
-  regular?: UIPlacementVisibility, compactOnly: boolean = false): SecondaryOption {
-  return { id, label, defaultVisibility, regular, compactOnly };
+  regular?: UIPlacementVisibility, compactOnly: boolean = false,
+  unboundVisibility?: UIPlacementVisibility, visibilityOnly: boolean = false): SecondaryOption {
+  return {
+    id, label, defaultVisibility, regular, compactOnly, unboundVisibility,
+    fixedOrder: visibilityOnly || undefined, visibilityOnly: visibilityOnly || undefined,
+  };
 }
 
 function region(section: SecondaryPlacementSection, group: SecondaryPlacementGroup, id: string, label: string,
@@ -59,6 +64,8 @@ const regions: SecondaryRegion[] = [
   region('taskBoard', 'tasks', 'core/tasks.board-toolbar', 'conversation_layout_task_list', [
     option('core/tasks.board-find', 'search'),
     option('core/tasks.open-detail', 'conversation_layout_open_task'),
+    option('core/tasks.create', 'create', 'hidden', undefined, false, 'pinned', true),
+    option('core/tasks.board-refresh', 'refresh', 'hidden', undefined, false, 'pinned', true),
   ]),
   region('taskDetail', 'tasks', 'core/tasks.detail-toolbar', 'conversation_layout_task_detail', [
     option('core/tasks.done-check', 'todo_complete'),
@@ -66,6 +73,9 @@ const regions: SecondaryRegion[] = [
     option('core/tasks.delete', 'delete'),
     option('core/tasks.open-deliverables', 'conversation_layout_task_links'),
     option('core/tasks.handoff', 'core_tasks_hand_to_agent'),
+    option('core/tasks.external-run', 'core_tasks_external_run', 'hidden', undefined, false, 'more', true),
+    option('core/tasks.add-gate', 'core_tasks_blocker_add', 'hidden', undefined, false, 'more', true),
+    option('core/tasks.mark-seen', 'core_tasks_mark_seen', 'hidden', undefined, false, 'pinned', true),
   ]),
   region('agentDirectory', 'agents', 'core/agents.directory-actions', 'conversation_layout_agent_directory', [
     option('core/agents.directory-search', 'search_sessions', 'more', 'pinned'),
@@ -132,6 +142,16 @@ const regions: SecondaryRegion[] = [
     option('core/files.git-refresh', 'refresh', 'more'),
     option('core/files.git-history', 'session_git_history'),
   ]),
+  region('headerOverflow', 'headerMenu', 'core/conversation.header-overflow', 'conversation_layout_header', [
+    option('core/conversation.review-session', 'session_review_this_work', 'hidden', undefined, false, 'more', true),
+    option('core/conversation.review-session-with', 'session_review_with', 'hidden', undefined, false, 'more', true),
+  ]),
+  region('headerActions', 'headerMenu', 'core/conversation.header-actions', 'conversation_layout_header', [
+    option('core/conversation.screen', 'in_chat_screen_open', 'hidden', undefined, false, 'pinned', true),
+  ]),
+  region('sidebarHeader', 'headerMenu', 'core/navigation.sidebar-header', 'conversation_layout_header', [
+    option('core/navigation.quick-palette', 'quick_palette_title', 'hidden', undefined, false, 'pinned', true),
+  ]),
 ];
 
 function regionFor(section: SecondaryPlacementSection): SecondaryRegion {
@@ -141,7 +161,8 @@ function regionFor(section: SecondaryPlacementSection): SecondaryRegion {
 function optionsFor(value: SecondaryRegion, formFactor: UIPlacementFormFactor): UIPlacementOption[] {
   if (formFactor === 'compact') return value.options;
   return value.options.filter((entry: SecondaryOption) => !entry.compactOnly).map((entry: SecondaryOption) => ({
-    id: entry.id, label: entry.label, defaultVisibility: entry.regular ?? entry.defaultVisibility,
+    ...entry,
+    defaultVisibility: entry.regular ?? entry.defaultVisibility,
   }));
 }
 

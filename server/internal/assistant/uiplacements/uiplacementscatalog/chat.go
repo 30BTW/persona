@@ -109,6 +109,8 @@ func chatRegionDecls() []regionDecl {
 				"harmony:compact": {
 					ConversationNewChat, ConversationShare, "core/conversation.ask-on-side",
 					"core/conversation.export", ConversationTopics, ConversationFiles, ConversationTerminal,
+					"core/conversation.pin", "core/conversation.delete", "core/conversation.background-activity",
+					"core/conversation.developer-share",
 				},
 			},
 			entries: []entryDecl{
@@ -143,17 +145,30 @@ func chatRegionDecls() []regionDecl {
 				webEntry("core/conversation.new-segment", more),
 				webEntry("core/conversation.clear", more),
 				webEntry("core/conversation.new-main", more),
-				webEntry("core/conversation.pin", more),
+				webEntry("core/conversation.pin", more).
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", more),
 				webEntry("core/conversation.group", hidden),
 				webEntry("core/conversation.mute", more),
 				hostedEntry("core/conversation.git", more, "web", "android").web("web:regular", hidden).
 					recAtBoth("android", hidden).hostPreAdoption("android", more),
 				webEntry("core/conversation.review-changes", more),
 				webEntry("core/conversation.copy-session-id", more).web("web:regular", hidden),
-				webEntry("core/conversation.delete", more),
+				webEntry("core/conversation.delete", more).
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", more),
 				webEntry("core/conversation.move-direction", more),
-				hostedEntry("core/conversation.background-activity", more, "web", "android").
-					recAtBoth("android", hidden).hostPreAdoption("android", more),
+				hostedEntry("core/conversation.background-activity", more, "web", "android", "harmony").
+					recAtBoth("android", hidden).hostPreAdoption("android", more).
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", more),
+				hostedEntry("core/conversation.developer-share", hidden, "harmony").
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", more),
 				webEntry("core/conversation.direction-handoff", hidden),
 				webEntry("core/conversation.rewind-list", hidden),
 				scopedOnlyEntry("core/conversation.chat-width", "web:regular", hidden, "web"),
@@ -163,7 +178,10 @@ func chatRegionDecls() []regionDecl {
 			id: "core/conversation.header-actions", domain: "chat", countRule: CountRuleNone,
 			entries: []entryDecl{
 				webEntry("core/conversation.team", hidden).webFixedMount(pinned),
-				webEntry("core/conversation.screen", hidden).webFixedMount(pinned),
+				webEntry("core/conversation.screen", hidden).webFixedMount(pinned).
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", pinned),
 				webEntry("core/conversation.open-spatial", hidden).webFixedMount(pinned),
 				webEntry("core/conversation.terminal-switch", hidden).webFixedMount(pinned),
 				webEntry("core/conversation.takeover-button", hidden).webFixedMount(pinned),
@@ -193,8 +211,16 @@ func chatRegionDecls() []regionDecl {
 				hostedEntry("core/conversation.resume-terminal", hidden, "web", "android").webFixedMount(more).hostPreAdoption("android", more),
 				hostedEntry("core/conversation.take-over", hidden, "web", "android").webFixedMount(more).hostPreAdoption("android", more),
 				hostedEntry("core/conversation.continue-takeover", hidden, "web", "android").webFixedMount(more).hostPreAdoption("android", more),
-				hostedEntry("core/conversation.review-session", hidden, "web", "android").webFixedMount(more).hostPreAdoption("android", more),
-				hostedEntry("core/conversation.review-session-with", hidden, "web", "android").webFixedMount(more).hostPreAdoption("android", more),
+				hostedEntry("core/conversation.review-session", hidden, "web", "android", "harmony").
+					webFixedMount(more).hostPreAdoption("android", more).
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", more),
+				hostedEntry("core/conversation.review-session-with", hidden, "web", "android", "harmony").
+					webFixedMount(more).hostPreAdoption("android", more).
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", more),
 				// Android-only pre-adoption bindings for menu actions that shipped before governance (#45619).
 				// The native host keeps them visible until the binding is accepted.
 				hostedEntry("core/conversation.peers", hidden, "android").hostPreAdoption("android", more),
@@ -320,13 +346,13 @@ func chatRegionDecls() []regionDecl {
 					MessageCopy, "core/message.use-as-context", "core/message.ask-on-side", "core/message.send-to-main",
 					"core/message.translate", "core/message.select-text", MessageQuote, MessageEdit,
 					"core/message.forward", "core/message.star", MessageFork, "core/message.rewind-conversation",
-					"core/message.rewind-code", "core/message.turn-usage",
+					"core/message.rewind-code", "core/message.turn-usage", "core/message.react",
 				},
 				"harmony:regular": {
 					MessageCopy, "core/message.use-as-context", "core/message.ask-on-side", "core/message.send-to-main",
 					"core/message.translate", "core/message.select-text", MessageQuote, MessageEdit,
 					"core/message.forward", "core/message.star", MessageFork, "core/message.rewind-conversation",
-					"core/message.rewind-code", "core/message.turn-usage",
+					"core/message.rewind-code", "core/message.turn-usage", "core/message.react",
 				},
 				"ios:compact": {
 					MessageCopy, "core/message.select-text", MessageQuote, "core/message.forward",
@@ -362,7 +388,10 @@ func chatRegionDecls() []regionDecl {
 				hostedEntry("core/message.rewind-code", more, "web", "android", "harmony", "ios"),
 				webEntry("core/message.rewind-fork", hidden),
 				webEntry("core/message.add-to-outline", hidden),
-				hostedEntry("core/message.react", hidden, "web", "android", "ios"),
+				hostedEntry("core/message.react", hidden, "web", "android", "ios").
+					recAt("harmony:compact", hidden, "harmony").
+					recAt("harmony:regular", hidden, "harmony").
+					hostPreAdoption("harmony", more),
 				hostedEntry("core/message.delete", more, "web", "android", "ios"),
 				hostedEntry("core/message.select-messages", hidden, "android", "ios").hostPreAdoption("ios", more),
 				hostedEntry("core/message.export-image", hidden, "android"),
