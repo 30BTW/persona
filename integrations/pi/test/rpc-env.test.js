@@ -546,6 +546,30 @@ test('resolveDefaultPiCli finds pi on PATH and resolves its real package', (t) =
   assert.equal(resolveDefaultPiCli({ PATH: binDir }), cli)
 })
 
+test('resolveDefaultPiCli walks up from nested bin paths inside @earendil-works/pi-coding-agent', (t) => {
+  for (const nestedRel of [['bin', 'pi'], ['dist', 'bin', 'pi']]) {
+    const dir = withTempDir(t)
+    const pkg = join(dir, 'node_modules', '@earendil-works', 'pi-coding-agent')
+    mkdirSync(join(pkg, 'dist', 'bundle'), { recursive: true })
+    mkdirSync(join(pkg, ...nestedRel.slice(0, -1)), { recursive: true })
+    const cli = join(pkg, 'dist', 'bundle', 'cli.js')
+    writeFileSync(cli, '')
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@earendil-works/pi-coding-agent' }))
+    const targetBin = join(pkg, ...nestedRel)
+    writeFileSync(targetBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+
+    const binDir = join(dir, 'path-bin')
+    mkdirSync(binDir, { recursive: true })
+    symlinkSync(targetBin, join(binDir, 'pi'))
+
+    assert.equal(
+      resolveDefaultPiCli({ PATH: binDir }, { skipNpmGlobal: true }),
+      cli,
+      `expected nested ${nestedRel.join('/')} to resolve package CLI`,
+    )
+  }
+})
+
 test('resolveDefaultPiCli falls back to npm global root', (t) => {
   const dir = withTempDir(t)
   const npmBin = join(dir, 'npm-bin')

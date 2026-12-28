@@ -78,8 +78,7 @@ function piPackageFromDir(packageDir) {
 
 function piPackageDirFromBin(binPath) {
   let current = dirname(binPath)
-  const root = dirname(current)
-  while (current !== root) {
+  while (true) {
     const packageJson = join(current, 'package.json')
     if (existsSync(packageJson) && current.endsWith(join('@earendil-works', 'pi-coding-agent'))) {
       return current
