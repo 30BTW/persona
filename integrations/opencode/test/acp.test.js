@@ -510,3 +510,33 @@ test('OpencodeAcpClient.stopChild settles promptly on failed spawn and when chil
   assert.equal(errChild.listenerCount('exit'), 0, 'exit listener must be cleaned up after error')
   assert.equal(errChild.listenerCount('error'), 0, 'error listener must be cleaned up after error')
 })
+
+test('OpencodeAcpClient ignores non-object JSON stdout lines without crashing or dropping subsequent frames', async (t) => {
+  const child = makeFakeChild()
+  const logs = []
+  child.stdin.on('data', (buf) => {
+    for (const line of String(buf).split('\n').filter(Boolean)) {
+      const msg = JSON.parse(line)
+      if (msg.method === 'initialize') {
+        child.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { agentCapabilities: {} } })}\n`)
+      }
+    }
+  })
+  const client = new OpencodeAcpClient({ spawn: () => child, log: (m) => logs.push(m) })
+  t.after(() => client.stop())
+  await client.ensureStarted()
+
+  const pending = client._callRaw('session/new', { cwd: '/w' }, 1000)
+  pending.catch(() => {})
+  const req = JSON.parse(child.written.at(-1))
+
+  // Deliver null, primitives, and array JSON before a valid JSON-RPC reply in the same chunk.
+  assert.doesNotThrow(() => {
+    child.stdout.write(
+      `null\n42\n"noise"\ntrue\n[]\n${JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'ses_ok' } })}\n`,
+    )
+  })
+  const res = await pending
+  assert.equal(res.sessionId, 'ses_ok')
+  assert.ok(logs.some((l) => l.includes('null')), 'non-object JSON line should be logged')
+})

@@ -269,11 +269,16 @@ export class OpencodeAcpClient extends EventEmitter {
         this.log(`opencode acp non-json: ${line.slice(0, 200)}`)
         continue
       }
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+        this.log(`opencode acp non-object json: ${line.slice(0, 200)}`)
+        continue
+      }
       this._handleMessage(msg)
     }
   }
 
   _handleMessage(msg) {
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return
     if (msg.id !== undefined && msg.method === undefined) {
       const entry = this.pending.get(msg.id)
       if (!entry) return
