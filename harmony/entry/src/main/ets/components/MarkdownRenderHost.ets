@@ -77,8 +77,18 @@ export struct MarkdownRenderHost {
   private disposed: boolean = false;
   private jobSeq: number = 0;
   private activeCall: ActiveRenderCall | undefined = undefined;
+  private activeSnapshotAbort: ((reason: string) => void) | undefined = undefined;
+  private activeDelayAbort: ((reason: string) => void) | undefined = undefined;
   private readonly hostWidthVp: number = 720;
   private readonly hostHeightVp: number = 480;
+
+  private isEpochCurrent(epoch: number, ctrl: webview.WebviewController): boolean {
+    return !this.disposed && this.pageReady && this.webEpoch === epoch && this.controller === ctrl;
+  }
+
+  private epochAbortReason(): string {
+    return this.disposed ? 'host_disposed' : 'web_process_exited';
+  }
 
   private readonly executor = async (spec: MarkdownRenderJobSpec): Promise<MarkdownRenderOutput> => {
     return this.executeSpec(spec);
@@ -109,10 +119,21 @@ export struct MarkdownRenderHost {
 
   private rejectActiveCall(reason: string): void {
     const call = this.activeCall;
-    if (!call) return;
-    this.activeCall = undefined;
-    clearTimeout(call.timer);
-    call.reject(new Error(reason));
+    if (call) {
+      this.activeCall = undefined;
+      clearTimeout(call.timer);
+      call.reject(new Error(reason));
+    }
+    const snapAbort = this.activeSnapshotAbort;
+    if (snapAbort) {
+      this.activeSnapshotAbort = undefined;
+      snapAbort(reason);
+    }
+    const delayAbort = this.activeDelayAbort;
+    if (delayAbort) {
+      this.activeDelayAbort = undefined;
+      delayAbort(reason);
+    }
   }
 
   private handleBridgeDone(rawJson: string): void {
@@ -159,8 +180,15 @@ export struct MarkdownRenderHost {
     this.rejectActiveCall(message);
   }
 
-  private runRenderScript(spec: MarkdownRenderJobSpec, callId: string): Promise<RenderDonePayload> {
-    if (this.disposed || !this.pageReady) return Promise.reject(new Error('renderer_not_ready'));
+  private runRenderScript(
+    spec: MarkdownRenderJobSpec,
+    callId: string,
+    epoch: number,
+    ctrl: webview.WebviewController
+  ): Promise<RenderDonePayload> {
+    if (!this.isEpochCurrent(epoch, ctrl)) {
+      return Promise.reject(new Error(this.disposed ? 'host_disposed' : 'renderer_not_ready'));
+    }
     return new Promise<RenderDonePayload>((resolve: (res: RenderDonePayload) => void, reject: (err: Error) => void) => {
       this.rejectActiveCall('superseded');
       const timer = setTimeout(() => {
@@ -182,7 +210,7 @@ export struct MarkdownRenderHost {
         script = `(async function(){try{document.documentElement.style.background='white';document.body.style.background='white';var r=await window.renderMath(${srcLit},${displayLit},${ptsLit});window.__personaRender.onDone(JSON.stringify({id:${idLit},rect:r}));}catch(e){window.__personaRender.onError(JSON.stringify({id:${idLit},error:String(e&&e.message||e)}));}})();`;
       }
       try {
-        this.controller.runJavaScript(script, (err) => {
+        ctrl.runJavaScript(script, (err) => {
           if (err && this.activeCall?.id === callId) {
             this.rejectActiveCall(err.message ? 'js_eval_failed:' + err.message : 'js_eval_failed');
           }
@@ -193,8 +221,15 @@ export struct MarkdownRenderHost {
     });
   }
 
-  private setRenderBackground(bgColor: string, callId: string): Promise<void> {
-    if (this.disposed || !this.pageReady) return Promise.reject(new Error('renderer_not_ready'));
+  private setRenderBackground(
+    bgColor: string,
+    callId: string,
+    epoch: number,
+    ctrl: webview.WebviewController
+  ): Promise<void> {
+    if (!this.isEpochCurrent(epoch, ctrl)) {
+      return Promise.reject(new Error(this.disposed ? 'host_disposed' : 'renderer_not_ready'));
+    }
     return new Promise<void>((resolve: () => void, reject: (err: Error) => void) => {
       this.rejectActiveCall('superseded');
       const timer = setTimeout(() => {
@@ -213,7 +248,7 @@ export struct MarkdownRenderHost {
       const bgLit = JSON.stringify(bgColor);
       const script = `(function(){try{document.documentElement.style.background=${bgLit};document.body.style.background=${bgLit};var sent=false;var send=function(){if(sent)return;sent=true;window.__personaRender.onDone(JSON.stringify({id:${idLit},rect:[0,0,1,1]}));};setTimeout(send,200);requestAnimationFrame(function(){requestAnimationFrame(send);});}catch(e){window.__personaRender.onError(JSON.stringify({id:${idLit},error:String(e&&e.message||e)}));}})();`;
       try {
-        this.controller.runJavaScript(script, (err) => {
+        ctrl.runJavaScript(script, (err) => {
           if (err && this.activeCall?.id === callId) {
             this.rejectActiveCall(err.message ? 'js_eval_failed:' + err.message : 'js_eval_failed');
           }
@@ -224,28 +259,120 @@ export struct MarkdownRenderHost {
     });
   }
 
-  private captureSnapshot(snapshotId: string, snapW: number, snapH: number): Promise<image.PixelMap> {
+  private releasePixelMapQuietly(pm: image.PixelMap | undefined): void {
+    if (!pm) return;
+    try {
+      Promise.resolve(pm.release()).catch(() => {});
+    } catch (_) {}
+  }
+
+  private captureSnapshot(
+    snapshotId: string,
+    snapW: number,
+    snapH: number,
+    epoch: number,
+    ctrl: webview.WebviewController
+  ): Promise<image.PixelMap> {
+    if (!this.isEpochCurrent(epoch, ctrl)) {
+      return Promise.reject(new Error(this.epochAbortReason()));
+    }
     return new Promise<image.PixelMap>((resolve: (pm: image.PixelMap) => void, reject: (err: Error) => void) => {
+      let settled = false;
+      let timer: number = -1;
+      const abort = (reason: string): void => {
+        if (settled) return;
+        settled = true;
+        if (timer !== -1) {
+          clearTimeout(timer);
+          timer = -1;
+        }
+        if (this.activeSnapshotAbort === abort) {
+          this.activeSnapshotAbort = undefined;
+        }
+        reject(new Error(reason));
+      };
+      if (this.activeSnapshotAbort) {
+        const prev = this.activeSnapshotAbort;
+        this.activeSnapshotAbort = undefined;
+        prev('superseded');
+      }
+      this.activeSnapshotAbort = abort;
+      timer = setTimeout(() => {
+        abort('render_timeout');
+      }, 8000);
       try {
-        this.controller.webPageSnapshot(
+        ctrl.webPageSnapshot(
           { id: snapshotId, size: { width: snapW, height: snapH } },
           (err, result) => {
-            if (err || !result?.status || !result?.imagePixelMap) {
-              reject(new Error(err?.message ? 'snapshot_failed:' + err.message : 'snapshot_failed'));
+            if (settled) {
+              this.releasePixelMapQuietly(result?.imagePixelMap);
               return;
+            }
+            if (!this.isEpochCurrent(epoch, ctrl)) {
+              this.releasePixelMapQuietly(result?.imagePixelMap);
+              abort(this.epochAbortReason());
+              return;
+            }
+            if (err || !result?.status || !result?.imagePixelMap) {
+              this.releasePixelMapQuietly(result?.imagePixelMap);
+              abort(err?.message ? 'snapshot_failed:' + err.message : 'snapshot_failed');
+              return;
+            }
+            settled = true;
+            if (timer !== -1) {
+              clearTimeout(timer);
+              timer = -1;
+            }
+            if (this.activeSnapshotAbort === abort) {
+              this.activeSnapshotAbort = undefined;
             }
             resolve(result.imagePixelMap);
           }
         );
       } catch (_) {
-        reject(new Error('snapshot_failed'));
+        abort('snapshot_failed');
       }
     });
   }
 
-  private delayMs(ms: number): Promise<void> {
-    return new Promise<void>((resolve: () => void) => {
-      setTimeout(resolve, ms);
+  private delayMs(ms: number, epoch: number, ctrl: webview.WebviewController): Promise<void> {
+    if (!this.isEpochCurrent(epoch, ctrl)) {
+      return Promise.reject(new Error(this.epochAbortReason()));
+    }
+    return new Promise<void>((resolve: () => void, reject: (err: Error) => void) => {
+      let settled = false;
+      let timer: number = -1;
+      const abort = (reason: string): void => {
+        if (settled) return;
+        settled = true;
+        if (timer !== -1) {
+          clearTimeout(timer);
+          timer = -1;
+        }
+        if (this.activeDelayAbort === abort) {
+          this.activeDelayAbort = undefined;
+        }
+        reject(new Error(reason));
+      };
+      if (this.activeDelayAbort) {
+        const prev = this.activeDelayAbort;
+        this.activeDelayAbort = undefined;
+        prev('superseded');
+      }
+      this.activeDelayAbort = abort;
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        timer = -1;
+        if (this.activeDelayAbort === abort) {
+          this.activeDelayAbort = undefined;
+        }
+        if (!this.isEpochCurrent(epoch, ctrl)) {
+          reject(new Error(this.epochAbortReason()));
+          return;
+        }
+        resolve();
+      }, ms);
     });
   }
 
@@ -277,15 +404,19 @@ export struct MarkdownRenderHost {
     clampedW: number,
     clampedH: number,
     expectedBg: 'white' | 'black',
-    requireForeground: boolean
+    requireForeground: boolean,
+    epoch: number,
+    ctrl: webview.WebviewController
   ): Promise<SettledMatteSnapshot> {
     const maxAttempts = 8;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      if (this.disposed || !this.pageReady) throw new Error('host_disposed');
-      const pm = await this.captureSnapshot(snapshotId + '-' + String(attempt), snapW, snapH);
+      if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
+      const pm = await this.captureSnapshot(snapshotId + '-' + String(attempt), snapW, snapH, epoch, ctrl);
       let transferred = false;
       try {
+        if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
         const rawInfo = await pm.getImageInfo();
+        if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
         const pxW = Math.max(1, rawInfo.size.width);
         const pxH = Math.max(1, rawInfo.size.height);
         const cornerOk = this.readCornerMatches(pm, pxW, pxH, expectedBg);
@@ -296,8 +427,10 @@ export struct MarkdownRenderHost {
         const cropW = clampInt(clampedW * scaleX, 1, Math.max(1, pxW - cropX));
         const cropH = clampInt(clampedH * scaleY, 1, Math.max(1, pxH - cropY));
         await pm.crop({ x: cropX, y: cropY, size: { width: cropW, height: cropH } });
+        if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
 
         const info = await pm.getImageInfo();
+        if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
         const width = info.size.width;
         const height = info.size.height;
         const rowStride = pm.getBytesNumberPerRow();
@@ -320,6 +453,7 @@ export struct MarkdownRenderHost {
         }
         const buf = new ArrayBuffer(totalBytes);
         await pm.readAllPixelsToBuffer(buf);
+        if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
         const fgOk = !requireForeground || hasMatteForegroundPixels(new Uint8Array(buf), width, height, rowStride, isBgra);
         const settled = cornerOk && fgOk;
         if (settled || attempt === maxAttempts - 1) {
@@ -341,15 +475,21 @@ export struct MarkdownRenderHost {
           try { await pm.release(); } catch (_) {}
         }
       }
-      if (this.disposed || !this.pageReady) throw new Error('host_disposed');
-      await this.delayMs(120);
+      if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
+      await this.delayMs(120, epoch, ctrl);
     }
     throw new Error('snapshot_failed');
   }
 
   private async executeSpec(spec: MarkdownRenderJobSpec): Promise<MarkdownRenderOutput> {
+    const epoch = this.webEpoch;
+    const ctrl = this.controller;
+    if (!this.isEpochCurrent(epoch, ctrl)) {
+      throw new Error(this.disposed ? 'host_disposed' : 'renderer_not_ready');
+    }
     const callId = 'job-' + String(++this.jobSeq);
-    const done = await this.runRenderScript(spec, callId);
+    const done = await this.runRenderScript(spec, callId, epoch, ctrl);
+    if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
     const clampedW = Math.min(RENDER_MAX_WIDTH_VP, Math.max(1, done.width));
     const clampedH = Math.min(4096, Math.max(1, done.height));
     const snapW = clampInt(done.x + clampedW + 32, 128, 2400);
@@ -360,15 +500,18 @@ export struct MarkdownRenderHost {
     let outPm: image.PixelMap | undefined = undefined;
     try {
       whiteSnap = await this.captureSettledMatteSnapshot(
-        callId, snapW, snapH, done, clampedW, clampedH, 'white', true
+        callId, snapW, snapH, done, clampedW, clampedH, 'white', true, epoch, ctrl
       );
+      if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
       let rgba: Uint8Array | undefined = undefined;
       if (whiteSnap.isRgba || whiteSnap.isBgra) {
         if (spec.kind === 'mermaid') {
-          await this.setRenderBackground('black', callId + '-bg');
+          await this.setRenderBackground('black', callId + '-bg', epoch, ctrl);
+          if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
           blackSnap = await this.captureSettledMatteSnapshot(
-            callId + '-blk', snapW, snapH, done, clampedW, clampedH, 'black', false
+            callId + '-blk', snapW, snapH, done, clampedW, clampedH, 'black', false, epoch, ctrl
           );
+          if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
           if (
             whiteSnap.settled &&
             blackSnap.settled &&
@@ -406,6 +549,7 @@ export struct MarkdownRenderHost {
           alphaType: image.AlphaType.PREMUL,
           editable: false
         });
+        if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
       }
 
       const targetPm = outPm ?? whiteSnap.pm;
@@ -416,6 +560,7 @@ export struct MarkdownRenderHost {
       } finally {
         try { await packer.release(); } catch (_) {}
       }
+      if (!this.isEpochCurrent(epoch, ctrl)) throw new Error(this.epochAbortReason());
       return {
         key: spec.key,
         kind: spec.kind,
@@ -428,9 +573,9 @@ export struct MarkdownRenderHost {
       try { await outPm?.release(); } catch (_) {}
       try { await blackSnap?.pm.release(); } catch (_) {}
       try { await whiteSnap?.pm.release(); } catch (_) {}
-      if (!this.disposed && this.pageReady) {
+      if (this.isEpochCurrent(epoch, ctrl)) {
         try {
-          this.controller.runJavaScript('window.clearOut && window.clearOut();').catch(() => {});
+          ctrl.runJavaScript('window.clearOut && window.clearOut();').catch(() => {});
         } catch (_) {}
       }
     }
