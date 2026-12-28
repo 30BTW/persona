@@ -827,9 +827,8 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 	if !cached.Served() {
 		// One remote read per page and read fence, shared by the requests asking for it meanwhile (sessioncache Read).
 		var err error
-		res, err = h.sessionCache.Read(ctx, key, session, cacheQuery, func(ctx context.Context) (p sessioncache.Page, err error) {
-			err = m.call(ctx, "session.items", params, &p)
-			return p, err
+		res, err = h.sessionCache.Read(ctx, key, session, cacheQuery, func(ctx context.Context) (sessioncache.Page, error) {
+			return sessioncache.ReadItemsPage(ctx, params, m.indexWarmUntil, m.call)
 		})
 		if err != nil {
 			callErr(w, r, err)
