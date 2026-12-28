@@ -336,16 +336,17 @@ func canonicalOffsetName(offsetSeconds int) string {
 
 func detectLocalIANAName() string {
 	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" {
+		candidate := tz
 		if strings.HasPrefix(tz, ":") {
-			if _, after, ok := strings.Cut(tz[1:], "zoneinfo/"); ok && after != "" {
-				if _, err := time.LoadLocation(after); err == nil {
-					return after
-				}
+			candidate = tz[1:]
+			if _, after, ok := strings.Cut(candidate, "zoneinfo/"); ok {
+				candidate = after
 			}
-			return ""
 		}
-		if _, err := time.LoadLocation(tz); err == nil && !strings.EqualFold(tz, "Local") {
-			return tz
+		if candidate != "" && !strings.EqualFold(candidate, "Local") {
+			if _, err := time.LoadLocation(candidate); err == nil {
+				return candidate
+			}
 		}
 		return ""
 	}
@@ -353,7 +354,7 @@ func detectLocalIANAName() string {
 		return name
 	}
 	if target, err := filepath.EvalSymlinks("/etc/localtime"); err == nil {
-		if _, after, ok := strings.Cut(target, "zoneinfo/"); ok && after != "" {
+		if _, after, ok := strings.Cut(target, "zoneinfo/"); ok && after != "" && !strings.EqualFold(after, "Local") {
 			if _, err := time.LoadLocation(after); err == nil {
 				return after
 			}

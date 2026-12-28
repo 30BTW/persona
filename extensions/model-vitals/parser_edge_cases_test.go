@@ -319,28 +319,106 @@ func TestOffsetLocationRejectsMalformedStringsAndNodeSnapshotRespectsTimezone(t 
 }
 
 func TestDetectLocalIANANameRespectsExplicitTZ(t *testing.T) {
-	oldTZ, hadTZ := os.LookupEnv("TZ")
-	defer func() {
-		if hadTZ {
-			_ = os.Setenv("TZ", oldTZ)
-		} else {
-			_ = os.Unsetenv("TZ")
+	oldLocal := time.Local
+	time.Local = time.FixedZone("FallbackProbe", -5*3600)
+	defer func() { time.Local = oldLocal }()
+
+	alwaysCases := []struct {
+		name string
+		tz   string
+		want string
+	}{
+		{name: "bare UTC", tz: "UTC", want: "UTC"},
+		{name: "colon UTC", tz: ":UTC", want: "UTC"},
+		{name: "colon zoneinfo UTC", tz: ":/usr/share/zoneinfo/UTC", want: "UTC"},
+		{name: "relative colon zoneinfo UTC", tz: ":zoneinfo/UTC", want: "UTC"},
+		{name: "colon only", tz: ":", want: ""},
+		{name: "bare Local", tz: "Local", want: ""},
+		{name: "bare lowercase local", tz: "local", want: ""},
+		{name: "colon Local", tz: ":Local", want: ""},
+		{name: "colon lowercase local", tz: ":local", want: ""},
+		{name: "colon zoneinfo Local", tz: ":/usr/share/zoneinfo/Local", want: ""},
+		{name: "colon zoneinfo empty tail", tz: ":/usr/share/zoneinfo/", want: ""},
+		{name: "colon nonexistent path", tz: ":/nonexistent", want: ""},
+		{name: "colon invalid zone", tz: ":Invalid/Zone", want: ""},
+		{name: "bare invalid zone", tz: "Invalid/Zone", want: ""},
+		{name: "POSIX fixed offset", tz: "CST-8", want: ""},
+		{name: "double colon UTC", tz: "::UTC", want: ""},
+		{name: "colon space UTC", tz: ": UTC", want: ""},
+	}
+	for _, tc := range alwaysCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TZ", tc.tz)
+			if got := detectLocalIANAName(); got != tc.want {
+				t.Fatalf("detectLocalIANAName() with TZ=%q = %q, want %q", tc.tz, got, tc.want)
+			}
+		})
+	}
+
+	t.Run("resolveLocationAt handles colon UTC and invalid colon TZ", func(t *testing.T) {
+		winterNow := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+
+		t.Setenv("TZ", ":UTC")
+		if _, zone := resolveLocationAt("", winterNow); zone != "UTC" {
+			t.Fatalf("resolveLocationAt with TZ=:UTC zone = %q, want UTC", zone)
 		}
-	}()
 
-	if err := os.Setenv("TZ", ":/usr/share/zoneinfo/UTC"); err != nil {
-		t.Fatalf("set TZ colon path: %v", err)
-	}
-	if got := detectLocalIANAName(); got != "UTC" {
-		t.Fatalf("detectLocalIANAName with colon zoneinfo path = %q, want UTC", got)
-	}
+		t.Setenv("TZ", ":/nonexistent")
+		if _, zone := resolveLocationAt("", winterNow); zone != "UTC-05:00" {
+			t.Fatalf("resolveLocationAt with TZ=:/nonexistent zone = %q, want UTC-05:00", zone)
+		}
+	})
 
-	if err := os.Setenv("TZ", "CST-8"); err != nil {
-		t.Fatalf("set TZ POSIX: %v", err)
-	}
-	if got := detectLocalIANAName(); got != "" {
-		t.Fatalf("detectLocalIANAName with non-IANA POSIX TZ must not fall through to /etc/localtime, got %q", got)
-	}
+	t.Run("IANA colon and path forms", func(t *testing.T) {
+		if _, err := time.LoadLocation("America/New_York"); err != nil {
+			t.Skipf("America/New_York tzdata unavailable: %v", err)
+		}
+		if _, err := time.LoadLocation("Asia/Shanghai"); err != nil {
+			t.Skipf("Asia/Shanghai tzdata unavailable: %v", err)
+		}
+
+		ianaCases := []struct {
+			name string
+			tz   string
+			want string
+		}{
+			{name: "colon America/New_York", tz: ":America/New_York", want: "America/New_York"},
+			{name: "bare America/New_York", tz: "America/New_York", want: "America/New_York"},
+			{name: "colon zoneinfo America/New_York", tz: ":/usr/share/zoneinfo/America/New_York", want: "America/New_York"},
+			{name: "relative colon zoneinfo America/New_York", tz: ":zoneinfo/America/New_York", want: "America/New_York"},
+			{name: "colon zoneinfo Asia/Shanghai", tz: ":/usr/share/zoneinfo/Asia/Shanghai", want: "Asia/Shanghai"},
+			{name: "colon Asia/Shanghai", tz: ":Asia/Shanghai", want: "Asia/Shanghai"},
+			{name: "trimmed colon America/New_York", tz: "  :America/New_York  ", want: "America/New_York"},
+			{name: "double colon America/New_York", tz: "::America/New_York", want: ""},
+			{name: "leading slash without zoneinfo", tz: ":/America/New_York", want: ""},
+			{name: "colon zoneinfo invalid zone", tz: ":/usr/share/zoneinfo/Invalid/Zone", want: ""},
+		}
+		for _, tc := range ianaCases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("TZ", tc.tz)
+				if got := detectLocalIANAName(); got != tc.want {
+					t.Fatalf("detectLocalIANAName() with TZ=%q = %q, want %q", tc.tz, got, tc.want)
+				}
+			})
+		}
+
+		t.Run("resolveLocationAt preserves DST for colon-prefixed TZ", func(t *testing.T) {
+			t.Setenv("TZ", ":America/New_York")
+			winterNow := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+			loc, zone := resolveLocationAt("", winterNow)
+			if zone != "America/New_York" {
+				t.Fatalf("resolveLocationAt with TZ=:America/New_York zone = %q, want America/New_York", zone)
+			}
+			winterAt := time.Date(2026, 1, 15, 4, 30, 0, 0, time.UTC) // 2026-01-14 23:30 EST (-05:00)
+			summerAt := time.Date(2026, 7, 15, 4, 30, 0, 0, time.UTC) // 2026-07-15 00:30 EDT (-04:00)
+			if got := winterAt.In(loc).Format("2006-01-02"); got != "2026-01-14" {
+				t.Fatalf("winter date in %s = %q, want 2026-01-14", zone, got)
+			}
+			if got := summerAt.In(loc).Format("2006-01-02"); got != "2026-07-15" {
+				t.Fatalf("summer date in %s = %q, want 2026-07-15 (must not degrade to fixed offset)", zone, got)
+			}
+		})
+	})
 }
 
 func TestCodexTaskCompleteInheritsCurrentTurnWhenTurnIDOmitted(t *testing.T) {
