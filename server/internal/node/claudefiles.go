@@ -2,6 +2,8 @@ package node
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -32,15 +34,22 @@ type claudeFile struct {
 // parse is path's claudeProc (without pid and dir), read again only when st says the file changed since it was kept;
 // ok is false when the file did not read or decode.
 func (c *claudeFiles) parse(path string, st os.FileInfo) (claudeProc, bool) {
+	p, ok, _ := c.parseChecked(path, st)
+	return p, ok
+}
+
+// parseChecked is parse together with whether an unreadable file vanished (fs.ErrNotExist) before
+// it could be opened. A corrupt, oversized or otherwise unreadable file returns ok=false, gone=false.
+func (c *claudeFiles) parseChecked(path string, st os.FileInfo) (claudeProc, bool, bool) {
 	c.mu.Lock()
 	e, hit := c.files[path]
 	c.mu.Unlock()
 	if hit && claude.SameFileIdentity(e.info, st) {
-		return e.proc, e.ok
+		return e.proc, e.ok, false
 	}
-	b, info, cacheable, readOK := claude.ReadSessionFileBytes(path, st)
-	if !readOK {
-		return claudeProc{}, false
+	b, info, cacheable, err := claude.ReadSessionFileBytesErr(path, st)
+	if err != nil {
+		return claudeProc{}, false, errors.Is(err, fs.ErrNotExist)
 	}
 	var p claudeProc
 	ok := json.Unmarshal(b, &p) == nil
@@ -54,15 +63,10 @@ func (c *claudeFiles) parse(path string, st os.FileInfo) (claudeProc, bool) {
 		delete(c.files, path)
 	}
 	c.mu.Unlock()
-	return p, ok
+	return p, ok, false
 }
 
-// jsonNames is the *.json names in dir, sorted, cached by directory mtime via claude.DirListingCache.
-func (c *claudeFiles) jsonNames(dir string) []string {
-	return c.dirs.JSONNames(dir)
-}
-
-// jsonNamesSettled is jsonNames together with whether dir's listing is settled past claude.FileRacyWindow.
+// jsonNamesSettled is dir's sorted *.json names together with whether dir's listing is settled past claude.FileRacyWindow.
 func (c *claudeFiles) jsonNamesSettled(dir string) ([]string, bool) {
 	return c.dirs.JSONNamesSettled(dir)
 }

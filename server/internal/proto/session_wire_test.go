@@ -572,6 +572,42 @@ func TestSessionHiddenInAgentsWireRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSessionRestartGoneWireRoundTrip(t *testing.T) {
+	plain := Session{SessionID: "s1", Status: StatusInterrupted}
+	pb, err := json.Marshal(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(pb, []byte(`"restart_gone"`)) {
+		t.Fatalf("plain interrupted session unexpectedly emitted restart_gone: %s", pb)
+	}
+
+	settled := plain
+	settled.SetRestartGone(true)
+	if plain.RestartGone() || !settled.RestartGone() {
+		t.Fatal("copy-on-write SetRestartGone mutated base row or failed to set")
+	}
+	checkWire(t, "restart_gone session", settled)
+	b, err := json.Marshal(settled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte(`"restart_gone":true`)) {
+		t.Fatalf("marshaled session missing restart_gone: %s", b)
+	}
+	var decoded Session
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.RestartGone() || decoded.Status != StatusInterrupted {
+		t.Fatalf("decoded session = %+v (restart_gone=%v)", decoded, decoded.RestartGone())
+	}
+	decoded.SetRestartGone(false)
+	if decoded.RestartGone() || decoded.Hierarchy != nil {
+		t.Fatalf("clearing restart_gone should release empty hierarchy: %+v", decoded.Hierarchy)
+	}
+}
+
 func TestProjectUnreadQuietMatrix(t *testing.T) {
 	mk := func(intro bool) Session {
 		s := Session{SessionID: "s1", State: StateUnread, Status: StatusDone}

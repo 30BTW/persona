@@ -74,28 +74,4 @@ func TestLiveClaudesPassesOverPIDsNoProcessHas(t *testing.T) {
 	}
 }
 
-// Where processes are not listed (runningPIDs nil: not Linux, or /proc unreadable) every file is checked as before.
-func TestLiveClaudesWithoutProcessListChecksEveryFile(t *testing.T) {
-	dir := t.TempDir()
-	sessions := filepath.Join(dir, "sessions")
-	writeRegistration(t, sessions, os.Getpid(), ownProcStart())
-	gone := writeRegistration(t, sessions, 4_000_001, "1")
-
-	prev := runningPIDs
-	runningPIDs = func() map[int]bool { return nil }
-	t.Cleanup(func() { runningPIDs = prev })
-
-	n := &Node{sessionScope: &nodeSessionScope{claude: dir}}
-	got := n.liveClaudes()
-	if len(got) != 1 || got[0].pid != os.Getpid() {
-		t.Fatalf("live claudes %+v, want only pid %d", got, os.Getpid())
-	}
-	n.cfiles.mu.Lock()
-	_, readGone := n.cfiles.files[gone]
-	n.cfiles.mu.Unlock()
-	if !readGone {
-		t.Errorf("without a process list the exited claude's file was not checked")
-	}
-}
-
-// Pure directory-listing cache tests live in agentexec/claude/file_cache_test.go.
+// Pure directory-listing cache and nil-process-list scan tests live in agentexec/claude/file_cache_test.go.

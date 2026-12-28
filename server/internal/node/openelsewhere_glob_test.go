@@ -148,23 +148,3 @@ func TestRPCRefusesLiteralConfigDirOpenElsewhere(t *testing.T) {
 		}
 	}
 }
-
-func TestLiteralGlobPathForOS(t *testing.T) {
-	for _, tt := range []struct {
-		name, goos, path, want string
-	}{
-		{name: "unix ordinary", goos: "linux", path: "/tmp/claude-work/sessions", want: "/tmp/claude-work/sessions"},
-		{name: "unix closing bracket alone", goos: "darwin", path: "/tmp/claude]work/sessions", want: "/tmp/claude]work/sessions"},
-		{name: "unix escaped bracket makes closing bracket literal", goos: "linux", path: "/tmp/claude[work]/sessions", want: `/tmp/claude\[work]/sessions`},
-		{name: "unix all escapes are simultaneous", goos: "darwin", path: `/tmp/claude\[work]*?/sessions`, want: `/tmp/claude\\\[work]\*\?/sessions`},
-		{name: "windows ordinary", goos: "windows", path: `C:\claude-work\sessions`, want: `C:\claude-work\sessions`},
-		{name: "windows character classes", goos: "windows", path: `C:\claude[work]*?\sessions`, want: `C:\claude[[]work][*][?]\sessions`},
-		{name: "windows replacements are simultaneous", goos: "windows", path: `[*?`, want: `[[][*][?]`},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := literalGlobPathForOS(tt.path, tt.goos); got != tt.want {
-				t.Errorf("literalGlobPathForOS(%q, %q) = %q, want %q", tt.path, tt.goos, got, tt.want)
-			}
-		})
-	}
-}

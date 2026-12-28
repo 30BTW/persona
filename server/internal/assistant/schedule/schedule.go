@@ -3072,7 +3072,7 @@ func (c *Component) stateWithoutManagerCards(machine, id string) (state string, 
 		// underlying row before removing that projection on our copy.
 		raw, found := c.host.NodeSession(machine, id)
 		if d.State != proto.StateNeedsYou || !found || raw.Status != d.Status || raw.State != "" ||
-			proto.BlocksPlannedSwitch(raw) || logicalrow.HasPendingInput(&raw) {
+			!proto.InterruptedSettled(raw) || proto.BlocksPlannedSwitch(raw) || logicalrow.HasPendingInput(&raw) {
 			return "", false
 		}
 		d.State = ""
