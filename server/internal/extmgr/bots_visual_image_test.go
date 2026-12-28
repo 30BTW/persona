@@ -107,7 +107,7 @@ func TestFeishuUploadImageBusCall(t *testing.T) {
 	h := newTestManager(t)
 	h.bots.mu.Lock()
 	h.bots.loaded = true
-	h.bots.api = botport.New("cli", "sec", srv.URL)
+	h.bots.link.SetClient(botport.New("cli", "sec", srv.URL))
 	h.bots.set.Enabled = true
 	h.bots.set.Owner = &BotOwner{OpenID: "ou_1", ChatID: "oc_dm"}
 	h.bots.mu.Unlock()
@@ -246,7 +246,7 @@ func TestFeishuUpdateCardStripsImagesOnRejection(t *testing.T) {
 	h := newTestManager(t)
 	h.bots.mu.Lock()
 	h.bots.loaded = true
-	h.bots.api = botport.New("cli", "sec", f.srv.URL)
+	h.bots.link.SetClient(botport.New("cli", "sec", f.srv.URL))
 	h.bots.set.Enabled = true
 	h.bots.set.Owner = &BotOwner{OpenID: "ou_1", ChatID: "oc_dm"}
 	h.bots.mu.Unlock()

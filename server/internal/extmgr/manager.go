@@ -31,6 +31,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/cliport"
 	"github.com/nwverse/persona/server/internal/collabwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -38,6 +39,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/botlink"
 	"github.com/nwverse/persona/server/internal/extmgr/guestdm"
 	"github.com/nwverse/persona/server/internal/extmgr/jobrunner"
 	"github.com/nwverse/persona/server/internal/extmgr/sourcesubs"
@@ -457,6 +459,7 @@ func New(opts Options) *Manager {
 	}
 	h := &Manager{opts: opts, cfg: cfg, version: opts.Build.Version, build: opts.Build, store: opts.Store,
 		logger: log.New(logWriter(opts.Logf), "", 0), guestDM: guestDM}
+	h.bots.link = botlink.New(opts.Logf, botlink.DefaultExitTimeout, func(api botport.Client) botlink.Conn { return botport.NewConn(api, h.botEventHandler(api), h.logf) })
 	if prepare := usageProvider.Load(); prepare != nil {
 		h.localUsage.prepare = *prepare
 	}

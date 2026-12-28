@@ -30,10 +30,10 @@ func (a larkMeetingHost) BotClient() (botport.MeetingClient, string, string, str
 	if !b.loaded {
 		_ = a.h.loadBotsLocked(context.Background())
 	}
-	if b.api == nil || !b.set.Enabled || b.set.Owner == nil {
+	if a.h.bots.link.Client() == nil || !b.set.Enabled || b.set.Owner == nil {
 		return nil, "", "", "", false
 	}
-	return b.api, b.set.Owner.OpenID, b.set.Owner.ChatID, b.info.OpenID, true
+	return a.h.bots.link.Client(), b.set.Owner.OpenID, b.set.Owner.ChatID, a.h.bots.link.Info().OpenID, true
 }
 
 func (a larkMeetingHost) MeetingsEnabled() bool {

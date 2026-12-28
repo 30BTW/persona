@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/extmgr/botlink"
 )
 
 const testBotGroup = "oc_example_group"
@@ -23,14 +24,18 @@ type outboundBotConnection struct{ botport.Conn }
 
 func (outboundBotConnection) State() botcard.ConnState { return botcard.ConnState{Connected: true} }
 
+func (c outboundBotConnection) Run(ctx context.Context) { <-ctx.Done() }
+
 func groupBotManager(t *testing.T) (*Manager, *fakeOpenAPI, assistantwire.InboxOutboundPrepareParams) {
 	t.Helper()
 	needsLarkModule(t)
 	h, platform := newTestManager(t), newFakeOpenAPI(t)
 	h.connectors = connector.NewRegistry(nil)
 	h.bots.loaded, h.bots.base = true, t.Context()
-	h.bots.api = botport.New("test_app", "test_secret", platform.srv.URL)
-	h.bots.conn = outboundBotConnection{}
+	groupAPI := botport.New("test_app", "test_secret", platform.srv.URL)
+	h.bots.link = botlink.New(nil, time.Second, func(_ botport.Client) botlink.Conn { return outboundBotConnection{} })
+	h.bots.link.SetClient(groupAPI)
+	h.bots.link.Replace(t.Context(), func() botlink.Target { return botlink.TargetOf(groupAPI, true) })
 	h.bots.set = FeishuBotSettings{
 		Enabled: true, Owner: &BotOwner{OpenID: "ou_owner", ChatID: "oc_private", At: time.Now()},
 		TopicChats: []BotChat{{ChatID: testBotGroup}},
@@ -111,7 +116,7 @@ func TestOutboundGroupBotRefusesChangedAccess(t *testing.T) {
 			case "new pairing":
 				h.bots.set.Owner.At = h.bots.set.Owner.At.Add(time.Hour)
 			case "disconnected":
-				h.bots.conn = nil
+				h.bots.link.Replace(context.Background(), func() botlink.Target { return botlink.TargetOf(nil, false) })
 			case "removed":
 				h.bots.set.TopicChats = nil
 			case "blocked":

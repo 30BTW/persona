@@ -301,7 +301,7 @@ func (h *Manager) finishFeishuRegistration(ctx context.Context, reg botRegistrat
 	}
 	b := &h.bots
 	b.mu.Lock()
-	api := b.api
+	api := h.bots.link.Client()
 	b.mu.Unlock()
 	if api == nil {
 		return "", errBotOff

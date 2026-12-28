@@ -30,7 +30,7 @@ import (
 // answer); card buttons answer right away.
 func (h *Manager) botEvent(ctx context.Context, payload []byte) (any, error) {
 	h.bots.mu.Lock()
-	api := h.bots.api
+	api := h.bots.link.Client()
 	h.bots.mu.Unlock()
 	return h.botEventHandler(api)(ctx, payload)
 }
@@ -340,7 +340,7 @@ func (h *Manager) botRecalled(ev botcard.Recalled, api botport.Client, appID str
 	b := &h.bots
 	b.mu.Lock()
 	if set := b.set; b.acceptBotEventLocked(api, appID) && set.Owner != nil {
-		ref := botMessageReference(b.api, set.Owner.OpenID, ev.ChatID, ev.MessageID)
+		ref := botMessageReference(b.link.Client(), set.Owner.OpenID, ev.ChatID, ev.MessageID)
 		state, known := b.recentMessages[ref]
 		queued := b.queuedMessages[ref]
 		unhanded := queued != nil && !queued.handed && state != botMessageHandedDM && state != botMessageHandedGroup
@@ -380,7 +380,7 @@ const botSeenKeep = 300
 // an id, but cannot make a second handler for the same pending reference.
 func (b *botHub) claimBotMessageLocked(ev botcard.MessageEvent) (*botQueuedMessage, bool) {
 	id := ev.Message.MessageID
-	ref := botMessageReference(b.api, ev.Sender.SenderID.OpenID, ev.Message.ChatID, id)
+	ref := botMessageReference(b.link.Client(), ev.Sender.SenderID.OpenID, ev.Message.ChatID, id)
 	if b.queuedMessages[ref] != nil || b.recentMessages[ref] == botMessageCanceled {
 		return nil, false
 	}
@@ -485,7 +485,7 @@ var regexpDigits = lazyre.New(`^\d{4,8}$`)
 func (h *Manager) botWelcome(openID, chatID string) {
 	b := &h.bots
 	b.mu.Lock()
-	api, owner := b.api, b.set.Owner
+	api, owner := h.bots.link.Client(), b.set.Owner
 	b.mu.Unlock()
 	if api == nil || owner != nil || openID == "" || chatID == "" {
 		return
@@ -532,7 +532,7 @@ func (h *Manager) botMessage(ev botcard.MessageEvent, raw json.RawMessage, since
 	}
 	b := &h.bots
 	b.mu.Lock()
-	api, set, baseCtx, now := b.api, b.set.copy(), b.base, b.clock()
+	api, set, baseCtx, now := h.bots.link.Client(), b.set.copy(), b.base, b.clock()
 	stop := queued != nil && (queued.recalled || set.Owner == nil || queued.ref != botMessageReference(api, set.Owner.OpenID, ev.Message.ChatID, ev.Message.MessageID))
 	b.mu.Unlock()
 	if stop {
@@ -557,7 +557,7 @@ func (h *Manager) botMessage(ev botcard.MessageEvent, raw json.RawMessage, since
 			if !b.allowPostAwaitLocked(queued, api, msg.ChatID, msg.MessageID) {
 				return false
 			}
-			api = b.api
+			api = b.link.Client()
 			return true
 		}) {
 			return

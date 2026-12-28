@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/extmgr/botguard"
+	"github.com/nwverse/persona/server/internal/extmgr/botlink"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -213,10 +214,7 @@ type botHub struct {
 	// pairLifecycle advances after a committed unpair, including an already-unpaired cancellation.
 	pairLifecycle uint64
 	set           FeishuBotSettings
-	api           botport.Client
-	conn          botport.Conn
-	stop          context.CancelFunc
-	info          botcard.BotInfo
+	link          *botlink.Link
 	base          context.Context
 	told          map[string]time.Time // sender -> when the bot last refused them (10-minute window)
 	pairTold      map[string]time.Time // sender -> when the pairing path last answered (short redelivery window)
@@ -321,7 +319,8 @@ func (h *Manager) loadBotsLocked(ctx context.Context) error {
 	b.set, b.loaded, b.loadErr = next, true, nil
 	b.keptJoins, b.keptGen = meetingJoinsFor(next), next.MeetingJoinGen
 	if b.base != nil {
-		h.restartBotLocked()
+		h.publishTargetLocked()
+		go h.bots.link.Replace(b.base, h.botTarget)
 		if h.cfg.Lark.CLI != nil {
 			// CLI synchronization and registry replacement must run outside bots.mu.
 			h.larkCLIRecovery.needed.Store(true)
@@ -404,78 +403,74 @@ func (h *Manager) botCredentialsLocked() (appID, secret, domain string, fromConf
 	return "", "", "", false, nil
 }
 
-// startBots connects the bot when it is switched on (at start, and after the settings change).
+// startBots loads settings with the run context set. A successful first load
+// computes the target and starts the connection inside loadBotsLocked; when the
+// settings were already read by another call, startBots triggers the connection
+// itself (the old start always reconnected).
 func (h *Manager) startBots(ctx context.Context) {
-	h.bots.mu.Lock()
-	h.loadBotsLocked(ctx)
-	h.bots.base = ctx
-	h.restartBotLocked()
-	h.bots.mu.Unlock()
-}
-
-// restartBot drops the connection and, if the bot is on and configured, opens a new one. A member hub keeps it closed:
-// Feishu hands each event to one of the connections, and the center's bot serves the group (mesh_group.go).
-func (h *Manager) restartBot() {
 	b := &h.bots
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	h.restartBotLocked()
+	loaded := b.loaded
+	b.base = ctx
+	h.loadBotsLocked(ctx)
+	b.mu.Unlock()
+	if loaded {
+		h.restartBot()
+	}
 }
 
-// restartBotLocked uses only the successfully loaded settings; b.mu is held.
-func (h *Manager) restartBotLocked() {
+// publishTargetLocked computes the target and publishes its client while
+// b.mu is held; the connection is replaced after the lock is released.
+func (h *Manager) publishTargetLocked() {
+	h.bots.link.SetClient(h.botTargetLocked().Client())
+}
+
+// botTargetLocked computes the target from settings, membership and
+// credentials; b.mu is held.
+func (h *Manager) botTargetLocked() botlink.Target {
 	b := &h.bots
-	b.info = botcard.BotInfo{} // the bot may be another app now: its own id is read again
-	if b.stop != nil {
-		b.stop()
-		b.stop, b.conn = nil, nil
-	}
 	if !b.loaded || !b.set.Enabled || b.base == nil || b.base.Err() != nil || h.isMember() {
-		b.api = nil
-		return
+		return botlink.TargetOf(nil, false)
 	}
 	appID, secret, domain, _, err := h.botCredentialsLocked()
 	if err != nil {
+		// Old behavior: stop the connection but keep the previously opened client.
 		h.logf("bots: open the app secret: %v", err)
-		return
+		return botlink.TargetOf(h.bots.link.Client(), false)
 	}
 	if appID == "" {
-		b.api = nil
-		return
+		return botlink.TargetOf(nil, false)
 	}
-	if !botport.Available(h.modules()) { // a build without the lark module (persona_without_lark), or switched off: the bot stays off
+	if !botport.Available(h.modules()) { // build without lark, or switched off
 		if botport.InBuild() {
 			h.logf("bots: the lark module is switched off in the modules setting")
 		} else {
 			h.logf("bots: %v", botport.ErrUnavailable)
 		}
-		b.api = nil
-		return
+		return botlink.TargetOf(nil, false)
 	}
 	if provider, ok := h.botTokenProviderLocked(); ok {
-		b.api = botport.NewWithTokens(appID, h.botTokenSource(provider, appID, domain), domain, nil)
-	} else {
-		b.api = botport.New(appID, secret, domain)
+		return botlink.TargetOf(botport.NewWithTokens(appID, h.botTokenSource(provider, appID, domain), domain, nil), true)
 	}
-	b.conn = botport.NewConn(b.api, h.botEventHandler(b.api), h.logf)
-	ctx, cancel := context.WithCancel(b.base)
-	b.stop = cancel
-	conn, api := b.conn, b.api
-	go conn.Run(ctx)
-	go func() {
-		ictx, icancel := context.WithTimeout(ctx, 15*time.Second)
-		defer icancel()
-		info, err := api.BotInfo(ictx)
-		if err != nil {
-			h.logf("bots: bot info: %v", err)
-			return
-		}
-		b.mu.Lock()
-		if b.api == api {
-			b.info = info
-		}
-		b.mu.Unlock()
-	}()
+	return botlink.TargetOf(botport.New(appID, secret, domain), true)
+}
+
+// botTarget re-reads the target under bots.mu after the old connection exits.
+func (h *Manager) botTarget() botlink.Target {
+	h.bots.mu.Lock()
+	defer h.bots.mu.Unlock()
+	return h.botTargetLocked()
+}
+
+// restartBot publishes the new client and replaces the connection; the exit
+// wait runs outside bots.mu.
+func (h *Manager) restartBot() {
+	b := &h.bots
+	b.mu.Lock()
+	h.publishTargetLocked()
+	base := b.base
+	b.mu.Unlock()
+	h.bots.link.Replace(base, h.botTarget)
 }
 
 // botAPI is the client while the bot is on and paired (nil otherwise), with the settings it runs under (a copy).
@@ -491,10 +486,11 @@ func (h *Manager) botAPI() (botport.Client, FeishuBotSettings) {
 		h.loadBotsLocked(context.Background())
 	}
 	set := b.set.copy()
-	if b.api == nil || !b.set.Enabled || b.set.Owner == nil {
+	api := h.bots.link.Client()
+	if api == nil || !b.set.Enabled || b.set.Owner == nil {
 		return nil, set
 	}
-	return b.api, set
+	return api, set
 }
 
 // nudgeAfter is the setting in minutes: the default while never set, 0 off.
@@ -602,20 +598,21 @@ func (h *Manager) botView(ctx context.Context) feishuBotView {
 	secretStored := appID != "" && !fromExtension
 	configured := botConfigured(appID, secretStored, fromExtension)
 	v := feishuBotView{Enabled: s.Enabled, AppID: appID, Domain: botcard.ResolveDomain(domain), HasSecret: configured,
-		FromConfig: fromConfig, Features: s.Features, BotName: b.info.Name, NudgeAfter: s.nudgeAfter(),
+		FromConfig: fromConfig, Features: s.Features, BotName: h.bots.link.Info().Name, NudgeAfter: s.nudgeAfter(),
 		SourceReportDelayMinutes: s.sourceReportDelayMinutes(), SourceReportFullReply: s.SourceReportFullReply,
 		Handoff: s.handoffView()}
 	v.Configured, v.SecretStored = configured, secretStored
 	if loadErr != nil {
 		v.Error = i18n.Localize(loadErr, h.botLang(ctx))
-	} else if b.conn != nil {
-		st := b.conn.State()
-		v.Connected, v.Error = st.Connected, st.Error
-		if !st.LastEvent.IsZero() {
-			v.LastEventAt = st.LastEvent.Unix()
+	} else if st := h.bots.link.Status(); st.HasConnection() {
+		v.Connected, v.Error = st.Connected(), st.Error()
+		if t := st.LastEvent(); !t.IsZero() {
+			v.LastEventAt = t.Unix()
 		}
 	} else if s.Enabled && appID == "" {
 		v.Error = i18n.T(h.botLang(ctx), "hub-bots.no_credentials")
+	} else {
+		v.Error = st.Error()
 	}
 	if s.Owner != nil {
 		v.Owner = &botOwnerView{Name: s.Owner.Name, PairedAt: s.Owner.At.Unix()}

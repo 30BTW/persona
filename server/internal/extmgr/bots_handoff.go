@@ -243,13 +243,13 @@ func (h *Manager) botIdentity(ctx context.Context) botIdentityView {
 	b := &h.bots
 	b.mu.Lock()
 	appID, _, domain, _, _ := h.botCredentialsLocked()
-	v := botIdentityView{Enabled: b.set.Enabled, Paired: b.set.Owner != nil, Ready: b.api != nil,
+	v := botIdentityView{Enabled: b.set.Enabled, Paired: b.set.Owner != nil, Ready: h.bots.link.Client() != nil,
 		Capabilities: []string{botHandoffCapability}}
 	if appID != "" {
 		v.AppID, v.Domain = appID, botcard.ResolveDomain(domain)
 	}
-	v.BotName, v.BotOpenID = b.info.Name, b.info.OpenID
-	api := b.api
+	v.BotName, v.BotOpenID = h.bots.link.Info().Name, h.bots.link.Info().OpenID
+	api := h.bots.link.Client()
 	b.mu.Unlock()
 	if v.BotOpenID == "" && api != nil && v.Enabled {
 		v.BotOpenID = h.botOpenID(api)
@@ -447,7 +447,7 @@ func (h *Manager) claimHandoffSource(in botHandoffRequest, caller, refSum, id st
 	if !b.loaded {
 		h.loadBotsLocked(context.Background())
 	}
-	if b.api == nil || !b.set.Enabled || b.set.Owner == nil {
+	if b.link.Client() == nil || !b.set.Enabled || b.set.Owner == nil {
 		return handoffClaimResult{botOff: true}, nil
 	}
 	delivery, refusal := b.set.handoffDelivery(in.ChatID)

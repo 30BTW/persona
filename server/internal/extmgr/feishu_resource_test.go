@@ -74,7 +74,7 @@ func feishuResourceManager(t *testing.T, size int, length int64, mime string) (*
 			}}}, nil
 	})})
 	h.bots.loaded = true
-	h.bots.api = api
+	h.bots.link.SetClient(api)
 	h.bots.set = FeishuBotSettings{Enabled: true, Owner: &BotOwner{OpenID: "ou_owner", ChatID: "oc_p2p"}}
 	imessageNode(t, h, func(method string, p json.RawMessage) (any, error) {
 		switch method {
@@ -278,7 +278,7 @@ func TestFeishuResourceRechecksPairingBeforeSave(t *testing.T) {
 		{"chat changed", func(h *Manager) { h.bots.set.Owner.ChatID = "oc_other" }},
 		{"paired anew", func(h *Manager) { h.bots.set.Owner.At = h.bots.set.Owner.At.Add(time.Second) }},
 		{"client changed", func(h *Manager) {
-			h.bots.api = botport.New("cli_other", "synthetic-secret", "https://feishu.example")
+			h.bots.link.SetClient(botport.New("cli_other", "synthetic-secret", "https://feishu.example"))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botcard"
 )
 
 // The event content follows the documented received post shape, not the language-keyed send shape.
@@ -170,18 +171,18 @@ func TestPostCommandUnknownBotIdentityIsDenied(t *testing.T) {
 			w.topicsOn(t, topicChat)
 			w.readOn(t)
 			const within = 30 * time.Second
-			// Wait for restartBotLocked's lookup to fill the cache. Clearing
+			// Wait for restartBot's identity lookup to fill the cache. Clearing
 			// it earlier lets the in-flight response restore the identity.
 			eventually(t, within, "the startup bot identity", func() bool {
 				w.h.bots.mu.Lock()
 				defer w.h.bots.mu.Unlock()
-				return w.h.bots.info.OpenID == "ou_bot"
+				return w.h.bots.link.Info().OpenID == "ou_bot"
 			})
 			w.api.mu.Lock()
 			w.api.botInfoFail = true
 			w.api.mu.Unlock()
 			w.h.bots.mu.Lock()
-			w.h.bots.info.OpenID = ""
+			w.h.bots.link.SetInfo(botcard.BotInfo{OpenID: ""})
 			previous := w.h.bots.line
 			w.h.bots.mu.Unlock()
 			before := w.api.total()

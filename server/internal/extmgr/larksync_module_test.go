@@ -261,7 +261,7 @@ func TestLarkSyncLegacySavedBotKeepsWorking(t *testing.T) {
 	mux2 := http.NewServeMux()
 	h.botRoutes(mux2)
 	h.bots.mu.Lock()
-	started := h.bots.api != nil
+	started := h.bots.link.Client() != nil
 	h.bots.mu.Unlock()
 	if !started {
 		t.Fatal("the saved bot did not start")

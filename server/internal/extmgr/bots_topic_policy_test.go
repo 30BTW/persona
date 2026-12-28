@@ -193,7 +193,7 @@ func TestTopicStrictPolicyUnknownIdentityAndQueuedSettings(t *testing.T) {
 	w.api.botInfoFail = true
 	w.api.mu.Unlock()
 	w.h.bots.mu.Lock()
-	w.h.bots.info = botcard.BotInfo{}
+	w.h.bots.link.SetInfo(botcard.BotInfo{})
 	w.h.bots.mu.Unlock()
 	before := len(w.handed())
 	w.send(t, botMessageEvent("om_unknown", "ou_me", "text", textContent("@_user_1 /topics home"), map[string]any{"chat_type": "group", "chat_id": "oc_strict", "thread_id": "omt_bound", "mentions": []any{map[string]any{"key": "@_user_1", "id": map[string]string{"open_id": "ou_bot"}}}}))

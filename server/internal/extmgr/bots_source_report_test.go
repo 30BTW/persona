@@ -147,7 +147,7 @@ func TestBotSourceReportLongReplyRetriesSameAttachment(t *testing.T) {
 	defer api.Close()
 
 	w.h.bots.mu.Lock()
-	w.h.bots.api = botport.New("cli_test", "test_secret", api.URL)
+	w.h.bots.link.SetClient(botport.New("cli_test", "test_secret", api.URL))
 	w.h.bots.mu.Unlock()
 	raw, err := json.Marshal(map[string]any{
 		"chat_id": askChat, "reply_to": source, "uuid": "sr:long", "full_answer": true,
@@ -165,7 +165,7 @@ func TestBotSourceReportLongReplyRetriesSameAttachment(t *testing.T) {
 	loseResponse.Store(false)
 	restarted := newTestManager(t)
 	restarted.store = w.h.store
-	restarted.bots.api = botport.New("cli_test", "test_secret", api.URL)
+	restarted.bots.link.SetClient(botport.New("cli_test", "test_secret", api.URL))
 	if out, handled, err := restarted.AppCall(t.Context(), req); !handled || err != nil || string(out) != `{"message_id":"om_answer"}` {
 		t.Fatalf("retry after restart: %s, handled %v, error %v", out, handled, err)
 	}
@@ -205,7 +205,7 @@ func TestBotSourceReportLongReplyRetriesAfterBotRestart(t *testing.T) {
 		case "/open-apis/im/v1/files":
 			// The bot restarts with another client while the answer uploads.
 			w.h.bots.mu.Lock()
-			w.h.bots.api = botport.New("cli_test", "test_secret", "http://"+req.Host)
+			w.h.bots.link.SetClient(botport.New("cli_test", "test_secret", "http://"+req.Host))
 			w.h.bots.mu.Unlock()
 			reply(map[string]any{"code": 0, "data": map[string]string{"file_key": "file_1"}})
 		case "/open-apis/im/v1/messages/" + source + "/reply":
@@ -219,7 +219,7 @@ func TestBotSourceReportLongReplyRetriesAfterBotRestart(t *testing.T) {
 	defer api.Close()
 
 	w.h.bots.mu.Lock()
-	w.h.bots.api = botport.New("cli_test", "test_secret", api.URL)
+	w.h.bots.link.SetClient(botport.New("cli_test", "test_secret", api.URL))
 	w.h.bots.mu.Unlock()
 	raw, err := json.Marshal(map[string]any{
 		"chat_id": askChat, "reply_to": source, "uuid": "sr:restart", "full_answer": true,

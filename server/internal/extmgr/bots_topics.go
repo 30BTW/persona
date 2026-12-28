@@ -606,7 +606,7 @@ func (h *Manager) botAIElsewhere(api botport.Client, set FeishuBotSettings, ev b
 func (h *Manager) botOpenID(api botport.Client) string {
 	b := &h.bots
 	b.mu.Lock()
-	id := b.info.OpenID
+	id := h.bots.link.Info().OpenID
 	b.mu.Unlock()
 	if id != "" {
 		return id
@@ -619,8 +619,8 @@ func (h *Manager) botOpenID(api botport.Client) string {
 		return ""
 	}
 	b.mu.Lock()
-	if b.api == api {
-		b.info = info
+	if h.bots.link.Client() == api {
+		h.bots.link.SetInfo(info)
 	}
 	b.mu.Unlock()
 	return info.OpenID
