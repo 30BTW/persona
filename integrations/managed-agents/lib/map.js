@@ -4,7 +4,7 @@
 // keep one numbering.
 
 import { assistantPreview } from '../../runtime-sdk/lib/assistant-preview.js'
-import { appToolName, clipInput, snippet } from '../../runtime-sdk/index.js'
+import { appToolName, clipInput, snippet, summaryOf } from '../../runtime-sdk/index.js'
 
 // Words the hub recognizes and rewrites into the reader's language (docs/protocol/i18n.md, transcript.Runtime*):
 // they stay in Chinese here on purpose.
@@ -239,8 +239,7 @@ export function cardOf(ask) {
     return { kind: 'plan', tool_name: 'ExitPlanMode', tool_use_id: ev.id, plan: parts.join('\n\n') || JSON.stringify(input) }
   }
   const name = toolName(ev)
-  const first = input.command ?? input.file_path ?? input.url ?? input.pattern ?? input.query ?? Object.values(input).find((v) => typeof v === 'string')
-  return { kind: 'permission', tool_name: name, tool_use_id: ev.id, tool_input: input, summary: typeof first === 'string' ? snippet(first) : name }
+  return { kind: 'permission', tool_name: name, tool_use_id: ev.id, tool_input: input, summary: summaryOf(name, input) }
 }
 
 /** The event that answers an ask with a Persona Resolution, or undefined when the resolution is no answer (dismiss). */

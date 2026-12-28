@@ -259,4 +259,48 @@ test('logStatus transitions requires_action from waiting to working once all blo
   assert.equal(logStatus([...pausedOne, { type: 'user.interrupt' }]), 'waiting')
 })
 
+test('permission card summary skips secret-bearing fields and blank primary fields', () => {
+  const onlySecret = cardOf({
+    kind: 'permission',
+    event: {
+      id: 't-sec-1',
+      type: 'agent.mcp_tool_use',
+      mcp_server_name: 'billing',
+      name: 'charge',
+      input: { api_key: 'sk-live-secret-999', authorization: 'Bearer tok-123' },
+      evaluated_permission: 'ask',
+    },
+  })
+  assert.equal(onlySecret.summary, 'mcp__billing__charge')
+  assert.ok(!onlySecret.summary.includes('sk-live-secret-999'))
+  assert.ok(!onlySecret.summary.includes('tok-123'))
+
+  const secretThenSafe = cardOf({
+    kind: 'permission',
+    event: {
+      id: 't-sec-2',
+      type: 'agent.mcp_tool_use',
+      mcp_server_name: 'deploy',
+      name: 'trigger',
+      input: { access_token: 'ghp_secret_value', environment: 'staging' },
+      evaluated_permission: 'ask',
+    },
+  })
+  assert.equal(secretThenSafe.summary, 'environment: staging')
+  assert.ok(!secretThenSafe.summary.includes('ghp_secret_value'))
+
+  const blankCommand = cardOf({
+    kind: 'permission',
+    event: {
+      id: 't-blank',
+      type: 'agent.tool_use',
+      name: 'bash',
+      input: { command: '   ', description: 'List build artifacts' },
+      evaluated_permission: 'ask',
+    },
+  })
+  assert.equal(blankCommand.summary, 'List build artifacts')
+})
+
+
 
