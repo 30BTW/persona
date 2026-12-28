@@ -168,4 +168,140 @@ describe("BrowserLogins", () => {
     expect(deletes).toEqual(["?site=a.example"]);
     expect(listed()).toEqual(["b.example"]);
   });
+
+  it("drops late clear responses from a previous machine", async () => {
+    let resolveMacDelete!: (resp: Response) => void;
+    const macSites: CookieSiteNow[] = [{ domain: "a.example", count: 3 }, { domain: "b.example", count: 1 }];
+    const mac2Sites: CookieSiteNow[] = [{ domain: "other.example", count: 2 }];
+
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://hub");
+      if (url.pathname === "/api/v1/machines/mac/browser/cookies") {
+        if (init?.method === "DELETE") {
+          return new Promise<Response>((resolve) => { resolveMacDelete = resolve; });
+        }
+        return Promise.resolve(json({ sites: macSites }));
+      }
+      if (url.pathname === "/api/v1/machines/mac2/browser/cookies") {
+        return Promise.resolve(json({ sites: mac2Sites }));
+      }
+      return Promise.resolve(json({ error: "not found" }, 404));
+    }));
+
+    render();
+    await flush();
+    expect(listed()).toEqual(["a.example", "b.example"]);
+
+    // Trigger clear on mac; keep DELETE in flight.
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="a.example 的更多操作"]')!.click());
+    await flush();
+    const item = [...document.body.querySelectorAll<HTMLElement>("[role=menuitem]")].find((e) => e.textContent?.includes("清除登录"));
+    act(() => item!.click());
+    await flush();
+    act(() => button("清除")!.click());
+    await flush();
+
+    // Switch to mac2 while mac's DELETE is still in flight.
+    act(() => root.render(<BrowserLogins mid="mac2" online />));
+    await flush();
+    expect(listed()).toEqual(["other.example"]);
+
+    // Late DELETE reply from mac must not overwrite mac2's list or toast on mac2.
+    act(() => resolveMacDelete(json({ sites: [{ domain: "b.example", count: 1 }], removed: 3 })));
+    await flush();
+    expect(listed()).toEqual(["other.example"]);
+    expect(toasts).toEqual([]);
+  });
+
+  it("aborts an in-flight GET when switching machines", async () => {
+    let macGetSignal: AbortSignal | null | undefined;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://hub");
+      if (url.pathname === "/api/v1/machines/mac/browser/cookies") {
+        macGetSignal = init?.signal;
+        return new Promise<Response>(() => {});
+      }
+      if (url.pathname === "/api/v1/machines/mac2/browser/cookies") {
+        return Promise.resolve(json({ sites: [{ domain: "other.example", count: 1 }] }));
+      }
+      return Promise.resolve(json({ error: "not found" }, 404));
+    }));
+
+    render();
+    await flush();
+    expect(macGetSignal).toBeInstanceOf(AbortSignal);
+    expect(macGetSignal?.aborted).toBe(false);
+
+    act(() => root.render(<BrowserLogins mid="mac2" online />));
+    await flush();
+    expect(macGetSignal?.aborted).toBe(true);
+    expect(listed()).toEqual(["other.example"]);
+  });
+
+  it("closes open clear confirmation dialogs and clears selections when switching machines", async () => {
+    const byMachine: Record<string, CookieSiteNow[]> = {
+      mac: ["a", "b", "c", "d", "e"].map((w) => ({ domain: `${w}.example`, count: 2 })),
+      mac2: ["x", "y", "z", "w", "v"].map((w) => ({ domain: `${w}.example`, count: 1 })),
+    };
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://hub");
+      const m = url.pathname.match(/^\/api\/v1\/machines\/([^/]+)\/browser\/cookies$/);
+      if (m && byMachine[m[1]!]) return Promise.resolve(json({ sites: byMachine[m[1]!] }));
+      return Promise.resolve(json({ error: "not found" }, 404));
+    }));
+
+    render();
+    await flush();
+    act(() => summary()!.click());
+    await flush();
+    const boxes = [...host.querySelectorAll<HTMLInputElement>("li input[type=checkbox]")];
+    act(() => boxes[0]!.click());
+    act(() => boxes[1]!.click());
+    await flush();
+    act(() => button("清除 2 个")!.click());
+    await flush();
+    expect(document.body.textContent).toContain("清除 2 个网站的登录状态？");
+
+    // Switch to mac2: confirmation dialog and expanded state/selection from mac must reset.
+    act(() => root.render(<BrowserLogins mid="mac2" online />));
+    await flush();
+    expect(document.body.textContent).not.toContain("清除 2 个网站的登录状态？");
+    expect(summary()?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("prevents duplicate DELETE calls when clear confirm is clicked twice before re-render", async () => {
+    let resolveDelete!: (resp: Response) => void;
+    let deleteCount = 0;
+    const macSites: CookieSiteNow[] = [{ domain: "a.example", count: 3 }, { domain: "b.example", count: 1 }];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://hub");
+      if (url.pathname === "/api/v1/machines/mac/browser/cookies") {
+        if (init?.method === "DELETE") {
+          deleteCount++;
+          return new Promise<Response>((resolve) => { resolveDelete = resolve; });
+        }
+        return Promise.resolve(json({ sites: macSites }));
+      }
+      return Promise.resolve(json({ error: "not found" }, 404));
+    }));
+
+    render();
+    await flush();
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="a.example 的更多操作"]')!.click());
+    await flush();
+    const item = [...document.body.querySelectorAll<HTMLElement>("[role=menuitem]")].find((e) => e.textContent?.includes("清除登录"));
+    act(() => item!.click());
+    await flush();
+
+    const confirmBtn = button("清除")!;
+    act(() => {
+      confirmBtn.click();
+      confirmBtn.click();
+    });
+    expect(deleteCount).toBe(1);
+
+    act(() => resolveDelete(json({ sites: [{ domain: "b.example", count: 1 }], removed: 3 })));
+    await flush();
+    expect(listed()).toEqual(["b.example"]);
+  });
 });
