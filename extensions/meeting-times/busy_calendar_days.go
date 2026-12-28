@@ -31,24 +31,78 @@ func intersection(a, b interval) (interval, bool) {
 // On a segment with a constant offset, a local date is a translation of
 // a 24-hour civil interval. Intersect with the segment where that offset
 // actually applies. The same transition walk resolves exact event times.
+// ZoneBounds can report a boundary where the offset does not change (a
+// zone-database sentinel or a year boundary) and its POSIX fallback can
+// report a year end before the requested instant, so merge equal offsets
+// and locate the next real change when the reported bound cannot advance.
 func zoneSegments(first, limit time.Time, loc *time.Location, visit func(interval, int64) error) error {
-	for n := 0; first.Before(limit); n++ {
-		if n >= 12 {
+	if !first.Before(limit) {
+		return nil
+	}
+	offsetAt := func(at time.Time) int64 {
+		_, offset := at.In(loc).Zone()
+		return int64(offset)
+	}
+	// nextChange scans hours and refines the first differing hour to the
+	// second. IANA transitions are days apart. It runs only when
+	// ZoneBounds cannot advance past a reported bound.
+	nextChange := func(from, to time.Time, want int64) (time.Time, bool) {
+		for at := from.Add(time.Hour); ; {
+			if at.After(to) {
+				at = to
+			}
+			if offsetAt(at) != want {
+				low := at.Add(-time.Hour).Unix()
+				if low < from.Unix() {
+					low = from.Unix()
+				}
+				high := at.Unix()
+				for high-low > 1 {
+					mid := low + (high-low)/2
+					if offsetAt(time.Unix(mid, 0)) == want {
+						low = mid
+					} else {
+						high = mid
+					}
+				}
+				return time.Unix(high, 0).UTC(), true
+			}
+			if !at.Before(to) {
+				return to, false
+			}
+			at = at.Add(time.Hour)
+		}
+	}
+	start, probe, offset := first, first, offsetAt(first)
+	for steps := 0; probe.Before(limit); steps++ {
+		if steps >= 12 {
 			return errBusyClock
 		}
-		local := first.In(loc)
-		_, offset := local.Zone()
-		_, until := local.ZoneBounds()
+		_, until := probe.In(loc).ZoneBounds()
 		if until.IsZero() || until.After(limit) {
 			until = limit
 		}
-		if !until.After(first) {
+		if !until.After(probe) {
+			if change, ok := nextChange(probe, limit, offset); ok {
+				until = change
+			} else {
+				until = limit
+			}
+		}
+		if until.Before(limit) && offsetAt(until) == offset {
+			probe = until
+			continue
+		}
+		if !until.After(start) {
 			return errBusyClock
 		}
-		if err := visit(interval{first.Unix(), until.Unix()}, int64(offset)); err != nil {
+		if err := visit(interval{start.Unix(), until.Unix()}, offset); err != nil {
 			return err
 		}
-		first = until
+		start, probe = until, until
+		if start.Before(limit) {
+			offset = offsetAt(start)
+		}
 	}
 	return nil
 }
