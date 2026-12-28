@@ -268,7 +268,7 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 	if clientMsgID != "" && h.store != nil && h.replaySend(w, r, m, sid, clientMsgID, false) {
 		return
 	}
-	if !terminal && !strict && channel.FromClientMsgID(clientMsgID, []string{"voice"}) == "voice" {
+	if !terminal && !strict && channel.FromClientMsgID(clientMsgID, []string{string(channel.KindVoice)}) == string(channel.KindVoice) {
 		r = h.withVerifiedVoiceOrigin(r)
 	}
 	indirect := viaMarked(p["via"]) // Siri or the share sheet: delivered, but not the owner's own input (project review, user_spoke)
@@ -445,7 +445,7 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 		ctx = context.WithValue(ctx, contentTaintAttestedKey{}, true)
 	}
 	id, _ := p["client_msg_id"].(string)
-	if ch := channel.FromClientMsgID(id, []string{"voice"}); ch != "" {
+	if ch := channel.FromClientMsgID(id, []string{string(channel.KindVoice)}); ch != "" {
 		h.channelNoted(ch, m.cfg.ID, sid) // a voice conversation's errand (docs/extensions/channels.md "Source markers")
 	}
 	l := h.requestLang(r)

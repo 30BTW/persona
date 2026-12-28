@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/federation"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/machineremove"
 	"github.com/nwverse/persona/server/internal/hub/peercount"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -89,6 +90,43 @@ func (p federationPort) DRInstance() string       { return p.Hub.drInstance() }
 func (p federationPort) DRCenterInstance() string { return p.Hub.drCenterInstance() }
 func (p federationPort) EnterDRSelfFence(ctx context.Context, localTerm, observedTerm int64, observedFrom, reason string) {
 	p.Hub.enterDRSelfFence(ctx, localTerm, observedTerm, observedFrom, reason)
+}
+
+func (p federationPort) AdmitFallback(w http.ResponseWriter, r *http.Request, verified *federation.PeerIdentity, unreachable bool, replay func()) (*http.Request, bool, bool) {
+	return p.Hub.admitFallback(w, r, verified, unreachable, replay)
+}
+
+func (p federationPort) ServeLocalRequest(w http.ResponseWriter, r *http.Request, next http.Handler, local, signed bool) {
+	if !signed {
+		r = p.Hub.stripUnknownLocalManager(r)
+	}
+	if local {
+		next.ServeHTTP(w, r)
+		return
+	}
+	authed := p.Hub.localAuthedAPIHandler()
+	if authed == nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	principal := principalOf(r.Context())
+	// Authenticated responses must not be cached by a browser/shared cache, including signed-URL views.
+	observed := httpauth.AuthenticatedWriter(w, principal.signed != nil)
+	p.Hub.observeClientRequest(authed, observed, r, principal)
+}
+
+func (p federationPort) ServeLocalAPI(w http.ResponseWriter, r *http.Request) {
+	authed := p.Hub.localAuthedAPIHandler()
+	if authed == nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	authed.ServeHTTP(w, r)
+}
+
+func (p federationPort) ManagerKnownForRequest(r *http.Request) bool {
+	named := namedManager(r)
+	return named == "" || p.Hub.knownManager(r.Context(), named)
 }
 func (p federationPort) RememberDRCenterInstance(id, inst string) {
 	p.Hub.admin.dr.RememberInstance(id, inst)

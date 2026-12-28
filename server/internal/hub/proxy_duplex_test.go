@@ -119,7 +119,7 @@ func TestHubRelayedBodyOutlivesTheAnswer(t *testing.T) {
 		cases = append(cases,
 			// memberForward → meshForwardTo (peer_http.go): the mesh's proxy streams every body.
 			relayCase{"a member passes a request on to its center" + where, memberHeld.URL, memberTok, "/api/v1/extensions/voice/stream", 64, nil},
-			// serveMemberVoiceRoute (voice_fallback.go) keeps /speak bodies up to that limit; a larger one streams.
+			// federation.ServeMemberVoiceRoute keeps /speak bodies up to that limit; a larger one streams.
 			relayCase{"a member passes a large /speak on to its center" + where, memberHeld.URL, memberTok, "/api/v1/extensions/voice/speak", federation.VoiceSpeakBodyLimit + 1, nil},
 			// relayTo (extensions_link.go) keeps bodies up to relayRetryBodyLimit for a retry; a larger one streams.
 			relayCase{"a hub relays a large body to its manager" + where, centerHeld.URL, centerTok, "/api/v1/extensions/voice/stream", relayRetryBodyLimit + 1, nil})

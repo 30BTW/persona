@@ -20,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hubedge"
@@ -40,6 +41,8 @@ func startConfigurableVoiceSocket(t *testing.T, sockPath, origin string) *config
 	fb := &configurableVoiceBackend{origin: origin}
 	mux := http.NewServeMux()
 	handle := func(w http.ResponseWriter, r *http.Request, okFn func()) {
+		// The voice extension publicly caches its responses; the hub must force authenticated no-store.
+		w.Header().Set("Cache-Control", "public, max-age=600")
 		fb.mu.Lock()
 		fb.paths = append(fb.paths, r.Method+" "+r.URL.Path)
 		mode := fb.mode
@@ -682,6 +685,45 @@ func TestMemberVoiceFallbackWhenCenterVoiceUnavailable(t *testing.T) {
 		// Cached center-only manager selector falls back cleanly to member's local default voice.
 		assertVoiceEndpointsOrigin(t, memberPub.URL, memberTok, "member", h2, h1, map[string]string{ManagerHeader: "center-only-mgr"}, "?manager=center-only-mgr")
 
+		// The voice extension publicly caches /info; authenticated fallback responses must be no-store.
+		getInfo := func(tok string) (int, string) {
+			req, _ := http.NewRequest(http.MethodGet, memberPub.URL+"/api/v1/extensions/voice/info", nil)
+			req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
+			resp, err := h2.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			return resp.StatusCode, resp.Header.Get("Cache-Control")
+		}
+		for name, tok := range map[string]string{"local device": memberTok, "center device": centerTok} {
+			st, cc := getInfo(tok)
+			if st != http.StatusOK || !strings.Contains(strings.ToLower(cc), "no-store") || strings.Contains(strings.ToLower(cc), "public") {
+				t.Fatalf("%s fallback cache-control = %q status=%d, want no-store (extension sends public)", name, cc, st)
+			}
+		}
+
+		// One fallback must record exactly one observed client request; the internal list read is not traffic.
+		trafficFor := func(id string) int64 {
+			member.h.traffic.mu.Lock()
+			defer member.h.traffic.mu.Unlock()
+			var n int64
+			for k, v := range member.h.traffic.rows {
+				if k.identity == trafficIdentity(id) {
+					n += v.count
+				}
+			}
+			return n
+		}
+		before := trafficFor(centerID)
+		if st, _ := getInfo(centerTok); st != http.StatusOK {
+			t.Fatalf("center-token fallback status = %d, want 200", st)
+		}
+		if delta := trafficFor(centerID) - before; delta != 2 {
+			t.Fatalf("one fallback recorded %d traffic count (started+completed), want 2; the internal list read must not count", delta)
+		}
+
 		// Auth failures on center must never fall back.
 		for _, tc := range []struct {
 			name, tok string
@@ -863,6 +905,24 @@ func TestMemberVoiceFallbackWhenCenterVoiceUnavailable(t *testing.T) {
 			st, _ := center.do(t, http.MethodGet, "/api/v1/machines", memberTok, "")
 			return st == http.StatusOK
 		})
+
+		// Real manager state for a member with voice absent/off: the extmgr report lists no voice
+		// extension and the live extension list has no running voice, so RunningItems is empty.
+		eventually(t, 15*time.Second, "member report has no voice extensions", func() bool {
+			r := member.h.extReportOf(assistantwire.AssistantID)
+			return r != nil && !slices.Contains(r.VoiceExtensions, "voice")
+		})
+		listReq, _ := http.NewRequest(http.MethodGet, memberPub.URL+"/api/v1/extensions", nil)
+		listReq.Header = http.Header{"Authorization": {"Bearer " + memberTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
+		listResp, err := h2.Do(listReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listBody := readVoiceTestBody(t, listResp)
+		listResp.Body.Close()
+		if hasRunningVoiceExtension(listBody, "extensions") {
+			t.Fatalf("real extension list reports running voice although the manager has none: %s", listBody)
+		}
 
 		// Center 404 preserved when member has no local voice.
 		req, _ := http.NewRequest(http.MethodGet, memberPub.URL+"/api/v1/extensions/voice/info", nil)
