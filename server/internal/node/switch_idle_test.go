@@ -159,7 +159,7 @@ func TestNoHerdrServerIsNoEvidenceForCleanUp(t *testing.T) {
 	if err := n.refreshHostInventory(t.Context(), true); err == nil || errors.Is(err, host.ErrNotRunning) {
 		t.Fatalf("the strict inventory: %v, want it refused", err)
 	}
-	if n.workspaceLaunchStopped(t.Context(), cwd, sidA, true) || (localWorkspaceHost{n}).Refresh(t.Context()) == nil {
+	if n.workspaceLaunchStopped(t.Context(), cwd, sidA, true, false) || (localWorkspaceHost{n}).Refresh(t.Context()) == nil {
 		t.Fatal("a launch was called stopped, or a workspace removal went on")
 	}
 	if runtime.GOOS != "linux" {

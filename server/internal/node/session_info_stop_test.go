@@ -97,7 +97,7 @@ func TestSessionInfoCheckStopped(t *testing.T) {
 			check(true)
 			if ext == "" {
 				_, err := n.sessionInfo(t.Context(), remoteRaw)
-				if rpcNotFoundReason(err) != proto.NotFoundNoTranscript {
+				if rpcCode(err) != codeNotFound || notFoundReason(err) != proto.NotFoundNoTranscript {
 					t.Fatalf("ordinary session.info: %v", err)
 				}
 			}
