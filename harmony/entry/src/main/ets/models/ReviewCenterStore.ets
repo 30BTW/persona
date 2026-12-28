@@ -693,7 +693,10 @@ export class ReviewCenterStore {
           mime_type: allowedMime,
           data_base64: encodeBytesToBase64(new Uint8Array(downloaded.data))
         });
-      } catch (_) {}
+      } catch (err) {
+        const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+        console.warn('wave21:review_asset_download_failed', typeof code === 'number' ? code : 0);
+      }
     }
     return out;
   }

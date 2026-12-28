@@ -424,6 +424,14 @@ export class NativeLiveView {
   }
 
   async refreshSystemState(): Promise<boolean> {
+    if (typeof canIUse === 'function' && !canIUse('SystemCapability.LiveView.LiveViewService')) {
+      this.systemEnabled = false;
+      if (this.active) {
+        this.active = false;
+        this.shownState = undefined;
+      }
+      return false;
+    }
     try {
       this.systemEnabled = await liveViewManager.isLiveViewEnabled();
       if (!this.systemEnabled && this.active) {
@@ -2834,8 +2842,11 @@ export class NativeLiveView {
     this.ownerManager = profileManager;
     this.rawHubFleet = undefined;
     const rows = model.directoryReady && model.directorySessions.length ? model.directorySessions : model.sessions;
-    const liveRows = rows.filter((row: ResourceRow) =>
-      row.kind === 'session' && !Wire.bool(row.data(), 'archived') && !Wire.bool(row.data(), 'assistant'));
+    const liveRows = rows.filter((row: ResourceRow) => {
+      const data = row.data();
+      return row.kind === 'session' && !Wire.bool(data, 'archived') && !Wire.bool(data, 'assistant') &&
+        !Wire.bool(data, 'hidden_by_directory');
+    });
     const summaries: FleetSessionSummary[] = liveRows.map((row: ResourceRow) => summarizeSession(model, row));
     const state = deriveFleetFromSessions(summaries, this.lockDetails && this.fleetSourceAllowsDetails(), model.assistantReplyWorking());
     this.currentState = state;
@@ -3040,7 +3051,7 @@ export class NativeLiveView {
     }
 
     const supportsCustomLayout = this.customCardEnabled &&
-      liveViewManager.LayoutType.LAYOUT_TYPE_CUSTOM === 100 &&
+      liveViewManager.LayoutType?.LAYOUT_TYPE_CUSTOM === 100 &&
       !!spec.customAbilityName &&
       !!spec.customAbilityParams &&
       Object.keys(spec.customAbilityParams).length > 0;
@@ -3052,7 +3063,7 @@ export class NativeLiveView {
         abilityParameters: spec.customAbilityParams
       };
       primary.layoutData = customLayout;
-    } else if (spec.layoutKind === 'progress') {
+    } else if (spec.layoutKind === 'progress' && liveViewManager.LayoutType?.LAYOUT_TYPE_PROGRESS !== undefined) {
       const progressLayout: liveViewManager.ProgressLayout = {
         layoutType: liveViewManager.LayoutType.LAYOUT_TYPE_PROGRESS,
         progress: spec.progressPercent,
@@ -3061,7 +3072,8 @@ export class NativeLiveView {
         indicatorType: liveViewManager.IndicatorType.INDICATOR_TYPE_UNDISPLAYED
       };
       primary.layoutData = progressLayout;
-    } else if (spec.layoutKind === 'pickup' && spec.pickupTitle && spec.pickupContent) {
+    } else if (spec.layoutKind === 'pickup' && spec.pickupTitle && spec.pickupContent &&
+      liveViewManager.LayoutType?.LAYOUT_TYPE_PICKUP !== undefined) {
       const pickupLayout: liveViewManager.PickupLayout = {
         layoutType: liveViewManager.LayoutType.LAYOUT_TYPE_PICKUP,
         title: spec.pickupTitle,

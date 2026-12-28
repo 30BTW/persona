@@ -3130,7 +3130,7 @@ export struct KnowledgeWorkspacePage {
           Button({type:ButtonType.Circle}) { SymbolGlyph(Symbols.filter).fontSize('16vp').fontColor([Colors.link]) }
             .width(38).height(38).padding(0).backgroundColor(Colors.surface).accessibilityText(tr('knowledge_filter_tag')+' · '+(this.workspace.tag || tr('knowledge_all_tags')))
             .responseRegion(ButtonStyles.touchRegion(38))
-            .bindMenu(this.knowledgeFilters).id('knowledge.filters')
+            .bindMenu(this.knowledgeFilters).id('knowledge.filters.compact')
         if (this.initialKind !== 'recordings') {
           Button({type:ButtonType.Capsule}) {
             Row({space:4}) {
@@ -3327,7 +3327,7 @@ export struct KnowledgeWorkspacePage {
           }
         }.padding(0).backgroundColor(Color.Transparent).accessibilitySelected(true)
           .accessibilityText(tr('persona')+' · '+tr(meetingRoleLabel(this.roomRole())))
-          .bindMenu(this.meetingInviteMenu).id('recordings.invite')
+          .bindMenu(this.meetingInviteMenu).id('recordings.invite.active')
       }
     }.width('100%').alignItems(VerticalAlign.Top).padding({left:20,right:20,top:18.5,bottom:18.5})
   }
@@ -3408,7 +3408,7 @@ export struct KnowledgeWorkspacePage {
                   .bindMenu(this.transcriptionMenu).id('recordings.transcription')
               } else Column() { this.transcriptionLine() }.width('100%').accessibilityGroup(true)
                 .accessibilityText(tr('meeting_transcription_label')+' · '+(this.hubUnavailable() ? tr('meeting_hub_unavailable') : this.sourceName(false)))
-                .id('recordings.transcription')
+                .id('recordings.transcription.static')
           }.width('100%').alignItems(HorizontalAlign.Start).borderRadius(Tokens.radiusPanel).backgroundColor(Colors.surface)
             .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:Tokens.radiusPanel})
             .shadow(PhoneStyle.cardElevation(this.environment.dark))
@@ -3924,15 +3924,15 @@ export struct KnowledgeWorkspacePage {
       .fontSize(Tokens.typeSize('buttonSecondary', this.listCompact())).minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
       .constraintSize({minHeight:Tokens.controlBar}).onClick(() => {
       const item=this.importedMeeting(); if (item) this.onOpenResource(item);
-    }).id('knowledge.recording.imported')
+    }).id('knowledge.recording.imported.tools')
     if (!this.phoneRecordingDetail) Button(tr('knowledge_edit_metadata'),{buttonStyle:ButtonStyleMode.TEXTUAL})
       .fontSize(Tokens.typeSize('buttonSecondary', this.listCompact())).minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-      .constraintSize({minHeight:Tokens.controlBar}).onClick(() => this.workspace.beginEdit()).id('knowledge.edit.open')
+      .constraintSize({minHeight:Tokens.controlBar}).onClick(() => this.workspace.beginEdit()).id('knowledge.edit.open.tools')
     if (!this.phoneRecordingDetail && this.workspace.editOpen && !this.metadataSheet) this.editForm()
     Button(tr('knowledge_forget_recording'),{buttonStyle:ButtonStyleMode.TEXTUAL})
       .fontSize(Tokens.typeSize('buttonSecondary', this.listCompact())).minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
       .constraintSize({minHeight:Tokens.controlBar}).fontColor(Colors.danger)
-      .enabled(this.workspace.canDeleteRecording()).onClick(() => this.confirmDeleteRecording()).id('knowledge.recording.delete')
+      .enabled(this.workspace.canDeleteRecording()).onClick(() => this.confirmDeleteRecording()).id('knowledge.recording.delete.tools')
   }
 
   @Builder recordingDetail() {
@@ -4158,7 +4158,7 @@ export struct KnowledgeWorkspacePage {
             MarkdownText({ text: Wire.text(this.workspace.detail, 'summary'), chatReply: true, onLink: (url: string) => this.openSafeLink(url) })
           }.width('100%').alignItems(HorizontalAlign.Start).padding(16).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
             .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:PhoneStyle.cardRadius})
-            .shadow(PhoneStyle.cardElevation(this.environment.dark)).id('knowledge.summary')
+            .shadow(PhoneStyle.cardElevation(this.environment.dark)).id('knowledge.summary.detail')
         }
 
           if (this.workspace.selected.path === 'topics' && Wire.rows(this.workspace.detail,'points').length) {
@@ -4200,7 +4200,7 @@ export struct KnowledgeWorkspacePage {
             }).id('knowledge.recording.imported')
           }
           Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, alignContent: FlexAlign.Center }) {
-            Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('knowledge_ask_persona')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('knowledge_ask_persona', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('knowledge_ask_persona')).bindTips(tr('knowledge_ask_persona')).margin({ right: Tokens.gap, bottom: Tokens.spaceXs }).onClick(() => this.askPersona()).id('knowledge.ask')
+            Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('knowledge_ask_persona')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('knowledge_ask_persona', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('knowledge_ask_persona')).bindTips(tr('knowledge_ask_persona')).margin({ right: Tokens.gap, bottom: Tokens.spaceXs }).onClick(() => this.askPersona()).id('knowledge.ask.icon')
             Button({ type: ButtonType.Circle }) { SymbolGlyph(Symbols.edit).fontSize(Tokens.symbolFont).fontColor([Colors.link]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('knowledge_edit_metadata'))
               .margin({ right: Tokens.gap, bottom: Tokens.spaceXs })
               .onClick(() => this.workspace.beginEdit()).id('knowledge.edit.open')

@@ -1350,6 +1350,74 @@ export struct SettingsV2Home {
     }
   }
 
+  @Builder private unpairedPairButton() {
+    Button(tr('craft_onboarding_action_pair_hub'), { type: ButtonType.Capsule })
+      .width('100%')
+      .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+      .backgroundColor(Colors.action)
+      .fontColor(Colors.onAction)
+      .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('buttonPrimary'))
+      .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
+      .fontWeight(FontWeight.Medium)
+      .accessibilityText(tr('craft_onboarding_action_pair_hub'))
+      .onClick(() => {
+        Haptics.tap();
+        this.onPair();
+      })
+      .id('settings_v2.unpaired.pair')
+  }
+
+  @Builder private unpairedDemoButton() {
+    Button(tr('phone_local_demo'), { type: ButtonType.Capsule })
+      .width('100%')
+      .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
+      .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+      .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+      .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+      .accessibilityText(tr('phone_local_demo'))
+      .onClick(() => {
+        Haptics.tap();
+        this.onDemo();
+      })
+      .id('settings_v2.unpaired.demo')
+  }
+
+  @Builder private demoPairButton() {
+    Button(tr('leave_demo'), { type: ButtonType.Capsule })
+      .width('100%')
+      .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+      .backgroundColor(Colors.action)
+      .fontColor(Colors.onAction)
+      .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('buttonPrimary'))
+      .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
+      .fontWeight(FontWeight.Medium)
+      .accessibilityText(tr('leave_demo'))
+      .onClick(() => {
+        Haptics.tap();
+        this.onPair();
+      })
+      .id('settings_v2.demo.pair')
+  }
+
+  @Builder private demoExitButton() {
+    Button(tr('demo_mode_exit'), { type: ButtonType.Capsule })
+      .width('100%')
+      .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
+      .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
+      .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
+      .minFontScale(Tokens.typeMinScale('buttonSecondary'))
+      .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+      .accessibilityText(tr('demo_mode_exit'))
+      .onClick(() => {
+        Haptics.tap();
+        this.onExitDemo();
+      })
+      .id('settings_v2.demo.exit')
+  }
+
   @Builder unpairedCard() {
     Column({ space: Tokens.spaceM }) {
       Row({ space: Tokens.spaceM }) {
@@ -1390,66 +1458,14 @@ export struct SettingsV2Home {
 
       if (this.env.fontScale >= 1.3 || this.env.isCompactSlab) {
         Column({ space: Tokens.spaceS }) {
-          Button(tr('craft_onboarding_action_pair_hub'), { type: ButtonType.Capsule })
-            .width('100%')
-            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
-            .backgroundColor(Colors.action)
-            .fontColor(Colors.onAction)
-            .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonPrimary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
-            .fontWeight(FontWeight.Medium)
-            .accessibilityText(tr('craft_onboarding_action_pair_hub'))
-            .onClick(() => {
-              Haptics.tap();
-              this.onPair();
-            })
-            .id('settings_v2.unpaired.pair')
-          Button(tr('phone_local_demo'), { type: ButtonType.Capsule })
-            .width('100%')
-            .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
-            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
-            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-            .accessibilityText(tr('phone_local_demo'))
-            .onClick(() => {
-              Haptics.tap();
-              this.onDemo();
-            })
-            .id('settings_v2.unpaired.demo')
+          this.unpairedPairButton()
+          this.unpairedDemoButton()
         }
         .width('100%')
       } else {
         Row({ space: Tokens.spaceS }) {
-          Button(tr('craft_onboarding_action_pair_hub'), { type: ButtonType.Capsule })
-            .layoutWeight(1)
-            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
-            .backgroundColor(Colors.action)
-            .fontColor(Colors.onAction)
-            .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonPrimary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
-            .fontWeight(FontWeight.Medium)
-            .accessibilityText(tr('craft_onboarding_action_pair_hub'))
-            .onClick(() => {
-              Haptics.tap();
-              this.onPair();
-            })
-            .id('settings_v2.unpaired.pair')
-          Button(tr('phone_local_demo'), { type: ButtonType.Capsule })
-            .layoutWeight(1)
-            .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
-            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
-            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-            .accessibilityText(tr('phone_local_demo'))
-            .onClick(() => {
-              Haptics.tap();
-              this.onDemo();
-            })
-            .id('settings_v2.unpaired.demo')
+          Row() { this.unpairedPairButton() }.layoutWeight(1)
+          Row() { this.unpairedDemoButton() }.layoutWeight(1)
         }
         .width('100%')
       }
@@ -1515,66 +1531,14 @@ export struct SettingsV2Home {
 
       if (this.env.fontScale >= 1.3 || this.env.isCompactSlab) {
         Column({ space: Tokens.spaceS }) {
-          Button(tr('leave_demo'), { type: ButtonType.Capsule })
-            .width('100%')
-            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
-            .backgroundColor(Colors.action)
-            .fontColor(Colors.onAction)
-            .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonPrimary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
-            .fontWeight(FontWeight.Medium)
-            .accessibilityText(tr('leave_demo'))
-            .onClick(() => {
-              Haptics.tap();
-              this.onPair();
-            })
-            .id('settings_v2.demo.pair')
-          Button(tr('demo_mode_exit'), { type: ButtonType.Capsule })
-            .width('100%')
-            .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
-            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
-            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-            .accessibilityText(tr('demo_mode_exit'))
-            .onClick(() => {
-              Haptics.tap();
-              this.onExitDemo();
-            })
-            .id('settings_v2.demo.exit')
+          this.demoPairButton()
+          this.demoExitButton()
         }
         .width('100%')
       } else {
         Row({ space: Tokens.spaceS }) {
-          Button(tr('leave_demo'), { type: ButtonType.Capsule })
-            .layoutWeight(1)
-            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
-            .backgroundColor(Colors.action)
-            .fontColor(Colors.onAction)
-            .fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonPrimary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonPrimary'))
-            .fontWeight(FontWeight.Medium)
-            .accessibilityText(tr('leave_demo'))
-            .onClick(() => {
-              Haptics.tap();
-              this.onPair();
-            })
-            .id('settings_v2.demo.pair')
-          Button(tr('demo_mode_exit'), { type: ButtonType.Capsule })
-            .layoutWeight(1)
-            .attributeModifier(ButtonStyles.secondaryFor(this.env.isCompactSlab))
-            .constraintSize({ minHeight: Tokens.controlBar, minWidth: Tokens.controlBar })
-            .fontSize(Tokens.typeSize('buttonSecondary', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('buttonSecondary'))
-            .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-            .accessibilityText(tr('demo_mode_exit'))
-            .onClick(() => {
-              Haptics.tap();
-              this.onExitDemo();
-            })
-            .id('settings_v2.demo.exit')
+          Row() { this.demoPairButton() }.layoutWeight(1)
+          Row() { this.demoExitButton() }.layoutWeight(1)
         }
         .width('100%')
       }

@@ -374,7 +374,7 @@ export default class PersonaAgentExtensionAbility extends AgentExtensionAbility 
 
   onData(proxy: common.AgentHostProxy, data: string): void {
     const server = this.server;
-    if (!server || this.owner !== proxy || data.length > 262144) return;
+    if (!server || this.owner !== proxy || typeof data !== 'string' || data.length > 262144) return;
     try {
       server.onMessage(data, (resp: string): void => {
         if (this.server !== server || this.owner !== proxy) return;

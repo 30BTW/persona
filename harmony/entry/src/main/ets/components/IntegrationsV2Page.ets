@@ -1293,25 +1293,45 @@ export struct IntegrationsV2Page {
     .id('capabilities.contributions.card')
   }
 
+  @Builder private detailBackButton() {
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: Tokens.spaceXs }) {
+        SymbolGlyph($r('sys.symbol.chevron_left')).fontSize('14vp').fontColor([Colors.link]).accessibilityLevel('no')
+        Text(tr('integrations_v2_back_to_list'))
+          .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption'))
+          .maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(Colors.link)
+      }
+    }
+    .constraintSize({ minHeight: Tokens.controlBar })
+    .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+    .backgroundColor(Colors.control)
+    .onClick(() => this.closeDetail())
+    .id('integrations.v2.detail.back')
+  }
+
+  @Builder private catalogRefreshButton() {
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph(Symbols.refresh).fontSize('16vp').fontColor([Colors.ink]).accessibilityLevel('no')
+    }
+    .attributeModifier(ButtonStyles.icon)
+    .width(Tokens.touch)
+    .height(Tokens.touch)
+    .accessibilityText(tr('retry'))
+    .enabled(!this.loading)
+    .onClick(() => {
+      Haptics.tap();
+      void this.loadCatalog();
+    })
+    .id('integrations.v2.refresh')
+  }
+
   @Builder capabilityDetailView() {
     List({ space: Tokens.spaceM }) {
       ListItem() {
         Row({ space: Tokens.spaceS }) {
-          Button({ type: ButtonType.Capsule }) {
-            Row({ space: Tokens.spaceXs }) {
-              SymbolGlyph($r('sys.symbol.chevron_left')).fontSize('14vp').fontColor([Colors.link]).accessibilityLevel('no')
-              Text(tr('integrations_v2_back_to_list'))
-                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .fontColor(Colors.link)
-            }
-          }
-          .constraintSize({ minHeight: Tokens.controlBar })
-          .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-          .backgroundColor(Colors.control)
-          .onClick(() => this.closeDetail())
-          .id('integrations.v2.detail.back')
+          this.detailBackButton()
 
           Blank()
 
@@ -1550,21 +1570,7 @@ export struct IntegrationsV2Page {
     List({ space: Tokens.spaceM }) {
       ListItem() {
         Row({ space: Tokens.spaceS }) {
-          Button({ type: ButtonType.Capsule }) {
-            Row({ space: Tokens.spaceXs }) {
-              SymbolGlyph($r('sys.symbol.chevron_left')).fontSize('14vp').fontColor([Colors.link]).accessibilityLevel('no')
-              Text(tr('integrations_v2_back_to_list'))
-                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-                .minFontScale(Tokens.typeMinScale('caption'))
-                .maxFontScale(Tokens.typeMaxScale('caption'))
-                .fontColor(Colors.link)
-            }
-          }
-          .constraintSize({ minHeight: Tokens.controlBar })
-          .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
-          .backgroundColor(Colors.control)
-          .onClick(() => this.closeDetail())
-          .id('integrations.v2.detail.back')
+          this.detailBackButton()
 
           Blank()
 
@@ -1630,7 +1636,7 @@ export struct IntegrationsV2Page {
                 .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
                 .fontColor(Colors.secondary)
                 .width('100%')
-                .id('integrations.v2.detail.clients_notice')
+                .id('integrations.v2.legacy.detail.clients_notice')
             }
 
             if (integrationLegacyTargetForRef((this.detail?.item || this.selectedItem).ref).page) {
@@ -1790,7 +1796,7 @@ export struct IntegrationsV2Page {
     .height('100%')
     .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.inset, bottom: Tokens.spaceXl })
     .backgroundColor(Colors.grouped)
-    .id('integrations.v2.detail')
+    .id('integrations.v2.legacy.detail')
   }
 
   @Builder capabilityRow(item: HarmonyCapabilityItem, showDivider: boolean) {
@@ -1927,19 +1933,7 @@ export struct IntegrationsV2Page {
           .backgroundColor(Colors.control)
           .borderRadius(Tokens.radiusCapsule)
 
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph(Symbols.refresh).fontSize('16vp').fontColor([Colors.ink]).accessibilityLevel('no')
-          }
-          .attributeModifier(ButtonStyles.icon)
-          .width(Tokens.touch)
-          .height(Tokens.touch)
-          .accessibilityText(tr('retry'))
-          .enabled(!this.loading)
-          .onClick(() => {
-            Haptics.tap();
-            void this.loadCatalog();
-          })
-          .id('integrations.v2.refresh')
+          this.catalogRefreshButton()
         }
         .width('100%')
       }
@@ -2214,26 +2208,14 @@ export struct IntegrationsV2Page {
               .onChange((val: string) => { this.query = val; })
               .onFocus(() => { this.updateTextFocus(true); })
               .onBlur(() => { this.updateTextFocus(false); })
-              .id('integrations.v2.search')
+              .id('integrations.v2.legacy.search')
           }
           .layoutWeight(1)
           .padding({ left: Tokens.spaceM, right: Tokens.spaceS })
           .backgroundColor(Colors.control)
           .borderRadius(Tokens.radiusCapsule)
 
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph(Symbols.refresh).fontSize('16vp').fontColor([Colors.ink]).accessibilityLevel('no')
-          }
-          .attributeModifier(ButtonStyles.icon)
-          .width(Tokens.touch)
-          .height(Tokens.touch)
-          .accessibilityText(tr('retry'))
-          .enabled(!this.loading)
-          .onClick(() => {
-            Haptics.tap();
-            void this.loadCatalog();
-          })
-          .id('integrations.v2.refresh')
+          this.catalogRefreshButton()
         }
         .width('100%')
       }
@@ -2412,7 +2394,7 @@ export struct IntegrationsV2Page {
     .height('100%')
     .padding({ left: Tokens.page, right: Tokens.page, top: Tokens.inset, bottom: Tokens.spaceXl })
     .backgroundColor(Colors.grouped)
-    .id('integrations.v2.list')
+    .id('integrations.v2.legacy.list')
   }
 
   build() {

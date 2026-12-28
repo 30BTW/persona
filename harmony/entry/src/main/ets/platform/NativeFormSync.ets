@@ -415,7 +415,7 @@ export function buildWidgetSnapshotFromModel(model: ClientModel): WidgetSnapshot
 
   for (const row of model.sessions) {
     const data = row.data();
-    if (Wire.bool(data, 'archived') || Wire.bool(data, 'assistant')) continue;
+    if (Wire.bool(data, 'archived') || Wire.bool(data, 'assistant') || Wire.bool(data, 'hidden_by_directory')) continue;
     const rawState = (row.state || Wire.text(data, 'status')).toLowerCase();
     const isNeedsYou = Wire.bool(data, 'needs_you') || rawState === 'needs_you' || rawState === 'blocked';
     const isWorking = Wire.bool(data, 'working') || rawState === 'working' || rawState === 'running';
@@ -434,7 +434,27 @@ export function buildWidgetSnapshotFromModel(model: ClientModel): WidgetSnapshot
   // The Agents badge's number (docs/design/DESIGN_SYSTEM.md, "One number"), not the open session's pending requests.
   if (typeof model.agentsNeedsYouTotal === 'function') needsYouCount = model.agentsNeedsYouTotal((): boolean => false);
   if (!topTitle) {
-    topTitle = fallbackTitle || model.selected.title || '';
+    let selectedTitle = '';
+    const selected = model.selected;
+    if (selected && selected.title) {
+      const selectedData = typeof selected.data === 'function' ? selected.data() : undefined;
+      const selectedExcluded = !!selectedData && (
+        Wire.bool(selectedData, 'archived') ||
+        Wire.bool(selectedData, 'assistant') ||
+        Wire.bool(selectedData, 'hidden_by_directory')
+      );
+      const selectedSessionId = selected.session || selected.id || '';
+      const matchedHidden = !selectedExcluded && !!selectedSessionId && model.sessions.some((row: ResourceRow): boolean => {
+        if ((row.session || row.id) !== selectedSessionId) return false;
+        if (selected.machine && row.machine && row.machine !== selected.machine) return false;
+        const rowData = row.data();
+        return Wire.bool(rowData, 'archived') || Wire.bool(rowData, 'assistant') || Wire.bool(rowData, 'hidden_by_directory');
+      });
+      if (!selectedExcluded && !matchedHidden) {
+        selectedTitle = selected.title;
+      }
+    }
+    topTitle = fallbackTitle || selectedTitle;
   }
 
   let openTodos = 0;
@@ -483,6 +503,7 @@ export function buildWidgetCardsSnapshotFromModel(
   for (let i = 0; i < model.sessions.length; i++) {
     const row = model.sessions[i];
     const data = row.data();
+    if (Wire.bool(data, 'hidden_by_directory')) continue;
     const rawState = (row.state || Wire.text(data, 'status')).toLowerCase();
     agents.push({
       machine: row.machine,
@@ -520,7 +541,7 @@ export function buildWidgetCardsSnapshotFromModel(
     const row = rawCatalogRows[i];
     if (!row || row.kind !== 'session') continue;
     const data = row.data();
-    if (Wire.bool(data, 'archived') || Wire.bool(data, 'assistant')) continue;
+    if (Wire.bool(data, 'archived') || Wire.bool(data, 'assistant') || Wire.bool(data, 'hidden_by_directory')) continue;
     const swarmRec = Wire.object(data, 'swarm');
     const machineId = row.machine || '';
     const sessionId = row.session || row.id || '';

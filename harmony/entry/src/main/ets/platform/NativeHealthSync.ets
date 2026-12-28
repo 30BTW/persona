@@ -331,7 +331,10 @@ class NativeHealthSyncController {
       try {
         if (retiredScope && backing.removeForCleanup) await backing.removeForCleanup(key);
         else await backing.remove(key);
-      } catch (_) { }
+      } catch (err) {
+        const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+        console.warn('wave21:health_backing_remove_failed', typeof code === 'number' ? code : 0);
+      }
     }
   }
 
@@ -848,7 +851,10 @@ class NativeHealthSyncController {
             activeMinutes = Math.min(MAX_DAILY_ACTIVE_MINUTES, activeMinutes + Math.round(dur / 60000));
           }
           workoutCount = seen.size;
-        } catch (_) {}
+        } catch (err) {
+          const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+          console.warn('wave21:health_workout_read_failed', typeof code === 'number' ? code : 0);
+        }
       }
       const finalGrants = await healthStore.getAuthorizations(request);
       if (!this.hasDailyAccess(finalGrants)) return { state: 'unauthorized', summary: undefined };

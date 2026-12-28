@@ -404,6 +404,15 @@ export struct AgentCardView {
         .width('100%')
         .padding({ top: Tokens.fine, bottom: Tokens.fine })
       }, (row: AgentCardSessionRow) => row.title + ':' + row.machine)
+
+      if (this.feedbackMessage) {
+        Text(this.feedbackMessage)
+          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary)
+          .width('100%')
+      }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -573,7 +582,7 @@ export struct AgentCardView {
           .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
           .fontColor(Colors.danger)
           .width('100%')
-          .id('xiaoyi.card.safety_notice')
+          .id('xiaoyi.card.plan.safety_notice')
       }
 
       if (this.feedbackMessage) {
@@ -822,6 +831,14 @@ export struct AgentCardView {
           .width('100%')
           .maxLines(8)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      if (this.feedbackMessage) {
+        Text(this.feedbackMessage)
+          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary)
+          .width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

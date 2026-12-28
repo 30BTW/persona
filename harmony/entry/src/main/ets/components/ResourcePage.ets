@@ -401,7 +401,7 @@ export struct ResourcePage {
             .placeholderFont({ size: Tokens.cappedFontVp('bodyUi', this.environment.fontScale, this.isCompact()) })
             .constraintSize({ minHeight: Tokens.inputExpanded })
             .onChange((value: string) => this.reply = value)
-            .id('inbox.reply')
+            .id('resources.inbox.reply')
           Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('send')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('send', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('send')).bindTips(tr('send')).enabled(!this.replying && this.reply.trim().length > 0).onClick(() => this.confirmReply()).alignSelf(ItemAlign.End).id('inbox.send')
         }.width('100%').padding({ left: this.resourceSidePadding(), right: this.resourceSidePadding(), top: Tokens.gap, bottom: Tokens.inset })
       }

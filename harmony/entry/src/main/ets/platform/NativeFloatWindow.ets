@@ -331,6 +331,7 @@ export class NativeFloatWindow {
   private subCloseCallbacks: Map<DetachedWindowKind, () => void> = new Map();
   private ownersByScope: Map<string, ClientModel> = new Map();
   private rowsByWindowKey: Map<string, ResourceRow> = new Map();
+  private rowScopesByKey: Map<string, string> = new Map();
   private floatController: FloatViewHandle | undefined;
   private floatStateCb: ((info: floatView.FloatViewStateChangeInfo) => void) | undefined;
   private restoreHandler: ((routePayload?: Record<string, Object>) => void) | undefined;
@@ -412,6 +413,34 @@ export class NativeFloatWindow {
 
   private windowRowKey(kind: DetachedWindowKind, scope: string, machineId: string, sessionId: string): string {
     return [kind, scope, machineId, sessionId].join('|');
+  }
+
+  private isRowKeyInUse(kind: DetachedWindowKind, rowKey: string): boolean {
+    const opening = this.openingWindows[kind];
+    if (opening && this.windowRowKey(opening.kind, opening.scope, opening.machineId, opening.sessionId) === rowKey) {
+      return true;
+    }
+    const active = this.snapshot.activeSubwindows[kind];
+    if (active && this.windowRowKey(active.kind, active.scope, active.machineId, active.sessionId) === rowKey) {
+      return true;
+    }
+    return false;
+  }
+
+  private deleteWindowRow(kind: DetachedWindowKind, scope: string, machineId: string, sessionId: string): void {
+    const key = this.windowRowKey(kind, scope, machineId, sessionId);
+    if (this.isRowKeyInUse(kind, key)) return;
+    this.rowsByWindowKey.delete(key);
+    this.rowScopesByKey.delete(key);
+  }
+
+  private deleteRowsForScope(scope: string): void {
+    for (const key of Array.from(this.rowScopesByKey.keys())) {
+      if (this.rowScopesByKey.get(key) === scope) {
+        this.rowsByWindowKey.delete(key);
+        this.rowScopesByKey.delete(key);
+      }
+    }
   }
 
   registerOwner(owner: ClientModel): void {
@@ -721,7 +750,9 @@ export class NativeFloatWindow {
         }
       }
       this.registerOwner(owner);
-      this.rowsByWindowKey.set(this.windowRowKey(kind, scope, machineId, sessionId), row);
+      const rowKey = this.windowRowKey(kind, scope, machineId, sessionId);
+      this.rowsByWindowKey.set(rowKey, row);
+      this.rowScopesByKey.set(rowKey, scope);
 
       const subWin = await this.adapter.createSubWindow(stage, windowName);
       if (!subWin) {
@@ -796,6 +827,7 @@ export class NativeFloatWindow {
         try { await createdWin.destroyWindow(); } catch (_) {}
       }
       if (this.openingWindows[kind] === desc) this.openingWindows[kind] = undefined;
+      if (!committed) this.deleteWindowRow(kind, scope, machineId, sessionId);
     }
   }
 
@@ -808,6 +840,7 @@ export class NativeFloatWindow {
     this.subWindows.delete(kind);
     this.subCloseCallbacks.delete(kind);
     this.snapshot = next;
+    this.deleteWindowRow(kind, expected.scope, expected.machineId, expected.sessionId);
     this.syncKindFlags();
     if (win) win.offSubWindowClose(cb);
     return win;
@@ -847,6 +880,7 @@ export class NativeFloatWindow {
   async closeAllSubWindows(): Promise<void> {
     this.openingWindows = {};
     this.rowsByWindowKey.clear();
+    this.rowScopesByKey.clear();
     const closing = listActiveSubwindows(this.snapshot).map((desc: DetachedWindowDescriptor): Promise<void> =>
       this.closeSubWindowInternal(desc));
     await Promise.all(closing);
@@ -1024,8 +1058,9 @@ export class NativeFloatWindow {
         this.applySyncEnvelope(this.syncHub.currentEnvelope);
         for (const key of Array.from(this.ownersByScope.keys())) {
           const owner = this.ownersByScope.get(key);
-          if (owner && (owner.profile?.id === cleanId || !owner.profile?.id)) {
+          if (owner && (owner.profile?.id === cleanId || (!owner.profile?.id && !owner.demo))) {
             this.ownersByScope.delete(key);
+            this.deleteRowsForScope(key);
           }
         }
       },
@@ -1045,6 +1080,7 @@ export class NativeFloatWindow {
     await this.closeFloatPulse();
     this.ownersByScope.clear();
     this.rowsByWindowKey.clear();
+    this.rowScopesByKey.clear();
     this.restoreHandler = undefined;
     this.windowStage = undefined;
     this.abilityContext = undefined;

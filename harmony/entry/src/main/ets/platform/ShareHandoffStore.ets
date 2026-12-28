@@ -203,7 +203,10 @@ export async function cancelShareHandoff(context: common.Context, token: string)
             if (current[CLAIM_KEY] === reservedLease) writes[CLAIM_KEY] = '';
             return { writes: writes, result: undefined };
           }, SHARE_HANDOFF_PREFS_NAME, WIDGET_SHARED_DB_NAME, true);
-      } catch (_) {}
+      } catch (err) {
+        const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+        console.warn('wave21:share_handoff_lease_release_failed', typeof code === 'number' ? code : 0);
+      }
     }
   }
 }
@@ -335,7 +338,10 @@ export async function purgeShareHandoffsForHub(
       },
       SHARE_HANDOFF_PREFS_NAME, WIDGET_SHARED_DB_NAME, true
     );
-  } catch (_) {}
+  } catch (err) {
+    const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+    console.warn('wave21:share_handoff_purge_failed', typeof code === 'number' ? code : 0);
+  }
 }
 
 /**
