@@ -12,6 +12,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 	coltrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
@@ -360,5 +364,62 @@ func TestNodeSendRuntimePlacesTheRuntimesMarks(t *testing.T) {
 	called := false
 	if err := NodeSendOf(context.Background()).Runtime(func() (map[string]float64, error) { called = true; return nil, errors.New("x") }); err == nil || !called {
 		t.Errorf("without a timing: called %t, err %v", called, err)
+	}
+}
+
+// StartNodeRPC records server spans for the listed read RPCs under a sampled parent (and marks errors), while dropping
+// unlisted names, missing/unsampled parents, and relay-only mode before a manager pulls spans. Traceparent returns the
+// W3C traceparent only for a valid sampled span.
+func TestStartNodeRPCAndTraceparent(t *testing.T) {
+	if got := Traceparent(context.Background()); got != "" {
+		t.Fatalf("Traceparent(background) = %q, want empty", got)
+	}
+	// While telemetry is off, StartNodeRPC is a no-op.
+	StartNodeRPC(SpanNodeSessionItems, "00-"+pageTrace+"-"+pageSpan+"-01")(nil)
+
+	exp := traced(t, sdktrace.ParentBased(sdktrace.TraceIDRatioBased(0)))
+	parent := "00-" + pageTrace + "-" + pageSpan + "-01"
+
+	rctx, rdone := Relayed(context.Background(), parent)
+	tp := Traceparent(rctx)
+	if !strings.HasPrefix(tp, "00-"+pageTrace+"-") || !strings.HasSuffix(tp, "-01") {
+		t.Fatalf("Traceparent(Relayed) = %q, want sampled traceparent in %s", tp, pageTrace)
+	}
+	rdone(200)
+
+	StartNodeRPC(SpanNodeSessionItems, parent)(nil)
+	StartNodeRPC(SpanNodeSessionInfo, parent)(errors.New("boom"))
+	StartNodeRPC(SpanNodeMachineHerdr, parent)(nil)
+	// Dropped cases: unlisted name, empty parent, unsampled parent, malformed parent.
+	StartNodeRPC("session.send", parent)(nil)
+	StartNodeRPC(SpanNodeSessionItems, "")(nil)
+	StartNodeRPC(SpanNodeSessionItems, "00-"+pageTrace+"-"+pageSpan+"-00")(nil)
+	StartNodeRPC(SpanNodeSessionItems, "not-a-traceparent")(nil)
+
+	got := map[string]tracetest.SpanStub{}
+	for _, s := range exp.GetSpans() {
+		if s.Name == spanRelayedUnmatched {
+			continue
+		}
+		got[s.Name] = s
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %d node RPC spans (%v), want 3", len(got), got)
+	}
+	for _, name := range []string{SpanNodeSessionItems, SpanNodeSessionInfo, SpanNodeMachineHerdr} {
+		s, ok := got[name]
+		if !ok {
+			t.Fatalf("missing span %s", name)
+		}
+		if s.SpanContext.TraceID().String() != pageTrace || s.Parent.SpanID().String() != pageSpan || s.SpanKind != trace.SpanKindServer {
+			t.Errorf("%s: trace=%s parent=%s kind=%v", name, s.SpanContext.TraceID(), s.Parent.SpanID(), s.SpanKind)
+		}
+		if name == SpanNodeSessionInfo {
+			if s.Status.Code != codes.Error {
+				t.Errorf("%s: status=%v, want Error", name, s.Status.Code)
+			}
+		} else if s.Status.Code == codes.Error {
+			t.Errorf("%s: unexpected Error status", name)
+		}
 	}
 }

@@ -137,3 +137,26 @@ func TestTheManagersSpanIsTheHubRequestsChild(t *testing.T) {
 		t.Errorf("an untraced request left spans: %v", spans)
 	}
 }
+
+// RelayedRoute is first-writer-wins: invalid patterns do not lock out naming, the first valid inner route pattern
+// wins, and outer wrappers calling RelayedRoute later cannot overwrite the span name or http.route.
+func TestRelayedRouteFirstWriterWins(t *testing.T) {
+	exp := traced(t, sdktrace.ParentBased(sdktrace.TraceIDRatioBased(0)))
+	ctx, done := Relayed(context.Background(), "00-"+pageTrace+"-"+pageSpan+"-01")
+	RelayedRoute(ctx, "")
+	RelayedRoute(ctx, "/")
+	RelayedRoute(ctx, "GET /api/v1/todos/{id}")
+	RelayedRoute(ctx, "GET /api/v1/outer/{id}")
+	done(200)
+
+	spans := exp.GetSpans()
+	if len(spans) != 1 {
+		t.Fatalf("got %d spans, want 1", len(spans))
+	}
+	if spans[0].Name != "GET /api/v1/todos/{id}" {
+		t.Errorf("span name = %q, want GET /api/v1/todos/{id}", spans[0].Name)
+	}
+	if !hasAttr(spans[0].Attributes, attribute.String(keyRoute.name, "/api/v1/todos/{id}")) {
+		t.Errorf("attributes = %v, want http.route=/api/v1/todos/{id}", spans[0].Attributes)
+	}
+}

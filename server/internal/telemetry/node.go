@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -245,6 +246,44 @@ func (s *nodeSend) end(at time.Time, ok bool) {
 	}
 	outcome(s.span, ok)
 	s.span.End(trace.WithTimestamp(at))
+}
+
+var noOpErr = func(error) {}
+
+// StartNodeRPC starts the node's server span for one high-value RPC (SpanNodeSessionItems, SpanNodeSessionInfo,
+// SpanNodeMachineHerdr) under parent, the traceparent the manager's call carried. It returns a no-op when traces are
+// off, name is not one of the listed node RPC spans, parent is absent/unsampled, or the node has no Collector of its
+// own and its manager is not pulling spans (relay.go).
+func StartNodeRPC(name, parent string) func(error) {
+	switch name {
+	case SpanNodeSessionItems, SpanNodeSessionInfo, SpanNodeMachineHerdr:
+	default:
+		return noOpErr
+	}
+	r := current.Load()
+	if r == nil || r.tracer == nil || parent == "" || r.relayOnly && !nodeRelay.armed() {
+		return noOpErr
+	}
+	ctx := propagation.TraceContext{}.Extract(context.Background(), propagation.MapCarrier{"traceparent": parent})
+	if sc := trace.SpanContextFromContext(ctx); !sc.IsValid() || !sc.IsSampled() {
+		return noOpErr
+	}
+	_, span := r.tracer.Start(ctx, name, trace.WithSpanKind(trace.SpanKindServer))
+	if !span.IsRecording() {
+		return noOpErr
+	}
+	return func(err error) {
+		if err != nil {
+			span.SetStatus(codes.Error, "")
+		}
+		span.End()
+	}
+}
+
+// Traceparent is ctx's span context as a W3C traceparent, "" unless valid and sampled. Used on Persona's internal
+// manager-to-node RPC calls so a node's span continues the manager's Relayed span.
+func Traceparent(ctx context.Context) string {
+	return traceparent(trace.SpanContextFromContext(ctx))
 }
 
 // traceparent is sc as a W3C traceparent, "" unless it is valid and sampled: a span under an unsampled one would not

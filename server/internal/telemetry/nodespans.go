@@ -43,8 +43,8 @@ const (
 )
 
 var (
-	// pulledNames are the names a pulled span may have: the node's part of a send
-	pulledNames = []string{spanNode}
+	// pulledNames are the names a pulled span may have: the node's part of a send and read RPCs
+	pulledNames = []string{spanNode, SpanNodeSessionItems, SpanNodeSessionInfo, SpanNodeMachineHerdr}
 	// pulledKinds and pulledCodes are a pulled span's kind and status as OpenTelemetry has them
 	pulledKinds = map[proto.RelaySpanKind]trace.SpanKind{proto.RelaySpanInternal: trace.SpanKindInternal,
 		proto.RelaySpanServer: trace.SpanKindServer, proto.RelaySpanClient: trace.SpanKindClient,

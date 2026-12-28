@@ -437,6 +437,7 @@ func ServeRelayedHTTP(ctx context.Context, s http.Handler, p assistantwire.HTTPR
 		return ""
 	}}
 	s.ServeHTTP(w, r)
+	telemetry.RelayedRoute(ctx, r.Pattern)
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}

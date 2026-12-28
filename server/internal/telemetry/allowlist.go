@@ -243,7 +243,10 @@ var (
 // written (to the node's look at the transcript after typing, for a terminal's Claude: Wrote), under the hub's
 // message.send, with each phase on the way as its milliseconds since the node received it.
 var (
-	spanNode = listedSpan("message.node")
+	spanNode             = listedSpan("message.node")
+	SpanNodeSessionItems = listedSpan("session.items")
+	SpanNodeSessionInfo  = listedSpan("session.info")
+	SpanNodeMachineHerdr = listedSpan("machine.herdr")
 
 	nodePhaseKeys = listedPhases("persona.node.t.", "checkpoint_waited", "typing_locked", "model_checked",
 		"agent_resolved", "profile_selected", "files_selected", "auth_checked", "preflight_done", "lifecycle_locked",

@@ -9,7 +9,7 @@ service.instance.id id
 
 [attributes]
 db.collection.name token
-db.operation.name enum delete|insert|other|select|update|with
+db.operation.name enum begin|commit|copy|delete|insert|lock|other|pragma|rollback|savepoint|select|set|truncate|update|with
 db.response.returned_rows int
 http.response.status_code int
 http.route route
@@ -168,6 +168,7 @@ list.lock
 list.lookup
 list.project
 list.settings
+machine.herdr
 message.admission
 message.deliver
 message.execute
@@ -176,6 +177,8 @@ message.prepare
 message.processing
 message.send
 relayed.unmatched
+session.info
+session.items
 
 [web spans]
 http <METHOD> <route>

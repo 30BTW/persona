@@ -3,13 +3,17 @@ package runtimeextras
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 type clientMsgIDKey struct{}
@@ -378,4 +382,43 @@ func OtherAssistantWorker(workers []AssistantWorkerEntry, rt any, rtPID int, lin
 		}
 	}
 	return false
+}
+
+// WorkAgentKind returns the work-agent family name for a launcher/agent pair, or "" if not a work agent.
+func WorkAgentKind(launcher, agentType string) string {
+	if _, ok := agentexec.WorkAgentForFamily(agentexec.Family(agentType)); ok {
+		return agentType
+	}
+	if agentType == "" {
+		if _, ok := agentexec.WorkAgentForFamily(agentexec.Family(launcher)); ok {
+			return launcher
+		}
+	}
+	return ""
+}
+
+// ErrRuntimeUnsupported returns the standard unsupported RPC error whose prefix the hub uses for capability fallback.
+func ErrRuntimeUnsupported(label, what string) error {
+	return &rpc.Error{Message: fmt.Sprintf("unsupported: %s 的会话不支持%s", label, what), Code: "unsupported"}
+}
+
+// LogRuntimeSendErr logs an unexpected runtime send error after redacting secrets and clipping length.
+func LogRuntimeSendErr(logf func(string, ...any), runtimeID, method, sessionID string, err error, redact func(string) string) {
+	if logf == nil || runtimeID == "" || !UnexpectedRuntimeSendErr(err) {
+		return
+	}
+	msg := textfmt.Clip(textfmt.OneLine(redact(err.Error())), 400)
+	logf("runtime %s %s failed (session=%s): %s", runtimeID, method, sessionID, msg)
+}
+
+// WorkAgentFamily returns the typed start facts for a work-agent family; the zero value answers false for unknown families.
+func WorkAgentFamily(kind string) agentexec.WorkAgent {
+	w, _ := agentexec.WorkAgentForFamily(agentexec.Family(kind))
+	return w
+}
+
+// IsAgyRemoteCLIRow reports whether l is the node's own built-in agy-remote-cli launcher row.
+func IsAgyRemoteCLIRow(l proto.Launcher, launcherName, agentName, displayName string) bool {
+	return l.Name == launcherName && l.Agent == agentName && l.Source == "zshrc" && l.RemoteAgent &&
+		l.DisplayName == displayName
 }

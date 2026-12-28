@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 // CompatTransport performs one authenticated host-to-extension HTTP request. The implementation is in extmgr: it
@@ -28,6 +29,14 @@ type compatRoute struct {
 	forwardDeviceHeaders bool
 	// waterImport runs the legacy Water snapshot/disable sequence before forwarding the validated import.
 	waterImport bool
+}
+
+// pattern is the static route template (never carrying a path id) for telemetry.RelayedRoute.
+func (r compatRoute) pattern() string {
+	if r.prefix {
+		return r.method + " " + r.path + "{id}"
+	}
+	return r.method + " " + r.path
 }
 
 // The access values are the closed permission classes, not a domain value object.
@@ -69,8 +78,9 @@ func CompatWithWater(w http.ResponseWriter, r *http.Request, projection func() P
 	case AuthorityLegacy:
 		return false
 	case AuthorityClaimed:
-		// Continue below.
+		telemetry.RelayedRoute(r.Context(), route.pattern())
 	default:
+		telemetry.RelayedRoute(r.Context(), route.pattern())
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return true
 	}
