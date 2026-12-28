@@ -214,9 +214,9 @@ test("synchronous applyPin throw settles false, cleans up abort listener and cle
   const abort = new AbortController();
   let removed = 0;
   const origRemove = abort.signal.removeEventListener.bind(abort.signal);
-  abort.signal.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject | null, opts?: boolean | EventListenerOptions) => {
-    if (type === "abort") removed++;
-    return origRemove(type, listener, opts);
+  abort.signal.removeEventListener = ((...args: Parameters<typeof abort.signal.removeEventListener>) => {
+    if (args[0] === "abort") removed++;
+    return origRemove(...args);
   }) as typeof abort.signal.removeEventListener;
 
   const ok = await fixture.confirmRouteSession(target, abort.signal, () => {
