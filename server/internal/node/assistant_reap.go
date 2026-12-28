@@ -330,7 +330,6 @@ func (p *assistantProc) W122Busy() bool                  { return p.busy }
 func (p *assistantProc) W122TurnError() string           { return p.turnError }
 func (p *assistantProc) W122TurnErrorKind() string       { return p.turnErrorKind }
 func (p *assistantProc) W122LastActive() time.Time       { return p.lastActive }
-func (p *assistantProc) W122Compacting() bool            { return p.compacting }
 func (p *assistantProc) W122Manual() bool                { return p.manual }
 func (p *assistantProc) W122ControlsLen() int            { return len(p.controls) }
 func (p *assistantProc) W122Lifecycle() bool             { return p.lifecycle }
@@ -551,3 +550,5 @@ func (d w122Deps) IdleCompactDefault() int    { return assistantIdleCompact }
 func (d w122Deps) InputKeep() time.Duration   { return nodeassistant.InputKeep }
 func (d w122Deps) IdleTimeout() time.Duration { return assistantIdleTimeout }
 func (d w122Deps) TaskMaxIdle() time.Duration { return assistantTaskMaxIdle }
+
+func (p *assistantProc) W122Compacting() (bool, bool) { return p.compacting, p.tui }
