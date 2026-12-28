@@ -163,7 +163,7 @@ async function fetchTodoByDomain(id: string, manager: string | undefined, owner:
     headers: stampedHeaders(manager),
     isAuthContextCurrent: () => owner === credentialOwner(),
   };
-  if (!taskDomainBackboneEnabled(getState().features, getState().assistant?.tasks_kernel)) {
+  if (!taskDomainBackboneEnabled(getState().features)) {
     return fetchTodo(id, manager, owner, signal);
   }
   const known = getState().todos.find((t) => t.id === id && (!manager || sameManager(t.manager, manager)));
@@ -335,7 +335,7 @@ export function useTodoSearchNotes(todos: readonly Todo[], searching: boolean) {
     // Strict domain backbone: the legacy bulk `fields=notes` projection has no `/tasks` summary twin (TaskSummary
     // carries no notes). Return an empty window so every projected row is resolved individually through the domain
     // detail reads below (`/tasks/{id}` or the personal item), which do carry full notes.
-    if (taskDomainBackboneEnabled(getState().features, getState().assistant?.tasks_kernel)) {
+    if (taskDomainBackboneEnabled(getState().features)) {
       return new Map<string, string>();
     }
     async function readWindow() {

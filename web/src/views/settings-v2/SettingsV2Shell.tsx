@@ -55,6 +55,7 @@ import {
   type IntegrationsRoute,
 } from "../../lib/settings-href";
 import { useStore } from "../../lib/store";
+import { useManagerTaskContracts } from "../../lib/todos-split";
 import { useInboxSourcesShown } from "../../lib/subscriptions";
 import { subscribeLocalUILab } from "../../lib/ui-lab-preferences";
 import { localUILabChoice } from "../../lib/labs-catalog";
@@ -152,7 +153,8 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     profile: Record<string, unknown>;
   } | null>(null);
   const hasInboxSources = useInboxSourcesShown() === true;
-  const taskWorkspace = assistantStore?.tasks_kernel === true && moduleOn("task-workspace");
+  const taskContracts = useManagerTaskContracts(targetManager);
+  const taskWorkspace = taskContracts && moduleOn("task-workspace");
   const scrollMode = useSyncExternalStore(subscribeSettingsScrollMode, readSettingsScrollMode, () => false);
   const focusMode = useSyncExternalStore(subscribeSettingsFocusMode, readSettingsFocusMode, () => false);
   const compactionSingleEditor = useCompactionSingleEditorLab();

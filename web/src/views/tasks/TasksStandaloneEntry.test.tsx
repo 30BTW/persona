@@ -291,8 +291,7 @@ beforeEach(() => {
           Response.json({
             machine_id: "hub",
             main: "main",
-            tasks_kernel: true,
-            leaders: ["lead-a"],
+                leaders: ["lead-a"],
             conversations: [conversation("main", "Persona"), conversation("lead-a", "Product")],
           }),
         );
@@ -350,7 +349,6 @@ async function mountApp(onToggleSidebar?: () => void) {
         manager: "assistant",
         machine_id: "hub",
         main: "main",
-        tasks_kernel: true,
         leaders: ["lead-a"],
         conversations: [conversation("main", "Persona"), conversation("lead-a", "Product")],
         task_detail_tabs: false,

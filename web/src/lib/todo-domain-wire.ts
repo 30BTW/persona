@@ -97,11 +97,11 @@ export function strictClosedManagerIds(
 
 /**
  * Whether the merged backbone may use the strict `/tasks` domain. The hub publishes `tasks_contracts_v1` only when
- * every manager in the merged roster offers the contract; the assistant profile's `tasks_kernel` is the same signal on
- * the default-manager path. Unit tests and N-1 hubs that advertise neither stay on the legacy `/todos` transport.
+ * every manager in the merged roster offers the contract. Unit tests and older hubs that do not advertise it stay on
+ * the legacy `/todos` transport.
  */
-export function taskDomainBackboneEnabled(features: readonly string[] | undefined, tasksKernel: boolean | undefined): boolean {
-  return Boolean(features?.includes(TASK_CONTRACTS_FEATURE) || tasksKernel === true);
+export function taskDomainBackboneEnabled(features: readonly string[] | undefined): boolean {
+  return Boolean(features?.includes(TASK_CONTRACTS_FEATURE));
 }
 
 /** Whether a module is advertised in the merged hello feature list. */

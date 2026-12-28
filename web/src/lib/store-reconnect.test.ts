@@ -515,7 +515,7 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     online([]);
     await settle();
     expect(fetched(fetcher)).not.toContain("/api/v1/todos");
-    held["/assistant"][0]({ main: "main", tasks_kernel: true });
+    held["/assistant"][0]({ main: "main" });
     await vi.advanceTimersByTimeAsync(4250);
     expect(fetched(fetcher)).not.toContain("/api/v1/tasks");
     expect(fetched(fetcher)).not.toContain("/api/v1/todos");
@@ -525,15 +525,17 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     expect(fetched(fetcher)).not.toContain("/api/v1/todos");
   });
 
-  it("bounds discovery when a kernel profile arrives but the relay never advertises", async () => {
+  it("bounds discovery when the assistant profile arrives but the relay never advertises the contract", async () => {
     mainPending = true;
     const held = holdFetch(["/assistant", "/tasks"]);
     online([]);
-    held["/assistant"][0]({ main: "main", tasks_kernel: true });
+    held["/assistant"][0]({ main: "main" });
     await vi.advanceTimersByTimeAsync(7999);
     expect(fetched(fetcher)).not.toContain("/api/v1/tasks");
     await vi.advanceTimersByTimeAsync(1);
-    expect(fetched(fetcher)).toContain("/api/v1/tasks");
+    // Without the contract feature the bounded discovery falls back to the legacy /todos transport.
+    expect(fetched(fetcher)).toContain("/api/v1/todos");
+    expect(fetched(fetcher)).not.toContain("/api/v1/tasks");
   });
 
   it("bounds the wait for an older hub and drops a deferred read at logout", async () => {

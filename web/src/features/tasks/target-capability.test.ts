@@ -56,11 +56,28 @@ describe("resolveTargetTasksCapability", () => {
     { status: 401, code: "unauthorized", expected: "forbidden" },
     { status: 403, code: "other_manager", expected: "forbidden" },
     { status: 404, code: "no_manager", expected: "unknown" },
-    { status: 409, code: "tasks_contracts_unavailable", expected: "confirmed_legacy" },
   ])("uses the addressed read's $status $code over a previously advertised capability", ({ status, code, expected }) => {
     const readError = new ApiError(status, code, { code });
     expect(resolveTargetTasksCapability({ roster, linkManager: current.id, readError })).toEqual({
       status: expected, manager: current.id, canWrite: false,
+    });
+  });
+
+  it("treats a scoped 409 as a confirmed legacy target while the roster omits the flag", () => {
+    const readError = new ApiError(409, "Contract unavailable", { code: "tasks_contracts_unavailable" });
+    expect(resolveTargetTasksCapability({ roster, linkManager: older.id, readError })).toEqual({
+      status: "confirmed_legacy", manager: older.id, canWrite: false,
+    });
+    const explicitLegacy = { ...older, tasks_contracts_v1: false };
+    expect(resolveTargetTasksCapability({
+      roster: { ...roster, managers: [current, explicitLegacy] }, linkManager: older.id, readError,
+    })).toEqual({ status: "confirmed_legacy", manager: older.id, canWrite: false });
+  });
+
+  it("keeps a roster-published contract authoritative over a stale scoped 409", () => {
+    const readError = new ApiError(409, "Contract unavailable", { code: "tasks_contracts_unavailable" });
+    expect(resolveTargetTasksCapability({ roster, linkManager: current.id, readError })).toEqual({
+      status: "supported", manager: current.id, canWrite: true,
     });
   });
 

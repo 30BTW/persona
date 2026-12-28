@@ -33,6 +33,7 @@ import { memoryEntries, type MemoryEntry, type MemoryFile } from "../../lib/memo
 import { navigate } from "../../lib/router";
 import { momentLabel, upcoming, type Task } from "../../lib/routines";
 import { patchAssistant, refreshAssistant, useStore } from "../../lib/store";
+import { useManagerTaskContracts } from "../../lib/todos-split";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Disclosure, Group, Pill, Row, settingsFieldClass, settingsInputClass, Switch, SettingMetaBadge } from "./SettingsParts";
@@ -158,8 +159,6 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile, Todos
    *  default; unset from a hub before it. */
   inbox_todo_forward?: boolean;
   /** Unified Integrations & Extensions Labs trial (#14802): off by default; unset from a hub before it. */
-  /** Modular Task Kernel Labs trial (#19908): off by default; unset from a hub before it. */
-  tasks_kernel?: boolean;
   /** "The main chat supervises its own tasks" (#4927, #5082, docs/assistant/unified-entry.md "Background supervisor"):
    *  off by default, which means the built-in background supervisor follows up the tasks no leader supervises; unset
    *  from a hub before it. */
@@ -320,7 +319,8 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
   const loadGeneration = useRef(0);
   const timezone = useAssistantTimezone(manager, scopedApi, setInfo);
   const githubAuthStatus = useDeliveryGateAuthStatus(manager, info, scopedApi);
-  const workspaceSettingsInModule = info?.tasks_kernel === true && moduleOn("task-workspace", undefined, manager);
+  const taskContracts = useManagerTaskContracts(manager);
+  const workspaceSettingsInModule = taskContracts && moduleOn("task-workspace", undefined, manager);
   const taskWorkspaceHref = integrationHref({ kind: "builtin_module", id: "task-workspace" }, manager);
   const [dictationBusy, setDictationBusy] = useState(false);
   const [speechServices, setSpeechServices] = useState<HubExtension[]>([]);
@@ -1879,7 +1879,7 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
           />
         </Suspense>
       </PageBoundary>
-      {!workspaceSettingsInModule && typeof info?.tasks_kernel === "boolean" && (
+      {!workspaceSettingsInModule && taskContracts && (
         <Group anchor="task-workspace-enable">
           <a
             data-task-workspace-enable-cta=""

@@ -41,6 +41,7 @@ import { integrationHref, settingsHref } from "../../lib/settings-href";
 import { githubAuthSettingsHref } from "../../lib/delivery-verification";
 import { useDeliveryGateAuthStatus } from "../../lib/useDeliveryGateAuthStatus";
 import { refreshAssistant, useStore } from "../../lib/store";
+import { useManagerTaskContracts } from "../../lib/todos-split";
 import { useInboxSourcesShown } from "../../lib/subscriptions";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { usePublicUIPlacementsCapabilities } from "../../lib/ui-placements-plan";
@@ -111,7 +112,6 @@ interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile, To
   workspace_cleanup_retention?: string;
   workspace_reclaim_on_pr_merged?: boolean;
   workspace_reclaim_on_archive?: boolean;
-  tasks_kernel?: boolean;
   agent_tasks?: boolean;
   close_ended_terminals?: boolean;
   agent_cards_to_owner?: boolean;
@@ -225,6 +225,7 @@ function AutomationPageInner({
   const phoneLayout = useMedia(SHEET_QUERY);
   const automationPlacements = projectUsageTaskOutcomesRow(publicPlacements, phoneLayout ? "compact" : "regular");
 
+  const taskContracts = useManagerTaskContracts(manager);
   const [info, setInfo] = useState<AutomationProfile | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -902,7 +903,7 @@ function AutomationPageInner({
             />
           )}
           {moduleById("task-workspace") && !moduleSwitchedOff("task-workspace") && (
-            info.tasks_kernel === true && moduleOn("task-workspace", undefined, manager) ? (
+            taskContracts && moduleOn("task-workspace", undefined, manager) ? (
               <Row
                 anchor="task-workspace-moved"
                 label={t("settings-assistantsettings.task_workspace_moved_label")}
@@ -910,7 +911,7 @@ function AutomationPageInner({
                 wrapHint
                 onClick={openTaskWorkspace}
               />
-            ) : typeof info.tasks_kernel === "boolean" && !readOnly ? (
+            ) : taskContracts && !readOnly ? (
               <Row
                 anchor="task-workspace-enable"
                 label={t("settings-assistantsettings.task_workspace_enable_label")}

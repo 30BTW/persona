@@ -68,13 +68,12 @@ describe("todosSplitTarget", () => {
 });
 
 describe("addressed reads", () => {
-  it.each([true, false, undefined])("checks the target profile after a refusal (tasks_kernel %s)", async (tasksKernel) => {
-    answer.mockRejectedValueOnce(refused()).mockResolvedValueOnce({ tasks_kernel: tasksKernel });
+  it("treats a contracts refusal as authoritative without reading the retired profile", async () => {
+    answer.mockRejectedValueOnce(refused());
     const readError = await probeTodosTarget("work", signal);
-    expect(resolveTargetTasksCapability({ linkManager: "work", readError }).status).toBe(tasksKernel ? "unknown" : "confirmed_legacy");
+    expect(resolveTargetTasksCapability({ linkManager: "work", readError }).status).toBe("confirmed_legacy");
     expect(answer.mock.calls.map(([path, init]) => [path, new Headers(init?.headers).get("X-Persona-Manager")])).toEqual([
       ["/tasks/revision", "work"],
-      ["/assistant", "work"],
     ]);
   });
 

@@ -995,8 +995,7 @@ describe("close guard in task panel details footer", () => {
   });
 
   it("hides the Done button when Core /tasks/{id} returns close_guard without legacy view", async () => {
-    Object.assign(getState(), { assistant: { manager: "assistant", tasks_kernel: true, conversations: [] } });
-    await act(async () => { patchAssistant({ tasks_kernel: true }); });
+    Object.assign(getState(), { assistant: { manager: "assistant", conversations: [] }, features: ["tasks_contracts_v1"] });
     const id = "core-guarded-task";
     const coreTask = {
       id,
@@ -1047,8 +1046,7 @@ describe("close guard in task panel details footer", () => {
   });
 
   it("restores the Done button when a fresh Core list clears close_guard even if detail refresh fails", async () => {
-    Object.assign(getState(), { assistant: { manager: "assistant", tasks_kernel: true, conversations: [] } });
-    await act(async () => { patchAssistant({ tasks_kernel: true }); });
+    Object.assign(getState(), { assistant: { manager: "assistant", conversations: [] }, features: ["tasks_contracts_v1"] });
     const id = "core-cleared-task";
     let guarded = true;
     let failDetail = false;
@@ -1111,8 +1109,7 @@ describe("close guard in task panel details footer", () => {
   });
 
   it("keeps cached close_guard on detail 503 when an older hub omits X-Persona-Tasks-Close-Guard from /tasks", async () => {
-    Object.assign(getState(), { assistant: { manager: "assistant", tasks_kernel: true, conversations: [] } });
-    await act(async () => { patchAssistant({ tasks_kernel: true }); });
+    Object.assign(getState(), { assistant: { manager: "assistant", conversations: [] }, features: ["tasks_contracts_v1"] });
     const id = "old-hub-guarded-task";
     let failDetail = false;
     const oldHubSummary = {

@@ -2481,7 +2481,6 @@ export class DemoRepository extends HubRepository {
           'delivery_gate',
           'github_auth_status',
           'timeline_highlights',
-          'tasks_kernel',
           'intelligent_ui_v1',
           'visual_answers_density',
           'todos_v2_auto_seen',

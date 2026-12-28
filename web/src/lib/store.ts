@@ -2740,7 +2740,7 @@ async function readTodosByDomains(dedupe: boolean, _kept: { etag: string } | nul
   const solo = !last && dedupe && roster?.managers.length === 1 && roster.managers[0];
   const early = last?.owner === owner && last.roster && last.roster === rosterManagers()
     ? readClosedWindows(last.managers, dedupe)
-    : solo && solo.online && solo.tasks_contracts_v1 && !solo.installing && taskDomainBackboneEnabled(state.features, false)
+    : solo && solo.online && solo.tasks_contracts_v1 && !solo.installing && taskDomainBackboneEnabled(state.features)
       ? readClosedWindows([solo.id], true) : undefined;
   let cursor: string | undefined;
   // Page the active domain to the whole open list the legacy `/todos` backbone carried (the Core route caps one
@@ -2864,7 +2864,9 @@ function beginTaskDiscovery() {
     // Allow one extra interval only for a live socket waiting for the manager relay.
     const release = () => finishTaskDiscovery?.(true);
     let timer = setTimeout(() => {
-      if (state.assistant?.tasks_kernel && appSocketReady()) timer = setTimeout(release, 4_000);
+      // The assistant profile arriving while the socket is live means this Hub is up and the manager hello may still
+      // be pending; give the contract feature one more interval before falling back to the legacy transport.
+      if (state.assistant && appSocketReady()) timer = setTimeout(release, 4_000);
       else release();
     }, 4_000);
     finishTaskDiscovery = (current) => {
@@ -2881,7 +2883,7 @@ async function readTodos(dedupe = false) {
   // Capability-gated strict domain cutover: hubs that advertise the Core Task contract (or the kernel profile) read
   // the split domains; an unadvertised/N-1 hub keeps the merged legacy transport. The domain reader itself performs
   // the one strict pre-handler fallback when the `/tasks` route is missing despite the advertisement.
-  if (taskDomainBackboneEnabled(state.features, state.assistant?.tasks_kernel)) {
+  if (taskDomainBackboneEnabled(state.features)) {
     return readTodosByDomains(dedupe, kept, owner);
   }
   return readTodosLegacy(dedupe, kept, owner);
@@ -3271,7 +3273,7 @@ export function todosPushed() {
     // Positional hooks keep their property names out of the first-screen chunk; the lazy module names the tuple.
     // The revision token and endpoint follow the active backbone domain: the strict `/tasks` domain reuses only the
     // Core snapshot (`X-Persona-Tasks-Revision`), while personal-side changes keep the coarse full-list refresh.
-    const domainBackbone = taskDomainBackboneEnabled(state.features, state.assistant?.tasks_kernel);
+    const domainBackbone = taskDomainBackboneEnabled(state.features);
     m.push([
       () => {
         if (!keptTodos || keptTodos.owner !== credentialOwner()) return "";
