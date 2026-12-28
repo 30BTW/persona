@@ -228,6 +228,10 @@ Read the [extension admission](extensions.md#extension-admission) ladder and the
 guard [`public_contract_two_domain_test.go`](../../server/internal/archguard/public_contract_two_domain_test.go).
 Every new stable SDK method, hub RPC, permission scope or contribution key must be registered
 in `two_domain.txt` with production consumers in two independent domains; the frozen
-`public_contract.txt` only shrinks. Single-domain needs reuse an existing point or a
+`public_contract.txt` only shrinks. The scan also covers SDK surface declared in Go without a
+schema entry: `Program` methods that return `Program` (for example `WithScopedMemory`) and
+exported `sdk/go/ext` string constants ending in `Method` (for example `memory.retain`); schema
+declarations stay canonical. Contracts with only one production domain live in the shrinking
+`single_consumer_contract.txt` until a second domain registers them. Single-domain needs reuse an existing point or a
 Core-approved controlled seam that adds no new guarded stable contract, with the business
 logic in the extension and a promotion/removal plan.

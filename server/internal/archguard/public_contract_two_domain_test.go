@@ -23,10 +23,11 @@ import (
 type publicContracts struct {
 	decl    map[string]string
 	clients map[string][]string // direct SDK methods for each RPC
+	consts  map[string]string   // exported string constants in sdk/go/ext, by ext.Name
 }
 
 func newPublicContracts() publicContracts {
-	return publicContracts{decl: map[string]string{}, clients: map[string][]string{}}
+	return publicContracts{decl: map[string]string{}, clients: map[string][]string{}, consts: map[string]string{}}
 }
 
 func (c publicContracts) schema(file string, data []byte) error {
@@ -105,6 +106,12 @@ func (c publicContracts) sdk(file string, f *ast.File) {
 					strings.HasSuffix(recv, "Host") || strings.HasSuffix(recv, "Service") {
 					c.decl[prefix+name] = file
 				}
+				// A Program builder that returns Program (WithScopedMemory, …) is a
+				// public extension contract even though Program itself is the receiver.
+				// Initialization returns another type and is excluded by the return type.
+				if recv == "Program" && returnsProgram(n.Type.Results) {
+					c.decl[prefix+name] = file
+				}
 			}
 			for _, p := range n.Type.Params.List {
 				typ := receiverType(p.Type)
@@ -122,6 +129,33 @@ func (c publicContracts) sdk(file string, f *ast.File) {
 					}
 				}
 			}
+		case *ast.ValueSpec:
+			// Hub methods declared only as Go string constants (memory.retain, …)
+			// must be visible even without an x-methods schema entry.
+			if f.Name.Name != "ext" {
+				break
+			}
+			for i, id := range n.Names {
+				if !id.IsExported() || i >= len(n.Values) {
+					continue
+				}
+				lit, ok := n.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				value, err := strconv.Unquote(lit.Value)
+				if err != nil || value == "" {
+					continue
+				}
+				c.consts[id.Name] = value
+				if strings.HasSuffix(id.Name, "Method") && strings.Contains(value, ".") {
+					// Host RPCs are dotted namespace.method names; non-dotted Method-suffixed
+					// values (RedirectWriteMethod) are enums, not call contracts.
+					if _, exists := c.decl["rpc:hub."+value]; !exists {
+						c.decl["rpc:hub."+value] = file
+					}
+				}
+			}
 		case *ast.TypeSpec:
 			c.fields(file, n)
 			if body, ok := n.Type.(*ast.InterfaceType); ok && n.Name.IsExported() && n.Name.Name != "Coded" {
@@ -131,6 +165,31 @@ func (c publicContracts) sdk(file string, f *ast.File) {
 			}
 		}
 	}
+}
+
+// returnsProgram reports whether a function result list contains Program,
+// including a pointer or package-qualified form.
+func returnsProgram(results *ast.FieldList) bool {
+	if results == nil {
+		return false
+	}
+	for _, field := range results.List {
+		switch typ := field.Type.(type) {
+		case *ast.Ident:
+			if typ.Name == "Program" {
+				return true
+			}
+		case *ast.StarExpr:
+			if id, ok := typ.X.(*ast.Ident); ok && id.Name == "Program" {
+				return true
+			}
+		case *ast.SelectorExpr:
+			if typ.Sel.Name == "Program" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func calledRPC(call *ast.CallExpr) string {
@@ -450,6 +509,11 @@ func (c publicContracts) productionCall(f *ast.File, id string) bool {
 						if lit, ok := kv.Key.(*ast.BasicLit); ok && lit.Value == strconv.Quote(key) {
 							return true
 						}
+						// Registering with ext.MemoryRetainMethod instead of a literal
+						// must count too; resolve the constant from the scanned SDK.
+						if sel, ok := kv.Key.(*ast.SelectorExpr); ok && c.consts[sel.Sel.Name] == callback {
+							return true
+						}
 					}
 				}
 			}
@@ -458,7 +522,7 @@ func (c publicContracts) productionCall(f *ast.File, id string) bool {
 	return false
 }
 
-func twoDomainProblems(root fs.FS, current publicContracts, legacy, registered, businesses []string, replacementLists ...[]string) []string {
+func twoDomainProblems(root fs.FS, current publicContracts, legacy, registered, businesses, singleConsumers []string, replacementLists ...[]string) []string {
 	var rows, problems []string
 	for id, file := range current.decl {
 		rows = append(rows, file+" "+id)
@@ -516,6 +580,21 @@ func twoDomainProblems(root fs.FS, current publicContracts, legacy, registered, 
 			}
 		}
 	}
+	// A contract with one production domain stays on the shrinking single-consumer
+	// list until a second domain registers it in two_domain.txt.
+	var single []string
+	for _, row := range singleConsumers {
+		if !slices.Contains(rows, row) {
+			problems = append(problems, "stale single_consumer_contract.txt entry: "+row)
+			continue
+		}
+		if slices.Contains(listed, row) || slices.Contains(replaced, row) {
+			problems = append(problems, "single_consumer_contract.txt entry has two-domain registration: "+row)
+			continue
+		}
+		single = append(single, row)
+	}
+	slices.Sort(single)
 	for _, row := range missing(listed, newRows) {
 		problems = append(problems, "stale or duplicate two_domain.txt entry: "+row)
 	}
@@ -525,6 +604,7 @@ func twoDomainProblems(root fs.FS, current publicContracts, legacy, registered, 
 		}
 	}
 	accounted := append(slices.Clone(listed), replaced...)
+	accounted = append(accounted, single...)
 	for _, row := range missing(newRows, accounted) {
 		problems = append(problems, "missing two_domain.txt or contract_replacements.txt entry: "+row)
 	}
@@ -542,8 +622,9 @@ func TestPublicContractTwoDomains(t *testing.T) {
 	root := os.DirFS(filepath.Join(serverDir, ".."))
 	replacements := readList(t, "contract_replacements.txt")
 	frozen := frozenContracts(t, "public_contract.txt", replacementSuccessorRows(replacements))
+	singleConsumers := frozenContracts(t, "single_consumer_contract.txt")
 	for _, problem := range twoDomainProblems(root, scanPublicContracts(t, root), frozen,
-		readList(t, "two_domain.txt"), businessIDs(t), replacements) {
+		readList(t, "two_domain.txt"), businessIDs(t), singleConsumers, replacements) {
 		t.Error(guardDiagnostic(t.Name(), problem, "Keep single-domain behavior in its extension. Register shared capabilities in testdata/two_domain.txt or an exact frozen-predecessor rename in testdata/contract_replacements.txt and delete stale entries"))
 	}
 }
@@ -606,7 +687,7 @@ func (Value) Valid() bool { return true }`))
 	if !slices.Contains(c.clients["shared.read"], "Read") {
 		t.Fatal("missed the typed SDK call for shared.read")
 	}
-	problems := twoDomainProblems(nil, c, nil, nil, nil)
+	problems := twoDomainProblems(nil, c, nil, nil, nil, nil)
 	if len(problems) != len(want) {
 		t.Fatalf("unregistered contracts: %v", problems)
 	}
@@ -628,19 +709,19 @@ func TestContractReplacementRequiresFrozenPredecessor(t *testing.T) {
 	replacement := []string{newFile + " " + newID + " " + oldFile + " " + oldID}
 	current := publicContracts{decl: map[string]string{newID: newFile, oldID: oldFile}}
 
-	if got := twoDomainProblems(nil, current, []string{oldRow}, nil, nil, replacement); len(got) != 0 {
+	if got := twoDomainProblems(nil, current, []string{oldRow}, nil, nil, nil, replacement); len(got) != 0 {
 		t.Fatalf("frozen domain rename rejected: %q", got)
 	}
-	if got := twoDomainProblems(nil, current, []string{oldRow, newFile + " " + newID}, nil, nil, replacement); len(got) != 0 {
+	if got := twoDomainProblems(nil, current, []string{oldRow, newFile + " " + newID}, nil, nil, nil, replacement); len(got) != 0 {
 		t.Fatalf("promoted domain rename rejected: %q", got)
 	}
-	if got := twoDomainProblems(nil, current, nil, nil, nil, replacement); !slices.Contains(got,
+	if got := twoDomainProblems(nil, current, nil, nil, nil, nil, replacement); !slices.Contains(got,
 		"replacement predecessor is not frozen in public_contract.txt: "+oldRow) {
 		t.Fatalf("unfrozen predecessor accepted: %q", got)
 	}
 
 	retired := publicContracts{decl: map[string]string{oldID: oldFile}}
-	if got := twoDomainProblems(nil, retired, []string{oldRow}, nil, nil, replacement); len(got) != 1 || !strings.Contains(got[0], "stale contract replacement") {
+	if got := twoDomainProblems(nil, retired, []string{oldRow}, nil, nil, nil, replacement); len(got) != 1 || !strings.Contains(got[0], "stale contract replacement") {
 		t.Fatalf("stale replacement not reported: %q", got)
 	}
 }
@@ -678,28 +759,28 @@ import "github.com/nwverse/persona/sdk/go/ext"
 		b + "copy.go", b + "wrap.go", b + "other.go", b + "missing.go", b + "../alpha/one/run.go",
 	} {
 		line := row + " " + a + "one/run.go " + other
-		if got := twoDomainProblems(root, current, nil, []string{line}, nil); len(got) != 1 || !strings.Contains(got[0], "independent domains") {
+		if got := twoDomainProblems(root, current, nil, []string{line}, nil, nil); len(got) != 1 || !strings.Contains(got[0], "independent domains") {
 			t.Errorf("accepted invalid evidence %s: %q", other, got)
 		}
 	}
 	valid := []string{row + " " + a + "one/run.go " + b + "run.go"}
-	if got := twoDomainProblems(root, current, nil, valid, nil); len(got) != 0 {
+	if got := twoDomainProblems(root, current, nil, valid, nil, nil); len(got) != 0 {
 		t.Fatal(got)
 	}
-	if got := twoDomainProblems(root, current, nil, valid, []string{"read"}); len(got) != 1 || !strings.Contains(got[0], "business-specific") {
+	if got := twoDomainProblems(root, current, nil, valid, []string{"read"}, nil); len(got) != 1 || !strings.Contains(got[0], "business-specific") {
 		t.Fatalf("accepted a dedicated business name: %q", got)
 	}
-	if got := twoDomainProblems(root, current, []string{row}, nil, nil); len(got) != 0 {
+	if got := twoDomainProblems(root, current, []string{row}, nil, nil, nil); len(got) != 0 {
 		t.Fatal(got)
 	}
-	for _, got := range [][]string{twoDomainProblems(root, publicContracts{}, []string{row}, nil, nil), twoDomainProblems(root, publicContracts{}, nil, valid, nil)} {
+	for _, got := range [][]string{twoDomainProblems(root, publicContracts{}, []string{row}, nil, nil, nil), twoDomainProblems(root, publicContracts{}, nil, valid, nil, nil)} {
 		if len(got) != 1 || !strings.Contains(got[0], "stale") {
 			t.Fatalf("retired capability: %q", got)
 		}
 	}
 	const schema = "schema/extension/manifest.schema.json"
 	manifests := []string{schema + " Contributes.cards " + a + "manifest.json " + b + "manifest.json"}
-	if got := twoDomainProblems(root, publicContracts{decl: map[string]string{"Contributes.cards": schema}}, nil, manifests, nil); len(got) != 0 {
+	if got := twoDomainProblems(root, publicContracts{decl: map[string]string{"Contributes.cards": schema}}, nil, manifests, nil, nil); len(got) != 0 {
 		t.Fatal(got)
 	}
 }
@@ -734,7 +815,7 @@ import "github.com/nwverse/persona/sdk/go/ext"
 	current.decl[id] = file
 	reject := func(t *testing.T, root fstest.MapFS, line string) {
 		t.Helper()
-		problems := twoDomainProblems(root, current, nil, []string{line}, nil)
+		problems := twoDomainProblems(root, current, nil, []string{line}, nil, nil)
 		if len(problems) != 1 || !strings.Contains(problems[0], "independent domains") {
 			t.Fatalf("accepted invalid evidence %s: %q", line, problems)
 		}
@@ -742,7 +823,7 @@ import "github.com/nwverse/persona/sdk/go/ext"
 
 	t.Run("real top-level calls pass without legacy paths", func(t *testing.T) {
 		valid := []string{row + " " + a + "run.go " + b + "run.go"}
-		if got := twoDomainProblems(newRoot(), current, nil, valid, nil); len(got) != 0 {
+		if got := twoDomainProblems(newRoot(), current, nil, valid, nil, nil); len(got) != 0 {
 			t.Fatal(got)
 		}
 	})
@@ -751,7 +832,7 @@ import "github.com/nwverse/persona/sdk/go/ext"
 		withDecl := newPublicContracts()
 		withDecl.decl[declID] = schema
 		line := schema + " " + declID + " " + a + "persona-extension.json " + b + "persona-extension.json"
-		if got := twoDomainProblems(newRoot(), withDecl, nil, []string{line}, nil); len(got) != 0 {
+		if got := twoDomainProblems(newRoot(), withDecl, nil, []string{line}, nil, nil); len(got) != 0 {
 			t.Fatal(got)
 		}
 	})
@@ -811,7 +892,7 @@ import "github.com/nwverse/persona/sdk/go/ext"
 		withDecl := newPublicContracts()
 		withDecl.decl[declID] = schema
 		line := schema + " " + declID + " " + a + "persona-extension.json " + b + "persona-extension.json"
-		problems := twoDomainProblems(root, withDecl, nil, []string{line}, nil)
+		problems := twoDomainProblems(root, withDecl, nil, []string{line}, nil, nil)
 		if len(problems) != 1 || !strings.Contains(problems[0], "independent domains") {
 			t.Fatalf("accepted a declaration the manifest does not make: %q", problems)
 		}
@@ -824,4 +905,166 @@ import "github.com/nwverse/persona/sdk/go/ext"
 		line := row + " " + a + "run.go server/extensions/alpha/run.go"
 		reject(t, root, line)
 	})
+}
+
+// Go-only extension contracts: Program builders and Method-suffixed string
+// constants are public too, even without a schema entry.
+func TestPublicContractGoOnlyContracts(t *testing.T) {
+	c := newPublicContracts()
+	c.sdk("sdk/go/ext/memory.go", parseGo(t, `package ext
+func (p Program) WithScopedMemory(ids ...string) Program { return p }
+func (p Program) Initialization(res any) any { return res }
+const (
+	MemoryEntriesMethod = "memory.entries"
+	MemoryRetainMethod  = "memory.retain"
+)
+const RedirectWriteMethod = "write_method"
+`))
+	for _, id := range []string{"sdk:ext.Program.WithScopedMemory", "rpc:hub.memory.retain"} {
+		if _, ok := c.decl[id]; !ok {
+			t.Errorf("missed Go-only contract %s: %v", id, c.decl)
+		}
+	}
+	if _, ok := c.decl["sdk:ext.Program.Initialization"]; ok {
+		t.Error("Initialization does not return Program and must not be declared as a builder")
+	}
+	if _, ok := c.decl["rpc:hub.write_method"]; ok {
+		t.Error("non-dotted Method-suffixed enum is not a host RPC")
+	}
+	// A schema declaration is canonical: the Go constant keeps the schema row.
+	if err := c.schema("schema/extension/memory.schema.json", []byte(`{
+		"x-methods": {"memory.entries": {"from": "hub"}}
+	}`)); err != nil {
+		t.Fatal(err)
+	}
+	if file := c.decl["rpc:hub.memory.entries"]; file != "schema/extension/memory.schema.json" {
+		t.Errorf("schema must win for memory.entries, got %q", file)
+	}
+}
+
+func TestPublicContractGoOnlyConsumers(t *testing.T) {
+	const (
+		a      = "extensions/alpha/"
+		b      = "extensions/beta/"
+		header = `package work
+import "github.com/nwverse/persona/sdk/go/ext"
+`
+		programID    = "sdk:ext.Program.WithScopedMemory"
+		programIDRow = "sdk/go/ext/memory.go " + programID
+		programUse   = header + `func run(p ext.Program) ext.Program {
+	_ = p
+	return p.WithScopedMemory("x")
+}`
+		retainID   = "rpc:hub.memory.retain"
+		retainRow  = "sdk/go/ext/memory.go " + retainID
+		literalUse = header + `func register() {
+	methods := ext.Methods{"retain": ext.Method(func(ctx context.Context, p any) (any, error) { return nil, nil })}
+	_ = methods
+}`
+		constantUse = header + `func register() {
+	methods := ext.Methods{ext.MemoryRetainMethod: ext.Method(func(ctx context.Context, p any) (any, error) { return nil, nil })}
+	_ = methods
+}`
+	)
+	newRoot := func() fstest.MapFS {
+		return fstest.MapFS{
+			a + "persona-extension.json": {Data: []byte(`{"id":"alpha"}`)},
+			b + "persona-extension.json": {Data: []byte(`{"id":"beta"}`)},
+		}
+	}
+	withDecl := func(id string) publicContracts {
+		c := newPublicContracts()
+		c.decl[id] = "sdk/go/ext/memory.go"
+		c.consts["MemoryRetainMethod"] = "memory.retain"
+		return c
+	}
+
+	t.Run("new Program method with one consumer fails without a list row", func(t *testing.T) {
+		root := newRoot()
+		root[a+"run.go"] = &fstest.MapFile{Data: []byte(programUse)}
+		problems := twoDomainProblems(root, withDecl(programID), nil, nil, nil, nil)
+		if len(problems) != 1 || !strings.Contains(problems[0], "missing two_domain.txt") {
+			t.Fatalf("expected missing registration: %q", problems)
+		}
+		// The frozen single-consumer list exempts the current one-domain use.
+		problems = twoDomainProblems(root, withDecl(programID), nil, nil, nil, []string{programIDRow})
+		if len(problems) != 0 {
+			t.Fatalf("single-consumer row should exempt: %q", problems)
+		}
+	})
+
+	t.Run("new constant method with one consumer fails without a list row", func(t *testing.T) {
+		root := newRoot()
+		root[a+"run.go"] = &fstest.MapFile{Data: []byte(literalUse)}
+		problems := twoDomainProblems(root, withDecl(retainID), nil, nil, nil, nil)
+		if len(problems) != 1 || !strings.Contains(problems[0], "missing two_domain.txt") {
+			t.Fatalf("expected missing registration: %q", problems)
+		}
+		problems = twoDomainProblems(root, withDecl(retainID), nil, nil, nil, []string{retainRow})
+		if len(problems) != 0 {
+			t.Fatalf("single-consumer row should exempt: %q", problems)
+		}
+	})
+
+	t.Run("two independent plugins registering the literal pass", func(t *testing.T) {
+		root := newRoot()
+		root[a+"run.go"] = &fstest.MapFile{Data: []byte(literalUse)}
+		root[b+"run.go"] = &fstest.MapFile{Data: []byte(strings.Replace(literalUse, "register()", "registerBeta()", 1))}
+		line := retainRow + " " + a + "run.go " + b + "run.go"
+		if got := twoDomainProblems(root, withDecl(retainID), nil, []string{line}, nil, nil); len(got) != 0 {
+			t.Fatalf("two-domain registration rejected: %q", got)
+		}
+	})
+
+	t.Run("ext.XxxMethod constant registration counts as a production call", func(t *testing.T) {
+		root := newRoot()
+		root[a+"run.go"] = &fstest.MapFile{Data: []byte(constantUse)}
+		root[b+"run.go"] = &fstest.MapFile{Data: []byte(strings.Replace(constantUse, "register()", "registerBeta()", 1))}
+		line := retainRow + " " + a + "run.go " + b + "run.go"
+		if got := twoDomainProblems(root, withDecl(retainID), nil, []string{line}, nil, nil); len(got) != 0 {
+			t.Fatalf("constant registration not recognized: %q", got)
+		}
+	})
+
+	t.Run("Program method call in two independent plugins passes", func(t *testing.T) {
+		root := newRoot()
+		root[a+"run.go"] = &fstest.MapFile{Data: []byte(programUse)}
+		root[b+"run.go"] = &fstest.MapFile{Data: []byte(strings.Replace(programUse, "func run(", "func runBeta(", 1))}
+		line := programIDRow + " " + a + "run.go " + b + "run.go"
+		if got := twoDomainProblems(root, withDecl(programID), nil, []string{line}, nil, nil); len(got) != 0 {
+			t.Fatalf("Program method call not recognized: %q", got)
+		}
+	})
+
+	t.Run("stale or now two-domain single-consumer rows fail", func(t *testing.T) {
+		root := newRoot()
+		root[a+"run.go"] = &fstest.MapFile{Data: []byte(literalUse)}
+		root[b+"run.go"] = &fstest.MapFile{Data: []byte(strings.Replace(literalUse, "register()", "registerBeta()", 1))}
+		// The contract disappeared: the list row is stale.
+		problems := twoDomainProblems(root, newPublicContracts(), nil, nil, nil, []string{retainRow})
+		if len(problems) != 1 || !strings.Contains(problems[0], "stale single_consumer_contract.txt entry") {
+			t.Fatalf("expected stale single-consumer entry: %q", problems)
+		}
+		// A second domain registered it in two_domain.txt: the list row must go.
+		line := retainRow + " " + a + "run.go " + b + "run.go"
+		problems = twoDomainProblems(root, withDecl(retainID), nil, []string{line}, nil, []string{retainRow})
+		if len(problems) != 1 || !strings.Contains(problems[0], "has two-domain registration") {
+			t.Fatalf("expected two-domain single-consumer entry: %q", problems)
+		}
+	})
+}
+
+func TestSingleConsumerListOnlyShrinks(t *testing.T) {
+	base := "sdk/go/ext/memory.go sdk:ext.Program.WithScopedMemory\n"
+	allowed := []string{
+		"sdk/go/ext/memory.go sdk:ext.Program.WithScopedMemory",
+		"sdk/go/ext/memory.go rpc:hub.memory.retain",
+	}
+	if added := frozenListAdditions(allowed, contractRows(t, listLines(base))); len(added) != 1 ||
+		added[0] != "sdk/go/ext/memory.go rpc:hub.memory.retain" {
+		t.Fatalf("new list row must fail, got %q", added)
+	}
+	if added := frozenListAdditions(allowed[:1], contractRows(t, listLines(base))); len(added) != 0 {
+		t.Fatalf("removing rows must stay allowed: %q", added)
+	}
 }
