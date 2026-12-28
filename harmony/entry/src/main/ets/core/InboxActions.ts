@@ -80,7 +80,7 @@ export interface InboxTodoReply {
   readonly undoItems: InboxTodoMadeRef[];
 }
 
-export type InboxBulkActionKind = 'done' | 'dismiss' | 'reopen';
+export type InboxBulkActionKind = 'done' | 'dismiss' | 'reopen' | 'retry';
 
 export interface InboxBulkFilter {
   readonly sources?: string;

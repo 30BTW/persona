@@ -126,6 +126,14 @@ import {
   resolveRememberedHandoffTarget,
   serializeInboxHandoffQueueRequest
 } from '../core/InboxActions';
+import type { InboxRetryBatch, InboxRetryRowLike, InboxRetrySummary } from '../core/InboxBulkRetry';
+import {
+  buildInboxRetryBatches,
+  INBOX_BULK_RETRY_BATCH_SIZE,
+  inboxRetryRequestManagerHeaders,
+  isInboxItemRetryable,
+  summarizeInboxBulkRetry
+} from '../core/InboxBulkRetry';
 import type {
   InboxFiledItemLike,
   InboxFolderCountSummary,
@@ -649,9 +657,16 @@ export class InboxWorkspace {
   @Trace triageStatus: InboxTriageStatus | null = null;
   @Trace selecting: boolean = false;
   @Trace private picks: InboxPicks = new InboxPicks();
+  private pickRevisionCounter: number = 0;
+  private liveRowIndexItems: readonly ResourceRow[] | undefined = undefined;
+  private liveRowsByKey: Map<string, ResourceRow> = new Map();
+  private retryableLiveKeys: Set<string> = new Set();
   get selectedIds(): string[] { return this.picks.ids; }
   set selectedIds(ids: string[]) { this.selectAllIds(ids); }
+  get pickRevision(): number { return this.pickRevisionCounter; }
   @Trace actionBusy: boolean = false;
+  @Trace retryingFailed: boolean = false;
+  @Trace listLoaded: boolean = false;
   @Trace policies: InboxPolicy[] = [];
   @Trace policiesLoading: boolean = false;
   @Trace policiesError: string = '';
@@ -764,6 +779,7 @@ export class InboxWorkspace {
   private retireInboxOperations(): void {
     this.historySlot.invalidate();
     this.actionSlot.invalidate();
+    this.retryingFailed = false;
     this.policiesSlot.invalidate();
     this.mutesSlot.invalidate();
     this.treeSlot.invalidate();
@@ -1458,7 +1474,7 @@ export class InboxWorkspace {
     this.selected = new ResourceRow(); this.selectedKey = ''; this.detail = {}; this.items = [];
     this.error = ''; this.errorSource = ''; this.writeState = ''; this.sourceFilter = 'all'; this.sourceLabelOptions = []; this.accountFilter = 'all'; this.kindFilter=''; this.folderFilter = ''; this.foldersEnabled = false; this.folderRules = ''; this.folders = []; this.foldersSupported = false; this.foldersBusy = false; this.foldersError = ''; this.filterAddresses={}; this.statusFilter = 'action'; this.search = ''; this.beforeSearch = '';
     this.historyEnded=false; this.historyBefore=''; this.historyBeforeID=''; this.doneItems=[]; this.waitingAgents=[]; this.haveDoneDays=false;
-    this.triageStatus = null; this.listAsOf = ''; this.selecting = false; this.selectedIds = [];
+    this.triageStatus = null; this.listAsOf = ''; this.listLoaded = false; this.retryingFailed = false; this.selecting = false; this.selectedIds = [];
     this.policies = []; this.policiesError = ''; this.mutes = []; this.mutesError = '';
     this.lastBulkUndoIds = []; this.lastMergeUndoId = ''; this.lastTodoUndoItems = [];
     this.taskLinkInFlight.clear();
@@ -1476,6 +1492,7 @@ export class InboxWorkspace {
     await this.composeWrite;
     if (!this.active || this.openSeq !== closeOpenSeq) return;
     this.active = false; this.revision++; this.generatedDraftSeq++; this.draftCommitSeq++;
+    this.listLoaded = false; this.retryingFailed = false;
     this.resetListMetadata();
     if (this.readTimer !== -1) clearTimeout(this.readTimer); this.readTimer = -1;
     this.visibleReadTarget = ''; this.visibleReadOwner = undefined; this.visibleReadIds = []; this.visibleReadPositions = {}; this.visibleReadBadges = {};
@@ -1853,6 +1870,7 @@ export class InboxWorkspace {
       // List reads rebuild membership; detail acknowledgements patch their existing row.
       const reconciledItems = ResourceRow.reconcile(this.items, rows);
       if (reconciledItems !== this.items) this.items = reconciledItems;
+      this.listLoaded = true;
       const recentIds=new Set<string>(reconciledItems.map((row:ResourceRow) => row.key()));
       const nextDone = this.doneItems.filter((row:ResourceRow) => !recentIds.has(row.key()));
       if (nextDone.length !== this.doneItems.length) this.doneItems = nextDone;
@@ -3933,6 +3951,33 @@ export class InboxWorkspace {
   exitSelecting(): void {
     this.selecting = false;
     this.picks = new InboxPicks();
+    this.pickRevisionCounter++;
+  }
+
+  private ensureLiveRowIndex(): void {
+    if (this.liveRowIndexItems === this.items) return;
+    const byKey = new Map<string, ResourceRow>();
+    const retryable = new Set<string>();
+    for (let i = 0; i < this.items.length; i++) {
+      const row = this.items[i];
+      if (row.kind !== 'inbox' || !row.id) continue;
+      const key = row.key();
+      byKey.set(key, row);
+      if (isInboxItemRetryable(row.readData())) retryable.add(key);
+    }
+    this.liveRowsByKey = byKey;
+    this.retryableLiveKeys = retryable;
+    this.liveRowIndexItems = this.items;
+  }
+
+  liveInboxRow(key: string): ResourceRow | undefined {
+    this.ensureLiveRowIndex();
+    return this.liveRowsByKey.get(key);
+  }
+
+  isLiveRowRetryable(key: string): boolean {
+    this.ensureLiveRowIndex();
+    return this.retryableLiveKeys.has(key);
   }
 
   private pickScope(): string {
@@ -3987,6 +4032,7 @@ export class InboxWorkspace {
       if (pick) targets.push(pick);
     }
     this.picks = new InboxPicks(scope, targets, snapshots);
+    this.pickRevisionCounter++;
   }
 
   selectAllIds(ids: readonly string[], presented: ResourceRow[] = this.items, extend: boolean = false): void {
@@ -4014,6 +4060,7 @@ export class InboxWorkspace {
       if (pick) targets.push(pick);
     }
     this.picks = new InboxPicks(scope, targets, snapshots);
+    this.pickRevisionCounter++;
   }
 
   itemTargetFor(row: ResourceRow): InboxItemTarget {
@@ -4058,8 +4105,12 @@ export class InboxWorkspace {
     if (selected && this.picks.scope === this.pickScope()) {
       const remaining = this.picks.targets.filter((pick: InboxItemTarget) => !completed.has(pick));
       if (remaining.length !== this.picks.targets.length) {
-        if (remaining.length) this.picks = new InboxPicks(this.picks.scope, remaining, this.picks.rows);
-        else this.exitSelecting();
+        if (remaining.length) {
+          this.picks = new InboxPicks(this.picks.scope, remaining, this.picks.rows);
+          this.pickRevisionCounter++;
+        } else {
+          this.exitSelecting();
+        }
       }
     }
     return completed.size;
@@ -4234,6 +4285,168 @@ export class InboxWorkspace {
         this.error = reply.failed.length ? 'failed' : 'request_updated';
         return false;
       });
+  }
+
+  canRetryFailedInView(): boolean {
+    const client = this.client;
+    if (!this.active || !client || client.demo || !client.connected || !this.boundRepo) return false;
+    if (this.referenceMode || !this.listLoaded || this.loading || (!!this.error && this.errorSource !== 'done')) return false;
+    return this.canWrite();
+  }
+
+  /**
+   * Bulk retry failed inbox items (`POST /api/v1/inbox/bulk` with `action: "retry"`).
+   * Groups strictly by manager (`X-Persona-Manager` + `?manager=`), chunks into `<= 1000`-ID
+   * sequential batches, never offers Undo, never falls back to filing, and preserves unsent drafts.
+   */
+  async retryFailedItems(
+    rows: readonly ResourceRow[],
+    clearSelectionOnSuccess: boolean = true
+  ): Promise<InboxRetrySummary | null> {
+    if (!rows.length || !this.canRetryFailedInView() || this.retryingFailed || this.actionSlot.busy) return null;
+    let owner: OwnerSnapshot;
+    try { owner = this.captureScope(); } catch (_) { return null; }
+    if (!this.ownsScope(owner)) return null;
+
+    const retryRows: InboxRetryRowLike[] = [];
+    const keyByManagerId = new Map<string, string>();
+    this.ensureLiveRowIndex();
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (row.kind !== 'inbox' || !row.id) continue;
+      if (row.group && row.group !== owner.groupId) continue;
+      const key = row.key();
+      // Always resolve against the current live row in `this.items` so items that
+      // transitioned to `looking`/done since selection or confirmation are never retried.
+      const live = this.liveRowsByKey.get(key);
+      if (!live || !this.retryableLiveKeys.has(key)) continue;
+      if (live.group && live.group !== owner.groupId) continue;
+      const effectiveMgr = (live.manager || owner.managerId || '').trim();
+      const pairKey = JSON.stringify([effectiveMgr, live.id]);
+      if (!keyByManagerId.has(pairKey)) keyByManagerId.set(pairKey, key);
+      retryRows.push({ key, id: live.id, manager: live.manager, data: live.readData() });
+    }
+    const batches = buildInboxRetryBatches(retryRows, owner.managerId, INBOX_BULK_RETRY_BATCH_SIZE);
+    if (!batches.length) return null;
+
+    const ticket = this.actionSlot.begin();
+    this.retryingFailed = true;
+    // Capture the exact InboxItemTarget pick instances submitted so a late response
+    // can never clear a newer selection (even for the same key after exit+reselect)
+    // and only confirmed (non-skipped, non-failed) picks are removed from selection.
+    const submittedPickByKey = new Map<string, InboxItemTarget>();
+    if (clearSelectionOnSuccess && this.picks.scope === this.pickScope()) {
+      for (let i = 0; i < retryRows.length; i++) {
+        const pick = this.picks.byKey.get(retryRows[i].key);
+        if (pick) submittedPickByKey.set(retryRows[i].key, pick);
+      }
+    }
+    const confirmedPicks = new Set<InboxItemTarget>();
+    const current = (): boolean => this.actionSlot.owns(ticket) && this.ownsScope(owner);
+    const dispatchedBatches: InboxRetryBatch[] = [];
+    const replies: InboxBulkReply[] = [];
+    let lostIds: string[] = [];
+    let firstError: string = '';
+    try {
+      for (let i = 0; i < batches.length; i++) {
+        if (!current()) return null;
+        const batch = batches[i];
+        // Revalidate each batch against live rows right before dispatching batch i so
+        // items that transitioned to `looking`/done while earlier batches awaited are skipped.
+        this.ensureLiveRowIndex();
+        const liveIds: string[] = [];
+        for (let j = 0; j < batch.ids.length; j++) {
+          const id = batch.ids[j];
+          const rowKey = keyByManagerId.get(JSON.stringify([batch.manager, id]));
+          if (!rowKey || !this.retryableLiveKeys.has(rowKey)) continue;
+          const live = this.liveRowsByKey.get(rowKey);
+          if (!live || (live.group && live.group !== owner.groupId)) continue;
+          liveIds.push(id);
+        }
+        if (!liveIds.length) continue;
+        const liveBatch: InboxRetryBatch = { manager: batch.manager, ids: liveIds };
+        dispatchedBatches.push(liveBatch);
+        const batchAdmit = (): boolean => {
+          if (!current()) return false;
+          this.ensureLiveRowIndex();
+          for (let j = 0; j < liveIds.length; j++) {
+            const rowKey = keyByManagerId.get(JSON.stringify([liveBatch.manager, liveIds[j]]));
+            if (!rowKey || !this.retryableLiveKeys.has(rowKey)) return false;
+          }
+          return true;
+        };
+        try {
+          const raw = typeof owner.repo.retryFailedInbox === 'function'
+            ? await owner.repo.retryFailedInbox(liveBatch.ids, liveBatch.manager, batchAdmit)
+            : await owner.repo.call(
+                inboxBulkPath(liveBatch.manager),
+                'POST',
+                buildInboxBulkBody('retry', undefined, liveBatch.ids),
+                util.generateRandomUUID(),
+                batchAdmit,
+                false,
+                undefined,
+                false,
+                undefined,
+                inboxRetryRequestManagerHeaders(liveBatch.manager)
+              );
+          if (!current()) return null;
+          const parsed = parseInboxBulkReply(raw);
+          replies.push(parsed);
+          if (parsed.changed.length > 0 && (!liveBatch.manager || liveBatch.manager === owner.managerId)) {
+            this.applyUpdatedInboxRecords(parsed.changed);
+          }
+          if (submittedPickByKey.size > 0) {
+            const acceptedIds = new Set<string>(parsed.ids.concat(parsed.unchanged));
+            for (let k = 0; k < parsed.changed.length; k++) {
+              const changedId = Wire.text(parsed.changed[k], 'id');
+              if (changedId) acceptedIds.add(changedId);
+            }
+            for (let k = 0; k < parsed.failed.length; k++) acceptedIds.delete(parsed.failed[k]);
+            for (let k = 0; k < parsed.skipped.length; k++) acceptedIds.delete(parsed.skipped[k].id);
+            for (let k = 0; k < liveBatch.ids.length; k++) {
+              const id = liveBatch.ids[k];
+              if (!acceptedIds.has(id)) continue;
+              const rowKey = keyByManagerId.get(JSON.stringify([liveBatch.manager, id]));
+              const pick = rowKey ? submittedPickByKey.get(rowKey) : undefined;
+              if (pick) confirmedPicks.add(pick);
+            }
+          }
+        } catch (error) {
+          if (!current()) return null;
+          if (!firstError) {
+            const err = error as Error;
+            const code = this.errorCode(err);
+            const serverMsg = err instanceof HttpFailure ? err.userMessage.trim() : '';
+            firstError = (code === 'unsupported' || code === 'permission_denied' || code === 'pending' ||
+              code === 'result_unknown' || code === 'offline' || code === 'request_updated')
+              ? code
+              : (serverMsg || code);
+          }
+          lostIds = lostIds.concat(liveBatch.ids);
+        }
+      }
+      if (!current() || !dispatchedBatches.length) return null;
+      const summary = summarizeInboxBulkRetry(dispatchedBatches, replies, lostIds, firstError);
+      if (clearSelectionOnSuccess && confirmedPicks.size > 0 && this.picks.scope === this.pickScope()) {
+        const remaining = this.picks.targets.filter((pick: InboxItemTarget): boolean => !confirmedPicks.has(pick));
+        if (remaining.length !== this.picks.targets.length) {
+          if (remaining.length) {
+            this.picks = new InboxPicks(this.picks.scope, remaining, this.picks.rows);
+            this.pickRevisionCounter++;
+          } else {
+            this.exitSelecting();
+          }
+        }
+      }
+      return summary;
+    } finally {
+      this.actionSlot.finish(ticket);
+      if (this.ownsScope(owner)) {
+        this.retryingFailed = false;
+        void this.refresh(false);
+      }
+    }
   }
 
   async bulkAction(

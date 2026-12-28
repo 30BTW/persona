@@ -22,6 +22,8 @@ registerHooks({
       return { url: new URL('../core/ConnectorThread.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '../core/InboxActions')
       return { url: new URL('../core/InboxActions.ts', context.parentURL).href, shortCircuit: true };
+    if (specifier === '../core/InboxBulkRetry')
+      return { url: new URL('../core/InboxBulkRetry.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '../core/InboxFolders')
       return { url: new URL('../core/InboxFolders.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '../core/InboxMessageHelpers')
