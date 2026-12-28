@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -67,20 +68,27 @@ func RequestHost(rawHost string) string {
 	}
 	host := s
 	if strings.HasPrefix(s, "[") {
-		h, _, err := net.SplitHostPort(s)
+		h, p, err := net.SplitHostPort(s)
 		if err == nil {
-			host = h
+			if _, ok := parsePort(p); !ok {
+				return ""
+			}
 		} else if strings.HasSuffix(s, "]") {
-			host = strings.TrimSuffix(strings.TrimPrefix(s, "["), "]")
+			h = strings.TrimSuffix(strings.TrimPrefix(s, "["), "]")
 		} else {
 			return ""
 		}
+		addr, err := netip.ParseAddr(h)
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
+			return ""
+		}
+		host = h
 	} else if strings.Contains(s, ":") {
 		h, p, err := net.SplitHostPort(s)
 		if err != nil {
 			return ""
 		}
-		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+		if _, ok := parsePort(p); !ok {
 			return ""
 		}
 		host = h
@@ -133,28 +141,46 @@ func CanonicalOrigin(raw string, allowPath bool) string {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return ""
 	}
-	if !allowPath && (u.Path != "" || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "") {
+	if !allowPath && (u.Path != "" || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(s, "#")) {
 		return ""
 	}
 	hostname := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if hostname == "" || strings.HasSuffix(u.Host, ":") {
+	if hostname == "" || strings.HasSuffix(u.Host, ":") || strings.Contains(hostname, "%") {
 		return ""
 	}
-	port := u.Port()
-	if port != "" {
-		n, err := strconv.Atoi(port)
-		if err != nil || n < 1 || n > 65535 {
+	portNum := 0
+	if rawPort := u.Port(); rawPort != "" {
+		n, ok := parsePort(rawPort)
+		if !ok {
 			return ""
 		}
+		portNum = n
 	}
 	host := hostname
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"
 	}
-	if port != "" && !((u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443")) {
-		host += ":" + port
+	if portNum != 0 && !((u.Scheme == "http" && portNum == 80) || (u.Scheme == "https" && portNum == 443)) {
+		host += ":" + strconv.Itoa(portNum)
 	}
 	return u.Scheme + "://" + host
+}
+
+// parsePort parses an all-digit decimal TCP port in 1..65535.
+func parsePort(s string) (int, bool) {
+	if s == "" {
+		return 0, false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > 65535 {
+		return 0, false
+	}
+	return n, true
 }
 
 // SetSessionCookie writes the host-only preview session cookie with the fixed security attributes.

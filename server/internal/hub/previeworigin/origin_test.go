@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 // ip4 builds an RFC1918/loopback IPv4 literal without spelling a private address in source,
@@ -108,6 +110,14 @@ func TestRequestHost(t *testing.T) {
 		{"preview/example.test", ""},
 		{"preview example.test", ""},
 		{"[unclosed", ""},
+		{"[2001:db8::1]:0", ""},
+		{"[2001:db8::1]:70000", ""},
+		{"[2001:db8::1]:notaport", ""},
+		{"[2001:db8::1]:", ""},
+		{"[2001:db8::1]:+443", ""},
+		{"preview.example.test:+443", ""},
+		{"[preview.example.test]", ""},
+		{"[2001:db8::1][extra]", ""},
 	}
 	for _, tc := range cases {
 		if got := RequestHost(tc.raw); got != tc.want {
@@ -200,6 +210,14 @@ func TestCanonicalOrigin(t *testing.T) {
 		{"backslash rejected", `https://hub.example.test\@evil`, false, ""},
 		{"internal space rejected", "https://hub.exa mple.test", false, ""},
 		{"outer space trimmed and accepted", " https://hub.example.test ", false, "https://hub.example.test"},
+		{"leading zero https default port stripped", "https://hub.example.test:0443", false, "https://hub.example.test"},
+		{"leading zero http default port stripped", "http://hub.example.test:0080", false, "http://hub.example.test"},
+		{"leading zero non-default port normalized", "https://hub.example.test:08443", false, "https://hub.example.test:8443"},
+		{"plus-signed port rejected", "https://hub.example.test:+443", false, ""},
+		{"bare trailing hash rejected when allowPath false", "https://hub.example.test#", false, ""},
+		{"bare trailing hash stripped when allowPath true", "https://hub.example.test#", true, "https://hub.example.test"},
+		{"zoned ipv6 rejected", "https://[2001:db8::1%25eth0]", false, ""},
+		{"zoned ipv6 with port rejected", "https://[2001:db8::1%25eth0]:8443", true, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -235,4 +253,63 @@ func TestSetSessionCookie(t *testing.T) {
 	if c2.MaxAge != -1 || c2.Value != "" {
 		t.Fatalf("expiry cookie wrong: %+v", c2)
 	}
+}
+
+func TestRapidOriginAndRequestHostInvariants(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		scheme := rapid.SampledFrom([]string{"http", "https"}).Draw(rt, "scheme")
+		host := rapid.SampledFrom([]string{"hub.example.test", "preview.example.com", "[2001:db8::1]"}).Draw(rt, "host")
+		port := rapid.IntRange(1, 65535).Draw(rt, "port")
+		zeros := strings.Repeat("0", rapid.IntRange(0, 3).Draw(rt, "zeros"))
+		raw := scheme + "://" + host + ":" + zeros + strings.TrimSpace(strconvItoa(port))
+
+		got := CanonicalOrigin(raw, false)
+		if got == "" {
+			rt.Fatalf("CanonicalOrigin(%q, false) = empty", raw)
+		}
+		// Idempotency: canonicalizing a canonical origin must return the exact same string.
+		if again := CanonicalOrigin(got, false); again != got {
+			rt.Fatalf("CanonicalOrigin not idempotent: %q -> %q -> %q", raw, got, again)
+		}
+		// Default ports must always be omitted even with leading zeros.
+		if (scheme == "http" && port == 80) || (scheme == "https" && port == 443) {
+			if got != scheme+"://"+host {
+				rt.Fatalf("default port not stripped: CanonicalOrigin(%q) = %q", raw, got)
+			}
+		}
+
+		// Signed ports must always be rejected by both CanonicalOrigin and RequestHost.
+		signed := host + ":+" + strconvItoa(port)
+		if CanonicalOrigin(scheme+"://"+signed, false) != "" {
+			rt.Fatalf("signed port accepted by CanonicalOrigin: %q", signed)
+		}
+		if RequestHost(signed) != "" {
+			rt.Fatalf("signed port accepted by RequestHost: %q", signed)
+		}
+
+		// Out-of-range ports on bracketed IPv6 must always be rejected by RequestHost.
+		badPort := rapid.SampledFrom([]string{"0", "65536", "99999", "abc", ""}).Draw(rt, "badPort")
+		if gotHost := RequestHost("[2001:db8::1]:" + badPort); gotHost != "" {
+			rt.Fatalf("RequestHost accepted invalid bracketed IPv6 port %q -> %q", badPort, gotHost)
+		}
+
+		// Bare trailing '#' must be rejected when allowPath is false.
+		if CanonicalOrigin(got+"#", false) != "" {
+			rt.Fatalf("CanonicalOrigin(%q, false) accepted bare fragment", got+"#")
+		}
+	})
+}
+
+func strconvItoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [12]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
 }
