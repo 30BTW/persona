@@ -276,7 +276,9 @@ func (s *okrStore) driveMergeEvent(ctx context.Context, admission mergeEventAdmi
 	// ledger batch. A missing terminal record means the commit is uncertain;
 	// leave the admission execution so a retry under the same run id is
 	// idempotent and a fresh event key is never invented.
-	committed, loadErr := s.loadMergeEvent(ctx, direction, tenure, eventKey)
+	tctx, cancel := okrTerminalizeContext(ctx)
+	defer cancel()
+	committed, loadErr := s.loadMergeEvent(tctx, direction, tenure, eventKey)
 	if loadErr != nil {
 		return false, loadErr
 	}
@@ -500,8 +502,10 @@ func (s *okrStore) commitMergeEvent(ctx context.Context, direction, scopeTenure 
 // terminalizeMergeEvent closes an admission only while it is accepted or
 // execution. A committed admission is never downgraded.
 func (s *okrStore) terminalizeMergeEvent(ctx context.Context, direction, tenure, eventKey, state, reason string) error {
+	tctx, cancel := okrTerminalizeContext(ctx)
+	defer cancel()
 	for attempt := 0; attempt < 3; attempt++ {
-		admission, record, err := s.loadMergeEventRecord(ctx, direction, tenure, eventKey)
+		admission, record, err := s.loadMergeEventRecord(tctx, direction, tenure, eventKey)
 		if err != nil || admission == nil {
 			return err
 		}
@@ -519,7 +523,7 @@ func (s *okrStore) terminalizeMergeEvent(ctx context.Context, direction, tenure,
 		if err != nil {
 			return err
 		}
-		if err := s.commit(ctx, []modapi.RecordOperation{op}); err != nil {
+		if err := s.commit(tctx, []modapi.RecordOperation{op}); err != nil {
 			if errors.Is(err, errOKRConflict) {
 				continue
 			}
