@@ -6,10 +6,11 @@ import { SessionComposerModes, validComposerModelID } from '../models/SessionCom
 import { SessionLauncher, Wire } from '../models/Wire';
 import { Colors } from '../design/Colors';
 import { tr } from '../design/Strings';
+import { SystemThemeScope } from '../design/ThemeScope';
 import { Tokens } from '../design/Tokens';
 import { Haptics } from '../platform/Haptics';
 import { SpeedOption } from '../core/ModelSpeed';
-import { nativeEnvironment } from '../platform/NativeEnvironment';
+import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { AssistantModelSheet } from './AssistantModelSheet';
 import { ComposerModelLabel } from './ComposerModelLabel';
 
@@ -27,6 +28,7 @@ export struct SessionComposerModeChip {
   @Local custom: boolean = false;
   @Local assistantSheet: boolean = false;
   @Local typed: string = '';
+  @Local private env: NativeEnvironment = nativeEnvironment;
   private owner: string = '';
   private handledOpenMenuRequest: number = 0;
 
@@ -208,7 +210,8 @@ export struct SessionComposerModeChip {
   }
 
   @Builder menu() {
-    Menu() {
+    SystemThemeScope() {
+      Menu() {
       if (this.modes.allowsTypedModel(this.model)) MenuItem({ content: tr('flow_other_model') })
         .id('chat.mode.other').onClick(() => { if (this.owner === this.stamp()) { this.typed = ''; this.custom = true; this.onMenu(true); } })
       if (this.modes.catalog.length) MenuItemGroup({ header: tr('model') }) {
@@ -279,24 +282,27 @@ export struct SessionComposerModeChip {
           .onClick(() => this.change('ultracode', this.modes.ultracodeSwitch(this.model).on ? 'off' : 'on'))
         MenuItem({ content: this.ultracodeLine() }).enabled(false).id('chat.mode.ultracode.line')
       }
+      }
     }
   }
 
   @Builder permissions() {
-    Menu() {
-      ForEach(this.modes.modeValues(this.model), (m: string) => {
-        MenuItem({ content: this.modeLabel(m) }).selectIcon(true).selected(Wire.text(this.modes.data(this.model), 'permission_mode') === m)
-          .enabled(!this.modes.saving).id('chat.mode.permission.' + m).onClick(() => this.change('permission_mode', m))
-      }, (m: string) => m)
+    SystemThemeScope() {
+      Menu() {
+        ForEach(this.modes.modeValues(this.model), (m: string) => {
+          MenuItem({ content: this.modeLabel(m) }).selectIcon(true).selected(Wire.text(this.modes.data(this.model), 'permission_mode') === m)
+            .enabled(!this.modes.saving).id('chat.mode.permission.' + m).onClick(() => this.change('permission_mode', m))
+        }, (m: string) => m)
+      }
     }
   }
 
   @Builder customModel() {
     Column({ space: 12 }) {
       TextInput({ text: this.typed, placeholder: tr('model_id') }).maxLength(257).id('chat.mode.other.input')
-        .fontSize(Tokens.typeSize('bodyUi', nativeEnvironment.isCompactSlab)).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).constraintSize({ minHeight: Tokens.controlBar })
+        .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab)).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi')).constraintSize({ minHeight: Tokens.controlBar })
         .onChange((value: string) => this.typed = value)
-      Button(tr('apply')).fontSize(Tokens.typeSize('buttonPrimary', nativeEnvironment.isCompactSlab)).minFontScale(Tokens.typeMinScale('buttonPrimary')).maxFontScale(Tokens.typeMaxScale('buttonPrimary')).constraintSize({ minHeight: Tokens.controlBar })
+      Button(tr('apply')).fontSize(Tokens.typeSize('buttonPrimary', this.env.isCompactSlab)).minFontScale(Tokens.typeMinScale('buttonPrimary')).maxFontScale(Tokens.typeMaxScale('buttonPrimary')).constraintSize({ minHeight: Tokens.controlBar })
         .enabled(!this.modes.saving && validComposerModelID(this.typed)).id('chat.mode.other.apply')
         .onClick(() => this.change('custom_model', this.typed))
     }.padding(16).width('100%')
@@ -321,14 +327,14 @@ export struct SessionComposerModeChip {
           if (this.modes.queueState(this.model).pending) {
             SymbolGlyph(this.modes.queueState(this.model).pending?.error ? $r('sys.symbol.exclamationmark_triangle') : $r('sys.symbol.clock'))
               .fontSize('12vp').fontColor([this.modes.queueState(this.model).pending?.error ? Colors.danger : Colors.link])
-            Text(this.queueNote()).fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+            Text(this.queueNote()).fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
               .fontColor(this.modes.queueState(this.model).pending?.error ? Colors.danger : Colors.link)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
           } else if (this.modes.pendingSwitch(this.model)) {
             SymbolGlyph($r('sys.symbol.clock')).fontSize('12vp').fontColor([Colors.link])
             Text(this.modes.pendingSwitch(this.model)!.launcher)
-              .fontSize(Tokens.typeSize('caption', nativeEnvironment.isCompactSlab))
+              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
               .minFontScale(Tokens.typeMinScale('caption'))
               .maxFontScale(Tokens.typeMaxScale('caption'))
               .fontWeight(FontWeight.Medium)
@@ -337,7 +343,7 @@ export struct SessionComposerModeChip {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .flexShrink(1)
           } else {
-            ComposerModelLabel({ compact: this.compact, name: this.modelLabel(), effort: this.level(this.modes.currentEffort(this.model)) })
+            ComposerModelLabel({ compact: this.compact, name: this.modelLabel(), effort: this.level(this.modes.currentEffort(this.model)), dark: this.env.dark })
               .flexShrink(1)
             if (this.modes.pendingEffort(this.model)) SymbolGlyph($r('sys.symbol.clock')).fontSize('12vp').fontColor([Colors.secondary])
           }

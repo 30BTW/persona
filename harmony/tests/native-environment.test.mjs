@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const screen = { foldable: false, region: undefined, failure: false, foldStatus: 0, foldDisplayMode: 0, density: 3.2, listeners: new Map() };
 globalThis.__personaNativeEnvironment = screen;
@@ -14,6 +14,12 @@ registerHooks({
     if (specifier.endsWith('/core/FoldPosture')) return { url: new URL('../core/FoldPosture.ts', context.parentURL).href, shortCircuit: true };
     if (specifier.endsWith('/core/VisualMorphMatrix')) return { url: new URL('../core/VisualMorphMatrix.ts', context.parentURL).href, shortCircuit: true };
     if (specifier.endsWith('/core/RuntimeMemoryBudget')) return { url: new URL('../core/RuntimeMemoryBudget.ts', context.parentURL).href, shortCircuit: true };
+    if ((specifier.startsWith('./') || specifier.startsWith('../')) && !/\.[a-z0-9]+$/i.test(specifier) && context.parentURL?.startsWith('file:')) {
+      for (const ext of ['.ets', '.ts']) {
+        const candidate = new URL(`${specifier}${ext}`, context.parentURL);
+        if (existsSync(candidate)) return { url: candidate.href, shortCircuit: true };
+      }
+    }
     return next(specifier, context);
   },
   load(url, context, next) {
