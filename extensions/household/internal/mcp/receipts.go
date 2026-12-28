@@ -18,9 +18,11 @@ import (
 
 const (
 	receiptFileVersion = 1
-	// receiptHashVersion 2 marks receipts written with an exact-number hash.
-	// ArgsHash stays the legacy float64 digest for rollback compatibility and
-	// ArgsHashV2 carries the exact digest; older binaries ignore unknown fields.
+	// receiptHashVersion 2 marks transitional receipts that stored the exact
+	// number hash in ArgsHash without ArgsHashV2. New receipts keep HashVersion
+	// empty, persist the legacy digest in ArgsHash and the exact digest in
+	// ArgsHashV2, so both the immediately previous binary and older binaries
+	// can replay them after a rollback.
 	receiptHashVersion = 2
 	receiptFileName    = "mcp_receipts.json"
 	maxReceipts        = 256

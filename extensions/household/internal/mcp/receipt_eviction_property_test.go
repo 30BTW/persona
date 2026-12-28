@@ -201,7 +201,7 @@ func TestReceiptEvictionBoundedStateMachineProperty(t *testing.T) {
 						}
 						entry := toolReceipt{
 							RequestID: id, Contribution: "household_save", ArgsHash: stored, ArgsHashV2: exact,
-							HashVersion: receiptHashVersion, At: fixedAt,
+							At: fixedAt,
 						}
 						before := slices.Clone(rs.entries)
 						if err := rs.begin(entry); err != nil {
@@ -244,7 +244,7 @@ func TestReceiptEvictionBoundedStateMachineProperty(t *testing.T) {
 					}
 					entry := toolReceipt{
 						RequestID: id, Contribution: "household_save", ArgsHash: stored, ArgsHashV2: exact,
-						HashVersion: receiptHashVersion, ResultText: resultText, At: fixedAt,
+						ResultText: resultText, At: fixedAt,
 					}
 					before := slices.Clone(rs.entries)
 					if err := rs.record(entry); err != nil {

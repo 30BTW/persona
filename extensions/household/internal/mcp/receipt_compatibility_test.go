@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,11 +155,14 @@ func TestReceiptReplaysLegacyFloatHashAndVersionsNewHashes(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, found, err := h.receipts.lookup("new-1")
-	if err != nil || !found || rec.HashVersion != receiptHashVersion {
+	if err != nil || !found || rec.HashVersion != 0 {
 		t.Fatalf("new receipt = %+v found=%v err=%v", rec, found, err)
 	}
 	if rec.ArgsHash != legacyArgsDigest(t, newArgs) || rec.ArgsHashV2 != exactArgsDigest(t, newArgs) || rec.ArgsHash == rec.ArgsHashV2 {
 		t.Fatalf("persisted hashes = %+v, want legacy args_hash and exact args_hash_v2", rec)
+	}
+	if rawFile, err := os.ReadFile(filepath.Join(dir, receiptFileName)); err != nil || strings.Contains(string(rawFile), `"hash_version"`) {
+		t.Fatalf("new receipts must omit hash_version: err=%v", err)
 	}
 	if _, err := callExt(t, h, "do", wire.MCPToolDoParams{
 		Contribution: "household_save",
@@ -192,6 +196,106 @@ type legacyBinaryReceipt struct {
 	ResultText   string    `json:"result_text"`
 	At           time.Time `json:"at"`
 	Pending      bool      `json:"pending,omitempty"`
+}
+
+// v47103Receipt is the immediately previous binary's receipt shape: it knows
+// hash_version but ignores args_hash_v2.
+type v47103Receipt struct {
+	RequestID    string    `json:"request_id"`
+	Contribution string    `json:"contribution"`
+	ArgsHash     string    `json:"args_hash"`
+	HashVersion  int       `json:"hash_version,omitempty"`
+	ResultText   string    `json:"result_text"`
+	At           time.Time `json:"at"`
+	Pending      bool      `json:"pending,omitempty"`
+}
+
+func v47103ArgsMatch(rec v47103Receipt, raw json.RawMessage, currentV2 string) bool {
+	if rec.ArgsHash == currentV2 {
+		return true
+	}
+	if rec.HashVersion >= receiptHashVersion {
+		return false
+	}
+	legacy, err := canonicalArgsHashLegacy(raw)
+	return err == nil && rec.ArgsHash == legacy
+}
+
+func TestReceiptRollbackToImmediatePreviousBinaryReplays(t *testing.T) {
+	cases := []struct {
+		name string
+		args string
+		alt  string
+	}{
+		{"decimal one", `{"type":"item","title":"回滚一","values":{"qty":1.0}}`, `{"type":"item","title":"回滚一","values":{"qty":1}}`},
+		{"decimal two", `{"type":"item","title":"回滚二","values":{"qty":2.50}}`, `{"type":"item","title":"回滚二","values":{"qty":2.5}}`},
+		{"large integer", `{"type":"item","title":"大数","values":{"qty":9007199254740992}}`, `{"type":"item","title":"大数","values":{"qty":9007199254740993}}`},
+		{"large integer rounded", `{"type":"item","title":"大数二","values":{"qty":9007199254740993}}`, `{"type":"item","title":"大数二","values":{"qty":9007199254740992}}`},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			h := NewExtHandler(dir, store.Open(dir), imports.Open(dir), shanghai, nil)
+			reqID := wire.MCPToolRequestID(fmt.Sprintf("rb-%d", i))
+			out, err := callExt(t, h, "do", wire.MCPToolDoParams{
+				Contribution: "household_save",
+				Args:         wire.MCPToolArguments(json.RawMessage(tc.args)),
+				RequestID:    reqID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, receiptFileName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), `"hash_version"`) {
+				t.Fatalf("new receipt wrote hash_version: %s", raw)
+			}
+			var file receiptFile
+			if err := json.Unmarshal(raw, &file); err != nil || len(file.Entries) != 1 {
+				t.Fatalf("file = %+v err=%v", file, err)
+			}
+			entry := file.Entries[0]
+			legacy, exact := legacyArgsDigest(t, tc.args), exactArgsDigest(t, tc.args)
+			if entry.HashVersion != 0 || entry.ArgsHash != legacy || entry.ArgsHashV2 != exact {
+				t.Fatalf("entry = %+v, want HashVersion 0 and both hashes", entry)
+			}
+			var previous v47103Receipt
+			if err := json.Unmarshal(mustJSON(t, entry), &previous); err != nil {
+				t.Fatal(err)
+			}
+			if previous.HashVersion != 0 {
+				t.Fatalf("previous binary sees hash_version=%d", previous.HashVersion)
+			}
+			if !v47103ArgsMatch(previous, json.RawMessage(tc.args), exact) {
+				t.Fatal("rollback to the immediately previous binary rejected a valid replay")
+			}
+			var older legacyBinaryReceipt
+			if err := json.Unmarshal(mustJSON(t, entry), &older); err != nil {
+				t.Fatal(err)
+			}
+			if older.ArgsHash != legacy {
+				t.Fatalf("older binary args_hash = %q, want %q", older.ArgsHash, legacy)
+			}
+			// The new binary replays the same args and still rejects a collision or changed spelling.
+			replay, err := callExt(t, h, "do", wire.MCPToolDoParams{
+				Contribution: "household_save",
+				Args:         wire.MCPToolArguments(json.RawMessage(tc.args)),
+				RequestID:    reqID,
+			})
+			if err != nil || replay.(wire.MCPToolCallResult).Text != out.(wire.MCPToolCallResult).Text {
+				t.Fatalf("new replay = %v, err=%v", replay, err)
+			}
+			if _, err := callExt(t, h, "do", wire.MCPToolDoParams{
+				Contribution: "household_save",
+				Args:         wire.MCPToolArguments(json.RawMessage(tc.alt)),
+				RequestID:    reqID,
+			}); extCode(err) != "conflict" {
+				t.Fatalf("changed args code = %q (%v), want conflict", extCode(err), err)
+			}
+		})
+	}
 }
 
 func TestReceiptManualRollbackAcceptsLegacyArgsHash(t *testing.T) {

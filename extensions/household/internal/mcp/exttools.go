@@ -183,7 +183,6 @@ func (h *ExtHandler) handleDo(raw json.RawMessage) (any, error) {
 		Contribution: tool.Name,
 		ArgsHash:     argsHash,
 		ArgsHashV2:   argsHashV2,
-		HashVersion:  receiptHashVersion,
 		At:           time.Now().UTC(),
 	}); err != nil {
 		log.Printf("家庭管家：持久化执行前占位回执失败（写操作未执行）：%v", err)
@@ -205,7 +204,6 @@ func (h *ExtHandler) handleDo(raw json.RawMessage) (any, error) {
 		Contribution: tool.Name,
 		ArgsHash:     argsHash,
 		ArgsHashV2:   argsHashV2,
-		HashVersion:  receiptHashVersion,
 		ResultText:   resultText,
 		At:           time.Now().UTC(),
 	}); err != nil {
