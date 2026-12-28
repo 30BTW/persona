@@ -117,11 +117,13 @@ export function isSupervisedClosedFailedStart(todo: Todo): boolean {
 
 /** Whether the request is decided or suppressed, so a stale direction-tree count may not keep it listed or counted:
  *  closed or superseded, dismissed or deferred, held for briefing or Can wait, parked, quiet, or a supervised closed
- *  failed start. An unsupervised failed start stays the owner's actionable request. */
+ *  failed start. An unsupervised failed start stays the owner's actionable request unless it was cancelled or closed. */
 export function isSuppressedOwnerRequest(todo: Todo): boolean {
-  if (isSupersededFailedStart(todo)) return true;
+  if (isSupersededFailedStart(todo) || isCancelled(todo) || isClosedForHistory(todo) ||
+    (todo.phase === "done" && todo.view?.reason !== "failed_start") || todo.phase === "cancelled" ||
+    todo.view?.section === "done" || todo.view?.phase === "done" || todo.view?.reason === "canceled") return true;
   if (failedToStart(todo) && !todo.supervision?.supervisor && !todo.quiet) return false;
-  if (isClosedTodo(todo) || isClosedForHistory(todo)) return true;
+  if (isClosedTodo(todo)) return true;
   if (decisionDismissed(todo) || activeDecisionLater(todo)) return true;
   if (heldForBriefing(todo)) return true;
   const view = todo.view;
@@ -964,9 +966,11 @@ export function computeConversationSubtaskStatuses(input: ConversationSubtaskInp
       // so it cannot keep needs_you above zero (U8-P1-1, U8-SUPPRESSED-ZERO).
       const anonymousNeeds = Math.max(0, node.counts.needs_you - listedNeeds);
       const suppressedIds = new Set(suppressedTreeRows);
+      // Listed tree rows are already accounted for by listedNeeds and suppressedTreeNeeds; only unlisted candidates
+      // can represent the anonymous remainder.
       const suppressedAnonymous = Math.min(anonymousNeeds, candidates.reduce((n, cand) => {
         const td = cand.todo;
-        return n + (td && !td.part_of && !suppressedIds.has(td.id) && isSuppressedOwnerRequest(td) ? 1 : 0);
+        return n + (td && !cand.treeTask && !td.part_of && !suppressedIds.has(td.id) && isSuppressedOwnerRequest(td) ? 1 : 0);
       }, 0));
       const treeNeeds = Math.max(0, node.counts.needs_you - suppressedTreeNeeds - suppressedAnonymous);
       if (node.tasks?.length) {

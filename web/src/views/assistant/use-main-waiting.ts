@@ -186,7 +186,8 @@ export function mainScopeCounts(node: Direction | undefined, { waiting, ownAsks,
   const named = Math.max(0, counts.needs_you - anonymous - (namedTasks.length - tasks.length));
   // A decided request (closed, superseded, dismissed, deferred, briefing-held, Can wait, parked, quiet or a
   // supervised closed failed start) the stale tree still counts in its anonymous remainder is suppressed too.
-  const namedAll = new Set(namedTasks.map((task) => task.id));
+  // Every listed tree row (not only needs-you rows) is outside that anonymous remainder.
+  const namedAll = new Set((node?.tasks ?? []).map((task) => task.id));
   const suppressedAnonymous = requestTodos
     ? Math.min(anonymous, [...requestTodos.values()].reduce((n, todo) =>
         n + (!todo.part_of && !namedAll.has(todo.id) && !belongsToOtherScope(todo, node?.id, homeIds) && isSuppressedOwnerRequest(todo) ? 1 : 0), 0))
@@ -271,7 +272,8 @@ export function mainScopeCounts(node: Direction | undefined, { waiting, ownAsks,
     // One tree rollup can overlap several visible steps, but contributes just one to the count.
     if (stepRollupSuppressed?.(parent, (step) => steps.has(step.id) || requestHidden(step), parentRow)) sharedRollups++;
   }
-  const remaining = outsideTree.length + directAsks.filter((ask) => !agentIds.has(pairKey(ask.machine_id, ask.session_id))).length;
+  const unmatchedDirectAsks = directAsks.filter((ask) => !agentIds.has(pairKey(ask.machine_id, ask.session_id))).length;
+  const remaining = outsideTree.length + unmatchedDirectAsks;
   // A top-level unlisted task or Agent request the tray already explains may also sit in the tree's anonymous
   // remainder; subtract it there so the same request is not counted on both surfaces. Carried child steps stay with
   // their parent, and chat plans never enter the direction tree's anonymous task slot.
@@ -284,12 +286,19 @@ export function mainScopeCounts(node: Direction | undefined, { waiting, ownAsks,
     }
     return n;
   }, 0);
+  // Only unlisted tree-eligible tray requests (tasks and agents, plus unmatched direct asks) can share an anonymous
+  // tree slot; listed tree rows, chat plans and message drafts never do.
+  const treeTray = outsideTree.reduce((n, item) => {
+    if (item.kind === "task") return n + (namedAll.has(item.todo.id) ? 0 : 1);
+    if (item.kind === "agent") return n + (item.session.todo && namedAll.has(item.session.todo.id) ? 0 : 1);
+    return n;
+  }, 0) + unmatchedDirectAsks;
   // Partition (U8-EXCLUSIVITY): the tray owns the counted requests outside the sidebar tree; the badge owns the kept
   // named tree requests and any anonymous remainder the tray does not explain.
   const tray = remaining;
   const badge = namedTasks.length
     ? Math.max(0, anonymousEff - trayAnonymous) + (named - sharedRollups)
-    : Math.max(0, anonymousEff - remaining);
+    : Math.max(0, anonymousEff - treeTray);
   const total = tray + badge;
   return { counts: { ...counts, needs_you: total }, tray, badge, total };
 }

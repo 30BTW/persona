@@ -1790,14 +1790,16 @@ describe("sidebar waiting counts and cross-surface agreement", () => {
 
     act(() => root.render(<SidebarRail route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
+    // 4 anonymous tree tasks + 3 open plans outside visible homes (pMain, folded pVisibleRecent, truncated pTruncatedRecent) => main badge count 7.
     const railMain = [...host.querySelectorAll("[data-sidebar-rail] a")]
-      .find((link) => link.getAttribute("aria-label") === t("sidebar.main_waiting_badge_title", { count: 4 }));
+      .find((link) => link.getAttribute("aria-label") === t("sidebar.main_waiting_badge_title", { count: 7 }));
     expect(railMain).toBeDefined();
     expect(railMain?.querySelector('[data-state="working"][data-shape="arc"]')).not.toBeNull();
 
     act(() => { writeSidebarConversationTreeEnabled(false); });
     expect(railMain?.querySelector('[data-state="working"][data-shape="arc"]')).toBeNull();
-    expect(railMain?.getAttribute("aria-label")).not.toBe(t("sidebar.main_waiting_badge_title", { count: 4 }));
+    expect(railMain?.getAttribute("aria-label")).toBe(t("sidebar.main_waiting_badge_title", { count: 3 }));
+    expect(railMain?.getAttribute("aria-label")).not.toBe(t("sidebar.main_waiting_badge_title", { count: 7 }));
   });
 
   it("keeps an overflow-folded direction's request out of Main and the section header", async () => {
