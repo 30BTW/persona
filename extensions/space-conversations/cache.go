@@ -334,6 +334,12 @@ func (c *pageCache) reconcileTracks(tracks []Track) {
 	cancelAll(toCancel)
 }
 
+func (c *pageCache) beginSpaceMDRead(slug string) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.mdGen.current(slug)
+}
+
 func (c *pageCache) getSpaceMD(slug string, now time.Time) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -342,6 +348,42 @@ func (c *pageCache) getSpaceMD(slug string, now time.Time) (string, bool) {
 		return "", false
 	}
 	return entry.content, true
+}
+
+// commitSavedSpaceMD updates the cached SPACE.md and track signature for a completed save only if
+// no concurrent invalidation, archive, deletion, track change, eviction, reset, or newer save
+// invalidated the pre-write epoch. Otherwise it conservatively drops cached SPACE.md without
+// resurrecting stale trackState.
+func (c *pageCache) commitSavedSpaceMD(t Track, content string, now time.Time, gen uint64) bool {
+	slug := strings.TrimSpace(t.Slug)
+	if slug == "" || !isActiveSpace(t) {
+		return false
+	}
+	sig := trackSignature(t)
+	c.mu.Lock()
+	var toCancel []context.CancelFunc
+	oldSig, tracked := c.trackState[slug]
+	if c.mdGen.current(slug) != gen || !tracked || oldSig != sig {
+		c.mdGen.bump(slug)
+		delete(c.spaceMD, slug)
+		if fl, ok := c.spaceMDFlights[slug]; ok {
+			delete(c.spaceMDFlights, slug)
+			toCancel = append(toCancel, fl.cancel)
+		}
+		c.mu.Unlock()
+		cancelAll(toCancel)
+		return false
+	}
+	c.mdGen.bump(slug)
+	if fl, ok := c.spaceMDFlights[slug]; ok {
+		delete(c.spaceMDFlights, slug)
+		toCancel = append(toCancel, fl.cancel)
+	}
+	toCancel = append(toCancel, c.setTrackStateLocked(slug, sig)...)
+	c.setSpaceMDLocked(slug, content, now)
+	c.mu.Unlock()
+	cancelAll(toCancel)
+	return true
 }
 
 func (c *pageCache) setSpaceMD(slug, content string, now time.Time) {

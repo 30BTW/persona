@@ -47,7 +47,7 @@ type chatState struct {
 }
 
 func (st chatState) valid() bool {
-	return validTrackLinkPart(st.Slug) && validTrackLinkPart(st.Session) && st.Slug != "health" &&
+	return validSpaceTargetSlug(st.Slug) && validTrackLinkPart(st.Session) &&
 		(st.Machine == "" || validTrackLinkPart(st.Machine))
 }
 
@@ -127,7 +127,7 @@ func (a *App) chatAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionRes
 			if notInSpace(err) || spaceAccessDenied(err) {
 				a.cache.invalidateSpace(st.Slug)
 			}
-			if !notInSpace(err) && missingRoute(err) {
+			if !notInSpace(err) && !spaceAccessDenied(err) && missingRoute(err) {
 				return notice("这版 Hub 还不能在这里发消息。" + chatSidebarHint)
 			}
 			return notice(clipRunes("发送失败："+chatErrText(err), wire.StringMost))
@@ -147,16 +147,13 @@ func chatView(ctx context.Context, c *Client, cache *pageCache, e env, raw, note
 			secondary("这段对话的信息不完整，请返回空间列表后重新打开。"),
 		}}}}
 	}
-	state := raw
-	if len(state) > wire.StateMost {
-		state = ext.EncodeState(chatState{
-			Slug:    st.Slug,
-			Session: st.Session,
-			Machine: st.Machine,
-			Title:   clipRunes(st.Title, tabTitleMost),
-		})
-	}
-	v := &wire.View{Title: clipRunes(cmp.Or(st.Title, "对话"), wire.StringMost), State: state, NoCache: true}
+	state := ext.EncodeState(chatState{
+		Slug:    st.Slug,
+		Session: st.Session,
+		Machine: st.Machine,
+		Title:   clipRunes(strings.TrimSpace(st.Title), tabTitleMost),
+	})
+	v := &wire.View{Title: clipRunes(cmp.Or(strings.TrimSpace(st.Title), "对话"), wire.StringMost), State: state, NoCache: true}
 	var head []wire.Component
 	if note != "" {
 		head = append(head, secondary(note))
@@ -167,27 +164,29 @@ func chatView(ctx context.Context, c *Client, cache *pageCache, e env, raw, note
 	mismatched := err == nil && ((strings.TrimSpace(out.Conversation.Space) != "" && strings.TrimSpace(out.Conversation.Space) != st.Slug) ||
 		(strings.TrimSpace(out.Conversation.SessionID) != "" && strings.TrimSpace(out.Conversation.SessionID) != st.Session))
 	switch {
-	case (err != nil && notInSpace(err)) || mismatched:
+	case (err != nil && (notInSpace(err) || notASpace(err))) || mismatched:
 		v.Title = "对话"
 		v.State = ext.EncodeState(chatState{Slug: st.Slug, Session: st.Session, Machine: st.Machine})
 		if cache != nil {
-			cache.invalidateCount(st.Slug)
+			cache.invalidateSpace(st.Slug)
 		}
 		head = append(head, secondary("这段对话已不在这个空间，或已被归档。请返回空间列表刷新。"))
 		v.Sections = append(v.Sections, wire.Section{Items: head})
+		return v
+	case err != nil && spaceAccessDenied(err):
+		v.Title = "对话"
+		v.State = ext.EncodeState(chatState{Slug: st.Slug, Session: st.Session, Machine: st.Machine})
+		if cache != nil {
+			cache.invalidateSpace(st.Slug)
+		}
+		head = append(head, secondary(clipRunes("暂时读不到这段对话："+chatErrText(err), wire.StringMost)))
+		v.Sections = append(v.Sections, wire.Section{Items: append(head, button(chatRefreshID, "重试", nil))})
 		return v
 	case err != nil && missingRoute(err):
 		head = append(head, secondary("这版 Hub 还不能在这里显示对话内容。请在 Persona 页的侧边栏打开这个空间，再点这段对话。"))
 		v.Sections = append(v.Sections, wire.Section{Items: append(head, button(chatRefreshID, "刷新", nil))})
 		return v
 	case err != nil:
-		if spaceAccessDenied(err) {
-			v.Title = "对话"
-			v.State = ext.EncodeState(chatState{Slug: st.Slug, Session: st.Session, Machine: st.Machine})
-			if cache != nil {
-				cache.invalidateSpace(st.Slug)
-			}
-		}
 		head = append(head, secondary(clipRunes("暂时读不到这段对话："+chatErrText(err), wire.StringMost)))
 		v.Sections = append(v.Sections, wire.Section{Items: append(head, button(chatRefreshID, "重试", nil))})
 		return v
@@ -255,19 +254,37 @@ func notInSpace(err error) bool {
 }
 
 func chatErrText(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "请求超时，请稍后重试"
+	case errors.Is(err, context.Canceled):
+		return "请求已取消"
+	}
 	var he *HTTPError
 	if errors.As(err, &he) {
 		switch {
 		case he.Status == http.StatusNotFound:
 			return "这段对话已不在这个空间，或已被归档"
+		case he.Status == http.StatusForbidden && he.Scope != "":
+			return "没有访问这个空间的权限"
 		case he.Status == http.StatusServiceUnavailable:
 			return "助手所在电脑暂时离线"
+		case he.Status >= http.StatusInternalServerError:
+			return "服务暂时不可用，请稍后重试"
 		case he.Message != "":
 			return he.Message
 		}
 		return http.StatusText(he.Status)
 	}
-	return err.Error()
+	var te *transportError
+	if errors.As(err, &te) {
+		return "无法连接 Hub，请稍后重试"
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return "无法连接 Hub，请稍后重试"
+	}
+	return "请稍后重试"
 }
 
 func newSendID() string {
