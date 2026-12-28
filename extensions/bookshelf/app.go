@@ -840,7 +840,7 @@ func (a *App) toggleBookmark(e Entry, chapter, offset, start, end, lastChapter i
 	}
 	reachable, lerr := a.manageableBooks(e.ID)
 	if lerr != nil {
-		// The folder could not be listed right now: never prune on a temporary failure.
+		// The folder could not be listed completely: never prune on a partial or failed listing.
 		return false, err
 	}
 	if perr := a.Store.PruneUnreachableBookmarks(reachable); perr != nil {
@@ -851,10 +851,11 @@ func (a *App) toggleBookmark(e Entry, chapter, offset, start, end, lastChapter i
 }
 
 // manageableBooks is the set of book ids the shelf actually lists and lets the reader open: books with progress first
-// (most recent first), then the rest by title, at most shelfRows of them, plus the book being worked on now. An error
-// listing the folder returns nil, so a folder that is temporarily missing never causes bookmarks to be pruned.
+// (most recent first), then the rest by title, at most shelfRows of them, plus the book being worked on now. The scan
+// must be complete: any error, unreadable subfolder, unchecked entry or truncated listing returns nil, so bookmarks
+// are never pruned from a partial view of the folder.
 func (a *App) manageableBooks(current string) (map[string]struct{}, error) {
-	list, err := a.Lib.List()
+	list, err := a.Lib.ListComplete()
 	if err != nil {
 		return nil, err
 	}

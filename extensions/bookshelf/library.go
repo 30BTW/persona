@@ -24,6 +24,20 @@ const maxBookBytes = 200 << 20
 // maxBooks: a folder with more books lists only this many.
 const maxBooks = 2000
 
+// errListTruncated reports a folder holding more books than List can list, so a strict listing cannot be complete.
+var errListTruncated = errors.New("the books folder holds more books than can be listed completely")
+
+// errListSymlink reports a non-hidden symbolic link in the books folder: List skips it for safety, so a strict
+// listing cannot claim the whole book set was seen.
+var errListSymlink = errors.New("the books folder holds a symbolic link that cannot be listed")
+
+// walkDir and lstatFile are filepath.WalkDir and os.Lstat, indirected so tests can simulate an unreadable subfolder or
+// an entry that cannot be checked without depending on filesystem permissions (root or Windows).
+var (
+	walkDir   = filepath.WalkDir
+	lstatFile = os.Lstat
+)
+
 // Entry is one book file on the shelf.
 type Entry struct {
 	ID      string // stable: from the path relative to the folder
@@ -98,16 +112,26 @@ func formatOf(name string) string {
 	return ""
 }
 
-// List is the books under the folder (and its subfolders), by title.
-func (l *Library) List() ([]Entry, error) {
+// List is the books under the folder (and its subfolders), by title. It is tolerant for the shelf: an unreadable
+// subfolder or an entry that cannot be checked is skipped, and a folder with more than maxBooks books lists the
+// first maxBooks. Decisions that must never act on a partial view of the folder use ListComplete instead.
+func (l *Library) List() ([]Entry, error) { return l.list(false) }
+
+// ListComplete is List for decisions that must not miss a book, such as pruning bookmarks: any traversal error, an
+// entry whose state cannot be checked, a non-hidden symbolic link, or a folder holding more books than maxBooks
+// returns an error instead of a partial list. Hidden entries and non-book files are skipped exactly as List skips them.
+func (l *Library) ListComplete() ([]Entry, error) { return l.list(true) }
+
+// list is List's scan; strict refuses to return anything but the whole set of books.
+func (l *Library) list(strict bool) ([]Entry, error) {
 	st, err := os.Stat(l.Dir)
 	if err != nil || !st.IsDir() {
 		return nil, ErrNoDir
 	}
 	var out []Entry
-	err = filepath.WalkDir(l.Dir, func(p string, d fs.DirEntry, err error) error {
+	err = walkDir(l.Dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if p == l.Dir {
+			if p == l.Dir || strict {
 				return err
 			}
 			return nil // an unreadable subfolder: skip it
@@ -119,19 +143,48 @@ func (l *Library) List() ([]Entry, error) {
 			}
 			return nil
 		}
+		if strings.HasPrefix(name, ".") {
+			return nil
+		}
 		// Never follow a symbolic link: a link inside the books folder can
-		// point at any file the hub user can read outside it.
+		// point at any file the hub user can read outside it. A strict listing
+		// refuses to treat a folder holding one as complete, since a linked
+		// book or subfolder is omitted.
 		if d.Type()&fs.ModeSymlink != 0 {
+			if strict {
+				return errListSymlink
+			}
 			return nil
 		}
-		if strings.HasPrefix(name, ".") || formatOf(name) == "" || len(out) >= maxBooks {
+		if formatOf(name) == "" {
 			return nil
 		}
-		info, err := os.Lstat(p) // re-check the entry after the walk, closing the swap race
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		if len(out) >= maxBooks {
+			if strict {
+				return errListTruncated
+			}
 			return nil
 		}
-		rel, _ := filepath.Rel(l.Dir, p)
+		info, err := lstatFile(p) // re-check the entry after the walk, closing the swap race
+		if err != nil {
+			if strict {
+				return err
+			}
+			return nil
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			if strict {
+				return errListSymlink
+			}
+			return nil
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		rel, rerr := filepath.Rel(l.Dir, p)
+		if rerr != nil && strict {
+			return rerr
+		}
 		e := Entry{ID: bookID(rel), Path: p, Rel: rel, Format: formatOf(name), Size: info.Size(), ModTime: info.ModTime()}
 		e.Title, e.Author = l.meta(e)
 		out = append(out, e)

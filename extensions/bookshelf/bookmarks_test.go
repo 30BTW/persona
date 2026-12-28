@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1716,5 +1717,191 @@ func TestPruneUnreachableBookmarks(t *testing.T) {
 	}
 	if len(books) != 3 || totalBookmarks(books) != 0 {
 		t.Fatalf("after pruning all: %d books, %d bookmarks", len(books), totalBookmarks(books))
+	}
+}
+
+// TestBookmarkPruneRefusesPartialListing reproduces a readable root with an unreadable subfolder: the tolerant shelf
+// scan still lists the root book, but the strict scan fails, so the global-limit path must not prune any ghost
+// bookmarks, must not add a bookmark, and must show the limit message. Once the subfolder is readable again, the same
+// action prunes the unreachable bookmarks and adds the bookmark. The walk hook makes this work as root and on Windows.
+func TestBookmarkPruneRefusesPartialListing(t *testing.T) {
+	a, id, _ := novelApp(t)
+	booksDir := a.Lib.Dir
+	locked := filepath.Join(booksDir, "locked")
+	if err := os.Mkdir(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTinyBook(t, locked, "inside.txt")
+	for i := 0; i < maxBookmarksTotal/maxBookmarksPerBook; i++ {
+		gid := fmt.Sprintf("ghost-%02d", i)
+		if err := a.Store.Put(gid, Progress{Title: "Ghost " + gid, Bookmarks: manyBookmarks(maxBookmarksPerBook)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shelf := render(t, a, "")
+	page := act(t, a, shelf, "open:"+id)
+	ch2 := act(t, a, page, "ch:2")
+
+	oldWalk := walkDir
+	walkDir = func(root string, fn fs.WalkDirFunc) error {
+		return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if p == locked && err == nil {
+				if werr := fn(p, d, fs.ErrPermission); werr != nil {
+					return werr
+				}
+				return filepath.SkipDir
+			}
+			return fn(p, d, err)
+		})
+	}
+	t.Cleanup(func() { walkDir = oldWalk })
+
+	// the tolerant scan still shows the root book, while the strict scan reports the unreadable subfolder
+	if tolerant, err := a.Lib.List(); err != nil || len(tolerant) != 1 {
+		t.Fatalf("tolerant List with unreadable subfolder: %d %v", len(tolerant), err)
+	}
+	if set, err := a.manageableBooks(id); err == nil || set != nil {
+		t.Fatalf("manageableBooks on a partial listing: %v %v", set, err)
+	}
+	res, view := actResult(t, a, ch2.State, "bm")
+	want := fmt.Sprintf(zhHans.bookmarkAllFull, maxBookmarksTotal)
+	if res.Toast != want || view == nil {
+		t.Fatalf("partial listing toast %q, want %q", res.Toast, want)
+	}
+	if bms := a.Store.Bookmarks(id); len(bms) != 0 {
+		t.Fatalf("bookmark added on a partial listing: %+v", bms)
+	}
+	for i := 0; i < maxBookmarksTotal/maxBookmarksPerBook; i++ {
+		gid := fmt.Sprintf("ghost-%02d", i)
+		if n := len(a.Store.Bookmarks(gid)); n != maxBookmarksPerBook {
+			t.Fatalf("partial listing pruned %s: %d bookmarks", gid, n)
+		}
+	}
+
+	// with the subfolder readable again the strict scan is complete, ghosts are pruned and the bookmark is added
+	walkDir = oldWalk
+	res, marked := actResult(t, a, ch2.State, "bm")
+	if res.Toast != "已加书签" || marked == nil {
+		t.Fatalf("after restoring the listing: %+v", res)
+	}
+	if n := len(a.Store.Bookmarks(id)); n != 1 {
+		t.Fatalf("bookmarks after restoring the listing: %d", n)
+	}
+	for i := 0; i < maxBookmarksTotal/maxBookmarksPerBook; i++ {
+		gid := fmt.Sprintf("ghost-%02d", i)
+		if n := len(a.Store.Bookmarks(gid)); n != 0 {
+			t.Fatalf("ghost %s not pruned after complete listing: %d", gid, n)
+		}
+	}
+}
+
+// TestBookmarkPruneRefusesUnreadableSubfolderOnDisk runs the same protection against a real chmod 000 subfolder on
+// Linux and macOS as a non-root user.
+func TestBookmarkPruneRefusesUnreadableSubfolderOnDisk(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX permissions as a non-root user")
+	}
+	dir := t.TempDir()
+	writeTinyBook(t, dir, "visible.txt")
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTinyBook(t, locked, "inside.txt")
+	a := newApp(t, dir, t.TempDir())
+	list, err := a.Lib.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for _, e := range list {
+		if filepath.Base(e.Path) == "visible.txt" {
+			id = e.ID
+		}
+	}
+	if id == "" {
+		t.Fatalf("visible book not listed: %+v", list)
+	}
+	for i := 0; i < maxBookmarksTotal/maxBookmarksPerBook; i++ {
+		gid := fmt.Sprintf("ghost-%02d", i)
+		if err := a.Store.Put(gid, Progress{Title: "Ghost " + gid, Bookmarks: manyBookmarks(maxBookmarksPerBook)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Skipf("chmod 000 unsupported: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+
+	shelf := render(t, a, "")
+	if len(rows(shelf)) != 1 {
+		t.Fatalf("tolerant shelf with locked subfolder lists %d books, want 1", len(rows(shelf)))
+	}
+	page := act(t, a, shelf, "open:"+id)
+	if set, err := a.manageableBooks(id); err == nil || set != nil {
+		t.Fatalf("manageableBooks with locked subfolder: %v %v", set, err)
+	}
+	res, view := actResult(t, a, page.State, "bm")
+	want := fmt.Sprintf(zhHans.bookmarkAllFull, maxBookmarksTotal)
+	if res.Toast != want || view == nil {
+		t.Fatalf("locked subfolder toast %q, want %q", res.Toast, want)
+	}
+	if bms := a.Store.Bookmarks(id); len(bms) != 0 {
+		t.Fatalf("bookmark added with locked subfolder: %+v", bms)
+	}
+	for i := 0; i < maxBookmarksTotal/maxBookmarksPerBook; i++ {
+		gid := fmt.Sprintf("ghost-%02d", i)
+		if n := len(a.Store.Bookmarks(gid)); n != maxBookmarksPerBook {
+			t.Fatalf("locked subfolder pruned %s: %d bookmarks", gid, n)
+		}
+	}
+	if err := os.Chmod(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	res, marked := actResult(t, a, page.State, "bm")
+	if res.Toast != "已加书签" || marked == nil {
+		t.Fatalf("after unlocking the subfolder: %+v", res)
+	}
+	if n := len(a.Store.Bookmarks(id)); n != 1 {
+		t.Fatalf("bookmarks after unlocking: %d", n)
+	}
+}
+
+// TestBookmarkPruneRefusesTruncatedLibrary pins that a folder holding more books than maxBooks is treated as an
+// incomplete listing for pruning: the global-limit refusal stands, ghost bookmarks stay, and no bookmark is added.
+func TestBookmarkPruneRefusesTruncatedLibrary(t *testing.T) {
+	dir := t.TempDir()
+	for i := 1; i <= maxBooks+1; i++ {
+		writeTinyBook(t, dir, fmt.Sprintf("b%04d.txt", i))
+	}
+	a := newApp(t, dir, t.TempDir())
+	for i := 0; i < maxBookmarksTotal/maxBookmarksPerBook; i++ {
+		gid := fmt.Sprintf("ghost-%02d", i)
+		if err := a.Store.Put(gid, Progress{Title: "Ghost " + gid, Bookmarks: manyBookmarks(maxBookmarksPerBook)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := a.Lib.List()
+	if err != nil || len(list) != maxBooks {
+		t.Fatalf("tolerant List on %d books: %d %v", maxBooks+1, len(list), err)
+	}
+	entry := list[0]
+	if set, err := a.manageableBooks(entry.ID); err == nil || set != nil {
+		t.Fatalf("manageableBooks on a truncated listing: %v %v", set, err)
+	}
+	state := State{View: "read", Book: entry.ID}.encode()
+	res, view := actResult(t, a, state, "bm")
+	want := fmt.Sprintf(zhHans.bookmarkAllFull, maxBookmarksTotal)
+	if res.Toast != want || view == nil {
+		t.Fatalf("truncated listing toast %q, want %q", res.Toast, want)
+	}
+	if n := len(a.Store.Bookmarks(entry.ID)); n != 0 {
+		t.Fatalf("bookmark added on a truncated listing: %d", n)
+	}
+	for i := 0; i < maxBookmarksTotal/maxBookmarksPerBook; i++ {
+		gid := fmt.Sprintf("ghost-%02d", i)
+		if n := len(a.Store.Bookmarks(gid)); n != maxBookmarksPerBook {
+			t.Fatalf("truncated listing pruned %s: %d bookmarks", gid, n)
+		}
 	}
 }
