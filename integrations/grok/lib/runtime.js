@@ -661,17 +661,21 @@ export function createGrokRuntime(options = {}) {
         rt.streamEnd(s.id)
         push(s)
       }
+      const aborted = () => stopped || epoch !== s.epoch || s.closed || s.abort.signal.aborted
       try {
         await loaded(s)
-        if (stopped || epoch !== s.epoch || s.closed || s.abort.signal.aborted) { if (msgId) s.seen.delete(msgId); return }
-        echoUser()
+        if (aborted()) { if (msgId) s.seen.delete(msgId); return }
         await apply(s, { model: params.model, effort: params.effort, mode: params.mode || params.permission_mode })
-        s.personaTools = await rt.tools({ assistant: s.assistant, sessionId: s.id })
+        if (aborted()) { if (msgId) s.seen.delete(msgId); return }
+        s.personaTools = await rt.tools({ assistant: s.assistant, sessionId: s.id, signal: s.abort.signal })
+        if (aborted()) { if (msgId) s.seen.delete(msgId); return }
+        echoUser()
         const context = params.context ? (contextWrapped(params.context) ? params.context + '\n\n' : `<persona-context>\n${params.context}\n</persona-context>\n\n`) : ''
         const prompt = [{ type: 'text', text: context + (params.text || '') }, ...(params.images || []).filter((i) => i.data).map((i) => ({ type: 'image', data: i.data, mimeType: i.media_type || i.mime || 'image/png' }))]
         await acp.call('session/prompt', { sessionId: s.raw, prompt }, 0)
       } catch (error) {
-        if (!stopped && !s.abort.signal.aborted) { echoUser(); s.failure = error.message; s.failureKey = inputKey(s) }
+        if (!aborted()) { echoUser(); s.failure = error.message; s.failureKey = inputKey(s) }
+        else if (!echoed && msgId) s.seen.delete(msgId)
       } finally {
         s.running = false
         s.segment = null
