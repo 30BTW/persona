@@ -460,8 +460,16 @@ export function recordPreTool(cache: PreToolCache, raw: unknown): void {
   const key = toolCallKey(info.toolName, info.toolInput, false, info.agentId)
   const amb = cache.ambiguous.get(key)
   if (amb !== undefined) {
-    amb.add(info.toolUseId)
-    return
+    for (const id of [...amb]) {
+      if (cache.completed.has(id)) amb.delete(id)
+    }
+    if (amb.size === 0) {
+      cache.ambiguous.delete(key)
+    } else {
+      amb.add(info.toolUseId)
+      setAmbiguous(cache, key, amb)
+      return
+    }
   }
   let ids = cache.pending.get(key)
   if (ids !== undefined) {
@@ -475,7 +483,7 @@ export function recordPreTool(cache: PreToolCache, raw: unknown): void {
     // Multiple concurrent uncompleted calls share the exact same (agent_id, tool, input): mark ambiguous.
     const set = new Set<string>(ids)
     set.add(info.toolUseId)
-    cache.ambiguous.set(key, set)
+    setAmbiguous(cache, key, set)
     cache.pending.delete(key)
     for (const id of ids) removeOrder(cache, id)
     return
@@ -496,7 +504,17 @@ export function takePreTool(
   hasActiveSameKey = false,
 ): { id: string; ambiguous: boolean } {
   const key = toolCallKey(toolName, toolInput, false, agentId)
-  if (cache.ambiguous.has(key)) return { id: '', ambiguous: true }
+  const amb = cache.ambiguous.get(key)
+  if (amb !== undefined) {
+    for (const id of [...amb]) {
+      if (cache.completed.has(id)) amb.delete(id)
+    }
+    if (amb.size === 0) {
+      cache.ambiguous.delete(key)
+    } else {
+      return { id: '', ambiguous: true }
+    }
+  }
   const ids = cache.pending.get(key)
   if (ids === undefined || ids.length === 0) {
     return { id: '', ambiguous: hasActiveSameKey }
@@ -506,7 +524,7 @@ export function takePreTool(
   for (const id of ids) removeOrder(cache, id)
   if (live.length === 0) return { id: '', ambiguous: hasActiveSameKey }
   if (live.length > 1 || hasActiveSameKey) {
-    cache.ambiguous.set(key, new Set(live))
+    setAmbiguous(cache, key, new Set(live))
     return { id: '', ambiguous: true }
   }
   return { id: live[0] ?? '', ambiguous: false }
@@ -555,6 +573,19 @@ function removePending(cache: PreToolCache, key: string, id: string): void {
   const idx = ids.indexOf(id)
   if (idx >= 0) ids.splice(idx, 1)
   if (ids.length === 0) cache.pending.delete(key)
+}
+
+function setAmbiguous(cache: PreToolCache, key: string, set: Set<string>): void {
+  cache.ambiguous.delete(key)
+  while (set.size > CACHE_MOST) {
+    const oldest = set.values().next().value
+    if (oldest !== undefined) set.delete(oldest)
+  }
+  cache.ambiguous.set(key, set)
+  while (cache.ambiguous.size > CACHE_MOST) {
+    const oldestKey = cache.ambiguous.keys().next().value
+    if (oldestKey !== undefined) cache.ambiguous.delete(oldestKey)
+  }
 }
 
 function removeOrder(cache: PreToolCache, id: string): void {
