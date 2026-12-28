@@ -2,8 +2,9 @@
 // memory, or by CPU for CPU and load) and the Agents on this computer by what they are doing; then Stop idle Agents
 // (after a confirmation that lists each one; working and needs-you Agents are never in it) and Hand work to another
 // computer. Without the node's diagnosis the Agents and both actions still work.
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
+import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { sessionTitle, activityOf, stateOf } from "../../lib/format";
 import { stateName } from "../../lib/state-labels";
 import { bytesBin, load as loadText, percent, uptime, usedOfTotal } from "../../lib/machine-detail";
@@ -145,29 +146,98 @@ export function AgentGroups({ agents, known }: { agents: readonly Session[]; kno
   );
 }
 
+interface PressureActionState {
+  scope: string;
+  asking: Session[] | null;
+  busy: boolean;
+  outcome: StopOutcome[] | null;
+}
+
+const initialPressureActionState = (scope: string): PressureActionState => ({
+  scope,
+  asking: null,
+  busy: false,
+  outcome: null,
+});
+
 /** Stop idle Agents and Hand work to another computer, with the stop's confirmation and its outcome. */
 function PressureActions({ agents, known, onHandoff, machine }: { agents: readonly Session[]; known: "yes" | "loading" | "failed"; onHandoff?: () => void; machine: Machine }) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const scopeKey = `${owner}\0${machine.id}`;
   const idle = useMemo(() => stoppableAgents(agents), [agents]);
-  const [asking, setAsking] = useState<Session[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<StopOutcome[] | null>(null);
+  const [state, setState] = useState<PressureActionState>(() => initialPressureActionState(scopeKey));
+  const active = state.scope === scopeKey ? state : initialPressureActionState(scopeKey);
+  if (state.scope !== scopeKey) {
+    setState(active);
+  }
+  const { asking, busy, outcome } = active;
+
+  const mountedRef = useRef(true);
+  const prevScopeRef = useRef(scopeKey);
+  const scopeEpochRef = useRef(0);
+  const busyRef = useRef(false);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      busyRef.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (prevScopeRef.current !== scopeKey) {
+      prevScopeRef.current = scopeKey;
+      scopeEpochRef.current += 1;
+      busyRef.current = false;
+    }
+  }, [scopeKey]);
+
+  const patch = (next: Partial<PressureActionState>) => {
+    setState((cur) => ({
+      ...(cur.scope === scopeKey ? cur : initialPressureActionState(scopeKey)),
+      ...next,
+    }));
+  };
+
   const stop = async () => {
+    const reqOwner = credentialOwner();
+    const reqScope = scopeKey;
     const list = asking ?? [];
-    setBusy(true);
+    if (!list.length || busyRef.current || busy || reqOwner !== owner || prevScopeRef.current !== reqScope) return;
+    const reqEpoch = scopeEpochRef.current;
+    busyRef.current = true;
+    patch({ busy: true });
+    const isScopeCurrent = () =>
+      prevScopeRef.current === reqScope &&
+      scopeEpochRef.current === reqEpoch &&
+      credentialOwner() === reqOwner;
+    const isLocalCurrent = () => mountedRef.current && isScopeCurrent();
     try {
       const out = await stopAgents(list);
-      setOutcome(out);
-      setAsking(null);
-      await refresh().catch(() => {});
+      if (isLocalCurrent()) {
+        setState((cur) => (cur.scope === reqScope ? { ...cur, outcome: out, asking: null } : cur));
+      }
+      // Local unmount or switching to another machine on the same hub still reconciles the store via refresh().
+      if (credentialOwner() === reqOwner) {
+        await refresh().catch(() => {});
+      }
+    } catch {
+      // Prevent unhandled rejection while allowing finally to release busy state cleanly.
     } finally {
-      setBusy(false);
+      if (isScopeCurrent()) {
+        busyRef.current = false;
+      }
+      if (isLocalCurrent()) {
+        setState((cur) => (cur.scope === reqScope && cur.busy ? { ...cur, busy: false } : cur));
+      }
     }
   };
   const failed = outcome?.filter((o) => !o.ok) ?? [];
   return (
     <>
       <div className="flex flex-wrap gap-2">
-        <Button tone="secondary" icon="stop" disabled={known !== "yes" || !idle.length || !machine.online} onClick={() => setAsking(idle)} testId="stop-idle">
+        <Button tone="secondary" icon="stop" disabled={known !== "yes" || !idle.length || !machine.online} onClick={() => patch({ asking: idle })} testId="stop-idle">
           {idle.length ? t("machines-alerts.stop_idle_count", { count: idle.length }) : t("machines-alerts.stop_idle")}
         </Button>
         {onHandoff && <Button tone="secondary" icon="forward" disabled={known !== "yes"} onClick={onHandoff} testId="handoff">
@@ -185,11 +255,11 @@ function PressureActions({ agents, known, onHandoff, machine }: { agents: readon
       )}
       <Dialog
         open={!!asking}
-        onClose={() => !busy && setAsking(null)}
+        onClose={() => !busy && !busyRef.current && patch({ asking: null })}
         title={t("machines-alerts.stop_confirm_title", { count: asking?.length ?? 0 })}
         footer={
           <>
-            <Button tone="quiet" disabled={busy} onClick={() => setAsking(null)}>
+            <Button tone="quiet" disabled={busy} onClick={() => patch({ asking: null })}>
               {t("common.cancel")}
             </Button>
             <Button tone="danger" busy={busy} onClick={() => void stop()} testId="stop-confirm">
