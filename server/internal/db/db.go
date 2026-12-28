@@ -55,6 +55,7 @@ var setDirs = []struct {
 }{{HubSet, "hub"}, {ManagerSet, "manager"}}
 
 type DB struct {
+	renewals      backgroundRenewals
 	hubSettings   hubSettingCache
 	pool          *guardedPool // the pools and their guards (guardedpool.go)
 	sets          Sets
