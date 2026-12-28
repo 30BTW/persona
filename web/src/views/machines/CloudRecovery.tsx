@@ -2,9 +2,9 @@
 // shared by the computer's page (CloudSection) and its offline sheet (CloudOffline): power, connection and the
 // provider's notes (credits, sleep rule) side by side, the next step as a sentence, one primary button, the three steps
 // with why one failed, and the computers that can take the work meanwhile. The rules are lib/cloud-recovery.ts.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../../i18n";
-import { api, enc } from "../../lib/api";
+import { api, credentialOwner, enc, subscribeCredentialOwner } from "../../lib/api";
 import { cloudFailure, lifecycleNotes, lostAnswer, recoveryRunning, reloadCloud, runCloudAction, startAndReconnectRequest, useCloudStore } from "../../lib/cloud-hosts";
 import { FOLLOW_LIMIT_MS, liveAttempt, nextAction, nextKey, powerOf, RECONNECT_WAIT_MS, RECOVERY_STEPS, recoveryProgress, serverMissing, START_HOLD_MS, type Attempt, type Watched } from "../../lib/cloud-recovery";
 import type { CloudMachine } from "../../lib/extension-wire";
@@ -24,6 +24,21 @@ const SHOWN_TARGETS = 3;
 export const LOST_LOOK_MS = 3_000;
 const LOST_LOOKS = 5;
 
+function waitAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 /** The press and what came of it. `read` reads the computer's host again, `onStarted` takes the start's answer. */
 export function useCloudRecovery({ mid, online, cm, read, onStarted }: {
   mid: string;
@@ -32,60 +47,142 @@ export function useCloudRecovery({ mid, online, cm, read, onStarted }: {
   read: (refresh?: boolean) => Promise<void>;
   onStarted: (next: (now: CloudMachine) => CloudMachine) => void;
 }) {
-  const [made, setAttempt] = useState<Attempt | null>(null);
-  const [fell, setFell] = useState(false);
-  const [overdue, setOverdue] = useState(false);
-  const [round, setRound] = useState(0); // counts presses: each one watches anew
-  const [checking, setChecking] = useState(false);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const scope = JSON.stringify([owner, mid]);
+  const [madeState, setMadeState] = useState<{ scope: string; value: Attempt | null }>({ scope, value: null });
+  const [fellState, setFellState] = useState<{ scope: string; value: boolean }>({ scope, value: false });
+  const [overdueState, setOverdueState] = useState<{ scope: string; value: boolean }>({ scope, value: false });
+  const [roundState, setRoundState] = useState<{ scope: string; value: number }>({ scope, value: 0 }); // counts presses: each one watches anew
+  const [checkingState, setCheckingState] = useState<{ scope: string; value: boolean }>({ scope, value: false });
   // whether this page saw it come back: an online computer shows its steps only then
-  const [followed, setFollowed] = useState(false);
+  const [followedState, setFollowedState] = useState<{ scope: string; value: boolean }>({ scope, value: false });
+
+  const made = madeState.scope === scope ? madeState.value : null;
+  const fell = fellState.scope === scope && fellState.value;
+  const overdue = overdueState.scope === scope && overdueState.value;
+  const round = roundState.scope === scope ? roundState.value : 0;
+  const checking = checkingState.scope === scope && checkingState.value;
+  const followed = followedState.scope === scope && followedState.value;
+
   const { providers } = useCloudStore(false);
   const missing = serverMissing(cm, providers);
   const now = useRef(cm);
   now.current = cm;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const scopeEpochRef = useRef(0);
+  const opSeqRef = useRef(0);
+  const busyRef = useRef(false);
+  const sleepCtrlRef = useRef<AbortController | null>(null);
+  const begun = useRef(false);
+  // The hub reconnects once the server runs, but only while it follows the start. When it stopped waiting, or never heard
+  // that the start went through, this page keeps the promise of its one press: it connects once the server runs.
+  const promise = useRef<"none" | "pressed" | "left">("none");
+
+  const live = useRef(true);
+  useLayoutEffect(() => {
+    live.current = true;
+    scopeEpochRef.current += 1;
+    busyRef.current = false;
+    begun.current = false;
+    promise.current = "none";
+    sleepCtrlRef.current?.abort();
+    sleepCtrlRef.current = null;
+    return () => {
+      scopeEpochRef.current += 1;
+      busyRef.current = false;
+      begun.current = false;
+      promise.current = "none";
+      sleepCtrlRef.current?.abort();
+      sleepCtrlRef.current = null;
+    };
+  }, [scope]);
+
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+      scopeEpochRef.current += 1;
+      busyRef.current = false;
+      sleepCtrlRef.current?.abort();
+      sleepCtrlRef.current = null;
+    };
+  }, []);
+
+  const isCurrent = (reqEpoch: number, reqScope: string, reqOwner: string) =>
+    live.current &&
+    scopeEpochRef.current === reqEpoch &&
+    scopeRef.current === reqScope &&
+    credentialOwner() === reqOwner;
+
   const attempt = liveAttempt(cm, made, { fell });
   const power = powerOf(cm);
   const going = !!attempt || recoveryRunning(cm?.recovery);
   useEffect(() => {
-    if (going) setFollowed(true);
-    if (online) setAttempt(null);
-  }, [going, online]);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => void (live.current = false);
-  }, []);
+    if (going) setFollowedState({ scope, value: true });
+    if (online) setMadeState((s) => (s.scope === scope && s.value === null ? s : { scope, value: null }));
+  }, [going, online, scope]);
 
   // an accepted start whose server is off: at once when it had begun to start, else after a moment, since a provider may
   // need one before its answer changes
   const off = cm?.recovery?.phase === "starting" && (power === "stopped" || power === "preempted");
-  const begun = useRef(false);
   useEffect(() => {
     if (cm?.recovery?.phase !== "starting") begun.current = false;
     else if (power === "starting" || power === "rebooting") begun.current = true;
-  }, [cm?.recovery?.phase, power]);
+  }, [cm?.recovery?.phase, power, scope]);
   useEffect(() => {
-    if (!off) return setFell(false);
-    const timer = setTimeout(() => setFell(true), begun.current ? 0 : START_HOLD_MS);
+    if (!off) {
+      setFellState((s) => (s.scope === scope && !s.value ? s : { scope, value: false }));
+      return;
+    }
+    const reqEpoch = scopeEpochRef.current;
+    const reqScope = scope;
+    const reqOwner = owner;
+    const timer = setTimeout(() => {
+      if (isCurrent(reqEpoch, reqScope, reqOwner)) setFellState({ scope: reqScope, value: true });
+    }, begun.current ? 0 : START_HOLD_MS);
     return () => clearTimeout(timer);
-  }, [off, round]);
+  }, [off, round, scope, owner]);
 
   // on its way, with nothing to press: not for ever
   const onItsWay = !attempt && nextAction(cm, online, null, { fell, missing }) === "wait";
   useEffect(() => {
-    setOverdue(false);
+    setOverdueState((s) => (s.scope === scope && !s.value ? s : { scope, value: false }));
     if (!onItsWay) return;
-    const timer = setTimeout(() => setOverdue(true), FOLLOW_LIMIT_MS);
+    const reqEpoch = scopeEpochRef.current;
+    const reqScope = scope;
+    const reqOwner = owner;
+    const timer = setTimeout(() => {
+      if (isCurrent(reqEpoch, reqScope, reqOwner)) setOverdueState({ scope: reqScope, value: true });
+    }, FOLLOW_LIMIT_MS);
     return () => clearTimeout(timer);
-  }, [onItsWay, round]);
+  }, [onItsWay, round, scope, owner]);
 
-  // The hub reconnects once the server runs, but only while it follows the start. When it stopped waiting, or never heard
-  // that the start went through, this page keeps the promise of its one press: it connects once the server runs.
-  const promise = useRef<"none" | "pressed" | "left">("none");
+  const connect = async () => {
+    if (busyRef.current || attempt?.state === "waiting" || attempt?.state === "asking") return;
+    const reqEpoch = scopeEpochRef.current;
+    const reqScope = scope;
+    const reqOwner = owner;
+    const reqMid = mid;
+    if (!isCurrent(reqEpoch, reqScope, reqOwner)) return;
+    const reqSeq = ++opSeqRef.current;
+    busyRef.current = true;
+    setMadeState({ scope: reqScope, value: { kind: "reconnect", state: "waiting" } });
+    try {
+      await api(`/machines/${enc(reqMid)}/reconnect`, { method: "POST" });
+    } catch (e) {
+      if (isCurrent(reqEpoch, reqScope, reqOwner) && opSeqRef.current === reqSeq) {
+        setMadeState({ scope: reqScope, value: { kind: "reconnect", state: "failed", failure: cloudFailure(e) } });
+      }
+    } finally {
+      if (scopeEpochRef.current === reqEpoch && opSeqRef.current === reqSeq) busyRef.current = false;
+    }
+  };
+
   useEffect(() => {
     if (made && !attempt) {
       if (promise.current === "pressed" && !recoveryRunning(cm?.recovery)) promise.current = "left";
-      setAttempt(null);
+      setMadeState({ scope, value: null });
       return;
     }
     if (online || cm?.recovery?.phase === "reconnecting") promise.current = "none";
@@ -101,56 +198,78 @@ export function useCloudRecovery({ mid, online, cm, read, onStarted }: {
   const waiting = attempt?.kind === "reconnect" && attempt.state === "waiting" && !online;
   useEffect(() => {
     if (!waiting) return;
-    const look = setInterval(() => void refreshMachines().catch(() => {}), RECONNECT_LOOK_MS);
-    const over = setTimeout(() => setAttempt({ kind: "reconnect", state: "failed" }), RECONNECT_WAIT_MS);
+    const reqEpoch = scopeEpochRef.current;
+    const reqScope = scope;
+    const reqOwner = owner;
+    const look = setInterval(() => {
+      if (isCurrent(reqEpoch, reqScope, reqOwner)) void refreshMachines().catch(() => {});
+    }, RECONNECT_LOOK_MS);
+    const over = setTimeout(() => {
+      if (isCurrent(reqEpoch, reqScope, reqOwner)) setMadeState({ scope: reqScope, value: { kind: "reconnect", state: "failed" } });
+    }, RECONNECT_WAIT_MS);
     return () => {
       clearInterval(look);
       clearTimeout(over);
     };
-  }, [waiting]);
-
-  const connect = async () => {
-    setAttempt({ kind: "reconnect", state: "waiting" });
-    try {
-      await api(`/machines/${enc(mid)}/reconnect`, { method: "POST" });
-    } catch (e) {
-      if (live.current) setAttempt({ kind: "reconnect", state: "failed", failure: cloudFailure(e) });
-    }
-  };
+  }, [waiting, scope, owner]);
 
   const watched: Watched = { fell, overdue, missing };
   const press = async () => {
+    if (busyRef.current) return;
     const next = nextAction(cm, online, attempt, watched);
+    const reqEpoch = scopeEpochRef.current;
+    const reqScope = scope;
+    const reqOwner = owner;
+    const reqMid = mid;
+    if (!isCurrent(reqEpoch, reqScope, reqOwner)) return;
     if (next === "check") {
-      setRound((n) => n + 1);
-      setChecking(true);
-      await read(true);
-      if (live.current) setChecking(false);
+      const reqSeq = ++opSeqRef.current;
+      busyRef.current = true;
+      setRoundState((s) => ({ scope: reqScope, value: (s.scope === reqScope ? s.value : 0) + 1 }));
+      setCheckingState({ scope: reqScope, value: true });
+      try {
+        await read(true);
+      } finally {
+        if (scopeEpochRef.current === reqEpoch && opSeqRef.current === reqSeq) {
+          busyRef.current = false;
+          if (isCurrent(reqEpoch, reqScope, reqOwner)) setCheckingState({ scope: reqScope, value: false });
+        }
+      }
       return;
     }
     if (next === "start") {
-      setAttempt({ kind: "start", state: "asking" });
+      const reqSeq = ++opSeqRef.current;
+      busyRef.current = true;
+      setMadeState({ scope: reqScope, value: { kind: "start", state: "asking" } });
       promise.current = "pressed";
       try {
-        const out = await runCloudAction(mid, startAndReconnectRequest());
-        if (!live.current) return;
+        const out = await runCloudAction(reqMid, startAndReconnectRequest());
+        if (!isCurrent(reqEpoch, reqScope, reqOwner) || opSeqRef.current !== reqSeq) return;
         onStarted((c) => ({ ...c, host: out.host ?? c.host, recovery: out.recovery ?? { phase: "starting", started_at: new Date().toISOString() } }));
-        setAttempt(null); // from here the hub's recovery says where it is
+        setMadeState({ scope: reqScope, value: null }); // from here the hub's recovery says where it is
         begun.current = false;
-        setFell(false);
-        setRound((n) => n + 1);
+        setFellState({ scope: reqScope, value: false });
+        setRoundState((s) => ({ scope: reqScope, value: (s.scope === reqScope ? s.value : 0) + 1 }));
         void reloadCloud();
       } catch (e) {
+        if (!isCurrent(reqEpoch, reqScope, reqOwner) || opSeqRef.current !== reqSeq) return;
         // it may have started all the same (another window, a lost answer): look before saying it failed, and after a lost
         // answer a few times more, since a provider may need a moment to show it. The start itself is not sent again.
         const refused: Attempt = { kind: "start", state: "refused", failure: cloudFailure(e) };
         await read();
-        for (let i = 0; i < LOST_LOOKS && lostAnswer(refused.failure) && live.current; i++) {
-          await new Promise((next) => setTimeout(next, LOST_LOOK_MS));
-          if (!live.current || !liveAttempt(now.current, refused)) break;
+        if (!isCurrent(reqEpoch, reqScope, reqOwner) || opSeqRef.current !== reqSeq) return;
+        const ctrl = new AbortController();
+        sleepCtrlRef.current?.abort();
+        sleepCtrlRef.current = ctrl;
+        for (let i = 0; i < LOST_LOOKS && lostAnswer(refused.failure) && isCurrent(reqEpoch, reqScope, reqOwner) && opSeqRef.current === reqSeq; i++) {
+          const waited = await waitAbortable(LOST_LOOK_MS, ctrl.signal);
+          if (!waited || !isCurrent(reqEpoch, reqScope, reqOwner) || opSeqRef.current !== reqSeq || !liveAttempt(now.current, refused)) break;
           await read();
         }
-        if (live.current) setAttempt(refused);
+        if (sleepCtrlRef.current === ctrl) sleepCtrlRef.current = null;
+        if (isCurrent(reqEpoch, reqScope, reqOwner) && opSeqRef.current === reqSeq) setMadeState({ scope: reqScope, value: refused });
+      } finally {
+        if (scopeEpochRef.current === reqEpoch && opSeqRef.current === reqSeq) busyRef.current = false;
       }
       return;
     }
