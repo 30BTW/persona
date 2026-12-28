@@ -785,3 +785,290 @@ for (const mode of ['conflict', 'offline']) {
     assert.notEqual(reopened.titleDraft, 'B');
   });
 }
+
+async function listFixture(t, items) {
+  const local = await localStoreDatabase(t)('todo-draft-restore.db');
+  const client = clientModel(local);
+  client.connected = true;
+  client.generation = 1;
+  client.profile.id = 'p';
+  client.profile.manager = client.rosterDefaultId = 'm';
+  client.managers = [ResourceRow.from({id: 'm', online: true, tasks_contracts_v1: true,
+    tasks_write_routes_v1: true, module_features: ['module.personal-todos']}, 'manager')];
+  const byId = new Map(items.map(item => [item.id, {...item}]));
+  const patches = [];
+  const transport = {
+    close() {},
+    async request(path, method, payload) {
+      if (method === 'GET' && path === '/api/v1/modules/personal-todos/items') {
+        return JSON.stringify({items: [...byId.values()].map(r => ({...r}))});
+      }
+      const id = path.split('/').at(-1);
+      const row = byId.get(id);
+      assert.ok(row, 'unexpected item ' + path);
+      if (method === 'GET') return JSON.stringify({item: {...row}});
+      assert.equal(method, 'PATCH');
+      const body = JSON.parse(payload || '{}');
+      patches.push({id, body});
+      const {expected_version, ...fields} = body;
+      if (expected_version !== undefined && row.state_revision !== expected_version) {
+        throw new HttpFailure(409, 'http_error', false);
+      }
+      Object.assign(row, fields);
+      row.state_revision++;
+      return JSON.stringify({item: {...row}});
+    }
+  };
+  client.repository = new HubRepository({hubId: 'p', managerId: 'm'}, local, () => {}, 'm', transport);
+  const w = workspace();
+  await w.open(client);
+  assert.equal(w.source, 'personal_todos');
+  return {w, client, byId, patches};
+}
+
+test('R09 loadView rejection falls back to canonical detail edit base so beginEdit and CAS save succeed', async t => {
+  const {w, client, byId, patches} = await listFixture(t, [
+    {id: 'T1', title: 'List stale', notes: 'Stale notes', state_revision: 1, created_at: stamp, updated_at: stamp}
+  ]);
+  // Server advances canonical detail before the user taps Edit.
+  byId.get('T1').title = 'Canonical A';
+  byId.get('T1').notes = 'Canonical notes';
+  byId.get('T1').state_revision = 2;
+  const draftKey = 'todo:draft:' + JSON.stringify(['p', 'm', 'T1']);
+  const origLoadView = client.loadView.bind(client);
+  let failOnce = true;
+  client.loadView = async key => {
+    if (key === draftKey && failOnce) {
+      failOnce = false;
+      throw new Error('sqlite_busy');
+    }
+    return origLoadView(key);
+  };
+  w.beginEdit(w.items[0]);
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(w.error, 'draft_restore_failed');
+  assert.equal(w.draftReady, true);
+  assert.equal(w.editorOpen, true);
+  assert.equal(w.titleDraft, 'Canonical A');
+  assert.equal(w.notesDraft, 'Canonical notes');
+  w.setNotesDraft('Edited after restore error');
+  assert.equal(await w.save(), true);
+  assert.equal(w.error, '');
+  assert.equal(w.editorOpen, false);
+  assert.deepEqual(patches, [{id: 'T1', body: {notes: 'Edited after restore error', expected_version: 2}}]);
+  assert.equal(byId.get('T1').title, 'Canonical A');
+  assert.equal(byId.get('T1').notes, 'Edited after restore error');
+});
+
+test('R09 corrupt JSON draft falls back to canonical detail, enforces CAS conflict review, and clears corrupt bytes on save', async t => {
+  const {w, client, byId, patches} = await listFixture(t, [
+    {id: 'T1', title: 'Alpha', notes: 'old', state_revision: 1, created_at: stamp, updated_at: stamp}
+  ]);
+  const draftKey = 'todo:draft:' + JSON.stringify(['p', 'm', 'T1']);
+  await client.saveView(draftKey, '{"title":');
+  await w.openRow(w.items[0]);
+  assert.equal(w.error, 'draft_restore_failed');
+  assert.equal(w.draftReady, true);
+  assert.equal(w.titleDraft, 'Alpha');
+  assert.equal(w.notesDraft, 'old');
+  w.beginEdit(w.selected);
+  assert.equal(w.editorOpen, true);
+  // Concurrent remote edit while user edits after corrupt-draft fallback must still trigger conflict review.
+  byId.get('T1').notes = 'Remote notes';
+  byId.get('T1').state_revision = 2;
+  w.setNotesDraft('Local notes');
+  assert.equal(await w.save(), false);
+  assert.equal(w.error, 'request_updated');
+  assert.equal(w.editConflict?.notesConflict, true);
+  assert.deepEqual(patches, []);
+  // Resolve by keeping local draft and save: succeeds with CAS and clears corrupt stored draft.
+  assert.equal(w.resolveEditConflict(w.editConflict, true), true);
+  assert.equal(await w.save(), true);
+  assert.deepEqual(patches, [{id: 'T1', body: {notes: 'Local notes', expected_version: 2}}]);
+  assert.equal(await client.loadView(draftKey), '');
+  // Subsequent reopen succeeds cleanly without repeating draft_restore_failed.
+  await w.openRow(w.selected);
+  assert.equal(w.error, '');
+  assert.equal(w.draftReady, true);
+  assert.equal(w.notesDraft, 'Local notes');
+
+  // Immediate save without prior flush also clears raw corrupt bytes via clearIfUnchanged.
+  await client.saveView(draftKey, '{truncated');
+  await w.openRow(w.selected);
+  assert.equal(w.error, 'draft_restore_failed');
+  assert.equal(w.draftReady, true);
+  w.beginEdit(w.selected);
+  w.setNotesDraft('Immediate save clears corrupt');
+  assert.equal(await w.save(), true);
+  assert.equal(await client.loadView(draftKey), '');
+  await w.openRow(w.selected);
+  assert.equal(w.error, '');
+});
+
+test('R09 corrupt-draft fallback cleanup never clobbers a newer valid draft written by another pane', async t => {
+  const {w, client, byId} = await listFixture(t, [
+    {id: 'T1', title: 'Alpha', notes: 'old', state_revision: 1, created_at: stamp, updated_at: stamp}
+  ]);
+  const draftKey = 'todo:draft:' + JSON.stringify(['p', 'm', 'T1']);
+  await client.saveView(draftKey, '{"corrupt');
+  await w.openRow(w.items[0]);
+  assert.equal(w.error, 'draft_restore_failed');
+  assert.equal(w.draftReady, true);
+  // Another pane replaces the corrupt entry with a valid draft before this pane saves.
+  const otherDraft = JSON.stringify({title: 'Other pane', notes: 'keep', base: {title: 'Alpha', notes: 'old'}});
+  await client.saveView(draftKey, otherDraft);
+  w.beginEdit(w.selected);
+  w.setNotesDraft('Pane 1 saved');
+  assert.equal(await w.save(), true);
+  assert.equal(byId.get('T1').notes, 'Pane 1 saved');
+  assert.equal(await client.loadView(draftKey), otherDraft);
+});
+
+for (const failureKind of ['reject', 'corrupt']) {
+  test('R09 stale failed loadView (' + failureKind + ') from a previous todo or reopen never clobbers the active todo', async t => {
+    const {w, client} = await listFixture(t, [
+      {id: 'T1', title: 'One', notes: 'n1', state_revision: 1, created_at: stamp, updated_at: stamp},
+      {id: 'T2', title: 'Two', notes: 'n2', state_revision: 1, created_at: stamp, updated_at: stamp}
+    ]);
+    const key1 = 'todo:draft:' + JSON.stringify(['p', 'm', 'T1']);
+    const origLoadView = client.loadView.bind(client);
+    const gate = Promise.withResolvers();
+    let intercepted = false;
+    client.loadView = async key => {
+      if (key === key1 && !intercepted) {
+        intercepted = true;
+        return gate.promise;
+      }
+      return origLoadView(key);
+    };
+    const opening1 = w.openRow(w.items[0]);
+    await new Promise(resolve => setImmediate(resolve));
+    // Switch to T2 while T1's loadView is still pending.
+    await w.openRow(w.items[1]);
+    assert.equal(w.selected.id, 'T2');
+    assert.equal(w.error, '');
+    assert.equal(w.draftReady, true);
+    assert.equal(w.titleDraft, 'Two');
+    // Settle stale T1 loadView with error or corrupt JSON.
+    if (failureKind === 'reject') gate.reject(new Error('stale_io_error'));
+    else gate.resolve('{"corrupt');
+    await opening1;
+    assert.equal(w.selected.id, 'T2');
+    assert.equal(w.error, '');
+    assert.equal(w.draftReady, true);
+    assert.equal(w.titleDraft, 'Two');
+    assert.equal(w.notesDraft, 'n2');
+
+    // Same-todo reopen race: stale first openRow(T1) fails after second openRow(T1) succeeded.
+    const gate2 = Promise.withResolvers();
+    let intercepted2 = false;
+    client.loadView = async key => {
+      if (key === key1 && !intercepted2) {
+        intercepted2 = true;
+        return gate2.promise;
+      }
+      return origLoadView(key);
+    };
+    const firstOpen = w.openRow(w.items[0]);
+    await new Promise(resolve => setImmediate(resolve));
+    await w.openRow(w.items[0]);
+    w.setNotesDraft('Live edit on reopen');
+    if (failureKind === 'reject') gate2.reject(new Error('stale_same_row'));
+    else gate2.resolve('{broken');
+    await firstOpen;
+    assert.equal(w.selected.id, 'T1');
+    assert.equal(w.error, '');
+    assert.equal(w.draftReady, true);
+    assert.equal(w.notesDraft, 'Live edit on reopen');
+  });
+}
+
+test('R09 live edit typed before failed loadView settles is preserved, rebases untouched canonical fields, and saves with CAS', async t => {
+  const {w, client, byId, patches} = await listFixture(t, [
+    {id: 'T1', title: 'Stale title', notes: 'n1', state_revision: 1, created_at: stamp, updated_at: stamp}
+  ]);
+  byId.get('T1').title = 'Fresh server title';
+  byId.get('T1').state_revision = 2;
+  const key1 = 'todo:draft:' + JSON.stringify(['p', 'm', 'T1']);
+  const origLoadView = client.loadView.bind(client);
+  const gate = Promise.withResolvers();
+  let blocked = true;
+  client.loadView = async key => {
+    if (key === key1 && blocked) {
+      blocked = false;
+      return gate.promise;
+    }
+    return origLoadView(key);
+  };
+  const opening = w.openRow(w.items[0]);
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  w.setNotesDraft('Typed before loadView failed');
+  gate.reject(new Error('transient_io'));
+  await opening;
+  assert.equal(w.error, 'draft_restore_failed');
+  assert.equal(w.draftReady, true);
+  assert.equal(w.titleDraft, 'Fresh server title');
+  assert.equal(w.notesDraft, 'Typed before loadView failed');
+  assert.equal(await w.save(), true);
+  assert.deepEqual(patches, [{id: 'T1', body: {notes: 'Typed before loadView failed', expected_version: 2}}]);
+  assert.equal(byId.get('T1').title, 'Fresh server title');
+});
+
+test('R09 rejected loadView fallback never lazily adopts or overwrites another pane’s valid draft', async t => {
+  const {w, client, byId, patches} = await listFixture(t, [
+    {id: 'T1', title: 'Alpha', notes: 'old', state_revision: 1, created_at: stamp, updated_at: stamp}
+  ]);
+  const draftKey = 'todo:draft:' + JSON.stringify(['p', 'm', 'T1']);
+  const origLoadView = client.loadView.bind(client);
+  let failOnce = true;
+  client.loadView = async key => {
+    if (key === draftKey && failOnce) {
+      failOnce = false;
+      throw new Error('sqlite_busy');
+    }
+    return origLoadView(key);
+  };
+  await w.openRow(w.items[0]);
+  assert.equal(w.error, 'draft_restore_failed');
+  assert.equal(w.draftReady, true);
+  // Another pane writes a valid draft while this pane fell back from a rejected loadView.
+  const otherDraft = JSON.stringify({title: 'Other pane', notes: 'do not clobber', base: {title: 'Alpha', notes: 'old'}});
+  await client.saveView(draftKey, otherDraft);
+  w.beginEdit(w.selected);
+  w.setNotesDraft('Fallback pane edit');
+  await w.flushSelectedDraft();
+  assert.equal(await origLoadView(draftKey), otherDraft, 'flushSelectedDraft must not adopt or overwrite another pane draft');
+  assert.equal(await w.save(), true);
+  assert.deepEqual(patches, [{id: 'T1', body: {notes: 'Fallback pane edit', expected_version: 1}}]);
+  assert.equal(byId.get('T1').notes, 'Fallback pane edit');
+  assert.equal(await origLoadView(draftKey), otherDraft, 'save cleanup must not delete another pane draft');
+});
+
+test('R09 oversized valid draft (response_too_large) reports restore failure, stays editable, and preserves stored bytes', async t => {
+  const {w, client, byId, patches} = await listFixture(t, [
+    {id: 'T1', title: 'Alpha', notes: 'old', state_revision: 1, created_at: stamp, updated_at: stamp}
+  ]);
+  const draftKey = 'todo:draft:' + JSON.stringify(['p', 'm', 'T1']);
+  const oversized = JSON.stringify({
+    title: 'Oversized valid draft',
+    notes: 'x'.repeat(4 * 1024 * 1024 + 64),
+    base: {title: 'Alpha', notes: 'old'}
+  });
+  await client.saveView(draftKey, oversized);
+  await w.openRow(w.items[0]);
+  assert.equal(w.error, 'draft_restore_failed');
+  assert.equal(w.draftReady, true);
+  assert.equal(w.titleDraft, 'Alpha');
+  assert.equal(w.notesDraft, 'old');
+  w.beginEdit(w.selected);
+  assert.equal(w.editorOpen, true);
+  w.setNotesDraft('Edited after oversized restore error');
+  await w.flushSelectedDraft();
+  assert.equal(await client.loadView(draftKey), oversized, 'flushSelectedDraft must not overwrite oversized valid draft');
+  assert.equal(await w.save(), true);
+  assert.deepEqual(patches, [{id: 'T1', body: {notes: 'Edited after oversized restore error', expected_version: 1}}]);
+  assert.equal(byId.get('T1').notes, 'Edited after oversized restore error');
+  assert.equal(await client.loadView(draftKey), oversized, 'save cleanup must not delete oversized valid draft');
+});

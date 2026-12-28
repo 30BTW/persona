@@ -1935,10 +1935,14 @@ export class TodoWorkspace {
         return;
       }
     }
+    let loadedRaw: string | undefined = undefined;
+    let parsedOk: boolean = false;
     try {
       const raw = await snapshot.client.loadView(this.draftStorageKey(snapshot, todo));
       if (!this.owns(snapshot)) return;
+      loadedRaw = typeof raw === 'string' ? raw : undefined;
       const saved = Wire.parse(raw);
+      parsedOk = true;
       this.draftState.confirmed = raw;
       this.draftState.loaded = true;
       const hasDraft = Wire.has(saved, 'title') || Wire.has(saved, 'notes');
@@ -1961,7 +1965,31 @@ export class TodoWorkspace {
           await this.flushSelectedDraft();
         }
       }
-    } catch (_) { if (this.owns(snapshot)) this.error = 'draft_restore_failed'; }
+    } catch (failure) {
+      if (!this.owns(snapshot)) return;
+      // Local draft restore failed or found corrupt bytes after the canonical item read
+      // succeeded: report the failure, fall back to the canonical detail with a defined
+      // edit base, and keep editing and CAS save unblocked.
+      // Only malformed JSON bytes may be replaced/cleared via CAS; a loadView rejection
+      // or an oversized draft (response_too_large) keeps confirmed = '' with loaded = true
+      // so flushSelectedDraft() never lazily reads and overwrites a live or oversized draft.
+      const error = failure as Error;
+      const malformedJson = !parsedOk && loadedRaw !== undefined && loadedRaw.length <= Wire.maxBytes &&
+        !(error instanceof Error && error.message === 'response_too_large');
+      this.draftState.confirmed = malformedJson && loadedRaw !== undefined ? loadedRaw : '';
+      this.draftState.loaded = true;
+      this.error = 'draft_restore_failed';
+      this.draftReady = true;
+      if (edits !== this.editVersion) {
+        this.editBase = todoDraftOf(todo);
+        this.rebaseCleanFields(todoDraftOf(detail));
+        this.persistSelectedDraft();
+        return;
+      }
+      this.editBase = todoDraftOf(detail);
+      this.titleDraft = detail.title;
+      this.notesDraft = detail.notes;
+    }
   }
 
   startCreate(dueDate:string = '', dueAt:string = ''): void {
