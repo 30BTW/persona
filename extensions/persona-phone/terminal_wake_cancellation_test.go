@@ -3,19 +3,30 @@ package main
 import (
 	"context"
 	"fmt"
-	"runtime"
+	"sync"
 	"testing"
 	"time"
 )
 
-func waitForOriginWaiter(t *testing.T, mt *hubManagedTask) {
+// doneSignalContext reports when a caller first asks for Done, which the wait
+// select does only after taking its initial snapshot and arming its channels.
+type doneSignalContext struct {
+	context.Context
+	called chan struct{}
+	once   sync.Once
+}
+
+func (c *doneSignalContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.called) })
+	return c.Context.Done()
+}
+
+func waitForWaitSelect(t *testing.T, called <-chan struct{}) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for mt.originWaiters.Load() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("origin waiter did not register")
-		}
-		runtime.Gosched()
+	select {
+	case <-called:
+	case <-time.After(3 * time.Second):
+		t.Fatal("origin wait did not enter select")
 	}
 }
 
@@ -28,13 +39,14 @@ func TestCancelledOriginWaitStillDeliversTerminalFailure(t *testing.T) {
 	mt.task.TaskID = "hp_wait_cancel_failure"
 	v044RegisterTask(a, mt)
 
-	waitCtx, cancel := context.WithCancel(withOriginConversationID(context.Background(), v044OriginConv))
+	baseCtx, cancel := context.WithCancel(withOriginConversationID(context.Background(), v044OriginConv))
+	waitCtx := &doneSignalContext{Context: baseCtx, called: make(chan struct{})}
 	waitErr := make(chan error, 1)
 	go func() {
 		_, _, err := a.runner.wait(waitCtx, mt.deviceID, mt.task.TaskID, 5)
 		waitErr <- err
 	}()
-	waitForOriginWaiter(t, mt)
+	waitForWaitSelect(t, waitCtx.called)
 
 	mt.mu.Lock()
 	mt.task.Status = "failed"
@@ -72,13 +84,14 @@ func TestCancelledOriginWaitDoesNotDuplicateDoneWake(t *testing.T) {
 	mt.task.TaskID = "hp_wait_cancel_done"
 	v044RegisterTask(a, mt)
 
-	waitCtx, cancel := context.WithCancel(withOriginConversationID(context.Background(), v044OriginConv))
+	baseCtx, cancel := context.WithCancel(withOriginConversationID(context.Background(), v044OriginConv))
+	waitCtx := &doneSignalContext{Context: baseCtx, called: make(chan struct{})}
 	waitErr := make(chan error, 1)
 	go func() {
 		_, _, err := a.runner.wait(waitCtx, mt.deviceID, mt.task.TaskID, 5)
 		waitErr <- err
 	}()
-	waitForOriginWaiter(t, mt)
+	waitForWaitSelect(t, waitCtx.called)
 
 	mt.mu.Lock()
 	mt.task.Status = "done"

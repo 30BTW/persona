@@ -18,6 +18,20 @@ func TestPasteElementSensitiveIdentifierBoundaries(t *testing.T) {
 		{ResourceID: "com.shop:id/otp_input"},
 		{ResourceID: "com.shop:id/otpcode"},
 		{ResourceID: "com.shop:id/otpinput"},
+		{ResourceID: "com.bank:id/totp"},
+		{ResourceID: "com.shop:id/totp_code"},
+		{ResourceID: "com.shop:id/et_totp"},
+		{ResourceID: "com.shop:id/hotp_input"},
+		{ResourceID: "com.shop:id/mfaTotp"},
+		{ResourceID: "com.shop:id/bankHotpInput"},
+		{ResourceID: "com.shop:id/totp6"},
+		{ResourceID: "com.shop:id/totp1"},
+		{ResourceID: "com.shop:id/otp6"},
+		{ResourceID: "com.shop:id/hotp"},
+		{ResourceID: "com.shop:id/hotpcode"},
+		{ResourceID: "com.shop:id/hotpinput"},
+		{ResourceID: "com.shop:id/hotpfield"},
+		{ResourceID: "com.shop:id/mfaotp"},
 		{Name: "Enter PIN"},
 		{Name: "PIN码"},
 		{Name: "CVV"},
@@ -32,8 +46,17 @@ func TestPasteElementSensitiveIdentifierBoundaries(t *testing.T) {
 	plain := []screenElement{
 		{Name: "Hotpot"},
 		{Name: "Footpath"},
+		{Name: "Hotplate"},
+		{Name: "Hotpants"},
+		{Name: "Hotplug"},
+		{Name: "Autopot"},
+		{Name: "Desktop"},
+		{Name: "Laptop"},
+		{Name: "PhotoPicker"},
+		{Name: "SlotPicker"},
 		{Placeholder: "Search hotpot restaurants"},
 		{ResourceID: "com.shop:id/slotPicker"},
+		{ResourceID: "com.shop:id/photopicker"},
 		{ResourceID: "com.shop:id/description_edit"},
 		{Name: "Spinner"},
 		{Name: "Shopping cart"},
@@ -66,8 +89,8 @@ func TestInferRequiresForegroundCamelCaseFaceUnlock(t *testing.T) {
 // snake_case, camelCase, upper case, digit suffixes and CJK adjacency.
 func TestPropertyPasteSensitiveClassification(t *testing.T) {
 	checked := 0
-	sensitiveWords := []string{"pin", "pwd", "cvv", "cvc", "secret", "otp"}
-	plainWords := []string{"hotpot", "footpath", "hotplate", "slotpicker", "spinner", "shopping", "description", "surface"}
+	sensitiveWords := []string{"pin", "pwd", "cvv", "cvc", "secret", "otp", "totp", "hotp"}
+	plainWords := []string{"hotpot", "footpath", "hotplate", "slotpicker", "photopicker", "autopot", "desktop", "laptop", "hotpants", "spinner", "shopping", "description", "surface"}
 	prefixes := []string{"", "et", "edit", "input", "login", "app", "field"}
 	for seed := 0; seed < propertySeeds; seed++ {
 		r := propRNG(seed)
@@ -78,13 +101,17 @@ func TestPropertyPasteSensitiveClassification(t *testing.T) {
 		forms := []string{
 			prefix + "_" + word + "_input",
 			prefix + titleWord + "Field",
+			prefix + titleWord + "6",
 			upperWord + "Edit",
 			word + "码",
 			"输入" + word,
 			word + "2",
 		}
-		if word == "otp" {
-			forms = append(forms, "otpcode", "otpinput", "otpfield")
+		if word == "otp" || word == "totp" || word == "hotp" {
+			forms = append(forms,
+				word+"code", word+"input", word+"field",
+				"mfa"+word, "bank"+titleWord+"Code",
+			)
 		}
 		for _, form := range forms {
 			el := screenElement{ResourceID: "com.shop:id/" + form}
@@ -95,7 +122,7 @@ func TestPropertyPasteSensitiveClassification(t *testing.T) {
 		}
 		plain := plainWords[r.IntN(len(plainWords))]
 		plainTitle := strings.ToUpper(plain[:1]) + plain[1:]
-		for _, form := range []string{plain, plainTitle, "et" + plainTitle, "Search " + plain + " restaurants"} {
+		for _, form := range []string{plain, plainTitle, "et" + plainTitle, "my" + plain, "Search " + plain + " restaurants"} {
 			el := screenElement{Name: form}
 			if pasteElementSensitive(el) {
 				t.Fatalf("seed %d: plain form %q falsely treated as sensitive", seed, form)
@@ -117,7 +144,33 @@ func TestPropertyPasteSensitiveClassification(t *testing.T) {
 			checked++
 		}
 	}
-	if checked < propertySeeds*12 {
-		t.Fatalf("anti-vacuity gate: checked=%d, want >= %d", checked, propertySeeds*12)
+	if checked < propertySeeds*16 {
+		t.Fatalf("anti-vacuity gate: checked=%d, want >= %d", checked, propertySeeds*16)
+	}
+}
+
+func TestPasteElementSensitiveOTPFieldTokenBoundaries(t *testing.T) {
+	sensitive := []string{
+		"totp", "totp_code", "et_totp", "hotp_input", "mfaTotp", "bankHotpInput",
+		"totp6", "totp1", "otp6", "otp1", "mfaotp", "bank_otp", "mfaTOTP",
+		"hotp", "hotpcode", "hotpinput", "hotpfield", "HOTPCode", "TOTPInput", "OTP6",
+		"totp验证", "输入totp", "totpCode", "hotpCode", "hotp_token", "hotp6",
+	}
+	for _, id := range sensitive {
+		el := screenElement{ResourceID: "com.bank:id/" + id}
+		if !pasteElementSensitive(el) {
+			t.Errorf("OTP-like field not detected: %q", id)
+		}
+	}
+	plain := []string{
+		"hotpot", "Hotpot", "hotpot_search", "slotpicker", "slotPicker", "photopicker",
+		"PhotoPicker", "autopot", "desktop", "laptop", "hotplate", "hotpants",
+		"hotplug", "hotpress", "hotpoint", "spinner", "shopping",
+	}
+	for _, id := range plain {
+		el := screenElement{ResourceID: "com.shop:id/" + id}
+		if pasteElementSensitive(el) {
+			t.Errorf("plain field falsely treated as sensitive: %q", id)
+		}
 	}
 }

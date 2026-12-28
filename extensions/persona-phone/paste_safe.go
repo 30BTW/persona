@@ -82,7 +82,42 @@ func pasteElementSensitive(el screenElement) bool {
 			return true
 		}
 	}
-	return containsIdentifierPrefix(raw, "otp")
+	return forEachIdentifierToken(raw, isOTPFieldToken)
+}
+
+// otpFieldSuffixes are the identifier suffixes that, after "hotp", still name
+// an OTP field ("hotpcode", "hotpinput") without matching ordinary words such
+// as "hotpot", "hotplate" or "hotpants".
+var otpFieldSuffixes = []string{
+	"code", "input", "field", "edit", "text", "box", "view", "widget",
+	"token", "secret", "key", "pin", "auth", "login", "form", "entry",
+	"cell", "digit", "number", "num", "value", "verify", "verification",
+	"seed", "id", "ui", "layout",
+}
+
+// isOTPFieldToken reports whether a lowercased identifier token names a
+// one-time-password field: otp/totp/hotp themselves, tokens starting with otp
+// or totp, tokens ending with otp, and hotp-prefixed field identifiers such as
+// hotpcode or hotpinput.
+func isOTPFieldToken(token string) bool {
+	if token == "" {
+		return false
+	}
+	if strings.HasSuffix(token, "otp") {
+		return true
+	}
+	if strings.HasPrefix(token, "otp") || strings.HasPrefix(token, "totp") {
+		return true
+	}
+	if strings.HasPrefix(token, "hotp") {
+		rest := token[len("hotp"):]
+		for _, suffix := range otpFieldSuffixes {
+			if strings.HasPrefix(rest, suffix) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // pasteTargetElement resolves the paste target. An explicit ref must exist in
