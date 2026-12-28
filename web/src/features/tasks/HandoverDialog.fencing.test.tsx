@@ -61,7 +61,7 @@ const mocks = vi.hoisted(() => ({
   updateTodo: vi.fn(async () => ({})),
   askPersonaOf: vi.fn(async () => ({ sent: Promise.resolve(true) })),
   currentOwnerGetter: (() => "") as () => string,
-  currentScopeGenGetter: () => 0,
+  currentScopeGenGetter: (() => 0) as () => number,
 }));
 
 vi.mock("../../lib/api", async (orig) => {
