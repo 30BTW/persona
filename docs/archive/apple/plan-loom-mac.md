@@ -1,5 +1,7 @@
 # Plan: a native Mac app written in Loom (#23942)
 
+**Historical record, not a maintained product plan.** By user decision (#45641), the Loom-based native Mac client (`apple/Mac/`) was removed; the Electron desktop app (`desktop/`, [desktop.md](../../desktop/desktop.md)) is the sole Mac desktop client, alongside the standalone [Persona Link](../../operations/link.md) node connector.
+
 A native macOS client for Persona whose screens are written in [Loom](https://github.com/TelegramMessenger/Loom), a
 declarative UI language rendered with Core Animation and Metal. It sits next to the Electron shell in `desktop/`, which
 stays as it is; the earlier native Mac app was retired in #6770, and this one is built so it does not drift the way that
