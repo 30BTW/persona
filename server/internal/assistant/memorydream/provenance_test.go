@@ -346,6 +346,32 @@ func TestMemoryDreamStripsEchoedFrontmatterFromModelBody(t *testing.T) {
 	}
 }
 
+func TestMemoryDreamKeepsLeadingDelimiterWhenNoteHasNoFrontmatter(t *testing.T) {
+	literal := "---\n- Prefer tea.\n---\n- Prefer coffee."
+	plain := "- Plain rule.\n"
+	for name, tc := range map[string]struct {
+		noteRaw  *string
+		body     string
+		brandNew bool
+	}{
+		"new note":   {noteRaw: nil, body: "", brandNew: true},
+		"plain note": {noteRaw: &plain, body: "- Plain rule."},
+	} {
+		st, _ := openDreamProvStore(t)
+		h := &dreamProvHost{
+			page:      Page{History: "h1", Items: []proto.Item{{Seq: 1, Role: "user", Kind: proto.KindText, Text: "Keep my list."}}},
+			noteRaw:   tc.noteRaw,
+			body:      tc.body,
+			brandNew:  tc.brandNew,
+			generated: literal,
+		}
+		PreferencesOn(st, h).Run(t.Context(), "server", "main", "/home/me", "default")
+		if len(h.applied) != 1 || h.applied[0] != literal {
+			t.Fatalf("%s: applied body = %q, want the literal delimiter block kept", name, h.applied)
+		}
+	}
+}
+
 type undoProvHost struct {
 	*fakeHost
 	pStore platform.Store

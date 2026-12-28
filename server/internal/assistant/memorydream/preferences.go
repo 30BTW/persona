@@ -198,8 +198,12 @@ func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant s
 		body, err = p.host.Generate(ctx, string(input))
 	}
 	body = strings.TrimSpace(body)
-	if !p.evidence {
-		body = stripDreamFrontmatter(body)
+	// Only a note that already carries frontmatter has metadata the model could echo. Without one, a leading
+	// delimiter block is literal Markdown content and must be kept.
+	if !p.evidence && snapshot.Note != nil {
+		if open, _, _, _ := splitDreamFrontmatter(*snapshot.Note); open != "" {
+			body = stripDreamFrontmatter(body)
+		}
 	}
 	if err != nil || len(body) > 4000 || strings.ContainsRune(body, 0) {
 		finish(assistantwire.MemoryDreamStateFailed, assistantwire.MemoryDreamReasonModel)
@@ -375,7 +379,8 @@ func splitDreamFrontmatter(raw string) (open, header, closeDelim, body string) {
 
 // stripDreamFrontmatter drops a leading YAML frontmatter block from the model-generated body. The note's frontmatter
 // belongs to the file, so a header echoed back (the prompt shows the current note with its metadata) would otherwise
-// be kept inside the body and duplicate the header on every pass.
+// be kept inside the body and duplicate the header on every pass. Callers only strip when the existing note has
+// frontmatter; a note without one has no header to echo, so its leading delimiter block is literal content.
 func stripDreamFrontmatter(body string) string {
 	if open, _, _, rest := splitDreamFrontmatter(body); open != "" {
 		return strings.TrimSpace(rest)
