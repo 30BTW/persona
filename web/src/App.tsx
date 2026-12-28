@@ -10,6 +10,7 @@ import { PersonalTodosGate, TodosSplitGate } from "./views/TodosSplitGate";
 import { PageBoundary } from "./views/PageBoundary";
 import { PerAssistant } from "./views/PerAssistant";
 import { lazyDialog, OverlayBoundary, useOpened } from "./views/LazyOverlay";
+import { SplitDropZones } from "./views/after-paint";
 import type { RootOverlay } from "./views/shell/root-overlays";
 import { SidePanel } from "./views/shell/overlays/side-panel-chunks";
 import { navigationCrumb } from "./lib/error-hook";
@@ -33,7 +34,7 @@ import { resolveSessionLink, sessionLinkRoute, type SessionLink } from "./lib/se
 import { engineSwitchHome } from "./lib/engine-switch";
 import { askSubagentPanel, followChildSession, splitSubagentLink } from "./lib/subagent-link";
 import { href, inWorkView, navigate, onLinkClick, type Route, routePath, stripExtensionState, useRoute, withSessionView, withWorkView } from "./lib/router";
-import { endSplitDrag, readSplitDragPayload, useActiveSplitDrag } from "./lib/split-drag";
+import { useActiveSplitDrag } from "./lib/split-drag";
 import { agentChatKey, noteChatShown, personaChatKey } from "./lib/recent-chats";
 import { ago, sessionTitle, shortPath } from "./lib/format";
 import type { Session } from "./lib/types";
@@ -1206,76 +1207,14 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
 function SingleChatSplitDropDock({ mid, sid }: { mid: string; sid: string }) {
   const drag = useActiveSplitDrag();
   const listed = useStore((s) => routeSessionStatus(s, { mid, sid }) > 0);
-  const [zone, setZone] = useState<"right" | "bottom" | null>(null);
-
-  useEffect(() => {
-    if (!drag) setZone(null);
-  }, [drag]);
 
   if (!listed || !drag || drag.kind !== "session" || (drag.mid === mid && drag.sid === sid)) return null;
 
-  const dropTo = (region: "right" | "bottom") => (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const payload = readSplitDragPayload(e.dataTransfer);
-    setZone(null);
-    endSplitDrag();
-    if (!payload || payload.kind !== "session") return;
-    void import("./lib/split-stage")
-      .then((m) => {
-        m.splitWithTwoSessions({ mid, sid }, { mid: payload.mid, sid: payload.sid }, region);
-        navigate({ name: "split" });
-      })
-      .catch(() => {
-        navigate({ name: "split" });
-      });
-  };
-
-  return (
-    <div data-chat-split-drop-dock className="pointer-events-none absolute inset-0 z-30">
-      <div
-        data-chat-split-drop="right"
-        onDragOver={(e) => {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "move";
-          setZone("right");
-        }}
-        onDragLeave={() => setZone((z) => (z === "right" ? null : z))}
-        onDrop={dropTo("right")}
-        className={cx(
-          "pointer-events-auto absolute inset-y-3 right-3 flex items-center justify-center rounded-card border-2 border-dashed transition-all",
-          zone === "right"
-            ? "w-1/2 border-accent-ink bg-ai-tint backdrop-blur-sm"
-            : "w-32 border-accent-ink/60 bg-surface/90 backdrop-blur-sm",
-        )}
-      >
-        <span className="rounded-control border border-line bg-surface px-2.5 py-1 text-center text-xs font-medium text-ink shadow-card">
-          {t("app.split_drop_right")}
-        </span>
-      </div>
-      <div
-        data-chat-split-drop="bottom"
-        onDragOver={(e) => {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "move";
-          setZone("bottom");
-        }}
-        onDragLeave={() => setZone((z) => (z === "bottom" ? null : z))}
-        onDrop={dropTo("bottom")}
-        className={cx(
-          "pointer-events-auto absolute bottom-3 left-3 flex items-center justify-center rounded-card border-2 border-dashed transition-all",
-          zone === "bottom"
-            ? "right-3 h-1/2 border-accent-ink bg-ai-tint backdrop-blur-sm"
-            : "right-40 h-24 border-accent-ink/60 bg-surface/90 backdrop-blur-sm",
-        )}
-      >
-        <span className="rounded-control border border-line bg-surface px-2.5 py-1 text-center text-xs font-medium text-ink shadow-card">
-          {t("app.split_drop_bottom")}
-        </span>
-      </div>
-    </div>
-  );
+  // mounted for the drag only: its zone highlight goes with it when the drag ends
+  return <SplitDropZones mid={mid} sid={sid} onClose={noDock} />;
 }
+
+const noDock = () => {};
 
 // The hub was never reached (offline, or it is down): an empty state that says so and tries again on a tap, instead of
 // every page loading forever. The socket keeps retrying on its own as well; once in, the page comes back by itself.
