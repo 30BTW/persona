@@ -131,11 +131,18 @@ func hasRequiredReadonlyFlags(rest, required []string) bool {
 		flagsBeforeDoubleDash = append(flagsBeforeDoubleDash, arg)
 	}
 	for _, req := range required {
+		neg := negatedLongFlag(req)
 		found := false
 		for _, arg := range flagsBeforeDoubleDash {
-			if arg == req || arg == req+"=true" || arg == req+"=1" {
+			switch {
+			case arg == req || arg == req+"=true" || arg == req+"=1":
 				found = true
-				break
+			case strings.HasPrefix(arg, req+"="):
+				// Reject any non-truthy override such as --skip-exec=false, =0, or empty value.
+				return false
+			case neg != "" && (arg == neg || strings.HasPrefix(arg, neg+"=")):
+				// Reject negated or counter-flag forms such as --no-skip-exec or --state for --no-state.
+				return false
 			}
 		}
 		if !found {
@@ -143,6 +150,16 @@ func hasRequiredReadonlyFlags(rest, required []string) bool {
 		}
 	}
 	return true
+}
+
+func negatedLongFlag(req string) string {
+	if rest, ok := strings.CutPrefix(req, "--no-"); ok && rest != "" {
+		return "--" + rest
+	}
+	if rest, ok := strings.CutPrefix(req, "--"); ok && rest != "" {
+		return "--no-" + rest
+	}
+	return ""
 }
 
 func dispatchReadonlyWriteFlag(arg string, rest []string) bool {
