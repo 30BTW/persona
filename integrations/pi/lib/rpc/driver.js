@@ -848,9 +848,10 @@ export function createPiCompanion(config = {}, deps = {}) {
         onEvent: (typeOrEvent, maybeEvent) => handleClientEvent(
           state.id,
           (maybeEvent && typeof maybeEvent === 'object') ? maybeEvent : typeOrEvent,
+          state,
         ),
-        onUiRequest: (request) => handleUiRequest(state.id, request),
-        onExit: (info) => handleExit(state.id, info),
+        onUiRequest: (request) => handleUiRequest(state.id, request, { state }),
+        onExit: (info) => handleExit(state.id, info, state),
         requestTimeoutMs: config.requestTimeoutMs ?? 30_000,
         log,
       })
@@ -1448,8 +1449,10 @@ export function createPiCompanion(config = {}, deps = {}) {
         revokeEpochCredentials(row.id, epoch)
         removeTokenFile(tokenFilePath)
       }
-      live.delete(row.id)
-      try { rt.assistantPid?.(row.id, 0) } catch {}
+      if (!live.has(row.id) || (state && live.get(row.id) === state)) {
+        live.delete(row.id)
+        try { rt.assistantPid?.(row.id, 0) } catch {}
+      }
       throw err instanceof RpcError ? err : new RpcError(`session recovery failed: ${err?.message || err}`, 'start_failed')
     } finally {
       if (worker) releaseWorker(worker)
@@ -3243,8 +3246,9 @@ export function createPiCompanion(config = {}, deps = {}) {
   ])
 
   async function handleUiRequest(id, request = {}, ctx = {}) {
-    const state = live.get(id)
-    if (!state || !request?.id) return null
+    const current = live.get(id)
+    const state = ctx?.state ?? current
+    if (!state || current !== state || state.closed || !request?.id) return null
     if (state.ui.has(request.id)) return state.ui.get(request.id)
     const rawMethod = String(request.method || request.kind || 'confirm')
     const methodKey = rawMethod.toLowerCase().replace(/[-\s]/g, '_')
@@ -3292,10 +3296,12 @@ export function createPiCompanion(config = {}, deps = {}) {
         response = { dismiss: true, unavailable: true }
       }
       const payload = mapUiResponse(responseMethod, response)
-      try {
-        await state.client?.respondUi?.(request.id, payload)
-      } catch (err) {
-        log(`pi-companion: respondUi failed: ${err?.message || err}`)
+      if (!state.closed && !state.retired && live.get(id) === state) {
+        try {
+          await state.client?.respondUi?.(request.id, payload)
+        } catch (err) {
+          log(`pi-companion: respondUi failed: ${err?.message || err}`)
+        }
       }
       return payload
     })()
@@ -3303,8 +3309,24 @@ export function createPiCompanion(config = {}, deps = {}) {
     return promise
   }
 
-  function handleExit(id, info = {}) {
-    const state = live.get(id)
+  function handleExit(id, info = {}, expectedState = null) {
+    const current = live.get(id)
+    if (expectedState && current !== expectedState) {
+      // Stale generation exited after a replacement took over (or after
+      // retirement): tear down only the exiting generation's own resources and
+      // never mutate or discard the replacement live slot.
+      expectedState.running = false
+      if (expectedState.client) expectedState.client.running = false
+      if (expectedState.worker && pool) {
+        pool.discard(expectedState.worker).catch((err) => {
+          log(`pi-companion: stale worker discard after exit failed for ${id}: ${err?.message || err}`)
+        })
+      }
+      revokeEpochCredentials(id, expectedState.epoch)
+      removeTokenFile(expectedState.tokenFile)
+      return
+    }
+    const state = current
     // A process death settles any in-flight compaction as failed.
     settleCompactionFailed(id, 'process_exited')
     if (!state) return
@@ -3330,10 +3352,15 @@ export function createPiCompanion(config = {}, deps = {}) {
     removeTokenFile(state.tokenFile)
   }
 
-  function handleClientEvent(id, event) {
+  function handleClientEvent(id, event, expectedState = null) {
+    if (!event || typeof event.type !== 'string') return
+    if (event.type === 'exit' || event.type === 'process_exit') {
+      handleExit(id, event, expectedState)
+      return
+    }
     const state = live.get(id)
     if (!state || state.closed) return
-    if (!event || typeof event.type !== 'string') return
+    if (expectedState && state !== expectedState) return
 
     switch (event.type) {
       case 'agent_start':
@@ -3367,11 +3394,7 @@ export function createPiCompanion(config = {}, deps = {}) {
         break
       }
       case 'extension_ui_request':
-        void handleUiRequest(id, event)
-        return
-      case 'exit':
-      case 'process_exit':
-        handleExit(id, event)
+        void handleUiRequest(id, event, expectedState ? { state: expectedState } : undefined)
         return
       default:
         break
