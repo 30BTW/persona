@@ -99,9 +99,10 @@ type Record[R any] interface {
 }
 
 // EnqueueNoted puts a message last in the receiver's queue together with the note its feature makes of it in record.
-// note returns the entries with that note and the message; false when they say that it is not to go. Both are saved
-// together, and when that fails both are as before.
-func EnqueueNoted[M, R any](ctx context.Context, r Receiver[M], record Record[R], note func(entries map[string]R) (map[string]R, M, bool)) (bool, error) {
+// note sees the record and the queue under the lock and returns the entries to save, the message and whether it goes
+// into the queue. enqueue false saves only the note (a retirement with no retry). false ok says the note is not to be
+// made at all. Both the note and the queue are saved together, and when that fails both are as before.
+func EnqueueNoted[M, R any](ctx context.Context, r Receiver[M], record Record[R], note func(entries map[string]R, queue []M) (map[string]R, M, bool, bool)) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	b := r.book
@@ -109,12 +110,14 @@ func EnqueueNoted[M, R any](ctx context.Context, r Receiver[M], record Record[R]
 		return false, ErrUnreadable
 	}
 	entries, queue := record.Entries(), b.Queue()
-	noted, msg, ok := note(maps.Clone(entries))
+	noted, msg, enqueue, ok := note(maps.Clone(entries), queue)
 	if !ok {
 		return false, nil
 	}
 	record.SetEntries(noted)
-	b.SetQueue(append(slices.Clone(queue), b.Queued(msg, len(queue)+1)))
+	if enqueue {
+		b.SetQueue(append(slices.Clone(queue), b.Queued(msg, len(queue)+1)))
+	}
 	if err := b.Save(); err != nil {
 		record.SetEntries(entries)
 		b.SetQueue(queue)

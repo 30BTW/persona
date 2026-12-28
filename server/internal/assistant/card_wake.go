@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/missingreply"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -18,7 +19,6 @@ import (
 )
 
 const (
-	cardWakeKeep               = 24 * time.Hour
 	cardWakeTitleQuestionRunes = 120
 )
 
@@ -91,35 +91,33 @@ func (s *Service) cardWakesForRelay(to, delivery string, msg relayMsg) map[strin
 	}
 	return wakes
 }
+
+// cardWakeOutbox is the card-wake record (relayState.CardWakes) saved with the relay queues.
+func (s *Service) cardWakeOutbox() relay.Outbox[relayMsg, cardWake] {
+	return relayOutbox(s, func(st *relayState) *map[string]cardWake { return &st.CardWakes })
+}
+
 func (s *Service) keepCardWakes(ctx context.Context, wakes map[string]cardWake) error {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.relayLocked(ctx) {
-		return errors.New("the card wake could not be read")
-	}
-	if b.st.CardWakes == nil {
-		b.st.CardWakes = make(map[string]cardWake)
-	}
-	var added []string
-	for id, wake := range wakes {
-		if _, exists := b.st.CardWakes[id]; !exists {
+	err := s.cardWakeOutbox().Register(ctx, func(entries map[string]cardWake) bool {
+		changed := false
+		for id, wake := range wakes {
+			if _, exists := entries[id]; exists {
+				continue
+			}
 			// The route can be released between the send's admission and wake registration.
 			if !wake.Msg.Owner {
 				if _, pending := s.pendingStandalonePermission(wake.To, wake.Msg, time.Now()); !pending {
 					wake = wake.retired()
 				}
 			}
-			b.st.CardWakes[id] = wake
-			added = append(added, id)
+			entries[id] = wake
+			changed = true
 		}
-	}
-	if len(added) == 0 {
-		return nil
-	}
-	if err := s.saveRelayLocked(); err != nil {
-		for _, id := range added {
-			delete(b.st.CardWakes, id)
+		return changed
+	})
+	if err != nil {
+		if errors.Is(err, relay.ErrUnreadable) {
+			return errors.New("the card wake could not be read")
 		}
 		return err
 	}
@@ -137,45 +135,33 @@ func (s *Service) queuedRoutedWake(ctx context.Context, to string, params map[st
 	if id == "" {
 		return nil, nil
 	}
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.relayLocked(ctx) {
+	var out *routedWake
+	ready := s.cardWakeOutbox().Read(ctx, func(_ map[string][]relayMsg, entries map[string]cardWake) {
+		w := entries[id]
+		if w.To != to || w.Msg.Card == "" || w.Msg.Owner {
+			return
+		}
+		out = &routedWake{To: to, Card: w.Msg.Card, At: w.Msg.At, Routed: w.Msg.CardRouted}
+	})
+	if !ready {
 		return nil, errors.New("the card wake could not be read")
 	}
-	w := b.st.CardWakes[id]
-	if w.To != to || w.Msg.Card == "" || w.Msg.Owner {
-		return nil, nil
-	}
-	return &routedWake{To: to, Card: w.Msg.Card, At: w.Msg.At, Routed: w.Msg.CardRouted}, nil
+	return out, nil
 }
 
 // retireRoutedCardWakes completes only wakes for the route occurrence the reviewer just released.
 func (s *Service) retireRoutedCardWakes(ctx context.Context, to, card string, route askRoute) {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.relayLocked(ctx) {
-		return
-	}
-	changed := false
-	for id, wake := range b.st.CardWakes {
-		msg := wake.Msg
-		if wake.Done || msg.Owner || wake.To != to || msg.Card != card {
-			continue
+	s.cardWakeOutbox().Settle(ctx, func(entries map[string]cardWake) bool {
+		changed := false
+		for id, wake := range entries {
+			wantAt := cardpolicy.RoutedWakeAt(wake.Msg.CardRouted, route.routedAt, route.held)
+			if cardpolicy.RoutedWakeRetires(wake.Done, wake.Msg.Owner, wake.To, wake.Msg.Card, wake.Msg.At, to, card, wantAt) {
+				entries[id] = wake.retired()
+				changed = true
+			}
 		}
-		at := route.routedAt
-		if msg.CardRouted {
-			at = route.held
-		}
-		if msg.At.Equal(at) {
-			b.st.CardWakes[id] = wake.retired()
-			changed = true
-		}
-	}
-	if changed {
-		s.saveRelayBestEffortLocked()
-	}
+		return changed
+	})
 }
 func usableChatTitle(c proto.Session) string {
 	t := strings.TrimSpace(transcript.Title(c.Title))
@@ -256,19 +242,18 @@ func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess pro
 	// A fast retry can itself settle while the first reconciliation is
 	b.cardWakeActions.acquire(to)
 	defer b.cardWakeActions.release(to)
-	b.mu.Lock()
-	if !s.relayLocked(ctx) || len(b.st.CardWakes) == 0 || len(b.st.Queue[to]) > 0 || recipient != to && len(b.st.Queue[recipient]) > 0 {
-		b.mu.Unlock()
-		return
-	}
-	wakes := make(map[string]cardWake)
-	for id, wake := range b.st.CardWakes {
-		if !wake.Done && wake.To == to && time.Since(wake.Msg.At) < cardWakeKeep {
-			wakes[id] = wake
+	wakes := map[string]cardWake{}
+	ready := s.cardWakeOutbox().Read(ctx, func(queues map[string][]relayMsg, entries map[string]cardWake) {
+		if len(entries) == 0 || len(queues[to]) > 0 || recipient != to && len(queues[recipient]) > 0 {
+			return
 		}
-	}
-	b.mu.Unlock()
-	if len(wakes) == 0 {
+		for id, wake := range entries {
+			if cardpolicy.WakeRecoverable(wake.Done, wake.To, to, wake.Msg.At, time.Now()) {
+				wakes[id] = wake
+			}
+		}
+	})
+	if !ready || len(wakes) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, relayCheckWait)
@@ -335,38 +320,29 @@ func (s *Service) recoverCardWakes(ctx context.Context, machine string, sess pro
 	}
 }
 
-// finishCardWake makes the retry and retirement of the original input one
+// finishCardWake makes the retry and retirement of the original input one save: the wake is retired and, when a retry
+// is given and not already queued, it enters the same queue. Both are saved together and put back when the save fails.
 func (s *Service) finishCardWake(ctx context.Context, id string, wake cardWake, retry *relayMsg) bool {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.relayLocked(ctx) || b.st.CardWakes[id] != wake {
-		return false
-	}
-	old := b.st.Queue[wake.To]
-	if retry != nil {
-		_, started := b.st.CardWakes[retry.OnceID]
-		if started || slices.ContainsFunc(old, func(m relayMsg) bool { return m.OnceID == retry.OnceID }) {
-			retry = nil // another digest already queued the retry for this rung
+	now := time.Now().UTC()
+	r := relay.NewReceiver(&s.relays.mu, relayReceiver{s: s, to: wake.To, now: now})
+	record := s.cardWakeOutbox().Record()
+	admitted, err := relay.EnqueueNoted(ctx, r, record, func(entries map[string]cardWake, queue []relayMsg) (map[string]cardWake, relayMsg, bool, bool) {
+		if entries[id] != wake {
+			return nil, relayMsg{}, false, false
 		}
-	}
-	if retry != nil {
-		retry.QueuedAt, retry.Depth = time.Now().UTC(), len(old)+1
-		b.st.Queue[wake.To] = append(slices.Clone(old), *retry)
-	}
-	b.st.CardWakes[id] = wake.retired()
-	if err := s.saveRelayLocked(); err != nil {
-		b.st.CardWakes[id] = wake
+		next := entries
+		var msg relayMsg
+		enqueue := false
 		if retry != nil {
-			if len(old) == 0 {
-				delete(b.st.Queue, wake.To)
-			} else {
-				b.st.Queue[wake.To] = old
+			if _, started := entries[retry.OnceID]; !started && !slices.ContainsFunc(queue, func(m relayMsg) bool { return m.OnceID == retry.OnceID }) {
+				msg = *retry
+				enqueue = true
 			}
 		}
-		return false
-	}
-	return true
+		next[id] = wake.retired()
+		return next, msg, enqueue, true
+	})
+	return admitted && err == nil
 }
 func (s *Service) escalateCardWake(ctx context.Context, machine string, wake cardWake) bool {
 	return s.escalateCardWakeWithContext(ctx, machine, proto.Session{}, wake, turnread.CardAnswerNoReply)
