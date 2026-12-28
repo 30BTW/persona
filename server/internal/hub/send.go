@@ -368,7 +368,7 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 		}
 		asSent = clientop.KeepableMessage(r.Context(), p, personSent(r.Context()))
 		sendCtx := r.Context()
-		if !h.isMember() && !strict && !answerOnly(r) && !indirect && personSent(sendCtx) && !legacyAppOwner(sendCtx) && clientMsgID != "" {
+		if !h.peerComponent().IsMember() && !strict && !answerOnly(r) && !indirect && personSent(sendCtx) && !legacyAppOwner(sendCtx) && clientMsgID != "" {
 			if caller := devicewire.CallerOf(sendCtx); caller.Kind == devicewire.CallerKindDevice &&
 				caller.OwnerSubject != "" && caller.CredentialID != "" && caller.BindingRevision >= 1 && caller.AdmissionID != "" {
 				if shareTurnTok := h.sharing().MintDelegationTurn(db.Send(sendCtx), expectedOwner, m.cfg.ID, sid, clientMsgID, caller); shareTurnTok != "" {

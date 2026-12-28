@@ -240,11 +240,11 @@ type Hub struct {
 
 	apiMux *http.ServeMux // the API's routes: the one a request goes to decides what an extension's token may do
 
-	mesh        meshState        // the other hubs of the mesh group (mesh.go)
-	tunnel      linkTunnelState  // raw-TLS Persona Link tunnels over the mesh (peer_tunnel.go)
-	peerFed     *federation.Peer // converged peer dial/link/pair/tunnel/auth core (hub/federation)
-	peerFedOnce sync.Once        // guards one-time federation component construction
-	fleet       fleet            // guards machines and byID (machines.go)
+	mesh        meshState              // the other hubs of the mesh group (mesh.go)
+	tunnel      federation.TunnelState // raw-TLS Persona Link tunnels over the mesh (peer_tunnel.go)
+	peerFed     *federation.Peer       // converged peer dial/link/pair/tunnel/auth core (hub/federation)
+	peerFedOnce sync.Once              // guards one-time federation component construction
+	fleet       fleet                  // guards machines and byID (machines.go)
 	// historyReads are the history rows an extension's or scoped token was given lately, which it may read though
 	// the live list does not have them (sessions_history.go).
 	historyReads sessioncache.HistoryReads
@@ -559,7 +559,7 @@ func (h *Hub) broadcastMachines() {
 	h.machineEventsMu.Lock()
 	h.broadcast(proto.NewMachinesEvent(h.machineList()))
 	h.machineEventsMu.Unlock()
-	h.meshTouch() // a member's record says which of its computers the center can reach through it
+	h.peerComponent().MeshTouch() // a member's record says which of its computers the center can reach through it
 	h.assistantUpdated()
 }
 

@@ -103,7 +103,7 @@ func TestHubRelayedBodyOutlivesTheAnswer(t *testing.T) {
 	// The center's side of the mesh: the handler the peer server serves the streams other hubs open with (peer_http.go).
 	peerHeld := httptest.NewServer(testkit.HoldBodyEnd(http.HandlerFunc(center.h.servePeerHTTP)))
 	t.Cleanup(peerHeld.Close)
-	fromMember := map[string]string{hdrPeerTTL: strconv.Itoa(meshTTL), hdrPeerSource: "lan 127.0.0.1 tls"}
+	fromMember := map[string]string{hdrPeerTTL: strconv.Itoa(federation.MeshTTL), hdrPeerSource: "lan 127.0.0.1 tls"}
 	client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 	t.Cleanup(client.CloseIdleConnections)
 

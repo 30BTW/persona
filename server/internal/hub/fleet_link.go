@@ -166,7 +166,7 @@ func init() {
 		}
 		if !h.cardAllowed(c.managerID(), p.Interaction) { // its machine moved meanwhile (dropCard)
 			h.dropCard(c.managerID(), p.Interaction.ID)
-		} else if h.isMember() && p.Interaction.Kind == proto.IxQuestion && p.Interaction.ToolName == assistantwire.ArtifactToolName {
+		} else if h.peerComponent().IsMember() && p.Interaction.Kind == proto.IxQuestion && p.Interaction.ToolName == assistantwire.ArtifactToolName {
 			h.relayMemberArtifactCardRaise(c.managerID(), p.Interaction)
 		}
 	})
@@ -214,7 +214,7 @@ func init() {
 			h.broadcastInteractionResolved(ix, event)
 		}
 		if exists && current.Kind == proto.IxQuestion && current.ToolName == assistantwire.ArtifactToolName {
-			if h.isMember() {
+			if h.peerComponent().IsMember() {
 				h.relayMemberArtifactCardResolve(c.managerID(), id, p.CreatedAt)
 			} else {
 				h.cancelPendingArtifactStateByInteraction(c.managerID(), id)

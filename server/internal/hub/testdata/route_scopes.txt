@@ -844,9 +844,9 @@ agents.read          GET /api/v1/ws
 -                    GET {bus.Path}
 -                    GET {devicewire.DevelopmentPackagesPath}/{commit}/{version}/{file}
 -                    GET {devicewire.RelayPath}
+-                    GET {federation.PeerPath}
 -                    GET {link.Path}
 -                    GET {link.StreamPath}
--                    GET {peerPath}
 -                    PATCH /api/v1/agent-shares/{share_id}
 -                    PATCH /api/v1/artifacts/{id}
 -                    PATCH /api/v1/assistant
@@ -1534,7 +1534,7 @@ todos.write          POST /api/v1/todos/{id}/workspace-naming/preview
 -                    POST {base}/oauth
 -                    POST {base}/resume
 -                    POST {bus.JoinPath}
--                    POST {peerPairPath}
+-                    POST {federation.PeerPairPath}
 -                    PUT /api/v1/admin/artifacts/pause
 -                    PUT /api/v1/admin/devices/{credential_id}/owner
 -                    PUT /api/v1/admin/extensions/{id}/enabled

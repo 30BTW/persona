@@ -614,7 +614,7 @@ func doArtifactNodeReq(t *testing.T, n *artifactMeshNode, host, method, path, to
 }
 
 func (n *artifactMeshNode) stop() {
-	n.h.stopPeerLinks()
+	n.h.peerComponent().StopPeerLinks()
 	n.cancel()
 	n.srv.CloseClientConnections()
 	n.srv.Close()

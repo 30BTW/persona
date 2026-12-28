@@ -634,7 +634,7 @@ func (h *Hub) linkEndpoints() link.Message {
 			msg.Endpoints = append(msg.Endpoints, link.Endpoint{URL: e.URL, Kind: e.Kind})
 		}
 	}
-	if tunnelURL := h.linkTunnelURL(); tunnelURL != "" && h.peerComponent().HasMeshMembers() {
+	if tunnelURL := h.peerComponent().LinkTunnelURL(); tunnelURL != "" && h.peerComponent().HasMeshMembers() {
 		if !slices.ContainsFunc(msg.Endpoints, func(e link.Endpoint) bool { return e.URL == tunnelURL }) {
 			msg.Endpoints = append(msg.Endpoints, link.Endpoint{URL: tunnelURL, Kind: "name"})
 		}
