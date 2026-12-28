@@ -432,7 +432,9 @@ func (h *Hub) tokenDeps() httpauth.TokenDeps {
 		DefaultName: func(kind, machine string) string {
 			name := map[string]string{"phone": "iPhone", "watch": "Apple Watch"}[kind]
 			if kind == "link" {
-				name = h.knownEntry(machine).Name + " 的 Persona Link"
+				if mc := h.knownEntry(machine); mc != nil {
+					name = mc.Name + " 的 Persona Link"
+				}
 			}
 			if name == "" {
 				name = "设备"
