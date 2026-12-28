@@ -14,6 +14,7 @@ import { PhoneStyle } from '../design/PhoneStyle';
 import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { ArrayDataSource } from '../models/ArrayDataSource';
 import { ClientModel } from '../models/ClientModel';
 import { segment } from '../models/HubRepository';
 import { toastCenter } from '../models/ToastCenter';
@@ -49,12 +50,30 @@ export struct ArchivedConversationsSheet {
   private mounted: boolean = false;
   private agentsRevision: number = 0;
   private unarchiveSeqByRow: Map<string, number> = new Map<string, number>();
+  private archivedRowsDataSource: ArrayDataSource<ResourceRow> = new ArrayDataSource<ResourceRow>();
+  private archivedAgentsDataSource: ArrayDataSource<ResourceRow> = new ArrayDataSource<ResourceRow>();
 
   @Computed get isCompact(): boolean { return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth); }
+
+  private archivedRowKey(row: ResourceRow): string {
+    return row.key() + ':' + Wire.text(row.data(), 'updated_at');
+  }
+
+  @Monitor('archivedRows')
+  private syncArchivedRowsSource(): void {
+    this.archivedRowsDataSource.replaceAll(this.archivedRows, (row: ResourceRow) => this.archivedRowKey(row));
+  }
+
+  @Monitor('filteredAgents')
+  private syncArchivedAgentsSource(): void {
+    this.archivedAgentsDataSource.replaceAll(this.filteredAgents, (row: ResourceRow) => this.archivedRowKey(row));
+  }
 
   aboutToAppear(): void {
     this.mounted = true;
     this.tab = this.initialTab;
+    this.syncArchivedRowsSource();
+    this.syncArchivedAgentsSource();
     if (this.tab === 'agents') {
       void this.loadArchivedAgents();
     }
@@ -505,7 +524,7 @@ export struct ArchivedConversationsSheet {
             )
           } else {
             List({ space: Tokens.spaceS }) {
-              ForEach(this.archivedRows, (row: ResourceRow) => {
+              LazyForEach(this.archivedRowsDataSource, (row: ResourceRow) => {
                 ListItem() {
                   Row({ space: Tokens.spaceM }) {
                     Column({ space: Tokens.spaceXxs }) {
@@ -597,8 +616,9 @@ export struct ArchivedConversationsSheet {
                   .bindContextMenu(this.rowContextMenu(row, false), ResponseType.LongPress)
                   .id('archived.row.' + this.rowSessionId(row))
                 }
-              }, (row: ResourceRow) => row.key() + ':' + Wire.text(row.data(), 'updated_at'))
+              }, (row: ResourceRow) => this.archivedRowKey(row))
             }
+            .cachedCount(6)
             .width('100%')
             .layoutWeight(1)
             .scrollBar(BarState.Auto)
@@ -659,7 +679,7 @@ export struct ArchivedConversationsSheet {
             )
           } else {
             List({ space: Tokens.spaceS }) {
-              ForEach(this.filteredAgents, (row: ResourceRow) => {
+              LazyForEach(this.archivedAgentsDataSource, (row: ResourceRow) => {
                 ListItem() {
                   Row({ space: Tokens.spaceM }) {
                     Column({ space: Tokens.spaceXxs }) {
@@ -738,8 +758,9 @@ export struct ArchivedConversationsSheet {
                   .bindContextMenu(this.rowContextMenu(row, true), ResponseType.LongPress)
                   .id('archived.agent.row.' + this.rowSessionId(row))
                 }
-              }, (row: ResourceRow) => row.key() + ':' + Wire.text(row.data(), 'updated_at'))
+              }, (row: ResourceRow) => this.archivedRowKey(row))
             }
+            .cachedCount(6)
             .width('100%')
             .layoutWeight(1)
             .scrollBar(BarState.Auto)

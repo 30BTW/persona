@@ -92,10 +92,10 @@ export struct AudioFileView {
       try { await activePlayer.release(); } catch (_) {}
     }
     if (fd >= 0) {
-      try { fileIo.closeSync(fd); } catch (_) {}
+      try { await fileIo.close(fd); } catch (_) {}
     }
     if (path) {
-      try { fileIo.unlinkSync(path); } catch (_) {}
+      try { await fileIo.unlink(path); } catch (_) {}
     }
   }
 
@@ -133,31 +133,48 @@ export struct AudioFileView {
 
     const dirPath = host.cacheDir + '/audio-preview';
     try {
-      if (!fileIo.accessSync(dirPath)) {
-        fileIo.mkdirSync(dirPath, true);
+      if (!(await fileIo.access(dirPath))) {
+        await fileIo.mkdir(dirPath, true);
       }
     } catch (_) {
-      try { fileIo.mkdirSync(dirPath, true); } catch (_ignored) {}
+      try { await fileIo.mkdir(dirPath, true); } catch (_ignored) {}
     }
+    if (this.disposed || ticket !== this.generation) return;
 
     const filePath = dirPath + '/' + util.generateRandomUUID() + safeAudioExtension(audioName);
     let openedFd = -1;
     let avPlayer: media.AVPlayer | undefined = undefined;
     let committedPlayer: media.AVPlayer | undefined = undefined;
     try {
-      const writeFile = fileIo.openSync(filePath, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
+      const writeFile = await fileIo.open(filePath, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
       try {
-        fileIo.writeSync(writeFile.fd, audioBytes);
+        await fileIo.write(writeFile.fd, audioBytes);
       } finally {
-        fileIo.closeSync(writeFile.fd);
+        try { await fileIo.close(writeFile.fd); } catch (err) {
+          const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+          console.warn('cleanup:audio_write_close', typeof code === 'number' ? code : 0);
+        }
       }
 
-      const readFile = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY);
+      if (this.disposed || ticket !== this.generation) {
+        try { await fileIo.unlink(filePath); } catch (err) {
+          const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+          console.warn('cleanup:audio_stale_unlink', typeof code === 'number' ? code : 0);
+        }
+        return;
+      }
+
+      const readFile = await fileIo.open(filePath, fileIo.OpenMode.READ_ONLY);
       openedFd = readFile.fd;
 
       if (this.disposed || ticket !== this.generation) {
-        try { fileIo.closeSync(openedFd); } catch (_) {}
-        try { fileIo.unlinkSync(filePath); } catch (_) {}
+        const closingFd = openedFd;
+        openedFd = -1;
+        try { await fileIo.close(closingFd); } catch (err) {
+          const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+          console.warn('cleanup:audio_open_close', typeof code === 'number' ? code : 0);
+        }
+        try { await fileIo.unlink(filePath); } catch (_) {}
         return;
       }
 
@@ -165,9 +182,14 @@ export struct AudioFileView {
       avPlayer = boundPlayer;
       if (this.disposed || ticket !== this.generation) {
         avPlayer = undefined;
+        const closingFd = openedFd;
+        openedFd = -1;
         try { await boundPlayer.release(); } catch (_) {}
-        try { fileIo.closeSync(openedFd); } catch (_) {}
-        try { fileIo.unlinkSync(filePath); } catch (_) {}
+        try { await fileIo.close(closingFd); } catch (err) {
+          const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+          console.warn('cleanup:audio_player_close', typeof code === 'number' ? code : 0);
+        }
+        try { await fileIo.unlink(filePath); } catch (_) {}
         return;
       }
 
@@ -229,9 +251,14 @@ export struct AudioFileView {
           try { await avPlayer.release(); } catch (_e0) {}
         }
         if (openedFd >= 0) {
-          try { fileIo.closeSync(openedFd); } catch (_e) {}
+          const closingFd = openedFd;
+          openedFd = -1;
+          try { await fileIo.close(closingFd); } catch (err) {
+            const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+            console.warn('cleanup:audio_err_close', typeof code === 'number' ? code : 0);
+          }
         }
-        try { fileIo.unlinkSync(filePath); } catch (_e2) {}
+        try { await fileIo.unlink(filePath); } catch (_e2) {}
       }
       if (!this.disposed && ticket === this.generation) {
         this.loading = false;

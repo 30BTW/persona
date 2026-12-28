@@ -1669,16 +1669,17 @@ export struct Conversation {
     new Uint8Array(buf).set(sample);
     this.openAnnotationEditor(buf, 'image/png', 'demo-sample.png', undefined);
   }
-  private editAttachmentImage(id: string): void {
-    if (!this.active || this.dock.sending || this.attachments.busy) return;
+  private editAttachmentImage(id: string): void { void this.loadAndEditAttachmentImage(id); }
+  private async loadAndEditAttachmentImage(id: string): Promise<void> {
+    if (!this.active || !this.mounted || this.dock.sending || this.attachments.busy) return;
     const item = this.attachments.attachments.find((entry: ChatAttachment) => entry.id === id);
     if (!item || item.kind !== 'image') return;
-    const bytes = this.attachments.readAttachmentBytes(id);
-    if (!bytes) {
-      this.getUIContext().getPromptAction().showToast({ message: tr('preview_unavailable') });
-      return;
-    }
-    this.openAnnotationEditor(bytes, item.mime || 'image/png', item.name || 'image.png', item.id);
+    const t = this.model.target(), s = this.model.scope(), g = this.model.connectionGeneration(), r = item.revision;
+    const bytes = await this.attachments.readAttachmentBytes(id);
+    if (!this.active || !this.mounted || this.dock.sending || this.attachments.busy || this.model.target() !== t || this.model.scope() !== s || this.model.connectionGeneration() !== g) return;
+    const cur = this.attachments.attachments.find((entry: ChatAttachment) => entry.id === id && entry.revision === r);
+    if (!cur || cur.kind !== 'image') return;
+    if (!bytes) { this.getUIContext().getPromptAction().showToast({ message: tr('preview_unavailable') }); return; } this.openAnnotationEditor(bytes, cur.mime || 'image/png', cur.name || 'image.png', cur.id);
   }
   private openAnnotationEditor(bytes: ArrayBuffer, mime: string, name: string, replaceId?: string): void {
     if (this.annotationDialog || !this.active || !this.mounted || !this.model.isChat()) return;

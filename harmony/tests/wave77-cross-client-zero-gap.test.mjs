@@ -70,15 +70,16 @@ const mockModules = new Map([
     };
     export const fileIo = {
       OpenMode: { READ_ONLY: 0, WRITE_ONLY: 1, CREATE: 2, TRUNC: 4 },
-      statSync(p) {
-        if (s.directories.has(p)) return { size: 0 };
-        const buf = s.files.get(p);
+      async stat(p) {
+        const path = typeof p === 'string' ? p : s.fds.get(p)?.p;
+        if (s.directories.has(path)) return { size: 0 };
+        const buf = s.files.get(path);
         if (!buf) throw new Error('ENOENT');
         return { size: buf.byteLength };
       },
-      mkdirSync(p) { s.directories.add(p); },
-      unlinkSync(p) { s.files.delete(p); },
-      openSync(p, mode) {
+      async mkdir(p) { s.directories.add(p); },
+      async unlink(p) { s.files.delete(p); },
+      async open(p, mode) {
         const fd = s.nextFd++;
         if (mode === 0) {
           const buf = s.files.get(p);
@@ -89,7 +90,7 @@ const mockModules = new Map([
         }
         return { fd };
       },
-      readSync(fd, dst, opts) {
+      async read(fd, dst, opts) {
         const h = s.fds.get(fd);
         const take = Math.min(opts?.length ?? dst.byteLength, h.buf.byteLength - h.pos);
         if (take <= 0) return 0;
@@ -97,14 +98,15 @@ const mockModules = new Map([
         h.pos += take;
         return take;
       },
-      writeSync(fd, src, opts) {
+      async write(fd, src, opts) {
         const h = s.fds.get(fd);
         const len = opts?.length ?? src.byteLength;
         h.chunks.push(new Uint8Array(src.slice(0, len)));
         return len;
       },
-      closeSync(fd) {
-        const h = s.fds.get(fd);
+      async close(fd) {
+        const id = typeof fd === 'number' ? fd : fd?.fd;
+        const h = s.fds.get(id);
         if (h && !h.read) {
           const total = h.chunks.reduce((a, b) => a + b.byteLength, 0);
           const merged = new Uint8Array(total);
@@ -112,7 +114,7 @@ const mockModules = new Map([
           for (const c of h.chunks) { merged.set(c, off); off += c.byteLength; }
           s.files.set(h.p, merged);
         }
-        s.fds.delete(fd);
+        s.fds.delete(id);
       }
     };
   `],

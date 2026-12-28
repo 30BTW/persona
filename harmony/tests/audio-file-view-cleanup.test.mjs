@@ -26,12 +26,12 @@ function loadAudioViewHarness({ throwOnFdSrc = false, throwOnListener = false } 
 
   const fileIo = {
     OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4, READ_ONLY: 8 },
-    accessSync: () => true,
-    mkdirSync() {},
-    openSync() { return { fd: nextFd++ }; },
-    writeSync() {},
-    closeSync(fd) { closedFds.push(fd); },
-    unlinkSync(path) { unlinkedPaths.push(path); }
+    access: async () => true,
+    mkdir: async () => {},
+    open: async () => ({ fd: nextFd++ }),
+    write: async () => {},
+    close: async (fd) => { closedFds.push(fd); },
+    unlink: async (path) => { unlinkedPaths.push(path); }
   };
 
   const media = {

@@ -7,20 +7,20 @@ import { testFixture } from './support/test-resources.mjs';
 const recordingSdkFiles = new Map();
 const recordingSdkDirectories = new Set();
 const recordingFileIo = {
-  statSync(path) {
+  async stat(path) {
     if (recordingSdkDirectories.has(path) || recordingSdkFiles.has(path)) return {};
     throw new Error('not_found');
   },
-  mkdirSync(path) { recordingSdkDirectories.add(path); },
-  listFileSync(directory) {
+  async mkdir(path) { recordingSdkDirectories.add(path); },
+  async listFile(directory) {
     const prefix = directory + '/';
     return [...recordingSdkFiles.keys()].filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length));
   },
-  readTextSync(path) {
+  async readText(path) {
     if (!recordingSdkFiles.has(path)) throw new Error('not_found');
     return recordingSdkFiles.get(path);
   },
-  unlinkSync(path) {
+  async unlink(path) {
     if (!recordingSdkFiles.delete(path)) throw new Error('not_found');
   }
 };

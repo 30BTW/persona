@@ -59,18 +59,18 @@ export class StagedAgentFile {
   }
 }
 
-function readUriBytes(uri: string, limitBytes: number): ArrayBuffer {
-  const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+async function readUriBytes(uri: string, limitBytes: number): Promise<ArrayBuffer> {
+  const file = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
   try {
-    const stat = fileIo.statSync(file.fd);
+    const stat = await fileIo.stat(file.fd);
     if (stat.size <= 0 || stat.size > limitBytes) {
       throw new Error('chat_attachment_file_too_large');
     }
     const buf = new ArrayBuffer(stat.size);
-    const read = fileIo.readSync(file.fd, buf);
+    const read = await fileIo.read(file.fd, buf);
     return read === stat.size ? buf : buf.slice(0, read);
   } finally {
-    try { fileIo.closeSync(file); } catch (_) {}
+    try { await fileIo.close(file); } catch (_) {}
   }
 }
 
@@ -183,7 +183,8 @@ export class NewAgentAttachments {
     for (const uri of uris) {
       if (epoch !== this.sessionEpoch) return;
       try {
-        const rawBytes = readUriBytes(uri, MAX_READ_BYTES);
+        const rawBytes = await readUriBytes(uri, MAX_READ_BYTES);
+        if (epoch !== this.sessionEpoch) return;
         if (this.photos.length >= 4) {
           await this.uploadRawFile(owner, machineId, machineKey, machineName, fileNameFromUri(uri, 'photo.jpg'), rawBytes, epoch);
           continue;
@@ -223,7 +224,8 @@ export class NewAgentAttachments {
       if (epoch !== this.sessionEpoch) return;
       try {
         const name = fileNameFromUri(uri, 'attachment.bin');
-        const bytes = readUriBytes(uri, NEW_AGENT_MAX_FILE_BYTES);
+        const bytes = await readUriBytes(uri, NEW_AGENT_MAX_FILE_BYTES);
+        if (epoch !== this.sessionEpoch) return;
         await this.uploadRawFile(owner, machineId, machineKey, machineName, name, bytes, epoch);
       } catch (err) {
         if (epoch === this.sessionEpoch) {

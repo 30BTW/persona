@@ -266,6 +266,7 @@ export class KnowledgeRecording {
   @Trace rollingErasing: boolean = false;
   private rollingState: RollingRecordingState = createRollingRecordingState(false, 0);
   private rollingSegmentCounter: number = 0;
+  private stopPersistById: Map<string, Promise<void>> = new Map();
   readonly room:MeetingRoom=new MeetingRoom();
   private playbackRevision: number = 0;
 
@@ -839,45 +840,58 @@ export class KnowledgeRecording {
 
   private async stopEntry(current: KnowledgeRecordingEntry, stale: boolean, stoppedResult?: NativeRecordingStop): Promise<boolean> {
     const snapshot = this.local;
-    const stopped = copyEntry(current);
-    let result: NativeRecordingStop = stoppedResult || { path: '', bytes: stopped.audioBytes, duration: stopped.duration };
-    if (!stoppedResult) { try { result = await this.platform.stop(); } catch (_) { } }
-    widgetRecordingClock.set('', '', 0);
-    try { KnowledgeRecording.onRecordingLiveEvent?.(false, current.id, current.title, 'none', 0, false); } catch (_) {}
-    stopped.audioBytes = Math.max(0, Math.min(result.bytes, 115200000));
-    stopped.duration = Math.max(0, Math.min(result.duration, MAX_DURATION_SECONDS));
-    stopped.endedAt = new Date().toISOString(); stopped.captureState = 'stopped'; stopped.interrupted = stale;
-    if (stopped.audioBytes === 0) stopped.error = 'knowledge_recording_too_short';
-    let saved = true;
-    try { await this.persistLocal(stopped, snapshot); } catch (_) { saved = false; }
-    if (!stale && snapshot && this.isLocalCurrent(snapshot) && this.entry?.id === stopped.id) {
-      if (!saved) {
-        this.entries = this.entries.map((item: KnowledgeRecordingEntry) => item.id === stopped.id ? stopped : item);
-        this.entry = stopped;
-      }
-      this.captureState = 'stopped'; this.transcriptionState = stopped.transcriptionState; this.uploadState = stopped.uploadState;
-      this.error = saved ? stopped.error : 'knowledge_storage_unavailable';
-      if(stopped.askedTranscription==='hub')this.hubAudio.finish(Math.floor(stopped.audioBytes/2));
-      if (stopped.roomRole && this.room.active) this.room.finish(stopped.endedAt).catch(() => {});
-      if (this.rollingModeEnabled && stopped.audioBytes > 0) {
-        const startedMs = Number.isFinite(Date.parse(stopped.startedAt)) ? Date.parse(stopped.startedAt) : Date.now() - Math.round(stopped.duration * 1000);
-        const endedMs = Number.isFinite(Date.parse(stopped.endedAt)) ? Date.parse(stopped.endedAt) : Date.now();
-        const existingSegs = this.rollingState.segments;
-        const lastEndMs = existingSegs.length > 0 ? existingSegs[existingSegs.length - 1].endedAtMs : 0;
-        if (lastEndMs < endedMs - 1000) {
-          this.recordRollingSegment(
-            Math.max(startedMs, lastEndMs),
-            Math.max(startedMs, endedMs),
-            stopped.audioBytes,
-            stopped.transcript || '',
-            false,
-            result.path || '',
-            endedMs
-          ).catch(() => undefined);
+    let finishStopPersist: () => void = (): void => {};
+    const stopPersist = new Promise<void>((resolve) => { finishStopPersist = resolve; });
+    this.stopPersistById.set(current.id, stopPersist);
+    try {
+      let result: NativeRecordingStop = stoppedResult || { path: '', bytes: current.audioBytes, duration: current.duration };
+      if (!stoppedResult) { try { result = await this.platform.stop(); } catch (_) { } }
+      const latest = (this.entry && this.entry.id === current.id)
+        ? this.entry
+        : (this.entries.find((item: KnowledgeRecordingEntry) => item.id === current.id) || current);
+      const stopped = copyEntry(latest);
+      widgetRecordingClock.set('', '', 0);
+      try { KnowledgeRecording.onRecordingLiveEvent?.(false, current.id, current.title, 'none', 0, false); } catch (_) {}
+      stopped.audioBytes = Math.max(0, Math.min(result.bytes, 115200000));
+      stopped.duration = Math.max(0, Math.min(result.duration, MAX_DURATION_SECONDS));
+      stopped.endedAt = new Date().toISOString(); stopped.captureState = 'stopped'; stopped.interrupted = stale;
+      if (stopped.audioBytes === 0) stopped.error = 'knowledge_recording_too_short';
+      let saved = true;
+      try { await this.persistLocal(stopped, snapshot); } catch (_) { saved = false; }
+      if (!stale && snapshot && this.isLocalCurrent(snapshot) && this.entry?.id === stopped.id) {
+        if (!saved) {
+          this.entries = this.entries.map((item: KnowledgeRecordingEntry) => item.id === stopped.id ? stopped : item);
+          this.entry = stopped;
+        }
+        this.captureState = 'stopped'; this.transcriptionState = stopped.transcriptionState; this.uploadState = stopped.uploadState;
+        this.error = saved ? stopped.error : 'knowledge_storage_unavailable';
+        if(stopped.askedTranscription==='hub')this.hubAudio.finish(Math.floor(stopped.audioBytes/2));
+        if (stopped.roomRole && this.room.active) this.room.finish(stopped.endedAt).catch(() => {});
+        if (this.rollingModeEnabled && stopped.audioBytes > 0) {
+          const startedMs = Number.isFinite(Date.parse(stopped.startedAt)) ? Date.parse(stopped.startedAt) : Date.now() - Math.round(stopped.duration * 1000);
+          const endedMs = Number.isFinite(Date.parse(stopped.endedAt)) ? Date.parse(stopped.endedAt) : Date.now();
+          const existingSegs = this.rollingState.segments;
+          const lastEndMs = existingSegs.length > 0 ? existingSegs[existingSegs.length - 1].endedAtMs : 0;
+          if (lastEndMs < endedMs - 1000) {
+            this.recordRollingSegment(
+              Math.max(startedMs, lastEndMs),
+              Math.max(startedMs, endedMs),
+              stopped.audioBytes,
+              stopped.transcript || '',
+              false,
+              result.path || '',
+              endedMs
+            ).catch(() => undefined);
+          }
         }
       }
+      return stopped.audioBytes > 0 && saved;
+    } finally {
+      if (this.stopPersistById.get(current.id) === stopPersist) {
+        this.stopPersistById.delete(current.id);
+      }
+      finishStopPersist();
     }
-    return stopped.audioBytes > 0 && saved;
   }
 
   /** Transcription starts only from this explicit action. The same stable id/revision is then uploaded as full state. */
@@ -1220,13 +1234,29 @@ export class KnowledgeRecording {
         if (remainingBytes < 0) {
           throw new Error('rolling_erase_failed');
         }
+        while (this.stopPersistById.has(current.id)) {
+          const pendingStop = this.stopPersistById.get(current.id);
+          if (pendingStop) await pendingStop;
+        }
         this.rollingState = result.state;
         this.syncRollingTraces();
 
-        const updated = copyEntry(current);
-        const priorAudioBytes = updated.audioBytes;
+        if (this.locallyDeletedIds.has(current.id)) {
+          return result;
+        }
+        const latest = (this.entry && this.entry.id === current.id)
+          ? this.entry
+          : this.entries.find((item: KnowledgeRecordingEntry) => item.id === current.id);
+        if (!latest) {
+          return result;
+        }
+        const updated = copyEntry(latest);
+        const priorAudioBytes = Math.max(current.audioBytes, updated.audioBytes);
         updated.audioBytes = remainingBytes;
         updated.duration = remainingBytes / ROLLING_PCM_BYTES_PER_SECOND;
+        if (updated.captureState === 'stopped' && updated.audioBytes === 0 && !updated.error) {
+          updated.error = 'knowledge_recording_too_short';
+        }
         const maxSec = updated.duration;
         if (updated.uploadBody && updated.uploadBody.segments.length > 0) {
           updated.uploadBody.segments = updated.uploadBody.segments.filter(
@@ -1248,9 +1278,14 @@ export class KnowledgeRecording {
         }
         if (snapshot && this.isLocalCurrent(snapshot)) {
           await this.persistLocal(updated, snapshot).catch(() => undefined);
+          if (this.entry?.id === updated.id && updated.error) {
+            this.error = updated.error;
+          }
         } else if (this.entry?.id === updated.id) {
           this.entry = updated;
+          this.captureState = updated.captureState;
           this.transcript = updated.transcript;
+          if (updated.error) this.error = updated.error;
         }
       } else {
         if (removedFiles.length > 0 && typeof this.platform.truncateTrailingAudio === 'function') {

@@ -110,13 +110,13 @@ const mockFileIoState = {
 };
 globalThis.__w29dFileIo = {
   OpenMode: { CREATE: 1, WRITE_ONLY: 2, TRUNC: 4, READ_ONLY: 8, READ_WRITE: 16, APPEND: 32 },
-  statSync(path) {
+  async stat(path) {
     if (mockFileIoState.dirs.has(path)) return { size: 0 };
     if (mockFileIoState.files.has(path)) return { size: mockFileIoState.files.get(path) };
     throw new Error('ENOENT');
   },
-  mkdirSync(path) { mockFileIoState.dirs.add(path); },
-  openSync(path, flags) {
+  async mkdir(path) { mockFileIoState.dirs.add(path); },
+  async open(path, flags) {
     const fd = mockFileIoState.nextFd++;
     mockFileIoState.opened.push({ path, flags, fd });
     if ((flags & 4) !== 0 || !mockFileIoState.files.has(path)) {
@@ -129,16 +129,14 @@ globalThis.__w29dFileIo = {
     return buf.byteLength;
   },
   async fsync(fd) { mockFileIoState.synced.push(fd); },
-  fsyncSync(fd) { mockFileIoState.synced.push(fd); },
   async close(fd) { mockFileIoState.closed.push(fd); },
-  closeSync(fd) { mockFileIoState.closed.push(fd); },
-  unlinkSync(path) {
+  async unlink(path) {
     mockFileIoState.unlinked.push(path);
     mockFileIoState.files.delete(path);
   },
-  get truncateSync() {
+  get truncate() {
     if (!mockFileIoState.truncateAvailable) return undefined;
-    return (path, len) => {
+    return async (path, len) => {
       if (mockFileIoState.truncateShouldThrow) throw new Error('EIO');
       mockFileIoState.truncated.push({ path, len });
       mockFileIoState.files.set(path, len);

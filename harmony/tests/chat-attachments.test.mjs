@@ -55,12 +55,13 @@ registerHooks({
       const descriptors=()=>runtime().descriptors;
       export const fileIo={
         OpenMode:{READ_ONLY:0,WRITE_ONLY:1,CREATE:64,TRUNC:512},
-        statSync(file){const path=typeof file==='string'?file:descriptors().get(file)?.path;if(runtime().directories.has(path))return{size:0,isDirectory:true};const bytes=runtime().files.get(path);if(!bytes)throw Error('missing');return{size:runtime().reportedSizes?.get(path)??bytes.byteLength}},
-        mkdirSync(path,recursive){runtime().directories.add(path)},
-        openSync(path,flags){const id=runtime().nextDescriptor++;if((flags&3)===0){const bytes=runtime().files.get(path);if(!bytes)throw Error('missing');descriptors().set(id,{path,source:bytes,position:0,write:false})}else{runtime().files.set(path,new Uint8Array(0));descriptors().set(id,{path,position:0,write:true})}return{fd:id,name:path,path:path}},
-        readSync(id,target,options={}){const d=descriptors().get(id);const start=d.position+(options.offset??0);const length=Math.min(options.length??target.byteLength,d.source.byteLength-start);new Uint8Array(target,0,length).set(d.source.subarray(start,start+length));d.position+=length;return length},
-        writeSync(id,data,options={}){const d=descriptors().get(id);const part=new Uint8Array(data,0,options.length??data.byteLength);const start=d.position+(options.offset??0);const old=runtime().files.get(d.path);const next=new Uint8Array(Math.max(old.byteLength,start+part.byteLength));next.set(old);next.set(part,start);runtime().files.set(d.path,next);d.position=start+part.byteLength;return part.byteLength},
-        closeSync(file){const id=typeof file==='number'?file:file.fd;descriptors().delete(id)}, unlinkSync(path){runtime().files.delete(path)}
+        async stat(file){const path=typeof file==='string'?file:descriptors().get(file)?.path;if(runtime().directories.has(path))return{size:0,isDirectory:true};const bytes=runtime().files.get(path);if(!bytes)throw Object.assign(Error('missing'),{code:13900002});return{size:runtime().reportedSizes?.get(path)??bytes.byteLength}},
+        async mkdir(path,recursive){runtime().directories.add(path)},
+        async open(path,flags){const id=runtime().nextDescriptor++;if((flags&3)===0){const bytes=runtime().files.get(path);if(!bytes)throw Object.assign(Error('missing'),{code:13900002});descriptors().set(id,{path,source:bytes,position:0,write:false})}else{runtime().files.set(path,new Uint8Array(0));descriptors().set(id,{path,position:0,write:true})}return{fd:id,name:path,path:path}},
+        async read(id,target,options={}){const d=descriptors().get(id);const start=d.position+(options.offset??0);const length=Math.min(options.length??target.byteLength,d.source.byteLength-start);new Uint8Array(target,0,length).set(d.source.subarray(start,start+length));d.position+=length;return length},
+        async write(id,data,options={}){const d=descriptors().get(id);const part=new Uint8Array(data,0,options.length??data.byteLength);const start=d.position+(options.offset??0);const old=runtime().files.get(d.path);const next=new Uint8Array(Math.max(old.byteLength,start+part.byteLength));next.set(old);next.set(part,start);runtime().files.set(d.path,next);d.position=start+part.byteLength;return part.byteLength},
+        async close(file){const id=typeof file==='number'?file:file.fd;descriptors().delete(id)},
+        async unlink(path){runtime().files.delete(path)}
       };
       export const fileUri={
         getUriFromPath(path){return 'file://sandbox'+path},
@@ -314,6 +315,7 @@ test('a late demo image decode cannot insert into or settle another chat', async
     attachments.openDemo(client, { cacheDir: '/app/cache' }, client.selected);
     attachments.inspectImage = () => decoding.promise;
     const pending = attachments.attachAnnotatedImageBytes(new Uint8Array([1, 2, 3]).buffer, 'image/png', 'old.png');
+    await new Promise(resolve => setImmediate(resolve));
     const staged = [...runtime.files.keys()][0];
     assert.ok(staged);
     await attachments.close();
@@ -933,7 +935,7 @@ test('attachAnnotatedImageBytes and readAttachmentBytes support live replacement
   assert.ok(added);
   assert.equal(attachments.attachments.length, 1);
   assert.equal(added.mime, 'image/png');
-  assert.deepEqual(new Uint8Array(attachments.readAttachmentBytes(added.id)), new Uint8Array(firstBytes));
+  assert.deepEqual(new Uint8Array(await attachments.readAttachmentBytes(added.id)), new Uint8Array(firstBytes));
 
   const replacedBytes = new Uint8Array([137, 80, 78, 71, 9, 8, 7]).buffer;
   const replaced = await attachments.attachAnnotatedImageBytes(replacedBytes, 'image/png', 'sketch-v2.png', added.id);
@@ -941,7 +943,7 @@ test('attachAnnotatedImageBytes and readAttachmentBytes support live replacement
   assert.equal(attachments.attachments.length, 1);
   assert.notEqual(replaced.id, added.id);
   assert.equal(runtime.files.has(added.localPath), false);
-  assert.deepEqual(new Uint8Array(attachments.readAttachmentBytes(replaced.id)), new Uint8Array(replacedBytes));
+  assert.deepEqual(new Uint8Array(await attachments.readAttachmentBytes(replaced.id)), new Uint8Array(replacedBytes));
   await attachments.close();
 
   // Demo mode uses cacheDir/demo-annotations/ without LocalStore
@@ -952,7 +954,7 @@ test('attachAnnotatedImageBytes and readAttachmentBytes support live replacement
   const demoItem = await attachments.attachAnnotatedImageBytes(demoBytes, 'image/png', 'demo-sample.png');
   assert.ok(demoItem);
   assert.ok(demoItem.localPath.startsWith('/app/cache/demo-annotations/'));
-  assert.deepEqual(new Uint8Array(attachments.readAttachmentBytes(demoItem.id)), new Uint8Array(demoBytes));
+  assert.deepEqual(new Uint8Array(await attachments.readAttachmentBytes(demoItem.id)), new Uint8Array(demoBytes));
   await attachments.remove(demoItem.id);
   assert.equal(attachments.attachments.length, 0);
   assert.equal(runtime.files.has(demoItem.localPath), false);

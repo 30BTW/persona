@@ -27,7 +27,8 @@ import type { ComposerFieldHoldCallbacks } from './ComposerTalkCapsule';
 import { PhoneDictationControl } from './PhoneDictationControl';
 import { VoiceBar } from './VoiceBar';
 
-const COMPOSER_GLOW_OUTSET: number = 14;
+// Matches `COMPOSER_GLOW_OUTSET` in PhoneComposerGlow.ets (kept local for shell_boundaries.py import rules).
+const COMPOSER_GLOW_OUTSET: number = 24;
 
 @ObservedV2
 export class ConversationVoiceCoordinator {
@@ -240,6 +241,7 @@ export struct ConversationVoiceHost {
     }
     .width('100%')
     .hitTestBehavior(HitTestMode.None)
+    .accessibilityLevel('no')
     .position({ x: 0, y: 0 })
     .markAnchor({ x: 0, y: '100%' })
     .offset({ y: -Tokens.spaceM })
@@ -299,16 +301,19 @@ export struct ConversationVoiceHost {
       }
       .width('100%')
     } else {
-      Stack() { this.composerBody() }
-        .width('100%')
-        .onAreaChange((_: Area, area: Area) => {
-          this.onComposerAreaChange(Number(area.width), Number(area.height));
-        })
-        .overlay(this.replyGlowOverlay(), {
-          align: Alignment.TopStart,
-          offset: { x: -COMPOSER_GLOW_OUTSET, y: -COMPOSER_GLOW_OUTSET }
-        })
-        .overlay(this.talkFloatingOverlay(), { align: Alignment.TopStart })
+      Stack({ alignContent: Alignment.TopStart }) {
+        Stack() { this.composerBody() }
+          .width('100%')
+          .onAreaChange((_: Area, area: Area) => {
+            this.onComposerAreaChange(Number(area.width), Number(area.height));
+          })
+        Stack() { this.replyGlowOverlay() }
+          .position({ x: -COMPOSER_GLOW_OUTSET, y: -COMPOSER_GLOW_OUTSET })
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no-hide-descendants')
+        this.talkFloatingOverlay()
+      }
+      .width('100%')
     }
   }
 

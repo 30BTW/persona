@@ -969,19 +969,31 @@ export struct InboxWorkspacePage {
 
   private async pickConversationAttachment(): Promise<void> {
     this.pickerBusy = true; this.error = '';
-    const scope = this.model.scope(), target = this.workspace.selected.key();
+    const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), target = this.workspace.selected.key();
+    const valid = (): boolean => this.active && this.visible && this.model === owner && owner.owns(generation, scope) && target === this.workspace.selected.key();
     let source: image.ImageSource | undefined;
     try {
       const options = new picker.DocumentSelectOptions(); options.maxSelectNumber = 1;
       const uris = await new picker.DocumentViewPicker(this.uiContext()).select(options);
       if (!uris.length) return;
-      if (scope !== this.model.scope() || target !== this.workspace.selected.key()) throw new Error('request_updated');
-      const uri = uris[0], info = fileIo.statSync(uri);
-      if (!info.size || info.size > MAX_UPLOAD_BYTES) throw new Error('attachment_limit');
-      const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      if (!valid()) throw new Error('request_updated');
+      const uri = uris[0];
+      const file = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
       let data = new ArrayBuffer(0);
-      try { data = new ArrayBuffer(info.size); if (fileIo.readSync(file.fd, data) !== info.size) throw new Error('file_read_failed'); }
-      finally { fileIo.closeSync(file.fd); }
+      try {
+        if (!valid()) throw new Error('request_updated');
+        const info = await fileIo.stat(file.fd);
+        if (!valid()) throw new Error('request_updated');
+        if (!info.size || info.size > MAX_UPLOAD_BYTES) throw new Error('attachment_limit');
+        data = new ArrayBuffer(info.size);
+        if ((await fileIo.read(file.fd, data)) !== info.size) throw new Error('file_read_failed');
+      } finally {
+        try { await fileIo.close(file.fd); } catch (err) {
+          const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+          console.warn('cleanup:inbox_read_close', typeof code === 'number' ? code : 0);
+        }
+      }
+      if (!valid()) throw new Error('request_updated');
       const leaf = uri.substring(uri.lastIndexOf('/') + 1);
       const picked = new PickedInboxFile();
       try { picked.name = decodeURIComponent(leaf); } catch (_) { picked.name = leaf; }
@@ -991,46 +1003,55 @@ export struct InboxWorkspacePage {
         if (!/^image\/(jpeg|png|webp|gif)$/.test(picked.mime) || data.byteLength > 7.5 * 1024 * 1024) throw new Error('attachment_limit');
         source = image.createImageSource(data);
         const dimensions = await source.getImageInfo();
-        if (scope !== this.model.scope() || target !== this.workspace.selected.key()) throw new Error('request_updated');
+        if (!valid()) throw new Error('request_updated');
         if (dimensions.size.width <= 0 || dimensions.size.height <= 0 || dimensions.size.width > MAX_IMAGE_EDGE || dimensions.size.height > MAX_IMAGE_EDGE ||
           dimensions.size.width * dimensions.size.height > MAX_IMAGE_PIXELS) throw new Error('attachment_limit');
       }
+      if (!valid()) throw new Error('request_updated');
       this.workspace.setAttachment(new InboxAttachmentDraft(picked.name, picked.mime, picked.kind, picked.data));
-    } catch (failure) { this.error = (failure as Error).message || 'failed'; }
+    } catch (failure) { if (valid()) this.error = (failure as Error).message || 'failed'; }
     finally { await source?.release(); this.pickerBusy = false; }
   }
 
   private async saveMailAttachment(message: InboxMailMessage, attachment: Record<string, Object>): Promise<void> {
     this.mediaBusy = true; this.error = '';
-    const scope = this.model.scope(), target = this.workspace.selected.key();
+    const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), target = this.workspace.selected.key();
+    const valid = (): boolean => this.active && this.visible && this.model === owner && owner.owns(generation, scope) && target === this.workspace.selected.key();
     try {
       const downloaded = await this.workspace.downloadMailAttachment(message, attachment);
-      if (scope !== this.model.scope() || target !== this.workspace.selected.key()) throw new Error('request_updated');
+      if (!valid()) throw new Error('request_updated');
       const options = new picker.DocumentSaveOptions(); options.newFileNames = [downloaded.name];
       const uris = await new picker.DocumentViewPicker(this.uiContext()).save(options);
       if (!uris.length) return;
-      if (scope !== this.model.scope() || target !== this.workspace.selected.key()) throw new Error('request_updated');
-      const output = fileIo.openSync(uris[0], fileIo.OpenMode.READ_WRITE);
-      try { if (fileIo.writeSync(output.fd, downloaded.data) !== downloaded.data.byteLength) throw new Error('file_write_failed'); }
-      finally { fileIo.closeSync(output.fd); }
-    } catch (failure) { this.error = (failure as Error).message || 'failed'; }
+      if (!valid()) throw new Error('request_updated');
+      const output = await fileIo.open(uris[0], fileIo.OpenMode.READ_WRITE);
+      try {
+        if (!valid()) throw new Error('request_updated');
+        if ((await fileIo.write(output.fd, downloaded.data)) !== downloaded.data.byteLength) throw new Error('file_write_failed');
+      }
+      finally { try { await fileIo.close(output.fd); } catch (err) { const code = err ? (err as Object as Record<string, Object>)['code'] : undefined; console.warn('cleanup:inbox_save_close', typeof code === 'number' ? code : 0); } }
+    } catch (failure) { if (valid()) this.error = (failure as Error).message || 'failed'; }
     finally { this.mediaBusy = false; }
   }
 
   private async saveMessageMedia(media: string, name: string, mime: string): Promise<void> {
     this.mediaBusy = true; this.error = '';
-    const scope = this.model.scope(), target = this.workspace.selected.key();
+    const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), target = this.workspace.selected.key();
+    const valid = (): boolean => this.active && this.visible && this.model === owner && owner.owns(generation, scope) && target === this.workspace.selected.key();
     try {
       const downloaded = await this.workspace.downloadMessageMedia(media, name, mime);
-      if (scope !== this.model.scope() || target !== this.workspace.selected.key()) throw new Error('request_updated');
+      if (!valid()) throw new Error('request_updated');
       const options = new picker.DocumentSaveOptions(); options.newFileNames = [downloaded.name];
       const uris = await new picker.DocumentViewPicker(this.uiContext()).save(options);
       if (!uris.length) return;
-      if (scope !== this.model.scope() || target !== this.workspace.selected.key()) throw new Error('request_updated');
-      const output = fileIo.openSync(uris[0], fileIo.OpenMode.READ_WRITE);
-      try { if (fileIo.writeSync(output.fd, downloaded.data) !== downloaded.data.byteLength) throw new Error('file_write_failed'); }
-      finally { fileIo.closeSync(output.fd); }
-    } catch (failure) { this.error = (failure as Error).message || 'failed'; }
+      if (!valid()) throw new Error('request_updated');
+      const output = await fileIo.open(uris[0], fileIo.OpenMode.READ_WRITE);
+      try {
+        if (!valid()) throw new Error('request_updated');
+        if ((await fileIo.write(output.fd, downloaded.data)) !== downloaded.data.byteLength) throw new Error('file_write_failed');
+      }
+      finally { try { await fileIo.close(output.fd); } catch (err) { const code = err ? (err as Object as Record<string, Object>)['code'] : undefined; console.warn('cleanup:inbox_save_close', typeof code === 'number' ? code : 0); } }
+    } catch (failure) { if (valid()) this.error = (failure as Error).message || 'failed'; }
     finally { this.mediaBusy = false; }
   }
 

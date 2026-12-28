@@ -63,6 +63,10 @@ function compileSheet(actionsFactory, toastSpy, hapticSpy) {
   }
   const env = {
     ...autoCore,
+    ArrayDataSource: class ArrayDataSource {
+      constructor() { this.items = []; }
+      replaceAll(next) { this.items = Array.isArray(next) ? next.slice() : []; }
+    },
     Wire,
     AllChatActions: actionsFactory,
     ChatActionTarget,

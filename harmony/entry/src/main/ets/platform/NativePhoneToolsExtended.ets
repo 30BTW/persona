@@ -1311,7 +1311,7 @@ export async function runPhotoGet(
   let pixelMap: image.PixelMap | undefined = undefined;
   let packer: image.ImagePacker | undefined = undefined;
   try {
-    file = fileIo.openSync(verifiedUri, fileIo.OpenMode.READ_ONLY);
+    file = await fileIo.open(verifiedUri, fileIo.OpenMode.READ_ONLY);
     source = image.createImageSource(file.fd);
     const info = await source.getImageInfo();
     const origW = info.size.width;
@@ -1346,7 +1346,7 @@ export async function runPhotoGet(
     try { await pixelMap?.release(); } catch (_) { }
     try { await source?.release(); } catch (_) { }
     if (file) {
-      try { fileIo.closeSync(file); } catch (_) { }
+      try { await fileIo.close(file); } catch (_) { }
     }
   }
 }

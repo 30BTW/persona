@@ -20,6 +20,7 @@ import {
   sourceOfAutoConversation
 } from '../core/AutoConversations';
 import { phoneWhenText } from '../core/PhoneDate';
+import { ArrayDataSource } from '../models/ArrayDataSource';
 import { AllChatActions, ChatActionTarget, FilingUndo, UndoOutcome } from '../models/AllChatActions';
 import { assistantChatState, sidebarConversationTitle, SidebarTaskHistory } from '../models/AssistantRecentChats';
 import { ClientModel } from '../models/ClientModel';
@@ -52,16 +53,37 @@ export struct AutoConversationsSheet {
   private archiveUndoEntry: FilingUndo | undefined = undefined;
   private archiveUndoAction: (() => void) | undefined = undefined;
   private clockTimer: number = -1;
+  private itemsDataSource: ArrayDataSource<BoundAutoConversation> = new ArrayDataSource<BoundAutoConversation>();
   private mounted: boolean = false;
   private scopeEpoch: number = 0;
 
   @Computed get isCompact(): boolean { return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth); }
+
+  private itemRenderKey(item: BoundAutoConversation): string {
+    return item.row.key() + ':' + (item.updated_at || '') + ':' + String(this.isPinnedConversation(item.row)) + ':' +
+      String(this.isBusy(item.row)) + ':' + String(this.canMutate(item.row));
+  }
+
+  private syncItemsDataSource(forceNotify: boolean = false): void {
+    this.itemsDataSource.replaceAll(this.visibleItems, (item: BoundAutoConversation) => this.itemRenderKey(item), forceNotify);
+  }
+
+  @Monitor('visibleItems')
+  private onVisibleItemsChanged(): void {
+    this.syncItemsDataSource(false);
+  }
+
+  @Monitor('busyKeys', 'actions.pending', 'model.sidebarConfig')
+  private onItemRenderStateChanged(): void {
+    this.syncItemsDataSource(false);
+  }
 
   aboutToAppear(): void {
     this.mounted = true;
     this.scopeEpoch++;
     this.filter = this.initialFilter;
     this.actions.bind(this.model);
+    this.syncItemsDataSource(false);
     if (this.clockTimer !== -1) clearInterval(this.clockTimer);
     this.clockTimer = setInterval(() => { this.clock = Date.now(); }, 60000);
     if (this.history) {
@@ -473,7 +495,7 @@ export struct AutoConversationsSheet {
           .id('auto.chats.empty')
         } else {
           List({ space: Tokens.spaceS }) {
-            ForEach(this.visibleItems, (item: BoundAutoConversation) => {
+            LazyForEach(this.itemsDataSource, (item: BoundAutoConversation) => {
               if (this.canMutate(item.row)) {
                 ListItem() {
                   this.chatCard(item)
@@ -484,9 +506,9 @@ export struct AutoConversationsSheet {
                   this.chatCard(item)
                 }
               }
-            }, (item: BoundAutoConversation) =>
-              item.row.key() + ':' + (item.updated_at || '') + ':' + String(this.isPinnedConversation(item.row)) + ':' + String(this.isBusy(item.row)) + ':' + String(this.canMutate(item.row)))
+            }, (item: BoundAutoConversation) => this.itemRenderKey(item))
           }
+          .cachedCount(6)
           .width('100%')
           .layoutWeight(1)
           .scrollBar(BarState.Auto)

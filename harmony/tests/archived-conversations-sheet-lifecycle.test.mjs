@@ -106,6 +106,10 @@ function compileArchivedSheet() {
   const toasts = [];
   const haptics = [];
   const sandbox = {
+    ArrayDataSource: class ArrayDataSource {
+      constructor() { this.items = []; }
+      replaceAll(next) { this.items = Array.isArray(next) ? next.slice() : []; }
+    },
     ResourceRow: FakeResourceRow,
     Wire: FakeWire,
     segment: (s) => encodeURIComponent(s),

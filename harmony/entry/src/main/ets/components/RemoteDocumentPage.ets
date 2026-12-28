@@ -295,12 +295,16 @@ export struct RemoteDocumentPage {
       const uris = await viewPicker.save(options);
       if (!uris || uris.length === 0) return;
       if (!valid()) throw new Error('request_updated');
-      const output = fileIo.openSync(uris[0], fileIo.OpenMode.READ_WRITE);
+      const output = await fileIo.open(uris[0], fileIo.OpenMode.READ_WRITE);
       try {
-        const written = fileIo.writeSync(output.fd, bytes);
+        if (!valid()) throw new Error('request_updated');
+        const written = await fileIo.write(output.fd, bytes);
         if (written !== bytes.byteLength) throw new Error('file_write_failed');
       } finally {
-        fileIo.closeSync(output.fd);
+        try { await fileIo.close(output.fd); } catch (err) {
+          const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+          console.warn('cleanup:remote_doc_close', typeof code === 'number' ? code : 0);
+        }
       }
     } catch (error) {
       if (this.visible && revision === this.revision && this.model === owner && this.row.key() === key) {

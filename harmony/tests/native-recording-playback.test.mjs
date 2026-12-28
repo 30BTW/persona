@@ -11,11 +11,12 @@ const modules = {
   '@kit.ArkTS': 'export const util = { generateRandomUUID: () => "speech-session-1" };',
   '@kit.CoreFileKit': `export const fileIo = {
     OpenMode: {READ_ONLY: 0},
-    statSync: (...args) => globalThis.__playbackSdk().stat(...args),
-    readTextSync: (...args) => globalThis.__playbackSdk().manifest(...args),
-    openSync: (...args) => globalThis.__playbackSdk().open(...args),
+    stat: async (...args) => globalThis.__playbackSdk().stat(...args),
+    readText: async (...args) => globalThis.__playbackSdk().manifest(...args),
+    open: async (...args) => globalThis.__playbackSdk().open(...args),
     readSync: (...args) => globalThis.__playbackSdk().read(...args),
-    closeSync: (...args) => globalThis.__playbackSdk().close(...args)
+    fsync: async (...args) => globalThis.__playbackSdk().fsync?.(...args),
+    close: async (...args) => globalThis.__playbackSdk().close(...args)
   };`,
   '@kit.AudioKit': `export const audio = {
     AudioState: {STATE_RUNNING: 2}, AudioChannel: {CHANNEL_1: 1},
@@ -72,7 +73,7 @@ async function fixture() {
       for (let i = 0; i < length; i++) bytes[i] = ++this.readBytes;
       return length;
     },
-    close(file) { assert.equal(file.fd, 42); this.closed++; },
+    close(file) { if (typeof file === 'object') assert.equal(file.fd, 42); this.closed++; },
     async createRenderer(config) {
       this.creates++;
       assert.deepEqual(config.streamInfo, {samplingRate: 16000, channels: 1, sampleFormat: 16, encodingType: 0});
@@ -110,6 +111,7 @@ test('an owner revoked during native output creation cannot start or read local 
   let active = true, completions = 0;
   const opening = platform.playLocal(entry, () => active, () => completions++);
   const rejected = assert.rejects(opening, /request_updated/);
+  for (let i = 0; i < 20 && state.creates === 0; i++) await new Promise((r) => setImmediate(r));
   assert.equal(state.creates, 1);
   active = false; await platform.stopPlayback(); gate.resolve(); await rejected;
   assert.deepEqual([renderer.started, state.readBytes, state.closed, renderer.released, completions], [0, 0, 1, 1, 0]);

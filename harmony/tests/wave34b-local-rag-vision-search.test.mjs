@@ -206,18 +206,15 @@ registerHooks({
     }
     if (url === 'w34b-kit:@kit.CoreFileKit') {
       return { format: 'module', shortCircuit: true, source: `const files = new Map(); let nextFd = 1; const fdPath = new Map();
-        export const fileIo = { OpenMode: {},
-        accessSync(path) { return files.has(path); },
-        statSync(fd) { const b = files.get(fdPath.get(fd)); return { size: b ? b.byteLength : 0 }; },
-        openSync(path) { const fd = nextFd++; fdPath.set(fd, path); return { fd }; },
-        async open(path) { const fd = nextFd++; fdPath.set(fd, path); return { fd, async lock() {}, unlock() {} }; },
-        readSync(fd, buf) { const b = files.get(fdPath.get(fd)); if (!b) return 0; const n = Math.min(b.byteLength, buf.byteLength); new Uint8Array(buf).set(b.subarray(0, n)); return n; },
-        writeSync(fd, data, opts) { const src = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data, 0, opts?.length); files.set(fdPath.get(fd), src.slice()); return src.byteLength; },
-        fsyncSync() {},
-        renameSync(oldPath, newPath) { if (files.has(oldPath)) { files.set(newPath, files.get(oldPath)); files.delete(oldPath); } },
-        unlinkSync(path) { files.delete(path); },
-        closeSync(file) { if (file) fdPath.delete(file.fd); },
-        async close(file) { if (file) fdPath.delete(file.fd); } };` };
+        export const fileIo = { OpenMode: { READ_ONLY: 0, WRITE_ONLY: 1, CREATE: 64, TRUNC: 512, NOFOLLOW: 131072 },
+        async stat(fd) { const p = typeof fd === 'string' ? fd : fdPath.get(fd); const b = files.get(p); return { size: b ? b.byteLength : 0 }; },
+        async open(path, flags = 0) { if (path.endsWith('.epoch') && !(flags & 64) && !files.has(path)) { const err = new Error('ENOENT'); err.code = 13900002; throw err; } const fd = nextFd++; fdPath.set(fd, path); return { fd, async lock() {}, unlock() {} }; },
+        async read(fd, buf) { const b = files.get(fdPath.get(fd)); if (!b) return 0; const n = Math.min(b.byteLength, buf.byteLength); new Uint8Array(buf).set(b.subarray(0, n)); return n; },
+        async write(fd, data, opts) { const src = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data, 0, opts?.length); files.set(fdPath.get(fd), src.slice()); return src.byteLength; },
+        async fsync() {},
+        async rename(oldPath, newPath) { if (files.has(oldPath)) { files.set(newPath, files.get(oldPath)); files.delete(oldPath); } },
+        async unlink(path) { files.delete(path); },
+        async close(file) { const id = typeof file === 'number' ? file : file?.fd; if (id !== undefined) fdPath.delete(id); } };` };
     }
     if (url === 'w34b-kit:@kit.AssetStoreKit') {
       return {
