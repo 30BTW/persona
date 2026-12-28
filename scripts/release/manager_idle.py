@@ -2,6 +2,7 @@
 import datetime as dt
 import hashlib
 import json
+import re
 import time
 from urllib.parse import urlencode
 
@@ -29,6 +30,17 @@ def _rows(response, field):
     return rows
 
 
+def _parse_observed_at(timestamp):
+    if not isinstance(timestamp, str):
+        raise ValueError('observation time must be a string')
+    # Go emits up to nine fractional digits (trimming trailing zeros);
+    # remote Hub hosts on Python 3.9/3.10 only accept 0, 3, or 6 digits.
+    normalized = re.sub(r'\.(\d{1,9})(?=Z|[+-]\d{2}:\d{2}$)',
+                        lambda match: '.' + match[1].ljust(6, '0')[:6], timestamp)
+    normalized = re.sub(r'Z$', '+00:00', normalized)
+    return dt.datetime.fromisoformat(normalized)
+
+
 def _coverage(response):
     """Only the versioned update-inventory producer can attest completeness.
 
@@ -41,10 +53,7 @@ def _coverage(response):
             or not isinstance(evidence.get('revision'), str) or not evidence['revision']):
         raise ValueError('Authoritative manager update inventory capability is unavailable')
     try:
-        timestamp = evidence.get('observed_at')
-        if not isinstance(timestamp, str):
-            raise ValueError('observation time must be a string')
-        observed = dt.datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+        observed = _parse_observed_at(evidence.get('observed_at'))
         age = (dt.datetime.now(dt.timezone.utc) - observed).total_seconds()
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError('Manager inventory observation time is unavailable') from error
