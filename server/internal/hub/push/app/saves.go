@@ -86,16 +86,19 @@ type SaveTicket struct {
 //   - Invalidate removes the device's pending snapshot, advances its generation
 //     so an in-flight or resumed save skips writing stale state, and returns the
 //     per-device mutex so revocation can drain any active save call.
+//   - A write acknowledged while the gate was paused stays protected until it is
+//     persisted, like another waiter, so a later canceled caller cannot drop it.
 //
 // Lock order is strictly caller.mu -> mu (leaf) and devMu -> quiesce.mu -> mu.
 // All fields are unexported.
 type DeviceSaves[T any] struct {
-	mu      sync.Mutex
-	latest  map[string]T
-	dirty   map[string]bool
-	gen     map[string]uint64
-	devMu   map[string]*sync.Mutex
-	waiters map[string][]*saveWaiter
+	mu       sync.Mutex
+	latest   map[string]T
+	dirty    map[string]bool
+	deferred map[string]bool
+	gen      map[string]uint64
+	devMu    map[string]*sync.Mutex
+	waiters  map[string][]*saveWaiter
 }
 
 func (s *DeviceSaves[T]) devLockLocked(device string) *sync.Mutex {
@@ -167,6 +170,7 @@ func (s *DeviceSaves[T]) Invalidate(device string) *sync.Mutex {
 	defer s.mu.Unlock()
 	delete(s.latest, device)
 	delete(s.dirty, device)
+	delete(s.deferred, device)
 	if s.gen == nil {
 		s.gen = map[string]uint64{}
 	}
@@ -256,6 +260,10 @@ func (s *DeviceSaves[T]) Flush(
 					s.dirty = map[string]bool{}
 				}
 				s.dirty[ticket.device] = true
+				if s.deferred == nil {
+					s.deferred = map[string]bool{}
+				}
+				s.deferred[ticket.device] = true
 			}
 			s.mu.Unlock()
 		})
@@ -271,7 +279,7 @@ func (s *DeviceSaves[T]) Flush(
 		s.mu.Lock()
 		_, stillPresent := s.latest[ticket.device]
 		genCurrent := stillPresent && s.gen[ticket.device] == gen
-		hasOtherWaiter := false
+		hasOtherWaiter := s.deferred[ticket.device]
 		for _, w := range s.waiters[ticket.device] {
 			if !w.done && w != ticket.waiter && w.wantGen <= gen {
 				hasOtherWaiter = true
@@ -301,6 +309,7 @@ func (s *DeviceSaves[T]) Flush(
 			}
 			if s.gen[ticket.device] == gen {
 				delete(s.latest, ticket.device)
+				delete(s.deferred, ticket.device)
 				err := waiterResult(ticket.waiter)
 				s.mu.Unlock()
 				return err
@@ -331,6 +340,7 @@ func (s *DeviceSaves[T]) Flush(
 		err := persist(baseCtx, v)
 		release()
 		s.mu.Lock()
+		delete(s.deferred, ticket.device)
 		for _, w := range s.waiters[ticket.device] {
 			if !w.done && gen >= w.wantGen {
 				w.done = true

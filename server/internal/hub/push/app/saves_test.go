@@ -548,3 +548,170 @@ func TestDeviceSavesCoalescingContextProperties(t *testing.T) {
 		}
 	})
 }
+
+func TestDeviceSavesFlushKeepsDeferredAckWhenLaterCallerCanceled(t *testing.T) {
+	var saves app.DeviceSaves[string]
+	paused := true
+	gate := app.NewWriteGate(nil, func(onPaused func()) bool {
+		if paused {
+			if onPaused != nil {
+				onPaused()
+			}
+			return false
+		}
+		return true
+	}, func() {})
+
+	var persisted []string
+	persist := func(ctx context.Context, v string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		persisted = append(persisted, v)
+		return nil
+	}
+
+	a := saves.Enqueue("dev1", "A")
+	if err := saves.Flush(context.Background(), gate, a, nil, persist); err != nil {
+		t.Fatalf("A flush error = %v, want nil", err)
+	}
+	if len(persisted) != 0 {
+		t.Fatalf("persisted while paused = %v, want none", persisted)
+	}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	b := saves.Enqueue("dev1", "A+B")
+	paused = false
+	if err := saves.Flush(canceledCtx, gate, b, nil, persist); err != nil {
+		t.Fatalf("B flush error = %v, want nil", err)
+	}
+	if !slices.Equal(persisted, []string{"A+B"}) {
+		t.Fatalf("persisted = %v, want [A+B]", persisted)
+	}
+	if pending := saves.Pending(); len(pending) != 0 {
+		t.Fatalf("pending = %d, want 0", len(pending))
+	}
+	if leaked := saves.WaiterCount(); leaked != 0 {
+		t.Fatalf("waiters leaked: %d", leaked)
+	}
+}
+
+func TestDeviceSavesDeferredAckFlagLifecycle(t *testing.T) {
+	newGate := func(paused *bool) app.WriteGate {
+		return app.NewWriteGate(nil, func(onPaused func()) bool {
+			if *paused {
+				if onPaused != nil {
+					onPaused()
+				}
+				return false
+			}
+			return true
+		}, func() {})
+	}
+
+	t.Run("cleared_after_persist", func(t *testing.T) {
+		var saves app.DeviceSaves[string]
+		paused := true
+		gate := newGate(&paused)
+		var persisted []string
+		persist := func(ctx context.Context, v string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			persisted = append(persisted, v)
+			return nil
+		}
+
+		a := saves.Enqueue("dev1", "A")
+		if err := saves.Flush(context.Background(), gate, a, nil, persist); err != nil {
+			t.Fatalf("A flush error = %v, want nil", err)
+		}
+		paused = false
+		b := saves.Enqueue("dev1", "A+B")
+		if err := saves.Flush(context.Background(), gate, b, nil, persist); err != nil {
+			t.Fatalf("B flush error = %v, want nil", err)
+		}
+		if !slices.Equal(persisted, []string{"A+B"}) {
+			t.Fatalf("persisted = %v, want [A+B]", persisted)
+		}
+
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		c := saves.Enqueue("dev1", "C")
+		if err := saves.Flush(canceledCtx, gate, c, nil, persist); !errors.Is(err, context.Canceled) {
+			t.Fatalf("sole canceled caller after persist error = %v, want context.Canceled", err)
+		}
+		if !slices.Equal(persisted, []string{"A+B"}) {
+			t.Fatalf("persisted after canceled C = %v, want [A+B]", persisted)
+		}
+	})
+
+	t.Run("cleared_on_invalidate", func(t *testing.T) {
+		var saves app.DeviceSaves[string]
+		paused := true
+		gate := newGate(&paused)
+		var persisted []string
+		persist := func(ctx context.Context, v string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			persisted = append(persisted, v)
+			return nil
+		}
+
+		a := saves.Enqueue("dev1", "A")
+		if err := saves.Flush(context.Background(), gate, a, nil, persist); err != nil {
+			t.Fatalf("A flush error = %v, want nil", err)
+		}
+		saves.Invalidate("dev1")
+		paused = false
+
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		b := saves.Enqueue("dev1", "B")
+		if err := saves.Flush(canceledCtx, gate, b, nil, persist); !errors.Is(err, context.Canceled) {
+			t.Fatalf("sole canceled caller after invalidate error = %v, want context.Canceled", err)
+		}
+		if len(persisted) != 0 {
+			t.Fatalf("persisted after invalidate = %v, want none", persisted)
+		}
+	})
+
+	t.Run("cleared_when_stale_snapshot_dropped", func(t *testing.T) {
+		var saves app.DeviceSaves[string]
+		paused := true
+		gate := newGate(&paused)
+		var persisted []string
+		persist := func(ctx context.Context, v string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			persisted = append(persisted, v)
+			return nil
+		}
+
+		a := saves.Enqueue("dev1", "A")
+		if err := saves.Flush(context.Background(), gate, a, nil, persist); err != nil {
+			t.Fatalf("A flush error = %v, want nil", err)
+		}
+		paused = false
+		b := saves.Enqueue("dev1", "A+B")
+		if err := saves.Flush(context.Background(), gate, b, func(string) bool { return true }, persist); err != nil {
+			t.Fatalf("stale B flush error = %v, want nil", err)
+		}
+		if len(persisted) != 0 {
+			t.Fatalf("persisted stale snapshot = %v, want none", persisted)
+		}
+
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		c := saves.Enqueue("dev1", "C")
+		if err := saves.Flush(canceledCtx, gate, c, nil, persist); !errors.Is(err, context.Canceled) {
+			t.Fatalf("sole canceled caller after stale drop error = %v, want context.Canceled", err)
+		}
+		if len(persisted) != 0 {
+			t.Fatalf("persisted after stale drop = %v, want none", persisted)
+		}
+	})
+}
