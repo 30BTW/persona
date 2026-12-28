@@ -181,13 +181,22 @@ func (l *Look) Check(where, tool string, args json.RawMessage) Verdict {
 	_ = json.Unmarshal(args, &top)
 	var named []string
 	var targets []target
+	var aimTargets []target
+	var hasScript, unreadableScript, tooDeep bool
 	addNamed := func(n string) {
 		if n = strings.TrimSpace(n); n != "" && !slices.Contains(named, n) {
 			named = append(named, n)
 		}
 	}
+	addTargetNames := func(t target) {
+		addNamed(t.app)
+		for _, n := range t.namedRefs {
+			addNamed(n)
+		}
+	}
 	switch tool {
 	case "run_script":
+		hasScript = true
 		apps, all := ScriptApps(rawStringField(top, "script"))
 		if !all {
 			return Verdict{Why: UnreadableScript, Rule: "script"}
@@ -195,21 +204,38 @@ func (l *Look) Check(where, tool string, args json.RawMessage) Verdict {
 		for _, n := range apps {
 			addNamed(n)
 		}
+		for _, k := range []string{"app", "name", "bundle_id"} {
+			addNamed(rawStringField(top, k))
+		}
+		wt := targetOf(tool, args)
+		addTargetNames(wt)
+		aimTargets = append(aimTargets, wt)
 	case "run_steps":
 		apps, _ := StepsApps(rawStringField(top, "app"), top["steps"])
 		for _, n := range apps {
 			addNamed(n)
 		}
-		targets = stepsTargets(args)
+		summary := inspectStepsTargets(args, targetOf, 0)
+		for _, n := range summary.named {
+			addNamed(n)
+		}
+		targets = summary.targets
+		aimTargets = summary.wrappers
+		hasScript = summary.hasScript
+		unreadableScript = summary.unreadableScript
+		tooDeep = summary.tooDeep
 	default:
 		for _, k := range []string{"app", "name", "bundle_id"} {
 			addNamed(rawStringField(top, k))
 		}
 		targets = []target{targetOf(tool, args)}
 	}
-	// Defense in depth: ensure every target's app name is also checked as a named app.
+	// Defense in depth: ensure every target's app/name/bundle_id identifiers are checked as named apps.
 	for _, t := range targets {
-		addNamed(t.app)
+		addTargetNames(t)
+	}
+	for _, t := range aimTargets {
+		addTargetNames(t)
 	}
 	operate := func(app string) Verdict {
 		return Verdict{Why: Refusal(where, "it would operate "+app), Rule: "named", App: app}
@@ -228,12 +254,27 @@ func (l *Look) Check(where, tool string, args json.RawMessage) Verdict {
 			}
 		}
 	}
-	for _, t := range targets {
-		for _, pid := range t.pids {
-			if app, ok := l.appOf(pid, true); ok && Is(app.BundleID, app.Name) {
-				return operate(app.Name)
+	if unreadableScript {
+		return Verdict{Why: UnreadableScript, Rule: "script"}
+	}
+	if tooDeep {
+		return Verdict{Why: UnplacedRefusal(where, "System Settings"), Rule: "unplaced", App: "System Settings"}
+	}
+	checkPIDs := func(list []target) Verdict {
+		for _, t := range list {
+			for _, pid := range t.pids {
+				if app, ok := l.appOf(pid, true); ok && Is(app.BundleID, app.Name) {
+					return operate(app.Name)
+				}
 			}
 		}
+		return Verdict{}
+	}
+	if v := checkPIDs(targets); v.Why != "" {
+		return v
+	}
+	if v := checkPIDs(aimTargets); v.Why != "" {
+		return v
 	}
 	if !l.loadWindows() {
 		return Verdict{Why: Unchecked, Rule: "unchecked"}
@@ -243,19 +284,31 @@ func (l *Look) Check(where, tool string, args json.RawMessage) Verdict {
 			return operate(name)
 		}
 	}
+	for _, t := range aimTargets {
+		if name, ok := l.aimed(t); ok {
+			return operate(name)
+		}
+	}
 
 	if shown := l.listed(prompt, true); len(shown) > 0 {
 		return Verdict{Why: PromptRefusal(where, strings.Join(shown, ", ")), Rule: "prompt", App: shown[0]}
 	}
 	open := l.listed(settings, true)
+	if hasScript && len(open) > 0 {
+		return Verdict{Why: ScriptRefusal(where, open[0]), Rule: "script", App: open[0]}
+	}
 	if tool == "run_script" {
-		if len(open) > 0 {
-			return Verdict{Why: ScriptRefusal(where, open[0]), Rule: "script", App: open[0]}
-		}
 		return Verdict{}
 	}
 	if len(l.listed(settings, false)) == 0 {
 		return Verdict{}
+	}
+	for _, t := range aimTargets {
+		if len(t.allTokens()) > 0 {
+			if v := l.tokenCheck(where, t); v.Why != "" {
+				return v
+			}
+		}
 	}
 	for _, t := range targets {
 		if v := l.place(where, t, open); v.Why != "" {
@@ -267,14 +320,21 @@ func (l *Look) Check(where, tool string, args json.RawMessage) Verdict {
 
 // aimed is the protected app t aims at by pid, window id or window title, if any.
 func (l *Look) aimed(t target) (string, bool) {
+	titles := t.allTitles()
 	for i, w := range l.windows {
 		if l.kinds[i] == otherApp {
 			continue
 		}
 		title := strings.ToLower(w.Title)
-		if slices.Contains(t.pids, w.PID) || slices.Contains(t.wids, w.ID) ||
-			(t.title != "" && t.app == "" && title != "" && strings.Contains(title, strings.ToLower(t.title))) {
+		if slices.Contains(t.pids, w.PID) || slices.Contains(t.wids, w.ID) {
 			return l.names[i], true
+		}
+		if t.app == "" && title != "" {
+			for _, want := range titles {
+				if strings.Contains(title, strings.ToLower(want)) {
+					return l.names[i], true
+				}
+			}
 		}
 	}
 	return "", false
@@ -303,6 +363,12 @@ func (l *Look) place(where string, t target, open []string) Verdict {
 	switch {
 	case windowless[t.tool] || strings.HasPrefix(t.tool, "browser_") || t.tool == "page":
 		return Verdict{} // a browser tab's page, through the browser; no window of System Settings
+	case t.tool == "run_script":
+		// Open-System-Settings and ScriptApps checks already ran in Check; still trace any attached token.
+		if len(t.allTokens()) > 0 {
+			return l.tokenCheck(where, t)
+		}
+		return Verdict{}
 	case appTools[t.tool]:
 		if t.placed() || t.named {
 			return Verdict{}
@@ -310,7 +376,8 @@ func (l *Look) place(where string, t target, open []string) Verdict {
 	case !pointerTools[t.tool] && !keyTools[t.tool]:
 		// Any other tool, one added later included: where it acts is not known.
 	default:
-		if t.token != "" {
+		tokens := t.allTokens()
+		if len(tokens) > 0 {
 			if v := l.tokenCheck(where, t); v.Why != "" {
 				return v
 			}
@@ -321,7 +388,7 @@ func (l *Look) place(where string, t target, open []string) Verdict {
 			}
 			return l.pointCheck(where, t, open[0])
 		}
-		if t.token != "" || (t.placed() && !t.desktop) {
+		if len(tokens) > 0 || (t.placed() && !t.desktop) {
 			return Verdict{}
 		}
 		if keyTools[t.tool] || t.tool == "scroll" { // keys, or a scroll by keys, to whichever app is frontmost
@@ -343,18 +410,27 @@ const (
 	otherWindow
 )
 
-// tokenCheck traces t's element token to its window: refused when it is one of System Settings' windows, or when
-// that cannot be told.
+// tokenCheck traces every element token on t to its window: refused when any is one of System Settings' windows,
+// or when that cannot be told.
 func (l *Look) tokenCheck(where string, t target) Verdict {
-	if isBareRow(t.token) {
+	for _, tok := range t.allTokens() {
+		if v := l.checkSingleToken(where, tok, t.wids); v.Why != "" {
+			return v
+		}
+	}
+	return Verdict{}
+}
+
+func (l *Look) checkSingleToken(where, tok string, wids []int) Verdict {
+	if isBareRow(tok) {
 		// A bare row number is a row of window_id's current snapshot: the window was judged by its id (aimed).
-		if len(t.wids) > 0 {
+		if len(wids) > 0 {
 			return Verdict{}
 		}
 		name := l.listed(settings, false)[0]
 		return Verdict{Why: TokenUnchecked(where, name), Rule: "token", App: name}
 	}
-	snap, row, ok := strings.Cut(t.token, ":")
+	snap, row, ok := strings.Cut(tok, ":")
 	if !ok || !isSnapshotID(snap) || !isBareRow(row) {
 		name := l.listed(settings, false)[0]
 		return Verdict{Why: TokenUnchecked(where, name), Rule: "token", App: name}
@@ -681,20 +757,45 @@ func above(a, b Window) bool {
 // target is where one action acts, as its arguments say; in steps, a step that names no window has the call's or
 // the step before's.
 type target struct {
-	raw     json.RawMessage // original action, before inheriting a target
-	tool    string
-	app     string // an app by name or bundle id
-	title   string // a window by its title
-	named   bool   // an app tool names its app (launch_app's name or bundle_id)
-	pids    []int
-	wids    []int
-	token   string
-	points  []point // x, y; a drag's from and to
-	zoom    bool    // the points are in a zoom image's pixels
-	hasZoom bool
+	raw         json.RawMessage // original action, before inheriting a target
+	tool        string
+	app         string   // an app by name or bundle id
+	namedRefs   []string // additional app/name/bundle_id identifiers (checked for named-app refusal; does not satisfy placed())
+	title       string   // a window by its title
+	extraTitles []string // additional window titles (from nested target)
+	named       bool     // an app tool names its app (launch_app's name or bundle_id)
+	pids        []int
+	wids        []int
+	token       string
+	extraTokens []string // additional element tokens (from nested target)
+	points      []point  // x, y; a drag's from and to
+	zoom        bool     // the points are in a zoom image's pixels
+	hasZoom     bool
 	// desktop: the points are the screen's pixels, and keys go to the frontmost app.
 	desktop           bool
 	nonPrimaryDisplay bool // desktop call names a display_id other than "primary"
+}
+
+func (t target) allTokens() []string {
+	if t.token == "" && len(t.extraTokens) == 0 {
+		return nil
+	}
+	out := make([]string, 0, 1+len(t.extraTokens))
+	if t.token != "" {
+		out = append(out, t.token)
+	}
+	return append(out, t.extraTokens...)
+}
+
+func (t target) allTitles() []string {
+	if t.title == "" && len(t.extraTitles) == 0 {
+		return nil
+	}
+	out := make([]string, 0, 1+len(t.extraTitles))
+	if t.title != "" {
+		out = append(out, t.title)
+	}
+	return append(out, t.extraTitles...)
 }
 
 func isNonPrimaryDisplay(raw json.RawMessage) bool {
@@ -712,7 +813,7 @@ func isNonPrimaryDisplay(raw json.RawMessage) bool {
 
 // placed says whether t names the window or app it acts on.
 func (t target) placed() bool {
-	return t.app != "" || t.title != "" || len(t.pids) > 0 || len(t.wids) > 0 || t.token != ""
+	return t.app != "" || t.title != "" || len(t.extraTitles) > 0 || len(t.pids) > 0 || len(t.wids) > 0 || t.token != "" || len(t.extraTokens) > 0
 }
 
 // targetOf reads an action's arguments.
@@ -730,25 +831,109 @@ func targetOf(tool string, raw json.RawMessage) target {
 		v, has := a[k]
 		return f, has && json.Unmarshal(v, &f) == nil
 	}
-	t.app, t.title, t.token = text("app"), text("window"), text("element_token")
-	t.named = appTools[tool] && (text("name") != "" || text("bundle_id") != "")
-	if p, ok := number("pid"); ok && p > 0 {
-		t.pids = append(t.pids, int(p))
+	addNamedRef := func(v string) {
+		if v = strings.TrimSpace(v); v != "" && !slices.Contains(t.namedRefs, v) {
+			t.namedRefs = append(t.namedRefs, v)
+		}
 	}
-	if w, ok := number("window_id"); ok && w > 0 {
-		t.wids = append(t.wids, int(w))
+	addApp := func(v string) {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return
+		}
+		if t.app == "" {
+			t.app = v
+		}
+		addNamedRef(v)
 	}
-	var aim map[string]json.RawMessage
-	if json.Unmarshal(a["target"], &aim) == nil {
-		var pidF, widF float64
-		if raw, ok := aim["pid"]; ok && json.Unmarshal(raw, &pidF) == nil && pidF > 0 {
+	addTitle := func(v string) {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return
+		}
+		if t.title == "" {
+			t.title = v
+		} else if t.title != v && !slices.Contains(t.extraTitles, v) {
+			t.extraTitles = append(t.extraTitles, v)
+		}
+	}
+	addToken := func(v string) {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return
+		}
+		if t.token == "" {
+			t.token = v
+		} else if t.token != v && !slices.Contains(t.extraTokens, v) {
+			t.extraTokens = append(t.extraTokens, v)
+		}
+	}
+	addPID := func(m map[string]json.RawMessage) {
+		var pidF float64
+		if raw, ok := m["pid"]; ok && json.Unmarshal(raw, &pidF) == nil && pidF > 0 {
 			if pid := int(pidF); !slices.Contains(t.pids, pid) {
 				t.pids = append(t.pids, pid)
 			}
 		}
-		if raw, ok := aim["window_id"]; ok && json.Unmarshal(raw, &widF) == nil && widF > 0 {
+	}
+	addWID := func(m map[string]json.RawMessage) {
+		var widF float64
+		if raw, ok := m["window_id"]; ok && json.Unmarshal(raw, &widF) == nil && widF > 0 {
 			if wid := int(widF); !slices.Contains(t.wids, wid) {
 				t.wids = append(t.wids, wid)
+			}
+		}
+	}
+
+	addApp(text("app"))
+	addApp(text("bundle_id"))
+	addTitle(text("window"))
+	addToken(text("element_token"))
+	t.named = appTools[tool] && (text("name") != "" || text("bundle_id") != "")
+	addPID(a)
+	addWID(a)
+	var aim map[string]json.RawMessage
+	if json.Unmarshal(a["target"], &aim) == nil {
+		addPID(aim)
+		addWID(aim)
+		addApp(rawStringField(aim, "app"))
+		if bid := rawStringField(aim, "bundle_id"); bid != "" {
+			addApp(bid)
+			if appTools[tool] {
+				t.named = true
+			}
+		}
+		if name := rawStringField(aim, "name"); name != "" {
+			if appTools[tool] {
+				addApp(name)
+				t.named = true
+			} else {
+				addNamedRef(name)
+			}
+		}
+		addToken(rawStringField(aim, "element_token"))
+		addTitle(rawStringField(aim, "title"))
+		if rawWin, ok := aim["window"]; ok {
+			if s := rawStringField(aim, "window"); s != "" {
+				addTitle(s)
+			} else {
+				var win map[string]json.RawMessage
+				if json.Unmarshal(rawWin, &win) == nil {
+					addPID(win)
+					addWID(win)
+					addApp(rawStringField(win, "app"))
+					addApp(rawStringField(win, "app_name"))
+					addApp(rawStringField(win, "bundle_id"))
+					if name := rawStringField(win, "name"); name != "" {
+						if appTools[tool] {
+							addApp(name)
+							t.named = true
+						} else {
+							addNamedRef(name)
+						}
+					}
+					addTitle(rawStringField(win, "title"))
+				}
 			}
 		}
 		t.desktop = rawStringField(aim, "kind") == "desktop"
@@ -806,23 +991,98 @@ func stepsTargets(call json.RawMessage) []target {
 	return actionTargets(call, targetOf)
 }
 
+type stepsSummary struct {
+	targets          []target
+	wrappers         []target
+	named            []string
+	hasScript        bool
+	unreadableScript bool
+	tooDeep          bool
+}
+
 func actionTargets(call json.RawMessage, parse func(string, json.RawMessage) target) []target {
+	return inspectStepsTargets(call, parse, 0).targets
+}
+
+func inspectStepsTargets(call json.RawMessage, parse func(string, json.RawMessage) target, depth int) stepsSummary {
+	var summary stepsSummary
+	addNamed := func(n string) {
+		if n = strings.TrimSpace(n); n != "" && !slices.Contains(summary.named, n) {
+			summary.named = append(summary.named, n)
+		}
+	}
+	if depth > maxStepsDepth {
+		summary.tooDeep = true
+		return summary
+	}
 	var top map[string]json.RawMessage
-	_ = json.Unmarshal(call, &top)
-	var steps []map[string]json.RawMessage
-	_ = json.Unmarshal(top["steps"], &steps)
+	if json.Unmarshal(call, &top) != nil {
+		if depth > 0 {
+			summary.tooDeep = true
+		}
+		return summary
+	}
 	topTarget := targetOf("", call)
+	addNamed(topTarget.app)
+	for _, n := range topTarget.namedRefs {
+		addNamed(n)
+	}
+	if topTarget.placed() || len(topTarget.namedRefs) > 0 {
+		summary.wrappers = append(summary.wrappers, topTarget)
+	}
+	var steps []map[string]json.RawMessage
+	if json.Unmarshal(top["steps"], &steps) != nil {
+		if depth > 0 {
+			summary.tooDeep = true
+		}
+		return summary
+	}
 	last := topTarget
 	focus := topTarget
-	var out []target
 	for _, s := range steps {
 		actions := stepActions(s)
 		prev, prevFocus := last, focus
 		var nextLast, nextFocus target
 		updateLast, updateFocus, clearFocus := false, false, false
 		for _, a := range actions {
-			if a.tool == "kill_app" {
+			switch a.tool {
+			case "kill_app":
 				clearFocus = true
+			case "run_script":
+				clearFocus = true
+				summary.hasScript = true
+				var fields map[string]json.RawMessage
+				_ = json.Unmarshal(a.raw, &fields)
+				sApps, sAll := ScriptApps(rawStringField(fields, "script"))
+				for _, n := range sApps {
+					addNamed(n)
+				}
+				if !sAll {
+					summary.unreadableScript = true
+				}
+				t := parse(a.tool, a.raw)
+				summary.targets = append(summary.targets, t)
+				continue
+			case "run_steps":
+				clearFocus = true
+				wt := parse(a.tool, a.raw)
+				addNamed(wt.app)
+				for _, n := range wt.namedRefs {
+					addNamed(n)
+				}
+				if wt.placed() || len(wt.namedRefs) > 0 {
+					summary.wrappers = append(summary.wrappers, wt)
+				}
+				sub := inspectStepsTargets(a.raw, parse, depth+1)
+				for _, n := range sub.named {
+					addNamed(n)
+				}
+				summary.targets = append(summary.targets, sub.targets...)
+				summary.wrappers = append(summary.wrappers, sub.wrappers...)
+				summary.hasScript = summary.hasScript || sub.hasScript
+				summary.unreadableScript = summary.unreadableScript || sub.unreadableScript
+				summary.tooDeep = summary.tooDeep || sub.tooDeep
+				continue
 			}
 			t := parse(a.tool, a.raw)
 			if t.placed() || t.desktop {
@@ -843,11 +1103,18 @@ func actionTargets(call json.RawMessage, parse func(string, json.RawMessage) tar
 					src = prevFocus
 				}
 				t.app, t.title, t.pids, t.wids, t.token, t.desktop, t.nonPrimaryDisplay = src.app, src.title, src.pids, src.wids, src.token, src.desktop, src.nonPrimaryDisplay
+				t.extraTitles = src.extraTitles
+				t.extraTokens = src.extraTokens
+				for _, n := range src.namedRefs {
+					if !slices.Contains(t.namedRefs, n) {
+						t.namedRefs = append(t.namedRefs, n)
+					}
+				}
 				if !t.hasZoom {
 					t.zoom = src.zoom || topTarget.zoom
 				}
 			}
-			out = append(out, t)
+			summary.targets = append(summary.targets, t)
 		}
 		if updateLast {
 			last = nextLast
@@ -858,7 +1125,7 @@ func actionTargets(call json.RawMessage, parse func(string, json.RawMessage) tar
 			focus = nextFocus
 		}
 	}
-	return out
+	return summary
 }
 
 // CanBatch reports whether an unnamed sequence can use the same checked
@@ -889,7 +1156,7 @@ func (l *Look) CanBatch(steps json.RawMessage) bool {
 			return false
 		}
 		t := targetOf(a.tool, a.raw)
-		if t.desktop || t.zoom || t.nonPrimaryDisplay || len(t.points) > 0 || len(t.pids) > 0 || len(t.wids) > 0 || t.app != "" {
+		if t.desktop || t.zoom || t.nonPrimaryDisplay || len(t.points) > 0 || len(t.pids) > 0 || len(t.wids) > 0 || t.app != "" || len(t.namedRefs) > 0 || t.title != "" || len(t.extraTitles) > 0 || len(t.extraTokens) > 0 {
 			return false
 		}
 		snap, row, ok := strings.Cut(t.token, ":")

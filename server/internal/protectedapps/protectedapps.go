@@ -213,10 +213,15 @@ func stepActions(s map[string]json.RawMessage) []stepAction {
 	return actions
 }
 
-// actionApps returns every app identifier named directly by one step action: always exact-case
-// "app", and for appTools ("launch_app", "bring_to_front", "kill_app", "invoke_menu",
-// "set_window_frame") also "name" and "bundle_id", decoded per-key so non-string siblings or
-// case-folded duplicate keys cannot abort or overwrite extraction.
+// maxStepsDepth bounds recursive inspection of nested run_steps steps; deeper
+// payloads fail closed rather than skipping inner checks.
+const maxStepsDepth = 8
+
+// actionApps returns every app identifier named directly by one step action: exact-case
+// "app" and "bundle_id" (top-level and nested under "target" or "target.window"), and for
+// appTools ("launch_app", "bring_to_front", "kill_app", "invoke_menu", "set_window_frame")
+// also "name", decoded per-key so non-string siblings or case-folded duplicate keys cannot
+// abort or overwrite extraction.
 func actionApps(a stepAction) []string {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(a.raw, &fields) != nil {
@@ -229,25 +234,52 @@ func actionApps(a stepAction) []string {
 		}
 	}
 	add(rawStringField(fields, "app"))
+	add(rawStringField(fields, "bundle_id"))
 	if appTools[a.tool] {
 		add(rawStringField(fields, "name"))
-		add(rawStringField(fields, "bundle_id"))
+	}
+	var aim map[string]json.RawMessage
+	if json.Unmarshal(fields["target"], &aim) == nil {
+		add(rawStringField(aim, "app"))
+		add(rawStringField(aim, "bundle_id"))
+		if appTools[a.tool] {
+			add(rawStringField(aim, "name"))
+		}
+		var win map[string]json.RawMessage
+		if json.Unmarshal(aim["window"], &win) == nil {
+			add(rawStringField(win, "app"))
+			add(rawStringField(win, "app_name"))
+			add(rawStringField(win, "bundle_id"))
+			if appTools[a.tool] {
+				add(rawStringField(win, "name"))
+			}
+		}
 	}
 	return out
 }
 
-// StepsApps is the apps Cua run_steps steps name (each step action's own app, else the call's), an app a launch_app
-// or app-level step targets included, and whether that is all they may touch (false: a step action with no app of its
-// own or the call's, or a launch_app naming no app).
+// StepsApps is the apps Cua run_steps steps name (each step action's own app, else the call's), an app a launch_app,
+// app-level, nested run_script, or nested run_steps step targets included, and whether that is all they may touch
+// (false: a step action with no app of its own or the call's, a launch_app naming no app, an unreadable nested script,
+// or an uninspectable/excessively nested run_steps step).
 func StepsApps(app string, steps json.RawMessage) (apps []string, all bool) {
+	return stepsAppsDepth(app, steps, 0)
+}
+
+func stepsAppsDepth(app string, steps json.RawMessage, depth int) (apps []string, all bool) {
+	if depth > maxStepsDepth {
+		return nil, false
+	}
 	add := func(a string) {
 		if a = strings.TrimSpace(a); a != "" && !slices.Contains(apps, a) {
 			apps = append(apps, a)
 		}
 	}
 	var list []map[string]json.RawMessage
-	_ = json.Unmarshal(steps, &list)
-	all = len(list) > 0
+	if json.Unmarshal(steps, &list) != nil || len(list) == 0 {
+		return nil, false
+	}
+	all = true
 	for _, s := range list {
 		actions := stepActions(s)
 		if len(actions) == 0 {
@@ -259,6 +291,36 @@ func StepsApps(app string, steps json.RawMessage) (apps []string, all bool) {
 			continue
 		}
 		for _, act := range actions {
+			switch act.tool {
+			case "run_script":
+				for _, f := range actionApps(act) {
+					add(f)
+				}
+				var fields map[string]json.RawMessage
+				_ = json.Unmarshal(act.raw, &fields)
+				sApps, sAll := ScriptApps(rawStringField(fields, "script"))
+				for _, f := range sApps {
+					add(f)
+				}
+				if !sAll {
+					all = false
+				}
+				continue
+			case "run_steps":
+				for _, f := range actionApps(act) {
+					add(f)
+				}
+				var fields map[string]json.RawMessage
+				_ = json.Unmarshal(act.raw, &fields)
+				innerApps, innerAll := stepsAppsDepth(rawStringField(fields, "app"), fields["steps"], depth+1)
+				for _, f := range innerApps {
+					add(f)
+				}
+				if !innerAll {
+					all = false
+				}
+				continue
+			}
 			found := actionApps(act)
 			if len(found) > 0 {
 				for _, f := range found {
@@ -302,20 +364,43 @@ func LaunchTarget(s map[string]json.RawMessage) (opened string, ok bool) {
 }
 
 // UnnamedSteps: some step action names no app of its own and the call names none either (it acts on whatever has the
-// focus, or where it points).
+// focus, or where it points), or contains a nested run_script / unnamed nested run_steps.
 func UnnamedSteps(app string, steps json.RawMessage) bool {
-	if strings.TrimSpace(app) != "" {
-		return false
+	return unnamedStepsDepth(app, steps, 0)
+}
+
+func unnamedStepsDepth(app string, steps json.RawMessage, depth int) bool {
+	if depth > maxStepsDepth {
+		return true
 	}
 	var list []map[string]json.RawMessage
-	_ = json.Unmarshal(steps, &list)
+	if json.Unmarshal(steps, &list) != nil {
+		return depth > 0 || strings.TrimSpace(app) == ""
+	}
+	hasDefault := strings.TrimSpace(app) != ""
 	for _, s := range list {
 		actions := stepActions(s)
 		if len(actions) == 0 {
-			return true
+			if !hasDefault {
+				return true
+			}
+			continue
 		}
 		for _, act := range actions {
-			if len(actionApps(act)) == 0 {
+			switch act.tool {
+			case "run_script":
+				return true
+			case "run_steps":
+				var fields map[string]json.RawMessage
+				if json.Unmarshal(act.raw, &fields) != nil {
+					return true
+				}
+				if unnamedStepsDepth(rawStringField(fields, "app"), fields["steps"], depth+1) {
+					return true
+				}
+				continue
+			}
+			if !hasDefault && len(actionApps(act)) == 0 {
 				return true
 			}
 		}
