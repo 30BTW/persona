@@ -545,7 +545,7 @@
       "adapter": "swiftui",
       "binding": {
         "apple/Persona/Views/Assistant/AssistantTopBar.swift": {
-          "containers": ["bar", "body", "classicBar", "drawerRow", "shellBar", "shellRow"],
+          "containers": ["bar", "body", "classicBar", "shellBar", "shellRow"],
           "builders": ["menuItems", "sessionActions"],
           "bindings": ["knowledgeShortcut", "menu", "namePill", "newChatShortcut", "sidebarFace"]
         },

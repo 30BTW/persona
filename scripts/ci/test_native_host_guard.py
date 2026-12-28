@@ -366,7 +366,7 @@ class NativeHosts(unittest.TestCase):
         self.mutate(CHAT, 'ToolbarItemGroup(placement: .topBarTrailing) {', ' Button(action: extra) { Text(name) }', 'Button')
         self.mutate(CHAT, 'var moreMenuItems: some View {', ' Button("Extra") { open() }', 'Button')
         self.mutate('apple/Persona/Views/Chats/AgentActionMenu.swift', 'add(.pin, .session)', '\n add(.example)', 'example')
-        self.mutate('apple/Persona/Views/Assistant/AssistantTopBar.swift', 'var drawerRow: some View {',
+        self.mutate('apple/Persona/Views/Assistant/AssistantTopBar.swift', 'private var shellRow: some View {',
                     ' ShellCircleButton(symbol: icon, label: title, id: "new", action: run)', 'new')
 
     def test_status_menu_binds_each_item_to_its_selector_and_receiver(self):
