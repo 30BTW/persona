@@ -76,21 +76,22 @@ func HashAdminPassword(password string) (string, error) {
 // stronger ones later keep old hashes working.
 func CheckAdminPassword(encoded, password string) bool {
 	parts := strings.Split(encoded, "$")
-	if len(parts) != 6 || parts[1] != "argon2id" {
+	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" {
 		return false
 	}
-	var version int
-	if _, err := fmt.Sscanf(parts[2], "v=%d", &version); err != nil || version != argon2.Version {
+	if parts[2] != fmt.Sprintf("v=%d", argon2.Version) {
 		return false
 	}
 	var m, t uint32
 	var p uint8
-	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil || m == 0 || t == 0 || p == 0 || m > 1<<20 || t > 16 {
+	if n, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil || n != 3 ||
+		parts[3] != fmt.Sprintf("m=%d,t=%d,p=%d", m, t, p) ||
+		m == 0 || t == 0 || p == 0 || m > 1<<20 || t > 16 {
 		return false
 	}
 	enc := base64.RawStdEncoding
 	salt, err := enc.DecodeString(parts[4])
-	if err != nil {
+	if err != nil || len(salt) == 0 {
 		return false
 	}
 	want, err := enc.DecodeString(parts[5])
@@ -132,11 +133,19 @@ func TruncateRunes(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
-// IsMasterToken reports whether presented equals the configured master token in constant time and
-// the request came from loopback, matching the reload/setup-code gate.
+// IsMasterToken reports whether the request carries a single exact "Bearer <token>" Authorization
+// header matching the configured master token in constant time over loopback, matching the
+// reload/setup-code gate.
 func IsMasterToken(r *http.Request, token string, loopback bool) bool {
-	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	return loopback && tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(token)) == 1
+	if !loopback || r == nil || token == "" {
+		return false
+	}
+	vals := r.Header.Values("Authorization")
+	if len(vals) != 1 {
+		return false
+	}
+	tok, ok := strings.CutPrefix(vals[0], "Bearer ")
+	return ok && tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(token)) == 1
 }
 
 // ErrNoDatabase classifies a route operation that needs the hub's store while none is configured.
