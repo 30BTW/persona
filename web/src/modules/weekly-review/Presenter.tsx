@@ -24,14 +24,19 @@ export function Presenter({ review, manager, onToggleSidebar, onReview, onStale,
   page?: number; onTurn?: (n: number) => void; callBar?: ReactNode;
 }) {
   const pages = review.pages ?? [];
-  const [ownIndex, setOwnIndex] = useState(0);
-  const index = shownPage ?? ownIndex;
+  const reviewKey = review.id ? String(review.id) : `${review.from}\0${review.to}`;
+  const [ownState, setOwnState] = useState<{ key: string; index: number }>({ key: reviewKey, index: 0 });
   const last = Math.max(pages.length - 1, 0);
-  const go = useCallback((n: number) => {
-    const to = Math.min(Math.max(n, 0), last);
-    if (onTurn) onTurn(to);
-    else setOwnIndex(to);
-  }, [last, onTurn]);
+  const rawIndex = shownPage ?? (ownState.key === reviewKey ? ownState.index : 0);
+  const index = Math.min(Math.max(rawIndex, 0), last);
+  const go = useCallback(
+    (n: number) => {
+      const to = Math.min(Math.max(n, 0), last);
+      if (onTurn) onTurn(to);
+      else setOwnState({ key: reviewKey, index: to });
+    },
+    [last, onTurn, reviewKey],
+  );
   const stage = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
 
@@ -62,12 +67,12 @@ export function Presenter({ review, manager, onToggleSidebar, onReview, onStale,
   }, []);
   const canFull = typeof document !== "undefined" && document.fullscreenEnabled === true;
   const toggleFull = () => {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void stage.current?.requestFullscreen();
+    if (document.fullscreenElement) void Promise.resolve(document.exitFullscreen()).catch(() => {});
+    else if (stage.current) void Promise.resolve(stage.current.requestFullscreen()).catch(() => {});
   };
 
-  const startX = useRef<number | null>(null);
-  const page = pages[Math.min(index, last)];
+  const swipe = useRef<{ id: number; x: number; y: number } | null>(null);
+  const page = pages[index];
   return (
     <div ref={stage} className="flex h-full flex-col bg-page" data-testid="weekly-review-presenter">
       <header className="flex h-14 shrink-0 items-center gap-2 px-3 sm:px-4">
@@ -82,12 +87,21 @@ export function Presenter({ review, manager, onToggleSidebar, onReview, onStale,
       </header>
       <main
         className="flex min-h-0 flex-1 touch-pan-y flex-col overflow-y-auto px-5 py-6 sm:px-12 sm:py-10"
-        onPointerDown={(e) => { startX.current = e.clientX; }}
+        onPointerDown={(e) => {
+          if (swipe.current !== null) return;
+          swipe.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        }}
         onPointerUp={(e) => {
-          const from = startX.current;
-          startX.current = null;
-          if (from === null || Math.abs(e.clientX - from) < SWIPE) return;
-          go(index + (e.clientX < from ? 1 : -1));
+          const from = swipe.current;
+          if (!from || from.id !== e.pointerId) return;
+          swipe.current = null;
+          const dx = e.clientX - from.x;
+          const dy = e.clientY - from.y;
+          if (Math.abs(dx) < SWIPE || Math.abs(dx) <= Math.abs(dy)) return;
+          go(index + (dx < 0 ? 1 : -1));
+        }}
+        onPointerCancel={(e) => {
+          if (swipe.current?.id === e.pointerId) swipe.current = null;
         }}
       >
         {page ? <Slide page={page} /> : <p className="m-auto text-meta text-ink-2">{t("weekly-review.no_pages")}</p>}
