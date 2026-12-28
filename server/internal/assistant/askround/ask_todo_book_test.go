@@ -2,6 +2,7 @@ package askround
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -219,4 +220,81 @@ func TestScheduledQuestionChecksNeedPersistedReceipts(t *testing.T) {
 	if checked, known := checksConfirmed(ctx, h, run); !known || checked {
 		t.Fatal("a different session claimed the reports")
 	}
+}
+
+type failingPutStore struct {
+	*platformtest.MemStore
+	putErr error
+}
+
+func (s *failingPutStore) PutSetting(ctx context.Context, key string, val any) error {
+	if s.putErr != nil {
+		return s.putErr
+	}
+	return s.MemStore.PutSetting(ctx, key, val)
+}
+
+func TestSaveAskTodosFailedPutPreservesBookForRollback(t *testing.T) {
+	now := time.Now().UTC()
+	putErr := errors.New("transient db write error")
+
+	t.Run("claim drop older than Keep", func(t *testing.T) {
+		st := &failingPutStore{MemStore: &platformtest.MemStore{}}
+		rec := AskTodo{TodoID: "todo_ask_old_drop", MachineID: "m", SessionID: "s", AskedAt: now.Add(-31 * 24 * time.Hour)}
+		if err := st.MemStore.PutSetting(t.Context(), Key, []AskTodo{rec}); err != nil {
+			t.Fatal(err)
+		}
+		st.putErr = putErr
+		h := &askBookHost{store: st}
+		b := &AskTodoBook{}
+
+		_, claimed, err := Claim(t.Context(), h, b, string(rec.TodoID), false, false, nil, nil, nil)
+		if !errors.Is(err, putErr) || claimed {
+			t.Fatalf("Claim = claimed=%v err=%v, want false and %v", claimed, err, putErr)
+		}
+		got, ok := FindAskTodo(b, string(rec.TodoID))
+		if !ok {
+			t.Fatalf("record %q was evicted from AskTodoBook after failed PutSetting", rec.TodoID)
+		}
+		if !got.DroppedAt.IsZero() {
+			t.Fatalf("DroppedAt = %v, want zero after rollback", got.DroppedAt)
+		}
+
+		st.putErr = nil
+		_, claimed, err = Claim(t.Context(), h, b, string(rec.TodoID), false, false, nil, nil, nil)
+		if err != nil || !claimed {
+			t.Fatalf("retry Claim after DB recovery = claimed=%v err=%v, want true, nil", claimed, err)
+		}
+	})
+
+	t.Run("mark asker closed older than Keep", func(t *testing.T) {
+		claimedAt := now.Add(-time.Minute).Truncate(time.Second)
+		st := &failingPutStore{MemStore: &platformtest.MemStore{}, putErr: putErr}
+		rec := AskTodo{TodoID: "todo_ask_old_close", MachineID: "m", SessionID: "s", AskedAt: now.Add(-31 * 24 * time.Hour), ClaimedAt: claimedAt}
+		h := &askBookHost{store: st, stillOpen: func(string) (bool, bool) { return false, true }}
+		b := &AskTodoBook{loaded: true, list: []AskTodo{rec}}
+
+		MarkAskerClosed(t.Context(), h, b, string(rec.TodoID), nil)
+		got, ok := FindAskTodo(b, string(rec.TodoID))
+		if !ok {
+			t.Fatalf("record %q was evicted from AskTodoBook after failed PutSetting", rec.TodoID)
+		}
+		if !got.AskerClosedAt.IsZero() || !got.ClaimedAt.Equal(claimedAt) {
+			t.Fatalf("record after failed MarkAskerClosed = %+v, want zero AskerClosedAt and ClaimedAt=%v", got, claimedAt)
+		}
+	})
+
+	t.Run("save failure preserves settled records past Keep", func(t *testing.T) {
+		st := &failingPutStore{MemStore: &platformtest.MemStore{}, putErr: putErr}
+		settled := AskTodo{TodoID: "todo_ask_settled", AskedAt: now.Add(-31 * 24 * time.Hour), AnsweredAt: now.Add(-time.Hour)}
+		h := &askBookHost{store: st}
+		b := &AskTodoBook{loaded: true, list: []AskTodo{settled}}
+
+		if err := SaveAskTodos(t.Context(), h, b); !errors.Is(err, putErr) {
+			t.Fatalf("SaveAskTodos err = %v, want %v", err, putErr)
+		}
+		if _, ok := FindAskTodo(b, string(settled.TodoID)); !ok {
+			t.Fatal("settled record was dropped from memory despite failed PutSetting")
+		}
+	})
 }
