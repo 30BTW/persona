@@ -589,6 +589,9 @@ type voiceCacheStateMachine struct {
 	nextFlightID uint64
 	activeFlight *voiceCacheSMFlight
 
+	waitersLeft int
+	waitersIn   chan struct{}
+
 	flightsMu sync.Mutex
 	flights   []*voiceCacheSMFlight
 	quiescing bool
@@ -610,6 +613,13 @@ func newVoiceCacheStateMachine() *voiceCacheStateMachine {
 		now: func() time.Time {
 			sm.mu.Lock()
 			defer sm.mu.Unlock()
+			if sm.waitersLeft > 0 {
+				sm.waitersLeft--
+				if sm.waitersLeft == 0 && sm.waitersIn != nil {
+					close(sm.waitersIn)
+					sm.waitersIn = nil
+				}
+			}
 			return sm.now
 		},
 	}
@@ -767,7 +777,7 @@ func (sm *voiceCacheStateMachine) StartBlockedFlight(rt *rapid.T) {
 
 	var localWG sync.WaitGroup
 	wantPrefix := fmt.Sprintf("e%d-g%d-", epoch, gen)
-	for range callers {
+	spawnOne := func() {
 		sm.wg.Add(1)
 		localWG.Add(1)
 		go func() {
@@ -784,16 +794,42 @@ func (sm *voiceCacheStateMachine) StartBlockedFlight(rt *rapid.T) {
 			}
 		}()
 	}
-	go func() {
-		localWG.Wait()
-		close(fl.done)
-	}()
 
+	// Launch the leader first and wait until its HTTP request is active in cache.inflight.
+	spawnOne()
 	select {
 	case <-fl.started:
 	case <-time.After(500 * time.Millisecond):
 		rt.Fatal("timed out waiting for blocked flight HTTP start")
 	}
+
+	// Deterministically join every coalesced waiter onto fl before returning so a subsequent
+	// Invalidate/BumpGen action cannot race ahead of an unscheduled waiter goroutine.
+	if waiters := callers - 1; waiters > 0 {
+		waitersIn := make(chan struct{})
+		sm.mu.Lock()
+		sm.waitersLeft = waiters
+		sm.waitersIn = waitersIn
+		sm.mu.Unlock()
+		for range waiters {
+			spawnOne()
+		}
+		select {
+		case <-waitersIn:
+		case <-time.After(500 * time.Millisecond):
+			rt.Fatal("timed out waiting for coalesced waiters to join flight")
+		}
+		// cache.now() runs under cache.mu right before reading cache.inflight[extID];
+		// cycling cache.mu guarantees the final waiter has read fl and exited the lock.
+		sm.cache.mu.Lock()
+		sm.cache.mu.Unlock()
+	}
+
+	go func() {
+		localWG.Wait()
+		close(fl.done)
+	}()
+
 	if hits.Load() != 1 {
 		rt.Fatalf("singleflight coalesced %d callers into %d HTTP hits, want 1", callers, hits.Load())
 	}
@@ -933,7 +969,10 @@ func (sm *voiceCacheStateMachine) quiesce(t *rapid.T) {
 func TestVoiceModelCacheRapidStateMachine(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		sm := newVoiceCacheStateMachine()
-		defer sm.quiesce(rt)
+		defer func() {
+			sm.quiesce(rt)
+			sm.Check(rt)
+		}()
 		rt.Repeat(rapid.StateMachineActions(sm))
 	})
 }
