@@ -1,6 +1,6 @@
 // Model discovery, per-machine native sign-in pulling, CLI gateway alias isolation,
 // and effort-variant folding helpers scoped to the execution-pools module.
-import { ApiError, errorText } from "../../lib/api";
+import { ApiError, credentialOwner, errorText, onCredentialChange } from "../../lib/api";
 import { executionChannels, type ChannelModel, type ExecutionCatalog } from "../../lib/execution";
 import { effortVariantBase, launcherModels, type AgentModel } from "../../lib/launcher-models";
 import { defaultVariant, groupVariants, variantName } from "../../lib/model-variant-list";
@@ -473,6 +473,40 @@ function mergeChannelModelLists(base: readonly ChannelModel[], incoming: readonl
   return out;
 }
 
+let discoveryCredentialEpoch = 0;
+onCredentialChange(() => {
+  discoveryCredentialEpoch += 1;
+});
+
+function assertDiscoveryCurrent(owner: string, startEpoch: number, signal?: AbortSignal): void {
+  if (signal?.aborted || owner !== credentialOwner() || startEpoch !== discoveryCredentialEpoch) {
+    throw new DOMException("aborted", "AbortError");
+  }
+}
+
+function withCredentialAbort(outer?: AbortSignal): { signal: AbortSignal; dispose: () => void } {
+  const controller = new AbortController();
+  const abort = () => {
+    if (!controller.signal.aborted) {
+      controller.abort(new DOMException("aborted", "AbortError"));
+    }
+  };
+  if (outer?.aborted) {
+    abort();
+    return { signal: controller.signal, dispose: () => {} };
+  }
+  const onOuterAbort = () => abort();
+  outer?.addEventListener("abort", onOuterAbort, { once: true });
+  const offCred = onCredentialChange(abort);
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      outer?.removeEventListener("abort", onOuterAbort);
+      offCred();
+    },
+  };
+}
+
 /**
  * Fetches models for a native local sign-in runtime across the requested online machines using the core's
  * existing per-machine launcherModels endpoint, isolating CLI gateway aliases client-side inside this module.
@@ -485,7 +519,9 @@ export async function discoverNativeModels(
     signal?: AbortSignal;
   } = {},
 ): Promise<NativeModelsDiscoverResult> {
-  opts.signal?.throwIfAborted();
+  const owner = credentialOwner();
+  const startEpoch = discoveryCredentialEpoch;
+  assertDiscoveryCurrent(owner, startEpoch, opts.signal);
   const targets = (opts.machines ?? []).filter((m) => m.id.trim() !== "");
   if (targets.length === 0) {
     throw new ApiError(503, "no online computer available", { code: "node_offline" });
@@ -499,48 +535,54 @@ export async function discoverNativeModels(
   let firstErr: unknown = null;
   let succeeded = 0;
 
-  for (const target of targets) {
-    opts.signal?.throwIfAborted();
-    try {
-      const res = await launcherModels(target.id, runtime, {
-        refresh: opts.refresh ?? true,
-        signal: opts.signal,
-        dedupe: false,
-      });
-      opts.signal?.throwIfAborted();
-      if (!res) {
-        if (firstErr === null) {
-          firstErr = new ApiError(401, "local sign-in returned no model list", { code: "models_empty" });
+  const scoped = withCredentialAbort(opts.signal);
+  try {
+    for (const target of targets) {
+      assertDiscoveryCurrent(owner, startEpoch, scoped.signal);
+      try {
+        const res = await launcherModels(target.id, runtime, {
+          refresh: opts.refresh ?? true,
+          signal: scoped.signal,
+          dedupe: false,
+        });
+        assertDiscoveryCurrent(owner, startEpoch, scoped.signal);
+        if (!res) {
+          if (firstErr === null) {
+            firstErr = new ApiError(401, "local sign-in returned no model list", { code: "models_empty" });
+          }
+          continue;
         }
-        continue;
+        succeeded++;
+        if (!queried.includes(target.id)) queried.push(target.id);
+        const converted = agentModelsToChannelModels(res.models ?? []);
+        const split = splitNativeModelsList(converted);
+        byMachine[target.id] = split.native;
+        const source =
+          split.gateway.length > 0
+            ? split.native.length > 0
+              ? "native+cli_gateway"
+              : "cli_gateway"
+            : "native";
+        machineGroups.push({
+          machine_id: target.id,
+          machine_name: target.name?.trim() || target.id,
+          launcher: runtime,
+          source,
+          models: split.native,
+          gateway_models: split.gateway.length > 0 ? split.gateway : undefined,
+        });
+        mergedNative = mergeChannelModelLists(mergedNative, split.native);
+        mergedGateway = mergeChannelModelLists(mergedGateway, split.gateway);
+      } catch (err) {
+        assertDiscoveryCurrent(owner, startEpoch, scoped.signal);
+        if (firstErr === null) firstErr = err;
       }
-      succeeded++;
-      if (!queried.includes(target.id)) queried.push(target.id);
-      const converted = agentModelsToChannelModels(res.models ?? []);
-      const split = splitNativeModelsList(converted);
-      byMachine[target.id] = split.native;
-      const source =
-        split.gateway.length > 0
-          ? split.native.length > 0
-            ? "native+cli_gateway"
-            : "cli_gateway"
-          : "native";
-      machineGroups.push({
-        machine_id: target.id,
-        machine_name: target.name?.trim() || target.id,
-        launcher: runtime,
-        source,
-        models: split.native,
-        gateway_models: split.gateway.length > 0 ? split.gateway : undefined,
-      });
-      mergedNative = mergeChannelModelLists(mergedNative, split.native);
-      mergedGateway = mergeChannelModelLists(mergedGateway, split.gateway);
-    } catch (err) {
-      if (opts.signal?.aborted) throw err;
-      if (firstErr === null) firstErr = err;
     }
+  } finally {
+    scoped.dispose();
   }
 
+  assertDiscoveryCurrent(owner, startEpoch, opts.signal);
   if (succeeded === 0 && firstErr !== null) {
     throw firstErr;
   }
@@ -562,8 +604,29 @@ export async function discoverGatewayModels(
   channelName: string,
   opts: { signal?: AbortSignal } = {},
 ): Promise<ChannelModel[]> {
-  await refreshExecutionChannelModels(channelName, { signal: opts.signal });
-  const catalog = await executionChannels();
-  const channel = catalog.channels.find((c) => c.name === channelName);
-  return Array.isArray(channel?.models) ? channel.models : [];
+  const owner = credentialOwner();
+  const startEpoch = discoveryCredentialEpoch;
+  assertDiscoveryCurrent(owner, startEpoch, opts.signal);
+  const scoped = withCredentialAbort(opts.signal);
+  try {
+    try {
+      await refreshExecutionChannelModels(channelName, { signal: scoped.signal });
+    } catch (err) {
+      assertDiscoveryCurrent(owner, startEpoch, scoped.signal);
+      throw err;
+    }
+    assertDiscoveryCurrent(owner, startEpoch, scoped.signal);
+    let catalog: Awaited<ReturnType<typeof executionChannels>>;
+    try {
+      catalog = await executionChannels();
+    } catch (err) {
+      assertDiscoveryCurrent(owner, startEpoch, scoped.signal);
+      throw err;
+    }
+    assertDiscoveryCurrent(owner, startEpoch, scoped.signal);
+    const channel = catalog.channels.find((c) => c.name === channelName);
+    return Array.isArray(channel?.models) ? channel.models : [];
+  } finally {
+    scoped.dispose();
+  }
 }
