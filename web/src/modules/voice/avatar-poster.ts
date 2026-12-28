@@ -6,6 +6,8 @@
 // again shows it at once. No version (an older extension, a service without the endpoint) is no poster, and the page is
 // as it was; a call told there is no poster (any more) forgets the kept one too.
 
+import { credentialOwner, onCredentialChange, subscribeCredentialOwner } from "../../lib/api";
+
 /** What a poster fetch brings: the picture and the version its ETag names (null when it names none). */
 export interface AvatarPosterFetch {
   blob: Blob;
@@ -34,18 +36,36 @@ export interface AvatarPosterDeps {
 }
 
 interface Loaded {
+  owner: string;
   version: string;
   url: string;
   backdrop: string | null;
   release(): void;
+  released: boolean;
 }
 
-/** The last decoded poster of each extension on this page (by cacheKey). */
+function releaseLoaded(p: Loaded | null | undefined): void {
+  if (!p || p.released) return;
+  p.released = true;
+  p.release();
+}
+
+const subscribeOwner = (listener: () => void): (() => void) =>
+  typeof window !== "undefined" ? subscribeCredentialOwner(listener) : onCredentialChange(listener);
+
+const scopedCacheKey = (cacheKey: string, owner: string) => `${owner}\u0000${cacheKey}`;
+
+/** The last decoded poster of each extension on this page (scoped by credential owner and cacheKey). */
 const lastPosters = new Map<string, Loaded>();
+
+subscribeOwner(() => {
+  for (const p of lastPosters.values()) releaseLoaded(p);
+  lastPosters.clear();
+});
 
 /** Forgets every kept poster (tests). */
 export function resetAvatarPosterCache(): void {
-  for (const p of lastPosters.values()) p.release();
+  for (const p of lastPosters.values()) releaseLoaded(p);
   lastPosters.clear();
 }
 
@@ -109,13 +129,52 @@ export class AvatarPosterLoader {
   private seq = 0;
   /** The version the newest fetch under way asks for (null: none under way). */
   private inflight: string | null = null;
+  private authOwner: string;
+  private unsubOwner: (() => void) | null = null;
 
   constructor(private readonly deps: AvatarPosterDeps) {
-    const kept = deps.cacheKey !== undefined ? lastPosters.get(deps.cacheKey) : undefined;
-    if (kept) this.loaded = kept;
+    this.authOwner = credentialOwner();
+    const kept =
+      deps.cacheKey !== undefined
+        ? lastPosters.get(scopedCacheKey(deps.cacheKey, this.authOwner))
+        : undefined;
+    if (kept && kept.owner === this.authOwner && !kept.released) {
+      this.loaded = kept;
+      this.watchOwner();
+    }
+  }
+
+  private watchOwner(): void {
+    if (this.unsubOwner) return;
+    this.unsubOwner = subscribeOwner(() => {
+      const next = credentialOwner();
+      if (next !== this.authOwner) this.retireOwner(next, true);
+    });
+  }
+
+  private unwatchOwner(): void {
+    this.unsubOwner?.();
+    this.unsubOwner = null;
+  }
+
+  private retireOwner(nextOwner: string, notify: boolean): void {
+    const hadVisible = this.wanted !== null || this.loaded !== null;
+    this.stopFetch();
+    this.wanted = null;
+    this.failed = null;
+    this.evictImmediate();
+    this.authOwner = nextOwner;
+    this.unwatchOwner();
+    if (notify && hadVisible) this.deps.onChange();
+  }
+
+  private syncOwner(): void {
+    const cur = credentialOwner();
+    if (cur !== this.authOwner) this.retireOwner(cur, false);
   }
 
   getSnapshot(): AvatarPosterSnapshot {
+    this.syncOwner();
     const shown = this.wanted !== null ? this.loaded : null;
     let state: AvatarPosterState = "none";
     if (this.wanted !== null) {
@@ -128,12 +187,14 @@ export class AvatarPosterLoader {
 
   /** The poster's edge colour while one is shown (null otherwise). */
   backdrop(): string | null {
+    this.syncOwner();
     return this.wanted !== null ? (this.loaded?.backdrop ?? null) : null;
   }
 
   /** The call named poster `version` in `ready.avatar` or an `avatar` frame; null or none: the extension has no poster
    *  (any more), so the kept one is forgotten, here and for the next call, and a fetch under way is let go. */
   want(version: string | null | undefined): void {
+    this.syncOwner();
     const v = version ?? null;
     if (!this.deps.fetchPoster) return;
     const before = this.wanted;
@@ -141,10 +202,14 @@ export class AvatarPosterLoader {
     if (v === null) {
       this.stopFetch();
       this.evict();
-    } else if (this.loaded?.version !== v && this.failed !== v && this.inflight !== v) {
-      void this.fetch(v);
-    } else if (this.inflight !== null && this.inflight !== v) {
-      this.stopFetch();
+      this.unwatchOwner();
+    } else {
+      this.watchOwner();
+      if (this.loaded?.version !== v && this.failed !== v && this.inflight !== v) {
+        void this.fetch(v);
+      } else if (this.inflight !== null && this.inflight !== v) {
+        this.stopFetch();
+      }
     }
     if (before !== v) this.deps.onChange();
   }
@@ -152,6 +217,7 @@ export class AvatarPosterLoader {
   /** The call ended: nothing is wanted any more. The kept poster stays for the next call. */
   end(): void {
     this.stopFetch();
+    this.unwatchOwner();
     if (this.wanted === null) return;
     this.wanted = null;
     this.deps.onChange();
@@ -159,6 +225,7 @@ export class AvatarPosterLoader {
 
   /** The page could not show the poster at `url` (its <img> failed): the call's own fallback instead. */
   broken(url: string): void {
+    this.syncOwner();
     if (!this.loaded || this.loaded.url !== url) return;
     const version = this.loaded.version;
     this.evict();
@@ -173,6 +240,7 @@ export class AvatarPosterLoader {
 
   private async fetch(version: string): Promise<void> {
     const seq = ++this.seq;
+    const requestOwner = this.authOwner;
     this.inflight = version;
     let got: AvatarPosterFetch | null = null;
     try {
@@ -180,7 +248,7 @@ export class AvatarPosterLoader {
     } catch {
       got = null;
     }
-    if (seq !== this.seq) return; // a newer fetch, or the call moved on: this answer is not wanted
+    if (seq !== this.seq || credentialOwner() !== requestOwner) return; // a newer fetch, or the call/owner moved on
     if (!got) {
       this.inflight = null;
       return this.fail(version);
@@ -189,27 +257,32 @@ export class AvatarPosterLoader {
     try {
       decoded = await (this.deps.decode ?? browserDecode)(got.blob);
     } catch {
-      if (seq !== this.seq) return;
+      if (seq !== this.seq || credentialOwner() !== requestOwner) return;
       this.inflight = null;
       return this.fail(version);
     }
-    if (seq !== this.seq) {
+    if (seq !== this.seq || credentialOwner() !== requestOwner) {
       decoded.release();
       return;
     }
     this.inflight = null;
     // The hub answers the poster it has now, which may be newer than the one the call was told of: that one is kept,
     // and the call's next avatar frame names it (no second fetch).
-    this.keep({ version: got.version ?? version, ...decoded });
+    this.keep({ owner: requestOwner, version: got.version ?? version, ...decoded, released: false });
     this.deps.onChange();
   }
 
   private keep(next: Loaded): void {
+    if (credentialOwner() !== next.owner) {
+      releaseLoaded(next);
+      return;
+    }
     const prev = this.loaded;
     this.loaded = next;
     this.failed = null;
-    const kept = this.deps.cacheKey !== undefined ? lastPosters.get(this.deps.cacheKey) : undefined;
-    if (this.deps.cacheKey !== undefined) lastPosters.set(this.deps.cacheKey, next);
+    const key = this.deps.cacheKey !== undefined ? scopedCacheKey(this.deps.cacheKey, next.owner) : undefined;
+    const kept = key !== undefined ? lastPosters.get(key) : undefined;
+    if (key !== undefined) lastPosters.set(key, next);
     letGo(kept, next);
     if (prev !== kept) letGo(prev, next);
   }
@@ -220,11 +293,26 @@ export class AvatarPosterLoader {
     this.loaded = null;
     let kept: Loaded | undefined;
     if (this.deps.cacheKey !== undefined) {
-      kept = lastPosters.get(this.deps.cacheKey);
-      lastPosters.delete(this.deps.cacheKey);
+      const key = scopedCacheKey(this.deps.cacheKey, this.authOwner);
+      kept = lastPosters.get(key);
+      lastPosters.delete(key);
     }
     letGo(kept, null);
     if (prev !== kept) letGo(prev, null);
+  }
+
+  /** Immediately releases any shown/kept poster on credential switch without delayed retention. */
+  private evictImmediate(): void {
+    const prev = this.loaded;
+    this.loaded = null;
+    let kept: Loaded | undefined;
+    if (this.deps.cacheKey !== undefined) {
+      const key = scopedCacheKey(this.deps.cacheKey, this.authOwner);
+      kept = lastPosters.get(key);
+      lastPosters.delete(key);
+    }
+    releaseLoaded(kept);
+    if (prev !== kept) releaseLoaded(prev);
   }
 
   private fail(version: string): void {
@@ -239,7 +327,7 @@ export class AvatarPosterLoader {
 
 /** Lets a poster's picture go a moment later (the page may still show it for a frame), unless it is `still`. */
 function letGo(p: Loaded | null | undefined, still: Loaded | null): void {
-  if (p && p !== still) setTimeout(() => p.release(), RELEASE_AFTER_MS);
+  if (p && p !== still && !p.released) setTimeout(() => releaseLoaded(p), RELEASE_AFTER_MS);
 }
 
 /** How long a replaced poster's object URL lives on: the page may still draw it for a frame. */
