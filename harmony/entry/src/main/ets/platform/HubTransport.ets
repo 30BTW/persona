@@ -16,7 +16,7 @@ import type { HttpRequestTelemetryInput, LinkSwitchReason, SocketEnd, SocketLife
 import { TransportBackpressureQueue } from '../core/TransportBackpressure';
 import type { OutboundFrameReplaceCategory } from '../core/TransportBackpressure';
 import { NativeScreenVideo } from './NativeScreenVideo';
-import { defaultHealthIntakeRoute, legacyClientHeader, legacyOperationHeader } from '../core/WireCompatibility';
+import { defaultHealthIntakeRoute } from '../core/WireCompatibility';
 import { extensionStreamManagerOverride } from '../core/VoiceManagerRouting';
 import { clientLocale } from '../core/ClientLocale';
 import { bundleManager } from '@kit.AbilityKit';
@@ -684,7 +684,7 @@ export class HubTransport {
     for (const key of Object.keys(compatHeaders)) {
       headers[key] = compatHeaders[key];
     }
-    headers[legacyClientHeader] = identity; return headers;
+    return headers;
   }
 
   hello(features: string[]): boolean {
@@ -796,7 +796,7 @@ export class HubTransport {
     if (body !== undefined) headers['Content-Type'] = contentType;
     if (opId) {
       if (!/^[A-Za-z0-9._:-]{1,128}$/.test(opId)) throw new Error('invalid_operation_id');
-      headers['X-Persona-Op-Id'] = opId; headers[legacyOperationHeader] = opId;
+      headers['X-Persona-Op-Id'] = opId;
     }
     const useDedicated = dedicatedSession || !!binaryOptions;
     const session = useDedicated ? this.createRcpSession() : this.acquirePooledHttpSession();

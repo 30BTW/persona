@@ -17,7 +17,6 @@ import {
 } from '../entry/src/main/ets/core/TodoScopeFilter.ts';
 
 import {
-  buildLabsSeenPayload,
   isConfigurationConflict,
   managerHeader
 } from '../entry/src/main/ets/core/LabsSettings.ts';
@@ -552,7 +551,6 @@ test('Labs preserves manager scope and conflict detection for remaining controls
   assert.equal(isConfigurationConflict(409, ''), true);
   assert.equal(isConfigurationConflict(200, 'configuration_conflict'), true);
   assert.equal(isConfigurationConflict(500, 'internal_error'), false);
-  assert.deepEqual(buildLabsSeenPayload(['timeline_highlights']), { labs_seen: ['timeline_highlights'] });
 });
 
 test('Core Tasks has no Labs row, reset action, seen marker, or assistant write path', () => {

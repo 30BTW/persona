@@ -329,7 +329,7 @@ export class PhoneChatForward {
     const ready=this.newFor(owner);
     if(!ready)return note;
     if(ready.images.length)return '';
-    return withSourceContext(note,JSON.stringify(Wire.payload(['contexts'],[ready.refs])),owner.features).trimEnd();
+    return withSourceContext(note,JSON.stringify(Wire.payload(['contexts'],[ready.refs]))).trimEnd();
   }
   // An accepted launch may outlive its form. Deliver to that row without selecting
   // it, reading another form's forward tray or replacing the current chat draft.
@@ -340,7 +340,7 @@ export class PhoneChatForward {
     const images = ready.images.map((image: DraftForwardImage): Object => Wire.payload(['mime', 'data'], [image.mime, image.data]));
     let prompt: string;
     try {
-      prompt = withSourceContext(text, JSON.stringify(Wire.payload(['contexts'], [ready.refs])), owner.features);
+      prompt = withSourceContext(text, JSON.stringify(Wire.payload(['contexts'], [ready.refs])));
     } catch (_) { throw new Error('failed'); }
     const repo = owner.repo();
     // HubRepository awaits prepare() after durable journal admission, then runs synchronous valid()

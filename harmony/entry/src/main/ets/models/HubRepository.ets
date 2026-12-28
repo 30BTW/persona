@@ -594,7 +594,6 @@ export class HubRepository {
     const rows = await this.list('/api/v1/kb/' + kind, 'items', 'knowledge');
     rows.forEach((row: ResourceRow) => row.path = kind); return rows;
   }
-  async conversations(): Promise<ResourceRow[]> { return this.list('/api/v1/assistant', 'conversations', 'conversation'); }
   async newConversation(
     main: boolean,
     op: string,
@@ -689,9 +688,6 @@ export class HubRepository {
     if (row.kind !== 'todo') throw new Error('unsupported');
     // DELETE /tasks/{id} returns {"ok":true} like the legacy route; the caller re-reads the list.
     await this.call('/api/v1/tasks/' + segment(row.id) + '?manager=' + segment(row.manager), 'DELETE');
-  }
-  async feed(row: ResourceRow): Promise<Record<string, Object>> {
-    return this.call('/api/v1/sessions/' + segment(row.machine) + '/' + segment(row.session || row.id) + '/items?lines=80&fold_work=1&lazy_images=1');
   }
   async cards(row: ResourceRow): Promise<Record<string, Object>> {
     return this.call(

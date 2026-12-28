@@ -3874,7 +3874,7 @@ export class ClientModel {
       const forwards=this.forwardContexts().length;
       text=tr(forwards>1 ? 'chat_forward_several_note' : forwards===1 ? 'chat_forward_single_note' : 'chat_context_only_note');
     }
-    return hasContext ? withSourceContext(text,this.sourceContext,this.features) : text;
+    return hasContext ? withSourceContext(text,this.sourceContext) : text;
   }
   /** Target lists use only the directory captured for the originating Hub. */
   forwardDirectory():ClientModel {

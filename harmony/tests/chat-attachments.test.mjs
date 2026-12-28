@@ -650,7 +650,7 @@ test('photo uploads retain their destination on other errors, uncertain refusals
 });
 test('photo requests apply the UTF-8 text limit to Chinese, emoji and serialized source context',async()=>{
  const {withSourceContext}=await import('../entry/src/main/ets/models/Compatibility.ets');
- for(const text of ['界'.repeat(40000),'🌍'.repeat(30000),withSourceContext('界'.repeat(33300),JSON.stringify({kind:'todo',id:'x'.repeat(400),title:'Source'}),[])]){
+ for(const text of ['界'.repeat(40000),'🌍'.repeat(30000),withSourceContext('界'.repeat(33300),JSON.stringify({kind:'todo',id:'x'.repeat(400),title:'Source'}))]){
   resetRuntime();const runtime=globalThis.__attachmentRuntime,session=row(),repo=repository(),attachments=new ChatAttachments(),uri='photo://picker/bounded.png';runtime.files.set(uri,new Uint8Array([1,2,3]));runtime.photoUris=[uri];runtime.photoAssets.set(uri,{uri,displayName:'bounded.png',photoType:1});await attachments.open(model(session,repo),context(),session);await attachments.choosePhotos();
   await assert.rejects(attachments.prepareSend(text),/chat_attachment_request_too_large/);assert.equal(repo.uploads.length,0);await attachments.close();
  }
