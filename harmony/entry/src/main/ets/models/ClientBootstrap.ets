@@ -45,7 +45,7 @@ export interface ColdStartDependencies {
   readProfiles: () => Promise<string>;
   restoreCleanup: () => Promise<void>;
   openArchiveStore?: () => Promise<void>;
-  warmBackgroundCaches?: () => void;
+  warmBackgroundCaches?: () => Promise<void> | void;
   nowMs?: () => number;
   scheduleDeferred?: (task: () => void, delayMs: number, taskName: string) => (() => void) | void;
 }
@@ -58,6 +58,7 @@ export interface ColdStartPhaseResult {
   readonly parallelStageMs: number;
   readonly failedTasks: string[];
   readonly cancelDeferred: () => void;
+  readonly deferredDone: Promise<string[]>;
 }
 
 export function emptyColdStartMetrics(): ColdStartMetrics {
@@ -105,29 +106,56 @@ function recordVoidOutcome(result: PromiseSettledResult<void>, taskName: string,
   }
 }
 
+interface ScheduledDeferredHandle {
+  cancel: () => void;
+  done: Promise<void>;
+}
+
 function scheduleDeferredTask(
   scheduler: ((task: () => void, delayMs: number, taskName: string) => (() => void) | void) | undefined,
   delayMs: number,
   taskName: string,
-  action: () => Promise<void> | void
-): () => void {
+  action: () => Promise<void> | void,
+  onFailure: (name: string) => void
+): ScheduledDeferredHandle {
   let cancelled = false;
+  let settled = false;
   let timerId: number = -1;
+  let resolveDone: (() => void) | undefined = undefined;
+  const done: Promise<void> = new Promise<void>((resolve: () => void): void => {
+    resolveDone = resolve;
+  });
+  const finish = (): void => {
+    if (settled) return;
+    settled = true;
+    resolveDone?.();
+  };
   const runner = (): void => {
     timerId = -1;
-    if (cancelled) return;
+    if (cancelled || settled) return;
     try {
       const result = action();
-      if (result && typeof (result as Promise<void>).catch === 'function') {
-        (result as Promise<void>).catch((): void => {});
+      if (result && typeof (result as Promise<void>).then === 'function') {
+        (result as Promise<void>).then(
+          (): void => { finish(); },
+          (err: Object): void => {
+            if (!cancelled) onFailure(taskName);
+            console.warn('bootstrap:deferred_failed', taskName, err instanceof Error ? err.name : 'error');
+            finish();
+          }
+        );
+      } else {
+        finish();
       }
     } catch (err) {
+      if (!cancelled) onFailure(taskName);
       console.warn('bootstrap:deferred_failed', taskName, err instanceof Error ? err.name : 'error');
+      finish();
     }
   };
   if (scheduler) {
     const customCancel = scheduler(runner, delayMs, taskName);
-    return (): void => {
+    const cancel = (): void => {
       if (cancelled) return;
       cancelled = true;
       if (typeof customCancel === 'function') {
@@ -135,17 +163,21 @@ function scheduleDeferredTask(
           console.warn('bootstrap:deferred_cancel_failed', taskName, err instanceof Error ? err.name : 'error');
         }
       }
+      finish();
     };
+    return { cancel, done };
   }
   timerId = setTimeout(runner, delayMs) as number;
-  return (): void => {
+  const cancel = (): void => {
     if (cancelled) return;
     cancelled = true;
     if (timerId !== -1) {
       clearTimeout(timerId);
       timerId = -1;
     }
+    finish();
   };
+  return { cancel, done };
 }
 
 export async function executeColdStartStages(deps: ColdStartDependencies): Promise<ColdStartPhaseResult> {
@@ -172,37 +204,47 @@ export async function executeColdStartStages(deps: ColdStartDependencies): Promi
   // Defer non-critical notification init, background cache warmers, and the
   // secondary S3 SQLite archive DB (persona_archive.db) past the critical
   // cold-start path so model.ready = true and first paint are never blocked.
-  const cancels: (() => void)[] = [];
-  cancels.push(scheduleDeferredTask(
+  const deferredFailedTasks: string[] = [];
+  const recordDeferredFailure = (name: string): void => {
+    deferredFailedTasks.push(name);
+  };
+  const handles: ScheduledDeferredHandle[] = [];
+  handles.push(scheduleDeferredTask(
     deps.scheduleDeferred,
     DEFERRED_NOTIFICATIONS_DELAY_MS,
     'notifications',
-    (): Promise<void> => deps.initializeNotifications()
+    (): Promise<void> => deps.initializeNotifications(),
+    recordDeferredFailure
   ));
   if (deps.warmBackgroundCaches) {
     const warm = deps.warmBackgroundCaches;
-    cancels.push(scheduleDeferredTask(
+    handles.push(scheduleDeferredTask(
       deps.scheduleDeferred,
       DEFERRED_BACKGROUND_CACHE_DELAY_MS,
       'warmBackgroundCaches',
-      (): void => { warm(); }
+      (): Promise<void> | void => warm(),
+      recordDeferredFailure
     ));
   }
   if (deps.openArchiveStore) {
     const openArchive = deps.openArchiveStore;
-    cancels.push(scheduleDeferredTask(
+    handles.push(scheduleDeferredTask(
       deps.scheduleDeferred,
       DEFERRED_ARCHIVE_OPEN_DELAY_MS,
       'archiveStore',
-      (): Promise<void> => openArchive()
+      (): Promise<void> => openArchive(),
+      recordDeferredFailure
     ));
   }
   const cancelDeferred = (): void => {
-    for (let i = 0; i < cancels.length; i++) {
-      cancels[i]();
+    for (let i = 0; i < handles.length; i++) {
+      handles[i].cancel();
     }
-    cancels.length = 0;
+    handles.length = 0;
   };
+  const deferredDone: Promise<string[]> = Promise.all(
+    handles.map((handle: ScheduledDeferredHandle): Promise<void> => handle.done)
+  ).then((): string[] => deferredFailedTasks.slice());
 
   return {
     questionCardHeight,
@@ -211,7 +253,8 @@ export async function executeColdStartStages(deps: ColdStartDependencies): Promi
     openMs,
     parallelStageMs,
     failedTasks,
-    cancelDeferred
+    cancelDeferred,
+    deferredDone
   };
 }
 

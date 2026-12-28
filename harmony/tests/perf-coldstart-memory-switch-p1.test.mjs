@@ -385,15 +385,16 @@ test('ClientBootstrap defers non-critical archive/notification/cache tasks and c
   assert.equal(archiveCalls, 0);
   assert.deepEqual(scheduled.map((s) => s.taskName), ['notifications', 'warmBackgroundCaches', 'archiveStore']);
   assert.equal(typeof result.cancelDeferred, 'function');
-  // Firing deferred tasks swallows rejections cleanly without throwing.
+  // Firing deferred tasks swallows rejections cleanly and reports failed task names via deferredDone.
   for (const item of scheduled) item.task();
-  await new Promise((r) => setImmediate(r));
+  const deferredFailed = await result.deferredDone;
   assert.equal(archiveCalls, 1);
   assert.equal(notifCalls, 1);
   assert.equal(warmCalls, 1);
+  assert.deepEqual(deferredFailed.sort(), ['archiveStore', 'notifications', 'warmBackgroundCaches']);
 
   // P1 Helium regression: cancelling deferred timers before they fire prevents notifications,
-  // cache warming, and archive DB open from ever running after shutdown/teardown.
+  // cache warming, and archive DB open from ever running after shutdown/teardown and resolves deferredDone.
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let afterCancelCalls = 0;
   const cancelledPhase = await bootstrap.executeColdStartStages({
@@ -407,8 +408,44 @@ test('ClientBootstrap defers non-critical archive/notification/cache tasks and c
     openArchiveStore: async () => { afterCancelCalls++; }
   });
   cancelledPhase.cancelDeferred();
+  assert.deepEqual(await cancelledPhase.deferredDone, [], 'cancelled deferred tasks must resolve deferredDone without hanging');
   t.mock.timers.tick(5000);
   assert.equal(afterCancelCalls, 0, 'cancelled cold-start timers must never fire after teardown');
+
+  // P2 regression: async rejecting warmBackgroundCaches must be recorded in deferredDone with 0 unhandled rejections.
+  const unhandled = [];
+  const onUnhandled = (err) => unhandled.push(err);
+  process.on('unhandledRejection', onUnhandled);
+  t.after(() => process.off('unhandledRejection', onUnhandled));
+  const asyncScheduled = [];
+  const asyncPhase = await bootstrap.executeColdStartStages({
+    openStore: async () => {},
+    readQuestionCardHeight: async () => '',
+    readPreferences: async () => '{}',
+    readProfiles: async () => '{}',
+    restoreCleanup: async () => {},
+    initializeNotifications: async () => {},
+    warmBackgroundCaches: async () => {
+      await Promise.resolve();
+      throw new Error('warm_async_boom');
+    },
+    scheduleDeferred: (task) => asyncScheduled.push(task)
+  });
+  for (const run of asyncScheduled) run();
+  const asyncFailed = await asyncPhase.deferredDone;
+  assert.deepEqual(asyncFailed, ['warmBackgroundCaches']);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(unhandled.length, 0, 'async warmBackgroundCaches rejection must not escape unhandled');
+
+  // Verify ohosTest Wave35MegaE2E awaits deferredDone and NativeMeetingAudio awaits all async NativeRecording calls.
+  const wave35Src = readFileSync(new URL('../entry/src/ohosTest/ets/test/Wave35MegaE2E.test.ets', import.meta.url), 'utf8');
+  assert.match(wave35Src, /await\s+bootPhase\.deferredDone/);
+  const meetingAudioTestSrc = readFileSync(new URL('../entry/src/ohosTest/ets/test/NativeMeetingAudio.test.ets', import.meta.url), 'utf8');
+  assert.match(meetingAudioTestSrc, /await\s+recorder\.saveMeetingConsent\(/);
+  assert.match(meetingAudioTestSrc, /await\s+recorder\.meetingConsent\(id\)/);
+  assert.match(meetingAudioTestSrc, /await\s+recorder\.clearMeetingConsent\(id\)/);
+  assert.match(meetingAudioTestSrc, /await\s+recorder\.saveRoom\(room\)/);
+  assert.match(meetingAudioTestSrc, /await\s+recorder\.loadRoom\(id,/);
 });
 
 // ============================================================================
@@ -551,7 +588,7 @@ test('LookTheme memoizes systemLookTheme, nativeLookTheme, and nativeMessageThem
 // 4. ShellRoutes.savePath debounce, flush, dedup & scope/owner fencing
 // ============================================================================
 
-test('ShellRoutes.savePath coalesces rapid space switches, flushes on teardown/background, and fences across scope/owner changes', (t) => {
+test('ShellRoutes.savePath coalesces rapid space switches, flushes on teardown/background, and fences across scope/owner changes', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const src = readEts('models/ShellRoutes.ets');
   const start = src.indexOf('export class ShellRoutes');
@@ -642,18 +679,23 @@ test('ShellRoutes.savePath coalesces rapid space switches, flushes on teardown/b
   t.mock.timers.tick(349);
   assert.equal(currentOwner.saved.length, 0);
   t.mock.timers.tick(2);
+  await Promise.resolve();
+  await Promise.resolve();
   assert.equal(currentOwner.saved.length, 1, '10 rapid switches must coalesce into 1 single saveView write');
   assert.equal(JSON.parse(currentOwner.saved[0][1]).section, 1);
 
   // Identical payload dedup: calling savePath() with unchanged routes writes 0 extra times.
   routes.savePath();
   t.mock.timers.tick(400);
+  await Promise.resolve();
   assert.equal(currentOwner.saved.length, 1, 'identical navigation payload must be deduplicated');
 
   // Background/teardown hook flushes immediately without waiting 350ms.
   routes.changeSection(2);
   assert.equal(currentOwner.saved.length, 1);
   MockNavigationContext.flushPendingSaves();
+  await Promise.resolve();
+  await Promise.resolve();
   assert.equal(currentOwner.saved.length, 2, 'background/teardown flush must persist pending navigation immediately');
   assert.equal(JSON.parse(currentOwner.saved[1][1]).section, 2);
 
@@ -661,14 +703,873 @@ test('ShellRoutes.savePath coalesces rapid space switches, flushes on teardown/b
   routes.changeSection(3);
   currentOwner.generation++;
   t.mock.timers.tick(400);
+  await Promise.resolve();
+  await Promise.resolve();
   assert.equal(currentOwner.saved.length, 2, 'stale generation must not write navigation');
 
   const ownerA = currentOwner;
   routes.changeSection(0);
   currentOwner = makeOwner('hub-b');
   t.mock.timers.tick(400);
+  await Promise.resolve();
+  await Promise.resolve();
   assert.equal(ownerA.saved.length, 2, 'owner swap must prevent stale debounced write to previous owner');
   assert.equal(currentOwner.saved.length, 0, 'owner A pending navigation must never write into owner B');
+});
+
+test('ShellRoutes flushes pending debounced navigation to oldScope via ClientViewLease on rapid hub switch, while blocking forgotten hubs', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const src = readEts('models/ShellRoutes.ets');
+  const start = src.indexOf('export class ShellRoutes');
+  const sectionLine = src.match(/^const sectionSpaces:.*;$/m)[0];
+  const classCode = src.slice(start)
+    .replace(/@ObservedV2\s*/g, '')
+    .replace(/@Trace\s+/g, '')
+    .replace(/@Computed\s+/g, '')
+    .replace(/^export class /, 'class ');
+
+  class NavPathStack {
+    rows = [];
+    size() { return this.rows.length; }
+    clear() { this.rows = []; }
+    pushPath(row) { this.rows.push(row); }
+    getAllPathName() { return this.rows.map((r) => r.name); }
+    getParamByIndex(i) { return this.rows[i]?.param; }
+  }
+
+  // Simulated LocalStore with per-hub forget epochs matching production LocalStore.revision/accepts/put.
+  const storeKv = new Map();
+  const hubEpochs = new Map();
+  const retiredHubs = new Set();
+  const hubOfKey = (key) => {
+    const m = /^view:([^:]+):/.exec(key);
+    return m ? m[1] : '';
+  };
+  const local = {
+    revision: (key) => hubEpochs.get(hubOfKey(key)) || 0,
+    accepts: (key, epoch) => !retiredHubs.has(hubOfKey(key)) && (hubEpochs.get(hubOfKey(key)) || 0) === epoch,
+    async put(key, value, epoch) {
+      if (!this.accepts(key, epoch)) throw new Error('scope_retired');
+      storeKv.set(key, value);
+    },
+    async get(key) { return storeKv.get(key) || ''; },
+    purgeHub(hubId) {
+      retiredHubs.add(hubId);
+      hubEpochs.set(hubId, (hubEpochs.get(hubId) || 0) + 1);
+      for (const key of Array.from(storeKv.keys())) {
+        if (hubOfKey(key) === hubId) storeKv.delete(key);
+      }
+    }
+  };
+
+  const makeScopedOwner = (hubId, manager) => {
+    const owner = {
+      profile: { id: hubId, manager },
+      section: 0,
+      generation: 1,
+      sessions: [],
+      conversations: [],
+      error: '',
+      ready: true,
+      demo: false,
+      startPageKey: '',
+      sidebarConfig: '',
+      notificationTarget: '',
+      pairingLink: '',
+      projectsRequested: false,
+      pendingXiaoYiRoute: '',
+      pendingContinuation: '',
+      scope() { return `${this.profile.id}:${this.profile.manager}`; },
+      viewKey(key) { return `view:${this.scope()}:${key}`; },
+      connectionGeneration() { return this.generation; },
+      owns(g, s) { return g === this.generation && s === this.scope(); },
+      inboxPageVisible() { return true; },
+      todosPageVisible() { return true; },
+      knowledgePageVisible() { return true; },
+      sidebarPagesConfig() { return {}; },
+      hideConversation() {},
+      releaseTerminal() {},
+      listResources() {},
+      captureView(key) {
+        const path = this.viewKey(key);
+        const epoch = local.revision(path);
+        const valid = () => local.accepts(path, epoch);
+        return {
+          storageKey: path,
+          epoch,
+          valid,
+          write: async (value) => {
+            if (!valid()) throw new Error('request_updated');
+            await local.put(path, value, epoch);
+          }
+        };
+      },
+      async saveView(key, val) { await local.put(this.viewKey(key), val, local.revision(this.viewKey(key))); },
+      async loadView(key) { return local.get(this.viewKey(key)); }
+    };
+    return owner;
+  };
+
+  const MockNavigationContext = {
+    destination: (r) => r.kind,
+    rowFrom: (p) => ResourceRow.from(Wire.parse(p), 'conversation'),
+    registerPendingFlush: () => {},
+    unregisterPendingFlush: () => {},
+    notifyTransitionActivity: () => {}
+  };
+
+  const ShellRoutes = new Function(
+    'Wire', 'ResourceRow', 'NavPathStack', 'client', 'nativeMeetingServices',
+    'ExtensionNavigation', 'InboxSourcesNavigation', 'ProjectCatalog', 'AgentWorkspace',
+    'NavigationContext', 'SideLandingTarget', 'util',
+    stripTypeScriptTypes(sectionLine + '\n' + classCode, { mode: 'transform' }) + '\nreturn ShellRoutes;'
+  )(
+    Wire, ResourceRow, NavPathStack, { windowModel: () => makeScopedOwner('init', 'm0') }, { pendingOpen: false },
+    class {}, class {}, class { refresh() {} }, class {},
+    MockNavigationContext,
+    class {}, { generateRandomUUID: () => 'u1' }
+  );
+
+  const owner = makeScopedOwner('hub-a', 'm1');
+  const routes = new ShellRoutes({ model: () => owner, wide: () => false });
+  t.after(() => routes.disposeSavedPathTimer());
+  routes.activeScope = owner.scope();
+  routes.navigationRestoredScope = owner.scope();
+
+  // 1. Navigate to a route on Hub A within the 350ms debounce window (not written yet).
+  routes.changeSection(2);
+  routes.stack.pushPath({ name: 'todo', param: 'item-42' });
+  routes.savePath();
+  assert.equal(storeKv.has('view:hub-a:m1:navigation'), false, 'pending save must still be debounced before switch');
+
+  // 2. Rapid Hub switch within 350ms: profile monitor updates scope() AND advances connectionGeneration BEFORE restoreScope() runs!
+  owner.profile = { id: 'hub-b', manager: 'm2' };
+  owner.generation++;
+  await routes.restoreScope();
+  await Promise.resolve();
+
+  // Old-scope route MUST be persisted to Hub A's key and NEVER written to Hub B's key.
+  assert.equal(storeKv.has('view:hub-a:m1:navigation'), true, 'rapid hub switch must flush oldScope pending route to oldScope');
+  assert.equal(storeKv.has('view:hub-b:m2:navigation'), false, 'oldScope flush must never write to newScope');
+  const savedHubA = JSON.parse(storeKv.get('view:hub-a:m1:navigation'));
+  assert.equal(savedHubA.section, 2);
+  assert.deepEqual(savedHubA.tabs[2].routes, [{ name: 'todo', param: 'item-42' }]);
+
+  // Restarting a fresh ShellRoutes back on Hub A restores section 2 and route item-42.
+  const restartedOwner = makeScopedOwner('hub-a', 'm1');
+  const restartedRoutes = new ShellRoutes({ model: () => restartedOwner, wide: () => false });
+  t.after(() => restartedRoutes.disposeSavedPathTimer());
+  await restartedRoutes.restoreScope();
+  assert.equal(restartedOwner.section, 2);
+  assert.equal(restartedRoutes.stack.getParamByIndex(0), 'item-42');
+
+  // 3. Forgotten/wiped profile fence: pending route on Hub B MUST be dropped if Hub B is forgotten before flush!
+  routes.changeSection(3);
+  routes.stack.pushPath({ name: 'settings', param: 'about' });
+  routes.savePath();
+  local.purgeHub('hub-b');
+  owner.profile = { id: 'hub-c', manager: 'm3' };
+  owner.generation++;
+  await routes.restoreScope();
+  t.mock.timers.tick(500);
+  await Promise.resolve();
+
+  assert.equal(storeKv.has('view:hub-b:m2:navigation'), false, 'forgotten hub pending navigation must NEVER be revived');
+  assert.equal(storeKv.has('view:hub-c:m3:navigation'), false);
+
+  // 4. P1 regression: rapid A -> B -> A with delayed async write for A must await A's in-flight write before loading A!
+  storeKv.set('view:hub-a:m1:navigation', JSON.stringify({ section: 1, tabs: [] }));
+  const abaOwner = makeScopedOwner('hub-a', 'm1');
+  const abaRoutes = new ShellRoutes({ model: () => abaOwner, wide: () => false });
+  t.after(() => abaRoutes.disposeSavedPathTimer());
+  await abaRoutes.restoreScope();
+  assert.equal(abaOwner.section, 1);
+
+  let delayedWriteGate = null;
+  let delayedWriteEntered = null;
+  const origPut = local.put.bind(local);
+  local.put = async (key, value, epoch) => {
+    if (key === 'view:hub-a:m1:navigation' && delayedWriteGate) {
+      const gate = delayedWriteGate;
+      delayedWriteGate = null;
+      delayedWriteEntered?.resolve();
+      await gate.promise;
+    }
+    return origPut(key, value, epoch);
+  };
+
+  // Navigate to section 2 on A (debounced), then rapidly switch A -> B -> A while A's flushed write is still in flight.
+  abaRoutes.changeSection(2);
+  const writeGate = Promise.withResolvers();
+  delayedWriteGate = writeGate;
+  delayedWriteEntered = Promise.withResolvers();
+  abaOwner.profile = { id: 'hub-b', manager: 'm2' };
+  abaOwner.generation++;
+  await abaRoutes.restoreScope();
+  await delayedWriteEntered.promise;
+  assert.equal(abaOwner.section, 0, 'B has no saved view so section resets to 0');
+
+  // Switch back B -> A BEFORE delayed A write commits!
+  abaOwner.profile = { id: 'hub-a', manager: 'm1' };
+  abaOwner.generation++;
+  let restoreADone = false;
+  const restoreAPromise = abaRoutes.restoreScope().then(() => { restoreADone = true; });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(restoreADone, false, 'restoreScope(A) must wait for A in-flight navigation write before loadView');
+
+  writeGate.resolve();
+  await restoreAPromise;
+  assert.equal(abaOwner.section, 2, 'rapid A -> B -> A must restore freshly flushed section 2, never stale section 1');
+
+  // 5. P2 regression: dedup must not survive same-scope purge/forget -> reopen with an identical payload!
+  local.put = origPut;
+  // First populate lastSavedByScope with epoch 0's lease via an immediate save, then verify dedup skips repeat save.
+  let putCalls = 0;
+  local.put = async (key, value, epoch) => { putCalls++; return origPut(key, value, epoch); };
+  abaRoutes.savePath(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(putCalls, 1);
+  abaRoutes.savePath(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(putCalls, 1, 'identical payload on same valid lease must still deduplicate');
+  // Now purge hub-a (invalidating the cached lease), reopen hub-a on same scope with new epoch, and save identical payload.
+  local.purgeHub('hub-a');
+  retiredHubs.delete('hub-a');
+  assert.equal(storeKv.has('view:hub-a:m1:navigation'), false);
+  abaRoutes.savePath(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(putCalls, 2, 'purge/reopen must invalidate cached lease dedup and persist identical payload');
+  assert.equal(storeKv.has('view:hub-a:m1:navigation'), true);
+  assert.equal(JSON.parse(storeKv.get('view:hub-a:m1:navigation')).section, 2);
+});
+
+test('ShellRoutes defers JSON serialization until flush, recovers same-scope reconnect mid-await, and passes 32-seed interleaving model', async () => {
+  const src = readEts('models/ShellRoutes.ets');
+  const sectionLine = src.match(/^const sectionSpaces:.*;$/m)[0];
+  const classStart = src.indexOf('export class ShellRoutes');
+  const classCode = src.slice(classStart)
+    .replace(/@ObservedV2\s*/g, '')
+    .replace(/@Trace\s+/g, '')
+    .replace(/@Computed\s+/g, '')
+    .replace(/^export class /, 'class ');
+
+  const Wire = {
+    payload(keys, vals) { const o = {}; keys.forEach((k, i) => { o[k] = vals[i]; }); return o; },
+    parse(raw) { try { return raw ? JSON.parse(raw) : {}; } catch { return {}; } },
+    number(o, k) { return Number(o?.[k] ?? 0); },
+    rows(o, k) { return Array.isArray(o?.[k]) ? o[k] : []; },
+    text(o, k) { return String(o?.[k] ?? ''); },
+    bool(o, k) { return Boolean(o?.[k]); }
+  };
+  const ResourceRow = { from: () => ({ key: () => 'r1', kind: 'conversation', raw: '{}', data: () => ({}), readData: () => ({}) }) };
+  class NavPathStack {
+    constructor() { this.items = []; }
+    size() { return this.items.length; }
+    getAllPathName() { return this.items.map((x) => x.name); }
+    getParamByIndex(i) { return this.items[i]?.param ?? ''; }
+    pushPath(entry) { this.items.push({ name: entry.name, param: entry.param ?? '' }); }
+    clear() { this.items = []; }
+  }
+
+  function createHarness() {
+    const storeKv = new Map();
+    const hubEpochs = new Map();
+    const retiredHubs = new Set();
+    const hubFromKey = (path) => {
+      const m = /^view:([^:]+):/.exec(path);
+      return m ? m[1] : '';
+    };
+    let delayPuts = false;
+    let delayGets = false;
+    const pendingAsyncOps = [];
+    const activePutsPerPath = new Map();
+    let maxConcurrentPutsOnSamePath = 0;
+    const putSectionsByPath = new Map();
+    const local = {
+      revision(path) { return hubEpochs.get(hubFromKey(path)) ?? 0; },
+      accepts(path, epoch) {
+        const hub = hubFromKey(path);
+        return !retiredHubs.has(hub) && (hubEpochs.get(hub) ?? 0) === epoch;
+      },
+      put(path, value, epoch) {
+        const exec = () => {
+          if (!local.accepts(path, epoch)) return;
+          storeKv.set(path, value);
+          const list = putSectionsByPath.get(path) || [];
+          list.push(JSON.parse(value).section);
+          putSectionsByPath.set(path, list);
+        };
+        if (!delayPuts) {
+          exec();
+          return Promise.resolve();
+        }
+        const concurrent = (activePutsPerPath.get(path) ?? 0) + 1;
+        activePutsPerPath.set(path, concurrent);
+        if (concurrent > maxConcurrentPutsOnSamePath) maxConcurrentPutsOnSamePath = concurrent;
+        const gate = Promise.withResolvers();
+        pendingAsyncOps.push({
+          kind: 'put',
+          path,
+          resolve: () => {
+            activePutsPerPath.set(path, Math.max(0, (activePutsPerPath.get(path) ?? 1) - 1));
+            exec();
+            gate.resolve();
+          }
+        });
+        return gate.promise;
+      },
+      get(path) {
+        if (!delayGets) return Promise.resolve(storeKv.get(path) || '');
+        const gate = Promise.withResolvers();
+        pendingAsyncOps.push({
+          kind: 'get',
+          path,
+          resolve: () => gate.resolve(storeKv.get(path) || '')
+        });
+        return gate.promise;
+      },
+      purgeHub(hubId) {
+        retiredHubs.add(hubId);
+        hubEpochs.set(hubId, (hubEpochs.get(hubId) ?? 0) + 1);
+        for (const k of Array.from(storeKv.keys())) {
+          if (k.startsWith(`view:${hubId}:`)) storeKv.delete(k);
+        }
+      }
+    };
+
+    let nextTimerId = 1;
+    const allTimerCallbacks = [];
+    const activeTimers = new Map();
+    const fakeSetTimeout = (fn) => {
+      const id = nextTimerId++;
+      activeTimers.set(id, fn);
+      allTimerCallbacks.push({ id, fn });
+      return id;
+    };
+    const fakeClearTimeout = (id) => {
+      activeTimers.delete(id);
+    };
+
+    const makeScopedOwner = (hubId, manager) => {
+      const owner = {
+        profile: { id: hubId, manager },
+        section: 0,
+        ready: false,
+        connected: false,
+        error: '',
+        startPageKey: 'persona',
+        sidebarConfig: '',
+        demo: false,
+        generation: 1,
+        selected: { key: () => '' },
+        sessions: [],
+        conversations: [],
+        scope() { return `${this.profile.id}:${this.profile.manager}`; },
+        viewKey(key) { return `view:${this.scope()}:${key}`; },
+        connectionGeneration() { return this.generation; },
+        owns(gen, scope) { return gen === this.generation && scope === this.scope(); },
+        inboxPageVisible() { return true; },
+        todosPageVisible() { return true; },
+        knowledgePageVisible() { return true; },
+        sidebarPagesConfig() { return {}; },
+        hideConversation() {},
+        releaseTerminal() {},
+        listResources() {},
+        captureView(key) {
+          const path = this.viewKey(key);
+          const epoch = local.revision(path);
+          const valid = () => local.accepts(path, epoch);
+          return {
+            storageKey: path,
+            epoch,
+            valid,
+            write: async (value) => {
+              if (!valid()) throw new Error('request_updated');
+              await local.put(path, value, epoch);
+            }
+          };
+        },
+        async saveView(key, val) { await local.put(this.viewKey(key), val, local.revision(this.viewKey(key))); },
+        async loadView(key) { return local.get(this.viewKey(key)); }
+      };
+      return owner;
+    };
+
+    const MockNavigationContext = {
+      destination: (r) => r.kind,
+      rowFrom: (p) => ResourceRow.from(Wire.parse(p), 'conversation'),
+      registerPendingFlush: () => {},
+      unregisterPendingFlush: () => {},
+      notifyTransitionActivity: () => {}
+    };
+
+    const ShellRoutes = new Function(
+      'Wire', 'ResourceRow', 'NavPathStack', 'client', 'nativeMeetingServices',
+      'ExtensionNavigation', 'InboxSourcesNavigation', 'ProjectCatalog', 'AgentWorkspace',
+      'NavigationContext', 'SideLandingTarget', 'util', 'setTimeout', 'clearTimeout',
+      stripTypeScriptTypes(sectionLine + '\n' + classCode, { mode: 'transform' }) + '\nreturn ShellRoutes;'
+    )(
+      Wire, ResourceRow, NavPathStack, { windowModel: () => makeScopedOwner('init', 'm0') }, { pendingOpen: false },
+      class {}, class {}, class { refresh() {} }, class {},
+      MockNavigationContext,
+      class {}, { generateRandomUUID: () => 'u1' }, fakeSetTimeout, fakeClearTimeout
+    );
+
+    let currentOwner = makeScopedOwner('hub-a', 'm1');
+    const routes = new ShellRoutes({ model: () => currentOwner, wide: () => false });
+    let serializeCount = 0;
+    let validFlushCount = 0;
+    const lastCommittedSectionByScope = new Map();
+    const origBuild = routes.buildNavigationPayload.bind(routes);
+    routes.buildNavigationPayload = (scope, section) => {
+      serializeCount++;
+      lastCommittedSectionByScope.set(scope, section);
+      return origBuild(scope, section);
+    };
+    const origCommit = routes.commitNavigationPayload.bind(routes);
+    routes.commitNavigationPayload = (ownerArg, scopeArg, sectionArg, genArg, leaseValidArg, leaseWriteArg) => {
+      const sameOwner = routes.model === ownerArg;
+      const sameScopeAndGen = routes.navigationRestoredScope === scopeArg &&
+        ownerArg.scope() === scopeArg &&
+        ownerArg.owns(genArg, scopeArg);
+      const willSerialize = sameOwner && (
+        sameScopeAndGen
+          ? (!leaseValidArg || leaseValidArg())
+          : Boolean(leaseValidArg && leaseWriteArg && leaseValidArg())
+      );
+      if (willSerialize) validFlushCount++;
+      return origCommit(ownerArg, scopeArg, sectionArg, genArg, leaseValidArg, leaseWriteArg);
+    };
+    return {
+      storeKv,
+      retiredHubs,
+      local,
+      pendingAsyncOps,
+      putSectionsByPath,
+      lastCommittedSectionByScope,
+      allTimerCallbacks,
+      activeTimers,
+      get owner() { return currentOwner; },
+      setOwner: (next) => { currentOwner = next; },
+      routes,
+      makeScopedOwner,
+      ShellRoutes,
+      getSerializeCount: () => serializeCount,
+      getValidFlushCount: () => validFlushCount,
+      getMaxConcurrentPutsOnSamePath: () => maxConcurrentPutsOnSamePath,
+      resetSerializeCount: () => { serializeCount = 0; validFlushCount = 0; },
+      setDelays: (puts, gets) => { delayPuts = puts; delayGets = gets; }
+    };
+  }
+
+  // Part A: Deferred JSON serialization (0 serializations on coalesced taps, 1 on flush, 0 on purged hub).
+  {
+    const h = createHarness();
+    await h.routes.restoreScope();
+    h.resetSerializeCount();
+
+    h.routes.changeSection(1);
+    h.routes.changeSection(2);
+    h.routes.changeSection(3);
+    h.routes.changeSection(4);
+    assert.equal(h.getSerializeCount(), 0, 'debounced savePath() taps must perform ZERO JSON serializations');
+    assert.equal(h.storeKv.size, 0);
+
+    // Fire the active timer -> exactly 1 serialization and 1 write for section 4.
+    const activeEntries = Array.from(h.activeTimers.entries());
+    assert.equal(activeEntries.length, 1);
+    const [activeId, activeFn] = activeEntries[0];
+    h.activeTimers.delete(activeId);
+    activeFn();
+    await Promise.resolve();
+    assert.equal(h.getSerializeCount(), 1, 'flush must serialize exactly once across 4 coalesced taps');
+    assert.equal(JSON.parse(h.storeKv.get('view:hub-a:m1:navigation')).section, 4);
+
+    // Stale timer callback from an earlier superseded tap must be completely ignored.
+    h.routes.changeSection(1);
+    const staleEntry = h.allTimerCallbacks[0];
+    staleEntry.fn();
+    assert.equal(h.getSerializeCount(), 1, 'stale timer callback must not prematurely flush newer pending save');
+
+    // Purging hub before flush must skip serialization completely (0 serializations).
+    h.local.purgeHub('hub-a');
+    h.routes.flushSavedPath();
+    assert.equal(h.getSerializeCount(), 1, 'flushing a purged hub must skip serialization and write');
+    h.routes.disposeSavedPathTimer();
+  }
+
+  // Part B: Same-scope reconnect during await pendingWrite must NOT strand navigationRestoredScope.
+  {
+    const h = createHarness();
+    h.storeKv.set('view:hub-a:m1:navigation', JSON.stringify({ section: 1, tabs: [] }));
+    await h.routes.restoreScope();
+    assert.equal(h.owner.section, 1);
+
+    // Navigate to section 2 on A (debounced), then switch A -> B with delayed put for A.
+    h.routes.changeSection(2);
+    h.setDelays(true, false);
+    h.owner.profile = { id: 'hub-b', manager: 'm2' };
+    h.owner.generation++;
+    await h.routes.restoreScope();
+    assert.equal(h.pendingAsyncOps.length, 1, 'A write should be in flight');
+
+    // Rapidly switch B -> A while A write is in flight, then advance connectionGeneration on SAME scope A!
+    h.owner.profile = { id: 'hub-a', manager: 'm1' };
+    h.owner.generation++;
+    const restorePromise = h.routes.restoreScope();
+    await Promise.resolve();
+    h.owner.generation++; // Same-scope reconnect mid-await pendingWrite!
+
+    // Complete A's delayed write -> restoreScope(A) must re-bind generation and converge cleanly!
+    h.pendingAsyncOps.shift().resolve();
+    await restorePromise;
+    assert.equal(h.routes.activeScope, 'hub-a:m1');
+    assert.equal(h.routes.navigationRestoredScope, 'hub-a:m1', 'same-scope reconnect mid-await must never strand navigationRestoredScope');
+    assert.equal(h.owner.section, 2, 'must restore freshly flushed section 2 after same-scope reconnect');
+    assert.equal(h.ShellRoutes.inFlightNavWrites.size, 0);
+    h.routes.disposeSavedPathTimer();
+  }
+
+  // Part B2: Strict per-scope write serialization (A1 delayed -> A2 queued -> A -> B -> A always persists A2, never stale A1).
+  {
+    const h = createHarness();
+    await h.routes.restoreScope();
+    h.setDelays(true, false);
+
+    // Enqueue A1 (section 1, delayed) and then A2 (section 3) while A1 is still in flight.
+    h.routes.changeSection(1);
+    h.routes.flushSavedPath();
+    assert.equal(h.pendingAsyncOps.length, 1, 'A1 put must be in flight');
+
+    h.routes.changeSection(3);
+    h.routes.flushSavedPath();
+    assert.equal(h.pendingAsyncOps.length, 1, 'A2 must queue strictly behind A1 rather than running concurrently');
+    assert.equal(h.getMaxConcurrentPutsOnSamePath(), 1, 'never more than 1 concurrent put per scope');
+
+    // Switch A -> B -> A while A1 is still pending (A2 queued behind A1).
+    h.owner.profile = { id: 'hub-b', manager: 'm2' };
+    h.owner.generation++;
+    await h.routes.restoreScope();
+    assert.equal(h.owner.section, 0);
+
+    h.owner.profile = { id: 'hub-a', manager: 'm1' };
+    h.owner.generation++;
+    let restoreDone = false;
+    const restoreAPromise = h.routes.restoreScope().then(() => { restoreDone = true; });
+    await Promise.resolve();
+    assert.equal(restoreDone, false, 'restoreScope(A) must wait for full A1 -> A2 queue');
+
+    // Finish A1 -> A2 starts strictly after A1 -> finish A2 -> restoreScope(A) reads A2 (section 3)!
+    h.pendingAsyncOps.shift().resolve();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    assert.equal(h.pendingAsyncOps.length, 1, 'A2 put must begin once A1 settles');
+    assert.equal(restoreDone, false, 'restoreScope(A) must still wait for A2');
+    h.pendingAsyncOps.shift().resolve();
+    await restoreAPromise;
+
+    assert.equal(h.getMaxConcurrentPutsOnSamePath(), 1);
+    assert.deepEqual(h.putSectionsByPath.get('view:hub-a:m1:navigation'), [1, 3], 'per-scope writes must commit strictly in FIFO order');
+    assert.equal(JSON.parse(h.storeKv.get('view:hub-a:m1:navigation')).section, 3, 'A2 must win over delayed A1');
+    assert.equal(h.owner.section, 3, 'returning A -> B -> A must restore A2 (section 3), never stale A1 (section 1)');
+    h.routes.disposeSavedPathTimer();
+  }
+
+  // Part B3: Same-scope owner replacement mid-restoreScope() must never strand restoration or drop saves.
+  {
+    const h = createHarness();
+    h.storeKv.set('view:hub-a:m1:navigation', JSON.stringify({ section: 4, tabs: [] }));
+    h.setDelays(false, true);
+
+    // Subcase 1: owner1 pauses on loadView -> replaced by owner2 (SAME scope!) -> owner1 finishes first.
+    const p1 = h.routes.restoreScope();
+    assert.equal(h.pendingAsyncOps.length, 1);
+    const owner2 = h.makeScopedOwner('hub-a', 'm1');
+    h.setOwner(owner2);
+    h.pendingAsyncOps.shift().resolve();
+    await p1;
+    assert.equal(h.routes.activeScope, '', 'stale owner1 exit must clear activeScope so same-scope owner2 is not stranded');
+    assert.equal(h.routes.navigationRestoredScope, '');
+
+    // Now owner2 restores cleanly and saves a new section.
+    const p2 = h.routes.restoreScope();
+    assert.equal(h.pendingAsyncOps.length, 1);
+    h.pendingAsyncOps.shift().resolve();
+    await p2;
+    assert.equal(h.routes.activeScope, 'hub-a:m1');
+    assert.equal(h.routes.navigationRestoredScope, 'hub-a:m1');
+    assert.equal(owner2.section, 4);
+    h.routes.changeSection(2);
+    h.routes.flushSavedPath();
+    await Promise.resolve();
+    assert.equal(JSON.parse(h.storeKv.get('view:hub-a:m1:navigation')).section, 2, 'replacement owner2 must save cleanly');
+
+    // Subcase 2: owner2 is replaced by owner3 (SAME scope!) who immediately calls restoreScope() before anything clears activeScope.
+    const owner3 = h.makeScopedOwner('hub-a', 'm1');
+    h.setOwner(owner3);
+    const p3 = h.routes.restoreScope();
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    assert.equal(h.pendingAsyncOps.length, 1, 'same-scope owner3 must not be skipped by owner2 activeScope');
+    h.pendingAsyncOps.shift().resolve();
+    await p3;
+    assert.equal(h.routes.navigationRestoredScope, 'hub-a:m1');
+    assert.equal(owner3.section, 2);
+    h.routes.changeSection(5);
+    h.routes.flushSavedPath();
+    await Promise.resolve();
+    assert.equal(JSON.parse(h.storeKv.get('view:hub-a:m1:navigation')).section, 5, 'owner3 must save cleanly');
+    h.routes.disposeSavedPathTimer();
+  }
+
+  // Part B4: Replacement ShellRoutes instance awaits predecessor instance's delayed write and strictly serializes saves.
+  {
+    const h = createHarness();
+    h.storeKv.set('view:hub-a:m1:navigation', JSON.stringify({ section: 1, tabs: [] }));
+    await h.routes.restoreScope();
+    h.setDelays(true, false);
+
+    // Predecessor routes1 flushes a delayed write for scope A (section 2).
+    h.routes.changeSection(2);
+    h.routes.flushSavedPath();
+    assert.equal(h.pendingAsyncOps.length, 1, 'routes1 write (section 2) must be in flight');
+
+    // BEFORE draining routes1's write, a replacement routes2 restores scope A -> must wait for routes1's write!
+    const owner2 = h.makeScopedOwner('hub-a', 'm1');
+    const routes2 = new h.ShellRoutes({ model: () => owner2, wide: () => false });
+    let routes2Restored = false;
+    const restore2P = routes2.restoreScope().then(() => { routes2Restored = true; });
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    assert.equal(routes2Restored, false, 'replacement routes2 must wait for predecessor routes1 in-flight write');
+
+    // Drain routes1's write -> routes2 restores section 2 (not stale section 1).
+    h.pendingAsyncOps.shift().resolve();
+    await restore2P;
+    assert.equal(owner2.section, 2, 'routes2 must restore section 2 written by routes1');
+
+    // Also test direct cross-instance overlapping writes: routes1 queues delayed write (section 3),
+    // and BEFORE routes1's write finishes, routes2 saves section 4 -> routes2 queues strictly behind routes1 so routes1 never overwrites routes2!
+    h.routes.changeSection(3);
+    h.routes.flushSavedPath();
+    assert.equal(h.pendingAsyncOps.length, 1, 'routes1 write (section 3) must be in flight');
+
+    routes2.changeSection(4);
+    routes2.flushSavedPath();
+    assert.equal(h.pendingAsyncOps.length, 1, 'routes2 write (section 4) must serialize behind routes1 write');
+    assert.equal(h.getMaxConcurrentPutsOnSamePath(), 1, 'cross-instance writes to same scope must never overlap');
+
+    h.pendingAsyncOps.shift().resolve();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    assert.equal(h.pendingAsyncOps.length, 1, 'routes2 write (section 4) must start once routes1 write settles');
+    h.pendingAsyncOps.shift().resolve();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+
+    assert.equal(h.getMaxConcurrentPutsOnSamePath(), 1);
+    assert.deepEqual(h.putSectionsByPath.get('view:hub-a:m1:navigation'), [2, 3, 4], 'cross-instance writes must commit strictly in FIFO order');
+    assert.equal(JSON.parse(h.storeKv.get('view:hub-a:m1:navigation')).section, 4, 'routes1 delayed write must NEVER overwrite routes2 newer state');
+    assert.equal(h.ShellRoutes.inFlightNavWrites.size, 0);
+    routes2.disposeSavedPathTimer();
+    h.routes.disposeSavedPathTimer();
+  }
+
+  // Part C: Deterministic 32-seed randomized interleaving model across rapid switches, same-scope
+  // reconnects, delayed puts/gets, stale timer firings, purgeHub/reopen, and O(1) debounce checks.
+  const scopes = [
+    { id: 'hub-a', manager: 'm1', key: 'hub-a:m1' },
+    { id: 'hub-b', manager: 'm2', key: 'hub-b:m2' },
+    { id: 'hub-c', manager: 'm3', key: 'hub-c:m3' }
+  ];
+  const makeRng = (seed) => {
+    let s = seed >>> 0;
+    return () => {
+      s = (s + 0x6D2B79F5) >>> 0;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+  const nextInt = (rng, max) => Math.floor(rng() * max);
+
+  for (let seed = 1; seed <= 32; seed++) {
+    const rng = makeRng(seed * 2654435761);
+    const h = createHarness();
+    h.setDelays(true, true);
+    const inFlightRestores = [];
+    const startRestore = () => {
+      const p = h.routes.restoreScope();
+      inFlightRestores.push(p);
+      return p;
+    };
+    const drainMicrotasks = async () => {
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    };
+
+    // Initial restore for hub-a
+    const initP = startRestore();
+    while (h.pendingAsyncOps.length > 0) h.pendingAsyncOps.shift().resolve();
+    await initP;
+    h.resetSerializeCount();
+
+    for (let step = 0; step < 28; step++) {
+      const op = nextInt(rng, 7);
+      if (op === 0 || op === 1) {
+        // Coalesced rapid section taps on current scope: ZERO serializations during debounced taps!
+        const tapCount = 1 + nextInt(rng, 4);
+        const before = h.getSerializeCount();
+        for (let k = 0; k < tapCount; k++) {
+          const targetSection = nextInt(rng, 6);
+          // Only tap when activeScope === owner.scope() so changeSection doesn't synchronously trigger restoreScope() flush.
+          if (h.routes.activeScope === h.owner.scope()) {
+            h.routes.changeSection(targetSection);
+          }
+        }
+        assert.equal(h.getSerializeCount(), before, `seed ${seed} step ${step}: debounced taps must not serialize`);
+      } else if (op === 2) {
+        // Rapid hub switch (A -> B / B -> A / etc.)
+        const next = scopes[nextInt(rng, scopes.length)];
+        const hadPendingValid = Boolean(
+          h.routes.pendingSaveOwner &&
+          h.routes.pendingSaveScope &&
+          h.routes.activeScope !== next.key &&
+          h.routes.pendingSaveValid &&
+          h.routes.pendingSaveValid()
+        );
+        h.owner.profile = { id: next.id, manager: next.manager };
+        h.owner.generation++;
+        const beforeSer = h.getSerializeCount();
+        startRestore();
+        const afterSer = h.getSerializeCount();
+        if (hadPendingValid) {
+          assert.equal(afterSer - beforeSer, 1, `seed ${seed} step ${step}: valid scope-switch flush serializes once`);
+        } else {
+          assert.equal(afterSer - beforeSer, 0, `seed ${seed} step ${step}: no valid pending save -> 0 serializations`);
+        }
+      } else if (op === 3) {
+        // Same-scope reconnect advancing connectionGeneration mid-await!
+        h.owner.generation++;
+      } else if (op === 4) {
+        // Fire a stale timer callback (or active timer callback)
+        if (h.allTimerCallbacks.length > 0 && rng() < 0.6) {
+          const idx = nextInt(rng, h.allTimerCallbacks.length);
+          const cb = h.allTimerCallbacks[idx];
+          if (!h.activeTimers.has(cb.id)) {
+            const before = h.getSerializeCount();
+            cb.fn();
+            assert.equal(h.getSerializeCount(), before, `seed ${seed} step ${step}: stale timer must never flush/serialize`);
+          }
+        } else if (h.activeTimers.size > 0) {
+          const [id, fn] = h.activeTimers.entries().next().value;
+          h.activeTimers.delete(id);
+          fn();
+        }
+      } else if (op === 5) {
+        // Resolve a random in-flight async put or get out of order
+        if (h.pendingAsyncOps.length > 0) {
+          const idx = nextInt(rng, h.pendingAsyncOps.length);
+          const [item] = h.pendingAsyncOps.splice(idx, 1);
+          item.resolve();
+          await drainMicrotasks();
+        }
+      } else if (op === 6) {
+        // Purge a hub mid-flight, and half the time reopen it immediately to test dedup invalidation
+        const target = scopes[nextInt(rng, scopes.length)];
+        h.local.purgeHub(target.id);
+        h.lastCommittedSectionByScope.delete(target.key);
+        if (rng() < 0.5) {
+          h.retiredHubs.delete(target.id);
+        }
+      }
+    }
+
+    // Quiesce all pending async ops, timers, and in-flight restoreScope() promises for this seed.
+    let guard = 0;
+    while ((h.pendingAsyncOps.length > 0 || h.activeTimers.size > 0) && guard++ < 500) {
+      if (h.activeTimers.size > 0) {
+        const [id, fn] = h.activeTimers.entries().next().value;
+        h.activeTimers.delete(id);
+        fn();
+      }
+      if (h.pendingAsyncOps.length > 0) {
+        h.pendingAsyncOps.shift().resolve();
+      }
+      await drainMicrotasks();
+    }
+    await Promise.all(inFlightRestores);
+    await drainMicrotasks();
+
+    // Verify invariants after quiescing (BEFORE any post-quiesce overwrite!):
+    // 1. Strict per-scope write serialization held throughout every step.
+    assert.ok(h.getMaxConcurrentPutsOnSamePath() <= 1, `seed ${seed}: concurrent puts on same scope must never exceed 1`);
+    // 2. For every non-retired scope that committed a write after its last purge, storage holds the EXACT latest committed section (never clobbered by an older delayed write!).
+    for (const sc of scopes) {
+      if (!h.retiredHubs.has(sc.id) && h.lastCommittedSectionByScope.has(sc.key)) {
+        const raw = h.storeKv.get(`view:${sc.key}:navigation`);
+        assert.ok(raw, `seed ${seed}: expected persisted navigation for non-retired ${sc.key}`);
+        assert.equal(
+          JSON.parse(raw).section,
+          h.lastCommittedSectionByScope.get(sc.key),
+          `seed ${seed}: ${sc.key} must persist latest committed section, never an older delayed write`
+        );
+      }
+    }
+    // 3. No stranded restoreScope on the active scope.
+    assert.equal(h.routes.activeScope, h.owner.scope(), `seed ${seed}: activeScope must match owner.scope()`);
+    assert.equal(h.routes.navigationRestoredScope, h.owner.scope(), `seed ${seed}: navigationRestoredScope must converge and never strand`);
+    // 4. No leaked inFlightNavWrites.
+    assert.equal(h.ShellRoutes.inFlightNavWrites.size, 0, `seed ${seed}: inFlightNavWrites must drain cleanly`);
+    // 5. No retired hub has any persisted navigation record in KV.
+    for (const retired of h.retiredHubs) {
+      for (const k of h.storeKv.keys()) {
+        assert.equal(k.startsWith(`view:${retired}:`), false, `seed ${seed}: retired hub ${retired} must never be resurrected in storeKv`);
+      }
+    }
+    // 6. Total serializations match exact valid flush count (zero extra serialization on intermediate taps).
+    assert.equal(h.getSerializeCount(), h.getValidFlushCount(), `seed ${seed}: serialization count must equal valid flush count`);
+    // 5. On an active non-retired scope, navigating -> flush -> restart converges cleanly to latest section
+    //    (even when repeating an identical payload after a prior purge/reopen!).
+    h.retiredHubs.delete(h.owner.profile.id);
+    const finalSection = (h.owner.section + 1) % 6;
+    const preTapSer = h.getSerializeCount();
+    h.routes.changeSection(finalSection);
+    assert.equal(h.getSerializeCount(), preTapSer, `seed ${seed}: final debounced tap must not serialize`);
+    h.routes.flushSavedPath();
+    while (h.pendingAsyncOps.length > 0) {
+      h.pendingAsyncOps.shift().resolve();
+      await drainMicrotasks();
+    }
+    const persisted = JSON.parse(h.storeKv.get(h.owner.viewKey('navigation')));
+    assert.equal(persisted.section, finalSection, `seed ${seed}: persisted section must match flushed final section`);
+
+    // 6. Purge + reopen on the active scope followed by saving the IDENTICAL payload must bypass stale dedup and persist.
+    h.local.purgeHub(h.owner.profile.id);
+    h.retiredHubs.delete(h.owner.profile.id);
+    assert.equal(h.storeKv.has(h.owner.viewKey('navigation')), false);
+    h.routes.savePath(true);
+    while (h.pendingAsyncOps.length > 0) {
+      h.pendingAsyncOps.shift().resolve();
+      await drainMicrotasks();
+    }
+    assert.equal(h.storeKv.has(h.owner.viewKey('navigation')), true, `seed ${seed}: identical payload after purge/reopen must persist`);
+    assert.equal(JSON.parse(h.storeKv.get(h.owner.viewKey('navigation'))).section, finalSection);
+
+    const restartOwner = h.makeScopedOwner(h.owner.profile.id, h.owner.profile.manager);
+    const restartRoutes = new h.ShellRoutes({ model: () => restartOwner, wide: () => false });
+    const restartP = restartRoutes.restoreScope();
+    while (h.pendingAsyncOps.length > 0) {
+      h.pendingAsyncOps.shift().resolve();
+      await drainMicrotasks();
+    }
+    await restartP;
+    assert.equal(restartOwner.section, finalSection, `seed ${seed}: restarted ShellRoutes must restore exact final section`);
+    assert.equal(restartRoutes.navigationRestoredScope, restartOwner.scope());
+
+    restartRoutes.disposeSavedPathTimer();
+    h.routes.disposeSavedPathTimer();
+  }
 });
 
 // ============================================================================

@@ -37,6 +37,11 @@ import { assistantCardResource } from './AssistantCardLinks';
 
 const sectionSpaces: readonly string[] = ['persona', 'agents', 'inbox', 'settings', 'projects', 'todo', 'knowledge', 'health', 'devices', 'schedules', 'recordings', 'applications', 'overview', 'resources'];
 
+interface SavedNavigationEntry {
+  payload: string;
+  valid?: () => boolean;
+}
+
 interface ShellRoutesHost {
   model: () => ClientModel;
   wide: () => boolean;
@@ -127,14 +132,19 @@ export class ShellRoutes {
   paths: Map<string, NavPathStack> = new Map();
   private previousPrimary: number = 0;
   activeScope: string = '';
+  private activeOwner: ClientModel | undefined = undefined;
   private restoring: number = 0;
   savePathDebounceMs: number = 350;
   private savePathTimer: number = -1;
+  private saveTimerToken: number = 0;
   private pendingSaveOwner: ClientModel | undefined = undefined;
   private pendingSaveScope: string = '';
+  private pendingSaveSection: number = 0;
   private pendingSaveGeneration: number = -1;
-  private lastSavedScope: string = '';
-  private lastSavedPayload: string = '';
+  private pendingSaveValid: (() => boolean) | undefined = undefined;
+  private pendingSaveWrite: ((value: string) => Promise<void>) | undefined = undefined;
+  private lastSavedByScope: Map<string, SavedNavigationEntry> = new Map();
+  private static inFlightNavWrites: Map<string, Promise<void>> = new Map();
   private readonly pendingFlushCallback: () => void = (): void => { this.flushSavedPath(); };
   @Trace pendingInboxHandoff: string = '';
   @Trace meetingServices:NativeMeetingServices=nativeMeetingServices;
@@ -457,13 +467,48 @@ export class ShellRoutes {
     if (safe) { this.readerAddress = safe; this.readerTitle = readerHost(safe); this.readerShown = true; }
   }
   async restoreScope(): Promise<void> {
-    const scope = this.model.scope(); if (scope === this.activeScope) return;
+    const owner = this.model;
+    const scope = owner.scope();
+    if (scope === this.activeScope && (this.activeOwner === undefined || this.activeOwner === owner)) return;
     if (typeof this.flushSavedPath === 'function') this.flushSavedPath();
-    this.activeScope = scope; this.stack = this.paths.get(scope + ':' + this.model.section) || new NavPathStack(); this.navigationRestoredScope = ''; this.rowVisibility.clear(); const epoch = ++this.restoring, intent = this.navigationIntent; this.syncPhonePath();
+    this.lastSavedByScope?.delete(scope);
+    this.activeScope = scope; this.activeOwner = owner; this.stack = this.paths.get(scope + ':' + this.model.section) || new NavPathStack(); this.navigationRestoredScope = ''; this.rowVisibility.clear(); const epoch = ++this.restoring, intent = this.navigationIntent; this.syncPhonePath();
+    let generation = typeof owner.connectionGeneration === 'function' ? owner.connectionGeneration() : 0;
+    let pendingWrite = ShellRoutes.inFlightNavWrites.get(scope);
+    while (pendingWrite) {
+      try { await pendingWrite; } catch (err) {
+        console.warn('navigation:await_write_failed', err instanceof Error ? err.name : 'error');
+      }
+      if (epoch !== this.restoring) return;
+      if (this.model !== owner) {
+        this.activeScope = '';
+        this.activeOwner = undefined;
+        return;
+      }
+      if (owner.scope() !== scope) return;
+      if (typeof owner.connectionGeneration === 'function' && owner.connectionGeneration() !== generation) {
+        generation = owner.connectionGeneration();
+      }
+      const nextPending = ShellRoutes.inFlightNavWrites.get(scope);
+      pendingWrite = nextPending && nextPending !== pendingWrite ? nextPending : undefined;
+    }
     let view: Record<string, Object>;
-    try { view = Wire.parse(await this.model.loadView('navigation')); }
-    catch (_) { if (epoch === this.restoring && scope === this.model.scope()) { this.activeScope = ''; this.model.error = 'cache_unavailable'; } return; }
-    if (epoch !== this.restoring || scope !== this.model.scope()) return;
+    try { view = Wire.parse(await owner.loadView('navigation')); }
+    catch (_) {
+      if (epoch === this.restoring) {
+        this.activeScope = '';
+        this.activeOwner = undefined;
+        if (this.model === owner && scope === owner.scope()) owner.error = 'cache_unavailable';
+      }
+      return;
+    }
+    if (epoch !== this.restoring) return;
+    if (this.model !== owner) {
+      this.activeScope = '';
+      this.activeOwner = undefined;
+      return;
+    }
+    if (scope !== owner.scope()) return;
     if (intent === this.navigationIntent) this.model.section = Math.max(0, Math.min(sectionSpaces.length - 1, Wire.number(view, 'section')));
     Wire.rows(view, 'tabs').forEach((tab: Record<string, Object>): void => {
       const key = scope + ':' + Wire.number(tab, 'index');
@@ -538,7 +583,7 @@ export class ShellRoutes {
     this.model.pairingLink = '';
     this.host.openSheet('connect', 'manual', link);
   }
-  private buildNavigationPayload(scope: string): string {
+  private buildNavigationPayload(scope: string, section: number): string {
     const tabs: Record<string, Object>[] = [];
     for (let index = 0; index < sectionSpaces.length; index++) {
       const stack = this.paths.get(scope + ':' + index);
@@ -547,21 +592,113 @@ export class ShellRoutes {
         routes.push(Wire.payload(['name', 'param'], [name, stack.getParamByIndex(position) as string || ''])));
       tabs.push(Wire.payload(['index', 'routes'], [index, routes]));
     }
-    return JSON.stringify(Wire.payload(['section', 'tabs'], [this.model.section, tabs]));
+    return JSON.stringify(Wire.payload(['section', 'tabs'], [section, tabs]));
   }
 
-  private commitNavigationPayload(owner: ClientModel, scope: string, generation: number): void {
-    if (this.model !== owner || this.navigationRestoredScope !== scope || owner.scope() !== scope) return;
-    if (typeof owner.owns === 'function' && !owner.owns(generation, scope)) return;
-    const payload = this.buildNavigationPayload(scope);
-    if (scope === this.lastSavedScope && payload === this.lastSavedPayload) return;
-    this.lastSavedScope = scope;
-    this.lastSavedPayload = payload;
-    owner.saveView('navigation', payload).catch((): void => {
-      if (this.lastSavedScope === scope && this.lastSavedPayload === payload) {
-        this.lastSavedPayload = '';
+  private enqueueScopeWrite(scope: string, run: () => Promise<void>): void {
+    const prev = ShellRoutes.inFlightNavWrites.get(scope);
+    const step = (): Promise<void> => {
+      try {
+        return run().catch((): void => {});
+      } catch (_) {
+        return Promise.resolve();
       }
-      if (this.model === owner && owner.scope() === scope) owner.error = 'failed';
+    };
+    const next: Promise<void> = prev ? prev.then(step, step) : step();
+    ShellRoutes.inFlightNavWrites.set(scope, next);
+    void next.then((): void => {
+      if (ShellRoutes.inFlightNavWrites.get(scope) === next) {
+        ShellRoutes.inFlightNavWrites.delete(scope);
+      }
+    });
+  }
+
+  private hasValidSavedPayload(scope: string, payload: string): boolean {
+    const cached = this.lastSavedByScope.get(scope);
+    if (!cached) return false;
+    if (cached.valid && !cached.valid()) {
+      this.lastSavedByScope.delete(scope);
+      return false;
+    }
+    return cached.payload === payload;
+  }
+
+  private recordSavedScopePayload(scope: string, payload: string, valid?: () => boolean): void {
+    if (this.lastSavedByScope.size >= 32 && !this.lastSavedByScope.has(scope)) {
+      const oldest = this.lastSavedByScope.keys().next();
+      if (!oldest.done) this.lastSavedByScope.delete(oldest.value);
+    }
+    const entry: SavedNavigationEntry = { payload: payload, valid: valid };
+    this.lastSavedByScope.set(scope, entry);
+  }
+
+  private commitNavigationPayload(
+    owner: ClientModel,
+    scope: string,
+    section: number,
+    generation: number,
+    leaseValid: (() => boolean) | undefined,
+    leaseWrite: ((value: string) => Promise<void>) | undefined
+  ): void {
+    if (this.model !== owner) return;
+    const sameScopeAndGen = this.navigationRestoredScope === scope &&
+      owner.scope() === scope &&
+      (typeof owner.owns !== 'function' || owner.owns(generation, scope));
+    if (sameScopeAndGen) {
+      if (leaseValid && !leaseValid()) {
+        this.lastSavedByScope.delete(scope);
+        return;
+      }
+      const payload = this.buildNavigationPayload(scope, owner.section);
+      if (this.hasValidSavedPayload(scope, payload)) return;
+      this.recordSavedScopePayload(scope, payload, leaseValid);
+      this.enqueueScopeWrite(scope, (): Promise<void> => {
+        if (leaseValid && !leaseValid()) {
+          if (this.lastSavedByScope.get(scope)?.payload === payload) {
+            this.lastSavedByScope.delete(scope);
+          }
+          return Promise.resolve();
+        }
+        if (!leaseWrite && (this.model !== owner || owner.scope() !== scope)) {
+          if (this.lastSavedByScope.get(scope)?.payload === payload) {
+            this.lastSavedByScope.delete(scope);
+          }
+          return Promise.resolve();
+        }
+        return (leaseWrite ? leaseWrite(payload) : owner.saveView('navigation', payload)).catch((): void => {
+          if (this.lastSavedByScope.get(scope)?.payload === payload) {
+            this.lastSavedByScope.delete(scope);
+          }
+          if (this.model === owner && owner.scope() === scope && (!leaseValid || leaseValid())) {
+            owner.error = 'failed';
+          }
+        });
+      });
+      return;
+    }
+    // Scope or connection generation changed during the 350ms debounce window (e.g., rapid
+    // hub/profile switch): serialize once at flush time using oldScope's intact paths +
+    // captured section, and persist ONLY through its scope-pinned, forget-fenced lease.
+    if (!leaseValid || !leaseWrite) return;
+    if (!leaseValid()) {
+      this.lastSavedByScope.delete(scope);
+      return;
+    }
+    const payload = this.buildNavigationPayload(scope, section);
+    if (this.hasValidSavedPayload(scope, payload)) return;
+    this.recordSavedScopePayload(scope, payload, leaseValid);
+    this.enqueueScopeWrite(scope, (): Promise<void> => {
+      if (!leaseValid()) {
+        if (this.lastSavedByScope.get(scope)?.payload === payload) {
+          this.lastSavedByScope.delete(scope);
+        }
+        return Promise.resolve();
+      }
+      return leaseWrite(payload).catch((): void => {
+        if (this.lastSavedByScope.get(scope)?.payload === payload) {
+          this.lastSavedByScope.delete(scope);
+        }
+      });
     });
   }
 
@@ -569,35 +706,46 @@ export class ShellRoutes {
     if (typeof NavigationContext.unregisterPendingFlush === 'function') {
       NavigationContext.unregisterPendingFlush(this.pendingFlushCallback);
     }
+    this.saveTimerToken++;
     if (this.savePathTimer !== -1) {
       clearTimeout(this.savePathTimer);
       this.savePathTimer = -1;
     }
     const owner = this.pendingSaveOwner;
     const scope = this.pendingSaveScope;
+    const section = this.pendingSaveSection;
     const generation = this.pendingSaveGeneration;
+    const leaseValid = this.pendingSaveValid;
+    const leaseWrite = this.pendingSaveWrite;
     this.pendingSaveOwner = undefined;
     this.pendingSaveScope = '';
+    this.pendingSaveSection = 0;
     this.pendingSaveGeneration = -1;
+    this.pendingSaveValid = undefined;
+    this.pendingSaveWrite = undefined;
     if (!owner || !scope) return;
-    this.commitNavigationPayload(owner, scope, generation);
+    this.commitNavigationPayload(owner, scope, section, generation, leaseValid, leaseWrite);
   }
 
   disposeSavedPathTimer(): void {
     if (typeof NavigationContext.unregisterPendingFlush === 'function') {
       NavigationContext.unregisterPendingFlush(this.pendingFlushCallback);
     }
+    this.saveTimerToken++;
     if (this.savePathTimer !== -1) {
       clearTimeout(this.savePathTimer);
       this.savePathTimer = -1;
     }
     this.pendingSaveOwner = undefined;
     this.pendingSaveScope = '';
+    this.pendingSaveSection = 0;
     this.pendingSaveGeneration = -1;
+    this.pendingSaveValid = undefined;
+    this.pendingSaveWrite = undefined;
   }
 
   savePath(immediate: boolean = false): void {
-    if (this.activeScope !== this.model.scope()) this.restoreScope();
+    if (this.activeScope !== this.model.scope() || (this.activeOwner !== undefined && this.activeOwner !== this.model)) this.restoreScope();
     this.syncPhonePath(); this.navigationIntent++;
     const child = this.projectCatalog.createdSelection;
     if (child && !this.phonePath.some((name: string, i: number): boolean => name === 'project_tree' && this.stack.getParamByIndex(i) === child.key)) {
@@ -608,21 +756,29 @@ export class ShellRoutes {
     const key = scope + ':' + owner.section;
     if (this.navigationRestoredScope === scope || this.stack.size() || this.paths.has(key)) this.paths.set(key, this.stack);
     if (this.navigationRestoredScope !== scope) return;
+    const section = owner.section;
     const generation = typeof owner.connectionGeneration === 'function' ? owner.connectionGeneration() : 0;
+    const lease = typeof owner.captureView === 'function' ? owner.captureView('navigation') : undefined;
+    const leaseValid: (() => boolean) | undefined = lease ? lease.valid : undefined;
+    const leaseWrite: ((value: string) => Promise<void>) | undefined = lease ? lease.write : undefined;
     const debounceMs = typeof this.savePathDebounceMs === 'number' ? this.savePathDebounceMs : 0;
     if (immediate || debounceMs <= 0 || typeof this.commitNavigationPayload !== 'function') {
       if (typeof NavigationContext.unregisterPendingFlush === 'function') {
         NavigationContext.unregisterPendingFlush(this.pendingFlushCallback);
       }
+      this.saveTimerToken++;
       if (this.savePathTimer !== undefined && this.savePathTimer !== -1) {
         clearTimeout(this.savePathTimer);
         this.savePathTimer = -1;
       }
       this.pendingSaveOwner = undefined;
       this.pendingSaveScope = '';
+      this.pendingSaveSection = 0;
       this.pendingSaveGeneration = -1;
+      this.pendingSaveValid = undefined;
+      this.pendingSaveWrite = undefined;
       if (typeof this.commitNavigationPayload === 'function') {
-        this.commitNavigationPayload(owner, scope, generation);
+        this.commitNavigationPayload(owner, scope, section, generation, leaseValid, leaseWrite);
       } else {
         const tabs: Record<string, Object>[] = [];
         for (let index = 0; index < sectionSpaces.length; index++) {
@@ -638,14 +794,19 @@ export class ShellRoutes {
     }
     this.pendingSaveOwner = owner;
     this.pendingSaveScope = scope;
+    this.pendingSaveSection = section;
     this.pendingSaveGeneration = generation;
+    this.pendingSaveValid = leaseValid;
+    this.pendingSaveWrite = leaseWrite;
     if (typeof NavigationContext.registerPendingFlush === 'function') {
       NavigationContext.registerPendingFlush(this.pendingFlushCallback);
     }
     if (this.savePathTimer !== -1) {
       clearTimeout(this.savePathTimer);
     }
+    const token = ++this.saveTimerToken;
     this.savePathTimer = setTimeout((): void => {
+      if (token !== this.saveTimerToken) return;
       this.savePathTimer = -1;
       this.flushSavedPath();
     }, debounceMs) as number;
@@ -653,7 +814,7 @@ export class ShellRoutes {
   changeSection(index: number): void {
     if (typeof NavigationContext.notifyTransitionActivity === 'function') NavigationContext.notifyTransitionActivity(1500);
     this.pendingInboxHandoff = '';
-    if (this.activeScope !== this.model.scope()) this.restoreScope();
+    if (this.activeScope !== this.model.scope() || (this.activeOwner !== undefined && this.activeOwner !== this.model)) this.restoreScope();
     const leavingKey = this.model.scope() + ':' + this.model.section;
     if (this.navigationRestoredScope === this.model.scope() || this.stack.size() || this.paths.has(leavingKey)) {
       this.paths.set(leavingKey, this.stack);
@@ -1139,7 +1300,7 @@ export class ShellRoutes {
     this.stack.pushPath({ name: 'tools', param: param }); this.savePath();
   }
   retryRoot(): void {
-    if (this.navigationRestoredScope !== this.model.scope()) { this.activeScope = ''; this.model.error = ''; this.restoreScope(); }
+    if (this.navigationRestoredScope !== this.model.scope()) { this.activeScope = ''; this.activeOwner = undefined; this.model.error = ''; this.restoreScope(); }
     else if (this.model.connected) { this.model.error = ''; this.defaultMainAttempt = ''; this.model.refresh().then((): void => this.ensureMainDestination()); }
     else this.model.foregrounded();
   }

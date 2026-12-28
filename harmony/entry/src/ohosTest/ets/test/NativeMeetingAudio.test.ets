@@ -150,13 +150,13 @@ export default function nativeMeetingAudioTests():void {
           await scopedSocket.bind({address:'0.0.0.0',port:0,family:1});
           await connection.getDefaultNetSync().bindSocket(scopedSocket);
         }finally{await scopedSocket.close();}
-        recorder.saveMeetingConsent({id:id,profileId:'qa',hubId:'qa-hub',managerId:'assistant',endpoint:addr,pin:pin,
+        await recorder.saveMeetingConsent({id:id,profileId:'qa',hubId:'qa-hub',managerId:'assistant',endpoint:addr,pin:pin,
           credentialKey:peer,serviceRef:'',serviceName:'Persona',wifiOnly:true});
-        expect(recorder.meetingConsent(id)?.credentialKey).assertEqual(peer);
-        recorder.clearMeetingConsent(id);expect(recorder.meetingConsent(id)===undefined).assertTrue();
+        expect((await recorder.meetingConsent(id))?.credentialKey).assertEqual(peer);
+        await recorder.clearMeetingConsent(id);expect((await recorder.meetingConsent(id))===undefined).assertTrue();
         const room=newMeetingJournal(id,'qa','qa-hub','assistant',started,'Synthetic room','zh-CN','off',true,'hub');
-        room.effectiveTranscription='hub';room.next=3;recorder.saveRoom(room);
-        expect(recorder.loadRoom(id,'qa','qa-hub','assistant')?.next).assertEqual(3);
+        room.effectiveTranscription='hub';room.next=3;await recorder.saveRoom(room);
+        expect((await recorder.loadRoom(id,'qa','qa-hub','assistant'))?.next).assertEqual(3);
         if(!restricted){
           await meetingAudioNetwork.setWifiOnly(true);
           expect(netKey()).assertEqual('');
