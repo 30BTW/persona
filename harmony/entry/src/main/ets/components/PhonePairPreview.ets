@@ -22,6 +22,7 @@ export struct PhonePairPreview {
   @Local private previewState: PairPreviewState = 'checking';
   @Local private invalidHint: string = '';
   private controller: XComponentController = new XComponentController();
+  private mounted: boolean = false;
   private lifetime: number = 0;
   private surfaceId: string = '';
   private widthVp: number = 0;
@@ -31,23 +32,47 @@ export struct PhonePairPreview {
   private resizeTimer: number = -1;
   private hintTimer: number = -1;
   private lastForeground: boolean = nativeEnvironment.foreground;
+  private openingSettings: boolean = false;
+  private promptDepth: number = 0;
+
+  private beginPermissionPrompt(): void {
+    if (!this.mounted) return;
+    if (++this.promptDepth === 1) {
+      this.onPermissionPrompt(true);
+    }
+  }
+
+  private endPermissionPrompt(): void {
+    if (this.promptDepth <= 0) return;
+    if (--this.promptDepth === 0) {
+      this.onPermissionPrompt(false);
+    }
+  }
 
   aboutToAppear(): void {
+    this.mounted = true;
     this.lastForeground = this.environment.foreground;
     this.recheckCamera();
   }
 
   aboutToDisappear(): void {
+    this.mounted = false;
     this.lifetime++;
+    this.openingSettings = false;
     this.surfaceId = '';
     this.clearTimers();
     this.stop();
+    if (this.promptDepth > 0) {
+      this.promptDepth = 0;
+      this.onPermissionPrompt(false);
+    }
   }
 
   private recheckCamera(): void {
+    if (!this.mounted) return;
     const lifetime = ++this.lifetime;
     this.checkCamera(lifetime).catch(() => {
-      if (this.lifetime === lifetime) {
+      if (this.mounted && this.lifetime === lifetime) {
         this.available = false;
         this.checked = true;
         this.previewState = 'error';
@@ -61,10 +86,11 @@ export struct PhonePairPreview {
   }
 
   private async checkCamera(lifetime: number): Promise<void> {
+    if (!this.mounted || this.lifetime !== lifetime) return;
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (!context || !canIUse('SystemCapability.Multimedia.Scan.ScanBarcode') ||
       !canIUse('SystemCapability.Multimedia.Scan.Core') || !scanCore.isCustomScanSupported()) {
-      if (this.lifetime === lifetime) {
+      if (this.mounted && this.lifetime === lifetime) {
         this.available = false;
         this.checked = true;
         this.previewState = 'unsupported';
@@ -74,14 +100,14 @@ export struct PhonePairPreview {
     const permission: Permissions = 'ohos.permission.CAMERA';
     const manager = abilityAccessCtrl.createAtManager();
     if (manager.getSelfPermissionStatus(permission) === abilityAccessCtrl.PermissionStatus.NOT_DETERMINED) {
-      this.onPermissionPrompt(true);
+      this.beginPermissionPrompt();
       try {
         await manager.requestPermissionsFromUser(context, [permission]);
       } finally {
-        this.onPermissionPrompt(false);
+        this.endPermissionPrompt();
       }
     }
-    if (this.lifetime !== lifetime) return;
+    if (!this.mounted || this.lifetime !== lifetime) return;
     const granted = manager.getSelfPermissionStatus(permission) === abilityAccessCtrl.PermissionStatus.GRANTED;
     if (!granted) {
       this.available = false;
@@ -97,7 +123,7 @@ export struct PhonePairPreview {
       hilog.error(0x0000, 'PersonaPair', 'getSupportedCameras failed code=%{public}s', String(code ?? 'unknown'));
       hasCamera = false;
     }
-    if (this.lifetime === lifetime) {
+    if (this.mounted && this.lifetime === lifetime) {
       this.available = hasCamera;
       this.checked = true;
       this.previewState = hasCamera ? 'ready' : 'unsupported';
@@ -106,21 +132,24 @@ export struct PhonePairPreview {
   }
 
   private async openSettings(): Promise<void> {
+    if (!this.mounted || this.openingSettings) return;
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (!context) return;
     const lifetime = this.lifetime;
     const permission: Permissions = 'ohos.permission.CAMERA';
     const manager = abilityAccessCtrl.createAtManager();
-    this.onPermissionPrompt(true);
+    this.openingSettings = true;
+    this.beginPermissionPrompt();
     try {
       await manager.requestPermissionOnSetting(context, [permission]);
     } catch (err) {
       const code = (err as Record<string, Object>)?.['code'];
       hilog.error(0x0000, 'PersonaPair', 'requestPermissionOnSetting failed code=%{public}s', String(code ?? 'unknown'));
     } finally {
-      this.onPermissionPrompt(false);
+      this.openingSettings = false;
+      this.endPermissionPrompt();
     }
-    if (this.lifetime !== lifetime) return;
+    if (!this.mounted || this.lifetime !== lifetime) return;
     this.recheckCamera();
   }
 
@@ -130,16 +159,24 @@ export struct PhonePairPreview {
   }
 
   private showInvalidHint(reasonKey: string): void {
+    if (!this.mounted) return;
+    const lifetime = this.lifetime;
     this.invalidHint = tr(reasonKey);
     if (this.hintTimer !== -1) clearTimeout(this.hintTimer);
     this.hintTimer = setTimeout((): void => {
       this.hintTimer = -1;
-      this.invalidHint = '';
+      if (this.mounted && this.lifetime === lifetime) {
+        this.invalidHint = '';
+      }
     }, 3500);
   }
 
   @Monitor('active', 'environment.foreground')
   private updateStream(): void {
+    if (!this.mounted) {
+      this.stop();
+      return;
+    }
     const becameForeground = this.environment.foreground && !this.lastForeground;
     this.lastForeground = this.environment.foreground;
     if (becameForeground && this.checked && (this.previewState === 'permission_denied' || this.previewState === 'error')) {
@@ -152,15 +189,24 @@ export struct PhonePairPreview {
     }
     if (!this.owner) {
       const lifetime = this.lifetime;
-      const owner = phonePairScanner.start(
+      let owner = 0;
+      const isLiveStream = (): boolean =>
+        this.mounted &&
+        owner !== 0 &&
+        this.owner === owner &&
+        this.active &&
+        this.environment.foreground;
+      owner = phonePairScanner.start(
         { surfaceId: this.surfaceId, width: this.widthVp, height: this.heightVp },
         (value: string) => {
+          if (!isLiveStream()) return;
           if (this.lifetime !== lifetime) return;
           if (this.owner === owner) this.owner = 0;
           this.invalidHint = '';
           this.onCode(value);
         },
         () => {
+          if (!isLiveStream()) return;
           if (this.lifetime !== lifetime) return;
           if (this.owner === owner) this.owner = 0;
           this.available = false;
@@ -168,7 +214,7 @@ export struct PhonePairPreview {
           this.previewState = 'error';
         },
         (reasonKey: string) => {
-          if (this.lifetime === lifetime) this.showInvalidHint(reasonKey);
+          if (this.lifetime === lifetime && isLiveStream()) this.showInvalidHint(reasonKey);
         }
       );
       this.owner = owner;
@@ -196,9 +242,10 @@ export struct PhonePairPreview {
                 return;
               }
               if (this.resizeTimer !== -1) clearTimeout(this.resizeTimer);
+              const resizeLifetime = this.lifetime;
               this.resizeTimer = setTimeout((): void => {
                 this.resizeTimer = -1;
-                if (!this.available || !this.visible || !this.active) return;
+                if (!this.mounted || this.lifetime !== resizeLifetime || !this.available || !this.visible || !this.active || !this.environment.foreground || !this.surfaceId) return;
                 this.stop();
                 this.updateStream();
               }, 150);
