@@ -172,36 +172,43 @@ export async function runInterruptSessionFromWorkbench(
   if (row.kind !== 'session') return;
   const rowKey = row.key();
   if (!rowKey || getBusyKey() === rowKey) return;
+  const rootGeneration = model.connectionGeneration();
+  const rootScope = model.scope();
   setBusyKey(rowKey);
   let owner: ClientModel = model;
+  let generation = rootGeneration;
+  let scope = rootScope;
+  const stillCurrent = (): boolean => model.owns(rootGeneration, rootScope) && owner.owns(generation, scope);
   try {
     owner = row.manager || (row.group && row.group !== model.profile.id)
       ? await model.viewFor(row)
       : model;
-    const generation = owner.connectionGeneration();
-    const scope = owner.scope();
+    generation = owner.connectionGeneration();
+    scope = owner.scope();
     const sessionId = row.session || row.id;
-    if (!owner.owns(generation, scope) || !owner.canInterruptSession(row)) return;
+    if (!model.owns(rootGeneration, rootScope) || !owner.owns(generation, scope) || !owner.canInterruptSession(row)) return;
     if (owner.selected.key() === rowKey && owner.canStop()) {
-      const stopped = await owner.stop((): boolean => owner.owns(generation, scope));
-      if (stopped && owner.owns(generation, scope)) {
+      const stopped = await owner.stop(stillCurrent);
+      if (stopped && stillCurrent()) {
         toastCenter.show(tr('fold_interrupt_agent'), 'info');
-      } else if (!stopped && owner.owns(generation, scope) && owner.error) {
+      } else if (!stopped && stillCurrent() && owner.error) {
         toastCenter.error(trError(owner.error));
       }
       return;
     }
     const path = '/api/v1/sessions/' + encodeURIComponent(row.machine) + '/' + encodeURIComponent(sessionId) + '/interrupt';
     if (owner.operationBlocked(path)) return;
-    const admit = (): boolean => owner.owns(generation, scope) && owner.connected && owner.canInterruptSession(row);
+    const admit = (): boolean => stillCurrent() && owner.connected && owner.canInterruptSession(row);
     await owner.repo().call(path, 'POST', Wire.payload([], []), '', admit);
-    if (!owner.owns(generation, scope)) return;
+    if (!stillCurrent()) return;
     await owner.refresh();
-    if (!owner.owns(generation, scope)) return;
+    if (!stillCurrent()) return;
     toastCenter.show(tr('fold_interrupt_agent'), 'info');
   } catch (error) {
-    owner.reportError(error as Error);
-    toastCenter.error(trError(owner.error || (error as Error).message || 'failed'));
+    if (stillCurrent()) {
+      owner.reportError(error as Error);
+      toastCenter.error(trError(owner.error || (error as Error).message || 'failed'));
+    }
   } finally {
     if (getBusyKey() === rowKey) {
       setBusyKey('');
