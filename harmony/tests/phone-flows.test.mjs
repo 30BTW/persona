@@ -892,7 +892,8 @@ test('a foreground appearance change recreates just the retained session header 
   assert.match(places,/if \(this\.session\)/);
   assert.match(places,/ForEach\(\[this\.environment\.dark\],\s*\(dark:boolean\) => \{\s*WithTheme\(\{[^}]*colorMode:dark \? ThemeColorMode\.DARK : ThemeColorMode\.LIGHT[^}]*\}\) \{\s*this\.compactPlaces\(\)\s*\}\s*\},\s*\(dark:boolean\) => String\(dark\)\)/);
   // The Navigation owns Files/search/Git, the selected session, and its mounted conversation draft.
-  const regular=formSource.match(/if \((!this\.wide\(\) && !this\.floatingProjectHeader[^\n]+)\) this\.phoneHeader\(\)\s*Navigation\(this\.stack\)/)[1];
+  // #47619 wraps Navigation(this.stack) in a top-aligned Stack for the wide split-empty-detail backdrop.
+  const regular=formSource.match(/if \((!this\.wide\(\) && !this\.floatingProjectHeader[^\n]+)\) this\.phoneHeader\(\)\s*(?:Stack\(\{\s*alignContent:\s*Alignment\.TopStart\s*\}\)\s*\{\s*if \(this\.showSplitEmptyDetail\(\)\)\s*\{\s*this\.splitEmptyDetail\(\)\s*\}\s*)?Navigation\(this\.stack\)/)[1];
   const floating=formSource.match(/@Computed get floatingProjectHeader\(\): boolean \{\s*return ([\s\S]+?);\s*\}/)[1];
   const row=new Function('return '+regular),overlay=new Function('return '+floating);
   const count=(top,search,wide=false,projects=true,merged=false)=>{

@@ -525,6 +525,26 @@ export struct IntegrationsV2Page {
     }
   }
 
+  private openSettings(legacy: boolean): void {
+    if (legacy) {
+      const targetItem = this.detail?.item || this.selectedItem;
+      if (!targetItem) return;
+      const target = integrationLegacyTargetForRef(targetItem.ref);
+      if (target.page) {
+        Haptics.tap();
+        this.onOpenLegacyTarget(target.page, target.id, targetItem.name);
+      }
+      return;
+    }
+    const targetItem = this.activeCapabilityItem();
+    if (!targetItem) return;
+    const target = capabilityLegacyTargetForRef(targetItem.ref);
+    if (target.page) {
+      Haptics.tap();
+      this.onOpenLegacyTarget(target.page, target.id, this.capabilityDisplayTitle(targetItem));
+    }
+  }
+
   private async openDetail(item?: HarmonyIntegrationItem): Promise<void> {
     if (!item) {
       if (this.selectedCapability) await this.openCapabilityDetail(this.selectedCapability);
@@ -1457,15 +1477,7 @@ export struct IntegrationsV2Page {
                 .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('caption'))
                 .maxFontScale(Tokens.typeMaxScale('caption'))
-                .onClick(() => {
-                  const targetItem = this.activeCapabilityItem();
-                  if (!targetItem) return;
-                  const target = capabilityLegacyTargetForRef(targetItem.ref);
-                  if (target.page) {
-                    Haptics.tap();
-                    this.onOpenLegacyTarget(target.page, target.id, this.capabilityDisplayTitle(targetItem));
-                  }
-                })
+                .onClick(() => this.openSettings(false))
                 .id('integrations.v2.detail.open_settings')
             }
           }
@@ -1672,16 +1684,8 @@ export struct IntegrationsV2Page {
                 .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
                 .minFontScale(Tokens.typeMinScale('caption'))
                 .maxFontScale(Tokens.typeMaxScale('caption'))
-                .onClick(() => {
-                  const targetItem = this.detail?.item || this.selectedItem;
-                  if (!targetItem) return;
-                  const target = integrationLegacyTargetForRef(targetItem.ref);
-                  if (target.page) {
-                    Haptics.tap();
-                    this.onOpenLegacyTarget(target.page, target.id, targetItem.name);
-                  }
-                })
-                .id('integrations.v2.detail.open_settings')
+                .onClick(() => this.openSettings(true))
+                .id('integrations.v2.legacy.detail.open_settings')
             }
           }
           .width('100%')

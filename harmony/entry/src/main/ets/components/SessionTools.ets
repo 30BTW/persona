@@ -1349,7 +1349,7 @@ export struct SessionTools {
         .layoutWeight(1).height(this.fileNavigationHeight)
         .onAreaChange((_:Area,area:Area) => this.placeCurrentFolder(owner,area))
         .onDisAppear(() => { if (owner===this.filePathIdentity) this.folderPlacement=''; })
-        .bindContextMenu(this.pathMenu,ResponseType.LongPress).id('session.files.path')
+        .bindContextMenu(this.pathMenu,ResponseType.LongPress).id('session.files.path.breadcrumbs')
     },(owner:string) => owner)
   }
   @Builder compactFolderBreadcrumbBar() {

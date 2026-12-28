@@ -3420,7 +3420,7 @@ export struct InboxWorkspacePage {
               .backgroundColor(Colors.surface).borderRadius(20)
               .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: 20 })
               .enabled(this.workspace.draftReady && !this.workspace.draftLoading && !['sending', 'pending', 'unknown'].includes(this.workspace.writeState))
-              .onChange((value: string) => this.workspace.setReplyDraft(value)).id('inbox.reply')
+              .onChange((value: string) => this.workspace.setReplyDraft(value)).id('inbox.reply.generic')
             Button({ type: ButtonType.Circle }) { if (IconActions.busy(this.conversationSendKey())) LoadingProgress().width(Tokens.symbol).height(Tokens.symbol).color(Colors.onAction); else SymbolGlyph(IconActions.symbol(this.conversationSendKey())).fontSize(Tokens.symbolFont).fontColor([IconActions.color(this.conversationSendKey(), true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr(this.conversationSendKey())).bindTips(tr(this.conversationSendKey()))
               .enabled(this.replyNeedsReview() ? this.model.connected && !this.workspace.choosingReplyDraft :
                 this.workspace.replyDraft.trim().length > 0 && this.workspace.canSendGeneric() && this.workspace.outboundSenderState().canSend && !['sending', 'pending', 'unknown'].includes(this.workspace.writeState))
