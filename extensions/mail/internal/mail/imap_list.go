@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,31 @@ import (
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 )
+
+const (
+	// defaultMaxListHeaderBytes caps the Content-Type/Content-Transfer-Encoding
+	// header bytes retained per message during mailbox listing.
+	defaultMaxListHeaderBytes = 16 << 10
+	// defaultMaxListSectionDrainBytes caps how many bytes a single list body
+	// section literal may stream before aborting and discarding the connection.
+	defaultMaxListSectionDrainBytes = 64 << 10
+)
+
+func (s *IMAP) listSectionLimits() (keepHeader, drainLimit, msgLimit int64) {
+	keepHeader = s.limits.MaxListHeaderBytes
+	if keepHeader <= 0 {
+		keepHeader = defaultMaxListHeaderBytes
+	}
+	drainLimit = s.limits.MaxListSectionDrainBytes
+	if drainLimit <= 0 {
+		drainLimit = defaultMaxListSectionDrainBytes
+	}
+	if drainLimit < keepHeader {
+		drainLimit = keepHeader
+	}
+	msgLimit = max(int64(128<<10), drainLimit*2)
+	return keepHeader, drainLimit, msgLimit
+}
 
 var defaultLocalScan = LocalScan{Batch: 100, Budget: 2000, Time: 6 * time.Second}
 var defaultPageFetch = PageFetch{Batch: 50, Reserve: 6 * time.Second}
@@ -362,9 +388,15 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 			}
 			var set imap.UIDSet
 			set.AddNum(uids[i:min(i+fetch.Batch, len(uids))]...)
-			msgs, err := c.Fetch(set, &options).Collect()
+			msgs, sectionOverflow, err := s.fetchListBatch(a.ID.String(), c, set, &options)
 			if err != nil {
 				nextBatch = i
+				if sectionOverflow && options.BodySection != nil {
+					// Omit optional preview sections for this batch and the rest of this page
+					// so a message with an oversized header or body section cannot block listing.
+					options.BodySection = nil
+					return &reconnectForFallback{FailedAt("fetch", err)}
+				}
 				if options.BodyStructure != nil && Ended(c) && bodyStructureDecodeError(err) {
 					// Omit optional attachment metadata for this batch and the rest of this page. Attachment detection
 					// needs part metadata. Opening the message still reads the full MIME tree.
@@ -386,6 +418,106 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 		return nil, err
 	}
 	return res, nil
+}
+
+// fetchListBatch streams one summary batch with FetchCommand.Next(), capping
+// every header/body literal so an oversized header or server ignoring partial
+// ranges cannot exhaust memory. Results are staged per batch so a mid-batch
+// fallback reconnect never duplicates summaries.
+func (s *IMAP) fetchListBatch(accountID string, c *imapclient.Client, set imap.UIDSet, options *imap.FetchOptions) ([]*imapclient.FetchMessageBuffer, bool, error) {
+	keepHeader, drainLimit, msgLimit := s.listSectionLimits()
+	fetch := c.Fetch(set, options)
+	var batch []*imapclient.FetchMessageBuffer
+	for msg := fetch.Next(); msg != nil; msg = fetch.Next() {
+		buf := &imapclient.FetchMessageBuffer{SeqNum: msg.SeqNum}
+		msgLeft := msgLimit
+		for item := msg.Next(); item != nil; item = msg.Next() {
+			switch item := item.(type) {
+			case imapclient.FetchItemDataUID:
+				buf.UID = item.UID
+			case imapclient.FetchItemDataFlags:
+				buf.Flags = item.Flags
+			case imapclient.FetchItemDataEnvelope:
+				buf.Envelope = item.Envelope
+			case imapclient.FetchItemDataInternalDate:
+				buf.InternalDate = item.Time
+			case imapclient.FetchItemDataRFC822Size:
+				buf.RFC822Size = item.Size
+			case imapclient.FetchItemDataBodyStructure:
+				buf.BodyStructure = item.BodyStructure
+			case imapclient.FetchItemDataBodySection:
+				var keep int64
+				if item.Section != nil {
+					switch item.Section.Specifier {
+					case imap.PartSpecifierHeader:
+						keep = keepHeader
+					case imap.PartSpecifierText:
+						keep = SnippetBytes
+					}
+				}
+				readLimit := min(drainLimit, msgLeft)
+				var data []byte
+				if item.Literal != nil {
+					kept, consumed, exceeded, rerr := readCappedAndDrainLiteral(item.Literal, keep, readLimit)
+					if rerr != nil {
+						<-c.Closed()
+						return nil, false, rerr
+					}
+					if exceeded {
+						s.abortFetch(accountID, c, fetch, msg, item.Literal, consumed)
+						return nil, true, &MessageTooLargeError{Size: item.Literal.Size(), Limit: readLimit}
+					}
+					msgLeft -= consumed
+					if item.Section != nil && item.Section.Specifier == imap.PartSpecifierHeader && consumed > keep {
+						kept = terminateTruncatedHeader(kept)
+					}
+					data = kept
+				}
+				buf.BodySection = append(buf.BodySection, imapclient.FetchBodySectionBuffer{
+					Section: item.Section,
+					Bytes:   data,
+				})
+			case imapclient.FetchItemDataBinarySection:
+				if item.Literal != nil {
+					readLimit := min(drainLimit, msgLeft)
+					_, consumed, exceeded, rerr := readCappedAndDrainLiteral(item.Literal, 0, readLimit)
+					if rerr != nil {
+						<-c.Closed()
+						return nil, false, rerr
+					}
+					if exceeded {
+						s.abortFetch(accountID, c, fetch, msg, item.Literal, consumed)
+						return nil, true, &MessageTooLargeError{Size: item.Literal.Size(), Limit: readLimit}
+					}
+					msgLeft -= consumed
+				}
+			}
+		}
+		batch = append(batch, buf)
+	}
+	if err := fetch.Close(); err != nil {
+		return nil, false, err
+	}
+	return batch, false, nil
+}
+
+// terminateTruncatedHeader trims a truncated header slice to its last complete
+// line and ensures a blank-line separator so Snippet() does not parse leading
+// body lines as headers.
+func terminateTruncatedHeader(b []byte) []byte {
+	idx := bytes.LastIndexByte(b, '\n')
+	if idx < 0 {
+		return []byte("\r\n")
+	}
+	b = b[:idx+1]
+	if bytes.HasSuffix(b, []byte("\r\n\r\n")) || bytes.HasSuffix(b, []byte("\n\n")) {
+		return b
+	}
+	out := make([]byte, len(b)+2)
+	copy(out, b)
+	out[len(b)] = '\r'
+	out[len(b)+1] = '\n'
+	return out
 }
 
 // go-imap flattens decoder errors to text. A BODYSTRUCTURE error inside readBody is often labeled with a body-type
