@@ -11,9 +11,14 @@ const ZOOM_EPSILON = 0.0001;
 const ZOOM_STEP_EPSILON = 0.005;
 
 interface ZoomContents extends Pick<WebContents, "getZoomFactor" | "setZoomFactor" | "setZoomMode"> {
+  isDestroyed?(): boolean;
   on(event: "before-input-event", listener: (event: Event, input: Input) => void): void;
   on(event: "did-navigate", listener: () => void): void;
   once(event: "destroyed", listener: () => void): void;
+}
+
+function isDestroyed(contents: ZoomContents): boolean {
+  return contents.isDestroyed?.() === true;
 }
 
 function zoomAction(input: Input): ZoomRole | undefined {
@@ -53,15 +58,20 @@ export class WindowZoom {
       if (!action) continue;
       const nativeClick = item.click.bind(item);
       item.click = (event: KeyboardEvent, window: BrowserWindow | null, focusedContents: WebContents | null) => {
-        const contents = focusedContents ?? window?.webContents;
-        if (contents && this.windows.has(contents)) this.change(contents, action);
-        else nativeClick(event, window, focusedContents);
+        const contents = focusedContents ?? (window && !window.isDestroyed?.() ? window.webContents : null);
+        if (contents && this.windows.has(contents)) {
+          if (isDestroyed(contents)) {
+            this.windows.delete(contents);
+            return;
+          }
+          this.change(contents, action);
+        } else nativeClick(event, window, focusedContents);
       };
     }
   }
 
   attach(contents: ZoomContents): void {
-    if (!this.enabled) return;
+    if (!this.enabled || isDestroyed(contents) || this.windows.has(contents)) return;
     this.windows.add(contents);
     // With no desktop preference yet, leave settings from older Electron builds in place.
     if (this.factor !== undefined) {
@@ -69,11 +79,19 @@ export class WindowZoom {
       contents.setZoomFactor(this.factor);
     }
     contents.on("did-navigate", () => {
+      if (isDestroyed(contents)) {
+        this.windows.delete(contents);
+        return;
+      }
       if (this.factor !== undefined) contents.setZoomFactor(this.factor);
     });
     contents.once("destroyed", () => this.windows.delete(contents));
     // Consume zoom shortcuts before either the page or an optional native menu can handle them.
     contents.on("before-input-event", (event, input) => {
+      if (isDestroyed(contents)) {
+        this.windows.delete(contents);
+        return;
+      }
       const action = zoomAction(input);
       if (!action) return;
       event.preventDefault();
@@ -82,6 +100,10 @@ export class WindowZoom {
   }
 
   private change(contents: ZoomContents, action: ZoomRole): void {
+    if (isDestroyed(contents)) {
+      this.windows.delete(contents);
+      return;
+    }
     const current = contents.getZoomFactor();
     let next = DEFAULT_ZOOM;
     if (action === "zoomIn") next = ZOOM_FACTORS.find(factor => factor > current * (1 + ZOOM_STEP_EPSILON)) ?? MAX_ZOOM;
@@ -90,8 +112,15 @@ export class WindowZoom {
     const firstChange = this.factor === undefined;
     this.factor = next;
     this.applyToWindows(next, firstChange);
-    // A disk failure must leave the live zoom usable.
-    const saving = this.save(next).catch(() => {});
+    // A disk failure must leave the live zoom usable, and pendingSave must cover all in-flight writes.
+    let attempt: Promise<void>;
+    try {
+      attempt = Promise.resolve(this.save(next)).catch(() => {});
+    } catch {
+      attempt = Promise.resolve();
+    }
+    const previous = this.saving;
+    const saving = previous ? Promise.all([previous, attempt]).then(() => {}) : attempt;
     this.saving = saving;
     void saving.then(() => {
       if (this.saving === saving) this.saving = undefined;
@@ -99,7 +128,11 @@ export class WindowZoom {
   }
 
   private applyToWindows(factor: number, isolate: boolean): void {
-    for (const window of this.windows) {
+    for (const window of [...this.windows]) {
+      if (isDestroyed(window)) {
+        this.windows.delete(window);
+        continue;
+      }
       if (isolate) window.setZoomMode("isolated");
       window.setZoomFactor(factor);
     }
