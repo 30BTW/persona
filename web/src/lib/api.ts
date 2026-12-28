@@ -3,6 +3,7 @@ import { type SignOutDiagnostics, type SignOutReason, storedCredentials, storeCr
 
 import { MANAGER_HEADER, defaultManager, managerHeaderFor, shownManager } from "./manager-choice";
 import { BASE } from "./base";
+import { isMainFirstScreenPending } from "./first-screen-gate";
 import { clearEdgeAuthReloadLock, EDGE_AUTH_ERROR_CODE, edgeAuthStatus, hubAuthRejected, hubRequestId, intercepted, reloadForSignIn, responseContentType } from "./edge-auth";
 import { noteSignInRecovered } from "./sign-in-preservation";
 import { requestCrumb } from "./error-hook";
@@ -500,6 +501,21 @@ export function apiBlob(path: string, init: CallOptions = {}): Promise<Blob> {
   return call<Blob>(path, init, true);
 }
 
+// Discovery shares the existing two background slots only while the main
+// conversation is waiting for its first page. An explicit priority wins.
+const startupDiscovery = new Set(["/agents/prefs", "/channels", "/execution/channels", "/assistant/directions/tree"]);
+
+function liveWindow(path: string): boolean {
+  if (!path.startsWith("/tasks?") && !/^\/sessions\/[^/]+\/[^/]+\/items\?/.test(path)) return false;
+  const q = new URLSearchParams(path.slice(path.indexOf("?") + 1));
+  if (path.startsWith("/tasks?")) {
+    return q.get("include") === "owner_rows" && !q.has("cursor") && !q.has("q")
+      && (q.get("filter") === "active" || q.get("filter") === "closed");
+  }
+  if (q.has("before_seq") || q.has("from_seq") || q.has("through_seq")) return false;
+  return q.has("after_seq") || q.get("user_inputs") === "1" || q.get("turns") === "2";
+}
+
 async function call<T>(path: string, init: CallOptions, binary: boolean): Promise<T> {
   const { timeout, dedupe, lane, query, ...rest } = init;
   const requestPath = withQuery(path, query);
@@ -512,8 +528,10 @@ async function call<T>(path: string, init: CallOptions, binary: boolean): Promis
   const limit = timeout ?? (read ? READ_TIMEOUT_MS : 0);
   if (init.passiveReport) return runRequest<T>(requestPath, rest, binary, false, limit);
   const canDedupe = !binary && read && dedupe !== false && init.body === undefined && init.json === undefined && !init.isAuthContextCurrent;
-  const context = read && lane === "background" ? backgroundContext(requestPath, rest) : undefined;
+  const discovery = read && !binary && !rest.priority && startupDiscovery.has(path) && isMainFirstScreenPending();
+  const context = read && (lane === "background" || discovery) ? backgroundContext(requestPath, rest) : undefined;
   if (context) rest.priority ??= "low";
+  else if (read && !binary && !rest.priority && liveWindow(requestPath)) rest.priority = "high";
   if (canDedupe) return callSharedGet<T>(requestPath, rest, limit, context);
   const run = () => runRequest<T>(requestPath, rest, binary, read, limit, context?.check);
   return context ? queueBackgroundRead(rest.signal, run) : run();

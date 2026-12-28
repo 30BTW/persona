@@ -273,3 +273,34 @@ it("uses the caller's auth context fence at dequeue", async () => {
   expect(await fenced).toHaveProperty("name", "AbortError");
   expect(hub.paths()).toEqual(["/background/first", "/background/second"]);
 });
+
+it("reserves main-screen connections for the live transcript and owner task windows", async () => {
+  const gate = await import("./first-screen-gate");
+  gate.openFirstScreenGateForRoute({ name: "persona" });
+  const hub = holdFetch();
+  const discovery = [api("/agents/prefs"), api("/channels"), api("/assistant/directions/tree")];
+  const list = { filter: "active", include: "owner_rows", limit: "200" };
+  const live = [
+    api("/sessions/box/chat/items?turns=2&lazy_images=1"),
+    api("/sessions/box/chat/items?after_seq=42&lazy_images=1"),
+    api("/sessions/box/chat/items?user_inputs=1&meta_only=1"),
+    api("/tasks", { query: list }),
+    api("/tasks", { query: { ...list, filter: "closed" } }),
+  ];
+  gate.openFirstScreenGate();
+  const other = [
+    api("/tasks", { query: { ...list, cursor: "next" } }),
+    api("/sessions/box/chat/items?turns=2&before_seq=10"),
+    api("/sessions/box/chat/items?after_seq=10", { priority: "low" }),
+    api("/execution/channels"),
+  ];
+  expect(hub.calls.map((r) => r.init?.priority)).toEqual([
+    "low", "low", "high", "high", "high", "high", "high", undefined, undefined, "low", undefined,
+  ]);
+  expect(hub.paths()).not.toContain("/assistant/directions/tree");
+  hub.calls.forEach((_, i) => hub.answer(i));
+  await Promise.all([...live, ...other, discovery[0], discovery[1]]);
+  expect(hub.paths().at(-1)).toBe("/assistant/directions/tree");
+  hub.answer(hub.calls.length - 1);
+  await discovery[2];
+});
