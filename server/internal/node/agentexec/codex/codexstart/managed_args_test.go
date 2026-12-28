@@ -117,7 +117,6 @@ func TestBuildManagedLaunchArgvDashPrefixedPromptInjection(t *testing.T) {
 			got := BuildManagedLaunchArgv(
 				"codex", caller, []string{"--"}, "", "default-model",
 				func(argv []string) []string { return argv },
-				nil,
 				func([]string) []string { return nil },
 				testCodexValueFlags,
 				nil,
@@ -139,7 +138,6 @@ func TestBuildManagedLaunchArgvDashPrefixedPromptInjection(t *testing.T) {
 			got := BuildManagedLaunchArgv(
 				"codex", caller, []string{"-m", "launcher-model"}, "", "default-model",
 				func(argv []string) []string { return argv },
-				nil,
 				func([]string) []string { return nil },
 				testCodexValueFlags,
 				nil,
