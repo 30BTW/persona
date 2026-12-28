@@ -119,6 +119,15 @@ struct NotebookHtmlOutput {
     }
   }
 
+  private enterTextMode(): void {
+    this.attached = false;
+    this.docPending = false;
+    this.showText = true;
+    try {
+      this.controller.stop();
+    } catch (_) {}
+  }
+
   private loadSnippet(): void {
     if (!this.attached) return;
     this.allowBlankLoad = true;
@@ -127,7 +136,7 @@ struct NotebookHtmlOutput {
       const doc = buildNotebookHtmlSnippet(this.html, this.dark);
       this.controller.loadData(encodeHtmlUtf8Base64(doc), 'text/html', 'base64');
     } catch (_) {
-      this.showText = true;
+      this.enterTextMode();
     }
   }
 
@@ -179,7 +188,7 @@ struct NotebookHtmlOutput {
           })
           .onErrorReceive((event): void => {
             if (event.request.isMainFrame()) {
-              this.showText = true;
+              this.enterTextMode();
             }
           })
           .width('100%')
@@ -195,6 +204,8 @@ struct NotebookHtmlOutput {
         .maxFontScale(Tokens.typeMaxScale('caption'))
         .onClick((): void => {
           this.showText = !this.showText;
+          this.attached = false;
+          this.docPending = false;
           if (!this.showText && this.attached) {
             this.loadSnippet();
           }
