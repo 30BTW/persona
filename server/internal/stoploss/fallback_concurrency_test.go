@@ -761,6 +761,92 @@ func TestControllerConcurrentFallbackMutations(t *testing.T) {
 			t.Fatal("fence accepted duplicate authoritative same-revision snapshot")
 		}
 	})
+
+	for _, via := range []string{"Hydrate", "List"} {
+		t.Run(via+" with authRev < rev < cur.Revision advances authRev and blocks delayed resurrection", func(t *testing.T) {
+			actInSnap := make(chan struct{})
+			releaseAct := make(chan struct{})
+			st := &gatedStopLossStore{rev: 4}
+			ctrl := NewController(st, WithClock(func() time.Time { return now }))
+			if _, err := ctrl.Hydrate(t.Context()); err != nil {
+				t.Fatalf("initial Hydrate: %v", err)
+			}
+
+			st.mu.Lock()
+			st.failSnap = true
+			st.onSnap = func(_ context.Context, call int) (proto.StopLossSnapshot, error, bool) {
+				if call == 2 { // delayed rev-5 Activate(sl-a)
+					close(actInSnap)
+					<-releaseAct
+					return proto.StopLossSnapshot{}, errors.New("db snapshot unavailable"), true
+				}
+				return proto.StopLossSnapshot{}, nil, false
+			}
+			st.mu.Unlock()
+
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := ctrl.Activate(t.Context(), proto.StopLossDirective{
+					ID: "sl-a", Scope: proto.StopLossScopeMachine, Target: "box-a", Action: proto.StopLossActionCancel,
+				}, 0)
+				done <- err
+			}()
+
+			<-actInSnap
+			// Peer clears sl-a at rev 6, then Activate(sl-b) installs rev-7 fallback while snapshot read fails.
+			st.mu.Lock()
+			st.rev = 6
+			curA := st.items["sl-a"]
+			curA.State = proto.StopLossStateCleared
+			curA.Revision = 6
+			st.items["sl-a"] = curA
+			st.items["sl-peer"] = proto.StopLossDirective{
+				ID: "sl-peer", Scope: proto.StopLossScopeMachine, Target: "box-peer",
+				Action: proto.StopLossActionDrain, State: proto.StopLossStateActive, Revision: 6,
+			}
+			st.mu.Unlock()
+			if _, snapB, err := ctrl.Activate(t.Context(), proto.StopLossDirective{
+				ID: "sl-b", Scope: proto.StopLossScopeMachine, Target: "box-b", Action: proto.StopLossActionDrain,
+			}, 0); err != nil || snapB.Revision != 7 {
+				t.Fatalf("Activate B: snap=%+v err=%v", snapB, err)
+			}
+
+			// A rev-6 Hydrate or List (authRev 4 < 6 < cur.Revision 7) rebases onto rev 6 and advances authRev to 6.
+			st.mu.Lock()
+			st.failSnap = false
+			st.rev = 6
+			savedB := st.items["sl-b"]
+			delete(st.items, "sl-b")
+			st.mu.Unlock()
+			if via == "Hydrate" {
+				out, err := ctrl.Hydrate(t.Context())
+				if err != nil || out.Revision != 7 || out.FallbackSeq <= 0 {
+					t.Fatalf("rebased Hydrate: out=%+v err=%v", out, err)
+				}
+			} else {
+				if _, rev, err := ctrl.List(t.Context(), false, 100); err != nil || rev != 6 {
+					t.Fatalf("rebased List: rev=%d err=%v", rev, err)
+				}
+			}
+			st.mu.Lock()
+			st.rev = 7
+			st.items["sl-b"] = savedB
+			st.mu.Unlock()
+
+			// Now release delayed rev-5 Activate(sl-a): authRev is 6, so sl-a must NOT resurrect.
+			close(releaseAct)
+			if err := <-done; err != nil {
+				t.Fatalf("delayed Activate(sl-a): %v", err)
+			}
+			snap := ctrl.Snapshot()
+			if hasDirectiveID(snap.Directives, "sl-a") {
+				t.Fatalf("%s did not advance authRev; delayed rev-5 Activate resurrected sl-a: %+v", via, snap.Directives)
+			}
+			if !hasDirectiveID(snap.Directives, "sl-peer") || !hasDirectiveID(snap.Directives, "sl-b") {
+				t.Fatalf("cache after %s rebase missing sl-peer or sl-b: %+v", via, snap.Directives)
+			}
+		})
+	}
 }
 
 func TestControllerFallbackStateMachineProperties(t *testing.T) {

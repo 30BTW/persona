@@ -41,23 +41,26 @@ func (m *Machine) slog() *slog.Logger {
 	return causaltrace.NewLogfAdapter(m.d.logf, "devices")
 }
 
+type stateLoadConnKey struct{}
+
 type nodeConn struct {
-	routeMu       sync.RWMutex
-	path          *nodePath
-	via, trigger  string
-	routeRev      uint64
-	routeStarted  time.Time
-	switching     bool
-	pipeNow       atomic.Pointer[nodePipe]
-	ctx           context.Context
-	peer          *rpc.Peer
-	info          proto.NodeInfo
-	served        chan error
-	cancel        context.CancelFunc
-	connEpoch     uint64
-	restarting    atomic.Bool
-	revoked       atomic.Bool
-	resumeExpired atomic.Bool
+	routeMu        sync.RWMutex
+	path           *nodePath
+	via, trigger   string
+	routeRev       uint64
+	routeStarted   time.Time
+	switching      bool
+	pipeNow        atomic.Pointer[nodePipe]
+	ctx            context.Context
+	peer           *rpc.Peer
+	info           proto.NodeInfo
+	negotiatedInfo atomic.Pointer[proto.NodeInfo]
+	served         chan error
+	cancel         context.CancelFunc
+	connEpoch      uint64
+	restarting     atomic.Bool
+	revoked        atomic.Bool
+	resumeExpired  atomic.Bool
 }
 
 func (c *nodeConn) pipe() *nodePipe            { return c.pipeNow.Load() }
@@ -324,6 +327,7 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 				}
 				return m.residentRestartBarrier(ctx, peer, *b.RestartBarrier)
 			}
+			ctx = context.WithValue(ctx, stateLoadConnKey{}, c)
 		}
 		return m.onRequest(ctx, method, params)
 	}
@@ -364,7 +368,7 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 			}
 		}
 		replay := m.d.takeReplay(ictx, m.cfg.ID)
-		features := []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.SessionListPatch, nodeproto.StopLossSync, nodeproto.NotifyFirstTry, assistantwire.NodeGoalWait, assistantwire.ManagerFeatureGoalSync}
+		features := []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.SessionListPatch, nodeproto.StopLossSync, nodeproto.StopLossFallbackSeq, nodeproto.NotifyFirstTry, assistantwire.NodeGoalWait, assistantwire.ManagerFeatureGoalSync}
 		m.mu.Lock()
 		warmLocal := via == "local" && m.warmLocked(time.Now())
 		m.mu.Unlock()
@@ -389,6 +393,9 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 				go m.d.reportRevokedAlias(wireids.MachineID(m.cfg.ID), devicewire.NodeUID(c.info.MachineUID))
 			}
 			err = errMachineRevoked
+		} else {
+			infoCopy := c.info
+			c.negotiatedInfo.Store(&infoCopy)
 		}
 	}
 	m.mu.Lock()

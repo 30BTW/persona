@@ -1715,6 +1715,22 @@ func (m *Machine) onRequest(ctx context.Context, method string, params json.RawM
 		if slErr != nil {
 			return nil, slErr
 		}
+		if slSnap.FallbackSeq > 0 {
+			var peerInfo *proto.NodeInfo
+			if conn, ok := ctx.Value(stateLoadConnKey{}).(*nodeConn); ok && conn != nil {
+				peerInfo = conn.negotiatedInfo.Load()
+			} else {
+				m.mu.Lock()
+				if m.peer != nil && (m.info.Protocol > 0 || m.info.Version != "") {
+					infoCopy := m.info
+					peerInfo = &infoCopy
+				}
+				m.mu.Unlock()
+			}
+			if !allowStateLoadStopLossSnapshot(peerInfo, true) {
+				return nil, errors.New("authoritative stop-loss snapshot unavailable")
+			}
+		}
 		answer := map[string]any{"sessions": out, "stop_loss": slSnap, "keeps_rewinds": true}
 		var request struct {
 			AgyIdleQuotas bool `json:"agy_idle_quotas"`

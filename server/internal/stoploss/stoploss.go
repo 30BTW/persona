@@ -402,18 +402,19 @@ func WithClock(fn func() time.Time) ControllerOption {
 
 // Controller manages persistent stop-loss directives and serves lock-free evaluation and breakerreg snapshots.
 type Controller struct {
-	mu             sync.Mutex
-	store          Store
-	clock          func() time.Time
-	cache          atomic.Pointer[cachedSnap]
-	hydrated       atomic.Bool
-	hydrateRetryAt atomic.Int64
-	hasAuth        bool
-	authRev        int64
-	fallbackSeq    int64
-	fallbackRev    map[proto.StopLossDirectiveID]fallbackEntry
-	mem            map[proto.StopLossDirectiveID]proto.StopLossDirective
-	memRev         int64
+	mu                   sync.Mutex
+	store                Store
+	clock                func() time.Time
+	cache                atomic.Pointer[cachedSnap]
+	hydrated             atomic.Bool
+	hydrateRetryAt       atomic.Int64
+	hasAuth              bool
+	authRev              int64
+	fallbackSeq          int64
+	healBroadcastPending bool
+	fallbackRev          map[proto.StopLossDirectiveID]fallbackEntry
+	mem                  map[proto.StopLossDirectiveID]proto.StopLossDirective
+	memRev               int64
 }
 
 // NewController creates a Controller backed by store (or in-memory only when store is nil).
@@ -529,6 +530,7 @@ func (c *Controller) rebaseFallbackOntoAuthoritativeLocked(snap proto.StopLossSn
 	c.hasAuth = true
 	c.authRev = snap.Revision
 	c.fallbackSeq++
+	c.healBroadcastPending = true
 	norm := proto.StopLossSnapshot{
 		Revision:    cur.snap.Revision,
 		FallbackSeq: c.fallbackSeq,
@@ -589,6 +591,7 @@ func (c *Controller) applyFallbackMutationLocked(rev int64, id proto.StopLossDir
 	}
 	c.fallbackRev[id] = fallbackEntry{rev: rev, active: activeCopy}
 	c.fallbackSeq++
+	c.healBroadcastPending = true
 	norm := proto.StopLossSnapshot{
 		Revision:    max(curSnap.Revision, rev),
 		FallbackSeq: c.fallbackSeq,
@@ -597,6 +600,31 @@ func (c *Controller) applyFallbackMutationLocked(rev int64, id proto.StopLossDir
 	}
 	c.cache.Store(&cachedSnap{snap: norm, synced: true, authoritative: false})
 	return norm
+}
+
+// ConsumeHealBroadcast returns the current authoritative snapshot once after the controller has
+// recovered from one or more partial fallback snapshots (via Hydrate, List, Expire, Activate, or Clear),
+// so periodic sweeps broadcast the authoritative heal even if another read healed the cache first.
+func (c *Controller) ConsumeHealBroadcast() (proto.StopLossSnapshot, bool) {
+	if c == nil {
+		return proto.StopLossSnapshot{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.healBroadcastPending || !c.isCacheAuthoritative() {
+		return proto.StopLossSnapshot{}, false
+	}
+	cur := c.cache.Load()
+	if cur == nil || !cur.synced {
+		return proto.StopLossSnapshot{}, false
+	}
+	c.healBroadcastPending = false
+	return proto.StopLossSnapshot{
+		Revision:    cur.snap.Revision,
+		FallbackSeq: cur.snap.FallbackSeq,
+		Directives:  activeDirectivesAt(cur.snap.Directives, c.now()),
+		SyncedAt:    cur.snap.SyncedAt,
+	}, true
 }
 
 // Hydrate loads the latest authoritative snapshot from the durable store.
@@ -616,6 +644,8 @@ func (c *Controller) Hydrate(ctx context.Context) (proto.StopLossSnapshot, error
 	out := c.storeAuthoritativeLocked(snap)
 	if c.isCacheAuthoritative() {
 		c.hydrated.Store(true)
+	} else {
+		out = c.rebaseFallbackOntoAuthoritativeLocked(snap)
 	}
 	c.mu.Unlock()
 	out.Directives = activeDirectivesAt(out.Directives, c.now())
@@ -814,10 +844,13 @@ func (c *Controller) List(ctx context.Context, includeAll bool, limit int) ([]pr
 			return nil, 0, err
 		}
 		if !includeAll && len(items) < limit {
+			listSnap := proto.StopLossSnapshot{Revision: rev, Directives: items, SyncedAt: c.now()}
 			c.mu.Lock()
-			c.storeAuthoritativeLocked(proto.StopLossSnapshot{Revision: rev, Directives: items, SyncedAt: c.now()})
+			c.storeAuthoritativeLocked(listSnap)
 			if c.isCacheAuthoritative() {
 				c.hydrated.Store(true)
+			} else {
+				c.rebaseFallbackOntoAuthoritativeLocked(listSnap)
 			}
 			c.mu.Unlock()
 		}
