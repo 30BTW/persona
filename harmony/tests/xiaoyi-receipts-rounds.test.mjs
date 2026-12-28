@@ -871,6 +871,553 @@ test('B46 AskPersona retracts stale streamed text on partial withdrawal + 503 du
   }
 });
 
+test('B46 legacy hub paginating with more_after without to_seq/from_seq/history still reconciles cleanly while modern hub rejects to-less reconcile', async () => {
+  // 1. Older hub: baseline + paginated more_after=true without history/from_seq/to_seq -> reconciles cleanly!
+  const makeLegacyFixture = () => {
+    let phase = 0;
+    const f = fixture();
+    f.rows.interactions = [];
+    f.respond = (path, method) => {
+      if (method === 'POST' && path.endsWith('/messages')) return { delivered: 'yes' };
+      if (path.includes('/items?')) {
+        const afterParam = new URL(path, 'https://example.com').searchParams.get('after_seq');
+        if (afterParam === null) {
+          return { items: [{ id: '1', seq: 1, role: 'user', kind: 'text', text: 'Earlier' }] };
+        }
+        const after = Number(afterParam);
+        const all = [
+          { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Question' },
+          { id: '3', seq: 3, role: 'assistant', kind: 'text', text: phase === 0 ? 'Part 1 draft' : 'Part 1 final' },
+          { id: '4', seq: 4, role: 'assistant', kind: 'text', text: phase === 0 ? 'Part 2 draft' : 'Part 2 final' }
+        ];
+        const remaining = all.filter(it => it.seq > after);
+        if (remaining.length > 2) {
+          return { items: remaining.slice(0, 2), more_after: true };
+        }
+        return { items: remaining, more_after: false };
+      }
+      if (path === '/api/v1/sessions') {
+        phase++;
+        return { sessions: [{ machine_id: 'm1', id: 'main', state: 'idle' }] };
+      }
+    };
+    return f;
+  };
+
+  const fLegacy = makeLegacyFixture();
+  const res = await fLegacy.hub.askPersona('Question');
+  assertSinglePost(fLegacy);
+  assert.equal(res.pending, false);
+  assert.equal(res.answer, 'Part 1 final\n\nPart 2 final');
+
+  const fLegacyA2A = makeLegacyFixture();
+  const a2aLegacy = await execute(fLegacyA2A, 'Question');
+  assertSinglePost(fLegacyA2A);
+  assert.equal(a2aLegacy.state, State.COMPLETED);
+  assert.equal(reconstructArtifactText(a2aLegacy.artifacts, 'persona_answer'), 'Part 1 final\n\nPart 2 final');
+
+  // 2. Modern hub (sent to_seq) returning to-less empty response on reconcile still fails closed!
+  let modernPolls = 0;
+  const makeModernBrokenFixture = () => {
+    modernPolls = 0;
+    return dialogue((after, op) => {
+      modernPolls++;
+      if (modernPolls === 1) {
+        return { from_seq: after, to_seq: 12, history: 'h1', items: [owner(11, op, 'Question'), reply(12, 'Stale draft')] };
+      }
+      return { items: [] }; // missing to_seq on a span-capable hub
+    }, () => 'idle');
+  };
+
+  const fModern = makeModernBrokenFixture();
+  const resModern = await fModern.hub.askPersona('Question');
+  assertSinglePost(fModern);
+  assert.equal(resModern.pending, true);
+  assert.equal(resModern.answer, '');
+
+  const fModernA2A = makeModernBrokenFixture();
+  const a2aModern = await execute(fModernA2A, 'Question');
+  assertSinglePost(fModernA2A);
+  assert.equal(a2aModern.state, State.FAILED);
+  assert.ok(!reconstructArtifactText(a2aModern.artifacts, 'persona_answer').includes('Stale draft'));
+});
+
+test('B46 exact client_msg_id supersedes earlier provisional legacy text match across pagination and A2A without leaking prior answer', async t => {
+  // Case A: Page 1 (more_after=true, no spans) matches earlier identical prompt provisionally;
+  // Page 2 (both no-spans and mixed-spans variants) carries actual opId + 'Current answer'.
+  for (const mixedSpans of [false, true]) {
+    const makeFixture = () => {
+      const f = fixture();
+      f.rows.interactions = [];
+      f.respond = (path, method) => {
+        if (method === 'POST' && path.endsWith('/messages')) return { delivered: 'yes' };
+        if (path.includes('/items?')) {
+          const afterParam = new URL(path, 'https://example.com').searchParams.get('after_seq');
+          if (afterParam === null) {
+            return { items: [{ id: '1', seq: 1, role: 'user', kind: 'text', text: 'Baseline' }] };
+          }
+          const after = Number(afterParam);
+          const op = f.writes()[0].opId;
+          if (after < 3) {
+            return {
+              items: [
+                { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Question' },
+                { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' }
+              ],
+              more_after: true
+            };
+          }
+          const page2 = {
+            items: [
+              { id: '4', seq: 4, role: 'user', kind: 'text', client_msg_id: op, text: 'Question' },
+              { id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Current answer' }
+            ],
+            more_after: false
+          };
+          if (mixedSpans) {
+            page2.from_seq = after;
+            page2.to_seq = 5;
+            page2.history = 'h1';
+          }
+          return page2;
+        }
+        if (path === '/api/v1/sessions') return { sessions: [{ machine_id: 'm1', id: 'main', state: 'idle' }] };
+      };
+      return f;
+    };
+
+    const f = makeFixture();
+    const progress = [];
+    const res = await f.hub.askPersona('Question', { onProgress: (text, done) => progress.push({ text, done }) });
+    assertSinglePost(f);
+    assert.equal(res.pending, false, `mixedSpans=${mixedSpans}`);
+    assert.equal(res.answer, 'Current answer', `mixedSpans=${mixedSpans}: must not prepend Earlier answer`);
+    assert.ok(progress.every(p => !p.text.includes('Earlier answer')), `mixedSpans=${mixedSpans}`);
+
+    const fA2A = makeFixture();
+    const out = await execute(fA2A, 'Question');
+    assertSinglePost(fA2A);
+    assert.equal(out.state, State.COMPLETED, `mixedSpans=${mixedSpans}`);
+    assert.equal(reconstructArtifactText(out.artifacts, 'persona_answer'), 'Current answer', `mixedSpans=${mixedSpans}`);
+  }
+
+  // Case B1: Page 1 (more_after=true) has provisional [owner(2, undefined), reply(3, 'Earlier answer')];
+  // Page 2 has ONLY [owner(4, op)] with no reply(5) yet while session reports idle -> MUST NOT complete with 'Earlier answer'!
+  {
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const makeFixture = () => {
+      const f = fixture();
+      f.rows.interactions = [];
+      f.respond = (path, method) => {
+        if (method === 'POST' && path.endsWith('/messages')) return { delivered: 'yes' };
+        if (path.includes('/items?')) {
+          const afterParam = new URL(path, 'https://example.com').searchParams.get('after_seq');
+          if (afterParam === null) return { items: [{ id: '1', seq: 1, role: 'user', kind: 'text', text: 'Baseline' }] };
+          const after = Number(afterParam);
+          const op = f.writes()[0].opId;
+          if (after < 3) {
+            return {
+              items: [
+                { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Question' },
+                { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' }
+              ],
+              more_after: true
+            };
+          }
+          return {
+            items: [{ id: '4', seq: 4, role: 'user', kind: 'text', client_msg_id: op, text: 'Question' }],
+            more_after: false
+          };
+        }
+        if (path === '/api/v1/sessions') {
+          now += 200;
+          return { sessions: [{ machine_id: 'm1', id: 'main', state: 'idle' }] };
+        }
+      };
+      return f;
+    };
+
+    const f = makeFixture();
+    const res = await f.hub.askPersona('Question', { timeoutMs: 100 });
+    assertSinglePost(f);
+    assert.equal(res.pending, true, 'must not complete with Earlier answer when reply(5) is absent');
+    assert.equal(res.answer, '');
+
+    now = Date.now();
+    const fA2A = makeFixture();
+    const out = await execute(fA2A, 'Question');
+    assertSinglePost(fA2A);
+    assert.notEqual(out.state, State.COMPLETED, 'A2A must never report COMPLETED with Earlier answer');
+    assert.ok(!reconstructArtifactText(out.artifacts, 'persona_answer').includes('Earlier answer'));
+  }
+
+  // Case B2: Provisional 'Earlier answer' ALREADY streamed (more_after=false) on poll 1;
+  // during idle reconcile owner(4, op) appears with no reply(5) yet -> retracts 'Earlier answer', then completes with 'Current answer'!
+  {
+    let phase = 0;
+    const makeFixture = () => {
+      phase = 0;
+      const f = fixture();
+      f.rows.interactions = [];
+      f.respond = (path, method) => {
+        if (method === 'POST' && path.endsWith('/messages')) return { delivered: 'yes' };
+        if (path.includes('/items?')) {
+          const afterParam = new URL(path, 'https://example.com').searchParams.get('after_seq');
+          if (afterParam === null) return { items: [{ id: '1', seq: 1, role: 'user', kind: 'text', text: 'Baseline' }] };
+          const after = Number(afterParam);
+          const op = f.writes()[0].opId;
+          const all = [
+            { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Question' },
+            { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' }
+          ];
+          if (phase >= 1) all.push({ id: '4', seq: 4, role: 'user', kind: 'text', client_msg_id: op, text: 'Question' });
+          if (phase >= 2) all.push({ id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Current answer' });
+          return { items: all.filter(it => it.seq > after), more_after: false };
+        }
+        if (path === '/api/v1/sessions') {
+          phase++;
+          return { sessions: [{ machine_id: 'm1', id: 'main', state: 'idle' }] };
+        }
+      };
+      return f;
+    };
+
+    const f = makeFixture();
+    const progress = [];
+    const res = await f.hub.askPersona('Question', { onProgress: (text, done) => progress.push({ text, done }) });
+    assertSinglePost(f);
+    assert.equal(res.pending, false);
+    assert.equal(res.answer, 'Current answer');
+    assert.deepEqual(progress, [
+      { text: 'Earlier answer', done: false },
+      { text: '', done: false },
+      { text: 'Current answer', done: true }
+    ]);
+
+    const fA2A = makeFixture();
+    const out = await execute(fA2A, 'Question');
+    assertSinglePost(fA2A);
+    assert.equal(out.state, State.COMPLETED);
+    assert.equal(reconstructArtifactText(out.artifacts, 'persona_answer'), 'Current answer');
+  }
+
+  // Case B3: Provisional 'Earlier answer' streamed on poll 1; poll 2 (more_after=true) supersedes
+  // echoSeq with an identical-prefix reply on our real turn, then poll 3 hits HTTP 503 -> retracts provisional draft!
+  {
+    let pollStep = 0;
+    const f = fixture();
+    f.rows.interactions = [];
+    f.respond = (path, method) => {
+      if (method === 'POST' && path.endsWith('/messages')) return { delivered: 'yes' };
+      if (path.includes('/items?')) {
+        const afterParam = new URL(path, 'https://example.com').searchParams.get('after_seq');
+        if (afterParam === null) return { items: [{ id: '1', seq: 1, role: 'user', kind: 'text', text: 'Baseline' }] };
+        const op = f.writes()[0].opId;
+        pollStep++;
+        if (pollStep === 1) {
+          return {
+            items: [
+              { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Question' },
+              { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' }
+            ],
+            more_after: false
+          };
+        }
+        if (pollStep === 2) {
+          return {
+            items: [
+              { id: '4', seq: 4, role: 'user', kind: 'text', client_msg_id: op, text: 'Question' },
+              { id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Earlier answer + continuation' }
+            ],
+            more_after: true
+          };
+        }
+        throw new HttpFailure(503, 'upstream unavailable');
+      }
+      if (path === '/api/v1/sessions') return { sessions: [{ machine_id: 'm1', id: 'main', state: 'working' }] };
+    };
+
+    const progress = [];
+    const res = await f.hub.askPersona('Question', { onProgress: (text, done) => progress.push({ text, done }) });
+    assertSinglePost(f);
+    assert.equal(res.pending, true);
+    assert.equal(res.answer, '');
+    assert.deepEqual(progress, [
+      { text: 'Earlier answer', done: false },
+      { text: '', done: false }
+    ]);
+  }
+});
+
+test('B46 supersession preserves later user boundaries, supports downward exact-ID correction, ignores stale pre-supersession interactions, and survives same-page provisional corruption', async () => {
+  // 1. Late exact-ID at seq 4 preserves already-observed subsequent user boundary at seq 6:
+  // foreign answer at seq 7 NEVER emits or completes A2A (including across HTTP 503 and even
+  // when a span-attested reconcile (1, 7] silently omits seq 6 without explicit withdrawn: true!).
+  for (const mode of ['no-own-reply', 'with-own-reply', 'followed-by-503', 'span-omits-boundary', 'span-omits-boundary-503']) {
+    const makeFixture = () => {
+      let poll = 0;
+      const f = fixture();
+      f.rows.interactions = [];
+      f.respond = (path, method) => {
+        if (method === 'POST' && path.endsWith('/messages')) return { delivered: 'yes' };
+        if (path.includes('/items?')) {
+          const afterParam = new URL(path, 'https://example.com').searchParams.get('after_seq');
+          if (afterParam === null) return { items: [{ id: '1', seq: 1, role: 'user', kind: 'text', text: 'Baseline' }] };
+          const op = f.writes()[0].opId;
+          poll++;
+          if (poll === 1) {
+            return {
+              items: [
+                { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Question' },
+                { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' },
+                { id: '6', seq: 6, role: 'user', kind: 'text', client_msg_id: 'other-op', text: 'Next user' },
+                { id: '7', seq: 7, role: 'assistant', kind: 'text', text: 'Foreign answer' }
+              ],
+              more_after: false
+            };
+          }
+          if ((mode === 'followed-by-503' || mode === 'span-omits-boundary-503') && poll === 2) {
+            // Reconcile page 1 stages supersession to seq 4 with foreign seq 7 (omitting seq 6), page 2 throws 503.
+            const page = {
+              items: [
+                { id: '4', seq: 4, role: 'user', kind: 'text', client_msg_id: op, text: 'Question' },
+                { id: '7', seq: 7, role: 'assistant', kind: 'text', text: 'Foreign answer v2' }
+              ],
+              more_after: true
+            };
+            if (mode === 'span-omits-boundary-503') {
+              page.from_seq = 1;
+              page.to_seq = 7;
+              page.history = 'h1';
+            }
+            return page;
+          }
+          if (mode === 'followed-by-503' || mode === 'span-omits-boundary-503') throw new HttpFailure(503, 'upstream unavailable');
+          const items = [
+            { id: '4', seq: 4, role: 'user', kind: 'text', client_msg_id: op, text: 'Question' },
+            { id: '7', seq: 7, role: 'assistant', kind: 'text', text: 'Foreign answer v2' }
+          ];
+          if (mode === 'with-own-reply') {
+            items.splice(1, 0, { id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Own answer' });
+          }
+          const page = { items, more_after: false };
+          if (mode === 'span-omits-boundary') {
+            page.from_seq = 1;
+            page.to_seq = 7;
+            page.history = 'h1';
+          }
+          return page;
+        }
+        if (path === '/api/v1/sessions') return { sessions: [{ machine_id: 'm1', id: 'main', state: 'idle' }] };
+      };
+      return f;
+    };
+
+    const f = makeFixture();
+    const progress = [];
+    const res = await f.hub.askPersona('Question', { onProgress: (text, done) => progress.push({ text, done }) });
+    assertSinglePost(f);
+    assert.ok(progress.every(p => !p.text.includes('Foreign answer')), `${mode}: foreign answer must never stream`);
+    if (mode === 'with-own-reply') {
+      assert.equal(res.pending, false, mode);
+      assert.equal(res.answer, 'Own answer', mode);
+    } else {
+      assert.equal(res.pending, true, mode);
+      assert.equal(res.answer, '', `${mode}: foreign answer at seq 7 must never leak`);
+    }
+
+    const fA2A = makeFixture();
+    const out = await execute(fA2A, 'Question');
+    assertSinglePost(fA2A);
+    const artifact = reconstructArtifactText(out.artifacts, 'persona_answer');
+    assert.ok(!artifact.includes('Foreign answer'), `${mode}: foreign answer leaked into A2A artifact`);
+    assert.ok(!artifact.includes('Earlier answer'), `${mode}: earlier answer leaked into A2A artifact`);
+    if (mode === 'with-own-reply') {
+      assert.equal(out.state, State.COMPLETED, mode);
+      assert.equal(artifact, 'Own answer', mode);
+    } else {
+      assert.notEqual(out.state, State.COMPLETED, `${mode}: must not complete with foreign turn`);
+    }
+  }
+
+  // 2. Downward exact-ID correction at seq 2 overrides provisional match at seq 4 during idle reconcile.
+  {
+    const makeFixture = () => {
+      let sawIdle = false;
+      const f = fixture();
+      f.rows.interactions = [];
+      f.respond = (path, method) => {
+        if (method === 'POST' && path.endsWith('/messages')) return { delivered: 'yes' };
+        if (path.includes('/items?')) {
+          const afterParam = new URL(path, 'https://example.com').searchParams.get('after_seq');
+          if (afterParam === null) return { items: [{ id: '1', seq: 1, role: 'user', kind: 'text', text: 'Baseline' }] };
+          const after = Number(afterParam);
+          const op = f.writes()[0].opId;
+          const all = sawIdle
+            ? [
+              { id: '2', seq: 2, role: 'user', kind: 'text', client_msg_id: op, text: 'Question' },
+              { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'True answer to 2' },
+              { id: '4', seq: 4, role: 'user', kind: 'text', text: 'Question' },
+              { id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Wrong answer to 4' }
+            ]
+            : [
+              { id: '4', seq: 4, role: 'user', kind: 'text', text: 'Question' },
+              { id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Wrong answer to 4' }
+            ];
+          return { items: all.filter(it => it.seq > after), more_after: false };
+        }
+        if (path === '/api/v1/sessions') {
+          sawIdle = true;
+          return { sessions: [{ machine_id: 'm1', id: 'main', state: 'idle' }] };
+        }
+      };
+      return f;
+    };
+
+    const f = makeFixture();
+    const res = await f.hub.askPersona('Question');
+    assertSinglePost(f);
+    assert.equal(res.pending, false);
+    assert.equal(res.answer, 'True answer to 2');
+
+    const fA2A = makeFixture();
+    const out = await execute(fA2A, 'Question');
+    assertSinglePost(fA2A);
+    assert.equal(out.state, State.COMPLETED);
+    assert.equal(reconstructArtifactText(out.artifacts, 'persona_answer'), 'True answer to 2');
+  }
+
+  // 3. Interaction baseline vs fresh post-POST interaction across supersession:
+  // - stale-only: prior turn left ask-prev open BEFORE POST -> never triggers INPUT_REQUIRED on our turn.
+  // - fresh-during-supersession: fresh inter_new opens AFTER POST between poll 1 (provisional seq 2)
+  //   and /interactions, coinciding with supersession 2 -> 4 -> MUST NOT be blacklisted, triggers INPUT_REQUIRED!
+  // - fresh-during-supersession-no-reply: same as above with NO reply(5) yet -> retracts provisional
+  //   'Earlier answer' and still triggers INPUT_REQUIRED for inter_new!
+  // - stale-plus-fresh: both pre-POST ask-prev AND fresh post-POST inter_new open during supersession ->
+  //   skips ask-prev and cleanly triggers INPUT_REQUIRED for inter_new!
+  for (const scenario of ['stale-only', 'fresh-during-supersession', 'fresh-during-supersession-no-reply', 'stale-plus-fresh']) {
+    const hasPrePostStale = scenario === 'stale-only' || scenario === 'stale-plus-fresh';
+    const hasFreshPostPost = scenario !== 'stale-only';
+    const hasReply5 = scenario !== 'fresh-during-supersession-no-reply';
+
+    const makeFixture = () => {
+      let postPostInterCalls = 0;
+      const f = fixture();
+      f.respond = (path, method) => {
+        if (method === 'POST' && path.endsWith('/messages')) return { delivered: 'yes' };
+        if (path.includes('/items?')) {
+          const afterParam = new URL(path, 'https://example.com').searchParams.get('after_seq');
+          if (afterParam === null) return { items: [{ id: '1', seq: 1, role: 'user', kind: 'text', text: 'Baseline' }] };
+          const after = Number(afterParam);
+          const op = f.writes()[0].opId;
+          const all = [
+            { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Question' },
+            { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' }
+          ];
+          // Authoritative turn (seq 4) appears right after poll 1 (before/during first post-POST /interactions).
+          if (postPostInterCalls >= 1 || (!hasFreshPostPost && f.calls.filter(c => c.path.includes('after_seq')).length >= 2)) {
+            all.push({ id: '4', seq: 4, role: 'user', kind: 'text', client_msg_id: op, text: 'Question' });
+            if (hasReply5) all.push({ id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Current answer' });
+          }
+          return { items: all.filter(it => it.seq > after), more_after: false };
+        }
+        if (path === '/api/v1/interactions') {
+          const posted = f.writes().length > 0;
+          const rows = [];
+          if (hasPrePostStale) {
+            rows.push({
+              id: 'ask-prev', kind: 'question', status: 'open', machine_id: 'm1', session_id: 'main',
+              summary: 'Stale previous turn prompt?'
+            });
+          }
+          if (posted) {
+            postPostInterCalls++;
+            if (hasFreshPostPost) {
+              // Fresh interaction opened AFTER POST right when authoritative turn seq 4 started!
+              rows.push({
+                id: 'inter_new', kind: 'question', status: 'open', machine_id: 'm1', session_id: 'main',
+                summary: 'Fresh authoritative prompt?'
+              });
+            }
+          }
+          return { interactions: rows };
+        }
+        if (path === '/api/v1/sessions') return { sessions: [{ machine_id: 'm1', id: 'main', state: 'idle' }] };
+      };
+      return f;
+    };
+
+    const f = makeFixture();
+    const res = await f.hub.askPersona('Question');
+    assertSinglePost(f);
+    assert.equal(res.pending, false, scenario);
+    assert.equal(res.answer, hasReply5 ? 'Current answer' : '', scenario);
+    assert.equal(res.askUserPrompt, hasFreshPostPost ? 'Fresh authoritative prompt?' : '', scenario);
+
+    const fA2A = makeFixture();
+    const out = await execute(fA2A, 'Question');
+    assertSinglePost(fA2A);
+    assert.equal(out.state, hasFreshPostPost ? State.INPUT_REQUIRED : State.COMPLETED, scenario);
+    const artifact = reconstructArtifactText(out.artifacts, 'persona_answer');
+    assert.ok(!artifact.includes('Earlier answer'), `${scenario}: provisional earlier answer leaked`);
+    if (hasReply5) assert.equal(artifact, 'Current answer', scenario);
+    else assert.equal(artifact, '', scenario);
+    if (hasFreshPostPost) {
+      assert.ok(out.artifacts.some(a => a.name === 'persona_input_required' && JSON.stringify(a).includes('Fresh authoritative prompt?')), scenario);
+    } else {
+      assert.ok(!out.artifacts.some(a => a.name === 'persona_input_required'), scenario);
+    }
+  }
+
+  // 4. Same-page corrected foreign ID + truncated provisional reply before later exact opId succeeds cleanly.
+  {
+    const makeFixture = () => {
+      let sawIdle = false;
+      const f = fixture();
+      f.rows.interactions = [];
+      f.respond = (path, method) => {
+        if (method === 'POST' && path.endsWith('/messages')) return { delivered: 'yes' };
+        if (path.includes('/items?')) {
+          const afterParam = new URL(path, 'https://example.com').searchParams.get('after_seq');
+          if (afterParam === null) return { items: [{ id: '1', seq: 1, role: 'user', kind: 'text', text: 'Baseline' }] };
+          const after = Number(afterParam);
+          const op = f.writes()[0].opId;
+          const all = sawIdle
+            ? [
+              { id: '2', seq: 2, role: 'user', kind: 'text', client_msg_id: 'foreign-op', text: 'Question' },
+              { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Cut…', full_size: 48000 },
+              { id: '4', seq: 4, role: 'user', kind: 'text', client_msg_id: op, text: 'Question' },
+              { id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Authoritative answer' }
+            ]
+            : [
+              { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Question' },
+              { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Draft provisional' }
+            ];
+          return { items: all.filter(it => it.seq > after), more_after: false };
+        }
+        if (path === '/api/v1/sessions') {
+          sawIdle = true;
+          return { sessions: [{ machine_id: 'm1', id: 'main', state: 'idle' }] };
+        }
+      };
+      return f;
+    };
+
+    const f = makeFixture();
+    const res = await f.hub.askPersona('Question');
+    assertSinglePost(f);
+    assert.equal(res.pending, false);
+    assert.equal(res.answer, 'Authoritative answer');
+
+    const fA2A = makeFixture();
+    const out = await execute(fA2A, 'Question');
+    assertSinglePost(fA2A);
+    assert.equal(out.state, State.COMPLETED);
+    assert.equal(reconstructArtifactText(out.artifacts, 'persona_answer'), 'Authoritative answer');
+  }
+});
+
 test('B46 AskPersona reconciles rewritten assistant text when a subsequent user input closes the turn', async () => {
   let polls = 0;
   const f = dialogue((after, op) => {
@@ -890,4 +1437,57 @@ test('B46 AskPersona reconciles rewritten assistant text when a subsequent user 
   assertSinglePost(f);
   assert.equal(result.pending, false);
   assert.equal(result.answer, 'Final before next turn');
+});
+
+test('B46 AskPersona snapshots pre-POST baseline interactions on hybrid hubs returning history without to_seq', async () => {
+  const staleAsk = {
+    id: 'ask-prev', machine_id: 'm1', session_id: 'main',
+    kind: 'question', status: 'open', summary: 'Stale previous turn prompt?'
+  };
+  const freshAsk = {
+    id: 'inter_new', machine_id: 'm1', session_id: 'main',
+    kind: 'question', status: 'open', summary: 'Fresh prompt?'
+  };
+  for (const mode of ['stale-only', 'fresh-only', 'stale-plus-fresh']) {
+    const makeFixture = () => {
+      const f = fixture();
+      let polls = 0;
+      f.respond = (path, method) => {
+        if (method === 'POST' && path.endsWith('/messages')) return { delivered: 'yes' };
+        if (path.includes('/items?')) {
+          const after = new URL(path, 'https://example.com').searchParams.get('after_seq');
+          if (after === null) return { history: 'h1', items: [owner(1, 'prior', 'Earlier')] };
+          polls++;
+          const op = f.writes()[0].opId;
+          const all = [owner(2, op, 'Question'), reply(3, 'Current answer')];
+          return { history: 'h1', items: all.filter(it => it.seq > Number(after)) };
+        }
+        if (path === '/api/v1/interactions') {
+          const posted = f.writes().length > 0;
+          const list = [];
+          if (mode !== 'fresh-only') list.push(staleAsk);
+          if (posted && mode !== 'stale-only') list.push(freshAsk);
+          return { interactions: list };
+        }
+        if (path === '/api/v1/sessions') return { sessions: [{ machine_id: 'm1', id: 'main', state: 'idle' }] };
+      };
+      return f;
+    };
+
+    const fHub = makeFixture();
+    const res = await fHub.hub.askPersona('Question');
+    assertSinglePost(fHub);
+    assert.equal(res.pending, false, mode);
+    assert.equal(res.answer, 'Current answer', mode);
+    assert.equal(res.askUserPrompt || '', mode === 'stale-only' ? '' : 'Fresh prompt?', mode);
+
+    const fA2A = makeFixture();
+    const out = await execute(fA2A, 'Question');
+    assertSinglePost(fA2A);
+    assert.equal(out.state, mode === 'stale-only' ? State.COMPLETED : State.INPUT_REQUIRED, mode);
+    assert.equal(reconstructArtifactText(out.artifacts, 'persona_answer'), 'Current answer', mode);
+    if (mode !== 'stale-only') {
+      assert.equal(reconstructArtifactText(out.artifacts, 'persona_input_required'), 'Fresh prompt?', mode);
+    }
+  }
 });

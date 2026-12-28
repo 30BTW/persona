@@ -547,6 +547,12 @@ function decodeTranscriptEntries(rows: Record<string, Object>[]): XiaoYiTranscri
   });
 }
 
+function interactionKey(item: XiaoYiInteraction): string {
+  return item.id
+    ? 'id#' + item.id
+    : 'sig#' + item.kind + '\u0000' + item.createdAt + '\u0000' + item.summary + '\u0000' + item.toolName;
+}
+
 function sessionRouteUri(profileId: string, managerId: string, machineId: string, sessionId: string): string {
   const route: XiaoYiRoute = createXiaoYiRoute('session');
   route.profile = profileId;
@@ -1198,6 +1204,7 @@ export class HeadlessHubService implements A2AReplayStore {
       // Never retry a stale conversation on main, nor replay old replies after a failed baseline read.
       const sessionPath = '/api/v1/sessions/' + segment(machineId) + '/' + segment(sessionId);
       const itemsPathBase = sessionPath + '/items';
+      const baselineInteractionKeys = new Set<string>();
       let turn: XiaoYiReplyWindow;
       let delivery: XiaoYiDelivery;
       try {
@@ -1206,16 +1213,31 @@ export class HeadlessHubService implements A2AReplayStore {
           throw new HeadlessHubFailure('xiaoyi_needs_screen');
         }
         const entries = decodeTranscriptEntries(Wire.rows(initialItems, 'items'));
-        const legacy = !Wire.has(initialItems, 'to_seq') && !Wire.text(initialItems, 'history');
+        const hasSpanCoverage = Wire.has(initialItems, 'to_seq');
+        const legacy = !hasSpanCoverage && !Wire.text(initialItems, 'history');
         let baselineSeq = Wire.number(initialItems, 'to_seq', 0);
         for (const entry of entries) {
           if (!Number.isSafeInteger(entry.seq) || entry.seq <= 0) throw new HeadlessHubFailure('xiaoyi_needs_screen');
           baselineSeq = Math.max(baselineSeq, entry.seq);
         }
+        if (!hasSpanCoverage) {
+          // Capture open interactions already present BEFORE posting on legacy/hybrid hubs so
+          // stale interactions from prior turns are never attributed to this turn (even across
+          // provisional supersession), while fresh post-POST interactions are never blacklisted.
+          const baselineInterRes = await this.requestJson(conn, '/api/v1/interactions');
+          const baselineInters = decodeInteractions(Wire.rows(baselineInterRes, 'interactions'));
+          for (const item of baselineInters) {
+            if (item.machineId === machineId && item.sessionId === sessionId &&
+              !isInteractionClosed(item.status) &&
+              (item.kind === 'question' || item.kind === 'permission' || item.kind === 'plan')) {
+              baselineInteractionKeys.add(interactionKey(item));
+            }
+          }
+        }
         if (conn.isCancelled?.()) throw new HeadlessHubFailure('xiaoyi_cancelled');
         if (options?.onTarget) options.onTarget(machineId, sessionId);
         const opSend = options?.operation?.id ?? util.generateRandomUUID().toLowerCase();
-        turn = new XiaoYiReplyWindow(opSend, text, baselineSeq, Wire.text(initialItems, 'history'), legacy);
+        turn = new XiaoYiReplyWindow(opSend, text, baselineSeq, Wire.text(initialItems, 'history'), legacy, hasSpanCoverage);
         delivery = await this.submitMessage(conn, sessionPath, text, opSend, 'assistant');
         options?.operation?.onCommitted();
       } catch (error) {
@@ -1280,6 +1302,7 @@ export class HeadlessHubService implements A2AReplayStore {
           break;
         }
         more = Wire.bool(pollRes, 'more_after');
+        const echoBeforePoll = turn.matchedSeq();
         if (!usableTranscriptPage(pollRes) || !turn.advance(decodeTranscriptEntries(Wire.rows(pollRes, 'items')),
           Wire.number(pollRes, 'from_seq', -1), Wire.number(pollRes, 'to_seq', -1), Wire.text(pollRes, 'history'), more)) {
           await syncProgress('', false);
@@ -1287,7 +1310,7 @@ export class HeadlessHubService implements A2AReplayStore {
         }
         if (more) {
           const partial = turn.answer();
-          if (latestText && !partial.startsWith(latestText)) {
+          if (latestText && (turn.matchedSeq() !== echoBeforePoll || !partial.startsWith(latestText))) {
             await syncProgress('', false);
           }
           continue;
@@ -1297,6 +1320,12 @@ export class HeadlessHubService implements A2AReplayStore {
         if (turn.closed) {
           const status = await this.reconcileReplyTail(conn, itemsPathBase, turn, deadline, budget);
           if (status === 'ok') {
+            if (!turn.closed) {
+              // Authoritative exact-opId echo superseded an earlier provisional legacy match;
+              // retract/replace provisional progress and keep polling our live open turn.
+              await syncProgress(turn.answer(), true);
+              continue;
+            }
             const finalAnswer = turn.answer();
             if (finalAnswer) {
               latestText = finalAnswer;
@@ -1315,16 +1344,27 @@ export class HeadlessHubService implements A2AReplayStore {
         try {
           const interRes = await this.requestJson(conn, '/api/v1/interactions');
           const inters = decodeInteractions(Wire.rows(interRes, 'interactions'));
-          const pendingAsk = inters.find((item: XiaoYiInteraction): boolean =>
+          const matchingOpen = inters.filter((item: XiaoYiInteraction): boolean =>
             item.machineId === machineId && item.sessionId === sessionId &&
             !isInteractionClosed(item.status) &&
             (item.kind === 'question' || item.kind === 'permission' || item.kind === 'plan')
           );
+          const pendingAsk = matchingOpen.find((item: XiaoYiInteraction): boolean =>
+            !baselineInteractionKeys.has(interactionKey(item))
+          );
           if (pendingAsk) {
+            const echoBefore = turn.matchedSeq();
             const status = await this.reconcileReplyTail(conn, itemsPathBase, turn, deadline, budget);
             if (status !== 'ok' || !turn.acceptsQuestion()) {
               await syncProgress('', false);
               break;
+            }
+            if (turn.matchedSeq() !== echoBefore) {
+              // Interaction snapshot predated confirming exact-opId ownership: sync/retract
+              // provisional progress and re-verify on the authoritative turn without blacklisting
+              // fresh post-POST interactions.
+              await syncProgress(turn.answer(), true);
+              continue;
             }
             const finalAnswer = turn.answer();
             if (finalAnswer) {
@@ -1353,10 +1393,16 @@ export class HeadlessHubService implements A2AReplayStore {
           if (!busy && ['idle', 'done', 'unread'].includes(current.state || current.status)) {
             // Re-read from immediately before our owner echo after idle settlement so any
             // same-sequence streaming rewrite or late withdrawal replaces partial text.
+            const echoBefore = turn.matchedSeq();
             const status = await this.reconcileReplyTail(conn, itemsPathBase, turn, deadline, budget);
             if (status !== 'ok') {
               await syncProgress('', false);
               break;
+            }
+            if (turn.matchedSeq() !== echoBefore) {
+              // Session idle snapshot predated superseding exact-opId ownership: retract/update and confirm new turn idle.
+              await syncProgress(turn.answer(), true);
+              continue;
             }
             const finalAnswer = turn.answer();
             if (finalAnswer) {

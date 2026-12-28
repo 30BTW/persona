@@ -56,34 +56,44 @@ function deriveAuthoritativeTurn(transcript, { baseline, operation, prompt, lega
     .filter(seq => seq > baseline && seq <= upToSeq)
     .sort((a, b) => a - b);
 
+  const isOwn = e => operation !== '' && e.clientMsgId === operation;
   let echoSeq = -1;
-  let closeSeq = priorCloseSeq;
-  const segments = [];
-
   for (const seq of seqs) {
-    const entries = transcript.get(seq) || [];
-    const users = entries.filter(e => e.role === 'user' && !e.withdrawn);
-    const isOwn = e => operation !== '' && e.clientMsgId === operation;
-
-    if (echoSeq < 0) {
-      const matched = users.some(e => isOwn(e) || (legacy && !e.clientMsgId && (e.text || '').trim() === cleanPrompt));
-      if (matched) echoSeq = seq;
-      continue;
+    const users = (transcript.get(seq) || []).filter(e => e.role === 'user' && !e.withdrawn);
+    if (users.some(isOwn)) {
+      echoSeq = seq;
+      break;
     }
-
-    if (users.length > 0) {
-      if (users.some(e => !isOwn(e))) {
-        closeSeq = closeSeq < 0 ? seq : Math.min(closeSeq, seq);
+  }
+  if (echoSeq < 0 && legacy) {
+    for (const seq of seqs) {
+      const users = (transcript.get(seq) || []).filter(e => e.role === 'user' && !e.withdrawn);
+      if (users.some(e => !e.clientMsgId && (e.text || '').trim() === cleanPrompt)) {
+        echoSeq = seq;
+        break;
       }
-      continue;
     }
+  }
 
-    if (closeSeq >= 0 && seq >= closeSeq) continue;
-
-    for (const entry of entries) {
-      if (entry.role !== 'assistant' || entry.kind !== 'text' || entry.withdrawn) continue;
-      const clean = (entry.text || '').trim();
-      if (clean) segments.push(clean);
+  let closeSeq = echoSeq > 0 && priorCloseSeq > echoSeq ? priorCloseSeq : -1;
+  const segments = [];
+  if (echoSeq > 0) {
+    for (const seq of seqs) {
+      if (seq <= echoSeq) continue;
+      const entries = transcript.get(seq) || [];
+      const users = entries.filter(e => e.role === 'user' && !e.withdrawn);
+      if (users.length > 0) {
+        if (users.some(e => !isOwn(e))) {
+          closeSeq = closeSeq < 0 ? seq : Math.min(closeSeq, seq);
+        }
+        continue;
+      }
+      if (closeSeq >= 0 && seq >= closeSeq) continue;
+      for (const entry of entries) {
+        if (entry.role !== 'assistant' || entry.kind !== 'text' || entry.withdrawn) continue;
+        const clean = (entry.text || '').trim();
+        if (clean) segments.push(clean);
+      }
     }
   }
 
@@ -128,6 +138,7 @@ function runSeededTrace(seed, createWindow, stats) {
   let expectedCursor = baseline;
   let committedCloseSeq = -1;
   let lastAcceptedPage = null;
+  let exactOpEmitted = false;
 
   // When a multi-page reconcile is active, committed state must remain frozen until more=false.
   let reconcileCtx = null;
@@ -248,8 +259,8 @@ function runSeededTrace(seed, createWindow, stats) {
         stats.incompleteReconcileRejected++;
         continue;
       }
-      if (isLegacyTrace && r < 0.28) {
-        // Incomplete legacy reconcile returning empty [] must fail closed atomically.
+      if (isLegacyTrace && r < 0.28 && (!reconcileCtx.sawSplit || reconcileCtx.stagedCursor < expectedCursor)) {
+        // Incomplete legacy reconcile returning empty [] before covering [echoSeq, cursor] must fail closed atomically.
         expectRejectedAtomically([], -1, -1, '', false, `step${step}:legacy_empty_reconcile`);
         stats.incompleteReconcileRejected++;
         continue;
@@ -269,19 +280,23 @@ function runSeededTrace(seed, createWindow, stats) {
         continue;
       }
 
-      const canSplit = !isLegacyTrace && reconcileCtx.stagedCursor + 1 < serverTop && rand() < 0.55;
+      const canSplit = reconcileCtx.stagedCursor + 1 < serverTop && rand() < 0.55;
       const pageTo = canSplit ? randInt(rand, reconcileCtx.stagedCursor + 1, serverTop - 1) : serverTop;
-      const more = canSplit;
       const items = emitServerSlice(reconcileCtx.stagedCursor, pageTo);
-      const from = isLegacyTrace ? -1 : reconcileCtx.stagedCursor;
-      const to = isLegacyTrace ? -1 : pageTo;
-      const hist = isLegacyTrace ? '' : activeHistory;
       const pageMax = items.reduce((m, it) => Math.max(m, it.seq), 0);
+      // In legacy to-less mode, a more=true split requires at least one item strictly past stagedCursor.
+      const more = canSplit && (!isLegacyTrace || pageMax > reconcileCtx.stagedCursor);
+      const effectiveItems = more ? items : emitServerSlice(reconcileCtx.stagedCursor, serverTop);
+      const effectiveTo = more ? pageTo : serverTop;
+      const from = isLegacyTrace ? -1 : reconcileCtx.stagedCursor;
+      const to = isLegacyTrace ? -1 : effectiveTo;
+      const hist = isLegacyTrace ? '' : activeHistory;
+      const effectiveMax = effectiveItems.reduce((m, it) => Math.max(m, it.seq), 0);
 
-      expectAccepted(items, from, to, hist, more, `step${step}:reconcile_page`, !more && reconcileCtx.effects.rewritten);
+      expectAccepted(effectiveItems, from, to, hist, more, `step${step}:reconcile_page`, !more && reconcileCtx.effects.rewritten);
       if (more) {
         reconcileCtx.sawSplit = true;
-        reconcileCtx.stagedCursor = to >= 0 ? to : Math.max(reconcileCtx.stagedCursor, pageMax);
+        reconcileCtx.stagedCursor = to >= 0 ? to : Math.max(reconcileCtx.stagedCursor, effectiveMax);
         // Staged isolation: committed observations must remain frozen until more=false commits!
         assert.equal(win.isReconciling(), true);
         assert.equal(win.pollCursor(), reconcileCtx.stagedCursor);
@@ -292,7 +307,7 @@ function runSeededTrace(seed, createWindow, stats) {
         // Final reconcile page committed atomically — advance independent expectedCursor and verify ground truth!
         assert.equal(win.isReconciling(), false);
         const finishedCtx = reconcileCtx;
-        const pageEnd = to >= 0 ? to : Math.max(finishedCtx.stagedCursor, pageMax);
+        const pageEnd = to >= 0 ? to : Math.max(finishedCtx.stagedCursor, effectiveMax);
         const prevExpectedCursor = expectedCursor;
         expectedCursor = Math.max(expectedCursor, finishedCtx.stagedCursor, pageEnd);
         reconcileCtx = null;
@@ -335,6 +350,7 @@ function runSeededTrace(seed, createWindow, stats) {
           text: `  ${prompt}  `,
           clientMsgId: isLegacyTrace ? '' : operation
         }]);
+        if (!isLegacyTrace) exactOpEmitted = true;
         if (rand() < 0.7) {
           appendNewLine([{ role: 'assistant', kind: 'text', text: rand() < 0.35 ? '' : nextToken('partial') }]);
         }
@@ -350,12 +366,74 @@ function runSeededTrace(seed, createWindow, stats) {
       continue;
     }
 
+    // 1b. Legacy multi-page pagination (more_after=true without spans) and authoritative opId superseding provisional legacy match
+    // (both upward — including while an observed later user boundary exists — and downward to seq < echoSeq).
+    if (isLegacyTrace && win.matchedSeq() > 0 && roll < 0.18) {
+      if (!exactOpEmitted && rand() < 0.72) {
+        const echoBefore = win.matchedSeq();
+        const preEchoSlot = [...transcript.keys()].find(s => s > baseline && s < echoBefore);
+        if (preEchoSlot !== undefined && rand() < 0.45) {
+          // Downward authoritative correction: earlier seq < echoBefore turns out to be our exact opId!
+          const newOwn = [{ id: `${preEchoSlot}#0`, seq: preEchoSlot, role: 'user', kind: 'text', text: prompt, clientMsgId: operation }];
+          const savedSlot = transcript.get(preEchoSlot);
+          transcript.set(preEchoSlot, newOwn);
+          const nextBoundary = [...transcript.keys()]
+            .filter(s => s > preEchoSlot && (transcript.get(s) || []).some(e => e.role === 'user' && !e.withdrawn && e.clientMsgId !== operation))
+            .sort((a, b) => a - b)[0] ?? echoBefore;
+          const hasTruncatedInNewTurn = [...transcript.keys()].some(s =>
+            s > preEchoSlot && s < nextBoundary &&
+            (transcript.get(s) || []).some(e => e.role === 'assistant' && e.kind === 'text' && !e.withdrawn && e.truncated)
+          );
+          const items = emitServerSlice(baseline, serverTop);
+          if (hasTruncatedInNewTurn) {
+            transcript.set(preEchoSlot, savedSlot);
+            expectRejectedAtomically(items, -1, -1, '', false, `step${step}:legacy_superseded_downward_truncated`);
+            stats.truncatedInTurnRejected++;
+          } else {
+            exactOpEmitted = true;
+            expectAccepted(items, -1, -1, '', false, `step${step}:legacy_superseded_downward`);
+            if (win.matchedSeq() < echoBefore) stats.provisionalSuperseded++;
+          }
+          continue;
+        }
+        // Upward authoritative supersession (sometimes with an already-observed later closing boundary preserved!).
+        if (committedCloseSeq > 0 && rand() < 0.5) {
+          const betweenSlot = [...transcript.keys()].find(s => s > echoBefore && s < committedCloseSeq);
+          if (betweenSlot !== undefined) {
+            const newOwn = [{ id: `${betweenSlot}#0`, seq: betweenSlot, role: 'user', kind: 'text', text: prompt, clientMsgId: operation }];
+            transcript.set(betweenSlot, newOwn);
+            exactOpEmitted = true;
+            // Deliver ONLY the late exact-opId renewal without re-sending committedCloseSeq: boundary MUST hold!
+            expectAccepted(newOwn, -1, -1, '', false, `step${step}:legacy_superseded_preserve_close`);
+            if (win.matchedSeq() > echoBefore) stats.provisionalSuperseded++;
+            continue;
+          }
+        }
+        appendNewLine([{ role: 'user', kind: 'text', text: prompt, clientMsgId: operation }]);
+        exactOpEmitted = true;
+        if (rand() < 0.7) {
+          appendNewLine([{ role: 'assistant', kind: 'text', text: nextToken('auth-ans') }]);
+        }
+        const items = emitServerSlice(expectedCursor, serverTop);
+        expectAccepted(items, -1, -1, '', false, `step${step}:legacy_superseded_by_exact_op`);
+        if (win.matchedSeq() > echoBefore) stats.provisionalSuperseded++;
+        continue;
+      }
+      const firstSeq = appendNewLine([{ role: 'assistant', kind: 'text', text: nextToken('leg-p1') }]);
+      appendNewLine([{ role: 'assistant', kind: 'text', text: nextToken('leg-p2') }]);
+      expectAccepted(emitServerSlice(expectedCursor, firstSeq), -1, -1, '', true, `step${step}:legacy_more_page1`);
+      expectAccepted(emitServerSlice(expectedCursor, serverTop), -1, -1, '', false, `step${step}:legacy_more_page2`);
+      stats.legacyPaginatedPages++;
+      continue;
+    }
+
     // 2. Same-seq rewrites (streaming, empty->nonempty, withdrawn, multi-block, out-of-span sibling renewal, same-ID dedup, pre-echo, post-close).
     if (win.matchedSeq() > 0 && roll < 0.44) {
       const echoSeq = win.matchedSeq();
-      const inTurnSeqs = [...transcript.keys()].filter(s => s > echoSeq && (committedCloseSeq < 0 || s < committedCloseSeq));
-      const preEchoSeqs = [...transcript.keys()].filter(s => s > baseline && s < echoSeq);
-      const postCloseSeqs = committedCloseSeq > 0 ? [...transcript.keys()].filter(s => s > committedCloseSeq) : [];
+      const isAssistantSeq = s => !(transcript.get(s) || []).some(e => e.role === 'user');
+      const inTurnSeqs = [...transcript.keys()].filter(s => s > echoSeq && (committedCloseSeq < 0 || s < committedCloseSeq) && isAssistantSeq(s));
+      const preEchoSeqs = [...transcript.keys()].filter(s => s > baseline && s < echoSeq && isAssistantSeq(s));
+      const postCloseSeqs = committedCloseSeq > 0 ? [...transcript.keys()].filter(s => s > committedCloseSeq && isAssistantSeq(s)) : [];
 
       const sub = rand();
       if (sub < 0.11 && preEchoSeqs.length > 0) {
@@ -540,7 +618,7 @@ function runSeededTrace(seed, createWindow, stats) {
         }
       }
       const preSnapshot = observeWindow(win);
-      const startCursor = Math.max(baseline, echoSeq - 1);
+      const startCursor = (isLegacyTrace && !exactOpEmitted) ? baseline : Math.max(baseline, echoSeq - 1);
       assert.equal(win.beginReconcile(), true);
       assert.equal(win.isReconciling(), true);
       assert.equal(win.pollCursor(), startCursor);
@@ -611,6 +689,8 @@ function emptyStats() {
   return {
     matchedModern: 0,
     matchedLegacy: 0,
+    legacyPaginatedPages: 0,
+    provisionalSuperseded: 0,
     closed: 0,
     sameSeqPartialToFinal: 0,
     multiStepStreamingRewrite: 0,
@@ -712,6 +792,71 @@ test('anti-vacuity: single-line mutant disabling final reconciliation cursor adv
   assert.ok(witness !== null, 'model checker must kill the omitted final reconcile cursor-advance mutant');
   assert.equal(witness.kind, 'cursor_divergence', `expected cursor_divergence witness, got ${JSON.stringify(witness)}`);
   assert.notEqual(witness.observed.cursor, witness.expected.cursor);
+});
+
+test('anti-vacuity: single-line mutants fabricating span coverage on more_after or disabling exact-opId supersession are killed', () => {
+  const SpanFromMoreMutant = loadSingleLineMutant(
+    'const nextSpanCoverage = baseSpanCoverage || to >= 0;',
+    'const nextSpanCoverage = baseSpanCoverage || to >= 0 || more;'
+  );
+  let spanWitness = null;
+  for (let seed = 481; seed <= 560; seed++) {
+    try {
+      runSeededTrace(seed, cfg => new SpanFromMoreMutant(cfg.operation, cfg.prompt, cfg.baseline, cfg.history, cfg.legacy), emptyStats());
+    } catch (err) {
+      if (err instanceof ModelDivergenceError) {
+        spanWitness = err.witness;
+        break;
+      }
+      throw err;
+    }
+  }
+  assert.ok(spanWitness !== null, 'model checker must kill the more_after -> hasSpanCoverage mutant');
+  assert.equal(spanWitness.kind, 'unexpected_reject', `expected unexpected_reject witness, got ${JSON.stringify(spanWitness)}`);
+
+  const SupersedeMutant = loadSingleLineMutant(
+    'if (firstPageOwnSeq > 0 && (!nextMatched || nextMatchedLegacy)) {',
+    'if (firstPageOwnSeq > 0 && !nextMatched) {'
+  );
+  let supersedeWitness = null;
+  for (let seed = 481; seed <= 560; seed++) {
+    try {
+      runSeededTrace(seed, cfg => new SupersedeMutant(cfg.operation, cfg.prompt, cfg.baseline, cfg.history, cfg.legacy), emptyStats());
+    } catch (err) {
+      if (err instanceof ModelDivergenceError) {
+        supersedeWitness = err.witness;
+        break;
+      }
+      throw err;
+    }
+  }
+  assert.ok(supersedeWitness !== null, 'model checker must kill the disabled provisional-supersession mutant');
+  assert.ok(
+    supersedeWitness.kind === 'answer_divergence' || supersedeWitness.kind === 'boundary_divergence',
+    `expected answer/boundary divergence witness, got ${JSON.stringify(supersedeWitness)}`
+  );
+
+  const WipeBoundaryMutant = loadSingleLineMutant(
+    '      nextCloseSeq = this.findCloseSeq(nextOtherUserSeqs, nextEchoSeq);\n      nextClosed = nextCloseSeq > 0;',
+    '      nextCloseSeq = -1;\n      nextClosed = false;'
+  );
+  let wipeWitness = null;
+  for (let seed = 481; seed <= 600; seed++) {
+    try {
+      runSeededTrace(seed, cfg => new WipeBoundaryMutant(cfg.operation, cfg.prompt, cfg.baseline, cfg.history, cfg.legacy), emptyStats());
+    } catch (err) {
+      if (err instanceof ModelDivergenceError) {
+        wipeWitness = err.witness;
+        break;
+      }
+      throw err;
+    }
+  }
+  assert.ok(wipeWitness !== null, 'model checker must kill the boundary-wiping supersession mutant');
+  assert.ok(
+    wipeWitness.kind === 'answer_divergence' || wipeWitness.kind === 'boundary_divergence',
+    `expected answer/boundary divergence witness, got ${JSON.stringify(wipeWitness)}`
+  );
 });
 
 test('minimized: incomplete reconciliation (missing to_seq, missing echo, or truncated legacy tail) fails closed', () => {
@@ -1027,7 +1172,7 @@ test('minimized: legacy re-delivery of own echo at echoSeq never falsely closes 
   assert.equal(win.answer(), 'Partial legacy');
 
   assert.equal(win.beginReconcile(), true);
-  assert.equal(win.pollCursor(), 2);
+  assert.equal(win.pollCursor(), 1);
   assert.equal(win.advance([
     { seq: 2, role: 'assistant', kind: 'text', text: 'Delayed prior renewed' },
     { seq: 3, role: 'user', kind: 'text', text: 'Hello' },
@@ -1043,6 +1188,256 @@ test('minimized: legacy re-delivery of own echo at echoSeq never falsely closes 
   ], -1, -1, '', false), true);
   assert.equal(win.closed, true);
   assert.equal(win.answer(), 'Final legacy');
+});
+
+test('minimized: legacy pagination with more_after=true without to_seq/from_seq/history preserves to-less reconciliation', () => {
+  // 1. Legacy hub paginates with more_after=true (no history, from_seq, or to_seq) during both polling and reconcile.
+  const win = new XiaoYiReplyWindow('op-leg-page', 'Hello', 1, '', true);
+  assert.equal(win.advance([
+    { seq: 2, role: 'user', kind: 'text', text: 'Hello' },
+    { seq: 3, role: 'assistant', kind: 'text', text: 'Part 1 draft' }
+  ], -1, -1, '', true), true);
+  assert.equal(win.matchedSeq(), 2);
+  assert.equal(win.cursor, 3);
+  assert.equal(win.advance([
+    { seq: 4, role: 'assistant', kind: 'text', text: 'Part 2 draft' }
+  ], -1, -1, '', false), true);
+  assert.equal(win.cursor, 4);
+  assert.equal(win.answer(), 'Part 1 draft\n\nPart 2 draft');
+
+  // Reconcile across two to-less pages (more=true -> more=false) commits cleanly.
+  assert.equal(win.beginReconcile(), true);
+  assert.equal(win.pollCursor(), 1);
+  assert.equal(win.advance([
+    { seq: 2, role: 'user', kind: 'text', text: 'Hello' },
+    { seq: 3, role: 'assistant', kind: 'text', text: 'Part 1 final' }
+  ], -1, -1, '', true), true);
+  assert.equal(win.isReconciling(), true);
+  assert.equal(win.pollCursor(), 3);
+  assert.equal(win.answer(), 'Part 1 draft\n\nPart 2 draft');
+  // Stopping early with [] at seq 3 < cursor 4 still fails closed!
+  assert.equal(win.advance([], -1, -1, '', false), false);
+  assert.equal(win.isReconciling(), true);
+  // Final page reaching seq 4 commits cleanly.
+  assert.equal(win.advance([
+    { seq: 4, role: 'assistant', kind: 'text', text: 'Part 2 final' }
+  ], -1, -1, '', false), true);
+  assert.equal(win.isReconciling(), false);
+  assert.equal(win.cursor, 4);
+  assert.equal(win.answer(), 'Part 1 final\n\nPart 2 final');
+
+  // Reconcile where page 1 hits exact limit covering up to cursor=4 with more=true and page 2 returns [] with more=false.
+  assert.equal(win.beginReconcile(), true);
+  assert.equal(win.advance([
+    { seq: 2, role: 'user', kind: 'text', text: 'Hello' },
+    { seq: 3, role: 'assistant', kind: 'text', text: 'Part 1 v2' },
+    { seq: 4, role: 'assistant', kind: 'text', text: 'Part 2 v2' }
+  ], -1, -1, '', true), true);
+  assert.equal(win.advance([], -1, -1, '', false), true);
+  assert.equal(win.isReconciling(), false);
+  assert.equal(win.answer(), 'Part 1 v2\n\nPart 2 v2');
+
+  // 2. Intermediate hub carrying history + more_after=true without to_seq retains to-less reconcile,
+  // while once to_seq >= 0 is observed, subsequent to-less reconcile pages are strictly rejected.
+  const mid = new XiaoYiReplyWindow('op-mid', 'Q', 1, 'h1', false, false);
+  assert.equal(mid.advance([
+    { seq: 2, role: 'user', kind: 'text', text: 'Q', clientMsgId: 'op-mid' },
+    { seq: 3, role: 'assistant', kind: 'text', text: 'Draft' }
+  ], -1, -1, 'h1', true), true);
+  assert.equal(mid.advance([
+    { seq: 4, role: 'assistant', kind: 'text', text: 'Tail' }
+  ], -1, -1, 'h1', false), true);
+  assert.equal(mid.beginReconcile(), true);
+  assert.equal(mid.advance([
+    { seq: 2, role: 'user', kind: 'text', text: 'Q', clientMsgId: 'op-mid' },
+    { seq: 3, role: 'assistant', kind: 'text', text: 'Final' },
+    { seq: 4, role: 'assistant', kind: 'text', text: 'Tail final' }
+  ], -1, -1, 'h1', false), true);
+  assert.equal(mid.answer(), 'Final\n\nTail final');
+
+  // Upgrade mid to span coverage via to_seq=4 -> to-less reconcile is now rejected!
+  assert.equal(mid.advance([], 4, 4, 'h1', false), true);
+  assert.equal(mid.beginReconcile(), true);
+  assert.equal(mid.advance([
+    { seq: 2, role: 'user', kind: 'text', text: 'Q', clientMsgId: 'op-mid' },
+    { seq: 3, role: 'assistant', kind: 'text', text: 'Unverified' },
+    { seq: 4, role: 'assistant', kind: 'text', text: 'Unverified' }
+  ], -1, -1, 'h1', false), false);
+});
+
+test('minimized: authoritative exact clientMsgId supersedes provisional legacy prompt match across pages, closures, and staged reconcile', () => {
+  // 1. Multi-page legacy more_after=true provisional match -> exact opId on page 2 discards earlier answer.
+  const win = new XiaoYiReplyWindow('op-auth', 'Q', 1, '', true);
+  assert.equal(win.advance([
+    { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Q' },
+    { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' }
+  ], -1, -1, '', true), true);
+  assert.equal(win.matchedSeq(), 2);
+  assert.equal(win.answer(), 'Earlier answer');
+
+  assert.equal(win.advance([
+    { id: '4', seq: 4, role: 'user', kind: 'text', clientMsgId: 'op-auth', text: 'Q' },
+    { id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Current answer' }
+  ], -1, -1, '', false), true);
+  assert.equal(win.matchedSeq(), 4);
+  assert.equal(win.closed, false);
+  assert.equal(win.answer(), 'Current answer');
+
+  // 2. Provisional match followed by exact opId WITHOUT any reply yet clears provisional answer to ''.
+  const noReply = new XiaoYiReplyWindow('op-wait', 'Q', 1, '', true);
+  assert.equal(noReply.advance([
+    { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Q' },
+    { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' }
+  ], -1, -1, '', true), true);
+  assert.equal(noReply.advance([
+    { id: '4', seq: 4, role: 'user', kind: 'text', clientMsgId: 'op-wait', text: 'Q' }
+  ], -1, -1, '', false), true);
+  assert.equal(noReply.matchedSeq(), 4);
+  assert.equal(noReply.acceptsQuestion(), true);
+  assert.equal(noReply.answer(), '');
+
+  // 3. Provisional match + provisional closure at seq 3 -> exact opId during multi-page reconcile supersedes and reopens;
+  // cancelling mid-reconcile leaves committed state untouched!
+  const closedProv = new XiaoYiReplyWindow('op-reopen', 'Q', 1, '', true);
+  assert.equal(closedProv.advance([
+    { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Q' },
+    { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' },
+    { id: '4', seq: 4, role: 'user', kind: 'text', text: 'Other prompt' }
+  ], -1, -1, '', false), true);
+  assert.equal(closedProv.closed, true);
+  const committedBefore = observeWindow(closedProv);
+
+  assert.equal(closedProv.beginReconcile(), true);
+  assert.equal(closedProv.advance([
+    { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Q' },
+    { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' },
+    { id: '4', seq: 4, role: 'user', kind: 'text', text: 'Other prompt' },
+    { id: '5', seq: 5, role: 'user', kind: 'text', clientMsgId: 'op-reopen', text: 'Q' }
+  ], -1, -1, '', true), true);
+  // Staged isolation: committed state stays frozen until final reconcile page commits!
+  assert.equal(closedProv.matchedSeq(), committedBefore.matchedSeq);
+  assert.equal(closedProv.closed, true);
+  assert.equal(closedProv.answer(), 'Earlier answer');
+  closedProv.cancelReconcile();
+  assert.deepEqual(observeWindow(closedProv), committedBefore);
+
+  // Now complete the 2-page reconcile with reply(6) -> switches echoSeq to 5, reopens closed=false, answer='Current answer'.
+  assert.equal(closedProv.beginReconcile(), true);
+  assert.equal(closedProv.advance([
+    { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Q' },
+    { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' },
+    { id: '4', seq: 4, role: 'user', kind: 'text', text: 'Other prompt' },
+    { id: '5', seq: 5, role: 'user', kind: 'text', clientMsgId: 'op-reopen', text: 'Q' }
+  ], -1, -1, '', true), true);
+  assert.equal(closedProv.advance([
+    { id: '6', seq: 6, role: 'assistant', kind: 'text', text: 'Current answer' }
+  ], -1, -1, '', false), true);
+  assert.equal(closedProv.matchedSeq(), 5);
+  assert.equal(closedProv.closed, false);
+  assert.equal(closedProv.acceptsQuestion(), true);
+  assert.equal(closedProv.answer(), 'Current answer');
+
+  // 4. Late exact-ID renewal at seq 4 MUST preserve already-observed subsequent user boundary at seq 6
+  // so foreign answer at seq 7 is NEVER accepted into our turn (even if seq 6 is not re-sent on that page,
+  // or even if a modern reconcile span (1, 7] silently omits seq 6 without explicit withdrawn: true!).
+  const keepBoundary = new XiaoYiReplyWindow('op-keep', 'Q', 1, '', true);
+  assert.equal(keepBoundary.advance([
+    { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Q' },
+    { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' },
+    { id: '6', seq: 6, role: 'user', kind: 'text', clientMsgId: 'other-op', text: 'Next user' },
+    { id: '7', seq: 7, role: 'assistant', kind: 'text', text: 'Foreign answer' }
+  ], -1, -1, '', false), true);
+  assert.equal(keepBoundary.matchedSeq(), 2);
+  assert.equal(keepBoundary.closed, true);
+  assert.equal(keepBoundary.answer(), 'Earlier answer');
+  // Late renewal carries exact opId at seq 4 + updated foreign answer at seq 7 WITHOUT re-sending seq 6.
+  assert.equal(keepBoundary.advance([
+    { id: '4', seq: 4, role: 'user', kind: 'text', clientMsgId: 'op-keep', text: 'Q' },
+    { id: '7', seq: 7, role: 'assistant', kind: 'text', text: 'Foreign answer updated' }
+  ], -1, -1, '', false), true);
+  assert.equal(keepBoundary.matchedSeq(), 4);
+  assert.equal(keepBoundary.closed, true, 'observed boundary at seq 6 must remain closed after superseding to seq 4');
+  assert.equal(keepBoundary.answer(), '', 'foreign answer at seq 7 must never leak into turn 4..6');
+  // An in-turn reply at seq 5 (4 < 5 < 6) IS accepted while seq 7 stays excluded.
+  assert.equal(keepBoundary.advance([
+    { id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Own answer' },
+    { id: '7', seq: 7, role: 'assistant', kind: 'text', text: 'Foreign answer v3' }
+  ], -1, -1, '', false), true);
+  assert.equal(keepBoundary.answer(), 'Own answer');
+
+  // 4b. Reconciliation spanning (1, 7] that silently OMITS previously observed closing boundary seq 6
+  // (NOT explicitly withdrawn: true) MUST retain closeSeq=6 so foreign reply at seq 7 never leaks!
+  const omitBoundary = new XiaoYiReplyWindow('op-omit', 'Q', 1, '', true);
+  assert.equal(omitBoundary.advance([
+    { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Q' },
+    { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Earlier answer' },
+    { id: '6', seq: 6, role: 'user', kind: 'text', clientMsgId: 'other-op', text: 'Next user' },
+    { id: '7', seq: 7, role: 'assistant', kind: 'text', text: 'Foreign answer' }
+  ], -1, -1, '', false), true);
+  assert.equal(omitBoundary.beginReconcile(), true);
+  assert.equal(omitBoundary.advance([
+    { id: '4', seq: 4, role: 'user', kind: 'text', clientMsgId: 'op-omit', text: 'Q' },
+    { id: '7', seq: 7, role: 'assistant', kind: 'text', text: 'Foreign answer leaked?' }
+  ], 1, 7, 'h1', false), true);
+  assert.equal(omitBoundary.matchedSeq(), 4);
+  assert.equal(omitBoundary.closed, true, 'silently omitted boundary seq 6 in reconcile span (1, 7] must stay closed');
+  assert.equal(omitBoundary.answer(), '', 'foreign reply seq 7 must never leak when boundary seq 6 is silently omitted');
+  // Explicit withdrawn: true at seq 6 during reconcile DOES clear boundary seq 6.
+  assert.equal(omitBoundary.beginReconcile(), true);
+  assert.equal(omitBoundary.advance([
+    { id: '4', seq: 4, role: 'user', kind: 'text', clientMsgId: 'op-omit', text: 'Q' },
+    { id: '6', seq: 6, role: 'user', kind: 'text', clientMsgId: 'other-op', text: 'Next user', withdrawn: true },
+    { id: '7', seq: 7, role: 'assistant', kind: 'text', text: 'Reopened answer' }
+  ], 3, 7, 'h1', false), true);
+  assert.equal(omitBoundary.closed, false, 'explicit withdrawn: true at seq 6 during reconcile clears boundary');
+  assert.equal(omitBoundary.answer(), 'Reopened answer');
+
+  // 5. Downward exact-ID correction at seq 2 < provisional echoSeq 4 overrides provisional match,
+  // turns seq 4 into a closing boundary, and drops provisional reply at seq 5.
+  const downward = new XiaoYiReplyWindow('op-down', 'Q', 1, '', true);
+  assert.equal(downward.advance([
+    { id: '4', seq: 4, role: 'user', kind: 'text', text: 'Q' },
+    { id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Wrong answer to 4' }
+  ], -1, -1, '', false), true);
+  assert.equal(downward.matchedSeq(), 4);
+  assert.equal(downward.answer(), 'Wrong answer to 4');
+  assert.equal(downward.beginReconcile(), true);
+  assert.equal(downward.pollCursor(), 1, 'provisional legacy reconcile starts at baseline to discover seq < echoSeq');
+  assert.equal(downward.advance([
+    { id: '2', seq: 2, role: 'user', kind: 'text', clientMsgId: 'op-down', text: 'Q' },
+    { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'True answer to 2' },
+    { id: '4', seq: 4, role: 'user', kind: 'text', text: 'Q' },
+    { id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Wrong answer to 4' }
+  ], -1, -1, '', false), true);
+  assert.equal(downward.matchedSeq(), 2);
+  assert.equal(downward.closed, true, 'provisional seq 4 becomes closing boundary for authoritative seq 2');
+  assert.equal(downward.answer(), 'True answer to 2');
+
+  // 6. Same-page corrected foreign ID at provisional echoSeq 2 and truncated provisional reply at seq 3
+  // must NOT abort the page when authoritative exact opId appears later at seq 4 on the same page.
+  const samePage = new XiaoYiReplyWindow('op-same', 'Q', 1, '', true);
+  assert.equal(samePage.advance([
+    { id: '2', seq: 2, role: 'user', kind: 'text', text: 'Q' },
+    { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Draft provisional' }
+  ], -1, -1, '', false), true);
+  // Without an authoritative exact opId on the page, corrected foreign ID at seq 2 still fails closed atomically!
+  const beforeForeign = observeWindow(samePage);
+  assert.equal(samePage.advance([
+    { id: '2', seq: 2, role: 'user', kind: 'text', clientMsgId: 'foreign-op', text: 'Q' },
+    { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Cut…', truncated: true }
+  ], -1, -1, '', false), false);
+  assert.deepEqual(observeWindow(samePage), beforeForeign);
+  // With authoritative exact opId at seq 4 on the same page, pre-echo foreign ID and truncated reply are skipped cleanly!
+  assert.equal(samePage.beginReconcile(), true);
+  assert.equal(samePage.advance([
+    { id: '2', seq: 2, role: 'user', kind: 'text', clientMsgId: 'foreign-op', text: 'Q' },
+    { id: '3', seq: 3, role: 'assistant', kind: 'text', text: 'Cut…', truncated: true },
+    { id: '4', seq: 4, role: 'user', kind: 'text', clientMsgId: 'op-same', text: 'Q' },
+    { id: '5', seq: 5, role: 'assistant', kind: 'text', text: 'Authoritative answer' }
+  ], -1, -1, '', false), true);
+  assert.equal(samePage.matchedSeq(), 4);
+  assert.equal(samePage.closed, false);
+  assert.equal(samePage.answer(), 'Authoritative answer');
 });
 
 test('minimized: rejection atomicity on truncated item, byte overflow, and vanished/corrupted echo', () => {

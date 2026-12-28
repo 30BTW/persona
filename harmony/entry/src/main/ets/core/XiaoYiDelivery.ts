@@ -47,14 +47,30 @@ interface StoredReplyBlock {
   text: string;
 }
 
+interface SeqGroupSummary {
+  seq: number;
+  group: XiaoYiTranscriptEntry[];
+  hasUser: boolean;
+  hasOwnUser: boolean;
+  hasOwnWithdrawn: boolean;
+  hasAnyWithdrawnUser: boolean;
+  hasNonWithdrawnUser: boolean;
+  hasNonWithdrawnNonOwnUser: boolean;
+  hasLegacyPromptMatch: boolean;
+}
+
 interface ReconcileStage {
   cursor: number;
   history: string;
   legacy: boolean;
+  hasSpanCoverage: boolean;
+  echoSeq: number;
+  matchedLegacy: boolean;
   sawEcho: boolean;
   maxSeq: number;
   closed: boolean;
   closeSeq: number;
+  otherUserSeqs: Set<number>;
   replyBySeq: Map<number, StoredReplyBlock[]>;
 }
 
@@ -79,30 +95,41 @@ export class XiaoYiReplyWindow {
   private echoSeq: number = -1;
   private closeSeq: number = -1;
   private legacy: boolean;
+  private hasSpanCoverage: boolean;
+  private otherUserSeqs: Set<number> = new Set<number>();
   private replyBySeq: Map<number, StoredReplyBlock[]> = new Map<number, StoredReplyBlock[]>();
   private cachedAnswer: string = '';
   private reconcileStage: ReconcileStage | null = null;
 
-  constructor(operation: string, prompt: string, baseline: number, history: string, legacy: boolean) {
+  constructor(operation: string, prompt: string, baseline: number, history: string, legacy: boolean,
+    hasSpanCoverage: boolean = !legacy) {
     this.operation = operation;
     this.prompt = prompt.trim();
     this.baseline = baseline;
     this.cursor = baseline;
     this.history = history;
     this.legacy = legacy;
+    this.hasSpanCoverage = hasSpanCoverage;
   }
 
   /** Start a staged authoritative tail re-read from immediately before our matched owner echo. */
   beginReconcile(): boolean {
     if (!this.matched || this.echoSeq <= 0) return false;
+    // Provisional legacy matches re-read from baseline so any earlier authoritative exact-opId
+    // echo in (baseline, echoSeq) is discovered during settlement reconciliation.
+    const startCursor = this.matchedLegacy ? this.baseline : Math.max(this.baseline, this.echoSeq - 1);
     this.reconcileStage = {
-      cursor: Math.max(this.baseline, this.echoSeq - 1),
+      cursor: startCursor,
       history: this.history,
       legacy: this.legacy,
+      hasSpanCoverage: this.hasSpanCoverage,
+      echoSeq: this.echoSeq,
+      matchedLegacy: this.matchedLegacy,
       sawEcho: false,
       maxSeq: 0,
       closed: this.closed,
       closeSeq: this.closeSeq,
+      otherUserSeqs: new Set<number>(this.otherUserSeqs),
       replyBySeq: new Map<number, StoredReplyBlock[]>()
     };
     return true;
@@ -130,6 +157,25 @@ export class XiaoYiReplyWindow {
   /** True when at least one sequence line has been covered after the matched owner echo. */
   hasTailAfterEcho(): boolean {
     return this.matched && this.echoSeq > 0 && this.cursor > this.echoSeq;
+  }
+
+  private findCloseSeq(otherUserSeqs: Set<number>, echoSeq: number): number {
+    if (echoSeq <= 0) return -1;
+    let closeSeq = -1;
+    otherUserSeqs.forEach((seq: number): void => {
+      if (seq > echoSeq && (closeSeq < 0 || seq < closeSeq)) {
+        closeSeq = seq;
+      }
+    });
+    return closeSeq;
+  }
+
+  private pruneRepliesOutsideTurn(replyMap: Map<number, StoredReplyBlock[]>, echoSeq: number, closeSeq: number): void {
+    for (const existingSeq of Array.from(replyMap.keys())) {
+      if (existingSeq <= echoSeq || (closeSeq > 0 && existingSeq >= closeSeq)) {
+        replyMap.delete(existingSeq);
+      }
+    }
   }
 
   private cloneReplyMap(source: Map<number, StoredReplyBlock[]>): Map<number, StoredReplyBlock[]> {
@@ -281,16 +327,21 @@ export class XiaoYiReplyWindow {
 
     const nextHistory = history ? history : baseHistory;
     const baseLegacy = stage !== null ? stage.legacy : this.legacy;
-    const nextLegacy = (to >= 0 || from >= 0 || history !== '' || more) ? false : baseLegacy;
+    // Older hubs can paginate with `more_after: true` while omitting `history`, `from_seq`, and `to_seq`
+    // (spec/fixtures/continuity/README.md). Keep prompt-matching legacy and span-coverage support
+    // separate so `more_after` alone never drops legacy interoperability or fabricates `to_seq` support.
+    const nextLegacy = (to >= 0 || from >= 0 || history !== '') ? false : baseLegacy;
+    const baseSpanCoverage = stage !== null ? stage.hasSpanCoverage : this.hasSpanCoverage;
+    const nextSpanCoverage = baseSpanCoverage || to >= 0;
 
     const reconcileHighWater = stage !== null ? Math.max(this.cursor, stage.cursor) : this.cursor;
     if (!isReconcile) {
       if (to >= 0 && to < this.cursor) return false;
     } else {
-      // Modern reconciliation must carry explicit to_seq coverage and reach at least both the
+      // Span-capable hubs must carry explicit to_seq coverage and reach at least both the
       // previously committed cursor and the staged high-water cursor on completion.
-      if (!nextLegacy && to < 0) return false;
-      if (!more && !nextLegacy && to < reconcileHighWater) return false;
+      if (nextSpanCoverage && to < 0) return false;
+      if (!more && nextSpanCoverage && to < reconcileHighWater) return false;
     }
 
     let prevSeq = 0;
@@ -307,14 +358,17 @@ export class XiaoYiReplyWindow {
     if (more && nextCursorTarget <= expectedCursor) return false;
 
     let nextMatched = this.matched;
-    let nextMatchedLegacy = this.matchedLegacy;
-    let nextEchoSeq = this.echoSeq;
+    let nextMatchedLegacy = stage !== null ? stage.matchedLegacy : this.matchedLegacy;
+    let nextEchoSeq = stage !== null ? stage.echoSeq : this.echoSeq;
     let nextClosed = stage !== null ? stage.closed : this.closed;
     let nextCloseSeq = stage !== null ? stage.closeSeq : this.closeSeq;
     let nextSawEcho = stage !== null ? stage.sawEcho : false;
+    const nextOtherUserSeqs = new Set<number>(stage !== null ? stage.otherUserSeqs : this.otherUserSeqs);
     const nextReplyBySeq = this.cloneReplyMap(stage !== null ? stage.replyBySeq : this.replyBySeq);
     const seenSeqs = new Set<number>();
 
+    const summaries: SeqGroupSummary[] = [];
+    let firstPageOwnSeq = -1;
     let i = 0;
     while (i < items.length) {
       const seq = items[i].seq;
@@ -324,7 +378,6 @@ export class XiaoYiReplyWindow {
 
       if (seq > this.baseline) {
         const group = this.resolveSeqGroup(items, i, j);
-        const inSpan = from >= 0 ? (seq > from && (to < 0 || seq <= to)) : (seq > expectedCursor);
 
         let hasUser = false;
         let hasOwnUser = false;
@@ -353,43 +406,83 @@ export class XiaoYiReplyWindow {
         }
 
         if (hasOwnWithdrawn) return false;
-
-        if (!nextMatched) {
-          if (hasUser && hasNonWithdrawnUser) {
-            const matchedNow = hasOwnUser || (nextLegacy && hasLegacyPromptMatch);
-            if (matchedNow) {
-              nextMatched = true;
-              nextMatchedLegacy = !hasOwnUser;
-              nextEchoSeq = seq;
-              nextReplyBySeq.clear();
-            }
-          }
-        } else if (seq < nextEchoSeq) {
-          // Pre-echo lines belong to an earlier turn and must never leak into this reply.
-        } else if (seq === nextEchoSeq) {
-          if (!hasUser || hasAnyWithdrawnUser || !hasNonWithdrawnUser) return false;
-          const stillOwn = hasOwnUser || (nextMatchedLegacy && hasLegacyPromptMatch);
-          if (!stillOwn) return false;
-          nextSawEcho = true;
-        } else if (hasUser) {
-          nextReplyBySeq.delete(seq);
-          if (hasNonWithdrawnNonOwnUser) {
-            nextClosed = true;
-            if (nextCloseSeq < 0 || seq < nextCloseSeq) {
-              nextCloseSeq = seq;
-            }
-            for (const existingSeq of Array.from(nextReplyBySeq.keys())) {
-              if (existingSeq >= nextCloseSeq) {
-                nextReplyBySeq.delete(existingSeq);
-              }
-            }
-          }
-        } else if (!nextClosed || seq < nextCloseSeq) {
-          if (!this.mergeAssistantGroup(nextReplyBySeq, seq, group, inSpan, !isReconcile || !more)) return false;
+        if (hasOwnUser && hasNonWithdrawnUser && firstPageOwnSeq < 0) {
+          firstPageOwnSeq = seq;
         }
+        summaries.push({
+          seq: seq,
+          group: group,
+          hasUser: hasUser,
+          hasOwnUser: hasOwnUser,
+          hasOwnWithdrawn: hasOwnWithdrawn,
+          hasAnyWithdrawnUser: hasAnyWithdrawnUser,
+          hasNonWithdrawnUser: hasNonWithdrawnUser,
+          hasNonWithdrawnNonOwnUser: hasNonWithdrawnNonOwnUser,
+          hasLegacyPromptMatch: hasLegacyPromptMatch
+        });
       }
 
       i = j;
+    }
+
+    // Track observed non-withdrawn non-own user boundaries across pages so moving echoSeq
+    // upward or downward always recomputes closeSeq accurately without losing later boundaries.
+    // Never delete a previously observed closing user boundary merely because a reconcile span
+    // silently omits it; only clear it on own-echo promotion or explicit withdrawn: true.
+    for (let s = 0; s < summaries.length; s++) {
+      const summary = summaries[s];
+      if (summary.hasNonWithdrawnNonOwnUser) {
+        nextOtherUserSeqs.add(summary.seq);
+      } else if (summary.hasOwnUser || (isReconcile && summary.hasUser && summary.hasAnyWithdrawnUser)) {
+        nextOtherUserSeqs.delete(summary.seq);
+      }
+    }
+
+    // If an authoritative exact clientMsgId echo appears anywhere on this page while unmatched
+    // or provisionally matched by legacy prompt text, switch ownership before checking any
+    // provisional lines so a corrected foreign ID or truncated provisional reply cannot abort
+    // the page and downward seq < echoSeq corrections supersede cleanly.
+    if (firstPageOwnSeq > 0 && (!nextMatched || nextMatchedLegacy)) {
+      nextMatched = true;
+      nextMatchedLegacy = false;
+      nextEchoSeq = firstPageOwnSeq;
+      nextSawEcho = true;
+      nextCloseSeq = this.findCloseSeq(nextOtherUserSeqs, nextEchoSeq);
+      nextClosed = nextCloseSeq > 0;
+      this.pruneRepliesOutsideTurn(nextReplyBySeq, nextEchoSeq, nextCloseSeq);
+    } else if (nextMatched) {
+      nextCloseSeq = this.findCloseSeq(nextOtherUserSeqs, nextEchoSeq);
+      nextClosed = nextCloseSeq > 0;
+      this.pruneRepliesOutsideTurn(nextReplyBySeq, nextEchoSeq, nextCloseSeq);
+    }
+
+    for (let s = 0; s < summaries.length; s++) {
+      const summary = summaries[s];
+      const seq = summary.seq;
+      const inSpan = from >= 0 ? (seq > from && (to < 0 || seq <= to)) : (seq > expectedCursor);
+
+      if (!nextMatched) {
+        if (summary.hasUser && summary.hasNonWithdrawnUser && nextLegacy && summary.hasLegacyPromptMatch) {
+          nextMatched = true;
+          nextMatchedLegacy = true;
+          nextEchoSeq = seq;
+          nextReplyBySeq.clear();
+          nextCloseSeq = this.findCloseSeq(nextOtherUserSeqs, nextEchoSeq);
+          nextClosed = nextCloseSeq > 0;
+        }
+      } else if (seq < nextEchoSeq) {
+        // Pre-echo lines belong to an earlier turn and must never leak into this reply.
+      } else if (seq === nextEchoSeq) {
+        if (!summary.hasUser || summary.hasAnyWithdrawnUser || !summary.hasNonWithdrawnUser) return false;
+        const stillOwn = summary.hasOwnUser || (nextMatchedLegacy && summary.hasLegacyPromptMatch);
+        if (!stillOwn) return false;
+        if (summary.hasOwnUser) nextMatchedLegacy = false;
+        nextSawEcho = true;
+      } else if (summary.hasUser) {
+        nextReplyBySeq.delete(seq);
+      } else if (!nextClosed || seq < nextCloseSeq) {
+        if (!this.mergeAssistantGroup(nextReplyBySeq, seq, summary.group, inSpan, !isReconcile || !more)) return false;
+      }
     }
 
     // When the server attests an authoritative (from, to] span, prune superseded seqs that
@@ -413,26 +506,34 @@ export class XiaoYiReplyWindow {
           cursor: nextCursorTarget,
           history: nextHistory,
           legacy: nextLegacy,
+          hasSpanCoverage: nextSpanCoverage,
+          echoSeq: nextEchoSeq,
+          matchedLegacy: nextMatchedLegacy,
           sawEcho: nextSawEcho,
           maxSeq: nextMaxSeq,
           closed: nextClosed,
           closeSeq: nextCloseSeq,
+          otherUserSeqs: nextOtherUserSeqs,
           replyBySeq: nextReplyBySeq
         };
         return true;
       }
-      // Final reconciliation completeness check: both modern and legacy must positively attest our echo,
-      // and legacy mode (without to_seq) must cover at least up to the committed and staged high-water mark.
+      // Final reconciliation completeness check: every hub must positively attest our echo, and
+      // to-less hubs without span coverage must cover at least up to the committed and staged high-water mark.
       if (!nextSawEcho) return false;
-      const legacyHighWater = Math.max(reconcileHighWater, stage !== null ? stage.maxSeq : 0);
-      if (nextLegacy && nextMaxSeq < legacyHighWater) return false;
+      const toLessHighWater = Math.max(reconcileHighWater, stage !== null ? stage.maxSeq : 0);
+      if (!nextSpanCoverage && nextMaxSeq < toLessHighWater) return false;
       const finalAnswer = this.buildBoundedAnswer(nextReplyBySeq);
       if (finalAnswer === null) return false;
 
       this.history = nextHistory;
       this.legacy = nextLegacy;
+      this.hasSpanCoverage = nextSpanCoverage;
+      this.matchedLegacy = nextMatchedLegacy;
+      this.echoSeq = nextEchoSeq;
       this.closed = nextClosed;
       this.closeSeq = nextCloseSeq;
+      this.otherUserSeqs = nextOtherUserSeqs;
       this.replyBySeq = nextReplyBySeq;
       this.cachedAnswer = finalAnswer;
       this.cursor = Math.max(reconcileHighWater, nextCursorTarget);
@@ -445,11 +546,13 @@ export class XiaoYiReplyWindow {
 
     this.history = nextHistory;
     this.legacy = nextLegacy;
+    this.hasSpanCoverage = nextSpanCoverage;
     this.matched = nextMatched;
     this.matchedLegacy = nextMatchedLegacy;
     this.echoSeq = nextEchoSeq;
     this.closed = nextClosed;
     this.closeSeq = nextCloseSeq;
+    this.otherUserSeqs = nextOtherUserSeqs;
     this.replyBySeq = nextReplyBySeq;
     this.cachedAnswer = nextMatched ? nextAnswer : '';
     this.cursor = Math.max(this.cursor, nextCursorTarget);
