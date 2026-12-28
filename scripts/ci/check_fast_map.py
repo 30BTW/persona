@@ -380,6 +380,10 @@ TABLE = (
         (("schema/wire/*", "spec/fixtures/*", "scripts/gen/extension_schema.py", "scripts/gen/wiregen/*",
           "scripts/test/test_extension_schema.py"), ("scripts/test/test_wire_schema.py",)),
     ),
+    # The U1 outbound preview contract fixtures: the stdlib validator reads schema.json and cases.json.
+    (
+        (("spec/fixtures/outbound-preview/*",), ("scripts/test/test_outbound_preview_u1_fixtures.py",)),
+    ),
     # test_todo_fixtures.py holds the to-do page and window fixtures to their READMEs' rules; it also reads the view
     # schema, the todo-view line keys, the agent names and the row fields of the hub's Todo and listedTodo, and imports
     # the wire and extension schema tests.
