@@ -41,7 +41,7 @@ func (a *app) remember(r *ext.UIRequest, now time.Time) error {
 	return a.update(now, func(s *state) { s.Zone = r.TZ })
 }
 
-// lowDistraction reads the ln-mode cache. It runs before app.mu is taken, because the hub request can
+// lowDistraction reads the push grading cache. It runs before app.mu is taken, because the hub request can
 // take seconds. The clock here only ages that cache; every state decision reads the clock under app.mu.
 func (a *app) lowDistraction(ctx context.Context) *bool {
 	return a.hub.lowDistraction(ctx, a.now())

@@ -79,7 +79,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = String(url);
     if (init?.method && init.method !== "GET") writes.push(path);
-    const body = path.includes("/push/ln-mode") ? { enabled: false } : path.includes("/feed") ? { items: feed, plans: { [plan.id]: plan }, task_cards: [{ id: `plan:${plan.id}:0`, plan_id: plan.id, index: 0, todo_id: todo.id, at, updated_at: at, state: "accepted" }], ...(trayRunning === undefined ? {} : { tray: { epoch: "e1", rev: ++trayRev, as_of: 0, entries: { running: { n: trayRunning }, ...(trayFinished ? { finished: trayFinished } : {}) } } }) } : path.includes("/todos") ? { todos: [todo, ...moreTodos] } : path.includes("/sessions") ? { sessions: [{ machine_id: "demo", session_id: "worker", title: "Demo agent", state: "working", status: "working", updated_at: at }, ...moreSessions] } : path.includes("/interactions") ? { interactions: moreInteractions } : /\/assistant(\?|$)/.test(path) && mainChat ? { machine_id: "demo", main: mainChat, conversations: moreConversations, ...assistantExtra } : {};
+    const body = path.includes("/push/grading") ? { enabled: false } : path.includes("/feed") ? { items: feed, plans: { [plan.id]: plan }, task_cards: [{ id: `plan:${plan.id}:0`, plan_id: plan.id, index: 0, todo_id: todo.id, at, updated_at: at, state: "accepted" }], ...(trayRunning === undefined ? {} : { tray: { epoch: "e1", rev: ++trayRev, as_of: 0, entries: { running: { n: trayRunning }, ...(trayFinished ? { finished: trayFinished } : {}) } } }) } : path.includes("/todos") ? { todos: [todo, ...moreTodos] } : path.includes("/sessions") ? { sessions: [{ machine_id: "demo", session_id: "worker", title: "Demo agent", state: "working", status: "working", updated_at: at }, ...moreSessions] } : path.includes("/interactions") ? { interactions: moreInteractions } : /\/assistant(\?|$)/.test(path) && mainChat ? { machine_id: "demo", main: mainChat, conversations: moreConversations, ...assistantExtra } : {};
     return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
   }));
   await act(async () => {
@@ -2692,7 +2692,7 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(entry("needs").textContent).toBe(`${label.needs}1`);
     // Held pushes stay out of the primary main chat composer bar (surfaced in secondary views instead).
     expect(host.querySelector("[data-held-pushes-entry]")).toBeNull();
-    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/push/intercepts") || String(url).includes("/push/ln-mode"))).toBe(false);
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/push/intercepts") || String(url).includes("/push/grading"))).toBe(false);
     act(() => entry("needs").click());
     expect(host.querySelector('[data-needs-row="agent:demo/by-hand-perm"]')).toBeNull();
     await openRows("task:tray-task");

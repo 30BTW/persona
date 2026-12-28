@@ -3950,7 +3950,7 @@ group's. With one installed manager, or a hub without a roster, nothing below sh
   An older hub answers yes and keeps nothing: the list read after it still says shown, the switch goes back and a toast says to
   update the hub. While the hub marks it `hidden` its row in the list carries a Hidden chip. Tests `ManagersModelTests`.
 - **Push grading** (#8157): the last section of Settings › Notifications, after this device's own rows, is the hub's
-  push grading switch (`APIClient.pushLnMode` / `setPushLnMode`, `GET` / `PUT /api/v1/push/ln-mode`, the legacy wire route); its footer says it holds
+  push grading switch (`APIClient.pushLnMode` / `setPushLnMode`, `GET` / `PUT /api/v1/push/grading`; `/api/v1/push/ln-mode` remains a legacy alias); its footer says it holds
   for every device, that it is on by default, and what still notifies (the web's words). The hub turns it on unless the owner
   saved off (#22449), so the page never makes a value up (`LowDistractionModel`): no section until the hub answers, none on a
   hub without the route or with no answer, and then the hub's on or off; a change shows at once, and a refusal puts it back and

@@ -69,7 +69,7 @@ data class PushGradingSettingsUiState(
 }
 
 /**
- * Coordinates hub push grading (`/api/v1/push/ln-mode`), held pushes (`/api/v1/push/intercepts`),
+ * Coordinates hub push grading (`/api/v1/push/grading`), held pushes (`/api/v1/push/intercepts`),
  * per-manager attention mode (`/api/v1/assistant/attention`), and urgent-call computer ringing
  * (`/api/v1/assistant/urgent-call`).
  *

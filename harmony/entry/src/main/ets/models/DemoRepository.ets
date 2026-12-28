@@ -5083,7 +5083,7 @@ export class DemoRepository extends HubRepository {
   }
 
   private pushRoute(parts: string[], method: string, body: DemoRecord): DemoRecord {
-    if (parts.length === 2 && parts[1] === 'ln-mode') {
+    if (parts.length === 2 && (parts[1] === 'grading' || parts[1] === 'ln-mode')) {
       if (method === 'GET') return demoRecord(['enabled'], [this.lnModeEnabled]);
       if (method === 'PUT') {
         if (typeof body['enabled'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');

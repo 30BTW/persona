@@ -132,7 +132,7 @@ func (h *hubClient) notify(ctx context.Context, n notice) (delivery, error) {
 	return d, err
 }
 
-// lowDistraction returns the cached ln-mode value and refreshes it after three minutes. Callers must not
+// lowDistraction returns the cached push grading value and refreshes it after three minutes. Callers must not
 // hold app.mu. A caller that arrives during a refresh sees unknown at once instead of waiting for it.
 func (h *hubClient) lowDistraction(ctx context.Context, now time.Time) *bool {
 	if !h.can() {
@@ -151,7 +151,7 @@ func (h *hubClient) lowDistraction(ctx context.Context, now time.Time) *bool {
 		Enabled *bool `json:"enabled"`
 	}
 	var ln *bool
-	if h.call(ctx, http.MethodGet, "/api/v1/push/ln-mode", nil, &out) == nil {
+	if h.call(ctx, http.MethodGet, "/api/v1/push/grading", nil, &out) == nil {
 		ln = out.Enabled
 	}
 	h.lnMu.Lock()

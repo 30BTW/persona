@@ -442,7 +442,7 @@ class HttpTasksApi internal constructor(
     }
 
     override suspend fun lnMode(): LnModeResponse =
-        JsonCodec.decodeFromJsonElement<LnModeResponse>(call(path("push", "ln-mode")))
+        JsonCodec.decodeFromJsonElement<LnModeResponse>(call(path("push", "grading")))
 
     override suspend fun pushIntercepts(): PushInterceptsResponse {
         val rows = call(path("push", "intercepts"))["intercepts"]?.jsonArray?.mapNotNull {
