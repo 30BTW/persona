@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/hub/push/app"
 )
 
@@ -341,4 +343,208 @@ func TestDeviceSavesFlushSkipsStaleSnapshotAndDrainsNewerGeneration(t *testing.T
 	if leaked := saves.WaiterCount(); leaked != 0 {
 		t.Fatalf("waiters leaked: %d", leaked)
 	}
+}
+
+func TestDeviceSavesCanceledCallerDoesNotPoisonCoalescedWrite(t *testing.T) {
+	t.Run("older_canceled_caller_flushing_newer_generation", func(t *testing.T) {
+		var saves app.DeviceSaves[string]
+		var gate app.WriteGate
+
+		t1 := saves.Enqueue("dev1", "v1")
+		t2 := saves.Enqueue("dev1", "v2")
+
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		var persisted []string
+		persist := func(ctx context.Context, v string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			persisted = append(persisted, v)
+			return nil
+		}
+
+		if err := saves.Flush(canceledCtx, gate, t1, nil, persist); err != nil {
+			t.Fatalf("t1 flush error = %v, want nil", err)
+		}
+		if err := saves.Flush(context.Background(), gate, t2, nil, persist); err != nil {
+			t.Fatalf("t2 flush error = %v, want nil", err)
+		}
+		if !slices.Equal(persisted, []string{"v2"}) {
+			t.Fatalf("persisted = %v, want [v2]", persisted)
+		}
+		if leaked := saves.WaiterCount(); leaked != 0 {
+			t.Fatalf("waiters leaked: %d", leaked)
+		}
+	})
+
+	t.Run("newer_canceled_caller_flushing_with_live_older_waiter", func(t *testing.T) {
+		var saves app.DeviceSaves[string]
+		var gate app.WriteGate
+
+		t1 := saves.Enqueue("dev1", "v1")
+		t2 := saves.Enqueue("dev1", "v2")
+
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		var persisted []string
+		persist := func(ctx context.Context, v string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			persisted = append(persisted, v)
+			return nil
+		}
+
+		if err := saves.Flush(canceledCtx, gate, t2, nil, persist); err != nil {
+			t.Fatalf("t2 flush error = %v, want nil", err)
+		}
+		if err := saves.Flush(context.Background(), gate, t1, nil, persist); err != nil {
+			t.Fatalf("t1 flush error = %v, want nil", err)
+		}
+		if !slices.Equal(persisted, []string{"v2"}) {
+			t.Fatalf("persisted = %v, want [v2]", persisted)
+		}
+		if leaked := saves.WaiterCount(); leaked != 0 {
+			t.Fatalf("waiters leaked: %d", leaked)
+		}
+	})
+
+	t.Run("stale_continue_does_not_leak_canceled_ctx_to_newer_generation", func(t *testing.T) {
+		var saves app.DeviceSaves[string]
+		var gate app.WriteGate
+
+		t1 := saves.Enqueue("dev1", "stale-v1")
+		var t2 app.SaveTicket
+		enqueuedSecond := false
+
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		var persisted []string
+		persist := func(ctx context.Context, v string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			persisted = append(persisted, v)
+			return nil
+		}
+		isStale := func(v string) bool {
+			if v == "stale-v1" {
+				if !enqueuedSecond {
+					enqueuedSecond = true
+					t2 = saves.Enqueue("dev1", "fresh-v2")
+				}
+				return true
+			}
+			return false
+		}
+
+		if err := saves.Flush(canceledCtx, gate, t1, isStale, persist); err != nil {
+			t.Fatalf("t1 flush error = %v, want nil", err)
+		}
+		if err := saves.Flush(context.Background(), gate, t2, isStale, persist); err != nil {
+			t.Fatalf("t2 flush error = %v, want nil", err)
+		}
+		if !slices.Equal(persisted, []string{"fresh-v2"}) {
+			t.Fatalf("persisted = %v, want [fresh-v2]", persisted)
+		}
+		if leaked := saves.WaiterCount(); leaked != 0 {
+			t.Fatalf("waiters leaked: %d", leaked)
+		}
+	})
+
+	t.Run("sole_canceled_caller_still_observes_own_cancellation", func(t *testing.T) {
+		var saves app.DeviceSaves[string]
+		var gate app.WriteGate
+
+		t1 := saves.Enqueue("dev1", "solo")
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		err := saves.Flush(canceledCtx, gate, t1, nil, func(ctx context.Context, _ string) error {
+			return ctx.Err()
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("sole canceled flush error = %v, want context.Canceled", err)
+		}
+		if leaked := saves.WaiterCount(); leaked != 0 {
+			t.Fatalf("waiters leaked: %d", leaked)
+		}
+	})
+}
+
+func TestDeviceSavesCoalescingContextProperties(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		var saves app.DeviceSaves[int]
+		var gate app.WriteGate
+
+		n := rapid.IntRange(1, 6).Draw(rt, "callers")
+		type callerSpec struct {
+			gen      int
+			canceled bool
+			ticket   app.SaveTicket
+		}
+		specs := make([]callerSpec, n)
+		for i := range n {
+			canceled := rapid.Bool().Draw(rt, "canceled")
+			specs[i] = callerSpec{
+				gen:      i + 1,
+				canceled: canceled,
+				ticket:   saves.Enqueue("dev1", i+1),
+			}
+		}
+
+		order := make([]int, n)
+		for i := range n {
+			order[i] = i
+		}
+		for i := n - 1; i > 0; i-- {
+			j := rapid.IntRange(0, i).Draw(rt, "swap")
+			order[i], order[j] = order[j], order[i]
+		}
+
+		var persisted []int
+		persist := func(ctx context.Context, v int) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			persisted = append(persisted, v)
+			return nil
+		}
+
+		errs := make([]error, n)
+		for _, idx := range order {
+			ctx := context.Background()
+			if specs[idx].canceled {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			errs[idx] = saves.Flush(ctx, gate, specs[idx].ticket, nil, persist)
+		}
+
+		if n == 1 && specs[0].canceled {
+			if !errors.Is(errs[0], context.Canceled) {
+				rt.Fatalf("sole canceled caller got %v, want context.Canceled", errs[0])
+			}
+			if len(persisted) != 0 {
+				rt.Fatalf("sole canceled caller unexpectedly persisted %v", persisted)
+			}
+		} else {
+			if !slices.Equal(persisted, []int{n}) {
+				rt.Fatalf("coalesced batch persisted %v, want [%d]", persisted, n)
+			}
+			for i, err := range errs {
+				if err != nil {
+					rt.Fatalf("caller %d (canceled=%t) error = %v, want nil", i, specs[i].canceled, err)
+				}
+			}
+		}
+		if leaked := saves.WaiterCount(); leaked != 0 {
+			rt.Fatalf("waiters leaked: %d", leaked)
+		}
+	})
 }

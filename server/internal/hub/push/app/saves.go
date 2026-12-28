@@ -271,6 +271,13 @@ func (s *DeviceSaves[T]) Flush(
 		s.mu.Lock()
 		_, stillPresent := s.latest[ticket.device]
 		genCurrent := stillPresent && s.gen[ticket.device] == gen
+		hasOtherWaiter := false
+		for _, w := range s.waiters[ticket.device] {
+			if !w.done && w != ticket.waiter && w.wantGen <= gen {
+				hasOtherWaiter = true
+				break
+			}
+		}
 		s.mu.Unlock()
 		if !genCurrent {
 			release()
@@ -280,6 +287,7 @@ func (s *DeviceSaves[T]) Flush(
 				s.mu.Unlock()
 				return err
 			}
+			first = false
 			continue
 		}
 		if isStale != nil && isStale(v) {
@@ -304,11 +312,20 @@ func (s *DeviceSaves[T]) Flush(
 				return err
 			}
 			s.mu.Unlock()
+			first = false
 			continue
 		}
+		// Only bind persist to the caller's context on its first attempt for its
+		// own uncoalesced generation; when draining a newer or shared generation
+		// on behalf of other waiters, detach cancellation so one canceled caller
+		// cannot fail and drop another caller's live write.
 		baseCtx := context.Background()
-		if first && ctx != nil {
-			baseCtx = ctx
+		if ctx != nil {
+			if first && !hasOtherWaiter && (ticket.waiter == nil || gen == ticket.waiter.wantGen) {
+				baseCtx = ctx
+			} else {
+				baseCtx = context.WithoutCancel(ctx)
+			}
 		}
 		first = false
 		err := persist(baseCtx, v)
