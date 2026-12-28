@@ -1221,15 +1221,20 @@
       "path_tokens": [],
       "external_refs": []
     },
+    "server/internal/hub/hub_tlscert_history_property_test.go": {
+      "reason": "Certificate history property test keeps a pre-rename host name to prove renewed certificates still cover it.",
+      "tokens": [
+        "unit.jarvis.invalid"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
     "server/internal/compat/legacy.go": {
       "reason": "Dedicated adapter for a versioned runtime, protocol or persisted identity.",
       "tokens": [
-        "--jarvis-assistant",
-        "--jarvis-health",
         "-jarvis-assistant",
         ".jarvis",
         ".jarvis-update.lock",
-        ".jarvis.invalid",
         "JARVIS_",
         "Jarvis",
         "JarvisActivityAttributes",
