@@ -474,7 +474,9 @@ export class UrgentCallCenter {
         timeoutMs: info.context_packet?.fallback_after_ms ?? DEFAULT_REALTIME_FALLBACK_MS,
         requestRealtime: (mid: string, sid: string, outbound: OutboundVoiceStartRequest): void => {
           startRealtime(mid, sid, outbound, (seconds: number, transcript: string): void => {
-            if (epoch === this.callEpoch && this.activeCall && this.activeCall.id === callId) {
+            if (epoch === this.callEpoch && this.endingEpoch !== epoch && this.activeCall && this.activeCall.id === callId) {
+              this.endingEpoch = epoch;
+              nativeVoipCall.reportCallStateChange(callId, 'disconnected').catch(() => {});
               this.reportCallState(model, callId, 'ended', seconds, '', transcript).catch(() => {});
               this.resetCallState();
             }
@@ -681,40 +683,51 @@ export class UrgentCallCenter {
     }
     this.stopDictation();
     const callId = this.activeCall?.id || 'urgent';
+    const epoch = this.callEpoch;
     const locale = this.ownerModel?.language === 'default' || !this.ownerModel?.language
       ? i18n.getSystemLanguage()
       : this.ownerModel.language;
+    let run: NativeDictation | undefined = undefined;
+    const isCurrentRun = (): boolean => run !== undefined && this.dictation === run && epoch === this.callEpoch;
     const listener: DictationListener = {
       listening: (): void => {
+        if (!isCurrentRun()) return;
         this.listeningSpeech = true;
         this.tapOnly = false;
       },
       preview: (text: string): void => {
+        if (!isCurrentRun()) return;
         this.speechPreview = text;
       },
       completed: (text: string): void => {
+        if (!isCurrentRun()) return;
         this.listeningSpeech = false;
         this.speechPreview = '';
         this.dictation = undefined;
         void this.submitSpokenOrTyped(text);
       },
       failed: (_key: string): void => {
+        if (!isCurrentRun()) return;
         this.listeningSpeech = false;
         this.speechPreview = '';
         this.dictation = undefined;
         this.tapOnly = true;
       },
       cancelled: (): void => {
+        if (!isCurrentRun()) return;
         this.listeningSpeech = false;
         this.speechPreview = '';
         this.dictation = undefined;
       }
     };
-    const run = new NativeDictation(listener, 'urgent:' + callId);
+    run = new NativeDictation(listener, 'urgent:' + callId);
     this.dictation = run;
     this.listeningSpeech = true;
     run.start(context, locale).catch(() => {
+      if (!isCurrentRun()) return;
       this.listeningSpeech = false;
+      this.speechPreview = '';
+      this.dictation = undefined;
       this.tapOnly = true;
     });
   }

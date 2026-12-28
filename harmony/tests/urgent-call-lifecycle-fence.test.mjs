@@ -5,15 +5,31 @@ import test from 'node:test';
 import { resolveArkTSImport } from './support/arkts-import.mjs';
 
 globalThis.__uccSpoken = [];
+globalThis.__uccVoipStates = [];
+globalThis.__uccDictations = [];
+globalThis.__uccDictationStartImpl = null;
 
 const stubs = new Map([
   ['@kit.AbilityKit', 'export const common = {};'],
   ['@kit.LocalizationKit', 'export const i18n = { getSystemLanguage: () => "en-US" };'],
   ['../design/Strings', 'export const tr = (k) => k;'],
   ['../platform/HubTransport', 'export class HttpFailure extends Error { constructor(status = 0, code = "failed") { super(code); this.status = status; this.code = code; } }'],
-  ['../platform/NativeDictation', 'export class NativeDictation { start() { return Promise.resolve(); } finish() {} cancel() {} }'],
+  ['../platform/NativeDictation', `export class NativeDictation {
+    constructor(listener, tag) {
+      this.listener = listener;
+      this.tag = tag;
+      this.cancelled = false;
+      globalThis.__uccDictations.push(this);
+    }
+    start(ctx, locale) {
+      if (globalThis.__uccDictationStartImpl) return globalThis.__uccDictationStartImpl(this, ctx, locale);
+      return Promise.resolve();
+    }
+    finish() {}
+    cancel() { this.cancelled = true; }
+  }`],
   ['../platform/NativeReadAloud', 'export const nativeReadAloud = { speak: async (_ctx, text) => { globalThis.__uccSpoken.push(text); }, stop: async () => {} };'],
-  ['../platform/NativeVoipCall', 'export const nativeVoipCall = { setCallbacks() {}, reportIncomingCall: async () => ({ systemCallUiShown: false }), reportCallStateChange: async () => {}, reportAudioEvent: async () => {} };'],
+  ['../platform/NativeVoipCall', 'export const nativeVoipCall = { setCallbacks() {}, reportIncomingCall: async () => ({ systemCallUiShown: false }), reportCallStateChange: async (id, state) => { globalThis.__uccVoipStates.push({ id, state }); }, reportAudioEvent: async () => {} };'],
   ['./ClientModel', 'export class ClientModel {}']
 ]);
 
@@ -213,4 +229,113 @@ test('stale refreshLiveCalls resolving after a newer refresh does not restore en
   releaseGet1();
   await stale;
   assert.deepEqual(center.liveCalls, [], 'stale refreshLiveCalls must not restore ended calls');
+});
+
+test('realtime outbound call onEnded disconnects nativeVoipCall instead of leaking active VoIP/AVSession', async (t) => {
+  globalThis.__uccVoipStates.length = 0;
+  const center = new UrgentCallCenter();
+  t.after(() => {
+    center.clearTimers();
+  });
+
+  const info = makeCallInfo('call-rt', 'Realtime Urgent Call');
+  const postedStates = [];
+  const model = makeModel(async (path, method, body) => {
+    if (method === 'POST' && path.endsWith('/call-rt/state')) {
+      postedStates.push(body?.state);
+      return { ...info, state: body?.state || 'ended' };
+    }
+    return {};
+  });
+
+  let capturedOnEnded = null;
+  center.bind(model, {}, undefined, undefined, (_mid, _sid, outbound, onEnded) => {
+    capturedOnEnded = onEnded;
+    outbound.onOutcome('ready');
+  });
+
+  await center.ringIncoming(model, 'call-rt', info);
+  await center.answerCall();
+  assert.equal(center.callMode, 'realtime');
+  assert.ok(capturedOnEnded, 'realtime handler must receive onEnded callback');
+
+  // Realtime voice call finishes.
+  capturedOnEnded(14, 'Approved by voice');
+  await Promise.resolve();
+
+  assert.equal(center.phase, 'idle');
+  assert.ok(
+    globalThis.__uccVoipStates.some((e) => e.id === 'call-rt' && e.state === 'disconnected'),
+    'realtime onEnded must disconnect nativeVoipCall so system call UI and voice_call AVSession do not stay stuck active'
+  );
+  assert.ok(postedStates.includes('ended'));
+});
+
+test('stale NativeDictation rejection or late completion after mute/restart does not disable active dictation or leak speech into new call', async (t) => {
+  globalThis.__uccDictations.length = 0;
+  let rejectRun1;
+  let startCount = 0;
+  globalThis.__uccDictationStartImpl = () => {
+    startCount++;
+    if (startCount === 1) {
+      return new Promise((_resolve, reject) => { rejectRun1 = reject; });
+    }
+    return Promise.resolve();
+  };
+  t.after(() => {
+    globalThis.__uccDictationStartImpl = null;
+  });
+
+  const center = new UrgentCallCenter();
+  t.after(() => {
+    center.clearTimers();
+  });
+
+  const forwarded = [];
+  const model = makeModel(async (path, method, body) => {
+    if (method === 'POST' && path.endsWith('/messages')) {
+      forwarded.push({ path, text: body?.text });
+    }
+    return {};
+  });
+
+  center.bind(model, {});
+  await center.ringIncoming(model, 'call-a', makeCallInfo('call-a', 'Call A'));
+  await center.answerCall();
+
+  // Start dictation turn 1, then mute (cancels run 1) and unmute + start turn 2 before run 1's start() rejects.
+  center.startListeningTurn();
+  assert.equal(globalThis.__uccDictations.length, 1);
+  const run1 = globalThis.__uccDictations[0];
+
+  center.setMuted(true);
+  center.setMuted(false);
+  center.startListeningTurn();
+  assert.equal(globalThis.__uccDictations.length, 2);
+  assert.equal(center.listeningSpeech, true);
+  assert.equal(center.tapOnly, false);
+
+  // Stale run1 rejects late — must NOT clobber turn 2's listeningSpeech or force tapOnly=true.
+  rejectRun1(new Error('cancelled_capturer'));
+  await Promise.resolve();
+  await Promise.resolve();
+
+  assert.equal(center.listeningSpeech, true, 'stale dictation start rejection must not clear listeningSpeech of the active run');
+  assert.equal(center.tapOnly, false, 'stale dictation start rejection must not force tapOnly=true on the active run');
+
+  // Switch to Call B; a late completed() callback from Call A's run1 must NOT submit speech into Call B.
+  await center.hangUp();
+  const callB = { ...makeCallInfo('call-b', 'Call B'), conversation_id: 'conv-b' };
+  await center.ringIncoming(model, 'call-b', callB);
+  await center.answerCall();
+
+  run1.listener.completed('approve production deploy');
+  await Promise.resolve();
+  await Promise.resolve();
+
+  assert.deepEqual(
+    forwarded,
+    [],
+    'stale dictation completion from Call A must not submit text into Call B'
+  );
 });
