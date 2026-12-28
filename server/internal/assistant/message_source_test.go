@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -155,8 +156,7 @@ func TestMessageSourcesUserEntryAndFilters(t *testing.T) {
 	if _, exists := params["message_source"]; exists {
 		t.Fatal("user API preserved a forged internal source param")
 	}
-	protected := params["text"].(string)
-	if _, ok := extensionMessage(proto.Item{Role: "user", Kind: proto.KindText, Text: protected}); !ok {
+	if _, ok := conversationhistory.Message(proto.Item{Role: "user", Kind: proto.KindText, Text: params["text"].(string)}); !ok {
 		t.Fatal("a user-pasted metadata block was hidden from user-message navigation")
 	}
 	for _, it := range []proto.Item{
@@ -164,7 +164,7 @@ func TestMessageSourcesUserEntryAndFilters(t *testing.T) {
 		{Role: "user", Kind: proto.KindText, Text: "Read the result.", Source: source},
 		{Role: "user", Kind: proto.KindText, Text: "Read the result.", Source: &proto.MessageSource{Kind: "future"}},
 	} {
-		if _, ok := extensionMessage(it); ok {
+		if _, ok := conversationhistory.Message(it); ok {
 			t.Fatal("an automated source appeared as user-message navigation")
 		}
 	}

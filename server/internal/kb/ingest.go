@@ -33,8 +33,9 @@ type messageReceipts struct {
 }
 
 type messageReceiptLine struct {
-	Hash string `json:"hash"`
-	Mine bool   `json:"mine"`
+	Hash       string                  `json:"hash"`
+	Mine       bool                    `json:"mine"`
+	AuthorType kbwire.SourceAuthorType `json:"author_type,omitempty"`
 }
 
 type messageReceiptEntries struct {

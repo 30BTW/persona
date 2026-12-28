@@ -8008,6 +8008,11 @@ type ConnectorArchiveMessage struct {
 	// ignore_bot_senders).
 	SenderType ConnectorArchiveSenderType `json:"sender_type,omitempty"`
 	Mine       bool                       `json:"mine,omitempty"`
+	// Verified author class reported by the archive source (for example GitHub): "human", "bot", "app", or
+	// "agent_on_behalf". "human" identifies a human account, not necessarily the owner (in shared threads, issues, or
+	// PRs it may be another person). Omit when not known for certain; never default to "human". "agent_on_behalf" is
+	// reserved for the platform's own sent-as-user ledger.
+	AuthorType string `json:"author_type,omitempty"`
 	// The owner is mentioned by name in it (an @-mention of the owner, or the owner's display names): the program
 	// decides, on archive.changes batches and history pages alike. An @all alone is mentioned_all.
 	Mentioned bool `json:"mentioned,omitempty"`
@@ -8074,6 +8079,19 @@ func (v ConnectorArchiveSenderType) Valid() bool {
 	}
 	return false
 }
+
+// ConnectorArchiveAuthorType: verified author class of an archived comment, review, or message: "human", "bot",
+// "app", or "agent_on_behalf". "human" identifies a human account, not necessarily the owner (in shared threads,
+// issues, or PRs it may be another person). Omitted when unknown.
+const (
+	ConnectorArchiveAuthorTypeHuman         = "human"
+	ConnectorArchiveAuthorTypeBot           = "bot"
+	ConnectorArchiveAuthorTypeApp           = "app"
+	ConnectorArchiveAuthorTypeAgentOnBehalf = "agent_on_behalf"
+)
+
+// ConnectorArchiveAuthorTypes are the values of ConnectorArchiveAuthorType, in order.
+var ConnectorArchiveAuthorTypes = []string{"human", "bot", "app", "agent_on_behalf"}
 
 // ConnectorHistoryChats: history.chats: the conversations the connector can import the history of. Read-only.
 type ConnectorHistoryChats struct {
@@ -9784,7 +9802,27 @@ type KBDayMessage struct {
 	ToneCard string `json:"tone_card,omitempty"`
 	// That tone card's version, when its ledger row knows it.
 	ToneCardVersion int64 `json:"tone_card_version,omitempty"`
+	// Verified author class of the archived record (for example GitHub comments and reviews): "human", "bot", "app", or
+	// "agent_on_behalf". "human" identifies a human account, not necessarily the owner (in shared threads, issues, or
+	// PRs it may be another person). "agent_on_behalf" is set only when the platform's own sent-as-user ledger recorded
+	// the action. When sent_origin is not "available", owner-account records cannot exclude "agent_on_behalf" and omit
+	// author_type rather than claiming "human" (callers needing verified owner-account author_type must read with
+	// sent.read). Omitted when not known for certain; never default to "human".
+	AuthorType string `json:"author_type,omitempty"`
 }
+
+// KBAuthorType: verified author class of an archived record: "human", "bot", "app", or "agent_on_behalf". "human"
+// identifies a human account, not necessarily the owner (in shared threads, issues, or PRs it may be another person).
+// Omitted when unknown.
+const (
+	KBAuthorTypeHuman         = "human"
+	KBAuthorTypeBot           = "bot"
+	KBAuthorTypeApp           = "app"
+	KBAuthorTypeAgentOnBehalf = "agent_on_behalf"
+)
+
+// KBAuthorTypes are the values of KBAuthorType, in order.
+var KBAuthorTypes = []string{"human", "bot", "app", "agent_on_behalf"}
 
 // KBSearchParams: kb.search: lines that match, messages too unless messages is false.
 type KBSearchParams struct {
@@ -11196,6 +11234,17 @@ type AssistantMessage struct {
 	Pasted []string `json:"pasted,omitempty"`
 	// With pasted: the message without the pasted parts; absent when nothing else is left.
 	OwnText string `json:"own_text,omitempty"`
+	// Where the message actually came from as recorded by the hub when accepted: human_direct (owner-direct input
+	// verified by durable hub receipts, including hub-authenticated channel owner sends), channel_human (a human sender
+	// on an external chat channel, which in a group chat may be someone other than the owner and must not be equated
+	// with human_direct), channel_bot, assistant_event, alert, a2a_relay, system_snapshot, or cron. Omitted when not
+	// known for certain; readers must treat an omitted value as unverified rather than defaulting to human_direct. When
+	// a human message carries an injected context block, origin describes the message itself while the injected block
+	// remains separated from text.
+	Origin string `json:"origin,omitempty"`
+	// Who produced the message: human, bot, agent, or system. Omitted when not known for certain; readers must never
+	// default an omitted value to human.
+	SenderKind string `json:"sender_kind,omitempty"`
 }
 
 // Values of AssistantRole.
@@ -11214,6 +11263,32 @@ const (
 
 // AssistantMessageVias are the values of AssistantMessageVia, in order.
 var AssistantMessageVias = []string{"voice"}
+
+// Values of AssistantMessageOrigin.
+const (
+	AssistantMessageOriginHumanDirect    = "human_direct"
+	AssistantMessageOriginChannelHuman   = "channel_human"
+	AssistantMessageOriginChannelBot     = "channel_bot"
+	AssistantMessageOriginAssistantEvent = "assistant_event"
+	AssistantMessageOriginAlert          = "alert"
+	AssistantMessageOriginA2aRelay       = "a2a_relay"
+	AssistantMessageOriginSystemSnapshot = "system_snapshot"
+	AssistantMessageOriginCron           = "cron"
+)
+
+// AssistantMessageOrigins are the values of AssistantMessageOrigin, in order.
+var AssistantMessageOrigins = []string{"human_direct", "channel_human", "channel_bot", "assistant_event", "alert", "a2a_relay", "system_snapshot", "cron"}
+
+// Values of AssistantMessageSenderKind.
+const (
+	AssistantMessageSenderKindHuman  = "human"
+	AssistantMessageSenderKindBot    = "bot"
+	AssistantMessageSenderKindAgent  = "agent"
+	AssistantMessageSenderKindSystem = "system"
+)
+
+// AssistantMessageSenderKinds are the values of AssistantMessageSenderKind, in order.
+var AssistantMessageSenderKinds = []string{"human", "bot", "agent", "system"}
 
 // Values of AssistantPastedKind.
 const (
@@ -13641,7 +13716,8 @@ type MemoryWhere struct {
 // entry explicitly names when mode is limited: main (the owner's main conversation), leader (a direction or
 // supervisor conversation), worker (an agent dispatched on a task), background (background processing). With the
 // opt-in applicability assembly switch on, the hub maps the receiving conversation and dispatch path to these roles
-// and applies a limited list; unknown roles fail open. Off or absent, the block never filters.
+// and applies a limited list; when the list names roles, an empty or unknown receiving role fails closed, while an
+// empty list still fails open. Off or absent, the block never filters.
 type MemoryWho struct {
 	Mode string `json:"mode"`
 	// The roles the entry is for; only meaningful with mode limited.

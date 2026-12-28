@@ -1,6 +1,7 @@
 package trackapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,10 @@ func (c *Component) messageRoutes() {
 
 var errTrackConversation = errors.New("no such open conversation in this space")
 
+type ownerReceiptHost interface {
+	TrackOwnerReceipts(ctx context.Context, c proto.Session) conversationhistory.OwnerReceipts
+}
+
 func (m *messageAPI) messages(w http.ResponseWriter, r *http.Request) {
 	limit := assistantwire.TrackMessagesLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -56,9 +61,19 @@ func (m *messageAPI) messages(w http.ResponseWriter, r *http.Request) {
 		apierr.Call(w, err)
 		return
 	}
+	var receipts conversationhistory.OwnerReceipts
+	if rh, ok := m.host.(ownerReceiptHost); ok {
+		receipts = rh.TrackOwnerReceipts(r.Context(), c)
+	}
+	seenUserItem := len(items) == 0 || items[0].Seq > 1
 	msgs := []assistantwire.AssistantMessage{}
 	for _, it := range items {
-		msg, ok := conversationhistory.Message(it)
+		isFirstUser := false
+		if it.Kind == proto.KindText && it.Role == "user" && !seenUserItem {
+			isFirstUser = true
+			seenUserItem = true
+		}
+		msg, ok := conversationhistory.MessageWithReceipts(it, receipts, isFirstUser)
 		if !ok {
 			continue
 		}

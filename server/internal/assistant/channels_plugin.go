@@ -231,7 +231,7 @@ func (s *Service) prepareChannelTurn(ctx context.Context, binding threadBindingR
 	if st := turn.Start(); st != nil {
 		pick, _ := st.Pick().(*models.TierCandidate)
 		return &preparedChannelTurn{Run: run, TransientTarget: turn.TransientTarget(), Start: &channelFirstTurn{
-			Text: st.Text(), Images: st.Images(), Main: st.Main(), Public: st.Public(),
+			Text: st.Text(), Images: st.Images(), Main: st.Main(), Public: st.Public(), Owner: m.Owner == nil || *m.Owner,
 			DefaultTags: st.DefaultTags(), Pick: pick, Purpose: st.Purpose(), ModelOverride: st.ModelOverride(),
 		}}, nil
 	}

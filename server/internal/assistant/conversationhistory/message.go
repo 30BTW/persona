@@ -9,7 +9,6 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // SlashCommandRe matches a slash-only instruction (/compact, /clear, /model x…), not the user's words.
@@ -19,24 +18,41 @@ var SlashCommandRe = lazyre.New(`^/[A-Za-z][\w:-]*(\s[^\n]*)?$`)
 // notices, injected context and slash commands are left out. A user message a voice call passed on says so with the
 // owner's own lines it carries, and one with pasted-looking parts names them with the message without them (#28296).
 func Message(it proto.Item) (assistantwire.AssistantMessage, bool) {
+	return MessageWithReceipts(it, OwnerReceipts{}, false)
+}
+
+// MessageWithReceipts is Message with durable write-once owner receipts (assistant_share_receipts) so messages
+// accepted directly from the owner (first turn, app sends, legacy ReplyInput, quiet relay carry, and Hub-authenticated
+// ChannelOwner sends) carry origin=human_direct and sender_kind=human across restarts without write side effects.
+func MessageWithReceipts(it proto.Item, receipts OwnerReceipts, allowFirstTurn bool) (assistantwire.AssistantMessage, bool) {
+	return projectMessage(it, receipts, allowFirstTurn)
+}
+
+func projectMessage(it proto.Item, receipts OwnerReceipts, allowFirstTurn bool) (assistantwire.AssistantMessage, bool) {
 	if it.Kind != proto.KindText {
 		return assistantwire.AssistantMessage{}, false
 	}
-	msg := assistantwire.AssistantMessage{Seq: it.Seq, At: it.TS, Truncated: it.FullSize > 0}
+	origin, senderKind := ClassifyOrigin(it)
+	msg := assistantwire.AssistantMessage{Seq: it.Seq, At: it.TS, Truncated: it.FullSize > 0, Origin: origin, SenderKind: senderKind}
 	switch it.Role {
 	case "user":
-		if it.From != "" || it.Injected != nil || prompts.ItemSource(it) != nil || it.ClientMsgID == "" && !prompts.UserAuthoredContext(it.Text) && prompts.ParseInjected(it.Text) != nil {
+		automated := it.From != "" || it.Injected != nil ||
+			prompts.StructuredItemSource(it) != nil || prompts.ItemSource(it) != nil ||
+			it.NativeLoopID != "" ||
+			(it.Botmux != nil && (it.Botmux.Kind == proto.BotmuxTrigger || it.Botmux.SenderType == proto.BotmuxSenderBot)) ||
+			isAutomatedOrigin(origin) ||
+			(it.ClientMsgID == "" && !prompts.UserAuthoredContext(it.Text) && prompts.ParseInjected(it.Text) != nil)
+		if automated {
 			return msg, false
 		}
-		text := transcript.StripInjected(it.Text)
-		if text == "" || SlashCommandRe.MatchString(text) {
+		if !applyUserText(&msg, it) {
 			return msg, false
 		}
-		msg.Role, msg.Text = "user", text
-		if spoken, voice := prompts.ParseVoiceMessage(it.Text); voice {
-			msg.Via, msg.Spoken = assistantwire.AssistantMessageViaVoice, spoken
+		if msg.Origin == "" && msg.SenderKind == "" && receipts.Matches(it, allowFirstTurn) {
+			msg.Origin = assistantwire.AssistantMessageOriginHumanDirect
+			msg.SenderKind = assistantwire.AssistantMessageSenderHuman
 		}
-		if own, kinds := pasted.Split(text); len(kinds) > 0 {
+		if own, kinds := pasted.Split(msg.Text); len(kinds) > 0 {
 			msg.Pasted, msg.OwnText = kinds, own
 		}
 	case "assistant":

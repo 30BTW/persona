@@ -187,6 +187,42 @@ func (e *Engine) Day(chatID, day string) (msgs []DayMessage, prev, next string, 
 	if _, perr := time.Parse("2006-01-02", day); perr != nil {
 		return nil, "", "", ErrNotFound
 	}
+	s := e.Store
+	s.lockArchive()
+	defer s.unlockArchive()
+	if err = s.pendingIngestLocked(chatID); err != nil {
+		return nil, "", "", err
+	}
+	if _, err = s.settleChatLocked(chatID); err != nil {
+		return nil, "", "", err
+	}
+	msgs, prev, next, err = e.readDayFiles(chatID, day)
+	if err != nil || len(msgs) == 0 {
+		return msgs, prev, next, err
+	}
+	var c Chat
+	ok, err := readJSON(s.entityPath(KindChat, chatID), &c)
+	if err != nil || !ok {
+		return msgs, prev, next, nil
+	}
+	zone := s.zoneLocked()
+	if raw, rerr := os.ReadFile(s.path(KindChat, chatID, "messages", zoneFile)); rerr == nil {
+		if z, zerr := loadZone(strings.TrimSpace(string(raw))); zerr == nil {
+			zone = z
+		}
+	}
+	rv, rerr := s.receiptView(c.Source, c.SourceID, chatID)
+	if rerr != nil || !rv.hasLines() {
+		return msgs, prev, next, nil
+	}
+	applyDayReceiptView(msgs, day, zone, rv)
+	return msgs, prev, next, nil
+}
+
+func (e *Engine) readDayFiles(chatID, day string) (msgs []DayMessage, prev, next string, err error) {
+	if _, perr := time.Parse("2006-01-02", day); perr != nil {
+		return nil, "", "", ErrNotFound
+	}
 	raw, rerr := os.ReadFile(e.Store.path(KindChat, chatID, "messages", day+".md"))
 	if rerr != nil {
 		return nil, "", "", ErrNotFound

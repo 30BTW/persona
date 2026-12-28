@@ -372,7 +372,11 @@ func (e *Engine) Ingest(ctx context.Context, src Source, sc SourceChat, msgs []S
 				entries.Lines = map[string]messageReceiptLine{}
 			}
 			entries.IDs[m.ID] = m.At
-			entries.Lines[m.ID] = messageReceiptLine{Hash: receiptLineHash(lines[i].Line), Mine: m.Mine}
+			entries.Lines[m.ID] = messageReceiptLine{
+				Hash:       receiptLineHash(lines[i].Line),
+				Mine:       m.Mine,
+				AuthorType: sourceArchivedAuthorType(m.AuthorType),
+			}
 			if allowRefAdd {
 				if keys := ownerReactionKeys(m); len(keys) > 0 {
 					ref := reactionRefFromLine(m.ID, m.At, lines[i].Line.Sender, lines[i].Line.Text, keys)
@@ -440,6 +444,9 @@ func mergeWindowReactionMessage(base, incoming SourceMessage) SourceMessage {
 	}
 	if incoming.SenderType != "" {
 		merged.SenderType = incoming.SenderType
+	}
+	if incoming.AuthorType != "" {
+		merged.AuthorType = incoming.AuthorType
 	}
 	if incoming.Type != "" {
 		merged.Type = incoming.Type

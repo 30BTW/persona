@@ -49,7 +49,13 @@ func ChatEnded(state string) bool { return state == ChatMerged || state == ChatC
 
 type SourceMessage = history.SourceMessage
 type SourceSenderType = history.SourceSenderType
+type SourceAuthorType = history.SourceAuthorType
 
 const SourceSenderUser = history.SourceSenderUser
 const SourceSenderBot = history.SourceSenderBot
 const SourceSenderAgent = history.SourceSenderAgent
+
+const SourceAuthorHuman = history.SourceAuthorHuman
+const SourceAuthorBot = history.SourceAuthorBot
+const SourceAuthorApp = history.SourceAuthorApp
+const SourceAuthorAgentOnBehalf = history.SourceAuthorAgentOnBehalf

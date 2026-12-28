@@ -72,7 +72,7 @@ func (marks bodyMarks) changed(it Issue, me string, after time.Time) (wire.Archi
 	// Other thread activity can change UpdatedAt between ingest and a
 	// checkpoint retry, even though the old and new descriptions still match.
 	id := fmt.Sprintf("%s-%x-%x", revisionID("body", after), old, mark)
-	return archiveTextLine(id, it.User, it.UpdatedAt, "[edit:body] "+description(it), me), true
+	return archiveTextLine(id, it.User, it.PerformedViaGitHubApp, it.UpdatedAt, "[edit:body] "+description(it), me), true
 }
 
 // The KB retains the original receipt and ignores repeated IDs. Each
@@ -81,9 +81,39 @@ func revisionID(id string, at time.Time) string {
 	return fmt.Sprintf("%s-edit-%d", id, at.UnixNano())
 }
 
-func archiveTextLine(id string, u User, at time.Time, text, me string) wire.ArchiveMessage {
+// archiveAuthorType derives author_type solely from GitHub's structured account/app fields
+// (user.type and performed_via_github_app). Bot accounts remain bot even when GitHub also attaches
+// performed_via_github_app; when uncertain, it returns "" rather than guessing from text or login.
+func archiveAuthorType(u User, app *wire.GitHubApp) wire.ArchiveAuthorType {
+	if u.Type == "Bot" {
+		return wire.ArchiveAuthorBot
+	}
+	if app.Present() {
+		return wire.ArchiveAuthorApp
+	}
+	switch u.Type {
+	case "User":
+		if strings.TrimSpace(u.Login) != "" {
+			return wire.ArchiveAuthorHuman
+		}
+	case "App":
+		return wire.ArchiveAuthorApp
+	}
+	return ""
+}
+
+func archiveTextLine(id string, u User, app *wire.GitHubApp, at time.Time, text, me string) wire.ArchiveMessage {
 	if r := []rune(text); len(r) > archiveText {
 		text = string(r[:archiveText]) + "…"
 	}
-	return wire.ArchiveMessage{ID: wire.ArchiveMessageID(id), SenderID: wire.SenderID(u.Login), SenderName: u.DisplayName(), Mine: Mine(u.Login, me), Type: wire.ArchiveText, Text: text, At: at}
+	return wire.ArchiveMessage{
+		ID:         wire.ArchiveMessageID(id),
+		SenderID:   wire.SenderID(u.Login),
+		SenderName: u.DisplayName(),
+		AuthorType: archiveAuthorType(u, app),
+		Mine:       Mine(u.Login, me),
+		Type:       wire.ArchiveText,
+		Text:       text,
+		At:         at,
+	}
 }

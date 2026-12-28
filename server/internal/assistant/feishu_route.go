@@ -5,6 +5,7 @@ import (
 	"maps"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -67,6 +68,7 @@ func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarge
 		if err != nil {
 			return err
 		}
+		sharedelegation.RecordAssistantOwnerText(ctx, s.store(), sess.MachineID, sess.SessionID, "", text)
 		run.MachineID, run.SessionID, run.TargetKind, run.Probe = s.turnResumeComponent().AdoptFeishuStart(sess.MachineID, sess.SessionID, messageID, text, targetPersona)
 		if t.Task {
 			run.MsgIDs, run.Probe = []string{taskapp.ConversationMessageID(sess)}, ""

@@ -493,10 +493,11 @@ func (c *Component) kbDayRPC(ctx context.Context, day assistantwire.KBDayParams,
 		if kbEntityHiddenForGrant(e, grant, kb.KindChat, day.ID.String()) {
 			return nil, kbRPCError(kb.ErrNotFound)
 		}
-		messages, prev, next, dayErr := e.Day(day.ID.String(), day.Day)
+		messages, prev, next, identity, dayErr := e.DayWithIdentity(day.ID.String(), day.Day)
 		if dayErr != nil {
 			return nil, kbRPCError(dayErr)
 		}
+		kb.ClearUnreconciledOwnerHuman(messages, identity)
 		if messages == nil {
 			messages = []kb.DayMessage{}
 		}

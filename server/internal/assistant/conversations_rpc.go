@@ -261,7 +261,8 @@ func (s *Service) extensionMessages(ctx context.Context, p assistantwire.Assista
 		return out, err
 	}
 	// Find covers live and history rows, old and archived conversations included, and the durable copy (#28304).
-	c, err := conversationhistory.Find(ctx, s.conversationHistoryOptions(ctx, true), list, p.ID)
+	opts := s.conversationHistoryOptions(ctx, true)
+	c, err := conversationhistory.Find(ctx, opts, list, p.ID)
 	if err != nil {
 		return out, &rpc.Error{Code: assistantwire.CodeConversationNotFound, Message: m + ": no conversation " + p.ID + " in the assistant's own space"}
 	}
@@ -269,44 +270,9 @@ func (s *Service) extensionMessages(ctx context.Context, p assistantwire.Assista
 	if p.AfterSeq != nil {
 		after = *p.AfterSeq
 	}
-	for range messagesScanPages {
-		var page struct {
-			Items     []proto.Item `json:"items"`
-			MoreAfter bool         `json:"more_after"`
-		}
-		if err := s.call(ctx, c.MachineID, DeviceSessionItems, map[string]any{"session_id": c.SessionID, "after_seq": after, "lazy_images": true}, &page); err != nil {
-			return out, conversationsCallError(err)
-		}
-		more := page.MoreAfter
-		for _, it := range page.Items {
-			if it.Seq <= after { // a node that does not page by after_seq answers everything
-				continue
-			}
-			after = it.Seq
-			if !until.IsZero() && !it.TS.IsZero() && !it.TS.Before(until) {
-				return out, nil // in time order: nothing more in range
-			}
-			if !since.IsZero() && it.TS.Before(since) {
-				continue
-			}
-			msg, ok := extensionMessage(it)
-			if !ok {
-				continue
-			}
-			out.Messages = append(out.Messages, msg)
-			if len(out.Messages) == p.Limit {
-				next := after
-				out.NextSeq = &next
-				return out, nil
-			}
-		}
-		if !more || len(page.Items) == 0 {
-			return out, nil
-		}
+	out, err = opts.ReadMessages(ctx, s.store(), *c, after, since, until, p.Limit, messagesScanPages)
+	if err != nil {
+		return out, conversationsCallError(err)
 	}
-	next := after // scanned as far as one call goes: more on the next
-	out.NextSeq = &next
 	return out, nil
 }
-
-var extensionMessage = conversationhistory.Message // what assistant.messages gives of an item

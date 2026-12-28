@@ -217,7 +217,7 @@ func (c *connector) changes(ctx context.Context, p wire.ConnectorChangesParams) 
 		chat := b.Chat
 		batch := wire.ConnectorChatBatch{Chat: &wire.ConnectorArchiveChat{ID: string(chat.ID), Name: chat.Name, Kind: string(chat.Kind), State: string(chat.State), StateAt: chat.StateAt, UpdatedAt: chat.UpdatedAt, SourceURL: chat.SourceURL}}
 		for _, m := range b.Messages {
-			line := wire.ConnectorArchiveMessage{ID: string(m.ID), SenderID: string(m.SenderID), SenderName: m.SenderName, Mine: m.Mine, Type: string(m.Type), Text: m.Text, At: m.At}
+			line := wire.ConnectorArchiveMessage{ID: string(m.ID), SenderID: string(m.SenderID), SenderName: m.SenderName, AuthorType: string(m.AuthorType), Mine: m.Mine, Type: string(m.Type), Text: m.Text, At: m.At}
 			if m.Type == "TEXT" {
 				line.SenderHandles = []wire.KBHandle{{Kind: "github", Value: line.SenderID}}
 			}

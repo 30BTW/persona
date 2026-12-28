@@ -623,7 +623,7 @@ func costKBDayResult(in *assistantwire.KBDayResult) int64 {
 	n := kbExtReadEntryFixedBytes + int64(len(in.SentOrigin)+len(in.Day)+len(in.Prev)+len(in.Next))
 	for i := range in.Messages {
 		m := &in.Messages[i]
-		n += 96 + int64(len(m.Text)+len(m.SentBy)+len(m.Authored)+len(m.ToneCard))
+		n += 96 + int64(len(m.Text)+len(m.SentBy)+len(m.Authored)+len(m.ToneCard)+len(m.AuthorType))
 	}
 	return n
 }

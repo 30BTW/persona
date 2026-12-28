@@ -332,6 +332,14 @@
         "own_text": {
           "type": "string",
           "description": "With pasted: the message without the pasted parts; absent when nothing else is left."
+        },
+        "origin": {
+          "$ref": "#/$defs/AssistantMessageOrigin",
+          "description": "Where the message actually came from as recorded by the hub when accepted: human_direct (owner-direct input verified by durable hub receipts, including hub-authenticated channel owner sends), channel_human (a human sender on an external chat channel, which in a group chat may be someone other than the owner and must not be equated with human_direct), channel_bot, assistant_event, alert, a2a_relay, system_snapshot, or cron. Omitted when not known for certain; readers must treat an omitted value as unverified rather than defaulting to human_direct. When a human message carries an injected context block, origin describes the message itself while the injected block remains separated from text."
+        },
+        "sender_kind": {
+          "$ref": "#/$defs/AssistantMessageSenderKind",
+          "description": "Who produced the message: human, bot, agent, or system. Omitted when not known for certain; readers must never default an omitted value to human."
         }
       },
       "required": [
@@ -352,6 +360,28 @@
       "type": "string",
       "enum": [
         "voice"
+      ]
+    },
+    "AssistantMessageOrigin": {
+      "type": "string",
+      "enum": [
+        "human_direct",
+        "channel_human",
+        "channel_bot",
+        "assistant_event",
+        "alert",
+        "a2a_relay",
+        "system_snapshot",
+        "cron"
+      ]
+    },
+    "AssistantMessageSenderKind": {
+      "type": "string",
+      "enum": [
+        "human",
+        "bot",
+        "agent",
+        "system"
       ]
     },
     "AssistantPastedKind": {
