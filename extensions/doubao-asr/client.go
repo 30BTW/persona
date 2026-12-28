@@ -13,10 +13,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
-
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 )
@@ -262,7 +263,10 @@ func registerDevice(ctx context.Context, registerEndpoint string, httpClient *ht
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return Device{}, fmt.Errorf("设备注册请求失败: %w", err)
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		return Device{}, fmt.Errorf("设备注册请求失败: %s", redactErrorText(err.Error()))
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -294,9 +298,76 @@ func registerDevice(ctx context.Context, registerEndpoint string, httpClient *ht
 	return Device{DeviceID: deviceID, InstallID: installID, CDID: cdid, OpenUDID: openUDID, ClientUDID: clientUDID}, nil
 }
 
+var (
+	asrAuthHeaderRe = regexp.MustCompile(`(?i)\b(proxy-authorization|authorization)\b(\s*[:=]\s*)(?:(?:bearer|basic|digest|token)\s+)?[^\s,;"]+`)
+	asrAuthSchemeRe = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[^\s,;"]+`)
+)
+
+func isURLAuthorityStop(b byte) bool {
+	switch b {
+	case '/', '?', '#', '\\', ' ', '\t', '\r', '\n', '"', '\'', ')', ']':
+		return true
+	}
+	return false
+}
+
+func redactURLUserinfo(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if i+3 <= len(s) && s[i:i+3] == "://" {
+			start := i + 3
+			j := start
+			for j < len(s) && !isURLAuthorityStop(s[j]) {
+				j++
+			}
+			authority := s[start:j]
+			if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+				b.WriteString(s[i:start])
+				b.WriteString("[redacted]@")
+				i = start + at + 1
+				continue
+			}
+			b.WriteString(s[i:j])
+			i = j
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+func redactErrorText(s string) string {
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		raw := strings.TrimSpace(os.Getenv(key))
+		if raw == "" {
+			continue
+		}
+		if u, err := url.Parse(raw); err == nil && u != nil && u.User != nil {
+			if pw, ok := u.User.Password(); ok && pw != "" {
+				s = strings.ReplaceAll(s, pw, "[redacted]")
+				if esc := url.QueryEscape(pw); esc != pw {
+					s = strings.ReplaceAll(s, esc, "[redacted]")
+				}
+			}
+		}
+	}
+	s = redactURLUserinfo(s)
+	s = asrAuthHeaderRe.ReplaceAllString(s, "${1}${2}[redacted]")
+	s = asrAuthSchemeRe.ReplaceAllString(s, "${1} [redacted]")
+	return s
+}
+
 func truncate(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n]
 }
@@ -473,7 +544,7 @@ func (c *Client) session(ctx context.Context, pcm io.Reader, refreshDevice bool,
 		},
 	})
 	if err != nil {
-		return "", fmt.Errorf("连接豆包语音服务失败: %w", err)
+		return "", fmt.Errorf("连接豆包语音服务失败: %s", redactErrorText(err.Error()))
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
 	conn.SetReadLimit(8 << 20)

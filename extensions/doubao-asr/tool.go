@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,7 +83,8 @@ func (a *app) learn(ctx context.Context, argsRaw wire.MCPToolArguments) (any, er
 	if input == "" || output == "" {
 		return nil, &ext.Error{Code: "invalid_params", Message: "需要提供 input（原识别文本）和 output（正确写法）"}
 	}
-	total, updated, err := LearnVocabulary(a.dataDir, input, output)
+	_, dataDir, _ := a.configSnapshot()
+	total, updated, err := LearnVocabulary(dataDir, input, output)
 	if err != nil {
 		return nil, &ext.Error{Code: "vocab_save_failed", Message: err.Error()}
 	}
@@ -184,7 +186,7 @@ func loadAudio(args transcribeArgs) ([]byte, string, error) {
 		if info.Size() > maxAudioBytes {
 			return nil, "", fmt.Errorf("音频文件过大，请控制在 100 MB 以内")
 		}
-		data, err := os.ReadFile(path)
+		data, err := readFileBounded(path, maxAudioBytes)
 		if err != nil {
 			return nil, "", fmt.Errorf("读取音频文件失败: %w", err)
 		}
@@ -210,6 +212,22 @@ func loadAudio(args transcribeArgs) ([]byte, string, error) {
 	return data, "", nil
 }
 
+func readFileBounded(path string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("音频过大，请控制在 %d MB 以内", maxBytes>>20)
+	}
+	return data, nil
+}
+
 func convertWithFFmpeg(ctx context.Context, payload []byte) ([]byte, error) {
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
@@ -219,6 +237,7 @@ func convertWithFFmpeg(ctx context.Context, payload []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer os.RemoveAll(dir)
 	input := filepath.Join(dir, "input.bin")
 	output := filepath.Join(dir, "output.wav")
 	if err := os.WriteFile(input, payload, 0o600); err != nil {
@@ -230,11 +249,10 @@ func convertWithFFmpeg(ctx context.Context, payload []byte) ([]byte, error) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("ffmpeg: %s: %w", truncate(string(out), 300), err)
 	}
-	data, err := os.ReadFile(output)
+	data, err := readFileBounded(output, maxAudioBytes)
 	if err != nil {
 		return nil, err
 	}
-	_ = os.RemoveAll(dir)
 	return data, nil
 }
 

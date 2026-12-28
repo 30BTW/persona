@@ -262,7 +262,7 @@ func (v *Vocabulary) rebuild() {
 // Apply rewrites a full transcript. It is safe to call on every cumulative
 // interim frame because the input is re-evaluated from scratch each time.
 func (v *Vocabulary) Apply(text string) string {
-	if v == nil || v.pattern == nil || text == "" {
+	if v == nil || text == "" {
 		return text
 	}
 	v.mu.RLock()
@@ -279,6 +279,8 @@ func (v *Vocabulary) Apply(text string) string {
 	})
 }
 
+var vocabWriteMu sync.Mutex
+
 // Learn upserts one learned rule into vocabulary.json. A repeated input keeps
 // the newest output and increments its frequency count. Returns the total
 // number of stored entries and whether an existing rule was updated.
@@ -294,6 +296,8 @@ func LearnVocabulary(dataDir, input, output string) (total int, updated bool, er
 	if dataDir == "" {
 		return 0, false, errors.New("扩展数据目录未初始化")
 	}
+	vocabWriteMu.Lock()
+	defer vocabWriteMu.Unlock()
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return 0, false, fmt.Errorf("创建数据目录: %w", err)
 	}

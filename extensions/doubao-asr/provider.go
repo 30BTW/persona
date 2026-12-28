@@ -38,8 +38,9 @@ func (a *app) client() *Client {
 	if a.clientFactory != nil {
 		return a.clientFactory()
 	}
-	c := NewClient(resolveAppKey(a.appKey), a.dataDir)
-	c.staticVocab = a.vocabLines
+	appKey, dataDir, vocabLines := a.configSnapshot()
+	c := NewClient(resolveAppKey(appKey), dataDir)
+	c.staticVocab = vocabLines
 	return c
 }
 
@@ -47,7 +48,8 @@ func (a *app) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /transcription/"+providerID+"/info", func(w http.ResponseWriter, r *http.Request) {
 		info := wire.TranscriptionInfo{Protocol: wire.TranscriptionProtocol, Features: []string{wire.TranscriptionReplay, wire.TranscriptionLive, wire.TranscriptionInterim}}
-		if resolveAppKey(a.appKey) == "" {
+		appKey, _, _ := a.configSnapshot()
+		if resolveAppKey(appKey) == "" {
 			info.Setup = "key"
 		}
 		w.Header().Set("Content-Type", "application/json")
