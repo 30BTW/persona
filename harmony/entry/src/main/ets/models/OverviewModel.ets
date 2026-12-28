@@ -104,11 +104,13 @@ export class OverviewModel {
 
   private loadRevision: number = 0;
   private loadedScope: string = '';
+  private loadingGeneration: number = -1;
 
   reset(): void {
     this.quotaExpiry.clear();
     this.loadRevision++;
     this.loadedScope = '';
+    this.loadingGeneration = -1;
     this.loading = false;
     this.greetingPeriod = greetingPeriodForHour(new Date().getHours());
     this.openTodosCount = 0;
@@ -231,6 +233,8 @@ export class OverviewModel {
     this.greetingPeriod = greetingPeriodForHour(new Date().getHours());
 
     if (client.demo) {
+      this.loadRevision++;
+      this.loadingGeneration = -1;
       this.quotaExpiry.clear();
       const demo = createDemoOverviewSnapshot();
       this.openTodosCount = demo.openTodosCount;
@@ -266,15 +270,19 @@ export class OverviewModel {
     }
 
     if (!client.connected) {
+      this.loadRevision++;
+      this.loadingGeneration = -1;
       this.loading = false;
       return;
     }
-    if (!force && this.loading) return;
+    if (!force && this.loading && this.loadingGeneration === generation) return;
 
     const rev = ++this.loadRevision;
-    const meetingRevision = nativeLiveView.reserveMeetingRevision();
+    this.loadingGeneration = generation;
     this.loading = true;
     const stillCurrent = (): boolean => this.loadRevision === rev && client.owns(generation, scope);
+    try {
+      const meetingRevision = nativeLiveView.reserveMeetingRevision();
     const requestWidgetScope = typeof client.currentWidgetOwnerScope === 'function'
       ? client.currentWidgetOwnerScope()
       : `${client.profile?.id || ''}\0${client.profile?.manager || ''}\0${client.demo ? '1' : '0'}`;
@@ -495,6 +503,7 @@ export class OverviewModel {
 
     const calendarAndRecordingsTask = (async (): Promise<void> => {
       const calendarRead = await this.readSystemMeetings(hostContext);
+      if (!stillCurrent()) return;
       const meetings: OverviewRawMeeting[] = calendarRead.meetings;
       let loaded = calendarRead.ok;
       try {
@@ -592,6 +601,7 @@ export class OverviewModel {
     const quotaNow = Date.now();
     if (hoursOk || windowsOk) {
       this.quotaExpiry.watch(quotaAccounts, quotaNow, (tile: ResourcesQuotaTileSummary | null) => {
+        if (this.loadRevision !== rev || !client.owns(generation, scope)) return;
         this.tokens = { today: this.tokens.today, tightestQuota: tile };
       });
     }
@@ -641,7 +651,12 @@ export class OverviewModel {
     if (attentionSettledOk) {
       this.attention = nextAttention;
     }
-    this.loading = false;
     this.lastLoadedMs = Date.now();
+    } finally {
+      if (this.loadRevision === rev) {
+        this.loading = false;
+        this.loadingGeneration = -1;
+      }
+    }
   }
 }

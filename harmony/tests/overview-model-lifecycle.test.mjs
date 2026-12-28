@@ -1,0 +1,351 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { resolveArkTSImport } from './support/arkts-import.mjs';
+
+const liveViewSyncs = [];
+const calendarBehavior = { hasPermission: true, ok: true, events: [] };
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (context.parentURL?.endsWith('/OverviewModel.ets')) {
+      if (specifier === '../platform/HubTransport') return { url: 'oml-stub:transport', shortCircuit: true };
+      if (specifier === '../platform/NativeCalendarEvents') return { url: 'oml-stub:calendar', shortCircuit: true };
+      if (specifier === '../platform/NativeLiveView') return { url: 'oml-stub:liveview', shortCircuit: true };
+      if (specifier === './ClientModel') return { url: 'oml-stub:client', shortCircuit: true };
+    }
+    if (specifier.startsWith('@kit.') || specifier.startsWith('@ohos.')) {
+      return { url: 'oml-stub:kit', shortCircuit: true };
+    }
+    if (specifier.startsWith('.') && context.parentURL?.includes('/entry/src/main/ets/')) {
+      return resolveArkTSImport(specifier, context.parentURL);
+    }
+    return next(specifier, context);
+  },
+  load(url, context, next) {
+    if (url === 'oml-stub:transport') {
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source: `
+          export class HttpFailure extends Error {
+            constructor(status = 0, code = 'request_failed') {
+              super(code);
+              this.status = status;
+              this.code = code;
+            }
+          }
+        `
+      };
+    }
+    if (url === 'oml-stub:calendar') {
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source: `
+          export const NativeCalendarEvents = {
+            hasReadPermission: () => globalThis.__omlCalendar.hasPermission,
+            readEventsChecked: async () => ({
+              events: globalThis.__omlCalendar.events,
+              ok: globalThis.__omlCalendar.ok
+            }),
+            readEvents: async () => globalThis.__omlCalendar.events
+          };
+        `
+      };
+    }
+    if (url === 'oml-stub:liveview') {
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source: `
+          let rev = 0;
+          export const nativeLiveView = {
+            reserveMeetingRevision: () => ++rev,
+            syncMeetingsFromSchedule: async (...args) => { globalThis.__omlLiveViewSyncs.push(args); }
+          };
+        `
+      };
+    }
+    if (url === 'oml-stub:client') {
+      return { format: 'module', shortCircuit: true, source: 'export class ClientModel {}' };
+    }
+    if (url === 'oml-stub:kit') {
+      return { format: 'module', shortCircuit: true, source: 'export const util = {}; export const common = {};' };
+    }
+    if (url.endsWith('.ets') || url.endsWith('.ts')) {
+      const cleaned = readFileSync(new URL(url), 'utf8')
+        .replace(/@ObservedV2\s*/g, '')
+        .replace(/@Trace\s+/g, '');
+      return { format: 'module', shortCircuit: true, source: stripTypeScriptTypes(cleaned, { mode: 'transform' }) };
+    }
+    return next(url, context);
+  }
+});
+
+globalThis.__omlCalendar = calendarBehavior;
+globalThis.__omlLiveViewSyncs = liveViewSyncs;
+
+const { HttpFailure } = await import('oml-stub:transport');
+const { OverviewModel } = await import('../entry/src/main/ets/models/OverviewModel.ets');
+
+async function flushMicrotasks(rounds = 15) {
+  for (let i = 0; i < rounds; i++) {
+    await Promise.resolve();
+  }
+}
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeClient(callImpl, initialState = {}) {
+  const state = {
+    connected: true,
+    demo: false,
+    generation: 1,
+    scope: 'hub-1/work',
+    ...initialState
+  };
+  const client = {
+    get connected() { return state.connected; },
+    get demo() { return state.demo; },
+    profile: { id: 'hub-1', url: 'https://hub.example', name: 'Hub', manager: 'work' },
+    features: [],
+    managers: [],
+    rosterDefaultId: 'work',
+    machines: [],
+    directoryMachines: [],
+    directoryReady: false,
+    sessions: [],
+    todos: [],
+    pendingDecisions: [],
+    notifications: [],
+    directoryOwners: () => [],
+    isDetached: () => false,
+    currentWidgetOwnerScope: () => state.scope,
+    currentWidgetMeetingEpoch: () => state.generation,
+    updateWidgetMeetings: () => {},
+    scope: () => state.scope,
+    connectionGeneration: () => state.generation,
+    owns: (g, s) => state.connected && g === state.generation && s === state.scope,
+    repo: () => ({
+      call: (path, method = 'GET') => callImpl(path, method, state)
+    })
+  };
+  return { client, state };
+}
+
+function defaultResponses(path, openCount = 0) {
+  if (path.startsWith('/api/v1/tasks')) return { tasks: [], counts: { open: openCount } };
+  if (path === '/api/v1/assistant/tasks') return { tasks: [] };
+  if (path === '/api/v1/assistant/notifications') return { notifications: [] };
+  if (path === '/api/v1/interactions') return { interactions: [] };
+  if (path.startsWith('/api/v1/metrics')) return { machines: [] };
+  if (path.startsWith('/api/v1/recordings')) return { recordings: [] };
+  if (path.startsWith('/api/v1/usage/') || path.startsWith('/api/v1/kb/') ||
+      path.startsWith('/api/v1/assistant/overview-digest') || path.startsWith('/api/v1/overview/')) {
+    throw new HttpFailure(404, 'not_found');
+  }
+  return {};
+}
+
+test('OverviewModel releases loading flag when same-Hub reconnect bumps connectionGeneration mid-refresh', async () => {
+  const metricsGate = Promise.withResolvers();
+  let callCount = 0;
+  const { client, state } = makeClient(async (path) => {
+    if (path === '/api/v1/metrics') {
+      callCount++;
+      if (callCount === 1) return metricsGate.promise;
+      return { machines: [] };
+    }
+    return defaultResponses(path, callCount === 1 ? 1 : 4);
+  });
+
+  const model = new OverviewModel();
+  const first = model.refresh(client, false);
+  await flushMicrotasks();
+  assert.equal(model.loading, true);
+
+  // Same-Hub reconnect bumps connectionGeneration without changing scope.
+  state.generation++;
+  metricsGate.resolve({ machines: [] });
+  await first;
+
+  assert.equal(model.loading, false, 'loading must not wedge true after generation bump mid-refresh');
+
+  // Subsequent non-forced refresh must run and populate fresh data.
+  await model.refresh(client, false);
+  assert.equal(model.loading, false);
+  assert.equal(model.openTodosCount, 4, 'subsequent non-forced refresh must not be skipped by wedged loading');
+});
+
+test('OverviewModel non-forced refresh on a new connectionGeneration supersedes a hanging stale generation refresh', async () => {
+  const hangingGate = Promise.withResolvers();
+  let metricsCalls = 0;
+  const { client, state } = makeClient(async (path) => {
+    if (path === '/api/v1/metrics') {
+      metricsCalls++;
+      if (metricsCalls === 1) return hangingGate.promise;
+      return { machines: [] };
+    }
+    return defaultResponses(path, metricsCalls === 1 ? 2 : 7);
+  });
+
+  const model = new OverviewModel();
+  const first = model.refresh(client, false);
+  await flushMicrotasks();
+  assert.equal(model.loading, true);
+
+  // Hub reconnects while generation-1 refresh is still hanging on a dead socket.
+  state.generation++;
+  await model.refresh(client, false);
+  assert.equal(model.loading, false);
+  assert.equal(model.openTodosCount, 7, 'new generation refresh must supersede hanging old generation refresh');
+
+  // Late completion of generation-1 refresh must not overwrite generation-2 data or toggle loading.
+  hangingGate.resolve({ machines: [] });
+  await first;
+  assert.equal(model.loading, false);
+  assert.equal(model.openTodosCount, 7);
+});
+
+test('OverviewModel fences in-flight refresh when client switches to offline or demo on the same scope', async () => {
+  const gate = Promise.withResolvers();
+  const { client, state } = makeClient(async (path) => {
+    if (path === '/api/v1/metrics') return gate.promise;
+    return defaultResponses(path, 9);
+  });
+
+  const model = new OverviewModel();
+  const inflight = model.refresh(client, false);
+  await flushMicrotasks();
+  assert.equal(model.loading, true);
+
+  // Client switches into demo mode on the same scope before the live refresh finishes.
+  state.demo = true;
+  await model.refresh(client, false);
+  const demoOpen = model.openTodosCount;
+  assert.equal(model.loading, false);
+
+  // Late live refresh settles (even if state.connected was still true): must NOT clobber demo state.
+  gate.resolve({ machines: [] });
+  await inflight;
+  assert.equal(model.openTodosCount, demoOpen, 'stale live refresh must not overwrite demo snapshot');
+  assert.equal(model.loading, false);
+});
+
+test('OverviewModel fences QuotaTileExpiry timer callbacks against generation/ownership drop', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_700_000_000_000 });
+  const now = Date.now();
+  const { client, state } = makeClient(async (path) => {
+    if (path === '/api/v1/usage/windows') {
+      return {
+        accounts: [{
+          id: 'acc-1',
+          provider: 'anthropic',
+          name: 'Claude',
+          sampled_at: new Date(now - 5_000).toISOString(),
+          stale: false,
+          stale_at: new Date(now + 10_000).toISOString(),
+          hide_stale_windows: true,
+          windows: [{ label: '5h', window_minutes: 300, used_percent: 82, resets_at: new Date(now + 3600_000).toISOString() }]
+        }]
+      };
+    }
+    return defaultResponses(path, 1);
+  });
+
+  const model = new OverviewModel();
+  model.quotaExpiry.setActive(true);
+  await model.refresh(client, true);
+  assert.ok(model.tokens.tightestQuota !== null, 'initial quota tile should be populated');
+  const beforeQuota = model.tokens.tightestQuota;
+
+  // Ownership drops (e.g., disconnect/reconnect without reset) before the stale_at deadline fires.
+  state.generation++;
+  t.mock.timers.tick(15_000);
+
+  assert.equal(model.tokens.tightestQuota, beforeQuota, 'stale quotaExpiry callback must not mutate tokens after ownership drop');
+  model.reset();
+});
+
+test('seeded interleaving property: concurrent refreshes, reconnects, scope switches, demo/offline toggles, and resets never wedge loading or leak cross-scope state', async () => {
+  const SEEDS = 50;
+  const STEPS = 35;
+
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const rand = mulberry32(seed * 1664525 + 1013904223);
+    const pending = [];
+    const scopeTodos = { 'hub-1/work': 11, 'hub-2/personal': 22 };
+    const { client, state } = makeClient((path, _method, st) => {
+      const gate = Promise.withResolvers();
+      pending.push({ path, scope: st.scope, gate });
+      return gate.promise;
+    });
+
+    const model = new OverviewModel();
+    const ops = [];
+    let wasReset = false;
+
+    const settleOne = async (idx) => {
+      const [item] = pending.splice(idx, 1);
+      if (rand() < 0.3) {
+        item.gate.reject(new HttpFailure(rand() < 0.5 ? 404 : 500, 'err'));
+      } else {
+        try {
+          item.gate.resolve(defaultResponses(item.path, scopeTodos[item.scope] || 0));
+        } catch (err) {
+          item.gate.reject(err);
+        }
+      }
+      await flushMicrotasks(4);
+    };
+
+    for (let step = 0; step < STEPS; step++) {
+      const r = rand();
+      if (r < 0.25) {
+        wasReset = false;
+        ops.push(model.refresh(client, rand() < 0.35));
+      } else if (r < 0.35) {
+        state.generation++;
+      } else if (r < 0.45) {
+        state.scope = state.scope === 'hub-1/work' ? 'hub-2/personal' : 'hub-1/work';
+        state.generation++;
+      } else if (r < 0.52) {
+        state.connected = !state.connected;
+        if (state.connected) state.generation++;
+      } else if (r < 0.58) {
+        state.demo = !state.demo;
+        state.generation++;
+      } else if (r < 0.65) {
+        model.reset();
+        wasReset = true;
+      } else if (pending.length > 0) {
+        await settleOne(Math.floor(rand() * pending.length));
+      }
+      await flushMicrotasks(2);
+    }
+
+    while (pending.length > 0) {
+      await settleOne(Math.floor(rand() * pending.length));
+    }
+    await Promise.allSettled(ops);
+    await flushMicrotasks(8);
+
+    assert.equal(model.loading, false, `seed=${seed}: OverviewModel.loading wedged true at quiescence`);
+    if (wasReset) {
+      assert.equal(model.lastLoadedMs, 0, `seed=${seed}: reset OverviewModel leaked stale lastLoadedMs`);
+      assert.equal(model.openTodosCount, 0, `seed=${seed}: reset OverviewModel leaked stale openTodosCount`);
+    }
+    model.reset();
+  }
+});
