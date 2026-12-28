@@ -198,6 +198,21 @@ func (c *client) linksLimit(ctx context.Context, view, query string, offset, lim
 	return out, err
 }
 
+// listLinks reads one page of a named GoodLinks list (all, unread or starred)
+// through the same loopback, no-redirect, strict-JSON read path as links.
+func (c *client) listLinks(ctx context.Context, list string, offset, limit int) (linkPage, error) {
+	if list != "all" && list != "unread" && list != "starred" {
+		return linkPage{}, errors.New("list must be all, unread or starred")
+	}
+	if offset < 0 || limit <= 0 {
+		return linkPage{}, errors.New("invalid offset or limit")
+	}
+	q := url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
+	var out linkPage
+	err := c.do(ctx, http.MethodGet, "/api/v1/lists/"+list, q, nil, &out, false)
+	return out, err
+}
+
 func (c *client) link(ctx context.Context, id string) (link, error) {
 	var out link
 	if err := validLinkID(id); err != nil {
@@ -243,6 +258,38 @@ func safeArticleLink(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 		return ""
+	}
+	return raw
+}
+
+// safeArticleURL trims and rejects whitespace, control characters, BiDi
+// overrides and invisible format characters before applying the https-only
+// article link check and port bounds.
+func safeArticleURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !utf8.ValidString(raw) || hasUnsafeRune(raw) || hasAnyFormatChar(raw) {
+		return ""
+	}
+	if safeArticleLink(raw) == "" {
+		return ""
+	}
+	// The wire's link pattern requires the lowercase https scheme; normalize a
+	// case-variant scheme before the remaining checks.
+	if !strings.HasPrefix(raw, "https://") {
+		if len(raw) < len("https://") || !strings.EqualFold(raw[:len("https://")], "https://") {
+			return ""
+		}
+		raw = "https://" + raw[len("https://"):]
+	}
+	u, err := url.Parse(raw)
+	if err != nil || strings.Trim(u.Hostname(), ".") == "" || strings.HasSuffix(u.Host, ":") {
+		return ""
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return ""
+		}
 	}
 	return raw
 }
