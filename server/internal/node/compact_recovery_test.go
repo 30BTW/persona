@@ -93,7 +93,7 @@ func TestCompactRecoverySummaryInstructionsReachRuntimes(t *testing.T) {
 			if got := n.assistantCompactCommand(id); got != tc.wantCommand {
 				t.Fatalf("Claude command = %q, want %q", got, tc.wantCommand)
 			}
-			config := n.codexAssistantConfig("proc-test", []string{"persona"}, codexThreadOptions{compactPrompt: n.assistantCompactInstructions(id)})
+			config := n.codexAssistantConfig("proc-test", codexThreadOptions{compactPrompt: n.assistantCompactInstructions(id)})
 			gotPrompt, hasPrompt := config["compact_prompt"]
 			if hasPrompt != tc.wantCodexKey || (tc.wantCodexKey && gotPrompt != tc.wantCodexValue) {
 				t.Fatalf("Codex compact_prompt = (%v, %q), want (%v, %q)", hasPrompt, gotPrompt, tc.wantCodexKey, tc.wantCodexValue)
@@ -146,7 +146,7 @@ func TestCompactInstructionsRollingUpgradeAndCacheClear(t *testing.T) {
 		if st.CompactInstructions != "" {
 			t.Fatalf("stale cached instruction was not cleared: %q", st.CompactInstructions)
 		}
-		config := n.codexAssistantConfig("proc-test", []string{"persona"}, codexThreadOptions{compactPrompt: n.assistantCompactInstructions(id)})
+		config := n.codexAssistantConfig("proc-test", codexThreadOptions{compactPrompt: n.assistantCompactInstructions(id)})
 		if _, ok := config["compact_prompt"]; ok {
 			t.Fatalf("Codex config unexpectedly kept compact_prompt: %+v", config)
 		}

@@ -428,7 +428,6 @@ func appendSession(b []byte, s *Session) ([]byte, bool) {
 		w.boolean(`"restart_gone":`, h.RestartGone, true)
 	}
 	w.currentSummary(s)
-	w.boolean(legacyStartedMember, s.StartedByPersona, false) // sessionWire's legacy key (compatibility.go)
 	return append(w.b, '}'), w.ok
 }
 

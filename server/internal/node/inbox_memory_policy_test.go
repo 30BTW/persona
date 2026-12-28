@@ -260,8 +260,8 @@ func TestInboxCodexOmitsMemoryPromptWritableRootsAndAutoAllow(t *testing.T) {
 	// Warm spare Codex (started with ordinary memory) must never be adopted by OriginInbox.
 	pSpare := &assistantProc{
 		id: "codex-spare", agent: "codex", launcher: "codex", cwd: cwd, born: time.Now(),
-		personaMCPOnly: n.hubSupportsPersonaContracts(),
-		fingerprint:    n.executionFingerprint("codex", modelExecution{}),
+
+		fingerprint: n.executionFingerprint("codex", modelExecution{}),
 	}
 	n.mu.Lock()
 	n.spare = pSpare

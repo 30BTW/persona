@@ -34,12 +34,12 @@ func TestExactRuntimeAliasesPreserveCustomNames(t *testing.T) {
 }
 func TestHeaderAliasesAndConflicts(t *testing.T) {
 	h := http.Header{"X-Jarvis-Op-Id": {"11111111-2222-4333-8444-555555555555"}}
-	if Header(h, "X-Persona-Op-Id") == "" {
-		t.Fatal("baseline header ignored")
+	if HeaderConflict(h, "X-Persona-Op-Id") {
+		t.Fatal("single name conflicted")
 	}
-	SetHeader(h, "X-Persona-Op-Id", "same")
-	if h.Get("X-Jarvis-Op-Id") != "same" || HeaderConflict(h, "X-Persona-Op-Id") {
-		t.Fatal(h)
+	h.Set("X-Persona-Op-Id", h.Get("X-Jarvis-Op-Id"))
+	if HeaderConflict(h, "X-Persona-Op-Id") {
+		t.Fatal("equal values conflicted")
 	}
 	h.Set("X-Jarvis-Op-Id", "different")
 	if !HeaderConflict(h, "X-Persona-Op-Id") {
@@ -50,6 +50,39 @@ func TestHeaderAliasesAndConflicts(t *testing.T) {
 		t.Fatal("alias survived sanitization")
 	}
 }
+func TestCleanHeaders(t *testing.T) {
+	for _, tc := range []struct {
+		current, legacy string
+		ok              bool
+	}{
+		{"", "", true}, {"same", "", true}, {"same", "same", true}, {"", "old", true}, {"new", "old", false},
+	} {
+		h := http.Header{}
+		if tc.current != "" {
+			h.Set("X-Persona-Op-Id", tc.current)
+		}
+		if tc.legacy != "" {
+			h.Set("X-Jarvis-Op-Id", tc.legacy)
+		}
+		if ok := CleanHeaders(h, []string{"X-Persona-Client", "X-Persona-Op-Id"}); ok != tc.ok {
+			t.Fatalf("%+v: CleanHeaders = %v", tc, ok)
+		}
+		if tc.ok && (h.Get("X-Persona-Op-Id") != tc.current || h.Get("X-Jarvis-Op-Id") != "") {
+			t.Fatalf("%+v: kept %v", tc, h)
+		}
+	}
+	// The optional source hint never rejects a request: a conflict only loses the attribution.
+	for _, tc := range []struct{ current, legacy, want string }{
+		{"app", "", "app"}, {"app", "app", "app"}, {"", "app", ""}, {"app", "widget", ""},
+	} {
+		old := HeaderName("X-Persona-Source")
+		h := http.Header{"X-Persona-Source": {tc.current}, old: {tc.legacy}}
+		if !CleanHeaders(h, nil) || h.Get("X-Persona-Source") != tc.want || h.Get(old) != "" {
+			t.Fatalf("%+v: kept %v", tc, h)
+		}
+	}
+}
+
 func TestOnlyExactContextTagsAreProjected(t *testing.T) {
 	in := `<persona-context kind="context">Persona project</persona-context><persona-file path="x"/><persona-contextual>Keep</persona-contextual>`
 	expected := `<jarvis-context kind="context">Persona project</jarvis-context><jarvis-file path="x"/><persona-contextual>Keep</persona-contextual>`
@@ -99,96 +132,23 @@ func TestProjectionSkipsMessagesWithNothingToRename(t *testing.T) {
 	}
 }
 
-func TestMCPNamespacesShareOnlyTheBuiltinHandler(t *testing.T) {
+func TestMCPRegistrationPolicy(t *testing.T) {
 	env := map[string]string{"PERSONA_SESSION_ID": "same", "JARVIS_SESSION_ID": "stale", "PERSONA_GUEST": "", "JARVIS_GUEST": "1"}
-	shared := map[string]any{"command": "fixture", "env": env}
-	servers := AddMCPAliases(map[string]any{"persona": shared, "extension": map[string]any{"command": "other"}})
-	if len(servers) != 3 {
+	builtin := map[string]any{"command": "fixture", "env": env}
+	ext := map[string]any{"command": "other"}
+	servers := MCPRegistrationServers(map[string]any{"persona": builtin, MCPServer: builtin, "extension": ext})
+	if len(servers) != 2 || !reflect.DeepEqual(servers["extension"], map[string]any{"command": "other"}) || servers[MCPServer] != nil {
 		t.Fatal(servers)
 	}
-	persona := servers["persona"].(map[string]any)
-	alias := servers[MCPServer].(map[string]any)
-	// The legacy alias is the same built-in handler but runs fold-only with
-	// PERSONA_MCP_ALIAS=1; the canonical entry is never marked.
-	personaEnv := persona["env"].(map[string]string)
-	aliasEnv := alias["env"].(map[string]string)
-	if personaEnv[FoldAliasEnv] != "" {
-		t.Fatalf("canonical persona entry must not carry %s: %v", FoldAliasEnv, personaEnv)
+	got := servers["persona"].(map[string]any)["env"].(map[string]string)
+	if got["PERSONA_SESSION_ID"] != "same" || got["JARVIS_SESSION_ID"] != "same" || got["JARVIS_GUEST"] != "" || got[FoldAliasEnv] != "" || env["JARVIS_SESSION_ID"] != "stale" {
+		t.Fatal(got, env)
 	}
-	if aliasEnv[FoldAliasEnv] != "1" {
-		t.Fatalf("legacy alias must carry %s=1: %v", FoldAliasEnv, aliasEnv)
+	if got := MCPAllowedToolNames([]string{"lark_agent_reply", "ask_user"}); !reflect.DeepEqual(got, []string{"mcp__persona__lark_agent_reply", "mcp__persona__ask_user"}) {
+		t.Fatal(got)
 	}
-	if persona["command"] != alias["command"] {
-		t.Fatalf("alias must be the identical handler command: %v vs %v", persona["command"], alias["command"])
-	}
-	// The env maps are independent copies: marking the alias must not mutate persona.
-	aliasEnv["PERSONA_MCP_TEST_MUTATION"] = "x"
-	if _, leaked := personaEnv["PERSONA_MCP_TEST_MUTATION"]; leaked {
-		t.Fatal("alias env map is shared with the canonical entry")
-	}
-	mirrored := shared["env"].(map[string]string)
-	if mirrored["JARVIS_SESSION_ID"] != "same" || mirrored["JARVIS_GUEST"] != "" {
-		t.Fatal("identity or empty-value precedence was lost")
-	}
-	expected := []string{"mcp__persona__lark_agent_reply", "mcp__jarvis__lark_agent_reply"}
-	if !reflect.DeepEqual(MCPToolNames([]string{"lark_agent_reply"}), expected) {
-		t.Fatal("guest permission scope expanded")
-	}
-}
-
-func TestMCPRegistrationPolicy(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		name := "persona"
-		if legacy {
-			name = "legacy"
-		}
-		t.Run(name, func(t *testing.T) {
-			env := map[string]string{"PERSONA_SESSION_ID": "same", "JARVIS_SESSION_ID": "stale", "PERSONA_GUEST": "", "JARVIS_GUEST": "1"}
-			builtin := map[string]any{"command": "fixture", "env": env}
-			extension := map[string]any{"command": "other", "env": map[string]string{"PERSONA_GUEST": "extension"}}
-			servers := MCPRegistrationServers(map[string]any{"persona": builtin, "extension": extension}, legacy)
-			wantCount := 2
-			if legacy {
-				wantCount++
-			}
-			if len(servers) != wantCount || !reflect.DeepEqual(servers["persona"], builtin) || !reflect.DeepEqual(servers["extension"], extension) {
-				t.Fatalf("unexpected MCP servers: %v", servers)
-			}
-			if alias, ok := servers[MCPServer]; ok != legacy {
-				t.Fatalf("legacy handler presence = %v, want %v", ok, legacy)
-			} else if legacy {
-				// The alias is the same handler with the fold-only marker in its env.
-				aliasCfg := alias.(map[string]any)
-				aliasEnv := aliasCfg["env"].(map[string]string)
-				if aliasEnv[FoldAliasEnv] != "1" {
-					t.Fatalf("legacy alias env must carry %s=1: %v", FoldAliasEnv, aliasEnv)
-				}
-				personaEnv := builtin["env"].(map[string]string)
-				if personaEnv[FoldAliasEnv] != "" {
-					t.Fatalf("canonical persona env must not carry %s", FoldAliasEnv)
-				}
-				if aliasCfg["command"] != builtin["command"] {
-					t.Fatalf("alias handler changed: %v vs %v", aliasCfg, builtin)
-				}
-			}
-			mirrored := builtin["env"].(map[string]string)
-			if mirrored["JARVIS_SESSION_ID"] != "same" || mirrored["JARVIS_GUEST"] != "" || env["JARVIS_SESSION_ID"] != "stale" {
-				t.Fatalf("process environment precedence or input changed: %v / %v", mirrored, env)
-			}
-			if len(extension["env"].(map[string]string)) != 1 {
-				t.Fatal("extension environment was aliased")
-			}
-			wantTools := []string{"mcp__persona__lark_agent_reply", "mcp__persona__ask_user"}
-			if legacy {
-				wantTools = []string{"mcp__persona__lark_agent_reply", "mcp__jarvis__lark_agent_reply", "mcp__persona__ask_user", "mcp__jarvis__ask_user"}
-			}
-			if got := MCPAllowedToolNames([]string{"lark_agent_reply", "ask_user"}, legacy); !reflect.DeepEqual(got, wantTools) {
-				t.Fatalf("allowed tools = %v, want %v", got, wantTools)
-			}
-			if got := MCPToolNames([]string{"ask_user"}); !reflect.DeepEqual(got, []string{"mcp__persona__ask_user", "mcp__jarvis__ask_user"}) {
-				t.Fatalf("historical tool recognition narrowed: %v", got)
-			}
-		})
+	if got := MCPToolNames([]string{"ask_user"}); !reflect.DeepEqual(got, []string{"mcp__persona__ask_user", "mcp__jarvis__ask_user"}) {
+		t.Fatal(got)
 	}
 }
 
@@ -257,10 +217,9 @@ func TestCompatHeaderCaseProjectionBoundsAndMCPHardening(t *testing.T) {
 					t.Fatalf("nil http.Header panicked: %v", r)
 				}
 			}()
-			if Header(nil, "x-persona-op-id") != "" || HeaderConflict(nil, "x-persona-op-id") {
+			if HeaderConflict(nil, "x-persona-op-id") {
 				t.Fatal("nil header reported value or conflict")
 			}
-			SetHeader(nil, "x-persona-op-id", "v")
 			DelHeader(nil, "x-persona-op-id")
 		}()
 
@@ -274,9 +233,6 @@ func TestCompatHeaderCaseProjectionBoundsAndMCPHardening(t *testing.T) {
 		if !HeaderConflict(h, "X-Jarvis-Op-Id") {
 			t.Fatal("HeaderConflict missed conflict when queried with X-Jarvis-Op-Id")
 		}
-		if got := Header(http.Header{"X-Jarvis-Op-Id": {"legacy-only"}}, "x-persona-op-id"); got != "legacy-only" {
-			t.Fatalf("Header lowercase lookup = %q, want legacy-only", got)
-		}
 		DelHeader(h, "x-persona-op-id")
 		if len(h) != 0 {
 			t.Fatalf("DelHeader lowercase left entries: %v", h)
@@ -289,43 +245,32 @@ func TestCompatHeaderCaseProjectionBoundsAndMCPHardening(t *testing.T) {
 			t.Fatalf("ProjectJSON truncated multi-value input: %q", got)
 		}
 
-		escaped := []byte(`{"target_kind":"\u0070ersona","tool_name":"\u0070ersona_settings"}`)
+		escaped := []byte(`{"target_kind":"\u0070ersona","tool_name":"\u0070ersona_settings","url":"\u0070ersona://pair"}`)
 		projected := ProjectJSON(escaped, false)
 		var decoded map[string]string
 		if err := json.Unmarshal(projected, &decoded); err != nil {
 			t.Fatal(err)
 		}
-		if decoded["target_kind"] != MCPServer || decoded["tool_name"] != SettingsTool || !Projects(escaped) {
+		if decoded["target_kind"] != "persona" || decoded["tool_name"] != "persona_settings" || decoded["url"] != "jarvis://pair" || !Projects(escaped) {
 			t.Fatalf("ProjectJSON missed unicode-escaped values: %v", decoded)
 		}
 	})
 
-	t.Run("mcp_registration_removes_stale_alias_mirrors_json_env_and_parses_codex_pairs", func(t *testing.T) {
+	t.Run("mcp_registration_removes_stale_alias_mirrors_json_env", func(t *testing.T) {
 		var servers map[string]any
 		rawConfig := `{"persona":{"command":"personad","env":{"PERSONA_SESSION_ID":"s1","JARVIS_SESSION_ID":"old"}},"jarvis":{"command":"stale"}}`
 		if err := json.Unmarshal([]byte(rawConfig), &servers); err != nil {
 			t.Fatal(err)
 		}
-		MCPRegistrationServers(servers, false)
+		MCPRegistrationServers(servers)
 		if _, exists := servers[MCPServer]; exists {
-			t.Fatalf("MCPRegistrationServers(legacy=false) kept stale %s entry: %v", MCPServer, servers)
+			t.Fatalf("MCPRegistrationServers kept stale %s entry: %v", MCPServer, servers)
 		}
 		envAny := servers["persona"].(map[string]any)["env"].(map[string]any)
 		if envAny["JARVIS_SESSION_ID"] != "s1" || envAny["PERSONA_SESSION_ID"] != "s1" {
 			t.Fatalf("JSON-decoded env map was not mirrored: %v", envAny)
 		}
 
-		// First -c has value "-c", so the third element is a positional arg, not a -c value.
-		args := []string{"-c", "-c", "mcp_servers.persona.command=personad"}
-		if got := CodexMCPAliases(args); !reflect.DeepEqual(got, args) {
-			t.Fatalf("CodexMCPAliases misparsed -c value '-c': %v", got)
-		}
-		validArgs := []string{"-c", "mcp_servers.persona.command=\"personad\""}
-		once := CodexMCPAliases(validArgs)
-		twice := CodexMCPAliases(once)
-		if !reflect.DeepEqual(once, twice) {
-			t.Fatalf("CodexMCPAliases duplicated alias on second pass: %v vs %v", once, twice)
-		}
 	})
 }
 

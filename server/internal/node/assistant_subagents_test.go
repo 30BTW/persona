@@ -92,7 +92,7 @@ func TestSpaceSystemDenyRulesInClaudeLaunchFlags(t *testing.T) {
 	}
 	wantSpace := "Edit(/" + filepath.ToSlash(filepath.Join(cwd, ".space")) + "/**)"
 
-	flags := n.claudeAssistantMCPAndTools("sess-space-guard", cwd, true)
+	flags := n.claudeAssistantMCPAndTools("sess-space-guard", cwd)
 	i := slices.Index(flags, "--disallowedTools")
 	if i < 0 || !slices.Contains(flags[i+1:], wantSpace) {
 		t.Fatalf("launch flags miss the .space deny rule: %q", flags)

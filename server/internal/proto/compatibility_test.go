@@ -9,12 +9,12 @@ import (
 	"time"
 )
 
-func TestPreCutoverSessionSourceContract(t *testing.T) {
+func TestSessionSourceContract(t *testing.T) {
 	for _, tc := range []struct {
 		raw  string
 		want bool
 	}{
-		{`{"session_id":"s","started_by_jarvis":true}`, true},
+		{`{"session_id":"s","started_by_jarvis":true}`, false},
 		{`{"session_id":"s","started_by_persona":true}`, true},
 		{`{"session_id":"s","started_by_jarvis":true,"started_by_persona":false}`, false},
 		{`{"session_id":"s","started_by_jarvis":false,"started_by_persona":true}`, true},
@@ -27,14 +27,11 @@ func TestPreCutoverSessionSourceContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var old struct {
-			ID      string `json:"session_id"`
-			Started bool   `json:"started_by_jarvis"`
+		var wire map[string]any
+		if err := json.Unmarshal(raw, &wire); err != nil {
+			t.Fatal(err)
 		}
-		var current struct {
-			Started bool `json:"started_by_persona"`
-		}
-		if json.Unmarshal(raw, &old) != nil || json.Unmarshal(raw, &current) != nil || old.Started != tc.want || current.Started != tc.want || old.ID != "s" {
+		if _, old := wire["started_by_jarvis"]; old || wire["started_by_persona"] != tc.want || wire["session_id"] != "s" {
 			t.Fatal(string(raw))
 		}
 	}
@@ -46,10 +43,7 @@ func TestSessionWireBytesUnchanged(t *testing.T) {
 	at := time.Unix(1700000000, 5)
 	s := Session{SessionID: "s1", Title: "<b>&</b> \u2028", LastText: "\xff", StartedByPersona: true, UpdatedAt: at,
 		ActivityAt: &at, Queued: []string{}, Efforts: []string{"<hi>"}, Subagents: []Subagent{{}}}
-	before, err := json.Marshal(struct {
-		sessionJSON
-		LegacyStarted bool `json:"started_by_jarvis"`
-	}{sessionJSON(s), s.StartedByPersona})
+	before, err := json.Marshal(sessionJSON(s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,26 +71,21 @@ func TestSourceAdapterPreservesPartialAndNullDecode(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"started_by_persona":null,"started_by_jarvis":false}`), &s); err != nil || !s.StartedByPersona {
 		t.Fatal("present canonical null fell through", s, err)
 	}
-	if err := json.Unmarshal([]byte(`{"started_by_jarvis":"yes"}`), &s); err == nil {
+	if err := json.Unmarshal([]byte(`{"started_by_persona":"yes"}`), &s); err == nil {
 		t.Fatal("wrong known field type accepted")
 	}
 }
 
-// decodeTwice is how a session was decoded before UnmarshalJSONFrom: its bytes into a copy of it, then the started
-// key used decoded again.
+// Decode the source independently to check null and repeated keys against the streaming decoder.
 func decodeTwice(data []byte, s *Session) error {
 	v := struct {
 		sessionJSON
-		LegacyStarted  json.RawMessage `json:"started_by_jarvis"`
 		CurrentStarted json.RawMessage `json:"started_by_persona"`
 	}{sessionJSON: sessionJSON(*s)}
 	if err := json.Unmarshal(data, &v); err != nil {
 		return err
 	}
-	raw := v.LegacyStarted
-	if len(v.CurrentStarted) > 0 {
-		raw = v.CurrentStarted
-	}
+	raw := v.CurrentStarted
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &v.sessionJSON.StartedByPersona); err != nil {
 			return err

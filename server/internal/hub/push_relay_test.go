@@ -157,7 +157,7 @@ func TestRelayDoneAndWake(t *testing.T) {
 	h, f, priv := relayHub(t)
 	h.push.notifyDone("m1", "笔记本", "s1", "重构支付", "改好了", nil)
 	// A reason with "_", which base64 never has: "tool" turned up by chance in the ciphertext.
-	h.push.wake("tool_call")
+	h.push.wakeDevices("tool_call", map[string]bool{"phone": true})
 	got := f.wait(t, 2)
 	byType := map[string]apns.Request{}
 	for _, r := range got {
@@ -170,7 +170,7 @@ func TestRelayDoneAndWake(t *testing.T) {
 	if bg.Priority != "5" || bytes.Contains(bg.Body, []byte("tool_call")) {
 		t.Fatalf("wake %+v %s", bg, bg.Body)
 	}
-	if p := opened(t, priv, bg); p["persona_wake"] != "tool_call" {
+	if p := opened(t, priv, bg); p["jarvis_wake"] != nil || p["persona_wake"] != "tool_call" || p["aps"].(map[string]any)["content-available"] != float64(1) {
 		t.Fatalf("wake %v", p)
 	}
 }

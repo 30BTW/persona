@@ -46,7 +46,7 @@ var scanCases = []struct {
 	{`{"sessions":[]}`, true},
 	{`{"Machine_ID":"m","sessions":[` + scanOne + `]}`, true},
 	{`{"sessions":[` + scanOne + `,` + scanOne + `]}`, true}, // the same session twice
-	{`{"sessions":[{"session_id":"a","session_id":"b",` + legacyStartedMember + `true}]}`, true},
+	{`{"sessions":[{"session_id":"a","session_id":"b","started_by_persona":true}]}`, true},
 	{"{\"sessions\":[{\"title\":\"bad \xff utf-8\"}]}", true},
 	{`{"sessions":[{"title":5}]}`, true},
 	{`{"sessions":[1]}`, true},

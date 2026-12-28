@@ -17,7 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/link"
 )
 
@@ -310,7 +309,7 @@ func (h *peer) serveTunnelOpen(w http.ResponseWriter, r *http.Request, from stri
 		return
 	}
 	var remoteAddr net.Addr
-	if rawIP := strings.TrimSpace(compat.Header(r.Header, hdrPeerClient)); rawIP != "" {
+	if rawIP := strings.TrimSpace(r.Header.Get(hdrPeerClient)); rawIP != "" {
 		if ip, err := netip.ParseAddr(rawIP); err == nil {
 			remoteAddr = &net.TCPAddr{IP: ip.Unmap().AsSlice(), Port: 0}
 		}
@@ -498,11 +497,11 @@ func (h *peer) openLinkTunnel(ctx context.Context, center string, clientIP netip
 	}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", linkTunnelUpgrade)
-	compat.SetHeader(req.Header, hdrPeerTunnel, center)
-	compat.SetHeader(req.Header, hdrPeerFrom, h.hubID())
-	compat.SetHeader(req.Header, hdrPeerTTL, itoa(meshTTL))
+	req.Header.Set(hdrPeerTunnel, center)
+	req.Header.Set(hdrPeerFrom, h.hubID())
+	req.Header.Set(hdrPeerTTL, itoa(meshTTL))
 	if clientIP.IsValid() {
-		compat.SetHeader(req.Header, hdrPeerClient, clientIP.Unmap().String())
+		req.Header.Set(hdrPeerClient, clientIP.Unmap().String())
 	}
 	client := &http.Client{
 		Transport:     l.Transport,

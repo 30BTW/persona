@@ -164,8 +164,8 @@ func TestAssistantAsideAgyRuntime(t *testing.T) {
 func TestAssistantAsideClaudeTools(t *testing.T) {
 	n, _ := testNode(t)
 	n.state.put("side", sessionState{Origin: originAside, OriginKnown: true})
-	side := n.claudeAssistantMCPAndToolsFor("side", t.TempDir(), false, "")
-	ordinary := n.claudeAssistantMCPAndToolsFor("ordinary", t.TempDir(), false, "")
+	side := n.claudeAssistantMCPAndTools("side", t.TempDir())
+	ordinary := n.claudeAssistantMCPAndTools("ordinary", t.TempDir())
 	if argAfter(side, "--tools") != argAfter(ordinary, "--tools") || slices.Contains(side, "--strict-mcp-config") {
 		t.Fatalf("side flags %q ordinary flags %q", side, ordinary)
 	}

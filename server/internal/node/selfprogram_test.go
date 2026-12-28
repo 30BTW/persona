@@ -154,10 +154,10 @@ func TestDoctorAgreesWithNodeOnProgramSpelling(t *testing.T) {
 
 	dir := filepath.Join(home, ".persona")
 	_, bin, _ := selfProgram(home, dir)
-	if err := writeGeneratedConfig(dir, bin, true); err != nil {
+	if err := (&Node{dir: dir, bin: bin}).writeClaudeConfig(); err != nil {
 		t.Fatal(err)
 	}
-	files, err := generatedFiles(bin, dir, true)
+	files, err := generatedFiles(bin, dir)
 	if err != nil {
 		t.Fatal(err)
 	}

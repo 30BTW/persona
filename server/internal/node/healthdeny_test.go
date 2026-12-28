@@ -39,12 +39,12 @@ func TestHealthDenyRules(t *testing.T) {
 		t.Fatalf("a health conversation denied %q", got)
 	}
 
-	flags := n.claudeAssistantMCPAndTools("sess-123", assistant, true)
+	flags := n.claudeAssistantMCPAndTools("sess-123", assistant)
 	i := slices.Index(flags, "--disallowedTools")
 	if i < 0 || !slices.Contains(flags[i+1:], "Read(/"+health+"/**)") || slices.Contains(flags[i+1:], "--disallowedTools") {
 		t.Fatalf("flags %q", flags)
 	}
-	if flags := n.claudeAssistantMCPAndTools("sess-123", health, true); slices.ContainsFunc(flags, func(f string) bool { return strings.HasPrefix(f, "Read(") }) {
+	if flags := n.claudeAssistantMCPAndTools("sess-123", health); slices.ContainsFunc(flags, func(f string) bool { return strings.HasPrefix(f, "Read(") }) {
 		t.Fatalf("a health conversation's flags deny files: %q", flags)
 	}
 }
@@ -88,7 +88,7 @@ func TestHealthDenyRulesRetainExpiredTemporaryClaudeRoots(t *testing.T) {
 		}
 	}
 
-	flags := n.claudeAssistantMCPAndTools("sess-123", assistant, true)
+	flags := n.claudeAssistantMCPAndTools("sess-123", assistant)
 	i := slices.Index(flags, "--disallowedTools")
 	if i < 0 {
 		t.Fatalf("no --disallowedTools in %q", flags)
@@ -119,7 +119,7 @@ func TestHealthReportRules(t *testing.T) {
 	if got := nodeassistant.HealthReportRules("/home/a,b/.persona/health"); got != nil {
 		t.Fatalf("a path with a comma got %q", got)
 	}
-	flags := n.claudeAssistantMCPAndTools("sess-123", health, true)
+	flags := n.claudeAssistantMCPAndTools("sess-123", health)
 	i := slices.Index(flags, "--allowedTools")
 	if i < 0 || !slices.Contains(strings.Split(flags[i+1], ","), "Edit("+reports+")") {
 		t.Fatalf("flags %q", flags)

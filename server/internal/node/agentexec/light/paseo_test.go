@@ -21,7 +21,7 @@ func TestPaseoBridgeArgs(t *testing.T) {
 		"--socket", "/data/persona/runtime.sock",
 		"--paseo-home", "/home/u/.paseo",
 		"--mcp-config", "/data/persona/mcp.json",
-		"--allow-tools", strings.Join(compat.MCPAllowedToolNames(assistantwire.AgentOwnTools, true), ","),
+		"--allow-tools", strings.Join(compat.MCPAllowedToolNames(assistantwire.AgentOwnTools), ","),
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("PaseoBridgeArgs:\n got %q\nwant %q", got, want)

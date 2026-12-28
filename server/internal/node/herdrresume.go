@@ -242,7 +242,7 @@ func (d resumeBuildDeps) AllowedTools(plugin string) string {
 	return d.n.agentAllowedToolsWith(plugin)
 }
 func (d resumeBuildDeps) VisitorAllowedTools() string {
-	return d.n.assistantTools(!d.n.hubSupportsPersonaContracts())
+	return d.n.assistantTools()
 }
 func (d resumeBuildDeps) VisitorClaudeSettings(id, cwd, configDir, settings string, personaHooks bool) (string, error) {
 	return d.n.visitorSettingsFile(id, cwd, configDir, settings, personaHooks)

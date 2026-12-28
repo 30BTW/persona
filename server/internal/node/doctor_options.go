@@ -65,19 +65,13 @@ func DefaultDoctorOptions() (doctor.Options, error) {
 // DoctorOptions runs against the node's real generator, sandbox and launchd wiring.
 func ensureDoctorPorts(opts *doctor.Options) {
 	if opts.GenerateFiles == nil {
-		opts.GenerateFiles = func(bin, dir string, legacy bool) ([]doctor.GeneratedFile, error) {
-			files, err := generatedFiles(bin, dir, legacy)
+		opts.GenerateFiles = func(bin, dir string) ([]doctor.GeneratedFile, error) {
+			files, err := generatedFiles(bin, dir)
 			out := make([]doctor.GeneratedFile, len(files))
 			for i, f := range files {
 				out[i] = doctor.GeneratedFile{Group: f.Group, Rel: f.Rel, Content: f.Content}
 			}
 			return out, err
-		}
-	}
-	if opts.AlternateMCP == nil {
-		opts.AlternateMCP = func(bin, dir string) (doctor.GeneratedFile, error) {
-			f, err := agentMCPGeneratedFile(bin, dir, false)
-			return doctor.GeneratedFile{Group: f.Group, Rel: f.Rel, Content: f.Content}, err
 		}
 	}
 	if opts.WriteFiles == nil {

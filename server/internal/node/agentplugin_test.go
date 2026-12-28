@@ -84,8 +84,8 @@ func TestAssistantAllowsTheOfficeScript(t *testing.T) {
 	n, home := testNode(t)
 	skills := filepath.Join(identity.AssistantDir(home), ".claude", "skills")
 	script := filepath.Join(skills, "persona-office", "scripts", "office.sh")
-	bare := assistantAllowedTools + ",mcp__" + compat.MCPServer
-	if got := n.assistantTools(true); got != bare {
+	bare := assistantAllowedTools
+	if got := n.assistantTools(); got != bare {
 		t.Fatalf("no copy written yet: %s", got)
 	}
 	user := t.TempDir()
@@ -93,7 +93,7 @@ func TestAssistantAllowsTheOfficeScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := bare + ",Bash(sh " + script + " *)"
-	if got := n.assistantTools(true); got != want {
+	if got := n.assistantTools(); got != want {
 		t.Fatalf("%s\nwant %s", got, want)
 	}
 
@@ -107,7 +107,7 @@ func TestAssistantAllowsTheOfficeScript(t *testing.T) {
 	if err := os.Symlink(mine, filepath.Join(skills, "persona-office")); err != nil {
 		t.Fatal(err)
 	}
-	if got := n.assistantTools(true); got != bare {
+	if got := n.assistantTools(); got != bare {
 		t.Fatalf("the user's linked skill inherits the no-ask rule: %s", got)
 	}
 	// The next Sync puts the node's copy back and does not link the user's over it.
@@ -117,7 +117,7 @@ func TestAssistantAllowsTheOfficeScript(t *testing.T) {
 	if st, err := os.Lstat(filepath.Join(skills, "persona-office")); err != nil || !st.IsDir() {
 		t.Fatalf("persona-office after Sync: %v", err)
 	}
-	if got := n.assistantTools(true); got != want {
+	if got := n.assistantTools(); got != want {
 		t.Fatalf("after Sync: %s", got)
 	}
 }
@@ -128,7 +128,7 @@ func TestTodoVisualNeedsNoPermissionCardForNonInteractiveAgents(t *testing.T) {
 	n, home := testNode(t)
 	n.dir, n.bin = personaDir(home), "/usr/local/bin/personad"
 	allowed := strings.Split(n.agentAllowedTools(false), ",")
-	for _, name := range compat.MCPAllowedToolNames([]string{"todo_visual"}, false) {
+	for _, name := range compat.MCPAllowedToolNames([]string{"todo_visual"}) {
 		if !slices.Contains(allowed, name) {
 			t.Errorf("noninteractive Agent would prompt or refuse %s; allowed tools = %v", name, allowed)
 		}
@@ -138,8 +138,7 @@ func TestTodoVisualNeedsNoPermissionCardForNonInteractiveAgents(t *testing.T) {
 	}
 }
 
-// An Agent Persona starts is allowed exactly its own Persona tools (assistantwire.AgentOwnTools, #4966), under both
-// names the node's mcp.json registers, and nothing else of Persona's: not its whole server, the phone's tools, a
+// An Agent Persona starts is allowed exactly its own Persona tools (assistantwire.AgentOwnTools, #4966), under the name the node's mcp.json registers, and nothing else of Persona's: not its whole server, the phone's tools, a
 // connector's, dispatch or the assistant's own, which keep their card. Each is a tool the node names the calling
 // Agent's session for (callerTools). Nothing of it goes into the files every session shares or the machine's Claude
 // settings: it is the start's own flag, so a session the user starts themselves is asked as before.
@@ -148,7 +147,7 @@ func TestAgentAllowsOnlyItsOwnPersonaTools(t *testing.T) {
 	n.dir, n.bin = personaDir(home), "/usr/local/bin/personad"
 	var want []string
 	for _, tool := range []string{"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "todo_visual", "task_plan", "task_review", "agent_communication"} {
-		want = append(want, "mcp__persona__"+tool, "mcp__"+compat.MCPServer+"__"+tool)
+		want = append(want, "mcp__persona__"+tool)
 	}
 	got := strings.Split(n.agentAllowedTools(false), ",")
 	if !slices.Equal(got, want) {
@@ -176,7 +175,7 @@ func TestAgentAllowsOnlyItsOwnPersonaTools(t *testing.T) {
 		t.Errorf("with no plugin written, a no-ask rule: %s", with)
 	}
 
-	if err := writeGeneratedConfig(n.dir, n.bin, !n.hubSupportsPersonaContracts()); err != nil {
+	if err := n.writeClaudeConfig(); err != nil {
 		t.Fatal(err)
 	}
 	office := filepath.Join(n.pluginDir(), "skills", "persona-office", "scripts", "office.sh")
@@ -189,7 +188,7 @@ func TestAgentAllowsOnlyItsOwnPersonaTools(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(n.dir, "mcp.json")); err != nil || json.Unmarshal(b, &mcp) != nil {
 		t.Fatalf("mcp.json: %v", err)
 	}
-	if mcp.Servers["persona"] == nil || mcp.Servers[compat.MCPServer] == nil {
+	if mcp.Servers["persona"] == nil || len(mcp.Servers) != 1 {
 		t.Fatalf("mcp.json registers %v: the allowed names must be the ones it registers", slices.Collect(maps.Keys(mcp.Servers)))
 	}
 	settings, err := os.ReadFile(filepath.Join(n.dir, "claude-settings.json"))

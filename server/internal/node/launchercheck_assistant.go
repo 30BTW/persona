@@ -67,7 +67,9 @@ func (n *Node) assistantCheckFor(ctx context.Context, launcher string, o launche
 	}
 	// Its personad mcp names the check's directory, no conversation of the assistant's: the node answers its tool
 	// list as an Agent's, which loads every Persona tool, while Claude Code still defers its own built-ins.
-	flags := personaMCPOnly(n.claudeAssistantMCPAndToolsFor(filepath.Base(dir), dir, !n.hubSupportsPersonaContracts(), ""))
+	id := filepath.Base(dir)
+	flags, _ := n.claudeAssistantMCPFlags(id, dir, "", n.assistantOrigin(id) == originInbox, n.preparedMCPMounts(dir), false)
+	flags = personaMCPOnly(flags)
 	flags, cleanup, err := nodeassistant.CLIMCPFlags(flags)
 	if err != nil {
 		return assistantCheck{}, err
@@ -163,7 +165,7 @@ func (n *Node) checkProfile(ctx context.Context, launcher, conversation, asked s
 	return filepath.Clean(proto.ExpandHome(selected, n.home)), nil
 }
 
-// personaMCPOnly narrows a conversation's MCP and tool flags (claudeAssistantMCPAndToolsFor) to Persona's own server,
+// personaMCPOnly narrows a conversation's MCP and tool flags to Persona's own server,
 // with --strict-mcp-config: the extensions' servers may be slow to start or act as they start, which a check must not
 // wait for or set off. The tool flags stay the chat's.
 func personaMCPOnly(flags []string) []string {

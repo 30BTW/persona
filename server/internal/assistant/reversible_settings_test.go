@@ -15,7 +15,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -642,7 +641,7 @@ func TestForwardedSettingKeepsHubApprovalWhenSwitchOn(t *testing.T) {
 		t.Fatalf("forwarded setting result = %+v %q", r, reversibleResultText(r))
 	}
 	calls := f.appParams(AppSettings, AppTool)
-	if len(calls) != 1 || calls[0]["name"] != compat.LegacyTool("persona_settings") {
+	if len(calls) != 1 || calls[0]["name"] != "persona_settings" {
 		t.Fatalf("forwarded hub calls = %+v", calls)
 	}
 	args, ok := calls[0]["arguments"].(map[string]any)

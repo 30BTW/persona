@@ -205,7 +205,7 @@ func (m *Manifest) checkMCPTools() []error {
 		switch {
 		case !ok || rest == "":
 			errs = append(errs, fmt.Errorf("contributes.mcp_tools: %s: the tool's name must start with the extension prefix %s and have at least one more character", name, prefix))
-		case compat.MCPToolIdentity(name) != name || compat.Tool(name) != name || compat.LegacyTool(name) != name:
+		case compat.MCPToolIdentity(name) != name || name == "persona_settings" || name == "ask_persona":
 			errs = append(errs, fmt.Errorf("contributes.mcp_tools: %s is the name of one of the hub's tools or an older name", name))
 		}
 	}

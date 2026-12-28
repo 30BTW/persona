@@ -5,25 +5,18 @@ import (
 	"net/http"
 
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 var contractHeaders = []string{"X-Persona-Client", "X-Persona-Op-Id", "X-Persona-CSRF",
-	hdrPeerTTL, hdrPeerSource, hdrPeerNode, hdrPeerTunnel, hdrPeerClient, hdrPeerFrom}
+	hdrPeerTTL, hdrPeerSource, hdrPeerNode, hdrPeerTunnel, hdrPeerClient, hdrPeerFrom, hdrPeerLocal, federation.PeerAuthHeader}
 
-// compatibilityRequests normalizes names before authentication and receipt
-// admission. Conflicting aliases cannot be used to present two different facts
-// to an older and a newer hop. It does not buffer bodies or streaming responses.
 func compatibilityRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for _, name := range contractHeaders {
-			if compat.HeaderConflict(r.Header, name) {
-				writeErrCode(w, http.StatusBadRequest, "bad_request", i18n.Err("hub-compatibility.header_conflict"))
-				return
-			}
-			if value := compat.Header(r.Header, name); value != "" {
-				compat.SetHeader(r.Header, name, value)
-			}
+		if !compat.CleanHeaders(r.Header, contractHeaders) {
+			writeErrCode(w, http.StatusBadRequest, "bad_request", i18n.Err("hub-compatibility.header_conflict"))
+			return
 		}
 		next.ServeHTTP(w, r)
 	})

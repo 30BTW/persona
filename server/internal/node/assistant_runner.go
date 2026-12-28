@@ -404,7 +404,7 @@ func (p *assistantProc) registered() bool {
 func (p *assistantProc) snapshot(cursor uint64, gp runnerLeases) runnerRecord {
 	r := p.runner
 	rec := runnerRecord{Conv: p.id, RunnerPID: r.meta.PID, RunnerStart: r.meta.StartTime, LastSeq: cursor, Launcher: p.launcher, Cwd: p.cwd,
-		Born: p.born.UTC(), PersonaMCPOnly: p.personaMCPOnly, CodexRoutine: p.codexRoutine, CategoriesFile: p.categoriesFile, Guest: p.guest, Visitor: p.visitor,
+		Born: p.born.UTC(), CodexRoutine: p.codexRoutine, CategoriesFile: p.categoriesFile, Guest: p.guest, Visitor: p.visitor,
 		WritePolicy: p.writeLaunchPolicy, Origin: p.origin, Endpoint: p.endpoint, TUI: p.tui, InputJournal: p.inputJournal, CacheBase: r.ends.CacheBase, Gate: r.ends.GateBase != ""}
 	p.mu.Lock()
 	rec.LastActive, rec.ParentTextAt = p.lastActive.UTC(), p.parentTextAt.UTC()
@@ -626,7 +626,7 @@ func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Host
 	p := &assistantProc{runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: rec.Launcher, cwd: rec.Cwd, cmd: cmd, stdin: runner,
 		exited: make(chan struct{}), cleaned: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}), stderrDone: make(chan struct{}), born: rec.Born, lastActive: rec.LastActive, parentTextAt: rec.ParentTextAt,
 		mode: rec.Mode, effort: rec.Effort, canBypass: rec.CanBypass, model: rec.Model, fingerprint: rec.Fingerprint, procKey: rec.ProcKey,
-		catalogDigest: rec.CatalogDigest, personaMCPOnly: rec.PersonaMCPOnly, categories: sessionCategoriesState{value: rec.Categories, known: rec.CategoriesSet}, categoriesFile: rec.CategoriesFile, categoriesLive: rec.CategoriesLive,
+		catalogDigest: rec.CatalogDigest, categories: sessionCategoriesState{value: rec.Categories, known: rec.CategoriesSet}, categoriesFile: rec.CategoriesFile, categoriesLive: rec.CategoriesLive,
 		writeLaunchPolicy: rec.WritePolicy,
 		guest:             rec.Guest, visitor: rec.Visitor, origin: rec.Origin, compactIdleAt: rec.CompactIdleAt, declaredWindow: rec.DeclaredWindow, endpoint: rec.Endpoint, tui: rec.TUI, inputJournal: rec.InputJournal,
 		busy: rec.Busy, finalMessage: rec.FinalMessage, context: rec.Context, tasks: slices.Clone(rec.Tasks), tasksObserved: rec.TasksObserved,

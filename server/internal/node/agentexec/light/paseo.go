@@ -30,7 +30,7 @@ const (
 func PaseoBridgeArgs(dir, socket, mcpConfig, home string) []string {
 	return []string{filepath.Join(dir, "paseo", "bridge.mjs"), "--socket", socket, "--paseo-home", home,
 		"--mcp-config", mcpConfig,
-		"--allow-tools", strings.Join(compat.MCPAllowedToolNames(assistantwire.AgentOwnTools, true), ",")}
+		"--allow-tools", strings.Join(compat.MCPAllowedToolNames(assistantwire.AgentOwnTools), ",")}
 }
 
 // PaseoExited is a Paseo bridge run that ended by itself: how it exited (nil for status 0), for the log, and what

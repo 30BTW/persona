@@ -35,9 +35,9 @@ func (e modelExecution) codexRoutineScope(mode string) string {
 	return nodekit.CodexRoutineScope(codexModeIsReadOnly(mode), e.Strict, e.Source.Role, e.Source.Routine)
 }
 
-func (n *Node) codexAssistantConfig(key string, servers []string, opts codexThreadOptions) map[string]any {
+func (n *Node) codexAssistantConfig(key string, opts codexThreadOptions) map[string]any {
 	return nodekit.CodexAssistantConfig(nodekit.CodexThreadConfig(opts.compactLimit, opts.compactPrompt),
-		servers, n.bin, nodekit.AssistantMCPEnv(key, n.dir), codexToolTimeout, opts.routine)
+		[]string{"persona"}, n.bin, nodekit.AssistantMCPEnv(key, n.dir), codexToolTimeout, opts.routine)
 }
 
 // start does the handshake and opens the thread: thread/start for a new conversation (Codex picks the id),
@@ -96,7 +96,7 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	if c.p.agent == "codex" {
 		var config map[string]any
 		if c.p.visitor {
-			config = n.codexAssistantConfig(firstNonEmpty(c.visitorID, id, c.key), nodekit.CodexAssistantServers(true), codexThreadOptions{})
+			config = n.codexAssistantConfig(firstNonEmpty(c.visitorID, id, c.key), codexThreadOptions{})
 			config["shell_environment_policy.inherit"] = "none"
 			config["shell_environment_policy.ignore_default_excludes"] = false
 			config["project_doc_max_bytes"] = 0
@@ -109,7 +109,7 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 			}
 		} else {
 			opts.routine = c.p.codexRoutine
-			config = n.codexAssistantConfig(c.key, nodekit.CodexAssistantServers(c.p.personaMCPOnly), opts)
+			config = n.codexAssistantConfig(c.key, opts)
 		}
 		if writeBoundary {
 			if err := c.trustBoundaryHook(ctx, cwd, config); err != nil {

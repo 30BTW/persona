@@ -48,9 +48,9 @@ func (h *Hub) openThroughHub(ctx context.Context, hub, mid string) (*federation.
 	}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", nodeUpgrade)
-	compat.SetHeader(req.Header, hdrPeerNode, hub+"/"+mid)
-	compat.SetHeader(req.Header, hdrPeerFrom, h.hubID())
-	compat.SetHeader(req.Header, hdrPeerTTL, strconv.Itoa(federation.MeshTTL))
+	req.Header.Set(hdrPeerNode, hub+"/"+mid)
+	req.Header.Set(hdrPeerFrom, h.hubID())
+	req.Header.Set(hdrPeerTTL, strconv.Itoa(federation.MeshTTL))
 	client := &http.Client{Transport: l.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {

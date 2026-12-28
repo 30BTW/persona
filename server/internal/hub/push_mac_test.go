@@ -85,7 +85,7 @@ func TestDesktopWithoutPushIDIsNotOpen(t *testing.T) {
 // The silent wake push is for the phone_* tools, which run on the iPhone: never to a Mac.
 func TestWakeGoesToPhonesOnly(t *testing.T) {
 	h, f := macHub(t)
-	h.push.wake("tool")
+	h.push.wakeDevices("tool", map[string]bool{"phone": true, "mac": true})
 	if got := pushedTo(t, f, 0, 1); !same(got, "devtok") {
 		t.Fatalf("wake went to %v", got)
 	}

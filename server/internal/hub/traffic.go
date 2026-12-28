@@ -421,7 +421,7 @@ func (h *Hub) requestTrafficAttribution(r *http.Request, p principal) trafficAtt
 	if compat.HeaderConflict(r.Header, "X-Persona-Client") {
 		client = requestClient{}
 	} else if client.Platform == "" {
-		client = parseRequestClient(compat.Header(r.Header, "X-Persona-Client"))
+		client = parseRequestClient(r.Header.Get("X-Persona-Client"))
 	}
 	if platform := trafficPlatform(client.Platform); platform != "unknown" {
 		a.platform, a.platformBasis = platform, "client-header"
@@ -431,7 +431,7 @@ func (h *Hub) requestTrafficAttribution(r *http.Request, p principal) trafficAtt
 	}
 	// An explicit bounded surface hint is optional; old clients need no change.
 	if !compat.HeaderConflict(r.Header, "X-Persona-Source") {
-		value := compat.Header(r.Header, "X-Persona-Source")
+		value := r.Header.Get("X-Persona-Source")
 		if len(value) > 32 {
 			value = ""
 		}

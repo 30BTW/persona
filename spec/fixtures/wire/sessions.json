@@ -69,8 +69,7 @@
           "updated_at": "2026-01-02T03:04:05Z",
           "rev": 120,
           "pending_interactions": 1,
-          "suggestion": "继续检查示例",
-          "started_by_jarvis": true
+          "suggestion": "继续检查示例"
         },
         {
           "machine_id": "m1",
@@ -84,8 +83,7 @@
           "seen_at": "0001-01-01T00:00:00Z",
           "state_since": "2026-01-02T03:04:05Z",
           "updated_at": "2026-01-02T03:04:05Z",
-          "pending_interactions": 0,
-          "started_by_jarvis": false
+          "pending_interactions": 0
         }
       ]
     },
@@ -170,8 +168,7 @@
           "updated_at": "2026-01-02T03:04:05Z",
           "rev": 120,
           "pending_interactions": 1,
-          "suggestion": "继续检查示例",
-          "started_by_jarvis": true
+          "suggestion": "继续检查示例"
         },
         {
           "machine_id": "m1",
@@ -185,8 +182,7 @@
           "seen_at": "0001-01-01T00:00:00Z",
           "state_since": "2026-01-02T03:04:05Z",
           "updated_at": "2026-01-02T03:04:05Z",
-          "pending_interactions": 0,
-          "started_by_jarvis": false
+          "pending_interactions": 0
         }
       ],
       "type": "sessions"
@@ -231,8 +227,7 @@
             "来自「示例对话」：示例结果已整理好。"
           ],
           "updated_at": "2026-01-02T03:04:05Z",
-          "pending_interactions": 0,
-          "started_by_jarvis": false
+          "pending_interactions": 0
         }
       ]
     },
@@ -280,8 +275,7 @@
           "seen_at": "0001-01-01T00:00:00Z",
           "state_since": "0001-01-01T00:00:00Z",
           "updated_at": "2026-01-02T03:04:05Z",
-          "pending_interactions": 0,
-          "started_by_jarvis": false
+          "pending_interactions": 0
         },
         {
           "machine_id": "m1",
@@ -303,8 +297,7 @@
           "seen_at": "0001-01-01T00:00:00Z",
           "state_since": "0001-01-01T00:00:00Z",
           "updated_at": "2026-01-02T03:04:05Z",
-          "pending_interactions": 0,
-          "started_by_jarvis": false
+          "pending_interactions": 0
         }
       ]
     },
@@ -350,7 +343,6 @@
           "state_since": "0001-01-01T00:00:00Z",
           "updated_at": "2026-01-02T03:04:05Z",
           "pending_interactions": 0,
-          "started_by_jarvis": false,
           "pane_source": "terminal",
           "waiting": false,
           "background_tasks_count": 0
@@ -375,7 +367,6 @@
           "state_since": "0001-01-01T00:00:00Z",
           "updated_at": "2026-01-02T03:04:05Z",
           "pending_interactions": 0,
-          "started_by_jarvis": false,
           "pane_source": "unknown",
           "waiting": false,
           "background_tasks_count": 0

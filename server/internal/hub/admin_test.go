@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
@@ -433,7 +434,11 @@ func TestAdminSetupLoginSessionCSRF(t *testing.T) {
 	}
 	// Writes need the session's CSRF token, JSON, and a same-origin browser.
 	csrf := c.csrf
-	c.csrf = "wrong"
+	c.csrf, c.header = "", http.Header{compat.HeaderName("X-Persona-CSRF"): {csrf}}
+	if code, out, _ := c.do("PUT", "/api/v1/admin/hub", `{"name":"x"}`); code != http.StatusForbidden || out["code"] != "csrf" {
+		t.Fatalf("retired CSRF header authorized a write: %d %v", code, out)
+	}
+	c.csrf, c.header = "wrong", nil
 	if code, out, _ := c.do("PUT", "/api/v1/admin/hub", `{"name":"x"}`); code != 403 || out["code"] != "csrf" {
 		t.Fatalf("bad csrf: %d %v", code, out)
 	}

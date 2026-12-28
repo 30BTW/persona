@@ -28,7 +28,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -624,12 +623,6 @@ type artifactMeshNode struct {
 	h      *Hub
 	srv    *httptest.Server
 	cancel context.CancelFunc
-}
-
-// wake is wakeDevices's push sent to every device but a Mac.
-func (p *Pusher) wake(reason string) {
-	p.sendAs(map[string]any{"aps": map[string]any{"content-available": 1}, "persona_wake": reason, compat.WakeField: reason}, "", "background", "5",
-		func(d Device) bool { return d.Kind != kindMac })
 }
 
 func (p *Pusher) notifyInteraction(ix proto.Interaction, machine string) {

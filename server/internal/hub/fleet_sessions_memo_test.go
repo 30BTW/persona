@@ -280,12 +280,12 @@ func TestWholeListProjectedByRows(t *testing.T) {
 		projects  bool
 	}{
 		{"persona- in a name it renames", `{"session_id":"s1","persona_id":"persona-blob"}`, true},
-		{"tool_name", `{"session_id":"s1","interaction":{"tool_name":"ask_persona"}}`, true},
+		{"tool_name", `{"session_id":"s1","interaction":{"tool_name":"ask_persona"}}`, false},
 		{"look", `{"session_id":"s1","look":"persona-visor"}`, true},
 		{"a look's id", `{"session_id":"s1","subagents":[{"id":"persona-pixel","type":"look"}]}`, true},
 		{"persona:// link", `{"session_id":"s1","work":{"link":{"url":"persona://pair?code=1"}}}`, true},
 		{"context tag in text", `{"session_id":"s1","text":"<persona-context id=\"a\">x</persona-context>"}`, true},
-		{"target_kind", `{"session_id":"s1","target_kind":"persona"}`, true},
+		{"target_kind", `{"session_id":"s1","target_kind":"persona"}`, false},
 		{"persona- in other text", `{"session_id":"s1","text":"persona-tool","tool_name":"Bash"}`, false},
 		{"a look's name elsewhere", `{"session_id":"s1","subagents":[{"id":"persona-pixel","type":"agent"}]}`, false},
 		{"no persona at all", `{"session_id":"s1","title":"build"}`, false},

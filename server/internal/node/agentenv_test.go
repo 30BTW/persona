@@ -65,7 +65,7 @@ func TestGeneratedConfigNamesTheNodesDirectory(t *testing.T) {
 	}
 	bin := filepath.Join(home, "bin dir", "personad") // quoted in the hook commands
 	fakeProgram(t, bin, `printf '%s' "${PERSONA_HOME-unset}"`)
-	if err := writeGeneratedConfig(dir, bin, true); err != nil {
+	if err := (&Node{dir: dir, bin: bin}).writeClaudeConfig(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -80,10 +80,8 @@ func TestGeneratedConfigNamesTheNodesDirectory(t *testing.T) {
 	if err != nil || json.Unmarshal(b, &mcp) != nil {
 		t.Fatalf("mcp.json: %v %s", err, b)
 	}
-	for _, name := range []string{"persona", compat.MCPServer} {
-		if s := mcp.MCPServers[name]; s.Command != bin || s.Env["PERSONA_HOME"] != dir {
-			t.Fatalf("mcp.json %s: %+v", name, s)
-		}
+	if s := mcp.MCPServers["persona"]; len(mcp.MCPServers) != 1 || s.Command != bin || s.Env["PERSONA_HOME"] != dir {
+		t.Fatal(mcp.MCPServers)
 	}
 	t.Setenv("PERSONA_HOME", mcp.MCPServers["persona"].Env["PERSONA_HOME"])
 	if got := nodeclient.SocketPath(); got != filepath.Join(dir, "node.sock") {

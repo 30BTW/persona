@@ -11,7 +11,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/hubhealth"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -327,7 +326,7 @@ func (p *Pusher) wakeDevices(reason string, ids map[string]bool) {
 		}
 	}
 	p.mu.Unlock()
-	p.sendAs(map[string]any{"aps": map[string]any{"content-available": 1}, "persona_wake": reason, compat.WakeField: reason}, "", "background", "5",
+	p.sendAs(map[string]any{"aps": map[string]any{"content-available": 1}, "persona_wake": reason}, "", "background", "5",
 		func(d Device) bool {
 			return d.Kind != kindMac && (ids[d.DeviceID] || (d.CredentialID != "" && ids[d.CredentialID]) || (!bound && ids["legacy"] && d.CredentialID == "" && d.Kind != "watch"))
 		})

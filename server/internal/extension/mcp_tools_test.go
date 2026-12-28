@@ -203,13 +203,9 @@ func TestMCPToolsNeedAProgram(t *testing.T) {
 // A name the hub answers to under its current or an older name (compat's tool/legacy tables) is never an extension's,
 // whatever the extension is called, as long as it meets the prefix rule.
 func TestMCPToolHubNames(t *testing.T) {
-	// Pin that the names below really are the legacy-table entries.
-	if got := compat.LegacyTool("persona_settings"); got != compat.SettingsTool {
-		t.Fatalf("legacy table changed: persona_settings -> %q", got)
-	}
 	for _, c := range []struct{ id, name string }{
-		{"persona", "persona_settings"},         // LegacyTool maps it to the older settings tool name
-		{"ask", "ask_persona"},                  // LegacyTool maps it to the older voice tool name
+		{"persona", "persona_settings"},
+		{"ask", "ask_persona"},
 		{compat.MCPServer, compat.SettingsTool}, // Tool/MCPToolIdentity map the older name forward
 		{"ask", compat.VoiceTool},               // Tool maps the older name forward
 	} {

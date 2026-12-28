@@ -469,12 +469,12 @@ func IsolatedSettingsName(id string, visitor, isMeeting bool) string {
 }
 
 // GuestMCPFlags builds the Claude CLI MCP and tool flags for a guest or meeting-room conversation.
-func GuestMCPFlags(bin string, env map[string]string, kind, defaultBuiltins, webReadBuiltins string, tools []string, webRead, isMeeting, legacyMCP bool) []string {
+func GuestMCPFlags(bin string, env map[string]string, kind, defaultBuiltins, webReadBuiltins string, tools []string, webRead, isMeeting bool) []string {
 	env["PERSONA_GUEST"] = "1"
 	mcp, _ := json.Marshal(map[string]any{"mcpServers": compat.MCPRegistrationServers(map[string]any{"persona": map[string]any{
 		"command": bin, "args": []string{"mcp"}, "env": env,
-	}}, legacyMCP)})
-	allowed := compat.MCPAllowedToolNames(tools, legacyMCP)
+	}})})
+	allowed := compat.MCPAllowedToolNames(tools)
 	builtins := ""
 	if isMeeting {
 		if webRead {
@@ -493,22 +493,15 @@ const RouterToolDeniedMessage = "This router session may only call Persona MCP t
 
 // VisitorMCPFlags builds the Claude CLI MCP and tool flags for a visitor conversation: Persona's MCP server alone,
 // --strict-mcp-config, --tools "" (zero built-ins), and --allowedTools restricted to Persona MCP.
-func VisitorMCPFlags(bin string, env map[string]string, allowed string, legacyMCP bool) []string {
+func VisitorMCPFlags(bin string, env map[string]string, allowed string) []string {
 	mcp, _ := json.Marshal(map[string]any{"mcpServers": compat.MCPRegistrationServers(map[string]any{"persona": map[string]any{
 		"command": bin, "args": []string{"mcp"}, "env": env,
-	}}, legacyMCP)})
+	}})})
 	return []string{"--mcp-config", string(mcp), "--strict-mcp-config", "--tools", "", "--allowedTools", allowed}
 }
 
-// RouterMCPFlags builds the Claude CLI MCP and tool flags for an explicit router session: Persona's
-// MCP server alone with --strict-mcp-config, zero built-in tools (--tools ""), and --allowedTools
-// restricted to Persona MCP so Bash/Read/Write/Edit and extension MCP servers stay closed.
-func RouterMCPFlags(bin string, env map[string]string, allowed string, legacyMCP bool) []string {
-	return VisitorMCPFlags(bin, env, allowed, legacyMCP)
-}
-
 // VisitorHookAllowsTool reports whether a PreToolUse / PermissionRequest hook tool name belongs to Persona's MCP
-// namespace (either canonical mcp__persona__ or legacy alias when negotiated). Every built-in and third-party tool
+// namespace (either canonical mcp__persona__ or an alias from an existing process). Every built-in and third-party tool
 // returns false so visitor hooks fail closed.
 func VisitorHookAllowsTool(toolName string) bool {
 	if toolName == "" {

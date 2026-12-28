@@ -31,7 +31,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/federation/voice"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
@@ -340,7 +339,7 @@ func (h *peer) ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request,
 		proxy := &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "peer", "peer"
-				compat.SetHeader(pr.Out.Header, hdrPeerTTL, itoa(TTL(pr.In.Context())-1))
+				pr.Out.Header.Set(hdrPeerTTL, itoa(TTL(pr.In.Context())-1))
 				pr.Out.Header.Del("X-Forwarded-For")
 				if leaf == "info" || leaf == "models" || leaf == "voices" {
 					pr.Out.Header.Del("Accept-Encoding")
@@ -532,7 +531,7 @@ func (h *peer) ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Reque
 		proxy := &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "peer", "peer"
-				compat.SetHeader(pr.Out.Header, hdrPeerTTL, itoa(TTL(pr.In.Context())-1))
+				pr.Out.Header.Set(hdrPeerTTL, itoa(TTL(pr.In.Context())-1))
 				pr.Out.Header.Del("X-Forwarded-For")
 				pr.Out.Header.Del("Accept-Encoding")
 			},
