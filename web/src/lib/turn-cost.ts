@@ -6,9 +6,10 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { t } from "../i18n";
-import { api } from "./api";
+import { api, credentialOwner, onCredentialChange, subscribeCredentialOwner } from "./api";
 import { bareModel, replyModelName } from "./model-change";
 import type { PanelPrice } from "./model-panel";
+import { onHubEvent } from "./store";
 import { formatTokens } from "./tokens";
 import { formatLatencyMs } from "./session-insights";
 import type { TurnUsage } from "./turn-usage";
@@ -104,49 +105,98 @@ const RETRY_MS = 60_000;
 /** The route answers at most this many ids at a time (catalogLookupMaxIDs). */
 const BATCH = 100;
 const waiting = new Set<string>();
-let flushing = false;
+let flushSeq = 0;
+let flushId = 0;
 const listeners = new Set<() => void>();
 let version = 0;
+let generation = 0;
+let reconnectEpoch = 0;
 
 function changed() {
   version++;
   for (const l of listeners) l();
 }
 
+function clearPricesState() {
+  prices.clear();
+  asking.clear();
+  failed.clear();
+  waiting.clear();
+  flushId = 0;
+  generation++;
+  reconnectEpoch++;
+}
+
 async function ask(ids: string[]) {
+  const owner = typeof credentialOwner === "function" ? credentialOwner() : "";
+  const gen = generation;
+  const epoch = reconnectEpoch;
+  let ok = false;
+  let found: Map<string, Price> | undefined;
   try {
     const r = await api<{ models?: { id: string; price?: PanelPrice }[] }>("/launchers/catalog", { method: "POST", json: { ids }, timeout: 15_000 });
-    const found = new Map((r.models ?? []).map((m) => [m.id, m.price ?? null]));
+    found = new Map((r.models ?? []).map((m) => [m.id, m.price ?? null]));
+    ok = true;
+  } catch {
+    // an older hub, the manager away: no price this time (the bar shows the tokens), asked again later
+  }
+  if (gen !== generation) return;
+  if (typeof credentialOwner === "function" && credentialOwner() !== owner) return;
+  for (const id of ids) asking.delete(id);
+  if (ok && found) {
     for (const id of ids) {
       prices.set(id, found.get(id) ?? null);
       failed.delete(id);
     }
-  } catch {
-    // an older hub, the manager away: no price this time (the bar shows the tokens), asked again later
-    for (const id of ids) failed.set(id, Date.now());
-  } finally {
-    for (const id of ids) asking.delete(id);
-    changed();
+  } else if (epoch === reconnectEpoch) {
+    const now = Date.now();
+    for (const id of ids) failed.set(id, now);
   }
+  changed();
 }
 
 /** Asks the catalog for the ids it has not answered yet, together with those other replies ask for at the same time. */
 export function requestPrices(ids: Iterable<string>) {
+  if (typeof credentialOwner === "function") credentialOwner();
   const now = Date.now();
   for (const id of ids) {
     if (!id || prices.has(id) || asking.has(id) || now - (failed.get(id) ?? -Infinity) < RETRY_MS) continue;
     asking.add(id);
     waiting.add(id);
   }
-  if (!waiting.size || flushing) return;
-  flushing = true;
+  if (!waiting.size || flushId !== 0) return;
+  const myFlush = ++flushSeq;
+  flushId = myFlush;
   queueMicrotask(() => {
-    flushing = false;
+    if (flushId !== myFlush) return;
+    flushId = 0;
     const all = [...waiting];
     waiting.clear();
     for (let i = 0; i < all.length; i += BATCH) void ask(all.slice(i, i + BATCH));
   });
 }
+
+/** The hub is back (hello): forget cached failures and advance reconnectEpoch so pre-reconnect errors do not poison retries. */
+export function onPricesReconnect() {
+  reconnectEpoch++;
+  if (failed.size) {
+    failed.clear();
+    changed();
+  }
+}
+
+function resetForCredential() {
+  clearPricesState();
+  changed();
+}
+
+if (typeof credentialOwner === "function") credentialOwner();
+if (typeof window !== "undefined" && typeof subscribeCredentialOwner === "function") {
+  subscribeCredentialOwner(resetForCredential);
+} else if (typeof onCredentialChange === "function") {
+  onCredentialChange(resetForCredential);
+}
+onHubEvent("hello", onPricesReconnect);
 
 /** What the catalog said of an id: a price, null for none, undefined while it has not answered (or could not). */
 export function priceOf(id: string): Price | undefined {
@@ -158,10 +208,7 @@ export const pricesPending = (ids: Iterable<string>) => [...ids].some((id) => as
 
 /** For tests: forget every answer. */
 export function forgetPrices() {
-  prices.clear();
-  asking.clear();
-  failed.clear();
-  waiting.clear();
+  clearPricesState();
   changed();
 }
 
@@ -173,12 +220,12 @@ function subscribe(l: () => void) {
 /** The prices of `ids` (bare model ids), asked for once; redrawn as answers come. `ready` is false while the first
  *  question is out, so a reply does not show its tokens and then its cost. */
 export function usePrices(ids: readonly string[]): { ready: boolean; price: (id: string) => Price } {
-  useSyncExternalStore(subscribe, () => version);
+  const v = useSyncExternalStore(subscribe, () => version, () => version);
   const key = ids.join("\n");
   useEffect(() => {
     if (key) requestPrices(key.split("\n"));
-  }, [key]);
-  return { ready: !pricesPending(ids) && ids.every((id) => prices.has(id) || failed.has(id)), price: (id) => prices.get(id) ?? null };
+  }, [key, v]);
+  return { ready: !pricesPending(ids) && ids.every((id) => !id || prices.has(id) || failed.has(id)), price: (id) => prices.get(id) ?? null };
 }
 
 // ── cost ──
