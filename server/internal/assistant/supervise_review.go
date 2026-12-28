@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/acceptlanding"
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/agentpick"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
@@ -1607,7 +1608,8 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	if reworkescalation.IsStalledKind(a.ReworkKind) && v.Round <= reworkCap {
 		displayMax = reworkCap
 	}
-	text := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: v.Round, Max: displayMax, Checks: taskapp.ReworkChecks(checks), Note: note})
+	boundedNote := agentdelivery.BoundDiagnosticExcerpt(note, "", "rework note", 4000)
+	text := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: v.Round, Max: displayMax, Checks: taskapp.ReworkChecks(checks), Note: boundedNote})
 	if pipelineSync.Rerouted || pipelineSync.ReadOnlyBlocked {
 		reason := "routed to the collaboration pipeline's writable producing stage"
 		stalled := v.stalledReworkRounds()

@@ -232,6 +232,9 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		if err := s.normalizePlacementConstraints(ctx, &p.Tasks[i]); err != nil {
 			return nil, planInvalid{err}
 		}
+		if err := p.Tasks[i].normalizeToolEnv(); err != nil {
+			return nil, planInvalid{err}
+		}
 		if err := p.Tasks[i].normalizeMachinePolicy(); err != nil {
 			return nil, planInvalid{err}
 		}
@@ -288,6 +291,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		p.Tasks[i].Permission = strings.TrimSpace(p.Tasks[i].Permission)
 		if task.Continues != "" {
 			if prevTodo, ok := s.todoNow(task.Continues); ok {
+				inheritTodoDispatchIsolation(prevTodo, task)
 				resolvedLauncher := cmp.Or(task.Launcher, preview.Launcher)
 				providerSwitch := s.isProviderSwitchContinuation(ctx, prevTodo, task.Machine, resolvedLauncher) || task.HandoffOperationID != ""
 				if providerSwitch && dispatchcap.ReadonlyIntent(task.Readonly, task.Permission, task.Capability) {
@@ -539,6 +543,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		}
 		t.TodoID = todo.ID
 		t.TodoWriteSeq = s.trevision.writes.Load()
+		s.setTodoDispatchIsolation(todo.ID, t.PlacementConstraints, t.ToolEnv)
 		// A plan that asked for a collaboration-role pipeline creates its durable document as part of the same start.
 		// A newly launched Stage 0 uses that stage's prompt, runtime and model as the Agent's first message; a reused,
 		// already linked to-do gets the prompt through the production dispatch path.

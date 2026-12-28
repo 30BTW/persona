@@ -73,7 +73,12 @@ func (policy scope) evaluatePathsWithGlob(raw json.RawMessage, cwd string, exter
 			return policy.readPath(target, cwd, false)
 		}
 	}
-	segments, ok := shellread.CheckedPipelineWithOptions(line, stdinStage, check, inputCheck, allowInnerGlob)
+	var segments [][]string
+	if external != nil {
+		segments, ok = shellread.CheckedPipelineForDispatch(line, stdinStage, check, inputCheck, allowInnerGlob)
+	} else {
+		segments, ok = shellread.CheckedPipelineWithOptions(line, stdinStage, check, inputCheck, allowInnerGlob)
+	}
 	verdict := syntax
 	if ok {
 		// Node-local dispatch can propagate a validated literal `cd` through the
