@@ -74,6 +74,8 @@ export class DeviceLook {
   private boundClient: ClientModel | undefined = undefined;
   private bindRevision: number = 0;
   private boundPairing: number = 0;
+  private busySeq: number = 0;
+  private activeBusyToken: number = 0;
   private commitTail: Promise<void> = Promise.resolve();
   private forgetEpochs: Map<string, number> = new Map<string, number>();
   private fileSequence: number = 0;
@@ -117,12 +119,31 @@ export class DeviceLook {
     this.publishSidebarConversationTree(this.savedSidebarConversationTree);
   }
 
+  private beginBusy(): number {
+    const token = ++this.busySeq;
+    this.activeBusyToken = token;
+    this.busy = true;
+    return token;
+  }
+
+  private endBusy(token: number): void {
+    if (this.activeBusyToken === token) {
+      this.activeBusyToken = 0;
+      this.busy = false;
+    }
+  }
+
+  private clearBusy(): void {
+    this.activeBusyToken = 0;
+    this.busy = false;
+  }
+
   /** Binds to the current Hub. An older Hub uses its documented `/personas` list after `/looks` returns 404. */
   async bind(client: ClientModel | undefined): Promise<void> {
     const revision = ++this.bindRevision;
     this.boundClient = client;
     this.boundPairing = client?.pairingRevision() || 0;
-    this.error = ''; this.busy = false;
+    this.error = ''; this.clearBusy();
     if (!client || !client.connected || client.demo) {
       this.avatars = this.offlineOptions();
       this.changed();
@@ -133,7 +154,7 @@ export class DeviceLook {
     catch (_) { this.avatars = this.offlineOptions(); this.changed(); return; }
     const generation = client.connectionGeneration(), scope = client.scope();
     const admitted = (): boolean => this.admits(client, repository, generation, scope, revision);
-    this.busy = true;
+    const busyToken = this.beginBusy();
     try {
       await this.commitTail;
       if (!admitted()) return;
@@ -210,7 +231,10 @@ export class DeviceLook {
       this.error = error instanceof HttpFailure && error.status === 404 ? 'device_look_hub_unsupported' : 'device_look_list_failed';
       this.avatars = this.offlineOptions();
       this.changed();
-    } finally { if (revision === this.bindRevision) { this.busy = false; this.changed(); } }
+    } finally {
+      this.endBusy(busyToken);
+      if (revision === this.bindRevision) { this.changed(); }
+    }
   }
 
   /** Sets a device-wide avatar choice after its real image is already cached or safely downloaded. */
@@ -229,7 +253,7 @@ export class DeviceLook {
       }
       let repository: HubRepository;
       try { repository = client.repo(); } catch (_) { this.error = 'device_look_connect_to_hub'; this.changed(); return false; }
-      this.busy = true;
+      const busyToken = this.beginBusy();
       const revision = this.bindRevision, generation = client.connectionGeneration(), scope = client.scope();
       try {
         path = this.cachePath(option.profileId, option.hubId, option.id, option.rev, option.file);
@@ -237,13 +261,14 @@ export class DeviceLook {
         await this.fetchImage(client, repository, generation, scope, revision, option.packageInfo, option.file, path);
         if (!this.admits(client, repository, generation, scope, revision)) throw new Error('request_updated');
       } catch (error) {
+        this.endBusy(busyToken);
         if (revision === this.bindRevision) {
           this.error = error instanceof Error && error.message === 'request_updated' ? '' : 'device_look_download_failed';
-          this.busy = false; this.changed();
+          this.changed();
         }
         return false;
       }
-      this.busy = false;
+      this.endBusy(busyToken);
     }
     if (this.cachedSize(path) < 0) { this.error = 'device_look_download_failed'; this.changed(); return false; }
     const selected = new DeviceLookAvatar(option.id, option.name, option.subtitle, path, option.rev,
@@ -396,14 +421,15 @@ export class DeviceLook {
     const ownerKey = JSON.stringify([profileId, hubId]);
     this.forgetEpochs.set(ownerKey, (this.forgetEpochs.get(ownerKey) || 0) + 1);
     const disconnect = this.boundClient?.profile.id === profileId && this.boundClient.profile.hubId === hubId;
-    if (disconnect) { this.bindRevision++; this.boundClient = undefined; }
+    const disconnectRevision = disconnect ? ++this.bindRevision : -1;
+    if (disconnect) { this.boundClient = undefined; this.clearBusy(); }
     await this.commitTail;
     const selected = this.selectedAvatar;
     const keepPath = !selected.isBuiltin() && selected.profileId === profileId && selected.hubId === hubId &&
       selected.imagePath.startsWith(ownerRoot + '/') && this.cachedSize(selected.imagePath) > 0 ? selected.imagePath : '';
     try { this.pruneCache(ownerRoot, keepPath); }
     catch (_) { this.error = 'device_look_cache_cleanup_failed'; this.changed(); throw new Error('device_look_cache_cleanup_failed'); }
-    this.avatars = disconnect ? this.offlineOptions() : this.avatars.filter((avatar: DeviceLookAvatar) =>
+    this.avatars = (disconnect && this.bindRevision === disconnectRevision) ? this.offlineOptions() : this.avatars.filter((avatar: DeviceLookAvatar) =>
       avatar.isBuiltin() || avatar.profileId !== profileId || avatar.hubId !== hubId || avatar.optionKey() === this.avatarKey);
     this.changed();
   }
