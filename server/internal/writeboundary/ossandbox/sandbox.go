@@ -60,24 +60,57 @@ func setSupportedForTest(inTest bool, fn func() bool) func() {
 	}
 }
 
-// Prefix returns the argv used before a native engine's executable.
-func Prefix(bin string, roots []string) ([]string, error) {
+func hasDotSegment(path string) bool {
+	rest := path[len(filepath.VolumeName(path)):]
+	for _, seg := range strings.FieldsFunc(rest, func(r rune) bool { return r == '/' || r == filepath.Separator }) {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func isVolumeRoot(cleaned string) bool {
+	return cleaned == filepath.VolumeName(cleaned)+string(filepath.Separator)
+}
+
+func validateSandboxRoots(roots []string) ([]string, error) {
 	if len(roots) == 0 {
 		return nil, errors.New("assistant write sandbox requires writable directories")
 	}
+	normalized := make([]string, 0, len(roots))
 	for _, root := range roots {
-		if !filepath.IsAbs(root) || root == filepath.VolumeName(root)+string(filepath.Separator) || strings.ContainsAny(root, "\x00\r\n") {
+		if !filepath.IsAbs(root) || strings.ContainsAny(root, "\x00\r\n") || hasDotSegment(root) {
 			return nil, errors.New("invalid assistant write sandbox root")
 		}
+		cleaned := filepath.Clean(root)
+		if isVolumeRoot(cleaned) {
+			return nil, errors.New("invalid assistant write sandbox root")
+		}
+		if real, err := filepath.EvalSymlinks(cleaned); err == nil {
+			if isVolumeRoot(filepath.Clean(real)) || strings.ContainsAny(real, "\x00\r\n") {
+				return nil, errors.New("invalid assistant write sandbox root")
+			}
+		}
+		normalized = append(normalized, cleaned)
+	}
+	return normalized, nil
+}
+
+// Prefix returns the argv used before a native engine's executable.
+func Prefix(bin string, roots []string) ([]string, error) {
+	normalized, err := validateSandboxRoots(roots)
+	if err != nil {
+		return nil, err
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		return []string{"/usr/bin/sandbox-exec", "-p", seatbeltProfile(roots)}, nil
+		return []string{"/usr/bin/sandbox-exec", "-p", seatbeltProfile(normalized)}, nil
 	case "linux":
 		if !filepath.IsAbs(bin) {
 			return nil, errors.New("assistant write sandbox requires an absolute node binary")
 		}
-		raw, err := json.Marshal(roots)
+		raw, err := json.Marshal(normalized)
 		if err != nil {
 			return nil, err
 		}
@@ -88,14 +121,18 @@ func Prefix(bin string, roots []string) ([]string, error) {
 }
 
 func Run(args []string) error {
-	if len(args) < 3 || args[1] != "--" {
+	if len(args) < 3 || args[1] != "--" || strings.TrimSpace(args[2]) == "" {
 		return errors.New("assistant write sandbox requires roots and an executable")
 	}
 	var roots []string
 	if err := json.Unmarshal([]byte(args[0]), &roots); err != nil || len(roots) == 0 {
 		return errors.New("invalid assistant write sandbox directories")
 	}
-	return replaceWithRestrictedProcess(roots, args[2:])
+	normalized, err := validateSandboxRoots(roots)
+	if err != nil {
+		return err
+	}
+	return replaceWithRestrictedProcess(normalized, args[2:])
 }
 
 // seatbeltProfile is the macOS write-deny profile allowing writes only beneath roots.
