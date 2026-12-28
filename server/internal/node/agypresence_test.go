@@ -77,7 +77,7 @@ func TestHerdrCoreAgyTerminal(t *testing.T) {
 	n, _, _ := herdrNode(t)
 	id := otherSession(a)
 	n.mu.Lock()
-	n.agents[id] = a
+	seedLiveAgentLocked(n, id, a)
 	n.hostBook.AcceptAnswer(host.HerdrCore, 1, []host.Agent{a}, nil)
 	n.mu.Unlock()
 	if got := n.agyConversation(id, a.PaneID); got != agyTestID {

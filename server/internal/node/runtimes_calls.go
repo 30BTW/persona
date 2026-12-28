@@ -471,7 +471,7 @@ func (n *Node) runtimeSessionLocallyHeld(id string) bool {
 func (n *Node) agyHasRawPaneAttribution(conversation string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for _, a := range n.agents {
+	for _, a := range n.panes.Agents() {
 		if a.PaneID == "" {
 			continue
 		}

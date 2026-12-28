@@ -588,7 +588,7 @@ func (n *Node) waitWorkAgent(ctx context.Context, pane, herdrName string, exited
 		n.mu.Lock()
 		var found host.Agent
 		var id string
-		for candidate, a := range n.agents {
+		for candidate, a := range n.panes.Agents() {
 			if a.PaneID == pane && a.Agent == herdrName {
 				found, id = a, candidate
 				break
@@ -653,7 +653,7 @@ func (n *Node) abandonStart(ctx context.Context, created *host.Created, kind str
 }
 
 // waitForAbandonedWorkAgent polls fresh host snapshots for one unambiguous work agent in pane. A stale in-memory row
-// is never used as proof: only a successful refresh lets reportedWorkAgent inspect n.agents.
+// is never used as proof: only a successful refresh lets reportedWorkAgent inspect the committed live rows.
 func (n *Node) waitForAbandonedWorkAgent(ctx context.Context, pane, kind string) (id string, ambiguous bool, refreshErr error) {
 	hostKind := host.ParsePane(pane).Kind
 	h := n.hosts.Get(hostKind)
@@ -681,8 +681,8 @@ func (n *Node) waitForAbandonedWorkAgent(ctx context.Context, pane, kind string)
 	}
 }
 
-// reportedWorkAgent returns the only matching n.agents key. It first counts the raw rows from the latest answered
-// host snapshot: duplicate Cursor/agy rows collapse into one n.agents entry, so checking only the merged map would hide
+// reportedWorkAgent returns the only matching live-row key. It first counts the raw rows from the latest answered
+// host snapshot: duplicate Cursor/agy rows collapse into one live-row entry, so checking only the merged map would hide
 // an unsafe ambiguity. A stale in-memory row alone is never used as proof.
 func (n *Node) reportedWorkAgent(pane, kind string) (id string, ambiguous bool) {
 	n.mu.Lock()
@@ -699,7 +699,7 @@ func (n *Node) reportedWorkAgent(pane, kind string) (id string, ambiguous bool) 
 	if raw == 0 {
 		return "", false
 	}
-	for candidate, a := range n.agents {
+	for candidate, a := range n.panes.Agents() {
 		if a.PaneID != pane || a.Agent != kind {
 			continue
 		}

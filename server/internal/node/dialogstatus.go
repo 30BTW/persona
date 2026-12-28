@@ -185,7 +185,7 @@ func (n *Node) waitsOnUser(ctx context.Context, id string) bool {
 		return true
 	}
 	n.mu.Lock()
-	onList := n.onAgentsList[id]
+	onList := n.panes.OnAgentsList(id)
 	n.mu.Unlock()
 	if onList || n.isDriving(id) {
 		return false

@@ -339,7 +339,7 @@ func (n *Node) modesOf(id string) (mode, effort string) {
 		}
 	}
 	n.mu.Lock()
-	a := n.agents[id]
+	a := n.panes.Agent(id)
 	n.mu.Unlock()
 	if a.Agent == "claude" && a.PaneID != "" {
 		confirmed, at := n.switches().EffortSnapshot(id, a.PaneID)

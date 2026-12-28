@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -461,12 +462,12 @@ func TestRestartRestoresTheBindings(t *testing.T) {
 						old, st := fmt.Sprintf("pi-%d", step), sessionState{Launcher: "pi", Pane: pane, StartedAt: clock(), DispatchReadonly: rapid.Bool().Draw(t, "readonly"),
 							BoundaryConstraints: rapid.SampledFrom([]*proto.BoundaryConstraints{nil, {NoOutwardSend: true}, {NoGitPushMerge: true}}).Draw(t, "boundary")}
 						n.state.put(old, st)
-						n.panes.Relabel(pane, old)
+						relabelPaneLocked(n, pane, old)
 						start = new(st)
 						st.keepRestrictions(handed[id])
 						handed[id] = st
 					}
-					left := n.panes.Relabel(pane, id)
+					left := relabelPaneLocked(n, pane, id)
 					late = append(late, write{pane, id, func() { n.savePaneMove(pane, id, clock, start, left) }})
 				}
 			}
@@ -502,7 +503,7 @@ func TestStartWritesFollowTheScan(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		const pane, fallback, real = "w1:p2", "omp-w1-p2", sidA
 		sent := map[string]sessionState{}
-		n := &Node{state: newState(), idAlias: map[string]paneAlias{}}
+		n := &Node{state: newState()}
 		n.state.persist = func(id string, v sessionState) { sent[id] = v }
 		row := func(name string) sessionState {
 			return sessionState{Launcher: name, Pane: pane, StartedAt: time.Unix(1e9, 0), DispatchReadonly: rapid.Bool().Draw(t, name+" readonly"),
@@ -520,8 +521,12 @@ func TestStartWritesFollowTheScan(t *testing.T) {
 		scan := func() {
 			n.mu.Lock()
 			defer n.mu.Unlock()
-			n.idAlias[fallback] = paneAlias{id: real, pane: pane}
-			left := n.panes.Relabel(pane, real)
+			left := n.panes.Session(pane)
+			plan := panes.NewScanPlan(
+				map[string]host.Agent{real: {PaneID: pane}},
+				map[string]bool{},
+			).WithRelabel(pane, real).WithAlias(fallback, panes.NewAlias(real, pane))
+			n.panes.CommitScan(nil, plan)
 			var found *sessionState
 			if st, ok := n.state.get(fallback); ok {
 				found = &st

@@ -123,7 +123,7 @@ func (n *Node) keptPane(id string) (p host.Agent, ok bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	inUse := map[string]bool{}
-	for _, a := range n.agents {
+	for _, a := range n.panes.Agents() {
 		inUse[a.PaneID] = true
 	}
 	for _, l := range n.hostBook.Layouts() {
@@ -226,7 +226,7 @@ func (n *Node) closeFinished(ctx context.Context, only string, preview bool) (ma
 	var cands []cand
 	n.mu.Lock()
 	inUse := map[string]bool{}
-	for _, a := range n.agents {
+	for _, a := range n.panes.Agents() {
 		inUse[a.PaneID] = true
 	}
 	for _, h := range n.hosts.All() {

@@ -97,9 +97,9 @@ func (n *Node) lookKeptHerdrPane(ctx context.Context, hh *herdrHost, target herd
 		return keptPaneLook{}, busy()
 	}
 	n.mu.Lock()
-	_, running := n.agents[id]
+	_, running := n.panes.AgentOK(id)
 	bound := n.panes.Session(pane) != "" && n.panes.Session(pane) != id
-	for _, a := range n.agents {
+	for _, a := range n.panes.Agents() {
 		bound = bound || a.PaneID == pane
 	}
 	n.mu.Unlock()

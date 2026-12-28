@@ -719,7 +719,7 @@ func (n *Node) notRunningRefusal(ctx context.Context, id string) error {
 		return nil
 	}
 	n.mu.Lock()
-	pane := n.lastPanes[id]
+	pane := n.panes.LastPane(id)
 	n.mu.Unlock()
 	if pane != "" {
 		if ph, ref := n.hosts.Pane(pane); ph != nil {

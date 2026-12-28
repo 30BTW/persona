@@ -179,7 +179,7 @@ func (n *Node) agyReported(a host.Agent) string {
 // The row ID is pane-derived. Cwd and previously bound session IDs cannot identify
 // a native conversation, and ambiguous reports do not authorize a read or resume.
 func (n *Node) rawAgyConversationLocked(id, pane string) string {
-	a := n.agents[id]
+	a := n.panes.Agent(id)
 	conversation := n.agyReportedLocked(a)
 	if conversation == "" || a.PaneID != pane || id != otherSession(a) {
 		return ""
@@ -209,7 +209,7 @@ func (n *Node) rawAgyConversationLocked(id, pane string) string {
 // UUIDs so agyConversation can reconcile parent and built-in subagent reports off-lock (#32816),
 // while still rejecting missing rows, duplicate pane entries, and cross-pane contention.
 func (n *Node) rawAgyReportsLocked(id, pane string) (panebind.RawReports, bool) {
-	a := n.agents[id]
+	a := n.panes.Agent(id)
 	if a.Agent != agyAgent || a.PaneID != pane || id != otherSession(a) {
 		return panebind.RawReports{}, false
 	}

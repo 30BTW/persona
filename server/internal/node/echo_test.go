@@ -830,9 +830,9 @@ func TestHeldEchoGuardedSendReplacesOnlyUnseenAttempt(t *testing.T) {
 					return !canRetry
 				})
 				n.mu.Lock()
-				a := n.agents[sidA]
+				a := n.panes.Agent(sidA)
 				a.AgentStatus = proto.StatusWorking
-				n.agents[sidA] = a
+				seedLiveAgentLocked(n, sidA, a)
 				n.mu.Unlock()
 				unlock()
 				if err := <-done; rpcCode(err) != proto.CodeEchoUnconfirmed {

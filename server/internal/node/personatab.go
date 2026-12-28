@@ -324,7 +324,7 @@ func (n *Node) closeWorktreeShells(ctx context.Context, launch host.Launcher, ws
 	var shells []host.Agent
 	n.mu.Lock()
 	inUse := map[string]bool{}
-	for _, a := range n.agents {
+	for _, a := range n.panes.Agents() {
 		inUse[a.PaneID] = true
 	}
 	l, _ := n.hostBook.LayoutOf(h.Kind())

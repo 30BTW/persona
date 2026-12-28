@@ -107,7 +107,7 @@ func withdrawNode(t *testing.T, sim *withdrawSim, lines []string) (*Node, string
 	n := remoteTestNode(t)
 	n.hosts, n.firstPromptParent = host.NewRegistry(sim), t.Context()
 	t.Cleanup(n.firstWait.Wait)
-	n.agents = map[string]host.Agent{withdrawID: {Agent: sim.agent, PaneID: "w1:p1", Cwd: "/work/repo", AgentStatus: sim.status, RawTitle: sim.title}}
+	seedLiveAgentsLocked(n, map[string]host.Agent{withdrawID: {Agent: sim.agent, PaneID: "w1:p1", Cwd: "/work/repo", AgentStatus: sim.status, RawTitle: sim.title}})
 	return n, writeRefusalTranscript(t, n, withdrawID, lines...)
 }
 
@@ -150,7 +150,7 @@ func TestWithdrawnTurnIsOverForTheStatus(t *testing.T) {
 	at := time.Now().Add(-2 * time.Second)
 	sim := newWithdrawSim("按这个做")
 	n, _ := withdrawNode(t, sim, withdrawLines(at))
-	a := n.agents[withdrawID]
+	a := n.panes.Agent(withdrawID)
 	if got := n.claudeStatus(withdrawID, a, time.Now()); got != proto.StatusWorking {
 		t.Fatalf("before the look: %q", got)
 	}
@@ -219,7 +219,7 @@ func TestWithdrawnOnlyForClaude(t *testing.T) {
 	sim := newWithdrawSim("按这个做")
 	sim.agent = "codex"
 	n, _ := withdrawNode(t, sim, withdrawLines(at))
-	a := n.agents[withdrawID]
+	a := n.panes.Agent(withdrawID)
 	if n.claudeStatus(withdrawID, a, time.Now()) != a.AgentStatus || !n.withdraws.first(withdrawID, at) ||
 		n.withdraws.covers(withdrawID, at) || sim.pressed() != "" {
 		t.Fatal("a Codex session was touched")
@@ -282,7 +282,7 @@ func TestSendAfterWithdrawnEmptiesTheBox(t *testing.T) {
 			case "new identical turn":
 				appendEchoTestLine(t, path, userLine("u3", time.Now(), "go"))
 			case "rebound":
-				delete(n.agents, withdrawID)
+				deleteLiveAgentLocked(n, withdrawID)
 			default:
 				sim.box = cmp.Or(tc.edit, sim.box)
 			}

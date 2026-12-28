@@ -276,10 +276,10 @@ func TestEnginesExtraRuntimeSwitch(t *testing.T) {
 	termContexts := make(map[string]context.Context)
 	corePanes := map[string]string{"herdr": herdrPane, "orca": orcaPane, "core": "herdr-core:1"}
 	for id, pane := range corePanes {
-		n.agents[id] = claudeIn(pane, id, proto.StatusWorking)
+		seedLiveAgentLocked(n, id, claudeIn(pane, id, proto.StatusWorking))
 	}
-	n.agents["tern"] = claudeIn("tern:11", "tern", proto.StatusWorking)
-	n.agents["rex"] = claudeIn("rex:block:old", "rex", proto.StatusWorking)
+	seedLiveAgentLocked(n, "tern", claudeIn("tern:11", "tern", proto.StatusWorking))
+	seedLiveAgentLocked(n, "rex", claudeIn("rex:block:old", "rex", proto.StatusWorking))
 	for _, id := range []string{"herdr", "orca", "core", "tern", panePrefix + "rex:block:old"} {
 		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
@@ -306,12 +306,12 @@ func TestEnginesExtraRuntimeSwitch(t *testing.T) {
 	}
 	n.mu.Lock()
 	for id, pane := range corePanes {
-		if n.agents[id].PaneID != pane || n.terms[id] == nil || termContexts[id].Err() != nil {
+		if n.panes.Agent(id).PaneID != pane || n.terms[id] == nil || termContexts[id].Err() != nil {
 			t.Errorf("off: lost %s session or stream", id)
 		}
 	}
-	if _, ok := n.hostBook.LayoutOf(host.HerdrCore); !ok || len(maps.Collect(n.hostBook.Layouts())) != 1 || len(n.agents) != len(corePanes) {
-		t.Errorf("off: agents %v, layouts=%d", n.agents, len(maps.Collect(n.hostBook.Layouts())))
+	if _, ok := n.hostBook.LayoutOf(host.HerdrCore); !ok || len(maps.Collect(n.hostBook.Layouts())) != 1 || n.panes.AgentCount() != len(corePanes) {
+		t.Errorf("off: agents %v, layouts=%d", n.panes.AgentsSnapshot(), len(maps.Collect(n.hostBook.Layouts())))
 	}
 	n.mu.Unlock()
 	for _, id := range []string{"tern", panePrefix + "rex:block:old"} {
@@ -395,7 +395,7 @@ func TestEnginesExtraStaleHostRefreshDropped(t *testing.T) {
 	n.mu.Lock()
 	agents := n.hostBook.HostAnswered(host.Tern)
 	_, layout := n.hostBook.LayoutOf(host.Tern)
-	listed := len(n.agents) // the core host has no agents
+	listed := n.panes.AgentCount() // the core host has no agents
 	n.mu.Unlock()
 	if agents || layout || listed != 0 {
 		t.Fatalf("removed tern host written back: hostAgents=%v layout=%v agents=%d", agents, layout, listed)

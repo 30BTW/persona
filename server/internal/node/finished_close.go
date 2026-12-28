@@ -242,7 +242,7 @@ func (n *Node) finishedPanes(since time.Time, only string, herdrMarks map[string
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	inUse := map[string]bool{}
-	for _, a := range n.agents {
+	for _, a := range n.panes.Agents() {
 		inUse[a.PaneID] = true
 	}
 	var out []finishedPane
@@ -309,7 +309,7 @@ func (n *Node) finishedAgentPaneLocked(h host.Host, p host.Agent, inUse map[stri
 		return finishedPane{}, false // not one Persona opened for an Agent
 	}
 	if bound := n.panes.Session(p.PaneID); bound != "" {
-		if a, running := n.agents[bound]; running && (a.PaneID == "" || a.PaneID == p.PaneID) {
+		if a, running := n.panes.AgentOK(bound); running && (a.PaneID == "" || a.PaneID == p.PaneID) {
 			return finishedPane{}, false
 		}
 		if id == "" || id == "agent" {
@@ -320,7 +320,7 @@ func (n *Node) finishedAgentPaneLocked(h host.Host, p host.Agent, inUse map[stri
 	}
 	otherLive := false
 	if validID(id) {
-		if a, running := n.agents[id]; running && a.PaneID != "" && a.PaneID != p.PaneID {
+		if a, running := n.panes.AgentOK(id); running && a.PaneID != "" && a.PaneID != p.PaneID {
 			otherLive = true // the session moved to another pane; watching or starting it there does not hold this old shell
 		}
 	}
@@ -491,7 +491,7 @@ func (n *Node) closeFinishedPane(ctx context.Context, c finishedPane, screen [32
 		n.mu.Lock()
 		saved, persist, _ := n.state.updateRecordLocked(c.id, nil, func(v *sessionState) bool {
 			owner := n.panes.Session(p.PaneID)
-			if _, live := n.agents[c.id]; live || ctx.Err() != nil || !n.hostCurrent(c.h) || (owner != "" && owner != c.id) ||
+			if _, live := n.panes.AgentOK(c.id); live || ctx.Err() != nil || !n.hostCurrent(c.h) || (owner != "" && owner != c.id) ||
 				v.paneRun != st.paneRun || v.Pane != st.Pane || v.OrcaTerminal != nil || v.Incarnation != st.Incarnation || v.CreationID != st.CreationID ||
 				!v.StartedAt.Equal(st.StartedAt) || v.RanAt != st.RanAt || v.StopCause != st.StopCause || v.StopCauseAt != st.StopCauseAt {
 				return false

@@ -1020,7 +1020,7 @@ func TestVisitorUnisolatedStartPathsMarkNewSession(t *testing.T) {
 			t.Errorf("a command in the visitor's terminal is %q's (%q), want %q", got, unsure, id)
 		}
 		n.mu.Lock()
-		n.agents, n.lastPanes = map[string]host.Agent{}, nil // as right after the node started again
+		n.panes.ClearRows() // as right after the node started again
 		n.mu.Unlock()
 		if got, _ := nodeassistant.W122GuestVisitorIn(w122GuestDeps{n: n}, []int{990003, 990002, 990001}, 0, 0); got != id {
 			t.Errorf("before the terminals were listed, a command in the visitor's is %q's, want %q", got, id)

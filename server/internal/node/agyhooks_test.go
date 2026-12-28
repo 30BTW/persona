@@ -37,11 +37,11 @@ func agyNode(t *testing.T, rows map[string][]host.Agent) *Node {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", filepath.Join(root, "antigravity-cli"))
-	n := &Node{home: root, dir: filepath.Join(root, "node"), bin: "/opt/personad", agents: map[string]host.Agent{}}
+	n := &Node{home: root, dir: filepath.Join(root, "node"), bin: "/opt/personad", panes: panes.PaneBookWithRows(map[string]host.Agent{}, nil)}
 	for kind, as := range rows {
 		n.hostBook.AcceptAnswer(kind, 1, as, nil)
 		for _, a := range as {
-			n.agents[otherSession(a)] = a
+			seedLiveAgentLocked(n, otherSession(a), a)
 		}
 	}
 	return n
@@ -600,7 +600,7 @@ func TestAgyHookOverTheSocket(t *testing.T) {
 	home := launchKeyHome(t)
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", filepath.Join(home, ".gemini", "antigravity-cli"))
 	row := agyRow("orca:tab1:leaf1", "")
-	n := &Node{home: home, agents: map[string]host.Agent{otherSession(row): row}}
+	n := &Node{home: home, panes: panes.PaneBookWithRows(map[string]host.Agent{otherSession(row): row}, nil)}
 	n.hostBook.AcceptAnswer(host.Orca, 1, []host.Agent{row}, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

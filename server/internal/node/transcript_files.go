@@ -398,7 +398,7 @@ func isClaudeTranscript(path, id string) bool {
 // other: such an agent never has a Claude transcript to look for.
 func (n *Node) rolloutAgent(id string) string {
 	n.mu.Lock()
-	a, ok := n.agents[id]
+	a, ok := n.panes.AgentOK(id)
 	n.mu.Unlock()
 	if ok && (a.Agent == "codex" || a.Agent == traexAgent) {
 		return a.Agent
@@ -509,8 +509,8 @@ func (n *Node) warmTranscripts(ctx context.Context) {
 	case <-time.After(5 * time.Second): // the first herdr snapshot is in
 	}
 	n.mu.Lock()
-	ids := make([]string, 0, len(n.agents))
-	for id := range n.agents {
+	ids := make([]string, 0, n.panes.AgentCount())
+	for id := range n.panes.Agents() {
 		ids = append(ids, id)
 	}
 	n.mu.Unlock()
@@ -556,7 +556,7 @@ func (n *Node) evictFiles() {
 	var idle []string
 	for id := range n.files {
 		_, watched := n.watches[id]
-		_, live := n.agents[id]
+		_, live := n.panes.AgentOK(id)
 		if p := n.processes.Session(id); !watched && !live && (p == nil || !p.alive()) {
 			idle = append(idle, id)
 		}

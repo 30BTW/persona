@@ -186,7 +186,7 @@ func (n *Node) liveSessionInWorkspace(cwd string) (proto.Session, bool) {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for sid, a := range n.agents {
+	for sid, a := range n.panes.Agents() {
 		if a.AgentStatus == proto.StatusOffline {
 			continue
 		}

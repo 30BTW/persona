@@ -302,18 +302,11 @@ type Node struct {
 	pumping bool
 	// waiting: watches of sessions with no transcript yet (watchFor), so session.unwatch finds them (#5389).
 	waiting   map[string]*watch
-	agents    map[string]host.Agent // session id -> live agent
-	traexLive map[string]bool       // traex session ids live on the previous sessionList pass (stopped-thread history refresh)
-	// onAgentsList: the parked sessions whose pane is on Claude's agents list, listed in it read-only (claudebg.go).
-	onAgentsList map[string]bool
-	// lastPanes: the pane each session was last seen live in (it is no longer live when its agent exits or is
-	// suspended), to tell the two apart when a send finds it gone on a host that cannot resume it.
-	lastPanes map[string]string
+	traexLive map[string]bool         // traex session ids live on the previous sessionList pass (stopped-thread history refresh)
 	launches  map[string]claudeLaunch // herdr pane -> how Persona started its Claude, for herdr's restore (herdrresume.go)
 	resumes   resumeLocks             // one resume report at a time per herdr pane (herdrresume.go reportResume)
 	panes     panes.PaneBook          // which session runs in which pane; written only through its operations
 	hostBook  panes.HostBook          // host observations, layouts and the snapshot/engine/merge generations
-	idAlias   map[string]paneAlias    // fallback row id -> the session the pane turned out to run (pifamily.go)
 	processes assistant.Processes[*assistantProc]
 	// assistantState is the single handle for assistant-Chat fields that no root
 	// white-box test pins by a bare Node selector; see assistantState.
@@ -721,7 +714,6 @@ func New(version string, args ...any) (*Node, error) {
 		files:   map[string]*transcript.File{},
 		paths:   map[string]string{},
 		watches: map[string]*watch{},
-		agents:  map[string]host.Agent{},
 
 		metas:    map[string]quickMeta{},
 		bgScans:  map[string]*bgScan{},

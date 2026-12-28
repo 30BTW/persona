@@ -322,7 +322,7 @@ func (n *Node) detachHostViews(kinds []string) map[string]*termStream {
 	terms := map[string]*termStream{}
 	for id, s := range n.terms {
 		pane, isPane := strings.CutPrefix(id, panePrefix)
-		if a, ok := n.agents[id]; !isPane && ok {
+		if a, ok := n.panes.AgentOK(id); !isPane && ok {
 			pane = a.PaneID
 		}
 		if pane != "" && gone(pane) {
@@ -335,13 +335,7 @@ func (n *Node) detachHostViews(kinds []string) map[string]*termStream {
 			delete(n.agyCleared, pane)
 		}
 	}
-	n.onAgentsList = maps.Clone(n.onAgentsList) // a list being built still reads the old one
-	for id, a := range n.agents {
-		if gone(a.PaneID) {
-			delete(n.agents, id)
-			delete(n.onAgentsList, id)
-		}
-	}
+	n.panes.RemoveKindAgents(kinds)
 	n.revokeExitedReadonlyReportsLocked(resolved)
 	return terms
 }
@@ -400,11 +394,11 @@ func (n *Node) useEngineChoice(ctx context.Context, c proto.EngineChoice) error 
 	n.mu.Lock()
 	n.hostBook.SwitchAllHosts()
 	gen := n.outsideListGen.Add(1) // a list begun before the switch is not published after it
-	n.agents = map[string]host.Agent{}
+	n.panes.ClearRows()
 	n.panePIDs = map[string]panePID{}
 	n.codexPanePIDs, n.lastList = nil, ""
 	n.revokeExitedReadonlyReportsLocked(readonlyreport.CodexSessions{}) // no row is left to resolve
-	n.processSessions, n.lastPanes, n.onAgentsList, n.agyBound, n.agyReports, n.agyCleared = nil, nil, nil, nil, nil, nil
+	n.processSessions, n.agyBound, n.agyReports, n.agyCleared = nil, nil, nil, nil
 	n.sessionProbeList, n.sessionProbeAt = nil, time.Time{}
 	terms := n.terms
 	n.terms = nil

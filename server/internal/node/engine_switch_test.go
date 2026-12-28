@@ -1243,7 +1243,7 @@ func TestTookUpAgain(t *testing.T) {
 		t.Error("a session that runs, with a switch picked since, counts as not taken up")
 	}
 	n.mu.Lock()
-	delete(n.agents, sidA)
+	deleteLiveAgentLocked(n, sidA)
 	n.mu.Unlock()
 	if !n.tookUpAgain(sidA, left) {
 		t.Error("a switch picked since does not count")

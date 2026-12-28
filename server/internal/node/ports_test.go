@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/localport"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/portscan"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -84,7 +85,7 @@ func TestScanPortsFindsTheAgentsServer(t *testing.T) {
 	// The pane's agent (its first process) is not there; the test process is the pane's other process, as the
 	// shell a server runs under would be.
 	h := &procHost{bareHost: bareHost{kind: host.Herdr}, pids: []int{1 << 30, os.Getpid()}}
-	n := &Node{hosts: host.NewRegistry(h), agents: map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}},
+	n := &Node{hosts: host.NewRegistry(h), panes: panes.PaneBookWithRows(map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}}, nil),
 		logger: log.New(os.Stderr, "", 0)}
 	ctx := context.Background()
 	if !n.scanPorts(ctx, false) {
@@ -130,7 +131,7 @@ func TestScanPortsLeavesOutAgentBehindAWrapper(t *testing.T) {
 		n, f, _ := herdrNode(t)
 		f.reply("pane.process_info", map[string]any{"process_info": map[string]any{"pane_id": "w1:p1", "foreground_processes": front}})
 		n.mu.Lock()
-		n.agents = map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}}
+		seedLiveAgentsLocked(n, map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}})
 		n.mu.Unlock()
 		n.scanPorts(context.Background(), false)
 		if ps := n.portsOf("w1:p1"); slices.ContainsFunc(ps, func(p proto.Port) bool { return p.Port == port }) != child {
@@ -158,7 +159,7 @@ func TestScanPortsLogsAFailureOnce(t *testing.T) {
 	}
 	var logs strings.Builder
 	h := &procHost{bareHost: bareHost{kind: host.Herdr}, pids: []int{1 << 30, os.Getpid()}}
-	n := &Node{hosts: host.NewRegistry(h), agents: map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}},
+	n := &Node{hosts: host.NewRegistry(h), panes: panes.PaneBookWithRows(map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}}, nil),
 		logger: log.New(&logs, "", 0)}
 	ctx := context.Background()
 	path := os.Getenv("PATH")
@@ -446,7 +447,7 @@ func TestScanPortsAsksForAPanesProcessesOnce(t *testing.T) {
 	lead := startProc(t, "sleep", "300") // the agent: not a shell, alive for the test
 	h := &countingProcHost{bareHost: bareHost{kind: host.Herdr}}
 	h.set(lead.Process.Pid, os.Getpid())
-	n := &Node{hosts: host.NewRegistry(h), agents: map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}},
+	n := &Node{hosts: host.NewRegistry(h), panes: panes.PaneBookWithRows(map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}}, nil),
 		logger: log.New(os.Stderr, "", 0)}
 	ctx := context.Background()
 	hasPort := func() bool {
@@ -488,7 +489,7 @@ func TestScanPortsAsksForAPanesProcessesOnce(t *testing.T) {
 
 	// A pane no longer live is forgotten.
 	n.mu.Lock()
-	n.agents = map[string]host.Agent{}
+	seedLiveAgentsLocked(n, map[string]host.Agent{})
 	n.mu.Unlock()
 	n.scanPorts(ctx, false)
 	if len(n.ports.roots) != 0 {
@@ -505,7 +506,7 @@ func TestScanPortsDropsAChangedCachedProcess(t *testing.T) {
 	other := startProc(t, "sleep", "300")
 	h := &countingProcHost{bareHost: bareHost{kind: host.Herdr}}
 	h.set(lead.Process.Pid, other.Process.Pid, os.Getpid())
-	n := &Node{hosts: host.NewRegistry(h), agents: map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}},
+	n := &Node{hosts: host.NewRegistry(h), panes: panes.PaneBookWithRows(map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}}, nil),
 		logger: log.New(os.Stderr, "", 0)}
 	ctx := context.Background()
 	n.scanPorts(ctx, false)

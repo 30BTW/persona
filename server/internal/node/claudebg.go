@@ -35,7 +35,7 @@ func parkedClaudeSessions(procs []claudeProc) map[string]claude.ParkedJob {
 // agentsListRefusal refuses a message to a parked session whose pane is on the agents list, nil for any other.
 func (n *Node) agentsListRefusal(id string) error {
 	n.mu.Lock()
-	listed := n.onAgentsList[id]
+	listed := n.panes.OnAgentsList(id)
 	n.mu.Unlock()
 	if !listed {
 		return nil
@@ -181,7 +181,7 @@ func (a bgw9bPort) GraceObserve(pid int, start string, now time.Time, grace, for
 func (a bgw9bPort) LastPane(id string) string {
 	a.n.mu.Lock()
 	defer a.n.mu.Unlock()
-	return a.n.lastPanes[id]
+	return a.n.panes.LastPane(id)
 }
 func (a bgw9bPort) PaneAgentMaps(id string) (current, otherSession, otherRuntime map[string]bool) {
 	current, otherSession, otherRuntime = map[string]bool{}, map[string]bool{}, map[string]bool{}

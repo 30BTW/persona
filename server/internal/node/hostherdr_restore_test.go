@@ -257,9 +257,9 @@ func TestHerdrPaneEvictionPreservesMigratedBinding(t *testing.T) {
 	build := &herdrSession{Layout: previous}
 	named := &herdrSessions{Sessions: map[string]*herdrSession{"build": build}}
 	n.hosts = host.NewRegistry(newTestHerdrHostNamed(nil, named))
-	n.agents[sidA] = moved
-	n.hostBook.BeginMerge()
 	n.panes = boundPanes(map[string]string{old.PaneID: sidA, moved.PaneID: sidA})
+	seedLiveAgentLocked(n, sidA, moved)
+	n.hostBook.BeginMerge()
 	n.hostBook.AcceptAnswer(host.Herdr, 1, previous.Agents, nil)
 	n.hostBook.AcceptLayout(host.Herdr, 0, panes.NewLayout(nil, nil, previous.Panes, previous.PaneIndex, time.Time{}))
 

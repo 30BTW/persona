@@ -179,7 +179,7 @@ func (n *Node) listPanes(ctx context.Context) (proto.PanesResponse, error) {
 // claim a pane, the same one every time). n.mu is held.
 func (n *Node) paneSessionsLocked() map[string]string {
 	sessionOf := map[string]string{}
-	for id, a := range n.agents {
+	for id, a := range n.panes.Agents() {
 		if a.PaneID == "" {
 			continue
 		}

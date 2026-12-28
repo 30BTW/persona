@@ -252,7 +252,7 @@ func (n *Node) syncCodexCards(ctx context.Context) {
 func (n *Node) codexCardsNow(ctx context.Context, only string) []codexCard {
 	n.mu.Lock()
 	agents := map[string]codexAgent{}
-	for id, a := range n.agents {
+	for id, a := range n.panes.Agents() {
 		// botmux's sessions are answered in Feishu, as its Claude Code ones: their screens are botmux's.
 		if (a.Agent == "codex" || a.Agent == traexAgent) && a.PaneID != "" && host.ParsePane(a.PaneID).Kind != host.Botmux &&
 			(only == "" || id == only) {

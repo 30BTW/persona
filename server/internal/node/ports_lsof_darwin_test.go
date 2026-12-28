@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/portscan"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -72,7 +73,7 @@ func TestScanPortsKickedReusesTheListingOnMac(t *testing.T) {
 
 	var logs strings.Builder
 	h := &procHost{bareHost: bareHost{kind: host.Herdr}, pids: []int{1 << 30, helper.Process.Pid}}
-	n := &Node{hosts: host.NewRegistry(h), agents: map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}},
+	n := &Node{hosts: host.NewRegistry(h), panes: panes.PaneBookWithRows(map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}}, nil),
 		logger: log.New(&logs, "", 0)}
 	ctx := context.Background()
 	found := func() bool {

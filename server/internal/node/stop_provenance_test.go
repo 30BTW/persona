@@ -57,8 +57,8 @@ func TestStopRPCPersistsItsProvenance(t *testing.T) {
 			if tc.name == "supervision timeout stop" {
 				status = proto.StatusWorking
 			}
-			n.agents[sidA] = host.Agent{Agent: "claude", PaneID: "w1:p1", TabID: "w1:t1",
-				WorkspaceID: "w1", AgentStatus: status}
+			seedLiveAgentLocked(n, sidA, host.Agent{Agent: "claude", PaneID: "w1:p1", TabID: "w1:t1",
+				WorkspaceID: "w1", AgentStatus: status})
 			quitsOn(f, "w1:p1", sidA, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, sidA))
 			tc.params["session_id"] = sidA
 			if _, err := request(t, n, tc.method, tc.params); err != nil {
@@ -96,7 +96,7 @@ func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 			cwd := mkdir(t, filepath.Join(home, "project"))
 			initial := sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", StopCause: proto.StopIdle, StopCauseAt: 1}
 			n.state.put(sidA, initial)
-			n.agents[sidA] = host.Agent{Agent: "claude", PaneID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1"}
+			seedLiveAgentLocked(n, sidA, host.Agent{Agent: "claude", PaneID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1"})
 			var logs strings.Builder
 			n.logger = log.New(&logs, "", 0)
 			var mu sync.Mutex
@@ -136,7 +136,7 @@ func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 			f.reset()
 			params := map[string]any{"session_id": sidA}
 			if tc.method == "session.start" {
-				delete(n.agents, sidA)
+				deleteLiveAgentLocked(n, sidA)
 				params = map[string]any{"resume_session_id": sidA, "resume_automatic": true}
 			}
 			_, err := request(t, n, tc.method, params)
@@ -192,8 +192,8 @@ func TestUnconfirmedAutomaticStopDoesNotGrantRecovery(t *testing.T) {
 	withStop(t, 1, 20*time.Millisecond)
 	cwd := mkdir(t, filepath.Join(home, "project"))
 	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", StopCause: proto.StopIdle})
-	n.agents[sidA] = host.Agent{Agent: "claude", PaneID: "w1:p1", TabID: "w1:t1",
-		WorkspaceID: "w1", AgentStatus: proto.StatusIdle}
+	seedLiveAgentLocked(n, sidA, host.Agent{Agent: "claude", PaneID: "w1:p1", TabID: "w1:t1",
+		WorkspaceID: "w1", AgentStatus: proto.StatusIdle})
 	f.reply("session.snapshot", snapshot(nil, nil, []any{
 		claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, ""),
 	}, nil))

@@ -631,7 +631,7 @@ func (n *Node) attachCodexWait(ctx context.Context, w *panes.Wait, thread, how s
 		state.persistMu.Lock()
 	}
 	n.mu.Lock()
-	if !n.panes.Promote(n.paneGrantsLocked(), w, thread, n.agents[thread].PaneID, time.Now()) {
+	if !n.panes.Promote(n.paneGrantsLocked(), w, thread, n.panes.Agent(thread).PaneID, time.Now()) {
 		n.mu.Unlock()
 		if state != nil {
 			state.persistMu.Unlock()
@@ -641,17 +641,6 @@ func (n *Node) attachCodexWait(ctx context.Context, w *panes.Wait, thread, how s
 	var persists []func()
 	if state != nil {
 		persists = state.stageCodexWaitPromotion(w.ID(), thread, w.Pane(), w.Manual())
-	}
-	if row, ok := n.agents[w.ID()]; ok && row.PaneID == w.Pane() {
-		delete(n.agents, w.ID())
-		if _, exists := n.agents[thread]; !exists {
-			n.agents[thread] = row
-		}
-		if n.onAgentsList[w.ID()] {
-			n.onAgentsList = maps.Clone(n.onAgentsList)
-			delete(n.onAgentsList, w.ID())
-			n.onAgentsList[thread] = true
-		}
 	}
 	n.mu.Unlock()
 	if state != nil {
@@ -665,7 +654,7 @@ func (n *Node) attachCodexWait(ctx context.Context, w *panes.Wait, thread, how s
 		n.namePersonaTab(ctx, w.Pane(), thread)
 		if w.Excluded() != "" {
 			n.mu.Lock()
-			mark := n.personaTabLocked(n.agents[thread])
+			mark := n.personaTabLocked(n.panes.Agent(thread))
 			n.mu.Unlock()
 			if mark == w.ID() {
 				if h, ref, err := n.paneHost(w.Pane()); err == nil {

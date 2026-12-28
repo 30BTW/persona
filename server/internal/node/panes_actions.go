@@ -174,7 +174,7 @@ func (n *Node) sessionOfPane(pane string) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	best := ""
-	for id, a := range n.agents {
+	for id, a := range n.panes.Agents() {
 		if a.PaneID == pane && (best == "" || id < best) {
 			best = id
 		}

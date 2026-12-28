@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -97,25 +96,9 @@ func (n *Node) drivenAgentsWhileDown(kind string) []host.Agent {
 	return kept
 }
 
-// forgetActiveAgentsLocked removes the active rows and agents-list markers bound to pane. The active rows move into
-// PaneBook with the scan commit; until then this stays the root half of the old ForgetAgents.
-func (n *Node) forgetActiveAgentsLocked(pane string) {
-	for id, a := range n.agents {
-		if a.PaneID != pane {
-			continue
-		}
-		delete(n.agents, id)
-		if n.onAgentsList[id] {
-			n.onAgentsList = maps.Clone(n.onAgentsList)
-			delete(n.onAgentsList, id)
-		}
-	}
-}
-
 // forgetPaneIdentityLocked drops the active rows, fallback aliases and the pane binding.
 func (n *Node) forgetPaneIdentityLocked(pane string) *panes.Wait {
-	n.forgetActiveAgentsLocked(pane)
-	panes.ForgetAliases(n.idAlias, pane, func(a paneAlias) string { return a.pane })
+	n.panes.ForgetRows(pane)
 	return n.panes.Evict(n.paneGrantsLocked(), pane)
 }
 
@@ -447,7 +430,7 @@ func (n *Node) claudeGraceAgents(panes, agents []host.Agent) []host.Agent {
 	defer n.mu.Unlock()
 
 	var out []host.Agent
-	for id, prev := range n.agents {
+	for id, prev := range n.panes.Agents() {
 		if prev.Agent != "claude" || prev.PaneID == "" {
 			continue
 		}
@@ -872,7 +855,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 	// A pane that now runs another session than it did: rare, and the first thing to look at when a session drops off
 	// the live list while its agent runs (#5463: a tmux worker took its manager's pane).
 	was := map[string]string{}
-	for id, a := range n.agents {
+	for id, a := range n.panes.Agents() {
 		if a.PaneID != "" {
 			was[a.PaneID] = id
 		}
@@ -884,25 +867,22 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 	}
 	// A pane first listed by its fallback id (omp-w1-p2), then by its session: a client holding the fallback row keeps
 	// working (pifamily.go).
-	if n.idAlias == nil {
-		n.idAlias = map[string]paneAlias{}
-	}
-	live := map[string]bool{}
+	plan := panes.NewScanPlan(m, onList)
 	for id, a := range m {
 		if a.PaneID == "" {
 			continue
 		}
-		live[a.PaneID] = true
 		cursorUpgrade, cursorRebind := false, false
 		if a.Agent == cursorAgent {
 			cursorUpgrade, cursorRebind = cursor.ClassifyPaneTransition(was[a.PaneID], n.panes.Session(a.PaneID), id)
 		}
 		if old := was[a.PaneID]; old != "" && old != id &&
 			(!validID(old) && light.IsPiFamily(a.Agent) || cursorUpgrade) {
-			n.idAlias[old] = paneAlias{id: id, pane: a.PaneID}
+			plan = plan.WithAlias(old, panes.NewAlias(id, a.PaneID))
 			// The pane is the session's now: herdr's restore and a later send find the real id (herdrresume.go stays
 			// out of a fallback id it cannot resume).
-			prevBound := n.panes.Relabel(a.PaneID, id)
+			prevBound := n.panes.Session(a.PaneID)
+			plan = plan.WithRelabel(a.PaneID, id)
 			// A manual Cursor pane has no start record: only the pane binding is kept, so a node restart restores
 			// cursor-cli-<uuid> without marking the session as StartedByPersona.
 			if st, ok := n.state.get(old); ok {
@@ -924,7 +904,8 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 		} else if cursorRebind {
 			// Keep n.panes and persisted pane binding pointing at the pane's current Cursor conversation (first link
 			// or /new / /resume). Never carry over task/model/history metadata from a different prior conversation.
-			prevBound := n.panes.Relabel(a.PaneID, id)
+			prevBound := n.panes.Session(a.PaneID)
+			plan = plan.WithRelabel(a.PaneID, id)
 			if l, ok := n.launches[a.PaneID]; ok && l.Agent == cursorAgent && l.ID != id {
 				prevLaunchID := l.ID
 				l.ID = id
@@ -941,7 +922,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 			if prevBound != "" && prevBound == otherSession(a) {
 				_, linked := n.state.get(id)
 				if st, ok := n.state.get(prevBound); ok && !linked && st.Pane == a.PaneID {
-					n.idAlias[prevBound] = paneAlias{id: id, pane: a.PaneID}
+					plan = plan.WithAlias(prevBound, panes.NewAlias(id, a.PaneID))
 					moved = append(moved, func() { n.savePaneMove(a.PaneID, id, time.Now, &st, prevBound) })
 					continue
 				}
@@ -951,12 +932,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 	}
 	for pane, thread := range n.panes.Manuals() {
 		if m[thread].PaneID != pane {
-			n.panes.DropManual(n.paneGrantsLocked(), pane)
-		}
-	}
-	for fallback, alias := range n.idAlias {
-		if !live[alias.pane] {
-			delete(n.idAlias, fallback) // its pane is gone: nothing is left to point at
+			plan = plan.WithDropManual(pane)
 		}
 	}
 	for pane := range n.agyBound {
@@ -1035,15 +1011,8 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 			}
 		}
 	}
-	n.agents = m
-	n.onAgentsList = onList
+	n.panes.CommitScan(n.paneGrantsLocked(), plan)
 	n.revokeExitedReadonlyReportsLocked(resolved)
-	if n.lastPanes == nil {
-		n.lastPanes = map[string]string{}
-	}
-	for id, a := range m {
-		n.lastPanes[id] = a.PaneID
-	}
 	return true, false
 }
 

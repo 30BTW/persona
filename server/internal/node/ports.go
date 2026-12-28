@@ -168,7 +168,7 @@ func (n *Node) watchPorts(ctx context.Context) {
 func (n *Node) scanPorts(ctx context.Context, kicked bool) (changed bool) {
 	n.mu.Lock()
 	panes := map[string]bool{}
-	for _, a := range n.agents {
+	for _, a := range n.panes.Agents() {
 		if a.PaneID != "" {
 			panes[a.PaneID] = true
 		}

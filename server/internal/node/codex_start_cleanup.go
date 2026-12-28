@@ -206,9 +206,7 @@ func (n *Node) closeFailedCodexStart(ctx context.Context, start codexAbandonedSt
 
 func (n *Node) deleteFailedAgent(session, pane string) {
 	n.mu.Lock()
-	if a, ok := n.agents[session]; ok && a.PaneID == pane {
-		delete(n.agents, session)
-	}
+	n.panes.RemoveAgentIfPane(session, pane)
 	n.readonlyRegistryLocked().RevokeSession(session)
 	n.mu.Unlock()
 }
