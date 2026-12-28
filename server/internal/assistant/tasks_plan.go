@@ -1322,7 +1322,7 @@ func (s *Service) previewTaskPermission(ctx context.Context, t PlanTask, request
 	}
 	r, _, fit, _, err := s.resolvePlanTask(ctx, &t, nil, s.taskKeep(ctx, &t), &m)
 	if err != nil || t.Machine != m.ID || string(r.Machine) != m.ID {
-		return p
+		return permconfirm.UnverifiedLaunchFailure(p, m.ID, t.Machine, string(r.Machine), err, s.logf)
 	}
 	permconfirm.FillTarget(&p, m.ID, m.Engine, r, fit)
 	if t.backendWorkspace() && t.backendHost() != "" && t.backendHost() != p.Host {
@@ -1430,7 +1430,7 @@ func (s *Service) reviewPlanPermissions(ctx context.Context, p *TaskPlan, edits 
 				}
 			}
 			fresh := s.previewTaskPermission(ctx, cand, requested, opts.support, opts.support)
-			if opts.support && fresh.Reason == "unsupported" { // judged again as its start will be: with its start defaults' tier
+			if opts.support && (fresh.Reason == "unsupported" || fresh.UnverifiedCause == assistantwire.PlanUnverifiedCauseLaunchFailed) { // judged again as its start will be: with its start defaults' tier
 				fresh = s.previewTaskPermission(ctx, cand, requested, true, false)
 			}
 			if fresh.Reason == "" && !opts.support {

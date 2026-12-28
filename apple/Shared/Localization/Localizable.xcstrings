@@ -348756,6 +348756,75 @@
           }
         }
       }
+    },
+    "Couldn’t verify this task’s launch settings on %@. [Agent Permissions]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t verify this task’s launch settings on %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@でこのタスクの起動設定を確認できませんでした。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法在 %@ 上完成这项任务的启动前检查。"
+          }
+        }
+      }
+    },
+    "Tap “%@” to adjust the computer, model, or launch settings, or tell Persona what to change. [Agent Permissions]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap “%@” to adjust the computer, model, or launch settings, or tell Persona what to change."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」でコンピューターやモデル、起動設定を見直すか、どう変えるかをPersonaに伝えてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点「%@」调整电脑、模型或启动设置，或者跟 Persona 说要怎么改。"
+          }
+        }
+      }
+    },
+    "To go on: check the computer’s launch settings or have Persona start a new task with another model or computer. [Agent Permissions]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To go on: check the computer’s launch settings or have Persona start a new task with another model or computer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "続けるには、このコンピューターの起動設定を確認するか、別のモデルやコンピューターで新しいタスクを始めるようPersonaに伝えてください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要继续：检查这台电脑的启动设置，或让 Persona 换个模型或电脑另开一个新任务。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

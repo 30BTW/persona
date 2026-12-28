@@ -1467,7 +1467,7 @@ func (s *Service) resolvePlanTask(ctx context.Context, t *PlanTask, draftFn func
 	if t.ExecutionDecisionID != "" && permconfirm.CheckSelection(t.Runtime, t.Channel, resolved) != nil {
 		return assistantwire.ResolvedLaunchWire{}, pick, models.StartAgent{}, nil, permconfirm.ErrExecutionPermissionChanged
 	}
-	if t.Resolved != nil && !t.Resolved.SameExplicitChoices(resolved) {
+	if t.Resolved != nil && !t.Resolved.SameExplicitChoicesForModel(resolved, t.Model) {
 		return assistantwire.ResolvedLaunchWire{}, pick, models.StartAgent{}, nil, errors.New("resolved launch drifted from explicit preflight choices")
 	}
 	cp, params := resolved.WithReadonlyMode(readonlyModeOf(s.settings(ctx))), map[string]any{}

@@ -81,6 +81,9 @@ func BuildPlanReview[T any](
 	for i := range out.review.Permissions { // the server says why a row is unverified and which the owner may confirm
 		p := &out.review.Permissions[i]
 		p.UnverifiedCause = unverifiedCause(*p)
+		if p.Reason != "unverified" || p.UnverifiedCause != assistantwire.PlanUnverifiedCauseLaunchFailed {
+			p.UnverifiedDetail = ""
+		}
 		p.OwnerConfirmable = OwnerConfirmable(*p)
 	}
 	return out, nil

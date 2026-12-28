@@ -426,7 +426,7 @@ func (c *Component) synthesizeUnknown(ctx context.Context, d *ExecDecl, machine 
 
 func (c *Component) hydrateExecDeclTarget(
 	ctx context.Context, d *ExecDecl, dev assistantwire.Device, hasDev bool, machine, host, wantModel string,
-	wantRO, allowUnlisted, hasPreset bool, aliases []string, explicitLauncher string,
+	wantRO, allowUnlisted, hasPreset bool, aliases []string, explicitLauncher, explicitRuntime string,
 ) (list []proto.Launcher, nodeLaunchers []proto.LauncherEnvelope, effHost string, hostRuntime, liveKnown bool) {
 	if machine == "" {
 		anyUnknown := false
@@ -545,13 +545,23 @@ func (c *Component) hydrateExecDeclTarget(
 		if d.machineChannels[machine] == nil {
 			d.machineChannels[machine] = map[string]proto.ChannelSupply{}
 		}
-		// A concrete launcher limits model discovery to its runtime. Do not
-		// wait for unrelated providers (and their sign-in checks) on this path.
-		// Keep the full catalog for implicit routing and missing launchers.
-		selected, pinned := d.Alias(strings.TrimSpace(explicitLauncher))
-		pinned = pinned && selected.Spec.Runtime != "" && slices.ContainsFunc(list, func(l proto.Launcher) bool {
+		// A concrete launcher or explicit runtime limits model discovery to its runtime.
+		// Do not wait for unrelated providers (or channels already known signed out) on this path.
+		// Keep the full catalog for implicit routing and missing launchers or runtimes.
+		pinnedRuntime, pinnedChannel := "", ""
+		if selected, ok := d.Alias(strings.TrimSpace(explicitLauncher)); ok && selected.Spec.Runtime != "" && slices.ContainsFunc(list, func(l proto.Launcher) bool {
 			return l.Name == selected.Name
-		})
+		}) {
+			pinnedRuntime, pinnedChannel = selected.Spec.Runtime, selected.Spec.Channel
+		} else if rt := strings.TrimSpace(explicitRuntime); strings.TrimSpace(explicitLauncher) == "" && rt != "" && (slices.Contains(mr.Runtimes, rt) || slices.ContainsFunc(list, func(l proto.Launcher) bool {
+			if snapshotRuntime(l) == rt {
+				return true
+			}
+			al, ok := d.Alias(l.Name)
+			return ok && al.Spec.Runtime == rt
+		})) {
+			pinnedRuntime = rt
+		}
 		names := slices.Clone(aliases)
 		for _, l := range list {
 			names = execAdd(names, l.Name)
@@ -562,7 +572,10 @@ func (c *Component) hydrateExecDeclTarget(
 			if name == "" || proto.IsExternalLauncher(name) || !ok || len(d.machineChannels[machine][a.Spec.Channel].Models) > 0 || len(d.Channels[a.Spec.Channel].Models) > 0 {
 				continue
 			}
-			if pinned && a.Spec.Runtime != selected.Spec.Runtime && a.Spec.Channel != selected.Spec.Channel {
+			if pinnedRuntime != "" && a.Spec.Runtime != pinnedRuntime && (pinnedChannel == "" || a.Spec.Channel != pinnedChannel) {
+				continue
+			}
+			if d.channelNotLoggedIn[machine][a.Spec.Channel] {
 				continue
 			}
 			c.loadChannelModels(ctx, d, machine, name, a.Spec.Channel, effHost)
@@ -596,13 +609,19 @@ func (c *Component) loadChannelModels(ctx context.Context, d *ExecDecl, machine,
 		d.failedModelProbes[scope] = true
 		return false
 	}
-	if a, ok := d.Alias(launcher); ok && a.Spec.Runtime == "agy" && rows.Locked == "" {
-		if d.agyCatalogs == nil {
-			d.agyCatalogs = make(map[execModelScope][]proto.AgentModel)
+	modelRows := rows.Models
+	if a, ok := d.Alias(launcher); ok {
+		if a.Spec.Runtime == "agy" && rows.Locked == "" {
+			if d.agyCatalogs == nil {
+				d.agyCatalogs = make(map[execModelScope][]proto.AgentModel)
+			}
+			d.agyCatalogs[execModelScope{machine: machine, launcher: launcher}] = modelRows
 		}
-		d.agyCatalogs[execModelScope{machine: machine, launcher: launcher}] = rows.Models
+		if a.Spec.Runtime == "claude" {
+			modelRows = d.applyClaudeModelRows(machine, launcher, modelRows)
+		}
 	}
-	supply := hydrateChannelModels(d.Channels[channel], rows.Models)
+	supply := hydrateChannelModels(d.Channels[channel], modelRows)
 	if rows.Locked != "" {
 		supply.ModelPolicy = &proto.ModelPolicy{Mode: proto.ModelPolicyFixed}
 	}
@@ -1100,7 +1119,7 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 	}
 	list, nodeLaunchers, effHost, hostRuntime, liveKnown := c.hydrateExecDeclTarget(
 		ctx, &d, targetDev, hasTargetDev, targetMachine, strings.TrimSpace(draftIn.Host), wantModel,
-		wantRO, req.AllowUnlistedMachine, presetInput != nil, aliases, draftIn.Launcher,
+		wantRO, req.AllowUnlistedMachine, presetInput != nil, aliases, draftIn.Launcher, draftIn.Runtime,
 	)
 
 	targetName := textfmt.FirstNonEmpty(targetDev.Name, targetMachine)

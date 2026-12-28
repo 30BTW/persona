@@ -207,13 +207,13 @@ export const OWNER_ASK_LOCKSCREENS = ["answer", "open_only"] as const;
 
 /**
  * Why a decision card's offer whose reason is unverified could not be verified, so the card can say what to do:
- * agent_unknown, computer_offline and target_unresolved as on a plan's row (PlanUnverifiedCause); agent_settings, the
- * agent's own settings decide its permission, so there is no mode Persona could grant; card_outdated, the task's
- * conversation or folder is no longer the one the card was raised for. Closed: a client decodes a value a newer hub
- * sends as unknown and shows its generic sentence.
+ * agent_unknown, computer_offline, launch_failed and target_unresolved as on a plan's row (PlanUnverifiedCause);
+ * agent_settings, the agent's own settings decide its permission, so there is no mode Persona could grant;
+ * card_outdated, the task's conversation or folder is no longer the one the card was raised for. Closed: a client
+ * decodes a value a newer hub sends as unknown and shows its generic sentence.
  */
-export type OfferUnverifiedCause = "agent_unknown" | "agent_settings" | "computer_offline" | "target_unresolved" | "card_outdated";
-export const OFFER_UNVERIFIED_CAUSES: readonly OfferUnverifiedCause[] = ["agent_unknown", "agent_settings", "computer_offline", "target_unresolved", "card_outdated"];
+export type OfferUnverifiedCause = "agent_unknown" | "agent_settings" | "computer_offline" | "launch_failed" | "target_unresolved" | "card_outdated";
+export const OFFER_UNVERIFIED_CAUSES: readonly OfferUnverifiedCause[] = ["agent_unknown", "agent_settings", "computer_offline", "launch_failed", "target_unresolved", "card_outdated"];
 
 /** A OfferUnverifiedCause this app does not know, kept as it came. */
 export interface UnknownOfferUnverifiedCause {

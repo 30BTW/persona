@@ -514,27 +514,29 @@ public nonisolated enum OwnerAskLockscreen {
 }
 
 /// Why a decision card's offer whose reason is unverified could not be verified, so the card can say what to do:
-/// agent_unknown, computer_offline and target_unresolved as on a plan's row (PlanUnverifiedCause); agent_settings,
-/// the agent's own settings decide its permission, so there is no mode Persona could grant; card_outdated, the task's
-/// conversation or folder is no longer the one the card was raised for. Closed: a client decodes a value a newer hub
-/// sends as unknown and shows its generic sentence.
+/// agent_unknown, computer_offline, launch_failed and target_unresolved as on a plan's row (PlanUnverifiedCause);
+/// agent_settings, the agent's own settings decide its permission, so there is no mode Persona could grant;
+/// card_outdated, the task's conversation or folder is no longer the one the card was raised for. Closed: a client
+/// decodes a value a newer hub sends as unknown and shows its generic sentence.
 /// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
 public nonisolated enum OfferUnverifiedCause: Codable, Hashable, Sendable {
     case agentUnknown
     case agentSettings
     case computerOffline
+    case launchFailed
     case targetUnresolved
     case cardOutdated
     /// A value this app does not know, kept as it came.
     case unknown(String)
 
-    public static let all: [OfferUnverifiedCause] = [.agentUnknown, .agentSettings, .computerOffline, .targetUnresolved, .cardOutdated]
+    public static let all: [OfferUnverifiedCause] = [.agentUnknown, .agentSettings, .computerOffline, .launchFailed, .targetUnresolved, .cardOutdated]
 
     public init(rawValue: String) {
         switch rawValue {
         case "agent_unknown": self = .agentUnknown
         case "agent_settings": self = .agentSettings
         case "computer_offline": self = .computerOffline
+        case "launch_failed": self = .launchFailed
         case "target_unresolved": self = .targetUnresolved
         case "card_outdated": self = .cardOutdated
         default: self = .unknown(rawValue)
@@ -546,6 +548,7 @@ public nonisolated enum OfferUnverifiedCause: Codable, Hashable, Sendable {
         case .agentUnknown: "agent_unknown"
         case .agentSettings: "agent_settings"
         case .computerOffline: "computer_offline"
+        case .launchFailed: "launch_failed"
         case .targetUnresolved: "target_unresolved"
         case .cardOutdated: "card_outdated"
         case .unknown(let raw): raw

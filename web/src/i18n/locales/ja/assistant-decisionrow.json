@@ -23,6 +23,7 @@
   "execution_agent_settings": "この Agent の権限は Agent 自身の設定で決まるため、ここから Persona が許可することはできません。",
   "execution_new_task_next": "続けるには、Persona にこの読み取り専用タスクを閉じて新しいタスクを始めてもらってください。",
   "execution_offline_next": "つながってから選んでください。別のコンピュータを使うには、Persona に新しいタスクを始めてもらってください。",
+  "execution_launch_failed_next": "続けるには、このコンピューターの起動設定を確認するか、別のモデルやコンピューターで新しいタスクを始めるようPersonaに伝えてください。",
   "execution_target_next": "続けるには、Persona にこの読み取り専用タスクを閉じて、コンピュータとフォルダを指定した新しいタスクを始めてもらってください。",
   "execution_outdated": "このカードは、タスクの現在の会話やフォルダと一致しなくなりました。",
   "execution_outdated_next": "更新しても変わらない場合は、Persona に新しいカードを出してもらってください。",

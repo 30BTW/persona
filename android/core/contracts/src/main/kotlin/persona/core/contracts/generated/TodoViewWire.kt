@@ -454,11 +454,11 @@ object OwnerAskLockscreen {
 
 /**
  * Why a decision card's offer whose reason is unverified could not be verified, so the card can say what to do:
- * agent_unknown, computer_offline and target_unresolved as on a plan's row (PlanUnverifiedCause); agent_settings, the
- * agent's own settings decide its permission, so there is no mode Persona could grant; card_outdated, the task's
- * conversation or folder is no longer the one the card was raised for. Closed: a client decodes a value a newer hub
- * sends as unknown and shows its generic sentence. A value this app does not know decodes to Unknown with the raw
- * value, and encodes back as it came.
+ * agent_unknown, computer_offline, launch_failed and target_unresolved as on a plan's row (PlanUnverifiedCause);
+ * agent_settings, the agent's own settings decide its permission, so there is no mode Persona could grant;
+ * card_outdated, the task's conversation or folder is no longer the one the card was raised for. Closed: a client
+ * decodes a value a newer hub sends as unknown and shows its generic sentence. A value this app does not know decodes
+ * to Unknown with the raw value, and encodes back as it came.
  */
 @Serializable(with = OfferUnverifiedCauseSerializer::class)
 sealed interface OfferUnverifiedCause {
@@ -467,6 +467,7 @@ sealed interface OfferUnverifiedCause {
     data object AgentUnknown : OfferUnverifiedCause { override val raw: String = "agent_unknown" }
     data object AgentSettings : OfferUnverifiedCause { override val raw: String = "agent_settings" }
     data object ComputerOffline : OfferUnverifiedCause { override val raw: String = "computer_offline" }
+    data object LaunchFailed : OfferUnverifiedCause { override val raw: String = "launch_failed" }
     data object TargetUnresolved : OfferUnverifiedCause { override val raw: String = "target_unresolved" }
     data object CardOutdated : OfferUnverifiedCause { override val raw: String = "card_outdated" }
 
@@ -474,12 +475,13 @@ sealed interface OfferUnverifiedCause {
     data class Unknown(override val raw: String) : OfferUnverifiedCause
 
     companion object {
-        val ALL: List<OfferUnverifiedCause> = listOf(OfferUnverifiedCause.AgentUnknown, OfferUnverifiedCause.AgentSettings, OfferUnverifiedCause.ComputerOffline, OfferUnverifiedCause.TargetUnresolved, OfferUnverifiedCause.CardOutdated)
+        val ALL: List<OfferUnverifiedCause> = listOf(OfferUnverifiedCause.AgentUnknown, OfferUnverifiedCause.AgentSettings, OfferUnverifiedCause.ComputerOffline, OfferUnverifiedCause.LaunchFailed, OfferUnverifiedCause.TargetUnresolved, OfferUnverifiedCause.CardOutdated)
 
         fun of(raw: String): OfferUnverifiedCause = when (raw) {
             "agent_unknown" -> OfferUnverifiedCause.AgentUnknown
             "agent_settings" -> OfferUnverifiedCause.AgentSettings
             "computer_offline" -> OfferUnverifiedCause.ComputerOffline
+            "launch_failed" -> OfferUnverifiedCause.LaunchFailed
             "target_unresolved" -> OfferUnverifiedCause.TargetUnresolved
             "card_outdated" -> OfferUnverifiedCause.CardOutdated
             else -> OfferUnverifiedCause.Unknown(raw)

@@ -336,10 +336,10 @@ const (
 var OwnerAskLockscreens = []string{"answer", "open_only"}
 
 // OfferUnverifiedCause: why a decision card's offer whose reason is unverified could not be verified, so the card can
-// say what to do: agent_unknown, computer_offline and target_unresolved as on a plan's row (PlanUnverifiedCause);
-// agent_settings, the agent's own settings decide its permission, so there is no mode Persona could grant;
-// card_outdated, the task's conversation or folder is no longer the one the card was raised for. Closed: a client
-// decodes a value a newer hub sends as unknown and shows its generic sentence.
+// say what to do: agent_unknown, computer_offline, launch_failed and target_unresolved as on a plan's row
+// (PlanUnverifiedCause); agent_settings, the agent's own settings decide its permission, so there is no mode Persona
+// could grant; card_outdated, the task's conversation or folder is no longer the one the card was raised for. Closed:
+// a client decodes a value a newer hub sends as unknown and shows its generic sentence.
 // A value this side does not know keeps its raw string and is not Valid.
 type OfferUnverifiedCause string
 
@@ -347,17 +347,18 @@ const (
 	OfferUnverifiedCauseAgentUnknown     OfferUnverifiedCause = "agent_unknown"
 	OfferUnverifiedCauseAgentSettings    OfferUnverifiedCause = "agent_settings"
 	OfferUnverifiedCauseComputerOffline  OfferUnverifiedCause = "computer_offline"
+	OfferUnverifiedCauseLaunchFailed     OfferUnverifiedCause = "launch_failed"
 	OfferUnverifiedCauseTargetUnresolved OfferUnverifiedCause = "target_unresolved"
 	OfferUnverifiedCauseCardOutdated     OfferUnverifiedCause = "card_outdated"
 )
 
 // OfferUnverifiedCauses are the values of OfferUnverifiedCause, in order.
-var OfferUnverifiedCauses = []OfferUnverifiedCause{OfferUnverifiedCauseAgentUnknown, OfferUnverifiedCauseAgentSettings, OfferUnverifiedCauseComputerOffline, OfferUnverifiedCauseTargetUnresolved, OfferUnverifiedCauseCardOutdated}
+var OfferUnverifiedCauses = []OfferUnverifiedCause{OfferUnverifiedCauseAgentUnknown, OfferUnverifiedCauseAgentSettings, OfferUnverifiedCauseComputerOffline, OfferUnverifiedCauseLaunchFailed, OfferUnverifiedCauseTargetUnresolved, OfferUnverifiedCauseCardOutdated}
 
 // Valid reports whether v is one of OfferUnverifiedCauses.
 func (v OfferUnverifiedCause) Valid() bool {
 	switch v {
-	case OfferUnverifiedCauseAgentUnknown, OfferUnverifiedCauseAgentSettings, OfferUnverifiedCauseComputerOffline, OfferUnverifiedCauseTargetUnresolved, OfferUnverifiedCauseCardOutdated:
+	case OfferUnverifiedCauseAgentUnknown, OfferUnverifiedCauseAgentSettings, OfferUnverifiedCauseComputerOffline, OfferUnverifiedCauseLaunchFailed, OfferUnverifiedCauseTargetUnresolved, OfferUnverifiedCauseCardOutdated:
 		return true
 	}
 	return false

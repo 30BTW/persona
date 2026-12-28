@@ -223,4 +223,37 @@ describe("why an unverified row can't start", () => {
     expect(newer).toContain("无法在 Mac 上确认所选权限");
     expect(newer).toContain("点「调整启动设置」选好电脑");
   });
+
+  it("shows launch_failed with its diagnostic detail instead of target_unresolved copy", async () => {
+    previewPlanPermissions.mockResolvedValue({
+      permissions: [
+        makePreview({
+          requested: "bypassPermissions",
+          reason: "unverified",
+          unverified_cause: "launch_failed",
+          unverified_detail: "Launch settings drifted from preflight choices.",
+          machine: "mac",
+          revision: "v-launch-1",
+        }),
+        makePreview({
+          requested: "bypassPermissions",
+          reason: "unverified",
+          unverified_cause: "launch_failed",
+          machine: "linux",
+          revision: "v-launch-2",
+        }),
+      ],
+      ready_count: 0,
+      blocked_count: 2,
+    });
+    await render(plan);
+    const [withDetail, withoutDetail] = notes();
+    expect(withDetail).toContain("无法在 Mac 上完成这项任务的启动前检查");
+    expect(withDetail).toContain("Launch settings drifted from preflight choices.");
+    expect(withDetail).toContain("点「调整启动设置」调整电脑、模型或启动设置");
+    expect(withDetail).not.toContain("没法提前定下这项任务要用的电脑、文件夹或启动器");
+    expect(host.querySelectorAll("[data-plan-permission-detail]")).toHaveLength(1);
+    expect(withoutDetail).toContain("无法在 Linux 上完成这项任务的启动前检查");
+    expect(withoutDetail).not.toContain("没法提前定下这项任务要用的电脑、文件夹或启动器");
+  });
 });

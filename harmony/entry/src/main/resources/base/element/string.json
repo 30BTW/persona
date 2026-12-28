@@ -14637,6 +14637,14 @@
       "value": "Start the task when the computer reconnects, or tap “{edit}” to choose another one."
     },
     {
+      "name": "perm_launch_failed",
+      "value": "Couldn’t verify this task’s launch settings on {name}."
+    },
+    {
+      "name": "perm_launch_failed_next",
+      "value": "Tap “{edit}” to adjust the computer, model, or launch settings, or tell Persona what to change."
+    },
+    {
       "name": "perm_target_unresolved",
       "value": "Persona couldn’t determine which computer, folder or app this task needs."
     },

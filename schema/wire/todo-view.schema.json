@@ -154,10 +154,10 @@
       "enum": ["answer", "open_only"]
     },
     "OfferUnverifiedCause": {
-      "description": "Why a decision card's offer whose reason is unverified could not be verified, so the card can say what to do: agent_unknown, computer_offline and target_unresolved as on a plan's row (PlanUnverifiedCause); agent_settings, the agent's own settings decide its permission, so there is no mode Persona could grant; card_outdated, the task's conversation or folder is no longer the one the card was raised for. Closed: a client decodes a value a newer hub sends as unknown and shows its generic sentence.",
+      "description": "Why a decision card's offer whose reason is unverified could not be verified, so the card can say what to do: agent_unknown, computer_offline, launch_failed and target_unresolved as on a plan's row (PlanUnverifiedCause); agent_settings, the agent's own settings decide its permission, so there is no mode Persona could grant; card_outdated, the task's conversation or folder is no longer the one the card was raised for. Closed: a client decodes a value a newer hub sends as unknown and shows its generic sentence.",
       "type": "string",
       "x-enum": "closed",
-      "enum": ["agent_unknown", "agent_settings", "computer_offline", "target_unresolved", "card_outdated"]
+      "enum": ["agent_unknown", "agent_settings", "computer_offline", "launch_failed", "target_unresolved", "card_outdated"]
     },
     "TodoExecutionPermission": {
       "description": "The manager's permission offer for a writable continuation of this specific read-only assignment. An empty allowed_modes blocks execution. Only the owner's explicit selection can authorize a new mode.",

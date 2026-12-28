@@ -14637,6 +14637,14 @@
       "value": "再接続してからタスクを開始するか、「{edit}」をタップして別のコンピュータを選んでください。"
     },
     {
+      "name": "perm_launch_failed",
+      "value": "{name}でこのタスクの起動設定を確認できませんでした。"
+    },
+    {
+      "name": "perm_launch_failed_next",
+      "value": "「{edit}」をタップしてコンピューターやモデル、起動設定を見直すか、変更内容をPersonaに伝えてください。"
+    },
+    {
       "name": "perm_target_unresolved",
       "value": "このタスクに必要なコンピュータ、フォルダ、またはアプリを Persona が特定できませんでした。"
     },
