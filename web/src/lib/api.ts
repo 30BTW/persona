@@ -503,7 +503,16 @@ export function apiBlob(path: string, init: CallOptions = {}): Promise<Blob> {
 
 // Discovery shares the existing two background slots only while the main
 // conversation is waiting for its first page. An explicit priority wins.
-const startupDiscovery = new Set(["/agents/prefs", "/channels", "/execution/channels", "/assistant/directions/tree"]);
+const startupDiscovery = new Set([
+  "/agents/prefs", "/channels", "/execution/channels", "/assistant/directions/tree",
+  "/launchers", "/extensions/-/ui", "/plugins/-/ui",
+]);
+
+function isStartupDiscovery(path: string): boolean {
+  const query = path.indexOf("?");
+  const endpoint = query < 0 ? path : path.slice(0, query);
+  return startupDiscovery.has(endpoint) || /^[/]machines[/][^/]+[/]launchers$/.test(endpoint);
+}
 
 function liveWindow(path: string): boolean {
   if (!path.startsWith("/tasks?") && !/^\/sessions\/[^/]+\/[^/]+\/items\?/.test(path)) return false;
@@ -528,7 +537,7 @@ async function call<T>(path: string, init: CallOptions, binary: boolean): Promis
   const limit = timeout ?? (read ? READ_TIMEOUT_MS : 0);
   if (init.passiveReport) return runRequest<T>(requestPath, rest, binary, false, limit);
   const canDedupe = !binary && read && dedupe !== false && init.body === undefined && init.json === undefined && !init.isAuthContextCurrent;
-  const discovery = read && !binary && !rest.priority && startupDiscovery.has(path) && isMainFirstScreenPending();
+  const discovery = read && !binary && !rest.priority && isMainFirstScreenPending() && isStartupDiscovery(requestPath);
   const context = read && (lane === "background" || discovery) ? backgroundContext(requestPath, rest) : undefined;
   if (context) rest.priority ??= "low";
   else if (read && !binary && !rest.priority && liveWindow(requestPath)) rest.priority = "high";

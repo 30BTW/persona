@@ -278,7 +278,14 @@ it("reserves main-screen connections for the live transcript and owner task wind
   const gate = await import("./first-screen-gate");
   gate.openFirstScreenGateForRoute({ name: "persona" });
   const hub = holdFetch();
-  const discovery = [api("/agents/prefs"), api("/channels"), api("/assistant/directions/tree")];
+  const paths = [
+    "/agents/prefs", "/channels", "/assistant/directions/tree", "/launchers?same_name=1",
+    "/extensions/-/ui?pages_overview=1&platform=web", "/machines/box/launchers", "/plugins/-/ui?platform=web",
+  ];
+  const discovery = paths.map((path) => api(path, { dedupe: false }));
+  const send = api("/agents/prefs", { method: "PUT", json: {} });
+  const explicit = api("/launchers", { priority: "high" });
+  expect(hub.paths()).toEqual([paths[0], paths[1], "/agents/prefs", "/launchers"]);
   const list = { filter: "active", include: "owner_rows", limit: "200" };
   const live = [
     api("/sessions/box/chat/items?turns=2&lazy_images=1"),
@@ -295,12 +302,15 @@ it("reserves main-screen connections for the live transcript and owner task wind
     api("/execution/channels"),
   ];
   expect(hub.calls.map((r) => r.init?.priority)).toEqual([
-    "low", "low", "high", "high", "high", "high", "high", undefined, undefined, "low", undefined,
+    "low", "low", undefined, "high", "high", "high", "high", "high", "high", undefined, undefined, "low", undefined,
   ]);
   expect(hub.paths()).not.toContain("/assistant/directions/tree");
   hub.calls.forEach((_, i) => hub.answer(i));
-  await Promise.all([...live, ...other, discovery[0], discovery[1]]);
-  expect(hub.paths().at(-1)).toBe("/assistant/directions/tree");
-  hub.answer(hub.calls.length - 1);
-  await discovery[2];
+  await Promise.all([...live, ...other, send, explicit, discovery[0], discovery[1]]);
+  for (let i = 2; i < discovery.length; i++) {
+    const index = hub.paths().indexOf(paths[i]!);
+    expect(hub.calls[index]?.init?.priority).toBe("low");
+    hub.answer(index);
+    await discovery[i];
+  }
 });
