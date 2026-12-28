@@ -77,11 +77,12 @@ type hubApp struct {
 	audit       *auditLog
 	leases      *leaseTable
 	ledger      *writeLedger
-	dataDir     string
-	fallbackDir string
-	renewEvery  time.Duration
-	started     time.Time
-	fileSeq     atomic.Uint64
+	dataDir       string
+	fallbackDir   string
+	renewEvery    time.Duration
+	actionTimeout time.Duration
+	started       time.Time
+	fileSeq       atomic.Uint64
 }
 
 func hubProgram() ext.Program {
@@ -176,6 +177,16 @@ func (a *hubApp) leaseRenewInterval() time.Duration {
 		return d
 	}
 	return defaultLeaseRenew
+}
+
+func (a *hubApp) actionWriteTimeout() time.Duration {
+	a.mu.RLock()
+	d := a.actionTimeout
+	a.mu.RUnlock()
+	if d > 0 {
+		return d
+	}
+	return defaultDetachedActionTimeout
 }
 
 type connectorEnvelope struct {

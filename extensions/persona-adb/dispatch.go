@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	maxHubShellCommandBytes = 8192
-	maxHubShellTimeoutS     = 300
+	maxHubShellCommandBytes      = 8192
+	maxHubShellTimeoutS          = 300
+	defaultDetachedActionTimeout = (maxHubShellTimeoutS + 30) * time.Second
 )
 
 // toolArgs is the union of all tool argument shapes.
@@ -816,10 +817,16 @@ func (a *hubApp) doAction(ctx context.Context, requestID, name string, raw json.
 		return doActionResult{}, fmt.Errorf("unknown action tool %q", name)
 	}
 	// The hub only routes here after the owner approved the card. Deduplicate
-	// retries by request_id so a retried write never executes twice.
+	// retries by request_id and detach execution from the leader's request
+	// context with a bounded timeout so leader cancellation never aborts an
+	// already-started phone write or poisons coalesced waiters and retries.
 	fp := actionFingerprint(name, raw)
+	baseCtx := context.WithoutCancel(ctx)
+	timeout := a.actionWriteTimeout()
 	text, err := a.writeLedger().do(ctx, requestID, fp, func() (string, error) {
-		return a.callTool(ctx, name, raw, true)
+		writeCtx, cancel := context.WithTimeout(baseCtx, timeout)
+		defer cancel()
+		return a.callTool(writeCtx, name, raw, true)
 	})
 	if err != nil {
 		return doActionResult{}, err
