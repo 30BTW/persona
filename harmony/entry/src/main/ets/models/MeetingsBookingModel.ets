@@ -175,6 +175,7 @@ export class MeetingsBookingModel {
   @Trace waitRecovery: 'idle' | 'checking' | 'unconfirmed' = 'idle';
   @Trace waitStorageFailed: boolean = false;
   private waitStore: MeetingWaitStore | undefined;
+  private activeJoinWaitRev: number | undefined;
   @Trace activeJoin: MeetingJoinView | null = null;
   @Trace activeJoinLabel: string = '';
   @Trace activeJoinPrivate: boolean = false;
@@ -992,6 +993,7 @@ export class MeetingsBookingModel {
 
   private setActiveJoin(join: MeetingJoinView | null, bumpAttempt: boolean = false): void {
     this.activeJoin = join;
+    if (!join || join.state !== 'waiting') this.activeJoinWaitRev = undefined;
     if (bumpAttempt) this.activeJoinAttemptId += 1;
     this.stampActiveJoinCard(join);
   }
@@ -1019,21 +1021,15 @@ export class MeetingsBookingModel {
     this.dataRevision += 1;
   }
 
-  private clearSupersededWaitingJoin(): void {
+  private clearSupersededWaitingJoin(nextRecovery: 'idle' | 'unconfirmed' = 'unconfirmed'): void {
     // A peer settled this wait or a newer receipt now owns the slot. The
     // old GET cannot recreate its card, clear the new wait or enable POST.
-    this.activeJoin = null;
-    this.activeJoinLabel = '';
-    this.activeJoinPrivate = false;
-    this.activeJoinCancelLate = false;
-    this.activeJoinConfirmedSeq = 0;
-    this.activeJoinOriginTarget = null;
-    this.activeJoinEventTarget = null;
-    this.pendingJoinedDetail = null;
-    this.setLastJoinTarget(null);
-    this.activeJoinAttemptId += 1;
-    this.waitRecovery = 'unconfirmed';
-    this.dataRevision += 1;
+    this.activeJoin = null; this.activeJoinWaitRev = undefined;
+    this.activeJoinLabel = ''; this.activeJoinPrivate = false; this.activeJoinCancelLate = false;
+    this.activeJoinConfirmedSeq = 0; this.activeJoinOriginTarget = null; this.activeJoinEventTarget = null;
+    this.pendingJoinedDetail = null; this.setLastJoinTarget(null);
+    this.activeJoinAttemptId += 1; this.waitStorageFailed = false;
+    this.waitRecovery = nextRecovery; this.dataRevision += 1;
   }
 
   private isWaitRevisionStale(model: ClientModel, expectedWaitRev?: number): boolean {
@@ -1213,6 +1209,7 @@ export class MeetingsBookingModel {
         this.activeJoinOriginTarget = null;
         this.activeJoinEventTarget = null;
         this.setLastJoinTarget(null);
+        this.activeJoinWaitRev = status.state === 'waiting' ? revBefore : undefined;
         this.setActiveJoin(status, true);
         this.activeJoinConfirmedSeq = status.state === 'joined' ? ++this.joinDetailSerial : 0;
         if (status.state !== 'waiting') this.recordJoinState(saved.provider, saved.joinId, false, undefined, model);
@@ -1260,6 +1257,7 @@ export class MeetingsBookingModel {
     this.waitStore = undefined;
     this.waitStorageFailed = false;
     this.waitRecovery = 'idle';
+    this.activeJoinWaitRev = undefined;
     this.refreshSerial += 1;
     this.loadMoreSerial += 1;
     this.joinSerial += 1;
@@ -1417,6 +1415,7 @@ export class MeetingsBookingModel {
       this.submittingJoin = false;
       this.cancellingJoin = false;
       this.activeJoin = null;
+      this.activeJoinWaitRev = undefined;
       this.activeJoinLabel = '';
       this.activeJoinPrivate = false;
       this.activeJoinConfirmedSeq = 0;
@@ -1471,6 +1470,7 @@ export class MeetingsBookingModel {
         this.waitStore = undefined;
         this.waitStorageFailed = false;
         this.waitRecovery = 'idle';
+        this.activeJoinWaitRev = undefined;
         this.authEpoch += 1;
         this.refreshSerial += 1;
         this.loadMoreSerial += 1;
@@ -2078,6 +2078,9 @@ export class MeetingsBookingModel {
     this.activeJoinAttemptId += 1;
     this.stampActiveJoinCard(recovered);
     this.recordJoinState(resolvedProvider, recovered.joinId, recovered.state === 'waiting', expectedWaitRev, model);
+    this.activeJoinWaitRev = recovered.state === 'waiting'
+      ? (expectedWaitRev !== undefined ? expectedWaitRev : this.waitStore?.receiptRevision())
+      : undefined;
     this.dataRevision += 1;
   }
 
@@ -2140,6 +2143,7 @@ export class MeetingsBookingModel {
     }
     if (this.activeJoin !== null && this.activeJoin.joinId === joinId) {
       this.activeJoin = null;
+      this.activeJoinWaitRev = undefined;
       this.activeJoinLabel = '';
       this.activeJoinPrivate = false;
       this.activeJoinConfirmedSeq = 0;
@@ -2213,6 +2217,7 @@ export class MeetingsBookingModel {
       reason: '', message: '', giveUpAt: '', retryable: false, action: 'none'
     }, true);
     this.recordJoinState(provider, joinId, true, expectedWaitRev, model);
+    this.activeJoinWaitRev = expectedWaitRev !== undefined ? expectedWaitRev : this.waitStore?.receiptRevision();
     this.dataRevision += 1;
   }
 
@@ -3838,6 +3843,7 @@ export class MeetingsBookingModel {
         return null;
       }
       this.activeJoin = join;
+      this.activeJoinWaitRev = join.state === 'waiting' ? store?.receiptRevision() : undefined;
       this.activeJoinLabel = target.displayLabel || '';
       this.activeJoinPrivate = target.isPrivate === true;
       this.activeJoinConfirmedSeq = join.state === 'joined' ? submitDetailSeq : 0;
@@ -3935,6 +3941,9 @@ export class MeetingsBookingModel {
       model.owns(gen, scope);
     const expectedProvider = this.activeJoin?.provider || '';
     const detailSeq = ++this.joinDetailSerial;
+    const waitStore = this.waitStore || MeetingWaitStore.capture(model);
+    const startWaitRev = waitStore ? waitStore.receiptRevision() : undefined;
+    const expectedWaitRev = this.activeJoinWaitRev !== undefined ? this.activeJoinWaitRev : startWaitRev;
     const run = async (): Promise<MeetingJoinView | null> => {
       try {
         const res = await model.repo().call(path, 'GET', undefined, '', current);
@@ -3966,6 +3975,24 @@ export class MeetingsBookingModel {
           const allowExplicitRepair = explicit || this.activePollExplicitRepair;
           if (!await this.repairWaitingJoin(validated, allowExplicitRepair, stillWaiting)) return null;
           if (!stillWaiting()) return null;
+        } else if (validated.state === 'waiting' && waitStore && expectedWaitRev !== undefined &&
+          waitStore.receiptRevision() !== expectedWaitRev) {
+          // A peer cancelled or replaced this healthy wait while the GET was in flight; re-read the slot.
+          let after: MeetingWaitSnapshot;
+          try { after = await waitStore.readSnapshot(); } catch (_) {
+            if (current() && this.joinDetailSerial === detailSeq) { this.clearSupersededWaitingJoin('unconfirmed'); this.waitStorageFailed = true; }
+            return null;
+          }
+          if (!current() || this.joinDetailSerial !== detailSeq || this.activeJoin?.state !== 'waiting') return null;
+          if (!after.handle && waitStore.receiptRevision() === after.revision) { this.clearSupersededWaitingJoin('idle'); return null; }
+          this.clearSupersededWaitingJoin('unconfirmed');
+          if (after.handle) {
+            this.waitStorageFailed = waitStore.needsRepair(after.handle);
+            if (!this.suspended && this.isAvailable(model) && owner === this.scopeOwnerKey(model) && model.owns(gen, scope)) {
+              await this.restoreWaitingJoin(model, true);
+            }
+          }
+          return this.activeJoin;
         }
         if (!current()) return null;
         const postLiveState = this.activeJoin?.state || '';
@@ -3976,6 +4003,7 @@ export class MeetingsBookingModel {
         }
         this.clearLaneError('poll');
         this.activeJoin = validated;
+        if (validated.state !== 'waiting') this.activeJoinWaitRev = undefined;
         this.stampActiveJoinCard(validated);
         if (validated.state !== 'waiting') this.recordJoinState(expectedProvider, joinId, false, undefined, model);
         if (validated.state !== 'joined') {
@@ -4093,7 +4121,10 @@ export class MeetingsBookingModel {
       }
       const validated = this.resolveValidatedJoinUpdate(updated, this.activeJoin);
       this.activeJoin = validated;
-      if (validated.state !== 'waiting') this.recordJoinState(expectedProvider, joinId, false, undefined, model);
+      if (validated.state !== 'waiting') {
+        this.activeJoinWaitRev = undefined;
+        this.recordJoinState(expectedProvider, joinId, false, undefined, model);
+      }
       this.activeJoinCancelLate = validated.state === 'joined';
       this.activeJoinConfirmedSeq = validated.state === 'joined' ? Math.max(this.activeJoinConfirmedSeq, cancelSeq) : 0;
       this.pendingJoinedDetail = null;
