@@ -1259,6 +1259,16 @@ A synthetic real-Claude check on 2.1.322 also rejected a plausible but wrong eve
 a variable and expanding it as the command did not emit `PermissionRequest` in bypass mode and the command ran. Do not infer
 the prompt's command from elapsed time; capture the hook event or use a known bypass-immune call.
 
+## A box whose text survives ctrl+k ctrl+u may hold Claude's suggestion (2026-12-28, #46483)
+
+Under `NO_COLOR` Claude Code draws its suggested next message exactly like typed text, so the color check called it a
+draft and refused every message. Clear and Send could not help: `ctrl+k` `ctrl+u` empty a draft but do nothing to a
+suggestion, and the refusal offered the same clear again. Don't answer a new look of the suggestion with only another
+color rule. When colors say nothing, or a clear changes nothing, ask the box (`node/boxprobe.go`): a typed character
+replaces a suggestion and joins a draft. Ask only for a message someone sends: a restart that retries in the background would
+keep typing into a box its owner may be using. Forget a remembered draft after clearing it, since a suggestion taken with Tab
+and then cleared comes back with the same words.
+
 ## `--setting-sources project` still reads `~/.claude` as the home's project files (2026-11-12, #5786)
 
 A guest conversation's `--tools ""` and `--strict-mcp-config` take away tools, not context: an extension's guest on the

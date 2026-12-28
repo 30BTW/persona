@@ -40,6 +40,7 @@ func isRule(line string) bool {
 type box struct {
 	plain, raw []string
 	clipped    bool // only the bottom rule is on screen (a draft taller than the pane)
+	colorless  bool // neither the rows nor the rules around them have a color
 }
 
 func inputBox(screen string) *box {
@@ -62,7 +63,7 @@ func inputBox(screen string) *box {
 	if start < 0 {
 		return &box{clipped: true}
 	}
-	return &box{plain: plain[start+1 : end], raw: raw[start+1 : end]}
+	return &box{plain: plain[start+1 : end], raw: raw[start+1 : end], colorless: colorless(strings.Join(raw[start:end+1], "\n"))}
 }
 
 // AboveInputBox is the screen's rows above Claude Code's input box, as plain text (every row when no box is on
@@ -311,6 +312,9 @@ type Input struct {
 	// Suggestion is the next message Claude proposes after a turn (grey in an otherwise empty box: Tab takes it,
 	// Enter sends it); rows it wraps onto are joined with a space. Not the new-session tip (`Try "…"`).
 	Suggestion string
+	// Colorless: the box and its rules are drawn without any color or dim (Claude Code under NO_COLOR, or a read that
+	// lost them), so Draft cannot tell a suggestion from typed text.
+	Colorless bool
 }
 
 // ClaudeInput reads the live input box. ansi is the same screen read with colors ("" when it could not be read):
@@ -320,7 +324,7 @@ func ClaudeInput(ansi string) Input {
 	if b == nil {
 		return Input{}
 	}
-	in := Input{Box: true}
+	in := Input{Box: true, Colorless: b.colorless}
 	if b.clipped {
 		in.Draft = true
 		return in

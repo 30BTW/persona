@@ -946,7 +946,7 @@ func (n *Node) claudeBox(ctx context.Context, pane string, probe bool) (boxState
 	if modelpool.TuiPromptEmpty(plain) {
 		return boxState{text: text}, nil
 	}
-	if !probe {
+	if !probe || !n.plainScreen(pane) { // a herdr box is probed for a message only (checkPaneReady)
 		return boxState{text: text, draft: true, plain: true}, nil
 	}
 	b, _ := n.probedBox(ctx, pane, text)
