@@ -501,6 +501,7 @@ inbox.read           GET /api/v1/inbox/{id}
 -                    GET /api/v1/inbox/{id}/senders
 agents.read          GET /api/v1/interactions
 agents.read          GET /api/v1/interactions/history
+-                    GET /api/v1/interactions/metadata
 -                    GET /api/v1/iphone
 -                    GET /api/v1/kb-organizing
 kb.read              GET /api/v1/kb-search

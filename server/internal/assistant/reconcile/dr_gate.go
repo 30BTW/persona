@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy/cardledger"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -188,7 +189,13 @@ type OutboxResultSaver interface {
 }
 
 // SaveOutboxResults persists terminal receipts before the card ledger is settled, so a later retry settles locally.
-func SaveOutboxResults(ctx context.Context, store any, results []assistantwire.OutboxNotificationResult) error {
+// An audit failure cannot make the outbox repeat a successful delivery.
+func SaveOutboxResults(ctx context.Context, store any, batch ReplayBatch, logf func(string, ...any)) error {
+	writer, _ := store.(cardledger.AttemptWriter)
+	if err := RecordReplay(ctx, writer, batch.Items, batch.Sent, batch.Stale, batch.Local, batch.Result, batch.DeliveryErr, batch.Legacy); err != nil && logf != nil {
+		logf("outbox: could not save all interaction attempts")
+	}
+	results := batch.Result.Notifications
 	saver, ok := store.(OutboxResultSaver)
 	if !ok || len(results) == 0 {
 		return nil

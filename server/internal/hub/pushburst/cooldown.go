@@ -98,6 +98,10 @@ func KeylessKey(manager, machineID, sessionID, title, body string) CooldownKey {
 // reserve a live key. Expired entries are removed from the heap root, and a full book evicts its
 // oldest entry, keeping both memory and per-claim work bounded.
 func (b *CooldownBook) Reserve(now time.Time, key CooldownKey) (CooldownReservation, bool) {
+	return b.reserveFor(now, key, KeylessCooldown)
+}
+
+func (b *CooldownBook) reserveFor(now time.Time, key CooldownKey, window time.Duration) (CooldownReservation, bool) {
 	if b == nil {
 		return CooldownReservation{}, true
 	}
@@ -117,12 +121,12 @@ func (b *CooldownBook) Reserve(now time.Time, key CooldownKey) (CooldownReservat
 	}
 	b.lastNow = now
 	if current := b.at[key]; current != nil {
-		if now.Sub(current.at) < KeylessCooldown {
+		if now.Sub(current.at) < window {
 			return CooldownReservation{}, false
 		}
 		b.removeLocked(current)
 	}
-	for len(b.queue) > 0 && now.Sub(b.queue[0].at) >= KeylessCooldown {
+	for len(b.queue) > 0 && now.Sub(b.queue[0].at) >= window {
 		b.removeLocked(b.queue[0])
 	}
 	if len(b.at) >= MaxCooldownEntries {

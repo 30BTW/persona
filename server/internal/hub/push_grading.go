@@ -145,6 +145,7 @@ func sentRows(in []pushSent) []db.PushSent {
 
 // pushPolicy says how urgent one alert push is and what it belongs to. The zero value is P1 with no related key.
 type pushPolicy struct {
+	cardLog        pushapp.CardLog
 	kind           string
 	level          string
 	relatedKey     string

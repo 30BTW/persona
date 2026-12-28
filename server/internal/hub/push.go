@@ -150,6 +150,7 @@ type Pusher struct {
 	maintenanceDeferred bool
 	regEpochs           pushapp.EpochFence
 	pendingForgets      pushapp.PendingForgets[Device]
+	cardWrites          *pushapp.CardWriter
 }
 
 func (p *Pusher) writeGate() pushapp.WriteGate {

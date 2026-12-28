@@ -1239,7 +1239,7 @@ func (h *Hub) deliverPushFrom(from string, n assistantwire.Notification) (out *p
 		}
 		ix, ok := h.pendingInteraction(n.Interaction.ID)
 		if !ok || cmp.Or(ix.Manager, assistantwire.AssistantID) != from ||
-			ix.Kind == proto.IxScreen && !n.Interaction.CreatedAt.IsZero() && !ix.CreatedAt.Equal(n.Interaction.CreatedAt) {
+			!n.Interaction.CreatedAt.IsZero() && !ix.CreatedAt.Equal(n.Interaction.CreatedAt) {
 			return nil, errNoPendingCard()
 		}
 		o := h.notifyInteractionFor(from, n.ID, ix, n.Subtitle, n.LinkCovered, n.Level, n.RelatedKey, n.Depth, n.Track, n.GateClass)
@@ -1254,9 +1254,12 @@ func (h *Hub) deliverPushFrom(from string, n assistantwire.Notification) (out *p
 	case assistantwire.NotifyPush: // one with an id shows once, sent again however late (a day recap's push)
 		wants := pushWants{}
 		if n.ForCard { // in the place of a card's own push, which the devices' settings for cards take, and nothing once it is over
-			if ix, pending := h.pendingInteraction(n.CardID); !pending || cmp.Or(ix.Manager, assistantwire.AssistantID) != from {
+			ix, pending := h.pendingInteraction(n.CardID)
+			if !pending || cmp.Or(ix.Manager, assistantwire.AssistantID) != from ||
+				!n.CardCreatedAt.IsZero() && !ix.CreatedAt.Equal(n.CardCreatedAt) {
 				return nil, errNoPendingCard()
 			}
+			n.CardCreatedAt = ix.CreatedAt
 			wants.Kind = "input"
 		}
 		if n.SessionID != "" && h.mutedPushRef(from, n.DeviceID, n.SessionID) {
@@ -1286,7 +1289,7 @@ func (h *Hub) deliverPushFrom(from string, n assistantwire.Notification) (out *p
 			allowed := err == nil && out != nil && out.held == "" && out.dropped == ""
 			h.push.settleTodoPush(todoReservation, allowed)
 		}()
-		policy := pushPolicy{kind: assistantwire.NotifyPush, level: levelFor(n.Kind, n.Level), relatedKey: n.RelatedKey, notificationID: n.ID, todoID: pushburst.RelatedTodoID(n.RelatedKey, !n.Asked),
+		policy := pushPolicy{cardLog: h.cardLog(from, n.CardOccurrence()), kind: assistantwire.NotifyPush, level: levelFor(n.Kind, n.Level), relatedKey: n.RelatedKey, notificationID: n.ID, todoID: pushburst.RelatedTodoID(n.RelatedKey, !n.Asked),
 			depth: n.Depth, track: n.Track, cardID: n.CardID, derivedLevel: n.Level == "", asked: n.Asked, mainConv: h.isMainForManager(from, n.DeviceID, n.SessionID), gateClass: n.GateClass,
 			scheduledBriefing: from == assistantwire.AssistantID && n.Asked && n.ScheduledBriefing && h.push.pushGradingOn(),
 			unverifiedP0:      n.UnverifiedP0}

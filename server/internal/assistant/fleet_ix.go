@@ -492,7 +492,7 @@ func (s *Service) pushQuietPlan(ix proto.Interaction) bool {
 	_, hushed := s.cardBurstTracker().ShouldSuppressNotification(ix.ID)
 	if _, waits := s.pendingUnroutedIx(ix.ID); ok && waits && !hushed && !s.muted(ix.MachineID, ix.SessionID) {
 		machine, main := s.mainChat(ctx)
-		s.push(withCard(ctx, cardAgentCardsToOwner), Notification{CardID: ix.ID, ForCard: true, DeviceID: machine, SessionID: main, Subtitle: s.machineName(ix.MachineID), Title: title, Body: body})
+		s.push(withCard(ctx, cardAgentCardsToOwner), Notification{CardID: ix.ID, ForCard: true, CardCreatedAt: ix.CreatedAt, DeviceID: machine, SessionID: main, Subtitle: s.machineName(ix.MachineID), Title: title, Body: body})
 	}
 	return ok
 }

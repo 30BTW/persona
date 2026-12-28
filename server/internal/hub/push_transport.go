@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apns"
 	"github.com/nwverse/persona/server/internal/db"
+	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
 	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/pushcrypto"
 	"github.com/nwverse/persona/server/internal/relayproto"
@@ -25,34 +26,26 @@ import (
 // other answers (400, 403, 410…) stand. As for the relay (#2150): one blip used to lose the push (#3989). The same
 // apns-collapse-id makes a push that did land twice show once. Callers run it in their own goroutine.
 func (p *Pusher) sendDirect(d Device, r apns.Request) (apns.Result, error) {
-	return p.sendDirectWithRetry(d, r, p.retryWaits, 0)
+	return p.sendDirectWithRetry(d, r, p.retryWaits, 0, pushapp.CardLog{})
 }
 
-func (p *Pusher) sendDirectWithRetry(d Device, r apns.Request, waits []time.Duration, budget time.Duration) (apns.Result, error) {
+func (p *Pusher) sendDirectWithRetry(d Device, r apns.Request, waits []time.Duration, budget time.Duration, log pushapp.CardLog) (apns.Result, error) {
 	p.sendMu.RLock()
 	defer p.sendMu.RUnlock()
 	if !p.currentPushTarget(d) {
+		log.Record("apns", "failed", "registration_changed")
 		return apns.Result{}, errRegistrationChanged
 	}
-	started := p.now()
-	res, err := p.direct.Send(context.Background(), r)
-	tries := 1
-	for _, wait := range waits {
-		if (err == nil && !directRetryable(res.Status)) || errors.Is(err, apns.ErrInvalidDeviceToken) {
-			break
-		}
-		if budget > 0 {
-			elapsed := p.now().Sub(started)
-			if elapsed >= budget || elapsed+wait > budget {
-				break
-			}
-		}
-		p.sleepFor(wait)
-		if !p.currentPushTarget(d) {
-			return apns.Result{}, errRegistrationChanged
-		}
+	var res apns.Result
+	var err error
+	tries, changed := pushapp.Retry(waits, budget, p.now(), p.now, p.sleepFor, func() bool { return p.currentPushTarget(d) }, func() bool {
 		res, err = p.direct.Send(context.Background(), r)
-		tries++
+		log.Response("apns", res.Status)
+		return (err != nil || directRetryable(res.Status)) && !errors.Is(err, apns.ErrInvalidDeviceToken)
+	})
+	if changed {
+		log.Record("apns", "failed", "registration_changed")
+		return apns.Result{}, errRegistrationChanged
 	}
 	switch {
 	case err != nil:
@@ -103,9 +96,14 @@ func (p *Pusher) postRelay(d Device, req relayproto.PushRequest) (res relayResul
 }
 
 func (p *Pusher) postRelayWithRetry(d Device, req relayproto.PushRequest, waits []time.Duration, budget time.Duration) (res relayResult, err error) {
+	return p.postRelayLogged(d, req, waits, budget, pushapp.CardLog{})
+}
+
+func (p *Pusher) postRelayLogged(d Device, req relayproto.PushRequest, waits []time.Duration, budget time.Duration, log pushapp.CardLog) (res relayResult, err error) {
 	p.sendMu.RLock()
 	defer p.sendMu.RUnlock()
 	if !p.currentPushTarget(d) {
+		log.Record("relay", "failed", "registration_changed")
 		return res, errRegistrationChanged
 	}
 	defer func() {
@@ -114,7 +112,7 @@ func (p *Pusher) postRelayWithRetry(d Device, req relayproto.PushRequest, waits 
 		}
 	}()
 	started := p.now()
-	res, status, err := p.postRelayRetryingWith(d, req, waits, budget, started)
+	res, status, err := p.postRelayRetryingWith(d, req, waits, budget, started, log)
 	if status != http.StatusUnauthorized {
 		return res, err
 	}
@@ -124,7 +122,7 @@ func (p *Pusher) postRelayWithRetry(d Device, req relayproto.PushRequest, waits 
 	} else if rerr != nil {
 		return res, fmt.Errorf("%w; renewing the grant: %v", err, rerr)
 	}
-	res, _, err = p.postRelayRetryingWith(d, req, waits, budget, started)
+	res, _, err = p.postRelayRetryingWith(d, req, waits, budget, started, log)
 	return res, err
 }
 
@@ -132,28 +130,24 @@ func (p *Pusher) postRelayWithRetry(d Device, req relayproto.PushRequest, waits 
 // (relayRetryable). Its callers each run in their own goroutine, so the waits hold up nothing else; a Live Activity
 // update that lands late is harmless, as its aps.timestamp makes iOS drop it behind a newer one.
 func (p *Pusher) postRelayRetrying(d Device, req relayproto.PushRequest) (relayResult, int, error) {
-	return p.postRelayRetryingWith(d, req, p.retryWaits, 0, p.now())
+	return p.postRelayRetryingWith(d, req, p.retryWaits, 0, p.now(), pushapp.CardLog{})
 }
 
-func (p *Pusher) postRelayRetryingWith(d Device, req relayproto.PushRequest, waits []time.Duration, budget time.Duration, started time.Time) (relayResult, int, error) {
-	res, status, err := p.postRelayOnce(d, req)
-	tries, first := 1, err
-	for _, wait := range waits {
-		if err == nil || !relayRetryable(status) {
-			break
-		}
-		if budget > 0 {
-			elapsed := p.now().Sub(started)
-			if elapsed >= budget || elapsed+wait > budget {
-				break
-			}
-		}
-		p.sleepFor(wait)
-		if !p.currentPushTarget(d) {
-			return relayResult{}, -1, errRegistrationChanged
-		}
+func (p *Pusher) postRelayRetryingWith(d Device, req relayproto.PushRequest, waits []time.Duration, budget time.Duration, started time.Time, log pushapp.CardLog) (relayResult, int, error) {
+	var res relayResult
+	var status int
+	var err, first error
+	tries, changed := pushapp.Retry(waits, budget, started, p.now, p.sleepFor, func() bool { return p.currentPushTarget(d) }, func() bool {
 		res, status, err = p.postRelayOnce(d, req)
-		tries++
+		log.Response("relay", status)
+		if first == nil {
+			first = err
+		}
+		return err != nil && relayRetryable(status)
+	})
+	if changed {
+		log.Record("relay", "failed", "registration_changed")
+		return relayResult{}, -1, errRegistrationChanged
 	}
 	switch {
 	case tries == 1:

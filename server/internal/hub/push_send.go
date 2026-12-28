@@ -154,7 +154,14 @@ func (p *Pusher) sendFromPolicyTracked(manager string, policy pushPolicy, build 
 		pushID = p.recordSent(policy, level, now)
 		effectiveLevel = level
 	}
-	meta := pushTrackMeta{
+	meta := policy.tracking(manager, pushID, effectiveLevel, waitLive, onZero)
+	selected, reachable, tracker = p.sendFromToTracked(manager, meta, build, collapseID, wants, rule, only, sent)
+	return selected, reachable, "", tracker, burstRes
+}
+
+func (policy pushPolicy) tracking(manager, pushID, effectiveLevel string, waitLive bool, onZero func(string, assistantwire.PushDeliveryFailed)) pushTrackMeta {
+	return pushTrackMeta{
+		cardLog:        policy.cardLog,
 		pushID:         pushID,
 		notificationID: policy.notificationID,
 		manager:        manager,
@@ -165,8 +172,6 @@ func (p *Pusher) sendFromPolicyTracked(manager string, policy pushPolicy, build 
 		waitLive:       waitLive,
 		onZeroAccepted: onZero,
 	}
-	selected, reachable, tracker = p.sendFromToTracked(manager, meta, build, collapseID, wants, rule, only, sent)
-	return selected, reachable, "", tracker, burstRes
 }
 
 // sendFromTo is sendFrom to the devices only takes (nil: every device), before their settings decide.
@@ -405,6 +410,7 @@ func (p *Pusher) sendBuiltWithTracked(meta pushTrackMeta, build localized, colla
 		key := variant{lang, hush != nil && hush(d)}
 		b, ok := byLang[key]
 		if ok && b.payload == nil {
+			meta.cardLog.Record("device", "failed", "prepare_failed")
 			tracker.record(pushRefused, errors.New("no payload for language"))
 			continue // nothing in its language: logged once below
 		}
@@ -414,6 +420,7 @@ func (p *Pusher) sendBuiltWithTracked(meta pushTrackMeta, build localized, colla
 				// build had nothing in this language: its devices get no push, and the hub_id below is not written to a nil map
 				p.logf("push: no %s payload in %s: its devices get none", pushType, lang)
 				byLang[key] = b
+				meta.cardLog.Record("device", "failed", "prepare_failed")
 				tracker.record(pushRefused, errors.New("no payload for language"))
 				continue
 			}
@@ -435,6 +442,7 @@ func (p *Pusher) sendBuiltWithTracked(meta pushTrackMeta, build localized, colla
 				p.logf("relay %s: seal: %v", d.Name, err) // never falls back to sending it in the clear
 				sealErr := fmt.Errorf("seal: %w", err)
 				p.pushed(d, sealErr)
+				meta.cardLog.Record("device", "failed", "prepare_failed")
 				tracker.record(pushRefused, sealErr)
 				continue
 			}
@@ -443,7 +451,7 @@ func (p *Pusher) sendBuiltWithTracked(meta pushTrackMeta, build localized, colla
 			go func(d Device) {
 				defer p.sends.Done()
 				started := time.Now()
-				res, err := p.postRelayWithRetry(d, relayproto.PushRequest{Type: pushType, Priority: priority, CollapseID: relayCollapseID(collapseID), Sealed: sealed}, retryWaits, retryBudget)
+				res, err := p.postRelayLogged(d, relayproto.PushRequest{Type: pushType, Priority: priority, CollapseID: relayCollapseID(collapseID), Sealed: sealed}, retryWaits, retryBudget, meta.cardLog)
 				p.noteRelayResult(d, nil, event, err, res.gone, int64(len(body)), time.Since(started))
 				switch {
 				case err != nil:
@@ -465,6 +473,7 @@ func (p *Pusher) sendBuiltWithTracked(meta pushTrackMeta, build localized, colla
 			if err != nil {
 				p.logf("apns %s: %v", d.Name, err) // never falls back to sending it in the clear
 				p.pushed(d, err)
+				meta.cardLog.Record("device", "failed", "prepare_failed")
 				tracker.record(pushRefused, err)
 				continue
 			}
@@ -482,6 +491,7 @@ func (p *Pusher) sendBuiltWithTracked(meta pushTrackMeta, build localized, colla
 			}
 			if b.unfit != nil {
 				p.pushed(d, b.unfit)
+				meta.cardLog.Record("device", "failed", "prepare_failed")
 				tracker.record(pushRefused, b.unfit)
 				continue
 			}
@@ -493,7 +503,7 @@ func (p *Pusher) sendBuiltWithTracked(meta pushTrackMeta, build localized, colla
 			defer p.sends.Done()
 			sent := time.Now()
 			res, err := p.sendDirectWithRetry(d, apns.Request{Token: d.APNSToken, Env: d.APNSEnv, Topic: d.Topic,
-				PushType: pushType, Priority: priority, CollapseID: directCollapse, Body: body}, retryWaits, retryBudget)
+				PushType: pushType, Priority: priority, CollapseID: directCollapse, Body: body}, retryWaits, retryBudget, meta.cardLog)
 			p.noteDirectResult(d, nil, event, err, res.Status, int64(len(body)), time.Since(sent))
 			if err != nil {
 				p.logf("apns %s: %v", d.Name, err)

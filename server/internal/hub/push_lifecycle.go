@@ -94,6 +94,7 @@ func (p *Pusher) resumeWrites() {
 			}
 		}()
 	}
+	p.cardWrites.Resume()
 	p.webPusher().ResumeWrites()
 }
 

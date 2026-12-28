@@ -4,12 +4,11 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"maps"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
 	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -100,13 +99,13 @@ func (h *Hub) notifyAcrossTransports(owner, kind string, build localized, policy
 	}
 	fn, quiet := wants.fn(), wants.quiet()
 	selected, reachable, held, tracker, burstRes := h.push.sendFromPolicyTracked(owner, policy, build, collapse, fn, quiet, nil, sent, true, h.pushZeroAccepted)
-	return h.finishNotify(owner, kind, build, fn, quiet, selected, reachable, held, tracker, burstRes)
+	return h.finishNotify(owner, kind, build, fn, quiet, selected, reachable, held, tracker, burstRes, policy.cardLog)
 }
 
-func (h *Hub) finishNotify(owner, kind string, build localized, fn func(NotifyPrefs) bool, quiet quietRule, selected, reachable int, held string, tracker *pushDeliveryTracker, burstRes pushburst.Reservation, features ...string) pushOutcome {
+func (h *Hub) finishNotify(owner, kind string, build localized, fn func(NotifyPrefs) bool, quiet quietRule, selected, reachable int, held string, tracker *pushDeliveryTracker, burstRes pushburst.Reservation, log pushapp.CardLog, features ...string) pushOutcome {
 	var ws wsReach
 	if held == "" {
-		ws = h.notifyWSFrom(owner, kind, build, fn, quiet, features...)
+		ws = h.notifyWSLogged(owner, kind, build, fn, quiet, log, features...)
 		h.push.settleDelivery(tracker, burstRes, ws.liveDelivered, selected+ws.selected > 0)
 	}
 	return pushOutcome{devices: selected + ws.selected, reachable: reachable + ws.reachable, kept: ws.kept, held: held}
@@ -201,6 +200,15 @@ func (h *Hub) notifyInteractionFor(owner, notificationID string, ix proto.Intera
 	} else {
 		fn = alertWanted(fn, linkCovered && h.linkDesktopOnline(owner))
 	}
+	if h.push != nil {
+		settle, ring := h.push.burst.ReserveSecret(h.push.now(), owner, ix, level)
+		if !ring {
+			return pushOutcome{held: "secret_batch"}
+		}
+		if settle != nil {
+			defer func() { settle(out.devices > 0) }()
+		}
+	}
 	var claim pushburst.ScreenReservation
 	if h.push != nil && pushburst.SynthesizedScreen(ix) {
 		var ring bool
@@ -210,42 +218,26 @@ func (h *Hub) notifyInteractionFor(owner, notificationID string, ix proto.Intera
 			return ring && ok && current.CreatedAt.Equal(ix.CreatedAt)
 		}
 	}
-	policy := pushPolicy{kind: assistantwire.NotifyInput, level: level, relatedKey: key, notificationID: notificationID, title: summary, depth: depth, track: track, gateClass: gateClass}
+	policy := pushPolicy{cardLog: h.cardLog(owner, assistantwire.InteractionOccurrence(ix.ID, ix.CreatedAt)), kind: assistantwire.NotifyInput, level: level, relatedKey: key, notificationID: notificationID, title: summary, depth: depth, track: track, gateClass: gateClass}
 	selected, reachable, held, tracker, burstRes := h.push.sendCardTracked(owner, policy, build, ix.ID, fn, quiet, only, true, h.pushZeroAccepted)
 	claim.Settle(selected > 0)
-	return h.finishNotify(owner, "interaction", build, fn, quiet, selected, reachable, held, tracker, burstRes, features...)
+	return h.finishNotify(owner, "interaction", build, fn, quiet, selected, reachable, held, tracker, burstRes, policy.cardLog, features...)
 }
 
 // notifyWSFrom applies per-device preferences to sockets, offline rings and Web Push.
 func (h *Hub) notifyWSFrom(manager, kind string, build localized, wants func(NotifyPrefs) bool, rule quietRule, required ...string) wsReach {
-	msgs := map[i18n.Lang]map[string]any{}
-	msgIn := func(l i18n.Lang) map[string]any {
-		if m, ok := msgs[l]; ok {
-			return m
-		}
-		m := notifyMessage(kind, build(l))
-		msgs[l] = m
-		return m
+	return h.notifyWSLogged(manager, kind, build, wants, rule, pushapp.CardLog{}, required...)
+}
+
+func (h *Hub) cardLog(owner, key string) pushapp.CardLog {
+	if h.push == nil {
+		return pushapp.CardLog{}
 	}
-	type form struct {
-		lang  i18n.Lang
-		quiet bool
-	}
-	encoded := map[form][]byte{}
-	msgFor := func(l i18n.Lang, quiet bool) []byte {
-		key := form{l, quiet}
-		if b, ok := encoded[key]; ok {
-			return b
-		}
-		msg := msgIn(l)
-		if quiet {
-			msg = maps.Clone(msg)
-			msg["quiet"] = true
-		}
-		b, _ := json.Marshal(msg)
-		encoded[key] = b
-		return b
-	}
+	return h.push.cardWrites.Log(owner, key)
+}
+
+func (h *Hub) notifyWSLogged(manager, kind string, build localized, wants func(NotifyPrefs) bool, rule quietRule, log pushapp.CardLog, required ...string) wsReach {
+	msgIn, msgFor := pushburst.Messages(kind, build)
 	// Read desktop state before acquiring the socket registry lock.
 	wants = alertWanted(wants, h.desktopOnline())
 	// Read before h.mu as well: the user's time zone asks the assistant's profile.
@@ -266,6 +258,8 @@ func (h *Hub) notifyWSFrom(manager, kind string, build localized, wants func(Not
 		return !(quiet && rule == quietSkip), quiet || hushAll
 	}
 	var reach wsReach
+	socket := log.Sockets()
+	defer socket.Save()
 	web := h.push.webPusher()
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -298,7 +292,7 @@ func (h *Hub) notifyWSFrom(manager, kind string, build localized, wants func(Not
 			if c.has(proto.FeatureNotifyReplay) {
 				b = event.frame(b)
 			}
-			if c.queue(b) {
+			if socket.Queued(c.queue(b)) {
 				live[c.device] = true
 			}
 		}
@@ -323,6 +317,7 @@ func (h *Hub) notifyWSFrom(manager, kind string, build localized, wants func(Not
 		ring.add(event)
 		if !live[device] {
 			reach.kept++
+			socket.Buffered()
 		}
 	}
 	browsers := web.List()
@@ -346,7 +341,7 @@ func (h *Hub) notifyWSFrom(manager, kind string, build localized, wants func(Not
 			h.logf("web push %s: %v", cmp.Or(s.Browser, s.Device), err)
 			continue
 		}
-		if !web.DispatchCurrent(s, plain, webpush.Message{TTL: webPushTTL, Urgency: webPushUrgency(kind), Topic: webpush.TopicFor(webPushTag(msg))}) {
+		if !web.DispatchCard(log, s, plain, webpush.Message{TTL: webPushTTL, Urgency: webPushUrgency(kind), Topic: webpush.TopicFor(webPushTag(msg))}) {
 			continue
 		}
 		reach.selected++
@@ -370,24 +365,8 @@ func (h *Hub) notifyWSForCredentials(kind string, build localized, allowed map[s
 	if len(allowed) == 0 {
 		return wsReach{}
 	}
-	msgs := map[i18n.Lang]map[string]any{}
-	msgIn := func(l i18n.Lang) map[string]any {
-		if m, ok := msgs[l]; ok {
-			return m
-		}
-		m := notifyMessage(kind, build(l))
-		msgs[l] = m
-		return m
-	}
-	encoded := map[i18n.Lang][]byte{}
-	msgFor := func(l i18n.Lang) []byte {
-		if b, ok := encoded[l]; ok {
-			return b
-		}
-		b, _ := json.Marshal(msgIn(l))
-		encoded[l] = b
-		return b
-	}
+	msgIn, encode := pushburst.Messages(kind, build)
+	msgFor := func(l i18n.Lang) []byte { return encode(l, false) }
 	var reach wsReach
 	web := h.push.webPusher()
 	h.mu.Lock()

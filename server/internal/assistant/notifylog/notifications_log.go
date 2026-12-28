@@ -285,6 +285,7 @@ func (c *Component) Routes() { c.RoutesOn(c.host) }
 // RoutesOn registers the notification routes through r. Production supplies the kernel-backed route port; component
 // tests keep using their Host.
 func (c *Component) RoutesOn(r platform.Routes) {
+	r.Handle(assistantwire.CardMetadataRoute, c.cardMetadata)
 	r.Handle("GET /api/v1/assistant/notifications", c.listNotifications)
 	r.Handle("POST /api/v1/assistant/notifications/{id}/ack", c.ackNotification)
 	r.Handle(assistantwire.RouteAssistantNotificationsSeen, c.markBackgroundSeen)
