@@ -482,7 +482,7 @@ func (n *Node) agyHasRawPaneAttribution(conversation string) bool {
 			return true
 		}
 	}
-	for _, agents := range n.hostAgents {
+	for _, agents := range n.hostBook.AllAgents() {
 		for _, a := range agents {
 			if a.PaneID != "" && n.agyHerdrReportedLocked(a) == conversation {
 				return true

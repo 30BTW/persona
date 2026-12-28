@@ -213,19 +213,19 @@ func (n *Node) finishedOrcaScreen(ctx context.Context, h *orcaHost, id, pane str
 // hostAnsweredSinceLocked reports whether pane's host produced a fresh snapshot at or after since. n.mu held.
 func (n *Node) hostAnsweredSinceLocked(pane string, since time.Time) bool {
 	kind := host.ParsePane(pane).Kind
-	l, ok := n.layouts[kind]
-	return ok && !l.at.Before(since)
+	l, ok := n.hostBook.LayoutOf(kind)
+	return ok && !l.At().Before(since)
 }
 
 // inFreshLayout: pane is in the snapshot its host gave at or after since; true when that host has not answered since
 // (nothing is known about it then). n.mu held.
 func (n *Node) inFreshLayout(pane string, since time.Time) bool {
 	kind := host.ParsePane(pane).Kind
-	l, ok := n.layouts[kind]
-	if !ok || l.at.Before(since) {
+	l, ok := n.hostBook.LayoutOf(kind)
+	if !ok || l.At().Before(since) {
 		return true
 	}
-	for _, p := range l.panes {
+	for p := range l.Panes() {
 		if p.PaneID == pane {
 			return true
 		}
@@ -252,14 +252,14 @@ func (n *Node) finishedPanes(since time.Time, only string, herdrMarks map[string
 		default:
 			continue // other engines keep their terminals as before
 		}
-		l, ok := n.layouts[h.Kind()]
-		if !ok || l.at.Before(since) {
+		l, ok := n.hostBook.LayoutOf(h.Kind())
+		if !ok || l.At().Before(since) {
 			continue // this host did not answer this round
 		}
 		_, marks := h.(host.MetadataReporter)
 		agentDone := map[string]finishedPane{} // pane -> a finished Agent terminal
 		var roots []host.Agent
-		for _, p := range l.panes {
+		for p := range l.Panes() {
 			if p.PaneID == "" {
 				continue
 			}
@@ -269,7 +269,7 @@ func (n *Node) finishedPanes(since time.Time, only string, herdrMarks map[string
 				roots = append(roots, p)
 			}
 		}
-		for _, p := range l.panes {
+		for p := range l.Panes() {
 			if c, ok := agentDone[p.PaneID]; ok && (only == "" || p.PaneID == only) {
 				out = append(out, c)
 			}
@@ -279,7 +279,7 @@ func (n *Node) finishedPanes(since time.Time, only string, herdrMarks map[string
 				continue
 			}
 			alone := true
-			for _, p := range l.panes {
+			for p := range l.Panes() {
 				if p.PaneID == "" || p.PaneID == r.PaneID || p.WorkspaceID != r.WorkspaceID {
 					continue
 				}

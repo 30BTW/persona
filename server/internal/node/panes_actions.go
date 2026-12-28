@@ -32,8 +32,8 @@ func (n *Node) listedPane(ctx context.Context, pane string) (host.Agent, error) 
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for _, l := range n.layouts {
-		for _, p := range l.panes {
+	for _, l := range n.hostBook.Layouts() {
+		for p := range l.Panes() {
 			if p.PaneID == pane {
 				return p, nil
 			}
@@ -70,7 +70,10 @@ func (n *Node) listedTab(ctx context.Context, h host.Host, tab string) error {
 	has := func() bool {
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		_, ok := n.layouts[h.Kind()].slots[tab]
+		l, ok := n.hostBook.LayoutOf(h.Kind())
+		if ok {
+			_, ok = l.Slot(tab)
+		}
 		return ok
 	}
 	if tab == "" {

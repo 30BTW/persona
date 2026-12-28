@@ -321,7 +321,7 @@ func TestAgyCompanionStopRawOnlySecondClaimantStaysHard(t *testing.T) {
 	n := &Node{}
 	n.mu.Lock()
 	n.agents = map[string]host.Agent{agyTestRow: claim(agyTestPane)}
-	n.hostAgents = map[string][]host.Agent{"herdr": {claim("w2:p2")}}
+	n.hostBook.AcceptAnswer("herdr", 1, []host.Agent{claim("w2:p2")}, nil)
 	n.mu.Unlock()
 
 	if rowID, got := n.agyCompanionStopAttribution(agyTestID); !got.ambiguous || rowID != "" {

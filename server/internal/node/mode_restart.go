@@ -398,8 +398,8 @@ func (n *Node) paneFromMetadata(id string) string {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for _, layout := range n.layouts {
-		for _, p := range layout.panes {
+	for _, layout := range n.hostBook.Layouts() {
+		for p := range layout.Panes() {
 			if p.PaneID != "" && (p.SessionID() == id || p.Tokens[personaTabToken] == id || n.panes.Session(p.PaneID) == id) {
 				return p.PaneID
 			}
@@ -412,8 +412,8 @@ func (n *Node) paneFromMetadata(id string) string {
 	}
 	if n.state != nil {
 		if st, ok := n.state.get(id); ok && st.Pane != "" {
-			for _, layout := range n.layouts {
-				for _, p := range layout.panes {
+			for _, layout := range n.hostBook.Layouts() {
+				for p := range layout.Panes() {
 					if p.PaneID == st.Pane {
 						return st.Pane
 					}

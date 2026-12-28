@@ -104,7 +104,7 @@ func TestOrcaSendTypesIntoTheDrivenPane(t *testing.T) {
 	// and the pane variable still name this terminal.
 	n.mu.Lock()
 	n.agents = map[string]host.Agent{}
-	n.hostAgents = nil
+	n.hostBook.AcceptAnswer(host.Orca, 1, nil, nil)
 	n.processSessions = nil
 	n.panes.Bind(n.paneGrantsLocked(), pane, sidB)
 	n.panePIDs[pane] = panePID{pid: 0, checked: time.Now()}

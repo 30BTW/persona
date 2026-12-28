@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -91,9 +92,12 @@ func TestPanesListRefreshesAStaleLayout(t *testing.T) {
 		t.Errorf("snapshots = %v", got)
 	}
 	n.mu.Lock()
-	l := n.layouts[host.Herdr]
-	l.at = time.Now().Add(-time.Minute)
-	n.layouts[host.Herdr] = l
+	l, _ := n.hostBook.LayoutOf(host.Herdr)
+	var agedPanes []host.Agent
+	for p := range l.Panes() {
+		agedPanes = append(agedPanes, p)
+	}
+	n.hostBook.AcceptLayout(host.Herdr, 0, panes.NewLayout(nil, nil, agedPanes, nil, time.Now().Add(-time.Minute)))
 	n.mu.Unlock()
 	f.handle("session.snapshot", func(map[string]any) any { return herdrFail{Code: "boom", Message: "herdr is gone"} })
 	f.handle("session.list", func(map[string]any) any { return herdrFail{Code: "boom", Message: "herdr is gone"} })
@@ -150,8 +154,8 @@ func TestPaneAddressReachesOnlyTheTerminal(t *testing.T) {
 func TestTerminalWatchStreamsAShellByPaneAddress(t *testing.T) {
 	streamingHerdr()
 	n := &Node{agents: map[string]host.Agent{}, state: newState(),
-		hosts:   herdrHosts(&herdr.Client{Bin: fakeObserveHerdr(t)}),
-		layouts: map[string]layout{host.Herdr: {panes: []host.Agent{{PaneID: "w1:p1"}}, at: time.Now()}}}
+		hosts: herdrHosts(&herdr.Client{Bin: fakeObserveHerdr(t)})}
+	n.hostBook.AcceptLayout(host.Herdr, 0, panes.NewLayout(nil, nil, []host.Agent{{PaneID: "w1:p1"}}, nil, time.Now()))
 	ctx := context.Background()
 	res, err := n.terminalWatch(ctx, "pane:w1:p1", nil)
 	if err != nil {

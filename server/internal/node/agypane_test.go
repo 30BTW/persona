@@ -726,7 +726,7 @@ func TestAgyPaneWatchConversationIsolation(t *testing.T) {
 	}
 	setSnapshot := func(pane host.Agent, others ...host.Agent) {
 		n.mu.Lock()
-		n.hostAgents = map[string][]host.Agent{host.Herdr: append([]host.Agent{pane}, others...)}
+		n.hostBook.AcceptAnswer(host.Herdr, 1, append([]host.Agent{pane}, others...), nil)
 		n.agents[agyTestRow] = pane
 		n.mu.Unlock()
 	}

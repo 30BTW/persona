@@ -161,7 +161,7 @@ func (a bgw9bPort) PanePID(pane string) int {
 func (a bgw9bPort) ClaudeAgentInRefs(refs []string) bool {
 	a.n.mu.Lock()
 	defer a.n.mu.Unlock()
-	for _, agents := range a.n.hostAgents {
+	for _, agents := range a.n.hostBook.AllAgents() {
 		for _, ag := range agents {
 			if ag.Agent == "claude" && slices.Contains(refs, ag.PaneID) {
 				return true
@@ -187,7 +187,7 @@ func (a bgw9bPort) PaneAgentMaps(id string) (current, otherSession, otherRuntime
 	current, otherSession, otherRuntime = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	a.n.mu.Lock()
 	defer a.n.mu.Unlock()
-	for _, agents := range a.n.hostAgents {
+	for _, agents := range a.n.hostBook.AllAgents() {
 		for _, ag := range agents {
 			if ag.PaneID == "" {
 				continue

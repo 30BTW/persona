@@ -126,8 +126,8 @@ func (n *Node) keptPane(id string) (p host.Agent, ok bool) {
 	for _, a := range n.agents {
 		inUse[a.PaneID] = true
 	}
-	for _, l := range n.layouts {
-		for _, q := range l.panes {
+	for _, l := range n.hostBook.Layouts() {
+		for q := range l.Panes() {
 			if q.PaneID != "" && n.personaTabLocked(q) == id && q.Agent == "" && !inUse[q.PaneID] {
 				return q, true
 			}
@@ -230,7 +230,8 @@ func (n *Node) closeFinished(ctx context.Context, only string, preview bool) (ma
 		inUse[a.PaneID] = true
 	}
 	for _, h := range n.hosts.All() {
-		for _, p := range n.layouts[h.Kind()].panes {
+		l, _ := n.hostBook.LayoutOf(h.Kind())
+		for p := range l.Panes() {
 			id := n.personaTabLocked(p)
 			if p.PaneID == "" || !validID(id) || p.Agent != "" || inUse[p.PaneID] || len(want) > 0 && !want[p.PaneID] {
 				continue

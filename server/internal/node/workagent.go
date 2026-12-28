@@ -688,7 +688,7 @@ func (n *Node) reportedWorkAgent(pane, kind string) (id string, ambiguous bool) 
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	raw := 0
-	for _, a := range n.hostAgents[host.ParsePane(pane).Kind] {
+	for a := range n.hostBook.Agents(host.ParsePane(pane).Kind) {
 		if a.PaneID == pane && a.Agent == kind {
 			raw++
 		}

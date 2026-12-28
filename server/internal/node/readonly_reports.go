@@ -56,8 +56,8 @@ func (n *Node) codexPublicForPane(pane, raw string) string {
 
 func (n *Node) readonlyPresenceLocked() readonlyreport.Presence {
 	waiting, starting := n.panes.Counts()
-	return readonlyreport.BuildPresenceWithWaiting(n.panes.Session, n.agents, n.panes.Starting, func(pane string) string { return n.panes.Wait(pane).ID() }, false).WithNodeReadiness(n.state != nil && n.state.isLoading(), n.stateReady, n.agentsCommitted,
-		waiting, starting, n.hostAgents, n.hosts)
+	return readonlyreport.BuildPresenceWithWaiting(n.panes.Session, n.agents, n.panes.Starting, func(pane string) string { return n.panes.Wait(pane).ID() }, false).WithNodeReadiness(n.state != nil && n.state.isLoading(), n.stateReady, n.hostBook.CommittedGen(),
+		waiting, starting, n.hostBook.AgentsMapClone(), n.hosts)
 }
 
 // codexSessionOf is the public ID of the session a Codex row runs. It locks the Codex registry and may look for files.

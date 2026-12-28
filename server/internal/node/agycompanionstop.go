@@ -154,7 +154,7 @@ func (n *Node) agyCompanionStopDeps() agy.CompanionStopDeps {
 					Cleared:       n.agyIsClearedLocked(a.PaneID, conv),
 				})
 			}
-			for _, agents := range n.hostAgents {
+			for _, agents := range n.hostBook.AllAgents() {
 				for _, a := range agents {
 					if a.PaneID == "" {
 						continue

@@ -226,7 +226,7 @@ func TestExplicitCloseAfterExitAlreadyGoneAndCloseFailure(t *testing.T) {
 	t.Run("legacy state without a terminal stays idempotent", func(t *testing.T) {
 		n, f, _ := closeAfterExitFixture(t)
 		n.state.put(sidA, sessionState{Launcher: "claude"})
-		n.layouts = nil
+		n.hostBook.RemoveHosts([]string{host.Herdr})
 		if _, err := request(t, n, "session.close", map[string]any{"session_id": sidA}); err != nil {
 			t.Fatal(err)
 		}

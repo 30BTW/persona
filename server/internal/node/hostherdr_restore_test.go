@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -257,10 +258,10 @@ func TestHerdrPaneEvictionPreservesMigratedBinding(t *testing.T) {
 	named := &herdrSessions{Sessions: map[string]*herdrSession{"build": build}}
 	n.hosts = host.NewRegistry(newTestHerdrHostNamed(nil, named))
 	n.agents[sidA] = moved
-	n.agentsGen = 1
+	n.hostBook.BeginMerge()
 	n.panes = boundPanes(map[string]string{old.PaneID: sidA, moved.PaneID: sidA})
-	n.hostAgents = map[string][]host.Agent{host.Herdr: previous.Agents}
-	n.layouts = map[string]layout{host.Herdr: {panes: previous.Panes, paneIndex: previous.PaneIndex}}
+	n.hostBook.AcceptAnswer(host.Herdr, 1, previous.Agents, nil)
+	n.hostBook.AcceptLayout(host.Herdr, 0, panes.NewLayout(nil, nil, previous.Panes, previous.PaneIndex, time.Time{}))
 
 	n.refreshFinishedHerdrPane(old.PaneID)
 	if a, ok := n.agent(sidA); !ok || a.PaneID != moved.PaneID || n.panes.Session(moved.PaneID) != sidA {

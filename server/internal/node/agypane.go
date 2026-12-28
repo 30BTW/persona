@@ -139,12 +139,12 @@ func (n *Node) agyPaneHasRawLocked(pane, conversation string) bool {
 	if n.agyReports[pane].conversation == conversation {
 		return true
 	}
-	for _, byPane := range n.hostAgyRaw {
-		if byPane[pane] == conversation {
+	for raw := range n.hostBook.AgyRawForPane(pane) {
+		if raw == conversation {
 			return true
 		}
 	}
-	for _, agents := range n.hostAgents {
+	for _, agents := range n.hostBook.AllAgents() {
 		for _, raw := range agents {
 			if raw.PaneID == pane && reportedAgyConversation(raw) == conversation {
 				return true
@@ -185,7 +185,7 @@ func (n *Node) rawAgyConversationLocked(id, pane string) string {
 		return ""
 	}
 	matches := 0
-	for _, agents := range n.hostAgents {
+	for _, agents := range n.hostBook.AllAgents() {
 		for _, raw := range agents {
 			reported := n.agyReportedLocked(raw)
 			if raw.PaneID == pane {
@@ -218,7 +218,7 @@ func (n *Node) rawAgyReportsLocked(id, pane string) (panebind.RawReports, bool) 
 		return panebind.RawReports{}, false
 	}
 	matches := 0
-	for _, agents := range n.hostAgents {
+	for _, agents := range n.hostBook.AllAgents() {
 		for _, raw := range agents {
 			if raw.PaneID == pane {
 				if raw.Agent != agyAgent ||
@@ -244,7 +244,7 @@ func (n *Node) rawAgyReportsLocked(id, pane string) (panebind.RawReports, bool) 
 }
 
 func (n *Node) agyConversationClaimedElsewhereLocked(pane, conversation string) bool {
-	for _, agents := range n.hostAgents {
+	for _, agents := range n.hostBook.AllAgents() {
 		for _, raw := range agents {
 			if raw.PaneID != pane && n.agyPaneClaimsLocked(raw, conversation) {
 				return true

@@ -132,9 +132,8 @@ func (n *Node) useBotmux(on, fallback bool) {
 	// agents as they were. A refresh still asking botmux drops its answer (refreshHosts), so they do not come back.
 	resolved := n.resolveCodexRows(nil)
 	n.mu.Lock()
-	n.engEpoch++
+	n.hostBook.RemoveBotmux()
 	n.outsideListGen.Add(1)
-	delete(n.hostAgents, host.Botmux)
 	n.onAgentsList = maps.Clone(n.onAgentsList) // as detachHostViews
 	for id, a := range n.agents {
 		if host.ParsePane(a.PaneID).Kind == host.Botmux {

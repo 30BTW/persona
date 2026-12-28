@@ -415,7 +415,8 @@ func (d resumeBuildDeps) PaneSession(pane string) string { return d.n.panes.Sess
 
 func (d resumeBuildDeps) LayoutTabTokens() map[string]string {
 	out := map[string]string{}
-	for _, p := range d.n.layouts[host.Herdr].panes {
+	l, _ := d.n.hostBook.LayoutOf(host.Herdr)
+	for p := range l.Panes() {
 		if tok := p.Tokens[personaTabToken]; tok != "" {
 			out[p.PaneID] = tok
 		}

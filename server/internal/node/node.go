@@ -226,13 +226,11 @@ type Node struct {
 	// workspaceStarts serializes concurrent exclusive task starts per normalized workspace directory (#21106).
 	workspaceStarts workspaceStartGuard
 
-	hosts    *host.Registry // the terminal hosts, by kind (hosts.go): the one of the machine's engine
-	eng      engineState    // which engine, and its change stream (engine.go)
-	owners   ownership      // which host owns a session seen live in two (ownership.go)
-	hstart   herdrStarter   // starting herdr's server when it is not running (herdrstart.go)
-	hinstall herdrInstaller // installing herdr when there is none (herdrinstall.go)
-	// engEpoch counts engine switches (n.mu): a refresh applies its result only when no switch happened meanwhile.
-	engEpoch       uint64
+	hosts          *host.Registry // the terminal hosts, by kind (hosts.go): the one of the machine's engine
+	eng            engineState    // which engine, and its change stream (engine.go)
+	owners         ownership      // which host owns a session seen live in two (ownership.go)
+	hstart         herdrStarter   // starting herdr's server when it is not running (herdrstart.go)
+	hinstall       herdrInstaller // installing herdr when there is none (herdrinstall.go)
 	peer           *rpc.Peer
 	logger         *log.Logger
 	toolVisibility toolVisibilityCache
@@ -297,7 +295,6 @@ type Node struct {
 	agyStarting     runtimeextras.AgyStartPanes   // panes with an in-flight Persona-started interactive agy launch (workagent.go)
 	agyBound        map[string]agyPaneBinding     // herdr pane -> last accepted non-subagent agy conversation (agypane.go)
 	agyCleared      map[string]map[string]bool    // pane -> previous conversations excluded after session.clear
-	hostAgyRaw      map[string]map[string]string  // host kind -> pane -> pre-enrichment host-reported agy conversation
 	agyRoots        agyRootsState                 // agy data directories besides the default (agyroots.go)
 	agyTitles       map[string]*agyTitleBook      // metadata path -> agy's own conversation titles, as last read (agytitle.go)
 	agyHerdrTitles  panebind.AgyHerdrTitleTracker // herdr pane -> last resolved title synced via agent.rename (agytitle.go)
@@ -315,8 +312,8 @@ type Node struct {
 	launches  map[string]claudeLaunch // herdr pane -> how Persona started its Claude, for herdr's restore (herdrresume.go)
 	resumes   resumeLocks             // one resume report at a time per herdr pane (herdrresume.go reportResume)
 	panes     panes.PaneBook          // which session runs in which pane; written only through its operations
+	hostBook  panes.HostBook          // host observations, layouts and the snapshot/engine/merge generations
 	idAlias   map[string]paneAlias    // fallback row id -> the session the pane turned out to run (pifamily.go)
-	layouts   map[string]layout       // host kind -> space / slot names from its last snapshot
 	processes assistant.Processes[*assistantProc]
 	// assistantState is the single handle for assistant-Chat fields that no root
 	// white-box test pins by a bare Node selector; see assistantState.
@@ -548,16 +545,6 @@ type Node struct {
 	streams *streams.Mux
 	preview previewlocal.Host
 
-	// hostAgents: each host's agents in its last answer (refreshHosts), kept for a host that does not answer.
-	// Per-host snapshot sequence numbers and agentsGen keep delayed older snapshots from overwriting newer live state (#2133).
-	// agentsGen numbers each merge of hostAgents as it is taken; agentsCommitted is the newest one written into agents. A
-	// merge gives way only to a newer one already written, never to one still running (#17826).
-	hostAgents      map[string][]host.Agent
-	hostSnapSeq     map[string]uint64
-	hostLayoutSeq   map[string]uint64
-	hostAgentsSeq   map[string]uint64
-	agentsGen       uint64
-	agentsCommitted uint64
 	// paneClaudes: when the outside-claude list first saw each claude whose environment names an engine pane, by pid
 	// (claudeInPane's grace while its engine has not reported it yet).
 	paneClaudes map[int]paneClaudeSeen

@@ -430,7 +430,7 @@ func TestReadonlyGrantsFollowTheHostsThatAnswer(t *testing.T) {
 		t.Fatal("the grant came back with its session")
 	}
 	n.hosts.Set(append(n.hosts.All(), newSetHost(host.Botmux))...)
-	n.hostAgents[host.Botmux] = nil
+	n.hostBook.AcceptAnswer(host.Botmux, 1, nil, nil)
 	off := bindReadonlyReport(t, n, "botmux:"+sidA, sidA)
 	if n.useBotmux(false, false); n.readonlyReports.Has(off) || !n.readonlyReports.Has(waits) {
 		t.Fatal("botmux off kept the grant of its pane, or ended one of a host that did not answer")

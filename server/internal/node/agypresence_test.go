@@ -78,10 +78,7 @@ func TestHerdrCoreAgyTerminal(t *testing.T) {
 	id := otherSession(a)
 	n.mu.Lock()
 	n.agents[id] = a
-	if n.hostAgents == nil {
-		n.hostAgents = map[string][]host.Agent{}
-	}
-	n.hostAgents[host.HerdrCore] = []host.Agent{a}
+	n.hostBook.AcceptAnswer(host.HerdrCore, 1, []host.Agent{a}, nil)
 	n.mu.Unlock()
 	if got := n.agyConversation(id, a.PaneID); got != agyTestID {
 		t.Fatalf("herdr-core pane conversation %q, want %q", got, agyTestID)

@@ -368,8 +368,8 @@ func (n *Node) workspaceTerminalIn(root string) bool {
 	root = realPath(root)
 	var paths []string
 	n.mu.Lock()
-	for _, layout := range n.layouts {
-		for _, pane := range layout.panes {
+	for _, layout := range n.hostBook.Layouts() {
+		for pane := range layout.Panes() {
 			if pane.PaneID != "" {
 				paths = append(paths, pane.Cwd, pane.ForegroundCwd)
 			}
