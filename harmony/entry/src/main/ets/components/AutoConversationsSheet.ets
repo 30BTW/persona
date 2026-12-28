@@ -52,12 +52,17 @@ export struct AutoConversationsSheet {
   private archiveUndoEntry: FilingUndo | undefined = undefined;
   private archiveUndoAction: (() => void) | undefined = undefined;
   private clockTimer: number = -1;
+  private mounted: boolean = false;
+  private scopeEpoch: number = 0;
 
   @Computed get isCompact(): boolean { return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth); }
 
   aboutToAppear(): void {
+    this.mounted = true;
+    this.scopeEpoch++;
     this.filter = this.initialFilter;
     this.actions.bind(this.model);
+    if (this.clockTimer !== -1) clearInterval(this.clockTimer);
     this.clockTimer = setInterval(() => { this.clock = Date.now(); }, 60000);
     if (this.history) {
       this.history.refresh(this.model, true).catch(() => undefined);
@@ -65,6 +70,9 @@ export struct AutoConversationsSheet {
   }
 
   aboutToDisappear(): void {
+    this.mounted = false;
+    this.scopeEpoch++;
+    this.busyKeys = [];
     if (this.clockTimer !== -1) {
       clearInterval(this.clockTimer);
       this.clockTimer = -1;
@@ -73,11 +81,13 @@ export struct AutoConversationsSheet {
     this.clearArchiveUndoToast();
   }
 
-  @Monitor('model', 'model.profile', 'model.connectionGeneration')
+  @Monitor('model', 'model.profile')
   onModelReset(): void {
+    this.scopeEpoch++;
     this.filter = 'all';
     this.busyKeys = [];
     this.clearArchiveUndoToast();
+    if (!this.mounted) return;
     this.actions.bind(this.model);
     if (this.history) {
       this.history.refresh(this.model, true).catch(() => undefined);
@@ -101,6 +111,7 @@ export struct AutoConversationsSheet {
 
   @Monitor('model.connected', 'model.conversations', 'model.sidebarConfig', 'model.features')
   onConversationsUpdated(): void {
+    if (!this.mounted) return;
     this.actions.bind(this.model);
     if (this.history) {
       this.history.refresh(this.model, true).catch(() => undefined);
@@ -198,9 +209,10 @@ export struct AutoConversationsSheet {
   }
 
   private async runChatAction(action: () => Promise<boolean>): Promise<void> {
-    const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope();
+    if (!this.mounted) return;
+    const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), epoch = this.scopeEpoch;
     const ok = await action();
-    if (owner !== this.model || !owner.owns(generation, scope)) return;
+    if (!this.mounted || epoch !== this.scopeEpoch || owner !== this.model || !owner.owns(generation, scope)) return;
     if (ok && this.actions.notice && !this.actions.failure) {
       Haptics.success();
       toastCenter.success(tr(this.actions.notice));
@@ -211,11 +223,12 @@ export struct AutoConversationsSheet {
   }
 
   private confirmArchiveRow(row: ResourceRow): void {
-    if (!this.canMutate(row) || this.isBusy(row)) return;
+    if (!this.mounted || !this.canMutate(row) || this.isBusy(row)) return;
     void this.archiveRow(row);
   }
 
   private async archiveRow(row: ResourceRow): Promise<void> {
+    if (!this.mounted) return;
     const owner = this.model;
     const sid = this.rowSessionId(row);
     if (!this.canMutate(row) || !sid) return;
@@ -228,20 +241,22 @@ export struct AutoConversationsSheet {
     }
     const generation = owner.connectionGeneration();
     const scope = owner.scope();
+    const epoch = this.scopeEpoch;
     this.busyKeys = this.busyKeys.concat([busyKey]);
     try {
       const undoEntry = await this.actions.archive(this.targetOf(row));
-      if (owner !== this.model || !owner.owns(generation, scope)) return;
+      if (!this.mounted || epoch !== this.scopeEpoch || owner !== this.model || !owner.owns(generation, scope)) return;
       if (this.actions.failure && this.actions.notice) {
         Haptics.error();
         toastCenter.error(this.actions.notice === 'from_hub' ? this.actions.detail : trError(this.actions.notice));
       } else if (undoEntry) {
         if (this.actions.undo !== undoEntry || this.actions.notice !== 'phone_chat_archived') return;
         Haptics.success();
+        this.clearArchiveUndoToast();
         const undoAction = (): void => {
-          if (owner !== this.model || !owner.owns(generation, scope)) return;
+          if (!this.mounted || epoch !== this.scopeEpoch || owner !== this.model || !owner.owns(generation, scope)) return;
           this.actions.undoEntry(undoEntry).then((outcome: UndoOutcome) => {
-            if (owner !== this.model || !owner.owns(generation, scope)) return;
+            if (!this.mounted || epoch !== this.scopeEpoch || owner !== this.model || !owner.owns(generation, scope)) return;
             if (!outcome.current) return;
             if (outcome.succeeded) {
               Haptics.success();
@@ -251,7 +266,7 @@ export struct AutoConversationsSheet {
               toastCenter.error(this.actions.notice === 'from_hub' ? this.actions.detail : trError(this.actions.notice));
             }
           }).catch(() => {
-            if (owner === this.model && owner.owns(generation, scope)) {
+            if (this.mounted && epoch === this.scopeEpoch && owner === this.model && owner.owns(generation, scope)) {
               Haptics.error();
               toastCenter.error(trError('failed'));
             }
@@ -265,7 +280,9 @@ export struct AutoConversationsSheet {
         toastCenter.success(tr('phone_chat_archived'));
       }
     } finally {
-      this.busyKeys = this.busyKeys.filter((entry: string) => entry !== busyKey);
+      if (this.mounted) {
+        this.busyKeys = this.busyKeys.filter((entry: string) => entry !== busyKey);
+      }
     }
   }
 
