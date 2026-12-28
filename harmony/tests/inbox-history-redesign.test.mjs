@@ -727,7 +727,8 @@ test('4-locale inbox_history_redesign.json parity, zero collisions/kana, and Ass
   const pageSrc = readEts('components/AssistantNotificationsPage.ets');
   assert.match(pageSrc, /bindMenu\(this\.kindMenu\)/);
   assert.match(pageSrc, /Search\(/);
-  assert.match(pageSrc, /ListItemGroup\(/);
+  assert.match(pageSrc, /LazyForEach\(this\.historyDataSource,/);
+  assert.match(pageSrc, /ArrayDataSource<NotificationVirtualEntry>/);
   assert.match(pageSrc, /routineRunGroupView/);
   assert.match(pageSrc, /detailsSheetBuilder/);
   assert.match(pageSrc, /CopyOptions\.LocalDevice/);
@@ -738,7 +739,7 @@ test('4-locale inbox_history_redesign.json parity, zero collisions/kana, and Ass
   assert.match(pageSrc, /notifications\.row\.stop_recording\./);
   assert.match(pageSrc, /@Monitor\('env\.foreground', 'visible'\)/);
   assert.match(pageSrc, /@Local private rawExpanded: boolean = true/);
-  assert.match(pageSrc, /dayGroupRenderKey/);
+  assert.match(pageSrc, /historyVirtualEntryKey/);
   assert.match(pageSrc, /runAccessibleText/);
   assert.match(pageSrc, /accessibilityLevel\('no'\)/);
   assert.doesNotMatch(pageSrc, /notif_filter_unhandled|notif_filter_handled|notif_mark_handled|notif_mark_unhandled|swipeAction/);

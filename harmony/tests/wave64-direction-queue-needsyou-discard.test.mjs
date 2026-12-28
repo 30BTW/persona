@@ -1078,7 +1078,7 @@ test('R3 regressions: fail-closed launch codes, 409 epoch validation, uncertaint
   const selects = [];
   const binds = [];
   let rowData = { active_worker_session_id: 'wA' };
-  const owner = { scope: () => 'hub:1', selected: { id: 'c1', kind: 'conversation', key: () => (owner.selected.id ? 'conv:' + owner.selected.id : ''), data: () => rowData } };
+  const owner = { scope: () => 'hub:1', selected: { id: 'c1', kind: 'conversation', key: () => (owner.selected.id ? 'conv:' + owner.selected.id : ''), data: () => rowData, readData: () => rowData } };
   Object.assign(fh, {
     activeOwner: () => owner,
     isTriFold: true,

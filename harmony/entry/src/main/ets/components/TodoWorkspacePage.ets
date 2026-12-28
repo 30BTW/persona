@@ -41,6 +41,7 @@ import { ClientModel } from '../models/ClientModel';
 import { toastCenter } from '../models/ToastCenter';
 import { TodoWorkspace, TodoWorkspaceAgent, TodoWorkspaceGroup, TodoWorkspaceItem, TodoWorkspaceSection,
   TodoWorkspaceSpace, TodoWorkspaceSpaceChoice, TodoCalendarBand, TodoCalendarDrop, type BatchDeleteResult, type TodoBatchTargetRef, type TodoCalendarDue, type TodoDeleteReceipt, type TodoDetachedOwner, todoCalendarDrop, todoDropDue, todoCalendarDays, todoDayKey, todoAgentStateLabel, todoMatchesDue, todoWorkspaceSource, TODO_DUE_FILTERS, TODO_LIST_ORDERS } from '../models/TodoWorkspace';
+import { ArrayDataSource } from '../models/ArrayDataSource';
 import { BoundRow, reconcileBoundRows } from '../models/RowBinding';
 import { TODO_HUB_SECTIONS, todoHubLabel } from '../models/TodoHubView';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -66,10 +67,16 @@ import { CALENDAR_BACK_EDGE_VP, TODO_CALENDAR_MODES, clampCalendarPinchScale, ev
 import {
   CalendarSystemEvent,
   TODO_CALENDAR_MONTH_STYLES,
-  calendarEventsForDay,
   calendarMonthDateRange,
+  dayStartMs,
   didCalendarLandingSnapChange
 } from '../core/TodoCalendarDayCard';
+import {
+  buildTodoCalendarAgendaIndex,
+  buildTodoCalendarEventsIndex,
+  TodoCalendarAgendaIndex,
+  TodoCalendarEventsIndex
+} from '../core/WorkspaceRenderCache';
 import { TodoCalendarDayCard } from './TodoCalendarDayCard';
 import { TodoCalendarYearView } from './TodoCalendarYearView';
 import { TodoKanbanBoard } from './TodoKanbanBoard';
@@ -106,11 +113,16 @@ class BoundTodoSection {
   readonly key: string;
   @Trace value: TodoWorkspaceSection;
   @Trace rows: BoundRow<TodoWorkspaceGroup>[] = [];
+  readonly rowsDataSource: ArrayDataSource<BoundRow<TodoWorkspaceGroup>> = new ArrayDataSource<BoundRow<TodoWorkspaceGroup>>();
 
   constructor(identity: string, key: string, value: TodoWorkspaceSection) {
     this.identity = identity;
     this.key = key;
     this.value = value;
+  }
+
+  syncDataSource(): void {
+    this.rowsDataSource.replaceAll(this.rows, (binding: BoundRow<TodoWorkspaceGroup>): string => binding.key);
   }
 }
 
@@ -366,7 +378,7 @@ export struct TodoWorkspacePage {
 
   private applySplitRouteForRow(): void {
     if (!this.row || !this.row.id || !this.coreTasksSwitcherEnabled()) return;
-    const rawData = this.row.data();
+    const rawData = this.row.readData();
     const itemType = Wire.text(rawData, 'item_type').trim();
     const loaded = itemType || this.row.kind === 'task' ? undefined : this.workspace.findLiveItem(this.row.id, this.row.manager);
     const hasAgent = Wire.rows(rawData, 'agents').length > 0;
@@ -657,6 +669,7 @@ export struct TodoWorkspacePage {
         binding.rows = reconcileBoundRows([], section.rows, (group: TodoWorkspaceGroup) => group.key,
           undefined, this.model, '', scope);
       }
+      binding.syncDataSource();
       next.push(binding);
     });
     this.sectionBindings = next;
@@ -1114,7 +1127,7 @@ export struct TodoWorkspacePage {
     const session = this.selectedSession();
     if (!session) return;
     const machine = this.workspace.machineName(session.machine);
-    const current = Wire.object(session.data(), 'todo');
+    const current = Wire.object(session.readData(), 'todo');
     const previous = Wire.text(current, 'title');
     const message = todo.title + '\n' + (session.title || tr('agent')) + ' · ' + machine +
       (previous ? '\n' + tr('todo_move_from') + ': ' + previous : '');
@@ -1336,7 +1349,7 @@ export struct TodoWorkspacePage {
   private leadMetadata(group: TodoWorkspaceGroup): string {
     const context = group.phone, lead = context.lead;
     if (!lead) return context.activeAgents ? (context.activeAgents === 1 ? tr('project_agent_count_one') : tr('project_agent_count').replace('{count}', String(context.activeAgents))) : '';
-    const data = lead.data(), model = Wire.text(data, 'model').trim().replace(/\[[^\]]*\]$/, '');
+    const data = lead.readData(), model = Wire.text(data, 'model').trim().replace(/\[[^\]]*\]$/, '');
     const bare = model.split('/').pop() || model;
     const effort = Wire.text(data, 'effort');
     const effortName = effort === 'xhigh' ? tr('phone_session_extra_high') :
@@ -1817,12 +1830,7 @@ export struct TodoWorkspacePage {
   }
 
   private todoSectionKey(section: BoundTodoSection): string {
-    const selectedInSection = this.batchSelection.active
-      ? section.rows.filter((b: BoundRow<TodoWorkspaceGroup>) => isBatchItemSelected(this.batchSelection, b.value.lead.id)).length
-      : 0;
-    const focusId = this.focusedTodoId();
-    const hasFocus = !!focusId && section.rows.some((b: BoundRow<TodoWorkspaceGroup>) => b.value.lead.id === focusId);
-    return section.key + ':' + (this.batchSelection.active ? 's' : 'n') + ':' + String(selectedInSection) + ':' + (hasFocus ? focusId : '0');
+    return section.key;
   }
 
   @Monitor('keyboardSeq')
@@ -2476,10 +2484,34 @@ export struct TodoWorkspacePage {
   private dateLocale():string {
     return this.model.language && this.model.language!=='default' ? this.model.language : i18n.getSystemLanguage();
   }
+  @Computed get calendarAgendaIndex(): TodoCalendarAgendaIndex<TodoWorkspaceItem> {
+    return buildTodoCalendarAgendaIndex<TodoWorkspaceItem>(
+      this.workspace.calendarRows(),
+      this.workspace.calendarTimeZone,
+      (ms: number): string => todoDayKey(new Date(ms)),
+      (item: TodoWorkspaceItem): number => item.due,
+      (item: TodoWorkspaceItem): string => item.dueAt,
+      (item: TodoWorkspaceItem): boolean => item.isDone(),
+      (item: TodoWorkspaceItem): string => item.title
+    );
+  }
+  @Computed get calendarEventsIndex(): TodoCalendarEventsIndex<CalendarSystemEvent> {
+    return buildTodoCalendarEventsIndex<CalendarSystemEvent>(
+      this.workspace.calendarShowSystemEvents,
+      this.calendarSystemEvents,
+      (ms: number): string => todoDayKey(new Date(ms)),
+      (ms: number): number => dayStartMs(ms),
+      (ev: CalendarSystemEvent): number => ev.startMs,
+      (ev: CalendarSystemEvent): number => ev.endMs,
+      (ev: CalendarSystemEvent): boolean => ev.allDay,
+      (ev: CalendarSystemEvent): string => ev.title
+    );
+  }
   private agendaItems(day:number):TodoWorkspaceItem[] {
-    const key=todoDayKey(new Date(day));
-    return this.workspace.calendarRows().filter((item:TodoWorkspaceItem) => Number.isFinite(item.due) && todoDayKey(new Date(item.due))===key)
-      .sort((a:TodoWorkspaceItem,b:TodoWorkspaceItem) => Number(!!a.dueAt)-Number(!!b.dueAt) || a.due-b.due || Number(a.isDone())-Number(b.isDone()) || a.title.localeCompare(b.title));
+    return this.calendarAgendaIndex.forDay(day);
+  }
+  private agendaItemsForHour(day: number, hour: number): TodoWorkspaceItem[] {
+    return this.calendarAgendaIndex.forDayHour(day, hour);
   }
   private moveCalendar(delta:number):void {
     this.workspace.setCalendar(true,this.workspace.calendarMode,todoCalendarShiftAnchor(this.workspace.calendarMode,this.workspace.calendarAnchor,delta));
@@ -2659,8 +2691,10 @@ export struct TodoWorkspacePage {
   }
 
   private dayEvents(day:number): CalendarSystemEvent[] {
-    if (!this.workspace.calendarShowSystemEvents || !this.calendarSystemEvents.length) return [];
-    return calendarEventsForDay(this.calendarSystemEvents, day);
+    return this.calendarEventsIndex.forDay(day);
+  }
+  private dayEventsForHour(day: number, hour: number): CalendarSystemEvent[] {
+    return this.calendarEventsIndex.forDayHour(day, hour);
   }
 
   private moveNotice():string {
@@ -2888,9 +2922,9 @@ export struct TodoWorkspacePage {
         Row() {
           ForEach(this.calendarPageDays,(day:number)=>{
             Column({space:2}) {
-              ForEach(this.agendaItems(day).filter((item:TodoWorkspaceItem)=>hour<0 ? !item.dueAt : !!item.dueAt && new Date(item.due).getHours()===hour),
+              ForEach(this.agendaItemsForHour(day, hour),
                 (item:TodoWorkspaceItem)=>{ this.calendarItem(item,this.calendarPageDays.length>1) },(item:TodoWorkspaceItem)=>[item.id,item.title,String(item.isDone()),item.startError,item.dueAt,item.dueDate,this.liftedId===item.id ? '1' : '0',item.updatedAt].join('|'))
-              ForEach(this.dayEvents(day).filter((ev:CalendarSystemEvent)=>hour<0 ? ev.allDay : !ev.allDay && new Date(ev.startMs).getHours()===hour),
+              ForEach(this.dayEventsForHour(day, hour),
                 (ev:CalendarSystemEvent)=>{ this.calendarSystemEventChip(ev, this.calendarPageDays.length>1) }, (ev:CalendarSystemEvent)=>[ev.id, ev.title, ev.calendarName, String(ev.startMs)].join('|'))
             }.layoutWeight(1).constraintSize({minHeight:hour<0 ? 30 : 48}).backgroundColor(this.selectedDrop(day,hour) ? Colors.selection : Color.Transparent)
               .onClick(()=>this.calendarCreate(hour,day))
@@ -3576,13 +3610,8 @@ export struct TodoWorkspacePage {
         ForEach(this.sectionBindings, (section: BoundTodoSection) => {
           ListItemGroup({ header: () => this.sectionHeader(section), space: this.todoColumns() > 1 ? 10 : 0 }) {
             if (this.sectionOpen(section.value)) {
-              if (this.batchSelection.active) {
-                ForEach(section.rows, (binding: BoundRow<TodoWorkspaceGroup>) => this.todoRow(binding, section),
-                  (binding: BoundRow<TodoWorkspaceGroup>) => binding.key + ':sel:' + (isBatchItemSelected(this.batchSelection, binding.value.lead.id) ? '1' : '0') + ':' + (this.focusedTodoId() === binding.value.lead.id ? 'f' : '0'))
-              } else {
-                ForEach(section.rows, (binding: BoundRow<TodoWorkspaceGroup>) => this.todoRow(binding,section),
-                  (binding: BoundRow<TodoWorkspaceGroup>) => binding.key)
-              }
+              LazyForEach(section.rowsDataSource, (binding: BoundRow<TodoWorkspaceGroup>) => this.todoRow(binding, section),
+                (binding: BoundRow<TodoWorkspaceGroup>) => binding.key)
             }
           }.id(section.key)
         }, (section: BoundTodoSection) => this.todoSectionKey(section))
@@ -4229,7 +4258,7 @@ export struct TodoWorkspacePage {
               }
             },
             onFallbackPersonal: () => {
-              if (this.personalTodosEnabled() && !this.list && this.row && this.row.kind !== 'task' && Wire.text(this.row.data(), 'item_type').trim().toLowerCase() !== 'task') {
+              if (this.personalTodosEnabled() && !this.list && this.row && this.row.kind !== 'task' && Wire.text(this.row.readData(), 'item_type').trim().toLowerCase() !== 'task') {
                 this.tasksKernelSplitTab = 'personal_todos';
                 if (this.pageAvailable && !this.workspaceInitialized && !this.workspaceOpening) {
                   this.openWorkspace();

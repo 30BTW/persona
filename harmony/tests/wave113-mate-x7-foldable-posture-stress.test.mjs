@@ -340,7 +340,7 @@ test('real panel methods remount without serializing a board, restore after cont
     InspectorLayoutFrame: class { constructor(fn) { this.onFrame = fn; } }
   });
   const metrics = new ShellBannerMetrics();
-  const row = id => ({ kind: 'session', id, session: id, machine: 'machine', key: () => id, data: () => ({}) });
+  const row = id => ({ kind: 'session', id, session: id, machine: 'machine', key: () => id, data: () => ({}), readData: () => ({}) });
   let generation = 1;
   const model = { selected: row('a'), sessions: [row('a')], profile: { id: 'hub' },
     scope: () => 'hub', connectionGeneration: () => generation };

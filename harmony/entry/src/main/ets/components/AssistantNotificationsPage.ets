@@ -32,7 +32,18 @@ import {
   historyRowTypeLabelKey,
   resolveFocusedHistoryItemId
 } from '../core/InboxHistoryTab';
-import { formatDayHeading, formatWhen, formatWhenExact } from '../core/TimeRule';
+import type {
+  HistoryDayFingerprintFields,
+  HistoryItemFingerprintFields,
+  HistoryRunFingerprintFields,
+  HistoryVirtualEntry
+} from '../core/WorkspaceRenderCache';
+import {
+  computeHistoryVirtualEntryKey,
+  findHistoryVirtualEntryIndex,
+  flattenHistoryDayGroups
+} from '../core/WorkspaceRenderCache';
+import { formatDayHeading, formatWhen, formatWhenExact, localCalendarDayKey } from '../core/TimeRule';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
@@ -42,6 +53,7 @@ import { formatCount } from '../core/LocalePluralize';
 import { tr } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
+import { ArrayDataSource } from '../models/ArrayDataSource';
 import { AssistantNotificationsStore, assistantNotificationsStore } from '../models/AssistantNotificationsStore';
 import { ActiveRecordingsStore, activeRecordingsStore } from '../models/ActiveRecordingsStore';
 import { toastCenter } from '../models/ToastCenter';
@@ -51,6 +63,8 @@ import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 
 const RELATIVE_TIME_TICK_MS = 15000;
+
+type NotificationVirtualEntry = HistoryVirtualEntry<HistoryDayGroup, UnifiedHistoryItem, HistoryRoutineRunRow>;
 
 @ComponentV2
 export struct AssistantNotificationsPage {
@@ -88,6 +102,9 @@ export struct AssistantNotificationsPage {
   @Local private tickerMs: number = Date.now();
   @Local private searchFocused: boolean = false;
   private listScroller: Scroller = new Scroller();
+  private historyDataSource: ArrayDataSource<NotificationVirtualEntry> = new ArrayDataSource<NotificationVirtualEntry>();
+  private historyEntries: NotificationVirtualEntry[] = [];
+  private lastRenderedDayKey: string = '';
   private appliedFocusToken: string = '';
   private tickerId: number = -1;
 
@@ -174,10 +191,18 @@ export struct AssistantNotificationsPage {
     this.recomputeView();
   }
 
-  @Monitor('store.historyItems', 'kindFilter', 'searchQuery', 'tickerMs')
+  @Monitor('store.historyItems', 'kindFilter', 'searchQuery')
   onHistoryProjectionChanged(): void {
     this.recomputeView();
     this.syncFocusLanding();
+  }
+
+  @Monitor('tickerMs')
+  onTickerChanged(): void {
+    const dayKey = localCalendarDayKey(this.tickerMs);
+    if (dayKey !== this.lastRenderedDayKey) {
+      this.recomputeView();
+    }
   }
 
   @Monitor('focusId', 'focusSeq')
@@ -225,10 +250,32 @@ export struct AssistantNotificationsPage {
     }
   }
 
+  private rebuildHistoryEntries(): void {
+    this.historyEntries = flattenHistoryDayGroups<HistoryDayGroup, HistoryDisplayRow, UnifiedHistoryItem, HistoryRoutineRunRow>(
+      this.historyDays,
+      this.expandedRunIds,
+      (group: HistoryDayGroup): string => group.dayKey,
+      (group: HistoryDayGroup): boolean => group.isToday,
+      (group: HistoryDayGroup): readonly HistoryDisplayRow[] => group.rows,
+      (row: HistoryDisplayRow): boolean => row.kind === 'run',
+      (row: HistoryDisplayRow): UnifiedHistoryItem | undefined => (row.kind === 'single' ? row.item : undefined),
+      (row: HistoryDisplayRow): HistoryRoutineRunRow | undefined => (row.kind === 'run' ? row : undefined),
+      (item: UnifiedHistoryItem): string => item.id,
+      (run: HistoryRoutineRunRow): string => run.id,
+      (run: HistoryRoutineRunRow): readonly UnifiedHistoryItem[] => run.items
+    );
+    this.historyDataSource.replaceAll(
+      this.historyEntries,
+      (entry: NotificationVirtualEntry): string => this.historyVirtualEntryKey(entry)
+    );
+  }
+
   private recomputeView(): void {
+    this.lastRenderedDayKey = localCalendarDayKey(this.tickerMs);
     const filtered = filterHistoryItems(this.store.historyItems, this.kindFilter, this.searchQuery, tr);
     this.totalFilteredCount = filtered.length;
     this.historyDays = groupHistoryByDay(filtered, this.tickerMs);
+    this.rebuildHistoryEntries();
     if (this.detailsOpen && this.selectedItem) {
       const targetId = this.selectedItem.id;
       const fresh = this.store.historyItems.find((item: UnifiedHistoryItem) => item.id === targetId);
@@ -256,27 +303,19 @@ export struct AssistantNotificationsPage {
     const holdingRunId = findRunHoldingItemId(this.historyDays, target);
     if (holdingRunId && !this.isRunExpanded(holdingRunId)) {
       this.expandedRunIds = this.expandedRunIds.concat([holdingRunId]);
+      this.rebuildHistoryEntries();
     }
-    const groupIdx = this.findDayGroupIndexForItem(target);
-    if (groupIdx >= 0) {
+    const entryIdx = findHistoryVirtualEntryIndex<HistoryDayGroup, UnifiedHistoryItem, HistoryRoutineRunRow>(
+      this.historyEntries,
+      target,
+      (item: UnifiedHistoryItem): string => item.id,
+      (run: HistoryRoutineRunRow): readonly UnifiedHistoryItem[] => run.items
+    );
+    if (entryIdx >= 0) {
       Promise.resolve().then(() => {
-        try { this.listScroller.scrollToIndex(groupIdx, true, ScrollAlign.START); } catch (_) {}
+        try { this.listScroller.scrollToIndex(entryIdx, true, ScrollAlign.START); } catch (_) {}
       });
     }
-  }
-
-  private findDayGroupIndexForItem(targetId: string): number {
-    for (let g = 0; g < this.historyDays.length; g += 1) {
-      const rows = this.historyDays[g].rows;
-      for (let r = 0; r < rows.length; r += 1) {
-        const row = rows[r];
-        if (row.kind === 'single' && row.item.id === targetId) return g;
-        if (row.kind === 'run' && row.items.some((child: UnifiedHistoryItem) => child.id === targetId)) {
-          return g;
-        }
-      }
-    }
-    return -1;
   }
 
   private isRunExpanded(runId: string): boolean {
@@ -290,6 +329,7 @@ export struct AssistantNotificationsPage {
     } else {
       this.expandedRunIds = this.expandedRunIds.concat([runId]);
     }
+    this.rebuildHistoryEntries();
   }
 
   private cardRim(): ResourceColor {
@@ -535,39 +575,47 @@ export struct AssistantNotificationsPage {
     return [title, countLabel, stateLabel, exact].filter((s: string) => s.length > 0).join(', ');
   }
 
-  private rowRenderKey(item: UnifiedHistoryItem, isToday: boolean): string {
-    const whenVal = isToday ? formatWhen(item.at || item.timestampMs, this.tickerMs, this.activeLocale()) : '';
-    return [
-      item.id,
-      item.title,
-      item.summary,
-      whenVal,
-      item.outcomeKind || '',
-      item.outcomeInline || '',
-      item.held ? '1' : '0',
-      item.runStatus,
-      this.focusedEntryId === item.id ? '1' : '0',
-      this.isRecordingActiveForItem(item) ? '1' : '0',
-      item.recordingId && this.activeRecordings.isStopping(item.recordingId) ? '1' : '0',
-      String(this.env.fontScale),
-      this.env.isCompactSlab ? '1' : '0'
-    ].join('\u001e');
-  }
-
-  private displayRowKey(row: HistoryDisplayRow, isToday: boolean): string {
-    if (row.kind === 'single') {
-      return 's:' + this.rowRenderKey(row.item, isToday);
-    }
-    const expanded = this.isRunExpanded(row.id) ? '1' : '0';
-    const childKeys = expanded === '1'
-      ? row.items.map((child: UnifiedHistoryItem) => this.rowRenderKey(child, isToday)).join('\u001f')
-      : String(row.items.length);
-    return `r:${row.id}:${expanded}:${childKeys}:${isToday ? formatWhen(row.at || row.timestampMs, this.tickerMs, this.activeLocale()) : ''}:${String(this.env.fontScale)}`;
-  }
-
-  private dayGroupRenderKey(group: HistoryDayGroup): string {
-    const rowKeys = group.rows.map((row: HistoryDisplayRow) => this.displayRowKey(row, group.isToday)).join('|');
-    return `${group.dayKey}:${group.isToday ? 't' : 'd'}:${this.kindFilter}:${this.searchQuery}:${rowKeys}`;
+  private historyVirtualEntryKey(entry: NotificationVirtualEntry): string {
+    return computeHistoryVirtualEntryKey<HistoryDayGroup, UnifiedHistoryItem, HistoryRoutineRunRow>(
+      entry,
+      (group: HistoryDayGroup): HistoryDayFingerprintFields => ({
+        at: group.at,
+        timestampMs: group.timestampMs
+      }),
+      (run: HistoryRoutineRunRow): HistoryRunFingerprintFields => ({
+        taskTitle: run.taskTitle,
+        itemCount: run.items.length,
+        at: run.at,
+        timestampMs: run.timestampMs
+      }),
+      (item: UnifiedHistoryItem): HistoryItemFingerprintFields => ({
+        kind: item.kind,
+        interactionKind: item.interactionKind || '',
+        stateKind: item.stateKind || '',
+        title: item.title,
+        untitledFallbackKey: item.untitledFallbackKey,
+        summary: item.summary,
+        at: item.at,
+        timestampMs: item.timestampMs,
+        outcomeKind: item.outcomeKind || '',
+        outcomeInline: item.outcomeInline || '',
+        answersText: item.answers
+          ? item.answers.map((pair: HistoryAnswerPair): string => pair.label + '=' + (pair.answer || '')).join('\u001f')
+          : '',
+        answeredVia: item.answeredVia || '',
+        held: item.held,
+        heldReasonKey: item.heldReasonKey,
+        runStatus: item.runStatus,
+        sourceLabel: item.sourceLabel,
+        sourceIsMainChat: item.sourceIsMainChat,
+        recordingId: item.recordingId || '',
+        deliveryBadgeTone: item.deliveryBadge ? item.deliveryBadge.tone : '',
+        deliveryBadgeLabelKey: item.deliveryBadge ? item.deliveryBadge.labelKey : '',
+        fallbackBadgeTone: item.fallbackBadge ? item.fallbackBadge.tone : '',
+        fallbackBadgeLabelKey: item.fallbackBadge ? item.fallbackBadge.labelKey : '',
+        fallbackBadgeChannel: item.fallbackBadge ? item.fallbackBadge.channel : ''
+      })
+    );
   }
 
   private stateBadgeLabel(item: UnifiedHistoryItem): string {
@@ -723,7 +771,7 @@ export struct AssistantNotificationsPage {
     .padding({ left: Tokens.spaceL, right: Tokens.spaceL, top: Tokens.spaceSm, bottom: Tokens.spaceSm })
   }
 
-  @Builder dayHeaderBuilder(group: HistoryDayGroup) {
+  @Builder dayHeaderBuilder(group: HistoryDayGroup, isFirst: boolean = true) {
     Row() {
       Text(
         group.isToday
@@ -740,7 +788,7 @@ export struct AssistantNotificationsPage {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
-    .padding({ top: Tokens.spaceXs, bottom: Tokens.spaceXxs, left: Tokens.spaceXs, right: Tokens.spaceXs })
+    .padding({ top: isFirst ? Tokens.spaceXs : Tokens.spaceM, bottom: Tokens.spaceXxs, left: Tokens.spaceXs, right: Tokens.spaceXs })
     .id('notifications.day.' + group.dayKey)
   }
 
@@ -1020,15 +1068,6 @@ export struct AssistantNotificationsPage {
       })
       .onClick(() => this.toggleRunExpanded(run.id))
       .id('notifications.run.' + run.id)
-
-      if (this.isRunExpanded(run.id)) {
-        Column({ space: Tokens.spaceXs }) {
-          ForEach(run.items.slice(), (child: UnifiedHistoryItem) => {
-            this.historySingleCard(child, isToday, true)
-          }, (child: UnifiedHistoryItem) => this.rowRenderKey(child, isToday))
-        }
-        .width('100%')
-      }
     }
     .width('100%')
   }
@@ -1647,20 +1686,18 @@ export struct AssistantNotificationsPage {
         this.emptyStateView()
       } else {
         Refresh({ refreshing: $$this.refreshing }) {
-          List({ space: Tokens.spaceM, scroller: this.listScroller }) {
-            ForEach(this.historyDays, (group: HistoryDayGroup) => {
-              ListItemGroup({ header: () => this.dayHeaderBuilder(group), space: Tokens.spaceS }) {
-                ForEach(group.rows.slice(), (row: HistoryDisplayRow) => {
-                  ListItem() {
-                    if (row.kind === 'run') {
-                      this.routineRunGroupView(row, group.isToday)
-                    } else {
-                      this.historySingleCard(row.item, group.isToday, false)
-                    }
-                  }
-                }, (row: HistoryDisplayRow) => this.displayRowKey(row, group.isToday))
+          List({ space: Tokens.spaceS, scroller: this.listScroller }) {
+            LazyForEach(this.historyDataSource, (entry: NotificationVirtualEntry) => {
+              ListItem() {
+                if (entry.kind === 'day_header' && entry.group) {
+                  this.dayHeaderBuilder(entry.group, entry.first)
+                } else if (entry.kind === 'run' && entry.run) {
+                  this.routineRunGroupView(entry.run, entry.isToday)
+                } else if (entry.item) {
+                  this.historySingleCard(entry.item, entry.isToday, entry.indented)
+                }
               }
-            }, (group: HistoryDayGroup) => this.dayGroupRenderKey(group))
+            }, (entry: NotificationVirtualEntry) => this.historyVirtualEntryKey(entry))
           }
           .cachedCount(5)
           .width('100%')

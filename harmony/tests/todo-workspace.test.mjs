@@ -845,7 +845,7 @@ test('same-key Todo group bindings replace immutable values and deferred row act
   assert.equal(openedTitle, 'Renamed latest');
 
   const page = readFileSync(new URL('../entry/src/main/ets/components/TodoWorkspacePage.ets', import.meta.url), 'utf8');
-  assert.match(page, /ForEach\(section\.rows, \(binding: BoundRow<TodoWorkspaceGroup>\) => this\.todoRow\(binding,section\),\s*\(binding: BoundRow<TodoWorkspaceGroup>\) => binding\.key\)/);
+  assert.match(page, /LazyForEach\(section\.rowsDataSource, \(binding: BoundRow<TodoWorkspaceGroup>\) => this\.todoRow\(binding, section\),\s*\(binding: BoundRow<TodoWorkspaceGroup>\) => binding\.key\)/);
   assert.match(page, /this\.openTodoAt\(binding\.value\.lead,binding\.value\.phone\.canFileSeen,event\)/);
   assert.match(page, /this\.onOpenResource\(this\.workspace\.todoResource\(todo\)\)/);
   assert.match(page, /ForEach\(this\.lineageRowBindings/);
