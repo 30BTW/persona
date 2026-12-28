@@ -4,9 +4,9 @@
 // of the booked time's call (#19127): Persona calling, on the call, missed, held; and Call Me Now while no call rings or
 // is on and the meeting was not held (`choice: "call"`, the iPhone's WeeklyReviewMeeting). While one rings or is on, the review is read again every
 // few seconds so the bar follows the call.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatLocale, t } from "../../i18n";
-import { credentialOwner, errorText } from "../../lib/api";
+import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { Button } from "../../ui/atoms";
 import { parseWeeklyReviewMeetingState, type WeeklyReview, type WeeklyReviewMeeting, type WeeklyReviewMeetingPick } from "../../lib/weekly-review-wire";
 import { pickMeeting } from "./api";
@@ -51,7 +51,8 @@ function bookedLead(m: WeeklyReviewMeeting, at: string): string {
 export function MeetingBar({ review, manager, onReview, onStale }: {
   review: WeeklyReview; manager?: string; onReview: (r: WeeklyReview) => void; onStale: () => void;
 }) {
-  const scope = `${review.id}\0${manager ?? ""}`;
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const scope = `${owner}\0${review.id}\0${manager ?? ""}`;
   const [busyState, setBusyState] = useState<{ scope: string; key: string } | null>(null);
   const [failedState, setFailedState] = useState<{ scope: string; message: string } | null>(null);
   const [changingScope, setChangingScope] = useState<string | null>(null);
@@ -71,9 +72,12 @@ export function MeetingBar({ review, manager, onReview, onStale }: {
   const calling = onCall(review.meeting);
   useEffect(() => {
     if (!calling) return;
-    const id = setInterval(onStale, CALL_POLL_MS);
+    const pollOwner = owner;
+    const id = setInterval(() => {
+      if (credentialOwner() === pollOwner) onStale();
+    }, CALL_POLL_MS);
     return () => clearInterval(id);
-  }, [calling, onStale]);
+  }, [calling, onStale, owner]);
   const busy = busyState?.scope === scope ? busyState.key : null;
   const failed = failedState?.scope === scope ? failedState.message : null;
   const changing = changingScope === scope;
@@ -84,11 +88,12 @@ export function MeetingBar({ review, manager, onReview, onStale }: {
   const slots = m.slots ?? [];
   const send = (key: string, pick: WeeklyReviewMeetingPick) => {
     if (sendingRef.current) return;
+    const activeOwner = credentialOwner();
+    if (activeOwner !== owner) return;
     const reviewId = review.id;
     const requestScope = scope;
     const epoch = epochRef.current;
-    const owner = credentialOwner();
-    const current = () => epochRef.current === epoch && credentialOwner() === owner;
+    const current = () => epochRef.current === epoch && credentialOwner() === activeOwner;
     sendingRef.current = true;
     setBusyState({ scope: requestScope, key });
     setFailedState(null);
@@ -101,7 +106,7 @@ export function MeetingBar({ review, manager, onReview, onStale }: {
       setFailedState({ scope: requestScope, message: errorText(e) });
       onStale(); // a time taken meanwhile: read the times free now
     }).finally(() => {
-      if (epochRef.current === epoch) {
+      if (epochRef.current === epoch && credentialOwner() === activeOwner) {
         sendingRef.current = false;
         setBusyState((cur) => (cur?.scope === requestScope ? null : cur));
       }
