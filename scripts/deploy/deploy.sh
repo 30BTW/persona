@@ -550,7 +550,7 @@ $probe") || return 1
 # install_bin <machine-id> <binary>: put the binary in place and check that it runs there before the node restarts
 # onto it: a build of another platform cannot exec, and that was the deploy saying "installed" anyway (#3103).
 install_bin() {
-  local id=$1 bin=$2 host via root command keep out role=node plat
+  local id=$1 bin=$2 host via root command guard= save_prev= out role=node plat
   plat=${bin##*/personad-}
   [ "$id" != "$HUB" ] || role=hub
   host=$(field "$id" ssh); host=${host:-$id}
@@ -584,9 +584,11 @@ install_bin() {
     python3 ../scripts/persona_identity.py --alias-binaries "$root/bin" || return 1
     if [ "$role" != hub ]; then PERSONA_HOME="$root" restart_resident; fi
   else
-    keep=
-    [ "$role" = hub ] && keep="$hub_program_recovery_guard"$'\n''{ [ ! -f "$_PERSONA_HUB_BIN" ] || cp -p "$_PERSONA_HUB_BIN" "$PERSONA_HOME/bin/personad.prev"; } && '
-    command=$keep'mkdir -p "$PERSONA_HOME/bin" && cat > "$PERSONA_HOME/bin/personad.new" && chmod 755 "$PERSONA_HOME/bin/personad.new" && if "$PERSONA_HOME/bin/personad.new" version >/dev/null; then mv "$PERSONA_HOME/bin/personad.new" "$PERSONA_HOME/bin/personad" && persona_alias_binaries "$PERSONA_HOME/bin"; else result=$?; rm -f "$PERSONA_HOME/bin/personad.new"; exit "$result"; fi'
+    if [ "$role" = hub ]; then
+      guard="$hub_program_recovery_guard"$'\n'
+      save_prev='{ [ ! -f "$_PERSONA_HUB_BIN" ] || cp -p "$_PERSONA_HUB_BIN" "$PERSONA_HOME/bin/personad.prev"; } && '
+    fi
+    command="${guard}"'mkdir -p "$PERSONA_HOME/bin" && cat > "$PERSONA_HOME/bin/personad.new" && chmod 755 "$PERSONA_HOME/bin/personad.new" && if "$PERSONA_HOME/bin/personad.new" version >/dev/null; then '"${save_prev}"'mv "$PERSONA_HOME/bin/personad.new" "$PERSONA_HOME/bin/personad" && persona_alias_binaries "$PERSONA_HOME/bin"; else result=$?; rm -f "$PERSONA_HOME/bin/personad.new"; exit "$result"; fi'
     if [ -n "$via" ]; then
       local vh quoted
       vh=$(field "$via" ssh); vh=${vh:-$via}

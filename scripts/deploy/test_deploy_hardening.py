@@ -270,6 +270,81 @@ class InstallProgramHardeningTests(unittest.TestCase):
             self.assertEqual(installed.read_text(encoding="utf-8"), "before version failure")
             self.assertFalse((state / "bin/personad.new").exists())
 
+    def test_remote_hub_install_bin_saves_prev_after_mkdir_and_version_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, work, state, _ = self._setup_workspace(tmp)
+            bindir = work / "bin"
+            bindir.mkdir(exist_ok=True)
+            helper = bindir / "persona-sandbox-init-linux-amd64"
+            helper.write_text("#!/bin/sh\n[ \"$1\" = version ] && exit 0\nexit 2\n", encoding="utf-8")
+            helper.chmod(0o755)
+
+            # Case 1: failed candidate version check must not clobber existing personad.prev.
+            (state / "bin/personad").write_text("#!/bin/sh\necho current\n", encoding="utf-8")
+            (state / "bin/personad").chmod(0o755)
+            (state / "bin/personad.prev").write_text("#!/bin/sh\necho rollback\n", encoding="utf-8")
+            (state / "bin/personad.prev").chmod(0o755)
+            bad_candidate = bindir / "personad-linux-amd64"
+            bad_candidate.write_text("#!/bin/sh\necho cannot-run >&2\nexit 126\n", encoding="utf-8")
+            bad_candidate.chmod(0o755)
+
+            script = (
+                "set -eu\n"
+                "HUB=hub\n"
+                "field() {\n"
+                "  case \"$2\" in\n"
+                "    ssh) printf 'mock-host\\n' ;;\n"
+                "    via) printf '\\n' ;;\n"
+                "  esac\n"
+                "}\n"
+                "is_here() { return 1; }\n"
+                "persona_alias_binaries() { python3 ../scripts/persona_identity.py --alias-binaries \"$1\"; }\n"
+                "export -f persona_alias_binaries\n"
+                "remote_state() { bash -c \"$2\"; }\n"
+                + self.guard
+                + self.install_helper
+                + self.install_bin
+                + "install_bin hub bin/personad-linux-amd64\n"
+            )
+            env = {
+                "PATH": os.environ["PATH"],
+                "HOME": str(root),
+                "PERSONA_HOME": str(state),
+                "_PERSONA_HUB_BIN": str(state / "bin/personad"),
+            }
+            failed = subprocess.run(
+                [BASH, "--noprofile", "--norc", "-c", script],
+                cwd=work, env=env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(failed.returncode, 0, failed.stdout + failed.stderr)
+            self.assertEqual((state / "bin/personad").read_text(encoding="utf-8"), "#!/bin/sh\necho current\n")
+            self.assertEqual((state / "bin/personad.prev").read_text(encoding="utf-8"), "#!/bin/sh\necho rollback\n")
+            self.assertFalse((state / "bin/personad.new").exists())
+
+            # Case 2: legacy hub binary outside $PERSONA_HOME/bin before $PERSONA_HOME/bin exists.
+            legacy_bin = root / "legacy-bin/jarvisd"
+            legacy_bin.parent.mkdir(parents=True)
+            legacy_bin.write_text("#!/bin/sh\necho legacy-hub\n", encoding="utf-8")
+            legacy_bin.chmod(0o755)
+            fresh_state = root / "fresh state"
+            fresh_state.mkdir()
+            good_candidate = bindir / "personad-linux-amd64"
+            good_candidate.write_text("#!/bin/sh\n[ \"$1\" = version ] && echo v1.0.0 && exit 0\nexit 2\n", encoding="utf-8")
+            good_candidate.chmod(0o755)
+            env_legacy = {
+                "PATH": os.environ["PATH"],
+                "HOME": str(root),
+                "PERSONA_HOME": str(fresh_state),
+                "_PERSONA_HUB_BIN": str(legacy_bin),
+            }
+            migrated = subprocess.run(
+                [BASH, "--noprofile", "--norc", "-c", script],
+                cwd=work, env=env_legacy, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(migrated.returncode, 0, migrated.stdout + migrated.stderr)
+            self.assertEqual((fresh_state / "bin/personad.prev").read_text(encoding="utf-8"), "#!/bin/sh\necho legacy-hub\n")
+            self.assertIn("echo v1.0.0", (fresh_state / "bin/personad").read_text(encoding="utf-8"))
+
 
 class CheckHubUpgradeClientCompatTests(unittest.TestCase):
     """check_hub_upgrade passes the client-compat override through and explains a client_compat_warning block."""
