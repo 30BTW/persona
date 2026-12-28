@@ -13,11 +13,14 @@ import { herdrPaneOf } from '../pi/lib/pi.js'
 import { oneShot } from './lib/compat.js'
 import { host } from './lib/host.js'
 
+const entryMarker = Symbol('persona-omp-entry')
+
 export default function persona(omp) {
   // Not for one-shot runs (omp -p, --print, --mode json): nothing to drive from the phone.
   if (oneShot(process.argv)) return
   const h = host({
     SessionManager,
+    marker: entryMarker,
     // An omp in a herdr pane: the node shows it as herdr's session (a named herdr session comes with the pane).
     paneId: herdrPaneOf(process.env),
     log: (m) => {
