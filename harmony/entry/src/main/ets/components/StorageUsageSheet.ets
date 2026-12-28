@@ -101,6 +101,8 @@ export struct StorageUsageSheet {
 
   private mounted: boolean = false;
   private revision: number = 0;
+  private actionSeq: number = 0;
+  private offloadSeq: number = 0;
   private pollTimer: number = -1;
   private offloadPollTimer: number = -1;
   private pollCount: number = 0;
@@ -119,8 +121,18 @@ export struct StorageUsageSheet {
   aboutToDisappear(): void {
     this.mounted = false;
     this.revision++;
+    this.actionSeq++;
+    this.offloadSeq++;
     this.clearPoll();
     this.clearOffloadPoll();
+  }
+
+  @Monitor('selectedMachineKey')
+  onSelectedMachineChanged(): void {
+    this.actionSeq++;
+    this.offloadSeq++;
+    this.actionBusy = false;
+    this.statusBanner = '';
   }
 
   @Monitor('model', 'model.connected', 'model.profile', 'initialMachine')
@@ -128,6 +140,10 @@ export struct StorageUsageSheet {
     const scope = this.model.scope();
     if (scope !== this.lastScope) {
       this.lastScope = scope;
+      this.actionSeq++;
+      this.offloadSeq++;
+      this.actionBusy = false;
+      this.statusBanner = '';
       this.report = undefined;
       this.currentPath = '';
       this.errorInfo = undefined;
@@ -222,6 +238,22 @@ export struct StorageUsageSheet {
     return this.model.directoryOwnerFor(row) || this.model;
   }
 
+  private machineScopeGuard(): () => boolean {
+    const model = this.model;
+    const owner = this.ownerForMachine();
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const machineId = this.selectedMachineId;
+    const machineKey = this.selectedMachineKey;
+    return (): boolean =>
+      this.mounted &&
+      model === this.model &&
+      this.selectedMachineKey === machineKey &&
+      this.selectedMachineId === machineId &&
+      this.ownerForMachine() === owner &&
+      owner.owns(generation, scope);
+  }
+
   private async loadUsage(path: string, rescan: boolean, isPoll: boolean = false): Promise<void> {
     const machineId = this.selectedMachineId;
     if (!machineId) return;
@@ -282,9 +314,11 @@ export struct StorageUsageSheet {
     if (!machineId) return;
     const owner = this.ownerForMachine();
     if (!owner.connected && !owner.demo) return;
+    const seq = ++this.offloadSeq;
+    const guard = this.machineScopeGuard();
     try {
       const providersRaw = await owner.repo().call(offloadProvidersPath(machineId));
-      if (!this.mounted || machineId !== this.selectedMachineId) return;
+      if (!guard() || seq !== this.offloadSeq) return;
       const providers = parseOffloadProviders(providersRaw);
       this.offloadProviders = providers;
       const chosen = providers.find((p: OffloadProvider) => p.key === this.activeProvider?.key) || providers[0];
@@ -294,7 +328,7 @@ export struct StorageUsageSheet {
         return;
       }
       const invRaw = await owner.repo().call(offloadInventoryPath(chosen.extension, chosen.id, machineId, refresh));
-      if (!this.mounted || machineId !== this.selectedMachineId) return;
+      if (!guard() || seq !== this.offloadSeq) return;
       this.offloadInventory = parseOffloadInventory(invRaw);
     } catch (_) {
       // disk_offload extension point is optional.
@@ -309,6 +343,7 @@ export struct StorageUsageSheet {
 
   private confirmCleanCache(node: StorageUsageNode): void {
     if (!node.cache_id || this.actionBusy) return;
+    const guard = this.machineScopeGuard();
     const name = this.resolveNodeName(node);
     const inUseNote = node.cache_in_use ? ('\n' + tr('storage_reclaim_cache_in_use')) : '';
     this.getUIContext().showAlertDialog({
@@ -318,7 +353,10 @@ export struct StorageUsageSheet {
       primaryButton: { value: tr('cancel'), action: (): void => {} },
       secondaryButton: {
         value: tr('storage_reclaim_clean_action'),
-        action: (): void => { void this.executeCleanCache(node); }
+        action: (): void => {
+          if (!guard()) return;
+          void this.executeCleanCache(node);
+        }
       }
     });
   }
@@ -327,6 +365,8 @@ export struct StorageUsageSheet {
     const machineId = this.selectedMachineId;
     if (!machineId || !node.cache_id || this.actionBusy) return;
     const owner = this.ownerForMachine();
+    const guard = this.machineScopeGuard();
+    const actionToken = ++this.actionSeq;
     this.actionBusy = true;
     try {
       const raw = await owner.repo().call(
@@ -334,7 +374,7 @@ export struct StorageUsageSheet {
         'POST',
         Wire.payload(['ids'], [[node.cache_id]])
       );
-      if (!this.mounted) return;
+      if (!guard()) return;
       const result = parseMachineCleanupResult(raw);
       Haptics.tap();
       const firstItem = result.items[0];
@@ -347,9 +387,9 @@ export struct StorageUsageSheet {
       }
       void this.loadUsage(this.currentPath, true);
     } catch (err) {
-      if (this.mounted) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
+      if (guard()) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
     } finally {
-      if (this.mounted) this.actionBusy = false;
+      if (this.mounted && actionToken === this.actionSeq) this.actionBusy = false;
     }
   }
 
@@ -357,6 +397,8 @@ export struct StorageUsageSheet {
     const machineId = this.selectedMachineId;
     if (!machineId || !node.path || this.actionBusy) return;
     const owner = this.ownerForMachine();
+    const guard = this.machineScopeGuard();
+    const actionToken = ++this.actionSeq;
     this.actionBusy = true;
     try {
       const dryRaw = await owner.repo().call(
@@ -364,7 +406,7 @@ export struct StorageUsageSheet {
         'POST',
         Wire.payload(['paths', 'dry_run'], [[node.path], true])
       );
-      if (!this.mounted) return;
+      if (!guard()) return;
       const preview = parseStorageTrashResult(dryRaw);
       const item = preview.items[0];
       if (item && item.status === 'refused') {
@@ -382,13 +424,16 @@ export struct StorageUsageSheet {
         primaryButton: { value: tr('cancel'), action: (): void => {} },
         secondaryButton: {
           value: tr('storage_reclaim_trash_action'),
-          action: (): void => { void this.executeTrash(node.path); }
+          action: (): void => {
+            if (!guard()) return;
+            void this.executeTrash(node.path);
+          }
         }
       });
     } catch (err) {
-      if (this.mounted) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
+      if (guard()) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
     } finally {
-      if (this.mounted) this.actionBusy = false;
+      if (this.mounted && actionToken === this.actionSeq) this.actionBusy = false;
     }
   }
 
@@ -396,6 +441,8 @@ export struct StorageUsageSheet {
     const machineId = this.selectedMachineId;
     if (!machineId || !targetPath || this.actionBusy) return;
     const owner = this.ownerForMachine();
+    const guard = this.machineScopeGuard();
+    const actionToken = ++this.actionSeq;
     this.actionBusy = true;
     try {
       const raw = await owner.repo().call(
@@ -403,7 +450,7 @@ export struct StorageUsageSheet {
         'POST',
         Wire.payload(['paths', 'confirm'], [[targetPath], true])
       );
-      if (!this.mounted) return;
+      if (!guard()) return;
       const result = parseStorageTrashResult(raw);
       if (result.trash_ids.length > 0) {
         this.pendingTrashIds = this.pendingTrashIds.concat(result.trash_ids);
@@ -417,9 +464,9 @@ export struct StorageUsageSheet {
         this.showBanner(refusalKey ? tr(refusalKey) : (refused?.error || tr('storage_refusal_protected')), 'danger');
       }
     } catch (err) {
-      if (this.mounted) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
+      if (guard()) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
     } finally {
-      if (this.mounted) this.actionBusy = false;
+      if (this.mounted && actionToken === this.actionSeq) this.actionBusy = false;
     }
   }
 
@@ -427,14 +474,17 @@ export struct StorageUsageSheet {
     const machineId = this.selectedMachineId;
     if (!machineId || this.pendingTrashIds.length === 0 || this.actionBusy) return;
     const owner = this.ownerForMachine();
+    const guard = this.machineScopeGuard();
+    const actionToken = ++this.actionSeq;
+    const trashIds = this.pendingTrashIds.slice();
     this.actionBusy = true;
     try {
       const raw = await owner.repo().call(
         storageTrashUndoPath(machineId),
         'POST',
-        Wire.payload(['trash_ids'], [this.pendingTrashIds])
+        Wire.payload(['trash_ids'], [trashIds])
       );
-      if (!this.mounted) return;
+      if (!guard()) return;
       const result = parseStorageUntrashResult(raw);
       this.pendingTrashIds = [];
       this.pendingTrashBytes = 0;
@@ -442,14 +492,15 @@ export struct StorageUsageSheet {
       this.showBanner(formatCount(tr, 'storage_reclaim_restored_done_one', 'storage_reclaim_restored_done_other', result.restored.length), 'info');
       void this.loadUsage(this.currentPath, true);
     } catch (err) {
-      if (this.mounted) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
+      if (guard()) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
     } finally {
-      if (this.mounted) this.actionBusy = false;
+      if (this.mounted && actionToken === this.actionSeq) this.actionBusy = false;
     }
   }
 
   private confirmPurgeTrash(): void {
     if (this.pendingTrashIds.length === 0 || this.actionBusy) return;
+    const guard = this.machineScopeGuard();
     this.getUIContext().showAlertDialog({
       title: tr('storage_reclaim_purge_confirm_title'),
       message: formatCountWith(tr, 'storage_reclaim_purge_confirm_body_one', 'storage_reclaim_purge_confirm_body_other',
@@ -457,7 +508,10 @@ export struct StorageUsageSheet {
       primaryButton: { value: tr('cancel'), action: (): void => {} },
       secondaryButton: {
         value: tr('storage_reclaim_purge_action'),
-        action: (): void => { void this.executePurgeTrash(); }
+        action: (): void => {
+          if (!guard()) return;
+          void this.executePurgeTrash();
+        }
       }
     });
   }
@@ -466,14 +520,17 @@ export struct StorageUsageSheet {
     const machineId = this.selectedMachineId;
     if (!machineId || this.pendingTrashIds.length === 0 || this.actionBusy) return;
     const owner = this.ownerForMachine();
+    const guard = this.machineScopeGuard();
+    const actionToken = ++this.actionSeq;
+    const trashIds = this.pendingTrashIds.slice();
     this.actionBusy = true;
     try {
       const raw = await owner.repo().call(
         storageTrashPurgePath(machineId),
         'POST',
-        Wire.payload(['trash_ids', 'confirm'], [this.pendingTrashIds, true])
+        Wire.payload(['trash_ids', 'confirm'], [trashIds, true])
       );
-      if (!this.mounted) return;
+      if (!guard()) return;
       const result = parseStoragePurgeResult(raw);
       this.pendingTrashIds = [];
       this.pendingTrashBytes = 0;
@@ -485,9 +542,9 @@ export struct StorageUsageSheet {
       }
       void this.loadUsage(this.currentPath, true);
     } catch (err) {
-      if (this.mounted) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
+      if (guard()) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
     } finally {
-      if (this.mounted) this.actionBusy = false;
+      if (this.mounted && actionToken === this.actionSeq) this.actionBusy = false;
     }
   }
 
@@ -496,6 +553,8 @@ export struct StorageUsageSheet {
     const machineId = this.selectedMachineId;
     if (!provider || !machineId || !node.path || this.actionBusy) return;
     const owner = this.ownerForMachine();
+    const guard = this.machineScopeGuard();
+    const actionToken = ++this.actionSeq;
     this.actionBusy = true;
     try {
       const body = Wire.payload(['machine', 'action', 'paths', 'dry_run'], [machineId, 'offload', [node.path], true]);
@@ -504,7 +563,7 @@ export struct StorageUsageSheet {
         'POST',
         body
       );
-      if (!this.mounted) return;
+      if (!guard()) return;
       const preview = parseOffloadRunResult(raw);
       const blocked = preview.items.find((item) => !item.ok);
       if (blocked) {
@@ -520,19 +579,23 @@ export struct StorageUsageSheet {
         primaryButton: { value: tr('cancel'), action: (): void => {} },
         secondaryButton: {
           value: tr('storage_offload_action'),
-          action: (): void => { void this.executeOffloadRun(provider, 'offload', [node.path], [], false); }
+          action: (): void => {
+            if (!guard()) return;
+            void this.executeOffloadRun(provider, 'offload', [node.path], [], false);
+          }
         }
       });
     } catch (err) {
-      this.handleOffloadRunFailure(err, provider, 'offload', [node.path], []);
+      if (guard()) this.handleOffloadRunFailure(err, provider, 'offload', [node.path], [], guard);
     } finally {
-      if (this.mounted) this.actionBusy = false;
+      if (this.mounted && actionToken === this.actionSeq) this.actionBusy = false;
     }
   }
 
   private confirmRestoreOffload(item: OffloadItem): void {
     const provider = this.activeProvider;
     if (!provider || !provider.restore || !item.restorable || this.actionBusy) return;
+    const guard = this.machineScopeGuard();
     this.getUIContext().showAlertDialog({
       title: tr('storage_offload_restore_title'),
       message: tr('storage_offload_restore_body')
@@ -541,7 +604,10 @@ export struct StorageUsageSheet {
       primaryButton: { value: tr('cancel'), action: (): void => {} },
       secondaryButton: {
         value: tr('storage_offload_restore_action'),
-        action: (): void => { void this.executeOffloadRun(provider, 'restore', [], [item.id], false); }
+        action: (): void => {
+          if (!guard()) return;
+          void this.executeOffloadRun(provider, 'restore', [], [item.id], false);
+        }
       }
     });
   }
@@ -551,9 +617,10 @@ export struct StorageUsageSheet {
     provider: OffloadProvider,
     action: 'offload' | 'restore',
     paths: string[],
-    items: string[]
+    items: string[],
+    guard: () => boolean
   ): void {
-    if (!this.mounted) return;
+    if (!guard()) return;
     const status = err instanceof HttpFailure ? err.status : 0;
     const code = err instanceof HttpFailure ? err.code : '';
     const rawBody = err instanceof HttpFailure ? err.rawBody : '';
@@ -568,7 +635,10 @@ export struct StorageUsageSheet {
         primaryButton: { value: tr('cancel'), action: (): void => {} },
         secondaryButton: {
           value: tr('storage_offload_install_confirm'),
-          action: (): void => { void this.executeOffloadRun(provider, action, paths, items, true); }
+          action: (): void => {
+            if (!guard()) return;
+            void this.executeOffloadRun(provider, action, paths, items, true);
+          }
         }
       });
       return;
@@ -591,6 +661,8 @@ export struct StorageUsageSheet {
     const machineId = this.selectedMachineId;
     if (!machineId || this.actionBusy) return;
     const owner = this.ownerForMachine();
+    const guard = this.machineScopeGuard();
+    const actionToken = ++this.actionSeq;
     this.actionBusy = true;
     try {
       const keys: string[] = ['machine', 'action', 'confirm'];
@@ -603,7 +675,7 @@ export struct StorageUsageSheet {
         'POST',
         Wire.payload(keys, vals)
       );
-      if (!this.mounted) return;
+      if (!guard()) return;
       const res = parseOffloadRunResult(raw);
       if (res.job) {
         this.offloadJobId = res.job;
@@ -623,9 +695,9 @@ export struct StorageUsageSheet {
         void this.pollOffloadJob(provider, res.job);
       }
     } catch (err) {
-      this.handleOffloadRunFailure(err, provider, action, paths, items);
+      if (guard()) this.handleOffloadRunFailure(err, provider, action, paths, items, guard);
     } finally {
-      if (this.mounted) this.actionBusy = false;
+      if (this.mounted && actionToken === this.actionSeq) this.actionBusy = false;
     }
   }
 
@@ -634,9 +706,10 @@ export struct StorageUsageSheet {
     const machineId = this.selectedMachineId;
     if (!machineId || !jobId) return;
     const owner = this.ownerForMachine();
+    const guard = this.machineScopeGuard();
     try {
       const raw = await owner.repo().call(offloadJobPath(provider.extension, provider.id, jobId, machineId));
-      if (!this.mounted || this.offloadJobId !== jobId) return;
+      if (!guard() || this.offloadJobId !== jobId) return;
       const job = parseOffloadJob(raw);
       this.offloadJob = job;
       if (job.finished) {
@@ -654,10 +727,10 @@ export struct StorageUsageSheet {
         return;
       }
       this.offloadPollTimer = setTimeout((): void => {
-        if (this.mounted && this.offloadJobId === jobId) void this.pollOffloadJob(provider, jobId);
+        if (guard() && this.offloadJobId === jobId) void this.pollOffloadJob(provider, jobId);
       }, OFFLOAD_POLL_MS);
     } catch (err) {
-      if (this.mounted && this.offloadJobId === jobId) {
+      if (guard() && this.offloadJobId === jobId) {
         this.offloadJobId = '';
         this.offloadJobProvider = undefined;
         this.showBanner(trError((err as Error).message || 'failed'), 'danger');
@@ -671,6 +744,7 @@ export struct StorageUsageSheet {
     const machineId = this.selectedMachineId;
     if (!provider || !jobId || !machineId) return;
     const owner = this.ownerForMachine();
+    const guard = this.machineScopeGuard();
     try {
       const res = await owner.repo().call(
         offloadJobPath(provider.extension, provider.id, jobId, machineId),
@@ -682,7 +756,7 @@ export struct StorageUsageSheet {
         undefined,
         true
       );
-      if (!this.mounted) return;
+      if (!guard() || this.offloadJobId !== jobId) return;
       if (Wire.bool(res, 'canceled', false)) {
         this.clearOffloadPoll();
         this.offloadJobId = '';
@@ -693,7 +767,7 @@ export struct StorageUsageSheet {
         this.showBanner(tr('storage_offload_cancel_unsupported'), 'danger');
       }
     } catch (err) {
-      if (this.mounted) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
+      if (guard() && this.offloadJobId === jobId) this.showBanner(trError((err as Error).message || 'failed'), 'danger');
     }
   }
 
