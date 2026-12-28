@@ -51,7 +51,9 @@ var (
 type GapError struct {
 	from, to      uint64
 	topics        []string
+	topicMax      map[string]uint64
 	unknownTopics bool
+	unknownMax    uint64
 }
 
 // From is the first sequence number that is no longer retained.
@@ -82,10 +84,19 @@ func (e *GapError) clone() *GapError {
 	}
 }
 
-func (e *GapError) addTopic(topic string) {
+func (e *GapError) addTopicAt(topic string, seq uint64) {
 	if topic == "" {
 		e.unknownTopics = true
+		if seq > e.unknownMax {
+			e.unknownMax = seq
+		}
 		return
+	}
+	if e.topicMax == nil {
+		e.topicMax = map[string]uint64{}
+	}
+	if seq > e.topicMax[topic] {
+		e.topicMax[topic] = seq
 	}
 	for _, existing := range e.topics {
 		if existing == topic {
@@ -93,6 +104,31 @@ func (e *GapError) addTopic(topic string) {
 		}
 	}
 	e.topics = append(e.topics, topic)
+}
+
+func (e *GapError) pruneUpTo(to uint64) {
+	if e.unknownTopics && e.unknownMax <= to {
+		e.unknownTopics = false
+		e.unknownMax = 0
+	}
+	if len(e.topics) == 0 {
+		return
+	}
+	kept := e.topics[:0]
+	for _, topic := range e.topics {
+		if e.topicMax[topic] > to {
+			kept = append(kept, topic)
+		} else {
+			delete(e.topicMax, topic)
+		}
+	}
+	if len(kept) == 0 {
+		e.topics = nil
+		e.topicMax = nil
+	} else {
+		clear(e.topics[len(kept):])
+		e.topics = kept
+	}
 }
 
 // NotifyFunc delivers one event to a subscriber, named as the extension wire
@@ -317,6 +353,7 @@ func (st *startingSub) recordDropLocked(topic string) {
 // were accounted for.
 func (st *startingSub) drainLocked() int {
 	s := st.s
+	var startupTo uint64
 	if st.dropped > 0 {
 		for len(s.pending) > 0 {
 			dropped := s.pending[0]
@@ -327,6 +364,7 @@ func (st *startingSub) drainLocked() int {
 		s.pending = nil
 		from := s.nextSeq
 		to := from + uint64(st.dropped) - 1
+		startupTo = to
 		s.recordDropRangeLocked(from, to)
 		s.nextSeq = to + 1
 	}
@@ -337,10 +375,10 @@ func (st *startingSub) drainLocked() int {
 	}
 	if st.dropped > 0 && s.gap != nil {
 		if len(st.topics) == 0 {
-			s.gap.unknownTopics = true
+			s.gap.addTopicAt("", startupTo)
 		}
 		for _, topic := range st.topics {
-			s.gap.addTopic(topic)
+			s.gap.addTopicAt(topic, startupTo)
 		}
 	}
 	st.buffered = nil
@@ -570,7 +608,7 @@ func (s *subscription) rebuildGap() {
 		i++
 	}
 	if start <= s.floor {
-		s.gap = &GapError{from: start, to: s.floor, unknownTopics: true}
+		s.gap = &GapError{from: start, to: s.floor, unknownTopics: true, unknownMax: s.floor}
 	}
 }
 
@@ -735,7 +773,7 @@ func (s *subscription) recordDropLocked(dropped Record) {
 	if s.floor > s.gap.to {
 		s.gap.to = s.floor
 	}
-	s.gap.addTopic(dropped.topic)
+	s.gap.addTopicAt(dropped.topic, dropped.seq)
 }
 
 // recordDropRangeLocked advances floor and widens the unreported gap for a
@@ -1054,6 +1092,7 @@ func (s *subscription) ackGap(to uint64) {
 			s.gap = nil
 		case to >= s.gap.from:
 			s.gap.from = to + 1
+			s.gap.pruneUpTo(to)
 		}
 	}
 	if to > s.delivered {
