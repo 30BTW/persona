@@ -26,13 +26,15 @@ func TestAcceptFeatureEditRefusesWithTheReason(t *testing.T) {
 	}{
 		{"a removed feature", nil, assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"tasks_kernel": &on}},
 			http.StatusConflict, "feature_removed"},
+		{"a graduated health lab feature", nil, assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"health_strength_atlas": &on}},
+			http.StatusConflict, "feature_removed"},
 		{"an unknown channel", nil, assistantwire.FeatureEdit{FeatureChannel: &canary}, http.StatusBadRequest,
 			"unknown_feature_channel"},
 		{"a choice the patch also sets by name", ProfileFields{"review_report": json.RawMessage("false")},
 			assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"review_report": &on}}, http.StatusBadRequest,
 			"feature_set_twice"},
 		{"a feature of a module the manager does not run", nil,
-			assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"health_strength_atlas": &on}}, http.StatusBadRequest,
+			assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"health_main_chat": &on}}, http.StatusBadRequest,
 			"feature_module_off"},
 	} {
 		w := httptest.NewRecorder()
@@ -49,7 +51,7 @@ func TestAcceptFeatureEditRefusesWithTheReason(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	if !AcceptFeatureEdit(w, ProfileFields{"feature_overrides": nil},
-		assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"review_report": &on, "health_strength_atlas": &on}}, true) {
+		assistantwire.FeatureEdit{FeatureOverrides: map[string]*bool{"review_report": &on, "health_main_chat": &on}}, true) {
 		t.Fatalf("refused a writable choice: %d %s", w.Code, w.Body.String())
 	}
 }

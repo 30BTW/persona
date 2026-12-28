@@ -27,7 +27,7 @@ export function healthMainChatLabsSource(manager: string): ConfigurationSource {
         disabled_reason: t(supported ? "settings-labs.health_workspace_requires_health" : "settings-labs.health_main_chat_unsupported"),
       } : {}),
       details: [
-        { title: t("settings-labs.scope"), description: t("settings-labs.health_strength_atlas_scope") },
+        { title: t("settings-labs.scope"), description: t("settings-labs.health_main_chat_scope") },
         { title: t("settings-labs.activation"), description: t("settings-labs.health_main_chat_activation") },
         { title: t("settings-labs.rollback"), description: t("settings-labs.health_main_chat_rollback") },
       ],

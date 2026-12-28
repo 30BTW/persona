@@ -53,7 +53,7 @@ func TestACachedDecisionIsTheUncachedDecision(t *testing.T) {
 
 // A choice that changes is read at once: no earlier answer outlives it, in either direction, for any setting.
 func TestAChangedSettingIsReadAtOnce(t *testing.T) {
-	needsModule := map[string]bool{"health_main_chat": true, "health_strength_atlas": true}
+	needsModule := map[string]bool{"health_main_chat": true}
 	for _, field := range managerFields() {
 		for _, choice := range []string{"true", "false", "true", "null", "false", "true"} {
 			labs, r := settingsWith(t, field.name, choice)

@@ -226,16 +226,14 @@ features:
     stored: {field: covered_by_task}
     beta_since: 2026-12-17
     refs: [31238, 31265]
+  # Graduated in #47663: strength training muscle maps and exercise catalog links stay available when Health is
+  # enabled without a Labs switch. The stored health_strength_atlas field stays decoded for N-1 compatibility
+  # (featurechanneladapt retiredSettingNames).
   - id: health_strength_atlas
     summary: Reference pictures for strength exercises in Health.
-    stage: beta
-    audience: assistant
-    scope: manager
-    clients: [web]
-    stored: {field: health_strength_atlas}
-    requires: {modules: [health]}
-    beta_since: 2026-12-17
-    refs: [31013]
+    stage: removed
+    removed: {graduated: true}
+    refs: [31013, 47663]
   # Graduated in #41320: sidebar layout is configured through UI placements (core/navigation.sidebar-conversations
   # variant, default "default"). The stored sidebar_derived_nav field stays readable for N-1 compatibility so
   # existing opt-in users keep the three-column sidebar until they save an explicit placement variant.

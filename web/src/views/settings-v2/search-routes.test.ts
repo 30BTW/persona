@@ -86,7 +86,6 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "configuration-assistant-agents-highlights-agents_highlights",
     "configuration-sidebar-keep-place-keep_place",
     "configuration-kb-topic-tree-topic_tree",
-    "configuration-assistant-health-strength-atlas-health_strength_atlas",
     "configuration-terminal-local-output-local_output",
     "health-main-chat-lab",
   ]],
