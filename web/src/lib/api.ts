@@ -1,4 +1,4 @@
-import { type SignOutDiagnostics, type SignOutReason, storedCredentials, storeCredentials, OP_HEADERS, compatibleEnvelope, requestForHub } from "./compatibility";
+import { type SignOutDiagnostics, type SignOutReason, storedCredentials, storeCredentials, compatibleEnvelope } from "./compatibility";
 // REST client for the hub. The page is served by the hub itself (same origin), so every path is relative.
 
 import { MANAGER_HEADER, defaultManager, managerHeaderFor, shownManager } from "./manager-choice";
@@ -13,7 +13,7 @@ import type { Item } from "./types";
 import { clearFeedCache } from "./feed-cache";
 import { credentialEpoch, renewCredentialEpoch } from "./credential-epoch";
 import { clientInstance } from "./device-id";
-import { CLIENT_FEATURES, CLIENT_HEADERS, READ_TIMEOUT_MS, setClientHeaders } from "./early-contract";
+import { CLIENT_FEATURES, CLIENT_HEADER, READ_TIMEOUT_MS, setClientHeaders } from "./early-contract";
 import { settleSidebarConversationTreeMigration } from "./sidebar-conversation-tree";
 import { thumbEpoch } from "./thumb-epoch";
 
@@ -465,10 +465,8 @@ function buildHeaders(path: string, init: ApiOptions): Headers {
   if (!headers.has("Accept-Language")) headers.set("Accept-Language", currentLanguage());
   setClientHeaders(headers);
   // Match client_hello.instance so approval_mirrors cannot be borrowed from another tab.
-  headers.set(CLIENT_HEADERS[0] + "-Instance", clientInstance);
+  headers.set(CLIENT_HEADER + "-Instance", clientInstance);
   if (!headers.has("X-Persona-Features")) headers.set("X-Persona-Features", CLIENT_FEATURES.join(","));
-  const op = OP_HEADERS.map(name => headers.get(name)).find(Boolean);
-  if (op) OP_HEADERS.forEach(name => headers.set(name, op));
   // the manager the assistant page shows, on the assistant's requests (lib/manager-choice.ts); none for the default
   if (!init.skipManagerSelection && !headers.has(MANAGER_HEADER)) {
     const manager = managerHeaderFor(path);
@@ -818,7 +816,7 @@ async function request<T>(path: string, init: ApiOptions, binary = false): Promi
   let body = init.body;
   if (init.json !== undefined) {
     headers.set("Content-Type", "application/json");
-    body = JSON.stringify(requestForHub(path, init.json));
+    body = JSON.stringify(init.json);
   }
   const method = init.method ?? "GET";
   if (isRequestBlockedByCompat(method, path)) throw compatBlockedError(path);

@@ -68,7 +68,7 @@ async function read(fresh: boolean) {
   const owner = typeof credentialOwner === "function" ? credentialOwner() : "";
   asking = true;
   try {
-    const next = listOf(await api<{ extensions?: HubExtension[]; plugins?: HubExtension[] }>(extRoot())).map(({ id, manager, icon_url, name, contributes }) =>
+    const next = listOf(await api<{ extensions?: HubExtension[] }>(extRoot())).map(({ id, manager, icon_url, name, contributes }) =>
       ({ id, manager, icon_url, name, contributes: { connectors: ids(contributes?.connectors), messaging: ids(contributes?.messaging) } }));
     if (gen !== generation || (typeof credentialOwner === "function" && owner !== credentialOwner())) return;
     if (JSON.stringify(next) !== JSON.stringify(list)) {

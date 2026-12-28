@@ -529,7 +529,6 @@ try {
           Authorization: "Bearer " + TOKEN,
           "X-Persona-Manager": "assistant",
           "X-Persona-Client": "web/1",
-          "X-Jarvis-Client": "web/1",
           "X-Persona-Client-Protocol": "3",
           "X-Persona-Min-Hub-Protocol": "1",
         },

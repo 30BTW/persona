@@ -2,13 +2,13 @@
 // A known manager can draw its snapshot before hello, then refresh on reconnect or when its places change.
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { credentialOwner, subscribeCredentialOwner } from "./api";
-import { extIdOf, hubHasExt, newRoutes } from "./extension-api";
+import { EXTENSIONS_FEATURE, extIdOf, hubHasExt } from "./extension-api";
 import { applyBadge, inboxItemPlace, placeOf, placesOf, uiPlaces, type BadgeEvent, type SlotName, type UIPlace } from "./extension-ui-slots";
 import { feedCacheScope, scopedKey } from "./feed-cache";
 import { knownDefaultManager, messageManager, useKnownDefault } from "./manager-choice";
 import { isResumed } from "./reconnect";
 import { safeUiPage } from "./settings/safe-ui";
-import { getState, onHubEvent, useStore } from "./store";
+import { getState, hubHas, onHubEvent, useStore } from "./store";
 
 /** Whether the hub has UI slots: extension_ui_slots (#1844), or plugin_ui_slots before it. */
 export const hasSlots = (features: string[]) => !safeUiPage && hubHasExt(features, "ui_slots");
@@ -122,8 +122,8 @@ function start() {
     if (places !== bucket.snapshot.places) publish(bucket, { ...bucket.snapshot, places });
   };
   onHubEvent("extension_ui", badge);
-  // A hub with the new names sends both events. Older hubs send only plugin_ui.
-  onHubEvent("plugin_ui", (msg) => { if (!newRoutes()) badge(msg); });
+  // A hub with the new names sends both events. Older hubs send only plugin_ui; the feature bit is empty before hello.
+  onHubEvent("plugin_ui", (msg) => { if (!hubHas(getState().features, EXTENSIONS_FEATURE, false)) badge(msg); });
   onHubEvent("assistant_pages", (msg) => {
     const manager = messageManager(msg);
     const bucket = buckets.get(manager);

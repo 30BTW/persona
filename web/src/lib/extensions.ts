@@ -338,7 +338,7 @@ const base = (id: string) => `${extRoot()}/${enc(id)}/-`;
 // entry-list or plain-object-list editors immediately after a save or lifecycle operation.
 const withEntryLists = (path: string) => `${path}${path.includes("?") ? "&" : "?"}entry_lists=1&object_lists=1`;
 
-type ListAnswer = { extensions?: HubExtension[]; plugins?: HubExtension[]; can_install?: boolean; markets?: boolean };
+type ListAnswer = { extensions?: HubExtension[]; can_install?: boolean; markets?: boolean };
 
 export const listExtensions = () => api<ListAnswer>(extRoot()).then((r) => listOf(r));
 /** The list with what this hub allows: installing at all (a database), and markets (docs/extensions/extensions.md "Extension marketplace"). */
@@ -348,7 +348,7 @@ export const listExtensionsInfo = (isAuthContextCurrent?: () => boolean, client?
     canInstall: !!r.can_install,
     markets: !!r.markets,
   }));
-/** A detail as either kind of hub sends it, its pages' places read with the new keys. */
+/** A detail as the hub sends it, its pages' places read with the new keys. */
 export const detailOf = (d: HubExtensionDetail): HubExtensionDetail => (d?.ui ? { ...d, ui: d.ui.map(placeOf) } : d);
 export const extensionDetail = (id: string, options?: Pick<Parameters<typeof api>[1] & object, "headers" | "signal" | "isAuthContextCurrent">, client?: ScopedAssistantClient) => {
   const path = withEntryLists(`${base(id)}/`);

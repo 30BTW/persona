@@ -84,7 +84,7 @@ export async function refreshVoice(now = Date.now()): Promise<void> {
     let extensions: HubExtension[];
     try {
       extensions = listOf(
-        await api<{ extensions?: HubExtension[]; plugins?: HubExtension[] }>(extRoot(), {
+        await api<{ extensions?: HubExtension[] }>(extRoot(), {
           signal: ac.signal,
           dedupe: false,
         }),
