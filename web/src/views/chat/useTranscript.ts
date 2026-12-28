@@ -48,11 +48,6 @@ function loadReconcile(): Promise<ReconcileModule | undefined> {
   );
 }
 
-function preloadReconcile(): Promise<ReconcileModule["reconcileHistoryTail"] | undefined> {
-  return loadReconcile().then((m) => m?.reconcileHistoryTail);
-}
-
-
 /** How often a page checks whether it is behind (a pure comparison; nothing is asked unless it is, lib/stale-page.ts). */
 const STALE_TICK_MS = 2000;
 // Give the reply item time to follow the idle status when the stream's end event is missing.
@@ -953,9 +948,6 @@ export function useTranscript(mid: string, sid: string, opts: {
       const { updatedAt: known } = liveSessionMeta(mid, sid, { updatedAt: updatedAt.current });
       if (outdated && known && !feedCacheOutdated(outdated, known)) showOutdated(true);
     };
-    const forgetCachedPage = () => {
-      dropCachedPage();
-    };
     let prefixReplay: { through: number; nextFrom: number } | undefined;
     type PendingFrame = { items: Item[]; from?: number; to?: number; first?: number; last?: number; more?: boolean; split?: boolean };
     /** The page is one frame of a split replay, and its last frame has not come in meanwhile. */
@@ -1024,7 +1016,7 @@ export function useTranscript(mid: string, sid: string, opts: {
       latest = [];
     };
     const saveShown = () => {
-      latest = mergeItems(itemsRef.current, unread);
+      latest = coming.current === drawnRef.current ? mergeItems(itemsRef.current, unread) : unread;
       apply(unread.filter((row) => row.seq >= itemsRef.current[0].seq)); // the ones above are there to be paged to
       unread = [];
       holed = shownHoled;
@@ -1170,7 +1162,7 @@ export function useTranscript(mid: string, sid: string, opts: {
       holdLatest();
       prefixReplay = undefined;
       clearPending(nextHistory);
-      void preloadReconcile();
+      void loadReconcile();
       pendingGapFill = false;
       pullCtl?.abort();
       clearTimeout(gapTimer.current);
@@ -1822,6 +1814,10 @@ export function useTranscript(mid: string, sid: string, opts: {
         partialPage = false;
         setPartial(false);
       }
+      if (!latest.length && batch.length && e.has_more === undefined && (e.from_seq ?? 0) > covered.current) {
+        latestMore = true;
+        updateHasMore(true);
+      }
       recordPending(e);
       remember(e.items ?? [], gap || partialPage);
       const liveHandoff = matchLiveItems(batch, e.has_more === undefined);
@@ -2020,13 +2016,13 @@ export function useTranscript(mid: string, sid: string, opts: {
       if (
         (replacing.current || changed) &&
         !isFallback && !clearChanged &&
-        !skips &&
+        !skips && (!tailOwed || batch[0]?.seq <= covered.current + 1) &&
         hadAuthoritativeHistory &&
         batch.length > 0 &&
         itemsRef.current.length > 0 &&
         coming.current === drawnRef.current // else itemsRef has the rows that were just replaced
       ) {
-        if (!cachedReconcile) void preloadReconcile();
+        if (!cachedReconcile) void loadReconcile();
         const reconciled = cachedReconcile?.({
           prevItems: landed.current?.before === itemsRef.current[0].seq ? mergeItems(itemsRef.current, landed.current.rows) : itemsRef.current,
           prevHistory: history.current,
@@ -2062,45 +2058,8 @@ export function useTranscript(mid: string, sid: string, opts: {
           latestMore = Boolean(p.has_more);
           holed = false;
           updateHasMore(reconciled.nextHasMore);
-          const nextHistory = p.history || pendingHistory || history.current;
-          const rotated = Boolean(nextHistory && history.current && nextHistory !== history.current);
-          history.current = nextHistory;
-          if (p.committed_to_seq !== undefined) committedWatermark.current = p.committed_to_seq;
-          else if (!omitCommittedFallback) committedWatermark.current = reconciled.incomingCommitted;
-          else if (rotated) committedWatermark.current = undefined;
           setReconcileEpoch((n) => n + 1);
-          reconcileLiveOnReplace(latest, pageTo, false);
-          setReplacing(false);
-          partialPage = false;
-          setPartial(false);
-          setAuthoritative(true);
-          everAuthoritative = true;
-          setPageEpoch((n) => n + 1);
-          setLiveUpdatedAfterPage(false);
-          recovered(batch);
-          const hadDelta = pendingDelta;
-          const hadEnd = pendingEnd;
-          clearPending("", ticket);
-          // Graduated exported sequences can be lower than temporary synthetic tail sequences.
-          const { nextCovered, pendingGap } = resolveSpans(pageTo, spans);
-          prefixReplay = reconciled.nextHasMore && pendingReplayNext !== undefined && pendingReplayNext < nextCovered
-            ? { through: nextCovered, nextFrom: pendingReplayNext }
-            : undefined;
-          if (pendingGap) {
-            covered.current = nextCovered;
-            cancelSave();
-            queueGapFill();
-          } else {
-            pendingGapFill = tailOwed = false;
-            batchOwed = splitTail(p, pageTo, spans);
-            if (!batchOwed) undate();
-            cancelSave();
-            covered.current = nextCovered;
-            save();
-            if (!tallyNotLive(tally)) setNotLive(false);
-          }
-          if (matchLiveItems(batch)) publishLive();
-          replayLive(hadDelta, hadEnd, batch);
+          finishPage(false, reconciled.nextHasMore);
           return;
         }
       }
@@ -2112,7 +2071,7 @@ export function useTranscript(mid: string, sid: string, opts: {
         hadAuthoritativeHistory &&
         itemsRef.current.length > 0 &&
         batch.length === 0 &&
-        pushes.length === 0 &&
+        (!pushes.length || active) &&
         !p.history?.endsWith(":cut:0")
       ) {
         const confirmKey = `${p.history ?? ""}|${p.to_seq ?? 0}`;
@@ -2124,6 +2083,7 @@ export function useTranscript(mid: string, sid: string, opts: {
           setNotLive(true);
           setReplacing(false);
           if (!latest.length) saveShown();
+          if (pushes.length && !tailOwed && !partialPage && !batchOwed) scheduleSave();
           clearTimeout(emptyConfirmTimer);
           emptyConfirmTimer = window.setTimeout(() => {
             emptyConfirmTimer = undefined;
@@ -2153,63 +2113,57 @@ export function useTranscript(mid: string, sid: string, opts: {
       latest = refreshed(mends ? [] : latest, batch);
       latestMore = Boolean(p.has_more);
       if (replace || !keepsTop) updateHasMore(latestMore);
-      const nextHistory = p.history || pendingHistory || history.current;
-      const rotated = Boolean(nextHistory && history.current && nextHistory !== history.current);
-      history.current = nextHistory;
-      if (incomingCommitted !== undefined) committedWatermark.current = incomingCommitted;
-      else if ((replace || rotated) && !isFallback && (fromWs || p.history?.includes(":projected:"))) committedWatermark.current = undefined;
-      if (replacing.current || changed || clearChanged) reconcileLiveOnReplace(latest, pageTo, clearChanged);
-      setReplacing(false);
-      partialPage = isFallback;
-      setPartial(isFallback);
-      historyMissing.current = false;
-      if (!isFallback) {
-        setAuthoritative(true);
-        everAuthoritative = true;
-        setPageEpoch((n) => n + 1);
-        setLiveUpdatedAfterPage(false);
-        if (history.current && !cachedReconcile) void preloadReconcile();
-        recovered(batch);
-      }
-      const hadDelta = pendingDelta;
-      const hadEnd = pendingEnd;
-      clearPending("", clearChanged ? undefined : ticket);
-      const { nextCovered, pendingGap: resolvedPendingGap } = !isFallback
-        ? resolveSpans(Math.max(replace ? 0 : covered.current, pageTo), spans)
-        : { nextCovered: Math.max(replace ? 0 : covered.current, pageTo), pendingGap: false };
-      let pendingGap = resolvedPendingGap;
-      // A cached cold delta can name more_after even when its spans are contiguous. That continuation is part of the
-      // unified commit result: the normal branch must not clear pendingGapFill or save this partial window as the last
-      // complete snapshot before the follow-up fetch closes the backlog.
-      const continuesAfter = !isFallback && Boolean(p.more_after);
-      if (replace) {
-        prefixReplay = pendingReplayNext !== undefined && pendingReplayNext < nextCovered
-          ? { through: nextCovered, nextFrom: pendingReplayNext }
-          : undefined;
-      } else if (pendingReplayNext !== undefined && pendingReplayNext < nextCovered) {
-        prefixReplay = { through: nextCovered, nextFrom: pendingReplayNext };
-      }
-      if (!isFallback && !replace && !hadAuthoritativeHistory && !active && seedItems.some((i) => i.seq <= nextCovered) && latest.some((i) => i.seq > nextCovered + 1)) pendingGap = true;
-      if (isFallback) {
-        setNotLive(true);
+      finishPage(gap);
+
+      // Both a joined rewrite and a replacement start coverage at the new page.
+      function finishPage(gap: boolean, joinedMore?: boolean) {
+        const joined = joinedMore !== undefined;
+        const nextHistory = p.history || pendingHistory || history.current;
+        const rotated = Boolean(nextHistory && history.current && nextHistory !== history.current);
+        history.current = nextHistory;
+        if (incomingCommitted !== undefined) committedWatermark.current = incomingCommitted;
+        else if ((rotated || replace && !joined) && !isFallback && omitCommittedFallback) committedWatermark.current = undefined;
+        if (replacing.current || changed || clearChanged) reconcileLiveOnReplace(latest, pageTo, clearChanged);
+        setReplacing(false);
+        partialPage = isFallback;
+        setPartial(isFallback);
+        historyMissing.current = false;
+        if (!isFallback) {
+          setAuthoritative(true);
+          everAuthoritative = true;
+          setPageEpoch((n) => n + 1);
+          setLiveUpdatedAfterPage(false);
+          if (history.current && !cachedReconcile) void loadReconcile();
+          recovered(batch);
+        }
+        const hadDelta = pendingDelta;
+        const hadEnd = pendingEnd;
+        clearPending("", clearChanged ? undefined : ticket);
+        const startCovered = replace ? pageTo : Math.max(covered.current, pageTo);
+        const { nextCovered, pendingGap } = isFallback
+          ? { nextCovered: startCovered, pendingGap: false }
+          : resolveSpans(startCovered, spans);
+        if (pendingReplayNext !== undefined && pendingReplayNext < nextCovered && joinedMore !== false) {
+          prefixReplay = { through: nextCovered, nextFrom: pendingReplayNext };
+        } else if (replace) prefixReplay = undefined;
+        const coldGap = !replace && !hadAuthoritativeHistory && seedItems.some((i) => i.seq <= nextCovered) && latest.some((i) => i.seq > nextCovered + 1);
         cancelSave();
-        covered.current = nextCovered;
-        if (covered.current > 0) queueGapFill();
-      } else if (gap || pendingGap || continuesAfter) {
-        if (!gap) covered.current = nextCovered;
-        cancelSave();
-        queueGapFill();
-      } else {
-        pendingGapFill = tailOwed = false;
-        batchOwed = splitTail(p, pageTo, spans);
-        if (!batchOwed) undate();
-        cancelSave();
-        covered.current = nextCovered;
-        save();
-        if (!tallyNotLive(tally)) setNotLive(false);
+        if (!gap || isFallback) covered.current = nextCovered;
+        if (isFallback) {
+          setNotLive(true);
+          if (covered.current > 0) queueGapFill();
+        } else if (gap || pendingGap || coldGap || p.more_after) {
+          queueGapFill();
+        } else {
+          pendingGapFill = tailOwed = false;
+          batchOwed = splitTail(p, pageTo, spans);
+          if (!batchOwed) undate();
+          save();
+          if (!tallyNotLive(tally)) setNotLive(false);
+        }
+        if (matchLiveItems(batch)) publishLive();
+        replayLive(hadDelta, hadEnd, batch);
       }
-      if (matchLiveItems(batch)) publishLive();
-      replayLive(hadDelta, hadEnd, batch);
     }
 
     acceptClear.current = (nextHistory, floor) => {
@@ -2302,7 +2256,7 @@ export function useTranscript(mid: string, sid: string, opts: {
         return false;
       }
       if (!catchUpSignal) expectNewest();
-      if (replacing.current || history.current) void preloadReconcile();
+      if (replacing.current || history.current) void loadReconcile();
       let autoAborted = false;
       let receivedItems = false;
       let confirmed = false;
@@ -2355,7 +2309,7 @@ export function useTranscript(mid: string, sid: string, opts: {
             const hardReset = verdict?.status === "authoritative" && (verdict.reason === "history" || verdict.reason === "clear");
             if (hardReset) {
               // History rotated or the clear boundary advanced: hide the stale frame immediately and take a full page.
-              forgetCachedPage();
+              dropCachedPage();
               seedItems = []; latest = []; latestMore = false;
               history.current = ""; clearFloor.current = undefined; covered.current = 0;
               disownReads();
