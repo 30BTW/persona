@@ -206,7 +206,7 @@ describe("MorningSystem Hub errors", () => {
 
   it("keeps the running status informational at zero errors", async () => {
     await renderErrors(0);
-    expect(apiMock).toHaveBeenCalledWith("/hub/update", undefined);
+    expect(apiMock).toHaveBeenCalledWith("/hub/update", { signal: expect.any(AbortSignal) });
     expect(host.querySelector("button[aria-haspopup='dialog']")).toBeNull();
     expect(apiMock.mock.calls.some(([path]) => path === "/hub/errors/summary")).toBe(false);
   });

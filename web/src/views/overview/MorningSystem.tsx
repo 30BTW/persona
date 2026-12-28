@@ -2,9 +2,9 @@
 // running, each one of Overview's sections Arrange moves and hides (lib/overview-cards.ts). Read from what the hub already
 // serves: /metrics and each computer's day of samples, /usage/days and the usage windows, the knowledge lists, the
 // routines, the extensions and the hub's update status. Nothing here changes anything.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatDate, t } from "../../i18n";
-import { api } from "../../lib/api";
+import { api, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { listExtensions, isProblem, type HubExtension } from "../../lib/extensions";
 import { hubUpdate, type HubUpdateStatus } from "../../lib/hub-update";
 import { LIST_KINDS, type KBEntry, type KBKind, type KBList } from "../../lib/kb";
@@ -135,30 +135,46 @@ const partTotal = (t: TokenCounts) => dayTotal({ date: "", ...t });
 /** Yesterday's tokens by computer or by model (GET /usage/day, the hub's `usage_day`): the three largest, each a bar of
  *  its share. Nothing from a hub without it. */
 function YesterdayParts() {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const manager = useShownManager();
+  const scope = JSON.stringify([owner, manager]);
   const has = useStore((st) => st.features.includes("usage_day"));
-  const [state, setState] = useState<{ manager: string; day: UsageDayAnswer["usage"] | null }>({ manager, day: null });
+  const [state, setState] = useState<{ scope: string; day: UsageDayAnswer["usage"] | null }>({ scope, day: null });
   const [by, setBy] = useState<"machines" | "models">("machines");
   const generation = useRef(0);
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
   useEffect(() => {
-    if (!has) return;
+    if (!has) {
+      setState((s) => (s.day ? { scope, day: null } : s));
+      return;
+    }
     let cancelled = false;
     const controller = new AbortController();
+    const reqOwner = owner;
+    const reqScope = scope;
     const req = ++generation.current;
-    setState((s) => (s.manager === manager ? s : { manager, day: null }));
+    setState((s) => (s.scope === reqScope ? s : { scope: reqScope, day: null }));
     void api<UsageDayAnswer>("/usage/day", { signal: controller.signal }).then(
       (r) => {
-        if (cancelled || controller.signal.aborted || req !== generation.current) return;
-        setState({ manager, day: r.usage });
+        if (
+          cancelled ||
+          controller.signal.aborted ||
+          req !== generation.current ||
+          scopeRef.current !== reqScope ||
+          credentialOwner() !== reqOwner
+        ) return;
+        setState({ scope: reqScope, day: r.usage });
       },
       () => {},
     );
     return () => {
       cancelled = true;
+      generation.current += 1;
       controller.abort();
     };
-  }, [has, manager]);
-  const day = state.manager === manager ? state.day : null;
+  }, [has, owner, manager, scope]);
+  const day = has && state.scope === scope ? state.day : null;
   const parts = day?.[by] ?? [];
   const total = day ? partTotal(day.total) : 0;
   if (!has || !day || total === 0 || parts.length === 0) return null;
@@ -187,14 +203,20 @@ function YesterdayParts() {
 
 /** Yesterday's tokens, against the six days before it, as the seven-day stacked chart; then each account's room left and when it resets. */
 export function Tokens() {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const manager = useShownManager();
-  const [state, setState] = useState<{ manager: string; days: UsageDay[] | null }>({ manager, days: null });
+  const scope = JSON.stringify([owner, manager]);
+  const [state, setState] = useState<{ scope: string; days: UsageDay[] | null }>({ scope, days: null });
   const live = useLiveRate();
   const generation = useRef(0);
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
   useEffect(() => {
     let cancelled = false;
     let activeController: AbortController | null = null;
-    setState((s) => (s.manager === manager ? s : { manager, days: null }));
+    const reqOwner = owner;
+    const reqScope = scope;
+    setState((s) => (s.scope === reqScope ? s : { scope: reqScope, days: null }));
     const read = () => {
       activeController?.abort();
       const controller = new AbortController();
@@ -202,8 +224,14 @@ export function Tokens() {
       const req = ++generation.current;
       void fetchUsageDays(8, controller.signal).then(
         (r) => {
-          if (cancelled || controller.signal.aborted || req !== generation.current) return;
-          setState({ manager, days: r.days ?? [] });
+          if (
+            cancelled ||
+            controller.signal.aborted ||
+            req !== generation.current ||
+            scopeRef.current !== reqScope ||
+            credentialOwner() !== reqOwner
+          ) return;
+          setState({ scope: reqScope, days: r.days ?? [] });
         },
         () => {},
       );
@@ -212,11 +240,12 @@ export function Tokens() {
     const every = setInterval(read, 10 * 60_000);
     return () => {
       cancelled = true;
+      generation.current += 1;
       activeController?.abort();
       clearInterval(every);
     };
-  }, [manager]);
-  const days = state.manager === manager ? state.days : null;
+  }, [owner, manager, scope]);
+  const days = state.scope === scope ? state.days : null;
   const accounts = displayUsageAccounts(useUsageWindows()).filter((a) => a.windows.length);
   // the same seven buckets feed the headline comparison and the stacked chart (charts/token-week.ts)
   const buckets = useMemo(() => tokenWeekBuckets(days), [days]);
@@ -284,18 +313,42 @@ const KB_ICON: Record<KBKind, IconName> = { projects: "layers", topics: "light",
 
 /** The knowledge base's last day: how many entries changed and the newest three. Read once when Overview opens. */
 export function Knowledge() {
-  const [recent, setRecent] = useState<KBEntry[] | null>(null);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const manager = useShownManager();
+  const scope = JSON.stringify([owner, manager]);
+  const [recentState, setRecentState] = useState<{ scope: string; entries: KBEntry[] | null }>({ scope, entries: null });
   const hasStats = useStore((st) => st.features.includes("kb_stats"));
-  const [stats, setStats] = useState<KBStats | null>(null);
+  const [statsState, setStatsState] = useState<{ scope: string; stats: KBStats | null }>({ scope, stats: null });
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const statsSeqRef = useRef(0);
+  const recentSeqRef = useRef(0);
   useEffect(() => {
-    if (!hasStats) return;
+    if (!hasStats) {
+      setStatsState((s) => (s.stats ? { scope, stats: null } : s));
+      return;
+    }
     let alive = true;
     let pendingAttempt = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let activeCtrl: AbortController | null = null;
+    const reqOwner = owner;
+    const reqScope = scope;
+    setStatsState((s) => (s.scope === reqScope ? s : { scope: reqScope, stats: null }));
     const load = () => {
-      void api<KBStats>("/kb/stats").then((r) => {
-        if (!alive) return;
-        setStats(r);
+      activeCtrl?.abort();
+      const ctrl = new AbortController();
+      activeCtrl = ctrl;
+      const seq = ++statsSeqRef.current;
+      void api<KBStats>("/kb/stats", { signal: ctrl.signal }).then((r) => {
+        if (
+          !alive ||
+          ctrl.signal.aborted ||
+          statsSeqRef.current !== seq ||
+          scopeRef.current !== reqScope ||
+          credentialOwner() !== reqOwner
+        ) return;
+        setStatsState({ scope: reqScope, stats: r });
         // A cold hub counts in the background; poll this small summary until the first real counts arrive, with
         // exponential backoff while the response remains explicitly not ready.
         if (kbCountsPending(r)) {
@@ -309,18 +362,40 @@ export function Knowledge() {
     load();
     return () => {
       alive = false;
+      statsSeqRef.current += 1;
+      activeCtrl?.abort();
       if (retry) clearTimeout(retry);
     };
-  }, [hasStats]);
+  }, [hasStats, owner, manager, scope]);
   useEffect(() => {
+    let alive = true;
     const ctrl = new AbortController();
+    const reqOwner = owner;
+    const reqScope = scope;
+    const seq = ++recentSeqRef.current;
     const since = Date.now() - 86_400_000;
+    setRecentState((s) => (s.scope === reqScope ? s : { scope: reqScope, entries: null }));
     void Promise.all(LIST_KINDS.map((k) => api<KBList>(`/kb/${k}`, { signal: ctrl.signal }).then((r) => (r.items ?? []).map((e) => ({ ...e, kind: e.kind || k })), () => [] as KBEntry[]))).then((lists) => {
-      if (ctrl.signal.aborted) return;
-      setRecent(lists.flat().filter((e) => e.updated && Date.parse(e.updated) >= since).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")));
+      if (
+        !alive ||
+        ctrl.signal.aborted ||
+        recentSeqRef.current !== seq ||
+        scopeRef.current !== reqScope ||
+        credentialOwner() !== reqOwner
+      ) return;
+      setRecentState({
+        scope: reqScope,
+        entries: lists.flat().filter((e) => e.updated && Date.parse(e.updated) >= since).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")),
+      });
     });
-    return () => ctrl.abort();
-  }, []);
+    return () => {
+      alive = false;
+      recentSeqRef.current += 1;
+      ctrl.abort();
+    };
+  }, [owner, manager, scope]);
+  const recent = recentState.scope === scope ? recentState.entries : null;
+  const stats = hasStats && statsState.scope === scope ? statsState.stats : null;
   return (
     <section>
       <Rule title={t("overview-morning.knowledge")} link={{ to: { name: "kb" }, label: t("overview-morning.open") }} />
@@ -347,15 +422,73 @@ export function Knowledge() {
 /** Persona's own running: each routine's last run (a cross for one that failed) or its next, then the extensions that
  *  need a look and a hub update waiting. */
 export function PersonaRunning({ routines, now }: { routines: Task[] | null; now: Date }) {
-  const [extensions, setExtensions] = useState<HubExtension[] | null>(null);
-  const [update, setUpdate] = useState<HubUpdateStatus | null>(null);
-  const [showErrorSummary, setShowErrorSummary] = useState(false);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const manager = useShownManager();
+  const extScope = JSON.stringify([owner, manager]);
+  const [extensionsState, setExtensionsState] = useState<{ scope: string; items: HubExtension[] | null }>({
+    scope: extScope,
+    items: null,
+  });
+  const [updateState, setUpdateState] = useState<{ owner: string; status: HubUpdateStatus | null }>({
+    owner,
+    status: null,
+  });
+  const [errorSummaryState, setErrorSummaryState] = useState<{ owner: string; open: boolean }>({
+    owner,
+    open: false,
+  });
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
+  const extScopeRef = useRef(extScope);
+  extScopeRef.current = extScope;
+  const extSeqRef = useRef(0);
+  const updateSeqRef = useRef(0);
   useEffect(() => {
     let alive = true;
-    void listExtensions().then((l) => { if (alive) setExtensions(l); }, () => {});
-    void hubUpdate().then((s) => { if (alive) setUpdate(s); }, () => {});
-    return () => { alive = false; };
-  }, []);
+    const reqOwner = owner;
+    const reqScope = extScope;
+    const seq = ++extSeqRef.current;
+    setExtensionsState((s) => (s.scope === reqScope ? s : { scope: reqScope, items: null }));
+    void listExtensions().then((l) => {
+      if (
+        !alive ||
+        extSeqRef.current !== seq ||
+        extScopeRef.current !== reqScope ||
+        credentialOwner() !== reqOwner
+      ) return;
+      setExtensionsState({ scope: reqScope, items: l });
+    }, () => {});
+    return () => {
+      alive = false;
+      extSeqRef.current += 1;
+    };
+  }, [owner, manager, extScope]);
+  useEffect(() => {
+    let alive = true;
+    const controller = new AbortController();
+    const reqOwner = owner;
+    const seq = ++updateSeqRef.current;
+    setUpdateState((s) => (s.owner === reqOwner ? s : { owner: reqOwner, status: null }));
+    setErrorSummaryState((s) => (s.owner === reqOwner ? s : { owner: reqOwner, open: false }));
+    void hubUpdate({ signal: controller.signal }).then((s) => {
+      if (
+        !alive ||
+        controller.signal.aborted ||
+        updateSeqRef.current !== seq ||
+        ownerRef.current !== reqOwner ||
+        credentialOwner() !== reqOwner
+      ) return;
+      setUpdateState({ owner: reqOwner, status: s });
+    }, () => {});
+    return () => {
+      alive = false;
+      updateSeqRef.current += 1;
+      controller.abort();
+    };
+  }, [owner]);
+  const extensions = extensionsState.scope === extScope ? extensionsState.items : null;
+  const update = updateState.owner === owner ? updateState.status : null;
+  const showErrorSummary = errorSummaryState.owner === owner && errorSummaryState.open;
   const shown = (routines ?? []).filter((r) => r.enabled || r.facts).sort((a, b) => Number(Boolean(b.facts)) - Number(Boolean(a.facts)) || (b.last_run ?? "").localeCompare(a.last_run ?? "")).slice(0, 5);
   const problems = (extensions ?? []).filter((e) => e.enabled !== false && isProblem(e));
   const fine = (extensions ?? []).filter((e) => e.enabled !== false && !isProblem(e)).length;
@@ -402,7 +535,7 @@ export function PersonaRunning({ routines, now }: { routines: Task[] | null; now
                   aria-label={t("overview-morning.hub_error_action", { summary: errorText })}
                   aria-haspopup="dialog"
                   aria-expanded={showErrorSummary}
-                  onClick={() => setShowErrorSummary(true)}
+                  onClick={() => setErrorSummaryState({ owner, open: true })}
                 >
                   {errorText}
                 </button>
@@ -416,7 +549,7 @@ export function PersonaRunning({ routines, now }: { routines: Task[] | null; now
           )}
         </div>
       )}
-      <HubErrorSummary open={showErrorSummary} onClose={() => setShowErrorSummary(false)} errors={errors} hours={hours} />
+      <HubErrorSummary open={showErrorSummary} onClose={() => setErrorSummaryState({ owner, open: false })} errors={errors} hours={hours} />
     </section>
   );
 }
