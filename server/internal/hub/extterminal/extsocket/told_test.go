@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/hub/extterminal/extsocket"
 	"github.com/nwverse/persona/server/internal/hub/sessioncache"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -217,4 +219,275 @@ func TestNoToldViewGivesEachAsItIs(t *testing.T) {
 	if rows[0].Todo == nil || items[0].Injected.TodoID != "a" {
 		t.Error("what was given is changed")
 	}
+}
+
+// toctouToldHost lets a test flip Current from true (pre-write) to false (post-write)
+// and inject a concurrent live Take between the two checks.
+type toctouToldHost struct {
+	*toldHub
+	interceptConn *byte
+	onFirstCheck  func()
+	checked       int
+}
+
+func (h *toctouToldHost) Current(manager string, conn *byte) bool {
+	if conn == h.interceptConn {
+		h.checked++
+		if h.checked == 1 {
+			if h.onFirstCheck != nil {
+				h.onFirstCheck()
+			}
+			return true
+		}
+		return false
+	}
+	return h.toldHub.Current(manager, conn)
+}
+
+func TestToldBookStaleConnectionTakePreservesLiveEntry(t *testing.T) {
+	t.Run("stale connection after live takeover does not wipe or notify", func(t *testing.T) {
+		var b extsocket.ToldBook
+		h, stale, live := newToldHub(), new(byte), new(byte)
+		h.cards = []proto.Interaction{{ID: "ix", Manager: "m1", TodoID: "a"}}
+
+		b.Take(h, "box", "m1", live, ids("a"))()
+		h.did()
+
+		h.over[stale] = true
+		b.Take(h, "box", "m1", stale, ids("b"))()
+		if !b.Of(h, "box").Names("a") || b.Of(h, "box").Names("b") {
+			t.Fatalf("after stale Take(b): names(a)=%v names(b)=%v, want true/false", b.Of(h, "box").Names("a"), b.Of(h, "box").Names("b"))
+		}
+		if sent := h.did(); sent != "" {
+			t.Fatalf("stale Take(b) spuriously notified %q", sent)
+		}
+
+		b.Take(h, "box", "m1", stale, nil)()
+		if !b.Of(h, "box").Names("a") {
+			t.Fatal("stale Take(nil) wiped live connection entry")
+		}
+		if sent := h.did(); sent != "" {
+			t.Fatalf("stale Take(nil) spuriously notified %q", sent)
+		}
+	})
+
+	t.Run("TOCTOU stale connection restores concurrent live takeover", func(t *testing.T) {
+		var b extsocket.ToldBook
+		base, stale, live := newToldHub(), new(byte), new(byte)
+		h := &toctouToldHost{
+			toldHub:       base,
+			interceptConn: stale,
+		}
+		h.onFirstCheck = func() {
+			base.over[stale] = true
+			b.Take(base, "box", "m1", live, ids("a"))()
+			base.did()
+		}
+
+		b.Take(h, "box", "m1", stale, ids("b"))()
+		if h.checked < 2 {
+			t.Fatalf("expected both pre- and post-write Current checks, got %d", h.checked)
+		}
+		if !b.Of(base, "box").Names("a") || b.Of(base, "box").Names("b") {
+			t.Fatalf("after TOCTOU stale Take: names(a)=%v names(b)=%v, want true/false", b.Of(base, "box").Names("a"), b.Of(base, "box").Names("b"))
+		}
+		if sent := base.did(); sent != "" {
+			t.Fatalf("TOCTOU stale Take spuriously notified %q", sent)
+		}
+	})
+
+	t.Run("non-owner manager Take does not clobber current owner", func(t *testing.T) {
+		var b extsocket.ToldBook
+		h, conn1, conn2 := newToldHub(), new(byte), new(byte)
+		h.owners["box"] = "m2"
+		b.Take(h, "box", "m2", conn2, ids("a"))()
+		h.did()
+
+		b.Take(h, "box", "m1", conn1, ids("b"))()
+		if !b.Of(h, "box").Names("a") || b.Of(h, "box").Names("b") {
+			t.Fatalf("non-owner Take clobbered live owner: names(a)=%v names(b)=%v", b.Of(h, "box").Names("a"), b.Of(h, "box").Names("b"))
+		}
+		if sent := h.did(); sent != "" {
+			t.Fatalf("non-owner Take spuriously notified %q", sent)
+		}
+	})
+}
+
+func TestToldBookOwnershipTransferNotifiesSameTodos(t *testing.T) {
+	var b extsocket.ToldBook
+	h, conn1, conn2 := newToldHub(), new(byte), new(byte)
+	h.cards = []proto.Interaction{{ID: "ix2", Manager: "m2", TodoID: "a"}}
+
+	b.Take(h, "box", "m1", conn1, ids("a"))()
+	h.did()
+
+	// Ownership moves to m2 without Drop; Of(h, "box") is now empty for m2.
+	h.owners["box"] = "m2"
+	if b.Of(h, "box").Names("a") {
+		t.Fatal("before m2 Take: expected empty visibility")
+	}
+
+	// m2 reports the same todo set {"a"}; visibility changes from {} to {"a"}, so
+	// extensions must be sent both the list and m2's pending card.
+	b.Take(h, "box", "m2", conn2, ids("a"))()
+	if !b.Of(h, "box").Names("a") {
+		t.Fatal("after m2 Take: expected todo a to be named")
+	}
+	if got := h.did(); got != "card ix2, list box" {
+		t.Fatalf("after ownership transfer Take(a): sent %q, want %q", got, "card ix2, list box")
+	}
+
+	// Conversely, if ownership moves back to m1 and m1 reports empty, visibility
+	// was already empty for m1, so no spurious cursors or card updates should fire.
+	h.owners["box"] = "m1"
+	b.Take(h, "box", "m1", conn1, nil)()
+	if got := h.did(); got != "" {
+		t.Fatalf("after ownership transfer Take(nil): sent %q, want empty", got)
+	}
+}
+
+func TestToldBookStateMachineProperties(t *testing.T) {
+	machines := []string{"box", "mini"}
+	managers := []string{"m1", "m2"}
+	allTodos := []wireids.TodoID{"a", "b", "c"}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		var b extsocket.ToldBook
+		h := &toldHub{
+			owners: map[string]string{"box": "m1", "mini": "m2"},
+			rows: map[string][]proto.Session{
+				"box":  {{SessionID: "s1", Todo: &proto.TodoRef{ID: "a"}}, {SessionID: "s2", Todo: &proto.TodoRef{ID: "b"}}},
+				"mini": {{SessionID: "s3", Todo: &proto.TodoRef{ID: "a"}}, {SessionID: "s4", Todo: &proto.TodoRef{ID: "c"}}},
+			},
+			over: map[*byte]bool{},
+			out:  map[string][]sessioncache.SentRow{},
+		}
+		conns := map[string][]*byte{
+			"m1": {new(byte), new(byte), new(byte)},
+			"m2": {new(byte), new(byte), new(byte)},
+		}
+		curConn := map[string]int{"m1": 0, "m2": 0}
+		for _, mgr := range managers {
+			for i, c := range conns[mgr] {
+				h.over[c] = i != curConn[mgr]
+			}
+		}
+
+		type storedEntry struct {
+			told    sessioncache.Told
+			manager string
+			conn    *byte
+			present bool
+		}
+		model := map[string]storedEntry{}
+		modelVisible := func(machine string) sessioncache.Told {
+			e := model[machine]
+			owner, ok := h.owners[machine]
+			if !e.present || !ok || owner != e.manager {
+				return sessioncache.Told{}
+			}
+			return e.told
+		}
+		assertMatchesModel := func(step int, op string) {
+			for _, m := range machines {
+				got := b.Of(h, m)
+				want := modelVisible(m)
+				if !got.Same(want) {
+					rt.Fatalf("step %d (%s): machine %s Of mismatch: got %v, want %v", step, op, m, got, want)
+				}
+			}
+		}
+
+		steps := rapid.IntRange(1, 30).Draw(rt, "steps")
+		for step := range steps {
+			op := rapid.IntRange(0, 5).Draw(rt, "op")
+			switch op {
+			case 0, 1: // Take from any manager and any connection (current or stale)
+				machine := rapid.SampledFrom(machines).Draw(rt, "machine")
+				mgr := rapid.SampledFrom(managers).Draw(rt, "mgr")
+				cidx := rapid.IntRange(0, len(conns[mgr])-1).Draw(rt, "cidx")
+				conn := conns[mgr][cidx]
+				var todoList []wireids.TodoID
+				for _, id := range allTodos {
+					if rapid.Bool().Draw(rt, "has_"+string(id)) {
+						todoList = append(todoList, id)
+					}
+				}
+				beforeVis := modelVisible(machine)
+				isCurrent := !h.over[conn]
+				owner, listed := h.owners[machine]
+				isValid := isCurrent && listed && owner == mgr
+
+				b.Take(h, machine, mgr, conn, todoList)()
+				sent := h.did()
+
+				if isValid {
+					nowTold := sessioncache.ToldOf(todoList)
+					model[machine] = storedEntry{told: nowTold, manager: mgr, conn: conn, present: true}
+					if !nowTold.Has(beforeVis) && !strings.Contains(sent, "cursors") {
+						rt.Fatalf("step %d (Take valid): expected cursors when shrinking visibility, got %q", step, sent)
+					}
+					if !beforeVis.Alike(nowTold, h.rows[machine]) && !strings.Contains(sent, "list "+machine) {
+						rt.Fatalf("step %d (Take valid): expected list %s when rows visibility changed, got %q", step, machine, sent)
+					}
+				} else {
+					cur := model[machine]
+					if cur.present && cur.manager == mgr && cur.conn == conn {
+						delete(model, machine)
+					} else if sent != "" {
+						rt.Fatalf("step %d (Take stale/non-owner): unexpected notifications %q", step, sent)
+					}
+				}
+				assertMatchesModel(step, "Take")
+
+			case 2: // Switch current connection for a manager (optionally ForgetOlder)
+				mgr := rapid.SampledFrom(managers).Draw(rt, "mgr")
+				next := (curConn[mgr] + 1) % len(conns[mgr])
+				h.over[conns[mgr][curConn[mgr]]] = true
+				curConn[mgr] = next
+				h.over[conns[mgr][next]] = false
+				if rapid.Bool().Draw(rt, "forgetOlder") {
+					b.ForgetOlder(h, mgr, conns[mgr][next])
+					h.did()
+					for m, e := range model {
+						if e.present && e.manager == mgr && e.conn != conns[mgr][next] {
+							delete(model, m)
+						}
+					}
+				}
+				assertMatchesModel(step, "SwitchConn")
+
+			case 3: // Forget a specific connection
+				mgr := rapid.SampledFrom(managers).Draw(rt, "mgr")
+				cidx := rapid.IntRange(0, len(conns[mgr])-1).Draw(rt, "cidx")
+				conn := conns[mgr][cidx]
+				b.Forget(h, mgr, conn)
+				h.did()
+				for m, e := range model {
+					if e.present && e.manager == mgr && e.conn == conn {
+						delete(model, m)
+					}
+				}
+				assertMatchesModel(step, "Forget")
+
+			case 4: // Transfer machine ownership (optionally Drop)
+				machine := rapid.SampledFrom(machines).Draw(rt, "machine")
+				newOwner := rapid.SampledFrom(managers).Draw(rt, "newOwner")
+				if rapid.Bool().Draw(rt, "drop") {
+					b.Drop(h, machine)()
+					h.did()
+					delete(model, machine)
+				}
+				h.owners[machine] = newOwner
+				assertMatchesModel(step, "TransferOwner")
+
+			case 5: // Untell a machine
+				machine := rapid.SampledFrom(machines).Draw(rt, "machine")
+				b.Untell(h, machine)
+				h.did()
+				delete(model, machine)
+				assertMatchesModel(step, "Untell")
+			}
+		}
+	})
 }
