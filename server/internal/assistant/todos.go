@@ -1478,7 +1478,6 @@ func (s *Service) todoRoutes() {
 	s.todoThreadRoutes()
 	s.todoSeenRoutes()
 	s.todoMarkRoutes()
-	s.todoRetitleRoute()
 	s.todoReorganizeRoute()
 	s.todoDecisionsBatchRoute()
 	s.todoAcceptVerificationsRoute()
@@ -1486,7 +1485,6 @@ func (s *Service) todoRoutes() {
 	projecttodo.Routes(projectTodoHost{s}, s.handle)      // the integration's routes (assistant/todo/projecttodo)
 	projecttodo.AdminRoutes(projectTodoHost{s}, s.handle) // the owner's admin commands
 	s.todoMergeTrainRoutes()
-	s.todoTopologyOpsRoutes()
 	s.todoImportRoutes()
 	s.todoViewRoutes()
 	s.todoHandoffRoutes()

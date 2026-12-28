@@ -211,7 +211,7 @@ The same transitions are available over REST for apps and tests:
 | --- | --- |
 | `GET /api/v1/todos/{id}/pipeline` | the document, 404 when none |
 | `POST /api/v1/todos/{id}/pipeline` | create it (the default Bug Fix template from the task screen uses this) |
-| `POST /api/v1/todos/{id}/pipeline/receipt` | one stage receipt; answers the decision |
+| `POST /api/v1/tasks/{id}/pipeline/receipt` | one stage receipt; answers the decision |
 | `POST /api/v1/todos/{id}/pipeline/hot-swap` | switch the current stage's role in place |
 | `POST /api/v1/todos/{id}/pipeline/cancel` | stop it |
 

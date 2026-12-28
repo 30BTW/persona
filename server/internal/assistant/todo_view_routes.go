@@ -517,7 +517,7 @@ func (s *Service) todoReconcileRoutes() {
 		_, err := s.saveTodoDecision(ctx, todoStore, decision)
 		return err
 	}
-	reconcile.RegisterRoutes(taskRoutesOf(s).HandleWave0, s.reconciler(), fullRole, record, s.ownerDoneTodo)
+	reconcile.RegisterRoutes(taskRoutesOf(s).HandleTask, s.reconciler(), fullRole, record, s.ownerDoneTodo)
 }
 
 // overviewDigestRoutes registers the Overview's manager-owned read pair and the outline's routes, and returns the

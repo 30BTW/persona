@@ -537,10 +537,9 @@ type HTTPResponse struct {
 }
 
 const (
-	StarredImportPath            = "/api/v1/assistant/starred/import"
-	StarredImportPreviewPath     = StarredImportPath + "/preview"
-	StarredImportBodyMax         = 8 << 20
-	RouteBackendWorkspacePrepare = "POST /api/v1/todos/{id}/backend-workspace/prepare"
+	StarredImportPath        = "/api/v1/assistant/starred/import"
+	StarredImportPreviewPath = StarredImportPath + "/preview"
+	StarredImportBodyMax     = 8 << 20
 )
 
 // Routes are the routes the assistant answers (net/http patterns): the hub relays the apps' requests on them as
@@ -644,7 +643,6 @@ var Routes = []string{
 	"POST /api/v1/task-plans/{id}/start",
 	"POST /api/v1/task-plans/{id}/workspace-preview",
 	"POST /api/v1/task-plans/{id}/dismiss",
-	"DELETE /api/v1/todos/{id}/terminal-cleanup",
 	"GET /api/v1/task-trust",
 	"DELETE /api/v1/task-trust",
 	// The todos (the assistant's todos.go, docs/assistant/todos.md).
@@ -654,12 +652,6 @@ var Routes = []string{
 	"GET /api/v1/todos/{id}/images/{image}",   // one attached picture's exact bytes (todo_images.go, #11084)
 	"GET /api/v1/todos/{id}/reports/{report}", // one card report's exact Markdown/text bytes (todo_reports_http.go, #32747)
 	"GET /api/v1/todos/{id}/repositories",
-	"GET /api/v1/todos/{id}/backend-workspace",
-	"GET /api/v1/todos/{id}/backend-workspace/operations/{operation_id}",
-	"POST /api/v1/todos/{id}/backend-workspace/prepare", // RouteBackendWorkspacePrepare; the central list takes no new name
-	"POST /api/v1/todos/{id}/backend-workspace/start",
-	"POST /api/v1/todos/{id}/backend-workspace/cancel",
-	"POST /api/v1/todos/{id}/backend-workspace/cleanup",
 	"GET /api/v1/todos/{id}/workspace-rules",
 	"PUT /api/v1/todos/{id}/workspace-rules",
 	"POST /api/v1/todos/{id}/workspace-naming/preview",
@@ -700,7 +692,6 @@ var Routes = []string{
 	"POST /api/v1/todos/{id}/done-check",
 	"POST /api/v1/todos/{id}/retry",
 	"POST /api/v1/todos/{id}/start/answer", // the startup question a task's start stopped on, answered (start_answer.go, #10365)
-	"POST /api/v1/todos/retitle",
 	"POST /api/v1/todos/import/reminders",
 	// Its settings and its main conversation (profile.go, start.go).
 	"GET /api/v1/assistant",

@@ -203,7 +203,7 @@ func TestRolePipelineRoutesGatedAndDurableAcrossRestart(t *testing.T) {
 		{`{"receipt":{"stage_index":1,"kind":"done","head":"` + head + `"}}`, assistantwire.RolePipelineRunning},
 		{`{"receipt":{"stage_index":2,"kind":"done","head":"` + head + `","verdict":"pass"}}`, assistantwire.RolePipelinePendingReview},
 	} {
-		rec := pipelinePost(t, restarted, "/api/v1/todos/"+todo.ID+"/pipeline/receipt", strings.NewReplacer("STAGE", "").Replace(step.body))
+		rec := pipelinePost(t, restarted, "/api/v1/tasks/"+todo.ID+"/pipeline/receipt", strings.NewReplacer("STAGE", "").Replace(step.body))
 		require(t, !(rec.Code != http.StatusOK), "receipt %s: %d %s", step.body, rec.Code, rec.Body.String())
 		var got assistantwire.RolePipelineResponse
 		_ = json.Unmarshal(rec.Body.Bytes(), &got)

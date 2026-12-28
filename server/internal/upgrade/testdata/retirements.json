@@ -556,11 +556,14 @@
       ],
       "consumers": [{"match": "route", "value": "DELETE /api/v1/todos/{id}/terminal-cleanup"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34342"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-thread-delete",
@@ -639,11 +642,14 @@
       ],
       "consumers": [{"match": "route", "value": "GET /api/v1/todos/{id}/backend-workspace"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34343"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-backend-workspace-operations-operation-id-get",
@@ -655,11 +661,14 @@
       ],
       "consumers": [{"match": "route", "value": "GET /api/v1/todos/{id}/backend-workspace/operations/{operation_id}"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34343"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-condition-get",
@@ -670,11 +679,14 @@
       ],
       "consumers": [{"match": "route", "value": "GET /api/v1/todos/{id}/condition"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34343"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-decisions-get",
@@ -1121,11 +1133,14 @@
       ],
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/backend-workspace/cancel"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34343"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-backend-workspace-cleanup-post",
@@ -1137,11 +1152,14 @@
       ],
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/backend-workspace/cleanup"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34343"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-backend-workspace-prepare-post",
@@ -1152,12 +1170,15 @@
       ],
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/backend-workspace/prepare"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34343"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34412"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-backend-workspace-start-post",
@@ -1169,11 +1190,14 @@
       ],
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/backend-workspace/start"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34343"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-blockers-post",
@@ -1217,11 +1241,14 @@
       ],
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/condition/evaluate"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34343"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-decision-dismiss-post",
@@ -1300,11 +1327,14 @@
       ],
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/evidence/refresh"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34342"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-handoff-post",
@@ -1332,12 +1362,15 @@
       ],
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/merge"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/3c32c3b8fb8086c14e2675dea388bb032dde2a36"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/4dd74f82e89c7724ee6a4fd34466ac92140ff302"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-pipeline-post",
@@ -1413,11 +1446,14 @@
       ],
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/pipeline/receipt"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34343"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-plans-post",
@@ -1443,11 +1479,14 @@
       ],
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/reconcile/confirm"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34342"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-reconcile-dismiss-post",
@@ -1458,11 +1497,14 @@
       ],
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/reconcile/dismiss"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34342"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-retry-post",
@@ -1507,12 +1549,15 @@
       ],
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/split"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/3c32c3b8fb8086c14e2675dea388bb032dde2a36"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/4dd74f82e89c7724ee6a4fd34466ac92140ff302"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-start-answer-post",
@@ -1655,12 +1700,15 @@
       ],
       "consumers": [{"match": "route", "value": "POST /api/v1/todos/retitle"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/45efd9af95699aee2be5651e66ee9d8bd5189475"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/4dd74f82e89c7724ee6a4fd34466ac92140ff302"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-categories-put",
@@ -1731,11 +1779,14 @@
       ],
       "consumers": [{"match": "route", "value": "PUT /api/v1/todos/{id}/condition"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34343"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-decision-later-put",
@@ -1900,11 +1951,14 @@
       ],
       "consumers": [{"match": "route", "value": "PUT /api/v1/todos/{id}/visual"}],
       "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.27.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34342"}
       ],
-      "state": "deprecated",
-      "removed_in": ""
+      "state": "removed",
+      "removed_in": "v0.29.0"
     },
     {
       "id": "assistant.legacy-todos-id-workspace-rules-put",
@@ -1919,6 +1973,51 @@
         {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34344"},
         {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/36585"}
+      ],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.legacy-todos-id-cancel-post",
+      "kind": "api",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "client-replacement"]},
+      "providers": [
+        {"file": "server/internal/assistantwire/task_cancel.go", "match": "route", "value": "POST /api/v1/todos/{id}/cancel", "count": 1}
+      ],
+      "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/cancel"}],
+      "evidence": [
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/issues/39867"}
+      ],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.legacy-todos-id-pipeline-recover-post",
+      "kind": "api",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "client-replacement"]},
+      "providers": [
+        {"file": "server/internal/assistantwire/role_pipeline.go", "match": "route", "value": "POST /api/v1/todos/{id}/pipeline/recover", "count": 1}
+      ],
+      "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/pipeline/recover"}],
+      "evidence": [
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34343"}
+      ],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.legacy-todos-id-pipeline-resume-post",
+      "kind": "api",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "client-replacement"]},
+      "providers": [
+        {"file": "server/internal/assistantwire/role_pipeline.go", "match": "route", "value": "POST /api/v1/todos/{id}/pipeline/resume", "count": 1}
+      ],
+      "consumers": [{"match": "route", "value": "POST /api/v1/todos/{id}/pipeline/resume"}],
+      "evidence": [
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/34278"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/pull/34343"}
       ],
       "state": "deprecated",
       "removed_in": ""
