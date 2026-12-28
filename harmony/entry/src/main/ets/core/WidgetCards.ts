@@ -1405,7 +1405,8 @@ export function applyOptimisticTodoToggle(
     nextMeetingStartsAtMs: snapshot.nextMeetingStartsAtMs,
     nextMeetingEndsAtMs: snapshot.nextMeetingEndsAtMs,
     nextMeetingAutoJoin: snapshot.nextMeetingAutoJoin,
-    nextMeetingRedacted: snapshot.nextMeetingRedacted
+    nextMeetingRedacted: snapshot.nextMeetingRedacted,
+    upcomingMeetings: snapshot.upcomingMeetings ? snapshot.upcomingMeetings.slice() : []
   };
 
   return {
