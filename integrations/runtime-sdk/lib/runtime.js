@@ -77,6 +77,25 @@ function logDialFailure(err) {
   log(`persona: dial ${socketPath} failed: ${reason || err?.message || String(err)}${hint}`)
 }
 
+// A live node hands its local socket to a replacement on restart. A refused
+// or missing socket is expected briefly. Do not accelerate initial startup,
+// configured retry intervals, hello errors or a persistent outage.
+const HANDOVER_RETRY_MS = 100
+let handoverUntil = 0
+let handoverRun
+function reconnectAfterClose() {
+  if (options.retryMs != null || process.platform === 'win32') return scheduleConnect(baseRetry)
+  handoverRun = run
+  handoverUntil = performance.now() + 2500
+  scheduleConnect(HANDOVER_RETRY_MS)
+}
+function dialDelay(code) {
+  if (handoverRun === run && performance.now() < handoverUntil &&
+      (code === 'ENOENT' || code === 'ECONNREFUSED')) return HANDOVER_RETRY_MS
+  handoverUntil = 0
+  return backoff()
+}
+
 function open() {
   if (stopped) return
   clearTimeout(retryTimer)
@@ -92,22 +111,26 @@ function open() {
     socket = connect(socketPath)
   } catch (err) {
     logDialFailure(err)
-    scheduleConnect(backoff())
+    scheduleConnect(dialDelay(err?.code))
     return
   }
   const state = { adopted: false, run }
   dialingSocket = socket
   socket.once('error', (err) => {
-    if (state.run === run && !state.adopted) logDialFailure(err)
+    if (state.run === run && !state.adopted) {
+      state.dialError = err?.code
+      logDialFailure(err)
+    }
   })
   socket.once('connect', () => {
     if (dialingSocket === socket) dialingSocket = undefined
     state.adopted = true
+    if (state.run === run) handoverUntil = 0
     adopt(socket, state)
   })
   socket.once('close', () => {
     if (dialingSocket === socket) dialingSocket = undefined
-    if (state.run === run && !state.adopted) scheduleConnect(backoff())
+    if (state.run === run && !state.adopted) scheduleConnect(dialDelay(state.dialError))
   })
 }
 async function adopt(socket,state={}){if(dialing&&(stopped||state.run!==run)){socket.destroy();return}if(peer){const old=peer;peer=readyPeer=void 0,old.close(new Error("replaced by a newer connection from the node"))}const handshake = Promise.withResolvers()
@@ -163,7 +186,7 @@ async function adopt(socket,state={}){if(dialing&&(stopped||state.run!==run)){so
     else inputBindings.clear()
     warnedRequires=!1,warnedConflict=!1;const offer=res?.update;typeof options.onHello=="function"&&setImmediate(()=>{try{options.onHello(res)}catch(err){log(`persona: onHello: ${err.message}`)}});typeof options.onUpdate=="function"&&options.package&&offer?.name===options.package.name&&typeof offer.hash=="string"&&offer.hash!==options.package.hash&&setImmediate(()=>{try{options.onUpdate({name:offer.name,hash:offer.hash,version:typeof offer.version=="string"?offer.version:""})}catch(err){log(`persona: onUpdate: ${err.message}`)}})}catch(err){if(peer!==p)return;peer=void 0;if(err instanceof RpcError&&err.code==="runtime_conflict"){warnedConflict||log(`persona: ${err.message}; give this one another runtime id (trying again every ${CONFLICT_RETRY/1e3}s)`),warnedConflict=!0,p.close(err),dialing&&state.run===run&&scheduleConnect(CONFLICT_RETRY);return}log(`persona: hello failed: ${err.message}`),p.close(err),dialing&&state.run===run&&scheduleConnect(backoff());return}finally{handshake.resolve()}
   if (dialing) lastDialFailure = -Infinity
-  readyPeer=p,retryMs=baseRetry,log("persona: connected to the node"),hostPidsSet&&!samePids(sentHostPids,currentHostPids)&&reportHostPids(),sessionPids.size&&sessionPid(),currentDataDir&&currentDataDir!==sentDataDir&&p.notify("runtime.data_dir",{data_dir:currentDataDir}),workspaces&&keepsWorkspaces&&p.notify("runtime.workspaces",{workspaces}),pools&&nodeFeatures.includes("runtime_pools")&&p.notify("runtime.pools",{pools}),schedulePush(0),hubChanged(),flushCancels();const why=await p.done;if(peer!==p)return;peer=readyPeer=inputPeer=void 0;log(`persona: node connection closed${why?.message?`: ${why.message}`:""}`),dialing&&state.run===run&&scheduleConnect(baseRetry)}function accept(req,socket,head){if(!listen)throw new Error("accept: this runtime dials runtime.sock (no options.listen)");if(stopped)return socket.destroy(),!1;let expected;try{expected=typeof token=="function"?token():token}catch{expected=void 0}const conn=upgrade(req,socket,head,{token:expected});return conn?(adopt(conn),!0):(log("persona: refused a connection (wrong token, or not the runtime protocol)"),!1)}function serve(){const path=listen.path??DEFAULT_LISTEN_PATH,s=createServer((req,res)=>{res.writeHead(404,{"content-type":"text/plain"}),res.end("Not Found")});server=s,s.on("upgrade",(req,socket,head)=>{let pathname="";try{pathname=new URL(req.url??"/","http://localhost").pathname}catch{}if(!defaultListenPathMatches(pathname,path,DEFAULT_LISTEN_PATH)){socket.end(`HTTP/1.1 404 Not Found\r
+  readyPeer=p,retryMs=baseRetry,log("persona: connected to the node"),hostPidsSet&&!samePids(sentHostPids,currentHostPids)&&reportHostPids(),sessionPids.size&&sessionPid(),currentDataDir&&currentDataDir!==sentDataDir&&p.notify("runtime.data_dir",{data_dir:currentDataDir}),workspaces&&keepsWorkspaces&&p.notify("runtime.workspaces",{workspaces}),pools&&nodeFeatures.includes("runtime_pools")&&p.notify("runtime.pools",{pools}),schedulePush(0),hubChanged(),flushCancels();const why=await p.done;if(peer!==p)return;peer=readyPeer=inputPeer=void 0;log(`persona: node connection closed${why?.message?`: ${why.message}`:""}`),dialing&&state.run===run&&reconnectAfterClose()}function accept(req,socket,head){if(!listen)throw new Error("accept: this runtime dials runtime.sock (no options.listen)");if(stopped)return socket.destroy(),!1;let expected;try{expected=typeof token=="function"?token():token}catch{expected=void 0}const conn=upgrade(req,socket,head,{token:expected});return conn?(adopt(conn),!0):(log("persona: refused a connection (wrong token, or not the runtime protocol)"),!1)}function serve(){const path=listen.path??DEFAULT_LISTEN_PATH,s=createServer((req,res)=>{res.writeHead(404,{"content-type":"text/plain"}),res.end("Not Found")});server=s,s.on("upgrade",(req,socket,head)=>{let pathname="";try{pathname=new URL(req.url??"/","http://localhost").pathname}catch{}if(!defaultListenPathMatches(pathname,path,DEFAULT_LISTEN_PATH)){socket.end(`HTTP/1.1 404 Not Found\r
 Connection: close\r
 Content-Length: 0\r
 \r
