@@ -234,6 +234,9 @@ func (a *recordingAPI) handleJustMeDirect(w http.ResponseWriter, r *http.Request
 		return
 	}
 	now := time.Now().UTC().Truncate(time.Second)
+	if retry && !now.After(existing.AskedAt) {
+		now = existing.AskedAt.Add(time.Second)
+	}
 	ask := docwriter.PrivateAsk{
 		ID:               askID,
 		Question:         question,
