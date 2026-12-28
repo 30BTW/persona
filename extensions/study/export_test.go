@@ -947,6 +947,184 @@ func TestExportTopicMetadataAvoidsDoubleHyphen(t *testing.T) {
 	}
 }
 
+func TestExportLongSourceTitleFallbackMatchesTopicOf(t *testing.T) {
+	a := testApp(t, &fakeHub{}, defaults())
+	titles := []string{strings.Repeat("长", maxTopic+1), strings.Repeat("知", maxExportTopic+1)}
+	for i, title := range titles {
+		front := fmt.Sprintf("Long card %d", i)
+		if _, err := a.addDirect([]cardText{{Front: front, Back: "A"}}, Source{Kind: srcManual, Title: title}); err != nil {
+			t.Fatal(err)
+		}
+		var card *Card
+		for _, c := range a.st.Cards {
+			if c.Front == front {
+				card = c
+			}
+		}
+		if card == nil {
+			t.Fatal("card missing")
+		}
+		want := topicOf(card)
+		if utf8.RuneCountInString(want) != maxTopic || !strings.HasSuffix(want, "…") {
+			t.Fatalf("topicOf clip: %q (%d runes)", want, utf8.RuneCountInString(want))
+		}
+		if got := cardExportTopic(card); got != want {
+			t.Fatalf("cardExportTopic %q != topicOf %q", got, want)
+		}
+		for _, format := range exportFormats {
+			text := exportCall(t, a, map[string]any{"format": format, "status": "all", "topic": want})
+			if strings.HasPrefix(text, "Nothing matches this export") {
+				t.Fatalf("%s filter %q missed card %d", format, want, i)
+			}
+			_, body, _, meta := splitExport(t, format, text)
+			if meta.total != 1 || meta.exported != 1 {
+				t.Fatalf("%s meta %+v", format, meta)
+			}
+			switch format {
+			case "csv":
+				if rows := parseCSVBody(t, body); len(rows) != 2 || rows[1][2] != want {
+					t.Fatalf("csv topic %v, want %q", rows, want)
+				}
+			case "tsv":
+				if rows := parseTSVBody(t, body); len(rows) != 2 || rows[1][2] != want {
+					t.Fatalf("tsv topic %v, want %q", rows, want)
+				}
+			case "markdown":
+				if !strings.Contains(body, "## Topic: "+want) {
+					t.Fatalf("markdown topic missing %q:\n%s", want, body)
+				}
+			}
+		}
+		if utf8.RuneCountInString(title) <= maxExportTopic {
+			text := exportCall(t, a, map[string]any{"topic": title})
+			if !strings.HasPrefix(text, "Nothing matches this export") {
+				t.Fatalf("unclipped title %q matched", title)
+			}
+		} else {
+			if text, err := a.callTool(t.Context(), exportTool, sheetJSON(t, map[string]any{"topic": title})); err == nil || text != "" {
+				t.Fatalf("overlong topic accepted: %q %v", text, err)
+			}
+		}
+	}
+	// Drafts use the same cleanTopic and maxTopic clipping for their source title fallback.
+	draftTitle := strings.Repeat("题", maxTopic+1)
+	if n, err := a.addDrafts([]cardText{{Front: "Long draft", Back: "B"}}, Source{Kind: srcManual, Title: draftTitle}); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	var draft Draft
+	for _, d := range a.st.Drafts {
+		if d.Front == "Long draft" {
+			draft = d
+		}
+	}
+	wantDraft := cleanTopic(draftTitle)
+	if utf8.RuneCountInString(wantDraft) != maxTopic || draftExportTopic(draft) != wantDraft {
+		t.Fatalf("draft topic %q, want %q", draftExportTopic(draft), wantDraft)
+	}
+	text := exportCall(t, a, map[string]any{"status": "drafts", "topic": wantDraft})
+	_, body, _, meta := splitExport(t, "csv", text)
+	rows := parseCSVBody(t, body)
+	if meta.total != 1 || len(rows) != 2 || rows[1][2] != wantDraft {
+		t.Fatalf("draft export %+v %v", meta, rows)
+	}
+}
+
+func TestExportHashPrefixedCardsSurviveAllFormats(t *testing.T) {
+	a := testApp(t, &fakeHub{}, defaults())
+	if _, err := a.addDirect([]cardText{{Front: "# 标题", Back: "答案", Topic: "T"}}, Source{Kind: srcManual}); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range exportFormats {
+		text := exportCall(t, a, map[string]any{"format": format})
+		headPrefix, footPrefix := "# study_export ", "# end study_export "
+		if format == "markdown" {
+			headPrefix, footPrefix = "<!-- study_export ", "<!-- end study_export "
+		}
+		var headers, footers int
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(line, headPrefix) {
+				headers++
+			}
+			if strings.HasPrefix(line, footPrefix) {
+				footers++
+			}
+		}
+		if headers != 1 || footers != 1 {
+			t.Fatalf("%s metadata markers: header=%d footer=%d\n%s", format, headers, footers, text)
+		}
+		switch format {
+		case "csv":
+			if !strings.Contains(text, "\n# 标题,答案,T\n") {
+				t.Fatalf("csv card line lost:\n%s", text)
+			}
+			records, err := csv.NewReader(strings.NewReader(text)).ReadAll()
+			if err != nil {
+				t.Fatalf("csv parse: %v", err)
+			}
+			found := false
+			for _, row := range records {
+				if len(row) >= 3 && row[0] == "# 标题" {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("csv card row missing: %v", records)
+			}
+		case "tsv":
+			if !strings.Contains(text, "\n# 标题\t答案\tT\n") {
+				t.Fatalf("tsv card line lost:\n%s", text)
+			}
+		case "markdown":
+			if !strings.Contains(text, `\# 标题`) {
+				t.Fatalf("markdown card text missing:\n%s", text)
+			}
+			if strings.Contains(text, "\n# 标题\n") {
+				t.Fatal("markdown card became a raw heading")
+			}
+		}
+	}
+	// Tool and docs name only the exact marker lines and warn against deleting other # lines.
+	desc := exportDefinition().Description
+	for _, want := range []string{"# study_export", "# end study_export", "never delete other lines that start with #"} {
+		if !strings.Contains(desc, want) {
+			t.Fatalf("tool description missing %q", want)
+		}
+	}
+	skill, err := os.ReadFile("skills/quiz/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# study_export ", "# end study_export ", "绝不要删除其他以 `#` 开头"} {
+		if !strings.Contains(string(skill), want) {
+			t.Fatalf("SKILL.md missing %q", want)
+		}
+	}
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"study_export header and end marker", "never delete other lines that start with #"} {
+		if !strings.Contains(string(readme), want) {
+			t.Fatalf("README missing %q", want)
+		}
+	}
+	// Notices state the bounded limits and narrowing advice in all three languages.
+	for locale, wants := range map[string][]string{
+		"en":      {"200 cards", "28 KiB", "narrow the filter"},
+		"zh-Hans": {"200 张卡片", "28 KiB", "缩小筛选范围"},
+		"ja":      {"200枚・28KiB", "絞り込んで"},
+	} {
+		msg := exportMessages[locale]
+		for _, field := range []string{msg.Truncated, msg.TruncatedNone} {
+			for _, want := range wants {
+				if !strings.Contains(field, want) {
+					t.Fatalf("%s notice missing %q: %q", locale, want, field)
+				}
+			}
+		}
+	}
+}
+
 func TestExportDeterministicSortAndLimit(t *testing.T) {
 	a := exportTestApp(t, []cardText{
 		{Front: "Q1", Back: "A1", Topic: "Zeta"},

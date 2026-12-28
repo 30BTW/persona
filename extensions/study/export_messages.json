@@ -15,8 +15,8 @@
     "current": "Current",
     "count": "Matched %d cards; preview shows %d.",
     "preview_hint": "Copy the block below to back up or move your cards.",
-    "truncated": "The preview shows only the first %d of %d cards. Ask the assistant to use study_export for the full export.",
-    "truncated_none": "A whole card does not fit in the preview. Ask the assistant to use study_export for the full export.",
+    "truncated": "The preview shows only the first %d of %d cards. Ask the assistant to use study_export for a larger export, still capped at 200 cards and 28 KiB; narrow the filter by topic or status and export in batches for more.",
+    "truncated_none": "A whole card does not fit in the preview. Ask the assistant to use study_export, which is still capped at 200 cards and 28 KiB; narrow the filter by topic or status and export in batches for more.",
     "empty": "No cards match this filter.",
     "empty_detail": "Choose another filter or add cards first.",
     "back": "Back"
@@ -37,8 +37,8 @@
     "current": "当前",
     "count": "匹配 %d 张，预览显示 %d 张。",
     "preview_hint": "复制下面的内容，备份或迁移你的卡片。",
-    "truncated": "预览只显示前 %d 张（共 %d 张），完整导出请让助手用 study_export。",
-    "truncated_none": "一张卡片太长，预览放不下；完整导出请让助手用 study_export。",
+    "truncated": "预览只显示前 %d 张（共 %d 张）。完整导出请让助手用 study_export：它最多导出 200 张卡片、总长不超过 28 KiB，数据多时建议按知识点或状态缩小筛选范围，分批导出。",
+    "truncated_none": "一张卡片太长，预览放不下。请让助手用 study_export 导出：它最多导出 200 张卡片、总长不超过 28 KiB，数据多时建议按知识点或状态缩小筛选范围，分批导出。",
     "empty": "没有符合条件的卡片。",
     "empty_detail": "换个筛选条件，或者先加一些卡片。",
     "back": "返回"
@@ -59,8 +59,8 @@
     "current": "選択中",
     "count": "%d枚に一致、プレビューは%d枚です。",
     "preview_hint": "下の内容をコピーして、カードをバックアップまたは移行できます。",
-    "truncated": "プレビューは先頭の%d枚だけです（全%d枚）。すべて書き出すには、アシスタントにstudy_exportの実行を頼んでください。",
-    "truncated_none": "カードが長すぎてプレビューに入りません。すべて書き出すには、アシスタントにstudy_exportの実行を頼んでください。",
+    "truncated": "プレビューは先頭の%d枚だけです（全%d枚）。もっと書き出すには、アシスタントにstudy_exportの実行を頼んでください。上限は200枚・28KiBで、データが多いときはトピックや状態で絞り込んで分けて書き出すのがおすすめです。",
+    "truncated_none": "カードが長すぎてプレビューに入りません。書き出すには、アシスタントにstudy_exportの実行を頼んでください。上限は200枚・28KiBで、データが多いときはトピックや状態で絞り込んで分けて書き出すのがおすすめです。",
     "empty": "条件に一致するカードはありません。",
     "empty_detail": "別の条件を選ぶか、先にカードを追加してください。",
     "back": "戻る"

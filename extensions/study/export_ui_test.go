@@ -597,9 +597,9 @@ func TestExportViewLocales(t *testing.T) {
 		locale string
 		want   string
 	}{
-		{"en", "Ask the assistant to use study_export for the full export."},
-		{"zh-Hans", "完整导出请让助手用 study_export。"},
-		{"ja", "アシスタントにstudy_exportの実行を頼んでください。"},
+		{"en", "Ask the assistant to use study_export for a larger export, still capped at 200 cards and 28 KiB; narrow the filter by topic or status and export in batches for more."},
+		{"zh-Hans", "完整导出请让助手用 study_export：它最多导出 200 张卡片、总长不超过 28 KiB，数据多时建议按知识点或状态缩小筛选范围，分批导出。"},
+		{"ja", "アシスタントにstudy_exportの実行を頼んでください。上限は200枚・28KiBで、データが多いときはトピックや状態で絞り込んで分けて書き出すのがおすすめです。"},
 	} {
 		v, err := big.render(t.Context(), exportUIRequest("", pageState{Mode: modeExport}, 4, tc.locale, nil))
 		if err != nil {

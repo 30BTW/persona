@@ -87,12 +87,18 @@ func cleanExportTopic(s string) string {
 	return strings.Join(strings.Fields(b.String()), " ")
 }
 
+// draftExportTopic uses the same cleaning and maxTopic truncation as topicOf
+// for the fallback to a source title, then strips export-unsafe characters.
 func draftExportTopic(d Draft) string {
-	if t := cleanExportTopic(d.Topic); t != "" {
-		return t
+	if t := cleanTopic(d.Topic); t != "" {
+		if cleaned := cleanExportTopic(t); cleaned != "" {
+			return cleaned
+		}
 	}
-	if t := cleanExportTopic(d.Source.Title); t != "" {
-		return t
+	if t := cleanTopic(d.Source.Title); t != "" {
+		if cleaned := cleanExportTopic(t); cleaned != "" {
+			return cleaned
+		}
 	}
 	return untitledTopic
 }
@@ -101,8 +107,10 @@ func cardExportTopic(c *Card) string {
 	if t := cleanExportTopic(c.Topic); t != "" {
 		return t
 	}
-	if t := cleanExportTopic(c.Source.Title); t != "" {
-		return t
+	if t := cleanTopic(c.Source.Title); t != "" {
+		if cleaned := cleanExportTopic(t); cleaned != "" {
+			return cleaned
+		}
 	}
 	return untitledTopic
 }
