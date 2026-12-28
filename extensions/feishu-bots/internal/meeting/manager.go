@@ -45,7 +45,7 @@ const (
 	maxMeetingReplyRunes      = 800
 	qaTurnTimeout             = 90 * time.Second
 
-	maxMeetingDuration      = 4 * time.Hour
+	maxMeetingDuration      = 24 * time.Hour
 	statePersistEveryNLines = 10
 	statePersistMinInterval = 15 * time.Second
 	pollErrorLogMinInterval = 60 * time.Second
@@ -900,7 +900,7 @@ func (m *Manager) backfillSessionSummaryChatID(sess *activeSession, summaryChatI
 // RecoverActiveMeetings scans persisted MeetingRecord entries stuck in status "active"
 // after a hub or extension restart. For each record it reloads persisted transcript lines
 // from disk, then either:
-//   - converges expired (>= 4h), duplicate, or unavailable-bot records cleanly to "ended"
+//   - converges expired (>= 24h), duplicate, or unavailable-bot records cleanly to "ended"
 //     (attempting best-effort summary generation when transcript lines exist and summary is empty), or
 //   - re-registers in-window sessions with an available bot client and resumes watchLoop
 //     from the persisted PollPageToken for the remaining meeting deadline.
@@ -978,7 +978,7 @@ func (m *Manager) RecoverActiveMeetings(
 			rec.LinesCount = len(entries)
 		}
 
-		// Determine remaining time budget (max 4h from JoinedAt).
+		// Determine remaining time budget (max 24h from JoinedAt).
 		var remaining time.Duration
 		if !rec.JoinedAt.IsZero() {
 			remaining = maxMeetingDuration - now.Sub(rec.JoinedAt)

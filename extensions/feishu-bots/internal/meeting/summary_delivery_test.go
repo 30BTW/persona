@@ -481,7 +481,7 @@ func TestRecoverActiveMeetingsPreservesSummaryChatIDAcrossRestartAndStaleConverg
 			Topic:         "超时收敛群发测试",
 			Status:        "active",
 			SummaryChatID: "oc_stale_origin_group",
-			JoinedAt:      now.Add(-5 * time.Hour),
+			JoinedAt:      now.Add(-25 * time.Hour),
 			LinesCount:    1,
 		}
 		if err := st.SaveMeeting(rec); err != nil {
@@ -491,7 +491,7 @@ func TestRecoverActiveMeetingsPreservesSummaryChatIDAcrossRestartAndStaleConverg
 			Speaker:       "张三",
 			SpeakerOpenID: "ou_zhangsan",
 			Text:          "记录内容",
-			At:            now.Add(-4 * time.Hour),
+			At:            now.Add(-24 * time.Hour),
 			EventID:       "ev_stale_1",
 		}); err != nil {
 			t.Fatal(err)

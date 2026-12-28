@@ -431,7 +431,7 @@ func TestEndReasonRecordedForEventAndRecoverStale(t *testing.T) {
 		BotID:     "bot1",
 		MeetingID: "vc_exp_reason",
 		Status:    "active",
-		JoinedAt:  now.Add(-5 * time.Hour),
+		JoinedAt:  now.Add(-25 * time.Hour),
 	}); err != nil {
 		t.Fatal(err)
 	}
