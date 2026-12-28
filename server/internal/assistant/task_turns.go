@@ -190,6 +190,11 @@ type turnSignal struct {
 	Detail    string     `json:"detail,omitempty"`
 	Handoff   bool       `json:"handoff,omitempty"`
 	Told      *time.Time `json:"told,omitempty"`
+	// TakenBack: Told stands for a stop (sigIdle) that a heard start took back, or that was dropped because it did not
+	// hold just then, before anybody got it. Like any told signal it is not told from the ledger again, so it stays away
+	// over new work and a restart; only a judgment that is put back raises it once more (turnSignalled). A ledger from
+	// before it has none: told.
+	TakenBack bool `json:"taken_back,omitempty"`
 	// JudgeDown: superviseSignal.JudgeDown, so a replay after a restart is batched as the first telling was.
 	JudgeDown  bool `json:"judge_down,omitempty"`
 	Unfinished bool `json:"unfinished,omitempty"` // ordinary not_done judgment, never a decision or delivery failure
@@ -884,6 +889,7 @@ func turnSignalKind(g superviseSignal) bool {
 // turnSignalled keeps on the ledger that todo's turn raised g, before it is told. told: a supervision message
 // carried it already (this manager's, or one before a restart), so it is not told again; while the turn's judgment
 // is put back, or what follows it is owed since, the signal that judgment raised before is this one under a new key.
+// One that was taken back before anybody got it (turnSignal.TakenBack) is told then, once: the new key replaces it.
 // When g is what the judgment calls for (tellJudged), the same write takes off what it owes. held: the ledger could not
 // note g, so it is not told yet but stays owed. It is told once the ledger has it, and never twice: from then on it is
 // known by its kind and key on the turn.
@@ -907,7 +913,7 @@ func (s *Service) turnSignalled(g superviseSignal) (told, held bool) {
 	sig := e.Signal
 	match := sig.matches(g)
 	sameHandover := sig != nil && sig.Kind == g.Kind && g.Recipient == "" && sig.Recipient != "" && sig.Key == g.Key
-	if sig != nil && sig.Kind == g.Kind && sig.Told != nil && (match || sameHandover || g.Recipient == "" && (b.again[g.Todo] || e.owed() && (sig.Judged || sig.Kind == sigReview) && !sig.Told.Before(e.Judged.At))) {
+	if sig != nil && sig.Kind == g.Kind && sig.Told != nil && (match || sameHandover || g.Recipient == "" && !sig.TakenBack && (b.again[g.Todo] || e.owed() && (sig.Judged || sig.Kind == sigReview) && !sig.Told.Before(e.Judged.At))) {
 		if !match && !sameHandover {
 			next := *sig // a turn handed out keeps the signal it was read with
 			next.Key = g.Key
@@ -959,31 +965,56 @@ func (s *Service) retargetTurnSignalRecipient(ctx context.Context, todoID, recip
 // turnsTold keeps on the ledger that the turn signals in list need no telling any more: a supervision message carried
 // them (sent, or queued where a restart keeps it), said the same within the deduplication window, or they no longer
 // hold. A manager started again does not tell them a second time; until then it tells them from the ledger. An ordinary
-// receipt does not load an untouched ledger; recovery loads it through its ordinary read path.
-func (s *Service) turnsTold(ctx context.Context, list []superviseSignal) {
-	hasTurnReportOrIdle := slices.ContainsFunc(list, func(g superviseSignal) bool {
+// receipt does not load an untouched ledger; recovery loads it through its ordinary read path. back are those nobody
+// got: dropped while they still waited (turnSignal.TakenBack).
+func (s *Service) turnsTold(ctx context.Context, list []superviseSignal, back ...superviseSignal) {
+	hasTurnReportOrIdle := func(g superviseSignal) bool {
 		return g.Todo != "" && (isTurnScopedReport(g) || isTurnScopedIdle(g))
-	})
+	}
 	b := &s.tasks.turns
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.loaded && !(hasTurnReportOrIdle && s.turnsLocked(ctx)) {
+	if !b.loaded && !((slices.ContainsFunc(list, hasTurnReportOrIdle) || slices.ContainsFunc(back, hasTurnReportOrIdle)) && s.turnsLocked(ctx)) {
 		return
 	}
-	s.turnsToldLocked(ctx, list)
+	s.turnsToldLocked(ctx, list, back, nil)
+}
+
+// turnsOutdated is turnsTold for what is dropped because it does not hold just now. Nobody got a turn's stop that goes
+// this way, so it is kept as taken back; one that a supervisor's directive or a handled sibling covers was dealt with
+// and is told (turnSignalSuppressed), and so is every other kind, which a verdict or a rewind may stand behind.
+func (s *Service) turnsOutdated(ctx context.Context, moot []superviseSignal) {
+	var told, back []superviseSignal
+	for _, g := range moot {
+		if isTurnScopedIdle(g) && !g.Handoff && g.Rewound.IsZero() && !s.turnSignalSuppressed(ctx, g) {
+			back = append(back, g)
+		} else {
+			told = append(told, g)
+		}
+	}
+	s.turnsTold(ctx, told, back...)
 }
 
 // turnsToldDurably is the strict form used before a confirmed start or a resumed stretch discards its durable signals.
 // False leaves every form available for retry: neither an unreadable ledger nor a failed told-mark write may make the
-// only remaining copy disappear.
-func (s *Service) turnsToldDurably(ctx context.Context, list []superviseSignal) bool {
+// only remaining copy disappear. back as in turnsTold.
+func (s *Service) turnsToldDurably(ctx context.Context, list []superviseSignal, back ...superviseSignal) bool {
 	b := &s.tasks.turns
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !s.turnsReadLocked(ctx) {
 		return false
 	}
-	return s.turnsToldLocked(ctx, list)
+	return s.turnsToldLocked(ctx, list, back, nil)
+}
+
+// turnsWithdrawnDurably notes that the accepted copies of stops left their queues before any send of them began: told
+// on the ledger since they were queued, they are taken back. False leaves the ledger as it was.
+func (s *Service) turnsWithdrawnDurably(ctx context.Context, stops []superviseSignal) bool {
+	b := &s.tasks.turns
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return s.turnsReadLocked(ctx) && s.turnsToldLocked(ctx, nil, nil, stops)
 }
 
 func visitTurnSignals(list []superviseSignal, fn func(superviseSignal)) {
@@ -999,21 +1030,33 @@ func visitTurnSignals(list []superviseSignal, fn func(superviseSignal)) {
 }
 
 // turnsToldLocked writes matching receipts and rolls their in-memory marks back when persistence fails; b.mu is held.
-func (s *Service) turnsToldLocked(ctx context.Context, list []superviseSignal) bool {
+// A signal of list is told from now on, also one that was taken back before. One of back that nobody was told yet is
+// taken back; one that is told stays so. One of withdrawn is taken back though it is told: its queued copy is gone.
+func (s *Service) turnsToldLocked(ctx context.Context, list, back, withdrawn []superviseSignal) bool {
 	b, changed, previous := &s.tasks.turns, false, map[string]*turnSignal{}
 	now := time.Now().UTC()
-	visitTurnSignals(list, func(g superviseSignal) {
-		if e, ok := b.doc.Turns[g.Todo]; ok && e.Signal.matches(g) && e.Signal.Told == nil {
+	mark := func(takenBack, accepted bool) func(superviseSignal) {
+		return func(g superviseSignal) {
+			e, ok := b.doc.Turns[g.Todo]
+			if !ok || !e.Signal.matches(g) || e.Signal.Told != nil && (e.Signal.TakenBack == takenBack || takenBack && !accepted) {
+				return
+			}
 			if _, saved := previous[g.Todo]; !saved {
 				old := *e.Signal
 				previous[g.Todo] = &old
 			}
 			next := *e.Signal
-			next.Told, e.Signal, changed = &now, &next, true
+			if next.Told == nil || !takenBack {
+				next.Told = &now
+			}
+			next.TakenBack, e.Signal, changed = takenBack, &next, true
 			b.doc.Turns[g.Todo] = e
 		}
-	})
-	prevHandled, hadHandled, handledChanged := s.recordTurnHandledLocked(list, now)
+	}
+	visitTurnSignals(list, mark(false, false))
+	visitTurnSignals(back, mark(true, false))
+	visitTurnSignals(withdrawn, mark(true, true))
+	prevHandled, hadHandled, handledChanged := s.recordTurnHandledLocked(slices.Concat(list, back, withdrawn), now)
 	changed = changed || handledChanged
 	if !changed || s.saveTurnsLocked(ctx) == nil {
 		return true
@@ -1190,7 +1233,7 @@ func (s *Service) turnsUntold(ctx context.Context, list []superviseSignal) {
 	visitTurnSignals(list, func(g superviseSignal) {
 		if e, ok := b.doc.Turns[g.Todo]; ok && e.Signal.matches(g) && e.Signal.Told != nil {
 			next := *e.Signal
-			next.Told, e.Signal, changed = nil, &next, true
+			next.Told, next.TakenBack, e.Signal, changed = nil, false, &next, true
 			b.doc.Turns[g.Todo] = e
 		}
 	})
@@ -1620,7 +1663,7 @@ func flushWatchTurnSignals(ctx context.Context, s *Service, t Todo, startUnknown
 		return s.retractStartUnknown(ctx, t.ID)
 	}
 	if tell != nil && t.Supervision.state(t) == reviewParked {
-		s.turnsTold(ctx, []superviseSignal{{Todo: t.ID, Kind: tell.Signal.Kind, Key: tell.Signal.Key, Machine: tell.Signal.Machine}})
+		s.turnsOutdated(ctx, []superviseSignal{{Todo: t.ID, Kind: tell.Signal.Kind, Key: tell.Signal.Key, Machine: tell.Signal.Machine}})
 	} else if tell != nil {
 		s.replayTurnSignal(t.ID, *tell)
 	}
@@ -1652,13 +1695,17 @@ func roundResumed(t Todo, started map[string]time.Time, born time.Time) time.Tim
 }
 
 // roundStarted keeps when supervised task t's first round was heard to start (Started), and a later start once a
-// recovery took that one up: a restart forgets the proofs of its links' ends, which only a recovery reads again.
+// recovery took that one up: a restart forgets the proofs of its links' ends, which only a recovery reads again. A
+// later start is kept as well when it took back the stop of a judgment that was put back for the earlier one: only
+// the next manager's recovery, which puts that judgment back, tells a stop nobody got (turnSignal.TakenBack).
 func (s *Service) roundStarted(ctx context.Context, t Todo) {
 	b := &s.tasks.turns
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	loaded := t.Supervision != nil && s.turnsLocked(ctx)
-	if at, kept := b.doc.Started[t.ID]; loaded && (!kept || b.doc.ResumedRecovered[t.ID].Equal(at)) {
+	at, kept := b.doc.Started[t.ID]
+	e := b.doc.Turns[t.ID]
+	if loaded && (!kept || b.doc.ResumedRecovered[t.ID].Equal(at) || e.Signal != nil && e.Signal.TakenBack && !e.Work.Before(at)) {
 		roundbind.KeepLater(&b.doc.Started, t.ID, time.Now().UTC())
 		s.saveTurnsLocked(ctx)
 	}

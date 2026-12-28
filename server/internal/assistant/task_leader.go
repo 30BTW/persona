@@ -519,7 +519,7 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 	s.clearSentTodoReady(moot)
 	s.clearSentPRMerged(moot)
 	s.clearSentParentCloseout(moot)
-	s.turnsTold(ctx, moot) // what no longer holds is not told after a restart either
+	s.turnsOutdated(ctx, moot) // what no longer holds is not told after a restart either
 	if len(entries) == 0 {
 		s.ackSupervisePending(batch)
 		return false

@@ -534,6 +534,47 @@ func (s *Service) forgetSupervision(ctx context.Context, signals []superviseSign
 	return nil
 }
 
+// forgetWithdrawnStops releases what the deduplication history keeps of stops whose accepted copies left a queue
+// before any send of them began (retractSupervisedTurnSignals): the words last accepted for that agent's stops of
+// the task reached nobody, so the same words are told when the turn's judgment is put back (#42491). The slot is
+// found by the signal's own parts of digestFingerprint's key, without rendering an entry: the agent works again
+// by now, and its stop no longer renders.
+func (s *Service) forgetWithdrawnStops(ctx context.Context, stops []superviseSignal) error {
+	b := &s.supervise
+	history := b.dedup
+	st := s.store()
+	if st != nil {
+		if _, err := st.Setting(ctx, superviseDedupKey, &history); err != nil {
+			return err
+		}
+	}
+	next := maps.Clone(history)
+	for _, g := range stops {
+		if g.Kind != sigIdle || g.Handoff || g.supervisorFollowUp() || g.BgJob != nil || g.TaskResultID != "" {
+			continue // kinds whose fingerprint is not the agent's slot
+		}
+		maps.DeleteFunc(next, func(key string, seen superviseFingerprint) bool {
+			var parts []string
+			if json.Unmarshal([]byte(key), &parts) != nil || len(parts) < 7 || len(parts) > 8 || seen.Key != "" && seen.Key != g.Key {
+				return false
+			}
+			to := ""
+			if len(parts) == 8 {
+				to = parts[7]
+			}
+			return parts[0] == g.Todo && parts[1] == g.Machine && parts[3] == g.Session && parts[5] == g.Kind && parts[6] == g.Report && to == g.To
+		})
+	}
+	if len(next) == len(history) {
+		return nil
+	}
+	if err := s.tasks.turns.judging.Put(ctx, st, superviseDedupKey, next); err != nil {
+		return err
+	}
+	b.dedup = next
+	return nil
+}
+
 // Task-bound fingerprints are bounded by open tasks, not elapsed time. Load once
 // after restart; reservations keep the same cache current under dedupMu.
 func (s *Service) pruneAllStoppedDedup(ctx context.Context) {
