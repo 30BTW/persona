@@ -305,3 +305,62 @@ func TestPlanLessonsMergesAndHonoursDeletions(t *testing.T) {
 		t.Fatalf("the same to-do taught a lesson twice: %+v", again)
 	}
 }
+
+func TestUpdateProjectLessonsNotifiesChange(t *testing.T) {
+	e := projectMemoryEngine(t, t.TempDir())
+	putMemoryProject(t, e, "persona")
+	var changes []Change
+	var observedLive []int
+	e.Changed = func(c Change) {
+		changes = append(changes, c)
+		// Reading lessons from the observer confirms both store locks were released before notify.
+		observedLive = append(observedLive, len(e.ProjectLessons("persona").Live))
+	}
+	e.ObserveChanges()
+
+	v0 := e.Store.MutationVersion()
+	appendLessons(t, e, "persona", lessonRecord("lesson-a", LessonImprovement, "Run focused tests first."))
+	v1 := e.Store.MutationVersion()
+	if v1 <= v0 {
+		t.Fatalf("MutationVersion did not advance on lesson append: before=%d after=%d", v0, v1)
+	}
+
+	// No-op plans and refused writes must not emit change notifications.
+	if _, err := e.UpdateProjectLessons("persona", func(ProjectLessons) ([]ProjectMemoryRecord, error) {
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.UpdateProjectLessons("persona", func(ProjectLessons) ([]ProjectMemoryRecord, error) {
+		return []ProjectMemoryRecord{lessonRecord("lesson-a", LessonImprovement, "duplicate id")}, nil
+	}); err == nil {
+		t.Fatal("expected duplicate lesson id to be rejected")
+	}
+	if e.Store.MutationVersion() != v1 {
+		t.Fatalf("MutationVersion changed on no-op/refused writes: got=%d want=%d", e.Store.MutationVersion(), v1)
+	}
+
+	appendLessons(t, e, "persona", ProjectMemoryRecord{
+		ID:           "lesson-a-retired",
+		Type:         ProjectMemoryLessonRetired,
+		SupersedesID: "lesson-a",
+		Kind:         LessonImprovement,
+		Conclusion:   "Run focused tests first.",
+	})
+	v2 := e.Store.MutationVersion()
+	if v2 <= v1 {
+		t.Fatalf("MutationVersion did not advance on lesson retirement: before=%d after=%d", v1, v2)
+	}
+
+	want := []Change{
+		{Kind: KindProject, ID: "persona", What: "memory"},
+		{Kind: KindProject, ID: "persona", What: "memory"},
+	}
+	if !slices.Equal(changes, want) {
+		t.Fatalf("changes = %+v, want %+v", changes, want)
+	}
+	wantLive := []int{1, 0}
+	if !slices.Equal(observedLive, wantLive) {
+		t.Fatalf("observed live counts = %v, want %v", observedLive, wantLive)
+	}
+}
