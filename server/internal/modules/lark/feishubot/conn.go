@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
+	"github.com/nwverse/persona/server/extensions/lark/botcodec"
 	"github.com/nwverse/persona/server/internal/botcard"
 )
 
@@ -67,13 +68,17 @@ type Conn struct {
 	handler Handler
 	logf    func(string, ...any)
 
-	mu           sync.Mutex
-	state        ConnState
-	ping         time.Duration
-	parts        map[string]*partial
-	partialBytes int                                  // retained message IDs and payload bytes
-	now          func() time.Time                     // the current moment (time.Now; overridable in tests)
-	pingAfter    func(time.Duration) <-chan time.Time // ping wait hook (nil uses time.NewTimer; overridable in tests)
+	mu                sync.Mutex
+	state             ConnState
+	ping              time.Duration
+	reconnectInterval time.Duration
+	reconnectNonce    time.Duration
+	parts             map[string]*partial
+	partialBytes      int                                  // retained message IDs and payload bytes
+	now               func() time.Time                     // the current moment (time.Now; overridable in tests)
+	pingAfter         func(time.Duration) <-chan time.Time // ping wait hook (nil uses time.NewTimer; overridable in tests)
+	reconnectAfter    func(time.Duration) <-chan time.Time // reconnect/quota wait hook (nil uses time.NewTimer; overridable in tests)
+	randInt64N        func(int64) int64                    // jitter RNG hook (nil uses rand.Int64N; overridable in tests)
 }
 
 type partial struct {
@@ -94,32 +99,99 @@ func (c *Conn) State() ConnState {
 	return c.state
 }
 
+func (c *Conn) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c *Conn) jitterRand() func(int64) int64 {
+	if c.randInt64N != nil {
+		return c.randInt64N
+	}
+	return rand.Int64N
+}
+
+func (c *Conn) quotaRemaining() time.Duration {
+	if c.api == nil {
+		return 0
+	}
+	return c.api.quota().Remaining()
+}
+
+func (c *Conn) waitDelay(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	var tick <-chan time.Time
+	var timer *time.Timer
+	if c.reconnectAfter != nil {
+		tick = c.reconnectAfter(d)
+	} else {
+		timer = time.NewTimer(d)
+		defer timer.Stop()
+		tick = timer.C
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-tick:
+		return true
+	}
+}
+
+func (c *Conn) recordDisconnect(err error, lastErr *string, wait time.Duration) {
+	msg := err.Error()
+	c.mu.Lock()
+	c.state.Connected, c.state.Since, c.state.Error = false, c.clock(), msg
+	c.mu.Unlock()
+	if msg != *lastErr {
+		if c.logf != nil {
+			c.logf("feishu bot: %v; reconnecting in %s", err, wait.Round(time.Second))
+		}
+		*lastErr = msg
+	}
+}
+
+func (c *Conn) nextReconnectWait(backoff, retryAfter time.Duration, err error) time.Duration {
+	if rem := c.quotaRemaining(); rem > 0 {
+		return rem
+	}
+	c.mu.Lock()
+	interval, nonce := c.reconnectInterval, c.reconnectNonce
+	c.mu.Unlock()
+	return botcodec.WSReconnectDelay(backoff, interval, nonce, retryAfter, errorCode(err), c.jitterRand())
+}
+
 // Run keeps the connection up until ctx ends, reconnecting with backoff; the same failure is logged once.
 func (c *Conn) Run(ctx context.Context) {
 	backoff := minBackoff
 	lastErr := ""
 	for ctx.Err() == nil {
-		start := time.Now()
-		err := c.once(ctx)
+		if c.api != nil {
+			if _, err := c.api.quota().Allow(); err != nil {
+				if wait := c.api.quota().Remaining(); wait > 0 {
+					c.recordDisconnect(err, &lastErr, wait)
+					if !c.waitDelay(ctx, wait) {
+						return
+					}
+					continue
+				}
+			}
+		}
+		start := c.clock()
+		retryAfter, err := c.onceWithWait(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		if time.Since(start) > time.Minute {
+		if c.clock().Sub(start) > time.Minute {
 			backoff = minBackoff
 		}
-		c.mu.Lock()
-		c.state.Connected, c.state.Since, c.state.Error = false, time.Now(), err.Error()
-		c.mu.Unlock()
-		if msg := err.Error(); msg != lastErr {
-			c.logf("feishu bot: %v; reconnecting (backoff up to %s)", err, maxBackoff)
-			lastErr = msg
-		}
-		// Feishu asks for some jitter so that a fleet of clients does not come back at once.
-		wait := backoff + time.Duration(rand.Int64N(int64(time.Second)))
-		select {
-		case <-ctx.Done():
+		wait := c.nextReconnectWait(backoff, retryAfter, err)
+		c.recordDisconnect(err, &lastErr, wait)
+		if !c.waitDelay(ctx, wait) {
 			return
-		case <-time.After(wait):
 		}
 		backoff = min(backoff*2, maxBackoff)
 	}
@@ -127,19 +199,36 @@ func (c *Conn) Run(ctx context.Context) {
 
 // endpoint asks for the connection's address.
 func (c *Conn) endpoint(ctx context.Context) (string, *clientConfig, bool, error) {
+	raw, cfg, official, _, err := c.endpointWithWait(ctx)
+	return raw, cfg, official, err
+}
+
+func (c *Conn) endpointWithWait(ctx context.Context) (string, *clientConfig, bool, time.Duration, error) {
+	gen, err := c.api.quota().Allow()
+	if err != nil {
+		return "", nil, false, 0, err
+	}
 	if c.api.tokens != nil {
-		return c.tokenSourceEndpoint(ctx)
+		raw, cfg, official, err := c.tokenSourceEndpoint(ctx)
+		if err != nil {
+			if errorCode(err) == botcodec.CodeMonthlyQuotaExceeded {
+				c.api.recordQuotaRefusal()
+			}
+			return "", nil, false, 0, err
+		}
+		c.api.quota().RecordSuccess(gen)
+		return raw, cfg, official, 0, nil
 	}
 	body, _ := json.Marshal(map[string]string{"AppID": c.api.appID, "AppSecret": c.api.appSecret})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.api.domain+"/callback/ws/endpoint", bytes.NewReader(body))
 	if err != nil {
-		return "", nil, false, err
+		return "", nil, false, 0, cleanErrorCause(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("locale", "zh")
 	resp, err := c.api.http.Do(req)
 	if err != nil {
-		return "", nil, false, err
+		return "", nil, false, 0, cleanErrorCause(err)
 	}
 	defer resp.Body.Close()
 	var out struct {
@@ -151,16 +240,30 @@ func (c *Conn) endpoint(ctx context.Context) (string, *clientConfig, bool, error
 		} `json:"data"`
 	}
 	if err := decodeBoundedJSON(resp.Body, controlResponseLimit, &out); err != nil {
-		return "", nil, false, fmt.Errorf("endpoint: HTTP %d: %w", resp.StatusCode, err)
+		return "", nil, false, botcodec.RetryWait(resp.Header, resp.StatusCode, 0, 0),
+			fmt.Errorf("endpoint: HTTP %d: %w", resp.StatusCode, err)
 	}
-	if out.Code != 0 || out.Data == nil || out.Data.URL == "" {
-		return "", nil, false, &APIError{Code: out.Code, Msg: out.Msg, Op: "endpoint"}
+	if out.Code == botcodec.CodeMonthlyQuotaExceeded {
+		c.api.recordQuotaRefusal()
+		return "", nil, false, 0, &APIError{Code: out.Code, Msg: out.Msg, Op: "endpoint"}
 	}
+	if resp.StatusCode == http.StatusTooManyRequests || out.Code != 0 || out.Data == nil || out.Data.URL == "" {
+		var err error
+		if out.Code != 0 || out.Msg != "" {
+			err = &APIError{Code: out.Code, Msg: out.Msg, Op: "endpoint"}
+		} else if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+			err = fmt.Errorf("endpoint: HTTP %d", resp.StatusCode)
+		} else {
+			err = &APIError{Code: out.Code, Msg: out.Msg, Op: "endpoint"}
+		}
+		return "", nil, false, botcodec.RetryWait(resp.Header, resp.StatusCode, out.Code, 0), err
+	}
+	c.api.quota().RecordSuccess(gen)
 	// A redirect can change the endpoint that supplied the address. Require the final response from the
 	// original official endpoint, with a verified TLS peer.
 	official := (c.api.domain == DomainFeishu || c.api.domain == DomainLark) &&
 		resp.Request.URL.String() == req.URL.String() && verifiedTLS(resp)
-	return out.Data.URL, out.Data.ClientConfig, official, nil
+	return out.Data.URL, out.Data.ClientConfig, official, 0, nil
 }
 
 // tokenSourceEndpoint is the address the app's token source gives (NewWithTokens). It counts as the official endpoint's
@@ -233,13 +336,28 @@ func (c *Conn) configure(cfg *clientConfig) {
 	if cfg == nil {
 		return
 	}
-	d, ok := clampPingInterval(cfg.PingInterval)
-	if !ok {
+	ping, pingOK := clampPingInterval(cfg.PingInterval)
+	reconnectInterval, reconnectNonce := botcodec.ClampWSReconnectPolicy(cfg.ReconnectInterval, cfg.ReconnectNonce)
+	if !pingOK && reconnectInterval == 0 && reconnectNonce == 0 {
 		return
 	}
 	c.mu.Lock()
-	c.ping = d
+	if pingOK {
+		c.ping = ping
+	}
+	if reconnectInterval > 0 {
+		c.reconnectInterval = reconnectInterval
+		c.reconnectNonce = reconnectNonce
+	} else if reconnectNonce > 0 {
+		c.reconnectNonce = reconnectNonce
+	}
 	c.mu.Unlock()
+}
+
+func (c *Conn) reconnectPolicy() (interval, nonce time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reconnectInterval, c.reconnectNonce
 }
 
 func (c *Conn) pingEvery() time.Duration {
@@ -250,16 +368,21 @@ func (c *Conn) pingEvery() time.Duration {
 
 // once runs one connection until it fails.
 func (c *Conn) once(ctx context.Context) error {
+	_, err := c.onceWithWait(ctx)
+	return err
+}
+
+func (c *Conn) onceWithWait(ctx context.Context) (time.Duration, error) {
 	ectx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	raw, cfg, official, err := c.endpoint(ectx)
+	raw, cfg, official, retryAfter, err := c.endpointWithWait(ectx)
 	cancel()
 	if err != nil {
-		return err
+		return retryAfter, err
 	}
 	c.configure(cfg)
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "wss" && u.Scheme != "ws") {
-		return fmt.Errorf("endpoint: bad address")
+		return 0, fmt.Errorf("endpoint: bad address")
 	}
 	service, _ := strconv.ParseInt(u.Query().Get("service_id"), 10, 32)
 
@@ -267,16 +390,18 @@ func (c *Conn) once(ctx context.Context) error {
 	ws, resp, err := websocket.Dial(dctx, raw, &websocket.DialOptions{HTTPClient: c.api.http})
 	dcancel()
 	if err != nil {
-		return sanitizeDialError(err, resp)
+		return 0, sanitizeDialError(err, resp)
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(16 << 20)
 	c.mu.Lock()
 	clear(c.parts) // a partial from a previous connection cannot inherit this connection's proof
 	c.partialBytes = 0
-	c.state.Connected, c.state.Since, c.state.Error = true, time.Now(), ""
+	c.state.Connected, c.state.Since, c.state.Error = true, c.clock(), ""
 	c.mu.Unlock()
-	c.logf("feishu bot: connected")
+	if c.logf != nil {
+		c.logf("feishu bot: connected")
+	}
 
 	cctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -328,9 +453,9 @@ func (c *Conn) once(ctx context.Context) error {
 		cancel()
 		if err != nil {
 			if cctx.Err() != nil && ctx.Err() == nil {
-				return errors.New("ping failed")
+				return 0, errors.New("ping failed")
 			}
-			return fmt.Errorf("read: %w", err)
+			return 0, fmt.Errorf("read: %w", err)
 		}
 		if typ != websocket.MessageBinary {
 			continue

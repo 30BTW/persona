@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/extensions/lark/botcodec"
 	"pgregory.net/rapid"
 )
 
@@ -223,6 +224,86 @@ func TestRapidSanitizeHandshakeHeaders(t *testing.T) {
 		canceled := sanitizeDialError(context.DeadlineExceeded, resp)
 		if !errors.Is(canceled, context.DeadlineExceeded) {
 			t.Fatalf("handshake error lost context.DeadlineExceeded")
+		}
+	})
+}
+
+func TestRapidConfigureAndReconnectBounds(t *testing.T) {
+	intBoundaries := []int{
+		math.MinInt, -100, -1, 0, 1, 4, 5, 9, 10, 30, 60, 61, 600, 601, math.MaxInt32, math.MaxInt,
+	}
+	authCodes := []int{1000040345, 10003, 10014, 99991660, 99991665}
+
+	rapid.Check(t, func(t *rapid.T) {
+		c, _ := newTestConn()
+		drawInt := func(label string) int {
+			if rapid.Bool().Draw(t, label+"_b") {
+				return rapid.SampledFrom(intBoundaries).Draw(t, label+"_val")
+			}
+			return rapid.Int().Draw(t, label+"_any")
+		}
+
+		steps := rapid.IntRange(1, 6).Draw(t, "steps")
+		for i := range steps {
+			prevPing := c.pingEvery()
+			prevInterval, prevNonce := c.reconnectPolicy()
+			cfg := &clientConfig{
+				PingInterval:      drawInt(fmt.Sprintf("ping_%d", i)),
+				ReconnectInterval: drawInt(fmt.Sprintf("interval_%d", i)),
+				ReconnectNonce:    drawInt(fmt.Sprintf("nonce_%d", i)),
+			}
+			c.configure(cfg)
+
+			gotPing := c.pingEvery()
+			if cfg.PingInterval <= 0 && gotPing != prevPing {
+				t.Fatalf("non-positive PingInterval %d overwrote ping %s -> %s", cfg.PingInterval, prevPing, gotPing)
+			}
+			if gotPing < minPingSec*time.Second || gotPing > maxPingSec*time.Second {
+				t.Fatalf("ping %s outside [%ds, %ds]", gotPing, minPingSec, maxPingSec)
+			}
+
+			gotInterval, gotNonce := c.reconnectPolicy()
+			if cfg.ReconnectInterval <= 0 && gotInterval != prevInterval {
+				t.Fatalf("non-positive ReconnectInterval %d overwrote interval %s -> %s", cfg.ReconnectInterval, prevInterval, gotInterval)
+			}
+			if cfg.ReconnectInterval <= 0 && cfg.ReconnectNonce <= 0 && gotNonce != prevNonce {
+				t.Fatalf("non-positive reconnect config overwrote nonce %s -> %s", prevNonce, gotNonce)
+			}
+			if gotInterval != 0 && (gotInterval < botcodec.WSMinReconnectInterval || gotInterval > botcodec.WSMaxReconnectInterval) {
+				t.Fatalf("reconnectInterval %s outside [%s, %s]", gotInterval, botcodec.WSMinReconnectInterval, botcodec.WSMaxReconnectInterval)
+			}
+			if gotNonce < 0 || gotNonce > botcodec.WSMaxReconnectNonce {
+				t.Fatalf("reconnectNonce %s outside [0, %s]", gotNonce, botcodec.WSMaxReconnectNonce)
+			}
+		}
+
+		rawRand := rapid.Int64().Draw(t, "rand")
+		c.randInt64N = func(int64) int64 { return rawRand }
+		backoff := time.Duration(rapid.Int64().Draw(t, "backoff"))
+
+		var retryAfter time.Duration
+		var err error
+		switch rapid.IntRange(0, 3).Draw(t, "errKind") {
+		case 0:
+			err = errors.New("disconnect")
+		case 1:
+			code := rapid.SampledFrom(authCodes).Draw(t, "authCode")
+			err = &APIError{Op: "endpoint", Code: code, Msg: "rejected"}
+		case 2:
+			retryAfter = time.Duration(rapid.Int64().Draw(t, "retryAfter"))
+			err = errors.New("429")
+		default:
+			code := rapid.Int().Draw(t, "anyCode")
+			retryAfter = time.Duration(rapid.Int64().Draw(t, "anyRetryAfter"))
+			err = &APIError{Op: "endpoint", Code: code, Msg: "err"}
+		}
+
+		wait := c.nextReconnectWait(backoff, retryAfter, err)
+		if wait < 0 || wait > botcodec.WSMaxReconnectDelay {
+			t.Fatalf("nextReconnectWait = %s outside [0, %s]", wait, botcodec.WSMaxReconnectDelay)
+		}
+		if botcodec.WSEndpointAuthRejected(errorCode(err)) && wait < botcodec.WSAuthRejectionCooldown {
+			t.Fatalf("auth rejection wait = %s < %s", wait, botcodec.WSAuthRejectionCooldown)
 		}
 	})
 }
