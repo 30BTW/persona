@@ -77,14 +77,20 @@ func TestOpenLoginStartUsesRuntimeSnapshotDataDir(t *testing.T) {
 	checkStart(initial)
 
 	start := make(chan struct{})
+	firstStart := make(chan struct{})
+	var firstStartOnce sync.Once
 	var wg sync.WaitGroup
 	var completed atomic.Int32
+	var initCompleted atomic.Int32
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		<-start
 		for i := 0; i < 100; i++ {
 			out, err := a.openLoginStart(context.Background())
+			if i == 0 {
+				firstStartOnce.Do(func() { close(firstStart) })
+			}
 			if err != nil {
 				t.Errorf("openLoginStart: %v", err)
 				return
@@ -99,18 +105,236 @@ func TestOpenLoginStartUsesRuntimeSnapshotDataDir(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
+		<-firstStart
 		for i := 0; i < 100; i++ {
 			if _, err := a.init(context.Background(), initParamsWithAppID(dirs[i%2]), nil); err != nil {
 				t.Errorf("init: %v", err)
 				return
 			}
+			initCompleted.Add(1)
 		}
 	}()
 	close(start)
 	wg.Wait()
 	if completed.Load() == 0 {
-		t.Log("no concurrent start stayed in the current generation; initial start covered the snapshot path")
+		t.Fatal("no concurrent openLoginStart completed in the current generation")
 	}
+	if initCompleted.Load() != 100 {
+		t.Fatalf("concurrent init completed=%d want 100", initCompleted.Load())
+	}
+}
+
+func TestOpenLoginStartInterleavesWithInitAtSnapshotBoundary(t *testing.T) {
+	fixedNow := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, tc := range []struct {
+		name            string
+		initBeforeWrite bool
+	}{
+		{name: "current_start_writes_captured_dir"},
+		{name: "init_before_write_fences_and_removes_qr", initBeforeWrite: true},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/oauth/authorize/qrcode" {
+					http.NotFound(w, r)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"sid":       "sid-interleave",
+					"qrCodeUrl": "https://example.invalid/qr",
+				})
+			}))
+			defer srv.Close()
+
+			oldDir, newDir := t.TempDir(), t.TempDir()
+			a := newApp()
+			if _, err := a.init(context.Background(), initParamsWithAppID(oldDir), nil); err != nil {
+				t.Fatal(err)
+			}
+			rt := a.snapshot()
+			rt.open.base = srv.URL
+
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			var enteredOnce, releaseOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(release) }) }
+			t.Cleanup(unblock)
+			rt.open.now = func() time.Time {
+				enteredOnce.Do(func() { close(entered) })
+				<-release
+				return fixedNow
+			}
+
+			type startResult struct {
+				out any
+				err error
+			}
+			resultCh := make(chan startResult, 1)
+			go func() {
+				out, err := a.openLoginStart(context.Background())
+				resultCh <- startResult{out: out, err: err}
+			}()
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("openLoginStart did not reach the QR write boundary")
+			}
+			awaitResult := func() startResult {
+				t.Helper()
+				select {
+				case res := <-resultCh:
+					return res
+				case <-time.After(5 * time.Second):
+					t.Fatal("openLoginStart did not finish")
+					return startResult{}
+				}
+			}
+
+			if !tc.initBeforeWrite {
+				// Hold init before its generation advance, so start remains
+				// current and writes into the data directory captured by its
+				// snapshot.
+				a.gate.initMu.Lock()
+				var unlockOnce sync.Once
+				unlockInit := func() { unlockOnce.Do(a.gate.initMu.Unlock) }
+				t.Cleanup(unlockInit)
+				initStarted := make(chan struct{})
+				initDone := make(chan error, 1)
+				go func() {
+					close(initStarted)
+					_, err := a.init(context.Background(), initParamsWithAppID(newDir), nil)
+					initDone <- err
+				}()
+				<-initStarted
+				waitUntil(t, 5*time.Second, "concurrent init waiting on initMu", func() bool {
+					return countBlockedGoroutines("(*app).init") > 0
+				})
+				unblock()
+
+				res := awaitResult()
+				if res.err != nil {
+					t.Fatal(res.err)
+				}
+				m, ok := res.out.(map[string]any)
+				if !ok {
+					t.Fatalf("openLoginStart returned %T", res.out)
+				}
+				if m["status"] != loginWaiting {
+					t.Fatalf("openLoginStart status=%v message=%v want waiting", m["status"], m["message"])
+				}
+				qrPath, _ := m["qr_image_path"].(string)
+				if !pathInsideDataDir(qrPath, oldDir) {
+					t.Fatalf("qr_image_path=%q outside captured data dir %q", qrPath, oldDir)
+				}
+				if pathInsideDataDir(qrPath, newDir) {
+					t.Fatalf("qr_image_path=%q escaped into new data dir %q", qrPath, newDir)
+				}
+				if _, err := os.Stat(qrPath); err != nil {
+					t.Fatalf("qr_image_path=%q was not written: %v", qrPath, err)
+				}
+
+				unlockInit()
+				if err := <-initDone; err != nil {
+					t.Fatal(err)
+				}
+				if got := a.snapshot().dataDir; got != newDir {
+					t.Fatalf("init switched dataDir=%q want %q", got, newDir)
+				}
+				if files := filesUnder(t, newDir); len(files) != 0 {
+					t.Fatalf("current start wrote into new data dir: %v", files)
+				}
+				if _, err := os.Stat(qrPath); err != nil {
+					t.Fatalf("current start QR disappeared after init switch: %v", err)
+				}
+				return
+			}
+
+			// Switch the data directory while start is paused after the
+			// snapshot and before writing the QR image.
+			if _, err := a.init(context.Background(), initParamsWithAppID(newDir), nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := a.snapshot().dataDir; got != newDir {
+				t.Fatalf("init switched dataDir=%q want %q", got, newDir)
+			}
+			// Hold the generation commit lock so the stale start writes its
+			// QR image and blocks before publish, letting the test observe the
+			// written file before the fence rejects it and cleanup removes it.
+			a.gate.genMu.Lock()
+			var unlockGenOnce sync.Once
+			unlockGen := func() { unlockGenOnce.Do(a.gate.genMu.Unlock) }
+			t.Cleanup(unlockGen)
+			unblock()
+
+			waitUntil(t, 5*time.Second, "fenced start QR written before publish", func() bool {
+				for _, path := range filesUnder(t, oldDir) {
+					if strings.HasSuffix(path, ".png") {
+						return true
+					}
+				}
+				return false
+			})
+			written := filesUnder(t, oldDir)
+			if len(written) != 1 || !strings.HasSuffix(written[0], ".png") || !pathInsideDataDir(written[0], oldDir) {
+				t.Fatalf("fenced start wrote unexpected files before publish: %v", written)
+			}
+			if files := filesUnder(t, newDir); len(files) != 0 {
+				t.Fatalf("fenced start wrote into new data dir before publish: %v", files)
+			}
+			unlockGen()
+
+			res := awaitResult()
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			m, ok := res.out.(map[string]any)
+			if !ok {
+				t.Fatalf("openLoginStart returned %T", res.out)
+			}
+			if m["status"] != loginFailed {
+				t.Fatalf("openLoginStart status=%v message=%v want failed", m["status"], m["message"])
+			}
+			if _, exists := m["qr_image_path"]; exists {
+				t.Fatalf("fenced openLoginStart published qr_image_path: %v", m)
+			}
+			if files := filesUnder(t, oldDir); len(files) != 0 {
+				t.Fatalf("fenced openLoginStart left residual files in old data dir: %v", files)
+			}
+			if files := filesUnder(t, newDir); len(files) != 0 {
+				t.Fatalf("fenced openLoginStart escaped into new data dir: %v", files)
+			}
+		})
+	}
+}
+
+func pathInsideDataDir(path, dir string) bool {
+	if path == "" || dir == "" {
+		return false
+	}
+	cleanDir := filepath.Clean(dir) + string(filepath.Separator)
+	return strings.HasPrefix(filepath.Clean(path), cleanDir)
+}
+
+func filesUnder(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if !info.IsDir() {
+			out = append(out, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 func TestOpenTokenRefreshSingleFlight(t *testing.T) {
