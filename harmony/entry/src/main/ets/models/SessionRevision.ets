@@ -40,6 +40,21 @@ import type {
   TailBranchSummary,
   ViewerRole,
 } from '../core/RewindEdit';
+import {
+  buildRewindAnyPointBody,
+  buildRewindPreviewBody,
+  classifyRewindPointFailure,
+  decodeRewindPreview,
+  evaluateRewindPoint,
+  rewindPointFailureToStringKey,
+} from '../core/RewindPoints';
+import type {
+  RewindAnyPointOptions,
+  RewindPointEligibility,
+  RewindPointFailureKey,
+  RewindPointPreview,
+  RewindPointRequestBody,
+} from '../core/RewindPoints';
 import type { JsonObject, TranscriptItem } from '../core/Domain';
 import type { ClientModel } from './ClientModel';
 import type { HubRepository } from './HubRepository';
@@ -51,7 +66,45 @@ const FORK_PATH: string = '/fork';
 const REWIND_PATH: string = '/rewind';
 const MESSAGES_PATH: string = '/messages';
 const TERMINAL_CLAUDE_EDIT_SETTLE_MS: number = 1500;
+const REWIND_PREVIEW_TIMEOUT_MS: number = 30000;
+const REWIND_EXECUTE_TIMEOUT_MS: number = 110000;
+const TURN_PICKER_PAGE_TIMEOUT_MS: number = 30000;
+const TURN_PICKER_TURNS_LIMIT: number = 20;
 const MAX_CACHED_BRANCHES: number = 50;
+
+export interface TurnPickerPage {
+  readonly items: TranscriptItem[];
+  readonly hasMore: boolean;
+  readonly history: string;
+}
+
+export class RewindPointOutcome {
+  state: string = 'failed';
+  error: string = '';
+  failureKey: RewindPointFailureKey | '' = '';
+  prompt: string = '';
+  restore: string = '';
+  inputCleared: boolean = false;
+  codeRestored: boolean = false;
+  branchId: string = '';
+  branchGroupId: string = '';
+  history: string = '';
+  capturedDraft: string = '';
+  capturedDraftRevision: string = '';
+  draftUnchanged: boolean = false;
+  canFillDraft: boolean = false;
+}
+
+function rewindPointBodyToRecord(body: RewindPointRequestBody): Record<string, Object> {
+  const payload: Record<string, Object> = {};
+  payload['target_item_id'] = body.target_item_id;
+  payload['restore'] = body.restore;
+  if (body.reason !== undefined) payload['reason'] = body.reason;
+  if (body.stop === true) payload['stop'] = true;
+  if (body.expected_history !== undefined) payload['expected_history'] = body.expected_history;
+  if (body.expected_boundary !== undefined) payload['expected_boundary'] = body.expected_boundary;
+  return payload;
+}
 
 export class SessionRevisionOutcome {
   state: string = 'failed';
@@ -134,6 +187,7 @@ function extractCapabilities(data: Record<string, Object>): RewindCapabilities |
     rewind: Wire.has(caps, 'rewind') ? Wire.bool(caps, 'rewind') : null,
     rewindCode: Wire.has(caps, 'rewind_code') ? Wire.bool(caps, 'rewind_code') : null,
     editInPlace: Wire.bool(caps, 'edit_in_place'),
+    rewindAnyPoint: Wire.has(caps, 'rewind_any_point') ? Wire.bool(caps, 'rewind_any_point') : undefined,
   };
 }
 
@@ -143,6 +197,8 @@ export class SessionRevision {
   @Trace forkError: string = '';
   @Trace rewindState: string = 'idle';
   @Trace rewindError: string = '';
+  @Trace rewindPointError: string = '';
+  @Trace rewindPointFailureKey: RewindPointFailureKey | '' = '';
 
   // In-place edit state (#18238)
   @Trace editState: string = 'idle';
@@ -235,6 +291,8 @@ export class SessionRevision {
     this.forkError = '';
     this.rewindState = 'idle';
     this.rewindError = '';
+    this.rewindPointError = '';
+    this.rewindPointFailureKey = '';
     this.forkInFlight = false;
     this.rewindInFlight = false;
     this.resetEditState();
@@ -278,6 +336,8 @@ export class SessionRevision {
     this.ownerRowKey = '';
     this.ownerMachine = '';
     this.ownerSession = '';
+    this.rewindPointError = '';
+    this.rewindPointFailureKey = '';
     this.resetEditState();
     this.resetBranchState();
   }
@@ -321,6 +381,10 @@ export class SessionRevision {
 
   isCurrent(): boolean {
     return this.currentOwner(this.epoch);
+  }
+
+  currentEpoch(): number {
+    return this.epoch;
   }
 
   history(): string {
@@ -415,6 +479,280 @@ export class SessionRevision {
 
   laterTurnCounts(itemId: string): RewindTurnCounts {
     return countLaterTurns(this.items, itemId, sessionRevisionEntry);
+  }
+
+  /** Evaluates the shared rewind-any-point rule for a loaded or turn-picker item. */
+  rewindPointEligibility(itemId: string, pickerItem?: TranscriptItem): RewindPointEligibility {
+    const refused: RewindPointEligibility = {
+      canRewind: false,
+      needsStop: false,
+      blockReason: 'unsupported',
+      alternative: null,
+      restoresText: false,
+    };
+    if (!this.currentOwner(this.epoch)) return refused;
+    const model = this.model;
+    const row = model?.selected;
+    if (!model || !row || !isConversation(row)) return refused;
+    const item = pickerItem ?? this.items.find((candidate: TranscriptItem) => candidate.id === itemId);
+    if (!item) {
+      return {
+        canRewind: false,
+        needsStop: false,
+        blockReason: 'not_yours',
+        alternative: null,
+        restoresText: false,
+      };
+    }
+    const session = this.buildEligibilitySession(model, row);
+    const candidateItem = this.buildEligibilityItem(item);
+    const viewerRole: ViewerRole = model.viewerRole || 'full';
+    const canFork = Wire.bool(row.data(), 'can_fork') === true;
+    return evaluateRewindPoint(viewerRole, session, candidateItem, canFork);
+  }
+
+  /**
+   * Dry-run preview for rewinding to any point (`POST .../rewind` with `restore: "preview"`).
+   * Uses `requestDirect` so the read-only preview never enters the offline mutation journal.
+   */
+  async previewRewindPoint(targetItemId: string): Promise<RewindPointPreview | undefined> {
+    const epoch = this.epoch;
+    if (!this.currentOwner(epoch)) {
+      return undefined;
+    }
+    const model = this.model, row = model?.selected, repo = this.repository;
+    if (!model || !row || !repo || !isConversation(row)) {
+      this.rewindPointError = 'session_revision_unsupported';
+      this.rewindPointFailureKey = 'unsupported';
+      return undefined;
+    }
+    if (!targetItemId) {
+      this.rewindPointError = 'session_revision_target_invalid';
+      this.rewindPointFailureKey = 'failed';
+      return undefined;
+    }
+    this.rewindPointError = '';
+    this.rewindPointFailureKey = '';
+    const body = rewindPointBodyToRecord(buildRewindPreviewBody(targetItemId));
+    try {
+      const raw = await repo.requestDirect(this.path(REWIND_PATH), 'POST', body, REWIND_PREVIEW_TIMEOUT_MS);
+      if (!this.currentOwner(epoch)) return undefined;
+      const preview = decodeRewindPreview(raw);
+      if (!preview) {
+        this.rewindPointFailureKey = 'failed';
+        this.rewindPointError = 'session_revision_failed';
+        return undefined;
+      }
+      return preview;
+    } catch (error) {
+      if (!this.currentOwner(epoch)) return undefined;
+      if (error instanceof HttpFailure) {
+        const key = classifyRewindPointFailure(error.status, error.code, error.fields);
+        this.rewindPointFailureKey = key;
+        this.rewindPointError = rewindPointFailureToStringKey(key);
+      } else {
+        const msg = error instanceof Error ? error.message : '';
+        const key: RewindPointFailureKey = msg.includes('timeout') ? 'timeout' : 'failed';
+        this.rewindPointFailureKey = key;
+        this.rewindPointError = rewindPointFailureToStringKey(key);
+      }
+      return undefined;
+    }
+  }
+
+  /**
+   * Rewinds the conversation to before an exact item id (`capabilities.rewind_any_point`, #41768).
+   * Uses a 110s timeout because stopping a running turn and waiting for exit can take longer.
+   */
+  async rewindToPoint(
+    targetItemId: string,
+    opts?: RewindAnyPointOptions,
+    operationId: string = '',
+  ): Promise<RewindPointOutcome> {
+    const outcome = new RewindPointOutcome();
+    const epoch = this.epoch;
+    if (!this.currentOwner(epoch)) {
+      outcome.state = 'failed';
+      outcome.error = 'request_updated';
+      outcome.failureKey = '';
+      return outcome;
+    }
+    const model = this.model, row = this.row, repo = this.repository;
+    if (this.rewindInFlight || this.rewindState === 'pending' || this.rewindState === 'unknown' ||
+      (model && model.operationBlocked(this.path(REWIND_PATH)))) {
+      // Preserve any unresolved pending/unknown/rewinding latch without overwriting rewindState with failed.
+      outcome.state = this.rewindState === 'unknown' ? 'unknown' : 'pending';
+      outcome.error = 'pending_action';
+      outcome.failureKey = '';
+      return outcome;
+    }
+    if (!targetItemId) {
+      outcome.error = 'session_revision_target_invalid';
+      outcome.failureKey = 'failed';
+      this.setRewindPointState(epoch, 'failed', outcome.error, outcome.failureKey);
+      return outcome;
+    }
+    const existingItem = this.items.find((candidate: TranscriptItem) => candidate.id === targetItemId);
+    const gate = this.rewindAnyPointSessionGate(true, existingItem);
+    if (gate === 'pending_action') {
+      outcome.state = this.rewindState === 'unknown' ? 'unknown' : 'pending';
+      outcome.error = 'pending_action';
+      outcome.failureKey = '';
+      return outcome;
+    }
+    if (gate !== '') {
+      outcome.error = gate;
+      if (gate === 'session_revision_before_compact') outcome.failureKey = 'before_compact';
+      else if (gate === 'session_revision_retired_segment') outcome.failureKey = 'retired_segment';
+      else if (gate === 'session_revision_unsupported') outcome.failureKey = 'unsupported';
+      this.setRewindPointState(epoch, 'failed', gate, outcome.failureKey);
+      return outcome;
+    }
+    if (!model || !row || !repo) {
+      outcome.error = 'offline';
+      this.setRewindPointState(epoch, 'failed', outcome.error, '');
+      return outcome;
+    }
+    const path = this.path(REWIND_PATH);
+    outcome.capturedDraft = model.draft;
+    outcome.capturedDraftRevision = model.draftRevision;
+    const body = rewindPointBodyToRecord(buildRewindAnyPointBody(targetItemId, opts));
+    let posted = false;
+    this.rewindInFlight = true;
+    this.rewindState = 'rewinding';
+    this.rewindError = '';
+    this.rewindPointError = '';
+    this.rewindPointFailureKey = '';
+    try {
+      posted = true;
+      const result = await repo.call(
+        path,
+        'POST',
+        body,
+        operationId || util.generateRandomUUID(),
+        (): boolean =>
+          this.currentOwner(epoch) &&
+          this.model === model &&
+          this.row?.key() === row.key() &&
+          this.repository === repo &&
+          this.rewindAnyPointSessionGate(false) === '',
+        false,
+        undefined,
+        false,
+        undefined,
+        undefined,
+        REWIND_EXECUTE_TIMEOUT_MS,
+      );
+      if (!this.currentOwner(epoch) || this.model !== model || this.row?.key() !== row.key() || this.repository !== repo) {
+        outcome.state = 'failed';
+        outcome.error = 'request_updated';
+        outcome.failureKey = '';
+        outcome.prompt = '';
+        outcome.inputCleared = false;
+        outcome.draftUnchanged = false;
+        outcome.canFillDraft = false;
+        return outcome;
+      }
+      outcome.prompt = Wire.text(result, 'prompt');
+      outcome.restore = Wire.text(result, 'restore', 'conversation');
+      outcome.inputCleared = Wire.bool(result, 'input_cleared');
+      outcome.codeRestored = Wire.bool(result, 'code_restored');
+      outcome.branchId = Wire.text(result, 'branch_id');
+      outcome.branchGroupId = Wire.text(result, 'branch_group_id');
+      outcome.history = Wire.text(result, 'history');
+      outcome.state = 'done';
+      outcome.draftUnchanged =
+        model.draft === outcome.capturedDraft &&
+        model.draftRevision === outcome.capturedDraftRevision;
+      outcome.canFillDraft = outcome.inputCleared && outcome.capturedDraft.trim().length === 0 && outcome.draftUnchanged;
+      this.setRewindPointState(epoch, 'done', '', '');
+      return outcome;
+    } catch (error) {
+      if (error instanceof HttpFailure) {
+        if (error.resultPending) {
+          outcome.state = 'pending';
+          outcome.error = 'pending';
+        } else if (error.resultUnknown) {
+          outcome.state = 'unknown';
+          outcome.error = 'result_unknown';
+        } else {
+          const key = classifyRewindPointFailure(error.status, error.code, error.fields);
+          outcome.state = 'failed';
+          outcome.failureKey = key;
+          outcome.error = rewindPointFailureToStringKey(key);
+        }
+      } else {
+        const msg = error instanceof Error ? error.message : '';
+        outcome.state = posted ? 'unknown' : 'failed';
+        if (['offline', 'pending_action', 'request_updated', 'permission_denied', 'storage_unavailable'].includes(msg)) {
+          outcome.error = msg;
+          outcome.failureKey = '';
+        } else {
+          const key: RewindPointFailureKey = msg.includes('timeout') ? 'timeout' : 'failed';
+          outcome.failureKey = key;
+          outcome.error = rewindPointFailureToStringKey(key);
+        }
+      }
+      this.setRewindPointState(epoch, outcome.state, outcome.error, outcome.failureKey);
+      return outcome;
+    } finally {
+      if (this.epoch === epoch) this.rewindInFlight = false;
+    }
+  }
+
+  /**
+   * Loads one page of turns for the rewind picker (`GET .../items?turns=20&lazy_images=1&fold_work=1[&before_seq=N]`).
+   */
+  async loadTurnPickerPage(beforeSeq?: number): Promise<TurnPickerPage | undefined> {
+    const epoch = this.epoch;
+    if (!this.currentOwner(epoch)) {
+      return undefined;
+    }
+    const model = this.model, row = model?.selected, repo = this.repository;
+    if (!model || !row || !repo || !isConversation(row)) {
+      this.rewindPointError = 'session_revision_unsupported';
+      return undefined;
+    }
+    let query = '?turns=' + String(TURN_PICKER_TURNS_LIMIT) + '&lazy_images=1&fold_work=1';
+    if (beforeSeq !== undefined && Number.isFinite(beforeSeq) && beforeSeq >= 0) {
+      query += '&before_seq=' + String(Math.floor(beforeSeq));
+    }
+    const itemsPath = this.path('/items' + query);
+    try {
+      const raw = await repo.call(
+        itemsPath,
+        'GET',
+        {},
+        '',
+        (): boolean => this.currentOwner(epoch),
+        false,
+        undefined,
+        false,
+        undefined,
+        undefined,
+        TURN_PICKER_PAGE_TIMEOUT_MS,
+      );
+      if (!this.currentOwner(epoch)) return undefined;
+      const rawItems = raw['items'];
+      const items: TranscriptItem[] = [];
+      if (Array.isArray(rawItems)) {
+        for (const candidate of rawItems as Object[]) {
+          if (candidate !== null && candidate !== undefined && typeof candidate === 'object' && !Array.isArray(candidate)) {
+            items.push(candidate as TranscriptItem);
+          }
+        }
+      }
+      return {
+        items: sessionRevisionSnapshot(items),
+        hasMore: Wire.bool(raw, 'has_more'),
+        history: Wire.text(raw, 'history'),
+      };
+    } catch (error) {
+      if (this.currentOwner(epoch)) {
+        this.rewindPointError = this.errorKey(error as Error, false);
+      }
+      return undefined;
+    }
   }
 
   /** Create an offline branch from a transcript reply after native confirmation. */
@@ -1145,6 +1483,53 @@ export class SessionRevision {
     const row = ResourceRow.from(data, source.kind);
     row.manager = source.manager; row.machine = source.machine; row.session = id; row.path = source.path; row.state = 'offline';
     return row;
+  }
+
+  private rewindAnyPointSessionGate(includeBusy: boolean, item?: TranscriptItem): string {
+    if (!this.currentOwner(this.epoch)) return 'request_updated';
+    const model = this.model, row = model?.selected;
+    if (!row || !model || !isConversation(row)) return 'session_revision_unsupported';
+    const session = this.buildEligibilitySession(model, row);
+    if (session.capabilities?.rewindAnyPoint !== true) return 'session_revision_unsupported';
+    const candidateItem: RewindEligibilityItem = item
+      ? this.buildEligibilityItem(item)
+      : {
+          id: '',
+          role: 'assistant',
+          kind: 'text',
+          text: '',
+          hasImages: false,
+          imageOnly: false,
+          queued: false,
+          wake: false,
+          from: '',
+          injected: false,
+          sourceKind: '',
+          beforeCompact: false,
+          retiredSegment: false,
+          withdrawn: false,
+        };
+    const viewerRole: ViewerRole = model.viewerRole || 'full';
+    const canFork = Wire.bool(row.data(), 'can_fork') === true;
+    const elig = evaluateRewindPoint(viewerRole, session, candidateItem, canFork);
+    if (!elig.canRewind) {
+      const blockKey = elig.blockReason === 'not_yours'
+        ? 'session_revision_target_invalid'
+        : blockReasonToStringKey(elig.blockReason);
+      return blockKey || 'session_revision_unsupported';
+    }
+    if (includeBusy && (this.rewindInFlight || this.rewindState === 'pending' || this.rewindState === 'unknown' ||
+      model.operationBlocked(this.path(REWIND_PATH)))) return 'pending_action';
+    return '';
+  }
+
+  private setRewindPointState(epoch: number, state: string, error: string, failureKey: RewindPointFailureKey | ''): void {
+    if (!this.currentOwner(epoch)) return;
+    if ((this.rewindState === 'pending' || this.rewindState === 'unknown') && state === 'failed') return;
+    this.rewindState = state;
+    this.rewindError = error;
+    this.rewindPointError = error;
+    this.rewindPointFailureKey = failureKey;
   }
 
   private setRewindState(epoch: number, state: string, error: string): void {

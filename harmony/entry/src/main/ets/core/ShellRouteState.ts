@@ -429,3 +429,49 @@ export function isListShortcutContextActiveForState(
 export function shouldShowNarrowSidebarFullscreen(isWide: boolean, computerFullscreen: boolean): boolean {
   return !isWide && !computerFullscreen;
 }
+
+export interface SplitEmptyDetailInput {
+  readonly connected: boolean;
+  readonly demo: boolean;
+  readonly peer: number;
+  readonly projectPlace: boolean;
+  readonly modelError: string;
+  readonly projectCatalogPartial: boolean;
+  readonly hasProjects: boolean;
+}
+
+export interface SplitEmptyDetailState {
+  readonly symbol: 'persona' | 'agents' | 'folder' | 'offline';
+  readonly titleKey: string;
+  readonly messageKey: string;
+  readonly loading: boolean;
+}
+
+/** Resolve the status/empty surface shown behind an empty NavigationMode.Split detail pane. */
+export function resolveSplitEmptyDetailState(input: SplitEmptyDetailInput): SplitEmptyDetailState {
+  if (!input.connected && !input.demo) {
+    return { symbol: 'offline', titleKey: 'offline', messageKey: 'shell_empty_offline_hint', loading: true };
+  }
+  if (input.projectPlace) {
+    return {
+      symbol: 'folder',
+      titleKey: 'projects',
+      messageKey: input.projectCatalogPartial && !input.hasProjects ? 'project_catalog_unavailable' : 'shell_empty_agents_hint',
+      loading: false
+    };
+  }
+  if (input.peer === 1) {
+    return {
+      symbol: 'agents',
+      titleKey: 'agents',
+      messageKey: input.projectCatalogPartial && !input.hasProjects ? 'project_catalog_unavailable' : 'shell_empty_agents_hint',
+      loading: false
+    };
+  }
+  return {
+    symbol: 'persona',
+    titleKey: 'main_chat',
+    messageKey: input.modelError ? input.modelError : 'shell_empty_assistant_hint',
+    loading: false
+  };
+}

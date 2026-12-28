@@ -835,6 +835,14 @@
     {
       "name": "persona_skeleton_shimmer",
       "value": "#2EFFFFFF"
+    },
+    {
+      "name": "persona_tab_bar_badge",
+      "value": "#D93025"
+    },
+    {
+      "name": "persona_tab_bar_badge_ink",
+      "value": "#FFFFFF"
     }
   ]
 }

@@ -14971,6 +14971,30 @@
     {
       "name": "timeline_scope_web_regular",
       "value": "Web Desktop"
+    },
+    {
+      "name": "assistant_offline",
+      "value": "The assistant is offline. Try again shortly."
+    },
+    {
+      "name": "shell_empty_assistant_hint",
+      "value": "Open a conversation from the sidebar to get started."
+    },
+    {
+      "name": "shell_empty_agents_hint",
+      "value": "Choose an agent session or project from the sidebar."
+    },
+    {
+      "name": "shell_empty_offline_hint",
+      "value": "Waiting to reconnect to your Hub."
+    },
+    {
+      "name": "chat_wide_width",
+      "value": "Wide Width"
+    },
+    {
+      "name": "chat_standard_width",
+      "value": "Standard Width"
     }
   ]
 }

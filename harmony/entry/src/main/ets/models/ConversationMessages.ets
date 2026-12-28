@@ -14,6 +14,8 @@ import type { ConversationPlan } from '../core/ConversationPlan';
 import { ConversationRevisionLease, restoreAcknowledgedSessionDraft } from '../core/ConversationRevisionLease';
 import { SessionRevision, SessionRevisionOutcome } from './SessionRevision';
 import type { BranchBannerState, BranchSwitcherState, RewindEligibility, TailDisclosureState } from '../core/RewindEdit';
+import { stuckRewindTurn } from '../core/RewindPoints';
+import type { RewindPointChatSnapshot } from '../core/RewindPoints';
 import { conversationImageEntries, conversationImageKey } from '../core/MessageImageGallery';
 import type { MessageImageGalleryEntry } from '../core/MessageImageGallery';
 import { offersReplyTranslation, ttsLocaleForTarget } from '../core/ReplyTranslation';
@@ -789,6 +791,63 @@ export class ConversationMessages {
       return empty;
     }
     return this.revisions.eligibility(message.itemId);
+  }
+  isSubagentSession(): boolean {
+    const selected = this.model.selected;
+    const sid = selected.session || selected.id;
+    const sessData = typeof this.model.revisionSessionRow === 'function' ? this.model.revisionSessionRow(selected).data() : selected.data();
+    const convRow = typeof this.model.revisionConversationRow === 'function' ? this.model.revisionConversationRow(selected) : undefined;
+    const convData: Record<string, Object> = convRow ? convRow.data() : {};
+    return sid.includes('@') ||
+      Wire.bool(sessData, 'is_subagent') || Wire.bool(convData, 'is_subagent') ||
+      Wire.text(sessData, 'source_kind') === 'subagent_transcript' || Wire.text(convData, 'source_kind') === 'subagent_transcript';
+  }
+  supportsRewindAnyPoint(): boolean {
+    if (this.isSubagentSession() || !this.model.isChat()) return false;
+    const selected = this.model.selected;
+    const sessData = typeof this.model.revisionSessionRow === 'function' ? this.model.revisionSessionRow(selected).data() : selected.data();
+    const convRow = typeof this.model.revisionConversationRow === 'function' ? this.model.revisionConversationRow(selected) : undefined;
+    const convData: Record<string, Object> = convRow ? convRow.data() : {};
+    const sessCaps = Wire.object(sessData, 'capabilities');
+    if (Wire.has(sessCaps, 'rewind_any_point')) return Wire.bool(sessCaps, 'rewind_any_point');
+    const convCaps = Wire.object(convData, 'capabilities');
+    return Wire.has(convCaps, 'rewind_any_point') && Wire.bool(convCaps, 'rewind_any_point');
+  }
+  rewindPointChatSnapshot(): RewindPointChatSnapshot {
+    const selected = this.model.selected;
+    const sessRow = typeof this.model.revisionSessionRow === 'function' ? this.model.revisionSessionRow(selected) : selected;
+    const sessData = sessRow.data();
+    const convRow = typeof this.model.revisionConversationRow === 'function' ? this.model.revisionConversationRow(selected) : undefined;
+    const convData: Record<string, Object> = convRow ? convRow.data() : {};
+    const states = [Wire.text(sessData, 'state'), Wire.text(sessData, 'status'), Wire.text(convData, 'state'), Wire.text(convData, 'status'), sessRow.state, selected.state];
+    const starting = Wire.bool(sessData, 'starting') || Wire.bool(convData, 'starting');
+    const running = states.includes('working') || states.includes('needs_you') || states.includes('blocked') || starting;
+    const queuedCount = Array.isArray(sessData['queued'])
+      ? (sessData['queued'] as Object[]).length
+      : Array.isArray(convData['queued'])
+        ? (convData['queued'] as Object[]).length
+        : 0;
+    return { history: this.model.transcriptHistory(), running, queuedCount, items: this.model.transcriptItems() };
+  }
+  stuckRewindTurnItemId(): string {
+    if (this.viewingHistory || !this.supportsRewindAnyPoint() || !this.model.connected) return '';
+    if (this.revisions.rewindState === 'rewinding') return '';
+    const selected = this.model.selected;
+    const sessRow = typeof this.model.revisionSessionRow === 'function' ? this.model.revisionSessionRow(selected) : selected;
+    const sessData = sessRow.data();
+    const convRow = typeof this.model.revisionConversationRow === 'function' ? this.model.revisionConversationRow(selected) : undefined;
+    const convData: Record<string, Object> = convRow ? convRow.data() : {};
+    const states = [Wire.text(sessData, 'state'), Wire.text(sessData, 'status'), Wire.text(convData, 'state'), Wire.text(convData, 'status'), sessRow.state, selected.state];
+    const starting = Wire.bool(sessData, 'starting') || Wire.bool(convData, 'starting');
+    const unlisted = Wire.bool(sessData, 'unlisted') || Wire.bool(convData, 'unlisted');
+    if (states.includes('working') || starting || unlisted) return '';
+    const failed = [
+      Wire.text(sessData, 'turn_error'), Wire.text(sessData, 'turn_error_kind'), Wire.text(sessData, 'turn_error_code'),
+      Wire.text(convData, 'turn_error'), Wire.text(convData, 'turn_error_kind'), Wire.text(convData, 'turn_error_code'),
+    ].some((value: string): boolean => value.trim().length > 0);
+    const entry = stuckRewindTurn(this.model.transcriptItems(), failed);
+    if (!entry) return '';
+    return this.revisions.rewindPointEligibility(entry.id, entry).canRewind ? entry.id : '';
   }
   switcherForMessage(message: ChatMessage): BranchSwitcherState | undefined {
     const key = message.itemId || message.id;

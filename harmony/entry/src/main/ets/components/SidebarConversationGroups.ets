@@ -3,6 +3,7 @@ import { conversationGroupOf, sidebarGroups, groupTagChoices, GROUPS_MAX } from 
 import type { ConversationGroup, GroupColor, GroupTagChoice, SidebarGroup } from '../core/ConversationGroups';
 import { isConversationPinned, isDirectionLeader, pinnedConversationIds } from '../core/ConversationPins';
 import { Colors } from '../design/Colors';
+import { ButtonStyles } from '../design/Controls';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { formatCountWith } from '../core/LocalePluralize';
@@ -499,9 +500,12 @@ export struct SidebarConversationGroups {
 
   @Builder retry(owner: GroupOwner) {
     ListItem() {
-      Button(tr('conversation_groups_retry')).fontSize(Tokens.typeSize('label')).minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
-        .constraintSize({ minHeight: Tokens.touch }).accessibilityText(tr('conversation_groups_retry')).onClick(() => { void this.actions.refresh(owner); })
-    }
+      Button(tr('conversation_groups_retry'), { type: ButtonType.Capsule })
+        .attributeModifier(ButtonStyles.quiet)
+        .constraintSize({ minHeight: Tokens.controlBar })
+        .accessibilityText(tr('conversation_groups_retry'))
+        .onClick(() => { void this.actions.refresh(owner); })
+    }.width('100%')
   }
 
   build() {

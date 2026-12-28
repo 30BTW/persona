@@ -133,7 +133,7 @@ import type { CrossPaneDropPayload } from '../core/DragDropPayload';
 import { canPublishMainSelection, OverflowToastTracker } from '../core/DetachedWindowSync';
 import { ShellOverlayHost } from '../components/ShellOverlayHost';
 import { ShellHoverDeck } from '../components/ShellHoverDeck';
-import { compactHeaderUsesCanvas, computePhoneBottomBarRoomVp, hasAnyShellOverlayOpen, hasCompetingShellModalOverlay, isCompactPairingSheet, isPhoneHeaderVisible, isPhoneLargeTitle, isPhonePeerMode, isRailMode, resolveCompactPeerIndex, resolvePeerIndex, resolveSheetTitleKey, shouldShowNarrowSidebarFullscreen, topScrimUsesCanvas, usesCustomSheetHeader, type ShellOverlayFlags } from '../core/ShellRouteState';
+import { compactHeaderUsesCanvas, computePhoneBottomBarRoomVp, hasAnyShellOverlayOpen, hasCompetingShellModalOverlay, isCompactPairingSheet, isPhoneHeaderVisible, isPhoneLargeTitle, isPhonePeerMode, isRailMode, resolveCompactPeerIndex, resolvePeerIndex, resolveSheetTitleKey, resolveSplitEmptyDetailState, shouldShowNarrowSidebarFullscreen, topScrimUsesCanvas, usesCustomSheetHeader, type ShellOverlayFlags, type SplitEmptyDetailState } from '../core/ShellRouteState';
 import { filterSidebarConversationRows } from '../core/SidebarNavigation';
 import { isSidebarDerivedNavEnabled, parseSidebarDerivedNavEnabled, setSidebarDerivedNavEnabled, SIDEBAR_DERIVED_NAV_STORAGE_KEY, subscribeSidebarDerivedNav } from '../core/LabsSettings';
 import { QuickCommandEntry } from '../core/QuickCommandPalette';
@@ -2062,17 +2062,17 @@ struct Index {
         .margin({left:12,right:12,top:this.wide() ? 4 : 8,bottom:this.wide() ? 6 : 8})
     }
   }
-  @Builder spaceRow(kind: string) {
+  @Builder spaceRow(kind: string, inDrawer: boolean = true) {
     if (this.matchesDrawer(this.spaceTitle(kind))) ListItem() {
       if (kind === 'persona' && this.look.sidebarConversationTreeEnabled) {
         SidebarDirectionEntry({ model: this.model, tree: this.sidebarDirectionTree, home: 'main', label: this.spaceTitle(kind),
-          selected: this.drawerPlaceSelected(kind), onActivate: () => { if (this.drawerAcceptsTap()) this.openSpace(kind); },
-          onTarget: (row: ResourceRow) => this.openSidebarTreeTarget(row), content: () => { this.spaceRowLabel(kind); } })
+          selected: this.drawerPlaceSelected(kind), onActivate: () => { if (!inDrawer || this.drawerAcceptsTap()) this.openSpace(kind); },
+          onTarget: (row: ResourceRow) => this.openSidebarTreeTarget(row, inDrawer), content: () => { this.spaceRowLabel(kind); } })
       } else this.spaceRowLabel(kind)
     }.borderRadius(10).backgroundColor(this.drawerPlaceSelected(kind) ? this.wide() ? Colors.control : Colors.phoneDrawerSelection : Color.Transparent)
       .selectable(this.wide()).selected(this.wide() && this.drawerPlaceSelected(kind))
       .accessibilitySelected(this.drawerPlaceSelected(kind))
-      .onClick(() => { if ((kind !== 'persona' || !this.look.sidebarConversationTreeEnabled) && this.drawerAcceptsTap()) this.openSpace(kind); }).id('spaces.' + kind)
+      .onClick(() => { if ((kind !== 'persona' || !this.look.sidebarConversationTreeEnabled) && (!inDrawer || this.drawerAcceptsTap())) this.openSpace(kind); }).id('spaces.' + kind)
   }
   @Builder private spaceRowLabel(kind: string) {
     ShellDrawerLabel({ symbol: this.spaceSymbol(kind), title: this.spaceTitle(kind), kind,
@@ -2498,7 +2498,7 @@ struct Index {
   }
   @Builder sidebarChats(drawer: boolean) {
     SidebarConversationGroups({ model: this.model, actions: this.conversationGroupActions, sections: this.sidebarGroups.sections, groupAction: this.sidebarGroups.action,
-      tree: this.sidebarDirectionTree, treeEnabled: this.look.sidebarConversationTreeEnabled, onTreeTarget: (row: ResourceRow) => this.openSidebarTreeTarget(row),
+      tree: this.sidebarDirectionTree, treeEnabled: this.look.sidebarConversationTreeEnabled, onTreeTarget: (row: ResourceRow) => this.openSidebarTreeTarget(row, drawer),
       recent: this.recentConversationRowBindings, order: this.conversationRowBindings, directions: this.directionRowBindings, pinned: this.pinnedConversationRowBindings, drawer, expanded: this.recentExpanded,
       search: drawer ? this.drawerSearch : '', derived: this.derivedSidebar, filter: this.derivedFilter,
       onSelectFilter: (index: number) => { this.derivedFilter = index; },
@@ -2507,7 +2507,7 @@ struct Index {
       recentChatMenuAvailable: (binding: BoundRow<ResourceRow>): boolean => canReorderRecentChat(this.model, binding.value, this.conversationRowBindings.length),
       onOpen: (row: ResourceRow) => { if (!drawer) this.openRow(row); else if (this.drawerAcceptsTap()) this.openPickedChat(row); },
       onVisible: (row: ResourceRow, ratio: number) => this.sidebarRowVisible(row, ratio),
-      onToggle: () => { if (this.drawerAcceptsTap()) this.recentExpanded = !this.recentExpanded; },
+      onToggle: () => { if (!drawer || this.drawerAcceptsTap()) this.recentExpanded = !this.recentExpanded; },
       tile: (binding: BoundRow<ResourceRow>, showState: boolean): void => this.sidebarChatTile(binding, drawer, showState) })
   }
   private sidebarRowVisible(row: ResourceRow, ratio: number): void {
@@ -2558,8 +2558,8 @@ struct Index {
     return sidebarConversationLabel(row,this.sidebarTaskHistory.known(this.model.scope()),
       this.model.language === 'default' ? i18n.System.getSystemLanguage() : this.model.language,Date.now(),tr);
   }
-  private openSidebarTreeTarget(row: ResourceRow): void {
-    if (!this.drawerAcceptsTap()) return;
+  private openSidebarTreeTarget(row: ResourceRow, inDrawer: boolean = true): void {
+    if (inDrawer && !this.drawerAcceptsTap()) return;
     if (row.kind === 'todo') { this.spacesShown = false; this.sheets.directionsSheetShown = false; void this.openLinkedResource(row); }
     else this.openPickedChat(row);
   }
@@ -2573,12 +2573,12 @@ struct Index {
   }
   @Builder mainEntry() {
     SidebarDirectionEntry({ model: this.model, tree: this.sidebarDirectionTree, home: 'main', selected: this.routes.isMainChatSelected(),
-      onActivate: () => this.openMain(), onTarget: (row: ResourceRow) => this.openSidebarTreeTarget(row), content: () => { this.wideSidebarMainLabel(); },
+      onActivate: () => this.openMain(), onTarget: (row: ResourceRow) => this.openSidebarTreeTarget(row, false), content: () => { this.wideSidebarMainLabel(); },
       onHeaderVisibility: (visible: boolean, ratio: number) => { this.mainRowVisible = visible ? ratio : 0; this.visibilityEpoch++; } })
   }
   @Builder widePlaces() {
     ForEach(this.arrangedSpaces('wide'), (kind: string) => {
-      this.spaceRow(kind)
+      this.spaceRow(kind, false)
     }, (kind: string) => kind)
   }
   @Builder agentsList() {
@@ -2896,6 +2896,30 @@ struct Index {
     .bindTips(tr('expand'))
     .onClick(() => this.expandRail())
     .id('shell.rail.expand')
+  }
+  private showSplitEmptyDetail(): boolean { return this.wide() && !this.fullscreenComputer && !this.phonePath.length; }
+  private splitEmptyState(): SplitEmptyDetailState {
+    return resolveSplitEmptyDetailState({ connected: this.model.connected, demo: this.model.demo, peer: this.peer(), projectPlace: this.projectPlace(), modelError: this.model.error, projectCatalogPartial: this.projectCatalog.partial, hasProjects: this.projectCatalog.projects.length > 0 });
+  }
+  private splitEmptySymbol(): Resource {
+    const kind = this.splitEmptyState().symbol;
+    return kind === 'folder' ? Symbols.folder : kind === 'agents' ? Symbols.agents : Symbols.persona;
+  }
+  @Builder private splitEmptyDetail() {
+    if (this.showSplitEmptyDetail()) {
+      Row() {
+        Column().width(this.cockpitBudget.masterWidth).height('100%').backgroundColor(this.rail() || this.peer() === 1 || this.projectPlace() ? Colors.grouped : Colors.phoneDrawerSurface)
+        Column({ space: 10 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            if (this.splitEmptyState().loading) LoadingProgress().width(22).height(22).color(Colors.secondary)
+            else SymbolGlyph(this.splitEmptySymbol()).fontSize('22vp').fontColor([Colors.secondary]).accessibilityLevel('no')
+          }.width(48).height(48).borderRadius(Tokens.radiusControl + 2).backgroundColor(Colors.surface)
+            .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.floatingBorder(this.environment.dark), radius: Tokens.radiusControl + 2 }).shadow(PhoneStyle.cardElevation(this.environment.dark))
+          Text(tr(this.splitEmptyState().titleKey)).fontSize(Tokens.typeSize('cardTitle', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle')).fontWeight(FontWeight.Medium).fontColor(Colors.ink).textAlign(TextAlign.Center).constraintSize({ maxWidth: 320 })
+          Text(trError(this.splitEmptyState().messageKey)).fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary).textAlign(TextAlign.Center).constraintSize({ maxWidth: 320 })
+        }.layoutWeight(1).height('100%').padding(Tokens.page).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center).backgroundColor(Colors.canvas)
+      }.width('100%').height('100%').hitTestBehavior(HitTestMode.None)
+    }
   }
   @Builder primaryContent() {
     ShellNavigationHost({
@@ -3788,7 +3812,8 @@ struct Index {
                 if (!this.wide() && !this.floatingProjectHeader && !this.floatingDraftHeader && (this.phoneTop || this.model.section!==1 || !this.agentSearching) && this.phoneTop !== 'project_tree' && (this.phoneTop || !this.projectPlace() || !this.projectSearching)) this.phoneHeader()
                 Navigation(this.stack) { this.primaryContent() }.title({ builder: this.peerTitle, height: this.headerHeight() }, { systemMaterial: this.titleMaterial }).titleMode(NavigationTitleMode.Mini)
                   .hideBackButton(true).hideTitleBar(this.rail() || !this.wide()).menus([])
-                  .backgroundColor(Colors.canvas)
+                  .backgroundColor(this.showSplitEmptyDetail() ? Color.Transparent : Colors.canvas)
+                  .background(this.splitEmptyDetail, { align: Alignment.TopStart })
                   .toolbarConfiguration([])
                   .hideNavBar(!!this.fullscreenComputer).mode(this.wide() && !this.fullscreenComputer ? NavigationMode.Split : NavigationMode.Stack)
                   .navBarWidth(this.cockpitBudget.masterWidth)

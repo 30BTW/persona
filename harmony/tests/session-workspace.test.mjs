@@ -926,3 +926,73 @@ test('patchLines resets hunk numbering across diff --cc / diff --combined bounda
     ]
   );
 });
+
+test('saveMachineFileContent revalidates selectedFile and fileReadEpoch after PUT (save A -> open B race)', async (t) => {
+  let resolvePutA;
+  const files = {
+    '/repo/a.txt': { name: 'a.txt', text: 'content A v1', size: 12, mime: 'text/plain', revision: 'rev-a1', mtime: '2026-12-28T10:00:00Z', sha256: 'sha-a1' },
+    '/repo/b.txt': { name: 'b.txt', text: 'content B v1', size: 12, mime: 'text/plain', revision: 'rev-b1', mtime: '2026-12-28T10:01:00Z', sha256: 'sha-b1' },
+  };
+  const { workspace } = fixture(t, {
+    features: ['file_write', 'file_edit'],
+    handle: (call) => {
+      if (call.method === 'GET' && call.path.includes('/file?')) {
+        const match = /path=([^&]+)/.exec(call.path);
+        const p = decodeURIComponent(match[1]);
+        return files[p];
+      }
+      if (call.method === 'PUT' && call.path.endsWith('/files/content')) {
+        return new Promise((resolve) => {
+          resolvePutA = resolve;
+        });
+      }
+      return undefined;
+    },
+  });
+
+  // 1. Open file A and start saving A.
+  await workspace.openFile('/repo/a.txt', 'a.txt');
+  assert.equal(workspace.selectedFile, '/repo/a.txt');
+  assert.equal(workspace.selectedFileText, 'content A v1');
+  const saveAPromise = workspace.saveMachineFileContent('  /repo/a.txt  ', 'content A v2', '2026-12-28T10:00:00Z', 'sha-a1', 'rev-a1');
+  await waitForTurn();
+
+  // 2. While A's PUT is in flight, user opens file B.
+  await workspace.openFile('/repo/b.txt', 'b.txt');
+  assert.equal(workspace.selectedFile, '/repo/b.txt');
+  assert.equal(workspace.selectedFileText, 'content B v1');
+  assert.equal(workspace.selectedFileRevision, 'rev-b1');
+
+  // 3. A's PUT now resolves: B's displayed contents & revision MUST NOT be overwritten by A!
+  resolvePutA({ revision: 'rev-a2', mtime: '2026-12-28T10:02:00Z', sha256: 'sha-a2', size: 12 });
+  const outcomeA = await saveAPromise;
+  assert.equal(outcomeA.ok, true);
+  assert.equal(workspace.selectedFile, '/repo/b.txt');
+  assert.equal(workspace.selectedFileText, 'content B v1', 'saving A must not overwrite B text');
+  assert.equal(workspace.selectedFileRevision, 'rev-b1', 'saving A must not overwrite B revision');
+  assert.equal(workspace.selectedFileMtime, '2026-12-28T10:01:00Z', 'saving A must not overwrite B mtime');
+  assert.equal(workspace.selectedFileSha256, 'sha-b1', 'saving A must not overwrite B sha256');
+
+  // 4. Same-file reload race: start saving B, reload B (newer fileReadEpoch), then resolve older PUT -> newer reload wins!
+  const saveBPromise = workspace.saveMachineFileContent('/repo/b.txt', 'stale B edit', '2026-12-28T10:01:00Z', 'sha-b1', 'rev-b1');
+  await waitForTurn();
+  files['/repo/b.txt'] = { name: 'b.txt', text: 'fresh reloaded B v3', size: 19, mime: 'text/plain', revision: 'rev-b3', mtime: '2026-12-28T10:03:00Z', sha256: 'sha-b3' };
+  await workspace.openFile('/repo/b.txt', 'b.txt');
+  assert.equal(workspace.selectedFileText, 'fresh reloaded B v3');
+
+  resolvePutA({ revision: 'rev-b2-stale', mtime: '2026-12-28T10:02:30Z', sha256: 'sha-b2-stale', size: 12 });
+  await saveBPromise;
+  assert.equal(workspace.selectedFileText, 'fresh reloaded B v3', 'stale PUT for B must not clobber newer read generation');
+  assert.equal(workspace.selectedFileRevision, 'rev-b3');
+  assert.equal(workspace.selectedFileSha256, 'sha-b3');
+
+  // 5. Normal uncontested save with whitespace-padded path still updates active selected file cleanly.
+  const saveCleanP = workspace.saveMachineFileContent('  /repo/b.txt  ', 'clean B v4', '2026-12-28T10:03:00Z', 'sha-b3', 'rev-b3');
+  await waitForTurn();
+  resolvePutA({ revision: 'rev-b4', mtime: '2026-12-28T10:04:00Z', sha256: 'sha-b4', size: 10 });
+  const cleanRes = await saveCleanP;
+  assert.equal(cleanRes.ok, true);
+  assert.equal(workspace.selectedFileText, 'clean B v4');
+  assert.equal(workspace.selectedFileRevision, 'rev-b4');
+  assert.equal(workspace.selectedFileSha256, 'sha-b4');
+});

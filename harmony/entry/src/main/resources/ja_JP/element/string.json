@@ -14971,6 +14971,30 @@
     {
       "name": "timeline_scope_web_regular",
       "value": "Web デスクトップ"
+    },
+    {
+      "name": "assistant_offline",
+      "value": "アシスタントがオフラインです。しばらくしてからお試しください。"
+    },
+    {
+      "name": "shell_empty_assistant_hint",
+      "value": "サイドバーから会話を開いて始めてください。"
+    },
+    {
+      "name": "shell_empty_agents_hint",
+      "value": "サイドバーからエージェントセッションまたはプロジェクトを選択してください。"
+    },
+    {
+      "name": "shell_empty_offline_hint",
+      "value": "Hub への再接続を待っています。"
+    },
+    {
+      "name": "chat_wide_width",
+      "value": "ワイド幅"
+    },
+    {
+      "name": "chat_standard_width",
+      "value": "標準幅"
     }
   ]
 }

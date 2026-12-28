@@ -251,7 +251,7 @@ export struct ConversationTranscriptList {
           ListItem() {
             Column() {
               this.message(entry)
-            }.width('100%')
+            }.width('100%').alignItems(HorizontalAlign.Start)
           }.padding({ left: 0, right: 0 }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
             .onSizeChange((): void => this.reading.followReading())
         }, { cachedCount: 3 })
@@ -322,7 +322,7 @@ export struct ConversationTranscriptList {
               if (entry.item.card) AssistantCards({ model: this.model, feed: this.feed, active: this.active && this.model.connected, onOpenResource: (row: ResourceRow): void => this.onOpenResource(row), item: entry.item.card, onOpenCard: (itemId: string, kind: string): void => this.onOpenCard(itemId, kind), onOpenSession: (row: ResourceRow): void => this.onOpenResource(row),
                 onOpenTodo: (row: ResourceRow): void => this.onOpenResource(row), onOpenInbox: (row: ResourceRow): void => this.onOpenResource(row), onLink: (address: string): void => this.onLink(address), onScopedLink: (address: string, manager: string): void => this.forwardScopedLink(address, manager) })
               if (this.cardReplyAttached(entry.item.id).length > 0) CardReplyAttachedList({ items: this.cardReplyAttached(entry.item.id), cardId: entry.item.id })
-            }.width('100%')
+            }.width('100%').alignItems(HorizontalAlign.Start)
           }.padding({ left: Tokens.page, right: Tokens.page }).margin({ bottom: entry.item.joinsNext ? 0 : Tokens.fine }).id('chat.line.' + entry.item.id)
             .onSizeChange((): void => this.reading.followReading())
         }, { cachedCount: 4 })

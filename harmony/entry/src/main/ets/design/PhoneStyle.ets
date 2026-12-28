@@ -98,6 +98,9 @@ export class PhoneStyle {
   static readonly detailListTop: number = 36;
   static readonly rowHeight: number = 48;
   static readonly bar: number = 44;
+  static readonly tabBarBadgeSize: number = 18;
+  static readonly tabBarBadgeRing: number = 2;
+  static readonly tabBarBadgeInset: number = 4;
   static readonly title: number = 34;
   static readonly recapSheetWidth: Dimension = '96%';
   static readonly recapSheetHeight: string = '55%';
@@ -331,5 +334,53 @@ export struct PhoneSettingsRow {
       .accessibilityGroup(true)
       .accessibilityText(this.label + (this.detail ? ' · ' + this.detail : ''))
       .onClick(() => { Haptics.tap(); this.action(); }).id(this.identity)
+  }
+}
+
+/**
+ * Opaque ringed count badge matching iOS `TabBarCount` (#45424):
+ * crisp solid fill, tabular white digits, and a cutout ring matching the host surface
+ * so underlying strokes never bleed through in light or OLED dark mode.
+ */
+@ComponentV2
+export struct TabBarCount {
+  @Require @Param count: number;
+  @Param label: string = '';
+  @Param ring: ResourceColor = Colors.canvas;
+  @Param fill: ResourceColor = Colors.tabBarBadge;
+  @Param ink: ResourceColor = Colors.tabBarBadgeInk;
+  @Param decorative: boolean = false;
+  @Param identity: string = '';
+  @Local private env: NativeEnvironment = nativeEnvironment;
+
+  @Computed get badgeText(): string {
+    return this.count > 99 ? '99+' : String(this.count);
+  }
+
+  build() {
+    if (this.count > 0) {
+      Stack({ alignContent: Alignment.Center }) {
+        Text(this.badgeText)
+          .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('label'))
+          .maxFontScale(Tokens.typeMaxScale('label'))
+          .fontFeature(Tokens.tabularNumerals)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.ink)
+          .maxLines(1)
+          .textAlign(TextAlign.Center)
+          .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs })
+          .constraintSize({ minWidth: PhoneStyle.tabBarBadgeSize, minHeight: PhoneStyle.tabBarBadgeSize })
+          .backgroundColor(this.fill)
+          .borderRadius(Tokens.radiusCapsule)
+      }
+      .padding(PhoneStyle.tabBarBadgeRing)
+      .backgroundColor(this.ring)
+      .borderRadius(Tokens.radiusCapsule)
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel(this.decorative ? 'no' : 'auto')
+      .accessibilityText(this.decorative ? '' : (this.label || String(this.count)))
+      .id(this.identity)
+    }
   }
 }

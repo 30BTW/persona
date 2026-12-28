@@ -14971,6 +14971,30 @@
     {
       "name": "timeline_scope_web_regular",
       "value": "Web 桌面端"
+    },
+    {
+      "name": "assistant_offline",
+      "value": "助手不在线，请稍后再试。"
+    },
+    {
+      "name": "shell_empty_assistant_hint",
+      "value": "从侧栏打开一个对话即可开始。"
+    },
+    {
+      "name": "shell_empty_agents_hint",
+      "value": "从侧栏选择一个 Agent 会话或项目。"
+    },
+    {
+      "name": "shell_empty_offline_hint",
+      "value": "正在等待重新连接到你的 Hub。"
+    },
+    {
+      "name": "chat_wide_width",
+      "value": "宽屏宽度"
+    },
+    {
+      "name": "chat_standard_width",
+      "value": "标准宽度"
     }
   ]
 }

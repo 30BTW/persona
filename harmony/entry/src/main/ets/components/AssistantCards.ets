@@ -2421,13 +2421,13 @@ export struct AssistantCards {
           })
       } else if (this.item) {
         if (this.detailOnly) {
-          Column() { this.activity() }.width('100%')
+          Column() { this.activity() }.width('100%').alignItems(HorizontalAlign.Start)
             .bindSheet($$this.feed.editing, this.planEditor(), {
               title: { title: tr('assistant_feed_edit_plan') }, height: SheetSize.LARGE, showClose: true,
               onAppear: () => { this.editorReady = true; }, onDisappear: () => this.editorReady = false,
             onWillDismiss: () => this.feed.cancelPlanEdit()
             })
-        } else this.activity()
+        } else Column() { this.activity() }.width('100%').alignItems(HorizontalAlign.Start)
       }
       Column().width(0).height(0).bindSheet($$this.boardOpen,this.renderTaskBoard(),{height:'97.4%',preferType:SheetType.BOTTOM,
         dragBar:false,showClose:false,onDisappear:()=>this.boardClosed()})

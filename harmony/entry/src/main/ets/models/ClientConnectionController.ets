@@ -796,7 +796,7 @@ export class ClientConnectionController {
       }
       if (error.status === 401 || error.status === 403) this.host.stopReconnect();
       if (error.status === 401) { this.pairingRequired = true; this.reconnectPaused = true; }
-      this.model.error = error.resultPending ? 'pending' : error.userMessage ? error.userMessage : error.resultUnknown ? 'result_unknown' : error.code === 'response_too_large' ? 'hub_sync_too_large' : error.status === 401 ? 'welcome' :
+      this.model.error = error.resultPending ? 'pending' : error.userMessage ? error.userMessage : error.resultUnknown ? 'result_unknown' : error.code === 'response_too_large' ? 'hub_sync_too_large' : error.code === 'assistant_offline' ? 'assistant_offline' : error.status === 401 ? 'welcome' :
         error.status === 403 ? 'permission_denied' : error.status === 409 || error.status === 410 ? 'request_updated' : 'failed';
     } else {
       const localErr = outboundSenderErrorKey(0, '', '', error.message);

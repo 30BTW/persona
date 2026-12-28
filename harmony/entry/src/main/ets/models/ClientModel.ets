@@ -920,7 +920,7 @@ export class ClientModel {
   private projectedMessages?: WeakMap<TranscriptDisplayRow, ChatMessage>;
   private publishedRunning: boolean = false;
   private publishedCollaborationRoles: boolean = false;
-  private revisionItemsVersion: number = 0;
+  @Trace revisionItemsVersion: number = 0;
   get transcriptVersion(): number { return this.revisionItemsVersion; }
   private expandedAttachments: BoundedLruMap<string, ExpandedAttachmentList> = new BoundedLruMap<string, ExpandedAttachmentList>(EXPANDED_ATTACHMENTS_CACHE_LIMIT);
   private planReplay: ConversationPlanReplay | undefined;

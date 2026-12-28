@@ -84,7 +84,7 @@ struct MessageSurface {
     } catch (_) { return this.maximum; }
   }
   build() {
-    Column() { this.content() }.width(this.own ? (this.structured ? this.structuredWidth : undefined) : '100%').constraintSize({ maxWidth: this.maximum })
+    Column() { this.content() }.width(this.own ? (this.structured ? this.structuredWidth : undefined) : '100%').alignItems(HorizontalAlign.Start).constraintSize({ maxWidth: this.maximum })
       .padding(this.agentPrompt ? { left: Tokens.page, right: Tokens.page, top: Tokens.inset, bottom: Tokens.inset } :
         this.personaReply ? { left: 16, right: 16, top: 12, bottom: 12 } :
           this.own ? { left: Tokens.inset, right: Tokens.inset, top: 10, bottom: 10 } : 0)
@@ -283,19 +283,24 @@ export struct ConversationMessageRow {
         Text(tr('ev_elapsed') + ' · ' + recordedDuration(transcriptRecord(this.line.message!.event!.turn_duration)?.duration_ms))
           .fontSize(Tokens.caption).minFontScale(Tokens.typeMinScaleFor(Tokens.caption)).maxFontScale(Tokens.interfaceScaleFor(Tokens.caption)).fontColor(Colors.secondary)
       } else {
-        AgentEventLine({ event: agentEventDisplay(this.line.message!.event!, tr), sourceMessage: this.line.message!.event!.kind === 'text',
-          model: this.messages.model, message: this.line.message!, active: this.messages.active && this.sendCurrent(),
-          onLink: (address: string): void => this.line.message!.supervisionActivity ? this.handleChatLink(address) : this.onLink(address), hold: (change: () => void): void => this.messages.reading.holdWorkReading(change),
-          identity: this.messages.model.target() + this.line.message!.id,
-          clock: eventClock(this.line.message!.event!.ts), collaborationRolesEnabled: !!this.line.message!.supervisionActivity })
+        Column() {
+          AgentEventLine({ event: agentEventDisplay(this.line.message!.event!, tr), sourceMessage: this.line.message!.event!.kind === 'text',
+            model: this.messages.model, message: this.line.message!, active: this.messages.active && this.sendCurrent(),
+            onLink: (address: string): void => this.line.message!.supervisionActivity ? this.handleChatLink(address) : this.onLink(address), hold: (change: () => void): void => this.messages.reading.holdWorkReading(change),
+            identity: this.messages.model.target() + this.line.message!.id,
+            clock: eventClock(this.line.message!.event!.ts), collaborationRolesEnabled: !!this.line.message!.supervisionActivity })
+        }.width('100%').alignItems(HorizontalAlign.Start)
+          .padding(this.line.message!.supervisionActivity ? 0 : { left: Tokens.page, right: Tokens.page })
       }
     }
     if (this.line.message!.queued) Text(tr('ev_queued')).fontSize(Tokens.caption).minFontScale(Tokens.typeMinScaleFor(Tokens.caption)).maxFontScale(Tokens.interfaceScaleFor(Tokens.caption)).fontColor(Colors.secondary)
     if (this.line.message!.source) {
-      if (this.messages.model.sentForwards(this.line.message!).length) PhoneForwardSentCard({model:this.messages.model,message:this.line.message!,
-        onOpen:(row:ResourceRow,item:string):void => this.onForwardOrigin(row,item)})
-      MentionHistorySources({ model: this.messages.model, message: this.line.message!, active: this.messages.active,
-        onOpen: (row: ResourceRow): void => this.onOpenResource(row) })
+      Column({ space: Tokens.gap }) {
+        if (this.messages.model.sentForwards(this.line.message!).length) PhoneForwardSentCard({model:this.messages.model,message:this.line.message!,
+          onOpen:(row:ResourceRow,item:string):void => this.onForwardOrigin(row,item)})
+        MentionHistorySources({ model: this.messages.model, message: this.line.message!, active: this.messages.active,
+          onOpen: (row: ResourceRow): void => this.onOpenResource(row) })
+      }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: Tokens.page, right: Tokens.page })
     }
     if (this.line.message!.taskBrief && this.line.message!.text) this.taskInstructions()
     if (this.line.message!.role === 'user') {

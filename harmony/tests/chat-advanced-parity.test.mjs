@@ -34,6 +34,9 @@ registerHooks({
       if (specifier === '../core/RewindEdit') {
         return { url: new URL('../core/RewindEdit.ts', context.parentURL).href, shortCircuit: true };
       }
+      if (specifier === '../core/RewindPoints') {
+        return { url: new URL('../core/RewindPoints.ts', context.parentURL).href, shortCircuit: true };
+      }
       if (specifier === './Wire') {
         return { url: new URL('./Wire.ets', context.parentURL).href, shortCircuit: true };
       }

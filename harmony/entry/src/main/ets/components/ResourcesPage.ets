@@ -274,7 +274,7 @@ export struct ResourcesPage {
           .minFontScale(Tokens.typeMinScale('label'))
           .maxFontScale(Tokens.typeMaxScale('label'))
           .fontColor(this.paceColor())
-          .maxLines(1)
+          .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width('100%')
@@ -372,7 +372,7 @@ export struct ResourcesPage {
           .minFontScale(Tokens.typeMinScale('label'))
           .maxFontScale(Tokens.typeMaxScale('label'))
           .fontColor(this.fleetStatusColor())
-          .maxLines(1)
+          .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width('100%')
@@ -424,7 +424,7 @@ export struct ResourcesPage {
           .minFontScale(Tokens.typeMinScale('label'))
           .maxFontScale(Tokens.typeMaxScale('label'))
           .fontColor(Colors.secondary)
-          .maxLines(1)
+          .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
         if (this.resources.tightestQuota) {
@@ -463,7 +463,7 @@ export struct ResourcesPage {
             .maxFontScale(Tokens.typeMaxScale('metricCompact'))
             .fontWeight(FontWeight.Bold)
             .fontColor(Colors.tertiary)
-          Blank().height(16)
+          Blank().height(8)
           Text(
             this.resources.quotaLoaded
               ? (this.resources.quotaError ? tr('resources_tile_quota_unavailable') : tr('resources_tile_no_quotas'))
@@ -473,7 +473,7 @@ export struct ResourcesPage {
             .minFontScale(Tokens.typeMinScale('label'))
             .maxFontScale(Tokens.typeMaxScale('label'))
             .fontColor(Colors.secondary)
-            .maxLines(1)
+            .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
       }

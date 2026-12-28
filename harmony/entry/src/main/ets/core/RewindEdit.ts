@@ -27,6 +27,7 @@ export interface RewindCapabilities {
   readonly rewind?: boolean | null;
   readonly rewindCode?: boolean | null;
   readonly editInPlace?: boolean;
+  readonly rewindAnyPoint?: boolean;
 }
 
 export interface RewindEligibilitySession {

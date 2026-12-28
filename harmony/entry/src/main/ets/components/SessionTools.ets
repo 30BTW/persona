@@ -3253,9 +3253,15 @@ export struct SessionTools {
       bytes = buffer;
     } finally { fileIo.closeSync(file.fd); }
     const result = new PickedFile();
-    const leaf = uri.substring(uri.lastIndexOf('/') + 1);
-    try { result.name = decodeURIComponent(leaf); } catch (_) { result.name = leaf; }
-    if (!result.name) result.name = 'upload';
+    const cleanUri = uri.split('#', 1)[0].split('?', 1)[0];
+    const rawSep = Math.max(cleanUri.lastIndexOf('/'), cleanUri.lastIndexOf('\\'));
+    const leaf = cleanUri.substring(rawSep + 1);
+    let decoded = leaf;
+    try { decoded = decodeURIComponent(leaf); } catch (_) { decoded = leaf; }
+    const decodedSep = Math.max(decoded.lastIndexOf('/'), decoded.lastIndexOf('\\'));
+    const name = (decodedSep >= 0 ? decoded.slice(decodedSep + 1) : decoded).replace(/[\u0000-\u001f\u007f]/g, '');
+    const trimmed = name.trim();
+    result.name = !trimmed || trimmed === '.' || trimmed === '..' ? 'upload' : trimmed;
     result.data = bytes;
     return result;
   }
