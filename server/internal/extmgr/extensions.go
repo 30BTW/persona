@@ -674,7 +674,7 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	if s, ok := h.store.(extension.Store); ok {
 		store = s
 	}
-	reg := extension.NewRegistry(ps.root, store, hubSealer{h}, h.build.Number)
+	reg := extension.NewRegistry(ps.root, store, hubSealer{h}, h.build.Number, extension.WithInitialInstallEnabled(extension.InstallEnabled(h.store, db.ModulesSettingKey, h.isModuleAlias)))
 	for _, p := range ps.reg.List() { // hub.json's
 		_ = reg.AddHubJSON(p.Manifest, p.Legacy, p.Record.Enabled)
 	}

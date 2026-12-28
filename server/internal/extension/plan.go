@@ -502,7 +502,15 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		if pv == main {
 			requested = digest
 		}
-		row := Record{ID: m.ID, Source: SourceInstalled, Origin: pv.source.String(), Version: m.Version, Granted: m.Permissions, GrantedDigest: pv.Digest, Enabled: true, Config: json.RawMessage(`{}`), InstalledAt: r.now(), UpdatedAt: r.now()}
+		initialEnabled := true
+		if old == nil && !pv.Upgrade && r.InitialInstallEnabled != nil {
+			enabled, err := r.InitialInstallEnabled(ctx, m.ID)
+			if err != nil {
+				return nil, err
+			}
+			initialEnabled = enabled
+		}
+		row := Record{ID: m.ID, Source: SourceInstalled, Origin: pv.source.String(), Version: m.Version, Granted: m.Permissions, GrantedDigest: pv.Digest, Enabled: initialEnabled, Config: json.RawMessage(`{}`), InstalledAt: r.now(), UpdatedAt: r.now()}
 		if pv.Upgrade {
 			if old != nil && (pv.builtinHandoff || old.Record.BuiltinPredecessor) {
 				if autoHandoff && pv.builtinHandoff {
