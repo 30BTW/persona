@@ -186,4 +186,202 @@ describe("BackgroundAiPage transport", () => {
       container.remove();
     }
   });
+
+  it("fences in-flight model saves across manager switches, sends X-Persona-Manager, and resets model busy/error state", async () => {
+    const reply = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    const providers = [
+      { id: "prov-a", name: "Provider A", kind: "api", models: [{ id: "model-a1", name: "Model A1" }, { id: "model-a2", name: "Model A2" }] },
+      { id: "prov-b", name: "Provider B", kind: "api", models: [{ id: "model-b1", name: "Model B1" }] },
+    ];
+    let resolvePatch!: (res: Response) => void;
+    let patchManagerHeader: string | null = null;
+    const patchStarted = new Promise<void>((resolve) => {
+      vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => {
+        const u = String(url);
+        const mgr = new Headers(init?.headers).get(MANAGER_HEADER);
+        if (init?.method === "PATCH" && u.includes("/model-config/purposes/inbox.triage")) {
+          patchManagerHeader = mgr;
+          resolve();
+          return await new Promise<Response>((r) => { resolvePatch = r; });
+        }
+        if (u.endsWith("/api/v1/model-config")) {
+          if (mgr === "mgr-a") {
+            return reply({
+              purposes: [{ id: "inbox.triage", kind: "api", revision: 1, fields: ["provider", "model"], override: { provider: "prov-a", model: "model-a1" } }],
+              providers,
+            });
+          }
+          return reply({
+            purposes: [{ id: "inbox.triage", kind: "api", revision: 7, fields: ["provider", "model"], override: { provider: "prov-b", model: "model-b1" } }],
+            providers,
+          });
+        }
+        if (u.endsWith("/api/v1/assistant")) return reply({ inbox_triage_enabled: true });
+        if (u.endsWith("/api/v1/assistant/modules")) return reply({ enabled: [], disabled: [], opt_in: [], loaded: [], restart_required: false });
+        return reply({});
+      }));
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const selectOf = () => container.querySelector<HTMLSelectElement>('select[aria-label="Inbox triage and decisions model"]');
+    try {
+      managerMock.current = "mgr-a";
+      await act(async () => { root.render(createElement(BackgroundAiPage)); });
+      await waitForCondition(() => selectOf()?.value === JSON.stringify(["prov-a", "model-a1"]));
+
+      // Start model change on mgr-a and keep PATCH in flight.
+      await act(async () => {
+        const el = selectOf()!;
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+        setter.call(el, JSON.stringify(["prov-a", "model-a2"]));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await patchStarted;
+      expect(patchManagerHeader).toBe("mgr-a");
+
+      // Switch to mgr-b while mgr-a's PATCH is still pending.
+      managerMock.current = "mgr-b";
+      await act(async () => { root.render(createElement(BackgroundAiPage)); });
+      await waitForCondition(() => selectOf()?.value === JSON.stringify(["prov-b", "model-b1"]));
+      expect(selectOf()!.disabled).toBe(false);
+
+      // Late resolution from mgr-a must NOT overwrite mgr-b's purpose/model.
+      await act(async () => {
+        resolvePatch(reply({
+          purpose: { id: "inbox.triage", kind: "api", revision: 2, fields: ["provider", "model"], override: { provider: "prov-a", model: "model-a2" } },
+          providers,
+        }));
+      });
+      await waitForCondition(() => selectOf() !== null);
+      expect(selectOf()!.value).toBe(JSON.stringify(["prov-b", "model-b1"]));
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("clears prior manager model errors on manager switch and ignores late failures from the previous manager", async () => {
+    const reply = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    const providers = [
+      { id: "prov-a", name: "Provider A", kind: "api", models: [{ id: "model-a1", name: "Model A1" }, { id: "model-a2", name: "Model A2" }] },
+    ];
+    let resolveSecondPatch!: (res: Response) => void;
+    let patchCount = 0;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => {
+      const u = String(url);
+      if (init?.method === "PATCH" && u.includes("/model-config/purposes/inbox.triage")) {
+        patchCount += 1;
+        if (patchCount === 1) return reply({ error: "mgr-a-model-boom" }, 500);
+        return await new Promise<Response>((r) => { resolveSecondPatch = r; });
+      }
+      if (u.endsWith("/api/v1/model-config")) {
+        return reply({
+          purposes: [{ id: "inbox.triage", kind: "api", revision: 1, fields: ["provider", "model"], override: { provider: "prov-a", model: "model-a1" } }],
+          providers,
+        });
+      }
+      if (u.endsWith("/api/v1/assistant")) return reply({ inbox_triage_enabled: true });
+      if (u.endsWith("/api/v1/assistant/modules")) return reply({ enabled: [], disabled: [], opt_in: [], loaded: [], restart_required: false });
+      return reply({});
+    }));
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const selectOf = () => container.querySelector<HTMLSelectElement>('select[aria-label="Inbox triage and decisions model"]');
+    const triggerChange = async (value: string) => {
+      await act(async () => {
+        const el = selectOf()!;
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+        setter.call(el, value);
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    };
+    try {
+      managerMock.current = "mgr-a";
+      await act(async () => { root.render(createElement(BackgroundAiPage)); });
+      await waitForCondition(() => selectOf() !== null);
+
+      await triggerChange(JSON.stringify(["prov-a", "model-a2"]));
+      await waitForCondition(() => container.textContent?.includes("mgr-a-model-boom") === true);
+
+      // Switching to mgr-b must clear mgr-a's model error.
+      managerMock.current = "mgr-b";
+      await act(async () => { root.render(createElement(BackgroundAiPage)); });
+      await waitForCondition(() => selectOf() !== null);
+      expect(container.textContent).not.toContain("mgr-a-model-boom");
+
+      // Start an in-flight failure on mgr-b, switch to mgr-c, then let mgr-b fail: must not leak onto mgr-c.
+      await triggerChange(JSON.stringify(["prov-a", "model-a2"]));
+      await waitForCondition(() => patchCount === 2);
+      managerMock.current = "mgr-c";
+      await act(async () => { root.render(createElement(BackgroundAiPage)); });
+      await waitForCondition(() => selectOf() !== null);
+
+      await act(async () => { resolveSecondPatch(reply({ error: "mgr-b-late-boom" }, 500)); });
+      await waitForCondition(() => selectOf() !== null);
+      expect(container.textContent).not.toContain("mgr-b-late-boom");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("fences in-flight recording module saves across manager switches", async () => {
+    const reply = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    let resolvePut!: (res: Response) => void;
+    let putStarted = false;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => {
+      const u = String(url);
+      const mgr = new Headers(init?.headers).get(MANAGER_HEADER);
+      if (u.endsWith("/api/v1/assistant/modules") && init?.method === "PUT") {
+        putStarted = true;
+        return await new Promise<Response>((r) => { resolvePut = r; });
+      }
+      if (u.endsWith("/api/v1/assistant/modules")) {
+        return reply(
+          mgr === "mgr-a"
+            ? { enabled: ["recording"], disabled: [], opt_in: [], loaded: ["recording"], restart_required: false }
+            : { enabled: [], disabled: ["recording"], opt_in: [], loaded: [], restart_required: false },
+        );
+      }
+      if (u.endsWith("/api/v1/model-config")) return reply({ purposes: [], providers: [] });
+      if (u.endsWith("/api/v1/assistant")) return reply({ inbox_triage_enabled: false });
+      return reply({});
+    }));
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const recSwitch = () => container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Recording module"]');
+    try {
+      managerMock.current = "mgr-a";
+      await act(async () => { root.render(createElement(BackgroundAiPage)); });
+      await waitForCondition(() => recSwitch()?.getAttribute("aria-checked") === "true");
+
+      // Toggle recording off on mgr-a, keep PUT in flight.
+      await act(async () => { recSwitch()!.click(); });
+      await waitForCondition(() => putStarted);
+
+      // Switch to mgr-b where recording is currently disabled.
+      managerMock.current = "mgr-b";
+      await act(async () => { root.render(createElement(BackgroundAiPage)); });
+      await waitForCondition(() => recSwitch()?.getAttribute("aria-checked") === "false");
+
+      // Late mgr-a PUT response with enabled:["recording"] must NOT overwrite mgr-b's disabled state.
+      await act(async () => {
+        resolvePut(reply({ enabled: ["recording"], disabled: [], opt_in: [], loaded: ["recording"], restart_required: false }));
+      });
+      await waitForCondition(() => recSwitch() !== null);
+      expect(recSwitch()!.getAttribute("aria-checked")).toBe("false");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
 });
