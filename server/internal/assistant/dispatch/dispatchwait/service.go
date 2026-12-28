@@ -323,15 +323,22 @@ func (s *Service) Expire(ctx context.Context, key string) (*ResumeResult, error)
 	if err != nil {
 		return nil, err
 	}
-	return &ResumeResult{WaitID: res.WaitID, Key: res.Key, Woke: false, Outcome: OutcomeTimeout}, nil
+	outcome := OutcomeTimeout
+	if res.Record != nil {
+		outcome = res.Record.Outcome
+	}
+	return &ResumeResult{
+		WaitID:    res.WaitID,
+		Key:       res.Key,
+		Woke:      false,
+		Outcome:   outcome,
+		EventID:   mapWakeEventID(res),
+		Duplicate: res.State != "timeout",
+	}, nil
 }
 
 func (s *Service) expire(ctx context.Context, key string, now time.Time) (*RegisterResult, error) {
-	rec, err := s.store.Load(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	updated, changed, err := s.store.UpdateCAS(ctx, key, rec.UpdatedAt, func(cur *Record) (bool, error) {
+	updated, changed, err := s.store.UpdateCAS(ctx, key, time.Time{}, func(cur *Record) (bool, error) {
 		if cur.Outcome != OutcomeOpen {
 			return false, nil
 		}
@@ -343,7 +350,16 @@ func (s *Service) expire(ctx context.Context, key string, now time.Time) (*Regis
 		return nil, err
 	}
 	if !changed {
-		return s.existingRegisterResult(updated, now), nil
+		// Lost the race to a terminal outcome: do NOT attach a Wake via existingRegisterResult,
+		// because Resume computes Woke from Wake != nil and only the winning open->hit call may wake.
+		state, code := "waiting", CodeWaiting
+		if updated.Outcome == OutcomeHit {
+			state, code = "satisfied", CodeSatisfied
+		} else if Terminal(updated.Outcome) {
+			state, code = "already_waiting", CodeAlreadyWaiting
+		}
+		return &RegisterResult{WaitID: updated.WaitID, Key: updated.Key, Generation: updated.Generation,
+			State: state, Code: code, Record: updated}, nil
 	}
 	return &RegisterResult{WaitID: updated.WaitID, Key: updated.Key, Generation: updated.Generation,
 		State: "timeout", Code: "timeout", Record: updated}, nil
