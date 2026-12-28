@@ -156,7 +156,7 @@ def _code(doc):
         return None
     try:
         return int(doc.get("code"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return "unknown"
 
 

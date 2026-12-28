@@ -70,7 +70,7 @@ def to_ms(v):
         return 0
     try:
         n = int(float(v))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
     if n <= 0:
         return 0
@@ -353,14 +353,14 @@ def parse_conversation(raw, workspace=None):
         return None
     try:
         kind = int(raw.get("kind") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         kind = 0
     ws = sid(raw.get("workspace_id")) or (workspace or {}).get("workspace_id", "")
     last = _last_msg(raw.get("last_msg"))
     last_ms = to_ms(raw.get("last_msg_time")) or (last or {}).get("at_ms", 0) or to_ms(raw.get("created_at"))
     try:
         unread = max(0, int(raw.get("unread_cnt") or 0))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         unread = 0
     run = raw.get("run_status")
     return {
@@ -389,7 +389,7 @@ def parse_workspace(raw):
         return None
     try:
         count = max(0, int(raw.get("conversation_count") or 0))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         count = 0
     ws = {"workspace_id": wid, "name": one_line(raw.get("name") or "", 120), "is_pinned": bool(raw.get("is_pin")),
           "conversation_count": count, "updated_at_ms": to_ms(raw.get("updated_at"))}
@@ -522,12 +522,65 @@ def parse_html(s):
     return text, p.images
 
 
-_MD_IMAGE = re.compile(r"!\[([^\]]*)\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+[\"'][^)\n]*[\"'])?\s*\)")
-_MD_LINK = re.compile(r"(?<!!)\[([^\]]*)\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+[\"'][^)\n]*[\"'])?\s*\)")
+_MD_ANGLE_DEST = r"<[^>\n\[]*(?:\[[^\]\n]*\][^>\n\[]*){0,8}>"
+_MD_URL_DEST = r"(?:[^)\s\[]*(?:\[[^\]\s]*\][^)\s\[]*){1,8}|[^)\s\[]+)"
+_MD_IMAGE = re.compile(
+    r"!\[([^\[\]]*)\]\(\s*(%s|%s)(?:\s+[\"'][^)\n\[]*[\"'])?\s*\)" % (_MD_ANGLE_DEST, _MD_URL_DEST))
+_MD_LINK = re.compile(
+    r"(?<!!)\[([^\[\]]*)\]\(\s*(%s|%s)(?:\s+[\"'][^)\n\[]*[\"'])?\s*\)" % (_MD_ANGLE_DEST, _MD_URL_DEST))
 _BARE_URL = re.compile(r"(?i)\bhttps?://[^\s<>()\[\]\"']+")
 _UNSAFE_SCHEME = re.compile(r"(?i)\b(?:javascript|data|file|vbscript):[^\s<>]*")
-_HTML_IMG = re.compile(r"(?is)<img\b[^>]*>")
-_ANY_TAG = re.compile(r"(?s)<[^>]{0,4000}>")
+
+
+def _img_tag_spans(s):
+    """(start, end) of every <img ...> tag in s, left to right and non-overlapping, in linear time."""
+    i, n = 0, len(s)
+    while i < n:
+        k = s.find(">", i)
+        if k < 0:
+            return
+        pos = i
+        while True:
+            lower_i = s.find("<i", pos, k)
+            upper_i = s.find("<I", pos, k)
+            if lower_i < 0:
+                j = upper_i
+            elif upper_i < 0:
+                j = lower_i
+            else:
+                j = min(lower_i, upper_i)
+            if j < 0:
+                break
+            if s[j:j + 4].lower() == "<img":
+                after = j + 4
+                if after >= n or not (s[after].isalnum() or s[after] == "_"):
+                    yield j, k + 1
+                    break
+            pos = j + 1
+        i = k + 1
+
+
+def _any_tag_spans(s, most=4000):
+    """(start, end) of every <...> tag up to most chars, matching <[^>]{0,most}> without backtracking."""
+    i, n = 0, len(s)
+    while i < n:
+        k = s.find(">", i)
+        if k < 0:
+            return
+        j = s.find("<", max(i, k - most - 1), k)
+        if j >= 0:
+            yield j, k + 1
+        i = k + 1
+
+
+def _sub_spans(s, spans, repl):
+    out, last = [], 0
+    for start, end in spans:
+        out.append(s[last:start])
+        out.append(repl(s[start:end]))
+        last = end
+    out.append(s[last:])
+    return "".join(out)
 
 
 def _attr(tag, name):
@@ -587,16 +640,14 @@ def _scrub_markdown(s, collect_images=True):
         url = _safe_link_url(m.group(2))
         return "[%s](%s)" % (label, url) if url else label
 
-    def html_img_repl(m):
-        tag = m.group(0)
+    def html_img_tag(tag):
         name = _image_name(_attr(tag, "alt") or _attr(tag, "data-name"))
         url = _http_url(_attr(tag, "src") or _attr(tag, "data-src"))
         if collect_images and url:
             images.append({"name": name})
         return "[图片：%s]" % name
 
-    def other_tag_repl(m):
-        tag = m.group(0)
+    def other_tag(tag):
         return "" if att.has_signature_marker(tag) else tag
 
     def bare_repl(m):
@@ -608,12 +659,16 @@ def _scrub_markdown(s, collect_images=True):
         url = _safe_link_url(raw)
         return (url if url else "[链接已移除]") + trailing
 
-    s = _MD_IMAGE.sub(image_repl, s)
-    s = _MD_LINK.sub(link_repl, s)
-    s = _HTML_IMG.sub(html_img_repl, s)
-    s = _ANY_TAG.sub(other_tag_repl, s)
-    s = _BARE_URL.sub(bare_repl, s)
-    s = _UNSAFE_SCHEME.sub("", s)
+    if "](" in s and ")" in s:
+        s = _MD_IMAGE.sub(image_repl, s)
+        s = _MD_LINK.sub(link_repl, s)
+    if "<" in s and ">" in s:
+        s = _sub_spans(s, _img_tag_spans(s), html_img_tag)
+        s = _sub_spans(s, _any_tag_spans(s), other_tag)
+    if "://" in s:
+        s = _BARE_URL.sub(bare_repl, s)
+    if ":" in s:
+        s = _UNSAFE_SCHEME.sub("", s)
     return s, images
 
 
@@ -623,12 +678,13 @@ def scrub_text(s):
 
 def _markdown_image_dests(text):
     out = []
-    for m in _MD_IMAGE.finditer(text or ""):
+    text = text or ""
+    for m in _MD_IMAGE.finditer(text):
         url = _http_url(m.group(2))
         if url:
             out.append(url)
-    for m in _HTML_IMG.finditer(text or ""):
-        tag = m.group(0)
+    for start, end in _img_tag_spans(text):
+        tag = text[start:end]
         url = _http_url(_attr(tag, "src") or _attr(tag, "data-src"))
         if url:
             out.append(url)
@@ -662,7 +718,7 @@ def _json(v):
     if isinstance(v, str) and v[:1] in ("{", "["):
         try:
             return json.loads(v)
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
     return None
 
@@ -833,7 +889,7 @@ def _file_size(f):
                 continue
             try:
                 n = int(v)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
             return n if n > 0 else None  # 0 is the upstream sentinel for "unknown", not a real size here.
     return None
@@ -939,7 +995,7 @@ def parse_message(raw, keep_locators=False):
         return None
     try:
         source = int(raw.get("source") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         source = 0
     mtype = raw.get("message_type") or ""
     if not isinstance(mtype, str):
@@ -947,7 +1003,7 @@ def parse_message(raw, keep_locators=False):
     sender = raw.get("sender") if isinstance(raw.get("sender"), dict) else {}
     try:
         user_type = int(sender.get("user_type") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         user_type = 0
     pending = []
     inline_images = []
@@ -1037,7 +1093,7 @@ def parse_agent(raw):
         return None
     try:
         deploy = int(raw.get("deploy_type") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         deploy = 0
     return {"agent_id": aid, "name": one_line(scrub_text(raw.get("agent_name") or ""), 80),
             "main_session_id": sid(raw.get("main_session_id")),
@@ -1053,7 +1109,7 @@ STATUS_FAILED = (4,)
 def agent_status(v):
     try:
         n = int(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return "unknown", ""
     if n in STATUS_ONLINE:
         return "online", "status_%d" % n

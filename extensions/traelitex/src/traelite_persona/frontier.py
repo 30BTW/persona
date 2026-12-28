@@ -222,7 +222,7 @@ def decode_event(frame):
     text = frame.payload.decode("utf-8", "replace")
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         data = text
     return {"event": frame.payload_type, "data": data, "service": frame.service,
             "log_id_new": frame.log_id_new, "msg_id": frame.msg_id}

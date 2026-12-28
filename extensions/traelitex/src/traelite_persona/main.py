@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 
 from .connector import ID, Connector
 from .store import Store
@@ -44,6 +45,7 @@ class Plugin:
         self.peer = None
         self.connector = None
         self.store = None
+        self._init_lock = threading.Lock()
 
     def handle(self, method, params):
         if method == "manifest":
@@ -69,15 +71,31 @@ class Plugin:
     def initialize(self, params):
         if params.get("protocol") != PROTOCOL:
             raise RpcError("this program speaks extension protocol %d" % PROTOCOL, "wrong_protocol")
-        if self.connector is None:
-            info = params.get("extension") or params.get("plugin") or {}
-            data_dir = (info.get("data_dir") or os.environ.get("PERSONA_EXTENSION_DATA")
-                        or tempfile.mkdtemp(prefix="traelite-"))
-            os.makedirs(data_dir, mode=0o700, exist_ok=True)
-            os.chmod(data_dir, 0o700)
-            self.store = Store(os.path.join(data_dir, "traelite.db"))
-            self.connector = Connector(self.store, Hub(self.peer), params.get("config") or {})
-            self.connector.start()
+        with self._init_lock:
+            if self.connector is None:
+                info = params.get("extension") or params.get("plugin") or {}
+                data_dir = (info.get("data_dir") or os.environ.get("PERSONA_EXTENSION_DATA")
+                            or tempfile.mkdtemp(prefix="traelite-"))
+                os.makedirs(data_dir, mode=0o700, exist_ok=True)
+                os.chmod(data_dir, 0o700)
+                store = Store(os.path.join(data_dir, "traelite.db"))
+                connector = None
+                try:
+                    connector = Connector(store, Hub(self.peer), params.get("config") or {})
+                    connector.start()
+                except BaseException:
+                    if connector is not None:
+                        try:
+                            connector.stop()
+                        except Exception:
+                            pass
+                    try:
+                        store.close()
+                    except Exception:
+                        pass
+                    raise
+                self.store = store
+                self.connector = connector
         return {"protocol": PROTOCOL, "id": self.manifest["id"], "version": self.manifest["version"],
                 "contributes": self.manifest["contributes"]}
 

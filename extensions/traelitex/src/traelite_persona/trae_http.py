@@ -4,6 +4,7 @@ Every call is a POST of JSON with the session cookie the user imported, one at a
 writes upstream. Errors are sorted into what the scheduler does about them; none carries a cookie, a body or a URL
 with a query in it.
 """
+import http.client
 import json
 import random
 import re
@@ -41,7 +42,7 @@ class PassportReply:
     def json(self):
         try:
             doc = json.loads(self.raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             return {}
         return doc if isinstance(doc, dict) else {}
 
@@ -240,11 +241,24 @@ class Client:
         try:
             resp = self._opener.open(req, timeout=self._timeout)
         except urllib.error.HTTPError as e:
-            return e.code, e.headers, _read(e)
-        except (urllib.error.URLError, OSError, ValueError):
+            try:
+                return e.code, e.headers, _read(e)
+            except (OSError, http.client.HTTPException):
+                return e.code, e.headers, b""
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
             raise UpstreamError("offline", path=path.split("?", 1)[0])
-        with resp:
-            return resp.getcode(), resp.headers, _read(resp)
+        try:
+            with resp:
+                status, headers = resp.getcode(), resp.headers
+                try:
+                    raw = _read(resp)
+                except (OSError, http.client.HTTPException):
+                    if not _is_challenge(headers, b""):
+                        raise
+                    raw = b""
+                return status, headers, raw
+        except (OSError, ValueError, http.client.HTTPException):
+            raise UpstreamError("offline", path=path.split("?", 1)[0])
 
     def post(self, path, body):
         """POST path with body; the answer's data. One request in flight, paced. Signature stays (path, body)."""
@@ -332,7 +346,7 @@ class Client:
             raise UpstreamError("challenge", 200, path=path)
         try:
             doc = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             if _is_challenge(headers, raw):
                 raise UpstreamError("challenge", 200, path=path)
             raise UpstreamError("changed", 200, path=path)
@@ -340,11 +354,11 @@ class Client:
             raise UpstreamError("changed", 200, path=path)
         try:
             code = int(doc.get("code") or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise UpstreamError("changed", 200, path=path)
         if code == CODE_NOT_SIGNED_IN:
             raise UpstreamError("auth", 200, code, path=path)
-        if code and (code in _CHALLENGE_CODES or _is_challenge({}, json.dumps(doc, ensure_ascii=False).encode()[:4096])):
+        if code and (code in _CHALLENGE_CODES or _is_challenge({}, _doc_bytes(doc, raw))):
             raise UpstreamError("challenge", 200, code, path=path)
         if code != 0:
             raise UpstreamError("api", 200, code, path=path)
@@ -481,14 +495,23 @@ class Client:
 def _read(resp):
     try:
         return resp.read(RESPONSE_MOST + 1)[:RESPONSE_MOST]
-    except (OSError, ValueError, AttributeError):
+    except (ValueError, AttributeError):
         return b""
+
+
+def _doc_bytes(doc, raw):
+    try:
+        return json.dumps(doc, ensure_ascii=False).encode()[:4096]
+    except (TypeError, ValueError, RecursionError):
+        if isinstance(raw, str):
+            return raw[:4096].encode("utf-8", "replace")
+        return raw[:4096]
 
 
 def _retry_after(headers):
     try:
         v = int(float((headers or {}).get("Retry-After") or 0))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
     return max(0, min(v, 3600))
 

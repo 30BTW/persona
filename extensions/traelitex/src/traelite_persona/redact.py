@@ -10,6 +10,9 @@ SECRET_NAMES = (
 )
 _NAMES = "|".join(re.escape(n) for n in sorted(SECRET_NAMES, key=len, reverse=True))
 _PAIR = re.compile(r"(?i)\b(%s)([\"']?\s*[=:]\s*[\"']?)([^;\s&,\"'}]+)" % _NAMES)
+_DIGEST = re.compile(r"(?i)\b((?:proxy-)?authorization[\"']?\s*[=:]\s*[\"']?)digest\s+[^\r\n]+")
+_AUTH = re.compile(r"(?i)\b((?:proxy-)?authorization[\"']?\s*[=:]\s*[\"']?)"
+                   r"(?:bearer|basic|token)\s+([^\s\"'<>]+)")
 _URL = re.compile(r"(?i)\b(?:https?|wss?)://[^\s\"'<>]+")
 _LONG_TOKEN = re.compile(r"\b[A-Za-z0-9_\-]{48,}\b")
 
@@ -50,12 +53,26 @@ def url(u):
     return urlunsplit((p.scheme, host, p.path, "", ""))
 
 
+def _redact_digest(m):
+    prefix, matched = m.group(1), m.group(0)
+    quote = prefix[-1] if prefix and prefix[-1] in "\"'" else ""
+    if quote:
+        close = matched.find(quote, len(prefix))
+        while close >= 0 and close > 0 and matched[close - 1] == "\\":
+            close = matched.find(quote, close + 1)
+        if close >= 0:
+            return prefix + "<redacted>" + matched[close:]
+    return prefix + "<redacted>"
+
+
 def text(s, limit=300):
     """s with every credential-looking value, URL query and long token masked, cut to limit characters."""
     if not s:
         return ""
     s = str(s)
     s = _URL.sub(lambda m: url(m.group(0)), s)
+    s = _DIGEST.sub(_redact_digest, s)
+    s = _AUTH.sub(lambda m: m.group(1) + "<redacted>", s)
     s = _PAIR.sub(lambda m: m.group(1) + m.group(2) + "<redacted>", s)
     s = _LONG_TOKEN.sub("<redacted>", s)
     s = " ".join(s.split())

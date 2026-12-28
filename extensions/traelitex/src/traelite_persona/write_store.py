@@ -94,7 +94,7 @@ class WriteStore:
             for row in rows:
                 try:
                     questions = json.loads(row[1] or "[]")
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, RecursionError):
                     questions = []
                 clean = json.dumps(sanitize_questions(questions), ensure_ascii=False, separators=(",", ":"))
                 if clean != row[1]:
@@ -151,7 +151,7 @@ class WriteStore:
         try:
             value = json.loads(row.get("result_json") or "{}")
             return value if isinstance(value, dict) else {}
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             return {}
 
     # interrupt card cache
@@ -231,7 +231,7 @@ class WriteStore:
         try:
             from .write_client import sanitize_questions
             card["questions"] = sanitize_questions(json.loads(card.get("questions_json") or "[]"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             card["questions"] = []
         card["can_respond"] = bool(card.get("can_respond"))
         return card

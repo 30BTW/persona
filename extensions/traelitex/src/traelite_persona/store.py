@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import sqlite3
+import stat
 import threading
 import time
 
@@ -243,11 +244,46 @@ def now_ms():
     return int(time.time() * 1000)
 
 
+def _require_regular(path):
+    """Raises ValueError unless path is absent or a regular, singly linked, non-symlink file."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+        raise ValueError("state file must be a regular file")
+    return True
+
+
 def _private_file(path):
-    """Creates path 0600 when it is not there, and makes it 0600 when it is."""
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    os.close(fd)
-    os.chmod(path, 0o600)
+    """Creates path 0600 when it is not there, and makes it 0600 when it is; links and special files are refused."""
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+            raise ValueError("state file must be a regular file")
+        os.fchmod(fd, 0o600)
+        return st.st_dev, st.st_ino
+    finally:
+        os.close(fd)
+
+
+def _chmod_private(path):
+    """Makes an existing regular, singly linked, non-symlink file 0600 without following links or blocking on FIFOs."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return
+    try:
+        st = os.fstat(fd)
+        if stat.S_ISREG(st.st_mode) and st.st_nlink <= 1:
+            os.fchmod(fd, 0o600)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 class Store:
@@ -255,13 +291,29 @@ class Store:
         d = os.path.dirname(os.path.abspath(path))
         os.makedirs(d, mode=0o700, exist_ok=True)
         os.chmod(d, 0o700)
-        _private_file(path)
+        for side in ("", "-journal", "-wal", "-shm"):
+            _require_regular(path + side)
+        identity = _private_file(path)
         self.path = path
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        try:
+            st = os.lstat(path)
+            if (stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode) or st.st_nlink > 1
+                    or (st.st_dev, st.st_ino) != identity):
+                raise ValueError("state file must be a regular file")
+        except BaseException:
+            self.db.close()
+            raise
         self.db.row_factory = sqlite3.Row
         with self.lock:
-            self.db.execute("PRAGMA journal_mode = WAL")
+            try:
+                self.db.execute("PRAGMA journal_mode = WAL")
+                for side in ("-journal", "-wal", "-shm"):
+                    _require_regular(path + side)
+            except BaseException:
+                self.db.close()
+                raise
             self.db.execute("PRAGMA synchronous = NORMAL")
             self.db.execute("PRAGMA foreign_keys = ON")
             self.db.execute("PRAGMA secure_delete = ON")
@@ -284,13 +336,8 @@ class Store:
                 self.db.execute("VACUUM")
             except sqlite3.Error:
                 pass
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
-        for side in ("-wal", "-shm"):
-            if os.path.exists(path + side):
-                os.chmod(path + side, 0o600)
+        for candidate in (path, path + "-journal", path + "-wal", path + "-shm"):
+            _chmod_private(candidate)
 
     def _migrate_pending_columns(self):
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(agent_pending)")}
@@ -315,7 +362,7 @@ class Store:
         def clean_extra(value):
             try:
                 doc = json.loads(value or "{}")
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, RecursionError):
                 return "{}"
 
             def walk(obj, key=""):
