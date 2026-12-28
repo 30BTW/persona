@@ -94,8 +94,8 @@ type askState struct {
 	awaitingConfirm bool   // medium-risk approval: target has been read back, waiting for explicit "confirm"
 	confirmTarget   string // concise target description read back for medium-risk confirmation
 	// resolving: its answers are with the hub; answers handed over meanwhile wait in held for how that went.
-	resolving bool
-	held      []func()
+	resolving, autoResolve bool
+	held                   []func()
 }
 
 func newAsker(t *tracker, on bool) *asker {
@@ -272,7 +272,7 @@ func (k *asker) next() {
 			return
 		}
 		// Tier 1 (low-risk read-only permission requested during active conversation): resolve directly.
-		cur.resolving = true
+		cur.resolving, cur.autoResolve = true, true
 		go func() {
 			allow := true
 			out := resolveCard(k.t.c.ctx, k.t.c.pl.hub, k.t.c.language(), ix.ID, proto.Resolution{Allow: &allow})
@@ -530,11 +530,11 @@ func (k *asker) resolved(cur *askState, out resolveOutcome, delegation string, g
 	default:
 		c.logf("card %s: resolve: %s", card, out.log)
 		d.Code, d.Reason = out.code, out.reason
-		if mine && !out.release {
+		if mine && !out.release && !cur.autoResolve {
 			unanswer(cur.a) // asked on: the user says it again
 		}
 	}
-	if mine && (out.said != saidFailed || out.release) {
+	if mine && (out.said != saidFailed || out.release || cur.autoResolve) {
 		k.end(state, by, false)
 	}
 	var w words
