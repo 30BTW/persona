@@ -146,9 +146,9 @@ func (s *Status) applyForecast(w periodWindow, now time.Time, loc *time.Location
 	projected := saturateInt64(projectedExact)
 	s.TokensPerHour = &tokensPerHour
 	s.ProjectedTotal = &projected
-	// When it fits, the reported projected_total is the exact value rounded up; otherwise it saturates at MaxInt64,
-	// which equals a MaxInt64 limit and is reported on_track.
-	if projected > b.Limit {
+	// Compare the exact projection before saturation, so a MaxInt64 limit still reports at_risk when the true
+	// projection exceeds it; the reported projected_total saturates at MaxInt64.
+	if projectedExact.Cmp(big.NewInt(b.Limit)) > 0 {
 		at := exhaustionAt(w, elapsedNs, s.Used, b.Limit, now, loc)
 		if at == "" {
 			// The period ends within the next nanosecond, so no instant lies strictly inside (now, end).

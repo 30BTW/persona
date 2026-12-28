@@ -35,7 +35,8 @@ func paceLines(v *wire.View) []wire.Component {
 		for _, it := range sec.Items {
 			if it.Type == wire.ComponentText && it.Style == "secondary" &&
 				(strings.Contains(it.Text, "预计本期") || strings.Contains(it.Text, "this period") ||
-					strings.Contains(it.Text, "暂不预测") || strings.Contains(it.Text, "no forecast")) {
+					strings.Contains(it.Text, "期間内") || strings.Contains(it.Text, "暂不预测") ||
+					strings.Contains(it.Text, "no forecast") || strings.Contains(it.Text, "予測できません")) {
 				out = append(out, it)
 			}
 		}
@@ -68,13 +69,21 @@ func TestBudgetPageRendersPaceForecastInSupportedLocales(t *testing.T) {
 		"At this pace, projected 623 this period; runs out around Nov 14 15:00",
 		"At this pace, projected 467 this period (within budget)",
 	}
-	for _, locale := range []string{"zh-Hans", "zh-CN", "en", "en-US", "ja-JP"} {
+	wantJa := []string{
+		"現在のペースでは期間内に約 1.4K（予算内）",
+		"現在のペースでは期間内に約 623、11月14日 15:00 ごろに予算を使い切ります",
+		"現在のペースでは期間内に約 467（予算内）",
+	}
+	for _, locale := range []string{"zh-Hans", "zh-CN", "en", "en-US", "ja", "ja-JP"} {
 		t.Run(locale, func(t *testing.T) {
 			v := renderLocale(t, a, locale, `{"tab":"budget"}`)
 			text := flatten(v)
 			wants := wantZh
-			if isEnglish(locale) {
+			switch {
+			case isEnglish(locale):
 				wants = wantEn
+			case isJapanese(locale):
+				wants = wantJa
 			}
 			for _, want := range wants {
 				if !strings.Contains(text, want) {
@@ -83,6 +92,10 @@ func TestBudgetPageRendersPaceForecastInSupportedLocales(t *testing.T) {
 			}
 			if isEnglish(locale) && containsHan(text) {
 				t.Errorf("locale %s has Chinese characters:\n%s", locale, text)
+			}
+			if isJapanese(locale) && (strings.Contains(text, "按当前速度") || strings.Contains(text, "预计本期") ||
+				strings.Contains(text, "周期刚开始")) {
+				t.Errorf("locale %s fell back to Chinese forecast copy:\n%s", locale, text)
 			}
 			// The exceeded beta daily budget (300 / 300) has no pace line; the other three do.
 			lines := paceLines(v)
@@ -127,13 +140,15 @@ func TestBudgetPageShowsInsufficientDataHintBeforeObservationWindow(t *testing.T
 	}{
 		{"zh-Hans", "周期刚开始，暂不预测"},
 		{"en", "Period just started; no forecast yet"},
+		{"ja", "期間が始まったばかりのため、まだ予測できません"},
+		{"ja-JP", "期間が始まったばかりのため、まだ予測できません"},
 	} {
 		v := renderLocale(t, a, tc.locale, `{"tab":"budget"}`)
 		text := flatten(v)
 		if !strings.Contains(text, tc.want) {
 			t.Errorf("locale %s missing cold-start hint %q in:\n%s", tc.locale, tc.want, text)
 		}
-		if strings.Contains(text, "按当前速度") || strings.Contains(text, "At this pace") {
+		if strings.Contains(text, "按当前速度") || strings.Contains(text, "At this pace") || strings.Contains(text, "現在のペース") {
 			t.Errorf("locale %s showed a projection before the observation window:\n%s", tc.locale, text)
 		}
 		lines := paceLines(v)
@@ -151,14 +166,15 @@ func TestBudgetPageExceededBudgetDoesNotRepeatForecast(t *testing.T) {
 	now := time.Date(2026, 11, 13, 12, 0, 0, 0, loc)
 	a := New(forecastStore(t), bf, hub.New("", "", nil), func() time.Time { return now }, func() *time.Location { return loc })
 
-	for _, locale := range []string{"zh-Hans", "en"} {
+	for _, locale := range []string{"zh-Hans", "en", "ja", "ja-JP"} {
 		v := renderLocale(t, a, locale, `{"tab":"budget"}`)
 		text := flatten(v)
 		if len(paceLines(v)) != 0 {
 			t.Errorf("locale %s exceeded budget showed a forecast line:\n%s", locale, text)
 		}
 		if strings.Contains(text, "按当前速度") || strings.Contains(text, "At this pace") ||
-			strings.Contains(text, "周期刚开始") || strings.Contains(text, "Period just started") {
+			strings.Contains(text, "現在のペース") || strings.Contains(text, "周期刚开始") ||
+			strings.Contains(text, "Period just started") || strings.Contains(text, "期間が始まったばかり") {
 			t.Errorf("locale %s exceeded budget repeated pace text:\n%s", locale, text)
 		}
 		if !strings.Contains(text, "700 / 500") {
@@ -180,6 +196,8 @@ func TestBudgetPageDailyAtRiskShowsClockTime(t *testing.T) {
 	}{
 		{"zh-Hans", "按当前速度预计本期约 800，约 15:00 用完"},
 		{"en", "At this pace, projected 800 this period; runs out around 15:00"},
+		{"ja", "現在のペースでは期間内に約 800、15:00 ごろに予算を使い切ります"},
+		{"ja-JP", "現在のペースでは期間内に約 800、15:00 ごろに予算を使い切ります"},
 	} {
 		v := renderLocale(t, a, tc.locale, `{"tab":"budget"}`)
 		text := flatten(v)
@@ -189,6 +207,33 @@ func TestBudgetPageDailyAtRiskShowsClockTime(t *testing.T) {
 		if strings.Contains(text, "11月13日") || strings.Contains(text, "Nov 13") {
 			t.Errorf("locale %s daily line should show only the clock time:\n%s", tc.locale, text)
 		}
+	}
+}
+
+func TestJapaneseLocaleSelection(t *testing.T) {
+	for _, locale := range []string{"ja", "ja-JP", "ja_JP", "JA-jp", " ja "} {
+		if !isJapanese(locale) {
+			t.Errorf("isJapanese(%q) = false, want true", locale)
+		}
+		if textsFor(locale) != jaTexts {
+			t.Errorf("textsFor(%q) != jaTexts", locale)
+		}
+	}
+	for _, locale := range []string{"", "zh-Hans", "zh-CN", "en", "en-US", "jv", "japanese", "ja2"} {
+		if isJapanese(locale) {
+			t.Errorf("isJapanese(%q) = true, want false", locale)
+		}
+		if textsFor(locale) == jaTexts {
+			t.Errorf("textsFor(%q) unexpectedly selected jaTexts", locale)
+		}
+	}
+	if jaTexts.paceAtRiskFmt == zhTexts.paceAtRiskFmt || jaTexts.paceAtRiskFmt == enTexts.paceAtRiskFmt ||
+		jaTexts.paceOnTrackFmt == zhTexts.paceOnTrackFmt || jaTexts.paceOnTrackFmt == enTexts.paceOnTrackFmt ||
+		jaTexts.paceInsufficient == zhTexts.paceInsufficient || jaTexts.paceInsufficient == enTexts.paceInsufficient {
+		t.Fatal("jaTexts forecast copy is not translated")
+	}
+	if jaTexts.paceTimeFmt == "" || jaTexts.paceWeekTimeFmt == "" {
+		t.Fatal("jaTexts forecast time layouts are empty")
 	}
 }
 

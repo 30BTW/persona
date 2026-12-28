@@ -227,10 +227,10 @@ func TestForecastLargeCountsDoNotWrap(t *testing.T) {
 		t.Fatalf("projected_exhaustion_at %v outside (noon, end)", at)
 	}
 
-	// A projection past MaxInt64 saturates instead of turning negative.
+	// A projection past MaxInt64 saturates in the reported total but is still at_risk, even at a MaxInt64 limit.
 	s = Budget{Span: Daily, Limit: math.MaxInt64}.status(usageState("2026-11-13", 5_000_000_000_000_000_000), day.Add(30*time.Minute), loc)
-	if s.PaceStatus != PaceOnTrack {
-		t.Fatalf("saturated pace_status = %q, want %q", s.PaceStatus, PaceOnTrack)
+	if s.PaceStatus != PaceAtRisk {
+		t.Fatalf("saturated pace_status = %q, want %q", s.PaceStatus, PaceAtRisk)
 	}
 	if s.ProjectedTotal == nil || *s.ProjectedTotal != math.MaxInt64 {
 		t.Fatalf("projected_total = %v, want saturated MaxInt64", s.ProjectedTotal)
@@ -238,8 +238,9 @@ func TestForecastLargeCountsDoNotWrap(t *testing.T) {
 	if s.TokensPerHour == nil || *s.TokensPerHour != math.MaxInt64 {
 		t.Fatalf("tokens_per_hour = %v, want saturated MaxInt64", s.TokensPerHour)
 	}
-	if s.ProjectedExhaustionAt != "" {
-		t.Fatalf("on_track has exhaustion time %q", s.ProjectedExhaustionAt)
+	at = parseExhaustion(t, s)
+	if !at.After(day.Add(30*time.Minute)) || !at.Before(day.Add(24*time.Hour)) {
+		t.Fatalf("saturated at_risk exhaustion %v outside (now, end)", at)
 	}
 
 	// Exactly MaxInt64 tokens is exceeded without wrapping.
@@ -249,6 +250,34 @@ func TestForecastLargeCountsDoNotWrap(t *testing.T) {
 	}
 	if s.ProjectedTotal != nil || s.TokensPerHour != nil || s.ProjectedExhaustionAt != "" {
 		t.Fatalf("exceeded budget kept forecast fields: %+v", s)
+	}
+}
+
+func TestForecastMaxInt64LimitComparesExactProjection(t *testing.T) {
+	day := time.Date(2026, 11, 13, 0, 0, 0, 0, loc)
+	now := day.Add(30 * time.Minute)
+	used := int64(math.MaxInt64 / 4)
+	s := Budget{Span: Daily, Limit: math.MaxInt64}.status(usageState("2026-11-13", used), now, loc)
+	if s.PaceStatus != PaceAtRisk {
+		t.Fatalf("pace_status = %q, want %q (%+v)", s.PaceStatus, PaceAtRisk, s)
+	}
+	if s.ProjectedTotal == nil || *s.ProjectedTotal != math.MaxInt64 {
+		t.Fatalf("projected_total = %v, want saturated MaxInt64", s.ProjectedTotal)
+	}
+	if s.TokensPerHour == nil || *s.TokensPerHour != 2*used {
+		t.Fatalf("tokens_per_hour = %v, want %d", s.TokensPerHour, 2*used)
+	}
+	if s.Balance == nil || s.Remaining != math.MaxInt64-used || s.OverBy != 0 {
+		t.Fatalf("balance = %+v, want remaining %d", s.Balance, int64(math.MaxInt64-used))
+	}
+	at := parseExhaustion(t, s)
+	// 30 minutes with a quarter of MaxInt64 used exhausts at start + 30m * MaxInt64/used, about 02:00:00.000000002.
+	want := day.Add(2 * time.Hour)
+	if d := at.Sub(want); d < -time.Second || d > time.Second {
+		t.Fatalf("projected_exhaustion_at = %v, want within 1s of %v", at, want)
+	}
+	if !at.After(now) || !at.Before(day.Add(24*time.Hour)) {
+		t.Fatalf("projected_exhaustion_at %v outside (now, end)", at)
 	}
 }
 

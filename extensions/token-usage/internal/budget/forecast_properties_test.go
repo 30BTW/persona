@@ -68,6 +68,14 @@ func nextForecastSample(rng *rand.Rand, locs []*time.Location, baseDays []time.T
 	if span == Weekly {
 		minWindow = MinObservationWeekly
 	}
+	if rng.IntN(6) == 0 {
+		// Exercise a MaxInt64 limit whose exact projection exceeds MaxInt64 and saturates in the reported total.
+		elapsed := minWindow
+		if room := int64(periodLen/4 - minWindow - time.Second); room > 0 && rng.IntN(2) == 0 {
+			elapsed = minWindow + time.Duration(rng.Int64N(room))
+		}
+		return forecastSample{loc: loc, span: span, limit: math.MaxInt64, used: math.MaxInt64 / 2, now: w.start.Add(elapsed)}
+	}
 	var elapsed time.Duration
 	switch rng.IntN(8) {
 	case 0:
@@ -127,7 +135,7 @@ func TestForecastPropertiesAcrossDeterministicSeeds(t *testing.T) {
 	counts := map[string]int{}
 	locSeen := map[string]bool{}
 	spanSeen := map[string]bool{}
-	var checked, dstPeriods, exhaustionChecks, usedMonotonicChecks, elapsedMonotonicChecks, lateInsufficient int
+	var checked, dstPeriods, exhaustionChecks, usedMonotonicChecks, elapsedMonotonicChecks, lateInsufficient, saturatedAtRisk int
 
 	for seed := 0; seed < seeds; seed++ {
 		rng := rand.New(rand.NewPCG(uint64(0xC0FFEE+seed), uint64(0x9E3779B97F4A7C15)^uint64(seed)))
@@ -216,7 +224,10 @@ func TestForecastPropertiesAcrossDeterministicSeeds(t *testing.T) {
 					t.Fatalf("seed %d iter %d: at_risk missing numbers: %+v", seed, i, s)
 				}
 				if *s.ProjectedTotal <= sample.limit {
-					t.Fatalf("seed %d iter %d: at_risk projected %d <= limit %d", seed, i, *s.ProjectedTotal, sample.limit)
+					if *s.ProjectedTotal != math.MaxInt64 || sample.limit != math.MaxInt64 {
+						t.Fatalf("seed %d iter %d: at_risk projected %d <= limit %d without MaxInt64 saturation", seed, i, *s.ProjectedTotal, sample.limit)
+					}
+					saturatedAtRisk++
 				}
 				if *s.ProjectedTotal < s.Used || *s.TokensPerHour < 1 {
 					t.Fatalf("seed %d iter %d: at_risk numbers %d / %d", seed, i, *s.ProjectedTotal, *s.TokensPerHour)
@@ -290,6 +301,9 @@ func TestForecastPropertiesAcrossDeterministicSeeds(t *testing.T) {
 	if lateInsufficient < 10 {
 		t.Errorf("final-nanosecond insufficient_data checks = %d, want at least 10", lateInsufficient)
 	}
+	if saturatedAtRisk < 50 {
+		t.Errorf("saturated at_risk checks = %d, want at least 50", saturatedAtRisk)
+	}
 	if dstPeriods < 50 {
 		t.Errorf("DST period checks = %d, want at least 50", dstPeriods)
 	}
@@ -302,8 +316,8 @@ func TestForecastPropertiesAcrossDeterministicSeeds(t *testing.T) {
 	if len(locSeen) != 3 || len(spanSeen) != 2 {
 		t.Errorf("locations %v spans %v, want 3 locations and both spans", locSeen, spanSeen)
 	}
-	t.Logf("checked=%d counts=%v exhaustion=%d late_insufficient=%d dst=%d used_mono=%d elapsed_mono=%d",
-		checked, counts, exhaustionChecks, lateInsufficient, dstPeriods, usedMonotonicChecks, elapsedMonotonicChecks)
+	t.Logf("checked=%d counts=%v exhaustion=%d late_insufficient=%d saturated_at_risk=%d dst=%d used_mono=%d elapsed_mono=%d",
+		checked, counts, exhaustionChecks, lateInsufficient, saturatedAtRisk, dstPeriods, usedMonotonicChecks, elapsedMonotonicChecks)
 }
 
 func TestForecastPropertySequenceIsDeterministic(t *testing.T) {

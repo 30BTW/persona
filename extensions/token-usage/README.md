@@ -41,7 +41,7 @@ Every budget also reports how the current period is going at the average pace so
 - `on_track` means the projected total for the period is at or below the limit. With no usage yet after the observation window it reports zero.
 - `at_risk` means the projected total exceeds the limit; `projected_exhaustion_at` is the local time the limit would be reached at the current pace, strictly before the period resets.
 - `exceeded` means the limit is already reached or passed; no future exhaustion time is projected.
-- `tokens_per_hour` is whole tokens per hour rounded up and `projected_total` is whole tokens rounded up. Calculations use exact rational arithmetic and saturate at the largest 64-bit count, so very large limits and usage never wrap around; a projection that saturates equals a MaxInt64 limit and is reported `on_track`. The projection is an average over the elapsed period, not a promise: recorded usage can lag and spending can change.
+- `tokens_per_hour` is whole tokens per hour rounded up and `projected_total` is whole tokens rounded up. Calculations use exact rational arithmetic and saturate at the largest 64-bit count, so very large limits and usage never wrap around. The status is decided from the exact projection before saturation, so a budget whose limit is MaxInt64 still reports `at_risk` with an exhaustion time when the exact projection exceeds it, while `projected_total` saturates at MaxInt64. The projection is an average over the elapsed period, not a promise: recorded usage can lag and spending can change.
 
 ## The assistant
 

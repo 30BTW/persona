@@ -366,14 +366,34 @@ var enTexts = &texts{
 	prevDataBelow:      " Showing previously collected data below.",
 }
 
+// jaTexts keeps the existing Chinese baseline for strings not yet translated into Japanese and carries Japanese copy
+// for the budget pace forecast added to the budget tab.
+var jaTexts = func() *texts {
+	t := *zhTexts
+	t.paceAtRiskFmt = "現在のペースでは期間内に約 %s、%s ごろに予算を使い切ります"
+	t.paceOnTrackFmt = "現在のペースでは期間内に約 %s（予算内）"
+	t.paceInsufficient = "期間が始まったばかりのため、まだ予測できません"
+	t.paceTimeFmt = "15:04"
+	t.paceWeekTimeFmt = "1月2日 15:04"
+	return &t
+}()
+
 func isEnglish(locale string) bool {
 	l := strings.ToLower(strings.TrimSpace(locale))
 	return l == "en" || strings.HasPrefix(l, "en-") || strings.HasPrefix(l, "en_")
 }
 
+func isJapanese(locale string) bool {
+	l := strings.ToLower(strings.TrimSpace(locale))
+	return l == "ja" || strings.HasPrefix(l, "ja-") || strings.HasPrefix(l, "ja_")
+}
+
 func textsFor(locale string) *texts {
 	if isEnglish(locale) {
 		return enTexts
+	}
+	if isJapanese(locale) {
+		return jaTexts
 	}
 	return zhTexts
 }

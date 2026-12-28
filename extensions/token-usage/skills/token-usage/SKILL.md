@@ -82,8 +82,10 @@ can overlap. An empty list means no budgets are set.
 - Give the next reset date from `resets_on` in `time_zone`. If a value is missing, say
   it is unavailable. Never infer a balance from a rounded percentage.
 - For “Will my budget last at this pace, and when would it run out?”, read `pace_status`
-  from the same reply. `on_track` means `projected_total` is at or below `limit`.
-  `at_risk` means `projected_total` exceeds `limit`, and `projected_exhaustion_at` is
+  from the same reply. `on_track` means the exact projection is at or below `limit`,
+  and `at_risk` means it exceeds `limit`; the reported `projected_total` is that
+  projection rounded up, saturating at MaxInt64, so at_risk can report
+  `projected_total` equal to a MaxInt64 limit. At risk, `projected_exhaustion_at` is
   the local time the limit would be reached at the current pace. `exceeded` means the
   limit is already reached and has no exhaustion time. `insufficient_data` means the
   period is too young to forecast: the first 30 minutes of a day or 6 hours of a week,
