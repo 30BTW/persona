@@ -1,7 +1,7 @@
 // A Cron schedule without Cron syntax. The four structured choices compile to the hub's five fields; every other valid
 // expression is a custom rule and stays in the open raw editor until its owner deliberately changes it.
-import { useEffect, useId, useRef, useState } from "react";
-import { api, enc, errorText } from "../../lib/api";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { api, credentialOwner, enc, errorText, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { CRON_EXAMPLES, type CronPreview } from "../../lib/routines";
 import { formatDate, t } from "../../i18n";
 import { cx } from "../../ui/atoms";
@@ -23,63 +23,139 @@ function cronMoment(iso: string, zone: string): string {
   }
 }
 
+interface CronValidationState {
+  cron: string;
+  owner: string;
+  zone: string;
+  readOptions?: NonNullable<Parameters<typeof api>[1]>;
+  preview: CronPreview | null;
+  error: string;
+}
+
 export function CronScheduleFields({ cron, zone, readOptions, onChange, onProblem }: { cron: string; zone?: string; readOptions?: NonNullable<Parameters<typeof api>[1]>; onChange: (cron: string) => void; onProblem: (problem: string) => void }) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const zoneKey = zone ?? "";
   const rule = parseCronSchedule(cron);
   const custom = !rule;
   const [advanced, setAdvanced] = useState(custom);
-  const [validation, setValidation] = useState<{ cron: string; preview: CronPreview | null; error: string }>({ cron: "", preview: null, error: "" });
+  const [validation, setValidation] = useState<CronValidationState>({
+    cron: "",
+    owner,
+    zone: zoneKey,
+    readOptions,
+    preview: null,
+    error: "",
+  });
   const [timeDraft, setTimeDraft] = useState<{ cron: string; value: string } | null>(null);
   const cronNoteId = useId();
-  const checking = cron.trim() !== validation.cron;
-  const error = checking ? "" : validation.error;
-  const preview = checking ? null : validation.preview;
+  const expr = cron.trim();
+  const matchesValidation =
+    validation.cron === expr &&
+    validation.owner === owner &&
+    validation.zone === zoneKey &&
+    validation.readOptions === readOptions;
+  const checking = Boolean(expr) && !matchesValidation;
+  const error = checking || !matchesValidation ? "" : validation.error;
+  const preview = checking || !matchesValidation ? null : validation.preview;
   const timeError = timeDraft?.cron === cron && !timeDraft.value ? t("assistant-taskeditor.cron_time_required") : "";
   const currentTimeError = useRef("");
   currentTimeError.current = timeError;
+  const onProblemRef = useRef(onProblem);
+  onProblemRef.current = onProblem;
+
+  const mountedRef = useRef(true);
+  const seqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      seqRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (custom) setAdvanced(true);
   }, [custom]);
   useEffect(() => {
-    const expr = cron.trim();
+    const reqOwner = credentialOwner();
+    if (reqOwner !== owner) return;
+    const seq = ++seqRef.current;
+    abortRef.current?.abort();
+    abortRef.current = null;
+
     if (!expr) {
-      setValidation({ cron: "", preview: null, error: "" });
-      onProblem(currentTimeError.current);
+      setValidation({ cron: "", owner: reqOwner, zone: zoneKey, readOptions, preview: null, error: "" });
+      onProblemRef.current(currentTimeError.current);
       return;
     }
-    let live = true;
     if (!expr.startsWith("@") && expr.split(/\s+/).length !== 5) {
       const problem = t("assistant-taskeditor.cron_field_count");
-      setValidation({ cron: expr, preview: null, error: problem });
-      onProblem(currentTimeError.current || problem);
+      setValidation({ cron: expr, owner: reqOwner, zone: zoneKey, readOptions, preview: null, error: problem });
+      onProblemRef.current(currentTimeError.current || problem);
       return;
     }
-    onProblem(currentTimeError.current || t("assistant-taskeditor.cron_checking"));
+    onProblemRef.current(currentTimeError.current || t("assistant-taskeditor.cron_checking"));
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const outerSignal = readOptions?.signal;
+    const onOuterAbort = () => controller.abort();
+    if (outerSignal) {
+      if (outerSignal.aborted) controller.abort();
+      else outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+    }
+    const isCurrent = () =>
+      mountedRef.current &&
+      !controller.signal.aborted &&
+      seqRef.current === seq &&
+      credentialOwner() === reqOwner;
+
     const timer = setTimeout(() => {
-      api<CronPreview>(`/assistant/tasks/cron?cron=${enc(expr)}`, readOptions)
+      if (!isCurrent()) return;
+      api<CronPreview>(`/assistant/tasks/cron?cron=${enc(expr)}`, { ...readOptions, signal: controller.signal })
         .then((p) => {
-          if (!live) return;
-          setValidation({ cron: expr, preview: p, error: "" });
-          onProblem(currentTimeError.current);
+          if (abortRef.current === controller) abortRef.current = null;
+          if (!isCurrent()) return;
+          setValidation({ cron: expr, owner: reqOwner, zone: zoneKey, readOptions, preview: p, error: "" });
+          onProblemRef.current(currentTimeError.current);
         })
         .catch((e) => {
-          if (!live) return;
+          if (abortRef.current === controller) abortRef.current = null;
+          if (!isCurrent() || isAbort(e)) return;
           const problem = errorText(e);
-          setValidation({ cron: expr, preview: null, error: problem });
-          onProblem(currentTimeError.current || problem);
+          setValidation({ cron: expr, owner: reqOwner, zone: zoneKey, readOptions, preview: null, error: problem });
+          onProblemRef.current(currentTimeError.current || problem);
         });
     }, 300);
     return () => {
-      live = false;
       clearTimeout(timer);
+      outerSignal?.removeEventListener("abort", onOuterAbort);
+      controller.abort();
+      if (abortRef.current === controller) abortRef.current = null;
+      if (seqRef.current === seq) seqRef.current += 1;
     };
-  }, [cron, zone, onProblem, readOptions]);
+  }, [expr, zoneKey, owner, readOptions]);
 
   // Mark an edit pending in the same React update as the value itself; a fast Save must not use the previous validation.
   const change = (next: string) => {
-    if (next === cron) return;
+    const nextExpr = next.trim();
+    const currentProblem = !expr ? "" : checking ? t("assistant-taskeditor.cron_checking") : error;
+    if (next === cron) {
+      if (timeDraft?.cron === cron) {
+        setTimeDraft(null);
+        currentTimeError.current = "";
+        onProblem(currentProblem);
+      }
+      return;
+    }
     setTimeDraft(null);
-    onProblem(next.trim() ? t("assistant-taskeditor.cron_checking") : "");
+    currentTimeError.current = "";
+    // A whitespace-only edit keeps the trimmed expression unchanged, so the validation effect will not rerun;
+    // keep the existing validation outcome instead of leaving the editor stuck on cron_checking.
+    onProblem(nextExpr === expr ? currentProblem : nextExpr ? t("assistant-taskeditor.cron_checking") : "");
     onChange(next);
   };
   const compile = (next: CronSchedule) => change(compileCronSchedule(next));
@@ -95,8 +171,10 @@ export function CronScheduleFields({ cron, zone, readOptions, onChange, onProble
     if (!rule) return;
     if (!time) {
       // Native time inputs use an empty value while editing. Keep the field mounted and the last valid Cron intact.
+      const required = t("assistant-taskeditor.cron_time_required");
+      currentTimeError.current = required;
       setTimeDraft({ cron, value: "" });
-      onProblem(t("assistant-taskeditor.cron_time_required"));
+      onProblem(required);
     } else compile({ ...rule, time } as CronSchedule);
   };
   const toggleDay = (day: number) => {
