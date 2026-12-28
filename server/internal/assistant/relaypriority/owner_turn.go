@@ -65,17 +65,16 @@ func MachineResumeCallback(params map[string]any) bool {
 // Non-machine (owner) params keep their explicit value and otherwise get the
 // legacy default.
 func EnforceMachineCallbackInterject(params map[string]any, legacyOn, guardOn, ownerTurnActive bool) {
-	if MachineResumeCallback(params) {
-		if guardOn && ownerTurnActive {
-			params["interject_background"] = false
-			return
-		}
-		if _, exists := params["interject_background"]; !exists && legacyOn {
-			params["interject_background"] = true
-		}
+	if params == nil {
 		return
 	}
-	ApplyLegacyInterject(params, legacyOn, guardOn, ownerTurnActive)
+	if MachineResumeCallback(params) && guardOn && ownerTurnActive {
+		params["interject_background"] = false
+		return
+	}
+	if _, exists := params["interject_background"]; !exists && legacyOn {
+		params["interject_background"] = true
+	}
 }
 
 // MarkDecisionInterruptAttempted sets the interrupt-attempted flag on every
