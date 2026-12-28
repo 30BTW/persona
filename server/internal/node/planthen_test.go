@@ -161,7 +161,7 @@ func TestPlanThenAfterTerminalLeavesAlone(t *testing.T) {
 	timer := time.NewTimer(planThenWatch + 200*time.Millisecond)
 	defer timer.Stop()
 	<-timer.C
-	if got := f.trace(); slices.Contains(got, shiftTab("w1:p1")) || slices.Contains(got, shiftTab("w1:p2")) {
+	if got := f.trace("pane.send_keys", "pane.send_text"); len(got) != 0 {
 		t.Fatalf("a key was pressed: %v", got)
 	}
 }
@@ -178,7 +178,7 @@ func TestPlanThenWatchStopsWhenTheCardAnswers(t *testing.T) {
 	timer := time.NewTimer(planThenWatch + 100*time.Millisecond)
 	defer timer.Stop()
 	<-timer.C
-	if got := f.trace(); slices.Contains(got, shiftTab("w1:p1")) {
+	if got := f.trace("pane.send_keys", "pane.send_text"); len(got) != 0 {
 		t.Fatalf("a key was pressed after the card answered: %v", got)
 	}
 }
