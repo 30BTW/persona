@@ -750,4 +750,114 @@ describe("copySelection", () => {
       clipboard.restore();
     }
   });
+
+  it("drops excluded footer and model label text from text/plain as well as text/html", async () => {
+    const clipboard = installClipboard();
+    const wrap = document.createElement("div");
+    wrap.innerHTML =
+      '<div class="group/msg">' +
+      '<div data-answer="true"><div class="prose-j"><p>First paragraph</p><p>Second paragraph</p></div></div>' +
+      '<div data-reply-model="" class="select-none"><button type="button"><span>Opus 5.5</span></button></div>' +
+      '<div data-reply-bar class="select-none"><button type="button"><svg></svg></button><time>1m ago</time></div>' +
+      "</div>";
+    document.body.append(wrap);
+    try {
+      const p1 = wrap.querySelectorAll("p")[0]!.firstChild!;
+      const time = wrap.querySelector("time")!.firstChild!;
+      const range = rangeBetween(p1, 0, time, time.textContent!.length);
+
+      const ok = await copySelection("First paragraph\n\nSecond paragraph\nOpus 5.5\n1m ago\n", range);
+      expect(ok).toBe(true);
+      expect(clipboard.written).toHaveLength(1);
+      const plain = await blobText(clipboard.written[0]!["text/plain"]!);
+      const html = await blobText(clipboard.written[0]!["text/html"]!);
+      expect(plain).toBe("First paragraph\n\nSecond paragraph");
+      expect(html).toBe("<p>First paragraph</p><p>Second paragraph</p>");
+    } finally {
+      wrap.remove();
+      clipboard.restore();
+    }
+  });
+
+  it("preserves leading task-list checkboxes and trailing video/audio at selection edges", async () => {
+    const clipboard = installClipboard();
+    const box = makeBox(
+      '<ul><li><input type="checkbox" checked> Done task</li><li><input type="checkbox"> Next task</li></ul>' +
+      '<p><video src="https://example.com/demo.mp4" controls></video></p>',
+    );
+    document.body.append(box);
+    try {
+      const firstLi = box.querySelector("li")!;
+      const videoParagraph = box.querySelector("p")!;
+      const range = rangeBetween(firstLi, 0, videoParagraph, videoParagraph.childNodes.length);
+
+      const ok = await copySelection("Done task\nNext task", range);
+      expect(ok).toBe(true);
+      expect(clipboard.written).toHaveLength(1);
+      const html = await blobText(clipboard.written[0]!["text/html"]!);
+      expect(html).toContain("☑ ");
+      expect(html).toContain("☐ ");
+      expect(html).toContain('<video src="https://example.com/demo.mp4" controls=""></video>');
+    } finally {
+      box.remove();
+      clipboard.restore();
+    }
+  });
+
+  it("does not let excluded button SVGs block range tightening or leak chrome into HTML", async () => {
+    const clipboard = installClipboard();
+    const wrap = document.createElement("div");
+    wrap.innerHTML =
+      '<div class="group/msg">' +
+      '<div data-answer="true"><div class="prose-j"><p>Only prose</p></div></div>' +
+      '<div data-reply-bar class="select-none"><button type="button"><svg viewBox="0 0 16 16"><path d="M0 0"/></svg></button><time>2m ago</time></div>' +
+      "</div>";
+    document.body.append(wrap);
+    try {
+      const p = wrap.querySelector("p")!.firstChild!;
+      const time = wrap.querySelector("time")!.firstChild!;
+      const range = rangeBetween(p, 0, time, time.textContent!.length);
+
+      const ok = await copySelection("Only prose\n2m ago", range);
+      expect(ok).toBe(true);
+      expect(clipboard.written).toHaveLength(1);
+      const plain = await blobText(clipboard.written[0]!["text/plain"]!);
+      const html = await blobText(clipboard.written[0]!["text/html"]!);
+      expect(plain).toBe("Only prose");
+      expect(html).toBe("<p>Only prose</p>");
+    } finally {
+      wrap.remove();
+      clipboard.restore();
+    }
+  });
+
+  it("drops code-bar labels from text/plain while keeping code indentation and preserves trailing audio", async () => {
+    const clipboard = installClipboard();
+    const box = makeBox(
+      '<div class="code-block" data-code-block="">' +
+      '<div data-code-bar=""><span>ts</span><button type="button">Copy</button></div>' +
+      '<pre><code>  const n = 42;\n  return n;\n</code></pre>' +
+      "</div>" +
+      '<p><audio src="https://example.com/clip.mp3" controls></audio></p>',
+    );
+    document.body.append(box);
+    try {
+      const codeBlock = box.querySelector("[data-code-block]")!;
+      const audioP = box.querySelector("p")!;
+      const range = rangeBetween(codeBlock, 0, audioP, audioP.childNodes.length);
+
+      const ok = await copySelection("ts\nCopy\n  const n = 42;\n  return n;\n", range);
+      expect(ok).toBe(true);
+      expect(clipboard.written).toHaveLength(1);
+      const plain = await blobText(clipboard.written[0]!["text/plain"]!);
+      const html = await blobText(clipboard.written[0]!["text/html"]!);
+      expect(plain).toBe("  const n = 42;\n  return n;");
+      expect(html).toContain("<pre><code>  const n = 42;\n  return n;\n</code></pre>");
+      expect(html).toContain('<audio src="https://example.com/clip.mp3" controls=""></audio>');
+      expect(html).not.toContain("Copy");
+    } finally {
+      box.remove();
+      clipboard.restore();
+    }
+  });
 });
