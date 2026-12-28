@@ -2,9 +2,11 @@ package wechat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -300,16 +302,88 @@ func (b *Bot) bindLocked(creds ilink.Credentials) uint64 {
 	return rev
 }
 
+func previewBoundState(cur state, creds ilink.Credentials) state {
+	next := cur
+	next.Old = slices.Clone(cur.Old)
+	next.Seen = slices.Clone(cur.Seen)
+	accountChanged := cur.Creds == nil || cur.Creds.BotID != creds.BotID || cur.Creds.UserID != creds.UserID
+	if cur.Creds != nil {
+		next.Old = rememberToken(next.Old, cur.Creds.Token)
+	}
+	if accountChanged {
+		next.Cursor, next.Context, next.Seen = "", "", nil
+	}
+	cp := creds
+	next.Creds = &cp
+	return next
+}
+
 func (b *Bot) confirmQR(ctx context.Context, p *pendingQR, creds ilink.Credentials) (wire.ConnectorPrompt, error) {
+	if err := ctx.Err(); err != nil {
+		return wire.ConnectorPrompt{}, err
+	}
+	b.saveMu.Lock()
 	b.mu.Lock()
 	if b.qr != p || b.loginGen != p.gen {
 		b.mu.Unlock()
+		b.saveMu.Unlock()
+		return wire.ConnectorPrompt{}, errLoginCanceled
+	}
+	next := previewBoundState(b.st, creds)
+	data, merr := json.Marshal(next)
+	b.mu.Unlock()
+	if merr != nil {
+		b.saveMu.Unlock()
+		return wire.ConnectorPrompt{}, merr
+	}
+	if b.secrets != nil {
+		if err := b.secrets.Save(ctx, data); err != nil {
+			b.saveMu.Unlock()
+			return wire.ConnectorPrompt{}, err
+		}
+	}
+	b.mu.Lock()
+	if b.qr != p || b.loginGen != p.gen {
+		var rollbackData []byte
+		var rerr error
+		if b.secrets != nil {
+			rollbackData, rerr = json.Marshal(b.st)
+		}
+		b.mu.Unlock()
+		if b.secrets != nil && rerr == nil {
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = b.secrets.Save(rctx, rollbackData)
+			rcancel()
+		}
+		b.saveMu.Unlock()
 		return wire.ConnectorPrompt{}, errLoginCanceled
 	}
 	b.cancelLoginLocked()
 	rev := b.bindLocked(creds)
+	needResave := b.secrets != nil && (b.st.Cursor != next.Cursor || b.st.Context != next.Context || !slices.Equal(b.st.Seen, next.Seen) || !slices.Equal(b.st.Old, next.Old))
+	var mergedData []byte
+	var mergedErr error
+	if needResave {
+		mergedData, mergedErr = json.Marshal(b.st)
+	} else if rev > b.savedRev {
+		b.savedRev = rev
+	}
 	b.mu.Unlock()
-	b.persistState(ctx, rev)
+	if needResave {
+		if mergedErr == nil {
+			mergedErr = b.secrets.Save(ctx, mergedData)
+		}
+		if mergedErr == nil {
+			b.mu.Lock()
+			if rev > b.savedRev {
+				b.savedRev = rev
+			}
+			b.mu.Unlock()
+		} else {
+			log.Printf("wechat: saving merged state: %v", mergedErr)
+		}
+	}
+	b.saveMu.Unlock()
 	b.kick()
 	return wire.ConnectorPrompt{Done: true, Account: account(b.lang(), &creds)}, nil
 }
@@ -328,14 +402,50 @@ func (b *Bot) bound(ctx context.Context, creds ilink.Credentials) wire.Connector
 // Logout tells iLink the bot is off line and forgets the token (kept among the old ones, so binding again is known
 // to be this bot).
 func (b *Bot) Logout(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := b.load(ctx); err != nil {
 		return err
 	}
 	notSignedIn := wire.ConnectorStatus{State: wire.ConnectorStateNotSignedIn, Error: t(b.lang(), "wechat.not_bound")}
+	b.saveMu.Lock()
+	b.mu.Lock()
+	if b.st.Creds == nil {
+		b.cancelLoginLocked()
+		b.cancelPollLocked()
+		b.client = nil
+		b.typing = nil
+		b.typingGen++
+		notSignedIn.LastEvent = time.Time{}
+		b.status = notSignedIn
+		b.mu.Unlock()
+		b.saveMu.Unlock()
+		b.kick()
+		return nil
+	}
+	snapCreds := *b.st.Creds
+	next := state{Old: rememberToken(slices.Clone(b.st.Old), snapCreds.Token)}
+	data, merr := json.Marshal(next)
+	b.mu.Unlock()
+	if merr != nil {
+		b.saveMu.Unlock()
+		return merr
+	}
+	if b.secrets != nil {
+		if err := b.secrets.Save(ctx, data); err != nil {
+			b.saveMu.Unlock()
+			return err
+		}
+	}
 	b.mu.Lock()
 	b.cancelLoginLocked()
-	rev, c, unbound := b.unbindLocked("", nil, &notSignedIn)
-	if !unbound {
+	rev, c, unbound := b.unbindLocked("", &snapCreds, &notSignedIn)
+	if unbound {
+		if rev > b.savedRev {
+			b.savedRev = rev
+		}
+	} else if b.st.Creds == nil {
 		b.cancelPollLocked()
 		b.client = nil
 		b.typing = nil
@@ -344,12 +454,10 @@ func (b *Bot) Logout(ctx context.Context) error {
 		b.status = notSignedIn
 	}
 	b.mu.Unlock()
-	if unbound {
-		b.persistState(ctx, rev)
-	}
+	b.saveMu.Unlock()
 	b.kick()
 	if c != nil {
-		stop, cancel := context.WithTimeout(ctx, 5*time.Second)
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		_ = c.NotifyStop(stop)
 		cancel()
 	}
