@@ -1082,7 +1082,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				gp.releaseSession(p.SessionID)
 			}
 			if ctx.Value(runtimeRetireCloseKey{}) == nil {
-				_ = n.runtimeStopCause(ctx, h, p.SessionID, proto.StopUser, false)
+				_, _ = n.runtimeStopCause(ctx, h, p.SessionID, proto.StopUser, false)
 			}
 			n.publishSessionsSoon()
 			if tok := closeAnswer.RetirementToken; tok != "" {

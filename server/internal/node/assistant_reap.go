@@ -47,7 +47,8 @@ func (n *Node) assistantInterrupt(id string) error {
 }
 
 func (n *Node) assistantInterruptAt(id string, hubAt time.Time) error {
-	at := cmp.Or(n.state.stopped(id, proto.StopUser), time.Now().UnixNano())
+	at, _ := n.state.stopped(id, proto.StopUser)
+	at = cmp.Or(at, time.Now().UnixNano())
 	if err := tuisubmit.StopInputsAtHub(n.tuiInputPath(id), time.Unix(0, at), hubAt); err != nil {
 		return err
 	}
