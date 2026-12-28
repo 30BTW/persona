@@ -2,11 +2,11 @@
 // reads the whole conversation from the hub (lib/chat-export.ts readConversation), whatever the page has loaded, says how
 // far it is, and saves the Markdown as a file or copies it. "Include work steps" reads it again unfolded. A chunk of its
 // own: nothing of it is on the first screen.
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { t } from "../../../i18n";
 import { agentName, sessionAgent } from "../../../lib/agent-kind";
-import { api, enc, errorText, sessionPath } from "../../../lib/api";
+import { api, credentialOwner, enc, errorText, sessionPath, subscribeCredentialOwner } from "../../../lib/api";
 import { exportFileName, ExportStopped, localTime, readConversation, transcriptMarkdown, type ExportWords } from "../../../lib/chat-export";
 import { bytes } from "../../../lib/format";
 import type { Item, ItemsPage, Session } from "../../../lib/types";
@@ -89,28 +89,91 @@ function DefaultExportDialog(props: ExportDialogProps) {
 
 function ExportDialogView({ open, target, onClose, personaName, onReadConversation, onDownload, onCopy, onNotice }: ExportDialogProps & { personaName: string }) {
   const { session, title, machineName, assistant } = target;
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const [work, setWork] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [reading, setReading] = useState<Reading>({ state: "reading", count: 0 });
+  const [readingState, setReadingState] = useState<{ scope: string; reading: Reading }>({
+    scope: "",
+    reading: { state: "reading", count: 0 },
+  });
+  const [actionBusyState, setActionBusyState] = useState<{ scope: string; busy: boolean }>({
+    scope: "",
+    busy: false,
+  });
   const workId = useId();
   const who = sessionAgent(session);
   const agent = assistant ? personaName : agentName(who.agent, who.label);
+  const scopeKey = JSON.stringify([
+    open ? 1 : 0,
+    owner,
+    work ? 1 : 0,
+    attempt,
+    session.machine_id,
+    session.session_id,
+    session.cwd,
+    title,
+    agent,
+    machineName,
+    personaName,
+  ]);
+  const reading: Reading = readingState.scope === scopeKey ? readingState.reading : { state: "reading", count: 0 };
+  const actionBusy = actionBusyState.scope === scopeKey && actionBusyState.busy;
+
   const readRef = useRef(onReadConversation);
   readRef.current = onReadConversation;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onNoticeRef = useRef(onNotice);
+  onNoticeRef.current = onNotice;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const mountedRef = useRef(true);
+  const scopeEpochRef = useRef(0);
+  const readSeqRef = useRef(0);
+  const actionSeqRef = useRef(0);
+  const actionBusyRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
-    let stopped = false;
-    setReading({ state: "reading", count: 0 });
-    const progress = (count: number) => {
-      if (!stopped) setReading({ state: "reading", count });
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scopeEpochRef.current += 1;
+      readSeqRef.current += 1;
+      actionSeqRef.current += 1;
+      actionBusyRef.current = false;
     };
-    const isStopped = () => stopped;
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      setReadingState((prev) => (prev.scope ? { scope: "", reading: { state: "reading", count: 0 } } : prev));
+      setActionBusyState((prev) => (prev.busy || prev.scope ? { scope: "", busy: false } : prev));
+      return;
+    }
+    let stopped = false;
+    const reqOwner = owner;
+    const reqScope = scopeKey;
+    const epoch = scopeEpochRef.current;
+    const seq = ++readSeqRef.current;
+    setReadingState({ scope: reqScope, reading: { state: "reading", count: 0 } });
+    const isStopped = () =>
+      stopped ||
+      !mountedRef.current ||
+      !openRef.current ||
+      scopeKeyRef.current !== reqScope ||
+      scopeEpochRef.current !== epoch ||
+      readSeqRef.current !== seq ||
+      credentialOwner() !== reqOwner;
+    const progress = (count: number) => {
+      if (!isStopped()) setReadingState({ scope: reqScope, reading: { state: "reading", count } });
+    };
     const customRead = readRef.current;
     let load: Promise<{ items: Item[]; partial: boolean }>;
     if (customRead) {
       try {
-        load = customRead({ work, progress, stopped: isStopped });
+        load = Promise.resolve(customRead({ work, progress, stopped: isStopped }));
       } catch (e) {
         load = Promise.reject(e);
       }
@@ -126,71 +189,134 @@ function ExportDialogView({ open, target, onClose, personaName, onReadConversati
     }
     load.then(
       ({ items, partial }) => {
-        if (stopped) return;
+        if (isStopped()) return;
         const markdown = transcriptMarkdown(
           items,
           { title, agent, computer: machineName, folder: session.cwd, exported: localTime(new Date().toISOString()) },
           { work, partial, words: exportWords(personaName) },
         );
         const first = items.find((i) => i.ts && localTime(i.ts))?.ts;
-        setReading({ state: "ready", markdown, messages: messageCount(items), partial, from: first ? localTime(first) : "" });
+        setReadingState({
+          scope: reqScope,
+          reading: { state: "ready", markdown, messages: messageCount(items), partial, from: first ? localTime(first) : "" },
+        });
       },
       (e: unknown) => {
-        if (stopped || (e instanceof ExportStopped && e.why === "cancelled")) return;
-        setReading({ state: "failed", error: e instanceof ExportStopped ? text("changed") : errorText(e) });
+        if (isStopped() || (e instanceof ExportStopped && e.why === "cancelled")) return;
+        setReadingState({
+          scope: reqScope,
+          reading: { state: "failed", error: e instanceof ExportStopped ? text("changed") : errorText(e) },
+        });
       },
     );
     return () => {
       stopped = true;
+      readSeqRef.current += 1;
+      scopeEpochRef.current += 1;
+      actionSeqRef.current += 1;
+      actionBusyRef.current = false;
     };
-  }, [open, work, attempt, session.machine_id, session.session_id, session.cwd, title, agent, machineName, personaName]);
+  }, [open, owner, scopeKey, work, session.machine_id, session.session_id, session.cwd, title, agent, machineName, personaName]);
 
   const notify = (message: string, tone: "ok" | "error" | "info") => {
-    if (onNotice) onNotice(message, tone);
+    if (onNoticeRef.current) onNoticeRef.current(message, tone);
     else toast(message, tone);
   };
   const ready = reading.state === "ready" ? reading : null;
   const download = async () => {
-    if (!ready) return;
+    if (!ready || actionBusyRef.current) return;
+    const reqScope = scopeKey;
+    const reqOwner = owner;
+    const epoch = scopeEpochRef.current;
+    const seq = ++actionSeqRef.current;
+    const isCurrent = () =>
+      mountedRef.current &&
+      openRef.current &&
+      scopeKeyRef.current === reqScope &&
+      scopeEpochRef.current === epoch &&
+      actionSeqRef.current === seq &&
+      credentialOwner() === reqOwner;
     const name = exportFileName(title, new Date());
-    if (onDownload) {
+    if (!onDownload) {
+      actionBusyRef.current = true;
       try {
-        await onDownload({ name, markdown: ready.markdown });
-      } catch (e) {
-        notify(errorText(e), "error");
-        return;
-      }
-    } else {
-      const url = URL.createObjectURL(new Blob([ready.markdown], { type: "text/markdown;charset=utf-8" }));
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = name;
-      a.rel = "noopener";
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    }
-    notify(text("downloaded", { name }), "ok");
-    onClose();
-  };
-  const copy = async () => {
-    if (!ready) return;
-    if (onCopy) {
-      try {
-        const ok = await onCopy(ready.markdown);
-        if (ok) {
-          notify(text("copied"), "ok");
-          onClose();
-        } else {
-          notify(t("ui-atoms.copy_failed"), "error");
-        }
-      } catch (e) {
-        notify(errorText(e), "error");
+        const url = URL.createObjectURL(new Blob([ready.markdown], { type: "text/markdown;charset=utf-8" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        a.rel = "noopener";
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        if (!isCurrent()) return;
+        notify(text("downloaded", { name }), "ok");
+        onCloseRef.current();
+      } finally {
+        if (actionSeqRef.current === seq) actionBusyRef.current = false;
       }
       return;
     }
-    if (await copyText(ready.markdown, { done: text("copied") })) onClose();
+    actionBusyRef.current = true;
+    setActionBusyState({ scope: reqScope, busy: true });
+    try {
+      await onDownload({ name, markdown: ready.markdown });
+      if (!isCurrent()) return;
+      notify(text("downloaded", { name }), "ok");
+      onCloseRef.current();
+    } catch (e) {
+      if (!isCurrent()) return;
+      notify(errorText(e), "error");
+    } finally {
+      if (actionSeqRef.current === seq) {
+        actionBusyRef.current = false;
+        if (mountedRef.current && scopeKeyRef.current === reqScope && scopeEpochRef.current === epoch) {
+          setActionBusyState({ scope: reqScope, busy: false });
+        }
+      }
+    }
+  };
+  const copy = async () => {
+    if (!ready || actionBusyRef.current) return;
+    const reqScope = scopeKey;
+    const reqOwner = owner;
+    const epoch = scopeEpochRef.current;
+    const seq = ++actionSeqRef.current;
+    const isCurrent = () =>
+      mountedRef.current &&
+      openRef.current &&
+      scopeKeyRef.current === reqScope &&
+      scopeEpochRef.current === epoch &&
+      actionSeqRef.current === seq &&
+      credentialOwner() === reqOwner;
+    actionBusyRef.current = true;
+    setActionBusyState({ scope: reqScope, busy: true });
+    try {
+      if (onCopy) {
+        const ok = await onCopy(ready.markdown);
+        if (!isCurrent()) return;
+        if (ok) {
+          notify(text("copied"), "ok");
+          onCloseRef.current();
+        } else {
+          notify(t("ui-atoms.copy_failed"), "error");
+        }
+        return;
+      }
+      const ok = await copyText(ready.markdown, { done: text("copied") });
+      if (!isCurrent()) return;
+      if (ok) onCloseRef.current();
+    } catch (e) {
+      if (!isCurrent()) return;
+      notify(errorText(e), "error");
+    } finally {
+      if (actionSeqRef.current === seq) {
+        actionBusyRef.current = false;
+        if (mountedRef.current && scopeKeyRef.current === reqScope && scopeEpochRef.current === epoch) {
+          setActionBusyState({ scope: reqScope, busy: false });
+        }
+      }
+    }
   };
 
   return (
@@ -202,8 +328,8 @@ function ExportDialogView({ open, target, onClose, personaName, onReadConversati
       footer={
         <>
           <Button onClick={onClose}>{t("common.cancel")}</Button>
-          <Button disabled={!ready} onClick={() => void copy()} testId="export-copy">{text("copy")}</Button>
-          <Button tone="primary" icon="download" disabled={!ready} onClick={() => void download()} testId="export-download">{text("download")}</Button>
+          <Button disabled={!ready || actionBusy} onClick={() => void copy()} testId="export-copy">{text("copy")}</Button>
+          <Button tone="primary" icon="download" disabled={!ready || actionBusy} onClick={() => void download()} testId="export-download">{text("download")}</Button>
         </>
       }
     >
@@ -214,6 +340,7 @@ function ExportDialogView({ open, target, onClose, personaName, onReadConversati
             id={workId}
             type="checkbox"
             checked={work}
+            disabled={actionBusy}
             onChange={(e) => setWork(e.target.checked)}
             className="mt-0.5 size-3.5 shrink-0 accent-[var(--accent)]"
             data-testid="export-work"
@@ -253,8 +380,13 @@ export function openExportDialog(target: ExportTarget, controlled?: Omit<ExportD
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
+  const initialOwner = credentialOwner();
   function Host() {
     const [open, setOpen] = useState(true);
+    const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+    useEffect(() => {
+      if (owner !== initialOwner) setOpen(false);
+    }, [owner]);
     useEffect(() => {
       if (open) return;
       const gone = setTimeout(() => {
