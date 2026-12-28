@@ -8,9 +8,13 @@
 // bulk action's words; here it is always the Inbox's. No words of its own: only the Inbox page (views/inbox) imports
 // this module, and it keeps lib/inbox.ts, the store, the sidebar and the router off it (inbox-scopes.lazy.test.ts).
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
-import { api, ApiError, credentialOwner, enc, errorText, onCredentialChange, subscribeCredentialOwner } from "./api";
+import { api, ApiError, credentialOwner, enc, errorText, getToken, onCredentialChange, subscribeCredentialOwner } from "./api";
+import { BASE } from "./base";
 import { requestHome, requestHomeMachine, type RequestHomeRef } from "./child-sessions";
+import { storedCredentials } from "./compatibility";
 import { credentialChangeTracker } from "./credential-change";
+import { credentialEpoch } from "./credential-epoch";
+import { feedCacheScope, fingerprint, scopedKey } from "./feed-cache";
 import { stampedHeaders } from "./manager-choice";
 import { isResumed } from "./reconnect";
 import { onHubEvent } from "./store";
@@ -77,6 +81,10 @@ export const SCOPES_FRESH_MS = 15_000;
 export const SCOPE_POLL_MS = 60_000;
 /** Where the picks are kept on this device: `{ "<manager, or '' with one>": InboxScopePick }`. */
 export const SCOPE_KEY = "inbox.scope";
+/** Non-secret fingerprint of the credential that persisted `SCOPE_KEY`, so picks never cross sign-in boundaries
+ *  even when credentials change before this lazy module is imported. */
+export const SCOPE_OWNER_KEY = "inbox.scope.owner";
+const SCOPE_LIVE_NAME = "inbox-scope";
 
 const INITIAL: InboxScopeState = { manager: null, scopes: null, unavailable: [], support: "unknown", scopesAt: 0, pick: null, members: null, etag: "", status: "idle", busy: false, error: "", gone: null, epoch: 0 };
 
@@ -96,6 +104,30 @@ function detachScoped() {
   scopedAgain = false;
 }
 
+function persistedScopeOwner(): string {
+  const token = typeof getToken === "function" ? getToken() : "";
+  const epoch = credentialEpoch();
+  if (!token && !epoch) return "";
+  const hub = (globalThis.location?.origin ?? "") + BASE;
+  const deviceId = storedCredentials().tokenId;
+  return fingerprint(JSON.stringify([hub, token, deviceId, epoch]));
+}
+
+function scopeLiveKey(): string | null {
+  return scopedKey(feedCacheScope(), SCOPE_LIVE_NAME);
+}
+
+function clearPersistedPicks() {
+  try {
+    localStorage.removeItem(SCOPE_KEY);
+    localStorage.removeItem(SCOPE_OWNER_KEY);
+    const liveKey = scopeLiveKey();
+    if (liveKey) localStorage.removeItem(liveKey);
+  } catch {
+    // Storage may be unavailable; in-memory scope state still resets cleanly.
+  }
+}
+
 const noteCredentialChange = credentialChangeTracker();
 if (typeof onCredentialChange === "function") {
   onCredentialChange(() => {
@@ -103,11 +135,7 @@ if (typeof onCredentialChange === "function") {
     generation++;
     scopesLoading = null;
     detachScoped();
-    try {
-      localStorage.removeItem(SCOPE_KEY);
-    } catch {
-      // Storage may be unavailable; in-memory scope state is still reset below.
-    }
+    clearPersistedPicks();
     state = { ...INITIAL, epoch: state.epoch + 1 };
     emit();
   });
@@ -219,7 +247,22 @@ export function scopeWaiting<T extends RequestHomeRef>(agents: T[], pick: InboxS
 
 function readPicks(): Record<string, InboxScopePick> {
   try {
-    const all = JSON.parse(localStorage.getItem(SCOPE_KEY) ?? "{}") as unknown;
+    const raw = localStorage.getItem(SCOPE_KEY);
+    if (raw === null) return {};
+    const currentOwner = persistedScopeOwner();
+    const storedOwner = localStorage.getItem(SCOPE_OWNER_KEY) ?? "";
+    if (storedOwner !== currentOwner) {
+      clearPersistedPicks();
+      return {};
+    }
+    // Under a persisted bearer token, `scopeLiveKey()` shares the feed cache prefix that `clearFeedCache()` wipes
+    // eagerly on sign-out or credential replacement before this lazy module loads.
+    const liveKey = scopeLiveKey();
+    if (liveKey && localStorage.getItem(liveKey) !== "1") {
+      clearPersistedPicks();
+      return {};
+    }
+    const all = JSON.parse(raw) as unknown;
     return all && typeof all === "object" && !Array.isArray(all) ? (all as Record<string, InboxScopePick>) : {};
   } catch {
     return {};
@@ -235,8 +278,16 @@ function storePick(manager: string, pick: InboxScopePick | null) {
   if (pick) all[manager] = pick;
   else delete all[manager];
   try {
-    if (Object.keys(all).length) localStorage.setItem(SCOPE_KEY, JSON.stringify(all));
-    else localStorage.removeItem(SCOPE_KEY);
+    if (Object.keys(all).length) {
+      localStorage.setItem(SCOPE_KEY, JSON.stringify(all));
+      const currentOwner = persistedScopeOwner();
+      if (currentOwner) localStorage.setItem(SCOPE_OWNER_KEY, currentOwner);
+      else localStorage.removeItem(SCOPE_OWNER_KEY);
+      const liveKey = scopeLiveKey();
+      if (liveKey) localStorage.setItem(liveKey, "1");
+    } else {
+      clearPersistedPicks();
+    }
   } catch {
     // storage off (a private window's quota): the pick lasts as long as the page
   }
@@ -252,6 +303,7 @@ function pickOf(s: InboxScope): InboxScopePick {
 /** The Inbox page shows `manager`'s list ("" with one manager): its kept pick comes back, and its scopes and scoped list
  *  are read. True when that is a change (the first time, or another manager); the same one again changes nothing. */
 export function activateInboxScopes(manager: string): boolean {
+  credentialOwner();
   if (state.manager === manager) return false;
   generation++;
   scopesLoading = null;
