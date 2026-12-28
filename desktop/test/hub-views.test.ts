@@ -962,3 +962,164 @@ test("applyKnownHubEntries seeds recentHubs on upgrade, respects removals and re
     assert.ok(!handlersLine.includes(listenerChannel), `${listenerChannel} is registered with listen() and must not be in handlers`);
   }
 });
+
+test("HubViewManager.commit tolerates throwing setForeground(false) on a retiring foreground view and SessionHandlerOwners.release isolates handler errors", async () => {
+  const manager = new HubViewManager<ReturnType<typeof lease>>(2);
+  const brokenFg = await add(manager, "a");
+  const replacement = lease("b");
+  brokenFg.alive = false;
+  brokenFg.setForeground = () => { throw new TypeError("Object has been destroyed"); };
+
+  assert.doesNotThrow(() => manager.commit(replacement));
+  assert.equal(manager.active, replacement);
+  assert.equal(replacement.visible, true);
+  assert.equal(brokenFg.disposed, true, "broken foreground view must still be disposed");
+  assert.deepEqual(manager.views, [replacement]);
+
+  const cleared: string[] = [];
+  const fakeSession = {
+    webRequest: {
+      onErrorOccurred: () => {
+        cleared.push("error");
+        throw new Error("session tearing down");
+      },
+    },
+    setPermissionRequestHandler: () => { cleared.push("perm-req"); },
+    setPermissionCheckHandler: () => {
+      cleared.push("perm-check");
+      throw new Error("session tearing down");
+    },
+    setDisplayMediaRequestHandler: () => { cleared.push("display-media"); },
+  };
+  const owners = new SessionHandlerOwners();
+  const token = owners.claim(fakeSession);
+  assert.equal(owners.release(fakeSession, token), true);
+  assert.deepEqual(cleared, ["error", "perm-req", "perm-check", "display-media"]);
+});
+
+test("overlapping ActiveRouteController.withReroute calls on the same owner stay fenced until all finish (unit + 200-seed interleaving)", async () => {
+  const primary = parseHubAddress("https://primary.example/");
+  const alt = parseHubAddress("https://alt.example/");
+  const route = buildSavedHubRoute({ primary, alt: [alt] })!;
+  const makeCtrl = (href: string) => ({
+    active: { url: { href } },
+    starts: 0,
+    stops: 0,
+    start() { this.starts++; },
+    stop() { this.stops++; },
+  });
+
+  // 1. Deterministic overlapping reroutes on the same controller.
+  const coordinator = new ActiveRouteController<typeof route, { id: string }, ReturnType<typeof makeCtrl>>();
+  const win1 = { id: "win-1" };
+  const ctrl = makeCtrl(primary.url.href);
+  coordinator.sync({ enabled: true, route, window: win1, activeHref: primary.url.href, create: () => ctrl });
+
+  let finishFirst!: () => void;
+  let finishSecond!: () => void;
+  const gate1 = new Promise<void>(resolve => { finishFirst = resolve; });
+  const gate2 = new Promise<void>(resolve => { finishSecond = resolve; });
+
+  const first = coordinator.withReroute(() => gate1, () => false);
+  const second = coordinator.withReroute(() => gate2, () => true);
+  assert.equal(coordinator.isRerouting, true);
+
+  // First reroute settles with keepAlive() === false while second is still active.
+  finishFirst();
+  await first;
+  assert.equal(coordinator.isRerouting, true, "second overlapping reroute must keep isRerouting true");
+  assert.equal(coordinator.current, ctrl, "first reroute must not stop controller while second reroute is active");
+  assert.equal(ctrl.stops, 0);
+
+  // Closing the old window while the second reroute is still running must not stop the controller.
+  coordinator.windowClosed(win1);
+  assert.equal(coordinator.current, ctrl);
+  assert.equal(ctrl.stops, 0);
+
+  finishSecond();
+  await second;
+  assert.equal(coordinator.isRerouting, false);
+  assert.equal(coordinator.current, ctrl);
+  assert.equal(ctrl.stops, 0);
+  coordinator.stop();
+
+  // 2. Bounded 200-seed state-machine interleaving permitting overlapping withReroute on the same owner.
+  for (let seed = 1; seed <= 200; seed++) {
+    const next = seeded(seed + 10_000);
+    const routes = [{}, {}], windows = [{}, {}, {}];
+    const seededCoord = new ActiveRouteController<object, object, ReturnType<typeof makeCtrl>>();
+    const created: ReturnType<typeof makeCtrl>[] = [];
+    const pending: Array<{ owner: ReturnType<typeof makeCtrl>; keep: boolean; finish: () => void; done: Promise<void> }> = [];
+    let current: ReturnType<typeof makeCtrl> | undefined;
+    let currentRoute: object | undefined, currentWindow: object | undefined;
+    const clear = () => { current = currentRoute = currentWindow = undefined; };
+    for (let step = 0; step < 40; step++) {
+      const r = routes[next(routes.length)]!, w = windows[next(windows.length)]!;
+      const href = String(next(2));
+      const rerouting = Boolean(current && pending.some(p => p.owner === current));
+      const msg = `overlap seed ${seed}, step ${step}`;
+      switch (next(6)) {
+        case 0:
+        case 1: {
+          const reuse = current && currentRoute === r && (rerouting || (currentWindow === w && current.active.url.href === href));
+          const result = seededCoord.sync({
+            enabled: true,
+            route: r,
+            window: w,
+            activeHref: href,
+            create: () => {
+              assert.ok(!reuse, msg);
+              const fresh = makeCtrl(href);
+              created.push(fresh);
+              return fresh;
+            },
+          });
+          assert.equal(result, reuse ? current : created.at(-1), msg);
+          current = result;
+          currentRoute = r;
+          currentWindow = w;
+          break;
+        }
+        case 2:
+          seededCoord.windowClosed(w);
+          if (currentWindow === w) {
+            if (rerouting) currentWindow = undefined;
+            else clear();
+          }
+          break;
+        case 3:
+          seededCoord.stop();
+          clear();
+          break;
+        case 4:
+          if (current) {
+            const keep = next(2) === 0;
+            let finish!: () => void;
+            const gate = new Promise<void>(resolve => { finish = resolve; });
+            pending.push({ owner: current, keep, finish, done: seededCoord.withReroute(() => gate, () => keep) });
+          }
+          break;
+        case 5: {
+          const [p] = pending.splice(next(Math.max(1, pending.length)), 1);
+          if (p) {
+            p.finish();
+            await p.done;
+            const stillRerouting = Boolean(current && pending.some(item => item.owner === current));
+            if (p.owner === current && !stillRerouting && !p.keep) clear();
+          }
+          break;
+        }
+      }
+      assert.equal(seededCoord.current, current, msg);
+      assert.equal(seededCoord.currentRoute, currentRoute, msg);
+      assert.equal(seededCoord.currentWindow, currentWindow, msg);
+      assert.equal(seededCoord.isRerouting, Boolean(current && pending.some(p => p.owner === current)), msg);
+      for (const c of created) {
+        assert.equal(c.starts, 1, msg);
+        assert.equal(c.stops, c === current ? 0 : 1, msg);
+      }
+    }
+    seededCoord.stop();
+    for (const p of pending) { p.finish(); await p.done; }
+  }
+});
