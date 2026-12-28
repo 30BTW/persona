@@ -884,9 +884,10 @@ type codexListPass struct {
 	agyTitleBooks map[string]*agyTitleBook
 	// liveClaudes holds a single liveClaudes() scan for the whole pass so decorateIn and claudeSessions
 	// do not re-glob and re-stat every sessions/<pid>.json for each row in the list (#19312).
-	liveClaudesSet bool
-	liveClaudes    []claudeProc
-	liveClaudeByID map[string]claudeProc
+	liveClaudesSet      bool
+	liveClaudesComplete bool
+	liveClaudes         []claudeProc
+	liveClaudeByID      map[string]claudeProc
 	// claudeProjectDirs pins Node.projectDirs for one list rebuild. Every row's
 	// transcript lookup otherwise re-runs existingClaudeDirs discovery (expiry
 	// probes + resolution) even though the root set is fixed for the pass; with

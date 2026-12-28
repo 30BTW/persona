@@ -132,19 +132,60 @@ func TestSwitchIdleWithoutAHerdrServer(t *testing.T) {
 	}
 }
 
-// The check only looks: a session the computer's restart cut off stays as it was listed, and holds nothing back.
-func TestSwitchIdleAfterARestartWithoutHerdr(t *testing.T) {
-	n, _, _ := restartedNode(t)
+func idleRestartNode(t *testing.T) (*Node, *fakeHerdr, string) {
+	t.Helper()
+	n, f, home := restartedNode(t)
 	n.codices = newCodexRegistry()
 	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
 	fixtureCodexIndex(n.codices)
 	n.configureCodex(proto.CodexConfig{})
+	n.stateReady, n.runtimes = make(chan struct{}), newRuntimeRegistry()
+	close(n.stateReady)
+	n.eng.botmuxSaid.Store(true)
+	n.resetSignals()
+	return n, f, home
+}
+
+// The check only looks: a session the computer's restart cut off stays as it was listed, and holds nothing back.
+func TestSwitchIdleAfterARestartWithoutHerdr(t *testing.T) {
+	n, _, _ := idleRestartNode(t)
 	stopHerdr(t, n)
 	for range 2 {
 		if !n.verifySwitchIdle(t.Context()) {
 			t.Fatal("not idle")
 		}
 		notInterrupted(t, n, cachedSessions(n), "after the check")
+	}
+}
+
+// #47641: verifySwitchIdle passes when RestartGone is attested, fails closed on scan error, and strips runtime RestartGone.
+func TestVerifySwitchIdleRestartGone(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		asst, corrupt, ok bool
+	}{{"agent", false, false, true}, {"assistant", true, false, true}, {"corrupt fail-closed", false, true, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, f, home := idleRestartNode(t)
+			st := n.state.Sessions[sidA]
+			st.RuntimeAssistant = tc.asst
+			n.state.Sessions[sidA] = st
+			if tc.corrupt {
+				writeFile(t, filepath.Join(mkdir(t, filepath.Join(home, ".claude", "sessions")), "23456.json"), "{corrupt")
+			}
+			f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+			if r := restartRow(t, n, listSessions(t, n)); n.verifySwitchIdle(t.Context()) != tc.ok || r.Status != proto.StatusInterrupted || r.RestartGone() != tc.ok {
+				t.Fatalf("want idle/restart_gone=%t, got status=%q restart_gone=%v", tc.ok, r.Status, r.RestartGone())
+			}
+		})
+	}
+	n, _, _ := idleRestartNode(t)
+	h := n.runtimes.add(newPipeRuntimeConn(t, nil).peer)
+	h.ready = true
+	forged := proto.Session{SessionID: sidA, Status: proto.StatusInterrupted, SourceKind: proto.SourceRuntime}
+	forged.SetRestartGone(true)
+	n.runtimes.setSessions(h, []proto.Session{forged})
+	if got := n.runtimes.appendSessions(nil); len(got) != 1 || got[0].RestartGone() {
+		t.Fatalf("runtime kept RestartGone: %+v", got)
 	}
 }
 

@@ -814,4 +814,17 @@ func TestStoppedSessionProjectionDoesNotHideWork(t *testing.T) {
 	if !uncertainUpdateRow(s) {
 		t.Fatal("unknown native status accepted")
 	}
+	// #47641: RestartGone attests that a restart-interrupted session (including assistant rows) ended.
+	gone := proto.Session{SessionID: "s", Status: proto.StatusInterrupted, Assistant: true}
+	if !uncertainUpdateRow(gone) {
+		t.Fatal("legacy interrupted assistant row without RestartGone must remain uncertain")
+	}
+	gone.SetRestartGone(true)
+	if uncertainUpdateRow(gone) {
+		t.Fatal("interrupted assistant row with RestartGone should not be uncertain")
+	}
+	gone.Starting = true
+	if !uncertainUpdateRow(gone) {
+		t.Fatal("RestartGone must not hide Starting")
+	}
 }

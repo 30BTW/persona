@@ -457,6 +457,7 @@ func NormalizeRuntimeRows(list []proto.Session, panes map[string]string, prevUpd
 			continue
 		}
 		seen[s.SessionID] = true
+		s.SetRestartGone(false) // only node restart classification may attest RestartGone
 		if (s.Status == proto.StatusWorking || s.Status == proto.StatusIdle || s.Status == proto.StatusDone) &&
 			(s.State == proto.StateNeedsYou || s.PendingInteractions > 0) {
 			s.Status = proto.StatusBlocked

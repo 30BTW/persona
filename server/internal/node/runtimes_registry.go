@@ -2473,6 +2473,9 @@ func (b *runtimeRegistry) takeSessionList(h *runtimeConn, list []proto.Session, 
 	if b.conns[h.serial] != h || h.superseded {
 		return nil, nil
 	}
+	for i := range list {
+		list[i].SetRestartGone(false) // runtimes never attest node restart-interrupted absence
+	}
 	b.recordProcessesLocked(h, list)
 	pendingCount := b.pendingROStarts[h]
 	h.mu.Lock()
@@ -2816,6 +2819,7 @@ func (b *runtimeRegistry) appendSessionsWithState(dst []proto.Session) ([]proto.
 		for i := range h.sessions {
 			if b.owner[h.sessions[i].SessionID] == h {
 				row := h.sessions[i]
+				row.SetRestartGone(false) // runtimes never attest node restart-interrupted absence
 				if compact := b.compactions[row.SessionID]; compact != nil {
 					// The settlement notification can arrive before the list replaces its working row.
 					// Keep the companion's classification of that row until it reports the next one.

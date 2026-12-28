@@ -237,6 +237,13 @@ type SessionHierarchy struct {
 	// 1,536-byte allocation size class; encoded as top-level "snoozed_until" only when non-zero. Use Session.SnoozedUntil
 	// / SetSnoozedUntil.
 	SnoozedUntil time.Time `json:"snoozed_until,omitzero"`
+	// RestartGone is computed fresh by the node on each sessions.list (never persisted to node state) to prove that
+	// this StatusInterrupted session has no live pane or process remaining after the restart, verified only after the
+	// session's terminal host answered and a complete Claude process scan succeeded (#47641). The hub passes it through
+	// unchanged; non-restart-interrupted sources (such as runtimes) must keep it false. Stored here so ordinary Session
+	// rows stay inside their 1,536-byte allocation size class; encoded as top-level "restart_gone" only when true.
+	// Use Session.RestartGone / SetRestartGone.
+	RestartGone bool `json:"restart_gone,omitempty"`
 }
 
 // BotID is the opaque identifier a host runtime gives one of its bots (SessionHierarchy.Bot).
@@ -428,7 +435,7 @@ func (h *SessionHierarchy) empty() bool {
 		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.GoalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && !h.ListedInAgents && !h.HiddenInAgents && !h.ScheduledRun && !h.RuntimeDispatch && !h.RuntimeFollowup && !h.QuietEnd && h.SaidAt.IsZero() && h.BackgroundUnread == BoolUnset && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
 		h.ActivitySummary == "" && h.ActivityOriginal == "" &&
 		h.CurrentCwd == "" && h.CurrentWorktree == "" && h.CurrentBranch == "" &&
-		h.Bot == nil && len(h.ReportedModels) == 0 && h.SnoozedUntil.IsZero()
+		h.Bot == nil && len(h.ReportedModels) == 0 && h.SnoozedUntil.IsZero() && !h.RestartGone
 }
 
 // OutputTokensValue is the cumulative generated output recorded for the row.
@@ -641,6 +648,19 @@ func (s *Session) SetDeleted(deleted bool) {
 	}
 	h := s.hierarchy()
 	h.Deleted = deleted
+	s.setHierarchy(h)
+}
+
+// RestartGone reports whether the node explicitly proved no pane or process remains for a restart-interrupted session.
+func (s Session) RestartGone() bool { return s.Hierarchy != nil && s.Hierarchy.RestartGone }
+
+// SetRestartGone uses copy-on-write so ordinary rows allocate no lifecycle metadata and shared copies stay isolated.
+func (s *Session) SetRestartGone(gone bool) {
+	if s.RestartGone() == gone {
+		return
+	}
+	h := s.hierarchy()
+	h.RestartGone = gone
 	s.setHierarchy(h)
 }
 

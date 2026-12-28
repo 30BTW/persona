@@ -47,14 +47,14 @@ func TestMarkInterrupted(t *testing.T) {
 	}
 	rows := make([]proto.Session, len(cases))
 	for i, tc := range cases {
-		if rows[i] = (proto.Session{SessionID: tc.id, Status: tc.was}); !strings.Contains(tc.id, "no record") {
+		if rows[i] = (proto.Session{SessionID: tc.id, Status: tc.was, Assistant: tc.id == "cut off, recorded"}); !strings.Contains(tc.id, "no record") {
 			n.state.Sessions[tc.id] = tc.st
 		}
 	}
 	n.markInterrupted(rows, map[string]bool{"still running": true})
 	for i, tc := range cases {
-		if got := n.stopCause(tc.id); rows[i].Status != tc.want || got != tc.cause {
-			t.Errorf("%s: status %q, stop cause %q, want %q and %q", tc.id, rows[i].Status, got, tc.want, tc.cause)
+		if got := n.stopCause(tc.id); rows[i].Status != tc.want || got != tc.cause || rows[i].RestartGone() != (tc.want == cutOff) {
+			t.Errorf("%s: status %q, stop cause %q, restart_gone %v, want %q, %q, %v", tc.id, rows[i].Status, got, rows[i].RestartGone(), tc.want, tc.cause, tc.want == cutOff)
 		}
 	}
 }
@@ -162,8 +162,8 @@ func restartRow(t *testing.T, n *Node, list []proto.Session) proto.Session {
 
 func notInterrupted(t *testing.T, n *Node, list []proto.Session, when string) {
 	t.Helper()
-	if s, cause := restartRow(t, n, list), n.stopCause(sidA); s.Status == proto.StatusInterrupted || cause != proto.StopUnknown {
-		t.Errorf("%s: status %q, stop cause %q for an Agent nothing saw stop", when, s.Status, cause)
+	if s, cause := restartRow(t, n, list), n.stopCause(sidA); s.Status == proto.StatusInterrupted || s.RestartGone() || cause != proto.StopUnknown {
+		t.Errorf("%s: status %q, restart_gone %v, stop cause %q for an Agent nothing saw stop", when, s.Status, s.RestartGone(), cause)
 	}
 }
 
@@ -198,8 +198,8 @@ func TestRestartStillMarksAnAgentThatStopped(t *testing.T) {
 	herdrSilent(f)
 	notInterrupted(t, n, listSessions(t, n), "before herdr answered")
 	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
-	if s := restartRow(t, n, listSessions(t, n)); s.Status != proto.StatusInterrupted || n.stopCause(sidA) != proto.StopRestart {
-		t.Fatalf("status %q, want %q; stop cause %q, want %q", s.Status, proto.StatusInterrupted, n.stopCause(sidA), proto.StopRestart)
+	if s := restartRow(t, n, listSessions(t, n)); s.Status != proto.StatusInterrupted || !s.RestartGone() || n.stopCause(sidA) != proto.StopRestart {
+		t.Fatalf("status %q, restart_gone %v, want %q/true; stop cause %q, want %q", s.Status, s.RestartGone(), proto.StatusInterrupted, n.stopCause(sidA), proto.StopRestart)
 	}
 }
 
@@ -234,7 +234,7 @@ func TestHotRestartVsHerdrRestartBoundary(t *testing.T) {
 	}
 	mustNoErr(t, os.Chtimes(f.sock, now, now))
 	list = byID(listSessions(t, n))
-	if list[sidA].Status != proto.StatusInterrupted || n.stopCause(sidA) != proto.StopRestart {
-		t.Fatalf("herdr restart should mark sidA interrupted: status=%q cause=%q", list[sidA].Status, n.stopCause(sidA))
+	if list[sidA].Status != proto.StatusInterrupted || !list[sidA].RestartGone() || n.stopCause(sidA) != proto.StopRestart {
+		t.Fatalf("herdr restart should mark sidA interrupted+restart_gone: status=%q restart_gone=%v cause=%q", list[sidA].Status, list[sidA].RestartGone(), n.stopCause(sidA))
 	}
 }
