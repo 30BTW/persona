@@ -191,6 +191,7 @@ func TestPlacementLauncherTargetFollowsTheTasksOwnSelection(t *testing.T) {
 				tier = pool
 			}
 			putRoleLaunchProfile(t, h, map[string]ModelTier{"dev": tier})
+			c.health.Loaded = true // nothing to load over the records set here
 			c.health.Recs = map[string]*LauncherHealth{}
 			if tc.failing != "" {
 				c.health.Recs[HealthKey("box", tc.failing)] = &LauncherHealth{Machine: "box", Launcher: tc.failing, State: HealthFailing,
