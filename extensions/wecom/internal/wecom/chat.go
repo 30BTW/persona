@@ -200,7 +200,8 @@ func (b *Bot) tell(ctx context.Context, gen uint64, userID, text string) {
 }
 
 // Send is the hub's channel.send: Markdown to the owner, in their chat with the robot. Before anyone paired, or
-// while not connected, there is nowhere to send to: errCannotSend.
+// with no binding, there is nowhere to send to: errCannotSend. While bound and paired but not connected, nothing
+// was sent and the failure is retryable (sendFailed), so the hub tries the same ref again once the connection is back.
 func (b *Bot) Send(ctx context.Context, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
 	return b.send(ctx, 0, false, p)
 }
@@ -215,10 +216,15 @@ func (b *Bot) send(ctx context.Context, gen uint64, checkGen bool, p wire.Channe
 		b.mu.Unlock()
 		return wire.ChannelSendResult{}, errCannotSend
 	}
-	s, o := b.session, b.st.Owner
+	s, o, bound := b.session, b.st.Owner, b.st.BotID != ""
 	b.mu.Unlock()
-	if s == nil || o == nil {
+	if !bound || o == nil {
 		return wire.ChannelSendResult{}, errCannotSend
+	}
+	if s == nil {
+		// Bound and paired, but the long connection is down or still coming up: nothing was sent, so the
+		// failure is retryable and the hub tries the same ref again once the connection returns.
+		return wire.ChannelSendResult{}, sendFailed{b.lang()}
 	}
 	pieces := Chunk(strings.TrimSpace(p.Text), MaxText)
 	if len(pieces) == 0 {
