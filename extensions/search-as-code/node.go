@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -53,24 +54,25 @@ func (w *nodeWorker) state() *State {
 }
 
 func nodeProgram() ext.Program {
-	var w *nodeWorker
+	var w atomic.Pointer[nodeWorker]
 	return ext.Program{
 		ID: about.ID, Version: about.Version, Manifest: manifest,
 		Init: func(_ context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
 			var cfg configSpec
 			if err := in.Config(&cfg); err != nil {
-				w = nil
+				w.Store(nil)
 				return nil, err
 			}
-			w = newNodeWorker(in.Info().DataDir, cfg)
+			w.Store(newNodeWorker(in.Info().DataDir, cfg))
 			return nil, nil
 		},
 		Namespaces: map[string]ext.Handler{
 			"sac": func(ctx context.Context, method string, params json.RawMessage) (any, error) {
-				if w == nil {
+				cur := w.Load()
+				if cur == nil {
 					return nil, errors.New("not initialized")
 				}
-				return w.rpc(ctx, method, params)
+				return cur.rpc(ctx, method, params)
 			},
 		},
 	}
