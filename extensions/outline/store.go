@@ -29,10 +29,13 @@ type writeReceipt struct {
 }
 
 type inflightWrite struct {
-	key  string
-	done chan struct{}
-	text string
-	err  error
+	key       string
+	legacyKey string
+	done      chan struct{}
+	text      string
+	err       error
+	panicked  bool
+	panicVal  any
 }
 
 type writeStore struct {
@@ -143,26 +146,13 @@ func (s *writeStore) commit(ctx context.Context, id, key, legacyKey string, fn f
 		s.inflight = map[string]*inflightWrite{}
 	}
 	if call, ok := s.inflight[id]; ok {
-		if call.key != key {
+		if !receiptKeyMatches(call.key, key, legacyKey) && (call.legacyKey == "" || !receiptKeyMatches(call.legacyKey, key, legacyKey)) {
 			s.mu.Unlock()
 			return "", errors.New("request_id was already used for different Outline parameters")
 		}
 		hook := s.onWait
 		s.mu.Unlock()
-		if hook != nil {
-			hook(id)
-		}
-		select {
-		case <-call.done:
-			return call.text, call.err
-		default:
-		}
-		select {
-		case <-call.done:
-			return call.text, call.err
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
+		return waitInFlight(ctx, call, id, hook, false)
 	}
 	if old, ok := s.entries[id]; ok {
 		s.mu.Unlock()
@@ -189,17 +179,27 @@ func (s *writeStore) commit(ctx context.Context, id, key, legacyKey string, fn f
 		s.mu.Unlock()
 		return "", err
 	}
-	call := &inflightWrite{key: key, done: make(chan struct{})}
+	call := &inflightWrite{key: key, legacyKey: legacyKey, done: make(chan struct{})}
 	s.inflight[id] = call
 	s.mu.Unlock()
 
+	go s.runInFlight(id, pending, call, fn)
+	return waitInFlight(ctx, call, id, nil, true)
+}
+
+func (s *writeStore) runInFlight(id string, pending writeReceipt, call *inflightWrite, fn func() (string, error)) {
 	completed := false
 	defer func() {
-		if !completed {
+		if r := recover(); r != nil || !completed {
 			s.mu.Lock()
-			call.err = errors.New("Outline change outcome is unknown; inspect it before retrying")
-			delete(s.inflight, id)
-			close(call.done)
+			s.entries[id] = pending
+			if s.inflight[id] == call {
+				call.panicked = true
+				call.panicVal = r
+				call.err = errors.New("Outline change outcome is unknown; inspect it before retrying")
+				delete(s.inflight, id)
+				close(call.done)
+			}
 			s.mu.Unlock()
 		}
 	}()
@@ -208,33 +208,64 @@ func (s *writeStore) commit(ctx context.Context, id, key, legacyKey string, fn f
 	if err != nil {
 		wrapped := fmt.Errorf("Outline change outcome is unknown; inspect it before retrying: %w", err)
 		s.mu.Lock()
-		call.err = wrapped
-		delete(s.inflight, id)
-		close(call.done)
+		if s.inflight[id] == call {
+			call.err = wrapped
+			delete(s.inflight, id)
+			close(call.done)
+		}
 		completed = true
 		s.mu.Unlock()
-		return "", wrapped
+		return
 	}
 
 	s.mu.Lock()
 	prev := s.entries[id]
-	s.entries[id] = writeReceipt{Key: key, Status: "done", StartedAt: prev.StartedAt, Text: text}
+	s.entries[id] = writeReceipt{Key: pending.Key, Status: "done", StartedAt: prev.StartedAt, Text: text}
 	if err := s.writeLocked(); err != nil {
 		s.entries[id] = prev
 		wrapped := fmt.Errorf("the Outline change may have completed; inspect it before retrying: %w", err)
-		call.err = wrapped
-		delete(s.inflight, id)
-		close(call.done)
+		if s.inflight[id] == call {
+			call.err = wrapped
+			delete(s.inflight, id)
+			close(call.done)
+		}
 		completed = true
 		s.mu.Unlock()
-		return "", wrapped
+		return
 	}
-	call.text = text
-	delete(s.inflight, id)
-	close(call.done)
+	if s.inflight[id] == call {
+		call.text = text
+		delete(s.inflight, id)
+		close(call.done)
+	}
 	completed = true
 	s.mu.Unlock()
-	return text, nil
+}
+
+func waitInFlight(ctx context.Context, call *inflightWrite, id string, onWait func(string), isLeader bool) (string, error) {
+	finish := func() (string, error) {
+		if call.panicked {
+			if isLeader && call.panicVal != nil {
+				panic(call.panicVal)
+			}
+			return "", call.err
+		}
+		return call.text, call.err
+	}
+	select {
+	case <-call.done:
+		return finish()
+	default:
+	}
+	if onWait != nil {
+		onWait(id)
+	}
+	select {
+	case <-call.done:
+		return finish()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
 }
 
 func (s *writeStore) write() error {
