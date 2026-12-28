@@ -1108,6 +1108,7 @@ final class ChatStore {
         loadingCachedHistory = false
         pendingSaveAfterFullHistory = false
         pendingFlushAfterFullHistory = false
+        droppedDuringCachedLoad.removeAll()
     }
 
     private func mergeCachedFullHistory(
@@ -1121,6 +1122,8 @@ final class ChatStore {
         guard !Task.isCancelled, resets == expectedResets else { return }
         loadingCachedHistory = false
         fullHistoryLoadTask = nil
+        let droppedIDs = droppedDuringCachedLoad
+        droppedDuringCachedLoad.removeAll()
         var shouldSave = pendingSaveAfterFullHistory
         let shouldFlush = pendingFlushAfterFullHistory
         pendingSaveAfterFullHistory = false
@@ -1141,7 +1144,8 @@ final class ChatStore {
         // Full `.json` is always written before `.tail.json`. If no live server state arrived yet and `.tail.json`
         // lagged behind `.json` (different history, newer clearFloorSeq, higher covered, or newer items), reconcile
         // directly from `full` and schedule a background `.tail.json` refresh.
-        if arrivedAt == nil, !loadedOnce, history == expectedHistory, clearFloorSeq == expectedClearFloor {
+        if arrivedAt == nil, !loadedOnce, opened.isEmpty, droppedIDs.isEmpty,
+           history == expectedHistory, clearFloorSeq == expectedClearFloor {
             if tailWasStale {
                 applyCachedPayload(full)
                 shouldSave = true
@@ -1159,17 +1163,38 @@ final class ChatStore {
             clearFloorSeq = full.clearFloorSeq
             let beforeCount = items.count
             items.removeAll { $0.seq <= fullFloor }
-            if items.count != beforeCount { reindexItems() }
+            if items.count != beforeCount {
+                reindexItems()
+                invalidateSettled()
+            }
             clearReconciled = true
         }
 
         let effectiveFloor = clearFloorSeq ?? 0
-        // Merge all items from `full` missing from `items` (both `< earliestSeq` and any newer seqs omitted by a
-        // stale `.tail.json`), keeping live/existing items authoritative on equal `seq` or `id`.
+        // Keep live folds and opened folds authoritative: never reintroduce cached work or overlapping earlier folds
+        // covered by a live fold, never resurrect IDs dropped during live reconciliation, and never reintroduce a
+        // cached fold over live unfolded work.
         let existingSeqs = Set(items.map(\.seq))
+        let liveFolds = items.filter { $0.kind == .fold && $0.fold?.isBackground != true }
+        let liveBackgroundFolds = items.filter { $0.kind == .fold && $0.fold?.isBackground == true }
+        let liveWork = items.filter { $0.isWork && $0.kind != .fold }
         let missing = full.items.filter { item in
             guard item.seq > effectiveFloor else { return false }
-            return itemRevisions[item.id] == nil && !existingSeqs.contains(item.seq)
+            guard itemRevisions[item.id] == nil, !existingSeqs.contains(item.seq) else { return false }
+            guard !droppedIDs.contains(item.id) else { return false }
+            guard !stillOpen(item) else { return false }
+            if item.isWork, liveFolds.contains(where: { $0.folds(item) }) { return false }
+            if item.kind != .fold, liveBackgroundFolds.contains(where: { $0.folds(item) }) { return false }
+            if item.kind == .fold, item.fold?.isBackground != true {
+                if liveFolds.contains(where: { $0.id == item.id || $0.folds(item) || Self.earlierFold(item, overlaps: $0) }) {
+                    return false
+                }
+                if liveWork.contains(where: { item.folds($0) }) { return false }
+            }
+            if item.kind == .fold, item.fold?.isBackground == true {
+                if liveBackgroundFolds.contains(where: { $0.id == item.id || $0.folds(item) }) { return false }
+            }
+            return true
         }
         let nextCovered = max(covered, fullCovered)
         let nextHasMore = hasAuthoritativeStart ? hasMore : full.hasMore
@@ -1181,7 +1206,7 @@ final class ChatStore {
             merged.reserveCapacity(items.count + missing.count)
             var i = 0, j = 0
             while i < missing.count && j < items.count {
-                if missing[i].seq < items[j].seq {
+                if (missing[i].seq, missing[i].part) < (items[j].seq, items[j].part) {
                     merged.append(missing[i])
                     i += 1
                 } else {
@@ -1193,6 +1218,7 @@ final class ChatStore {
             if j < items.count { merged.append(contentsOf: items[j...]) }
             items = merged
             reindexItems()
+            invalidateSettled()
             for it in missing {
                 if let bg = it.branchGroup { branchGroupsByItemID[it.id] = bg }
             }
@@ -1436,6 +1462,7 @@ final class ChatStore {
             return !remove
         }
         guard !removed.isEmpty else { return DroppedUncommitted(itemsByID: [:], openedFolds: removedOpened) }
+        if loadingCachedHistory { droppedDuringCachedLoad.formUnion(removed.keys) }
         items.removeAll { removed[$0.id] != nil }
         for id in removed.keys {
             itemRevisions[id] = nil
@@ -2012,7 +2039,11 @@ final class ChatStore {
         let folds = new.filter { f in f.kind == .fold && f.fold?.isBackground != true && !items.contains { $0.id == f.id && $0.fold == f.fold } }
         guard !folds.isEmpty else { return false }
         let before = items.count
-        items.removeAll { it in it.isWork && folds.contains { $0.folds(it) } }
+        items.removeAll { it in
+            let dropped = it.isWork && folds.contains { $0.folds(it) }
+            if dropped, loadingCachedHistory { droppedDuringCachedLoad.insert(it.id) }
+            return dropped
+        }
         guard items.count != before else { return false }
         reindexItems()
         invalidateSettled()
@@ -2025,7 +2056,11 @@ final class ChatStore {
         let work = new.filter { $0.isWork && $0.kind != .fold }
         guard !work.isEmpty, items.contains(where: { $0.kind == .fold && $0.fold?.isBackground != true }) else { return false }
         let before = items.count
-        items.removeAll { it in it.kind == .fold && it.fold?.isBackground != true && work.contains { it.folds($0) } }
+        items.removeAll { it in
+            let dropped = it.kind == .fold && it.fold?.isBackground != true && work.contains { it.folds($0) }
+            if dropped, loadingCachedHistory { droppedDuringCachedLoad.insert(it.id) }
+            return dropped
+        }
         guard items.count != before else { return false }
         reindexItems()
         invalidateSettled()
@@ -2370,6 +2405,9 @@ final class ChatStore {
     @ObservationIgnored private var pendingSaveAfterFullHistory = false
     @ObservationIgnored private var pendingFlushAfterFullHistory = false
     @ObservationIgnored private var hasAuthoritativeStart = false
+    /// IDs removed by live folds/uncommitted drops while `fullHistoryLoadTask` is in flight, so stale cached
+    /// items from `.json` can never reintroduce work that live reconciliation already dropped.
+    @ObservationIgnored private var droppedDuringCachedLoad: Set<String> = []
 
     func flushCache() {
         if loadingCachedHistory {

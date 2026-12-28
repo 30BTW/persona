@@ -493,6 +493,12 @@ extension AppModel {
         return Dictionary(list.map { ($0.key, $0.text) }, uniquingKeysWith: { a, _ in a })
     }
 
+    /// Writes drafts synchronously on the caller's background queue (`CacheWrites` only; never call on `@MainActor`).
+    nonisolated static func saveDraftsNow(_ drafts: [SessionKey: String], in folder: URL? = nil) {
+        let list = drafts.filter { !$0.value.isEmpty }.map { SavedDraft(key: $0.key, text: $0.value) }
+        StateCache.saveNow(draftsName, list, in: folder)
+    }
+
     func saveDrafts() {
         if !bootDraftsLoaded {
             pendingBootDraftsSave = true
@@ -571,6 +577,12 @@ extension AppModel {
         return Dictionary(list.map { ($0.key, $0.refs) }, uniquingKeysWith: { a, _ in a })
     }
 
+    /// Writes contexts synchronously on the caller's background queue (`CacheWrites` only; never call on `@MainActor`).
+    nonisolated static func saveContextsNow(_ contexts: [SessionKey: [ContextRef]], in folder: URL? = nil) {
+        let list = contexts.filter { !$0.value.isEmpty }.map { SavedContexts(key: $0.key, refs: $0.value) }
+        StateCache.saveNow(contextsName, list, in: folder)
+    }
+
     func saveContexts() {
         if !bootDraftsLoaded {
             pendingBootContextsSave = true
@@ -592,6 +604,12 @@ extension AppModel {
         return Dictionary(list.map { ($0.key, $0.comments) }, uniquingKeysWith: { a, _ in a })
     }
 
+    /// Writes comments synchronously on the caller's background queue (`CacheWrites` only; never call on `@MainActor`).
+    nonisolated static func saveCommentsNow(_ comments: [SessionKey: [MessageComment]], in folder: URL? = nil) {
+        let list = comments.filter { !$0.value.isEmpty }.map { SavedComments(key: $0.key, comments: $0.value) }
+        StateCache.saveNow(commentsName, list, in: folder)
+    }
+
     func saveComments() {
         if !bootDraftsLoaded {
             pendingBootCommentsSave = true
@@ -607,19 +625,15 @@ extension AppModel {
     }
 
     /// Flushes any coalesced draft, quote, or comment persistence before leaving the foreground or terminating.
-    /// If early edits/clears occurred before async boot draft load completed, synchronously loads and merges on-disk
-    /// state right now so untouched disk drafts are never truncated AND early edits are immediately durable.
+    /// If early edits/clears occurred before async boot draft load completed, snapshots the dirty state and dispatches
+    /// the disk read, merge, and atomic write onto the serial `CacheWrites` queue (zero `@MainActor` disk I/O).
     func flushDraftCaches() {
         #if os(iOS)
         phoneChats.starterWriter.flush()
         #endif
         if !bootDraftsLoaded {
             guard pendingBootDraftsSave || pendingBootContextsSave || pendingBootCommentsSave else { return }
-            applyLoadedComposerDrafts(
-                drafts: Self.savedDrafts(in: stateFolder),
-                contexts: Self.savedContexts(in: stateFolder),
-                comments: Self.savedComments(in: stateFolder)
-            )
+            enqueueEarlyBootComposerFlush()
             return
         }
         draftWriter.flush()

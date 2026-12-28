@@ -6960,6 +6960,7 @@ final class AppModel {
     @ObservationIgnored private var bootClearedGroups: Set<String> = []
     #if DEBUG
     @ObservationIgnored var fullDraftMarkScans = 0
+    @ObservationIgnored var onBootDraftsDiskReadForTests: (@Sendable (Bool) -> Void)?
     #endif
 
     var drafts: [SessionKey: String] {
@@ -8863,7 +8864,13 @@ final class AppModel {
     func loadComposerDraftsAsync() {
         guard !bootDraftsLoaded else { return }
         let folder = stateFolder
+        #if DEBUG
+        let onDiskRead = onBootDraftsDiskReadForTests
+        #endif
         CacheWrites.enqueue { [weak self] in
+            #if DEBUG
+            onDiskRead?(Thread.isMainThread)
+            #endif
             let drafts = AppModel.savedDrafts(in: folder)
             let contexts = AppModel.savedContexts(in: folder)
             let comments = AppModel.savedComments(in: folder)
@@ -8871,6 +8878,66 @@ final class AppModel {
                 self?.applyLoadedComposerDrafts(drafts: drafts, contexts: contexts, comments: comments)
             }
         }
+    }
+
+    /// Snapshots early in-memory composer edits/tombstones on `@MainActor` and performs the disk read, merge,
+    /// and atomic write in-place on the serial `CacheWrites` queue (zero `@MainActor` disk I/O, FIFO-ordered with
+    /// both `loadComposerDraftsAsync()` and subsequent debounced saves).
+    func enqueueEarlyBootComposerFlush() {
+        guard !bootDraftsLoaded, !bootResetAllDrafts else { return }
+        let folder = stateFolder
+        let needDrafts = pendingBootDraftsSave
+        let needContexts = pendingBootContextsSave
+        let needComments = pendingBootCommentsSave
+        guard needDrafts || needContexts || needComments else { return }
+        let earlyDrafts = draftStorage
+        let earlyContexts = composerContexts
+        let earlyComments = composerComments
+        let touchedDrafts = bootDraftsTouched
+        let touchedContexts = bootContextsTouched
+        let touchedComments = bootCommentsTouched
+        let clearedGroups = bootClearedGroups
+        #if DEBUG
+        let onDiskRead = onBootDraftsDiskReadForTests
+        #endif
+        CacheWrites.enqueue { [weak self] in
+            #if DEBUG
+            onDiskRead?(Thread.isMainThread)
+            #endif
+            let diskDrafts = AppModel.savedDrafts(in: folder)
+            let diskContexts = AppModel.savedContexts(in: folder)
+            let diskComments = AppModel.savedComments(in: folder)
+
+            if needDrafts {
+                var merged = earlyDrafts
+                for (key, text) in diskDrafts
+                where !clearedGroups.contains(key.group) && !touchedDrafts.contains(key) && merged[key] == nil && !text.isEmpty {
+                    merged[key] = text
+                }
+                AppModel.saveDraftsNow(merged, in: folder)
+            }
+            if needContexts {
+                var merged = earlyContexts
+                for (key, refs) in diskContexts
+                where !clearedGroups.contains(key.group) && !touchedContexts.contains(key) && merged[key] == nil && !refs.isEmpty {
+                    merged[key] = refs
+                }
+                AppModel.saveContextsNow(merged, in: folder)
+            }
+            if needComments {
+                var merged = earlyComments
+                for (key, list) in diskComments
+                where !clearedGroups.contains(key.group) && !touchedComments.contains(key) && merged[key] == nil && !list.isEmpty {
+                    merged[key] = list
+                }
+                AppModel.saveCommentsNow(merged, in: folder)
+            }
+
+            Task { @MainActor [weak self] in
+                self?.applyLoadedComposerDrafts(drafts: diskDrafts, contexts: diskContexts, comments: diskComments)
+            }
+        }
+        CacheWrites.hurry()
     }
 
     func applyLoadedComposerDrafts(

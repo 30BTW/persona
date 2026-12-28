@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PersonaWire
 import Testing
 @testable import Persona
@@ -606,15 +607,27 @@ struct CacheAndForegroundPerfTests {
         model.flushDraftCaches()
         #expect(!model.bootDraftsLoaded)
 
-        // Early edit followed by `flushDraftCaches()` before async boot load completes MUST be immediately durable
-        // AND keep untouched disk drafts/contexts/comments intact.
+        // Track every disk read triggered by `flushDraftCaches()` to prove zero synchronous MainActor disk I/O.
+        let diskReadThreads = OSAllocatedUnfairLock(initialState: [Bool]())
+        model.onBootDraftsDiskReadForTests = { isMain in
+            diskReadThreads.withLock { $0.append(isMain) }
+        }
+
+        // Early edit followed by `flushDraftCaches()` before async boot load completes MUST NOT read disk on MainActor,
+        // and MUST persist merged `{A, B, C}` on the serial `CacheWrites` queue once drained.
         model.setDraft("early-c", for: keyC)
         model.setComposerContexts([ctxC], for: keyC)
         model.setComposerComments([cmtC], for: keyC)
         model.flushDraftCaches()
-        await CacheWrites.drain()
+        // Synchronously on MainActor right after `flushDraftCaches()`, boot drafts have NOT been read inline.
+        #expect(!model.bootDraftsLoaded)
 
-        #expect(model.bootDraftsLoaded)
+        await CacheWrites.drain()
+        let recorded = diskReadThreads.withLock { $0 }
+        #expect(recorded.count == 1)
+        #expect(recorded == [false])
+
+        // Disk is already durable right after `CacheWrites.drain()` (even before MainActor hydration runs).
         let savedDrafts = AppModel.savedDrafts(in: dir)
         #expect(savedDrafts[keyA] == "saved-a")
         #expect(savedDrafts[keyB] == "saved-b")
@@ -626,12 +639,120 @@ struct CacheAndForegroundPerfTests {
         #expect(savedComments[keyB] == [cmtB])
         #expect(savedComments[keyC] == [cmtC])
 
-        // A late-arriving async boot callback must be a harmless no-op and never overwrite C.
+        // Wait for the trailing MainActor hydration and verify late stale callbacks are harmless no-ops.
+        for _ in 0..<100 where !model.bootDraftsLoaded {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.bootDraftsLoaded)
+        #expect(model.drafts[keyA] == "saved-a")
+        #expect(model.drafts[keyB] == "saved-b")
+        #expect(model.drafts[keyC] == "early-c")
         model.applyLoadedComposerDrafts(
             drafts: [keyA: "stale-a", keyC: "stale-c"],
             contexts: [:],
             comments: [:]
         )
         #expect(model.drafts[keyC] == "early-c")
+    }
+
+    @Test func earlyComposerFlushOrderingWithConcurrentBootLoadAndLaterEditIsDeterministic() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("boot-draft-order-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let keyA = SessionKey(group: "g1", machineID: "m1", sessionID: "a")
+        let keyC = SessionKey(group: "g1", machineID: "m1", sessionID: "c")
+
+        let seeder = AppModel(stateFolder: dir)
+        seeder.setDraft("saved-a", for: keyA)
+        seeder.flushDraftCaches()
+        await CacheWrites.drain()
+
+        // Hold `CacheWrites` closed so boot load, early flush v1, and later edit v2 race deterministically.
+        let gate = DispatchSemaphore(value: 0)
+        CacheWrites.enqueue { _ = gate.wait(timeout: .now() + 5) }
+        defer { gate.signal() }
+
+        let model = AppModel(stateFolder: dir, deferBootDraftsLoad: true)
+        model.loadComposerDraftsAsync()
+        model.setDraft("v1", for: keyC)
+        model.flushDraftCaches()
+        // A newer edit arrives on MainActor before the queued early flush executes on `CacheWrites`.
+        model.setDraft("v2", for: keyC)
+        gate.signal()
+
+        await CacheWrites.drain()
+        for _ in 0..<100 where !model.bootDraftsLoaded {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        model.flushDraftCaches()
+        await CacheWrites.drain()
+
+        // Newer edit `v2` MUST win in memory and on disk, while untouched `saved-a` is preserved.
+        #expect(model.drafts[keyA] == "saved-a")
+        #expect(model.drafts[keyC] == "v2")
+        let persisted = AppModel.savedDrafts(in: dir)
+        #expect(persisted[keyA] == "saved-a")
+        #expect(persisted[keyC] == "v2")
+    }
+
+    @Test func tailSliceHydrationKeepsLiveFoldAuthoritativeWithoutReintroducingFoldedWork() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chat-tail-live-fold-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let key = SessionKey(machineID: "m1", sessionID: "large-chat-live-fold")
+        ChatPrewarmCache.shared.invalidate(key, in: dir)
+
+        let body = String(repeating: "abcdefghij", count: 400)
+        // Build an 80-item cache where `70...78` are assistant work steps inside the tail slice (`51...80`).
+        let cachedItems: [Item] = (1...80).map { seq in
+            if (70...78).contains(seq) {
+                return Item(id: "\(seq)#0", seq: seq, ts: nil, role: "assistant", kind: .thinking,
+                            text: "work-\(seq) \(body)", toolUseID: nil, toolName: nil,
+                            toolInput: nil, isError: nil, image: nil)
+            }
+            return makeItem(seq, text: "msg-\(seq) \(body)", role: seq % 2 == 0 ? "assistant" : "user")
+        }
+        ChatCache.save(key, items: cachedItems, hasMore: false, history: "h1", covered: 80, in: dir)
+        ChatPrewarmCache.shared.invalidate(key, in: dir)
+
+        // Open ChatStore: synchronously restores tail `51...80` while full `1...80` decode runs asynchronously.
+        let store = ChatStore(key: key, cacheFolder: dir)
+        #expect(store.loadingCachedHistory)
+        #expect(store.items.first?.seq == 51)
+        #expect(store.items.contains(where: { $0.seq == 72 && $0.kind == .thinking }))
+
+        // While full-history decode is in flight, a live fold arrives replacing `70...78`: `dropFolded` removes
+        // `70...78` from `items` and `itemRevisions`, leaving their seqs absent from `existingSeqs`.
+        var liveFold = Item(id: "70#0", seq: 70, ts: nil, role: "assistant", kind: .fold, text: nil,
+                            toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil)
+        liveFold.fold = Fold(items: 9, tools: 0, thoughts: 9, until: nil, throughSeq: 78, throughID: "78#0")
+        let liveReply = makeItem(81, text: "final-answer")
+        _ = store.apply([liveFold, liveReply], span: ItemSpan(history: "h1", from: 80, to: 81))
+        #expect(store.items.contains(where: { $0.kind == .fold && $0.seq == 70 }))
+        #expect(!store.items.contains(where: { (70...78).contains($0.seq) && $0.kind != .fold }))
+
+        // Wait for background full-history decode to complete and flush the deferred save to disk.
+        for _ in 0..<100 where store.loadingCachedHistory {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        store.flushCache()
+        await CacheWrites.drain()
+
+        // 1) In memory: pre-tail items `1...50` are restored, live fold `70..78` stays authoritative, and ZERO
+        //    folded-out cached work items (`70...78` non-fold) are reintroduced.
+        #expect(store.items.first?.seq == 1)
+        #expect(store.items.last?.seq == 81)
+        #expect(store.items.filter { $0.kind == .fold && $0.seq == 70 }.count == 1)
+        let leakedInMemory = store.items.filter { (70...78).contains($0.seq) && $0.kind != .fold }
+        #expect(leakedInMemory.isEmpty)
+        #expect(!store.hasMore)
+
+        // 2) On disk: the persisted snapshot does NOT contain duplicate folded-out work either.
+        let persisted = try #require(ChatCache.load(key, in: dir))
+        #expect(persisted.items.filter { $0.kind == .fold && $0.seq == 70 }.count == 1)
+        let leakedOnDisk = persisted.items.filter { (70...78).contains($0.seq) && $0.kind != .fold }
+        #expect(leakedOnDisk.isEmpty)
     }
 }
