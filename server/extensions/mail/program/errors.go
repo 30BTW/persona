@@ -3,8 +3,13 @@ package program
 import (
 	"net/http"
 
+	portable "github.com/nwverse/persona/server/extensions/mail"
 	"github.com/nwverse/persona/server/extensions/mail/program/internal/i18n"
 )
+
+var ErrMessageTooLarge = portable.ErrMessageTooLarge
+
+type MessageTooLargeError = portable.MessageTooLargeError
 
 // UnknownAccountError names an account that is no longer connected to this manager. It keeps the expected
 // failure's code, status and localized summary when a caller exposes it through another API, such as translation.

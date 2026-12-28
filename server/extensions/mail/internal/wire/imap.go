@@ -1,15 +1,45 @@
 package wire
 
-import "time"
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+)
+
+// ErrMessageTooLarge reports a message rejected for exceeding the size cap.
+var ErrMessageTooLarge = errors.New("message too large")
+
+// MessageTooLargeError describes a message rejected for exceeding a byte limit.
+type MessageTooLargeError struct {
+	Size  int64 // reported or observed byte size; 0 when unknown
+	Limit int64
+}
+
+func (e *MessageTooLargeError) Error() string {
+	if e.Size > 0 {
+		return fmt.Sprintf("%s: %d bytes, the limit is %d", ErrMessageTooLarge, e.Size, e.Limit)
+	}
+	return fmt.Sprintf("%s: exceeds limit of %d bytes", ErrMessageTooLarge, e.Limit)
+}
+
+func (e *MessageTooLargeError) Unwrap() error { return ErrMessageTooLarge }
+
+func (*MessageTooLargeError) Code() string { return "mail_message_too_large" }
+
+func (*MessageTooLargeError) HTTPStatus() int { return http.StatusRequestEntityTooLarge }
 
 // IMAPLimits combines session rotation, idle checks and paging budgets.
 type IMAPLimits struct {
-	MaxAge      time.Duration
-	IdleTimeout time.Duration
-	ProbeAfter  time.Duration
-	ProbeWait   time.Duration
-	Scan        LocalScan
-	Fetch       PageFetch
+	MaxAge                   time.Duration
+	IdleTimeout              time.Duration
+	ProbeAfter               time.Duration
+	ProbeWait                time.Duration
+	Scan                     LocalScan
+	Fetch                    PageFetch
+	MaxMessageBytes          int64 // 0 uses default MaxMessageBytes
+	MaxListHeaderBytes       int64 // 0 uses default list header cap
+	MaxListSectionDrainBytes int64 // 0 uses default list section drain cap
 }
 
 // LocalScan bounds one page of a local header search.
