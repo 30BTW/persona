@@ -27,6 +27,7 @@ export class ActiveRecordingsStore {
   private boundDemo: boolean = false;
   private boundConnected: boolean = false;
   private scopeEpoch: number = 0;
+  private stopEpoch: number = 0;
   private readSeq: number = 0;
   private inFlight: boolean = false;
   private inFlightTask: Promise<void> | undefined = undefined;
@@ -61,6 +62,7 @@ export class ActiveRecordingsStore {
       this.detachObserver();
       this.clearTimers();
       this.scopeEpoch++;
+      this.stopEpoch++;
       this.readSeq++;
       this.boundModel = model;
       this.boundScope = scope;
@@ -95,6 +97,13 @@ export class ActiveRecordingsStore {
         this.recordingsUnsupported = false;
         this.recoveryEpoch++;
         void this.refresh(model);
+      } else {
+        this.stopEpoch++;
+        this.stoppingIds = [];
+        if (this.recheckTimer !== -1) {
+          clearTimeout(this.recheckTimer);
+          this.recheckTimer = -1;
+        }
       }
       this.syncPollTimer();
     }
@@ -221,6 +230,7 @@ export class ActiveRecordingsStore {
     if (this.isStopping(id)) return 'stopping';
 
     const epoch = this.scopeEpoch;
+    const stopEpoch = this.stopEpoch;
     const generation = model.connectionGeneration();
     const scope = model.scope();
     const cleanManager = (managerOverride || '').trim();
@@ -239,14 +249,18 @@ export class ActiveRecordingsStore {
         'POST',
         {},
         '',
-        () => model.owns(generation, scope) && epoch === this.scopeEpoch,
+        () => model.owns(generation, scope) && epoch === this.scopeEpoch && stopEpoch === this.stopEpoch,
         false,
         undefined,
         false,
         undefined,
         extraHeaders
       );
-      if (epoch !== this.scopeEpoch || !model.owns(generation, scope)) return '';
+      if (epoch !== this.scopeEpoch || stopEpoch !== this.stopEpoch) return '';
+      if (!model.owns(generation, scope) || (!model.connected && !model.demo)) {
+        this.stoppingIds = this.stoppingIds.filter((item: string) => item !== id);
+        return '';
+      }
       const state = parseRecordingStopState(res);
       if (state === 'ended') {
         this.readSeq++;
@@ -258,20 +272,22 @@ export class ActiveRecordingsStore {
       }
       return state;
     } catch (err) {
-      if (epoch === this.scopeEpoch) {
+      if (epoch === this.scopeEpoch && stopEpoch === this.stopEpoch) {
         this.stoppingIds = this.stoppingIds.filter((item: string) => item !== id);
-        if (err instanceof HttpFailure) {
-          this.lastFailureStatus = err.status;
-          this.lastFailureCode = err.code;
-          this.lastError = isRecordingStopUnsupported(err.status, err.code)
-            ? 'supervision_meeting_stop_old_hub'
-            : 'supervision_meeting_stop_failed';
-        } else {
-          this.lastFailureStatus = 0;
-          this.lastFailureCode = '';
-          this.lastError = 'supervision_meeting_stop_failed';
+        if (model.owns(generation, scope) && (model.connected || model.demo)) {
+          if (err instanceof HttpFailure) {
+            this.lastFailureStatus = err.status;
+            this.lastFailureCode = err.code;
+            this.lastError = isRecordingStopUnsupported(err.status, err.code)
+              ? 'supervision_meeting_stop_old_hub'
+              : 'supervision_meeting_stop_failed';
+          } else {
+            this.lastFailureStatus = 0;
+            this.lastFailureCode = '';
+            this.lastError = 'supervision_meeting_stop_failed';
+          }
+          void this.refresh(model);
         }
-        void this.refresh(model);
       }
       return '';
     }
@@ -303,8 +319,9 @@ export class ActiveRecordingsStore {
   private handleEvent(model: ClientModel, payload: string, type: string): void {
     if (model !== this.boundModel) return;
     if (type === 'hello') {
+      const epoch = this.scopeEpoch;
       Promise.resolve().then(() => {
-        if (model === this.boundModel && (model.connected || model.demo)) {
+        if (epoch === this.scopeEpoch && model === this.boundModel && (model.connected || model.demo)) {
           this.resumeRecordingsSupport(model);
         }
       });
@@ -397,6 +414,7 @@ export class ActiveRecordingsStore {
     this.detachObserver();
     this.clearTimers();
     this.scopeEpoch++;
+    this.stopEpoch++;
     this.readSeq++;
     this.boundModel = model;
     this.boundScope = model ? model.scope() : '';
