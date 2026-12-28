@@ -327,10 +327,9 @@ type probeKey struct {
 }
 
 type opProbeFlight struct {
-	done     chan struct{}
-	status   proto.StartStatus
-	ok       bool
-	canceled bool
+	done   chan struct{}
+	status proto.StartStatus
+	ok     bool
 }
 
 // Book stores durable session profile bindings and tracks in-flight and pre-start durable router
@@ -1436,39 +1435,39 @@ type probeOutcome struct {
 }
 
 func (b *Book) runSingleflightProbe(ctx context.Context, key probeKey, query StartStatusLookup) (status proto.StartStatus, ok, canceled bool) {
+	if ctx.Err() != nil {
+		return proto.StartStatus{}, false, true
+	}
 	b.mu.Lock()
 	if b.probeFlights == nil {
 		b.probeFlights = map[probeKey]*opProbeFlight{}
 	}
-	if flight, exists := b.probeFlights[key]; exists {
-		b.mu.Unlock()
-		select {
-		case <-flight.done:
-			return flight.status, flight.ok, flight.canceled
-		case <-ctx.Done():
-			return proto.StartStatus{}, false, true
-		}
+	flight, exists := b.probeFlights[key]
+	if !exists {
+		flight = &opProbeFlight{done: make(chan struct{})}
+		b.probeFlights[key] = flight
+		timeout := b.reconcileTimeoutLocked()
+		go func(f *opProbeFlight, d time.Duration) {
+			probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d)
+			defer cancel()
+			defer func() {
+				b.mu.Lock()
+				if b.probeFlights[key] == f {
+					delete(b.probeFlights, key)
+				}
+				b.mu.Unlock()
+				close(f.done)
+			}()
+			f.status, f.ok = query(probeCtx, key.machineID, key.opID)
+		}(flight, timeout)
 	}
-	flight := &opProbeFlight{done: make(chan struct{})}
-	b.probeFlights[key] = flight
-	timeout := b.reconcileTimeoutLocked()
 	b.mu.Unlock()
-
-	defer func() {
-		flight.status = status
-		flight.ok = ok
-		flight.canceled = canceled
-		b.mu.Lock()
-		delete(b.probeFlights, key)
-		b.mu.Unlock()
-		close(flight.done)
-	}()
-
-	probeCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	status, ok = query(probeCtx, key.machineID, key.opID)
-	canceled = !ok && ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled)
-	return status, ok, canceled
+	select {
+	case <-flight.done:
+		return flight.status, flight.ok, false
+	case <-ctx.Done():
+		return proto.StartStatus{}, false, true
+	}
 }
 
 func (b *Book) reconcilePendingOps(ctx context.Context, st Store, canonicalMachine, targetSessionID string, sameMachine func(string, string) bool, query StartStatusLookup) error {
@@ -1547,7 +1546,13 @@ func (b *Book) reconcilePendingOps(ctx context.Context, st Store, canonicalMachi
 			b.noteOrdinaryVerifiedOpLocked(out.probe.machineID, targetSessionID, out.probe.opID, now)
 			continue
 		}
-		if !out.ok && !out.canceled {
+		if out.canceled {
+			if targetErr == nil {
+				targetErr = cmp.Or(ctx.Err(), context.Canceled)
+			}
+			continue
+		}
+		if !out.ok {
 			if b.probeBackoffUntil == nil {
 				b.probeBackoffUntil = map[probeKey]time.Time{}
 			}
