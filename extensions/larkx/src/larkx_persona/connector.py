@@ -3156,7 +3156,7 @@ class Connector:
             summary = "以你本人的身份发飞书消息\n发给：%s\n%s内容（全文）：\n%s" % (target, quoted, text)
             return {"action": {"name": name, "visible": where}, "summary": summary}
         # Read here, never uploaded here: the card shows what will be sent, and actions.do sends only that.
-        media = _loaded(specs, self.private_dirs)
+        media = _loaded(specs, self.private_dirs, args)
         self._remember_card(name, args, media)
         lines = [line for item in media for line in outbound.card_lines(item)]
         order = (["文字"] if text else []) + ["图片" if item["kind"] == "image" else "文件" for item in media]
@@ -3181,7 +3181,7 @@ class Connector:
         lock, so two sends at the same time cannot both use one confirmation."""
         if self.store.claimed(key):
             return [], None  # a repeated request: _claim answers with what the first one ended with
-        media = _loaded(specs, self.private_dirs)
+        media = _loaded(specs, self.private_dirs, args)
         card = _card_key(name, args)
         with self._cards_lock:
             shown = self._cards.get(card)
@@ -4421,9 +4421,31 @@ def _content(args):
     return (text if text and text.strip() else ""), specs
 
 
-def _loaded(specs, private):
+def _loaded(specs, private, args=None):
     try:
-        return [outbound.load(kind, path, private) for kind, path in specs]
+        relays = outbound.relay_roots(private)
+        # The hub relays a sandboxed file into its data directory and records the
+        # host source path under __persona_media_relay. Show the source path on
+        # the card and in fingerprints, not the internal staging path; the bytes
+        # were read from the staging copy after the hub's host-side checks.
+        meta = (args or {}).get("__persona_media_relay")
+        by_kind = {}
+        if isinstance(meta, dict):
+            for value in meta.values():
+                if isinstance(value, dict) and value.get("kind"):
+                    by_kind.setdefault(value["kind"], value)
+        items = [
+            outbound.load(
+                kind, path, private, relay_roots=relays,
+                source_path=(by_kind.get(kind) or {}).get("source"),
+            )
+            for kind, path in specs
+        ]
+        for item in items:
+            entry = by_kind.get(item["kind"])
+            if entry and isinstance(entry.get("source"), str) and entry["source"]:
+                item["path"] = entry["source"]
+        return items
     except outbound.MediaError as e:
         raise RpcError(str(e), "invalid_params") from e
 

@@ -67,7 +67,20 @@ def media_args(args):
     return out
 
 
-def load(kind, path, private=(), *, hook_image=False, hook_image_roots=()):
+# The hub copies one approved file into this directory inside the extension's
+# data directory so a sandboxed extension can read a host path it cannot see
+# (the sandbox gives /tmp its own tmpfs and does not mount the home dir). Only
+# files under this exact hub-managed directory are exempt from the private-data
+# rule; any other path under the data directory stays refused.
+RELAY_DIR = ".persona-media-relay"
+
+
+def relay_roots(private):
+    return tuple(os.path.realpath(os.path.join(root, RELAY_DIR))
+                 for root in private if root)
+
+
+def load(kind, path, private=(), *, hook_image=False, hook_image_roots=(), relay_roots=(), source_path=None):
     """The file at path as it will be sent: a dict with kind, path, name, size, mime, label, sha256, width/height for
     a picture, and data, its bytes. Read through one descriptor that refuses a symbolic link, so what is checked is
     what is read. private: directories (this program's data directory) nothing may be sent from."""
@@ -82,11 +95,23 @@ def load(kind, path, private=(), *, hook_image=False, hook_image_roots=()):
         and os.path.basename(real).lower() not in SECRET_NAMES
         and not os.path.basename(real).lower().endswith(SECRET_SUFFIXES)
     )
-    if not in_hook_dir:
+    in_hub_relay = any(root and _inside(real, root) for root in relay_roots)
+    if in_hub_relay:
+        # The hub validated the frozen host source before copying into this
+        # exact hub-managed directory. Re-run the extension's own source-path
+        # policy as defense in depth; the staging directory itself lives under
+        # the hub's .persona tree, so only the frozen source ancestors apply.
+        _refuse_secret_name(os.path.basename(real))
+        if source_path:
+            source_real = os.path.realpath(source_path)
+            _refuse_secret(source_path)
+            _refuse_secret(source_real)
+    elif not in_hook_dir:
         _refuse_secret(full)
         _refuse_secret(real)
+    if not in_hook_dir:
         for root in private:
-            if root and _inside(real, os.path.realpath(root)):
+            if root and _inside(real, os.path.realpath(root)) and not in_hub_relay:
                 raise MediaError("不能发送这个插件自己的数据（里面有登录凭据和聊天记录）：%s" % full)
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
@@ -246,6 +271,16 @@ def _checked_path(path):
     if not name or len(name.encode("utf-8", "surrogatepass")) > NAME_MOST:
         raise MediaError("文件名是空的或太长了：%s" % full)
     return full
+
+
+def _refuse_secret_name(name):
+    """The file-name half of _refuse_secret, for a hub-relayed copy whose host
+    path was already validated before the copy was made."""
+    lowered = (name or "").replace("\\", "/").lower()
+    if (lowered in SECRET_NAMES or lowered.startswith(".env") or lowered.endswith(".env")
+            or lowered.endswith(SECRET_SUFFIXES)
+            or any(lowered.startswith(key + ".") for key in ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"))):
+        raise MediaError("这个文件看起来是密钥、证书或凭据，不能发送：%s" % name)
 
 
 def _refuse_secret(path):

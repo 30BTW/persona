@@ -34,6 +34,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extmgr/mailhost"
 	"github.com/nwverse/persona/server/internal/extmgr/memoryhost"
+	"github.com/nwverse/persona/server/internal/extmgr/sandboxmedia"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/githubwire"
@@ -767,6 +768,7 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	h.fixMachineSettings(ctx, reg) // machine names typed into settings become ids (extension_machines.go)
 	ps.mu.Lock()
 	ps.reg = reg
+	sandboxmedia.SweepAll(reg)
 	ps.mu.Unlock()
 	if h.cfg != nil && h.cfg.ExtensionMemoryEngines != nil {
 		ps.memory.ReplaceEngines(h.cfg.ExtensionMemoryEngines)
@@ -2248,7 +2250,7 @@ func extensionSource(connectorID string) string {
 // connectorManifest is a contribution to connectors as the connector registry declares it.
 func connectorManifest(c extension.ConnectorItem) connector.Manifest {
 	m := serve.Manifest{ID: c.ID, Name: c.Name, Capabilities: slices.Clone(c.Capabilities), Hosts: c.Hosts, AgentTools: c.AgentTools,
-		Unlisted: c.Unlisted, ConfirmAlways: c.ConfirmAlways, WritePolicies: c.WritePolicies,
+		Unlisted: c.Unlisted, ConfirmAlways: c.ConfirmAlways, LocalFileArgs: c.LocalFileArgs, WritePolicies: c.WritePolicies,
 		VisibleWrites: c.VisibleWrites, HandlePrefixes: c.HandlePrefixes, Autolinks: c.Autolinks,
 		PollSeconds: c.PollSeconds, Kinds: c.Kinds, ArchiveSources: c.ArchiveSources,
 		HistoryPageLimit: c.HistoryPageLimit, MetaDescription: c.MetaDescription, CLI: c.CLI}.Of()

@@ -1,5 +1,9 @@
 # larkx changelog
 
+## 0.13.2 - 2026-12-28
+
+- Declare `image` and `file` in `local_file_args` so a sandboxed hub relays one approved host file into the extension data directory; the card still shows the original host path. Requires the hub build that supports `local_file_args`.
+
 ## 0.13.1 - 2026-12-28
 
 - Decode long-connection WebSocket frames reliably: decompress gzip payloads (including unlabeled gzip magic headers), deflate/zlib payloads, skip JSON control frames without acknowledging them, pass identity/pb frames through, reject unknown encodings, and bound decompressed size against compression bombs.

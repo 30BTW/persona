@@ -58,6 +58,11 @@ type ConnectorItem struct {
 	// connector_gate rule allow: the user confirms them on the phone whatever the rules say (a deny rule still denies).
 	// The user's own sends in the app are not gated, so not affected.
 	ConfirmAlways []string `json:"confirm_always,omitempty"`
+	// LocalFileArgs are the action argument names that hold an absolute path on
+	// the hub machine (for example "image"/"file"). When the connector runs in the
+	// extension sandbox, the hub validates the host file and relays only it into the
+	// extension data directory, which the sandbox mounts at the same path.
+	LocalFileArgs []string `json:"local_file_args,omitempty"`
 	// WritePolicies are the connector's promises about some of its write actions (connector.Manifest.WritePolicies,
 	// docs/extensions/connectors.md "Write policies"): reversible, the resource argument and a hub-guarded ledger.
 	WritePolicies []connectorwire.WritePolicy `json:"write_policies,omitempty"`
@@ -600,6 +605,10 @@ func ValidateGateRules(rules []proto.LarkRule) error {
 
 var namePattern = lazyre.New(`^[a-z][a-z0-9_]{0,47}$`)
 
+// localFileArgPattern is a flat JSON argument name, the kind a connector action
+// uses for a host file path (image, file, attachment_path, …).
+var localFileArgPattern = lazyre.New(`^[a-z][a-z0-9_]{0,47}$`)
+
 // checkPackagePath is a path inside a package: relative, clean, not out of it.
 func checkPackagePath(p string) error {
 	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, `\`) || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../") {
@@ -637,6 +646,14 @@ var Points = map[string]Point{
 		for _, p := range c.ConfirmAlways {
 			if _, err := path.Match(p, ""); err != nil || p == "" {
 				return c.ID, fmt.Errorf("connector %s: confirm_always pattern %q is not a valid action pattern (path.Match)", c.ID, p)
+			}
+		}
+		if len(c.LocalFileArgs) > 4 {
+			return c.ID, errors.New("connector " + c.ID + ": at most 4 local_file_args")
+		}
+		for _, arg := range c.LocalFileArgs {
+			if !localFileArgPattern.MatchString(arg) {
+				return c.ID, fmt.Errorf("connector %s: invalid local_file_arg %q", c.ID, arg)
 			}
 		}
 		if err := connectorwire.CheckWritePolicies(c.ID, c.WritePolicies, connectorwire.KeptVerb); err != nil {

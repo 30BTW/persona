@@ -71,6 +71,10 @@ type Manifest struct {
 	// connector_gate says, the user confirms them on the phone (Decide). A deny rule still denies. It is a floor the
 	// connector sets for its writes, not a permission: the user's own sends (Registry.Run) are not gated at all.
 	ConfirmAlways []string
+	// LocalFileArgs are action argument names holding hub-machine absolute paths
+	// the hub relays into a sandboxed extension's data directory (see
+	// extmgr/sandboxmedia). Empty for connectors that do not declare host files.
+	LocalFileArgs []string
 	// WritePolicies are what the connector promises about some of its write actions, one entry per exact action
 	// (WritePolicy). They only ever let the gate ask less under the hub's own checks (connector.gate): a
 	// connector_gate rule, ConfirmAlways, a conversation that confirms each write and the outbound privacy review still

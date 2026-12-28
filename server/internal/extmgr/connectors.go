@@ -23,6 +23,8 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extmgr/mailhost"
+	"github.com/nwverse/persona/server/internal/extmgr/sandboxmedia"
+	"github.com/nwverse/persona/server/internal/extmgr/sourceguard"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -112,7 +114,7 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 	// approval card is opened and nothing is sent twice (#35082). A textless
 	// image/file send is let through with the source topic backfilled, since the
 	// final answer cannot carry local media.
-	if res, blocked, guardedName, guardedArgs := h.sourceChatSendRefusal(ctx, by, name, args); blocked {
+	if res, blocked, guardedName, guardedArgs := sourceguard.Refusal(ctx, h.store, h.larkxPeerUser, by.session, name, args); blocked {
 		return res
 	} else {
 		name, args = guardedName, guardedArgs
@@ -137,6 +139,13 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 	// The pending write must own its inputs across detachment. Neither the
 	// caller's buffer nor the displayed card can change the approved targets.
 	args = slices.Clone(args)
+	if h.extensions != nil && h.extensions.reg != nil {
+		var relayErr error
+		args, relayErr = sandboxmedia.PrepareCall(ctx, h.userLang(), name, args, h.connectors, fromExtension, h.extensions.reg, h.extensions.sandboxActive)
+		if relayErr != nil {
+			return proto.TextResult(relayErr.Error(), true)
+		}
+	}
 	// A standing send rule never releases files. Ask about this send first,
 	// then confirm the exact files and recipients in the mail connector.
 	files := mailHasAttachments(name, args)
@@ -170,11 +179,15 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 			})
 		}
 	}
+	if err := sandboxmedia.VerifyCleanup(h.userLang(), args); err != nil {
+		return proto.TextResult(err.Error(), true)
+	}
 	prep, immediate := h.connectors.PrepareCall(ctx, name, args)
 	if moveCall != nil {
 		moveCall.seal() // the gate has decided: a move from here on runs only as the approval path prepared it
 	}
 	if immediate != nil {
+		sandboxmedia.CleanupIf(!immediate.IsError, args)
 		return *immediate
 	}
 	summary := prep.Summary()
@@ -231,11 +244,17 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 		Durable:    durable,
 		Discard: func(_ context.Context, _ string) {
 			prep.Discard()
+			sandboxmedia.Cleanup(args)
 		},
 		Apply: func(applyCtx context.Context, r proto.Resolution) (string, error) {
 			if err := applyCtx.Err(); err != nil {
 				return "", fmt.Errorf("%w: %v", approval.ErrNotApplied, err)
 			}
+			// The card may wait up to 15 minutes: re-check host files and the
+			// staged copies before the write. The relay dir is removed only
+			// after a definite result; a failed or unknown send keeps the copy
+			// so the extension's idempotent retry can read it, and the TTL/startup
+			// sweep reclaims it later.
 			if !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) && !(!privacyReview && !confirmEach && !inSpace(ix.Cwd) && proto.AutonomousAllowed(ix, r, time.Now())) {
 				return "", fmt.Errorf("%w: owner confirmation is required", approval.ErrNotApplied)
 			}
@@ -252,6 +271,9 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 				applyCtx = connector.ConfirmEach(applyCtx)
 			}
 			applyInput := prep.Input()
+			if err := sandboxmedia.VerifyLocalized(h.userLang(), applyInput); err != nil {
+				return "", fmt.Errorf("%w: %v", approval.ErrNotApplied, err)
+			}
 			sentPayloadHash := connector.PayloadHash(prep.ConnectorID(), name, applyInput)
 			if err := visiblewrite.VerifyPayloadHash(approvedPayloadHash, sentPayloadHash); err != nil {
 				prep.Discard()
@@ -303,6 +325,7 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 			applyResult = &res
 			appliedOK = true
 			applyMu.Unlock()
+			sandboxmedia.CleanupIf(!res.IsError, applyInput)
 			text, _ := toolText(res)
 			return text, nil
 		},

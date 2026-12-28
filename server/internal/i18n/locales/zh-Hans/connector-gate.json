@@ -1,4 +1,20 @@
 {
   "batch_notice": "同意这一次，也会放行本对话接下来 {minutes} 分钟内对「{resource}」的同类 {action} 写入（最多 {most} 条），这些写入可以撤回。对外发送、花钱、删除和凭据类操作仍会逐条询问。",
-  "same_source_reply": "本轮最终回复会自动发回该会话，请把文字内容写进最终回复，不要手动发送；再发一次对方会收到两条，还要多一次手机审批。要发图片或文件时，只传 image 或 file（text 留空），不要带文字，文字仍写进最终回复；图片和文件会按 reply_to 发进原话题。只有发到其他会话或其他人时才使用 larkx_send/larkx_send_dm。"
+  "same_source_reply": "本轮最终回复会自动发回该会话，请把文字内容写进最终回复，不要手动发送；再发一次对方会收到两条，还要多一次手机审批。要发图片或文件时，只传 image 或 file（text 留空），不要带文字，文字仍写进最终回复；图片和文件会按 reply_to 发进原话题。只有发到其他会话或其他人时才使用 larkx_send/larkx_send_dm。",
+  "media_invalid_path": "文件路径无效，请传入不含控制字符的绝对路径。",
+  "media_system_dir": "不能附加系统目录里的文件。",
+  "media_secret": "不能附加凭据或私有文件，例如 SSH 密钥、.env、证书以及 hub 自身的数据文件。",
+  "media_not_found": "hub 所在机器上没有这个路径的文件，请检查路径后重试。",
+  "media_symlink": "不能附加符号链接，请直接给出文件本身的路径。",
+  "media_unreadable": "hub 所在机器上无法读取该文件。",
+  "media_not_regular": "只能附加普通文件，目录、设备和管道都不允许。",
+  "media_empty": "这个文件是空的。",
+  "media_too_large": "文件过大：图片上限 10 MB，其他文件上限 30 MB。",
+  "media_bad_image": "这不是受支持的 PNG、JPEG、GIF、WebP 或 BMP 图片；请改用 file 按普通文件发送。",
+  "media_relay_unavailable": "扩展的文件暂存目录不可用，请重试。",
+  "media_commitment_missing": "确认卡缺少文件承诺，请重新发起发送并再次确认。",
+  "media_file_changed": "确认后文件发生了变化，请重新发起发送并确认当前文件。",
+  "media_staged_missing": "中转副本丢失，请重新发起发送并再次确认。",
+  "media_staged_changed": "确认后中转副本发生了变化，请重新发起发送并再次确认。",
+  "media_generic": "无法附加该文件，请检查路径后重试。"
 }

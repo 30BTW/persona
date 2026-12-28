@@ -1,4 +1,20 @@
 {
   "batch_notice": "Allowing this also covers further {action} writes to “{resource}” in this conversation for the next {minutes} minutes (at most {most}). They can be undone. Sending, paying, deleting and credentials are always asked one by one.",
-  "same_source_reply": "This turn's final reply is posted back to this same Feishu chat automatically, as you. If the answer is text, write it as your final reply and do not call larkx_send or larkx_send_dm to this conversation again; the recipient would get it twice and another phone approval would be needed. To send an image or file, call larkx_send/larkx_send_dm with only image or file (text left empty); do not include text in that call, and keep the text answer in your final reply. Use a send tool only for a different chat or person."
+  "same_source_reply": "This turn's final reply is posted back to this same Feishu chat automatically, as you. If the answer is text, write it as your final reply and do not call larkx_send or larkx_send_dm to this conversation again; the recipient would get it twice and another phone approval would be needed. To send an image or file, call larkx_send/larkx_send_dm with only image or file (text left empty); do not include text in that call, and keep the text answer in your final reply. Use a send tool only for a different chat or person.",
+  "media_invalid_path": "The file path is invalid; pass an absolute path with no control characters.",
+  "media_system_dir": "Files from system directories cannot be attached.",
+  "media_secret": "Credential or private files such as SSH keys, .env files, certificates and the hub's own data cannot be attached.",
+  "media_not_found": "There is no file at that path on the hub machine; check the path and try again.",
+  "media_symlink": "Symbolic links cannot be attached; pass the path to the file itself.",
+  "media_unreadable": "The file cannot be read on the hub machine.",
+  "media_not_regular": "Only regular files can be attached; directories, devices and pipes are not allowed.",
+  "media_empty": "The file is empty.",
+  "media_too_large": "The file is too large: images are limited to 10 MB and other files to 30 MB.",
+  "media_bad_image": "That is not a supported PNG, JPEG, GIF, WebP or BMP image; send it as a file instead.",
+  "media_relay_unavailable": "The extension's file staging area is unavailable; try again.",
+  "media_commitment_missing": "The confirmation is missing its file commitment; start a new send and approve the card again.",
+  "media_file_changed": "The file changed after confirmation; start a new send and approve the current file.",
+  "media_staged_missing": "The staged file is missing; start a new send and approve the card again.",
+  "media_staged_changed": "The staged file changed after confirmation; start a new send and approve again.",
+  "media_generic": "The file could not be attached; check the path and try again."
 }
