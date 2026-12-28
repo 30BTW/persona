@@ -20,7 +20,7 @@ import { AGENTS_PAGE_COUNTS_FEATURE, agentsChanged, refreshAgentPrefs, refreshAg
 import { onRuntimeAgentChanges, onRuntimeChanges, runtimeAgents, runtimeIdentity, runtimeRemoval, runtimeSessions, SESSIONS_LOOKUP_FEATURE, SESSIONS_PAGE_COUNTS_FEATURE, setRuntimePageCounts, supportsPagedAgents } from "./runtime-list";
 import { isHeldLevel } from "./attention-reads";
 import { sameValue } from "./stable-lines";
-import { carryGroupPreview, withRuntimeConversations, withSidebarCount } from "./conversation-groups";
+import { carryGroupPreview, withBackgroundSeen, withRuntimeConversations, withSidebarCount } from "./conversation-groups";
 import { SESSIONS_LIST_CHANGES_FEATURE, SESSIONS_LIST_FEATURE, type ListCounts } from "./session-list";
 import { requestHome, requestHomeMachine, SESSIONS_CROSS_MACHINE_HIERARCHY_FEATURE, SESSIONS_HIERARCHY_FEATURE } from "./child-sessions";
 import { SESSIONS_SIDE_FOLD_FEATURE, setSideFold } from "./side-fold";
@@ -3514,7 +3514,7 @@ export function applyBackgroundSeen(manager: string, update: (current?: BgSeen) 
   if (!next) return;
   if (cached && cached.background_seen !== next) assistantByManager.set(key, { ...cached, background_seen: next });
   if (!active || !a || a.background_seen === next) return;
-  const assistant = { ...a, background_seen: next };
+  const assistant = withBackgroundSeen(a, next);
   cacheAssistant(assistant.manager || cacheKey(), assistant);
   set({ assistant });
 }

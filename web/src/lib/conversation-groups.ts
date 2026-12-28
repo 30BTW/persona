@@ -114,6 +114,11 @@ export function withSidebarCount(profile: AssistantInfo, sidebar: AssistantInfo[
   return keepGroupSnapshot(profile, { ...profile, sidebar });
 }
 
+/** Background-seen timestamps do not affect conversation groups or groupable chats. */
+export function withBackgroundSeen(profile: AssistantInfo, background_seen: AssistantInfo["background_seen"]): AssistantInfo {
+  return keepGroupSnapshot(profile, { ...profile, background_seen });
+}
+
 export function withRuntimeConversations(profile: AssistantInfo, conversations: Session[]): AssistantInfo {
   const next = { ...profile, conversations };
   if (conversations.length === profile.conversations.length && conversations.every((row, index) => {

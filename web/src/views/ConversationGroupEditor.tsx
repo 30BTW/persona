@@ -4,13 +4,14 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
-import { GROUP_COLORS, nextGroupColor } from "../lib/conversation-groups";
+import { conversationGroups, GROUP_COLORS, nextGroupColor } from "../lib/conversation-groups";
 import { groupOf, moveGroupTo } from "../lib/conversation-group-actions";
-import { captureGroupWrite, groupWriteCurrent, scopeCurrent } from "../lib/conversation-groups-scope";
-import { moveToGroup, renameGroup, saveGroups, ungroup } from "../lib/conversation-groups-save";
+import { captureGroupWrite, groupProfileCurrent, scopeCurrent } from "../lib/conversation-groups-scope";
+import { moveToGroup, renameGroup, resolveGroupListAction, resolveMenuGroupAction, saveGroups, sayGroupHold, ungroup } from "../lib/conversation-groups-save";
 import type { GroupEditorSource } from "./use-sidebar-groups";
 import { hue } from "../lib/extension-ui-colors";
 import { composing } from "../lib/send-history";
+import { liveAssistantProfile } from "../lib/store";
 import type { ConversationGroup, ConversationGroupColor, Session } from "../lib/types";
 import { Button, cx, Dialog } from "../ui/atoms";
 import { Icon } from "../ui/icons";
@@ -31,6 +32,8 @@ const colorName = (c: ConversationGroupColor): string => ({
 export interface ConversationGroupEditorProps {
   mode: "new" | "edit";
   anchor: HTMLElement;
+  /** Resolves a live anchor element when the original row/capsule remounted during a sidebar reorder. */
+  resolveAnchor?: () => HTMLElement | null;
   /** Edit: the group being edited. */
   group?: ConversationGroup;
   groups: readonly ConversationGroup[];
@@ -54,6 +57,8 @@ export function ConversationGroupEditor(p: ConversationGroupEditorProps) {
   const [color, setColor] = useState<ConversationGroupColor>(p.group?.color ?? nextGroupColor(p.groups));
   const panel = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<MenuPlace | null>(null);
+  const lastRect = useRef<DOMRect | null>(null);
+  const { anchor, resolveAnchor, onClose } = p;
 
   const trimmed = name.trim();
   const tooLong = Array.from(trimmed).length > NAME_MAX;
@@ -80,18 +85,23 @@ export function ConversationGroupEditor(p: ConversationGroupEditorProps) {
   useLayoutEffect(() => {
     dismissRowHover(); // a row's hover card would cover the editor
     if (sheet) return;
+    const currentAnchor = () => (anchor.isConnected ? anchor : (resolveAnchor?.() ?? null));
     const measure = () => {
-      if (!p.anchor.isConnected) {
-        p.onClose();
+      const target = currentAnchor();
+      if (!target) {
+        if (!lastRect.current) onClose();
         return;
       }
-      setPlace(placeMenu(p.anchor.getBoundingClientRect(), panel.current?.offsetHeight ?? 200, {
+      const rect = target.getBoundingClientRect();
+      lastRect.current = rect;
+      setPlace(placeMenu(rect, panel.current?.offsetHeight ?? 200, {
         width: WIDTH, align: "left", side: "bottom", screenW: window.innerWidth, screenH: window.innerHeight, beside: true,
       }));
     };
     measure();
     const outside = (e: PointerEvent) => {
-      if (panel.current?.contains(e.target as Node) || p.anchor.contains(e.target as Node)) return;
+      const target = currentAnchor();
+      if (panel.current?.contains(e.target as Node) || target?.contains(e.target as Node)) return;
       finish(editing); // an edit keeps what was typed; a new group needs Enter or Create
     };
     window.addEventListener("resize", measure);
@@ -100,7 +110,7 @@ export function ConversationGroupEditor(p: ConversationGroupEditorProps) {
       window.removeEventListener("resize", measure);
       document.removeEventListener("pointerdown", outside);
     };
-  }, [sheet, p.anchor, finish, editing]);
+  }, [sheet, anchor, resolveAnchor, onClose, finish, editing]);
 
   const pick = (c: ConversationGroupColor) => {
     setColor(c);
@@ -212,31 +222,120 @@ export function ConversationGroupEditor(p: ConversationGroupEditorProps) {
 
 // Recolor and move leave an editor open. Only their own confirmed read may supply the next CAS / operation ID.
 // While a change is outstanding there is no successor yet; never reuse the first action for different input.
+// Background profile refreshes within the same login and assistant keep the editor and its draft open, and
+// rebind safely to the latest live profile and group list right before each write.
 export default function ScopedGroupEditor({ source, conversations, onClose }: {
   source: GroupEditorSource; conversations: readonly Session[]; onClose: () => void;
 }) {
-  const { chat, tag, anchor } = source;
+  const { chat, tag, anchor, state: renderState, read, sidebarRoot } = source;
   const [action, setAction] = useState(source.action);
   const [pending, setPending] = useState(false);
-  const index = action.expected.findIndex(g => g.tag === tag);
-  const available = scopeCurrent(action.scope) && (pending || groupWriteCurrent(action));
+
+  const liveProfile = liveAssistantProfile(action.scope.owner);
+  const liveGroups = groupProfileCurrent(liveProfile) ? conversationGroups(liveProfile) : action.expected;
+  const displayedGroups = pending ? action.expected : liveGroups;
+  const index = tag ? displayedGroups.findIndex(g => g.tag === tag) : -1;
+
+  const available = (() => {
+    if (!scopeCurrent(action.scope)) return false;
+    if (pending) return true;
+    if (!groupProfileCurrent(liveProfile)) return false;
+    if (chat) {
+      // Validate during render against the parent's current render state (never a ref updated in a parent layout effect).
+      const renderRead = renderState ? () => renderState : read;
+      if (!renderRead) return true;
+      const resolved = resolveMenuGroupAction(action, chat, renderRead);
+      if ("context" in resolved) return true;
+      // Keep the editor open while an unrelated save is in flight; submit-time resolution still checks holds.
+      return resolved.hold === "saving";
+    }
+    return index >= 0;
+  })();
+
   useLayoutEffect(() => { if (!available) onClose(); }, [available, onClose]);
+  const resolveAnchor = useCallback(() => {
+    if (anchor.isConnected) return anchor;
+    // Only re-locate sidebar rows/capsules for editors that opened inside a sidebar root;
+    // header-opened editors must never snap to a sidebar row.
+    if (!sidebarRoot?.isConnected) return null;
+    if (chat) {
+      const key = `j:${chat.session_id}`;
+      for (const el of sidebarRoot.querySelectorAll<HTMLElement>("[data-row-key]")) {
+        if (el.getAttribute("data-row-key") === key) return el;
+      }
+      return null;
+    }
+    if (tag) {
+      for (const el of sidebarRoot.querySelectorAll<HTMLElement>("[data-tag-group]")) {
+        if (el.getAttribute("data-tag-group") === tag) {
+          return el.querySelector<HTMLElement>("[data-arrange-group-head]") ?? el;
+        }
+      }
+    }
+    return null;
+  }, [anchor, sidebarRoot, chat, tag]);
+
   if (!available) return null;
-  const update = async (next: ConversationGroup[]) => {
+
+  const resolveEdit = () => {
+    const resolved = resolveGroupListAction(action, tag);
+    if ("hold" in resolved) {
+      sayGroupHold(resolved.hold);
+      return undefined;
+    }
+    return resolved.context;
+  };
+
+  const update = async (build: (groups: readonly ConversationGroup[]) => ConversationGroup[]) => {
+    const ctx = resolveEdit();
+    if (!ctx) {
+      onClose();
+      return;
+    }
+    const next = build(ctx.expected);
     setPending(true);
-    const confirmed = await saveGroups(action, next);
+    const confirmed = await saveGroups(ctx, next);
     const successor = confirmed && captureGroupWrite(confirmed, next, action.scope);
     if (successor) setAction(successor);
     else onClose();
     setPending(false);
   };
-  return <ConversationGroupEditor mode={chat ? "new" : "edit"} anchor={anchor} group={action.expected[index]} groups={action.expected}
+
+  return <ConversationGroupEditor mode={chat ? "new" : "edit"} anchor={anchor} resolveAnchor={resolveAnchor} group={displayedGroups[index]} groups={displayedGroups}
     conversations={conversations} chatId={chat?.session_id} pending={pending} onClose={onClose}
-    onCreate={(name, color) => { if (chat) void moveToGroup(action, chat, name, color); }}
-    onRename={to => { if (tag) void renameGroup(action, tag, to); }}
-    onColor={color => void update(action.expected.map(g => g.tag === tag ? { ...g, color } : g))}
-    onMove={by => { if (tag) void update(moveGroupTo(action.expected, tag, index + by)); }}
-    onUngroup={() => { if (tag) void ungroup(action, tag); }} />;
+    onCreate={(name, color) => {
+      if (!chat) return;
+      if (!read) {
+        void moveToGroup(action, chat, name, color);
+        return;
+      }
+      const resolved = resolveMenuGroupAction(action, chat, read);
+      if ("hold" in resolved) sayGroupHold(resolved.hold);
+      else void moveToGroup(resolved.context, resolved.chat, name, color);
+    }}
+    onRename={to => {
+      if (!tag) return;
+      const ctx = resolveEdit();
+      if (!ctx) return;
+      if (to !== tag && ctx.expected.some(g => g.tag === to)) {
+        sayGroupHold("changed");
+        return;
+      }
+      void renameGroup(ctx, tag, to);
+    }}
+    onColor={color => void update(groups => groups.map(g => g.tag === tag ? { ...g, color } : g))}
+    onMove={by => {
+      if (!tag) return;
+      void update(groups => {
+        const currentIndex = groups.findIndex(g => g.tag === tag);
+        return currentIndex < 0 ? [...groups] : moveGroupTo(groups, tag, currentIndex + by);
+      });
+    }}
+    onUngroup={() => {
+      if (!tag) return;
+      const ctx = resolveEdit();
+      if (ctx) void ungroup(ctx, tag);
+    }} />;
 }
 
 /** Tags in use that are not groups yet, sorted: a new group can be named after one with a click. */
