@@ -122,4 +122,55 @@ describe("cancelLark and pollLark fencing", () => {
     expect(larkState().join?.recordingId).toBe("rec-2");
     expect(larkState().join?.message).toBe("Rejoined");
   });
+
+  it("ignores stale pollLark responses and errors after a newer poll settled the join as joined or failed", async () => {
+    let resolveSlowPoll!: (v: unknown) => void;
+    let rejectSlowPoll!: (err: unknown) => void;
+
+    apiMock.mockResolvedValueOnce({ state: "waiting", recording_id: "rec-3", message: "Waiting" });
+    await joinLark({ meeting_no: "123456789" }, "Design Review");
+    expect(larkState().join?.phase).toBe("waiting");
+
+    // Earlier poll hangs while a subsequent poll sees the bot join.
+    apiMock.mockImplementationOnce(() => new Promise((res) => { resolveSlowPoll = res; }));
+    const slowPoll = pollLark();
+
+    apiMock.mockImplementationOnce(() => new Promise((_res, rej) => { rejectSlowPoll = rej; }));
+    const slowErrorPoll = pollLark();
+
+    apiMock.mockResolvedValueOnce({ state: "joined", recording_id: "rec-3" });
+    await pollLark();
+    expect(larkState().join?.phase).toBe("joined");
+    const joinedAt = larkState().join?.joinedAt;
+
+    // Late "waiting" response from the first poll must not revert "joined" back to "waiting".
+    resolveSlowPoll({ state: "waiting", recording_id: "rec-3", message: "Still waiting" });
+    await slowPoll;
+    expect(larkState().join?.phase).toBe("joined");
+    expect(larkState().join?.joinedAt).toBe(joinedAt);
+
+    // Late join_not_found error from an earlier poll must not clear the settled "joined" state.
+    rejectSlowPoll(new ApiError(404, "not found", { error: "not found", code: "join_not_found" }));
+    await slowErrorPoll;
+    expect(larkState().join?.phase).toBe("joined");
+
+    // Repeat for a join that settled as "failed".
+    resetLarkForTest();
+    let resolveStaleBeforeFail!: (v: unknown) => void;
+    apiMock.mockResolvedValueOnce({ state: "waiting", recording_id: "rec-4", message: "Waiting" });
+    await joinLark({ meeting_no: "123456789" }, "Retro");
+
+    apiMock.mockImplementationOnce(() => new Promise((res) => { resolveStaleBeforeFail = res; }));
+    const stalePoll = pollLark();
+
+    apiMock.mockResolvedValueOnce({ state: "failed", recording_id: "rec-4", message: "Meeting ended", retryable: false });
+    await pollLark();
+    expect(larkState().join?.phase).toBe("failed");
+    expect(larkState().join?.message).toBe("Meeting ended");
+
+    resolveStaleBeforeFail({ state: "waiting", recording_id: "rec-4", message: "Still waiting" });
+    await stalePoll;
+    expect(larkState().join?.phase).toBe("failed");
+    expect(larkState().join?.message).toBe("Meeting ended");
+  });
 });

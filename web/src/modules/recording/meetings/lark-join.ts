@@ -223,7 +223,8 @@ export async function pollLark(): Promise<void> {
   const cur = state.join;
   if (!cur || cur.phase !== "waiting" || !cur.recordingId || cur.cancelling) return;
   const mine = gen;
-  const stale = () => mine !== gen || state.join?.recordingId !== cur.recordingId || state.join?.cancelling === true;
+  const stale = () =>
+    mine !== gen || state.join?.phase !== "waiting" || state.join.recordingId !== cur.recordingId || state.join.cancelling === true;
   try {
     const answer = await api<LarkMeetingJoin>(`/meetings/lark/join/${encodeURIComponent(cur.recordingId)}`);
     if (!stale()) take(answer, Date.now());
