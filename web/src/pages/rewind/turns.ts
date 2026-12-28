@@ -50,8 +50,51 @@ export function rewindTurns(items: readonly Item[]): RewindTurn[] {
     if (seen) {
       // the blocks of one message: a picture before its words, a snapshot before the request
       if (!seen.preview && preview) Object.assign(seen, { preview, id: input && it.kind === "text" ? it.id : seen.id });
-      if (seen.source === "you" && kind !== "you") Object.assign(seen, { source: kind, text: "", item: inputOf(it, Boolean(injected), source?.kind) });
-      else if (seen.source === "you" && words) Object.assign(seen, { text: seen.text ? `${seen.text}\n${words}` : words, item: { ...seen.item, kind: "text", text: words, image_only: false } });
+      const hasImages = Boolean(seen.item.has_images || it.kind === "image");
+      const hasText = Boolean(it.kind === "text" && (words || it.text?.trim()));
+      const imageOnly = Boolean(seen.item.image_only) && !hasText;
+      const beforeCompact = Boolean(seen.item.before_compact || it.before_compact) || undefined;
+      const retiredSegment = Boolean(seen.item.retired_segment || it.retired_segment) || undefined;
+      if (seen.source === "you" && kind !== "you") {
+        Object.assign(seen, {
+          source: kind,
+          text: "",
+          item: {
+            ...inputOf(it, Boolean(injected), source?.kind),
+            id: seen.id,
+            has_images: hasImages,
+            image_only: imageOnly,
+            before_compact: beforeCompact,
+            retired_segment: retiredSegment,
+          },
+        });
+      } else if (seen.source === "you" && words) {
+        const nextText = seen.text ? `${seen.text}\n${words}` : words;
+        Object.assign(seen, {
+          text: nextText,
+          item: {
+            ...seen.item,
+            id: seen.id,
+            kind: "text",
+            text: nextText,
+            has_images: hasImages,
+            image_only: false,
+            before_compact: beforeCompact,
+            retired_segment: retiredSegment,
+          },
+        });
+      } else {
+        Object.assign(seen, {
+          item: {
+            ...seen.item,
+            id: seen.id,
+            has_images: hasImages,
+            image_only: imageOnly,
+            before_compact: beforeCompact,
+            retired_segment: retiredSegment,
+          },
+        });
+      }
       continue;
     }
     const turn: RewindTurn = {
@@ -65,7 +108,7 @@ export function rewindTurns(items: readonly Item[]): RewindTurn[] {
 
 function inputOf(it: Item, injected: boolean, sourceKind?: string): RewindEditItemInput {
   return {
-    id: it.id, role: it.role, kind: it.kind, text: it.text, image_only: it.kind === "image", wake: it.wake, from: it.from, injected,
+    id: it.id, role: it.role, kind: it.kind, text: it.text, has_images: it.kind === "image", image_only: it.kind === "image", wake: it.wake, from: it.from, injected,
     source_kind: sourceKind, before_compact: it.before_compact, retired_segment: it.retired_segment,
   };
 }
