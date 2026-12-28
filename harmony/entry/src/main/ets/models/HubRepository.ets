@@ -190,7 +190,10 @@ export class HubRepository {
     if (error instanceof HttpFailure) {
       if (error.status !== 409) return error;
       if (error.rawBody) {
-        const parsed = Wire.parse(error.rawBody);
+        // Go http.Error sends plain text. Enrich a JSON rejection when possible,
+        // but never replace the transport's status or certainty with a parse error.
+        let parsed: Record<string, Object>;
+        try { parsed = Wire.parse(error.rawBody); } catch (_) { return error; }
         const bodyMsg = Wire.text(parsed, 'user_message') || Wire.text(parsed, 'error') || Wire.text(parsed, 'message');
         if (!error.userMessage && bodyMsg) {
           return new HttpFailure(error.status, error.code, error.resultUnknown, error.resultPending, bodyMsg,

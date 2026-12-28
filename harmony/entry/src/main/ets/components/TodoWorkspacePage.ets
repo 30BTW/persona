@@ -40,7 +40,7 @@ import { ComposeListItemV2, ContentItemV2, LengthMetrics } from '@kit.ArkUI';
 import { ClientModel } from '../models/ClientModel';
 import { toastCenter } from '../models/ToastCenter';
 import { TodoWorkspace, TodoWorkspaceAgent, TodoWorkspaceGroup, TodoWorkspaceItem, TodoWorkspaceSection,
-  TodoWorkspaceSpace, TodoWorkspaceSpaceChoice, TodoCalendarBand, TodoCalendarDrop, type TodoBatchTargetRef, type TodoCalendarDue, type TodoDetachedOwner, todoCalendarDrop, todoDropDue, todoCalendarDays, todoDayKey, todoAgentStateLabel, todoMatchesDue, todoWorkspaceSource, TODO_DUE_FILTERS, TODO_LIST_ORDERS } from '../models/TodoWorkspace';
+  TodoWorkspaceSpace, TodoWorkspaceSpaceChoice, TodoCalendarBand, TodoCalendarDrop, type BatchDeleteResult, type TodoBatchTargetRef, type TodoCalendarDue, type TodoDeleteReceipt, type TodoDetachedOwner, todoCalendarDrop, todoDropDue, todoCalendarDays, todoDayKey, todoAgentStateLabel, todoMatchesDue, todoWorkspaceSource, TODO_DUE_FILTERS, TODO_LIST_ORDERS } from '../models/TodoWorkspace';
 import { BoundRow, reconcileBoundRows } from '../models/RowBinding';
 import { TODO_HUB_SECTIONS, todoHubLabel } from '../models/TodoHubView';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -93,8 +93,12 @@ import {
 import { shouldShowDerivedTodoLineage } from '../core/SidebarNavigation';
 
 interface TodoWindowFrame { left:number; top:number; width:number; height:number; }
-interface TodoRescheduleUndoEntry { id: string; manager: string; previous: TodoCalendarDue; }
-interface TodoReschedulePlanEntry { id: string; manager: string; target: BatchTodoDueTarget; }
+interface TodoDueChange {
+  readonly id: string;
+  readonly manager: string;
+  readonly previous: TodoCalendarDue;
+  readonly target: TodoCalendarDue;
+}
 
 @ObservedV2
 class BoundTodoSection {
@@ -186,10 +190,7 @@ export struct TodoWorkspacePage {
   private dueBoundaryTracked: string = '';
   private dueBoundaryTries: number = 0;
   @Local private dueUndatedTotal: number = 0;
-  private batchDeleteTimer: number = -1;
-  private batchDeletePendingItems: TodoWorkspaceItem[] = [];
   private batchDeleteToastId: number = 0;
-  private batchDeleteOwner: TodoDetachedOwner | undefined = undefined;
   private weekStart:number = 1;
   @Local private calendarPanOffset: number = 0;
   @Local private calendarPinchScale: number = 1;
@@ -292,45 +293,14 @@ export struct TodoWorkspacePage {
   }
 
   private cancelBatchDeleteTimer(releasePending: boolean, dismissToast: boolean = true): void {
-    if (this.batchDeleteTimer !== -1) {
-      clearTimeout(this.batchDeleteTimer);
-      this.batchDeleteTimer = -1;
-    }
-    if (dismissToast) {
-      this.dismissBatchDeleteToast();
-    }
-    this.batchDeleteOwner = undefined;
-    if (releasePending && this.batchDeletePendingItems.length > 0) {
-      this.workspace.releaseBatchDelete(this.batchDeletePendingItems);
-      this.batchDeletePendingItems = [];
-    }
+    if (dismissToast) this.dismissBatchDeleteToast();
+    if (releasePending) this.workspace.cancelPendingBatchDeletes();
   }
 
   private flushPendingBatchDeletesOnDisappear(): void {
-    if (this.batchDeleteTimer === -1 || !this.batchDeletePendingItems.length) {
-      this.cancelBatchDeleteTimer(true, true);
-      return;
-    }
-    clearTimeout(this.batchDeleteTimer);
-    this.batchDeleteTimer = -1;
-    const pending = this.batchDeletePendingItems.slice();
-    const owner = this.batchDeleteOwner;
-    this.batchDeletePendingItems = [];
-    this.batchDeleteOwner = undefined;
-    this.dismissBatchDeleteToast();
-    if (!owner || !TodoWorkspace.ownsDetachedOwner(owner)) {
-      this.workspace.releaseBatchDelete(pending);
-      return;
-    }
-    const refs: TodoBatchTargetRef[] = pending.map((todo: TodoWorkspaceItem): TodoBatchTargetRef => ({
-      id: todo.id,
-      manager: todo.manager || owner.managerId
-    }));
-    void TodoWorkspace.commitDetachedBatchDelete(owner, refs).then((result) => {
-      if (!result.aborted && TodoWorkspace.ownsDetachedOwner(owner)) {
-        this.reportBatchDeleteOutcome(result.deleted, result.failed, result.lastError, result.aborted);
-      }
-    });
+    // The toast and its original undo deadline survive a page teardown.
+    this.batchDeleteToastId = 0;
+    this.workspace.detachPendingBatchDeletes();
   }
 
   private reconcileDueBoundaryTimer(): void {
@@ -1504,22 +1474,25 @@ export struct TodoWorkspacePage {
   private async runTodoBatchDone(done: boolean): Promise<void> {
     const targets = this.selectedTodoItems().filter((todo: TodoWorkspaceItem) => this.completionShown(todo) !== done);
     if (!targets.length || this.batchBusy) return;
+    const owner = this.workspace.captureBatchOwner();
+    if (!owner || !this.ownsTodoOperation(owner)) return;
     this.batchBusy = true;
-    let updated = 0;
     try {
-      for (const todo of targets) {
-        const ok = await this.workspace.setDone(todo, done, true);
-        if (ok) updated++;
-      }
-      if (updated > 0) {
+      const outcome = await this.workspace.completeBatch(targets, done);
+      if (outcome.aborted || !this.ownsTodoOperation(owner)) return;
+      this.batchRescheduleOpen = false;
+      this.shiftHeld = false;
+      if (outcome.failedIds.length) {
+        Haptics.warning();
+        this.batchSelection = selectAllBatchItems(outcome.failedIds);
+        toastCenter.error(outcome.updated > 0 ? tr('todo_batch_rescheduled_partial_toast')
+          .replace('{done}', String(outcome.updated))
+          .replace('{total}', String(targets.length))
+          .replace('{failed}', String(outcome.failedIds.length)) : trError(outcome.lastError || 'failed'));
+      } else {
         Haptics.success();
-        toastCenter.success(formatCount(tr, 'batch_toast_todos_updated_one', 'batch_toast_todos_updated', updated));
+        toastCenter.success(formatCount(tr, 'batch_toast_todos_updated_one', 'batch_toast_todos_updated', outcome.updated));
         this.batchSelection = exitBatchSelection();
-        this.batchRescheduleOpen = false;
-        this.shiftHeld = false;
-        if (this.workspace.hasDueBuckets() && this.pageAvailable && this.visible) {
-          void this.workspace.refresh().catch(() => undefined);
-        }
       }
     } finally {
       this.batchBusy = false;
@@ -1527,9 +1500,12 @@ export struct TodoWorkspacePage {
   }
 
   private todoMatchesDueTarget(todo: TodoWorkspaceItem, target: BatchTodoDueTarget): boolean {
-    if (target.clear) return !todo.dueAt && !todo.dueDate;
-    if (target.at) return !!todo.dueAt && Date.parse(todo.dueAt) === Date.parse(target.at);
-    return !todo.dueAt && todo.dueDate === target.day;
+    const due: TodoCalendarDue = { at: target.at, day: target.day, clear: target.clear };
+    return this.workspace.matchesDue(todo, due);
+  }
+
+  private ownsTodoOperation(owner: TodoDetachedOwner): boolean {
+    return this.pageAvailable && this.model === owner.root && this.workspace.ownsBatchOwner(owner);
   }
 
   private async applyTodoBatchDueTargets(
@@ -1538,17 +1514,17 @@ export struct TodoWorkspacePage {
     isClear: boolean
   ): Promise<void> {
     if (!targets.length || this.batchBusy) return;
-    const generation = this.model.connectionGeneration();
-    const scope = this.model.scope();
-    const manager = this.workspace.ownerManagerId();
-    const planned: TodoReschedulePlanEntry[] = [];
+    const owner = this.workspace.captureBatchOwner();
+    if (!owner || this.model !== owner.root) return;
+    const planned: TodoDueChange[] = [];
     for (const todo of targets) {
       const target = resolveTarget(todo);
       if (!this.todoMatchesDueTarget(todo, target)) {
-        const planEntry: TodoReschedulePlanEntry = {
+        const planEntry: TodoDueChange = {
           id: todo.id,
-          manager: todo.manager || manager,
-          target
+          manager: todo.manager || owner.managerId,
+          previous: { at: todo.dueAt, day: todo.dueDate, clear: !todo.dueAt && !todo.dueDate },
+          target: { at: target.at, day: target.day, clear: target.clear }
         };
         planned.push(planEntry);
       }
@@ -1561,41 +1537,28 @@ export struct TodoWorkspacePage {
     }
 
     this.batchBusy = true;
-    const applied: TodoRescheduleUndoEntry[] = [];
+    const applied: TodoDueChange[] = [];
     const failedIds: string[] = [];
     let lastError = '';
     try {
       for (const entry of planned) {
-        if (!this.pageAvailable || !this.model.owns(generation, scope)) return;
+        if (!this.ownsTodoOperation(owner)) return;
         const live = this.workspace.findLiveItem(entry.id, entry.manager);
-        if (!live) {
+        if (!live || !this.workspace.matchesDue(live, entry.previous)) {
           failedIds.push(entry.id);
-          lastError = 'todo_gone';
+          lastError = live ? 'request_updated' : 'todo_gone';
           continue;
         }
-        const previous: TodoCalendarDue = {
-          at: live.dueAt,
-          day: live.dueDate,
-          clear: !live.dueAt && !live.dueDate
-        };
-        const ok = await this.workspace.reschedule(live, {
-          at: entry.target.at,
-          day: entry.target.day,
-          clear: entry.target.clear
-        });
-        if (!this.pageAvailable || !this.model.owns(generation, scope)) return;
+        const ok = await this.workspace.reschedule(live, entry.target);
+        if (!this.ownsTodoOperation(owner)) return;
         if (ok) {
-          applied.push({
-            id: entry.id,
-            manager: entry.manager,
-            previous
-          });
+          applied.push(entry);
         } else {
           failedIds.push(entry.id);
           if (this.workspace.error) lastError = this.workspace.error;
         }
       }
-      if (!this.pageAvailable || !this.model.owns(generation, scope)) return;
+      if (!this.ownsTodoOperation(owner)) return;
       this.batchRescheduleOpen = false;
       const summary = summarizeBatchExecution(applied.length, failedIds.length);
       if (summary.kind === 'all_succeeded') {
@@ -1605,7 +1568,7 @@ export struct TodoWorkspacePage {
           : formatCount(tr, 'batch_toast_todos_rescheduled_one', 'batch_toast_todos_rescheduled', summary.succeeded);
         const undoSnapshot = applied.slice();
         toastCenter.success(msg, tr('ks_undo'), () => {
-          void this.undoTodoBatchReschedule(undoSnapshot, generation, scope);
+          void this.undoTodoBatchReschedule(undoSnapshot, owner);
         });
         this.batchSelection = exitBatchSelection();
         this.shiftHeld = false;
@@ -1622,7 +1585,7 @@ export struct TodoWorkspacePage {
             .replace('{failed}', String(summary.failed)),
           tr('ks_undo'),
           () => {
-            void this.undoTodoBatchReschedule(undoSnapshot, generation, scope);
+            void this.undoTodoBatchReschedule(undoSnapshot, owner);
           }
         );
         this.batchSelection = selectAllBatchItems(failedIds);
@@ -1641,25 +1604,27 @@ export struct TodoWorkspacePage {
   }
 
   private async undoTodoBatchReschedule(
-    entries: readonly TodoRescheduleUndoEntry[],
-    generation: number,
-    scope: string
+    entries: readonly TodoDueChange[],
+    owner: TodoDetachedOwner
   ): Promise<void> {
-    if (!entries.length || this.batchBusy || !this.pageAvailable || !this.model.owns(generation, scope)) return;
+    if (!entries.length || this.batchBusy || !this.ownsTodoOperation(owner)) return;
     this.batchBusy = true;
     let restored = 0;
     try {
       for (const entry of entries) {
-        if (!this.pageAvailable || !this.model.owns(generation, scope)) break;
+        if (!this.ownsTodoOperation(owner)) break;
+        // A newer client may already have moved this item. reschedule() also checks
+        // the same live value against the server and again at request admission.
+        const live = this.workspace.findLiveItem(entry.id, entry.manager);
+        if (!live || !this.workspace.matchesDue(live, entry.target)) continue;
         const ok = await this.workspace.rescheduleById(entry.id, entry.manager, entry.previous, true);
         if (ok) restored++;
       }
-      if (restored > 0 && this.pageAvailable && this.model.owns(generation, scope) &&
-        this.workspace.hasDueBuckets() && this.visible) {
+      if (!this.ownsTodoOperation(owner)) return;
+      if (restored !== entries.length) toastCenter.error(tr(this.workspace.error || 'request_updated'));
+      if (restored > 0) {
         Haptics.selection();
-        void this.workspace.refresh().catch(() => undefined);
-      } else if (restored > 0) {
-        Haptics.selection();
+        if (this.workspace.hasDueBuckets() && this.visible) void this.workspace.refresh().catch(() => undefined);
       }
     } finally {
       this.batchBusy = false;
@@ -1750,93 +1715,69 @@ export struct TodoWorkspacePage {
 
   private stageTodoBatchDelete(targets: readonly TodoWorkspaceItem[], generation: number, scope: string): void {
     if (!targets.length || !this.pageAvailable || !this.model.owns(generation, scope)) return;
-    if (this.batchDeleteTimer !== -1 && this.batchDeletePendingItems.length > 0) {
-      const prior = this.batchDeletePendingItems.slice();
-      const priorOwner = this.batchDeleteOwner;
-      this.cancelBatchDeleteTimer(false, true);
-      if (priorOwner && TodoWorkspace.ownsDetachedOwner(priorOwner)) {
-        void this.executeCommittedBatchDelete(prior, priorOwner.rootGeneration, priorOwner.rootScope);
-      } else {
-        this.workspace.releaseBatchDelete(prior);
-      }
-    }
+    const batch = this.workspace.stageBatchDelete(targets, (result: BatchDeleteResult, liveUndo?: TodoDeleteReceipt): void => {
+      this.reportBatchDeleteOutcome(result, liveUndo);
+    });
+    if (!batch) return;
     this.batchSelection = exitBatchSelection();
     this.batchRescheduleOpen = false;
     this.shiftHeld = false;
-
-    const owner = this.workspace.captureBatchOwner();
-    if (!owner) return;
-    const batch = targets.slice();
-    this.batchDeletePendingItems = batch;
-    this.batchDeleteOwner = owner;
-    this.workspace.holdBatchDelete(batch);
     Haptics.warning();
+    const reverse = this.bindBatchDeleteUndo(batch);
     toastCenter.success(
-      formatCount(tr, 'todo_batch_deleted_toast_one', 'todo_batch_deleted_toast', batch.length),
+      formatCount(tr, 'todo_batch_deleted_toast_one', 'todo_batch_deleted_toast', batch.count),
       tr('ks_undo'),
-      () => {
-        if (this.batchDeletePendingItems === batch) {
-          this.cancelBatchDeleteTimer(true, false);
-        } else {
-          this.workspace.releaseBatchDelete(batch);
-        }
-        this.batchDeleteToastId = 0;
-        Haptics.selection();
-      }
+      reverse
     );
+    batch.onAllExpired((): void => {
+      toastCenter.dismissAction(reverse);
+    });
     this.batchDeleteToastId = toastCenter.current?.id || 0;
-    this.batchDeleteTimer = setTimeout(() => {
-      this.batchDeleteTimer = -1;
-      if (this.batchDeletePendingItems === batch) {
-        this.batchDeletePendingItems = [];
-        this.batchDeleteOwner = undefined;
-        this.batchDeleteToastId = 0;
-        if (this.pageAvailable && this.model.owns(generation, scope)) {
-          void this.executeCommittedBatchDelete(batch, generation, scope);
-        } else {
-          this.workspace.releaseBatchDelete(batch);
-        }
-      }
-    }, 5200);
   }
 
-  private reportBatchDeleteOutcome(deleted: number, failed: number, lastError: string, aborted: boolean): void {
-    const summary = summarizeBatchExecution(deleted, failed);
+  private bindBatchDeleteUndo(batch: TodoDeleteReceipt): () => void {
+    let clicked = false;
+    const reverse = (): void => {
+      if (clicked) return;
+      clicked = true;
+      const restored = batch.undo();
+      if (restored) Haptics.selection();
+      // FloatingToastOverlay dismisses the toast before invoking onAction, so
+      // toastCenter.current is undefined for the active button (or still reverse
+      // if called directly). Never overwrite a newer replacement toast.
+      const ownToast = !toastCenter.current || toastCenter.current.onAction === reverse;
+      if (restored < batch.count && ownToast) {
+        toastCenter.error(tr('request_updated'));
+      }
+    };
+    return reverse;
+  }
+
+  // This callback may run after navigation. Keep it independent of the page.
+  private reportBatchDeleteOutcome(result: BatchDeleteResult, liveUndo?: TodoDeleteReceipt): void {
+    const summary = summarizeBatchExecution(result.deleted, result.failed);
+    Haptics.warning();
+    let message: string;
     if (summary.kind === 'partial') {
-      Haptics.warning();
-      toastCenter.error(
-        tr('todo_batch_delete_partial_toast')
-          .replace('{done}', String(summary.succeeded))
-          .replace('{total}', String(summary.total))
-          .replace('{failed}', String(summary.failed))
-      );
-      if (this.pageAvailable && this.workspace.hasDueBuckets() && this.visible) {
-        void this.workspace.refresh().catch(() => undefined);
-      }
-    } else if (summary.kind === 'all_failed' && !aborted) {
-      Haptics.warning();
-      const detail = lastError ? trError(lastError) : '';
-      toastCenter.error(detail && detail !== tr('failed')
+      message = tr('todo_batch_delete_partial_toast')
+        .replace('{done}', String(summary.succeeded))
+        .replace('{total}', String(summary.total))
+        .replace('{failed}', String(summary.failed));
+    } else {
+      const detail = result.lastError ? trError(result.lastError) : '';
+      message = detail && detail !== tr('failed')
         ? detail
-        : formatCount(tr, 'todo_batch_delete_failed_toast_one', 'todo_batch_delete_failed_toast', summary.failed));
-    } else if (summary.kind === 'all_succeeded' && this.pageAvailable && this.workspace.hasDueBuckets() && this.visible) {
-      void this.workspace.refresh().catch(() => undefined);
+        : formatCount(tr, 'todo_batch_delete_failed_toast_one', 'todo_batch_delete_failed_toast', summary.failed);
     }
-  }
-
-  private async executeCommittedBatchDelete(
-    targets: readonly TodoWorkspaceItem[],
-    generation: number,
-    scope: string
-  ): Promise<void> {
-    if (!targets.length) return;
-    if (!this.pageAvailable || !this.model.owns(generation, scope)) {
-      this.workspace.releaseBatchDelete(targets);
-      return;
+    if (liveUndo && liveUndo.count > 0 && liveUndo.remainingMs > 0) {
+      const reverse = this.bindBatchDeleteUndo(liveUndo);
+      toastCenter.error(message, tr('ks_undo'), reverse);
+      liveUndo.onAllExpired((): void => {
+        toastCenter.dismissAction(reverse);
+      });
+    } else {
+      toastCenter.error(message);
     }
-    const result = await this.workspace.commitBatchDelete(targets);
-    if (!this.pageAvailable || !this.model.owns(generation, scope)) return;
-    this.reportBatchDeleteOutcome(result.deleted, result.failed, result.lastError, result.aborted);
   }
 
   private handleTodoBatchAction(actionId: string): void {
@@ -2868,13 +2809,10 @@ export struct TodoWorkspacePage {
   private async toggleCalendarListTodoDone(item: TodoWorkspaceItem): Promise<void> {
     const nextDone = !item.isDone() || !!item.startError;
     if (nextDone) Haptics.success(); else Haptics.tap();
-    const ok = await this.workspace.setDone(item, nextDone, true);
-    if (!ok) return;
+    const undo = await this.workspace.toggleDoneWithUndo(item, nextDone);
+    if (!undo) return;
     const msg = tr(nextDone ? 'todo_toggled_done_toast' : 'todo_toggled_open_toast').replace('{title}', item.title);
-    toastCenter.success(msg, tr('ks_undo'), () => {
-      const latest = this.workspace.items.find((row: TodoWorkspaceItem) => row.id === item.id && row.manager === item.manager) || item;
-      void this.workspace.setDone(latest, !nextDone, true);
-    });
+    toastCenter.success(msg, tr('ks_undo'), () => { void undo(); });
   }
 
   @Computed get calendarWeekDays():number[] {
@@ -4132,6 +4070,31 @@ export struct TodoWorkspacePage {
     }, 250);
   }
 
+  private async saveEditor(): Promise<void> {
+    await this.workspace.save();
+  }
+
+  @Monitor('workspace.editConflict')
+  editConflictChanged(): void {
+    const workspace = this.workspace;
+    const owner = workspace.captureBatchOwner();
+    if (!owner || !this.ownsTodoOperation(owner)) return;
+    const conflict = workspace.editConflict;
+    if (!conflict || !workspace.editorOpen) return;
+    const fields: string[] = [];
+    if (conflict.titleConflict) fields.push(tr('title') + '\n' + conflict.latest.title);
+    if (conflict.notesConflict) fields.push(tr('todo_notes') + '\n' + (conflict.latest.notes || tr('todo_detail_empty_notes')));
+    this.getUIContext().showAlertDialog({
+      title: tr('request_updated'), message: fields.join('\n\n'),
+      primaryButton: { value: tr('settings_conflict_reload'), action: () => {
+        if (this.workspace === workspace && this.ownsTodoOperation(owner)) workspace.resolveEditConflict(conflict, false);
+      } },
+      secondaryButton: { value: tr('settings_conflict_overwrite'), action: () => {
+        if (this.workspace === workspace && this.ownsTodoOperation(owner) && workspace.resolveEditConflict(conflict, true)) void this.saveEditor();
+      } }
+    });
+  }
+
   @Builder editor() {
     Column({ space: Tokens.page }) {
       if (!this.workspace.selected.id && Number.isFinite(this.workspace.selected.due))
@@ -4202,8 +4165,9 @@ export struct TodoWorkspacePage {
         .fontColor($r('app.color.persona_danger')).width('100%')
       Row({ space: Tokens.gap }) {
         Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('save')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('save', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('save')).bindTips(tr('save'))
-          .enabled(!this.workspace.saving && !this.workspace.targetGone && !!this.workspace.titleDraft.trim())
-          .onClick(() => { Haptics.impactMedium(); this.workspace.save().catch(() => undefined); }).id('todos.save')
+          .enabled(this.workspace.draftReady && !this.workspace.checkingEdit && !this.workspace.saving &&
+            !this.workspace.targetGone && !!this.workspace.titleDraft.trim())
+          .onClick(() => { Haptics.impactMedium(); void this.saveEditor(); }).id('todos.save')
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding(Tokens.page).width('100%')
   }
@@ -4321,7 +4285,11 @@ export struct TodoWorkspacePage {
         else if (this.list) Column() { this.listContent() }.layoutWeight(1).width('100%')
         else Column() { this.detailContent() }.layoutWeight(1).width('100%')
       }.width('100%').height('100%')
-        .bindSheet($$this.workspace.editorOpen, this.editor(), { title: { title: tr(this.workspace.selected.id ? 'edit' : 'create') }, height: SheetSize.LARGE, showClose: true })
+        .bindSheet($$this.workspace.editorOpen, this.editor(), {
+          title: { title: tr(this.workspace.selected.id ? 'edit' : 'create') },
+          height: SheetSize.LARGE, showClose: true,
+          onDisappear: () => { if (!this.workspace.editorOpen) this.workspace.closeEditor(); }
+        })
 
       Column().width(0).height(0)
         .bindSheet($$this.dayCardOpen, this.dayCardSheet(), {
