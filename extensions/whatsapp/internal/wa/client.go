@@ -105,16 +105,8 @@ func (w *waClient) Connect(ctx context.Context, quietPresence bool, cb BackendCa
 	if err := px.ApplyToClient(cli); err != nil {
 		return err
 	}
-
-	w.mu.Lock()
-	prevCli, prevHID := w.cli, w.handlerID
-	w.cli = cli
-	w.proxy = px
-	w.connected = false
-	w.mu.Unlock()
-	if prevCli != nil && prevCli != cli {
-		prevCli.RemoveEventHandler(prevHID)
-		prevCli.Disconnect()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	doneCh := make(chan error, 1)
@@ -128,19 +120,30 @@ func (w *waClient) Connect(ctx context.Context, quietPresence bool, cb BackendCa
 	hid := cli.AddEventHandler(func(rawEvt any) {
 		w.handleEvent(ctx, cli, quietPresence, cb, rawEvt, finish)
 	})
-	w.mu.Lock()
-	w.handlerID = hid
-	w.mu.Unlock()
+	prevCli, prevHID := w.installClient(cli, hid, px)
+	if prevCli != nil && prevCli != cli {
+		prevCli.RemoveEventHandler(prevHID)
+		prevCli.Disconnect()
+	}
 
-	if err := cli.Connect(); err != nil {
+	if !w.isCurrent(cli) {
 		cli.RemoveEventHandler(hid)
-		w.mu.Lock()
-		if w.cli == cli {
-			w.cli = nil
-			w.connected = false
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		w.mu.Unlock()
+		return errNotConnected
+	}
+	if err := cli.Connect(); err != nil {
+		w.disconnectClient(cli, hid)
 		return err
+	}
+	if !w.isCurrent(cli) {
+		cli.RemoveEventHandler(hid)
+		cli.Disconnect()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return errNotConnected
 	}
 
 	select {
@@ -153,6 +156,26 @@ func (w *waClient) Connect(ctx context.Context, quietPresence bool, cb BackendCa
 	}
 }
 
+func (w *waClient) installClient(cli *whatsmeow.Client, hid uint32, px ProxyConfig) (*whatsmeow.Client, uint32) {
+	w.mu.Lock()
+	prevCli, prevHID := w.cli, w.handlerID
+	w.cli = cli
+	w.handlerID = hid
+	w.proxy = px
+	w.connected = false
+	w.mu.Unlock()
+	return prevCli, prevHID
+}
+
+func (w *waClient) isCurrent(cli *whatsmeow.Client) bool {
+	if cli == nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.cli == cli
+}
+
 func (w *waClient) disconnectClient(cli *whatsmeow.Client, hid uint32) {
 	if cli == nil {
 		return
@@ -162,6 +185,7 @@ func (w *waClient) disconnectClient(cli *whatsmeow.Client, hid uint32) {
 	w.mu.Lock()
 	if w.cli == cli {
 		w.cli = nil
+		w.handlerID = 0
 		w.connected = false
 	}
 	w.mu.Unlock()
@@ -171,6 +195,7 @@ func (w *waClient) Disconnect() {
 	w.mu.Lock()
 	cli, hid := w.cli, w.handlerID
 	w.cli = nil
+	w.handlerID = 0
 	w.connected = false
 	w.mu.Unlock()
 	if cli != nil {
@@ -183,7 +208,7 @@ func (w *waClient) handleEvent(ctx context.Context, cli *whatsmeow.Client, quiet
 	switch evt := rawEvt.(type) {
 	case *events.Connected:
 		w.mu.Lock()
-		isCurrent := w.cli == cli
+		isCurrent := cli != nil && w.cli == cli
 		if isCurrent {
 			w.connected = true
 		}
@@ -213,10 +238,14 @@ func (w *waClient) handleEvent(ctx context.Context, cli *whatsmeow.Client, quiet
 
 	case *events.Disconnected:
 		w.mu.Lock()
-		if w.cli == cli {
+		isCurrent := cli != nil && w.cli == cli
+		if isCurrent {
 			w.connected = false
 		}
 		w.mu.Unlock()
+		if !isCurrent {
+			return
+		}
 		if cb.OnDisconnected != nil {
 			cb.OnDisconnected(errors.New("disconnected from WhatsApp"))
 		}
@@ -228,10 +257,15 @@ func (w *waClient) handleEvent(ctx context.Context, cli *whatsmeow.Client, quiet
 
 	case *events.StreamReplaced:
 		w.mu.Lock()
-		if w.cli == cli {
+		isCurrent := cli != nil && w.cli == cli
+		if isCurrent {
 			w.connected = false
 		}
 		w.mu.Unlock()
+		if !isCurrent {
+			finish(errors.New("stale WhatsApp client stream replaced"))
+			return
+		}
 		if cb.OnStreamReplaced != nil {
 			cb.OnStreamReplaced()
 		}
@@ -239,7 +273,7 @@ func (w *waClient) handleEvent(ctx context.Context, cli *whatsmeow.Client, quiet
 
 	case *events.LoggedOut:
 		w.mu.Lock()
-		isCurrent := w.cli == cli
+		isCurrent := cli != nil && w.cli == cli
 		if isCurrent {
 			w.connected = false
 		}
@@ -260,92 +294,98 @@ func (w *waClient) handleEvent(ctx context.Context, cli *whatsmeow.Client, quiet
 		}
 		finish(errors.New(reason))
 
-	case *events.Message:
-		w.processMessageEvent(cli, evt, true, cb)
-
-	case *events.HistorySync:
-		w.processHistorySync(ctx, cli, evt, cb)
-
-	case *events.Receipt:
-		if evt.Type == types.ReceiptTypeRead || evt.Type == types.ReceiptTypeReadSelf {
-			if evt.IsFromMe || evt.Type == types.ReceiptTypeReadSelf {
-				chatJID := w.canonicalize(cli, evt.Chat, cb)
-				if chatJID != "" && cb.OnChatRead != nil {
-					cb.OnChatRead(chatJID, true)
-				}
-			}
+	default:
+		if !w.isCurrent(cli) {
+			return
 		}
+		switch evt := rawEvt.(type) {
+		case *events.Message:
+			w.processMessageEvent(cli, evt, true, cb)
 
-	case *events.MarkChatAsRead:
-		if evt.Action != nil {
-			chatJID := w.canonicalize(cli, evt.JID, cb)
-			if chatJID != "" && cb.OnChatRead != nil {
-				cb.OnChatRead(chatJID, evt.Action.GetRead())
-			}
-		}
+		case *events.HistorySync:
+			w.processHistorySync(ctx, cli, evt, cb)
 
-	case *events.Mute:
-		if evt.Action != nil {
-			chatJID := w.canonicalize(cli, evt.JID, cb)
-			if chatJID != "" && cb.OnChatMute != nil {
-				var until int64
-				if evt.Action.GetMuted() {
-					until = evt.Action.GetMuteEndTimestamp()
-					if until == 0 {
-						until = -1
-					} else if until > 1e12 {
-						until /= 1000
+		case *events.Receipt:
+			if evt.Type == types.ReceiptTypeRead || evt.Type == types.ReceiptTypeReadSelf {
+				if evt.IsFromMe || evt.Type == types.ReceiptTypeReadSelf {
+					chatJID := w.canonicalize(cli, evt.Chat, cb)
+					if chatJID != "" && cb.OnChatRead != nil {
+						cb.OnChatRead(chatJID, true)
 					}
 				}
-				cb.OnChatMute(chatJID, until)
 			}
-		}
 
-	case *events.Archive:
-		if evt.Action != nil {
-			chatJID := w.canonicalize(cli, evt.JID, cb)
-			if chatJID != "" && cb.OnChatArchive != nil {
-				cb.OnChatArchive(chatJID, evt.Action.GetArchived())
-			}
-		}
-
-	case *events.Contact:
-		if evt.Action != nil && cb.OnContact != nil {
-			jid := w.canonicalize(cli, evt.JID, cb)
-			cb.OnContact(Contact{
-				JID:       jid,
-				Phone:     PhoneFromJID(jid),
-				FullName:  evt.Action.GetFullName(),
-				FirstName: evt.Action.GetFirstName(),
-			})
-		}
-
-	case *events.PushName:
-		if cb.OnContact != nil {
-			for _, pair := range appendLIDPair(nil, evt.JID, evt.JIDAlt) {
-				if cb.OnLIDMapping != nil {
-					cb.OnLIDMapping(pair)
+		case *events.MarkChatAsRead:
+			if evt.Action != nil {
+				chatJID := w.canonicalize(cli, evt.JID, cb)
+				if chatJID != "" && cb.OnChatRead != nil {
+					cb.OnChatRead(chatJID, evt.Action.GetRead())
 				}
 			}
-			jid := w.canonicalize(cli, evt.JID, cb)
-			if IsLID(jid) && !evt.JIDAlt.IsEmpty() {
-				jid = w.canonicalize(cli, evt.JIDAlt, cb)
+
+		case *events.Mute:
+			if evt.Action != nil {
+				chatJID := w.canonicalize(cli, evt.JID, cb)
+				if chatJID != "" && cb.OnChatMute != nil {
+					var until int64
+					if evt.Action.GetMuted() {
+						until = evt.Action.GetMuteEndTimestamp()
+						if until == 0 {
+							until = -1
+						} else if until > 1e12 {
+							until /= 1000
+						}
+					}
+					cb.OnChatMute(chatJID, until)
+				}
 			}
-			cb.OnContact(Contact{
-				JID:      jid,
-				Phone:    PhoneFromJID(jid),
-				PushName: evt.NewPushName,
-			})
-		}
 
-	case *events.GroupInfo:
-		if cb.OnGroup != nil && evt.Name != nil && evt.Name.Name != "" {
-			cb.OnGroup(CanonicalJIDFromTypes(evt.JID), evt.Name.Name, 0)
-		}
+		case *events.Archive:
+			if evt.Action != nil {
+				chatJID := w.canonicalize(cli, evt.JID, cb)
+				if chatJID != "" && cb.OnChatArchive != nil {
+					cb.OnChatArchive(chatJID, evt.Action.GetArchived())
+				}
+			}
 
-	case *events.JoinedGroup:
-		if cb.OnGroup != nil {
-			cb.OnGroup(CanonicalJIDFromTypes(evt.JID), evt.Name, len(evt.Participants))
+		case *events.Contact:
+			if evt.Action != nil && cb.OnContact != nil {
+				jid := w.canonicalize(cli, evt.JID, cb)
+				cb.OnContact(Contact{
+					JID:       jid,
+					Phone:     PhoneFromJID(jid),
+					FullName:  evt.Action.GetFullName(),
+					FirstName: evt.Action.GetFirstName(),
+				})
+			}
+
+		case *events.PushName:
+			if cb.OnContact != nil {
+				for _, pair := range appendLIDPair(nil, evt.JID, evt.JIDAlt) {
+					if cb.OnLIDMapping != nil {
+						cb.OnLIDMapping(pair)
+					}
+				}
+				jid := w.canonicalize(cli, evt.JID, cb)
+				if IsLID(jid) && !evt.JIDAlt.IsEmpty() {
+					jid = w.canonicalize(cli, evt.JIDAlt, cb)
+				}
+				cb.OnContact(Contact{
+					JID:      jid,
+					Phone:    PhoneFromJID(jid),
+					PushName: evt.NewPushName,
+				})
+			}
+
+		case *events.GroupInfo:
+			if cb.OnGroup != nil && evt.Name != nil && evt.Name.Name != "" {
+				cb.OnGroup(CanonicalJIDFromTypes(evt.JID), evt.Name.Name, 0)
+			}
+
+		case *events.JoinedGroup:
+			if cb.OnGroup != nil {
+				cb.OnGroup(CanonicalJIDFromTypes(evt.JID), evt.Name, len(evt.Participants))
+			}
 		}
 	}
 }
