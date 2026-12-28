@@ -256,8 +256,14 @@ func (a *runtimeApp) sendArtifact(ctx context.Context, m roomMeeting, shared []m
 	slices.SortStableFunc(shared, func(x, y materialalgo.RoomArtifact) int { return cmp.Compare(tries(x), tries(y)) })
 	s := shared[0]
 	var images []sessionport.Image
-	if mime, data, err := a.artifactImage(ctx, m.id, s.Artifact); err == nil && len(data) > 0 {
-		images = []sessionport.Image{{Mime: mime, Data: base64.StdEncoding.EncodeToString(data)}}
+	if s.Artifact.HasImage {
+		mime, data, err := a.artifactImage(ctx, m.id, s.Artifact)
+		if err != nil {
+			return m.now.Add(roomRetryEvery), a.rooms == nil || a.rooms.SendFailed(msgID(s)) < roomSendTries
+		}
+		if len(data) > 0 {
+			images = []sessionport.Image{{Mime: mime, Data: base64.StdEncoding.EncodeToString(data)}}
+		}
 	}
 	text := meetingprompts.RenderArtifact(meetingprompts.Artifact{Lang: a.owner.get().Language, N: s.N, Kind: string(s.Kind), Source: string(s.Source),
 		At: livealgo.MeetingClock(s.At), Sharer: oneLineText(s.Sharer), Title: oneLineText(s.Title), URL: strings.TrimSpace(s.URL),

@@ -503,3 +503,54 @@ func TestARoleThatCannotGoHoldsNothingUp(t *testing.T) {
 		t.Errorf("sent %q, want the batch after %d tries of the role", idsOf(sent), roomSendTries)
 	}
 }
+
+// A shared image artifact whose asset read fails transiently is retried rather than forwarded without its image,
+// and after roomSendTries failed attempts it yields to other documents and transcript batches.
+func TestSharedImageArtifactRetriesOnTransientAssetReadError(t *testing.T) {
+	x := newRoomTest(t, "listener")
+	x.ready()
+	var raw bytes.Buffer
+	if err := jpeg.Encode(&raw, image.NewGray(image.Rect(0, 0, 4, 4)), nil); err != nil {
+		t.Fatal(err)
+	}
+	send(t, x.app.capture.Handler(), http.MethodPut, "/capture/recordings/"+botMeeting+"/artifacts", map[string]any{
+		"id": "img-1", "kind": "image", "source": "chat", "at": 3,
+		"title": "Whiteboard", "mime": "image/jpeg", "image_data": raw.Bytes(),
+	})
+	x.share("d2", "Follow-up doc")
+	x.say(1)
+
+	x.host.captureHost.mu.Lock()
+	x.host.broken = "/get-asset"
+	x.host.captureHost.mu.Unlock()
+
+	for range 12 {
+		x.wait(time.Minute)
+		x.host.turnEnds()
+	}
+	imgID := "artifact-" + botMeeting + "-1-v1"
+	for _, c := range x.told("artifact-") {
+		if c.id == imgID {
+			t.Fatalf("image artifact was forwarded during asset read failure (images=%d): %+v", c.images, c)
+		}
+	}
+	if got := x.told("artifact-" + botMeeting + "-2-v1"); len(got) != 1 {
+		t.Fatalf("healthy doc blocked by failing image artifact: %q", idsOf(x.told("artifact-")))
+	}
+	if got := x.told("feed-"); len(got) != 1 {
+		t.Fatalf("transcript batch blocked by failing image artifact: %q", idsOf(got))
+	}
+
+	x.host.captureHost.mu.Lock()
+	x.host.broken = ""
+	x.host.captureHost.mu.Unlock()
+
+	for range 4 {
+		x.wait(time.Minute)
+		x.host.turnEnds()
+	}
+	got := x.told(imgID)
+	if len(got) != 1 || got[0].images != 1 {
+		t.Fatalf("after asset recovery: %+v, want single delivery with 1 image", got)
+	}
+}
