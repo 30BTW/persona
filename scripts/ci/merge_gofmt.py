@@ -8,6 +8,7 @@ seconds. Each file gofmt would change, or cannot parse, gets a line and the exit
 passes without gofmt; one that does needs gofmt on PATH (it comes with Go, as merge_wire_types.py needs).
 """
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -21,12 +22,24 @@ def git(root, *args):
 
 # The trees CI's Go formatting step reads (scripts/ci/server.sh: gofmt.py server sdk/go), testdata included.
 ROOTS = (b"server/", b"sdk/go/")
+REGULAR_MODES = (b"100644", b"100755")
 
 
 def changed_go_files(root, base, head):
-    """The .go files under ROOTS the PR adds or modifies (renames count as added), as paths."""
-    out = git(root, "diff", "--no-renames", "--diff-filter=AM", "--name-only", "-z", base + "..." + head)
-    return sorted(p.decode() for p in out.split(b"\0") if p.endswith(b".go") and p.startswith(ROOTS))
+    """The regular .go files under ROOTS the PR adds, modifies, or type-changes to a regular file, as paths."""
+    out = git(root, "diff", "--raw", "--no-renames", "--diff-filter=AMT", "-z", base + "..." + head, "--")
+    tokens = out.split(b"\0")
+    files = []
+    index = 0
+    while index + 1 < len(tokens):
+        header, path = tokens[index], tokens[index + 1]
+        index += 2
+        if not header or not path:
+            continue
+        fields = header.lstrip(b":").split(b" ")
+        if len(fields) >= 2 and fields[1] in REGULAR_MODES and path.endswith(b".go") and path.startswith(ROOTS):
+            files.append(os.fsdecode(path))
+    return sorted(files)
 
 
 def check(root, base, head, out=print):
@@ -47,9 +60,13 @@ def check(root, base, head, out=print):
             path.write_bytes(git(root, "show", head + ":" + name))
         for offset in range(0, len(files), 100):
             batch = files[offset:offset + 100]
-            result = subprocess.run([gofmt, "-l", *batch], cwd=temp, capture_output=True, encoding="utf-8", timeout=60)
-            lines += ["merge gofmt: needs formatting (run gofmt -w): " + n for n in result.stdout.splitlines()]
-            lines += ["merge gofmt: " + e for e in result.stderr.splitlines()]
+            result = subprocess.run([gofmt, "-l", "--", *batch], cwd=temp, capture_output=True, encoding="utf-8",
+                                    errors="replace", timeout=60)
+            batch_lines = ["merge gofmt: needs formatting (run gofmt -w): " + n for n in result.stdout.splitlines() if n]
+            batch_lines += ["merge gofmt: " + e for e in result.stderr.splitlines() if e]
+            if result.returncode != 0 and not batch_lines:
+                batch_lines.append("merge gofmt: gofmt exited with status %d" % result.returncode)
+            lines += batch_lines
     if not lines:
         out("merge gofmt: %d changed Go file(s) formatted" % len(files))
     return lines
