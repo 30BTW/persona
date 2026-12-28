@@ -627,6 +627,78 @@ class RepairIntegrationTests(unittest.TestCase):
         self.assertTrue((self.repo / "file.txt").exists())
         self.assertEqual(self.git("show", "-s", "--format=%P", updated).split(), [head, self.main])
 
+    def _install_poison_hooks_and_gpg(self, hook_names):
+        marker = self.root / "hook-executed.log"
+        # Put post-checkout on main too so base-worktree checkout resolves a real relative hook.
+        if "post-checkout" in hook_names:
+            self.git("checkout", "-q", "main")
+            main_hooks = self.repo / "scripts" / "hooks"
+            main_hooks.mkdir(parents=True, exist_ok=True)
+            hook = main_hooks / "post-checkout"
+            hook.write_text(f"#!/bin/sh\necho post-checkout >> {marker}\nexit 1\n", encoding="utf-8")
+            hook.chmod(0o755)
+            self.git("add", "scripts/hooks/post-checkout")
+            self.git("commit", "-qm", "add main post-checkout hook")
+            self.git("push", "-q", "origin", "main")
+            self.main = self.git("rev-parse", "HEAD")
+            self.pr["baseRefOid"] = self.main
+            self.git("checkout", "-q", "fix/example")
+        hooks_dir = self.repo / "scripts" / "hooks"
+        hooks_dir.mkdir(parents=True, exist_ok=True)
+        for name in hook_names:
+            if name == "post-checkout":
+                continue
+            hook = hooks_dir / name
+            hook.write_text(f"#!/bin/sh\necho {name} >> {marker}\nexit 1\n", encoding="utf-8")
+            hook.chmod(0o755)
+        self.git("add", "scripts/hooks")
+        self.git("commit", "-qm", "add repo hooks")
+        self.git("push", "-q", "origin", "fix/example")
+        self.head = self.git("rev-parse", "HEAD")
+        self.pr["headRefOid"] = self.head
+        self.git("config", "core.hooksPath", "scripts/hooks")
+        self.git("config", "commit.gpgSign", "true")
+        self.git("config", "merge.verifySignatures", "true")
+        self.git("config", "gpg.program", str(self.root / "missing-gpg"))
+        return marker
+
+    def test_base_update_push_and_main_comparison_never_run_repo_hooks_or_gpg_sign(self):
+        marker = self._install_poison_hooks_and_gpg(("post-checkout", "pre-merge-commit", "post-merge", "pre-push"))
+        updated = pr_watch_repair.update_branch_with_main("example/one", self.pr, str(self.repo), self.main)
+        self.assertTrue(updated)
+        pr_watch_repair.push_updated_head("example/one", self.pr, str(self.repo), updated)
+        comparison = pr_watch_repair.main_failure_comparison(
+            "example/one", dict(self.pr, headRefOid=updated), str(self.repo),
+            "AssertionError: boom\n",
+            command=[sys.executable, "-c", "import sys; print('AssertionError: boom'); sys.exit(1)"],
+        )
+        self.assertTrue(comparison["reproduced"])
+        self.assertFalse(marker.exists(), marker.read_text() if marker.exists() else "")
+
+    def test_commit_and_push_repair_never_runs_repo_hooks_or_gpg_sign(self):
+        marker = self._install_poison_hooks_and_gpg(("pre-commit", "commit-msg", "post-commit", "pre-push"))
+        (self.repo / "repair.txt").write_text("repair\n", encoding="utf-8")
+        self.git("add", "repair.txt")
+        original_checked = pr_watch_repair.checked
+
+        def checked_skip_privacy(argv, **kwargs):
+            if argv[:2] == ["python3", "-I"] and argv[2].endswith("privacy_check.py"):
+                return ""
+            return original_checked(argv, **kwargs)
+
+        with patch.object(pr_watch_repair, "verify", return_value=[]), \
+                patch.object(pr_watch_repair, "privacy_scanner_environment", return_value={}), \
+                patch.object(pr_watch_repair, "pr_snapshot", return_value=self.pr), \
+                patch.object(pr_watch_repair, "checked", side_effect=checked_skip_privacy):
+            number, results = pr_watch_repair.commit_and_push_repair(
+                "example/one", self.pr, str(self.repo), self.main, "failure",
+                {"profile": "commands", "commands": [["true"]]},
+            )
+        self.assertEqual((number, results), (7, []))
+        self.assertFalse(marker.exists(), marker.read_text() if marker.exists() else "")
+        self.assertEqual(self.git("ls-remote", "origin", "refs/heads/fix/example").split()[0],
+                         self.git("rev-parse", "HEAD"))
+
 
 if __name__ == "__main__":
     unittest.main()
