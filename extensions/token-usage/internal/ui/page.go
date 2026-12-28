@@ -444,7 +444,7 @@ func trendChart(r usage.Range, tr *texts) wire.Component {
 			if from == "" {
 				from = d.Date
 			}
-			sum += d.Total()
+			sum = satAddInt64(sum, d.Total())
 			if (i+1)%7 == 0 {
 				flush(d.Date)
 			}
@@ -469,14 +469,14 @@ func ranking(title, dim string, shares []usage.Share, tr *texts) wire.Section {
 	}
 	var total int64
 	for _, s := range shares {
-		total += s.Total()
+		total = satAddInt64(total, s.Total())
 	}
 	shown := shares
 	var rest int64
 	if len(shares) > topN {
 		shown = shares[:topN]
 		for _, s := range shares[topN:] {
-			rest += s.Total()
+			rest = satAddInt64(rest, s.Total())
 		}
 	}
 	rows := make([]wire.Component, 0, len(shown)+1)
@@ -599,11 +599,11 @@ func csvRows(st *store.State, ps pageState, now time.Time, loc *time.Location, t
 				s = &store.Bucket{}
 				sums[k] = s
 			}
-			s.Input += b.Input
-			s.CacheWrite += b.CacheWrite
-			s.CacheRead += b.CacheRead
-			s.Output += b.Output
-			s.Requests += b.Requests
+			s.Input = satAddInt64(s.Input, b.Input)
+			s.CacheWrite = satAddInt64(s.CacheWrite, b.CacheWrite)
+			s.CacheRead = satAddInt64(s.CacheRead, b.CacheRead)
+			s.Output = satAddInt64(s.Output, b.Output)
+			s.Requests = satAddInt(s.Requests, b.Requests)
 		}
 	}
 	keys := make([]key, 0, len(sums))
@@ -778,7 +778,9 @@ func gateways(ga hub.GatewayAccounts, tr *texts) wire.Section {
 		window := "—"
 		if len(ac.Windows) > 0 && ac.Windows[0].UsedRatio != nil {
 			if r := *ac.Windows[0].UsedRatio; !math.IsNaN(r) && !math.IsInf(r, 0) {
-				window = fmt.Sprintf("%.0f%%", r*100)
+				if pct := r * 100; !math.IsInf(pct, 0) {
+					window = fmt.Sprintf("%.0f%%", pct)
+				}
 			}
 		}
 		rows = append(rows, []string{clipRunes(ac.Provider, 120), clipRunes(ac.Name, 120), clipRunes(ac.Status, 120), window})

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -306,7 +307,7 @@ func (c *Client) usage(ctx context.Context, id, rng string, model *string, launc
 	if err != nil {
 		return out.Usage, err
 	}
-	if out.Usage.Step < 0 || out.Usage.Step > maxStepSeconds {
+	if out.Usage.Step <= 0 || out.Usage.Step > maxStepSeconds {
 		return Series{}, &Error{
 			Kind:    ErrKindBadAnswer,
 			Status:  http.StatusOK,
@@ -318,12 +319,22 @@ func (c *Client) usage(ctx context.Context, id, rng string, model *string, launc
 	if minutes < 1 {
 		minutes = 1
 	}
+	maxOffset := int64(minutes-1) * 60
 	nonGap := 0
 	for i := range out.Usage.Points {
 		out.Usage.Points[i].Step = out.Usage.Step
-		if !out.Usage.Points[i].Gap {
-			nonGap++
+		if out.Usage.Points[i].Gap {
+			continue
 		}
+		if out.Usage.Points[i].T > math.MaxInt64-maxOffset {
+			return Series{}, &Error{
+				Kind:    ErrKindBadAnswer,
+				Status:  http.StatusOK,
+				Message: msgBadAnswer,
+				Detail:  fmt.Sprintf("invalid series point timestamp %d", out.Usage.Points[i].T),
+			}
+		}
+		nonGap++
 	}
 	if int64(nonGap) > int64(maxSeriesBuckets)/int64(minutes) {
 		return Series{}, &Error{
@@ -501,6 +512,9 @@ func bucketsOf(s Series, model, launcher string, zeros bool) []store.Bucket {
 			minutes = 1
 		} else if minutes > maxStepSeconds/60 {
 			minutes = maxStepSeconds / 60
+		}
+		if p.T > math.MaxInt64-int64(minutes-1)*60 {
+			continue
 		}
 		if len(out)+minutes > maxSeriesBuckets {
 			break
