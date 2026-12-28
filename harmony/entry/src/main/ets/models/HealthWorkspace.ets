@@ -92,6 +92,10 @@ export class HealthWorkspace {
   private rootManager: string = '';
   private revision: number = 0;
   private readRevision: number = 0;
+  private loadingSeq: number = 0;
+  private activeLoadingToken: number = 0;
+  private busySeq: number = 0;
+  private activeBusyToken: number = 0;
   private memorySelectionSeq: number = 0;
   private memoryDraftRevision: number = 0;
   private draftWrite: Promise<void> = Promise.resolve();
@@ -99,6 +103,44 @@ export class HealthWorkspace {
   private draftFailure: boolean = false;
   private memoryDraftFailure: boolean = false;
   private memoryDraftFailureTarget: string = '';
+
+  private beginLoading(): number {
+    const token = ++this.loadingSeq;
+    this.activeLoadingToken = token;
+    this.loading = true;
+    return token;
+  }
+
+  private endLoading(token: number): void {
+    if (this.activeLoadingToken === token) {
+      this.activeLoadingToken = 0;
+      this.loading = false;
+    }
+  }
+
+  private clearLoading(): void {
+    this.activeLoadingToken = 0;
+    this.loading = false;
+  }
+
+  private beginBusy(): number {
+    const token = ++this.busySeq;
+    this.activeBusyToken = token;
+    this.busy = true;
+    return token;
+  }
+
+  private endBusy(token: number): void {
+    if (this.activeBusyToken === token) {
+      this.activeBusyToken = 0;
+      this.busy = false;
+    }
+  }
+
+  private clearBusy(): void {
+    this.activeBusyToken = 0;
+    this.busy = false;
+  }
 
   async open(client: ClientModel): Promise<void> {
     const revision = ++this.revision, readRev = ++this.readRevision;
@@ -111,7 +153,8 @@ export class HealthWorkspace {
     this.machine = ''; this.error = ''; this.memoryError = ''; this.writeState = ''; this.conversationWriteState = ''; this.memoryWriteState = '';
     this.reportUploadState = ''; this.reportUploadAllowed = false;
     this.draft = ''; this.memoryDraft = '';
-    this.loading = true; this.busy = false;
+    const loadToken = this.beginLoading();
+    this.clearBusy();
     try {
       const owner = await this.resolveDefault(client, revision);
       if (!this.current(owner, revision) || this.readRevision !== readRev) return;
@@ -123,10 +166,10 @@ export class HealthWorkspace {
       await this.load(owner, revision, readRev);
     } catch (failure) {
       if (this.revision === revision && this.readRevision === readRev) this.error = this.errorCode(failure as Error);
-    } finally { if (this.revision === revision && this.readRevision === readRev) this.loading = false; }
+    } finally { this.endLoading(loadToken); }
   }
 
-  hide(): void { this.revision++; this.readRevision++; this.memorySelectionSeq++; this.memoryDraftRevision++; this.intake.close(); this.client = undefined; this.healthClient = undefined; this.conversations = []; this.memories = []; this.reports = []; this.selectedMemory = undefined; this.memoryDraft = ''; this.loading = false; }
+  hide(): void { this.revision++; this.readRevision++; this.memorySelectionSeq++; this.memoryDraftRevision++; this.intake.close(); this.client = undefined; this.healthClient = undefined; this.conversations = []; this.memories = []; this.reports = []; this.selectedMemory = undefined; this.memoryDraft = ''; this.clearLoading(); this.clearBusy(); }
 
   async refresh(): Promise<void> {
     const client = this.client;
@@ -136,11 +179,13 @@ export class HealthWorkspace {
       return;
     }
     this.rootGeneration = client.connectionGeneration();
-    const revision = this.revision, readRev = ++this.readRevision; this.loading = true;
+    const revision = this.revision, readRev = ++this.readRevision;
+    const loadToken = this.beginLoading();
     try {
       let owner = await this.resolveDefault(client, revision);
       if (!this.rootCurrent(client, revision, owner) || this.readRevision !== readRev) return;
       if (this.owner !== owner.manager || this.healthClient !== owner.client) {
+        this.clearBusy();
         this.owner = owner.manager; this.healthClient = owner.client;
         this.selectedMemory = undefined; this.memoryDraft = '';
         this.memorySelectionSeq++; this.memoryDraftRevision++;
@@ -160,7 +205,7 @@ export class HealthWorkspace {
         if (['health_default_manager_unavailable', 'request_updated'].includes(this.error)) this.clearOwnerState();
       }
     }
-    finally { if (this.revision === revision && this.readRevision === readRev) this.loading = false; }
+    finally { this.endLoading(loadToken); }
   }
 
   setDraft(value: string): void {
@@ -200,7 +245,8 @@ export class HealthWorkspace {
     if (!this.reportUploadAllowed) { this.error = 'health_default_manager_unavailable'; return undefined; }
     const sendingDraft = text === this.draft;
     const revision = this.revision, path = '/api/v1/assistant/conversations';
-    this.busy = true; this.conversationWriteState = 'sending'; this.error = '';
+    const busyToken = this.beginBusy();
+    this.conversationWriteState = 'sending'; this.error = '';
     let owner: HealthOwner | undefined;
     try {
       await this.draftWrite;
@@ -256,7 +302,7 @@ export class HealthWorkspace {
       await this.saveWriteState(owner, revision, this.conversationWriteState);
       return undefined;
     } finally {
-      if (this.revision === revision && this.healthClient === client && this.client === root) this.busy = false;
+      this.endBusy(busyToken);
     }
   }
 
@@ -264,7 +310,8 @@ export class HealthWorkspace {
     const client = this.healthClient, root = this.client;
     if (!root || !client || !this.canArchiveConversation(row) || this.busy) return false;
     const revision = this.revision, target = row.key(), path = '/api/v1/assistant/conversations/' + segment(row.id) + '/archive';
-    this.busy = true; this.writeState = 'sending'; this.error = '';
+    const busyToken = this.beginBusy();
+    this.writeState = 'sending'; this.error = '';
     let owner: HealthOwner | undefined;
     try {
       owner = await this.ownerSnapshot(root, client, target, revision);
@@ -294,7 +341,7 @@ export class HealthWorkspace {
         try { await this.readArchivedHistory(owner, revision); } catch (_) { /* Keep the unresolved write visible. */ }
       }
       return false;
-    } finally { if (this.revision === revision && this.healthClient === client && this.client === root) this.busy = false; }
+    } finally { this.endBusy(busyToken); }
   }
 
   private async readArchivedHistory(owner: HealthOwner, revision: number): Promise<void> {
@@ -355,7 +402,8 @@ export class HealthWorkspace {
     if (!file || !client || !root || !this.canSaveMemory() || ['pending', 'unknown'].includes(this.memoryWriteState)) return false;
     const revision = this.revision, target = file.name, path = '/api/v1/assistant/memory/' + segment(file.name) + '?space=' + HEALTH_SPACE;
     const content = this.memoryDraft;
-    this.busy = true; this.memoryWriteState = 'sending'; this.memoryError = '';
+    const busyToken = this.beginBusy();
+    this.memoryWriteState = 'sending'; this.memoryError = '';
     let owner: HealthOwner | undefined;
     try {
       await this.memoryWrite;
@@ -377,14 +425,15 @@ export class HealthWorkspace {
     } catch (failure) {
       if (!owner || !this.current(owner, revision, target)) { if (!owner && this.revision === revision) this.memoryWriteState = 'failed'; return false; }
       this.memoryWriteState = this.unknownWrite(failure as Error); this.memoryError = this.errorCode(failure as Error); return false;
-    } finally { if (this.revision === revision && this.healthClient === client && this.client === root) this.busy = false; }
+    } finally { this.endBusy(busyToken); }
   }
 
   async deleteMemory(): Promise<boolean> {
     const file = this.selectedMemory, client = this.healthClient, root = this.client;
     if (!file || !client || !root || !this.canEditMemory() || this.busy || ['pending', 'unknown', 'deleted'].includes(this.memoryWriteState)) return false;
     const revision = this.revision, target = file.name, path = '/api/v1/assistant/memory/' + segment(file.name) + '?space=' + HEALTH_SPACE;
-    this.busy = true; this.memoryWriteState = 'sending'; this.memoryError = '';
+    const busyToken = this.beginBusy();
+    this.memoryWriteState = 'sending'; this.memoryError = '';
     let owner: HealthOwner | undefined;
     try {
       await this.memoryWrite;
@@ -404,7 +453,7 @@ export class HealthWorkspace {
     } catch (failure) {
       if (!owner || !this.current(owner, revision, target)) { if (!owner && this.revision === revision) this.memoryWriteState = 'failed'; return false; }
       this.memoryWriteState = this.unknownWrite(failure as Error); this.memoryError = this.errorCode(failure as Error); return false;
-    } finally { if (this.revision === revision && this.healthClient === client && this.client === root) this.busy = false; }
+    } finally { this.endBusy(busyToken); }
   }
 
   async deleteReport(report: HealthReport): Promise<boolean> {
@@ -413,7 +462,8 @@ export class HealthWorkspace {
       report.row.machine !== this.machine || this.reports.every((item: HealthReport) => item.row.key() !== report.row.key())) return false;
     const revision = this.revision, target = report.row.key();
     const path = '/api/v1/machines/' + segment(this.machine) + '/health/reports/' + segment(report.name);
-    this.busy = true; this.writeState = 'sending'; this.error = '';
+    const busyToken = this.beginBusy();
+    this.writeState = 'sending'; this.error = '';
     let owner: HealthOwner | undefined;
     try {
       owner = await this.ownerSnapshot(root, client, target, revision);
@@ -428,7 +478,7 @@ export class HealthWorkspace {
     } catch (failure) {
       if (!owner || !this.current(owner, revision, target)) { if (!owner && this.revision === revision) this.writeState = 'failed'; return false; }
       this.writeState = this.unknownWrite(failure as Error); this.error = this.errorCode(failure as Error); return false;
-    } finally { if (this.revision === revision && this.healthClient === client && this.client === root) this.busy = false; }
+    } finally { this.endBusy(busyToken); }
   }
 
   composerOwner(): string {
@@ -465,7 +515,8 @@ export class HealthWorkspace {
     }
     const revision = this.revision;
     const path = '/api/v1/machines/' + segment(this.machine) + '/files?name=' + segment(cleanName) + '&dest=health';
-    this.busy = true; this.reportUploadState = 'sending'; this.error = '';
+    const busyToken = this.beginBusy();
+    this.reportUploadState = 'sending'; this.error = '';
     let owner: HealthOwner | undefined;
     try {
       owner = await this.ownerSnapshot(root, client, path, revision);
@@ -506,7 +557,7 @@ export class HealthWorkspace {
       this.reportUploadState = this.unknownWrite(failure as Error);
       this.error = this.errorCode(failure as Error);
       return undefined;
-    } finally { if (this.revision === revision && this.healthClient === client && this.client === root) this.busy = false; }
+    } finally { this.endBusy(busyToken); }
   }
 
   isHealthConversation(row: ResourceRow): boolean {
@@ -583,6 +634,7 @@ export class HealthWorkspace {
   }
 
   private clearOwnerState(): void {
+    this.clearBusy();
     this.intake.close();
     this.memorySelectionSeq++; this.memoryDraftRevision++;
     this.healthClient = undefined; this.owner = ''; this.machine = '';
@@ -662,8 +714,14 @@ export class HealthWorkspace {
   private memoryDraftKey(name: string): string { return 'health-memory-draft:' + JSON.stringify([this.owner, name]); }
 
   private clearMemoryDraft(owner: HealthOwner, file: HealthMemoryFile): void {
-    if (!this.current(owner, this.revision, owner.target)) return;
-    owner.client.saveView(this.memoryDraftKey(file.name), '').catch(() => undefined);
+    const revision = this.revision;
+    if (!this.current(owner, revision, owner.target)) return;
+    const client = owner.client, generation = owner.generation, scope = owner.scope, manager = owner.manager;
+    const key = this.memoryDraftKey(file.name);
+    this.memoryWrite = this.memoryWrite.catch(() => {}).then(async (): Promise<void> => {
+      if (!this.storageCurrent(client, generation, scope, manager, revision)) return;
+      await client.saveView(key, '');
+    }).catch(() => undefined);
   }
 
   private async saveWriteState(owner: HealthOwner, revision: number, state: string): Promise<boolean> {
