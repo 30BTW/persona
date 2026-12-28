@@ -1342,4 +1342,365 @@ struct ChatTimelineU7Tests {
         #expect(ids.firstIndex(of: "u-old#0")! < ids.firstIndex(of: "feed-c-old")!)
     }
 
+    // MARK: - Clear-fence generation lag and out-of-order post-clear cards
+
+    @Test func tasksStoreFreshLoadOfRewoundEpochThenClearDropsPreClearRowsAndReplays() async throws {
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-fresh-rewound-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.reset(conversation)
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        var phase = 0
+        let preJSON = #"{"id":"c-rewind-e2","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"notice","turn_id":"turn-2","after_item_id":"u2#0","causal_seq":50,"causal_epoch":2,"body":{"text":"pre"}}"#
+        let postJSON = #"{"id":"c-post-e3","conversation":"\#(conversation)","at":"2027-01-15T09:00:05Z","kind":"notice","turn_id":"turn-3","after_item_id":"u3#0","causal_seq":51,"causal_epoch":3,"body":{"text":"post"}}"#
+        hub.on("GET", feedPath) { _ in
+            if phase == 0 {
+                return Data(#"{"items":[\#(preJSON)]}"#.utf8)
+            }
+            return Data(#"{"items":[\#(postJSON)],"clear_floor_seq":101,"clear_floor_at":"2027-01-15T09:00:00Z"}"#.utf8)
+        }
+        let first = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await first.value
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-rewind-e2"])
+        #expect(timeline.feedClearFence == nil)
+
+        // A new /clear commits on the hub: the feed page carries the new clear floor and an epoch-3 post-clear row.
+        phase = 1
+        let second = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await second.value
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-post-e3"])
+        #expect(timeline.feedClearFence?.clearEpoch == 3)
+        #expect((timeline.feedClearFence?.clearBeforeSeq ?? 0) >= 50)
+        let preCard = card(
+            "c-rewind-e2-replay", conversation: conversation, at: Date(timeIntervalSince1970: 1_900_000_000),
+            kind: .notice, after: "u2#0", turnID: "turn-2", causalSeq: 50, causalEpoch: 2,
+            body: .object(["text": .string("pre replay")])
+        )
+        store.received(preCard, group: "")
+        #expect(!(store.feeds[conversation]?.contains { $0.id == "c-rewind-e2-replay" } ?? false))
+        let postCard = try #require(store.feeds[conversation]?.first { $0.id == "c-post-e3" })
+        #expect(timeline.cardSurvivesFeedClearFence(postCard.u7Card))
+        #expect(!timeline.cardSurvivesFeedClearFence(preCard.u7Card))
+
+        let t0 = Date(timeIntervalSince1970: 1_800_000_100)
+        let u3 = item(
+            "u3#0", seq: 102, role: "user", text: "after", at: t0, causalSeq: 102, turnID: "turn-3"
+        )
+        let lines = merged(
+            [u3], feed: store.feed(conversation), timeline: timeline, settled: true, hasMore: false, clearFloor: 102
+        )
+        let ids = lines.map(\.id)
+        #expect(ids.contains("u3#0"))
+        #expect(ids.contains("feed-c-post-e3"))
+    }
+
+    @Test func tasksStoreOutOfOrderPostClearWebSocketCardBeforeClearBoundaryIsPreserved() async throws {
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-out-of-order-clear-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.reset(conversation)
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        var phase = 0
+        let preJSON = #"{"id":"c-pre-e1","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"notice","turn_id":"turn-1","after_item_id":"u1#0","causal_seq":50,"causal_epoch":1,"body":{"text":"pre"}}"#
+        let postJSON = #"{"id":"c-post-e2","conversation":"\#(conversation)","at":"2027-01-15T08:00:02Z","kind":"notice","turn_id":"turn-2","after_item_id":"u2#0","causal_seq":51,"causal_epoch":2,"body":{"text":"post"}}"#
+        hub.on("GET", feedPath) { _ in
+            if phase == 0 {
+                return Data(#"{"items":[\#(preJSON)]}"#.utf8)
+            }
+            return Data(#"{"items":[\#(postJSON)],"clear_floor_seq":101,"clear_floor_at":"2027-01-15T09:00:00Z"}"#.utf8)
+        }
+        let first = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await first.value
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-pre-e1"])
+        #expect(timeline.feedClearFence == nil)
+
+        // The hub pushes the post-clear card over the live WebSocket before the clear boundary signal arrives.
+        let livePost = card(
+            "c-post-e2", conversation: conversation, at: Date(timeIntervalSince1970: 1_800_000_002),
+            kind: .notice, after: "u2#0", turnID: "turn-2", causalSeq: 51, causalEpoch: 2,
+            body: .object(["text": .string("post")])
+        )
+        store.received(livePost, group: "")
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-pre-e1", "c-post-e2"])
+
+        // The clear boundary arrives with the next feed read; the live epoch-2 card survives and epoch-1 rows drop.
+        phase = 1
+        let second = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await second.value
+        #expect(timeline.feedClearFence == U7.FeedClearFence(clearEpoch: 2, clearBeforeSeq: 50))
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-post-e2"])
+        let preReplay = card(
+            "c-pre-e1-replay", conversation: conversation, at: Date(timeIntervalSince1970: 1_900_000_000),
+            kind: .notice, after: "u1#0", turnID: "turn-1", causalSeq: 50, causalEpoch: 1,
+            body: .object(["text": .string("pre replay")])
+        )
+        store.received(preReplay, group: "")
+        #expect(!(store.feeds[conversation]?.contains { $0.id == "c-pre-e1-replay" } ?? false))
+    }
+
+    @Test func tasksStoreProvisionalMixedEpochSurvivorsThenSecondClearDropsPreClearRows() async throws {
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-provisional-mixed-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.reset(conversation)
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        var phase = 0
+        let pre2JSON = #"{"id":"c-mixed-e2","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"notice","turn_id":"turn-2","after_item_id":"u2#0","causal_seq":50,"causal_epoch":2,"body":{"text":"e2"}}"#
+        let pre3JSON = #"{"id":"c-mixed-e3","conversation":"\#(conversation)","at":"2027-01-15T08:00:02Z","kind":"notice","turn_id":"turn-3","after_item_id":"u3#0","causal_seq":51,"causal_epoch":3,"body":{"text":"e3"}}"#
+        let post4JSON = #"{"id":"c-post-e4","conversation":"\#(conversation)","at":"2027-01-15T09:00:05Z","kind":"notice","turn_id":"turn-4","after_item_id":"u4#0","causal_seq":52,"causal_epoch":4,"body":{"text":"e4"}}"#
+        hub.on("GET", feedPath) { _ in
+            if phase == 0 {
+                return Data(#"{"items":[\#(pre2JSON),\#(pre3JSON)],"clear_floor_seq":100,"clear_floor_at":"2027-01-15T08:00:00Z"}"#.utf8)
+            }
+            return Data(#"{"items":[\#(post4JSON)],"clear_floor_seq":200,"clear_floor_at":"2027-01-15T09:00:00Z"}"#.utf8)
+        }
+        let first = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await first.value
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(timeline.feedClearFence == U7.FeedClearFence(clearEpoch: 2, clearBeforeSeq: 0))
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-mixed-e2", "c-mixed-e3"])
+
+        phase = 1
+        let second = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await second.value
+        #expect(timeline.feedClearFence?.clearEpoch == 4)
+        #expect((timeline.feedClearFence?.clearBeforeSeq ?? 0) >= 51)
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-post-e4"])
+        let preReplay = card(
+            "c-mixed-e3-replay", conversation: conversation, at: Date(timeIntervalSince1970: 1_900_000_000),
+            kind: .notice, after: "u3#0", turnID: "turn-3", causalSeq: 51, causalEpoch: 3,
+            body: .object(["text": .string("pre replay")])
+        )
+        store.received(preReplay, group: "")
+        #expect(!(store.feeds[conversation]?.contains { $0.id == "c-mixed-e3-replay" } ?? false))
+    }
+
+    @Test func authoritativeLatestPageDoesNotMutateDroppedStoreAfterDeletion() async throws {
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let hub = FakeHub()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "u7-authoritative-\(UUID().uuidString)")
+        defer {
+            TasksStore.shared.forget()
+            ChatTimelineU7Store.shared.resetAll()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let model = try rewindModel(folder: folder, hub: hub)
+        let conversation = "u7-authoritative-\(UUID().uuidString)"
+        let row = try rewindSessionRow(machineID: "box", sessionID: conversation)
+        model.applySessions([row.key.machineRef: [row]])
+        let key = row.key
+        let store = model.chat(key)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let u1 = item("u1#0", seq: 1, role: "user", text: "one", at: t0, causalSeq: 1, turnID: "turn-1")
+        _ = store.apply([u1], span: ItemSpan(history: "h1", from: nil, to: 1), backlog: true, hasMore: false)
+        #expect(store.items.map(\.id) == ["u1#0"])
+
+        let itemsPath = "/api/v1/sessions/box/\(conversation)/items"
+        let gate = DeferredGate()
+        defer { gate.release() }
+        let itemsJSON = #"""
+        {"items":[
+          {"id":"u1#0","seq":1,"role":"user","kind":"text","text":"one","causal_seq":1,"turn_id":"turn-1"},
+          {"id":"u2#0","seq":2,"role":"user","kind":"text","text":"late","causal_seq":2,"turn_id":"turn-2"}
+        ],"has_more":false,"history":"h1","from_seq":1,"to_seq":2}
+        """#
+        hub.onAsync("GET", itemsPath) { _ in
+            await gate.wait()
+            return Data(itemsJSON.utf8)
+        }
+        let refresh = Task { await model.refreshBranchOverlay(key) }
+        await waitUntil { hub.sent("GET", itemsPath).count >= 1 }
+        #expect(hub.sent("GET", itemsPath).count >= 1)
+        _ = model.keepingUndeletedConversations([
+            try sessionRow(machineID: "box", sessionID: conversation, deleted: true)
+        ])
+        #expect(model.isDeletedConversation(key))
+        #expect(model.existingChat(key) == nil)
+        gate.release()
+        await refresh.value
+        #expect(store.items.map(\.id) == ["u1#0"])
+        #expect(store.resets == 0)
+        #expect(model.existingChat(key) == nil)
+    }
+
+    // MARK: - Per-card live provenance across timeline eviction
+
+    @Test func tasksStoreEvictedTimelineNewLivePushWithCachedPreClearRowAdvancesFenceThenClearDropsReplays() async throws {
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-evict-new-live-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.reset(conversation)
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        var phase = 0
+        let preJSON = #"{"id":"c-cached-e3","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"notice","turn_id":"turn-3","after_item_id":"u3#0","causal_seq":50,"causal_epoch":3,"body":{"text":"pre"}}"#
+        let postJSON = #"{"id":"c-post-e4","conversation":"\#(conversation)","at":"2027-01-15T09:00:05Z","kind":"notice","turn_id":"turn-4","after_item_id":"u4#0","causal_seq":52,"causal_epoch":4,"body":{"text":"post"}}"#
+        hub.on("GET", feedPath) { _ in
+            if phase == 0 { return Data(#"{"items":[\#(preJSON)]}"#.utf8) }
+            return Data(#"{"items":[\#(postJSON)],"clear_floor_seq":101,"clear_floor_at":"2027-01-15T09:00:00Z"}"#.utf8)
+        }
+        let first = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await first.value
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-e3"])
+
+        // Timeline eviction keeps TasksStore's cached epoch-3 row while the timeline is rebuilt from scratch.
+        ChatTimelineU7Store.shared.resetTimeline(conversation)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        // A new live card is pushed over the WebSocket alongside the cached epoch-3 row: only the new card is live.
+        let newLive = card(
+            "c-live-e3", conversation: conversation, at: Date(timeIntervalSince1970: 1_800_000_002),
+            kind: .notice, after: "u3#0", turnID: "turn-3", causalSeq: 51, causalEpoch: 3,
+            body: .object(["text": .string("live")])
+        )
+        store.received(newLive, group: "")
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-e3", "c-live-e3"])
+        #expect(timeline.feedClearFence == nil)
+
+        // The new /clear commits: the fence moves past the cached epoch-3 rows the rebuilt timeline re-synced.
+        phase = 1
+        let second = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await second.value
+        #expect(timeline.feedClearFence?.clearEpoch == 4)
+        #expect((timeline.feedClearFence?.clearBeforeSeq ?? 0) >= 51)
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-post-e4"])
+        let delayedReplay = card(
+            "c-cached-e3-replay", conversation: conversation, at: Date(timeIntervalSince1970: 1_900_000_000),
+            kind: .notice, after: "u3#0", turnID: "turn-3", causalSeq: 50, causalEpoch: 3,
+            body: .object(["text": .string("pre replay")])
+        )
+        store.received(delayedReplay, group: "")
+        #expect(!(store.feeds[conversation]?.contains { $0.id == "c-cached-e3-replay" } ?? false))
+        #expect(!timeline.cardSurvivesFeedClearFence(delayedReplay.u7Card))
+        let postCard = try #require(store.feeds[conversation]?.first { $0.id == "c-post-e4" })
+        #expect(timeline.cardSurvivesFeedClearFence(postCard.u7Card))
+    }
+
+    @Test func tasksStoreEvictedTimelineInPlaceLiveUpdateOfCachedRowAdvancesFenceThenClearDropsReplays() async throws {
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-evict-in-place-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.reset(conversation)
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        var phase = 0
+        let preJSON = #"{"id":"c-cached-e3","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"notice","turn_id":"turn-3","after_item_id":"u3#0","causal_seq":50,"causal_epoch":3,"body":{"text":"pre one"}}"#
+        let postJSON = #"{"id":"c-post-e4","conversation":"\#(conversation)","at":"2027-01-15T09:00:05Z","kind":"notice","turn_id":"turn-4","after_item_id":"u4#0","causal_seq":52,"causal_epoch":4,"body":{"text":"post"}}"#
+        hub.on("GET", feedPath) { _ in
+            if phase == 0 { return Data(#"{"items":[\#(preJSON)]}"#.utf8) }
+            return Data(#"{"items":[\#(postJSON)],"clear_floor_seq":101,"clear_floor_at":"2027-01-15T09:00:00Z"}"#.utf8)
+        }
+        let first = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await first.value
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-e3"])
+        ChatTimelineU7Store.shared.resetTimeline(conversation)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        // A WebSocket update replaces the cached epoch-3 row in place: an existing cached row never becomes live-only.
+        let updated = card(
+            "c-cached-e3", conversation: conversation, at: Date(timeIntervalSince1970: 1_800_000_002),
+            kind: .notice, after: "u3#0", turnID: "turn-3", causalSeq: 50, causalEpoch: 3,
+            body: .object(["text": .string("pre two")])
+        )
+        store.received(updated, group: "")
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+        #expect(store.feeds[conversation]?.count == 1)
+        #expect(store.feeds[conversation]?.first?.body == updated.body)
+        #expect(timeline.feedClearFence == nil)
+
+        phase = 1
+        let second = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await second.value
+        #expect(timeline.feedClearFence?.clearEpoch == 4)
+        #expect((timeline.feedClearFence?.clearBeforeSeq ?? 0) >= 50)
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-post-e4"])
+        let delayedReplay = card(
+            "c-cached-e3-replay", conversation: conversation, at: Date(timeIntervalSince1970: 1_900_000_000),
+            kind: .notice, after: "u3#0", turnID: "turn-3", causalSeq: 50, causalEpoch: 3,
+            body: .object(["text": .string("pre replay")])
+        )
+        store.received(delayedReplay, group: "")
+        #expect(!(store.feeds[conversation]?.contains { $0.id == "c-cached-e3-replay" } ?? false))
+        #expect(!timeline.cardSurvivesFeedClearFence(delayedReplay.u7Card))
+    }
+
+    @Test func tasksStoreEvictedTimelineOutOfOrderPostClearCardSurvivesClearAndDropsPreClearReplays() async throws {
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-evict-out-of-order-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.reset(conversation)
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        var phase = 0
+        let preJSON = #"{"id":"c-cached-e3","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"notice","turn_id":"turn-3","after_item_id":"u3#0","causal_seq":50,"causal_epoch":3,"body":{"text":"pre"}}"#
+        let postJSON = #"{"id":"c-post-e4","conversation":"\#(conversation)","at":"2027-01-15T08:00:02Z","kind":"notice","turn_id":"turn-4","after_item_id":"u4#0","causal_seq":51,"causal_epoch":4,"body":{"text":"post"}}"#
+        hub.on("GET", feedPath) { _ in
+            if phase == 0 { return Data(#"{"items":[\#(preJSON)]}"#.utf8) }
+            return Data(#"{"items":[\#(postJSON)],"clear_floor_seq":101,"clear_floor_at":"2027-01-15T09:00:00Z"}"#.utf8)
+        }
+        let first = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await first.value
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-e3"])
+        ChatTimelineU7Store.shared.resetTimeline(conversation)
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        // The hub pushes an out-of-order post-clear epoch-4 card over the live WebSocket before the clear boundary.
+        let livePost = card(
+            "c-post-e4", conversation: conversation, at: Date(timeIntervalSince1970: 1_800_000_002),
+            kind: .notice, after: "u4#0", turnID: "turn-4", causalSeq: 51, causalEpoch: 4,
+            body: .object(["text": .string("post")])
+        )
+        store.received(livePost, group: "")
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-e3", "c-post-e4"])
+        #expect(timeline.feedClearFence == nil)
+
+        // The clear boundary arrives with a later feed read: the live epoch-4 card is not a loaded pre-clear row, so
+        // the fence stops at epoch 4 and keeps it, while epoch-3 rows and their delayed replays are dropped.
+        phase = 1
+        let second = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await second.value
+        #expect(timeline.feedClearFence?.clearEpoch == 4)
+        #expect((timeline.feedClearFence?.clearBeforeSeq ?? 0) >= 50)
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-post-e4"])
+        let postCard = try #require(store.feeds[conversation]?.first { $0.id == "c-post-e4" })
+        #expect(timeline.cardSurvivesFeedClearFence(postCard.u7Card))
+        let delayedReplay = card(
+            "c-cached-e3-replay", conversation: conversation, at: Date(timeIntervalSince1970: 1_900_000_000),
+            kind: .notice, after: "u3#0", turnID: "turn-3", causalSeq: 50, causalEpoch: 3,
+            body: .object(["text": .string("pre replay")])
+        )
+        store.received(delayedReplay, group: "")
+        #expect(!(store.feeds[conversation]?.contains { $0.id == "c-cached-e3-replay" } ?? false))
+        #expect(!timeline.cardSurvivesFeedClearFence(delayedReplay.u7Card))
+    }
+
 }

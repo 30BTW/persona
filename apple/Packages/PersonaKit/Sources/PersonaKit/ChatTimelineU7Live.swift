@@ -68,6 +68,12 @@ public nonisolated extension U7 {
         private var causalHighWaterEpoch: Int64 = 0
         private var causalHighWaterSeq: Int64 = 0
         private var causalEpochMaxSeq: [Int64: Int64] = [:]
+        /// Highest causal epoch observed from a loaded or projected snapshot. Loaded rows report the hub's causal
+        /// epoch before an arriving clear (including rewinds the client had not observed), while live WebSocket
+        /// arrivals ahead of the local generation may be out-of-order post-clear cards of the boundary itself.
+        private var causalLoadedEpoch: Int64 = 0
+        /// Causal card ids first observed through a live WebSocket push; re-projecting those cards keeps their provenance.
+        private var liveObservedCardIDs: Set<String> = []
         private var lastClearFloorAtNs: Int64?
         private var lastClearWireSeq: Int64?
         private enum ClearBoundaryPending: Equatable {
@@ -245,13 +251,20 @@ public nonisolated extension U7 {
             for (id, card) in state.deferred.entries where !U7.cardSurvivesClearFence(card, fence) {
                 state.deferred[id] = nil
                 settledFallbackIDs.remove(id)
+                dropped.insert(id)
             }
+            liveObservedCardIDs.subtract(dropped)
         }
 
         private func advanceFeedClearFence() {
             let observedEpoch = causalHighWaterEpoch
             let generation = causalGeneration
-            let clearEpoch = max(2, generation + 1, observedEpoch)
+            // The hub advances causal_epoch by one on every committed clear. Loaded snapshot rows report the
+            // pre-clear epoch (including any rewind the client had not observed), so the new clear generation must
+            // move past them; a live arrival ahead of a synced generation is instead the out-of-order post-clear card
+            // of this boundary and keeps its epoch. `observedBefore` covers every epoch below the new clear epoch.
+            let preClearEpoch = max(generation, causalLoadedEpoch)
+            let clearEpoch = max(2, preClearEpoch + 1)
             var observedBefore: Int64 = 0
             if causalHighWaterEpoch > 0 || causalHighWaterSeq > 0 {
                 if clearEpoch > observedEpoch {
@@ -275,6 +288,7 @@ public nonisolated extension U7 {
         private func finalizeProvisionalFeedClearFence(_ cards: [U7.FeedCard]) {
             guard clearFenceProvisional, let fence = feedClearFence, fence.clearEpoch > 0 else { return }
             var minEpoch: Int64?
+            var maxEpoch: Int64?
             for card in cards where U7.cardSurvivesClearFence(card, fence) {
                 let epoch = U7.positive(card.causalEpoch) ?? 0
                 if epoch < fence.clearEpoch { continue }
@@ -283,13 +297,16 @@ public nonisolated extension U7 {
                 } else {
                     minEpoch = epoch
                 }
+                maxEpoch = max(maxEpoch ?? epoch, epoch)
             }
             guard let minEpoch else { return }
             if minEpoch > fence.clearEpoch {
                 feedClearFence = U7.FeedClearFence(clearEpoch: minEpoch, clearBeforeSeq: fence.clearBeforeSeq)
-                causalGeneration = max(causalGeneration, minEpoch)
                 pruneFencedCards()
             }
+            // A higher epoch in the first post-clear batch (for example a post-rewind replacement row) means the
+            // hub causal epoch already advanced beyond the inferred clear generation; align it for the next clear.
+            causalGeneration = max(causalGeneration, maxEpoch ?? minEpoch)
             clearFenceProvisional = false
         }
 
@@ -314,6 +331,7 @@ public nonisolated extension U7 {
             state.beforeClear = false
             state.hubCausal = explicitCausalHint ?? false
             settledFallbackIDs.removeAll()
+            liveObservedCardIDs.removeAll()
             lastProjectionSignature = nil
             bumpVersion()
         }
@@ -327,14 +345,28 @@ public nonisolated extension U7 {
         }
 
         /// Sync the conversation's current feed cards (full list). Returns whether causal ordering is active.
+        /// `liveCardIDs` marks the individual cards that arrived through a live WebSocket push instead of a loaded
+        /// or projected snapshot; `confirmedLoadedIDs` names cards an authoritative HTTP feed load returned, which
+        /// promotes a previously live-only card so it no longer masks its loaded causal epoch.
         @discardableResult
-        public func syncFeed(_ cards: [FeedCard]) -> Bool {
+        public func syncFeed(
+            _ cards: [FeedCard], liveCardIDs: Set<String> = [], confirmedLoadedIDs: Set<String> = []
+        ) -> Bool {
             let causalCards = cards.filter(\.hasCausalFields)
             finalizeProvisionalFeedClearFence(causalCards)
             let survivingCards = causalCards.filter { U7.cardSurvivesClearFence($0, feedClearFence) }
+            if !confirmedLoadedIDs.isEmpty {
+                liveObservedCardIDs.subtract(confirmedLoadedIDs)
+            }
             for card in survivingCards {
                 noteObservedEpoch(card)
                 recordFeedCausalHighWater(card)
+                if liveCardIDs.contains(card.id) {
+                    liveObservedCardIDs.insert(card.id)
+                } else if !liveObservedCardIDs.contains(card.id), let epoch = U7.positive(card.causalEpoch),
+                          epoch > causalLoadedEpoch {
+                    causalLoadedEpoch = epoch
+                }
             }
             let causalActive = explicitCausalHint ?? (!causalCards.isEmpty || state.rewind != nil)
             state.hubCausal = causalActive
@@ -378,6 +410,12 @@ public nonisolated extension U7 {
             return true
         }
 
+        /// Convenience sync where every card in the list shares one provenance.
+        @discardableResult
+        public func syncFeed(_ cards: [FeedCard], live: Bool) -> Bool {
+            syncFeed(cards, liveCardIDs: live ? Set(cards.map(\.id)) : [])
+        }
+
         // MARK: Transcript synchronization and branch rewind
 
         /// Sync the currently loaded transcript snapshot. While a rewind context is active and before-clear is false
@@ -394,31 +432,20 @@ public nonisolated extension U7 {
             let changed = current != incoming
             let pendingChanged = state.rewind != nil && earlierHistoryPending != nil
                 && earlierHistoryPending != state.rewind?.earlierHistoryPending
-            if changed, allowsRemoteRewind, !beforeClear, !state.beforeClear, !state.transcript.isEmpty {
-                let previousItems = state.transcript.values
-                let previousOrder = state.transcript.keys
-                let incomingIDs = Set(incoming.keys)
-                let removedIDs = previousOrder.filter { !incomingIDs.contains($0) }
-                var indexByID: [String: Int] = [:]
-                for (index, id) in previousOrder.enumerated() { indexByID[id] = index }
-                let lastRetained = previousOrder.lastIndex { incomingIDs.contains($0) } ?? -1
-                let removedTail = !removedIDs.isEmpty
-                    && removedIDs.allSatisfy { (indexByID[$0] ?? -1) > lastRetained }
-                if removedTail {
-                    let evidence = U7.rewindEvidence(previous: previousItems, current: filtered)
-                    let pending = earlierHistoryPending ?? state.rewind?.earlierHistoryPending ?? false
-                    _ = applyRewind(
-                        toTurn: evidence.toTurn, replacement: U7.Replacement(),
-                        earlierHistoryPending: pending, rewriteEpoch: nil, evidence: evidence
-                    )
-                    state.scopeSwitch(
-                        reason: "remount", items: items, beforeClear: false,
-                        earlierHistoryPending: pending
-                    )
-                    if let context = state.rewind { onRemoteRewind?(context) }
-                    bumpVersion()
-                    return true
-                }
+            if changed, allowsRemoteRewind, !beforeClear, !state.beforeClear, !state.transcript.isEmpty,
+               let evidence = U7.remoteRewindEvidence(previous: state.transcript.values, current: filtered) {
+                let pending = earlierHistoryPending ?? state.rewind?.earlierHistoryPending ?? false
+                _ = applyRewind(
+                    toTurn: evidence.toTurn, replacement: U7.Replacement(),
+                    earlierHistoryPending: pending, rewriteEpoch: nil, evidence: evidence
+                )
+                state.scopeSwitch(
+                    reason: "remount", items: items, beforeClear: false,
+                    earlierHistoryPending: pending
+                )
+                if let context = state.rewind { onRemoteRewind?(context) }
+                bumpVersion()
+                return true
             }
             if changed || state.beforeClear != beforeClear || pendingChanged {
                 state.scopeSwitch(

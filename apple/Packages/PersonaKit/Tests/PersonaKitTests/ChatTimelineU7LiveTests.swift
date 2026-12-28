@@ -547,4 +547,230 @@ struct ChatTimelineU7LiveTests {
         ))
         #expect(after.order == ["u1", "keep-older"])
     }
+
+    // MARK: - Clear-fence generation lag, provisional mixed epochs and out-of-order post-clear cards
+
+    @Test func liveFreshLoadOfPreClearEpochRowsThenClearAdvancesFencePastObservedEpoch() {
+        // Fresh client loads an already-cleared conversation (surviving epoch-2 rows), then a new /clear commits.
+        let cleared = U7.LiveTimeline(conversation: "conv-fresh-cleared")
+        let u2 = item("u2", .user, turn: 2, causalSeq: 2, turnID: "turn-2", ns: 2_000_000_000)
+        let preEpoch2 = card("pre-e2", causalSeq: 50, epoch: 2, turnID: nil, after: nil, ns: 2_100_000_000)
+        let loaded = cleared.project(U7.LiveProjectInput(
+            entries: entries([u2]), cards: [preEpoch2], transcriptItems: [u2], settled: true
+        ))
+        #expect(loaded.order == ["u2", "pre-e2"])
+        cleared.recordClearBoundary(clearFloorSeq: 100, clearFloorAtNs: 4_000_000_000)
+        #expect(cleared.feedClearFence?.clearEpoch == 3)
+        #expect((cleared.feedClearFence?.clearBeforeSeq ?? 0) >= 50)
+        let u3 = item("u3", .user, turn: 101, causalSeq: 101, turnID: "turn-3", ns: 5_000_000_000)
+        let postEpoch3 = card("post-e3", causalSeq: 51, epoch: 3, turnID: nil, after: nil, ns: 5_100_000_000)
+        let replayEpoch2 = card("replay-e2", causalSeq: 50, epoch: 2, turnID: nil, after: nil, ns: 9_000_000_000)
+        let replayEpoch1 = card("replay-e1", causalSeq: 49, epoch: 1, turnID: nil, after: nil, ns: 9_100_000_000)
+        let afterClear = cleared.project(U7.LiveProjectInput(
+            entries: entries([u3]), cards: [postEpoch3, replayEpoch2, replayEpoch1],
+            transcriptItems: [u3], settled: true
+        ))
+        #expect(afterClear.order == ["u3", "post-e3"])
+        #expect(!afterClear.order.contains("replay-e2"))
+        #expect(!afterClear.order.contains("replay-e1"))
+        #expect(afterClear.held.isEmpty)
+        #expect(!afterClear.settled.contains("replay-e2"))
+        #expect(!afterClear.settled.contains("replay-e1"))
+
+        // Fresh client loads a cleared and rewound conversation (surviving epochs 2 and 3), then a new /clear commits.
+        let rewound = U7.LiveTimeline(conversation: "conv-fresh-rewound")
+        let preEpoch2b = card("pre-e2b", causalSeq: 50, epoch: 2, turnID: nil, after: nil, ns: 2_100_000_000)
+        let preEpoch3 = card("pre-e3", causalSeq: 51, epoch: 3, turnID: nil, after: nil, ns: 2_200_000_000)
+        let rewoundLoaded = rewound.project(U7.LiveProjectInput(
+            entries: entries([u2]), cards: [preEpoch2b, preEpoch3], transcriptItems: [u2], settled: true
+        ))
+        #expect(rewoundLoaded.order == ["u2", "pre-e2b", "pre-e3"])
+        rewound.recordClearBoundary(clearFloorSeq: 100, clearFloorAtNs: 4_100_000_000)
+        #expect(rewound.feedClearFence?.clearEpoch == 4)
+        #expect((rewound.feedClearFence?.clearBeforeSeq ?? 0) >= 51)
+        let postEpoch4 = card("post-e4", causalSeq: 52, epoch: 4, turnID: nil, after: nil, ns: 5_200_000_000)
+        let rewoundAfter = rewound.project(U7.LiveProjectInput(
+            entries: entries([u3]), cards: [postEpoch4, preEpoch3, preEpoch2b],
+            transcriptItems: [u3], settled: true
+        ))
+        #expect(rewoundAfter.order == ["u3", "post-e4"])
+        #expect(!rewoundAfter.order.contains("pre-e3"))
+        #expect(!rewoundAfter.order.contains("pre-e2b"))
+
+        // Fresh client loads a rewound-only conversation (surviving epoch-1 plus post-rewind epoch-2 rows), then clears.
+        let rewindOnly = U7.LiveTimeline(conversation: "conv-fresh-rewind-only")
+        let survivorEpoch1 = card("survivor-e1", causalSeq: 40, epoch: 1, turnID: nil, after: nil, ns: 2_050_000_000)
+        let replacementEpoch2 = card("replacement-e2", causalSeq: 50, epoch: 2, turnID: nil, after: nil, ns: 2_250_000_000)
+        let rewindLoaded = rewindOnly.project(U7.LiveProjectInput(
+            entries: entries([u2]), cards: [survivorEpoch1, replacementEpoch2],
+            transcriptItems: [u2], settled: true
+        ))
+        #expect(rewindLoaded.order == ["u2", "survivor-e1", "replacement-e2"])
+        rewindOnly.recordClearBoundary(clearFloorSeq: 100, clearFloorAtNs: 4_200_000_000)
+        #expect(rewindOnly.feedClearFence?.clearEpoch == 3)
+        #expect((rewindOnly.feedClearFence?.clearBeforeSeq ?? 0) >= 50)
+        let rewindAfter = rewindOnly.project(U7.LiveProjectInput(
+            entries: entries([u3]), cards: [postEpoch3, replacementEpoch2, survivorEpoch1],
+            transcriptItems: [u3], settled: true
+        ))
+        #expect(rewindAfter.order == ["u3", "post-e3"])
+        #expect(!rewindAfter.order.contains("replacement-e2"))
+        #expect(!rewindAfter.order.contains("survivor-e1"))
+    }
+
+    @Test func liveProvisionalMixedEpochSurvivorsThenSecondClearDropsPreClearAndReplays() {
+        let timeline = U7.LiveTimeline(conversation: "conv-provisional-mixed")
+        timeline.recordClearBoundary(clearFloorSeq: 100, clearFloorAtNs: 4_000_000_000)
+        #expect(timeline.feedClearFence == U7.FeedClearFence(clearEpoch: 2, clearBeforeSeq: 0))
+        let u2 = item("u2", .user, turn: 102, causalSeq: 102, turnID: "turn-2", ns: 4_100_000_000)
+        let mixedEpoch2 = card("mixed-e2", causalSeq: 50, epoch: 2, turnID: nil, after: nil, ns: 4_200_000_000)
+        let mixedEpoch3 = card("mixed-e3", causalSeq: 51, epoch: 3, turnID: nil, after: nil, ns: 4_300_000_000)
+        let first = timeline.project(U7.LiveProjectInput(
+            entries: entries([u2]), cards: [mixedEpoch2, mixedEpoch3], transcriptItems: [u2], settled: true
+        ))
+        #expect(timeline.feedClearFence == U7.FeedClearFence(clearEpoch: 2, clearBeforeSeq: 0))
+        #expect(first.order == ["u2", "mixed-e2", "mixed-e3"])
+
+        timeline.recordClearBoundary(clearFloorSeq: 200, clearFloorAtNs: 7_600_000_000)
+        #expect(timeline.feedClearFence?.clearEpoch == 4)
+        #expect((timeline.feedClearFence?.clearBeforeSeq ?? 0) >= 51)
+        let u3 = item("u3", .user, turn: 202, causalSeq: 202, turnID: "turn-3", ns: 8_000_000_000)
+        let postEpoch4 = card("post-e4", causalSeq: 52, epoch: 4, turnID: nil, after: nil, ns: 8_100_000_000)
+        let second = timeline.project(U7.LiveProjectInput(
+            entries: entries([u3]), cards: [postEpoch4, mixedEpoch3, mixedEpoch2],
+            transcriptItems: [u3], settled: true
+        ))
+        #expect(second.order == ["u3", "post-e4"])
+        #expect(!second.order.contains("mixed-e3"))
+        #expect(!second.order.contains("mixed-e2"))
+        #expect(second.held.isEmpty)
+        #expect(!second.settled.contains("mixed-e3"))
+        #expect(!second.settled.contains("mixed-e2"))
+    }
+
+    @Test func liveOutOfOrderPostClearCardBeforeClearBoundaryIsPreserved() {
+        let timeline = U7.LiveTimeline(conversation: "conv-out-of-order-clear")
+        let u1 = item("u1", .user, turn: 1, causalSeq: 1, turnID: "turn-1", ns: 900_000_000)
+        let preEpoch1 = card("pre-e1", causalSeq: 50, epoch: 1, turnID: nil, after: nil, ns: 1_000_000_000)
+        let before = timeline.project(U7.LiveProjectInput(
+            entries: entries([u1]), cards: [preEpoch1], transcriptItems: [u1], settled: true
+        ))
+        #expect(before.order == ["u1", "pre-e1"])
+        // The post-clear card reaches the client over the live socket before the clear boundary signal, and the
+        // render path re-projects the full feed snapshot before the boundary arrives.
+        let postEpoch2 = card("post-e2", causalSeq: 51, epoch: 2, turnID: nil, after: nil, ns: 2_000_000_000)
+        _ = timeline.syncFeed([preEpoch1, postEpoch2], live: true)
+        _ = timeline.project(U7.LiveProjectInput(
+            entries: entries([u1]), cards: [preEpoch1, postEpoch2],
+            transcriptItems: [u1], settled: true
+        ))
+        timeline.recordClearBoundary(clearFloorSeq: 100, clearFloorAtNs: 2_100_000_000)
+        #expect(timeline.feedClearFence == U7.FeedClearFence(clearEpoch: 2, clearBeforeSeq: 50))
+        let u2 = item("u2", .user, turn: 102, causalSeq: 102, turnID: "turn-2", ns: 3_000_000_000)
+        let after = timeline.project(U7.LiveProjectInput(
+            entries: entries([u2]), cards: [postEpoch2, preEpoch1], transcriptItems: [u2], settled: true
+        ))
+        #expect(after.order == ["u2", "post-e2"])
+        #expect(!after.order.contains("pre-e1"))
+
+        // The same boundary ordering holds for a second clear: the live post-clear epoch-4 card survives.
+        let secondTimeline = U7.LiveTimeline(conversation: "conv-out-of-order-clear-second")
+        let preEpoch2b = card("pre-e2c", causalSeq: 60, epoch: 2, turnID: nil, after: nil, ns: 1_000_000_000)
+        let uA = item("uA", .user, turn: 1, causalSeq: 1, turnID: "turn-a", ns: 900_000_000)
+        _ = secondTimeline.project(U7.LiveProjectInput(
+            entries: entries([uA]), cards: [preEpoch2b], transcriptItems: [uA], settled: true
+        ))
+        secondTimeline.recordClearBoundary(clearFloorSeq: 100, clearFloorAtNs: 1_500_000_000)
+        #expect(secondTimeline.feedClearFence == U7.FeedClearFence(clearEpoch: 3, clearBeforeSeq: 60))
+        let postEpoch4 = card("post-e4c", causalSeq: 61, epoch: 4, turnID: nil, after: nil, ns: 2_000_000_000)
+        _ = secondTimeline.syncFeed([postEpoch4], live: true)
+        secondTimeline.recordClearBoundary(clearFloorSeq: 200, clearFloorAtNs: 2_500_000_000)
+        #expect(secondTimeline.feedClearFence == U7.FeedClearFence(clearEpoch: 4, clearBeforeSeq: 60))
+        let uB = item("uB", .user, turn: 202, causalSeq: 202, turnID: "turn-b", ns: 3_000_000_000)
+        let secondAfter = secondTimeline.project(U7.LiveProjectInput(
+            entries: entries([uB]), cards: [postEpoch4, preEpoch2b], transcriptItems: [uB], settled: true
+        ))
+        #expect(secondAfter.order == ["uB", "post-e4c"])
+        #expect(!secondAfter.order.contains("pre-e2c"))
+    }
+
+    @Test func livePerCardProvenanceAdvancesLoadedEpochPastCachedPreClearRows() {
+        // A timeline rebuilt after eviction receives the cached feed list again plus a genuinely new live card:
+        // only the live card is marked live, so the cached epoch-3 row still lifts the loaded epoch before a clear.
+        let timeline = U7.LiveTimeline(conversation: "conv-per-card-live")
+        let u1 = item("u1", .user, turn: 1, causalSeq: 1, turnID: "turn-1", ns: 1_000_000_000)
+        let cachedPreEpoch3 = card("cached-e3", causalSeq: 50, epoch: 3, turnID: nil, after: nil, ns: 2_000_000_000)
+        let newLiveEpoch4 = card("new-live-e4", causalSeq: 51, epoch: 4, turnID: nil, after: nil, ns: 2_100_000_000)
+        #expect(timeline.syncFeed([cachedPreEpoch3, newLiveEpoch4], liveCardIDs: [newLiveEpoch4.id]))
+        let loaded = timeline.project(U7.LiveProjectInput(
+            entries: entries([u1]), cards: [cachedPreEpoch3, newLiveEpoch4],
+            transcriptItems: [u1], settled: true
+        ))
+        #expect(loaded.order == ["u1", "cached-e3", "new-live-e4"])
+
+        timeline.recordClearBoundary(clearFloorSeq: 100, clearFloorAtNs: 4_000_000_000)
+        #expect(timeline.feedClearFence == U7.FeedClearFence(clearEpoch: 4, clearBeforeSeq: 50))
+        let u2 = item("u2", .user, turn: 102, causalSeq: 102, turnID: "turn-2", ns: 5_000_000_000)
+        let delayedEpoch3 = card("delayed-e3", causalSeq: 50, epoch: 3, turnID: nil, after: nil, ns: 9_000_000_000)
+        let afterClear = timeline.project(U7.LiveProjectInput(
+            entries: entries([u2]), cards: [newLiveEpoch4, delayedEpoch3, cachedPreEpoch3],
+            transcriptItems: [u2], settled: true
+        ))
+        #expect(afterClear.order == ["u2", "new-live-e4"])
+        #expect(!afterClear.order.contains("delayed-e3"))
+        #expect(!afterClear.order.contains("cached-e3"))
+        #expect(afterClear.held.isEmpty)
+    }
+
+    @Test func liveConfirmedLoadPromotesLiveOnlyCardToLoadedEpoch() {
+        let liveOnly = card("live-e3", causalSeq: 50, epoch: 3, turnID: nil, after: nil, ns: 1_000_000_000)
+        // A card known only from a live push stays provisional: a clear infers clearEpoch 2 and keeps it.
+        let unconfirmed = U7.LiveTimeline(conversation: "conv-confirmed-before")
+        #expect(unconfirmed.syncFeed([liveOnly], liveCardIDs: [liveOnly.id]))
+        unconfirmed.recordClearBoundary(clearFloorSeq: 100, clearFloorAtNs: 2_000_000_000)
+        #expect(unconfirmed.feedClearFence == U7.FeedClearFence(clearEpoch: 2, clearBeforeSeq: 0))
+        #expect(unconfirmed.cardSurvivesFeedClearFence(liveOnly))
+
+        // An authoritative HTTP feed load returns the same card: it is promoted to loaded provenance and lifts the
+        // loaded epoch, so the next clear moves past epoch 3 and drops the pre-clear card and its replays.
+        let confirmed = U7.LiveTimeline(conversation: "conv-confirmed-after")
+        #expect(confirmed.syncFeed([liveOnly], liveCardIDs: [liveOnly.id]))
+        #expect(confirmed.syncFeed([liveOnly], confirmedLoadedIDs: [liveOnly.id]))
+        confirmed.recordClearBoundary(clearFloorSeq: 100, clearFloorAtNs: 2_000_000_000)
+        #expect(confirmed.feedClearFence == U7.FeedClearFence(clearEpoch: 4, clearBeforeSeq: 50))
+        let postClear = card("post-e4", causalSeq: 51, epoch: 4, turnID: nil, after: nil, ns: 3_000_000_000)
+        let delayedReplay = card("replay-e3", causalSeq: 50, epoch: 3, turnID: nil, after: nil, ns: 3_100_000_000)
+        let u2 = item("u2", .user, turn: 102, causalSeq: 102, turnID: "turn-2", ns: 2_500_000_000)
+        let after = confirmed.project(U7.LiveProjectInput(
+            entries: entries([u2]), cards: [liveOnly, postClear, delayedReplay],
+            transcriptItems: [u2], settled: true
+        ))
+        #expect(confirmed.feedClearFence == U7.FeedClearFence(clearEpoch: 4, clearBeforeSeq: 50))
+        #expect(after.order == ["u2", "post-e4"])
+        #expect(!after.order.contains("live-e3"))
+        #expect(!after.order.contains("replay-e3"))
+    }
+
+    @Test func remoteRewindEvidenceMatchesCanonicalTailGateAndIgnoresNonTailChanges() {
+        let u1 = item("u1", .user, turn: 1, causalSeq: 1, ns: 1_000_000_000)
+        let a1 = item("a1", .assistant, turn: 1, causalSeq: 1, ns: 1_100_000_000)
+        let u2 = item("u2", .user, turn: 2, causalSeq: 2, ns: 2_000_000_000)
+        let a2 = item("a2", .assistant, turn: 2, causalSeq: 2, ns: 2_100_000_000)
+        let evidence = U7.remoteRewindEvidence(previous: [u1, a1, u2, a2], current: [u1, a1])
+        #expect(evidence?.toTurn == 1)
+        #expect(evidence?.removedItemIDs == ["u2", "a2"])
+        #expect(evidence?.visibleItemIDs == ["u1", "a1"])
+        #expect(U7.remoteRewindEvidence(previous: [u1, a1], current: [u1, a1, u2, a2]) == nil)
+        #expect(U7.remoteRewindEvidence(previous: [u1, a1, u2], current: [u1, u2]) == nil)
+        #expect(U7.remoteRewindEvidence(previous: [u1, a1], current: [u1, a1]) == nil)
+        #expect(U7.remoteRewindEvidence(previous: [], current: [u1]) == nil)
+
+        // The live timeline uses the canonical tail gate: a leading-slice trim never records a rewrite, a tail removal does.
+        let timeline = U7.LiveTimeline(conversation: "conv-canonical-remote-gate")
+        #expect(!timeline.syncTranscript([u1, a1, u2, a2], earlierHistoryPending: false))
+        #expect(!timeline.syncTranscript([a1, u2, a2], earlierHistoryPending: false))
+        #expect(timeline.rewindContext == nil)
+        #expect(timeline.syncTranscript([u1, a1], earlierHistoryPending: false))
+        #expect(timeline.rewindContext != nil)
+    }
 }

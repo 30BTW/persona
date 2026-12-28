@@ -115,6 +115,10 @@ final class TasksStore {
     }
     /// Conversation id -> the group its cached feed belongs to (used to clean up a removed group).
     @ObservationIgnored private var feedGroups: [String: String] = [:]
+    /// Conversation id -> cached card ids first observed through a live WebSocket push and not yet returned by an
+    /// authoritative HTTP feed load. Per-card so a timeline rebuilt after eviction can tell loaded pre-clear rows
+    /// from out-of-order live post-clear cards without downgrading an already-loaded row.
+    @ObservationIgnored private var liveOnlyFeedCardIDs: [String: Set<String>] = [:]
     /// Conversation id → the day its Today card was asked for (once a day).
     @ObservationIgnored private var todayAsked: [String: String] = [:]
 
@@ -179,6 +183,7 @@ final class TasksStore {
         forgottenGroupConversations = []
         forgottenGroupOrder = []
         feedGroups = [:]
+        liveOnlyFeedCardIDs = [:]
     }
 
     private func isForgotten(_ conversation: String, group: String = "") -> Bool {
@@ -236,6 +241,7 @@ final class TasksStore {
         feedRecoveryPending.remove(conversation)
         todayAsked[conversation] = nil
         feedGroups[conversation] = nil
+        liveOnlyFeedCardIDs[conversation] = nil
         viewStore.forget(conversation: conversation, group: group)
     }
 
@@ -464,6 +470,7 @@ final class TasksStore {
         guard !isForgotten(conversation, group: group) else { return }
         feedGroups[conversation] = group
         feeds[conversation] = []
+        liveOnlyFeedCardIDs[conversation] = nil
         taskCards[conversation] = nil
         feedClearFloorSeqs[conversation] = nil
         earlierFeeds[conversation] = nil
@@ -504,6 +511,7 @@ final class TasksStore {
         loading[conversation] = nil
         feedWindows[conversation] = UUID()
         feeds[conversation] = []
+        liveOnlyFeedCardIDs[conversation] = nil
         earlierFeeds[conversation] = nil
         earlierCursors[conversation] = nil
         feedCursors[conversation] = nil
@@ -533,6 +541,7 @@ final class TasksStore {
         loading[conversation] = nil
         feedWindows[conversation] = UUID()
         feeds[conversation] = []
+        liveOnlyFeedCardIDs[conversation] = nil
         feedCursors[conversation] = nil
         feedRecoveryPending.remove(conversation)
         load(conversation, refreshTodos: false, api: feedAPIs[conversation])
@@ -646,7 +655,7 @@ final class TasksStore {
                 )
                 if survivesFence && !retiredByRewind {
                     viewStore.receive(item, group: group)
-                    merge([item], into: item.conversation, group: group)
+                    merge([item], into: item.conversation, group: group, live: true)
                 }
             } else if let index = earlierFeeds[item.conversation]?.firstIndex(where: { $0.id == item.id }) {
                 earlierFeeds[item.conversation]?[index] = item
@@ -691,7 +700,7 @@ final class TasksStore {
         }
     }
 
-    private func merge(_ items: [FeedItem], into conversation: String, group: String = "") {
+    private func merge(_ items: [FeedItem], into conversation: String, group: String = "", live: Bool = false) {
         guard !isForgotten(conversation, group: group) else { return }
         feedGroups[conversation] = group
         let accepted = items.filter {
@@ -703,6 +712,7 @@ final class TasksStore {
             return
         }
         var list = feeds[conversation] ?? []
+        let existingIDs = Set(list.map(\.id))
         // Replace complete items, including receipt updates (#3834) and fields removed by draft Undo.
         var indexes = Dictionary(list.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
         var changed = false
@@ -715,10 +725,25 @@ final class TasksStore {
                 changed = true
             }
         }
-        guard changed else { return }
-        list.sort { ($0.at, $0.id) < ($1.at, $1.id) }
-        feeds[conversation] = list
-        ChatTimelineU7Store.shared.recordFeed(conversation, cards: list)
+        if changed {
+            list.sort { ($0.at, $0.id) < ($1.at, $1.id) }
+            feeds[conversation] = list
+        }
+        // Track per-card provenance: only a genuinely new live card is live-only, while an authoritative load
+        // confirms the cards it returned and returns them to loaded provenance.
+        var liveOnly = liveOnlyFeedCardIDs[conversation] ?? []
+        let confirmedLoaded: Set<String>
+        if live {
+            for item in accepted where !existingIDs.contains(item.id) { liveOnly.insert(item.id) }
+            confirmedLoaded = []
+        } else {
+            confirmedLoaded = Set(accepted.map(\.id))
+            liveOnly.subtract(confirmedLoaded)
+        }
+        liveOnlyFeedCardIDs[conversation] = liveOnly.isEmpty ? nil : liveOnly
+        ChatTimelineU7Store.shared.recordFeed(
+            conversation, cards: list, liveCardIDs: liveOnly, confirmedLoadedIDs: confirmedLoaded
+        )
     }
 
     // MARK: What a conversation shows

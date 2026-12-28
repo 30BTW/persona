@@ -4655,6 +4655,8 @@ final class AppModel {
             let foldQuery = historyFoldQuery(for: key)
             let page = try await api.items(key, beforeSeq: nil, foldBackground: foldQuery.foldBackground,
                                            timelineMeta: foldQuery.timelineMeta, foldClasses: foldQuery.foldClasses)
+            // The conversation may have been deleted, dropped or replaced while the page was in flight.
+            guard !isDeletedConversation(key), existingChat(key) === store else { return nil }
             guard store.acceptsClearBoundary(page.span) else { return nil }
             let gap = applyBatch(store, kind: .latest, items: page.items, span: page.span, backlog: true, hasMore: page.hasMore, fallback: page.fallback == true)
             store.recordTimelineEntries(page.timelineEntries)
