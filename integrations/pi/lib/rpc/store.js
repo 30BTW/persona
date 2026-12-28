@@ -204,6 +204,7 @@ export function scanFirstNonEmptyLineBounded(file, {
     }
 
     if (hitEof) {
+      buffer += decoder.decode()
       const tail = buffer.slice(cursor).trim()
       if (tail) {
         return { exists: true, line: tail, empty: false, truncated: false, eof: true, scanned }
@@ -483,9 +484,29 @@ function ensureDir(path) {
   return ensureSafeDir(path)
 }
 
+const READ_NOFOLLOW = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0)
+
 function readJsonArray(file) {
-  if (!fs.existsSync(file)) return []
-  const raw = fs.readFileSync(file, 'utf8')
+  let st
+  try {
+    st = fs.lstatSync(file)
+  } catch (err) {
+    if (err?.code === 'ENOENT') return []
+    throw new RpcError(`invalid session store: ${err?.message || err}`, 'bad_request')
+  }
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new RpcError('invalid session store: symlinks are not allowed', 'bad_request')
+  }
+  let raw
+  try {
+    raw = fs.readFileSync(file, { encoding: 'utf8', flag: READ_NOFOLLOW })
+  } catch (err) {
+    if (err?.code === 'ENOENT') return []
+    if (err?.code === 'ELOOP') {
+      throw new RpcError('invalid session store: symlinks are not allowed', 'bad_request')
+    }
+    throw err
+  }
   if (!raw.trim()) return []
   const parsed = JSON.parse(raw)
   if (Array.isArray(parsed)) return parsed
@@ -498,7 +519,13 @@ function backfillNativeFile(row, sessionsRoot) {
     return
   }
   const dir = join(sessionsRoot, row.id)
-  if (!fs.existsSync(dir)) return
+  let dirStat
+  try {
+    dirStat = fs.lstatSync(dir)
+  } catch {
+    return
+  }
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return
   let names = []
   try {
     names = fs.readdirSync(dir)
