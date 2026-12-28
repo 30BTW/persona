@@ -261,49 +261,9 @@ func (h larkHost) InterruptConversation(ctx context.Context, rt assistantwire.Ch
 
 func (h larkHost) TurnPending(machine, session string) bool { return h.s.turnPending(machine, session) }
 
-func (h larkHost) Conversations(ctx context.Context) ([]proto.Session, string) {
-	return h.s.conversations(ctx, false, "")
-}
-
-func (h larkHost) ConversationName(sess proto.Session, main string) string {
-	return conversationName(sess, main)
-}
-
-func (h larkHost) Devices(ctx context.Context) []Device { return h.s.devices(ctx) }
-
-func (h larkHost) Device(ctx context.Context, id string) (Device, bool) { return h.s.device(ctx, id) }
-
-func (h larkHost) Sessions(ctx context.Context, machine string) ([]proto.Session, error) {
-	return h.s.sessions(ctx, machine)
-}
-
-func (h larkHost) UseHerdrTabName(ctx context.Context) bool { return h.s.useHerdrTabName(ctx) }
-
-func (h larkHost) SessionNamesAs(sess proto.Session, preferTab bool) (string, string) {
-	return feishuSessionNames(sess, preferTab)
-}
-
 func (h larkHost) FeishuRuns() int                             { return h.s.channelWaiting(channel.Feishu).Answers }
 func (h larkHost) VisiblePending() []proto.Interaction         { return h.s.visiblePendingInteractions() }
 func (h larkHost) PendingQuestion(ix proto.Interaction) string { return pendingQuestion(ix) }
-
-func (h larkHost) MainChat(ctx context.Context) (string, string) {
-	cfg := h.s.settings(ctx)
-	return cfg.Main, cfg.mainRouteMachine()
-}
-
-func (h larkHost) SessionModelCatalog(ctx context.Context, q assistantwire.ChatModelQuery) (assistantwire.ChatModelCatalog, error) {
-	return h.s.models().SessionExecutionView(ctx, q, h.s.spaceConversationDispatch(ctx, q.Target.Space), h.s.sendModel)
-}
-
-func (h larkHost) SwitchSessionModel(ctx context.Context, q assistantwire.ChatModelSwitchReq) (assistantwire.ChatModelSwitchResult, error) {
-	// The chat journal and launcher inventory use the live computer. The
-	// switch resolves the registered root separately for its durable operation.
-	if d := h.s.logicalHistory().PhysicalDevices(); d != nil {
-		q.Target.MachineID = d.Canonical(q.Target.MachineID)
-	}
-	return h.s.convswitch().ChatSwitch(ctx, q)
-}
 
 // ---- the cards' presses and typed answers ----
 
@@ -440,16 +400,6 @@ func (h larkHost) BatchDecisionAction(ctx context.Context, a *botcard.CardAction
 
 func (h larkHost) LaterHandled(ctx context.Context, id string) (bool, error) {
 	return h.s.laterHandled(ctx, id, time.Now())
-}
-
-func (h larkHost) ApplyModel(ctx context.Context, kind string, params map[string]any) error {
-	return h.s.models().ApplyModel(ctx, kind, params)
-}
-
-func (h larkHost) StartAgent(ctx context.Context, machine string, params map[string]any) (proto.Session, error) {
-	prompt, _ := params["prompt"].(string)
-	params["tab_name"] = localTabName(prompt)
-	return h.s.startChatAgent(ctx, machine, params)
 }
 
 // startChatAgent starts the coding agent the owner asked for on the Lark bot's /start card.

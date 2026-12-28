@@ -149,12 +149,17 @@ func waitingOn(t *testing.T, h *conversationHub, messages ...string) *assistant.
 // following starts a service that takes runs up again.
 func following(t *testing.T, h *conversationHub, runs []*channel.Run) *assistant.Service {
 	t.Helper()
+	return followingOn(t, h, runs)
+}
+
+func followingOn(t *testing.T, h assistant.Hub, runs []*channel.Run) *assistant.Service {
+	t.Helper()
 	anchors := channelroute.Anchors{}.With(machine, session, assistantwire.ChannelAnchor{Contribution: "examplechat", ReplyTo: runs[0].ReplyTo, Sequence: 1})
 	raw, err := json.Marshal(map[string]any{"runs": runs, "channel_anchor": anchors})
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &platformtest.MemStore{}
+	store := &platformtest.ChannelStore{}
 	store.SetRaw("channels.state", raw)
 	s := assistant.New(assistant.Options{Hub: h, Store: func() assistant.Store { return store }, Logf: func(string, ...any) {}})
 	t.Cleanup(s.Close)
@@ -181,6 +186,21 @@ func ended(t *testing.T, s *assistant.Service, h *conversationHub, cond func(ask
 			t.Fatalf("still waiting; asked %d times, sent %v", len(asks), sent)
 		}
 	}
+}
+
+// eventually looks every few milliseconds until cond holds, and reports whether it did within d.
+func eventually(t *testing.T, d time.Duration, cond func() bool) bool {
+	t.Helper()
+	tick, end := time.NewTicker(10*time.Millisecond), time.After(d)
+	defer tick.Stop()
+	for !cond() {
+		select {
+		case <-tick.C:
+		case <-end:
+			return cond()
+		}
+	}
+	return true
 }
 
 func asked(n int) func([]map[string]any, map[string][]string) bool {

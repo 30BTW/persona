@@ -215,12 +215,12 @@ func writeChannelAdmission(ctx context.Context, d *channelDelivery, next db.Chan
 
 // applyChannelRouteCommand commits the preference and the consumed command
 // together. The same input can resume its trailing text after a crash.
-func (s *Service) applyChannelRouteCommand(ctx context.Context, r *threadBindingRef, d *channelDelivery, target string) error {
+func (s *Service) applyChannelRouteCommand(ctx context.Context, r *threadBindingRef, d *channelDelivery, target channel.Target) error {
 	if d.checkpoint.RouteChanged {
 		return nil
 	}
 	c := &s.chans
-	if !r.isThread() || target != channel.TargetNew {
+	if !r.isThread() || target.Kind != channel.TargetNew {
 		c.routingMu.Lock()
 		defer c.routingMu.Unlock()
 	}
@@ -234,14 +234,14 @@ func (s *Service) applyChannelRouteCommand(ctx context.Context, r *threadBinding
 		return errChannelAdmissionChanged
 	}
 	p, generation := c.prefsForUpdate(r.channel), r.generation
-	if r.isThread() && target == channel.TargetNew {
+	if r.isThread() && target.Kind == channel.TargetNew {
 		var ok bool
 		p, generation, ok = c.resetThreadPrefs(*r)
 		if !ok {
 			return errChannelAdmissionChanged
 		}
 	} else {
-		p.Target = &channel.Target{Kind: target}
+		p.Target = &target
 	}
 	prefs := c.prefsWith(r.channel, p)
 	checkpoint := d.checkpoint

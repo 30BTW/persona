@@ -173,7 +173,7 @@ func (s *Service) toolChannelReply(ctx context.Context, machine, session string,
 			return s.chans.stLoaded && ok && a == orig
 		},
 		func(c string, reply channel.SendParams, m string, cur func() bool) error {
-			return s.channelSendFrom(ctx, c, reply, m, proto.ToneCardRef{}, cur)
+			return s.channelSendFrom(ctx, c, reply, m, proto.ToneCardRef{}, cur, nil)
 		},
 		func(c, replyTo string) {
 			s.chans.mu.Lock()

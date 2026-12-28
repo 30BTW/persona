@@ -163,26 +163,3 @@ func Route(ctx context.Context, p RoutePort, b Binding, v channel.View, m channe
 	}
 	return p.NewTarget(ctx, b.Channel(), m)
 }
-
-// StatusText renders the /status reply for a channel (moved body of channelStatusText).
-func StatusText(ctx context.Context, p RoutePort, b Binding, v channel.View) string {
-	l := p.BotLang(ctx)
-	where := i18n.T(l, "assistant-channels_plugin.main_chat")
-	if rt, err := Route(ctx, p, b, v, channel.Message{}); err == nil {
-		switch {
-		case rt.IsNew() && !rt.Main():
-			where = i18n.T(l, "assistant-channels_plugin.next_new_chat")
-		case !rt.Main():
-			where = rt.Label()
-		}
-	}
-	w := p.Waiting(b.Channel())
-	out := i18n.T(l, "assistant-channels_plugin.status_to", i18n.Args{"target": where})
-	if w.Answers > 0 {
-		out += i18n.T(l, "assistant-channels_plugin.status_answers", i18n.Args{"count": w.Answers})
-	}
-	if w.Asks > 0 {
-		out += i18n.T(l, "assistant-channels_plugin.status_asks", i18n.Args{"count": w.Asks})
-	}
-	return out
-}

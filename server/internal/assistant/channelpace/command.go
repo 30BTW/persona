@@ -2,18 +2,21 @@ package channelpace
 
 import (
 	"context"
-	"strings"
+	"fmt"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
-// CommandPort is the channel command orchestration's view of the root service. It reuses RoutePort for target
-// resolution and adds the few state/hub effects /stop needs. Delivery-aware routing and checkpointing stay in root
-// closures because they name the frozen channelDelivery type.
+// CommandPort is what a plugin channel's commands need of the root besides botcard.CommandData. It reuses RoutePort for
+// target resolution and adds the few state/hub effects /stop needs. Delivery-aware routing and checkpointing stay in
+// ReceiveHooks because they name the frozen channelDelivery type.
 type CommandPort interface {
 	RoutePort
+	// Runs are channel id's runs now (copies).
+	Runs(id string) []channel.Run
 	ThreadBindingCurrent(Binding) bool
 	InterruptSession(ctx context.Context, machine, session string) error
 	StopMatchingRun(ctx context.Context, b Binding, id, session string) error
@@ -21,91 +24,89 @@ type CommandPort interface {
 	Typing(ctx context.Context, id string, on bool)
 }
 
-// HandleCommand runs one of the commands every channel has; false (and the text to send on) for one it does not know:
-// it may be the conversation's own (/compact). reply delivers localized text to the note sink or the delivery notice;
-// applyRoute performs the main/new route switch for the active delivery or direct target; checkpoint persists a
-// single-use checkpoint for /stop when a delivery is in flight. inDelivery reports a checkpointed admission delivery,
-// whose route failures are returned rather than announced as a note.
-func HandleCommand(ctx context.Context, p CommandPort, b Binding, messageID, text string, plugin func() channel.View, inDelivery bool,
-	reply func(string), applyRoute func(target string) error, checkpoint func() error) (bool, string, error) {
-	return handleCommand(ctx, p, b, messageID, text, func() (channel.View, error) { return plugin(), nil }, inDelivery, reply, applyRoute, checkpoint)
+// pluginCommands are every switch of the shared commands: a plugin channel has them all, since only its owner's messages
+// reach a command (Receive).
+var pluginCommands = assistantwire.FeishuFeatures{Main: true, Agents: true}
+
+// pluginMessage is a message of a plugin's channel as the shared commands see it (botcard.CommandHost): answers are text.
+type pluginMessage struct {
+	p       CommandPort
+	binding Binding
+	hooks   ReceiveHooks
+	plugin  func() (channel.View, error)
 }
 
-func handleCommand(ctx context.Context, p CommandPort, b Binding, messageID, text string, plugin func() (channel.View, error), inDelivery bool,
-	reply func(string), applyRoute func(target string) error, checkpoint func() error) (bool, string, error) {
-	id := b.Channel()
-	name, rest, _ := strings.Cut(text, " ")
-	rest = strings.TrimSpace(rest)
-	l := p.BotLang(ctx)
-	routeFailed := func(err error) (bool, string, error) {
-		if !inDelivery {
-			reply(i18n.T(l, "http-status.unavailable"))
-		}
-		return true, "", err
+func (m *pluginMessage) Target(ctx context.Context) (t assistantwire.ChatTarget, resolved assistantwire.ChatResolved, err error) {
+	v, err := m.plugin()
+	if err != nil {
+		return t, resolved, fmt.Errorf("%w: %w", botcard.ErrCommandAborted, NewRetry(err))
 	}
-	switch strings.ToLower(name) {
-	case "/help", "/帮助": // i18n-ignore: command alias typed by the user
-		reply(i18n.T(l, "assistant-channels_plugin.help"))
-	case "/main", "/主对话": // i18n-ignore: command alias typed by the user
-		if err := applyRoute(channel.TargetMain); err != nil {
-			return routeFailed(err)
-		}
-		reply(i18n.T(l, "assistant-channels_plugin.now_to_main"))
-	case "/new", "/新对话": // i18n-ignore: command alias typed by the user
-		// In a thread it starts the thread over; the channel's target stays where it is.
-		threaded := b.IsThread()
-		if err := applyRoute(channel.TargetNew); err != nil {
-			return routeFailed(err)
-		}
-		if rest == "" {
-			if threaded {
-				reply(i18n.T(l, "assistant-channels_plugin.thread_next_is_new"))
-			} else {
-				reply(i18n.T(l, "assistant-channels_plugin.next_is_new"))
-			}
-			return true, "", nil
-		}
-		return false, rest, nil // "/new help me…": the rest starts it
-	case "/stop", "/停": // i18n-ignore: command alias typed by the user
-		v, perr := plugin()
-		if perr != nil {
-			return true, "", NewRetry(perr)
-		}
-		rt, err := Route(ctx, p, b, v, channel.Message{})
-		if !p.ThreadBindingCurrent(b) {
-			return true, "", ErrAdmissionChanged
-		}
-		switch {
-		case err != nil:
-			reply(i18n.T(l, "assistant-channels_plugin.not_stopped", i18n.Args{"error": err.Error()}))
-			return true, "", err
-		case rt.IsNew():
-			reply(i18n.T(l, "assistant-channels_plugin.nothing_running"))
-		default:
-			if checkpoint != nil {
-				if err := checkpoint(); err != nil {
-					return true, "", err
-				}
-			}
-			if err := p.InterruptSession(ctx, rt.Machine(), rt.Session().SessionID); err != nil {
-				reply(i18n.T(l, "assistant-channels_plugin.not_stopped", i18n.Args{"error": textfmt.Clip(textfmt.OneLine(err.Error()), 200)}))
-				return true, "", err
-			}
-			if err := p.StopMatchingRun(ctx, b, id, rt.Session().SessionID); err != nil {
-				return true, "", err
-			}
-			p.ChannelsChanged()
-			p.Typing(ctx, id, false)
-			reply(i18n.T(l, "assistant-channels_plugin.stopped"))
-		}
-	case "/status", "/状态": // i18n-ignore: command alias typed by the user
-		v, perr := plugin()
-		if perr != nil {
-			return true, "", NewRetry(perr)
-		}
-		reply(StatusText(ctx, p, b, v))
-	default:
-		return false, text, nil
+	rt, err := Route(ctx, m.p, m.binding, v, channel.Message{})
+	if !m.p.ThreadBindingCurrent(m.binding) {
+		return t, resolved, fmt.Errorf("%w: %w", botcard.ErrCommandAborted, ErrAdmissionChanged)
 	}
-	return true, "", nil
+	if err != nil {
+		return t, resolved, err
+	}
+	resolved = assistantwire.ChatResolved{Machine: rt.Machine(), MachineName: rt.MachineName(), Session: rt.Session(), Label: rt.Label(), Main: rt.Main(), IsNew: rt.IsNew()}
+	// A plugin channel keeps an agent as any other conversation: whose it is, the conversation says.
+	t = assistantwire.ChatTarget{Kind: assistantwire.ChatPersona, MachineID: resolved.Machine, SessionID: resolved.Session.SessionID}
+	switch {
+	case rt.Main():
+		t.Kind = assistantwire.ChatMain
+	case !rt.IsNew() && !resolved.Session.Assistant:
+		t.Kind = assistantwire.ChatAgent
+	}
+	return t, resolved, nil
 }
+
+func (m *pluginMessage) Route(ctx context.Context, t assistantwire.ChatTarget) error {
+	to := botcard.ChannelTargetFromChat(t)
+	if to.Kind == channel.TargetAgent {
+		to.Kind = channel.TargetConversation
+	}
+	// The hook owns the root binding and may reset a thread generation. The refreshed value goes into this snapshot, so
+	// the currency checks after the command see the identity the root has now.
+	refreshed, err := m.hooks.applyRoute(to)
+	if err != nil {
+		if !m.hooks.inDelivery {
+			m.Reply(ctx, i18n.T(m.p.BotLang(ctx), "http-status.unavailable"))
+		}
+		return err
+	}
+	m.binding = refreshed
+	return nil
+}
+
+func (m *pluginMessage) InThread() bool                            { return m.binding.IsThread() }
+func (m *pluginMessage) Draw(context.Context, string, string) bool { return false }
+func (m *pluginMessage) Reply(_ context.Context, text string)      { m.hooks.commandReply(text) }
+func (m *pluginMessage) Waiting() channel.Waiting                  { return m.p.Waiting(m.binding.Channel()) }
+
+func (m *pluginMessage) Once(context.Context) error {
+	if m.hooks.commandCheckpoint == nil {
+		return nil
+	}
+	return m.hooks.commandCheckpoint()
+}
+
+func (m *pluginMessage) TurnPending(machine, session string) bool {
+	return session != "" && PendingTurn(m.p.Runs(m.binding.Channel()), machine, session)
+}
+
+func (m *pluginMessage) Stop(ctx context.Context, rt assistantwire.ChatResolved) (string, error) {
+	id, session := m.binding.Channel(), rt.Session.SessionID
+	err := m.p.InterruptSession(ctx, rt.Machine, session)
+	_, message := StopNotice(m.p.BotLang(ctx), rt.Label, err)
+	if err != nil {
+		return message, err
+	}
+	if err := m.p.StopMatchingRun(ctx, m.binding, id, session); err != nil {
+		return "", err
+	}
+	m.p.ChannelsChanged()
+	m.p.Typing(ctx, id, false)
+	return message, nil
+}
+
+var _ botcard.CommandHost = (*pluginMessage)(nil)

@@ -3,12 +3,11 @@ package lark
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/botcard"
-	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -23,127 +22,137 @@ func newTaskWords(rest string) (string, bool)            { return botcard.NewTas
 // botCommand runs a /command. Not handled, the message goes on with the text returned: as it is for a command it does
 // not know (it may be the agent's own, like /compact), without the command for "/new <message>". root and parent are
 // the message's thread root and the message it replies to: the commands that act on a conversation follow the target
-// the thread binds, like a normal message does.
+// the thread binds, like a normal message does. What each command does is botcard.RunCommand's; the bot draws its cards
+// (botMessage) and adds the commands only it has.
 func (s core) botCommand(ctx context.Context, f FeishuFeatures, messageID, text, root, parent string) (bool, string) {
 	l := s.botLang(ctx)
 	cmd, rest, ok := parseBotCommand(text)
 	if !ok {
 		return false, text
 	}
-	// fallback goes as a rich-text list when Feishu refuses the card (the list cards carry their own; other command
-	// replies have none).
-	reply := func(c *botcard.Card, fallback string) {
-		if _, err := s.botPost(ctx, messageID, c, fallback); err != nil {
-			s.logf("bots: command reply: %v", err)
-		}
-	}
-	switch compat.LegacyBotCommand(cmd) {
-	case "/help", "/帮助":
-		reply(botcard.NewCard(i18n.T(l, "assistant-feishu_cards.help_title"), botcard.Blue, i18n.T(l, "assistant-feishu_cards.help_title")).Markdown(botHelp(l, f)), "")
-	case "/main", "/persona", "/主对话":
-		if !f.Main {
-			s.botNote(ctx, messageID, i18n.T(l, "assistant-feishu_cards.main_off"))
-			return true, ""
-		}
-		s.setBotCurrent(botTarget{Kind: targetMain})
-		s.botNote(ctx, messageID, i18n.T(l, "assistant-feishu_cards.now_to_main"))
-	case "/new", "/新对话":
-		if !f.Main {
-			s.botNote(ctx, messageID, i18n.T(l, "assistant-feishu_cards.main_off"))
-			return true, ""
-		}
-		if words, task := newTaskWords(rest); task {
-			if words == "" {
-				s.setBotCurrent(botTarget{Kind: targetPersona, Task: true})
-				s.botNote(ctx, messageID, i18n.T(l, "assistant-feishu_cards.new_task_needs_text"))
-				return true, ""
-			}
+	if words, task := newTaskWords(rest); task && f.Main && (cmd == "/new" || cmd == "/新对话") { // i18n-ignore: command alias typed by the user
+		if words != "" {
 			return false, words
 		}
-		s.setBotCurrent(botTarget{Kind: targetPersona})
-		if rest == "" {
-			s.botNote(ctx, messageID, i18n.T(l, "assistant-feishu_cards.next_is_new"))
-			return true, ""
-		}
-		return false, rest // "/new help me…": the rest starts it
-	case "/list", "/对话":
-		if !f.Main {
-			s.botNote(ctx, messageID, i18n.T(l, "assistant-feishu_cards.main_off"))
-			return true, ""
-		}
-		reply(s.conversationsCard(ctx))
-	case "/agents", "/agent":
-		if !f.Agents {
-			s.botNote(ctx, messageID, i18n.T(l, "assistant-feishu_cards.agents_off"))
-			return true, ""
-		}
-		reply(s.agentsCard(ctx, rest))
-	case "/start", "/开工":
-		if !f.Agents {
-			s.botNote(ctx, messageID, i18n.T(l, "assistant-feishu_cards.agents_off"))
-			return true, ""
-		}
-		reply(s.startAgentCard(ctx, rest), "")
-	case "/stop", "/停止", "/停":
-		_, message := s.stopConversation(ctx, f, s.botTargetFor(root, parent))
-		s.botNote(ctx, messageID, message)
+		s.setBotCurrent(botTarget{Kind: targetPersona, Task: true})
+		s.botNote(ctx, messageID, i18n.T(l, "assistant-feishu_cards.new_task_needs_text"))
 		return true, ""
-	case "/status", "/状态":
-		t := s.botTargetFor(root, parent)
-		if err := s.botAllowed(l, f, t); err != nil {
-			s.botNote(ctx, messageID, err.Error())
-			return true, ""
-		}
-		card, fallback := s.statusCard(ctx, t)
-		reply(card, fallback)
-	case "/modellist", "/modelchange":
-		s.botModels(ctx, f, messageID, cmd, rest, root, parent)
-	case "/tasks", "/进展", "/总览": // i18n-ignore: command aliases typed by the user; the catalogs describe them in /help
-		if f.Board && s.standingBoardCommand(ctx) {
-			break
-		}
-		cards, fallbacks := s.h.TasksOverview(ctx)
-		for i, c := range cards {
-			reply(c, fallbacks[i])
-		}
+	}
+	m := &botMessage{s: s, f: f, id: messageID, target: s.botTargetFor(root, parent)}
+	handled, left, err := botcard.RunCommand(ctx, l, f, s.h, m, messageID, text)
+	if err != nil {
+		s.logf("bots: %s: %v", cmd, err)
+	}
+	if handled || left != text {
+		return handled, left
+	}
+	switch cmd {
 	case "/decisions", "/decision", "/拍板", "/待拍板": // i18n-ignore: command aliases typed by the user; the catalogs describe them in /help
-		cards, fallbacks := s.h.DecisionGroupsCards(ctx)
-		for i, c := range cards {
-			reply(c, fallbacks[i])
-		}
-	default:
-		if s.workbenchCommand(ctx, f, cmd) { // /home, /today, /inbox with the workbench on (workbench.go)
-			return true, ""
-		}
-		// A command the bot does not know goes on as it is (an agent's own, like /compact). A bare one a letter off
-		// one of the bot's (/stpo for /stop) sent to a Persona conversation would sit in line behind the turn it
-		// meant to stop and be answered: the owner is asked instead. Words after it (/news what is in the news today) make it a
-		// message; an agent's may be the project's own (/lint), so it goes. A doubled slash (//stpo) sends the text
-		// itself, one slash off, but only before a bot command or a slip of one and outside an agent: other text that
-		// starts with // (a "// TODO" note, "//example.com/x") goes as written.
-		toAgent := s.botTargetFor(root, parent).Agent()
-		if word, ok := strings.CutPrefix(cmd, "/"); ok && strings.HasPrefix(word, "/") {
-			if literal, ok := strings.CutPrefix(strings.TrimLeftFunc(text, unicode.IsSpace), "/"); ok && !toAgent && (botcard.IsCommandName(word) || botCommandTypo(word) != "") {
-				return false, literal
-			}
-			return false, text
-		}
-		if want := botCommandTypo(cmd); want != "" && rest == "" && !toAgent {
-			s.botNote(ctx, messageID, i18n.T(l, "assistant-feishu_cards.command_typo", i18n.Args{"got": cmd, "want": want}))
-			return true, ""
+		m.post(ctx, s.h.DecisionGroupsCards)
+		return true, ""
+	}
+	if s.workbenchCommand(ctx, f, cmd) { // /home, /today, /inbox with the workbench on (workbench.go)
+		return true, ""
+	}
+	// A command the bot does not know goes on as it is (an agent's own, like /compact). A bare one a letter off
+	// one of the bot's (/stpo for /stop) sent to a Persona conversation would sit in line behind the turn it
+	// meant to stop and be answered: the owner is asked instead. Words after it (/news what is in the news today) make it a
+	// message; an agent's may be the project's own (/lint), so it goes. A doubled slash (//stpo) sends the text
+	// itself, one slash off, but only before a bot command or a slip of one and outside an agent: other text that
+	// starts with // (a "// TODO" note, "//example.com/x") goes as written.
+	toAgent := m.target.Agent()
+	if word, ok := strings.CutPrefix(cmd, "/"); ok && strings.HasPrefix(word, "/") {
+		if literal, ok := strings.CutPrefix(strings.TrimLeftFunc(text, unicode.IsSpace), "/"); ok && !toAgent && (botcard.IsCommandName(word) || botCommandTypo(word) != "") {
+			return false, literal
 		}
 		return false, text
 	}
-	return true, ""
+	if want := botCommandTypo(cmd); want != "" && rest == "" && !toAgent {
+		s.botNote(ctx, messageID, i18n.T(l, "assistant-feishu_cards.command_typo", i18n.Args{"got": cmd, "want": want}))
+		return true, ""
+	}
+	return false, text
+}
+
+// botMessage is the owner's message in the bot's chat as the shared commands see it (botcard.CommandHost).
+type botMessage struct {
+	s      core
+	f      FeishuFeatures
+	id     string
+	target botTarget
+	rt     resolvedTarget // Target's answer, for the /status card
+	err    error
+}
+
+func (m *botMessage) Target(ctx context.Context) (botTarget, resolvedTarget, error) {
+	if m.rt, m.err = m.s.resolveBotTarget(ctx, m.target); m.err != nil {
+		return m.target, m.rt, fmt.Errorf("%w: %w", botcard.ErrTargetGone, m.err)
+	}
+	return m.target, m.rt, nil
+}
+
+func (m *botMessage) Route(_ context.Context, t botTarget) error {
+	m.s.setBotCurrent(t)
+	return nil
+}
+
+func (m *botMessage) InThread() bool                         { return false }
+func (m *botMessage) Reply(ctx context.Context, text string) { m.s.botNote(ctx, m.id, text) }
+func (m *botMessage) Once(context.Context) error             { return nil } // message.go takes a message once
+func (m *botMessage) Waiting() channel.Waiting               { return channel.Waiting{Answers: m.s.h.FeishuRuns()} }
+
+func (m *botMessage) TurnPending(machine, session string) bool {
+	return m.s.h.TurnPending(machine, session)
+}
+
+func (m *botMessage) Stop(ctx context.Context, rt resolvedTarget) (string, error) {
+	_, message := m.s.h.InterruptConversation(ctx, rt)
+	return message, nil
+}
+
+// Draw answers with the bot's cards. A list card carries its own rich text for when Feishu refuses the card.
+func (m *botMessage) Draw(ctx context.Context, cmd, rest string) bool {
+	card := func(c *botcard.Card, fallback string) {
+		m.post(ctx, func(context.Context) ([]*botcard.Card, []string) { return []*botcard.Card{c}, []string{fallback} })
+	}
+	switch cmd {
+	case "/help":
+		l := m.s.botLang(ctx)
+		title := i18n.T(l, "assistant-feishu_cards.help_title")
+		card(botcard.NewCard(title, botcard.Blue, title).Markdown(botHelp(l, m.f)), "")
+	case "/list":
+		card(m.s.conversationsCard(ctx))
+	case "/agents":
+		card(m.s.agentsCard(ctx, rest))
+	case "/start":
+		card(m.s.startAgentCard(ctx, rest), "")
+	case "/status":
+		card(m.s.statusCard(ctx, m.target, m.rt, m.err))
+	case "/tasks":
+		if !m.f.Board || !m.s.standingBoardCommand(ctx) {
+			m.post(ctx, m.s.h.TasksOverview)
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (m *botMessage) post(ctx context.Context, cards func(context.Context) ([]*botcard.Card, []string)) {
+	list, fallbacks := cards(ctx)
+	for i, c := range list {
+		if _, err := m.s.botPost(ctx, m.id, c, fallbacks[i]); err != nil {
+			m.s.logf("bots: command reply: %v", err)
+		}
+	}
 }
 
 // statusCard is /status plus the same content as plain text (the fallback when Feishu refuses the card): the
 // target's work state (offline / unknown never reads as idle), last activity, goal and pending questions. With the
 // fleet online both sources are local; the web button is built once and is nil without a public_url.
-func (s core) statusCard(ctx context.Context, t botTarget) (*botcard.Card, string) {
+func (s core) statusCard(ctx context.Context, t botTarget, rt resolvedTarget, err error) (*botcard.Card, string) {
 	l := s.botLang(ctx)
 	card := botcard.NewCard("", "", i18n.T(l, "assistant-feishu_cards.status_title"))
-	rt, err := s.resolveBotTarget(ctx, t) // one resolve: the target line reuses its label, not targetLabel's
 	label := i18n.T(l, "assistant-feishu.not_found")
 	switch {
 	case err == nil && t.Kind == targetPersona && rt.IsNew:
@@ -260,8 +269,7 @@ var fallbackText = strings.NewReplacer("`", "", "*", "", "_", "", "[", "", "]", 
 // conversationsCard lists recent Persona conversations with a button to switch to each. It also returns the same
 // list as plain text: the card goes with it as fallback, so a refused card still shows every conversation.
 func (s core) conversationsCard(ctx context.Context) (*botcard.Card, string) {
-	list, main := s.h.Conversations(ctx)
-	sort.SliceStable(list, func(i, j int) bool { return list[i].UpdatedAt.After(list[j].UpdatedAt) })
+	list, main := botcard.RecentConversations(ctx, s.h)
 	st, _ := s.feishuStatusKept(ctx)
 	web := strings.TrimRight(st.PublicURL, "/")
 	return botcard.CommandConversations(s.botLang(ctx), list, main,
@@ -274,47 +282,32 @@ func (s core) conversationsCard(ctx context.Context) (*botcard.Card, string) {
 // agentsCard lists the agents worth talking to: needing you, working, finished unseen, then the ones idle lately.
 // It also returns the same list as plain text, used as the card's fallback when Feishu refuses the card.
 func (s core) agentsCard(ctx context.Context, query string) (*botcard.Card, string) {
-	type row struct {
-		d    Device
-		sess proto.Session
-	}
-	var rows []row
-	q := strings.ToLower(query)
-	for _, d := range s.h.Devices(ctx) {
-		list, _ := s.h.Sessions(ctx, d.ID)
-		for _, sess := range list {
-			if !botcard.CommandAgentListed(sess, d.Name, q) {
-				continue
-			}
-			rows = append(rows, row{d, sess})
-		}
-	}
-	sort.SliceStable(rows, func(i, j int) bool { return botcard.CommandAgentBefore(rows[i].sess, rows[j].sess) })
+	list, machines := botcard.RecentAgents(ctx, s.h, query)
 	l := s.botLang(ctx)
 	title := i18n.T(l, "assistant-feishu_cards.agents_title")
 	c := botcard.NewCard(title, botcard.Blue, i18n.T(l, "assistant-feishu_cards.agents_summary"))
 	startNew := botcard.Btn(i18n.T(l, "assistant-feishu_cards.start_new"), botcard.Primary, map[string]any{"a": "start_form"})
-	if len(rows) == 0 {
+	if len(list) == 0 {
 		empty := i18n.T(l, "assistant-feishu_cards.no_agents")
 		return c.Markdown(empty).Buttons(startNew), title + "\n\n" + empty
 	}
 	var b strings.Builder
 	b.WriteString(title + "\n")
 	preferTab := s.h.UseHerdrTabName(ctx)
-	for i, r := range rows {
+	for i, sess := range list {
 		if i == 10 {
-			more := i18n.T(l, "assistant-feishu_cards.more_agents", i18n.Args{"count": len(rows) - 10})
+			more := i18n.T(l, "assistant-feishu_cards.more_agents", i18n.Args{"count": len(list) - 10})
 			c.Note(more)
 			b.WriteString(more + "\n")
 			break
 		}
-		primary, secondary := s.h.SessionNamesAs(r.sess, preferTab)
+		primary, secondary := s.h.SessionNamesAs(sess, preferTab)
 		label := clip(oneLine(primary), botListNameMost)
-		name := clip(oneLine(r.d.Name), botListNameMost)
+		name := clip(oneLine(machines[sess.MachineID]), botListNameMost)
 		// The row is pressed whole: the chat's messages go to that agent from then on.
-		c.Row(map[string]any{"a": "switch", "k": targetAgent, "m": r.d.ID, "s": r.sess.SessionID, "t": label + " · " + name},
-			agentRowMarkdown(l, label, secondary, name, r.sess, 90))
-		fmt.Fprintf(&b, "- %s · %s · %s\n", fallbackText.Replace(label), fallbackText.Replace(name), i18n.T(l, "assistant-feishu_cards.state_"+r.sess.State))
+		c.Row(map[string]any{"a": "switch", "k": targetAgent, "m": sess.MachineID, "s": sess.SessionID, "t": label + " · " + name},
+			agentRowMarkdown(l, label, secondary, name, sess, 90))
+		fmt.Fprintf(&b, "- %s · %s · %s\n", fallbackText.Replace(label), fallbackText.Replace(name), i18n.T(l, "assistant-feishu_cards.state_"+sess.State))
 	}
 	return c.Buttons(startNew), strings.TrimSpace(b.String())
 }
@@ -322,10 +315,8 @@ func (s core) agentsCard(ctx context.Context, query string) (*botcard.Card, stri
 // startAgentCard is a form to start a coding agent on a machine.
 func (s core) startAgentCard(ctx context.Context, prompt string) *botcard.Card {
 	var opts []botcard.Option
-	for _, d := range s.h.Devices(ctx) {
-		if d.Online {
-			opts = append(opts, botcard.Option{Label: d.Name, Value: d.ID})
-		}
+	for _, d := range botcard.OnlineDevices(ctx, s.h) {
+		opts = append(opts, botcard.Option{Label: d.Name, Value: d.ID})
 	}
 	var mode any
 	if s.workbenchActive() {

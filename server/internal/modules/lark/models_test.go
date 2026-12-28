@@ -170,7 +170,7 @@ func TestBotModelsReceiptsAndTarget(t *testing.T) {
 			}
 			return assistantwire.ChatModelSwitchResult{Outcome: outcome}, nil
 		}
-		s.chat().botModels(t.Context(), FeishuFeatures{Main: true}, "om_change", "/modelchange", "m1", "", "parent")
+		s.chat().botCommand(t.Context(), FeishuFeatures{Main: true}, "om_change", "/modelchange m1", "", "parent")
 		notes := f.appParams(AppFeishu, FeishuText)
 		if len(notes) == 0 || notes[len(notes)-1]["text"] != i18n.T(s.chat().botLang(t.Context()), "assistant-feishu_cards."+key) {
 			t.Fatalf("%s: %v", outcome, notes)

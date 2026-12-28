@@ -45,7 +45,7 @@ func TestReceiveGate(t *testing.T) {
 	} {
 		for _, text := range []string{"North", "/status"} {
 			tc.m.ID, tc.m.Text = "m1", text
-			_, handled, err := Receive(t.Context(), tc.book, NewBinding("c", "", 0, 0, 0), tc.m, "action", ReceiveHooks{})
+			_, handled, err := Receive(t.Context(), tc.book, nil, NewBinding("c", "", 0, 0, 0), tc.m, "action", ReceiveHooks{})
 			var retry *Retry
 			if err == nil || handled || errors.As(err, &retry) != tc.retry {
 				t.Errorf("%s, %q: handled=%v err=%v, want retry=%v", name, text, handled, err, tc.retry)

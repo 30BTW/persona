@@ -47,7 +47,7 @@ type larkLayer struct {
 func (s *Service) larkModule() larkhost.Layer {
 	s.lark.once.Do(func() {
 		s.lark.layer = larkhost.None{}
-		if l, ok := larkhost.New(s.moduleSwitch, larkHost{s: s, CardPort: overviewdigest.NewCardPort(s, func() overviewdigest.CardSettings { return s.store() })}, s.larkStart()); ok { // nothing when built out or switched off
+		if l, ok := larkhost.New(s.moduleSwitch, larkHost{channelData: channelData{s: s}, s: s, CardPort: overviewdigest.NewCardPort(s, func() overviewdigest.CardSettings { return s.store() })}, s.larkStart()); ok { // nothing when built out or switched off
 			s.lark.layer = l
 		}
 	})
@@ -105,6 +105,7 @@ func (f feishuSink) progress(ctx context.Context, r *channel.Run, took time.Dura
 	f.s.larkModule().TurnProgress(ctx, r, took, steps, live)
 }
 
+func (feishuSink) draws(context.Context, *channel.Run) bool { return true }
 func (f feishuSink) folded(ctx context.Context, o *channel.Run, owner *chanLive) {
 	var st any
 	if owner != nil {
@@ -148,6 +149,7 @@ func (f feishuSink) progressIdle() time.Duration { return f.s.larkModule().TurnP
 
 // larkHost is the core as the lark module reaches it (larkhost.Host).
 type larkHost struct {
+	channelData
 	s *Service
 	overviewdigest.CardPort
 }
@@ -368,15 +370,6 @@ func (h larkHost) BoardCard(ctx context.Context, now time.Time) (*botcard.Card, 
 }
 
 func (h larkHost) FleetReady() bool { return h.s.fleetReady() }
-
-func (h larkHost) TasksOverview(ctx context.Context) ([]*botcard.Card, []string) {
-	var cards []*botcard.Card
-	var fallbacks []string
-	for _, oc := range h.s.tasksOverview(ctx) {
-		cards, fallbacks = append(cards, oc.card), append(fallbacks, oc.fallback)
-	}
-	return cards, fallbacks
-}
 
 func (h larkHost) DecisionGroupsCards(ctx context.Context) ([]*botcard.Card, []string) {
 	return h.s.decisionGroupsCards(ctx)

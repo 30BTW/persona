@@ -97,11 +97,13 @@ func (s *Service) channelProgressTick(id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	sink, _ := s.sinkFor(ctx, r.Channel)
+	ps, draws := sink.(channelProgress)
+	draws = draws && ps.draws(ctx, r)
 	c := &s.chans
 	c.mu.Lock()
 	pending := r.ReceiptPending
 	c.mu.Unlock()
-	if ts, ok := sink.(channelTyping); ok {
+	if ts, ok := sink.(channelTyping); ok && !draws {
 		if pending {
 			// A status note has its own idempotency key. The eventual answer
 			// still uses the original reply destination and answer key.
@@ -145,8 +147,7 @@ func (s *Service) channelProgressTick(id string) {
 		ts.typing(ctx, true)
 		return
 	}
-	ps, ok := sink.(channelProgress)
-	if !ok || !prog.mu.TryLock() {
+	if !draws || !prog.mu.TryLock() {
 		return
 	}
 	defer prog.mu.Unlock()

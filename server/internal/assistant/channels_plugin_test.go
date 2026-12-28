@@ -87,7 +87,6 @@ func TestChannelReceiveCommandRestAnswersAsk(t *testing.T) {
 // A message without a command, and one with a command the channel bot does not know (the conversation's own), both
 // go on exactly as they were typed.
 func TestChannelReceiveNonCommandTextGoesOnUnchanged(t *testing.T) {
-	ctx := context.Background()
 	for _, c := range []struct{ name, msg string }{
 		{"plain", "帮我写周报"},
 		{"unknown command", "/compact 你好"},
@@ -100,11 +99,6 @@ func TestChannelReceiveNonCommandTextGoesOnUnchanged(t *testing.T) {
 				t.Fatalf("forwarded %q, want it to contain %q", text, c.msg)
 			}
 		})
-	}
-	// And channelCommand hands an unknown command back byte for byte.
-	s, _, _, _ := newTextAskService(t)
-	if handled, rest := s.channelCommand(ctx, "examplechat", channel.Message{ID: "m9", Text: "/compact 你好"}, "/compact 你好"); handled || rest != "/compact 你好" {
-		t.Fatalf("unknown command: handled=%v rest=%q", handled, rest)
 	}
 }
 

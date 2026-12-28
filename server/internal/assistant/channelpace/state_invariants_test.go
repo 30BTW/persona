@@ -436,7 +436,7 @@ func TestReceiveStopAndStatusRetryWhenPluginUnavailable(t *testing.T) {
 			var replied []string
 			hooks := channelpace.NewReceiveHooks(true, nil, func(s string) { replied = append(replied, s) }, nil, nil, nil, nil)
 			m := channel.Message{ID: "m1", Owner: &yes, Text: cmd}
-			_, handled, err := channelpace.Receive(t.Context(), book, channelpace.NewBinding("mention-ch", "", 1, 1, 0), m, "act", hooks)
+			_, handled, err := channelpace.Receive(t.Context(), book, nil, channelpace.NewBinding("mention-ch", "", 1, 1, 0), m, "act", hooks)
 			var retry *channelpace.Retry
 			if !errors.As(err, &retry) {
 				t.Fatalf("%s: err = %v (handled=%v replied=%q interrupts=%d), want *Retry", cmd, err, handled, replied, book.interrupts)
