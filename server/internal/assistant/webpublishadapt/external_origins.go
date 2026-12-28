@@ -141,6 +141,32 @@ func (s *ExternalAgentOriginStore) RecordWithResult(
 		// Creation provenance is immutable once recorded; resumes and session-ID replays cannot overwrite it.
 		return prev.provenanceResult(), nil
 	}
+	if prevPending := s.pending[key]; prevPending != nil {
+		// Uncommitted creation provenance is already captured for this session; never let a later
+		// replay or resume overwrite it. Flush pending records to durable storage before returning.
+		next := make(map[string]*externalAgentOriginEntry, len(s.entries)+len(s.pending))
+		for k, v := range s.entries {
+			next[k] = v
+		}
+		for k, v := range s.pending {
+			if _, exists := next[k]; !exists {
+				next[k] = v
+			}
+		}
+		if st != nil {
+			wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := st.PutSetting(wctx, externalAgentOriginsSettingKey, next); err != nil {
+				if logf != nil {
+					logf("save external agent origins: %v", err)
+				}
+				return assistantwire.AgentExternalOriginResult{}, err
+			}
+		}
+		s.entries = next
+		s.pending = nil
+		return prevPending.provenanceResult(), nil
+	}
 	if p.Resume {
 		// Resuming a pre-existing owner/unrecorded session must never fabricate external creation provenance.
 		return assistantwire.AgentExternalOriginResult{}, nil
