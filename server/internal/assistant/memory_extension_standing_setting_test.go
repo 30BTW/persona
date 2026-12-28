@@ -25,8 +25,8 @@ func TestMemoryExtensionStandingChoiceEndToEnd(t *testing.T) {
 	carried := func(t *testing.T) int {
 		t.Helper()
 		section := s.standingMemorySection(ctx, "qa-machine", "qa-main")
-		if len(section) > 4096 {
-			t.Fatalf("section uses %d bytes", len(section))
+		if len(section) <= 4096 {
+			t.Fatalf("full section uses %d bytes, want above the old ceiling", len(section))
 		}
 		ctxText := s.Context(ctx, ContextParams{MachineID: "qa-machine", SessionID: "qa-main"}).Text
 		n := 0
@@ -49,8 +49,8 @@ func TestMemoryExtensionStandingChoiceEndToEnd(t *testing.T) {
 		setSettings(t, s, func(v *Settings) { v.MemoryExtensionStandingBytes = &choice })
 		src.batch.StandingBytes = choice
 		s.live.standing.Reset("qa-machine", "qa-main")
-		if n := carried(t); n != 7 {
-			t.Errorf("choice %d: got %d rendered entries", choice, n)
+		if n := carried(t); n != len(ext) {
+			t.Errorf("choice %d: got %d rendered entries, want all %d", choice, n, len(ext))
 		}
 		a, err := s.standingMemory(ctx, "qa-main")
 		if err != nil || len(a.Entries) != 8 {
@@ -70,7 +70,7 @@ func TestMemoryStandingPinAndDynamicScope(t *testing.T) {
 	src.batch.Entries = qaSourceEntries(rows...)
 	p := ContextParams{MachineID: "qa-machine", SessionID: "qa-plain-1", Query: "sampletopic"}
 	read := func() string { return s.Context(t.Context(), p).Text }
-	if got := read(); !strings.Contains(got, "initial") || !strings.Contains(got, "verify this") || strings.Contains(got, "private") {
+	if got := read(); !strings.Contains(got, "initial") || strings.Contains(got, "private") {
 		t.Fatal(got)
 	}
 	if d := s.standingTurnDedup(t.Context(), p.MachineID, p.SessionID, src.batch); !d.Has("", "initial") || d.Has(memoryExtensionIDPrefix+"stance", "") {

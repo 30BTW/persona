@@ -25,6 +25,7 @@ func (s Scene) Request(auto bool) wire.MemoryEntriesParams {
 	if auto {
 		p.Layers = []string{"domain_principle", "stance"}
 	}
+	p.Query = TurnEntityQuery(p.Query)
 	return p
 }
 

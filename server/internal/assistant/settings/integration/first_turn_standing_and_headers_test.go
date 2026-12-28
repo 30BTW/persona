@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -63,6 +64,7 @@ type fakeMemoryExt struct {
 	reads   []extmgr.MemorySourceRead
 	onChang []func(context.Context)
 	readHit chan struct{}
+	queries []string
 }
 
 func (f *fakeMemoryExt) MemorySourceReads(_ context.Context, _ extmgr.MemoryReadBounds) []extmgr.MemorySourceRead {
@@ -99,6 +101,13 @@ func (f *fakeMemoryExt) notify(ctx context.Context) {
 	for _, fn := range fns {
 		fn(ctx)
 	}
+}
+
+func (f *fakeMemoryExt) MemoryRecall(_ context.Context, _ string, p wire.MemoryRecallParams) (wire.MemoryRecallResult, error) {
+	f.mu.Lock()
+	f.queries = append(f.queries, p.Query)
+	f.mu.Unlock()
+	return wire.MemoryRecallResult{}, nil
 }
 
 func (f *fakeMemoryExt) AgentTools(context.Context, bool) ([]proto.Tool, []proto.Tool) {
@@ -313,7 +322,11 @@ func TestFirstTurnStandingHeadersRefreshAndCacheResilience(t *testing.T) {
 		})
 	}
 
-	// Defect B: Feishu bot header and supervision prompt header must be stripped before entity matching.
+	// Defect B: Feishu bot header and supervision prompt header must be stripped before enkeep recall.
+	t.Setenv(memrecall.EnvMemoryRecall, "1")
+	memExt.mu.Lock()
+	memExt.queries = nil
+	memExt.mu.Unlock()
 	botQuery := prompts.RenderBotMessage(prompts.BotMessage{
 		Persona:  true,
 		Topic:    true,
@@ -325,14 +338,23 @@ func TestFirstTurnStandingHeadersRefreshAndCacheResilience(t *testing.T) {
 	if strings.Contains(botCtx, entityNotify.Text) {
 		t.Fatalf("Feishu bot header triggered supervision tool entity rule:\n%s", botCtx)
 	}
-	if !strings.Contains(botCtx, entityAlpha.Text) {
-		t.Fatalf("owner entity alpha-gateway missing after stripping Feishu header:\n%s", botCtx)
+	memExt.mu.Lock()
+	queries := append([]string{}, memExt.queries...)
+	memExt.mu.Unlock()
+	if len(queries) != 1 || queries[0] != "Check alpha-gateway health" {
+		t.Fatalf("enkeep queries after Feishu header = %q, want only the owner text", queries)
 	}
 
 	supQuery := prompts.RenderSupervisionInstructionsFor(prompts.SupervisionParts{Main: true, Leader: true})
 	supCtx := requestContextText(t, s, ctx, machine, "start-space-1", "/home/user/.persona/tracks/work", supQuery)
 	if strings.Contains(supCtx, entityNotify.Text) {
 		t.Fatalf("supervision system header triggered entity rule:\n%s", supCtx)
+	}
+	memExt.mu.Lock()
+	queries = append([]string{}, memExt.queries...)
+	memExt.mu.Unlock()
+	if len(queries) != 1 {
+		t.Fatalf("supervision header produced another enkeep query: %q", queries)
 	}
 
 	// Defect D + C: generation bump with timeout retains previous standing rules; subsequent recovery revokes removed rule immediately.

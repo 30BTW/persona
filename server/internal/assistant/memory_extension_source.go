@@ -63,16 +63,19 @@ func (c *memoryExtensionCache) cache() *memrecall.BatchCache[memoryExtensionBatc
 	c.once.Do(func() {
 		c.bc = memrecall.NewBatchCache(
 			func(ctx context.Context) (memoryExtensionBatch, memrecall.ReadOutcome) {
-				generation := c.r.MemorySourcesGeneration()
+				reason, generation := memrecall.CacheRefreshReasonFromContext(ctx), c.r.MemorySourcesGeneration()
 				reads := c.r.MemorySourceReads(ctx, extmgr.DefaultMemoryReadBounds())
 				b, outcome, dropped := memoryExtensionMergeReported(reads)
+				failed := kbtools.FailedSourceReads(reads)
 				if generation != c.r.MemorySourcesGeneration() {
+					kbtools.ObserveRefresh(c.logf, reason, generation, len(b.Entries), len(reads), failed, true)
 					return memoryExtensionBatch{}, memrecall.ReadOutcome{}.WithSource(true)
 				}
 				b.SourceGeneration = &generation
 				if len(dropped) > 0 && c.logf != nil {
 					c.logf("memory: ignored invalid applicability dimensions (entries kept): %s", memoryapp.FormatDrops(dropped))
 				}
+				kbtools.ObserveRefresh(c.logf, reason, generation, len(b.Entries), len(reads), failed, false)
 				return b, outcome
 			},
 			c.r.MemorySourcesGeneration,
@@ -246,7 +249,8 @@ func (s *Service) standingMemorySectionWith(ctx context.Context, machine, sessio
 	}
 	f.renderStanding = true
 	a := s.assembleExtension(ctx, f, b)
-	section, entries := memoryapp.Standing(a.Entries, f.MemoryLang, b.standingBudget(s.memoryExtensionStandingBytes(ctx)))
+	section, entries := memoryapp.StandingAll(a.Entries, f.MemoryLang)
+	kbtools.ObserveStanding(s.logf, f.MemoryRole, string(f.Scene.CallerScene()), entries, section)
 	version.Remember(b.Entries, entries)
 	s.journalMemory(ctx, session, "", "standing", entries)
 	for _, e := range entries {

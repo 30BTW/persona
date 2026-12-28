@@ -54,7 +54,7 @@ func (s *Service) standingTurnDedup(ctx context.Context, machine, session string
 	f := s.assembleForConversation(ctx, session, memoryapp.RoleStanding)
 	f.renderStanding = true
 	a := s.assembleExtension(ctx, f, b)
-	_, selected := memoryapp.Standing(a.Entries, f.MemoryLang, b.standingBudget(s.memoryExtensionStandingBytes(ctx)))
+	_, selected := memoryapp.StandingAll(a.Entries, f.MemoryLang)
 	for _, e := range selected {
 		d.Add(string(e.ID), normalizeMemoryLine(e.Text))
 	}
@@ -93,12 +93,7 @@ func (s *Service) entityMemorySectionWith(ctx context.Context, machine, session,
 	if !legacyOpen && len(recall.Lines()) == 0 {
 		return ""
 	}
-	var visible []memoryExtensionEntry
-	if legacyOpen && !recall.SuppressLegacy() && (f.Scene.InSpace() || memoryapp.SceneConfigured(s.memoryExtension)) {
-		b = s.sceneBatch(ctx, f.Scene, true, b)
-		visible = s.nonSensitiveExtensionEntries(ctx, session, b, f)
-	}
-	section, delivered := f.Scene.DynamicWithRecall(recall, visible, f.MemoryLang, limit, dedup, normalizeMemoryLine, func(e memoryExtensionEntry) string {
+	section, delivered := f.Scene.DynamicWithRecall(recall, nil, f.MemoryLang, limit, dedup, normalizeMemoryLine, func(e memoryExtensionEntry) string {
 		if !f.MemoryCheck {
 			return ""
 		}

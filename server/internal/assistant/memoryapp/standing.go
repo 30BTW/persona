@@ -72,14 +72,28 @@ func StandingOnly(entries []Entry) []Entry {
 	return out
 }
 
+func standingText(e proto.AssistantEntry) string {
+	return textfmt.OneLine(prompts.ContextBody(e.Text))
+}
+
 func standingLine(e proto.AssistantEntry) string {
-	return "[" + strings.TrimPrefix(string(e.ID), ExtensionEntryIDPrefix) + "] " + textfmt.OneLine(prompts.ContextBody(e.Text))
+	return "[" + strings.TrimPrefix(string(e.ID), ExtensionEntryIDPrefix) + "] " + standingText(e)
 }
 
 // Standing charges the localized heading and stable row IDs before delivery
 // accounting. Skipped rows remain available to dynamic recall.
 func Standing(entries []proto.AssistantEntry, lang string, limit int) (string, []proto.AssistantEntry) {
 	return StandingWithActiveRecall(entries, lang, limit, memrecall.ActiveRecallEnabled(os.Getenv))
+}
+
+// StandingAll renders every selected standing entry without a byte ceiling. The caller applies scene, sensitivity
+// and applicability selection first; an over-threshold result is reported separately and still sent in full.
+func StandingAll(entries []proto.AssistantEntry, lang string) (string, []proto.AssistantEntry) {
+	d := prompts.StandingMemory{Language: lang, ActiveRecall: memrecall.ActiveRecallEnabled(os.Getenv)}
+	for _, e := range entries {
+		d.Entries = append(d.Entries, prompts.MemoryEntry{Text: standingLine(e)})
+	}
+	return prompts.RenderStandingMemory(d), entries
 }
 
 // StandingWithActiveRecall renders standing memory with an explicit active-recall
