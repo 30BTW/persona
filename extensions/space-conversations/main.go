@@ -63,17 +63,17 @@ func program() ext.Program {
 	}
 }
 
-func (a *App) current() (*Client, error) {
+func (a *App) current() (*Client, uint64, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	if a.client == nil {
-		return nil, errors.New("空间对话：扩展尚未初始化")
+		return nil, 0, errors.New("空间对话：扩展尚未初始化")
 	}
-	return a.client, nil
+	return a.client, a.cache.epoch(), nil
 }
 
 func (a *App) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
-	c, err := a.current()
+	c, epoch, err := a.current()
 	if err != nil {
 		return nil, err
 	}
@@ -84,13 +84,13 @@ func (a *App) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 	case "edit":
 		if !validSpaceSlugParam(slug) {
 			// Opened as an entry of its own (an extension's settings list every page): no space is chosen yet.
-			return pickerView(ctx, c, &a.cache, "编辑 SPACE.md", "选择要编辑 SPACE.md 的空间。", "edit")
+			return pickerView(ctx, c, &a.cache, epoch, "编辑 SPACE.md", "选择要编辑 SPACE.md 的空间。", "edit")
 		}
 		tracks, err := c.Tracks(ctx)
 		if err != nil {
 			return nil, err
 		}
-		a.cache.reconcileTracks(tracks)
+		a.cache.reconcileTracksForEpoch(tracks, epoch)
 		for _, track := range tracks {
 			if isSpace(track) && strings.TrimSpace(track.Slug) == slug {
 				if track.Archived {
@@ -99,13 +99,13 @@ func (a *App) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 						button("open", "返回空间", map[string]string{"slug": clipRunes(slug, wire.StringMost)}),
 					}}}}, nil
 				}
-				return editView(ctx, c, &a.cache, slug)
+				return editView(ctx, c, &a.cache, epoch, slug)
 			}
 		}
 		return pickerViewWithTracks(tracks, "编辑 SPACE.md", "这个空间已不存在，选择要编辑 SPACE.md 的空间。", "edit"), nil
 	default:
 		// home and space draw the same page; the state is the space chosen in its switcher ("" or all: every space).
-		return pageView(ctx, c, &a.cache, envOf(r), slug)
+		return pageView(ctx, c, &a.cache, epoch, envOf(r), slug)
 	}
 }
 
@@ -249,13 +249,13 @@ func noSpaces() wire.Component {
 }
 
 // pickerView is a page that needs a space but was opened without one: the spaces to choose from.
-func pickerView(ctx context.Context, c *Client, cache *pageCache, title, hint, actionID string) (*wire.View, error) {
+func pickerView(ctx context.Context, c *Client, cache *pageCache, epoch uint64, title, hint, actionID string) (*wire.View, error) {
 	tracks, err := c.Tracks(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if cache != nil {
-		cache.reconcileTracks(tracks)
+		cache.reconcileTracksForEpoch(tracks, epoch)
 	}
 	return pickerViewWithTracks(tracks, title, hint, actionID), nil
 }
@@ -280,11 +280,11 @@ func newView() *wire.View {
 	}}}}
 }
 
-func editView(ctx context.Context, c *Client, cache *pageCache, slug string) (*wire.View, error) {
+func editView(ctx context.Context, c *Client, cache *pageCache, epoch uint64, slug string) (*wire.View, error) {
 	md, err := c.SpaceMD(ctx, slug)
 	if err != nil {
 		if cache != nil && spaceMDGone(err) {
-			cache.invalidateSpace(slug)
+			cache.invalidateSpaceForEpoch(slug, epoch)
 		}
 		return nil, err
 	}
@@ -326,7 +326,7 @@ func resolveActionSpaceSlug(r *ext.UIRequest, explicitSlug string) (target, stat
 }
 
 func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
-	c, err := a.current()
+	c, epoch, err := a.current()
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +341,7 @@ func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	case "edit":
 		return pushPage("edit", slug)
 	case "pick", "switch":
-		return a.handlePick(ctx, c, r, strings.TrimSpace(r.Values["space"]))
+		return a.handlePick(ctx, c, epoch, r, strings.TrimSpace(r.Values["space"]))
 	case "chat":
 		return a.handleChat(r, "")
 	case "create":
@@ -363,7 +363,7 @@ func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err != nil {
 			return nil, err
 		}
-		a.cache.invalidateSpace(track.Slug)
+		a.cache.invalidateSpaceForEpoch(track.Slug, epoch)
 		return &wire.ActionResult{Push: &wire.Push{UI: "space", State: track.Slug}, Toast: "空间已创建"}, nil
 	case "save":
 		explicitSlug := strings.TrimSpace(r.Values["slug"])
@@ -381,7 +381,7 @@ func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err != nil {
 			return nil, err
 		}
-		a.cache.reconcileTracks(tracks)
+		a.cache.reconcileTracksForEpoch(tracks, epoch)
 		var target *Track
 		for i := range tracks {
 			if isSpace(tracks[i]) && strings.TrimSpace(tracks[i].Slug) == targetSlug {
@@ -397,20 +397,21 @@ func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if target.Archived {
 			return notice("该空间已归档，请先恢复后再编辑 SPACE.md")
 		}
-		a.cache.trackTrack(*target)
-		mdGen := a.cache.beginSpaceMDRead(targetSlug)
+		mdGen, cacheable := a.cache.beginSpaceSaveForEpoch(*target, epoch)
 		saved, err := c.PutSpaceMD(ctx, targetSlug, r.Values["content"], r.Values["digest"])
 		if err != nil {
 			if spaceMDGone(err) {
-				a.cache.invalidateSpace(targetSlug)
+				a.cache.invalidateSpaceForEpoch(targetSlug, epoch)
 			}
 			return nil, err
 		}
-		savedContent := r.Values["content"]
-		if saved.Content != "" || saved.Digest != "" {
-			savedContent = saved.Content
+		if cacheable {
+			savedContent := r.Values["content"]
+			if saved.Content != "" || saved.Digest != "" {
+				savedContent = saved.Content
+			}
+			a.cache.commitSavedSpaceMDForEpoch(*target, savedContent, clock(), mdGen, epoch)
 		}
-		a.cache.commitSavedSpaceMD(*target, savedContent, clock(), mdGen)
 		return &wire.ActionResult{Push: &wire.Push{UI: "space", State: targetSlug}, Toast: "SPACE.md 已保存"}, nil
 	case "archive", "unarchive":
 		explicitSlug := strings.TrimSpace(r.Values["slug"])
@@ -428,24 +429,24 @@ func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err != nil {
 			return nil, err
 		}
-		a.cache.reconcileTracks(tracks)
+		a.cache.reconcileTracksForEpoch(tracks, epoch)
 		archived := r.Action == "archive"
 		for _, track := range tracks {
 			if isSpace(track) && strings.TrimSpace(track.Slug) == targetSlug {
 				track.Slug = targetSlug
 				if err := c.Archive(ctx, track, archived); err != nil {
 					if spaceAccessDenied(err) {
-						a.cache.invalidateSpace(targetSlug)
+						a.cache.invalidateSpaceForEpoch(targetSlug, epoch)
 					}
 					return nil, err
 				}
-				a.cache.invalidateSpace(targetSlug)
+				a.cache.invalidateSpaceForEpoch(targetSlug, epoch)
 				// Archiving leaves the space's page for every space; restoring stays on the space, now active again.
 				sel, toast := "", "空间已归档"
 				if !archived {
 					sel, toast = targetSlug, "空间已恢复"
 				}
-				v, err := pageView(ctx, c, &a.cache, envOf(r), sel)
+				v, err := pageView(ctx, c, &a.cache, epoch, envOf(r), sel)
 				if err != nil {
 					return nil, err
 				}
@@ -454,15 +455,15 @@ func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		return notice("空间不存在")
 	case "start":
-		return a.handleStart(ctx, c, r, strings.TrimSpace(r.Values["slug"]))
+		return a.handleStart(ctx, c, epoch, r, strings.TrimSpace(r.Values["slug"]))
 	default:
 		// Unique per-control action IDs (required by native UI stream slot lookup and pre-UI-4 clients).
 		if sel, ok := strings.CutPrefix(r.Action, pickPrefix); ok {
 			sel = strings.TrimSpace(cmp.Or(r.Values["space"], stripActionDisambiguator(sel)))
-			return a.handlePick(ctx, c, r, sel)
+			return a.handlePick(ctx, c, epoch, r, sel)
 		}
 		if strings.HasPrefix(r.Action, "pick#") {
-			return a.handlePick(ctx, c, r, strings.TrimSpace(r.Values["space"]))
+			return a.handlePick(ctx, c, epoch, r, strings.TrimSpace(r.Values["space"]))
 		}
 		if sid, ok := strings.CutPrefix(r.Action, chatPrefix); ok {
 			return a.handleChat(r, stripActionDisambiguator(sid))
@@ -483,17 +484,17 @@ func (a *App) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 			if actionTarget != "" && valueTarget != "" && actionTarget != valueTarget {
 				return notice(clipRunes(fmt.Sprintf("当前空间状态已变化（按钮指向「%s」，页面在「%s」），未发送消息，请刷新确认后再试", actionTarget, valueTarget), wire.StringMost))
 			}
-			return a.handleStart(ctx, c, r, cmp.Or(valueTarget, actionTarget))
+			return a.handleStart(ctx, c, epoch, r, cmp.Or(valueTarget, actionTarget))
 		}
 		return nil, fmt.Errorf("未知操作 %q", r.Action)
 	}
 }
 
-func (a *App) handlePick(ctx context.Context, c *Client, r *ext.UIRequest, sel string) (*wire.ActionResult, error) {
+func (a *App) handlePick(ctx context.Context, c *Client, epoch uint64, r *ext.UIRequest, sel string) (*wire.ActionResult, error) {
 	if sel == newValue {
 		return &wire.ActionResult{Push: &wire.Push{UI: "new"}}, nil
 	}
-	v, err := pageView(ctx, c, &a.cache, envOf(r), sel)
+	v, err := pageView(ctx, c, &a.cache, epoch, envOf(r), sel)
 	if err != nil {
 		return nil, err
 	}
@@ -514,7 +515,7 @@ func (a *App) handleChat(r *ext.UIRequest, fallbackSID string) (*wire.ActionResu
 	return &wire.ActionResult{OpenURL: conversationURL(mid, slug, sid)}, nil
 }
 
-func (a *App) handleStart(ctx context.Context, c *Client, r *ext.UIRequest, explicitSlug string) (*wire.ActionResult, error) {
+func (a *App) handleStart(ctx context.Context, c *Client, epoch uint64, r *ext.UIRequest, explicitSlug string) (*wire.ActionResult, error) {
 	prompt := strings.TrimSpace(r.Values["prompt"])
 	if prompt == "" {
 		return notice("先写一条消息")
@@ -535,7 +536,7 @@ func (a *App) handleStart(ctx context.Context, c *Client, r *ext.UIRequest, expl
 	if err != nil {
 		return nil, err
 	}
-	a.cache.reconcileTracks(tracks)
+	a.cache.reconcileTracksForEpoch(tracks, epoch)
 	var target *Track
 	for i := range tracks {
 		if strings.TrimSpace(tracks[i].Slug) == targetSlug && isSpace(tracks[i]) {
@@ -558,14 +559,14 @@ func (a *App) handleStart(ctx context.Context, c *Client, r *ext.UIRequest, expl
 	}
 	if _, _, err := c.Start(ctx, targetSlug, prompt, opts); err != nil {
 		if spaceAccessDenied(err) {
-			a.cache.invalidateSpace(targetSlug)
+			a.cache.invalidateSpaceForEpoch(targetSlug, epoch)
 		}
 		return nil, err
 	}
-	a.cache.invalidateCount(targetSlug)
+	a.cache.invalidateCountForEpoch(targetSlug, epoch)
 	// The refreshed page lists the new conversation; its row opens it. No persona://tracks link here: hubs before
 	// the handoff was accepted refuse the whole answer, which would fail a conversation that did start.
-	v, err := pageView(ctx, c, &a.cache, envOf(r), targetSlug)
+	v, err := pageView(ctx, c, &a.cache, epoch, envOf(r), targetSlug)
 	if err != nil {
 		return nil, err
 	}

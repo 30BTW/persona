@@ -96,25 +96,25 @@ func (c *Client) ChatSend(ctx context.Context, slug, sid, text, id string) error
 }
 
 func (a *App) chatRender(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
-	c, err := a.current()
+	c, epoch, err := a.current()
 	if err != nil {
 		return nil, err
 	}
-	return chatView(ctx, c, &a.cache, envOf(r), r.State, ""), nil
+	return chatView(ctx, c, &a.cache, epoch, envOf(r), r.State, ""), nil
 }
 
 func (a *App) chatAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
-	c, err := a.current()
+	c, epoch, err := a.current()
 	if err != nil {
 		return nil, err
 	}
 	st, ok := decodeChatState(r.State)
 	if !ok {
-		return &wire.ActionResult{View: chatView(ctx, c, &a.cache, envOf(r), r.State, "")}, nil
+		return &wire.ActionResult{View: chatView(ctx, c, &a.cache, epoch, envOf(r), r.State, "")}, nil
 	}
 	switch r.Action {
 	case chatRefreshID:
-		return &wire.ActionResult{View: chatView(ctx, c, &a.cache, envOf(r), r.State, "")}, nil
+		return &wire.ActionResult{View: chatView(ctx, c, &a.cache, epoch, envOf(r), r.State, "")}, nil
 	case chatSendID:
 		text := strings.TrimSpace(r.Values["text"])
 		switch {
@@ -125,22 +125,22 @@ func (a *App) chatAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionRes
 		}
 		if err := c.ChatSend(ctx, st.Slug, st.Session, text, newSendID()); err != nil {
 			if notInSpace(err) || spaceAccessDenied(err) {
-				a.cache.invalidateSpace(st.Slug)
+				a.cache.invalidateSpaceForEpoch(st.Slug, epoch)
 			}
 			if !notInSpace(err) && !spaceAccessDenied(err) && missingRoute(err) {
 				return notice("这版 Hub 还不能在这里发消息。" + chatSidebarHint)
 			}
 			return notice(clipRunes("发送失败："+chatErrText(err), wire.StringMost))
 		}
-		a.cache.invalidateCount(st.Slug)
-		return &wire.ActionResult{View: chatView(ctx, c, &a.cache, envOf(r), r.State, "已发送，回复生成后点「刷新」查看。"), Toast: "已发送"}, nil
+		a.cache.invalidateCountForEpoch(st.Slug, epoch)
+		return &wire.ActionResult{View: chatView(ctx, c, &a.cache, epoch, envOf(r), r.State, "已发送，回复生成后点「刷新」查看。"), Toast: "已发送"}, nil
 	}
 	return nil, fmt.Errorf("未知操作 %q", r.Action)
 }
 
 // chatView draws the conversation page for state raw: the latest words, a field and Send, and Refresh. note leads the
 // page (what was just done). It never fails: what cannot be read is said on the page.
-func chatView(ctx context.Context, c *Client, cache *pageCache, e env, raw, note string) *wire.View {
+func chatView(ctx context.Context, c *Client, cache *pageCache, epoch uint64, e env, raw, note string) *wire.View {
 	st, ok := decodeChatState(raw)
 	if !ok {
 		return &wire.View{Title: "对话", State: "", NoCache: true, Sections: []wire.Section{{Items: []wire.Component{
@@ -168,7 +168,7 @@ func chatView(ctx context.Context, c *Client, cache *pageCache, e env, raw, note
 		v.Title = "对话"
 		v.State = ext.EncodeState(chatState{Slug: st.Slug, Session: st.Session, Machine: st.Machine})
 		if cache != nil {
-			cache.invalidateSpace(st.Slug)
+			cache.invalidateSpaceForEpoch(st.Slug, epoch)
 		}
 		head = append(head, secondary("这段对话已不在这个空间，或已被归档。请返回空间列表刷新。"))
 		v.Sections = append(v.Sections, wire.Section{Items: head})
@@ -177,7 +177,7 @@ func chatView(ctx context.Context, c *Client, cache *pageCache, e env, raw, note
 		v.Title = "对话"
 		v.State = ext.EncodeState(chatState{Slug: st.Slug, Session: st.Session, Machine: st.Machine})
 		if cache != nil {
-			cache.invalidateSpace(st.Slug)
+			cache.invalidateSpaceForEpoch(st.Slug, epoch)
 		}
 		head = append(head, secondary(clipRunes("暂时读不到这段对话："+chatErrText(err), wire.StringMost)))
 		v.Sections = append(v.Sections, wire.Section{Items: append(head, button(chatRefreshID, "重试", nil))})

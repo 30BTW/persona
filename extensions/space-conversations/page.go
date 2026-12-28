@@ -105,7 +105,7 @@ type spaceInfo struct {
 
 // fetchAll reads conversations and SPACE.md for the overview page ("all") concurrently with bounded per-call
 // and aggregate budgets so slow/offline spaces never fail or stall the page.
-func fetchAll(ctx context.Context, c *Client, cache *pageCache, infos []*spaceInfo) {
+func fetchAll(ctx context.Context, c *Client, cache *pageCache, epoch uint64, infos []*spaceInfo) {
 	sem := make(chan struct{}, fetchParallel)
 	mdBudgetCtx, cancelMD := context.WithTimeout(ctx, allSpaceMDBudget)
 	defer cancelMD()
@@ -130,10 +130,10 @@ func fetchAll(ctx context.Context, c *Client, cache *pageCache, infos []*spaceIn
 			if info.chatErr != nil {
 				log.Printf("空间对话：读取空间 %s 的对话失败：%v", info.track.Slug, info.chatErr)
 				if spaceAccessDenied(info.chatErr) {
-					cache.invalidateSpace(info.track.Slug)
+					cache.invalidateSpaceForEpoch(info.track.Slug, epoch)
 				}
 			} else if !info.track.Archived {
-				cache.setCountIfGen(info.track.Slug, info.total, clock(), countGen)
+				cache.setCountIfGenForEpoch(info.track.Slug, info.total, clock(), countGen, epoch)
 			}
 		}(info)
 		if info.withMD {
@@ -147,7 +147,7 @@ func fetchAll(ctx context.Context, c *Client, cache *pageCache, infos []*spaceIn
 					info.mdErr = mdBudgetCtx.Err()
 					return
 				}
-				info.md, info.mdErr = cache.fetchSpaceMDBounded(mdBudgetCtx, c, info.track.Slug, spaceMDWait)
+				info.md, info.mdErr = cache.fetchSpaceMDBoundedForEpoch(mdBudgetCtx, c, info.track.Slug, spaceMDWait, epoch)
 			}(info)
 		}
 	}
@@ -156,14 +156,14 @@ func fetchAll(ctx context.Context, c *Client, cache *pageCache, infos []*spaceIn
 		if spaceAccessDenied(info.chatErr) {
 			info.md = ""
 			info.mdErr = info.chatErr
-			cache.invalidateSpace(info.track.Slug)
+			cache.invalidateSpaceForEpoch(info.track.Slug, epoch)
 		}
 	}
 }
 
 // fetchSelected reads the chosen space's conversations, SPACE.md (cached / short-timeout), optional launchers
 // (cached / short-timeout per space), and any uncached sibling space counts needed for tab badges in parallel.
-func fetchSelected(ctx context.Context, c *Client, cache *pageCache, selected *spaceInfo, siblings []*spaceInfo, wantLaunchers bool) TrackLaunchers {
+func fetchSelected(ctx context.Context, c *Client, cache *pageCache, epoch uint64, selected *spaceInfo, siblings []*spaceInfo, wantLaunchers bool) TrackLaunchers {
 	var (
 		wg        sync.WaitGroup
 		launchers TrackLaunchers
@@ -179,10 +179,10 @@ func fetchSelected(ctx context.Context, c *Client, cache *pageCache, selected *s
 		if selected.chatErr != nil {
 			log.Printf("空间对话：读取空间 %s 的对话失败：%v", selected.track.Slug, selected.chatErr)
 			if spaceAccessDenied(selected.chatErr) {
-				cache.invalidateSpace(selected.track.Slug)
+				cache.invalidateSpaceForEpoch(selected.track.Slug, epoch)
 			}
 		} else if !selected.track.Archived {
-			cache.setCountIfGen(selected.track.Slug, selected.total, clock(), countGen)
+			cache.setCountIfGenForEpoch(selected.track.Slug, selected.total, clock(), countGen, epoch)
 		}
 	}()
 	if selected.withMD {
@@ -196,14 +196,14 @@ func fetchSelected(ctx context.Context, c *Client, cache *pageCache, selected *s
 				selected.md, selected.mdErr = md.Content, err
 				return
 			}
-			selected.md, selected.mdErr = cache.fetchSpaceMDBounded(ctx, c, selected.track.Slug, spaceMDWait)
+			selected.md, selected.mdErr = cache.fetchSpaceMDBoundedForEpoch(ctx, c, selected.track.Slug, spaceMDWait, epoch)
 		}()
 	}
 	if wantLaunchers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			launchers = cache.fetchLaunchersBounded(ctx, c, selected.track.Slug)
+			launchers = cache.fetchLaunchersBoundedForEpoch(ctx, c, selected.track.Slug, epoch)
 		}()
 	}
 	if len(siblings) > 0 {
@@ -228,10 +228,10 @@ func fetchSelected(ctx context.Context, c *Client, cache *pageCache, selected *s
 				if info.chatErr != nil {
 					log.Printf("空间对话：读取空间 %s 的对话计数失败：%v", info.track.Slug, info.chatErr)
 					if spaceAccessDenied(info.chatErr) {
-						cache.invalidateSpace(info.track.Slug)
+						cache.invalidateSpaceForEpoch(info.track.Slug, epoch)
 					}
 				} else if !info.track.Archived {
-					cache.setCountIfGen(info.track.Slug, info.total, clock(), countGen)
+					cache.setCountIfGenForEpoch(info.track.Slug, info.total, clock(), countGen, epoch)
 				}
 			}(info)
 		}
@@ -241,22 +241,23 @@ func fetchSelected(ctx context.Context, c *Client, cache *pageCache, selected *s
 		selected.md = ""
 		selected.mdErr = selected.chatErr
 		launchers = TrackLaunchers{}
-		cache.invalidateSpace(selected.track.Slug)
+		cache.invalidateSpaceForEpoch(selected.track.Slug, epoch)
 	}
 	return launchers
 }
 
 // pageView draws the space page (home, and space with its state): a switcher of the spaces, then the chosen space
 // (sel), or every space when sel is "" or all, or names a space that is gone.
-func pageView(ctx context.Context, c *Client, cache *pageCache, e env, sel string) (*wire.View, error) {
+func pageView(ctx context.Context, c *Client, cache *pageCache, epoch uint64, e env, sel string) (*wire.View, error) {
 	if cache == nil {
 		cache = &pageCache{}
+		epoch = cache.epoch()
 	}
 	tracks, err := c.Tracks(ctx)
 	if err != nil {
 		return nil, err
 	}
-	cache.reconcileTracks(tracks)
+	cache.reconcileTracksForEpoch(tracks, epoch)
 	sel = strings.TrimSpace(sel)
 	if sel == allValue {
 		sel = ""
@@ -306,7 +307,7 @@ func pageView(ctx context.Context, c *Client, cache *pageCache, e env, sel strin
 	var launchers TrackLaunchers
 	if selected != nil {
 		if !selected.Archived {
-			cache.trackTrack(*selected)
+			cache.trackTrackForEpoch(*selected, epoch)
 		}
 		selInfo := &spaceInfo{track: *selected, withMD: true}
 		infos[selected.Slug] = selInfo
@@ -319,10 +320,10 @@ func pageView(ctx context.Context, c *Client, cache *pageCache, e env, sel strin
 				if t.Slug == selected.Slug || i >= fetchMost {
 					continue
 				}
-				cache.trackTrack(t)
+				cache.trackTrackForEpoch(t, epoch)
 				info := &spaceInfo{track: t}
 				infos[t.Slug] = info
-				if total, ok := cache.getCount(t.Slug, now); ok {
+				if total, ok := cache.getCountForEpoch(t.Slug, now, epoch); ok {
 					info.fetched = true
 					info.total = total
 				} else {
@@ -330,19 +331,19 @@ func pageView(ctx context.Context, c *Client, cache *pageCache, e env, sel strin
 				}
 			}
 		}
-		launchers = fetchSelected(ctx, c, cache, selInfo, siblings, !selected.Archived)
+		launchers = fetchSelected(ctx, c, cache, epoch, selInfo, siblings, !selected.Archived)
 	} else {
 		var batch []*spaceInfo
 		for i, t := range spaces {
 			if i >= fetchMost {
 				continue
 			}
-			cache.trackTrack(t)
+			cache.trackTrackForEpoch(t, epoch)
 			info := &spaceInfo{track: t, withMD: true}
 			infos[t.Slug] = info
 			batch = append(batch, info)
 		}
-		fetchAll(ctx, c, cache, batch)
+		fetchAll(ctx, c, cache, epoch, batch)
 	}
 
 	value := allValue
