@@ -56,12 +56,12 @@ func (s *Service) addExpiredQuestionAsks(ctx context.Context, ids map[string]boo
 	}
 	b.Unlock()
 	for _, a := range records {
-		t, exists := s.todoNow(string(a.TodoID))
-		// A default reserves the answer even after its sending claim expires; DueAt alone may only mean a reminder.
-		if !exists || t.DoneAt != nil || a.ByDefault || !a.AnsweredAt.IsZero() || !a.DroppedAt.IsZero() || a.Held(time.Now()) || len(a.Questions) == 0 {
+		if _, has := out[string(a.TodoID)]; has || a.ByDefault || !a.AnsweredAt.IsZero() || !a.DroppedAt.IsZero() || a.Held(time.Now()) || len(a.Questions) == 0 {
 			continue
 		}
-		if _, has := out[string(a.TodoID)]; has {
+		// Open tasks stay resident. A retained question must not restore a closed task group.
+		t, exists := s.todos.resident(string(a.TodoID))
+		if !exists || t.DoneAt != nil {
 			continue
 		}
 		questions := s.askTodoQuestions(ctx, a)
