@@ -7109,7 +7109,7 @@ struct ChatView: View {
     /// header shows its own).
     /// Top inset applied directly inside `sideHeader` when `pinsSideTop` clears the container's top safe area,
     /// matching `AssistantView.pinDuoSideTop` (`Theme.Space.s`) so Persona and Agent capsules align flush with the
-    /// left sidebar `"助手"` header (`y ≈ 10 pt`) without clipping or drifting low.
+    /// left sidebar's Assistant header (`y ≈ 10 pt`) without clipping or drifting low.
     private var sideHeaderTopInset: CGFloat {
         #if os(iOS)
         pinsSideTop ? Theme.Space.s : 0
