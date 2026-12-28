@@ -617,6 +617,8 @@ export struct KnowledgeWorkspacePage {
 
   private bookingPanelErrorText(): string {
     if (this.meetingsBooking.hiddenByError) return '';
+    if (this.meetingsBooking.waitStorageFailed) return tr('storage_unavailable');
+    if (this.meetingsBooking.waitRecovery === 'unconfirmed') return tr('meetings_err_join_unconfirmed');
     // Suppress the generic banner when the dedicated dismissible unconfirmed-join notice displays the same message.
     if (this.meetingsBooking.joinUnconfirmedNotice && this.meetingsBooking.lastErrorCode === 'join_unconfirmed') {
       return '';
@@ -630,6 +632,16 @@ export struct KnowledgeWorkspacePage {
       return tr('meetings_private_fallback_title');
     }
     return this.meetingsBooking.activeJoinLabel || tr('meetings_join_typed_fallback_label');
+  }
+
+  private openJoinedRecording(join: MeetingJoinView): void {
+    if (!this.pageAvailable || !this.visible || this.initialKind !== 'recordings' || this.row ||
+      join.state !== 'joined' || !join.recordingId || !this.meetingsBooking.ownsJoinCard(this.model, join)) return;
+    const target = new ResourceRow(join.recordingId, this.activeJoinDisplayLabel(), 'knowledge');
+    target.path = 'recordings';
+    target.group = this.model.profile.id;
+    target.manager = this.model.profile.manager;
+    this.onOpenResource(target);
   }
 
   private rulesPanelErrorText(): string {
@@ -1053,7 +1065,7 @@ export struct KnowledgeWorkspacePage {
             .enabled(!this.meetingsBooking.isJoinBusy())
             .onClick(() => {
               Haptics.attention();
-              void this.meetingsBooking.cancelActiveJoin(this.model);
+              void this.meetingsBooking.cancelActiveJoin(this.model, join);
             })
             .id('meetings.join.cancel')
         }
@@ -1069,7 +1081,7 @@ export struct KnowledgeWorkspacePage {
             .backgroundColor(Colors.accentWell)
             .onClick(() => {
               Haptics.tap();
-              void this.openRecording(join.recordingId);
+              this.openJoinedRecording(join);
             })
             .id('meetings.join.open_recording')
         }

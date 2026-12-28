@@ -220,12 +220,14 @@ export interface SidebarChatTotal { owner: string; value: number; }
 export interface DevicePreferenceChange { appearance?: number; style?: string; alerts?: boolean; }
 
 export interface ClientViewLease {
+  readonly storageOwner?: Object;
   readonly storageKey?: string;
   readonly epoch: number;
   valid: () => boolean;
   read: () => Promise<string>;
   write: (value: string) => Promise<void>;
-  clearIfUnchanged: (expected: string) => Promise<void>;
+  compareAndWrite?: (expected: string, value: string, guard?: () => boolean) => Promise<void>;
+  clearIfUnchanged: (expected: string, guard?: () => boolean) => Promise<void>;
 }
 
 export class PhoneListRead {

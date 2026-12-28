@@ -250,6 +250,9 @@ export class ClientModel {
   readonly ssh: SshTunnel = new SshTunnel();
   private static pairingEpochs: Map<string, number> = new Map();
   pairingRevision(profileId: string = this.profile.id): number { return ClientModel.pairingEpochs.get(profileId) || 0; }
+  pairingStorageGeneration(): string | undefined {
+    return this.sessionPairing === undefined ? undefined : (this.sessionPairing === this.pairingRevision() ? this.sessionGeneration : '');
+  }
   private static forgetHooks: Set<(hubId: string, context: common.Context) => Promise<void>> = new Set();
   static registerForgetHook(hook: (hubId: string, context: common.Context) => Promise<void>): void {
     ClientModel.forgetHooks.add(hook);
@@ -5047,7 +5050,7 @@ export class ClientModel {
   private captureViewPath(path: string): ClientViewLease {
     const local = this.local, epoch = local.revision(path);
     const valid = (): boolean => local.accepts(path, epoch);
-    return { storageKey:path, epoch: epoch, valid: valid,
+    return { storageOwner: local.storageOwner?.() || local, storageKey: path, epoch: epoch, valid: valid,
       read: async (): Promise<string> => {
         if (!valid()) throw new Error('request_updated');
         const result = await local.get(path);
@@ -5059,8 +5062,14 @@ export class ClientModel {
         await local.put(path, value, epoch);
         if (!valid()) throw new Error('request_updated');
       },
-      clearIfUnchanged: async (expected: string): Promise<void> => {
-        if (valid()) await local.remove(path, epoch, expected);
+      compareAndWrite: async (expected: string, value: string, guard?: () => boolean): Promise<void> => {
+        const writes = new Map<string, string>(); writes.set(path, value);
+        const prior = new Map<string, string>(); prior.set(path, expected);
+        const admitted = (): boolean => valid() && (!guard || guard());
+        await local.updateRecords(path, epoch, writes, [], admitted, prior);
+      },
+      clearIfUnchanged: async (expected: string, guard?: () => boolean): Promise<void> => {
+        if (valid() && (!guard || guard())) await local.remove(path, epoch, expected, guard);
       } };
   }
   async saveView(key: string, value: string, expectedEpoch: number = this.viewRevision(key)): Promise<void> { await this.local.put(this.viewKey(key), value, expectedEpoch); }
