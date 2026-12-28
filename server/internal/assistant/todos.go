@@ -2107,7 +2107,8 @@ func (s *Service) linkTodoSpace(ctx context.Context, todoID, mid, space string) 
 	s.todos.unlockMutated(todoID)
 	s.todos.writing.Unlock()
 
-	// Link all online agents currently in this space
+	// Link all online agents currently in this space. This is an explicit user action, so soft_binding's protection
+	// for free external sessions applies only to background automatic linking, not here.
 	linkedCount := 0
 	list, _ := s.sessions(ctx, mid)
 	for _, c := range list {

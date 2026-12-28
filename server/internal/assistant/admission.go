@@ -92,10 +92,10 @@ func (lim admissionLimits) withLauncher(cfg AdmissionSettings, launcher string) 
 // against its machine, direction and launcher group from the moment it passes until its agent is linked into the todo
 // (or the start fails), so neither concurrent admits nor the 10-second metrics gap can let two starts take the last slot.
 type admissionBook struct {
-	mu              sync.Mutex
-	cached          *AdmissionSettings
-	at              time.Time
-	gen             uint64
+	mu                 sync.Mutex
+	cached             *AdmissionSettings
+	at                 time.Time
+	gen                uint64
 	machineClaims      map[string]int
 	directionClaims    map[string]int
 	groupClaims        map[string]int    // by launcher group name
@@ -661,16 +661,19 @@ func (s *Service) resourceLockCountLocked(machineID, lock string) int {
 	if lock == "" {
 		return 0
 	}
-	canon := s.canonical(machineID)
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
+	return s.todos.resourceLockCount(s.canonical(machineID), lock, s.canonical)
+}
+
+func (b *todoBook) resourceLockCount(machineID, lock string, canonical func(string) string) int {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
 	count := 0
-	for _, t := range s.todos.todos {
+	for _, t := range b.todos {
 		if t == nil || t.DoneAt != nil || t.Cancelled() || !strings.EqualFold(t.ResourceLock, lock) {
 			continue
 		}
 		if slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-			return a.active() && s.canonical(a.MachineID) == canon
+			return a.active() && canonical(a.MachineID) == machineID
 		}) {
 			count++
 		}

@@ -602,11 +602,12 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		}
 		s.resolveTaskRepo(ctx, t) // the kind planStartsAtOnce looks up
 	}
+	multiReuse := s.todosConfig(ctx).AllowMultiAgentReuseOn()
 	for i, t := range a.Tasks {
 		if t.ReuseTodo == "" {
 			continue
 		}
-		if reused[t.ReuseTodo] {
+		if !multiReuse && reused[t.ReuseTodo] {
 			return "", fmt.Errorf("task %d: todo_id %s is already the todo of another task in this plan", i+1, t.ReuseTodo)
 		}
 		reused[t.ReuseTodo] = true

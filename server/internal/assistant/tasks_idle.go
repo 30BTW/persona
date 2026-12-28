@@ -232,46 +232,52 @@ func (s *Service) sessionMemoryReclaimEligible(ctx context.Context, machineID st
 		return false
 	}
 	ids := idleclose.SessionIDs(c)
-	var parkedTodoIDs []string
-	s.todos.mu.RLock()
-	activeIDs := map[string]bool{}
-	for k, activeID := range s.todos.activeBySession {
-		if activeID != "" && s.sameMachine(k[0], machineID) && slices.Contains(ids, k[1]) {
-			if s.todos.todos[activeID] == nil {
-				s.todos.mu.RUnlock()
-				return false
-			}
-			activeIDs[activeID] = true
-		}
+	parkedTodoIDs, eligible := s.todos.memoryReclaimTasks(machineID, ids, s.sameMachine)
+	if !eligible {
+		return false
 	}
-	for id, t := range s.todos.todos {
-		if t == nil || t.DoneAt != nil || t.Cancelled() {
-			continue
-		}
-		linked := activeIDs[id] || slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-			return a.active() && s.sameMachine(a.MachineID, machineID) && slices.Contains(ids, a.SessionID)
-		})
-		if !linked {
-			continue
-		}
-		if rolePipelineSummaryHoldsSession(t.RolePipeline, machineID, ids, s.sameMachine) {
-			s.todos.mu.RUnlock()
-			return false
-		}
-		// Preserve user_check and any non-parked open task; allow parked idle agents to reclaim under RAM pressure.
-		if t.Supervision == nil || t.Supervision.state(*t) != reviewParked || t.Supervision.parking() == nil {
-			s.todos.mu.RUnlock()
-			return false
-		}
-		parkedTodoIDs = append(parkedTodoIDs, id)
-	}
-	s.todos.mu.RUnlock()
 	for _, id := range parkedTodoIDs {
 		if rolePipelineHoldsSession(s.rolePipelines.Cached(id), machineID, ids, s.sameMachine) {
 			return false
 		}
 	}
 	return idleclose.RetirableAfter(c, c.UpdatedAt, now, 0)
+}
+
+// memoryReclaimTasks checks all session bindings in one snapshot and returns parked tasks for pipeline checks.
+func (b *todoBook) memoryReclaimTasks(machineID string, ids []string, sameMachine func(string, string) bool) ([]string, bool) {
+	var parkedTodoIDs []string
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	activeIDs := map[string]bool{}
+	for k, activeID := range b.activeBySession {
+		if activeID != "" && sameMachine(k[0], machineID) && slices.Contains(ids, k[1]) {
+			if b.todos[activeID] == nil {
+				return nil, false
+			}
+			activeIDs[activeID] = true
+		}
+	}
+	for id, t := range b.todos {
+		if t == nil || t.DoneAt != nil || t.Cancelled() {
+			continue
+		}
+		linked := activeIDs[id] || slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
+			return a.active() && sameMachine(a.MachineID, machineID) && slices.Contains(ids, a.SessionID)
+		})
+		if !linked {
+			continue
+		}
+		if rolePipelineSummaryHoldsSession(t.RolePipeline, machineID, ids, sameMachine) {
+			return nil, false
+		}
+		// Preserve user_check and any non-parked open task; allow parked idle agents to reclaim under RAM pressure.
+		if t.Supervision == nil || t.Supervision.state(*t) != reviewParked || t.Supervision.parking() == nil {
+			return nil, false
+		}
+		parkedTodoIDs = append(parkedTodoIDs, id)
+	}
+	return parkedTodoIDs, true
 }
 
 // reclaimIdleAgentsOnMemoryPressure performs an immediate active reclaim pass over eligible completed and parked idle

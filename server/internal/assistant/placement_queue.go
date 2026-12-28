@@ -221,9 +221,13 @@ func (s *Service) setTodoDispatchIsolation(todoID string, pc *assistantwire.Plac
 	if todoID == "" || (lock == "" && len(toolEnv) == 0) {
 		return
 	}
-	s.todos.mu.Lock()
-	defer s.todos.mu.Unlock()
-	t := s.todos.todos[todoID]
+	s.todos.setDispatchIsolation(todoID, lock, toolEnv)
+}
+
+func (b *todoBook) setDispatchIsolation(todoID, lock string, toolEnv map[string]string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t := b.todos[todoID]
 	if t == nil {
 		return
 	}

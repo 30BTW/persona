@@ -225,11 +225,11 @@ type Service struct {
 	moduleRuntime         modruntime.Runtime
 	moduleChanges         *settings.ModuleChanges
 	// moduleSwitch is the startup switch used by the provider seams (recording, Lark and others).
-	moduleSwitch    moduleswitch.Set
+	moduleSwitch     moduleswitch.Set
 	compactRecovery  compactRecoveryCache
 	compactionCycles agentdelivery.CompactionCycleTracker
 	agyNodePush      agyNodeConfigPush
-	botmuxOwnerComp botmuxOwnerRef // the BotMux Owner Union ID, made on first use (agents_display.go)
+	botmuxOwnerComp  botmuxOwnerRef // the BotMux Owner Union ID, made on first use (agents_display.go)
 	// nodeRecovery tracks node online/boot timestamps to run recovery sweeps after outages or reboots (#14781).
 	nodeRecovery nodeRecoveryBook
 	// sendFanout: whom each conversation woke with conversation_send lately (conversation_fanout.go).
@@ -609,6 +609,8 @@ type Service struct {
 	todoItemCopyHook func(id string)
 	// acceptSweepHook, when set, runs in the acceptance sweeps' unlocked window, after a todo is read (tests).
 	acceptSweepHook func(id string)
+
+	dbridge decisionBridgeState // decision_bridge.go: optional external decision callback client
 	// deadlineDefaultHook, when set, runs in the deadline sweep after it found no owner choice on its way for decision
 	// id and before it takes the default or marks the reminder (tests: the choice arrives in between).
 	deadlineDefaultHook func(id string)
@@ -1085,6 +1087,11 @@ func (s *Service) hello(ctx context.Context) Hello {
 		rejectTodoListCache(ctx)
 	}
 	return h
+}
+
+// todosConfig returns manager.json's optional todos section overlaid on the hub's hello (nil when unset: all off).
+func (s *Service) todosConfig(ctx context.Context) *assistantwire.TodosConfig {
+	return s.hello(ctx).Todos
 }
 
 // lang is the user's language (the hub's hello, docs/protocol/i18n.md "Protocol"): what the assistant's own texts for people are
@@ -2039,6 +2046,9 @@ func (s *Service) InteractionResolved(ctx context.Context, r InteractionResolved
 	s.taskPlanApproval()
 	s.taskAnswered(ctx, r.Interaction, r.Resolution, r.Status)
 	s.cardDecisions(ctx, r.Interaction, r.Resolution, r.Status)
+	if r.Status != "failed" {
+		s.bridgeApproval(ctx, r)
+	}
 	s.escalatedResolved(ctx, r.Interaction, r.Resolution, r.Status) // an approval the user gave on an escalation (ask_route.go)
 	// A quiet task's waiting notice may still be in its delay window or queued behind a turn: drop it now unless the
 	// task still waits on another card. An agent machine the recheck cannot reach is not an answer, so the notice
