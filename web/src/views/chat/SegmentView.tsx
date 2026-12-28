@@ -750,14 +750,13 @@ export const SegmentView = memo(function SegmentView({
           : isLoopTick(seg.user) ? <LoopTick msg={seg.user} />
           : <UserBubble msg={seg.user} mid={mid} sid={sid} lineId={resolvedLineId} turnLive={(live || seg.turnWaiting === true) && !seg.steps.length && !seg.answer} />))}
       {rewindHere}
-      {processBlocks.turnMemoryPlacement === "unset" && turnMemoryNode}
       {/* the reply below came from another model than the one before it (cindy: after the message that started it) */}
       {/* a Persona conversation's upstream refusal says why on this line, its notice drawing nothing (#23233) */}
       {seg.modelChange?.refusal && <ModelChangeDivider from={seg.modelChange.from} to={seg.modelChange.to} refusal={seg.modelChange.refusal} />}
       {live && <Fragment key="before-words">{beforeWords}</Fragment>}
       {messageStream[MESSAGE_PROCESS_BLOCKS_REGION](processBlocks, extras, (blockId) => {
         if (blockId === MESSAGE_TURN_MEMORY) {
-          return processBlocks.turnMemoryPlacement === "pinned" ? turnMemoryNode : null;
+          return turnMemoryNode;
         }
         if (blockId === MESSAGE_THINKING_BLOCK) {
           if (thinkingNodes.length === 0) return null;
