@@ -340,8 +340,8 @@ func TestMemoryDreamStripsEchoedFrontmatterFromModelBody(t *testing.T) {
 		t.Fatalf("provenance = %q, err = %v; want one frontmatter block", latest.ContentText, err)
 	}
 	for _, body := range []string{"- Prefer tea.", "---\n- a rule without a closing marker", "Intro\n---\nMore"} {
-		if got := stripDreamFrontmatter(body); got != body {
-			t.Fatalf("stripDreamFrontmatter(%q) = %q, want it kept", body, got)
+		if got := stripDreamFrontmatter(body, beforeRaw); got != body {
+			t.Fatalf("stripDreamFrontmatter(%q, note) = %q, want it kept", body, got)
 		}
 	}
 }
@@ -368,6 +368,20 @@ func TestMemoryDreamKeepsLeadingDelimiterWhenNoteHasNoFrontmatter(t *testing.T) 
 		PreferencesOn(st, h).Run(t.Context(), "server", "main", "/home/me", "default")
 		if len(h.applied) != 1 || h.applied[0] != literal {
 			t.Fatalf("%s: applied body = %q, want the literal delimiter block kept", name, h.applied)
+		}
+		// The first pass renders a header around the literal block. The model returns the same body on the next
+		// pass, and the literal block still is not the note's echoed header, so it must survive.
+		nextRaw := renderDreamNoteContent(tc.noteRaw, literal)
+		st2, _ := openDreamProvStore(t)
+		h2 := &dreamProvHost{
+			page:      Page{History: "h2", Items: []proto.Item{{Seq: 2, Role: "user", Kind: proto.KindText, Text: "Keep my list."}}},
+			noteRaw:   &nextRaw,
+			body:      literal,
+			generated: literal,
+		}
+		PreferencesOn(st2, h2).Run(t.Context(), "server", "main", "/home/me", "default")
+		if len(h2.applied) != 1 || h2.applied[0] != literal {
+			t.Fatalf("%s second pass: applied body = %q, want the literal delimiter block kept", name, h2.applied)
 		}
 	}
 }
