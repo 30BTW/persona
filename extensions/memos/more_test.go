@@ -73,7 +73,7 @@ func (f *moreMemos) requested(token string) bool {
 // loadMore presses Load more on the view and returns the view the extension answers.
 func loadMore(t *testing.T, a *app, v *wire.View) *wire.View {
 	t.Helper()
-	r := &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 3, Action: "more", State: v.State, Values: v.Sections[0].More.Action.Values}}
+	r := &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 3, Action: "more", State: v.State, Values: notesSection(v).More.Action.Values}}
 	result, err := a.action(t.Context(), r)
 	if err != nil || result.View == nil {
 		t.Fatalf("more action: %+v, %v", result, err)
@@ -86,19 +86,19 @@ func TestLoadMoreRetainsEarlierNotes(t *testing.T) {
 	a := f.app()
 	r := &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 3}}
 	v, err := a.page(t.Context(), r, pageState{})
-	if err != nil || len(v.Sections[0].Items) != 50 || v.Sections[0].More == nil {
+	if err != nil || len(notesSection(v).Items) != 50 || notesSection(v).More == nil {
 		t.Fatalf("initial view: %+v, %v", v, err)
 	}
 	v = loadMore(t, a, v)
-	if len(v.Sections[0].Items) != 100 || v.Sections[0].More == nil {
-		t.Fatalf("first Load more: count=%d more=%+v", len(v.Sections[0].Items), v.Sections[0].More)
+	if len(notesSection(v).Items) != 100 || notesSection(v).More == nil {
+		t.Fatalf("first Load more: count=%d more=%+v", len(notesSection(v).Items), notesSection(v).More)
 	}
 	v = loadMore(t, a, v)
-	items := v.Sections[0].Items
+	items := notesSection(v).Items
 	if len(items) != 101 || items[0].Key != "memo-memo-1" || items[len(items)-1].Key != "memo-memo-101" {
 		t.Fatalf("more did not retain the whole list: count=%d", len(items))
 	}
-	if v.Sections[0].More != nil {
+	if notesSection(v).More != nil {
 		t.Fatal("the last page still offers more")
 	}
 	if err := wire.CheckView(v); err != nil {
@@ -106,7 +106,7 @@ func TestLoadMoreRetainsEarlierNotes(t *testing.T) {
 	}
 	r.State = v.State
 	again, err := a.render(t.Context(), r)
-	if err != nil || len(again.Sections[0].Items) != 101 {
+	if err != nil || len(notesSection(again).Items) != 101 {
 		t.Fatalf("rendering the returned state again: %+v, %v", again, err)
 	}
 }
@@ -119,13 +119,13 @@ func TestLoadMoreStopsAtViewLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 4 {
-		if v.Sections[0].More == nil {
-			t.Fatalf("Load more missing at %d notes", len(v.Sections[0].Items))
+		if notesSection(v).More == nil {
+			t.Fatalf("Load more missing at %d notes", len(notesSection(v).Items))
 		}
 		v = loadMore(t, a, v)
 	}
-	if len(v.Sections[0].Items) != 250 || v.Sections[0].More != nil {
-		t.Fatalf("view cap: items=%d more=%+v", len(v.Sections[0].Items), v.Sections[0].More)
+	if len(notesSection(v).Items) != 250 || notesSection(v).More != nil {
+		t.Fatalf("view cap: items=%d more=%+v", len(notesSection(v).Items), notesSection(v).More)
 	}
 	if err := wire.CheckView(v); err != nil {
 		t.Fatal(err)

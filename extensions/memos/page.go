@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -25,6 +26,7 @@ type pageState struct {
 	Mode      string   `json:"m,omitempty"`
 	DraftID   string   `json:"d,omitempty"`
 	Content   string   `json:"c,omitempty"`
+	Tag       string   `json:"t,omitempty"`
 }
 
 func readState(r *ext.UIRequest) (pageState, error) {
@@ -57,6 +59,11 @@ func readState(r *ext.UIRequest) (pageState, error) {
 	}
 	if st.DraftID != "" && validDraftID(st.DraftID) != nil {
 		return pageState{}, errors.New("invalid page state")
+	}
+	if st.Tag != "" {
+		if canonical, ok := normalizeTagBody(st.Tag); !ok || canonical != st.Tag {
+			return pageState{}, errors.New("invalid page state")
+		}
 	}
 	if st.View != "" && st.View != "recent" && st.View != "pinned" && st.View != "search" {
 		return pageState{}, errors.New("invalid page state")
@@ -130,7 +137,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		st.Mode, st.MemoID, st.NextToken = "detail", r.Values["id"], ""
 	case "create":
 		if st.Mode != "review-create" {
-			st = pageState{Mode: "create", DraftID: randomID()}
+			st = pageState{Mode: "create", DraftID: randomID(), Tag: st.Tag, View: st.View, Query: st.Query}
 		} else {
 			st.Mode = "create"
 		}
@@ -145,6 +152,25 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		st = fitBoundedState(st)
 	case "back":
 		st.Mode, st.MemoID, st.DraftID, st.Content = "", "", "", ""
+	case "tag":
+		raw, ok := r.Values["tag"]
+		if !ok {
+			return nil, errors.New("invalid tag filter")
+		}
+		if raw == "" || raw == allTagChoice {
+			st.Tag = ""
+		} else {
+			tag, err := normalizeTagFilter(raw)
+			if err != nil {
+				return nil, err
+			}
+			st.Tag = tag
+		}
+		if len(ext.EncodeState(st)) > wire.StateMost {
+			st = fitBoundedState(st)
+		}
+	case "clear-tag":
+		st.Tag = ""
 	case "review-create":
 		if err := validContent(r.Values["content"]); err != nil {
 			return nil, err
@@ -199,6 +225,17 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		return &wire.ActionResult{Toast: clipText(sanitizeSingleLine(text), 500), Pop: true}, nil
 	default:
+		if suffix, ok := strings.CutPrefix(r.Action, "tag:"); ok {
+			tag, err := normalizeTagFilter(suffix)
+			if err != nil {
+				return nil, err
+			}
+			st.Tag = tag
+			if len(ext.EncodeState(st)) > wire.StateMost {
+				st = fitBoundedState(st)
+			}
+			break
+		}
 		return nil, fmt.Errorf("unknown page action %q", r.Action)
 	}
 	v, err := a.page(ctx, r, st)
@@ -224,7 +261,123 @@ func fitBoundedState(st pageState) pageState {
 	}
 	st.Query = ""
 	st.View = ""
+	if len(ext.EncodeState(st)) <= wire.StateMost {
+		return st
+	}
+	st.Tag = ""
+	if len(ext.EncodeState(st)) <= wire.StateMost {
+		return st
+	}
+	st.Content = ""
 	return st
+}
+
+func normalizeTagFilter(raw string) (string, error) {
+	base, subtree, err := parseTagQuery(raw)
+	if err != nil || subtree {
+		return "", errors.New("invalid tag filter")
+	}
+	return base, nil
+}
+
+func emptyComponent(r *ext.UIRequest, title, detail string) wire.Component {
+	title = clipText(title, 1800)
+	detail = clipText(detail, 1800)
+	if r != nil && r.UIVersion >= 3 {
+		return wire.Component{Type: wire.ComponentEmpty, Title: title, Detail: detail}
+	}
+	text := strings.TrimSpace(title + "\n" + detail)
+	if text == "" {
+		text = " "
+	}
+	return wire.Component{Type: wire.ComponentText, Text: clipText(text, 1800), Style: wire.TextStyleSecondary}
+}
+
+// allTagChoice is the segmented choice value that clears the tag filter.
+// Segmented values must be non-empty on the wire, so it cannot be "".
+const allTagChoice = "*"
+
+func tagSegmented(r *ext.UIRequest, st pageState, topTags []string, t *texts) *wire.Component {
+	if r == nil || r.UIVersion < 2 || len(topTags) == 0 {
+		return nil
+	}
+	if utf8.RuneCountInString(t.allTags) > 12 {
+		return nil
+	}
+	tags := make([]string, 0, 4)
+	for _, tag := range topTags {
+		if len(tags) >= 4 {
+			break
+		}
+		tags = append(tags, tag)
+	}
+	if st.Tag != "" && !slices.Contains(tags, st.Tag) {
+		if len(tags) >= 4 {
+			tags = tags[:3]
+		}
+		tags = append(tags, st.Tag)
+	}
+	choices := []wire.Choice{{Value: allTagChoice, Title: t.allTags}}
+	for _, tag := range tags {
+		title := "#" + tag
+		if utf8.RuneCountInString(title) > 12 {
+			return nil
+		}
+		choices = append(choices, wire.Choice{Value: tag, Title: title})
+	}
+	if len(choices) < 2 {
+		return nil
+	}
+	value := allTagChoice
+	if st.Tag != "" {
+		value = st.Tag
+		found := false
+		for _, c := range choices {
+			if c.Value == value {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil
+		}
+	}
+	return &wire.Component{
+		Type:    wire.ComponentSegmented,
+		Name:    "tag",
+		Value:   value,
+		Choices: choices,
+		Action:  &wire.Action{ID: "tag"},
+	}
+}
+
+func tagFilterSection(r *ext.UIRequest, st pageState, topTags []string, counts map[string]int, matchCount int, t *texts) *wire.Section {
+	if len(topTags) == 0 && st.Tag == "" {
+		return nil
+	}
+	sec := wire.Section{Title: t.tags}
+	if seg := tagSegmented(r, st, topTags, t); seg != nil {
+		sec.Items = append(sec.Items, *seg)
+	} else {
+		for _, tag := range topTags {
+			title := fmt.Sprintf("#%s (%d)", tag, counts[tag])
+			sec.Items = append(sec.Items, wire.Component{
+				Type:   wire.ComponentRow,
+				Title:  clipText(title, 1800),
+				Action: &wire.Action{ID: "tag:" + tag},
+			})
+		}
+	}
+	if st.Tag != "" {
+		sec.Items = append(sec.Items,
+			wire.Component{Type: wire.ComponentText, Text: clipText(fmt.Sprintf(t.activeTag, st.Tag, matchCount), 1800), Style: wire.TextStyleSecondary},
+			wire.Component{Type: wire.ComponentButton, Title: t.clearTag, Action: &wire.Action{ID: "clear-tag"}},
+		)
+	}
+	if len(sec.Items) == 0 {
+		return nil
+	}
+	return &sec
 }
 
 func pageTokenRef(token string) string {
@@ -292,7 +445,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	snap := a.snapshot()
 	t := textsFor(r.Locale)
 	if snap.client.base == "" || snap.client.token == "" || snap.creator == "" {
-		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
+		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{emptyComponent(r, t.missingConfig, "")}}}}, nil
 	}
 	switch st.Mode {
 	case "create", "review-create", "edit", "review-edit":
@@ -348,6 +501,12 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			st.NextToken = ""
 		}
 	}
+	if len(ext.EncodeState(st)) > wire.StateMost {
+		st = fitBoundedState(st)
+		if st.View == "" {
+			st.View = "recent"
+		}
+	}
 	v := &wire.View{Title: t.notes, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}, Filter: &wire.Filter{
 		Name: "view", Title: t.notes, Value: st.View, Action: wire.Action{ID: "view"},
 		Choices: []wire.Choice{{Value: "recent", Title: t.recent}, {Value: "pinned", Title: t.pinned}},
@@ -355,7 +514,14 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if st.View == "search" {
 		v.Filter.Value = "recent"
 	}
-	section := wire.Section{}
+	type listNote struct {
+		id   string
+		item memo
+		tags []string
+	}
+	budget := maxTagViewBytes
+	notes := make([]listNote, 0, len(page.Memos))
+	tagCounts := map[string]int{}
 	for _, item := range page.Memos {
 		id := memoID(item.Name)
 		if id == "" || item.Creator != snap.creator {
@@ -364,6 +530,30 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if sanitizeSingleLine(item.Snippet) == "" && sanitizeSingleLine(item.Content) == "" {
 			continue
 		}
+		tags := memoTagsBudget(item, &budget)
+		notes = append(notes, listNote{id: id, item: item, tags: tags})
+		for _, tag := range tags {
+			if _, ok := tagCounts[tag]; ok || len(tagCounts) < maxScanTags {
+				tagCounts[tag]++
+			}
+		}
+	}
+	topTags := topTagNames(tagCounts, maxTagViewChips)
+	matched := notes
+	if st.Tag != "" {
+		matched = make([]listNote, 0, len(notes))
+		for _, note := range notes {
+			if slices.Contains(note.tags, st.Tag) {
+				matched = append(matched, note)
+			}
+		}
+	}
+	if tagSection := tagFilterSection(r, st, topTags, tagCounts, len(matched), t); tagSection != nil {
+		v.Sections = append(v.Sections, *tagSection)
+	}
+	section := wire.Section{}
+	for _, note := range matched {
+		id, item := note.id, note.item
 		title := memoTitle(item, id)
 		subtitle := sanitizeSingleLine(item.UpdateTime)
 		if item.Pinned {
@@ -379,12 +569,17 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	}
 	section.Title = fmt.Sprintf(t.results, len(section.Items))
 	if len(section.Items) == 0 {
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noNotes})
+		emptyTitle := t.noNotes
+		if st.Tag != "" {
+			emptyTitle = t.noTagNotes
+		}
+		section.Items = append(section.Items, emptyComponent(r, emptyTitle, ""))
 	}
 	if more != nil {
 		section.More = more
 	}
-	v.Sections = []wire.Section{section, {Title: t.notes, Items: []wire.Component{{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "create", Push: &wire.Push{Title: t.create, State: ext.EncodeState(pageState{Mode: "create", DraftID: randomID()})}}}}}}
+	createState := pageState{Mode: "create", DraftID: randomID(), Tag: st.Tag, View: st.View, Query: st.Query}
+	v.Sections = append(v.Sections, section, wire.Section{Title: t.notes, Items: []wire.Component{{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "create", Push: &wire.Push{Title: t.create, State: ext.EncodeState(createState)}}}}})
 	return v, nil
 }
 
@@ -438,7 +633,12 @@ func detailView(r *ext.UIRequest, st pageState, item memo) *wire.View {
 	}
 	safeContent := sanitizeMultiline(item.Content)
 	if len([]rune(safeContent)) <= maxEditContentChars {
-		editState := ext.EncodeState(pageState{Mode: "edit", MemoID: st.MemoID, Content: safeContent, DraftID: randomID()})
+		edit := pageState{Mode: "edit", MemoID: st.MemoID, Content: safeContent, DraftID: randomID(), Tag: st.Tag, View: st.View, Query: st.Query}
+		editState := ext.EncodeState(edit)
+		if len(editState) > wire.StateMost {
+			edit.Tag, edit.View, edit.Query = "", "", ""
+			editState = ext.EncodeState(edit)
+		}
 		if len(editState) <= wire.StateMost {
 			items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.edit, Action: &wire.Action{ID: "edit", Push: &wire.Push{Title: t.edit, State: editState}}})
 		}
