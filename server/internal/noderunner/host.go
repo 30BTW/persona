@@ -153,8 +153,15 @@ func Run(ctx context.Context, o Options) error {
 	if unix, ok := ln.(*osproc.UnixListener); ok {
 		unix.SetUnlinkOnClose(false)
 	}
+	// Record verified pre-metadata socket ownership so forced termination before
+	// conv.json is published can safely reclaim this runner's stale socket.
+	// Defer order is LIFO: remove ownerPath before unlinking socket so a replacement
+	// runner cannot bind socket and lose its own stamp to this defer.
+	ownerPath := socket + ".owner"
+	_ = writeSocketOwner(ownerPath, os.Getpid(), id.Start)
 	defer ln.Close()
 	defer os.Remove(socket)
+	defer os.Remove(ownerPath)
 	if err = os.Chmod(socket, 0600); err != nil {
 		return err
 	}
@@ -258,6 +265,8 @@ func Run(ctx context.Context, o Options) error {
 		<-exited
 		return err
 	}
+	// conv.json now owns the verified runner identity; drop the temporary pre-metadata stamp.
+	_ = os.Remove(ownerPath)
 	if o.ready != nil {
 		if err := o.ready(h.meta); err != nil {
 			_ = osproc.StopSession(h.child.Process.Pid, true)
