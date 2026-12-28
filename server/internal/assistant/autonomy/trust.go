@@ -148,6 +148,16 @@ func (d TrustDecision) MachineID() string { return d.machineID }
 // SessionID returns the normalized caller session ID.
 func (d TrustDecision) SessionID() string { return d.sessionID }
 
+// OwnerChannelTaskPlanEligible reports whether an origin record noted at start represents an owner-opened
+// Lark /agent or personal channel conversation (never a backfill, visitor, or privacy-space conversation).
+// It is used only on the task_plan autonomous path; outwardReader and other tools stay unchanged.
+func OwnerChannelTaskPlanEligible(originBy, origin string, visitor bool, dm, visitorTree string, sameMachine, spaceBlocked bool) bool {
+	if originBy != "start" || visitor || dm != "" || visitorTree != "" || !sameMachine || spaceBlocked {
+		return false
+	}
+	return origin == "lark_agent" || origin == "channel"
+}
+
 // EvaluateCaller decides whether a caller belongs to a trusted internal session chain while
 // assistant.orchestration_policy == "autonomous".
 //
