@@ -419,6 +419,18 @@ func parseNextPage(raw string, current int) (string, int, bool) {
 	return next, n, true
 }
 
+func (c *client) project(ctx context.Context, path string) (projectInfo, error) {
+	var out projectInfo
+	_, err := c.do(ctx, http.MethodGet, "/projects/"+projectPath(path), nil, nil, &out)
+	return out, err
+}
+
+func (c *client) issue(ctx context.Context, project string, iid int64) (issue, error) {
+	var out issue
+	_, err := c.do(ctx, http.MethodGet, "/projects/"+projectPath(project)+"/issues/"+strconv.FormatInt(iid, 10), nil, nil, &out)
+	return out, err
+}
+
 func (c *client) mergeRequests(ctx context.Context, scope, search string, page int) (mrPage, error) {
 	if page < 1 {
 		return mrPage{}, errors.New("pagination page must be positive")

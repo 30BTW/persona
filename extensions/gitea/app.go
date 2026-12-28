@@ -243,5 +243,5 @@ var about = func() (out struct{ ID, Version string }) {
 func program(a *app) ext.Program {
 	return ext.Program{ID: about.ID, Version: about.Version, Manifest: manifest, Init: a.init,
 		UI:         map[string]ext.Page{pageUI: {Render: a.render, Action: a.action}},
-		Namespaces: map[string]ext.Handler{"connector": a.connector}}
+		Namespaces: map[string]ext.Handler{"connector": a.connector, ext.RepositoryNamespace: a.repository()}}
 }

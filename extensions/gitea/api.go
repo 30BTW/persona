@@ -200,6 +200,18 @@ func repoPath(owner, repo string) string {
 	return "/api/v1/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
 }
 
+func (c *client) repository(ctx context.Context, owner, repo string) (repositoryInfo, error) {
+	var out repositoryInfo
+	err := c.do(ctx, http.MethodGet, repoPath(owner, repo), nil, nil, &out)
+	return out, err
+}
+
+func (c *client) issue(ctx context.Context, owner, repo string, number int64) (issue, error) {
+	var out issue
+	err := c.do(ctx, http.MethodGet, repoPath(owner, repo)+"/issues/"+strconv.FormatInt(number, 10), nil, nil, &out)
+	return out, err
+}
+
 func (c *client) pullRequests(ctx context.Context, owner, repo string, page int) ([]pullRequest, error) {
 	if err := validRepo(owner, repo); err != nil {
 		return nil, err
