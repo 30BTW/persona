@@ -14,15 +14,14 @@ import (
 
 const (
 	// The JSON encoder can expand one ASCII byte such as & to six.
-	maxNoteInputBytes  = 6*(maxNoteBytes+500) + 1024
-	prepareNoteTool    = "nextcloud_prepare_note"
-	reviewedNoteAction = "nextcloud_create_reviewed_note"
-	noteCardLimit      = 16000
-	notePartLimit      = 14000
-	noteBreakAfter     = 11000
-	noteReviewTTL      = 15 * time.Minute
-	maxNoteDrafts      = 4
-	maxNoteParts       = 3
+	maxNoteInputBytes = 6*(maxNoteBytes+500) + 1024
+	prepareNoteTool   = "nextcloud_prepare_note"
+	noteCardLimit     = 16000
+	notePartLimit     = 14000
+	noteBreakAfter    = 11000
+	noteReviewTTL     = 15 * time.Minute
+	maxNoteDrafts     = 4
+	maxNoteParts      = 3
 )
 
 var errFullReview = errors.New("the full note needs more than one confirmation")
@@ -44,11 +43,11 @@ type noteRange struct {
 }
 
 type noteReviewProgress struct {
-	Created bool   `json:"created"`
-	Review  string `json:"review"`
-	Next    int    `json:"next_part"`
-	Parts   int    `json:"parts"`
-	Message string `json:"message"`
+	Created  bool       `json:"created"`
+	Approved int        `json:"approved_parts"`
+	Next     int        `json:"next_part"`
+	Parts    int        `json:"parts"`
+	Expires  *time.Time `json:"expires"`
 }
 
 type noteDraft struct {
@@ -135,7 +134,7 @@ func (a *app) prepareNote(ctx context.Context, cl *client, raw json.RawMessage) 
 	if err != nil {
 		return "", err
 	}
-	plan := noteReviewPlan{Characters: utf8.RuneCountInString(request.Text), Bytes: len(request.Text), Parts: 1, Action: "nextcloud_create_note"}
+	plan := noteReviewPlan{Characters: utf8.RuneCountInString(request.Text), Bytes: len(request.Text), Parts: 1, Action: createNoteAction}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -163,7 +162,7 @@ func (a *app) prepareNote(ctx context.Context, cl *client, raw json.RawMessage) 
 			a.dropNoteLocked(a.noteDrafts[0].plan.Review)
 		}
 		until := now.Add(noteReviewTTL)
-		plan.Parts, plan.Ranges, plan.Review, plan.Next, plan.Expires, plan.Action = len(parts), ranges, id, 1, &until, reviewedNoteAction
+		plan.Parts, plan.Ranges, plan.Review, plan.Next, plan.Expires = len(parts), ranges, id, 1, &until
 		draft := &noteDraft{request: request, plan: plan, parts: parts, generation: cl, receipts: map[string]notePartReceipt{}}
 		draft.timer = time.AfterFunc(noteReviewTTL, func() {
 			a.mu.Lock()
@@ -191,5 +190,5 @@ func (d *noteDraft) describe(part int) (actionDescription, error) {
 	if utf8.RuneCountInString(summary) > noteCardLimit {
 		return actionDescription{}, errors.New(labels.noteExpired)
 	}
-	return actionDescription{Action: actionMeta{Name: reviewedNoteAction, Visible: "owner"}, Summary: summary}, nil
+	return actionDescription{Action: actionMeta{Name: createNoteAction, Visible: "owner"}, Summary: summary}, nil
 }

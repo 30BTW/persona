@@ -90,13 +90,13 @@ func TestLongNoteConfirmedAsOneConditionalUploadAndReplayedAfterRestart(t *testi
 	var reviewed strings.Builder
 	var finalResult string
 	for i := 1; i <= plan.Parts; i++ {
-		step := noteStep{Review: plan.Review, Part: i}
-		out, err := noteCall(t, a, "actions.describe", reviewedNoteAction, step, "")
+		step := reviewArgs(note, plan.Review, i)
+		out, err := noteCall(t, a, "actions.describe", createNoteAction, step, "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		card := out.(actionDescription)
-		if card.Action.Name != reviewedNoteAction || card.Action.Visible != "owner" ||
+		if card.Action.Name != createNoteAction || card.Action.Visible != "owner" ||
 			utf8.RuneCountInString(card.Summary) > 16000 || !strings.Contains(card.Summary, note.Path) || calls != 0 {
 			t.Fatal(i, calls)
 		}
@@ -106,20 +106,22 @@ func TestLongNoteConfirmedAsOneConditionalUploadAndReplayedAfterRestart(t *testi
 		}
 		reviewed.WriteString(fragment)
 		req := fmt.Sprintf("review-%d", i)
-		result, err := noteCall(t, a, "actions.do", reviewedNoteAction, step, req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		same, err := noteCall(t, a, "actions.do", reviewedNoteAction, step, req)
-		if err != nil || result != same {
-			t.Fatal("inconsistent replay", err)
-		}
+		result, err := noteCall(t, a, "actions.do", createNoteAction, step, req)
+		same, replayErr := noteCall(t, a, "actions.do", createNoteAction, step, req)
 		if i < plan.Parts {
-			var next noteReviewProgress
-			if json.Unmarshal([]byte(result.(actionResult).Text), &next) != nil || next.Created || next.Next != i+1 || next.Review != plan.Review || calls != 0 {
-				t.Fatal(i, calls, next)
+			requireNoteProgress(t, err, i+1)
+			requireNoteProgress(t, replayErr, i+1)
+			if err.Error() != replayErr.Error() || calls != 0 {
+				t.Fatal("inconsistent local replay", i, calls)
+			}
+			next := currentNoteProgress(t, a, plan.Review)
+			if next.Next != i+1 || next.Parts != plan.Parts {
+				t.Fatal(next)
 			}
 		} else {
+			if err != nil || replayErr != nil || result != same {
+				t.Fatal("inconsistent final receipt", err, replayErr)
+			}
 			finalResult = result.(actionResult).Text
 		}
 	}
@@ -131,12 +133,12 @@ func TestLongNoteConfirmedAsOneConditionalUploadAndReplayedAfterRestart(t *testi
 		t.Fatal("private or multiple receipts", err)
 	}
 	restored := noteReviewApp(t, dir, check)
-	last := noteStep{Review: plan.Review, Part: plan.Parts}
-	retry, err := noteCall(t, restored, "actions.do", reviewedNoteAction, last, "review-3")
+	last := reviewArgs(note, plan.Review, plan.Parts)
+	retry, err := noteCall(t, restored, "actions.do", createNoteAction, last, "review-3")
 	if err != nil || retry.(actionResult).Text != finalResult || calls != 1 {
 		t.Fatal(retry, err, calls)
 	}
-	if _, err := noteCall(t, restored, "actions.do", reviewedNoteAction, last, "other"); err == nil || calls != 1 {
+	if _, err := noteCall(t, restored, "actions.do", createNoteAction, last, "other"); err == nil || calls != 1 {
 		t.Fatal("stale action reapplied", err)
 	}
 }
@@ -203,20 +205,19 @@ func TestNoteStepIdentityExpiryAndConflictingIDs(t *testing.T) {
 			a.reviewClock = func() time.Time { return clock }
 			in := createArgs{Path: "Notes/New.md", Text: strings.Repeat("a", 18000)}
 			plan := prepareLongNote(t, a, in)
-			first, last := noteStep{Review: plan.Review, Part: 1}, noteStep{Review: plan.Review, Part: 2}
+			first, last := reviewArgs(in, plan.Review, 1), reviewArgs(in, plan.Review, 2)
 			if kind == "order" {
-				if _, err := noteCall(t, a, "actions.describe", reviewedNoteAction, last, ""); err == nil {
+				if _, err := noteCall(t, a, "actions.describe", createNoteAction, last, ""); err == nil {
 					t.Fatal("skipped review step")
 				}
-				if _, err := noteCall(t, a, "actions.do", reviewedNoteAction, last, "skip"); err == nil {
+				if _, err := noteCall(t, a, "actions.do", createNoteAction, last, "skip"); err == nil {
 					t.Fatal("skipped confirmation")
 				}
 				return
 			}
-			if _, err := noteCall(t, a, "actions.do", reviewedNoteAction, first, "step"); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := noteCall(t, a, "actions.do", reviewedNoteAction, first, "another"); err == nil {
+			_, progressErr := noteCall(t, a, "actions.do", createNoteAction, first, "step")
+			requireNoteProgress(t, progressErr, 2)
+			if _, err := noteCall(t, a, "actions.do", createNoteAction, first, "another"); err == nil {
 				t.Fatal("part accepted twice")
 			}
 			id := "finish"
@@ -254,12 +255,12 @@ func TestNoteStepIdentityExpiryAndConflictingIDs(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				cancel()
 				raw, _ := json.Marshal(last)
-				if _, err := a.commitConnectorNote(ctx, id, reviewedNoteAction, raw); !errors.Is(err, context.Canceled) {
+				if _, err := a.commitConnectorNote(ctx, id, createNoteAction, raw); !errors.Is(err, context.Canceled) {
 					t.Fatal(err)
 				}
 				return
 			}
-			if _, err := noteCall(t, a, "actions.do", reviewedNoteAction, last, id); err == nil {
+			if _, err := noteCall(t, a, "actions.do", createNoteAction, last, id); err == nil {
 				t.Fatal("accepted invalid continuation")
 			}
 			if len(a.receipts.entries) != 0 {
@@ -281,12 +282,11 @@ func TestFinalApprovalsCompeteForExactlyOneUpload(t *testing.T) {
 	})
 	plan := prepareLongNote(t, a, note)
 	sequential := func(part int, id string) (actionResult, error) {
-		data, _ := json.Marshal(noteStep{Review: plan.Review, Part: part})
-		return a.commitConnectorNote(t.Context(), id, reviewedNoteAction, data)
+		data, _ := json.Marshal(reviewArgs(note, plan.Review, part))
+		return a.commitConnectorNote(t.Context(), id, createNoteAction, data)
 	}
-	if _, err := sequential(1, "first"); err != nil {
-		t.Fatal(err)
-	}
+	_, progressErr := sequential(1, "first")
+	requireNoteProgress(t, progressErr, 2)
 	ids := []string{"finish", "finish", "finish", "another"}
 	var wg sync.WaitGroup
 	results, failures := make([]actionResult, len(ids)), make([]error, len(ids))
@@ -322,19 +322,19 @@ func TestUncertainFinalUploadDoesNotSendAgain(t *testing.T) {
 	attempts := 0
 	respond := func(string, string) int { attempts++; return http.StatusServiceUnavailable }
 	a := noteReviewApp(t, dir, respond)
-	p := prepareLongNote(t, a, createArgs{Path: "Notes/one.md", Text: strings.Repeat("x", 17000)})
-	first, final := noteStep{p.Review, 1}, noteStep{p.Review, 2}
-	if _, err := noteCall(t, a, "actions.do", reviewedNoteAction, first, "approve"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := noteCall(t, a, "actions.do", reviewedNoteAction, final, "send"); err == nil || !strings.Contains(err.Error(), "unknown") {
+	note := createArgs{Path: "Notes/one.md", Text: strings.Repeat("x", 17000)}
+	p := prepareLongNote(t, a, note)
+	first, final := reviewArgs(note, p.Review, 1), reviewArgs(note, p.Review, 2)
+	_, progressErr := noteCall(t, a, "actions.do", createNoteAction, first, "approve")
+	requireNoteProgress(t, progressErr, 2)
+	if _, err := noteCall(t, a, "actions.do", createNoteAction, final, "send"); err == nil || !strings.Contains(err.Error(), "unknown") {
 		t.Fatal(err)
 	}
 	for _, instance := range []*app{a, noteReviewApp(t, dir, respond)} {
-		if _, err := noteCall(t, instance, "actions.do", reviewedNoteAction, final, "send"); err == nil || !strings.Contains(err.Error(), "unknown") {
+		if _, err := noteCall(t, instance, "actions.do", createNoteAction, final, "send"); err == nil || !strings.Contains(err.Error(), "unknown") {
 			t.Fatal(err)
 		}
-		if _, err := noteCall(t, instance, "actions.do", reviewedNoteAction, final, "retry"); err == nil {
+		if _, err := noteCall(t, instance, "actions.do", createNoteAction, final, "retry"); err == nil {
 			t.Fatal("replayed expired review")
 		}
 	}
@@ -382,8 +382,8 @@ func TestReviewHandlesEscapedInputAndLocalizesProgress(t *testing.T) {
 			t.Fatal(language, err)
 		}
 		for i := 1; i <= p.Parts; i++ {
-			step := noteStep{Review: p.Review, Part: i}
-			desc, err := noteCall(t, a, "actions.describe", reviewedNoteAction, step, "")
+			step := reviewArgs(in, p.Review, i)
+			desc, err := noteCall(t, a, "actions.describe", createNoteAction, step, "")
 			if err != nil {
 				t.Fatal(language, err)
 			}
@@ -400,8 +400,10 @@ func TestReviewHandlesEscapedInputAndLocalizesProgress(t *testing.T) {
 			if !strings.HasPrefix(text, labels.noteIntermediate) {
 				t.Fatal(language, i)
 			}
-			if _, err := noteCall(t, a, "actions.do", reviewedNoteAction, step, fmt.Sprint(i)); err != nil {
-				t.Fatal(language, i, err)
+			_, progressErr := noteCall(t, a, "actions.do", createNoteAction, step, fmt.Sprint(i))
+			requireNoteProgress(t, progressErr, i+1)
+			if !strings.Contains(progressErr.Error(), labels.noteNext) {
+				t.Fatal("unlocalized next step", language)
 			}
 		}
 		in.Text += "x"
@@ -423,10 +425,10 @@ func TestReviewCannotSubstituteContentOrPathAtConfirmation(t *testing.T) {
 		`"part":1,"part":1`, `"part":1,"path":"Notes/other.md"`, `"part":1,"text":"other"`, `"part":1,"review":"other"`,
 	} {
 		raw := json.RawMessage(fmt.Sprintf(`{"review":%q,%s}`, plan.Review, fields))
-		if _, err := a.describeConnectorNote(reviewedNoteAction, raw); err == nil {
+		if _, err := a.describeConnectorNote(createNoteAction, raw); err == nil {
 			t.Error(fields)
 		}
-		if _, err := a.commitConnectorNote(t.Context(), "same", reviewedNoteAction, raw); err == nil {
+		if _, err := a.commitConnectorNote(t.Context(), "same", createNoteAction, raw); err == nil {
 			t.Error(fields)
 		}
 	}
@@ -444,11 +446,11 @@ func TestAccountReplacementDuringUploadDoesNotPublishOldSuccess(t *testing.T) {
 		a.receipts = newWriteStore("")
 		return 201
 	})
-	p := prepareLongNote(t, a, createArgs{Path: "Notes/review.md", Text: strings.Repeat("x", 18000)})
-	if _, err := noteCall(t, a, "actions.do", reviewedNoteAction, noteStep{p.Review, 1}, "step"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := noteCall(t, a, "actions.do", reviewedNoteAction, noteStep{p.Review, 2}, "finish"); err == nil || strings.Contains(err.Error(), "review.md") {
+	note := createArgs{Path: "Notes/review.md", Text: strings.Repeat("x", 18000)}
+	p := prepareLongNote(t, a, note)
+	_, progressErr := noteCall(t, a, "actions.do", createNoteAction, reviewArgs(note, p.Review, 1), "step")
+	requireNoteProgress(t, progressErr, 2)
+	if _, err := noteCall(t, a, "actions.do", createNoteAction, reviewArgs(note, p.Review, 2), "finish"); err == nil || strings.Contains(err.Error(), "review.md") {
 		t.Fatal(err)
 	}
 	if a.status()["last_sync"] != nil || len(a.noteDrafts) != 0 {
@@ -471,13 +473,13 @@ func TestLongReviewAndSingleCreationAreBothExplicitOwnerActions(t *testing.T) {
 			seen[definition.Name] = method
 		}
 	}
-	if seen[prepareNoteTool] != "tools.list" || seen[reviewedNoteAction] != "actions.list" || seen["nextcloud_create_note"] != "actions.list" {
+	if seen[prepareNoteTool] != "tools.list" || seen[noteStatusTool] != "tools.list" || seen[retiredReviewAction] != "" || seen[createNoteAction] != "actions.list" {
 		t.Fatal(seen)
 	}
 	note := createArgs{Path: "Notes/one.md", Text: strings.Repeat("x", 17000)}
 	plan := prepareLongNote(t, a, note)
 	defer func() { a.mu.Lock(); defer a.mu.Unlock(); a.dropNoteLocked("") }()
-	if _, err := noteCall(t, a, "tools.call", reviewedNoteAction, noteStep{plan.Review, 1}, ""); err == nil {
+	if _, err := noteCall(t, a, "tools.call", createNoteAction, reviewArgs(note, plan.Review, 1), ""); err == nil {
 		t.Fatal("review step exposed as read")
 	}
 	if _, err := noteCall(t, a, "actions.do", prepareNoteTool, note, "not-a-write"); err == nil {
@@ -489,7 +491,8 @@ func TestLongReviewAndSingleCreationAreBothExplicitOwnerActions(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = a.commitConnectorNote(ctx, "held", reviewedNoteAction, json.RawMessage(fmt.Sprintf(`{"review":%q,"part":1}`, plan.Review)))
+	data, _ := json.Marshal(reviewArgs(note, plan.Review, 1))
+	_, err = a.commitConnectorNote(ctx, "held", createNoteAction, data)
 	held()
 	if !errors.Is(err, context.Canceled) || a.noteDrafts[0].plan.Next != 1 {
 		t.Fatal("canceled wait advanced draft", err)

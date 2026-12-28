@@ -152,11 +152,13 @@ func isServiceHealthError(err error) bool {
 	return errors.Is(err, errToken) || errors.Is(err, errRateLimited) || errors.Is(err, errUnavailable) || errors.Is(err, errServer)
 }
 
+func affectsConnectionHealth(err error) bool {
+	return err == nil || !errors.Is(err, context.Canceled) && isServiceHealthError(err)
+}
+
 func (a *app) record(err error) {
-	if err != nil {
-		if errors.Is(err, context.Canceled) || !isServiceHealthError(err) {
-			return
-		}
+	if !affectsConnectionHealth(err) {
+		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -212,7 +214,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		RequestID    string          `json:"request_id"`
 	}
 	limit := maxConnectorParamBytes
-	if method == "tools.call" {
+	noteWrite := method == "actions.describe" || method == "actions.do"
+	if method == "tools.call" || noteWrite {
 		limit = maxNoteInputBytes + (16 << 10)
 	}
 	if len(raw) > limit {
@@ -230,7 +233,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 			return nil, &ext.Error{Code: "invalid", Message: "invalid connector parameters"}
 		}
 	}
-	if len(raw) > maxConnectorParamBytes && (in.Name != prepareNoteTool || len(raw)-len(in.Args) > 16<<10) {
+	largeNote := method == "tools.call" && in.Name == prepareNoteTool || noteWrite && in.Name == createNoteAction
+	if len(raw) > maxConnectorParamBytes && (!largeNote || len(raw)-len(in.Args) > 16<<10) {
 		return nil, &ext.Error{Code: "invalid", Message: "connector parameters exceed limit"}
 	}
 	if in.Contribution != "" && in.Contribution != connectorID {

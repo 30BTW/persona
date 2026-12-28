@@ -123,7 +123,7 @@ func (a *app) noteOutcome(cl *client, err error) bool {
 	if a.client != cl {
 		return false
 	}
-	if err == nil || isServiceHealthError(err) {
+	if affectsConnectionHealth(err) {
 		a.recordLocked(err)
 	}
 	return true

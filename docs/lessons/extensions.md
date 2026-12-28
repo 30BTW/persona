@@ -56,6 +56,12 @@
   root. Keep absent checksums distinct from a positive match. A shared
   file identity can survive a path change.
 
+- The manager matches connector rules before invoking an action and
+  records sent text from the top-level arguments on success (#45353).
+  Keep the original action, destination and full text on every proposed
+  creation. An incomplete approval must not signal a successful write.
+  A canceled upload can have an uncertain receipt and a healthy connection.
+
 - A Nextcloud note can fit the 30,000-byte file limit but exceed the
   connector card's 16,000-character display (#45329). Count the destination
   and localized instructions too. Verify that the exact displayed portions

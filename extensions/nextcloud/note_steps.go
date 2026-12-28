@@ -7,7 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 type noteStep struct {
@@ -15,22 +16,18 @@ type noteStep struct {
 	Part   int    `json:"part"`
 }
 
-func parseNoteStep(raw json.RawMessage) (noteStep, error) {
-	var step noteStep
-	if decodeStrictObject(raw, 512, &step, "review", "part") != nil || len(step.Review) != 32 || strings.ToLower(step.Review) != step.Review ||
-		step.Part < 1 || step.Part > maxNoteParts {
-		return noteStep{}, errors.New("use the exact review and part from the prepared note")
+// The durable key covers the reviewed bytes as well as the short-lived
+// identifiers. A successful retry after restart must supply all of them.
+func (s noteSubmission) key(cl *client) (string, string, error) {
+	if s.Review == "" {
+		return hashNoteReceiptKey(createNoteAction, s.createArgs)
 	}
-	if _, err := hex.DecodeString(step.Review); err != nil {
-		return noteStep{}, errors.New("invalid Nextcloud note review")
+	encoded, err := json.Marshal([]any{"note-review-v2", cl.base, cl.username, s})
+	if err != nil {
+		return "", "", err
 	}
-	return step, nil
-}
-
-func (s noteStep) key(cl *client) string {
-	encoded, _ := json.Marshal([]any{"note-review-v1", cl.base, cl.username, s})
 	sum := sha256.Sum256(encoded)
-	return reviewedNoteAction + ":sha256:" + hex.EncodeToString(sum[:])
+	return createNoteAction + ":review:sha256:" + hex.EncodeToString(sum[:]), "", nil
 }
 
 func (a *app) draftLocked(cl *client, id string) *noteDraft {
@@ -49,24 +46,23 @@ func (a *app) describeConnectorNote(name string, raw json.RawMessage) (actionDes
 		return actionDescription{}, errors.New("Nextcloud is not configured")
 	}
 	labels := textsFor(cl.locale)
-	if name != reviewedNoteAction {
-		card, err := describeAction(name, raw)
-		if errors.Is(err, errFullReview) {
+	in, err := parseConnectorNote(name, raw, labels)
+	if err != nil {
+		return actionDescription{}, err
+	}
+	if in.Review == "" {
+		if !singleCard(in.createArgs) {
 			return actionDescription{}, errors.New(labels.noteLong)
 		}
-		return card, err
-	}
-	step, err := parseNoteStep(raw)
-	if err != nil {
-		return actionDescription{}, errors.New(labels.noteOrder)
+		return actionDescription{Action: actionMeta{Name: createNoteAction, Visible: "owner"}, Summary: createSummary(in.createArgs)}, nil
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	d := a.draftLocked(cl, step.Review)
-	if d == nil {
-		return actionDescription{}, errors.New(labels.noteExpired)
+	d, err := a.reviewedDraftLocked(cl, in)
+	if err != nil {
+		return actionDescription{}, err
 	}
-	return d.describe(step.Part)
+	return d.describe(in.Part)
 }
 
 // Only connector confirmations are serialized. Do not hold the app lock
@@ -99,28 +95,13 @@ func (a *app) commitConnectorNote(ctx context.Context, id, name string, raw json
 		return none, errors.New("Nextcloud is not configured")
 	}
 	labels := textsFor(cl.locale)
-	var in createArgs
-	var step noteStep
-	var key, legacy string
-	var err error
-	switch name {
-	case "nextcloud_create_note":
-		in, err = parseNote(raw)
-		if err != nil {
-			return none, err
-		}
-		key, legacy, err = hashNoteReceiptKey(name, in)
-		if err != nil {
-			return none, err
-		}
-	case reviewedNoteAction:
-		step, err = parseNoteStep(raw)
-		if err != nil {
-			return none, errors.New(labels.noteOrder)
-		}
-		key = step.key(cl)
-	default:
-		return none, fmt.Errorf("unknown action %q", name)
+	in, err := parseConnectorNote(name, raw, labels)
+	if err != nil {
+		return none, err
+	}
+	key, legacy, err := in.key(cl)
+	if err != nil {
+		return none, err
 	}
 	release, err := a.noteSlot(ctx)
 	if err != nil {
@@ -139,60 +120,59 @@ func (a *app) commitConnectorNote(ctx context.Context, id, name string, raw json
 		result, _, err := store.waitInFlight(ctx, flight)
 		return actionResult{Text: result}, err
 	}
-	prepared, progress, err := a.takeStep(ctx, cl, id, in, step)
-	if err != nil || progress != "" {
-		return actionResult{Text: progress}, err
+	if err := a.takeStep(ctx, cl, id, in); err != nil {
+		return none, err
 	}
-	return a.saveConfirmedNote(ctx, id, cl, hub, store, prepared, key, legacy)
+	return a.saveConfirmedNote(ctx, id, cl, hub, store, in.createArgs, key, legacy)
 }
 
-// takeStep either records a local part, replays that step or hands a
-// single complete immutable draft to the existing conditional writer.
-// A final claim consumes the temporary ticket before the network call.
-func (a *app) takeStep(ctx context.Context, cl *client, id string, direct createArgs, step noteStep) (createArgs, string, error) {
+// Creation is incomplete until every part has been confirmed. Returning
+// a successful action here would record a sent note before any upload.
+// The caller can always ask for the local next part without retrying a PUT.
+func reviewRequired(message string) error {
+	return &ext.Error{Code: notePendingCode, Message: message}
+}
+
+// A nil error authorizes just the supplied bytes. Claim the complete
+// draft under lock before handing the conditional PUT to the writer.
+func (a *app) takeStep(ctx context.Context, cl *client, id string, in noteSubmission) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	var none createArgs
 	labels := textsFor(cl.locale)
-	if ctx.Err() != nil {
-		return none, "", ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if a.client != cl {
-		return none, "", errors.New(labels.noteExpired)
+		return errors.New(labels.noteExpired)
 	}
 	a.pruneNotesLocked(a.noteTime())
 	for _, d := range a.noteDrafts {
 		if receipt, ok := d.receipts[id]; ok {
-			if d.plan.Review != step.Review || receipt.part != step.Part {
-				return none, "", errors.New(labels.noteOrder)
+			if d.plan.Review != in.Review || receipt.part != in.Part || d.request != in.createArgs {
+				return errors.New(labels.noteOrder)
 			}
-			return none, receipt.text, nil
+			return reviewRequired(receipt.text)
 		}
 	}
-	if step.Review == "" {
-		if !singleCard(direct) {
-			return none, "", errors.New(labels.noteLong)
+	if in.Review == "" {
+		if !singleCard(in.createArgs) {
+			return errors.New(labels.noteLong)
 		}
-		return direct, "", nil
+		return nil
 	}
-	d := a.draftLocked(cl, step.Review)
-	if d == nil {
-		return none, "", errors.New(labels.noteExpired)
-	}
-	if _, err := d.describe(step.Part); err != nil {
-		return none, "", err
-	}
-	if step.Part == d.plan.Parts {
-		in := d.request
-		a.dropNoteLocked(d.plan.Review)
-		return in, "", nil
-	}
-	progress := noteReviewProgress{Review: step.Review, Next: step.Part + 1, Parts: d.plan.Parts, Message: labels.noteNext}
-	data, err := json.Marshal(progress)
+	d, err := a.reviewedDraftLocked(cl, in)
 	if err != nil {
-		return none, "", err
+		return err
 	}
-	d.plan.Next = progress.Next
-	d.receipts[id] = notePartReceipt{part: step.Part, text: string(data)}
-	return none, string(data), nil
+	if _, err := d.describe(in.Part); err != nil {
+		return err
+	}
+	if in.Part == d.plan.Parts {
+		a.dropNoteLocked(d.plan.Review)
+		return nil
+	}
+	d.plan.Next = in.Part + 1
+	message := fmt.Sprintf("%s next_part=%d", labels.noteNext, d.plan.Next)
+	d.receipts[id] = notePartReceipt{part: in.Part, text: message}
+	return reviewRequired(message)
 }

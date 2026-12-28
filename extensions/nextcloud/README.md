@@ -96,18 +96,31 @@ network request. It returns byte and character counts, the action to use
 and, for a longer note, a temporary review ID and ordered character ranges.
 The plan contains no body text. Do not share its review ID.
 
-1. If the result says one part, use the ordinary action and review the
-   full path and text once.
-2. Otherwise, call `nextcloud_create_reviewed_note` with the returned
-   `review` and `part` set to its `next_part`. Check the destination,
-   part number, character range and exact text. No path or replacement
-   text can be supplied on a continuation.
-3. A non-final confirmation advances only that draft. Its result has
-   `created` set to false. Use the same review ID and the returned
-   `next_part` to inspect the next section. Do not skip a section.
+1. Use `nextcloud_create_note` for all note creation. If the full note
+   fits one card, submit the exact `path` and `text` and review it once.
+2. For a longer note, include the original top-level `path` and **entire**
+   `text` at every step, plus `review` and `part`. Start with `next_part`
+   from the preparation. Review the destination, part number, character
+   range and text. The program checks both the path and the full body
+   against the prepared note before showing or accepting that part.
+3. After an intermediate approval the creation is still incomplete.
+   The connector returns `review_required` with the next part number.
+   Clients can show this as an unsuccessful creation. No upload has
+   happened. Call `nextcloud_note_review_status` with just `review` to
+   read `approved_parts`, `next_part`, `parts` and `expires`. Continue
+   with the same full input and the indicated next part. Do not continue
+   after a refusal or treat any other error as permission to proceed.
 4. The final card explicitly asks to create the complete note. Only this
-   confirmation uploads the exact original bytes in one conditional
-   request. An existing file remains intact.
+   confirmation uploads the original bytes in one conditional request.
+   An existing file remains intact. A missing progress record cannot
+   tell you whether a note exists.
+
+The same connector action and top-level fields reach the manager on
+each proposed creation. Existing rules on action, path and text apply.
+The sent ledger receives the final action's text under its usual limits.
+Local steps do not report successful writes. The former token-only
+creation route is no longer available. Start a new review after upgrading
+if a previous multi-part draft was still open.
 
 Each section holds up to 14,000 characters, preferring a newline near
 the cut. Blank lines, indentation and final newlines are preserved. At
@@ -119,8 +132,10 @@ resumes on its own.
 The confirmation steps before the upload use temporary receipts only.
 Completed uploads still use durable request receipts. An exact retry of
 the final request after restart can return its original result without
-the draft or another upload. If the outcome is unknown, check the original
-account before considering a fresh request.
+the draft or another upload. This requires the same path, text, connection,
+review ID and part for a multi-part note. If a PUT is canceled in flight,
+the receipt remains uncertain. Caller cancellation does not change service
+health. Check the original account before considering a fresh request.
 
 ### Saved request receipts
 

@@ -3,7 +3,7 @@ package main
 import "strings"
 
 type texts struct {
-	noteAccount                                                                         string
+	noteAccount, noteMismatch                                                           string
 	noteLong, noteOrder, noteExpired, noteHeader, noteIntermediate, noteFinal, noteNext string
 	folderArgs, folderListing, folderLimit, folderChanged                               string
 	files, search, searchHint, noFiles, missingConfig                                   string
@@ -12,6 +12,7 @@ type texts struct {
 
 var locales = map[string]*texts{
 	"en": {
+		noteMismatch:     "Use the exact original path and full text at every step. Prepare a new review to change either.",
 		noteAccount:      "The connection changed while uploading. Check the previous account before trying again.",
 		noteLong:         "This note needs more than one confirmation. Use nextcloud_prepare_note to review the entire note first.",
 		noteOrder:        "Use the review ID and next part shown for this draft.",
@@ -27,6 +28,7 @@ var locales = map[string]*texts{
 	"ja": {
 		noteAccount:      "アップロード中に接続が変わりました。再試行する前に以前のアカウントを確認してください。",
 		noteLong:         "このメモは分けて確認する必要があります。まず nextcloud_prepare_note でメモ全体を準備してください。",
+		noteMismatch:     "各段階で元のパスと全文をそのまま指定してください。変更する場合は最初から確認してください。",
 		noteOrder:        "この下書きの確認 ID と次の部分の番号を指定してください。",
 		noteExpired:      "下書きが無効になりました。もう一度メモを準備してください。",
 		noteHeader:       "%d / %d · %d〜%d 文字目、全 %d 文字 · %s",
@@ -43,6 +45,7 @@ var locales = map[string]*texts{
 	"zh-Hans": {
 		noteAccount:      "上传期间连接已变化，请先核对之前的账号再重试。",
 		noteLong:         "这份笔记需要分段确认。请先用 nextcloud_prepare_note 准备完整笔记。",
+		noteMismatch:     "每一步都要使用原路径和完整原文。更改后请重新核对。",
 		noteOrder:        "请使用这份草稿对应的核对编号和下一段序号。",
 		noteExpired:      "草稿已失效，请重新准备笔记。",
 		noteHeader:       "第 %d 段，共 %d 段 · 第 %d 至 %d 个字符，共 %d 个 · %s",
