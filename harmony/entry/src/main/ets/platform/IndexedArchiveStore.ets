@@ -89,6 +89,7 @@ export class IndexedArchiveStore {
   private store: ArchiveRdbLike | undefined;
   private boundContext: common.Context | undefined;
   private writeQueue: Promise<void> = Promise.resolve();
+  private activeReadsByDb: Map<ArchiveRdbLike, Set<Promise<void>>> = new Map();
   private fts5Enabled: boolean = false;
   private fts5Probed: boolean = false;
   private retiredHubs: Set<string> = new Set();
@@ -159,6 +160,25 @@ export class IndexedArchiveStore {
     const next = this.writeQueue.then(work, work);
     this.writeQueue = next.then(() => {}, () => {});
     return next;
+  }
+
+  private trackRead<T>(db: ArchiveRdbLike, work: () => Promise<T>): Promise<T> {
+    let reads = this.activeReadsByDb.get(db);
+    if (!reads) {
+      reads = new Set<Promise<void>>();
+      this.activeReadsByDb.set(db, reads);
+    }
+    const task = work();
+    const settled = task.then((): void => {}, (): void => {});
+    reads.add(settled);
+    settled.then((): void => {
+      const bucket = this.activeReadsByDb.get(db);
+      if (bucket) {
+        bucket.delete(settled);
+        if (bucket.size === 0) this.activeReadsByDb.delete(db);
+      }
+    });
+    return task;
   }
 
   async open(context?: common.Context): Promise<void> {
@@ -662,30 +682,41 @@ export class IndexedArchiveStore {
     if (!this.store || !this.isScopeCurrent(scope)) return [];
 
     const db = this.store;
-    let candidates: ArchiveSearchCandidate[] = [];
-    let usedFts = false;
+    return await this.trackRead(db, async (): Promise<ArchiveSearchHit[]> => {
+      let candidates: ArchiveSearchCandidate[] = [];
+      let usedFts = false;
 
-    if (this.fts5Enabled) {
-      const matchExpr = buildFts5MatchQuery(query);
-      if (matchExpr) {
-        try {
-          candidates = await this.queryFtsCandidates(db, scope, matchExpr, Math.max(limit * 3, 60), allowedKinds);
-          usedFts = candidates.length > 0 || !/[^\x00-\x7f]/.test(query);
-        } catch (_) {
-          this.fts5Enabled = false;
+      if (this.fts5Enabled) {
+        const matchExpr = buildFts5MatchQuery(query);
+        if (matchExpr) {
+          try {
+            candidates = await this.queryFtsCandidates(db, scope, matchExpr, Math.max(limit * 3, 60), allowedKinds);
+            if (this.store !== db || !this.isScopeCurrent(scope)) return [];
+            usedFts = candidates.length > 0 || !/[^\x00-\x7f]/.test(query);
+          } catch (_) {
+            if (this.store !== db || !this.isScopeCurrent(scope)) return [];
+            this.fts5Enabled = false;
+          }
         }
       }
-    }
 
-    if (!usedFts) {
-      const patterns = buildLikePatterns(query);
-      if (patterns.length > 0) {
-        candidates = await this.queryLikeFallbackCandidates(db, scope, patterns, Math.max(limit * 3, 60), allowedKinds);
+      if (this.store !== db || !this.isScopeCurrent(scope)) return [];
+
+      if (!usedFts) {
+        const patterns = buildLikePatterns(query);
+        if (patterns.length > 0) {
+          try {
+            candidates = await this.queryLikeFallbackCandidates(db, scope, patterns, Math.max(limit * 3, 60), allowedKinds);
+          } catch (err) {
+            if (this.store !== db || !this.isScopeCurrent(scope)) return [];
+            throw err as Error;
+          }
+        }
       }
-    }
 
-    if (this.store !== db || !this.isScopeCurrent(scope)) return [];
-    return rankArchiveHits(candidates, query, limit);
+      if (this.store !== db || !this.isScopeCurrent(scope)) return [];
+      return rankArchiveHits(candidates, query, limit);
+    });
   }
 
   private async queryFtsCandidates(
@@ -737,6 +768,7 @@ export class IndexedArchiveStore {
 
     const candidates: ArchiveSearchCandidate[] = [];
     for (let i = 0; i < rawRows.length; i++) {
+      if (this.store !== db || !this.isScopeCurrent(scope)) return [];
       const r = rawRows[i];
       let timestamp = 0;
       let role: string | undefined = undefined;
@@ -766,6 +798,7 @@ export class IndexedArchiveStore {
         } finally {
           metaRs.close();
         }
+        if (this.store !== db || !this.isScopeCurrent(scope)) return [];
         const convTitle = await this.lookupConversationTitle(db, scope, r.chatKey);
         if (convTitle) title = convTitle;
       } else if (r.kind === 'knowledge') {
@@ -848,6 +881,7 @@ export class IndexedArchiveStore {
     }
 
     if (!allowedKinds || allowedKinds.has('message')) {
+      if (this.store !== db || !this.isScopeCurrent(scope)) return [];
       const clauses: string[] = [];
       const args: Array<relationalStore.ValueType> = [scope];
       for (let i = 0; i < patterns.length; i++) {
@@ -864,6 +898,7 @@ export class IndexedArchiveStore {
       const titleCache = new Map<string, string>();
       try {
         while (rs.goToNextRow()) {
+          if (this.store !== db || !this.isScopeCurrent(scope)) return [];
           const chatKey = rs.getString(0);
           let title = titleCache.get(chatKey);
           if (title === undefined) {
@@ -888,6 +923,7 @@ export class IndexedArchiveStore {
     }
 
     if (!allowedKinds || allowedKinds.has('knowledge')) {
+      if (this.store !== db || !this.isScopeCurrent(scope)) return [];
       const clauses: string[] = [];
       const args: Array<relationalStore.ValueType> = [scope];
       for (let i = 0; i < patterns.length; i++) {
@@ -1016,6 +1052,11 @@ export class IndexedArchiveStore {
     }
     await this.writeQueue;
     if (existingStore) {
+      while (true) {
+        const activeReads = this.activeReadsByDb.get(existingStore);
+        if (!activeReads || activeReads.size === 0) break;
+        await Promise.all(Array.from(activeReads.values()));
+      }
       await existingStore.close();
     }
     if (this.lifecycleEpoch === closeEpoch) {
