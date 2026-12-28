@@ -804,9 +804,8 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 	case evTurnEnd:
 		wasSilenced := c.silencedTurn
 		c.dropAudio, c.cutAt, c.silencedTurn = false, time.Time{}, false
-		c.turnsEnd = true
+		c.turnsEnd, c.replying = true, false
 		c.avatarTagsReset()
-		c.replying = false
 		if c.createOwed {
 			c.createOwed = false
 			go c.sendUp(gen, responseCreate)
@@ -821,9 +820,7 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 			wasCut := c.ttsDropText || (e.id != "" && e.id == c.ttsCutReply)
 			hadTurn := c.ttsReplyHadTurn || c.ttsCurGen != 0
 			c.endTTSTextLocked()
-			c.ttsReplyHadTurn = false
-			c.ttsDropText = false
-			c.ttsCutReply = ""
+			c.ttsReplyHadTurn, c.ttsDropText, c.ttsCutReply = false, false, ""
 			if !hadTurn && !wasCut && !wasSilenced && e.id != "" && e.id == c.reply && !c.replyVoiced {
 				c.markSilentLocked(e.id)
 			}
@@ -950,21 +947,25 @@ func (c *conversation) handleLocked(gen int, e event) []byte {
 func (c *conversation) sendUp(gen int, frames ...any) bool {
 	c.mu.Lock()
 	up, cur, ready := c.up, c.gen, c.ready
-	if ready && up != nil && (gen < 0 || gen == cur) && c.replying {
-		// A response.create while a reply is under way is refused: it goes when that reply is over (evTurnEnd).
-		frames = slices.DeleteFunc(slices.Clone(frames), func(f any) bool {
-			if isResponseCreate(f) {
-				c.createOwed = true
-				return true
-			}
-			return false
-		})
-	}
 	c.mu.Unlock()
 	if !ready || up == nil || (gen >= 0 && gen != cur) {
 		return false
 	}
 	for _, f := range frames {
+		if isResponseCreate(f) {
+			c.mu.Lock()
+			ok, rep := c.ready && c.up == up && c.gen == cur, c.replying
+			if ok && rep { // deferred until evTurnEnd only after preceding frames succeed
+				c.createOwed = true
+			}
+			c.mu.Unlock()
+			if !ok {
+				return false
+			}
+			if rep {
+				continue
+			}
+		}
 		if err := c.writeUp(up, f); err != nil {
 			return false
 		}
@@ -1003,9 +1004,7 @@ func (c *conversation) lost(gen int, why error) {
 	}
 	if c.reconnects >= maxReconnects {
 		if c.tts != nil {
-			c.ttsDropText = false
-			c.ttsCutReply = ""
-			c.ttsCutAt = time.Time{}
+			c.ttsDropText, c.ttsCutReply, c.ttsCutAt = false, "", time.Time{}
 			c.cancelTTSLocked(false)
 		}
 		c.closeReply(true)
@@ -1023,8 +1022,7 @@ func (c *conversation) lost(gen int, why error) {
 	}
 	c.reconnects++
 	c.count(func(l *callLog) { l.reconnects++ })
-	c.gen++
-	c.ready = false
+	c.gen, c.ready = c.gen+1, false
 	c.cancelMeetingHoldingLocked()
 	c.cancelUnvoicedHoldingTurnLocked()
 	c.replying, c.createOwed = false, false // that session's reply, and what waited on it
@@ -1037,8 +1035,7 @@ func (c *conversation) lost(gen int, why error) {
 	clear(c.unacked) // that session's: an ack or refusal of it never comes
 	c.pace.drop(time.Now())
 	if c.tts != nil {
-		c.ttsDropText = false
-		c.ttsCutReply = ""
+		c.ttsDropText, c.ttsCutReply = false, ""
 		c.cancelTTSLocked(false)
 	}
 	c.clearApp()
