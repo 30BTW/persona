@@ -332,7 +332,10 @@ func (s *Service) deleteConversationWithOptions(ctx context.Context, machine, id
 	cfg := s.settings(ctx)
 	seat, _ := s.activeSupervisor(ctx, id)
 	isLead := seat.IsDirection() || s.isLeader(ctx, id)
-	isGrouped := !s.archive().Has(id) && s.isGroupedConversation(ctx, cfg, id)
+	isGrouped, err := s.tags.GroupedForDelete(ctx, s, cfg.ConversationGroups, cfg.ConversationTagFilters, id, s.archive().Has(id))
+	if err != nil {
+		return false, err
+	}
 	if key := convpins.DeleteProtectionKeyForWithGroup(cfg.Main == id || s.isBackground(ctx, id), isLead, convpins.HasPin(cfg.PinnedConversations, id), isGrouped, endDirection); key != "" {
 		return false, &rpc.Error{Code: "conversation_protected", Message: i18n.T(s.lang(ctx), key)}
 	}
@@ -486,7 +489,10 @@ func (s *Service) commitConversationDeletion(ctx context.Context, row deletedCon
 	machine, id := row.Machine, row.ID
 	cfg := s.settings(ctx)
 	isLead := s.isLeader(ctx, id)
-	isGrouped := !s.archive().Has(id) && s.isGroupedConversation(ctx, cfg, id)
+	isGrouped, err := s.tags.GroupedForDelete(ctx, s, cfg.ConversationGroups, cfg.ConversationTagFilters, id, s.archive().Has(id))
+	if err != nil {
+		return err
+	}
 	if key := convpins.DeleteProtectionKeyWithGroup(false, isLead, convpins.HasPin(cfg.PinnedConversations, id), isGrouped); key != "" {
 		return &rpc.Error{Code: "conversation_protected", Message: i18n.T(s.lang(ctx), key)}
 	}

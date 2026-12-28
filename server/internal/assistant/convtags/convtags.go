@@ -50,6 +50,8 @@ var (
 	ErrNoGroup     = i18n.Err("assistant-conversation_tags.no_group")
 	// ErrResidentLimit reports that adding a conversation to a sidebar group would exceed the active resident limit.
 	ErrResidentLimit = errors.New("resident conversation limit reached")
+	// ErrResidentUnavailable reports a transient storage or state lookup failure while syncing resident seats.
+	ErrResidentUnavailable = i18n.Err("http-status.unavailable")
 )
 
 // NormalizeTags applies every write's rules to a conversation's tags: surrounding whitespace is trimmed, empty entries

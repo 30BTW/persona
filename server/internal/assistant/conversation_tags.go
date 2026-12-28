@@ -64,47 +64,21 @@ func (h tagsHost) LegacyGroups(ctx context.Context) []assistantwire.Conversation
 	return h.s.settings(ctx).ConversationGroups
 }
 
-// The accepted message and its saved first turn both supply defaults after recovery.
 func (tagsHost) CompareGroupRename(ctx context.Context, st convtags.GroupStore, expected map[string]int64, values map[string]any, from, to string) (map[string]int64, bool, error) {
-	return st.CompareSettingsWithPendingAdmissions(ctx, expected, values, func(payload, checkpoint []byte) ([]byte, []byte, error) {
-		var err error
-		payload, err = convtags.RenameStoredTags(payload, []string{"Message", "default_tags"}, from, to)
-		if err != nil {
-			return nil, nil, err
-		}
-		checkpoint, err = convtags.RenameStoredTags(checkpoint, []string{"turn", "start", "default_tags"}, from, to)
-		return payload, checkpoint, err
-	})
+	return convtags.CompareGroupRenameAdmissions(ctx, st, expected, values, from, to)
 }
 
-// Route from the same private profile the write guards, not an earlier cached route. Live targets guard the deletion
-// ledger too, even when another manager is the first to insert it. Legacy tag-only edits have no revision store.
 func (h tagsHost) TagTarget(ctx context.Context, st settings.RevisionStore, profile *storedSettings, machine, id string) (string, int64, error) {
 	s := h.s
-	if machine == "" {
+	return convtags.ResolveTagTarget(ctx, st, deletedConversationsKey, machine, id, func() string {
 		if profile == nil {
-			machine = s.directionMachineNow(ctx, id)
-		} else {
-			machine = s.directionMachine(ctx, s.effective(ctx, profile.Value()), id)
+			return s.directionMachineNow(ctx, id)
 		}
-	}
-	if machine == "" || !validSessionID(id) {
-		return "", 0, errors.New("invalid conversation id")
-	}
-	if err := s.conversationAvailable(ctx, machine, id); err != nil || st == nil {
-		return machine, 0, err
-	}
-	var rows map[string]deletedConversation
-	rev, _, err := st.SettingWithRevision(ctx, deletedConversationsKey, &rows)
-	if err != nil {
-		return "", 0, err
-	}
-	for _, alias := range s.physicalAliases(machine) {
-		if _, deleted := lookupRuntimeListID(rows, alias, id); deleted {
-			return "", 0, s.conversationDeletedError(ctx)
-		}
-	}
-	return machine, rev, nil
+		return s.directionMachine(ctx, s.effective(ctx, profile.Value()), id)
+	}, validSessionID, s.conversationAvailable, s.physicalAliases, func(rows map[string]deletedConversation, alias, id string) bool {
+		_, deleted := lookupRuntimeListID(rows, alias, id)
+		return deleted
+	}, s.conversationDeletedError)
 }
 
 // Only the JSON profile and tags committed together. Refresh just the independent digest, from that same store.
@@ -127,22 +101,30 @@ func (h tagsHost) GroupsChanged(ctx context.Context) {
 }
 
 func (h tagsHost) SyncResidents(ctx context.Context, profile *storedSettings, prevGroups, nextGroups []assistantwire.ConversationGroup, prevRecords, nextRecords convtags.Records, touchedIDs []string) (convtags.ResidentTransition, error) {
-	s, v := h.s, profile.Value()
+	v := profile.Value()
+	tr, err := h.s.syncResidentsInMemory(ctx, &v, prevGroups, nextGroups, prevRecords, nextRecords, touchedIDs)
+	if err == nil && tr.ProfileChanged() {
+		*profile = profile.With(v)
+	}
+	return tr, err
+}
+
+func (s *Service) syncResidentsInMemory(ctx context.Context, v *Settings, prevGroups, nextGroups []assistantwire.ConversationGroup, prevRecords, nextRecords convtags.Records, touchedIDs []string) (convtags.ResidentTransition, error) {
 	v.PinnedConversations = v.normalizedPins()
 	isOutside := convtags.NewOutsideChecker(ctx, s.store(), func(id string) bool { d := s.directionOf(id); return d != nil && d.Outside != nil })
 	var tr convtags.ResidentTransition
 	_, err := s.updateProfile(ctx, nil, profileEditOptions{
-		inMemory: &v,
+		inMemory: v,
 		leaders: func(seats *[]string, _ settings.ProfileEdit) error {
 			var err error
 			tr, err = convtags.SyncResidentSeats(ctx, v.Main, v.BackgroundSupervisor, prevGroups, nextGroups, prevRecords, nextRecords, touchedIDs,
 				seats, &v.PinnedConversations, &v.AgentConversations, leadersMost, convpins.DropPin, convpins.HasPin, convpins.DropPlacement, convpins.End,
-				func(id string) (string, bool) {
+				func(id string) (string, bool, error) {
 					if s.archive().Has(id) || isRouterSessionRestricted(ctx, s, id) {
-						return "", false
+						return "", false, nil
 					}
-					machine, _, _, err := resolveEditableConversation(ctx, s, v, id, convpins.ErrRole, convpins.ErrMissing)
-					return machine, err == nil
+					machine, _, _, err := resolveEditableConversation(ctx, s, *v, id, convpins.ErrRole, convpins.ErrMissing)
+					return convtags.ClassifyPromoteResult(machine, err, convpins.ErrRole, convpins.ErrMissing, convpins.ErrUnavailable)
 				},
 				isOutside, func(limit int) error {
 					return convpins.WrapLocalized(convtags.ErrResidentLimit, convpins.DirectionLimitError(limit))
@@ -150,9 +132,6 @@ func (h tagsHost) SyncResidents(ctx context.Context, profile *storedSettings, pr
 			return err
 		},
 	})
-	if err == nil && tr.ProfileChanged() {
-		*profile = profile.With(v)
-	}
 	return tr, err
 }
 
@@ -160,15 +139,20 @@ func (h tagsHost) ResidentsChanged(ctx context.Context, prevProfile, nextProfile
 	s, cctx := h.s, context.WithoutCancel(ctx)
 	prev, next := prevProfile.Value(), nextProfile.Value()
 	convtags.FinishResidentTransition(prev.Main, prev.BackgroundSupervisor, next.Main, next.BackgroundSupervisor, tr,
-		s.directions.seats.ProfileChanged,
-		func(a, b []string) { s.directionRolesChanged(cctx, a, b) },
-		func(id, machine string) {
-			if _, prior, err := s.recordPromotedDirection(cctx, id, machine, "", ""); err == nil {
-				convpins.FinishPinPromotion(cctx, id, short(id), prior, s.directionTodoOps(), s.directionTreeSoon, s.directionsSoon)
-			}
-		},
-		func(id string) { s.finishEndedDirectionWithHandBack(cctx, id, false) },
-		s.directionsSoon)
+		s.directions.seats.ProfileChanged, func(a, b []string) { s.directionRolesChanged(cctx, a, b) },
+		func(id, machine string) { s.promoteResidentDirection(cctx, id, machine) },
+		func(id string) { s.finishEndedDirectionWithHandBack(cctx, id, false) }, s.directionsSoon)
+}
+
+func (s *Service) promoteResidentDirection(ctx context.Context, id, machine string) {
+	if _, prior, err := s.recordPromotedDirection(ctx, id, machine, "", ""); err == nil {
+		convpins.FinishPinPromotion(ctx, id, short(id), prior, s.directionTodoOps(), s.directionTreeSoon, s.directionsSoon)
+	}
+}
+
+func (s *Service) finishProfileResidents(ctx context.Context, tr convtags.ResidentTransition) {
+	cctx := context.WithoutCancel(ctx)
+	convtags.FinishResidentEffects(tr, func(id, machine string) { s.promoteResidentDirection(cctx, id, machine) }, func(id string) { s.finishEndedDirectionWithHandBack(cctx, id, false) }, s.directionsSoon)
 }
 
 // Capture groups and membership together. Reading them never publishes a snapshot or retries a write.
@@ -202,10 +186,6 @@ func (s *Service) settingsAndMembership(ctx context.Context) (Settings, convtags
 
 func (s *Service) conversationTagsRecords() (convtags.Records, bool) {
 	return s.tags.Records(context.Background(), s)
-}
-
-func (s *Service) isGroupedConversation(ctx context.Context, cfg Settings, id string) bool {
-	return s.tags.IsGrouped(ctx, s, cfg.ConversationGroups, cfg.ConversationTagFilters, id)
 }
 
 func (s *Service) setConversationTags(ctx context.Context, machine, id string, tags []string, by string) (bool, error) {

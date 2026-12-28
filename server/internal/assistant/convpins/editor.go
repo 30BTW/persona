@@ -164,10 +164,19 @@ func ApplyLeaders(
 
 // Migrate appends existing direction chats in leader order. The manual limit
 // applies only to new pins. Offline leads keep their recorded computer.
+// Conversations already placed in a sidebar group stay in that single group slot
+// rather than being auto-pinned during first-time migration.
 func Migrate(ctx context.Context, write settings.ProfileEdit, pins *[]assistantwire.ConversationPin, leaders []string,
-	sameMachine func(string, string) bool, fallback func(string) string) error {
+	sameMachine func(string, string) bool, fallback func(string) string, grouped ...func() (func(string) bool, error)) error {
 	if len(leaders) == 0 {
 		return nil
+	}
+	var shouldSkip func(string) bool
+	if len(grouped) > 0 && grouped[0] != nil {
+		var err error
+		if shouldSkip, err = grouped[0](); err != nil {
+			return err
+		}
 	}
 	facts, err := readEvidence(ctx, write.ReadGuarded, sameMachine)
 	if err != nil {
@@ -192,7 +201,7 @@ func Migrate(ctx context.Context, write settings.ProfileEdit, pins *[]assistantw
 	next := slices.Clone(*pins)
 	for _, id := range leaders {
 		d := directions[id]
-		if _, external := outside[id]; external || d.EndedAt != nil || contains(next, id) {
+		if _, external := outside[id]; external || d.EndedAt != nil || contains(next, id) || (shouldSkip != nil && shouldSkip(id)) {
 			continue
 		}
 		machine := d.Machine

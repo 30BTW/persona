@@ -708,7 +708,7 @@ on a new transport, through the same relays:
 
 Nothing is stored: tokens live in each process's memory, so a restarted manager or node connects anew.
 
-### Conversation pins (#31269, #32533, unified in #44826)
+### Conversation pins and resident sidebar groups (#31269, #32533, unified in #44826 and #45539)
 
 The hub removes client-supplied `X-Persona-Conversation-Pins` and sets it to `1` on full-device profile
 requests when it routes the pin operations (`POST`/`PUT`/`DELETE /api/v1/assistant/conversations/{id}/pin` and
@@ -718,22 +718,34 @@ together.
 
 - Without route support, clients disable pin writes (or fall back to legacy leader routes where supported). Cached pins and another manager's profile grant no access.
 - With route support alone (older intermediate managers), clients keep Directions, Pinned and Recent separate.
-- With both flags on a current (#44826) manager, `POST`/`PUT …/pin` atomically syncs `pinned_conversations` and
-  `assistant.leaders` (shared cap 100), and `DELETE …/pin` removes both without handing open tasks back to main
-  (active tasks stay under live side supervision). Current clients expose only instant **Pin** / **Unpin** and retire
-  manual direction-filing UI.
+- With both flags on a current (#44826, #45539) manager, `POST`/`PUT …/pin` atomically syncs `pinned_conversations`
+  (cap 100) and `assistant.leaders` (shared resident cap 200 across Pinned, custom sidebar tag groups, and outside
+  directions) and strips sidebar group tags from `assistant.conversation_tags` (preserving ordinary filter tags);
+  `DELETE …/pin` removes both without handing open tasks back to main (active tasks stay under live side supervision).
+  Likewise, moving a pinned chat into a sidebar tag group (`PUT …/conversations/{id}/group`, `POST …/conversation-groups/apply`,
+  or `PUT …/conversation-groups`) atomically removes its pin while keeping it continuously in `assistant.leaders`.
+  Current clients expose instant **Pin** / **Unpin** and direct **Pinned ↔ custom group ↔ Recent** moves without an
+  unpin-first hold, and retire manual direction-filing UI.
+- **New client against an older hub with `conversation_groups_conditional: true` (before #45539)**: an older hub's
+  `PUT …/conversations/{id}/group` updates tags without atomically removing the conversation from `pinned_conversations`.
+  When confirming a Pinned → custom group move, current clients check pin removal in the refreshed profile: Web re-reads
+  once and falls back to an explicit `DELETE …/pin` (surfacing an unconfirmed error and rolling back the preview if the
+  fallback fails); Android performs one bounded authoritative re-read before converging cleanly on the confirmed group
+  write without false failure.
 - Older clients continue to interoperate during rolling upgrades: legacy `/directions/{id}/make`, `/start`, `/end`,
   and `/end-and-pin` routes and read-only `direction_sessions` read paths remain live on the manager. Older clients
   still list leads in Directions, omit duplicates from Pinned, and can call `end-and-pin` (including on an already
   pinned lead, still handing open tasks back to main).
 - On rollback, never retry a failed conversion as `end` with a body flag or as separate end and pin calls.
-- Because #44826 raised `convpins.Limit` from 50 to 100 to match `leadersMost`, rolling back to an older manager with
-  more than 50 pins preserves the existing list while blocking additional manual pins until the count falls below 50.
+- Because #44826 raised `convpins.Limit` from 50 to 100 and #45539 raised `leadersMost` (`convpins.ResidentLimit`) to
+  200 while keeping `convpins.Limit = 100`, rolling back to an older manager with more than 50 pins or more than 100
+  leaders preserves the existing lists while blocking additional promotions/pins until the count falls below the older
+  manager's limit.
 
-The first upgrade appends active lead chats without importing client-local IDs. Preserving writers carry the
-migration marker through unrelated edits. A manager that enforces mutual exclusion can still remove a lead's pin
-on a profile write during rollback. Re-upgrade respects the saved marker and never reapplies defaults to those
-directions. Archive and deletion records continue to hide inactive references.
+The first upgrade appends active lead chats that are not already in an effective sidebar group without importing
+client-local IDs. Preserving writers carry the migration marker through unrelated edits. A manager that enforces mutual
+exclusion can still remove a lead's pin on a profile write during rollback. Re-upgrade respects the saved marker and
+never reapplies defaults to those directions. Archive and deletion records continue to hide inactive references.
 
 ### Direction session filings (#11463, #11490; UI retired in #44826)
 

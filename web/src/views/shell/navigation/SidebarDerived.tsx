@@ -22,7 +22,7 @@ import { activityOf, baseName, sessionTitle } from "../../../lib/format";
 import { cardState } from "../../../lib/card-focus";
 import { recentConversations } from "../../../lib/conversation-origins";
 import { useTaskChatFallback } from "../../../lib/task-chat-origins";
-import { conversationGroups, groupConversations, groupsSupported, PINNED_DROP_GROUP, useGroupPreview, withPendingTags } from "../../../lib/conversation-groups";
+import { conversationGroups, groupConversations, groupsSupported, PINNED_DROP_TARGET, useGroupPreview, withPendingTags } from "../../../lib/conversation-groups";
 import { isBackgroundSupervisor } from "../../../lib/background-supervisor";
 import { useRecentCount } from "../../../lib/sidebar-recent";
 import { activeDirectionId, applyPinnedOrder, useOrderedSidebarDirections, usePinnedOrder } from "../../../lib/sidebar-directions";
@@ -987,7 +987,7 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
                                       maxVisible={0}
                                       onCreateDirection={canCreateDirection ? openCreateDirection : undefined}
                                       createPlacementId={NAV_CONVERSATION_CREATE_DIRECTION}
-                                      arrangeGroup={canPinDrag ? PINNED_DROP_GROUP : undefined}
+                                      arrangeGroup={canPinDrag ? PINNED_DROP_TARGET : undefined}
                                     />
                                   ) : (
                                     <>
@@ -1010,8 +1010,8 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
                                         />
                                       )}
                                       {hasPinnedChats && (
-                                        <div data-pinned-conversations data-arrange-group={canPinDrag ? PINNED_DROP_GROUP : undefined}>
-                                          <div data-arrange-group-head={canPinDrag ? PINNED_DROP_GROUP : undefined} className="rounded-control">
+                                        <div data-pinned-conversations data-arrange-group={canPinDrag ? PINNED_DROP_TARGET : undefined}>
+                                          <div data-arrange-group-head={canPinDrag ? PINNED_DROP_TARGET : undefined} className="rounded-control">
                                             <SubHeading label={t("sidebar.pinned_section")} />
                                           </div>
                                           <div className="sidebar-indent" data-conv-rows="">

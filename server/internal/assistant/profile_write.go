@@ -603,6 +603,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	var labsSeenChanged, leadersReordered, notify bool
 	var beforeTodoSettings Settings
+	var residentTransition convtags.ResidentTransition
 	var publishFold func(context.Context)
 	var save profileSave
 	if in.TodosV2DigestWindowMinutes != nil && s.store() != nil {
@@ -867,8 +868,12 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.ConversationOrder != nil {
 			v.ConversationOrder = conversationOrder
 		}
-		if in.ConversationGroups != nil {
-			v.ConversationGroups = conversationGroups
+		if tr, err := convtags.ApplyProfileGroupFields(ctx, write, &v.ConversationGroups, &v.ConversationTagFilters, in.ConversationGroups != nil, conversationGroups, tagFiltersWritten, conversationTagFilters, func(prev, next []assistantwire.ConversationGroup, records convtags.Records) (convtags.ResidentTransition, error) {
+			return s.syncResidentsInMemory(ctx, v, prev, next, records, records, nil)
+		}); err != nil {
+			return err
+		} else {
+			residentTransition = tr
 		}
 		if in.LeaderOrder != nil {
 			reordered := convpins.ReorderLeaders(v.Leaders, leaderOrder)
@@ -876,9 +881,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 				v.Leaders = reordered
 				leadersReordered = true
 			}
-		}
-		if tagFiltersWritten {
-			v.ConversationTagFilters = conversationTagFilters
 		}
 		if in.MeetingAttendanceDefault != nil {
 			v.MeetingAttendanceDefault = in.MeetingAttendanceDefault
@@ -1056,6 +1058,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeSettingsSaveError(w, err)
 		return
 	}
+	s.finishProfileResidents(ctx, residentTransition)
 	if publishFold != nil {
 		publishFold(ctx)
 	}
@@ -1190,13 +1193,13 @@ func writeSettingsSaveError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, settings.ErrLabsConflict):
 		apierr.WriteCode(w, http.StatusConflict, "configuration_conflict", err)
-	case errors.Is(err, settings.ErrProfileConflict):
+	case errors.Is(err, settings.ErrProfileConflict), errors.Is(err, convtags.ErrResidentLimit):
 		apierr.Write(w, http.StatusConflict, err)
 	case errors.Is(err, settings.ErrFullAccessConfirmRequired):
 		apierr.WriteCode(w, http.StatusBadRequest, settings.CodeFullAccessConfirmRequired, err)
 	case errors.Is(err, settings.ErrLabsSeenLimit), errors.Is(err, segmentrotate.ErrAutoFreshSegmentPatch), errors.Is(err, settings.ErrInvalidEmptyTurnNudgeMax):
 		apierr.Write(w, http.StatusBadRequest, err)
-	case errors.Is(err, errAssistantSettingsUnread):
+	case errors.Is(err, errAssistantSettingsUnread), errors.Is(err, convtags.ErrResidentUnavailable):
 		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
 	default:
 		apierr.Write(w, http.StatusInternalServerError, err)

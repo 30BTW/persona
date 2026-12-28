@@ -14,7 +14,7 @@ vi.hoisted(() => {
 import { initI18n, t } from "../i18n";
 import { CODE_PROJECTS_LABS_KEY, CODE_PROJECTS_VIEW_KEY } from "../lib/code-projects-preferences";
 import { getToken, setPairedToken } from "../lib/api";
-import { conversationGroups, sameGroups, tagGroupFoldKey } from "../lib/conversation-groups";
+import { conversationGroups, PINNED_DROP_TARGET, sameGroups, tagGroupFoldKey } from "../lib/conversation-groups";
 import { movedTags } from "../lib/conversation-group-actions";
 import { writeSidebarDerivedNav } from "../lib/labs";
 import { writeAssistantSnapshot } from "../lib/assistant-snapshot";
@@ -58,6 +58,8 @@ let writes: unknown[];
 let failPut: boolean;
 let conflictGroupWrite: boolean;
 let lostListResponse: "drop" | "unknown" | undefined;
+let legacyNoAtomicUnpin: boolean;
+let failUnpin: boolean;
 
 const flush = async () => {
   await act(async () => { await vi.dynamicImportSettled(); });
@@ -87,6 +89,8 @@ beforeEach(async () => {
   failPut = false;
   conflictGroupWrite = false;
   lostListResponse = undefined;
+  legacyNoAtomicUnpin = false;
+  failUnpin = false;
   plansBody = {};
   directionTree = undefined;
   assistantBody = {
@@ -148,7 +152,7 @@ beforeEach(async () => {
       assistantBody = {
         ...assistantBody,
         conversation_groups: body.group && !groups.some((g) => g.tag === body.group) ? [...groups, { tag: body.group, color: body.color as "blue" }] : assistantBody.conversation_groups,
-        pinned_conversations: body.group
+        pinned_conversations: body.group && !legacyNoAtomicUnpin
           ? (assistantBody.pinned_conversations ?? []).filter((p) => p.conversation_id !== moved[1])
           : assistantBody.pinned_conversations,
         conversations: assistantBody.conversations.map((c) => (c.session_id === moved[1] ? { ...c, tags: movedTags(c.tags, groups, body.group) } : c)),
@@ -160,7 +164,7 @@ beforeEach(async () => {
       const id = pinRoute[1]!;
       const pin = init.method === "POST";
       writes.push({ pin: id, on: pin });
-      if (failPut) return Promise.resolve(new Response(JSON.stringify({ error: "offline" }), { status: 503, headers: { "Content-Type": "application/json" } }));
+      if (failPut || (!pin && failUnpin)) return Promise.resolve(new Response(JSON.stringify({ error: "offline" }), { status: 503, headers: { "Content-Type": "application/json" } }));
       const groups = conversationGroups(assistantBody);
       assistantBody = {
         ...assistantBody,
@@ -1536,7 +1540,7 @@ describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)",
       expect(groupLinks("trip")).toContain("c-more");
       expect(host.querySelectorAll('[data-pinned-conversations] a[href*="/persona/c-more"]')).toHaveLength(0);
       // Drag custom tag group -> Pinned quick group pins the chat and removes it from the tag group.
-      const pinnedHead = () => host.querySelector('[data-arrange-group-head="__pinned__"]');
+      const pinnedHead = () => host.querySelector(`[data-arrange-group-head="${PINNED_DROP_TARGET}"]`);
       assistantBody.pinned_conversations = [{ conversation_id: "c-plan", machine_id: "hub" }];
       await act(async () => { await refreshAssistant(); });
       await flush();
@@ -1546,6 +1550,49 @@ describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)",
       // Drag Pinned -> Recent unpins to Recent.
       await drag("c-plan", () => recentHead(), false);
       expect(writes.some((w) => (w as { pin?: string; on?: boolean }).pin === "c-plan" && (w as { on?: boolean }).on === false)).toBe(true);
+    });
+
+    it("keeps a custom group literally named __pinned__ distinct from the Pinned drop target (#45539)", async () => {
+      assistantBody.conversation_pins_supported = true;
+      assistantBody.conversation_pins_orthogonal = true;
+      assistantBody.pinned_conversations = [{ conversation_id: "c-plan", machine_id: "hub" }];
+      assistantBody.conversation_groups = [...twoGroups(), { tag: "__pinned__", color: "amber" }];
+      await renderSidebar();
+      await drag("c-more", () => groupToggle("__pinned__"), false);
+      expect(moves()).toEqual(["c-more→__pinned__"]);
+      expect(writes.some((w) => "pin" in (w as object))).toBe(false);
+      expect(groupLinks("__pinned__")).toContain("c-more");
+    });
+
+    it("falls back to explicit unpin on an older hub that does not atomically unpin during Pinned -> group move (#45539)", async () => {
+      assistantBody.conversation_pins_supported = true;
+      assistantBody.conversation_pins_orthogonal = true;
+      assistantBody.pinned_conversations = [{ conversation_id: "c-more", machine_id: "hub" }];
+      legacyNoAtomicUnpin = true;
+      await renderSidebar();
+      await drag("c-more", () => groupToggle("trip"), false);
+      await flush();
+      expect(writes.filter((w) => "move" in (w as object)).map((w) => {
+        const { move, group } = w as { move?: string; group?: string };
+        return `${move}→${group}`;
+      })).toEqual(["c-more→trip"]);
+      expect(writes.some((w) => (w as { pin?: string; on?: boolean }).pin === "c-more" && (w as { on?: boolean }).on === false)).toBe(true);
+      expect(groupLinks("trip")).toContain("c-more");
+      expect(host.querySelectorAll('[data-pinned-conversations] a[href*="/persona/c-more"]')).toHaveLength(0);
+    });
+
+    it("surfaces unconfirmed error and rolls back preview if older-hub fallback unpin fails (#45539)", async () => {
+      assistantBody.conversation_pins_supported = true;
+      assistantBody.conversation_pins_orthogonal = true;
+      assistantBody.pinned_conversations = [{ conversation_id: "c-more", machine_id: "hub" }];
+      legacyNoAtomicUnpin = true;
+      failUnpin = true;
+      await renderSidebar(undefined, true);
+      await drag("c-more", () => groupToggle("trip"), false);
+      await flush();
+      await flush();
+      expect(document.body.textContent).toContain(t("conversation-groups.unconfirmed"));
+      expect(host.querySelectorAll('[data-pinned-conversations] a[href*="/persona/c-more"]')).toHaveLength(1);
     });
   });
 

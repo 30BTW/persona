@@ -119,13 +119,22 @@ The latter is not a home-layout toggle and is not a reason to remove Android's I
 
 ### Sidebar presentation (#6378)
 
-**Ordinary pins (#31269).** The drawer and wide sidebar place **Pinned** after **Directions**. `AssistantData.kt`
-resolves pins in manager order before applying Recent filters and limits. The sidebar skips duplicate filed rows;
-Forward lists eligible directions and pins separately. These are Assistant profile pins, not Agent session pins
-(`preferences.pins.sessions`). `RealAssistantRepository` refreshes them on `assistant_settings` for that manager.
+**Unified pins and sidebar tag groups (#31269, #44826, #45539, #45586, #45601).** **Pinned** and custom sidebar tag
+groups (`conversation_groups`) form one single-slot resident grouping model: the drawer and wide sidebar place
+**Pinned** (and **Directions** only on pre-orthogonal hubs) at the top, followed by custom sidebar tag groups and
+Recent. `AssistantData.kt` and `OrthogonalPinsProjection.kt` resolve pins in manager order before applying Recent
+filters and limits, and retain `effectiveGroups` and `groupedIds` even while a search query hides empty group sections
+so row menus and active-group delete protection stay consistent during search. Forward lists eligible directions and
+pins separately. These are Assistant profile pins, not Agent session pins (`preferences.pins.sessions`).
+`RealAssistantRepository` refreshes them on `assistant_settings` for that manager.
 
-With `conversation_pins_supported: true`, Pin and Unpin act immediately. Making or ending a direction and converting
-one to a pinned chat require confirmation. Without support, only the existing direction actions remain.
+With `conversation_pins_supported: true` and `conversation_groups_conditional: true`, **Pin** / **Unpin** and direct
+**Pinned ↔ custom group** moves (**New group…**, **Move to group**, **Remove from group**) act immediately with no
+unpin-first hold or direction-membership modal: pinning a grouped chat optimistically clears its sidebar group tags
+(keeping ordinary filter tags), and moving a pinned chat into a custom group via `SidebarConversationGroupController`
+verifies pin removal in the refreshed profile (performing one bounded authoritative re-read before converging on older
+hubs that do not atomically unpin). Active (unarchived) pinned and sidebar-grouped conversations are protected from
+deletion (archived chats remain exempt). Without support, pin/group writes stay disabled.
 
 **Settings › Appearance › Sidebar** shows the current device choice and applies **Separate** or **Merged** immediately.
 An explicit choice wins at every window width; with no choice saved, compact windows default to Separate and regular
