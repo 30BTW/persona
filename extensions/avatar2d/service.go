@@ -384,16 +384,54 @@ func (s *service) refresh(now bool) (Doc, error) {
 }
 
 // restoreActive rolls the stored selection back after a failed refresh so the
-// library and the live engine keep agreeing on the active pack.
-func (s *service) restoreActive(meta Doc) {
+// library and the live engine keep agreeing on the active pack. It returns
+// any rollback error so callers can report it instead of discarding it.
+func (s *service) restoreActive(meta Doc) error {
 	if s.app.cfg.Pack != "" || meta == nil {
-		return
+		return nil
 	}
 	pid := text(meta["pack"])
 	if pid == "" {
-		return
+		return nil
 	}
-	_, _ = s.store.SetActive(pid, integer(meta["version"]), text(meta["variant"]))
+	_, err := s.store.SetActive(pid, integer(meta["version"]), text(meta["variant"]))
+	return err
+}
+
+// rollbackActive restores prev after err and folds a rollback failure into
+// the returned error so neither failure is swallowed.
+func (s *service) rollbackActive(prev Doc, err error) error {
+	if rerr := s.restoreActive(prev); rerr != nil {
+		if err == nil {
+			return rerr
+		}
+		return fmt.Errorf("%w; rollback failed: %v", err, rerr)
+	}
+	return err
+}
+
+func mergeRemoved(base any, extra []int) []int {
+	out := []int{}
+	if xs, ok := base.([]int); ok {
+		out = append(out, xs...)
+	}
+	out = append(out, extra...)
+	slices.Sort(out)
+	return out
+}
+
+func mergeWarnings(base any, extra []store.Problem) []store.Problem {
+	out := []store.Problem{}
+	if xs, ok := base.([]store.Problem); ok {
+		for _, p := range xs {
+			// PruneActive recomputes the final library size after activation.
+			if p.Code != "library_near_full" {
+				out = append(out, p)
+			}
+		}
+	}
+	out = append(out, extra...)
+	return out
 }
 
 func (s *service) variantChanged(v *view, i int) {
@@ -773,7 +811,7 @@ func (s *service) library(w http.ResponseWriter, r *http.Request) {
 		if _, err = s.store.SetActive(req.Pack, n, req.Variant); err == nil {
 			result, err = s.refresh(req.When == "now")
 			if err != nil {
-				s.restoreActive(prev)
+				err = s.rollbackActive(prev, err)
 			}
 		}
 	case "POST":
@@ -799,7 +837,8 @@ func (s *service) library(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, prev, _ := s.store.Active()
-		result = s.store.ImportZip(data, name, as, q.Get("pack"), yes("activate"))
+		wantActivate := yes("activate")
+		result = s.store.ImportZip(data, name, as, q.Get("pack"), false)
 		code = 201
 		if result["ok"] != true {
 			result["error"] = "invalid_pack"
@@ -819,7 +858,26 @@ func (s *service) library(w http.ResponseWriter, r *http.Request) {
 		} else if result["activated"] == true {
 			_, err = s.refresh(false)
 			if err != nil {
-				s.restoreActive(prev)
+				err = s.rollbackActive(prev, err)
+				result["activated"] = false
+			}
+		} else if wantActivate {
+			target := text(result["pack"])
+			if _, err = s.store.SetActive(target, integer(result["version"]), ""); err == nil {
+				_, err = s.refresh(false)
+				if err != nil {
+					err = s.rollbackActive(prev, err)
+				} else {
+					removed, warnings := s.store.PruneActive(target)
+					result["activated"] = true
+					result["removed"] = mergeRemoved(result["removed"], removed)
+					result["warnings"] = mergeWarnings(result["warnings"], warnings)
+				}
+			} else {
+				err = s.rollbackActive(prev, err)
+			}
+			if err != nil {
+				result["activated"] = false
 			}
 		}
 	}
@@ -830,6 +888,9 @@ func (s *service) library(w http.ResponseWriter, r *http.Request) {
 			paths = append(paths, s.store.DataDir(), s.store.LocalDir())
 		}
 		result = Doc{"error": "store_error", "message": store.RedactMessage(err, paths...)}
+		if r.Method == "POST" {
+			result["activated"] = false
+		}
 		var se *store.StoreError
 		if errors.As(err, &se) && len(se.Problems) > 0 {
 			result["error"], result["problems"] = se.Problems[0].Code, se.Problems

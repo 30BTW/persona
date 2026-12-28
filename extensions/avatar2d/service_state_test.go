@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,15 +41,27 @@ func withTinyPlaceholder(t *testing.T) {
 
 func tinyPlaceholderZip(t *testing.T) []byte {
 	t.Helper()
+	return tinyPackZip(t, "placeholder", 1)
+}
+
+func tinyPackZip(t *testing.T, id string, variants int) []byte {
+	t.Helper()
+	variantList := []any{map[string]any{"id": "base", "label": "Day", "base": "base.png"}}
+	if variants > 1 {
+		variantList = make([]any, 0, variants)
+		for i := 0; i < variants; i++ {
+			variantList = append(variantList, map[string]any{
+				"id": fmt.Sprintf("v%d", i), "label": fmt.Sprintf("V%d", i), "base": "base.png",
+			})
+		}
+	}
 	pack := map[string]any{
-		"format":  "rig2d-pack",
-		"version": 1,
-		"id":      "placeholder",
-		"label":   "Tiny",
-		"size":    []int{64, 64},
-		"variants": []any{
-			map[string]any{"id": "base", "label": "Day", "base": "base.png"},
-		},
+		"format":   "rig2d-pack",
+		"version":  1,
+		"id":       id,
+		"label":    "Tiny",
+		"size":     []int{64, 64},
+		"variants": variantList,
 		"parts": map[string]any{
 			"eyes": map[string]any{
 				"rect": []int{8, 16, 16, 8},
@@ -413,4 +427,219 @@ func TestFailedRefreshRestoresActiveSelection(t *testing.T) {
 	if meta["pack"] != svc.active.Load().pack.ID || meta["pack"] != "placeholder" {
 		t.Fatalf("store active = %v, service active = %s, want placeholder", meta["pack"], svc.active.Load().pack.ID)
 	}
+}
+
+func TestImportActivationPreservesActiveOnRefreshFailure(t *testing.T) {
+	speedUpSelfTest(t)
+	withTinyPlaceholder(t)
+	svc := testService(t)
+	res := svc.store.ImportZip(tinyPackZip(t, "alpha", 1), "alpha.zip", "new_pack", "alpha", true)
+	if res["ok"] != true {
+		t.Fatalf("import alpha v1: %v", res["errors"])
+	}
+	if _, err := svc.refresh(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{2, 3, 4} {
+		res = svc.store.ImportZip(tinyPackZip(t, "alpha", 1), fmt.Sprintf("alpha-v%d.zip", n), "new_version", "alpha", false)
+		if res["ok"] != true {
+			t.Fatalf("import alpha v%d: %v", n, res["errors"])
+		}
+	}
+	// A valid pack with 200 variants exceeds the 720p view memory budget.
+	bad := tinyPackZip(t, "alpha", 200)
+	w := httptest.NewRecorder()
+	svc.library(w, httptest.NewRequest("POST", "/packs?as=new_version&activate=1&name=alpha-v5.zip", bytes.NewReader(bad)))
+	if w.Code < 400 {
+		t.Fatalf("activation of an over-budget pack succeeded: %d %s", w.Code, w.Body.String())
+	}
+	_, meta, err := svc.store.Active()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta["pack"] != "alpha" || meta["version"] != 1 {
+		t.Fatalf("store active after failed activation = %v, want alpha version 1", meta)
+	}
+	pk, err := svc.store.Pack("alpha", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundV1 := false
+	for _, v := range pk["versions"].([]any) {
+		if vm := v.(map[string]any); vm["version"] == 1 {
+			foundV1 = true
+		}
+	}
+	if !foundV1 {
+		t.Fatalf("previous active version 1 was pruned: %v", pk["versions"])
+	}
+	if cur := svc.active.Load(); cur.pack.ID != "alpha" || cur.meta["version"] != 1 {
+		t.Fatalf("running engine active = %s v%v, want alpha v1", cur.pack.ID, cur.meta["version"])
+	}
+	var out Doc
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out["activated"] != false {
+		t.Fatalf("failed activation reported activated=%v", out["activated"])
+	}
+	// A fresh service initialized from the same data directory starts cleanly.
+	freshStore, err := store.New(svc.app.data, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshApp := &app{ctx: t.Context(), cfg: svc.app.cfg, data: svc.app.data}
+	fresh := &service{app: freshApp, store: freshStore, calls: map[string]*session{}, started: time.Now()}
+	if _, err := fresh.refresh(false); err != nil {
+		t.Fatalf("fresh service restart failed: %v", err)
+	}
+	if cur := fresh.active.Load(); cur.pack.ID != "alpha" || cur.meta["version"] != 1 {
+		t.Fatalf("restarted active = %s v%v, want alpha v1", cur.pack.ID, cur.meta["version"])
+	}
+}
+
+func TestImportActivationPrunesOldVersionsAfterRefresh(t *testing.T) {
+	speedUpSelfTest(t)
+	withTinyPlaceholder(t)
+	svc := testService(t)
+	res := svc.store.ImportZip(tinyPackZip(t, "alpha", 1), "alpha.zip", "new_pack", "alpha", true)
+	if res["ok"] != true {
+		t.Fatalf("import alpha v1: %v", res["errors"])
+	}
+	if _, err := svc.refresh(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{2, 3, 4} {
+		res = svc.store.ImportZip(tinyPackZip(t, "alpha", 1), fmt.Sprintf("alpha-v%d.zip", n), "new_version", "alpha", false)
+		if res["ok"] != true {
+			t.Fatalf("import alpha v%d: %v", n, res["errors"])
+		}
+	}
+	w := httptest.NewRecorder()
+	svc.library(w, httptest.NewRequest("POST", "/packs?as=new_version&activate=1&name=alpha-v5.zip", bytes.NewReader(tinyPackZip(t, "alpha", 1))))
+	if w.Code != 201 {
+		t.Fatalf("activation status = %d %s", w.Code, w.Body.String())
+	}
+	var out Doc
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out["activated"] != true {
+		t.Fatalf("activation did not report activated=true: %v", out)
+	}
+	removed := map[float64]bool{}
+	for _, v := range out["removed"].([]any) {
+		removed[v.(float64)] = true
+	}
+	if !removed[1] || !removed[2] || len(removed) != 2 {
+		t.Fatalf("removed versions = %v, want [1 2]", out["removed"])
+	}
+	_, meta, err := svc.store.Active()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta["pack"] != "alpha" || meta["version"] != 5 {
+		t.Fatalf("store active = %v, want alpha version 5", meta)
+	}
+	pk, err := svc.store.Pack("alpha", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []int
+	for _, v := range pk["versions"].([]any) {
+		kept = append(kept, v.(map[string]any)["version"].(int))
+	}
+	slices.Sort(kept)
+	if len(kept) != 3 || kept[0] != 3 || kept[1] != 4 || kept[2] != 5 {
+		t.Fatalf("kept versions = %v, want [3 4 5]", kept)
+	}
+	if cur := svc.active.Load(); cur.pack.ID != "alpha" || cur.meta["version"] != 5 {
+		t.Fatalf("running engine active = %s v%v, want alpha v5", cur.pack.ID, cur.meta["version"])
+	}
+}
+
+func TestRollbackFailureIsReportedAndRedacted(t *testing.T) {
+	speedUpSelfTest(t)
+	withTinyPlaceholder(t)
+	breakStateVariant := func(t *testing.T, dataDir string) {
+		t.Helper()
+		path := filepath.Join(dataDir, "state.json")
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var st Doc
+		if err := json.Unmarshal(raw, &st); err != nil {
+			t.Fatal(err)
+		}
+		active, ok := st["active"].(map[string]any)
+		if !ok {
+			t.Fatalf("state has no active entry: %v", st)
+		}
+		active["variant"] = "ghost"
+		b, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("PUT rollback failure", func(t *testing.T) {
+		svc := testService(t)
+		res := svc.store.ImportZip(tinyPackZip(t, "beta", 1), "beta.zip", "new_pack", "beta", false)
+		if res["ok"] != true {
+			t.Fatalf("import beta: %v", res["errors"])
+		}
+		betaPack := filepath.Join(svc.app.data, "packs", "beta", "1", "pack.json")
+		if err := os.WriteFile(betaPack, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		breakStateVariant(t, svc.app.data)
+		body, err := json.Marshal(Doc{"pack": "beta", "when": "next_call"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		svc.library(w, httptest.NewRequest("PUT", "/active", bytes.NewReader(body)))
+		if w.Code < 400 {
+			t.Fatalf("PUT /active unexpectedly succeeded: %d %s", w.Code, w.Body.String())
+		}
+		out := w.Body.String()
+		if !strings.Contains(out, "rollback failed") {
+			t.Fatalf("rollback failure was swallowed: %s", out)
+		}
+		for _, leak := range []string{svc.app.data, filepath.Base(svc.app.data)} {
+			if strings.Contains(out, leak) {
+				t.Fatalf("rollback error exposed host path %q: %s", leak, out)
+			}
+		}
+	})
+
+	t.Run("POST rollback failure", func(t *testing.T) {
+		svc := testService(t)
+		breakStateVariant(t, svc.app.data)
+		w := httptest.NewRecorder()
+		svc.library(w, httptest.NewRequest("POST", "/packs?as=new_version&activate=1&name=placeholder-v2.zip", bytes.NewReader(tinyPackZip(t, "placeholder", 200))))
+		if w.Code < 400 {
+			t.Fatalf("POST activation unexpectedly succeeded: %d %s", w.Code, w.Body.String())
+		}
+		var out Doc
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out["activated"] != false {
+			t.Fatalf("failed POST activation reported activated=%v", out["activated"])
+		}
+		body := w.Body.String()
+		if !strings.Contains(body, "rollback failed") {
+			t.Fatalf("rollback failure was swallowed: %s", body)
+		}
+		for _, leak := range []string{svc.app.data, filepath.Base(svc.app.data)} {
+			if strings.Contains(body, leak) {
+				t.Fatalf("rollback error exposed host path %q: %s", leak, body)
+			}
+		}
+	})
 }
