@@ -35,23 +35,26 @@ export const PREPARING_POLL_MS = 2000;
 
 /** One review, read again while the hub is still preparing it (the hub sends no event when it is ready). */
 export function useReview(id: string, pollPreparing = true, manager?: string): { review: WeeklyReview | null; error: string | null; reload: () => void; replace: (r: WeeklyReview) => void } {
-  const [loaded, setLoaded] = useState<{ id: string; review: WeeklyReview | null }>({ id, review: null });
-  const [failed, setFailed] = useState<{ id: string; error: string | null }>({ id, error: null });
+  const scope = `${id}\0${manager ?? ""}`;
+  const [loaded, setLoaded] = useState<{ scope: string; review: WeeklyReview | null }>({ scope, review: null });
+  const [failed, setFailed] = useState<{ scope: string; error: string | null }>({ scope, error: null });
   const [round, setRound] = useState(0);
   useEffect(() => {
     let active = true;
     const ac = new AbortController();
     const owner = credentialOwner();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    setLoaded((prev) => (prev.scope === scope ? prev : { scope, review: null }));
+    setFailed((prev) => (prev.scope === scope ? prev : { scope, error: null }));
     const current = () => active && !ac.signal.aborted && credentialOwner() === owner;
     const read = () => {
       getReview(id, ac.signal, manager).then((r) => {
         if (!current()) return;
-        setLoaded({ id, review: r });
-        setFailed({ id, error: null });
+        setLoaded({ scope, review: r });
+        setFailed({ scope, error: null });
         if (pollPreparing && r.state === "preparing") timer = setTimeout(read, PREPARING_POLL_MS);
       }, (e: unknown) => {
-        if (current() && !isAbort(e)) setFailed({ id, error: errorText(e) });
+        if (current() && !isAbort(e)) setFailed({ scope, error: errorText(e) });
       });
     };
     read();
@@ -60,17 +63,17 @@ export function useReview(id: string, pollPreparing = true, manager?: string): {
       ac.abort();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [id, pollPreparing, manager, round]);
+  }, [id, pollPreparing, manager, scope, round]);
   const reload = useCallback(() => {
-    setFailed({ id, error: null });
+    setFailed({ scope, error: null });
     setRound((n) => n + 1);
-  }, [id]);
+  }, [scope]);
   const replace = useCallback((r: WeeklyReview) => {
-    setLoaded({ id, review: r });
-  }, [id]);
+    setLoaded({ scope, review: r });
+  }, [scope]);
   return {
-    review: loaded.id === id ? loaded.review : null,
-    error: failed.id === id ? failed.error : null,
+    review: loaded.scope === scope ? loaded.review : null,
+    error: failed.scope === scope ? failed.error : null,
     reload,
     replace,
   };
