@@ -51,7 +51,7 @@ func Channel() wire.ChannelItem {
 			FilesIn:   true,
 			Format:    "plain",
 			MaxText:   MaxText,
-			Asks:      "text",
+			Asks:      "buttons",
 			Push:      true,
 			Typing:    true,
 		},
