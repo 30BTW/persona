@@ -289,8 +289,8 @@ func TestHerdrSendConfirmsPromptEchoWhenPaneDisappears(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, f, home := herdrNode(t)
-			withSubmitGrace(t, 0)
-			withSubmitWindow(t, time.Second, 20*time.Millisecond)
+			n.claudeTiming.Grace = 0
+			n.claudeTiming.Window, n.claudeTiming.Poll = time.Second, 20*time.Millisecond
 			writeHerdrRestoreTranscript(t, home)
 			seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", home, ""))
 			const text = "continue"

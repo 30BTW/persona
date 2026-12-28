@@ -20,8 +20,8 @@ import (
 func TestOrdinaryClaudeSkillsCatalogAndSend(t *testing.T) {
 	fakeClaudeManagedSettings(t)
 	probedLaunchers(t, map[string]string{"claude": "claude"})
-	withSubmitGrace(t, 50*time.Millisecond)
 	n, o, _ := orcaSession(t)
+	n.claudeTiming.Grace = 50 * time.Millisecond
 	cwd, profile := t.TempDir(), t.TempDir()
 	a, _ := n.agent(sidA)
 	a.Cwd = cwd

@@ -194,7 +194,7 @@ func bmxBridgeNode(t *testing.T) (*Node, *bmxStubHost, *fakeHerdr, string) {
 	n, fh, home := herdrNode(t)
 	stub := &bmxStubHost{}
 	n.hosts = host.NewRegistry(stub)
-	withSubmitGrace(t, time.Millisecond)
+	n.claudeTiming.Grace = time.Millisecond
 	return n, stub, fh, home
 }
 

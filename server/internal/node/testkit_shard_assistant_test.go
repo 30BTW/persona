@@ -59,20 +59,6 @@ func refusalTurnLines(text string) []string {
 // overflowFixtureText is the exact production gateway fixture (#24951), used verbatim as a positive.
 const overflowFixtureText = "prompt length 1202961 exceeds max length 1040384"
 
-// withSubmitWindow shortens how long a send waits for the transcript to take its prompt, and how often it looks.
-func withSubmitWindow(t *testing.T, window, poll time.Duration) {
-	w, p := submitWindow, submitPoll
-	submitWindow, submitPoll = window, poll
-	t.Cleanup(func() { submitWindow, submitPoll = w, p })
-}
-
-// withSubmitGrace shortens how long a prompt may sit in the box before Enter is pressed for it.
-func withSubmitGrace(t *testing.T, grace time.Duration) {
-	g := submitGrace
-	submitGrace = grace
-	t.Cleanup(func() { submitGrace = g })
-}
-
 // cachedSessions is the list built from the last look at herdr (what pushes carry), asking herdr nothing.
 func cachedSessions(n *Node) []proto.Session { return n.sessionList(context.Background(), false) }
 

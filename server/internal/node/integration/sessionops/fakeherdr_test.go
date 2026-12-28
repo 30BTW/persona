@@ -100,6 +100,13 @@ func (h *terminal) configureAgy(conversation, status, cwd string) {
 	h.agentKind, h.agentStatus, h.agentID, h.agentCwd = "agy", status, conversation, cwd
 }
 
+// configureTraex makes the reported agent a TRAE CLI on the pane, which shows Codex's screen.
+func (h *terminal) configureTraex(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.agentKind, h.agentID = "traex", id
+}
+
 // writeHistory leaves the thread's history file on this computer, which is how the node knows a thread no app-server has.
 func (n *testNode) writeHistory() {
 	n.t.Helper()

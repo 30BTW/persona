@@ -103,8 +103,8 @@ func TestRenameSpaceInTheHostListingIt(t *testing.T) {
 // A node driving Tern lists the claude in block 11 as its session (by the pid's sessions file), in Tern's session and
 // tab, and sends to it through the host's Prompt after reading its screen.
 func TestTernSessionListedAndSent(t *testing.T) {
-	withSubmitGrace(t, 50*time.Millisecond)
 	n, _, home := herdrNode(t)
+	n.claudeTiming.Grace = 50 * time.Millisecond
 	th := newStubTernHost(screenFixture(t, "claude-2.1.312-empty-162.ansi"))
 	n.hosts = host.NewRegistry(th)
 	n.eng.name = proto.EngineTern

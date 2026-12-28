@@ -1108,8 +1108,8 @@ func TestUltracodeRetryDecidesAgainOnceItHasTheInput(t *testing.T) {
 
 // Messages sent while a start runs in the background go in after its first prompt, in the order they were sent.
 func TestSendsDuringAnAsyncStartGoInInOrder(t *testing.T) {
-	withSubmitGrace(t, 50*time.Millisecond)
 	n, f, home := herdrNode(t)
+	n.claudeTiming.Grace = 50 * time.Millisecond
 	cwd := mkdir(t, filepath.Join(home, "project"))
 	startPane(t, f, screenFixture(t, "claude-2.1.312-empty-162.txt"), screenFixture(t, "claude-2.1.312-empty-162.ansi"))
 	f.after(func(c herdrCall) {

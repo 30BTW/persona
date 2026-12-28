@@ -2,11 +2,13 @@ package sessionops_test
 
 import (
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -264,6 +266,52 @@ func TestSendClaudeBlockedPromptIsNotDelivered(t *testing.T) {
 	if have.code != "dialog_open" || have.data != `{"delivered":"none"}` {
 		t.Fatalf("blocked prompt: %+v", have)
 	}
+}
+
+// The host calls the agent blocked and a dialog shows on the screen read before the next try: the send is refused as
+// that dialog, typed once. The node's log has the one refusal line, with none of what the dialog asks about.
+func TestSendClaudeDialogBehindABlockedPromptIsNotLogged(t *testing.T) {
+	n, h, _ := claudeTerminal(t, proto.StatusIdle)
+	const dialog = "Do you want to run this command?\n  secret-command --token abc\n❯ 1. Yes\n  2. No\n"
+	h.setError("agent.prompt", "agent_blocked", "agent is waiting for user input")
+	h.setBeforeAnswer(func(method string, _ json.RawMessage) {
+		if method == "agent.prompt" {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.screen, h.screenANSI = dialog, dialog
+		}
+	})
+	var logged lockedLog
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	have := n.ask(send, claudeID, message("m-1"))
+	if have.code != "dialog_open" || !strings.Contains(have.data, `"delivered":"none"`) || !strings.Contains(have.data, `"dialog":`) {
+		t.Fatalf("send over a dialog: %+v", have)
+	}
+	if got := h.typedMethods("agent.prompt"); len(got) != 1 {
+		t.Errorf("agent.prompt called %d times, want 1: %v", len(got), got)
+	}
+	if out := logged.String(); strings.Count(out, "the host refused it, nothing typed") != 1 || strings.Contains(out, "secret-command") {
+		t.Errorf("log %q, want one refusal line without the screen", out)
+	}
+}
+
+// lockedLog collects what the node logs from its own goroutines.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
 }
 
 // A generic host error on the prompt call is not a definite refusal: the message may have been typed, so the manager

@@ -6,4 +6,4 @@
 # Lower a number when the glue is removed; do not raise it.
 forwarders 1809
 subpackage_aliases 520
-test_assigned_vars 294
+test_assigned_vars 286

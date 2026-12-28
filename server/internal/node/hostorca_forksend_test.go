@@ -88,10 +88,10 @@ func TestOrcaForkAndResumeStayOnTheProcessSession(t *testing.T) {
 // A message to the session in that pane is typed there, including after the live list lost the row, and is not
 // refused open_elsewhere or resumed into a new terminal.
 func TestOrcaSendTypesIntoTheDrivenPane(t *testing.T) {
-	withSubmitGrace(t, 50*time.Millisecond)
 	const pane = "orca:tab1:leaf1"
 	pid := os.Getpid()
 	n, o, _, home := orcaWaiting(t, pid)
+	n.claudeTiming.Grace = 50 * time.Millisecond
 	stubOrcaPaneEnv(t, pid, "tab1:leaf1")
 	writeTranscript(t, home, orcaCwd, sidB, time.Now(), `{"type":"custom-title","customTitle":"parent"}`)
 	if byID(listSessions(t, n))[sidA].PaneID != pane {
@@ -113,7 +113,7 @@ func TestOrcaSendTypesIntoTheDrivenPane(t *testing.T) {
 	if _, err := request(t, n, "session.send", map[string]any{"session_id": sidA, "text": "the card answer"}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(150 * time.Millisecond) // sleep-ok: past submitGrace, as TestOrcaSendChecksForADialogThenPrompts does
+	time.Sleep(150 * time.Millisecond) // sleep-ok: past the grace, as TestOrcaSendChecksForADialogThenPrompts does
 	pasted := false
 	for _, line := range o.Trace("terminal.send") {
 		if strings.Contains(line, "the card answer") {

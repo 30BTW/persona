@@ -311,12 +311,12 @@ func TestSendAfterWithdrawnEmptiesTheBox(t *testing.T) {
 // #38633: once all the scheduled looks miss, the next send holds the very lock
 // that prevented a background look. It must decide for itself before typing.
 func TestWithdrawnOnSend(t *testing.T) {
-	withSubmitGrace(t, 0)
 	for _, name := range []string{"locked", "too early"} {
 		t.Run(name, func(t *testing.T) {
 			at := time.Now().Add(-2 * time.Second)
 			sim := newWithdrawSim("")
 			n, _ := withdrawNode(t, sim, withdrawLines(at))
+			n.claudeTiming.Grace = 0
 			n.echoes.expect(echoRecord{SessionID: withdrawID, ClientMsgID: "cid", Text: "按这个做", SentAt: at, Line: "u2", In: echoInTranscript})
 			n.withdraws.first(withdrawID, at)
 			next := "按这个做" // an intentional resend

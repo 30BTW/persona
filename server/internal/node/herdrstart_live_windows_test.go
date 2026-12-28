@@ -26,6 +26,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -64,12 +65,12 @@ func TestLiveWindowsHerdrStart(t *testing.T) {
 	// on Windows names no pane shell (herdrstart_windows.go) and restores a pane into its configured or default shell
 	// (windowsRestoreShells), a send waits for the transcript to take a prompt (sendsafe_submit.go), claude's version
 	// is asked of the login shell (it decides --plugin-dir), and herdr orders the node's reports by time.
-	oldPaneShell, oldRestore, oldSubmit, oldVersion, oldSeq := herdrPaneShell, herdrRestoreShells, submitWindow, claudeVersionOf, herdr.ReportSeq
+	oldPaneShell, oldRestore, oldVersion, oldSeq := herdrPaneShell, herdrRestoreShells, claudeVersionOf, herdr.ReportSeq
 	herdrPaneShell, herdrRestoreShells = func() string { return "" }, windowsRestoreShells
-	submitWindow, claudeVersionOf = 15*time.Second, claudeVersion
+	claudeVersionOf = claudeVersion
 	herdr.ReportSeq = func() int64 { return time.Now().UnixNano() }
 	t.Cleanup(func() {
-		herdrPaneShell, herdrRestoreShells, submitWindow, claudeVersionOf, herdr.ReportSeq = oldPaneShell, oldRestore, oldSubmit, oldVersion, oldSeq
+		herdrPaneShell, herdrRestoreShells, claudeVersionOf, herdr.ReportSeq = oldPaneShell, oldRestore, oldVersion, oldSeq
 	})
 	if os.Getenv("PERSONA_HOME") != "" || os.Getenv("CLAUDECODE") != "" {
 		t.Fatal("PERSONA_HOME or CLAUDECODE is set: run from the test herdr's environment, never a node's or an Agent's")
@@ -138,6 +139,7 @@ func TestLiveWindowsHerdrStart(t *testing.T) {
 		n.home, n.dir, n.bin = home, dir, bin
 		n.hosts = herdrHosts(c)
 		n.shellSettled, n.readyPoll = false, 0 // the production waits for the fresh shell and for claude
+		n.claudeTiming = claude.DefaultPaneTiming()
 		n.panePIDs, n.modes, n.driving = map[string]panePID{}, map[string]sessionModes{}, map[string]bool{}
 		n.files, n.metas, n.bgScans = map[string]*transcript.File{}, map[string]quickMeta{}, map[string]*bgScan{}
 		ctx, cancel := context.WithCancel(context.Background())

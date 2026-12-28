@@ -342,7 +342,7 @@ func TestLauncherSwitchWaitsWhileBusy(t *testing.T) {
 			}
 			// The fake transcript never takes the prompt, so each send would wait out the whole 2 s grace before it
 			// looks at the input box; the subject here is which launcher the message goes on.
-			withSubmitGrace(t, 10*time.Millisecond)
+			n.claudeTiming.Grace = 10 * time.Millisecond
 			n.state.queueSwitch(sidA, &proto.PendingSwitch{Launcher: "work", At: time.Now()})
 			f.reset()
 			if err := tell(t, n, "hello", tc.user); err != nil {

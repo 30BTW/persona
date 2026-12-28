@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -152,6 +153,10 @@ func testNodeBeforePrepareHome(t testing.TB) (*Node, string) {
 		shellSettled: true, readyPoll: 20 * time.Millisecond,
 		// Work a turn leaves behind can log after its test ended (checkTurnUsage, once home is gone).
 		logger: log.New(io.Discard, "", 0)}
+	// A send looks at the box once after typing and confirms nothing: most fakes never write what was typed into the
+	// transcript, and would wait out the window (#6428). sendconfirm_test.go sets one.
+	n.claudeTiming = claude.DefaultPaneTiming()
+	n.claudeTiming.Window = 0
 	n.initFileEngines()
 	t.Cleanup(n.listPush.drain)
 	t.Cleanup(n.resumeWait.Wait)

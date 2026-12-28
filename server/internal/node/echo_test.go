@@ -395,7 +395,7 @@ func pageItems(t *testing.T, n *Node, id string) []proto.Item {
 // was still waiting for when it stopped is found.
 func TestEchoTiesAnImageOnlyClaudeStart(t *testing.T) {
 	n, fake, home := herdrNode(t)
-	withSubmitGrace(t, 60*time.Millisecond)
+	n.claudeTiming.Grace = 60 * time.Millisecond
 	withFirstPromptWaits(t, 500*time.Millisecond, 3*time.Second)
 	cwd := mkdir(t, filepath.Join(home, "project"))
 	startPane(t, fake, screenFixture(t, "claude-2.1.312-empty-162.txt"), screenFixture(t, "claude-2.1.312-empty-162.ansi"))
@@ -433,7 +433,7 @@ func TestEchoAcrossSendPagesAndRestart(t *testing.T) {
 	path := writeTranscript(t, home, cwd, sidA, t0, assistantLine("a0", t0.Add(-time.Minute), "上一轮的回答"))
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, ""))
 	f.setScreens("w1:p1", screenFixture(t, "claude-2.1.312-empty-162.txt"), screenFixture(t, "claude-2.1.312-empty-162.ansi"))
-	withSubmitGrace(t, 10*time.Millisecond)
+	n.claudeTiming.Grace = 10 * time.Millisecond
 	appendLine := func(line string) {
 		fh, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
@@ -598,7 +598,7 @@ func TestEchoTagsThePushOfALineWrittenWhileTyping(t *testing.T) {
 	path := writeTranscript(t, home, cwd, sidA, t0, assistantLine("a0", t0.Add(-time.Minute), "上一轮的回答"))
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, ""))
 	f.setScreens("w1:p1", screenFixture(t, "claude-2.1.312-empty-162.txt"), screenFixture(t, "claude-2.1.312-empty-162.ansi"))
-	withSubmitGrace(t, 10*time.Millisecond)
+	n.claudeTiming.Grace = 10 * time.Millisecond
 	hub := withHub(t, n)
 	if err := n.watch(sidA, 0); err != nil {
 		t.Fatal(err)
@@ -804,7 +804,7 @@ func TestHeldEchoGuardedSendReplacesOnlyUnseenAttempt(t *testing.T) {
 			path := writeTranscript(t, home, cwd, sidA, now, assistantLine("older", now, "previous answer"))
 			seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, ""))
 			f.setScreens("w1:p1", screenFixture(t, "claude-2.1.312-empty-162.txt"), screenFixture(t, "claude-2.1.312-empty-162.ansi"))
-			withSubmitGrace(t, 10*time.Millisecond)
+			n.claudeTiming.Grace = 10 * time.Millisecond
 			f.reply("agent.prompt", herdrFail{Code: "server_error", Message: "host reply lost"})
 			p := map[string]any{"session_id": sidA, "text": "hello", "client_msg_id": "m1"}
 			for range 2 {
