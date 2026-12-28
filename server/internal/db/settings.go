@@ -345,13 +345,14 @@ type execer interface {
 }
 
 // v0.27.0 can import a leftover handover on rollback. Discard it in the
-// same transaction that consumes or invalidates the hub's own log.
+// same transaction that consumes or invalidates the hub's own log. The table is
+// resolved through search_path, as v0.27.0 does.
 func discardSharedEventLog(ctx context.Context, tx pgx.Tx) error {
 	var shared bool
-	if err := tx.QueryRow(ctx, `SELECT to_regclass('public.settings') IS NOT NULL`).Scan(&shared); err != nil || !shared {
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('settings') IS NOT NULL`).Scan(&shared); err != nil || !shared {
 		return err
 	}
-	_, err := tx.Exec(ctx, `DELETE FROM public.settings WHERE key = 'hub.event_log'`)
+	_, err := tx.Exec(ctx, `DELETE FROM settings WHERE key = 'hub.event_log'`)
 	return err
 }
 

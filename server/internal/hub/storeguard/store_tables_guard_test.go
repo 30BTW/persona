@@ -207,8 +207,8 @@ func tablesTouchedSkipping(funcs map[string]dbFunc, m string, all []string, skip
 		for _, s := range fn.strs {
 			// Only these two statements may touch a shared handover on rollback.
 			// Keep scanning the helper for any other access to manager tables.
-			if key == "discardSharedEventLog" && (s == `SELECT to_regclass('public.settings') IS NOT NULL` ||
-				s == `DELETE FROM public.settings WHERE key = 'hub.event_log'`) {
+			if key == "discardSharedEventLog" && (s == `SELECT to_regclass('settings') IS NOT NULL` ||
+				s == `DELETE FROM settings WHERE key = 'hub.event_log'`) {
 				continue
 			}
 			for _, tb := range all {

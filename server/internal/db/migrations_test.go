@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	neturl "net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -882,6 +883,45 @@ func TestHubIgnoresSharedSettings(t *testing.T) {
 	}
 	if left, err := seed.Setting(ctx, "hub.event_log", &log); err != nil || left {
 		t.Fatalf("shared event log left for rollback: %v %v", left, err)
+	}
+}
+
+// A hub in its own schema discards the handover its search_path resolves to, and
+// leaves the row of another hub's settings table in public alone.
+func TestHubDiscardsHandoverInItsSchema(t *testing.T) {
+	ctx, url := t.Context(), migratedDatabase(t, AllSets)
+	public, err := Attach(ctx, url, AllSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer public.Close()
+	if _, err := public.pool.Exec(ctx, `CREATE SCHEMA other;
+		CREATE TABLE other.settings (LIKE public.settings INCLUDING ALL);
+		CREATE TABLE other.hub_settings (LIKE public.hub_settings INCLUDING ALL);
+		INSERT INTO public.settings (key, value) VALUES ('hub.event_log', '{"stream":"public"}');
+		INSERT INTO other.settings (key, value) VALUES ('hub.event_log', '{"stream":"stale"}')`); err != nil {
+		t.Fatal(err)
+	}
+	u, err := neturl.Parse(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", "other")
+	u.RawQuery = q.Encode()
+	hub, err := Attach(ctx, u.String(), HubSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	var log any
+	if ok, err := hub.TakeSetting(ctx, "hub.event_log", &log); err != nil || ok {
+		t.Fatalf("took a stale handover: %v %v %v", log, ok, err)
+	}
+	var own, others int
+	if err := public.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM other.settings WHERE key = 'hub.event_log'),
+		(SELECT count(*) FROM public.settings WHERE key = 'hub.event_log')`).Scan(&own, &others); err != nil || own != 0 || others != 1 {
+		t.Fatalf("handovers left: own %d, public %d, %v", own, others, err)
 	}
 }
 
