@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -77,10 +78,14 @@ func protectionNotional(p *protectionPlan) float64 {
 	} else if p.Qty.ok() {
 		qty = p.Qty.Float()
 	}
-	if qty <= 0 || p.Mark <= 0 {
+	if qty <= 0 || p.Mark <= 0 || math.IsNaN(qty) || math.IsInf(qty, 0) || math.IsNaN(p.Mark) || math.IsInf(p.Mark, 0) {
 		return 0
 	}
-	return qty * p.Mark
+	notional := qty * p.Mark
+	if math.IsNaN(notional) || math.IsInf(notional, 0) {
+		return 0
+	}
+	return notional
 }
 
 func canAutoProtection(env *guardEnv, p *protectionPlan) bool {
@@ -126,7 +131,7 @@ func (a *app) verifyProtectionCancel(ctx context.Context, c protectionCancelArgs
 // an already verified protection order. A close-all algo has no fixed
 // quantity, so it remains eligible after its type and symbol are verified.
 func (a *app) autoProtectionCancelEligible(ctx context.Context, env *guardEnv, c protectionCancelArgs, st algoOrderStatus, fresh bool) error {
-	if env.cfg.PaperTrading || env.cfg.AutoConfirmMaxUSDT <= 0 || !env.cfg.allows(marketUSDM, c.Symbol) {
+	if env.cfg.PaperTrading || !env.cfg.AllowProtectionOrders || env.cfg.AutoConfirmMaxUSDT <= 0 || !env.cfg.allows(marketUSDM, c.Symbol) {
 		return errors.New("当前保护单不允许免确认撤单")
 	}
 	if err := checkWritable(env, marketUSDM); err != nil {
@@ -140,7 +145,11 @@ func (a *app) autoProtectionCancelEligible(ctx context.Context, env *guardEnv, c
 		return nil
 	}
 	qty, err := decFromString(st.Quantity)
-	if err != nil || qty.Float() <= 0 {
+	qtyFloat := 0.0
+	if err == nil {
+		qtyFloat = qty.Float()
+	}
+	if err != nil || qtyFloat <= 0 || math.IsNaN(qtyFloat) || math.IsInf(qtyFloat, 0) {
 		return errors.New("无法核实保护单数量")
 	}
 	mark, ok := env.market.price(marketUSDM, c.Symbol, env.now)
@@ -148,10 +157,11 @@ func (a *app) autoProtectionCancelEligible(ctx context.Context, env *guardEnv, c
 		mark, err = a.readOrderPrice(ctx, marketUSDM, c.Symbol)
 		ok = err == nil
 	}
-	if !ok || mark <= 0 {
+	if !ok || mark <= 0 || math.IsNaN(mark) || math.IsInf(mark, 0) {
 		return errors.New("缺少可核验的 U 本位标记价")
 	}
-	if qty.Float()*mark > env.cfg.AutoConfirmMaxUSDT {
+	notional := qtyFloat * mark
+	if math.IsNaN(notional) || math.IsInf(notional, 0) || notional > env.cfg.AutoConfirmMaxUSDT {
 		return errors.New("保护单名义金额超过免确认上限")
 	}
 	return nil
@@ -162,7 +172,7 @@ func (a *app) autoProtectionCancelEligible(ctx context.Context, env *guardEnv, c
 // for manual cards, before the DELETE can be sent.
 func (a *app) canAutoProtectionCancel(ctx context.Context, c protectionCancelArgs, fresh bool) error {
 	env := a.env()
-	if env.cfg.PaperTrading || env.cfg.AutoConfirmMaxUSDT <= 0 || !env.cfg.allows(marketUSDM, c.Symbol) {
+	if env.cfg.PaperTrading || !env.cfg.AllowProtectionOrders || env.cfg.AutoConfirmMaxUSDT <= 0 || !env.cfg.allows(marketUSDM, c.Symbol) {
 		return errors.New("当前保护单不允许免确认撤单")
 	}
 	st, err := a.verifyProtectionCancel(ctx, c)
@@ -259,7 +269,7 @@ func (a *app) planProtection(ctx context.Context, env *guardEnv, raw []byte, fre
 	if (side == "BOTH" && open < 0) || (side == "SHORT" && open < 0) {
 		wantSide = "BUY"
 	}
-	if open == 0 || (side != "BOTH" && ((side == "LONG" && open <= 0) || (side == "SHORT" && open >= 0))) {
+	if math.IsNaN(open) || math.IsInf(open, 0) || open == 0 || (side != "BOTH" && ((side == "LONG" && open <= 0) || (side == "SHORT" && open >= 0))) {
 		return nil, errors.New("这个方向没有对应持仓，拒绝挂保护单")
 	}
 	if side == "BOTH" && ((wantSide == "SELL" && open <= 0) || (wantSide == "BUY" && open >= 0)) {
@@ -287,13 +297,14 @@ func (a *app) planProtection(ctx context.Context, env *guardEnv, raw []byte, fre
 		}
 		freshMark = true
 	}
-	if !freshMark || mark <= 0 {
+	if !freshMark || mark <= 0 || math.IsNaN(mark) || math.IsInf(mark, 0) {
 		return nil, errors.New("标记价数据过期，稍后再试")
 	}
 	if !trigger.multipleOf(rules.TickSize) {
 		return nil, fmt.Errorf("trigger_price %s 不是最小价格单位 %s 的整数倍", trigger, ratText(rules.TickSize))
 	}
-	if rules.MinPrice != nil && trigger.r.Cmp(rules.MinPrice) < 0 || rules.MaxPrice != nil && trigger.r.Cmp(rules.MaxPrice) > 0 {
+	if rules.MinPrice != nil && rules.MinPrice.Sign() > 0 && trigger.r.Cmp(rules.MinPrice) < 0 ||
+		rules.MaxPrice != nil && rules.MaxPrice.Sign() > 0 && trigger.r.Cmp(rules.MaxPrice) > 0 {
 		return nil, errors.New("trigger_price 超出这个币对允许的价格范围")
 	}
 	// SELL closes a long: STOP below mark, TAKE_PROFIT above. BUY closes a
@@ -316,10 +327,10 @@ func (a *app) planProtection(ctx context.Context, env *guardEnv, raw []byte, fre
 		if !qty.multipleOf(rules.StepSize) {
 			return nil, fmt.Errorf("quantity %s 不是最小数量单位 %s 的整数倍", qty, ratText(rules.StepSize))
 		}
-		if rules.MinQty != nil && qty.r.Cmp(rules.MinQty) < 0 {
+		if rules.MinQty != nil && rules.MinQty.Sign() > 0 && qty.r.Cmp(rules.MinQty) < 0 {
 			return nil, fmt.Errorf("quantity %s 小于最小数量 %s", qty, ratText(rules.MinQty))
 		}
-		if rules.MaxQty != nil && qty.r.Cmp(rules.MaxQty) > 0 {
+		if rules.MaxQty != nil && rules.MaxQty.Sign() > 0 && qty.r.Cmp(rules.MaxQty) > 0 {
 			return nil, fmt.Errorf("quantity %s 大于最大数量 %s", qty, ratText(rules.MaxQty))
 		}
 	}
