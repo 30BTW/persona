@@ -288,6 +288,19 @@ internal const val MEMORY_SHOWN = 5
 
 internal enum class ProjectMemoryPhase { Loading, Ready, Error, Unavailable }
 
+/** Type filter chips of the project memory desk, in the same order as the web desk. */
+internal enum class ProjectMemoryTypeFilter(val wire: String) {
+    All("all"),
+    Decision(ProjectMemoryKind.Decision.wire),
+    Outcome(ProjectMemoryKind.Outcome.wire),
+    Pitfall(ProjectMemoryKind.Pitfall.wire);
+
+    companion object {
+        fun fromWire(value: String): ProjectMemoryTypeFilter =
+            entries.firstOrNull { it != All && it.wire == value } ?: All
+    }
+}
+
 internal data class ProjectMemoryState(
     val phase: ProjectMemoryPhase = ProjectMemoryPhase.Loading,
     val records: List<ProjectMemoryRecord> = emptyList(),
@@ -298,6 +311,9 @@ internal data class ProjectMemoryState(
     val retireBusy: Boolean = false,
     val retireError: UiText? = null,
     val notice: UiText? = null,
+    val typeFilter: ProjectMemoryTypeFilter = ProjectMemoryTypeFilter.All,
+    val query: String = "",
+    val selectedId: String? = null,
 ) {
     val reasonOverLimit: Boolean get() = memoryReasonCodePointCount(retireReason) > MEMORY_REASON_MAX
     val canConfirmRetire: Boolean get() = retiring != null && !retireBusy && !reasonOverLimit
@@ -307,12 +323,180 @@ internal data class ProjectMemoryState(
             ProjectMemoryPhase.Error -> true
             ProjectMemoryPhase.Ready -> records.isNotEmpty() || retiring != null || notice != null || refreshError != null
         }
+    val queryTokens: List<String> get() = memoryQueryTokens(query)
+    val filteredRecords: List<ProjectMemoryRecord>
+        get() = records.filter { memoryRecordMatches(it, typeFilter, queryTokens) }
+    val selectedRecord: ProjectMemoryRecord?
+        get() = selectedId?.let { id -> records.firstOrNull { it.id == id } }
+    val hasFilters: Boolean get() = typeFilter != ProjectMemoryTypeFilter.All || query.isNotBlank()
+    fun typeCount(filter: ProjectMemoryTypeFilter): Int = memoryTypeCount(records, filter)
 }
 
 internal fun memoryReasonCodePointCount(text: String): Int = text.codePointCount(0, text.length)
 
 internal fun isProjectMemoryUnavailableStatus(status: Int?): Boolean =
     status == 404 || status == 405 || status == 501
+
+internal fun memoryQueryTokens(query: String): List<String> =
+    query.trim().lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }
+
+internal fun memoryRecordMatches(
+    record: ProjectMemoryRecord,
+    filter: ProjectMemoryTypeFilter,
+    tokens: List<String>,
+): Boolean {
+    if (filter != ProjectMemoryTypeFilter.All && record.type.wire != filter.wire) return false
+    if (tokens.isEmpty()) return true
+    val text = record.text.lowercase(Locale.ROOT)
+    return tokens.all { token -> text.contains(token) }
+}
+
+/** Counts only known kinds for typed chips; records of unknown kinds are counted in All alone. */
+internal fun memoryTypeCount(records: List<ProjectMemoryRecord>, filter: ProjectMemoryTypeFilter): Int =
+    if (filter == ProjectMemoryTypeFilter.All) records.size
+    else records.count { record -> record.type.wire == filter.wire }
+
+/**
+ * Aligns the reading selection and filters with an authoritative record list: the selected id follows the latest
+ * record with that id, disappears when the record is gone, and an empty list resets the desk filters.
+ */
+internal fun ProjectMemoryState.alignedToRecords(records: List<ProjectMemoryRecord>): ProjectMemoryState {
+    val empty = records.isEmpty()
+    return copy(
+        typeFilter = if (empty) ProjectMemoryTypeFilter.All else typeFilter,
+        query = if (empty) "" else query,
+        selectedId = selectedId?.takeIf { id -> records.any { it.id == id } },
+    )
+}
+
+/** Applies the authoritative list returned by a retirement and drops the retired record from the reading pane. */
+internal fun ProjectMemoryState.reconciledAfterRetire(
+    records: List<ProjectMemoryRecord>,
+    targetId: String,
+    notice: UiText?,
+): ProjectMemoryState = copy(
+    phase = ProjectMemoryPhase.Ready,
+    records = records,
+    loadError = null,
+    refreshError = null,
+    retiring = null,
+    retireReason = "",
+    retireBusy = false,
+    retireError = null,
+    notice = notice,
+    selectedId = selectedId?.takeIf { it != targetId },
+).alignedToRecords(records)
+
+/**
+ * Fencing and queueing rules of the project memory desk: one load sequence, a project/connection scope generation
+ * and the single catch-up read remembered while a retirement owns the section. The ViewModel owns the coroutines;
+ * this class holds the decisions so the bounded seeded model test can run the production rules and compare a
+ * one-rule mutant against the same independent spec oracle.
+ */
+internal open class ProjectMemorySyncGate {
+    var scopeGeneration: Long = 0L
+        private set
+    var loadSeq: Long = 0L
+        private set
+    var refreshQueued: Boolean = false
+        private set
+    var pageVisible: Boolean = false
+        private set
+    var visibleRefreshPending: Boolean = false
+        private set
+    var tailRefreshQueued: Boolean = false
+        private set
+
+    /**
+     * Updates the resumed visibility. Hiding arms one catch-up read for the next visible resume;
+     * the first visible entry does not arm one because the initial load already runs on connect.
+     * Returns true when the caller must issue that one catch-up read now.
+     */
+    open fun setPageVisible(visible: Boolean): Boolean {
+        if (!visible) {
+            if (pageVisible) {
+                pageVisible = false
+                markVisibleRefreshPending()
+            }
+            return false
+        }
+        pageVisible = true
+        return takeVisibleRefreshPending()
+    }
+
+    /** Remembers a refresh missed while hidden; repeated misses still collapse into one catch-up. */
+    open fun markVisibleRefreshPending() {
+        visibleRefreshPending = true
+    }
+
+    open fun takeVisibleRefreshPending(): Boolean {
+        val pending = visibleRefreshPending
+        visibleRefreshPending = false
+        return pending
+    }
+
+    /** Reconnect and foreground refreshes only run for the visible page; hidden back-stack pages stay quiet. */
+    open fun allowsVisibleRefresh(): Boolean = pageVisible
+
+    /** A refresh overlapping an in-flight read in the same scope joins that read instead of issuing a second GET. */
+    open fun shouldCoalesceLoad(loadInFlight: Boolean): Boolean = loadInFlight
+
+    /** Remembers one trailing refresh behind the in-flight read; repeated overlap requests collapse into one. */
+    open fun queueTailRefresh() {
+        tailRefreshQueued = true
+    }
+
+    open fun takeTailRefresh(): Boolean {
+        val queued = tailRefreshQueued
+        tailRefreshQueued = false
+        return queued
+    }
+
+    /** A new project or connection scope invalidates every in-flight read and drops queued work. */
+    open fun resetScope() {
+        scopeGeneration++
+        loadSeq++
+        refreshQueued = false
+        tailRefreshQueued = false
+    }
+
+    /** Starts a read and returns the sequence that fences older responses. */
+    open fun beginLoad(): Long = ++loadSeq
+
+    /** Whether a refresh request must wait for the retirement in flight to settle. */
+    open fun shouldQueueRefresh(retireBusy: Boolean): Boolean = retireBusy
+
+    fun queueRefresh() {
+        refreshQueued = true
+    }
+
+    /** Retirement fences any pending read; a fenced read may have carried an external write, so queue one catch-up. */
+    open fun retireStarted(hadPendingLoad: Boolean) {
+        loadSeq++
+        tailRefreshQueued = false
+        if (hadPendingLoad) refreshQueued = true
+    }
+
+    open fun invalidateLoads() {
+        loadSeq++
+        tailRefreshQueued = false
+    }
+
+    /** Consumes the one catch-up read queued while retirement was busy. */
+    open fun takeQueuedRefresh(): Boolean {
+        val queued = refreshQueued
+        refreshQueued = false
+        return queued
+    }
+
+    /** Whether a read started at [scope] with [seq] may still write into the desk state. */
+    open fun loadIsLive(scope: Long, seq: Long, sameConnection: Boolean, retireBusy: Boolean): Boolean =
+        scope == scopeGeneration && seq == loadSeq && sameConnection && !retireBusy
+
+    /** Whether a retirement started at [scope] may still write into the desk state. */
+    open fun retireIsLive(scope: Long, sameConnection: Boolean): Boolean =
+        scope == scopeGeneration && sameConnection
+}
 
 // ── Project tree ─────────────────────────────────────────────────────────────
 

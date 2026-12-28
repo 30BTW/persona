@@ -252,4 +252,15 @@
     <string name="knowledge_ui_point_copied">Copied</string>
     <string name="knowledge_ui_point_close">Close</string>
     <string name="knowledge_ui_demo_unavailable">The demo has no knowledge base data</string>
+    <string name="knowledge_ui_memory_search_label">Search memory text</string>
+    <string name="knowledge_ui_memory_search_placeholder">Search text</string>
+    <string name="knowledge_ui_memory_filter_label">Filter memory by type</string>
+    <string name="knowledge_ui_memory_showing_count">Showing %1$d of %2$d</string>
+    <string name="knowledge_ui_memory_no_results_title">No memories match</string>
+    <string name="knowledge_ui_memory_no_results_body">Try another type or other search words.</string>
+    <string name="knowledge_ui_memory_clear_filters">Clear filters</string>
+    <string name="knowledge_ui_memory_reader_title">Full text</string>
+    <string name="knowledge_ui_memory_reader_back">Back to list</string>
+    <string name="knowledge_ui_memory_reader_source">From this project\'s memory</string>
+    <string name="knowledge_ui_memory_reader_note">Persona keeps this memory for this project and passes it to new Agents and later tasks.</string>
 </resources>
