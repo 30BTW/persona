@@ -123,6 +123,9 @@ func (s *Service) skipNativeCodexQuestionLocked(ctx context.Context, p *pending,
 
 func (s *Service) finishCodexAnswer(p *pending, r proto.Resolution, by, failure string) {
 	ix := p.ix
+	if codexq.RetryExpired(ix, failure, time.Now()) {
+		return // the expiry pass takes the card once this attempt releases its slot
+	}
 	if ix.IsNativeCodexQuestion() && failure == "" {
 		told := redacted(ix, r)
 		s.settleNativeQuestion(p, codexq.Settled(endStatus(r), by, &told))
@@ -164,7 +167,8 @@ func (s *Service) settleNativeQuestion(p *pending, out codexq.Outcome) {
 	}
 }
 
-// endNativeLocked saves out as the end of p's occurrence and reports whether it did; the caller holds the fleet lock and then takes the card out. A SessionOver outcome is not saved while an answer is at the node.
+// endNativeLocked saves the outcome under the fleet lock before the caller removes the card.
+// Session end and expiry wait for any answer already at the node.
 func (s *Service) endNativeLocked(p *pending, out codexq.Outcome) bool {
 	release, free := out.Hold(p.answerSlot)
 	defer release()
@@ -176,6 +180,7 @@ func (s *Service) endNativeLocked(p *pending, out codexq.Outcome) bool {
 		return false
 	}
 	s.fleet.recordCodexEndLocked(p.ix, time.Now())
+	p.expired = out.Status() == "expired"
 	out.Close(&p.answerIntent, &p.answerDelivery, &p.answerWaitReason, p.answerRecheck)
 	if res := out.Resolution(); res != nil {
 		p.answeredBy, p.answeredReason, p.answeredWith = res.AnsweredBy, res.Reason, res.Answers

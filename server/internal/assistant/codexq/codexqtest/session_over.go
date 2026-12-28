@@ -179,6 +179,58 @@ var overStepWeights = []string{
 // restarts, and compares every step with the model below. boot is as in CheckQueuedSkip; its managers carry a
 // Manager.
 func CheckSessionOver(t *testing.T, boot func(*testing.T) func(*Node) SkipFleet) {
+	for _, state := range []string{"open", "unconfirmed", "retrying", "write failure"} {
+		t.Run("expiry "+state, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				node := NewNode()
+				defer node.Close()
+				fleet := boot(t)(node)
+				defer fleet.Stop()
+				stop, err := fleet.Manager.sweeping(t)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer stop()
+				ix := overQuestion("cxq_deadline", "call_deadline")
+				ix.ExpiresAt = time.Now().Add(500 * time.Millisecond)
+				list := proto.CodexInteractions{Interactions: []proto.Interaction{ix}, NativeEvidence: true}
+				fleet.List(list)
+				if state == "unconfirmed" || state == "retrying" {
+					PostQueuedAnswer(t, fleet.HTTP, ix.ID, "Green", "", http.StatusAccepted)
+					synctest.Wait()
+					if _, waiting := node.Attempts(); waiting != 1 {
+						t.Fatal("expected an answer attempt")
+					}
+					if state == "retrying" {
+						node.Settle(&rpc.Error{Code: proto.CodexAnswerBusy, Data: json.RawMessage(`{"reason":"native_unavailable"}`)})
+					} else {
+						node.Settle(errors.New("connection lost"))
+					}
+					synctest.Wait()
+				}
+				if state == "write failure" {
+					fleet.FailWrites(errors.New("store unavailable"))
+				}
+				<-time.After(31 * time.Second)
+				synctest.Wait()
+				if state == "write failure" {
+					if _, ok := fleet.Pending(ix.ID); !ok {
+						t.Fatal("failed expiry write lost the pending card")
+					}
+					fleet.FailWrites(nil)
+					<-time.After(30 * time.Second)
+					synctest.Wait()
+				}
+				if status, kept, err := fleet.Outcome(t.Context(), ix.ID); err != nil || status != "expired" || kept != nil {
+					t.Fatalf("stored outcome %q with answer %v (%v), want expired without an answer", status, kept, err)
+				}
+				fleet.List(list)
+				if _, ok := fleet.Pending(ix.ID); ok {
+					t.Fatal("relisting reopened an expired occurrence")
+				}
+			})
+		})
+	}
 	// The manager handles each session list as it arrives. With the coalescing of repeated lists on (the default,
 	// fleetinventory.SessionPublishGate), a list equal to the last one published within its window is handled by a
 	// trailing timer instead, and the pass that follows it comes that much later: the sequences here say what holds

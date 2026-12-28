@@ -103,8 +103,20 @@ func SessionOver() Outcome {
 	return Outcome{status: "cancelled", by: db.EndedByWithdrawn, yields: true}
 }
 
+// RetryExpired distinguishes a delivery loop reaching the question deadline
+// from a failed answer. Only a card with a deadline gets an expiry pass.
+func RetryExpired(ix proto.Interaction, failure string, now time.Time) bool {
+	return failure == proto.CodexAnswerGone && ix.IsNativeCodexQuestion() && !ix.ExpiresAt.IsZero() && !now.Before(ix.ExpiresAt)
+}
+
+// Expired withdraws an overdue question without claiming its queued answer was delivered.
+// As with SessionOver, an attempt already at the node gets to settle first.
+func Expired() Outcome {
+	return Outcome{status: "expired", by: db.EndedByExpired, yields: true}
+}
+
 // Hold takes the card's attempt slot for as long as the outcome is being saved, and reports whether the outcome
-// may be saved now. Rollout facts and a confirmed answer always may, and take nothing. A SessionOver outcome may
+// may be saved now. Rollout facts and a confirmed answer always may, and take nothing. A withdrawal or expiry may
 // not while an answer is at the node: that attempt's result decides, and the caller asks again once it is back.
 func (o Outcome) Hold(slot chan struct{}) (release func(), ok bool) {
 	if !o.yields {
@@ -113,7 +125,7 @@ func (o Outcome) Hold(slot chan struct{}) (release func(), ok bool) {
 	return holdSlots([]chan struct{}{slot})
 }
 
-// Close updates the queued-answer fields of the card the outcome just ended: a SessionOver outcome drops the saved
+// Close updates the queued-answer fields of the card the outcome just ended: a withdrawal or expiry drops the saved
 // answer and wakes its delivery worker, which finds the card gone and sends nothing; any other marks it delivered.
 func (o Outcome) Close(intent **db.CodexQuestionIntent, delivery *proto.AnswerDelivery, waitReason *string, recheckCh chan<- struct{}) {
 	if o.yields {
