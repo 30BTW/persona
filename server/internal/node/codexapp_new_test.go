@@ -286,6 +286,30 @@ func TestCodexAppSettingsFailureRetriesOnCreatedSession(t *testing.T) {
 	}
 }
 
+// A confirmation for the pair read before a newer pending selection was recorded must not erase that selection. The
+// driver reads the pair first and applies settings outside the record lock, so a late answer can meet a newer row.
+func TestCodexAppConfirmationKeepsANewerPendingSelection(t *testing.T) {
+	n, _, _, _ := codexAppNode(t)
+	id := newUUID()
+	n.state.put(id, sessionState{Launcher: codexAppLauncher, Cwd: t.TempDir(),
+		DesktopPendingModel: "gpt-y", DesktopPendingEffort: "low"})
+	st := &cdxState{s: n.state}
+
+	// Late confirmation of the previous pair (gpt-x/high).
+	st.ConfirmSettings(id, "gpt-x", "high")
+	got, _ := n.state.get(id)
+	if got.DesktopPendingModel != "gpt-y" || got.DesktopPendingEffort != "low" || got.DesktopSeedRetry != nil {
+		t.Fatalf("stale confirmation erased the newer selection: %+v", got)
+	}
+
+	// The confirmation matching the current pair clears it.
+	st.ConfirmSettings(id, "gpt-y", "low")
+	got, _ = n.state.get(id)
+	if got.DesktopPendingModel != "" || got.DesktopPendingEffort != "" {
+		t.Fatalf("matching confirmation left the pending pair: %+v", got)
+	}
+}
+
 // With no folder the chat gets one of its own where the App keeps a chat in no project, named after the title.
 func TestACodexAppStartWithNoFolderGetsOneWhereTheAppKeepsChats(t *testing.T) {
 	n, _, seed, _ := codexAppNode(t)

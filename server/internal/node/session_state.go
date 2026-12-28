@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compaction/discussion"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -607,6 +608,60 @@ func (s *stateFile) setQueuedModel(id string, model *queuedModel) bool {
 		if model != nil && model.Error == "" {
 			v.PendingSwitch = nil
 		}
+		return true
+	})
+}
+
+// recordDesktopStart records a new Claude Desktop chat's startup facts.
+func (s *stateFile) recordDesktopStart(id string, st desktop.DesktopNewState) {
+	s.put(id, sessionState{Launcher: st.Launcher(), Cwd: st.Cwd(), StartedAt: st.StartedAt(), DesktopImportPlan: st.ImportPlan(), PlanThen: st.PlanThen()})
+}
+
+// confirmDesktopPlan applies a resume import-plan confirmation under the lock.
+func (s *stateFile) confirmDesktopPlan(id, askedThen string) {
+	s.update(id, func(st *sessionState) bool {
+		plan, then, changed := desktop.DesktopNewPlanTransition(st.DesktopImportPlan, st.PlanThen, askedThen)
+		st.DesktopImportPlan, st.PlanThen = plan, then
+		return changed
+	})
+}
+
+// confirmDesktopPending clears the Codex App pending pair only while it matches the pair read before settings applied.
+func (s *stateFile) confirmDesktopPending(id, model, effort string) {
+	s.update(id, func(st *sessionState) bool {
+		if st.DesktopPendingModel != model || st.DesktopPendingEffort != effort {
+			return false
+		}
+		st.DesktopPendingModel, st.DesktopPendingEffort = "", ""
+		return true
+	})
+}
+
+// noteDesktopSeed records a seed acknowledgement (false retry flag) or verified readback (clear flag and pair).
+func (s *stateFile) noteDesktopSeed(id, model, effort string, confirmed bool) {
+	s.update(id, func(st *sessionState) bool {
+		if st.DesktopPendingModel != model || st.DesktopPendingEffort != effort {
+			return false
+		}
+		retry := false
+		st.DesktopSeedRetry = &retry
+		if confirmed {
+			st.DesktopSeedRetry = nil
+			st.DesktopPendingModel, st.DesktopPendingEffort = "", ""
+		}
+		return true
+	})
+}
+
+// recordCodexAppStart records a new Codex App chat's startup facts; seedRetry keeps nil/false/true as three states.
+func (s *stateFile) recordCodexAppStart(id, cwd string, startedAt time.Time, model, effort string, seedRetry *bool) {
+	s.put(id, sessionState{Launcher: codexAppLauncher, Cwd: cwd, StartedAt: startedAt, DesktopPendingModel: model, DesktopPendingEffort: effort, DesktopSeedRetry: seedRetry})
+}
+
+// noteCodexGoalPause stores the goal sync book's ownership proof; a release stays a non-nil record.
+func (s *stateFile) noteCodexGoalPause(id string, released bool, generation, digest string) {
+	s.updateOrCreate(id, sessionState{Launcher: "codex"}, func(st *sessionState) bool {
+		st.CodexGoalPause = &codexGoalPauseOwnership{Released: released, Generation: generation, Digest: digest}
 		return true
 	})
 }
