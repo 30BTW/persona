@@ -65,6 +65,7 @@ type DRRuntime struct {
 	state      db.DRQuarantine
 	instance   string
 	fenceGen   uint64
+	stateGen   uint64
 	knownInst  map[string]string
 }
 
@@ -72,7 +73,12 @@ type DRRuntime struct {
 func AllowedAdminWriteDuringDR(urlPath string) bool {
 	p := path.Clean(urlPath)
 	switch p {
-	case "/api/v1/admin/login", "/api/v1/admin/logout", "/api/v1/admin/doctor", "/api/v1/admin/restart":
+	case "/api/v1/admin/login",
+		"/api/v1/admin/webauthn/login/begin",
+		"/api/v1/admin/webauthn/login/finish",
+		"/api/v1/admin/logout",
+		"/api/v1/admin/doctor",
+		"/api/v1/admin/restart":
 		return true
 	}
 	return strings.HasPrefix(p, "/api/v1/admin/dr/") || strings.HasPrefix(p, "/api/v1/admin/cli/dr/")
@@ -162,6 +168,7 @@ func (r *DRRuntime) SetMemoryState(q db.DRQuarantine, instance string) {
 	if sf {
 		r.fenceGen++
 	}
+	r.stateGen++
 	r.active.Store(q.Active)
 	r.selfFenced.Store(sf)
 	r.mu.Unlock()
@@ -178,6 +185,7 @@ func (r *DRRuntime) ClearIfGen(gen uint64, lifted db.DRQuarantine) bool {
 		return false
 	}
 	r.state = lifted
+	r.stateGen++
 	r.active.Store(lifted.Active)
 	r.selfFenced.Store(lifted.Active && lifted.Cause == db.DRQuarantineCauseSelfFenced)
 	return true
@@ -241,17 +249,41 @@ func (r *DRRuntime) LoadStartup(ctx context.Context, store any, logf func(string
 	}
 }
 
-// Refresh reloads hub_dr_quarantine from store into memory.
+// Refresh reloads hub_dr_quarantine from store into memory without lowering an active
+// in-memory STONITH self-fence or overwriting a concurrent state transition.
 func (r *DRRuntime) Refresh(ctx context.Context, store any) (db.DRQuarantine, error) {
+	if r == nil {
+		return db.DRQuarantine{}, nil
+	}
 	ds, ok := store.(DRStore)
 	if !ok {
 		return r.State(), nil
 	}
+	r.mu.RLock()
+	startFenceGen := r.fenceGen
+	startStateGen := r.stateGen
+	r.mu.RUnlock()
 	q, err := ds.GetHubDRQuarantine(ctx)
 	if err != nil {
 		return db.DRQuarantine{}, err
 	}
-	r.SetMemoryState(q, "")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.fenceGen != startFenceGen || r.stateGen != startStateGen {
+		return r.state, nil
+	}
+	curSF := r.state.Active && r.state.Cause == db.DRQuarantineCauseSelfFenced
+	dbSF := q.Active && q.Cause == db.DRQuarantineCauseSelfFenced
+	if curSF && !dbSF {
+		return r.state, nil
+	}
+	r.state = q
+	if dbSF && !curSF {
+		r.fenceGen++
+	}
+	r.stateGen++
+	r.active.Store(q.Active)
+	r.selfFenced.Store(dbSF)
 	return q, nil
 }
 
@@ -282,6 +314,7 @@ func (r *DRRuntime) EnterSelfFence(ctx context.Context, store any, localTerm, ob
 	if !already {
 		r.state = q
 		r.fenceGen++
+		r.stateGen++
 		r.active.Store(true)
 		r.selfFenced.Store(true)
 	}
