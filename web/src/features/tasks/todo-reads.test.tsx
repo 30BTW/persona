@@ -2,7 +2,7 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Todo } from "../../lib/todos";
+import type { Todo, TodoDecisionLaterReceipt } from "../../lib/todos";
 
 vi.hoisted(() => {
   window.matchMedia = ((media: string) => ({
@@ -223,6 +223,31 @@ it.each([
     },
   };
   expect(todoWithDetail(olderRow, { ...snapshot, data: full }).supervision).toBe(full.supervision);
+});
+
+it.each([
+  ["a Core task summary", false],
+  ["a list row carrying notes", true],
+])("keeps the detail's ask and decision review while a background refresh is in flight (%s)", (_name, withNotes) => {
+  const ask = { outcome: "accept", verdict: "needs_user", asked_at: at, summary: "Check the result" };
+  const detailTodo: Todo = {
+    ...full,
+    ask,
+    decision_review: { review_at: at, dismissal_id: "dismiss-1" },
+    decision_later: { round_at: at, later_until: "2026-12-02T08:00:00Z", receipt: "later-1" as TodoDecisionLaterReceipt },
+  };
+  const summaryRow: Todo = withNotes ? { ...row, notes: "Review the build output" } : { ...row, notes: undefined };
+  const merged = todoWithDetail(summaryRow, { loading: true, data: detailTodo });
+  expect(merged.ask).toEqual(ask);
+  expect(merged.decision_review).toEqual({ review_at: at, dismissal_id: "dismiss-1" });
+  expect(merged.decision_later).toEqual(detailTodo.decision_later);
+});
+
+it("keeps the list's ask when it carries one during a background refresh", () => {
+  const listAsk = { outcome: "decide", verdict: "Pick one", asked_at: at, summary: "From the list" };
+  const detailTodo: Todo = { ...full, ask: { outcome: "decide", verdict: "Pick one", asked_at: at, summary: "From the detail" } };
+  const merged = todoWithDetail({ ...row, ask: listAsk }, { loading: true, data: detailTodo });
+  expect(merged.ask).toEqual(listAsk);
 });
 
 it("distinguishes authoritative cleared list from older hub list lacking close_guard on detail refresh failure", () => {

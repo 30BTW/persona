@@ -284,7 +284,14 @@ export function todoWithDetail(row: Todo | undefined, detail: Snapshot<Todo | nu
   if (!detail.loading && !detail.error && !rowIsNewer && !reread) return full;
   const listCloseGuardAuthoritative = row.close_guard !== undefined || row.close_guard_known === true || row.view !== undefined;
   const preservedCloseGuard = listCloseGuardAuthoritative ? {} : { close_guard: full.close_guard };
-  if (row.notes !== undefined) return rowIsNewer ? row : { ...row, ...preservedCloseGuard, supervision: full.supervision };
+  // A list summary may omit detail-only decision fields (a Core task summary carries no ask or decision review):
+  // keep the detail's while a background refresh is in flight, or the owner's card flickers away and back.
+  const decision = {
+    ask: row.ask ?? full.ask,
+    decision_review: row.decision_review ?? full.decision_review,
+    decision_later: row.decision_later ?? full.decision_later,
+  };
+  if (row.notes !== undefined) return rowIsNewer ? row : { ...row, ...preservedCloseGuard, ...decision, supervision: full.supervision };
   return {
     ...row,
     manager: row.manager ?? full.manager,
@@ -293,6 +300,7 @@ export function todoWithDetail(row: Todo | undefined, detail: Snapshot<Todo | nu
     lineage: full.lineage ?? row.lineage,
     planned_run: full.planned_run,
     ...preservedCloseGuard,
+    ...decision,
     supervision: rowIsNewer ? mergeProjectedSupervision(row.supervision, full.supervision) : full.supervision,
   };
 }
