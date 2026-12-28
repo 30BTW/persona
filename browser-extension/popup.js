@@ -96,9 +96,19 @@ let urlRulesSaveTimer = null;
 let urlRulesSavedTimer = null;
 let flowSeq = 0;
 let connectedSeq = 0;
+let confirmInFlightSeq = -1;
+let commentSubmitSeq = -1;
 let signOutToken = 0;
 let forceLocalSignOut = false;
 let signingOut = false;
+
+function isConfirming() {
+  return confirmInFlightSeq >= 0 && confirmInFlightSeq === flowSeq;
+}
+
+function isCommenting() {
+  return commentSubmitSeq >= 0 && commentSubmitSeq === connectedSeq;
+}
 
 function stopPolling() {
   clearTimeout(pollTimer);
@@ -157,6 +167,7 @@ function showView(name) {
     stopPickerRetry();
     clearUrlRulesTimers();
     if (urlRulesSaved) urlRulesSaved.hidden = true;
+    if (commentError) commentError.hidden = true;
   }
   if (name !== "qr") {
     setQrRefreshBusy(false);
@@ -585,13 +596,14 @@ qrRefreshBtn.addEventListener("click", () => {
 
 confirmNumber.addEventListener("input", () => {
   confirmNumber.value = confirmNumber.value.replace(/\D/g, "").slice(0, 2);
-  confirmBtn.disabled = confirmNumber.value.length !== 2;
+  confirmBtn.disabled = isConfirming() || confirmNumber.value.length !== 2;
 });
 
 confirmForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!activeChallenge || !activeHubMeta || confirmNumber.value.length !== 2) return;
+  if (isConfirming() || !activeChallenge || !activeHubMeta || confirmNumber.value.length !== 2) return;
   const seq = flowSeq;
+  confirmInFlightSeq = seq;
   confirmBtn.disabled = true;
   confirmBtn.textContent = msg("popupQrConfirming");
   showQrError("");
@@ -606,7 +618,8 @@ confirmForm.addEventListener("submit", async (e) => {
       await completeSignIn(res);
       return;
     }
-    confirmBtn.disabled = false;
+    confirmInFlightSeq = -1;
+    confirmBtn.disabled = confirmNumber.value.length !== 2;
     confirmBtn.textContent = msg("popupQrConfirm");
   } catch (err) {
     if (seq !== flowSeq) return;
@@ -625,22 +638,30 @@ confirmForm.addEventListener("submit", async (e) => {
       await endChallengeWithError("popupQrExpired");
       return;
     }
-    confirmBtn.disabled = false;
+    confirmInFlightSeq = -1;
+    confirmBtn.disabled = confirmNumber.value.length !== 2;
     confirmBtn.textContent = msg("popupQrConfirm");
     showQrError(err?.message || "Confirmation failed");
+  } finally {
+    if (confirmInFlightSeq === seq) confirmInFlightSeq = -1;
   }
 });
 
 commentForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (isCommenting()) return;
+  const seq = connectedSeq;
+  commentSubmitSeq = seq;
   commentError.hidden = true;
   let key = "errorContextInvalidated";
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (seq !== connectedSeq) return;
     if (!tab?.id || !/^https?:/i.test(tab.url || "")) {
       key = "popupPickElementUnsupportedPage";
     } else {
       const reply = await chrome.tabs.sendMessage(tab.id, { type: popup.commentForm.message });
+      if (seq !== connectedSeq) return;
       if (reply?.ok) {
         window.close();
         return;
@@ -648,7 +669,10 @@ commentForm.addEventListener("submit", async (event) => {
       if (reply?.reason === "no-selection") key = "errorNoSelection";
       if (reply?.reason === "url-blocked") key = "popupPickElementBlockedSite";
     }
-  } catch { /* The tab may not have a content script after an update. */ }
+  } catch { /* The tab may not have a content script after an update. */ } finally {
+    if (commentSubmitSeq === seq) commentSubmitSeq = -1;
+  }
+  if (seq !== connectedSeq) return;
   commentError.textContent = msg(key);
   commentError.hidden = false;
 });
