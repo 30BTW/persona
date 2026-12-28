@@ -246,6 +246,7 @@ see [Extensions](#extensions).
 - [`docs/extensions/github.md`](extensions/github.md) Pull requests outside the Inbox
 - [`docs/extensions/magpie-usage.md`](extensions/magpie-usage.md) Sidebar allowances
 - [`docs/extensions/direction-workspace.md`](extensions/direction-workspace.md) Direction briefs, decisions, handoffs and reviewed suggestions
+- [`docs/extensions/project-hub.md`](extensions/project-hub.md) Project coordination, causal evolution topology and controlled KB write-back
 - [`docs/extensions/model-vitals.md`](extensions/model-vitals.md) Local model speed, reasoning and tool telemetry
 - [`docs/extensions/sentry.md`](extensions/sentry.md) Log collection
 

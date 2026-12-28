@@ -3152,5 +3152,27 @@
         "アラート"
       ]
     }
+  },
+  "project-hub": {
+    "en": {
+      "name": "Project Hub",
+      "description": "Coordinate multi-session projects on a causal evolution topology board with a sandbox-safe leader drawer, two-tier causal/inferred edges, time-budgeted Feishu/Lark minutes sync, and controlled KB write-back.",
+      "tags": [
+        "Project Management",
+        "Topology",
+        "Workspace",
+        "Automation"
+      ]
+    },
+    "ja": {
+      "name": "プロジェクトワークベンチ",
+      "description": "サンドボックス安全なリーダー会話ドロワー、全体の因果トポロジー可視化、因果/推論の二層エッジ、Feishu/Lark 議事録の時間予算付き同期、制御された KB 書き戻しを備えたプロジェクト推進ワークベンチです。",
+      "tags": [
+        "プロジェクト管理",
+        "因果トポロジー",
+        "ワークスペース",
+        "自動化"
+      ]
+    }
   }
 }

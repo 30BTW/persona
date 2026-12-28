@@ -248,6 +248,14 @@
       "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/LICENSE",
       "license_file": "assets/LICENSE",
       "attribution": "Original shield and database artwork for Hub Backup."
+    },
+    "project-hub-original": {
+      "repository": "https://github.com/nwverse/persona",
+      "revision": "main",
+      "license": "MIT",
+      "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/LICENSE",
+      "license_file": "assets/LICENSE",
+      "attribution": "Original geometric causal topology workspace artwork drawn for Project Hub."
     }
   },
   "icons": {
@@ -1967,6 +1975,19 @@
       "height": 256,
       "trademark_owner": "None",
       "usage": "Original shield and database symbol for the Hub Backup extension."
+    },
+    "project-hub": {
+      "path": "assets/icon.png",
+      "source_id": "project-hub-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/project-hub/assets/icon-source.svg",
+      "source_sha256": "598f2cc1c1a1881ac3786132f3e8329876eab4f9ecfaa156886f4c15d79be77f",
+      "transformation": "Rasterized the original vector at 512 by 512 pixels.",
+      "sha256": "4ab14d7d86a22d0750f8f4a21282d1eb38d94f4909629a015061de3221ff1bd6",
+      "format": "png",
+      "width": 512,
+      "height": 512,
+      "trademark_owner": "None",
+      "usage": "Original geometric causal topology icon for Project Hub."
     }
   }
 }
