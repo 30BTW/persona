@@ -95,12 +95,16 @@ export class NotchIsland {
    *  since stays: a retired window can be destroyed after its replacement has signed in. */
   forget(source: number): void {
     if (this.source !== source) return;
-    if (this.closing) clearTimeout(this.closing);
-    this.closing = undefined;
+    this.cancelClose();
     this.state = EMPTY_ISLAND;
     this.source = undefined;
     this.open = false;
     this.render();
+  }
+
+  private cancelClose(): void {
+    if (this.closing) clearTimeout(this.closing);
+    this.closing = undefined;
   }
 
   private create(): void {
@@ -146,8 +150,7 @@ export class NotchIsland {
     screen.removeListener("display-added", this.placeNow);
     screen.removeListener("display-removed", this.placeNow);
     for (const name of ["island:hover", "island:open", "island:live"]) ipcMain.removeAllListeners(name);
-    if (this.closing) clearTimeout(this.closing);
-    this.closing = undefined;
+    this.cancelClose();
     this.open = false;
   }
 
@@ -166,13 +169,13 @@ export class NotchIsland {
       event.sender === w.webContents && !!event.senderFrame && !event.senderFrame.detached &&
       event.senderFrame === event.sender.mainFrame;
     ipcMain.on("island:hover", (event, inside: unknown) => {
-      if (!own(event)) return;
-      if (this.closing) clearTimeout(this.closing);
-      this.closing = undefined;
-      if (inside === true) {
+      if (!own(event) || typeof inside !== "boolean") return;
+      this.cancelClose();
+      if (inside) {
         if (!this.open && (this.state.rows.length || this.liveRows().length)) { this.open = true; this.render(); }
         return;
       }
+      if (!this.open) return;
       this.closing = setTimeout(() => { this.closing = undefined; if (this.open) { this.open = false; this.render(); } }, CLOSE_AFTER_MS);
       this.closing.unref?.();
     });
@@ -182,15 +185,14 @@ export class NotchIsland {
       const rows = this.liveRows();
       let target: string | undefined;
       if (action === "answer" || action === "decline") {
-        if (!this.live.ring) return;
+        if (!this.live.ring || !rows.some(r => r.kind === "ring")) return;
         target = this.live.ring.id;
       } else {
-        if (action === "open" && kind !== undefined && !rows.some(row => row.kind === kind)) return;
+        if (action === "open" && (rows.length === 0 || (kind !== undefined && !rows.some(row => row.kind === kind)))) return;
         if (LIVE[action].island !== "row" && !rows.some(r => r.buttons.some(b => b.action === action))) return; // not offered now
         if (action === "open" && typeof kind === "string") target = kind;
       }
-      if (this.closing) clearTimeout(this.closing);
-      this.closing = undefined;
+      this.cancelClose();
       this.open = false;
       this.render();
       this.onLive(action, target);
@@ -199,8 +201,7 @@ export class NotchIsland {
       if (!own(event) || typeof value !== "string") return;
       const route = notificationRoute(value);
       if (!route || !this.state.rows.some(r => r.route === route)) return;
-      if (this.closing) clearTimeout(this.closing);
-      this.closing = undefined;
+      this.cancelClose();
       this.open = false;
       this.render();
       this.openRoute(route);
@@ -227,11 +228,15 @@ export class NotchIsland {
     const [left] = islandSides(this.state);
     const live = this.liveRows();
     if (!left && !live.length) {
+      this.cancelClose();
       this.open = false;
       w.hide();
       return;
     }
-    if (this.open && !this.state.rows.length && !live.length) this.open = false;
+    if (this.open && !this.state.rows.length && !live.length) {
+      this.cancelClose();
+      this.open = false;
+    }
     w.setBounds(this.rect());
     w.webContents.send("island:view", islandView(this.state, this.display(), this.opened(), live));
     if (!w.isVisible()) w.showInactive();
