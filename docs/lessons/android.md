@@ -1,5 +1,12 @@
 # Lessons: Android
 
+## Check both ends of a scoped read (#47544)
+
+The Labs switch could round-trip a value without a corresponding grouping in the list. The raw HTTP client also
+implemented token history while the routed client lost that capability before it reached the page. Exercise the menu
+with the flag both ways, follow a tap into detail and test the selected manager after a switch. A passing decoder
+test alone cannot cover the wiring.
+
 ## Keep the distinguishing text in the action label (#43704)
 
 The worktree parent picker uses `JActionSheet`, which draws only the action label. A folder path in the

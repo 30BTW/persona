@@ -163,6 +163,29 @@ Back closes the drawer or overlay first, pops drill-downs, returns from a Person
 and returns from a directly opened Agent to the Agents list. Deep links, shortcuts, widgets and notifications use the
 existing route and session identities and their return paths. Assistant and Agents remain the two logical home destinations.
 
+### Morning Overview and Agents Highlights (#47544)
+
+Overview serves people checking their day. Computers uses the live machine roster for online status and fresh samples
+for CPU (weighted by cores) and memory (used bytes over capacity). Tokens uses the last of the server's seven daily
+buckets for today's total, including cache reads and writes. Knowledge uses the selected assistant's completed entry
+counts, with a separate counting state. It appears only when the knowledge page is available. Its document and project
+figures are subsets of the total. The calendar prioritizes a meeting in progress, then the next meeting or scheduled item.
+
+Today lists the selected main chat's cached Today meetings, dated open tasks, the optional personal calendar and enabled
+routines. A personal item present in both sources has one row. The schedule uses the server's occurrence times, omits
+the pending skip and labels the latest run with its reported phase. Personal To-dos opens in Day from the calendar tile.
+Without that module the tile opens Tasks, or Scheduled tasks when Tasks is unavailable. The sidebar keeps its usual
+list default. Pull to refresh retries independent reads. Failed reads retain the last good values within the same day
+and assistant. Switching assistants clears them. The existing arrangement and folds still govern Needs you, Unread,
+In progress and extensions.
+
+People using Agents can enable Highlights in Settings › Labs and select it from the grouping menu. That selection is
+local to this phone, pairing and assistant. It never overwrites the shared grouping. The visible page reads
+`GET /api/v1/agents/highlights` only while selected. It keeps the manager's group and row order, preferring live sessions
+to the previews for unloaded pages. A row already answering a request stays in Needs you once. Search opens matching
+groups, and the focused group initially previews ten sessions. Turning the feature off or a missing endpoint restores
+the ordinary grouping. A temporary read failure offers Retry.
+
 ### Assistant token calendar (#9507)
 
 The blank Assistant / New chat page replaces its computer chips with a token calendar only after `GET /api/v1/usage/days?days=371` returns real days. An older hub, an empty answer, or a failed first read leaves the original devices section in place; a failed refresh keeps the last good calendar.

@@ -1040,6 +1040,12 @@ real name stays a tap away for the people who need it (#26534, `docs/assistant/m
 
 ### 3.3 Cards and surfaces
 
+Android Overview (#47544) uses the iPhone morning layout for people checking their day. Its date, greeting and work
+summary lead into equal-height pairs of Computers, Tokens today, Knowledge base and Calendar cards. Use one column
+when two readable cards would not fit at the chosen text scale. Use the existing card, hue, sparkline, section and row
+components. Keep the clock column separate from the title in Today. Open personal items in their own calendar and
+preserve the order and visibility of the existing arranged sections.
+
 Web task acceptance uses one inset card per criterion: readable status, original evidence, dated external observations, and reviewer provenance. Existing authenticated file/HTML viewers and image thumbnails open the evidence. Unknown or old PR observations never imply a current merge. Review-list progress counts the criteria marked met by the current ledger, excluding server-expired evidence. The Needs You panel places decisions above optional owner acceptance, retaining their existing separate count meanings; combined tasks appear once, with a compact acceptance summary below their decision. Full detail uses the same order. Revision-bound per-item Pass/Return reuse Button and Dialog; returning requires a reason, preserves that draft on failure, and never changes another criterion or answers a task-level decision.
 
 
@@ -1222,6 +1228,10 @@ number of workers in the native roster. Expanding it shows read-only worker name
 existing overview list style.
 
 ### 3.4 Lists and rows
+
+In Android Agents (#47544) the existing Labs choice offers Highlights first in the grouping menu. It stays unselected
+until chosen. Use the usual session rows and menus, keep Needs you open and show a disclosure for In focus and
+Recently viewed. Preserve server order across the local sorting choices. An ordinary grouping exits Highlights.
 
 **Deferred owner decisions (#21149).** Decisions marked `can_wait` remain immediately visible and counted in the existing owner-decision entry. The server uses Needs you placement while retaining the deferred urgency marker; delaying a briefing or notification never hides the decision. Reuse the current decision row and actions, without generating a second card or an additional push. On the web, a row listed for a delivery that waits on the owner opens its held decision as that same card, in the tray and in the task's side panel (`web/src/lib/decision-card.ts`); Mark done never stands in for the answer. A plain awaiting-reply row remains in Can wait.
 
