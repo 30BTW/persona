@@ -77,6 +77,7 @@ export struct TerminalsSheet {
   private loadSeq: number = 0;
   private loadInFlight: boolean = false;
   private busySeq: number = 0;
+  private renameSeq: number = 0;
 
   @Computed get isCompact(): boolean { return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth); }
   @Computed get canCreateTerminal(): boolean {
@@ -99,13 +100,24 @@ export struct TerminalsSheet {
     this.loadSeq++;
     this.busySeq++;
     this.loadInFlight = false;
+    this.loading = false;
     this.busy = false;
+    this.closeRenameTab();
     if (this.pollTimer !== -1) clearTimeout(this.pollTimer);
     this.pollTimer = -1;
   }
 
+  private closeRenameTab(): void {
+    this.renameSeq++;
+    this.renameTabOpen = false;
+    this.renameTarget = undefined;
+    this.renameTabDraft = '';
+    this.renameErrorText = '';
+  }
+
   @Monitor('machineId', 'model', 'model.profile', 'model.connected')
   onScopeChanged(): void {
+    if (!this.mounted) return;
     this.loadSeq++;
     this.busySeq++;
     this.loadInFlight = false;
@@ -118,10 +130,8 @@ export struct TerminalsSheet {
     this.hasHomeSpace = false;
     this.homeShellCount = 0;
     this.errorText = '';
-    this.renameTabOpen = false;
-    this.renameTarget = undefined;
-    this.renameErrorText = '';
-    if (this.mounted && this.model.connected && this.machineId) {
+    this.closeRenameTab();
+    if (this.model.connected && this.machineId) {
       void this.loadPanes(true);
     }
   }
@@ -132,7 +142,7 @@ export struct TerminalsSheet {
     const gen = owner.connectionGeneration();
     const scope = owner.scope();
     return (): boolean =>
-      this.mounted && owner === this.model && this.machineId === machineId && owner.owns(gen, scope);
+      this.mounted && owner === this.model && this.machineId === machineId && (owner.connected || owner.demo) && owner.owns(gen, scope);
   }
 
   private schedulePoll(): void {
@@ -167,10 +177,11 @@ export struct TerminalsSheet {
     const owner = this.model;
     const machineId = this.machineId;
     const guard = this.scopeGuard();
+    const admit = (): boolean => guard() && seq === this.loadSeq;
     this.loadInFlight = true;
     if (showSpinner) this.loading = true;
     try {
-      const raw = await owner.repo().call(machinePanesPath(machineId));
+      const raw = await owner.repo().call(machinePanesPath(machineId), 'GET', {}, '', admit);
       if (!guard() || seq !== this.loadSeq) return;
       const parsed = parsePanesResponse(raw);
       const homeSpace = parseHomeTerminalSpace(raw);
@@ -247,18 +258,20 @@ export struct TerminalsSheet {
       const targetSpace: PaneSpace = space || this.spaces[0] || { id: '', label: '~', number: 1, cwd: '~', branch: '', kind: '' };
       const body = buildNewTerminalBody(targetSpace);
       await owner.repo().call(machinePanesPath(machineId), 'POST', body);
-      if (!guard()) return;
+      if (!guard() || busyToken !== this.busySeq) return;
       Haptics.success();
       await this.loadPanes(false);
     } catch (err) {
-      if (guard()) this.errorText = trError(err instanceof Error ? err.message : 'failed');
+      if (guard() && busyToken === this.busySeq) this.errorText = trError(err instanceof Error ? err.message : 'failed');
     } finally {
       if (this.mounted && busyToken === this.busySeq) this.busy = false;
     }
   }
 
   private confirmClosePane(row: TerminalDirectoryRow): void {
+    if (!this.mounted || this.busy || !this.model.connected || !this.machineId) return;
     const guard = this.scopeGuard();
+    const busyToken = this.busySeq;
     this.getUIContext().showAlertDialog({
       title: tr('terminals_close_confirm_title').replace('{title}', this.rowDisplayTitle(row)),
       message: tr('terminals_close_confirm_message'),
@@ -266,7 +279,7 @@ export struct TerminalsSheet {
       secondaryButton: {
         value: tr('terminals_close'),
         action: () => {
-          if (!guard()) return;
+          if (!guard() || busyToken !== this.busySeq) return;
           void this.executeClosePane(row.pane.pane);
         }
       }
@@ -274,7 +287,7 @@ export struct TerminalsSheet {
   }
 
   private async executeClosePane(paneId: string): Promise<void> {
-    if (!this.mounted || this.busy || !paneId || !this.machineId) return;
+    if (!this.mounted || this.busy || !this.model.connected || !paneId || !this.machineId) return;
     const owner = this.model;
     const machineId = this.machineId;
     const guard = this.scopeGuard();
@@ -283,11 +296,11 @@ export struct TerminalsSheet {
     this.errorText = '';
     try {
       await owner.repo().call(machinePaneClosePath(machineId), 'POST', buildClosePaneBody(paneId));
-      if (!guard()) return;
+      if (!guard() || busyToken !== this.busySeq) return;
       Haptics.success();
       await this.loadPanes(false);
     } catch (err) {
-      if (guard()) this.errorText = trError(err instanceof Error ? err.message : 'failed');
+      if (guard() && busyToken === this.busySeq) this.errorText = trError(err instanceof Error ? err.message : 'failed');
     } finally {
       if (this.mounted && busyToken === this.busySeq) this.busy = false;
     }
@@ -303,7 +316,7 @@ export struct TerminalsSheet {
     this.errorText = '';
     try {
       const raw = await owner.repo().call(machinePaneCloseFinishedPath(machineId), 'POST', buildCloseFinishedPreviewBody());
-      if (!guard()) return;
+      if (!guard() || busyToken !== this.busySeq) return;
       const preview = parseCloseFinishedResponse(raw);
       if (!preview.closed.length) {
         toastCenter.info(tr('terminals_close_finished_none'));
@@ -320,20 +333,20 @@ export struct TerminalsSheet {
         secondaryButton: {
           value: tr('terminals_close'),
           action: () => {
-            if (!guard()) return;
+            if (!guard() || busyToken !== this.busySeq) return;
             void this.executeCloseFinished(paneList);
           }
         }
       });
     } catch (err) {
-      if (guard()) this.errorText = trError(err instanceof Error ? err.message : 'failed');
+      if (guard() && busyToken === this.busySeq) this.errorText = trError(err instanceof Error ? err.message : 'failed');
     } finally {
       if (this.mounted && busyToken === this.busySeq) this.busy = false;
     }
   }
 
   private async executeCloseFinished(panes: string[]): Promise<void> {
-    if (!this.mounted || this.busy || !panes.length || !this.machineId) return;
+    if (!this.mounted || this.busy || !this.model.connected || !panes.length || !this.machineId) return;
     const owner = this.model;
     const machineId = this.machineId;
     const guard = this.scopeGuard();
@@ -342,13 +355,13 @@ export struct TerminalsSheet {
     this.errorText = '';
     try {
       const raw = await owner.repo().call(machinePaneCloseFinishedPath(machineId), 'POST', buildCloseFinishedConfirmBody(panes));
-      if (!guard()) return;
+      if (!guard() || busyToken !== this.busySeq) return;
       const parsed = parseCloseFinishedResponse(raw);
       Haptics.success();
       toastCenter.success(formatCount(tr, 'terminals_closed_count_one', 'terminals_closed_count', parsed.closed.length));
       await this.loadPanes(false);
     } catch (err) {
-      if (guard()) this.errorText = trError(err instanceof Error ? err.message : 'failed');
+      if (guard() && busyToken === this.busySeq) this.errorText = trError(err instanceof Error ? err.message : 'failed');
     } finally {
       if (this.mounted && busyToken === this.busySeq) this.busy = false;
     }
@@ -356,7 +369,8 @@ export struct TerminalsSheet {
 
   private openRenameTab(row: TerminalDirectoryRow): void {
     const tabId = row.pane.tab_id;
-    if (!tabId) return;
+    if (!this.mounted || !this.model.connected || !this.machineId || !tabId) return;
+    this.renameSeq++;
     this.renameTarget = {
       machineId: this.machineId,
       host: row.host,
@@ -370,23 +384,27 @@ export struct TerminalsSheet {
 
   private async submitRenameTab(): Promise<void> {
     const target = this.renameTarget;
-    if (!this.mounted || !target || target.machineId !== this.machineId || !canSaveTabName(this.renameTabDraft, target.currentName) || this.busy) return;
+    if (!this.mounted || !this.model.connected || !target || target.machineId !== this.machineId || !canSaveTabName(this.renameTabDraft, target.currentName) || this.busy) return;
     const owner = this.model;
     const machineId = this.machineId;
     const guard = this.scopeGuard();
     const busyToken = ++this.busySeq;
+    const renameToken = this.renameSeq;
     const clean = cleanTabName(this.renameTabDraft);
     this.busy = true;
     this.renameErrorText = '';
     try {
       await owner.repo().call(machineTabRenamePath(machineId), 'POST', buildTabRenameBody(target, clean));
-      if (!guard()) return;
-      this.renameTabOpen = false;
-      this.renameErrorText = '';
+      if (!guard() || busyToken !== this.busySeq) return;
+      if (renameToken === this.renameSeq && this.renameTarget === target) {
+        this.closeRenameTab();
+      }
       Haptics.success();
       await this.loadPanes(false);
     } catch (err) {
-      if (guard()) this.renameErrorText = trError(err instanceof Error ? err.message : 'failed');
+      if (guard() && busyToken === this.busySeq && renameToken === this.renameSeq && this.renameTarget === target) {
+        this.renameErrorText = trError(err instanceof Error ? err.message : 'failed');
+      }
     } finally {
       if (this.mounted && busyToken === this.busySeq) this.busy = false;
     }
@@ -400,7 +418,7 @@ export struct TerminalsSheet {
         trailingLabel: tr('save'),
         trailingIdentity: 'terminals.rename.save',
         showDivider: true,
-        onClose: () => { this.renameErrorText = ''; this.renameTabOpen = false; },
+        onClose: () => { this.closeRenameTab(); },
         onTrailing: () => { void this.submitRenameTab(); }
       })
       TextInput({ text: this.renameTabDraft, placeholder: tr('name') })
@@ -586,7 +604,10 @@ export struct TerminalsSheet {
         .bindSheet($$this.renameTabOpen, this.renameTabBuilder(), {
           height: SheetSize.MEDIUM,
           showClose: false,
-          backgroundColor: Colors.sheetBackground
+          backgroundColor: Colors.sheetBackground,
+          onDisappear: () => {
+            if (!this.renameTabOpen) this.closeRenameTab();
+          }
         })
     }
     .width('100%')
