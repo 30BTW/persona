@@ -29,14 +29,27 @@ export function UsageSourcesPage() {
   }, [data, opened]);
 
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      busyRef.current = false;
+    };
+  }, []);
   const settings = async (patch: { enabled?: boolean; poll_minutes?: number; hidden_providers?: string[] }) => {
+    if (busyRef.current || !mountedRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
-      set(await saveUsageSettings(patch));
+      const next = await saveUsageSettings(patch);
+      if (mountedRef.current) set(next);
     } catch (e) {
-      toast(message(e), "error");
+      if (mountedRef.current) toast(message(e), "error");
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
 
@@ -100,24 +113,37 @@ export function UsageSourcesPage() {
           </Card>
         </>
       )}
-      <SourceDialog target={dialog} onClose={() => setDialog(null)} onSaved={() => (setDialog(null), reload())} />
+      <SourceDialog target={dialog} onClose={() => setDialog(null)} onSaved={() => (setDialog(null), reload())} onRefresh={reload} />
     </>
   );
 }
 
 function SourceRow({ s, globalOn, onEdit, onChanged }: { s: UsageSource; globalOn: boolean; onEdit: () => void; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      busyRef.current = false;
+    };
+  }, []);
   const st = sourceStatus(s, globalOn);
   const run = async (fn: () => Promise<unknown>, done?: string) => {
+    if (busyRef.current || !mountedRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       await fn();
+      if (!mountedRef.current) return;
       if (done) toast(done, "ok");
       onChanged();
     } catch (e) {
-      toast(message(e), "error");
+      if (mountedRef.current) toast(message(e), "error");
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
   return (
@@ -148,7 +174,7 @@ function SourceRow({ s, globalOn, onEdit, onChanged }: { s: UsageSource; globalO
   );
 }
 
-function SourceDialog({ target, onClose, onSaved }: { target: "add" | UsageSource | null; onClose: () => void; onSaved: () => void }) {
+function SourceDialog({ target, onClose, onSaved, onRefresh }: { target: "add" | UsageSource | null; onClose: () => void; onSaved: () => void; onRefresh: () => void }) {
   const saved = target && target !== "add" ? target : null;
   const [type, setType] = useState<UsageSourceType>("relay");
   const [name, setName] = useState("");
@@ -159,16 +185,34 @@ function SourceDialog({ target, onClose, onSaved }: { target: "add" | UsageSourc
   const [error, setError] = useState("");
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<UsageTestResult | null>(null);
+  const mountedRef = useRef(true);
   const testSequence = useRef(0);
+  const testingRef = useRef(false);
+  const dialogEpochRef = useRef(0);
+  const saveBusyRef = useRef(false);
   const clearTest = () => {
     testSequence.current++;
     setResult(null);
     setError("");
   };
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      testSequence.current++;
+      dialogEpochRef.current++;
+      testingRef.current = false;
+      saveBusyRef.current = false;
+    };
+  }, []);
+
   // a fresh form each time it opens
   useEffect(() => {
     testSequence.current++;
+    dialogEpochRef.current++;
+    saveBusyRef.current = false;
+    setBusy(false);
     if (!target) return;
     setType(saved?.type ?? "relay");
     setName(saved?.name ?? "");
@@ -177,7 +221,11 @@ function SourceDialog({ target, onClose, onSaved }: { target: "add" | UsageSourc
     setClearKey(false);
     setError("");
     setResult(null);
-    return () => { testSequence.current++; };
+    return () => {
+      testSequence.current++;
+      dialogEpochRef.current++;
+      saveBusyRef.current = false;
+    };
   }, [target, saved]);
 
   const moved = saved ? needsKeyAgain(saved, { url, type }) : false;
@@ -186,33 +234,46 @@ function SourceDialog({ target, onClose, onSaved }: { target: "add" | UsageSourc
   const ok = urlOk && !keyNeeded && (type !== "generic" || name.trim() !== "");
 
   const test = async () => {
+    if (testingRef.current || !mountedRef.current) return;
+    testingRef.current = true;
     const sequence = ++testSequence.current;
     setTesting(true);
     setResult(null);
     setError("");
     try {
       const answer = await testUsageSource({ id: saved?.id, type, url, key: key.trim() || undefined, clear_key: clearKey || undefined });
-      if (sequence === testSequence.current) setResult(answer);
+      if (mountedRef.current && sequence === testSequence.current) setResult(answer);
     } catch (e) {
-      if (sequence === testSequence.current) setError(message(e));
+      if (mountedRef.current && sequence === testSequence.current) setError(message(e));
     } finally {
-      setTesting(false);
+      testingRef.current = false;
+      if (mountedRef.current) setTesting(false);
     }
   };
   const save = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!ok || busy) return;
+    if (!ok || saveBusyRef.current || !mountedRef.current) return;
+    const epoch = dialogEpochRef.current;
+    saveBusyRef.current = true;
     setBusy(true);
     setError("");
     try {
       const body = { name: name.trim() || undefined, type, url: url.trim(), key: key.trim() || undefined, clear_key: clearKey || undefined };
       const r = saved ? await editUsageSource(saved.id, body) : await addUsageSource(body);
+      if (!mountedRef.current) return;
+      if (epoch !== dialogEpochRef.current) {
+        onRefresh();
+        return;
+      }
       toast(t("admin-pages-usage.saved", { name: r.source?.name ?? name }), "ok");
       onSaved();
     } catch (err) {
-      setError(message(err));
+      if (mountedRef.current && epoch === dialogEpochRef.current) setError(message(err));
     } finally {
-      setBusy(false);
+      if (epoch === dialogEpochRef.current) {
+        saveBusyRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   };
   const verdict = result ? testText(result, type) : null;
