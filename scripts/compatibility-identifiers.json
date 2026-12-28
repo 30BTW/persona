@@ -45,6 +45,8 @@
         "jarvis-update-",
         "jarvis.hub-data.master",
         "jarvis.phone.confirm",
+        "jarvis.token",
+        "jarvis.tokenId",
         "jarvis_settings",
         "split.jarvis"
       ],
