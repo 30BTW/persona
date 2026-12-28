@@ -2803,7 +2803,7 @@ internal fun AssistantDrawer(
             onOverview = onOverview, overviewCount = overviewCount, overviewDot = overviewDot,
             tasksSplit = tasksSplit, onHomeTerminal = onHomeTerminal,
         )
-        val hasVisiblePages = hasVisibleSidebarPages(sidebarPageEntries, navigation)
+        val display = visibleSidebarDisplay(sidebarPageEntries, navigation)
         val chatRows: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
             // Regular window: the field lives in full-window search; any stale query typed before unfolding remains clearable.
             if (!narrowDrawer && !arranging && merged == null && query.isNotBlank()) {
@@ -3116,14 +3116,14 @@ internal fun AssistantDrawer(
                 mainRow()
                 if (!narrowDrawer && merged == null) JDivider(Modifier.padding(vertical = Tokens.Space.s))
             }
-            if (merged != null && hasVisiblePages) item(key = "sidebar-pages") {
+            if (merged != null && display != null) item(key = "sidebar-pages") {
                 JSidebarSectionHeading(stringResource(R.string.assistant_sidebar_pages), open = !pagesFolded,
                     onToggle = { pagesFolded = !pagesFolded; foldStore.setPagesFolded(pagesFolded) })
             }
-            if (hasVisiblePages && (merged == null || !pagesFolded)) {
+            if (display != null && (merged == null || !pagesFolded)) {
                 sidebarPageSections(
-                    sidebarPageEntries, navigation.prefs, drawer, merged != null, morePagesExpanded,
-                    sidebarOmitted = navigation.sidebarOmitted, sidebarEnabled = navigation.sidebarEnabled,
+                    sidebarPageEntries, display.prefs, drawer, merged != null, morePagesExpanded,
+                    sidebarOmitted = display.omitted, sidebarEnabled = display.enabled,
                     narrowDrawer = narrowDrawer, onToggleMore = { morePagesExpanded = !morePagesExpanded },
                 )
             }

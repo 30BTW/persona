@@ -163,6 +163,18 @@ Back closes the drawer or overlay first, pops drill-downs, returns from a Person
 and returns from a directly opened Agent to the Agents list. Deep links, shortcuts, widgets and notifications use the
 existing route and session identities and their return paths. Assistant and Agents remain the two logical home destinations.
 
+### Sidebar compatibility on upgrade (#48458)
+
+For people using the Android drawer while a server upgrade is pending, a server that advertises only
+`navigation_sidebar_visibility_v1` still uses the original omission-based layout. Overview, Inbox, Tasks and
+Personal To-dos stay in the main list when available. The other existing destinations start under More.
+Explicit placement, groups, omissions and local visibility choices still apply. Published pages retain their opt-in.
+The drawer and organizer share the same display inputs. Inferred defaults never enter a page order or a write.
+
+A read-only connection uses the same display rules as a writable one. Disconnecting keeps the last confirmed
+mode for that session. On a v2 server the enabled list remains authoritative, including an empty list.
+Without a confirmed v1-only handshake, no legacy entries are added.
+
 ### Morning Overview and Agents Highlights (#47544)
 
 Overview serves people checking their day. Computers uses the live machine roster for online status and fresh samples

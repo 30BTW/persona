@@ -9,9 +9,35 @@ import org.junit.Test
 import persona.core.contracts.api.SIDEBAR_PAGES_MAX
 import persona.core.contracts.api.SidebarPageGroup
 import persona.core.contracts.api.SidebarPrefs
+import persona.core.contracts.api.SidebarNavigationState
 import persona.core.contracts.api.canonicalSidebarPageKey
 
 class SidebarPagesTest {
+    @Test fun v1LayoutRespectsOmissionsPlacementAndTheExistingOptInBoundary() {
+        val saved = SidebarPrefs(
+            order = listOf("messages", "inbox", "home", "kb", "machines"),
+            shown = listOf("messages"),
+            hidden = listOf("inbox"),
+            groups = listOf(SidebarPageGroup("u:read", "Reading")),
+            assign = mapOf("kb" to "u:read"),
+        )
+        val state = SidebarNavigationState(
+            prefs = saved, legacySidebar = true, sidebarOmitted = listOf("todos"), locallyHidden = listOf("routines"),
+        )
+        val display = state.sidebarDisplay()
+        val pages = listOf("home", "inbox", "tasks", "todos", "routines", "kb", "machines", "messages",
+            "published", "future", "p:sample/page")
+        val split = arrangeSidebarSections(pages, display.prefs, { it }, { null },
+            sidebarOmitted = display.omitted, sidebarEnabled = display.enabled)
+        assertEquals(listOf("messages", "home", "tasks"), split.sections.first { it.id == "" }.pages)
+        assertEquals(listOf("kb"), split.sections.first { it.id == "u:read" }.pages)
+        assertEquals(listOf("inbox", "machines", "p:sample/page"), split.more)
+        assertEquals(listOf("messages"), state.prefs.shown)
+        assertTrue(state.copy(legacySidebar = false).sidebarDisplay().enabled.isEmpty())
+        assertTrue("published" in state.copy(prefs = saved.withSidebarPageShown("published", true)).sidebarDisplay().enabled)
+    }
+
+
     private data class Page(
         val key: String,
         val group: SidebarPageGroup? = null,

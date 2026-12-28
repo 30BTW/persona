@@ -29,6 +29,7 @@ import persona.core.contracts.api.NavigationWire
 import persona.core.contracts.api.SidebarPageGroup
 import persona.core.contracts.api.SidebarPrefs
 import persona.core.contracts.api.SocketHello
+import persona.core.domain.navigation.sidebarDisplay
 import java.io.IOException
 
 class SidebarNavigationRepositoryTest {
@@ -88,6 +89,57 @@ class SidebarNavigationRepositoryTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test fun v1VisibilitySurvivesReconnectAndLocalHidesDoNotEraseSharedLayout() = withScope { scope ->
+        val cache = ListSnapshotStore(temporary.newFolder())
+        val prefs = SidebarPrefs(shown = listOf("messages"), hidden = listOf("inbox"))
+        val api = FakeNavigationApi(fetch = { NavigationFetchResult.Loaded(prefs, listOf("kb")) })
+        val v1 = Hello(features = listOf("navigation_sidebar_visibility_v1"))
+        val connection = FakeConnection().apply { currentHello.value = SocketHello(1, v1) }
+        val repo = SidebarNavigationRepository(api, connection, scope, cache)
+        val initial = withTimeout(5000) { repo.state.first { it.legacySidebar && it.syncStatus == NavigationSyncStatus.Synced } }
+        assertEquals(prefs, initial.prefs)
+        assertTrue(initial.sidebarEnabled.isEmpty())
+        assertTrue("home" in initial.sidebarDisplay().enabled)
+        assertTrue(repo.setEnabled("home", false))
+        assertFalse("home" in repo.state.value.sidebarDisplay().enabled)
+        connection.currentHello.value = null
+        val offline = withTimeout(5000) { repo.state.first { !it.canEditVisibility } }
+        assertTrue(offline.legacySidebar)
+        assertFalse("home" in offline.sidebarDisplay().enabled)
+        val reopened = FakeConnection().apply { currentHello.value = SocketHello(2, v1) }
+        val restarted = SidebarNavigationRepository(api, reopened, scope, cache)
+        val restored = withTimeout(5000) { restarted.state.first { it.legacySidebar && it.syncStatus == NavigationSyncStatus.Synced } }
+        assertFalse("home" in restored.sidebarDisplay().enabled)
+        assertTrue(restarted.setEnabled("home", true))
+        assertTrue("home" in restarted.state.value.sidebarDisplay().enabled)
+        assertTrue(restarted.setEnabled("inbox", false))
+        assertTrue(restarted.resetVisibility())
+        assertTrue("inbox" in restarted.state.value.sidebarDisplay().enabled)
+        assertEquals(prefs, restarted.state.value.prefs)
+        assertTrue(api.puts.isEmpty())
+        assertTrue(api.enabledPatches.isEmpty())
+    }
+
+    @Test fun v2OptInSurvivesReadOnlyHelloAndV1OnlyRemainsReadable() = withScope { scope ->
+        val v1 = Hello(features = listOf("navigation_sidebar_visibility_v1"), readOnly = true)
+        val v2 = v1.copy(features = v1.features + "navigation_sidebar_visibility_v2")
+        val connection = FakeConnection()
+        val api = FakeNavigationApi(fetch = { NavigationFetchResult.Loaded(SidebarPrefs.Empty) })
+        val repo = SidebarNavigationRepository(api, connection, scope)
+        assertTrue(repo.state.value.sidebarDisplay().enabled.isEmpty())
+        connection.currentHello.value = SocketHello(1, v1)
+        val old = withTimeout(5000) { repo.state.first { it.legacySidebar } }
+        assertTrue("home" in old.sidebarDisplay().enabled)
+        assertFalse(repo.setEnabled("home", false))
+        connection.currentHello.value = SocketHello(2, v2)
+        val next = withTimeout(5000) { repo.state.first { !it.legacySidebar } }
+        assertTrue(next.sidebarDisplay().enabled.isEmpty())
+        api.fetch = { NavigationFetchResult.Loaded(SidebarPrefs.Empty, emptyList(), listOf("kb")) }
+        repo.refresh()
+        assertEquals(listOf("kb"), repo.state.value.sidebarDisplay().enabled)
+        assertFalse(repo.setEnabled("home", true))
     }
 
     @Test fun maskOnlyFetchPushAndClearSurvivePageEditsResetAndRestart() = withScope { scope ->
