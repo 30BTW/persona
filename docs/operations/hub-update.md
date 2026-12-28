@@ -1309,11 +1309,21 @@ Download → Verify → Prepare → Wait for idle → Replace → Restart → Co
      Carry the socket passed by systemd along (`LISTEN_FDS`, `osproc.ExecKeepingListeners`; this step used to be missing, so the new process failed because the port was occupied);
      restart under the same process id, without relying on the service manager.
    - The local node is a child process of the hub and exits with it; the new hub starts it with the new binary. It runs as the `personad` beside the manager's program (or as that program when no `personad` of its build is there), and as `persona-node` only when one of the new build is beside it, which the update does not put there ([../server/server.md](../server/server.md) ("Programs")).
-7. **Confirm**: on startup the new hub sees `pending.json`; success requires all three conditions below (delete pending, write update history, broadcast "Updated to …"):
-   - HTTP is up;
-   - The database is connected;
-   - Every machine that was online before restart reconnects within 2 minutes (offline machines do not count).
+7. **Confirm an ordinary update.** Once HTTP is up, the database answers and any required built-in manager handover
+   has succeeded, the new Hub confirms immediately if all computers listed as online in `pending.json` are back.
+   Ignore removed computers. A warm start alone does not count as a reconnection.
+
+   If some are still away at **2 minutes**, the same health checks must pass and at least one computer from that
+   list must be connected for each connection type in the list. Use the manager's current report, or the configured
+   type until the first report. An empty type means SSH. A local connection proves only that local connections work.
+   A computer that was offline before the restart does not count.
+   - If every type works, the Hub logs which computers are still away and records a successful update.
+   - If a whole type is missing, even when it has just one computer, the Hub rolls back. The reason lists the
+     computers in those missing groups. The restored Hub marks the build and, for a development update, the commit
+     as bad. Database and built-in manager failures still trigger rollback independently.
+
    After confirmation cleanup, a local slot checks every 30 seconds for idle before [refreshing the replaced edge](hub-restart.md#blue-green-switching-the-hubs-edge-internalhubedge).
+   An offline computer can delay that refresh without holding up confirmation or node updates.
    An ordinary confirmation still deletes `pending.json` first and keeps no record of the work after it. This version already reads
    such a record (below), so that a later one can start writing it.
    This separate handoff never uses the earlier **Update Now** override. The replacement edge advertises its own controlled cutover protocol.
@@ -1352,7 +1362,12 @@ Download → Verify → Prepare → Wait for idle → Replace → Restart → Co
 9. **Update nodes along with it (only with `auto_update_nodes: true`)**:
    - After the hub confirms success, run `deploy.go` for each online machine with a different version (push binary, restart the persistent node, wait for it to reconnect), one at a time;
    - Keep the failure reason for machines that fail; it does not affect the hub. If an old node does not support the update protocol, ask for one local upgrade first;
-   - SSH / tailcat keep their original deploy path; Persona Link active / passive connections and nodes forwarded by member hubs update through existing RPC, with local rollback and reconnect confirmation. Offline Link machines store their target in Postgres and resume on their next connection; old targets stop when the hub version changes. See [node-update.md](node-update.md).
+   - SSH / tailcat keep their original deploy path. Active and passive Persona Link connections and nodes forwarded by
+     member hubs use the existing RPC flow with local rollback and reconnect confirmation. The manager can queue a
+     target for an offline Link computer in Postgres. Old targets stop when the Hub version changes.
+   - When a computer returns, the manager resumes a pending update and checks for a different build even if the
+     computer missed the initial fleet check. The usual package and automatic update rules still apply.
+     See [node-update.md](node-update.md).
 10. **History**: one record per update (automatic or manual): from/to versions, start and end times, result (updated / rolled back with reason / failed with reason), automatic or manual.
     Stored in Postgres (`hub_update_history` in settings, most recent 50 records kept).
 

@@ -185,7 +185,19 @@ When the hub shuts down it waits for the manager to exit (as it used to wait for
 The new hub first **takes** its own `hub.devices_warm` (what the stopping hub saw the managers report, if handed over within 2 minutes; the hub never reads the manager's settings) and shows the machines in hub.json accordingly; until the manager's first report, calls to these machines (subscription replay, sending messages…)
 wait for it (up to 30 s) instead of returning "offline" immediately. The new manager **takes** this record on startup, restores `NodeInfo` and session lists for the machines online at the time, shows them online as usual **for 30 s**, and reconnects the nodes in the meantime:
 clients that reconnect do not see the Mac go offline and come back. If a node has not connected after 30 s, it is shown offline the old way (sessions marked unknown) and broadcast.
-This warm start is display only: when the hub's self-update confirms "everything that was online has reconnected" before updating each node, it waits for the node to really connect. The manager's `connected` stays true during its warm start (`reachable()` answers true while scheduling waits for the reconnect, #5356), so the hub's confirmation also requires the report's `warm_until` to be zero; the manager clears it when the node connects or the grace ends, and the hub checks zero rather than comparing times because the field uses the manager's clock. The hub's own warm start counts offline until the manager reports, so it is waited for the same way.
+
+**Ordinary Hub updates** count a computer as reconnected only when its manager reports `connected` with a zero
+`warm_until`. During warm start, `reachable()` can return true while calls wait for the node (#5356). The manager
+clears `warm_until` when the node connects or the grace period ends. The Hub checks for zero because the timestamp
+uses the manager's clock. Until the first report, the Hub's own warm start provides no evidence of a connection.
+
+Once the database and any required built-in manager handover are ready, the Hub confirms as soon as all computers
+that were online before the update are back. It ignores removed computers. At two minutes, one live computer from
+that list per connection type is enough. For example, one Persona Link computer can be late if another is back.
+A local computer alone cannot establish that Persona Link works. The Hub logs the late computers on success.
+If an entire type is still offline or a required health check fails, the Hub rolls back. Controlled cutovers have
+their own confirmation rules.
+
 What the workspaces are called is used however old the record is: one that got another name at its computer meanwhile keeps its pins, mutes and to-do links ([protocol.md](../protocol/protocol.md) ("Renamed workspaces"), #41280). The record of a hub from before that says it in the session lists only.
 On the restart that upgrades to the split settings (#5457), the stopping hub has not written `hub.devices_warm` yet: for those seconds the hub shows the machines offline until the manager reports, while the manager's own warm start works as before.
 The 30 seconds end for every manager's machines alike: those no manager reported by then show offline (sessions unknown) even when another manager is back.
