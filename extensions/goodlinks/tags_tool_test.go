@@ -85,11 +85,11 @@ func TestTagsSummaryAggregatesAcrossBoundedPages(t *testing.T) {
 			tagTestLink("link-2", []string{"reading", "Reading"}, true, false, false),
 			tagTestLink("link-3", []string{"reading"}, false, false, false),
 		}, HasMore: true},
-		"50": {Data: []link{
+		"3": {Data: []link{
 			tagTestLink("link-4", []string{"later"}, false, true, true),
 			tagTestLink("link-5", []string{"later", "Reading"}, true, true, false),
 		}, HasMore: true},
-		"100": {Data: []link{tagTestLink("link-6", []string{"other"}, false, false, false)}, HasMore: false},
+		"5": {Data: []link{tagTestLink("link-6", []string{"other"}, false, false, false)}, HasMore: false},
 	}
 	f := newTagsServer(t, pages)
 	a := f.app()
@@ -114,7 +114,7 @@ func TestTagsSummaryAggregatesAcrossBoundedPages(t *testing.T) {
 	}
 	reqs := f.recorded()
 	if len(reqs) != 2 || !strings.Contains(reqs[0], "/api/v1/lists/all?") || !strings.Contains(reqs[0], "offset=0") || !strings.Contains(reqs[0], "limit=50") ||
-		!strings.Contains(reqs[1], "offset=50") {
+		!strings.Contains(reqs[1], "offset=3") {
 		t.Fatalf("requests = %v", reqs)
 	}
 	for _, req := range reqs {
@@ -187,9 +187,9 @@ func TestTagsLimitAndPaginationBounds(t *testing.T) {
 		links = append(links, tagTestLink(fmt.Sprintf("link-%02d", i), tags, false, i%2 == 0, false))
 	}
 	pages := map[string]linkPage{
-		"0":   {Data: links[:50], HasMore: true},
-		"50":  {Data: links[50:], HasMore: true},
-		"100": {Data: []link{}, HasMore: true},
+		"0":  {Data: links[:50], HasMore: true},
+		"50": {Data: links[50:], HasMore: true},
+		"60": {Data: []link{}, HasMore: true},
 	}
 	f := newTagsServer(t, pages)
 	a := f.app()
@@ -232,8 +232,8 @@ func TestTagsLimitAndPaginationBounds(t *testing.T) {
 
 	// Duplicate IDs across pages are counted once.
 	dupPages := map[string]linkPage{
-		"0":  {Data: []link{tagTestLink("dup", []string{"x"}, false, false, false)}, HasMore: true},
-		"50": {Data: []link{tagTestLink("dup", []string{"x"}, false, false, false), tagTestLink("new", []string{"x"}, false, false, false)}, HasMore: false},
+		"0": {Data: []link{tagTestLink("dup", []string{"x"}, false, false, false)}, HasMore: true},
+		"1": {Data: []link{tagTestLink("dup", []string{"x"}, false, false, false), tagTestLink("new", []string{"x"}, false, false, false)}, HasMore: false},
 	}
 	df := newTagsServer(t, dupPages)
 	out, err = df.app().callTool(t.Context(), "goodlinks_tags", json.RawMessage(`{"pages":5}`))
@@ -260,6 +260,7 @@ func TestTagsRejectsInvalidArguments(t *testing.T) {
 		"list empty string":      []byte(`{"list":""}`),
 		"tag wrong type":         []byte(`{"tag":true}`),
 		"tag null":               []byte(`{"tag":null}`),
+		"tag empty string":       []byte(`{"tag":""}`),
 		"tag too long":           []byte(`{"tag":"` + longTag + `"}`),
 		"tag only bidi":          []byte(`{"tag":"\u202e\u200e"}`),
 		"tag only control":       []byte(`{"tag":"\u0000\t"}`),
@@ -306,7 +307,6 @@ func TestTagsRejectsInvalidArguments(t *testing.T) {
 		`{"list":"all","pages":1,"limit":1}`,
 		`{"list":"unread","pages":5,"limit":50}`,
 		`{"list":"starred","tag":"` + strings.Repeat("t", maxTagRunes) + `"}`,
-		`{"tag":""}`,
 	} {
 		if _, err := a.callTool(t.Context(), "goodlinks_tags", json.RawMessage(raw)); err != nil {
 			t.Fatalf("rejected valid arguments %s: %v", raw, err)
@@ -408,7 +408,7 @@ func TestTagsToolListedAndRequiresConfiguration(t *testing.T) {
 	if got := props["limit"].(map[string]any); got["minimum"] != float64(1) || got["maximum"] != float64(maxTagLimit) {
 		t.Fatalf("limit schema = %+v", got)
 	}
-	if got := props["tag"].(map[string]any); got["maxLength"] != float64(maxTagRunes) {
+	if got := props["tag"].(map[string]any); got["minLength"] != float64(1) || got["maxLength"] != float64(maxTagRunes) {
 		t.Fatalf("tag schema = %+v", got)
 	}
 }
@@ -572,7 +572,7 @@ func TestTagsTagURLsAreSafeAndOutputStaysWithinByteLimit(t *testing.T) {
 func TestTagsScanPageOffsetsAreBounded(t *testing.T) {
 	pages := map[string]linkPage{}
 	for i := range maxTagScanPages {
-		pages[strconv.Itoa(i*50)] = linkPage{
+		pages[strconv.Itoa(i)] = linkPage{
 			Data:    []link{tagTestLink(fmt.Sprintf("link-%d", i), []string{"x"}, false, false, false)},
 			HasMore: true,
 		}
@@ -586,9 +586,49 @@ func TestTagsScanPageOffsetsAreBounded(t *testing.T) {
 		t.Fatalf("pages=5 issued %d requests: %v", len(reqs), reqs)
 	}
 	for i, req := range reqs {
-		want := fmt.Sprintf("offset=%d", i*50)
+		want := fmt.Sprintf("offset=%d", i)
 		if !strings.Contains(req, want) {
 			t.Fatalf("request %d = %s, want %s", i, req, want)
+		}
+	}
+}
+
+func TestTagsSparsePagesAdvanceOffsetByReturnedCount(t *testing.T) {
+	pages := map[string]linkPage{
+		"0": {Data: []link{
+			tagTestLink("sparse-1", []string{"reading"}, false, false, false),
+			tagTestLink("sparse-2", []string{"reading"}, false, false, false),
+		}, HasMore: true},
+		"2": {Data: []link{
+			tagTestLink("sparse-3", []string{"reading"}, false, false, false),
+			tagTestLink("sparse-4", []string{"reading"}, false, false, false),
+		}, HasMore: true},
+		"4": {Data: []link{
+			tagTestLink("sparse-5", []string{"reading"}, false, false, false),
+			tagTestLink("sparse-6", []string{"reading"}, false, false, false),
+		}, HasMore: true},
+	}
+	f := newTagsServer(t, pages)
+	out, err := f.app().callTool(t.Context(), "goodlinks_tags", json.RawMessage(`{"pages":3,"tag":"reading","limit":50}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqs := f.recorded()
+	if len(reqs) != 3 {
+		t.Fatalf("sparse pages issued %d requests: %v", len(reqs), reqs)
+	}
+	for i, req := range reqs {
+		want := fmt.Sprintf("offset=%d", i*2)
+		if !strings.Contains(req, want) {
+			t.Fatalf("request %d = %s, want %s", i, req, want)
+		}
+	}
+	if !strings.Contains(out, "articles scanned: 6") || !strings.Contains(out, "matched: 6") || !strings.Contains(out, "more pages: yes") {
+		t.Fatalf("sparse header:\n%s", out)
+	}
+	for i := 1; i <= 6; i++ {
+		if !strings.Contains(out, fmt.Sprintf("- Link sparse-%d: ", i)) {
+			t.Fatalf("sparse page skipped link %d:\n%s", i, out)
 		}
 	}
 }

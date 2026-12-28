@@ -88,6 +88,9 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		return &wire.ActionResult{View: v}, err
 	}
 	if strings.HasPrefix(r.Action, detailIndexPrefix) && r.Action != "detail-idx:" {
+		if st.Mode != "" {
+			return nil, errors.New("detail is only available in the list view")
+		}
 		id, err := a.resolveIndexedRow(ctx, st, strings.TrimPrefix(r.Action, detailIndexPrefix))
 		if err != nil {
 			return nil, err
@@ -98,6 +101,9 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		return &wire.ActionResult{View: v}, err
 	}
 	if strings.HasPrefix(r.Action, detailActionPrefix) && r.Action != "detail" {
+		if st.Mode != "" {
+			return nil, errors.New("detail is only available in the list view")
+		}
 		// Apps before UI version 4 drop Action.Values, so list rows carry the
 		// link id in the action id.
 		id := strings.TrimPrefix(r.Action, detailActionPrefix)
@@ -284,11 +290,19 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if err != nil {
 			return nil, err
 		}
-		if !hasMarkdownHighlights(highlights.Data) {
+		hs := highlights.Data
+		morePages := false
+		if st.ShowMarkdown && highlights.HasMore && len(hs) > 0 {
+			hs, morePages, err = a.collectHighlightPages(ctx, c, st.LinkID, item, hs, t)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if !hasMarkdownHighlights(hs) {
 			st.ShowMarkdown = false
 		}
 		st.DraftID = randomID()
-		return detailView(r, st, item, text, highlights.Data), nil
+		return detailViewWithMore(r, st, item, text, hs, morePages), nil
 	}
 	if st.Mode != "" {
 		return nil, errors.New("invalid reading view")
@@ -443,6 +457,9 @@ const (
 	// maxViewPages bounds how many 50-row pages a saved state may request.
 	maxViewPages   = 10
 	maxStateOffset = (maxViewPages - 1) * 50
+	// maxHighlightPages bounds how many 50-highlight pages an open Markdown
+	// export may read.
+	maxHighlightPages = 5
 	// maxQuickTags bounds the popular tag controls on the list page so the
 	// view stays well inside the 300-component limit.
 	maxQuickTags = 4
@@ -532,6 +549,10 @@ func (a *app) collectLinks(ctx context.Context, c *client, view, query string, o
 }
 
 func detailView(r *ext.UIRequest, st pageState, item link, text string, highlights []highlight) *wire.View {
+	return detailViewWithMore(r, st, item, text, highlights, false)
+}
+
+func detailViewWithMore(r *ext.UIRequest, st pageState, item link, text string, highlights []highlight, morePages bool) *wire.View {
 	t := textsFor(r.Locale)
 	title := clipText(strings.TrimSpace(item.Title), 1800)
 	if title == "" {
@@ -540,7 +561,7 @@ func detailView(r *ext.UIRequest, st pageState, item link, text string, highligh
 	if title == "" {
 		title = t.reading
 	}
-	md := buildMarkdownExport(item, highlights, t)
+	md := buildMarkdownExportWithMore(item, highlights, t, morePages)
 	items := []wire.Component{{Type: wire.ComponentText, Text: clipText(item.Author+" · "+strings.Join(item.Tags, ", "), 1800)}}
 	if link := safeArticleURL(item.URL); link != "" {
 		items = append(items, wire.Component{Type: wire.ComponentLink, Title: t.open, URL: link})
@@ -558,7 +579,7 @@ func detailView(r *ext.UIRequest, st pageState, item link, text string, highligh
 		starID = starActionPrefix + strconv.FormatBool(starred)
 	}
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: starTitle, Action: &wire.Action{ID: starID, Values: map[string]string{"starred": strconv.FormatBool(starred)}, Confirm: clipText(starTitle+"\n"+title, 1800)}})
-	if md.Total > 0 {
+	if md.available() {
 		mdTitle := t.showMarkdown
 		if st.ShowMarkdown {
 			mdTitle = t.hideMarkdown
@@ -568,9 +589,12 @@ func detailView(r *ext.UIRequest, st pageState, item link, text string, highligh
 	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
 	v := &wire.View{Title: title, State: encodeState(st), Sections: []wire.Section{{Title: t.reading, Items: items}}}
 	used := len(items)
-	if st.ShowMarkdown && md.Total > 0 {
+	if st.ShowMarkdown && md.available() {
 		mdItems := []wire.Component{markdownComponent(r, md.Text)}
-		if md.Truncated {
+		switch {
+		case md.More:
+			mdItems = append(mdItems, wire.Component{Type: wire.ComponentText, Style: wire.TextStyleSecondary, Text: clipText(fmt.Sprintf(t.markdownMore, md.Shown), 1800)})
+		case md.Truncated:
 			mdItems = append(mdItems, wire.Component{Type: wire.ComponentText, Style: wire.TextStyleSecondary, Text: clipText(fmt.Sprintf(t.markdownTruncated, md.Shown, md.Total), 1800)})
 		}
 		v.Sections = append(v.Sections, wire.Section{Title: t.markdownTitle, Items: mdItems})
@@ -633,11 +657,20 @@ func markdownComponent(r *ext.UIRequest, text string) wire.Component {
 }
 
 type markdownExport struct {
-	Text      string
-	Shown     int
+	Text  string
+	Shown int
+	// Loaded is the number of usable highlights loaded from the fetched pages.
+	Loaded int
+	// Total is the exact usable total when all pages are loaded, and 0 when
+	// More is true because unloaded pages make the exact total unknown.
 	Total     int
 	Truncated bool
+	// More reports that highlight pages remain unloaded; the export is
+	// truncated and the notice must not claim an exact total.
+	More bool
 }
+
+func (m markdownExport) available() bool { return m.Loaded > 0 }
 
 // hasMarkdownHighlights reports whether any highlight has visible content
 // after cleaning, matching the blocks buildMarkdownExport can include.
@@ -650,11 +683,70 @@ func hasMarkdownHighlights(highlights []highlight) bool {
 	return false
 }
 
+// collectHighlightPages loads up to maxHighlightPages total pages of
+// highlights for an open Markdown export, advancing the offset by the number
+// of items actually returned and deduplicating IDs across pages. It stops
+// before fetching another page once the loaded export is full or cannot fit
+// even the smallest whole highlight, on an empty page, or when the server
+// reports no more pages, and returns whether unloaded pages still remain.
+func (a *app) collectHighlightPages(ctx context.Context, c *client, linkID string, item link, first []highlight, t *texts) ([]highlight, bool, error) {
+	out := make([]highlight, 0, len(first)+tagScanPageSize)
+	seen := map[string]bool{}
+	add := func(items []highlight) {
+		for _, h := range items {
+			if h.ID != "" {
+				if seen[h.ID] {
+					continue
+				}
+				seen[h.ID] = true
+			}
+			out = append(out, h)
+		}
+	}
+	add(first)
+	pages := 1
+	offset := len(first)
+	more := true
+	for more && pages < maxHighlightPages {
+		md := buildMarkdownExportWithMore(item, out, t, false)
+		if md.Truncated || !markdownRoomForNext(md) {
+			return out, true, nil
+		}
+		batch, err := c.highlights(ctx, linkID, offset)
+		a.record(c, err)
+		if err != nil {
+			return nil, false, err
+		}
+		if len(batch.Data) == 0 {
+			more = false
+			break
+		}
+		pages++
+		add(batch.Data)
+		offset += len(batch.Data)
+		more = batch.HasMore
+	}
+	return out, more, nil
+}
+
+// markdownRoomForNext reports whether the export still has room for the
+// smallest non-empty highlight block after the loaded content.
+func markdownRoomForNext(md markdownExport) bool {
+	const minimalBlock = "> x\n\n"
+	usedBytes := len(md.Text) + 2
+	usedRunes := utf8.RuneCountInString(md.Text) + 2
+	return usedBytes+len(minimalBlock) <= maxMarkdownBytes && usedRunes+utf8.RuneCountInString(minimalBlock) <= maxMarkdownRunes
+}
+
 // buildMarkdownExport renders the article title, a safe https link and each
 // whole highlight as a blockquote with its optional note. Control characters
 // and BiDi overrides are removed, and blocks are added only when the whole
 // block fits within maxMarkdownBytes and maxMarkdownRunes.
 func buildMarkdownExport(item link, highlights []highlight, t *texts) markdownExport {
+	return buildMarkdownExportWithMore(item, highlights, t, false)
+}
+
+func buildMarkdownExportWithMore(item link, highlights []highlight, t *texts, morePages bool) markdownExport {
 	title := strings.TrimSpace(cleanInlineText(item.Title))
 	if title == "" {
 		title = strings.TrimSpace(cleanInlineText(item.ID))
@@ -688,7 +780,14 @@ func buildMarkdownExport(item link, highlights []highlight, t *texts) markdownEx
 		out += block
 		shown++
 	}
-	return markdownExport{Text: strings.TrimRight(out, "\n"), Shown: shown, Total: len(blocks), Truncated: shown < len(blocks)}
+	loaded := len(blocks)
+	md := markdownExport{Text: strings.TrimRight(out, "\n"), Shown: shown, Loaded: loaded, Total: loaded, Truncated: shown < loaded}
+	if morePages {
+		md.More = true
+		md.Total = 0
+		md.Truncated = true
+	}
+	return md
 }
 
 // highlightBlock formats one whole highlight as a Markdown blockquote followed

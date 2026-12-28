@@ -26,6 +26,7 @@ func TestLocalesCompleteAndJapaneseSpacing(t *testing.T) {
 		"listTruncated":     {"%d": 1},
 		"activeTag":         {"%s": 1, "%d": 1},
 		"markdownTruncated": {"%d": 2},
+		"markdownMore":      {"%d": 1},
 	}
 	spacedJa := regexp.MustCompile(`[\p{Hiragana}\p{Katakana}\p{Han}][ \t]+[A-Za-z0-9%]|[A-Za-z0-9%][ \t]+[\p{Hiragana}\p{Katakana}\p{Han}]`)
 	for _, sample := range []string{"最初の %d件", "%d 件のリンク", "GoodLinks リーディング", "API トークン"} {

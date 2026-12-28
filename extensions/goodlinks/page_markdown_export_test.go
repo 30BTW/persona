@@ -1,9 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -404,6 +408,272 @@ func TestDetailControlOnlyHighlightsResetMarkdownState(t *testing.T) {
 	}
 	if findComponent(v, func(c wire.Component) bool { return c.Action != nil && c.Action.ID == "markdown" }) != nil || markdownSection(v) != nil {
 		t.Fatalf("control-only highlights exposed markdown export: %+v", v.Sections)
+	}
+}
+
+func highlightRequests(f *taggedGoodLinks) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, p := range f.paths {
+		if strings.HasPrefix(p, "/api/v1/highlights") {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func resetPaths(f *taggedGoodLinks) {
+	f.mu.Lock()
+	f.paths = nil
+	f.mu.Unlock()
+}
+
+func makeHighlights(n int, content func(i int) string) []highlight {
+	out := make([]highlight, n)
+	for i := range out {
+		out[i] = highlight{ID: fmt.Sprintf("h%03d", i), Content: content(i)}
+	}
+	return out
+}
+
+func TestDetailMarkdownExportLoadsMoreHighlightPagesWhenOpen(t *testing.T) {
+	f := newTaggedGoodLinks(t, sampleTaggedLinks())
+	f.highlights["link-1"] = makeHighlights(70, func(i int) string { return fmt.Sprintf("short-%02d", i) })
+	v, err := f.app().page(t.Context(), uiRequest("en", 6), pageState{Mode: "detail", LinkID: "link-1", DraftID: "draft-1", ShowMarkdown: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	text, comp := markdownExportText(v)
+	if comp == nil || comp.Type != wire.ComponentCode {
+		t.Fatalf("markdown component = %+v", comp)
+	}
+	if got := strings.Count(text, "> short-"); got != 70 {
+		t.Fatalf("export contains %d highlights, want 70 across both pages:\n%s", got, text)
+	}
+	if !strings.Contains(text, "> short-00") || !strings.Contains(text, "> short-69") {
+		t.Fatalf("export missed first or second page highlight:\n%s", text)
+	}
+	if findComponent(v, func(c wire.Component) bool { return c.Type == wire.ComponentText && strings.Contains(c.Text, "2000") }) != nil {
+		t.Fatalf("complete export showed a truncation notice: %+v", v.Sections)
+	}
+	reqs := highlightRequests(f)
+	if len(reqs) != 2 || !strings.Contains(reqs[0], "offset=0") || !strings.Contains(reqs[1], "offset=50") {
+		t.Fatalf("highlight requests = %v", reqs)
+	}
+
+	// A closed export only reads the first page.
+	resetPaths(f)
+	v, err = f.app().page(t.Context(), uiRequest("en", 6), pageState{Mode: "detail", LinkID: "link-1", DraftID: "draft-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if markdownSection(v) != nil {
+		t.Fatal("closed export rendered markdown section")
+	}
+	if reqs := highlightRequests(f); len(reqs) != 1 || !strings.Contains(reqs[0], "offset=0") {
+		t.Fatalf("closed export requests = %v", reqs)
+	}
+
+	// Sparse pages advance the offset by the returned count, not by 50.
+	sf := newTaggedGoodLinks(t, sampleTaggedLinks())
+	sf.highlightPageSize = 30
+	sf.highlights["link-1"] = makeHighlights(60, func(i int) string { return fmt.Sprintf("sparse-%02d", i) })
+	sv, err := sf.app().page(t.Context(), uiRequest("en", 6), pageState{Mode: "detail", LinkID: "link-1", DraftID: "draft-1", ShowMarkdown: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(sv); err != nil {
+		t.Fatal(err)
+	}
+	stext, _ := markdownExportText(sv)
+	if got := strings.Count(stext, "> sparse-"); got != 60 || !strings.Contains(stext, "> sparse-59") {
+		t.Fatalf("sparse export contains %d highlights:\n%s", got, stext)
+	}
+	sreqs := highlightRequests(sf)
+	if len(sreqs) != 2 || !strings.Contains(sreqs[0], "offset=0") || !strings.Contains(sreqs[1], "offset=30") {
+		t.Fatalf("sparse highlight requests = %v", sreqs)
+	}
+}
+
+func TestDetailMarkdownExportStopsWhenFullWithHonestNotice(t *testing.T) {
+	item := sampleTaggedLinks()[0]
+	long := strings.Repeat("A", 80)
+
+	// First page already fills the export: no second page is requested.
+	f := newTaggedGoodLinks(t, sampleTaggedLinks())
+	f.highlights["link-1"] = makeHighlights(120, func(int) string { return long })
+	for _, locale := range []string{"en", "zh-Hans", "ja"} {
+		resetPaths(f)
+		v, err := f.app().page(t.Context(), uiRequest(locale, 6), pageState{Mode: "detail", LinkID: "link-1", DraftID: "draft-1", ShowMarkdown: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := wire.CheckView(v); err != nil {
+			t.Fatalf("%s: %v", locale, err)
+		}
+		if reqs := highlightRequests(f); len(reqs) != 1 || !strings.Contains(reqs[0], "offset=0") {
+			t.Fatalf("%s: full first page made extra requests: %v", locale, reqs)
+		}
+		md := buildMarkdownExportWithMore(item, f.highlights["link-1"][:50], textsFor(locale), true)
+		if !md.More || !md.Truncated || md.Total != 0 || md.Loaded == 0 {
+			t.Fatalf("%s: md = %+v", locale, md)
+		}
+		notice := findComponent(v, func(c wire.Component) bool { return c.Type == wire.ComponentText && strings.Contains(c.Text, "2000") })
+		want := fmt.Sprintf(textsFor(locale).markdownMore, md.Shown)
+		if notice == nil || notice.Text != want {
+			t.Fatalf("%s: notice = %+v, want %q", locale, notice, want)
+		}
+		if strings.Contains(notice.Text, "of 50") || strings.Contains(notice.Text, "/50") {
+			t.Fatalf("%s: honest notice claimed an exact total: %q", locale, notice.Text)
+		}
+	}
+
+	// Capacity fills on page two while page three remains: stop after page two.
+	f2 := newTaggedGoodLinks(t, sampleTaggedLinks())
+	hs := makeHighlights(150, func(i int) string {
+		switch {
+		case i < 50:
+			return fmt.Sprintf("s%02d", i)
+		case i < 100:
+			return long
+		default:
+			return fmt.Sprintf("t%02d", i)
+		}
+	})
+	f2.highlights["link-1"] = hs
+	v, err := f2.app().page(t.Context(), uiRequest("en", 6), pageState{Mode: "detail", LinkID: "link-1", DraftID: "draft-1", ShowMarkdown: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	if reqs := highlightRequests(f2); len(reqs) != 2 || !strings.Contains(reqs[0], "offset=0") || !strings.Contains(reqs[1], "offset=50") {
+		t.Fatalf("page two fill requests = %v", reqs)
+	}
+	md := buildMarkdownExportWithMore(item, hs[:100], textsFor("en"), true)
+	notice := findComponent(v, func(c wire.Component) bool { return c.Type == wire.ComponentText && strings.Contains(c.Text, "2000") })
+	if notice == nil || notice.Text != fmt.Sprintf(textsFor("en").markdownMore, md.Shown) {
+		t.Fatalf("page two notice = %+v, want %q", notice, fmt.Sprintf(textsFor("en").markdownMore, md.Shown))
+	}
+}
+
+func TestDetailMarkdownExportCapsAtFiveHighlightPagesWithHonestNotice(t *testing.T) {
+	f := newTaggedGoodLinks(t, sampleTaggedLinks())
+	f.highlights["link-1"] = makeHighlights(300, func(int) string { return "x" })
+	v, err := f.app().page(t.Context(), uiRequest("en", 6), pageState{Mode: "detail", LinkID: "link-1", DraftID: "draft-1", ShowMarkdown: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	reqs := highlightRequests(f)
+	if len(reqs) != maxHighlightPages {
+		t.Fatalf("requests = %d want %d: %v", len(reqs), maxHighlightPages, reqs)
+	}
+	for i, req := range reqs {
+		if !strings.Contains(req, fmt.Sprintf("offset=%d", i*50)) {
+			t.Fatalf("request %d = %s", i, req)
+		}
+	}
+	text, _ := markdownExportText(v)
+	if got := strings.Count(text, "> x"); got != 250 {
+		t.Fatalf("export contains %d highlights, want 250 from five pages", got)
+	}
+	notice := findComponent(v, func(c wire.Component) bool { return c.Type == wire.ComponentText && strings.Contains(c.Text, "2000") })
+	want := fmt.Sprintf(textsFor("en").markdownMore, 250)
+	if notice == nil || notice.Text != want {
+		t.Fatalf("notice = %+v, want %q", notice, want)
+	}
+	if strings.Contains(notice.Text, " of ") || strings.Contains(notice.Text, "/250") {
+		t.Fatalf("notice claimed an exact total: %q", notice.Text)
+	}
+}
+
+func TestDetailMarkdownExportDeduplicatesHighlightPages(t *testing.T) {
+	page1 := makeHighlights(50, func(int) string { return "x" })
+	page2 := make([]highlight, 0, 50)
+	for i := 40; i < 50; i++ {
+		page2 = append(page2, highlight{ID: fmt.Sprintf("h%03d", i), Content: "x"})
+	}
+	for i := 50; i < 90; i++ {
+		page2 = append(page2, highlight{ID: fmt.Sprintf("h%03d", i), Content: "x"})
+	}
+	f := newTaggedGoodLinks(t, sampleTaggedLinks())
+	f.highlights["link-1"] = append(page1, page2...)
+	v, err := f.app().page(t.Context(), uiRequest("en", 6), pageState{Mode: "detail", LinkID: "link-1", DraftID: "draft-1", ShowMarkdown: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	text, _ := markdownExportText(v)
+	if got := strings.Count(text, "> x"); got != 90 {
+		t.Fatalf("export contains %d unique highlights, want 90", got)
+	}
+	if reqs := highlightRequests(f); len(reqs) != 2 || !strings.Contains(reqs[1], "offset=50") {
+		t.Fatalf("dedup requests = %v", reqs)
+	}
+	if findComponent(v, func(c wire.Component) bool { return c.Type == wire.ComponentText && strings.Contains(c.Text, "2000") }) != nil {
+		t.Fatalf("deduped complete export showed a notice: %+v", v.Sections)
+	}
+}
+
+func TestDetailHighlightPaginationIgnoresStaleClientAfterReinit(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/links/link-1":
+			_ = json.NewEncoder(w).Encode(sampleTaggedLinks()[0])
+		case "/api/v1/links/link-1/content":
+			fmt.Fprint(w, "body")
+		case "/api/v1/highlights":
+			if r.URL.Query().Get("offset") == "0" {
+				_ = json.NewEncoder(w).Encode(highlightPage{Data: makeHighlights(50, func(int) string { return "x" }), HasMore: true})
+				return
+			}
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-release
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	a := &app{client: newClient(srv.URL, testToken), receipts: newWriteStore("")}
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.page(t.Context(), uiRequest("en", 6), pageState{Mode: "detail", LinkID: "link-1", DraftID: "draft-1", ShowMarkdown: true})
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("second highlights page was not requested")
+	}
+	a.install(newClient("http://127.0.0.1:1", "new-token"), nil, nil)
+	close(release)
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected the stale client error")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("page did not finish")
+	}
+	if st := a.status(); st["state"] != "ok" || st["error"] != nil {
+		t.Fatalf("stale pagination error polluted the new client status: %v", st)
 	}
 }
 

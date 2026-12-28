@@ -212,14 +212,17 @@ func linkIsRead(item link) bool {
 	return item.ReadAt != nil && *item.ReadAt != ""
 }
 
-// scanTagLinks reads up to pages pages of 50 links from list, deduplicating
-// link IDs across pages. It stops on the first empty page even when the server
-// reports more, and records whether the last scanned page reported more pages.
+// scanTagLinks reads up to pages pages of at most 50 links from list,
+// deduplicating link IDs across pages. The next offset advances by the number
+// of items actually returned, so a sparse page does not skip links. It stops
+// on the first empty page even when the server reports more, and records
+// whether the last scanned page reported more pages.
 func scanTagLinks(ctx context.Context, c *client, list string, pages int) (tagScan, error) {
 	out := tagScan{List: list}
 	seen := map[string]bool{}
+	offset := 0
 	for page := 0; page < pages; page++ {
-		batch, err := c.listLinks(ctx, list, page*tagScanPageSize, tagScanPageSize)
+		batch, err := c.listLinks(ctx, list, offset, tagScanPageSize)
 		if err != nil {
 			return tagScan{}, err
 		}
@@ -235,6 +238,7 @@ func scanTagLinks(ctx context.Context, c *client, list string, pages int) (tagSc
 			seen[item.ID] = true
 			out.Links = append(out.Links, item)
 		}
+		offset += len(batch.Data)
 		out.HasMore = batch.HasMore
 		if !batch.HasMore {
 			break

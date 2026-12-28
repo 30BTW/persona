@@ -15,11 +15,12 @@ import (
 )
 
 type taggedGoodLinks struct {
-	srv        *httptest.Server
-	mu         sync.Mutex
-	paths      []string
-	links      []link
-	highlights map[string][]highlight
+	srv               *httptest.Server
+	mu                sync.Mutex
+	paths             []string
+	links             []link
+	highlights        map[string][]highlight
+	highlightPageSize int
 }
 
 func newTaggedGoodLinks(t *testing.T, links []link) *taggedGoodLinks {
@@ -58,10 +59,23 @@ func newTaggedGoodLinks(t *testing.T, links []link) *taggedGoodLinks {
 			w.WriteHeader(http.StatusNotFound)
 		case r.URL.Path == "/api/v1/highlights":
 			id := r.URL.Query().Get("linkID")
+			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			if limit <= 0 {
+				limit = 50
+			}
 			f.mu.Lock()
-			hs := f.highlights[id]
+			hs := append([]highlight(nil), f.highlights[id]...)
+			if f.highlightPageSize > 0 {
+				limit = f.highlightPageSize
+			}
 			f.mu.Unlock()
-			_ = json.NewEncoder(w).Encode(highlightPage{Data: hs})
+			if offset >= len(hs) {
+				_ = json.NewEncoder(w).Encode(highlightPage{})
+				return
+			}
+			end := min(offset+limit, len(hs))
+			_ = json.NewEncoder(w).Encode(highlightPage{Data: hs[offset:end], HasMore: end < len(hs)})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -610,6 +624,29 @@ func TestListDetailAndStarButtonsWorkWithoutActionValuesBelowUIVersion4(t *testi
 	})
 	if star6 == nil || star6.Action.ID != "star" {
 		t.Fatalf("v6 star button = %+v", star6)
+	}
+}
+
+func TestListDetailPrefixActionsRejectDetailMode(t *testing.T) {
+	f := newTaggedGoodLinks(t, sampleTaggedLinks())
+	a := f.app()
+	r := uiRequest("en", 1)
+	detailState := pageState{Mode: "detail", LinkID: "link-1", DraftID: "draft-1", View: "unread"}
+	for _, action := range []string{
+		detailActionPrefix + "link-2",
+		detailIndexPrefix + "1:" + shortIDHash("link-2"),
+	} {
+		req := withAction(r, action, detailState)
+		if _, err := a.action(t.Context(), req); err == nil {
+			t.Fatalf("prefix action %q accepted in detail mode", action)
+		}
+	}
+	// The plain detail action keeps switching links from detail mode.
+	plain := withAction(r, "detail", detailState)
+	plain.Values = map[string]string{"id": "link-2"}
+	res, err := a.action(t.Context(), plain)
+	if err != nil || decodeActionState(t, res.View).LinkID != "link-2" {
+		t.Fatalf("plain detail action: %v", err)
 	}
 }
 

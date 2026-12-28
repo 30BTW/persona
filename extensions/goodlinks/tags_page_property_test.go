@@ -204,8 +204,11 @@ func TestTagsToolPropertyBoundedAndDeterministic(t *testing.T) {
 		pagesScanned := 0
 		hasMore := false
 		rawItems := 0
+		var offsets []int
+		offset := 0
 		for page := 0; page < pagesReq; page++ {
-			batch := pages[strconv.Itoa(page*50)]
+			offsets = append(offsets, offset)
+			batch := pages[strconv.Itoa(offset)]
 			pagesScanned++
 			if len(batch.Data) == 0 {
 				hasMore = false
@@ -219,6 +222,7 @@ func TestTagsToolPropertyBoundedAndDeterministic(t *testing.T) {
 				seenIDs[item.ID] = true
 				scanned = append(scanned, item)
 			}
+			offset += len(batch.Data)
 			hasMore = batch.HasMore
 			if !hasMore {
 				break
@@ -250,7 +254,7 @@ func TestTagsToolPropertyBoundedAndDeterministic(t *testing.T) {
 			t.Fatalf("seed %d: requests = %d want %d: %v", seed, len(reqs), 2*pagesScanned, reqs)
 		}
 		for i, req := range reqs {
-			wantOffset := fmt.Sprintf("offset=%d", (i%pagesScanned)*50)
+			wantOffset := fmt.Sprintf("offset=%d", offsets[i%pagesScanned])
 			if !strings.HasPrefix(req, "/api/v1/lists/"+list+"?") || !strings.Contains(req, "limit=50") || !strings.Contains(req, wantOffset) {
 				t.Fatalf("seed %d: unexpected request %s", seed, req)
 			}
