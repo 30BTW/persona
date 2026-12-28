@@ -111,10 +111,14 @@ func (p *proposal[P]) groups() []assistantwire.ConversationGroup { return Groups
 
 func (e Editor[P]) target(ctx context.Context, p *proposal[P], machine, id string) (string, error) {
 	machine, rev, err := e.host.TagTarget(ctx, p.store, &p.profile, machine, id)
-	if err == nil {
-		p.expected[db.ConversationDeletionsKey] = rev
+	if err != nil {
+		return "", err
 	}
-	return machine, err
+	if prev, ok := p.expected[db.ConversationDeletionsKey]; ok && prev != rev {
+		return "", e.book.refuseStale()
+	}
+	p.expected[db.ConversationDeletionsKey] = rev
+	return machine, nil
 }
 
 // The profile lock always precedes the book lock. After the CAS both caches are installed before either lock is
