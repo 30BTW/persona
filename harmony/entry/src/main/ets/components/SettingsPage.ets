@@ -359,7 +359,9 @@ export struct SettingsPage {
       this.management.loading = false;
       return;
     }
-    await this.management.load(this.basePage(), owner, page==='model_purpose' ? target.id : ''); if (!current()) return;
+    await this.management.load(this.basePage(), owner, page === 'model_purpose' ? target.id : '',
+      page === 'schedules' && this.scheduleEditOpen);
+    if (!current()) return;
     if (this.showsApprovalPlainExplain()) {
       void this.loadApprovalPlainExplain(owner);
     }
@@ -903,13 +905,19 @@ export struct SettingsPage {
     });
   }
   private confirmScheduleSave(): void {
-    const scope = this.model.scope(), owner = this.model.profile.manager, id = this.management.scheduleDraft.id;
-    const target = JSON.stringify([scope, owner, id]);
-    this.getUIContext().showAlertDialog({ title: tr('confirm'), message: this.management.scheduleDraft.title,
+    const scope = this.model.scope(), owner = this.model.profile.manager, draft = this.management.scheduleDraft;
+    const target = draft.contentKey(), generation = this.model.connectionGeneration();
+    const review = this.management.scheduleReviewKey(), conflict = draft.conflicts.length > 0;
+    const message = conflict ? tr('schedule_edit_conflict') + '\n' + tr('current_value') + '\n' +
+      this.management.scheduleConflictPreview(tr) : draft.title;
+    this.getUIContext().showAlertDialog({ title: tr('confirm'), message,
       primaryButton: { value: tr('cancel'), action: () => {} },
-      secondaryButton: { value: tr('save'), action: () => {
-        if (this.model.scope() !== scope || this.model.profile.manager !== owner || JSON.stringify([this.model.scope(), this.model.profile.manager, this.management.scheduleDraft.id]) !== target) return;
-        this.management.saveSchedule(this.model).then((ok: boolean) => { if (ok) this.scheduleEditOpen = false; });
+      secondaryButton: { value: tr(conflict ? 'schedule_edit_replace' : 'save'), action: () => {
+        if (this.model.scope() !== scope || this.model.profile.manager !== owner ||
+          this.model.connectionGeneration() !== generation || this.management.scheduleDraft !== draft || draft.contentKey() !== target) return;
+        this.management.saveSchedule(this.model, review).then((ok: boolean) => {
+          if (ok && !this.management.hasScheduleDraft()) this.scheduleEditOpen = false;
+        });
       } } });
   }
   private confirmScheduleDelete(row: ManagementRow): void {

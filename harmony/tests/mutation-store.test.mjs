@@ -4,13 +4,14 @@ import {registerHooks, stripTypeScriptTypes} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
+import {commitSchedule} from './support/schedule-task-wire.mjs';
 
 globalThis.__personaMutationTestUUID = randomUUID;
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier==='@kit.ArkData' || specifier==='@kit.AbilityKit') return {url:'persona-test:'+specifier,shortCircuit:true};
     if (specifier.endsWith('/core/StorageOwnership') || specifier === '../core/ChatDiagnostics' || specifier === '../core/OutboundSenders' || specifier === '../core/DriverDescriptor' || specifier === '../core/SurfaceStream' || specifier === '../core/DecisionEvidenceState' || specifier === '../core/FeedCacheSync' || specifier === '../core/ViewExpr' || specifier === '../core/FeedTailProtocol' || specifier === '../core/ExecutionPermission') return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
-    if (specifier.endsWith('/core/ScheduleTemplates') || specifier.endsWith('/core/ScheduleTags') || specifier.endsWith('/core/ScheduledRunOutcomes')) return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
+    if (specifier.endsWith('/core/ScheduleTemplates') || specifier.endsWith('/core/ScheduleEdit') || specifier.endsWith('/core/ScheduleTags') || specifier.endsWith('/core/ScheduledRunOutcomes')) return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
     if (specifier.endsWith('/core/PhoneSettingsPermissions') || specifier.endsWith('/core/IdleCloseSettings')) return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
     if (specifier.endsWith('/core/ModelSpeed') || specifier.endsWith('/core/QueuedModelChange')) return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
     if (specifier.endsWith('/core/IntegrationsV2') || specifier.endsWith('/core/ClientLocale') || specifier.endsWith('/core/ModelSwitchAll')) return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
@@ -600,10 +601,11 @@ test('schedule drafts stay with their starting owner while same-owner refreshes 
 
 test('schedule task mutations reject stale owner rows even when IDs collide',async()=>{
  for(const action of ['enabled','run','delete']){
-  let writes=0;const task={id:'shared-task-id',title:'Task',prompt:'prompt',repeat:'daily',time:'09:00',weekdays:[1,2,3,4,5]};
-  const model=managementClient(async(path,method='GET')=>{
-   if(path==='/api/v1/assistant/tasks')return {tasks:[task]};
+  let writes=0;const tasks=[{id:'shared-task-id',title:'Task',prompt:'prompt',repeat:'daily',time:'09:00',enabled:true,weekdays:[1,2,3,4,5]}];
+  const model=managementClient(async(path,method='GET',body)=>{
+   if(path==='/api/v1/assistant/tasks')return {tasks:structuredClone(tasks)};
    if(path==='/api/v1/assistant/runs')return {runs:[]};
+   if(method==='PUT'){writes++;assert.deepEqual(body,{enabled:false});return commitSchedule(tasks,path,method,body);}
    if(method!=='GET'){writes++;return path.endsWith('/run')?{machine_id:'machine',session_id:'session'}:{ };}
    return {};
   }),page=new ManagementModel();
@@ -616,11 +618,11 @@ test('schedule task mutations reject stale owner rows even when IDs collide',asy
 });
 
 test('same-owner refreshed schedule rows remain editable while pre-refresh row identities expire',async()=>{
- let writes=0;const task={id:'task-1',title:'Task',prompt:'original',repeat:'daily',time:'09:00',weekdays:[1,2,3,4,5]};
- const model=managementClient(async(path,method='GET')=>{
-  if(path==='/api/v1/assistant/tasks')return {tasks:[task]};
+ let writes=0;const tasks=[{id:'task-1',title:'Task',prompt:'original',enabled:true,repeat:'daily',time:'09:00',weekdays:[1,2,3,4,5]}];
+ const model=managementClient(async(path,method='GET',body)=>{
+  if(path==='/api/v1/assistant/tasks')return {tasks:structuredClone(tasks)};
   if(path==='/api/v1/assistant/runs')return {runs:[]};
-  if(method!=='GET'){writes++;return {};}
+  if(method!=='GET'){writes++;return commitSchedule(tasks,path,method,body);}
   return {};
  }),page=new ManagementModel();
  await page.load('schedules',model);const beforeRefresh=page.rows[0];
@@ -630,6 +632,7 @@ test('same-owner refreshed schedule rows remain editable while pre-refresh row i
  assert.equal(await page.setScheduleEnabled(model,beforeRefresh,false),false);assert.equal(writes,0);
  assert.equal(await page.setScheduleEnabled(model,refreshed,false),true);assert.equal(writes,1);
  assert.equal(await page.saveSchedule(model),true);assert.equal(writes,2);
+ assert.deepEqual([tasks[0].enabled,tasks[0].prompt],[false,'edited safely']);
 });
 
 test('edited schedule identity and connection generation must remain current',async()=>{
@@ -989,11 +992,11 @@ test('new recurring schedules default to push=asked, switch with repeat until to
   assert.equal(new ScheduleDraft({id: 'legacy-daily', repeat: 'daily'}).push, '');
   assert.equal(new ScheduleDraft({id: 'legacy-cron', repeat: 'cron'}).push, '');
 
-  const writes = [];
+  const writes = [], tasks = [];
   const model = managementClient(async (path, method = 'GET', body = {}) => {
-    if (path === '/api/v1/assistant/tasks' && method === 'GET') return {tasks: []};
+    if (path === '/api/v1/assistant/tasks' && method === 'GET') return {tasks: structuredClone(tasks)};
     if (path === '/api/v1/assistant/runs' && method === 'GET') return {runs: []};
-    if (method !== 'GET') { writes.push({path, method, body}); return {}; }
+    if (method !== 'GET') { writes.push({path, method, body}); return commitSchedule(tasks, path, method, body, 'new-' + writes.length); }
     return {};
   });
   model.features = ['task_push'];
@@ -1070,10 +1073,11 @@ test('editing and toggling existing schedules preserve push unless explicitly ch
   const writes = [];
   const legacy = {id: 'task-legacy', title: 'Legacy', prompt: 'Daily brief', repeat: 'daily', time: '09:00', weekdays: [1, 2, 3, 4, 5], enabled: true, session_id: 'chat-1'};
   const asked = {id: 'task-asked', title: 'Patrol', prompt: 'Watch queue', repeat: 'interval', every_minutes: 30, enabled: true, push: 'asked'};
+  const tasks = structuredClone([legacy, asked]);
   const model = managementClient(async (path, method = 'GET', body = {}) => {
-    if (path === '/api/v1/assistant/tasks' && method === 'GET') return {tasks: [legacy, asked]};
+    if (path === '/api/v1/assistant/tasks' && method === 'GET') return {tasks: structuredClone(tasks)};
     if (path === '/api/v1/assistant/runs' && method === 'GET') return {runs: []};
-    if (method !== 'GET') { writes.push({path, method, body}); return {}; }
+    if (method !== 'GET') { writes.push({path, method, body}); return commitSchedule(tasks, path, method, body); }
     return {};
   });
   model.features = ['task_push'];
@@ -1122,7 +1126,10 @@ test('editing and toggling existing schedules preserve push unless explicitly ch
   assert.equal(writes.at(-1).body.push, '');
 
   // Hub without task_push hides push for new/legacy tasks, keeps it visible for an existing asked task even after toggling to ''.
+  assert.deepEqual(tasks.map(task => task.push || ''), ['asked', '']);
+  tasks.splice(0, tasks.length, legacy, asked);
   model.features = [];
+  await page.load('schedules', model);
   page.beginSchedule();
   assert.equal(page.schedulePushVisible(model), false);
   page.beginSchedule(page.rows[0]);
@@ -1223,6 +1230,48 @@ test('W2: old no-query widget journal blocks new ?manager=<scope> /tasks PATCH',
   // (Physical scoping means this is a defensive check of canonical key semantics.)
   const other = await store.begin('/api/v1/tasks/t1?manager=other', 'PATCH', '{}', 'w-other');
   assert.ok(other.id);
+});
+
+test('closing the originating storage handle settles through another active handle sharing the journal session', async () => {
+  const owner = {};
+  const backing = new Map();
+  const session = {};
+  function makeHandle() {
+    const h = {
+      open: true,
+      storageOwner: () => owner,
+      storageSession: (requireOpen = false) => (requireOpen && !h.open ? undefined : session),
+      async get(k) { if (!h.open) throw new Error('handle_closed'); return backing.get(k) || ''; },
+      async put(k, v) { if (!h.open) throw new Error('handle_closed'); backing.set(k, v); },
+      async remove(k) { if (!h.open) throw new Error('handle_closed'); backing.delete(k); }
+    };
+    return h;
+  }
+  const handleA = makeHandle();
+  const handleB = makeHandle();
+  const storeA = MutationStore.shared(handleA, JSON.stringify(['hub-shared', 'work']));
+  const storeB = MutationStore.shared(handleB, JSON.stringify(['hub-shared', 'work']));
+  const record = await storeA.begin('/api/v1/agents/sessions/s1/messages', 'POST', '{}', 'op-shared');
+
+  // Close originating handle A while handle B keeps the shared session open.
+  handleA.open = false;
+
+  const terminalSeen = [];
+  const changedCalls = [];
+  storeB.observeChanged(() => { changedCalls.push('changed'); });
+  storeB.observeTerminal(record, () => { throw new Error('listener boom'); });
+  storeB.observeTerminal(record, (row) => { terminalSeen.push(row.state); });
+
+  await storeA.finish(record, 'done');
+  assert.equal(record.state, 'done');
+  assert.equal(storeB.blocked().length, 0);
+  assert.deepEqual(terminalSeen, ['done'], 'a throwing listener must not block sibling terminal observers');
+  assert.ok(changedCalls.length >= 1, 'journal state observers must fire across shared handles');
+
+  // Verify durable persistence went through handle B.
+  const restored = new MutationStore(handleB, JSON.stringify(['hub-shared', 'work']));
+  await restored.load();
+  assert.equal(restored.record('op-shared').state, 'done');
 });
 
 // Edited messages keep their client_msg_id across an explicit retry. Exercise

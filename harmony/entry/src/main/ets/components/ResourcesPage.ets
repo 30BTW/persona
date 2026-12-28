@@ -9,7 +9,9 @@ import {
   FLEET_CRITICAL_PERCENT,
   FLEET_CPU_WARNING_PERCENT,
   FLEET_MEMORY_WARNING_PERCENT,
-  parseResourcesSection
+  fleetReadingLabel,
+  parseResourcesSection,
+  resourcesFleetStatus
 } from '../core/ResourcesCore';
 import type {
   QuotaResetKind,
@@ -63,13 +65,12 @@ export struct ResourcesPage {
   @Computed get isCompact(): boolean { return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth); }
 
   aboutToAppear(): void {
-    this.resources.quotaExpiry.setActive(this.active);
     this.resources.setSection(parseResourcesSection(this.initialSection));
-    this.syncSubscriptionsAndRefresh();
+    this.onScopeOrConnectionChanged();
   }
 
   aboutToDisappear(): void {
-    this.resources.quotaExpiry.setActive(false);
+    this.resources.suspend();
   }
 
   @Monitor('initialSection')
@@ -79,10 +80,12 @@ export struct ResourcesPage {
 
   @Monitor('model.connected', 'model.profile', 'model.demo', 'active')
   onScopeOrConnectionChanged(): void {
-    this.resources.quotaExpiry.setActive(this.active);
-    if (this.active) {
-      this.syncSubscriptionsAndRefresh();
+    if (!this.active) {
+      this.resources.suspend();
+      return;
     }
+    this.resources.quotaExpiry.setActive(true);
+    this.syncSubscriptionsAndRefresh();
   }
 
   private syncSubscriptionsAndRefresh(): void {
@@ -173,12 +176,12 @@ export struct ResourcesPage {
   }
 
   private fleetStatusText(): string {
-    const f = this.resources.fleetSummary;
-    if (f.totalCount === 0) return tr('overview_computers_none');
-    if (f.criticalCount > 0) return tr('overview_computers_crit_count').replace('{count}', String(f.criticalCount));
-    if (f.busyCount > 0) return tr('overview_computers_busy_count').replace('{count}', String(f.busyCount));
-    if (f.offlineCount > 0) return tr('overview_computers_offline_count').replace('{count}', String(f.offlineCount));
-    return tr('overview_computers_all_normal');
+    return resourcesFleetStatus(this.resources.fleetSummary, tr);
+  }
+
+  private todayTokensText(): string {
+    const today = this.resources.todaySummary;
+    return today.source === 'none' ? tr('unknown') : TokenFormat.count(today.todayTokens);
   }
 
   private fleetStatusColor(): ResourceColor {
@@ -227,7 +230,7 @@ export struct ResourcesPage {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-        Text(TokenFormat.count(this.resources.todaySummary.todayTokens))
+        Text(this.todayTokensText())
           .fontSize(Tokens.typeSize('metricCompact', this.isCompact))
           .minFontScale(Tokens.typeMinScale('metricCompact'))
           .maxFontScale(Tokens.typeMaxScale('metricCompact'))
@@ -293,7 +296,7 @@ export struct ResourcesPage {
     })
     .shadow(PhoneStyle.cardElevation(this.env.dark))
     .accessibilityText(
-      tr('resources_tile_today_usage') + ': ' + TokenFormat.count(this.resources.todaySummary.todayTokens) +
+      tr('resources_tile_today_usage') + ': ' + this.todayTokensText() +
         (this.paceText() ? ', ' + this.paceText() : '')
     )
     .onClick(() => this.selectSection('usage'))
@@ -312,7 +315,7 @@ export struct ResourcesPage {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
         Text(
-          this.resources.fleetSummary.totalCount > 0
+          !this.resources.fleetSummary.missingOwners && this.resources.fleetSummary.totalCount > 0
             ? String(this.resources.fleetSummary.onlineCount) + '/' + String(this.resources.fleetSummary.totalCount)
             : '—'
         )
@@ -324,32 +327,35 @@ export struct ResourcesPage {
           .fontFeature(Tokens.tabularNumerals)
           .maxLines(1)
 
-        if ((this.resources.fleetSummary.cpuPercent !== null && Math.round(this.resources.fleetSummary.cpuPercent ?? 0) > 0) ||
-          (this.resources.fleetSummary.memoryPercent !== null && Math.round(this.resources.fleetSummary.memoryPercent ?? 0) > 0)) {
+        if (this.resources.fleetSummary.cpuPercent !== null || this.resources.fleetSummary.memoryPercent !== null) {
           Column({ space: 3 }) {
-            Row({ space: 4 }) {
-              Text('CPU').fontSize('10vp').minFontScale(1).maxFontScale(1.15).maxLines(1).fontWeight(FontWeight.Medium).fontColor(Colors.secondary).flexShrink(0)
-              Column() {
-                this.miniProgressBar(
-                  (): number => this.resources.fleetSummary.cpuPercent ?? 0,
-                  (): ResourceColor => this.cpuMeterColor(this.resources.fleetSummary.cpuPercent ?? 0)
-                )
-              }.layoutWeight(1)
-            }.width('100%').alignItems(VerticalAlign.Center)
-            Row({ space: 4 }) {
-              Text('MEM').fontSize('10vp').minFontScale(1).maxFontScale(1.15).maxLines(1).fontWeight(FontWeight.Medium).fontColor(Colors.secondary).flexShrink(0)
-              Column() {
-                this.miniProgressBar(
-                  (): number => this.resources.fleetSummary.memoryPercent ?? 0,
-                  (): ResourceColor => this.memoryMeterColor(this.resources.fleetSummary.memoryPercent ?? 0)
-                )
-              }.layoutWeight(1)
-            }.width('100%').alignItems(VerticalAlign.Center)
+            if (this.resources.fleetSummary.cpuPercent !== null) {
+              Row({ space: 4 }) {
+                Text('CPU').fontSize('10vp').minFontScale(1).maxFontScale(1.15).maxLines(1).fontWeight(FontWeight.Medium).fontColor(Colors.secondary).flexShrink(0)
+                Column() {
+                  this.miniProgressBar(
+                    (): number => this.resources.fleetSummary.cpuPercent ?? 0,
+                    (): ResourceColor => this.cpuMeterColor(this.resources.fleetSummary.cpuPercent ?? 0)
+                  )
+                }.layoutWeight(1)
+              }.width('100%').alignItems(VerticalAlign.Center)
+            }
+            if (this.resources.fleetSummary.memoryPercent !== null) {
+              Row({ space: 4 }) {
+                Text('MEM').fontSize('10vp').minFontScale(1).maxFontScale(1.15).maxLines(1).fontWeight(FontWeight.Medium).fontColor(Colors.secondary).flexShrink(0)
+                Column() {
+                  this.miniProgressBar(
+                    (): number => this.resources.fleetSummary.memoryPercent ?? 0,
+                    (): ResourceColor => this.memoryMeterColor(this.resources.fleetSummary.memoryPercent ?? 0)
+                  )
+                }.layoutWeight(1)
+              }.width('100%').alignItems(VerticalAlign.Center)
+            }
           }
           .width('100%')
           .constraintSize({ minHeight: 22 })
           .justifyContent(FlexAlign.Center)
-        } else {
+        } else if (!this.resources.fleetSummary.missingOwners) {
           Column() {
             this.miniProgressBar(
               (): number => this.resources.fleetSummary.totalCount > 0
@@ -359,12 +365,14 @@ export struct ResourcesPage {
                 ? Colors.danger
                 : this.resources.fleetSummary.onlineCount < this.resources.fleetSummary.totalCount
                   ? Colors.working
-                  : Colors.positive
+                  : Colors.secondary
             )
           }
           .width('100%')
           .constraintSize({ minHeight: 22 })
           .justifyContent(FlexAlign.Center)
+        } else {
+          Blank().height(22)
         }
 
         Text(this.fleetStatusText())
@@ -392,12 +400,14 @@ export struct ResourcesPage {
     .shadow(PhoneStyle.cardElevation(this.env.dark))
     .accessibilityText(
       tr('resources_tile_computers') + ': ' +
-        (this.resources.fleetSummary.totalCount > 0
+        (this.resources.fleetSummary.missingOwners ? '' : this.resources.fleetSummary.totalCount > 0
           ? tr('resources_tile_online')
               .replace('{online}', String(this.resources.fleetSummary.onlineCount))
-              .replace('{total}', String(this.resources.fleetSummary.totalCount))
-          : '0') +
-        ', ' + this.fleetStatusText()
+              .replace('{total}', String(this.resources.fleetSummary.totalCount)) + ', '
+          : '0, ') +
+        this.fleetStatusText() +
+        (this.resources.fleetSummary.cpuPercent !== null || this.resources.fleetSummary.memoryPercent !== null
+          ? ', ' + fleetReadingLabel(this.resources.fleetSummary) : '')
     )
     .onClick(() => this.selectSection('computers'))
     .id('resources.tile.computers')

@@ -125,6 +125,7 @@ export class HubRepository {
   private defaultOwner: string;
   readonly mutations: MutationStore | undefined;
   private changed: () => void;
+  private stopMutationChanges?: () => void;
   private sessionRevision: string = '';
   private sessionSnapshot = new Map<string, ResourceRow>();
   private pagedRead?: Promise<ResourceRow[]>;
@@ -132,7 +133,10 @@ export class HubRepository {
   constructor(config: EndpointConfig, local?: LocalStore, changed: () => void = () => {}, defaultOwner: string = config.managerId,
     transport?: HubTransport) {
     this.activeTransport = transport || new HubTransport(config); this.owner = config.managerId; this.changed = changed; this.defaultOwner = defaultOwner;
-    if (local) this.mutations = MutationStore.shared(local, JSON.stringify([config.hubId, config.managerId]));
+    if (local) {
+      this.mutations = MutationStore.shared(local, JSON.stringify([config.hubId, config.managerId]));
+      this.stopMutationChanges = this.mutations.observeChanged((): void => { this.changed(); });
+    }
   }
   /** Keep repository and transcript ownership when a verified socket for the same Hub takes over. */
   replaceTransport(transport: HubTransport): void {
@@ -1114,5 +1118,5 @@ export class HubRepository {
       throw error as Error;
     }
   }
-  close(): void { this.transport.close(); }
+  close(): void { this.stopMutationChanges?.(); this.stopMutationChanges = undefined; this.transport.close(); }
 }
