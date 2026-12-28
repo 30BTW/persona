@@ -401,6 +401,16 @@ TABLE = (
         (("docs/plans/plan-derived-counts.md", "schema/wire/counts.schema.json", *_counts_table_files()),
          ("scripts/test/test_counts_surfaces.py",)),
     ),
+    # Cross-client contract validators for U7/U8/U1 (W0 drift ratchets): a fixture or validator change runs its
+    # pure-Python validator in check-fast.
+    (
+        (("spec/fixtures/needs-you/u8/*", "scripts/test/test_needs_you_u8_fixtures.py"),
+         ("scripts/test/test_needs_you_u8_fixtures.py",)),
+        (("spec/fixtures/chat-timeline/*", "scripts/test/test_chat_timeline_fixtures.py"),
+         ("scripts/test/test_chat_timeline_fixtures.py",)),
+        (("spec/fixtures/counterexamples/*", "scripts/test/test_counterexample_fixtures.py"),
+         ("scripts/test/test_counterexample_fixtures.py",)),
+    ),
     # Cross-client tracking matrix (#21633): validates spec/cross-client-tracking.yaml and byte-exact generation of
     # docs/cross-client-tracking.md without binding unrelated Web files.
     (

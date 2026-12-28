@@ -14,7 +14,8 @@ only direct `spec/fixtures/needs-you/*.json` files, keep reading the Agents-only
 | --- | --- |
 | `schema.json` | JSON Schema (draft 2020-12 subset used by `scripts/test/test_extension_schema.py`) for `cases.json`. |
 | `cases.json` | `{"version": 1, "cases": [...]}` with the 24 required scenarios. |
-| `scripts/test/test_needs_you_u8_fixtures.py` | Pure Python standard-library validator: schema check, reference replay of every event sequence, invariant checks, `known_differences` shape and tamper self-tests. |
+| `known_differences_baseline.json` | `{"version": 1, "by_client": {...}}`: the per-client ceiling for `known_differences` marks. The validator requires the corpus counts to equal this baseline and the baseline never to rise against the base commit, so a new mark or an un-lowered baseline fails. |
+| `scripts/test/test_needs_you_u8_fixtures.py` | Pure Python standard-library validator: schema check, reference replay of every event sequence, invariant checks, `known_differences` shape, baseline ratchet and tamper self-tests. |
 
 ## Contract clauses
 
@@ -174,7 +175,9 @@ model reports present ids in `expected.counts_view.available` and absent ids in
 
 Each `known_differences` entry marks today's drift for one client (`server`, `web`, `apple`, `android`,
 `harmony`). The corpus carries 29 marks across 16 of the 24 scenarios (apple 10, android 10,
-harmony 9); the server and Web carry none:
+harmony 9); the server and Web carry none. `known_differences_baseline.json` pins those per-client
+counts as a ceiling that only goes down: a new mark fails until a production fix removes an old one, and
+removing a mark requires lowering the baseline in the same change:
 
 - `decision`: the defect-class decision id (`U8-P1-1-STALE-TREE`, `U8-P1-2-*`, `U8-P1-3-*`, `U8-P1-4-*`,
   `U8-P1-5-*`, `U8-P2-1-*` ... `U8-P2-5-*`).
@@ -195,7 +198,8 @@ python3 -B scripts/test/test_needs_you_u8_fixtures.py -v
 The validator checks `cases.json` against `schema.json`, requires exactly the 24 scenario names, replays
 every event sequence through the reference model, checks every U8 invariant at every event, checkpoint and
 final state, compares every expected field and checkpoint, checks `known_differences` shape and non-vacuous
-replacements, verifies every source `path:line` exists, and asserts that both push scenarios replay real `push_snapshot` events. Negative tamper self-tests prove that a
+replacements, enforces the `known_differences_baseline.json` only-down ratchet (including against the base
+commit), verifies every source `path:line` exists, and asserts that both push scenarios replay real `push_snapshot` events. Negative tamper self-tests prove that a
 double-counted expectation, a dropped conservation count, a suppressed non-zero count, a missing field, an
 unknown surface, a stale resurrection, a scope leak, a hidden `can_wait` row and a malformed or vacuous known
 difference are all deterministically rejected. Unit tests also pin every documented listed-but-uncounted reason
