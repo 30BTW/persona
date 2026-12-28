@@ -14,8 +14,8 @@ def parse_pull_request(body, signature, event, secret, allowed_repositories):
         raise WatchError("webhook secret must contain at least 32 characters")
     if len(body) > 1_000_000:
         raise WatchError("webhook body is too large")
-    expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(signature, expected):
+    expected = ("sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()).encode("ascii")
+    if not isinstance(signature, str) or not hmac.compare_digest(signature.encode("utf-8"), expected):
         raise WatchError("invalid webhook signature")
     if event != "pull_request":
         return None
@@ -57,6 +57,8 @@ class Events:
         adapter = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            timeout = 10
+
             def do_POST(self):
                 if self.path != "/github":
                     self.send_error(404)
@@ -66,6 +68,8 @@ class Events:
                     if length <= 0 or length > 1_000_000:
                         raise WatchError("invalid webhook content length")
                     body = self.rfile.read(length)
+                    if len(body) != length:
+                        raise WatchError("truncated webhook body")
                     task = parse_pull_request(body, self.headers.get("X-Hub-Signature-256", ""),
                                               self.headers.get("X-GitHub-Event", ""),
                                               adapter.secret, adapter.repositories)
