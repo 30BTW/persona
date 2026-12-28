@@ -13,15 +13,47 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"pgregory.net/rapid"
 )
 
 func TestGitQuote(t *testing.T) {
 	if got := gitQuote("a\tb\"c\\d\x01é"); got != `a\tb\"c\\d\001é` {
 		t.Fatalf("got %q", got)
 	}
-	if !headerNames(`diff --git "a/x\ty" "b/x\ty"`, "x\ty") || !headerNames("diff --git a/x b/x", "x") || headerNames("diff --git a/xy b/xy", "y") {
-		t.Fatal("headerNames")
+	for _, tc := range []struct{ old, path, want string }{
+		{"", "x", "diff --git a/x b/x"},
+		{"", "x\ty", `diff --git "a/x\ty" "b/x\ty"`},
+		{"x\ty", "notes b/x", `diff --git "a/x\ty" b/notes b/x`},
+		{"plain", `x"y`, `diff --git a/plain "b/x\"y"`},
+	} {
+		if got := diffHeaderLine(tc.old, tc.path); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
 	}
+}
+
+func TestDiffHeaderLineUnique(t *testing.T) {
+	special := rapid.SampledFrom([]string{"", " b/", " ", "\"", "\\", "\t", "\n", "\x01", "\x7f"})
+	path := rapid.Custom(func(t *rapid.T) string {
+		return rapid.String().Draw(t, "prefix") + special.Draw(t, "middle") + rapid.String().Draw(t, "suffix")
+	}).Filter(func(p string) bool { return p != "" })
+	rapid.Check(t, func(t *rapid.T) {
+		a, b := path.Draw(t, "a"), path.Draw(t, "b")
+		if diffHeaderLine("", a) != diffHeaderLine(a, a) {
+			t.Fatalf("missing old path changed header for %q", a)
+		}
+		if a == b {
+			return
+		}
+		if gitQuote(a) == gitQuote(b) || diffHeaderLine("", a) == diffHeaderLine("", b) {
+			t.Fatalf("path collision for %q and %q", a, b)
+		}
+		// Git leaves spaces unquoted, so hold one side fixed when checking rename uniqueness.
+		fixed := path.Draw(t, "fixed")
+		if diffHeaderLine(fixed, a) == diffHeaderLine(fixed, b) || diffHeaderLine(a, fixed) == diffHeaderLine(b, fixed) {
+			t.Fatalf("rename collision for %q and %q with %q", a, b, fixed)
+		}
+	})
 }
 
 // git.review against real repositories (docs/web/review.md, #151): each scope, renames, new files, binaries,
@@ -494,5 +526,79 @@ func TestGitReviewBranchPair(t *testing.T) {
 		Target: "no-such-branch",
 	}); err == nil {
 		t.Fatal("expected error for unknown target branch")
+	}
+}
+
+func TestGitReviewLiveCarry(t *testing.T) {
+	r := newTestReviewRepo(t, map[string]string{"z-tracked.txt": "before\n"})
+	r.write("a-carry.txt", "original\n")
+	r.git("add", "a-carry.txt")
+	base := r.git("commit-tree", r.git("write-tree"), "-p", "HEAD", "-m", "Checkpoint")
+	r.git("reset", "-q", "HEAD", "--", "a-carry.txt")
+	r.deps.checkpointRefs = func(context.Context, string, string) ([]CheckpointRef, error) {
+		return []CheckpointRef{NewCheckpointRef("checkpoint", base, 1)}, nil
+	}
+	r.write("z-tracked.txt", "after\n")
+	for _, body := range []string{"original", "edited"} {
+		t.Run(body, func(t *testing.T) {
+			r.write("a-carry.txt", body+"\n")
+			res, err := r.svc.GitReview(context.Background(), proto.GitReviewRequest{
+				Cwd: r.dir, Scope: proto.ReviewTurn, Session: "session", Base: base, Live: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if body == "original" {
+				if slices.Contains(pathsOf(res), "a-carry.txt") {
+					t.Fatal("unchanged checkpoint file included")
+				}
+			} else if f := fileOf(t, res, "a-carry.txt"); !f.Untracked || len(f.Hunks) != 1 || !slices.Contains(f.Hunks[0].Lines, "+edited") {
+				t.Fatalf("carry %+v", f)
+			}
+			if z := fileOf(t, res, "z-tracked.txt"); z.Big || len(z.Hunks) != 1 || !slices.Contains(z.Hunks[0].Lines, "+after") {
+				t.Fatalf("tracked %+v", z)
+			}
+		})
+	}
+}
+
+func TestGitReviewPatchOrder(t *testing.T) {
+	files := map[string]string{"notes b/x.txt": "old\n", "x.txt": "old\n", "z.txt": "old\n"}
+	r := newTestReviewRepo(t, files)
+	for path := range files {
+		r.write(path, path+"\n")
+	}
+	r.write(".git/order", "z.txt\nx.txt\n")
+	r.git("config", "diff.orderFile", ".git/order")
+	res := r.review(proto.ReviewUncommitted, "")
+	for path := range files {
+		if f := fileOf(t, res, path); f.Big || len(f.Hunks) != 1 || !slices.Contains(f.Hunks[0].Lines, "+"+path) {
+			t.Errorf("%s %+v", path, f)
+		}
+	}
+	defer func(saved reviewBudget) { reviewPage = saved }(reviewPage)
+	reviewPage.left = len("-old\n+z.txt\n-old\n")
+	res = r.review(proto.ReviewUncommitted, "")
+	if z := fileOf(t, res, "z.txt"); z.Big || len(z.Hunks) != 1 {
+		t.Errorf("first section %+v", z)
+	}
+	for _, path := range []string{"x.txt", "notes b/x.txt"} {
+		if f := fileOf(t, res, path); !f.Big || len(f.Hunks) != 0 {
+			t.Errorf("partial or unread section %+v", f)
+		}
+	}
+}
+
+func TestGitReviewUnexpectedSection(t *testing.T) {
+	r := newTestReviewRepo(t, map[string]string{"notes b/x.txt": "old\n", "x.txt": "old\n"})
+	r.write("notes b/x.txt", "unexpected\n")
+	r.write("x.txt", "expected\n")
+	files := []proto.GitReviewFile{{Path: "x.txt", Added: 1, Deleted: 1}}
+	page := reviewPage
+	if err := r.svc.reviewHunks(context.Background(), r.dir, "HEAD", "", nil, nil, files, &page); err != nil {
+		t.Fatal(err)
+	}
+	if f := files[0]; f.Big || len(f.Hunks) != 1 || !slices.Contains(f.Hunks[0].Lines, "+expected") {
+		t.Fatalf("wrong section %+v", f)
 	}
 }
