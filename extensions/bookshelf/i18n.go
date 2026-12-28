@@ -10,25 +10,29 @@ import (
 // chapter names, text) is shown as it is.
 
 type texts struct {
-	shelf, refresh, backToShelf                             string
-	noBooks, emptyShelf, unreadable                         string
-	dirNote, noDir                                          string // the folder
-	unread, recent, listedOf, continueBook                  string
-	noDirTitle, cannotOpen, bookGone, bookGoneDetail        string
-	cannotOpenBook, noText                                  string // with the book's title
-	prev, next, toc, theEnd                                 string
-	pageFoot, panelFoot                                     string
-	reading, chapterPages, tocRange                         string
-	earlier, later, continueReading                         string
-	chPrev, chNext                                          string
-	less, more, byDefault, length                           string
-	wholePage, sidePanel, lengthFoot                        string
-	lastPage, firstPage, longest, shortest                  string
-	lastChapter, firstChapter, notSaved, linesNow           string
-	cardNoDir, cardBooks, cardNotStarted, cardRead          string
-	importBooks, importWhere, imported, notImported         string
-	notBook, tooLarge, tooManyNames, unsafeSource, untitled string
-	listSep, clauseSep                                      string
+	shelf, refresh, backToShelf                                                      string
+	noBooks, emptyShelf, unreadable                                                  string
+	dirNote, noDir                                                                   string // the folder
+	unread, recent, listedOf, continueBook                                           string
+	noDirTitle, cannotOpen, bookGone, bookGoneDetail                                 string
+	cannotOpenBook, noText                                                           string // with the book's title
+	prev, next, toc, theEnd                                                          string
+	pageFoot, panelFoot                                                              string
+	reading, chapterPages, tocRange                                                  string
+	earlier, later, continueReading                                                  string
+	chPrev, chNext                                                                   string
+	less, more, byDefault, length                                                    string
+	wholePage, sidePanel, lengthFoot                                                 string
+	lastPage, firstPage, longest, shortest                                           string
+	lastChapter, firstChapter, notSaved, linesNow                                    string
+	cardNoDir, cardBooks, cardNotStarted, cardRead                                   string
+	importBooks, importWhere, imported, notImported                                  string
+	notBook, tooLarge, tooManyNames, unsafeSource, untitled                          string
+	searchTitle, searchLabel, searchPlaceholder, searchButton                        string
+	searchEmpty, searchTooLong, searchNoHits, searchCount, searchMore                string
+	addBookmark, removeBookmark, bookmarkAdded, bookmarkRemoved, bookmarkDeleted     string
+	bookmarkBookFull, bookmarkAllFull, bookmarks, deleteBookmark, bookmarkSaveFailed string
+	listSep, clauseSep                                                               string
 	// title is a book's title as the text around it quotes it.
 	title func(string) string
 	// failed is a file that did not come in, with why.
@@ -53,14 +57,23 @@ var zhHans = &texts{
 	less: "字少一点", more: "字多一点", byDefault: "默认", length: "页长",
 	wholePage: "整页", sidePanel: "右侧栏", lengthFoot: "%s每页 %d 行，约 %d 字（默认 %d 行）。",
 	lastPage: "全书完，已经是最后一页", firstPage: "已经是第一页", longest: "已经是最长", shortest: "已经是最短",
-	lastChapter: "已经是最后一章", firstChapter: "已经是第一章", notSaved: "没存下来：", linesNow: "每页 %d 行",
+	lastChapter: "已经是最后一章", firstChapter: "已经是第一章", notSaved: "没存下来", linesNow: "每页 %d 行",
 	cardNoDir: "找不到书的文件夹 %s", cardBooks: "共 %d 本书", cardNotStarted: "书架上有 %d 本书，还没开始读。", cardRead: "读到",
 	importBooks: "导入书", importWhere: "在 Persona 网页版的书架页或右侧栏点「导入书」，选择 .epub 或 .txt 文件",
 	imported: "导入了 %d 本：%s", notImported: "没导入：%s",
 	notBook: "只能导入 .epub 和 .txt", tooLarge: "超过 %d MB", tooManyNames: "同名的书太多了",
 	unsafeSource: "只能导入普通文件，符号链接和文件夹不能作为来源。",
 	untitled:     "未命名",
-	listSep:      "、", clauseSep: "；",
+	searchTitle:  "书内搜索", searchLabel: "搜索书中内容", searchPlaceholder: "输入关键词", searchButton: "搜索",
+	searchEmpty: "请输入要搜索的关键词", searchTooLong: "关键词太长了，最多 %d 个字",
+	searchNoHits: "没有找到「%s」", searchCount: "共 %d 条命中",
+	searchMore:  "命中很多，只显示前 %d 条，换个更具体的关键词试试",
+	addBookmark: "加书签", removeBookmark: "取消书签",
+	bookmarkAdded: "已加书签", bookmarkRemoved: "已取消书签", bookmarkDeleted: "已删除书签",
+	bookmarkBookFull: "这本书的书签已经满 %d 条了，先删掉一些再加",
+	bookmarkAllFull:  "书签总数已经到上限 %d 条了，先删掉一些再加",
+	bookmarks:        "书签", deleteBookmark: "删除", bookmarkSaveFailed: "书签没存下来",
+	listSep: "、", clauseSep: "；",
 	title:  func(s string) string { return "《" + s + "》" },
 	failed: func(name, why string) string { return name + "（" + why + "）" },
 }
@@ -83,14 +96,23 @@ var english = &texts{
 	less: "Less text", more: "More text", byDefault: "Default", length: "Page length",
 	wholePage: "Full page", sidePanel: "Side panel", lengthFoot: "%s: %d lines a page, about %d characters (default %d lines).",
 	lastPage: "The end: this is the last page", firstPage: "This is the first page", longest: "Already the longest", shortest: "Already the shortest",
-	lastChapter: "This is the last chapter", firstChapter: "This is the first chapter", notSaved: "Not saved: ", linesNow: "%d lines a page",
+	lastChapter: "This is the last chapter", firstChapter: "This is the first chapter", notSaved: "Not saved", linesNow: "%d lines a page",
 	cardNoDir: "Books folder %s not found", cardBooks: "%d books", cardNotStarted: "%d books on the shelf, none started yet.", cardRead: "Read",
 	importBooks: "Import books", importWhere: "Open the Bookshelf page or the side panel in Persona on the web, tap Import books and choose .epub or .txt files",
 	imported: "Imported %d: %s", notImported: "Not imported: %s",
 	notBook: "only .epub and .txt can be imported", tooLarge: "larger than %d MB", tooManyNames: "too many books with the same name",
 	unsafeSource: "Only regular files can be imported; symbolic links and folders are not accepted as sources.",
 	untitled:     "Untitled",
-	listSep:      ", ", clauseSep: "; ",
+	searchTitle:  "Search in book", searchLabel: "Find in this book", searchPlaceholder: "Type a word or phrase", searchButton: "Search",
+	searchEmpty: "Type a word to search for", searchTooLong: "The search is too long: at most %d characters",
+	searchNoHits: "No matches for \"%s\"", searchCount: "%d matches",
+	searchMore:  "Many matches; showing the first %d. Try a more specific phrase.",
+	addBookmark: "Add bookmark", removeBookmark: "Remove bookmark",
+	bookmarkAdded: "Bookmark added", bookmarkRemoved: "Bookmark removed", bookmarkDeleted: "Bookmark deleted",
+	bookmarkBookFull: "This book already has %d bookmarks; delete one first",
+	bookmarkAllFull:  "Bookmarks are at the %d limit; delete one first",
+	bookmarks:        "Bookmarks", deleteBookmark: "Delete", bookmarkSaveFailed: "Bookmark not saved",
+	listSep: ", ", clauseSep: "; ",
 	title:  func(s string) string { return s },
 	failed: func(name, why string) string { return name + " (" + why + ")" },
 }
@@ -102,6 +124,26 @@ var japanese = func() *texts {
 	j := *english
 	j.unsafeSource = "通常のファイルのみインポートできます。シンボリックリンクやフォルダは取り込めません。"
 	j.untitled = "無題"
+	j.searchTitle = "本文内検索"
+	j.searchLabel = "この本の中を検索"
+	j.searchPlaceholder = "キーワードを入力"
+	j.searchButton = "検索"
+	j.searchEmpty = "検索する言葉を入力してください"
+	j.searchTooLong = "検索語が長すぎます（最大 %d 文字）"
+	j.searchNoHits = "「%s」は見つかりませんでした"
+	j.searchCount = "%d 件見つかりました"
+	j.searchMore = "一致が多く、最初の %d 件だけ表示しています。より具体的な言葉で検索してください"
+	j.addBookmark = "しおりを追加"
+	j.removeBookmark = "しおりを削除"
+	j.bookmarkAdded = "しおりを追加しました"
+	j.bookmarkRemoved = "しおりを外しました"
+	j.bookmarkDeleted = "しおりを削除しました"
+	j.notSaved = "保存できませんでした"
+	j.bookmarkBookFull = "この本のしおりは %d 件が上限です。先に削除してください"
+	j.bookmarkAllFull = "しおりは全体で %d 件が上限です。先に削除してください"
+	j.bookmarks = "しおり"
+	j.deleteBookmark = "削除"
+	j.bookmarkSaveFailed = "しおりを保存できませんでした"
 	return &j
 }()
 

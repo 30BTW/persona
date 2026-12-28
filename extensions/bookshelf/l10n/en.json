@@ -1,6 +1,6 @@
 {
   "name": "Bookshelf",
-  "description": "Read the local e-books (EPUB, TXT) on the hub's machine in the Persona apps: a Bookshelf page on the main navigation lists them, shows a book's chapters and pages through it, and remembers where you left off. On the web, open the book you are reading in the side panel while you work. Import EPUB and TXT files from your computer into the books folder from the Bookshelf page or the side panel. An overview card shows the book you are reading. Books already there are never changed or deleted, and nothing goes over the network.",
+  "description": "Read the local e-books (EPUB, TXT) on the hub's machine in the Persona apps: a Bookshelf page on the main navigation lists them, shows a book's chapters and pages through it, remembers where you left off, searches inside a book and keeps bookmarks. On the web, open the book you are reading in the side panel while you work. Import EPUB and TXT files from your computer into the books folder from the Bookshelf page or the side panel. An overview card shows the book you are reading. Books already there are never changed or deleted, and nothing goes over the network.",
   "configuration": {
     "books_dir": {
       "title": "Books folder",

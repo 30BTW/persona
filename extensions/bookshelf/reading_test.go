@@ -154,7 +154,7 @@ func TestReadBarStaysPutAndTurnsAcrossChapters(t *testing.T) {
 			for _, c := range bar {
 				titles = append(titles, c.Title)
 			}
-			want := []string{"上一页", "下一页"}
+			want := []string{"上一页", "下一页", "加书签"}
 			if tc.ui < 8 {
 				want = append(want, "目录")
 			} else if l := pageSec(v).Link; l == nil || l.Title != "目录" || l.Action.ID != "toc" {

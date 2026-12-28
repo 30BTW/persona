@@ -70,6 +70,66 @@ func TestEnglishL10nManifest(t *testing.T) {
 	}
 }
 
+// l10n/ja.json translates every setting and every page the manifest declares, with the same keys as l10n/en.json.
+func TestJapaneseL10nManifest(t *testing.T) {
+	read := func(name string) (map[string]any, map[string]any, map[string]any) {
+		t.Helper()
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tr struct {
+			Name          string                    `json:"name"`
+			Description   string                    `json:"description"`
+			Configuration map[string]map[string]any `json:"configuration"`
+			UI            map[string]string         `json:"ui"`
+		}
+		if err := json.Unmarshal(raw, &tr); err != nil {
+			t.Fatal(err)
+		}
+		if tr.Name == "" || tr.Description == "" {
+			t.Fatalf("%s: no name or description", name)
+		}
+		cfg := map[string]any{}
+		for k, v := range tr.Configuration {
+			if v["title"] == "" || v["title"] == nil || v["description"] == "" || v["description"] == nil {
+				t.Errorf("%s: setting %s is not translated", name, k)
+			}
+			cfg[k] = v
+		}
+		ui := map[string]any{}
+		for k, v := range tr.UI {
+			if v == "" {
+				t.Errorf("%s: page %s is not translated", name, k)
+			}
+			ui[k] = v
+		}
+		return cfg, ui, map[string]any{"name": tr.Name}
+	}
+	enCfg, enUI, _ := read("l10n/en.json")
+	jaCfg, jaUI, _ := read("l10n/ja.json")
+	if len(enCfg) != len(jaCfg) {
+		t.Fatalf("ja settings: %d translated, en has %d", len(jaCfg), len(enCfg))
+	}
+	for key := range enCfg {
+		if _, ok := jaCfg[key]; !ok {
+			t.Errorf("ja is missing setting %s", key)
+		}
+	}
+	if len(enUI) != len(jaUI) {
+		t.Fatalf("ja pages: %d translated, en has %d", len(jaUI), len(enUI))
+	}
+	for key := range enUI {
+		if _, ok := jaUI[key]; !ok {
+			t.Errorf("ja is missing page %s", key)
+		}
+	}
+	raw, _ := os.ReadFile("l10n/ja.json")
+	if !regexp.MustCompile(`[\p{Hiragana}\p{Katakana}]`).Match(raw) {
+		t.Error("l10n/ja.json has no Japanese kana")
+	}
+}
+
 // The program answers the manifest without the source-only fields an older hub refuses.
 func TestPackagedManifestDropsSourceFields(t *testing.T) {
 	var m map[string]json.RawMessage
