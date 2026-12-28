@@ -1,6 +1,6 @@
 // The Files panel's New folder / New text file (#5828; iOS FilesPane's ＋): a name, then made in the folder shown, the
 // new one marked in the list; a text file opens. A taken name is never replaced.
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../../i18n";
 import { makeFolder, nameProblem, opErrorText, writeTextFile } from "../../../lib/file-ops";
 import { joinPath } from "../../../lib/files";
@@ -19,36 +19,71 @@ export function NewItemDialog({ mid, cwd, dir, folderName, kind, onClose, onMade
   /** Made: its path and kind. */
   onMade: (path: string, kind: NewKind) => void;
 }) {
+  const scopeKey = JSON.stringify([mid, cwd, dir, kind]);
   const [name, setName] = useState(kind === "folder" ? t("files-new.untitled_folder") : t("files-new.untitled_text"));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+  const epochRef = useRef(0);
+  const busyRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  const onMadeRef = useRef(onMade);
+  const prevScopeRef = useRef(scopeKey);
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+    onMadeRef.current = onMade;
+  });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      epochRef.current += 1;
+      busyRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (prevScopeRef.current === scopeKey) return;
+    prevScopeRef.current = scopeKey;
+    epochRef.current += 1;
+    busyRef.current = false;
+    setBusy(false);
+    setError("");
+    setName(kind === "folder" ? t("files-new.untitled_folder") : t("files-new.untitled_text"));
+  }, [scopeKey, kind]);
   const create = async () => {
+    if (busyRef.current || !mountedRef.current) return;
     const n = name.trim();
     const problem = nameProblem(n);
     if (problem) return setError(problem);
+    const epoch = epochRef.current;
+    busyRef.current = true;
     setBusy(true);
     setError("");
     try {
       if (kind === "folder") await makeFolder(mid, dir, cwd, n);
       else await writeTextFile(mid, joinPath(dir, n), cwd, "", { create: true });
-      onClose();
-      onMade(joinPath(dir, n), kind);
+      if (!mountedRef.current || epochRef.current !== epoch) return;
+      onCloseRef.current();
+      onMadeRef.current(joinPath(dir, n), kind);
     } catch (e) {
-      setError(opErrorText(e));
+      if (mountedRef.current && epochRef.current === epoch) setError(opErrorText(e));
     } finally {
-      setBusy(false);
+      if (epochRef.current === epoch) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   };
   return (
     <Dialog
       open
-      onClose={onClose}
+      onClose={() => { if (!busyRef.current) onCloseRef.current(); }}
       title={kind === "folder" ? t("files-new.new_folder") : t("files-new.new_text")}
       width={400}
       footer={
         <>
-          <Button onClick={onClose}>{t("files-new.cancel")}</Button>
-          <Button tone="primary" busy={busy} onClick={create}>{t("files-new.create")}</Button>
+          <Button disabled={busy} onClick={onClose}>{t("files-new.cancel")}</Button>
+          <Button tone="primary" busy={busy} disabled={busy} onClick={create}>{t("files-new.create")}</Button>
         </>
       }
     >
