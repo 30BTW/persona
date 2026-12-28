@@ -647,7 +647,7 @@ describe("Settings v2 AdmissionSettingsPage", () => {
     expect(alert.closest("[inert]")).toBeNull();
   });
 
-  it("reveals an unsaved machine draft but respects a later manual fold across global edits and refreshes", async () => {
+  it("reveals an unsaved machine draft and respects a later manual fold across discard and clean refreshes", async () => {
     await renderAdmissionDirect(makeViewWithoutOverrides());
     expectMachineOverrideOpen(false);
 
@@ -665,10 +665,163 @@ describe("Settings v2 AdmissionSettingsPage", () => {
     await flush();
     expectMachineOverrideOpen(false);
 
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="admission-refresh-btn"]')!.click());
+    // Ordinary refresh is intentionally disabled while the draft is dirty; discard first.
+    const refreshBtn = host.querySelector<HTMLButtonElement>('[data-testid="admission-refresh-btn"]')!;
+    expect(refreshBtn.disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="admission-discard-btn"]')!.click());
+    await flush();
+    expect(globalProcs.value).toBe("4");
+    expect(refreshBtn.disabled).toBe(false);
+
+    await act(async () => refreshBtn.click());
     await flush();
     expectMachineOverrideOpen(false);
   });
+
+  it("disables ordinary refresh while the draft is dirty and preserves the dirty draft", async () => {
+    const rev4 = makeViewWithoutAnyOverrides();
+    const rev5 = makeView({
+      revision: 5,
+      settings: { ...rev4.settings, revision: 5, max_claude_procs: 9 },
+    });
+    let admissionGets = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input).split("?")[0];
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (path.endsWith("/assistant/admission") && method === "GET") {
+          admissionGets += 1;
+          return json(admissionGets === 1 ? rev4 : rev5);
+        }
+        return json({});
+      }),
+    );
+    await act(async () => root.render(<AdmissionSettingsPage manager="assistant" />));
+    await flush();
+
+    const procs = host.querySelector<HTMLInputElement>('[data-admission-input="global-max-procs"]')!;
+    await act(async () => setInputValue(procs, "6"));
+    await flush();
+
+    const refreshBtn = host.querySelector<HTMLButtonElement>('[data-testid="admission-refresh-btn"]')!;
+    expect(refreshBtn.disabled).toBe(true);
+    await act(async () => refreshBtn.click());
+    await flush();
+
+    expect(admissionGets).toBe(1);
+    expect(procs.value).toBe("6");
+    expect(host.querySelector('[data-testid="admission-save-btn"]')?.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("disables form controls while a clean refresh is in flight and aborts its request on unmount", async () => {
+    const view = makeView();
+    let admissionGets = 0;
+    let refreshSignal: AbortSignal | undefined;
+    let resolveRefresh: ((res: Response) => void) | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input).split("?")[0];
+        if (path.endsWith("/assistant/admission")) {
+          admissionGets += 1;
+          if (admissionGets === 1) return Promise.resolve(json(view));
+          refreshSignal = init?.signal ?? undefined;
+          return new Promise<Response>((resolve) => {
+            resolveRefresh = resolve;
+          });
+        }
+        return Promise.resolve(json({}));
+      }),
+    );
+    await act(async () => root.render(<AdmissionSettingsPage manager="assistant" />));
+    await flush();
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="admission-refresh-btn"]')!.click());
+    await flush();
+    expect(admissionGets).toBe(2);
+    expect(refreshSignal?.aborted).toBe(false);
+
+    const refreshBtn = host.querySelector<HTMLButtonElement>('[data-testid="admission-refresh-btn"]')!;
+    const globalMemory = host.querySelector<HTMLInputElement>('[data-admission-input="global-min-memory"]')!;
+    const machineMemory = host.querySelector<HTMLInputElement>('[data-admission-input="machine-laptop-min-memory"]')!;
+    expect(refreshBtn.disabled).toBe(true);
+    expect(globalMemory.disabled).toBe(true);
+    expect(machineMemory.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="admission-save-btn"]')!.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="admission-discard-btn"]')!.disabled).toBe(true);
+
+    await act(async () => root.render(null));
+    expect(refreshSignal?.aborted).toBe(true);
+    await act(async () => resolveRefresh?.(json(view)));
+    await flush();
+  });
+
+  it("keeps Reload latest clickable with a dirty 409 draft, disables controls while reloading, and recovers after a failed reload", async () => {
+    const rev4 = makeView({ revision: 4 });
+    const rev5 = makeView({
+      revision: 5,
+      settings: { ...rev4.settings, revision: 5, max_claude_procs: 8 },
+    });
+    let admissionGets = 0;
+    const reloadResolvers: Array<(res: Response) => void> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input).split("?")[0];
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (path.endsWith("/assistant/admission") && method === "GET") {
+          admissionGets += 1;
+          if (admissionGets === 1) return Promise.resolve(json(rev4));
+          if (admissionGets === 2) {
+            return new Promise<Response>((resolve) => {
+              reloadResolvers.push(resolve);
+            });
+          }
+          return Promise.resolve(json(rev5));
+        }
+        if (path.endsWith("/assistant/admission") && method === "PUT") {
+          return Promise.resolve(json({ error: "the admission setting changed since expected_revision; read it again" }, 409));
+        }
+        return Promise.resolve(json({}));
+      }),
+    );
+    await act(async () => root.render(<AdmissionSettingsPage manager="assistant" />));
+    await flush();
+
+    const procs = host.querySelector<HTMLInputElement>('[data-admission-input="global-max-procs"]')!;
+    await act(async () => setInputValue(procs, "6"));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="admission-save-btn"]')!.click());
+    await flush();
+
+    expect(host.querySelector("[data-admission-conflict]")).not.toBeNull();
+    expect(procs.value).toBe("6");
+    const reloadBtn = host.querySelector<HTMLButtonElement>('[data-testid="admission-reload-btn"]')!;
+    expect(reloadBtn.disabled).toBe(false);
+
+    await act(async () => reloadBtn.click());
+    await flush();
+    expect(admissionGets).toBe(2);
+    expect(reloadResolvers).toHaveLength(1);
+    expect(reloadBtn.disabled).toBe(true);
+    expect(procs.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="admission-save-btn"]')!.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="admission-discard-btn"]')!.disabled).toBe(true);
+
+    await act(async () => reloadResolvers[0](json({ error: "temporary outage" }, 500)));
+    await flush();
+    expect(host.querySelector("[data-admission-conflict]")).not.toBeNull();
+    expect(procs.value).toBe("6");
+    expect(reloadBtn.disabled).toBe(false);
+    expect(procs.disabled).toBe(false);
+
+    await act(async () => reloadBtn.click());
+    await flush();
+    expect(host.querySelector("[data-admission-conflict]")).toBeNull();
+    expect(procs.value).toBe("8");
+    expect(host.querySelector('[data-settings-v2-page="automation-admission"]')?.getAttribute("data-admission-revision")).toBe("5");
+  });
+
 
   it("reveals the selected machine and moves focus when a machine overview action jumps to overrides", async () => {
     await renderAdmissionDirect(makeView());
