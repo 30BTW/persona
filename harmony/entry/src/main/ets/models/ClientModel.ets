@@ -4934,8 +4934,7 @@ export class ClientModel {
           }
           if (!current()) return;
           const entry = (await new ChatDraftStore(this.local).list(scope)).find((item: ChatOutboxEntry): boolean => item.id === record.id);
-          if (entry && state === 'done') await this.completeLocalDelivery(entry, scope, repo, generation);
-          else if (entry && current()) await new ChatDraftStore(this.local).settle(scope, entry.id, state);
+          if (entry) await this.messaging.settleReconciledDelivery(entry, scope, state, repo, generation, current);
         }
       } catch (error) {
         if (error instanceof HttpFailure && error.status === 404) {
@@ -4965,8 +4964,7 @@ export class ClientModel {
           if (current() && (state === 'done' || state === 'failed')) await this.reconcileForwardReceipts(new Set<string>(), record ? [record] : []);
           if (!current()) return;
           const entry = (await new ChatDraftStore(this.local).list(scope)).find((item: ChatOutboxEntry): boolean => item.id === id);
-          if (entry && state === 'done') await this.completeLocalDelivery(entry, scope, repo, generation);
-          else if (entry && current() && ['failed', 'pending'].includes(state)) await new ChatDraftStore(this.local).settle(scope, id, state);
+          if (entry) await this.messaging.settleReconciledDelivery(entry, scope, state, repo, generation, current, ['failed', 'pending']);
           if (current()) { this.unresolvedWrites = repo.mutations?.blocked() || []; await this.restoreOutbox(generation, scope); } return;
         }
       } catch (error) {
@@ -4989,7 +4987,7 @@ export class ClientModel {
     }
     await repo.mutations?.acknowledge(id);
     if (!current() || repo.mutations?.blocked().some((record: MutationRecord): boolean => record.id === id)) return;
-    await new ChatDraftStore(this.local).settle(scope, id, 'checked');
+    await this.messaging.settleReconciledDeliveryById(scope, id, 'checked', repo, generation, current);
     if (current()) { this.unresolvedWrites = repo.mutations?.blocked() || []; await this.restoreOutbox(generation, scope); }
   }
   private sshViewKey(hub: string): string { return 'view:' + scopeKey({ groupId: hub, managerId: '' }) + ':ssh-tunnel'; }

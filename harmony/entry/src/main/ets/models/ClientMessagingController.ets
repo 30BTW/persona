@@ -1,6 +1,7 @@
 import { HUB_DICTATION_PATH, isHubDictationAvailable } from '../core/HubDictationWire';
 import type { HubDictationSocket } from '../core/HubDictationSession';
 import { ChatSendFeedback } from '../core/ChatSendFeedback';
+import { sideReplyDrafts } from '../core/SideReplyDrafts';
 import { utf8Bytes } from '../core/TranscriptCache';
 import { ChatDraftStore, ChatDraft, ChatOutboxEntry, draftForwardRows } from './ChatDraftStore';
 import type { OutboxTargetIdPair } from './ChatDraftStore';
@@ -85,6 +86,7 @@ export class ClientMessagingController {
   private readonly host: ClientMessagingHost;
   private static readonly ownSendsLanes: WeakMap<LocalStore, Map<string, OwnSendsLane>> = new WeakMap();
   private static readonly liveDeliveries: WeakMap<Object, Map<string, ChatOutboxEntry>> = new WeakMap();
+  private static readonly outboxVersions: WeakMap<Object, Map<string, number>> = new WeakMap();
   private ownSendsLane?: OwnSendsLane;
   private ownSendsVersion: number = -1;
   private ownSends: OwnSendsBook = new OwnSendsBook();
@@ -233,6 +235,39 @@ export class ClientMessagingController {
     return deliveries;
   }
 
+  private outboxVersionMap(): Map<string, number> {
+    const owner = this.local.storageSession?.() || this.local.storageOwner?.() || this.local;
+    let versions = ClientMessagingController.outboxVersions.get(owner);
+    if (!versions) {
+      versions = new Map<string, number>();
+      ClientMessagingController.outboxVersions.set(owner, versions);
+    }
+    return versions;
+  }
+
+  private outboxVersion(scope: string): number {
+    return this.outboxVersionMap().get(scope) || 0;
+  }
+
+  private bumpOutboxVersion(scope: string): void {
+    const map = this.outboxVersionMap();
+    map.set(scope, (map.get(scope) || 0) + 1);
+  }
+
+  private pairingRevisionForScope(scope: string): number {
+    if (scope.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(scope) as Object;
+        if (Array.isArray(parsed) && parsed.length >= 1 && typeof parsed[0] === 'string' && parsed[0]) {
+          return this.model.pairingRevision(parsed[0] as string);
+        }
+      } catch (_) {
+        return this.model.pairingRevision();
+      }
+    }
+    return this.model.pairingRevision();
+  }
+
   async restoreLocalDelivery(): Promise<void> { await this.restoreOutbox(this.model.connectionGeneration(), this.model.scope()); }
   async restoreOutbox(generation: number, scope: string): Promise<void> {
     void this.restoreOwnSendsForScope(scope);
@@ -240,40 +275,120 @@ export class ClientMessagingController {
     const current = (): boolean => this.model.owns(generation, scope) && this.repository === repository &&
       target === this.model.target() && this.local.accepts('outbox:' + scope, epoch);
     const store = new ChatDraftStore(this.local);
-    const entries = await store.list(scope);
-    if (!current()) return;
-    this.localMessages = entries;
-    if (!this.sendAttempts.has(target)) {
-      const now = Date.now(), last = entries.filter((entry: ChatOutboxEntry): boolean => entry.target === target).pop();
-      if (last && last.state === 'done' && last.acceptedAt > 0 && now < last.acceptedAt + ChatSendFeedback.acceptedWindow) {
-        const attempt = this.makeSendFeedback(this.model.selected,last); attempt.accept(last.acceptedAt);
-        // On cold navigation the cached transcript can precede the outbox read.
-        attempt.observeItems(this.revisionItems);
-        this.sendAttempts.set(target,attempt); this.feedbackChanged();
-      }
-    }
-    const deliveries = this.deliveryLane();
-    for (const entry of entries) {
+    const maxPasses = 8;
+    for (let pass = 0; pass < maxPasses; pass++) {
+      let expectedVersion = this.outboxVersion(scope);
+      const entries = await store.list(scope);
       if (!current()) return;
-      const live = deliveries.get(entry.id);
-      if (live && live.target === entry.target && live.localEpoch === epoch && live.revision === entry.revision) continue;
-      if (entry.state === 'pending' && !entry.confirmedPending && !this.activeMessages.has(entry.id) &&
-        !this.model.unresolvedWrites.some((record: MutationRecord): boolean => record.id === entry.id)) {
-        entry.state = 'unknown';
-        await store.settle(scope, entry.id, 'unknown');
+      if (this.outboxVersion(scope) !== expectedVersion) {
+        if (pass + 1 < maxPasses) continue;
+        return;
       }
-    }
-    for (const entry of entries) {
+      // A restore can race the pending POST. Keep its operation object so both
+      // transcript and transport observe the same terminal transition.
+      if (this.activeMessages.size || this.settlingEchoes.size) {
+        const live = new Map<string, ChatOutboxEntry>();
+        for (const item of this.localMessages) {
+          if (this.activeMessages.has(item.id) || this.settlingEchoes.has(item)) live.set(item.id, item);
+        }
+        for (let i = 0; i < entries.length; i++) {
+          const stored = entries[i], item = live.get(stored.id);
+          if (item && item.target === stored.target && item.localEpoch === epoch &&
+            item.revision === stored.revision && (stored.state === 'pending' || this.settlingEchoes.has(item))) entries[i] = item;
+        }
+      }
+      const deliveries = this.deliveryLane();
+      let retry = false;
+      for (const entry of entries) {
+        if (!current()) return;
+        const live = deliveries.get(entry.id);
+        if (live && live.target === entry.target && live.localEpoch === epoch && live.revision === entry.revision) continue;
+        if (entry.state === 'pending' && !entry.confirmedPending && !this.activeMessages.has(entry.id) &&
+          !this.model.unresolvedWrites.some((record: MutationRecord): boolean => record.id === entry.id)) {
+          if (this.outboxVersion(scope) !== expectedVersion) {
+            if (pass + 1 < maxPasses) {
+              retry = true;
+              break;
+            }
+            return;
+          }
+          entry.state = 'unknown';
+          await store.settle(scope, entry.id, 'unknown');
+          if (!current()) return;
+          if (this.outboxVersion(scope) !== expectedVersion) {
+            if (pass + 1 < maxPasses) {
+              retry = true;
+              break;
+            }
+            return;
+          }
+          this.bumpOutboxVersion(scope);
+          expectedVersion = this.outboxVersion(scope);
+          if (this.local.accepts('outbox:' + scope, epoch) && !repository?.mutations?.scopeRetired) {
+            sideReplyDrafts.settled(entry.target, this.pairingRevisionForScope(scope), entry.id, this.model, 'unknown');
+          }
+        }
+      }
+      if (retry) continue;
+      for (const entry of entries) {
+        if (!current()) return;
+        if (entry.target === target && entry.state === 'done' && !this.settlingEchoes.has(entry) &&
+          !this.host.echoedMessageIdsLower().has(entry.id.toLowerCase())) {
+          await this.completeLocalDelivery(entry, scope, repository, generation, true);
+        }
+      }
       if (!current()) return;
-      if (entry.target === target && entry.state === 'done' && !this.host.echoedMessageIdsLower().has(entry.id.toLowerCase())) {
-        await this.completeLocalDelivery(entry, scope, repository, generation);
+      // A concurrent settlement can finish while older completed rows are cleaning up.
+      // Never publish a mismatched snapshot, even on retry exhaustion.
+      if (this.outboxVersion(scope) !== expectedVersion) {
+        if (pass + 1 < maxPasses) continue;
+        return;
       }
+      this.localMessages = entries;
+      if (!this.sendAttempts.has(target)) {
+        const now = Date.now(), last = entries.filter((entry: ChatOutboxEntry): boolean => entry.target === target).pop();
+        if (last && last.state === 'done' && last.acceptedAt > 0 && now < last.acceptedAt + ChatSendFeedback.acceptedWindow) {
+          const attempt = this.makeSendFeedback(this.model.selected,last); attempt.accept(last.acceptedAt);
+          // On cold navigation the cached transcript can precede the outbox read.
+          attempt.observeItems(this.revisionItems);
+          this.sendAttempts.set(target,attempt); this.feedbackChanged();
+        }
+      }
+      this.syncOutboxState();
+      if (this.model.offlineQueueItems.length) {
+        await this.reconcileOfflineReceipts(scope, target);
+        if (!current()) return;
+        if (this.outboxVersion(scope) !== expectedVersion) {
+          if (pass + 1 < maxPasses) continue;
+          return;
+        }
+      }
+      break;
     }
-    if (!current()) return;
-    this.syncOutboxState();
-    if (this.model.offlineQueueItems.length) await this.reconcileOfflineReceipts(scope, target);
     if (!current()) return;
     this.host.reconcileMessageCopies();
+  }
+
+  async settleReconciledDelivery(entry: ChatOutboxEntry, scope: string, state: string, repo: HubRepository | undefined,
+    generation: number, current: () => boolean, allowedStates?: readonly string[]): Promise<void> {
+    if (state === 'done') {
+      await this.completeLocalDelivery(entry, scope, repo, generation);
+      return;
+    }
+    if (!current() || (allowedStates && !allowedStates.includes(state)) || entry.state === 'done') return;
+    await new ChatDraftStore(this.local).settle(scope, entry.id, state);
+    this.bumpOutboxVersion(scope);
+    const settledState = state === 'checked' ? 'failed' : state;
+    if (this.local.accepts('outbox:' + scope, entry.localEpoch) && !repo?.mutations?.scopeRetired) {
+      sideReplyDrafts.settled(entry.target, this.pairingRevisionForScope(scope), entry.id, this.model, settledState);
+    }
+  }
+
+  async settleReconciledDeliveryById(scope: string, id: string, state: string, repo: HubRepository | undefined,
+    generation: number, current: () => boolean, allowedStates?: readonly string[]): Promise<void> {
+    const entry = (await new ChatDraftStore(this.local).list(scope)).find((item: ChatOutboxEntry): boolean => item.id === id);
+    if (!entry) return;
+    await this.settleReconciledDelivery(entry, scope, state, repo, generation, current, allowedStates);
   }
   syncOutboxState(): void {
     const target = this.model.target();
@@ -421,6 +536,7 @@ export class ClientMessagingController {
         if (pairs.length !== matched.length) this.model.error = 'cache_unavailable';
         if (!pairs.length) return;
         await new ChatDraftStore(this.local).discardEchoedForTargets(scope, pairs);
+        this.bumpOutboxVersion(scope);
         if (!current()) return;
         this.localMessages = this.localMessages.filter((entry: ChatOutboxEntry): boolean =>
           entry.target !== target || !ids.has(entry.id));
@@ -431,12 +547,19 @@ export class ClientMessagingController {
   }
 
   async completeLocalDelivery(entry: ChatOutboxEntry, scope: string, repository: HubRepository | undefined = this.repository,
-    generation: number = this.model.connectionGeneration()): Promise<void> {
+    generation: number = this.model.connectionGeneration(), restoredDone: boolean = false, pairingOverride?: number): Promise<void> {
     const valid = (): boolean => !repository?.mutations?.scopeRetired && this.local.accepts('outbox:' + scope, entry.localEpoch);
     if (!valid()) return;
+    const pairing = pairingOverride !== undefined ? pairingOverride : this.pairingRevisionForScope(scope);
     if (entry.attachmentSnapshot) ChatAttachments.suppressStoredSnapshot(entry.attachmentSnapshot, entry.target);
     const previous = entry.state;
     entry.state = 'done';
+    const liveDelivery = this.deliveryLane().get(entry.id);
+    if (liveDelivery && liveDelivery.target === entry.target && liveDelivery.localEpoch === entry.localEpoch &&
+      liveDelivery.revision === entry.revision) {
+      liveDelivery.state = 'done';
+    }
+    sideReplyDrafts.acknowledge(entry.target, pairing, entry.id);
     // A late receipt still settles its captured storage, never a replacement view.
     if (this.model.owns(generation, scope) && this.repository === repository && this.model.target() === entry.target) {
       const attempt = this.sendAttempts.get(entry.target);
@@ -445,12 +568,12 @@ export class ClientMessagingController {
         (previous === 'unknown' && this.model.error === 'result_unknown'))) this.model.error = '';
       // A late HTTP reply may refer to an entry already retired by a transcript echo.
       const visible = this.localMessages.find((item: ChatOutboxEntry): boolean => item.target === entry.target && item.id === entry.id);
-      if (visible) {
+      if (visible && !restoredDone) {
         visible.state = 'done';
         this.syncOutboxState();
       }
       if (entry.revision && this.model.draftRevision === entry.revision) { this.host.cancelDraftTimer(); this.model.draft = ''; this.model.sourceContext = ''; this.model.draftRevision = ''; }
-      this.host.publishMessages();
+      if (!restoredDone) this.host.publishMessages();
     }
     const store = new ChatDraftStore(this.local);
     const mutations = repository?.mutations;
@@ -462,8 +585,14 @@ export class ClientMessagingController {
       }
     }
     if (!valid()) return;
-    await store.settle(scope, entry.id, 'done', entry.acceptedAt);
+    // A restored terminal row is durable already. Still repair its original
+    // draft and attachment snapshot if a prior process stopped mid-cleanup.
+    if (!restoredDone) {
+      await store.settle(scope, entry.id, 'done', entry.acceptedAt);
+      this.bumpOutboxVersion(scope);
+    }
     if (!valid()) return;
+    if (!restoredDone) sideReplyDrafts.settled(entry.target, pairing, entry.id, this.model, 'done');
     // Offline text sends do not own a composer revision. Settle their durable
     // counterpart before an echo discards the last local record of this receipt.
     if (!entry.revision && !entry.attachmentSnapshot && !entry.context && !entry.imageCount) {
@@ -536,12 +665,15 @@ export class ClientMessagingController {
       if (!current() || (admit && !admit()) || !draftCurrent() || this.model.decisionBlocksMessage() || !this.model.canSend()) {
         feedback.finish(); publishFeedback();
         await store.settle(scope, entry.id, 'failed');
+        this.bumpOutboxVersion(scope);
         this.activeMessages.delete(entry.id); entry.state = 'failed';
         if (current()) { this.model.operationState = 'failed'; this.model.error = 'request_updated'; this.host.publishMessages(); }
+        if (paired()) sideReplyDrafts.settled(target, pairing, entry.id, this.model, 'failed');
         return false;
       }
       this.localMessages = this.localMessages.filter((old: ChatOutboxEntry): boolean => old.id !== entry.id).concat([entry]); this.host.publishMessages();
       // Notify the originating view once the local row exists, before waiting for transport.
+      sideReplyDrafts.staged(this.model, target, pairing, entry.id);
       this.notifyMessageStaged(onStaged);
       const ownImageData = images.map((img: Object): string => {
         const rec = img as Record<string, Object>;
@@ -598,8 +730,11 @@ export class ClientMessagingController {
           try { await store.cacheHeldMessage(scope, target, row, entry.id, raw, paired); }
           catch (_) { cached = false; if (owns()) this.model.error = 'cache_unavailable'; }
           try {
-            await this.completeLocalDelivery(entry, scope, repo, generation);
-            if (cached && owns() && paired()) await store.discardEchoed(scope, [entry.id]);
+            await this.completeLocalDelivery(entry, scope, repo, generation, false, pairing);
+            if (cached && owns() && paired()) {
+              await store.discardEchoed(scope, [entry.id]);
+              this.bumpOutboxVersion(scope);
+            }
             if (current()) {
               this.localMessages = this.localMessages.filter((item: ChatOutboxEntry): boolean => item.id !== entry.id);
               this.syncOutboxState(); this.host.publishMessages();
@@ -610,14 +745,14 @@ export class ClientMessagingController {
       }
       this.activeMessages.delete(entry.id);
       // Keep the live delivery registered until the durable acknowledgement lands.
-      try { await this.completeLocalDelivery(entry, scope, repo, generation); }
+      try { await this.completeLocalDelivery(entry, scope, repo, generation, false, pairing); }
       catch (_) { if (current()) this.model.error = 'cache_unavailable'; }
     } catch (error) {
       feedback.finish(); publishFeedback();
       const alreadyDelivered = (): boolean => entry.state === 'done';
       if (alreadyDelivered()) {
         this.activeMessages.delete(entry.id);
-        try { await this.completeLocalDelivery(entry, scope, repo, generation); } catch (_) { if (current()) this.model.error = 'cache_unavailable'; }
+        try { await this.completeLocalDelivery(entry, scope, repo, generation, false, pairing); } catch (_) { if (current()) this.model.error = 'cache_unavailable'; }
         return true;
       }
       const preDispatchPendingAction = error instanceof HttpFailure && error.code === 'pending_action';
@@ -626,7 +761,10 @@ export class ClientMessagingController {
       this.activeMessages.delete(entry.id); entry.state = pending ? 'pending' : uncertain ? 'unknown' : 'failed'; entry.confirmedPending = pending;
       let storageFailed = false;
       if (staged) {
-        try { await store.settle(scope, entry.id, entry.state); } catch (_) { storageFailed = true; }
+        try {
+          await store.settle(scope, entry.id, entry.state);
+          this.bumpOutboxVersion(scope);
+        } catch (_) { storageFailed = true; }
         // An echo can win while the ambiguous transport outcome is being persisted.
         if (alreadyDelivered()) return true;
       }
@@ -637,6 +775,9 @@ export class ClientMessagingController {
         if (storageFailed) this.model.error = 'cache_unavailable';
         else if (uncertain) this.model.error = pending ? 'pending' : 'result_unknown';
         this.host.publishMessages();
+      }
+      if (staged && !storageFailed && paired() && (entry.state === 'failed' || entry.state === 'unknown' || entry.state === 'pending')) {
+        sideReplyDrafts.settled(target, pairing, entry.id, this.model, entry.state);
       }
       return false;
     } finally {
