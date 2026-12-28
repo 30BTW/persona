@@ -1320,7 +1320,7 @@ func keptSessions(v Settings, tasks []TaskView, links []TodoLink, leads, convs, 
 
 // Resolve leaders without a recorded machine after releasing the directions lock.
 func (s *Service) leadSessions(ctx context.Context, v Settings) []SessionRef {
-	spaces, _ := s.supervisorsWith(v).Spaces(ctx)
+	spaces, _ := s.supervisors(ctx).Spaces(ctx)
 	if len(v.Leaders)+len(spaces) == 0 {
 		return nil
 	}

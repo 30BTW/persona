@@ -1776,7 +1776,7 @@ func (s *Service) seedBookSessionViews(ctx context.Context, cfg Settings) (map[s
 	}
 	picks, ok := s.models().ModelPicksSet()
 	partial = partial || !ok
-	activeIDs := s.supervisorsWith(cfg).ActiveIDs(ctx)
+	activeIDs := s.supervisors(ctx).ActiveIDs(ctx)
 	pinned := s.models().PinnedPicks(ctx, cfg.Main, activeIDs, picks)
 	for id, p := range picks {
 		pick := p.ProtoPick()
