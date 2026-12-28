@@ -263,9 +263,10 @@ const (
 	maxSeriesBuckets = 32 * 24 * 60
 )
 
+// validMachineID rejects empty, dot-segment, and control-character IDs. Opaque IDs containing '/' or '\'
+// are allowed because callers encode the ID as a single segment with url.PathEscape.
 func validMachineID(id string) bool {
 	return id != "" && id != "." && id != ".." &&
-		!strings.ContainsAny(id, "/\\") &&
 		strings.IndexFunc(id, unicode.IsControl) < 0
 }
 

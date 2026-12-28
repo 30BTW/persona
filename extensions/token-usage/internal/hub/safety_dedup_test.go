@@ -7,6 +7,9 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -43,7 +46,7 @@ func TestUsageRejectsUnboundedSeriesBucketExpansion(t *testing.T) {
 	}
 }
 
-func TestClientRejectsPathTraversalMachineIDs(t *testing.T) {
+func TestClientRejectsInvalidMachineIDs(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -52,19 +55,110 @@ func TestClientRejectsPathTraversalMachineIDs(t *testing.T) {
 	defer srv.Close()
 
 	c := New(srv.URL, "secret-token", nil)
-	for _, badID := range []string{"", ".", "..", "../admin", "a/b", `a\b`, "m1\r\nX-Test: 1", "m1\x00"} {
-		if _, _, err := c.Shares(context.Background(), badID, "24h"); err == nil {
-			t.Errorf("Shares accepted bad machine ID %q", badID)
-		}
-		if _, err := c.Usage(context.Background(), badID, "24h", "alpha", "cli"); err == nil {
-			t.Errorf("Usage accepted bad machine ID %q", badID)
-		}
-		if _, err := c.Pull(context.Background(), badID, "24h"); err == nil {
-			t.Errorf("Pull accepted bad machine ID %q", badID)
+	for _, badID := range []string{"", ".", "..", "m1\r\nX-Test: 1", "m1\n", "m1\x00", "m1\t", "m1\x7f"} {
+		for _, op := range []struct {
+			name string
+			call func() error
+		}{
+			{"Shares", func() error { _, _, err := c.Shares(context.Background(), badID, "24h"); return err }},
+			{"Usage", func() error { _, err := c.Usage(context.Background(), badID, "24h", "alpha", "cli"); return err }},
+			{"Pull", func() error { _, err := c.Pull(context.Background(), badID, "24h"); return err }},
+		} {
+			err := op.call()
+			if err == nil {
+				t.Errorf("%s accepted bad machine ID %q", op.name, badID)
+				continue
+			}
+			var he *Error
+			if !errors.As(err, &he) || he.Kind != ErrKindBadAddress {
+				t.Errorf("%s(%q) error = %v, want *Error with ErrKindBadAddress", op.name, badID, err)
+			}
 		}
 	}
 	if n := hits.Load(); n != 0 {
 		t.Fatalf("bad machine IDs still sent %d HTTP requests with bearer token", n)
+	}
+}
+
+func TestClientAllowsOpaqueSlashAndBackslashMachineIDs(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		id       string
+		wantPath string
+	}{
+		{name: "slash", id: "org/desk", wantPath: "/api/v1/machines/org%2Fdesk/usage"},
+		{name: "backslash", id: `corp\workstation`, wantPath: "/api/v1/machines/corp%5Cworkstation/usage"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var gotPaths []string
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				escaped := r.URL.EscapedPath()
+				mu.Lock()
+				gotPaths = append(gotPaths, escaped)
+				mu.Unlock()
+
+				if escaped != tt.wantPath {
+					http.Error(w, "unexpected escaped path "+escaped, http.StatusBadRequest)
+					return
+				}
+				q := r.URL.Query()
+				if !q.Has("model") && !q.Has("launcher") {
+					write(w, map[string]any{"usage": map[string]any{
+						"models":    []Share{{Name: "alpha", In: 120}},
+						"launchers": []Share{{Name: "cli", In: 120}},
+					}})
+					return
+				}
+				write(w, series(600, 60, 120, 30))
+			}))
+			defer srv.Close()
+
+			c := New(srv.URL, "tok", nil)
+
+			models, launchers, err := c.Shares(context.Background(), tt.id, "24h")
+			if err != nil {
+				t.Fatalf("Shares(%q) failed: %v", tt.id, err)
+			}
+			if len(models) != 1 || models[0].Name != "alpha" || len(launchers) != 1 || launchers[0].Name != "cli" {
+				t.Fatalf("Shares(%q) = models:%+v launchers:%+v", tt.id, models, launchers)
+			}
+
+			s, err := c.Usage(context.Background(), tt.id, "24h", "alpha", "cli")
+			if err != nil {
+				t.Fatalf("Usage(%q) failed: %v", tt.id, err)
+			}
+			if len(s.Points) != 1 || s.Points[0].In != 120 || s.Points[0].Out != 30 {
+				t.Fatalf("Usage(%q) = %+v", tt.id, s)
+			}
+
+			buckets, err := c.Pull(context.Background(), tt.id, "1h")
+			if err != nil {
+				t.Fatalf("Pull(%q) failed: %v", tt.id, err)
+			}
+			if len(buckets) != 1 || buckets[0].Total() != 150 || buckets[0].Model != "alpha" || buckets[0].Launcher != "cli" {
+				t.Fatalf("Pull(%q) = %+v", tt.id, buckets)
+			}
+
+			mu.Lock()
+			paths := append([]string(nil), gotPaths...)
+			mu.Unlock()
+			// Shares (1) + Usage (1) + Pull (1 Shares + 1 Usage) = 4 requests.
+			if len(paths) != 4 {
+				t.Fatalf("got %d requests (%v), want 4", len(paths), paths)
+			}
+			wantSegment := url.PathEscape(tt.id)
+			for i, p := range paths {
+				if p != tt.wantPath {
+					t.Errorf("request %d EscapedPath = %q, want %q", i, p, tt.wantPath)
+				}
+				segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+				if len(segs) != 5 || segs[3] != wantSegment {
+					t.Errorf("request %d segments = %q, want 5 segments with machine segment %q", i, segs, wantSegment)
+				}
+			}
+		})
 	}
 }
 
