@@ -407,11 +407,24 @@ func (c *Component) CleanRoundSession(session string) bool {
 	return ok
 }
 
-// roundUnderWay: the hub has a scheduled round under way in session on machine.
+// roundUnderWay: the hub has a live (within RoundTTL) scheduled round under way in session on machine.
 func (c *Component) roundUnderWay(machine, session string) bool {
 	c.sched.Mu.Lock()
 	defer c.sched.Mu.Unlock()
-	return len(c.sched.rounds[RoundKey(machine, session)]) > 0
+	k := RoundKey(machine, session)
+	rounds := c.sched.rounds[k]
+	if len(rounds) == 0 {
+		return false
+	}
+	live := c.sched.liveRoundsLocked(machine, session, c.scheduleNow())
+	if len(live) == 0 {
+		delete(c.sched.rounds, k)
+		return false
+	}
+	if len(live) < len(rounds) {
+		c.sched.rounds[k] = live
+	}
+	return true
 }
 
 // LiveRound is the one round the hub has under way in session, false when there is none or more than one (two tasks'
