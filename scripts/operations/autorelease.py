@@ -57,6 +57,7 @@ import time
 TARGETS = {"hub", "web", "testflight"}
 COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 LOG_PATH = None
+KILL_WAIT_SECONDS = 5
 GIT_LOCATORS = {
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
     "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -255,12 +256,23 @@ def execute(argv, cwd, env, timeout, capture=False, output_path=None, action_bra
         except subprocess.TimeoutExpired:
             kill_group(process.pid, signal.SIGTERM)
             try:
-                process.wait(timeout=5)
+                process.wait(timeout=KILL_WAIT_SECONDS)
             except subprocess.TimeoutExpired:
                 pass
             # Always kill the group, even if its leader already exited on TERM.
             kill_group(process.pid, signal.SIGKILL)
-            process.communicate()
+            try:
+                process.communicate(timeout=KILL_WAIT_SECONDS)
+            except subprocess.TimeoutExpired:
+                if process.stdout is not None:
+                    try:
+                        process.stdout.close()
+                    except OSError:
+                        pass
+                try:
+                    process.wait(timeout=KILL_WAIT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    pass
             raise WorkerError("timeout") from None
         if process.returncode:
             # Descendants inherited the output's file offset. Stop every writer
@@ -278,11 +290,19 @@ def execute(argv, cwd, env, timeout, capture=False, output_path=None, action_bra
         # releasing locks; then remove any remaining children in this session.
         kill_group(process.pid, signal.SIGTERM)
         try:
-            process.wait(timeout=5)
+            process.wait(timeout=KILL_WAIT_SECONDS)
         except subprocess.TimeoutExpired:
             pass
         kill_group(process.pid, signal.SIGKILL)
-        process.wait()
+        if process.stdout is not None:
+            try:
+                process.stdout.close()
+            except OSError:
+                pass
+        try:
+            process.wait(timeout=KILL_WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
         if output_stream:
             output_stream.close()
 
