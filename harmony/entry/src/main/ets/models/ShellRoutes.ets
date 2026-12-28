@@ -382,8 +382,59 @@ export class ShellRoutes {
     if ((this.shownName === 'session' || this.shownName === 'tools') && this.routeRow(this.shownParam).machine === removedId) void this.openMain();
     this.model.refresh().catch((): void => {});
   }
-  openReader(address: string, manager: string = ''): void {
+  private resolveReaderOwner(originOwner?: ClientModel): ClientModel {
+    if (originOwner) return originOwner;
+    if (
+      !this.phoneSettingsShown &&
+      !this.spacesShown &&
+      !this.activityVisible &&
+      this.shownName === 'settings' &&
+      NavigationContext.from(this.shownName, this.shownParam).scoped &&
+      this.detailModel !== this.model &&
+      this.detailOwner === this.detailModel
+    ) {
+      return this.detailModel;
+    }
+    return this.model;
+  }
+  private isScopedReaderOwner(owner: ClientModel): boolean {
+    return owner !== this.model || owner.isDetached();
+  }
+  private scopedSettingsTarget(owner: ClientModel): ResourceRow | undefined {
+    if (!owner.profile.id) return undefined;
+    const selected = owner.selected;
+    if (selected && selected.id && (!selected.group || selected.group === owner.profile.id)) {
+      if (selected.group === owner.profile.id && (!owner.profile.manager || selected.manager === owner.profile.manager)) {
+        return selected;
+      }
+      const copy = NavigationContext.rowFrom(JSON.stringify(selected));
+      copy.group = copy.group || owner.profile.id;
+      copy.manager = copy.manager || owner.profile.manager;
+      return copy;
+    }
+    const row = new ResourceRow(owner.profile.id, owner.profile.name || owner.profile.id, 'settings_detail');
+    row.group = owner.profile.id;
+    row.manager = owner.profile.manager;
+    return row;
+  }
+  openReader(address: string, manager: string = '', originOwner?: ClientModel): void {
     if (isPhoneConnectorSettingsLink(address)) { this.openPhoneConnectorSettings(); return; }
+    const owner = this.resolveReaderOwner(originOwner);
+    if (owner.profile.id && !owner.demo) {
+      const hubUrls: string[] = [owner.profile.baseUrl].concat(
+        owner.profile.addresses || [],
+        owner.profile.viaAddresses || []
+      );
+      const hubSettingsRoute = resolveSettingsRouteTarget(address, hubUrls, manager);
+      if (hubSettingsRoute) {
+        this.spacesShown = false;
+        this.phoneSettingsShown = false;
+        this.phoneSettingsDepth = -1;
+        const scoped = this.isScopedReaderOwner(owner);
+        this.openSettings(hubSettingsRoute, scoped, scoped ? this.scopedSettingsTarget(owner) : undefined);
+        return;
+      }
+    }
     const historyRoute = parseInboxHistoryRoute(address);
     if (historyRoute) {
       if (historyRoute.tab === 'history') this.openInboxHistory(historyRoute.focus || ''); else this.openSpace('inbox');
@@ -891,7 +942,7 @@ export class ShellRoutes {
   }
   private openResources(kind: string): void { this.model.listResources(kind); this.stack.pushPath({ name: 'resources', param: kind }); this.savePath(); }
   private normalizeSettingsPage(page: string): string { return resolveSettingsRouteTarget(page); }
-  openSettings(page: string, contextual: boolean = false): void { page = this.normalizeSettingsPage?.(page) ?? page; if (page === 'navigation_order') { this.spacesShown = false; this.phoneSettingsShown = false; this.host.openNavigationOrder(); return; } if (page === 'standing_authorizations') { this.spacesShown = false; this.phoneSettingsShown = false; this.host.openStandingAuth(); return; } if (page === 'assistant_notifications') { this.spacesShown = false; this.phoneSettingsShown = false; this.openInboxHistory(); return; } if (page === 'weekly_review') { this.spacesShown = false; this.phoneSettingsShown = false; this.host.openWeeklyReview(); return; } if (page === 'push_intercepts') { this.spacesShown = false; this.phoneSettingsShown = false; this.host.openPushIntercepts(); return; } if (page === 'owner_approval') { this.spacesShown = false; this.phoneSettingsShown = false; this.host.openOwnerApproval(); return; } const topIndex = this.stack.size() - 1; if (!contextual && topIndex >= 0 && this.stack.getAllPathName()[topIndex] === 'settings' && this.settingsKind(this.stack.getParamByIndex(topIndex) as Object) === page) { this.spacesShown = false; this.phoneSettingsShown = false; this.settingsPage = page; return; } if (page === 'appearance' || page === 'phone_agent_layout' || page === 'phone_look_layout') this.ensureAgentWorkspace(); this.settingsPage = page; this.stack.pushPath({ name: 'settings', param: NavigationContext.settings(page, contextual ? this.detailModel.selected : undefined) }); this.savePath(); }
+  openSettings(page: string, contextual: boolean = false, scopedTarget?: ResourceRow): void { page = this.normalizeSettingsPage?.(page) ?? page; if (page === 'navigation_order') { this.spacesShown = false; this.phoneSettingsShown = false; this.host.openNavigationOrder(); return; } if (page === 'standing_authorizations') { this.spacesShown = false; this.phoneSettingsShown = false; this.host.openStandingAuth(); return; } if (page === 'assistant_notifications') { this.spacesShown = false; this.phoneSettingsShown = false; this.openInboxHistory(); return; } if (page === 'weekly_review') { this.spacesShown = false; this.phoneSettingsShown = false; this.host.openWeeklyReview(); return; } if (page === 'push_intercepts') { this.spacesShown = false; this.phoneSettingsShown = false; this.host.openPushIntercepts(); return; } if (page === 'owner_approval') { this.spacesShown = false; this.phoneSettingsShown = false; this.host.openOwnerApproval(); return; } const topIndex = this.stack.size() - 1; if (!contextual && topIndex >= 0 && this.stack.getAllPathName()[topIndex] === 'settings' && !NavigationContext.from('settings', this.stack.getParamByIndex(topIndex) as string).scoped && this.settingsKind(this.stack.getParamByIndex(topIndex) as Object) === page) { this.spacesShown = false; this.phoneSettingsShown = false; this.settingsPage = page; return; } if (page === 'appearance' || page === 'phone_agent_layout' || page === 'phone_look_layout') this.ensureAgentWorkspace(); this.settingsPage = page; this.stack.pushPath({ name: 'settings', param: NavigationContext.settings(page, contextual ? (scopedTarget || this.detailModel.selected) : undefined) }); this.savePath(); }
   isAdminPage(page: string): boolean { return isAdminSettingsPage(page); }
   settingsLabel(page: string): string { return resolveSettingsLabelKey(page); }
   private settingsTitle(param: Object): string { const descriptor = NavigationContext.from('settings', param as string); return descriptor.scoped && ['extension_detail', 'connector_detail', 'channel_detail', 'extension_catalog','model_purpose'].includes(descriptor.page) ? descriptor.row.title : tr(this.settingsLabel(descriptor.page)); }

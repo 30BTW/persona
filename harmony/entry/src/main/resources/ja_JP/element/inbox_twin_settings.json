@@ -1,0 +1,56 @@
+{
+  "string": [
+    {
+      "name": "inbox_twin_title",
+      "value": "受信トレイの AI 分身"
+    },
+    {
+      "name": "inbox_twin_switch_title",
+      "value": "AI 分身"
+    },
+    {
+      "name": "inbox_twin_switch_footer",
+      "value": "受信トレイの新着メッセージに返信案を作ります。オフにすると、作成途中の下書きは「要対応」に戻ります。"
+    },
+    {
+      "name": "inbox_twin_auto_start_title",
+      "value": "Agent を自動起動"
+    },
+    {
+      "name": "inbox_twin_auto_start_footer",
+      "value": "AI 分身が Agent の起動を提案した際、待機時間中に操作がなければ自動で起動します。"
+    },
+    {
+      "name": "inbox_twin_auto_start_off_footer",
+      "value": "先に AI 分身をオンにしてください。"
+    },
+    {
+      "name": "inbox_twin_computer_section",
+      "value": "AI 分身を実行するパソコン"
+    },
+    {
+      "name": "inbox_twin_computer_default",
+      "value": "アシスタントの既定のパソコン"
+    },
+    {
+      "name": "inbox_twin_unsupported",
+      "value": "Persona サーバーを更新すると、この設定を確認、変更できます。"
+    },
+    {
+      "name": "inbox_twin_read_only",
+      "value": "この Persona サーバーでは現在の設定を確認できます。"
+    },
+    {
+      "name": "inbox_twin_load_failed",
+      "value": "AI 分身の設定を読み込めませんでした。"
+    },
+    {
+      "name": "inbox_twin_save_failed",
+      "value": "AI 分身の設定を保存できませんでした。もう一度お試しください。"
+    },
+    {
+      "name": "phone_search_alias_inbox_twin",
+      "value": "受信トレイ AI 分身 パソコン Agent 自動起動 返信案"
+    }
+  ]
+}
