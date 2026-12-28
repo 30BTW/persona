@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -754,8 +755,36 @@ func (policy scope) readPath(arg, cwd string, recursive bool) (allowed bool) {
 	if strings.ContainsRune(arg, '*') && !strings.ContainsAny(arg, "?[]{}$~\\") {
 		return policy.readGlobPath(arg, cwd, recursive)
 	}
+	return policy.readLiteralPath(arg, cwd, recursive)
+}
+
+func (policy scope) readLiteralPath(arg, cwd string, recursive bool) bool {
 	if !policy.validPathSyntax(arg, cwd, true) {
 		return false
+	}
+	return policy.readResolvedPath(arg, cwd, recursive)
+}
+
+func (policy scope) readExpandedPath(arg, cwd string, recursive bool) bool {
+	if arg == "" || strings.ContainsRune(arg, '\x00') || hasWindowsDrivePrefix(arg) || isUnsafeCrossOSOrUNCPath(arg) {
+		return false
+	}
+	if readonlyGuardedDir(policy.mask(cwd)) || readonlyGuardedTarget(policy.mask(arg), policy.mask(cwd)) {
+		return false
+	}
+	for _, seg := range strings.Split(normalizeReadonlySlash(policy.mask(arg)), "/") {
+		if seg == ".." || readonlyCredentialSegment(seg) {
+			return false
+		}
+	}
+	return policy.readResolvedPath(arg, cwd, recursive)
+}
+
+func (policy scope) readResolvedPath(arg, cwd string, recursive bool) bool {
+	for _, seg := range strings.Split(normalizeReadonlySlash(arg), "/") {
+		if seg != "." && seg != ".." && (strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ")) {
+			return false
+		}
 	}
 	target, ok := policy.resolve(arg, cwd)
 	if !ok || !recursive {
@@ -785,17 +814,25 @@ func (policy scope) readPath(arg, cwd string, recursive bool) (allowed bool) {
 }
 
 // readGlobPath validates a non-leading `*`-only glob pattern on the local
-// filesystem, refusing credential patterns/segments and requiring every
-// matched file to satisfy policy.readPath.
+// filesystem, refusing credential patterns/segments, protected ancestors,
+// unreadable directories, and unsafe unmatched suffixes, and requiring every
+// matched path (and traversed intermediate directory) to satisfy policy.readPath.
 func (policy scope) readGlobPath(arg, cwd string, recursive bool) bool {
 	if arg == "" || strings.ContainsRune(arg, '\x00') || strings.HasPrefix(arg, "-") ||
 		strings.HasPrefix(arg, "*") || hasWindowsDrivePrefix(arg) || isUnsafeCrossOSOrUNCPath(arg) {
 		return false
 	}
 	norm := normalizeReadonlySlash(arg)
+	isAbs := strings.HasPrefix(norm, "/")
 	segs := strings.Split(norm, "/")
 	for i, seg := range segs {
 		if seg == ".." {
+			return false
+		}
+		if seg == "" {
+			if i == 0 && isAbs {
+				continue
+			}
 			return false
 		}
 		if seg == "." && i == 0 {
@@ -813,40 +850,180 @@ func (policy scope) readGlobPath(arg, cwd string, recursive bool) bool {
 			}
 		}
 	}
-	// Resolve the static parent directory prefix before the first wildcard segment.
-	var prefixSegs []string
-	for _, seg := range segs {
+	// Resolve the static parent directory prefix before the first wildcard segment,
+	// preserving "/" when a root-anchored glob starts with a wildcard component.
+	firstWild := -1
+	for i, seg := range segs {
 		if strings.ContainsRune(seg, '*') {
+			firstWild = i
 			break
 		}
-		prefixSegs = append(prefixSegs, seg)
 	}
-	dir := strings.Join(prefixSegs, "/")
-	if dir == "" {
+	if firstWild < 0 {
+		return false
+	}
+	var dir string
+	if isAbs {
+		if firstWild <= 1 {
+			dir = "/"
+		} else {
+			dir = strings.Join(segs[:firstWild], "/")
+		}
+	} else if firstWild == 0 {
 		dir = "."
+	} else {
+		dir = strings.Join(segs[:firstWild], "/")
 	}
 	if !policy.readPath(dir, cwd, false) {
 		return false
 	}
-	absPattern := arg
-	if !filepath.IsAbs(absPattern) {
-		absPattern = filepath.Join(cwd, arg)
+	resolvedDir, ok := policy.resolve(dir, cwd)
+	if !ok {
+		return false
 	}
-	matches, err := filepath.Glob(absPattern)
-	if err != nil {
+	if policy.protectedAncestor(resolvedDir) ||
+		within(filepath.Join(policy.home, ".config", "gh"), resolvedDir) ||
+		within(filepath.Join(policy.home, "Library", "Keychains"), resolvedDir) {
+		return false
+	}
+	wildSegs := segs[firstWild:]
+	relPrefix := dir
+	if !isAbs && relPrefix == "." {
+		relPrefix = ""
+	}
+	matches, ok := policy.expandReadonlyGlob(resolvedDir, relPrefix, cwd, wildSegs)
+	if !ok {
 		return false
 	}
 	if len(matches) == 0 {
-		// Unmatched glob is allowed only when its leaf has a fixed non-credential suffix (e.g. `*.go`).
-		leaf := segs[len(segs)-1]
-		return leaf != "*" && strings.Contains(leaf, ".")
+		// Unmatched globs are only allowed for a single leaf segment with a fixed,
+		// non-wildcard, non-credential suffix (e.g. `*.go`).
+		if len(wildSegs) != 1 {
+			return false
+		}
+		return safeUnmatchedGlobLeaf(wildSegs[0])
 	}
 	for _, m := range matches {
-		if !policy.readPath(m, cwd, recursive) {
+		if !policy.readExpandedPath(m, cwd, recursive) {
 			return false
 		}
 	}
 	return true
+}
+
+func safeUnmatchedGlobLeaf(leaf string) bool {
+	dot := strings.LastIndexByte(leaf, '.')
+	if dot < 0 || dot == len(leaf)-1 {
+		return false
+	}
+	suffix := leaf[dot:]
+	if strings.ContainsRune(suffix, '*') {
+		return false
+	}
+	return !readonlyCredentialSegment("x" + suffix)
+}
+
+// expandReadonlyGlob expands wildcard segments directly beneath resolvedDir
+// without passing cwd through filepath.Glob (so glob metacharacters like `[id]`
+// in cwd are treated literally) and fails closed on directory read errors or
+// unsafe intermediate directories.
+func (policy scope) expandReadonlyGlob(resolvedDir, relPrefix, cwd string, wildSegs []string) ([]string, bool) {
+	const maxGlobEntries = 10000
+	remaining := maxGlobEntries
+	var matches []string
+	var walk func(curDir, relDir string, idx int) bool
+	walk = func(curDir, relDir string, idx int) bool {
+		seg := wildSegs[idx]
+		isLast := idx == len(wildSegs)-1
+		if !strings.ContainsRune(seg, '*') {
+			next := filepath.Join(curDir, seg)
+			relNext := seg
+			if relDir != "" {
+				relNext = filepath.Join(relDir, seg)
+			}
+			if _, err := os.Lstat(next); err != nil {
+				return os.IsNotExist(err)
+			}
+			if isLast {
+				remaining--
+				if remaining < 0 {
+					return false
+				}
+				matches = append(matches, relNext)
+				return true
+			}
+			if !policy.readExpandedPath(relNext, cwd, false) {
+				return false
+			}
+			info, err := os.Stat(next)
+			if err != nil {
+				return os.IsNotExist(err)
+			}
+			if !info.IsDir() {
+				return true
+			}
+			return walk(next, relNext, idx+1)
+		}
+		entries, err := os.ReadDir(curDir)
+		if err != nil {
+			// Only an initially absent static parent directory may produce zero matches;
+			// EACCES or unreadable intermediate directories fail closed.
+			return idx == 0 && os.IsNotExist(err)
+		}
+		remaining -= len(entries)
+		if remaining < 0 {
+			return false
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			matched, err := path.Match(seg, name)
+			if err != nil {
+				return false
+			}
+			if !matched {
+				continue
+			}
+			next := filepath.Join(curDir, name)
+			relNext := name
+			if relDir != "" {
+				relNext = filepath.Join(relDir, name)
+			}
+			if isLast {
+				matches = append(matches, relNext)
+				continue
+			}
+			if entry.Type()&os.ModeSymlink != 0 {
+				if !policy.readExpandedPath(relNext, cwd, false) {
+					return false
+				}
+				info, err := os.Stat(next)
+				if err != nil {
+					return false
+				}
+				if !info.IsDir() {
+					continue
+				}
+				if !walk(next, relNext, idx+1) {
+					return false
+				}
+				continue
+			}
+			if !entry.IsDir() {
+				continue
+			}
+			if !policy.readExpandedPath(relNext, cwd, false) {
+				return false
+			}
+			if !walk(next, relNext, idx+1) {
+				return false
+			}
+		}
+		return true
+	}
+	if !walk(resolvedDir, relPrefix, 0) {
+		return nil, false
+	}
+	return matches, true
 }
 
 // Limit both directory fan-out and depth. Never treat a partial scan,
