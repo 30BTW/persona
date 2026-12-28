@@ -130,14 +130,3 @@ type planStartResponse struct {
 func NewPlanStartResponse(plan any, autoCovered bool, message string, warnings []string) any {
 	return planStartResponse{Plan: plan, AutoCovered: autoCovered, Message: message, Warnings: warnings}
 }
-
-// RetrySavePlan retries an optimistic plan merge step up to attempts times.
-func RetrySavePlan(attempts int, step func() (bool, error)) (bool, error) {
-	for range attempts {
-		saved, err := step()
-		if err != nil || saved {
-			return saved, err
-		}
-	}
-	return false, nil
-}

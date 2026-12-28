@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
-	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/traytell"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -75,11 +74,22 @@ func (b *Plans) EditTask(ctx context.Context, store platform.Store, id string, i
 	return check(ctx, *revision, edit)
 }
 
+// retrySave repeats a compare-and-save step that lost to another writer, up to attempts times.
+func retrySave(attempts int, step func() (bool, error)) (bool, error) {
+	for range attempts {
+		saved, err := step()
+		if err != nil || saved {
+			return saved, err
+		}
+	}
+	return false, nil
+}
+
 // SaveAdmission preserves sibling progress on a permission resume. A rejected
 // comparison re-reads the current version before merging the exclusions again.
 func (b *Plans) SaveAdmission(ctx context.Context, store platform.Store, row *db.TaskPlanRow, merge func(db.TaskPlanRow) (json.RawMessage, error), closed error) (bool, error) {
 	defer b.editing(row.ID)()
-	saved, err := permconfirm.RetrySavePlan(3, func() (bool, error) {
+	saved, err := retrySave(3, func() (bool, error) {
 		cur, err := b.Load(ctx, store, row.ID)
 		if err != nil {
 			return false, err
@@ -105,7 +115,7 @@ func (b *Plans) SaveAdmission(ctx context.Context, store platform.Store, row *db
 func (b *Plans) Settle(ctx context.Context, store platform.Store, id, from string, decide func(db.TaskPlanRow) (db.TaskPlanRow, bool), publish func(db.TaskPlanRow), closed error) error {
 	defer b.editing(id)()
 	var next db.TaskPlanRow
-	saved, err := permconfirm.RetrySavePlan(3, func() (bool, error) {
+	saved, err := retrySave(3, func() (bool, error) {
 		cur, err := b.Load(ctx, store, id)
 		if err != nil {
 			return false, err

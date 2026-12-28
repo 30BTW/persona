@@ -213,3 +213,14 @@ func TestPlanStartSettlementSerializesWithEdits(t *testing.T) {
 		}
 	})
 }
+
+func TestRetrySaveStopsAtTheFirstSave(t *testing.T) {
+	attempts := 0
+	saved, err := retrySave(3, func() (bool, error) {
+		attempts++
+		return attempts == 2, nil
+	})
+	if err != nil || !saved || attempts != 2 {
+		t.Fatalf("retrySave = %v %v after %d attempts", saved, err, attempts)
+	}
+}
