@@ -1,8 +1,9 @@
 // An install, upgrade or uninstall in steps (docs/protocol/protocol.md "Extension install, upgrade and uninstall progress", #3277): every step with its
 // state, the download's bytes as a bar, where it stopped and why, and a retry. The hub pushes each change; the page
 // only draws what lib/extension-operations.ts keeps.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
+import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import {
   latestFor, opError, opLine, operations, shownSteps, stepDetail, stepFraction, stepLabel, stepsDone, toolLines, watchOperations,
   type ExtensionOperation, type ExtensionOpStep, type ToolLine,
@@ -108,18 +109,79 @@ export function OperationSteps({ op, onRetry, onCancel, onReview, onDismiss }: {
   onReview?: () => void;
   onDismiss?: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const scopeKey = `${owner}\0${op.id}`;
+  const [busyState, setBusyState] = useState<{ scope: string; busy: boolean }>({ scope: scopeKey, busy: false });
+  const busy = busyState.scope === scopeKey && busyState.busy;
+  if (busyState.scope !== scopeKey) {
+    setBusyState({ scope: scopeKey, busy: false });
+  }
+
+  const mountedRef = useRef(true);
+  const prevScopeRef = useRef(scopeKey);
+  const scopeEpochRef = useRef(0);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      busyRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevScopeRef.current !== scopeKey) {
+      prevScopeRef.current = scopeKey;
+      scopeEpochRef.current += 1;
+      busyRef.current = false;
+    }
+  }, [scopeKey]);
+
+  const syncScope = (reqScope: string) => {
+    if (prevScopeRef.current !== reqScope) {
+      prevScopeRef.current = reqScope;
+      scopeEpochRef.current += 1;
+      busyRef.current = false;
+    }
+  };
+
   const steps = shownSteps(op);
   const { done, total } = stepsDone(op);
   const title = op.kind === "uninstall" ? t("settings-extensionmarket.op_title_uninstall") : op.kind === "upgrade" ? t("settings-extensionmarket.op_title_upgrade") : t("settings-extensionmarket.op_title");
   const run = (f?: () => Promise<void>) => async () => {
     if (!f) return;
-    setBusy(true);
+    const reqOwner = credentialOwner();
+    if (reqOwner !== owner) return;
+    const reqScope = `${reqOwner}\0${op.id}`;
+    syncScope(reqScope);
+    if (busyRef.current || busy) return;
+    const reqEpoch = scopeEpochRef.current;
+    busyRef.current = true;
+    setBusyState({ scope: reqScope, busy: true });
+    const isScopeCurrent = () =>
+      prevScopeRef.current === reqScope &&
+      scopeEpochRef.current === reqEpoch &&
+      credentialOwner() === reqOwner;
     try {
       await f();
+    } catch {
+      // Prevent unhandled promise rejection while still releasing busy state cleanly.
     } finally {
-      setBusy(false);
+      if (isScopeCurrent()) busyRef.current = false;
+      if (mountedRef.current && isScopeCurrent()) {
+        setBusyState((cur) => (cur.scope === reqScope && cur.busy ? { scope: reqScope, busy: false } : cur));
+      }
     }
+  };
+  const runSync = (f?: () => void) => () => {
+    if (!f) return;
+    const reqOwner = credentialOwner();
+    if (reqOwner !== owner) return;
+    const reqScope = `${reqOwner}\0${op.id}`;
+    syncScope(reqScope);
+    if (busyRef.current || busy) return;
+    f();
   };
   const failed = op.state === "failed";
   const nodeErrors = Object.entries(steps.find((s) => s.id === "nodes")?.machines?.errors ?? {});
@@ -148,7 +210,7 @@ export function OperationSteps({ op, onRetry, onCancel, onReview, onDismiss }: {
       {(failed || op.state === "needs_consent" || (op.state === "running" && onCancel)) && (
         <div className="mt-2.5 flex items-center justify-end gap-2">
           {failed && onDismiss && (
-            <Button tone="quiet" onClick={onDismiss} disabled={busy}>
+            <Button tone="quiet" onClick={runSync(onDismiss)} disabled={busy}>
               {t("settings-extensionmarket.op_dismiss")}
             </Button>
           )}
@@ -158,12 +220,12 @@ export function OperationSteps({ op, onRetry, onCancel, onReview, onDismiss }: {
             </Button>
           )}
           {op.state === "needs_consent" && onReview && (
-            <Button tone="primary" icon="shield" onClick={onReview} disabled={busy}>
+            <Button tone="primary" icon="shield" onClick={runSync(onReview)} disabled={busy}>
               {t("settings-extensionmarket.op_review")}
             </Button>
           )}
           {failed && op.retryable && onRetry && (
-            <Button tone="primary" icon="retry" busy={busy} onClick={() => void run(onRetry)()}>
+            <Button tone="primary" icon="retry" busy={busy} disabled={busy} onClick={() => void run(onRetry)()}>
               {t("settings-extensionmarket.op_retry")}
             </Button>
           )}
