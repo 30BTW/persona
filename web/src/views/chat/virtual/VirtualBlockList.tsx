@@ -200,7 +200,7 @@ export function VirtualBlockList({
   }, [env.ready, scroller, measureScrollMargin]);
 
   // Synchronously calibrate scrollMargin and re-measure the few currently mounted viewport blocks on commit so
-  // synchronous content height changes (e.g. Markdown finishing, <details> toggle, sibling banners) update before paint
+  // synchronous content height changes (e.g. Markdown finishing, a fold opening or closing, sibling banners) update before paint
   // without 1-frame clipping; measureScrollMargin and applyHeight skip state/virtualizer updates when unchanged.
   useLayoutEffect(() => {
     if (!env.ready || !scroller) return;
