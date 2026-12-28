@@ -66,6 +66,8 @@ export struct PhoneAllChats {
   @Local private shiftHeld: boolean = false;
   @Local private focusedRowIndex: number = -1;
   private timer: number = -1;
+  private mounted: boolean = false;
+  private actionEpoch: number = 0;
 
   @Computed get isCompact(): boolean { return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth); }
   private owner: ClientModel | undefined = undefined;
@@ -74,16 +76,46 @@ export struct PhoneAllChats {
   private list: Scroller = new Scroller();
   private rowsDataSource: ArrayDataSource<BoundRow<ResourceRow>> = new ArrayDataSource<BoundRow<ResourceRow>>();
 
+  private captureActionFence(): () => boolean {
+    const owner = this.model;
+    const scope = owner.scope();
+    const generation = owner.connectionGeneration();
+    const epoch = this.actionEpoch;
+    return (): boolean =>
+      this.mounted &&
+      this.actionEpoch === epoch &&
+      this.model === owner &&
+      owner.owns(generation, scope);
+  }
+
   aboutToAppear(): void {
+    this.mounted = true;
     this.synchronize();
     this.timer = setInterval(() => { this.clock = Date.now(); }, 60000);
   }
-  aboutToDisappear(): void { clearInterval(this.timer);clearTimeout(this.noticeTimer);this.actions.close();this.options.hide(); }
-  @Monitor('model', 'model.profile', 'model.connected', 'model.conversations', 'model.features', 'model.mainId',
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.actionEpoch++;
+    this.batchBusy = false;
+    clearInterval(this.timer);
+    clearTimeout(this.noticeTimer);
+    this.actions.close();
+    this.options.hide();
+  }
+  @Monitor('model', 'model.profile', 'model.connected', 'model.demo', 'model.conversations', 'model.features', 'model.mainId',
     'model.mainMachineId', 'model.sidebarConfig', 'model.conversationOrder', 'actions.hidden', 'history.revision') synchronize(): void {
     const scope = this.model.scope(), generation = this.model.connectionGeneration();
     const rebound = this.owner !== this.model || this.scope !== scope || this.generation !== generation;
-    if (rebound) { this.filter = 'all'; this.reordering = false; this.options.hide(); }
+    if (rebound) {
+      this.actionEpoch++;
+      this.filter = 'all';
+      this.reordering = false;
+      this.batchSelection = exitBatchSelection();
+      this.shiftHeld = false;
+      this.focusedRowIndex = -1;
+      this.batchBusy = false;
+      this.options.hide();
+    }
     const previous = this.owner, previousScope = this.scope;
     this.owner = this.model; this.scope = scope; this.generation = generation;
     this.actions.bind(this.model);
@@ -135,17 +167,20 @@ export struct PhoneAllChats {
     toastCenter.error(msg);
   }
   private async stepRowOrder(row: ResourceRow, step: -1 | 1): Promise<void> {
-    if (this.isBackgroundSupervisorRow(row)) return;
+    if (!this.mounted || this.isBackgroundSupervisorRow(row)) return;
     const id = row.session || row.id;
+    const owner = this.model;
+    const isCurrent = this.captureActionFence();
     Haptics.selection();
-    const ok = await this.model.stepConversation(id, step, this.shownSessionIds());
+    const ok = await owner.stepConversation(id, step, this.shownSessionIds());
+    if (!isCurrent()) return;
     if (!ok) {
       this.orderSnapRev++;
       this.reportOrderFailure();
     }
   }
   private async handleDragMove(from: number, to: number): Promise<void> {
-    if (this.batchSelection.active) return;
+    if (!this.mounted || this.batchSelection.active) return;
     const fromRow = this.rows[from]?.value;
     const toRow = this.rows[to]?.value;
     if (!fromRow || !toRow || this.isBackgroundSupervisorRow(fromRow) || this.isBackgroundSupervisorRow(toRow)) {
@@ -153,8 +188,11 @@ export struct PhoneAllChats {
       this.bindRows(this.model, this.scope);
       return;
     }
+    const owner = this.model;
+    const isCurrent = this.captureActionFence();
     Haptics.selection();
-    const ok = await this.model.moveConversation(this.shownSessionIds(), from, to);
+    const ok = await owner.moveConversation(this.shownSessionIds(), from, to);
+    if (!isCurrent()) return;
     if (!ok) {
       this.orderSnapRev++;
       this.bindRows(this.model, this.scope);
@@ -162,21 +200,26 @@ export struct PhoneAllChats {
     }
   }
   private async resetOrderToActivityTime(): Promise<void> {
+    if (!this.mounted) return;
+    const owner = this.model;
+    const isCurrent = this.captureActionFence();
     Haptics.tap();
-    const before = await this.model.resetConversationOrder();
+    const before = await owner.resetConversationOrder();
+    if (!isCurrent()) return;
     if (!before) {
       this.reportOrderFailure();
       return;
     }
     toastCenter.success(tr('conversation_order_reset_done'), tr('undo'), () => {
-      if (this.model.conversationOrder.length > 0) {
+      if (!isCurrent()) return;
+      if (owner.conversationOrder.length > 0) {
         toastCenter.info(tr('conversation_order_undo_stale'));
         return;
       }
-      this.model.saveConversationOrder(before).then((restored: boolean) => {
-        if (!restored) this.reportOrderFailure();
+      owner.saveConversationOrder(before).then((restored: boolean) => {
+        if (!restored && isCurrent()) this.reportOrderFailure();
       }).catch(() => {
-        this.reportOrderFailure();
+        if (isCurrent()) this.reportOrderFailure();
       });
     });
   }
@@ -282,37 +325,48 @@ export struct PhoneAllChats {
     ];
   }
   private async runChatsBatchMarkSeen(): Promise<void> {
+    if (!this.mounted) return;
     const targets = this.selectedChatBindings().filter((binding: BoundRow<ResourceRow>) => this.canMarkChatSeen(binding.value));
     if (!targets.length || this.batchBusy) return;
+    const owner = this.model;
+    const epoch = this.actionEpoch;
+    const isCurrent = this.captureActionFence();
     this.batchBusy = true;
     let marked = 0;
     let failed = 0;
     try {
       for (const binding of targets) {
+        if (!isCurrent()) break;
         const ok = await this.markConversationRowSeen(binding.value);
+        if (!isCurrent()) break;
         if (ok) marked++;
         else failed++;
       }
+      if (!isCurrent()) return;
       if (marked > 0) {
         Haptics.success();
         toastCenter.success(formatCount(tr, 'batch_toast_chats_seen_one', 'batch_toast_chats_seen', marked));
         this.batchSelection = exitBatchSelection();
         this.shiftHeld = false;
-        this.model.refresh().catch(() => {});
+        owner.refresh().catch(() => {});
       }
       if (failed > 0 && marked === 0) {
         Haptics.error();
-        toastCenter.error(tr(this.model.connected ? 'failed' : 'offline'));
+        toastCenter.error(tr(owner.connected ? 'failed' : 'offline'));
       }
     } finally {
-      this.batchBusy = false;
+      if (this.actionEpoch === epoch) {
+        this.batchBusy = false;
+      }
     }
   }
   private confirmChatsBatchArchive(): void {
+    if (!this.mounted) return;
     const targets = this.selectedChatBindings().filter((binding: BoundRow<ResourceRow>) =>
       this.actions.canChangeChat(new ChatActionTarget(this.model, binding.value))
     );
     if (!targets.length || this.batchBusy) return;
+    const isCurrent = this.captureActionFence();
     this.getUIContext().showAlertDialog({
       title: formatCount(tr, 'batch_confirm_archive_chats_title_one', 'batch_confirm_archive_chats_title', targets.length),
       message: tr('batch_confirm_archive_chats_message'),
@@ -321,23 +375,30 @@ export struct PhoneAllChats {
         value: tr('batch_action_archive'),
         fontColor: Colors.danger,
         action: () => {
+          if (!isCurrent()) return;
           void this.runChatsBatchArchive(targets);
         }
       }
     });
   }
   private async runChatsBatchArchive(targets: BoundRow<ResourceRow>[]): Promise<void> {
-    if (!targets.length || this.batchBusy) return;
+    if (!this.mounted || !targets.length || this.batchBusy) return;
+    const owner = this.model;
+    const epoch = this.actionEpoch;
+    const isCurrent = this.captureActionFence();
     this.batchBusy = true;
     let archived = 0;
     try {
       for (const binding of targets) {
-        const target = new ChatActionTarget(this.model, binding.value);
+        if (!isCurrent()) break;
+        const target = new ChatActionTarget(owner, binding.value);
         if (!this.actions.canChangeChat(target)) continue;
         this.actions.clearNotice();
         await this.actions.archive(target);
+        if (!isCurrent()) break;
         if (this.actions.notice === 'phone_chat_archived' && !this.actions.failure) archived++;
       }
+      if (!isCurrent()) return;
       if (archived > 0) {
         Haptics.success();
         toastCenter.success(formatCount(tr, 'batch_toast_chats_archived_one', 'batch_toast_chats_archived', archived));
@@ -345,7 +406,9 @@ export struct PhoneAllChats {
         this.shiftHeld = false;
       }
     } finally {
-      this.batchBusy = false;
+      if (this.actionEpoch === epoch) {
+        this.batchBusy = false;
+      }
     }
   }
   private handleChatBatchAction(actionId: string): void {
@@ -366,15 +429,18 @@ export struct PhoneAllChats {
       Haptics.tick();
     } else if (this.keyboardCommand === 'done' && this.focusedRowIndex >= 0 && this.rows[this.focusedRowIndex]) {
       const row = this.rows[this.focusedRowIndex].value;
-      if (this.canMarkChatSeen(row)) {
+      if (this.mounted && this.canMarkChatSeen(row)) {
+        const owner = this.model;
+        const isCurrent = this.captureActionFence();
         void this.markConversationRowSeen(row).then((ok: boolean) => {
+          if (!isCurrent()) return;
           if (ok) {
             Haptics.success();
             toastCenter.success(formatCount(tr, 'batch_toast_chats_seen_one', 'batch_toast_chats_seen', 1));
-            this.model.refresh().catch(() => {});
+            owner.refresh().catch(() => {});
           } else {
             Haptics.error();
-            toastCenter.error(tr(this.model.connected ? 'failed' : 'offline'));
+            toastCenter.error(tr(owner.connected ? 'failed' : 'offline'));
           }
         });
       }
