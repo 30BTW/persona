@@ -97,6 +97,13 @@ type texts struct {
 	errInvalidSpan  string
 	errInvalidLimit string
 
+	// Budget pace forecast
+	paceAtRiskFmt    string
+	paceOnTrackFmt   string
+	paceInsufficient string
+	paceTimeFmt      string
+	paceWeekTimeFmt  string
+
 	// Gateways
 	gatewaysTitle string
 	gatewaysEmpty string
@@ -209,6 +216,12 @@ var zhTexts = &texts{
 	errInvalidSpan:  budget.ErrInvalidSpan.Error(),
 	errInvalidLimit: budget.ErrInvalidLimit.Error(),
 
+	paceAtRiskFmt:    "按当前速度预计本期约 %s，约 %s 用完",
+	paceOnTrackFmt:   "按当前速度预计本期约 %s（在预算内）",
+	paceInsufficient: "周期刚开始，暂不预测",
+	paceTimeFmt:      "15:04",
+	paceWeekTimeFmt:  "1月2日 15:04",
+
 	gatewaysTitle: "网关账号额度",
 	gatewaysEmpty: "暂无网关账号额度信息。",
 	gatewaysMore:  "只显示前 %d 个账号（共 %d 个）。",
@@ -319,6 +332,12 @@ var enTexts = &texts{
 	errInvalidSpan:  "Budget period must be day or week",
 	errInvalidLimit: "Budget limit must be greater than 0",
 
+	paceAtRiskFmt:    "At this pace, projected %s this period; runs out around %s",
+	paceOnTrackFmt:   "At this pace, projected %s this period (within budget)",
+	paceInsufficient: "Period just started; no forecast yet",
+	paceTimeFmt:      "15:04",
+	paceWeekTimeFmt:  "Jan 2 15:04",
+
 	gatewaysTitle: "Gateway Account Quotas",
 	gatewaysEmpty: "No gateway account quota data.",
 	gatewaysMore:  "Showing the first %d of %d accounts.",
@@ -401,6 +420,34 @@ func (t *texts) budgetProgressDetail(used, limit int64, ratioText string) string
 		return formatTokens(used) + " / " + formatTokens(limit) + " (" + ratioText + ")"
 	}
 	return formatTokens(used) + " / " + formatTokens(limit) + "（" + ratioText + "）"
+}
+
+// budgetPaceLine is the short forecast under a budget row. It is empty when there is nothing to add: an exceeded
+// budget already shows its over-limit ratio, and invalid or unreadable results carry no forecast.
+func (t *texts) budgetPaceLine(s budget.Status, loc *time.Location) string {
+	switch s.PaceStatus {
+	case budget.PaceAtRisk:
+		if s.ProjectedTotal == nil || s.ProjectedExhaustionAt == "" {
+			return ""
+		}
+		at, err := time.Parse(time.RFC3339, s.ProjectedExhaustionAt)
+		if err != nil {
+			return ""
+		}
+		layout := t.paceTimeFmt
+		if s.Budget.Span == budget.Weekly {
+			layout = t.paceWeekTimeFmt
+		}
+		return fmt.Sprintf(t.paceAtRiskFmt, formatTokens(*s.ProjectedTotal), at.In(loc).Format(layout))
+	case budget.PaceOnTrack:
+		if s.ProjectedTotal == nil {
+			return ""
+		}
+		return fmt.Sprintf(t.paceOnTrackFmt, formatTokens(*s.ProjectedTotal))
+	case budget.PaceInsufficientData:
+		return t.paceInsufficient
+	}
+	return ""
 }
 
 func (t *texts) lastAttempt(at time.Time, loc *time.Location) string {

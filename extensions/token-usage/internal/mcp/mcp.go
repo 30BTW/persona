@@ -65,7 +65,7 @@ func Tools() []Tool {
 				"n":      map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Maximum entries to return (default 8)"},
 			}, "range", "dim")},
 		changeTool(),
-		{Name: "budget_status", Read: true, About: "Report each local token budget, recorded usage, tokens remaining or over the limit, and its next reset date in the reporting time zone. These are user-defined budgets, not provider quotas.",
+		{Name: "budget_status", Read: true, About: "Report each local token budget, recorded usage, tokens remaining or over the limit, its next reset date, and a pace forecast for the elapsed calendar period in the reporting time zone. pace_status is on_track, at_risk, exceeded or insufficient_data. period_elapsed_ratio is reported for every valid budget, tokens_per_hour and projected_total when the period is far enough along to forecast, and projected_exhaustion_at when at risk; fields that do not apply are omitted. These are user-defined budgets, not provider quotas.",
 			Schema: object(map[string]any{})},
 		{Name: "budget_set", About: "设置一个预算：某个模型或全部模型的每日或每周上限。已有同一范围和周期的预算会被替换。",
 			Schema: object(map[string]any{

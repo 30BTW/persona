@@ -42,8 +42,10 @@ const (
 
 	filterFieldMost = 256
 	choicesMost     = 50
-	budgetsMost     = 100
-	tableRowsMost   = 100
+	// Each shown budget takes at most three items (progress, pace line, delete button); with the form and the
+	// truncation notice this stays within the view's 300-item limit.
+	budgetsMost   = 98
+	tableRowsMost = 100
 )
 
 func clipRunes(s string, most int) string {
@@ -707,6 +709,9 @@ func (a *App) budgets(st *store.State, ps pageState, now time.Time, loc *time.Lo
 			Type: wire.ComponentProgress, Label: span + " · " + who, Tone: tone,
 			Detail: tr.budgetProgressDetail(s.Used, s.Budget.Limit, text), Ratio: &ratio,
 		})
+		if line := tr.budgetPaceLine(s, loc); line != "" {
+			items = append(items, wire.Component{Type: wire.ComponentText, Style: "secondary", Text: line})
+		}
 		if utf8.RuneCountInString(s.Budget.Model) <= wire.StringMost && utf8.RuneCountInString(s.Budget.Span) <= wire.StringMost {
 			items = append(items, wire.Component{
 				Type: wire.ComponentButton, Title: tr.deletePrefix + who, Role: "destructive",

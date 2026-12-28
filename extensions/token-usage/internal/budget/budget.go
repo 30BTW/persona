@@ -149,13 +149,21 @@ type Balance struct {
 	OverBy    int64 `json:"over_by"`
 }
 
-// Status is one budget against the usage so far.
+// Status is one budget against the usage so far, with a forecast of how the period will end at the current pace.
+// PaceStatus is one of PaceOnTrack, PaceAtRisk, PaceExceeded or PaceInsufficientData. The forecast fields are omitted
+// when they do not apply.
 type Status struct {
 	Budget   Budget  `json:"budget"`
 	Used     int64   `json:"used"`
 	Ratio    float64 `json:"ratio"`
 	ResetsOn string  `json:"resets_on"`
 	*Balance
+
+	PaceStatus            string   `json:"pace_status,omitempty"`
+	PeriodElapsedRatio    *float64 `json:"period_elapsed_ratio,omitempty"`
+	TokensPerHour         *int64   `json:"tokens_per_hour,omitempty"`
+	ProjectedTotal        *int64   `json:"projected_total,omitempty"`
+	ProjectedExhaustionAt string   `json:"projected_exhaustion_at,omitempty"`
 }
 
 // Statuses compares every budget with the usage in st. today is the current time; loc decides the day and the week
@@ -419,15 +427,9 @@ func spikes(st *store.State, now time.Time, loc *time.Location, sent map[string]
 // Derive the counting window and the next reset from the same local date.
 // Work with calendar labels in UTC so clock changes cannot move a boundary.
 func (b Budget) status(st *store.State, now time.Time, loc *time.Location) Status {
-	y, m, day := now.In(loc).Date()
-	date := time.Date(y, m, day, 0, 0, 0, 0, time.UTC)
-	start, days := date, 1
-	if b.Span == Weekly {
-		sinceMonday := (int(date.Weekday()) + 6) % 7
-		start, days = date.AddDate(0, 0, -sinceMonday), 7
-	}
-	from, today := start.Format(time.DateOnly), date.Format(time.DateOnly)
-	s := Status{Budget: b, ResetsOn: start.AddDate(0, 0, days).Format(time.DateOnly)}
+	w := periodFor(now, loc, b.Span)
+	from, today := w.from, w.today
+	s := Status{Budget: b, ResetsOn: w.resetsOn}
 	valid := b.Limit > 0
 	overflowed := false
 	if st != nil {
@@ -471,6 +473,7 @@ func (b Budget) status(st *store.State, now time.Time, loc *time.Location) Statu
 	if valid {
 		s.Balance = &Balance{Remaining: max(0, b.Limit-s.Used), OverBy: max(0, s.Used-b.Limit)}
 	}
+	s.applyForecast(w, now, loc, valid)
 	return s
 }
 

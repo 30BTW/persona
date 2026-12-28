@@ -1,6 +1,6 @@
 ---
 name: token-usage
-description: Use Token Usage to answer questions about token counts by model, computer, launcher or day, including the leading model this month or last month and which groups account for changes. Check remaining budgets and manage daily or weekly limits when asked.
+description: Use Token Usage to answer questions about token counts by model, computer, launcher or day, including the leading model this month or last month and which groups account for changes. Check remaining budgets, pace forecasts and projected exhaustion, and manage daily or weekly limits when asked.
 ---
 
 # Token usage
@@ -81,6 +81,17 @@ can overlap. An empty list means no budgets are set.
   much the limit was exceeded. Two zeros mean the limit was reached exactly.
 - Give the next reset date from `resets_on` in `time_zone`. If a value is missing, say
   it is unavailable. Never infer a balance from a rounded percentage.
+- For “Will my budget last at this pace, and when would it run out?”, read `pace_status`
+  from the same reply. `on_track` means `projected_total` is at or below `limit`.
+  `at_risk` means `projected_total` exceeds `limit`, and `projected_exhaustion_at` is
+  the local time the limit would be reached at the current pace. `exceeded` means the
+  limit is already reached and has no exhaustion time. `insufficient_data` means the
+  period is too young to forecast: the first 30 minutes of a day or 6 hours of a week,
+  unless the limit is already reached, which reports `exceeded`, or the period is in
+  its final nanosecond before reset and the projection would exceed the limit.
+- Report `period_elapsed_ratio` and `tokens_per_hour` when present. Say the projection
+  is an estimate from recorded usage, not a guarantee. Omit fields that are absent
+  instead of guessing.
 - These are personal budgets based on recorded usage. Records may be incomplete.
   Do not present the balance as a provider quota or a guarantee of future access.
 
