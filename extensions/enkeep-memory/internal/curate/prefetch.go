@@ -178,13 +178,7 @@ type prefetchWindow struct {
 func (c *Curator) newPrefetchWindow(ctx context.Context, day string, metered *model.Metered,
 	admitted []triage.Decision, byRef map[string]*Unit, b *graph.Builder, owner []string, k *known,
 	sharedLexicon, sharedLedger *string, prior *forcedDayDone, opts prefetchOpts) *prefetchWindow {
-	w := c.Workers
-	if w > model.LimitConcurrent {
-		w = model.LimitConcurrent
-	}
-	if w < 1 {
-		w = 1
-	}
+	w := c.workers()
 	winSize := opts.windowSize
 	if winSize <= 0 {
 		winSize = 3 * w

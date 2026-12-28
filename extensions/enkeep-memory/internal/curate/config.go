@@ -27,6 +27,8 @@ type Config struct {
 	DailyAt         string `json:"daily_at"`         // 03:30, local time: digests the day before; "" disables automatic daily
 	WeeklyAt        string `json:"weekly_at"`        // 05:30 on Mondays: the ISO week before; "" disables automatic weekly
 	PauseBackground bool   `json:"pause_background"` // true: pause all automatic background curation (online reads/UI/tools remain available)
+	// CurationConcurrency bounds model calls in daily, weekly, rerun and backfill passes (1..4).
+	CurationConcurrency int `json:"curation_concurrency"`
 
 	DailyTier  string `json:"daily_tier"`  // small (Haiku class)
 	WeeklyTier string `json:"weekly_tier"` // medium (Sonnet class)
@@ -428,7 +430,8 @@ func (c Config) ResolvedStanceV2() StanceV2Config {
 func Defaults() Config {
 	return Config{
 		Mode: "auto", ShadowDays: 14, DailyAt: "03:30", WeeklyAt: "05:30",
-		DailyTier: "small", WeeklyTier: "medium",
+		CurationConcurrency: model.LimitConcurrent,
+		DailyTier:           "small", WeeklyTier: "medium",
 		ActivityDays: 3, Tiers: true, EngagedDays: 30, NoiseMembers: 200, MentionWindow: 15, AdmitAllBelowTokens: 20000, AIMinRelevance: 60,
 		Graph: true, BackfillDays: DefaultBackfillDays, AutoApplyKinds: []string{"person_card"}, AutoApplyMinPrecision: 0.95, ProposalExpiryDays: 14,
 		FocusPeopleLimit: people.DefaultFocusLimit, PeoplePortraitDualChannel: true,
@@ -476,6 +479,7 @@ func ParseConfig(raw json.RawMessage) (Config, error) {
 			}
 		}
 	}
+	c.CurationConcurrency = min(max(c.CurationConcurrency, 1), model.LimitConcurrent)
 	if !ValidModelEffort(c.ModelEffort) {
 		return c, fmt.Errorf("model_effort: want one of \"\"|off|low|medium|high|xhigh|max, got %q", c.ModelEffort)
 	}

@@ -782,7 +782,7 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 			m = metered
 		}
 	}
-	if m != nil && !modelDown && c.Workers > 1 {
+	if m != nil && !modelDown && c.workers() > 1 {
 		prefetchOpts := c.prefetchOpts
 		prefetchOpts.lang = stageLang
 		pw = c.newPrefetchWindow(ctx, day, metered, admitted, byRef, b, owner, known, sharedRecordingLexicon, stageLedger, priorDone, prefetchOpts)
