@@ -273,6 +273,22 @@ export function SidebarDirectionsSection({
       setDrop(null);
     }
   }, [canReorder]);
+  useEffect(() => {
+    if (!drop) return;
+    const clear = () => {
+      if (!dropRef.current) return;
+      dropRef.current = null;
+      setDrop(null);
+    };
+    // Bubble-phase fallback: item onDrop runs first to apply the reorder, while drops elsewhere or
+    // dragends that bypass the source handle still clear the dimmed state.
+    window.addEventListener("dragend", clear);
+    window.addEventListener("drop", clear);
+    return () => {
+      window.removeEventListener("dragend", clear);
+      window.removeEventListener("drop", clear);
+    };
+  }, [drop]);
   const createAction = createAllowed && convPlacement.showCreateDirection ? (
     <button
       type="button"
@@ -344,6 +360,7 @@ export function SidebarDirectionsSection({
             const dragHeaderProps: DragHeaderProps = {
               draggable: true,
               onDragStart: (e) => {
+                if (e.defaultPrevented) return;
                 const target = e.target as HTMLElement | null;
                 if (target?.closest("button")) {
                   e.preventDefault();

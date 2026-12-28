@@ -1552,6 +1552,83 @@ describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)",
       expect(writes.some((w) => (w as { pin?: string; on?: boolean }).pin === "c-plan" && (w as { on?: boolean }).on === false)).toBe(true);
     });
 
+    it("reorders multiple pinned chats via pointer drag without leaving opacity-50 stuck on any exit path", async () => {
+      assistantBody.conversation_pins_supported = true;
+      assistantBody.conversation_pins_orthogonal = true;
+      assistantBody.leaders = ["c-more", "c-plan", "c-trip"];
+      assistantBody.pinned_conversations = [
+        { conversation_id: "c-more", machine_id: "hub" },
+        { conversation_id: "c-plan", machine_id: "hub" },
+        { conversation_id: "c-trip", machine_id: "hub" },
+      ];
+      await renderSidebar();
+      const item = (id: string) => host.querySelector<HTMLElement>(`[data-direction-drag-item="${id}"]`)!;
+      const handle = (id: string) => host.querySelector<HTMLElement>(`[data-direction-drag-handle="${id}"]`)!;
+      vi.spyOn(item("c-more"), "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: 220, height: 32 }));
+      vi.spyOn(item("c-plan"), "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: 32, width: 220, height: 32 }));
+      vi.spyOn(item("c-trip"), "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: 64, width: 220, height: 32 }));
+
+      preloadHoldArrange();
+      await flush();
+
+      // Simulate real browser sequence: pointerdown -> pointermove -> native dragstart (which browser fires on draggable handle) -> pointerup.
+      vi.useFakeTimers();
+      try {
+        act(() => {
+          pointer(row("c-more")!, "pointerdown", 10, 16);
+          under.hit = row("c-trip");
+          pointer(window, "pointermove", 10, 90);
+          handle("c-more").dispatchEvent(new Event("dragstart", { bubbles: true, cancelable: true }));
+        });
+        expect(item("c-more").hasAttribute("data-direction-dragging")).toBe(false);
+        expect(row("c-more")!.hasAttribute("data-arrange-lifted")).toBe(true);
+        expect(item("c-trip").dataset.arrangeOver).toBe("after");
+        await act(async () => {
+          pointer(window, "pointerup", 10, 90);
+          await vi.advanceTimersByTimeAsync(0);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      await flush();
+
+      const orderAfter = [...host.querySelectorAll<HTMLElement>("[data-direction-drag-item]")].map((el) => el.getAttribute("data-direction-drag-item"));
+      expect(orderAfter).toEqual(["c-plan", "c-trip", "c-more"]);
+      expect(host.querySelector("[data-direction-dragging]")).toBeNull();
+      expect(host.querySelector("[data-arrange-lifted]")).toBeNull();
+      expect(host.querySelector("[data-arrange-over]")).toBeNull();
+      expect(document.documentElement.hasAttribute("data-arranging")).toBe(false);
+
+      // Re-press, drag to self / outside / Escape: never leaves dragging or lifted state behind.
+      for (const mode of ["self", "outside", "escape"] as const) {
+        vi.useFakeTimers();
+        try {
+          act(() => {
+            pointer(row("c-plan")!, "pointerdown", 10, 16);
+            under.hit = mode === "self" ? row("c-plan") : mode === "outside" ? document.body : row("c-more");
+            pointer(window, "pointermove", 10, mode === "outside" ? 300 : 90);
+            handle("c-plan").dispatchEvent(new Event("dragstart", { bubbles: true, cancelable: true }));
+            if (mode === "escape") {
+              window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+            }
+          });
+          await act(async () => {
+            pointer(window, "pointerup", 10, mode === "outside" ? 300 : 90);
+            await vi.advanceTimersByTimeAsync(0);
+          });
+        } finally {
+          vi.useRealTimers();
+        }
+        await flush();
+        expect(host.querySelector("[data-direction-dragging]")).toBeNull();
+        expect(host.querySelector("[data-arrange-lifted]")).toBeNull();
+        expect(host.querySelector("[data-arrange-over]")).toBeNull();
+        expect(document.documentElement.hasAttribute("data-arranging")).toBe(false);
+      }
+      const orderUnchanged = [...host.querySelectorAll<HTMLElement>("[data-direction-drag-item]")].map((el) => el.getAttribute("data-direction-drag-item"));
+      expect(orderUnchanged).toEqual(["c-plan", "c-trip", "c-more"]);
+    });
+
     it("keeps a custom group literally named __pinned__ distinct from the Pinned drop target (#45539)", async () => {
       assistantBody.conversation_pins_supported = true;
       assistantBody.conversation_pins_orthogonal = true;
