@@ -35,6 +35,7 @@ import {
 } from "../api";
 import { OkrControlsPanel, type OkrControlKey } from "./OkrControlsPanel";
 import { OkrHistoryDisclosure } from "./OkrHistoryDisclosure";
+import { OkrKeyResultList } from "./OkrKeyResultList";
 import { OkrMetricCard } from "./OkrMetricCard";
 import { formatOkrPercent, selectPrimarySeries, type OkrTimeWindow } from "./okr-model";
 import { OkrPresentationPanel } from "./OkrPresentationPanel";
@@ -142,6 +143,8 @@ function DirectionOkrSectionInner({
   );
   const cycleId = board?.cycle?.cycle.id ?? "";
   const tenureId = board?.tenure_id ?? "";
+  const keyResults = board?.cycle?.key_results ?? [];
+  const hasKeyResults = keyResults.length > 0;
   const activeSeriesId = activeSeries?.series.id ?? "";
   const detailKey = `${cycleId}\u0000${activeSeriesId}`;
   const detailKeyRef = useRef(detailKey);
@@ -220,7 +223,7 @@ function DirectionOkrSectionInner({
     setHistoryResult(null);
     setHistoryLoadedKey(null);
 
-    if (!currentCycleId || !seriesId) {
+    if (!currentCycleId || (!seriesId && !hasKeyResults)) {
       setHistoryLoading(false);
       setHistoryLoadedKey(key);
       return () => {
@@ -273,6 +276,7 @@ function DirectionOkrSectionInner({
     activeSeriesId,
     cycleId,
     directionId,
+    hasKeyResults,
     historyNonce,
     historyRequested,
     manager,
@@ -687,11 +691,25 @@ function DirectionOkrSectionInner({
           </div>
           {board.cycle && (
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-              <span className="truncate text-card-title font-semibold text-ink" data-testid="tw-okr-cycle-title">
+              <span
+                className={
+                  hasKeyResults
+                    ? "whitespace-pre-wrap break-words text-card-title font-semibold text-ink"
+                    : "truncate text-card-title font-semibold text-ink"
+                }
+                data-testid="tw-okr-cycle-title"
+              >
                 {board.cycle.cycle.title}
               </span>
               {board.cycle.cycle.objective && (
-                <span className="truncate text-submeta text-ink-2">
+                <span
+                  className={
+                    hasKeyResults
+                      ? "whitespace-pre-wrap break-words text-submeta text-ink-2"
+                      : "truncate text-submeta text-ink-2"
+                  }
+                  data-testid="tw-okr-cycle-objective"
+                >
                   {board.cycle.cycle.objective}
                 </span>
               )}
@@ -748,8 +766,19 @@ function DirectionOkrSectionInner({
         />
       )}
 
-      {/* Multi-KR selector strip when a cycle tracks 2–4 key results + Active Key Result detail */}
-      {board.metrics.length > 1 && activeMetricBoard ? (
+      {/* Judgment-first key results when the cycle carries them; otherwise the metric-first legacy board. */}
+      {hasKeyResults ? (
+        <OkrKeyResultList
+          keyResults={keyResults}
+          metricBoards={board.metrics}
+          controls={board.controls}
+          evidence={history?.evidence ?? []}
+          timeWindow={timeWindow}
+          onSelectWindow={setTimeWindow}
+          onRefresh={reloadAll}
+          nowMs={nowMs}
+        />
+      ) : board.metrics.length > 1 && activeMetricBoard ? (
         <>
           <Tabs
             idBase={krTabsId}

@@ -8,7 +8,10 @@ package okrwire
 import (
 	"fmt"
 	"math"
+	"net/url"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Stable identifiers. Distinct ID kinds keep a direction, series, observation, change and ledger entry from being
@@ -25,6 +28,7 @@ type (
 	NumeratorID   string
 	DenominatorID string
 	PopulationID  string
+	KeyResultID   string
 )
 
 // CyclePhase is the working phase of a cycle. It describes the workflow, while CycleStatus describes whether the
@@ -699,6 +703,183 @@ type Result struct {
 	Noise       NoiseReport          `json:"noise"`
 	Migration   *DefinitionMigration `json:"migration,omitempty"`
 	Isolated    []IsolatedGroup      `json:"isolated,omitempty"`
+}
+
+// KeyResultStatus is the lead's judgment of one key result. The server never derives it from
+// measured numbers; only the live direction lead writes it.
+type KeyResultStatus string
+
+const (
+	KeyResultMet     KeyResultStatus = "met"
+	KeyResultPartial KeyResultStatus = "partial"
+	KeyResultNotMet  KeyResultStatus = "not_met"
+	KeyResultPaused  KeyResultStatus = "paused"
+)
+
+// KeyResult length bounds. Text is measured in runes so CJK copy is limited by characters, not bytes.
+const (
+	KeyResultsMaxCount        = 8
+	KeyResultIDMaxLength      = 128
+	KeyResultTitleMaxLength   = 200
+	KeyResultTextMaxLength    = 2000
+	KeyResultEvidenceMaxCount = 10
+	KeyResultEvidenceTitleMax = 200
+	KeyResultEvidenceURLMax   = 2048
+	KeyResultCommitMaxLength  = 128
+)
+
+// KeyResultEvidenceLink is one title-plus-link proof attached to a key result judgment.
+type KeyResultEvidenceLink struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
+// KeyResult is one judged outcome of a cycle. It lives inside the cycle snapshot record, never in a
+// second collection. MetricIDs only reference metrics defined on the same cycle and are supporting
+// evidence, not the judgment itself.
+type KeyResult struct {
+	ID             KeyResultID             `json:"id"`
+	Title          string                  `json:"title"`
+	Status         KeyResultStatus         `json:"status"`
+	Acceptance     string                  `json:"acceptance"`
+	Reason         string                  `json:"reason"`
+	Gap            string                  `json:"gap,omitempty"`
+	Next           string                  `json:"next,omitempty"`
+	Evidence       []KeyResultEvidenceLink `json:"evidence,omitempty"`
+	VerifiedCommit string                  `json:"verified_commit,omitempty"`
+	VerifiedAt     *time.Time              `json:"verified_at,omitempty"`
+	MetricIDs      []MetricID              `json:"metric_ids,omitempty"`
+}
+
+// ValidateKeyResult validates one key result at an external input boundary. metricIDs is the set of
+// metric definitions on the same cycle; an empty set means the cycle defines no metrics yet.
+func (k KeyResult) Validate(metricIDs map[MetricID]struct{}) error {
+	label := string(k.ID)
+	if label == "" {
+		return fmt.Errorf("okr: key result id is required")
+	}
+	if utf8.RuneCountInString(label) > KeyResultIDMaxLength {
+		return fmt.Errorf("okr: key result %q id must be at most %d characters", label, KeyResultIDMaxLength)
+	}
+	if strings.TrimSpace(k.Title) == "" {
+		return fmt.Errorf("okr: key result %q title is required", label)
+	}
+	if utf8.RuneCountInString(k.Title) > KeyResultTitleMaxLength {
+		return fmt.Errorf("okr: key result %q title must be at most %d characters", label, KeyResultTitleMaxLength)
+	}
+	switch k.Status {
+	case KeyResultMet, KeyResultPartial, KeyResultNotMet, KeyResultPaused:
+	default:
+		return fmt.Errorf("okr: key result %q has invalid status %q", label, k.Status)
+	}
+	for field, value := range map[string]string{
+		"acceptance": k.Acceptance,
+		"reason":     k.Reason,
+	} {
+		if strings.TrimSpace(value) == "" {
+			return fmt.Errorf("okr: key result %q %s is required", label, field)
+		}
+		if utf8.RuneCountInString(value) > KeyResultTextMaxLength {
+			return fmt.Errorf("okr: key result %q %s must be at most %d characters", label, field, KeyResultTextMaxLength)
+		}
+	}
+	for field, value := range map[string]string{
+		"gap":  k.Gap,
+		"next": k.Next,
+	} {
+		if utf8.RuneCountInString(value) > KeyResultTextMaxLength {
+			return fmt.Errorf("okr: key result %q %s must be at most %d characters", label, field, KeyResultTextMaxLength)
+		}
+	}
+	if len(k.Evidence) > KeyResultEvidenceMaxCount {
+		return fmt.Errorf("okr: key result %q evidence list must have at most %d entries", label, KeyResultEvidenceMaxCount)
+	}
+	for i, link := range k.Evidence {
+		if strings.TrimSpace(link.Title) == "" {
+			return fmt.Errorf("okr: key result %q evidence[%d] title is required", label, i)
+		}
+		if utf8.RuneCountInString(link.Title) > KeyResultEvidenceTitleMax {
+			return fmt.Errorf("okr: key result %q evidence[%d] title must be at most %d characters", label, i, KeyResultEvidenceTitleMax)
+		}
+		if err := validateKeyResultURL(link.URL); err != nil {
+			return fmt.Errorf("okr: key result %q evidence[%d] url: %w", label, i, err)
+		}
+	}
+	if k.VerifiedCommit != "" {
+		if utf8.RuneCountInString(k.VerifiedCommit) > KeyResultCommitMaxLength {
+			return fmt.Errorf("okr: key result %q verified_commit must be at most %d characters", label, KeyResultCommitMaxLength)
+		}
+	}
+	if k.VerifiedAt != nil {
+		if k.VerifiedAt.IsZero() {
+			return fmt.Errorf("okr: key result %q verified_at must be a real timestamp", label)
+		}
+	}
+	seenMetrics := map[MetricID]struct{}{}
+	for _, id := range k.MetricIDs {
+		if id == "" {
+			return fmt.Errorf("okr: key result %q metric_ids contains an empty id", label)
+		}
+		if _, duplicate := seenMetrics[id]; duplicate {
+			return fmt.Errorf("okr: key result %q lists metric %q more than once", label, id)
+		}
+		seenMetrics[id] = struct{}{}
+		if _, ok := metricIDs[id]; !ok {
+			return fmt.Errorf("okr: key result %q metric_ids references metric %q that is not defined on this cycle", label, id)
+		}
+	}
+	return nil
+}
+
+// ValidateKeyResults checks the ordered list as a whole: at most KeyResultsMaxCount entries and
+// cycle-unique stable ids.
+func ValidateKeyResults(results []KeyResult, metricIDs map[MetricID]struct{}) error {
+	if len(results) > KeyResultsMaxCount {
+		return fmt.Errorf("okr: cycle has %d key results; at most %d are allowed", len(results), KeyResultsMaxCount)
+	}
+	seen := map[KeyResultID]struct{}{}
+	for i := range results {
+		id := results[i].ID
+		if _, duplicate := seen[id]; duplicate {
+			return fmt.Errorf("okr: duplicate key result id %q", id)
+		}
+		seen[id] = struct{}{}
+		if err := results[i].Validate(metricIDs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateKeyResultURL accepts only http/https URLs and site-local paths. Protocol-relative
+// ("//host") and other schemes are rejected.
+func validateKeyResultURL(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return fmt.Errorf("url is required")
+	}
+	if len(raw) > KeyResultEvidenceURLMax {
+		return fmt.Errorf("url must be at most %d characters", KeyResultEvidenceURLMax)
+	}
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return fmt.Errorf("url must not contain whitespace")
+	}
+	if strings.HasPrefix(raw, "/") {
+		if strings.HasPrefix(raw, "//") {
+			return fmt.Errorf("site path must start with a single slash")
+		}
+		return nil
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid url %q: %w", raw, err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return fmt.Errorf("only http, https and site paths are allowed")
+	}
+	if parsed.Host == "" {
+		return fmt.Errorf("http(s) url needs a host")
+	}
+	return nil
 }
 
 func isFinite(v float64) bool {

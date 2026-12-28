@@ -42,6 +42,7 @@ type ControlsState struct {
 // application-level optimistic version; it increases on every successful save.
 type CycleSnapshot struct {
 	Cycle       Cycle                  `json:"cycle"`
+	KeyResults  []KeyResult            `json:"key_results,omitempty"`
 	Metrics     []MetricSpec           `json:"metrics"`
 	Series      []MetricSeries         `json:"series,omitempty"`
 	Measurement *MeasurementDefinition `json:"measurement,omitempty"`
@@ -52,6 +53,7 @@ type CycleSnapshot struct {
 // CycleInput accepts metric, series and measurement definitions either beside a nested cycle object or inside it.
 type CycleInput struct {
 	Cycle
+	KeyResults  *[]KeyResult           `json:"key_results,omitempty"`
 	Metrics     []MetricSpec           `json:"metrics,omitempty"`
 	Series      []MetricSeries         `json:"series,omitempty"`
 	Measurement *MeasurementDefinition `json:"measurement,omitempty"`
@@ -68,6 +70,7 @@ type CycleSaveRequest struct {
 	ExpectedRevision uint64      `json:"expected_revision,omitempty"`
 	Cycle
 	NestedCycle *CycleInput            `json:"cycle,omitempty"`
+	KeyResults  *[]KeyResult           `json:"key_results,omitempty"`
 	Metrics     []MetricSpec           `json:"metrics,omitempty"`
 	Series      []MetricSeries         `json:"series,omitempty"`
 	Measurement *MeasurementDefinition `json:"measurement,omitempty"`
@@ -99,6 +102,37 @@ func (r CycleSaveRequest) NormalizeMeasurement() *MeasurementDefinition {
 		return r.NestedCycle.Measurement
 	}
 	return r.Measurement
+}
+
+// NormalizeKeyResults returns the key-result list in either accepted request shape. A nil pointer means
+// the field was omitted and stored key results must be preserved; a non-nil pointer to an empty slice is
+// an explicit clear.
+func (r CycleSaveRequest) NormalizeKeyResults() *[]KeyResult {
+	if r.NestedCycle != nil && r.NestedCycle.KeyResults != nil {
+		return r.NestedCycle.KeyResults
+	}
+	return r.KeyResults
+}
+
+// KeyResultUpdateRequest patches one key result by its stable id. Every optional field is a pointer so an
+// omitted field keeps its stored value. ExpectedRevision must match the current CycleSnapshot.Revision.
+type KeyResultUpdateRequest struct {
+	DirectionID      DirectionID `json:"direction_id,omitempty"`
+	TenureID         TenureID    `json:"tenure_id,omitempty"`
+	CycleID          CycleID     `json:"cycle_id"`
+	KeyResultID      KeyResultID `json:"key_result_id"`
+	ExpectedRevision uint64      `json:"expected_revision,omitempty"`
+
+	Title          *string                  `json:"title,omitempty"`
+	Status         *KeyResultStatus         `json:"status,omitempty"`
+	Acceptance     *string                  `json:"acceptance,omitempty"`
+	Reason         *string                  `json:"reason,omitempty"`
+	Gap            *string                  `json:"gap,omitempty"`
+	Next           *string                  `json:"next,omitempty"`
+	Evidence       *[]KeyResultEvidenceLink `json:"evidence,omitempty"`
+	VerifiedCommit *string                  `json:"verified_commit,omitempty"`
+	VerifiedAt     *time.Time               `json:"verified_at,omitempty"`
+	MetricIDs      *[]MetricID              `json:"metric_ids,omitempty"`
 }
 
 // CycleSaveResult returns the saved version.

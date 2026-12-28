@@ -1664,8 +1664,30 @@ export interface OkrControlsState extends OkrControls {
   revision: number;
 }
 
+export type OkrKeyResultStatus = "met" | "partial" | "not_met" | "paused";
+
+export interface OkrKeyResultEvidence {
+  title: string;
+  url: string;
+}
+
+export interface OkrKeyResult {
+  id: string;
+  title: string;
+  status: OkrKeyResultStatus;
+  acceptance: string;
+  reason: string;
+  gap?: string;
+  next?: string;
+  evidence?: OkrKeyResultEvidence[];
+  verified_commit?: string;
+  verified_at?: string;
+  metric_ids?: string[];
+}
+
 export interface OkrCycleSnapshot {
   cycle: OkrCycle;
+  key_results?: OkrKeyResult[];
   metrics: OkrMetricSpec[];
   series?: OkrMetricSeries[];
   revision: number;
@@ -1673,6 +1695,7 @@ export interface OkrCycleSnapshot {
 }
 
 export interface OkrCycleInput extends OkrCycle {
+  key_results?: OkrKeyResult[];
   metrics?: OkrMetricSpec[];
   series?: OkrMetricSeries[];
 }

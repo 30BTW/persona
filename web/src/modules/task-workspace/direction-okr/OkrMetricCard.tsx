@@ -43,6 +43,12 @@ export interface OkrMetricCardProps {
   onSelectWindow: (next: OkrTimeWindow) => void;
   onRefresh?: () => void;
   nowMs: number;
+  /**
+   * Supporting-number mode for a key-result expansion: hides the target-completion percentage and
+   * progress bar so the judgment stays primary. The default full mode is unchanged for metric-first
+   * (legacy) cycles.
+   */
+  corroborating?: boolean;
 }
 
 export function OkrMetricCard({
@@ -53,6 +59,7 @@ export function OkrMetricCard({
   onSelectWindow,
   onRefresh,
   nowMs,
+  corroborating = false,
 }: OkrMetricCardProps) {
   const { metric } = metricBoard;
   const seriesState = useMemo(() => selectPrimarySeries(metricBoard), [metricBoard]);
@@ -306,52 +313,57 @@ export function OkrMetricCard({
           </div>
         </div>
 
-        {/* Dimension 1: Strictly distinct Target Completion % and Actual Optimization Rate % */}
-        <div className="tw-okr-ratios" data-testid="tw-okr-ratios">
-          <div className="tw-okr-ratio-cell" data-testid="tw-okr-target-progress">
-            <span className="text-submeta text-ink-3">
-              {t("task-workspace.okr_dim_target_completion")}
-            </span>
-            <span className="tw-okr-ratio-primary tabular-nums">
-              {seriesState?.target_status === "incomparable"
-                ? t("task-workspace.okr_incomparable")
-                : hasCurrent
-                  ? formatOkrPercent(seriesState?.progress_ratio, 0)
-                  : "—"}
-            </span>
+        {/* Dimension 1: Strictly distinct Target Completion % and Actual Optimization Rate %.
+            Hidden in corroborating mode inside a key-result expansion: the judgment is primary. */}
+        {!corroborating && (
+          <div className="tw-okr-ratios" data-testid="tw-okr-ratios">
+            <div className="tw-okr-ratio-cell" data-testid="tw-okr-target-progress">
+              <span className="text-submeta text-ink-3">
+                {t("task-workspace.okr_dim_target_completion")}
+              </span>
+              <span className="tw-okr-ratio-primary tabular-nums">
+                {seriesState?.target_status === "incomparable"
+                  ? t("task-workspace.okr_incomparable")
+                  : hasCurrent
+                    ? formatOkrPercent(seriesState?.progress_ratio, 0)
+                    : "—"}
+              </span>
+            </div>
+            <div className="tw-okr-ratio-cell" data-testid="tw-okr-actual-rate">
+              <span className="text-submeta text-ink-3">
+                {t("task-workspace.okr_dim_actual_change")}
+              </span>
+              <span className="tw-okr-ratio-secondary tabular-nums">
+                {hasCurrent ? formatOkrChangeRate(seriesState?.change_rate) : "—"}
+              </span>
+            </div>
           </div>
-          <div className="tw-okr-ratio-cell" data-testid="tw-okr-actual-rate">
-            <span className="text-submeta text-ink-3">
-              {t("task-workspace.okr_dim_actual_change")}
-            </span>
-            <span className="tw-okr-ratio-secondary tabular-nums">
-              {hasCurrent ? formatOkrChangeRate(seriesState?.change_rate) : "—"}
-            </span>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Slim flat progress bar */}
-      <div
-        className="tw-okr-progress-track"
-        role="progressbar"
-        aria-label={metric.title}
-        aria-valuenow={Math.round(barPct)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
+      {!corroborating && (
         <div
-          className="tw-okr-progress-fill"
-          data-tone={
-            threeAxis.business === "exceeded"
-              ? "danger"
-              : seriesState?.target_status === "achieved"
-                ? "green"
-                : "accent"
-          }
-          style={{ width: `${barPct.toFixed(1)}%` }}
-        />
-      </div>
+          className="tw-okr-progress-track"
+          role="progressbar"
+          aria-label={metric.title}
+          aria-valuenow={Math.round(barPct)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <div
+            className="tw-okr-progress-fill"
+            data-tone={
+              threeAxis.business === "exceeded"
+                ? "danger"
+                : seriesState?.target_status === "achieved"
+                  ? "green"
+                  : "accent"
+            }
+            style={{ width: `${barPct.toFixed(1)}%` }}
+          />
+        </div>
+      )}
 
       {/* Baseline / Net change / Remaining / Optional Budget limit strip */}
       {seriesState && (

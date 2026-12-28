@@ -895,6 +895,15 @@ func (s *okrStore) prepareCycleSave(ctx context.Context, in okrwire.CycleSaveReq
 		seriesIDs[series[i].ID] = struct{}{}
 	}
 
+	// Key results are judged by the lead and validated independently of the numeric definitions.
+	// A nil pointer means the request omitted the field; an explicit empty slice clears them.
+	providedKeyResults := in.NormalizeKeyResults()
+	if providedKeyResults != nil {
+		if err := okrwire.ValidateKeyResults(*providedKeyResults, metricIDs); err != nil {
+			return okrCyclePreparation{}, okrInvalidf("%v", err)
+		}
+	}
+
 	var measurement *okrwire.MeasurementDefinition
 	if raw := in.NormalizeMeasurement(); raw != nil {
 		normalized := *raw
@@ -923,6 +932,14 @@ func (s *okrStore) prepareCycleSave(ctx context.Context, in okrwire.CycleSaveReq
 		}
 	}
 
+	// Omitted key_results preserve the stored judgments; an explicit empty list clears them.
+	keyResults := []okrwire.KeyResult{}
+	if providedKeyResults != nil {
+		keyResults = *providedKeyResults
+	} else if existingRecord != nil && existing.KeyResults != nil {
+		keyResults = existing.KeyResults
+	}
+
 	if now.IsZero() {
 		now = s.now()
 	}
@@ -930,6 +947,7 @@ func (s *okrStore) prepareCycleSave(ctx context.Context, in okrwire.CycleSaveReq
 	cycle.Revision = expected + 1
 	snapshot := okrwire.CycleSnapshot{
 		Cycle:       cycle,
+		KeyResults:  keyResults,
 		Metrics:     metrics,
 		Series:      series,
 		Measurement: measurement,
