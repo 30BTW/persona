@@ -50,6 +50,9 @@ func isCDPMethodBlocked(method string, allowlist bool) (bool, string) {
 		if strings.HasPrefix(norm, "fetch.") {
 			return true, "browser_site_guard_required: Fetch.* is reserved while permissions.browser.sites is declared"
 		}
+		if norm == "page.disable" {
+			return true, "browser_site_guard_required: Page.disable is reserved while permissions.browser.sites is declared"
+		}
 		if norm == "page.navigatetohistoryentry" {
 			return true, "browser_site_guard_required: historical navigation is not available while permissions.browser.sites is declared"
 		}
