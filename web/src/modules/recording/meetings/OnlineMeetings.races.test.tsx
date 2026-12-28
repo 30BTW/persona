@@ -9,7 +9,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../../lib/api";
-import type { MeetingBooking, MeetingOccurrence } from "../../../lib/meetings-wire";
+import { meetingEventID, meetingProviderID, type MeetingBooking, type MeetingOccurrence } from "../../../lib/meetings-wire";
 import { getState } from "../../../lib/store";
 
 type Route = (body: Record<string, unknown> | undefined) => unknown;
@@ -66,7 +66,7 @@ vi.mock("../../../ui/atoms", async (orig) => ({
 }));
 
 const { MeetingsPage } = await import("./MeetingsPage");
-const { resetMeetingsForTest, WAITING_POLL_MS } = await import("./meeting-join");
+const { resetMeetingsForTest, storeKeptJoin, WAITING_POLL_MS } = await import("./meeting-join");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -730,12 +730,12 @@ describe("writes answered in another order than they were sent", () => {
   });
 
   it("keeps the joined card when the read sent on reload comes back waiting after a cancel answered joined", async () => {
-    localStorage.setItem("persona.meetings.join", JSON.stringify({
-      request: { provider: "feishu", event_id: "ev_live" },
+    storeKeptJoin({
+      request: { provider: meetingProviderID("feishu"), event_id: meetingEventID("ev_live") },
       title: "Reloaded Sync",
       provider: "feishu",
       join_id: "j_reload",
-    }));
+    });
     resetMeetingsForTest();
 
     const mountPoll = deferred<unknown>();
