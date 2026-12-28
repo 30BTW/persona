@@ -267,9 +267,11 @@ export async function readMore(): Promise<void> {
   try {
     const next = await readPage(cur.until);
     if (mine !== readGen) return;
-    const seen = new Set(cur.events.map((e) => `${e.provider}\n${e.event_id}`));
+    const live = state.upcoming;
+    if (live.state !== "ready") return;
+    const seen = new Set(live.events.map((e) => `${e.provider}\n${e.event_id}`));
     const added = (Array.isArray(next?.events) ? next.events : []).filter((e) => usable(e) && !seen.has(`${e.provider}\n${e.event_id}`)).map(kept);
-    set({ upcoming: { ...cur, events: [...cur.events, ...added], until: typeof next?.until === "string" ? next.until : cur.until, pages: cur.pages + 1, more: false } });
+    set({ upcoming: { ...live, events: [...live.events, ...added], until: typeof next?.until === "string" ? next.until : live.until, pages: live.pages + 1, more: false } });
   } catch (e) {
     if (mine !== readGen || goneOff(e)) return;
     const now = state.upcoming;
@@ -543,17 +545,18 @@ export async function cancelJoin(): Promise<boolean | null> {
     leaveJoin();
     return true;
   }
+  const mine = joinGen;
   set({ join: { ...cur, cancelling: true } });
   let answer: MeetingJoin | null = null;
   try {
     answer = await api<MeetingJoin>(`/meetings/joins/${encodeURIComponent(cur.joinId)}`, { method: "DELETE" });
   } catch (e) {
     if (refusal(e) !== "not_found") {
-      if (state.join?.joinId === cur.joinId) set({ join: { ...state.join, cancelling: false } });
+      if (mine === joinGen && state.join?.joinId === cur.joinId) set({ join: { ...state.join, cancelling: false } });
       return false;
     }
   }
-  if (state.join?.joinId !== cur.joinId) return true;
+  if (mine !== joinGen || state.join?.joinId !== cur.joinId) return true;
   const phase = answer ? parseMeetingJoinState(String(answer.state ?? "")) : "cancelled";
   if (phase === "joined") {
     take(answer, Date.now());
