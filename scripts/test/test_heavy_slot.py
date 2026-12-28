@@ -10,6 +10,7 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import shutil
 import signal
 import subprocess
@@ -571,14 +572,59 @@ class HeavySlotTests(unittest.TestCase):
 
     def test_bad_settings_stop_with_a_message(self):
         for env, name in (({"PERSONA_HEAVY_SLOTS_GO": "two"}, "PERSONA_HEAVY_SLOTS_GO"),
+                          ({"PERSONA_HEAVY_SLOTS_GO": "²"}, "PERSONA_HEAVY_SLOTS_GO"),
+                          ({"PERSONA_HEAVY_SLOTS_GO": "٢"}, "PERSONA_HEAVY_SLOTS_GO"),
                           ({"PERSONA_HEAVY_SLOTS_TOTAL": "-1"}, "PERSONA_HEAVY_SLOTS_TOTAL"),
+                          ({"PERSONA_HEAVY_SLOTS_TOTAL": "①"}, "PERSONA_HEAVY_SLOTS_TOTAL"),
                           ({"PERSONA_HEAVY_SLOTS": "yes"}, "PERSONA_HEAVY_SLOTS"),
-                          ({"PERSONA_HEAVY_SLOT_TIMEOUT": "-1"}, "PERSONA_HEAVY_SLOT_TIMEOUT")):
+                          ({"PERSONA_HEAVY_SLOT_TIMEOUT": "-1"}, "PERSONA_HEAVY_SLOT_TIMEOUT"),
+                          ({"PERSONA_HEAVY_SLOT_TIMEOUT": "inf"}, "PERSONA_HEAVY_SLOT_TIMEOUT"),
+                          ({"PERSONA_HEAVY_SLOT_TIMEOUT": "nan"}, "PERSONA_HEAVY_SLOT_TIMEOUT")):
             with self.subTest(env=env):
                 code, _, err = self.run_helper("go", "true", env=env)
-                self.assertEqual(125, code)
+                self.assertEqual(125, code, err)
                 self.assertIn(name, err)
         self.assertEqual(125, self.run_helper("nope", "true")[0])
+        bad_count = subprocess.run([sys.executable, str(HELPER), "count", "--kind", "go"],
+                                   env={**self.env, "PERSONA_HEAVY_SLOTS_GO": "²"},
+                                   capture_output=True, text=True, timeout=30)
+        self.assertEqual(125, bad_count.returncode, bad_count.stderr)
+        self.assertIn("PERSONA_HEAVY_SLOTS_GO", bad_count.stderr)
+
+    def test_unicode_digits_nonpositive_pids_and_stray_lock_names_fail_closed(self):
+        self.start_holder("go", "A")
+        # Non-positive PIDs (0 probes caller's process group), out-of-range PIDs, and Unicode digits must not bypass slots or crash.
+        for marker in ("go:0", "go:-1", "go:9999999999", "go:99999999999999999999", "go:²", "go:٢", " web:0 , go:0 "):
+            with self.subTest(marker=marker):
+                code, _, err = self.run_helper("go", "true", env={"PERSONA_HEAVY_SLOT_HELD": marker,
+                                                                  "PERSONA_HEAVY_SLOT_TIMEOUT": "0"})
+                self.assertEqual(124, code, err)
+        # Stray Unicode-digit lock and ticket files in the slot directory must be ignored cleanly.
+        (self.slots / "go.².lock").write_text("{}")
+        (self.slots / "go.ticket.²").write_text("{}")
+        (self.slots / "go.٢.lock").write_text("{}")
+        self.assertEqual([0], heavy_slot.numbered(str(self.slots), "go.", ".lock"))
+        self.assertEqual(1, len(heavy_slot.running(str(self.slots))["go"]))
+        done = subprocess.run([sys.executable, str(HELPER), "status"], env=self.env, capture_output=True, text=True,
+                              timeout=30)
+        self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn("go: 1 of 1 busy", done.stdout)
+
+    def test_a_go_slot_refreshes_partition_cap_changed_during_the_wait(self):
+        del self.env["PERSONA_HEAVY_SLOTS_GO"]
+        self.configure({"go": 1, "go_partitions_max": 2})
+        holder = self.start_holder("go", "A")
+        show = [sys.executable, "-c", "import os; print(os.environ.get('PERSONA_GO_TEST_PARTITIONS_MAX'))"]
+        err = self.tmp / "waiter.err"
+        with err.open("w") as stderr:
+            waiter = self.spawn("go", *show, stderr=stderr)
+        self.wait_for(lambda: "waiting" in err.read_text(), "the waiter never queued")
+        self.configure({"go": 1, "go_partitions_max": 6})
+        self.release.touch()
+        out, _ = waiter.communicate(timeout=20)
+        self.assertEqual(0, waiter.returncode, err.read_text())
+        self.assertEqual("6\n", out)
+        self.assertEqual(0, holder.wait(timeout=20))
 
 
     def by_load(self, **readings):
@@ -704,7 +750,8 @@ class HeavySlotTests(unittest.TestCase):
 
     def test_bad_load_settings_stop_with_a_message(self):
         self.by_load()
-        for name, value in (("", "yes"), ("_CPU", "101"), ("_CPU", "high"), ("_MEMORY", "-1"), ("_MEMORY", "nan")):
+        for name, value in (("", "yes"), ("_CPU", "101"), ("_CPU", "high"), ("_CPU", "nan"), ("_CPU", "inf"),
+                            ("_MEMORY", "-1"), ("_MEMORY", "nan"), ("_MEMORY", "inf"), ("_MEMORY", "Infinity")):
             with self.subTest(name=name, value=value):
                 code, _, err = self.run_helper("go", "true", env={f"PERSONA_HEAVY_SLOTS_LOAD{name}": value})
                 self.assertEqual(125, code, err)
@@ -791,6 +838,135 @@ class MachineLoadTests(unittest.TestCase):
                 os.close(earlier_ticket)
         self.assertIsNone(fds)
         self.assertTrue(busy)
+
+    def test_locked_by_non_object_json_corrupt_since_and_unreadable_proc_stat(self):
+        if heavy_slot.fcntl is None:
+            self.skipTest("requires fcntl")
+        with tempfile.TemporaryDirectory() as slot_directory:
+            # 1) Non-dict JSON in an actively locked ticket/slot must still report as locked ({}), never None.
+            for idx, payload in enumerate(("null", "[1, 2]", "123", "true", "{broken")):
+                path = os.path.join(slot_directory, f"go.ticket.{idx + 1}")
+                fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+                try:
+                    heavy_slot.fcntl.flock(fd, heavy_slot.fcntl.LOCK_EX)
+                    os.pwrite(fd, payload.encode(), 0)
+                    rec = heavy_slot.locked_by(path)
+                    self.assertEqual({}, rec, f"locked file with {payload!r} must return {{}}, not {rec!r}")
+                    # first_in_line must respect the live lock and must NOT unlink the waiter's ticket.
+                    self.assertFalse(heavy_slot.first_in_line(slot_directory, "go", idx + 2))
+                    self.assertTrue(os.path.exists(path))
+                finally:
+                    os.close(fd)
+
+            # End-to-end locked file containing a 310-digit integer JSON timestamp must not crash status/no_room.
+            huge_path = os.path.join(slot_directory, "go.9.lock")
+            fd = os.open(huge_path, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                heavy_slot.fcntl.flock(fd, heavy_slot.fcntl.LOCK_EX)
+                os.pwrite(fd, f'{{"pid": 42, "since": {10**309}, "command": "go test"}}'.encode(), 0)
+                self.assertEqual(["  slot 9: pid 42, ?, go test"], heavy_slot.locked_lines([("slot 9", huge_path)]))
+                self.replace("memory_gib", lambda: (100.0, 90.0))
+                self.replace("cpu_percent", lambda: 10.0)
+                self.assertIsNone(heavy_slot.no_room(slot_directory, "go", {"go": 1, "total": 0}, (75, 25)))
+            finally:
+                os.close(fd)
+
+            # 2) Corrupt, boolean, non-finite, or float-overflowing "since" in lock records must not crash no_room() or locked_lines().
+            for bad_since in ("bad", True, False, None, float("nan"), float("inf"), float("-inf"), 10**309, -(10**309)):
+                self.replace("memory_gib", lambda: (100.0, 90.0))
+                self.replace("cpu_percent", lambda: 10.0)
+                self.replace("running", lambda _d, s=bad_since: {"go": [{"since": s}]})
+                self.assertIsNone(heavy_slot.no_room("unused", "go", {"go": 1, "total": 0}, (75, 25)))
+
+            # locked_lines with non-finite, bool, or float-overflowing since must fall back to "?" without raising.
+            path = os.path.join(slot_directory, "go.0.lock")
+            for bad_since in ("bad", True, float("nan"), float("inf"), 10**309, -(10**309)):
+                self.replace("locked_by", lambda _p, s=bad_since: {"pid": 42, "since": s, "command": "go test"})
+                lines = heavy_slot.locked_lines([("slot 0", path)])
+                self.assertEqual(["  slot 0: pid 42, ?, go test"], lines)
+
+        # 3) Transiently missing or truncated /proc/stat must degrade cleanly in cpu_percent, no_room, and status.
+    def test_unreadable_or_truncated_proc_stat_degrades_cleanly(self):
+        real_time = time.time
+
+        class NoSleepClock:
+            @staticmethod
+            def sleep(_seconds):
+                pass
+
+            @staticmethod
+            def time():
+                return real_time()
+
+        self.replace("time", NoSleepClock)
+        for stat_content in (None, "", "other 1 2 3 4 5\n", "cpu 1 2 3\n", "cpu a b c d e f\n"):
+            stat_path = self.proc / "stat"
+            if stat_content is None:
+                stat_path.unlink(missing_ok=True)
+            else:
+                stat_path.write_text(stat_content)
+            self.assertIsNone(heavy_slot.cpu_percent(), f"unexpected value for {stat_content!r}")
+
+        # Also verify transient disappearance between first and second sample in cpu_percent().
+        (self.proc / "stat").write_text("cpu  100 0 100 1000 50 0 0 0 40 0\n")
+
+        class VanishOnSleepClock:
+            @staticmethod
+            def sleep(_seconds):
+                (self.proc / "stat").unlink(missing_ok=True)
+
+            @staticmethod
+            def time():
+                return real_time()
+
+        self.replace("time", VanishOnSleepClock)
+        self.assertIsNone(heavy_slot.cpu_percent())
+
+        self.replace("memory_gib", lambda: (100.0, 90.0))
+        self.replace("running", lambda _d: {"go": [{"since": 0}]})
+        self.replace("cpu_percent", lambda: None)
+        reason = heavy_slot.no_room("unused", "go", {"go": 1, "total": 0}, (75, 25))
+        self.assertEqual("CPU usage could not be read", reason)
+
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as slot_directory, contextlib.redirect_stdout(out):
+            code = heavy_slot.status({"PERSONA_HEAVY_SLOTS_LOAD": "1", "PERSONA_HEAVY_SLOT_DIR": slot_directory})
+        self.assertEqual(0, code)
+        self.assertIn("CPU usage unreadable", out.getvalue())
+
+    def test_with_held_trims_whitespace_and_replaces_same_kind_and_seeded_invariants(self):
+        # Explicit whitespace deduplication check.
+        updated = heavy_slot.with_held({"PERSONA_HEAVY_SLOT_HELD": " web:123 , go:999 , xcode:456 "}, "go")
+        self.assertEqual(f"web:123,xcode:456,go:{os.getpid()}", updated["PERSONA_HEAVY_SLOT_HELD"])
+        self.assertEqual(f"go:{os.getpid()}", heavy_slot.with_held({"PERSONA_HEAVY_SLOT_HELD": " , go:1 , "}, "go")["PERSONA_HEAVY_SLOT_HELD"])
+        self.assertFalse(heavy_slot.alive(0))
+        self.assertFalse(heavy_slot.alive(-1))
+        self.assertFalse(heavy_slot.alive(9999999999))
+        self.assertFalse(heavy_slot.alive(10**40))
+
+        # Seeded fuzzing of held_kinds/with_held/slot_count across 100 seeds.
+        tokens = ["go:0", "go:-5", "go:9999999999", "go:²", "go:٢", f"go:{os.getpid()}", " web:99999999 ", "  xcode:0  ", "", "   ", "bad"]
+        for seed in range(1, 101):
+            rng = random.Random(seed)
+            raw_held = ",".join(rng.choices(tokens, k=rng.randint(0, 6)))
+            held = heavy_slot.held_kinds({"PERSONA_HEAVY_SLOT_HELD": raw_held})
+            for k, pid in held.items():
+                self.assertIn(k, heavy_slot.CORES_PER_SLOT)
+                self.assertGreater(pid, 0)
+            kind = rng.choice(tuple(heavy_slot.CORES_PER_SLOT))
+            res = heavy_slot.with_held({"PERSONA_HEAVY_SLOT_HELD": raw_held}, kind)["PERSONA_HEAVY_SLOT_HELD"]
+            parts = res.split(",")
+            self.assertTrue(all(p == p.strip() and p for p in parts), f"seed={seed}: unstripped/empty item in {res!r}")
+            same_kind = [p for p in parts if p.startswith(kind + ":")]
+            self.assertEqual([f"{kind}:{os.getpid()}"], same_kind, f"seed={seed}: duplicate/wrong entry in {res!r}")
+
+            raw_count = rng.choice(["0", "1", "12", "", "  3 ", "²", "①", "٢", "-1", "abc", "1.5"])
+            if raw_count.strip() in ("", "0", "1", "12", "3"):
+                val = heavy_slot.slot_count(kind, {f"PERSONA_HEAVY_SLOTS_{kind.upper()}": raw_count}, {})
+                self.assertGreaterEqual(val, 0)
+            else:
+                with self.assertRaises(heavy_slot.SettingError):
+                    heavy_slot.slot_count(kind, {f"PERSONA_HEAVY_SLOTS_{kind.upper()}": raw_count}, {})
 
 
 class HeavySlotDefaultsTests(unittest.TestCase):
