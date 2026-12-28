@@ -287,22 +287,70 @@ func RemoveMachineEntry(dir, id string) (bool, error) {
 	return found, err
 }
 
-// ForwardedHTTPS reports whether a reverse proxy indicated the client spoke HTTPS to it.
+// ForwardedHTTPS reports whether the immediate reverse proxy indicated the client spoke HTTPS to it.
+// Only the rightmost proxy-appended entry is trusted so an HTTP client cannot spoof an earlier hop.
 func ForwardedHTTPS(r *http.Request) bool {
-	if v := r.Header.Get("X-Forwarded-Proto"); v != "" {
-		first, _, _ := strings.Cut(v, ",")
-		return strings.EqualFold(strings.TrimSpace(first), "https")
+	if proto, ok := lastHeaderListToken(r.Header.Values("X-Forwarded-Proto")); ok {
+		return strings.EqualFold(proto, "https")
 	}
-	for _, v := range r.Header.Values("Forwarded") {
-		element, _, _ := strings.Cut(v, ",")
-		for _, pair := range strings.Split(element, ";") {
-			k, val, ok := strings.Cut(strings.TrimSpace(pair), "=")
-			if ok && strings.EqualFold(strings.TrimSpace(k), "proto") {
-				return strings.EqualFold(strings.Trim(strings.TrimSpace(val), `"`), "https")
-			}
+	element, ok := lastForwardedElement(r.Header.Values("Forwarded"))
+	if !ok {
+		return false
+	}
+	for _, pair := range splitUnquoted(element, ';') {
+		k, val, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		if ok && strings.EqualFold(strings.TrimSpace(k), "proto") {
+			return strings.EqualFold(strings.Trim(strings.TrimSpace(val), `"`), "https")
 		}
 	}
 	return false
+}
+
+func lastHeaderListToken(values []string) (string, bool) {
+	for i := len(values) - 1; i >= 0; i-- {
+		v := strings.TrimSpace(values[i])
+		if v == "" {
+			continue
+		}
+		if comma := strings.LastIndexByte(v, ','); comma >= 0 {
+			return strings.TrimSpace(v[comma+1:]), true
+		}
+		return v, true
+	}
+	return "", false
+}
+
+func lastForwardedElement(values []string) (string, bool) {
+	for i := len(values) - 1; i >= 0; i-- {
+		v := strings.TrimSpace(values[i])
+		if v == "" {
+			continue
+		}
+		parts := splitUnquoted(v, ',')
+		return strings.TrimSpace(parts[len(parts)-1]), true
+	}
+	return "", false
+}
+
+func splitUnquoted(s string, sep byte) []string {
+	var parts []string
+	start := 0
+	inQuote := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		switch {
+		case escaped:
+			escaped = false
+		case inQuote && s[i] == '\\':
+			escaped = true
+		case s[i] == '"':
+			inQuote = !inQuote
+		case !inQuote && s[i] == sep:
+			parts = append(parts, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, s[start:])
 }
 
 // WebSignInBase validates the page URL for browser sign-in pairing links.
