@@ -436,6 +436,7 @@ func chatRegionDecls() []regionDecl {
 					"core/composer.reference-inbox", "core/composer.ask-on-side", "core/composer.mention",
 					"core/composer.reference-file", "core/composer.reference-session",
 					"core/composer.model", "module/voice/dictation", "core/composer.expand",
+					"core/composer.pin-conversation-model",
 				},
 				"harmony:regular": {
 					"core/composer.open-attachments", "core/composer.attach-local",
@@ -443,6 +444,7 @@ func chatRegionDecls() []regionDecl {
 					"core/composer.reference-inbox", "core/composer.ask-on-side", "core/composer.mention",
 					"core/composer.reference-file", "core/composer.reference-session",
 					"core/composer.model", "module/voice/dictation", "core/composer.expand",
+					"core/composer.pin-conversation-model",
 				},
 				"ios:compact": {
 					"core/composer.open-attachments", "core/composer.model", "module/voice/dictation",
@@ -486,7 +488,8 @@ func chatRegionDecls() []regionDecl {
 				hostedEntry("module/glasses/photo", hidden, "ios").hostPreAdoption("ios", more),
 				hostedEntry("core/composer.extension-prompts", hidden, "ios").hostPreAdoption("ios", more),
 				hostedEntry("module/voice/call", hidden, "ios").hostPreAdoption("ios", pinned),
-				hostedEntry("core/composer.pin-conversation-model", hidden, "ios").hostPreAdoption("ios", pinned),
+				hostedEntry("core/composer.pin-conversation-model", hidden, "ios", "harmony").
+					hostPreAdoption("ios", pinned).hostPreAdoption("harmony", pinned),
 			},
 		},
 		{

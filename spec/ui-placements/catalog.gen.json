@@ -6353,7 +6353,8 @@
               "core/composer.reference-session",
               "core/composer.model",
               "module/voice/dictation",
-              "core/composer.expand"
+              "core/composer.expand",
+              "core/composer.pin-conversation-model"
             ]
           },
           "recommended": {
@@ -6370,7 +6371,8 @@
               "core/composer.reference-todo",
               "core/composer.reference-inbox",
               "core/composer.ask-on-side",
-              "core/composer.mention"
+              "core/composer.mention",
+              "core/composer.pin-conversation-model"
             ]
           }
         },
@@ -6389,7 +6391,8 @@
               "core/composer.reference-session",
               "core/composer.model",
               "module/voice/dictation",
-              "core/composer.expand"
+              "core/composer.expand",
+              "core/composer.pin-conversation-model"
             ]
           },
           "recommended": {
@@ -6406,7 +6409,8 @@
               "core/composer.reference-todo",
               "core/composer.reference-inbox",
               "core/composer.ask-on-side",
-              "core/composer.mention"
+              "core/composer.mention",
+              "core/composer.pin-conversation-model"
             ]
           }
         },
@@ -7599,6 +7603,32 @@
         {
           "id": "core/composer.pin-conversation-model",
           "scopes": {
+            "harmony:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "harmony:regular": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "pinned"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "ios:compact": {
               "released": {
                 "visibility": "hidden",

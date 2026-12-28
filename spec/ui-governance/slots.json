@@ -1243,6 +1243,16 @@
         "apple/Persona/Views/NewChat/NewChatView.swift": {"containers": ["LauncherPicker"]},
         "apple/Persona/Views/Settings/AgySchedulingSection.swift": {"containers": ["AgySchedulingSection"]}
       }
+    },
+    {
+      "client": "harmony",
+      "surface": "model-picker",
+      "adapter": "arkui",
+      "binding": {
+        "harmony/entry/src/main/ets/components/AssistantModelSheet.ets": {
+          "containers": ["build"]
+        }
+      }
     }
   ],
   "migrations": [
