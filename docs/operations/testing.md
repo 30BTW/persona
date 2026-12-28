@@ -1740,6 +1740,10 @@ private filesystem, network and process tree. The checkout's Go caches are reuse
 The separate history gate needs curl, awk, the complete Git history and the stable tags in
 `HISTORY`. It builds each tag, checks the release rows and legacy ledgers, tests the official installer and
 compares each upgraded schema to a fresh one. It refuses binary overrides and skipped Go tests.
+A node older than v0.23.0 rejects a `> 256 MiB` program with the size-cliff card; after the Hub upgrade the drill
+stops that node, replaces its program with the candidate and restarts it once, then verifies the same data. A node at
+v0.23.0 or newer that is still refused fails the drill. `history` covers only v0.16.0–v0.18.0; check later releases one at
+a time with `--scenario normal --from-bin <release binary>`.
 Run both commands for [Bridge Stable acceptance](hub-update.md#bridge-stable-release-readiness-checklist).
 Choose a short, executable `TMPDIR` with room for the binaries, snapshots and databases. Before building, the drill
 refuses a folder that would push a Persona socket path over Linux's 107-byte limit, and prints the path and its length.
