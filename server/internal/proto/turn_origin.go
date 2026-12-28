@@ -51,3 +51,25 @@ func (t *TurnOrigin) Clone() *TurnOrigin {
 	}
 	return &cp
 }
+
+// MapItems returns a copy of TurnOrigin with fn applied to Opening, UserItems, and BriefItems when Complete is true.
+// Nil or incomplete origins are returned unchanged.
+func (t *TurnOrigin) MapItems(fn func([]Item) []Item) *TurnOrigin {
+	if t == nil || !t.Complete || fn == nil {
+		return t
+	}
+	cp := t.Clone()
+	if cp.Opening != nil {
+		if mapped := fn([]Item{*cp.Opening}); len(mapped) > 0 {
+			op := mapped[0]
+			cp.Opening = &op
+		}
+	}
+	if len(cp.UserItems) > 0 {
+		cp.UserItems = fn(cp.UserItems)
+	}
+	if len(cp.BriefItems) > 0 {
+		cp.BriefItems = fn(cp.BriefItems)
+	}
+	return cp
+}
