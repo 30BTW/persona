@@ -1501,7 +1501,7 @@ func (s *Service) routeToTaskAs(ctx context.Context, conversation, todoID, text,
 		// One new agent per task at a time: a second message while it starts (the owner's next line, or the same one
 		// sent again after the app stopped waiting) goes to the agent that start brings up, not to a second one.
 		// This also waits for a plan takeover whose predecessor links were already released.
-		st, claimed := s.claimRouteTaskStart(todoID)
+		st, claimed := s.tasks.starts.Claim(todoID)
 		if !claimed {
 			return s.routeAfterStart(ctx, conversation, todoID, text, relay, answer, guard, st)
 		}
@@ -1509,7 +1509,7 @@ func (s *Service) routeToTaskAs(ctx context.Context, conversation, todoID, text,
 			last, _ = s.ownerAnswerResumeCandidate(ctx, t)
 		}
 		if last.SessionID == "" {
-			s.endTaskStart(todoID, st, proto.Session{})
+			s.tasks.starts.Finish(st, proto.Session{}, false)
 			return FeedItem{}, agentUnavailable("assistant-tasks.route_no_agent")
 		}
 		chosen := false // the owner chose the engine that goes on, and nothing of the stopped Agent came up again
@@ -1517,13 +1517,13 @@ func (s *Service) routeToTaskAs(ctx context.Context, conversation, todoID, text,
 			owner, _ := ownerAnswerContext(ctx)
 			owner.relay, owner.answer = relay, answer
 			item, delivered, resumeErr := s.resumeForOwnerAnswer(ctx, t, last, text, guard, owner)
-			st.uncertain = answerResumeUncertain(resumeErr)
+			uncertain := answerResumeUncertain(resumeErr)
 			if delivered || !answerResumeCanTakeOver(resumeErr) {
 				agent := proto.Session{}
 				if delivered {
 					agent = last
 				}
-				s.endTaskStart(todoID, st, agent)
+				s.tasks.starts.Finish(st, agent, uncertain)
 				return item, resumeErr
 			}
 			// A definite refusal started nothing. Record why before the original fallback: a decision answer goes to
@@ -1535,24 +1535,24 @@ func (s *Service) routeToTaskAs(ctx context.Context, conversation, todoID, text,
 		if relay != "" || !chosen && agentdelivery.HasDecisionProbe(ctx) {
 			// A decision answer never starts a successor on its own, only the one the owner chose. Without a handoff
 			// already starting, it is recorded for the supervisor instead.
-			s.endTaskStart(todoID, st, proto.Session{})
+			s.tasks.starts.Finish(st, proto.Session{}, false)
 			return FeedItem{}, agentUnavailable("assistant-tasks.route_agents_stopped")
 		}
 		// A start that ended between the look at the agents and the claim linked its agent: the text is that one's.
 		if c, ok := s.newlyLinkedAgent(t, todoID); ok {
-			s.endTaskStart(todoID, st, proto.Session{})
+			s.tasks.starts.Finish(st, proto.Session{}, false)
 			return s.sendToTaskAgent(ctx, conversation, todoID, c, text, relay, answer, guard)
 		}
 		if exitText(text) { // what it would close is closed: no new agent, and a closed task stays closed (#7539)
-			s.endTaskStart(todoID, st, proto.Session{})
+			s.tasks.starts.Finish(st, proto.Session{}, false)
 			return FeedItem{}, i18n.Err("assistant-tasks.route_agents_exited")
 		}
 		started, err := s.startTaskSuccessor(ctx, t, last, text)
-		_, st.uncertain = errors.AsType[*uncertainTaskStart](err)
-		if hubClosedTask(&t) && (err == nil || st.uncertain) { // a start that never went out asked for nothing
+		_, uncertain := errors.AsType[*uncertainTaskStart](err)
+		if hubClosedTask(&t) && (err == nil || uncertain) { // a start that never went out asked for nothing
 			s.successorOpens(ctx, t, started) // before a message that waited for the start goes to its agent
 		}
-		s.endTaskStart(todoID, st, started)
+		s.tasks.starts.Finish(st, started, uncertain)
 		if err != nil {
 			return FeedItem{}, agentdelivery.SuccessorStarted(ctx, err)
 		}
@@ -1571,16 +1571,11 @@ func (s *Service) routeToTaskAs(ctx context.Context, conversation, todoID, text,
 // on when the app stops waiting, as the start does, so the text is not lost; it is bounded by taskStartWait.
 // relay/answer identify an owner's decision relayed by the hub: such an answer never starts another Agent, but it
 // does wait for a handoff that is already bringing the replacement up.
-func (s *Service) routeAfterStart(ctx context.Context, conversation, todoID, text, relay, answer string, guard func(Todo) bool, st *taskStart) (FeedItem, error) {
-	if err := taskapp.WaitForRoutedStart(st.done, taskStartWait(), relay != ""); err != nil {
+func (s *Service) routeAfterStart(ctx context.Context, conversation, todoID, text, relay, answer string, guard func(Todo) bool, st taskapp.StartClaim) (FeedItem, error) {
+	c, err := st.Wait(taskStartWait(), relay != "")
+	if err != nil {
 		return FeedItem{}, err
 	}
-	if st.uncertain {
-		return FeedItem{}, i18n.Err("assistant-tasks.route_waited_unconfirmed")
-	}
-	s.tasks.mu.Lock()
-	c := st.agent
-	s.tasks.mu.Unlock()
 	if c.SessionID == "" {
 		// The plan-start callback releases the claim after linking, without carrying the session. Re-read the
 		// task: its replacement Agent is linked now. A failed start finds no live Agent and refuses (relay) or

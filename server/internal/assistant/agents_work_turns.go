@@ -607,7 +607,7 @@ func (s *Service) workTurn1FailoverPending(ctx context.Context, t Todo, c proto.
 	if _, _, ok := agentdelivery.WorkTurn1SessionEligible(c, s.isReviewer(c.MachineID, c.SessionID), s.meetingHooks().TurnNow(c.MachineID, c.SessionID)); !ok {
 		return false
 	}
-	if s.taskStartOnWay(t.ID) {
+	if s.tasks.starts.TaskStartOnWay(t.ID) {
 		return true
 	}
 	if !c.UpdatedAt.IsZero() && time.Since(c.UpdatedAt) > workBackfill {
@@ -657,14 +657,14 @@ func (s *Service) tryWorkTurn1Failover(ctx context.Context, machine string, c pr
 	if !ok || !s.workTurn1TodoEligible(todo, machine, c.SessionID) {
 		return false, false
 	}
-	claim, claimed := s.claimTaskStart(todo.ID)
+	claim, claimed := s.tasks.starts.Claim(todo.ID)
 	if !claimed {
 		return false, true
 	}
 	var started proto.Session
 	var settleAfterClaim bool
 	defer func() {
-		s.endTaskStart(todo.ID, claim, started)
+		s.tasks.starts.Finish(claim, started, false)
 		if settleAfterClaim {
 			s.scheduleTaskTurnSettle(context.WithoutCancel(ctx), machine, c.SessionID)
 		}

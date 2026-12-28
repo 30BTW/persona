@@ -13,12 +13,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
-	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/todo/queuedplans"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The admission queue. A start the admission gate refuses because the machine is briefly full (a stale 30-second
@@ -238,28 +238,6 @@ func (s *Service) admissionQueueLoop(ctx context.Context) {
 	}
 }
 
-func (s *Service) setAdmissionDispatching(todoID string, active bool) {
-	if todoID == "" {
-		return
-	}
-	s.tasks.mu.Lock()
-	defer s.tasks.mu.Unlock()
-	if active {
-		livesnapshot.TrackInFlight(&s.tasks.admissionDispatching, todoID)
-	} else {
-		livesnapshot.ReleaseInFlight(s.tasks.admissionDispatching, todoID)
-	}
-}
-
-func (s *Service) isAdmissionDispatching(todoID string) bool {
-	if todoID == "" {
-		return false
-	}
-	s.tasks.mu.Lock()
-	defer s.tasks.mu.Unlock()
-	return s.tasks.admissionDispatching[todoID] > 0
-}
-
 // admissionQueueClaimRecoverable reports whether a persisted Claimed=true queue entry belongs to an ordinary
 // admission-queue retry (written by retryQueuedStart) rather than a specialized or no-replay queue whose claim
 // must stay untouched across restarts.
@@ -296,7 +274,7 @@ func (s *Service) recoverAdmissionQueueClaimsIn(ctx context.Context, plans []*Ta
 			if pt.TodoID == "" || pt.Error != "" || !admissionQueueClaimRecoverable(pt, q) {
 				continue
 			}
-			if s.isAdmissionDispatching(pt.TodoID) || s.taskStartOnWay(pt.TodoID) {
+			if s.tasks.starts.AdmissionBusy(pt.TodoID) {
 				continue
 			}
 			pt.planID, pt.planIndex = p.ID, i
@@ -528,15 +506,14 @@ func (s *Service) retryQueuedStart(ctx context.Context, p *TaskPlan, i int, pt P
 	prev := *pt.Queue
 	next := prev
 	next.Claimed = true
-	s.setAdmissionDispatching(pt.TodoID, true)
+	pt.startClaim = s.tasks.starts.TrackAdmission(pt.TodoID)
 	if !s.replaceTaskQueue(ctx, pt, &next, queueDispatch) {
-		s.setAdmissionDispatching(pt.TodoID, false)
+		s.tasks.starts.Finish(pt.startClaim, proto.Session{}, false)
 		return
 	}
 	attempted := &atomic.Bool{}
 	pt.Queue = &next
 	pt.launchAttempted = attempted
-	pt.dropInFlightLocked = startfailure.ChainDrop(pt.dropInFlightLocked, func() { livesnapshot.ReleaseInFlight(s.tasks.admissionDispatching, pt.TodoID) })
 	s.logf("task %s: admission queue: retrying start on %s", pt.TodoID, pt.Machine)
 	// The same kind of start the gate refused: a first start that now fails past the gate is told as one (#8092).
 	s.startPlanTaskAsync(p.ID, p.Conversation, i, pt, next.Retry, func() {

@@ -515,9 +515,8 @@ func testReusedWritableTaskKeepsApproval(t *testing.T, report bool) {
 				oldPlan := readonlyFeedPlan(t, s, "reuse-chat")
 				waitFor(t, "readonly task dispatch", func() bool {
 					cur, _ := s.todoNow(todo.ID)
-					s.tasks.mu.Lock()
-					defer s.tasks.mu.Unlock()
-					return len(cur.Agents) == 1 && !s.tasks.reusing[todo.ID]
+					held, busy := s.tasks.starts.TakeoverStatus(todo.ID)
+					return len(cur.Agents) == 1 && !held && !busy
 				})
 				cur, _ := s.todoNow(todo.ID)
 				oldAgent := cur.Agents[0]

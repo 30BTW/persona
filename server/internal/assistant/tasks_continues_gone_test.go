@@ -198,9 +198,9 @@ func takeAndReplace(t *testing.T, e *todoEnv, oldID string) (string, TodoAgent) 
 	const id = "todo_take"
 	putTodo(e.s, Todo{ID: id, Title: "rework", Origin: "m1", Agents: []TodoAgent{{MachineID: "server", SessionID: oldID}}})
 	task := PlanTask{ReuseTodo: id, Continues: id, TodoID: id}
-	_, err := e.s.takeTodoForTask(t.Context(), "plan_next", "m1", &task)
+	_, hold, err := e.s.takeTodoForTask(t.Context(), "plan_next", "m1", &task)
 	mustDo(t, err)
-	defer e.s.releaseTakenTodo(id)
+	defer e.s.tasks.starts.Finish(hold, proto.Session{}, false)
 	assertOneStopFor(t, e, oldID)
 	if _, ok := findActiveLinkedAgent(todoNow(e.s, id), "server", oldID); !ok {
 		t.Fatal("predecessor released before confirmation")

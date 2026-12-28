@@ -3,7 +3,6 @@ package startfailure
 import (
 	"context"
 	"errors"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -85,32 +84,6 @@ func AutomaticFailureText(lang i18n.Lang, err error, unstartable, overlap, inval
 		return i18n.T(lang, "assistant-tasks.automatic_start_invalid")
 	default:
 		return i18n.T(lang, "assistant-tasks.automatic_start_unavailable")
-	}
-}
-
-// DuplicateWorkspaceInFlight reports whether a node workspace_start_in_flight refusal came from a
-// duplicate attempt colliding with another active launch or already-linked live agent for the same to-do.
-// ownPlan is true when the caller itself holds a planTaskStarting slot (startPlanTaskAsync);
-// ownAdmission is true when the caller itself holds an admissionDispatching slot (retryQueuedStart).
-func DuplicateWorkspaceInFlight(planStarting, admissionDispatching int, ownPlan, ownAdmission, otherRetrying, hasOtherActiveAgent bool) bool {
-	wantPlan, wantAdmission := 0, 0
-	if ownPlan {
-		wantPlan = 1
-	}
-	if ownAdmission {
-		wantAdmission = 1
-	}
-	return planStarting > wantPlan || admissionDispatching > wantAdmission || otherRetrying || hasOtherActiveAgent
-}
-
-// ChainDrop wraps drop in a once-only function and chains it onto prev.
-func ChainDrop(prev, drop func()) func() {
-	var once sync.Once
-	return func() {
-		once.Do(drop)
-		if prev != nil {
-			prev()
-		}
 	}
 }
 

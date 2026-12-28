@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -25,16 +26,16 @@ import (
 )
 
 func (s *Service) managedWorkspace() managedworkspace.Component {
-	return managedworkspace.New(managedWorkspaceHost{Base: s, s: s})
+	return managedworkspace.New(managedWorkspaceHost{Base: s, StartClaims: &s.tasks.starts, s: s})
 }
 
 type managedWorkspaceHost struct {
 	platform.Base
+	*taskapp.StartClaims
 	s *Service
 }
 
-func (h managedWorkspaceHost) ManagerIdentity() string       { return h.s.managerIdentity() }
-func (h managedWorkspaceHost) TaskStartOnWay(id string) bool { return h.s.taskStartOnWay(id) }
+func (h managedWorkspaceHost) ManagerIdentity() string { return h.s.managerIdentity() }
 
 func (h managedWorkspaceHost) CompleteSessions(ctx context.Context, machine string) ([]proto.Session, bool, error) {
 	list, _, complete, err := h.s.sessionsMutedWithCompleteness(ctx, machine)

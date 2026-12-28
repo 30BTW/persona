@@ -329,11 +329,11 @@ type PlanTask struct {
 	// StartOpID is the durable idempotency key for this planned task's in-flight/latest session.start RPC,
 	// persisted before dispatch so automatic retries and manual task_retry reconcile via start.status (#21106).
 	// Hub-owned; incoming tool arguments and plan edits clear or ignore it.
-	StartOpID          string `json:"start_op_id,omitempty"`
-	startAttempt       *taskStartAttempt
-	reconnectReplay    bool
-	dropInFlightLocked func()
-	startSince         time.Time
+	StartOpID       string `json:"start_op_id,omitempty"`
+	startAttempt    *taskStartAttempt
+	reconnectReplay bool
+	startClaim      taskapp.StartClaim
+	startSince      time.Time
 	// preStartSessionIDs and startAttemptAt capture the pre-start session snapshot and start time once on the
 	// first attempt so late-arriving sessions can still be identified across automatic retries (#21106). Never serialized.
 	preStartSessionIDs map[string]bool
@@ -556,23 +556,14 @@ type tasksState struct {
 	closedTurnLogged map[closedTurnLogKey]struct{}
 	sendFailures     *taskapp.SendFailureWatch
 	softFail         atomic.Pointer[softfail.Tracker]
-	// retrying: the tasks whose agent is starting (again), one start at a time: a Retry after a failed start (#1396), a
-	// Continue, a new agent after all of the task's stopped (startTaskSuccessor), or a plan taking the to-do over
-	// (todo_id, takeTodoForTask: taking). A message on the card that would start another waits for that one and goes
-	// to the agent it started (routeAfterStart).
-	retrying map[string]*taskStart
+	starts           taskapp.StartClaims
 	// starting: the agent_start calls on their way, for the duplicate hints of other conversations' starts
 	// (startDuplicates); under its own lock.
 	starting duphints.Starts
-	// taking: the start a plan taking a to-do over claimed, by to-do, ended with its reusing hold (releaseTakenTodo).
-	taking map[string]*taskStart
 	// outcomes: the completions whose outcome was recorded (todo_outcome.go, outcomeKey).
 	outcomes map[string]time.Time
 	// outcomeAsk: tests replace the model pullOutcome asks (nil: the kb.project model).
 	outcomeAsk func(context.Context, prompts.TodoOutcomeInput) (taskOutcome, error)
-	// reusing holds taken-over todos and newly created Inbox tasks until their first Agent is linked or failed.
-	// Another plan cannot take a task while its source binding or first start is still being admitted.
-	reusing map[string]bool
 	// outcomeRuns are the outcome recordings still going (goRecordTaskOutcome; the tests wait on them).
 	outcomeRuns sync.WaitGroup
 	// terminalRuns are the terminal cleanups an owner's Pass started (goFinishTaskTerminal; the tests wait on them).
@@ -583,18 +574,8 @@ type tasksState struct {
 	reviews    cardLocks
 	// trustMu serializes the read-modify-writes of tasks.trust (trustKinds, forgetTrust), so that two plans
 	// remembered at once, or a forget racing a remember, do not drop each other's kinds.
-	trustMu sync.Mutex
-	// Admission is serialized through claiming the resolved cwd; claims last until
-	// the task's agent link or failure is recorded.
-	workspaceMu     sync.Mutex
-	workspaceClaims map[string]string
-	// workspaceQueueMu serializes deterministic FIFO dequeues for occupied existing workspaces (task_workspace_queue.go).
-	workspaceQueueMu     sync.Mutex
-	workspaceDispatching map[string]bool
-	// stoppedHolders: the (machine, session) Agents of open to-dos last seen ended in their machine's list, so their
-	// folder's waiters are drained once on that transition (drainStoppedWorkspaceHolders).
-	stoppedHolders       map[[2]string]bool
-	lastWorkspaceQueueAt time.Time
+	trustMu    sync.Mutex
+	workspaces managedworkspace.Occupancy
 	// turns: the turns completion handling took up, kept in the database (task_turns.go).
 	turns turnsState
 	// quiet: the verdicts on task Agents' turns with no output, and the agents Persona's Stop interrupted (silent_turns.go).
@@ -607,24 +588,19 @@ type tasksState struct {
 	overlapRefresh map[string]uint64
 	// admissionClaimsRecovered records that startup recovery has swept persisted stale admission-queue claims once.
 	admissionClaimsRecovered atomic.Bool
-	// admissionDispatching tracks admission-queue retries currently in flight in this process (by todo ID), under mu.
-	admissionDispatching map[string]int
-	// planTaskStarting tracks todo IDs whose plan start goroutine is currently running (startPlanTaskAsync), under mu.
-	planTaskStarting map[string]int
 }
 
 func newTasksState() tasksState {
 	return tasksState{recoverBefore: time.Now(), planBook: records.NewPlans(), feed: map[string][]FeedItem{}, sendFailures: taskapp.NewSendFailureWatch(),
-		working: map[string]time.Time{}, receipted: map[string]time.Time{}, retrying: map[string]*taskStart{},
-		outcomes: map[string]time.Time{}, reusing: map[string]bool{}, taking: map[string]*taskStart{}, sendsOut: map[[2]string]*sendsOut{},
-		workspaceDispatching: map[string]bool{},
-		planTaskStarting:     map[string]int{},
-		sendsRetryAfter:      sendsRetryEvery,
-		reachAttempts:        agentReachAttempts,
-		reachBackoff:         agentReachBackoff,
-		reachMax:             agentReachMax,
-		overlapCache:         map[string]planOverlapCache{},
-		overlapRefresh:       map[string]uint64{},
+		working: map[string]time.Time{}, receipted: map[string]time.Time{}, starts: taskapp.NewStartClaims(),
+		outcomes: map[string]time.Time{}, sendsOut: map[[2]string]*sendsOut{},
+		workspaces:      managedworkspace.NewOccupancy(),
+		sendsRetryAfter: sendsRetryEvery,
+		reachAttempts:   agentReachAttempts,
+		reachBackoff:    agentReachBackoff,
+		reachMax:        agentReachMax,
+		overlapCache:    map[string]planOverlapCache{},
+		overlapRefresh:  map[string]uint64{},
 		turns: turnsState{again: map[string]bool{}, unnoted: map[string]bool{}, looked: map[turnRecoveryKey]turnLook{}, recovering: map[string]bool{}, tries: map[string]int{},
 			retry: map[turnRecoveryKey]turnRetry{}}}
 }
