@@ -159,3 +159,25 @@ func TestManagedLauncherNeverHitsNativeLoginPrecheck(t *testing.T) {
 		t.Fatal("managed launcher overriding name 'claude' must never short-circuit native login precheck")
 	}
 }
+
+// A model provider with its own credentials (no requires_openai_auth) makes
+// `codex login status` non-authoritative: the precheck must fail open without
+// spawning codex at all, rather than running it and discarding the answer.
+func TestNativeLoginPrecheckCustomProviderNeverRunsCodex(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "codex-ran")
+	home := fakeModelRunCLIHome(t, "codex", "codex", "touch \""+marker+"\"\necho OK\n")
+	config := filepath.Join(home, ".codex", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte("model_provider = \"custom\"\n\n[model_providers.custom]\nname = \"Custom\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+	if pre, done := n.nativeLoginPrecheck(context.Background(), "codex", launcherCheckOpts{}); done {
+		t.Fatalf("custom provider must fail open: %+v", pre)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("codex login status ran even though the provider owns credentials: %v", err)
+	}
+}
