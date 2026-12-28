@@ -895,15 +895,6 @@ func (s *okrStore) prepareCycleSave(ctx context.Context, in okrwire.CycleSaveReq
 		seriesIDs[series[i].ID] = struct{}{}
 	}
 
-	// Key results are judged by the lead and validated independently of the numeric definitions.
-	// A nil pointer means the request omitted the field; an explicit empty slice clears them.
-	providedKeyResults := in.NormalizeKeyResults()
-	if providedKeyResults != nil {
-		if err := okrwire.ValidateKeyResults(*providedKeyResults, metricIDs); err != nil {
-			return okrCyclePreparation{}, okrInvalidf("%v", err)
-		}
-	}
-
 	var measurement *okrwire.MeasurementDefinition
 	if raw := in.NormalizeMeasurement(); raw != nil {
 		normalized := *raw
@@ -934,10 +925,14 @@ func (s *okrStore) prepareCycleSave(ctx context.Context, in okrwire.CycleSaveReq
 
 	// Omitted key_results preserve the stored judgments; an explicit empty list clears them.
 	keyResults := []okrwire.KeyResult{}
-	if providedKeyResults != nil {
-		keyResults = *providedKeyResults
+	if provided := in.NormalizeKeyResults(); provided != nil {
+		keyResults = *provided
 	} else if existingRecord != nil && existing.KeyResults != nil {
 		keyResults = existing.KeyResults
+	}
+	// Kept results are checked too: this save replaces the metrics they may refer to.
+	if err := okrwire.ValidateKeyResults(keyResults, metricIDs); err != nil {
+		return okrCyclePreparation{}, okrInvalidf("%v", err)
 	}
 
 	if now.IsZero() {

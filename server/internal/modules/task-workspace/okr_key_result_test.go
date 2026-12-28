@@ -255,6 +255,24 @@ func TestKeyResultsPresenceSemantics(t *testing.T) {
 	}
 }
 
+// A save that keeps the stored results may not drop a metric one of them refers to.
+func TestKeyResultsKeptBySaveStillMatchItsMetrics(t *testing.T) {
+	store := newOKRStore(newMemoryRecords())
+	okrAuthorize(t, store, "dir", "tenure")
+	results := sampleKeyResults()
+	results[0].MetricIDs = []okrwire.MetricID{"m1"}
+	first := keyResultRequest("dir", "tenure", "cycle-1", 0, results)
+	first.Metrics = []okrwire.MetricSpec{{ID: "m1", DirectionID: "dir", Title: "Latency", Unit: "ms", Direction: okrwire.LowerIsBetter, Baseline: okrFloat(100), Target: okrFloat(80), DefinitionVersion: "v1"}}
+	if _, err := store.saveCycle(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	dropped := keyResultRequest("dir", "tenure", "cycle-1", 1, nil)
+	dropped.KeyResults = nil
+	if _, err := store.saveCycle(t.Context(), dropped); err == nil || !strings.Contains(err.Error(), "m1") {
+		t.Fatalf("dropping a referenced metric: %v, want an error naming it", err)
+	}
+}
+
 // TestKeyResultValidation covers field-level rejection naming the key result and field.
 func TestKeyResultValidation(t *testing.T) {
 	store := newOKRStore(newMemoryRecords())
