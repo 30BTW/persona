@@ -2,6 +2,9 @@ package formats
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"regexp"
@@ -109,10 +112,66 @@ var auditStructuralKeys = map[string]struct{}{
 }
 
 var auditSkippedSubtrees = map[string]struct{}{
-	"value":         {},
-	"behaviors":     {},
-	"confirm_value": {},
-	"form_value":    {},
+	"value":            {},
+	"behaviors":        {},
+	"confirm_value":    {},
+	"form_value":       {},
+	"default_value":    {},
+	"initial_option":   {},
+	"initial_options":  {},
+	"initial_date":     {},
+	"initial_time":     {},
+	"initial_datetime": {},
+}
+
+const (
+	// maxAuditDerivedKeyLen matches botguard.MaxUUID - 4 (50 - 4 = 46), leaving room for
+	// PostCard's "k:<key>:<kind>" wrapper without truncating the derived key.
+	maxAuditDerivedKeyLen = 46
+	auditDerivedPrefix    = "ar:"
+	auditDerivedHashBytes = 12 // 24 lowercase hex characters (96 bits of SHA-256)
+	auditDerivedMaxTagLen = maxAuditDerivedKeyLen - len(auditDerivedPrefix) - 1 - auditDerivedHashBytes*2
+)
+
+// AuditDerivedKey derives a deterministic, collision-resistant Feishu delivery key from base and
+// tag. It returns "" when base is empty. Non-empty results are always <= 46 bytes and strictly
+// match Feishu's caller key charset ([A-Za-z0-9:_-]+), so PostCard's "k:<key>:<kind>" wrapper
+// never truncates trailing card-index suffixes on long occurrence keys.
+func AuditDerivedKey(base, tag string) string {
+	if base == "" {
+		return ""
+	}
+	h := sha256.New()
+	_, _ = h.Write([]byte("audit-derived-key\x00"))
+	var lenBuf [8]byte
+	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(tag)))
+	_, _ = h.Write(lenBuf[:])
+	_, _ = h.Write([]byte(tag))
+	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(base)))
+	_, _ = h.Write(lenBuf[:])
+	_, _ = h.Write([]byte(base))
+	digest := hex.EncodeToString(h.Sum(nil)[:auditDerivedHashBytes])
+
+	shortTag := sanitizeAuditDerivedTag(tag, auditDerivedMaxTagLen)
+	if shortTag == "" {
+		return auditDerivedPrefix + digest
+	}
+	return auditDerivedPrefix + shortTag + ":" + digest
+}
+
+func sanitizeAuditDerivedTag(tag string, maxLen int) string {
+	if tag == "" || maxLen <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(min(len(tag), maxLen))
+	for i := 0; i < len(tag) && b.Len() < maxLen; i++ {
+		c := tag[i]
+		if isASCIIAlnum(c) || c == '_' || c == '-' {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 var auditLinkKeys = map[string]struct{}{
@@ -262,6 +321,7 @@ func containsWordToken(s, tok string) bool {
 
 // RedactCardJSON masks sensitive values in display text and Markdown nodes of an interactive card
 // JSON copy while leaving structural keys, callback payloads (value/behaviors/confirm_value/form_value),
+// interactive form initial values (default_value/initial_option*/initial_date*/initial_time*),
 // non-summary config settings, <at> mentions, and non-email URLs untouched.
 //
 // When cats specifies a strict subset of categories and produces zero hits on the card, it falls

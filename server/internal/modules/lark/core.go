@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/extensions/lark/formats"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -171,23 +170,6 @@ func (s core) appCall(ctx context.Context, method string, params, out any) error
 	return s.h.Call(ctx, method, params, out)
 }
 
-const maxAuditRetryUUIDLen = 50
-
-func auditDerivedKey(base, suffix string) string {
-	if base == "" {
-		return ""
-	}
-	limit := maxAuditRetryUUIDLen - len(suffix)
-	if len(base) > limit {
-		n := limit
-		for n > 0 && !utf8.RuneStart(base[n]) {
-			n--
-		}
-		base = base[:n]
-	}
-	return base + suffix
-}
-
 func (s core) botPostTo(ctx context.Context, to feishuTarget, replyTo string, card *botcard.Card, fallback, key string) (string, error) {
 	mid, err := s.h.Post(ctx, to, replyTo, card, fallback, key)
 	if err == nil || !botcard.SensitiveContentRejected(err) {
@@ -201,7 +183,7 @@ func (s core) botPostTo(ctx context.Context, to feishuTarget, replyTo string, ca
 		note := i18n.T(lang, "assistant-feishu_cards.sensitive_redacted_note")
 		redactedCard, redactedFallback, hits := formats.RedactCardJSON(card.JSON(), fallback, cats, note)
 		if hits > 0 {
-			rmid, rerr := s.h.PostContent(ctx, to, replyTo, redactedCard, redactedFallback, auditDerivedKey(key, ":redacted"))
+			rmid, rerr := s.h.PostContent(ctx, to, replyTo, redactedCard, redactedFallback, formats.AuditDerivedKey(key, "redacted"))
 			var fenced interface{ SendNotStarted() bool }
 			if errors.As(rerr, &fenced) && fenced.SendNotStarted() {
 				return rmid, rerr // refused before anything was sent: let the caller defer the card
@@ -221,7 +203,7 @@ func (s core) botPostTo(ctx context.Context, to feishuTarget, replyTo string, ca
 		}
 	}
 	safeCard, safeFallback := sensitiveFallbackCard(lang, s.sensitiveAppLink(ctx))
-	smid, serr := s.h.Post(ctx, to, replyTo, safeCard, safeFallback, auditDerivedKey(key, ":sensitive"))
+	smid, serr := s.h.Post(ctx, to, replyTo, safeCard, safeFallback, formats.AuditDerivedKey(key, "sensitive"))
 	var fenced interface{ SendNotStarted() bool }
 	if errors.As(serr, &fenced) && fenced.SendNotStarted() {
 		return smid, serr // refused before anything was sent: the caller defers the card instead of losing it

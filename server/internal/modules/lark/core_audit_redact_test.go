@@ -5,13 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/extensions/lark/formats"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
+
+const maxFeishuCallerKeyLen = 46
+
+var testFeishuCallerKeyRE = regexp.MustCompile(`^[A-Za-z0-9:_-]+$`)
 
 type auditRetryCall struct {
 	method   string
@@ -92,8 +99,9 @@ func TestCoreBotPostToAuditRedactRetrySucceeds(t *testing.T) {
 	if retry.method != "PostContent" {
 		t.Fatalf("second call = %s, want PostContent", retry.method)
 	}
-	if len(retry.key) > maxAuditRetryUUIDLen || !strings.HasSuffix(retry.key, ":redacted") {
-		t.Fatalf("derived retry key = %q (len=%d), want <=%d with :redacted suffix", retry.key, len(retry.key), maxAuditRetryUUIDLen)
+	wantRetryKey := formats.AuditDerivedKey(longKey, "redacted")
+	if retry.key != wantRetryKey || len(retry.key) > maxFeishuCallerKeyLen || !testFeishuCallerKeyRE.MatchString(retry.key) {
+		t.Fatalf("derived retry key = %q (len=%d), want %q (<=%d, valid charset)", retry.key, len(retry.key), wantRetryKey, maxFeishuCallerKeyLen)
 	}
 	if strings.Contains(retry.fallback, rawEmail) {
 		t.Fatalf("redacted fallback leaked email: %q", retry.fallback)
@@ -160,10 +168,10 @@ func TestCoreBotPostToAuditRedactRetryStillRejectedFallsBack(t *testing.T) {
 	if len(h.calls) != 3 {
 		t.Fatalf("calls = %d, want 3 (Post, PostContent redacted, Post safe fallback)", len(h.calls))
 	}
-	if h.calls[1].method != "PostContent" || h.calls[1].key != "k1:redacted" {
+	if h.calls[1].method != "PostContent" || h.calls[1].key != formats.AuditDerivedKey("k1", "redacted") {
 		t.Fatalf("unexpected call 2: %+v", h.calls[1])
 	}
-	if h.calls[2].method != "Post" || h.calls[2].key != "k1:sensitive" {
+	if h.calls[2].method != "Post" || h.calls[2].key != formats.AuditDerivedKey("k1", "sensitive") {
 		t.Fatalf("unexpected call 3: %+v", h.calls[2])
 	}
 	notice := i18n.T(i18n.En, "assistant-feishu_cards.sensitive_card_notice")
@@ -197,7 +205,7 @@ func TestCoreBotPostToAuditZeroHitsFallsBackDirectly(t *testing.T) {
 	if len(h.calls) != 2 {
 		t.Fatalf("calls = %d, want 2 (skip PostContent retry on 0 hits)", len(h.calls))
 	}
-	if h.calls[1].method != "Post" || h.calls[1].key != "k0:sensitive" {
+	if h.calls[1].method != "Post" || h.calls[1].key != formats.AuditDerivedKey("k0", "sensitive") {
 		t.Fatalf("expected direct safe fallback Post, got %+v", h.calls[1])
 	}
 }
@@ -251,5 +259,155 @@ func TestCoreBotPostToAuditRedactRetryTransientErrorDoesNotFallback(t *testing.T
 	}
 	if len(h.calls) != 2 {
 		t.Fatalf("calls = %d, want 2 (transient retry failure must not degrade to empty safe card)", len(h.calls))
+	}
+}
+
+func TestCoreBotPostToAuditLongMultiCardKeysDoNotCollide(t *testing.T) {
+	svc := newTestService(t, newFakeHub())
+	svc.lang = string(i18n.En)
+	auditErr := &botcard.APIError{
+		Op:   "send",
+		Code: 230028,
+		Msg:  "The messages do NOT pass the audit, ext=contain sensitive data: EMAIL_ADDRESS",
+	}
+	h := &auditRetryScriptHost{
+		Host:            svc,
+		postErrs:        []error{auditErr, nil, auditErr, nil},
+		postContentErrs: []error{auditErr, auditErr},
+	}
+	c := core{h: host{h, given(svc)}, t: &turns{h: host{h, given(svc)}}}
+
+	// 40+ byte occurrence_key base with trailing multi-card indices "0" and "1" (push.go / postMirror).
+	baseOccurrenceKey := "occ:digest:2026-12-28:1234567890abcdef123456:"
+	if len(baseOccurrenceKey) < 40 {
+		t.Fatalf("test setup error: base len = %d, want >= 40", len(baseOccurrenceKey))
+	}
+	for i := 0; i < 2; i++ {
+		card := botcard.NewCard("Part", botcard.Blue, "Part").Markdown("Contact alice@example.com")
+		key := baseOccurrenceKey + strconv.Itoa(i)
+		if _, err := c.botPostTo(t.Context(), feishuTarget{}, "", card, "Contact alice@example.com", key); err != nil {
+			t.Fatalf("card %d botPostTo error = %v", i, err)
+		}
+	}
+
+	if len(h.calls) != 6 {
+		t.Fatalf("calls = %d, want 6 (2 cards x [Post, PostContent redacted, Post safe fallback])", len(h.calls))
+	}
+	derivedKeys := []string{
+		h.calls[1].key, // card 0 redacted
+		h.calls[2].key, // card 0 sensitive
+		h.calls[4].key, // card 1 redacted
+		h.calls[5].key, // card 1 sensitive
+	}
+	seenKeys := make(map[string]bool, len(derivedKeys))
+	seenUUIDs := make(map[string]bool, len(derivedKeys))
+	for _, k := range derivedKeys {
+		if k == "" || len(k) > maxFeishuCallerKeyLen || !testFeishuCallerKeyRE.MatchString(k) {
+			t.Fatalf("invalid derived key %q (len=%d)", k, len(k))
+		}
+		if seenKeys[k] {
+			t.Fatalf("colliding derived retry/fallback key %q across multi-card push: %v", k, derivedKeys)
+		}
+		seenKeys[k] = true
+		uuid := "k:" + k + ":c"
+		if len(uuid) > 50 || seenUUIDs[uuid] {
+			t.Fatalf("invalid or colliding PostCard UUID %q", uuid)
+		}
+		seenUUIDs[uuid] = true
+	}
+}
+
+func TestCoreBotPostToAuditFormDefaultValueOnlyFallsBack(t *testing.T) {
+	svc := newTestService(t, newFakeHub())
+	svc.lang = string(i18n.En)
+	auditErr := &botcard.APIError{
+		Op:   "send",
+		Code: 230028,
+		Msg:  "The messages do NOT pass the audit, ext=contain sensitive data: EMAIL_ADDRESS, PHONE_NUMBER",
+	}
+	h := &auditRetryScriptHost{
+		Host:     svc,
+		postErrs: []error{auditErr, nil},
+	}
+	c := core{h: host{h, given(svc)}, t: &turns{h: host{h, given(svc)}}}
+
+	// Editable draft card where sensitive email/phone only lives in input.default_value.
+	box := botcard.Input("text", "Draft", "", true)
+	box["default_value"] = "Reach alice@example.com or 13800138000"
+	sel := botcard.Select("sender", "Sender", []botcard.Option{{Label: "Primary", Value: "alice@example.com"}}, false)
+	sel["initial_option"] = "alice@example.com"
+	card := botcard.NewCard("Reply draft", botcard.Orange, "Reply draft").
+		Markdown("Review and send your reply.").
+		Form("draft", []any{box, sel}, botcard.Submit("Send", botcard.Primary, "send_submit", map[string]any{"a": "ib", "op": "send"}))
+
+	mid, err := c.botPostTo(t.Context(), feishuTarget{}, "", card, "Reply draft", "draft_key_1")
+	if err != nil {
+		t.Fatalf("botPostTo error = %v, want nil", err)
+	}
+	if mid != "om_post_2" {
+		t.Fatalf("message_id = %q, want om_post_2", mid)
+	}
+	// Must skip PostContent redacted retry (hits == 0 because form defaults are preserved)
+	// and fall back directly to the safe card instead of mutating default_value.
+	if len(h.calls) != 2 {
+		t.Fatalf("calls = %d, want 2 (Post + direct safe fallback Post)", len(h.calls))
+	}
+	if h.calls[1].method != "Post" || h.calls[1].key != formats.AuditDerivedKey("draft_key_1", "sensitive") {
+		t.Fatalf("unexpected fallback call: %+v", h.calls[1])
+	}
+	notice := i18n.T(i18n.En, "assistant-feishu_cards.sensitive_card_notice")
+	if !strings.Contains(h.calls[1].content, notice) {
+		t.Fatalf("fallback card missing sensitive notice:\n%s", h.calls[1].content)
+	}
+}
+
+func TestCoreBotPostToAuditFormDefaultValuePreservedWhenProseRedacted(t *testing.T) {
+	svc := newTestService(t, newFakeHub())
+	svc.lang = string(i18n.En)
+	auditErr := &botcard.APIError{
+		Op:   "send",
+		Code: 230028,
+		Msg:  "The messages do NOT pass the audit, ext=contain sensitive data: EMAIL_ADDRESS",
+	}
+	// Redacted retry still rejected by Feishu -> must fall back to safe card after preserving default_value.
+	h := &auditRetryScriptHost{
+		Host:            svc,
+		postErrs:        []error{auditErr, nil},
+		postContentErrs: []error{auditErr},
+	}
+	c := core{h: host{h, given(svc)}, t: &turns{h: host{h, given(svc)}}}
+
+	const (
+		proseEmail = "prose@example.org"
+		draftEmail = "draft@example.com"
+	)
+	box := botcard.Input("text", "Draft", "", true)
+	box["default_value"] = "Send to " + draftEmail
+	card := botcard.NewCard("Reply draft", botcard.Orange, "Reply draft").
+		Markdown("Incoming message from "+proseEmail).
+		Form("draft", []any{box}, botcard.Submit("Send", botcard.Primary, "send_submit", map[string]any{"a": "ib", "op": "send"}))
+
+	mid, err := c.botPostTo(t.Context(), feishuTarget{}, "", card, "Incoming message from "+proseEmail, "draft_key_2")
+	if err != nil {
+		t.Fatalf("botPostTo error = %v, want nil", err)
+	}
+	if mid != "om_post_3" {
+		t.Fatalf("message_id = %q, want om_post_3", mid)
+	}
+	if len(h.calls) != 3 {
+		t.Fatalf("calls = %d, want 3 (Post, PostContent redacted, Post safe fallback)", len(h.calls))
+	}
+	retry := h.calls[1]
+	if retry.method != "PostContent" || retry.key != formats.AuditDerivedKey("draft_key_2", "redacted") {
+		t.Fatalf("unexpected retry call: %+v", retry)
+	}
+	if strings.Contains(retry.content, proseEmail) {
+		t.Fatalf("retry card leaked prose email:\n%s", retry.content)
+	}
+	if !strings.Contains(retry.content, `"default_value":"Send to `+draftEmail+`"`) {
+		t.Fatalf("retry card mutated input default_value:\n%s", retry.content)
+	}
+	if h.calls[2].method != "Post" || h.calls[2].key != formats.AuditDerivedKey("draft_key_2", "sensitive") {
+		t.Fatalf("unexpected fallback call: %+v", h.calls[2])
 	}
 }
