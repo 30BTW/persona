@@ -285,6 +285,28 @@ class RepositoryTests(unittest.TestCase):
                 self.assertFalse(mark.exists(), "a hook of the PR ran")
                 self.assertIn("gained x.go", lines[0])
 
+    def test_disables_commit_gpgsign_for_throwaway_merge(self):
+        # Hosts with commit.gpgsign=true must not fail the throwaway merge as a false merge conflict.
+        head = self.commit("server/internal/assistant/a.go", "package assistant\n// changed\n")
+        self.git("checkout", "-q", "main")
+        (self.root / "docs").mkdir(exist_ok=True)
+        (self.root / "docs/unrelated.md").write_text("diverged\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "--no-verify", "-m", "unrelated main change")
+        base = self.sha("main")
+        self.git("config", "commit.gpgsign", "true")
+        self.git("config", "tag.gpgsign", "true")
+        self.git("config", "gpg.program", "/nonexistent-gpg-program-for-test")
+        ran = []
+
+        def run(tree, *_):
+            ran.append(True)
+            return 0, MERGE_PASS
+
+        lines = m.check(self.root, base, head, runner=run, trusted=run, out=lambda s: None)
+        self.assertEqual(lines, [])
+        self.assertEqual(ran, [True])
+
     def test_counts_the_base_alone_for_a_failure_that_names_nothing(self):
         # The merge fails a rule with no count above the merge base's: the base's own ratchet counts the base by itself,
         # in the tree checked out at the base, and the base passes, so the PR's lowered list is refused.
