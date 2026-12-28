@@ -661,7 +661,7 @@ func (r *Registry) fromRow(row Record) *Extension {
 	p := &Extension{Record: row}
 	// An attached program is not the signed package (Attach refuses one that holds a reserved host).
 	official := row.Remote == nil && row.hasOfficialMarketKey()
-	m, err := parseManifest(row.Manifest, restorePackage)
+	m, err := ParseStored(row.Manifest)
 	if err == nil {
 		err = checkReservedRepositoryHosts(m, official)
 	}

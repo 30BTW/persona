@@ -28,7 +28,7 @@ func TestStoredNodeAgentRuntimesRecordRestored(t *testing.T) {
 	raw := withNode(t, func(node, _ map[string]any) {
 		node["permissions"] = map[string]any{"agent_runtimes": true, "files": true}
 	})
-	m, err := parseManifest(raw, restorePackage)
+	m, err := ParseStored(raw)
 	if err != nil {
 		t.Fatalf("a stored record carrying the withdrawn field must still read: %v", err)
 	}

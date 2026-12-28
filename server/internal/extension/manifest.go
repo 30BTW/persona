@@ -245,6 +245,12 @@ func Parse(data []byte) (*Manifest, error) {
 	return parseManifest(data, admitPackage)
 }
 
+// ParseStored reads the manifest of an extension that is already installed: like Parse, but keys withdrawn since it was
+// installed are dropped instead of refused.
+func ParseStored(data []byte) (*Manifest, error) {
+	return parseManifest(data, restorePackage)
+}
+
 // withdrawnNodeAgentRuntimes is the node.permissions.agent_runtimes permission withdrawn by #35417: a runtime on
 // a computer connects directly to that computer's runtime.sock, as DSH, Kiro and OpenCode do. New manifests that
 // still declare it are refused; the key is removed only while reading manifests already stored by v0.26/v0.27, so
