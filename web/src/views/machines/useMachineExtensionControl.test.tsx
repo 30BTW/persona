@@ -163,4 +163,67 @@ describe("useMachineExtensionControl", () => {
     expect(toasts[1]!.text).toContain("off:");
     expect(toasts[1]!.text).toContain("denied");
   });
+
+  it("does not leak previous machine's fresh enabled state or fire a spurious GET when switching to a disabled machine", async () => {
+    render({ mid: "m1", initial: { enabled: true, step: "m1-init" } });
+    await flush();
+    expect(pending).toHaveLength(1);
+    pending[0]!.answer({ enabled: true, step: "m1-fresh" });
+    await flush();
+    expect(latest!.shown).toEqual({ enabled: true, step: "m1-fresh" });
+
+    // Switch to disabled m2: m1's fresh enabled=true must not trigger a GET for m2.
+    render({ mid: "m2", initial: { enabled: false, step: "m2-off" } });
+    await flush();
+
+    expect(latest!.enabled).toBe(false);
+    expect(latest!.shown).toEqual({ enabled: false, step: "m2-off" });
+    expect(pending.filter((p) => p.path === "/api/v1/machines/m2/sample")).toHaveLength(0);
+  });
+
+  it("isolates saving and acting flags across machine switches so stale completions do not clear the active machine's busy state", async () => {
+    render({ mid: "m1", initial: { enabled: true, step: "m1-ready" } });
+    await flush();
+    pending[0]!.answer({ enabled: true, step: "m1-ready" });
+    await flush();
+
+    let m1Toggle!: Promise<void>;
+    let m1Action!: Promise<void>;
+    act(() => {
+      m1Toggle = latest!.toggle(false);
+      m1Action = latest!.postAction("pair");
+    });
+    expect(latest!.saving).toBe(true);
+    expect(latest!.acting).toBe(true);
+    const m1Put = pending.find((p) => p.method === "PUT" && p.path === "/api/v1/machines/m1/sample")!;
+    const m1Post = pending.find((p) => p.method === "POST" && p.path === "/api/v1/machines/m1/sample/pair")!;
+
+    // Switch to m2 while m1's toggle and action are still in flight: m2 must not inherit m1's busy state.
+    render({ mid: "m2", initial: { enabled: true, step: "m2-ready" } });
+    await flush();
+    expect(latest!.saving).toBe(false);
+    expect(latest!.acting).toBe(false);
+
+    // Start an action on m2, then settle m1's stale requests: m2's acting flag must stay true.
+    let m2Action!: Promise<void>;
+    act(() => {
+      m2Action = latest!.postAction("connect");
+    });
+    expect(latest!.acting).toBe(true);
+    const m2Post = pending.find((p) => p.method === "POST" && p.path === "/api/v1/machines/m2/sample/connect")!;
+
+    m1Put.answer({ enabled: false, step: "m1-off" });
+    m1Post.answer({ enabled: false, step: "m1-paired" });
+    await act(async () => { await Promise.all([m1Toggle, m1Action]); });
+    await flush();
+
+    expect(latest!.acting).toBe(true);
+
+    m2Post.answer({ enabled: true, step: "m2-connected" });
+    await act(async () => { await m2Action; });
+    await flush();
+
+    expect(latest!.acting).toBe(false);
+    expect(latest!.shown).toEqual({ enabled: true, step: "m2-connected" });
+  });
 });
