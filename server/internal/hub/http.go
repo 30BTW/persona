@@ -779,7 +779,6 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 		params["strict_read"] = true
 	}
 	userInputs := q.Get("user_inputs") == "1"
-	metaOnly := q.Get("meta_only") == "1"
 	if userInputs { // the index carries positions and bounded excerpts
 		for _, key := range [...]string{"user_inputs", "meta_only", "highlights"} {
 			if q.Get(key) == "1" {
@@ -809,20 +808,14 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 	sid := r.PathValue("sid")
 	key, session := m.cacheSession(sid)
 	if userInputs {
-		var index proto.UserInputIndex
-		if err := m.call(ctx, "session.items", params, &index); err != nil {
+		index, err := sessioncache.ReadInputIndex(ctx, params, m.indexWarmUntil, m.call)
+		if err != nil {
 			callErr(w, r, err)
 			return
 		}
 		if index.Inputs == nil || index.Total != len(index.Inputs) {
 			writeErr(w, http.StatusBadGateway, errors.New("incomplete user input index"))
 			return
-		}
-		if metaOnly {
-			// An older node may have returned the legacy index with excerpts.
-			for i := range index.Inputs {
-				index.Inputs[i] = index.Inputs[i].WithoutExcerpts()
-			}
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		telemetry.ItemsRead(r.Context(), "user_inputs", h.sessionCache.ObserveIndexHistory(key, session, index.History).String())

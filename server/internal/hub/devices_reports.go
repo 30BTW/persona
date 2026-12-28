@@ -65,6 +65,7 @@ func (h *Hub) startDevices(ctx context.Context) {
 			if !w.Until.IsZero() && w.Until.Before(until) {
 				m.warmUntil = w.Until
 			}
+			m.indexWarmUntil = m.warmUntil
 			n++
 		}
 		h.machines = append(h.machines, m)
