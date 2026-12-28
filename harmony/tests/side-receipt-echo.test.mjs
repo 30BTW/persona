@@ -657,3 +657,67 @@ test('R2 P1 #2: mid-flight edit on a sibling pane keeps draft.sending locked, pr
   assert.equal(f.posts.length, 2, 'after pane A finishes, draft.sending releases so sibling can send its new text');
   assert.equal(f.posts[1].body.text, 'second draft after edit');
 });
+
+test('ma-review P1: concurrent send staged during restoreOutbox old-row cleanup stays in localMessages with live identity', async t => {
+  const f = sideSession(t);
+  const prevCommits = globalThis.clientAttachmentCommits, prevGate = globalThis.clientAttachmentCommitGate;
+  globalThis.clientAttachmentCommits = [];
+  t.after(() => {
+    globalThis.clientAttachmentCommits = prevCommits;
+    globalThis.clientAttachmentCommitGate = prevGate;
+  });
+
+  // Seed an older completed row with unfinished attachment cleanup so restoreOutbox pauses mid-restore.
+  const oldDone = Object.assign(new ChatOutboxEntry(), {
+    id: 'old-done-before-send',
+    target: f.model.target(),
+    revision: 'rev-old-done',
+    text: 'older completed',
+    state: 'done',
+    attachmentSnapshot: 'snap-old-done'
+  });
+  await f.store.stage(f.model.scope(), oldDone);
+  f.model.context = {};
+
+  const gateEntered = Promise.withResolvers(), releaseGate = Promise.withResolvers();
+  let gated = false;
+  globalThis.clientAttachmentCommitGate = async () => {
+    if (!gated) {
+      gated = true;
+      gateEntered.resolve();
+      await releaseGate.promise;
+    }
+  };
+
+  // Start restoreOutbox and park inside old completed-row cleanup before localMessages is published.
+  const restoring = f.model.restoreLocalDelivery();
+  await gateEntered.promise;
+
+  // While restoreOutbox is parked, user submits a new side reply (staging a fresh optimistic row!).
+  const newOpId = await submit(f, 'staged during restore cleanup');
+  const liveEntry = f.model.localMessages.find(e => e.id === newOpId);
+  assert.ok(liveEntry, 'newly staged optimistic row must exist in localMessages immediately');
+  assert.equal(f.model.operationState, 'pending');
+
+  // Resume restoreOutbox: the version fence MUST detect the newly staged row and never overwrite it with stale entries.
+  releaseGate.resolve();
+  await restoring;
+  await drain();
+
+  const retained = f.model.localMessages.find(e => e.id === newOpId);
+  assert.equal(retained, liveEntry, 'restoreOutbox must preserve exact live ChatOutboxEntry identity without flicker');
+  assert.equal(f.model.operationState, 'pending', 'in-flight send must remain pending while HTTP is unresolved');
+  assert.ok(f.model.messages.some(m => m.localOperation === newOpId && m.deliveryState === 'pending'),
+    'optimistic message bubble must stay visible while POST is in flight');
+
+  // Verify the preserved live identity still settles cleanly on an ambiguous HTTP + transcript echo race!
+  f.http.resolve({ state: 'unknown' });
+  await drain();
+  assert.equal(f.model.operationState, 'unknown', 'failed/unknown receipt UI must stay bound to the staged send');
+  f.model.publishTranscript([echo(newOpId)], false);
+  await drain();
+  assert.equal(f.view.replyDraft, '');
+  assert.equal(f.model.operationState, 'done', 'only the older completed row remains once the new send echoes');
+  assert.equal(f.model.localMessages.some(e => e.id === newOpId), false);
+  assert.deepEqual((await f.store.list(f.model.scope())).filter(e => e.id === newOpId), []);
+});

@@ -662,6 +662,7 @@ export class ClientMessagingController {
         }
       }
       await store.stage(scope, entry); staged = true;
+      this.bumpOutboxVersion(scope);
       if (!current() || (admit && !admit()) || !draftCurrent() || this.model.decisionBlocksMessage() || !this.model.canSend()) {
         feedback.finish(); publishFeedback();
         await store.settle(scope, entry.id, 'failed');
@@ -1197,6 +1198,7 @@ export class ClientMessagingController {
     if (failedCopy) {
       try {
         await draftStore.discardEchoedForTargets(scope, [{ target, id: previousId }]);
+        this.bumpOutboxVersion(scope);
         if (current()) this.localMessages = this.localMessages.filter((entry: ChatOutboxEntry): boolean =>
           entry.target !== target || entry.id !== previousId);
       } catch (_) {
