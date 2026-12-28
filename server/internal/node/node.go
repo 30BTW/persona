@@ -3508,7 +3508,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		if p.Turns > 0 { // the phone pages by exchanges (user prompt + answer), not by rows
 			page, more, span := f.PageTurns(p.BeforeSeq, min(p.Turns, 10), transcript.TurnPageRawLimit(params))
-			return withSpan(map[string]any{"items": items(fold(page)), "has_more": more}, span, false), nil
+			reply := withSpan(map[string]any{"items": items(fold(page)), "has_more": more}, span, false)
+			if p.BeforeSeq == 0 {
+				if origin := n.tagTurnOrigin(ctx, p.SessionID, f, f.LatestTurnOrigin()); origin != nil {
+					reply["turn_origin"] = origin
+				}
+			}
+			return reply, nil
 		}
 		page, more, span := f.Page(p.BeforeSeq, limit)
 		result := withSpan(map[string]any{"items": items(fold(page)), "has_more": more}, span, p.StrictRead)
