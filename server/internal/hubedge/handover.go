@@ -93,11 +93,6 @@ func (s *Slot) Drain() {
 	}
 	d.begun = true
 	servers, within := slices.Clone(d.servers), cmp.Or(d.within, DrainWait)
-	var idle chan struct{}
-	if len(d.busy) > 0 {
-		idle = make(chan struct{})
-		d.idle = idle
-	}
 	d.mu.Unlock()
 	// A context that has already ended: Shutdown closes the listeners, starts GOAWAY and closes the idle connections,
 	// then returns instead of polling. The answering connections close after their answers (keep-alives are off).
@@ -106,6 +101,15 @@ func (s *Slot) Drain() {
 	for _, srv := range servers {
 		_ = srv.Shutdown(done)
 	}
+	// Check busy connections only after Shutdown has closed listeners and idle connections so a connection that became
+	// active during Shutdown (or replaced an earlier active one) is always waited on.
+	d.mu.Lock()
+	var idle chan struct{}
+	if len(d.busy) > 0 {
+		idle = make(chan struct{})
+		d.idle = idle
+	}
+	d.mu.Unlock()
 	if idle == nil {
 		return
 	}
@@ -114,6 +118,11 @@ func (s *Slot) Drain() {
 	select {
 	case <-idle:
 	case <-timer.C:
+		d.mu.Lock()
+		if d.idle == idle {
+			d.idle = nil
+		}
+		d.mu.Unlock()
 	}
 }
 
