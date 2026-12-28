@@ -270,6 +270,37 @@ func TestImportWorkspaceIDAlias(t *testing.T) {
 	}
 }
 
+func TestProjectMappingRejectsConflictingAliases(t *testing.T) {
+	if _, err := mapping([]byte(`{"trail":"park","lake":"garden"}`), []string{"trail", "lake"}, nil); err == nil {
+		t.Fatal("accepted conflicting alias mappings")
+	}
+	if _, err := mapping([]byte(`{"walk":"park","trips/walk":"garden"}`), []string{"walk"}, []string{"trips/walk"}); err == nil {
+		t.Fatal("accepted conflicting folder and alias mappings")
+	}
+	b, err := mapping([]byte(`{"trail":"park","lake":"park"}`), []string{"trail", "lake"}, nil)
+	check(t, err)
+	if b.Project != "park" {
+		t.Fatal(b)
+	}
+	b, err = mapping([]byte(`{"trail":"park","lake":{"project_id":"park","project_name":"Park"}}`), []string{"trail", "lake"}, nil)
+	check(t, err)
+	if b.Project != "park" || b.Name != "Park" {
+		t.Fatal(b)
+	}
+	for _, raw := range []string{`{"trail":null,"lake":"park"}`, `{"trail":"park","lake":null}`} {
+		b, err = mapping([]byte(raw), []string{"trail", "lake"}, nil)
+		check(t, err)
+		if b.Project != "park" {
+			t.Fatal(b)
+		}
+	}
+	b, err = mapping([]byte(`[{"project":"park","direction_id":"walk","project_name":"Park"},{"project":"park","direction_id":"walk","binding_revision":2}]`), []string{"walk"}, nil)
+	check(t, err)
+	if b.Project != "park" || b.Name != "Park" || b.Revision != 2 {
+		t.Fatal(b)
+	}
+}
+
 func assertImportUnchanged(t *testing.T, s store, root, id string) {
 	t.Helper()
 	dir, err := s.dir(id)

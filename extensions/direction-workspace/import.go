@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -13,6 +14,43 @@ import (
 	"slices"
 	"strings"
 )
+
+const (
+	maxImportFileBytes  = 4 << 20
+	maxImportTotalBytes = 16 << 20
+	maxImportDepth      = 32
+)
+
+// readPilotFile reads one pilot file with a hard size cap. When budget is
+// non-nil, the bytes also count against the total retained import budget.
+func readPilotFile(tree fs.FS, name string, budget *int64) ([]byte, error) {
+	f, err := tree.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxImportFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxImportFileBytes {
+		return nil, errors.New("pilot file too large")
+	}
+	if budget != nil {
+		*budget += int64(len(data))
+		if *budget > maxImportTotalBytes {
+			return nil, errors.New("pilot is too large")
+		}
+	}
+	return data, nil
+}
+
+func pathDepth(file string) int {
+	if file == "." {
+		return 0
+	}
+	return strings.Count(file, "/") + 1
+}
 
 // importPilot discovers direction folders without following paths from the
 // mapping or Markdown. The destination must be outside the read-only tree.
@@ -63,12 +101,16 @@ func (s store) importPilot(root string) ([]string, error) {
 	defer tree.Close()
 	var pending []workspace
 	seen := map[string]bool{}
+	var total int64
 	err = fs.WalkDir(tree.FS(), ".", func(file string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		if d.IsDir() && pathDepth(file) >= maxImportDepth {
+			return fs.SkipDir
+		}
 		if d.Type().IsRegular() && path.Base(file) == "direction.json" {
-			w, err := parsePilot(tree.FS(), path.Dir(file))
+			w, err := parsePilot(tree.FS(), path.Dir(file), &total)
 			if err != nil {
 				return fmt.Errorf("%s: %w", file, err)
 			}
@@ -152,10 +194,10 @@ func mapping(raw []byte, ids, folders []string) (binding, error) {
 				continue
 			}
 			b := item.descriptorBinding()
-			if match.Project != "" && match != b {
-				return binding{}, errors.New("ambiguous project mapping")
+			var err error
+			if match, err = mergeBinding(match, b); err != nil {
+				return binding{}, err
 			}
-			match = b
 		}
 		return match, nil
 	}
@@ -179,23 +221,66 @@ func mapping(raw []byte, ids, folders []string) (binding, error) {
 		}
 		return item.descriptorBinding(), nil
 	}
-	for _, key := range ids {
-		if key == "" {
-			continue
+	var match binding
+	seenKey := map[string]bool{}
+	check := func(key string) error {
+		if key == "" || seenKey[key] {
+			return nil
 		}
-		if v, ok := m[key]; ok {
-			return decode(v)
+		seenKey[key] = true
+		v, ok := m[key]
+		if !ok {
+			return nil
+		}
+		b, err := decode(v)
+		if err != nil {
+			return err
+		}
+		var mergeErr error
+		match, mergeErr = mergeBinding(match, b)
+		return mergeErr
+	}
+	for _, key := range ids {
+		if err := check(key); err != nil {
+			return binding{}, err
 		}
 	}
 	for _, folder := range folders {
 		if cleanFolder(folder) == "" {
 			continue
 		}
-		if v, ok := m[folder]; ok {
-			return decode(v)
+		if err := check(folder); err != nil {
+			return binding{}, err
 		}
 	}
-	return binding{}, nil
+	return match, nil
+}
+
+// mergeBinding combines matched descriptors for one direction. Empty entries
+// do not override a binding, matching project IDs merge their metadata, and
+// different project IDs are rejected.
+func mergeBinding(match, b binding) (binding, error) {
+	if b == (binding{}) {
+		return match, nil
+	}
+	if match == (binding{}) {
+		return b, nil
+	}
+	if match.Project != "" && b.Project != "" && match.Project != b.Project {
+		return binding{}, errors.New("ambiguous project mapping")
+	}
+	if match.Project == "" {
+		match.Project = b.Project
+	}
+	if b.Name != "" {
+		if match.Name == "" {
+			match.Name = b.Name
+		} else if match.Name != b.Name {
+			return binding{}, errors.New("ambiguous project mapping")
+		}
+	}
+	match.Revision = max(match.Revision, b.Revision)
+	return match, nil
 }
 
 // folderMatches compares a descriptor folder with the direction directory
@@ -250,9 +335,9 @@ func dirRelative(base, dir string) string {
 	return strings.TrimPrefix(dir, base+"/")
 }
 
-func parsePilot(tree fs.FS, dir string) (workspace, error) {
+func parsePilot(tree fs.FS, dir string, budget *int64) (workspace, error) {
 	var w workspace
-	data, err := fs.ReadFile(tree, path.Join(dir, "direction.json"))
+	data, err := readPilotFile(tree, path.Join(dir, "direction.json"), budget)
 	if err != nil {
 		return w, err
 	}
@@ -270,7 +355,7 @@ func parsePilot(tree fs.FS, dir string) (workspace, error) {
 	// project_id alias is present.
 	w.Project = cmp.Or(w.Project, m.Project)
 	for at := dir; ; at = path.Dir(at) {
-		mappingFile, err := fs.ReadFile(tree, path.Join(at, "projects.json"))
+		mappingFile, err := readPilotFile(tree, path.Join(at, "projects.json"), nil)
 		if err == nil {
 			rel := dirRelative(at, dir)
 			keys := []string{w.ID, m.Stable, m.Workspace, m.Direction, m.ID, path.Base(dir)}
@@ -299,7 +384,7 @@ func parsePilot(tree fs.FS, dir string) (workspace, error) {
 		return w, errors.New("invalid binding")
 	}
 	for _, name := range []string{"CURRENT.md", "DECISIONS.md", "INDEX.md", "FILES.md"} {
-		raw, err := fs.ReadFile(tree, path.Join(dir, name))
+		raw, err := readPilotFile(tree, path.Join(dir, name), budget)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}

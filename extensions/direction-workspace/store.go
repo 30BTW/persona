@@ -3,12 +3,50 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 )
 
 type store string
+
+// maxWorkspaceBytes bounds a single workspace state file so a damaged or
+// oversized file cannot exhaust memory. Writes enforce the same limit so a
+// committed workspace always stays readable.
+const maxWorkspaceBytes = 16 << 20
+
+var errWorkspaceTooLarge = errors.New("workspace data too large")
+
+type limitedWriter struct {
+	w   io.Writer
+	max int64
+	n   int64
+}
+
+func (l *limitedWriter) Write(p []byte) (int, error) {
+	if l.n+int64(len(p)) > l.max {
+		return 0, errWorkspaceTooLarge
+	}
+	n, err := l.w.Write(p)
+	l.n += int64(n)
+	return n, err
+}
+
+func readWorkspaceFile(name string) ([]byte, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxWorkspaceBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxWorkspaceBytes {
+		return nil, errWorkspaceTooLarge
+	}
+	return data, nil
+}
 
 func (s store) dir(id string) (string, error) {
 	if s == "" || !validID.MatchString(id) {
@@ -22,7 +60,7 @@ func (s store) load(id string) (workspace, error) {
 	if err != nil {
 		return workspace{}, err
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "workspace.json"))
+	b, err := readWorkspaceFile(filepath.Join(dir, "workspace.json"))
 	if err != nil {
 		return workspace{}, err
 	}
@@ -45,14 +83,11 @@ func (s store) update(id string, create bool, change func(*workspace) error) err
 			return err
 		}
 	}
-	lock, err := os.Open(dir)
+	lock, err := lockDirectory(dir)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
+	defer lock.close()
 	w, err := s.load(id)
 	if create && errors.Is(err, os.ErrNotExist) {
 		w.ID = id
@@ -70,7 +105,7 @@ func (s store) update(id string, create bool, change func(*workspace) error) err
 		return err
 	}
 	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(w)
+	err = json.NewEncoder(&limitedWriter{w: f, max: maxWorkspaceBytes}).Encode(w)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -83,7 +118,7 @@ func (s store) update(id string, create bool, change func(*workspace) error) err
 	if err = os.Rename(f.Name(), filepath.Join(dir, "workspace.json")); err != nil {
 		return err
 	}
-	return lock.Sync()
+	return lock.sync()
 }
 
 var unchanged = errors.New("already imported")

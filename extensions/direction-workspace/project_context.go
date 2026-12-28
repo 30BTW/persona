@@ -5,9 +5,33 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
+
+// validProjectID matches the Hub's canonical KB project slug grammar so one
+// invalid binding cannot make the host reject every published workspace.
+func validProjectID(raw string) bool {
+	if len(raw) == 0 || len(raw) > 120 || !utf8.ValidString(raw) {
+		return false
+	}
+	if raw[0] == '.' || raw[0] == '_' || raw[len(raw)-1] == '.' || raw[len(raw)-1] == '_' {
+		return false
+	}
+	for _, r := range raw {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			continue
+		}
+		switch r {
+		case '.', '_', '@', '+', '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 type publicationBinding struct {
 	Workspace string `json:"workspace_id"`
@@ -58,7 +82,7 @@ func (a *app) projectContext(ctx context.Context, raw json.RawMessage) (any, err
 		}
 		w, err := a.load(e.Name())
 		g := w.Projection
-		if err != nil || g == nil || g.Digest == "" || g.KB == nil || *g.KB != w.publicationBinding() || w.Project == "" || w.Revision <= 0 {
+		if err != nil || g == nil || g.Digest == "" || g.KB == nil || *g.KB != w.publicationBinding() || w.Project == "" || !validProjectID(w.Project) || w.Revision <= 0 {
 			continue
 		}
 		view := w.selectedBrief(access{Project: w.Project, Revision: w.Revision}, g.selection, true)
