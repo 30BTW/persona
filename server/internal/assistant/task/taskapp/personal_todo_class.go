@@ -9,12 +9,17 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type TodoClass struct {
 	personal, task bool
+	// row carries the provenance scalars Project copies onto the personal item; the classification alone decides
+	// whether the item belongs to the checklist.
+	row db.TodoRow
 }
 
 func (class TodoClass) HasPersonal() bool { return class.personal }
@@ -29,7 +34,7 @@ func ClassifyTodo(row db.TodoRow, captured, execution bool) TodoClass {
 		row.PlanID != "" || row.Origin != "" || row.PartOf != "" || len(row.After) > 0 || row.WaitingKind != ""
 	personal := !task || captured || itemType == db.ItemTypePersonal || row.DueAt != nil || row.DueDate != nil ||
 		row.RemindAt != nil || row.Priority != ""
-	return TodoClass{personal: personal, task: task}
+	return TodoClass{personal: personal, task: task, row: row}
 }
 
 type todoExecutionReader interface {
@@ -119,6 +124,14 @@ func PersonalTodoInputs(ctx context.Context, store platform.Store, personal db.P
 
 func (class TodoClass) Project(item modapi.PersonalTodo, fields db.PersonalTodoFields) (modapi.PersonalTodo, error) {
 	item.ScheduleOnly = class.task
+	// Provenance markers the legacy /todos row carried; the checklist projection must not drop them for extensions.
+	item.StateRevision = class.row.StateRevision
+	item.DirectionID = wireids.ConversationID(class.row.DirectionID)
+	item.OwnerRequested = class.row.OwnerRequested
+	item.InboxItem = class.row.InboxItem
+	item.SplitFrom = assistantwire.TaskID(class.row.SplitFrom)
+	item.MergedInto = assistantwire.TaskID(class.row.MergedInto)
+	item.Kind = class.row.Kind
 	if len(fields.Checklist) > 0 {
 		if err := json.Unmarshal(fields.Checklist, &item.Checklist); err != nil {
 			return modapi.PersonalTodo{}, err

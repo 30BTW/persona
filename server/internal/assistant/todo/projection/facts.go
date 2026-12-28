@@ -80,6 +80,11 @@ type Facts struct {
 	SeenAt                  *time.Time   `json:"seen_at,omitempty"`
 	PartOf                  string       `json:"part_of,omitempty"`
 	After                   []string     `json:"after,omitempty"`
+	// InboxItem is the Inbox row the to-do was made from; SplitFrom/MergedInto name related ledger tasks. They feed the
+	// Core Task summary so extension readers get the same provenance markers as the legacy /todos row.
+	InboxItem  string `json:"inbox_item,omitempty"`
+	SplitFrom  string `json:"split_from,omitempty"`
+	MergedInto string `json:"merged_into,omitempty"`
 	// WaitingKind and WaitingOn are the wait the owner or the assistant recorded on the to-do itself (todo_create,
 	// todo_update, task_create, task_update, PATCH /api/v1/todos/{id}). An external one places an open to-do that
 	// nothing else holds in Waiting (ledgerWait), so the pages say what the assistant saved.

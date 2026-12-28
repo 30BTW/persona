@@ -72,6 +72,8 @@ const FROM_SUMMARY: Record<Exclude<keyof TaskSummary, "id" | "manager">, boolean
   title: true, phase: true, updated_at: true, created_at: true, done_at: true, cancelled_at: true, due_at: true,
   done_by: true, done_reason: true, cancelled_reason: true, reopened_at: true,
   priority: true, quiet: true, project: true, effective_direction_id: true, effective_direction_name: true,
+  direction_id: true, state_revision: true, owner_requested: true, kind: true, inbox_item: true,
+  split_from: true, merged_into: true,
   origin: true, supervisor: true,
   ask_pending: true, idle: true, working: true, needs: true, freshness: false, freshness_reason: false, freshness_checked_at: false,
   role_pipeline: true, failed_start_superseded: true,

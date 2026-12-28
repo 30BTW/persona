@@ -315,11 +315,51 @@ export interface TaskSummary {
   project?: string;
   /**
    * The effective direction id after the same explicit, supervisor, origin and parent-chain resolution as the To-dos
-   * board; absent when the task resolves to no direction.
+   * board; absent when the task resolves to no direction. Withheld from extension tokens, matching the legacy /todos
+   * list.
    */
   effective_direction_id?: ConversationID;
-  /** The label of effective_direction_id from the owner's direction settings; absent when no label is known. */
+  /**
+   * The label of effective_direction_id from the owner's direction settings; absent when no label is known. Withheld
+   * from extension tokens.
+   */
   effective_direction_name?: string;
+  /**
+   * The task's explicit direction membership (the stored direction_id), independent of the
+   * supervisor/origin/parent-chain resolution behind effective_direction_id. Present for extension tokens as on the
+   * legacy /todos route; an id of a direction the token cannot see is not named by the direction list.
+   */
+  direction_id?: ConversationID;
+  /**
+   * Monotonic server-owned state revision advanced on every committed edit or lifecycle transition (#39867). Omitted
+   * when zero or from older managers; pass it as expected_version on PATCH for optimistic concurrency control.
+   */
+  state_revision?: number;
+  /**
+   * The hub verified the owner asked for this task in an app or a message of theirs. Set by the hub alone; extensions
+   * cannot set it. Absent when false or from older managers.
+   */
+  owner_requested?: boolean;
+  /**
+   * The stored to-do kind; "concern" marks the main conversation's concern note, which is not a request to sync.
+   * Empty for ordinary tasks and personal items.
+   */
+  kind?: string;
+  /**
+   * The Inbox row the task was made from; absent when it did not originate from the Inbox. The value is an Inbox id,
+   * not a task id.
+   */
+  inbox_item?: string;
+  /**
+   * The source task this one was split from; absent when none. Withheld from an extension token when that source task
+   * is not shown to it, matching the legacy /todos route.
+   */
+  split_from?: TaskID;
+  /**
+   * The task this one was merged into; absent when not merged. Withheld from an extension token when that target task
+   * is not shown to it, matching the legacy /todos route.
+   */
+  merged_into?: TaskID;
   /**
    * The conversation that started the task, when it has one. Absent for a task started outside a conversation and
    * from an older manager.

@@ -564,10 +564,35 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
     /// The slug of the project the task belongs to; absent when it belongs to no project.
     public var project: String?
     /// The effective direction id after the same explicit, supervisor, origin and parent-chain resolution as the
-    /// To-dos board; absent when the task resolves to no direction.
+    /// To-dos board; absent when the task resolves to no direction. Withheld from extension tokens, matching the
+    /// legacy /todos list.
     public var effectiveDirectionId: ConversationID?
     /// The label of effective_direction_id from the owner's direction settings; absent when no label is known.
+    /// Withheld from extension tokens.
     public var effectiveDirectionName: String?
+    /// The task's explicit direction membership (the stored direction_id), independent of the
+    /// supervisor/origin/parent-chain resolution behind effective_direction_id. Present for extension tokens as on
+    /// the legacy /todos route; an id of a direction the token cannot see is not named by the direction list.
+    public var directionId: ConversationID?
+    /// Monotonic server-owned state revision advanced on every committed edit or lifecycle transition (#39867).
+    /// Omitted when zero or from older managers; pass it as expected_version on PATCH for optimistic concurrency
+    /// control.
+    public var stateRevision: Int64?
+    /// The hub verified the owner asked for this task in an app or a message of theirs. Set by the hub alone;
+    /// extensions cannot set it. Absent when false or from older managers.
+    public var ownerRequested: Bool?
+    /// The stored to-do kind; "concern" marks the main conversation's concern note, which is not a request to sync.
+    /// Empty for ordinary tasks and personal items.
+    public var kind: String?
+    /// The Inbox row the task was made from; absent when it did not originate from the Inbox. The value is an Inbox
+    /// id, not a task id.
+    public var inboxItem: String?
+    /// The source task this one was split from; absent when none. Withheld from an extension token when that source
+    /// task is not shown to it, matching the legacy /todos route.
+    public var splitFrom: TaskID?
+    /// The task this one was merged into; absent when not merged. Withheld from an extension token when that target
+    /// task is not shown to it, matching the legacy /todos route.
+    public var mergedInto: TaskID?
     /// The conversation that started the task, when it has one. Absent for a task started outside a conversation and
     /// from an older manager.
     public var origin: ConversationID?
@@ -590,7 +615,7 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
     /// Server close blocker; absent when completion is allowed or the task is closed.
     public var closeGuard: TodoCloseGuard?
 
-    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil, working: CoreTaskWorking? = nil, needs: CoreTaskNeeds? = nil, freshness: String? = nil, freshnessReason: String? = nil, freshnessCheckedAt: String? = nil, storyProgress: TaskStoryProgress? = nil, rolePipeline: RolePipelineSummary? = nil, createdAt: String? = nil, doneBy: String? = nil, doneReason: String? = nil, cancelledReason: String? = nil, reopenedAt: String? = nil, doneAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, seenAt: String? = nil, partOf: TaskID? = nil, project: String? = nil, effectiveDirectionId: ConversationID? = nil, effectiveDirectionName: String? = nil, origin: ConversationID? = nil, supervisor: ConversationID? = nil, askPending: Bool? = nil, quiet: Bool? = nil, priority: CoreTaskPriority? = nil, failedStartSuperseded: Bool? = nil, closeGuard: TodoCloseGuard? = nil) {
+    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil, working: CoreTaskWorking? = nil, needs: CoreTaskNeeds? = nil, freshness: String? = nil, freshnessReason: String? = nil, freshnessCheckedAt: String? = nil, storyProgress: TaskStoryProgress? = nil, rolePipeline: RolePipelineSummary? = nil, createdAt: String? = nil, doneBy: String? = nil, doneReason: String? = nil, cancelledReason: String? = nil, reopenedAt: String? = nil, doneAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, seenAt: String? = nil, partOf: TaskID? = nil, project: String? = nil, effectiveDirectionId: ConversationID? = nil, effectiveDirectionName: String? = nil, directionId: ConversationID? = nil, stateRevision: Int64? = nil, ownerRequested: Bool? = nil, kind: String? = nil, inboxItem: String? = nil, splitFrom: TaskID? = nil, mergedInto: TaskID? = nil, origin: ConversationID? = nil, supervisor: ConversationID? = nil, askPending: Bool? = nil, quiet: Bool? = nil, priority: CoreTaskPriority? = nil, failedStartSuperseded: Bool? = nil, closeGuard: TodoCloseGuard? = nil) {
         self.id = id
         self.manager = manager
         self.title = title
@@ -618,6 +643,13 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         self.project = project
         self.effectiveDirectionId = effectiveDirectionId
         self.effectiveDirectionName = effectiveDirectionName
+        self.directionId = directionId
+        self.stateRevision = stateRevision
+        self.ownerRequested = ownerRequested
+        self.kind = kind
+        self.inboxItem = inboxItem
+        self.splitFrom = splitFrom
+        self.mergedInto = mergedInto
         self.origin = origin
         self.supervisor = supervisor
         self.askPending = askPending
@@ -655,6 +687,13 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         case project
         case effectiveDirectionId = "effective_direction_id"
         case effectiveDirectionName = "effective_direction_name"
+        case directionId = "direction_id"
+        case stateRevision = "state_revision"
+        case ownerRequested = "owner_requested"
+        case kind
+        case inboxItem = "inbox_item"
+        case splitFrom = "split_from"
+        case mergedInto = "merged_into"
         case origin
         case supervisor
         case askPending = "ask_pending"
@@ -693,6 +732,13 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         self.project = try c.decodeIfPresent(String.self, forKey: .project)
         self.effectiveDirectionId = try c.decodeIfPresent(ConversationID.self, forKey: .effectiveDirectionId)
         self.effectiveDirectionName = try c.decodeIfPresent(String.self, forKey: .effectiveDirectionName)
+        self.directionId = try c.decodeIfPresent(ConversationID.self, forKey: .directionId)
+        self.stateRevision = try c.decodeIfPresent(Int64.self, forKey: .stateRevision)
+        self.ownerRequested = try c.decodeIfPresent(Bool.self, forKey: .ownerRequested)
+        self.kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        self.inboxItem = try c.decodeIfPresent(String.self, forKey: .inboxItem)
+        self.splitFrom = try c.decodeIfPresent(TaskID.self, forKey: .splitFrom)
+        self.mergedInto = try c.decodeIfPresent(TaskID.self, forKey: .mergedInto)
         self.origin = try c.decodeIfPresent(ConversationID.self, forKey: .origin)
         self.supervisor = try c.decodeIfPresent(ConversationID.self, forKey: .supervisor)
         self.askPending = try c.decodeIfPresent(Bool.self, forKey: .askPending)
