@@ -95,16 +95,24 @@ export class ResourcesModel {
 
   // Use the same successful windows read for the summary and the visible account cards.
   async refreshQuotas(client: ClientModel): Promise<void> {
+    const scope = client.scope();
+    if (this.loadedScope && this.loadedScope !== scope) {
+      this.reset();
+    }
+    this.loadedScope = scope;
     if (!client.connected || client.demo || !client.isAppInForeground()) return;
-    const revision = ++this.quotaRevision, scope = client.scope(), generation = client.connectionGeneration();
+    const revision = ++this.quotaRevision, generation = client.connectionGeneration();
     const source = this.subscriptions;
     await source.refresh(client, true);
-    if (revision !== this.quotaRevision || !client.owns(generation, scope)) return;
+    if (revision !== this.quotaRevision || this.loadedScope !== scope || !client.owns(generation, scope)) return;
     const rows = source.accounts.map((account: SubscriptionAccount) => Wire.parse(account.snapshot));
     const accounts = parseResourcesQuotaAccounts(Wire.payload(['accounts'], [rows]));
     const now = Date.now();
     this.tightestQuota = selectTightestQuotaSummary(accounts, now);
     this.quotaExpiry.watch(accounts, now, (tile: ResourcesQuotaTileSummary | null) => {
+      if (revision !== this.quotaRevision || this.loadedScope !== scope || !client.owns(generation, scope)) {
+        return;
+      }
       this.tightestQuota = tile;
       this.quotaError = source.lastReadFailed && tile === null;
     });
@@ -121,6 +129,8 @@ export class ResourcesModel {
     this.loadedScope = scope;
 
     if (client.demo) {
+      this.loadRevision++;
+      this.quotaRevision++;
       this.quotaExpiry.clear();
       const demo = createDemoResourcesSnapshot();
       this.todaySummary = demo.todaySummary;
@@ -136,6 +146,9 @@ export class ResourcesModel {
     }
 
     if (!client.connected) {
+      this.loadRevision++;
+      this.quotaRevision++;
+      this.quotaExpiry.clear();
       const fallbackMachines = this.seedMachinesFromClient(client);
       if (fallbackMachines.length > 0) {
         this.fleetMachines = fallbackMachines;
@@ -151,62 +164,68 @@ export class ResourcesModel {
     if (!force && this.loading) return;
     const rev = ++this.loadRevision;
     this.loading = true;
-    const stillCurrent = (): boolean => this.loadRevision === rev && client.owns(generation, scope);
+    const stillCurrent = (): boolean => this.loadRevision === rev && this.loadedScope === scope && client.owns(generation, scope);
 
-    const owners = client.directoryOwners();
-    const activeOwners = owners.length > 0 ? owners : [client];
+    try {
+      const owners = client.directoryOwners();
+      const activeOwners = owners.length > 0 ? owners : [client];
 
-    let hoursResp: UsageHoursResponse | null = null;
-    let hoursOk = false;
-    const collectedMachines: ResourcesFleetMachineInput[] = [];
-    const seenMachineIds = new Set<string>();
-    const hoursTask = (async (): Promise<void> => {
-      try {
-        const raw = await client.repo().call('/api/v1/usage/hours?days=1', 'GET');
-        if (!stillCurrent()) return;
-        hoursResp = parseUsageHoursResponse(raw);
-        hoursOk = true;
-      } catch (err) {
-        if (err instanceof HttpFailure && (err.status === 404 || err.status === 405)) {
+      let hoursResp: UsageHoursResponse | null = null;
+      let hoursOk = false;
+      const collectedMachines: ResourcesFleetMachineInput[] = [];
+      const seenMachineIds = new Set<string>();
+      const hoursTask = (async (): Promise<void> => {
+        try {
+          const raw = await client.repo().call('/api/v1/usage/hours?days=1', 'GET', {}, '', stillCurrent);
+          if (!stillCurrent()) return;
+          hoursResp = parseUsageHoursResponse(raw);
           hoursOk = true;
-        }
-      }
-    })();
-
-    const metricsTask = Promise.allSettled(activeOwners.map(async (owner: ClientModel): Promise<void> => {
-      if (!owner.connected) return;
-      const oGen = owner.connectionGeneration();
-      const oScope = owner.scope();
-      try {
-        const raw = await owner.repo().call('/api/v1/metrics', 'GET');
-        if (!owner.owns(oGen, oScope) || !stillCurrent()) return;
-        const parsed = parseMetricsMachines(raw);
-        for (const m of parsed) {
-          const uniq = oScope + ':' + m.id;
-          if (!seenMachineIds.has(uniq)) {
-            seenMachineIds.add(uniq);
-            collectedMachines.push(m);
+        } catch (err) {
+          if (err instanceof HttpFailure && (err.status === 404 || err.status === 405)) {
+            hoursOk = true;
           }
         }
-      } catch (_) {
-        // Fallback seeded below if empty.
+      })();
+
+      const metricsTask = Promise.allSettled(activeOwners.map(async (owner: ClientModel): Promise<void> => {
+        if (!owner.connected) return;
+        const oGen = owner.connectionGeneration();
+        const oScope = owner.scope();
+        const admitOwner = (): boolean => owner.owns(oGen, oScope) && stillCurrent();
+        try {
+          const raw = await owner.repo().call('/api/v1/metrics', 'GET', {}, '', admitOwner);
+          if (!admitOwner()) return;
+          const parsed = parseMetricsMachines(raw);
+          for (const m of parsed) {
+            const uniq = oScope + ':' + m.id;
+            if (!seenMachineIds.has(uniq)) {
+              seenMachineIds.add(uniq);
+              collectedMachines.push(m);
+            }
+          }
+        } catch (_) {
+          // Fallback seeded below if empty.
+        }
+      }));
+
+      const windowsTask = this.refreshQuotas(client);
+      await Promise.allSettled([hoursTask, metricsTask, windowsTask]);
+      if (!stillCurrent()) return;
+
+      const finalMachines = collectedMachines.length > 0 ? collectedMachines : this.seedMachinesFromClient(client);
+      this.fleetMachines = finalMachines;
+      this.fleetSummary = computeResourcesFleetSummary(finalMachines);
+      if (hoursOk) {
+        this.todaySummary = evaluateResourcesTodaySummary(hoursResp, this.fleetSummary.todayTokensTotal);
+        this.todayCurve = buildResourcesTodayCurve(hoursResp);
+      } else if (this.lastUpdatedMs === 0 || (this.todaySummary.source !== 'pace' && this.todaySummary.source !== 'hours')) {
+        this.todaySummary = evaluateResourcesTodaySummary(null, this.fleetSummary.todayTokensTotal);
       }
-    }));
-
-    const windowsTask = this.refreshQuotas(client);
-    await Promise.allSettled([hoursTask, metricsTask, windowsTask]);
-    if (!stillCurrent()) return;
-
-    const finalMachines = collectedMachines.length > 0 ? collectedMachines : this.seedMachinesFromClient(client);
-    this.fleetMachines = finalMachines;
-    this.fleetSummary = computeResourcesFleetSummary(finalMachines);
-    if (hoursOk) {
-      this.todaySummary = evaluateResourcesTodaySummary(hoursResp, this.fleetSummary.todayTokensTotal);
-      this.todayCurve = buildResourcesTodayCurve(hoursResp);
-    } else if (this.lastUpdatedMs === 0 || (this.todaySummary.source !== 'pace' && this.todaySummary.source !== 'hours')) {
-      this.todaySummary = evaluateResourcesTodaySummary(null, this.fleetSummary.todayTokensTotal);
+      this.lastUpdatedMs = Date.now();
+    } finally {
+      if (this.loadRevision === rev) {
+        this.loading = false;
+      }
     }
-    this.loading = false;
-    this.lastUpdatedMs = Date.now();
   }
 }
