@@ -258,6 +258,7 @@ export class ReplyTranslationStore {
   private readonly ownersByKey: Map<string, ReplyTranslationOwner> = new Map<string, ReplyTranslationOwner>();
   private prefsSaveSeq: number = 0;
   private prefsEpoch: number = 0;
+  private resetEpoch: number = 0;
   private confirmedPrefs: TranslationPrefsData = { enabled: false, target: DEFAULT_TRANSLATION_TARGET, mail: true };
   private confirmedSaveSeq: number = 0;
 
@@ -286,13 +287,18 @@ export class ReplyTranslationStore {
   /** Reads the switch, at most once a minute per scope. No answer leaves it: a press then says why it is refused. */
   async readSwitch(owner: ReplyTranslationOwner): Promise<void> {
     const scope = owner.scopeKey;
-    if (Date.now() - (this.switchReadAt.get(scope) || 0) < SWITCH_FRESH_MS) return;
-    this.switchReadAt.set(scope, Date.now());
+    const now = Date.now();
+    if (now - (this.switchReadAt.get(scope) || 0) < SWITCH_FRESH_MS) return;
+    const resetEpoch = this.resetEpoch;
+    this.switchReadAt.set(scope, now);
     try {
       const raw = await owner.callDirect(TRANSLATE_PURPOSE_PATH, 'GET', {}, 15000);
+      if (resetEpoch !== this.resetEpoch) return;
       this.noteSwitch(scope, Wire.object(raw, 'purpose')['disabled'] === true);
     } catch (_) {
-      this.switchReadAt.delete(scope);
+      if (resetEpoch === this.resetEpoch && this.switchReadAt.get(scope) === now) {
+        this.switchReadAt.delete(scope);
+      }
     }
   }
 
@@ -517,7 +523,13 @@ export class ReplyTranslationStore {
     this.ownersByKey.clear();
     this.switchedOffScopes = [];
     this.switchReadAt.clear();
+    this.resetEpoch++;
     this.prefsEpoch++;
+    this.prefsSaveSeq++;
+    this.confirmedSaveSeq = this.prefsSaveSeq;
+    this.savingPrefs = false;
+    this.prefsError = '';
+    this.prefsLoaded = false;
     this.bump();
   }
 
@@ -579,13 +591,16 @@ export class ReplyTranslationStore {
     this.prefs = normalized;
     this.prefsError = '';
     const seq = ++this.prefsSaveSeq;
+    const resetEpoch = this.resetEpoch;
     this.prefsEpoch++;
     this.savingPrefs = true;
     try {
       const deviceId = await owner.deviceId();
+      if (resetEpoch !== this.resetEpoch) return false;
       if (!deviceId) throw new Error('device_unavailable');
       const payload = buildTranslatePrefsPayload(normalized);
       const raw = await owner.callDirect('/api/v1/devices/' + encodeURIComponent(deviceId) + '/prefs', 'PUT', payload, 15000);
+      if (resetEpoch !== this.resetEpoch) return false;
       const serverPrefs = parseDeviceTranslatePrefs(raw);
       const confirmed = serverPrefs || normalized;
       if (seq > this.confirmedSaveSeq) {
@@ -598,7 +613,7 @@ export class ReplyTranslationStore {
       await local.put(DEVICE_PREFS_KEY, JSON.stringify(confirmed)).catch(() => {});
       return true;
     } catch (error) {
-      if (seq === this.prefsSaveSeq) {
+      if (resetEpoch === this.resetEpoch && seq === this.prefsSaveSeq) {
         if (error instanceof HttpFailure) {
           this.prefsError = error.userMessage || error.code || 'failed';
         } else {
@@ -610,7 +625,7 @@ export class ReplyTranslationStore {
       }
       return false;
     } finally {
-      if (seq === this.prefsSaveSeq) this.savingPrefs = false;
+      if (resetEpoch === this.resetEpoch && seq === this.prefsSaveSeq) this.savingPrefs = false;
     }
   }
 }
