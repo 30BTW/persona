@@ -525,7 +525,7 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 		_, onRuntime := engineRuntimes[cmp.Or(p.Host, n.defaultKind())]
 		runtime, _ := n.startRuntimeIn(withStartHost(ctx, p.Host), p.Launcher)
 		if p.ResumeSessionID != "" || onRuntime || runtime != nil || isDesktopLauncher(p.Launcher) ||
-			isCodexAppLauncher(p.Launcher) || n.startAgentType(p.Launcher, p.AgentType) != "claude" {
+			isCodexAppLauncher(p.Launcher) || !n.claudeOwner(n.startAgentType(p.Launcher, p.AgentType)).modelAliases() {
 			return nil, refusal("model_aliases_unsupported", "model_aliases require a new Claude Code terminal session", nil)
 		}
 		modelAliases = &p.ModelAliases
@@ -799,7 +799,7 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 			return nil, nodekit.ErrVisitorSecret
 		}
 		p.PlanThen, rp.PlanThen, rp.Visitor = "", "", true
-		if n.startAgentType(p.Launcher, p.AgentType) == "claude" {
+		if n.claudeOwner(n.startAgentType(p.Launcher, p.AgentType)).visitorDefaultMode() {
 			p.PermissionMode, rp.PermissionMode = proto.ModeDefault, proto.ModeDefault
 		}
 	}
@@ -887,7 +887,7 @@ func (n *Node) startSession(ctx context.Context, method string, p sessionStartPa
 		(p.EnforceReadonly || (p.ResumeSessionID != "" && n.isDispatchReadonly(p.ResumeSessionID))) {
 		return nil, readonlyStartUnsupported()
 	}
-	if p.Async && p.ResumeSessionID == "" && n.startAgentType(p.Launcher, p.AgentType) == "claude" {
+	if p.Async && p.ResumeSessionID == "" && n.claudeOwner(n.startAgentType(p.Launcher, p.AgentType)).asyncStart() {
 		s, err := n.startAsyncIn(p.Host, p.SessionID, p.Cwd, p.Launcher, p.Prompt, p.WorkspaceID, p.PermissionMode, p.Effort, tab, modelExecution{startEcho: terminalEcho, ModelAliases: modelAliases, ExplicitModel: p.ExplicitModel, CodexEffortFallback: p.CodexEffortFallback, Source: p.ModelSource, InPane: p.InPane, PlanThen: p.PlanThen, EnforceReadonly: p.EnforceReadonly, Visitor: visitor, Model: p.Model, Effort: p.Effort, Orchestrator: p.Orchestrator, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, Ultracode: p.Ultracode, SecretTicket: p.SecretTicket, Goal: goal, Speed: p.Speed, TaskInstructions: p.TaskInstructions, TaskAttachments: p.TaskAttachments, taskSpace: taskSpace})
 		return n.creationResultWithTodo(s, err, p.ResumeSessionID, p.CreationID, p.Incarnation, p.TodoCreationID, taskSpace)
 	}

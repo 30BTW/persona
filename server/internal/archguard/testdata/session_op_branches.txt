@@ -26,7 +26,7 @@ session.send judges traex 2
 session.start calls agentexec/claude 4
 session.start calls agentexec/cursor 1
 session.start judges agy 24
-session.start judges claude 10
+session.start judges claude 8
 session.start judges codex 4
 session.start judges codex-app 1
 session.start judges cursor 4

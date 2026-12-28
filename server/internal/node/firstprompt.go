@@ -199,7 +199,7 @@ func (n *Node) typeFirstAfterDialog(pane, id, prompt string) string {
 func (n *Node) boxFreeAfterDialog(ctx context.Context, pane string) (ready, gone bool) {
 	a, err := n.paneAgent(ctx, pane)
 	if errors.Is(err, host.ErrNoAgent) || err == nil && a.Agent != "" && a.Agent != "claude" {
-		return false, n.shellInFront(ctx, pane)
+		return false, claude.ReadyShellInFront(ctx, pane, readyPort{n})
 	}
 	if err != nil || a.AgentStatus == proto.StatusBlocked || a.AgentStatus == proto.StatusWorking {
 		return false, false
