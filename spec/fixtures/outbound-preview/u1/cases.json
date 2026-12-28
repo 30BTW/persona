@@ -3518,6 +3518,95 @@
           }
         ]
       }
+    },
+    {
+      "name": "crlf_bare_cr_draft_lf_normalized_digest_approves",
+      "description": "A draft containing CRLF and bare CR line endings is submitted with LF-normalized draft_sha256 and approved_text_sha256 digests and approves successfully.",
+      "contract": [
+        "U1-V1",
+        "U1-V3",
+        "U1-V4"
+      ],
+      "initial": {
+        "channel": "message_send",
+        "surface": "feed_message",
+        "client": "web",
+        "entry": "card",
+        "outward_write": true,
+        "requires_review": false,
+        "body_runes": 46,
+        "body_lines": 3,
+        "fold_lines": 6,
+        "preview_state": "full",
+        "truncation": null,
+        "editable_text": "Draft line one\r\nDraft line two\rDraft line three",
+        "summary": "Send to Ops room",
+        "target": {
+          "name": "Ops room",
+          "id": "oc_ops",
+          "kind": "group"
+        },
+        "mentions": [],
+        "sender_options": [],
+        "default_sender": null,
+        "attachments": [],
+        "reply_preview": null,
+        "outbound_user_confirm": "on",
+        "autonomous": false,
+        "revision": "r2"
+      },
+      "events": [
+        {
+          "type": "view"
+        },
+        {
+          "type": "submit",
+          "revision": "r2",
+          "draft_sha256": "53ceb9a25bf126020aef3787dae45294b128ff024d6c32f77b95c2b712999426",
+          "approved_text_sha256": "53ceb9a25bf126020aef3787dae45294b128ff024d6c32f77b95c2b712999426"
+        },
+        {
+          "type": "approve"
+        }
+      ],
+      "source": [
+        "server/internal/proto/editable_text.go:27",
+        "web/src/lib/sha256.ts:33",
+        "server/internal/assistant/outboundvoice/gate.go:378"
+      ],
+      "known_differences": [],
+      "expected": {
+        "shown_full_body": true,
+        "expanded": false,
+        "confirmed_full_body": false,
+        "decision": "approve",
+        "decision_entry": "card",
+        "send_mode": "card",
+        "decisions_recorded": 1,
+        "displayed_text": "Draft line one\r\nDraft line two\rDraft line three",
+        "submitted_text": "Draft line one\r\nDraft line two\rDraft line three",
+        "applied_body": "Draft line one\r\nDraft line two\rDraft line three",
+        "applied_text_source": "original",
+        "hash_bound": true,
+        "revision": "r2",
+        "submitted_revision": "r2",
+        "applied_revision": "r2",
+        "preview_state": "full",
+        "preview_source": "canonical",
+        "requires_review": false,
+        "truncation": null,
+        "truncation_notice": false,
+        "target_visible": true,
+        "sender_visible": false,
+        "mentions_visible": false,
+        "attachments_visible": false,
+        "reply_visible": false,
+        "quick_allow_offered": false,
+        "direct_send_offered": false,
+        "no_card_send_allowed": false,
+        "autonomous_allowed": false,
+        "refusals": []
+      }
     }
   ]
 }

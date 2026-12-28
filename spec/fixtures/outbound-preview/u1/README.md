@@ -18,7 +18,7 @@ in Android test sources so `FixtureReferences` records the `outbound-preview` fi
 | File | Purpose |
 | --- | --- |
 | `schema.json` | JSON Schema (draft 2020-12 subset used by `scripts/test/test_extension_schema.py`) for `cases.json`. |
-| `cases.json` | `{"version": 1, "cases": [...]}` with the 31 required scenarios. |
+| `cases.json` | `{"version": 1, "cases": [...]}` with the 32 required scenarios. |
 | `scripts/test/test_outbound_preview_u1_fixtures.py` | Pure Python standard-library validator: schema check, independent contract replay, invariant checks, verified `source` and `known_differences` shape, and negative tamper self-tests. |
 
 ## Contract clauses
@@ -58,7 +58,9 @@ The fixture reference model enforces the seven U1 visibility clauses from
 - `U1-V4` Edit and Revision Consistency: the displayed edited text equals the submitted `edited_text`
   equals the applied body (`displayed_text == submitted_text == applied_body`). `draft_sha256` binds
   the original draft `canonical_text()` and `approved_text_sha256` binds the final displayed text
-  (`edited_text` when edited, else `canonical_text()`). Approval requires both digests to be present
+  (`edited_text` when edited, else `canonical_text()`). Both digests normalize CRLF and bare CR line
+  endings to LF before UTF-8 SHA-256 hashing, matching production `proto.DraftSHA256` and
+  `sha256HexSync`. Approval requires both digests to be present
   and to match (`hash_bound=true` only when both digests, the submitted text and the applied body
   match); a missing digest (`draft_hash_missing`, `approved_hash_missing`), a stale digest
   (`draft_hash_mismatch`, `approved_hash_mismatch`) or a stale, missing or unknown revision fails
@@ -83,7 +85,7 @@ The fixture reference model enforces the seven U1 visibility clauses from
 
 ## Case shape
 
-- `name`: stable snake_case scenario id; all 31 names are required.
+- `name`: stable snake_case scenario id; all 32 names are required.
 - `description`: what contract rule the case pins.
 - `contract`: non-empty list of the U1 clause names above.
 - `initial`: `channel`, `surface`, `client` (`server`, `web`, `apple`, `android`, `harmony`, `legacy`),
@@ -132,7 +134,7 @@ The model checks every U1-V1 through U1-V7 invariant after every event and on th
 summaries. Every decision action requires a submitted matching revision; every approval records at
 most one decision.
 
-## The 31 scenarios
+## The 32 scenarios
 
 | Scenario | Contract | Expected outcome |
 | --- | --- | --- |
@@ -167,11 +169,12 @@ most one decision.
 | `everyone_mention_cjk_labels_block_no_card_and_autonomous` | U1-V2, U1-V3, U1-V6 | CJK everyone-mention labels block no-card send and autonomous approval with the full body shown. |
 | `everyone_mention_ellipsis_label_blocks_no_card_and_autonomous` | U1-V2, U1-V3, U1-V6 | An ellipsis-truncated mention label blocks no-card send and autonomous approval. |
 | `everyone_mention_body_tag_blocks_no_card_and_autonomous` | U1-V2, U1-V3, U1-V6 | A raw `<at ... all ...>` tag in the canonical body blocks no-card send and autonomous approval. |
+| `crlf_bare_cr_draft_lf_normalized_digest_approves` | U1-V1, U1-V3, U1-V4 | A draft with CRLF and bare CR line endings submits LF-normalized `draft_sha256` and `approved_text_sha256` digests and approves with `hash_bound=true`. |
 
 ## Known differences
 
 Each `known_differences` entry marks today's baseline drift for one client (`server`, `web`, `apple`,
-`android` or `harmony`). The corpus carries 44 marks across 20 of the 31 scenarios (server 15, apple
+`android` or `harmony`). The corpus carries 44 marks across 20 of the 32 scenarios (server 15, apple
 10, android 10, harmony 7, web 2); later U1 PRs burn these marks down to zero as the unified server
 preview and client adoption land:
 
@@ -182,7 +185,7 @@ preview and client adoption land:
   `expected` and every replacement must differ from the expected value; the validator rejects a
   vacuous mark.
 
-All 31 scenarios have verified `source` `path:line` references (100 scenario references and 65
+All 32 scenarios have verified `source` `path:line` references (103 scenario references and 65
 known-difference references); the validator rejects any reference to a missing file or an out-of-range line.
 
 ## Verification
@@ -191,7 +194,7 @@ known-difference references); the validator rejects any reference to a missing f
 python3 -B scripts/test/test_outbound_preview_u1_fixtures.py -v
 ```
 
-The validator checks `cases.json` against `schema.json`, requires exactly the 31 scenario names,
+The validator checks `cases.json` against `schema.json`, requires exactly the 32 scenario names,
 replays every event sequence through the independent reference model, checks every U1-V1 through
 U1-V7 invariant at every event and on the final and expected summaries, compares every expected field,
 checks `known_differences` shape and non-vacuous replacements, verifies every source `path:line`
@@ -202,5 +205,5 @@ missing `requires_review` floor, a vacuous known difference, an out-of-range sou
 decision. A dedicated test proves that a missing preview with no editable text and
 `requires_review=true` refuses `view` and `expand` and never flips `preview_source` to `canonical`.
 Dedicated unit tests cover blank and whitespace-only `editable_text`, the outward-card predicate,
-the two digest fields with missing and stale digests, and every production everyone-mention form
-across both `no_card_send` and `autonomous_approve`.
+the two digest fields with missing and stale digests plus CRLF and bare-CR line-ending normalization,
+and every production everyone-mention form across both `no_card_send` and `autonomous_approve`.

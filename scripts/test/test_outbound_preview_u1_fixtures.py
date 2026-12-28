@@ -8,9 +8,9 @@ spec/fixtures/outbound-preview/u1/README.md and enforced by the U1-V1 through U1
 docs/review/ux-invariants.md: full-body visibility before irreversible approval, no quick allow on outward or
 unseen folded/truncated/absent bodies, one canonical message_preview source, displayed/submitted/applied edit and
 revision equality, complete truncation metadata and gates, target/sender/mentions/attachments/reply visibility,
-and additive backward compatibility. Every one of the 31 required scenarios must be present.
+and additive backward compatibility. Every one of the 32 required scenarios must be present.
 
-All 31 scenarios are deterministic and every source reference is a repository file:line verified to exist.
+All 32 scenarios are deterministic and every source reference is a repository file:line verified to exist.
 """
 import copy
 import hashlib
@@ -58,6 +58,7 @@ REQUIRED_CASES = (
     "everyone_mention_cjk_labels_block_no_card_and_autonomous",
     "everyone_mention_ellipsis_label_blocks_no_card_and_autonomous",
     "everyone_mention_body_tag_blocks_no_card_and_autonomous",
+    "crlf_bare_cr_draft_lf_normalized_digest_approves",
 )
 
 CHANNELS = (
@@ -159,7 +160,8 @@ class ReplayError(ValueError):
 
 
 def sha256_text(text):
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
 def mentions_everyone(labels, body=""):
@@ -174,6 +176,7 @@ def mentions_everyone(labels, body=""):
             "everyone",
             "\u6240\u6709\u4eba",
             "\u5168\u4f53\u6210\u5458",
+            # U+5168 U+54E1 (traditional CJK all-members label matching sender_guard.go:247 and larkgate_card_context.go:993)
             "\u5168\u54e1",
         ):
             return True
@@ -962,7 +965,7 @@ class OutboundPreviewU1FixtureTests(unittest.TestCase):
         self.assertEqual(errors, [])
 
     def test_all_required_scenarios_present_once(self):
-        self.assertEqual(len(REQUIRED_CASES), 31)
+        self.assertEqual(len(REQUIRED_CASES), 32)
         names = [case["name"] for case in self.document["cases"]]
         self.assertEqual(len(names), len(REQUIRED_CASES))
         self.assertEqual(sorted(names), sorted(REQUIRED_CASES))
@@ -1550,6 +1553,8 @@ class OutboundPreviewU1FixtureTests(unittest.TestCase):
         cjk_all = "\u6240\u6709\u4eba"
         cjk_members = "\u5168\u4f53\u6210\u5458"
         cjk_traditional = "\u5168\u54e1"
+        self.assertEqual("\u5168\u54e1".encode("utf-8"), b"\xe5\x85\xa8\xe5\x93\xa1")
+        self.assertTrue(mentions_everyone(["\u5168\u54e1"], "") is True)
         ellipsis = "\u2026"
         body_tag = "<at user_id=\"all\">Everyone</at>"
         forms = [
@@ -1570,6 +1575,61 @@ class OutboundPreviewU1FixtureTests(unittest.TestCase):
             with self.subTest(mentions=mentions, body_text=body_text):
                 self.assertTrue(mentions_everyone(mentions, body_text or ""))
                 self.assert_everyone_blocks_cardless(mentions, body_text)
+
+    def test_crlf_and_bare_cr_drafts_match_lf_digest_and_tamper_refused(self):
+        lf_text = "Draft line one\nDraft line two\nDraft line three"
+        crlf_text = "Draft line one\r\nDraft line two\r\nDraft line three"
+        mixed_text = "Draft line one\r\nDraft line two\rDraft line three"
+        expected = hashlib.sha256(lf_text.encode("utf-8")).hexdigest()
+        self.assertEqual(sha256_text(lf_text), expected)
+        self.assertEqual(sha256_text(crlf_text), expected)
+        self.assertEqual(sha256_text(mixed_text), expected)
+        case = copy.deepcopy(
+            self.cases["crlf_bare_cr_draft_lf_normalized_digest_approves"]
+        )
+        self.assertEqual(case["initial"]["editable_text"], mixed_text)
+        self.assertEqual(case["expected"]["decision"], "approve")
+        self.assertTrue(case["expected"]["hash_bound"])
+        self.assertEqual(case["expected"]["applied_body"], mixed_text)
+        state = State(case)
+        state.apply({"type": "view"})
+        state.apply(
+            {
+                "type": "submit",
+                "revision": "r2",
+                "draft_sha256": expected,
+                "approved_text_sha256": sha256_text(crlf_text),
+            }
+        )
+        state.apply({"type": "approve"})
+        summary = state.summary()
+        self.assertEqual(summary["decision"], "approve")
+        self.assertTrue(summary["hash_bound"])
+        self.assertEqual(summary["refusals"], [])
+        self.assertEqual(check_invariants(state, summary, "crlf draft approve"), [])
+
+        tampered = State(case)
+        tampered.apply({"type": "view"})
+        tampered.apply(
+            {
+                "type": "submit",
+                "revision": "r2",
+                "draft_sha256": expected[:-1] + ("0" if expected[-1] != "0" else "1"),
+                "approved_text_sha256": expected,
+            }
+        )
+        tampered.apply({"type": "approve"})
+        tampered_summary = tampered.summary()
+        self.assertEqual(tampered_summary["decision"], "none")
+        self.assertIsNone(tampered_summary["hash_bound"])
+        self.assertEqual(
+            tampered_summary["refusals"],
+            [{"action": "approve", "reason": "draft_hash_mismatch"}],
+        )
+        self.assertEqual(
+            check_invariants(tampered, tampered_summary, "crlf tampered digest"),
+            [],
+        )
 
 
 if __name__ == "__main__":
