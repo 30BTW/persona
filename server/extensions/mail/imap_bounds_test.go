@@ -497,18 +497,12 @@ func TestGetMessageBoundaryMultiSectionAndTransportError(t *testing.T) {
 							_, _ = fmt.Fprintf(peer, "* 1 FETCH (UID 1 RFC822.SIZE 100 BODY[] {%d}\r\n%s BODY[TEXT] {%d}\r\n%s)\r\n", len(part), part, len(part), part)
 							return
 						default:
-							// Unexpected 60 MiB literal (> MaxMessageBytes) on matching UID confirms
-							// the message itself exceeds MaxMessageBytes and reports 413.
+							// Genuine oversized RFC822.SIZE (> MaxMessageBytes) on matching UID confirms
+							// the message itself exceeds MaxMessageBytes and reports 413 even when an
+							// unexpected literal also appears in Phase 1.
 							const confirmedOversized = 60 << 20
-							fmt.Fprintf(peer, "* 1 FETCH (UID 1 RFC822.SIZE 100 BODY[] {%d}\r\n", confirmedOversized)
-							rem := confirmedOversized
-							for rem > 0 {
-								w, err := peer.Write(chunk[:min(len(chunk), rem)])
-								if err != nil {
-									return
-								}
-								rem -= w
-							}
+							part := strings.Repeat("y", 8<<10)
+							_, _ = fmt.Fprintf(peer, "* 1 FETCH (UID 1 RFC822.SIZE %d BODY[] {%d}\r\n%s)\r\n", confirmedOversized, len(part), part)
 							return
 						}
 					}
@@ -532,7 +526,7 @@ func TestGetMessageBoundaryMultiSectionAndTransportError(t *testing.T) {
 		_, err := s.GetMessage(ctx, "p1-lit", 1, "INBOX", 0)
 		var tooLarge *MessageTooLargeError
 		var unreachable *UnreachableError
-		if !errors.Is(err, errUnexpectedSizeProbeLiteral) || errors.Is(err, ErrMessageTooLarge) || errors.As(err, &tooLarge) || errors.As(err, &unreachable) {
+		if !errors.Is(err, ErrUnexpectedFetchResponse) || errors.Is(err, ErrMessageTooLarge) || errors.As(err, &tooLarge) || errors.As(err, &unreachable) {
 			t.Fatalf("Phase 1 4 MiB unexpected literal err = %v (%#v), want protocol error distinct from ErrMessageTooLarge and UnreachableError", err, tooLarge)
 		}
 		if got := bytesSent.Load(); got > 512<<10 {
@@ -547,7 +541,7 @@ func TestGetMessageBoundaryMultiSectionAndTransportError(t *testing.T) {
 
 		// Second call exercises cumulative Phase 1 cap across two 3 KiB unexpected literals.
 		_, err = s.GetMessage(ctx, "p1-lit", 1, "INBOX", 0)
-		if !errors.Is(err, errUnexpectedSizeProbeLiteral) || errors.Is(err, ErrMessageTooLarge) || errors.As(err, &tooLarge) || errors.As(err, &unreachable) {
+		if !errors.Is(err, ErrUnexpectedFetchResponse) || errors.Is(err, ErrMessageTooLarge) || errors.As(err, &tooLarge) || errors.As(err, &unreachable) {
 			t.Fatalf("Phase 1 cumulative unexpected literals err = %v, want protocol error distinct from ErrMessageTooLarge", err)
 		}
 		if host.cached.client != nil || dials.Load() != 2 {
@@ -632,6 +626,7 @@ func TestAbortFetchOverTLSClosesImmediatelyWithoutCloseNotifyStall(t *testing.T)
 	var streaming atomic.Bool
 	var writesAfterStream, deadlineAfterStream atomic.Int32
 	rawClosed := make(chan struct{})
+	peerDone := make(chan struct{})
 	chunk := make([]byte, 32<<10)
 	dialRaw := func(ctx context.Context, _ string) (net.Conn, error) {
 		rawClient, rawPeer := net.Pipe()
@@ -645,6 +640,7 @@ func TestAbortFetchOverTLSClosesImmediatelyWithoutCloseNotifyStall(t *testing.T)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer close(peerDone)
 			defer rawPeer.Close()
 			tlsPeer := tls.Server(rawPeer, srvTLS)
 			if err := tlsPeer.HandshakeContext(ctx); err != nil {
@@ -662,6 +658,10 @@ func TestAbortFetchOverTLSClosesImmediatelyWithoutCloseNotifyStall(t *testing.T)
 				case "CAPABILITY":
 					fmt.Fprint(tlsPeer, "* CAPABILITY IMAP4rev1\r\n")
 				case "LOGIN":
+					if _, err := fmt.Fprintf(tlsPeer, "%s OK [CAPABILITY IMAP4rev1] done\r\n", fields[0]); err != nil {
+						return
+					}
+					continue
 				case "EXAMINE", "SELECT":
 					fmt.Fprint(tlsPeer, "* 1 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n")
 				case "UID":
@@ -717,6 +717,11 @@ func TestAbortFetchOverTLSClosesImmediatelyWithoutCloseNotifyStall(t *testing.T)
 	}
 	if got := deadlineAfterStream.Load(); got != 0 {
 		t.Fatalf("raw transport saw %d SetWriteDeadline calls during TLS abort (unexpected closeNotify path)", got)
+	}
+	select {
+	case <-peerDone:
+	case <-ctx.Done():
+		t.Fatal("TLS peer goroutine did not unblock after fast close")
 	}
 	if got := bytesWritten.Load(); got > 512<<10 {
 		t.Fatalf("TLS abort streamed %d bytes, want <= 512 KiB", got)
@@ -1398,9 +1403,9 @@ func TestListOneIsolatesPoisonUIDAcrossBatchesAndCapsGlobalOverflow(t *testing.T
 								fmt.Fprint(peer, "* 1 FETCH (UID 1 BODYSTRUCTURE NIL)\r\n")
 								_, _ = io.Copy(io.Discard, peer)
 								return
-							case 3:
-								// Global preview overflow on try 3 leaves only try 4 (ConnTries+2):
-								// client must disable BodySection page-wide immediately.
+							case 3, 4:
+								// First preview overflow on dial 3 isolates UID 1; second overflow
+								// on dial 4 (UID 2) disables BodySection page-wide for dial 5.
 								for _, u := range reqUIDs {
 									if hasPeek {
 										fmt.Fprintf(peer, `* %d FETCH (UID %d FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:%02d -0700" "Stacked %d" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<s%d@example.com>") BODY[TEXT]<0> {%d}`+"\r\n", u, u, u, u, u, hugeBodyBytes)
@@ -1414,6 +1419,7 @@ func TestListOneIsolatesPoisonUIDAcrossBatchesAndCapsGlobalOverflow(t *testing.T
 										}
 										return
 									}
+									fmt.Fprintf(peer, `* %d FETCH (UID %d FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:%02d -0700" "Stacked %d" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<s%d@example.com>"))`+"\r\n", u, u, u, u, u)
 								}
 							default:
 								if hasStruct || hasPeek {
@@ -1466,13 +1472,15 @@ func TestListOneIsolatesPoisonUIDAcrossBatchesAndCapsGlobalOverflow(t *testing.T
 			"dial1:1:3 struct=true peek=true",
 			"dial2:1:3 struct=true peek=true",
 			"dial3:1:3 struct=false peek=true",
-			"dial4:1:3 struct=false peek=false",
+			"dial4:1 struct=false peek=false",
+			"dial4:2:3 struct=false peek=true",
+			"dial5:2:3 struct=false peek=false",
 		}
 		if !slices.Equal(gotFetches, wantFetches) {
 			t.Fatalf("FETCH sequence = %v, want %v", gotFetches, wantFetches)
 		}
-		if got := dials.Load(); got != ConnTries+2 {
-			t.Fatalf("dials = %d, want %d", got, ConnTries+2)
+		if got := dials.Load(); got != maxFallbackTries {
+			t.Fatalf("dials = %d, want %d", got, maxFallbackTries)
 		}
 	})
 
@@ -1607,9 +1615,9 @@ func TestListOneIsolatesPoisonUIDAcrossBatchesAndCapsGlobalOverflow(t *testing.T
 					if res.Messages[0].Snippet != "" || res.Messages[1].Snippet != "" {
 						t.Fatalf("expected summary-only fallback on overflowing new generation: %+v", res.Messages)
 					}
-					wantFetches := []string{"dial1:1:2 peek=true", "dial2:1 peek=false", "dial2:2 peek=true", "dial3:10:11 peek=true", "dial4:10:11 peek=false"}
-					if !slices.Equal(gotFetches, wantFetches) || dials.Load() != ConnTries+2 {
-						t.Fatalf("fetches=%v dials=%d, want %v and %d", gotFetches, dials.Load(), wantFetches, ConnTries+2)
+					wantFetches := []string{"dial1:1:2 peek=true", "dial2:1 peek=false", "dial2:2 peek=true", "dial3:10:11 peek=true", "dial4:10 peek=false", "dial4:11 peek=true", "dial5:11 peek=false"}
+					if !slices.Equal(gotFetches, wantFetches) || dials.Load() != maxFallbackTries {
+						t.Fatalf("fetches=%v dials=%d, want %v and %d", gotFetches, dials.Load(), wantFetches, maxFallbackTries)
 					}
 				}
 			})

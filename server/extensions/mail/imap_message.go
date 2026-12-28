@@ -25,13 +25,20 @@ const MaxMessageBytes = 50 << 20
 // ErrMessageTooLarge reports a message rejected for exceeding the size cap.
 var ErrMessageTooLarge = wire.ErrMessageTooLarge
 
-// errUnexpectedSizeProbeLiteral reports a server sending unexpected literal
-// data past the Phase 1 metadata-probe cap without proving the message exceeds
-// MaxMessageBytes.
-var errUnexpectedSizeProbeLiteral = errors.New("unexpected literal in size fetch")
+// ErrUIDValidityChanged reports that a mailbox's UIDVALIDITY no longer matches
+// the caller-supplied generation, so cached UIDs may refer to different mail.
+var ErrUIDValidityChanged = wire.ErrUIDValidityChanged
+
+// ErrUnexpectedFetchResponse reports an IMAP metadata probe that returned
+// unexpected literal data exceeding the probe safety bound.
+var ErrUnexpectedFetchResponse = wire.ErrUnexpectedFetchResponse
 
 // MessageTooLargeError describes a message rejected for exceeding a byte limit.
 type MessageTooLargeError = wire.MessageTooLargeError
+
+// UIDValidityError describes an operation refused because the selected
+// mailbox's UIDVALIDITY did not match the caller's expected value.
+type UIDValidityError = wire.UIDValidityError
 
 func (s *IMAP) maxMessageBytes() int64 {
 	if s.limits.MaxMessageBytes > 0 {
@@ -227,7 +234,7 @@ func (s *IMAP) GetMessage(ctx context.Context, accountID string, uid uint32, mai
 			return FailedAt("select "+mailbox, err)
 		}
 		if validity != 0 && sel.UIDValidity != validity {
-			return FailedAt("select "+mailbox, errors.New("mail: mailbox was renumbered"))
+			return FailedAt("select "+mailbox, &UIDValidityError{Mailbox: mailbox, Expected: validity, Actual: sel.UIDValidity})
 		}
 
 		// Phase 1: check existence and RFC822.SIZE before requesting BODY.PEEK[]
@@ -275,6 +282,28 @@ func (s *IMAP) fetchMessageSize(accountID string, c *imapclient.Client, uid imap
 		reportedSize   int64
 		unexpectedLeft = int64(maxUnexpectedLiteral)
 	)
+	drainUnexpected := func(msg *imapclient.FetchMessageData, lit imap.LiteralReader, gotUID imap.UID, size int64) error {
+		if lit == nil {
+			return nil
+		}
+		_, consumed, exceeded, rerr := readCappedAndDrainLiteral(lit, 0, unexpectedLeft)
+		if rerr != nil {
+			<-c.Closed()
+			return FailedAt("fetch", rerr)
+		}
+		if exceeded {
+			s.abortFetch(accountID, c, fetch, msg, lit, consumed)
+			if gotUID == uid && size > maxBytes {
+				return &MessageTooLargeError{Size: size, Limit: maxBytes}
+			}
+			if found && reportedSize > maxBytes {
+				return &MessageTooLargeError{Size: reportedSize, Limit: maxBytes}
+			}
+			return FailedAt("fetch", ErrUnexpectedFetchResponse)
+		}
+		unexpectedLeft -= consumed
+		return nil
+	}
 	for msg := fetch.Next(); msg != nil; msg = fetch.Next() {
 		var (
 			gotUID imap.UID
@@ -286,29 +315,13 @@ func (s *IMAP) fetchMessageSize(accountID string, c *imapclient.Client, uid imap
 				gotUID = item.UID
 			case imapclient.FetchItemDataRFC822Size:
 				size = item.Size
-			case imapclient.FetchItemDataBodySection, imapclient.FetchItemDataBinarySection:
-				var lit imap.LiteralReader
-				switch item := item.(type) {
-				case imapclient.FetchItemDataBodySection:
-					lit = item.Literal
-				case imapclient.FetchItemDataBinarySection:
-					lit = item.Literal
+			case imapclient.FetchItemDataBodySection:
+				if err := drainUnexpected(msg, item.Literal, gotUID, size); err != nil {
+					return 0, false, err
 				}
-				if lit != nil {
-					_, consumed, exceeded, rerr := readCappedAndDrainLiteral(lit, 0, unexpectedLeft)
-					if rerr != nil {
-						<-c.Closed()
-						return 0, false, FailedAt("fetch", rerr)
-					}
-					if exceeded {
-						confirmedSize := max(size, lit.Size())
-						s.abortFetch(accountID, c, fetch, msg, lit, consumed)
-						if gotUID == uid && confirmedSize > maxBytes {
-							return 0, false, &MessageTooLargeError{Size: confirmedSize, Limit: maxBytes}
-						}
-						return 0, false, FailedAt("fetch", errUnexpectedSizeProbeLiteral)
-					}
-					unexpectedLeft -= consumed
+			case imapclient.FetchItemDataBinarySection:
+				if err := drainUnexpected(msg, item.Literal, gotUID, size); err != nil {
+					return 0, false, err
 				}
 			}
 		}
@@ -676,8 +689,12 @@ func (s *IMAP) SetFlags(ctx context.Context, accountID string, uid uint32, req S
 		mailbox = "INBOX"
 	}
 	return s.withConn(ctx, a, "set flags "+mailbox, func(c *imapclient.Client) error {
-		if _, err := c.Select(mailbox, nil).Wait(); err != nil {
+		sel, err := c.Select(mailbox, nil).Wait()
+		if err != nil {
 			return FailedAt("select "+mailbox, err)
+		}
+		if req.UIDValidity != 0 && sel.UIDValidity != req.UIDValidity {
+			return FailedAt("select "+mailbox, &UIDValidityError{Mailbox: mailbox, Expected: req.UIDValidity, Actual: sel.UIDValidity})
 		}
 		set := imap.UIDSetNum(imap.UID(uid))
 		if req.Seen != nil {

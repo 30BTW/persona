@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -352,7 +353,7 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 			res = &ListResult{Messages: []MailSummary{}, HeadersOnly: found.headersOnly, UIDValidity: sel.UIDValidity, UIDNext: uint32(sel.UIDNext)}
 			switch {
 			case len(uids) > limit:
-				uids = uids[len(uids)-limit:]
+				uids = slices.Clone(uids[len(uids)-limit:])
 				res.HasMore, res.NextBeforeUID = true, uint32(uids[0])
 			case found.scannedTo > 0:
 				// A local search ran out of its page's Budget: carry on below the last message it looked at.
