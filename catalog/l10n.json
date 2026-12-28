@@ -3089,6 +3089,26 @@
       ]
     }
   },
+  "direction-workspace": {
+    "en": {
+      "name": "Direction workspace",
+      "description": "Keep a brief, decisions and selected files for each direction. Review suggestions and choose what to share.",
+      "tags": [
+        "Planning",
+        "Decisions",
+        "Handoffs"
+      ]
+    },
+    "ja": {
+      "name": "方針ワークスペース",
+      "description": "方針ごとに概要、決定事項、選んだファイルを整理します。提案を確認し、共有する内容を選べます。",
+      "tags": [
+        "計画",
+        "決定事項",
+        "引き継ぎ"
+      ]
+    }
+  },
   "model-vitals": {
     "en": {
       "name": "Model Vitals",

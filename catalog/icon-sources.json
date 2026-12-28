@@ -33,6 +33,14 @@
       "license_file": "assets/LICENSE",
       "attribution": "Original geometric artwork drawn for Knowledge Base Read-Only."
     },
+    "direction-workspace-original": {
+      "repository": "https://github.com/nwverse/persona",
+      "revision": "main",
+      "license": "MIT",
+      "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/LICENSE",
+      "license_file": "assets/LICENSE",
+      "attribution": "Original folder and compass artwork drawn for Direction workspace."
+    },
     "model-vitals-original": {
       "repository": "https://github.com/nwverse/persona",
       "revision": "main",
@@ -1916,6 +1924,19 @@
       "height": 256,
       "trademark_owner": "None",
       "usage": "Original branching merge-radar icon for Graft Conflict Radar."
+    },
+    "direction-workspace": {
+      "path": "assets/icon.png",
+      "source_id": "direction-workspace-original",
+      "source_url": "https://github.com/nwverse/persona/blob/main/extensions/direction-workspace/assets/icon-source.svg",
+      "source_sha256": "caf81eff76ebd619486aa9806877a1f9b8099aff63ef6b3067b7cefe1d3788a7",
+      "transformation": "Rasterized the original vector at 512 by 512 pixels.",
+      "sha256": "c75aaa0fb2f445d42b876121fbcdd6a2b0798c97c71cf29ac2f00b139b54be6f",
+      "format": "png",
+      "width": 512,
+      "height": 512,
+      "trademark_owner": "None",
+      "usage": "Original compass on a folder for Direction workspace."
     },
     "model-vitals": {
       "path": "assets/icon.png",
