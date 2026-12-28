@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 )
 
 func ensureReviewerIdentity(w http.ResponseWriter, r *http.Request, store Store) (*db.ReviewReviewerIdentity, error) {
@@ -27,7 +27,7 @@ func ensureReviewerIdentity(w http.ResponseWriter, r *http.Request, store Store)
 	if err != nil {
 		return nil, err
 	}
-	secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	secure := r.TLS != nil || httpauth.ForwardedHTTPS(r)
 	http.SetCookie(w, &http.Cookie{
 		Name:     CookieName,
 		Value:    rawCookie,
