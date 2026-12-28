@@ -175,7 +175,11 @@ struct PhoneBarCatalog: Equatable {
         let source = MorePage.cards(model: model)
         let enabled = nav.effectiveSidebarEnabled(features: model.hubFeatures)
         let omitted = nav.snapshot.sidebarOmitted
-        let cards = MorePage.visibleCards(main: source.main, away: source.away, omitting: omitted, enabling: enabled)
+        let cards = MorePage.visibleCards(
+            main: source.main, away: source.away, omitting: omitted, enabling: enabled,
+            healthExtensionBacked: SidebarNavigationCatalog.hasHealthExtensionHomeSlot(in: ExtensionSlots.shared.pages),
+            arrangement: nav.confirmedArrangement
+        )
         var pages: [Card] = []
         if SidebarNavigationCatalog.showsEntry("agents", omitting: omitted, enabling: enabled) {
             pages.append(Card(id: "agents", title: String(localized: "Agent"), symbol: Theme.Icon.terminal,
@@ -197,10 +201,22 @@ struct PhoneBarCatalog: Equatable {
         main = pages
         away = cards.away
         scope = model.phoneChats.scope
-        let saved = model.phoneChats.bar ?? nav.tabs.pages.map(\.rawValue)
         var available = Set((pages + cards.away).map(\.id))
         available.remove("new-space")
         if !showsMessages { available.remove("messages") }
+        // Saved Health pins may use either legacy `health` or extension `p:health/home`; show whichever card exists.
+        let rawSaved = model.phoneChats.bar ?? nav.tabs.pages.map(\.rawValue)
+        let saved = rawSaved.map { id -> String in
+            if id == SidebarNavigationCatalog.healthExtensionHome.rawValue,
+               available.contains(SidebarNavigationCatalog.health.rawValue) {
+                return SidebarNavigationCatalog.health.rawValue
+            }
+            if id == SidebarNavigationCatalog.health.rawValue,
+               available.contains(SidebarNavigationCatalog.healthExtensionHome.rawValue) {
+                return SidebarNavigationCatalog.healthExtensionHome.rawValue
+            }
+            return id
+        }
         initial = PhoneBarOrder(saved, available: available, messages: showsMessages)
         assistant = Card(id: "assistant", title: String(localized: "Chats"), symbol: Theme.Icon.conversation,
                          color: .primary, count: model.badges.assistant ?? 0, needs: true, target: .shell(.assistant))

@@ -99,7 +99,9 @@ struct MorePage: View {
             main: pages,
             away: catalog.away,
             omitting: nav.snapshot.sidebarOmitted,
-            enabling: nav.effectiveSidebarEnabled(features: model.hubFeatures)
+            enabling: nav.effectiveSidebarEnabled(features: model.hubFeatures),
+            healthExtensionBacked: SidebarNavigationCatalog.hasHealthExtensionHomeSlot(in: ExtensionSlots.shared.pages),
+            arrangement: nav.confirmedArrangement
         )
         #else
         let cards = (main: pages, away: catalog.away)
@@ -337,7 +339,7 @@ struct MorePage: View {
         )
         for page in SidebarNavigationCatalog.orderedCatalog(available, using: nav.confirmedArrangement) {
             guard let card = card(page, place: byID[page.id], model: model) else { continue }
-            if nav.confirmedArrangement.visibility(of: page.id) == .hidden { away.append(card) } else { main.append(card) }
+            if SidebarNavigationCatalog.visibility(of: page, in: nav.confirmedArrangement) == .hidden { away.append(card) } else { main.append(card) }
         }
         #endif
         return (main, away)
@@ -351,10 +353,17 @@ struct MorePage: View {
         main: [Card],
         away: [Card],
         omitting omitted: Set<NavigationPageID>,
-        enabling enabled: Set<NavigationPageID> = []
+        enabling enabled: Set<NavigationPageID> = [],
+        healthExtensionBacked: Bool = false,
+        arrangement: NavigationArrangement? = nil,
+        placementRule: HealthExtensionPlacementRule = .production
     ) -> (main: [Card], away: [Card]) {
         func included(_ card: Card) -> Bool {
-            SidebarNavigationCatalog.showsEntry(card.id, omitting: omitted, enabling: enabled)
+            SidebarNavigationCatalog.showsEntry(
+                card.id, omitting: omitted, enabling: enabled,
+                healthExtensionBacked: healthExtensionBacked, arrangement: arrangement,
+                placementRule: placementRule
+            )
         }
         return (main.filter(included), away.filter(included))
     }

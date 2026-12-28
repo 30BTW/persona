@@ -1508,7 +1508,7 @@ struct AssistantSidebar: View {
             if let onMachines {
                 Button { onMachines() } label: { Label(String(localized: "Resources"), systemImage: Theme.Icon.machines) }
             }
-            if let openHealth, hasHealth, showsEntry("health") {
+            if let openHealth, hasHealth, showsHealth() {
                 Button { openHealth() } label: { Label(String(localized: "Health"), systemImage: Theme.Icon.health) }
             }
             if let openStarred, StarredStore.shared.count != nil, showsEntry("starred") {
@@ -2260,7 +2260,7 @@ extension AssistantSidebar {
 
     #if os(iOS) && canImport(PersonaNavigationSchedules)
     @ViewBuilder private func shellSyncedPages(openInbox: @escaping () -> Void, onMachines: @escaping () -> Void) -> some View {
-        let extensionPlaces = onOpenExtension == nil ? [] : ExtensionSlots.shared.pages
+        let extensionPlaces = sidebarExtensionPlaces
         let extensionByID = Dictionary(extensionPlaces.map { (SidebarNavigationCatalog.extensionID(for: $0), $0) }, uniquingKeysWith: { first, _ in first })
         let available = SidebarNavigationCatalog.availablePages(
             hasMessages: openMessages != nil,
@@ -2389,6 +2389,14 @@ extension AssistantSidebar {
         #endif
     }
 
+    /// Extension places this sidebar exposes: all of them when it can open extension routes, otherwise only the
+    /// official Health home slot backing the merged Health row.
+    private var sidebarExtensionPlaces: [ExtensionUIPlace] {
+        if onOpenExtension != nil { return ExtensionSlots.shared.pages }
+        guard openHealth != nil, hasHealth else { return [] }
+        return ExtensionSlots.shared.pages.filter { HealthPlaceRouteResolver.isHealthExtensionHomeSlot($0) }
+    }
+
     /// Fixed rows and the compact drawer live outside the editable page catalog.
     private func showsEntry(_ key: String) -> Bool {
         #if os(iOS) && canImport(PersonaNavigationSchedules)
@@ -2396,8 +2404,24 @@ extension AssistantSidebar {
         return SidebarNavigationCatalog.showsEntry(
             key,
             omitting: nav.snapshot.sidebarOmitted,
-            enabling: nav.effectiveSidebarEnabled(features: model.hubFeatures)
+            enabling: nav.effectiveSidebarEnabled(features: model.hubFeatures),
+            healthExtensionBacked: SidebarNavigationCatalog.hasHealthExtensionHomeSlot(in: sidebarExtensionPlaces),
+            arrangement: nav.confirmedArrangement
         )
+        #else
+        true
+        #endif
+    }
+
+    /// Whether a fixed Health row is offered, honoring extension-backed defaults and explicit hidden placements.
+    private func showsHealth() -> Bool {
+        #if os(iOS) && canImport(PersonaNavigationSchedules)
+        guard showsEntry("health") else { return false }
+        let nav = SidebarNavigationController.shared
+        if SidebarNavigationCatalog.hasHealthExtensionHomeSlot(in: sidebarExtensionPlaces) {
+            return SidebarNavigationCatalog.healthExtensionVisibility(in: nav.confirmedArrangement) != .hidden
+        }
+        return nav.confirmedArrangement.visibility(of: SidebarNavigationCatalog.health) != .hidden
         #else
         true
         #endif
@@ -2415,7 +2439,7 @@ extension AssistantSidebar {
                 action(String(localized: "Scheduled Tasks"), Theme.Icon.schedule, run: openRoutines)
             }
             if showsEntry("kb") { action(String(localized: "Knowledge"), Theme.Icon.knowledge, run: openKnowledge) }
-            if let openHealth, hasHealth, showsEntry("health") { action(String(localized: "Health"), Theme.Icon.health, id: "sidebar-health", run: openHealth) }
+            if let openHealth, hasHealth, showsHealth() { action(String(localized: "Health"), Theme.Icon.health, id: "sidebar-health", run: openHealth) }
             extensionRows
         }
     }
