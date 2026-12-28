@@ -558,6 +558,21 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     expect(fetched(fetcher)).not.toContain("/api/v1/tasks");
   });
 
+  it("keeps waiting while the default manager is offline in the roster", async () => {
+    mainPending = true;
+    // The hub sends no task flags for a disconnected manager, so the entry says nothing about its contract yet.
+    setRoster({ default: "assistant", managers: [{ id: "assistant", name: "assistant", online: false }] });
+    const held = holdFetch(["/assistant", "/tasks"]);
+    online([]);
+    held["/assistant"][0]({ main: "main" });
+    await vi.advanceTimersByTimeAsync(4250);
+    expect(fetched(fetcher)).not.toContain("/api/v1/todos");
+    last().push({ type: "features_changed", features: ["tasks_contracts_v1"] });
+    await settle();
+    expect(fetched(fetcher)).toContain("/api/v1/tasks");
+    expect(fetched(fetcher)).not.toContain("/api/v1/todos");
+  });
+
   it("bounds the wait for an older hub and drops a deferred read at logout", async () => {
     mainPending = true;
     holdFetch(["/assistant"]);
