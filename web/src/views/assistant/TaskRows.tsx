@@ -193,7 +193,15 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
   else if (todo?.done_at && todo.supervision?.state === "cancelled") state = "cancelled";
   else if (reporting) state = "waiting";
   else if (!todo && card.plan_id && plans[card.plan_id]?.state === "dismissed") state = "cancelled";
+  // A task can hold a pipeline while its last lead still looks busy.
+  const pipeline = todo?.role_pipeline;
+  const pipelineState = pipeline?.effective_state ?? pipeline?.state;
+  const pipelineWaiting = pipelineState === "task_waiting" ||
+    (todo?.phase === "waiting" && (pipelineState === "running" || pipelineState === "rework" || pipelineState === "ready"));
   if (queued) state = "queued";
+  else if (pipelineWaiting && !todo?.done_at && (state === "working" || state === "not_started" || state === "waiting")) {
+    state = todo?.wait && todo.wait.kind !== "todo_handoff" ? "waiting" : "queued";
+  }
   const placementWait = !todo?.done_at ? taskPlacementWait(planned) : undefined;
   if (placementWait && state === "not_started") state = "waiting";
   const finished = state === "done" || state === "accepted";
@@ -226,7 +234,7 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
   // parked by its supervisor (#3804): the row says so, until when and why, ahead of what its agent last did
   const parked = todo?.wait != null || active || finished || state === "cancelled" ? undefined : parkedLine(todo);
   // the status column is the Agent's own state, drawn with the Agents' marks; the to-do's own state is its chip (#6492)
-  const agentKey = reporting ? "waiting" : agentRowKey({ live: !!liveWork, status: state, lead: task?.lead, todo: !!todo, starting });
+  const agentKey = reporting ? "waiting" : agentRowKey({ live: !!liveWork && !pipelineWaiting, status: state, lead: task?.lead, todo: !!todo, starting });
   const rowIsFinished = !!inFinished || finished;
   // a Finished row nobody has opened since it finished (#10922): Just finished's mark and word in the unread green, as the
   // To-dos page and the Agents list name it, whatever it ended as (its chip says that); once seen, the finished row's own
@@ -366,7 +374,11 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
   // The rail carries its own swap control, so it sits beside the row button rather than inside it.
   const pipelineRail = rolesOn && todo?.role_pipeline && (
     <div className="px-3 pb-2.5 pl-10">
-      <Suspense fallback={null}><RolePipelineMiniRail todo={todo} className="mt-0" /></Suspense>
+      <Suspense fallback={null}>
+        <RolePipelineMiniRail className="mt-0" todo={pipelineWaiting
+          ? { ...todo, role_pipeline: { ...todo.role_pipeline, effective_state: "task_waiting" } }
+          : todo} />
+      </Suspense>
     </div>
   );
   if (!waitInfo && !opens) return pipelineRail || storyLine ? (
