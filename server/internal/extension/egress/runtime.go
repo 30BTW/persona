@@ -197,7 +197,15 @@ func (p *Proxy) cancelIOLocked(ext string) {
 // even through an upstream CONNECT. A proxy must not resolve the hostname again.
 // Every address is checked before any is dialed; dialRace then tries only those.
 func (p *Proxy) runtimeDial(ctx context.Context, host, port string, configured bool) (net.Conn, error) {
-	ips, err := p.resolveAll(ctx, host)
+	upstream := p.Upstream
+	if upstream == nil {
+		upstream = fromEnvironment
+	}
+	up, err := upstream(&url.URL{Scheme: "https", Host: net.JoinHostPort(host, port)})
+	if err != nil {
+		return nil, err
+	}
+	ips, err := p.resolveForRoute(ctx, host, up)
 	if err != nil {
 		return nil, err
 	}
@@ -217,14 +225,6 @@ func (p *Proxy) runtimeDial(ctx context.Context, host, port string, configured b
 				return nil, errInternal
 			}
 		}
-	}
-	upstream := p.Upstream
-	if upstream == nil {
-		upstream = fromEnvironment
-	}
-	up, err := upstream(&url.URL{Scheme: "https", Host: net.JoinHostPort(host, port)})
-	if err != nil {
-		return nil, err
 	}
 	// The fetch transport handles both HTTP and HTTPS. Its address race uses the
 	// resolver's preference: a CONNECT hint can come from a TLS alert, and the
