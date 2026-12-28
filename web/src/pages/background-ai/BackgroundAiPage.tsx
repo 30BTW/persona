@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 
 // 能力注册表先放在前端，下一步收敛为服务端注册表与聚合接口。
 
 import { t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
-import { api, credentialOwner, errorText } from "../../lib/api";
+import { api, credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { modelSummary, switchModelPurpose, type ModelProvider, type ModelPurpose } from "../../lib/model-config";
 import { draftFor, modelPatch, providersFor, resetPatch, saveModelPurpose, supportsField } from "../../lib/model-config-execution";
 import { MANAGER_HEADER, useShownManager } from "../../lib/manager-choice";
@@ -296,6 +296,7 @@ type LoadState = {
 
 export function BackgroundAiPage() {
   const manager = useShownManager();
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const [state, setState] = useState<LoadState>({ loading: true, error: "", profileLoaded: false, purposes: new Map(), providers: [], profile: {} });
   const [switchBusy, setSwitchBusy] = useState<Set<string>>(new Set());
   const [switchErrors, setSwitchErrors] = useState<Record<string, string>>({});
@@ -320,7 +321,7 @@ export function BackgroundAiPage() {
     const ac = new AbortController();
     const epoch = ++contextEpochRef.current;
     const targetManager = manager;
-    const startOwner = credentialOwner();
+    const startOwner = owner;
     const headers = targetManager ? { [MANAGER_HEADER]: targetManager } : undefined;
     let alive = true;
     let assistantJson = true;
@@ -367,11 +368,11 @@ export function BackgroundAiPage() {
       }
     })();
     return () => { alive = false; ac.abort(); };
-  }, [manager]);
+  }, [manager, owner]);
 
   useEffect(() => {
     const ac = new AbortController();
-    const startOwner = credentialOwner();
+    const startOwner = owner;
     let alive = true;
     if (!manager) {
       setModules(null);
@@ -390,7 +391,7 @@ export function BackgroundAiPage() {
       })
       .finally(() => { if (alive && !ac.signal.aborted && credentialOwner() === startOwner) setModulesLoading(false); });
     return () => { alive = false; ac.abort(); };
-  }, [manager]);
+  }, [manager, owner]);
 
   const totalCalls7d = useMemo(() => {
     const seen = new Set<string>();
