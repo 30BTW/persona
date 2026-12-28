@@ -216,9 +216,24 @@ func (c *client) load() {
 	}
 }
 
+func (c *client) log(format string, args ...any) {
+	if c.logf != nil {
+		c.logf(format, args...)
+	}
+}
+
 // save writes usage.json (0600, replaced whole); a failure is logged and the counts stay in memory.
 func (c *client) save() {
 	if c.file == "" || !c.current() {
+		return
+	}
+	saveMu := &c.saveMu
+	if c.owner != nil {
+		saveMu = &c.owner.usageSaveMu
+	}
+	saveMu.Lock()
+	defer saveMu.Unlock()
+	if !c.current() {
 		return
 	}
 	c.mu.Lock()
@@ -227,20 +242,13 @@ func (c *client) save() {
 	if err != nil || len(b) > usageFileMax {
 		return
 	}
-	if !c.current() {
-		return
-	}
 	dir := filepath.Dir(c.file)
 	if err := ensureSafeDataDir(dir, true); err != nil {
-		if c.logf != nil {
-			c.logf("amap: usage directory unsafe: %v", err)
-		}
+		c.log("amap: usage directory unsafe: %v", err)
 		return
 	}
-	c.saveMu.Lock()
-	defer c.saveMu.Unlock()
 	if err := pluginkit.WriteFileAtomic(c.file, b, 0o600); err != nil {
-		c.logf("amap: usage not saved: %v", err)
+		c.log("amap: usage not saved: %v", err)
 	}
 }
 
@@ -475,18 +483,18 @@ func (c *client) fetch(ctx context.Context, g group, path string, q url.Values, 
 		case kindDaily:
 			until := nextMidnight(c.now())
 			c.block(g, until, e.info)
-			c.logf("amap: %s allowance used up (%s), paused until %s", g, e.code, until.Format(time.RFC3339))
+			c.log("amap: %s allowance used up (%s), paused until %s", g, e.code, until.Format(time.RFC3339))
 			return nil, c.quotaError(g, until, e.info)
 		case kindPlan:
 			until := nextMonth(c.now())
 			c.block(g, until, e.info)
-			c.logf("amap: %s plan used up (%s), paused until %s", g, e.code, until.Format(time.RFC3339))
+			c.log("amap: %s plan used up (%s), paused until %s", g, e.code, until.Format(time.RFC3339))
 			return nil, c.quotaError(g, until, e.info)
 		case kindKey:
 			c.mu.Lock()
 			c.keyErr = e
 			c.mu.Unlock()
-			c.logf("amap: the key was refused (%s)", e.code)
+			c.log("amap: the key was refused (%s)", e.code)
 		}
 		return nil, e
 	}
