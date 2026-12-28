@@ -78,8 +78,8 @@ func TestCompactLockedDefersActiveTurnWithoutTyping(t *testing.T) {
 }
 
 func TestClassifyCompactFailure(t *testing.T) {
-	if classifyCompactFailure(errCompactTurnActive) != compactFailureHoldTurn ||
-		classifyCompactFailure(errors.New("no compaction record within 10m0s")) != compactFailureOther {
+	if classifyCompactFailure(errCompactTurnActive) != compactliveness.ClassHoldTurn ||
+		classifyCompactFailure(errors.New("no compaction record within 10m0s")) != compactliveness.ClassOther {
 		t.Fatal("only a turn collision should defer delivery")
 	}
 }
@@ -105,7 +105,7 @@ func TestCodexComposerReadyConfirmedExitKeepsQuitClass(t *testing.T) {
 		n.mu.Lock()
 		delete(n.agents, "s1")
 		n.mu.Unlock()
-		if err := <-done; !errors.As(err, new(*compactConfirmedQuitError)) || classifyCompactFailure(err) != compactFailureQuit {
+		if err := <-done; !errors.As(err, new(*compactConfirmedQuitError)) || classifyCompactFailure(err) != compactliveness.ClassQuit {
 			t.Fatalf("expected a confirmed quit, got %T: %v", err, err)
 		}
 	})

@@ -216,23 +216,23 @@ func TestListenerCacheListsOnSweepsAndNewProcesses(t *testing.T) {
 	s := time.Second
 	step("first sweep", 0, false, 1, 5173)
 	step("kick while the processes are new", 4*s, true, 2, 5173)
-	step("kick, nothing new for portQuiet, the listing portSweep old", portQuiet, true, 3, 5173)
-	step("kick, nothing new", portQuiet+4*s, true, 3, 5173)
-	step("sweep", portQuiet+5*s, false, 4, 5173)
-	step("kick after the sweep", portQuiet+9*s, true, 4, 5173)
+	step("kick, nothing new for portQuiet, the listing portSweep old", portscan.PortQuiet, true, 3, 5173)
+	step("kick, nothing new", portscan.PortQuiet+4*s, true, 3, 5173)
+	step("sweep", portscan.PortQuiet+5*s, false, 4, 5173)
+	step("kick after the sweep", portscan.PortQuiet+9*s, true, 4, 5173)
 
 	// A dev server starts: listed on the kicks after it appears, also once it listens a few seconds later.
 	procs[12] = portscan.NewProc(10, "ttys001", "next-server")
 	step("kick, a new process", 50*s, true, 5, 5173)
 	open = append(open, portscan.NewListener(12, 3000, "127.0.0.1", "next-server"))
 	step("kick, the new process listens", 54*s, true, 6, 3000, 5173)
-	step("kick, quiet again", 50*s+portQuiet, true, 7, 3000, 5173) // the listing is 26 s old
+	step("kick, quiet again", 50*s+portscan.PortQuiet, true, 7, 3000, 5173) // the listing is 26 s old
 	step("kick, quiet, the listing new", 84*s, true, 7, 3000, 5173)
 
 	// An old process opens a port: the kicks reuse the listing until it is portSweep old.
 	open = append(open, portscan.NewListener(10, 8080, "0.0.0.0", "zsh"))
 	step("kick, an old process listens", 88*s, true, 7, 3000, 5173)
-	step("kick, the listing portSweep old", 80*s+portSweep, true, 8, 3000, 5173, 8080)
+	step("kick, the listing portSweep old", 80*s+portscan.PortSweep, true, 8, 3000, 5173, 8080)
 
 	// A process that exits takes its listeners out of the reused listing without a new one.
 	delete(procs, 12)
@@ -259,7 +259,7 @@ func TestListenerCacheListsEveryPortSweepUnderKicks(t *testing.T) {
 	var c listenerCache
 	t0 := time.Unix(1_800_000_000, 0)
 	end := 10 * time.Minute
-	for now := time.Duration(0); now <= end; now += portKickGap {
+	for now := time.Duration(0); now <= end; now += portscan.PortKickGap {
 		if _, err := c.listeners([]int{10}, procs, now > 0, t0.Add(now), func([]int) ([]portscan.Listener, error) {
 			at = append(at, now)
 			return nil, nil
@@ -268,11 +268,11 @@ func TestListenerCacheListsEveryPortSweepUnderKicks(t *testing.T) {
 		}
 	}
 	for i, next := range append(at[1:], end) {
-		if gap := next - at[i]; gap >= portSweep+portKickGap {
+		if gap := next - at[i]; gap >= portscan.PortSweep+portscan.PortKickGap {
 			t.Fatalf("a listing at %v, the next at %v: %v apart", at[i], next, gap)
 		}
 	}
-	if kicks := int(end/portKickGap) + 1; len(at) > kicks/3 {
+	if kicks := int(end/portscan.PortKickGap) + 1; len(at) > kicks/3 {
 		t.Fatalf("listed %d times in %d kicked scans", len(at), kicks)
 	}
 }

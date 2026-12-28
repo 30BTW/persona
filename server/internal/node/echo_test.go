@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/echomatch"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -468,7 +469,7 @@ func TestEchoAcrossSendPagesAndRestart(t *testing.T) {
 	}
 	waitFor(t, "the hub to hear of it", func() bool { return len(hub.got()) >= 2 })
 	got := hub.got()
-	if got[0].Line != "" || got[0].AfterSeq != 1 || got[0].Text != "把发送流程梳理一遍" || got[1].Line != echoLineKey(mine) {
+	if got[0].Line != "" || got[0].AfterSeq != 1 || got[0].Text != "把发送流程梳理一遍" || got[1].Line != echomatch.LineKey(mine) {
 		t.Fatalf("hub heard %+v", got)
 	}
 

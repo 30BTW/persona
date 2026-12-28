@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/portscan"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -82,13 +83,13 @@ func TestScanPortsKickedReusesTheListingOnMac(t *testing.T) {
 		t.Fatalf("the sweep did not find port %d: %+v\n%s", port, n.portsOf("w1:p1"), logs.String())
 	}
 	path := os.Getenv("PATH")
-	n.ports.lsof.fresh = n.ports.lsof.fresh.Add(-portQuiet) // nothing new for portQuiet
-	t.Setenv("PATH", t.TempDir())                           // no lsof: a scan that runs it fails and logs
+	n.ports.lsof.fresh = n.ports.lsof.fresh.Add(-portscan.PortQuiet) // nothing new for portQuiet
+	t.Setenv("PATH", t.TempDir())                                    // no lsof: a scan that runs it fails and logs
 	n.scanPorts(ctx, true)
 	if logs.Len() != 0 || !found() {
 		t.Fatalf("the kicked scan ran lsof or lost the port:\n%s%+v", logs.String(), n.portsOf("w1:p1"))
 	}
-	n.ports.lsof.listed = n.ports.lsof.listed.Add(-portSweep) // the listing is portSweep old
+	n.ports.lsof.listed = n.ports.lsof.listed.Add(-portscan.PortSweep) // the listing is portSweep old
 	n.scanPorts(ctx, true)
 	if !strings.Contains(logs.String(), "lsof") {
 		t.Fatalf("the kicked scan with an old listing did not run lsof:\n%s", logs.String())
@@ -100,7 +101,7 @@ func TestScanPortsKickedReusesTheListingOnMac(t *testing.T) {
 	if !found() {
 		t.Fatalf("the sweep after recovering did not find port %d:\n%s", port, logs.String())
 	}
-	n.ports.lsof.fresh = n.ports.lsof.fresh.Add(-portQuiet)
+	n.ports.lsof.fresh = n.ports.lsof.fresh.Add(-portscan.PortQuiet)
 	logs.Reset()
 	t.Setenv("PATH", t.TempDir())
 	n.recheckPorts()
