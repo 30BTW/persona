@@ -46,6 +46,23 @@ class LfDecoder {
     }
     return lines
   }
+
+  end() {
+    this.buffer += this.decoder.decode()
+    const lines = []
+    let index
+    while ((index = this.buffer.indexOf('\n')) >= 0) {
+      let line = this.buffer.slice(0, index)
+      this.buffer = this.buffer.slice(index + 1)
+      if (line.endsWith('\r')) line = line.slice(0, -1)
+      if (line.length > 0) lines.push(line)
+    }
+    let tail = this.buffer
+    this.buffer = ''
+    if (tail.endsWith('\r')) tail = tail.slice(0, -1)
+    if (tail.length > 0) lines.push(tail)
+    return lines
+  }
 }
 
 function isPlainObject(value) {
@@ -469,15 +486,16 @@ export default function personaBridge(pi, options = {}) {
         }) + '\n'
         socket.write(frame)
       })
-      socket.on('data', (chunk) => {
-        for (const line of decoder.push(chunk)) {
-          let message
-          try {
-            message = JSON.parse(line)
-          } catch {
-            continue
-          }
-          if (!message || message.id !== id) continue
+      const handleLine = (line) => {
+        if (settled) return
+        let message
+        try {
+          message = JSON.parse(line)
+        } catch {
+          return
+        }
+        if (!message || typeof message !== 'object') return
+        if (message.id === id) {
           if (message.ok) {
             finish(null, message.result)
           } else {
@@ -485,6 +503,33 @@ export default function personaBridge(pi, options = {}) {
             error.code = message.error?.code ?? 'bridge_error'
             finish(error)
           }
+          return
+        }
+        if (message.id === null && message.ok === false) {
+          const error = new Error(message.error?.message ?? 'bridge request failed')
+          error.code = message.error?.code ?? 'bridge_error'
+          finish(error)
+        }
+      }
+
+      socket.on('data', (chunk) => {
+        for (const line of decoder.push(chunk)) {
+          handleLine(line)
+        }
+      })
+      socket.on('end', () => {
+        for (const line of decoder.end()) {
+          handleLine(line)
+        }
+      })
+      socket.on('close', () => {
+        for (const line of decoder.end()) {
+          handleLine(line)
+        }
+        if (!settled) {
+          const error = new Error('bridge IPC connection closed before response')
+          error.code = 'bridge_closed'
+          finish(error)
         }
       })
       socket.on('error', (err) => finish(err))
