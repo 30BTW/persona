@@ -120,6 +120,10 @@
   For a capped effort page, generate more projects than bars and compare the
   result to the original tasks. A grouped project must never become a false zero.
 
+- A budget ratio of 1 can still leave one token unspent (#45414). Subtract
+  whole counts before rounding and test both sides of local Monday midnight.
+  A model limit and the global limit can cover the same usage.
+
 - Checking alerts can rewrite the budget file even when nobody edits a limit (#42279).
   Reject unknown fields and duplicate model and span pairs before selecting reminders.
   Verify the original bytes survive a failed check and a corrected file works on the next read.

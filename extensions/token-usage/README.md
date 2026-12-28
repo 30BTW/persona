@@ -55,7 +55,15 @@ be incomplete. An empty ranking cannot establish that there was no usage.
 Check that the installed `token-usage` command advertises the requested range in `tools/list`
 and reads the extension's data directory. The rolling `30d` window can rank a different model first.
 
-Omit `model` to target the global budget. For a single model, pass its name in `model`.
+For “How much is left in my token budget and when does it reset?”, call `budget_status`
+with `{}`. Read `remaining` and `over_by` as token counts for each budget separately.
+Both are zero at the limit. The existing `ratio` can round to 1 even with a token left.
+The next period starts on `resets_on` in the reported `time_zone`, tomorrow for daily
+budgets and next Monday for weekly budgets. Missing balances mean the command is older
+or the underlying numbers are invalid. Recorded usage can lag behind activity, and these
+limits do not measure remaining provider credit.
+
+For budget changes, omit `model` to target the global budget. For a single model, pass its name in `model`.
 Unknown fields and null arguments return a tool error before any budget changes.
 Omit `group_by` for all summary groups. The ranking size `n` defaults to 8 and accepts 1 through 50.
 

@@ -56,7 +56,7 @@ func Tools() []Tool {
 				"n":     map[string]any{"type": "integer", "minimum": 1, "maximum": 50, "description": "Maximum entries to return (default 8)"},
 			}, "range", "dim")},
 		changeTool(),
-		{Name: "budget_status", Read: true, About: "每个预算目前用了多少、占上限的比例。",
+		{Name: "budget_status", Read: true, About: "Report each local token budget, recorded usage, tokens remaining or over the limit, and its next reset date in the reporting time zone. These are user-defined budgets, not provider quotas.",
 			Schema: object(map[string]any{})},
 		{Name: "budget_set", About: "设置一个预算：某个模型或全部模型的每日或每周上限。已有同一范围和周期的预算会被替换。",
 			Schema: object(map[string]any{

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -138,11 +139,20 @@ func (f *File) List() ([]Budget, error) {
 	return append([]Budget{}, st.Budgets...), nil
 }
 
+// Balance distinguishes exactly reaching a limit from exceeding it.
+// Omit both counts for invalid limits or unreliable sums.
+type Balance struct {
+	Remaining int64 `json:"remaining"`
+	OverBy    int64 `json:"over_by"`
+}
+
 // Status is one budget against the usage so far.
 type Status struct {
-	Budget Budget  `json:"budget"`
-	Used   int64   `json:"used"`
-	Ratio  float64 `json:"ratio"`
+	Budget   Budget  `json:"budget"`
+	Used     int64   `json:"used"`
+	Ratio    float64 `json:"ratio"`
+	ResetsOn string  `json:"resets_on"`
+	*Balance
 }
 
 // Statuses compares every budget with the usage in st. today is the current time; loc decides the day and the week
@@ -154,12 +164,7 @@ func (f *File) Statuses(st *store.State, today time.Time, loc *time.Location) ([
 	}
 	out := make([]Status, len(budgets))
 	for i, b := range budgets {
-		used := usedOf(st, b, today, loc)
-		ratio := 0.0
-		if b.Limit > 0 {
-			ratio = float64(used) / float64(b.Limit)
-		}
-		out[i] = Status{Budget: b, Used: used, Ratio: ratio}
+		out[i] = b.status(st, today, loc)
 	}
 	return out, nil
 }
@@ -208,20 +213,19 @@ func (s *State) takeAlerts(st *store.State, now time.Time, loc *time.Location, e
 		if b.Limit <= 0 {
 			continue
 		}
-		used := usedOf(st, b, now, loc)
-		ratio := float64(used) / float64(b.Limit)
+		status := b.status(st, now, loc)
 		for _, at := range []struct {
 			ratio   float64
 			reached bool
 		}{{LimitAt, true}, {WarnAt, false}} {
-			if ratio < at.ratio {
+			if status.Ratio < at.ratio {
 				continue
 			}
 			key := fmt.Sprintf("budget:%s:%.0f", b.ID(), at.ratio*100)
 			if sent[key] {
 				break
 			}
-			fresh = append(fresh, Notice{Key: key, Title: budgetTitle(b, at.reached, en), Body: budgetBody(b, used, en)})
+			fresh = append(fresh, Notice{Key: key, Title: budgetTitle(b, at.reached, en), Body: budgetBody(b, status.Used, en)})
 			break // the higher threshold wins; the lower one stays unsent and can still fire on a later, smaller day
 		}
 	}
@@ -315,30 +319,40 @@ func spikes(st *store.State, now time.Time, loc *time.Location, sent map[string]
 	return out
 }
 
-// usedOf sums the tokens a budget counts: one model or every model, for today or for the week so far.
-func usedOf(st *store.State, b Budget, now time.Time, loc *time.Location) int64 {
-	today := now.In(loc).Format("2006-01-02")
-	from := today
+// Derive the counting window and the next reset from the same local date.
+// Work with calendar labels in UTC so clock changes cannot move a boundary.
+func (b Budget) status(st *store.State, now time.Time, loc *time.Location) Status {
+	y, m, day := now.In(loc).Date()
+	date := time.Date(y, m, day, 0, 0, 0, 0, time.UTC)
+	start, days := date, 1
 	if b.Span == Weekly {
-		d := now.In(loc)
-		wd := int(d.Weekday())
-		if wd == 0 {
-			wd = 7
-		}
-		from = d.AddDate(0, 0, -(wd - 1)).Format("2006-01-02")
+		sinceMonday := (int(date.Weekday()) + 6) % 7
+		start, days = date.AddDate(0, 0, -sinceMonday), 7
 	}
-	var sum int64
+	from, today := start.Format(time.DateOnly), date.Format(time.DateOnly)
+	s := Status{Budget: b, ResetsOn: start.AddDate(0, 0, days).Format(time.DateOnly)}
+	valid := b.Limit > 0
 	for _, d := range st.Days {
 		if d.Date < from || d.Date > today {
 			continue
 		}
 		for _, bk := range d.Buckets {
-			if b.Model == "" || b.Model == bk.Model {
-				sum += bk.Total()
+			if b.Model != "" && b.Model != bk.Model {
+				continue
+			}
+			for _, n := range [...]int64{bk.Input, bk.CacheWrite, bk.CacheRead, bk.Output} {
+				valid = valid && n >= 0 && n <= math.MaxInt64-s.Used
+				s.Used += n
 			}
 		}
 	}
-	return sum
+	if b.Limit > 0 {
+		s.Ratio = float64(s.Used) / float64(b.Limit)
+	}
+	if valid {
+		s.Balance = &Balance{Remaining: max(0, b.Limit-s.Used), OverBy: max(0, s.Used-b.Limit)}
+	}
+	return s
 }
 
 func isEnglish(locale string) bool {

@@ -58,9 +58,19 @@ usage cannot identify changes. Never compare two overlapping rolling summaries a
 
 ## Budgets
 
-The usage tools and `budget_status` are read-only. Use `budget_status` with `{}` for limits,
-usage and remaining budget. The following two tools change budgets. Include `model` for a
-specific model. Omitting it selects the global budget.
+For “How many tokens do I have left and when does my budget reset?”, call the read-only
+`budget_status` with `{}`. Report each requested model or global limit separately. They
+can overlap. An empty list means no budgets are set.
+
+- Give the recorded usage and `remaining` tokens. If `over_by` is positive, say by how
+  much the limit was exceeded. Two zeros mean the limit was reached exactly.
+- Give the next reset date from `resets_on` in `time_zone`. If a value is missing, say
+  it is unavailable. Never infer a balance from a rounded percentage.
+- These are personal budgets based on recorded usage. Records may be incomplete.
+  Do not present the balance as a provider quota or a guarantee of future access.
+
+The following two tools change budgets. Include `model` for a specific model.
+Omitting it selects the global budget.
 
 - `budget_set` accepts a daily or weekly token limit, for example `{"span":"day","limit":1000000}`.
   Use `week` for a weekly limit.

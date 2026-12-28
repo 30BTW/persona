@@ -169,7 +169,7 @@ func (s *server) status() (any, error) {
 		out, err = s.bf.Statuses(st, s.now(), s.loc)
 		return err
 	})
-	return map[string]any{"budgets": out}, err
+	return map[string]any{"budgets": out, "time_zone": s.loc.String()}, err
 }
 
 // set answers budget_set.
