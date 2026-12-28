@@ -49,12 +49,20 @@ type cindyBridge struct {
 	http *http.Client
 
 	mu       sync.Mutex
-	cindyOf  map[string]string     // Persona session_id -> Cindy session id
-	rowByID  map[string]cindyDBRow // Cindy session id -> latest row
-	asks     map[string]*cindyAsk  // prompt key -> active phone interaction
-	pushed   string                // last marshalled sessions list
-	launches string                // last marshalled launchers list
-	watched  map[string]bool       // Persona session_ids being watched
+	cindyOf  map[string]string              // Persona session_id -> Cindy session id
+	rowByID  map[string]cindyDBRow          // Cindy session id -> latest row
+	started  map[string]cindyStartedSession // Persona session_id -> started/resumed session not yet listed by Cindy
+	asks     map[string]*cindyAsk           // prompt key -> active phone interaction
+	pushed   string                         // last marshalled sessions list
+	launches string                         // last marshalled launchers list
+	watched  map[string]bool                // Persona session_ids being watched
+}
+
+type cindyStartedSession struct {
+	sid     string
+	cindyID string
+	row     cindyDBRow
+	working bool
 }
 
 type cindyAsk struct {
@@ -95,8 +103,29 @@ func newCindyBridge(ep *cindyEndpoint, conn io.ReadWriteCloser, logf func(string
 		http:    &http.Client{Timeout: 10 * time.Second},
 		cindyOf: map[string]string{},
 		rowByID: map[string]cindyDBRow{},
+		started: map[string]cindyStartedSession{},
 		asks:    map[string]*cindyAsk{},
 		watched: map[string]bool{},
+	}
+}
+
+func (b *cindyBridge) recordStartedLocked(sid, cindyID string, row cindyDBRow, working bool) {
+	if b.cindyOf == nil {
+		b.cindyOf = map[string]string{}
+	}
+	if b.rowByID == nil {
+		b.rowByID = map[string]cindyDBRow{}
+	}
+	if b.started == nil {
+		b.started = map[string]cindyStartedSession{}
+	}
+	b.cindyOf[sid] = cindyID
+	b.rowByID[cindyID] = row
+	b.started[sid] = cindyStartedSession{
+		sid:     sid,
+		cindyID: cindyID,
+		row:     row,
+		working: working,
 	}
 }
 
@@ -383,6 +412,38 @@ func (b *cindyBridge) refresh(ctx context.Context) error {
 		}
 	}
 	b.mu.Lock()
+	if len(b.started) > 0 {
+		pendingIDs := make([]string, 0, len(b.started))
+		for sid := range b.started {
+			pendingIDs = append(pendingIDs, sid)
+		}
+		slices.Sort(pendingIDs)
+		for _, sid := range pendingIDs {
+			st := b.started[sid]
+			if _, listedBySID := cindyOf[sid]; listedBySID {
+				delete(b.started, sid)
+				continue
+			}
+			if _, listedByCindy := rowByID[st.cindyID]; listedByCindy {
+				delete(b.started, sid)
+				continue
+			}
+			cindyOf[sid] = st.cindyID
+			rowByID[st.cindyID] = st.row
+			blocked := false
+			for _, a := range b.asks {
+				if a.cindyID == st.cindyID {
+					blocked = true
+					break
+				}
+			}
+			mapped, _ := mapCindySessionRow(st.row, running[st.cindyID] || st.working, blocked, aliases)
+			if mapped != nil {
+				mapped["session_id"] = sid
+				out = append(out, mapped)
+			}
+		}
+	}
 	b.cindyOf = cindyOf
 	b.rowByID = rowByID
 	b.mu.Unlock()
@@ -460,5 +521,13 @@ func (b *cindyBridge) checkIdle(ctx context.Context) bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return len(b.asks) == 0
+	if len(b.asks) > 0 {
+		return false
+	}
+	for _, st := range b.started {
+		if st.working && !seen[st.cindyID] {
+			return false
+		}
+	}
+	return true
 }

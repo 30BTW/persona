@@ -81,6 +81,12 @@ func (b *cindyBridge) request(ctx context.Context, method string, params json.Ra
 			OK bool `json:"ok"`
 		}
 		if b.postJSON(ctx, "/api/input/steer", agentjson.Object{"sessionId": cindyID, "item": agentjson.Object{"text": p.Text}}, &steerRes) == nil && steerRes.OK {
+			b.mu.Lock()
+			if st, ok := b.started[p.SessionID]; ok {
+				st.working = true
+				b.started[p.SessionID] = st
+			}
+			b.mu.Unlock()
 			return ok, nil
 		}
 		err := b.postJSON(ctx, "/api/input/enqueue", agentjson.Object{
@@ -94,11 +100,23 @@ func (b *cindyBridge) request(ctx context.Context, method string, params json.Ra
 		if err != nil {
 			return nil, err
 		}
+		b.mu.Lock()
+		if st, ok := b.started[p.SessionID]; ok {
+			st.working = true
+			b.started[p.SessionID] = st
+		}
+		b.mu.Unlock()
 		return ok, nil
 	case "session.interrupt":
 		if err := b.postJSON(ctx, "/api/input/stop", agentjson.Object{"sessionId": cindyID}, nil); err != nil {
 			return nil, err
 		}
+		b.mu.Lock()
+		if st, ok := b.started[p.SessionID]; ok {
+			st.working = false
+			b.started[p.SessionID] = st
+		}
+		b.mu.Unlock()
 		return ok, nil
 	case "session.close":
 		if err := b.postJSON(ctx, "/api/sessions/update", agentjson.Object{
@@ -107,6 +125,11 @@ func (b *cindyBridge) request(ctx context.Context, method string, params json.Ra
 		}, nil); err != nil {
 			return nil, err
 		}
+		b.mu.Lock()
+		delete(b.started, p.SessionID)
+		delete(b.cindyOf, p.SessionID)
+		delete(b.rowByID, cindyID)
+		b.mu.Unlock()
 		return ok, nil
 	case "session.modes":
 		patch := agentjson.Object{}
@@ -125,6 +148,19 @@ func (b *cindyBridge) request(ctx context.Context, method string, params json.Ra
 			if err := b.postJSON(ctx, "/api/sessions/update", agentjson.Object{"sessionId": cindyID, "patch": patch}, nil); err != nil {
 				return nil, err
 			}
+			b.mu.Lock()
+			if st, ok := b.started[p.SessionID]; ok {
+				if cm, ok := patch["permissionMode"].(string); ok {
+					st.row.PermissionMode = cm
+					st.row.PlanModeEnabled = p.PermissionMode == "plan"
+				}
+				if p.Effort != "" {
+					st.row.Effort = p.Effort
+				}
+				b.started[p.SessionID] = st
+				b.rowByID[cindyID] = st.row
+			}
+			b.mu.Unlock()
 		}
 		return ok, nil
 	default:
@@ -210,17 +246,16 @@ func (b *cindyBridge) startSession(ctx context.Context, cwd, prompt, launcher, m
 		if backendRoot && !cindyRootMatches(row, cwd, workspaceID) {
 			return nil, errors.New("Cindy could not verify the task directory on resume")
 		}
+		startedRow := row
+		startedRow.ID = cindyID
+		if strings.TrimSpace(startedRow.AgentKind) == "" {
+			startedRow.AgentKind = agentKind
+		}
+		if cindySessionCWD(startedRow) == "" && dir != "" {
+			startedRow.WorkingDir = dir
+		}
 		b.mu.Lock()
-		if b.cindyOf == nil {
-			b.cindyOf = map[string]string{}
-		}
-		b.cindyOf[resume] = cindyID
-		if strings.TrimSpace(row.ID) != "" {
-			if b.rowByID == nil {
-				b.rowByID = map[string]cindyDBRow{}
-			}
-			b.rowByID[cindyID] = row
-		}
+		b.recordStartedLocked(resume, cindyID, startedRow, false)
 		b.mu.Unlock()
 		if hasPrompt {
 			if err := b.postJSON(ctx, "/api/input/enqueue", agentjson.Object{
@@ -233,6 +268,12 @@ func (b *cindyBridge) startSession(ctx context.Context, cwd, prompt, launcher, m
 			}, nil); err != nil {
 				return nil, err
 			}
+			b.mu.Lock()
+			if st, ok := b.started[resume]; ok {
+				st.working = true
+				b.started[resume] = st
+			}
+			b.mu.Unlock()
 		}
 		agent := cindyAgentName(cmp.Or(strings.TrimSpace(row.AgentKind), agentKind))
 		resolvedCWD := cmp.Or(cindySessionCWD(row), dir)
@@ -298,14 +339,7 @@ func (b *cindyBridge) startSession(ctx context.Context, cwd, prompt, launcher, m
 		}
 	}
 	b.mu.Lock()
-	if b.cindyOf == nil {
-		b.cindyOf = map[string]string{}
-	}
-	if b.rowByID == nil {
-		b.rowByID = map[string]cindyDBRow{}
-	}
-	b.cindyOf[sid] = created.ID
-	b.rowByID[created.ID] = created
+	b.recordStartedLocked(sid, created.ID, created, hasPrompt)
 	b.mu.Unlock()
 	return agentjson.Object{"session": mapped}, nil
 }
