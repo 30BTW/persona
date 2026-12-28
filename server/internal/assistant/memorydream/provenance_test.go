@@ -314,6 +314,38 @@ func TestMemoryDreamProvenanceGuardObserveAndEnforce(t *testing.T) {
 	}
 }
 
+func TestMemoryDreamStripsEchoedFrontmatterFromModelBody(t *testing.T) {
+	st, pStore := openDreamProvStore(t)
+	beforeRaw := dreamNoteHeader + "Prefers tea.\n"
+	scope := dreamArtifactScope("server", "/home/me")
+	if _, err := provenance.RecordVersion(t.Context(), pStore, provenance.NewWriteRequest(
+		assistantwire.ArtifactKindMemoryFile, scope, "dreaming.md",
+		assistantwire.ProvenanceSourceOwnerManual, beforeRaw,
+	).WithAuthor("owner").WithMachine(wireids.MachineID("server"))); err != nil {
+		t.Fatal(err)
+	}
+	// The prompt shows the current note with its metadata, so a model can echo the frontmatter in the body it returns.
+	h := &dreamProvHost{
+		page:      Page{History: "h1", Items: []proto.Item{{Seq: 1, Role: "user", Kind: proto.KindText, Text: "I prefer coffee now."}}},
+		noteRaw:   &beforeRaw,
+		body:      "Prefers tea.",
+		generated: dreamNoteHeader + "Prefers coffee.",
+	}
+	PreferencesOn(st, h).Run(t.Context(), "server", "main", "/home/me", "default")
+	if len(h.applied) != 1 || h.applied[0] != "Prefers coffee." {
+		t.Fatalf("applied body = %q, want the echoed frontmatter stripped", h.applied)
+	}
+	latest, err := pStore.LatestArtifactProvenanceVersion(t.Context(), dreamArtifactID("server", "/home/me"))
+	if err != nil || latest.ContentText != dreamNoteHeader+"Prefers coffee.\n" {
+		t.Fatalf("provenance = %q, err = %v; want one frontmatter block", latest.ContentText, err)
+	}
+	for _, body := range []string{"- Prefer tea.", "---\n- a rule without a closing marker", "Intro\n---\nMore"} {
+		if got := stripDreamFrontmatter(body); got != body {
+			t.Fatalf("stripDreamFrontmatter(%q) = %q, want it kept", body, got)
+		}
+	}
+}
+
 type undoProvHost struct {
 	*fakeHost
 	pStore platform.Store
