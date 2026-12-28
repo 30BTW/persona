@@ -6962,7 +6962,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           </>
         }
       >
-        <p className="text-[13px] leading-relaxed text-ink-2">{t("chat-chatview.draft_detail")}{draftRefusal?.clearable === undefined && t("chat-chatview.draft_multiline")}</p>
+        <p className="text-[13px] leading-relaxed text-ink-2">{t(draftRefusal?.clearable === undefined ? "chat-chatview.draft_on_computer" : "chat-chatview.draft_detail")}</p>
         {draftRefusal?.draft && <pre className="mt-2.5 max-h-40 overflow-auto rounded-[8px] bg-inset px-2.5 py-2 font-mono text-[12px] whitespace-pre-wrap text-ink shadow-hairline">{draftRefusal.draft}</pre>}
       </Dialog>
       {externalReviewOn && reviewShare.open && (
