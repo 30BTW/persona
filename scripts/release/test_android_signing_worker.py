@@ -279,6 +279,58 @@ class SigningWorkerTests(unittest.TestCase):
         output = subprocess.check_output([sys.executable, "-I", "-c", probe], text=True).strip()
         self.assertEqual(output, "36.0.0")
 
+    def test_poll_does_not_fail_after_commit_on_cleanup_ssh_failure(self):
+        base_execute = self.fake_execute
+
+        def fail_post_commit_cleanup(command, *, environment=None):
+            if command[0] == "ssh" and command[-1].startswith("rm -f -- "):
+                raise ValueError("transient cleanup ssh failure")
+            return base_execute(command, environment=environment)
+
+        with mock.patch.object(worker, "execute", side_effect=fail_post_commit_cleanup), \
+                mock.patch.object(worker, "sdk_tool", side_effect=lambda config, name: name):
+            self.assertEqual(worker.run(self.config), "signed " + self.request["source_sha"])
+        self.assertTrue((self.queue / "signed.apk").is_file())
+        self.assertTrue((self.queue / "receipt.json").is_file())
+        self.assertEqual(list(self.queue.glob("*.pending-*")), [])
+
+    def test_poll_preserves_primary_error_when_cleanup_ssh_also_fails(self):
+        base_execute = self.fake_execute
+
+        def fail_upload_and_cleanup(command, *, environment=None):
+            if command[0] == "scp" and ".pending-" in command[-1]:
+                raise ValueError("primary upload failure")
+            if command[0] == "ssh" and command[-1].startswith("rm -f -- "):
+                raise ValueError("cleanup ssh failure")
+            return base_execute(command, environment=environment)
+
+        with mock.patch.object(worker, "execute", side_effect=fail_upload_and_cleanup), \
+                mock.patch.object(worker, "sdk_tool", side_effect=lambda config, name: name):
+            with self.assertRaisesRegex(ValueError, "primary upload failure"):
+                worker.run(self.config)
+
+    def test_sign_removes_unverified_output_and_intermediate_aligned_apk(self):
+        work = self.root / "direct-sign"
+        work.mkdir()
+        unsigned = work / "unsigned.apk"
+        output = work / "signed.apk"
+        shutil.copyfile(self.apk, unsigned)
+
+        bad_config = dict(self.config, expected_cert_sha256="c" * 64)
+        with mock.patch.object(worker, "execute", side_effect=self.fake_execute), \
+                mock.patch.object(worker, "sdk_tool", side_effect=lambda config, name: name):
+            with self.assertRaisesRegex(ValueError, "certificate differs"):
+                worker.sign(unsigned, output, bad_config, self.request)
+        self.assertFalse(output.exists(), "unverified signed APK must not remain on disk after failure")
+        self.assertFalse((work / "aligned.apk").exists(), "intermediate aligned.apk must be removed")
+
+        with mock.patch.object(worker, "execute", side_effect=self.fake_execute), \
+                mock.patch.object(worker, "sdk_tool", side_effect=lambda config, name: name):
+            receipt = worker.sign(unsigned, output, self.config, self.request)
+        self.assertTrue(output.is_file())
+        self.assertEqual(receipt["certificate_sha256"], CERT)
+        self.assertFalse((work / "aligned.apk").exists(), "intermediate aligned.apk must be removed after sign")
+
 
 if __name__ == "__main__":
     unittest.main()
