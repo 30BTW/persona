@@ -15,7 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -380,25 +379,7 @@ func (s *Service) leaderPlans(ctx context.Context, main string, leads []string, 
 
 // openPlans are conversation's plans made since then that still wait for Start and have tasks, oldest first.
 func (s *Service) openPlans(ctx context.Context, conversation string, since time.Time) []*TaskPlan {
-	var all []*TaskPlan
-	if st := s.store(); st == nil {
-		s.tasks.mu.Lock()
-		for _, p := range s.tasks.plans {
-			if p.Conversation == conversation && p.State == planOpen {
-				cp := *p
-				cp.Tasks = slices.Clone(p.Tasks)
-				all = append(all, &cp)
-			}
-		}
-		s.tasks.mu.Unlock()
-	} else {
-		rows, err := db.OpenTaskPlansForConversation(ctx, st, conversation)
-		if err == nil {
-			for _, r := range rows {
-				all = append(all, planFromRow(r))
-			}
-		}
-	}
+	all, _ := plansFromRows(s.tasks.planBook.OpenFor(ctx, s.store(), conversation))
 	out := slices.DeleteFunc(all, func(p *TaskPlan) bool { return len(p.Tasks) == 0 || !p.CreatedAt.After(since) })
 	slices.SortFunc(out, func(a, b *TaskPlan) int { return a.CreatedAt.Compare(b.CreatedAt) })
 	return out

@@ -4,33 +4,14 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-type openTaskPlanStore interface {
-	OpenTaskPlans(context.Context) ([]db.TaskPlanRow, error)
-}
-
 func (s *Service) automaticReleasePlans(ctx context.Context, conversation string) ([]*TaskPlan, error) {
-	store, ok := s.store().(interface {
-		TaskPlansForAutomaticRelease(context.Context, string) ([]db.TaskPlanRow, error)
-	})
-	if !ok {
-		return s.conversationPlans(ctx, conversation)
-	}
-	rows, err := store.TaskPlansForAutomaticRelease(ctx, conversation)
-	if err != nil {
-		return nil, err
-	}
-	plans := make([]*TaskPlan, 0, len(rows))
-	for _, row := range rows {
-		plans = append(plans, planFromRow(row))
-	}
-	return plans, nil
+	return plansFromRows(s.tasks.planBook.AutomaticRelease(ctx, s.store(), conversation))
 }
 
 // Leader dispatches are internal attempts, never owner confirmation cards.
@@ -44,39 +25,17 @@ func (p *TaskPlan) directWorkerPlan() bool {
 
 // openTaskPlans uses only this manager's store; managers have independent databases.
 func (s *Service) openTaskPlans(ctx context.Context) ([]*TaskPlan, error) {
-	if st := s.store(); st != nil {
-		reader, ok := st.(openTaskPlanStore)
-		if !ok {
-			return nil, errors.New("pending plans: store does not support open-plan reads")
-		}
-		read := reader.OpenTaskPlans
-		if pending, ok := st.(interface {
-			PendingTaskPlans(context.Context) ([]db.TaskPlanRow, error)
-		}); ok {
-			read = pending.PendingTaskPlans
-		}
-		rows, err := read(ctx)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]*TaskPlan, 0, len(rows))
-		for _, row := range rows {
-			if p := planFromRow(row); !p.directWorkerPlan() {
-				out = append(out, p)
-			}
-		}
-		return out, nil
+	st := s.store()
+	rows, err := s.tasks.planBook.Pending(ctx, st)
+	if err != nil {
+		return nil, err
 	}
-	s.tasks.mu.Lock()
-	defer s.tasks.mu.Unlock()
 	var out []*TaskPlan
-	for _, p := range s.tasks.plans {
-		if (p.State != planOpen && !hasDeferredPermissions(p)) || p.directWorkerPlan() {
-			continue
+	for _, row := range rows {
+		p := planFromRow(row)
+		if (st != nil || p.State == planOpen || hasDeferredPermissions(p)) && !p.directWorkerPlan() {
+			out = append(out, p)
 		}
-		cp := *p
-		cp.Tasks = append([]PlanTask(nil), p.Tasks...)
-		out = append(out, &cp)
 	}
 	return out, nil
 }
@@ -98,7 +57,7 @@ func (s *Service) feedMainPendingPlans(ctx context.Context, tail bool, ids []str
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := s.store().TaskPlansByID(ctx, ids)
+	rows, err := s.tasks.planBook.ByID(ctx, s.store(), ids)
 	if err != nil {
 		return nil, err
 	}
@@ -148,11 +107,7 @@ func (s *Service) republishTodoPlan(ctx context.Context, todo Todo) {
 	if err != nil {
 		return
 	}
-	s.tasks.planEdits.acquire(p.ID)
-	if current, err := s.loadPlan(ctx, p.ID); err == nil {
-		s.publishTaskPlan(ctx, current)
-	}
-	s.tasks.planEdits.release(p.ID)
+	s.tasks.planBook.Republish(ctx, s.store(), p.ID, func(row db.TaskPlanRow) { s.publishTaskPlan(ctx, planFromRow(row)) })
 }
 
 func (s *Service) planWithSpace(ctx context.Context, p *TaskPlan) *TaskPlan {
@@ -236,13 +191,7 @@ func (s *Service) planStartPresentation(ctx context.Context, p *TaskPlan) *assis
 }
 
 func (s *Service) retireOpenPlans(ctx context.Context, rotation string) {
-	st, ok := s.store().(interface {
-		RetireOpenPlans(context.Context, string, time.Time) ([]db.TaskPlanRow, error)
-	})
-	if !ok {
-		return
-	}
-	rows, err := st.RetireOpenPlans(ctx, rotation, time.Now().UTC())
+	rows, err := s.tasks.planBook.RetireOpen(ctx, s.store(), rotation)
 	if err != nil {
 		s.logf("idle plan retirement unavailable")
 		return
@@ -252,7 +201,7 @@ func (s *Service) retireOpenPlans(ctx context.Context, rotation string) {
 	}
 	for _, row := range rows {
 		s.logf("event=%s reason=%s plan=%s", taskPlanWithdrawnEvent, db.PlanRetirementReason(rotation), row.ID)
-		s.planPushOver(row.ID)
+		s.resolveCard(row.ID)
 		s.publishTaskPlan(ctx, planFromRow(row))
 	}
 }

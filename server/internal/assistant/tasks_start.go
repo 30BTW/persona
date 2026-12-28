@@ -142,7 +142,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 	var retryVersion *time.Time
 	var reviewed *TaskPlan // a resume's plan as the owner's permission review read it
 	if resume {
-		retryVersion, reviewed = new(p.UpdatedAt), clonePlan(p)
+		retryVersion, reviewed = new(p.UpdatedAt), planFromRow(p.storedRow())
 	}
 	admitted := false
 	if automatic != nil && automatic.replacement != nil {
@@ -1966,81 +1966,57 @@ func (e offlineError) Error() string        { return e.msg.Error() }
 func (e offlineError) Unwrap() error        { return e.msg }
 func (e offlineError) Is(target error) bool { return target == errMachineOffline }
 
-// planExecutionHistory lists started or dismissed plans; an optional cutoff bounds a hot sweep, while no argument
-// preserves the complete takeover read. Handoffs span conversations, so no single origin is a complete search scope.
-func (s *Service) planExecutionHistory(ctx context.Context, hot ...time.Time) ([]*TaskPlan, error) {
-	since, limit := time.Time{}, 0
-	if len(hot) > 0 {
-		since, limit = hot[0], planHistoryLimit
-	}
-	if st := s.store(); st != nil {
-		rows, err := traytell.Rows(ctx, st, since, limit)
-		if err != nil {
-			return nil, err
-		}
-		plans := make([]*TaskPlan, 0, len(rows))
-		for _, row := range rows {
-			plans = append(plans, planFromRow(row))
-		}
-		return plans, nil
-	}
-	s.tasks.mu.Lock()
-	defer s.tasks.mu.Unlock()
-	var plans []*TaskPlan
-	for _, plan := range s.tasks.plans {
-		if plan.State != planStarted && plan.State != planDismissed {
-			continue
-		}
-		cp := *plan
-		cp.Tasks = append([]PlanTask(nil), plan.Tasks...)
-		plans = append(plans, &cp)
-	}
-	return plans, nil
+// Handoffs span conversations. Takeover requires the complete history.
+func (s *Service) planExecutionHistory(ctx context.Context) ([]*TaskPlan, error) {
+	return plansFromRows(s.tasks.planBook.History(ctx, s.store(), time.Time{}, 0))
 }
 
 const planHistoryLimit = 5000
 
-func (s *Service) planExecutionHistoryHot(ctx context.Context) ([]*TaskPlan, error) {
-	return traytell.History(ctx, &s.tasks.mu, todolist.Cutoff(time.Now()), planHistoryLimit,
-		func(ctx context.Context, since time.Time) ([]*TaskPlan, error) {
-			return s.planExecutionHistory(ctx, since)
-		},
-		func(p *TaskPlan) time.Time { return todolist.ActivityTime(p.CreatedAt, p.UpdatedAt) }, func(p *TaskPlan) string { return p.ID })
+func (r planReads) history(ctx context.Context, since time.Time, limit int) ([]*TaskPlan, error) {
+	rows, err := r.book.History(ctx, r.store, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	plans := make([]*TaskPlan, len(rows))
+	for i, row := range rows {
+		plans[i] = r.decode(row)
+	}
+	return plans, nil
 }
 
-// planHistoryOnce shares one 30-day, newest-5000 activity read per sweep and across sweeps until a plan write advances the
-// process generation. Its plans are read only; a failed read is shared by that sweep and retried by the next closure.
+func (r planReads) bindings(ctx context.Context, ids []string) (map[string][]*TaskPlan, error) {
+	return traytell.StartedBindings(ctx, r.book, r.store, ids, r.decode,
+		func(ctx context.Context) ([]*TaskPlan, error) { return r.history(ctx, time.Time{}, 0) },
+		planIsStarted, eachPlanTaskTodoID)
+}
+
+func (r planReads) recent(ctx context.Context) ([]*TaskPlan, error) {
+	return traytell.History(ctx, r.book, todolist.Cutoff(time.Now()), planHistoryLimit,
+		func(ctx context.Context, cut time.Time) ([]*TaskPlan, error) {
+			return r.history(ctx, cut, planHistoryLimit)
+		},
+		func(p *TaskPlan) time.Time { return todolist.ActivityTime(p.CreatedAt, p.UpdatedAt) },
+		func(p *TaskPlan) string { return p.ID })
+}
+
+// planHistoryOnce shares one read per sweep, including failures. The next
+// sweep retries a failed read and otherwise reuses the decoded generation.
 func (s *Service) planHistoryOnce() func(context.Context) ([]*TaskPlan, error) {
-	var (
-		read  bool
-		plans []*TaskPlan
-		err   error
-	)
+	var read bool
+	var plans []*TaskPlan
+	var err error
 	return func(ctx context.Context) ([]*TaskPlan, error) {
 		if !read {
 			read = true
-			plans, err = s.planExecutionHistoryHot(ctx)
+			plans, err = s.planReads().recent(ctx)
 		}
 		return plans, err
 	}
 }
 
 func (s *Service) planAssignmentCandidates(ctx context.Context, todoID string) ([]*TaskPlan, error) {
-	store, ok := s.store().(interface {
-		StartedTaskPlansForTodo(context.Context, string) ([]db.TaskPlanRow, error)
-	})
-	if !ok {
-		return s.planExecutionHistory(ctx)
-	}
-	rows, err := store.StartedTaskPlansForTodo(ctx, todoID)
-	if err != nil {
-		return nil, err
-	}
-	plans := make([]*TaskPlan, 0, len(rows))
-	for _, row := range rows {
-		plans = append(plans, planFromRow(row))
-	}
-	return plans, nil
+	return plansFromRows(s.tasks.planBook.AssignmentCandidates(ctx, s.store(), todoID))
 }
 
 // currentPlanAssignment resolves the execution binding, which is not the to-do's historical PlanID after a same-to-do
@@ -2082,7 +2058,7 @@ func directPlanMatch(todo Todo, p *TaskPlan) (index int, settled bool) {
 }
 func planIDOfTodo(t Todo) string { return t.PlanID }
 func loadTodoPlans(ctx context.Context, s *Service, todos []Todo) (map[string]*TaskPlan, error) {
-	return s.taskPlanMap(ctx, traytell.NonEmptyIDs(todos, planIDOfTodo))
+	return s.planReads().byID(ctx, traytell.NonEmptyIDs(todos, planIDOfTodo))
 }
 func pickDedicatedWorkspaceTodo(ctx context.Context, s *Service, todos []Todo, machineID, cwd string, dirKey func(string) string) (Todo, bool, error) {
 	return traytell.PickBestWorkspace(todos, s.effectiveBoardMachine(machineID), cwd, dirKey,
@@ -2094,12 +2070,10 @@ func pickDedicatedWorkspaceTodo(ctx context.Context, s *Service, todos []Todo, m
 		func(t Todo) bool { return t.DoneAt == nil || t.failedStart() },
 		func(t Todo) time.Time { return t.UpdatedAt },
 		func(visit func(int, *TaskPlan, int)) error {
+			reads := s.planReads()
 			return traytell.ResolveAssignments(ctx, todos, planIDOfTodo, func(t Todo) string { return t.ID },
-				func(t Todo) bool { return todolist.Cold(t.CreatedAt) }, directPlanMatch, s.taskPlanMap, s.planHistoryOnce(), planHistoryLimit,
-				func(ctx context.Context, ids []string) (map[string][]*TaskPlan, error) {
-					return traytell.StartedBindings(ctx, &s.tasks.mu, s.store(), ids, planFromRow,
-						func(ctx context.Context) ([]*TaskPlan, error) { return s.planExecutionHistory(ctx) }, planIsStarted, eachPlanTaskTodoID)
-				}, planIsStarted, eachPlanTaskTodoID, visit)
+				func(t Todo) bool { return todolist.Cold(t.CreatedAt) }, directPlanMatch, reads.byID, s.planHistoryOnce(), planHistoryLimit,
+				reads.bindings, planIsStarted, eachPlanTaskTodoID, visit)
 		})
 }
 
@@ -2110,7 +2084,7 @@ func (s *Service) findPlanAssignment(ctx context.Context, todo Todo, history fun
 		func(p *TaskPlan) (int, bool) { return directPlanMatch(todo, p) },
 		func(ctx context.Context, id string, shared bool) (*TaskPlan, error) {
 			if shared {
-				plans, err := s.taskPlanMap(ctx, []string{id})
+				plans, err := s.planReads().byID(ctx, []string{id})
 				return plans[id], err
 			}
 			p, err := s.loadPlan(ctx, id)
@@ -2751,7 +2725,7 @@ func (s *Service) dismissPlan(ctx context.Context, id string) (*TaskPlan, error)
 		return nil, errPlanNotOpen
 	}
 	p.State = planDismissed
-	ok, err := s.movePlan(ctx, p, planOpen)
+	ok, err := s.movePlanVersion(ctx, p, planOpen, nil)
 	if err != nil {
 		return nil, err
 	}

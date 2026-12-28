@@ -378,7 +378,7 @@ func (s *Service) populateTodoReadiness(ctx context.Context, list []listedTodo, 
 			missingPlanIDs = append(missingPlanIDs, candidate.planID)
 		}
 	}
-	batchPlans, planErr := s.taskPlanMap(ctx, missingPlanIDs)
+	batchPlans, planErr := s.planReads().byID(ctx, missingPlanIDs)
 	if planErr != nil {
 		for i := range candidates {
 			if candidates[i].needsPlan {

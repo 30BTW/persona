@@ -651,13 +651,6 @@ func (s *Service) failQueuedStart(ctx context.Context, p *TaskPlan, i int, pt Pl
 	s.logf("task %s: admission queue: gave up after %d attempt(s) (queue=%s): %s", pt.TodoID, q.Attempt, cmp.Or(q.Key, "admission"), q.Reason)
 }
 
-// taskQueueStore lists recently updated or durably queued plans whose task blobs may hold admission queue records.
-type taskQueueStore interface {
-	TaskPlansQueued(ctx context.Context, since time.Time) ([]db.TaskPlanRow, error)
-}
-
-var _ taskQueueStore = (*db.DB)(nil)
-
 // queueCandidatePlans returns recently updated or durably queued started plans, from the database or the in-memory
 // store, without returning unrelated historical plans. Queue writes refresh updated_at; created_at may be older.
 func (s *Service) queueCandidatePlans(ctx context.Context) []*TaskPlan {
@@ -669,31 +662,7 @@ func (s *Service) queueCandidatePlans(ctx context.Context) []*TaskPlan {
 }
 
 func (s *Service) readQueueCandidatePlans(ctx context.Context) ([]*TaskPlan, error) {
-	st := s.store()
-	if st == nil {
-		s.tasks.mu.Lock()
-		out := make([]*TaskPlan, 0, len(s.tasks.plans))
-		for _, p := range s.tasks.plans {
-			cp := *p
-			cp.Tasks = append([]PlanTask(nil), p.Tasks...)
-			out = append(out, &cp)
-		}
-		s.tasks.mu.Unlock()
-		return out, nil
-	}
-	ev, ok := st.(taskQueueStore)
-	if !ok {
-		return nil, nil
-	}
-	rows, err := ev.TaskPlansQueued(ctx, time.Now().Add(-admissionQueueLookback))
-	if err != nil {
-		return nil, err
-	}
-	plans := make([]*TaskPlan, 0, len(rows))
-	for _, row := range rows {
-		plans = append(plans, planFromRow(row))
-	}
-	return plans, nil
+	return plansFromRows(s.tasks.planBook.Queued(ctx, s.store(), time.Now().Add(-admissionQueueLookback)))
 }
 
 // queuedTodoTasks uses the execution binding, including reused to-dos whose PlanID is empty

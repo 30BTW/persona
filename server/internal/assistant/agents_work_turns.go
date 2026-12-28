@@ -760,7 +760,7 @@ func (s *Service) tryWorkTurn1Failover(ctx context.Context, machine string, c pr
 		},
 		func(rec assistantwire.PlanTurn1Failover) bool {
 			if plan != nil {
-				if _, err := s.patchPlanTaskOptsChecked(linkCtx, plan.ID, idx, nil, func(pTask *PlanTask) error {
+				if _, err := s.editPlanTask(linkCtx, plan.ID, idx, nil, func(pTask *PlanTask) error {
 					if pTask.Turn1Failover != nil {
 						return errors.New("turn1 failover already recorded")
 					}

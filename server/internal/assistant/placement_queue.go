@@ -1013,7 +1013,7 @@ func (s *Service) assignPendingPlacement(
 					err: errors.New("standing authorization was revoked for this computer and directory; owner confirmation is required")}
 			}
 			casResult = "not_pending"
-			patchErr = s.patchPlanTaskWithStandingRevision(ctx, planID, idx, standingRev, applyPatch)
+			_, patchErr = s.editPlanTask(ctx, planID, idx, &standingRev, func(pt *PlanTask) error { applyPatch(pt); return nil })
 			if errors.Is(patchErr, db.ErrSettingRevisionConflict) {
 				if attempt == 0 {
 					continue

@@ -1481,25 +1481,22 @@ func (s *Service) confirmPlanPermissions(ctx context.Context, p *TaskPlan, edits
 }
 func (s *Service) saveAdmittedTasks(ctx context.Context, p *TaskPlan, opts planStartOptions, reviewed *TaskPlan) (bool, error) {
 	if len(opts.excluded) == 0 && reviewed == nil { // reviewed: a permission resume claiming its deferred tasks
-		return s.movePlan(ctx, p, planStarted)
+		return s.movePlanVersion(ctx, p, planStarted, nil)
 	}
-	s.tasks.planEdits.acquire(p.ID)
-	defer s.tasks.planEdits.release(p.ID)
-	saved, err := permconfirm.RetrySavePlan(3, func() (bool, error) {
-		cur, err := s.loadPlan(ctx, p.ID)
-		if err != nil {
-			return false, err
-		}
-		if cur.State != planStarted || len(cur.Tasks) != len(p.Tasks) || reviewed != nil && !permconfirm.ResumedUnchanged(cur.Tasks, reviewed.Tasks, opts.excluded, marshalPlanTasks) {
-			return false, errPlanNotOpen
+	row := p.storedRow()
+	saved, err := s.tasks.planBook.SaveAdmission(ctx, s.store(), &row, func(saved db.TaskPlanRow) (json.RawMessage, error) {
+		cur := planFromRow(saved)
+		if len(cur.Tasks) != len(p.Tasks) || reviewed != nil && !permconfirm.ResumedUnchanged(cur.Tasks, reviewed.Tasks, opts.excluded, marshalPlanTasks) {
+			return nil, errPlanNotOpen
 		}
 		for i := range opts.excluded {
 			p.Tasks[i] = cur.Tasks[i]
 		}
-		return s.movePlanVersion(ctx, p, planStarted, &cur.UpdatedAt)
-	})
-	if err == nil && !saved {
-		return false, errPlanNotOpen
+		return marshalPlanTasks(p.Tasks), nil
+	}, errPlanNotOpen)
+	p.UpdatedAt = row.UpdatedAt
+	if errors.Is(err, db.ErrTaskPlanNotFound) {
+		return false, errPlanNotFound
 	}
 	return saved, err
 }
@@ -1524,10 +1521,6 @@ func (s *Service) checkRetryPermissions(ctx context.Context, t PlanTask) error {
 }
 
 func (t *PlanTask) checkRole(byLeader bool) error { return planproposal.CheckRole(t.Role, byLeader) }
-
-// planPushOver: a plan card is decided anywhere (Start, Don't start, a withdrawal). Its push carried the plan's id as
-// its card (Notification.CardID), so the card is over everywhere at once (resolveCard).
-func (s *Service) planPushOver(id string) { s.resolveCard(id) }
 
 // planSupervisorOrchestrates requires a supervision role and a ceiling covering every task.
 func (s *Service) planSupervisorOrchestrates(ctx context.Context, machine, sessionID string, tasks []PlanTask) bool {
