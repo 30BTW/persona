@@ -31,18 +31,25 @@ func (a *app) saveOnce(ctx context.Context, requestID string, raw json.RawMessag
 		return raindrop{}, err
 	}
 	c, hub, store := a.snapshot()
+	if c == nil || strings.TrimSpace(c.token) == "" {
+		return raindrop{}, errMissingToken
+	}
 	if store == nil {
 		return raindrop{}, errors.New("save receipt store is unavailable")
 	}
 	item, err := store.commit(ctx, requestID, string(key), func(callCtx context.Context) (raindrop, error) {
-		return c.save(callCtx, args)
+		saved, err := c.save(callCtx, args)
+		a.record(c, err)
+		if err != nil {
+			return raindrop{}, err
+		}
+		if hub != nil {
+			_ = hub.Invalidate(pageUI)
+		}
+		return saved, nil
 	})
 	if err != nil {
 		return raindrop{}, err
-	}
-	a.record(c, nil)
-	if hub != nil {
-		_ = hub.Invalidate(pageUI)
 	}
 	return item, nil
 }
