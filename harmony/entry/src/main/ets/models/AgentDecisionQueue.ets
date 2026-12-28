@@ -2,10 +2,22 @@ import type { ClientModel } from './ClientModel';
 import { Decision, ResourceRow, Wire } from './Wire';
 import { extractDriverDescriptor, resolveDriverDisplayTitle } from '../core/DriverDescriptor';
 import {
+  guardQuickApproval,
+  isQuickApproveChoice,
+  isQuickApprovePayload,
+  QUICK_APPROVAL_NEEDS_CONFIRMATION,
+  quickApprovalSnapshotFromWire,
+  resolveStrictWireOwnership
+} from '../core/QuickApprovalGuard';
+import type { QuickApprovalCardSnapshot } from '../core/QuickApprovalGuard';
+import {
   decodeInteractionDecision,
   interactionCanSubmit,
+  interactionCreatedAt,
   interactionIsOpen,
   interactionRequiresCardInput,
+  interactionRequiresFullCardReview,
+  interactionRequiresNonReviewCardInput,
   interactionResolution,
   interactionSupervisorHeld,
   outboundSenderErrorKey
@@ -57,10 +69,15 @@ export class AgentDecisionCard {
   questionAgent(row:ResourceRow):string { return this.requestAgent || previewAgent(row.data()); }
 
   quickOptions(): string[] {
-    if (!interactionCanSubmit(this.request) || interactionRequiresCardInput(this.request)) return [];
-    if (this.request.kind==='permission' && !this.request.fields.length) return ['allow','deny'];
-    if (this.request.kind==='question' && this.request.fields.length===1 && this.request.fields[0].kind==='choice' &&
-        this.request.fields[0].choices.length<=4) return this.request.fields[0].choices;
+    if (!interactionCanSubmit(this.request)) return [];
+    if (this.request.kind === 'permission') {
+      if (interactionRequiresNonReviewCardInput(this.request) || this.request.fields.length > 0) return [];
+      if (interactionRequiresFullCardReview(this.request)) return ['deny'];
+      return ['allow', 'deny'];
+    }
+    if (interactionRequiresCardInput(this.request)) return [];
+    if (this.request.kind === 'question' && this.request.fields.length === 1 && this.request.fields[0].kind === 'choice' &&
+        this.request.fields[0].choices.length <= 4) return this.request.fields[0].choices;
     return [];
   }
 }
@@ -93,10 +110,12 @@ export class AgentDecisionQueue {
   private read(owner:ClientModel,rows:Record<string,Object>[]):AgentDecisionCard[] {
     const found:AgentDecisionCard[]=[], ids=new Set<string>();
     for (const data of rows) {
+      const ownership = resolveStrictWireOwnership(data);
+      if (!ownership) continue;
       const nested=Wire.object(data,'interaction');
-      const manager=Wire.text(data,'manager') || Wire.text(data,'manager_id') || Wire.text(nested,'manager') || owner.profile.manager;
-      const machine=Wire.text(data,'machine_id') || Wire.text(nested,'machine_id');
-      const session=Wire.text(data,'session_id') || Wire.text(nested,'session_id');
+      const manager=ownership.manager || owner.profile.manager;
+      const machine=ownership.machine;
+      const session=ownership.session;
       if (manager!==owner.profile.manager || !machine || !session || Wire.bool(data,'muted') || Wire.bool(nested,'muted')) continue;
       const card=new AgentDecisionCard(owner,manager,machine,session,data);
       if (!interactionIsOpen(card.request) || ids.has(card.key)) continue;
@@ -181,19 +200,25 @@ export class AgentDecisionQueue {
   private path(card:AgentDecisionCard):string { return '/api/v1/interactions/'+encodeURIComponent(card.request.id)+'/resolve'; }
   async answer(root:ClientModel,row:ResourceRow,card:AgentDecisionCard,choice:string,op:string,visible:()=>boolean):Promise<void> {
     if (!card.quickOptions().includes(choice)) return;
+    if (isQuickApproveChoice(choice) && interactionRequiresCardInput(card.request)) return;
     const values:Record<string,Object>={};
     if (card.request.kind==='question') values[card.request.fields[0].key]=choice;
     await this.answerForm(root,row,card,card.request.kind==='question' ? 'answer' : choice,values,op,visible);
   }
   async answerForm(root:ClientModel,row:ResourceRow,card:AgentDecisionCard,option:string,values:Record<string,Object>,op:string,visible:()=>boolean,fromCard:boolean=false):Promise<void> {
     if (!visible() || !this.enabled(root,row,card)) return;
+    if (!fromCard && isQuickApproveChoice(option) && interactionRequiresCardInput(card.request)) {
+      this.error = 'request_updated';
+      return;
+    }
     const generation=this.generation, owner=card.owner, ownerGeneration=owner.connectionGeneration(), ownerScope=owner.scope(), repo=owner.repo();
     const rootGeneration=root.connectionGeneration(), rootScope=root.scope(), rootManager=root.profile?.manager;
     const current=():boolean => root.owns(rootGeneration,rootScope) && root.profile?.manager===rootManager && this.generation===generation && this.current===root && visible() && root.directoryOwnerFor(row)===owner &&
       owner.owns(ownerGeneration,ownerScope) && owner.repo()===repo && owner.canApproveSession(row);
     this.submitted=this.submitted.concat([card.key]); this.error='';
     try {
-      const actual=this.read(owner,await repo.decisions()).find((fresh:AgentDecisionCard) => fresh.key===card.key);
+      const freshRows = await repo.decisions();
+      const actual=this.read(owner,freshRows).find((fresh:AgentDecisionCard) => fresh.key===card.key);
       if (!current()) return;
       if (!actual || !interactionCanSubmit(actual.request) || actual.request.raw!==card.request.raw || owner.operationBlocked(this.path(card))) {
         this.error='request_updated'; return;
@@ -202,7 +227,30 @@ export class AgentDecisionQueue {
         pending.key===card.key && pending.request.raw===actual.request.raw && interactionCanSubmit(pending.request));
       let submittedResolution: Record<string, Object> | undefined = undefined;
       try { submittedResolution = interactionResolution(actual.request, option, values); } catch (_) {}
-      const resolveResult = await repo.resolve(actual.request,option,values,op,dispatch,fromCard);
+      let resolveResult: Record<string, Object>;
+      if (!fromCard && submittedResolution && isQuickApprovePayload(submittedResolution)) {
+        const liveSnapshots: QuickApprovalCardSnapshot[] = [];
+        for (const rawRow of freshRows) {
+          const snap = quickApprovalSnapshotFromWire(rawRow, { group: ownerScope, authoritativeLive: true });
+          if (snap) liveSnapshots.push(snap);
+        }
+        resolveResult = await guardQuickApproval<Record<string, Object>>({
+          id: actual.request.id,
+          group: ownerScope,
+          manager: card.manager || owner.profile.manager,
+          machine: card.machine,
+          session: card.session,
+          occurrence: interactionCreatedAt(actual.request) || undefined,
+          body: submittedResolution,
+          payloadRequiresReview: interactionRequiresFullCardReview(actual.request),
+          liveLoaded: [],
+          fetchLiveCards: async (): Promise<readonly QuickApprovalCardSnapshot[]> => liveSnapshots,
+          resolve: async (): Promise<Record<string, Object>> =>
+            await repo.resolve(actual.request, option, values, op, dispatch, fromCard)
+        });
+      } else {
+        resolveResult = await repo.resolve(actual.request,option,values,op,dispatch,fromCard);
+      }
       if (current()) {
         const resObj: Record<string, Object> = resolveResult ? Wire.object(resolveResult, 'resolution') : Wire.payload([], []);
         const authoritative = resolveResult && resolveResult['already'] === true && Object.keys(resObj).length > 0
@@ -215,6 +263,10 @@ export class AgentDecisionQueue {
       }
     } catch (failure) {
       if (current()) {
+        if (failure instanceof Error && failure.message === QUICK_APPROVAL_NEEDS_CONFIRMATION) {
+          this.error = 'request_updated';
+          return;
+        }
         const data=failure as Object as Record<string,Object>;
         const errCode=Wire.text(data,'code');
         const errStatus=Wire.number(data,'status',0);

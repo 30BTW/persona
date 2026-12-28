@@ -10,6 +10,8 @@ import { BeautifulApprovalCard } from './BeautifulUI';
 import { Disclosure } from './Disclosure';
 import { CardDetailsFormat, CardDetailsSheet } from './CardDetailsSheet';
 import { HeldMessageCard } from './HeldMessageCard';
+import { ScreenNoticeBody } from './ScreenNoticeBody';
+import type { ScreenNotice } from '../core/ScreenNotice';
 import { ActionBatchApprovalCard } from './ActionBatchApprovalCard';
 import { QuestionContextCard } from './QuestionContextCard';
 import { LengthMetrics } from '@kit.ArkUI';
@@ -83,7 +85,7 @@ import {
   interactionElicitationDefaults, interactionElicitationMessage,
   interactionElicitationMode, interactionElicitationSupported, interactionElicitationUrl, interactionHistoryResolution,
   interactionPermissionFieldPlaceholder, interactionPlanTitle, interactionQuestionOptions, interactionQuestionPresentation,
-  interactionSchemaFields, interactionSkipReason, interactionScreenCanCancel, interactionScreenMulti, interactionScreenOptions,
+  interactionSchemaFields, interactionSkipReason, interactionScreenCanCancel, interactionScreenMulti, interactionScreenNotice, interactionScreenOptions,
   interactionScreenQuestion, interactionScreenSubmitLabel, validateInteractionElicitation,
   interactionSenderOptions, interactionHasSenderOptions, interactionHasEditableText, interactionEditableText,
   interactionVoiceLintReport, interactionHasVoiceLintHardBlocks,
@@ -294,6 +296,7 @@ export struct InteractionDecisionForm {
       rawLabel: this.detailsRawLabel,
       rawText: this.detailsRawText,
       hideOriginal: this.detailsHideOriginal,
+      screenNotice: this.request.kind === 'screen' && !this.heldMessageData() ? this.screenNotice() : null,
       requestKey: this.request.id + ':' + this.request.raw,
       onLink: (address: string) => this.openDeliverableLink(address),
       onClose: () => { this.detailsOpen = false; }
@@ -503,6 +506,8 @@ export struct InteractionDecisionForm {
   private aiExplanationSeq: number = 0;
   private cachedDiffKey: string = '';
   private cachedDiffValue: PermissionDiff | undefined = undefined;
+  private cachedScreenNoticeKey: string = '';
+  private cachedScreenNoticeValue: ScreenNotice | null = null;
   private cachedStepperKey: string = '';
   private cachedStepperQuestions: ApprovalStepperQuestion[] = [];
 
@@ -955,6 +960,16 @@ export struct InteractionDecisionForm {
   private isRawScreen(): boolean {
     return this.request.kind === 'screen' && !interactionScreenOptions(this.request).length &&
       (!!interactionRawScreenText(this.request) || interactionScreenSecret(this.request) || !!this.request.prompt);
+  }
+
+  private screenNotice(): ScreenNotice | null {
+    if (this.request.kind !== 'screen') return null;
+    const key = this.request.id + '|' + this.request.raw;
+    if (this.cachedScreenNoticeKey !== key) {
+      this.cachedScreenNoticeKey = key;
+      this.cachedScreenNoticeValue = interactionScreenNotice(this.request);
+    }
+    return this.cachedScreenNoticeValue;
   }
 
   private permissionDiff(): PermissionDiff | undefined {
@@ -2080,26 +2095,35 @@ export struct InteractionDecisionForm {
             }
           }
         })
-      } else if (this.isRawScreen()) {
-        this.rawScreenContent()
       } else {
-        ForEach(interactionScreenOptions(this.request), (choice: InteractionChoice) => this.screenChoice(choice), (choice: InteractionChoice) => choice.key)
-        if (interactionScreenMulti(this.request) && this.screenFreeText()) TextInput({ text: this.screenText, placeholder: tr('other') })
-          .width('100%').constraintSize({ minHeight: Tokens.touch })
-          .fontSize(Tokens.typeSize('bodyReading', this.headerEnvironment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('bodyReading'))
-          .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-          .placeholderFont({ size: Tokens.cappedFontVp('bodyUi', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab) })
-          .fontColor(Colors.ink).placeholderColor(Colors.secondary).caretColor(Colors.action)
-          .enabled(this.canRespond()).onChange((value: string) => this.screenText = value).id('interaction.screen.other')
-        else if (!interactionScreenMulti(this.request) && this.selectedScreenChoice()?.kind === 'type_something') TextInput({ text: this.screenText, placeholder: tr('other') })
-          .width('100%').constraintSize({ minHeight: Tokens.touch })
-          .fontSize(Tokens.typeSize('bodyReading', this.headerEnvironment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('bodyReading'))
-          .maxFontScale(Tokens.typeMaxScale('bodyReading'))
-          .placeholderFont({ size: Tokens.cappedFontVp('bodyUi', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab) })
-          .fontColor(Colors.ink).placeholderColor(Colors.secondary).caretColor(Colors.action)
-          .enabled(this.canRespond()).onChange((value: string) => this.screenText = value).id('interaction.screen.other.single')
+        if (this.screenNotice()) {
+          ScreenNoticeBody({
+            notice: this.screenNotice(),
+            compact: this.docked || this.headerEnvironment.isCompactSlab,
+            requestKey: this.request.id + ':' + this.request.raw
+          })
+        }
+        if (this.isRawScreen()) {
+          this.rawScreenContent()
+        } else {
+          ForEach(interactionScreenOptions(this.request), (choice: InteractionChoice) => this.screenChoice(choice), (choice: InteractionChoice) => choice.key)
+          if (interactionScreenMulti(this.request) && this.screenFreeText()) TextInput({ text: this.screenText, placeholder: tr('other') })
+            .width('100%').constraintSize({ minHeight: Tokens.touch })
+            .fontSize(Tokens.typeSize('bodyReading', this.headerEnvironment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('bodyReading'))
+            .maxFontScale(Tokens.typeMaxScale('bodyReading'))
+            .placeholderFont({ size: Tokens.cappedFontVp('bodyUi', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab) })
+            .fontColor(Colors.ink).placeholderColor(Colors.secondary).caretColor(Colors.action)
+            .enabled(this.canRespond()).onChange((value: string) => this.screenText = value).id('interaction.screen.other')
+          else if (!interactionScreenMulti(this.request) && this.selectedScreenChoice()?.kind === 'type_something') TextInput({ text: this.screenText, placeholder: tr('other') })
+            .width('100%').constraintSize({ minHeight: Tokens.touch })
+            .fontSize(Tokens.typeSize('bodyReading', this.headerEnvironment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('bodyReading'))
+            .maxFontScale(Tokens.typeMaxScale('bodyReading'))
+            .placeholderFont({ size: Tokens.cappedFontVp('bodyUi', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab) })
+            .fontColor(Colors.ink).placeholderColor(Colors.secondary).caretColor(Colors.action)
+            .enabled(this.canRespond()).onChange((value: string) => this.screenText = value).id('interaction.screen.other.single')
+        }
       }
     } else if (this.request.kind === 'elicitation') {
       if (interactionElicitationMode(this.request) === 'url' && interactionElicitationUrl(this.request)) {

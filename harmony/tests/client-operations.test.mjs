@@ -1696,19 +1696,19 @@ test('a late acknowledged send cannot clear a newly selected conversation draft'
 test('an acknowledged approval cannot reopen after a follow-up read fails',async()=>{
   const {model}=fixture(), request=decision(model); let count=0;
   model.repository.resolve=async()=>{count++;return {};}; model.loadChat=async()=>{throw new Error('read failed');};
-  await model.answer('approve',{},request); await model.answer('approve',{},request);
+  await model.answer('approve',{},request,undefined,true); await model.answer('approve',{},request,undefined,true);
   assert.equal(count,1); assert.equal(request.status,'resolved'); assert.equal(model.operationState,'done');
 });
 test('an accepted pending approval stays disabled until a receipt is known',async()=>{
   const {model}=fixture(), request=decision(model); let count=0;
   model.repository.resolve=async()=>{count++;throw new HttpFailure(202,true,true);};
-  await model.answer('approve',{},request); await model.answer('approve',{},request);
+  await model.answer('approve',{},request,undefined,true); await model.answer('approve',{},request,undefined,true);
   assert.equal(count,1); assert.equal(request.status,'pending'); assert.equal(model.operationState,'pending');
 });
 test('a stale form cannot submit values to a replacement request',async()=>{
   const {model}=fixture(), previous=decision(model); decision(model,'request-two'); let count=0;
   model.repository.resolve=async()=>{count++;return {};};
-  await model.answer('approve',{secret:'synthetic'},previous);
+  await model.answer('approve',{secret:'synthetic'},previous,undefined,true);
   assert.equal(count,0); assert.equal(model.error,'request_updated'); assert.equal(model.decision.status,'open');
 });
 test('a late approval or interrupt failure cannot overwrite another conversation state',async()=>{
@@ -1716,7 +1716,7 @@ test('a late approval or interrupt failure cannot overwrite another conversation
     const {model}=fixture(), request=decision(model), wait=deferred();
     if (action === 'stop') model.selected.state = 'working';
     model.repository.resolve=()=>wait.promise; model.repository.stop=()=>wait.promise;
-    const result=action==='answer'?model.answer('approve',{},request):model.stop();
+    const result=action==='answer'?model.answer('approve',{},request,undefined,true):model.stop();
     model.selected=new ResourceRow('chat-two','Other','session'); model.error=''; model.operationState='';
     wait.reject(new HttpFailure(503,true)); await result;
     assert.equal(model.error,''); assert.equal(model.operationState,'');
@@ -1743,7 +1743,7 @@ test('forgetting the active Hub clears content and retires writes before removin
 test('an approval submits an open immutable request snapshot while its visible form stays pending',async()=>{
  const {model}=fixture(),request=decision(model),wait=deferred();let sent;
  model.repository.resolve=async captured=>{sent=captured;assert.equal(request.status,'pending');assert.equal(captured.status,'open');await wait.promise;return {};};
- const approving=model.answer('approve',{},request);assert.notEqual(sent,request);assert.equal(sent.raw,request.raw);wait.resolve();await approving;assert.equal(request.status,'resolved');
+ const approving=model.answer('approve',{},request,undefined,true);assert.notEqual(sent,request);assert.equal(sent.raw,request.raw);wait.resolve();await approving;assert.equal(request.status,'resolved');
 });
 test('background closes its captured transport even if saving the draft fails',async()=>{
  const {model}=fixture();let closed=0;model.repository.close=()=>closed++;model.persistDraft=async()=>{throw new Error('storage failed');};
@@ -2086,7 +2086,7 @@ test('cancelled credential admission restores the earlier token without selectin
 test('demo answer and stop acknowledgements refresh the selected roster and retain its draft',async()=>{
  const model=createClient();model.useDemo();const review=model.sessions.find(row=>row.id==='demo-agent-review');assert.ok(review);await model.select(review);
  assert.equal(model.decision?.id,'demo-plan-review');model.draft='Keep this draft';model.sourceContext='Keep this source';
- model.loadChat=async()=>{throw new Error('follow-up read failed');};await model.answer('approve',{},model.decision);
+ model.loadChat=async()=>{throw new Error('follow-up read failed');};await model.answer('approve',{},model.decision,undefined,true);
  assert.equal(model.operationState,'done');assert.equal(model.decision.status,'resolved');assert.equal(model.sessions.find(row=>row.id===review.id).state,'working');
  assert.equal(model.selected.state,'working');assert.equal(model.draft,'Keep this draft');assert.equal(model.sourceContext,'Keep this source');
  await model.stop();assert.equal(model.sessions.find(row=>row.id===review.id).state,'idle');assert.equal(model.selected.state,'idle');

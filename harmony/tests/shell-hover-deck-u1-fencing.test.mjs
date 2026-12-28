@@ -121,13 +121,32 @@ function createHarness() {
     const phrases = ix.owner_approval_phrases;
     return Array.isArray(phrases) && typeof phrases[0] === 'string' ? phrases[0] : '';
   };
-  const interactionRequiresCardInput = (dec) => {
+  const payloadRequiresReview = (payload) => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+    const check = (obj) => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+      if (obj.requires_review === true || obj.requiresReview === true) return true;
+      const c = obj.card;
+      return Boolean(c && typeof c === 'object' && !Array.isArray(c) && (c.requires_review === true || c.requiresReview === true));
+    };
+    return check(payload) || check(payload.interaction) || check(payload.data);
+  };
+  const interactionRequiresFullCardReview = (dec) => {
+    const outer = Wire.parse(dec.raw);
+    return payloadRequiresReview(outer) || payloadRequiresReview(rawInteraction(dec));
+  };
+  const interactionSupervisorHeld = (dec) => {
+    const ix = rawInteraction(dec);
+    return Wire.bool(ix, 'delegating') && dec.kind !== 'question';
+  };
+  const interactionRequiresNonReviewCardInput = (dec) => {
     const ix = rawInteraction(dec);
     const tool = Wire.text(ix, 'tool_name');
     if (tool === 'secret_handoff' || tool === 'secret_run' || Wire.bool(ix, 'requires_input')) return true;
     if (dec.kind === 'permission' && (Array.isArray(ix.sender_options) && ix.sender_options.length > 0 || typeof ix.editable_text === 'string')) return true;
     return dec.kind === 'permission' && (dec.fields || []).some((f) => f.required);
   };
+  const interactionRequiresCardInput = (dec) => interactionRequiresFullCardReview(dec) || interactionRequiresNonReviewCardInput(dec);
 
   const toasts = [];
   const haptics = [];
@@ -172,6 +191,10 @@ function createHarness() {
     'urgentCallCenter',
     'interactionCanSubmit',
     'interactionRequiresCardInput',
+    'interactionRequiresNonReviewCardInput',
+    'interactionRequiresFullCardReview',
+    'interactionSupervisorHeld',
+    'payloadRequiresReview',
     'interactionOwnerApprovalPhrase',
     'interactionIsSecretHandoff',
     'interactionIsSecretRun',
@@ -196,6 +219,10 @@ function createHarness() {
     urgentCallCenter,
     interactionCanSubmit,
     interactionRequiresCardInput,
+    interactionRequiresNonReviewCardInput,
+    interactionRequiresFullCardReview,
+    interactionSupervisorHeld,
+    payloadRequiresReview,
     interactionOwnerApprovalPhrase,
     interactionIsSecretHandoff,
     interactionIsSecretRun,
@@ -290,6 +317,7 @@ test('U1-V1/V2/V5: ShellHoverDeck blocks quick-approve for outward writes, actio
     ['message_preview present', makeDecision({ toolName: 'custom_send', extraRaw: { message_preview: { body: 'Send email to client' } } })],
     ['truncated=true', makeDecision({ toolName: 'Bash', extraRaw: { truncated: true, truncation_reason: 'preview_cap' } })],
     ['requires_review=true', makeDecision({ toolName: 'Bash', extraRaw: { requires_review: true } })],
+    ['card.requires_review=true', makeDecision({ toolName: 'Bash', extraRaw: { card: { requires_review: true } } })],
   ];
 
   for (const [label, dec] of cases) {
@@ -297,6 +325,9 @@ test('U1-V1/V2/V5: ShellHoverDeck blocks quick-approve for outward writes, actio
     const target = deck.resolveHoverPendingTarget();
     assert.ok(target, `${label}: should still surface target for Jump`);
     assert.equal(target.canQuickDecide, false, `${label}: must NOT allow hover quick-approve`);
+    if (label.includes('requires_review')) {
+      assert.equal(target.canQuickDeny, true, `${label}: must preserve hover quick-deny`);
+    }
   }
 
   // Ordinary safe permission still allows quick decide

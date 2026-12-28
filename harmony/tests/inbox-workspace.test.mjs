@@ -29,7 +29,8 @@ registerHooks({
     if (specifier === '../core/InboxMessageHelpers')
       return { url: new URL('../core/InboxMessageHelpers.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '../core/OperationSlot' ||
-        specifier === '../core/OutboundSenders' || specifier === '../core/DriverDescriptor' || specifier === '../core/EditorRevision')
+        specifier === '../core/OutboundSenders' || specifier === '../core/DriverDescriptor' || specifier === '../core/EditorRevision' ||
+        specifier === '../core/QuickApprovalGuard' || specifier === '../core/ScreenNotice')
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '../core/TasksKernel')
       return { url: new URL('../core/TasksKernel.ts', context.parentURL).href, shortCircuit: true };

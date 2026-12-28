@@ -1,4 +1,5 @@
 import {
+  interactionCreatedAt,
   interactionHasEditableText,
   interactionHasSenderOptions,
   interactionHasVoiceLintHardBlocks,
@@ -870,9 +871,12 @@ export class HubRepository {
       throw new HttpFailure(403, 'outbound_card_only');
     }
     const feature = secretResolveFeaturesHeader(request.kind, tool, toolInput, allow, fromCard);
+    const createdAt = interactionCreatedAt(request).trim();
     let extraHeaders: Record<string, string> | undefined = undefined;
-    if (feature) {
-      extraHeaders = { 'X-Persona-Features': feature };
+    if (feature || createdAt) {
+      extraHeaders = {};
+      if (feature) extraHeaders['X-Persona-Features'] = feature;
+      if (createdAt) extraHeaders['X-Persona-Interaction-Created-At'] = createdAt;
     }
     return this.call('/api/v1/interactions/' + segment(request.id) + '/resolve', 'POST', body, op, admit,
       false, undefined, false, undefined, extraHeaders);

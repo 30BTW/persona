@@ -7,6 +7,7 @@ import * as catalog from '../entry/src/main/ets/core/XiaoYiIntentCatalog.ts';
 import * as routes from '../entry/src/main/ets/core/XiaoYiRoutes.ts';
 import * as meetings from '../entry/src/main/ets/core/MeetingsBooking.ts';
 import * as watches from '../entry/src/main/ets/core/AssistantWatches.ts';
+import * as quickApproval from '../entry/src/main/ets/core/QuickApprovalGuard.ts';
 import { evaluateInteractiveApprovalSafety } from '../entry/src/main/ets/core/XiaoYiInteractiveCardState.ts';
 import { scopeKey } from '../entry/src/main/ets/core/Domain.ts';
 import {
@@ -79,7 +80,7 @@ class HubTransport {
   close() {}
 }
 const service = ark('xiaoyi/HeadlessHubService', 'HeadlessHubService, HeadlessHubFailure', {
-  ...replay, ...actions, ...catalog, ...meetings, ...watches, ...routes, ...compat, Wire, HubProfile,
+  ...replay, ...actions, ...catalog, ...meetings, ...watches, ...routes, ...compat, ...quickApproval, Wire, HubProfile,
   candidateTlsPin, candidateTlsPinNext, constantTimePinEqual, isValidSpkiPin, normalizePinSet, intakeAmount, intakeRoute, screenLock, HttpFailure, HubTransport, EndpointConfig, Pairing, scopeKey, approvalImpact, evaluateInteractiveApprovalSafety,
   util: { generateRandomUUID: () => 'op-1' }, LocalStore: class {}, CredentialVault: class {},
   loadAgentSetups: JSON.parse, setTimeout: (fn) => setTimeout(fn, 0)
@@ -162,8 +163,8 @@ function fixture() {
     const selectedManager = snap.selectedManager;
     if (manager !== undefined) owner.manager = manager;
     return { ...snap, profile: owner, selectedManager, usedToken: 'tok-1', scope: scopeKey({ groupId: owner.id, managerId: owner.manager }), host: 'example.com',
-      transport: { close() {}, async request(path, method, body, opId, _maxBytes, _timeout, _headers, receiptTarget) {
-        f.calls.push({ path, method, body, owner, opId, receiptTarget });
+      transport: { close() {}, async request(path, method, body, opId, _maxBytes, _timeout, headers, receiptTarget) {
+        f.calls.push({ path, method, body, owner, opId, headers, receiptTarget });
         if (f.respond) {
           const response = f.respond(path, method);
           if (response !== undefined) return JSON.stringify(response);

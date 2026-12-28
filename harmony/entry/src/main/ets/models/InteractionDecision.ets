@@ -50,7 +50,11 @@ import type {
   InteractionReansweredPayload,
   InteractionResolutionInfo
 } from '../core/DelegateDecisions';
+import { payloadRequiresReview } from '../core/QuickApprovalGuard';
+import { parseScreenNotice } from '../core/ScreenNotice';
+import type { ScreenNotice } from '../core/ScreenNotice';
 
+export type { ScreenNotice };
 export { outboundSenderErrorKey };
 
 export const SECRET_HANDOFF_TOOL: string = 'secret_handoff';
@@ -449,7 +453,26 @@ export function interactionSenderState(
   );
 }
 
-export function interactionRequiresCardInput(request: Decision): boolean {
+/** Whether either top-level `requires_review` or `card.requires_review` mandates full-card review (#44443). */
+export function interactionRequiresFullCardReview(request: Decision): boolean {
+  const outer = rawRecord(request);
+  if (payloadRequiresReview(outer)) return true;
+  const data = rawInteraction(request);
+  if (payloadRequiresReview(data)) return true;
+  const card = interactionCard(request);
+  return Boolean(card && payloadRequiresReview(card));
+}
+
+/** Whether the interaction requires filling in explicit input fields or secret credentials. */
+export function interactionRequiresFieldInput(request: Decision): boolean {
+  const data = rawInteraction(request);
+  const tool = Wire.text(data, 'tool_name');
+  if (tool === SECRET_HANDOFF_TOOL || tool === SECRET_RUN_TOOL || Wire.bool(data, 'requires_input')) return true;
+  return request.kind === 'permission' && request.fields.some((field: DecisionField) => field.required);
+}
+
+/** Whether card-only input/review rules other than `requires_review` block quick actions. */
+export function interactionRequiresNonReviewCardInput(request: Decision): boolean {
   const data = rawInteraction(request);
   const tool = Wire.text(data, 'tool_name');
   if (tool === SECRET_HANDOFF_TOOL || tool === SECRET_RUN_TOOL || Wire.bool(data, 'requires_input')) return true;
@@ -460,6 +483,11 @@ export function interactionRequiresCardInput(request: Decision): boolean {
   }
   if (request.kind === 'permission' && (interactionHasSenderOptions(request) || interactionHasEditableText(request) || interactionHasVoiceLintHardBlocks(request))) return true;
   return request.kind === 'permission' && request.fields.some((field: DecisionField) => field.required);
+}
+
+export function interactionRequiresCardInput(request: Decision): boolean {
+  if (interactionRequiresFullCardReview(request)) return true;
+  return interactionRequiresNonReviewCardInput(request);
 }
 
 export function interactionAlwaysLabel(request: Decision): string {
@@ -484,6 +512,16 @@ export function interactionScreenSecret(request: Decision): boolean {
 
 export function interactionHasScreenDialog(request: Decision): boolean {
   return Object.keys(screenDialog(request)).length > 0;
+}
+
+/** Parsed warning/risk/deadline notice for generic screen cards (#44307); `null` when absent or invalid. */
+export function interactionScreenNotice(request: Decision): ScreenNotice | null {
+  if (request.kind !== 'screen') return null;
+  const dialog = screenDialog(request);
+  const direct = parseScreenNotice(dialog);
+  if (direct) return direct;
+  const commandAsk = Wire.object(dialog, 'command_ask');
+  return Object.keys(commandAsk).length > 0 ? parseScreenNotice(commandAsk) : null;
 }
 
 export function interactionIsDelegated(request: Decision): boolean { return Wire.bool(rawInteraction(request),'delegating'); }

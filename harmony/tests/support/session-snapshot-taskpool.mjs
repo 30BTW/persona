@@ -35,7 +35,7 @@ export function registerSnapshotTaskpool() {
       if (context.parentURL?.endsWith('/ClientModel.ets') &&
         ['../core/ReconnectEpochFence', '../core/CollaborationRoles', '../core/HealthKitBridge', '../core/CollaborationTranscript', '../core/UIPlacementReads',
           '../core/UIPlacementsLegacyCompat', '../core/TimelinePolicy', '../core/ConversationPlacements', '../core/SecondaryPlacements', '../core/SavedPromptPlacements',
-          '../core/SavedPrompts', '../core/ChatDiagnostics', '../core/MentionMenu', '../core/LocalRagEngine'].includes(specifier))
+          '../core/SavedPrompts', '../core/ChatDiagnostics', '../core/MentionMenu', '../core/LocalRagEngine', '../core/QuickApprovalGuard', '../core/ScreenNotice'].includes(specifier))
         return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
       if (context.parentURL && specifier.startsWith('.') &&
         ['/UIPlacementReads.ts', '/TimelinePolicy.ts', '/ConversationPlacements.ts', '/UIPlacementProjection.ts', '/UIPlacementResolve.ts',

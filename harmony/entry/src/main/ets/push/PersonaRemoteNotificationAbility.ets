@@ -4,6 +4,7 @@ import type { pushCommon } from '@kit.PushKit';
 import { parsePushPayload } from '../platform/NativePushKit';
 import type { ParsedPushMessage } from '../platform/NativePushKit';
 import { MEETING_GUARD_CATEGORY } from '../core/MeetingGuard';
+import { notificationCategoryForRawJson } from '../core/QuickApprovalGuard';
 import {
   PushDedupeCache,
   sanitizePushDisplayText,
@@ -121,7 +122,8 @@ export default class PersonaRemoteNotificationAbility extends RemoteNotification
     if (parsed.manager) params['manager'] = parsed.manager;
     if (parsed.machine) params['machine'] = parsed.machine;
     if (parsed.session) params['session'] = parsed.session;
-    if (parsed.category) params['notificationCategory'] = parsed.category;
+    const effectiveCategory = notificationCategoryForRawJson(parsed.category || '', parsed.rawData || '');
+    if (effectiveCategory) params['notificationCategory'] = effectiveCategory;
     if (parsed.recordingId) params['recording_id'] = parsed.recordingId;
     if (parsed.relatedKey) params['related_key'] = parsed.relatedKey;
     const safeLink = sanitizePushLink(parsed.link);

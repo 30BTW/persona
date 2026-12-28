@@ -26,6 +26,7 @@ import type { MeetingOccurrenceView } from '../core/MeetingsBooking';
 import type { XiaoYiDelivery } from '../core/XiaoYiDelivery';
 import type { MessageReceiptTarget } from '../core/TransportPolicy';
 import type {
+  XiaoYiApprovalPayload,
   XiaoYiInteraction,
   XiaoYiMachine,
   XiaoYiMeetingOccurrence,
@@ -71,6 +72,16 @@ import {
   validXiaoYiText
 } from '../core/XiaoYiActions';
 import { approvalImpact } from '../core/ApprovalExplanation';
+import {
+  guardQuickApproval,
+  isQuickApprovePayload,
+  payloadEstablishesReviewState,
+  payloadRequiresReview,
+  QUICK_APPROVAL_NEEDS_CONFIRMATION,
+  quickApprovalSnapshotFromWire,
+  resolveStrictWireOwnership
+} from '../core/QuickApprovalGuard';
+import type { QuickApprovalCardSnapshot } from '../core/QuickApprovalGuard';
 import { evaluateInteractiveApprovalSafety } from '../core/XiaoYiInteractiveCardState';
 import type { A2AOperation, A2ASelection } from '../core/XiaoYiA2AEngine';
 import type { A2AReplayStore, QuestionClaim } from '../core/XiaoYiA2AReplay';
@@ -458,7 +469,7 @@ function decodeSessions(rows: Record<string, Object>[]): XiaoYiSession[] {
 }
 
 function requiresForegroundReview(data: Record<string, Object>, id: string, kind: string): boolean {
-  if (Wire.bool(data, 'display_only') || Wire.text(data, 'mirror_of') || Wire.bool(data, 'outward_write') ||
+  if (payloadRequiresReview(data) || Wire.bool(data, 'display_only') || Wire.text(data, 'mirror_of') || Wire.bool(data, 'outward_write') ||
     Wire.has(data, 'message_preview') || !evaluateInteractiveApprovalSafety(data, 'approval', id, kind, true).canApproveInline) return true;
   if (kind !== 'permission') return false;
   if (Wire.text(data, 'kind') !== kind || Wire.has(data, 'decision_class') ||
@@ -472,7 +483,7 @@ function requiresForegroundReview(data: Record<string, Object>, id: string, kind
 // arguments and plan modes cannot safely be combined into an inline approval.
 function outerRequiresReview(row: Record<string, Object>, data: Record<string, Object>, id: string, kind: string): boolean {
   if (row === data) return false;
-  if (Wire.bool(row, 'display_only') || Wire.text(row, 'mirror_of') || Wire.bool(row, 'outward_write') ||
+  if (payloadRequiresReview(row) || Wire.bool(row, 'display_only') || Wire.text(row, 'mirror_of') || Wire.bool(row, 'outward_write') ||
     Wire.has(row, 'message_preview') || Wire.has(row, 'decision_class') ||
     !evaluateInteractiveApprovalSafety(row, 'approval', id, kind, true).canApproveInline) return true;
   for (const key of ['tool_name', 'tool_input', 'plan_then']) {
@@ -485,6 +496,8 @@ function decodeInteractions(rows: Record<string, Object>[]): XiaoYiInteraction[]
   return rows.map((row: Record<string, Object>): XiaoYiInteraction => {
     const nested = Wire.object(row, 'interaction');
     const data = Object.keys(nested).length > 0 ? nested : row;
+    const ownership = resolveStrictWireOwnership(row);
+    const ownershipConflict = ownership === null;
     const id = Wire.text(data, 'id', Wire.text(row, 'id'));
     const kind = Wire.text(data, 'kind', Wire.text(row, 'kind'));
     const sources = data === row ? [data] : [data, row];
@@ -498,8 +511,8 @@ function decodeInteractions(rows: Record<string, Object>[]): XiaoYiInteraction[]
       Wire.rows(Wire.object(row, 'lint_report'), 'hard_blocks').length > 0;
     return {
       id: id,
-      machineId: Wire.text(data, 'machine_id', Wire.text(row, 'machine_id')),
-      sessionId: Wire.text(data, 'session_id', Wire.text(row, 'session_id')),
+      machineId: ownership ? ownership.machine : '',
+      sessionId: ownership ? ownership.session : '',
       kind: kind,
       status: isInteractionClosed(outerStatus) ? outerStatus : Wire.text(data, 'status', outerStatus),
       summary: Wire.text(data, 'summary', Wire.text(data, 'plan', Wire.text(data, 'prompt', Wire.text(data, 'question')))),
@@ -512,7 +525,9 @@ function decodeInteractions(rows: Record<string, Object>[]): XiaoYiInteraction[]
       hasRequiredFields: hasRequiredFields,
       hasSenderOptions: hasSenderOptions,
       hasEditableText: hasEditableText,
-      requiresAppReview: outerRequiresReview(row, data, id, kind) || requiresForegroundReview(data, id, kind),
+      requiresReview: ownershipConflict || payloadRequiresReview(row),
+      reviewStateEstablished: payloadEstablishesReviewState(row),
+      requiresAppReview: ownershipConflict || payloadRequiresReview(row) || outerRequiresReview(row, data, id, kind) || requiresForegroundReview(data, id, kind),
       hasVoiceLintHardBlocks: hasVoiceLintHardBlocks
     };
   });
@@ -1022,7 +1037,8 @@ export class HeadlessHubService implements A2AReplayStore {
     method: string = 'GET',
     body?: Record<string, Object>,
     opId: string = '',
-    receiptTarget: MessageReceiptTarget = 'agent'
+    receiptTarget: MessageReceiptTarget = 'agent',
+    extraHeaders?: Record<string, string>
   ): Promise<Record<string, Object>> {
     const id = conn.profile.id;
     const payload = body !== undefined ? JSON.stringify(body) : '';
@@ -1043,7 +1059,7 @@ export class HeadlessHubService implements A2AReplayStore {
     const message = method === 'POST' && path.endsWith('/messages');
     let received = false;
     try {
-      const raw = await conn.transport.request(path, method, payload, opId, undefined, undefined, undefined, receiptTarget);
+      const raw = await conn.transport.request(path, method, payload, opId, undefined, undefined, extraHeaders, receiptTarget);
       received = true;
       await this.checkCurrent(conn);
       if (message && raw.trim() && !raw.trim().startsWith('{')) return Wire.payload(['state'], ['unknown']);
@@ -1678,7 +1694,9 @@ export class HeadlessHubService implements A2AReplayStore {
         throw new HeadlessHubFailure('xiaoyi_needs_screen');
       }
       const deepLinkUri = sessionRouteUri(conn.profile.id, conn.profile.manager, top.machineId, top.sessionId);
-      const resolution = buildApprovalPayload(top);
+      const resolution: XiaoYiApprovalPayload = top.requiresReview === true
+        ? { kind: 'needs_screen', reason: 'requires_review' }
+        : buildApprovalPayload(top);
       if (resolution.kind === 'needs_screen' || !resolution.body) {
         return {
           approved: false,
@@ -1690,13 +1708,19 @@ export class HeadlessHubService implements A2AReplayStore {
         };
       }
       const opId = util.generateRandomUUID().toLowerCase();
+      const topOccurrence = top.createdAt.trim();
+      const resolveHeaders: Record<string, string> | undefined = topOccurrence
+        ? { 'X-Persona-Interaction-Created-At': topOccurrence }
+        : undefined;
       try {
         await this.requestJson(
           conn,
           '/api/v1/interactions/' + segment(top.id) + '/resolve',
           'POST',
           resolution.body,
-          opId
+          opId,
+          'agent',
+          resolveHeaders
         );
       } catch (error) {
         if (error instanceof HeadlessHubFailure && error.code === 'xiaoyi_hub_update_required') {
@@ -1717,13 +1741,19 @@ export class HeadlessHubService implements A2AReplayStore {
     }
   }
 
-  /** Resolve a specific decision ID from an inline AgentCard confirmation, still fail-closed on lock screen. */
+  /**
+   * Resolve a specific decision ID from an inline AgentCard confirmation, still fail-closed on lock screen.
+   * For any quick-approve payload (`allow: true` / `approve: true`), revalidates against live
+   * `GET /api/v1/interactions` before sending `POST /api/v1/interactions/{id}/resolve` (#44641).
+   */
   async resolveDecision(
     decisionId: string,
     body: Record<string, Object>,
     overrideLocked?: boolean,
     requestedProfileId: string = '',
-    managerOverride?: string
+    managerOverride?: string,
+    occurrence?: string,
+    payloadHasRequiresReview: boolean = false
   ): Promise<void> {
     if (!validXiaoYiId(decisionId)) throw new HeadlessHubFailure('xiaoyi_already_handled');
     const locked = overrideLocked === true || await this.isDeviceLocked();
@@ -1731,8 +1761,78 @@ export class HeadlessHubService implements A2AReplayStore {
     const conn = await this.openConnection(requestedProfileId, managerOverride);
     try {
       const opId = util.generateRandomUUID().toLowerCase();
-      await this.requestJson(conn, '/api/v1/interactions/' + segment(decisionId) + '/resolve', 'POST', body, opId);
+      const cleanOccurrence = (occurrence || '').trim();
+      const isQuestionAnswer = body['answers'] !== undefined;
+      const isPositiveInlineAction = isQuickApprovePayload(body) || isQuestionAnswer;
+      // Never synthesize or rebind a missing displayed occurrence from live Hub state on a positive
+      // inline action (Allow / Plan Approve / Question Choice): fail closed so the user opens the current card.
+      if (isPositiveInlineAction && (!cleanOccurrence || payloadHasRequiresReview)) {
+        throw new Error(QUICK_APPROVAL_NEEDS_CONFIRMATION);
+      }
+      if (isQuestionAnswer) {
+        const interactionsRes = await this.requestJson(conn, '/api/v1/interactions', 'GET');
+        const rows = Wire.rows(interactionsRes, 'interactions');
+        const decoded = decodeInteractions(rows);
+        const expectedMgr = (conn.profile.manager || '').trim();
+        let matched = false;
+        for (let i = 0; i < rows.length; i++) {
+          const snap = quickApprovalSnapshotFromWire(rows[i], { authoritativeLive: true });
+          if (!snap || snap.id !== decisionId) continue;
+          if (expectedMgr && snap.manager && snap.manager !== expectedMgr) continue;
+          const flaggedReview = Boolean(
+            snap.requiresReview || (decoded[i] && (decoded[i].requiresAppReview || decoded[i].requiresReview))
+          );
+          if (snap.createdAt !== cleanOccurrence || !snap.canSubmit || snap.supervisorHeld === true || flaggedReview) {
+            throw new Error(QUICK_APPROVAL_NEEDS_CONFIRMATION);
+          }
+          matched = true;
+        }
+        if (!matched) {
+          throw new Error(QUICK_APPROVAL_NEEDS_CONFIRMATION);
+        }
+      }
+      await guardQuickApproval<void>({
+        id: decisionId,
+        manager: conn.profile.manager || undefined,
+        occurrence: cleanOccurrence || undefined,
+        body: body,
+        payloadRequiresReview: payloadHasRequiresReview,
+        liveLoaded: [],
+        fetchLiveCards: async (): Promise<readonly QuickApprovalCardSnapshot[]> => {
+          const interactionsRes = await this.requestJson(conn, '/api/v1/interactions', 'GET');
+          const rows = Wire.rows(interactionsRes, 'interactions');
+          const decoded = decodeInteractions(rows);
+          const snapshots: QuickApprovalCardSnapshot[] = [];
+          for (let i = 0; i < rows.length; i++) {
+            const snap = quickApprovalSnapshotFromWire(rows[i], { authoritativeLive: true });
+            if (!snap) continue;
+            if (decoded[i] && (decoded[i].requiresAppReview || decoded[i].requiresReview)) {
+              snap.requiresInput = true;
+              snap.requiresReview = true;
+            }
+            snapshots.push(snap);
+          }
+          return snapshots;
+        },
+        resolve: async (resolvedBody: Record<string, Object>): Promise<void> => {
+          const resolveHeaders: Record<string, string> | undefined = cleanOccurrence
+            ? { 'X-Persona-Interaction-Created-At': cleanOccurrence }
+            : undefined;
+          await this.requestJson(
+            conn,
+            '/api/v1/interactions/' + segment(decisionId) + '/resolve',
+            'POST',
+            resolvedBody,
+            opId,
+            'agent',
+            resolveHeaders
+          );
+        }
+      });
     } catch (error) {
+      if (error instanceof Error && error.message === QUICK_APPROVAL_NEEDS_CONFIRMATION) {
+        throw new HeadlessHubFailure('xiaoyi_needs_screen', conn.host);
+      }
       if (error instanceof HeadlessHubFailure && error.code === 'xiaoyi_hub_update_required') {
         throw new HeadlessHubFailure('xiaoyi_already_handled', conn.host);
       }

@@ -1,6 +1,7 @@
 /** Pure payload parser and inline confirmation state machine for AgentUIExtensionAbility cards. */
 
 import { parseXiaoYiUri } from './XiaoYiRoutes';
+import { payloadRequiresReview } from './QuickApprovalGuard';
 import {
   buildQuestionResolutionPayload,
   containsSecretOrCredentialText,
@@ -73,6 +74,8 @@ export interface AgentCardModel {
   sessions: AgentCardSessionRow[];
   decisionId: string;
   decisionKind: string;
+  createdAt: string;
+  requiresReview: boolean;
   canApproveInline: boolean;
   riskLevel: XiaoYiCardRiskLevel;
   riskTag: string;
@@ -166,6 +169,32 @@ export function parseAgentCardPayload(params?: Record<string, Object>): AgentCar
   const decisionKind = rawDecisionKind || (variant === 'plan' ? 'plan' : variant === 'permission_diff' ? 'permission' : variant === 'question' ? 'question' : '');
   const canApproveFlag = readBool(map, 'canApproveInline');
   const decisionId = clip(readStr(map, 'decisionId'), 128);
+  const rawInteraction = map['interaction'];
+  const nestedInteraction = rawInteraction && typeof rawInteraction === 'object' && !Array.isArray(rawInteraction)
+    ? rawInteraction as Record<string, Object>
+    : undefined;
+  const rawCard = map['card'];
+  const nestedCard = rawCard && typeof rawCard === 'object' && !Array.isArray(rawCard)
+    ? rawCard as Record<string, Object>
+    : undefined;
+  const rawData = map['data'];
+  const nestedData = rawData && typeof rawData === 'object' && !Array.isArray(rawData)
+    ? rawData as Record<string, Object>
+    : undefined;
+  const rawDataInteraction = nestedData ? nestedData['interaction'] : undefined;
+  const nestedDataInteraction = rawDataInteraction && typeof rawDataInteraction === 'object' && !Array.isArray(rawDataInteraction)
+    ? rawDataInteraction as Record<string, Object>
+    : undefined;
+  const createdAt = clip(
+    readStr(map, 'createdAt') ||
+      readStr(map, 'created_at') ||
+      (nestedInteraction ? (readStr(nestedInteraction, 'created_at') || readStr(nestedInteraction, 'createdAt')) : '') ||
+      (nestedCard ? (readStr(nestedCard, 'created_at') || readStr(nestedCard, 'createdAt')) : '') ||
+      (nestedData ? (readStr(nestedData, 'created_at') || readStr(nestedData, 'createdAt')) : '') ||
+      (nestedDataInteraction ? (readStr(nestedDataInteraction, 'created_at') || readStr(nestedDataInteraction, 'createdAt')) : ''),
+    64
+  );
+  const requiresReview = payloadRequiresReview(map);
 
   const safety = evaluateInteractiveApprovalSafety(map, variant, decisionId, decisionKind, canApproveFlag);
   const riskLevel = normalizeCardRiskLevel(readStr(map, 'riskLevel') || readStr(map, 'risk'), safety.blockedReason, variant);
@@ -205,6 +234,8 @@ export function parseAgentCardPayload(params?: Record<string, Object>): AgentCar
     sessions: parseSessions(map['sessions']),
     decisionId: decisionId,
     decisionKind: decisionKind,
+    createdAt: createdAt,
+    requiresReview: requiresReview,
     canApproveInline: safety.canApproveInline,
     riskLevel: riskLevel,
     riskTag: riskTag,

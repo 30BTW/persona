@@ -1,0 +1,84 @@
+{
+  "string": [
+    {
+      "name": "perm_offer_launch_failed_next",
+      "value": "続けるには、このコンピューターの起動設定を確認するか、別のモデルやコンピューターで新しいタスクを始めるようPersonaに伝えてください。"
+    },
+    {
+      "name": "perm_offer_agent_unknown_next",
+      "value": "続けるには、Persona にこの読み取り専用タスクを閉じて新しいタスクを始めてもらい、開始カードで権限をご自身で確認してください。または、Claude Code など Persona が判別できるランチャーに切り替えてください。"
+    },
+    {
+      "name": "perm_offer_agent_settings",
+      "value": "この Agent の権限は Agent 自身の設定で決まるため、ここから Persona が許可することはできません。"
+    },
+    {
+      "name": "perm_offer_new_task_next",
+      "value": "続けるには、Persona にこの読み取り専用タスクを閉じて新しいタスクを始めてもらってください。"
+    },
+    {
+      "name": "perm_offer_offline_next",
+      "value": "つながってから選んでください。別のコンピュータを使うには、Persona に新しいタスクを始めてもらってください。"
+    },
+    {
+      "name": "perm_offer_target_next",
+      "value": "続けるには、Persona にこの読み取り専用タスクを閉じて、コンピュータとフォルダを指定した新しいタスクを始めてもらってください。"
+    },
+    {
+      "name": "perm_offer_outdated",
+      "value": "このカードは、タスクの現在の会話やフォルダと一致しなくなりました。"
+    },
+    {
+      "name": "perm_offer_outdated_next",
+      "value": "更新しても変わらない場合は、Persona に新しいカードを出してもらってください。"
+    },
+    {
+      "name": "perm_offer_unverified_next",
+      "value": "更新してから再度お試しください。"
+    },
+    {
+      "name": "screen_warning_delete_files",
+      "value": "このコマンドがファイルを削除しないか確認できません"
+    },
+    {
+      "name": "screen_warning_generic",
+      "value": "Claude Code がこのコマンドについて警告しています"
+    },
+    {
+      "name": "screen_show_original",
+      "value": "原文を表示"
+    },
+    {
+      "name": "screen_hide_original",
+      "value": "原文を隠す"
+    },
+    {
+      "name": "screen_countdown_allow",
+      "value": "{time} 後に自動許可"
+    },
+    {
+      "name": "screen_countdown_deny",
+      "value": "{time} 後に自動拒否"
+    },
+    {
+      "name": "screen_countdown_expired_allow",
+      "value": "時間切れ：Claude Code が許可しました"
+    },
+    {
+      "name": "screen_countdown_expired_deny",
+      "value": "時間切れ：Claude Code が拒否しました"
+    },
+    {
+      "name": "interaction_open_to_review",
+      "value": "開いて確認"
+    },
+    {
+      "name": "interaction_open_to_fill_in",
+      "value": "開いて入力"
+    },
+    {
+      "name": "interaction_review_required_notice",
+      "value": "Persona でカード全体を開いて確認してから許可してください。"
+    }
+  ]
+}

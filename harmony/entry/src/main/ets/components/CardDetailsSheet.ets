@@ -1,6 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { outwardPlainText, outwardSafeMarkdown } from '../core/CardActions';
+import type { ScreenNotice } from '../core/ScreenNotice';
 import { Colors } from '../design/Colors';
 import { ButtonStyles } from '../design/Controls';
 import { PersonaSectionLabel, PersonaSheetHeader, PersonaStatusPill } from '../design/NormalizedPrimitives';
@@ -13,6 +14,7 @@ import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { Disclosure } from './Disclosure';
 import { MarkdownText } from './MarkdownText';
+import { ScreenNoticeBody } from './ScreenNoticeBody';
 
 export type CardDetailsFormat = 'text' | 'code' | 'terminal' | 'markdown';
 
@@ -34,6 +36,7 @@ export struct CardDetailsSheet {
   @Param rawLabel: string = '';
   @Param rawText: string = '';
   @Param hideOriginal: boolean = false;
+  @Param screenNotice: ScreenNotice | null = null;
   @Param requestKey: string = '';
   @Event onLink: (address: string) => void = (_address: string) => {};
   @Event onClose: () => void = () => {};
@@ -124,6 +127,14 @@ export struct CardDetailsSheet {
               label: this.senderText,
               showDot: true,
               identity: 'card.details.sender'
+            })
+          }
+
+          if (this.screenNotice) {
+            ScreenNoticeBody({
+              notice: this.screenNotice,
+              compact: false,
+              requestKey: this.requestKey
             })
           }
 

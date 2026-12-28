@@ -1208,6 +1208,8 @@ export class XiaoYiA2AEngine {
         extras['decisionKind'] = top.kind;
         extras['summary'] = top.summary || top.toolName || top.kind;
         extras['canApproveInline'] = target && validXiaoYiId(top.id) && top.id.length <= 128 && approvalPlan.kind === 'resolve';
+        if (top.createdAt) extras['createdAt'] = top.createdAt;
+        if (top.requiresReview) extras['requiresReview'] = true;
         if (summary.profileId) extras['profileId'] = summary.profileId;
         if (summary.managerId) extras['managerId'] = summary.managerId;
         sink.addArtifact(req.taskId, {

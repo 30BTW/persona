@@ -1,6 +1,7 @@
 import {
   computePlanStartReadiness,
   ExecutionPermissionChoice,
+  formatPermissionGuidanceText,
   planTaskIsDeferred,
   isOwnerConfirmablePreview,
   unverifiedPlanCopy,
@@ -878,9 +879,11 @@ export struct AssistantPlanCard {
             (this.planTaskExecChoice(item, index)!.isBlocked && permissionBlockedReasonKey(this.planTaskExecChoice(item, index)!.reason))) {
             Column({ space: Tokens.spaceXs }) {
               Text(this.planTaskPreview(item, index)?.reason === 'unverified'
-                ? tr(unverifiedPlanCopy(this.planTaskPreview(item, index)!).why)
-                  .replace('{machine}', () => this.planTaskMachineText(item, index))
-                  .replace('{launcher}', () => this.planTaskPreview(item, index)!.launcher)
+                ? formatPermissionGuidanceText(
+                  tr(unverifiedPlanCopy(this.planTaskPreview(item, index)!).why),
+                  this.planTaskMachineText(item, index),
+                  this.planTaskPreview(item, index)!.launcher
+                )
                 : tr(permissionBlockedReasonKey(this.planTaskExecChoice(item, index)!.reason)))
                 .id('plan.task.permission.blocked.detail')
                 .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
@@ -888,6 +891,17 @@ export struct AssistantPlanCard {
                 .maxFontScale(Tokens.typeMaxScale('caption'))
                 .fontColor(this.planTaskPreview(item, index)?.reason === 'unverified' ? Colors.working : Colors.danger)
                 .width('100%')
+              if (this.planTaskPreview(item, index)?.reason === 'unverified' &&
+                unverifiedPlanCopy(this.planTaskPreview(item, index)!).detail) {
+                Text(unverifiedPlanCopy(this.planTaskPreview(item, index)!).detail!)
+                  .id('plan.task.permission.unverified_detail')
+                  .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary)
+                  .wordBreak(WordBreak.BREAK_WORD)
+                  .width('100%')
+              }
               if (this.planTaskPreview(item, index)?.reason === 'unverified') {
                 Text(tr(unverifiedPlanCopy(this.planTaskPreview(item, index)!).next).replace('{edit}', () => tr('edit')))
                   .id('plan.task.permission.next')

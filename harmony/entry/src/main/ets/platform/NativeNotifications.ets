@@ -12,6 +12,11 @@ import {
   MEETING_GUARD_CATEGORY,
   MEETING_GUARD_END_ACTION
 } from '../core/MeetingGuard';
+import {
+  INTERACTION_INPUT_CATEGORY,
+  notificationCategoryForPayload,
+  payloadRequiresReview
+} from '../core/QuickApprovalGuard';
 
 export const NOTIFICATION_ACTION: string = 'persona.notification.OPEN';
 
@@ -121,6 +126,8 @@ export class NativeNotifications {
       const guardRecordingId = isMeetingGuardNotification(data) ? extractMeetingGuardRecordingId(data) : '';
       const rawLink = Wire.text(data, 'link');
       const isMeetingGuardBody = !!guardRecordingId || rawLink === '/meetings';
+      const reviewRequired = payloadRequiresReview(data);
+      const effectiveCategory = notificationCategoryForPayload(Wire.text(data, 'category'), data);
       // Meeting guard notifications route to Meetings (`/meetings`), while session alerts open the authenticated catalog session.
       const target = isMeetingGuardBody
         ? Wire.payload(
@@ -129,6 +136,9 @@ export class NativeNotifications {
           )
         : await this.sessionTarget(model, catalog, row, machine, session, profile, manager);
       if (!stillCurrent()) return;
+      if (!isMeetingGuardBody && (reviewRequired || effectiveCategory === INTERACTION_INPUT_CATEGORY)) {
+        target['notificationCategory'] = INTERACTION_INPUT_CATEGORY;
+      }
       const agent = await wantAgent.getWantAgent({ wants: [{ bundleName: bundleName, abilityName: 'EntryAbility', action: NOTIFICATION_ACTION, parameters: target }],
         actionType: wantAgent.OperationType.START_ABILITY, requestCode: id, actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG] });
       let actionButtons: Array<notificationManager.NotificationActionButton> | undefined = undefined;

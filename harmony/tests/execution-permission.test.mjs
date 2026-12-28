@@ -124,3 +124,39 @@ test('keeps a cause a newer server sends as it came, and never confirms it', () 
   const known = mod.parseTaskPermissionPreview({ ...row, unverified_cause: 'agent_unknown' });
   assert.equal(known.owner_confirmable, true);
 });
+
+test('formats launch_failed unverified_detail, {name} guidance substitution, and decision offer unverified causes', () => {
+  const preview = mod.parseTaskPermissionPreview({
+    requested: 'auto',
+    effective: 'default',
+    source: 'agent',
+    revision: 'r3',
+    reason: 'unverified',
+    unverified_cause: 'launch_failed',
+    unverified_detail: 'launcher exited with status 1',
+    machine: 'studio-mac'
+  });
+  assert.deepEqual(mod.unverifiedPlanCopy(preview), {
+    why: 'perm_launch_failed',
+    next: 'perm_launch_failed_next',
+    detail: 'launcher exited with status 1'
+  });
+  assert.equal(
+    mod.formatPermissionGuidanceText('Couldn’t verify this task’s launch settings on {name}.', 'Mac Studio', ''),
+    'Couldn’t verify this task’s launch settings on Mac Studio.'
+  );
+
+  const offer = mod.parseExecutionPermission({
+    revision: 'o1',
+    mode: 'auto',
+    source: 'agent',
+    machine: 'studio-mac',
+    reason: 'unverified',
+    unverified_cause: 'launch_failed'
+  });
+  assert.equal(offer.unverifiedCause, 'launch_failed');
+  assert.deepEqual(mod.unverifiedOfferCopy(offer), {
+    why: 'perm_launch_failed',
+    next: 'perm_offer_launch_failed_next'
+  });
+});
