@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/modelhttp/sourceproxy"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
@@ -585,7 +586,7 @@ func (resp *launcherEnvResponse) claudeArgs(args []string, nodeDir string, warn 
 	resp.Clear = withProviderToolSearch(resp.Clear, env)
 	resp.Env, resp.Clear = sessionOutput(env, resp.Clear, resp.MaxOutput, model)
 	effort := launchEffort(resp.Effort, resp.ModelDefaultEfforts, resp.NoEffort, model)
-	return claudePowerShellArgs(context.Background(), nodeDir, claudeEffortArgs(argv, len(argv)-len(args), effort))
+	return claudePowerShellArgs(context.Background(), nodeDir, claude.EffortArgs(argv, len(argv)-len(args), effort))
 }
 
 // localClaudeArgv is the command line of a local launcher: its program, the registered arguments, the registered
@@ -606,7 +607,7 @@ func (resp *launcherEnvResponse) localClaudeArgv(args, launcherArgs []string) []
 		model = resp.Model
 	}
 	effort := launchEffort(resp.Effort, resp.ModelDefaultEfforts, resp.NoEffort, model)
-	return claudeEffortArgs(argv, own, effort)
+	return claude.EffortArgs(argv, own, effort)
 }
 
 // localProgram is the file a local launcher runs: its program's name on this process's PATH, or the path given (a "~/"
@@ -935,8 +936,12 @@ func gatewayModelArgsFor(args, env []string, disableSuffix bool, warn func(strin
 // Launch leaves it out for a session model the gateway says takes none (launchEffort, #8798).
 // codexCatalog is the model catalog URL of a Codex provider's gateway, "" for none (codexProviderArgs).
 func launchArgv(agent string, args, respArgs []string, respEffort, respModel string, respEnv []string, codexCatalog string) []string {
+	if agent == "claude" {
+		launchArgs, _, _, _, _ := agentexec.PrepareManagedLaunchArgs(agent, args, respArgs, respModel, agentexec.WithoutModelArgs)
+		return claude.EffortArgs(append(launchArgs, args...), len(launchArgs), respEffort)
+	}
 	return codexstart.BuildManagedLaunchArgv(agent, args, respArgs, respEffort, respModel,
-		agentexec.WithoutModelArgs, claudeEffortArgs,
+		agentexec.WithoutModelArgs,
 		func(merged []string) []string { return codexProviderArgs(merged, respEnv, codexCatalog) },
 		codexValueFlags,
 		func() string {
@@ -945,22 +950,6 @@ func launchArgv(agent string, args, respArgs []string, respEffort, respModel str
 			}
 			return ""
 		})
-}
-
-func claudeEffortArgs(argv []string, callerStart int, effort string) []string {
-	if effort == "" {
-		return argv
-	}
-	for i, arg := range argv {
-		if arg == "--" {
-			callerStart = min(i, callerStart)
-			break
-		}
-		if arg == "--effort" || strings.HasPrefix(arg, "--effort=") {
-			return argv
-		}
-	}
-	return slices.Insert(argv, callerStart, "--effort", effort)
 }
 
 // codexProviderArgs point a managed Codex launcher's codex at its gateway: a model provider of Persona's own, read

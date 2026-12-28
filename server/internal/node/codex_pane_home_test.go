@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testhome"
 )
@@ -315,8 +316,8 @@ func TestCodexPaneIdentitySupersedesTimedOutReadAfterCooldown(t *testing.T) {
 }
 
 func TestHerdrFollowsCodexInPlaceRewriteAndLegacyHookBinary(t *testing.T) {
-	if !codexHookBinary("/opt/bin/"+compat.DaemonBinary) || !codexHookBinary("/opt/bin/"+compat.NodeUpgrade+".exe") {
-		t.Fatal("codexHookBinary rejected legacy daemon or node binary")
+	if !codexhooks.Binary("/opt/bin/"+compat.DaemonBinary) || !codexhooks.Binary("/opt/bin/"+compat.NodeUpgrade+".exe") {
+		t.Fatal("codexhooks.Binary rejected legacy daemon or node binary")
 	}
 	n, childID := remoteTestNode(t), "f8000000-0000-4000-8000-000000000002"
 	writeThread(t, n.home, remoteRaw, n.home, "original")

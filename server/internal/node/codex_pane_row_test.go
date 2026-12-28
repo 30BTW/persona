@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -262,7 +263,7 @@ func TestCodexPaneFormerTitleNamesAnotherThread(t *testing.T) {
 `)
 			if tc.hook {
 				n.codexHookPanes = map[string]string{cxPane: cxID}
-				n.codexHooks = map[string]codexHookState{cxID: {pane: cxPane, codexHookReport: codexHookReport{At: now, SessionID: cxID}}}
+				n.codexHooks = map[string]codexHookState{cxID: {pane: cxPane, Report: codexhooks.Report{At: now, SessionID: cxID}}}
 			}
 			n.setAgents([]host.Agent{pane})
 			if got := n.sessionOfPane(cxPane); got != cxID {
