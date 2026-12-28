@@ -310,18 +310,16 @@ func unwrapCall(args []resolvedArg, calls *[]shellCall, depth int) bool {
 		return true
 
 	case "sh", "bash", "zsh", "dash", "ksh", "ash":
+		sawC := false
 		for i := 1; i < len(args); i++ {
 			if !args[i].static {
 				return false
 			}
 			flag := args[i].val
 			if flag == "--" {
-				break
-			}
-			if !strings.HasPrefix(flag, "-") {
-				break
-			}
-			if flag == "-c" || (len(flag) > 2 && flag[0] == '-' && flag[1] != '-' && strings.ContainsRune(flag[1:], 'c')) {
+				if !sawC {
+					return true
+				}
 				if i+1 >= len(args) || !args[i+1].static {
 					return false
 				}
@@ -332,8 +330,51 @@ func unwrapCall(args []resolvedArg, calls *[]shellCall, depth int) bool {
 				*calls = append(*calls, sub...)
 				return true
 			}
+			if len(flag) > 1 && (flag[0] == '-' || flag[0] == '+') {
+				if flag == "--rcfile" || flag == "--init-file" {
+					if i+1 >= len(args) {
+						return !sawC
+					}
+					if !args[i+1].static {
+						return false
+					}
+					i++
+					continue
+				}
+				if strings.HasPrefix(flag, "--") {
+					continue
+				}
+				takesVal := false
+				for _, r := range flag[1:] {
+					if flag[0] == '-' && r == 'c' {
+						sawC = true
+					}
+					if r == 'o' || r == 'O' {
+						takesVal = true
+					}
+				}
+				if takesVal {
+					if i+1 >= len(args) {
+						return !sawC
+					}
+					if !args[i+1].static {
+						return false
+					}
+					i++
+				}
+				continue
+			}
+			if !sawC {
+				return true
+			}
+			sub, ok := parseShellCalls(flag, depth+1)
+			if !ok {
+				return false
+			}
+			*calls = append(*calls, sub...)
+			return true
 		}
-		return true
+		return !sawC
 
 	case "env":
 		for i := 1; i < len(args); i++ {
@@ -341,6 +382,14 @@ func unwrapCall(args []resolvedArg, calls *[]shellCall, depth int) bool {
 				return false
 			}
 			v := args[i].val
+			if v == "--" {
+				if i+1 < len(args) {
+					rest := args[i+1:]
+					*calls = append(*calls, shellCall{args: rest})
+					return unwrapCall(rest, calls, depth+1)
+				}
+				return true
+			}
 			if v == "-S" || v == "--split-string" {
 				if i+1 >= len(args) || !args[i+1].static {
 					return false
@@ -360,9 +409,45 @@ func unwrapCall(args []resolvedArg, calls *[]shellCall, depth int) bool {
 				*calls = append(*calls, sub...)
 				return true
 			}
+			if strings.HasPrefix(v, "-") && !strings.HasPrefix(v, "--") && len(v) > 1 {
+				for j := 1; j < len(v); j++ {
+					switch v[j] {
+					case 'S':
+						split := v[j+1:]
+						if split == "" {
+							if i+1 >= len(args) || !args[i+1].static {
+								return false
+							}
+							split = args[i+1].val
+						}
+						sub, ok := parseShellCalls(split, depth+1)
+						if !ok {
+							return false
+						}
+						*calls = append(*calls, sub...)
+						return true
+					case 'u', 'C':
+						if j+1 == len(v) {
+							if i+1 < len(args) {
+								if !args[i+1].static {
+									return false
+								}
+								i++
+							}
+						}
+						j = len(v)
+					}
+				}
+				continue
+			}
 			if strings.HasPrefix(v, "-") {
-				if v == "-u" || v == "-C" || v == "--unset" || v == "--chdir" {
-					i++
+				if v == "--unset" || v == "--chdir" {
+					if i+1 < len(args) {
+						if !args[i+1].static {
+							return false
+						}
+						i++
+					}
 				}
 				continue
 			}
