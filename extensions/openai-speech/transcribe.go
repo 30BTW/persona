@@ -619,11 +619,12 @@ func (j *transcriptionJob) worker() {
 				continue
 			}
 
+			wasFailing := consecFails > 0
 			consecFails = 0
 			succeeded++
 			sessions++
 			totalSeconds += res.duration
-			if sessions == 1 {
+			if sessions == 1 || wasFailing {
 				j.pl.recordIfCurrent(j.print, serviceASR, nil, lat, sourceUse)
 			}
 			for _, seg := range res.sentences {
