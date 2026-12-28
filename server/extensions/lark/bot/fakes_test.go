@@ -144,7 +144,10 @@ type feishuFake struct {
 
 	order         []string
 	failImageSend bool
+	failCardSend  bool
 	uploadFail    bool
+	threads       map[string]string
+	threadGets    int
 }
 
 type sendCallRecord struct {
@@ -161,7 +164,7 @@ type updateCallRecord struct {
 
 func newFeishuFake(t *testing.T) *feishuFake {
 	t.Helper()
-	f := &feishuFake{t: t, sendMode: "ok", uuidSeen: map[string]string{}}
+	f := &feishuFake{t: t, sendMode: "ok", uuidSeen: map[string]string{}, threads: map[string]string{}}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/open-apis/auth/v3/tenant_access_token/internal", func(w http.ResponseWriter, r *http.Request) {
@@ -201,6 +204,12 @@ func newFeishuFake(t *testing.T) *feishuFake {
 			_, _ = io.WriteString(w, `{"code":230001,"msg":"image rejected"}`)
 			return
 		}
+		if f.failCardSend && msgType == "interactive" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(400)
+			_, _ = io.WriteString(w, `{"code":230001,"msg":"card rejected"}`)
+			return
+		}
 
 		w.Header().Set("Content-Type", "application/json")
 		switch mode {
@@ -224,6 +233,16 @@ func newFeishuFake(t *testing.T) *feishuFake {
 	}
 	mux.HandleFunc("/open-apis/im/v1/messages", handleSend)
 	mux.HandleFunc("/open-apis/im/v1/messages/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			id := strings.TrimPrefix(r.URL.Path, "/open-apis/im/v1/messages/")
+			f.mu.Lock()
+			f.threadGets++
+			threadID := f.threads[id]
+			f.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"code":0,"data":{"items":[{"thread_id":"`+threadID+`"}]}}`)
+			return
+		}
 		if r.Method == http.MethodPatch || r.Method == http.MethodPut {
 			body, _ := io.ReadAll(r.Body)
 			var parsed map[string]any
@@ -300,6 +319,12 @@ func (f *feishuFake) distinctUUIDs() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.uuidSeen)
+}
+
+func (f *feishuFake) threadLookups() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.threadGets
 }
 
 func (f *feishuFake) dedupCount() int {

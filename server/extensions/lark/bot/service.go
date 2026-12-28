@@ -46,7 +46,11 @@ type Host interface {
 type Identity interface {
 	// OwnerOpenID is the paired owner's Lark open id, or "" when no owner is paired.
 	OwnerOpenID() string
-	// GroupAllowed reports whether the host currently accepts messages from chatID.
+	// OwnerChatID is the paired owner's private chat id, or "" when the host has not projected it.
+	// It is what lets a button press tell the owner's DM from a group chat.
+	OwnerChatID() string
+	// GroupAllowed reports whether the host currently enables the group chatID. The host owns that
+	// policy; when it cannot project it, the plugin denies group presses instead of inventing state.
 	GroupAllowed(chatID string) bool
 }
 
@@ -156,8 +160,10 @@ func newService(cfg config) *Service {
 	if cfg.receiveTimeout <= 0 {
 		cfg.receiveTimeout = 2 * time.Second
 	}
+	// The host answers "processing" at about 2s and Feishu's card callback window is about 3s
+	// (docs/extensions/channels.md); wait long enough for the processing answer without racing it.
 	if cfg.pressTimeout <= 0 {
-		cfg.pressTimeout = 2 * time.Second
+		cfg.pressTimeout = 2500 * time.Millisecond
 	}
 	if cfg.now == nil {
 		cfg.now = time.Now

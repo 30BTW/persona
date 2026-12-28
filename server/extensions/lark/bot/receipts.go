@@ -180,3 +180,48 @@ func (s *Service) receiptForMessage(ctx context.Context, messageID string) (stri
 	}
 	return "", nil
 }
+
+// commitReceiptAndIndex writes the sent receipt and its message-id index in one atomic batch, so a crash
+// cannot leave an editable message without its kind.
+func (s *Service) commitReceiptAndIndex(ctx context.Context, key string, expected int64, doc *receiptDoc, messageID string) error {
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	receiptOp, err := ext.RecordPut(receiptCollection, key, expected, []byte(key), data)
+	if err != nil {
+		return err
+	}
+	indexKey := messageIndexKey(messageID)
+	indexOp, err := ext.RecordPut(receiptCollection, indexKey, 0, []byte(indexKey), []byte(key))
+	if err != nil {
+		return err
+	}
+	req, err := s.cfg.records.StorageRequest(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.cfg.records.RecordsCommit(ctx, ext.RecordBatch{
+		RequestID: req.RequestID, Ops: []wire.RecordOperation{receiptOp, indexOp},
+	})
+	return err
+}
+
+// segmentKindForMessage resolves the segment kind through the atomic message-id index. The plugin has
+// never been registered before the atomic index existed, so there are no older receipts to scan.
+func (s *Service) segmentKindForMessage(ctx context.Context, messageID string) (kind string, found bool, err error) {
+	ref, err := s.receiptForMessage(ctx, messageID)
+	if err != nil || ref == "" {
+		return "", false, err
+	}
+	doc, _, ok, err := s.loadReceipt(ctx, ref)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	for _, seg := range doc.Segments {
+		if seg.MessageID == messageID {
+			return seg.Kind, true, nil
+		}
+	}
+	return "", false, nil
+}

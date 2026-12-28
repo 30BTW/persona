@@ -88,9 +88,15 @@ func (s *Service) handleCardAction(ctx context.Context, payload []byte) ([]byte,
 	}
 	operator := ev.Event.Operator.OpenID
 	ownerID := s.cfg.identity.OwnerOpenID()
-	if operator == "" || ownerID == "" || operator != ownerID {
-		// The clicker is not the paired owner: do not report a press at all.
+	chatID := ev.Event.Context.OpenChatID
+	if operator == "" || ownerID == "" || operator != ownerID || chatID == "" {
+		// The clicker is not the paired owner, or the card chat is missing: do not report a press.
 		return toast("warning", s.message("owner_only")), nil
+	}
+	if !s.chatAllowsPress(chatID) {
+		// Not the owner's private chat and not an enabled group. Missing host projection denies
+		// rather than guessing whether a group is allowed.
+		return toast("warning", s.message("chat_not_allowed")), nil
 	}
 
 	token := stringValue(ev.Event.Action.Value["token"])
@@ -113,8 +119,9 @@ func (s *Service) handleCardAction(ctx context.Context, payload []byte) ([]byte,
 		Confirmed:    confirmed,
 	})
 	if err != nil {
-		// The call failed: answering 500 lets the platform redeliver; the host's one-time action keeps it safe.
-		return nil, err
+		// A failed or timed-out press may already have counted. Ack normally so the platform does not
+		// redeliver the same click; tell the owner to check the App.
+		return toast("warning", s.message("press_check_app")), nil
 	}
 
 	text := strings.TrimSpace(res.Text)
@@ -130,13 +137,36 @@ func (s *Service) handleCardAction(ctx context.Context, payload []byte) ([]byte,
 		return toast("success", text), nil
 	case wire.ChannelPressStatusOver:
 		s.clearConfirm(key)
-		return toast("info", text), nil
+		if strings.TrimSpace(res.Text) == "" {
+			text = s.message("card_ended")
+		}
+		// Answer the card callback with the button-free card in the same response: Feishu's window is
+		// about 3s and a follow-up PATCH can exceed it after the host's wait.
+		card, err := renderCard(text, nil)
+		if err != nil {
+			return toast("info", text), nil
+		}
+		return toastWithCard("info", text, card), nil
 	case wire.ChannelPressStatusRefused:
 		// Keep the armed confirmation and the buttons; the host says this press did not count.
 		return toast("warning", text), nil
 	default:
 		return toast("info", text), nil
 	}
+}
+
+// chatAllowsPress verifies the card's chat against the host projection. The owner DM is identified by
+// the host-provided chat id; every other chat is a group and must be enabled by the host policy. The card
+// callback has no documented chat-type field, so without the owner chat id or an enabled-group projection
+// the plugin denies and never guesses.
+func (s *Service) chatAllowsPress(chatID string) bool {
+	if s.cfg.identity == nil {
+		return false
+	}
+	if ownerChat := s.cfg.identity.OwnerChatID(); ownerChat != "" && chatID == ownerChat {
+		return true
+	}
+	return s.cfg.identity.GroupAllowed(chatID)
 }
 
 // press bounds the host call like receive, so a stuck host cannot hold the event loop or block later messages.
@@ -197,5 +227,16 @@ func toast(kind, content string) []byte {
 	raw, _ := json.Marshal(map[string]any{
 		"toast": map[string]string{"type": kind, "content": content},
 	})
+	return raw
+}
+
+// toastWithCard answers a card callback with both a toast and the replacement card (CardPayload "raw"),
+// mirroring the built-in botcard.CardResponse encoding.
+func toastWithCard(kind, content, cardJSON string) []byte {
+	resp := map[string]any{"toast": map[string]string{"type": kind, "content": content}}
+	if cardJSON != "" {
+		resp["card"] = map[string]any{"type": "raw", "data": json.RawMessage(cardJSON)}
+	}
+	raw, _ := json.Marshal(resp)
 	return raw
 }
