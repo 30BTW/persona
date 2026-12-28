@@ -458,7 +458,7 @@ nonisolated enum ExtensionMarketSaveResult: Equatable, Sendable {
     /// Market IDs deleted while the first list read was in flight. That read's snapshot can still contain them because
     /// the hub built it before the delete answer arrived, so merging the late list must not resurrect them. The
     /// tombstone is dropped when the first list settles or the same ID is added or updated again.
-    @ObservationIgnored private var deletedIDsBeforeFirstLoad = Set<String>()
+    @ObservationIgnored private var deletedIDsBeforeFirstLoad: Set<String> = []
     /// Whether plugins from the markets upgrade themselves (nil: a hub without auto-upgrade, or not read yet).
     private(set) var autoUpgrade: Bool?
     @ObservationIgnored private let deps: Deps
@@ -466,13 +466,19 @@ nonisolated enum ExtensionMarketSaveResult: Equatable, Sendable {
     @ObservationIgnored private var capturedAPI: APIClient?
     var manager: String? {
         if let capturedAPI { return capturedAPI.managerID }
-        if let explicitManager { return explicitManager }
+        if let normalizedManager { return normalizedManager }
         return deps.api()?.currentAssistantSettings().managerID
     }
 
+    /// The explicit manager with surrounding whitespace dropped; empty/whitespace means the current manager.
+    private var normalizedManager: String? {
+        guard let explicitManager else { return nil }
+        let trimmed = explicitManager.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     init(manager: String? = nil, deps: Deps = .live) {
-        let trimmed = manager?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.explicitManager = trimmed?.isEmpty == false ? trimmed : nil
+        self.explicitManager = manager
         self.deps = deps
     }
 
@@ -671,8 +677,8 @@ nonisolated enum ExtensionMarketSaveResult: Equatable, Sendable {
 
     private func api() throws -> APIClient {
         if capturedAPI == nil {
-            if let explicitManager {
-                capturedAPI = deps.api()?.manager(explicitManager)
+            if let normalizedManager {
+                capturedAPI = deps.api()?.manager(normalizedManager)
             } else {
                 capturedAPI = deps.api()?.currentAssistantSettings()
             }

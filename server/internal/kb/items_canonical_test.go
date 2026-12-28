@@ -387,10 +387,10 @@ func TestMergeCanonicalPopulatesKeyAndBodyHashOnSameRevision(t *testing.T) {
 	}
 	syncItem := kbwire.Item{
 		Kind: KindDoc, ID: "doxcnSameRev", Title: "Design Spec",
-		URL: "https://example.feishu.cn/docx/doxcnSameRev",
+		URL:          "https://example.feishu.cn/docx/doxcnSameRev",
 		CanonicalKey: larksyncwire.KeyDoc + "doxcnSameRev",
-		Aliases: []string{"wikcnSameRev"},
-		Revision: 0, Content: "body text", BodyHash: "hash-body-text",
+		Aliases:      []string{"wikcnSameRev"},
+		Revision:     0, Content: "body text", BodyHash: "hash-body-text",
 		Sources: []kbwire.SourceRef{syncRef("b1", larksyncwire.EntryWiki)},
 	}
 	collect(t, e, larksyncwire.ConnectorID, syncItem)
@@ -426,7 +426,7 @@ func TestLegacyUpdatePreservesCanonicalBodyAndSignals(t *testing.T) {
 	}
 	synced := kbwire.Item{
 		Kind: KindDoc, ID: "doxcnFull", Title: "Synced Doc",
-		URL: "https://example.feishu.cn/docx/doxcnFull",
+		URL:          "https://example.feishu.cn/docx/doxcnFull",
 		CanonicalKey: larksyncwire.KeyDoc + "doxcnFull", Aliases: []string{"wikcnStub"},
 		Revision: 0, Content: "full synced body", BodyHash: "hash-full",
 		BodyState: kbwire.BodyComplete, BodyBytes: len("full synced body"), BodyFetchedAt: fetchedAt,
@@ -471,16 +471,16 @@ func TestKeepCanonicalAndMergeInvariantsProperty(t *testing.T) {
 
 		old := &Item{
 			Kind: KindDoc, ID: "doc-1", Source: "lark",
-			CanonicalKey: larksyncwire.KeyDoc + "obj-1",
-			Aliases:      []string{"obj-1"},
-			Sources:      []kbwire.SourceRef{syncRef("b1", larksyncwire.EntryDrive)},
-			Revision:     oldRev,
-			Content:      oldBody,
-			BodyHash:     "hash-" + oldBody,
-			BodyState:    kbwire.BodyComplete,
-			BodyBytes:    len(oldBody),
+			CanonicalKey:  larksyncwire.KeyDoc + "obj-1",
+			Aliases:       []string{"obj-1"},
+			Sources:       []kbwire.SourceRef{syncRef("b1", larksyncwire.EntryDrive)},
+			Revision:      oldRev,
+			Content:       oldBody,
+			BodyHash:      "hash-" + oldBody,
+			BodyState:     kbwire.BodyComplete,
+			BodyBytes:     len(oldBody),
 			BodyFetchedAt: fetchedAt,
-			Signals:      kbwire.CanonicalSignals(oldSignals),
+			Signals:       kbwire.CanonicalSignals(oldSignals),
 		}
 		incoming := &Item{
 			Kind:      KindDoc,

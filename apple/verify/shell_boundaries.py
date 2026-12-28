@@ -78,6 +78,8 @@ SHARED_EXPORTS = {
     "ComposerSurface",
     "ComposerModelLabel",
     "SidebarRoute",
+    # Generic vertical-bar layout helper used by standalone feature pages; it only reads the environment.
+    "WithVerticalBars",
 }
 SHARED_MEMBERS = {
     "AgentActionItem": {"screenTitle"},
