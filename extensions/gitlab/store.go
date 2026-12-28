@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -93,12 +94,45 @@ func hashReceiptKey(rawKey string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// redactStoreError removes the host paths of the extension's data directory from a storage error, so an error shown
+// to people or written to a log never names a path on the host. Paths are matched as given, cleaned, with forward
+// slashes and with escaped backslashes as a quoted Windows path prints them.
+func redactStoreError(err error, paths ...string) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	for _, p := range paths {
+		if p == "" || p == "." || p == string(filepath.Separator) {
+			continue
+		}
+		clean := filepath.Clean(p)
+		forms := []string{
+			p,
+			clean,
+			filepath.ToSlash(p),
+			filepath.ToSlash(clean),
+			strings.ReplaceAll(p, `\`, `\\`),
+			strings.ReplaceAll(clean, `\`, `\\`),
+		}
+		for _, form := range forms {
+			if form != "" && form != "." && form != string(filepath.Separator) {
+				msg = strings.ReplaceAll(msg, form, "[redacted path]")
+			}
+		}
+	}
+	if msg == err.Error() {
+		return err
+	}
+	return errors.New(msg)
+}
+
 func openWriteStore(dir string) (*writeStore, error) {
 	if dir == "" {
 		return newWriteStore(""), nil
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return nil, redactStoreError(err, dir)
 	}
 	path, err := pluginkit.JoinUnder(dir, "write-receipts.json")
 	if err != nil {
@@ -110,7 +144,7 @@ func openWriteStore(dir string) (*writeStore, error) {
 		return s, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, redactStoreError(err, s.path, dir)
 	}
 	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.Mode().IsRegular() {
 		return nil, errors.New("GitLab write receipts path must be a regular file")
@@ -120,19 +154,19 @@ func openWriteStore(dir string) (*writeStore, error) {
 	}
 	f, err := os.Open(s.path)
 	if err != nil {
-		return nil, err
+		return nil, redactStoreError(err, s.path, dir)
 	}
 	defer f.Close()
 	fstatInfo, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, redactStoreError(err, s.path, dir)
 	}
 	if !fstatInfo.Mode().IsRegular() || !os.SameFile(lstatInfo, fstatInfo) {
 		return nil, errors.New("GitLab write receipts path must be a regular file")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxReceiptFileBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, redactStoreError(err, s.path, dir)
 	}
 	if len(data) > maxReceiptFileBytes {
 		return nil, errors.New("GitLab write receipts are invalid")
@@ -361,7 +395,7 @@ func (s *writeStore) writeLocked() error {
 			return errors.New("GitLab write receipts path must be a regular file")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return redactStoreError(err, s.path, filepath.Dir(s.path))
 	}
 	data, err := json.Marshal(s.entries)
 	if err != nil {
@@ -371,9 +405,9 @@ func (s *writeStore) writeLocked() error {
 		return errors.New("GitLab write receipts exceed maximum size")
 	}
 	if s.persist != nil {
-		return s.persist(s.path, data)
+		return redactStoreError(s.persist(s.path, data), s.path, filepath.Dir(s.path))
 	}
-	return pluginkit.WriteFileAtomic(s.path, data, 0o600)
+	return redactStoreError(pluginkit.WriteFileAtomic(s.path, data, 0o600), s.path, filepath.Dir(s.path))
 }
 
 func clipReceiptText(text string) string {

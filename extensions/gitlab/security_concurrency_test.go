@@ -112,9 +112,7 @@ func TestWriteStoreRejectsSymlinkOversizedAndMalformedEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 		dir := t.TempDir()
-		if err := os.Symlink(outsideFile, filepath.Join(dir, "write-receipts.json")); err != nil {
-			t.Fatal(err)
-		}
+		symlinkOrSkip(t, outsideFile, filepath.Join(dir, "write-receipts.json"))
 		if _, err := openWriteStore(dir); err == nil {
 			t.Fatal("openWriteStore followed symlink to outside file")
 		}
@@ -166,9 +164,7 @@ func TestWriteStoreRejectsSymlinkOversizedAndMalformedEntries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(outsideFile, store.path); err != nil {
-			t.Fatal(err)
-		}
+		symlinkOrSkip(t, outsideFile, store.path)
 		if _, err := store.commit("req-symlink", "k", func() (string, error) { return "ok", nil }); err == nil {
 			t.Fatal("commit wrote over a symlink path")
 		}
@@ -954,6 +950,15 @@ func TestConcurrentInitActionsAndReadsUnderRace(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+// symlinkOrSkip creates a symbolic link, skipping the test where the host does not allow one, such as Windows without
+// the create-symbolic-link privilege.
+func symlinkOrSkip(t *testing.T, oldname, newname string) {
+	t.Helper()
+	if err := os.Symlink(oldname, newname); err != nil {
+		t.Skipf("symbolic links are not permitted on this host: %v", err)
+	}
 }
 
 func mustMarshal(t *testing.T, v any) []byte {
