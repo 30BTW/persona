@@ -20,6 +20,7 @@ package federation
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"io"
@@ -40,7 +41,34 @@ const (
 	// VoiceSpeakBodyLimit matches modules/voice/speak.go's 64 KiB JSON request limit.
 	VoiceSpeakBodyLimit    = 64 << 10
 	voiceFallbackBodyLimit = 64 << 10 // bounded capture of center error / /info JSON bodies
+	voiceListInspectLimit  = 2 << 20  // bounded decompression cap for extension list JSON
 )
+
+func isGzipContentEncoding(header http.Header) bool {
+	enc := strings.TrimSpace(header.Get("Content-Encoding"))
+	return strings.EqualFold(enc, "gzip") || strings.EqualFold(enc, "x-gzip")
+}
+
+// decodeInspectBody returns the uncompressed bytes of raw (capped at limit) so
+// gzipped primary responses do not blind JSON inspection on standby members.
+func decodeInspectBody(header http.Header, raw []byte, limit int) ([]byte, bool) {
+	if strings.TrimSpace(header.Get("Content-Encoding")) == "" {
+		return raw, true
+	}
+	if !isGzipContentEncoding(header) {
+		return nil, false
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, false
+	}
+	defer gz.Close()
+	decoded, err := io.ReadAll(io.LimitReader(gz, int64(limit)+1))
+	if err != nil || len(decoded) > limit {
+		return nil, false
+	}
+	return decoded, true
+}
 
 // SpeakHeaderTimeout is PrimaryHeaderTimeout for /speak, which takes longer to its first byte.
 var SpeakHeaderTimeout = 20 * time.Second
@@ -314,6 +342,9 @@ func (h *peer) ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request,
 				pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "peer", "peer"
 				compat.SetHeader(pr.Out.Header, hdrPeerTTL, itoa(TTL(pr.In.Context())-1))
 				pr.Out.Header.Del("X-Forwarded-For")
+				if leaf == "info" || leaf == "models" || leaf == "voices" {
+					pr.Out.Header.Del("Accept-Encoding")
+				}
 			},
 			Transport:     tr,
 			FlushInterval: -1,
@@ -324,14 +355,14 @@ func (h *peer) ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request,
 					return nil
 				}
 				if res.StatusCode == http.StatusOK {
-					if leaf == "info" && res.Header.Get("Content-Encoding") == "" {
+					if leaf == "info" && (strings.TrimSpace(res.Header.Get("Content-Encoding")) == "" || isGzipContentEncoding(res.Header)) {
 						orig := res.Body
 						b, err := io.ReadAll(io.LimitReader(orig, voiceFallbackBodyLimit+1))
 						if err != nil {
 							return err
 						}
 						if len(b) <= voiceFallbackBodyLimit {
-							if VoiceInfoNeedsSetup(b) {
+							if decoded, ok := decodeInspectBody(res.Header, b, voiceFallbackBodyLimit); ok && VoiceInfoNeedsSetup(decoded) {
 								return &voiceFallbackTrigger{
 									status:         res.StatusCode,
 									header:         res.Header.Clone(),
@@ -358,7 +389,11 @@ func (h *peer) ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request,
 						return err
 					}
 					peek := b[:min(len(b), voiceFallbackBodyLimit)]
-					if ShouldFallbackVoiceStatus(res.StatusCode, justVerified != nil, peek) {
+					inspectBody := peek
+					if decoded, ok := decodeInspectBody(res.Header, peek, voiceFallbackBodyLimit); ok {
+						inspectBody = decoded
+					}
+					if ShouldFallbackVoiceStatus(res.StatusCode, justVerified != nil, inspectBody) {
 						return &voiceFallbackTrigger{
 							status: res.StatusCode,
 							header: res.Header.Clone(),
@@ -445,9 +480,10 @@ func (h *peer) ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request,
 
 	// When center returned 200 /info with setup reasons, only replace it if local /info is 200 and configured (no setup).
 	if replay != nil && replay.centerHadSetup {
+		localReq.Header.Del("Accept-Encoding")
 		bw := newVoiceBodyRecorder()
 		invokeLocal(bw)
-		if bw.status == http.StatusOK && !VoiceInfoNeedsSetup(bw.body.Bytes()) {
+		if decoded, ok := decodeInspectBody(bw.header, bw.body.Bytes(), voiceFallbackBodyLimit); bw.status == http.StatusOK && ok && !VoiceInfoNeedsSetup(decoded) {
 			WriteReplay(w, bw.status, bw.header, bw.body.Bytes())
 			return
 		}
@@ -498,6 +534,7 @@ func (h *peer) ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Reque
 				pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "peer", "peer"
 				compat.SetHeader(pr.Out.Header, hdrPeerTTL, itoa(TTL(pr.In.Context())-1))
 				pr.Out.Header.Del("X-Forwarded-For")
+				pr.Out.Header.Del("Accept-Encoding")
 			},
 			Transport:     tr,
 			FlushInterval: -1,
@@ -539,7 +576,11 @@ func (h *peer) ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Reque
 	}
 
 	// Non-fallback responses (e.g. 401/403/400/429) pass through unchanged.
-	if !centerUnreachable && centerStatus != http.StatusOK && !ShouldFallbackVoiceStatus(centerStatus, justVerified != nil, centerBody) {
+	inspectCenterBody := centerBody
+	if decoded, ok := decodeInspectBody(centerHeader, centerBody, voiceListInspectLimit); ok {
+		inspectCenterBody = decoded
+	}
+	if !centerUnreachable && centerStatus != http.StatusOK && !ShouldFallbackVoiceStatus(centerStatus, justVerified != nil, inspectCenterBody) {
 		replayCenter()
 		return
 	}
@@ -551,9 +592,14 @@ func (h *peer) ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Reque
 			replayCenter()
 			return
 		}
+		listBody, ok := decodeInspectBody(centerHeader, centerBody, voiceListInspectLimit)
+		if !ok {
+			replayCenter()
+			return
+		}
 		var top map[string]json.RawMessage
 		var items []json.RawMessage
-		if json.Unmarshal(centerBody, &top) != nil || json.Unmarshal(top[key], &items) != nil {
+		if json.Unmarshal(listBody, &top) != nil || json.Unmarshal(top[key], &items) != nil {
 			replayCenter()
 			return
 		}
@@ -592,6 +638,7 @@ func (h *peer) ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Reque
 		copyHeaders(w.Header(), centerHeader)
 		w.Header().Del(hdrPeerAuth)
 		w.Header().Del("Content-Length")
+		w.Header().Del("Content-Encoding")
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(out)
