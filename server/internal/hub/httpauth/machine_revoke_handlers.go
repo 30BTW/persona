@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -231,7 +232,7 @@ func AdminPage(dir string, embedded fs.FS) http.Handler {
 		}
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		file := name
-		if st, err := fs.Stat(site, name); err != nil || st.IsDir() || strings.HasPrefix(path.Base(name), ".") {
+		if HasHiddenPathSegment(name) || !IsStaticFile(site, name) {
 			if strings.HasPrefix(name, "admin/assets/") {
 				http.NotFound(w, r)
 				return
@@ -261,6 +262,18 @@ func AdminPage(dir string, embedded fs.FS) http.Handler {
 		}
 		http.ServeContent(w, r, path.Base(file), st.ModTime(), rs)
 	})
+}
+
+// HasHiddenPathSegment reports whether any slash-separated segment of a cleaned
+// static path starts with a leading dot (such as ".git" or ".hidden").
+func HasHiddenPathSegment(name string) bool {
+	return slices.ContainsFunc(strings.Split(name, "/"), func(seg string) bool { return strings.HasPrefix(seg, ".") })
+}
+
+// IsStaticFile reports whether name exists in site and is not a directory.
+func IsStaticFile(site fs.FS, name string) bool {
+	st, err := fs.Stat(site, name)
+	return err == nil && !st.IsDir()
 }
 
 // RemoveMachineEntry takes the machine entry out of hub.json; found is false when it was not there.
