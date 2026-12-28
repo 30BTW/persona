@@ -269,24 +269,28 @@ export function parseCliModels(stdout) {
         j++
         if (depth <= 0) break
       }
-      i = j
-      try {
-        const obj = JSON.parse(chunk.join('\n'))
-        const { providerID, modelID } = splitModelId(line)
-        const limit = sanitizeLimit(obj.limit)
-        const variants = sanitizeVariants(obj.variants)
-        out.push({
-          providerID: obj.providerID || providerID,
-          id: obj.modelID || obj.id || modelID,
-          name: obj.name || modelID,
-          status: obj.status,
-          enabled: obj.enabled,
-          limit,
-          variants,
-        })
-        continue
-      } catch {
-        // fall through to plain header entry
+      if (depth === 0) {
+        try {
+          const obj = JSON.parse(chunk.join('\n'))
+          if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+            i = j
+            const { providerID, modelID } = splitModelId(line)
+            const limit = sanitizeLimit(obj.limit)
+            const variants = sanitizeVariants(obj.variants)
+            out.push({
+              providerID: obj.providerID || providerID,
+              id: obj.modelID || obj.id || modelID,
+              name: obj.name || modelID,
+              status: obj.status,
+              enabled: obj.enabled,
+              limit,
+              variants,
+            })
+            continue
+          }
+        } catch {
+          // fall through to plain header entry without discarding subsequent models
+        }
       }
     }
     const { providerID, modelID } = splitModelId(line)
@@ -481,7 +485,7 @@ export function buildLauncher({ name = 'opencode', displayName = 'opencode', mod
  */
 export async function discoverCliModels({ bin = 'opencode', env = process.env, timeoutMs = DEFAULT_CLI_TIMEOUT_MS, signal } = {}) {
   const run = (args) => new Promise((resolve, reject) => {
-    execFile(bin, args, { env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, signal }, (err, stdout, stderr) => {
+    execFile(bin, args, { env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, signal, windowsHide: true }, (err, stdout, stderr) => {
       if (err) {
         const msg = String(stderr || err.message || err).trim()
         reject(new Error(msg || `${bin} ${args.join(' ')} failed`))

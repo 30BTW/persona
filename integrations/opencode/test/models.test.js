@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { childProcessCalls, hidesWindow } from '../../runtime-sdk/testing/child-process.mjs'
 import {
   buildLauncher,
   discoverCliModels,
@@ -590,6 +592,39 @@ test('normalizeModels and resolveModel match slash defaults/requests against col
     providerID: 'anthropic',
     modelID: 'claude-opus-4-6',
   })
+})
+
+test('parseCliModels recovers subsequent models after a malformed or truncated verbose JSON block', () => {
+  const out = [
+    'provider-a/broken',
+    '{ "id": "broken", "name": "Truncated"',
+    'provider-b/good',
+    '{',
+    '  "id": "good",',
+    '  "providerID": "provider-b",',
+    '  "name": "Good Model",',
+    '  "limit": { "context": 128000 }',
+    '}',
+    'provider-c/plain',
+  ].join('\n')
+  const parsed = parseCliModels(out)
+  assert.deepEqual(parsed.map((m) => `${m.providerID}/${m.id}`), [
+    'provider-a/broken',
+    'provider-b/good',
+    'provider-c/plain',
+  ])
+  assert.equal(parsed[1].name, 'Good Model')
+  assert.equal(parsed[1].limit?.context, 128000)
+})
+
+test('discoverCliModels passes windowsHide: true to child_process.execFile', () => {
+  const source = readFileSync(fileURLToPath(new URL('../lib/models.js', import.meta.url)), 'utf8')
+  const { imports, calls } = childProcessCalls(source)
+  assert.equal(imports, true)
+  assert.ok(calls.length > 0)
+  for (const call of calls) {
+    assert.ok(hidesWindow(call.text), `models.js: ${call.name}(...) must pass windowsHide: true`)
+  }
 })
 
 
