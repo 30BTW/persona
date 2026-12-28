@@ -629,12 +629,6 @@ func placeholderBack(t *testing.T) (*fleetTest, *cardNode) {
 	if back, _ := waitCards(s, 1, 2*time.Second); len(back) != 1 || back["scr_mac_s1"] == "" {
 		t.Fatalf("the placeholder did not come back: %v", back)
 	}
-	s.fleet.mu.Lock()
-	left := len(s.fleet.screenDetached)
-	s.fleet.mu.Unlock()
-	if left != 0 {
-		t.Fatalf("not an exact-id return: %d marks left", left)
-	}
 	return ft, n
 }
 

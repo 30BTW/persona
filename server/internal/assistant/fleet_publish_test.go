@@ -289,14 +289,11 @@ func TestFleetLogicalIndexUnknownRead(t *testing.T) {
 					t.Fatalf("archivedInventory returned %v for an unknown list", err)
 				}
 				checkMarks("archivedInventory")
-				s.fleet.mu.Lock()
-				s.fleet.screenAnswered = map[string]answeredScreen{"screen": {machine: "mac", session: "idle"}}
-				s.fleet.mu.Unlock()
+				s.fleet.screen.MarkAnswered("screen", "mac", "idle", nil, time.Time{})
 				s.sessionsChanged("mac")
-				s.fleet.mu.Lock()
-				_, keptScreen := s.fleet.screenAnswered["screen"]
-				s.fleet.mu.Unlock()
-				if !keptScreen {
+				// The gate suppresses a card while the answer hold is present.
+				admit, _ := s.fleet.screen.ScreenCardGate("mac", proto.Session{SessionID: "idle"}, "", nil, "screen", time.Now())
+				if admit {
 					t.Fatal("an unknown list cleared the screen answer guard")
 				}
 				if n, a := len(ft.toldOf(assistantwire.EventFleetSessions)), len(ft.toldOf(assistantwire.EventFleetArchived)); n != sent || a != archived {
