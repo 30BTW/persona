@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 )
@@ -31,7 +32,7 @@ func TestOrcaTaskWorkspaceGroupsThreeAgentsAndKeepsUserTerminal(t *testing.T) {
 	ready := screenFixture(t, "claude-2.1.312-empty-162.txt")
 	w.o.Handle("terminal.send", func(p map[string]any) any {
 		handle, line := str(p["terminal"]), str(p["text"])
-		procs.set(orcaFakePane(handle), orcaProc{pid: 4242, agent: "claude"})
+		procs.set(orcaFakePane(handle), orca.NewProc(4242, "claude", "", time.Time{}, ""))
 		w.o.SetScreen(handle, ready)
 		return map[string]any{"send": map[string]any{"handle": handle, "accepted": true, "bytesWritten": len(line)}}
 	})

@@ -449,7 +449,7 @@ func TestPeerSessionClassHonorsNewerProcessPermissionMode(t *testing.T) {
 		Entrypoint: "claude-desktop-3p",
 		dir:        filepath.Join(home, ".claude", "sessions"),
 	}
-	if got := peerSessionClass(n, proc, sidA); got != peerModeBypass {
+	if got := peerSessionClass(t.Context(), n, proc, sidA); got != peerModeBypass {
 		t.Fatalf("peerSessionClass = %q, want %q", got, peerModeBypass)
 	}
 }

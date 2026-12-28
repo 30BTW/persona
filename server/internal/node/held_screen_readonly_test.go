@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
 )
 
 // #25972: a Claude session Persona cannot read a terminal pane from (desktop app / IDE) has no screen dialog, so the
@@ -126,7 +127,7 @@ func TestPeerHeldNoticeCause(t *testing.T) {
 			if err := os.WriteFile(path, []byte(line+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			got, ok := peerHeldNotice(path, 0)
+			got, ok := peer.HeldNotice(path, 0)
 			if ok != tc.wantOK {
 				t.Fatalf("ok=%v want %v (cause %q)", ok, tc.wantOK, got)
 			}

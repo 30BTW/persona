@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/proto"
 	"io"
 	"os"
@@ -156,7 +157,7 @@ func TestWindowsHerdrRestorePowerShellUsesNativeScript(t *testing.T) {
 	command := powerShell7HelperCommand(t)
 	dir := t.TempDir()
 	want := []string{"restore ' 中文 $[]", ""}
-	argv, ok := powerShellResumeArgvIn(dir, command+localShellArgs(want))
+	argv, ok := termherdr.PowerShellResumeArgvIn(dir, command+localShellArgs(want))
 	if !ok || !herdrTakes(argv) || len(argv) != 2 || !strings.HasSuffix(argv[1], ".ps1") {
 		t.Fatal(argv)
 	}

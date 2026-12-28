@@ -543,7 +543,7 @@ type Node struct {
 
 	// paneClaudes: when the outside-claude list first saw each claude whose environment names an engine pane, by pid
 	// (claudeInPane's grace while its engine has not reported it yet).
-	paneClaudes map[int]paneClaudeSeen
+	paneClaudes map[int]claude.PaneGraceSeen
 	// workspaceDirs avoids resolving every listed session directory every second.
 	workspaceDirs workspaceDirectoryCache
 
@@ -2854,9 +2854,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		ctx = withSupervisionDelivery(ctx, p.MessageSource)
 		// claudepeer.go: who wrote it, for the relay head of an outside Claude's inbox and the card of a message it holds
 		ctx = withRelayFrom(ctx, dialogwire.HeldSend{From: opts.RelayFrom, FromRuntime: opts.RelayFromRuntime, FromSession: opts.RelayFromSession}, opts.RelayFromMachine)
-		ctx, waits := withComputerWait(ctx)    // claudebg.go: an outside Claude took it behind a dialog
-		ctx, queued := withSendQueued(ctx)     // codex_desktop_queue.go: it waits behind the turn under way
-		ctx, compacted := withCompactNote(ctx) // compact_before_send.go: compacted first, or held for it (#11137)
+		ctx, waits := claude.WithComputerWait(ctx) // claudebg.go: an outside Claude took it behind a dialog
+		ctx, queued := withSendQueued(ctx)         // codex_desktop_queue.go: it waits behind the turn under way
+		ctx, compacted := withCompactNote(ctx)     // compact_before_send.go: compacted first, or held for it (#11137)
 		var owner *ownerDelivery
 		if opts.OwnerInput && ownerInputExact(params) {
 			ctx, owner = withOwnerDelivery(ctx) // ccplugin.go: which way the owner's message went in

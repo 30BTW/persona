@@ -8,17 +8,16 @@
 # interface that is gone. Nothing raises them.
 agentexec/modelpool.UpdatePorts                   85
 assistant.ReapDeps                                81
-agentexec/termhost/herdr.BackfillDeps             72
-agentexec/termhost/herdr.FollowDeps               62
+agentexec/termhost/herdr.BackfillDeps             71
+agentexec/termhost/herdr.FollowDeps               61
 agentexec/modelpool.TerminalPort                  61
 agentexec/claude.ModeReflowPort                   56
-agentexec/termhost/herdr.ResumeDeps               56
-agentexec/claude.BgHost                           53
+agentexec/termhost/herdr.ResumeDeps               55
 assistant.W122GuestProcessDeps                    47
 agentexec/claude/desktop.DesktopNewPort           43
 assistant.CacheWarmDeps                           43
 agentexec/modelswitch.PlanHost                    40
-agentexec/termhost/herdr.BuildDeps                38
+agentexec/termhost/herdr.BuildDeps                37
 assistant.TaskInventoryDeps                       36
 assistant.Proc                                    35
 agentexec/codex/codexdesktop.Host                 34
@@ -35,7 +34,6 @@ assistant.W123RunnerAttachSink                    24
 taskworkspace/local.Host                          24
 agentexec/claude/desktop.DesktopOpenPort          23
 agentexec/termhost/orcahost.BridgeLocal           22
-agentexec/claude.BgMetaView                       21
 assistant.W122InterruptDeps                       21
 assistant.W123RoundDeps                           21
 agentexec/modelpool.AssistantModesPort            20

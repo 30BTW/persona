@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -153,8 +153,6 @@ func (w *foregroundStallWatch) finish(o *foregroundStallObservation, now time.Ti
 	o.readAt, o.fingerprint = now, fingerprint
 }
 
-var codexBackgroundFooter = lazyre.New(`(?m)^[ \t]*[•◦][ \t]+(?:Waiting for background terminal\b|[^\n]*[1-9][0-9]* background terminals? running\b)`)
-
 func foregroundScreenUsable(agent, text string) bool {
 	plain := screen.Plain(text)
 	if strings.TrimSpace(plain) == "" || screen.Choosing(plain) || screen.ParseDialog(plain) != nil {
@@ -162,18 +160,9 @@ func foregroundScreenUsable(agent, text string) bool {
 	}
 	switch agent {
 	case "codex", traexAgent:
-		c := screen.ReadCodex(plain)
-		if c.AsyncReady || c.Compacting || codexBackgroundFooter.MatchString(plain) {
-			return false
-		}
-		switch c.View {
-		case screen.CodexApproval, screen.CodexQuestion, screen.CodexAsyncPane, screen.CodexTranscript, screen.CodexDialog:
-			return false
-		}
+		return codex.ForegroundScreen(plain)
 	case "claude":
-		if screen.ClaudeHasRunningTask(plain) {
-			return false
-		}
+		return !screen.ClaudeHasRunningTask(plain)
 	}
 	return true
 }

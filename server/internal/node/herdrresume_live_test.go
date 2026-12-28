@@ -157,7 +157,7 @@ func TestLiveHerdrResumesThroughTheLauncher(t *testing.T) {
 		if err := attach.Start(); err != nil {
 			t.Fatal(err)
 		}
-		dropped := herdrDropsResume(c.ServerVersion(ctx)) // herdr resumes bare: what to expect, not what to accept
+		dropped := termherdr.DropsResume(c.ServerVersion(ctx)) // herdr resumes bare: what to expect, not what to accept
 		waitWithin(t, 90*time.Second, "every agent resumed on the new server", func() bool {
 			for _, a := range agents {
 				g, err := c.AgentGet(ctx, a.pane)

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Takeover writer lifecycle flow. A takeover handoff must tell a live Claude
@@ -290,24 +292,26 @@ func CanStopOutsideProc(c BgProc, port TakeoverWriterPort) bool {
 }
 
 // CloseOutsideCLI stops a live outside claude_cli process via SIGTERM only,
-// leaving its host shell running. It returns (false, nil) when id is not an
-// outside Claude session, ErrOutsideCloseNotInTerminal for non-cli outside
-// sources (claude_bg, claude_desktop) or unverified processes, and ErrTakeover*
-// when writer verification or stop fails.
+// leaving its host shell running. outside finds the outside Claude with a session
+// open and source is what it lists under. It returns (false, nil) when there is
+// none, ErrOutsideCloseNotInTerminal for non-cli outside sources (claude_bg,
+// claude_desktop) or unverified processes, and ErrTakeover* when writer
+// verification or stop fails. sessionPIDs are the live claudes with id open.
 func CloseOutsideCLI(
 	ctx context.Context,
 	id string,
-	flow *BgFlow,
-	grace, forget time.Duration,
+	outside func(string) (BgProc, bool),
+	source func(BgProc) string,
 	port TakeoverWriterPort,
 	exitWait time.Duration,
 	agentLive func(string) bool,
+	sessionPIDs func(string) []int,
 ) (bool, error) {
-	c, ok := flow.OutsideClaude(id, grace, forget)
+	c, ok := outside(id)
 	if !ok {
 		return false, nil
 	}
-	if flow.OutsideSource(c, grace, forget) != "claude_cli" {
+	if source(c) != proto.SourceClaudeTerminal {
 		return true, ErrOutsideCloseNotInTerminal
 	}
 	profile := filepath.Dir(c.dir)
@@ -321,8 +325,8 @@ func CloseOutsideCLI(
 	if agentLive(id) {
 		return true, ErrTakeoverChanged
 	}
-	for _, other := range flow.h.LiveClaudes() {
-		if other.sessionID == id && other.pid != writer.PID() {
+	for _, pid := range sessionPIDs(id) {
+		if pid != writer.PID() {
 			return true, ErrTakeoverForkOnly
 		}
 	}

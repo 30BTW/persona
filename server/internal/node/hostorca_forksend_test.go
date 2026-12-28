@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -41,7 +42,7 @@ func orcaWaiting(t *testing.T, pid int) (*Node, *orcarttest.Fake, *fakeProcs, st
 	o.SetTerminals(orcaTerm("term_1", "tab1", "leaf1", "claude"))
 	o.SetWorktrees(orcarttest.Worktree("repo::"+orcaCwd, orcaCwd, "refs/heads/feature-x",
 		orcarttest.Agent("tab1:leaf1", "claude", "waiting")))
-	procs.set("tab1:leaf1", orcaProc{pid: pid, agent: "claude"})
+	procs.set("tab1:leaf1", orca.NewProc(pid, "claude", "", time.Time{}, ""))
 	return n, o, procs, home
 }
 

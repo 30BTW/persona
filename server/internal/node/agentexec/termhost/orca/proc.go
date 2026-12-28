@@ -1,6 +1,7 @@
 package orca
 
 import (
+	"cmp"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -10,9 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
-// Proc is an agent process in front in one of Orca's terminals. It is the execution-domain projection of the node's
-// internal orcaProc value; the node keeps its own value type with unexported fields for its white-box tests and
-// converts at the seam. It is a value object built through NewProc.
+// Proc is an agent process in front in one of Orca's terminals. It is a value object built through NewProc.
 type Proc struct {
 	pid   int
 	agent string // claude | codex | traex | omp | agy
@@ -84,12 +83,12 @@ func PaneOf(env string) string {
 	return ""
 }
 
-// progName is a command line's program as the scans compare it: its base name. The Windows table reader has its own
-// ".exe"/".cmd"/".bat"-stripping name and stays in the node package; the Orca ps/proc scans run on Linux and macOS.
+// progName is a command line's program as the scans compare it: its base name. The Windows table reader passes AgentOf
+// its own ".exe"/".cmd"/".bat"-stripping name; the Orca ps/proc scans run on Linux and macOS.
 func progName(argv0 string) string { return filepath.Base(argv0) }
 
 // isClaudeCmd reports whether argv is the Claude Code program (its native binary or its node/bun script).
-func isClaudeCmd(argv []string) bool {
+func isClaudeCmd(argv []string, progName func(string) string) bool {
 	if len(argv) == 0 {
 		return false
 	}
@@ -102,9 +101,9 @@ func isClaudeCmd(argv []string) bool {
 	return false
 }
 
-// agentOfCmd identifies the agent from its command line.
-func agentOfCmd(argv []string) string {
-	if isClaudeCmd(argv) {
+// AgentOf identifies the agent from its command line. progName names a program as the platform's scan compares it.
+func AgentOf(argv []string, progName func(string) string) string {
+	if isClaudeCmd(argv, progName) {
 		return "claude"
 	}
 	if len(argv) == 0 {
@@ -125,11 +124,11 @@ func agentOfCmd(argv []string) string {
 	return ""
 }
 
-// agentOfCmdWithAgy is agentOfCmd for Orca's scans on Linux and macOS, which also take the Antigravity CLI: without it
+// agentOfCmdWithAgy is AgentOf for Orca's scans on Linux and macOS, which also take the Antigravity CLI: without it
 // an agy in an Orca terminal was no agent pane, so its conversation had no pane to go to and every message to it was
-// refused (#16531). Tern and Rex keep agentOfCmd as it is.
+// refused (#16531). Tern, Rex and Windows keep AgentOf as it is.
 func agentOfCmdWithAgy(argv []string) string {
-	if k := agentOfCmd(argv); k != "" {
+	if k := AgentOf(argv, progName); k != "" {
 		return k
 	}
 	if len(argv) > 0 && progName(argv[0]) == agentAgy {
@@ -138,17 +137,20 @@ func agentOfCmdWithAgy(argv []string) string {
 	return ""
 }
 
+// ClaudeFirst orders a pane's processes: Claude before any other agent, 0 for two of the same kind.
+func ClaudeFirst(a, b Proc) int {
+	if (a.agent == "claude") == (b.agent == "claude") {
+		return 0
+	}
+	if a.agent == "claude" {
+		return -1
+	}
+	return 1
+}
+
 // sortProcs orders each pane's processes: Claude first, then the lowest pid (a wrapper before the program it starts).
 func sortProcs(m map[string][]Proc) {
 	for _, ps := range m {
-		slices.SortFunc(ps, func(a, b Proc) int {
-			if (a.agent == "claude") != (b.agent == "claude") {
-				if a.agent == "claude" {
-					return -1
-				}
-				return 1
-			}
-			return a.pid - b.pid
-		})
+		slices.SortFunc(ps, func(a, b Proc) int { return cmp.Or(ClaudeFirst(a, b), a.pid-b.pid) })
 	}
 }

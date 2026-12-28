@@ -215,16 +215,16 @@ func (n *Node) orcaTaskAgent(ctx context.Context, h *orcaHost, target devicewire
 	}
 	procs, err := h.scan()
 	ps := procs[t.PaneKey()]
-	if err != nil || len(ps) != 1 || ps[0].pid <= 0 {
+	if err != nil || len(ps) != 1 || ps[0].Pid() <= 0 {
 		return orcaTaskProcess{}
 	}
 	p := ps[0]
 	a, live := n.agent(target.SessionID)
-	if !live || a.PaneID != target.PaneID || a.Agent != p.agent || a.Attention != "" ||
-		(a.Agent != "claude" && a.Agent != "codex") || a.Agent == "claude" && n.sessionOfPID(target.PaneID, p.pid) != target.SessionID {
+	if !live || a.PaneID != target.PaneID || a.Agent != p.Agent() || a.Attention != "" ||
+		(a.Agent != "claude" && a.Agent != "codex") || a.Agent == "claude" && n.sessionOfPID(target.PaneID, p.Pid()) != target.SessionID {
 		return orcaTaskProcess{}
 	}
-	return orcaTaskProcess{terminal: t, owner: *o, agent: a, pid: p.pid, start: procStartMark(p.pid)}
+	return orcaTaskProcess{terminal: t, owner: *o, agent: a, pid: p.Pid(), start: procStartMark(p.Pid())}
 }
 
 func (n *Node) closeOrcaTaskTerminal(ctx context.Context, h *orcaHost, target devicewire.TaskTerminal, authorize func() bool) string {

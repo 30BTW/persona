@@ -85,7 +85,7 @@ func TestClaudeBgEmptyTranscriptPlaceholder(t *testing.T) {
 	if err := os.Truncate(p, 0); err != nil {
 		t.Fatal(err)
 	}
-	rows := n.claudeSessions([]claudeProc{{SessionID: sidA, Cwd: home, Kind: "bg", Status: "busy", Name: "Starting session"}}, nil, nil)
+	rows := n.claudeSessions([]claudeProc{{SessionID: sidA, Cwd: home, Kind: "bg", Status: "busy", Name: "Starting session"}}, nil, nil, nil, nil)
 	if len(rows) != 1 || rows[0].Title != "Starting session" || rows[0].Rev != 0 || rows[0].LastText != "" || rows[0].UpdatedAt.IsZero() {
 		t.Fatalf("empty transcript placeholder: %+v", rows)
 	}

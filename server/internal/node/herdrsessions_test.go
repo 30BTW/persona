@@ -117,7 +117,7 @@ func TestBlockedHerdrSessionSkipsHooksAndOutsideClaudes(t *testing.T) {
 		Kind:       "interactive",
 		Cwd:        "/work/repo",
 		Status:     "busy",
-	}}, map[string]bool{}, map[string]bool{})
+	}}, nil, map[string]bool{}, map[string]bool{}, nil)
 	if len(rows) != 0 {
 		t.Fatalf("blocked outside claude listed: %+v", rows)
 	}

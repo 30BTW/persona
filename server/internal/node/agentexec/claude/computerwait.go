@@ -14,3 +14,10 @@ func WithComputerWait(ctx context.Context) (context.Context, *bool) {
 	w := new(bool)
 	return context.WithValue(ctx, computerWaitKey{}, w), w
 }
+
+// NoteComputerWait records it for the send ctx belongs to, if that asked.
+func NoteComputerWait(ctx context.Context) {
+	if w, ok := ctx.Value(computerWaitKey{}).(*bool); ok {
+		*w = true
+	}
+}

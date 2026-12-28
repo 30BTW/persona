@@ -76,7 +76,7 @@ func TestClaudeNativeEnvironmentMembershipUsesProfileAndAccount(t *testing.T) {
 	}
 	entry := filepath.Join(first, "claude-code-sessions", "account", "org", "local_"+sidA+".json")
 	desktopCatalogJSON(t, entry, map[string]any{"sessionId": "local_" + sidA, "cliSessionId": sidA,
-		"cwd": running, "originCwd": original, "startedFromEnvironmentId": "saved", "title": "Session title"})
+		"cwd": running, "originCwd": original, "startedFromEnvironmentId": "saved", "title": "Session title", "scheduledTaskId": "daily"})
 	line, _ := json.Marshal(map[string]any{"type": "user", "uuid": "u1", "cwd": running, "entrypoint": "claude-desktop",
 		"message": map[string]string{"role": "user", "content": "Synthetic request"}})
 	writeTranscript(t, home, running, sidA, time.Now(), string(line), `{"type":"custom-title","customTitle":"Session title"}`)
@@ -89,13 +89,13 @@ func TestClaudeNativeEnvironmentMembershipUsesProfileAndAccount(t *testing.T) {
 		var rows []proto.Session
 		if live {
 			n.state.put(sidA, sessionState{Launcher: "claude", Cwd: running})
-			rows = n.claudeSessions([]claudeProc{{SessionID: sidA, Kind: "interactive", Entrypoint: "claude-desktop", Cwd: running, Status: "busy"}}, nil, nil)
+			rows = n.claudeSessions([]claudeProc{{SessionID: sidA, Kind: "interactive", Entrypoint: "claude-desktop", Cwd: running, Status: "busy"}}, nil, nil, nil, nil)
 		} else {
 			rows = n.scanOffline()
 		}
 		s := byID(rows)[sidA]
 		if s.SpaceID != wantID || s.SpaceName != "My native project" || s.SpaceKind != proto.SourceClaudeDesktop ||
-			s.RepoRoot != original || s.Cwd != running || s.Title != "Session title" {
+			s.RepoRoot != original || s.Cwd != running || s.Title != "Session title" || !s.AgentIntroduced() {
 			t.Errorf("live=%v native placement = %+v", live, s)
 		}
 	}

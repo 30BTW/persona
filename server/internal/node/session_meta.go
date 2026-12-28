@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/modelretry"
-	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhistory"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/transcripttail"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -584,10 +583,4 @@ func promptTitle(first string) string {
 		r = append(r[:40], '…')
 	}
 	return string(r)
-}
-
-// lastTranscriptPermissionMode scans backwards from EOF for the newest
-// non-sidechain user or permission-mode record carrying a top-level permissionMode.
-func lastTranscriptPermissionMode(path string, size int64) (string, time.Time) {
-	return claude.LastTranscriptPermissionMode(path, size)
 }

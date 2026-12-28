@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -226,7 +227,7 @@ func TestOmpStartUsesSelectedModelOnOrca(t *testing.T) {
 					captured = append(captured, cmd)
 				}
 				// Expose the newly launched omp process to Orca's process scan.
-				procs.set("tab_1:leaf_1", orcaProc{pid: 5001, agent: ompAgent, cwd: projDir})
+				procs.set("tab_1:leaf_1", orca.NewProc(5001, ompAgent, projDir, time.Time{}, ""))
 				return map[string]any{"send": map[string]any{"handle": p["terminal"], "accepted": true, "bytesWritten": len(text)}}
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -271,7 +272,7 @@ func TestOmpStartPassesModelAndPromptAsArgumentsOnOrca(t *testing.T) {
 		if out, err := shell.CombinedOutput(); err != nil {
 			t.Errorf("running the Orca pane command: %v\n%s", err, out)
 		}
-		procs.set("tab_1:leaf_1", orcaProc{pid: 5002, agent: ompAgent, cwd: projDir})
+		procs.set("tab_1:leaf_1", orca.NewProc(5002, ompAgent, projDir, time.Time{}, ""))
 		return map[string]any{"send": map[string]any{"handle": p["terminal"], "accepted": true, "bytesWritten": len(text)}}
 	})
 	const model, prompt = "vendor/standard", "Please summarize these notes"
@@ -340,11 +341,6 @@ func TestOmpModelChecksOnOrca(t *testing.T) {
 		_, err = request(t, n, "session.start", map[string]any{"cwd": home, "launcher": "omp", "host": "orca", "model": "opus"})
 		if code, _ := refusalOf(t, err); code != "omp_options" || len(o.Params("terminal.create")) != 0 {
 			t.Fatalf("start error = %v, creates = %v", err, o.Params("terminal.create"))
-		}
-	})
-	t.Run("agentOfCmd recognizes omp", func(t *testing.T) {
-		if got := agentOfCmd([]string{"/Users/test/.local/bin/omp", "--model", "opus"}); got != ompAgent {
-			t.Fatalf("agentOfCmd(omp) = %q, want %q", got, ompAgent)
 		}
 	})
 }

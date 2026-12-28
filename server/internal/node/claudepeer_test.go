@@ -174,7 +174,7 @@ func TestOutsideClaudeSend(t *testing.T) {
 	inbox.mu.Lock()
 	first := inbox.lines[0]
 	inbox.mu.Unlock()
-	if peerAuthRequired && (first["type"] != "auth" || first["token"] != inbox.token) {
+	if peer.AuthRequired && (first["type"] != "auth" || first["token"] != inbox.token) {
 		t.Errorf("first line %v, want the auth line", first)
 	}
 	if c := herdrAsked(f); c != "" {
@@ -319,7 +319,7 @@ func TestOutsideClaudeOwnerClassFromNewestCopy(t *testing.T) {
 	if !ok {
 		t.Fatal("no outside claude")
 	}
-	if got := peerSessionClass(n, c, sidA); got != peerModeBypass {
+	if got := peerSessionClass(t.Context(), n, c, sidA); got != peerModeBypass {
 		t.Errorf("class with an older copy cached: %q", got)
 	}
 }
@@ -397,7 +397,7 @@ func TestOutsideClaudeSendRefusals(t *testing.T) {
 	if err := send("/model opus"); !isRefusal(err, peerCommand) {
 		t.Errorf("slash command: %v", err)
 	}
-	if err := send(strings.Repeat("x", peerLineMax)); !isRefusal(err, peer.CodeTooLong) {
+	if err := send(strings.Repeat("x", peer.LineMax)); !isRefusal(err, peer.CodeTooLong) {
 		t.Errorf("too long: %v", err)
 	}
 
@@ -406,7 +406,7 @@ func TestOutsideClaudeSendRefusals(t *testing.T) {
 		t.Errorf("no inbox there: %v", err)
 	}
 
-	if peerAuthRequired {
+	if peer.AuthRequired {
 		writeOutsideClaude(t, home, sidA, "cli", "idle", inbox, nil)
 		_ = os.Remove(filepath.Join(home, ".claude", "sessions", peer.KeyName(os.Getpid(), inbox.path)))
 		if err := send("hi"); !isRefusal(err, peerUnreachable) {

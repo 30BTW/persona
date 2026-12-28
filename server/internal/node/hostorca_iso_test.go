@@ -38,6 +38,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost/orcaisotest"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/orcart"
@@ -62,12 +63,12 @@ func isoCtx(t *testing.T) context.Context { return orcaisotest.Context(t) }
 
 // scan is the host's process scan with only the processes of the temporary HOME: a user's agents in their own Orca
 // are never looked at.
-func (o *orcaIso) scan() (map[string][]orcaProc, error) {
+func (o *orcaIso) scan() (map[string][]orca.Proc, error) {
 	all, err := scanOrcaProcs()
-	out := map[string][]orcaProc{}
+	out := map[string][]orca.Proc{}
 	for key, procs := range all {
 		for _, p := range procs {
-			if o.Owns(p.pid) {
+			if o.Owns(p.Pid()) {
 				out[key] = append(out[key], p)
 			}
 		}

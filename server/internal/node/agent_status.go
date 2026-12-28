@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"os"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -65,7 +64,7 @@ func (n *Node) outsideEscStops(ctx context.Context, pane string, c claudeProc) b
 	return n.dialogShown(ctx, pane)
 }
 
-// liveStatus is an agent's status with its own signs of work over its host's: a Claude's as claudeStatus says, a
+// liveStatus is an agent's status with its own signs of work over its host's: a Claude's as claudeStatusIn says, a
 // Codex's as codexStatus says, AGY's as agyStatus says; other agents use their host or send grace.
 func (n *Node) liveStatus(id string, a host.Agent, now time.Time) string {
 	return n.liveStatusIn(id, a, now, nil)
@@ -92,19 +91,19 @@ func (n *Node) liveStatusIn(id string, a host.Agent, now time.Time, pass *codexL
 //
 //   - the app-server the node is connected to runs a turn in its thread (codex_remote.go): turn/started, the reply to
 //     the node's own turn/start, or the status its read every 5 seconds gives; or
-//   - its terminal title shows the spinner Codex animates there while a turn runs (codexSpinnerTitle).
+//   - its terminal title shows the spinner Codex animates there while a turn runs (codex.SpinnerTitle).
 //
 // blocked and working stay the host's, and so does a botmux session's whole state (botmux reports it). The list
 // still corrects a working whose rollout says the turn ended a while ago (codexTurnOver).
 func (n *Node) codexStatus(id string, a host.Agent) string {
-	if a.Agent != "codex" || host.ParsePane(a.PaneID).Kind == host.Botmux ||
+	if host.ParsePane(a.PaneID).Kind == host.Botmux ||
 		a.AgentStatus != proto.StatusDone && a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusUnknown {
 		return a.AgentStatus
 	}
 	if _, t, err := n.codexOwner(id); err == nil && t.status == proto.StatusWorking {
 		return proto.StatusWorking
 	}
-	if codexSpinnerTitle(a.RawTitle) {
+	if codex.SpinnerTitle(a.RawTitle) {
 		return proto.StatusWorking
 	}
 	return a.AgentStatus
@@ -172,43 +171,16 @@ func (n *Node) codexRolloutWorkingOverBlocked(ctx context.Context, id, pane, pat
 	return screen.ParseDialog(text) == nil && !screen.Choosing(text)
 }
 
-// codexSpinner: the frames of the spinner Codex animates in its terminal title while a turn runs, as herdr's own Codex
-// detection reads them (its osc_title_working rule).
-const codexSpinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-
-// codexSpinnerTitle: a word of the title is one spinner frame ("⠦ fix the build | repo"). A title asking for the
-// user (Codex's "Action Required" prefix) is not a running turn, whatever else it shows.
-func codexSpinnerTitle(title string) bool {
-	if strings.Contains(title, "Action Required") {
-		return false
-	}
-	for _, w := range strings.Fields(title) {
-		if r, size := utf8.DecodeRuneInString(w); size == len(w) && strings.ContainsRune(codexSpinner, r) {
-			return true
-		}
-	}
-	return false
-}
-
 // claudeFresh: how recently a Claude transcript with an open turn must have been written to count as at work.
 const claudeFresh = hooks.ClaudeFresh
 
-// claudeBlockedStaleGrace allows a real blocked request time to appear before transcript activity overrides it.
-const claudeBlockedStaleGrace = 10 * time.Second
-
-// claudeFreshWorking bounds the age of transcript activity that can heal a stale blocked status.
-const claudeFreshWorking = 45 * time.Second
-
 // claudeTranscriptWorkingOverBlocked heals a stale host status only while the transcript advances without a request.
 func (n *Node) claudeTranscriptWorkingOverBlocked(ctx context.Context, id string, a host.Agent, path string, m quickMeta, blockedSince, now time.Time) bool {
-	if blockedSince.IsZero() || !m.turnOpen || m.turnClosed {
-		return false
-	}
 	latest := m.turnActivityAt
 	if latest.IsZero() {
 		latest = m.lastTextAt
 	}
-	if latest.IsZero() || !latest.After(blockedSince.Add(claudeBlockedStaleGrace)) || now.Sub(latest) >= claudeFreshWorking {
+	if !m.turnOpen || m.turnClosed || !claude.WorkedSinceBlocked(blockedSince, latest, now) {
 		return false
 	}
 	if n.activeAskTable().Active(id) || n.ccPlugins.hasActivePermission(id) || n.allowDialog(id) != "" {
@@ -225,7 +197,7 @@ func (n *Node) claudeTranscriptWorkingOverBlocked(ctx context.Context, id string
 	return true
 }
 
-// claudeStatus is a Claude's status with its own signs of work over its host's (#2069: herdr 0.9.3 said done through a
+// claudeStatusIn is a Claude's status with its own signs of work over its host's (#2069: herdr 0.9.3 said done through a
 // whole turn started from the phone, so the app showed it as finished while it searched code). When the host says
 // done, idle or does not know:
 //
@@ -238,18 +210,14 @@ func (n *Node) claudeTranscriptWorkingOverBlocked(ctx context.Context, id string
 //   - before both, a turn whose message Claude Code took back (Esc before any reply, judged from the transcript and
 //     the terminal together: withdrawn.go) is over, hooks or not.
 //
-// Tern reports no state at all: there the Claude's own word (ternClaudeStatus) comes before both.
+// Tern reports no state at all: there the Claude's own word (ternClaudeStatusIn) comes before both.
 //
 // Hooks whose claude process is gone (or whose pid now belongs to another program) are forgotten.
-func (n *Node) claudeStatus(id string, a host.Agent, now time.Time) string {
-	return n.claudeStatusIn(id, a, now, nil)
-}
-
 func (n *Node) claudeStatusIn(id string, a host.Agent, now time.Time, pass *codexListPass) string {
-	if a.Agent == "claude" && (a.AgentStatus == proto.StatusWorking || claudeSpinnerTitle(a.RawTitle)) {
+	if a.AgentStatus == proto.StatusWorking || claude.SpinnerTitle(a.RawTitle) {
 		n.withdraws.rearm(id)
 	}
-	if a.Agent != "claude" || a.AgentStatus != proto.StatusDone && a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusUnknown {
+	if a.AgentStatus != proto.StatusDone && a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusUnknown {
 		return a.AgentStatus
 	}
 	var m quickMeta
@@ -273,7 +241,7 @@ func (n *Node) claudeStatusIn(id string, a host.Agent, now time.Time, pass *code
 		mod = m.contentAt
 	}
 	fresh := hasFile && now.Sub(mod) < claudeFresh
-	spinner := claudeSpinnerTitle(a.RawTitle)
+	spinner := claude.SpinnerTitle(a.RawTitle)
 	// An open turn whose message Claude took back is over; one that may be is looked at in the terminal (withdrawn.go).
 	if hasFile && m.claudeTurn && !m.turnClosed && n.atRestOpen(id, a, m) {
 		return a.AgentStatus
@@ -282,7 +250,7 @@ func (n *Node) claudeStatusIn(id string, a host.Agent, now time.Time, pass *code
 		if t.Gone(processAlive) {
 			n.hooks.Forget(id) // a dead process' turn is over, and a reused pid is not it
 		} else {
-			switch t.Judge(spinner, claudeWaitingTitle(a.RawTitle), hasFile, mod, m.claudeTurn, m.turnClosed, now) {
+			switch t.Judge(spinner, claude.WaitingTitle(a.RawTitle), hasFile, mod, m.claudeTurn, m.turnClosed, now) {
 			case hooks.Working:
 				return proto.StatusWorking
 			case hooks.Resting:
@@ -299,7 +267,7 @@ func (n *Node) claudeStatusIn(id string, a host.Agent, now time.Time, pass *code
 	return a.AgentStatus
 }
 
-// ternClaudeStatus is what a Claude in a Tern or Rex block says of itself, "" when it says nothing. Neither reports agent
+// ternClaudeStatusIn is what a Claude in a Tern or Rex block says of itself, "" when it says nothing. Neither reports agent
 // state (ternAgent, rexAgent), so a Claude there was judged by its transcript alone (#6312): a question it asked read as working
 // while the transcript was fresh, then as unknown, which the overview does not list, and it never needed the user.
 // Claude Code keeps its own state in its sessions/<pid>.json (the pid of the block's claude, the file that names its
@@ -309,10 +277,6 @@ func (n *Node) claudeStatusIn(id string, a host.Agent, now time.Time, pass *code
 // finished turn nobody has looked at, once there is a transcript (hasFile); before its first message it is idle.
 // Nothing to go by (no pid found for the block yet, a file that names another session after a /clear, an older Claude
 // Code that writes no status) is "".
-func (n *Node) ternClaudeStatus(id, pane string, hasFile bool) string {
-	return n.ternClaudeStatusIn(id, pane, hasFile, nil)
-}
-
 func (n *Node) ternClaudeStatusIn(id, pane string, hasFile bool, pass *codexListPass) string {
 	n.mu.Lock()
 	pid := n.panePIDs[pane].pid
@@ -342,7 +306,7 @@ func (n *Node) ternClaudeStatusIn(id, pane string, hasFile bool, pass *codexList
 
 // restingClaude: a Claude Code in a herdr, Tern or Orca pane whose host says its turn is over (or does not know), so a
 // dialog on its screen is what it waits on (dialogstatus.go). herdr: where it was seen (#2553). Tern: a Claude Code
-// that does not mark a dialog of its own waiting (ternClaudeStatus) shows it only there. Orca: it reports permission
+// that does not mark a dialog of its own waiting (ternClaudeStatusIn) shows it only there. Orca: it reports permission
 // dialogs and the dialogs it recognises as blocked, any other as the turn being over (#17042); its plain screen text
 // is enough to read a dialog. botmux sessions have no screen of theirs to read.
 func restingClaude(a host.Agent, status string) bool {
@@ -367,17 +331,4 @@ func (n *Node) isDriving(id string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.driving[id]
-}
-
-// claudeSpinnerTitle: the terminal title starts with the spinner Claude Code shows in it while it works — a quarter
-// circle (◐◓◑◒, 2.1.3xx) or, in older versions, a braille dot; ✳ when it waits.
-func claudeSpinnerTitle(title string) bool {
-	r, _ := utf8.DecodeRuneInString(strings.TrimSpace(title))
-	return r >= '◐' && r <= '◓' || r >= 0x2800 && r <= 0x28FF
-}
-
-// claudeWaitingTitle: the title starts with the mark Claude Code shows in it while it waits for input (✳).
-func claudeWaitingTitle(title string) bool {
-	r, _ := utf8.DecodeRuneInString(strings.TrimSpace(title))
-	return r == '✳'
 }

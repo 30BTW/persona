@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/testkit"
 	"os"
 	"path/filepath"
@@ -86,7 +87,7 @@ func orcaStartFiles(t *testing.T, o *orcarttest.Fake, procs *fakeProcs) func() [
 		files = append(files, f)
 		mu.Unlock()
 		if pane := orcaFakePane(handle); pane != "" {
-			procs.set(pane, orcaProc{pid: 4747, agent: "codex", start: time.Now()})
+			procs.set(pane, orca.NewProc(4747, "codex", "", time.Now(), ""))
 		}
 		return reply
 	})

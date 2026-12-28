@@ -217,7 +217,7 @@ func TestClaudeDesktopArchivedLiveProcessAndPaneStayIdle(t *testing.T) {
 		Entrypoint: "claude-desktop",
 		StartedAt:  now - 60_000,
 	}
-	outside := n.claudeSessions([]claudeProc{proc}, map[string]bool{}, map[string]bool{})
+	outside := n.claudeSessions([]claudeProc{proc}, nil, map[string]bool{}, map[string]bool{}, nil)
 	if len(outside) != 1 || outside[0].Status != proto.StatusIdle || !outside[0].Archived || outside[0].Asks != "" || !outside[0].AsksRead {
 		t.Fatalf("archived Claude Desktop live proc got %+v, want single StatusIdle/Archived row with cleared asks", outside)
 	}

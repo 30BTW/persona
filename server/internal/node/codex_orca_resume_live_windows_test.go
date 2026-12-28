@@ -40,6 +40,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -397,7 +398,7 @@ func probeLiveResume(ctx context.Context, t *testing.T, n *Node, h *orcaHost, id
 		}
 		raw, _, _ := listWinProcs(func(name string) bool { return name == "codex" }, orcaPaneEnv, orcaLegacyPaneEnv, herdrPaneEnv, herdrCorePaneEnv)
 		for _, w := range raw {
-			t.Logf("probe: codex.exe pid %d ppid %d argv0 %q agent %q env %v", w.pid, w.ppid, w.argv[0], agentOfCmd(w.argv), w.env)
+			t.Logf("probe: codex.exe pid %d ppid %d argv0 %q agent %q env %v", w.pid, w.ppid, w.argv[0], orca.AgentOf(w.argv, progName), w.env)
 		}
 		t.Logf("probe: Orca scan err %v; its panes %v; this pane %v", scanErr, keys, scanned[p.orcaPane])
 	}

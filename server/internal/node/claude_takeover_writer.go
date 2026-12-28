@@ -92,9 +92,23 @@ func stopClaudeTakeoverWriter(w claudeTakeoverWriter, ctx context.Context, id, p
 }
 
 func (n *Node) closeOutsideClaudeCLI(ctx context.Context, id string) (bool, error) {
-	handled, err := claude.CloseOutsideCLI(ctx, id, claude.NewBgFlow(bgw9bPort{n: n}),
-		outsidePaneGrace, paneClaudeForget, takeoverWriterPort{}, takeoverExitWait,
-		func(sid string) bool { _, ok := n.agent(sid); return ok })
+	var found claudeProc
+	outside := func(sid string) (claude.BgProc, bool) {
+		c, ok := n.outsideClaude(sid)
+		found = c
+		return claudeEvidence(c), ok
+	}
+	source := func(claude.BgProc) string { return n.outsideSource(found) }
+	handled, err := claude.CloseOutsideCLI(ctx, id, outside, source, takeoverWriterPort{}, takeoverExitWait,
+		func(sid string) bool { _, ok := n.agent(sid); return ok },
+		func(sid string) (pids []int) {
+			for _, c := range n.liveClaudes() {
+				if c.SessionID == sid {
+					pids = append(pids, c.pid)
+				}
+			}
+			return pids
+		})
 	if handled && err == nil {
 		n.readonlyRegistry().RevokeSession(id)
 	}

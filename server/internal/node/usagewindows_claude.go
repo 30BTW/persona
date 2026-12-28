@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -286,8 +287,8 @@ func (n *Node) claudeConfigPathForDir(dir string) string {
 	if n.explicitPlainClaudeDefaultDir(defaultUserDir) {
 		return explicitFile
 	}
-	hasDefault := isRegularFile(defaultFile)
-	hasExplicit := isRegularFile(explicitFile)
+	hasDefault := codexdiscovery.IsRegularFile(defaultFile)
+	hasExplicit := codexdiscovery.IsRegularFile(explicitFile)
 	if hasExplicit {
 		if hasDefault {
 			return ""

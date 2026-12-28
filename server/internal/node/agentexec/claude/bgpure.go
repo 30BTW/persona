@@ -14,7 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
-	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -146,6 +145,14 @@ func TuiPromptingScreen(text string) bool {
 	return TuiComposerVisible(text)
 }
 
+// ScreenMode is the permission mode a live screen proves, "" when it proves none.
+func ScreenMode(text string) string {
+	if mode := TuiMode(text); mode != "" || !TuiPromptingScreen(text) {
+		return mode
+	}
+	return proto.ModeDefault
+}
+
 // TuiMode reads the permission mode off the TUI's footer: the lines under the
 // input box's bottom rule.
 func TuiMode(screenText string) string {
@@ -173,28 +180,6 @@ func TuiMode(screenText string) string {
 		}
 	}
 	return ""
-}
-
-// defaultManagedSettingsFiles returns the platform-default managed-settings.json
-// files an administrator's Claude Code policy may live in.
-func defaultManagedSettingsFiles() []string {
-	files := []string{
-		"/etc/claude-code/managed-settings.json",
-		"/Library/Application Support/ClaudeCode/managed-settings.json",
-	}
-	if programFiles := os.Getenv("ProgramFiles"); programFiles != "" {
-		files = append(files, filepath.Join(programFiles, "ClaudeCode", "managed-settings.json"))
-	}
-	return files
-}
-
-// defaultManagedSettingsDirs returns the platform-default managed-settings.d
-// drop-in directory groups.
-func defaultManagedSettingsDirs() [][]string {
-	return [][]string{
-		{"/Library/Application Support/ClaudeCode/managed-settings.d"},
-		{"/etc/claude-code/managed-settings.d"},
-	}
 }
 
 // SettingsDefaultMode reads permissions.defaultMode from Claude Code's
@@ -368,7 +353,8 @@ func OutsidePane(tmux string, env map[string]string) string {
 }
 
 // SetClaudeProcessWindow caps s.ContextWindow when the Claude process sets an
-// explicit compaction or max-context environment threshold.
+// explicit compaction or max-context environment threshold: Claude Desktop's
+// meter uses the effective budget when its process sets an earlier threshold.
 func SetClaudeProcessWindow(s *proto.Session, env map[string]string) {
 	limit := compaction.SmallerCapacity(
 		compaction.ContextLimit(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]),
@@ -376,86 +362,5 @@ func SetClaudeProcessWindow(s *proto.Session, env map[string]string) {
 	)
 	if limit > 0 {
 		s.ContextWindow = proto.Tokens32(compaction.SmallerCapacity(int(s.ContextWindow), limit))
-	}
-}
-
-// settleDownstreamArchived marks a resting session archived in its downstream
-// harness as archived and idle, clearing pending question and fork markers.
-func settleDownstreamArchived(s *proto.Session) {
-	if s.Status == proto.StatusDone {
-		s.Status = proto.StatusIdle
-	}
-	s.Archived = true
-	s.Asks, s.AsksRead = "", true
-	s.CanFork = false
-	if s.Capabilities != nil && s.Capabilities.Fork {
-		cp := *s.Capabilities
-		cp.Fork = false
-		s.Capabilities = &cp
-	}
-}
-
-// untitled fills a session's missing title from its first user prompt.
-func untitled(s *proto.Session, m BgMetaView) {
-	if s.Title != "" || m == nil {
-		return
-	}
-	title, set := m.PromptTitle()
-	if !set {
-		title = bgPromptTitle(m.First())
-	}
-	if title != "" {
-		s.Title = title
-		if m.TitleSource() == "prompt" {
-			s.TitleSource = proto.TitleSourcePrompt
-		}
-	}
-}
-
-func bgPromptTitle(first string) string {
-	first = transcript.Title(first)
-	if first == "" {
-		return ""
-	}
-	r := []rune(hooks.Snippet(first, 200))
-	if len(r) > 40 {
-		r = append(r[:40], '…')
-	}
-	return string(r)
-}
-
-func bgLastUsed(m BgMetaView, st os.FileInfo) time.Time {
-	if m != nil {
-		if at := m.Activity(); !at.IsZero() {
-			return at.UTC()
-		}
-	}
-	return st.ModTime().UTC()
-}
-
-func bgPutActivity(s *proto.Session, m BgMetaView) {
-	if m == nil {
-		return
-	}
-	doing, doingAt, doingWords := m.Doing()
-	s.Activity, s.ActivityAt = doing, nil
-	if doing != "" && !doingAt.IsZero() {
-		at := doingAt.UTC()
-		s.ActivityAt = &at
-	}
-	s.SetActivityParts(s.ActivitySummary(), doingWords)
-}
-
-func bgSetTurnError(s *proto.Session, m BgMetaView) {
-	if m == nil {
-		return
-	}
-	text, kind, code, resetsAt, resumes, afterWork := m.TurnError()
-	s.TurnError, s.TurnErrorKind, s.TurnErrorResumes, s.TurnErrorAfterWork = text, kind, resumes, afterWork
-	s.TurnErrorCode = code
-	s.TurnErrorResetsAt = nil
-	if !resetsAt.IsZero() {
-		t := resetsAt.UTC()
-		s.TurnErrorResetsAt = &t
 	}
 }

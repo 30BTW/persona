@@ -54,7 +54,7 @@ func (n *Node) quitPorts(writer codexWriter) codextakeover.QuitPorts {
 		}
 		for key, ps := range procs {
 			for _, p := range ps {
-				if p.pid == pid {
+				if p.Pid() == pid {
 					return key, true
 				}
 			}

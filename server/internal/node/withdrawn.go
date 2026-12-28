@@ -87,7 +87,7 @@ func (n *Node) atRestOpen(id string, a host.Agent, m quickMeta) bool {
 	if n.withdraws.covers(id, m.lastPromptAt) {
 		return true
 	}
-	if a.AgentStatus == proto.StatusUnknown || !restingClaude(a, a.AgentStatus) || claudeSpinnerTitle(a.RawTitle) ||
+	if a.AgentStatus == proto.StatusUnknown || !restingClaude(a, a.AgentStatus) || claude.SpinnerTitle(a.RawTitle) ||
 		n.plainScreen(a.PaneID) || !n.withdraws.first(id, m.lastPromptAt) {
 		return false
 	}
@@ -180,7 +180,7 @@ func (n *Node) withdrawalBox(ctx context.Context, id string, w withdrawnTurn) (s
 		n.missedWithdrawal(id, "unverified Claude pane")
 	} else if pidSession := n.sessionFromKnownProcess(w.pane); pidSession != "" && pidSession != id {
 		n.missedWithdrawal(id, "session changed")
-	} else if a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusDone || claudeSpinnerTitle(a.RawTitle) {
+	} else if a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusDone || claude.SpinnerTitle(a.RawTitle) {
 		n.missedWithdrawal(id, "host busy")
 	} else if ansi, err := n.readPaneANSI(ctx, w.pane, "visible", 60); err != nil {
 		n.missedWithdrawal(id, "screen unavailable")

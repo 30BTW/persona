@@ -4,7 +4,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -230,11 +229,6 @@ func setContext(s *proto.Session, m quickMeta) {
 		}
 	}
 	s.SetContextBreakdown(transcript.BuildContextBreakdown(m.contextStats, int(s.ContextTokens), int(s.ContextWindow), 0, m.contextFullWindow))
-}
-
-// Claude Desktop's meter uses the effective budget when its process sets an earlier compaction threshold.
-func setClaudeProcessWindow(s *proto.Session, env map[string]string) {
-	claude.SetClaudeProcessWindow(s, env)
 }
 
 // setRuntimeContext is setContext for a runtime's session whose conversation is a transcript here (Paseo). The model

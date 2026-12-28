@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/host"
+	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -613,7 +614,7 @@ func TestLaunchExecHookIntegrationAndGuards(t *testing.T) {
 	if calls := f.calls(); len(calls) == 0 || !strings.Contains(calls[len(calls)-1].Params["resume_argv"].([]any)[1].(string), "refusing bare agent resume") {
 		t.Fatalf("unsayable managed resume did not report fail-closed refusal: %+v", calls)
 	}
-	if !resumeSayable(launchhook.RefuseBareResumeArgv()[1]) {
-		t.Fatal("RefuseBareResumeArgv must satisfy resumeSayable")
+	if !termherdr.Sayable(launchhook.RefuseBareResumeArgv()[1]) {
+		t.Fatal("RefuseBareResumeArgv must satisfy Sayable")
 	}
 }

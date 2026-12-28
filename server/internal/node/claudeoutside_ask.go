@@ -94,11 +94,3 @@ func (n *Node) outsideAnswer(ctx context.Context, session, id string, r proto.Re
 
 // outsideAskGone refuses an answer to a question the session no longer waits on.
 const outsideAskGone = "Claude 已经不在等这个回答了（可能在电脑上答过了，或者这一轮被中断了），这次什么都没发。"
-
-func outsideAnswerText(ix proto.Interaction, r proto.Resolution) string {
-	return claude.OutsideAnswerText(ix, r)
-}
-
-func outsideAnswerTextIn(ix proto.Interaction, r proto.Resolution, language string) string {
-	return claude.OutsideAnswerTextIn(ix, r, language)
-}

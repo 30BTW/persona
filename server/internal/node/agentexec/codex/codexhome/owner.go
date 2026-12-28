@@ -1,13 +1,14 @@
 package codexhome
 
-// OwnerThread is one indexed registry thread the owner scan considered.
+// OwnerThread is one thread of a home and its rollout: an indexed registry thread the owner scan considered, or the one a
+// pane id stands for. The zero OwnerThread is no thread.
 type OwnerThread struct {
 	home   string
 	thread string
 	path   string
 }
 
-// NewOwnerThread builds one owner-scan evidence row.
+// NewOwnerThread builds a thread row.
 func NewOwnerThread(home, thread, path string) OwnerThread {
 	return OwnerThread{home: home, thread: thread, path: path}
 }

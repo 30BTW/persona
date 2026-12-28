@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -148,14 +149,25 @@ func writeRegistry(t *testing.T, dir, name string, rec map[string]any) {
 	}
 }
 
-type outsideCloseTestHost struct {
-	BgHost
-	procs []BgProc
+// closeOutside runs CloseOutsideCLI on the first of procs that lists as an outside claude, as the node finds it.
+func closeOutside(ctx context.Context, id string, procs []BgProc, port TakeoverWriterPort, agentLive bool) (bool, error) {
+	outside := func(id string) (BgProc, bool) {
+		i := slices.IndexFunc(procs, func(p BgProc) bool { return p.sessionID == id && OutsideSource(p) != "" })
+		if i < 0 {
+			return BgProc{}, false
+		}
+		return procs[i], true
+	}
+	return CloseOutsideCLI(ctx, id, outside, OutsideSource, port, time.Second, func(string) bool { return agentLive },
+		func(id string) (pids []int) {
+			for _, p := range procs {
+				if p.sessionID == id {
+					pids = append(pids, p.pid)
+				}
+			}
+			return pids
+		})
 }
-
-func (h outsideCloseTestHost) LiveClaudes() []BgProc                   { return h.procs }
-func (outsideCloseTestHost) PaneEnvOfPID(int) map[string]string        { return nil }
-func (outsideCloseTestHost) EnginePaneRefs(map[string]string) []string { return nil }
 
 // TestCanStopOutsideProcRapid verifies the full CanStopOutsideProc conjunction
 // over stop support, PID, entrypoint, spare/parked/kind, start mark matching,
@@ -308,8 +320,7 @@ func TestCloseOutsideCLIGatesRapid(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		flow := NewBgFlow(outsideCloseTestHost{procs: procs})
-		handled, err := CloseOutsideCLI(ctx, id, flow, 0, time.Minute, port, time.Second, func(string) bool { return agentLive })
+		handled, err := closeOutside(ctx, id, procs, port, agentLive)
 
 		// Compute expected outcome from the gate specification.
 		var wantHandled bool
@@ -377,28 +388,24 @@ func TestCloseOutsideCLI(t *testing.T) {
 	}
 	port.marks[4200] = "mark-4200"
 
-	makeFlow := func(procs []BgProc) *BgFlow {
-		return NewBgFlow(outsideCloseTestHost{procs: procs})
-	}
-
-	if handled, err := CloseOutsideCLI(context.Background(), id, makeFlow(nil), 0, time.Minute, port, time.Second, func(string) bool { return false }); handled || err != nil {
+	if handled, err := closeOutside(context.Background(), id, nil, port, false); handled || err != nil {
 		t.Fatalf("non-outside = (%v, %v), want (false, nil)", handled, err)
 	}
 	for _, proc := range []BgProc{bgProc, desktopProc} {
-		if handled, err := CloseOutsideCLI(context.Background(), id, makeFlow([]BgProc{proc}), 0, time.Minute, port, time.Second, func(string) bool { return false }); !handled || err != ErrOutsideCloseNotInTerminal {
-			t.Fatalf("non-cli %s = (%v, %v), want (true, ErrOutsideCloseNotInTerminal)", proc.Kind()+"/"+proc.Entrypoint(), handled, err)
+		if handled, err := closeOutside(context.Background(), id, []BgProc{proc}, port, false); !handled || err != ErrOutsideCloseNotInTerminal {
+			t.Fatalf("non-cli %s = (%v, %v), want (true, ErrOutsideCloseNotInTerminal)", proc.kind+"/"+proc.entrypoint, handled, err)
 		}
 	}
 	writeRegistry(t, sessDir, "4200.json", map[string]any{"sessionId": id, "entrypoint": "cli", "kind": "interactive"})
-	if handled, err := CloseOutsideCLI(context.Background(), id, makeFlow([]BgProc{cliProc}), 0, time.Minute, port, time.Second, func(string) bool { return false }); !handled || err != ErrOutsideCloseNotInTerminal {
+	if handled, err := closeOutside(context.Background(), id, []BgProc{cliProc}, port, false); !handled || err != ErrOutsideCloseNotInTerminal {
 		t.Fatalf("unverified cli = (%v, %v), want (true, ErrOutsideCloseNotInTerminal)", handled, err)
 	}
 	writeRegistry(t, sessDir, "4200.json", map[string]any{"sessionId": id, "entrypoint": "cli", "kind": "interactive", "procStart": "mark-4200"})
 	secondProc := NewBgProc(4201, id, "cli", "/w", "", "", "interactive", "waiting", 0, "", "", false, 7, "mark-4201", "", 0, "", sessDir)
-	if handled, err := CloseOutsideCLI(context.Background(), id, makeFlow([]BgProc{cliProc, secondProc}), 0, time.Minute, port, time.Second, func(string) bool { return false }); !handled || err != ErrTakeoverForkOnly {
+	if handled, err := closeOutside(context.Background(), id, []BgProc{cliProc, secondProc}, port, false); !handled || err != ErrTakeoverForkOnly {
 		t.Fatalf("duplicate live pid = (%v, %v), want (true, ErrTakeoverForkOnly)", handled, err)
 	}
-	if handled, err := CloseOutsideCLI(context.Background(), id, makeFlow([]BgProc{cliProc}), 0, time.Minute, port, time.Second, func(string) bool { return true }); !handled || err != ErrTakeoverChanged {
+	if handled, err := closeOutside(context.Background(), id, []BgProc{cliProc}, port, true); !handled || err != ErrTakeoverChanged {
 		t.Fatalf("live pane agent = (%v, %v), want (true, ErrTakeoverChanged)", handled, err)
 	}
 }

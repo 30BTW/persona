@@ -7,26 +7,12 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 )
 
-// snapshotDeps supplies the node-local lookups SnapshotAgents needs. The node adapter binds these to its concrete
-// thread/owner/pane/status machinery; no node type crosses the boundary.
-type snapshotDeps struct {
-	Home          string
-	Threads       func() map[string]Thread
-	ReadOwners    func(map[string]Thread) OwnerSet
-	PaneOfPID     func(pid int) string
-	IsManaged     func(name string) bool
-	IsShell       func(name string) bool
-	ProcessArgv   func(pid int) ([]string, error)
-	PaneProcesses func(ctx context.Context, pane string) ([]int, error)
-	Status        func(ctx context.Context, p host.Agent) string
-	RolloutPath   func(home, id string) string
-	MetaOf        func(home, path string) Meta
-	ParentPID     func(pid int) (int, error)
-}
-
-func resolveForegroundResumed(d SnapshotDeps, ctx context.Context, pane string, p *host.Agent, allowAnyProgram, allowHostQuery bool) string {
+func resolveForegroundResumed(ctx context.Context, pane string, p *host.Agent, allowAnyProgram, allowHostQuery bool,
+	argv func(pid int) ([]string, error), paneProcesses func(context.Context, string) ([]int, error),
+	isManaged, isShell func(name string) bool,
+) string {
 	parse := func(argv []string, permissive bool) string {
-		return ResumedIDFromArgs(argv, permissive, d.IsManaged, d.IsShell)
+		return ResumedIDFromArgs(argv, permissive, isManaged, isShell)
 	}
 	if p != nil && len(p.ForegroundArgv) > 0 {
 		if id := parse(p.ForegroundArgv, false); id != "" {
@@ -37,38 +23,38 @@ func resolveForegroundResumed(d SnapshotDeps, ctx context.Context, pane string, 
 		}
 		return ""
 	}
-	if p != nil && p.ForegroundPID > 0 && d.ProcessArgv != nil {
-		if argv, err := d.ProcessArgv(p.ForegroundPID); err == nil && len(argv) > 0 {
-			if id := parse(argv, false); id != "" {
+	if p != nil && p.ForegroundPID > 0 && argv != nil {
+		if a, err := argv(p.ForegroundPID); err == nil && len(a) > 0 {
+			if id := parse(a, false); id != "" {
 				return id
 			}
 			if allowAnyProgram {
-				return parse(argv, true)
+				return parse(a, true)
 			}
 			return ""
 		}
 	}
-	if !allowHostQuery || pane == "" || d.PaneProcesses == nil || d.ProcessArgv == nil {
+	if !allowHostQuery || pane == "" || paneProcesses == nil || argv == nil {
 		return ""
 	}
-	pids, err := d.PaneProcesses(ctx, pane)
+	pids, err := paneProcesses(ctx, pane)
 	if err != nil || len(pids) == 0 {
 		return ""
 	}
 	argvs := make([][]string, 0, len(pids))
 	for _, pid := range pids {
-		if argv, err := d.ProcessArgv(pid); err == nil && len(argv) > 0 {
-			argvs = append(argvs, argv)
+		if a, err := argv(pid); err == nil && len(a) > 0 {
+			argvs = append(argvs, a)
 		}
 	}
-	for _, argv := range argvs {
-		if id := parse(argv, false); id != "" {
+	for _, a := range argvs {
+		if id := parse(a, false); id != "" {
 			return id
 		}
 	}
 	if allowAnyProgram {
-		for _, argv := range argvs {
-			if id := parse(argv, true); id != "" {
+		for _, a := range argvs {
+			if id := parse(a, true); id != "" {
 				return id
 			}
 		}
@@ -79,9 +65,21 @@ func resolveForegroundResumed(d SnapshotDeps, ctx context.Context, pane string, 
 // SnapshotAgents turns the panes running a compatible CLI into agents, preserving native host lifecycle state,
 // preferring an explicitly resumed foreground conversation ID over shared app-server writer metadata, and never
 // assigning an unrelated shared-server conversation to a terminal.
-func SnapshotAgents(d SnapshotDeps, ctx context.Context, panes []host.Agent, agents []host.Agent) []host.Agent {
-	threads := d.Threads()
-	ownerSet := d.ReadOwners(threads)
+//
+// threads and ownerSet are what the CLI data home records, its writer locks included, and paneByPID is the pane each
+// writer's environment names: the node collects them once, before recognition.
+// parentOf, argv and paneProcesses are the process reads the lineage/foreground steps need; cwdOf reads a
+// conversation's rollout metadata and status reads a pane's screen. They are supplied by the node at the step that
+// needs them so the recognition stays pure over what it is given and reads only what a branch actually uses.
+func SnapshotAgents(ctx context.Context, home string, threads map[string]Thread, ownerSet OwnerSet, paneByPID map[int]string,
+	panes []host.Agent, agents []host.Agent,
+	parentOf func(pid int) (int, error),
+	argv func(pid int) ([]string, error),
+	paneProcesses func(context.Context, string) ([]int, error),
+	isManaged, isShell func(name string) bool,
+	cwdOf func(home, thread string) string,
+	status func(context.Context, host.Agent) string,
+) []host.Agent {
 	isAgent := map[string]bool{}
 	compatible := map[string]int{}
 	for i, a := range agents {
@@ -102,7 +100,7 @@ func SnapshotAgents(d SnapshotDeps, ctx context.Context, panes []host.Agent, age
 		if len(ids) > 1 {
 			hasMultiThreadWriter = true
 		}
-		pane := d.PaneOfPID(pid)
+		pane := paneByPID[pid]
 		if pane == "" {
 			continue
 		}
@@ -127,7 +125,8 @@ func SnapshotAgents(d SnapshotDeps, ctx context.Context, panes []host.Agent, age
 		}
 		_, isCompat := compatible[pane]
 		allowHostQuery := hasSharedOrMulti || (isCompat && len(directByPane[pane]) == 0)
-		id := resolveForegroundResumed(d, ctx, pane, &p, isCompat || p.Agent == agent, allowHostQuery)
+		id := resolveForegroundResumed(ctx, pane, &p, isCompat || p.Agent == agent, allowHostQuery,
+			argv, paneProcesses, isManaged, isShell)
 		if id != "" {
 			if t, known := threads[id]; !known || Conversation(t) {
 				fgResumed[pane] = id
@@ -193,7 +192,7 @@ func SnapshotAgents(d SnapshotDeps, ctx context.Context, panes []host.Agent, age
 			// Run started this CLI. Keep its placement, but report the conversation's cwd.
 			if t, ok := threads[thread]; ok && t.Cwd != "" {
 				a.Cwd = t.Cwd
-			} else if cwd := d.MetaOf(d.Home, d.RolloutPath(d.Home, thread)).Cwd; cwd != "" {
+			} else if cwd := cwdOf(home, thread); cwd != "" {
 				a.Cwd = cwd
 			}
 		}
@@ -232,10 +231,10 @@ func SnapshotAgents(d SnapshotDeps, ctx context.Context, panes []host.Agent, age
 			}
 			dst.AgentSession = &host.AgentSession{Source: source, Agent: agent, Kind: "id", Value: thread}
 			applyCwd(&dst)
-			if status := appliedStatus(orig, source, foregroundSource, resumeSource); status != "" {
-				dst.AgentStatus = status
+			if st := appliedStatus(orig, source, foregroundSource, resumeSource); st != "" {
+				dst.AgentStatus = st
 			} else {
-				dst.AgentStatus = d.Status(ctx, dst)
+				dst.AgentStatus = status(ctx, dst)
 			}
 			agents[i] = dst
 			return
@@ -244,14 +243,14 @@ func SnapshotAgents(d SnapshotDeps, ctx context.Context, panes []host.Agent, age
 		p.Agent = agent
 		p.AgentSession = &host.AgentSession{Source: source, Agent: agent, Kind: "id", Value: thread}
 		applyCwd(&p)
-		status := nativeStatus(p, resumeSource)
+		st := nativeStatus(p, resumeSource)
 		if source == foregroundSource {
-			status = appliedStatus(original, source, foregroundSource, resumeSource)
+			st = appliedStatus(original, source, foregroundSource, resumeSource)
 		}
-		if status != "" {
-			p.AgentStatus = status
+		if st != "" {
+			p.AgentStatus = st
 		} else {
-			p.AgentStatus = d.Status(ctx, p)
+			p.AgentStatus = status(ctx, p)
 		}
 		out = append(out, p)
 	}
@@ -304,7 +303,7 @@ func SnapshotAgents(d SnapshotDeps, ctx context.Context, panes []host.Agent, age
 			preferred = agents[i].SessionID()
 		}
 		hostID := preferred
-		thread := paneThread(filtered, preferred, d.ParentPID)
+		thread := paneThread(filtered, preferred, parentOf)
 		if thread == "" {
 			continue
 		}

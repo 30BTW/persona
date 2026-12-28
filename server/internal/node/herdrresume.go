@@ -4,14 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 
 	classicherdr "github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	herdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -56,25 +55,8 @@ func windowsRestoreShells(home string) []string {
 	return windowsPaneShellDecision(true, "", nil, classicherdr.TerminalDefaultShell(home))
 }
 
-// powerShellResumeArgv registers a retained private script with a short Herdr-safe
-// invocation; the writer is in herdr/resume_core.go, resolver wired below.
-var (
-	powerShellResumeArgv   = herdr.PowerShellResumeArgv
-	powerShellResumeArgvIn = herdr.PowerShellResumeArgvIn
-)
-
 // maxResumeArgv is herdr's resume_argv total-length limit (agent_resume.rs, v0.9.5).
 const maxResumeArgv = herdr.MaxResumeArgv
-
-// resumeArgvMinHerdr is the first herdr keeping a reported resume_argv; an older
-// server drops the field and restarts with bare `claude --resume <id>` (#11792).
-var resumeArgvMinHerdr = herdr.ResumeArgvMinHerdr
-
-// herdrDropsResume reports whether a named server version is older than the gate; parser/gate in the core.
-var herdrDropsResume = herdr.DropsResume
-
-// resumeSayable reports whether herdr takes cmd as eval's argument; rule in herdr/resume_core.go.
-var resumeSayable = herdr.Sayable
 
 // Keep alias credentials out of herdr's persisted command: a restore re-reads the launcher words via the same resolver
 // as a file-based start.
@@ -82,19 +64,11 @@ func (n *Node) herdrCodexLauncher(name string, q func(string) string) string {
 	launcherCache.Lock()
 	words := launcherCache.codex[name]
 	launcherCache.Unlock()
-	if len(words) == 0 {
-		if _, managed := n.managedLauncher(name); managed {
-			return q(n.bin) + " launch " + q(name)
-		}
-		if name == "codex" {
-			return "codex" // codex-start resolves the stock CLI even before discovery
-		}
+	managed := ""
+	if _, ok := n.managedLauncher(name); ok {
+		managed = q(n.bin) + " launch " + q(name)
 	}
-	if name == "codex" && len(words) == 1 && (words[0] == "codex" || filepath.IsAbs(words[0])) {
-		return q(words[0])
-	}
-	// Rediscover custom launcher words in the marked shell on restore.
-	return "--launcher " + q(name)
+	return codexstart.RestoreLauncher(name, words, managed, q)
 }
 
 func herdrCodexRestore(args []string) (codexStartFile, error) {
@@ -106,13 +80,11 @@ func herdrCodexRestore(args []string) (codexStartFile, error) {
 			return nil, err
 		}
 		_, launchers, _, _ := mergeLaunchers(string(out))
-		if words := launchers[name]; len(words) > 0 {
-			return words, nil
-		}
-		if name != "codex" {
+		words := codexstart.RestoredLauncher(name, launchers)
+		if words == nil {
 			return nil, fmt.Errorf("%s Codex launcher %q not found", codexStartError, name)
 		}
-		return []string{"codex"}, nil
+		return words, nil
 	}, readonlyreport.NewRestorePorts(
 		runtime.GOOS, launchhook.Configured(os.Environ()), codexOnRemote, readonlyreport.HerdrPaneFromEnv(),
 		func(session, pane string) (string, string, error) {
@@ -265,9 +237,6 @@ func (d resumeBuildDeps) PaneShell() string                  { return herdrPaneS
 func (d resumeBuildDeps) PSPane(shells ...string) bool       { return powerShellPane(shells...) }
 
 func (d resumeBuildDeps) ValidModes(mode, effort string) error { return validModes(mode, effort) }
-func (d resumeBuildDeps) ModeFlags(mode, effort string) string {
-	return modelpool.ModeFlags(mode, effort)
-}
 func (d resumeBuildDeps) PlanThenFlags(mode, then string) string {
 	return planThenFlags(mode, then)
 }

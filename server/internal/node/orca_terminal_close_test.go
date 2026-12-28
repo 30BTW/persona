@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -377,7 +378,7 @@ func (f orcaCloseFixture) task(t *testing.T, pid int) devicewire.TaskTerminal {
 	f.o.SetAgentStatus(term.Handle, true, "idle")
 	f.o.SetProcess(term.Handle, orcarttest.Running("claude", 42))
 	f.o.SetScreen(term.Handle, "Fixture finished.\n\n❯ ")
-	f.procs.set(l, orcaProc{pid: pid, agent: "claude", cwd: f.cwd})
+	f.procs.set(l, orca.NewProc(pid, "claude", f.cwd, time.Time{}, ""))
 	writeClaudePID(t, f.n.home, pid, sidA)
 	writeTranscript(t, f.n.home, f.cwd, sidA, time.Now().Add(-time.Hour),
 		`{"type":"user","message":{"role":"user","content":"Finish fixture"},"uuid":"u1"}`,

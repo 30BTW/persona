@@ -197,12 +197,11 @@ func TestVerifiedHerdrPaneDoesNotNeedAHistoryScanSlot(t *testing.T) {
 // restore the live pane without waiting forever on an earlier wedged syscall, while per-pane inflight capping keeps
 // one permanently wedged mount from starving healthy panes.
 func TestCodexPaneIdentitySupersedesTimedOutReadAfterCooldown(t *testing.T) {
-	oldRetry := codexPaneReadRetry
-	codexPaneReadRetry = 40 * time.Millisecond
-	t.Cleanup(func() { codexPaneReadRetry = oldRetry })
+	const retry = 40 * time.Millisecond
 
 	t.Run("supersedes wedged lookup after cooldown once home switches", func(t *testing.T) {
 		n := remoteTestNode(t)
+		n.codices.paneReads.retry = retry
 		slowRoot, fastRoot := t.TempDir(), t.TempDir()
 		const fastID = "f6000000-0000-4000-8000-000000000002"
 		writeThread(t, slowRoot, remoteRaw, n.home, "slow")
@@ -240,7 +239,7 @@ func TestCodexPaneIdentitySupersedesTimedOutReadAfterCooldown(t *testing.T) {
 			n.codices.paneReads.Lock()
 			defer n.codices.paneReads.Unlock()
 			for _, read := range n.codices.paneReads.pending {
-				return time.Since(read.started) >= codexPaneReadRetry
+				return time.Since(read.started) >= retry
 			}
 			return false
 		})
@@ -266,6 +265,7 @@ func TestCodexPaneIdentitySupersedesTimedOutReadAfterCooldown(t *testing.T) {
 
 	t.Run("per-pane cap prevents a permanently wedged mount from starving healthy panes", func(t *testing.T) {
 		n := remoteTestNode(t)
+		n.codices.paneReads.retry = retry
 		slowRoot, fastRoot := t.TempDir(), t.TempDir()
 		const fastID = "f7000000-0000-4000-8000-000000000002"
 		writeThread(t, slowRoot, remoteRaw, n.home, "slow")
@@ -291,7 +291,7 @@ func TestCodexPaneIdentitySupersedesTimedOutReadAfterCooldown(t *testing.T) {
 				n.codices.paneReads.Lock()
 				defer n.codices.paneReads.Unlock()
 				for _, read := range n.codices.paneReads.pending {
-					return time.Since(read.started) >= codexPaneReadRetry
+					return time.Since(read.started) >= retry
 				}
 				return false
 			})
@@ -313,6 +313,24 @@ func TestCodexPaneIdentitySupersedesTimedOutReadAfterCooldown(t *testing.T) {
 			return n.codices.paneReads.inflight[a.PaneID] == 0
 		})
 	})
+}
+
+// A lookup that finishes after the pane went on to another session is not the new session's answer.
+func TestCodexPaneIdentityDropsAnEarlierOccupantsRead(t *testing.T) {
+	n, done := remoteTestNode(t), make(chan struct{})
+	const nextID = "f9000000-0000-4000-8000-000000000002"
+	a := host.Agent{Agent: "codex", PaneID: "w1:p1", Cwd: n.home, AgentSession: &host.AgentSession{Kind: "id", Value: nextID}}
+	n.codices.byPane = map[string]string{a.PaneID: n.codexHome()}
+	close(done)
+	n.codices.paneReads.pending = map[string]*codexPaneRead{a.PaneID: {done: done, result: codexPaneMatch{id: remoteRaw},
+		query: codexPaneQuery{home: n.codexHome(), reported: remoteRaw}}}
+	want := codexSourceID(n.codexHome(), nextID, n.codexInventory().LegacyHome)
+	if match, ok := n.codexPaneIdentity(a, "", false, nil, time.Now().Add(5*time.Second)); !ok || match.id != want {
+		t.Fatalf("pane identity = %+v, %v, want %s", match, ok, want)
+	}
+	if s, ok := n.codexSource(want); !ok || s.home != n.codexHome() || s.thread != nextID { // its rollout is not written yet
+		t.Fatalf("source of the listed pane = %+v, %v", s, ok)
+	}
 }
 
 func TestHerdrFollowsCodexInPlaceRewriteAndLegacyHookBinary(t *testing.T) {
