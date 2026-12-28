@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"pgregory.net/rapid"
 )
 
 func newTestUnixModelClient(t *testing.T, handler http.HandlerFunc) *http.Client {
@@ -551,3 +552,457 @@ func (b *bytesReadCloser) Read(p []byte) (int, error) {
 }
 
 func (b *bytesReadCloser) Close() error { return nil }
+
+type voiceCacheSMFlight struct {
+	id       uint64
+	token    VoiceRuntimeToken
+	epoch    uint64
+	procGen  uint64
+	ver      uint64
+	fail     bool
+	cacheGen uint64
+	started  chan struct{}
+	release  chan struct{}
+	released bool
+	done     chan struct{}
+}
+
+type voiceCacheModelEntry struct {
+	token     VoiceRuntimeToken
+	tag       string
+	isErr     bool
+	expiresAt time.Time
+}
+
+type voiceCacheStateMachine struct {
+	cache      VoiceModelCache
+	mu         sync.Mutex
+	now        time.Time
+	extObj     *int
+	extEpoch   uint64
+	procGen    uint64
+	backendVer uint64
+	failMode   bool
+	invGen     uint64
+
+	modelEntry   *voiceCacheModelEntry
+	nextFlightID uint64
+	activeFlight *voiceCacheSMFlight
+
+	flightsMu sync.Mutex
+	flights   []*voiceCacheSMFlight
+	quiescing bool
+	wg        sync.WaitGroup
+
+	errMu      sync.Mutex
+	violations []string
+}
+
+func newVoiceCacheStateMachine() *voiceCacheStateMachine {
+	sm := &voiceCacheStateMachine{
+		now:        time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC),
+		extObj:     new(int),
+		extEpoch:   1,
+		procGen:    1,
+		backendVer: 1,
+	}
+	sm.cache = VoiceModelCache{
+		now: func() time.Time {
+			sm.mu.Lock()
+			defer sm.mu.Unlock()
+			return sm.now
+		},
+	}
+	return sm
+}
+
+func (sm *voiceCacheStateMachine) curTokenLocked() VoiceRuntimeToken {
+	return NewVoiceRuntimeToken(sm.extObj, sm.procGen)
+}
+
+func (sm *voiceCacheStateMachine) GetSync(rt *rapid.T) {
+	sm.mu.Lock()
+	tok := sm.curTokenLocked()
+	epoch, gen, ver, fail, now := sm.extEpoch, sm.procGen, sm.backendVer, sm.failMode, sm.now
+	expectedHit := sm.modelEntry != nil && sm.modelEntry.token == tok && now.Before(sm.modelEntry.expiresAt)
+	var expectedEntry voiceCacheModelEntry
+	if expectedHit {
+		expectedEntry = *sm.modelEntry
+	}
+	coalesced := sm.activeFlight != nil && sm.activeFlight.token == tok
+	sm.mu.Unlock()
+	if coalesced {
+		return
+	}
+
+	var hits atomic.Int64
+	wantTag := fmt.Sprintf("e%d-g%d-v%d", epoch, gen, ver)
+	client := &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			hits.Add(1)
+			if fail {
+				return &http.Response{
+					StatusCode: http.StatusInternalServerError,
+					Body:       http.NoBody,
+					Header:     make(http.Header),
+				}, nil
+			}
+			payload, _ := json.Marshal(assistantwire.VoiceModels{
+				Models:  []assistantwire.ModelChoice{{ID: wantTag}},
+				Default: wantTag,
+			})
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       newBytesReadCloser(payload),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	got, err := sm.cache.Get(context.Background(), "voice", tok, client)
+	if expectedHit {
+		if hits.Load() != 0 {
+			rt.Fatalf("expected cache hit (0 HTTP calls), got %d hits", hits.Load())
+		}
+		if expectedEntry.isErr {
+			if err == nil {
+				rt.Fatalf("expected negative cache hit error, got %+v", got)
+			}
+		} else if err != nil || got.Default != expectedEntry.tag {
+			rt.Fatalf("cached Get = (%+v, %v), want tag %q", got, err, expectedEntry.tag)
+		}
+		return
+	}
+
+	if hits.Load() != 1 {
+		rt.Fatalf("expected cache miss (1 HTTP call), got %d hits", hits.Load())
+	}
+	ttl := VoiceModelsTTL
+	if fail {
+		if err == nil {
+			rt.Fatalf("expected 500 error, got %+v", got)
+		}
+		ttl = VoiceModelsErrTTL
+	} else if err != nil || got.Default != wantTag {
+		rt.Fatalf("fresh Get = (%+v, %v), want %q", got, err, wantTag)
+	}
+	sm.mu.Lock()
+	// Sync miss superseded any prior activeFlight in c.inflight["voice"] and cleared it on finish.
+	sm.activeFlight = nil
+	sm.modelEntry = &voiceCacheModelEntry{
+		token:     tok,
+		tag:       wantTag,
+		isErr:     fail,
+		expiresAt: sm.now.Add(ttl),
+	}
+	sm.mu.Unlock()
+}
+
+func (sm *voiceCacheStateMachine) StartBlockedFlight(rt *rapid.T) {
+	sm.mu.Lock()
+	tok := sm.curTokenLocked()
+	epoch, gen, ver, fail, now, invGen := sm.extEpoch, sm.procGen, sm.backendVer, sm.failMode, sm.now, sm.invGen
+	cachedHit := sm.modelEntry != nil && sm.modelEntry.token == tok && now.Before(sm.modelEntry.expiresAt)
+	alreadyActive := sm.activeFlight != nil && sm.activeFlight.token == tok
+	if cachedHit || alreadyActive {
+		sm.mu.Unlock()
+		return
+	}
+	sm.nextFlightID++
+	flID := sm.nextFlightID
+	fl := &voiceCacheSMFlight{
+		id:       flID,
+		token:    tok,
+		epoch:    epoch,
+		procGen:  gen,
+		ver:      ver,
+		fail:     fail,
+		cacheGen: invGen,
+		started:  make(chan struct{}),
+		release:  make(chan struct{}),
+		done:     make(chan struct{}),
+	}
+	sm.activeFlight = fl
+	sm.mu.Unlock()
+
+	callers := rapid.IntRange(1, 3).Draw(rt, "callers")
+	var startOnce sync.Once
+	var hits atomic.Int64
+	tag := fmt.Sprintf("e%d-g%d-v%d", epoch, gen, ver)
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			hits.Add(1)
+			startOnce.Do(func() { close(fl.started) })
+			select {
+			case <-fl.release:
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+			if fl.fail {
+				return &http.Response{
+					StatusCode: http.StatusInternalServerError,
+					Body:       http.NoBody,
+					Header:     make(http.Header),
+				}, nil
+			}
+			payload, _ := json.Marshal(assistantwire.VoiceModels{
+				Models:  []assistantwire.ModelChoice{{ID: tag}},
+				Default: tag,
+			})
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       newBytesReadCloser(payload),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	sm.flightsMu.Lock()
+	if sm.quiescing {
+		fl.released = true
+		close(fl.release)
+	}
+	sm.flights = append(sm.flights, fl)
+	sm.flightsMu.Unlock()
+
+	var localWG sync.WaitGroup
+	wantPrefix := fmt.Sprintf("e%d-g%d-", epoch, gen)
+	for range callers {
+		sm.wg.Add(1)
+		localWG.Add(1)
+		go func() {
+			defer sm.wg.Done()
+			defer localWG.Done()
+			got, err := sm.cache.Get(context.Background(), "voice", tok, client)
+			if err != nil {
+				return
+			}
+			if len(got.Default) < len(wantPrefix) || got.Default[:len(wantPrefix)] != wantPrefix {
+				sm.errMu.Lock()
+				sm.violations = append(sm.violations, fmt.Sprintf("cross-gen leak: got %q want prefix %q", got.Default, wantPrefix))
+				sm.errMu.Unlock()
+			}
+		}()
+	}
+	go func() {
+		localWG.Wait()
+		close(fl.done)
+	}()
+
+	select {
+	case <-fl.started:
+	case <-time.After(500 * time.Millisecond):
+		rt.Fatal("timed out waiting for blocked flight HTTP start")
+	}
+	if hits.Load() != 1 {
+		rt.Fatalf("singleflight coalesced %d callers into %d HTTP hits, want 1", callers, hits.Load())
+	}
+}
+
+func (sm *voiceCacheStateMachine) CompleteFlight(rt *rapid.T) {
+	sm.flightsMu.Lock()
+	var pending []*voiceCacheSMFlight
+	for _, fl := range sm.flights {
+		if !fl.released {
+			pending = append(pending, fl)
+		}
+	}
+	if len(pending) == 0 {
+		sm.flightsMu.Unlock()
+		return
+	}
+	pick := pending[rapid.IntRange(0, len(pending)-1).Draw(rt, "flightIdx")]
+	pick.released = true
+	sm.flightsMu.Unlock()
+
+	close(pick.release)
+	select {
+	case <-pick.done:
+	case <-time.After(500 * time.Millisecond):
+		rt.Fatal("timed out waiting for completed flight waiters")
+	}
+
+	sm.mu.Lock()
+	if sm.activeFlight == pick && sm.invGen == pick.cacheGen {
+		sm.activeFlight = nil
+		ttl := VoiceModelsTTL
+		if pick.fail {
+			ttl = VoiceModelsErrTTL
+		}
+		sm.modelEntry = &voiceCacheModelEntry{
+			token:     pick.token,
+			tag:       fmt.Sprintf("e%d-g%d-v%d", pick.epoch, pick.procGen, pick.ver),
+			isErr:     pick.fail,
+			expiresAt: sm.now.Add(ttl),
+		}
+	}
+	sm.mu.Unlock()
+}
+
+func (sm *voiceCacheStateMachine) BumpGen(_ *rapid.T) {
+	sm.mu.Lock()
+	sm.procGen++
+	sm.backendVer++
+	sm.mu.Unlock()
+}
+
+func (sm *voiceCacheStateMachine) ReloadExt(_ *rapid.T) {
+	sm.mu.Lock()
+	sm.extObj = new(int)
+	sm.extEpoch++
+	sm.procGen = 1
+	sm.backendVer++
+	sm.mu.Unlock()
+}
+
+func (sm *voiceCacheStateMachine) Invalidate(rt *rapid.T) {
+	sm.mu.Lock()
+	sm.invGen++
+	sm.backendVer++
+	sm.modelEntry = nil
+	sm.activeFlight = nil
+	sm.mu.Unlock()
+	if rapid.Bool().Draw(rt, "withPrefix") {
+		sm.cache.Invalidate("plugin.voice")
+	} else {
+		sm.cache.Invalidate("voice")
+	}
+}
+
+func (sm *voiceCacheStateMachine) InvalidateAll(_ *rapid.T) {
+	sm.mu.Lock()
+	sm.invGen++
+	sm.backendVer++
+	sm.modelEntry = nil
+	sm.activeFlight = nil
+	sm.mu.Unlock()
+	sm.cache.Invalidate()
+}
+
+func (sm *voiceCacheStateMachine) ToggleFail(_ *rapid.T) {
+	sm.mu.Lock()
+	sm.failMode = !sm.failMode
+	sm.mu.Unlock()
+}
+
+func (sm *voiceCacheStateMachine) AdvanceClock(rt *rapid.T) {
+	delta := rapid.SampledFrom([]time.Duration{
+		time.Second,
+		VoiceModelsErrTTL + time.Second,
+		VoiceModelsTTL + time.Second,
+	}).Draw(rt, "delta")
+	sm.mu.Lock()
+	sm.now = sm.now.Add(delta)
+	sm.mu.Unlock()
+}
+
+func (sm *voiceCacheStateMachine) Check(rt *rapid.T) {
+	sm.errMu.Lock()
+	defer sm.errMu.Unlock()
+	if len(sm.violations) > 0 {
+		rt.Fatalf("state machine invariant violation: %v", sm.violations)
+	}
+}
+
+func (sm *voiceCacheStateMachine) quiesce(t *rapid.T) {
+	sm.flightsMu.Lock()
+	sm.quiescing = true
+	var toClose []chan struct{}
+	for _, fl := range sm.flights {
+		if !fl.released {
+			fl.released = true
+			toClose = append(toClose, fl.release)
+		}
+	}
+	sm.flightsMu.Unlock()
+	for _, ch := range toClose {
+		close(ch)
+	}
+	done := make(chan struct{})
+	go func() {
+		sm.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("hung waiter(s) during state machine quiesce")
+	}
+}
+
+func TestVoiceModelCacheRapidStateMachine(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		sm := newVoiceCacheStateMachine()
+		defer sm.quiesce(rt)
+		rt.Repeat(rapid.StateMachineActions(sm))
+	})
+}
+
+func TestVoiceModelCacheRapidRegressionWitness(t *testing.T) {
+	var (
+		clockMu sync.Mutex
+		now     = time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	)
+	cache := VoiceModelCache{
+		now: func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		},
+	}
+	ext := new(int)
+	tok1 := NewVoiceRuntimeToken(ext, 1)
+	tok2 := NewVoiceRuntimeToken(ext, 2)
+
+	var errHits atomic.Int64
+	errClient := &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			errHits.Add(1)
+			return &http.Response{StatusCode: http.StatusInternalServerError, Body: http.NoBody, Header: make(http.Header)}, nil
+		}),
+	}
+	if _, err := cache.Get(context.Background(), "voice", tok1, errClient); err == nil {
+		t.Fatal("expected initial 500 error")
+	}
+	clockMu.Lock()
+	now = now.Add(2 * time.Second)
+	clockMu.Unlock()
+	if _, err := cache.Get(context.Background(), "voice", tok1, errClient); err == nil || errHits.Load() != 1 {
+		t.Fatalf("expected negative cache hit (hits=%d)", errHits.Load())
+	}
+
+	staleStarted := make(chan struct{})
+	staleRelease := make(chan struct{})
+	staleClient := &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			close(staleStarted)
+			<-staleRelease
+			raw, _ := json.Marshal(assistantwire.VoiceModels{Default: "stale-gen2"})
+			return &http.Response{StatusCode: http.StatusOK, Body: newBytesReadCloser(raw), Header: make(http.Header)}, nil
+		}),
+	}
+	staleDone := make(chan struct{})
+	go func() {
+		defer close(staleDone)
+		_, _ = cache.Get(context.Background(), "voice", tok2, staleClient)
+	}()
+	<-staleStarted
+
+	cache.Invalidate("voice")
+	var freshHits atomic.Int64
+	freshClient := &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			freshHits.Add(1)
+			raw, _ := json.Marshal(assistantwire.VoiceModels{Default: "fresh-v3"})
+			return &http.Response{StatusCode: http.StatusOK, Body: newBytesReadCloser(raw), Header: make(http.Header)}, nil
+		}),
+	}
+	if got, err := cache.Get(context.Background(), "voice", tok2, freshClient); err != nil || got.Default != "fresh-v3" {
+		t.Fatalf("fresh v3 = (%+v, %v)", got, err)
+	}
+	close(staleRelease)
+	<-staleDone
+	if got, err := cache.Get(context.Background(), "voice", tok2, freshClient); err != nil || got.Default != "fresh-v3" || freshHits.Load() != 1 {
+		t.Fatalf("stale completion corrupted fresh-v3 cache: (%+v, %v, hits=%d)", got, err, freshHits.Load())
+	}
+}
