@@ -28,7 +28,9 @@ export function Root(options: RootOptions): Node {
             : loaded.kind === "library" ? loaded.shows.find(show => show.id === Number(id.slice(5))) : undefined;
           if (show) {
             setRefresh(0);
-            setState({ v: "show", q: state.q, k: show.id, from: state.v === "library" ? "library" : undefined, b: show });
+            setState({ v: "show", q: state.v === "library" ? "" : state.q, k: show.id, from: state.v === "library" ? "library" : undefined, b: show,
+              ...(state.v === "library" && state.f ? { f: state.f } : {}),
+              ...(state.v === "library" && state.o ? { o: true } : {}) });
           }
           return;
         }

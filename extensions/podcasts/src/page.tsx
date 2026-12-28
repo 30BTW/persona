@@ -1,5 +1,5 @@
-import { Button, Field, Link, Loading, Row, Section, Text, View, type CallbackAction, type NativeAction, type Node } from "@persona/extension/ui";
-import { boundedID, clip, parseStoredShow, plain, podcastID, queryText, ReadError, type Episode, type EpisodesResult, type SearchResult, type Show } from "./model.ts";
+import { Button, Code, Empty, Field, Link, Loading, Row, Section, Text, View, type CallbackAction, type NativeAction, type Node } from "@persona/extension/ui";
+import { boundedID, buildOPML, cleanFilter, clip, matchesShow, parseStoredShow, plain, podcastID, queryText, ReadError, type Episode, type EpisodesResult, type SearchResult, type Show } from "./model.ts";
 import { errorText, fmt, readTime, textsFor } from "./i18n.ts";
 import { budget, checkSignal, type Podcasts } from "./service.ts";
 import type { Storage } from "./store.ts";
@@ -29,7 +29,7 @@ function uniqueKey(used: Set<string>, prefix: string, raw: string): string {
   return key;
 }
 export type ViewKind = "discover" | "search" | "show" | "library";
-export interface PageState { v: ViewKind; q: string; k: number; from?: "library"; b?: Show; message?: string }
+export interface PageState { v: ViewKind; q: string; k: number; f?: string; o?: boolean; from?: "library"; b?: Show; message?: string }
 export type Loaded = { kind: "loading" } | { kind: "empty" } | { kind: "search"; result: SearchResult } | { kind: "show"; result: EpisodesResult } | { kind: "library"; shows: Show[] } | { kind: "error"; error: unknown };
 export const initialState: PageState = { v: "discover", q: "", k: 0 };
 export function readState(raw: unknown): PageState {
@@ -40,10 +40,14 @@ export function readState(raw: unknown): PageState {
     const k = value.k === 0 ? 0 : podcastID(value.k);
     const v: ViewKind = ["search", "show", "library"].includes(String(value.v)) ? value.v as ViewKind : "discover";
     const q = typeof value.q === "string" && value.q !== "" ? queryText(value.q) : "";
+    const f = typeof value.f === "string" ? cleanFilter(value.f) : "";
+    const o = value.o === true;
     const b = value.b === undefined ? undefined : parseStoredShow(value.b);
     if (value.b !== undefined && !b) return initialState;
     if (v === "show" && (!k || !b || k !== b.id) || v === "search" && !q) return initialState;
     return { v, q, k,
+      ...(f ? { f } : {}),
+      ...(o ? { o: true } : {}),
       ...(value.from === "library" ? { from: "library" as const } : {}),
       ...(b === undefined ? {} : { b }),
       ...(typeof value.message === "string" && ["saved", "removed"].includes(value.message) ? { message: value.message } : {}) };
@@ -52,7 +56,9 @@ export function readState(raw: unknown): PageState {
 export const encodeState = (state: PageState) => {
   const encoded = JSON.stringify(state);
   if (byteLength(encoded) <= STATE_MAX) return encoded;
-  const slim = JSON.stringify(state.q ? { v: "search", q: state.q, k: 0 } : initialState);
+  const library = state.v === "library" || (state.v === "show" && state.from === "library");
+  const slim = JSON.stringify(library ? { v: "library", q: "", k: 0, ...(state.f ? { f: state.f } : {}), ...(state.o ? { o: true } : {}) }
+    : state.q ? { v: "search", q: state.q, k: 0 } : initialState);
   return byteLength(slim) <= STATE_MAX ? slim : JSON.stringify(initialState);
 };
 function safeState(state: PageState): PageState {
@@ -78,8 +84,26 @@ export function transition(state: PageState, id: string, values: unknown = {}): 
       return { v: "search", q: query, k: 0 };
     } catch { return state; }
   }
-  if (kind === "library") return { ...state, v: "library", k: 0, from: undefined, b: undefined };
-  if (kind === "back") return state.from === "library" ? { v: "library", q: "", k: 0 } : state.q ? { v: "search", q: state.q, k: 0 } : initialState;
+  if (kind === "library-search") {
+    const raw = typeof fields.filter === "string" ? fields.filter : undefined;
+    if (raw === undefined) return state;
+    const { f: _f, ...rest } = state;
+    const filter = cleanFilter(raw);
+    return { ...rest, v: "library", q: "", k: 0, from: undefined, b: undefined, message: undefined, ...(filter ? { f: filter } : {}) };
+  }
+  if (kind === "library-clear") {
+    const { f: _f, ...rest } = state;
+    return { ...rest, v: "library", q: "", k: 0, from: undefined, b: undefined, message: undefined };
+  }
+  if (kind === "opml") {
+    if (state.v !== "library") return state;
+    const { o: was, ...rest } = state;
+    return was ? rest : { ...rest, o: true };
+  }
+  if (kind === "library") return { ...state, v: "library", q: "", k: 0, from: undefined, b: undefined, message: undefined };
+  if (kind === "back") return state.from === "library"
+    ? { v: "library", q: "", k: 0, ...(state.f ? { f: state.f } : {}), ...(state.o ? { o: true } : {}) }
+    : state.q ? { v: "search", q: state.q, k: 0 } : initialState;
   if (kind === "home") return initialState;
   return state;
 }
@@ -146,25 +170,49 @@ export function page(props: PageProps): Node {
   }
   if (state.v === "library") {
     if (loaded.kind !== "library") throw new ReadError("invalid");
-    const usedKeys = new Set(["podcast-navigation", "podcast-home", "podcast-library", "library-shows", "library-empty", "library-note", "library-note-text"]);
-    let remainingItems = Math.max(0, ITEMS_MAX - 3);
-    let remainingBytes = FRAME_MAX - byteLength(stateJSON) - 8192;
+    const shows = loaded.shows, filter = state.f ?? "", filtered = filter ? shows.filter(show => matchesShow(show, filter)) : shows;
+    const hasShows = shows.length > 0, opml = hasShows && state.o ? buildOPML(shows, t.opmlTitle) : undefined;
+    const usedKeys = new Set(["podcast-navigation", "podcast-home", "podcast-library", "library-controls", "library-filter", "library-filter-submit", "library-filter-clear", "library-match-count", "library-opml-toggle", "library-opml", "library-opml-hint", "library-opml-count", "library-opml-skipped", "library-opml-truncated", "library-opml-code", "library-opml-text", "library-shows", "library-empty", "library-no-matches", "library-note", "library-note-text"]);
+    const controlsItems = hasShows ? 3 + (filter ? 2 : 0) : 0;
+    const opmlItems = opml ? 3 + (opml.skipped > 0 ? 1 : 0) + (opml.truncated ? 1 : 0) : 0;
+    const emptyItems = !hasShows || filtered.length === 0 ? 1 : 0;
+    let remainingItems = Math.max(0, ITEMS_MAX - (2 + controlsItems + opmlItems + 1 + emptyItems));
+    let remainingBytes = FRAME_MAX - byteLength(stateJSON) - 24_576;
     const rows: Node[] = [];
-    for (const show of loaded.shows) {
+    for (const show of filtered) {
       if (remainingItems < 1) break;
       const rowKey = uniqueKey(usedKeys, "library-", String(show.id));
       const title = clip(show.title, TEXT_MAX);
       const subtitle = clip([show.publisher, show.genre].filter(Boolean).join(" · "), TEXT_MAX);
-      const nextState: PageState = { v: "show", q: "", k: show.id, from: "library" as const, b: show };
+      const nextState: PageState = { v: "show", q: "", k: show.id, from: "library" as const, b: show, ...(filter ? { f: filter } : {}), ...(state.o ? { o: true } : {}) };
       const nextStateJSON = uiVersion >= 3 ? encodeState(nextState) : "";
       const estimatedBytes = byteLength(rowKey) + byteLength(title) + byteLength(subtitle) + byteLength(nextStateJSON) + 384;
-      if (estimatedBytes > remainingBytes) break;
+      if (estimatedBytes > remainingBytes && rows.length > 0) break;
       remainingItems -= 1;
       remainingBytes -= estimatedBytes;
       rows.push(<Row key={rowKey} title={title} subtitle={subtitle} action={act(`show:${show.id}`, nextState, title)} />);
     }
+    const emptyNode = !hasShows
+      ? (uiVersion >= 3 ? <Empty key="library-empty" title={clip(t.libraryEmpty, TEXT_MAX)} icon="music" /> : text("library-empty", t.libraryEmpty))
+      : filtered.length === 0
+        ? (uiVersion >= 3 ? <Empty key="library-no-matches" title={clip(t.libraryNoMatches, TEXT_MAX)} icon="search" /> : text("library-no-matches", t.libraryNoMatches))
+        : null;
     return <View key="podcasts" title={clip(t.library, TEXT_MAX)} state={stateJSON}>{navigation}
-      <Section key="library-shows" title={clip(t.library, TEXT_MAX)}>{rows.length ? rows : text("library-empty", t.libraryEmpty)}</Section>
+      {hasShows ? <Section key="library-controls" title={clip(t.libraryFilterLabel, TEXT_MAX)}>
+        <Field key="library-filter" name="filter" label={clip(t.libraryFilterLabel, TEXT_MAX)} kind="text" placeholder={clip(t.libraryFilterHint, TEXT_MAX)} value={filter} />
+        <Button key="library-filter-submit" title={clip(t.libraryFilterAction, TEXT_MAX)} action={act("library-search")} />
+        {filter ? <Button key="library-filter-clear" title={clip(t.libraryClearAction, TEXT_MAX)} action={act("library-clear")} /> : null}
+        {filter ? text("library-match-count", fmt(t.libraryMatchCount, { matched: filtered.length, total: shows.length })) : null}
+        <Button key="library-opml-toggle" title={clip(state.o ? t.opmlHide : t.opmlShow, TEXT_MAX)} action={act("opml")} />
+      </Section> : null}
+      {opml ? <Section key="library-opml" title={clip(t.opmlExport, TEXT_MAX)}>
+        {text("library-opml-hint", t.opmlHint, "caption")}
+        {text("library-opml-count", fmt(t.opmlCount, { included: opml.included, total: opml.total }))}
+        {opml.skipped > 0 ? text("library-opml-skipped", fmt(t.opmlSkipped, { count: opml.skipped })) : null}
+        {opml.truncated ? text("library-opml-truncated", t.opmlTruncated) : null}
+        {uiVersion >= 4 ? <Code key="library-opml-code" language="xml" text={opml.xml} /> : <Text key="library-opml-text" text={opml.xml} style="code" />}
+      </Section> : null}
+      <Section key="library-shows" title={clip(t.library, TEXT_MAX)}>{rows.length ? rows : emptyNode ?? text("library-empty", t.libraryEmpty)}</Section>
       <Section key="library-note">{text("library-note-text", t.libraryHint, "caption")}</Section>
     </View>;
   }

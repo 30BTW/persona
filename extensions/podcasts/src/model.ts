@@ -91,6 +91,69 @@ export function queryText(value: unknown): string {
   if (!text || Array.from(text).length > 200 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)) throw new ReadError("invalid");
   return text;
 }
+export const FILTER_MAX = 120;
+export const OPML_MAX = 2000;
+const xmlIllegal = /[\p{Cc}\p{Cf}\ud800-\udfff\ufffe\uffff]/gu;
+const utf8 = new TextEncoder();
+/** Cleans a filter box or tool argument: drops invalid UTF-16, control and BiDi format characters, collapses spaces and caps at 120 runes. */
+export function cleanFilter(value: string): string {
+  const cleaned = plain(value
+    .replace(/[\ud800-\udfff]/gu, "")
+    .replace(/[\t\n\r]/gu, " ")
+    .replace(/[\p{Cc}\p{Cf}]/gu, ""));
+  return Array.from(cleaned).slice(0, FILTER_MAX).join("").trimEnd();
+}
+export function filterArg(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value !== "string") throw new ReadError("invalid");
+  return cleanFilter(value);
+}
+/** Case-insensitive match over show title, publisher and genre, optionally also requiring a genre substring. */
+export function matchesShow(show: Show, query: string, genre = ""): boolean {
+  const q = query.toLowerCase(), g = genre.toLowerCase();
+  if (g && !show.genre.toLowerCase().includes(g)) return false;
+  if (!q) return true;
+  return show.title.toLowerCase().includes(q) || show.publisher.toLowerCase().includes(q) || show.genre.toLowerCase().includes(q);
+}
+/** Valid https URL without credentials or an explicit non-default port; other schemes and malformed text are rejected. */
+export function httpsURL(value: unknown, most = 2048): string | undefined {
+  if (typeof value !== "string" || !value || value.length > most) return undefined;
+  if (/[\u0000-\u0020\u007f-\u009f]/u.test(value)) return undefined;
+  let url: URL;
+  try { url = new URL(value); } catch { return undefined; }
+  if (url.protocol !== "https:" || url.username || url.password || url.port) return undefined;
+  return url.toString();
+}
+/** Escapes an XML attribute value and removes XML 1.0 illegal control, format and surrogate characters. */
+export function xmlAttribute(value: string): string {
+  return value.replace(xmlIllegal, "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+export interface OPMLExport { xml: string; total: number; included: number; skipped: number; truncated: boolean }
+/** Builds a complete OPML 2.0 document that never exceeds the 2000-character/byte view string limit. */
+export function buildOPML(shows: readonly Show[], title = "Podcasts"): OPMLExport {
+  const head = `<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><head><title>${xmlAttribute(Array.from(plain(title)).slice(0, 80).join(""))}</title></head><body>`;
+  const tail = "</body></opml>";
+  const fits = (text: string) => Array.from(text).length <= OPML_MAX && utf8.encode(text).byteLength <= OPML_MAX;
+  const exportable: string[] = [];
+  let skipped = 0;
+  for (const show of shows) {
+    const xmlUrl = httpsURL(show.feedURL), htmlUrl = httpsURL(show.url);
+    if (!xmlUrl || !htmlUrl) { skipped++; continue; }
+    const name = xmlAttribute(clip(plain(show.title), 300));
+    exportable.push(`<outline type="rss" text="${name}" title="${name}" xmlUrl="${xmlAttribute(xmlUrl)}" htmlUrl="${xmlAttribute(htmlUrl)}"/>`);
+  }
+  let body = "", included = 0, truncated = false;
+  for (const outline of exportable) {
+    if (!fits(head + body + outline + tail)) { truncated = true; break; }
+    body += outline; included++;
+  }
+  return { xml: head + body + tail, total: shows.length, included, skipped, truncated };
+}
 export function searchPath(query: string, limit = 20): string {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 30) throw new ReadError("invalid");
   return `/search?${new URLSearchParams({ term: queryText(query), media: "podcast", entity: "podcast", limit: String(limit) })}`;

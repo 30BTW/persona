@@ -26,7 +26,7 @@ export function createProgram(fetch: FetchAdapter = (input, init) => globalThis.
       listening = store ?? new ListeningStore(hub);
       if (!store) await listening.load();
     },
-    namespaces: { connector: connector(() => current().service) },
+    namespaces: { connector: connector(() => current().service, () => current().store) },
     ui: { podcasts: componentPage(req => root({ service: current().service, store: current().store, state: req.state, locale: req.locale, tz: req.tz, uiVersion: req.ui_version })) },
   };
 }
