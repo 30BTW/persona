@@ -73,18 +73,18 @@ func TestMemoryStandingPinAndDynamicScope(t *testing.T) {
 	if got := read(); !strings.Contains(got, "initial") || !strings.Contains(got, "verify this") || strings.Contains(got, "private") {
 		t.Fatal(got)
 	}
-	rows[0].Text = "replacement"
-	rows[1].Standing = true
-	src.batch.Entries = qaSourceEntries(rows...)
-	d := s.standingTurnDedup(t.Context(), p.MachineID, p.SessionID, src.batch)
-	if !d.Has("", "initial") || d.Has("", "replacement") || d.Has(memoryExtensionIDPrefix+"stance", "") {
-		t.Fatal("standalone recall drifted from the standing version")
+	if d := s.standingTurnDedup(t.Context(), p.MachineID, p.SessionID, src.batch); !d.Has("", "initial") || d.Has(memoryExtensionIDPrefix+"stance", "") {
+		t.Fatal("unchanged standing set drifted from the standing pin")
 	}
-	if got := read(); !strings.Contains(got, "initial") || strings.Contains(got, "replacement") {
+	rows[0].Text, rows[1].Standing = "replacement", true
+	src.batch.Entries = qaSourceEntries(rows...)
+	if d := s.standingTurnDedup(t.Context(), p.MachineID, p.SessionID, src.batch); !d.Has("", "replacement") || d.Has("", "initial") {
+		t.Fatal("standalone recall did not pick up updated standing version")
+	}
+	if got := read(); !strings.Contains(got, "replacement") || strings.Contains(got, "initial") {
 		t.Fatal(got)
 	}
-	p.RecoveryID = "first"
-	p.RecoveryOnly = true
+	p.RecoveryID, p.RecoveryOnly = "first", true
 	read()
 	p.RecoveryOnly = false
 	if got := read(); !strings.Contains(got, "replacement") {
@@ -92,7 +92,7 @@ func TestMemoryStandingPinAndDynamicScope(t *testing.T) {
 	}
 	rows[0].Text = "third version"
 	src.batch.Entries = qaSourceEntries(rows...)
-	if got := read(); strings.Contains(got, "third version") {
+	if got := read(); !strings.Contains(got, "third version") || strings.Contains(got, "replacement") {
 		t.Fatal(got)
 	}
 	p.RecoveryID = "second"
