@@ -1835,6 +1835,8 @@ private fun AssistantMainBodyContent(
     val sending = ctx.composerState.sendState.sending.value
     val firstMessage = ctx.composerState.sendState.first.value
     val homeSpace = ctx.homeSpace
+    // The same leaf governs the More menu row and the SPACE.md card edit, matching Web Space.tsx (#45619).
+    val spacesPlacement = rememberSecondaryPlacement(SecondaryPlacementRegion.SpacesActions)
     if (active != null && ctx.hasChat) {
         val identity = ctx.conversationIdentity
         val banner = identity as? AssistantConversationIdentity.Banner
@@ -1944,7 +1946,9 @@ private fun AssistantMainBodyContent(
             track, homeSpace, view.spaceChats.value[homeSpace], loadFailed = homeSpace in view.spaceFailed.value,
             api = ctx.spacesApi, latestMd = view.spaceMdSaved.value?.takeIf { it.first == homeSpace }?.second,
             contentPadding = padding, onOpen = { ctx.openConversation(it) }, onCopy = { ctx.copyId(it) },
-            onEdit = if (track?.builtin == false && ctx.spacesApi != null) ({ view.spaceMdEditing.value = homeSpace }) else null,
+            onEdit = if (track?.builtin == false && ctx.spacesApi != null &&
+                spacesPlacement.shown(SecondaryAction.SpaceEditReadme)
+            ) ({ view.spaceMdEditing.value = homeSpace }) else null,
         )
     } else {
         val readinessPrep = ctx.readinessPreparation
