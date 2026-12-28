@@ -73,8 +73,10 @@ export function canDeleteConversationRecord(
   const isBgSupervisor = (!!bgSupervisor && sid === bgSupervisor) ||
     Wire.text(data, 'role') === 'background_supervisor' || Wire.bool(data, 'background_supervisor');
   const isDirLead = leaders.includes(sid) || Wire.bool(data, 'direction_lead') || Wire.text(data, 'role') === 'direction_lead';
+  const isArchived = Wire.bool(data, 'archived');
   const rowTags = Wire.strings(data, 'tags');
-  const isGrouped = isConversationGrouped(cfg, rowTags);
+  // Archived chats keep their stored tags, so only unarchived chats belong to an active sidebar group.
+  const isGrouped = !isArchived && isConversationGrouped(cfg, rowTags);
   const groupedIds = isGrouped ? new Set<string>([sid]) : undefined;
   const isPinned = matchesConversationPin(effectiveConversationPins(cfg, groupedIds), sid, row.machine);
   const rawQueued = data['queued'];
@@ -91,6 +93,7 @@ export function canDeleteConversationRecord(
     isDirectionLead: isDirLead,
     isPinned,
     isGrouped,
+    archived: isArchived,
     state: row.state || Wire.text(data, 'state'),
     status: Wire.text(data, 'status'),
     busy: extraBusy,
