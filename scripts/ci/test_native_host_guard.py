@@ -596,11 +596,103 @@ class NativeHosts(unittest.TestCase):
         independent = 'fun menu() { val rows = placement.menu(items) } fun labels() { return rows + extra }'
         self.assertEqual(guard.compare({path: independent}, {path: independent.replace('extra', 'suffix')}), [])
 
+    def test_starter_call_choice_is_not_a_placement(self):
+        path = guard.VIEWS + 'Assistant/StarterCall.swift'
+        source = read(path)
+        self.assertIn('effort: choice.effort', source)
+        after = source.replace('effort: choice.effort', 'effort: nil', 1)
+        self.assertEqual(guard.compare({path: source}, {path: after}), [])
+
+    def test_choice_is_scoped_to_placement_editors(self):
+        source = '''
+final class Editor {
+    func editSecondaryPlacement(region key: String, id: String, choice: String) async {
+        switch choice {
+        case "retry": uiPlacements.retry()
+        default: break
+        }
+    }
+    func editSidebarPageVisibility(id: String, choice: String) async {
+        let enable = choice == "pinned"
+    }
+    func editTerminalPlacement(_ choice: String) async {
+        switch choice { default: uiPlacements.edit(.setVisibility(UIPlacementVisibility(rawValue: choice))) }
+    }
+    func rows() { state.inactiveChoices.map { choice in choice.id } }
+}
+'''
+        after = source.replace('choice in choice.id', 'item in item.id')
+        self.assertEqual(guard.compare({CHAT: source}, {CHAT: after}), [])
+        for old, new in [('switch choice', 'switch mode'), ('choice == "pinned"', 'false'),
+                         ('switch choice { default:', 'switch mode { default:'), ('rawValue: choice', 'rawValue: mode')]:
+            with self.subTest(old=old):
+                self.blocked(CHAT, source, source.replace(old, new, 1), 'lost visibility or ordering source choice')
+
+    def test_choice_property_does_not_inherit_the_placement_editor_scope(self):
+        for path, value in [(CHAT, 'failedStart.choice'), (CHAT, 'failedStart.choice.visibility'),
+                            (SCREEN, 'failedStart::choice'), (SCREEN, 'failedStart.choice(model)')]:
+            with self.subTest(value=value):
+                keyword = 'func' if path == CHAT else 'fun'
+                before = f'{keyword} editPlacement() {{ use({value}) }}'
+                after = before.replace('choice', 'selection')
+                self.assertEqual(guard.compare({path: before}, {path: after}), [])
+
+    def test_unrelated_choice_members_and_predicates(self):
+        for path, before in [
+            (CHAT, 'func editPlacement() { log(choice.effort, choice.model, choice.id, choice.kind, choice.scope) }'),
+            (CHAT, 'func pick() { let result = choice(configured); display(result) }'),
+            (CHAT, 'func pick() { switch choice { default: use(choice) } }'),
+            (CHAT, 'state.inactiveChoices.map { choice in choice.id }'),
+            (CHAT, 'choices.filter { choice in choice.model == model }.sorted { choice, other in choice.id < other.id }'),
+            (SCREEN, 'fun pick() { val picked = choice?.model; choice?.tap() }'),
+            (SCREEN, 'items.filter { choice -> choice.model == model }.sortedBy { choice -> choice.id }'),
+            (SCREEN, 'events.filter { choice.owns(it.manager) }'),
+            (guard.COMPOSER, 'items.filter((choice) => choice.kind === kind).forEach(choice => choice.tap())'),
+        ]:
+            with self.subTest(before=before):
+                self.assertEqual(guard.compare({path: before}, {path: before.replace('choice', 'item')}), [])
+
+    def test_choice_placement_sources_and_predicates(self):
+        for member in ('placementID', 'visibility', 'pinned', 'hidden', 'order', 'shows', 'inMore'):
+            with self.subTest(member=member):
+                self.blocked(guard.COMPOSER, 'use(choice.' + member + ')', 'use(choice.key)', 'choice')
+        for path, expr in [
+            (CHAT, 'UIPlacementVisibility(rawValue: choice)'),
+            (CHAT, 'uiPlacements.edit(choice)'),
+            (CHAT, 'layout.choice(.search)'),
+            (CHAT, 'use(sidebarLayout.choice)'),
+            (SCREEN, 'use(placement::choice)'),
+            (SCREEN, 'header.choice(HeaderAction.Terminal) == UIPlacementVisibility.More'),
+            (CHAT, 'SecondaryLayout<TaskBoardPlacement>(model.hub).choice(.openDetail)'),
+            (SCREEN, 'placement.choice(ComposerTool.Model)'),
+            (SCREEN, 'choice(it) == UIPlacementVisibility.Pinned'),
+            (SCREEN, 'messages.choice(MessageFooterAction.React)'),
+            (guard.CONVERSATION, 'choice.placed(this.composerPlacements)'),
+        ]:
+            with self.subTest(expr=expr):
+                self.blocked(path, expr, expr.replace('choice', 'other'), 'choice')
+        for expr in ('items.filter { choice in choice.inMore }', 'items.filter { layout.choice($0) == .more }',
+                     'items.sorted { choice, next in choice.order < next.order }'):
+            with self.subTest(expr=expr):
+                self.blocked(CHAT, expr, expr.replace(' }', ' && enabled }'), 'filter' if 'filter' in expr else 'sorted')
+
+    def test_choice_in_native_placement_helpers(self):
+        for path, before, old in [
+            (CHAT, 'func menu() { func choice(_ id: ID) -> UIPlacementVisibility? { nil }; use(choice(id)) }',
+             'choice(id)'),
+            (SCREEN, 'fun editVisibility(choice: String) { when (choice) { else -> retry() } }', 'when (choice)'),
+            (guard.COMPOSER, 'positionLabel(choice: UIPlacementChoice): string { switch (choice) {} }', 'switch (choice)'),
+        ]:
+            with self.subTest(before=before):
+                self.blocked(path, before, before.replace(old, old.replace('choice', 'mode')), 'choice')
+
     def test_composer_choices_and_visible_tools(self):
         path = ETS + 'components/ConversationComposerTools.ets'
         source = read(path)
         choice = "new ComposerChoice(session, 'knowledge', tr('knowledge'), Symbols.document)"
         self.assertIn(choice, source)
+        self.blocked(path, source, source.replace('choice.placementID', 'choice.key'), 'choice.placementID')
+        self.blocked(path, source, source.replace('!choice.placed(layout)', 'false'), 'choice.placed filter')
         self.assertEqual(guard.compare({path: source}, {path: source.replace(choice, choice.replace(
             "tr('knowledge'), Symbols.document", "tr('new_title'), Symbols.apps"))}), [])
         self.blocked(path, source, source.replace(choice, choice + ", new ComposerChoice(session, 'extra', title)"),

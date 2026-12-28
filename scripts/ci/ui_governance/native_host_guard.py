@@ -674,10 +674,107 @@ def _in_spans(index, spans):
     return any(start <= index <= end for start, end in spans)
 
 
+CHOICE_SCOPE = re.compile(r'Placement|Visibility|^placement|^visibility')
+CHOICE_MEMBERS = {'placementID', 'placementId', 'visibility', 'pinned', 'hidden', 'order', 'shows', 'inMore', 'placed'}
+
+
+def _choice_scopes(source):
+    """Keep editor parameters and local visibility lookups within their declaring blocks."""
+    w = source.words
+    editors, lookups = [], []
+    for start, end in source.ends.items():
+        if w[start] != '(' or not start:
+            continue
+        name = w[start - 1]
+        declaration = start >= 2 and w[start - 2] in ('func', 'fun', 'function')
+        if source.language in JS_LANGUAGES and w[end + 1:end + 2] in ([':'], ['{']):
+            declaration = start == 1 or w[start - 2] != '.'
+        if declaration and name == 'choice' and 'UIPlacementVisibility' in w[end + 1:end + 4]:
+            # MessageMenu also tests the result of its local choice(...) helper against nil.
+            owner = max((a for a, b in source.ends.items() if w[a] == '{' and a < start < b), default=None)
+            if owner is not None:
+                lookups.append((owner, source.ends[owner]))
+        if not declaration:
+            if CHOICE_SCOPE.search(name) or w[start - 3:start - 1] == ['uiPlacements', '.']:
+                editors.append((start, end))
+            continue
+        if CHOICE_SCOPE.search(name) or any(
+                w[j:j + 2] == ['choice', ':'] and w[j + 2] in ('UIPlacementChoice', 'UIPlacementVisibility')
+                for j in source.direct(start) if j + 2 < end):
+            body = source.body(start - 1)
+            if body is not None:
+                editors.append((body, source.ends[body]))
+    return editors, lookups
+
+
+def _choice_lookup(w, index, end, starts):
+    """Recognize placement receivers and calls taking placement actions."""
+    if index >= 2 and w[index - 1] in ('.', '::'):
+        receiver = index - 2
+        if w[receiver] in ('?', '!'):
+            receiver -= 1
+        if receiver in starts:
+            receiver = starts[receiver] - 1
+        if receiver >= 3 and w[receiver] == '>' and w[receiver - 2] == '<':
+            receiver -= 3
+        if receiver >= 0 and re.search('Layout|Placement|^layout|^placement', w[receiver]):
+            return True
+    if w[index + 1:index + 2] != ['(']:
+        return False
+    return any(t in ('placement', 'HeaderAction', 'MessageFooterAction', 'ComposerTool', 'SecondaryAction')
+               or t.endswith('Placement') for t in w[index + 2:end - 1])
+
+
+def _placement_choices(source):
+    """Share the same choice reads between direct projections and filter predicates."""
+    w = source.words
+    if 'choice' not in w:
+        return {}
+    editors, lookups = _choice_scopes(source)
+    starts = {end: start for start, end in source.ends.items()}
+    choices = {}
+    for i, word in enumerate(w):
+        if word != 'choice':
+            continue
+        end = source.after(i + 1, '(')
+        if i and w[i - 1] in ('.', '::'):
+            # A qualified member belongs to its receiver, even inside a placement editor.
+            if _choice_lookup(w, i, end, starts):
+                choices[i] = 'choice'
+            continue
+        following = w[i + 1] if i + 1 < len(w) else ''
+        dot = i + 2 if following in ('?', '!') else i + 1
+        if dot < len(w) and w[dot] in ('.', '::'):
+            if dot + 1 < len(w) and w[dot + 1] in CHOICE_MEMBERS:
+                choices[i] = 'choice.' + w[dot + 1]
+            continue
+        if following in (':', 'in', '=>', '=') or w[i + 1:i + 3] == ['-', '>']:
+            continue
+        lookup = following == '(' and (_in_spans(i, lookups) or _choice_lookup(w, i, end, starts))
+        compares_visibility = end < len(w) and w[end] in ('==', '!=') and (
+            w[end + 1:end + 2] == ['UIPlacementVisibility'] or
+            w[end + 1:end + 3] in (['.', 'hidden'], ['.', 'more'], ['.', 'pinned']))
+        if lookup or compares_visibility or _in_spans(i, editors):
+            choices[i] = 'choice'
+    return choices
+
+
 def projections(path, source, *, row_host=False):
     """Keep the provenance of a display filter even when its action count stays constant."""
     w = source.words
     retired = _retired_prompt_cache_chrome_span(path, source)
+    choices = _placement_choices(source)
+    for i, name in choices.items():
+        if retired and _in_spans(i, retired):
+            continue
+        if path == COMPOSER and w[i:i + 4] == ['choice', '.', 'placed', '(']:
+            end = source.ends[i + 3]
+            if w[i - 3:i] == ['if', '(', '!'] and w[end + 1:end + 3] == [')', 'continue']:
+                name = 'choice.placed filter'
+            yield name, ''.join(w[i + 4:end])
+        else:
+            value = w[i + 2:source.ends[i + 1]] if w[i + 1:i + 2] == ['('] else []
+            yield name, identity(value)
     for i, word in enumerate(w[:-1]):
         if retired and _in_spans(i, retired):
             continue
@@ -694,19 +791,13 @@ def projections(path, source, *, row_host=False):
         if path == COMPOSER:
             if word == 'inMore' and w[i - 1] != 'function' and w[i + 1] == '(':
                 yield word, ''.join(w[i + 2:source.ends[i + 1]])
-            if w[i:i + 4] == ['choice', '.', 'placed', '(']:
-                end = source.ends[i + 3]
-                if w[i - 3:i] == ['if', '(', '!'] and w[end + 1:end + 3] == [')', 'continue']:
-                    yield 'choice.placed filter', ''.join(w[i + 4:end])
-                else:
-                    yield 'choice.placed', ''.join(w[i + 4:end])
             if w[i - 2:i + 2] == ['ordered', '.', 'filter', '(']:
                 predicate = w[i + 2:source.ends[i + 1]]
                 yield 'filter', 'ordered switch' if 'switch' in predicate else 'ordered'
         if row_host and w[i:i + 3] == ['pinned', '(', 'SecondaryAction']:
             yield 'secondary placement', identity(w[i + 2:source.ends[i + 1]])
         if word in ('showDirectionBadges', 'showDirectionMark', 'showsDirectionBadge',
-                    'shows', 'headerVisibility', 'deviceVisibility', 'messageMore', 'choice', 'nativeActionOrder',
+                    'shows', 'headerVisibility', 'deviceVisibility', 'messageMore', 'nativeActionOrder',
                     'pinnedDeviceEntries', 'placedChatMenuActions', 'guardConversationLayoutActions') or (
                 word in ('order', 'menu', 'visibility', 'pinned', 'more') and i >= 2 and
                 w[i - 1] in ('.', '::') and re.search('placement|layout', w[i - 2], re.I)):
@@ -716,8 +807,9 @@ def projections(path, source, *, row_host=False):
             predicate = w[i + 2:source.ends[i + 1]]
             if path == CONVERSATION and 'messageMore' in predicate:
                 predicate = list(message_filter(source, i + 1))
-            if any(re.search(r'placement|visibility|pinned|hidden|messageMore|choice|visible', t, re.I)
-                   for t in predicate + w[max(0, i - 2):i]):
+            if (any(re.search(r'placement|visibility|pinned|hidden|messageMore|visible', t, re.I)
+                    for t in predicate + w[max(0, i - 2):i]) or
+                    any(pos in choices for pos in range(i + 2, source.ends[i + 1]))):
                 yield word, ''.join(predicate)
 
 
