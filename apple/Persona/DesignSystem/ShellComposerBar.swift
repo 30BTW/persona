@@ -929,6 +929,10 @@ struct ComposerModesMenu<Items: View & Equatable>: View, Equatable {
     let disclosure: Bool
     let items: Items
     var compact = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.islandColorScheme) private var islandColorScheme
+
+    private var effectiveColorScheme: ColorScheme { islandColorScheme ?? colorScheme }
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         guard a.title == b.title, a.disclosure == b.disclosure, a.compact == b.compact else { return false }
@@ -937,8 +941,9 @@ struct ComposerModesMenu<Items: View & Equatable>: View, Equatable {
 
     var body: some View {
         Menu { items } label: {
-            ComposerModelLabel(title: title, disclosure: disclosure, compact: compact)
+            ComposerModelLabel(title: title, disclosure: disclosure, compact: compact, resolvedScheme: effectiveColorScheme)
         }
+        .id(effectiveColorScheme)
         .menuStyle(.button)
         .buttonStyle(.plain)
         .accessibilityLabel("Model and thinking effort")
@@ -951,8 +956,12 @@ struct ComposerModelLabel: View {
     let title: SessionModes.ComposerTitle
     let disclosure: Bool
     let compact: Bool
+    /// Optional explicit scheme passed from `ComposerModesMenu` (which reads `islandColorScheme ?? colorScheme`),
+    /// bypassing any stale `UITraitCollection` colorScheme bridged into UIKit `Menu` labels during appearance switches.
+    var resolvedScheme: ColorScheme? = nil
     @Environment(\.buiTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.islandColorScheme) private var islandColorScheme
 
     /// Resolves a concrete, non-dynamic RGBA color for the current `ColorScheme` so UIKit-backed `Menu` labels
     /// inside nested `UIHostingController`s (`MenuIsland`) or Liquid Glass surfaces on iOS 27 never fall back to
@@ -976,8 +985,9 @@ struct ComposerModelLabel: View {
         #endif
     }
 
-    private var primaryInk: Color { Self.resolvedPrimaryInk(for: colorScheme, theme: theme) }
-    private var secondaryInk: Color { Self.resolvedSecondaryInk(for: colorScheme, theme: theme) }
+    private var effectiveColorScheme: ColorScheme { resolvedScheme ?? islandColorScheme ?? colorScheme }
+    private var primaryInk: Color { Self.resolvedPrimaryInk(for: effectiveColorScheme, theme: theme) }
+    private var secondaryInk: Color { Self.resolvedSecondaryInk(for: effectiveColorScheme, theme: theme) }
 
     var body: some View {
         if compact {

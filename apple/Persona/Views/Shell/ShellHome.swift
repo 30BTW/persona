@@ -12,6 +12,9 @@ struct ShellHome: View {
     @Environment(\.shellRailEdge) private var railEdge
     /// The bar beside the status bar (the open iPhone Duo upright, #7682): the page starts that much higher.
     @Environment(\.statusBarRow) private var statusRow
+    #if os(iOS)
+    @Environment(\.duoExpandedSafeBottom) private var duoExpandedSafeBottom
+    #endif
     var pending: PendingStart?
     var error: String?
     /// Clear context (#5100): the same composer, an empty middle. Not the centered new-chat page.
@@ -53,11 +56,23 @@ struct ShellHome: View {
         return error
     }
 
+    private var duoLandscapeBottomClearance: CGFloat? {
+        #if os(iOS)
+        guard let safeBottom = duoExpandedSafeBottom, !KeyboardState.shared.isUp else { return nil }
+        return DuoExpandedBottomLayout.restingBottomClearance(windowSafeBottom: safeBottom)
+        #else
+        return nil
+        #endif
+    }
+
     var body: some View {
         homeScroll()
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 homeFooter()
             }
+            #if os(iOS)
+            .ignoresSafeArea(.container, edges: duoLandscapeBottomClearance != nil ? .bottom : [])
+            #endif
             .keepsHeightUnderUndockedKeyboard() // the composer stays at the bottom under a floating keyboard (#2565)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                 room.pageAtRest(size)
@@ -134,7 +149,10 @@ struct ShellHome: View {
                 .onPreferenceChange(MentionMenuOpen.self) { open in withAnimation(Theme.Motion.standard) { mentionOpen = open } }
         }
         .padding(.horizontal, Theme.Space.m)
-        .padding(.bottom, Theme.Space.s)
+        .padding(.bottom, DuoExpandedBottomLayout.chatFooterBottomPadding(
+            duoLandscapeClearance: duoLandscapeBottomClearance,
+            composerTyping: false
+        ))
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
             if abs(listRoom.mentionFooter - h) >= 1 { listRoom.mentionFooter = h }
         }

@@ -221,6 +221,9 @@ struct ChatView: View {
     @Environment(\.hostedChat) private var host
     /// In the detail column of a split (iPhone Duo open): the list is beside the chat, the tab bar stays.
     @Environment(\.splitDetail) private var split
+    #if os(iOS)
+    @Environment(\.duoExpandedSafeBottom) private var duoExpandedSafeBottom
+    #endif
     /// A task's detail goes on the stack's path, not pushed by view from here (#13156).
     @Environment(\.taskDetailByValue) private var taskDetailByValue
     @Environment(\.splitPush) private var splitPush
@@ -3727,6 +3730,12 @@ struct ChatView: View {
         // The height the page offers, even when what is in it is taller: the pending cards size themselves by it. A
         // frame with both bounds takes the offered size whatever the content (not a design value: no token for it).
         .frame(minHeight: .zero, maxHeight: .infinity)
+        #if os(iOS)
+        // On unfolded iPhone Duo landscape (with no docked software keyboard), ignore the container's bottom safe area
+        // and apply `DuoExpandedBottomLayout.restingBottomClearance` inside `mainFooter` so the composer aligns with
+        // the left sidebar footer instead of stacking full `safeAreaInsets.bottom + Theme.Space.s`.
+        .ignoresSafeArea(.container, edges: duoLandscapeBottomClearance != nil ? .bottom : [])
+        #endif
         // A floating keyboard floats over the page: the composer stays at the bottom, the list keeps its height (#2565).
         .keepsHeightUnderUndockedKeyboard()
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
@@ -4661,7 +4670,10 @@ struct ChatView: View {
             }
             return AnyView(column.frame(maxWidth: .infinity, alignment: .leading))
             .padding(.horizontal, Theme.Space.m)
-            .padding(.bottom, composerTyping ? Theme.Space.xs : Theme.Space.s)
+            .padding(.bottom, DuoExpandedBottomLayout.chatFooterBottomPadding(
+                duoLandscapeClearance: duoLandscapeBottomClearance,
+                composerTyping: composerTyping
+            ))
             .animation(Theme.Motion.standard, value: status)
             .animation(Theme.Motion.standard, value: model.interactions(for: key).map(\.id))
             // The last card answered: offer the next conversation that needs you; a new card takes the entry back (#4348).
@@ -6947,8 +6959,28 @@ struct ChatView: View {
             && StyleSpec.current.components != .beautiful && StyleSpec.current.usesGlass
     }
 
+    /// Resting bottom clearance from the physical screen bottom edge on unfolded iPhone Duo in landscape when no
+    /// docked software keyboard is visible; `nil` on every other device/posture and while typing with an on-screen keyboard.
+    private var duoLandscapeBottomClearance: CGFloat? {
+        #if os(iOS)
+        guard let safeBottom = duoExpandedSafeBottom,
+              split?.drawer != true,
+              host == nil,
+              !KeyboardState.shared.isUp else { return nil }
+        return DuoExpandedBottomLayout.restingBottomClearance(windowSafeBottom: safeBottom)
+        #else
+        return nil
+        #endif
+    }
+
     private var underFooter: CGFloat {
-        if floatsComposer { return footerRoom.footer + paneSafeBottom }
+        if floatsComposer {
+            return DuoExpandedBottomLayout.floatingUnderFooter(
+                footerHeight: footerRoom.footer,
+                paneSafeBottom: paneSafeBottom,
+                ignoresContainerBottomSafeArea: duoLandscapeBottomClearance != nil
+            )
+        }
         return Self.underFooterHeight(isAssistant: style == .assistant,
                                backgroundActivity: backgroundActivity,
                                viewing: viewing != nil,

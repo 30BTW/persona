@@ -807,11 +807,14 @@ struct AssistantSidebar: View {
     @Environment(\.shell) private var shell
     #if os(iOS)
     @Environment(\.duoRegularWindow) private var duoRegularWindow
+    @Environment(\.duoExpandedSafeBottom) private var duoExpandedSafeBottom
     /// True only when rendered as a regular-width sidebar column (unfolded Duo / iPad); strictly false on compact
     /// phone drawers and Duo outer folded cover screens so compact keeps `origin/main` verbatim.
     private var isDuoRegularSidebar: Bool { duoRegularWindow && drawer == nil }
+    private var duoLandscapeSafeBottom: CGFloat? { isDuoRegularSidebar ? duoExpandedSafeBottom : nil }
     #else
     private var isDuoRegularSidebar: Bool { false }
+    private var duoLandscapeSafeBottom: CGFloat? { nil }
     #endif
     var current: SessionKey?
     var open: (SessionKey) -> Void
@@ -3379,7 +3382,7 @@ extension AssistantSidebar {
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, isDuoRegularSidebar ? Theme.Space.l : Theme.Space.xl)
-            .scaledFrame(height: isDuoRegularSidebar ? Theme.Size.avatar : Theme.Size.avatarL)
+            .scaledFrame(height: isDuoRegularSidebar ? Theme.Size.tapTarget : Theme.Size.avatarL)
             .background(Theme.accent, in: .capsule)
             .contentShape(.capsule)
     }
@@ -3390,7 +3393,7 @@ extension AssistantSidebar {
             ThemedIcon(symbol)
                 .font(Theme.Font.heading)
                 .foregroundStyle(ink)
-                .tapTargetFrame(drawn: Theme.Size.avatarL)
+                .tapTargetFrame(drawn: isDuoRegularSidebar ? Theme.Size.tapTarget : Theme.Size.avatarL)
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
@@ -3450,7 +3453,11 @@ extension AssistantSidebar {
             }
         }
         .padding(.horizontal, isDuoRegularSidebar ? Theme.Space.m : Theme.Space.xl)
-        .padding(.vertical, isDuoRegularSidebar ? Theme.Space.s : Theme.Space.m)
+        .padding(.top, isDuoRegularSidebar ? Theme.Space.s : Theme.Space.m)
+        .padding(.bottom, DuoExpandedBottomLayout.sidebarFooterBottomPadding(
+            duoLandscapeSafeBottom: duoLandscapeSafeBottom,
+            isDuoRegularSidebar: isDuoRegularSidebar
+        ))
     }
 }
 
