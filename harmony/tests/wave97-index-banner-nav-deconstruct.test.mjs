@@ -58,7 +58,7 @@ test('Index stays below 5,500 lines and owns the registered controls passed thro
   assert.match(strips, /@Require @Param workstation: ShellWorkstation;/);
   assert.match(strips, /@BuilderParam demo: \(\) => void;\s+@BuilderParam activeRecording: \(\) => void;/);
   assert.match(method(strips, 'build'), /^  build\(\) \{\s+Column\(\{ space: 0 }\) \{[^]*?\n    }\.width\('100%'\)\n  }$/);
-  assert.match(index, /ShellBannerOverlayHost\(\{ workstation: this\.workstation,\s+demo: \(\): void => this\.demoBanner\(\), activeRecording: \(\): void => this\.activeRecordingWorkspaceBanner\(\) }\)\s+if \(!this\.wide\(\)[^\n]+this\.phoneHeader\(\)\s+Navigation\(this\.stack\)/);
+  assert.match(index, /ShellBannerOverlayHost\(\{ workstation: this\.workstation,\s+demo: \(\): void => this\.demoBanner\(\), activeRecording: \(\): void => this\.activeRecordingWorkspaceBanner\(\) }\)\s+if \(!this\.wide\(\)[^\n]+this\.phoneHeader\(\)\s+Stack\(\{ alignContent: Alignment\.TopStart \}\) \{\s+if \(this\.showSplitEmptyDetail\(\)\) \{\s+this\.splitEmptyDetail\(\)\s+\}\s+Navigation\(this\.stack\)/);
   for (const leaf of [nav, banner, sheets]) {
     assert.doesNotMatch(leaf, /\b(?:Button|MenuItem)\(|\.onClick\(|\b(?:any|unknown)\b/);
   }

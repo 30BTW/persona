@@ -1542,7 +1542,7 @@
 5. **Exit bar**: Every client offers upcoming meetings, joining now, booking one meeting or a series, and the bookings list against the generic API.
 6. **Evidence**:
    - Issues: [#33037](https://github.com/nwverse/persona/issues/33037), [#33038](https://github.com/nwverse/persona/issues/33038), [#33039](https://github.com/nwverse/persona/issues/33039), [#35367](https://github.com/nwverse/persona/issues/35367), [#37919](https://github.com/nwverse/persona/issues/37919)
-   - Paths: `schema/wire/meetings.schema.json`, `server/internal/meetings/bookings.go`, `server/internal/meetingwire/provider.go`, `server/internal/modules/lark/meetingbot/meeting_provider.go`, `harmony/entry/src/main/ets/models/MeetingsWire.ets`, `harmony/entry/src/main/ets/core/MeetingsBooking.ts`, `harmony/entry/src/main/ets/models/MeetingsBookingModel.ets`, `harmony/entry/src/main/ets/components/KnowledgeWorkspacePage.ets`, `harmony/entry/src/main/ets/components/MeetingsBookingSection.ets`, `harmony/entry/src/ohosTest/ets/test/MeetingsAutoJoinBotE2E.test.ets`
+   - Paths: `schema/wire/meetings.schema.json`, `server/internal/meetings/bookings.go`, `server/internal/meetingwire/provider.go`, `server/internal/modules/lark/meetingbot/meeting_provider.go`, `harmony/entry/src/main/ets/models/MeetingsWire.ets`, `harmony/entry/src/main/ets/core/MeetingsBooking.ts`, `harmony/entry/src/main/ets/models/MeetingsBookingModel.ets`, `harmony/entry/src/main/ets/components/KnowledgeWorkspacePage.ets`, `harmony/entry/src/ohosTest/ets/test/MeetingsAutoJoinBotE2E.test.ets`
 
 ### meetings-auto-join-rules
 

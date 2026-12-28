@@ -3048,7 +3048,6 @@ items:
         - harmony/entry/src/main/ets/core/MeetingsBooking.ts
         - harmony/entry/src/main/ets/models/MeetingsBookingModel.ets
         - harmony/entry/src/main/ets/components/KnowledgeWorkspacePage.ets
-        - harmony/entry/src/main/ets/components/MeetingsBookingSection.ets
         - harmony/entry/src/ohosTest/ets/test/MeetingsAutoJoinBotE2E.test.ets
   - id: meetings-auto-join-rules
     title: Owner rules that make the assistant join meetings automatically

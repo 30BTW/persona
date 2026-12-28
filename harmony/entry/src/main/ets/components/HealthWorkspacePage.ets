@@ -278,6 +278,14 @@ export struct HealthWorkspacePage {
     return workspaceHorizontalPadding(this.paneWidth);
   }
 
+  @Builder private memoryDeleteButton(binding: Binding<HealthMemoryFile>) {
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph(IconActions.symbol('delete')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('delete', false)])
+    }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('delete')).bindTips(tr('delete'))
+      .enabled(this.workspace.canEditMemory() && !this.workspace.busy)
+      .onClick(() => { Haptics.attention(); this.confirmDeleteMemory(binding.value); }).id('health.memory.delete')
+  }
+
   @Builder memoryDetail(binding: Binding<HealthMemoryFile>) {
     Column({ space: Tokens.gap }) {
       Row({ space: Tokens.gap }) {
@@ -303,16 +311,14 @@ export struct HealthWorkspacePage {
           Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('save')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('save', true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr('save')).bindTips(tr('save')).enabled(this.workspace.canSaveMemory())
             .onClick(() => this.workspace.saveMemory().then((saved: boolean) => { if (saved) { Haptics.success(); this.editingMemory = false; } }).catch(() => false))
             .id('health.memory.save')
-          Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('delete')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('delete', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('delete')).bindTips(tr('delete')).enabled(this.workspace.canEditMemory() && !this.workspace.busy)
-            .onClick(() => { Haptics.attention(); this.confirmDeleteMemory(binding.value); }).id('health.memory.delete')
+          this.memoryDeleteButton(binding)
         }.width('100%')
       } else {
         MarkdownText({ text: this.workspace.memoryDraft, chatReply: true, onLink: (url: string) => this.safeLink(url) })
         if (this.workspace.memoryError) Text(tr(this.workspace.memoryError))
           .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
           .fontColor($r('app.color.persona_danger')).width('100%')
-        if (binding.value.name !== 'MEMORY.md') Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('delete')).fontSize(Tokens.symbolFont).fontColor([IconActions.color('delete', false)]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('delete')).bindTips(tr('delete')).enabled(this.workspace.canEditMemory() && !this.workspace.busy)
-          .onClick(() => { Haptics.attention(); this.confirmDeleteMemory(binding.value); }).id('health.memory.delete')
+        if (binding.value.name !== 'MEMORY.md') this.memoryDeleteButton(binding)
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.inset)
       .backgroundColor($r('sys.color.comp_background_tertiary')).borderRadius(PhoneStyle.cardRadius)

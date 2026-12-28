@@ -177,7 +177,8 @@ export function planWidePairingReconciliation(state: WidePairingStateSnapshot): 
 }
 
 export function usesCustomSheetHeader(sheetKind: string, isWide: boolean): boolean {
-  return sheetKind === 'newagent' || sheetKind === 'tour' || isCompactPairingSheet(sheetKind, isWide);
+  void isWide;
+  return sheetKind === 'newagent' || sheetKind === 'tour' || sheetKind === 'connect';
 }
 
 export function resolveSheetTitleKey(sheetKind: string): string {

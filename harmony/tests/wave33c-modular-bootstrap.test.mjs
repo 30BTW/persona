@@ -207,7 +207,7 @@ test('ShellRouteState pure transitions cover overlays, sheets, viewport insets, 
   assert.equal(routeState.isCompactPairingSheet('connect', false), true);
   assert.equal(routeState.isCompactPairingSheet('connect', true), false);
   assert.equal(routeState.usesCustomSheetHeader('connect', false), true);
-  assert.equal(routeState.usesCustomSheetHeader('connect', true), false);
+  assert.equal(routeState.usesCustomSheetHeader('connect', true), true);
   assert.equal(routeState.usesCustomSheetHeader('newagent', true), true);
   assert.equal(routeState.usesCustomSheetHeader('tour', true), true);
   assert.equal(routeState.resolveSheetTitleKey('tour'), 'hub_tour_title');

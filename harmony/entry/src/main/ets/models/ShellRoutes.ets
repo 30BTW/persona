@@ -298,10 +298,10 @@ export class ShellRoutes {
   ensureAgentWorkspace(): void {
     if (!this.agentWorkspace.isBoundTo(this.model)) this.agentWorkspace.open(this.model, this.peer() === 1).catch((): void => {});
   }
-  ensureMainDestination(): void {
+  ensureMainDestination(force: boolean = false): void {
     if (!this.model.ready || !this.model.connected || this.model.section !== 0 || this.navigationRestoredScope !== this.model.scope() || this.showSheet || this.spacesShown || this.stack.size() || this.defaultMainPending || this.creatingConversations.has(JSON.stringify([this.model.scope(), this.model.connectionGeneration()]))) return;
     const attempt = JSON.stringify([this.model.scope(), this.model.connectionGeneration(), this.model.mainId, this.model.mainMachineId]);
-    if (attempt === this.defaultMainAttempt) return;
+    if (!force && attempt === this.defaultMainAttempt) return;
     this.defaultMainAttempt = attempt; this.resolveMainDestination();
   }
   private async resolveMainDestination(): Promise<void> {

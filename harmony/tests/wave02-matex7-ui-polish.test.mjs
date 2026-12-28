@@ -51,15 +51,17 @@ test('resolveSplitEmptyDetailState covers offline, assistant error, agents, and 
   );
 });
 
-test('Index split empty detail stays below 4,000 lines with no new Button or id', () => {
+test('Index split empty detail stays below 4,000 lines as an accessible Stack sibling behind Navigation', () => {
   const index = readEts('pages/Index.ets');
   const lines = index.trimEnd().split('\n').length;
   assert.ok(lines < 4000, `expected Index.ets < 4000 lines, got ${lines}`);
   const builderMatch = index.match(/@Builder private splitEmptyDetail\(\) \{[^]*?\n  }/);
   assert.ok(builderMatch, 'missing splitEmptyDetail builder');
-  assert.doesNotMatch(builderMatch[0], /\bButton\(|\.id\(|IndexRouteHelpers/);
+  assert.doesNotMatch(builderMatch[0], /\bButton\(|IndexRouteHelpers/);
+  assert.match(builderMatch[0], /\.accessibilityGroup\(true\)\.accessibilityLevel\('yes'\)\.id\('shell\.split\.detail_empty'\)/);
   assert.match(index, /\.backgroundColor\(this\.showSplitEmptyDetail\(\) \? Color\.Transparent : Colors\.canvas\)/);
-  assert.match(index, /\.background\(this\.splitEmptyDetail, \{ align: Alignment\.TopStart }\)/);
+  assert.doesNotMatch(index, /\.background\(this\.splitEmptyDetail/);
+  assert.match(index, /Stack\(\{ alignContent: Alignment\.TopStart \}\) \{\s+if \(this\.showSplitEmptyDetail\(\)\) \{\s+this\.splitEmptyDetail\(\)\s+\}\s+Navigation\(this\.stack\)/);
 });
 
 test('SidebarConversationGroups retry uses scalable quiet style', () => {
