@@ -21,6 +21,11 @@ type Stop = () => void;
 type FrameListener = (timestampNs: number, targetTimestampNs?: number) => void;
 type EventListener = (freezes: number, janks: number, overlimits: number) => void;
 
+interface FrameTimestampObserver {
+  readonly onFrame: (timestampNs: number) => void;
+  readonly onGap?: () => void;
+}
+
 export interface PerfMonitorBackend {
   nowMs: () => number | undefined;
   readMemory: (atMs: number) => MemorySample;
@@ -164,6 +169,7 @@ export class HarmonyPerfMonitor {
   private stopReports?: Stop;
   private continuousSamplingEnabled = false;
   private activeWindows: Set<number> = new Set();
+  private frameObservers: Set<FrameTimestampObserver> = new Set();
   private windowSeq = 0;
   private preTrim?: MemorySample;
   private memorySampleSeq = 0;
@@ -319,6 +325,26 @@ export class HarmonyPerfMonitor {
     return line;
   }
 
+  /** Monotonic uptime milliseconds when available, falling back to `Date.now()` for elapsed timers. */
+  currentTimeMs(): number {
+    const now = this.nowMs();
+    return now !== undefined ? now : Date.now();
+  }
+
+  /** Monotonic foreground lifecycle epoch incremented on every `onBackground()` and `dispose()`. */
+  foregroundEpoch(): number {
+    return this.epoch;
+  }
+
+  /** Subscribe to live DisplaySync frame timestamps while an active sampling window is running. */
+  subscribeFrameTimestamps(onFrame: (timestampNs: number) => void, onGap?: () => void): Stop {
+    const observer: FrameTimestampObserver = { onFrame: onFrame, onGap: onGap };
+    this.frameObservers.add(observer);
+    return (): void => {
+      this.frameObservers.delete(observer);
+    };
+  }
+
   private ensureFramesRunning(epoch: number): void {
     if (!this.created || !this.foreground || this.stopFrames) return;
     // Reset prior frame baseline before attaching so any idle gap since the previous
@@ -329,6 +355,13 @@ export class HarmonyPerfMonitor {
       const unsubscribe = this.backend.startFrames?.((timestampNs: number, targetTimestampNs?: number): void => {
         if (!active || epoch !== this.epoch || !this.foreground) return;
         this.frames.onFrame(timestampNs, targetTimestampNs);
+        if (this.frameObservers.size > 0) {
+          this.frameObservers.forEach((observer: FrameTimestampObserver): void => {
+            try { observer.onFrame(timestampNs); } catch (err) {
+              console.warn('perf:frame_observer_failed', err instanceof Error ? err.name : 'error');
+            }
+          });
+        }
       });
       if (unsubscribe) {
         this.stopFrames = (): void => {
@@ -352,6 +385,13 @@ export class HarmonyPerfMonitor {
         console.warn('perf:stop_frames_failed', err instanceof Error ? err.name : 'error');
       }
       this.frames.onBackground();
+      if (this.frameObservers.size > 0) {
+        this.frameObservers.forEach((observer: FrameTimestampObserver): void => {
+          try { observer.onGap?.(); } catch (err) {
+            console.warn('perf:frame_gap_observer_failed', err instanceof Error ? err.name : 'error');
+          }
+        });
+      }
     }
   }
 
@@ -409,8 +449,11 @@ export class HarmonyPerfMonitor {
   }
 
   /** Extends the idle detach timeout while a scroll or transition stays active. */
-  touchWindow(idleTimeoutMs: number = DEFAULT_FRAME_WINDOW_IDLE_MS): void {
+  touchWindow(idleTimeoutMs: number = DEFAULT_FRAME_WINDOW_IDLE_MS, token?: number): void {
     if (!this.created || !this.foreground) return;
+    if (token !== undefined && token > 0) {
+      this.activeWindows.add(token);
+    }
     if (!this.stopFrames) {
       this.ensureFramesRunning(this.epoch);
     }
@@ -574,6 +617,7 @@ export class HarmonyPerfMonitor {
     this.lifetime++;
     this.continuousSamplingEnabled = false;
     this.activeWindows.clear();
+    this.frameObservers.clear();
     this.onBackground();
     this.clearIdleFrameTimer();
     this.clearMemoryTimer();

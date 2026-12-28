@@ -4,7 +4,7 @@ import type { NativePlacementActions, UIPlacementChoice, UIPlacementFormFactor, 
 import type { UIPlacementRead } from './UIPlacementsLegacyCompat';
 import { applyResolvedCountRule, findResolvedRegion, resolveRegionWithFallback } from './UIPlacementResolve';
 import type { HarmonyReleasedEntry, HarmonyReleasedRegion } from './UIPlacementResolve';
-import type { UIPlacementEditorStatus } from './UIPlacementReads';
+import type { UIPlacementEditorStatus, UIPlacementReads } from './UIPlacementReads';
 import type { UIPlacementEntryChoices, UIPlacementID, UIPlacementOp, UIPlacementPatch, UIPlacementRegionID, UIPlacementTarget, UIPlacementVisibility } from '../models/UIPlacementsWire';
 
 export type ConversationHeaderAction = 'core/conversation.new-chat' | 'core/conversation.share' |
@@ -248,6 +248,31 @@ export function backgroundActivityFoldPatch(
 ): UIPlacementPatch | undefined {
   return placementVisibilityPatch(read, backgroundActivityRegion, formFactor,
     BACKGROUND_ACTIVITY_PLACEMENT_ID, folded ? 'hidden' : 'pinned');
+}
+
+/** A local preview is scoped to the session that owns the edit. Only a confirmed
+ * response may update the profile value used after a reconnect or downgrade. */
+export interface BackgroundFoldEdit {
+  readonly folded: boolean;
+  readonly patch?: UIPlacementPatch;
+  readonly current: () => boolean;
+}
+
+export function beginBackgroundFoldEdit(reads: UIPlacementReads, read: UIPlacementRead | undefined,
+  formFactor: UIPlacementFormFactor, folded: boolean, owns: () => boolean): BackgroundFoldEdit | undefined {
+  const active = reads.captureWriteOwner(read);
+  if (!active || !owns()) return undefined;
+  const patch = read ? backgroundActivityFoldPatch(read, formFactor, folded) : undefined;
+  if (!patch && backgroundActivityPlacementVisibility(read, formFactor) !== undefined) return undefined;
+  return { folded, patch, current: (): boolean => active() && owns() };
+}
+
+/** Older Hubs omit `main_background_folded` only for the default folded (`true`) state.
+ * An omitted field must never confirm expansion (`false`), nor may another manager confirm this edit. */
+export function matchesLegacyFoldReply(reply: Record<string, Object>, manager: string, folded: boolean): boolean {
+  const owner = reply['manager'], value = reply['main_background_folded'];
+  return (!manager || owner === undefined || owner === '' || owner === manager) &&
+    (value === folded || (value === undefined && folded === true));
 }
 
 export const modelID = 'core/composer.model';

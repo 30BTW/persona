@@ -182,6 +182,15 @@ export class UIPlacementReads {
     return (await this.submit(request)) === 'ready';
   }
 
+  /** Bind a setting that also has a legacy route to this exact carrier and read.
+   * An unavailable or refreshing placement carrier is not a legacy Hub. */
+  captureWriteOwner(read: UIPlacementRead | undefined): (() => boolean) | undefined {
+    const connection = this.active;
+    if (connection && (!connection.available || connection.reading || connection.writing || !connection.current)) return undefined;
+    if (connection?.current !== read) return undefined;
+    return (): boolean => this.active === connection;
+  }
+
   /** Fetch a stateless server-computed diff plan (`ui_placements_plan_v1`). Returns undefined on older Hubs. */
   async fetchPlan(formFactor: UIPlacementFormFactor, source: UIPlacementPlanSource): Promise<UIPlacementPlan | undefined> {
     const connection = this.active;

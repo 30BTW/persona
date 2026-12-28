@@ -322,7 +322,7 @@ export function isFleetItemNeedsYou(item: FleetItem): boolean {
  */
 export function fleetItemActionButtons(item: FleetItem | undefined | null): FleetActionButtons {
   if (!item) return null;
-  const id = (item.interaction || '').trim();
+  const id = sanitizeFleetInteractionId(item.interaction || '');
   if (!id) return null;
   if (item.kind === 'permission') {
     return item.allowBlocked === true ? 'permissionDenyOnly' : 'permissionAllowDeny';
@@ -412,7 +412,7 @@ export function hideFleetQuickApprove(
   const nextItems: FleetItem[] = [];
   for (let i = 0; i < state.items.length; i++) {
     const item = state.items[i];
-    const id = (item.interaction || '').trim();
+    const id = sanitizeFleetInteractionId(item.interaction || '');
     let nextBlocked = item.allowBlocked === true;
     if (id && !nextBlocked && sameFleetOwner(item.owner, overlayOwner)) {
       if (blockedSet.has(id) || unverifiedSet.has(id)) {
@@ -537,7 +537,7 @@ export function decodeFleetState(raw: Record<string, Object>, lockDetails: boole
     const progress: FleetItemProgress | undefined = progressRaw && readNumber(progressRaw, 'started', 0) > 0
       ? { done: Math.max(0, Math.floor(readNumber(progressRaw, 'done', 0))), started: Math.floor(readNumber(progressRaw, 'started', 0)) }
       : undefined;
-    const interaction = lockDetails ? readString(item, 'interaction').trim() : '';
+    const interaction = lockDetails ? sanitizeFleetInteractionId(readString(item, 'interaction')) : '';
     const rawCreatedAt = readString(item, 'interactionCreatedAt').trim() ||
       readString(item, 'interaction_created_at').trim();
     const interactionCreatedAt = lockDetails && interaction ? rawCreatedAt : '';
@@ -602,7 +602,7 @@ export function deriveFleetFromSessions(sessions: FleetSessionSummary[], lockDet
     if (isNeeds) {
       const kind: FleetItemKind = s.interactionKind === 'permission' || s.interactionKind === 'plan' || s.interactionKind === 'question'
         ? s.interactionKind as FleetItemKind : 'screen';
-      const interaction = lockDetails ? (s.interactionId || '').trim() : '';
+      const interaction = lockDetails ? sanitizeFleetInteractionId(s.interactionId || '') : '';
       const interactionCreatedAt = lockDetails && interaction ? (s.interactionCreatedAt || '').trim() : '';
       const allowBlocked = lockDetails && interaction ? s.allowBlocked === true : false;
       needs.push({
@@ -884,8 +884,21 @@ export function buildFleetLiveViewSpec(state: FleetLiveState, strings: FleetStri
   };
 }
 
+const MAX_FLEET_INTERACTION_ID_LEN: number = 512;
+
+/**
+ * Validate an opaque server `InteractionID` for LiveView card params.
+ * Unlike route slugs, server interaction IDs may contain internal spaces (e.g. "card 1")
+ * and exceed 128 chars; reject control/bidi characters BEFORE trimming, blank values,
+ * IPC oversize (>512 chars), and sensitive patterns.
+ */
 export function sanitizeFleetInteractionId(raw: string): string {
-  return sanitizeLiveViewRouteId(raw || '', 128);
+  const source = raw || '';
+  if (!source || ROUTE_ID_FORBIDDEN_RE.test(source)) return '';
+  const value = source.trim();
+  if (!value || value.length > MAX_FLEET_INTERACTION_ID_LEN) return '';
+  if (isLiveViewSensitive(value)) return '';
+  return value;
 }
 
 export function sanitizeFleetTimestamp(raw: string): string {
@@ -1102,7 +1115,7 @@ function clipLiveViewText(text: string, maxChars: number): string {
   return chars.slice(0, Math.max(1, maxChars - 1)).join('') + '…';
 }
 
-const INVISIBLE_BIDI_RE = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const INVISIBLE_BIDI_RE = /[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f]/g;
 
 function normalizeLiveViewInput(raw: string): string {
@@ -1115,7 +1128,7 @@ function normalizeLiveViewInput(raw: string): string {
     .trim();
 }
 
-const ROUTE_ID_FORBIDDEN_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
+const ROUTE_ID_FORBIDDEN_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
 
 function isLiveViewSensitive(raw: string): boolean {
   const spaced = normalizeLiveViewInput(raw);

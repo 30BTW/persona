@@ -90,6 +90,7 @@ export struct ConversationLayoutSettings {
   @Local private expandedGroup: SecondaryPlacementGroup | undefined = undefined;
   @Local private styleOpen: boolean = false;
   @Local private pendingStyle: ComposerModelVariant | undefined = undefined;
+  @Local private backgroundFoldOwner: string = '';
   @Local private styleInset: number = 0;
   @Local private overallInset: number = 0;
   @Local private overallOpen: boolean = false;
@@ -502,9 +503,19 @@ export struct ConversationLayoutSettings {
     }
   }
 
+  private canEditBackgroundFold(): boolean {
+    const status = this.model.publicPlacementEditorStatus;
+    return this.active && this.model.connected && this.model.viewerRole === 'full' &&
+      this.backgroundFoldOwner !== this.editorKey() &&
+      (this.model.demo || status === 'legacy' || placementEditorWritable(status));
+  }
+
   private async editBackgroundFold(folded: boolean): Promise<void> {
-    if (!this.active || !this.model.connected || this.model.viewerRole !== 'full') return;
-    await this.model.setBackgroundFolded(folded, this.formFactor);
+    if (!this.canEditBackgroundFold()) return;
+    const owner = this.editorKey();
+    this.backgroundFoldOwner = owner;
+    try { await this.model.setBackgroundFolded(folded, this.formFactor); }
+    finally { if (this.backgroundFoldOwner === owner) this.backgroundFoldOwner = ''; }
   }
 
   private edit(row: UIPlacementRow, index: number, key: string, section: LayoutSection): void {
@@ -729,7 +740,7 @@ export struct ConversationLayoutSettings {
         .attributeModifier(SelectStyles.inline)
         .selected(this.model.backgroundFoldEnabled() ? 0 : 1)
         .value(this.backgroundFoldLabel(this.model.backgroundFoldEnabled()))
-        .enabled(this.active && this.model.connected && this.model.viewerRole === 'full')
+        .enabled(this.canEditBackgroundFold())
         .accessibilityText(tr('background_activity') + ' · ' +
           this.backgroundFoldLabel(this.model.backgroundFoldEnabled()))
         .accessibilityDescription(tr('conversation_layout_background_activity_hint'))

@@ -665,7 +665,8 @@ export struct AssistantNotificationsPage {
   }
 
   @Computed get historyRefreshPlacement(): string {
-    return secondaryPlacementLayout(this.model.publicPlacementRead, this.placementFormFactor, 'inboxList')
+    return secondaryPlacementLayout(this.model.publicPlacementRead, this.placementFormFactor, 'inboxList',
+      (id: string): string => id === 'core/inbox.history-refresh' ? 'toolbar' : '')
       .visibility.get('core/inbox.history-refresh') ?? 'hidden';
   }
 

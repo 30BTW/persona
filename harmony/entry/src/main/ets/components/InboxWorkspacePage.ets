@@ -6,6 +6,7 @@ import { SecondaryMore } from './SecondaryPlacementActions';
 import { IconActions } from '../design/IconActions';
 import { Symbols } from '../design/Symbols';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+import { ScrollPerfSession } from '../platform/ScrollPerfSession';
 import { common } from '@kit.AbilityKit';
 import { preferences, unifiedDataChannel } from '@kit.ArkData';
 import { KeyCode } from '@kit.InputKit';
@@ -511,7 +512,10 @@ export struct InboxWorkspacePage {
     else this.environment.leaveTextInput();
   }
 
+  private readonly scrollPerf: ScrollPerfSession = new ScrollPerfSession('inbox');
+
   aboutToDisappear(): void {
+    this.scrollPerf.dispose();
     this.setInboxSearchFocused(false);
     this.setSuggestionInputFocused(false);
     this.shiftHeld = false;
@@ -1193,11 +1197,20 @@ export struct InboxWorkspacePage {
   }
 
   @Computed get inboxListPlacement(): NativePlacementActions {
-    return secondaryPlacementLayout(this.model.publicPlacementRead, this.placementFormFactor, 'inboxList');
+    return secondaryPlacementLayout(this.model.publicPlacementRead, this.placementFormFactor, 'inboxList',
+      (id: string): string => {
+        if (id === 'core/inbox.history') return 'toolbar';
+        if (this.activeTab !== 'inbox' || id === 'core/inbox.history-refresh') return '';
+        return id === 'core/inbox.folders' && !this.foldersAvailable() ? '' : 'toolbar';
+      });
   }
 
   @Computed get inboxDetailPlacement(): NativePlacementActions {
-    return secondaryPlacementLayout(this.model.publicPlacementRead, this.placementFormFactor, 'inboxDetail');
+    return secondaryPlacementLayout(this.model.publicPlacementRead, this.placementFormFactor, 'inboxDetail',
+      (id: string): string => {
+        if (id === 'core/inbox.reply-quote') return 'message';
+        return id === 'core/inbox.create-todo' && this.workspace.selected.kind !== 'inbox' ? '' : 'toolbar';
+      });
   }
 
   @Monitor('inboxListPlacement')
@@ -2610,6 +2623,9 @@ export struct InboxWorkspacePage {
         }
       }.cachedCount(5).lanes(this.inboxColumns(), workspaceGridGutter(this.inboxColumns()))
         .scrollBar(BarState.Off)
+        .onScrollStart(() => { this.scrollPerf.onScrollStart(); })
+        .onScrollIndex(() => { this.scrollPerf.onScrollActivity(); })
+        .onScrollStop(() => { this.scrollPerf.onScrollStop(); })
         .contentEndOffset(this.workspace.selecting ? 132 : 28)
         .width('100%').height('100%').padding({left:Colors.styleID === 'beautiful' ? this.inboxSidePadding() : 0,right:Colors.styleID === 'beautiful' ? this.inboxSidePadding() : 0,bottom:0})
       }.layoutWeight(1).width('100%').margin({top:4}).onRefreshing(() => {

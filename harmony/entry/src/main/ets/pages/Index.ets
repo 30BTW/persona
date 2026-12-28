@@ -32,6 +32,7 @@ import { PhonePairingForm } from '../components/PhonePairingForm';
 import { PairingSshForm } from '../components/PairingSshForm';
 import { PairingSsh } from '../models/PairingSsh';
 import { phonePasswordLogin } from '../platform/PhonePasswordLogin';
+import { perfSpaceForSection, SpaceSwitchPerfSession } from '../platform/ScrollPerfSession';
 import { MachineDirectory } from '../components/MachineDirectory';
 import { PhoneIconButton, PhoneNavigationIcon, PhoneStyle } from '../design/PhoneStyle';
 import { PhoneOutlineIcon } from '../design/PhoneOutlineIcon';
@@ -351,7 +352,16 @@ struct Index {
   private openReader(address: string, manager: string = '', owner?: ClientModel): void { const tp = extractTemplateLinkParameter(address); if (tp) { nativeTemplateStore.openPendingLink(tp); this.consumePendingNativeTemplate(); return; } this.routes.openReader(address, manager, owner); }
   private openSettings(page: string, contextual: boolean = false): void { this.routes.openSettings(page, contextual); }
   private openPickedChat(row:ResourceRow,hit:string = ''): void { this.routes.openPickedChat(row, hit); }
-  private openSpace(kind: string): void { this.reconcileSpaceModels(); this.routes.openSpace(kind); }
+  private readonly spaceSwitchPerf: SpaceSwitchPerfSession = new SpaceSwitchPerfSession();
+  private trySwitchUIContext(): UIContext | undefined {
+    try { return this.windowUI(); } catch (err) { console.warn('perf:switch_ui_context', err instanceof Error ? err.name : 'error'); return undefined; }
+  }
+  private openSpace(kind: string): void {
+    const prev = perfSpaceForSection(this.model.section, this.inboxActiveTab === 'history', this.phoneSettingsShown);
+    this.reconcileSpaceModels(); this.routes.openSpace(kind);
+    const next = perfSpaceForSection(this.model.section, this.inboxActiveTab === 'history', this.phoneSettingsShown);
+    if (prev !== next) this.spaceSwitchPerf.beginSwitch(prev, next, this.trySwitchUIContext());
+  }
   private openLinkedResource(row: ResourceRow, beforePush?: (destination:string) => boolean, hit: string = ''): Promise<void> { return this.routes.openLinkedResource(row, beforePush, hit); }
   private openFrom(name: string, param: Object, row: ResourceRow): void { this.routes.openFrom(name, param, row); }
   private settingsModel(param: Object): ClientModel { return this.routes.settingsModel(param); }
@@ -1501,6 +1511,7 @@ struct Index {
     this.syncCompactSwarm();
   }
   aboutToDisappear(): void {
+    this.spaceSwitchPerf.dispose();
     this.dockHidden = true; this.sampleDockHeight();
     this.compactSwarm.dispose();
     this.workstation.dispose();
@@ -1551,7 +1562,10 @@ struct Index {
     }
   }
   @Monitor('model.publicPlacementRead', 'model.legacySidebarDerivedNavServer', 'workstation.breakpoint')
-  sidebarLayoutVariantChanged(): void { this.syncDerivedSidebarState(); this.reconcileWidePairingState(); }
+  sidebarLayoutVariantChanged(): void {
+    this.syncDerivedSidebarState(); this.reconcileWidePairingState();
+    if (this.sidebarGroups.budgetChanged(this.model, this.placementFormFactor())) this.syncConversationRows();
+  }
   @Monitor('model.conversations', 'model.mainId', 'model.mainMachineId', 'model.sidebarConfig', 'model.conversationOrder', 'model.connected', 'routes.spacesShown', 'workstation.breakpoint', 'workstation.collapsed', 'sidebarTaskHistory.revision',
     'sidebarDirectionTree.directionTree', 'sidebarDirectionTree.directionTreeConversationHomes', 'model.assistantSettingsRevision', 'conversationGroupActions.groups', 'conversationGroupActions.busy', 'conversationGroupActions.editor', 'derivedSidebar', 'derivedFilter') conversationsChanged(): void { this.syncConversationRows(); }
   @Monitor('model.appearance') appearanceChanged(): void {
@@ -2512,13 +2526,11 @@ struct Index {
     if (!this.sidebarMounted || (!this.wide() && !this.spacesShown && !this.conversationGroupActions.editor)) return;
     const scope = JSON.stringify([this.model.scope(), this.model.profile.id, this.model.profile.manager]);
     this.sidebarTaskHistory.refresh(this.model,this.spacesShown || this.chatSearchShown && !this.startSearchInAgents || this.wide() && !this.rail());
-    const derivedActive = typeof this.model?.sidebarThreeColumnEnabled === 'function'
-      ? this.model.sidebarThreeColumnEnabled(this.wide() ? 'regular' : 'compact')
-      : isSidebarDerivedNavEnabled();
+    const derivedActive = this.model?.sidebarThreeColumnEnabled?.(this.wide() ? 'regular' : 'compact') ?? isSidebarDerivedNavEnabled();
     const filteredConvs = filterSidebarConversationRows(this.model.conversations.filter((c: ResourceRow) => !isDeletedConversation(c.readData())), derivedActive, (c: ResourceRow) => Wire.bool(c.readData(), 'derived'), (c: ResourceRow) => Wire.text(c.readData(), 'sidebar_kind', c.kind));
     this.conversationGroupActions.bind(this.model);
     const groups = this.sidebarGroups.project(this.model, filteredConvs, this.sidebarTaskHistory.known(this.model.scope()),
-      this.conversationGroupActions, this.derivedSidebar ? this.derivedFilter : -1, this.sidebarDirectionTree.runningConversationIds());
+      this.conversationGroupActions, this.derivedSidebar ? this.derivedFilter : -1, this.sidebarDirectionTree.runningConversationIds(), this.wide() ? 'regular' : 'compact');
     const nextDir = reconcileBoundRows(this.directionRowBindings, groups.directions, (row: ResourceRow) => row.key(), this.conversationBindingOwner, this.model, this.conversationBindingScope, scope);
     if (nextDir !== this.directionRowBindings) this.directionRowBindings = nextDir;
     const nextPin = reconcileBoundRows(this.pinnedConversationRowBindings, groups.pinned, (row: ResourceRow) => row.key(), this.conversationBindingOwner, this.model, this.conversationBindingScope, scope);

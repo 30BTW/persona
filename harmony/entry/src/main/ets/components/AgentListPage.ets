@@ -1,4 +1,5 @@
 import { secondaryAction, secondaryActionKey, secondaryActions, secondaryPlacementLayout } from '../core/SecondaryPlacements';
+import { ScrollPerfSession } from '../platform/ScrollPerfSession';
 import type { SecondaryAction } from '../core/SecondaryPlacements';
 import type { NativePlacementActions, UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { SecondaryMenuItems, SecondaryPinned } from './SecondaryPlacementActions';
@@ -490,6 +491,9 @@ export struct AgentListPage {
     if (Math.abs(value - this.filterInset) > 0.1) this.filterInset = value;
   }
 
+  private readonly listScrollPerf: ScrollPerfSession = new ScrollPerfSession('agents');
+  private readonly railScrollPerf: ScrollPerfSession = new ScrollPerfSession('agents_rail');
+
   aboutToAppear(): void {
     this.rememberSelectedMachine();
     this.workspace.setCompactDisplay(this.displayedAgentStyle==='list');
@@ -515,7 +519,7 @@ export struct AgentListPage {
     else this.environment.leaveTextInput();
   }
 
-  aboutToDisappear(): void { this.cancelSessionEnd(); this.pinnedReordering = false; this.setAgentInputFocus('search', false); this.setAgentInputFocus('rename_title', false); this.setAgentInputFocus('rename_tab', false); this.shiftHeld = false; if (this.needsTickTimer !== -1) { clearInterval(this.needsTickTimer); this.needsTickTimer = -1; } this.listMoving = false; this.directoryPending = false; this.bindingsPending = false; this.stopClock(); this.interactionTimeCache.clear(); if (!this.externalSearchControls) this.taskGrouping.clear(); this.stopDecisionEvents?.(); this.retireDecisions(); this.resetSearchReveal(); this.editorOpen = false; this.filterSheetOpen = false; this.personalAgentsSheetOpen = false; this.accessOpen = false; this.accessRow = undefined; this.closeSpaceOpen = false; this.closeSpaceTarget = null; this.closeSpacePreview = null; this.closeSpaceEpoch++; this.startDefaultsLoadSeq++; this.startDefaultsPendingScope = ''; this.startDefaultsPolicy = undefined; this.startDefaultsScope = ''; this.editingAdmission = undefined; this.workspace.revokeRowActions(); if (!this.retainWorkspace) this.workspace.hide(); }
+  aboutToDisappear(): void { this.listScrollPerf.dispose(); this.railScrollPerf.dispose(); this.cancelSessionEnd(); this.pinnedReordering = false; this.setAgentInputFocus('search', false); this.setAgentInputFocus('rename_title', false); this.setAgentInputFocus('rename_tab', false); this.shiftHeld = false; if (this.needsTickTimer !== -1) { clearInterval(this.needsTickTimer); this.needsTickTimer = -1; } this.listMoving = false; this.directoryPending = false; this.bindingsPending = false; this.stopClock(); this.interactionTimeCache.clear(); if (!this.externalSearchControls) this.taskGrouping.clear(); this.stopDecisionEvents?.(); this.retireDecisions(); this.resetSearchReveal(); this.editorOpen = false; this.filterSheetOpen = false; this.personalAgentsSheetOpen = false; this.accessOpen = false; this.accessRow = undefined; this.closeSpaceOpen = false; this.closeSpaceTarget = null; this.closeSpacePreview = null; this.closeSpaceEpoch++; this.startDefaultsLoadSeq++; this.startDefaultsPendingScope = ''; this.startDefaultsPolicy = undefined; this.startDefaultsScope = ''; this.editingAdmission = undefined; this.workspace.revokeRowActions(); if (!this.retainWorkspace) this.workspace.hide(); }
 
   private startClock(): void {
     this.clock = Date.now();
@@ -3833,6 +3837,9 @@ export struct AgentListPage {
       .scrollBar(BarState.Off)
       .padding({ top: 6, bottom: 12 })
       .backgroundColor(Colors.grouped)
+      .onScrollStart(() => { this.railScrollPerf.onScrollStart(); })
+      .onScrollIndex(() => { this.railScrollPerf.onScrollActivity(); })
+      .onScrollStop(() => { this.railScrollPerf.onScrollStop(); })
       .id('agents.rail.list')
     } else {
       List({scroller:this.agentScroller}) {
@@ -4027,8 +4034,9 @@ export struct AgentListPage {
           })
         }.id('agents.empty')
       }.cachedCount(this.model.listCachedCount('agents', this.environment.activePaneCount)).scrollBar(BarState.Off).width('100%').height('100%').onSizeChange((_:SizeOptions,size:SizeOptions)=>{this.listWidth=Number(size.width);}).padding({ left: this.floatingStatusCards ? 0 : 12, right: this.floatingStatusCards ? 0 : 12, bottom: this.batchSelection.active ? 132 : Tokens.listTail }).backgroundColor(Colors.grouped)
-        .onScrollStart(() => { this.listMoving = true; })
-        .onScrollStop(() => this.finishListScroll())
+        .onScrollStart(() => { this.listMoving = true; this.listScrollPerf.onScrollStart(); })
+        .onScrollIndex(() => { this.listScrollPerf.onScrollActivity(); })
+        .onScrollStop(() => { this.listScrollPerf.onScrollStop(); this.finishListScroll(); })
         .onTouch((event: TouchEvent) => this.trackPull(event)).id('agents.list.'+this.workspace.groupingMode)
     }
   }

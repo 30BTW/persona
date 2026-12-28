@@ -280,11 +280,16 @@ export class SwitchCommitTracker {
     return token;
   }
 
-  commitSwitch(token: number, nowMs: number | undefined): string | undefined {
+  commitSwitchElapsedMs(token: number, nowMs: number | undefined): number | undefined {
     if (token <= 0 || token !== this.activeToken) return undefined;
     this.activeToken = 0;
     if (nowMs === undefined || !Number.isFinite(nowMs) || nowMs < 0) return undefined;
-    const commitMs = Math.max(0, nowMs - this.startMs);
+    return Math.max(0, nowMs - this.startMs);
+  }
+
+  commitSwitch(token: number, nowMs: number | undefined): string | undefined {
+    const commitMs = this.commitSwitchElapsedMs(token, nowMs);
+    if (commitMs === undefined) return undefined;
     return formatSwitchCommitTrace({
       from: this.fromTag,
       to: this.toTag,
@@ -332,6 +337,11 @@ export class ScrollFrameTrace {
 
   isActive(): boolean {
     return this.active;
+  }
+
+  /** Clear the previous frame timestamp baseline after a background/idle gap without losing accumulated frames. */
+  resetBaseline(): void {
+    this.lastTimestampNs = undefined;
   }
 
   recordFrameTimestampNs(timestampNs: number): void {

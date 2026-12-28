@@ -13,11 +13,13 @@ import {
   buildCustomLiveViewParams,
   buildFleetLiveViewSpec,
   decodeFleetState,
+  deriveFleetFromSessions,
   firstActionableFleetItem,
   fleetFingerprint,
   fleetItemActionButtons,
   hideFleetQuickApprove,
   isFleetWorthUpdating,
+  sanitizeFleetInteractionId,
   tailorFleetLockDetails
 } from '../entry/src/main/ets/core/FleetLiveState.ts';
 
@@ -1456,4 +1458,107 @@ test('D8 (REVIEW.md:56-61): 64-seed randomized overlay, lock-privacy, disable/re
   assert.ok(metrics.systemEvictionForegroundRecovered > 0, `expected systemEvictionForegroundRecovered > 0, got ${metrics.systemEvictionForegroundRecovered}`);
   assert.ok(metrics.systemEvictionBackgroundCleaned > 0, `expected systemEvictionBackgroundCleaned > 0, got ${metrics.systemEvictionBackgroundCleaned}`);
   assert.ok(metrics.safeAllowed > 0, `expected safeAllowed > 0, got ${metrics.safeAllowed}`);
+});
+
+test('P2 #48471 sanitizeFleetInteractionId accepts opaque IDs with spaces and >128 chars while rejecting blank, control, bidi, oversize, and sensitive values', () => {
+  // Valid opaque server InteractionIDs including spaces ("card 1") and >128 chars
+  assert.equal(sanitizeFleetInteractionId('card 1'), 'card 1');
+  assert.equal(sanitizeFleetInteractionId('  card 1  '), 'card 1');
+  const longOpaque = 'interaction-' + 'x'.repeat(188); // 200 chars (>128)
+  assert.equal(longOpaque.length, 200);
+  assert.equal(sanitizeFleetInteractionId(longOpaque), longOpaque);
+  const maxOpaque = 'id-' + 'a'.repeat(509); // exact 512-char IPC safety cap
+  assert.equal(maxOpaque.length, 512);
+  assert.equal(sanitizeFleetInteractionId(maxOpaque), maxOpaque);
+  assert.equal(sanitizeFleetInteractionId('a'.repeat(513)), '', 'over 512-char IPC safety cap must be rejected');
+
+  // Blank / whitespace-only
+  assert.equal(sanitizeFleetInteractionId(''), '');
+  assert.equal(sanitizeFleetInteractionId('   \t  '), '');
+
+  // Control characters & invisible bidi injection (checked BEFORE trimming!)
+  assert.equal(sanitizeFleetInteractionId('card\n1'), '');
+  assert.equal(sanitizeFleetInteractionId('card\r1'), '');
+  assert.equal(sanitizeFleetInteractionId('card\t1'), '');
+  assert.equal(sanitizeFleetInteractionId('\tcard 1\n'), '', 'leading/trailing control chars must be rejected before trim');
+  assert.equal(sanitizeFleetInteractionId('\ncard 1'), '');
+  assert.equal(sanitizeFleetInteractionId('card 1\r'), '');
+  assert.equal(sanitizeFleetInteractionId('card\x001'), '');
+  assert.equal(sanitizeFleetInteractionId('card\x1f1'), '');
+  assert.equal(sanitizeFleetInteractionId('card\x7f1'), '');
+  assert.equal(sanitizeFleetInteractionId('\u061ccard 1'), '', 'Arabic Letter Mark U+061C must be rejected');
+  assert.equal(sanitizeFleetInteractionId('card\u061c1'), '');
+  assert.equal(sanitizeFleetInteractionId('\u202ecard 1'), '');
+
+  // Sensitive patterns
+  assert.equal(sanitizeFleetInteractionId('Bearer sk-secret-1234567890'), '');
+  assert.equal(sanitizeFleetInteractionId('password=hunter2'), '');
+  assert.equal(sanitizeFleetInteractionId('ssh root@prod.example.com'), '');
+
+  // End-to-end through buildCustomLiveViewParams and PersonaLiveViewCardAbility.onRender
+  const state = {
+    phase: 'needsYou',
+    needsYou: 2,
+    working: 0,
+    unread: 0,
+    workingSince: 0,
+    assistant: false,
+    details: true,
+    stats: undefined,
+    items: [
+      { id: 'm1/s1', title: 'Card Space', place: 'Repo', kind: 'permission', detail: 'Run build', interaction: 'card 1', interactionCreatedAt: '2026-12-28T18:00:00Z', allowBlocked: false, since: 0, background: false, progress: undefined },
+      { id: 'm1/s2', title: 'Card Long', place: 'Repo', kind: 'plan', detail: 'Apply plan', interaction: longOpaque, interactionCreatedAt: '2026-12-28T18:00:01Z', allowBlocked: false, since: 0, background: false, progress: undefined }
+    ]
+  };
+  const params = buildCustomLiveViewParams(state, 'Needs you', '2 waiting', STRINGS);
+  assert.equal(params.itemInteraction0, 'card 1');
+  assert.equal(params.itemAction0, 'permissionAllowDeny');
+  assert.equal(params.itemInteraction1, longOpaque);
+  assert.equal(params.itemAction1, 'planViewApprove');
+
+  const cardAbility = new PersonaLiveViewCardAbility();
+  const card = cardAbility.onRender(params);
+  assert.equal(card.storage.get('itemInteraction0'), 'card 1');
+  assert.equal(card.storage.get('itemAction0'), 'permissionAllowDeny');
+  assert.equal(card.storage.get('itemInteraction1'), longOpaque);
+  assert.equal(card.storage.get('itemAction1'), 'planViewApprove');
+
+  // End-to-end through upstream ingestion paths (decodeFleetState & deriveFleetFromSessions -> buildCustomLiveViewParams):
+  // raw untrimmed "\tcard 1\n" and "\u061ccard 1" MUST be rejected before trimming and yield NO actionable params,
+  // while valid opaque "card 1" flows cleanly end-to-end!
+  const decoded = decodeFleetState({
+    phase: 'needsYou',
+    needsYou: 3,
+    items: [
+      { id: 'm1/s1', title: 'TabNewline', kind: 'permission', detail: 'Run', interaction: '\tcard 1\n', interactionCreatedAt: '2026-12-28T18:00:00Z', allowBlocked: false },
+      { id: 'm1/s2', title: 'ArabicBidi', kind: 'plan', detail: 'Apply', interaction: '\u061ccard 1', interactionCreatedAt: '2026-12-28T18:00:01Z', allowBlocked: false },
+      { id: 'm1/s3', title: 'ValidSpace', kind: 'permission', detail: 'Build', interaction: 'card 1', interactionCreatedAt: '2026-12-28T18:00:02Z', allowBlocked: false }
+    ]
+  }, true);
+  assert.equal(decoded.items[0].interaction, '');
+  assert.equal(decoded.items[1].interaction, '');
+  assert.equal(decoded.items[2].interaction, 'card 1');
+  const decodedParams = buildCustomLiveViewParams(decoded, 'Needs you', '3 waiting', STRINGS);
+  assert.equal(decodedParams.itemInteraction0, '');
+  assert.equal(decodedParams.itemAction0, '');
+  assert.equal(decodedParams.itemInteraction1, '');
+  assert.equal(decodedParams.itemAction1, '');
+  assert.equal(decodedParams.itemInteraction2, 'card 1');
+  assert.equal(decodedParams.itemAction2, 'permissionAllowDeny');
+
+  const derived = deriveFleetFromSessions([
+    { machine: 'm1', session: 's1', title: 'TabNewline', place: 'Repo', state: 'needs_you', detail: 'Run', updatedAtSec: 100, startedAtSec: 90, muted: false, backgroundWorking: false, backgroundDetail: '', progressDone: 0, progressStarted: 0, interactionKind: 'permission', interactionId: '\tcard 1\n', interactionCreatedAt: '2026-12-28T18:00:00Z', allowBlocked: false },
+    { machine: 'm1', session: 's2', title: 'ArabicBidi', place: 'Repo', state: 'needs_you', detail: 'Apply', updatedAtSec: 101, startedAtSec: 91, muted: false, backgroundWorking: false, backgroundDetail: '', progressDone: 0, progressStarted: 0, interactionKind: 'plan', interactionId: '\u061ccard 1', interactionCreatedAt: '2026-12-28T18:00:01Z', allowBlocked: false },
+    { machine: 'm1', session: 's3', title: 'ValidSpace', place: 'Repo', state: 'needs_you', detail: 'Build', updatedAtSec: 102, startedAtSec: 92, muted: false, backgroundWorking: false, backgroundDetail: '', progressDone: 0, progressStarted: 0, interactionKind: 'permission', interactionId: 'card 1', interactionCreatedAt: '2026-12-28T18:00:02Z', allowBlocked: false }
+  ], true);
+  assert.equal(derived.items[0].interaction, '');
+  assert.equal(derived.items[1].interaction, '');
+  assert.equal(derived.items[2].interaction, 'card 1');
+  const derivedParams = buildCustomLiveViewParams(derived, 'Needs you', '3 waiting', STRINGS);
+  assert.equal(derivedParams.itemInteraction0, '');
+  assert.equal(derivedParams.itemAction0, '');
+  assert.equal(derivedParams.itemInteraction1, '');
+  assert.equal(derivedParams.itemAction1, '');
+  assert.equal(derivedParams.itemInteraction2, 'card 1');
+  assert.equal(derivedParams.itemAction2, 'permissionAllowDeny');
 });

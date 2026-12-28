@@ -428,9 +428,29 @@ export function sidebarConversationLabel(row: ResourceRow, history: ScheduledCha
   return words.join(translate('phone_sidebar_label_separator'));
 }
 
+/** Apply the content budget only to Recent. The complete reorder roster and
+ * pinned section are independent. Zero means all chats for this region. */
+export function visibleSidebarRecents(ordered: ResourceRow[], runningIds?: ReadonlySet<string>,
+  limit?: number): ResourceRow[] {
+  const managed = limit !== undefined && Number.isInteger(limit) && limit >= 0;
+  const count = managed ? limit : 5;
+  if (count === 0 || ordered.length <= count) return ordered;
+  if (!runningIds) return ordered.slice(0, count);
+  let ordinary = 0;
+  return ordered.filter((row: ResourceRow, index: number): boolean => {
+    if (runningIds.has(row.session || row.id)) return true;
+    const state = assistantChatState(row);
+    if (state === 'working' || state === 'running') return true;
+    // A negotiated budget counts ordinary conversations. Preserve the original
+    // top-five window plus active homes when the Hub supplies no limit.
+    ordinary++;
+    return managed ? ordinary <= count : index < count;
+  });
+}
+
 export function assistantSidebarChats(conversations: ResourceRow[], main: string, mainMachine: string,
   options: Record<string,Object>, history: ScheduledChatOrigins, group: string, manager: string,
-  order: readonly string[] = [], runningIds?: ReadonlySet<string>): SidebarChats {
+  order: readonly string[] = [], runningIds?: ReadonlySet<string>, limit?: number): SidebarChats {
   const result = new SidebarChats();
   const leaders = Wire.strings(options,'leaders'), background = Wire.text(options,'background_supervisor');
   const pinEntries = effectiveConversationPins(options);
@@ -469,10 +489,7 @@ export function assistantSidebarChats(conversations: ResourceRow[], main: string
     if (row) { result.pinned.push(row); pinnedRows.delete(pin.conversation_id); }
   }
   const ordered = sortByConversationOrder(newestChats(result.recent), order, (row: ResourceRow): string => row.session || row.id);
-  result.recent = runningIds ? ordered.filter((row: ResourceRow, index: number) => {
-    const state = assistantChatState(row);
-    return index < 5 || runningIds.has(row.session || row.id) || state === 'working' || state === 'running';
-  }) : ordered.slice(0, 5);
+  result.recent = visibleSidebarRecents(ordered, runningIds, limit);
   return result;
 }
 
