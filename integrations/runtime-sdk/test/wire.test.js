@@ -449,3 +449,137 @@ test('inbound maxLine is enforced in UTF-8 bytes, not UTF-16 code units', async 
     assert.equal(sock.destroyed, true)
   }
 })
+
+test('new Peer(destroyedSocket) closes immediately, resolves done, rejects call, and attaches no listeners', async () => {
+  const sock = fakeSocket()
+  sock.destroyed = true
+  const peer = new Peer(sock)
+  assert.equal(peer.closed, true)
+  assert.equal(sock.listenerCount('data'), 0)
+  assert.equal(sock.listenerCount('close'), 0)
+  assert.equal(sock.listenerCount('error'), 0)
+
+  let timedOut = false
+  let timer
+  const doneErr = await Promise.race([
+    peer.done,
+    new Promise((resolve) => { timer = setTimeout(() => { timedOut = true; resolve(null) }, 100) }),
+  ])
+  clearTimeout(timer)
+  assert.equal(timedOut, false, 'peer.done must settle immediately for an already-destroyed socket')
+  assert.match(doneErr?.message ?? '', /connection closed/)
+
+  await assert.rejects(peer.call('ping', {}, { timeoutMs: 100 }), (err) => err instanceof RpcError && err.code === 'closed')
+})
+
+test('duplicate in-flight request ids and numeric rpc.cancel abort every overlapping handler and close releases partial buffer', async () => {
+  const sock = fakeSocket()
+  const aborts = []
+  const peer = new Peer(sock, {
+    onRequest: (method, params, signal) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        aborts.push({ tag: params.tag, code: signal.reason?.code })
+        reject(signal.reason)
+      }, { once: true })
+    }),
+  })
+
+  // Two overlapping handlers with the same string id + one with a numeric id.
+  sock.emit('data', JSON.stringify({ id: 'dup', method: 'slow', params: { tag: 'first' } }) + '\n')
+  sock.emit('data', JSON.stringify({ id: 'dup', method: 'slow', params: { tag: 'second' } }) + '\n')
+  sock.emit('data', JSON.stringify({ id: 42, method: 'slow', params: { tag: 'numeric' } }) + '\n')
+  // Numeric rpc.cancel must abort handler 42.
+  sock.emit('data', JSON.stringify({ event: 'rpc.cancel', params: { id: 42 } }) + '\n')
+  assert.deepEqual(aborts, [{ tag: 'numeric', code: 'cancelled' }])
+
+  // Buffer an unterminated chunk to verify close() releases partial memory.
+  sock.emit('data', '{"event":"partial","params":{"blob":"' + 'z'.repeat(1024))
+  assert.ok(peer.partialLength > 1000)
+
+  // Closing the peer must abort BOTH overlapping 'dup' handlers and clear partial buffers.
+  peer.close(new Error('shutdown'))
+  await peer.done
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(aborts, [
+    { tag: 'numeric', code: 'cancelled' },
+    { tag: 'first', code: 'closed' },
+    { tag: 'second', code: 'closed' },
+  ])
+  assert.equal(peer.running.size, 0)
+  assert.equal(peer.partial.length, 0)
+  assert.equal(peer.partialLength, 0)
+})
+
+test('seeded interleavings of duplicate ids, numeric cancels, partial frames, and close leak no handlers or buffers', async (t) => {
+  const unhandled = []
+  const onUnhandled = (err) => unhandled.push(err)
+  process.on('unhandledRejection', onUnhandled)
+  t.after(() => process.off('unhandledRejection', onUnhandled))
+
+  const nextRng = (seed) => {
+    let s = seed
+    return (bound) => {
+      s ^= s << 13
+      s ^= s >>> 17
+      s ^= s << 5
+      return (s >>> 0) % bound
+    }
+  }
+
+  const ids = ['a', 'b', 1, 2]
+  for (let seed = 1; seed <= 50; seed++) {
+    const rand = nextRng(seed)
+    const sock = fakeSocket()
+    const handlers = []
+    const peer = new Peer(sock, {
+      maxLine: 4096,
+      onRequest: (_method, _params, signal) => new Promise((resolve, reject) => {
+        const h = { settled: false, resolve: () => { if (!h.settled) { h.settled = true; resolve({ ok: true }) } } }
+        signal.addEventListener('abort', () => {
+          if (!h.settled) {
+            h.settled = true
+            reject(signal.reason)
+          }
+        }, { once: true })
+        handlers.push(h)
+      }),
+    })
+
+    const calls = []
+    for (let step = 0; step < 24 && !peer.closed; step++) {
+      const op = rand(6)
+      if (op === 0) {
+        const id = ids[rand(ids.length)]
+        sock.emit('data', JSON.stringify({ id, method: 'work', params: {} }) + '\n')
+      } else if (op === 1) {
+        const id = ids[rand(ids.length)]
+        sock.emit('data', JSON.stringify({ event: 'rpc.cancel', params: { id } }) + '\n')
+      } else if (op === 2 && handlers.length > 0) {
+        handlers[rand(handlers.length)].resolve()
+      } else if (op === 3) {
+        const p = peer.call('ping', {}, { timeoutMs: 0 }).catch(() => {})
+        calls.push(p)
+        const sent = JSON.parse(sock.written.at(-1))
+        if (rand(2) === 0) sock.emit('data', JSON.stringify({ id: sent.id, result: 'pong' }) + '\n')
+      } else if (op === 4) {
+        sock.emit('data', '{"event":"frag"')
+      } else {
+        peer.close(new Error(`seed-${seed}-close`))
+      }
+      await Promise.resolve()
+    }
+
+    peer.close(new Error(`seed-${seed}-end`))
+    await peer.done
+    await Promise.all(calls)
+    await new Promise((resolve) => setImmediate(resolve))
+
+    assert.equal(peer.closed, true, `seed ${seed}`)
+    assert.equal(peer.pending.size, 0, `seed ${seed}: pending leaked`)
+    assert.equal(peer.running.size, 0, `seed ${seed}: running leaked`)
+    assert.equal(peer.partial.length, 0, `seed ${seed}: partial buffer leaked`)
+    assert.equal(peer.partialLength, 0, `seed ${seed}: partialLength leaked`)
+    assert.ok(handlers.every((h) => h.settled), `seed ${seed}: orphaned un-aborted handler leaked`)
+  }
+  assert.deepEqual(unhandled, [])
+})
