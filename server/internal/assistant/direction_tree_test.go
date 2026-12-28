@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -975,7 +976,7 @@ func TestDirectionTreeSupervisorHeldDirectAndFoldedSubagentCards(t *testing.T) {
 		ID: "ix-alpha-sub-ro", MachineID: "mac", SessionID: "s-alpha-sub",
 		Kind: proto.IxPermission, ToolName: "Read", Delegating: true,
 		CreatedAt: recent, ExpiresAt: now.Add(time.Hour),
-	}, route: &askRoute{todo: "t", ladder: []string{"conv_lead_a"}}}
+	}, route: cardroute.Ask("t", "", nil, []string{"conv_lead_a"}, time.Now())}
 	// Claimed card must be ignored by pendingOf and heldOnlySessions.
 	e.s.fleet.interactions["ix-alpha-claimed"] = &pending{claimed: true, ix: proto.Interaction{
 		ID: "ix-alpha-claimed", MachineID: "mac", SessionID: "s-alpha-direct",

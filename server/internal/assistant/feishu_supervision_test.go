@@ -72,7 +72,7 @@ func TestLarkSupervisedTerminalDialog(t *testing.T) {
 		e.s.fleet.mu.Lock()
 		defer e.s.fleet.mu.Unlock()
 		p := e.s.fleet.interactions[id]
-		return p != nil && p.ix.CreatedAt.After(first) && p.route.at() == "lead1"
+		return p != nil && p.ix.CreatedAt.After(first) && p.route.IsRung("lead1")
 	})
 	e.f.withQueue(e.lastShown(id))
 	// The supervisor could pick Pocket itself (ask_route_screen_test.go); here it hands the choice to the owner.

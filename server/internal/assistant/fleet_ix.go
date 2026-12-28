@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/codexq"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
@@ -112,8 +113,8 @@ type pending struct {
 	pushed bool
 	// handedToOwner blocks assistant answers that were in flight during an explicit standalone handoff.
 	handedToOwner bool
-	// route: on its way up to the user through its task's supervisors (ask_route.go); nil once it is the user's.
-	route *askRoute
+	// route: on its way up to the user through its task's supervisors (cardroute); nil once it is the user's.
+	route *cardroute.Route
 	// seenTTL and deadlineChanged govern owner-only timed cards whose short countdown starts only
 	// when the user views the card in an app (owner_card_expiry.go).
 	seenTTL         time.Duration
@@ -157,7 +158,7 @@ func snapshotActiveCardLocked(p *pending) fleetstate.ActiveCardView {
 		p.prepared != nil, waiting, terminal, durable, gen,
 	).WithEnding(p.graceEnded, p.expired)
 	if p.route != nil {
-		v = v.WithRoute(p.route.todo, p.route.work, p.route.wakeInFlight)
+		v = v.WithRoute(p.route.Todo(), p.route.Work(), p.route.WakeInFlight())
 	}
 	return v
 }
@@ -2992,7 +2993,7 @@ func (s *Service) restoreRoute(ctx context.Context, ix proto.Interaction) bool {
 	// A question may have rung the user before the restart: its timeout only puts it back on the apps. An approval is
 	// not quiet: only the user can answer it, so its timeout rings (ringAsks) instead of leaving the agent blocked
 	// with nobody told.
-	p.route = &askRoute{todo: todo, machine: home, machines: machines, ladder: ladder, routedAt: now, since: now, held: now, maybeTold: ix.Kind == proto.IxQuestion}
+	p.route = cardroute.Restored(todo, home, machines, ladder, ix.Kind == proto.IxQuestion, now)
 	p.ix.Delegating = true
 	shown := p.ix
 	s.fleet.mu.Unlock()

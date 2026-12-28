@@ -176,7 +176,7 @@ func TestAgentTransferMovesDeliveredPendingCardsOnceAndKeepsOwnerEscalation(t *t
 			e.noticeWith("lead1", "interaction_id=delivered")
 			e.settle()
 			e.s.fleet.mu.Lock()
-			deadline := e.s.fleet.interactions[ix.ID].route.routedAt
+			deadline := e.s.fleet.interactions[ix.ID].route.RoutedAt()
 			e.s.fleet.mu.Unlock()
 			transferPlannedTask(t, e.s, e.f, todoNow(e.s, e.todo.ID), "conv1")
 			e.noticeWith("conv1", "interaction_id=delivered")
@@ -189,7 +189,7 @@ func TestAgentTransferMovesDeliveredPendingCardsOnceAndKeepsOwnerEscalation(t *t
 				t.Fatalf("transferred card delivered %d times", n)
 			}
 			e.s.fleet.mu.Lock()
-			if !e.s.fleet.interactions[ix.ID].route.routedAt.Equal(deadline) {
+			if !e.s.fleet.interactions[ix.ID].route.RoutedAt().Equal(deadline) {
 				t.Error("transfer extended absolute approval deadline")
 			}
 			e.s.fleet.mu.Unlock()

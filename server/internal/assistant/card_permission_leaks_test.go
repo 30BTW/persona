@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -309,8 +310,8 @@ func TestEscalatedPermissionPreservesMetadataAndInAppFallbackNeverPushes(t *test
 
 		e.s.fleet.mu.Lock()
 		p := e.s.fleet.interactions[ix.ID]
-		p.route.ladder = []string{"lead1"} // single rung so escalateCardWake falls back to in-app controls
-		heldAt := p.route.held
+		p.route.MoveRung("lead1", "server") // single rung so escalateCardWake falls back to in-app controls
+		heldAt := p.route.Held()
 		e.s.fleet.mu.Unlock()
 
 		wake := cardWake{
@@ -386,7 +387,7 @@ func TestEscalatedPermissionPreservesMetadataAndInAppFallbackNeverPushes(t *test
 			ft.s.fleet.mu.Lock()
 			ft.s.ixMapLocked()[escIx.ID] = &pending{
 				ix:    escIx,
-				route: &askRoute{todo: "todo_1", machine: "server", ladder: []string{"lead1"}, routedAt: now, since: now, held: now},
+				route: cardroute.Ask("todo_1", "server", []string{"server"}, []string{"lead1"}, now),
 				done:  make(chan proto.Resolution, 1),
 			}
 			ft.s.fleet.mu.Unlock()
@@ -637,7 +638,7 @@ func TestAskTickEmptyLadderAndQuietNoticeRefusedDoNotPushInternalPermission(t *t
 		e.s.fleet.mu.Lock()
 		e.s.ixMapLocked()[ix.ID] = &pending{
 			ix:    ix,
-			route: &askRoute{todo: e.todo.ID, machine: "server", ladder: nil, routedAt: now, since: now, held: now},
+			route: cardroute.Ask(e.todo.ID, "server", nil, nil, now),
 			done:  make(chan proto.Resolution, 1),
 		}
 		e.s.fleet.mu.Unlock()
@@ -670,7 +671,7 @@ func TestAskTickEmptyLadderAndQuietNoticeRefusedDoNotPushInternalPermission(t *t
 		e.s.fleet.mu.Lock()
 		e.s.ixMapLocked()[routedIx.ID] = &pending{
 			ix:    routedIx,
-			route: &askRoute{todo: e.todo.ID, machine: "server", ladder: []string{"conv1"}, routedAt: now, since: now, held: now},
+			route: cardroute.Ask(e.todo.ID, "server", []string{"server"}, []string{"conv1"}, now),
 			done:  make(chan proto.Resolution, 1),
 		}
 		e.s.fleet.mu.Unlock()

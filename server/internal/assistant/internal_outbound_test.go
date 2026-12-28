@@ -157,7 +157,7 @@ func TestInternalOutboundCardReturnsToApp(t *testing.T) {
 					e.s.fleet.mu.Unlock()
 					t.Fatal("the busy reviewer did not hold the card")
 				}
-				routedAt := p.route.routedAt
+				routedAt := p.route.RoutedAt()
 				e.s.fleet.mu.Unlock()
 				releaseAt := routedAt.Add(min(askHoldFor, ix.ExpiresAt.Sub(routedAt)/2))
 				e.s.askTick(releaseAt.Add(-time.Nanosecond))

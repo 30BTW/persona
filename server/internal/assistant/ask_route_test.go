@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -422,7 +423,7 @@ func TestSupervisorDecidesAnApprovalWithoutADeadline(t *testing.T) {
 			answered := e.raise(ix)
 			e.noticeWith("lead1", "interaction_id=ix1")
 			e.s.fleet.mu.Lock()
-			routedAt := e.s.fleet.interactions[ix.ID].route.routedAt
+			routedAt := e.s.fleet.interactions[ix.ID].route.RoutedAt()
 			e.s.fleet.mu.Unlock()
 			e.s.askTick(routedAt.Add(6 * time.Minute)) // the leader's hold: up to the main conversation
 			e.noticeWith("conv1", "interaction_id=ix1")
@@ -516,7 +517,7 @@ func TestSupervisorCannotAnswerTheUsersApprovals(t *testing.T) {
 	e.noticeWith("lead1", "interaction_id=ix_ord")
 	legacy := proto.Interaction{ID: "ix_legacy", MachineID: "mac", SessionID: "worker-1", Kind: proto.IxPermission, ToolName: "Bash", ToolInput: cases[0].ToolInput}
 	e.s.fleet.mu.Lock()
-	e.s.fleet.interactions[legacy.ID] = &pending{ix: legacy, done: make(chan proto.Resolution, 1), route: &askRoute{todo: e.todo.ID, ladder: []string{"lead1", "conv1"}, step: 1, parked: true, since: time.Now().Add(-2 * askHoldFor), held: time.Now().Add(-2 * askHoldFor)}}
+	e.s.fleet.interactions[legacy.ID] = &pending{ix: legacy, done: make(chan proto.Resolution, 1), route: cardroute.Ask(e.todo.ID, "server", []string{"server"}, []string{"conv1"}, time.Now().Add(-2*askHoldFor))} // aged at its last rung: the hard-owner fallback
 	e.s.fleet.mu.Unlock()
 	e.s.askTick(time.Now())
 	waitFor(t, "legacy fallback", func() bool { return e.pushesOf(legacy.ID) == 1 && len(workEventsOf(e.s, "ask_owner_fallback")) == 1 })

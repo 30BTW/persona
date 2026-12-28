@@ -439,7 +439,7 @@ func TestInternalQuestionNobodyReviewedStaysInTheApp(t *testing.T) {
 				setSettings(t, e.s, func(v *Settings) { v.BackgroundSupervisor = "" })
 				ix, _ := e.s.pendingIx(e.s.pendingQuestions()[0].ID)
 				e.s.fleet.mu.Lock()
-				head := relayMsg{Card: ix.ID, Tool: cardAskUser, From: cardAskUser, At: e.s.fleet.interactions[ix.ID].route.held, CardCreatedAt: ix.CreatedAt}
+				head := relayMsg{Card: ix.ID, Tool: cardAskUser, From: cardAskUser, At: e.s.fleet.interactions[ix.ID].route.Held(), CardCreatedAt: ix.CreatedAt}
 				e.s.fleet.mu.Unlock()
 				if out := e.s.fallbackGoneCardReviewerCurrentOutcome(ctx, "server", "bg1", head); !out.terminal {
 					t.Fatalf("the gone reviewer's question: %+v, want it settled", out)

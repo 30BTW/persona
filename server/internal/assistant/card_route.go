@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/capability/capabilityadapt"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
@@ -637,8 +638,7 @@ func (s *Service) attachChainRoute(ctx context.Context, ix proto.Interaction, la
 		return true
 	}
 	now := time.Now()
-	p.route = &askRoute{machine: home, machines: machines, ladder: ladder, routedAt: now, since: now, held: now,
-		onChain: true, work: work, tasks: tasks}
+	p.route = cardroute.Chain(home, machines, ladder, tasks, work, now)
 	p.ix.Delegating = true
 	shown := p.ix
 	s.fleet.mu.Unlock()
@@ -666,8 +666,10 @@ func (s *Service) relayChainCard(ctx context.Context, ix proto.Interaction, to, 
 	}
 	task := ""
 	s.fleet.mu.Lock()
-	if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil && p.route.held.Equal(held) && p.route.step < len(p.route.tasks) {
-		task = p.route.tasks[p.route.step]
+	if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil && p.route.BindsOccurrence(held, true) {
+		if t, ok := p.route.TaskAtStep(); ok {
+			task = t
+		}
 	}
 	s.fleet.mu.Unlock()
 	if task != "" {
@@ -775,12 +777,13 @@ func (s *Service) answerChainCardOnA2A(ctx context.Context, st a2aStore, cfg ass
 	return map[string]any{"task_id": id, "card": ix.ID, "answered": out}, true, nil
 }
 
-// chainCardRelayFailed marks rung held's relay failed; the marker equals held, so moving rung clears it.
+// chainCardRelayFailed marks the route occurrence held's relay failed. The route decides whether the occurrence still
+// matches; the marker equals held, so moving rung clears it.
 func (s *Service) chainCardRelayFailed(id string, held time.Time) {
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
-	if p := s.fleet.interactions[id]; p != nil && p.route != nil && p.route.held.Equal(held) {
-		p.route.deliveryFailedAt = held
+	if p := s.fleet.interactions[id]; p != nil && p.route != nil {
+		p.route.MarkDeliveryFailedAt(held)
 	}
 }
 
@@ -789,8 +792,11 @@ func (s *Service) chainCardDelivered(to, id string, at time.Time) {
 	now := time.Now()
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
-	if p := s.fleet.interactions[id]; (relayMsg{Card: id, At: at, CardRouted: true}).pendingCardWakeAt(p, to, now) {
-		p.route.delivered, p.route.since = true, now
+	p := s.fleet.interactions[id]
+	// pendingCardWakeAt keeps the card-level checks (claimed, told, expiry, occurrence); the route then proves the
+	// same rung occurrence itself in MarkChainDelivered.
+	if (relayMsg{Card: id, At: at, CardRouted: true}).pendingCardWakeAt(p, to, now) {
+		p.route.MarkChainDelivered(to, at, now)
 	}
 }
 
@@ -799,13 +805,10 @@ func (s *Service) cardShownInTurnWithPrev(to, id string, at time.Time, forWake b
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	p := s.fleet.interactions[id]
-	if p == nil || p.claimed || p.told || p.route == nil || p.route.at() != to || !p.route.held.Equal(at) || p.route.delivered ||
-		!now.Before(p.ix.ExpiresAt) {
+	if p == nil || p.claimed || p.told || !now.Before(p.ix.ExpiresAt) {
 		return time.Time{}, time.Time{}, false
 	}
-	prevSince, prevInTurn = p.route.since, p.route.inTurn
-	p.route.delivered, p.route.since, p.route.inTurn, p.route.wakeInFlight = true, now, at, forWake
-	return prevSince, prevInTurn, true
+	return p.route.BeginShownInTurn(to, at, now, forWake)
 }
 
 // commitCardShownInTurnWake clears the in-flight wake marker once the wake carrying card id has finished without
@@ -813,46 +816,24 @@ func (s *Service) cardShownInTurnWithPrev(to, id string, at time.Time, forWake b
 func (s *Service) commitCardShownInTurnWake(to, id string, at time.Time) {
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
-	if p := s.fleet.interactions[id]; p != nil && p.route != nil && p.route.at() == to && p.route.held.Equal(at) {
-		p.route.wakeInFlight = false
+	if p := s.fleet.interactions[id]; p != nil && p.route != nil {
+		p.route.ClearWakeInFlightAt(to, at)
 	}
 }
 
 // undoCardShownInTurn rolls back cardShownInTurnWithPrev when an assistant wake that merged card id failed without
-// delivery, provided the card is still pending, unexpired, and waiting at the same rung.
+// delivery, provided the card is still pending and unexpired; the route decides whether the same rung occurrence is
+// still shown.
 func (s *Service) undoCardShownInTurn(to, id string, at, prevSince, prevInTurn time.Time) bool {
 	now := time.Now()
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	p := s.fleet.interactions[id]
-	if p != nil && p.route != nil && p.route.at() == to && p.route.held.Equal(at) {
-		p.route.wakeInFlight = false
-	}
-	if p == nil || p.claimed || p.told || p.route == nil || p.route.at() != to || !p.route.held.Equal(at) ||
-		!p.route.delivered || !p.route.inTurn.Equal(at) || !now.Before(p.ix.ExpiresAt) {
+	if p == nil {
 		return false
 	}
-	p.route.delivered, p.route.since, p.route.inTurn = false, prevSince, prevInTurn
-	return true
-}
-
-// climbChainCardLocked moves chain card p one rung up, as a timeout, an explicit hand-up or a rung's turns without
-// action do. At the main conversation it stays: it waits there, reminded at most askRemindMax times, and is never handed
-// to the owner. It returns the rung to deliver to now ("" when nothing is delivered), its computer and its step.
-// s.fleet.mu is held.
-func (s *Service) climbChainCardLocked(r *askRoute, now time.Time) (to, machine string, step int) {
-	r.since, r.held, r.delivered, r.wakeInFlight = now, now, false, false
-	if r.step+1 < len(r.ladder) {
-		r.step++
-		return r.at(), r.machineAt(), r.step
-	}
-	r.step, r.parked = len(r.ladder)-1, true
-	if r.reminders >= askRemindMax {
-		return "", "", r.step
-	}
-	r.reminders++
-	r.reminded = true
-	return r.at(), r.machineAt(), r.step
+	open := !p.claimed && !p.told && now.Before(p.ix.ExpiresAt)
+	return p.route.UndoShownInTurn(to, at, prevSince, prevInTurn, open)
 }
 
 // chainUp is a chain card that moved to (or was reminded at) conversation to on computer machine, at rung step, held
@@ -883,8 +864,8 @@ func (s *Service) climbChainCards(ups []chainUp) {
 // released here.
 func (s *Service) escalateChainCardWakeLocked(p *pending, from string, now time.Time) {
 	r := p.route
-	to, machine, step := s.climbChainCardLocked(r, now)
-	up := chainUp{ix: p.ix, from: from, to: to, machine: machine, step: step, held: r.held}
+	to, machine, step := r.ClimbChain(now, askRemindMax)
+	up := chainUp{ix: p.ix, from: from, to: to, machine: machine, step: step, held: r.Held()}
 	s.fleet.mu.Unlock()
 	if to == "" {
 		s.workEvent(up.ix.MachineID, up.ix.SessionID, "ask_chain_parked", map[string]any{"id": up.ix.ID, "at": from})
@@ -899,20 +880,20 @@ func (s *Service) escalateChainCardWakeLocked(p *pending, from string, now time.
 // call. s.fleet.mu is held; it is released when handled.
 func (s *Service) escalateChainAskLocked(ctx context.Context, p *pending, self string, esc escalation) (string, bool, error) {
 	r := p.route
-	if !r.onChain {
+	if !r.OnChain() {
 		return "", false, nil
 	}
-	if r.step+1 >= len(r.ladder) {
+	if r.Step()+1 >= r.Len() {
 		if esc.whyOwner != "" {
 			return "", false, nil
 		}
 		s.fleet.mu.Unlock()
 		return "", true, fmt.Errorf("interaction %s is a card of an agent your conversation answers for: decide it with interaction_answer, or give why_owner when only the owner can decide it", p.ix.ID)
 	}
-	before := *r
+	before := r.Snapshot()
 	now := time.Now()
-	to, machine, step := s.climbChainCardLocked(r, now)
-	up := chainUp{ix: p.ix, from: self, to: to, machine: machine, step: step, held: r.held}
+	to, machine, step := r.ClimbChain(now, askRemindMax)
+	up := chainUp{ix: p.ix, from: self, to: to, machine: machine, step: step, held: r.Held()}
 	s.fleet.mu.Unlock()
 	s.retireRoutedCardWakes(ctx, self, p.ix.ID, before)
 	s.climbChainCards([]chainUp{up})
@@ -940,19 +921,12 @@ func (s *Service) climbTaskAsks(ctx context.Context, todo, self string, ids []st
 	s.fleet.mu.Lock()
 	for _, id := range ids {
 		p := s.fleet.interactions[id]
-		if p == nil || p.route == nil || p.claimed || p.told || p.route.at() != self {
+		if p == nil || p.route == nil || p.claimed || p.told || !p.route.IsRung(self) {
 			continue
 		}
 		r := p.route
-		ms := slices.Clone(r.machines)
-		for len(ms) <= r.step {
-			ms = append(ms, r.machine)
-		}
-		r.ladder, r.machines = append(slices.Clone(r.ladder[:r.step+1]), up...), append(ms[:r.step+1], upMachines...)
-		r.tasks = r.tasks[:min(len(r.tasks), r.step+1)]
-		r.step++
-		r.since, r.held, r.delivered, r.parked = now, now, false, false
-		ups = append(ups, climbed{p.ix, r.step, r.onChain})
+		step := r.ClimbTaskLadder(up, upMachines, now)
+		ups = append(ups, climbed{p.ix, step, r.OnChain()})
 	}
 	s.fleet.mu.Unlock()
 	if len(ups) == 0 {

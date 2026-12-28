@@ -1023,13 +1023,7 @@ func (s *Service) relayDeliveredWithLater(ctx context.Context, to string, msg re
 			}
 			s.fleet.mu.Lock()
 			if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil {
-				matched := p.route.routedAt.Equal(msg.At)
-				if msg.CardRouted {
-					matched = p.route.held.Equal(msg.At)
-				}
-				if matched {
-					p.route.delivered = true
-				}
+				p.route.MarkDeliveredAt(msg.At, msg.CardRouted)
 			}
 			s.fleet.mu.Unlock()
 			s.workEvent(ix.MachineID, ix.SessionID, "ask_internal_delivered", map[string]any{"id": ix.ID, "to": to})

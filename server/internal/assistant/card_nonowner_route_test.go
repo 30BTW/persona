@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -371,13 +372,13 @@ func TestSupervisingConversationsRouteTheirOwnInternalCards(t *testing.T) {
 func releasedAtHold(t *testing.T, e *routeEnv, q proto.Interaction, reviewer string) {
 	t.Helper()
 	r := routedRoute(t, e, q.ID)
-	wake := routedCardRelay(q, cardAgentQuestion, r.routedAt, prompts.RoutedCard{})
-	if _, _, live := e.s.standaloneWakeLiveRung(wake, r.routedAt); r.at() != reviewer || !live || !r.standaloneUntil.Before(q.ExpiresAt) {
-		t.Fatalf("%s with %q (wake live %v) held until %v, expires %v", q.ID, r.at(), live, r.standaloneUntil, q.ExpiresAt)
+	wake := routedCardRelay(q, cardAgentQuestion, r.RoutedAt(), prompts.RoutedCard{})
+	if _, _, live := e.s.standaloneWakeLiveRung(wake, r.RoutedAt()); r.At() != reviewer || !live || !r.StandaloneUntil().Before(q.ExpiresAt) {
+		t.Fatalf("%s with %q (wake live %v) held until %v, expires %v", q.ID, r.At(), live, r.StandaloneUntil(), q.ExpiresAt)
 	}
-	e.s.askTick(r.standaloneUntil)
+	e.s.askTick(r.StandaloneUntil())
 	for _, m := range append(append(laterFor(e.s, reviewer), queuedRelays(e.s, reviewer)...), wake) {
-		if _, _, live := e.s.standaloneWakeLiveRung(m, r.standaloneUntil); m.Card == q.ID && live {
+		if _, _, live := e.s.standaloneWakeLiveRung(m, r.StandaloneUntil()); m.Card == q.ID && live {
 			t.Fatalf("released %s still wakes %s: %+v", q.ID, reviewer, m)
 		}
 	}
@@ -959,15 +960,8 @@ func TestHandNonOwnerCardInDoubtDefersHoldAndRecoversOnSilentFinish(t *testing.T
 	now := time.Now().UTC()
 	e.s.fleet.mu.Lock()
 	e.s.fleet.interactions[ix.ID] = &pending{
-		ix: ix,
-		route: &askRoute{
-			machine:         "server",
-			ladder:          []string{"conv1"},
-			routedAt:        now,
-			since:           now,
-			held:            now,
-			standaloneUntil: now.Add(time.Hour),
-		},
+		ix:    ix,
+		route: cardroute.Internal("", "server", "conv1", now.Add(time.Hour), now),
 	}
 	e.s.fleet.mu.Unlock()
 	msg := routedCardRelay(ix, cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
@@ -1009,15 +1003,8 @@ func TestHandNonOwnerCardQueuedDefersHoldAndRecoversAfterPriorTurnEnds(t *testin
 	ix.ToolInput = json.RawMessage(`{"command":"git status"}`)
 	now := time.Now().UTC()
 	putPending(e.s, &pending{
-		ix: ix,
-		route: &askRoute{
-			machine:         "server",
-			ladder:          []string{"conv1"},
-			routedAt:        now,
-			since:           now,
-			held:            now,
-			standaloneUntil: now.Add(time.Hour),
-		},
+		ix:    ix,
+		route: cardroute.Internal("", "server", "conv1", now.Add(time.Hour), now),
 	})
 	msg := routedCardRelay(ix, cardAgentPermission, now, prompts.RoutedCard{Language: "zh-Hans"})
 	onceID := relayMsgID("conv1", msg)
@@ -1134,7 +1121,7 @@ func TestRelayChainCardAgentPlanHoldsSupervisionAndAllowsSilentFinish(t *testing
 	waitFor(t, "chain IxPlan card delivered to lead1", func() bool {
 		e.s.fleet.mu.Lock()
 		defer e.s.fleet.mu.Unlock()
-		return p.route != nil && p.route.delivered
+		return p.route != nil && p.route.Delivered()
 	})
 	if send := e.f.lastSend(t); send[holdPushesParam] != true {
 		t.Fatalf("relayChainCard IxPlan hold_pushes = %v, want true", send[holdPushesParam])
@@ -1147,7 +1134,7 @@ func TestRelayChainCardAgentPlanHoldsSupervisionAndAllowsSilentFinish(t *testing
 	waitFor(t, "climbed chain IxPlan card delivered to conv1", func() bool {
 		e.s.fleet.mu.Lock()
 		defer e.s.fleet.mu.Unlock()
-		return p.route != nil && p.route.at() == "conv1" && p.route.delivered
+		return p.route != nil && p.route.IsRung("conv1") && p.route.Delivered()
 	})
 	if !e.s.supervising("conv1") {
 		t.Fatal("climbed relayChainCard IxPlan did not install active supervisionHold on conv1")

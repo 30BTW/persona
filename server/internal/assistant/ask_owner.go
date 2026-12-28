@@ -177,7 +177,7 @@ func (s *Service) releaseOwnerAgentCards(ctx context.Context) {
 	for id, p := range s.fleet.interactions {
 		if p.route != nil && !p.claimed && !p.told && !p.ix.Private { // a private card keeps its App-only boundary
 			held = append(held, p.ix)
-			todos[id] = p.route.todo
+			todos[id] = p.route.Todo()
 		}
 	}
 	s.fleet.mu.Unlock()

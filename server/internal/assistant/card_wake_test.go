@@ -314,7 +314,7 @@ func TestCardWakeSupervisionDigestEscalatesToNextRung(t *testing.T) {
 	e.noticeWith("conv1", ix.ID)
 	e.s.fleet.mu.Lock()
 	p := e.s.fleet.interactions[ix.ID]
-	if p == nil || p.route == nil || p.route.at() != "conv1" || p.told {
+	if p == nil || p.route == nil || !p.route.IsRung("conv1") || p.told {
 		e.s.fleet.mu.Unlock()
 		t.Fatal("the card did not advance to the next reviewer")
 	}

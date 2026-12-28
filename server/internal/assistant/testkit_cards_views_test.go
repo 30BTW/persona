@@ -47,7 +47,7 @@ func hasRelayFrom(s *Service, to, from, needle string) bool {
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	for _, p := range s.fleet.interactions {
-		if p.route != nil && !p.route.standaloneUntil.IsZero() && p.route.at() == to && (needle == "" || strings.Contains("interaction_id="+p.ix.ID, needle)) && s.inputCardSource(p.ix, false) == from {
+		if p.route != nil && !p.route.StandaloneUntil().IsZero() && p.route.IsRung(to) && (needle == "" || strings.Contains("interaction_id="+p.ix.ID, needle)) && s.inputCardSource(p.ix, false) == from {
 			return true
 		}
 	}
@@ -61,7 +61,7 @@ func relayRouteDelivered(s *Service, id, to string) bool {
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	p := s.fleet.interactions[id]
-	return p != nil && p.route != nil && p.route.at() == to && p.route.delivered
+	return p != nil && p.route != nil && p.route.IsRung(to) && p.route.Delivered()
 }
 
 func withTurn(t *testing.T, e *routeEnv, input proto.Item) {

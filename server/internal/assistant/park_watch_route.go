@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -143,8 +144,7 @@ func (s *Service) routeParkWatchCard(ix proto.Interaction) bool {
 		s.workEvent(ix.MachineID, ix.SessionID, "ask_internal_unavailable", map[string]any{"id": ix.ID, "source": cardParkWatchApproval, "to": to})
 		return true
 	}
-	p.route = &askRoute{todo: "", machine: home, ladder: []string{to}, routedAt: now, since: now, held: now,
-		standaloneUntil: now.Add(min(askHoldFor, remaining/2))}
+	p.route = cardroute.Internal("", home, to, now.Add(min(askHoldFor, remaining/2)), now)
 	p.ix.Delegating = true
 	shown := p.ix
 	s.fleet.mu.Unlock()
@@ -153,7 +153,7 @@ func (s *Service) routeParkWatchCard(ix proto.Interaction) bool {
 	if _, err := s.queueRelayDurable(to, msg); err != nil {
 		// The reviewer cannot be told: the card is the owner's in the app, never silently lost.
 		s.fleet.mu.Lock()
-		if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil && p.route.routedAt.Equal(now) {
+		if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil && p.route.BindsOccurrence(now, false) {
 			p.route, p.ix.Delegating = nil, false
 			shown = p.ix
 		}
