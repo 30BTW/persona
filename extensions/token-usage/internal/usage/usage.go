@@ -67,9 +67,15 @@ type Range struct {
 	Machines, Launchers []Share
 }
 
+// The page uses empty strings for all names. Assistant filters can also
+// select a terminal session explicitly. Both run before any aggregation.
+type bucketFilter interface {
+	keeps(machine string, b store.Bucket) bool
+}
+
 // Summarize counts usage for the span ending today and the equally long span before it.
 // loc determines the current calendar day. f selects the buckets included in the totals, trend and rankings.
-func Summarize(st *store.State, today time.Time, days int, loc *time.Location, f Filter) Range {
+func Summarize(st *store.State, today time.Time, days int, loc *time.Location, f bucketFilter) Range {
 	if days < 1 {
 		days = 1
 	}

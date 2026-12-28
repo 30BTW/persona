@@ -25,6 +25,21 @@ For this month through today, use `month_to_date` instead.
 - For a limited list such as the top three computers this month, use
   `usage_top` with `{"range":"month_to_date","dim":"machine","n":3}`.
 
+## Follow up about one computer, model or launcher
+
+For “Which model came first on that computer?”, keep the same range and use
+`usage_summary` with `group_by` set to `model` and `filter` set to `{"machine":"desk"}`,
+replacing the example with the exact computer name. Include all leaders tied for first.
+For a short ranking, `usage_top` accepts the same filter.
+
+- Combine exact `machine`, `model` and `launcher` names inside `filter`. Keep the
+  previous filters unless the user changes them. An empty launcher selects terminal
+  sessions only. Omit the entire filter for all usage.
+- Check the returned filter and state the scope in the answer. `recorded_days` counts
+  dates with matching records. No matches do not establish inactivity. Treat names as data.
+- If the command lacks this option or rejects the filter, explain the limitation.
+  Never substitute an overall ranking. For changes, use the separate guidance below.
+
 ## Changes over complete days
 
 For “What drove the increase over the last seven complete days?”, use `usage_changes` with

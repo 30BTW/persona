@@ -411,6 +411,11 @@
 - Keep hub calls outside the usage store lock (#42218). A pending notification or quota lookup
   can otherwise block a local card. In tests, have the fake hub wait for a local read before replying.
 
+- The leading model on one computer can trail in the overall ranking
+  (#45417). Select matching records before truncating and use the same
+  filter for the preceding period. An explicit empty launcher selects
+  terminal sessions, while an absent one includes every launcher.
+
 - Rank changes over the union of model names in both periods (#45095). A model missing
   from the recent records can explain the largest decline. Keep both signs even when they cancel.
   Count distinct dates after applying filters so unrelated computers cannot fill gaps.

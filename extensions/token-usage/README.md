@@ -40,6 +40,18 @@ One `usage_summary` call with `{"range":"month_to_date","group_by":"model"}` ret
 `token_count` and the ranked models with their own counts, including cache reads and writes.
 Use `usage_top` with `{"range":"month_to_date","dim":"model","n":3}` for a short list.
 
+For “Which model used the most tokens on this computer this month?”, call
+`usage_summary` with `{"range":"month_to_date","group_by":"model","filter":{"machine":"desk"}}`.
+Use the exact computer name from the records. For the top three computers running one model,
+use `usage_top` with `{"range":"7d","dim":"machine","n":3,"filter":{"model":"alpha"}}`.
+
+Both tools apply every field in `filter` before counting, grouping and truncating. The same
+scope applies to the preceding totals where available. Omit `launcher` to include all launchers
+or pass `"launcher":""` for terminal sessions alone. Omit `filter` entirely for all records.
+A filtered reply echoes the filter and counts distinct matching dates in `recorded_days`.
+Check the installed command supports the filter before relying on a scoped answer.
+The separate `usage_changes` tool still takes its exact names at the top level.
+
 For “Which model used the most tokens last month?”, use
 `usage_summary` with `{"range":"last_month","group_by":"model"}`. For the top three computers
 last month, use `usage_top` with `{"range":"last_month","dim":"machine","n":3}`.
