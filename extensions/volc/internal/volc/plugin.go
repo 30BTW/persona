@@ -165,7 +165,9 @@ func New(form Form, key string, lang i18n.Lang, logger *log.Logger) *Plugin {
 	if logger == nil {
 		logger = log.New(os.Stderr, "", 0)
 	}
-	return &Plugin{form: form, cred: form.cred(key), lang: lang.Or(i18n.Default), logger: logger, client: newAPIClient()}
+	cred := form.cred(key)
+	return &Plugin{form: form, cred: cred, lang: lang.Or(i18n.Default), logger: logger, client: newAPIClient(),
+		board: board{print: fingerprint(cred, form)}}
 }
 
 func (pl *Plugin) logf(format string, args ...any) { pl.logger.Printf(format, args...) }
