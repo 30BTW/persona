@@ -67,6 +67,7 @@ Paths are relative to `server/internal/modules/lark`. The prefixes `all/` and `e
 | B-L05 | Sync bindings | larksync/service.go, larksync/service_store.go, larksync/service_auth.go, larksync/service_connector.go, larksync/service_register.go, larksync/service_routes.go, extmgr/larksync_host.go | One service per manager owns settings, registration, sealed pending grants, routes, index and archive publication. Drain before reusing checkpoints. Start nothing while the extension has the sync. |
 | B-L06 | Bot transport | feishubot/api.go, feishubot/conn.go, feishubot/configure.go, feishubot/register.go, feishubot/user_access.go, feishubot/document_comment.go | One current connection per chat bot. Preserve app identity, grant source, event checks, multipart assembly and callback acknowledgements. |
 | B-L06 | Bot transport | extmgr/lark_events.go | Publish committed sync metadata once through the subscribed and permitted event path. This file does not consume bot frames. |
+| B-L06 | Bot transport | extensions/lark/bot/connection.go, extensions/lark/bot/events.go, extensions/lark/bot/service.go | Candidate extension long connection, event and identity verification, and host receive handoff. It has no program entry until the bot owner handoff. |
 | B-L07 | Interaction receipts | ask_cards.go, asks.go, card_actions.go, answer.go, message.go, text_answer.go | Claim a message or interaction once, keep old card IDs answerable, reconcile reconnects and reject stale presses. |
 | B-L07 | Interaction receipts | read.go, read_held.go, screen_card.go, second_opinion_card.go | Preserve private review of held group answers, screen rendering and one in-flight review per target. |
 | B-L08 | Meeting sessions | meetingbot/service.go, meetingbot/session.go, meetingbot/voice.go, meetingbot/captions_ask.go, meetingbot/owner_identity.go, extmgr/larkmeeting_host.go | Reserve a single session per invite and meeting. Check consent, resume the existing capture, stop audio on exit and keep one voice session and caption responder. |
@@ -300,7 +301,7 @@ the node's confirmation path for suspected outbound writes.
 | A-L04 | extensions/lark/larkauth/device.go | Client.DeviceBegin, Client.DevicePoll | Start and poll a device grant without a second polling loop. |
 | A-L04 | extensions/lark/larkauth/token.go | Client.Exchange, Client.Refresh | Read user identity and token lifetimes without retaining a grant. |
 | A-L04 | extensions/lark/larkauth/token.go | Client.Issue, Client.Identify | Trade a grant for the host without a second request, then read whose access token it was. |
-| A-L04 | extensions/lark/larkauth/app.go | Client.TenantToken, Client.Endpoint | Ask for the app's own token and event address with its secret. |
+| A-L04 | extensions/lark/larkauth/app.go | Client.TenantToken, Client.BotInfo, Client.Endpoint | Ask for the app's own token, bot identity and event address with its secret. |
 | A-L04 | extensions/lark/larktest/larktest.go | Start, Program.Refresh | Used by tests only. |
 | A-L04 | extensions/lark/tokens.go | tokenSource.UserToken, tokenSource.Refused | Hand the sync an account's access token, and drop one the platform refused. |
 | A-L04 | extensions/lark/larkauth/error.go | FormatErrorDetail, PreserveReauthError | Format redacted OAuth diagnostics preserving numeric platform error codes without raw provider text, and keep prior reauth diagnostics on context cancellation. |
@@ -418,6 +419,8 @@ the node's confirmation path for suspected outbound writes.
 | B-L08 | feishubot/api.go | Client.BotJoin, Client.BotLeave, Client.BotEvents, Client.MeetingGet, Client.RealtimeEndpoint, Client.RealtimeEndpointAsUser | Use the reserved meeting session and its chosen audio identity. |
 | B-L06 | feishubot/document_comment.go | Client.ReadDocumentComment, Client.ReplyDocumentComment | Read and reply to the targeted document comment through the bot client. |
 | B-L06 | feishubot/conn.go | NewConn, Conn.State, Conn.Run | Run one connection and acknowledge each assembled callback. |
+| B-L06 | extensions/lark/bot/connection.go | connection.Run | Run the candidate extension connection with heartbeats, fragmentation, reconnect and confirm-before-ack. |
+| B-L06 | extensions/lark/bot/service.go | New, Service.Run, WithDomain, WithReceiveTimeout, WithPingInterval, WithWait, WithClock, WithLogf | Build and run the candidate bot service against the host and identity seams, with timing hooks. |
 | B-L06 | feishubot/register.go | NewRegistrar, Registrar.WithHost, Registrar.Begin, Registrar.BeginWith, Registrar.Poll | Register one app or add scopes to that app, then poll its ticket. |
 | B-L06 | feishubot/configure.go | Client.AutoConfigure, Client.ConfigureMeeting | Configure callbacks and meeting scopes for that app. |
 | B-L06 | feishubot/user_access.go | Client.WithConsole, Client.ConfigureUserAccess, Client.GrantedUserScopes | Configure and read user scopes on the correct cloud. |
