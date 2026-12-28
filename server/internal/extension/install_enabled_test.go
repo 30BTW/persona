@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -103,11 +104,17 @@ func (s *switchReader) Setting(_ context.Context, key string, out any) (bool, er
 
 func TestInstallEnabled(t *testing.T) {
 	alias := func(id string) bool { return id == "web-publishing" }
+	expand := func(off []string) []string {
+		if slices.Contains(off, "parent") {
+			return append(slices.Clone(off), "web-publishing")
+		}
+		return off
+	}
 	ctx := context.Background()
 
 	t.Run("non-alias starts on without reading", func(t *testing.T) {
 		reader := &switchReader{}
-		enabled, err := InstallEnabled(reader, "modules", alias)(ctx, "example")
+		enabled, err := InstallEnabled(reader, "modules", alias, expand)(ctx, "example")
 		if err != nil || !enabled {
 			t.Fatalf("enabled=%v err=%v, want on", enabled, err)
 		}
@@ -117,14 +124,14 @@ func TestInstallEnabled(t *testing.T) {
 	})
 
 	t.Run("nil predicate starts on", func(t *testing.T) {
-		enabled, err := InstallEnabled(nil, "modules", nil)(ctx, "web-publishing")
+		enabled, err := InstallEnabled(nil, "modules", nil, expand)(ctx, "web-publishing")
 		if err != nil || !enabled {
 			t.Fatalf("enabled=%v err=%v, want on", enabled, err)
 		}
 	})
 
 	t.Run("host without settings starts on", func(t *testing.T) {
-		enabled, err := InstallEnabled(nil, "modules", alias)(ctx, "web-publishing")
+		enabled, err := InstallEnabled(nil, "modules", alias, expand)(ctx, "web-publishing")
 		if err != nil || !enabled {
 			t.Fatalf("enabled=%v err=%v, want on", enabled, err)
 		}
@@ -132,7 +139,7 @@ func TestInstallEnabled(t *testing.T) {
 
 	t.Run("saved off stays off", func(t *testing.T) {
 		reader := &switchReader{row: []byte(`{"disabled":["web-publishing","other"]}`)}
-		enabled, err := InstallEnabled(reader, "modules", alias)(ctx, "web-publishing")
+		enabled, err := InstallEnabled(reader, "modules", alias, expand)(ctx, "web-publishing")
 		if err != nil || enabled {
 			t.Fatalf("enabled=%v err=%v, want off", enabled, err)
 		}
@@ -141,16 +148,24 @@ func TestInstallEnabled(t *testing.T) {
 		}
 	})
 
+	t.Run("closed through its parent starts off", func(t *testing.T) {
+		reader := &switchReader{row: []byte(`{"disabled":["parent"]}`)}
+		enabled, err := InstallEnabled(reader, "modules", alias, expand)(ctx, "web-publishing")
+		if err != nil || enabled {
+			t.Fatalf("enabled=%v err=%v, want off", enabled, err)
+		}
+	})
+
 	t.Run("never closed starts on", func(t *testing.T) {
 		reader := &switchReader{row: []byte(`{"disabled":["other"]}`)}
-		enabled, err := InstallEnabled(reader, "modules", alias)(ctx, "web-publishing")
+		enabled, err := InstallEnabled(reader, "modules", alias, expand)(ctx, "web-publishing")
 		if err != nil || !enabled {
 			t.Fatalf("enabled=%v err=%v, want on", enabled, err)
 		}
 	})
 
 	t.Run("missing row starts on", func(t *testing.T) {
-		enabled, err := InstallEnabled(&switchReader{}, "modules", alias)(ctx, "web-publishing")
+		enabled, err := InstallEnabled(&switchReader{}, "modules", alias, expand)(ctx, "web-publishing")
 		if err != nil || !enabled {
 			t.Fatalf("enabled=%v err=%v, want on for an unset row", enabled, err)
 		}
@@ -159,7 +174,7 @@ func TestInstallEnabled(t *testing.T) {
 	t.Run("read failure fails the decision", func(t *testing.T) {
 		want := errors.New("settings unavailable")
 		reader := &switchReader{err: want}
-		enabled, err := InstallEnabled(reader, "modules", alias)(ctx, "web-publishing")
+		enabled, err := InstallEnabled(reader, "modules", alias, expand)(ctx, "web-publishing")
 		if enabled || !errors.Is(err, want) {
 			t.Fatalf("enabled=%v err=%v, want false and the read error", enabled, err)
 		}

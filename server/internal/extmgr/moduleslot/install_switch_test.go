@@ -89,12 +89,16 @@ func TestInstallKeepsAFeatureSwitchedOff(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script program")
 	}
-	const alias, other = "alias-example", "always-on"
+	const other = "always-on"
 	for _, tc := range []struct {
-		name string
-		off  []string
-		want bool
-	}{{"switched off", []string{alias}, false}, {"never switched off", nil, true}} {
+		name, alias string
+		off         []string
+		want        bool
+	}{
+		{"switched off", "alias-example", []string{"alias-example"}, false},
+		{"switched off through its parent", "knowledge-history", []string{"knowledge-ui"}, false},
+		{"never switched off", "alias-example", nil, true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, err := os.MkdirTemp("", "alias-") // sockets need a short path
 			if err != nil {
@@ -106,11 +110,11 @@ func TestInstallKeepsAFeatureSwitchedOff(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Test programs live outside their packages.
-			if err := store.PutSetting(t.Context(), "extension_sandbox", json.RawMessage(`{"seeded":true,"on":{"alias-example":false,"always-on":false}}`)); err != nil {
+			if err := store.PutSetting(t.Context(), "extension_sandbox", json.RawMessage(fmt.Sprintf(`{"seeded":true,"on":{%q:false,%q:false}}`, tc.alias, other))); err != nil {
 				t.Fatal(err)
 			}
 			manager := extmgr.New(extmgr.Options{Dir: dir, Store: store, Config: &extmgr.Config{Listen: ":18660", Token: "test"},
-				Modules: moduleswitch.Set{}, BuiltinModuleAliases: []string{alias}, Lang: func() i18n.Lang { return i18n.En }, Logf: func(string, ...any) {}})
+				Modules: moduleswitch.Set{}, BuiltinModuleAliases: []string{tc.alias}, Lang: func() i18n.Lang { return i18n.En }, Logf: func(string, ...any) {}})
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() { done <- manager.Run(ctx) }()
@@ -156,19 +160,19 @@ func TestInstallKeepsAFeatureSwitchedOff(t *testing.T) {
 				_, err := os.Stat(filepath.Join(starts, id))
 				return err == nil
 			}
-			install(alias)
+			install(tc.alias)
 			install(other)
 			tick := time.NewTicker(20 * time.Millisecond)
 			defer tick.Stop()
-			for deadline := time.After(30 * time.Second); !started(other) || tc.want && !started(alias); {
+			for deadline := time.After(30 * time.Second); !started(other) || tc.want && !started(tc.alias); {
 				select {
 				case <-tick.C:
 				case <-deadline:
-					t.Fatalf("programs did not start: %s=%v %s=%v", other, started(other), alias, started(alias))
+					t.Fatalf("programs did not start: %s=%v %s=%v", other, started(other), tc.alias, started(tc.alias))
 				}
 			}
-			if started(alias) != tc.want {
-				t.Fatalf("%s started = %v, want %v", alias, started(alias), tc.want)
+			if started(tc.alias) != tc.want {
+				t.Fatalf("%s started = %v, want %v", tc.alias, started(tc.alias), tc.want)
 			}
 		})
 	}
