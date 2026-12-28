@@ -710,4 +710,129 @@ describe("GitStorageSection", () => {
     expect(host.querySelector('[data-testid="storage-git-idle"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="storage-git-results"]')).toBeNull();
   });
+
+  it("prevents duplicate destructive reclaim requests and keeps the first request unaborted on rapid double-click", async () => {
+    let resolveConfirm!: (res: Response) => void;
+    const confirmCalls: Array<{ body: unknown; signal?: AbortSignal | null }> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/machines/devbox/storage/git") {
+          return Promise.resolve(json(sampleReport()));
+        }
+        if (url === "/api/v1/machines/devbox/storage/reclaim" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as { dry_run?: boolean };
+          if (body.dry_run) {
+            const preview = sampleReport();
+            preview.managed_worktrees[0].preview_token = "tok-wt-1";
+            return Promise.resolve(json(preview));
+          }
+          confirmCalls.push({ body, signal: init.signal });
+          return new Promise<Response>((resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+            resolveConfirm = resolve;
+          });
+        }
+        return Promise.resolve(json({ error: "unexpected" }, 500));
+      }),
+    );
+
+    act(() => root.render(<GitStorageSection machine={onlineMachine} />));
+    click(host.querySelector('[data-testid="storage-git-scan"]'));
+    await flush();
+
+    click(host.querySelector(`[data-git-checkbox="${hexId(1)}"]`));
+    click(host.querySelector('[data-testid="storage-git-preview"]'));
+    await flush();
+
+    const confirmBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="storage-git-confirm"]')!;
+    act(() => {
+      confirmBtn.click();
+      confirmBtn.click();
+    });
+
+    expect(confirmCalls).toHaveLength(1);
+    expect(confirmCalls[0]?.signal?.aborted).toBe(false);
+
+    act(() => {
+      resolveConfirm(
+        json({
+          machine_id: "devbox",
+          items: [
+            {
+              resource_id: hexId(1),
+              resource_kind: "managed_worktree",
+              estimated_bytes: 420 * MB,
+              removed: true,
+              freed_bytes: 420 * MB,
+            },
+          ],
+        }),
+      );
+    });
+    await flush();
+
+    expect(host.querySelector('[data-testid="storage-git-result"]')).not.toBeNull();
+  });
+
+  it("prevents duplicate inventory scans and dry-run previews on rapid double-click before re-render", async () => {
+    let resolveScan!: (res: Response) => void;
+    let resolvePreview!: (res: Response) => void;
+    const scanSignals: Array<AbortSignal | null | undefined> = [];
+    const previewSignals: Array<AbortSignal | null | undefined> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/machines/devbox/storage/git") {
+          scanSignals.push(init?.signal);
+          return new Promise<Response>((resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+            resolveScan = resolve;
+          });
+        }
+        if (url === "/api/v1/machines/devbox/storage/reclaim" && init?.method === "POST") {
+          previewSignals.push(init.signal);
+          return new Promise<Response>((resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+            resolvePreview = resolve;
+          });
+        }
+        return Promise.resolve(json({ error: "unexpected" }, 500));
+      }),
+    );
+
+    act(() => root.render(<GitStorageSection machine={onlineMachine} />));
+
+    const scanBtn = host.querySelector<HTMLButtonElement>('[data-testid="storage-git-scan"]')!;
+    act(() => {
+      scanBtn.click();
+      scanBtn.click();
+    });
+    expect(scanSignals).toHaveLength(1);
+    expect(scanSignals[0]?.aborted).toBe(false);
+
+    act(() => resolveScan(json(sampleReport())));
+    await flush();
+
+    click(host.querySelector(`[data-git-checkbox="${hexId(1)}"]`));
+    await flush();
+
+    const previewBtn = host.querySelector<HTMLButtonElement>('[data-testid="storage-git-preview"]')!;
+    act(() => {
+      previewBtn.click();
+      previewBtn.click();
+    });
+    expect(previewSignals).toHaveLength(1);
+    expect(previewSignals[0]?.aborted).toBe(false);
+
+    const preview = sampleReport();
+    preview.managed_worktrees[0].preview_token = "tok-wt-1";
+    act(() => resolvePreview(json(preview)));
+    await flush();
+    expect(document.body.querySelector(`[data-git-preview-item="${hexId(1)}"]`)).not.toBeNull();
+  });
 });

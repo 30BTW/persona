@@ -205,6 +205,9 @@ export function GitStorageSection({
 
   const loadInventory = useCallback(
     async (preserveResult = false) => {
+      if (!preserveResult && (inventoryCtrlRef.current || previewCtrlRef.current || reclaimCtrlRef.current)) {
+        return;
+      }
       const mid = machineIdRef.current;
       inventoryCtrlRef.current?.abort();
       previewCtrlRef.current?.abort();
@@ -293,6 +296,7 @@ export function GitStorageSection({
   );
 
   const toggleItem = (resourceId: string) => {
+    if (reclaimCtrlRef.current) return;
     previewCtrlRef.current?.abort();
     previewCtrlRef.current = null;
     setPreviewBusy(false);
@@ -313,6 +317,7 @@ export function GitStorageSection({
   };
 
   const selectAllReclaimable = () => {
+    if (reclaimCtrlRef.current) return;
     previewCtrlRef.current?.abort();
     previewCtrlRef.current = null;
     setPreviewBusy(false);
@@ -327,6 +332,7 @@ export function GitStorageSection({
   };
 
   const clearSelection = () => {
+    if (reclaimCtrlRef.current) return;
     previewCtrlRef.current?.abort();
     previewCtrlRef.current = null;
     setPreviewBusy(false);
@@ -336,7 +342,7 @@ export function GitStorageSection({
   };
 
   const handleMirrorActionChange = (nextAction: GitMirrorReclaimAction) => {
-    if (nextAction === mirrorAction || reclaimBusy) return;
+    if (nextAction === mirrorAction || reclaimBusy || reclaimCtrlRef.current) return;
     setMirrorAction(nextAction);
     setPreviewConflict(false);
     setDialogError(null);
@@ -354,14 +360,14 @@ export function GitStorageSection({
   };
 
   const openPreviewDialog = () => {
-    if (selectedReclaimable.length === 0 || previewBusy || reclaimBusy) return;
+    if (selectedReclaimable.length === 0 || previewBusy || reclaimBusy || previewCtrlRef.current || reclaimCtrlRef.current) return;
     const selection = new Set(selectedReclaimable.map((item) => item.resource_id));
     dialogSelectionRef.current = selection;
     void runDryRunPreview(mirrorAction, selection, true);
   };
 
   const refreshConflictedPreview = () => {
-    if (!dialogOpen || previewBusy || reclaimBusy) return;
+    if (!dialogOpen || previewBusy || reclaimBusy || previewCtrlRef.current || reclaimCtrlRef.current) return;
     const selection =
       dialogSelectionRef.current.size > 0
         ? new Set(dialogSelectionRef.current)
@@ -375,6 +381,8 @@ export function GitStorageSection({
       previewConflict ||
       previewBusy ||
       reclaimBusy ||
+      previewCtrlRef.current ||
+      reclaimCtrlRef.current ||
       frozenPreview.readyItems.length === 0
     ) {
       return;
@@ -395,7 +403,6 @@ export function GitStorageSection({
       labels[item.resource_id] = { title: formatResourceTitle(item), path: item.path };
     }
 
-    reclaimCtrlRef.current?.abort();
     const ctrl = new AbortController();
     reclaimCtrlRef.current = ctrl;
     setReclaimBusy(true);
