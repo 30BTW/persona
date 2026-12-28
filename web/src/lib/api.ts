@@ -3,7 +3,7 @@ import { type SignOutDiagnostics, type SignOutReason, storedCredentials, storeCr
 
 import { MANAGER_HEADER, defaultManager, managerHeaderFor, shownManager } from "./manager-choice";
 import { BASE } from "./base";
-import { afterFirstMessages, isMainFirstScreenPending } from "./first-screen-gate";
+import { afterStartupSidebar, isMainFirstScreenPending } from "./first-screen-gate";
 import { clearEdgeAuthReloadLock, EDGE_AUTH_ERROR_CODE, edgeAuthStatus, hubAuthRejected, hubRequestId, intercepted, reloadForSignIn, responseContentType } from "./edge-auth";
 import { noteSignInRecovered } from "./sign-in-preservation";
 import { requestCrumb } from "./error-hook";
@@ -425,7 +425,7 @@ function queueBackgroundRead<T>(signal: AbortSignal | null | undefined, run: () 
     signal?.addEventListener("abort", onAbort, { once: true });
     // Priority cannot take a connection back from an in-flight discovery
     // read. Let the first task windows and transcript catch-up dispatch first.
-    if (discovery) void afterFirstMessages().then(() => setTimeout(enqueue, 0));
+    if (discovery) void afterStartupSidebar().then(() => setTimeout(enqueue, 0));
     else enqueue();
   });
 }
