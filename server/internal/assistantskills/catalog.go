@@ -95,24 +95,45 @@ func ModelCatalog(root, workspace string) ([]Entry, error) {
 	if real, err := filepath.EvalSymlinks(workspace); err == nil {
 		workspace = real
 	}
+	if abs, err := filepath.Abs(workspace); err == nil {
+		workspace = abs
+	}
 	var out []Entry
 	for _, dir := range dirs {
-		real, err := filepath.EvalSymlinks(filepath.Join(root, dir.Name()))
+		if strings.HasPrefix(dir.Name(), ".") {
+			continue
+		}
+		entryDir := filepath.Join(root, dir.Name())
+		realDir, err := filepath.EvalSymlinks(entryDir)
 		if err != nil {
 			continue
 		}
-		if rel, err := filepath.Rel(workspace, real); err != nil || !filepath.IsLocal(rel) {
+		if abs, err := filepath.Abs(realDir); err == nil {
+			realDir = abs
+		}
+		if rel, err := filepath.Rel(workspace, realDir); err != nil || !filepath.IsLocal(rel) {
 			continue
 		}
-		header := headerOf(filepath.Join(root, dir.Name(), "SKILL.md"))
-		if header == "" || strings.HasPrefix(dir.Name(), ".") || HeaderValue(header, "disable-model-invocation") == "true" {
+		skillFile := filepath.Join(entryDir, "SKILL.md")
+		realFile, err := filepath.EvalSymlinks(skillFile)
+		if err != nil {
+			continue
+		}
+		if abs, err := filepath.Abs(realFile); err == nil {
+			realFile = abs
+		}
+		if rel, err := filepath.Rel(workspace, realFile); err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		header := headerOf(realFile)
+		if header == "" || HeaderValue(header, "disable-model-invocation") == "true" {
 			continue
 		}
 		name := HeaderValue(header, "name")
 		if name == "" {
 			name = dir.Name()
 		}
-		out = append(out, Entry{Name: name, Description: description(header), Directory: filepath.Join(root, dir.Name())})
+		out = append(out, Entry{Name: name, Description: description(header), Directory: entryDir})
 	}
 	return out, nil
 }
