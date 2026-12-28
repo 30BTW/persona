@@ -1817,3 +1817,98 @@ func TestSetSavedNotFoundMapsToPlainPageToast(t *testing.T) {
 		t.Fatalf("write error toast %q", got)
 	}
 }
+
+func TestOverlongQueryTruncatesToPurePrefix(t *testing.T) {
+	// A pure-prefix cut: no ellipsis is ever added, and a cut that exposes a trailing space trims it.
+	if got := truncateRunes("ab cd", 3); got != "ab" {
+		t.Fatalf("truncateRunes(ab cd, 3) = %q, want ab", got)
+	}
+	if got := truncateRunes("中文测试", 2); got != "中文" {
+		t.Fatalf("truncateRunes(中文测试, 2) = %q, want 中文", got)
+	}
+	if got := truncateRunes("ab", 5); got != "ab" {
+		t.Fatalf("truncateRunes(ab, 5) = %q, want ab", got)
+	}
+	if got := truncateRunes("abc", 0); got != "" {
+		t.Fatalf("truncateRunes(abc, 0) = %q, want empty", got)
+	}
+
+	// 120 runes mixing Chinese, ASCII, and 4-byte UTF-8; the overlong query starts with exactly this prefix.
+	prefix := strings.Repeat("中", 40) + strings.Repeat("aB", 20) + "Go并发🚀" + strings.Repeat("字", 35)
+	if got := utf8.RuneCountInString(prefix); got != searchQueryMost {
+		t.Fatalf("prefix has %d runes, want %d", got, searchQueryMost)
+	}
+	over := prefix + strings.Repeat("后", 10) + "TAIL"
+	if utf8.RuneCountInString(over) <= searchQueryMost {
+		t.Fatalf("overlong query has only %d runes", utf8.RuneCountInString(over))
+	}
+
+	got := sanitizeQuery(over)
+	if got != prefix || strings.ContainsRune(got, '…') || utf8.RuneCountInString(got) != searchQueryMost {
+		t.Fatalf("sanitizeQuery(over) = %q (len %d), want the 120-rune prefix without an ellipsis", got, utf8.RuneCountInString(got))
+	}
+
+	a, _, _ := testApp(t, nil, config{}, "")
+	st := a.feeds()
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	f, _, err := st.add("/example/prefix", "Prefix", "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.update(f.ID, nil, &parsedFeed{Entries: []parsedEntry{{
+		Key: "long-prefix", Title: prefix, Summary: "长前缀文章", Content: "正文", Published: now,
+	}}}, nil, now)
+	g, _ := st.get(f.ID)
+	entryID := g.Entries[0].ID
+
+	// The rsshub_entries tool truncates the overlong query to the prefix and still finds the article.
+	seq := 0
+	p := func(name string, args any) map[string]any {
+		seq++
+		return map[string]any{"contribution": connectorID, "name": name, "args": args, "request_id": fmt.Sprintf("req-prefix-%d", seq)}
+	}
+	res, err := call(t, a, "tools.call", p(toolEntries, map[string]any{"query": over, "limit": 5}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := res["text"].(string)
+	if !strings.Contains(text, "：1 条") || !strings.Contains(text, entryID) || !strings.Contains(text, prefix) {
+		t.Fatalf("rsshub_entries did not match the prefix article: %s", text)
+	}
+
+	// A restored page state with the overlong query is truncated to the same prefix and lists the article.
+	state := ext.EncodeState(pageState{Query: over})
+	v, err := a.render(context.Background(), uiRequest(4, "", state, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := checkView(t, v)
+	if !strings.Contains(raw, prefix) || !strings.Contains(raw, "找到 1 篇") {
+		t.Fatalf("restored overlong query page: %s", raw)
+	}
+	if st := readState(uiRequest(4, "", state, nil)); st.Query != prefix || strings.ContainsRune(st.Query, '…') {
+		t.Fatalf("restored state query = %q", st.Query)
+	}
+	foundField := false
+	for _, sec := range v.Sections {
+		for _, c := range sec.Items {
+			if c.Type == wire.ComponentField && c.Name == "q" {
+				foundField = true
+				if c.Value != prefix || strings.ContainsRune(c.Value, '…') {
+					t.Fatalf("restored search field = %q, want the exact prefix", c.Value)
+				}
+			}
+			if c.Type == wire.ComponentRow && c.Title == prefix && strings.ContainsRune(c.Title, '…') {
+				t.Fatalf("restored row title carries an ellipsis: %q", c.Title)
+			}
+		}
+	}
+	if !foundField {
+		t.Fatal("restored page has no search field")
+	}
+
+	// The page form still refuses an overlong word the user typed, with the same message as before.
+	if _, err := cleanQuery(over); err == nil || !strings.Contains(err.Error(), strconv.Itoa(searchQueryMost)) {
+		t.Fatalf("cleanQuery(over) error = %v, want the 120-character refusal", err)
+	}
+}

@@ -71,10 +71,24 @@ func cleanQuery(raw string) (string, error) {
 	return s, nil
 }
 
+// truncateRunes cuts s to at most max runes without adding an ellipsis, then trims any trailing space the cut
+// exposed, so a truncated search word stays a pure prefix of what was typed.
+func truncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) > max {
+		r = r[:max]
+	}
+	return strings.TrimSpace(string(r))
+}
+
 // sanitizeQuery is cleanQuery for a state or tool argument: whatever cannot be searched is dropped or cut to the
-// limit, never refused.
+// limit, never refused. The cut is a pure prefix (no ellipsis), so a long query still matches an article whose
+// text starts with those first searchQueryMost runes.
 func sanitizeQuery(raw string) string {
-	return clip(oneLine(stripSearchControls(raw)), searchQueryMost)
+	return truncateRunes(oneLine(stripSearchControls(raw)), searchQueryMost)
 }
 
 // problem is a failure in words: what happened and what to do about it, with the raw message for whoever asks.
