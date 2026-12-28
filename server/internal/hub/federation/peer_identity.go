@@ -1,9 +1,11 @@
 package federation
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -181,6 +183,16 @@ func (w *peerVerdictWriter) Flush() {
 	_ = http.NewResponseController(w.ResponseWriter).Flush()
 }
 
+func (w *peerVerdictWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	wasSent := w.sent
+	w.stamp(true)
+	conn, brw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err != nil {
+		w.sent = wasSent
+	}
+	return conn, brw, err
+}
+
 func (w *peerVerdictWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // identityMemory holds the devices the primary verified, by the hash of their credential, and which devices and
@@ -220,15 +232,17 @@ func (h *peer) RememberIdentity(token string, id PeerIdentity) {
 	if m.isRevoked(id.ID) || m.isRevoked(hash) {
 		return
 	}
-	if len(m.known) >= knownIdentityLimit {
-		oldestKey := ""
-		var oldest time.Time
+	if _, exists := m.known[hash]; !exists && len(m.known) >= knownIdentityLimit {
+		evictKey := ""
+		var evictStale bool
+		var evictAt time.Time
 		for k, v := range m.known {
-			if oldestKey == "" || v.at.Before(oldest) {
-				oldestKey, oldest = k, v.at
+			stale := v.center != g.Center || v.term != g.Term
+			if evictKey == "" || (stale && !evictStale) || (stale == evictStale && v.at.Before(evictAt)) {
+				evictKey, evictStale, evictAt = k, stale, v.at
 			}
 		}
-		delete(m.known, oldestKey)
+		delete(m.known, evictKey)
 	}
 	meshPut(&m.known, hash, knownIdentity{center: g.Center, term: g.Term, id: id, at: time.Now()})
 }
