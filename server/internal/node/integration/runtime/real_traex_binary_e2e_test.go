@@ -1,15 +1,15 @@
-package runtimerelay
+package runtime
 
-// W7-3b-3 real-stack parity E2E. Unlike bridge_e2e_test.go (which drives a
+// W7-3b-3 real-stack parity E2E. Unlike bridge_direct_e2e_test.go (which drives a
 // fake runtime peer in-process), this test compiles the REAL
 // integrations/traex/cmd/persona-ext-traex binary and the REAL fake
 // traex app-server helper (the traex test binary re-executed with
-// TRAEX_FAKE_APP_SERVER=1), then connects them through the REAL 0600
-// runtimerelay socket and a REAL remotedriver.Bridge + agentexec.Registry.
+// TRAEX_FAKE_APP_SERVER=1), then connects them directly to a runtime.sock
+// listener with a REAL remotedriver.Bridge + agentexec.Registry.
 //
 // The seven phases mirror integrations/traex/e2e_seven_phases_test.go but cross
-// the actual server relay/bridge boundary as separate operating-system
-// processes: identity resolution from a signed ticket, descriptor hot update,
+// the actual node bridge boundary as separate operating-system processes over
+// the direct runtime socket: runtime identity, descriptor hot update,
 // on-disk history/paging, streaming, node-mediated approvals, resume/model/
 // interrupt/concurrency, owner-fenced restart handoff and clean reclamation.
 //
@@ -64,8 +64,8 @@ func rtxRepoRoot(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("cannot locate the package directory: %v", err)
 	}
-	// server/internal/node/runtimerelay -> the repository root is four up.
-	return filepath.Clean(filepath.Join(dir, "..", "..", "..", ".."))
+	// server/internal/node/integration/runtime -> the repository root is five up.
+	return filepath.Clean(filepath.Join(dir, "..", "..", "..", "..", ".."))
 }
 
 // rtxGoEnv returns a sanitized child environment for module builds: the
@@ -184,17 +184,13 @@ type rtxHarness struct {
 	t   *testing.T
 	bin *rtxBinaries
 
-	root      string
-	home      string
-	relaySock string
-	nodeSock  string
+	root     string
+	home     string
+	nodeSock string
 
-	auth   *Authority
 	reg    *agentexec.Registry
 	bridge *remotedriver.Bridge
 	ln     net.Listener
-	relay  *Relay
-	ticket string
 
 	serial rtxSerial
 
@@ -224,12 +220,11 @@ func (a *rtxSerial) add(n int64) int64 {
 }
 
 type rtxHello struct {
-	Runtime     string                      `json:"runtime"`
-	Agent       string                      `json:"agent,omitempty"`
-	Name        string                      `json:"name,omitempty"`
-	RelayTicket string                      `json:"relay_ticket,omitempty"`
-	Caps        e2eHelloCaps                `json:"caps"`
-	Driver      *proto.DriverDescriptorWire `json:"driver,omitempty"`
+	Runtime string                      `json:"runtime"`
+	Agent   string                      `json:"agent,omitempty"`
+	Name    string                      `json:"name,omitempty"`
+	Caps    e2eHelloCaps                `json:"caps"`
+	Driver  *proto.DriverDescriptorWire `json:"driver,omitempty"`
 }
 
 type rtxInteractionCreateParams struct {
@@ -269,11 +264,9 @@ func newRTxHarness(t *testing.T, b *rtxBinaries) *rtxHarness {
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Keep both socket paths far below the 108-byte Unix limit.
+	// Keep the socket path far below the 108-byte Unix limit.
 	nodeSock := filepath.Join(root, "n.sock")
-	relaySock := filepath.Join(root, "r.sock")
 	_ = os.Remove(nodeSock)
-	_ = os.Remove(relaySock)
 
 	ln, err := net.Listen("unix", nodeSock)
 	if err != nil {
@@ -286,8 +279,6 @@ func newRTxHarness(t *testing.T, b *rtxBinaries) *rtxHarness {
 		root:          root,
 		home:          home,
 		nodeSock:      nodeSock,
-		relaySock:     relaySock,
-		auth:          NewAuthority(),
 		reg:           &agentexec.Registry{},
 		ln:            ln,
 		attachCh:      make(chan *rtxAttachment, 32),
@@ -297,23 +288,7 @@ func newRTxHarness(t *testing.T, b *rtxBinaries) *rtxHarness {
 
 	h.wg.Add(1)
 	go h.acceptLoop()
-
-	relay, ticket, err := Start(Config{
-		extID: "ext.rtx73", installID: "inst-rtx73", revision: 1,
-		socketPath: relaySock, target: h.dialNode, auth: h.auth,
-	})
-	if err != nil {
-		_ = ln.Close()
-		t.Fatalf("start relay: %v", err)
-	}
-	h.relay = relay
-	h.ticket = ticket
 	return h
-}
-
-func (h *rtxHarness) dialNode(context.Context) (net.Conn, error) {
-	var d net.Dialer
-	return d.Dial("unix", h.nodeSock)
 }
 
 func (h *rtxHarness) acceptLoop() {
@@ -376,17 +351,9 @@ func (h *rtxHarness) handleHello(peer *rpc.Peer, params json.RawMessage) (any, e
 	if err := json.Unmarshal(params, &hello); err != nil {
 		return nil, err
 	}
-	claims, err := h.auth.Verify(hello.RelayTicket)
-	if err != nil {
-		return nil, err
-	}
-	id, err := ResolveIdentity(claims.ExtID(), hello.Runtime, claims, true, true)
-	if err != nil {
-		return nil, err
-	}
 	serial := int(h.serial.add(1))
 	reg, err := h.bridge.AttachNode(remotedriver.NewNodeHello(
-		peer, id.RuntimeID(), hello.Agent, hello.Name,
+		peer, hello.Runtime, hello.Agent, hello.Name,
 		hello.Caps.Start, hello.Caps.Send, hello.Caps.Interrupt,
 		hello.Caps.Close, hello.Caps.DriverSPI, hello.Driver, serial,
 	))
@@ -437,7 +404,6 @@ func (h *rtxHarness) recordEvent(peer *rpc.Peer, name string, params json.RawMes
 
 // close tears the node side down after every plugin process has exited.
 func (h *rtxHarness) close() {
-	_ = h.relay.Close()
 	_ = h.ln.Close()
 	h.mu.Lock()
 	conns := append([]net.Conn(nil), h.nodeConns...)
@@ -587,13 +553,13 @@ func (h *rtxHarness) startPlugin(t *testing.T, name, binPath string) *rtxProc {
 	}
 
 	args := []string{
-		"--socket", h.relaySock,
+		"--socket", h.nodeSock,
 		"--home", h.home,
 		"--bin", binPath,
 		"--poll-interval", "40ms",
 	}
 	cmd := exec.Command(h.bin.plugin, args...)
-	cmd.Env = rtxPluginEnv(h.ticket, h.home, h.relaySock, auditPath)
+	cmd.Env = rtxPluginEnv(h.home, h.nodeSock, auditPath)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	rtxSetNewProcessGroup(cmd)
@@ -618,7 +584,7 @@ func (h *rtxHarness) startPlugin(t *testing.T, name, binPath string) *rtxProc {
 	return p
 }
 
-func rtxPluginEnv(ticket, home, socket, audit string) []string {
+func rtxPluginEnv(home, socket, audit string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		key := kv
@@ -634,7 +600,6 @@ func rtxPluginEnv(ticket, home, socket, audit string) []string {
 	}
 	env = append(env,
 		"PERSONA_RUNTIME_SOCKET="+socket,
-		"PERSONA_RUNTIME_TICKET="+ticket,
 		"TRAEX_HOME="+home,
 		"TRAEX_FAKE_APP_SERVER=1",
 		"TRAEX_FAKE_AUDIT="+audit,
@@ -1007,14 +972,10 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 		if attA.hello.Runtime != "traex" || attA.hello.Agent != "traex" {
 			t.Fatalf("hello identity = %q/%q, want traex/traex", attA.hello.Runtime, attA.hello.Agent)
 		}
-		if attA.hello.RelayTicket == "" {
-			t.Fatal("real plugin hello did not carry relay_ticket")
-		}
 		if !attA.hello.Caps.DriverSPI {
 			t.Fatal("hello caps.driver_spi must be true")
 		}
-		// The signed ticket must resolve to the canonical reserved family,
-		// never the ticket-less ext.<id>.traex namespace.
+		// A direct runtime claims its declared canonical family.
 		if got := attA.reg.Key().Family; string(got) != "traex" {
 			t.Fatalf("registry family = %q, want canonical traex", got)
 		}
@@ -1548,12 +1509,9 @@ func TestRealTraexBinarySevenPhaseE2E(t *testing.T) {
 			t.Fatalf("orphan plugin/helper processes still alive: %v", orphans)
 		}
 
-		// Close the relay/node side and prove no descriptor/fd remains on our
+		// Close the node side and prove no descriptor/fd remains on our
 		// isolated runtime directory.
 		h.close()
-		if _, err := os.Stat(h.relaySock); !os.IsNotExist(err) {
-			t.Fatalf("relay socket still present after Close: err=%v", err)
-		}
 		if leaks := rtxOpenFDsUnder(h.root); len(leaks) != 0 {
 			t.Fatalf("open fds referencing runtime dir after shutdown: %v", leaks)
 		}

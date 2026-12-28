@@ -1,6 +1,6 @@
 //go:build !linux && !darwin
 
-package runtimerelay
+package runtime
 
 import (
 	"os"

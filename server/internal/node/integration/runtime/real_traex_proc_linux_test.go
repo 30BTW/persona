@@ -1,6 +1,6 @@
 //go:build linux
 
-package runtimerelay
+package runtime
 
 import (
 	"os"

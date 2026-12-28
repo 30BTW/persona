@@ -1,6 +1,6 @@
 //go:build darwin
 
-package runtimerelay
+package runtime
 
 import (
 	"os"

@@ -1070,7 +1070,6 @@ go server/internal/node/resident core
 go server/internal/node/resumesignintest core
 go server/internal/node/rewindtest core
 go server/internal/node/runtimeextras core
-go server/internal/node/runtimerelay core
 go server/internal/node/screenport core
 go server/internal/node/secgate core
 go server/internal/node/secgate/cmdrules core

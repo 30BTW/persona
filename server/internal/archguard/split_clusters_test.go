@@ -41,12 +41,6 @@ var movedClusters = []struct {
 	// folded the flat node/bridgehub micro-package into the agentexec domain as node/agentexec/bridgehub; the cluster
 	// stays out of the node root and the guard now pins its coarse-domain home.
 	{"node", "node/agentexec/bridgehub", nil, nil},
-	// The secure per-plugin runtime relay socket, short-lived tickets and namespace/pool (W7-2b #34718, review fixes
-	// #34738), with the flat remote-driver wire in node/agentexec/remotedriver. The root keeps the wiring: plugins.go holds
-	// the runtimeRelay field, plugins_run.go leases and starts a plugin relay, and runtimehost.go resolves the hello.
-	// The auto export check covers the whole API; Relay is in autoScanNameSkip because node root still declares the
-	// unrelated byte-pipe helper func Relay in attach.go (the subpackage Relay type is reached by selector).
-	{"node", "node/runtimerelay", nil, nil},
 	// The resident kernel and the session authority/owner routing (#34753): Resident, Router, Sessions, Owner and the
 	// private record writer/RecordStore. W6-5 removed the transitional Handle/Table skeletons and the
 	// processHotUpgrade container; the root keeps the wiring, which match no prefix and declare none of these
@@ -1729,7 +1723,6 @@ var componentNames = []string{"New", "Options"}
 // need a comment on the row explaining why the root symbol stays.
 var autoScanNameSkip = map[string]map[string]bool{
 	"node/agentexec/cursor": {"Launch": true},                                                             // cursor export.go Launch is the ACP launch constructor alias; root managed.go Launch is the managed launch entry
-	"node/runtimerelay":     {"Relay": true},                                                              // subpkg Relay is the relay connection type; root attach.go Relay is the byte-copy pipe helper
 	"node/localext":         {"Probe": true, "MemoryFile": true},                                          // localext.Probe is the catalog probe func (absorbed mcpcatalog); root launcherprobe.go Probe is the launcher probe struct. localext.MemoryFile is the card engine's alias to its unexported shape; root memory.go keeps the manager-facing JSON wire record MemoryFile (frozen node record baseline) and converts at the seam.
 	"node/sessionexec":      {"Admission": true},                                                          // subpkg Admission is the route admission; root node_methods.go Admission is the root request descriptor
 	"hub/updateprogram":     {"AdmitDirectSwitch": true},                                                  // package AdmitDirectSwitch is the home-rooted rule; root AdmitDirectSwitch is the public hubcli entry delegating to it

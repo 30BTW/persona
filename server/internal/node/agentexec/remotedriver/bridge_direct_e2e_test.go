@@ -1,4 +1,4 @@
-package runtimerelay
+package remotedriver_test
 
 import (
 	"context"
@@ -18,11 +18,21 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// The W7-2c end-to-end harness runs the real 0600 runtimerelay socket between
-// a fake runtime (an rpc.Peer answering session.send) and a fake node target
-// (an rpc.Peer that bridges the hello into a real agentexec.Registry via
-// remotedriver.Bridge). Everything crosses the relay byte pipe; nothing is
-// mocked at the registry or transport boundary.
+// The end-to-end harness runs a real Unix socket between a fake runtime (an
+// rpc.Peer answering session.send) and a fake node target (an rpc.Peer that
+// bridges the hello into a real agentexec.Registry via remotedriver.Bridge).
+// The runtime connects directly, as DSH/Kiro/OpenCode do; nothing is mocked
+// at the registry or transport boundary.
+
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "rtbridge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
 
 type e2eHelloCaps struct {
 	Start     bool `json:"start,omitempty"`
@@ -33,12 +43,11 @@ type e2eHelloCaps struct {
 }
 
 type e2eHello struct {
-	Runtime     string                      `json:"runtime"`
-	Agent       string                      `json:"agent,omitempty"`
-	Name        string                      `json:"name,omitempty"`
-	RelayTicket string                      `json:"relay_ticket,omitempty"`
-	Caps        e2eHelloCaps                `json:"caps"`
-	Driver      *proto.DriverDescriptorWire `json:"driver,omitempty"`
+	Runtime string                      `json:"runtime"`
+	Agent   string                      `json:"agent,omitempty"`
+	Name    string                      `json:"name,omitempty"`
+	Caps    e2eHelloCaps                `json:"caps"`
+	Driver  *proto.DriverDescriptorWire `json:"driver,omitempty"`
 }
 
 type e2eAttachment struct {
@@ -50,7 +59,7 @@ type e2eAttachment struct {
 type e2eNode struct {
 	t      *testing.T
 	ln     net.Listener
-	auth   *Authority
+	sock   string
 	bridge *remotedriver.Bridge
 	reg    *agentexec.Registry
 
@@ -70,12 +79,12 @@ type e2eNode struct {
 	closeOnce sync.Once
 }
 
-func startE2ENode(t *testing.T, auth *Authority, reg *agentexec.Registry, gate func(*rpc.Peer)) *e2eNode {
+func startE2ENode(t *testing.T, reg *agentexec.Registry, gate func(*rpc.Peer)) *e2eNode {
 	t.Helper()
-	return startE2ENodeWithFeatures(t, auth, reg, gate, nil)
+	return startE2ENodeWithFeatures(t, reg, gate, nil)
 }
 
-func startE2ENodeWithFeatures(t *testing.T, auth *Authority, reg *agentexec.Registry, gate func(*rpc.Peer), features []string) *e2eNode {
+func startE2ENodeWithFeatures(t *testing.T, reg *agentexec.Registry, gate func(*rpc.Peer), features []string) *e2eNode {
 	t.Helper()
 	dir := shortDir(t)
 	path := filepath.Join(dir, "node.sock")
@@ -85,7 +94,7 @@ func startE2ENodeWithFeatures(t *testing.T, auth *Authority, reg *agentexec.Regi
 		t.Fatalf("node listen: %v", err)
 	}
 	n := &e2eNode{
-		t: t, ln: ln, auth: auth, reg: reg,
+		t: t, ln: ln, sock: path, reg: reg,
 		bridge:        remotedriver.NewBridge(reg),
 		fixedFeatures: features,
 		attachCh:      make(chan *e2eAttachment, 8),
@@ -109,14 +118,6 @@ func (n *e2eNode) helloFeatures() []string {
 	return n.bridge.DriverSPIFeatures()
 }
 
-func (n *e2eNode) dial() func(context.Context) (net.Conn, error) {
-	path := n.ln.Addr().String()
-	return func(ctx context.Context) (net.Conn, error) {
-		var d net.Dialer
-		return d.DialContext(ctx, "unix", path)
-	}
-}
-
 func (n *e2eNode) acceptLoop() {
 	for {
 		c, err := n.ln.Accept()
@@ -138,19 +139,11 @@ func (n *e2eNode) serve(c net.Conn) {
 		if err := json.Unmarshal(params, &h); err != nil {
 			return nil, err
 		}
-		claims, err := n.auth.Verify(h.RelayTicket)
-		if err != nil {
-			return nil, err
-		}
-		id, err := ResolveIdentity(claims.ExtID(), h.Runtime, claims, true, true)
-		if err != nil {
-			return nil, err
-		}
 		reg, err := n.bridge.AttachNode(remotedriver.NewNodeHello(
-			peer, id.RuntimeID(), h.Agent, h.Name,
+			peer, h.Runtime, h.Agent, h.Name,
 			h.Caps.Start, h.Caps.Send, h.Caps.Interrupt,
 			h.Caps.Close, h.Caps.DriverSPI, h.Driver, 0,
-		).WithExtID(id.ExtID()))
+		))
 		if err != nil {
 			return nil, err
 		}
@@ -159,7 +152,7 @@ func (n *e2eNode) serve(c net.Conn) {
 		case n.attachCh <- att:
 		default:
 		}
-		return map[string]any{"ok": true, "runtime": id.RuntimeID(), "features": n.helloFeatures()}, nil
+		return map[string]any{"ok": true, "runtime": h.Runtime, "features": n.helloFeatures()}, nil
 	}
 	peer.OnEvent = func(event string, params json.RawMessage) {
 		if event != "driver.descriptor.changed" {
@@ -239,11 +232,11 @@ type e2eRuntime struct {
 	features []string
 }
 
-func startE2ERuntime(t *testing.T, sock, ticket, runtimeID string) *e2eRuntime {
+func startE2ERuntime(t *testing.T, sock, runtimeID string) *e2eRuntime {
 	t.Helper()
 	c, err := net.DialTimeout("unix", sock, 5*time.Second)
 	if err != nil {
-		t.Fatalf("dial relay: %v", err)
+		t.Fatalf("dial runtime socket: %v", err)
 	}
 	rt := &e2eRuntime{conn: c}
 	rt.peer = rpc.New("runtime", c)
@@ -265,19 +258,18 @@ func startE2ERuntime(t *testing.T, sock, ticket, runtimeID string) *e2eRuntime {
 	go func() { _ = rt.peer.Serve(ctx, c) }()
 
 	hello := e2eHello{
-		Runtime: runtimeID, Agent: "e2e-agent", Name: "E2E Relay Runtime",
-		RelayTicket: ticket,
-		Caps:        e2eHelloCaps{Start: true, Send: true, Interrupt: true, Close: true, DriverSPI: true},
+		Runtime: runtimeID, Agent: "e2e-agent", Name: "E2E Direct Runtime",
+		Caps: e2eHelloCaps{Start: true, Send: true, Interrupt: true, Close: true, DriverSPI: true},
 		Driver: &proto.DriverDescriptorWire{
 			Version:     1,
-			DisplayName: "E2E Relay Driver",
+			DisplayName: "E2E Direct Driver",
 		},
 	}
 	var reply e2eHelloReply
 	callCtx, callCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer callCancel()
 	if err := rt.peer.Call(callCtx, "runtime.hello", hello, &reply); err != nil {
-		t.Fatalf("runtime.hello through relay: %v", err)
+		t.Fatalf("runtime.hello over the direct socket: %v", err)
 	}
 	if !reply.OK {
 		t.Fatalf("hello reply not ok: %#v", reply)
@@ -297,7 +289,7 @@ type e2eDescriptorEvent struct {
 }
 
 // notifyDescriptor pushes a driver.descriptor.changed notification through the
-// real relay pipe.
+// real socket pipe.
 func (rt *e2eRuntime) notifyDescriptor(t *testing.T, desc *proto.DriverDescriptorWire) {
 	t.Helper()
 	if err := rt.peer.Notify("driver.descriptor.changed", e2eDescriptorEvent{Descriptor: desc}); err != nil {
@@ -346,7 +338,7 @@ func waitDescriptorKeys(t *testing.T, reg *agentexec.Registry, want int) []agent
 
 // waitFor polls ready on a short timer until it reports true or the deadline
 // expires. It uses timer selects rather than fixed time.Sleep calls so the
-// file adds no fixed-sleep ratchet count; the real relay/socket I/O still
+// file adds no fixed-sleep ratchet count; the real socket I/O still
 // advances wall-clock time normally.
 func waitFor(t *testing.T, what string, ready func() bool) {
 	t.Helper()
@@ -364,34 +356,15 @@ func waitFor(t *testing.T, what string, ready func() bool) {
 	}
 }
 
-func newE2ERelay(t *testing.T, node *e2eNode) (*Relay, string, string) {
-	t.Helper()
-	dir := shortDir(t)
-	sock := filepath.Join(dir, "run", "runtime.sock")
-	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	relay, ticket, err := Start(Config{
-		extID: "ext.e2e", installID: "inst-e2e", revision: 7,
-		socketPath: sock, target: node.dial(), auth: node.auth,
-	})
-	if err != nil {
-		t.Fatalf("Start relay: %v", err)
-	}
-	t.Cleanup(func() { _ = relay.Close() })
-	return relay, ticket, sock
-}
-
-// Full lifecycle over the real 0600 relay: hello makes the driver visible, a
-// Send traverses the relay to the fake runtime, disconnect revokes the slots
+// Full lifecycle over a direct socket: hello makes the driver visible, a
+// Send reaches the fake runtime, disconnect revokes the slots
 // and later calls fail typed runtime_away, and a reconnect repopulates.
-func TestRelayDriverBridgeLifecycleE2E(t *testing.T) {
-	auth := NewAuthority()
+func TestDirectDriverBridgeLifecycleE2E(t *testing.T) {
 	reg := &agentexec.Registry{}
-	node := startE2ENode(t, auth, reg, nil)
-	_, ticket, sock := newE2ERelay(t, node)
+	node := startE2ENode(t, reg, nil)
+	sock := node.sock
 
-	rt1 := startE2ERuntime(t, sock, ticket, "e2eagent")
+	rt1 := startE2ERuntime(t, sock, "e2eagent")
 	att1 := node.waitAttach(t)
 	key := att1.key
 
@@ -400,7 +373,7 @@ func TestRelayDriverBridgeLifecycleE2E(t *testing.T) {
 		t.Fatalf("key = %v, want attachment key %v", keys[0], key)
 	}
 	desc, ok := reg.Descriptors.Lookup(key)
-	if !ok || desc.Presentation.DisplayName != "E2E Relay Driver" {
+	if !ok || desc.Presentation.DisplayName != "E2E Direct Driver" {
 		t.Fatalf("descriptor not visible with display name: ok=%v desc=%+v", ok, desc.Presentation)
 	}
 	sender, ok := reg.Senders.Lookup(key)
@@ -431,8 +404,8 @@ func TestRelayDriverBridgeLifecycleE2E(t *testing.T) {
 		t.Fatalf("post-disconnect Send err = %v, want the closed connection's, not sent", err)
 	}
 
-	// Reconnect on the same relay endpoint repopulates the registry.
-	rt2 := startE2ERuntime(t, sock, ticket, "e2eagent")
+	// Reconnect on the same socket endpoint repopulates the registry.
+	rt2 := startE2ERuntime(t, sock, "e2eagent")
 	att2 := node.waitAttach(t)
 	keys = waitDescriptorKeys(t, reg, 1)
 	if keys[0] != att2.key {
@@ -454,8 +427,7 @@ func TestRelayDriverBridgeLifecycleE2E(t *testing.T) {
 // A delayed leave from the old connection runs after a reconnect has occupied
 // the same key with a newer generation. The stale revoke must be a no-op and
 // the new registration keeps serving.
-func TestRelayDriverBridgeStaleLateLeaveE2E(t *testing.T) {
-	auth := NewAuthority()
+func TestDirectDriverBridgeStaleLateLeaveE2E(t *testing.T) {
 	reg := &agentexec.Registry{}
 	releaseOld := make(chan struct{})
 	gateEntered := make(chan struct{}, 1)
@@ -466,10 +438,10 @@ func TestRelayDriverBridgeStaleLateLeaveE2E(t *testing.T) {
 		}
 		<-releaseOld
 	}
-	node := startE2ENode(t, auth, reg, gate)
-	_, ticket, sock := newE2ERelay(t, node)
+	node := startE2ENode(t, reg, gate)
+	sock := node.sock
 
-	rt1 := startE2ERuntime(t, sock, ticket, "e2estale")
+	rt1 := startE2ERuntime(t, sock, "e2estale")
 	att1 := node.waitAttach(t)
 	key := att1.key
 	waitDescriptorKeys(t, reg, 1)
@@ -488,7 +460,7 @@ func TestRelayDriverBridgeStaleLateLeaveE2E(t *testing.T) {
 	}
 
 	// Reconnect before the old leave is processed: newer generation wins.
-	rt2 := startE2ERuntime(t, sock, ticket, "e2estale")
+	rt2 := startE2ERuntime(t, sock, "e2estale")
 	att2 := node.waitAttach(t)
 	if att2.key != key {
 		t.Fatalf("reconnect key changed: %v vs %v", att2.key, key)
@@ -553,16 +525,15 @@ func containsFeature(features []string, want string) bool {
 // a node that advertises it in runtime.hello features and then be able to send.
 // A legacy node that omits the feature fails the SDK gate, so the requiring
 // runtime disconnects and the node revokes its bridge registration.
-func TestRelayDriverSPIFeatureHandshakeE2E(t *testing.T) {
+func TestDirectDriverSPIFeatureHandshakeE2E(t *testing.T) {
 	required := []string{remotedriver.FeatureDriverSPI}
 
 	// Modern node: the feature list is derived from the wired bridge.
-	auth := NewAuthority()
 	reg := &agentexec.Registry{}
-	node := startE2ENode(t, auth, reg, nil)
-	_, ticket, sock := newE2ERelay(t, node)
+	node := startE2ENode(t, reg, nil)
+	sock := node.sock
 
-	rt := startE2ERuntime(t, sock, ticket, "e2espi")
+	rt := startE2ERuntime(t, sock, "e2espi")
 	if !containsFeature(rt.features, remotedriver.FeatureDriverSPI) {
 		t.Fatalf("hello features %v must contain %q", rt.features, remotedriver.FeatureDriverSPI)
 	}
@@ -586,12 +557,11 @@ func TestRelayDriverSPIFeatureHandshakeE2E(t *testing.T) {
 
 	// Legacy node: the same requiring plugin sees the feature absent, rejects
 	// the handshake and disconnects; the node then revokes the registration.
-	legacyAuth := NewAuthority()
 	legacyReg := &agentexec.Registry{}
-	legacyNode := startE2ENodeWithFeatures(t, legacyAuth, legacyReg, nil, []string{"prefer_running", "input"})
-	_, legacyTicket, legacySock := newE2ERelay(t, legacyNode)
+	legacyNode := startE2ENodeWithFeatures(t, legacyReg, nil, []string{"prefer_running", "input"})
+	legacySock := legacyNode.sock
 
-	legacyRT := startE2ERuntime(t, legacySock, legacyTicket, "e2elegacyspi")
+	legacyRT := startE2ERuntime(t, legacySock, "e2elegacyspi")
 	if containsFeature(legacyRT.features, remotedriver.FeatureDriverSPI) {
 		t.Fatalf("legacy hello features %v must not contain %q", legacyRT.features, remotedriver.FeatureDriverSPI)
 	}
@@ -607,26 +577,22 @@ func TestRelayDriverSPIFeatureHandshakeE2E(t *testing.T) {
 	waitDescriptorKeys(t, legacyReg, 0)
 }
 
-// A driver.descriptor.changed notification travels the real relay byte pipe and
+// A driver.descriptor.changed notification travels the real socket byte pipe and
 // hot-reloads the bound descriptor in the registry without replacing the Driver
 // or its delivery path. Invalid payloads are rejected fail-closed and leave the
 // last good descriptor intact.
-func TestRelayDriverDescriptorChangedE2E(t *testing.T) {
-	auth := NewAuthority()
+func TestDirectDriverDescriptorChangedE2E(t *testing.T) {
 	reg := &agentexec.Registry{}
-	node := startE2ENode(t, auth, reg, nil)
-	_, ticket, sock := newE2ERelay(t, node)
+	node := startE2ENode(t, reg, nil)
+	sock := node.sock
 
-	rt := startE2ERuntime(t, sock, ticket, "traex")
+	rt := startE2ERuntime(t, sock, "traex")
 	att := node.waitAttach(t)
 	key := att.key
 	waitDescriptorKeys(t, reg, 1)
 	initial, ok := reg.Descriptors.Lookup(key)
-	if !ok || initial.Presentation.DisplayName != "E2E Relay Driver" {
+	if !ok || initial.Presentation.DisplayName != "E2E Direct Driver" {
 		t.Fatalf("initial descriptor unexpected: ok=%v", ok)
-	}
-	if initial.Identity.ExtID == "" {
-		t.Fatal("relay attach did not record the authenticated extension id")
 	}
 	driverBefore := att.reg.Driver()
 
@@ -635,8 +601,7 @@ func TestRelayDriverDescriptorChangedE2E(t *testing.T) {
 		Version:     2,
 		Family:      proto.DriverFamilyTraex,
 		Protocol:    proto.DriverProtocolAppServer,
-		ExtID:       "forged-publisher",
-		DisplayName: "E2E Relay Driver v2",
+		DisplayName: "E2E Direct Driver v2",
 		Runtime:     &proto.DriverRuntimeWire{ModelFamilies: []string{"e2e-hot-model"}},
 	})
 	if err := node.waitDescResult(t); err != nil {
@@ -650,18 +615,15 @@ func TestRelayDriverDescriptorChangedE2E(t *testing.T) {
 	if !ok {
 		t.Fatal("descriptor missing after hot update")
 	}
-	if d.Presentation.DisplayName != "E2E Relay Driver v2" {
+	if d.Presentation.DisplayName != "E2E Direct Driver v2" {
 		t.Fatalf("display name = %q, want v2", d.Presentation.DisplayName)
 	}
 	if got := d.Runtime.ModelFamilies; len(got) != 1 || got[0] != "e2e-hot-model" {
 		t.Fatalf("model families = %v, want [e2e-hot-model]", got)
 	}
-	// Identity stays bound to the resolved hello key (family traex, bridge cli).
+	// Identity stays bound to the hello key (family traex, bridge cli).
 	if d.Identity.Family != agentexec.Family("traex") || d.Identity.Protocol != agentexec.ProtocolCLI {
 		t.Fatalf("identity = %q/%q, want traex/cli", d.Identity.Family, d.Identity.Protocol)
-	}
-	if d.Identity.ExtID != initial.Identity.ExtID {
-		t.Fatalf("hot update changed ext id to %q, want authenticated %q", d.Identity.ExtID, initial.Identity.ExtID)
 	}
 
 	// The Driver instance and its request/delivery path survive the swap.
@@ -684,7 +646,7 @@ func TestRelayDriverDescriptorChangedE2E(t *testing.T) {
 		t.Fatalf("empty descriptor err = %v, want ErrDescriptorEmpty", err)
 	}
 	d, _ = reg.Descriptors.Lookup(key)
-	if d.Version != 2 || d.Presentation.DisplayName != "E2E Relay Driver v2" {
+	if d.Version != 2 || d.Presentation.DisplayName != "E2E Direct Driver v2" {
 		t.Fatalf("empty update mutated descriptor: version=%d name=%q", d.Version, d.Presentation.DisplayName)
 	}
 
@@ -694,7 +656,7 @@ func TestRelayDriverDescriptorChangedE2E(t *testing.T) {
 		t.Fatalf("malformed descriptor err = %v, want ErrDescriptorPayload", err)
 	}
 	d, _ = reg.Descriptors.Lookup(key)
-	if d.Version != 2 || d.Presentation.DisplayName != "E2E Relay Driver v2" {
+	if d.Version != 2 || d.Presentation.DisplayName != "E2E Direct Driver v2" {
 		t.Fatalf("malformed update mutated descriptor: version=%d name=%q", d.Version, d.Presentation.DisplayName)
 	}
 
@@ -706,19 +668,18 @@ func TestRelayDriverDescriptorChangedE2E(t *testing.T) {
 // connection has not finished its async cleanup). The old connection's late
 // descriptor.changed is rejected by the bridge ownership fence, its detach does
 // not revoke the new connection's slot, and the new connection keeps updating.
-func TestRelayDriverDescriptorChangedSupersededE2E(t *testing.T) {
-	auth := NewAuthority()
+func TestDirectDriverDescriptorChangedSupersededE2E(t *testing.T) {
 	reg := &agentexec.Registry{}
-	node := startE2ENode(t, auth, reg, nil)
-	_, ticket, sock := newE2ERelay(t, node)
+	node := startE2ENode(t, reg, nil)
+	sock := node.sock
 
-	rt1 := startE2ERuntime(t, sock, ticket, "traex")
+	rt1 := startE2ERuntime(t, sock, "traex")
 	att1 := node.waitAttach(t)
 	key := att1.key
 	waitDescriptorKeys(t, reg, 1)
 
 	// B reconnects to the same key while A is still open and not yet detached.
-	rt2 := startE2ERuntime(t, sock, ticket, "traex")
+	rt2 := startE2ERuntime(t, sock, "traex")
 	att2 := node.waitAttach(t)
 	if att2.key != key {
 		t.Fatalf("reconnect key = %v, want %v", att2.key, key)
