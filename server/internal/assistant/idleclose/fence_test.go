@@ -3,9 +3,12 @@ package idleclose
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 )
 
 func TestCloseFenceAcquireReleaseWakesWaiters(t *testing.T) {
@@ -186,4 +189,115 @@ func TestCloseFenceConcurrent(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestCloseFenceNewerReleasePreservesOlderLiveFence(t *testing.T) {
+	b := &CloseFenceBook{}
+	releaseOld := b.Acquire([]SessionKey{{"m", "s1"}, {"m", "s2"}})
+	releaseNew := b.Acquire([]SessionKey{{"m", "s2"}, {"m", "s1"}})
+
+	// Releasing the newer overlapping handle while the older guarded close is still in flight
+	// must NOT clear the fence or let Wait return early.
+	releaseNew()
+	if !b.Active("m", "s1") || !b.Active("m", "s2") {
+		t.Fatalf("newer release dropped still-active older fence: s1=%v s2=%v", b.Active("m", "s1"), b.Active("m", "s2"))
+	}
+	if b.For("", "s1") == nil {
+		t.Fatal("empty-machine scan missed still-active older fence after newer release")
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- b.Wait(context.Background(), "m", "s1") }()
+	select {
+	case err := <-done:
+		t.Fatalf("Wait returned while older fence was still held: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	releaseOld()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Wait did not return after older fence released")
+	}
+	if b.Active("m", "s1") || b.Active("m", "s2") {
+		t.Fatalf("fence leaked after all handles released: s1=%v s2=%v", b.Active("m", "s1"), b.Active("m", "s2"))
+	}
+}
+
+func TestCloseFenceDuplicateKeysInSingleAcquire(t *testing.T) {
+	b := &CloseFenceBook{}
+	release := b.Acquire([]SessionKey{{"m", "s1"}, {"m", "s1"}})
+	if !b.Active("m", "s1") {
+		t.Fatal("expected fence to be active")
+	}
+	release()
+	if b.Active("m", "s1") {
+		t.Fatal("duplicate keys in a single Acquire leaked an active fence after release")
+	}
+}
+
+func TestCloseFenceOutOfOrderReleaseProperty(t *testing.T) {
+	pool := []SessionKey{{"m1", "s1"}, {"m1", "s2"}, {"m2", "s1"}, {"m2", "s3"}}
+	rapid.Check(t, func(rt *rapid.T) {
+		b := &CloseFenceBook{}
+		type handle struct {
+			keys    []SessionKey
+			release func()
+			open    bool
+		}
+		var handles []*handle
+		counts := map[SessionKey]int{}
+		steps := rapid.IntRange(1, 24).Draw(rt, "steps")
+		for step := range steps {
+			doAcquire := len(handles) == 0 || rapid.Bool().Draw(rt, fmt.Sprintf("acq_%d", step))
+			if doAcquire {
+				n := rapid.IntRange(1, 3).Draw(rt, fmt.Sprintf("n_%d", step))
+				keys := make([]SessionKey, n)
+				uniq := map[SessionKey]bool{}
+				for i := range n {
+					k := rapid.SampledFrom(pool).Draw(rt, fmt.Sprintf("k_%d_%d", step, i))
+					keys[i] = k
+					uniq[k] = true
+				}
+				rel := b.Acquire(keys)
+				uniqueKeys := make([]SessionKey, 0, len(uniq))
+				for k := range uniq {
+					uniqueKeys = append(uniqueKeys, k)
+					counts[k]++
+				}
+				handles = append(handles, &handle{keys: uniqueKeys, release: rel, open: true})
+			} else {
+				idx := rapid.IntRange(0, len(handles)-1).Draw(rt, fmt.Sprintf("rel_%d", step))
+				h := handles[idx]
+				h.release() // idempotent even if already released
+				if h.open {
+					h.open = false
+					for _, k := range h.keys {
+						counts[k]--
+					}
+				}
+			}
+			for _, k := range pool {
+				want := counts[k] > 0
+				if got := b.Active(k[0], k[1]); got != want {
+					rt.Fatalf("step %d key %v: Active=%v want=%v (liveCount=%d)", step, k, got, want, counts[k])
+				}
+			}
+		}
+		for _, h := range handles {
+			h.release()
+		}
+		for _, k := range pool {
+			if b.Active(k[0], k[1]) {
+				rt.Fatalf("key %v remained active after all handles released", k)
+			}
+		}
+		if err := b.Wait(context.Background(), "m1", "s1", "s2"); err != nil {
+			rt.Fatalf("Wait after releasing all handles: %v", err)
+		}
+	})
 }

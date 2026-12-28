@@ -3,6 +3,7 @@ package idleclose
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 )
 
@@ -18,7 +19,7 @@ type SessionKey = [2]string
 // directions lock when querying it, and never acquire another lock while holding this one.
 type CloseFenceBook struct {
 	mu      sync.Mutex
-	closing map[SessionKey]chan struct{}
+	closing map[SessionKey][]chan struct{}
 }
 
 // For returns the close channel for the first matching fenced session, or nil when none is active. A non-empty machine
@@ -35,14 +36,14 @@ func (b *CloseFenceBook) For(machine string, sessionIDs ...string) chan struct{}
 			continue
 		}
 		if machine != "" {
-			if ch := b.closing[SessionKey{machine, sid}]; ch != nil {
-				return ch
+			if chs := b.closing[SessionKey{machine, sid}]; len(chs) > 0 {
+				return chs[len(chs)-1]
 			}
 			continue
 		}
-		for k, ch := range b.closing {
-			if k[1] == sid {
-				return ch
+		for k, chs := range b.closing {
+			if k[1] == sid && len(chs) > 0 {
+				return chs[len(chs)-1]
 			}
 		}
 	}
@@ -65,14 +66,14 @@ func (b *CloseFenceBook) ForSessions(sessions []SessionKey) chan struct{} {
 			continue
 		}
 		if ref[0] != "" {
-			if ch := b.closing[ref]; ch != nil {
-				return ch
+			if chs := b.closing[ref]; len(chs) > 0 {
+				return chs[len(chs)-1]
 			}
 			continue
 		}
-		for k, ch := range b.closing {
-			if k[1] == ref[1] {
-				return ch
+		for k, chs := range b.closing {
+			if k[1] == ref[1] && len(chs) > 0 {
+				return chs[len(chs)-1]
 			}
 		}
 	}
@@ -100,20 +101,26 @@ func (b *CloseFenceBook) Wait(ctx context.Context, machine string, sessionIDs ..
 	}
 }
 
-// Acquire installs one shared close channel for every non-empty key and returns the once-only release. The release
-// deletes only entries still pointing at this call's channel (so a newer fence is never removed) and then closes the
-// channel, waking every waiter.
+// Acquire installs one shared close channel for every unique non-empty key and returns the once-only release. Multiple
+// overlapping acquisitions on the same key stay tracked independently so releasing a newer fence never clears an older
+// guarded close that is still in flight.
 func (b *CloseFenceBook) Acquire(keys []SessionKey) func() {
 	done := make(chan struct{})
-	b.mu.Lock()
-	if b.closing == nil {
-		b.closing = map[SessionKey]chan struct{}{}
-	}
+	unique := make([]SessionKey, 0, len(keys))
+	seen := make(map[SessionKey]bool, len(keys))
 	for _, k := range keys {
-		if k[1] == "" {
+		if k[1] == "" || seen[k] {
 			continue
 		}
-		b.closing[k] = done
+		seen[k] = true
+		unique = append(unique, k)
+	}
+	b.mu.Lock()
+	if b.closing == nil {
+		b.closing = map[SessionKey][]chan struct{}{}
+	}
+	for _, k := range unique {
+		b.closing[k] = append(b.closing[k], done)
 	}
 	b.mu.Unlock()
 
@@ -121,9 +128,15 @@ func (b *CloseFenceBook) Acquire(keys []SessionKey) func() {
 	return func() {
 		once.Do(func() {
 			b.mu.Lock()
-			for _, k := range keys {
-				if b.closing[k] == done {
-					delete(b.closing, k)
+			for _, k := range unique {
+				chs := b.closing[k]
+				if idx := slices.Index(chs, done); idx >= 0 {
+					chs = slices.Delete(chs, idx, idx+1)
+					if len(chs) == 0 {
+						delete(b.closing, k)
+					} else {
+						b.closing[k] = chs
+					}
 				}
 			}
 			b.mu.Unlock()
