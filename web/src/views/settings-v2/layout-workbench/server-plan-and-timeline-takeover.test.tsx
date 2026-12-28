@@ -1078,10 +1078,10 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
           target: { order: [uIPlacementID("core/conversation.unknown-only")] },
           state: "update",
         },
-        // Unknown regions from real server plan output (41 items in legacy empty-baseline upgrades, targeting hidden):
+        // Regions this client does not know yet:
         {
-          key: "core/conversation.header-actions:core/conversation.team:binding",
-          region_id: uIPlacementRegionID("core/conversation.header-actions"),
+          key: "core/conversation.future-actions:core/conversation.team:binding",
+          region_id: uIPlacementRegionID("core/conversation.future-actions"),
           id: uIPlacementID("core/conversation.team"),
           leaf: "binding",
           write_scope: uIPlacementScope("web:regular"),
@@ -1089,8 +1089,8 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
           state: "new",
         },
         {
-          key: "core/conversation.header-overflow:core/conversation.mark-read:binding",
-          region_id: uIPlacementRegionID("core/conversation.header-overflow"),
+          key: "core/conversation.future-menu:core/conversation.mark-read:binding",
+          region_id: uIPlacementRegionID("core/conversation.future-menu"),
           id: uIPlacementID("core/conversation.mark-read"),
           leaf: "binding",
           write_scope: uIPlacementScope("web:regular"),
@@ -1187,8 +1187,8 @@ describe("server-driven plan UI, error handling, and timeline takeover (#42204 /
       plan_digest: "plan-unknown-only",
       changes: [
         {
-          key: "core/conversation.header-actions:core/conversation.team:binding",
-          region_id: uIPlacementRegionID("core/conversation.header-actions"),
+          key: "core/conversation.future-actions:core/conversation.team:binding",
+          region_id: uIPlacementRegionID("core/conversation.future-actions"),
           id: uIPlacementID("core/conversation.team"),
           leaf: "binding",
           write_scope: uIPlacementScope("web:regular"),

@@ -7,7 +7,7 @@ import { releasedSpecFromDefaults, resolveRegionPlacements } from "../../lib/ui-
 import {
   uIPlacementEntryVariantID,
   uIPlacementID, uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope,
-  type UIPlacementBucket,
+  type UIPlacementBucket, type UIPlacementVisibility,
 } from "../../lib/ui-placements-wire";
 import {
   NAV_CONVERSATION_CREATE, NAV_CONVERSATION_DISPLAY, NAV_CONVERSATION_PINNED_SECTION,
@@ -15,10 +15,11 @@ import {
   sidebarAgentsPlacementBinding, NAV_SEARCH_CHATS, NAV_THEME, SIDEBAR_CONVERSATIONS_REGION, SIDEBAR_HEADER_REGION,
 } from "../sidebar-placements";
 import { messageMorePlacementBinding } from "../chat/message-footer-placements";
+import { projectMeetingAutoJoin } from "../settings/integrations/meeting-auto-join-placements";
 import { tasksDetailToolbarPlacementBinding } from "../tasks/tasks-detail-toolbar-placements";
 import { tasksDirectionOkrPlacementBinding } from "../tasks/tasks-direction-okr-placements";
 import { agentsLaunchBarPlacementBinding } from "../agents/agents-launch-bar-placements";
-import { WORKBENCH_REGIONS } from "./interface-layout-catalog";
+import { WORKBENCH_REGIONS, isAdvancedItem, isAdvancedRegion } from "./interface-layout-catalog";
 import {
   applyOptimisticPlacementEdits,
   buildResetRegionOps,
@@ -27,7 +28,7 @@ import {
   buildLimitOps,
   resolveWorkbenchRegion,
 } from "./interface-layout-model";
-import { reorderableOrderOf } from "./layout-workbench/projection";
+import { reorderableOrderOf, withNavigationPreferences } from "./layout-workbench/projection";
 
 function resolve(regionId: string, live: string[]) {
   const region = WORKBENCH_REGIONS.find(({ id }) => id === regionId)!;
@@ -720,5 +721,97 @@ describe("unadopted Web workbench visibility matches WEB_UI_PLACEMENTS_RELEASED"
     const webCompact = resolveWorkbenchRegion(header, undefined, uIPlacementScope("web:compact"), "compact");
     expect(webCompact.items.find((r) => r.item.id === "core/conversation.session-overview")?.visibility).toBe("pinned");
     expect(webCompact.items.find((r) => r.item.id === "core/conversation.new-chat")?.visibility).toBe("more");
+  });
+});
+
+describe("fixed conversation header regions and meeting auto-join workbench entries", () => {
+  const ACTIONS_REGION = "core/conversation.header-actions";
+  const OVERFLOW_REGION = "core/conversation.header-overflow";
+  const MEETING_REGION = "core/settings.meeting-auto-join";
+  const MEETING_ID = "module/lark/meeting-auto-join";
+  const scope = uIPlacementScope("web:regular");
+
+  it("lists the fixed header actions and overflow items at their shipped visibility", () => {
+    const actions = WORKBENCH_REGIONS.find((r) => r.id === ACTIONS_REGION)!;
+    const overflow = WORKBENCH_REGIONS.find((r) => r.id === OVERFLOW_REGION)!;
+    expect(actions.items).toHaveLength(9);
+    expect(overflow.items).toHaveLength(31);
+    // module-actions has no real producer on Web; its registration is retained but it is not exposed.
+    expect(actions.items.some((item) => item.id === "core/conversation.module-actions")).toBe(false);
+    // Fixed-position overflow entries offer only More/Hidden (no meaningless pinned choice).
+    for (const item of overflow.items) expect(item.menuOnly, item.id).toBe(true);
+
+    const resolvedActions = resolveWorkbenchRegion(actions, undefined, scope, "regular");
+    expect(resolvedActions.items.map((entry) => entry.visibility)).toEqual(Array(9).fill("pinned"));
+    const resolvedOverflow = resolveWorkbenchRegion(overflow, undefined, scope, "regular");
+    expect(resolvedOverflow.items.map((entry) => entry.visibility)).toEqual(Array(31).fill("more"));
+  });
+
+  function meetingSnapshot(visibility: UIPlacementVisibility): PublicPlacements {
+    return {
+      layout: {
+        owner: { kind: "hub_public", hub_scope: "test", manager_id: uIPlacementManagerID("owner") },
+        revision: uIPlacementRevision("first"),
+        baseline: [],
+        overrides: [],
+      },
+      recommendation: { digest: "catalog", baseline: [] },
+      effective: [
+        {
+          region_id: uIPlacementRegionID(MEETING_REGION),
+          scope,
+          entries: [{ id: uIPlacementID(MEETING_ID), visibility, binding: { hosts: ["web"] } }],
+        },
+      ],
+    };
+  }
+
+  it("reads and writes the same meeting auto-join placement as the integrations switch", () => {
+    const region = WORKBENCH_REGIONS.find((r) => r.id === MEETING_REGION)!;
+    expect(region.items).toHaveLength(1);
+    expect(region.items[0]!.id).toBe(MEETING_ID);
+    expect(region.items[0]!.management?.route.integrationSub).toBe("builtin_module:lark");
+
+    const empty = resolveWorkbenchRegion(region, undefined, scope, "regular");
+    expect(empty.items.find((entry) => entry.item.id === MEETING_ID)?.visibility).toBe("hidden");
+
+    for (const visibility of ["hidden", "pinned"] as const) {
+      const snapshot = meetingSnapshot(visibility);
+      const resolved = resolveWorkbenchRegion(region, snapshot, scope, "regular");
+      const row = resolved.items.find((entry) => entry.item.id === MEETING_ID)!;
+      expect(row.visibility).toBe(visibility);
+      // The Settings › Integrations reader projects the identical canonical placement.
+      expect(projectMeetingAutoJoin(snapshot, "regular").shown).toBe(visibility !== "hidden");
+    }
+  });
+});
+
+describe("new fixed-header and meeting regions stay behind Advanced options", () => {
+  const NEW_REGIONS = [
+    "core/conversation.header-actions",
+    "core/conversation.header-overflow",
+    "core/settings.meeting-auto-join",
+  ];
+
+  it("marks every added row advanced so the simplified list is unchanged", () => {
+    for (const id of NEW_REGIONS) {
+      const region = WORKBENCH_REGIONS.find((r) => r.id === id)!;
+      expect(isAdvancedRegion(region), id).toBe(true);
+      for (const item of region.items) {
+        expect(item.common, `${id}/${item.id} must not be common`).toBeUndefined();
+        expect(isAdvancedItem(item), `${id}/${item.id}`).toBe(true);
+      }
+    }
+  });
+
+  it("hides the regions until Advanced options are enabled", () => {
+    const scope = uIPlacementScope("web:regular");
+    const regions = NEW_REGIONS.map((id) =>
+      resolveWorkbenchRegion(WORKBENCH_REGIONS.find((r) => r.id === id)!, undefined, scope, "regular"),
+    );
+    const off = withNavigationPreferences(regions, [], false, undefined, false);
+    const on = withNavigationPreferences(regions, [], false, undefined, true);
+    expect(off.visibleRegions.map((r) => r.region.id)).toEqual([]);
+    expect(on.visibleRegions.map((r) => r.region.id).sort()).toEqual([...NEW_REGIONS].sort());
   });
 });

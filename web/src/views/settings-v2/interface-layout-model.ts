@@ -112,7 +112,6 @@ export const COPY_TARGET_OPTIONS: readonly CopyTargetOption[] = [
   { scope: uIPlacementScope("regular"), labelKey: "settings-ui-layout.scope_all_regular" },
   { scope: uIPlacementScope("compact"), labelKey: "settings-ui-layout.scope_all_compact" },
   { scope: uIPlacementScope("global"), labelKey: "settings-ui-layout.scope_global" },
-  { scope: uIPlacementScope("macos:regular"), labelKey: "settings-ui-layout.scope_macos_regular" },
   { scope: uIPlacementScope("ios:compact"), labelKey: "settings-ui-layout.scope_ios_compact" },
   { scope: uIPlacementScope("ios:regular"), labelKey: "settings-ui-layout.scope_ios_regular" },
   { scope: uIPlacementScope("android:compact"), labelKey: "settings-ui-layout.scope_android_compact" },
@@ -323,7 +322,13 @@ export function indentChoicesAt(
 }
 
 export function supportsWorkbenchReorder(regionId: string): boolean {
-  return regionId !== CONVERSATION_CHROME_REGION && regionId !== "core/message.more";
+  return (
+    regionId !== CONVERSATION_CHROME_REGION &&
+    regionId !== "core/message.more" &&
+    // Fixed header slots and the overflow menu keep their native position; visibility only.
+    regionId !== "core/conversation.header-actions" &&
+    regionId !== "core/conversation.header-overflow"
+  );
 }
 
 /** A template covers a shared count with this where Web releases none (`uiplacements/template.go`). */

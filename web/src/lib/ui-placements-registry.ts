@@ -492,8 +492,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
     surface("core/knowledge.document"),
   ],
   "media.health-and-intake": [
-    items("core/media.health-intake-toolbar", "core/media.health-refresh", "core/media.health-edit-items",
-      "core/media.health-chat-history", "core/media.health-new-chat"),
+    items("core/media.health-intake-toolbar"),
     surface("core/media.health-intake-surface"),
     items("core/media.health-starter", "module/health/starter-prompts", "module/health/starter-retry"),
   ],

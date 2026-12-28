@@ -433,8 +433,11 @@ describe("InterfaceLayout composition-root reconciliation & pure model", () => {
     );
     const validCategories = new Set(Object.values(SETTINGS_CATEGORY_GROUPS).flat());
 
-    expect(WORKBENCH_REGIONS.length).toBe(56);
+    expect(WORKBENCH_REGIONS.length).toBe(59);
     for (const id of [
+      "core/conversation.header-actions",
+      "core/conversation.header-overflow",
+      "core/settings.meeting-auto-join",
       "core/agents.launch-bar",
       "core/composer.trailing-actions",
       "core/composer.draft-tools",
@@ -944,7 +947,7 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     });
     expect([...host.querySelectorAll<HTMLElement>("[data-copy-target]")].map((item) => item.dataset.copyTarget).sort()).toEqual([
       "android:compact", "android:regular", "compact", "harmony:compact", "harmony:regular", "ios:compact", "ios:regular",
-      "macos:regular", "regular", "web:compact", "web:regular",
+      "regular", "web:compact", "web:regular",
     ]);
     expect(host.querySelector('[data-copy-target="android:regular"]')?.textContent).toBe("Android · All Large Screens");
     expect(host.querySelector('[data-copy-target="harmony:regular"]')?.textContent).toBe("HarmonyOS · All Large Screens");
@@ -1186,6 +1189,49 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     expect(moreLabels).toContain("Chat width");
   });
 
+  it("manages fixed header actions and overflow items from the layout page", async () => {
+    const actionId = uIPlacementID("core/conversation.team");
+    const overflowId = uIPlacementID("core/conversation.mark-read");
+    const actionRegion = {
+      scope: uIPlacementScope("web:regular"),
+      region_id: uIPlacementRegionID("core/conversation.header-actions"),
+    };
+    const overflowRegion = {
+      scope: uIPlacementScope("web:regular"),
+      region_id: uIPlacementRegionID("core/conversation.header-overflow"),
+    };
+    const initial = makeSnapshot();
+    initial.recommendation.baseline.push(
+      { ...actionRegion, entries: [{ id: actionId, visibility: "hidden", binding: { hosts: ["web"] } }] },
+      { ...overflowRegion, entries: [{ id: overflowId, visibility: "more", binding: { hosts: ["web"] } }] },
+    );
+    const seeded = await seedLivePlacements(initial);
+    await act(async () => root.render(<InterfaceLayoutPage />));
+    await flush();
+
+    const actionRow = host.querySelector<HTMLElement>(`[data-deck-row="${actionId}"]`);
+    const overflowRow = host.querySelector<HTMLElement>(`[data-deck-row="${overflowId}"]`);
+    expect(actionRow).not.toBeNull();
+    expect(overflowRow).not.toBeNull();
+    expect(actionRow?.getAttribute("data-entry-source")).toBe("adoptable");
+    expect(overflowRow?.getAttribute("data-entry-source")).toBe("adoptable");
+
+    await act(async () => host.querySelector<HTMLButtonElement>(`[data-vis-btn="${actionId}:pinned"]`)!.click());
+    await flush();
+    expect(seeded.patches[0]?.operations).toMatchObject([
+      { op: "adopt_recommendation", confirmed: expect.any(Array) },
+      { op: "set_visibility", target: { ...actionRegion, id: actionId }, visibility: "pinned" },
+    ]);
+
+    await act(async () => host.querySelector<HTMLButtonElement>(`[data-vis-btn="${overflowId}:hidden"]`)!.click());
+    await flush();
+    expect(seeded.patches.at(-1)?.operations).toContainEqual({
+      op: "set_visibility",
+      target: { ...overflowRegion, id: overflowId },
+      visibility: "hidden",
+    });
+  });
+
   it("supports adoptable recommendations, keyboard ArrowDown reorder, and real sidebar-pages.ts grouped nav with zero double write", async () => {
     const { patches } = await seedLivePlacements(makeSnapshot({ withSecondEntry: true, withAdoptableShare: true }));
 
@@ -1300,11 +1346,11 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     await flush();
 
     // Non-fullscreen Feed shows all enabled public regions + 1 assistant-private Saved Prompts region;
-    // the 3 module-only regions (online-meetings/recording, health-starter/health,
-    // direction-okr/task-workspace) stay hidden when their modules are not registered/enabled.
+    // the 4 module-only regions (online-meetings/recording, health-starter/health,
+    // direction-okr/task-workspace, meeting-auto-join/lark) stay hidden when their modules are not registered/enabled.
     // composer.trailing-actions stays visible because the quota ring has no module dependency.
     // Filter to "agents" narrows to 6 regions, and "workspace" narrows to 18 enabled regions.
-    expect(host.querySelectorAll("[data-feed-slot]")).toHaveLength(WORKBENCH_REGIONS.length - 3 + 1);
+    expect(host.querySelectorAll("[data-feed-slot]")).toHaveLength(WORKBENCH_REGIONS.length - 4 + 1);
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-feed-filter="agents"]')!.click();
     });

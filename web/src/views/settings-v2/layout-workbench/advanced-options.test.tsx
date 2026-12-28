@@ -334,7 +334,7 @@ describe("what the workbench shows", () => {
     expect(counts()).toEqual({ ...on, hud: on.hud - 4, hidden: on.hidden - 4, modified: on.modified - 4 });
     await click(advancedSwitch());
     expect(counts()).toEqual({ ...off, hud: off.hud - 1, hidden: off.hidden - 1, modified: off.modified - 1 });
-    expect(on.all - off.all).toBe(LEFT_OUT_REGIONS.length - 1); // the health module's region is away either way
+    expect(on.all - off.all).toBe(LEFT_OUT_REGIONS.length - 2); // the health and Lark modules' regions are away either way
     vi.mocked(client.usePublicUIPlacements).mockReturnValue(snapshot());
     await act(async () => root.render(<InterfaceLayoutPage />));
     await click(find('[data-feed-filter="modified"]'));

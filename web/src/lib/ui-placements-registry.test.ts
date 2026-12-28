@@ -223,6 +223,23 @@ describe("Web placement composition root", () => {
     }
   });
 
+  it("does not reserve health intake IDs owned by the extension UI", () => {
+    const ids = new Set<string>();
+    for (const region of regions) {
+      if ("entries" in region) for (const entry of region.entries) ids.add(entryID(entry));
+      if ("pendingEntries" in region) for (const entry of region.pendingEntries) ids.add(entryID(entry));
+    }
+    // These controls live in the health extension UI, not in Web placement bindings.
+    for (const id of [
+      "core/media.health-refresh",
+      "core/media.health-edit-items",
+      "core/media.health-chat-history",
+      "core/media.health-new-chat",
+    ]) {
+      expect(ids.has(id), `${id} should not be reserved in the Web registry`).toBe(false);
+    }
+  });
+
   it("matches each declared host and its entries to the live bindings in both directions", () => {
     const hosts: string[] = [];
     for (const region of regions) {
