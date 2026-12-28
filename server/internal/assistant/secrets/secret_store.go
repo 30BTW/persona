@@ -210,11 +210,18 @@ func (a *Approvals) finalizeBatchSlotLocked(batchID string, idx int, state uint8
 	if !ok || idx < 0 || idx >= len(b.states) {
 		return
 	}
-	b.states[idx] = state
+	if b.states[idx] == batchSlotPending || b.states[idx] == batchSlotPrepared {
+		b.states[idx] = state
+	}
 	if revokeRemaining {
 		for i := range b.states {
-			if b.states[i] == batchSlotPending {
+			if b.states[i] == batchSlotPending || b.states[i] == batchSlotPrepared {
 				b.states[i] = batchSlotRevoked
+			}
+		}
+		for keyID, p := range a.pending {
+			if p.batchID == batchID {
+				delete(a.pending, keyID)
 			}
 		}
 	}
@@ -224,6 +231,17 @@ func (a *Approvals) finalizeBatchSlotLocked(batchID string, idx int, state uint8
 		}
 	}
 	delete(a.batches, batchID)
+}
+
+func (a *Approvals) sweepExpiredPendingLocked(now time.Time) {
+	for id, p := range a.pending {
+		if now.After(p.until) {
+			delete(a.pending, id)
+			if p.batchID != "" {
+				a.finalizeBatchSlotLocked(p.batchID, p.batchIndex, batchSlotFailed, false)
+			}
+		}
+	}
 }
 
 func (a *Approvals) finalizeBatchSlot(batchID string, idx int, state uint8, revokeRemaining bool) {
@@ -462,15 +480,15 @@ func (c *Component) Store(ctx context.Context, machine, session string, raw json
 		if book.pending == nil {
 			book.pending = map[string]storePending{}
 		}
-		for id, p := range book.pending {
-			if time.Now().After(p.until) {
-				delete(book.pending, id)
-			}
+		nowPending := time.Now()
+		book.sweepExpiredPendingLocked(nowPending)
+		if _, dup := book.pending[out.KeyID]; dup {
+			return bad("secret storage preparation failed")
 		}
 		if len(book.pending) >= secretStorePendingCap {
 			return bad("too many pending secret writes")
 		}
-		book.pending[out.KeyID] = storePending{target: in.Target, provider: prov, machine: machine, session: session, by: by, until: time.Now().Add(2 * time.Minute)}
+		book.pending[out.KeyID] = storePending{target: in.Target, provider: prov, machine: machine, session: session, by: by, until: nowPending.Add(2 * time.Minute)}
 		b, _ := json.Marshal(out)
 		return proto.TextResult(string(b), false)
 	case "prepare_batch":
@@ -479,6 +497,7 @@ func (c *Component) Store(ctx context.Context, machine, session string, raw json
 		return c.storePrepareBatchItem(ctx, hs, prov, machine, session, a)
 	case "commit":
 		book := c.book
+		now := time.Now()
 		book.mu.Lock()
 		p, found := book.pending[a.KeyID]
 		// Another session cannot consume or invalidate the owner's pending operation.
@@ -487,14 +506,21 @@ func (c *Component) Store(ctx context.Context, machine, session string, raw json
 		} else {
 			found = false
 		}
+		batchActive := true
+		if found && p.batchID != "" {
+			b, ok := book.batches[p.batchID]
+			if !ok || p.batchIndex < 0 || p.batchIndex >= len(b.states) || b.states[p.batchIndex] != batchSlotPrepared || now.After(b.until) {
+				batchActive = false
+			}
+		}
 		book.mu.Unlock()
 		batchMismatch := false
-		if found && (a.BatchID != "" || a.Index != nil) {
+		if found && (p.batchID != "" || a.BatchID != "" || a.Index != nil) {
 			batchMismatch = p.batchID == "" || a.BatchID != p.batchID || a.Index == nil || *a.Index != p.batchIndex
 		}
 		before, _ := json.Marshal(a.Target)
 		after, _ := json.Marshal(p.target)
-		if !found || batchMismatch || time.Now().After(p.until) || p.provider != prov || !bytes.Equal(before, after) || len(a.Sealed) == 0 || len(a.Sealed) > wire.SecretStoreSealedMost {
+		if !found || !batchActive || batchMismatch || now.After(p.until) || p.provider != prov || !bytes.Equal(before, after) || len(a.Sealed) == 0 || len(a.Sealed) > wire.SecretStoreSealedMost {
 			if found && p.batchID != "" {
 				book.finalizeBatchSlot(p.batchID, p.batchIndex, batchSlotFailed, false)
 			}
@@ -675,6 +701,7 @@ func (c *Component) storePrepareBatch(ctx context.Context, hs secretStorage, pro
 		book.batches = map[string]*batchPending{}
 	}
 	nowAfter := time.Now()
+	book.sweepExpiredPendingLocked(nowAfter)
 	for id, b := range book.batches {
 		if nowAfter.After(b.until) {
 			delete(book.batches, id)
@@ -764,17 +791,19 @@ func (c *Component) storePrepareBatchItem(ctx context.Context, hs secretStorage,
 	now := time.Now()
 	if !stillPresent || cur != b || now.After(b.until) || b.states[idx] != batchSlotPrepared {
 		if stillPresent && cur == b && now.After(b.until) {
+			book.sweepExpiredPendingLocked(now)
 			delete(book.batches, a.BatchID)
+			return bad("batch secret storage approval has expired; nothing further was written")
 		}
-		return bad("batch secret storage approval has expired; nothing further was written")
+		return bad("batch secret storage approval is gone, revoked or already used; nothing further was written")
 	}
 	if book.pending == nil {
 		book.pending = map[string]storePending{}
 	}
-	for id, p := range book.pending {
-		if now.After(p.until) {
-			delete(book.pending, id)
-		}
+	book.sweepExpiredPendingLocked(now)
+	if _, dup := book.pending[out.KeyID]; dup {
+		book.finalizeBatchSlotLocked(a.BatchID, idx, batchSlotFailed, false)
+		return bad("secret storage preparation failed")
 	}
 	if len(book.pending) >= secretStorePendingCap {
 		book.finalizeBatchSlotLocked(a.BatchID, idx, batchSlotFailed, false)
