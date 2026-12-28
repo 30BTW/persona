@@ -384,6 +384,323 @@ func TestMidflightCancelPreservesStatusBoardAndCooldown(t *testing.T) {
 	})
 }
 
+// deadlineErrorContext reports context.DeadlineExceeded once expire is called,
+// so a test can end an in-flight probe with a deadline without sleeping.
+type deadlineErrorContext struct {
+	context.Context
+	done chan struct{}
+	mu   sync.Mutex
+	err  error
+}
+
+func newDeadlineErrorContext(parent context.Context) *deadlineErrorContext {
+	return &deadlineErrorContext{Context: parent, done: make(chan struct{})}
+}
+
+func (c *deadlineErrorContext) Done() <-chan struct{} { return c.done }
+
+func (c *deadlineErrorContext) Err() error {
+	select {
+	case <-c.done:
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.err
+	default:
+		return nil
+	}
+}
+
+func (c *deadlineErrorContext) expire(err error) {
+	c.mu.Lock()
+	c.err = err
+	c.mu.Unlock()
+	close(c.done)
+}
+
+func TestProbeParentDeadlinePreservesStatusBoard(t *testing.T) {
+	t.Run("statusAction", func(t *testing.T) {
+		origInterval := testInterval
+		testInterval = time.Hour
+		t.Cleanup(func() { testInterval = origInterval })
+
+		entered := make(chan struct{})
+		var enterOnce sync.Once
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			enterOnce.Do(func() { close(entered) })
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		defer srv.Close()
+		defer close(release)
+
+		dataDir := t.TempDir()
+		form := settingsForm{STTURL: srv.URL + "/v1"}
+		pl := newPlugin(form, "", "en", nil)
+		pl.client = srv.Client()
+		fp := fingerprint("", form)
+		pl.board.load(dataDir, fp)
+		pl.board.put(fp, serviceASR, &serviceState{OK: true, Latency: 12, Source: sourceUse})
+		pl.board.put(fp, serviceTTS, &serviceState{OK: true, Latency: 15, Source: sourceUse})
+
+		ctx := newDeadlineErrorContext(t.Context())
+		type outcome struct {
+			res *wire.ActionResult
+			err error
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			res, err := pl.statusAction(ctx, &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", Action: "test"}})
+			done <- outcome{res: res, err: err}
+		}()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("probe did not reach upstream server")
+		}
+		ctx.expire(context.DeadlineExceeded)
+		out := <-done
+		if !errors.Is(out.err, context.DeadlineExceeded) || out.res != nil {
+			t.Fatalf("deadline statusAction = (%+v, %v), want (nil, context.DeadlineExceeded)", out.res, out.err)
+		}
+		asr, tts := pl.board.get()
+		if asr == nil || !asr.OK || asr.Source != sourceUse || tts == nil || !tts.OK || tts.Source != sourceUse {
+			t.Fatalf("healthy board corrupted after deadline: asr=%+v tts=%+v", asr, tts)
+		}
+		var reloaded board
+		reloaded.load(dataDir, fp)
+		asrDisk, ttsDisk := reloaded.get()
+		if asrDisk == nil || !asrDisk.OK || ttsDisk == nil || !ttsDisk.OK {
+			t.Fatalf("status.json corrupted after deadline: asr=%+v tts=%+v", asrDisk, ttsDisk)
+		}
+	})
+
+	t.Run("checkSettings", func(t *testing.T) {
+		entered := make(chan struct{})
+		var enterOnce sync.Once
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			enterOnce.Do(func() { close(entered) })
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		defer srv.Close()
+		defer close(release)
+
+		dataDir := t.TempDir()
+		form := settingsForm{STTURL: srv.URL + "/v1"}
+		pl := newPlugin(form, "", "en", nil)
+		fp := fingerprint("", form)
+		pl.board.load(dataDir, fp)
+		pl.board.put(fp, serviceASR, &serviceState{OK: true, Latency: 20, Source: sourceUse})
+
+		ctx := newDeadlineErrorContext(t.Context())
+		done := make(chan wire.SettingsCheckResult, 1)
+		go func() {
+			done <- pl.checkSettings(ctx, form, "", srv.Client())
+		}()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("checkSettings probe did not reach upstream server")
+		}
+		ctx.expire(context.DeadlineExceeded)
+		<-done
+
+		asr, tts := pl.board.get()
+		if asr == nil || !asr.OK || tts != nil {
+			t.Fatalf("board modified by deadline-expired checkSettings: asr=%+v tts=%+v", asr, tts)
+		}
+		var reloaded board
+		reloaded.load(dataDir, fp)
+		asrDisk, ttsDisk := reloaded.get()
+		if asrDisk == nil || !asrDisk.OK || ttsDisk != nil {
+			t.Fatalf("status.json modified by deadline-expired checkSettings: asr=%+v tts=%+v", asrDisk, ttsDisk)
+		}
+	})
+
+	t.Run("settings handler", func(t *testing.T) {
+		entered := make(chan struct{})
+		var enterOnce sync.Once
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			enterOnce.Do(func() { close(entered) })
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}))
+		defer srv.Close()
+		defer close(release)
+
+		dataDir := t.TempDir()
+		form := settingsForm{STTURL: srv.URL + "/v1"}
+		pl := newPlugin(form, "", "en", nil)
+		fp := fingerprint("", form)
+		pl.board.load(dataDir, fp)
+		pl.board.put(fp, serviceASR, &serviceState{OK: true, Latency: 20, Source: sourceUse})
+
+		rawParams, err := json.Marshal(wire.SettingsCheckParams{
+			Config: json.RawMessage(`{"stt_url":"` + srv.URL + `/v1"}`),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := newDeadlineErrorContext(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			_, err := pl.settings(ctx, "check", rawParams)
+			done <- err
+		}()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("settings check probe did not reach upstream server")
+		}
+		ctx.expire(context.DeadlineExceeded)
+		if err := <-done; err != nil {
+			t.Fatalf("settings check error: %v", err)
+		}
+
+		asr, tts := pl.board.get()
+		if asr == nil || !asr.OK || tts != nil {
+			t.Fatalf("board modified by deadline-expired settings check: asr=%+v tts=%+v", asr, tts)
+		}
+		var reloaded board
+		reloaded.load(dataDir, fp)
+		asrDisk, ttsDisk := reloaded.get()
+		if asrDisk == nil || !asrDisk.OK || ttsDisk != nil {
+			t.Fatalf("status.json modified by deadline-expired settings check: asr=%+v tts=%+v", asrDisk, ttsDisk)
+		}
+	})
+}
+
+func TestSettingsCheckGenuineTimeoutRecordsFailure(t *testing.T) {
+	origMost := checkMost
+	checkMost = 60 * time.Millisecond
+	t.Cleanup(func() { checkMost = origMost })
+
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	form := settingsForm{STTURL: srv.URL + "/v1"}
+	pl := newPlugin(form, "", "en", nil)
+	rawParams, err := json.Marshal(wire.SettingsCheckParams{
+		Config: json.RawMessage(`{"stt_url":"` + srv.URL + `/v1"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := pl.settings(t.Context(), "check", rawParams)
+	if err != nil {
+		t.Fatalf("settings check error: %v", err)
+	}
+	checkRes, ok := res.(wire.SettingsCheckResult)
+	if !ok || checkRes.Ok {
+		t.Fatalf("hung upstream result=%+v, want Ok=false", res)
+	}
+	asr, tts := pl.board.get()
+	if asr == nil || asr.OK || asr.Kind != failNetwork || tts == nil || tts.OK || tts.Kind != failNetwork {
+		t.Fatalf("timeout did not record failNetwork: asr=%+v tts=%+v", asr, tts)
+	}
+}
+
+func TestCheckSettingsCarryOverKeepsConcurrentStatusUpdate(t *testing.T) {
+	entered := make(chan struct{})
+	var enterOnce, releaseOnce sync.Once
+	release := make(chan struct{})
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		enterOnce.Do(func() { close(entered) })
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"text":""}`))
+	}))
+	defer srv.Close()
+	defer unblock()
+
+	dataDir := t.TempDir()
+	form := settingsForm{STTURL: srv.URL + "/v1"}
+	pl := newPlugin(form, "", "en", nil)
+	fp := fingerprint("", form)
+	pl.board.load(dataDir, fp)
+	pl.board.put(fp, serviceTTS, &serviceState{OK: true, Latency: 10, Source: sourceUse})
+
+	done := make(chan wire.SettingsCheckResult, 1)
+	go func() {
+		done <- pl.checkSettings(t.Context(), form, "", srv.Client())
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ASR probe did not reach upstream server")
+	}
+	// A concurrent synthesis failure lands while the ASR probe is in flight.
+	pl.recordIfCurrent(fp, serviceTTS, errors.New("synthesis failed"), 0, sourceUse)
+	unblock()
+	if res := <-done; !res.Ok {
+		t.Fatalf("checkSettings failed: %+v", res)
+	}
+
+	asr, tts := pl.board.get()
+	if asr == nil || !asr.OK {
+		t.Fatalf("ASR state = %+v, want OK", asr)
+	}
+	if tts == nil || tts.OK || tts.Source != sourceUse {
+		t.Fatalf("concurrent TTS failure was overwritten by stale carry-over: %+v", tts)
+	}
+	var reloaded board
+	reloaded.load(dataDir, fp)
+	_, ttsDisk := reloaded.get()
+	if ttsDisk == nil || ttsDisk.OK || ttsDisk.Source != sourceUse {
+		t.Fatalf("status.json lost concurrent TTS failure: %+v", ttsDisk)
+	}
+}
+
+func TestStatusActionCooldownOnlyForMatchingGeneration(t *testing.T) {
+	origInterval := testInterval
+	testInterval = time.Hour
+	t.Cleanup(func() { testInterval = origInterval })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/audio/transcriptions" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"text":""}`))
+			return
+		}
+		w.Header().Set("Content-Type", "audio/pcm")
+		_, _ = w.Write([]byte{1, 2, 3, 4})
+	}))
+	defer srv.Close()
+
+	form := settingsForm{STTURL: srv.URL + "/v1"}
+	pl := newPlugin(form, "", "en", nil)
+	pl.client = srv.Client()
+	pl.board.load(t.TempDir(), "other-generation")
+
+	act, err := pl.statusAction(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", Action: "test"}})
+	if err != nil || act == nil {
+		t.Fatalf("statusAction = (%+v, %v), want view and nil error", act, err)
+	}
+	pl.board.mu.Lock()
+	last := pl.board.last
+	pl.board.mu.Unlock()
+	if !last.IsZero() {
+		t.Fatalf("cooldown was set on a mismatched generation: last=%v", last)
+	}
+}
+
 func TestCheckSettingsDoesNotCarryStaleStatusOntoChangedTarget(t *testing.T) {
 	t.Run("voice change while read_answers is off does not reuse old TTS status", func(t *testing.T) {
 		var ttsCalls int

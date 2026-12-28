@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"math/rand"
@@ -158,6 +159,7 @@ func TestResolveURLRejectsBiDiAndUnencodedSpace(t *testing.T) {
 	for _, raw := range []string{
 		"http://example.com/a\u202eb",
 		"http://example.com/a\u061cb",
+		"http://example.com/a\u200bb",
 		"http://example.com/a b",
 		"http://example.com/a\tb",
 	} {
@@ -666,12 +668,45 @@ func TestRedactSecretsHeaderParenAndQueryLeaks(t *testing.T) {
 		{"letter basic colon secret", "Basic: mybasicsecret failed", "Basic: [REDACTED] failed"},
 		{"known bearer scheme kept", "Authorization: Bearer mysecretkey failed", "Authorization: Bearer [REDACTED] failed"},
 		{"known basic scheme kept", "Proxy-Authorization: Basic mybasicsecret failed", "Proxy-Authorization: Basic [REDACTED] failed"},
+		{"token scheme keeps credential redacted", "Authorization: Token mysecretkey failed", "Authorization: Token [REDACTED] failed"},
+		{"apikey scheme keeps credential redacted", "Authorization: ApiKey mysecretkey failed", "Authorization: ApiKey [REDACTED] failed"},
+		{"hyphenated apikey scheme redacts credential", "Authorization: Api-Key secret123", "Authorization: Api-Key [REDACTED]"},
+		{"aws signature scheme redacts parameters", "Authorization: AWS4-HMAC-SHA256 Credential=AKIA/2026, SignedHeaders=host, Signature=deadbeef", "Authorization: AWS4-HMAC-SHA256 [REDACTED]"},
+		{"unknown scheme redacts remainder", "Authorization: CustomScheme secret123", "Authorization: [REDACTED]"},
+		{"digest scheme redacts parameters", "Authorization: Digest username=\"bob\", response=\"deadbeef\"", "Authorization: Digest [REDACTED]"},
+		{"marker suffix in header redacted", "Authorization: Bearer [REDACTED]secret123", "Authorization: Bearer [REDACTED]"},
+		{"marker suffix in bare scheme redacted", "Bearer [REDACTED]secret123", "Bearer [REDACTED]"},
+		{"marker suffix in json redacted", "{\"api_key\":\"[REDACTED]secret123\"}", "{\"api_key\":\"[REDACTED]\"}"},
+		{"quoted json key with spaces before colon", "{\"api_key\" : \"secret123\"}", "{\"api_key\" : \"[REDACTED]\"}"},
+		{"quoted bearer credential", "Authorization: Bearer \"secret with space\" failed", "Authorization: Bearer \"[REDACTED]\" failed"},
+		{"quoted authorization value", "Authorization: \"secret with space\" failed", "Authorization: \"[REDACTED]\" failed"},
+		{"json authorization token value", "{\"Authorization\":\"Token mysecretkey\"}", "{\"Authorization\":\"[REDACTED]\"}"},
+		{"json authorization bearer value", "{\"Authorization\":\"Bearer mysecretkey\"}", "{\"Authorization\":\"[REDACTED]\"}"},
+		{"apikey assignment", "apikey=mysecretkey", "apikey=[REDACTED]"},
+		{"refresh token assignment", "refresh_token=mysecretkey", "refresh_token=[REDACTED]"},
+		{"quoted bare bearer credential", "Bearer \"secret with space\" failed", "Bearer \"[REDACTED]\" failed"},
+		{"quoted json credential", "{\"api_key\": \"secret with space\"}", "{\"api_key\": \"[REDACTED]\"}"},
+		{"escaped quote in json credential", "{\"api_key\":\"a\\\"b c\"}", "{\"api_key\":\"[REDACTED]\"}"},
+		{"env style api key", "OPENAI_API_KEY=supersecret123", "OPENAI_API_KEY=[REDACTED]"},
+		{"lower env style api key", "openai_api_key=supersecret123", "openai_api_key=[REDACTED]"},
+		{"password assignment", "password=hunter2", "password=[REDACTED]"},
+		{"quoted secret assignment", "{\"secret\":\"abc def\"}", "{\"secret\":\"[REDACTED]\"}"},
+		{"already redacted header stays", "Authorization: Bearer \"[REDACTED]\"", "Authorization: Bearer \"[REDACTED]\""},
+		{"already redacted assignment stays", "{\"token\":\"[REDACTED]\"}", "{\"token\":\"[REDACTED]\"}"},
 		{"paren in proxy password", "Post \"https://user:sec)ret@proxy.example:8080/v1/audio/speech\"", "Post \"https://[REDACTED]@proxy.example:8080/v1/audio/speech\""},
+		{"bracket in proxy password", "Post \"https://user:pa]ss@proxy.example:8080/v1/audio/speech\"", "Post \"https://[REDACTED]@proxy.example:8080/v1/audio/speech\""},
+		{"bracketed url keeps closing bracket", "[https://user:pass@host]", "[https://[REDACTED]@host]"},
+		{"ipv6 url keeps host", "https://user:pass@[::1]:8080/v1", "https://[REDACTED]@[::1]:8080/v1"},
+		{"overlapping url after bracket still redacted", "https://host]https://u:p@h", "https://host]https://[REDACTED]@h"},
 		{"proxy wrapper paren keeps outer", "proxy(https://u:secretpw@h):a@b", "proxy(https://[REDACTED]@h):a@b"},
 		{"query key param", "Post \"https://api.example/v1/audio/speech?key=secretval&model=tts-1\"", "Post \"https://api.example/v1/audio/speech?key=[REDACTED]&model=tts-1\""},
 		{"query api-key param", "Post \"https://api.example/v1/audio/transcriptions?api-key=azuresecret&api-version=2024\"", "Post \"https://api.example/v1/audio/transcriptions?api-key=[REDACTED]&api-version=2024\""},
 		{"query api_key preserves next param", "Post \"https://api.example/v1/audio/speech?api_key=mysecret&model=tts-1\"", "Post \"https://api.example/v1/audio/speech?api_key=[REDACTED]&model=tts-1\""},
 		{"query access_token param", "https://api.example/v1/audio/speech?access_token=tok123&voice=alloy", "https://api.example/v1/audio/speech?access_token=[REDACTED]&voice=alloy"},
+		{"query token with slash and question", "https://api.example/v1/audio/speech?token=abc/def?ghi&voice=alloy", "https://api.example/v1/audio/speech?token=[REDACTED]&voice=alloy"},
+		{"nested query token redacted", "https://api.example/v1/audio/speech?next=https://other.example/cb?token=secret&voice=alloy", "https://api.example/v1/audio/speech?next=https://other.example/cb?token=[REDACTED]&voice=alloy"},
+		{"second question starts param", "https://api.example/v1/audio/speech?a=1?token=secret", "https://api.example/v1/audio/speech?a=1?token=[REDACTED]"},
+		{"query password param", "https://api.example/v1/audio/speech?password=p%2Fq&voice=alloy", "https://api.example/v1/audio/speech?password=[REDACTED]&voice=alloy"},
 		{"query token inside paren", "proxy(https://api.example/v1/audio/speech?token=secret123)", "proxy(https://api.example/v1/audio/speech?token=[REDACTED])"},
 		{"basic prefix is ordinary word", "basically ok", "basically ok"},
 		{"basic underscore is not scheme", "basic_auth=1", "basic_auth=1"},
@@ -682,6 +717,29 @@ func TestRedactSecretsHeaderParenAndQueryLeaks(t *testing.T) {
 				t.Errorf("redactSecrets(%q)\n got %q\nwant %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestScrubErrorPreservesChainWhenRedacted(t *testing.T) {
+	const secret = "plainsecret123"
+	base := &failure{
+		service: serviceASR,
+		kind:    failNetwork,
+		err:     fmt.Errorf("rejected %s: %w", secret, context.Canceled),
+	}
+	err := scrubError(base, secret)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("redacted error still leaks secret: %v", err)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("errors.Is lost context.Canceled: %v", err)
+	}
+	var f *failure
+	if !errors.As(err, &f) || f.kind != failNetwork {
+		t.Fatalf("errors.As lost *failure: %v", err)
 	}
 }
 
@@ -804,6 +862,37 @@ func TestInitializeUsesInitInfoDataDir(t *testing.T) {
 	}
 }
 
+func TestInitializeConcurrentGenerationsKeepBoardAligned(t *testing.T) {
+	pl := newPlugin(settingsForm{}, "", "en", nil)
+	dir := t.TempDir()
+	configs := []json.RawMessage{
+		json.RawMessage(`{"stt_url":"http://127.0.0.1:1/v1"}`),
+		json.RawMessage(`{"stt_url":"http://127.0.0.1:2/v1"}`),
+		json.RawMessage(`{"stt_url":"http://127.0.0.1:3/v1"}`),
+		json.RawMessage(`{"stt_url":"http://127.0.0.1:4/v1"}`),
+		json.RawMessage(`{"stt_url":"http://127.0.0.1:5/v1"}`),
+	}
+	for iter := 0; iter < 50; iter++ {
+		var wg sync.WaitGroup
+		for g := 0; g < 8; g++ {
+			wg.Add(1)
+			go func(g int) {
+				defer wg.Done()
+				init := &ext.Init{InitializeParams: wire.InitializeParams{
+					Extension: &wire.ExtensionInfo{ID: ExtensionID, DataDir: dir},
+					Config:    configs[(iter+g)%len(configs)],
+				}}
+				_ = pl.initialize(init)
+			}(g)
+		}
+		wg.Wait()
+		cfg := pl.snapshot()
+		if got, want := pl.board.currentPrint(), fingerprint(cfg.key, cfg.form); got != want {
+			t.Fatalf("iteration %d: board print %s != cfg print %s", iter, got, want)
+		}
+	}
+}
+
 func TestInFlightOperationsFenceStatusBoardByGeneration(t *testing.T) {
 	seedHealthy := func(t *testing.T, dir string, formB settingsForm) string {
 		t.Helper()
@@ -879,6 +968,51 @@ func TestInFlightOperationsFenceStatusBoardByGeneration(t *testing.T) {
 		unblock()
 		if err := <-done; err != nil {
 			t.Fatalf("statusAction error: %v", err)
+		}
+		assertHealthy(t, pl, dir, fpB)
+	})
+
+	t.Run("checkSettings", func(t *testing.T) {
+		dir := t.TempDir()
+		formB := settingsForm{STTURL: "http://127.0.0.1:2/v1"}
+		fpB := seedHealthy(t, dir, formB)
+
+		entered := make(chan struct{})
+		var once, releaseOnce sync.Once
+		release := make(chan struct{})
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			once.Do(func() { close(entered) })
+			<-release
+			if strings.HasSuffix(r.URL.Path, "/audio/transcriptions") {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"text":""}`))
+				return
+			}
+			w.Header().Set("Content-Type", "audio/pcm")
+			_, _ = w.Write([]byte{1, 2, 3, 4})
+		}))
+		defer srvA.Close()
+		defer unblock()
+
+		formA := settingsForm{STTURL: srvA.URL + "/v1"}
+		pl := newPlugin(formA, "key-a", "en", nil)
+		pl.client = srvA.Client()
+		pl.board.load(dir, fingerprint("key-a", formA))
+
+		done := make(chan wire.SettingsCheckResult, 1)
+		go func() {
+			done <- pl.checkSettings(t.Context(), formA, "key-a", srvA.Client())
+		}()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("settings check did not reach server A")
+		}
+		reinitToB(t, pl, dir, formB)
+		unblock()
+		if res := <-done; !res.Ok {
+			t.Fatalf("in-flight settings check failed: %+v", res)
 		}
 		assertHealthy(t, pl, dir, fpB)
 	})
