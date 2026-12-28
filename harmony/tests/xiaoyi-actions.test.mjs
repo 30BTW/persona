@@ -237,6 +237,7 @@ test('extractLatestAssistantAnswer skips non-assistant items and collects ordere
 test('formatXiaoYiError maps known and fallback codes cleanly', () => {
   assert.equal(formatXiaoYiError('xiaoyi_unlock_required').key, 'xiaoyi_unlock_required');
   assert.equal(formatXiaoYiError('xiaoyi_recording_module_off').key, 'xiaoyi_recording_module_off');
+  assert.equal(formatXiaoYiError('personal_todos_module_off').key, 'personal_todos_module_off');
   assert.equal(formatXiaoYiError('xiaoyi_ssh_open_app', 'hub.example').host, 'hub.example');
   assert.equal(formatXiaoYiError('offline').key, 'xiaoyi_offline');
   assert.equal(formatXiaoYiError('something_unexpected').key, 'xiaoyi_failed');

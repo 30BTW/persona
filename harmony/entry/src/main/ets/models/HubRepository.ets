@@ -678,21 +678,15 @@ export class HubRepository {
     next.id = row.id; return next;
   }
   async save(row: ResourceRow, title: string, content: string, done?: boolean): Promise<void> {
-    if (row.kind !== 'todo') throw new Error('unsupported');
-    const body = Wire.payload(['title'], [title]);
-    body[row.kind === 'todo' ? 'notes' : 'content'] = content;
+    // Edits only: ClientResourceController owns creation, because the target manager's modules
+    // decide where a personal to-do goes.
+    if (row.kind !== 'todo' || !row.id) throw new Error('unsupported');
+    const body = Wire.payload(['title', 'notes'], [title, content]);
     if (done !== undefined) body['done'] = done;
-    const managerQuery = '?manager=' + segment(row.manager);
-    if (row.id) {
-      // Existing-item edit shares the identical handler at /tasks/{id} (Core write API); the
-      // caller ignores the ack and re-reads the wide list. The ack envelope difference
-      // ({task} vs {todo}) is harmless here; the repo retries /todos on an N-1 route absence.
-      await this.call('/api/v1/tasks/' + segment(row.id) + managerQuery, 'PATCH', body);
-      return;
-    }
-    // Creation stays on /todos: POST /tasks forces item_type=task, while ResourcePage can create
-    // personal-classified to-dos whose classification the wide create preserves until PR-2.
-    await this.call('/api/v1/todos' + managerQuery, 'POST', body);
+    // Existing-item edit shares the identical handler at /tasks/{id} (Core write API); the
+    // caller ignores the ack and re-reads the wide list. The ack envelope difference
+    // ({task} vs {todo}) is harmless here; the repo retries /todos on an N-1 route absence.
+    await this.call('/api/v1/tasks/' + segment(row.id) + '?manager=' + segment(row.manager), 'PATCH', body);
   }
   async remove(row: ResourceRow): Promise<void> {
     if (row.kind !== 'todo') throw new Error('unsupported');

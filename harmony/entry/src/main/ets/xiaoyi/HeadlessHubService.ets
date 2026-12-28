@@ -91,7 +91,7 @@ import { type XiaoYiRoute, buildXiaoYiRouteUri, createXiaoYiRoute, sanitizeHttpU
 import { loadAgentSetups, RecentAgentSetup } from '../models/AgentLaunchChoices';
 import { intakeAmount, intakeRoute } from '../models/HealthIntake';
 import { HubProfile, Wire } from '../models/Wire';
-import { taskAckRow, domainDetailRow, isRouteAbsenceFailure } from '../models/TaskRouteCompat';
+import { taskAckRow, domainDetailRow, isRouteAbsenceFailure, personalTodosRoute, PERSONAL_TODOS_MODULE_OFF } from '../models/TaskRouteCompat';
 import type { RouteAbsenceEvidence } from '../models/TaskRouteCompat';
 import { CredentialVault } from '../platform/CredentialVault';
 import { candidateTlsPin, candidateTlsPinNext, constantTimePinEqual, isValidSpkiPin, normalizePinSet } from '../core/MeshPairing';
@@ -1842,6 +1842,22 @@ export class HeadlessHubService implements A2AReplayStore {
     }
   }
 
+  /**
+   * After the personal-todos route proved absent, refuse the legacy /todos retry when the target
+   * manager's roster entry lists its modules without Personal To-dos: the module is switched off.
+   * An unreadable roster or a missing entry cannot rule that out, so the create fails too.
+   * Every official server release, v0.1.0 included, serves this roster, so a legacy hub can always answer.
+   */
+  private async requireLegacyPersonalTodos(conn: ActiveHubConnection, absence: Error): Promise<void> {
+    const roster = await this.requestJson(conn, '/api/v1/managers');
+    const manager = conn.profile.manager || Wire.text(roster, 'default');
+    const entry = Wire.rows(roster, 'managers').find((row: Record<string, Object>): boolean => Wire.text(row, 'id') === manager);
+    if (!entry) throw absence;
+    if (personalTodosRoute(Wire.strings(entry, 'module_features')) === 'disabled') {
+      throw new HeadlessHubFailure(PERSONAL_TODOS_MODULE_OFF, conn.host);
+    }
+  }
+
   async addTodo(title: string, notes: string = '', isCancelled?: () => boolean, profile?: HubProfile,
     operation?: A2AOperation): Promise<HeadlessTodoResult> {
     await this.requireUnlocked();
@@ -1859,9 +1875,9 @@ export class HeadlessHubService implements A2AReplayStore {
       const opId = operation?.id ?? util.generateRandomUUID().toLowerCase();
       // H1 (#34745): "remember a to-do" is an owner personal reminder, so the primary write is
       // the personal-todos module collection answering {"item":…}. On an explicit, verifiable
-      // pre-handler route absence (module not loaded / N-1 Hub) retry the identical create once at
-      // the legacy wide /todos collection with the SAME op id. Business 404/403/timeout and every
-      // handler refusal never replays, so the to-do cannot be created twice.
+      // pre-handler route absence that is not a switched-off module, retry the identical create once
+      // at the legacy wide /todos collection with the SAME op id. Business 404/403/timeout and
+      // every handler refusal never replays, so the to-do cannot be created twice.
       let res: Record<string, Object>;
       try {
         res = await this.requestJson(conn, '/api/v1/modules/personal-todos/items', 'POST', body, opId);
@@ -1881,6 +1897,7 @@ export class HeadlessHubService implements A2AReplayStore {
             evidence && evidence.rawBody ? evidence.rawBody : (typeof error === 'string' ? error : '')
           );
         }
+        await this.requireLegacyPersonalTodos(conn, error as Error);
         res = await this.requestJson(conn, '/api/v1/todos', 'POST', body, opId);
       }
       // Decode {"item":…} (personal module), then {"task":…}/{"todo":…} (legacy fallback).

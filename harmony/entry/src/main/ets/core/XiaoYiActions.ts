@@ -745,6 +745,7 @@ export function formatXiaoYiError(code: string, host: string = '', target: strin
     'xiaoyi_nothing_to_send',
     'xiaoyi_water_not_enabled',
     'xiaoyi_recording_module_off',
+    'personal_todos_module_off',
     'xiaoyi_timeout',
     'xiaoyi_rate_limited',
     'xy2_watch_not_found',

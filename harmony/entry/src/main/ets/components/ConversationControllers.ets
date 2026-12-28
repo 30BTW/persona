@@ -314,6 +314,7 @@ export async function runConversationCreateTodoFromSelection(
   const generation = model.connectionGeneration(), scope = model.scope();
   const current = (): boolean => visible(model) && model.connected && model.owns(generation, scope) &&
     model.composerPlacementTarget() === selection;
+  let failure = 'failed';
   try {
     const repository = model.repo();
     const prefill = await NativeNlpEntities.extractTodoPrefill(selectedText);
@@ -330,11 +331,12 @@ export async function runConversationCreateTodoFromSelection(
       toastCenter.success(dueShown ? tr('todo_created_with_due_toast').replace('{value}', dueShown) : tr('todo_created_toast'));
       return;
     }
+    if (model.error === 'personal_todos_module_off') failure = model.error;
   } catch (_) {
     if (!current()) return;
   }
   Haptics.error();
-  toastCenter.error(tr('failed'));
+  toastCenter.error(tr(failure));
 }
 
 export async function runConversationOcr(

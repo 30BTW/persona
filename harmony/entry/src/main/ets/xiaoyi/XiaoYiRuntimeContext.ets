@@ -76,6 +76,7 @@ function fallbackErrorText(key: string): string {
     case 'xiaoyi_nothing_to_send': return 'Nothing to send.';
     case 'xiaoyi_water_not_enabled': return 'First add Water tracking in Health inside Persona.';
     case 'xiaoyi_recording_module_off': return 'Meeting recording is off on this hub.';
+    case 'personal_todos_module_off': return 'Personal To-dos is turned off on this server.';
     case 'xiaoyi_timeout': return 'The Hub is taking longer than expected. Open Persona to view progress.';
     case 'xiaoyi_rate_limited': return 'Too many items pushed recently. Try again later.';
     case 'xy2_watch_not_found': return 'Could not find a matching watch rule.';

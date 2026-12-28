@@ -140,21 +140,38 @@ test('addTodo unwraps the legacy {"todo":…} envelope', async () => {
   assert.equal(result.title, 'Legacy Title');
 });
 
-test('addTodo falls back to /todos on a generic 404 router signature and keeps the legacy envelope', async () => {
-  const httpError = new Error('Hub HTTP 404');
-  httpError.status = 404;
-  httpError.code = 'http_error';
-  httpError.rawBody = '404 page not found\n';
-  const { service, calls } = makeService({
-    '/api/v1/modules/personal-todos/items': httpError,
-    '/api/v1/todos': { todo: { id: 't-3', title: 'Fallback Title' } }
-  });
-  const result = await service.addTodo('Fallback Title');
-  assert.equal(result.id, 't-3');
-  assert.equal(result.title, 'Fallback Title');
-  assert.deepEqual(calls.map(c => c.path), ['/api/v1/modules/personal-todos/items', '/api/v1/todos']);
-  // The fallback reuses the same op id so an uncertain first attempt cannot create twice.
-  assert.equal(calls[0].opId, calls[1].opId);
+const ITEMS = '/api/v1/modules/personal-todos/items', ROSTER = '/api/v1/managers', LEGACY = '/api/v1/todos';
+function routeAbsent() {
+  return Object.assign(new Error('Hub HTTP 404'), { status: 404, code: 'http_error', rawBody: '404 page not found\n' });
+}
+const rosterOf = (...features) => ({ default: 'work', managers: [{ id: 'work', module_features: features }] });
+
+test('addTodo falls back to /todos once on an older manager and keeps the legacy envelope', async () => {
+  for (const roster of [{ default: 'work', managers: [{ id: 'work' }] }, rosterOf('module.personal-todos', 'modules')]) {
+    const { service, calls } = makeService({
+      [ITEMS]: routeAbsent(), [ROSTER]: roster, [LEGACY]: { todo: { id: 't-3', title: 'Fallback Title' } }
+    });
+    const result = await service.addTodo('Fallback Title');
+    assert.equal(result.id, 't-3');
+    assert.equal(result.title, 'Fallback Title');
+    assert.deepEqual(calls.map(c => c.path), [ITEMS, ROSTER, LEGACY]);
+    // The fallback reuses the same op id so an uncertain first attempt cannot create twice.
+    assert.equal(calls[0].opId, calls[2].opId);
+  }
+});
+
+test('addTodo reports a switched-off module instead of posting to /todos', async () => {
+  const { service, calls } = makeService({ [ITEMS]: routeAbsent(), [ROSTER]: rosterOf('modules', 'module.health') });
+  await assert.rejects(() => service.addTodo('X'), error => error.code === 'personal_todos_module_off');
+  assert.deepEqual(calls.map(c => c.path), [ITEMS, ROSTER]);
+});
+
+test('addTodo fails without a fallback when the roster cannot rule out a switched-off module', async () => {
+  for (const roster of [new Error('xiaoyi_offline'), { default: 'work', managers: [{ id: 'other' }] }]) {
+    const { service, calls } = makeService({ [ITEMS]: routeAbsent(), [ROSTER]: roster });
+    await assert.rejects(() => service.addTodo('X'), roster instanceof Error ? /xiaoyi_offline/ : /Hub HTTP 404/);
+    assert.deepEqual(calls.map(c => c.path), [ITEMS, ROSTER]);
+  }
 });
 
 test('addTodo does not retry on a handler-level custom 404', async () => {

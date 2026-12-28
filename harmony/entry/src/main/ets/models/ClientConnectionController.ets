@@ -862,7 +862,7 @@ export class ClientConnectionController {
         this.reconnectPaused = true; this.host.stopReconnect(); this.model.error = 'credentials_require_https'; return;
       }
       const localErr = outboundSenderErrorKey(0, '', '', error.message);
-      this.model.error = localErr ? localErr : ['offline', 'pending_action'].includes(error.message) ? error.message : 'failed';
+      this.model.error = localErr ? localErr : ['offline', 'pending_action', 'personal_todos_module_off'].includes(error.message) ? error.message : 'failed';
     }
   }
   async saveProfiles(): Promise<void> {
