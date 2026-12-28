@@ -294,7 +294,7 @@ export function harmonyPlacementRows(read: UIPlacementRead | undefined, region: 
   return ordered.map((id: UIPlacementID): UIPlacementRow => {
     const option = byID.get(id)!;
     const canEdit = writable && hasHarmonyBinding(entryIn(recommended, option.id));
-    const visibility = native?.visibility.get(id) ?? entryIn(projected, id)?.visibility ?? option.defaultVisibility;
+    const visibility = native?.visibility.get(id) ?? entryIn(projected, id)?.visibility ?? option.unboundVisibility ?? option.defaultVisibility;
     const row: UIPlacementRow = {
       region, id, label: option.label, visibility, canEdit, canRestore: canEdit && hasVisibilityOverride(override, id),
     };
