@@ -8,8 +8,9 @@
 // bulk action's words; here it is always the Inbox's. No words of its own: only the Inbox page (views/inbox) imports
 // this module, and it keeps lib/inbox.ts, the store, the sidebar and the router off it (inbox-scopes.lazy.test.ts).
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
-import { api, ApiError, enc, errorText } from "./api";
+import { api, ApiError, credentialOwner, enc, errorText, onCredentialChange, subscribeCredentialOwner } from "./api";
 import { requestHome, requestHomeMachine, type RequestHomeRef } from "./child-sessions";
+import { credentialChangeTracker } from "./credential-change";
 import { stampedHeaders } from "./manager-choice";
 import { isResumed } from "./reconnect";
 import { onHubEvent } from "./store";
@@ -88,6 +89,29 @@ let scopedInFlight: Promise<void> | null = null;
 let scopedAgain = false;
 /** Numbers the scoped reads' runs: only the current one settles what it started. */
 let scopedRun = 0;
+
+function detachScoped() {
+  scopedRun++;
+  scopedInFlight = null;
+  scopedAgain = false;
+}
+
+const noteCredentialChange = credentialChangeTracker();
+if (typeof onCredentialChange === "function") {
+  onCredentialChange(() => {
+    if (!noteCredentialChange()) return;
+    generation++;
+    scopesLoading = null;
+    detachScoped();
+    try {
+      localStorage.removeItem(SCOPE_KEY);
+    } catch {
+      // Storage may be unavailable; in-memory scope state is still reset below.
+    }
+    state = { ...INITIAL, epoch: state.epoch + 1 };
+    emit();
+  });
+}
 
 function emit() {
   listeners.forEach((l) => l());
@@ -231,6 +255,7 @@ export function activateInboxScopes(manager: string): boolean {
   if (state.manager === manager) return false;
   generation++;
   scopesLoading = null;
+  detachScoped();
   const pick = storedPick(manager);
   state = { ...INITIAL, manager, pick, status: pick ? "loading" : "idle", gone: state.gone, epoch: state.epoch + 1 };
   emit();
@@ -249,14 +274,15 @@ export function loadScopes(force = false): Promise<void> {
   if (!force && state.scopes && Date.now() - state.scopesAt < SCOPES_FRESH_MS) return Promise.resolve();
   if (!force && scopesLoading) return scopesLoading;
   const gen = generation;
+  const owner = credentialOwner();
   const req: Promise<void> = api<unknown>("/inbox/scopes", { headers: stampedHeaders(manager || undefined) })
     .then(
       (raw) => {
-        if (gen !== generation) return;
+        if (gen !== generation || owner !== credentialOwner()) return;
         set({ scopes: parseScopes(raw), unavailable: parseUnavailable(raw), support: "yes", scopesAt: Date.now() });
       },
       (e: unknown) => {
-        if (gen !== generation) return;
+        if (gen !== generation || owner !== credentialOwner()) return;
         if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 405)) return;
         set({ scopes: [], unavailable: [], support: "no", scopesAt: Date.now() });
       },
@@ -275,8 +301,9 @@ export function chooseScope(scope: InboxScope | null): void {
   if (manager === null) return;
   const pick = scope ? pickOf(scope) : null;
   if ((pick?.id ?? null) === (state.pick?.id ?? null)) return;
+  detachScoped();
   storePick(manager, pick);
-  set({ pick, members: null, etag: "", status: pick ? "loading" : "idle", error: "", epoch: state.epoch + 1 });
+  set({ pick, members: null, etag: "", status: pick ? "loading" : "idle", busy: false, error: "", epoch: state.epoch + 1 });
   if (pick) void reloadScoped();
 }
 
@@ -356,6 +383,7 @@ export function reloadScoped(): Promise<void> {
     return scopedInFlight;
   }
   const mine = ++scopedRun;
+  const owner = credentialOwner();
   set({ busy: true });
   // started from a resolved promise, so it is the one in flight before any of it runs
   scopedInFlight = Promise.resolve().then(async () => {
@@ -363,9 +391,9 @@ export function reloadScoped(): Promise<void> {
       do {
         scopedAgain = false;
         const { pick, manager, etag, epoch } = state;
-        if (!pick || manager === null) break;
+        if (!pick || manager === null || owner !== credentialOwner()) break;
         const answer = await readScoped(pick.id, manager, etag, epoch);
-        if (mine !== scopedRun) return; // the tests' reset
+        if (mine !== scopedRun || owner !== credentialOwner()) return;
         applyScoped(answer);
       } while (scopedAgain);
     } finally {
@@ -398,13 +426,14 @@ const inSight = () => typeof document === "undefined" || document.visibilityStat
  * (none while hidden).
  */
 export function useInboxScopePolling(manager: string): void {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   // A preview can already be in memory when the lazy page mounts. Restore the saved scope before paint.
   useLayoutEffect(() => {
     if (activateInboxScopes(manager)) return;
     // back on the page: what was read may be old
     void loadScopes();
     void reloadScoped();
-  }, [manager]);
+  }, [manager, owner]);
   useEffect(() => {
     // reloadScoped asks nothing without a pick
     const back = () => {
