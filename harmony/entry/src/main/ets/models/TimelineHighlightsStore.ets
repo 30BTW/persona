@@ -138,8 +138,11 @@ export class TimelineHighlightsStore {
     const reqScopeKey = this.scopeKey;
     const reqEpoch = this.fetchEpoch;
     const path = timelineHighlightsIndexPath(machine, sid);
+    const admit = (): boolean => !this.disposed && this.scopeKey === reqScopeKey && this.fetchEpoch === reqEpoch &&
+      seq === this.fetchSeq && model.owns(generation, scope) && model.target() === target &&
+      model.connected && model.timelineHighlights === true;
 
-    model.repo().call(path, 'GET', {}, '', () => model.owns(generation, scope)).then((result: Record<string, Object>) => {
+    model.repo().call(path, 'GET', {}, '', admit).then((result: Record<string, Object>) => {
       if (this.disposed || !isMounted() || !isActive() || this.scopeKey !== reqScopeKey || this.fetchEpoch !== reqEpoch ||
         !model.owns(generation, scope) || model.target() !== target || model.timelineHighlights !== true || seq !== this.fetchSeq) {
         return;
@@ -183,6 +186,8 @@ export class TimelineHighlightsStore {
     const machine = model.selected.machine;
     const sid = model.selected.session || model.selected.id;
     if (!machine || !sid) return;
+    const currentScopeKey = JSON.stringify([model.scope(), model.connectionGeneration(), model.target()]);
+    if (this.scopeKey && this.scopeKey !== currentScopeKey) return;
 
     const indexAt = this.serverInputs.findIndex((pos: UserInputPosition) => pos.id === itemId);
     const positions: UserInputRef[] = [];
@@ -212,7 +217,7 @@ export class TimelineHighlightsStore {
     const sameScope = (): boolean => !this.disposed && this.scopeKey === reqScopeKey && this.fetchEpoch === reqEpoch &&
       model.owns(generation, scope) && model.target() === target;
 
-    model.repo().call(path, 'GET', {}, '', () => model.owns(generation, scope)).then((result: Record<string, Object>) => {
+    model.repo().call(path, 'GET', {}, '', () => sameScope() && model.connected && model.timelineHighlights === true).then((result: Record<string, Object>) => {
       if (!sameScope() || !isMounted() || !isActive() || model.timelineHighlights !== true) {
         return;
       }
@@ -231,7 +236,9 @@ export class TimelineHighlightsStore {
       this.previewRevision++;
     }).catch(() => {
       if (!sameScope()) return;
-      for (const pos of positions) this.previewFailed.add(pos.id);
+      if (model.connected) {
+        for (const pos of positions) this.previewFailed.add(pos.id);
+      }
     }).finally(() => {
       if (!sameScope()) return;
       for (const pos of positions) this.previewPending.delete(pos.id);
@@ -431,14 +438,19 @@ export class TimelineHighlightsStore {
     });
   }
 
+  private lineMatchesItemId(line: HighlightSourceLine | undefined, itemId: string): boolean {
+    if (!line || !itemId) return false;
+    const entry = inputEntryId(itemId);
+    const msg = line.message;
+    if (!msg) return line.id === itemId;
+    const msgId = msg.itemId || msg.id;
+    return msgId === itemId || (!!msgId && inputEntryId(msgId) === entry) || line.id === itemId;
+  }
+
   private findTurnLineIndex(lines: readonly HighlightSourceLine[], itemId: string): number {
     if (!itemId) return -1;
-    const entry = inputEntryId(itemId);
     for (let i = 0; i < lines.length; i++) {
-      const msg = lines[i].message;
-      if (!msg) continue;
-      const msgId = msg.itemId || msg.id;
-      if (msgId === itemId || (msgId && inputEntryId(msgId) === entry) || lines[i].id === itemId) return i;
+      if (this.lineMatchesItemId(lines[i], itemId)) return i;
     }
     return -1;
   }
@@ -452,10 +464,17 @@ export class TimelineHighlightsStore {
   async jumpToTurn(host: HighlightJumpHost, itemId: string, lineIndexHint: number, seqHint: number = 0): Promise<void> {
     Haptics.tap();
     const jumpSeq = ++this.jumpSeq;
-    if (lineIndexHint >= 0 && lineIndexHint < host.lines.length) {
+    if (this.disposed || !host.isMounted() || !host.isActive()) {
       if (this.jumpingTurnId) this.jumpingTurnId = '';
-      const line = host.lines[lineIndexHint];
-      host.scrollToLine(lineIndexHint, line.id);
+      return;
+    }
+    const hintedValid = lineIndexHint >= 0 && lineIndexHint < host.lines.length &&
+      (!itemId || this.lineMatchesItemId(host.lines[lineIndexHint], itemId));
+    const fastIdx = hintedValid ? lineIndexHint : this.findTurnLineIndex(host.lines, itemId);
+    if (fastIdx >= 0) {
+      if (this.jumpingTurnId) this.jumpingTurnId = '';
+      const line = host.lines[fastIdx];
+      host.scrollToLine(fastIdx, line.id);
       this.markQuestionRead(host.model, line);
       return;
     }
@@ -467,7 +486,7 @@ export class TimelineHighlightsStore {
     const stillCurrent = (): boolean => !this.disposed && this.jumpSeq === jumpSeq && host.isMounted() && host.isActive() &&
       host.model === owner && owner.owns(generation, scope) && owner.target() === target && owner.timelineHighlights === true;
     try {
-      for (let page = 0; page < 25; page++) {
+      for (let page = 0; page <= 25; page++) {
         if (!stillCurrent()) return;
         const foundIdx = this.findTurnLineIndex(host.lines, itemId);
         if (foundIdx >= 0) {
@@ -476,7 +495,7 @@ export class TimelineHighlightsStore {
           this.markQuestionRead(owner, line);
           return;
         }
-        if (!owner.hasMoreMessages || !owner.connected || (seqHint > 0 && owner.oldestTranscriptSeq > 0 && owner.oldestTranscriptSeq <= seqHint)) break;
+        if (page === 25 || !owner.hasMoreMessages || !owner.connected || (seqHint > 0 && owner.oldestTranscriptSeq > 0 && owner.oldestTranscriptSeq <= seqHint)) break;
         if (!await owner.loadOlder()) break;
         if (!stillCurrent()) return;
         host.syncTimeline();
