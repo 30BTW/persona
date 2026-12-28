@@ -246,6 +246,8 @@ describe("elsewhere polling and stop concurrency fencing", () => {
 
     await act(async () => resolveStop({ state: "ended" }));
     expect(host.querySelector('[data-testid="meeting-elsewhere"]')).toBeNull();
+    // Flush the 0ms reread timer scheduled by "ended" before later tests switch to fake timers.
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   });
 
   it("preserves monotonic latest-poll and stop-dedup invariants across bounded deterministic seeded interleavings", async () => {

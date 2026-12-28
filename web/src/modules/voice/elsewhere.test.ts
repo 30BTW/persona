@@ -607,14 +607,15 @@ describe("calls on the owner's other devices", () => {
           throw new Error(`seed=${seed} step=${res.violation?.stepIndex} action=${JSON.stringify(res.violation?.action)}: ${res.violation?.message}`);
         }
       } finally {
-        if (activeState) {
-          for (const r of activeState.pendingReads) {
+        const current = activeState as RefState | null;
+        if (current) {
+          for (const r of current.pendingReads) {
             if (!r.settled) {
               r.settled = true;
               r.deferred.resolve({ calls: [] });
             }
           }
-          for (const e of activeState.pendingEnds) {
+          for (const e of current.pendingEnds) {
             if (!e.settled) {
               e.settled = true;
               e.deferred.resolve({});

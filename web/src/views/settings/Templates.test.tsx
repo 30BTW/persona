@@ -275,7 +275,7 @@ describe("TemplatesGroup concurrency and epoch fencing", () => {
         const roll = rng.next();
 
         if (openTemplateIdx === null) {
-          const pickIdx = prevTemplateIdx !== null && rng.bool(0.5) ? prevTemplateIdx : rng.int(totalTemplates);
+          const pickIdx: number = prevTemplateIdx !== null && rng.bool(0.5) ? prevTemplateIdx : rng.int(totalTemplates);
           dialogEpoch++;
           openTemplateIdx = pickIdx;
           await openTemplateByIndex(pickIdx);
@@ -304,7 +304,7 @@ describe("TemplatesGroup concurrency and epoch fencing", () => {
             openTemplateIdx = null;
             dialogEpoch++;
             if (rng.bool(0.75)) {
-              const nextIdx = rng.bool(0.5) ? prevTemplateIdx : (prevTemplateIdx + 1) % totalTemplates;
+              const nextIdx: number = rng.bool(0.5) ? prevTemplateIdx : (prevTemplateIdx + 1) % totalTemplates;
               dialogEpoch++;
               openTemplateIdx = nextIdx;
               await openTemplateByIndex(nextIdx);

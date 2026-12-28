@@ -111,11 +111,12 @@ export function endElsewhere(id: string, here = false): Promise<"ended" | "stopp
       toast(t(stopUnknown(e) ? "recording.meet_end_old_hub" : "recording.meet_end_failed"), "error");
       rereads.forEach((f) => f());
       return null;
-    } finally {
-      if (endingRequests.get(id) === req) endingRequests.delete(id);
     }
   })();
   endingRequests.set(id, req);
+  void req.finally(() => {
+    if (endingRequests.get(id) === req) endingRequests.delete(id);
+  });
   return req;
 }
 

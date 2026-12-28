@@ -177,8 +177,8 @@ describe("ConnectorControls scope and mutation fencing", () => {
     expect(host.textContent).not.toContain("boom-a");
 
     // Also verify LarkCLIDocuments & LarkCLITriage sync across assistant switches.
-    const larkA: LarkCLIInboxOptions = { documents: ["https://doc.example/a"], wiki_spaces: [], triage_rules: "Rule A" };
-    const larkB: LarkCLIInboxOptions = { documents: ["https://doc.example/b"], wiki_spaces: [], triage_rules: "Rule B" };
+    const larkA: LarkCLIInboxOptions = { inbox_all_chats: [], documents: ["https://doc.example/a"], wiki_spaces: [], owned_all_comments: false, triage_rules: "Rule A" };
+    const larkB: LarkCLIInboxOptions = { inbox_all_chats: [], documents: ["https://doc.example/b"], wiki_spaces: [], owned_all_comments: false, triage_rules: "Rule B" };
     await act(async () =>
       root.render(
         <>
@@ -228,7 +228,7 @@ describe("ConnectorControls scope and mutation fencing", () => {
     });
 
     const ghOpts: GitHubInboxOptions = { ci: "all", ignore_branches: [], muted_repos: [] };
-    const larkOpts: LarkCLIInboxOptions = { documents: [], wiki_spaces: [], triage_rules: "Initial" };
+    const larkOpts: LarkCLIInboxOptions = { inbox_all_chats: [], documents: [], wiki_spaces: [], owned_all_comments: false, triage_rules: "Initial" };
 
     await act(async () =>
       root.render(
@@ -338,10 +338,10 @@ describe("ConnectorControls scope and mutation fencing", () => {
       const reload = vi.fn(() => Promise.resolve());
       const onSaved = vi.fn();
       const larkOpts = new Map<string, LarkCLIInboxOptions>(
-        assistants.map((a) => [a, { documents: [], wiki_spaces: [], triage_rules: `Triage-${a}` }]),
+        assistants.map((a) => [a, { inbox_all_chats: [], documents: [], wiki_spaces: [], owned_all_comments: false, triage_rules: `Triage-${a}` }]),
       );
 
-      const clients = new Map(
+      const clients = new Map<string, ScopedAssistantClient>(
         assistants.map((a) => [
           a,
           makeClient(a, (method, path, body) =>

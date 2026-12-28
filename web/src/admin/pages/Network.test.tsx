@@ -15,7 +15,7 @@ vi.mock("../webauthn", () => ({
 import { toast } from "../../ui/atoms";
 import { setCsrf, setTransport } from "../api";
 import { share } from "../store";
-import type { NetworkView, WebAuthnCredentialsResponse } from "../types";
+import type { NetworkView, WebAuthnCredential, WebAuthnCredentialsResponse } from "../types";
 import { registerAdminSecurityKey } from "../webauthn";
 import { Network } from "./Network";
 
@@ -49,11 +49,11 @@ const baseNetwork = (patch: Partial<NetworkView> = {}): NetworkView => ({
   advertise: ["https://hub.example.com:18662"],
   advertise_ipv6: false,
   advertise_lan: true,
-  tls: { listen: ":18662", fp: "abcdef1234567890" },
-  restart: false,
+  tls: { listen: ":18662", port: 18662, fp: "abcdef1234567890" },
+  restart: { required: false, reasons: [] },
   endpoints: [],
   security: { trusted_cidrs: [], allow_public_plaintext: false },
-  admin: { access: "any", cidrs: [], from_env: false },
+  admin: { access: "any", cidrs: [], session_hours: 24, from_env: false, container: false },
   you: { address: "127.0.0.1", tls: false, allowed: { any: true, lan: true, loopback: true, cidrs: true } },
   ...patch,
 });
@@ -61,7 +61,15 @@ const baseNetwork = (patch: Partial<NetworkView> = {}): NetworkView => ({
 const baseKeys = (): WebAuthnCredentialsResponse => ({
   supported: true,
   credentials: [
-    { id: "key-1", name: "YubiKey", created_at: "2026-11-01T00:00:00Z", last_used_at: null, clone_warning: false },
+    {
+      id: "key-1",
+      name: "YubiKey",
+      transports: ["usb"],
+      backup_eligible: false,
+      backup_state: false,
+      created_at: "2026-11-01T00:00:00Z",
+      clone_warning: false,
+    },
   ],
 });
 
@@ -69,7 +77,7 @@ beforeEach(() => {
   vi.mocked(toast).mockClear();
   vi.mocked(registerAdminSecurityKey).mockReset();
   setCsrf("csrf-tok");
-  share({ restart: false, tls: null });
+  share({ restart: { required: false, reasons: [] }, tls: null });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -80,7 +88,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   setTransport((path, init) => fetch(path, init));
   setCsrf("");
-  share({ restart: false, tls: null });
+  share({ restart: { required: false, reasons: [] }, tls: null });
 });
 
 describe("Network admin page mutation fencing and public URL sync", () => {
@@ -199,10 +207,19 @@ describe("Network admin page mutation fencing and public URL sync", () => {
       let keyDelCount = 0;
       const curView = baseNetwork();
 
-      vi.mocked(registerAdminSecurityKey).mockImplementation(() => {
+      vi.mocked(registerAdminSecurityKey).mockImplementation((name: string) => {
         keyAddCount++;
-        return new Promise<void>((resolve) => {
-          pending.push({ kind: "key-add", resolve: () => resolve(), resolveVoid: resolve });
+        return new Promise<WebAuthnCredential>((resolve) => {
+          const resolveKey = () =>
+            resolve({
+              id: `key-${seed}`,
+              name,
+              transports: ["usb"],
+              backup_eligible: false,
+              backup_state: false,
+              created_at: "2026-11-01T00:00:00Z",
+            });
+          pending.push({ kind: "key-add", resolve: resolveKey, resolveVoid: resolveKey });
         });
       });
 

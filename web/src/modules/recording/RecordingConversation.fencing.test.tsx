@@ -65,11 +65,13 @@ function makeDetail(id: string, running = false): KBDetail {
 
 function makeRec(running = false): RecordingView {
   return {
-    startedAt: Date.parse("2026-12-01T10:00:00Z"),
+    startedAt: "2026-12-01T10:00:00Z",
+    device: "computer",
     partial: running,
+    lines: [],
     attendance: "listener",
     notesOnly: false,
-  } as RecordingView;
+  };
 }
 
 function makeMeeting(over: Partial<MeetingState> = {}): MeetingState {

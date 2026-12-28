@@ -1200,7 +1200,7 @@ describe("ExecutionChannelsCard and ChannelEditor concurrency fencing", () => {
           } else {
             if (hasEditorPending) hits.editorSwitchDuringSave++;
             const others = channelNames.filter((n) => n !== openChannel);
-            const next = prevChannel && prevChannel !== openChannel && rng() < 0.5 ? prevChannel : others[Math.floor(rng() * others.length)]!;
+            const next: string = prevChannel && prevChannel !== openChannel && rng() < 0.5 ? prevChannel : others[Math.floor(rng() * others.length)]!;
             if (next === prevChannel) hits.abaEditorSwitch++;
             prevChannel = openChannel;
             openChannel = next;

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { taskID, taskManagerID, type TaskSummary } from "../../features/tasks";
 import { credentialOwner } from "../../lib/api";
+import { conversationID, todoID } from "../../lib/ids-wire";
 import type { TodoBoardProjection } from "../../lib/todo-board-wire";
 import { TaskWorkspaceDirectionKanban } from "./TaskWorkspaceDirectionKanban";
 
@@ -72,27 +73,27 @@ function makeBoard(taskIds: { id: string; dir: string }[]): TodoBoardProjection 
         key: "in_progress",
         total_count: taskIds.length,
         visible_count: taskIds.length,
-        entries: taskIds.map(({ id }) => ({ todo_id: id })),
+        entries: taskIds.map(({ id }) => ({ todo_id: todoID(id) })),
       },
     ],
     direction_groups: [
       {
-        direction_id: "dir_a",
+        direction_id: conversationID("dir_a"),
         label: "Direction A",
         counts: { needs_you: 0, in_progress: (dirGroupsMap.get("dir_a") ?? []).length, pending_review: 0, waiting: 0, done: 0, total: (dirGroupsMap.get("dir_a") ?? []).length },
-        todo_ids: dirGroupsMap.get("dir_a") ?? [],
+        todo_ids: (dirGroupsMap.get("dir_a") ?? []).map(todoID),
       },
       {
-        direction_id: "dir_b",
+        direction_id: conversationID("dir_b"),
         label: "Direction B",
         counts: { needs_you: 0, in_progress: (dirGroupsMap.get("dir_b") ?? []).length, pending_review: 0, waiting: 0, done: 0, total: (dirGroupsMap.get("dir_b") ?? []).length },
-        todo_ids: dirGroupsMap.get("dir_b") ?? [],
+        todo_ids: (dirGroupsMap.get("dir_b") ?? []).map(todoID),
       },
       {
-        direction_id: "dir_c",
+        direction_id: conversationID("dir_c"),
         label: "Direction C",
         counts: { needs_you: 0, in_progress: (dirGroupsMap.get("dir_c") ?? []).length, pending_review: 0, waiting: 0, done: 0, total: (dirGroupsMap.get("dir_c") ?? []).length },
-        todo_ids: dirGroupsMap.get("dir_c") ?? [],
+        todo_ids: (dirGroupsMap.get("dir_c") ?? []).map(todoID),
       },
     ],
     project_groups: [],

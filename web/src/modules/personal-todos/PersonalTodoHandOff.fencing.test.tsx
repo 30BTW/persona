@@ -37,7 +37,7 @@ const mocks = vi.hoisted(() => ({
   adoptConversation: vi.fn(),
   noteSent: vi.fn(),
   queueToSession: vi.fn(),
-  refreshAssistant: vi.fn(async () => {}),
+  refreshAssistant: vi.fn((..._args: unknown[]) => Promise.resolve()),
   lastMenuItems: [] as MenuItem[],
 }));
 
@@ -110,17 +110,19 @@ function makeTodo(id: string, title = `Todo ${id}`): PersonalTodo {
 
 function makeOffers(tag: string, moreConversations = 1): PersonalTodoHandoffOffers {
   return {
-    presets: [{ id: `preset-${tag}`, title: `Preset ${tag}`, ask: `Ask ${tag}` }],
+    main: null,
+    presets: [{ id: "handle", title: `Preset ${tag}`, ask: `Ask ${tag}` }],
+    targets: [],
+    more: 0,
     conversations: [
       {
         machine_id: machineID("m1"),
         session_id: sessionID(`conv-${tag}`),
         title: `Chat ${tag}`,
-        updated_at: "2026-12-10T10:00:00Z",
+        active_at: "2026-12-10T10:00:00Z",
       },
     ],
     more_conversations: moreConversations,
-    agents: [],
   };
 }
 
@@ -202,7 +204,7 @@ describe("PersonalTodoHandOffBar and deliver() scope & credential-owner fencing"
     // Switch back to m1 (ABA): must NOT resurrect Chat M1 or stale M1 presets before fresh m1 offers resolve
     await renderBar(item1, "m1");
     expect(targetText()).not.toContain("Chat M1");
-    expect(host.querySelector('[data-testid="personal-todo-handoff-chip-preset-M1"]')).toBeNull();
+    expect(host.textContent).not.toContain("Preset M1");
 
     // Now switch credentialOwner to owner-b while an owner-a offer fetch is still pending
     const staleOwnerADef = offerDefs[offerDefs.length - 1]!;
@@ -214,7 +216,7 @@ describe("PersonalTodoHandOffBar and deliver() scope & credential-owner fencing"
       staleOwnerADef.resolve(makeOffers("StaleOwnerA"));
     });
     await flush();
-    expect(host.querySelector('[data-testid="personal-todo-handoff-chip-preset-StaleOwnerA"]')).toBeNull();
+    expect(host.textContent).not.toContain("Preset StaleOwnerA");
   });
 
   it("ignores stale launchNewAgent onStarted and onItemUpdated callbacks after manager or owner switches", async () => {
@@ -288,17 +290,19 @@ describe("PersonalTodoHandOffBar and deliver() scope & credential-owner fencing"
     // In-flight loadMoreConversations signal must be aborted and return no stale m1 rows
     expect(moreDefs[0]!.signal?.aborted).toBe(true);
     moreDefs[0]!.def.resolve({
+      main: null,
       presets: [],
+      targets: [],
+      more: 0,
       conversations: [
         {
           machine_id: machineID("m1"),
           session_id: sessionID("conv-extra-m1"),
           title: "Extra M1 Chat",
-          updated_at: "2026-12-10T10:00:00Z",
+          active_at: "2026-12-10T10:00:00Z",
         },
       ],
       more_conversations: 0,
-      agents: [],
     });
     const rows = await pendingRowsPromise;
     expect(rows).toEqual([]);
@@ -590,13 +594,15 @@ describe("PersonalTodoHandOffBar and deliver() scope & credential-owner fencing"
           }
 
           const currentTag = tagOf(next.scope);
-          const expectedChip = next.loadedOfferTag
-            ? host.querySelector(`[data-testid="personal-todo-handoff-chip-preset-${next.loadedOfferTag}"]`) !== null
-            : true;
-          const allChips = [...host.querySelectorAll('[data-testid^="personal-todo-handoff-chip-preset-"]')].map(
-            (el) => el.getAttribute("data-testid")!,
+          const chipTitles = [...host.querySelectorAll('[data-testid^="personal-todo-handoff-chip-"]')].map(
+            (el) => el.textContent?.trim() ?? "",
           );
-          const stalePresetFound = allChips.some((id) => id !== `personal-todo-handoff-chip-preset-${currentTag}`);
+          const expectedChip = next.loadedOfferTag
+            ? chipTitles.includes(`Preset ${next.loadedOfferTag}`)
+            : true;
+          const stalePresetFound = chipTitles.some(
+            (title) => title.startsWith("Preset ") && title !== `Preset ${currentTag}`,
+          );
           return {
             state: next,
             observed: {

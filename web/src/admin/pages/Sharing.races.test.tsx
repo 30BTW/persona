@@ -123,7 +123,7 @@ describe("Sharing dialog race and double-submit guards", () => {
       subjects: [{ owner_subject: "sub-1", label: "Alice", revision: 1, devices: [], sessions: [], shares: [] }],
     };
 
-    setTransport(async (url, init) => {
+    setTransport(async (url) => {
       const path = url.replace("/api/v1/admin", "").replace(/\?.*$/, "");
       if (path === "/owner-subjects/overview") return reply(overview);
       if (path === "/machines") return reply({ machines: MACHINES, tls: true, restart: { required: false, reasons: [] } });

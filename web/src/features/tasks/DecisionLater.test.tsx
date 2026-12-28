@@ -589,9 +589,10 @@ describe("useDecisionLater concurrency and scope fencing", () => {
           throw new Error(`seed=${seed} step=${res.violation?.stepIndex} action=${JSON.stringify(res.violation?.action)}: ${res.violation?.message}`);
         }
       } finally {
-        if (activeState) {
+        const current = activeState as RefState | null;
+        if (current) {
           await act(async () => {
-            for (const p of activeState!.pending) {
+            for (const p of current.pending) {
               if (!p.settled) {
                 p.settled = true;
                 p.deferred.resolve(undefined);
@@ -599,8 +600,8 @@ describe("useDecisionLater concurrency and scope fencing", () => {
             }
           });
           await settle();
-          await act(async () => activeState!.rootEl.unmount());
-          activeState.hostEl.remove();
+          await act(async () => current.rootEl.unmount());
+          current.hostEl.remove();
           activeState = null;
         }
       }

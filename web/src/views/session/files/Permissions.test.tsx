@@ -184,7 +184,7 @@ describe("PermissionsDialog", () => {
       { path: "~/beta.sh", mode: 0o600, owner: "bob", group: "beta-grp" },
       { path: "~/gamma.sh", mode: 0o640, owner: "carol", group: "gamma-grp" },
     ] as const;
-    const fileByPath = new Map(files.map((f) => [f.path, f]));
+    const fileByPath = new Map<string, (typeof files)[number]>(files.map((f) => [f.path, f]));
 
     const hits = {
       doubleSubmitBlocked: 0,

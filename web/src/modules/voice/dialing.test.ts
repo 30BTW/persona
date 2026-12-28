@@ -490,9 +490,10 @@ describe("a call pressed before its conversation exists", () => {
           throw new Error(`seed=${seed} step=${res.violation?.stepIndex} action=${JSON.stringify(res.violation?.action)}: ${res.violation?.message}`);
         }
       } finally {
-        if (activeState) {
+        const current = activeState as RefState | null;
+        if (current) {
           hangUp();
-          for (const p of activeState.pendingOpens) {
+          for (const p of current.pendingOpens) {
             if (!p.settled) {
               p.settled = true;
               p.resolve(null);
