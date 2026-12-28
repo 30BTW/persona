@@ -87,7 +87,7 @@ func (a *app) repositoryAt(raw string) (r repository, page []string, ssh bool, e
 		raw = "ssh://git@" + host + "/" + strings.TrimPrefix(path, "/")
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Opaque != "" || u.Hostname() == "" {
+	if err != nil || u.Opaque != "" || u.Hostname() == "" || hasDotSegment(u.Path) {
 		return r, nil, false, errAddress
 	}
 	if ssh = u.Scheme == "ssh"; !ssh && (u.Scheme != "https" && u.Scheme != "http" || u.User != nil) {
@@ -110,13 +110,26 @@ func (a *app) repositoryAt(raw string) (r repository, page []string, ssh bool, e
 	if len(parts) < 2 || ssh && len(parts) != 2 || slices.Contains(ownPages, strings.ToLower(parts[0])) {
 		return r, nil, ssh, errAddress
 	}
-	name := strings.TrimSuffix(parts[1], ".git")
-	if !repositorySegment.MatchString(parts[0]) || !repositorySegment.MatchString(name) || strings.HasSuffix(strings.ToLower(name), ".git") ||
-		slices.Contains(parts, "..") {
+	name := trimGit(parts[1])
+	if !repositorySegment.MatchString(parts[0]) || !repositorySegment.MatchString(name) || strings.HasSuffix(strings.ToLower(name), ".git") {
 		return r, nil, ssh, errAddress
 	}
 	r.owner, r.name = strings.ToLower(parts[0]), strings.ToLower(name) // Gitea finds both in any case
 	return r, parts[2:], ssh, nil
+}
+
+// hasDotSegment says whether a segment of a decoded path is . or .., so that an encoded one counts too. It is asked of
+// the whole path, before the page is cut off: a browser resolves such an address to another page than its text says.
+func hasDotSegment(path string) bool {
+	return slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool { return part == "." || part == ".." })
+}
+
+// trimGit takes the .git suffix off a clone address's last segment, in any case, as Persona's own rules do.
+func trimGit(name string) string {
+	if n := len(name) - len(".git"); n >= 0 && strings.EqualFold(name[n:], ".git") {
+		return name[:n]
+	}
+	return name
 }
 
 func (a *app) parseRepository(_ context.Context, in wire.RepoParseParams) (wire.RepoParseResult, error) {

@@ -112,7 +112,7 @@ func (a *app) projectAt(raw string) (p project, page []string, ssh bool, err err
 		raw = "ssh://git@" + host + "/" + strings.TrimPrefix(path, "/")
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Opaque != "" || u.Hostname() == "" {
+	if err != nil || u.Opaque != "" || u.Hostname() == "" || hasDotSegment(u.Path) {
 		return p, nil, false, errAddress
 	}
 	host := webHost(u)
@@ -145,13 +145,27 @@ func (a *app) projectAt(raw string) (p project, page []string, ssh bool, err err
 		return p, nil, ssh, errAddress
 	}
 	last := len(parts) - 1
-	parts[last] = strings.TrimSuffix(parts[last], ".git")
+	parts[last] = trimGit(parts[last])
 	for _, part := range parts {
 		if !projectSegment.MatchString(part) || strings.HasSuffix(strings.ToLower(part), ".git") {
 			return p, nil, ssh, errAddress
 		}
 	}
 	return project{instance: in, path: strings.ToLower(strings.Join(parts, "/"))}, page, ssh, nil
+}
+
+// hasDotSegment says whether a segment of a decoded path is . or .., so that an encoded one counts too. It is asked of
+// the whole path, before the page is cut off: a browser resolves such an address to another page than its text says.
+func hasDotSegment(path string) bool {
+	return slices.ContainsFunc(strings.Split(path, "/"), func(part string) bool { return part == "." || part == ".." })
+}
+
+// trimGit takes the .git suffix off a clone address's last segment, in any case, as Persona's own rules do.
+func trimGit(name string) string {
+	if n := len(name) - len(".git"); n >= 0 && strings.EqualFold(name[n:], ".git") {
+		return name[:n]
+	}
+	return name
 }
 
 // splitPage cuts the page off a web path: what follows /-/, or an older link's /merge_requests/<n> and /issues/<n>.
