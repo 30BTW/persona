@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
   actOnSuggestion, autoStartNotice, canExpand, chainRows, chainTap, chainTime, firstLine, handlingFailed, handlingWord, isContinueAgentSuggestion, preparing, replyPublisher, safeSuggestionLinks, suggestionButtons, suggestionTitle,
-  type AgentConfirmOptions, type ChainEntry, type ChainTap, type InboxSuggestion, type InboxSuggestionLink,
+  canRetryHandling, type AgentConfirmOptions, type ChainEntry, type ChainTap, type InboxSuggestion, type InboxSuggestionLink,
 } from "../../lib/inbox-events";
 import { isDone, itemKey, itemRoute, reloadInbox, sameItem, uncertainReplyKey, useInbox, type InboxItem } from "../../lib/inbox";
 import { getInbox, handOffToMain, itemPath, itemRequest, replaceItem, suggestionAct } from "../../lib/inbox-more";
@@ -453,7 +453,7 @@ function HandlingLine({ item, now, scope, resolveHref, onRouteClick }: { item: I
   const done = isDone(item);
   const effectiveNow = done && item.now === "waiting" ? undefined : now;
   const canSay = !done && !item.suggestion;
-  const failed = canSay && (h ? handlingFailed(item) : item.now === "failed" || item.agent?.state === "failed");
+  const failed = canRetryHandling(item);
   const showSay = sayOpen && canSay && !failed;
   useEffect(() => {
     if (!showSay) resetIme();

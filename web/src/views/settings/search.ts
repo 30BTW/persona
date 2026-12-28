@@ -130,6 +130,8 @@ const SHARED_INDEX: SearchGroup[] = [
     group: t("settings-inbox-twin.title"),
     hint: words(
       t("settings-inbox-twin.search"),
+      t("settings-inbox-twin.machine"),
+      t("settings-inbox-twin.machine_default"),
       t("settings-inbox-twin.auto_start_agent_title"),
       t("settings-inbox-twin.auto_start_delay_title"),
       t("settings-inbox-twin.off_hours_only_title"),

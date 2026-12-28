@@ -17,7 +17,7 @@
   "parent_deep": "关联层级超过 8 层，请选择其他上级。",
   "bulk_limit": "一次请求的内容过多，请分批操作。",
   "bulk_done_required": "请提供处理状态和内容列表。",
-  "bulk_action": "请选择归档、忽略或重新打开。",
+  "bulk_action": "请选择归档、忽略、重新打开或重试。",
   "todo_read_only": "此设备不能修改待办",
   "merge_too_few_rows": "请至少选两行再合并",
   "merge_none": "没有可合并的内容：这些行已不存在或已合并",

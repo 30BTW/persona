@@ -1,5 +1,38 @@
 schema_version: 1
 items:
+  - id: inbox-twin-computer-and-retry
+    title: Choose a computer for the AI twin and retry failed Inbox items
+    priority: P2
+    kind: feature
+    client_changes:
+      - Offer a computer and its connection status in AI twin settings, with a choice to follow the assistant default.
+      - Show Retry failed only for failed items in view or in the selection. Keep requests scoped to their manager.
+    impact: People using multiple computers can keep Inbox processing available and recover failed items together.
+    rollout: An unset computer follows the assistant default. Older clients can still retry individual items.
+    clients:
+      server:
+        status: shipped
+        note: PR 1a adds live settings, owner confirmation, physical failover and visibility-checked bulk retry.
+      web:
+        status: shipped
+        note: PR 1a adds the computer selector and contextual retry actions.
+      ios:
+        status: gap
+        note: PR 1b will add native settings and retry actions with the existing bulk confirmation threshold.
+      android:
+        status: gap
+        note: A follow-up slice will add native settings and bulk retry.
+      harmony:
+        status: gap
+        note: A follow-up slice will add native settings and bulk retry.
+    exit_bar: Each client can select or reset the computer and retry only eligible failed items.
+    evidence:
+      issues: [45607]
+      paths:
+        - server/internal/extmgr/inbox_twin_settings.go
+        - server/internal/assistant/inbox_bulk.go
+        - web/src/views/settings/InboxTwinSettings.tsx
+        - web/src/views/inbox/InboxList.tsx
   - id: workspace-project-groups
     title: Preserve native project groups when choosing an Agent workspace
     priority: P2

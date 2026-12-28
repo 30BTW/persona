@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [inbox-twin-computer-and-retry](#inbox-twin-computer-and-retry) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 | [workspace-project-groups](#workspace-project-groups) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
 | [orca-bot-rows](#orca-bot-rows) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `gap` |
 | [reply-visualizations](#reply-visualizations) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
@@ -97,6 +98,26 @@
 | [queued-model-change](#queued-model-change) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 
 ## Item profiles
+
+### inbox-twin-computer-and-retry
+
+**Title:** Choose a computer for the AI twin and retry failed Inbox items · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Offer a computer and its connection status in AI twin settings, with a choice to follow the assistant default.
+   - Show Retry failed only for failed items in view or in the selection. Keep requests scoped to their manager.
+2. **Impact**: People using multiple computers can keep Inbox processing available and recover failed items together.
+3. **Rollout**: An unset computer follows the assistant default. Older clients can still retry individual items.
+4. **Client status**:
+   - **Server** (`shipped`): PR 1a adds live settings, owner confirmation, physical failover and visibility-checked bulk retry.
+   - **Web** (`shipped`): PR 1a adds the computer selector and contextual retry actions.
+   - **iOS** (`gap`): PR 1b will add native settings and retry actions with the existing bulk confirmation threshold.
+   - **Android** (`gap`): A follow-up slice will add native settings and bulk retry.
+   - **Harmony** (`gap`): A follow-up slice will add native settings and bulk retry.
+5. **Exit bar**: Each client can select or reset the computer and retry only eligible failed items.
+6. **Evidence**:
+   - Issues: [#45607](https://github.com/nwverse/persona/issues/45607)
+   - Paths: `server/internal/extmgr/inbox_twin_settings.go`, `server/internal/assistant/inbox_bulk.go`, `web/src/views/settings/InboxTwinSettings.tsx`, `web/src/views/inbox/InboxList.tsx`
 
 ### workspace-project-groups
 
