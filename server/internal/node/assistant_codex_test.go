@@ -861,7 +861,7 @@ func TestCodexApprovals(t *testing.T) {
 	}
 	waitFor(t, "refusal passed on", func() bool {
 		s := f.sent("turn/steer")
-		return len(s) == 1 && strings.Contains(string(s[0].Params), "别删")
+		return len(s) == 1 && strings.Contains(string(s[0].Params), "别删") && strings.Contains(string(s[0].Params), `"owner-refusal:`)
 	})
 
 	// MCP tool calls: Persona's own run unasked, others are asked about.
@@ -885,6 +885,10 @@ func TestCodexApprovals(t *testing.T) {
 	if res["decision"] != "accept" || len(fh.interactions()) != 3 {
 		t.Fatalf("acceptEdits file change: %v", res)
 	}
+	command(10, `ex POST /conversations/7123/messages {"text":"hi"}`) // the gate asks by itself, and the words stay the owner's
+	waitFor(t, "every refusal passed on as the owner's", func() bool {
+		return len(f.sent("turn/steer")) == 3 && strings.Count(fmt.Sprintf("%s", f.sent("turn/steer")), "owner-refusal:") == 3
+	})
 
 	// request_user_input: the phone's question card, answers by question id.
 	fh.mu.Lock()
@@ -927,14 +931,10 @@ func TestResolveAssistantKey(t *testing.T) {
 	n := codexTestNode(t)
 	p := &assistantProc{id: testThread}
 	n.processes.Register("", "proc-1", p)
-	if got := n.resolveAssistantKey("proc-1"); got != testThread {
-		t.Errorf("key → %s", got)
-	}
-	if got := n.resolveAssistantKey("proc-unknown"); got != "proc-unknown" {
-		t.Errorf("unknown key → %s", got)
-	}
-	if got := n.resolveAssistantKey(testThread); got != testThread {
-		t.Errorf("session id → %s", got)
+	for key, want := range map[string]string{"proc-1": testThread, "proc-unknown": "proc-unknown", testThread: testThread} {
+		if got := n.resolveAssistantKey(key); got != want {
+			t.Errorf("%s → %s, want %s", key, got, want)
+		}
 	}
 }
 
@@ -949,11 +949,10 @@ func TestModeFromCodex(t *testing.T) {
 			t.Errorf("%s → (%s, %s) → %s", mode, a, s, got)
 		}
 	}
-	if got := modelpool.ModeFromCodex("untrusted", "danger-full-access"); got != proto.ModeBypass {
-		t.Errorf("historical full access read as %q", got)
-	}
-	if got := modelpool.ModeFromCodex("untrusted", "read-only"); got != proto.ModePlan {
-		t.Errorf("historical plan read as %q", got)
+	for sandbox, want := range map[string]string{"danger-full-access": proto.ModeBypass, "read-only": proto.ModePlan} {
+		if got := modelpool.ModeFromCodex("untrusted", sandbox); got != want {
+			t.Errorf("historical %s read as %q, want %q", sandbox, got, want)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 func TestSelectBriefInput(t *testing.T) {
@@ -75,5 +76,13 @@ func TestSelectBriefInputOwnerContext(t *testing.T) {
 		if index != 0 || source != nil || words != want {
 			t.Errorf("input for %q = (%d, %+v, %q), want owner text %q", input, index, source, words, want)
 		}
+	}
+}
+
+// A refusal inside the turn is not what the work was asked for.
+func TestSelectBriefInputPassesARefusal(t *testing.T) {
+	items := []proto.Item{{Role: "user", Kind: proto.KindText, Text: "Find out why."}, {Role: "system", Kind: proto.KindNotice, Text: transcript.RefusedNotice}}
+	if i, source, words := turnread.SelectBriefInput(items, func(s string) string { return s }); i != 0 || source != nil || words != "Find out why." {
+		t.Fatalf("(%d, %+v, %q)", i, source, words)
 	}
 }

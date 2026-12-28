@@ -174,6 +174,22 @@ not screen reading or typing into the terminal. Panes it cannot join retain the 
   - Approvals (commands, file changes, permissions, MCP tools) and Plan-mode `request_user_input` are app-server requests, converted to the same cards as the assistant's
     (with `agent: "codex"`, Codex's reason, and "Always Approve" = this session: `acceptForSession` / permission `scope: session`). Answers return through the protocol.
     If a reason accompanies a denial, return `decline`, then inject the reason as a message into this turn (`turn/steer`, like the assistant's `tellModel`).
+    Without an answer from Codex the words go into the turn once more. The owner's are sent as a message only when they are known not to be there: Codex says that the turn is over, or lists it as ended without them. A turn that was stopped gets none.
+    What a rule of the session or a supervisor says never is, for each refusal would be one more turn; it is shown as Persona's line, not as the owner's words (`assistant/refused_by_persona`).
+    To Codex those words are a user message like any other, so they go with an id of their own (`clientUserMessageId`, `persona-refused:…`), which Codex keeps
+    in the rollout (`client_id`) and lists (`clientId`): 0.153.4, 0.177.4 and 0.180.0 all do, and the terminal gives each typed message one too. The id says whose the line is, never its
+    wording: the parser makes a system notice of it (`transcript.RefusedNotice`), so nothing takes it for the owner's words or for the input or the end of a turn, and the same words with another id
+    stay the owner's. The Assistant's own Codex sends them the same way. An older version's line has no id: it is Persona's only when it is nothing but the head of `assistant/refused` and what a read-only session or a
+    task's boundary refuses with, on one line for the boundary, and stands within a turn (`prompts.SaidByPersona`). So a message from an app that joins a running turn, and is such a line copied whole, is taken for Persona's too:
+    Codex gets it, and the conversation shows the grey line in its place. A rule's words that an older version queued opened a turn of their own; those stay the owner's.
+  - An answer that cannot get to Codex is not dropped in silence. Codex lists the choices of its own dialog (`availableDecisions`: accept, the
+    execpolicy amendment, cancel). It takes `decline` although that is not listed: the command does not run and the turn goes on, where
+    `cancel` would interrupt it. So a plain refusal of a command or file change goes out as `decline`, the assistant's too, since it grants nothing.
+    The answer to a command or file change is kept for up to an hour, until `serverRequest/resolved`: Codex sends an open request again
+    with the same id and params on `thread/resume`, also to a new connection, and is told then. A permission that somebody else gave, or an
+    answer that Codex does not offer, brings the card back once, which says so. Codex waits without an end, so these cards do for 24 hours;
+    a plan's keeps its 30 minutes, and one with secret fields the hub's own limit.
+    Whatever leaves an open request without an answer is one line in the node's log (`left unanswered`), without the command. The end of the connection is not: the next one is asked again.
   - Async questions (`request_user_input_async`) are messages, not requests. Recognize them from rollout as before ("Questions and approvals"); send the answer envelope as an app-server message (`turn/start` / `turn/steer`).
   - Phone messages use `turn/start` when idle or `turn/steer` with the current turn while working (for a turn already running before connection, read it once with `thread/read`).
     No terminal typing: computer input drafts stay untouched, neither swallowed nor mixed into the message.
@@ -187,7 +203,7 @@ not screen reading or typing into the terminal. Panes it cannot join retain the 
     from the reply to `turn/start` on (#4865, `docs/protocol/agent-states.md`, "Codex").
   - Thinking effort can be changed on the phone (permission mode cannot); see "Thinking effort" below.
   - Computer answers first: `serverRequest/resolved` removes the card (`interaction.dismiss`); a later phone answer does nothing. Phone answers first: the app-server settles the request.
-    Simultaneous answers: app-server accepts only the first, and runs the command only once. Observers never auto-answer (`codex_remote_asks.go`).
+    Simultaneous answers: app-server accepts only the first, and runs the command only once. Observers never answer on their own (`codex_remote_asks_shim.go`); they repeat an answer only to the same question.
   - On a shared pane, the root TUI can display a child's approval, and it can keep drawing it after the app-server has settled it.
     The node identifies app-server approval overlays in screen-card reads, and the hub withdraws their screen copies.
     Independent terminal dialogs such as folder trust and Hooks Review still use their existing screen-card behavior.
