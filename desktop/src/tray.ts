@@ -13,8 +13,9 @@ export function closeToTray(
   quitting: () => boolean,
   canActivate: () => boolean = () => true,
 ): void {
+  if (window.isDestroyed()) return;
   window.on("close", event => {
-    if (quitting()) return;
+    if (window.isDestroyed() || quitting()) return;
     event.preventDefault();
     window.hide();
   });
@@ -40,13 +41,19 @@ function trayIcon(): NativeImage {
   return nativeImage.createFromPath(join(import.meta.dirname, "assets", trayIconFile(process.platform)));
 }
 
-export function installTray(labels: TrayLabels, open: () => void, quit: () => void, update: (action: UpdateAction) => void, live?: (action: TrayLiveAction) => void): DesktopTray {
+export function installTray(labels: TrayLabels, openWindow: () => void, quit: () => void, update: (action: UpdateAction) => void, live?: (action: TrayLiveAction) => void): DesktopTray {
   // Resolve the current main window at click time: the local setup window may have closed before it existed.
   const tray = new Tray(trayIcon());
   tray.setToolTip("Persona");
+  const open = () => {
+    if (!tray.isDestroyed()) openWindow();
+  };
   let updateItems: readonly UpdateMenuItem[] = [];
   let liveItems: readonly LiveMenuItem[] = [];
-  const draw = () => tray.setContextMenu(Menu.buildFromTemplate(trayTemplate(labels, updateItems, { open, quit, update, live }, liveItems)));
+  const draw = () => {
+    if (tray.isDestroyed()) return;
+    tray.setContextMenu(Menu.buildFromTemplate(trayTemplate(labels, updateItems, { open, quit, update, live }, liveItems)));
+  };
   draw();
   tray.on("click", open);
   return {
