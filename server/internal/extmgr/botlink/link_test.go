@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -392,4 +393,28 @@ func TestReplaceClearsInfo(t *testing.T) {
 	if info := l.Info(); info.OpenID != "" || info.Name != "" {
 		t.Fatalf("stale identity not cleared: %+v", info)
 	}
+}
+
+// lateInfo answers the identity read only after its connection was cancelled.
+type lateInfo struct{ botport.Client }
+
+func (lateInfo) BotInfo(ctx context.Context) (botcard.BotInfo, error) {
+	<-ctx.Done()
+	return botcard.BotInfo{OpenID: "ou_old", Name: "Old"}, nil
+}
+
+// An identity read that ends while Replace waits for the old Run must not bring the old bot back.
+func TestReplaceDropsLateInfo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn := newFakeConn(t, true)
+		l := New(t.Logf, time.Minute, func(botport.Client) Conn { return conn })
+		l.Replace(context.Background(), func() Target { return TargetOf(lateInfo{}, true) })
+		synctest.Wait()
+		go l.Replace(context.Background(), func() Target { return TargetOf(nil, false) })
+		synctest.Wait()
+		if info := l.Info(); info != (botcard.BotInfo{}) {
+			t.Errorf("the replaced bot is back: %+v", info)
+		}
+		close(conn.release)
+	})
 }

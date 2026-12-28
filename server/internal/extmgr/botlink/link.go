@@ -200,7 +200,8 @@ func (l *Link) readInfo(ctx context.Context, client botport.Client, gen *generat
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.cur == gen {
+	// Replace cancels a generation and clears info under this lock, but leaves it current until its Run returns.
+	if l.cur == gen && ctx.Err() == nil {
 		l.info = info
 	}
 }
