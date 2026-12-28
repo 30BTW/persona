@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -94,37 +96,130 @@ func hashReceiptKey(rawKey string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// redactStoreError removes the host paths of the extension's data directory from a storage error, so an error shown
-// to people or written to a log never names a path on the host. Paths are matched as given, cleaned, with forward
-// slashes and with escaped backslashes as a quoted Windows path prints them.
+// redactStoreError removes the host paths from a storage error, so an error shown to people or written to a log never
+// names a path on the host. It redacts the given paths, the paths carried by *fs.PathError and *os.LinkError, and
+// their non-root ancestors. All path forms are deduplicated and replaced longest first in a single pass, so a shorter
+// ancestor cannot hide part of a longer path and replaced text is never scanned again.
 func redactStoreError(err error, paths ...string) error {
 	if err == nil {
 		return nil
 	}
-	msg := err.Error()
-	for _, p := range paths {
-		if p == "" || p == "." || p == string(filepath.Separator) {
-			continue
-		}
-		clean := filepath.Clean(p)
-		forms := []string{
-			p,
-			clean,
-			filepath.ToSlash(p),
-			filepath.ToSlash(clean),
-			strings.ReplaceAll(p, `\`, `\\`),
-			strings.ReplaceAll(clean, `\`, `\\`),
-		}
-		for _, form := range forms {
-			if form != "" && form != "." && form != string(filepath.Separator) {
-				msg = strings.ReplaceAll(msg, form, "[redacted path]")
-			}
+	candidates := make([]string, 0, len(paths)+6)
+	candidates = append(candidates, paths...)
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		candidates = append(candidates, pathErr.Path)
+	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		candidates = append(candidates, linkErr.Old, linkErr.New)
+	}
+	forms := map[string]struct{}{}
+	for _, p := range candidates {
+		for _, candidate := range storePathWithAncestors(p) {
+			addStorePathForms(forms, candidate)
 		}
 	}
+	if len(forms) == 0 {
+		return err
+	}
+	ordered := make([]string, 0, len(forms))
+	for form := range forms {
+		ordered = append(ordered, form)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if len(ordered[i]) != len(ordered[j]) {
+			return len(ordered[i]) > len(ordered[j])
+		}
+		return ordered[i] < ordered[j]
+	})
+	pairs := make([]string, 0, 2*len(ordered))
+	for _, form := range ordered {
+		pairs = append(pairs, form, "[redacted path]")
+	}
+	msg := strings.NewReplacer(pairs...).Replace(err.Error())
 	if msg == err.Error() {
 		return err
 	}
 	return errors.New(msg)
+}
+
+// storePathWithAncestors is p and each non-root ancestor of it, walking with filepath.Dir and, off Windows, also over
+// backslashes so a Windows style path in an error or test is redacted on every host.
+func storePathWithAncestors(p string) []string {
+	if p == "" || isRootStorePath(p) {
+		return nil
+	}
+	var out []string
+	add := func(candidate string) {
+		for _, value := range []string{candidate, filepath.Clean(candidate)} {
+			if value != "" && !isRootStorePath(value) {
+				out = append(out, value)
+			}
+		}
+	}
+	add(p)
+	for cur := filepath.Clean(p); !isRootStorePath(cur); {
+		next := filepath.Dir(cur)
+		if next == cur || isRootStorePath(next) {
+			break
+		}
+		add(next)
+		cur = next
+	}
+	if filepath.Separator != '\\' && strings.Contains(p, `\`) {
+		cur := p
+		for {
+			trimmed := strings.TrimRight(cur, `\/`)
+			if trimmed == "" || isRootStorePath(trimmed) {
+				break
+			}
+			idx := strings.LastIndexAny(trimmed, `\/`)
+			if idx < 0 {
+				break
+			}
+			parent := trimmed[:idx]
+			if parent == "" || isRootStorePath(parent) {
+				break
+			}
+			add(parent)
+			cur = parent
+		}
+	}
+	return out
+}
+
+func isRootStorePath(p string) bool {
+	if p == "" || p == "." || p == "/" || p == `\` || p == string(filepath.Separator) {
+		return true
+	}
+	if len(p) == 2 && p[1] == ':' && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) {
+		return true
+	}
+	if len(p) == 3 && p[1] == ':' && (p[2] == '/' || p[2] == '\\') && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) {
+		return true
+	}
+	vol := filepath.VolumeName(p)
+	return vol != "" && (p == vol || p == vol+`\` || p == vol+"/")
+}
+
+func addStorePathForms(forms map[string]struct{}, p string) {
+	clean := filepath.Clean(p)
+	for _, form := range []string{
+		p,
+		clean,
+		filepath.ToSlash(p),
+		filepath.ToSlash(clean),
+		strings.ReplaceAll(p, `\`, `/`),
+		strings.ReplaceAll(clean, `\`, `/`),
+		strings.ReplaceAll(p, `\`, `\\`),
+		strings.ReplaceAll(clean, `\`, `\\`),
+	} {
+		if form == "" || len(form) < 2 || isRootStorePath(form) {
+			continue
+		}
+		forms[form] = struct{}{}
+	}
 }
 
 func openWriteStore(dir string) (*writeStore, error) {
