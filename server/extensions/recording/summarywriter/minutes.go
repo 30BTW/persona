@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -371,8 +372,9 @@ func (s *Service) runMinutes(ctx context.Context, did kbdoc.DomainID, quiet bool
 // saveMinutes stores minutes the model wrote. Minutes the store does not take are kept (laterTries): the next rounds
 // save them again and ask no model.
 func (s *Service) saveMinutes(ctx context.Context, did kbdoc.DomainID, made *madeMinutes) (*minutesResult, error) {
-	doc, m := made.doc, made.from
+	m := made.from
 	effectiveQuiet, settled := made.quiet, false
+	var savedDoc *minutesDoc
 	_, err := s.commit(ctx, "", func(attempt int) (kbdoc.Commit, error) {
 		cur, curRev, exists, rerr := s.loadMeta(ctx, did)
 		if rerr != nil {
@@ -386,6 +388,11 @@ func (s *Service) saveMinutes(ctx context.Context, did kbdoc.DomainID, made *mad
 		}
 		alreadySettled := cur.MinutesState == stateReady && cur.MinutesRev >= cur.Revision
 		effectiveQuiet = made.quiet && cur.Revision == m.Revision && (quietMinutes(cur) || (cur.MinutesAsks > m.MinutesAsks && alreadySettled))
+		// Clone made.doc on every attempt so failed CAS or laterTries retries
+		// never mutate cached debate spans/version in place and concurrent
+		// retries cannot race on shared document state.
+		doc := cloneMinutesDoc(made.doc)
+		doc.Revision = m.Revision
 		// A CAS retry may follow a concurrent minutes write: never reuse a
 		// version that already exists.
 		nextVersion := max(doc.Version, cur.MinutesVersion+1)
@@ -403,6 +410,7 @@ func (s *Service) saveMinutes(ctx context.Context, did kbdoc.DomainID, made *mad
 		if err != nil {
 			return kbdoc.Commit{}, err
 		}
+		savedDoc = doc
 		cur.MinutesVersion = nextVersion
 		// Made from the text the model read: an upload that came meanwhile, or a request (the owner's, a photo's), has them
 		// made again.
@@ -441,11 +449,97 @@ func (s *Service) saveMinutes(ctx context.Context, did kbdoc.DomainID, made *mad
 	s.later.drop(did)
 	s.parts.drop(did)
 
-	result := &minutesResult{ID: did, Version: doc.Version, Revision: doc.Revision, Quiet: effectiveQuiet, Minutes: doc}
+	result := &minutesResult{ID: did, Version: savedDoc.Version, Revision: savedDoc.Revision, Quiet: effectiveQuiet, Minutes: savedDoc}
 	if settled && !effectiveQuiet && s.notify.OnMinutesWritten != nil { // else the ones made again are told
-		s.notify.OnMinutesWritten(ctx, MinutesWrittenEvent{ID: did, Revision: doc.Revision, Version: doc.Version})
+		s.notify.OnMinutesWritten(ctx, MinutesWrittenEvent{ID: did, Revision: savedDoc.Revision, Version: savedDoc.Version})
 	}
 	return result, nil
+}
+
+// cloneMinutesDoc returns a deep copy of src so saveMinutes can apply speaker
+// attribution, version, and revision updates without mutating cached made.doc.
+func cloneMinutesDoc(src *minutesDoc) *minutesDoc {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	cp.Attendees = slices.Clone(src.Attendees)
+	cp.Points = slices.Clone(src.Points)
+	cp.Decisions = slices.Clone(src.Decisions)
+	cp.Actions = slices.Clone(src.Actions)
+	cp.Open = slices.Clone(src.Open)
+	cp.References = slices.Clone(src.References)
+	if src.Overview != nil {
+		ov := *src.Overview
+		if src.Overview.Conclusions != nil {
+			ov.Conclusions = make([]minuteConclusion, len(src.Overview.Conclusions))
+			for i, c := range src.Overview.Conclusions {
+				c.Strong = slices.Clone(c.Strong)
+				ov.Conclusions[i] = c
+			}
+		}
+		if src.Overview.Groups != nil {
+			ov.Groups = make([]minuteGroup, len(src.Overview.Groups))
+			for gi, g := range src.Overview.Groups {
+				if g.Topics != nil {
+					topics := make([]minuteTopic, len(g.Topics))
+					for ti, tp := range g.Topics {
+						if tp.Bullets != nil {
+							bullets := make([]minuteBullet, len(tp.Bullets))
+							for bi, b := range tp.Bullets {
+								b.Strong = slices.Clone(b.Strong)
+								bullets[bi] = b
+							}
+							tp.Bullets = bullets
+						}
+						topics[ti] = tp
+					}
+					g.Topics = topics
+				}
+				ov.Groups[gi] = g
+			}
+		}
+		cp.Overview = &ov
+	}
+	if src.Debates != nil {
+		cp.Debates = make([]minuteDebate, len(src.Debates))
+		for di, d := range src.Debates {
+			if d.Positions != nil {
+				positions := make([]minuteDebatePosition, len(d.Positions))
+				for pi, p := range d.Positions {
+					if p.Span != nil {
+						sp := *p.Span
+						p.Span = &sp
+					}
+					p.Over = maps.Clone(p.Over)
+					if p.Also != nil {
+						also := make([]minuteDebateAlso, len(p.Also))
+						for ai, a := range p.Also {
+							if a.Span != nil {
+								sp := *a.Span
+								a.Span = &sp
+							}
+							a.Over = maps.Clone(a.Over)
+							also[ai] = a
+						}
+						p.Also = also
+					}
+					positions[pi] = p
+				}
+				d.Positions = positions
+			}
+			if d.Outcome != nil {
+				out := *d.Outcome
+				if out.Decision != nil {
+					dec := *out.Decision
+					out.Decision = &dec
+				}
+				d.Outcome = &out
+			}
+			cp.Debates[di] = d
+		}
+	}
+	return &cp
 }
 
 func (s *Service) completeJSON(ctx context.Context, purpose, system, user string, maxTokens int) ([]byte, error) {
