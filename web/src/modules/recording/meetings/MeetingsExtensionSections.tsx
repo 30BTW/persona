@@ -2,8 +2,9 @@
 // renders live declarative views contributed by installed extensions (such as ongoing meetings and calls). Empty views
 // and unsupported answers stay visually hidden without unmounting ExtensionUI so `ui.invalidate` and `refresh_after`
 // bring new ongoing meetings onto the page automatically and hide them again once they end.
-import { Suspense, useCallback, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../../i18n";
+import { credentialOwner, onCredentialChange, subscribeCredentialOwner } from "../../../lib/api";
 import { useExtensionSlot } from "../../../lib/extension-slots";
 import type { UIView } from "../../../lib/extension-ui";
 import type { UIPlace } from "../../../lib/extension-ui-slots";
@@ -11,6 +12,11 @@ import { evalBindableBoolean } from "../../../lib/view-expr";
 import { cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { ExtensionUI, nameBesideTitle } from "../../../views/extensions/ExtensionSlots";
+
+const subscribeAuthOwner = (listener: () => void) =>
+  typeof window !== "undefined" && typeof window.addEventListener === "function"
+    ? subscribeCredentialOwner(listener)
+    : onCredentialChange(listener);
 
 /** True when a rendered declarative view has at least one visible section with visible items or section chrome. */
 export function hasVisibleViewContent(view: UIView | null | undefined): boolean {
@@ -24,13 +30,30 @@ export function hasVisibleViewContent(view: UIView | null | undefined): boolean 
 }
 
 export function MeetingsExtensionSections() {
+  const owner = useSyncExternalStore(subscribeAuthOwner, credentialOwner, credentialOwner);
   const sections = useExtensionSlot("meetings_section");
-  const [visibleByKey, setVisibleByKey] = useState<Record<string, boolean>>({});
-  const setSectionVisible = useCallback((key: string, visible: boolean) => {
-    setVisibleByKey((prev) => (prev[key] === visible ? prev : { ...prev, [key]: visible }));
+  const [visibility, setVisibility] = useState<{ owner: string; byKey: Record<string, boolean> }>(() => ({
+    owner,
+    byKey: {},
+  }));
+  const activeOwnerRef = useRef(owner);
+  activeOwnerRef.current = owner;
+
+  useEffect(() => {
+    setVisibility((prev) => (prev.owner === owner ? prev : { owner, byKey: {} }));
+  }, [owner]);
+
+  const setSectionVisible = useCallback((expectedOwner: string, key: string, visible: boolean) => {
+    if (activeOwnerRef.current !== expectedOwner || credentialOwner() !== expectedOwner) return;
+    setVisibility((prev) => {
+      const base = prev.owner === expectedOwner ? prev.byKey : {};
+      if (prev.owner === expectedOwner && base[key] === visible) return prev;
+      return { owner: expectedOwner, byKey: { ...base, [key]: visible } };
+    });
   }, []);
 
   if (!sections.length) return null;
+  const visibleByKey = visibility.owner === owner ? visibility.byKey : {};
   const anyVisible = sections.some((place) => Boolean(visibleByKey[`${place.extension}/${place.id}`]));
 
   return (
@@ -46,7 +69,8 @@ export function MeetingsExtensionSections() {
         const key = `${place.extension}/${place.id}`;
         return (
           <MeetingsSection
-            key={key}
+            key={`${owner}\u0000${key}`}
+            owner={owner}
             place={place}
             sectionKey={key}
             visible={Boolean(visibleByKey[key])}
@@ -59,33 +83,46 @@ export function MeetingsExtensionSections() {
 }
 
 function MeetingsSection({
+  owner,
   place,
   sectionKey,
   visible,
   onVisibilityChange,
 }: {
+  owner: string;
   place: UIPlace;
   sectionKey: string;
   visible: boolean;
-  onVisibilityChange: (key: string, visible: boolean) => void;
+  onVisibilityChange: (expectedOwner: string, key: string, visible: boolean) => void;
 }) {
   const [gone, setGone] = useState(false);
   const [drawnTitle, setDrawnTitle] = useState<string>();
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleView = useCallback(
     (view: UIView) => {
+      if (!mountedRef.current || credentialOwner() !== owner) return;
       setDrawnTitle(view.title?.trim() || undefined);
-      onVisibilityChange(sectionKey, hasVisibleViewContent(view));
+      onVisibilityChange(owner, sectionKey, hasVisibleViewContent(view));
     },
-    [onVisibilityChange, sectionKey],
+    [onVisibilityChange, owner, sectionKey],
   );
   const handleHidden = useCallback(() => {
-    onVisibilityChange(sectionKey, false);
-  }, [onVisibilityChange, sectionKey]);
+    if (!mountedRef.current || credentialOwner() !== owner) return;
+    onVisibilityChange(owner, sectionKey, false);
+  }, [onVisibilityChange, owner, sectionKey]);
   const handleMissing = useCallback(() => {
-    onVisibilityChange(sectionKey, false);
+    if (!mountedRef.current || credentialOwner() !== owner) return;
+    onVisibilityChange(owner, sectionKey, false);
     setGone(true);
-  }, [onVisibilityChange, sectionKey]);
+  }, [onVisibilityChange, owner, sectionKey]);
 
   if (gone) return null;
 
