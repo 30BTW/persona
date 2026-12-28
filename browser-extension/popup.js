@@ -158,6 +158,9 @@ function showView(name) {
     clearUrlRulesTimers();
     if (urlRulesSaved) urlRulesSaved.hidden = true;
   }
+  if (name !== "qr") {
+    setQrRefreshBusy(false);
+  }
   viewSetup.hidden = name !== "setup";
   viewQr.hidden = name !== "qr";
   viewConnected.hidden = name !== "connected";
@@ -179,6 +182,11 @@ function setSetupBusy(busy, mode = "qr") {
   webAuthSetupBtn.disabled = busy;
   connectBtn.textContent = busy && mode === "qr" ? msg("popupConnecting") : msg("popupConnectButton");
   webAuthSetupBtn.textContent = busy && mode === "web" ? msg("popupConnecting") : msg("popupWebAuthButton");
+}
+
+function setQrRefreshBusy(busy) {
+  qrRefreshBtn.disabled = busy;
+  qrRefreshBtn.textContent = busy ? msg("popupConnecting") : msg("popupQrRefresh");
 }
 
 function renderRuleChips(rulesText) {
@@ -357,6 +365,7 @@ function renderChallengeView(challenge, { statusText = msg("popupQrHint") } = {}
   confirmBtn.disabled = true;
   confirmBtn.textContent = msg("popupQrConfirm");
   qrWebAuthBtn.hidden = false;
+  setQrRefreshBusy(false);
   qrStatus.textContent = statusText;
   showQrError("");
   showView("qr");
@@ -458,24 +467,48 @@ function schedulePoll(seq) {
   }, 1500);
 }
 
-async function beginAuthFlow(rawUrl, { openWebAuth = false } = {}) {
+async function beginAuthFlow(rawUrl, { openWebAuth = false, fromQr = false } = {}) {
+  if (fromQr && qrRefreshBtn.disabled) return;
   const normalized = normalizeHubUrl(rawUrl);
   if (!normalized) {
-    showSetupError(msg("popupErrorBadUrl"));
+    if (fromQr) showQrError(msg("popupErrorBadUrl"));
+    else showSetupError(msg("popupErrorBadUrl"));
     return;
   }
 
   const seq = ++flowSeq;
   stopPolling();
-  showSetupError("");
-  setSetupBusy(true, openWebAuth ? "web" : "qr");
+  const setBusy = (busy) => {
+    if (fromQr) setQrRefreshBusy(busy);
+    else setSetupBusy(busy, openWebAuth ? "web" : "qr");
+  };
+  const showFailure = async (text) => {
+    setBusy(false);
+    if (fromQr) {
+      qrStatus.textContent = "";
+      showQrError(text);
+      await clearPendingPairing().catch(() => {});
+    } else {
+      showSetupError(text);
+    }
+  };
+  if (fromQr) {
+    activeChallenge = null;
+    qrBox.hidden = true;
+    qrWebAuthBtn.hidden = true;
+    confirmForm.hidden = true;
+    qrStatus.textContent = msg("popupConnecting");
+    showQrError("");
+  } else {
+    showSetupError("");
+  }
+  setBusy(true);
 
   try {
     const health = await checkHubHealth(normalized);
     if (seq !== flowSeq) return;
     if (!health.supportsBrowserQrLogin) {
-      setSetupBusy(false);
-      showSetupError(msg("popupErrorNoQrSupport"));
+      await showFailure(msg("popupErrorNoQrSupport"));
       return;
     }
 
@@ -502,7 +535,7 @@ async function beginAuthFlow(rawUrl, { openWebAuth = false } = {}) {
     });
     if (seq !== flowSeq) return;
 
-    setSetupBusy(false);
+    setBusy(false);
     renderChallengeView(challenge, {
       statusText: openWebAuth ? msg("popupWebAuthWaiting") : msg("popupQrHint"),
     });
@@ -512,9 +545,11 @@ async function beginAuthFlow(rawUrl, { openWebAuth = false } = {}) {
     }
   } catch (err) {
     if (seq !== flowSeq) return;
-    setSetupBusy(false);
-    if (err.upgradeMessageKey) return stopLoginForUpgrade(err.upgradeMessageKey);
-    showSetupError(err?.message || "Connection failed");
+    if (err.upgradeMessageKey) {
+      setBusy(false);
+      return stopLoginForUpgrade(err.upgradeMessageKey);
+    }
+    await showFailure(err?.message || "Connection failed");
   }
 }
 
@@ -545,7 +580,7 @@ qrBackBtn.addEventListener("click", async () => {
 });
 
 qrRefreshBtn.addEventListener("click", () => {
-  void beginAuthFlow(activeHubMeta?.hubUrl || hubUrlInput.value, { openWebAuth: false });
+  void beginAuthFlow(activeHubMeta?.hubUrl || hubUrlInput.value, { openWebAuth: false, fromQr: true });
 });
 
 confirmNumber.addEventListener("input", () => {

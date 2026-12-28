@@ -1309,3 +1309,140 @@ test("seeded state-machine: connected sign-out and URL-rules interleavings prese
     if (!unloaded) globalThis.window.unload();
   }
 });
+
+test("qrRefreshBtn surfaces refresh failures on view-qr, clears stale QR/pairing state, and prevents overlapping refreshes", async t => {
+  const elements = new Map();
+  let healthCalls = 0;
+  let resolveHealth;
+  const data = {
+    "persona.hubUrl": "https://hub.example.com",
+    "persona.pendingPairing": {
+      hubUrl: "https://hub.example.com",
+      hubName: "Example Hub",
+      id: "req-stale",
+      secret: "sec-stale",
+      qr: { rows: ["10", "01"] },
+      expiresAt: "2099-01-01T00:00:00Z",
+    },
+  };
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      hidden: false,
+      disabled: false,
+      value: "",
+      textContent: "",
+      innerHTML: "",
+      classList: { toggle() {} },
+      dataset: {},
+      closest: () => element(id + "-line"),
+      replaceChildren() {},
+      appendChild() {},
+      focus() {},
+      addEventListener(event, handler) { this[event] = handler; },
+    });
+    return elements.get(id);
+  };
+  globalThis.document = {
+    getElementById: element, querySelector: element, querySelectorAll: () => [],
+    head: { append() {} },
+    createElement: () => ({
+      className: "", textContent: "",
+      setAttribute() {}, addEventListener() {}, append() {},
+    }),
+  };
+  globalThis.window = {
+    addEventListener(event, handler) { this[event] = handler; },
+    close() {},
+  };
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async () => data,
+        set: async patch => Object.assign(data, patch),
+        remove: async keys => { for (const k of [].concat(keys)) delete data[k]; },
+      },
+    },
+    i18n: { getUILanguage: () => "en", getMessage: key => key },
+    runtime: {},
+    commands: { getAll: cb => cb([]) },
+    tabs: {
+      create() {},
+      query: (_, callback) => {
+        const tabs = [{ id: 1, url: "https://article.example.com/" }];
+        return callback ? callback(tabs) : Promise.resolve(tabs);
+      },
+      sendMessage: () => ({ ok: true }),
+    },
+  };
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async url => {
+    const u = String(url);
+    if (u.endsWith("/poll")) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ state: "pending" }) };
+    }
+    if (u.endsWith("/health")) {
+      healthCalls++;
+      return await new Promise(resolve => { resolveHealth = resolve; });
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+  };
+  t.mock.method(globalThis.PersonaDestinationPicker, "create", () => ({ setSelected() {}, setDisabled() {}, dispose() {} }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    globalThis.window?.unload?.();
+    globalThis.fetch = origFetch;
+    delete globalThis.chrome;
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+
+  await import("../popup.js?qr-refresh-errors");
+  await setImmediate();
+  await setImmediate();
+  assert.equal(element("view-qr").hidden, false);
+  assert.equal(element("qr-box").hidden, false);
+  assert.equal(element("qr-error").hidden, true);
+
+  // Rapid double-click on New code must disable the button and send only one health check.
+  element(popup.qrRefreshBtn.elementId).click();
+  assert.equal(element(popup.qrRefreshBtn.elementId).disabled, true, "qrRefreshBtn must disable while refresh is in flight");
+  assert.equal(element("qr-box").hidden, true, "stale QR code must hide once refresh stops polling it");
+  element(popup.qrRefreshBtn.elementId).click();
+  await setImmediate();
+  assert.equal(healthCalls, 1, "rapid double-click on qrRefreshBtn must not start overlapping refreshes");
+
+  // Hub outage during refresh must show the error on visible #view-qr, clear pendingPairing, and re-enable retry.
+  resolveHealth({ ok: false, status: 503, text: async () => JSON.stringify({ error: "Hub restarting" }) });
+  await setImmediate();
+  await setImmediate();
+  assert.equal(element("view-qr").hidden, false, "popup must remain on view-qr on refresh failure");
+  assert.equal(element("view-setup").hidden, true);
+  assert.equal(element("qr-error").hidden, false, "refresh error must be visible in qr-error");
+  assert.equal(element("qr-error").textContent, "Hub restarting");
+  assert.equal(element("setup-error").textContent, "", "refresh error must not be hidden inside setup-error");
+  assert.equal(element("qr-box").hidden, true);
+  assert.equal(element("qr-web-auth-btn").hidden, true);
+  assert.equal(element("confirm-form").hidden, true);
+  assert.equal(element("qr-status").textContent, "");
+  assert.equal(data["persona.pendingPairing"], undefined, "stale pending pairing must be cleared when refresh fails");
+  assert.equal(element(popup.qrRefreshBtn.elementId).disabled, false, "qrRefreshBtn must re-enable after failure");
+
+  // Retry when hub reports no QR login support must also surface on #view-qr.
+  element(popup.qrRefreshBtn.elementId).click();
+  await setImmediate();
+  assert.equal(healthCalls, 2);
+  resolveHealth({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true, hub_name: "Old Hub", features: [] }) });
+  await setImmediate();
+  await setImmediate();
+  assert.equal(element("view-qr").hidden, false);
+  assert.equal(element("qr-error").hidden, false);
+  assert.equal(element("qr-error").textContent, "popupErrorNoQrSupport");
+  assert.equal(element(popup.qrRefreshBtn.elementId).disabled, false);
+
+  // Leaving view-qr via Back while a refresh is in flight must re-enable qrRefreshBtn for future visits.
+  element(popup.qrRefreshBtn.elementId).click();
+  assert.equal(element(popup.qrRefreshBtn.elementId).disabled, true);
+  await element(popup.qrBackBtn.elementId).click();
+  assert.equal(element("view-setup").hidden, false);
+  assert.equal(element(popup.qrRefreshBtn.elementId).disabled, false);
+});
