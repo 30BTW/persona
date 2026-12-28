@@ -147,6 +147,18 @@ func (m *Machine) noPath() {
 		}
 	}
 }
+
+// A prepared route may already be using the same address-keyed tunnel.
+func (m *Machine) retireTailcat(next *nodeConn) {
+	if next != nil {
+		p, via := next.route()
+		if via == "tailcat" && p.src != nil && p.src.cfg.TailcatAddr == m.cfg.TailcatAddr {
+			return
+		}
+	}
+	m.tailcatReset()
+}
+
 func (m *Machine) run(ctx context.Context) {
 	var conn *nodeConn
 	var dropAt time.Time
@@ -215,6 +227,10 @@ func (m *Machine) run(ctx context.Context) {
 		)
 		if errors.Is(err, rpc.ErrFrame) {
 			m.noteFrameFailure(err)
+		}
+		// A replacement server needs a fresh peer registration even on a planned restart.
+		if connVia == "tailcat" {
+			connPath.src.retireTailcat(next)
 		}
 		// Peer.Close preserves the first cause: a later reconnect cannot hide a real failure.
 		m.d.pathEndedWithResume(connPath, true, err, routeLasted, planned || conn.restarting.Load() || conn.revoked.Load() || errors.Is(conn.peer.Err(), errReconnect), conn.resumeExpired.Load())

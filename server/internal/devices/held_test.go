@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devices/devicestest"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -1134,6 +1135,18 @@ func TestHeldAcrossARestart(t *testing.T) {
 	if got := n.sent(); !slices.Equal(got, []string{"x"}) || len(st.all()) != 2 {
 		t.Fatalf("sent %v, %d left", got, len(st.all()))
 	}
+}
+
+func TestRestartRefusalDeliveryEvidence(t *testing.T) {
+	devicestest.CheckRestartEvidence(t, func(err error, safe bool) {
+		want := heldUnclear
+		if safe {
+			want = heldNotSent
+		}
+		if got, _ := heldOutcomeOf(err); got != want || heldMayHold(err) != safe || restartingError(err) != safe {
+			t.Errorf("outcome %v, hold %v, retry %v", got, heldMayHold(err), restartingError(err))
+		}
+	})
 }
 
 // What a delivery's error says it did: only what surely wrote nothing goes again by itself; the node's coded refusal

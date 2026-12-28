@@ -85,7 +85,7 @@ func HasInDoubtEvidence(err error) bool {
 // IsRestartingRefusal reports a node_restarting refusal with no evidence of delivery.
 func IsRestartingRefusal(err error) bool {
 	var re *rpc.Error
-	return errors.As(err, &re) && re.Code == "node_restarting" &&
+	return errors.As(err, &re) && re != nil && re.Code == "node_restarting" &&
 		ClassifyDeliveryError(err) == DeliveryNotReachedTransient
 }
 
