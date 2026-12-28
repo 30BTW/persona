@@ -579,16 +579,20 @@ func goneMigrationEnv(t *testing.T) (*routeEnv, proto.Interaction, relayMsg, tim
 	e.listed("server", unattendedSess("conv1", proto.StatusWorking), unattendedSess("bg1", proto.StatusIdle))
 	return e, ix, goneCardHead(t, e, ix), now
 }
-func setBg1Draining(e *routeEnv, head relayMsg, extra ...relayMsg) {
+func setBg1Draining(t testing.TB, e *routeEnv, head relayMsg, extra ...relayMsg) {
+	t.Helper()
 	b := &e.s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	_ = e.s.relayLocked(context.Background())
+	if !e.s.relayLocked(context.Background()) {
+		t.Fatal("relay book did not load")
+	}
 	if b.drainActive == nil {
 		b.drainActive = map[string]int{}
 	}
 	b.st.Queue["bg1"] = append([]relayMsg{head}, extra...)
 	b.draining["bg1"], b.drainActive["bg1"] = true, 1
+	t.Cleanup(func() { b.mu.Lock(); defer b.mu.Unlock(); delete(b.draining, "bg1"); delete(b.drainActive, "bg1") })
 }
 func runBgLost(e *routeEnv) <-chan struct{} {
 	done := make(chan struct{})
@@ -622,23 +626,19 @@ func TestBackgroundLostGoneRouteCoordination(t *testing.T) {
 			seedGoneRoute(e, ix, now)
 			e.listed("server", list...)
 			head := goneCardHead(t, e, ix)
-			b := &e.s.relays
-			b.mu.Lock()
-			if !e.s.relayLocked(context.Background()) {
-				b.mu.Unlock()
-				t.Fatal("relay book did not load")
-			}
 			waiting := relayMsg{From: "bg1", Tool: "conversation_send", Text: "behind", At: now}
 			if drain {
-				b.st.Queue["bg1"] = []relayMsg{head, waiting}
-				if b.drainActive == nil {
-					b.drainActive = map[string]int{}
-				}
-				b.draining["bg1"], b.drainActive["bg1"] = true, 1
+				setBg1Draining(t, e, head, waiting)
 			} else {
+				b := &e.s.relays
+				b.mu.Lock()
+				if !e.s.relayLocked(context.Background()) {
+					b.mu.Unlock()
+					t.Fatal("relay book did not load")
+				}
 				b.st.Queue["bg1"] = []relayMsg{head}
+				b.mu.Unlock()
 			}
-			b.mu.Unlock()
 			e.s.backgroundLost(context.Background(), "bg1", "conv1", e.s.webBase(context.Background()))
 			if drain {
 				q := queuedRelays(e.s, "bg1")
@@ -696,7 +696,7 @@ func TestBackgroundLostReservesSourceDrainAcrossSync(t *testing.T) {
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	seedGoneRoute(e, ix, time.Now().UTC())
 	head := goneCardHead(t, e, ix)
-	setBg1Draining(e, head)
+	setBg1Draining(t, e, head)
 	gate := installGate(t, &goneSyncRoutesHook)
 	done := make(chan struct{})
 	go func() {
@@ -768,7 +768,7 @@ func TestBackgroundLostNilReplacingMapSafe(t *testing.T) {
 func TestDrainHeldRelaysKeepsReservedCardRelay(t *testing.T) {
 	t.Run("source_migration", func(t *testing.T) {
 		e, ix, head, now := goneMigrationEnv(t)
-		setBg1Draining(e, head)
+		setBg1Draining(t, e, head)
 		gate := installGate(t, &goneSyncRoutesHook)
 		done := runBgLost(e)
 		<-gate.entered
@@ -796,7 +796,7 @@ func TestDrainHeldRelaysKeepsReservedCardRelay(t *testing.T) {
 }
 func TestBackgroundLostRetryableRequeueMovesRouteWithHead(t *testing.T) {
 	e, ix, head, _ := goneMigrationEnv(t)
-	setBg1Draining(e, head)
+	setBg1Draining(t, e, head)
 	gate := installGate(t, &goneSyncRoutesHook)
 	done := runBgLost(e)
 	<-gate.entered
@@ -813,7 +813,7 @@ func TestBackgroundLostRetryableRequeueMovesRouteWithHead(t *testing.T) {
 }
 func TestBackgroundLostSameCardIDDifferentOccurrence(t *testing.T) {
 	e, ix, head, now := goneMigrationEnv(t)
-	setBg1Draining(e, head)
+	setBg1Draining(t, e, head)
 	gate := installGate(t, &goneSyncRoutesHook)
 	done := runBgLost(e)
 	<-gate.entered
@@ -983,7 +983,7 @@ func TestOwnerAuthorityAndStrangerPending(t *testing.T) {
 func TestOrdinaryInFlightHeadNotMigrated(t *testing.T) {
 	e, _, _, now := goneMigrationEnv(t)
 	head := relayMsg{Tool: "conversation_send", From: "conv1", FromTitle: "Main", Text: "in-flight ordinary send", At: now, Internal: true}
-	setBg1Draining(e, head)
+	setBg1Draining(t, e, head)
 	gate := installGate(t, &goneSyncRoutesHook)
 	done := runBgLost(e)
 	<-gate.entered
@@ -1053,7 +1053,7 @@ func TestAnnouncementEnqueueFollowsLiveRung(t *testing.T) {
 }
 func TestMigrationFollowsChangedSupervisor(t *testing.T) {
 	e, ix, head, _ := goneMigrationEnv(t)
-	setBg1Draining(e, head)
+	setBg1Draining(t, e, head)
 	gate := installGate(t, &goneSyncRoutesHook)
 	done := runBgLost(e)
 	<-gate.entered

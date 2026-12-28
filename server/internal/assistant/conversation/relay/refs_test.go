@@ -11,42 +11,41 @@ func TestRefCountsAcquireRelease(t *testing.T) {
 	r := NewRefCounts(&mu, &m)
 	rel1 := r.Acquire("a")
 	rel2 := r.Acquire("a")
-	if got := r.Count("a"); got != 2 {
+	mu.Lock()
+	if got := m["a"]; got != 2 {
 		t.Fatalf("count=%d want 2", got)
 	}
+	mu.Unlock()
 	rel1()
-	if got := r.Count("a"); got != 1 {
+	mu.Lock()
+	if got := m["a"]; got != 1 {
 		t.Fatalf("count=%d want 1", got)
 	}
+	mu.Unlock()
 	rel1() // once-guarded: a duplicate release does not drop below one
-	if got := r.Count("a"); got != 1 {
+	mu.Lock()
+	if got := m["a"]; got != 1 {
 		t.Fatalf("duplicate release changed count to %d", got)
 	}
+	mu.Unlock()
 	rel2()
-	if got := r.Count("a"); got != 0 {
-		t.Fatalf("count=%d want 0", got)
-	}
+	mu.Lock()
 	if _, ok := m["a"]; ok {
+		mu.Unlock()
 		t.Fatal("the key was not deleted at zero")
 	}
+	mu.Unlock()
 }
 
-func TestRefCountsSetClearKeys(t *testing.T) {
+func TestRefCountsNilMapFirstUse(t *testing.T) {
 	var mu sync.Mutex
 	var m map[string]int
 	r := NewRefCounts(&mu, &m)
-	r.Set("a", 3)
-	r.Set("b", 1)
-	if got := r.Keys(); len(got) != 2 || got[0] != "a" || got[1] != "b" {
-		t.Fatalf("keys=%v", got)
-	}
-	r.Set("a", 0)
-	if got := r.Count("a"); got != 0 {
-		t.Fatalf("set zero left %d", got)
-	}
-	r.Clear("b")
-	if got := r.Keys(); len(got) != 0 {
-		t.Fatalf("clear left %v", got)
+	r.AddLocked("a")
+	mu.Lock()
+	defer mu.Unlock()
+	if m == nil || m["a"] != 1 {
+		t.Fatalf("nil map not initialized on first use: %#v", m)
 	}
 }
 
@@ -60,8 +59,29 @@ func TestRefCountsLockedVariants(t *testing.T) {
 	r.ReleaseLocked("a")
 	r.SetLocked("b", 2)
 	keys := r.KeysLocked()
+	r.SetLocked("a", 0)
+	r.ClearLocked("b")
 	mu.Unlock()
-	if r.Count("a") != 1 || r.Count("b") != 2 || len(keys) != 2 {
-		t.Fatalf("locked variants: a=%d b=%d keys=%v", r.Count("a"), r.Count("b"), keys)
+	if m["a"] != 0 {
+		t.Fatalf("a=%d want cleared", m["a"])
+	}
+	if _, ok := m["b"]; ok {
+		t.Fatalf("b not cleared: %#v", m)
+	}
+	if len(keys) != 2 || keys[0] != "a" || keys[1] != "b" {
+		t.Fatalf("keys=%v", keys)
+	}
+}
+
+func TestRefCountsReleaseLockedDeletesAtZero(t *testing.T) {
+	var mu sync.Mutex
+	m := map[string]int{"a": 1}
+	r := NewRefCounts(&mu, &m)
+	mu.Lock()
+	r.ReleaseLocked("a")
+	_, present := m["a"]
+	mu.Unlock()
+	if present {
+		t.Fatal("the key was not deleted at zero")
 	}
 }

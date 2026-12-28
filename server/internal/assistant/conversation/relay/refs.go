@@ -38,13 +38,6 @@ func (r RefCounts) Acquire(key string) func() {
 	}
 }
 
-// Add takes one reference for key.
-func (r RefCounts) Add(key string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.AddLocked(key)
-}
-
 // AddLocked takes one reference; the caller holds mu.
 func (r RefCounts) AddLocked(key string) { r.mapLocked()[key]++ }
 
@@ -65,14 +58,7 @@ func (r RefCounts) ReleaseLocked(key string) {
 	}
 }
 
-// Set records exactly n references for key; n <= 0 clears it.
-func (r RefCounts) Set(key string, n int) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.SetLocked(key, n)
-}
-
-// SetLocked records exactly n references; the caller holds mu.
+// SetLocked records exactly n references; n <= 0 clears the key; the caller holds mu.
 func (r RefCounts) SetLocked(key string, n int) {
 	if n <= 0 {
 		delete(r.mapLocked(), key)
@@ -81,32 +67,8 @@ func (r RefCounts) SetLocked(key string, n int) {
 	r.mapLocked()[key] = n
 }
 
-// Clear removes key.
-func (r RefCounts) Clear(key string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.ClearLocked(key)
-}
-
 // ClearLocked removes key; the caller holds mu.
 func (r RefCounts) ClearLocked(key string) { delete(r.mapLocked(), key) }
-
-// Count reports the references for key.
-func (r RefCounts) Count(key string) int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if *r.counts == nil {
-		return 0
-	}
-	return (*r.counts)[key]
-}
-
-// Keys returns the keys with a positive count, sorted.
-func (r RefCounts) Keys() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.KeysLocked()
-}
 
 // KeysLocked returns the positive keys, sorted; the caller holds mu.
 func (r RefCounts) KeysLocked() []string {
