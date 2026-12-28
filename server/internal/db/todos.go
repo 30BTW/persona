@@ -581,6 +581,9 @@ type TodoEdit struct {
 	CloseGuard func() error
 	// PersonalFields saves the personal checklist details in the same transaction as the to-do edit.
 	PersonalFields *PersonalTodoFieldsEdit
+	// OnPersonalFields receives the pt_items row (and whether one exists) read inside the edit transaction
+	// after any PersonalFields upsert and post-write hooks.
+	OnPersonalFields func(PersonalTodoFields, bool)
 	// RestartWorkAt starts a new work round at this time when Done is false, even if the task was already open.
 	RestartWorkAt *time.Time
 	SetDue        bool
@@ -894,6 +897,13 @@ func editTodoTx(ctx context.Context, tx pgx.Tx, id string, e TodoEdit, updatedAt
 		if err := hooks.After(ctx, tx, cur); err != nil {
 			return cur, err
 		}
+	}
+	if e.OnPersonalFields != nil {
+		fields, ok, err := personalTodoDetailsTx(ctx, tx, id)
+		if err != nil {
+			return cur, err
+		}
+		e.OnPersonalFields(fields, ok)
 	}
 	return cur, nil
 }

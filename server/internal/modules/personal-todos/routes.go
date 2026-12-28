@@ -1,6 +1,7 @@
 package personaltodos
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -220,11 +222,16 @@ func sourceScope(r *http.Request) (string, bool) {
 }
 
 func (s service) edit(w http.ResponseWriter, r *http.Request) {
-	var in modapi.PersonalTodoEdit
-	if err := decodeBody(w, r, &in); err != nil {
+	var patch struct {
+		modapi.PersonalTodoEdit
+		Version expectedVersionInput `json:"expected_version"`
+	}
+	if err := decodeBody(w, r, &patch); err != nil {
 		writeDecodeError(w, err)
 		return
 	}
+	in := patch.PersonalTodoEdit
+	in.ExpectedVersion = patch.Version.value
 	ctx := r.Context()
 	if role, _, valid := assistantwire.SingleRoleHeader(r); valid && role == "extension" {
 		ctx = modapi.WithPersonalTodoExtensionScope(ctx)
@@ -344,6 +351,29 @@ func (s service) fail(w http.ResponseWriter, err error) {
 		s.logf("personal to-dos request: %v", err)
 	}
 	http.Error(w, http.StatusText(status), status)
+}
+
+type expectedVersionInput struct {
+	value *int64
+	seen  bool
+}
+
+// UnmarshalJSON rejects duplicate keys, explicit null, negative zero, and non-integer values.
+func (v *expectedVersionInput) UnmarshalJSON(raw []byte) error {
+	if v.seen {
+		return modapi.ErrPersonalTodoInvalid
+	}
+	v.seen = true
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] < '0' || trimmed[0] > '9' {
+		return modapi.ErrPersonalTodoInvalid
+	}
+	version, err := strconv.ParseInt(string(trimmed), 10, 64)
+	if err != nil {
+		return modapi.ErrPersonalTodoInvalid
+	}
+	v.value = &version
+	return nil
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, out any) error {

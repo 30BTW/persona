@@ -3098,7 +3098,7 @@ with its `shelved` rows), To verify, Parked, Persona reviewing and Finished.
 | GET | `/api/v1/modules/personal-todos/items` | Personal To-dos module checklist items in newest-first order as `{"items": [...], "due"?: {...}}`; an explicitly switched-off module answers 404 to direct calls and is shown as an empty list by clients. |
 | POST | `/api/v1/modules/personal-todos/items` | Create a personal item with a title and optional notes, plan fields, section and checklist; returns 201 `{"item": ...}`. |
 | GET | `/api/v1/modules/personal-todos/items/{id}` | One personal item by its original to-do ID, or 404 when it is not a personal item. |
-| PATCH | `/api/v1/modules/personal-todos/items/{id}` | Edit supported personal-item fields (including `done`); omitted fields keep their values and `null` clears a due time or reminder. |
+| PATCH | `/api/v1/modules/personal-todos/items/{id}` | Edit supported personal-item fields (including `done`). Omitted fields keep their values and `null` clears a due time or reminder. Send optional `expected_version` only when the item carried `state_revision`, including zero. A malformed or negative version returns 400. A mismatch returns 409 without changing the item. |
 | DELETE | `/api/v1/modules/personal-todos/items/{id}` | Delete a personal item and return 204. |
 | GET | `/api/v1/assistant/collaboration-roles` | Collaboration role catalog for the selected Assistant: `{"roles":[CollaborationRole],"personal_agents"?:[RolePersonalAgent]}`; `?personal_agents=1` includes personal agents. Read-only projection of `GET /api/v1/model-roles` ([collaboration-roles.md](../assistant/collaboration-roles.md)). |
 | PUT | `/api/v1/assistant/collaboration-roles` | Retired collaboration role configuration route kept for compatibility: request `{"roles":[CollaborationRoleConfig]}` ([collaboration-roles.md](../assistant/collaboration-roles.md)). |
@@ -3541,6 +3541,11 @@ the list. The module computes it in the owner's time zone (`server/internal/moda
 board's buckets and the module's pass the same cases (`spec/fixtures/due-groups/cases.json`). The module has no list
 cache, so a read at `next_boundary` sees the moved buckets. A module from before it omits `due`, and clients keep the
 plain list.
+
+Personal items expose the shared ledger's monotonic `state_revision` in list and detail reads. The field also appears
+on the item returned by an edit. A client preserving an in-progress edit or undo sends the reviewed item's revision
+as `expected_version`. The ledger compares it under the same lock as the write. On conflict, fetch the item again
+and reconcile the user's draft before retrying. Older modules omit `state_revision` and reject unknown PATCH fields.
 
 ### Moving work between computers (#18021)
 

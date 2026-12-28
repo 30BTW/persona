@@ -58,6 +58,7 @@ type PersonalTodoMaterialReceipt struct {
 // scheduling, while its content and completion remain managed by the task.
 type PersonalTodo struct {
 	ID               PersonalTodoID                `json:"id"`
+	StateRevision    int64                         `json:"state_revision"` // Presence, including zero, advertises conditional edits.
 	Title            string                        `json:"title"`
 	Notes            string                        `json:"notes"`
 	CreatedAt        time.Time                     `json:"created_at"`
@@ -155,6 +156,8 @@ type PersonalTodoEdit struct {
 	Title *string                `json:"title"`
 	Notes *string                `json:"notes"`
 	Done  PersonalTodoCompletion `json:"done,omitzero"`
+	// The HTTP route supplies this precondition separately from the shared tool input.
+	ExpectedVersion *int64 `json:"-"`
 }
 
 // ReminderExternalID is the identifier Apple Reminders gives an item.
