@@ -83,11 +83,15 @@ func (s *State) RollbackV06() RollbackV06Stats {
 			stats.HardEscalationsReverted++
 			reverted = true
 		}
+		hadAutoRetiredBasis := r.Status == StatusRetired && r.PromotionBasis != nil && IsAutoPromotionMethod(r.PromotionBasis.Method) && !explicitlyConfirmed(r)
 		if reverted {
 			stats.RevertedRuleIDs = append(stats.RevertedRuleIDs, r.ID)
 		}
 		if stripV06RuleFields(r) {
 			stats.RulesStripped++
+		}
+		if reverted || hadAutoRetiredBasis {
+			r.Revision++
 		}
 	}
 	return stats

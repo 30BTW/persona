@@ -1315,6 +1315,7 @@ func (s *State) ConfirmRule(id, by, at string, hard bool) bool {
 		r.ConfirmedAt = at
 		s.UpdatedAt = at
 	}
+	r.Revision++
 	return true
 }
 
@@ -1332,6 +1333,7 @@ func (s *State) PromoteHard(id, reason, at string) bool {
 		r.ConfirmedAt = at
 		s.UpdatedAt = at
 	}
+	r.Revision++
 	return true
 }
 
@@ -1345,6 +1347,7 @@ func (s *State) DemoteRule(id, at string) bool {
 	if at != "" {
 		s.UpdatedAt = at
 	}
+	r.Revision++
 	return true
 }
 
@@ -1366,6 +1369,7 @@ func (s *State) EditRuleText(id, newText, at string) bool {
 	if at != "" {
 		s.UpdatedAt = at
 	}
+	r.Revision++
 	return true
 }
 
@@ -1445,11 +1449,13 @@ func (s *State) MergeRules(keepID string, dropIDs []string, mergedText, compactT
 		}
 		d.Status = StatusRetired
 		d.MergedInto = keep.ID
+		d.Revision++
 		mergedCount++
 	}
 	if mergedCount == 0 {
 		return nil
 	}
+	keep.Revision++
 	keep.EvidenceCount = max(keep.EvidenceCount, len(keep.EvidenceIDs))
 	keep.ViolationCount = max(keep.ViolationCount, len(keep.ViolationIDs))
 	NormalizeViolations(keep)

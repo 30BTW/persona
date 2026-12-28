@@ -282,11 +282,14 @@ func (s *State) AddLineageTombstone(ts entry.LineageTombstone) bool {
 			(strings.TrimSpace(cur.LedgerRef) != "" || strings.TrimSpace(c.LedgerRef) != "") {
 			continue
 		}
-		// Rule-page retirements are ID-specific. Do not fold two different explicit targets into one
-		// tombstone, and never let a later lineage rejection overwrite the ledger_retire marker.
-		if (curRetire || cRetire) &&
-			strings.TrimSpace(cur.LedgerRef) != "" && strings.TrimSpace(c.LedgerRef) != "" &&
+		// Never coalesce tombstones belonging to distinct explicit rules or distinct operations so
+		// restoring or undoing one rule/operation never wipes or corrupts another rule's tombstone.
+		if strings.TrimSpace(cur.LedgerRef) != "" && strings.TrimSpace(c.LedgerRef) != "" &&
 			strings.TrimSpace(cur.LedgerRef) != strings.TrimSpace(c.LedgerRef) {
+			continue
+		}
+		if (strings.TrimSpace(cur.OperationID) != "" || strings.TrimSpace(c.OperationID) != "") &&
+			strings.TrimSpace(cur.OperationID) != strings.TrimSpace(c.OperationID) {
 			continue
 		}
 		if cur.LedgerRef == "" && c.LedgerRef != "" {
@@ -318,25 +321,71 @@ func (s *State) AddLineageTombstone(ts entry.LineageTombstone) bool {
 	return true
 }
 
-// RemoveLineageTombstone removes tombstones matching ledgerRef or evidenceIDs (used on explicit user restore).
+// RemoveLineageTombstone removes tombstones targeting ledgerRef (or untargeted tombstones matching
+// evidenceIDs) without deleting tombstones explicitly owned by another rule sharing evidence.
 func (s *State) RemoveLineageTombstone(ledgerRef string, evidenceIDs []string) int {
 	if s == nil || len(s.RejectedLineages) == 0 {
 		return 0
 	}
+	ref := strings.TrimSpace(ledgerRef)
 	normIDs := normalizeBaseIDSlice(evidenceIDs)
 	removed := 0
-	out := s.RejectedLineages[:0]
+	out := make([]entry.LineageTombstone, 0, len(s.RejectedLineages))
+	var preserved []entry.LineageTombstone
 	for _, ts := range s.RejectedLineages {
-		if ts.MatchesLineage(ledgerRef, normIDs) {
-			removed++
+		tsRef := strings.TrimSpace(ts.LedgerRef)
+		if tsRef != "" {
+			if ref != "" && tsRef == ref {
+				removed++
+				continue
+			}
+			// Tombstone explicitly targets a different rule: keep it intact, stripping only
+			// shared evidence IDs belonging to the restored rule so it no longer blocks the restored rule.
+			if len(normIDs) > 0 && len(ts.EvidenceIDs) > 0 {
+				narrowed := subtractIDs(ts.EvidenceIDs, normIDs)
+				if !slices.Equal(narrowed, ts.EvidenceIDs) {
+					ts.EvidenceIDs = narrowed
+					removed++
+				}
+			}
+			out = append(out, ts)
 			continue
 		}
-		out = append(out, ts)
+		if !ts.MatchesLineage(ref, normIDs) {
+			out = append(out, ts)
+			continue
+		}
+		removed++
+		// Untargeted legacy tombstone matched by evidence IDs: keep remaining non-overlapping
+		// evidence if any (dropping an exhausted TextFingerprint-only ghost), and preserve
+		// rule-scoped protection for any other still-retired rule without re-injecting normIDs.
+		remainingEv := subtractIDs(ts.EvidenceIDs, normIDs)
+		if len(remainingEv) > 0 {
+			kept := ts
+			kept.EvidenceIDs = remainingEv
+			if !kept.Empty() {
+				out = append(out, kept)
+			}
+		}
+		for _, other := range s.otherRetiredRulesSharingEvidence(ref, normIDs) {
+			preserved = append(preserved, entry.LineageTombstone{
+				LedgerRef:       other.ID,
+				EvidenceIDs:     subtractIDs(s.ExclusiveEvidenceIDsForRule(other.ID, other.BaseEvidenceIDs()), normIDs),
+				TextFingerprint: norm.Q(other.Text),
+				MarkedBy:        ts.MarkedBy,
+				MarkedAt:        ts.MarkedAt,
+				Reason:          ts.Reason,
+				OperationID:     ts.OperationID,
+			})
+		}
 	}
 	if len(out) == 0 {
 		s.RejectedLineages = nil
 	} else {
 		s.RejectedLineages = out
+	}
+	for _, p := range preserved {
+		s.AddLineageTombstone(p)
 	}
 	return removed
 }
@@ -445,17 +494,23 @@ func (s *State) RetireByLineage(ledgerRef string, evidenceIDs []string, text, ma
 	s.AddLineageTombstone(ts)
 	var retired []string
 	for _, r := range s.Rules {
-		if r == nil || r.Status == StatusRetired {
+		if r == nil {
 			continue
 		}
 		if ts.MatchesLineage(r.ID, r.BaseEvidenceIDs()) ||
 			(ts.TextFingerprint != "" && norm.Q(r.Text) == ts.TextFingerprint) {
 			if IsConfirmedHardRule(r) && !entry.TombstoneBlocksConfirmedHard(ts, r.ID) {
-				logHardPolicyEvent(r, "tombstone_isolated", "requires_rule_page_retirement")
+				if r.Status != StatusRetired {
+					logHardPolicyEvent(r, "tombstone_isolated", "requires_rule_page_retirement")
+				}
 				continue
 			}
+			wasRetired := r.Status == StatusRetired
 			r.Status = StatusRetired
-			retired = append(retired, r.ID)
+			r.Revision++
+			if !wasRetired {
+				retired = append(retired, r.ID)
+			}
 		}
 	}
 	sort.Strings(retired)
@@ -475,9 +530,10 @@ func (s *State) RetireRuleWithTombstone(id, markedBy, at, reason string) bool {
 		return false
 	}
 	r.Status = StatusRetired
+	r.Revision++
 	s.AddLineageTombstone(entry.LineageTombstone{
 		LedgerRef:       r.ID,
-		EvidenceIDs:     r.BaseEvidenceIDs(),
+		EvidenceIDs:     s.ExclusiveEvidenceIDsForRule(r.ID, r.BaseEvidenceIDs()),
 		TextFingerprint: norm.Q(r.Text),
 		MarkedBy:        strings.TrimSpace(markedBy),
 		MarkedAt:        strings.TrimSpace(at),
@@ -2735,7 +2791,10 @@ func (s *State) ResolveConflicts(st *store.State, asOfDay string) []RuleProposal
 			if winner == nil || loser == nil {
 				continue
 			}
-			winner.SupersedesRuleID = loser.ID
+			if winner.SupersedesRuleID != loser.ID {
+				winner.SupersedesRuleID = loser.ID
+				winner.Revision++
+			}
 			props = append(props, RuleProposal{
 				Kind:     PropRuleReconcile,
 				RuleID:   winner.ID,

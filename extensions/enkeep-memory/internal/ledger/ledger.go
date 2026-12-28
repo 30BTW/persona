@@ -261,6 +261,10 @@ type LedgerRule struct {
 	// v0.7 (omitempty; ignored by 0.6 readers): up to MaxBoundClasses depth-1 classes the rule rests on in place of an
 	// abstract umbrella entry, each checked against the rule's wording on its own (BindClasses).
 	BoundClasses []string `json:"bound_classes,omitempty"`
+
+	// Revision is a monotonic per-rule mutation counter bumped on explicit rule lifecycle, edit,
+	// merge, retirement, or restore transitions so operation-scoped undo detects intervening actions.
+	Revision uint64 `json:"revision,omitempty"`
 }
 
 func ComputeRulePrivacyTier(r *LedgerRule, lookup entry.PrivacyLookup, relabelVer int, explicit map[string]string) (entry.PrivacyTier, string) {
@@ -337,6 +341,8 @@ type State struct {
 	UpdatedAt              string                   `json:"updated_at,omitempty"`
 	RejectedLineages       []entry.LineageTombstone `json:"rejected_lineages,omitempty"`
 	ProvenanceCacheVersion int                      `json:"provenance_cache_version,omitempty"`
+	RetirementOpSeq        uint64                   `json:"retirement_op_seq,omitempty"`
+	RetirementOps          []RetirementOperation    `json:"retirement_ops,omitempty"`
 }
 
 // NewState initializes an empty ledger State.
