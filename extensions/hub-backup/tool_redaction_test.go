@@ -629,3 +629,77 @@ func TestRedactToolTextScrubsOpenSSHHostPortPhrase(t *testing.T) {
 		t.Fatalf("RedactToolText is not idempotent: once=%q twice=%q", got, again)
 	}
 }
+
+func TestRedactToolTextScrubsLibpqHostAndPortErrors(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		want     string
+		leaks    []string
+		preserve []string
+	}{
+		{
+			name:     "pg_hba_quoted_user_without_for",
+			input:    `FATAL: no pg_hba.conf entry for host "198.51.100.23", user "alice", database "persona", SSL off`,
+			want:     `FATAL: no pg_hba.conf entry for host "[REDACTED_HOST]", user "[REDACTED]", database "persona", SSL off`,
+			leaks:    []string{"alice", "198.51.100.23"},
+			preserve: []string{`user "[REDACTED]"`, `database "persona"`, `SSL off`},
+		},
+		{
+			name:     "pg_hba_single_quoted_user_without_for",
+			input:    `FATAL: no pg_hba.conf entry for host "198.51.100.23", user 'alice', database "persona"`,
+			want:     `FATAL: no pg_hba.conf entry for host "[REDACTED_HOST]", user '[REDACTED]', database "persona"`,
+			leaks:    []string{"alice"},
+			preserve: []string{`user '[REDACTED]'`, `database "persona"`},
+		},
+		{
+			name:     "translate_host_name_quoted",
+			input:    `could not translate host name "backup" to address: Name or service not known`,
+			want:     `could not translate host name "[REDACTED_HOST]" to address: Name or service not known`,
+			leaks:    []string{`"backup"`, "host name \"backup\""},
+			preserve: []string{`host name "[REDACTED_HOST]"`, `to address: Name or service not known`},
+		},
+		{
+			name:     "translate_host_name_bare",
+			input:    `could not translate host name backup to address`,
+			want:     `could not translate host name [REDACTED_HOST] to address`,
+			leaks:    []string{"host name backup"},
+			preserve: []string{`host name [REDACTED_HOST]`, `to address`},
+		},
+		{
+			name:     "server_at_quoted_with_port",
+			input:    `connection to server at "backup", port 5432 failed: Connection refused`,
+			want:     `connection to server at "[REDACTED_HOST]", port [REDACTED_PORT] failed: Connection refused`,
+			leaks:    []string{`"backup"`, "5432"},
+			preserve: []string{`server at "[REDACTED_HOST]"`, `, port [REDACTED_PORT]`, `failed: Connection refused`},
+		},
+		{
+			name:     "server_at_bare_with_port",
+			input:    `connection to server at backup, port 5432 failed: Connection refused`,
+			want:     `connection to server at [REDACTED_HOST], port [REDACTED_PORT] failed: Connection refused`,
+			leaks:    []string{"server at backup", "5432"},
+			preserve: []string{`server at [REDACTED_HOST]`, `, port [REDACTED_PORT]`, `failed: Connection refused`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactToolText(tc.input)
+			if got != tc.want {
+				t.Fatalf("RedactToolText(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Errorf("RedactToolText leaked %q in %q", leak, got)
+				}
+			}
+			for _, keep := range tc.preserve {
+				if !strings.Contains(got, keep) {
+					t.Errorf("RedactToolText dropped %q in %q", keep, got)
+				}
+			}
+			if again := RedactToolText(got); again != got {
+				t.Fatalf("RedactToolText is not idempotent: once=%q twice=%q", got, again)
+			}
+		})
+	}
+}

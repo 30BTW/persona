@@ -194,9 +194,13 @@ var (
 	// reHostErrorPhrase catches a bare host alias in host ... timed out/refused/failed errors.
 	reHostErrorPhrase = regexp.MustCompile(`(?i)(\b(?:to host|host|hostname)\s+)([A-Za-z0-9][A-Za-z0-9._-]*)(\s+(?:timed out|refused|unreachable|failed|denied|not found|not known|unavailable|name or service not known|no such host|nodename nor servname provided|temporary failure in name resolution|unknown host))`)
 	// reHostnameAliasQuoted and reHostnameAliasBare scrub pure-word host aliases after
-	// hostname/resolve phrases, preserving the phrase and trailing delimiter.
-	reHostnameAliasQuoted = regexp.MustCompile(`(?i)(\b(?:could not resolve hostname|cannot resolve hostname|resolve hostname|resolve host|hostname)\s+)("[^"\r\n]*"|'[^'\r\n]*')([:;,.!?'"\)\]\}\s]|$)`)
-	reHostnameAliasBare   = regexp.MustCompile(`(?i)(\b(?:could not resolve hostname|cannot resolve hostname|resolve hostname|resolve host|hostname)\s+)([A-Za-z0-9][A-Za-z0-9._-]*)([:;,.!?'"\)\]\}\s]|$)`)
+	// hostname/resolve and libpq host name / server at phrases, preserving the phrase and
+	// trailing delimiter.
+	reHostnameAliasQuoted = regexp.MustCompile(`(?i)(\b(?:could not resolve hostname|cannot resolve hostname|resolve hostname|resolve host|hostname|host\s+name|server\s+at)\s+)("[^"\r\n]*"|'[^'\r\n]*')([:;,.!?'"\)\]\}\s]|$)`)
+	reHostnameAliasBare   = regexp.MustCompile(`(?i)(\b(?:could not resolve hostname|cannot resolve hostname|resolve hostname|resolve host|hostname|host\s+name|server\s+at)\s+)([A-Za-z0-9][A-Za-z0-9._-]*)([:;,.!?'"\)\]\}\s]|$)`)
+	// reServerPortPhrase matches libpq "server at <alias>, port <port>" wording and redacts
+	// both the host alias and the port while preserving the prefix, quotes and "port ".
+	reServerPortPhrase = regexp.MustCompile(`(?i)(\bserver\s+at\s+)("[^"\r\n]*"|'[^'\r\n]*'|[A-Za-z0-9][A-Za-z0-9._-]*)(\s*,\s*port\s+)([0-9]{1,5})\b`)
 	// reHostAliasQuoted and reHostAliasBarePunct scrub quoted aliases and bare aliases with
 	// explicit punctuation/end-of-line after host/to host without touching ordinary prose such
 	// as "Host access was denied".
@@ -209,6 +213,7 @@ var (
 	// the user name with [REDACTED].
 	reDBUserForQuoted = regexp.MustCompile(`(?i)(\bfor user\s+)("[^"\r\n]*"|'[^'\r\n]*')`)
 	reDBUserForBare   = regexp.MustCompile(`(?i)(\bfor user\s+)([^\s"',;}\]\[]+)`)
+	reUserQuoted      = regexp.MustCompile(`(?i)(\buser\s+)("[^"\r\n]*"|'[^'\r\n]*')`)
 	reRoleQuoted      = regexp.MustCompile(`(?i)(\brole\s+)("[^"\r\n]*"|'[^'\r\n]*')`)
 	reRoleBare        = regexp.MustCompile(`(?i)(\brole\s+)([^\s"',;}\]\[]+)(\s+(?:does not exist|already exists|not found|does not|is not))`)
 	reUserAssign      = regexp.MustCompile(`(?i)(\b(?:pg)?(?:username|user|role)\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;}\]\[]+)`)
@@ -232,6 +237,27 @@ var (
 	// spaces) after a boundary so URL host/path pairs without a scheme are not partially preserved.
 	reUnixPath = regexp.MustCompile(`(^|[\s"'=(,:;\[\]{}])((?:~[A-Za-z0-9._-]*)?/` + pathFirst + pathRest + `*)`)
 )
+
+func redactServerPortPhrase(re *regexp.Regexp, s string) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string {
+		sub := re.FindStringSubmatch(m)
+		if len(sub) < 5 {
+			return m
+		}
+		val := sub[2]
+		host := "[REDACTED_HOST]"
+		if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
+			inner := val[1 : len(val)-1]
+			if strings.HasPrefix(inner, "[REDACTED") {
+				return m
+			}
+			host = val[:1] + "[REDACTED_HOST]" + val[:1]
+		} else if strings.HasPrefix(val, "[REDACTED") {
+			return m
+		}
+		return sub[1] + host + sub[3] + "[REDACTED_PORT]"
+	})
+}
 
 func redactHostPortPhrase(re *regexp.Regexp, s string) string {
 	return re.ReplaceAllStringFunc(s, func(m string) string {
@@ -340,6 +366,7 @@ func RedactToolText(s string) string {
 	}
 	out := RedactSensitive(s)
 	out = redactQuotedValue(reDBUserForQuoted, out)
+	out = redactQuotedValue(reUserQuoted, out)
 	out = redactBareValue(reDBUserForBare, out)
 	out = redactQuotedValue(reRoleQuoted, out)
 	out = redactRoleBareValue(reRoleBare, out)
@@ -351,6 +378,7 @@ func RedactToolText(s string) string {
 	out = reSSHHostAbsPath.ReplaceAllString(out, "[REDACTED_SSH]")
 	out = reSSHHostRelPath.ReplaceAllString(out, "[REDACTED_SSH]")
 	out = redactHostPortPhrase(reHostPortPhrase, out)
+	out = redactServerPortPhrase(reServerPortPhrase, out)
 	out = reHostContext.ReplaceAllString(out, "${1}[REDACTED_HOST]")
 	out = reHostErrorPhrase.ReplaceAllString(out, "${1}[REDACTED_HOST]${3}")
 	out = redactHostAliasValue(reHostnameAliasQuoted, out)
