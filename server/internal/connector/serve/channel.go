@@ -127,6 +127,19 @@ func (r *sentRefs) do(ref string, send func() (channel.SendResult, error)) (chan
 	cur := &sentRef{done: make(chan struct{})}
 	r.sent[ref] = cur
 	r.mu.Unlock()
+
+	completed := false
+	defer func() {
+		if completed {
+			return
+		}
+		cur.err = errors.New("channel send panicked")
+		r.mu.Lock()
+		delete(r.sent, ref)
+		r.mu.Unlock()
+		close(cur.done)
+	}()
+
 	cur.res, cur.err = send()
 	r.mu.Lock()
 	if cur.err != nil {
@@ -140,6 +153,7 @@ func (r *sentRefs) do(ref string, send func() (channel.SendResult, error)) (chan
 		}
 	}
 	r.mu.Unlock()
+	completed = true
 	close(cur.done)
 	return cur.res, cur.err
 }
