@@ -889,3 +889,14 @@ export function openSessionInSplitStage(target: SplitSessionTarget) {
     assignSplitPane(anchor, target);
   }
 }
+
+/** Updates a split pane targeting `{ mid, sid: oldSid }` to `nextSid` in place without changing focus or maximize state. */
+export function replaceSplitStageSession(mid: string, oldSid: string, nextSid: string): boolean {
+  if (!mid || !oldSid || !nextSid || oldSid === nextSid) return false;
+  const pane = findPaneByTarget(state.layout, { mid, sid: oldSid });
+  if (!pane?.target) return false;
+  const layout = assignPaneInTree(state.layout, pane.id, { ...pane.target, sid: nextSid });
+  if (layout === state.layout) return false;
+  commit({ ...state, layout });
+  return true;
+}

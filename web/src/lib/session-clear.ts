@@ -7,6 +7,7 @@ import { stripBase } from "./base";
 import { askConfirm } from "./node-ask";
 import { getPanel, openPanel, type Panel } from "./panel";
 import { navigate, parse, type Route } from "./router";
+import { replaceSplitStageSession } from "./split-stage";
 import { refresh } from "./store";
 
 export interface SessionClearResult {
@@ -49,11 +50,14 @@ function currentRoute(): Route | undefined {
 
 function matchesClearedSessionRoute(mid: string, oldSid: string, current?: Route, sourceRoute?: Route): boolean {
   if (!current) return false;
-  if (current.name === "tab" && current.mid === mid && (!current.sid || current.sid === oldSid)) {
-    if (sourceRoute?.name === "tab" && (sourceRoute.space !== current.space || sourceRoute.slot !== current.slot)) {
-      return false;
-    }
-    return true;
+  if (current.name === "tab" && current.mid === mid) {
+    if (current.sid) return current.sid === oldSid;
+    return (
+      sourceRoute?.name === "tab"
+      && sourceRoute.mid === mid
+      && sourceRoute.space === current.space
+      && sourceRoute.slot === current.slot
+    );
   }
   if (current.name === "session" && current.mid === mid && current.sid === oldSid) return true;
   if (current.name === "messages" && current.path?.[0] === "coding" && current.path[1] === mid && current.path[2] === oldSid) return true;
@@ -61,7 +65,7 @@ function matchesClearedSessionRoute(mid: string, oldSid: string, current?: Route
 }
 
 /** Navigates to the replacement session ID returned by `POST /api/v1/sessions/{mid}/{sid}/clear`, preserving
- *  the current route, tab, or side-panel context. */
+ *  the current route, tab, split pane, or side-panel context. */
 export function navigateClearedSession(
   mid: string,
   oldSid: string,
@@ -71,6 +75,10 @@ export function navigateClearedSession(
 ): void {
   if (sourcePanel === undefined) {
     const current = currentRoute();
+    if (current?.name === "split" || sourceRoute?.name === "split") {
+      replaceSplitStageSession(mid, oldSid, nextSid);
+      if (current?.name === "split") return;
+    }
     if (!matchesClearedSessionRoute(mid, oldSid, current, sourceRoute)) return;
     navigate(clearedSessionRoute(mid, oldSid, nextSid, current), true);
     return;
