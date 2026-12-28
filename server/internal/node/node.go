@@ -1003,7 +1003,6 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	}
 	go n.meterUsage(ctx, n.stateReady)
 	go n.backfillUsage(ctx, n.stateReady) // the days before the hub's history, once (usage_backfill.go)
-	go n.resplitUsage(ctx, n.stateReady)  // the last week split by directory, once (usage_resplit.go)
 	go n.runUsageWindows(ctx)
 	go n.sampleMetrics(ctx)
 	go nodeerrors.Run(ctx, n.peer) // its own error reports, to the manager (nodeerrors.Report)

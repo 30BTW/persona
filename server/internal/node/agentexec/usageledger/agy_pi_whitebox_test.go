@@ -1,8 +1,7 @@
 package usageledger
 
-// Pure white-box AGY, Pi/Omp, and resplit rules tests sunk from
-// internal/node/usage_agy_test.go, usage_pi_opencode_test.go, and
-// usage_resplit_test.go (#41307, W13-2D).
+// Pure white-box AGY and Pi/Omp rules tests sunk from
+// internal/node/usage_agy_test.go and usage_pi_opencode_test.go (#41307, W13-2D).
 
 import (
 	"fmt"
@@ -244,45 +243,5 @@ func TestUsageMeterPiAndOmpWhitebox(t *testing.T) {
 		if !sessions[s] {
 			t.Errorf("launcher not asked for session %s (asked %v)", s, sessions)
 		}
-	}
-}
-
-// ResplitRequests drops dir-less buckets, adjusts the final done request's Through to end-ResplitStep,
-// Label formats non-empty passes, and FilterTemp keeps only temporary-directory buckets.
-func TestResplitRequestsLabelAndFilterTemp(t *testing.T) {
-	bindLedgerHost(t)
-	end := time.Unix(100*3600, 0)
-	reqs := ResplitRequests([]proto.UsageBucket{
-		{Minute: 10 * 3600, Dir: "", Output: 1},
-		{Minute: 10 * 3600, Dir: "~/code/shop", Output: 2},
-	}, end)
-	if len(reqs) != 1 || !reqs[0].Done || reqs[0].Through != end.Unix()-int64(ResplitStep/time.Second) || len(reqs[0].Buckets) != 1 || reqs[0].Buckets[0].Dir != "~/code/shop" {
-		t.Fatalf("resplit requests = %+v", reqs)
-	}
-	if got := Label(""); got != "" {
-		t.Fatalf("Label(\"\") = %q", got)
-	}
-	if got := Label(ResplitPassTemp); got != " (temp)" {
-		t.Fatalf("Label(temp) = %q", got)
-	}
-	filtered := FilterTemp([]proto.UsageBucket{
-		{Dir: "~/code/shop", Output: 1},
-		{Dir: "/tmp/lane-1", Output: 2},
-		{Dir: proto.UsageDirTemp, Output: 3},
-	}, "/home/tester")
-	if len(filtered) != 2 || filtered[0].Dir != "/tmp/lane-1" || filtered[1].Dir != proto.UsageDirTemp {
-		t.Fatalf("FilterTemp = %+v", filtered)
-	}
-
-	meteredFiles := MeteredFiles([]BackfillFile{
-		{Path: Path{Source: ledgerSource{agent: tokenuse.Claude}}},
-		{Path: Path{Source: ledgerSource{agent: "custom-runtime"}}},
-	})
-	if len(meteredFiles) != 1 || meteredFiles[0].Source.Agent() != tokenuse.Claude {
-		t.Fatalf("MeteredFiles = %+v", meteredFiles)
-	}
-	meteredQueries := MeteredQueries([]Query{NewOpencodeQuery()})
-	if len(meteredQueries) != 1 || meteredQueries[0].Agent() != tokenuse.Opencode {
-		t.Fatalf("MeteredQueries = %+v", meteredQueries)
 	}
 }

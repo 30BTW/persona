@@ -1743,12 +1743,6 @@ func (m *Machine) onRequest(ctx context.Context, method string, params json.RawM
 			features["sessions"] = true
 		}
 		return features, nil
-	case "usage.resplit.status": // the last week split by directory once (usage_resplit.go)
-		return m.d.usageResplitStatus(ctx, m.cfg.ID, params, time.Now())
-	case "usage.resplit":
-		sctx, cancel := m.storeCtx()
-		defer cancel()
-		return m.d.putUsageResplit(sctx, m.cfg.ID, params, time.Now())
 	case "usage.backfill.status": // the token usage backfill (usage_backfill.go)
 		return m.d.usageBackfillStatus(ctx, m.cfg.ID, params, time.Now())
 	case "usage.backfill":
