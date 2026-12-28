@@ -804,15 +804,15 @@ func extractEchoPrintfOutput(prog string, args []string) string {
 }
 
 var wrapperValueFlags = map[string]map[string]bool{
-	"env":     {"-u": true, "-C": true, "--unset": true, "--chdir": true},
+	"env":     {"-u": true, "-C": true, "--unset": true, "--chdir": true, "--default-signal": true, "--ignore-signal": true, "--block-signal": true},
 	"exec":    {"-a": true},
-	"sudo":    {"-u": true, "-g": true, "-C": true, "-h": true, "-p": true, "-T": true},
+	"sudo":    {"-u": true, "-g": true, "-C": true, "-h": true, "-p": true, "-T": true, "--user": true, "--group": true, "--chdir": true, "--host": true, "--prompt": true, "--close-from": true, "--other-user": true},
 	"doas":    {"-u": true, "-g": true, "-C": true, "-h": true, "-p": true, "-T": true},
-	"nice":    {"-n": true},
-	"ionice":  {"-c": true, "-n": true, "-p": true},
-	"timeout": {"-k": true, "-s": true},
-	"stdbuf":  {"-i": true, "-o": true, "-e": true},
-	"xargs":   {"-I": true, "-n": true, "-P": true, "-L": true, "-d": true, "-E": true, "-s": true},
+	"nice":    {"-n": true, "--adjustment": true},
+	"ionice":  {"-c": true, "-n": true, "-p": true, "--class": true, "--classdata": true, "--pid": true, "--pgid": true, "--uid": true},
+	"timeout": {"-k": true, "-s": true, "--kill-after": true, "--signal": true},
+	"stdbuf":  {"-i": true, "-o": true, "-e": true, "--input": true, "--output": true, "--error": true},
+	"xargs":   {"-I": true, "-n": true, "-P": true, "-L": true, "-d": true, "-E": true, "-s": true, "-a": true, "--arg-file": true, "--replace": true, "--max-args": true, "--max-procs": true, "--max-lines": true, "--delimiter": true, "--eof": true, "--max-chars": true, "--process-slot-var": true},
 }
 
 func stripCommandWrappers(words []string, scope *shellVarScope) ([]string, string) {
@@ -898,7 +898,7 @@ func extractShellDashC(args []string) (string, bool) {
 		if a == "--" {
 			return nextArgIf(args, i, sawC)
 		}
-		if a == "-o" || a == "+o" {
+		if a == "-o" || a == "+o" || a == "--rcfile" || a == "--init-file" {
 			i++
 			continue
 		}
@@ -1557,9 +1557,106 @@ func httpClientShortValueFlag(prog string, b byte) bool {
 	return httpClientValueFlags["-"+string(b)]
 }
 
+func isHTTPProxyFlag(prog, flag string) bool {
+	if prog != "curl" {
+		return false
+	}
+	switch flag {
+	case "-x", "--proxy", "--socks4", "--socks4a", "--socks5", "--socks5-hostname":
+		return true
+	}
+	return false
+}
+
+func curlHeaderReadsCred(val, home string) bool {
+	trimmed := strings.TrimSpace(val)
+	return strings.HasPrefix(trimmed, "@") && isCredentialPath(trimmed[1:], home)
+}
+
+func curlCookieReadsCred(val, home string) bool {
+	trimmed := strings.TrimSpace(val)
+	return trimmed != "" && !strings.Contains(trimmed, "=") && isCredentialPath(trimmed, home)
+}
+
+func splitCurlColonFields(s string) []string {
+	var fields []string
+	start, brackets := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '[':
+			brackets++
+		case ']':
+			if brackets > 0 {
+				brackets--
+			}
+		case ':':
+			if brackets == 0 {
+				fields = append(fields, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	fields = append(fields, s[start:])
+	return fields
+}
+
+func curlConnectToExternal(val string) bool {
+	fields := splitCurlColonFields(strings.TrimSpace(val))
+	return len(fields) >= 3 && fields[2] != "" && !isLocalHost(fields[2])
+}
+
+func curlResolveExternal(val string) bool {
+	fields := splitCurlColonFields(strings.TrimSpace(val))
+	if len(fields) < 3 {
+		return false
+	}
+	for _, addr := range strings.Split(fields[2], ",") {
+		if a := strings.TrimSpace(addr); a != "" && !isLocalHost(a) {
+			return true
+		}
+	}
+	return false
+}
+
 func (in *taintShellInspector) inspectHTTPClient(prog string, args []string) (readsCred, sendsNet bool) {
 	hasUnixSocket := false
+	hasExternalRoute := false
 	var urls []string
+	inspectFlagVal := func(flag, val string) bool {
+		switch {
+		case isHTTPDataFlag(prog, flag):
+			readsCred = readsCred || argReferencesCredential(val, in.home)
+			return true
+		case prog == "curl" && (flag == "-H" || flag == "--header"):
+			readsCred = readsCred || curlHeaderReadsCred(val, in.home)
+			return true
+		case prog == "curl" && (flag == "-b" || flag == "--cookie"):
+			readsCred = readsCred || curlCookieReadsCred(val, in.home)
+			return true
+		case prog == "curl" && flag == "--netrc-file":
+			readsCred = readsCred || argReferencesCredential(val, in.home)
+			return true
+		case prog == "curl" && flag == "--url":
+			urls = append(urls, val)
+			return true
+		case isHTTPProxyFlag(prog, flag):
+			if isExternalURL(val) {
+				hasExternalRoute = true
+			}
+			return true
+		case prog == "curl" && flag == "--connect-to":
+			if curlConnectToExternal(val) {
+				hasExternalRoute = true
+			}
+			return true
+		case prog == "curl" && flag == "--resolve":
+			if curlResolveExternal(val) {
+				hasExternalRoute = true
+			}
+			return true
+		}
+		return false
+	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -1579,27 +1676,28 @@ func (in *taintShellInspector) inspectHTTPClient(prog string, args []string) (re
 			hasUnixSocket = true
 			continue
 		}
-		if isHTTPDataFlag(prog, a) {
+		if k, v, ok := strings.Cut(a, "="); ok && inspectFlagVal(k, v) {
+			continue
+		}
+		if isHTTPDataFlag(prog, a) || isHTTPProxyFlag(prog, a) ||
+			(prog == "curl" && (a == "-H" || a == "--header" || a == "-b" || a == "--cookie" ||
+				a == "--netrc-file" || a == "--url" || a == "--connect-to" || a == "--resolve")) {
 			if i+1 < len(args) {
-				readsCred = readsCred || argReferencesCredential(args[i+1], in.home)
+				inspectFlagVal(a, args[i+1])
 				i++
 			}
 			continue
 		}
-		if k, v, ok := strings.Cut(a, "="); ok && isHTTPDataFlag(prog, k) {
-			readsCred = readsCred || argReferencesCredential(v, in.home)
-			continue
-		}
 		if len(a) > 1 && a[0] == '-' && a[1] != '-' {
 			for j := 1; j < len(a); j++ {
-				if prog == "curl" && (a[j] == 'd' || a[j] == 'F' || a[j] == 'T' || a[j] == 'K') {
+				if prog == "curl" && (a[j] == 'd' || a[j] == 'F' || a[j] == 'T' || a[j] == 'K' || a[j] == 'H' || a[j] == 'b' || a[j] == 'x') {
 					val := a[j+1:]
 					if val == "" && i+1 < len(args) {
 						i++
 						val = args[i]
 					}
 					if val != "" {
-						readsCred = readsCred || argReferencesCredential(val, in.home)
+						inspectFlagVal("-"+string(a[j]), val)
 					}
 					j = len(a)
 				} else if httpClientShortValueFlag(prog, a[j]) {
@@ -1626,7 +1724,7 @@ func (in *taintShellInspector) inspectHTTPClient(prog string, args []string) (re
 			urls = append(urls, a)
 		}
 	}
-	if hasUnixSocket || (len(urls) > 0 && !slices.ContainsFunc(urls, isExternalURL)) {
+	if hasUnixSocket || (!hasExternalRoute && len(urls) > 0 && !slices.ContainsFunc(urls, isExternalURL)) {
 		return readsCred, false
 	}
 	if readsCred {
