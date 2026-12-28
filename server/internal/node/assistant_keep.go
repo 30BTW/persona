@@ -381,7 +381,7 @@ func (n *Node) resumeAssistants(adopted []*assistantProc) {
 		}
 		n.deltaMu.Unlock()
 		if p.cx != nil {
-			p.cx.scheduleTaskSync(false)
+			nodeassistant.ScheduleTaskSync(w12ConnDeps(p.cx), false)
 		}
 	}
 	if len(adopted) > 0 {
@@ -391,41 +391,33 @@ func (n *Node) resumeAssistants(adopted []*assistantProc) {
 }
 
 // persistAdoptedTasks writes what each process learned before n had its record: in the handover, or before n's state loaded.
-// One that reported no list yet is left out: nil says nothing about what the record still has to tell the conversation.
 func (n *Node) persistAdoptedTasks(adopted []*assistantProc) {
 	for _, p := range adopted {
-		p.commitTasks(n, func(owner *Node, current, _ bool) bool {
-			return current && owner == n && !p.stopped.Load() && !p.taskStopPending.Load() &&
-				(p.tasksObserved || p.tasks != nil || p.turnInterrupted)
-		})
+		n.commitAssistantTasks(p, adoptedTasks{n: n})
 	}
 }
 
-func (n *Node) clearKeptStopTaskInventories() {
+// takeStoppedTasks empties the ledger of conversations stopped while no record of theirs was at hand, leaving out one
+// another process has now. Nothing is taken once n handed its conversations over: the next connection reads it.
+func (n *Node) takeStoppedTasks() (stopped []assistantLaunch) {
 	k := n.keeper()
 	if k == nil {
-		return
+		return nil
 	}
-	n.state.persistMu.Lock()
-	defer n.state.persistMu.Unlock()
 	n.mu.Lock()
+	defer n.mu.Unlock()
 	if n.assistantState.recoveryClosed {
-		n.mu.Unlock()
-		return
+		return nil
 	}
 	k.mu.Lock()
-	stopped := k.stoppedTasks
-	k.stoppedTasks = nil
-	for id, p := range stopped {
-		if n.processes.Session(id) != nil && n.processes.Session(id) != p {
-			delete(stopped, id)
+	defer k.mu.Unlock()
+	for id, p := range k.stoppedTasks {
+		if now := n.processes.Session(id); now == nil || now == p {
+			stopped = append(stopped, p.launch(id))
 		}
 	}
-	k.mu.Unlock()
-	n.mu.Unlock()
-	for id, p := range stopped {
-		n.state.updatePersistLocked(id, backgroundTaskState(p, nil))
-	}
+	k.stoppedTasks = nil
+	return stopped
 }
 
 // handOverAssistants leaves this Node's conversations to the next connection (Serve's end, before the next one

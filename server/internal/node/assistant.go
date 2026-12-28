@@ -188,12 +188,12 @@ type assistantProc struct {
 	deltaSent    string // the partial text last sent (appendDeltaLocked, flushPartial)
 	deltaArmed   bool   // a trailing send of the partial text is on its way (flushPartial)
 
-	tasks           []string                  // running background tasks and monitors (descriptions), from background_tasks_changed / task lifecycle
-	taskDetails     []assistantBackgroundTask // live metadata (id, kind, description, startedAt) parallel to tasks
-	taskTracker     subagentlife.Tracker      // reconciles background_tasks_changed with task_started/updated/notification
-	tasksObserved   bool                      // an explicit background list was received; nil alone is not empty evidence
-	tasksRevision   uint64                    // changes to background evidence, including invalidation
-	tasksCleaning   int                       // outstanding Codex clean requests
+	tasks           []string               // running background tasks and monitors (descriptions), from background_tasks_changed / task lifecycle
+	taskDetails     []proto.BackgroundTask // live metadata (id, kind, description, startedAt) parallel to tasks
+	taskTracker     subagentlife.Tracker   // reconciles background_tasks_changed with task_started/updated/notification
+	tasksObserved   bool                   // an explicit background list was received; nil alone is not empty evidence
+	tasksRevision   uint64                 // changes to background evidence, including invalidation
+	tasksCleaning   int                    // outstanding Codex clean requests
 	tasksSyncDone   chan struct{}
 	tasksSyncAgain  bool
 	taskStopPending atomic.Bool
@@ -746,7 +746,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 					return "", errAssistantRecoveryTasks
 				}
 			} else if p.agent == "claude" {
-				p.syncClaudeTasks(ctx)
+				nodeassistant.SyncClaudeTasks(w12ProcDeps(p), ctx)
 			}
 			p.mu.Lock()
 			safe := p.tasksEmptyLocked()
@@ -2994,21 +2994,9 @@ func (n *Node) recoverAssistantTaskBatch(ctx context.Context, send func(id, text
 			n.logger.Printf("assistant %s: tell it about lost background tasks (kept for the next connection): %v", short(id), err)
 			continue
 		}
-		n.forgetLostTasks(id, tasks)
+		n.state.forgetToldTasks(id, tasks)
 		n.logger.Printf("assistant %s: %d background tasks lost in the restart, told the conversation", short(id), len(tasks))
 	}
-}
-
-// forgetLostTasks clears the lost tasks the conversation was just told about (recoverAssistantTasks), only while the
-// record still holds them: what the woken conversation re-armed in the meantime is its new list and stays.
-func (n *Node) forgetLostTasks(id string, told []string) {
-	n.state.update(id, func(v *sessionState) bool {
-		if !slices.Equal(v.Tasks, told) {
-			return false
-		}
-		v.Tasks = nil
-		return true
-	})
 }
 
 func (p *assistantProc) noAskStale() bool {
@@ -3153,7 +3141,7 @@ func (n *Node) assistantSessionsIn(pass *codexListPass) []proto.Session {
 			}
 		}
 		if len(liveTasks) > 0 {
-			mergeLiveBackgroundTasks(&s, liveTasks)
+			nodeassistant.MergeLiveBackgroundTasks(&s, liveTasks)
 		}
 		n.setBackgroundWait(&s) // bgwait.go: a background wait keeps a finished turn "waiting" in the lists (#29846)
 		// Publish persisted/acknowledged modes even before the first turn writes a transcript file

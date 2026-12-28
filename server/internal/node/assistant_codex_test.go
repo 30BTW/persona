@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -281,7 +282,7 @@ func TestCodexAssistantInterruptClearsPersistedTasks(t *testing.T) {
 				if err := conn.cleanBackgroundTerminals(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-				if tasks, _, err := p.observedUpdateTasks(); err == nil || len(tasks) != 0 {
+				if tasks, _, err := nodeassistant.ObservedUpdateTasks(w12ProcDeps(p)); err == nil || len(tasks) != 0 {
 					t.Fatalf("clean without a thread claimed an inventory: %v, %v", tasks, err)
 				}
 				if len(hub[p.id].Tasks) != 1 {

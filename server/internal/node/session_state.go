@@ -682,6 +682,65 @@ func (s *stateFile) update(id string, change func(v *sessionState) bool) bool {
 	return s.change(id, nil, change)
 }
 
+// assistantLaunch is a conversation and what its process was started with, for a record that names no launch.
+type assistantLaunch struct{ id, cwd, launcher string }
+
+// setAssistantTasks puts the background tasks of l's conversation on its record.
+func (s *stateFile) setAssistantTasks(l assistantLaunch, tasks []string) {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	s.setAssistantTasksPersistLocked(l, tasks)
+}
+
+func (s *stateFile) setAssistantTasksPersistLocked(l assistantLaunch, tasks []string) {
+	s.updatePersistLocked(l.id, func(st *sessionState) bool {
+		cwd, launcher := st.Cwd, st.Launcher
+		st.Cwd, st.Launcher = cmp.Or(st.Cwd, l.cwd), cmp.Or(st.Launcher, l.launcher)
+		if slices.Equal(st.Tasks, tasks) && st.Cwd == cwd && st.Launcher == launcher {
+			return false
+		}
+		st.Tasks = tasks
+		return true
+	})
+}
+
+// forgetToldTasks clears the lost tasks the conversation was just told about (recoverAssistantTasks), only while the
+// record still holds them: what the woken conversation re-armed in the meantime is its new list and stays.
+func (s *stateFile) forgetToldTasks(id string, told []string) {
+	s.update(id, func(v *sessionState) bool {
+		if !slices.Equal(v.Tasks, told) {
+			return false
+		}
+		v.Tasks = nil
+		return true
+	})
+}
+
+// commitAssistantTasks is the only way a process's list reaches its record: commit applies once, on the connection p is on
+// (n while none is bound). persistMu comes before every lock the commit takes and is the only one held as the record is
+// written, so lists reach the hub in the order they were committed.
+func (n *Node) commitAssistantTasks(p *assistantProc, commit taskCommit) {
+	for here := false; !here; {
+		o := p.ownerOr(n)
+		o.state.persistMu.Lock()
+		_, recorded := o.state.get(p.id)
+		tasks, save, applied := o.applyTaskCommit(p, n, commit, recorded)
+		if here = applied; save {
+			o.state.setAssistantTasksPersistLocked(p.launch(p.id), tasks)
+		}
+		o.state.persistMu.Unlock()
+	}
+}
+
+// clearStoppedTasks clears the tasks of the conversations stopped before n had their records.
+func (n *Node) clearStoppedTasks() {
+	n.state.persistMu.Lock()
+	defer n.state.persistMu.Unlock()
+	for _, stopped := range n.takeStoppedTasks() {
+		n.state.setAssistantTasksPersistLocked(stopped, nil)
+	}
+}
+
 // claimVisitorThread installs the sticky mark before publishing a fresh
 // Codex thread. Never rewrite a record that appeared during startup.
 func (s *stateFile) claimVisitorThread(id, cwd, launcher string) bool {
