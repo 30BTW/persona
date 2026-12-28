@@ -425,7 +425,7 @@ func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launche
 			return nil, n.abandonStart(ctx, created, kind, err)
 		}
 	}
-	n.noteWorkAgent(ctx, launch, pane, id, cwd, launcher, kind, model, effort, mode, promptTitle(prompt))
+	id = n.noteWorkAgent(ctx, launch, pane, id, cwd, launcher, kind, model, effort, mode, promptTitle(prompt))
 	if autoDegraded {
 		n.setAutoDegraded(id, true)
 	}
@@ -515,7 +515,7 @@ func (n *Node) finishPiStart(ctx context.Context, launch host.Launcher, created 
 
 // noteWorkAgent records the session as Persona's, bound to its pane, so herdr resumes it the way it was started. An agy's
 // mode is its row's permission_mode (AppMode, modes.go currentModes): the mode its flags started it in.
-func (n *Node) noteWorkAgent(ctx context.Context, launch host.Launcher, pane, id, cwd, launcher, kind, model, effort, mode string, startTitle ...string) {
+func (n *Node) noteWorkAgent(ctx context.Context, launch host.Launcher, pane, id, cwd, launcher, kind, model, effort, mode string, startTitle ...string) string {
 	title := ""
 	if len(startTitle) > 0 {
 		title = startTitle[0]
@@ -524,10 +524,11 @@ func (n *Node) noteWorkAgent(ctx context.Context, launch host.Launcher, pane, id
 	if legs, ok := engineHistoryOf(ctx); ok {
 		st.EngineHistory = legs
 	}
-	n.putAgentState(ctx, launch, id, st)
+	id = n.putAgentState(ctx, launch, id, st)
 	n.bindPane(pane, id)
 	n.namePersonaTab(ctx, pane, id) // the tab was marked before the session was known (personatab.go)
 	n.holdResume(ctx, launch, pane, id, agentLaunch{Agent: kind, Launcher: launcher, Model: model, Effort: effort, Mode: mode, ID: id})
+	return id
 }
 
 // workAgentRegisterWait bounds how long a start waits for herdr to report the work agent in its pane. A slow Windows

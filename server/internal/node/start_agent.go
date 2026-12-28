@@ -211,7 +211,7 @@ func (n *Node) startOtherAgent(ctx context.Context, launch host.Launcher, cwd, l
 				st.Cwd = keepSpaceCwd(previous.Cwd, st.Cwd)
 			}
 		}
-		n.putAgentState(ctx, launch, id, st)
+		id = n.putAgentState(ctx, launch, id, st)
 		if effort != "" {
 			n.noteModes(id, "", effort)
 		}

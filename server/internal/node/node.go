@@ -4275,7 +4275,7 @@ func (n *Node) hasSessionBoundaryConstraints(id string) bool {
 func (n *Node) applySessionBoundaryConstraints(id string, bc *proto.BoundaryConstraints) {
 	if n != nil && n.state != nil && bc.Active() {
 		if sid := n.canonicalAssistantSession(id); sid != "" {
-			n.state.setBoundaryConstraints(sid, bc)
+			panes.WriteCurrent(sid, n.resolveAlias, func(id string) { n.state.setBoundaryConstraints(id, bc) })
 		}
 	}
 }
@@ -4297,8 +4297,10 @@ func (n *Node) applySessionContentTaint(id string, ct *proto.ContentTaint, clear
 	if sid == "" {
 		return
 	}
-	n.state.setContentTaint(sid, ct, clear && !ct.Active())
-	if clear && !ct.Active() {
+	if ct.Active() {
+		panes.WriteCurrent(sid, n.resolveAlias, func(id string) { n.state.setContentTaint(id, ct, false) })
+	} else if clear { // ends only what is under the id it names
+		n.state.setContentTaint(sid, ct, true)
 		if ev, ok := n.policy.TaintPivot().ClearSession(sid); ok && n.peer != nil {
 			_ = n.peer.Notify(proto.EventTaintPivot, ev)
 		}
