@@ -207,7 +207,12 @@ func validateObjectBody(dec *json.Decoder, depth, maxDepth int, allowedKeys map[
 		}
 		childLimit := 0
 		if depth == 1 && budget != nil && budget.collectionLimits != nil {
-			childLimit = budget.collectionLimits[key]
+			for limitKey, limit := range budget.collectionLimits {
+				if strings.EqualFold(limitKey, key) {
+					childLimit = limit
+					break
+				}
+			}
 		}
 		if err := validateJSONValue(dec, depth+1, maxDepth, childAllowed, childLimit, budget); err != nil {
 			return err

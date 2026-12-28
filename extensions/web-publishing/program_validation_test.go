@@ -912,6 +912,49 @@ func TestManifestToolContracts(t *testing.T) {
 	}
 }
 
+func TestRenderCollectionLimitsCaseFolding(t *testing.T) {
+	repeatObjects := func(prefix string, count int, suffix string) string {
+		return prefix + strings.Repeat("{},", count-1) + "{}" + suffix
+	}
+	for _, tc := range []struct {
+		name   string
+		path   string
+		prefix string
+		suffix string
+		limit  int
+	}{
+		{"ascii Reviews", "/shares", `{"Reviews":[`, `]}`, maxRenderReviews},
+		{"ascii Comments", "/comments", `{"review":{},"Comments":[`, `]}`, maxRenderComments},
+		{"ascii Events", "/comments", `{"review":{},"Events":[`, `]}`, maxRenderEvents},
+		{"unicode Review\u017f", "/shares", "{\"Review\u017f\":[", `]}`, maxRenderReviews},
+		{"unicode Comment\u017f", "/comments", "{\"review\":{},\"Comment\u017f\":[", `]}`, maxRenderComments},
+		{"unicode Event\u017f", "/comments", "{\"review\":{},\"Event\u017f\":[", `]}`, maxRenderEvents},
+	} {
+		atLimit := repeatObjects(tc.prefix, tc.limit, tc.suffix)
+		budget := &jsonValidationBudget{maxTokens: maxJSONTokens, collectionLimits: renderCollectionLimits}
+		if err := validateJSONObject([]byte(atLimit), maxJSONDepth, nil, nil, budget); err != nil {
+			t.Errorf("%s at limit rejected: %v", tc.name, err)
+		}
+		over := repeatObjects(tc.prefix, tc.limit+1, tc.suffix)
+		if err := validateJSONObject([]byte(over), maxJSONDepth, nil, nil, &jsonValidationBudget{maxTokens: maxJSONTokens, collectionLimits: renderCollectionLimits}); err == nil {
+			t.Errorf("%s over limit accepted by validation", tc.name)
+		}
+		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(over))
+		rec := httptest.NewRecorder()
+		render(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s over limit: status = %d, want 400", tc.name, rec.Code)
+		}
+		small := repeatObjects(tc.prefix, 2, tc.suffix)
+		req = httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(small))
+		rec = httptest.NewRecorder()
+		render(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s small payload: status = %d, want 200", tc.name, rec.Code)
+		}
+	}
+}
+
 func TestRemoveStaleSocketBoundaries(t *testing.T) {
 	t.Run("missing path is allowed", func(t *testing.T) {
 		if err := removeStaleSocket(filepath.Join(t.TempDir(), "missing.sock")); err != nil {
