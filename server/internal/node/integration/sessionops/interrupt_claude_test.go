@@ -63,16 +63,18 @@ func TestInterruptClaudeIdleWithDialogPressesEsc(t *testing.T) {
 	}
 }
 
-// The pane is gone: paneFor fails and the interrupt returns the error without pressing anything.
+// The pane is gone: the node still knows it as the session's, so it tries one Esc, herdr refuses it, and the interrupt
+// answers that error.
 func TestInterruptClaudePaneGone(t *testing.T) {
 	n, h, _ := claudeTerminal(t, proto.StatusWorking)
 	h.markGone()
 	have := n.ask("session.interrupt", claudeID, nil)
-	if have.message == "" {
-		t.Fatalf("gone pane interrupt answered success: %+v", have)
+	if !strings.Contains(have.message, "pane not found") {
+		t.Fatalf("gone pane interrupt answered %+v, want herdr's refusal", have)
 	}
-	if got := h.got(); len(got) != 0 {
-		t.Errorf("gone pane got calls: %v", got)
+	want := `pane.send_keys {"keys":["esc"],"pane_id":"w1:p1"}`
+	if got := h.got(); !slices.Equal(got, []string{want}) {
+		t.Errorf("gone pane got %v, want the one refused Esc", got)
 	}
 }
 

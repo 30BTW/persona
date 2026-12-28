@@ -334,7 +334,7 @@ func TestCloseWaitsForTheSendsWriteLock(t *testing.T) {
 
 	// crossing records any herdr call the close makes before the holder releases.
 	crossing := make(chan string, 8)
-	f.hooks = append(f.hooks, func(c herdrCall) {
+	f.after(func(c herdrCall) {
 		select {
 		case <-released:
 		default:

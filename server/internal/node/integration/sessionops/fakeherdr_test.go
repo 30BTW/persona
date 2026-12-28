@@ -135,6 +135,11 @@ func (h *terminal) serve(conn net.Conn) {
 
 func (h *terminal) answer(method string, params json.RawMessage) (any, func(string, json.RawMessage), *herdrError) {
 	h.mu.Lock()
+	// Recorded before any refusal: a call that reaches a gone pane still counts as touching it.
+	switch method {
+	case "agent.prompt", "pane.send_text", "pane.send_input", "pane.send_keys", "tab.close", "pane.close":
+		h.typed = append(h.typed, method+" "+string(params))
+	}
 	// A gone pane answers every pane/agent call with pane_not_found, as herdr does.
 	if h.gone && method != "session.snapshot" {
 		h.mu.Unlock()
@@ -198,11 +203,8 @@ func (h *terminal) answer(method string, params json.RawMessage) (any, func(stri
 			}
 		}
 		result = map[string]any{"read": map[string]any{"text": text}}
-	case "agent.prompt", "pane.send_text", "pane.send_input", "pane.send_keys", "tab.close", "pane.close":
-		h.typed = append(h.typed, method+" "+string(params))
-		if method == "pane.send_input" {
-			h.captureStartScriptLocked(params)
-		}
+	case "pane.send_input":
+		h.captureStartScriptLocked(params)
 	}
 	var rpcErr *herdrError
 	if e, ok := h.errors[method]; ok {
