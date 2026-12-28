@@ -381,8 +381,14 @@ func ensureDisjointDirs(personaHome, backupDir string) error {
 	if personaHome == "" || backupDir == "" {
 		return errors.New("persona_home and backup_dir must both be non-empty")
 	}
-	pClean := filepath.Clean(personaHome)
-	bClean := filepath.Clean(backupDir)
+	pClean, err := filepath.Abs(personaHome)
+	if err != nil {
+		return fmt.Errorf("resolve persona_home: %w", err)
+	}
+	bClean, err := filepath.Abs(backupDir)
+	if err != nil {
+		return fmt.Errorf("resolve backup_dir: %w", err)
+	}
 	if pClean == bClean {
 		return errors.New("backup_dir must not equal persona_home")
 	}

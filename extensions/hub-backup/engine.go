@@ -366,21 +366,37 @@ func (e *BackupEngine) Start(
 			e.snap = RunSnapshot{Phase: PhaseIdle}
 			e.mu.Unlock()
 		})
-		defer release()
 
 		runCtx, cancel := context.WithTimeout(lifeCtx, backupHardTimeout)
-		defer cancel()
-
-		outcome := e.execute(runCtx, cfg.Builtin, pre.pg, pre.tools, started, func(p BackupPhase) {
-			e.setPhase(p)
-			if onChange != nil {
-				onChange(p, nil)
-			}
-		})
+		var outcome EngineOutcome
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					detail := RedactSensitive(fmt.Sprintf("backup panic: %v", r))
+					if pre.pg.Password != "" {
+						detail = strings.ReplaceAll(detail, pre.pg.Password, "[REDACTED]")
+					}
+					outcome = EngineOutcome{
+						Code:   EngineOutcomeFailed,
+						Detail: detail,
+					}
+				}
+			}()
+			outcome = e.execute(runCtx, cfg.Builtin, pre.pg, pre.tools, started, func(p BackupPhase) {
+				e.setPhase(p)
+				if onChange != nil {
+					onChange(p, nil)
+				}
+			})
+		}()
+		cancel()
 		release()
 		if onChange != nil {
 			o := outcome
-			onChange(PhaseIdle, &o)
+			func() {
+				defer func() { _ = recover() }()
+				onChange(PhaseIdle, &o)
+			}()
 		}
 		ch <- outcome
 		close(ch)
@@ -1121,8 +1137,13 @@ prune_keep() {
   count=$(printf '%s\n' "$items" | sed '/^$/d' | wc -l | tr -d ' ')
   if [ "$count" -gt "$keep" ]; then
     drop=$((count - keep))
-    printf '%s\n' "$items" | sed '/^$/d' | head -n "$drop" | while IFS= read -r name; do
-      [ -n "$prot" ] && [ "$name" = "$prot" ] && continue
+    if [ "$keep" -gt 0 ] && [ -n "$prot" ]; then
+      items=$(printf '%s\n' "$items" | awk -v prot="$prot" '$0 != "" && $0 != prot')
+    else
+      items=$(printf '%s\n' "$items" | sed '/^$/d')
+    fi
+    printf '%s\n' "$items" | head -n "$drop" | while IFS= read -r name; do
+      [ -z "$name" ] && continue
       rm -rf "$dir/$name"
     done
   fi
