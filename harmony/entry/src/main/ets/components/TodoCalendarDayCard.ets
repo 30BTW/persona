@@ -46,30 +46,50 @@ export struct TodoCalendarDayCard {
   @Local private quickAddSaving: boolean = false;
   @Local private editor: PhoneTodoDetailEditor = new PhoneTodoDetailEditor();
   private lastDayKey: string = '';
+  private lastScopeKey: string = '';
+  private lastWorkspace: TodoWorkspace | undefined = undefined;
   private mounted: boolean = false;
   private detailOpenSeq: number = 0;
+  private quickAddSeq: number = 0;
+
+  private scopeKeyFor(model: ClientModel): string {
+    return model.scope() + '|' + String(model.connectionGeneration()) + '|' + String(model.demo);
+  }
+
+  private resetDayContext(): void {
+    this.detailOpenSeq++;
+    this.quickAddSeq++;
+    this.detailTodoId = '';
+    this.expandedEventId = '';
+    this.quickAddOpen = false;
+    this.quickAddTitle = '';
+    this.quickAddSaving = false;
+  }
 
   aboutToAppear(): void {
     this.mounted = true;
     this.lastDayKey = formatIsoDayKey(this.dayMs);
+    this.lastScopeKey = this.scopeKeyFor(this.model);
+    this.lastWorkspace = this.workspace;
     this.syncDetailEditor();
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
     this.detailOpenSeq++;
+    this.quickAddSeq++;
+    this.quickAddSaving = false;
   }
 
-  @Monitor('dayMs')
-  onDayChanged(): void {
-    const nextKey = formatIsoDayKey(this.dayMs);
-    if (nextKey !== this.lastDayKey) {
-      this.lastDayKey = nextKey;
-      this.detailOpenSeq++;
-      this.detailTodoId = '';
-      this.expandedEventId = '';
-      this.quickAddOpen = false;
-      this.quickAddTitle = '';
+  @Monitor('dayMs', 'model', 'model.profile', 'model.demo', 'workspace')
+  onDayOrScopeChanged(): void {
+    const nextDayKey = formatIsoDayKey(this.dayMs);
+    const nextScopeKey = this.scopeKeyFor(this.model);
+    if (nextDayKey !== this.lastDayKey || nextScopeKey !== this.lastScopeKey || this.workspace !== this.lastWorkspace) {
+      this.lastDayKey = nextDayKey;
+      this.lastScopeKey = nextScopeKey;
+      this.lastWorkspace = this.workspace;
+      this.resetDayContext();
     }
   }
 
@@ -180,29 +200,46 @@ export struct TodoCalendarDayCard {
   }
 
   private async toggleTodoDone(todo: TodoWorkspaceItem): Promise<void> {
-    if (!this.model.connected || this.workspace.saving || todo.scheduleOnly) return;
+    if (this.mounted === false || !this.model.connected || this.workspace.saving || todo.scheduleOnly) return;
+    const owner = this.model;
+    const ws = this.workspace;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
     const nextDone = !todo.isDone() || !!todo.startError;
     if (nextDone) Haptics.success(); else Haptics.tap();
-    const undo = await this.workspace.toggleDoneWithUndo(todo, nextDone);
-    if (!undo) return;
+    const undo = await ws.toggleDoneWithUndo(todo, nextDone);
+    if (!undo || this.mounted === false || this.model !== owner || this.workspace !== ws || !owner.owns(generation, scope)) return;
     const msg = tr(nextDone ? 'todo_toggled_done_toast' : 'todo_toggled_open_toast').replace('{title}', todo.title);
     toastCenter.success(msg, tr('ks_undo'), () => { void undo(); });
   }
 
   private async openTodoInline(todo: TodoWorkspaceItem): Promise<void> {
+    if (!this.mounted) return;
     Haptics.selection();
+    const owner = this.model;
+    const ws = this.workspace;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
     const seq = ++this.detailOpenSeq;
     const targetDayKey = formatIsoDayKey(this.dayMs);
     const targetId = todo.id;
-    await this.workspace.openRow(todo);
-    if (!this.mounted || seq !== this.detailOpenSeq || formatIsoDayKey(this.dayMs) !== targetDayKey) return;
-    if (this.workspace.selected.id === targetId) {
+    const isCurrent = (): boolean => (
+      this.mounted &&
+      seq === this.detailOpenSeq &&
+      this.model === owner &&
+      this.workspace === ws &&
+      owner.owns(generation, scope) &&
+      formatIsoDayKey(this.dayMs) === targetDayKey
+    );
+    await ws.openRow(todo);
+    if (!isCurrent()) return;
+    if (ws.selected.id === targetId) {
       this.detailTodoId = targetId;
-      this.editor.sync(this.workspace);
-      await this.workspace.loadDetailProjects();
-      if (!this.mounted || seq !== this.detailOpenSeq || formatIsoDayKey(this.dayMs) !== targetDayKey) return;
-      if (this.workspace.selected.id === targetId && this.detailTodoId === targetId) {
-        this.editor.sync(this.workspace);
+      this.editor.sync(ws);
+      await ws.loadDetailProjects();
+      if (!isCurrent()) return;
+      if (ws.selected.id === targetId && this.detailTodoId === targetId) {
+        this.editor.sync(ws);
       }
     }
   }
@@ -219,19 +256,34 @@ export struct TodoCalendarDayCard {
 
   private async submitQuickAdd(): Promise<void> {
     const trimmed = this.quickAddTitle.trim();
-    if (!trimmed || this.quickAddSaving || !this.model.connected) return;
+    if (!this.mounted || !trimmed || this.quickAddSaving || !this.model.connected) return;
+    const owner = this.model;
+    const ws = this.workspace;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const dueDate = formatIsoDayKey(this.dayMs);
+    const seq = ++this.quickAddSeq;
     this.quickAddSaving = true;
     Haptics.impactMedium();
     try {
-      const dueDate = formatIsoDayKey(this.dayMs);
-      const created = await this.workspace.createQuick(trimmed, dueDate, '');
+      const created = await ws.createQuick(trimmed, dueDate, '');
+      if (
+        !this.mounted ||
+        seq !== this.quickAddSeq ||
+        this.model !== owner ||
+        this.workspace !== ws ||
+        !owner.owns(generation, scope) ||
+        formatIsoDayKey(this.dayMs) !== dueDate
+      ) return;
       if (created) {
         this.quickAddTitle = '';
         this.quickAddOpen = false;
         Haptics.success();
       }
     } finally {
-      this.quickAddSaving = false;
+      if (this.mounted && seq === this.quickAddSeq) {
+        this.quickAddSaving = false;
+      }
     }
   }
 
@@ -268,6 +320,8 @@ export struct TodoCalendarDayCard {
           .backgroundColor(Color.Transparent)
           .accessibilityText(tr('cancel'))
           .onClick(() => {
+            this.quickAddSeq++;
+            this.quickAddSaving = false;
             this.quickAddOpen = false;
             this.quickAddTitle = '';
           })
