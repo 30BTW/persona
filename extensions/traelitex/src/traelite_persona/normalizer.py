@@ -525,9 +525,10 @@ def parse_html(s):
 _NORMAL_STOP = re.compile(r"[)\s]")
 _ANGLE_STOP = re.compile(r"[>\n]")
 _TITLE_STOP = re.compile(r"[)\n]")
+_RB_OR_WS = re.compile(r"[\]\s]")
+_RB_OR_NL = re.compile(r"[\]\n]")
 _BARE_START = re.compile(r"(?i)\bhttps?://")
 _BARE_STOP = re.compile(r"[\s<>()\[\]\"']")
-_BARE_TAIL_STOP = re.compile(r"[\s<>()\"']")
 _UNSAFE_SCHEME = re.compile(r"(?i)\b(?:javascript|data|file|vbscript):[^\s<>]*")
 _LINK_REMOVED = "[链接已移除]"
 
@@ -544,8 +545,10 @@ def _iter_markdown_targets(s, image=False):
     if not s or "](" not in s or ")" not in s:
         return
     rb = None
-    normal_stop_cache = None
-    angle_stop_cache = None
+    rb_or_ws_cache = None
+    rb_or_nl_cache = None
+    normal_scan_cache = None
+    angle_scan_cache = None
     title_stop_cache = {"normal": None, "angle": None}
     ns_cache = {"paren": None, "dest_normal": None, "dest_angle": None,
                 "title_normal": None, "title_angle": None}
@@ -559,6 +562,22 @@ def _iter_markdown_targets(s, image=False):
         rb = idx if idx >= 0 else n
         return rb
 
+    def first_rb_or_ws(start):
+        nonlocal rb_or_ws_cache
+        if rb_or_ws_cache is not None and start <= rb_or_ws_cache:
+            return rb_or_ws_cache
+        m = _RB_OR_WS.search(s, start)
+        rb_or_ws_cache = m.start() if m else n
+        return rb_or_ws_cache
+
+    def first_rb_or_nl(start):
+        nonlocal rb_or_nl_cache
+        if rb_or_nl_cache is not None and start <= rb_or_nl_cache:
+            return rb_or_nl_cache
+        m = _RB_OR_NL.search(s, start)
+        rb_or_nl_cache = m.start() if m else n
+        return rb_or_nl_cache
+
     def first_nonspace(start, slot):
         cached = ns_cache[slot]
         if cached is not None and start <= cached:
@@ -570,20 +589,50 @@ def _iter_markdown_targets(s, image=False):
         return p
 
     def first_normal_stop(start):
-        nonlocal normal_stop_cache
-        if normal_stop_cache is not None and start <= normal_stop_cache:
-            return normal_stop_cache
-        m = _NORMAL_STOP.search(s, start)
-        normal_stop_cache = m.start() if m else n
-        return normal_stop_cache
+        nonlocal normal_scan_cache
+        if normal_scan_cache is not None:
+            stop, ok = normal_scan_cache
+            if start <= stop:
+                return stop, ok
+        i = start
+        while i < n:
+            c = s[i]
+            if c == "[":
+                j = first_rb_or_ws(i + 1)
+                if j < n and s[j] == "]":
+                    i = j + 1
+                    continue
+                normal_scan_cache = (i, False)
+                return i, False
+            if c == ")" or c.isspace():
+                normal_scan_cache = (i, True)
+                return i, True
+            i += 1
+        normal_scan_cache = (n, True)
+        return n, True
 
     def first_angle_stop(start):
-        nonlocal angle_stop_cache
-        if angle_stop_cache is not None and start <= angle_stop_cache:
-            return angle_stop_cache
-        m = _ANGLE_STOP.search(s, start)
-        angle_stop_cache = m.start() if m else n
-        return angle_stop_cache
+        nonlocal angle_scan_cache
+        if angle_scan_cache is not None:
+            stop, ok = angle_scan_cache
+            if start <= stop:
+                return stop, ok
+        i = start
+        while i < n:
+            c = s[i]
+            if c == "[":
+                j = first_rb_or_nl(i + 1)
+                if j < n and s[j] == "]":
+                    i = j + 1
+                    continue
+                angle_scan_cache = (i, False)
+                return i, False
+            if c == ">" or c == "\n":
+                angle_scan_cache = (i, True)
+                return i, True
+            i += 1
+        angle_scan_cache = (n, True)
+        return n, True
 
     def first_title_stop(start, mode):
         cached = title_stop_cache[mode]
@@ -606,11 +655,13 @@ def _iter_markdown_targets(s, image=False):
 
     def parse_dest(dest_start):
         if s[dest_start] == "<":
-            gt = first_angle_stop(dest_start + 1)
+            gt, ok = first_angle_stop(dest_start + 1)
+            if not ok:
+                return None
             if gt < n and s[gt] == ">":
                 return gt + 1, "angle"
-        stop = first_normal_stop(dest_start)
-        if stop <= dest_start:
+        stop, ok = first_normal_stop(dest_start)
+        if not ok or stop <= dest_start:
             return None
         return stop, "normal"
 
@@ -691,6 +742,7 @@ def _sub_bare_urls(s, repl):
     pos = 0
     base_stop_cache = None
     tail_stop_cache = None
+    tail_rbws_cache = None
     eq_cache = None
     no_eq_until = -1
     clean_until = -1
@@ -703,13 +755,34 @@ def _sub_bare_urls(s, repl):
         base_stop_cache = m.start() if m else n
         return base_stop_cache
 
+    def first_tail_rb_or_ws(start):
+        nonlocal tail_rbws_cache
+        if tail_rbws_cache is not None and start <= tail_rbws_cache:
+            return tail_rbws_cache
+        m = _RB_OR_WS.search(s, start)
+        tail_rbws_cache = m.start() if m else n
+        return tail_rbws_cache
+
     def first_tail_stop(start):
         nonlocal tail_stop_cache
         if tail_stop_cache is not None and start <= tail_stop_cache:
             return tail_stop_cache
-        m = _BARE_TAIL_STOP.search(s, start)
-        tail_stop_cache = m.start() if m else n
-        return tail_stop_cache
+        i = start
+        while i < n:
+            c = s[i]
+            if c == "[":
+                j = first_tail_rb_or_ws(i + 1)
+                if j < n and s[j] == "]":
+                    i = j + 1
+                    continue
+                tail_stop_cache = j
+                return j
+            if c in "()<>\"'" or c.isspace():
+                tail_stop_cache = i
+                return i
+            i += 1
+        tail_stop_cache = n
+        return n
 
     def tail_has_eq(start, stop):
         nonlocal eq_cache, no_eq_until
@@ -742,7 +815,7 @@ def _sub_bare_urls(s, repl):
                     clean_until = tail_end
             if sensitive_tail:
                 raw_end = tail_end
-            elif (s[end] == "[" and tail_has_eq(end, tail_end)
+            elif (end > scheme_end and s[end] == "[" and tail_has_eq(end, tail_end)
                   and _prefix_is_sensitive(s[start:end])):
                 raw_end = tail_end
                 force_remove = True

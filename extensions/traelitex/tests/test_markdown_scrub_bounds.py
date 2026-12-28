@@ -20,7 +20,12 @@ class MarkdownScrubBoundsTest(unittest.TestCase):
             ("tag_far_close", "<" * 600000 + ">"),
             ("angle_opens", ")" + "[a](<" * 8000),
             ("close_parens", "](" * 40000),
-            ("title_quotes", "[a](x \"" * 5000),
+            ("title_quotes", ")" + '[a](x "' * 5000),
+            ("title_closed", ")" + '[a](x "' * 5000 + ")"),
+            ("bracket_normal", ")" + "[a](x[" * 8000),
+            ("bracket_angle", ")" + "[a](<[" * 8000),
+            ("paren_bracket", ")" + "[a](x[)" * 8000),
+            ("angle_bracket", ")" + "[a](<[>" * 8000),
             ("bare_brackets", "http://a[" * 10000),
             ("many_bracket_groups", "[a](https://x.example/" + "[1]" * 20000 + "?sign=S)"),
         )
@@ -140,6 +145,37 @@ class MarkdownScrubBoundsTest(unittest.TestCase):
             out = norm.scrub_text(text)
             self.assertNotIn("SECRET", out)
             self.assertIn("[链接已移除]", out)
+
+    def test_bracket_groups_inside_destinations_do_not_end_links_early(self):
+        link = norm.scrub_text("[x](https://example.com/a?p[)=1]&sign=SECRET)")
+        self.assertEqual(link, "x")
+        self.assertNotIn("SECRET", link)
+        self.assertNotIn("sign=", link)
+        image = norm.scrub_text("![img](https://example.com/a?p[)=1]&token=SECRET)")
+        self.assertEqual(image, "[图片：img]")
+        self.assertNotIn("SECRET", image)
+        self.assertNotIn("token=", image)
+        angle = norm.scrub_text("[x](<https://example.com/a?p[>=1]&sign=SECRET>)")
+        self.assertEqual(angle, "x")
+        self.assertNotIn("SECRET", angle)
+        self.assertNotIn("sign=", angle)
+        legal = norm.scrub_text("[x](https://example.com/a?p[)=1]&a[0]=1&x=ok)")
+        self.assertIn("[x](https://example.com/a?", legal)
+        self.assertIn("x=ok)", legal)
+        for text in ("[x](https://example.com/a?p[)=1&sign=SECRET)",
+                     "[x](<https://example.com/a?p[>=1&sign=SECRET>)",
+                     "https://example.com/a?p[)=1&sign=SECRET)"):
+            out = norm.scrub_text(text)
+            self.assertNotIn("SECRET", out)
+            self.assertNotIn("sign=", out)
+
+    def test_bare_ipv6_urls_keep_harmless_queries_and_scrub_sensitive_ones(self):
+        self.assertEqual(norm.scrub_text("http://[::1]:8080/x?w=1"), "http://[::1]:8080/x?w=1")
+        self.assertEqual(norm.scrub_text("http://[::1]:8080/x?token=SECRET"), "http://[::1]:8080/x")
+        out = norm.scrub_text("http://[::1]:8080/x?sign=1&a[0]=SECRET")
+        self.assertNotIn("SECRET", out)
+        self.assertNotIn("sign=", out)
+        self.assertIn("[链接已移除]", out)
 
 
 if __name__ == "__main__":
