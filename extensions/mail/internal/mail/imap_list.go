@@ -326,9 +326,12 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 	// Resume the page on a new login as long as UIDVALIDITY agrees. Repeating the search can lose the connection
 	// again (seen with QQ Mail), and refetching completed batches wastes time on slow servers.
 	var (
-		res       *ListResult
-		uids      []imap.UID
-		nextBatch int
+		res              *ListResult
+		uids             []imap.UID
+		nextBatch        int
+		doneUIDs         map[imap.UID]struct{}
+		noSectionUIDs    map[imap.UID]struct{}
+		sectionOverflows int
 	)
 	options := imap.FetchOptions{
 		UID:           true,
@@ -364,6 +367,9 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 				return FailedAt("search", err)
 			}
 			uids, nextBatch = found.uids, 0
+			doneUIDs = make(map[imap.UID]struct{}, len(uids))
+			noSectionUIDs = nil
+			sectionOverflows = 0
 			res = &ListResult{Messages: []MailSummary{}, HeadersOnly: found.headersOnly, UIDValidity: sel.UIDValidity, UIDNext: uint32(sel.UIDNext)}
 			switch {
 			case len(uids) > limit:
@@ -376,6 +382,25 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 			sort.Slice(uids, func(i, j int) bool { return uids[i] > uids[j] })
 		}
 
+		appendSummaries := func(msgs []*imapclient.FetchMessageBuffer, allow map[imap.UID]struct{}) {
+			for _, m := range msgs {
+				if m.UID != 0 {
+					if allow != nil {
+						if _, ok := allow[m.UID]; !ok {
+							continue
+						}
+					}
+					if _, seen := doneUIDs[m.UID]; seen {
+						continue
+					}
+					doneUIDs[m.UID] = struct{}{}
+				} else if allow != nil {
+					continue
+				}
+				res.Messages = append(res.Messages, SummaryFrom(a, mailbox, m))
+			}
+		}
+
 		// Newest first, a batch at a time: a slow server (NetEase 163 takes seconds for a batch of old mail) could
 		// otherwise run the page past its deadline. Once little time is left the page ends here and the rest comes
 		// with the next one.
@@ -386,27 +411,89 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 				res.HasMore, res.NextBeforeUID = true, uint32(uids[i-1])
 				break
 			}
-			var set imap.UIDSet
-			set.AddNum(uids[i:min(i+fetch.Batch, len(uids))]...)
-			msgs, sectionOverflow, err := s.fetchListBatch(a.ID.String(), c, set, &options)
-			if err != nil {
-				nextBatch = i
-				if sectionOverflow && options.BodySection != nil {
-					// Omit optional preview sections for this batch and the rest of this page
-					// so a message with an oversized header or body section cannot block listing.
-					options.BodySection = nil
-					return &reconnectForFallback{FailedAt("fetch", err)}
+			batchUIDs := uids[i:min(i+fetch.Batch, len(uids))]
+			var withoutSection, withSection []imap.UID
+			for _, u := range batchUIDs {
+				if _, done := doneUIDs[u]; done {
+					continue
 				}
-				if options.BodyStructure != nil && Ended(c) && bodyStructureDecodeError(err) {
-					// Omit optional attachment metadata for this batch and the rest of this page. Attachment detection
-					// needs part metadata. Opening the message still reads the full MIME tree.
-					options.BodyStructure = nil
-					return &reconnectForFallback{FailedAt("fetch", err)}
+				if options.BodySection == nil {
+					withoutSection = append(withoutSection, u)
+				} else if _, skip := noSectionUIDs[u]; skip {
+					withoutSection = append(withoutSection, u)
+				} else {
+					withSection = append(withSection, u)
 				}
-				return FailedAt("fetch", err)
 			}
-			for _, m := range msgs {
-				res.Messages = append(res.Messages, SummaryFrom(a, mailbox, m))
+			if len(withoutSection) > 0 {
+				noSecOpts := options
+				noSecOpts.BodySection = nil
+				var set imap.UIDSet
+				set.AddNum(withoutSection...)
+				msgs, _, _, err := s.fetchListBatch(a.ID.String(), c, set, &noSecOpts)
+				if err != nil {
+					nextBatch = i
+					if options.BodyStructure != nil && Ended(c) && bodyStructureDecodeError(err) {
+						options.BodyStructure = nil
+						return &reconnectForFallback{FailedAt("fetch", err)}
+					}
+					return FailedAt("fetch", err)
+				}
+				appendSummaries(msgs, nil)
+			}
+			if len(withSection) > 0 {
+				var set imap.UIDSet
+				set.AddNum(withSection...)
+				msgs, badUID, sectionOverflow, err := s.fetchListBatch(a.ID.String(), c, set, &options)
+				if err != nil {
+					nextBatch = i
+					if sectionOverflow && options.BodySection != nil {
+						requested := make(map[imap.UID]struct{}, len(withSection))
+						for _, u := range withSection {
+							requested[u] = struct{}{}
+						}
+						appendSummaries(msgs, requested)
+						if badUID == 0 && len(withSection) == 1 {
+							badUID = withSection[0]
+						}
+						_, badInRequested := requested[badUID]
+						// Isolate only the offending UID (or failing batch if UID was not
+						// received before the overflowing literal) on the first section
+						// overflow, preserving previews for healthy messages on the same page.
+						// Fall back page-wide on a second section overflow (e.g. a server
+						// ignoring Partial on every message) so listing still finishes within
+						// the fixed ConnTries+2 budget even after a prior connect or parser retry.
+						firstOverflow := sectionOverflows == 0
+						sectionOverflows++
+						switch {
+						case firstOverflow && badUID != 0 && badInRequested:
+							if noSectionUIDs == nil {
+								noSectionUIDs = make(map[imap.UID]struct{})
+							}
+							noSectionUIDs[badUID] = struct{}{}
+						case firstOverflow:
+							if noSectionUIDs == nil {
+								noSectionUIDs = make(map[imap.UID]struct{}, len(withSection))
+							}
+							for _, u := range withSection {
+								if _, done := doneUIDs[u]; !done {
+									noSectionUIDs[u] = struct{}{}
+								}
+							}
+						default:
+							options.BodySection = nil
+						}
+						return &reconnectForFallback{FailedAt("fetch", err)}
+					}
+					if options.BodyStructure != nil && Ended(c) && bodyStructureDecodeError(err) {
+						// Omit optional attachment metadata for this batch and the rest of this page. Attachment detection
+						// needs part metadata. Opening the message still reads the full MIME tree.
+						options.BodyStructure = nil
+						return &reconnectForFallback{FailedAt("fetch", err)}
+					}
+					return FailedAt("fetch", err)
+				}
+				appendSummaries(msgs, nil)
 			}
 		}
 		sort.SliceStable(res.Messages, func(i, j int) bool {
@@ -422,9 +509,10 @@ func (s *IMAP) listOne(ctx context.Context, a *MailAccount, mailbox string, limi
 
 // fetchListBatch streams one summary batch with FetchCommand.Next(), capping
 // every header/body literal so an oversized header or server ignoring partial
-// ranges cannot exhaust memory. Results are staged per batch so a mid-batch
-// fallback reconnect never duplicates summaries.
-func (s *IMAP) fetchListBatch(accountID string, c *imapclient.Client, set imap.UIDSet, options *imap.FetchOptions) ([]*imapclient.FetchMessageBuffer, bool, error) {
+// ranges cannot exhaust memory. On a section overflow, it returns messages
+// completed before the overflowing item alongside the offending UID so listOne
+// can isolate that message without stripping previews from healthy siblings.
+func (s *IMAP) fetchListBatch(accountID string, c *imapclient.Client, set imap.UIDSet, options *imap.FetchOptions) ([]*imapclient.FetchMessageBuffer, imap.UID, bool, error) {
 	keepHeader, drainLimit, msgLimit := s.listSectionLimits()
 	fetch := c.Fetch(set, options)
 	var batch []*imapclient.FetchMessageBuffer
@@ -461,11 +549,11 @@ func (s *IMAP) fetchListBatch(accountID string, c *imapclient.Client, set imap.U
 					kept, consumed, exceeded, rerr := readCappedAndDrainLiteral(item.Literal, keep, readLimit)
 					if rerr != nil {
 						<-c.Closed()
-						return nil, false, rerr
+						return nil, 0, false, rerr
 					}
 					if exceeded {
 						s.abortFetch(accountID, c, fetch, msg, item.Literal, consumed)
-						return nil, true, &MessageTooLargeError{Size: item.Literal.Size(), Limit: readLimit}
+						return batch, buf.UID, true, &MessageTooLargeError{Size: item.Literal.Size(), Limit: readLimit}
 					}
 					msgLeft -= consumed
 					if item.Section != nil && item.Section.Specifier == imap.PartSpecifierHeader && consumed > keep {
@@ -483,11 +571,11 @@ func (s *IMAP) fetchListBatch(accountID string, c *imapclient.Client, set imap.U
 					_, consumed, exceeded, rerr := readCappedAndDrainLiteral(item.Literal, 0, readLimit)
 					if rerr != nil {
 						<-c.Closed()
-						return nil, false, rerr
+						return nil, 0, false, rerr
 					}
 					if exceeded {
 						s.abortFetch(accountID, c, fetch, msg, item.Literal, consumed)
-						return nil, true, &MessageTooLargeError{Size: item.Literal.Size(), Limit: readLimit}
+						return batch, buf.UID, true, &MessageTooLargeError{Size: item.Literal.Size(), Limit: readLimit}
 					}
 					msgLeft -= consumed
 				}
@@ -496,9 +584,9 @@ func (s *IMAP) fetchListBatch(accountID string, c *imapclient.Client, set imap.U
 		batch = append(batch, buf)
 	}
 	if err := fetch.Close(); err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
-	return batch, false, nil
+	return batch, 0, false, nil
 }
 
 // terminateTruncatedHeader trims a truncated header slice to its last complete

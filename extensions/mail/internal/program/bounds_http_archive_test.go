@@ -401,7 +401,7 @@ func TestBoundedResponseRecorderAndMailHTTP(t *testing.T) {
 		}
 	})
 
-	t.Run("mail.http preserves 405 Allow and multi-range attachment downloads", func(t *testing.T) {
+	t.Run("mail.http preserves 405 Allow and single-range attachment downloads", func(t *testing.T) {
 		srv := newTestIMAP(t)
 		s := newServiceWithAccount(t, srv)
 		raw := "From: a@example.com\r\nTo: me@example.com\r\nSubject: Att\r\nMIME-Version: 1.0\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=data.bin\r\n\r\n0123456789abcdef"
@@ -424,19 +424,60 @@ func TestBoundedResponseRecorderAndMailHTTP(t *testing.T) {
 			t.Fatalf("mail.http 405 = %d Allow=%q", r405.Code, r405.Header.Get("Allow"))
 		}
 
-		// Multi-range attachment download succeeds via mail.http.
+		// Single-range attachment download succeeds via mail.http under default GODEBUG.
 		reqRange, _ := json.Marshal(mailwire.HTTPRequest{
 			Method: http.MethodGet,
 			URI:    "/api/v1/mail/messages/acc_test/" + itoa(uid) + "/attachments/" + attID,
-			Header: http.Header{"Range": []string{"bytes=0-3, 12-15"}},
+			Header: http.Header{"Range": []string{"bytes=0-3"}},
 		})
 		v, err = run(t.Context(), "mail.http", reqRange)
 		if err != nil {
-			t.Fatalf("mail.http multi-range: %v", err)
+			t.Fatalf("mail.http single-range: %v", err)
 		}
 		rRange := v.(mailwire.HTTPResponse)
-		if rRange.Code != http.StatusPartialContent || !strings.Contains(string(rRange.Body), "0123") || !strings.Contains(string(rRange.Body), "cdef") {
-			t.Fatalf("mail.http multi-range = %d body=%q", rRange.Code, string(rRange.Body))
+		if rRange.Code != http.StatusPartialContent ||
+			rRange.Header.Get("Content-Range") != "bytes 0-3/16" ||
+			string(rRange.Body) != "0123" {
+			t.Fatalf("mail.http single-range = %d Content-Range=%q body=%q", rRange.Code, rRange.Header.Get("Content-Range"), string(rRange.Body))
+		}
+	})
+
+	t.Run("multipart/byteranges framing fits within attachment cap and overflows cleanly to 413", func(t *testing.T) {
+		if want := int64(MaxSavedAttachment + (64 << 10)); maxAttachmentHTTPResponseBytes != want {
+			t.Fatalf("maxAttachmentHTTPResponseBytes = %d, want %d", maxAttachmentHTTPResponseBytes, want)
+		}
+		// Synthetic multipart/byteranges response verifies recorder framing headroom
+		// independently of http.ServeContent's GODEBUG httpservecontentmaxranges setting.
+		multipartBody := "--partsep\r\nContent-Range: bytes 0-3/16\r\nContent-Type: application/octet-stream\r\n\r\n0123\r\n--partsep\r\nContent-Range: bytes 12-15/16\r\nContent-Type: application/octet-stream\r\n\r\ncdef\r\n--partsep--\r\n"
+		rec := newBoundedResponseRecorder(maxAttachmentHTTPResponseBytes, false)
+		rec.Header().Set("Content-Type", "multipart/byteranges; boundary=partsep")
+		rec.WriteHeader(http.StatusPartialContent)
+		if _, err := rec.Write([]byte(multipartBody)); err != nil {
+			t.Fatalf("multipart write: %v", err)
+		}
+		resp := rec.response()
+		if resp.Code != http.StatusPartialContent ||
+			!strings.HasPrefix(resp.Header.Get("Content-Type"), "multipart/byteranges;") ||
+			!strings.Contains(string(resp.Body), "0123") ||
+			!strings.Contains(string(resp.Body), "cdef") {
+			t.Fatalf("multipart response = %d ct=%q body=%q", resp.Code, resp.Header.Get("Content-Type"), string(resp.Body))
+		}
+
+		// Exceeding maxAttachmentHTTPResponseBytes fails cleanly with 413 JSON.
+		recOver := newBoundedResponseRecorder(maxAttachmentHTTPResponseBytes, false)
+		recOver.Header().Set("Content-Type", "multipart/byteranges; boundary=partsep")
+		recOver.Header().Set("Content-Length", fmt.Sprintf("%d", maxAttachmentHTTPResponseBytes+1))
+		recOver.WriteHeader(http.StatusPartialContent)
+		if _, err := recOver.Write([]byte("--partsep")); !errors.Is(err, errHTTPResponseTooLarge) {
+			t.Fatalf("multipart overflow write err = %v, want errHTTPResponseTooLarge", err)
+		}
+		overResp := recOver.response()
+		if overResp.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("multipart overflow code = %d, want 413", overResp.Code)
+		}
+		var out map[string]string
+		if err := json.Unmarshal(overResp.Body, &out); err != nil || out["code"] != "mail_response_too_large" {
+			t.Fatalf("multipart overflow body = %q, err = %v", string(overResp.Body), err)
 		}
 	})
 }
@@ -456,7 +497,7 @@ func TestArchiveDegradesOversizedMessageToSnippetAndContinues(t *testing.T) {
 			const oversizedBytes = 60 << 20
 			const smallRaw = "From: bob@example.com\r\nTo: me@example.com\r\nSubject: Second\r\nDate: Tue, 03 Jan 2006 10:00:00 +0000\r\nMessage-Id: <m2@example.com>\r\n\r\nfull body of uid 2"
 
-			var bodyFetchesUID1 atomic.Int32
+			var sizeFetchesUID1, bodyFetchesUID1 atomic.Int32
 			var bytesSentUID1 atomic.Int64
 			var wg sync.WaitGroup
 			chunk := make([]byte, 32<<10)
@@ -520,8 +561,10 @@ func TestArchiveDegradesOversizedMessageToSnippetAndContinues(t *testing.T) {
 											fmt.Fprintf(peer, "* 1 FETCH (UID 1 RFC822.SIZE %d FLAGS () BODY[] {%d}\r\n%s)\r\n", oversizedBytes, len(smallRaw), smallRaw)
 										}
 									} else if tc.lyingSize {
+										sizeFetchesUID1.Add(1)
 										fmt.Fprint(peer, "* 1 FETCH (UID 1 RFC822.SIZE 100)\r\n")
 									} else {
+										sizeFetchesUID1.Add(1)
 										fmt.Fprintf(peer, "* 1 FETCH (UID 1 RFC822.SIZE %d)\r\n", oversizedBytes)
 									}
 								} else if set == "2" {
@@ -561,11 +604,19 @@ func TestArchiveDegradesOversizedMessageToSnippetAndContinues(t *testing.T) {
 			if out.Failure != "" {
 				t.Fatalf("out.Failure = %q, want empty", out.Failure)
 			}
+			if got := sizeFetchesUID1.Load(); got != 1 {
+				t.Fatalf("archive checked UID 1 size %d times, want 1", got)
+			}
 			if !tc.lyingSize && bodyFetchesUID1.Load() != 0 {
 				t.Fatalf("archive downloaded oversized UID 1 body %d times, want 0", bodyFetchesUID1.Load())
 			}
-			if tc.lyingSize && bytesSentUID1.Load() > 512<<10 {
-				t.Fatalf("archive streamed %d bytes for lying oversized UID 1, want <= 512 KiB", bytesSentUID1.Load())
+			if tc.lyingSize {
+				if got := bodyFetchesUID1.Load(); got != 1 {
+					t.Fatalf("lying-size archive attempted %d bounded body fetches for UID 1, want 1", got)
+				}
+				if bytesSentUID1.Load() > 512<<10 {
+					t.Fatalf("archive streamed %d bytes for lying oversized UID 1, want <= 512 KiB", bytesSentUID1.Load())
+				}
 			}
 			if len(out.Batches) != 2 {
 				t.Fatalf("batches = %d, want 2 (%+v)", len(out.Batches), out.Batches)
@@ -582,6 +633,21 @@ func TestArchiveDegradesOversizedMessageToSnippetAndContinues(t *testing.T) {
 			var cursor map[string]uint32
 			if err := json.Unmarshal([]byte(out.Next), &cursor); err != nil || cursor["acc_test"] != 2 {
 				t.Fatalf("cursor = %q, want acc_test=2", out.Next)
+			}
+
+			// Polling again with the advanced cursor must not re-fetch UID 1 or emit duplicates.
+			sizeBeforeRepoll := sizeFetchesUID1.Load()
+			bodyBeforeRepoll := bodyFetchesUID1.Load()
+			out2, err := CollectArchive(t.Context(), s, out.Next)
+			if err != nil {
+				t.Fatalf("second CollectArchive: %v", err)
+			}
+			if out2.Failure != "" || len(out2.Batches) != 0 || out2.Next != out.Next {
+				t.Fatalf("second CollectArchive = failure=%q batches=%d next=%q, want empty/%q", out2.Failure, len(out2.Batches), out2.Next, out.Next)
+			}
+			if sizeFetchesUID1.Load() != sizeBeforeRepoll || bodyFetchesUID1.Load() != bodyBeforeRepoll {
+				t.Fatalf("second CollectArchive re-fetched oversized UID 1 (size %d->%d, body %d->%d)",
+					sizeBeforeRepoll, sizeFetchesUID1.Load(), bodyBeforeRepoll, bodyFetchesUID1.Load())
 			}
 
 			// Verify HTTP endpoint and mail.http return 413 JSON for UID 1.
@@ -609,5 +675,215 @@ func TestArchiveDegradesOversizedMessageToSnippetAndContinues(t *testing.T) {
 				t.Fatalf("mail.http oversized status = %d, body = %s, want 413", httpResp.Code, string(httpResp.Body))
 			}
 		})
+	}
+}
+
+func parseUIDSetForTest(spec string) []uint32 {
+	var out []uint32
+	for _, part := range strings.Split(spec, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if loStr, hiStr, ok := strings.Cut(part, ":"); ok {
+			var lo, hi uint32
+			_, _ = fmt.Sscanf(loStr, "%d", &lo)
+			_, _ = fmt.Sscanf(hiStr, "%d", &hi)
+			if lo > hi {
+				lo, hi = hi, lo
+			}
+			for u := lo; u <= hi; u++ {
+				out = append(out, u)
+			}
+		} else {
+			var u uint32
+			_, _ = fmt.Sscanf(part, "%d", &u)
+			if u > 0 {
+				out = append(out, u)
+			}
+		}
+	}
+	return out
+}
+
+func TestArchiveOversizedListPreviewPreservesSamePageHealthySnippets(t *testing.T) {
+	srv := newTestIMAP(t)
+	s := newServiceWithAccount(t, srv)
+	// Two list batches on a 12-message page: [12..7] and [6..1].
+	// Archive fetches full bodies for at most 10 messages (UID 1..10), so UID 11 and
+	// UID 12 rely entirely on list snippets and would permanently lose previews if
+	// poison UID 10 stripped BodySection for the whole batch/page.
+	s.fetch.batch = 6
+
+	const (
+		totalMsgs       = 12
+		poisonUID       = 10
+		hugeHeaderBytes = 4 << 20
+		oversizedBody   = 60 << 20
+	)
+	var sizeFetches [totalMsgs + 1]atomic.Int32
+	var bodyFetches [totalMsgs + 1]atomic.Int32
+	var wg sync.WaitGroup
+	chunk := make([]byte, 32<<10)
+	for i := range chunk {
+		chunk[i] = 'H'
+	}
+
+	s.imapDial = func(a *MailAccount) (*imapclient.Client, error) {
+		client, peer := net.Pipe()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer peer.Close()
+			fmt.Fprint(peer, "* OK [CAPABILITY IMAP4rev1] ready\r\n")
+			sc := bufio.NewScanner(peer)
+			for sc.Scan() {
+				line := sc.Text()
+				fields := strings.Fields(line)
+				if len(fields) < 2 {
+					continue
+				}
+				switch fields[1] {
+				case "CAPABILITY":
+					fmt.Fprint(peer, "* CAPABILITY IMAP4rev1\r\n")
+				case "LOGIN":
+				case "LIST":
+					fmt.Fprint(peer, "* LIST () \"/\" \"INBOX\"\r\n")
+				case "STATUS":
+					fmt.Fprintf(peer, "* STATUS \"INBOX\" (MESSAGES %d UNSEEN %d)\r\n", totalMsgs, totalMsgs)
+				case "EXAMINE", "SELECT":
+					fmt.Fprintf(peer, "* %d EXISTS\r\n* OK [UIDVALIDITY 31] ok\r\n* OK [UIDNEXT %d] ok\r\n", totalMsgs, totalMsgs+1)
+				case "UID":
+					switch fields[2] {
+					case "SEARCH":
+						var ids []string
+						for u := 1; u <= totalMsgs; u++ {
+							ids = append(ids, fmt.Sprintf("%d", u))
+						}
+						fmt.Fprintf(peer, "* SEARCH %s\r\n", strings.Join(ids, " "))
+					case "FETCH":
+						reqUIDs := parseUIDSetForTest(fields[3])
+						isList := strings.Contains(line, "BODYSTRUCTURE")
+						hasPeek := strings.Contains(line, "BODY.PEEK")
+						if isList {
+							hdr := "Content-Type: text/plain; charset=utf-8\r\n\r\n"
+							for _, u := range reqUIDs {
+								subj := fmt.Sprintf("Mail %d", u)
+								size := 120
+								if u == poisonUID {
+									subj = "Poison 10"
+									size = oversizedBody
+								}
+								if hasPeek && u == poisonUID {
+									prefix := "Content-Type: text/plain; x="
+									fmt.Fprintf(peer, `* %d FETCH (UID %d RFC822.SIZE %d FLAGS () ENVELOPE ("Mon, 02 Jan 2006 10:00:%02d +0000" %q (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m%d@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s", u, u, size, u, subj, u, hugeHeaderBytes, prefix)
+									rem := hugeHeaderBytes - len(prefix)
+									for rem > 0 {
+										w, err := peer.Write(chunk[:min(len(chunk), rem)])
+										if err != nil {
+											return
+										}
+										rem -= w
+									}
+									if _, err := io.WriteString(peer, " BODY[TEXT]<0> {4}\r\nnoop)\r\n"); err != nil {
+										return
+									}
+									continue
+								}
+								if hasPeek {
+									snip := fmt.Sprintf("snippet %d preserved", u)
+									fmt.Fprintf(peer, `* %d FETCH (UID %d RFC822.SIZE %d FLAGS () ENVELOPE ("Mon, 02 Jan 2006 10:00:%02d +0000" %q (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m%d@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s BODY[TEXT]<0> {%d}\r\n%s)\r\n", u, u, size, u, subj, u, len(hdr), hdr, len(snip), snip)
+								} else {
+									fmt.Fprintf(peer, `* %d FETCH (UID %d RFC822.SIZE %d FLAGS () ENVELOPE ("Mon, 02 Jan 2006 10:00:%02d +0000" %q (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m%d@example.com>"))`+"\r\n", u, u, size, u, subj, u)
+								}
+							}
+						} else if len(reqUIDs) == 1 {
+							u := reqUIDs[0]
+							if hasPeek {
+								bodyFetches[u].Add(1)
+								raw := fmt.Sprintf("From: alice@example.com\r\nTo: me@example.com\r\nSubject: Mail %d\r\nDate: Mon, 02 Jan 2006 10:00:%02d +0000\r\nMessage-Id: <m%d@example.com>\r\n\r\nfull body %d", u, u, u, u)
+								fmt.Fprintf(peer, "* %d FETCH (UID %d RFC822.SIZE %d FLAGS () BODY[] {%d}\r\n%s)\r\n", u, u, len(raw), len(raw), raw)
+							} else {
+								sizeFetches[u].Add(1)
+								if u == poisonUID {
+									fmt.Fprintf(peer, "* %d FETCH (UID %d RFC822.SIZE %d)\r\n", u, u, oversizedBody)
+								} else {
+									fmt.Fprintf(peer, "* %d FETCH (UID %d RFC822.SIZE 120)\r\n", u, u)
+								}
+							}
+						}
+					}
+				}
+				if _, err := fmt.Fprintf(peer, "%s OK done\r\n", fields[0]); err != nil {
+					return
+				}
+			}
+		}()
+		c := imapclient.New(client, nil)
+		if err := c.WaitGreeting(); err != nil {
+			client.Close()
+			return nil, err
+		}
+		if err := c.Login(a.Username, a.Password).Wait(); err != nil {
+			c.Close()
+			return nil, err
+		}
+		return c, nil
+	}
+	t.Cleanup(func() {
+		_ = s.Close()
+		wg.Wait()
+	})
+
+	out, err := CollectArchive(t.Context(), s, "")
+	if err != nil {
+		t.Fatalf("CollectArchive: %v", err)
+	}
+	if out.Failure != "" {
+		t.Fatalf("out.Failure = %q, want empty", out.Failure)
+	}
+	if len(out.Batches) != totalMsgs {
+		t.Fatalf("batches = %d, want %d", len(out.Batches), totalMsgs)
+	}
+	// UID 1..9 got full bodies; UID 10 degraded safely; UID 11 and 12 (beyond the
+	// 10-message full-body cap, in the same batch after UID 10) kept their snippets.
+	for u := 1; u <= 9; u++ {
+		if got := out.Batches[u-1].Messages[0].Text; !strings.Contains(got, fmt.Sprintf("full body %d", u)) {
+			t.Fatalf("UID %d text = %q, want full body %d", u, got, u)
+		}
+	}
+	if got := out.Batches[poisonUID-1].Messages[0].Text; !strings.Contains(got, "Poison 10") {
+		t.Fatalf("poison UID %d text = %q, want subject preserved", poisonUID, got)
+	}
+	if bodyFetches[poisonUID].Load() != 0 || sizeFetches[poisonUID].Load() != 1 {
+		t.Fatalf("poison UID %d fetches: size=%d body=%d, want 1 and 0", poisonUID, sizeFetches[poisonUID].Load(), bodyFetches[poisonUID].Load())
+	}
+	for _, u := range []int{11, 12} {
+		if sizeFetches[u].Load() != 0 || bodyFetches[u].Load() != 0 {
+			t.Fatalf("UID %d unexpectedly called GetMessage (size=%d body=%d)", u, sizeFetches[u].Load(), bodyFetches[u].Load())
+		}
+		want := fmt.Sprintf("snippet %d preserved", u)
+		if got := out.Batches[u-1].Messages[0].Text; !strings.Contains(got, want) {
+			t.Fatalf("same-page healthy UID %d lost snippet: got %q, want %q", u, got, want)
+		}
+	}
+	if !slices.Contains(out.Notes, mailwire.SyncNote{Stage: "archive_body", Account: "acc_test", Code: "body_unavailable"}) {
+		t.Fatalf("notes = %+v, want archive_body body_unavailable", out.Notes)
+	}
+	var cursor map[string]uint32
+	if err := json.Unmarshal([]byte(out.Next), &cursor); err != nil || cursor["acc_test"] != totalMsgs {
+		t.Fatalf("cursor = %q, want acc_test=%d", out.Next, totalMsgs)
+	}
+
+	// Second poll with advanced cursor must emit nothing and not re-fetch poison UID 10.
+	out2, err := CollectArchive(t.Context(), s, out.Next)
+	if err != nil {
+		t.Fatalf("second CollectArchive: %v", err)
+	}
+	if out2.Failure != "" || len(out2.Batches) != 0 || out2.Next != out.Next {
+		t.Fatalf("second CollectArchive = failure=%q batches=%d next=%q", out2.Failure, len(out2.Batches), out2.Next)
+	}
+	if sizeFetches[poisonUID].Load() != 1 || bodyFetches[poisonUID].Load() != 0 {
+		t.Fatalf("second poll re-fetched poison UID %d (size=%d body=%d)", poisonUID, sizeFetches[poisonUID].Load(), bodyFetches[poisonUID].Load())
 	}
 }

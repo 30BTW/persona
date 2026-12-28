@@ -705,8 +705,12 @@ func TestListOneBoundsOversizedHeaderAndFallsBack(t *testing.T) {
 								return
 							}
 						} else {
-							fmt.Fprint(peer, `* 2 FETCH (UID 2 FLAGS () ENVELOPE ("Tue, 03 Jan 2006 15:04:05 -0700" "Healthy" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<h@example.com>"))`+"\r\n")
-							fmt.Fprint(peer, `* 1 FETCH (UID 1 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "Poison Header" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<p@example.com>"))`+"\r\n")
+							if strings.Contains(fields[3], "2") {
+								fmt.Fprint(peer, `* 2 FETCH (UID 2 FLAGS () ENVELOPE ("Tue, 03 Jan 2006 15:04:05 -0700" "Healthy" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<h@example.com>"))`+"\r\n")
+							}
+							if strings.Contains(fields[3], "1") {
+								fmt.Fprint(peer, `* 1 FETCH (UID 1 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "Poison Header" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<p@example.com>"))`+"\r\n")
+							}
 						}
 					}
 				default:
@@ -740,11 +744,17 @@ func TestListOneBoundsOversizedHeaderAndFallsBack(t *testing.T) {
 	if len(res.Messages) != 2 || res.Messages[0].UID != 2 || res.Messages[1].UID != 1 || res.Messages[1].Subject != "Poison Header" {
 		t.Fatalf("ListMessages = %+v, want exactly 2 unique summaries [UID 2, UID 1]", res.Messages)
 	}
+	if res.Messages[0].Snippet != "ok" {
+		t.Fatalf("healthy UID 2 snippet = %q, want %q", res.Messages[0].Snippet, "ok")
+	}
+	if res.Messages[1].Snippet != "" {
+		t.Fatalf("poison UID 1 snippet = %q, want empty", res.Messages[1].Snippet)
+	}
 	if got := headerBytesSent.Load(); got > 512<<10 {
 		t.Fatalf("listOne read %d bytes of oversized header, want <= 512 KiB", got)
 	}
 	if got := dials.Load(); got != 2 {
-		t.Fatalf("dials = %d, want 2 (abort polluted conn + fallback without BodySection)", got)
+		t.Fatalf("dials = %d, want 2 (abort polluted conn + isolated fallback for UID 1)", got)
 	}
 }
 
@@ -924,4 +934,433 @@ func TestListOneBodyStructureAndBodySectionFallbacksCompose(t *testing.T) {
 	if got := dials.Load(); got != 3 {
 		t.Fatalf("dials = %d, want 3", got)
 	}
+}
+
+func parseTestUIDSet(spec string) []uint32 {
+	var out []uint32
+	for _, part := range strings.Split(spec, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if loStr, hiStr, ok := strings.Cut(part, ":"); ok {
+			var lo, hi uint32
+			_, _ = fmt.Sscanf(loStr, "%d", &lo)
+			_, _ = fmt.Sscanf(hiStr, "%d", &hi)
+			if lo > hi {
+				lo, hi = hi, lo
+			}
+			for u := lo; u <= hi; u++ {
+				out = append(out, u)
+			}
+		} else {
+			var u uint32
+			_, _ = fmt.Sscanf(part, "%d", &u)
+			if u > 0 {
+				out = append(out, u)
+			}
+		}
+	}
+	return out
+}
+
+func TestListOneIsolatesPoisonUIDAcrossBatchesAndCapsGlobalOverflow(t *testing.T) {
+	t.Run("single poison UID preserves snippets before, after, and in subsequent batches", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		a := &MailAccount{
+			ID:           "list-isolate",
+			Email:        "me@example.com",
+			Username:     "me",
+			Password:     "pw",
+			IMAPHost:     "example.test",
+			IMAPPort:     143,
+			IMAPSecurity: "none",
+		}
+		const hugeHeaderBytes = 4 << 20
+		var dials atomic.Int32
+		var headerBytesSent atomic.Int64
+		var wg sync.WaitGroup
+		chunk := make([]byte, 32<<10)
+		for i := range chunk {
+			chunk[i] = 'Z'
+		}
+
+		dial := func(context.Context, string) (net.Conn, error) {
+			client, peer := net.Pipe()
+			dials.Add(1)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer peer.Close()
+				fmt.Fprint(peer, "* OK [CAPABILITY IMAP4rev1] ready\r\n")
+				sc := bufio.NewScanner(peer)
+				for sc.Scan() {
+					line := sc.Text()
+					fields := strings.Fields(line)
+					if len(fields) < 2 {
+						continue
+					}
+					switch fields[1] {
+					case "CAPABILITY":
+						fmt.Fprint(peer, "* CAPABILITY IMAP4rev1\r\n")
+					case "LOGIN":
+					case "EXAMINE", "SELECT":
+						fmt.Fprint(peer, "* 6 EXISTS\r\n* OK [UIDVALIDITY 18] ok\r\n")
+					case "UID":
+						switch fields[2] {
+						case "SEARCH":
+							fmt.Fprint(peer, "* SEARCH 1 2 3 4 5 6\r\n")
+						case "FETCH":
+							reqUIDs := parseTestUIDSet(fields[3])
+							hasPeek := strings.Contains(line, "BODY.PEEK")
+							hdr := "Content-Type: text/plain\r\n\r\n"
+							for _, u := range reqUIDs {
+								if hasPeek && u == 5 {
+									prefix := "Content-Type: text/plain; x="
+									fmt.Fprintf(peer, `* 5 FETCH (UID 5 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "Poison 5" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m5@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s", hugeHeaderBytes, prefix)
+									rem := hugeHeaderBytes - len(prefix)
+									for rem > 0 {
+										w, err := peer.Write(chunk[:min(len(chunk), rem)])
+										headerBytesSent.Add(int64(w))
+										if err != nil {
+											return
+										}
+										rem -= w
+									}
+									if _, err := io.WriteString(peer, " BODY[TEXT]<0> {4}\r\nnoop)\r\n"); err != nil {
+										return
+									}
+									continue
+								}
+								if hasPeek {
+									snip := fmt.Sprintf("preview-%d", u)
+									fmt.Fprintf(peer, `* %d FETCH (UID %d FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:%02d -0700" "Msg %d" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m%d@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s BODY[TEXT]<0> {%d}\r\n%s)\r\n", u, u, u, u, u, len(hdr), hdr, len(snip), snip)
+								} else {
+									fmt.Fprintf(peer, `* %d FETCH (UID %d FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:%02d -0700" "Poison %d" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m%d@example.com>"))`+"\r\n", u, u, u, u, u)
+								}
+							}
+						}
+					}
+					if _, err := fmt.Fprintf(peer, "%s OK done\r\n", fields[0]); err != nil {
+						return
+					}
+				}
+			}()
+			return client, nil
+		}
+
+		host := newReaderHost(t, a)
+		host.dial = func(ctx context.Context, a *MailAccount) (*imapclient.Client, error) {
+			return DialIMAP(ctx, a, dial, func() (string, error) { return "", nil }, nil)
+		}
+		s := NewIMAP(host, IMAPLimits{
+			MaxAge:      time.Hour,
+			IdleTimeout: 10 * time.Minute,
+			ProbeAfter:  time.Minute,
+			ProbeWait:   time.Second,
+			Fetch:       PageFetch{Batch: 3, Reserve: time.Second},
+		})
+		t.Cleanup(func() {
+			if host.cached.client != nil {
+				host.cached.client.Close()
+			}
+			wg.Wait()
+		})
+
+		res, err := s.ListMessages(ctx, ListOptions{AccountID: a.ID, Mailbox: "INBOX", Limit: 10})
+		if err != nil {
+			t.Fatalf("ListMessages: %v", err)
+		}
+		if len(res.Messages) != 6 {
+			t.Fatalf("len(messages) = %d, want 6 (%+v)", len(res.Messages), res.Messages)
+		}
+		for i, wantUID := range []uint32{6, 5, 4, 3, 2, 1} {
+			m := res.Messages[i]
+			if m.UID != wantUID {
+				t.Fatalf("messages[%d].UID = %d, want %d", i, m.UID, wantUID)
+			}
+			if wantUID == 5 {
+				if m.Snippet != "" {
+					t.Fatalf("poison UID 5 snippet = %q, want empty", m.Snippet)
+				}
+			} else if want := fmt.Sprintf("preview-%d", wantUID); m.Snippet != want {
+				t.Fatalf("healthy UID %d snippet = %q, want %q", wantUID, m.Snippet, want)
+			}
+		}
+		if got := dials.Load(); got != 2 {
+			t.Fatalf("dials = %d, want 2", got)
+		}
+		if got := headerBytesSent.Load(); got > 512<<10 {
+			t.Fatalf("transferred %d bytes for poison header, want <= 512 KiB", got)
+		}
+	})
+
+	t.Run("server ignoring Partial on every message falls back page-wide within retry budget", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		a := &MailAccount{
+			ID:           "list-global-overflow",
+			Email:        "me@example.com",
+			Username:     "me",
+			Password:     "pw",
+			IMAPHost:     "example.test",
+			IMAPPort:     143,
+			IMAPSecurity: "none",
+		}
+		const hugeBodyBytes = 2 << 20
+		var dials atomic.Int32
+		var wg sync.WaitGroup
+		chunk := make([]byte, 32<<10)
+
+		dial := func(context.Context, string) (net.Conn, error) {
+			client, peer := net.Pipe()
+			dials.Add(1)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer peer.Close()
+				fmt.Fprint(peer, "* OK [CAPABILITY IMAP4rev1] ready\r\n")
+				sc := bufio.NewScanner(peer)
+				for sc.Scan() {
+					line := sc.Text()
+					fields := strings.Fields(line)
+					if len(fields) < 2 {
+						continue
+					}
+					switch fields[1] {
+					case "CAPABILITY":
+						fmt.Fprint(peer, "* CAPABILITY IMAP4rev1\r\n")
+					case "LOGIN":
+					case "EXAMINE", "SELECT":
+						fmt.Fprint(peer, "* 4 EXISTS\r\n* OK [UIDVALIDITY 19] ok\r\n")
+					case "UID":
+						switch fields[2] {
+						case "SEARCH":
+							fmt.Fprint(peer, "* SEARCH 1 2 3 4\r\n")
+						case "FETCH":
+							reqUIDs := parseTestUIDSet(fields[3])
+							hasPeek := strings.Contains(line, "BODY.PEEK")
+							for _, u := range reqUIDs {
+								if hasPeek {
+									fmt.Fprintf(peer, `* %d FETCH (UID %d FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:%02d -0700" "Msg %d" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<g%d@example.com>") BODY[TEXT]<0> {%d}`+"\r\n", u, u, u, u, u, hugeBodyBytes)
+									rem := hugeBodyBytes
+									for rem > 0 {
+										w, err := peer.Write(chunk[:min(len(chunk), rem)])
+										if err != nil {
+											return
+										}
+										rem -= w
+									}
+									if _, err := io.WriteString(peer, ")\r\n"); err != nil {
+										return
+									}
+								} else {
+									fmt.Fprintf(peer, `* %d FETCH (UID %d FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:%02d -0700" "Msg %d" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<g%d@example.com>"))`+"\r\n", u, u, u, u, u)
+								}
+							}
+						}
+					}
+					if _, err := fmt.Fprintf(peer, "%s OK done\r\n", fields[0]); err != nil {
+						return
+					}
+				}
+			}()
+			return client, nil
+		}
+
+		host := newReaderHost(t, a)
+		host.dial = func(ctx context.Context, a *MailAccount) (*imapclient.Client, error) {
+			return DialIMAP(ctx, a, dial, func() (string, error) { return "", nil }, nil)
+		}
+		s := NewIMAP(host, IMAPLimits{MaxAge: time.Hour, IdleTimeout: 10 * time.Minute, ProbeAfter: time.Minute, ProbeWait: time.Second})
+		t.Cleanup(func() {
+			if host.cached.client != nil {
+				host.cached.client.Close()
+			}
+			wg.Wait()
+		})
+
+		res, err := s.ListMessages(ctx, ListOptions{AccountID: a.ID, Mailbox: "INBOX", Limit: 10})
+		if err != nil {
+			t.Fatalf("ListMessages with global Partial overflow: %v", err)
+		}
+		if len(res.Messages) != 4 {
+			t.Fatalf("len(messages) = %d, want 4 (%+v)", len(res.Messages), res.Messages)
+		}
+		if got := dials.Load(); got > ConnTries+2 {
+			t.Fatalf("dials = %d, exceeded fixed budget %d", got, ConnTries+2)
+		}
+	})
+}
+
+func TestListOneMidLiteralTruncationReconnectAndExhaustion(t *testing.T) {
+	t.Run("mid-literal disconnect on first dial reconnects cleanly without duplicates", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		a := &MailAccount{
+			ID:           "list-trunc-retry",
+			Email:        "me@example.com",
+			Username:     "me",
+			Password:     "pw",
+			IMAPHost:     "example.test",
+			IMAPPort:     143,
+			IMAPSecurity: "none",
+		}
+		var dials atomic.Int32
+		var wg sync.WaitGroup
+		dial := func(context.Context, string) (net.Conn, error) {
+			client, peer := net.Pipe()
+			n := dials.Add(1)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer peer.Close()
+				fmt.Fprint(peer, "* OK [CAPABILITY IMAP4rev1] ready\r\n")
+				sc := bufio.NewScanner(peer)
+				for sc.Scan() {
+					line := sc.Text()
+					fields := strings.Fields(line)
+					if len(fields) < 2 {
+						continue
+					}
+					switch fields[1] {
+					case "CAPABILITY":
+						fmt.Fprint(peer, "* CAPABILITY IMAP4rev1\r\n")
+					case "LOGIN":
+					case "EXAMINE", "SELECT":
+						fmt.Fprint(peer, "* 2 EXISTS\r\n* OK [UIDVALIDITY 20] ok\r\n")
+					case "UID":
+						switch fields[2] {
+						case "SEARCH":
+							fmt.Fprint(peer, "* SEARCH 1 2\r\n")
+						case "FETCH":
+							hdr := "Content-Type: text/plain\r\n\r\n"
+							if n == 1 {
+								fmt.Fprintf(peer, `* 2 FETCH (UID 2 FLAGS () ENVELOPE ("Tue, 03 Jan 2006 15:04:05 -0700" "Second" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<t2@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s BODY[TEXT]<0> {6}\r\nsnip-2)\r\n", len(hdr), hdr)
+								// Truncate UID 1's valid-sized literal mid-stream and drop the connection.
+								fmt.Fprint(peer, `* 1 FETCH (UID 1 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "First" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<t1@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {4096}`+"\r\nContent-Type: text/plain")
+								return
+							}
+							fmt.Fprintf(peer, `* 2 FETCH (UID 2 FLAGS () ENVELOPE ("Tue, 03 Jan 2006 15:04:05 -0700" "Second" (("Bob" NIL "bob" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<t2@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s BODY[TEXT]<0> {6}\r\nsnip-2)\r\n", len(hdr), hdr)
+							fmt.Fprintf(peer, `* 1 FETCH (UID 1 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "First" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<t1@example.com>") BODY[HEADER.FIELDS (CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] {%d}`+"\r\n%s BODY[TEXT]<0> {6}\r\nsnip-1)\r\n", len(hdr), hdr)
+						}
+					}
+					if _, err := fmt.Fprintf(peer, "%s OK done\r\n", fields[0]); err != nil {
+						return
+					}
+				}
+			}()
+			return client, nil
+		}
+
+		host := newReaderHost(t, a)
+		host.dial = func(ctx context.Context, a *MailAccount) (*imapclient.Client, error) {
+			return DialIMAP(ctx, a, dial, func() (string, error) { return "", nil }, nil)
+		}
+		s := NewIMAP(host, IMAPLimits{MaxAge: time.Hour, IdleTimeout: 10 * time.Minute, ProbeAfter: time.Minute, ProbeWait: time.Second})
+		t.Cleanup(func() {
+			if host.cached.client != nil {
+				host.cached.client.Close()
+			}
+			wg.Wait()
+		})
+
+		res, err := s.ListMessages(ctx, ListOptions{AccountID: a.ID, Mailbox: "INBOX", Limit: 10})
+		if err != nil {
+			t.Fatalf("ListMessages after mid-literal truncation: %v", err)
+		}
+		if len(res.Messages) != 2 || res.Messages[0].UID != 2 || res.Messages[1].UID != 1 ||
+			res.Messages[0].Snippet != "snip-2" || res.Messages[1].Snippet != "snip-1" {
+			t.Fatalf("messages = %+v, want unique UIDs [2, 1] with snippets", res.Messages)
+		}
+		if got := dials.Load(); got != 2 {
+			t.Fatalf("dials = %d, want 2", got)
+		}
+	})
+
+	t.Run("repeated mid-literal disconnect exhausts retry budget as UnreachableError", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		a := &MailAccount{
+			ID:           "list-trunc-fail",
+			Email:        "me@example.com",
+			Username:     "me",
+			Password:     "pw",
+			IMAPHost:     "example.test",
+			IMAPPort:     143,
+			IMAPSecurity: "none",
+		}
+		var dials atomic.Int32
+		var wg sync.WaitGroup
+		dial := func(context.Context, string) (net.Conn, error) {
+			client, peer := net.Pipe()
+			dials.Add(1)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer peer.Close()
+				fmt.Fprint(peer, "* OK [CAPABILITY IMAP4rev1] ready\r\n")
+				sc := bufio.NewScanner(peer)
+				for sc.Scan() {
+					line := sc.Text()
+					fields := strings.Fields(line)
+					if len(fields) < 2 {
+						continue
+					}
+					switch fields[1] {
+					case "CAPABILITY":
+						fmt.Fprint(peer, "* CAPABILITY IMAP4rev1\r\n")
+					case "LOGIN":
+					case "EXAMINE", "SELECT":
+						fmt.Fprint(peer, "* 1 EXISTS\r\n* OK [UIDVALIDITY 21] ok\r\n")
+					case "UID":
+						switch fields[2] {
+						case "SEARCH":
+							fmt.Fprint(peer, "* SEARCH 1\r\n")
+						case "FETCH":
+							// Truncate literal on every dial.
+							fmt.Fprint(peer, `* 1 FETCH (UID 1 FLAGS () ENVELOPE ("Mon, 02 Jan 2006 15:04:05 -0700" "Cut" (("Alice" NIL "alice" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<c1@example.com>") BODY[TEXT]<0> {512}`+"\r\npartial preview")
+							return
+						}
+					}
+					if _, err := fmt.Fprintf(peer, "%s OK done\r\n", fields[0]); err != nil {
+						return
+					}
+				}
+			}()
+			return client, nil
+		}
+
+		host := newReaderHost(t, a)
+		host.dial = func(ctx context.Context, a *MailAccount) (*imapclient.Client, error) {
+			return DialIMAP(ctx, a, dial, func() (string, error) { return "", nil }, nil)
+		}
+		s := NewIMAP(host, IMAPLimits{MaxAge: time.Hour, IdleTimeout: 10 * time.Minute, ProbeAfter: time.Minute, ProbeWait: time.Second})
+		t.Cleanup(func() {
+			if host.cached.client != nil {
+				host.cached.client.Close()
+			}
+			wg.Wait()
+		})
+
+		_, err := s.ListMessages(ctx, ListOptions{AccountID: a.ID, Mailbox: "INBOX", Limit: 10})
+		var unreachable *UnreachableError
+		if !errors.As(err, &unreachable) || !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("ListMessages repeated truncation err = %v, want UnreachableError wrapping io.ErrUnexpectedEOF", err)
+		}
+		if errors.Is(err, ErrMessageTooLarge) {
+			t.Fatalf("ListMessages repeated truncation misclassified as ErrMessageTooLarge: %v", err)
+		}
+		if got := dials.Load(); got != ConnTries {
+			t.Fatalf("dials = %d, want %d", got, ConnTries)
+		}
+		if host.cached.client != nil {
+			t.Fatal("dead connection remained cached after repeated list literal truncation")
+		}
+	})
 }
