@@ -343723,24 +343723,24 @@
         }
       }
     },
-    "Built-in pages stay hidden by default until enabled. Hiding a shortcut keeps the page and its notifications available.": {
+    "Hiding a shortcut only removes it from the sidebar. The page and its notifications stay available.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Built-in pages stay hidden by default until enabled. Hiding a shortcut keeps the page and its notifications available."
+            "value": "Hiding a shortcut only removes it from the sidebar. The page and its notifications stay available."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "内置页面默认隐藏，需按需开启。隐藏快捷方式不会停用页面或其通知。"
+            "value": "隐藏快捷方式只会将其从侧边栏移除，不会停用页面或其通知。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "内蔵ページは有効にするまで既定で非表示になります。ショートカットを非表示にしてもページと通知は利用できます。"
+            "value": "ショートカットはサイドバーから外れるだけで、ページと通知は利用できます。"
           }
         }
       }
@@ -343767,24 +343767,24 @@
         }
       }
     },
-    "Puts every page back in its default order and visibility. Built-in pages return to hidden by default.": {
+    "Restores every page to its default order and visibility. The everyday pages show again.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Puts every page back in its default order and visibility. Built-in pages return to hidden by default."
+            "value": "Restores every page to its default order and visibility. The everyday pages show again."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将所有页面恢复为默认顺序和显示状态，内置页面将重新默认隐藏。"
+            "value": "将所有页面恢复为默认顺序和显示状态，常用页面会重新显示。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "すべてのページを既定の並び順と表示状態に戻します。内蔵ページは既定の非表示に戻ります。"
+            "value": "すべてのページを既定の並び順と表示状態に戻し、よく使うページが再び表示されます。"
           }
         }
       }
