@@ -299,6 +299,8 @@ async function transcriptCwd(path) {
 export function cursorStore(root, { includeIde = false } = {}) {
   let catalog = new Map()
   let pending
+  let scanSeq = 0
+  let pendingSeq = 0
   const cache = new Map()
   const projectCwdCache = new Map()
 
@@ -376,15 +378,33 @@ export function cursorStore(root, { includeIde = false } = {}) {
   }
 
   function refresh() {
-    if (!pending) pending = scan().finally(() => { pending = undefined })
+    if (!pending) {
+      const seq = ++scanSeq
+      pendingSeq = seq
+      pending = scan().finally(() => {
+        if (pendingSeq === seq) pending = undefined
+      })
+    }
     return pending
   }
 
   async function read(id) {
     let entry = catalog.get(id)
     if (!entry) {
-      await refresh()
-      entry = catalog.get(id)
+      // A scan that was already running when read() began may have traversed the
+      // directory before this session appeared on disk. Wait for it, and if the
+      // session is still missing, wait for one fresh scan started after read().
+      const targetSeq = scanSeq + 1
+      while (!entry) {
+        if (pending && pendingSeq < targetSeq) {
+          await pending
+          entry = catalog.get(id)
+          continue
+        }
+        await refresh()
+        entry = catalog.get(id)
+        break
+      }
     }
     if (!entry) throw new RpcError('Cursor CLI session not found', 'not_found')
     const stats = await regularFile(entry.path)

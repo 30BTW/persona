@@ -526,3 +526,105 @@ test('scan prefers the valid duplicate in either traversal order', async t => {
     assert.equal(store.rows()[0].updated_at, '1970-01-01T00:00:00.001Z')
   }
 })
+
+test('read rescans when joining an already-in-flight refresh that missed a newly created session', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'persona-cursor-stale-scan-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const projects = join(root, 'projects', 'proj', 'agent-transcripts')
+  await mkdir(projects, { recursive: true })
+
+  const { readdir } = fs
+  let pauseFirstScan
+  const firstScanReadProjects = new Promise(resolve => {
+    let paused = false
+    t.mock.method(fs, 'readdir', async (p, ...args) => {
+      const result = await readdir(p, ...args)
+      if (!paused && String(p) === projects) {
+        paused = true
+        resolve()
+        await new Promise(done => { pauseFirstScan = done })
+      }
+      return result
+    })
+    syncBuiltinESMExports()
+  })
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+
+  const store = cursorStore(root, { includeIde: true })
+  const bgRefresh = store.refresh()
+  await firstScanReadProjects
+
+  // Session appears on disk after the in-flight scan already read the directory.
+  await writeFile(join(projects, cli + '.jsonl'), line('user', 'just started') + '\n')
+  const readPromise = store.read('cursor-cli-' + cli)
+  pauseFirstScan()
+  await bgRefresh
+
+  const snap = await readPromise
+  assert.deepEqual(snap.items.map(i => i.text), ['just started'])
+})
+
+test('seeded interleaving: concurrent refresh, session creation, and read never miss a pre-existing session', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'persona-cursor-seeded-scan-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const projects = join(root, 'projects', 'proj', 'agent-transcripts')
+  await mkdir(projects, { recursive: true })
+
+  const nextRand = s => {
+    s.v = (s.v * 1664525 + 1013904223) >>> 0
+    return s.v / 0x100000000
+  }
+  const { readdir } = fs
+  const pendingGates = []
+  let gateActive = false
+  t.mock.method(fs, 'readdir', async (p, ...args) => {
+    const result = await readdir(p, ...args)
+    if (gateActive && String(p) === projects) {
+      await new Promise(resolve => { pendingGates.push(resolve) })
+    }
+    return result
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+
+  for (let seed = 0; seed < 12; seed++) {
+    const rng = { v: seed + 17 }
+    const store = cursorStore(root, { includeIde: true })
+    const created = []
+    gateActive = true
+    const inflight = []
+    for (let step = 0; step < 10; step++) {
+      const r = nextRand(rng)
+      if (r < 0.35) {
+        inflight.push(store.refresh())
+      } else if (r < 0.70) {
+        const suffix = String(seed * 100 + step).padStart(12, '0')
+        const id = `33333333-3333-4333-8333-${suffix}`
+        await writeFile(join(projects, id + '.jsonl'), line('user', `msg-${seed}-${step}`) + '\n')
+        created.push({ key: 'cursor-cli-' + id, text: `msg-${seed}-${step}` })
+        // Immediately read the newly written session while scans may be paused mid-flight.
+        const readP = store.read('cursor-cli-' + id).then(snap => ({ key: 'cursor-cli-' + id, snap }))
+        inflight.push(readP)
+      } else if (pendingGates.length > 0) {
+        pendingGates.shift()()
+      }
+      await Promise.resolve()
+    }
+    // Release any paused scans as follow-up scans are triggered.
+    gateActive = false
+    while (pendingGates.length > 0) pendingGates.shift()()
+    const results = await Promise.all(inflight)
+    const snaps = new Map(results.filter(r => r && typeof r === 'object' && 'key' in r).map(r => [r.key, r.snap]))
+    for (const item of created) {
+      assert.deepEqual(snaps.get(item.key)?.items.map(i => i.text), [item.text], `seed=${seed}: missed ${item.key}`)
+    }
+    // Missing session still throws not_found without looping.
+    await assert.rejects(store.read('cursor-cli-99999999-9999-4999-8999-999999999999'), { code: 'not_found' })
+  }
+})
