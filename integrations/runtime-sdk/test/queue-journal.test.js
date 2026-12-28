@@ -206,3 +206,28 @@ test('mixed v1 receipts migrate on save and share one FIFO limit across restarts
   invalid.restore('s')
   assert.equal(invalid.unavailable('s'), true)
 })
+
+test('only a proven waiting identity can be dismissed across restart', () => {
+  for (const dispatchFirst of [true, false]) {
+    const { open, failing } = fixture()
+    const q = open()
+    q.replace('s', [], [
+      { text: 'new', images: [], onceId: 'relay-new', waitingOnly: true },
+      { text: 'old', images: [], onceId: 'relay-old' },
+    ])
+    const restored = open()
+    const rows = restored.restore('s')
+    const dispatch = () => restored.dispatch('s', rows[0], { cursor: 1 })
+    if (dispatchFirst) dispatch()
+    failing(true)
+    assert.throws(() => restored.clear('s'), /disk full/)
+    assert.equal(restored.lookup('s', undefined, 'relay-new'), dispatchFirst ? 'uncertain' : 'waiting')
+    failing(false)
+    restored.clear('s')
+    if (!dispatchFirst) assert.throws(dispatch, /withdrawn/)
+    const restart = open()
+    assert.deepEqual(restart.restore('s'), [])
+    assert.equal(restart.lookup('s', undefined, 'relay-new'), dispatchFirst ? 'withdrawn' : 'dismissed')
+    assert.equal(restart.lookup('s', undefined, 'relay-old'), 'withdrawn')
+  }
+})

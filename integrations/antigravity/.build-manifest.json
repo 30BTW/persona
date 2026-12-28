@@ -4,7 +4,7 @@
   "tsconfigSha256": "7a4f9c666ce2aabd39c7b37a3893ce108e8ceadb2cc1b81d67e1a148b68739ea",
   "buildScriptSha256": "6c1dcb45bc6c9f01e383cefe4e792c8a0e63acec941d06d1d709567571bf2497",
   "typeDeclarations": {
-    "src/types/queue-journal.d.ts": "b1fb8931a5ec8fc38a4a18ed5f5594d110afaffd8e756b6d0e18e1f3527d624a",
+    "src/types/queue-journal.d.ts": "94098d378d8fa382834abbc8f89ea2dfde11a1cbe1ac90d2b8d75dccd73da8fd",
     "src/types/runtime-sdk.d.ts": "060385527c318962793e4e1d2cc2e24001434390888a5c23d85f47db0c49b83b",
     "src/types/turn-lifecycle-dependencies.d.ts": "6d38d9b24da80cf4989aff6f931667ec95488b214ceeb9edf86a4972333b255e"
   },

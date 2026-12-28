@@ -5873,6 +5873,7 @@ async function sendTurn(params, preserveLatest = false, policyFollowUpCount = 0)
     case "waiting": return queuedReceipt();
     case "uncertain": throw queueRejected(pid, "send", "pending_dispatch", unconfirmedQueue());
     case "confirmed": return {};
+    case "dismissed": throw new RpcError("conversation input dismissed", "input_dismissed", { delivered: "none" });
     case "withdrawn": throw new RpcError("request cancelled", "cancelled");
   }
   const onlyRunning = params.compaction_generation || params.require_idle || params.require_compaction_generation;
@@ -5903,7 +5904,10 @@ async function sendTurn(params, preserveLatest = false, policyFollowUpCount = 0)
       if (runner.setupPending) return runner.pendingSteers.push(entry), {};
     }
     const ready = release && !waiting && promiseForEntry(entry);
-    if (!ready) entry.input = acceptedInput(rawId, entry);
+    if (!ready) {
+      entry.input = acceptedInput(rawId, entry);
+      if (params.once_id) entry.input.waitingOnly = true;
+    }
     const autoDrain = !runner && waiting?.parkedBeforeWrite && !waiting.recovered && !hasLiveWork(pid) && !isNativeBusy(rawId);
     replaceQueue(pid, [...queue, entry]);
     if (autoDrain) {
