@@ -258,7 +258,7 @@ func (a *App) Action(_ context.Context, r *ext.UIRequest) (*wire.ActionResult, e
 		st.View = "read"
 		st, pages, pi := a.clamp(b, st)
 		start, end := bookmarkRange(pages, pi)
-		added, err := a.Store.ToggleBookmark(e.ID, st.Chapter, st.Offset, start, end)
+		added, err := a.toggleBookmark(e, st.Chapter, st.Offset, start, end, len(b.Chapters)-1)
 		if err != nil {
 			log.Printf("save bookmark: %v", err)
 			return &wire.ActionResult{View: a.read(st, r.UIVersion), Toast: a.bookmarkError(err)}, nil
@@ -559,10 +559,16 @@ func (a *App) read(st State, uiVersion int) *wire.View {
 	}
 	pct := b.Percent(st.Chapter, end)
 	// A bookmark belongs to the page it was placed on: any bookmark in this page's range marks the page as bookmarked.
+	// On the last page of the last chapter, bookmarks whose chapter is past the end of a shortened book count too.
 	bookmarkStart, bookmarkEnd := bookmarkRange(pages, pi)
+	lastChapter := len(b.Chapters) - 1
 	bookmarked := false
 	for _, bm := range a.Store.Bookmarks(e.ID) {
 		if bm.Chapter == st.Chapter && bm.Offset >= bookmarkStart && bm.Offset < bookmarkEnd {
+			bookmarked = true
+			break
+		}
+		if st.Chapter == lastChapter && bookmarkEnd == math.MaxInt && bm.Chapter > lastChapter {
 			bookmarked = true
 			break
 		}
@@ -781,11 +787,17 @@ func (a *App) bookmarksSection(b *Book, st State) *wire.Section {
 	})
 	items := make([]wire.Component, 0, len(bms)*2)
 	for _, bm := range bms {
-		ci := min(max(bm.Chapter, 0), len(b.Chapters)-1)
-		ch := b.Chapters[ci]
+		effChapter, effOffset := effectiveBookmark(b, bm)
+		ch := b.Chapters[effChapter]
 		rs := chapterRunes(ch)
-		off := min(max(bm.Offset, 0), len(rs))
-		place := fmt.Sprintf("%d:%d", bm.Chapter, bm.Offset)
+		subtitle := excerptAt(rs, bm.Offset, excerptMost)
+		if effChapter != bm.Chapter {
+			// A bookmark from a chapter past the end of a shortened book is shown at the last chapter's end.
+			subtitle = excerptAt(rs, len(rs), excerptMost)
+		}
+		off := min(max(effOffset, 0), len(rs))
+		place := fmt.Sprintf("%d:%d", effChapter, effOffset)
+		deletePlace := fmt.Sprintf("%d:%d", bm.Chapter, bm.Offset)
 		key := fmt.Sprintf("%d-%d", bm.Chapter, bm.Offset)
 		title := clip(cleanTitle(ch.Title), 80)
 		if title == "" {
@@ -793,13 +805,90 @@ func (a *App) bookmarksSection(b *Book, st State) *wire.Section {
 		}
 		items = append(items,
 			wire.Component{Type: "row", Key: "bm-" + key, Title: title,
-				Subtitle: excerptAt(rs, bm.Offset, excerptMost), Value: percent(b.Percent(ci, off)),
+				Subtitle: subtitle, Value: percent(b.Percent(effChapter, off)),
 				Action: &wire.Action{ID: "jump:" + place}},
 			wire.Component{Type: "button", Key: "bmdel-" + key, Title: t.deleteBookmark,
-				Action: &wire.Action{ID: "bmdel:" + place}},
+				Action: &wire.Action{ID: "bmdel:" + deletePlace}},
 		)
 	}
 	return &wire.Section{Title: t.bookmarks, Items: items}
+}
+
+// effectiveBookmark maps a bookmark onto a position that exists in the book: a bookmark whose chapter is past the
+// end (the book was replaced by a shorter one) belongs to the last page of the last chapter.
+func effectiveBookmark(b *Book, bm Bookmark) (chapter, offset int) {
+	if bm.Chapter < 0 {
+		return 0, 0
+	}
+	if bm.Chapter >= len(b.Chapters) {
+		last := len(b.Chapters) - 1
+		end := b.Chapters[last].Runes() - 1
+		if end < 0 {
+			end = 0
+		}
+		return last, end
+	}
+	return bm.Chapter, bm.Offset
+}
+
+// toggleBookmark toggles a bookmark on a page; when the global limit is reached, it prunes the bookmarks of books
+// the shelf can no longer list or open and retries once, so unreachable leftovers cannot block the reader forever.
+func (a *App) toggleBookmark(e Entry, chapter, offset, start, end, lastChapter int) (bool, error) {
+	added, err := a.Store.ToggleBookmark(e.ID, chapter, offset, start, end, lastChapter)
+	if !errors.Is(err, errTooManyBookmarksTotal) {
+		return added, err
+	}
+	reachable, lerr := a.manageableBooks(e.ID)
+	if lerr != nil {
+		// The folder could not be listed right now: never prune on a temporary failure.
+		return false, err
+	}
+	if perr := a.Store.PruneUnreachableBookmarks(reachable); perr != nil {
+		log.Printf("prune bookmarks: %v", perr)
+		return false, err
+	}
+	return a.Store.ToggleBookmark(e.ID, chapter, offset, start, end, lastChapter)
+}
+
+// manageableBooks is the set of book ids the shelf actually lists and lets the reader open: books with progress first
+// (most recent first), then the rest by title, at most shelfRows of them, plus the book being worked on now. An error
+// listing the folder returns nil, so a folder that is temporarily missing never causes bookmarks to be pruned.
+func (a *App) manageableBooks(current string) (map[string]struct{}, error) {
+	list, err := a.Lib.List()
+	if err != nil {
+		return nil, err
+	}
+	inList := make(map[string]struct{}, len(list))
+	for _, e := range list {
+		inList[e.ID] = struct{}{}
+	}
+	seen := make(map[string]bool, len(list))
+	order := make([]string, 0, len(list))
+	for _, id := range a.Store.Recent() {
+		if _, ok := inList[id]; !ok || seen[id] {
+			continue
+		}
+		seen[id] = true
+		order = append(order, id)
+	}
+	for _, e := range list {
+		if seen[e.ID] {
+			continue
+		}
+		seen[e.ID] = true
+		order = append(order, e.ID)
+	}
+	if len(order) > shelfRows {
+		order = order[:shelfRows]
+	}
+	out := make(map[string]struct{}, len(order)+1)
+	for _, id := range order {
+		out[id] = struct{}{}
+	}
+	if current != "" {
+		out[current] = struct{}{}
+	}
+	return out, nil
 }
 
 // bookmarkError is the reader's words for a bookmark change that failed; unexpected save errors stay generic so no

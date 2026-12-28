@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -299,11 +300,12 @@ func (s *Store) Bookmarks(id string) []Bookmark {
 }
 
 // ToggleBookmark adds a bookmark at (chapter, offset) or, when the page range [pageStart, pageEnd) of that chapter
-// already holds one, removes every bookmark in that range. It returns whether a bookmark was added. The check, the
-// change and the atomic save happen under one lock, so the same page never stacks duplicates and limits are symmetric
-// with the loader's.
-func (s *Store) ToggleBookmark(id string, chapter, offset, pageStart, pageEnd int) (bool, error) {
-	if !validStoreKey(id) || chapter < 0 || offset < 0 || pageStart < 0 || pageEnd <= pageStart || offset < pageStart || offset >= pageEnd {
+// already holds one, removes every bookmark in that range. lastChapter is the book's last chapter: on that chapter's
+// last page (pageEnd == math.MaxInt) bookmarks whose chapter is past it (left by a longer edition) belong to the page
+// too and are removed with it. It returns whether a bookmark was added. The check, the change and the atomic save
+// happen under one lock, so the same page never stacks duplicates and limits are symmetric with the loader's.
+func (s *Store) ToggleBookmark(id string, chapter, offset, pageStart, pageEnd, lastChapter int) (bool, error) {
+	if !validStoreKey(id) || chapter < 0 || offset < 0 || pageStart < 0 || pageEnd <= pageStart || offset < pageStart || offset >= pageEnd || lastChapter < 0 {
 		return false, errInvalidBookmark
 	}
 	s.mu.Lock()
@@ -312,8 +314,13 @@ func (s *Store) ToggleBookmark(id string, chapter, offset, pageStart, pageEnd in
 	old, existed := s.data[id]
 	var kept []Bookmark
 	removed := false
+	lastPageOfLastChapter := chapter == lastChapter && pageEnd == math.MaxInt
 	for _, bm := range old.Bookmarks {
 		if bm.Chapter == chapter && bm.Offset >= pageStart && bm.Offset < pageEnd {
+			removed = true
+			continue
+		}
+		if lastPageOfLastChapter && bm.Chapter > lastChapter {
 			removed = true
 			continue
 		}
@@ -372,6 +379,43 @@ func (s *Store) RemoveBookmark(id string, chapter, offset int) error {
 	s.data[id] = p
 	if err := s.save(); err != nil {
 		s.data[id] = old
+		return err
+	}
+	return nil
+}
+
+// PruneUnreachableBookmarks drops the bookmarks of every book not in reachable (books the shelf can no longer list
+// or open), keeping those books' reading progress. A nil set is a no-op. The change is saved atomically under the
+// store lock; when nothing is pruned the file is not written, and a failed save restores memory exactly.
+func (s *Store) PruneUnreachableBookmarks(reachable map[string]struct{}) error {
+	if reachable == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	type undo struct {
+		id  string
+		bms []Bookmark
+	}
+	var undone []undo
+	for id, p := range s.data {
+		if _, ok := reachable[id]; ok || len(p.Bookmarks) == 0 {
+			continue
+		}
+		undone = append(undone, undo{id: id, bms: cloneBookmarks(p.Bookmarks)})
+		p.Bookmarks = nil
+		s.data[id] = p
+	}
+	if len(undone) == 0 {
+		return nil
+	}
+	if err := s.save(); err != nil {
+		for _, u := range undone {
+			p := s.data[u.id]
+			p.Bookmarks = u.bms
+			s.data[u.id] = p
+		}
 		return err
 	}
 	return nil

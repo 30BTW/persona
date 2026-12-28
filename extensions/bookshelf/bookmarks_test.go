@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -16,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona-extensions/pluginkit"
 	"github.com/nwverse/persona/sdk/go/exttest"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
@@ -155,7 +157,7 @@ func TestBookmarkToggleOnReadingPage(t *testing.T) {
 	if other == off {
 		other = min(off+1, end-1)
 	}
-	addedFlag, err := s.ToggleBookmark(id, ch, other, start, end)
+	addedFlag, err := s.ToggleBookmark(id, ch, other, start, end, 0)
 	if err != nil || addedFlag {
 		t.Fatalf("toggle within existing page: added=%v err=%v", addedFlag, err)
 	}
@@ -426,7 +428,7 @@ func TestBookmarkLimitsAndSymmetricCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if added, err := s.ToggleBookmark("b1", 1, 0, 0, 1); added || !errors.Is(err, errTooManyBookmarksPerBook) {
+	if added, err := s.ToggleBookmark("b1", 1, 0, 0, 1, 0); added || !errors.Is(err, errTooManyBookmarksPerBook) {
 		t.Fatalf("over per-book limit: added=%v err=%v", added, err)
 	}
 	if after, _ := os.ReadFile(s.Path); string(after) != string(before) {
@@ -436,13 +438,13 @@ func TestBookmarkLimitsAndSymmetricCapacity(t *testing.T) {
 		t.Fatalf("%d bookmarks after refusal", n)
 	}
 	// removing is allowed at the limit, and adding back succeeds
-	if added, err := s.ToggleBookmark("b1", 0, 0, 0, 1); added || err != nil {
+	if added, err := s.ToggleBookmark("b1", 0, 0, 0, 1, 0); added || err != nil {
 		t.Fatalf("remove at limit: added=%v err=%v", added, err)
 	}
 	if n := len(s.Bookmarks("b1")); n != maxBookmarksPerBook-1 {
 		t.Fatalf("%d after removal", n)
 	}
-	if added, err := s.ToggleBookmark("b1", 1, 0, 0, 1); !added || err != nil {
+	if added, err := s.ToggleBookmark("b1", 1, 0, 0, 1, 0); !added || err != nil {
 		t.Fatalf("add back: added=%v err=%v", added, err)
 	}
 	// Put enforces the same per-book limit, duplicates and negative positions
@@ -458,10 +460,10 @@ func TestBookmarkLimitsAndSymmetricCapacity(t *testing.T) {
 			t.Fatalf("Put %+v: %v", bad, err)
 		}
 	}
-	if _, err := s.ToggleBookmark("b2", 0, 0, 0, 0); !errors.Is(err, errInvalidBookmark) {
+	if _, err := s.ToggleBookmark("b2", 0, 0, 0, 0, 0); !errors.Is(err, errInvalidBookmark) {
 		t.Fatalf("empty page range: %v", err)
 	}
-	if _, err := s.ToggleBookmark("b2", 0, 5, 0, 5); !errors.Is(err, errInvalidBookmark) {
+	if _, err := s.ToggleBookmark("b2", 0, 5, 0, 5, 0); !errors.Is(err, errInvalidBookmark) {
 		t.Fatalf("offset at range end: %v", err)
 	}
 	if err := s.RemoveBookmark("b2", -1, 0); !errors.Is(err, errInvalidBookmark) {
@@ -517,7 +519,7 @@ func TestBookmarkLimitsAndSymmetricCapacity(t *testing.T) {
 	if len(beforeG) >= maxStoreFile {
 		t.Fatalf("2000 bookmarks file is %d bytes", len(beforeG))
 	}
-	if added, err := gs.ToggleBookmark("one-more", 0, 0, 0, 1); added || !errors.Is(err, errTooManyBookmarksTotal) {
+	if added, err := gs.ToggleBookmark("one-more", 0, 0, 0, 1, 0); added || !errors.Is(err, errTooManyBookmarksTotal) {
 		t.Fatalf("over global limit toggle: added=%v err=%v", added, err)
 	}
 	if err := gs.Put("one-more", Progress{Bookmarks: []Bookmark{{Chapter: 0, Offset: 0}}}); !errors.Is(err, errTooManyBookmarksTotal) {
@@ -534,7 +536,7 @@ func TestBookmarkLimitsAndSymmetricCapacity(t *testing.T) {
 	if err := gs.RemoveBookmark("g-00", 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	if added, err := gs.ToggleBookmark("one-more", 0, 0, 0, 1); !added || err != nil {
+	if added, err := gs.ToggleBookmark("one-more", 0, 0, 0, 1, 0); !added || err != nil {
 		t.Fatalf("add after freeing: added=%v err=%v", added, err)
 	}
 	decoded := map[string]Progress{}
@@ -596,16 +598,34 @@ func TestBookmarkLimitMessagesStayLocalizedAndPathFree(t *testing.T) {
 	if n := len(a.Store.Bookmarks(id)); n != maxBookmarksPerBook {
 		t.Fatalf("%d bookmarks after refusal", n)
 	}
-	// global limit: fill the rest of the quota with other books, then try to bookmark a fresh book
+	// global limit with reachable books: fill the rest of the quota with 39 more listed books (all manageable from the
+	// shelf), then try to bookmark a fresh listed book; nothing can be pruned, so the refusal is final and path-free.
 	gs := a.Store
 	others := maxBookmarksTotal/maxBookmarksPerBook - 1
 	for i := 0; i < others; i++ {
-		bid := fmt.Sprintf("other-%02d", i)
-		if err := gs.Put(bid, Progress{Title: bid, Bookmarks: manyBookmarks(maxBookmarksPerBook)}); err != nil {
-			t.Fatalf("fill %s: %v", bid, err)
+		name := fmt.Sprintf("extra-%02d.txt", i)
+		if err := os.WriteFile(filepath.Join(booksDir, name), []byte("第一章 甲\n只有一段。\n第二章 乙\n另一段。\n"), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
-	// a second book with no bookmarks
+	list, err := a.Lib.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	filled := 0
+	for _, e := range list {
+		if e.ID == id || e.Title == "第二本" {
+			continue
+		}
+		if err := gs.Put(e.ID, Progress{Title: e.Title, Bookmarks: manyBookmarks(maxBookmarksPerBook)}); err != nil {
+			t.Fatalf("fill %s: %v", e.ID, err)
+		}
+		filled++
+	}
+	if filled != others {
+		t.Fatalf("filled %d reachable books, want %d", filled, others)
+	}
+	// a second book with no bookmarks, listed and reachable
 	if err := os.WriteFile(filepath.Join(booksDir, "第二本.txt"), []byte("第一章 甲\n只有一段。\n第二章 乙\n另一段。\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -620,10 +640,30 @@ func TestBookmarkLimitMessagesStayLocalizedAndPathFree(t *testing.T) {
 		t.Fatalf("second book not listed: %+v", rows(shelf2))
 	}
 	page2 := act(t, a, shelf2, open2)
+	secondID := strings.TrimPrefix(open2, "open:")
+	beforeBooks, beforePrefs, err := readStoreDisk(a.Store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	res, view = actResult(t, a, page2.State, "bm")
 	want = fmt.Sprintf(zhHans.bookmarkAllFull, maxBookmarksTotal)
 	if res.Toast != want || view == nil {
 		t.Fatalf("global limit toast %q, want %q", res.Toast, want)
+	}
+	afterBooks, afterPrefs, err := readStoreDisk(a.Store.Path)
+	if err != nil {
+		t.Fatalf("progress file after refusal: %v", err)
+	}
+	if !reflect.DeepEqual(afterPrefs, beforePrefs) || len(afterBooks) != len(beforeBooks) {
+		t.Fatalf("refusal changed progress structure: %d -> %d books", len(beforeBooks), len(afterBooks))
+	}
+	for bid, p := range beforeBooks {
+		if !reflect.DeepEqual(afterBooks[bid].Bookmarks, p.Bookmarks) {
+			t.Fatalf("refusal changed bookmarks of %s", bid)
+		}
+	}
+	if len(afterBooks[secondID].Bookmarks) != 0 || totalBookmarks(afterBooks) != maxBookmarksTotal {
+		t.Fatalf("refusal stored a bookmark: %+v", afterBooks[secondID].Bookmarks)
 	}
 	for _, p := range []string{booksDir, dataDir} {
 		if strings.Contains(res.Toast, p) {
@@ -656,7 +696,7 @@ func TestProgressJSONBackwardCompatibilityAndStrictness(t *testing.T) {
 	if got := s.Bookmarks("x"); got != nil {
 		t.Fatalf("legacy bookmarks %+v", got)
 	}
-	if added, err := s.ToggleBookmark("x", 3, 120, 100, 200); !added || err != nil {
+	if added, err := s.ToggleBookmark("x", 3, 120, 100, 200, 0); !added || err != nil {
 		t.Fatalf("add to legacy book: added=%v err=%v", added, err)
 	}
 	again := &Store{Path: path}
@@ -744,7 +784,7 @@ func TestStoreBookmarkRollbackAndGetCopy(t *testing.T) {
 	if err := s.Put("a", base); err != nil {
 		t.Fatal(err)
 	}
-	if added, err := s.ToggleBookmark("a", 0, 0, 0, 1); !added || err != nil {
+	if added, err := s.ToggleBookmark("a", 0, 0, 0, 1, 0); !added || err != nil {
 		t.Fatalf("add: %v %v", added, err)
 	}
 	oldRaw := mustRead(t, s.Path)
@@ -768,13 +808,13 @@ func TestStoreBookmarkRollbackAndGetCopy(t *testing.T) {
 	}
 
 	*fail = true
-	if added, err := s.ToggleBookmark("a", 1, 0, 0, 1); added || !errors.Is(err, errInjectedWrite) {
+	if added, err := s.ToggleBookmark("a", 1, 0, 0, 1, 0); added || !errors.Is(err, errInjectedWrite) {
 		t.Fatalf("failed toggle add: added=%v err=%v", added, err)
 	}
 	if bms := s.Bookmarks("a"); len(bms) != 1 || bms[0].Offset != 0 {
 		t.Fatalf("failed add mutated memory: %+v", bms)
 	}
-	if added, err := s.ToggleBookmark("a", 0, 0, 0, 1); added || !errors.Is(err, errInjectedWrite) {
+	if added, err := s.ToggleBookmark("a", 0, 0, 0, 1, 0); added || !errors.Is(err, errInjectedWrite) {
 		t.Fatalf("failed toggle remove: added=%v err=%v", added, err)
 	}
 	if bms := s.Bookmarks("a"); len(bms) != 1 || bms[0].Offset != 0 {
@@ -815,7 +855,7 @@ func TestBookmarkAtomicWriteAndSymlinkSafety(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "private", "data")
 	path := filepath.Join(dir, "progress.json")
 	s := &Store{Path: path}
-	if added, err := s.ToggleBookmark("book-1", 0, 0, 0, 1); !added || err != nil {
+	if added, err := s.ToggleBookmark("book-1", 0, 0, 0, 1, 0); !added || err != nil {
 		t.Fatalf("first bookmark: %v %v", added, err)
 	}
 	if runtime.GOOS != "windows" {
@@ -835,7 +875,7 @@ func TestBookmarkAtomicWriteAndSymlinkSafety(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-		if added, err := s.ToggleBookmark("book-1", 1, 0, 0, 1); added || err == nil {
+		if added, err := s.ToggleBookmark("book-1", 1, 0, 0, 1, 0); added || err == nil {
 			t.Fatalf("write in read-only dir: added=%v err=%v", added, err)
 		}
 		if after := mustRead(t, path); string(after) != string(original) {
@@ -862,7 +902,7 @@ func TestBookmarkAtomicWriteAndSymlinkSafety(t *testing.T) {
 	if _, ok := ls.Get("secret"); ok {
 		t.Fatal("symlinked progress file was followed")
 	}
-	if added, err := ls.ToggleBookmark("mine", 0, 0, 0, 1); !added || err != nil {
+	if added, err := ls.ToggleBookmark("mine", 0, 0, 0, 1, 0); !added || err != nil {
 		t.Fatalf("toggle over symlink: %v %v", added, err)
 	}
 	if body := string(mustRead(t, outside)); body != outsideBody {
@@ -890,7 +930,7 @@ func TestBookmarkAtomicWriteAndSymlinkSafety(t *testing.T) {
 		t.Skipf("symlinks unsupported: %v", err)
 	}
 	ds := &Store{Path: filepath.Join(linkDir2, "progress.json")}
-	if added, err := ds.ToggleBookmark("mine", 0, 0, 0, 1); added || err == nil {
+	if added, err := ds.ToggleBookmark("mine", 0, 0, 0, 1, 0); added || err == nil {
 		t.Fatalf("write through symlinked dir: added=%v err=%v", added, err)
 	}
 	if body := string(mustRead(t, targetFile)); body != outsideBody {
@@ -912,7 +952,7 @@ func TestBookmarksConcurrent(t *testing.T) {
 			for i := 0; i < 10; i++ {
 				// disjoint page ranges per goroutine: at most one bookmark each
 				page := w*100 + i
-				if _, err := s.ToggleBookmark("book", 0, page, page, page+1); err != nil {
+				if _, err := s.ToggleBookmark("book", 0, page, page, page+1, 0); err != nil {
 					t.Errorf("toggle: %v", err)
 					return
 				}
@@ -1266,5 +1306,415 @@ func TestStaleBookmarkOnLastPage(t *testing.T) {
 	}
 	if got := buttonWithAction(removed, "bm"); got == nil || got.Title != "加书签" {
 		t.Fatalf("after removing stale bookmark: %+v", got)
+	}
+}
+
+// TestStaleBookmarkChapterNormalization covers a bookmark whose chapter is past the end of a book replaced by a
+// shorter edition: the contents page shows it at the end of the last chapter and jumps there, the reading page marks
+// the last page of the last chapter as bookmarked, toggling removes the stale entry instead of stacking a new one,
+// and the contents delete button still removes the original entry by its stored chapter and offset.
+func TestStaleBookmarkChapterNormalization(t *testing.T) {
+	a, id, b := novelApp(t)
+	last := len(b.Chapters) - 1
+	lastCh := b.Chapters[last]
+	lastRunes := chapterRunes(lastCh)
+	lastOffset := len(lastRunes) - 1
+	if lastOffset < 0 {
+		t.Fatal("last chapter is empty")
+	}
+	stale := Bookmark{Chapter: len(b.Chapters) + 2, Offset: 123}
+	valid := Bookmark{Chapter: 1, Offset: 0}
+	if err := a.Store.Put(id, Progress{Title: b.Title, Chapter: 0, Offset: 0, Bookmarks: []Bookmark{valid, stale}}); err != nil {
+		t.Fatal(err)
+	}
+	wantExcerpt := excerptAt(lastRunes, len(lastRunes), excerptMost)
+	wantTail := string(lastRunes[max(0, len(lastRunes)-4):])
+	if wantExcerpt == "" || !strings.Contains(squash(wantExcerpt), squash(wantTail)) {
+		t.Fatalf("test setup: last chapter excerpt %q", wantExcerpt)
+	}
+	wantValue := wantPercentText(b, last, lastOffset)
+
+	shelf := render(t, a, "")
+	page := act(t, a, shelf, "open:"+id)
+	toc := act(t, a, page, "toc")
+	brows, dels := bookmarkRowsOf(toc)
+	if len(brows) != 2 || len(dels) != 2 {
+		t.Fatalf("%d bookmark rows, %d delete buttons", len(brows), len(dels))
+	}
+	// rows sort by the stored chapter: valid (chapter 1) first, stale (chapter past the end) second
+	staleRow := brows[1]
+	if staleRow.Title != clip(cleanTitle(lastCh.Title), 80) {
+		t.Fatalf("stale bookmark title %q, want last chapter %q", staleRow.Title, lastCh.Title)
+	}
+	if staleRow.Subtitle != wantExcerpt {
+		t.Fatalf("stale bookmark excerpt %q, want last chapter end %q", staleRow.Subtitle, wantExcerpt)
+	}
+	if !utf8.ValidString(staleRow.Subtitle) || utf8.RuneCountInString(staleRow.Subtitle) > excerptMost ||
+		strings.ContainsAny(staleRow.Subtitle, "\n\r") {
+		t.Fatalf("stale bookmark excerpt not bounded/single-line: %q", staleRow.Subtitle)
+	}
+	if !strings.HasSuffix(squash(staleRow.Subtitle), squash(string(lastRunes[len(lastRunes)-6:]))) {
+		t.Fatalf("stale bookmark excerpt %q does not end with the last chapter's end", staleRow.Subtitle)
+	}
+	if old := excerptAt(lastRunes, stale.Offset, excerptMost); staleRow.Subtitle == old && stale.Offset < len(lastRunes) {
+		t.Fatalf("stale bookmark excerpt %q still slices the last chapter at the old offset", staleRow.Subtitle)
+	}
+	if staleRow.Value != wantValue || wantValue != "100%" {
+		t.Fatalf("stale bookmark value %q, want %q (100%%)", staleRow.Value, wantValue)
+	}
+	wantJump := fmt.Sprintf("jump:%d:%d", last, lastOffset)
+	if staleRow.Action == nil || staleRow.Action.ID != wantJump {
+		t.Fatalf("stale bookmark jump %+v, want %s", staleRow.Action, wantJump)
+	}
+	wantDelete := fmt.Sprintf("bmdel:%d:%d", stale.Chapter, stale.Offset)
+	if dels[1].Action == nil || dels[1].Action.ID != wantDelete {
+		t.Fatalf("stale bookmark delete %+v, want %s", dels[1].Action, wantDelete)
+	}
+	// the side panel shows the same normalized jump and lands on the last page under its own layout
+	ptoc := panelRender(t, a, toc.State)
+	prows, _ := bookmarkRowsOf(ptoc)
+	if len(prows) != 2 || prows[1].Action == nil || prows[1].Action.ID != wantJump {
+		t.Fatalf("panel stale bookmark row: %+v", prows)
+	}
+	pjump := panelAct(t, a, ptoc, prows[1].Action.ID)
+	if pst := decodeState(pjump.State); pst.Chapter != last || pst.Offset != lastOffset {
+		t.Fatalf("panel stale jump state %+v", pst)
+	}
+	panelPages := Paginate(lastCh, Measure{LineChars: panelLineChars, Lines: a.panel().lines()})
+	if got, _ := pageOfFooter(t, pjump); got != len(panelPages) {
+		t.Fatalf("panel stale jump page %d, want %d", got, len(panelPages))
+	}
+	if got := buttonWithAction(pjump, "bm"); got == nil || got.Title != "取消书签" {
+		t.Fatalf("panel last page of last chapter button: %+v", got)
+	}
+
+	// tapping the stale bookmark lands on the last page of the last chapter and shows Remove bookmark
+	jumped := act(t, a, toc, staleRow.Action.ID)
+	st := decodeState(jumped.State)
+	if st.Chapter != last || st.Offset != lastOffset {
+		t.Fatalf("stale bookmark jump state %+v, want chapter %d offset %d", st, last, lastOffset)
+	}
+	pages := Paginate(lastCh, a.measure())
+	if len(pages) < 2 {
+		t.Fatalf("last chapter has %d pages; need a non-last page to compare", len(pages))
+	}
+	if got, total := pageOfFooter(t, jumped); got != len(pages) || total != len(pages) {
+		t.Fatalf("stale bookmark landed on page %d/%d, want last page %d", got, total, len(pages))
+	}
+	if !strings.Contains(squash(pageText(jumped)), squash(wantTail)) {
+		t.Fatalf("stale bookmark page lacks the chapter end %q", wantTail)
+	}
+	if p, ok := a.Store.Get(id); !ok || p.Chapter != last || p.Offset != lastOffset {
+		t.Fatalf("progress after stale jump %+v %v", p, ok)
+	}
+	if got := buttonWithAction(jumped, "bm"); got == nil || got.Title != "取消书签" {
+		t.Fatalf("last page of last chapter should show Remove bookmark: %+v", got)
+	}
+	// toggling removes the stale bookmark (and leaves the valid one), without adding a duplicate
+	res, after := actResult(t, a, jumped.State, "bm")
+	if res.Toast != "已取消书签" || after == nil {
+		t.Fatalf("toggle stale bookmark: %+v", res)
+	}
+	bms := a.Store.Bookmarks(id)
+	if len(bms) != 1 || bms[0] != valid {
+		t.Fatalf("bookmarks after toggling stale entry: %+v, want only %+v", bms, valid)
+	}
+	if got := buttonWithAction(after, "bm"); got == nil || got.Title != "加书签" {
+		t.Fatalf("after removing stale bookmark: %+v", got)
+	}
+	// an earlier page of the last chapter does not count the stale bookmark
+	firstOfLast := act(t, a, after, fmt.Sprintf("ch:%d", last))
+	if got := buttonWithAction(firstOfLast, "bm"); got == nil || got.Title != "加书签" {
+		t.Fatalf("first page of last chapter: %+v", got)
+	}
+
+	// contents delete removes the original entry by its stored chapter and offset
+	if err := a.Store.Put(id, Progress{Title: b.Title, Chapter: 0, Offset: 0, Bookmarks: []Bookmark{valid, stale}}); err != nil {
+		t.Fatal(err)
+	}
+	toc2 := act(t, a, firstOfLast, "toc")
+	_, dels2 := bookmarkRowsOf(toc2)
+	if len(dels2) != 2 || dels2[1].Action.ID != wantDelete {
+		t.Fatalf("delete buttons %+v", dels2)
+	}
+	dres, afterDel := actResult(t, a, toc2.State, wantDelete)
+	if dres.Toast != "已删除书签" || afterDel == nil {
+		t.Fatalf("delete stale bookmark: %+v", dres)
+	}
+	if bms := a.Store.Bookmarks(id); len(bms) != 1 || bms[0] != valid {
+		t.Fatalf("bookmarks after deleting stale entry: %+v", bms)
+	}
+
+	// several stale chapters are cleaned together from the reading page's last page
+	stale2 := Bookmark{Chapter: len(b.Chapters) + 9, Offset: 7}
+	if err := a.Store.Put(id, Progress{Title: b.Title, Chapter: 0, Offset: 0, Bookmarks: []Bookmark{stale, stale2}}); err != nil {
+		t.Fatal(err)
+	}
+	page2 := act(t, a, shelf, "open:"+id)
+	far := act(t, a, page2, fmt.Sprintf("jump:%d:%d", last, len(lastRunes)+500))
+	if got := buttonWithAction(far, "bm"); got == nil || got.Title != "取消书签" {
+		t.Fatalf("clamped last page with stale bookmarks: %+v", got)
+	}
+	res, cleared := actResult(t, a, far.State, "bm")
+	if res.Toast != "已取消书签" || cleared == nil {
+		t.Fatalf("clear stale bookmarks: %+v", res)
+	}
+	if bms := a.Store.Bookmarks(id); len(bms) != 0 {
+		t.Fatalf("stale bookmarks left after toggle: %+v", bms)
+	}
+}
+
+// TestBookmarkGlobalLimitPrunesUnreachableBooks fills the global quota with books the shelf can no longer list
+// (deleted, renamed or hidden) and proves adding a bookmark on a listed book prunes those unreachable bookmarks,
+// keeps their reading progress, and finishes the addition in one action.
+func TestBookmarkGlobalLimitPrunesUnreachableBooks(t *testing.T) {
+	a, id, _ := novelApp(t)
+	ghostIDs := make([]string, 0, maxBookmarksTotal/maxBookmarksPerBook)
+	for i := 0; i < maxBookmarksTotal/maxBookmarksPerBook; i++ {
+		gid := fmt.Sprintf("ghost-%02d", i)
+		ghostIDs = append(ghostIDs, gid)
+		p := Progress{Title: "Ghost " + gid, Chapter: 2, Offset: 10, Updated: time.Unix(2000000000+int64(i), 0).UTC(),
+			Bookmarks: manyBookmarks(maxBookmarksPerBook)}
+		if err := a.Store.Put(gid, p); err != nil {
+			t.Fatalf("fill %s: %v", gid, err)
+		}
+	}
+	if total := totalBookmarks(func() map[string]Progress {
+		m, _ := storeSnapshot(a.Store)
+		return m
+	}()); total != maxBookmarksTotal {
+		t.Fatalf("setup total %d, want %d", total, maxBookmarksTotal)
+	}
+	shelf := render(t, a, "")
+	page := act(t, a, shelf, "open:"+id)
+	ch2 := act(t, a, page, "ch:2")
+	res, marked := actResult(t, a, ch2.State, "bm")
+	if res.Toast != "已加书签" || marked == nil {
+		t.Fatalf("add bookmark at global limit with unreachable ghosts: %+v", res)
+	}
+	st := decodeState(marked.State)
+	if bms := a.Store.Bookmarks(id); len(bms) != 1 || bms[0] != (Bookmark{Chapter: st.Chapter, Offset: st.Offset}) {
+		t.Fatalf("bookmark not added after pruning: %+v", bms)
+	}
+	for _, gid := range ghostIDs {
+		p, ok := a.Store.Get(gid)
+		if !ok || p.Title != "Ghost "+gid || p.Chapter != 2 || p.Offset != 10 {
+			t.Fatalf("ghost progress lost for %s: %+v %v", gid, p, ok)
+		}
+		if len(p.Bookmarks) != 0 {
+			t.Fatalf("ghost bookmarks not pruned for %s: %d", gid, len(p.Bookmarks))
+		}
+	}
+	memBooks, memPrefs := storeSnapshot(a.Store)
+	diskBooks, diskPrefs, err := readStoreDisk(a.Store.Path)
+	if err != nil {
+		t.Fatalf("progress file after prune: %v", err)
+	}
+	if !reflect.DeepEqual(memBooks, diskBooks) || !reflect.DeepEqual(memPrefs, diskPrefs) {
+		t.Fatalf("memory != disk after prune:\nmem=%+v\ndisk=%+v", memBooks, diskBooks)
+	}
+	if total := totalBookmarks(diskBooks); total != 1 {
+		t.Fatalf("total bookmarks after prune and add = %d, want 1", total)
+	}
+	if err := decodeStoreFile(mustRead(t, a.Store.Path), maxStoreFile, map[string]Progress{}, map[string]int{}); err != nil {
+		t.Fatalf("pruned progress file is not readable: %v", err)
+	}
+
+	// a folder that cannot be listed right now prunes nothing: the ghosts stay and the limit refusal is returned
+	entry, ok, err := a.Lib.Find(id)
+	if err != nil || !ok {
+		t.Fatalf("find: %v %v", ok, err)
+	}
+	// remove the one real bookmark, then refill the quota with ghosts only
+	if err := a.Store.RemoveBookmark(id, st.Chapter, st.Offset); err != nil {
+		t.Fatal(err)
+	}
+	for _, gid := range ghostIDs {
+		if err := a.Store.Put(gid, Progress{Title: "Ghost " + gid, Chapter: 2, Offset: 10,
+			Bookmarks: manyBookmarks(maxBookmarksPerBook)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	missing := filepath.Join(t.TempDir(), "gone")
+	a.Lib = &Library{Dir: missing}
+	if added, err := a.toggleBookmark(entry, 0, 0, 0, 1, 0); added || !errors.Is(err, errTooManyBookmarksTotal) {
+		t.Fatalf("toggle with unlistable folder: added=%v err=%v", added, err)
+	}
+	for _, gid := range ghostIDs {
+		if n := len(a.Store.Bookmarks(gid)); n != maxBookmarksPerBook {
+			t.Fatalf("unlistable folder pruned %s: %d bookmarks", gid, n)
+		}
+	}
+	// a folder that is not there at all is also an error for manageableBooks
+	if set, err := a.manageableBooks(id); err == nil || set != nil {
+		t.Fatalf("manageableBooks on a missing folder: %v %v", set, err)
+	}
+}
+
+// TestManageableBooksMatchesShelf pins the manageable set to the books the shelf actually lists (reading first, then
+// by title, at most shelfRows) plus the book being worked on now.
+func TestManageableBooksMatchesShelf(t *testing.T) {
+	dir := t.TempDir()
+	const total = shelfRows + 5
+	ids := make(map[string]string, total) // title -> id
+	for i := 1; i <= total; i++ {
+		title := fmt.Sprintf("b%03d", i)
+		name := title + ".txt"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("第一章 甲\n正文。\n第二章 乙\n正文二。\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = name
+	}
+	a := newApp(t, dir, t.TempDir())
+	list, err := a.Lib.List()
+	if err != nil || len(list) != total {
+		t.Fatalf("list: %d %v", len(list), err)
+	}
+	for _, e := range list {
+		ids[e.Title] = e.ID
+	}
+	// nothing read: the shelf lists the first shelfRows books by title
+	shelf := render(t, a, "")
+	shelfIDs := map[string]struct{}{}
+	for _, r := range rows(shelf) {
+		shelfIDs[strings.TrimPrefix(r.Action.ID, "open:")] = struct{}{}
+	}
+	if len(shelfIDs) != shelfRows {
+		t.Fatalf("shelf lists %d books, want %d", len(shelfIDs), shelfRows)
+	}
+	got, err := a.manageableBooks("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, shelfIDs) {
+		t.Fatalf("manageable set (%d) != shelf rows (%d)", len(got), len(shelfIDs))
+	}
+	if _, ok := got[ids["b255"]]; ok {
+		t.Fatal("hidden book b255 should not be manageable")
+	}
+	if _, ok := got[ids["b250"]]; !ok {
+		t.Fatal("b250 should be listed and manageable")
+	}
+	// a hidden book being worked on now is always kept
+	hidden := ids[fmt.Sprintf("b%03d", total)]
+	withCurrent, err := a.manageableBooks(hidden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(withCurrent) != shelfRows+1 {
+		t.Fatalf("with current hidden book: %d entries, want %d", len(withCurrent), shelfRows+1)
+	}
+	if _, ok := withCurrent[hidden]; !ok {
+		t.Fatal("current book missing from manageable set")
+	}
+	// reading a hidden book moves it to the front of the shelf and pushes the last listed book out
+	if err := a.Store.Put(hidden, Progress{Title: "b255", Chapter: 0, Offset: 0, Updated: time.Unix(1800000000, 0).UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	shelf = render(t, a, "")
+	shelfIDs = map[string]struct{}{}
+	for _, r := range rows(shelf) {
+		shelfIDs[strings.TrimPrefix(r.Action.ID, "open:")] = struct{}{}
+	}
+	got, err = a.manageableBooks("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, shelfIDs) {
+		t.Fatalf("after reading hidden book: manageable set (%d) != shelf rows (%d)", len(got), len(shelfIDs))
+	}
+	if _, ok := got[hidden]; !ok {
+		t.Fatal("reading book missing from manageable set")
+	}
+	if _, ok := got[ids["b250"]]; ok {
+		t.Fatal("b250 should have been pushed out of the shelf")
+	}
+	// a folder that cannot be listed yields an error and no set
+	a.Lib = &Library{Dir: filepath.Join(t.TempDir(), "missing")}
+	if set, err := a.manageableBooks(""); err == nil || set != nil {
+		t.Fatalf("missing folder: %v %v", set, err)
+	}
+}
+
+// TestPruneUnreachableBookmarks pins the store method: only unreachable books lose their bookmarks, reading progress
+// stays, a nil or empty-of-ghosts set writes nothing, an empty set prunes all bookmarks, and a failed save restores
+// memory exactly.
+func TestPruneUnreachableBookmarks(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "progress.json")
+	writes := 0
+	s := &Store{Path: path}
+	s.writeFn = func(p string, data []byte) error {
+		writes++
+		return pluginkit.WriteFileAtomic(p, data, 0o600)
+	}
+	if err := s.Put("reach", Progress{Title: "R", Chapter: 1, Offset: 2, Bookmarks: []Bookmark{{0, 0}, {0, 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put("ghost", Progress{Title: "G", Chapter: 3, Offset: 4, Bookmarks: []Bookmark{{1, 1}, {1, 2}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put("plain", Progress{Title: "P", Chapter: 0, Offset: 0}); err != nil {
+		t.Fatal(err)
+	}
+	beforeWrites := writes
+	reachable := map[string]struct{}{"reach": {}, "plain": {}}
+	if err := s.PruneUnreachableBookmarks(reachable); err != nil {
+		t.Fatal(err)
+	}
+	if writes != beforeWrites+1 {
+		t.Fatalf("prune wrote %d times, want 1", writes-beforeWrites)
+	}
+	if got := s.Bookmarks("reach"); len(got) != 2 {
+		t.Fatalf("reachable bookmarks changed: %+v", got)
+	}
+	gp, ok := s.Get("ghost")
+	if !ok || gp.Title != "G" || gp.Chapter != 3 || gp.Offset != 4 || gp.Bookmarks != nil {
+		t.Fatalf("ghost after prune: %+v %v", gp, ok)
+	}
+	if p, ok := s.Get("plain"); !ok || p.Title != "P" || p.Bookmarks != nil {
+		t.Fatalf("plain after prune: %+v %v", p, ok)
+	}
+	// nothing left to prune: no write
+	beforeWrites = writes
+	if err := s.PruneUnreachableBookmarks(reachable); err != nil {
+		t.Fatal(err)
+	}
+	if writes != beforeWrites {
+		t.Fatal("no-op prune wrote the file")
+	}
+	// nil set is a no-op
+	if err := s.PruneUnreachableBookmarks(nil); err != nil {
+		t.Fatal(err)
+	}
+	if writes != beforeWrites || len(s.Bookmarks("reach")) != 2 {
+		t.Fatal("nil reachable set changed state")
+	}
+	// failed save rolls back the pruned bookmarks
+	if err := s.Put("ghost", Progress{Title: "G", Chapter: 3, Offset: 4, Bookmarks: []Bookmark{{1, 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	rawBefore := mustRead(t, path)
+	s.writeFn = func(string, []byte) error { return errInjectedWrite }
+	if err := s.PruneUnreachableBookmarks(reachable); !errors.Is(err, errInjectedWrite) {
+		t.Fatalf("failed prune: %v", err)
+	}
+	if got := s.Bookmarks("ghost"); len(got) != 1 || got[0] != (Bookmark{1, 1}) {
+		t.Fatalf("failed prune did not roll back memory: %+v", got)
+	}
+	if after := mustRead(t, path); string(after) != string(rawBefore) {
+		t.Fatal("failed prune changed the progress file")
+	}
+	// empty (non-nil) set prunes every bookmark, keeping progress entries
+	s.writeFn = func(p string, data []byte) error { return pluginkit.WriteFileAtomic(p, data, 0o600) }
+	if err := s.PruneUnreachableBookmarks(map[string]struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	books, _, err := readStoreDisk(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(books) != 3 || totalBookmarks(books) != 0 {
+		t.Fatalf("after pruning all: %d books, %d bookmarks", len(books), totalBookmarks(books))
 	}
 }
