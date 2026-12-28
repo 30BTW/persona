@@ -129,7 +129,8 @@ func instanceURL(raw string) (string, error) {
 }
 
 func (a *app) record(gen uint64, err error) {
-	if errors.Is(err, context.Canceled) {
+	var ie inputError
+	if errors.Is(err, context.Canceled) || errors.Is(err, errNotFound) || errors.As(err, &ie) {
 		return
 	}
 	a.mu.Lock()
