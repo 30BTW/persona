@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,4 +194,54 @@ func TestFinalizeCancelsSessionContextOnPollEnd(t *testing.T) {
 		t.Fatal("session context was NOT canceled after poll-confirmed meeting end")
 	}
 	waitBotSessionIdle(t, mgr, bot.ID)
+}
+
+func TestRefreshCalendarTokenDoesNotResurrectDeletedBot(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, err := store.NewKeyRing(strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetKeyRing(kr); err != nil {
+		t.Fatal(err)
+	}
+	bot, err := st.UpsertBot(store.BotConfig{
+		ID:        "cal-del-bot",
+		Name:      "Calendar Bot",
+		Enabled:   true,
+		Domain:    "feishu",
+		AppID:     "cli_cal_1",
+		AppSecret: "sec_cal_1",
+		Meeting: store.MeetingConfig{
+			AutoJoin:             true,
+			CalendarRefreshToken: "old_refresh",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(st, nil, nil)
+	now := time.Now().UTC()
+
+	refresher := func(_ context.Context, _ store.BotConfig) (feishu.UserOAuthToken, error) {
+		if _, derr := st.DeleteBot(bot.ID); derr != nil {
+			t.Errorf("DeleteBot during refresh failed: %v", derr)
+		}
+		return feishu.UserOAuthToken{
+			AccessToken:  "fresh_access",
+			RefreshToken: "fresh_refresh",
+			ExpiresAt:    now.Add(2 * time.Hour),
+		}, nil
+	}
+
+	_, ok := mgr.refreshCalendarToken(context.Background(), bot, refresher, now)
+	if ok {
+		t.Fatal("expected refreshCalendarToken to return ok=false when bot was deleted mid-refresh")
+	}
+	if _, exists := st.GetBot(bot.ID); exists {
+		t.Fatal("deleted bot was resurrected by refreshCalendarToken")
+	}
 }

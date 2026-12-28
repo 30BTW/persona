@@ -848,6 +848,79 @@ func (s *Store) UpsertBot(b BotConfig) (BotConfig, error) {
 	return cloneBotConfig(b), nil
 }
 
+var (
+	// ErrBotNotFound reports that the target bot no longer exists in the store.
+	ErrBotNotFound = errors.New("bot not found")
+	// ErrBotAppChanged reports that the target bot was rebound to a different Feishu AppID.
+	ErrBotAppChanged = errors.New("bot app credentials changed")
+)
+
+// UpdateBotCalendarToken atomically updates only the calendar OAuth fields on an existing bot,
+// preserving concurrent edits to other settings and refusing to resurrect a deleted bot or
+// apply a token obtained for a different AppID.
+func (s *Store) UpdateBotCalendarToken(botID, expectedAppID, accessToken, refreshToken string, replaceEmptyRefresh bool, expiresAt time.Time) (BotConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := strings.TrimSpace(botID)
+	prev, ok := s.data.Bots[id]
+	if !ok {
+		return BotConfig{}, fmt.Errorf("%w: %q", ErrBotNotFound, id)
+	}
+	if exp := strings.TrimSpace(expectedAppID); exp != "" && strings.TrimSpace(prev.AppID) != exp {
+		return BotConfig{}, fmt.Errorf("%w: bot %q", ErrBotAppChanged, id)
+	}
+	b := cloneBotConfig(prev)
+	b.Meeting.CalendarUserToken = strings.TrimSpace(accessToken)
+	if rt := strings.TrimSpace(refreshToken); rt != "" || replaceEmptyRefresh {
+		b.Meeting.CalendarRefreshToken = rt
+	}
+	b.Meeting.CalendarTokenExpiresAt = expiresAt.UTC()
+	b.Meeting.CalendarAuthError = ""
+	if err := b.Meeting.Validate(); err != nil {
+		return BotConfig{}, err
+	}
+	b.UpdatedAt = time.Now().UTC()
+	s.data.Bots[id] = b
+	if err := s.saveLocked(); err != nil {
+		s.data.Bots[id] = prev
+		return BotConfig{}, err
+	}
+	if s.secretErrs != nil && !IsSealed(b.AppSecret) && !IsSealed(b.Meeting.CalendarUserToken) && !IsSealed(b.Meeting.CalendarRefreshToken) {
+		delete(s.secretErrs, id)
+	}
+	return cloneBotConfig(b), nil
+}
+
+// FailBotCalendarAuth atomically clears expired/revoked calendar tokens and records authErr
+// on an existing bot matching expectedAppID without overwriting concurrent bot edits.
+func (s *Store) FailBotCalendarAuth(botID, expectedAppID, authErr string) (BotConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := strings.TrimSpace(botID)
+	prev, ok := s.data.Bots[id]
+	if !ok {
+		return BotConfig{}, fmt.Errorf("%w: %q", ErrBotNotFound, id)
+	}
+	if exp := strings.TrimSpace(expectedAppID); exp != "" && strings.TrimSpace(prev.AppID) != exp {
+		return BotConfig{}, fmt.Errorf("%w: bot %q", ErrBotAppChanged, id)
+	}
+	b := cloneBotConfig(prev)
+	b.Meeting.CalendarUserToken = ""
+	b.Meeting.CalendarRefreshToken = ""
+	b.Meeting.CalendarTokenExpiresAt = time.Time{}
+	b.Meeting.CalendarAuthError = strings.TrimSpace(authErr)
+	b.UpdatedAt = time.Now().UTC()
+	s.data.Bots[id] = b
+	if err := s.saveLocked(); err != nil {
+		s.data.Bots[id] = prev
+		return BotConfig{}, err
+	}
+	if s.secretErrs != nil && !IsSealed(b.AppSecret) {
+		delete(s.secretErrs, id)
+	}
+	return cloneBotConfig(b), nil
+}
+
 // ClearBotCalendarAuth explicitly clears saved calendar OAuth/manual tokens and auth error for botID.
 func (s *Store) ClearBotCalendarAuth(botID string) (BotConfig, error) {
 	s.mu.Lock()

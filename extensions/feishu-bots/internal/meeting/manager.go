@@ -1235,10 +1235,7 @@ func (m *Manager) refreshCalendarToken(ctx context.Context, bot store.BotConfig,
 			// so subsequent scans do not loop indefinitely against Feishu's token endpoint.
 			msg := "飞书日历授权已失效，请重新点击一键授权飞书日历（" + err.Error() + "）"
 			if m.store != nil {
-				if cleared, cerr := m.store.ClearBotCalendarAuth(bot.ID); cerr == nil {
-					cleared.Meeting.CalendarAuthError = msg
-					_, _ = m.store.UpsertBot(cleared)
-				}
+				_, _ = m.store.FailBotCalendarAuth(bot.ID, bot.AppID, msg)
 			}
 			m.recordBotScan(bot.ID, BotScanStatus{
 				LastScanAt: now,
@@ -1255,25 +1252,23 @@ func (m *Manager) refreshCalendarToken(ctx context.Context, bot store.BotConfig,
 		return bot, false
 	}
 
-	updated := bot
 	if m.store != nil {
-		if latest, ok := m.store.GetBot(bot.ID); ok {
-			updated = latest
+		saved, serr := m.store.UpdateBotCalendarToken(bot.ID, bot.AppID, tok.AccessToken, tok.RefreshToken, false, tok.ExpiresAt)
+		if serr == nil {
+			return saved, true
 		}
+		if errors.Is(serr, store.ErrBotNotFound) || errors.Is(serr, store.ErrBotAppChanged) {
+			return bot, false
+		}
+		m.logf("feishu-bots [%s]: persist refreshed calendar token failed: %v", bot.ID, serr)
 	}
+	updated := bot
 	updated.Meeting.CalendarUserToken = strings.TrimSpace(tok.AccessToken)
 	if strings.TrimSpace(tok.RefreshToken) != "" {
 		updated.Meeting.CalendarRefreshToken = strings.TrimSpace(tok.RefreshToken)
 	}
 	updated.Meeting.CalendarTokenExpiresAt = tok.ExpiresAt.UTC()
 	updated.Meeting.CalendarAuthError = ""
-	if m.store != nil {
-		if saved, serr := m.store.UpsertBot(updated); serr != nil {
-			m.logf("feishu-bots [%s]: persist refreshed calendar token failed: %v", bot.ID, serr)
-		} else {
-			updated = saved
-		}
-	}
 	return updated, true
 }
 
