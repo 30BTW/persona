@@ -21,7 +21,7 @@ import (
 const (
 	protocolVersion = "2025-06-18"
 	serverName      = "household"
-	serverVersion   = "0.1.0"
+	serverVersion   = "0.9.0"
 )
 
 // JSON-RPC 2.0 error codes.

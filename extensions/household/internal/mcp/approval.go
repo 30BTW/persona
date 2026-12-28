@@ -28,6 +28,8 @@ func batchSummary(locale string, value any) (string, error) {
 	switch result := value.(type) {
 	case ops.CheckoutReceipt:
 		return checkoutSummary(locale, result.Plan)
+	case ops.SupplyReceipt:
+		return supplySummary(locale, result)
 	case ops.StocktakeReceipt:
 		return stocktakeSummary(locale, result)
 	case ops.AssignedRoster:

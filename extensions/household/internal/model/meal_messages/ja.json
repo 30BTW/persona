@@ -66,5 +66,15 @@
   "checkout_unlinked": "在庫の関連付けなし。",
   "checkout_stock": "在庫 {before} → {after}。",
   "checkout_untracked": "数量は記録しません。",
-  "checkout_expired": "期限 {date} を消し、旧在庫を除外します。"
+  "checkout_expired": "期限 {date} を消し、旧在庫を除外します。",
+  "invalid_supply": "1～8 種類の品目、正確な単位、買い物日と 1～14 日間の期間を指定してください。数量は小数点以下 3 桁までです。",
+  "supply_date": "今日から始まる期間内の買い物日を選んでください。",
+  "supply_selection": "今回の確認結果から、追加購入が必要な品目を重複せずに選んでください。",
+  "supply_capacity": "選んだ品目すべてを登録する空きがありません。何も追加されていません。",
+  "supply_changed": "買い物計画が変わりました。在庫、食事の予定、購入予定を再確認してください。",
+  "supply_approve": "{end} までの分として、{date} の買い物に {count} 件を追加しますか？",
+  "supply_pending": "登録済み {amount}",
+  "supply_early": "買い物前に {amount} 不足",
+  "supply_effect": "買い物リストにだけ追加します。注文、在庫、食事予定は変わりません。買い物前の不足は残ります。",
+  "supply_long": "すべての数量が確認画面に収まるよう、選ぶ品目を減らしてください。"
 }

@@ -177,6 +177,12 @@
   generated traces against the real review queue, including short learning
   steps, skipped local times, rest days and a nearly finished day.
 
+- A pending household purchase can offset an addition only on or after
+  its assumed arrival date (#45369). Separate earlier gaps before adding
+  a final reserve and rounding to full packs. Test a partly filled list,
+  expiry on the shopping date and a rejected oversized selection in both
+  the description and the actual storage transaction.
+
 - The Household manifest already has sixteen native tools (#45003). Keep
   alternative planning inputs separate from ordinary record edits. Check
   both the packaged schema and the approval boundary, including a duplicate

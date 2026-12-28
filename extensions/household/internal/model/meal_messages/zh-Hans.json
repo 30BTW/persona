@@ -66,5 +66,15 @@
   "checkout_unlinked": "未关联库存。",
   "checkout_stock": "库存 {before} → {after}。",
   "checkout_untracked": "继续不跟踪数量。",
-  "checkout_expired": "清除到期日 {date}，不计旧库存。"
+  "checkout_expired": "清除到期日 {date}，不计旧库存。",
+  "invalid_supply": "请选择 1 到 8 种不同物品，填写准确的单位、采购日和 1 到 14 天的计划范围。数量最多保留三位小数。",
+  "supply_date": "采购日必须在从今天开始的计划范围内。",
+  "supply_selection": "请从本次预览中选择需要新增待购量的物品，不能重复选择。",
+  "supply_capacity": "清单无法容纳全部选中项，本次未添加任何物品。",
+  "supply_changed": "采购计划有变，请重新核对库存、餐食和待购记录。",
+  "supply_approve": "为 {date} 的采购新增 {count} 条待购记录，预计用到 {end}？",
+  "supply_pending": "已有待购 {amount}",
+  "supply_early": "采购前仍缺 {amount}",
+  "supply_effect": "仅新增待购项，不下单，不改变库存或餐食，采购前的缺口仍需另行处理。",
+  "supply_long": "请减少选中项，以便确认卡完整显示全部数量。"
 }

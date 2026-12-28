@@ -66,5 +66,15 @@
   "checkout_unlinked": "No stock link.",
   "checkout_stock": "Stock {before} → {after}.",
   "checkout_untracked": "Keep quantity untracked.",
-  "checkout_expired": "Clear expiry {date}. Exclude old stock."
+  "checkout_expired": "Clear expiry {date}. Exclude old stock.",
+  "invalid_supply": "Choose one to eight different items with exact units, a shopping date and 1–14 days. Use up to three decimal places.",
+  "supply_date": "Choose a shopping date within the period starting today.",
+  "supply_selection": "Choose distinct items that need a new shopping line from this preview.",
+  "supply_capacity": "There is no room for every selected purchase. No items were added.",
+  "supply_changed": "The supply plan changed. Check stock, meals and open purchases again.",
+  "supply_approve": "Add {count} purchases for {date} to cover through {end}?",
+  "supply_pending": "Already listed {amount}",
+  "supply_early": "Short before trip {amount}",
+  "supply_effect": "List only. No order, stock or meal changes. Earlier gaps remain.",
+  "supply_long": "Select fewer purchases so all amounts fit on the confirmation card."
 }
