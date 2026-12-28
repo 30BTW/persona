@@ -4,7 +4,16 @@ import { listAnnotationDestinations, prepareDelivery, submitDelivery } from "./l
 // file also runs as a classic content script; import it for its side effect.
 import "./lib/url-rules.js";
 import "./lib/actions.js";
-import { STORAGE_KEYS, saveUrlRules, readState, toggleShowSelectionButton } from "./lib/storage.js";
+import {
+  STORAGE_KEYS,
+  saveUrlRules,
+  saveShowSelectionButton,
+  saveContextMenusEnabled,
+  saveAnnotateEnabled,
+  saveInPageHotkeys,
+  readState,
+  toggleShowSelectionButton,
+} from "./lib/storage.js";
 
 const { appendRule, hostRuleForUrl } = globalThis.PersonaUrlRules;
 
@@ -50,10 +59,16 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 let urlRulesWrite = Promise.resolve();
+function enqueueUrlRulesWrite(task) {
+  const run = urlRulesWrite.catch(() => {}).then(task);
+  urlRulesWrite = run.catch(() => {});
+  return run;
+}
+
 function disableOnSite(pageUrl) {
   const hostRule = hostRuleForUrl(pageUrl);
   if (!hostRule) return Promise.resolve({ ok: false, reason: "unsupported_url" });
-  const run = urlRulesWrite.catch(() => {}).then(async () => {
+  return enqueueUrlRulesWrite(async () => {
     const state = await readState();
     // "Disable on this site" always lands in blacklist semantics: if the user was in
     // whitelist mode, switch to blacklist and preserve their existing text as rules.
@@ -61,8 +76,85 @@ function disableOnSite(pageUrl) {
     await saveUrlRules({ mode: "blacklist", rulesText: nextText });
     return { ok: true, rule: hostRule, mode: "blacklist", rulesText: nextText };
   });
-  urlRulesWrite = run.catch(() => {});
+}
+
+function persistPopupUrlRules(patch) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+    return Promise.resolve({ ok: false, error: "Invalid URL rules" });
+  }
+  const clean = {};
+  if (patch.mode !== undefined) {
+    if (patch.mode !== "blacklist" && patch.mode !== "whitelist") {
+      return Promise.resolve({ ok: false, error: "Invalid URL rules mode" });
+    }
+    clean.mode = patch.mode;
+  }
+  if (patch.rulesText !== undefined) {
+    if (typeof patch.rulesText !== "string") {
+      return Promise.resolve({ ok: false, error: "Invalid URL rules text" });
+    }
+    clean.rulesText = patch.rulesText;
+  }
+  if (clean.mode === undefined && clean.rulesText === undefined) {
+    return Promise.resolve({ ok: false, error: "Empty URL rules patch" });
+  }
+  return enqueueUrlRulesWrite(async () => {
+    await saveUrlRules(clean);
+    return { ok: true };
+  });
+}
+
+const TOGGLE_SAVERS = Object.freeze({
+  selection: saveShowSelectionButton,
+  menus: saveContextMenusEnabled,
+  annotate: saveAnnotateEnabled,
+  hotkeys: saveInPageHotkeys,
+});
+
+const toggleWrites = new Map();
+function enqueueToggleWrite(key, task) {
+  const prev = toggleWrites.get(key) || Promise.resolve();
+  const run = prev.catch(() => {}).then(task);
+  const settled = run.catch(() => {}).finally(() => {
+    if (toggleWrites.get(key) === settled) toggleWrites.delete(key);
+  });
+  toggleWrites.set(key, settled);
   return run;
+}
+
+function persistPopupToggle({ key, enabled } = {}) {
+  if (typeof key !== "string" || !Object.hasOwn(TOGGLE_SAVERS, key) || typeof enabled !== "boolean") {
+    return Promise.resolve({ ok: false, error: "Invalid preference" });
+  }
+  return enqueueToggleWrite(key, async () => {
+    await TOGGLE_SAVERS[key](enabled);
+    return { ok: true };
+  });
+}
+
+function flushPendingPreferenceWrites() {
+  return Promise.allSettled([urlRulesWrite, ...toggleWrites.values()]).then(() => ({ ok: true }));
+}
+
+function isPopupSender(sender) {
+  if (!sender || sender.tab || !chrome.runtime?.id || sender.id !== chrome.runtime.id) return false;
+  if (sender.frameId !== undefined && sender.frameId !== 0) return false;
+  if (typeof chrome.runtime.getURL !== "function" || typeof sender.url !== "string" || !sender.url) return false;
+  try {
+    const expected = new URL(chrome.runtime.getURL("popup.html"));
+    const actual = new URL(sender.url);
+    return actual.origin === expected.origin && actual.pathname === expected.pathname;
+  } catch {
+    return false;
+  }
+}
+
+function safeSendResponse(sendResponse, payload) {
+  try {
+    sendResponse(payload);
+  } catch {
+    // Popup or tab message port may already be closed after the write finished.
+  }
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
@@ -94,12 +186,14 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 // chrome.commands and the content-script in-page fallback can both observe the
 // same chord in shells that deliver commands late; collapse toggles within 600ms.
 let lastToggleAt = 0;
-async function runTogglePersona() {
-  if (!shortcuts.toggle.enabled(await readState())) return null;
-  const now = Date.now();
-  if (now - lastToggleAt < 600) return null;
-  lastToggleAt = now;
-  return toggleShowSelectionButton();
+function runTogglePersona(requestedAt = Date.now()) {
+  return enqueueToggleWrite("selection", async () => {
+    if (!shortcuts.toggle.enabled(await readState())) return null;
+    if (requestedAt >= lastToggleAt && requestedAt - lastToggleAt < 600) return null;
+    const next = await toggleShowSelectionButton();
+    lastToggleAt = requestedAt;
+    return next;
+  });
 }
 
 if (chrome.commands?.onCommand) {
@@ -263,6 +357,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     disableOnSite(message.url || "")
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, reason: "error", error: err?.message || "Unexpected error" }));
+    return true;
+  }
+
+  if (message.type === "persona.flushPreferenceWrites") {
+    if (!isPopupSender(sender)) {
+      safeSendResponse(sendResponse, { ok: false, error: "Unauthorized" });
+      return false;
+    }
+    flushPendingPreferenceWrites()
+      .then((res) => safeSendResponse(sendResponse, res))
+      .catch(() => safeSendResponse(sendResponse, { ok: true }));
+    return true;
+  }
+
+  if (message.type === "persona.saveUrlRules") {
+    if (!isPopupSender(sender)) {
+      safeSendResponse(sendResponse, { ok: false, error: "Unauthorized" });
+      return false;
+    }
+    persistPopupUrlRules(message.patch)
+      .then((res) => safeSendResponse(sendResponse, res))
+      .catch((err) => safeSendResponse(sendResponse, { ok: false, error: err?.message || "Save failed" }));
+    return true;
+  }
+
+  if (message.type === "persona.saveTogglePreference") {
+    if (!isPopupSender(sender)) {
+      safeSendResponse(sendResponse, { ok: false, error: "Unauthorized" });
+      return false;
+    }
+    persistPopupToggle(message)
+      .then((res) => safeSendResponse(sendResponse, res))
+      .catch((err) => safeSendResponse(sendResponse, { ok: false, error: err?.message || "Save failed" }));
     return true;
   }
 

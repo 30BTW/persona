@@ -253,3 +253,155 @@ test("seeded concurrent disableOnSite interleavings preserve every succeeded rul
     assert.deepEqual(actual, expected, `seed ${seed}: every succeeded disableOnSite rule must persist`);
   }
 });
+
+test("popup preference write RPCs reject non-popup senders and invalid payloads fail-closed", async (t) => {
+  const data = {};
+  const w = await worker(t, data);
+  w.runtime.id = "ext-persona-test";
+  w.runtime.getURL = (path) => `chrome-extension://ext-persona-test/${path}`;
+  const sendAs = (message, sender) => new Promise((resolve) =>
+    w.runtime.onMessage.fire(message, sender, resolve));
+
+  const badSenders = [
+    {},
+    { id: "ext-persona-test", tab: { id: 1 }, url: "https://example.com/page" },
+    { id: "ext-persona-test", tab: { id: 1 }, url: "chrome-extension://ext-persona-test/popup.html" },
+    { id: "other-ext", url: "chrome-extension://ext-persona-test/popup.html" },
+    { id: "ext-persona-test", url: "chrome-extension://ext-persona-test/options.html" },
+    { id: "ext-persona-test", frameId: 2, url: "chrome-extension://ext-persona-test/popup.html" },
+  ];
+  for (const sender of badSenders) {
+    const r1 = await sendAs({ type: "persona.saveUrlRules", patch: { mode: "whitelist", rulesText: "evil.example" } }, sender);
+    assert.equal(r1.ok, false, "non-popup sender must not write URL rules");
+    const r2 = await sendAs({ type: "persona.saveTogglePreference", key: "selection", enabled: true }, sender);
+    assert.equal(r2.ok, false, "non-popup sender must not write toggle preferences");
+    const r3 = await sendAs({ type: "persona.flushPreferenceWrites" }, sender);
+    assert.equal(r3.ok, false, "non-popup sender must not flush preference writes");
+  }
+  assert.deepEqual(data, {}, "rejected senders must never mutate storage");
+
+  const popupSender = { id: "ext-persona-test", frameId: 0, url: "chrome-extension://ext-persona-test/popup.html" };
+  assert.equal((await sendAs({ type: "persona.saveUrlRules", patch: {} }, popupSender)).ok, false);
+  assert.equal((await sendAs({ type: "persona.saveUrlRules", patch: { mode: "invalid" } }, popupSender)).ok, false);
+  assert.equal((await sendAs({ type: "persona.saveUrlRules", patch: { rulesText: 42 } }, popupSender)).ok, false);
+  assert.equal((await sendAs({ type: "persona.saveTogglePreference", key: "unknown", enabled: true }, popupSender)).ok, false);
+  assert.equal((await sendAs({ type: "persona.saveTogglePreference", key: "selection", enabled: "yes" }, popupSender)).ok, false);
+  assert.deepEqual(data, {}, "malformed payloads must never mutate storage");
+});
+
+test("background serializes popup URL-rule writes with disableOnSite and toggle writes with runTogglePersona even if popup port closes", async (t) => {
+  const data = { "persona.inPageHotkeys": true };
+  const w = await worker(t, data);
+  w.runtime.id = "ext-persona-test";
+  w.runtime.getURL = (path) => `chrome-extension://ext-persona-test/${path}`;
+  const popupSender = { id: "ext-persona-test", frameId: 0, url: "chrome-extension://ext-persona-test/popup.html" };
+
+  let urlInFlight = 0;
+  let maxUrlConcurrent = 0;
+  let toggleInFlight = 0;
+  let maxToggleConcurrent = 0;
+  const pendingSets = [];
+  w.storage.local.set = async (patch) => {
+    const isUrl = Object.hasOwn(patch, "persona.urlRulesMode") || Object.hasOwn(patch, "persona.urlRulesList");
+    const isSel = Object.hasOwn(patch, "persona.showSelectionButton");
+    if (isUrl) {
+      urlInFlight++;
+      maxUrlConcurrent = Math.max(maxUrlConcurrent, urlInFlight);
+    }
+    if (isSel) {
+      toggleInFlight++;
+      maxToggleConcurrent = Math.max(maxToggleConcurrent, toggleInFlight);
+    }
+    try {
+      await new Promise((resolve) => pendingSets.push({ patch, resolve }));
+      Object.assign(data, patch);
+    } finally {
+      if (isUrl) urlInFlight--;
+      if (isSel) toggleInFlight--;
+    }
+  };
+
+  // Popup sends whitelist then disable-current-site; simulate disconnected popup callback throwing on reply.
+  const closedReply = () => { throw new Error("port closed"); };
+  w.runtime.onMessage.fire({ type: "persona.saveUrlRules", patch: { mode: "whitelist" } }, popupSender, closedReply);
+  w.runtime.onMessage.fire(
+    { type: "persona.saveUrlRules", patch: { mode: "blacklist", rulesText: "blocked.example" } },
+    popupSender,
+    closedReply,
+  );
+  const disableDone = new Promise((resolve) =>
+    w.runtime.onMessage.fire({ type: "persona.disableOnSite", url: "https://second.example/path" }, {}, resolve));
+
+  // Popup toggles selection ON then OFF while port closes immediately.
+  w.runtime.onMessage.fire({ type: "persona.saveTogglePreference", key: "selection", enabled: true }, popupSender, closedReply);
+  w.runtime.onMessage.fire({ type: "persona.saveTogglePreference", key: "selection", enabled: false }, popupSender, closedReply);
+
+  for (let tick = 0; tick < 20; tick++) {
+    await new Promise((r) => setImmediate(r));
+    while (pendingSets.length > 0) {
+      pendingSets.shift().resolve();
+      await new Promise((r) => setImmediate(r));
+    }
+  }
+  const disableRes = await disableDone;
+  assert.equal(disableRes.ok, true);
+  assert.equal(maxUrlConcurrent, 1, "popup URL-rule writes and disableOnSite must share one serial queue");
+  assert.equal(maxToggleConcurrent, 1, "popup toggle writes must serialize per preference key");
+  assert.equal(data["persona.urlRulesMode"], "blacklist");
+  assert.deepEqual(data["persona.urlRulesList"].split("\n").filter(Boolean), ["blocked.example", "second.example"]);
+  assert.equal(data["persona.showSelectionButton"], false, "later OFF toggle must persist after popup port closes");
+});
+
+test("runTogglePersona deduplicates by arrival time across slow writes and queued popup writes", async (t) => {
+  const data = { "persona.inPageHotkeys": true, "persona.showSelectionButton": false };
+  const w = await worker(t, data);
+  w.runtime.id = "ext-persona-timing";
+  w.runtime.getURL = (path) => `chrome-extension://ext-persona-timing/${path}`;
+  const popupSender = { id: "ext-persona-timing", frameId: 0, url: "chrome-extension://ext-persona-timing/popup.html" };
+
+  let now = 10_000;
+  t.mock.method(Date, "now", () => now);
+  const pendingSets = [];
+  w.storage.local.set = async (patch) => {
+    await new Promise((resolve) => pendingSets.push({ patch, resolve }));
+    Object.assign(data, patch);
+  };
+
+  // Case 1: Same chord arrives 20 ms apart; even if first write takes 800 ms, duplicate must collapse.
+  const cmd1 = w.commands.onCommand.fire("toggle-persona");
+  now += 20;
+  const fallback1 = w.message("persona.toggleEnabled");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pendingSets.length, 1);
+  now += 800; // Execution time is > 600ms later, but arrival delta was only 20ms.
+  pendingSets.shift().resolve();
+  await cmd1;
+  const fallbackRes = await fallback1;
+  assert.equal(fallbackRes.enabled, null, "same-chord fallback arriving 20ms later must collapse even after slow write");
+  assert.equal(data["persona.showSelectionButton"], true);
+
+  // Case 2: Two distinct presses 700ms apart queued behind a slow popup write must NOT collapse.
+  now = 20_000;
+  const popupWrite = new Promise((resolve) =>
+    w.runtime.onMessage.fire({ type: "persona.saveTogglePreference", key: "selection", enabled: false }, popupSender, resolve));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pendingSets.length, 1);
+  now = 20_100;
+  const pressA = w.message("persona.toggleEnabled");
+  now = 20_800; // 700ms after pressA — distinct user press!
+  const pressB = w.message("persona.toggleEnabled");
+  // Resolve the slow popup write at t = 21_500; both presses execute back-to-back in queue.
+  now = 21_500;
+  for (let tick = 0; tick < 10; tick++) {
+    while (pendingSets.length > 0) {
+      pendingSets.shift().resolve();
+      await new Promise((r) => setImmediate(r));
+    }
+    await new Promise((r) => setImmediate(r));
+  }
+  await popupWrite;
+  const [resA, resB] = await Promise.all([pressA, pressB]);
+  assert.equal(resA.enabled, true, "first distinct press should toggle false -> true");
+  assert.equal(resB.enabled, false, "second distinct press 700ms later must not collapse behind slow popup write");
+  assert.equal(data["persona.showSelectionButton"], false);
+});
