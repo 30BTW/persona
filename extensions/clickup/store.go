@@ -41,10 +41,11 @@ type writeReceipt struct {
 }
 
 type inflightWrite struct {
-	key  string
-	done chan struct{}
-	text string
-	err  error
+	key       string
+	done      chan struct{}
+	text      string
+	err       error
+	retryable bool
 }
 
 type writeStore struct {
@@ -158,69 +159,140 @@ func (s *writeStore) commit(id, key string, fn func() (string, error)) (string, 
 // remote writes in their own recovered goroutines. Duplicate request IDs wait
 // for the first result; unrelated request IDs never wait on network I/O.
 func (s *writeStore) commitContext(ctx context.Context, id, key string, fn func() (string, error)) (string, error) {
+	text, _, err := s.commitWithPreflight(ctx, id, key, nil, fn)
+	return text, err
+}
+
+// commitWithPreflight checks persisted receipts and coalesces concurrent
+// callers before running optional read-only preflight checks or persisting a
+// pending receipt. It reports replayed=true when an existing completed receipt
+// or coalesced in-flight result is returned without starting a new write.
+func (s *writeStore) commitWithPreflight(ctx context.Context, id, key string, preflight func(context.Context) error, fn func() (string, error)) (string, bool, error) {
 	if s == nil {
-		return "", errors.New("ClickUp write receipt store is unavailable")
+		return "", false, errors.New("ClickUp write receipt store is unavailable")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if !validRequestID(id) {
-		return "", errInvalidReceiptID
+		return "", false, errInvalidReceiptID
 	}
 	if strings.TrimSpace(key) == "" || fn == nil {
-		return "", errors.New("missing ClickUp write operation")
+		return "", false, errors.New("missing ClickUp write operation")
 	}
 
-	s.mu.Lock()
-	if s.entries == nil {
-		s.entries = map[string]writeReceipt{}
-	}
-	if s.inflight == nil {
-		s.inflight = map[string]*inflightWrite{}
-	}
-	if flight, ok := s.inflight[id]; ok {
-		hook := s.onWait
-		s.mu.Unlock()
-		if flight.key != key {
-			return "", errReceiptMismatch
+	for {
+		s.mu.Lock()
+		if s.entries == nil {
+			s.entries = map[string]writeReceipt{}
 		}
-		return waitInflight(ctx, flight, func() {
-			if hook != nil {
-				hook(id)
+		if s.inflight == nil {
+			s.inflight = map[string]*inflightWrite{}
+		}
+		if flight, ok := s.inflight[id]; ok {
+			hook := s.onWait
+			s.mu.Unlock()
+			if flight.key != key {
+				return "", false, errReceiptMismatch
 			}
-		})
-	}
-	if old, ok := s.entries[id]; ok {
-		s.mu.Unlock()
-		if old.Key != key {
-			return "", errReceiptMismatch
+			text, err := waitInflight(ctx, flight, func() {
+				if hook != nil {
+					hook(id)
+				}
+			})
+			if err != nil && ctx.Err() == nil && flight.retryable {
+				continue
+			}
+			return text, err == nil, err
 		}
-		if old.Status == "done" {
-			return old.Text, nil
+		if old, ok := s.entries[id]; ok {
+			s.mu.Unlock()
+			if old.Key != key {
+				return "", false, errReceiptMismatch
+			}
+			if old.Status == "done" {
+				return old.Text, true, nil
+			}
+			return "", false, errUnknownOutcome
 		}
-		return "", errUnknownOutcome
-	}
-	if err := ctx.Err(); err != nil {
-		s.mu.Unlock()
-		return "", err
-	}
-	if len(s.entries) >= maxReceipts {
-		s.mu.Unlock()
-		return "", errReceiptsFull
-	}
-	pending := writeReceipt{Key: key, Status: "pending", StartedAt: time.Now().UTC()}
-	s.entries[id] = pending
-	if err := s.write(); err != nil {
-		delete(s.entries, id)
-		s.mu.Unlock()
-		return "", err
-	}
-	flight := &inflightWrite{key: key, done: make(chan struct{})}
-	s.inflight[id] = flight
-	s.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			s.mu.Unlock()
+			return "", false, err
+		}
+		if len(s.entries) >= maxReceipts {
+			s.mu.Unlock()
+			return "", false, errReceiptsFull
+		}
+		flight := &inflightWrite{key: key, done: make(chan struct{})}
+		s.inflight[id] = flight
+		if preflight == nil {
+			pending := writeReceipt{Key: key, Status: "pending", StartedAt: time.Now().UTC()}
+			s.entries[id] = pending
+			if err := s.write(); err != nil {
+				delete(s.entries, id)
+				s.finishLocked(id, flight, "", err, false)
+				s.mu.Unlock()
+				return "", false, err
+			}
+			s.mu.Unlock()
 
-	go s.execute(id, pending, flight, fn)
-	return waitInflight(ctx, flight, nil)
+			go s.execute(id, pending, flight, fn)
+			text, err := waitInflight(ctx, flight, nil)
+			return text, false, err
+		}
+		s.mu.Unlock()
+
+		if err := s.runPreflight(ctx, id, flight, preflight); err != nil {
+			return "", false, err
+		}
+
+		s.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			s.finishLocked(id, flight, "", err, true)
+			s.mu.Unlock()
+			return "", false, err
+		}
+		if len(s.entries) >= maxReceipts {
+			s.finishLocked(id, flight, "", errReceiptsFull, false)
+			s.mu.Unlock()
+			return "", false, errReceiptsFull
+		}
+		pending := writeReceipt{Key: key, Status: "pending", StartedAt: time.Now().UTC()}
+		s.entries[id] = pending
+		if err := s.write(); err != nil {
+			delete(s.entries, id)
+			s.finishLocked(id, flight, "", err, false)
+			s.mu.Unlock()
+			return "", false, err
+		}
+		s.mu.Unlock()
+
+		go s.execute(id, pending, flight, fn)
+		text, err := waitInflight(ctx, flight, nil)
+		return text, false, err
+	}
+}
+
+func (s *writeStore) runPreflight(ctx context.Context, id string, flight *inflightWrite, preflight func(context.Context) error) (err error) {
+	completed := false
+	defer func() {
+		if r := recover(); r != nil || !completed {
+			s.mu.Lock()
+			s.finishLocked(id, flight, "", errInflightAborted, false)
+			s.mu.Unlock()
+			err = errInflightAborted
+		}
+	}()
+	err = preflight(ctx)
+	completed = true
+	if err != nil {
+		retryable := ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
+		s.mu.Lock()
+		s.finishLocked(id, flight, "", err, retryable)
+		s.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 func waitInflight(ctx context.Context, flight *inflightWrite, beforeWait func()) (string, error) {
@@ -264,7 +336,7 @@ func (s *writeStore) execute(id string, pending writeReceipt, flight *inflightWr
 func (s *writeStore) fail(id string, flight *inflightWrite, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.finishLocked(id, flight, "", err)
+	s.finishLocked(id, flight, "", err, false)
 }
 
 func (s *writeStore) complete(id string, pending writeReceipt, flight *inflightWrite, text string) {
@@ -273,7 +345,7 @@ func (s *writeStore) complete(id string, pending writeReceipt, flight *inflightW
 	defer s.mu.Unlock()
 	current, ok := s.entries[id]
 	if !ok || current.Status != "pending" || current.Key != pending.Key {
-		s.finishLocked(id, flight, "", errUnknownOutcome)
+		s.finishLocked(id, flight, "", errUnknownOutcome, false)
 		return
 	}
 	settled := false
@@ -288,18 +360,18 @@ func (s *writeStore) complete(id string, pending writeReceipt, flight *inflightW
 		s.entries[id] = pending
 		settled = true
 		outErr := fmt.Errorf("the ClickUp change may have completed; inspect it before retrying: %w", err)
-		s.finishLocked(id, flight, "", outErr)
+		s.finishLocked(id, flight, "", outErr, false)
 		return
 	}
 	settled = true
-	s.finishLocked(id, flight, text, nil)
+	s.finishLocked(id, flight, text, nil, false)
 }
 
-func (s *writeStore) finishLocked(id string, flight *inflightWrite, text string, err error) {
+func (s *writeStore) finishLocked(id string, flight *inflightWrite, text string, err error, retryable bool) {
 	if s.inflight[id] != flight {
 		return
 	}
-	flight.text, flight.err = text, err
+	flight.text, flight.err, flight.retryable = text, err, retryable
 	delete(s.inflight, id)
 	close(flight.done)
 }
