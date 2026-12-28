@@ -377,14 +377,17 @@ func ReconcileDelivery(ctx context.Context, h RecoveryHost, p *assistantwire.Rol
 	}
 	op := p.Delivery
 	if op.SendPending {
-		if deliveryRecovery(p, op.Key) != nil {
+		if recovery := deliveryRecovery(p, op.Key); recovery != nil {
+			if !settled(p) && recovery.Pending && !recovery.Stale && !claimReady(*recovery, now) {
+				return nil
+			}
 			// A crash or late gate before the final send authorization leaves no device effect.
 			// Restore the pending recovery so it can retry under the same key once unblocked.
-			return resetUnsubmittedSend(ctx, h, p, now)
+			return resetUnsubmittedSend(ctx, h, Clone(p), now)
 		}
 		facts := taskFactsOf(h, ctx)
 		if settled(p) || taskFactsClosed(facts) || p.HandedOffToSupervisor {
-			return resetUnsubmittedSend(ctx, h, p, now)
+			return resetUnsubmittedSend(ctx, h, Clone(p), now)
 		}
 		if len(managers) == 0 || !delivering(p) || deliveryBlocked(p, facts) {
 			return nil
