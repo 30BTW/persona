@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode"
 
@@ -17,6 +17,9 @@ import (
 )
 
 const managedTag = "persona-managed"
+const maxLedgerBytes = 16 << 20
+
+var errNotRegular = errors.New("ledger path is not a regular file")
 
 type partition struct {
 	OwnerID   string `json:"owner_id"`
@@ -280,7 +283,7 @@ func (e *engine) bankFor(p partition) (*bank, error) {
 func (s bankState) retirePrivateSummaries() {
 	latest := map[string]uint64{}
 	for _, d := range s.Documents {
-		if d.committed() && d.Visibility == "shared" && d.Project != "" && d.Source.ID == "project:"+d.Project && d.Scope == (scope{"project", d.Project}) {
+		if d.committed() && canonicalVisibility(d.Visibility) == "shared" && d.Project != "" && d.Source.ID == "project:"+d.Project && d.Scope == (scope{"project", d.Project}) {
 			latest[d.Source.ID] = max(latest[d.Source.ID], d.Source.Revision)
 		}
 	}
@@ -292,9 +295,65 @@ func (s bankState) retirePrivateSummaries() {
 	}
 }
 
+func checkBankDir(dir string) error {
+	for _, path := range []string{filepath.Dir(dir), dir} {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return errNotRegular
+		}
+	}
+	return nil
+}
+
+func ensureBankDir(dir string) error {
+	for _, path := range []string{filepath.Dir(dir), dir} {
+		info, err := os.Lstat(path)
+		if err == nil {
+			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+				return stateError()
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return stateError()
+		}
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return stateError()
+	}
+	if err := checkBankDir(dir); err != nil {
+		return stateError()
+	}
+	return nil
+}
+
+func readLedgerFile(path string, maxBytes int64) ([]byte, error) {
+	f, err := openNoFollow(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
+		return nil, errNotRegular
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil || int64(len(raw)) > maxBytes {
+		return nil, errNotRegular
+	}
+	return raw, nil
+}
+
 func (b *bank) loadState() (bankState, error) {
 	state := bankState{Documents: map[string]documentRecord{}, Models: map[string]modelRecord{}, Receipts: map[string]savedReceipt{}}
-	raw, err := os.ReadFile(b.file)
+	if err := checkBankDir(filepath.Dir(b.file)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return state, nil
+		}
+		return bankState{}, stateError()
+	}
+	raw, err := readLedgerFile(b.file, maxLedgerBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
 	}
@@ -316,14 +375,14 @@ func (b *bank) acquire(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(b.file), 0700); err != nil {
-		return stateError()
+	if err := ensureBankDir(filepath.Dir(b.file)); err != nil {
+		return err
 	}
-	lock, err := os.OpenFile(b.file+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := openLockFile(b.file + ".lock")
 	if err != nil {
 		return stateError()
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := lockExclusive(lock); err != nil {
 		_ = lock.Close()
 		return errBusy
 	}
@@ -360,7 +419,18 @@ func (b *bank) save() error {
 	if err != nil {
 		return stateError()
 	}
-	f, err := os.CreateTemp(filepath.Dir(b.file), ".ledger-*")
+	dir := filepath.Dir(b.file)
+	if err := ensureBankDir(dir); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(b.file); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return stateError()
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return stateError()
+	}
+	f, err := os.CreateTemp(dir, ".ledger-*")
 	if err != nil {
 		return stateError()
 	}
@@ -373,12 +443,7 @@ func (b *bank) save() error {
 	if err != nil || closeErr != nil || os.Rename(f.Name(), b.file) != nil {
 		return stateError()
 	}
-	dir, err := os.Open(filepath.Dir(b.file))
-	if err != nil {
-		return stateError()
-	}
-	defer dir.Close()
-	if dir.Sync() != nil {
+	if syncDir(dir) != nil {
 		return stateError()
 	}
 	return nil

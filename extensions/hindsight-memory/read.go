@@ -847,8 +847,17 @@ func (e *engine) recallRPC(ctx context.Context, raw json.RawMessage) (any, error
 			Project string `json:"project"`
 			Topic   string `json:"topic"`
 		}
-		if json.Unmarshal(raw, &legacy) != nil || legacy.Space != "" && legacy.Space != legacy.SpaceID {
+		if json.Unmarshal(raw, &legacy) != nil {
 			return nil, errDenied
+		}
+		if legacy.Space != "" {
+			if legacy.SpaceID != "" && legacy.SpaceID != legacy.Space {
+				return nil, errDenied
+			}
+			legacy.SpaceID = legacy.Space
+		}
+		if legacy.SpaceID == "" {
+			legacy.SpaceID = "main"
 		}
 		if legacy.Project != "" {
 			if !validCoordinate(legacy.Project) {

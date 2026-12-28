@@ -50,7 +50,7 @@ Lifecycle calls require `contribution: "hindsight-memory"` and `contract_version
 | `memory.purge` | Fence the bank, drain its jobs, persist reverse lineage, delete the target document, explicitly delete affected mental models, and verify absence from memory detail/list, observation history, strict recall, model detail/history and tracked operation records. |
 | `memory.receipt` | Read the stored completed or pending receipt for an authorized operation. Retry the original request to resume a pending operation. |
 
-A retention request carries text and the source's explicit classification (`categories`, which can be an empty list for general information). A source's scope, visibility and classification are fixed for its document identity. The host coordinates a purge and new authorized identity for changed disclosure boundaries. Revision fences and tombstones survive a process restart. Each bank has an atomically persisted, locked ledger in the host's extension data directory. The ledger holds identifiers, versions, digests, lineage and receipts; source text and API keys are not stored there. The adapter refuses to open an existing bank as a new writer when the ledger is missing and sends `memory.changed` when an operation is fenced or committed, so the host can invalidate its cached entries.
+A retention request carries text and the source's explicit classification (`categories`, which can be an empty list for general information). A source's scope, visibility and classification are fixed for its document identity. The host coordinates a purge and new authorized identity for changed disclosure boundaries. Revision fences and tombstones survive a process restart. Each bank has an atomically persisted, locked ledger in the host's extension data directory. The adapter rejects symlinked or non-regular ledger paths and ledgers larger than 16 MiB. The ledger holds identifiers, versions, digests, lineage and receipts; source text and API keys are not stored there. The adapter refuses to open an existing bank as a new writer when the ledger is missing and sends `memory.changed` when an operation is fenced or committed, so the host can invalidate its cached entries.
 
 Recall and `memory.entries` continue to use committed records while a normal retain is pending. The retain intent and any provider records from that attempt stay excluded until document readback commits the ledger record. A pending purge, rebuild fence, or unverified ledger state blocks the reply.
 
@@ -58,7 +58,7 @@ As of version `0.1.11`, a subsequent retain or purge can reconcile a pending ret
 
 As of version `0.1.12`, a purge reads only the records this adapter manages, so its cost no longer depends on other data in the bank. A retry of a pending purge may carry a higher `source_revision`.
 
-As of version `0.1.13`, retain releases the ledger lock before bank creation, asynchronous submission, operation polling and document readback. Concurrent reads can query Hindsight without observing `bank_pending`; only committed document records are projected, while purge fences remain strict.
+As of version `0.1.13`, retain releases the ledger lock before bank creation, operation polling and document readback. It revalidates the intent under the lock and holds the lock across submission, so a concurrent purge cannot abandon the intent while the provider write is in flight. Concurrent reads can query Hindsight without observing `bank_pending`; only committed document records are projected, while purge fences remain strict.
 
 ## Deletion and recovery boundary
 
