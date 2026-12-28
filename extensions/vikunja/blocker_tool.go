@@ -89,7 +89,7 @@ func (a *app) blockers(ctx context.Context, raw json.RawMessage) (string, error)
 	client := a.client
 	a.mu.RUnlock()
 	graph, err := client.dependencies(ctx, in, standardDependencyLimits())
-	a.record(err)
+	a.recordFor(client, err)
 	if err != nil {
 		return "", err
 	}
