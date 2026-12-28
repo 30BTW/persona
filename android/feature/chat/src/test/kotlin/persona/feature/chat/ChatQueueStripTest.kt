@@ -32,7 +32,6 @@ import org.junit.Assert.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Test
 import persona.core.contracts.ImagePayload
-import persona.core.contracts.ProtocolCompatibility
 import persona.core.contracts.QueueEdit
 import persona.core.contracts.Session
 import persona.core.contracts.SessionCapabilities
@@ -544,7 +543,9 @@ class ChatQueueStripTest {
     }
 
     private fun canonicalAndLegacy(canonical: String): List<String> {
-        val legacy = ProtocolCompatibility.messageForHub(canonical)
+        val legacy = canonical.replace("persona-context", "jarvis-context")
+            .replace("persona-file", "jarvis-file")
+            .replace("persona://", "jarvis://")
         assertTrue(hasContextTag(legacy))
         assertFalse(legacy.contains("<persona-context"))
         return listOf(canonical, legacy)
@@ -570,7 +571,7 @@ class ChatQueueStripTest {
         }
 
         // Multiple quotes (including mixed canonical + legacy) + user body.
-        val mixedQuotes = "${ProtocolCompatibility.messageForHub(quote1.xml())}\n${quote2.xml()}\n\n对比这两段"
+        val mixedQuotes = "${quote1.xml().replace("persona-context", "jarvis-context")}\n${quote2.xml()}\n\n对比这两段"
         val mixedPreview = composerMessagePreview(mixedQuotes, "[图片]", "[视频]", res)
         assertEquals("对比这两段", mixedPreview)
         assertEquals("上下文 · 2 项", composerContextNote(mixedQuotes, mixedPreview) { contextSummary(it).resolve(res) })
@@ -708,11 +709,11 @@ class ChatQueueStripTest {
     }
 
     @Test fun queueStripRendersCopiesAndRestoresLegacyAndCanonicalQuotedMessages() {
-        val legacyQuoted = ProtocolCompatibility.messageForHub(
-            "${ChatLinkContext.quote("Legacy quoted body", "Antigravity", "3599@0").xml()}\n\n帮我看下这个问题")
+        val legacyQuoted = "${ChatLinkContext.quote("Legacy quoted body", "Antigravity", "3599@0").xml()}\n\n帮我看下这个问题"
+            .replace("persona-context", "jarvis-context")
         val canonicalQuoteOnly = "${ChatLinkContext.quote("Canonical quoted body", "设计文档", "3600@0").xml()}\n\n参考上面的内容。"
-        val relayedLegacy = ProtocolCompatibility.messageForHub(
-            "${ChatLinkContext("context", "早报", "", "Summary body").xml()}\n\n来自「早报」：会议纪要已整理")
+        val relayedLegacy = "${ChatLinkContext("context", "早报", "", "Summary body").xml()}\n\n来自「早报」：会议纪要已整理"
+            .replace("persona-context", "jarvis-context")
         val session = persona.copy(queued = listOf(legacyQuoted, canonicalQuoteOnly, relayedLegacy), queuedRelayed = 1)
         val queue = Queue()
         val composer = ChatComposerState()

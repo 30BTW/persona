@@ -241,9 +241,9 @@ class HubWebViewAuthTest {
             session = session,
         )
         assertTrue(html.contains("""localStorage.setItem("persona.token","""))
-        assertTrue(html.contains("""localStorage.setItem("jarvis.token","""))
+        assertFalse(html.contains("jarvis.token"))
         assertTrue(html.contains("""localStorage.setItem("persona.tokenId","dev_web_9")"""))
-        assertTrue(html.contains("""localStorage.setItem("jarvis.tokenId","dev_web_9")"""))
+        assertFalse(html.contains("jarvis.tokenId"))
         assertTrue(html.contains("""window.location.replace("https://hub.example.com/screen/mac-1#name=Studio+Mac\u0026embed=1")"""))
         // Must never contain an unescaped </script> inside the JSON literal.
         assertEquals(1, Regex("</script>").findAll(html).count())

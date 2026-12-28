@@ -798,7 +798,7 @@ class OkHttpHubConnection(
         require(base.hubPath(url)?.startsWith("/api/") == true) { "Expected an API path" }
         val request = Request.Builder().url(url).apply {
             headers.forEach { (name, value) -> header(name, value) }
-        }.header("Authorization", "Bearer ${owner.token}").method(method, compatibleRequestBody(path, body)).build()
+        }.header("Authorization", "Bearer ${owner.token}").method(method, body).build()
         return clientForTimeout(readTimeoutSeconds, writeTimeoutSeconds).newCall(request) to owner
     }
 
