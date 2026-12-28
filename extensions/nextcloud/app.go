@@ -43,6 +43,30 @@ type connectorTextResponse struct {
 
 func newApp() *app { return &app{client: newClient("", "", ""), receipts: newWriteStore("")} }
 
+func toHubNotifier(hub *ext.Hub) hubNotifier {
+	if hub == nil {
+		return nil
+	}
+	return hub
+}
+
+func closeClientIdle(c *client) {
+	if c != nil && c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+}
+
+func (a *app) clearCredentials() {
+	a.mu.Lock()
+	old := a.client
+	a.dropNoteLocked("")
+	a.client = newClient("", "", "")
+	a.hub = nil
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	closeClientIdle(old)
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
 	if in == nil {
 		return nil, errors.New("missing init parameters")
@@ -52,37 +76,48 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	}
 	if cfgTrimmed := bytes.TrimSpace(in.InitializeParams.Config); len(cfgTrimmed) > 0 && !bytes.Equal(cfgTrimmed, []byte("null")) {
 		if err := checkStrictJSONObject(cfgTrimmed, maxArgsBytes, true); err != nil {
+			a.clearCredentials()
 			return nil, errors.New("invalid Nextcloud configuration")
 		}
 		if err := checkTopLevelKeyCase(cfgTrimmed, false, "instance_url"); err != nil {
+			a.clearCredentials()
 			return nil, errors.New("invalid Nextcloud configuration")
 		}
 	}
 	if err := in.Config(&cfg); err != nil {
+		a.clearCredentials()
 		return nil, err
 	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
+		a.clearCredentials()
 		return nil, err
 	}
+	notifier := toHubNotifier(hub)
 	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(in.Secrets["username"]) == "" && strings.TrimSpace(in.Secrets["app_password"]) == "" {
 		a.mu.Lock()
-		defer a.mu.Unlock()
+		old := a.client
 		a.dropNoteLocked("")
-		a.client, a.hub, a.receipts = newClient("", "", ""), hub, store
+		a.client, a.hub, a.receipts = newClient("", "", ""), notifier, store
 		a.lastOK, a.lastErr = time.Time{}, nil
+		a.mu.Unlock()
+		closeClientIdle(old)
 		return nil, nil
 	}
 	base, err := instanceURL(cfg.InstanceURL)
 	if err != nil {
+		a.clearCredentials()
 		return nil, err
 	}
+	next := newClient(base, in.Secrets["username"], in.Secrets["app_password"])
+	next.locale = in.Hub.Locale
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	old := a.client
 	a.dropNoteLocked("")
-	a.client, a.hub, a.receipts = newClient(base, in.Secrets["username"], in.Secrets["app_password"]), hub, store
-	a.client.locale = in.Hub.Locale
+	a.client, a.hub, a.receipts = next, notifier, store
 	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	closeClientIdle(old)
 	return nil, nil
 }
 

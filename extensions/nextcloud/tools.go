@@ -56,7 +56,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			return "", errors.New("Nextcloud instance URL, username and app password are required")
 		}
 		items, err := cl.search(ctx, cl.username, in.Query)
-		a.record(err)
+		a.noteOutcome(cl, err)
 		if err != nil {
 			return "", err
 		}
@@ -87,7 +87,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			return "", errors.New("Nextcloud instance URL, username and app password are required")
 		}
 		item, text, err := cl.file(ctx, cl.username, in.Path)
-		a.record(err)
+		a.noteOutcome(cl, err)
 		if err != nil {
 			return "", err
 		}
