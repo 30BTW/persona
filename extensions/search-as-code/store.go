@@ -177,6 +177,15 @@ func (s *store) pruneIndexes(st *State, machines []string, changed bool) error {
 			}
 		}
 	}
+	if st.LastRun != nil {
+		for _, h := range st.LastRun.Hits {
+			if h != nil && h.Machine != "" && !slices.Contains(selected, h.Machine) {
+				st.LastRun = nil
+				removed = true
+				break
+			}
+		}
+	}
 	if removed || changed {
 		_, err = s.pruneCache("vectors", ".gob", nil)
 	}
@@ -420,15 +429,24 @@ func (st *State) deleteRecipe(id string) error {
 func (st *State) recordRun(res *ExecutionResult, now time.Time) {
 	stored := persistedResult(res)
 	st.LastRun = stored
+	if res == nil {
+		return
+	}
+	prog := persistedProgram(res.Program)
+	stepCount := len(res.StepTraces)
+	if stored != nil {
+		prog = stored.Program
+		stepCount = len(stored.StepTraces)
+	}
 	sum := persistedSummary(RunSummary{
 		ID:              fmt.Sprintf("run-%d", now.UnixMilli()),
-		Title:           stored.Program.Title,
-		Query:           stored.Program.Query,
-		RecipeID:        stored.Program.RecipeID,
-		Scope:           stored.Program.Scope,
-		Code:            stored.Program.CodeListing,
+		Title:           prog.Title,
+		Query:           prog.Query,
+		RecipeID:        prog.RecipeID,
+		Scope:           prog.Scope,
+		Code:            prog.CodeListing,
 		TotalMatches:    res.TotalMatches,
-		StepCount:       len(stored.StepTraces),
+		StepCount:       stepCount,
 		TotalDurationMs: res.TotalDurationMs,
 		RanAt:           now,
 	})
@@ -534,7 +552,7 @@ func persistedProgram(p SearchProgram) SearchProgram {
 }
 
 func persistedResult(res *ExecutionResult) *ExecutionResult {
-	if res == nil {
+	if res == nil || len(res.Machines) > maxPersistedMachines {
 		return nil
 	}
 	cp := *res
@@ -582,12 +600,8 @@ func persistedResult(res *ExecutionResult) *ExecutionResult {
 		}
 	}
 	if res.Machines != nil {
-		machines := res.Machines
-		if len(machines) > maxPersistedMachines {
-			machines = machines[:maxPersistedMachines]
-		}
-		cp.Machines = make([]MachineRun, len(machines))
-		for i, m := range machines {
+		cp.Machines = make([]MachineRun, len(res.Machines))
+		for i, m := range res.Machines {
 			m.ID = clipRunes(m.ID, maxPersistedIDRunes)
 			m.Name = clipRunes(m.Name, maxPersistedFieldRunes)
 			m.Key = clipRunes(m.Key, maxPersistedFieldRunes)
