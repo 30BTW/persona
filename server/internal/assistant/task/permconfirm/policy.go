@@ -91,11 +91,13 @@ func SupportsConfirmedMode(machineEngine string, launch assistantwire.ResolvedLa
 	host := cmp.Or(launch.Host, machineEngine)
 	isExternal := externalLauncher(launch, fit)
 	listed := fit.PermissionModes.Has(mode)
-	// A pi runtime advertises its own modes. Neither a shell wrapper nor a runtime host alone
-	// proves that the launcher passes them. Generic auto can degrade to Allow all.
-	if fit.Agent == "pi" {
+	// A pi or kiro runtime advertises its own modes. Neither a shell wrapper nor a runtime host alone
+	// proves that the launcher passes them. Generic auto can degrade to Allow all, and non-assistant
+	// Kiro sessions do not implement acceptEdits.
+	if advertisedRuntimeModesAgent(fit.Agent) {
 		return listed && !isExternal && models.RuntimeSource(fit.Source) &&
-			mode != "auto" && (!fit.AutoAccept || mode == proto.ModeBypass)
+			mode != "auto" && (fit.Agent != "kiro" || mode != "acceptEdits") &&
+			(!fit.AutoAccept || mode == proto.ModeBypass)
 	}
 	// A wrapper (#38042), or a runtime engine's provider, takes only what its own list proves.
 	if (isExternal || proto.RuntimeEngine(host)) && fit.PermissionModes != 0 && !listed {
@@ -117,9 +119,16 @@ func SupportsConfirmedMode(machineEngine string, launch assistantwire.ResolvedLa
 	return !fit.AutoAccept && (agy || orca || terminal && fit.Agent == "claude")
 }
 
-// A listed pi plan mode can enforce readonly without providing a writable ExitPlanMode phase.
+// advertisedRuntimeModesAgent reports whether an agent's runtime proves its supported
+// permission modes through its advertised permission_modes list rather than a terminal pane
+// or runtime-host assumption.
+func advertisedRuntimeModesAgent(agent string) bool {
+	return agent == "pi" || agent == "kiro"
+}
+
+// A listed pi or kiro plan mode can enforce readonly without providing a writable ExitPlanMode phase.
 func supportsPlanStart(engine string, r assistantwire.ResolvedLaunchWire, fit models.StartAgent) bool {
-	if fit.Agent == "pi" {
+	if advertisedRuntimeModesAgent(fit.Agent) {
 		return r.Capability == "readonly" && SupportsConfirmedMode(engine, r, fit, proto.ModePlan)
 	}
 	return fit.StartMode(proto.ModePlan) != ""
@@ -353,8 +362,8 @@ func ValidateTaskPermissionStart(p *assistantwire.TaskPermissionPreview, readonl
 		return nil
 	}
 	if readonly || r.Capability == "readonly" || r.LegacyMode != permission ||
-		!SupportsConfirmedMode(machineEngine, r, fit, permission) && !(ownerConfirmed(*p) && fit.Agent != "pi" && fit.StartMode(permission) != "") ||
-		(ownerConfirmed(*p) || fit.Agent == "pi") && overWorkspaceCeiling(permission, capability, r) {
+		!SupportsConfirmedMode(machineEngine, r, fit, permission) && !(ownerConfirmed(*p) && !advertisedRuntimeModesAgent(fit.Agent) && fit.StartMode(permission) != "") ||
+		(ownerConfirmed(*p) || advertisedRuntimeModesAgent(fit.Agent)) && overWorkspaceCeiling(permission, capability, r) {
 		return ErrExecutionPermissionChanged
 	}
 	return nil
