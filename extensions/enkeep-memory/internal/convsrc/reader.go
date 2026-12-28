@@ -435,6 +435,21 @@ func (h Hub) SessionPlaces(ctx context.Context, ids []string) ([]SessionPlace, e
 	return out, nil
 }
 
+// SessionRoots returns the aliases the Hub explicitly resolved in this batch.
+func (h Hub) SessionRoots(ctx context.Context, ids []string) (map[string]string, error) {
+	places, err := h.SessionPlaces(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	roots := make(map[string]string)
+	for _, place := range places {
+		if place.Found && place.LogicalID != "" && place.LogicalID != place.ID {
+			roots[place.ID] = place.LogicalID
+		}
+	}
+	return roots, nil
+}
+
 // maxPages bounds one conversation-day's reading: a page can be empty after a long stretch of tool work, so the
 // loop follows next_seq, but never forever.
 const maxPages = 200

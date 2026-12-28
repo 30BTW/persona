@@ -105,6 +105,7 @@ type ItemsRead struct {
 	By        ItemsReader
 	Machine   string
 	Session   string
+	Origin    hubapi.ItemsOrigin
 	Updated   time.Time // the session's last activity, as listed
 	After     int
 	CursorSeq int    // committed cursor seq; falls back to After when <= 0
@@ -191,8 +192,15 @@ type cachedItems struct {
 // still the same version, otherwise from the hub. When a cached session's history changes or vanishes, it drops the
 // stale cache entry and rereads the full transcript from seq 0 without Split so a shortened rewrite never hides items.
 func (c *ItemsCache) Read(ctx context.Context, hub hubapi.Hub, q ItemsRead) (ItemsView, error) {
-	var stats ItemsStats
 	key := q.Machine + "/" + q.Session
+	retry, err := hubapi.ItemsRetry(hub, q.Machine, q.Session, q.Origin)
+	if retry {
+		c.forget(key)
+	}
+	if err != nil {
+		return ItemsView{}, err
+	}
+	var stats ItemsStats
 	old, stale, resetForSnap, staleCursorsSnap, oldGen, oldCommitted, oldCommittedDaily := c.get(key, q)
 	qEff := q
 	if stale {
@@ -327,6 +335,7 @@ func (c *ItemsCache) Read(ctx context.Context, hub hubapi.Hub, q ItemsRead) (Ite
 }
 
 func readItems(ctx context.Context, hub hubapi.Hub, q ItemsRead, hq hubapi.ItemsQuery, stats *ItemsStats) (hubapi.ItemsPage, error) {
+	ctx = hubapi.WithItemsOrigin(ctx, q.Origin)
 	var p hubapi.ItemsPage
 	var err error
 	if ph, ok := hub.(hubapi.ItemsPagedHub); ok {
@@ -630,7 +639,13 @@ func (e *cachedItems) outdoes(o *cachedItems) bool {
 
 // failed lets go of a session the hub no longer lets the extension read.
 func (c *ItemsCache) failed(key string, err error) {
-	if _, permanent := hubapi.ItemsFailure(err); permanent && c != nil {
+	if _, permanent := hubapi.ItemsFailure(err); permanent {
+		c.forget(key)
+	}
+}
+
+func (c *ItemsCache) forget(key string) {
+	if c != nil {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.drop(key)
