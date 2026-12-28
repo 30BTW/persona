@@ -197,6 +197,9 @@ func openCheckZip(r io.ReaderAt, size int64, name string, lim checkLimits) (map[
 	}
 	files := make(map[string]*zip.File, len(z.File))
 	for _, f := range z.File {
+		if files[f.Name] != nil {
+			return nil, fmt.Errorf("%s: duplicate archive member", name)
+		}
 		files[f.Name] = f
 	}
 	return files, nil
@@ -452,32 +455,22 @@ func checkSheet(files map[string]*zip.File, name string, shared []string) (map[s
 }
 
 func checkSheetWith(files map[string]*zip.File, g *checkGuard, name string, shared []string) (map[string]any, error) {
-	d, done, err := g.open(files, name)
-	if err != nil {
-		return nil, err
-	}
-	defer done()
 	cells, formulas, maxCol, maxRow, curRow, curCol, firstCols := 0, 0, 0, 0, 0, 0, 0
 	var first []string
 	var ref, typ string
 	var val, inline strings.Builder
 	var saved sheetErrors
-	in, rPh, xmlDepth := "", 0, 0
 	rowInvalid := false
-	for {
-		tok, err := g.nextToken(d, &xmlDepth)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		switch t := tok.(type) {
+	validRoot := func(n xml.Name) bool {
+		return n.Local == "worksheet" && (n.Space == sheetNamespace || n.Space == strictSheetNamespace)
+	}
+	err := g.walkPart(files, name, validRoot, fmt.Errorf("%s is not a worksheet", name), func(p partPath, token xml.Token) error {
+		switch t := token.(type) {
 		case xml.StartElement:
 			saved.start(t, val.Len())
-			switch t.Name.Local {
-			case "row":
-				if rawR := attr(t, "r"); rawR != "" {
+			switch {
+			case p.matches("sheetData", "row"):
+				if rawR := sheetAttr(t, "r"); rawR != "" {
 					r := parseRowNumber(rawR)
 					switch {
 					case r > 0 && r <= maxRows:
@@ -499,78 +492,69 @@ func checkSheetWith(files map[string]*zip.File, g *checkGuard, name string, shar
 					rowInvalid = curRow <= 0 || curRow > maxRows
 				}
 				curCol = 0
-			case "c":
-				ref, typ, rPh = attr(t, "r"), attr(t, "t"), 0
+			case p.matches("sheetData", "row", "c"):
+				ref, typ = sheetAttr(t, "r"), sheetAttr(t, "t")
 				curCol++
 				val.Reset()
 				inline.Reset()
-			case "f":
+			case p.matches("sheetData", "row", "c", "f"):
 				formulas++
-			case "rPh":
-				rPh++
-			case "v":
-				in = "v"
-			case "t":
-				if rPh == 0 {
-					in = "t"
-				}
 			}
 		case xml.CharData:
-			switch in {
-			case "v":
+			switch {
+			case p.matches("sheetData", "row", "c", "v"):
 				val.Write(t)
-			case "t":
+			case p.matches("sheetData", "row", "c", "is", "t"),
+				p.matches("sheetData", "row", "c", "is", "r", "t"):
 				inline.Write(t)
 			}
 		case xml.EndElement:
 			saved.end(&val)
-			switch t.Name.Local {
-			case "rPh":
-				if rPh > 0 {
-					rPh--
+			if !p.matches("sheetData", "row", "c") {
+				return nil
+			}
+			cells++
+			col, row := curCol, curRow
+			if ref != "" {
+				col, row = parseSheetRef(ref)
+				if col <= 0 || row <= 0 || row > maxRows {
+					return nil
 				}
-			case "v", "t":
-				in = ""
-			case "c":
-				cells++
-				col, row := curCol, curRow
-				if ref != "" {
-					col, row = parseSheetRef(ref)
-					if col <= 0 || row <= 0 || row > maxRows {
-						continue
-					}
-					curCol = col
-				} else if rowInvalid {
-					continue
-				} else if row <= 0 {
-					row = 1
-				}
-				if col <= 0 || col > maxCols || row <= 0 || row > maxRows {
-					continue
-				}
-				maxCol, maxRow = max(maxCol, col), max(maxRow, row)
-				if row == 1 {
-					firstCols = max(firstCols, col)
-					if col <= firstRowLimit {
-						s := val.String()
-						switch typ {
-						case "s":
-							if i := atoi(s); i >= 0 && i < len(shared) {
-								s = shared[i]
-							} else {
-								s = ""
-							}
-						case "inlineStr":
-							s = inline.String()
+				curCol = col
+			} else if rowInvalid {
+				return nil
+			} else if row <= 0 {
+				row = 1
+			}
+			if col <= 0 || col > maxCols || row <= 0 || row > maxRows {
+				return nil
+			}
+			maxCol, maxRow = max(maxCol, col), max(maxRow, row)
+			if row == 1 {
+				firstCols = max(firstCols, col)
+				if col <= firstRowLimit {
+					s := val.String()
+					switch typ {
+					case "s":
+						if i := atoi(s); i >= 0 && i < len(shared) {
+							s = shared[i]
+						} else {
+							s = ""
 						}
-						for len(first) < col {
-							first = append(first, "")
-						}
-						first[col-1] = s
+					case "inlineStr":
+						s = inline.String()
 					}
+					for len(first) < col {
+						first = append(first, "")
+					}
+					first[col-1] = s
 				}
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	info := map[string]any{"cells": cells, "formulas": formulas, "first_row": capped(first, 30)}
 	if saved.count > 0 {
@@ -655,48 +639,32 @@ func sharedStrings(files map[string]*zip.File, g *checkGuard) ([]string, error) 
 	if files["xl/sharedStrings.xml"] == nil {
 		return nil, nil
 	}
-	d, done, err := g.open(files, "xl/sharedStrings.xml")
-	if err != nil {
-		return nil, err
-	}
-	defer done()
 	var out []string
 	var cur strings.Builder
-	inT, rPh, xmlDepth := false, 0, 0
-	for {
-		tok, err := g.nextToken(d, &xmlDepth)
-		if errors.Is(err, io.EOF) {
-			return out, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		switch t := tok.(type) {
+	validRoot := func(n xml.Name) bool {
+		return n.Local == "sst" && (n.Space == sheetNamespace || n.Space == strictSheetNamespace)
+	}
+	err := g.walkPart(files, "xl/sharedStrings.xml", validRoot, fmt.Errorf("xl/sharedStrings.xml is not valid shared strings"), func(p partPath, token xml.Token) error {
+		switch t := token.(type) {
 		case xml.StartElement:
-			switch t.Name.Local {
-			case "si":
+			if p.matches("si") {
 				cur.Reset()
-				rPh = 0
-			case "rPh":
-				rPh++
 			}
-			inT = t.Name.Local == "t" && rPh == 0
 		case xml.CharData:
-			if inT {
+			if p.matches("si", "t") || p.matches("si", "r", "t") {
 				cur.Write(t)
 			}
 		case xml.EndElement:
-			inT = false
-			switch t.Name.Local {
-			case "rPh":
-				if rPh > 0 {
-					rPh--
-				}
-			case "si":
+			if p.matches("si") {
 				out = append(out, cur.String())
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
+	return out, nil
 }
 
 func checkPptx(files map[string]*zip.File, g *checkGuard) (map[string]any, error) {
@@ -849,6 +817,7 @@ func relTargets(files map[string]*zip.File, g *checkGuard, name, dir string) (ma
 	}
 	defer done()
 	out := map[string]string{}
+	seen := map[string]bool{}
 	xmlDepth := 0
 	for {
 		tok, err := g.nextToken(d, &xmlDepth)
@@ -862,12 +831,19 @@ func relTargets(files map[string]*zip.File, g *checkGuard, name, dir string) (ma
 		if !ok || xmlDepth != 2 || t.Name.Local != "Relationship" {
 			continue
 		}
+		id := sheetAttr(t, "Id")
+		if id == "" {
+			continue
+		}
+		if seen[id] {
+			return nil, fmt.Errorf("%s: duplicate relationship id", name)
+		}
+		seen[id] = true
 		if strings.EqualFold(sheetAttr(t, "TargetMode"), "External") {
 			continue
 		}
-		id := sheetAttr(t, "Id")
 		target := strings.ReplaceAll(sheetAttr(t, "Target"), "\\", "/")
-		if id == "" || target == "" {
+		if target == "" {
 			continue
 		}
 		if strings.HasPrefix(target, "/") {
