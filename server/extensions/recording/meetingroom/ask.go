@@ -209,10 +209,16 @@ func (b *askBook) start(in *liveAsk, now time.Time) (existing *liveAsk, done cha
 	}
 	dedupKey := askDedupKey(recordingID, in.QuestionNorm)
 	if retryOf == nil && b.dedup.blocked(dedupKey, now) {
-		// An identical question inside the cooldown: reuse the latest ask
-		// instead of starting a duplicate model answer.
+		// An identical question inside the cooldown: reuse the latest live or
+		// answered ask instead of starting a duplicate model answer. A failed
+		// ask never blocks a fresh attempt with the same question text.
 		if id := b.dedup.latestID(dedupKey); id != "" {
-			if latest := b.findLocked(id, recordingID); latest != nil {
+			if latest := b.findLocked(id, recordingID); latest != nil && latest.State != AskFailed {
+				if runners := b.running[makeAskRunKey(latest.RecordingID, latest.ID)]; len(runners) > 0 {
+					for ch := range runners {
+						return latest, ch, false, nil
+					}
+				}
 				return latest, nil, false, nil
 			}
 		}
@@ -241,7 +247,12 @@ func (b *askBook) start(in *liveAsk, now time.Time) (existing *liveAsk, done cha
 }
 
 // askDedupKey keeps identical-question cooldowns independent per recording.
+// Empty normalized questions (anchor-only heard/caption asks) return "" so
+// distinct time-anchored asks are never collapsed together.
 func askDedupKey(recordingID, questionNorm string) string {
+	if questionNorm == "" {
+		return ""
+	}
 	return recordingID + "\x00" + questionNorm
 }
 
@@ -479,7 +490,11 @@ func (d *questionDedup) blocked(key string, now time.Time) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	at, ok := d.last[key]
-	return ok && now.Sub(at) < d.window
+	if !ok {
+		return false
+	}
+	elapsed := now.Sub(at)
+	return elapsed >= 0 && elapsed < d.window
 }
 
 func (d *questionDedup) note(key, id string, now time.Time) {
