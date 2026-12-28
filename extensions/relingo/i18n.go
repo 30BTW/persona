@@ -46,7 +46,7 @@ var locales = map[string]*texts{
 		customTitle: "自己的文章", customLabel: "粘贴英文短文",
 		customPlaceholder: "把英文短文粘贴到这里，最多 8000 个字符",
 		customSubmit:      "阅读这篇文章", customRestore: "恢复示例短文", customActive: "正在读你粘贴的文章。",
-		customTruncated:   "文章较长，只显示前 20 段。",
+		customTruncated:   "文章较长，只显示前 40 段。",
 		noticeCustomEmpty: "请先粘贴一段英文短文。", noticeCustomTooLong: "文章太长了，请控制在 8000 个字符以内。",
 		noticeSaveFailed: "刚才没有保存成功，请再试一次。",
 
@@ -73,7 +73,7 @@ var locales = map[string]*texts{
 		customTitle: "Your own passage", customLabel: "Paste an English passage",
 		customPlaceholder: "Paste an English passage here, up to 8000 characters",
 		customSubmit:      "Read this passage", customRestore: "Restore the sample article", customActive: "Reading your pasted passage.",
-		customTruncated:   "This passage is long, so only the first 20 paragraphs are shown.",
+		customTruncated:   "This passage is long, so only the first 40 paragraphs are shown.",
 		noticeCustomEmpty: "Paste an English passage first.", noticeCustomTooLong: "This passage is too long. Keep it within 8000 characters.",
 		noticeSaveFailed: "That did not save. Please try again.",
 
@@ -100,7 +100,7 @@ var locales = map[string]*texts{
 		customTitle: "自分の文章", customLabel: "英文を貼り付け",
 		customPlaceholder: "英文の文章をここに貼り付け（最大8000文字）",
 		customSubmit:      "この文章を読む", customRestore: "サンプル記事に戻す", customActive: "貼り付けた文章を読んでいます。",
-		customTruncated:   "文章が長いため、最初の20段だけを表示しています。",
+		customTruncated:   "文章が長いため、最初の40段だけを表示しています。",
 		noticeCustomEmpty: "先に英文を貼り付けてください。", noticeCustomTooLong: "文章が長すぎます。8000文字以内にしてください。",
 		noticeSaveFailed: "保存できませんでした。もう一度お試しください。",
 

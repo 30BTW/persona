@@ -211,14 +211,19 @@ func TestWorstLoadViewBudget(t *testing.T) {
 		t.Fatalf("fixture words = %d", len(words))
 	}
 	lemmas := candidateLemmas(t, maxViewHits)
-	base := strings.Join(lemmas, " ")
-	pad := maxCustomTextRunes - utf8.RuneCountInString(base)
-	if pad < 2 {
-		t.Fatalf("candidate base is too long: %d runes", utf8.RuneCountInString(base))
+	var lines []string
+	for i := 0; i < len(lemmas); i += 10 {
+		lines = append(lines, strings.Join(lemmas[i:i+10], " "))
 	}
-	customText := base + " " + strings.Repeat("x", pad-1)
-	if n := utf8.RuneCountInString(customText); n != maxCustomTextRunes {
-		t.Fatalf("custom fixture has %d runes, want %d", n, maxCustomTextRunes)
+	for len(lines) < maxCustomParas {
+		lines = append(lines, strings.Repeat("x", 200))
+	}
+	customText := strings.Join(lines, "\n")
+	if n := utf8.RuneCountInString(customText); n > maxCustomTextRunes {
+		t.Fatalf("custom fixture has %d runes, want <= %d", n, maxCustomTextRunes)
+	}
+	if paras, cut := customParagraphs(customText); cut || len(paras) != maxCustomParas {
+		t.Fatalf("custom fixture paragraphs = %d cut=%v, want %d", len(paras), cut, maxCustomParas)
 	}
 
 	dir := t.TempDir()
@@ -233,7 +238,7 @@ func TestWorstLoadViewBudget(t *testing.T) {
 	a := newApp(t.Logf)
 	a.tr = &staticTranslator{text: "translated"}
 	a.store = openStore(dir, t.Logf)
-	if snap := a.store.snapshot(); len(snap.Words) != maxSavedWords || utf8.RuneCountInString(snap.CustomText) != maxCustomTextRunes {
+	if snap := a.store.snapshot(); len(snap.Words) != maxSavedWords || utf8.RuneCountInString(snap.CustomText) != utf8.RuneCountInString(customText) {
 		t.Fatalf("fixture did not load fully: words %d custom %d", len(snap.Words), utf8.RuneCountInString(snap.CustomText))
 	}
 	firstLemma := "aaaa"
@@ -242,6 +247,7 @@ func TestWorstLoadViewBudget(t *testing.T) {
 	}
 
 	worst := 0
+	worstByMode := map[string]int{}
 	for _, mode := range []string{modeTranslation, modeVocabulary} {
 		a.store.setMode(mode)
 		if a.store.snapshot().Mode != mode {
@@ -262,6 +268,9 @@ func TestWorstLoadViewBudget(t *testing.T) {
 				n := countComponents(v)
 				if n > worst {
 					worst = n
+				}
+				if n > worstByMode[mode] {
+					worstByMode[mode] = n
 				}
 				if n > 300 {
 					t.Fatalf("%s %s v%d: %d components, want <= 300", mode, locale, version, n)
@@ -312,7 +321,14 @@ func TestWorstLoadViewBudget(t *testing.T) {
 			}
 		}
 	}
-	if worst < 200 {
-		t.Fatalf("worst component count = %d, expected the full worst load to render", worst)
+	if worst > 300 {
+		t.Fatalf("worst component count = %d, want <= 300", worst)
 	}
+	if worstByMode[modeTranslation] < 200 || worstByMode[modeVocabulary] < 260 {
+		t.Fatalf("worst component counts = %v, expected the full 40-paragraph worst load to render", worstByMode)
+	}
+	if worstByMode[modeTranslation] > 300 || worstByMode[modeVocabulary] > 300 {
+		t.Fatalf("worst component counts = %v, want each <= 300", worstByMode)
+	}
+	t.Logf("worst component counts: translation %d, vocabulary %d", worstByMode[modeTranslation], worstByMode[modeVocabulary])
 }

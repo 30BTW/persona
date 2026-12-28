@@ -148,9 +148,10 @@ func TestCustomArticleRejectsEmptyAndTooLong(t *testing.T) {
 }
 
 func TestCustomArticleParagraphCapAndChunking(t *testing.T) {
-	t.Run("many paragraphs capped at twenty", func(t *testing.T) {
+	t.Run("many paragraphs capped at forty", func(t *testing.T) {
+		const wantCap = 40
 		var lines []string
-		for i := 1; i <= 25; i++ {
+		for i := 1; i <= wantCap+5; i++ {
 			lines = append(lines, fmt.Sprintf("Paragraph %d talks about a resilient lantern.", i))
 		}
 		passage := strings.Join(lines, "\n")
@@ -160,8 +161,8 @@ func TestCustomArticleParagraphCapAndChunking(t *testing.T) {
 		if got := a.store.snapshot().CustomText; got != passage {
 			t.Fatalf("stored full passage was changed: %d runes", utf8.RuneCountInString(got))
 		}
-		if tr.calls != maxCustomParas {
-			t.Fatalf("translation calls = %d, want %d", tr.calls, maxCustomParas)
+		if tr.calls != wantCap {
+			t.Fatalf("translation calls = %d, want %d", tr.calls, wantCap)
 		}
 		if !strings.Contains(viewText(res.View), textsFor("zh-Hans").customTruncated) {
 			t.Fatalf("truncation note missing:\n%s", viewText(res.View))
@@ -174,8 +175,105 @@ func TestCustomArticleParagraphCapAndChunking(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(paras) != maxCustomParas {
-			t.Fatalf("paragraphs = %d, want %d", len(paras), maxCustomParas)
+		if len(paras) != wantCap {
+			t.Fatalf("paragraphs = %d, want %d", len(paras), wantCap)
+		}
+		for i, para := range paras {
+			want := fmt.Sprintf("Paragraph %d talks about a resilient lantern.", i+1)
+			if para != want {
+				t.Fatalf("paragraph %d = %q, want %q", i, para, want)
+			}
+		}
+	})
+
+	t.Run("blank-line separated long paragraphs are never truncated", func(t *testing.T) {
+		const wantCap = 40
+		for _, count := range []int{11, 17} {
+			var lines []string
+			for i := range count {
+				lines = append(lines, fmt.Sprintf("%s%c", strings.Repeat("ab ", 150), 'A'+i))
+			}
+			passage := strings.Join(lines, "\n\n")
+			if n := utf8.RuneCountInString(passage); n > maxCustomTextRunes {
+				t.Fatalf("%d-line fixture has %d runes, want <= %d", count, n, maxCustomTextRunes)
+			}
+			paras, truncated := customParagraphs(passage)
+			if truncated {
+				t.Fatalf("%d blank-line paragraphs were reported truncated into %d paragraphs", count, len(paras))
+			}
+			if len(paras) != 2*count {
+				t.Fatalf("%d blank-line paragraphs yielded %d pieces, want %d", count, len(paras), 2*count)
+			}
+			if len(paras) > wantCap {
+				t.Fatalf("%d blank-line paragraphs yielded %d pieces, want <= %d", count, len(paras), wantCap)
+			}
+			letters := 0
+			for i, para := range paras {
+				if n := utf8.RuneCountInString(para); n > maxCustomParaRunes {
+					t.Fatalf("paragraph has %d runes, want <= %d", n, maxCustomParaRunes)
+				}
+				if i%2 == 0 {
+					if strings.ContainsAny(para, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+						t.Fatalf("long piece %d contains another line's marker: %q", i, para)
+					}
+				} else {
+					want := string(rune('A' + i/2))
+					if para != want {
+						t.Fatalf("tail piece %d = %q, want %q (blank line glued a carried tail)", i, para, want)
+					}
+				}
+				for _, r := range para {
+					if r != ' ' && r != '\n' && r != '\t' {
+						letters++
+					}
+				}
+			}
+			wantLetters := 0
+			for _, r := range passage {
+				if r != ' ' && r != '\n' && r != '\t' {
+					wantLetters++
+				}
+			}
+			if letters != wantLetters {
+				t.Fatalf("%d-line letters = %d, want %d", count, letters, wantLetters)
+			}
+			if count == 17 {
+				tr := &staticTranslator{text: "译"}
+				a := testApp(t, tr)
+				res := doAction(t, a, "set-custom", "zh-Hans", 6, map[string]string{"custom_text": passage}, pageState{})
+				if tr.calls > wantCap {
+					t.Fatalf("translation calls = %d, want <= %d", tr.calls, wantCap)
+				}
+				if strings.Contains(viewText(res.View), textsFor("zh-Hans").customTruncated) {
+					t.Fatalf("17 blank-line paragraphs were reported truncated on the page:\n%s", viewText(res.View))
+				}
+			}
+		}
+	})
+
+	t.Run("truncation notice names forty in every locale", func(t *testing.T) {
+		var lines []string
+		for i := 1; i <= 45; i++ {
+			lines = append(lines, fmt.Sprintf("Short paragraph %d.", i))
+		}
+		passage := strings.Join(lines, "\n")
+		for _, locale := range []string{"zh-Hans", "en", "ja"} {
+			a := testApp(t, &staticTranslator{text: "译"})
+			if !a.store.setCustomText(passage) {
+				t.Fatal("setCustomText failed")
+			}
+			v, err := a.render(context.Background(), uiReq("", locale, 6, nil, pageState{}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkView(t, v)
+			tx := textsFor(locale)
+			if !strings.Contains(tx.customTruncated, "40") || strings.Contains(tx.customTruncated, "20") {
+				t.Fatalf("%s truncation notice does not name 40: %q", locale, tx.customTruncated)
+			}
+			if !strings.Contains(viewText(v), tx.customTruncated) {
+				t.Fatalf("%s truncation notice missing:\n%s", locale, viewText(v))
+			}
 		}
 	})
 
@@ -355,7 +453,7 @@ func TestPreviewShowsCustomArticleWithoutSampleChrome(t *testing.T) {
 	}
 
 	var lines []string
-	for i := 1; i <= 25; i++ {
+	for i := 1; i <= 45; i++ {
 		lines = append(lines, fmt.Sprintf("Preview paragraph %d talks about a resilient lantern.", i))
 	}
 	a.store.setCustomText(strings.Join(lines, "\n"))

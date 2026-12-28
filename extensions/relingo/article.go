@@ -35,9 +35,11 @@ const (
 	// maxCustomParas bounds the paragraphs drawn and translated for a custom
 	// passage so the view stays within its component budget and translation calls
 	// stay bounded. A paragraph holds at most maxCustomParaRunes runes and breaks
-	// no earlier than minCustomParaRunes, so twenty paragraphs cover the longest
-	// allowed passage.
-	maxCustomParas     = 20
+	// no earlier than minCustomParaRunes. One unbroken 8000-rune passage fits in
+	// twenty pieces; forty lets up to seventeen blank-line separated 451-rune
+	// paragraphs (34 pieces) or forty short paragraphs render without losing text,
+	// while the worst view stays under 300 components.
+	maxCustomParas     = 40
 	maxCustomParaRunes = 450
 	minCustomParaRunes = 400
 )
