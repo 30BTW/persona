@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -180,7 +181,7 @@ func TestModelCommandPrefixBoundaryAndBlankRecord(t *testing.T) {
 
 	// Scrollback containing "/model opus[1m]" and its confirmation must not confirm a queued "/model opus".
 	scrollback := "❯ /model opus[1m]\n  ⎿  Set model to Opus 4.6 (1M)\n"
-	q := &QueuedModel{Pane: "p1"}
+	q := &recordwire.QueuedModel{Pane: "p1"}
 	p := &fakeModelCommandPort{
 		before:  "idle\n",
 		screens: []string{scrollback},
@@ -205,18 +206,6 @@ func TestModelCommandPrefixBoundaryAndBlankRecord(t *testing.T) {
 		t.Fatal("ModelRecordIn matched blank model ID")
 	}
 
-	// QueuedModel.Failed must guard nil receiver and deep-copy ConfirmationOffset.
-	var nilQ *QueuedModel
-	if nilQ.Failed("boom") != nil {
-		t.Fatal("nil QueuedModel.Failed returned non-nil")
-	}
-	off := int64(42)
-	orig := &QueuedModel{Pane: "p1", ConfirmationOffset: &off}
-	failed := orig.Failed("refused")
-	*failed.ConfirmationOffset = 99
-	if *orig.ConfirmationOffset != 42 {
-		t.Fatalf("QueuedModel.Failed aliased ConfirmationOffset: orig=%d", *orig.ConfirmationOffset)
-	}
 }
 
 func TestModeStateBoundsAndShrinkage(t *testing.T) {

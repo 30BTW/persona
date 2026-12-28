@@ -18,8 +18,9 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
-	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -46,8 +47,8 @@ type stateFile struct {
 	// sessions) under mu (#31687). Built by the first lookup; storeLocked and dropLocked set it to nil (rebuild) when a
 	// write changes or removes a record's GuestRoomID, which only meeting rooms have.
 	guestRooms      map[string]string
-	pendingTaint    nodekit.PendingTaintBook
-	pendingBoundary nodekit.PendingBoundaryBook
+	pendingTaint    record.PendingTaintBook
+	pendingBoundary record.PendingBoundaryBook
 	persist         func(id string, v sessionState)
 	onDelete        func(id string)
 	// loading: the hub's copy has yet to come (Serve opens it before loadState runs, which closes it). Until then a
@@ -101,12 +102,12 @@ type sessionState struct {
 	Cwd               string `json:"cwd"`
 	// MCPPolicy is the third-party MCP exposure this Agent started with. Nil on a row written before the policy keeps
 	// the legacy inheritance behavior on resume; a non-nil policy is retained across restarts and launcher switches.
-	MCPPolicy      *agentMCPPolicy `json:"mcp_policy,omitempty"`
-	TaskID         string          `json:"task_id,omitempty"`
-	WorkspaceID    string          `json:"workspace_id,omitempty"`
-	WorkspaceHost  string          `json:"workspace_host,omitempty"`
-	WorkspaceLabel string          `json:"workspace_label,omitempty"`
-	IsMain         bool            `json:"is_main,omitempty"`
+	MCPPolicy      *recordwire.MCPPolicy `json:"mcp_policy,omitempty"`
+	TaskID         string                `json:"task_id,omitempty"`
+	WorkspaceID    string                `json:"workspace_id,omitempty"`
+	WorkspaceHost  string                `json:"workspace_host,omitempty"`
+	WorkspaceLabel string                `json:"workspace_label,omitempty"`
+	IsMain         bool                  `json:"is_main,omitempty"`
 	// IsLeader attests the conversation is a current direction lead (assistant.leaders) as the
 	// manager decides, symmetric with IsMain. It gates the manager's idle/turn-end compaction
 	// state on the node; a request that merely carries an idle_compaction policy cannot set it.
@@ -116,7 +117,7 @@ type sessionState struct {
 	StyleInstructions       string                        `json:"style_instructions,omitempty"`    // the tone card it runs with; never a guest's
 	SessionProfile          string                        `json:"session_profile,omitempty"`       // manager-attested session profile ("router")
 	SystemPrompt            string                        `json:"system_prompt,omitempty"`         // manager-attested router custom prompt; never a guest's
-	Opening                 *nodeassistant.OpeningRecord  `json:"opening_freeze,omitempty"`        // frozen per-conversation opening record; never a guest's or visitor's
+	Opening                 *record.OpeningRecord         `json:"opening_freeze,omitempty"`        // frozen per-conversation opening record; never a guest's or visitor's
 	RouterPreassignedID     string                        `json:"router_preassigned_id,omitempty"` // preassigned router session id when runtime chose a different final id
 	StartedAt               time.Time                     `json:"started_at"`
 	ExternalResume          bool                          `json:"external_resume,omitempty"`
@@ -220,8 +221,8 @@ type sessionState struct {
 	// PendingSwitch: a switch to another launcher waiting for the next message (launcher_switch.go), kept with the
 	// record so a node restart neither loses it nor carries it out without the message. Written by setPendingSwitch,
 	// which never makes a record; cleared by the start that carries it out (which writes a new record).
-	PendingSwitch *proto.PendingSwitch `json:"pending_switch,omitempty"`
-	PendingModel  *queuedModel         `json:"pending_model,omitempty"`
+	PendingSwitch *proto.PendingSwitch    `json:"pending_switch,omitempty"`
+	PendingModel  *recordwire.QueuedModel `json:"pending_model,omitempty"`
 	// ModelRecovery: the node's own bounded recovery has this protected conversation answering on another model, or
 	// its chain was exhausted (#7824). Node-owned state, not a user preference: it never changes the configured model
 	// and is cleared once the configured model runs again. Persisted so a node restart keeps the marker.
@@ -296,7 +297,7 @@ func (s *stateFile) merge(m map[string]sessionState) {
 				rev.cwd = strings.TrimSpace(v.Cwd)
 				changed = true
 			}
-			if sk := specificGuestKind(rev.kind, v.GuestKind); sk != "" && rev.kind != sk {
+			if sk := record.SpecificGuestKind(rev.kind, v.GuestKind); sk != "" && rev.kind != sk {
 				rev.kind = sk
 				changed = true
 			}
@@ -308,7 +309,7 @@ func (s *stateFile) merge(m map[string]sessionState) {
 					s.revokedGuestRooms = map[string]revokedGuest{}
 				}
 				prevRoom := s.revokedGuestRooms[rid]
-				effKind := cmp.Or(specificGuestKind(prevRoom.kind, rev.kind, v.GuestKind), guestMeeting)
+				effKind := cmp.Or(record.SpecificGuestKind(prevRoom.kind, rev.kind, v.GuestKind), guestMeeting)
 				s.revokedGuestRooms[rid] = revokedGuest{kind: effKind, cwd: cmp.Or(prevRoom.cwd, rev.cwd, strings.TrimSpace(v.Cwd))}
 			}
 			continue
@@ -319,7 +320,7 @@ func (s *stateFile) merge(m map[string]sessionState) {
 			}
 			if v.Guest != nil && len(v.Guest) == 0 {
 				revRoomID := cmp.Or(strings.TrimSpace(v.RevokedGuestRoomID), strings.TrimSpace(v.GuestRoomID))
-				effKind := specificGuestKind(v.GuestKind)
+				effKind := record.SpecificGuestKind(v.GuestKind)
 				v.Guest = []string{}
 				v.GuestKind = cmp.Or(effKind, "revoked")
 				v.GuestRoomID = ""
@@ -333,7 +334,7 @@ func (s *stateFile) merge(m map[string]sessionState) {
 						s.revokedGuestRooms = map[string]revokedGuest{}
 					}
 					prevRoom := s.revokedGuestRooms[revRoomID]
-					s.revokedGuestRooms[revRoomID] = revokedGuest{kind: cmp.Or(specificGuestKind(prevRoom.kind, effKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, strings.TrimSpace(v.Cwd))}
+					s.revokedGuestRooms[revRoomID] = revokedGuest{kind: cmp.Or(record.SpecificGuestKind(prevRoom.kind, effKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, strings.TrimSpace(v.Cwd))}
 				}
 			}
 			if tainted, bounded := s.pendingTaint.Reconcile(id, &v.ContentTaint, &v.contentTaintCleared), s.pendingBoundary.Reconcile(id, &v.BoundaryConstraints); tainted || bounded {
@@ -360,13 +361,13 @@ func (s *stateFile) merge(m map[string]sessionState) {
 			cur.TodoCreationID = cmp.Or(cur.TodoCreationID, v.TodoCreationID)
 			cur.DispatchReadonly = cur.DispatchReadonly || v.DispatchReadonly
 			cur.BoundaryConstraints = proto.MergeBoundaryConstraints(cur.BoundaryConstraints, v.BoundaryConstraints)
-			runtimeextras.MergeReadonlyBinding(&cur.EnforceReadonlyRuntime, &cur.EnforceReadonlyOSSandbox, v.EnforceReadonlyRuntime, v.EnforceReadonlyOSSandbox)
+			record.MergeReadonlyBinding(&cur.EnforceReadonlyRuntime, &cur.EnforceReadonlyOSSandbox, v.EnforceReadonlyRuntime, v.EnforceReadonlyOSSandbox)
 			if v.RuntimeAssistant && cur.Pane == "" {
 				cur.RuntimeAssistant = true
 			}
 			if v.Guest != nil && len(v.Guest) == 0 {
 				revRoomID := cmp.Or(strings.TrimSpace(cur.RevokedGuestRoomID), strings.TrimSpace(v.RevokedGuestRoomID), strings.TrimSpace(cur.GuestRoomID), strings.TrimSpace(v.GuestRoomID))
-				effKind := specificGuestKind(cur.GuestKind, v.GuestKind)
+				effKind := record.SpecificGuestKind(cur.GuestKind, v.GuestKind)
 				cur.Guest = []string{}
 				cur.GuestKind = cmp.Or(effKind, "revoked")
 				cur.GuestRoomID = ""
@@ -381,13 +382,13 @@ func (s *stateFile) merge(m map[string]sessionState) {
 						s.revokedGuestRooms = map[string]revokedGuest{}
 					}
 					prevRoom := s.revokedGuestRooms[revRoomID]
-					s.revokedGuestRooms[revRoomID] = revokedGuest{kind: cmp.Or(specificGuestKind(prevRoom.kind, effKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, effCwd)}
+					s.revokedGuestRooms[revRoomID] = revokedGuest{kind: cmp.Or(record.SpecificGuestKind(prevRoom.kind, effKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, effCwd)}
 				}
 			} else {
 				if cur.Guest == nil && v.Guest != nil {
 					cur.Guest = slices.Clone(v.Guest)
 				}
-				cur.GuestKind = cmp.Or(specificGuestKind(cur.GuestKind, v.GuestKind), cur.GuestKind, v.GuestKind)
+				cur.GuestKind = cmp.Or(record.SpecificGuestKind(cur.GuestKind, v.GuestKind), cur.GuestKind, v.GuestKind)
 				cur.GuestRoomID = cmp.Or(cur.GuestRoomID, v.GuestRoomID)
 				cur.RevokedGuestRoomID = cmp.Or(cur.RevokedGuestRoomID, v.RevokedGuestRoomID)
 			}
@@ -420,17 +421,17 @@ func (v *sessionState) keepLaunchMetadata(previous sessionState) {
 		v.StartedAt = previous.StartedAt
 	}
 	if v.MCPPolicy == nil {
-		v.MCPPolicy = cloneAgentMCPPolicy(previous.MCPPolicy)
+		v.MCPPolicy = recordwire.CloneMCPPolicy(previous.MCPPolicy)
 	}
 	if !v.contentTaintCleared {
 		v.ContentTaint = proto.MergeContentTaint(v.ContentTaint, previous.ContentTaint)
 	}
 	if v.Guest == nil && !v.Visitor {
-		v.Opening = nodeassistant.MergeOpening(previous.Opening, v.Opening)
+		v.Opening = record.MergeOpening(previous.Opening, v.Opening)
 	} else {
 		v.Opening = nil
 	}
-	nodekit.PreserveRouterState(&v.SessionProfile, &v.SystemPrompt, &v.RouterPreassignedID, &v.StartOpID, previous.SessionProfile, previous.SystemPrompt, previous.RouterPreassignedID, previous.StartOpID)
+	record.PreserveRouterState(&v.SessionProfile, &v.SystemPrompt, &v.RouterPreassignedID, &v.StartOpID, previous.SessionProfile, previous.SystemPrompt, previous.RouterPreassignedID, previous.StartOpID)
 }
 
 func (s *stateFile) mutateOrPend(id string, onMissing func(), onPresent func(*sessionState)) {
@@ -599,7 +600,7 @@ func (s *stateFile) setPendingSwitch(id string, ps *proto.PendingSwitch) bool {
 }
 
 // setQueuedModel writes the queue and clears a launcher pick in the same record update.
-func (s *stateFile) setQueuedModel(id string, model *queuedModel) bool {
+func (s *stateFile) setQueuedModel(id string, model *recordwire.QueuedModel) bool {
 	return s.update(id, func(v *sessionState) bool {
 		if v.PendingModel == model {
 			return false
@@ -686,8 +687,8 @@ func (s *stateFile) restoreLaunch(id string, prev sessionState, had bool, launch
 		v.Cwd, v.StartedAt, v.PlanThen, v.EngineRuntime = prev.Cwd, prev.StartedAt, prev.PlanThen, prev.EngineRuntime
 		v.DispatchReadonly = v.DispatchReadonly || prev.DispatchReadonly
 		v.BoundaryConstraints = proto.MergeBoundaryConstraints(v.BoundaryConstraints, prev.BoundaryConstraints)
-		runtimeextras.MergeReadonlyBinding(&v.EnforceReadonlyRuntime, &v.EnforceReadonlyOSSandbox, prev.EnforceReadonlyRuntime, prev.EnforceReadonlyOSSandbox)
-		v.MCPPolicy = cloneAgentMCPPolicy(prev.MCPPolicy)
+		record.MergeReadonlyBinding(&v.EnforceReadonlyRuntime, &v.EnforceReadonlyOSSandbox, prev.EnforceReadonlyRuntime, prev.EnforceReadonlyOSSandbox)
+		v.MCPPolicy = recordwire.CloneMCPPolicy(prev.MCPPolicy)
 	} else {
 		v.Launcher, v.Model, v.ModelFingerprint, v.ModelEffort = launcher, "", "", ""
 	}
@@ -714,10 +715,10 @@ func (s *stateFile) adoptSwitch(id string, v sessionState) {
 		cur.Launcher, cur.Model, cur.ModelFingerprint, cur.ModelEffort = v.Launcher, v.Model, v.ModelFingerprint, v.ModelEffort
 		cur.Cwd, cur.StartedAt, cur.PlanThen, cur.Pane, cur.PendingSwitch = v.Cwd, v.StartedAt, v.PlanThen, v.Pane, v.PendingSwitch
 		cur.DispatchReadonly, cur.BoundaryConstraints = cur.DispatchReadonly || v.DispatchReadonly, proto.MergeBoundaryConstraints(cur.BoundaryConstraints, v.BoundaryConstraints)
-		runtimeextras.MergeReadonlyBinding(&cur.EnforceReadonlyRuntime, &cur.EnforceReadonlyOSSandbox, v.EnforceReadonlyRuntime, v.EnforceReadonlyOSSandbox)
+		record.MergeReadonlyBinding(&cur.EnforceReadonlyRuntime, &cur.EnforceReadonlyOSSandbox, v.EnforceReadonlyRuntime, v.EnforceReadonlyOSSandbox)
 		cur.PendingModel = v.PendingModel
 		cur.EngineHistory, cur.PendingHandoff = v.EngineHistory, v.PendingHandoff // a switch to another engine (engine_switch.go)
-		cur.MCPPolicy = cloneAgentMCPPolicy(v.MCPPolicy)
+		cur.MCPPolicy = recordwire.CloneMCPPolicy(v.MCPPolicy)
 		cur.EngineRuntime = v.EngineRuntime
 		cur.RemoteAgent, cur.Visitor = cur.RemoteAgent || v.RemoteAgent, cur.Visitor || v.Visitor
 		if len(v.SegmentInputs) > 0 {
@@ -1154,11 +1155,11 @@ func (s *stateFile) hasGuestRoomID(roomID string) (sessionState, bool) {
 
 // keepRestrictions holds v to what old, the record it replaces, already restricts; only dropping the record ends that.
 func (v *sessionState) keepRestrictions(old sessionState) {
-	runtimeextras.PreserveReadonlyBinding(&v.DispatchReadonly, &v.EnforceReadonlyRuntime, &v.EnforceReadonlyOSSandbox, old.DispatchReadonly, old.EnforceReadonlyRuntime, old.EnforceReadonlyOSSandbox)
+	record.PreserveReadonlyBinding(&v.DispatchReadonly, &v.EnforceReadonlyRuntime, &v.EnforceReadonlyOSSandbox, old.DispatchReadonly, old.EnforceReadonlyRuntime, old.EnforceReadonlyOSSandbox)
 	if !v.BoundaryConstraints.Equal(old.BoundaryConstraints) {
 		v.BoundaryConstraints = proto.MergeBoundaryConstraints(v.BoundaryConstraints, old.BoundaryConstraints)
 	}
-	v.RemoteAgent, v.Visitor, v.GuestKind = v.RemoteAgent || old.RemoteAgent, v.Visitor || old.Visitor, cmp.Or(specificGuestKind(v.GuestKind, old.GuestKind), v.GuestKind, old.GuestKind)
+	v.RemoteAgent, v.Visitor, v.GuestKind = v.RemoteAgent || old.RemoteAgent, v.Visitor || old.Visitor, cmp.Or(record.SpecificGuestKind(v.GuestKind, old.GuestKind), v.GuestKind, old.GuestKind)
 	if old.Guest != nil && (v.Guest == nil || len(old.Guest) == 0) { // attestSessionGuest may give a live guest other tools
 		v.Guest = slices.Clone(old.Guest)
 	}
@@ -1416,7 +1417,7 @@ func (v *sessionState) mergeExisting(old sessionState) {
 	if old.Guest != nil {
 		v.Guest = slices.Clone(old.Guest) // a put does not alter the list either; attestSessionGuest may
 	}
-	v.GuestKind = cmp.Or(specificGuestKind(old.GuestKind, v.GuestKind), v.GuestKind)
+	v.GuestKind = cmp.Or(record.SpecificGuestKind(old.GuestKind, v.GuestKind), v.GuestKind)
 	if old.GuestWebRead != nil {
 		wr := *old.GuestWebRead
 		v.GuestWebRead = &wr
@@ -1488,7 +1489,7 @@ func (s *stateFile) revokeGuestWithCwd(id, kind, cwd string) {
 	roomID := cmp.Or(strings.TrimSpace(old.GuestRoomID), strings.TrimSpace(s.provisionalGuestRooms[id]))
 	old = s.dropLocked(id)
 	delete(s.provisionalGuestRooms, id)
-	effectiveKind := specificGuestKind(kind, old.GuestKind, prevRev.kind)
+	effectiveKind := record.SpecificGuestKind(kind, old.GuestKind, prevRev.kind)
 	tombstoneKind := cmp.Or(effectiveKind, "revoked")
 	effectiveCwd := cmp.Or(strings.TrimSpace(cwd), strings.TrimSpace(old.Cwd), strings.TrimSpace(prevRev.cwd))
 	if s.revokedGuests == nil {
@@ -1500,7 +1501,7 @@ func (s *stateFile) revokeGuestWithCwd(id, kind, cwd string) {
 			s.revokedGuestRooms = map[string]revokedGuest{}
 		}
 		prevRoom := s.revokedGuestRooms[roomID]
-		s.revokedGuestRooms[roomID] = revokedGuest{kind: cmp.Or(specificGuestKind(prevRoom.kind, effectiveKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, effectiveCwd)}
+		s.revokedGuestRooms[roomID] = revokedGuest{kind: cmp.Or(record.SpecificGuestKind(prevRoom.kind, effectiveKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, effectiveCwd)}
 	}
 	persist := s.persist
 	s.mu.Unlock()
@@ -1531,7 +1532,7 @@ func (s *stateFile) delete(id string) {
 	old = s.dropLocked(id)
 	delete(s.provisionalGuestRooms, id)
 	wasGuest := (had && (old.Guest != nil || old.GuestKind != "" || old.GuestRoomID != "")) || roomID != ""
-	effKind := specificGuestKind(old.GuestKind, prevRev.kind)
+	effKind := record.SpecificGuestKind(old.GuestKind, prevRev.kind)
 	tombstoneKind := cmp.Or(effKind, "revoked")
 	effectiveCwd := cmp.Or(strings.TrimSpace(old.Cwd), strings.TrimSpace(prevRev.cwd))
 	if wasGuest {
@@ -1544,7 +1545,7 @@ func (s *stateFile) delete(id string) {
 				s.revokedGuestRooms = map[string]revokedGuest{}
 			}
 			prevRoom := s.revokedGuestRooms[roomID]
-			s.revokedGuestRooms[roomID] = revokedGuest{kind: cmp.Or(specificGuestKind(prevRoom.kind, effKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, effectiveCwd)}
+			s.revokedGuestRooms[roomID] = revokedGuest{kind: cmp.Or(record.SpecificGuestKind(prevRoom.kind, effKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, effectiveCwd)}
 		}
 	}
 	persist, onDelete := s.persist, s.onDelete
@@ -1557,8 +1558,4 @@ func (s *stateFile) delete(id string) {
 	} else if !wasGuest && onDelete != nil {
 		onDelete(id)
 	}
-}
-
-func specificGuestKind(kinds ...string) string {
-	return runtimeextras.SpecificGuestKind(kinds...)
 }

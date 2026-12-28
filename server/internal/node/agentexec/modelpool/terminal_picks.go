@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -101,12 +101,12 @@ type terminalEffortDriver interface {
 }
 
 type terminalQueue interface {
-	QueuedModel(string) *modelswitch.QueuedModel
-	PutQueuedModel(string, *modelswitch.QueuedModel)
+	QueuedModel(string) *recordwire.QueuedModel
+	PutQueuedModel(string, *recordwire.QueuedModel)
 	StartRetry(id string, at time.Time, status string)
 	ClearRetry(string)
-	Backoff(string, *modelswitch.QueuedModel)
-	ApplyModel(context.Context, string, string, string, *modelswitch.QueuedModel) (bool, string, error)
+	Backoff(string, *recordwire.QueuedModel)
+	ApplyModel(context.Context, string, string, string, *recordwire.QueuedModel) (bool, string, error)
 }
 
 // TerminalEdits coordinates the session's three interdependent choices.

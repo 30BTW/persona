@@ -35,6 +35,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/node/subagentlife"
 	"github.com/nwverse/persona/server/internal/node/turnresume"
@@ -1399,7 +1400,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if !isolated && execution.IsMain && execution.Origin != originInbox && execution.External == nil && !n.preparedPrompt(prepCwd).direct {
 			sup = nodekit.GuidedMainPolicy(prepCwd, n.preparedPrompt(prepCwd).guidedReference, execution.SupervisionRole, sup)
 		}
-		eff, next, frozen := nodeassistant.ResolveExecutionOpening(resume, st.Opening, isolated, nodeassistant.NewOpeningInputs(
+		eff, next, frozen := nodeassistant.ResolveExecutionOpening(resume, st.Opening, isolated, record.NewOpeningInputs(
 			fixed, sup, execution.SupervisionRole, execution.StyleInstructions, execution.SystemPrompt,
 		))
 		execution.FixedInstructions, execution.SupervisionInstructions, execution.SupervisionRole, execution.StyleInstructions, execution.SystemPrompt = eff.Parts()
@@ -3014,7 +3015,7 @@ func (n *Node) persistAssistantSendMetadata(id, launcher, cwd string, execution 
 		modelChanged := !fromRecovery && (st.Model != execution.Model || st.ModelFingerprint != execution.Fingerprint ||
 			st.ModelEffort != execution.Effort || st.ModelFromRecovery && !execution.PersistedModel)
 		awaitingInput := !resume && !hasInput && !st.AwaitingFirstMessage
-		mergedOpening := nodeassistant.PersistOpening(st.Opening, opening, st.Guest != nil || execution.Visitor || st.Visitor)
+		mergedOpening := record.PersistOpening(st.Opening, opening, st.Guest != nil || execution.Visitor || st.Visitor)
 		if !launcherChanged && !modelChanged && !awaitingInput && st.Cwd == cwd && st.Opening.Equal(mergedOpening) &&
 			st.Origin == execution.Origin && st.OriginKnown == execution.OriginKnown && (st.Visitor || !execution.Visitor) && st.ModelSource == execution.Source &&
 			st.IsMain == execution.IsMain && st.IsLeader == execution.IsLeader && st.MainCompactWindow == execution.MainCompactWindow &&

@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"pgregory.net/rapid"
@@ -373,7 +374,7 @@ func loosened(old, v sessionState) (fields []string) {
 		"RemoteAgent":              old.RemoteAgent && !v.RemoteAgent,
 		"Visitor":                  old.Visitor && !v.Visitor,
 		"Guest":                    old.Guest != nil && (v.Guest == nil || len(old.Guest) == 0 && len(v.Guest) > 0),
-		"GuestKind":                old.GuestKind != "" && v.GuestKind == "" || specificGuestKind(old.GuestKind) != "" && specificGuestKind(v.GuestKind) == "",
+		"GuestKind":                old.GuestKind != "" && v.GuestKind == "" || record.SpecificGuestKind(old.GuestKind) != "" && record.SpecificGuestKind(v.GuestKind) == "",
 	} {
 		if loose {
 			fields = append(fields, field)
@@ -395,9 +396,9 @@ func combinedRestrictions(op string, cur, v sessionState) sessionState {
 	if op == "adopt" || op == "restore" {
 		return cur // the switch's own guest marks are not taken
 	}
-	cur.GuestKind = cmp.Or(specificGuestKind(cur.GuestKind, v.GuestKind), cur.GuestKind, v.GuestKind)
+	cur.GuestKind = cmp.Or(record.SpecificGuestKind(cur.GuestKind, v.GuestKind), cur.GuestKind, v.GuestKind)
 	if op == "load" && v.Guest != nil && len(v.Guest) == 0 {
-		cur.Guest, cur.GuestKind = v.Guest, cmp.Or(specificGuestKind(cur.GuestKind), "revoked")
+		cur.Guest, cur.GuestKind = v.Guest, cmp.Or(record.SpecificGuestKind(cur.GuestKind), "revoked")
 	} else if cur.Guest == nil {
 		cur.Guest = v.Guest
 	}
