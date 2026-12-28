@@ -862,7 +862,7 @@ and explicitly claimed by the owner (X5-A).
   and Health capabilities are not announced, Health tools are absent, and no Health reminders run
   (`server/internal/assistant/health_module_test.go`). The phone's own health and workout tools are not part of the
   extension: they follow the owner's Health switch alone, which the manager reports to the hub as the `phone_health`
-  capability, claimed or not (`server/internal/hub/taskcaps/phone_health.go`). Existing data stays untouched in PostgreSQL and remains
+  capability, claimed or not (`server/internal/hub/taskcaps/phone_tool_policy.go`). Existing data stays untouched in PostgreSQL and remains
   permanently readable and exportable through the host-owned history routes below; owners can install
   `extensions/health/` and run the X5-A explicit claim migration at any time.
 - **Claiming turns Health on**: a committed claim switches the `health` module on and reports `module.health` and the
