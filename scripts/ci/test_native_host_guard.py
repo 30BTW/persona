@@ -973,6 +973,455 @@ public struct AppleShellPlacements {
         self.assertEqual(guard.compare({hosts_path: old_hosts}, {hosts_path: new_hosts}), [])
         self.blocked(hosts_path, new_hosts, 'public struct AppleShellPlacements {}', 'shows')
 
+    def test_complementary_page_guards_consolidate_to_one_control(self):
+        path = ETS + 'components/SessionTools.ets'
+        btn = "Button({ type: ButtonType.Circle }) { Text('More') }.id('session.files.more')"
+        fields = (
+            'isCompactPane: boolean = false; visible: boolean = true; hidden: boolean = false; '
+            'compact: boolean = false; a: boolean = false; b: boolean = false; '
+            'mode: string = ""; count: number = 0; env: Env | undefined = undefined; '
+        )
+
+        # Positive: pure declared depth-1 `this.<prop>` (cond) + (!cond) consolidated (net 2 -> 1).
+        for pos, neg in (
+            ('this.isCompactPane', '!this.isCompactPane'),
+            ('this.isCompactPane', '!(this.isCompactPane)'),
+            (' ( this.isCompactPane ) ', ' ! ( this.isCompactPane ) '),
+            ('this.a && this.b', '!(this.a && this.b)'),
+            ('this.mode === "a"', '!(this.mode === "a")'),
+            ('this.count >= 2', '!(this.count >= 2)'),
+        ):
+            with self.subTest(pos=pos, neg=neg):
+                before = f'struct S {{ {fields} @Builder bar() {{ if ({pos}) {{ {btn} }} if ({neg}) {{ {btn} }} }} }}'
+                after = f'struct S {{ {fields} @Builder private moreBtn() {{ {btn} }}\n@Builder bar() {{ this.moreBtn() }} }}'
+                self.assertEqual(guard.compare({path: before}, {path: after}), [])
+
+        # Positive: single-evaluation `if (cond) { ... } else { ... }` supports pure chained guards too.
+        self.assertEqual(
+            guard.compare(
+                {path: f'struct S {{ {fields} @Builder bar() {{ if (this.env?.isCompact) {{ {btn} }} else {{ {btn} }} }} }}'},
+                {path: f'struct S {{ {fields} @Builder bar() {{ {btn} }} }}'},
+            ),
+            [],
+        )
+
+        # Positive: self-contained SessionTools.ets fixture (decoupled from live SessionTools.ets)
+        # with @Computed pure getter isCompactPane, built-in Column.onAreaChange mutation of paneWidth,
+        # brace-less `else Blank().layoutWeight(1)`, deferred UI modifiers, and complementary buttons.
+        fixture_before = '''
+@ComponentV2
+export struct SessionTools {
+  @Param compactHeader: boolean = false;
+  @Local private paneWidth: number = 0;
+  @Computed get isCompactPane(): boolean { return this.compactHeader || (this.paneWidth > 0 && this.paneWidth < 400); }
+  private cardRim(): ResourceColor { return Colors.rim; }
+  @Builder fileMenu() { Menu() {} }
+  @Builder horizontalMenuGlyph() { SymbolGlyph(Symbols.more) }
+  @Builder folderNavButtons() { Text('nav') }
+  @Builder folderBar() {
+    Column({space:5}) {
+      if (this.isCompactPane) {
+        Row({space:6}) {
+          this.folderNavButtons()
+          Button({type:ButtonType.Circle}) { this.horizontalMenuGlyph() }
+            .width(36).height(36).border({width:0.5,color:this.cardRim()})
+            .bindMenu(this.fileMenu).accessibilityText(tr('more')).id('session.files.more')
+        }
+      } else {
+        Row({space:8}) { Text('wide') }
+      }
+      Row({space:8}) {
+        if (!this.editingPath) Row() {
+          TextInput({text:this.pathDraft}).onChange((v: string) => this.pathDraft = v)
+        }
+        else Blank().layoutWeight(1)
+        if (!this.isCompactPane) {
+          Button({type:ButtonType.Circle}) { this.horizontalMenuGlyph() }
+            .width(44).height(44).bindMenu(this.fileMenu).accessibilityText(tr('more')).id('session.files.more')
+        }
+      }
+      SecondaryPinned({ run: (item: SecondaryAction) => this.runFileToolbarAction(item) })
+    }
+  }
+  build() {
+    Column() { this.folderBar() }
+      .width('100%')
+      .onAreaChange((_old: Area, area: Area) => {
+        const width = Number(area.width);
+        if (width > 0) { this.paneWidth = width; }
+      })
+  }
+}
+'''
+        fixture_after = '''
+@ComponentV2
+export struct SessionTools {
+  @Param compactHeader: boolean = false;
+  @Local private paneWidth: number = 0;
+  @Computed get isCompactPane(): boolean { return this.compactHeader || (this.paneWidth > 0 && this.paneWidth < 400); }
+  private cardRim(): ResourceColor { return Colors.rim; }
+  @Builder fileMenu() { Menu() {} }
+  @Builder horizontalMenuGlyph() { SymbolGlyph(Symbols.more) }
+  @Builder folderNavButtons() { Text('nav') }
+  @Builder private fileMoreButton(size: number) {
+    Button({type:ButtonType.Circle}) { this.horizontalMenuGlyph() }
+      .width(size).height(size).border({width:0.5,color:this.cardRim()})
+      .bindMenu(this.fileMenu).accessibilityText(tr('more')).id('session.files.more')
+  }
+  @Builder folderBar() {
+    Column({space:5}) {
+      if (this.isCompactPane) {
+        Row({space:6}) {
+          this.folderNavButtons()
+          this.fileMoreButton(36)
+        }
+      } else {
+        Row({space:8}) { Text('wide') }
+      }
+      Row({space:8}) {
+        if (!this.editingPath) Row() {
+          TextInput({text:this.pathDraft}).onChange((v: string) => this.pathDraft = v)
+        }
+        else Blank().layoutWeight(1)
+        if (!this.isCompactPane) { this.fileMoreButton(44) }
+      }
+      SecondaryPinned({ run: (item: SecondaryAction) => this.runFileToolbarAction(item) })
+    }
+  }
+  build() {
+    Column() { this.folderBar() }
+      .width('100%')
+      .onAreaChange((_old: Area, area: Area) => {
+        const width = Number(area.width);
+        if (width > 0) { this.paneWidth = width; }
+      })
+  }
+}
+'''
+        self.assertEqual(guard.compare({path: fixture_before}, {path: fixture_after}), [])
+
+        # Positive: nested outer guard preserved while inner complementary pair consolidates (2 -> 1).
+        nested_before = f'struct S {{ {fields} @Builder bar() {{ if (this.visible) {{ if (this.compact) {{ {btn} }} if (!this.compact) {{ {btn} }} }} }} }}'
+        nested_after = f'struct S {{ {fields} @Builder bar() {{ if (this.visible) {{ {btn} }} }} }}'
+        self.assertEqual(guard.compare({path: nested_before}, {path: nested_after}), [])
+
+        # Positive: complementary consolidation preserved INSIDE an else block (guard chain matches!).
+        else_before = f'struct S {{ {fields} @Builder bar() {{ if (this.hidden) {{}} else {{ if (this.compact) {{ {btn} }} if (!this.compact) {{ {btn} }} }} }} }}'
+        else_after = f'struct S {{ {fields} @Builder bar() {{ if (this.hidden) {{}} else {{ {btn} }} }} }}'
+        self.assertEqual(guard.compare({path: else_before}, {path: else_after}), [])
+
+        # Positive: pure if / else pair consolidated into one unconditional control (2 -> 1).
+        if_else_before = f'struct S {{ {fields} @Builder bar() {{ if (this.compact) {{ {btn} }} else {{ {btn} }} }} }}'
+        self.assertEqual(guard.compare({path: if_else_before}, {path: f'struct S {{ {fields} @Builder bar() {{ {btn} }} }}'}), [])
+
+        # Positive: two independent complementary pairs offset two unconditional controls (4 -> 2).
+        two_pairs = (
+            f'struct S {{ {fields} @Builder bar() {{ if (this.a) {{ {btn} }} if (!this.a) {{ {btn} }} '
+            f'if (this.b) {{ {btn} }} if (!this.b) {{ {btn} }} }} }}'
+        )
+        two_after = f'struct S {{ {fields} @Builder bar() {{ {btn}\n{btn} }} }}'
+        self.assertEqual(guard.compare({path: two_pairs}, {path: two_after}), [])
+
+    def test_complementary_page_guards_fail_closed_on_unsound_consolidations(self):
+        path = ETS + 'components/SessionTools.ets'
+        btn = "Button({ type: ButtonType.Circle }) { Text('More') }.id('session.files.more')"
+        other_btn = "Button({ type: ButtonType.Circle }) { Text('More') }.id('session.files.other')"
+        fields = (
+            'isCompactPane: boolean = false; visible: boolean = true; hidden: boolean = false; '
+            'ready: boolean = true; compact: boolean = false; condA: boolean = false; condB: boolean = false; '
+            'a: boolean = false; b: boolean = false; flag: boolean = false; count: number = 0; '
+            'n: number = 0; x: number = 0; env: Env = new Env(); items: number[] = []; '
+        )
+        uncond_one = f'struct S {{ {fields} @Builder bar() {{ {btn} }} }}'
+        uncond_two = f'struct S {{ {fields} @Builder bar() {{ {btn}\n{btn} }} }}'
+
+        # Negative 1: genuinely new unconditional button (empty base or single-sided guard).
+        self.blocked(path, f'struct S {{ {fields} @Builder bar() {{}} }}', uncond_one, '1 new Button session.files.more')
+        self.blocked(path, f'struct S {{ {fields} @Builder bar() {{ if (this.isCompactPane) {{ {btn} }} }} }}',
+                     uncond_one, '1 new Button session.files.more')
+
+        # Negative 2: mismatched conditions (condA) + (!condB).
+        self.blocked(path,
+                     f'struct S {{ {fields} @Builder bar() {{ if (this.condA) {{ {btn} }} if (!this.condB) {{ {btn} }} }} }}',
+                     uncond_one, '1 new Button session.files.more')
+
+        # Negative 3: (cond) + (!cond) replaced by TWO unconditional buttons (1 left unoffset).
+        pair_before = f'struct S {{ {fields} @Builder bar() {{ if (this.isCompactPane) {{ {btn} }} if (!this.isCompactPane) {{ {btn} }} }} }}'
+        self.blocked(path, pair_before, uncond_two, '1 new Button session.files.more')
+
+        # Negative 4: operator-precedence traps where `!` does not negate the whole guard.
+        for bad_pos, bad_neg in (
+            ('this.a && this.b', '!this.a && this.b'),
+            ('this.a && this.b', '!(this.a) && this.b'),
+            ('this.a || this.b', '!this.a || this.b'),
+            ('this.a === this.b', '!this.a === this.b'),
+        ):
+            with self.subTest(bad_pos=bad_pos, bad_neg=bad_neg):
+                self.blocked(path,
+                             f'struct S {{ {fields} @Builder bar() {{ if ({bad_pos}) {{ {btn} }} if ({bad_neg}) {{ {btn} }} }} }}',
+                             uncond_one, '1 new Button session.files.more')
+
+        # Negative 5: dropping an outer if or else guard while consolidating inner complementary guards.
+        nested_before = f'struct S {{ {fields} @Builder bar() {{ if (this.visible) {{ if (this.compact) {{ {btn} }} if (!this.compact) {{ {btn} }} }} }} }}'
+        self.blocked(path, nested_before, uncond_one, '1 new Button session.files.more')
+        else_before = f'struct S {{ {fields} @Builder bar() {{ if (this.hidden) {{}} else {{ if (this.compact) {{ {btn} }} if (!this.compact) {{ {btn} }} }} }} }}'
+        self.blocked(path, else_before, uncond_one, '1 new Button session.files.more')
+        else_if_before = (
+            f'struct S {{ {fields} @Builder bar() {{ if (this.hidden) {{}} else if (this.ready) '
+            f'{{ if (this.compact) {{ {btn} }} if (!this.compact) {{ {btn} }} }} }} }}'
+        )
+        self.blocked(path, else_if_before, uncond_one, '1 new Button session.files.more')
+        self.blocked(path, else_if_before, f'struct S {{ {fields} @Builder bar() {{ if (this.ready) {{ {btn} }} }} }}',
+                     '1 new Button session.files.more')
+
+        # Negative 6: same polarity (both positive or both negated).
+        self.blocked(path, f'struct S {{ {fields} @Builder bar() {{ if (this.compact) {{ {btn} }} if (this.compact) {{ {btn} }} }} }}',
+                     uncond_one, '1 new Button session.files.more')
+        self.blocked(path, f'struct S {{ {fields} @Builder bar() {{ if (!this.compact) {{ {btn} }} if (!this.compact) {{ {btn} }} }} }}',
+                     uncond_one, '1 new Button session.files.more')
+
+        # Negative 7: different control identity across the two branches.
+        self.blocked(path,
+                     f'struct S {{ {fields} @Builder bar() {{ if (this.compact) {{ {btn} }} if (!this.compact) {{ {other_btn} }} }} }}',
+                     uncond_one, '1 new Button session.files.more')
+
+        # Negative 8: keeping one branch while also adding an unconditional control.
+        self.blocked(path, pair_before,
+                     f'struct S {{ {fields} @Builder bar() {{ if (this.isCompactPane) {{ {btn} }} {btn} }} }}',
+                     '1 new Button session.files.more')
+
+        # Negative 9: token-smashing keyword ops, compound/shift assignments,
+        # stateful function calls, template/interpolated strings, and parenthesized comma expressions.
+        for bad_pos, bad_neg in (
+            ('typeof x === "string"', '!(typeofx === "string")'),
+            ('typeof x === "string"', '!(typeof x === "string")'),
+            ('this.x as boolean', '!this.x as boolean'),
+            ('this.x as boolean', '!(this.x as boolean)'),
+            ('this.a in this.b', '!this.a in this.b'),
+            ('this.a in this.b', '!(this.a in this.b)'),
+            ('this.a instanceof Foo', '!this.a instanceof Foo'),
+            ('this.a instanceof Foo', '!(this.a instanceof Foo)'),
+            ('x is Foo', '!x is Foo'),
+            ('delete this.x', '!(delete this.x)'),
+            ('(this.n >>= 1) === 1', '!((this.n >>= 1) === 1)'),
+            ('this.x += 1', '!(this.x += 1)'),
+            ('this.x = 1', '!(this.x = 1)'),
+            ('this.n++', '!(this.n++)'),
+            ('this.next()', '!this.next()'),
+            ('this.next()', '!(this.next())'),
+            ('this.canShow(row)', '!this.canShow(row)'),
+            ('`${this.n++}`', '!(`${this.n++}`)'),
+            ('"${this.n++}"', '!("${this.n++}")'),
+            (r'"\(this.n)"', r'!("\\(this.n)")'),
+            ('"$x"', '!("$x")'),
+            ('(this.a, this.b)', '!((this.a, this.b))'),
+            ('((this.a, this.b))', '!(((this.a, this.b)))'),
+        ):
+            with self.subTest(bad_pos=bad_pos, bad_neg=bad_neg):
+                self.blocked(path,
+                             f'struct S {{ {fields} @Builder bar() {{ if ({bad_pos}) {{ {btn} }} if ({bad_neg}) {{ {btn} }} }} }}',
+                             uncond_one, '1 new Button session.files.more')
+
+        # Negative 10 (Astra r2/r3/r4 #1): brace-less outer `if`/`else` with ternary, `return`, or nested `if`.
+        for braceless in (
+            f'if (this.hidden) return; else {{ if (this.compact) {{ {btn} }} if (!this.compact) {{ {btn} }} }}',
+            f'if (this.hidden) if (this.compact) {{ {btn} }} else {{ {btn} }}',
+            f'if (this.hidden) {{}} else fallback ? Row() {{}} : Column() {{ if (this.a) {{ {btn} }} else {{ {btn} }} }}',
+            f'if (this.hidden) fallback ? Row() {{}} : Column() {{ if (this.a) {{ {btn} }} else {{ {btn} }} }}',
+            f'if (this.hidden) {{}} else return Column() {{ if (this.a) {{ {btn} }} else {{ {btn} }} }}',
+        ):
+            with self.subTest(braceless=braceless):
+                self.blocked(path, f'struct S {{ {fields} @Builder bar() {{ {braceless} }} }}',
+                             uncond_one, '1 new Button session.files.more')
+
+        # Negative 11 (Astra r4 #2 & Helium r4 P2): callbacks in `forEach`, IIFE, eager `.onClick`,
+        # non-ArkUI `evil.onClick`, and shadowed `Column` MUST NOT bypass mutation / call checks.
+        for callback_attack in (
+            f'private enable(): void {{ this.flag = true; }} @Builder bar() {{ if (this.flag) {{ {btn} }} this.items.forEach(() => {{ this.enable(); }}); if (!this.flag) {{ {btn} }} }}',
+            f'@Builder bar() {{ if (this.flag) {{ {btn} }} this.items.forEach(() => {{ this.flag = true; }}); if (!this.flag) {{ {btn} }} }}',
+            f'private enable(): void {{ this.flag = true; }} @Builder bar() {{ if (this.flag) {{ {btn} }} (() => {{ this.enable(); }})(); if (!this.flag) {{ {btn} }} }}',
+            f'private enable(): void {{ this.flag = true; }} @Builder bar() {{ if (this.flag) {{ {btn} }} Button("x").onClick(this.enable()); if (!this.flag) {{ {btn} }} }}',
+            f'@Builder bar() {{ if (this.flag) {{ {btn} }} evil.onClick(() => {{ this.flag = true; }}); if (!this.flag) {{ {btn} }} }}',
+            f'@Builder bar() {{ const {{ Column }} = evil; if (this.flag) {{ {btn} }} Column().onClick(() => {{ this.flag = true; }}); if (!this.flag) {{ {btn} }} }}',
+            f'private fns: Array<() => void> = [() => {{ this.flag = true; }}]; @Builder bar() {{ if (this.flag) {{ {btn} }} this.fns[0](); if (!this.flag) {{ {btn} }} }}',
+            f'aboutToAppear() {{ register(() => {{ this.flag = true; }}); }} @Builder bar() {{ if (this.flag) {{ {btn} }} invoke(); if (!this.flag) {{ {btn} }} }}',
+        ):
+            with self.subTest(callback_attack=callback_attack[:60]):
+                self.blocked(path, f'struct S {{ {fields} {callback_attack} }}',
+                             uncond_one, '1 new Button session.files.more')
+
+        # Negative 12 (Astra r4 #3): enclosing class/struct scoping, `extends` rejection,
+        # unrelated class method isolation, standalone `@Builder`, and undeclared fields.
+        unrelated_class_extends = (
+            f'class Other {{ enable(): void {{}} }}\n'
+            f'class Host extends Base {{ flag: boolean = false; '
+            f'@Builder bar() {{ if (this.flag) {{ {btn} }} this.enable(); if (!this.flag) {{ {btn} }} }} }}'
+        )
+        self.blocked(path, unrelated_class_extends,
+                     f'class Other {{ enable(): void {{}} }}\nclass Host extends Base {{ flag: boolean = false; @Builder bar() {{ {btn} }} }}',
+                     '1 new Button session.files.more')
+        unrelated_class_missing = (
+            f'class Other {{ enable(): void {{}} }}\n'
+            f'class Host {{ flag: boolean = false; '
+            f'@Builder bar() {{ if (this.flag) {{ {btn} }} this.enable(); if (!this.flag) {{ {btn} }} }} }}'
+        )
+        self.blocked(path, unrelated_class_missing,
+                     f'class Other {{ enable(): void {{}} }}\nclass Host {{ flag: boolean = false; @Builder bar() {{ {btn} }} }}',
+                     '1 new Button session.files.more')
+        self.blocked(path, f'@Builder bar() {{ if (this.flag) {{ {btn} }} if (!this.flag) {{ {btn} }} }}',
+                     f'@Builder bar() {{ {btn} }}', '1 new Button session.files.more')
+        self.blocked(path, f'struct S {{ @Builder bar() {{ if (this.undeclared) {{ {btn} }} if (!this.undeclared) {{ {btn} }} }} }}',
+                     f'struct S {{ @Builder bar() {{ {btn} }} }}', '1 new Button session.files.more')
+        cross_builder = (
+            f'struct S {{ {fields} @Builder a() {{ if (this.compact) {{ {btn} }} }} '
+            f'@Builder b() {{ if (!this.compact) {{ {btn} }} }} }}'
+        )
+        self.blocked(path, cross_builder, f'struct S {{ {fields} @Builder a() {{ {btn} }} }}',
+                     '1 new Button session.files.more')
+
+        # Negative 13 (Astra r2/r3/r4 #4/#5): escaped `this`, direct/indirect mutations,
+        # static/nested mutable state, `@Link`, `$$this`, `delete`, `(this.count)++`, getters, early returns.
+        for unsound_struct in (
+            f'struct S {{ {fields} private enable(): void {{ this.flag = true; }} @Builder bar() {{ if (this.flag) {{ {btn} }} this.enable(); if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (this.flag) {{ {btn} }} this.unknownMethod(); if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (this.flag) {{ {btn} }} mutateHost(this); if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (this.flag) {{ {btn} }} mutateHost({{ host: this }}); if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ const self = this; if (this.flag) {{ {btn} }} self.flag = true; if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (this.flag) {{ {btn} }} this["flag"] = true; if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (this.flag) {{ {btn} }} Button("x").bindSheet($$this.flag, this.bar()); if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ @Link flag: boolean = false; @Builder bar() {{ if (this.flag) {{ {btn} }} if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (this.flag) {{ {btn} }} delete this.flag; if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (this.count > 0) {{ {btn} }} (this.count)++; if (!(this.count > 0)) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (this.env.compact) {{ {btn} }} Helper.mutate(this.env); if (!this.env.compact) {{ {btn} }} }} }}',
+            f'struct S {{ static flag: boolean = false; static enable(): void {{ S.flag = true; }} @Builder bar() {{ if (S.flag) {{ {btn} }} S.enable(); if (!S.flag) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ flag = false; if (flag) {{ {btn} }} flag = true; if (!flag) {{ {btn} }} }} }}',
+            f'struct S {{ n: number = 0; get flag(): boolean {{ this.n++; return this.n === 1; }} @Builder bar() {{ if (this.flag) {{ {btn} }} if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ @Computed get flag(): boolean {{ return this.next(); }} @Builder bar() {{ if (this.flag) {{ {btn} }} if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ get sneaky(): boolean {{ throw new Error(); }} @Computed get outer(): boolean {{ return this.sneaky; }} @Builder bar() {{ if (this.outer) {{ {btn} }} else {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (!this.visible) return; if (this.a) {{ {btn} }} if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (this.a) {{ return; {btn} }} else {{ {btn} }} }} }}',
+        ):
+            with self.subTest(unsound_struct=unsound_struct[:80]):
+                self.blocked(path, unsound_struct, uncond_one, '1 new Button session.files.more')
+
+        # Negative 14 (Helium r2 P2 & Astra r3 #2/#3): nested callback/loop/switch/try scopes
+        # and moving complementary branches across loops all fail closed.
+        foreach_split = (
+            f'struct S {{ {fields} @Builder bar() {{ if (this.a) {{ {btn} }} '
+            f'ForEach(this.items, () => {{ if (!this.a) {{ {btn} }} }}) }} }}'
+        )
+        self.blocked(path, foreach_split, uncond_one, '1 new Button session.files.more')
+        two_loops = (
+            f'struct S {{ {fields} @Builder bar() {{ ForEach(this.items, () => {{ if (this.a) {{ {btn} }} }}) '
+            f'ForEach(this.items, () => {{ if (!this.a) {{ {btn} }} }}) }} }}'
+        )
+        self.blocked(path, two_loops, f'struct S {{ {fields} @Builder bar() {{ ForEach(this.items, () => {{ {btn} }}) }} }}',
+                     '1 new Button session.files.more')
+        switch_split = (
+            f'struct S {{ {fields} @Builder bar() {{ switch (this.count) {{ '
+            f'case 1: if (this.a) {{ {btn} }} break; case 2: if (!this.a) {{ {btn} }} break; }} }} }}'
+        )
+        self.blocked(path, switch_split, uncond_one, '1 new Button session.files.more')
+        for_loop_move = (
+            f'struct S {{ {fields} @Builder bar() {{ for (const x of this.items) {{ if (this.a) {{ {btn} }} else {{ {btn} }} }} }} }}'
+        )
+        self.blocked(path, for_loop_move,
+                     f'struct S {{ {fields} @Builder bar() {{ for (const y of this.items) {{ {btn} }} }} }}',
+                     '1 new Button session.files.more')
+
+        # Negative 15 (Astra r4 & r5 #1): complementary consolidation is strictly scoped to ArkTS (`.ets`);
+        # Kotlin (`.kt`) and Swift (`.swift`) files retain exact origin/main behavior (including string guard comparison).
+        kt_path = 'android/feature/settings/src/main/kotlin/persona/feature/settings/SamplePage.kt'
+        kt_btn = 'Button(onClick = openMore) { Text("More") }'
+        self.blocked(
+            kt_path,
+            f'fun Page(a: Boolean) {{ if (a) {{ {kt_btn} }} if (!a) {{ {kt_btn} }} }}',
+            f'fun Page(a: Boolean) {{ {kt_btn} }}',
+            '1 new Button openMore',
+        )
+        self.assertEqual(
+            guard.compare(
+                {kt_path: f'fun Page(x: Any) {{ if (x is Foo) {{ {kt_btn} }} }}'},
+                {kt_path: f'fun Page(xisFoo: Boolean) {{ if (xisFoo) {{ {kt_btn} }} }}'},
+            ),
+            [],
+        )
+        swift_path = 'apple/Persona/Views/Settings/SampleView.swift'
+        swift_btn = 'Button(action: run) { Text(title) }'
+        self.blocked(
+            swift_path,
+            f'struct V {{ var body: some View {{ if (compact) {{ {swift_btn} }} if (!compact) {{ {swift_btn} }} }} }}',
+            f'struct V {{ var body: some View {{ {swift_btn} }} }}',
+            '1 new Button run',
+        )
+
+        # Negative 16 (Astra r5 #2 & r6 #1 & Helium r6 P3): brace-less branches and ternary/short-circuit/call/paren/comma conditional controls fail closed.
+        for conditional_branch in (
+            f'if (this.a) this.b ? {btn} : Blank(); else {btn}',
+            f'if (this.a) {{ this.b ? {btn} : Blank() }} else {{ {btn} }}',
+            f'if (this.a) {{ this.b ? Row() {{ {btn} }} : Blank() }} else {{ {btn} }}',
+            f'if (this.a) {{ this.b && {btn} }} else {{ {btn} }}',
+            f'if (this.a) {{ this.b && !{btn} }} else {{ {btn} }}',
+            f'if (this.a) {{ this.b && wrap({btn}) }} else {{ {btn} }}',
+            f'if (this.a) {{ this.b ? (this.b, {btn}) : Blank() }} else {{ {btn} }}',
+            f'if (this.a) {btn} if (!this.a) {btn}',
+        ):
+            with self.subTest(conditional_branch=conditional_branch[:60]):
+                self.blocked(path, f'struct S {{ {fields} @Builder bar() {{ {conditional_branch} }} }}',
+                             uncond_one, '1 new Button session.files.more')
+
+        # Negative 17 (Astra r5 #3, #4, r6 #2, #3, #4 & Helium r5 P2): interpolated template literal mutations,
+        # throwing synchronous callees (before first if, between ifs, inside branch, in if/else, in default param),
+        # indirect method invocations `(this.fail)()`, `this.fail?.()`, `const fn = this.fail`, and generic/tagged calls fail closed.
+        for call_or_tmpl in (
+            f'struct S {{ {fields} @Builder bar() {{ if (this.count > 0) {{ {btn} }} Text(`${{this.count++}}`); if (!(this.count > 0)) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private label(): string {{ throw new Error("x"); }} @Builder bar() {{ Text(this.label()); if (this.a) {{ {btn} }} if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private label(): string {{ throw new Error("x"); }} @Builder bar() {{ Text(this.label()); if (this.a) {{ {btn} }} else {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private label(): string {{ throw new Error("x"); }} @Builder bar() {{ if (this.a) {{ {btn} }} Text(this.label()); if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private label(): string {{ throw new Error("x"); }} @Builder bar() {{ if (this.a) {{ {btn} }} if (!this.a) {{ Text(this.label()); {btn} }} }} }}',
+            f'struct S {{ {fields} private label(): string {{ throw new Error("x"); }} @Builder bar() {{ if (this.a) {{ Text(this.label()); {btn} }} else {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private fail(): string {{ throw new Error("x"); }} private label(s: string = this.fail()): string {{ return s; }} @Builder bar() {{ if (this.a) {{ {btn} }} Text(this.label()); if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private fail(): void {{ throw new Error("x"); }} @Builder bar() {{ if (this.a) {{ {btn} }} (this.fail)(); if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private fail(): void {{ throw new Error("x"); }} @Builder bar() {{ if (this.a) {{ {btn} }} this.fail?.(); if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private fail(): void {{ throw new Error("x"); }} @Builder bar() {{ if (this.a) {{ {btn} }} const fn = this.fail; fn(); if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private fail(): void {{ throw new Error("x"); }} @Builder bar() {{ if (this.a) {{ this["fail"](); {btn} }} else {{ {btn} }} }} }}',
+            f'struct S {{ {fields} get label(): string {{ throw new Error("x"); }} @Builder bar() {{ Text(this.label); if (this.a) {{ {btn} }} if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} get label(): string {{ throw new Error("x"); }} private helper(s: string = this.label): string {{ return s; }} @Builder bar() {{ if (this.a) {{ {btn} }} Text(this.helper()); if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} set sideEffect(v: string) {{ throw new Error("x"); }} @Builder bar() {{ this.sideEffect = "x"; if (this.a) {{ {btn} }} if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} get(): void {{ throw new Error("x"); }} @Builder bar() {{ if (this.a) {{ {btn} }} const fn = this.get; fn(); if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private cache?: Map<string, string>\n get label(): string {{ throw new Error("x"); }} @Builder bar() {{ Text(this.label); if (this.a) {{ {btn} }} if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private cache?: Map<string, string>\n get(): void {{ throw new Error("x"); }} @Builder bar() {{ if (this.a) {{ {btn} }} const fn = this.get; fn(); if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private cb?: () => void\n get label(): string {{ throw new Error("x"); }} @Builder bar() {{ Text(this.label); if (this.a) {{ {btn} }} if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} get(): () => void {{ throw new Error("x"); }} @Builder bar() {{ if (this.a) {{ {btn} }} const fn = this.get; fn(); if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private label: () => string = () => {{ throw new Error("x"); }}; private high: boolean = 5 > label()\n noop(): void {{}} @Builder bar() {{ if (this.a) {{ {btn} }} Text(this.label()); if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} private high: boolean = true ? 5 > fail : false; private fail(): void {{ throw new Error("x"); }} @Builder bar() {{ if (this.a) {{ {btn} }} const fn = this.fail; fn(); if (!this.a) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (this.flag) {{ {btn} }} this.unknownHelper<string>(); if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (this.flag) {{ {btn} }} this.unknownHelper<Record<string, number>>(); if (!this.flag) {{ {btn} }} }} }}',
+            f'struct S {{ {fields} @Builder bar() {{ if (this.flag) {{ {btn} }} this.unknownTag`hi`; if (!this.flag) {{ {btn} }} }} }}',
+        ):
+            with self.subTest(call_or_tmpl=call_or_tmpl[:80]):
+                self.blocked(path, call_or_tmpl, uncond_one, '1 new Button session.files.more')
+
+        # Negative 18 (Astra r5 #5 & r6 #1, #5, #6): destination helper MUST be `private @Builder`,
+        # called exclusively from the originating member, never wrapped in loops/arrows/calls,
+        # never called twice unconditionally, never escaped as a tear-off, and never mutated in head.
+        for bad_dest in (
+            f'struct S {{ {fields} @Builder moreBtn() {{ {btn} }} @Builder bar() {{ this.moreBtn(); }} }}',
+            f'struct S {{ {fields} private moreBtn() {{ {btn} }} @Builder bar() {{ this.moreBtn(); }} }}',
+            f'struct S {{ {fields} @Builder private moreBtn() {{ {btn} }} @Builder bar() {{ this.moreBtn(); this.moreBtn(); }} }}',
+            f'struct S {{ {fields} @Builder private moreBtn() {{ {btn} }} @Builder bar() {{ this.moreBtn(); }} @Builder other() {{ this.moreBtn(); }} }}',
+            f'struct S {{ {fields} @Builder private moreBtn() {{ {btn} }} @Builder other() {{ this.moreBtn(); }} @Builder bar() {{}} }}',
+            f'struct S {{ {fields} @Builder private moreBtn() {{ {btn} }} @Builder bar() {{ Button("x").bindMenu(this.moreBtn); }} }}',
+            f'struct S {{ {fields} @Builder private moreBtn() {{ {btn} }} @Builder bar() {{ if (this.isCompactPane) {{ this.moreBtn(); }} if (this.a) {{ this.moreBtn(); }} }} }}',
+            f'struct S {{ {fields} @Builder private moreBtn() {{ {btn} }} @Builder bar() {{ if (this.isCompactPane) {{ this.moreBtn(); }} this.isCompactPane = !this.isCompactPane; if (!this.isCompactPane) {{ this.moreBtn(); }} }} }}',
+            f'struct S {{ {fields} @Builder private moreBtn() {{ {btn} }} @Builder bar() {{ ForEach(this.items, () => {{ this.moreBtn(); }}); }} }}',
+            f'struct S {{ {fields} @Builder private moreBtn() {{ {btn} }} @Builder bar() {{ ForEach(this.items, () => wrap(this.moreBtn())); }} }}',
+            f'struct S {{ {fields} @Builder private moreBtn() {{ {btn} }} @Builder bar() {{ Button("x").onClick(() => this.moreBtn()); }} }}',
+            f'struct S {{ {fields} @Builder private moreBtn() {{ {btn} }} @Builder bar() {{}} }}',
+        ):
+            with self.subTest(bad_dest=bad_dest[:80]):
+                self.blocked(path, pair_before, bad_dest, '1 new Button session.files.more')
+
 
 if __name__ == '__main__':
     unittest.main()
