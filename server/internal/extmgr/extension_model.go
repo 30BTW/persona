@@ -72,20 +72,32 @@ func (h *Manager) installExtensionPlan(ctx context.Context, id, previewID, diges
 	return p, nil
 }
 
-// rollbackExtension records a user rollback while the caller holds packageMu.
+// rollbackExtension drains and stops any stateful writer before committing a user rollback while the caller holds
+// packageMu.
 func (h *Manager) rollbackExtension(ctx context.Context, id, actor string) (*extension.Extension, error) {
 	ps := h.extensions
 	var left string
+	var guard *packageSwapDrain
 	if cur := ps.reg.Snapshot(id); cur != nil {
 		left = cur.Record.Version
+		if _, _, ok := ps.reg.RollbackTargetFor(cur); ok {
+			var err error
+			guard, err = ps.preparePackageSwap(ctx, []packageSwapTarget{{id: cur.Record.ID, installed: cur}})
+			if err != nil {
+				return nil, err
+			}
+		}
 	}
 	p, err := ps.reg.Rollback(ctx, id, actor)
-	if err == nil {
-		u := h.extensionUpgrades()
-		u.rolledBackByUser(ctx, p.Record.ID, left)
-		u.clearBlock(ctx, p.Record.StorageKey()) // an explicit owner rollback resumes the slot
+	if err != nil {
+		guard.Abort()
+		return nil, err
 	}
-	return p, err
+	guard.Complete()
+	u := h.extensionUpgrades()
+	u.rolledBackByUser(ctx, p.Record.ID, left)
+	u.clearBlock(ctx, p.Record.StorageKey()) // an explicit owner rollback resumes the slot
+	return p, nil
 }
 
 // DependentView is an extension that needs another, for the refusal of switching that one off.
