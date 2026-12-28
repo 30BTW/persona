@@ -6113,7 +6113,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   ) : null;
 
   const page = (
-    <div className="@container/session flex h-full min-w-0 flex-col">
+    <div className={cx("@container/session flex min-h-0 min-w-0 flex-col", embedded ? "flex-1" : "h-full")}>
       {queueAcceptance}
       {!embedded && <Header
         session={headerSession}

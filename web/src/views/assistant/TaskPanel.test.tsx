@@ -891,6 +891,30 @@ describe("under the right-hand workspace's tabs (#30419)", () => {
       history.replaceState({}, "", before);
     }
   });
+
+  it("lets the embedded chat shrink under the compact header and banner, keeping its composer in the panel (#32531)", async () => {
+    const before = location.href;
+    localStorage.setItem("persona.labs.side_workspace", "1");
+    history.replaceState(null, "", "/persona/example-conversation");
+    try {
+      for (const panel of [{ kind: "task", todo: "example-task" } as Panel, { kind: "agent", mid: first.machine_id, sid: first.session_id } as Panel]) {
+        await open(panel);
+        const aside = host.querySelector("aside")!;
+        await vi.waitFor(() => expect(aside.querySelector('[data-panel-header="compact"]')).not.toBeNull());
+        const pane = aside.querySelector("[data-chat-pane]");
+        expect(pane, JSON.stringify(panel)).not.toBeNull();
+        const chat = pane!.closest('[class*="@container/session"]');
+        expect(chat, JSON.stringify(panel)).not.toBeNull();
+        const classes = chat!.className.split(/\s+/);
+        expect(classes, JSON.stringify(panel)).toContain("min-h-0");
+        expect(classes, JSON.stringify(panel)).toContain("flex-1");
+        expect(classes, JSON.stringify(panel)).not.toContain("h-full");
+      }
+    } finally {
+      localStorage.removeItem("persona.labs.side_workspace");
+      history.replaceState({}, "", before);
+    }
+  });
 });
 
 describe("collaboration-role pipeline upgrade (Labs)", () => {
