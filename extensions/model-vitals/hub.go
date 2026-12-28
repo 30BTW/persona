@@ -152,6 +152,7 @@ type app struct {
 	known      []hubMachine
 	knownAt    time.Time
 	lastSyncAt time.Time
+	initGen    uint64
 }
 
 func newApp(dir string) *app {
@@ -216,6 +217,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	_ = saveHubState(a.dir, st)
 
 	a.hub = hub
+	oldLister := a.lister
 	if hub != nil {
 		a.nodes = rpcNodes{hub: hub}
 		a.pressure = hub
@@ -237,12 +239,17 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	a.known = nil
 	a.knownAt = time.Time{}
 	a.lastSyncAt = time.Time{}
+	a.initGen++
 
 	stop := make(chan struct{})
 	a.stop = stop
+	startLoop := len(cfg.Machines) > 0 && a.nodes != nil
 	a.mu.Unlock()
 
-	if len(cfg.Machines) > 0 && a.nodes != nil {
+	if hc, ok := oldLister.(*hubClient); ok && hc != nil && hc.client != nil {
+		hc.client.CloseIdleConnections()
+	}
+	if startLoop {
 		go a.syncLoop(stop)
 	}
 	return nil, nil
@@ -322,6 +329,7 @@ func (a *app) pressureSyncGap(ctx context.Context) time.Duration {
 func (a *app) fetchKnownMachines(ctx context.Context) []hubMachine {
 	a.mu.Lock()
 	lister := a.lister
+	gen := a.initGen
 	stale := lister != nil && (a.knownAt.IsZero() || a.now().Sub(a.knownAt) > hubMachinesCacheTTL)
 	known := slices.Clone(a.known)
 	a.mu.Unlock()
@@ -335,6 +343,9 @@ func (a *app) fetchKnownMachines(ctx context.Context) []hubMachine {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.initGen != gen || a.lister != lister {
+		return slices.Clone(a.known)
+	}
 	if err == nil {
 		a.known = list
 		a.knownAt = a.now()
@@ -352,10 +363,10 @@ func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
 	defer a.syncMu.Unlock()
 
 	a.mu.Lock()
+	gen := a.initGen
 	selected := slices.Clone(a.cfg.Machines)
 	tz := a.cfg.Timezone
 	nodes := a.nodes
-	dir := a.dir
 	now := a.now()
 	a.mu.Unlock()
 
@@ -428,15 +439,19 @@ func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
 		}
 
 		a.mu.Lock()
-		if !slices.Contains(a.cfg.Machines, id) {
+		if a.initGen != gen || !slices.Contains(a.cfg.Machines, id) {
+			a.mu.Unlock()
+			continue
+		}
+		curNow := a.now()
+		_, curZone := resolveLocationAt(a.cfg.Timezone, curNow)
+		if curZone != zone {
 			a.mu.Unlock()
 			continue
 		}
 		if a.state == nil {
 			a.state = newHubState()
 		}
-		curNow := a.now()
-		_, curZone := resolveLocationAt(a.cfg.Timezone, curNow)
 		curDir := a.dir
 		a.state.Machines[id] = machineRecord{
 			ID:       id,
@@ -447,14 +462,19 @@ func (a *app) syncAll(ctx context.Context, callTimeout time.Duration) bool {
 		pruneHubState(a.state, a.cfg.Machines, curNow, curZone)
 		_ = saveHubState(curDir, a.state)
 		a.lastSyncAt = curNow
-		dir = curDir
 		a.mu.Unlock()
 		changed = true
 	}
 
 	if changed {
-		snap := a.mergedSnapshot(ctx)
-		_ = saveSnapshotJSON(dir, snap)
+		a.mu.Lock()
+		stillCurrent := a.initGen == gen
+		curDir := a.dir
+		a.mu.Unlock()
+		if stillCurrent {
+			snap := a.mergedSnapshot(ctx)
+			_ = saveSnapshotJSON(curDir, snap)
+		}
 	}
 	return changed
 }
