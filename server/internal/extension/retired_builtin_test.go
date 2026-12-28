@@ -7,8 +7,8 @@ import (
 	"pgregory.net/rapid"
 )
 
-func setRetiredBuiltinsForTest(in map[string]json.RawMessage) {
-	SetRetiredBuiltinManifests(in)
+func setRetiredBuiltinsForTest(in map[string]RetiredBuiltin) {
+	SetRetiredBuiltins(in)
 }
 
 // TestRetiredBackfillDecisionTable pins every acceptance stop condition for the
@@ -84,9 +84,10 @@ func TestRetiredBuiltinManifestsAccess(t *testing.T) {
 	old := retiredBuiltins
 	t.Cleanup(func() { setRetiredBuiltinsForTest(old) })
 
-	SetRetiredBuiltinManifests(map[string]json.RawMessage{
-		"alpha": []byte(`{"id":"alpha","version":"1.0.0"}`),
-		"beta":  []byte(`{"id":"beta","version":"2.0.0"}`),
+	receipt := []RetiredEvidence{NewRetiredEvidence(RetiredEvidenceDefaultOnReceipt, "")}
+	SetRetiredBuiltins(map[string]RetiredBuiltin{
+		"alpha": NewRetiredBuiltin(json.RawMessage(`{"id":"alpha","version":"1.0.0"}`), receipt...),
+		"beta":  NewRetiredBuiltin(json.RawMessage(`{"id":"beta","version":"2.0.0"}`), receipt...),
 	})
 	ids := RetiredBuiltinIDs()
 	if len(ids) != 2 || ids[0] != "alpha" || ids[1] != "beta" {
@@ -100,9 +101,17 @@ func TestRetiredBuiltinManifestsAccess(t *testing.T) {
 	if again, _ := RetiredBuiltinManifest("alpha"); again[0] == 'X' {
 		t.Fatal("RetiredBuiltinManifest returned mutable backing storage")
 	}
+	evidence, ok := RetiredBuiltinEvidence("alpha")
+	if !ok || len(evidence) != 1 || evidence[0].Kind() != RetiredEvidenceDefaultOnReceipt {
+		t.Fatalf("alpha evidence = %+v ok=%v", evidence, ok)
+	}
+	evidence[0] = NewRetiredEvidence(RetiredEvidenceSettingKey, "x")
+	if again, _ := RetiredBuiltinEvidence("alpha"); again[0].Kind() != RetiredEvidenceDefaultOnReceipt {
+		t.Fatal("RetiredBuiltinEvidence returned mutable backing storage")
+	}
 
-	SetRetiredBuiltinManifests(map[string]json.RawMessage{
-		"alpha": []byte(`{"id":"alpha","version":"1.0.1"}`),
+	SetRetiredBuiltins(map[string]RetiredBuiltin{
+		"alpha": NewRetiredBuiltin(json.RawMessage(`{"id":"alpha","version":"1.0.1"}`), receipt...),
 	})
 	if ids := RetiredBuiltinIDs(); len(ids) != 1 || ids[0] != "alpha" {
 		t.Fatalf("replacement ids = %v, want only alpha", ids)

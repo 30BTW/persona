@@ -181,6 +181,14 @@ func TestMailStandardHandoffPostgres(t *testing.T) {
 	must(err)
 	must(store.ReplaceMailAccounts(ctx, []mailwire.AccountRow{{ID: "acc1", Email: "me@example.com", Data: data, PasswordEnc: pw}}))
 	must(store.PutSetting(ctx, connectorSettingsKey, connectorSettings{Archive: map[string]bool{id: true}, Inbox: map[string]bool{id: false}}))
+	lease, err := store.AcquireManagerWriterLease(ctx, "retired-backfill-test", 15*time.Minute)
+	must(err)
+	store.SetWriterLease(lease)
+	written, err := store.BackfillRetiredBuiltin(ctx, id, portable.Manifest, []extension.RetiredEvidence{extension.NewRetiredEvidence(extension.RetiredEvidenceAccountTable, "mail_accounts")}, false)
+	must(err)
+	if !written {
+		t.Fatal("mail accounts must restore the predecessor row")
+	}
 	clock := &stepClock{t: time.Now()}
 	start := func(m *Manager) {
 		startHostedMail(m)
@@ -194,14 +202,6 @@ func TestMailStandardHandoffPostgres(t *testing.T) {
 	builtin := reg.SnapshotExact(id)
 	if builtin == nil || !reg.CanHandoffBuiltin(id) || !builtin.Record.Enabled || builtin.Problem != "" {
 		t.Fatal("missing enabled builtin")
-	}
-	// The legacy mail account belongs to a real predecessor installation. Create that row before the
-	// verified handoff; a pure fresh memory-only slot has no persisted owner and cannot inherit it.
-	if err := reg.SetEnabled(ctx, id, false, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if err := reg.SetEnabled(ctx, id, true, "test"); err != nil {
-		t.Fatal(err)
 	}
 	var subID, attachment string
 	cursor := `{"acc1":3,"previous":19,"previous#v":7}`

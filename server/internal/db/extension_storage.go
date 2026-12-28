@@ -901,7 +901,12 @@ func (d *DB) uninstallExtension(ctx context.Context, row extension.Record, keepD
 			return err
 		}
 	}
-	if row.Source == extension.SourceBuiltin || row.VerifiedBuiltinPredecessor() {
+	// A market-only installation of a retired slot (no compiled built-in and no
+	// verified predecessor) must record the same owner removal: its leftover
+	// settings or credentials are the backfill evidence, and without this
+	// receipt the restart would resurrect the row. The composition list query
+	// keeps plugin ids out of Core and of this storage layer's literals.
+	if row.Source == extension.SourceBuiltin || row.VerifiedBuiltinPredecessor() || extension.IsRetiredBuiltin(row.ID) {
 		if _, err = tx.Exec(ctx, `INSERT INTO settings(key,value,updated_at) VALUES($1,'true',now())
 			ON CONFLICT (key) DO UPDATE SET value='true', updated_at=now()`, builtinStopShellPrefix+row.ID); err != nil {
 			return err

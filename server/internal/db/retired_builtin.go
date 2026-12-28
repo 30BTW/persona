@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -14,12 +15,13 @@ import (
 )
 
 // BackfillRetiredBuiltin writes the row a default-on built-in this build no
-// longer compiles would have had, once per server and built-in. It runs all
-// evidence and guard reads plus the insert in one transaction, so a restart
-// cannot write a second row. The row is on and carries exactly the permissions
-// of the frozen last manifest; the existing dormant/orphan takeover owns the
-// rest afterwards (#45504).
-func (d *DB) BackfillRetiredBuiltin(ctx context.Context, id string, manifestBytes json.RawMessage, moduleOff bool) (bool, error) {
+// longer compiles would have had, once per server and built-in. It evaluates
+// the composition-provided evidence and all guards plus the insert in one
+// transaction, so a restart cannot write a second row. The row is on and
+// carries exactly the permissions of the frozen last manifest; the existing
+// dormant/orphan takeover owns the rest afterwards (#45504).
+func (d *DB) BackfillRetiredBuiltin(ctx context.Context, id string, manifestBytes json.RawMessage,
+	evidence []extension.RetiredEvidence, moduleOff bool) (bool, error) {
 	lease := d.WriterLease()
 	if lease == nil || d.sets == HubSet {
 		return false, ErrWriterLeaseLost
@@ -38,23 +40,16 @@ func (d *DB) BackfillRetiredBuiltin(ctx context.Context, id string, manifestByte
 			return err
 		}
 
-		// Evidence: the receipt the old build's default-on bootstrap claimed.
-		var evidenceRaw []byte
-		err := tx.QueryRow(ctx, `SELECT value FROM settings WHERE key=$1`, defaultOnMarker+id).Scan(&evidenceRaw)
-		if errors.Is(err, pgx.ErrNoRows) {
-			// No receipt: a new server, or one from before the receipt existed.
-			// Not covered; leave the slot empty.
-			return nil
-		}
+		// Evidence: any of the composition root's closed-set proofs that the
+		// old server really ran the built-in. A read failure aborts the
+		// transaction and is retried at the next start.
+		evidenceHeld, err := retiredEvidenceHeld(ctx, tx, id, evidence)
 		if err != nil {
 			return err
 		}
-		var evidence bool
-		if err := json.Unmarshal(evidenceRaw, &evidence); err != nil {
-			// The receipt is unreadable; write nothing and retry next start.
-			return err
-		}
-		if !evidence {
+		if !evidenceHeld {
+			// No proof: a new server, or one from before the evidence existed.
+			// Leave the slot empty.
 			return nil
 		}
 
@@ -84,7 +79,7 @@ func (d *DB) BackfillRetiredBuiltin(ctx context.Context, id string, manifestByte
 		}
 
 		facts := extension.NewRetiredBackfillFacts(
-			evidence, switchOff, moduleOff, occupied, retained, stopShell)
+			evidenceHeld, switchOff, moduleOff, occupied, retained, stopShell)
 		if !extension.RetiredBackfillShouldWrite(facts) {
 			return nil
 		}
@@ -113,6 +108,93 @@ func (d *DB) BackfillRetiredBuiltin(ctx context.Context, id string, manifestByte
 		return false, err
 	}
 	return written, nil
+}
+
+// retiredAccountEvidenceTables is the fixed allowlist of account tables whose
+// non-empty rows prove the retired built-in held accounts. Table names cannot
+// be bound as query parameters, so each is a static SQL literal below; no
+// identifier is concatenated from data. The composition root names the table.
+func retiredAccountEvidenceTable(table string) (string, bool) {
+	switch table {
+	case "mail_accounts":
+		return `SELECT EXISTS(SELECT 1 FROM mail_accounts)`, true
+	default:
+		return "", false
+	}
+}
+
+// retiredEvidenceHeld reports whether any listed proof holds. The composition
+// root supplies kinds and refs; the store validates every ref against a fixed
+// allowlist and never builds SQL from plugin ids or free-form names.
+func retiredEvidenceHeld(ctx context.Context, tx pgx.Tx, id string,
+	specs []extension.RetiredEvidence) (bool, error) {
+	for _, spec := range specs {
+		held, err := retiredEvidenceOne(ctx, tx, id, spec)
+		if err != nil {
+			return false, err
+		}
+		if held {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func retiredEvidenceOne(ctx context.Context, tx pgx.Tx, id string,
+	spec extension.RetiredEvidence) (bool, error) {
+	switch spec.Kind() {
+	case extension.RetiredEvidenceDefaultOnReceipt:
+		// The receipt the old build's default-on bootstrap claimed.
+		var raw []byte
+		err := tx.QueryRow(ctx, `SELECT value FROM settings WHERE key=$1`, defaultOnMarker+id).Scan(&raw)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		var held bool
+		if err := json.Unmarshal(raw, &held); err != nil {
+			// The receipt is unreadable; abort the transaction and retry.
+			return false, err
+		}
+		return held, nil
+
+	case extension.RetiredEvidenceSettingKey:
+		// The key is composition data and is bound as a parameter; the store
+		// reads existence only, never the value.
+		key := spec.Ref()
+		if key == "" {
+			return false, errors.New("retired built-in: empty setting-key evidence reference")
+		}
+		var held bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM settings WHERE key=$1)`, key).Scan(&held)
+		return held, err
+
+	case extension.RetiredEvidenceConnectorSecret:
+		// The connector is composition data and is bound as a parameter; only
+		// the connector column is queried, never the sealed credential column.
+		connector := spec.Ref()
+		if connector == "" {
+			return false, errors.New("retired built-in: empty connector evidence reference")
+		}
+		var held bool
+		err := tx.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM connector_secrets WHERE connector=$1)`, connector).Scan(&held)
+		return held, err
+
+	case extension.RetiredEvidenceAccountTable:
+		query, ok := retiredAccountEvidenceTable(spec.Ref())
+		if !ok {
+			return false, fmt.Errorf("retired built-in %s: account table evidence %q is not allowlisted", id, spec.Ref())
+		}
+		var held bool
+		err := tx.QueryRow(ctx, query).Scan(&held)
+		return held, err
+
+	default:
+		return false, fmt.Errorf("retired built-in %s: unsupported evidence kind %q", id, spec.Kind())
+	}
 }
 
 // retiredSwitchOff reports whether the modules setting disables the id for a
