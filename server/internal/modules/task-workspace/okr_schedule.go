@@ -101,6 +101,25 @@ func (s *okrStore) reconcileCollections(ctx context.Context) error {
 	if s.owned == nil {
 		return nil
 	}
+	// Read the live direction directory before touching existing bindings so a
+	// transient directory outage aborts the sweep instead of retiring healthy
+	// direction-owned tasks.
+	var (
+		dirs    []modapi.WorkspaceDirection
+		dirByID map[string]modapi.WorkspaceDirection
+	)
+	if s.directionLister != nil {
+		var listErr error
+		dirs, listErr = s.directionLister.Directions(ctx)
+		if listErr != nil {
+			return listErr
+		}
+		dirByID = make(map[string]modapi.WorkspaceDirection, len(dirs))
+		for _, dir := range dirs {
+			dirByID[string(dir.ID)] = dir
+		}
+	}
+
 	var errs []error
 	seen := make(map[string]bool)
 
@@ -129,7 +148,7 @@ func (s *okrStore) reconcileCollections(ctx context.Context) error {
 		}
 		key := directionCollectionKey(b.Direction)
 		seen[key] = true
-		if reconcileErr := s.reconcileBoundDirection(ctx, key, b); reconcileErr != nil {
+		if reconcileErr := s.reconcileBoundDirection(ctx, key, b, dirByID); reconcileErr != nil {
 			errs = append(errs, reconcileErr)
 		}
 	}
@@ -138,21 +157,15 @@ func (s *okrStore) reconcileCollections(ctx context.Context) error {
 	// candidates. Creating the disabled task precedes the reverse-reference
 	// write; arming happens only after the reference is saved and eligibility
 	// is confirmed in the direction's resolved scope.
-	if s.directionLister != nil {
-		dirs, listErr := s.directionLister.Directions(ctx)
-		if listErr != nil {
-			return listErr
-		}
-		for _, dir := range dirs {
-			if dir.EndedAt.IsZero() && dir.TenureID != "" {
-				key := directionCollectionKey(string(dir.ID))
-				if seen[key] {
-					continue
-				}
-				seen[key] = true
-				if reconcileErr := s.reconcileNewDirection(ctx, dir); reconcileErr != nil {
-					errs = append(errs, reconcileErr)
-				}
+	for _, dir := range dirs {
+		if dir.EndedAt.IsZero() && dir.TenureID != "" {
+			key := directionCollectionKey(string(dir.ID))
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if reconcileErr := s.reconcileNewDirection(ctx, dir); reconcileErr != nil {
+				errs = append(errs, reconcileErr)
 			}
 		}
 	}
@@ -188,13 +201,29 @@ func (s *okrStore) activeCycleSnapshot(ctx context.Context, direction, scopeTenu
 // active cycle for an existing direction-owned binding. An ended direction,
 // direction without an active lead, vanished direction or missing active cycle
 // retires the exact referenced task.
-func (s *okrStore) reconcileBoundDirection(ctx context.Context, key string, b collectionBinding) error {
-	if s.directions == nil {
-		return s.retireBoundTask(ctx, key, b.Task)
-	}
-	dir, err := s.directions.Direction(ctx, modapi.WorkspaceDirectionID(b.Direction))
-	if err != nil || !dir.EndedAt.IsZero() || dir.TenureID == "" {
-		return s.retireBoundTask(ctx, key, b.Task)
+func (s *okrStore) reconcileBoundDirection(ctx context.Context, key string, b collectionBinding, dirByID map[string]modapi.WorkspaceDirection) error {
+	var dir modapi.WorkspaceDirection
+	if dirByID != nil {
+		var ok bool
+		dir, ok = dirByID[b.Direction]
+		if !ok || !dir.EndedAt.IsZero() || dir.TenureID == "" {
+			return s.retireBoundTask(ctx, key, b.Task)
+		}
+	} else {
+		if s.directions == nil {
+			return s.retireBoundTask(ctx, key, b.Task)
+		}
+		var err error
+		dir, err = s.directions.Direction(ctx, modapi.WorkspaceDirectionID(b.Direction))
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+			return s.retireBoundTask(ctx, key, b.Task)
+		}
+		if !dir.EndedAt.IsZero() || dir.TenureID == "" {
+			return s.retireBoundTask(ctx, key, b.Task)
+		}
 	}
 	scopeTenure, err := s.resolveTenure(ctx, string(dir.ID), "")
 	if err != nil {
@@ -263,10 +292,10 @@ func (s *okrStore) reconcileActiveDirection(ctx context.Context, direction, scop
 	}
 
 	_, cycleErr := s.activeCollectionCycle(ctx, direction, scopeTenure)
-	eligible := cycleErr == nil
 	if cycleErr != nil && !errors.Is(cycleErr, errOKRForbidden) {
 		return cycleErr
 	}
+	eligible := cycleErr == nil && cur.OwnerKey == key && cur.Approved && cur.Activation != 0
 	if cur.Enabled != eligible {
 		if _, err := s.owned.SetEnabled(ctx, key, eligible); err != nil {
 			return err
@@ -275,7 +304,9 @@ func (s *okrStore) reconcileActiveDirection(ctx context.Context, direction, scop
 	if eligible {
 		if _, err := s.admitCollection(ctx, direction, scopeTenure); err != nil {
 			if errors.Is(err, errOKRForbidden) {
-				_, _ = s.owned.SetEnabled(ctx, key, false)
+				if _, disableErr := s.owned.SetEnabled(ctx, key, false); disableErr != nil {
+					return disableErr
+				}
 				return nil
 			}
 			return err
