@@ -78,10 +78,15 @@ export struct PostPairingNetworkSheet {
   private mounted: boolean = false;
   private qrSerial: number = 0;
   private accessSerial: number = 0;
+  private profileEpoch: number = 0;
   private lastHubProfileKey: string = '';
 
   private hubProfileKey(): string {
     return (this.model.profile.id || '') + '|' + (this.model.profile.baseUrl || '') + '|' + (this.model.demo ? 'demo' : 'live');
+  }
+
+  private isCurrentHub(epoch: number, owner: ClientModel, hubKey: string): boolean {
+    return this.mounted && epoch === this.profileEpoch && owner === this.model && this.hubProfileKey() === hubKey;
   }
 
   private primaryCredentialOrigin(): string {
@@ -99,14 +104,17 @@ export struct PostPairingNetworkSheet {
     const nextKey = this.hubProfileKey();
     if (nextKey === this.lastHubProfileKey) return;
     this.lastHubProfileKey = nextKey;
+    this.profileEpoch++;
     this.qrSerial++;
     this.accessSerial++;
     this.pairCode = undefined;
     this.qrLoading = false;
     this.qrError = '';
+    this.savingAddresses = false;
     this.reachabilityMap = {};
     this.draftAddress = '';
     this.cfConfigured = false;
+    this.cfSaving = false;
     this.cfOrigin = this.primaryCredentialOrigin();
     this.cfClientId = '';
     this.cfClientSecret = '';
@@ -135,6 +143,7 @@ export struct PostPairingNetworkSheet {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.profileEpoch++;
     this.qrSerial++;
     this.accessSerial++;
     if (this.countdownTimer !== -1) {
@@ -201,11 +210,14 @@ export struct PostPairingNetworkSheet {
   }
 
   private async testAddress(url: string): Promise<void> {
+    const owner = this.model;
+    const epoch = this.profileEpoch;
+    const hubKey = this.hubProfileKey();
     Haptics.tap();
     this.setReachability(url, { url, state: 'testing', latencyMs: 0, errorCode: '' });
     try {
-      const res = await this.model.testHubAddress(url);
-      if (!this.mounted) return;
+      const res = await owner.testHubAddress(url);
+      if (!this.isCurrentHub(epoch, owner, hubKey)) return;
       const ok = Wire.bool(res, 'reachable');
       const latency = Wire.number(res, 'latency_ms', 0);
       const errCode = Wire.text(res, 'error');
@@ -216,7 +228,7 @@ export struct PostPairingNetworkSheet {
         errorCode: errCode
       });
     } catch (_) {
-      if (!this.mounted) return;
+      if (!this.isCurrentHub(epoch, owner, hubKey)) return;
       this.setReachability(url, { url, state: 'unreachable', latencyMs: 0, errorCode: 'unreachable' });
     }
   }
@@ -229,6 +241,10 @@ export struct PostPairingNetworkSheet {
 
   private async addCandidateAddress(): Promise<void> {
     if (this.savingAddresses) return;
+    const owner = this.model;
+    const epoch = this.profileEpoch;
+    const hubKey = this.hubProfileKey();
+    const hubId = owner.profile.id;
     const candidates = this.candidateUrls();
     const existing = [this.primaryHubUrl()].concat(candidates);
     const validation = validateHubAddressInput(this.draftAddress, existing, candidates.length);
@@ -236,50 +252,64 @@ export struct PostPairingNetworkSheet {
     this.savingAddresses = true;
     try {
       const next = candidates.concat([validation.normalizedUrl]);
-      const ok = await this.model.updateHubAddresses(this.model.profile.id, next);
-      if (this.mounted && ok) {
+      const ok = await owner.updateHubAddresses(hubId, next);
+      if (this.isCurrentHub(epoch, owner, hubKey) && ok) {
         this.draftAddress = '';
         Haptics.success();
         toastCenter.success(tr('net_pair_saved_toast'));
       }
     } finally {
-      if (this.mounted) this.savingAddresses = false;
+      if (this.isCurrentHub(epoch, owner, hubKey)) this.savingAddresses = false;
     }
   }
 
   private async moveCandidate(url: string, delta: number): Promise<void> {
+    if (this.savingAddresses) return;
+    const owner = this.model;
+    const epoch = this.profileEpoch;
+    const hubKey = this.hubProfileKey();
+    const hubId = owner.profile.id;
     const list = this.candidateUrls();
     const idx = findAddressIndex(list, url);
     if (idx < 0) return;
     const reordered = reorderAddressList(list, idx, delta);
     this.savingAddresses = true;
     try {
-      const ok = await this.model.updateHubAddresses(this.model.profile.id, reordered);
-      if (this.mounted && ok) {
+      const ok = await owner.updateHubAddresses(hubId, reordered);
+      if (this.isCurrentHub(epoch, owner, hubKey) && ok) {
         Haptics.selection();
         toastCenter.success(tr('net_pair_saved_toast'));
       }
     } finally {
-      if (this.mounted) this.savingAddresses = false;
+      if (this.isCurrentHub(epoch, owner, hubKey)) this.savingAddresses = false;
     }
   }
 
   private async removeCandidate(url: string): Promise<void> {
+    if (this.savingAddresses) return;
+    const owner = this.model;
+    const epoch = this.profileEpoch;
+    const hubKey = this.hubProfileKey();
+    const hubId = owner.profile.id;
     const next = removeAddressMatching(this.candidateUrls(), url);
     this.savingAddresses = true;
     try {
-      const ok = await this.model.updateHubAddresses(this.model.profile.id, next);
-      if (this.mounted && ok) {
+      const ok = await owner.updateHubAddresses(hubId, next);
+      if (this.isCurrentHub(epoch, owner, hubKey) && ok) {
         Haptics.tick();
         toastCenter.success(tr('net_pair_saved_toast'));
       }
     } finally {
-      if (this.mounted) this.savingAddresses = false;
+      if (this.isCurrentHub(epoch, owner, hubKey)) this.savingAddresses = false;
     }
   }
 
   private async saveCloudflareAccess(): Promise<void> {
     if (this.cfSaving) return;
+    const owner = this.model;
+    const epoch = this.profileEpoch;
+    const hubKey = this.hubProfileKey();
+    const hubId = owner.profile.id;
     const origin = this.primaryCredentialOrigin();
     const check = validateCloudflareAccessDraft(origin, this.cfClientId, this.cfClientSecret);
     if (!check.valid) {
@@ -293,8 +323,8 @@ export struct PostPairingNetworkSheet {
       const accessObj = check.clearing
         ? undefined
         : HubAccess.fromInput(origin, this.cfClientId, this.cfClientSecret);
-      await this.model.updateHubAccess(this.model.profile.id, accessObj);
-      if (!this.mounted) return;
+      await owner.updateHubAccess(hubId, accessObj);
+      if (!this.isCurrentHub(epoch, owner, hubKey)) return;
       this.cfConfigured = !check.clearing;
       this.cfOrigin = origin;
       this.cfClientId = '';
@@ -302,15 +332,18 @@ export struct PostPairingNetworkSheet {
       Haptics.success();
       toastCenter.success(tr(check.clearing ? 'net_pair_cf_removed_toast' : 'net_pair_cf_saved_toast'));
     } catch (err) {
-      if (!this.mounted) return;
+      if (!this.isCurrentHub(epoch, owner, hubKey)) return;
       this.cfError = (err as Error).message || 'failed';
       Haptics.error();
     } finally {
-      if (this.mounted) this.cfSaving = false;
+      if (this.isCurrentHub(epoch, owner, hubKey)) this.cfSaving = false;
     }
   }
 
   private confirmRemoveAccess(): void {
+    const owner = this.model;
+    const epoch = this.profileEpoch;
+    const hubKey = this.hubProfileKey();
     this.getUIContext().showAlertDialog({
       title: tr('net_pair_cf_remove'),
       message: tr('net_pair_cf_note'),
@@ -319,6 +352,7 @@ export struct PostPairingNetworkSheet {
         value: tr('net_pair_cf_remove'),
         fontColor: Colors.danger,
         action: () => {
+          if (!this.isCurrentHub(epoch, owner, hubKey)) return;
           this.cfClientId = '';
           this.cfClientSecret = '';
           void this.saveCloudflareAccess();
@@ -351,7 +385,7 @@ export struct PostPairingNetworkSheet {
         this.qrError = 'net_pair_qr_failed';
       }
     } catch (err) {
-      if (!this.mounted || serial !== this.qrSerial) return;
+      if (!this.mounted || serial !== this.qrSerial || owner !== this.model || !owner.owns(generation, scope)) return;
       this.qrError = (err as Error).message || 'net_pair_qr_failed';
     } finally {
       if (this.mounted && serial === this.qrSerial) {
