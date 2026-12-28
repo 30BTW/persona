@@ -41,6 +41,9 @@ func (s *okrStore) rollover(ctx context.Context, in okrwire.RolloverRequest) (ok
 	if err != nil {
 		return okrwire.RolloverResult{}, err
 	}
+	if prepared.result.Replayed {
+		return prepared.result, nil
+	}
 	// A next-cycle proposal is accepted by the explicit rollover action. Other guidance states, especially snooze and
 	// mute, are left untouched because they govern proactive suggestions rather than active tracking.
 	guidance, guidanceRevision, err := s.guidanceRecord(ctx, direction, tenure)
