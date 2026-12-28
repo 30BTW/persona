@@ -6770,7 +6770,7 @@
     },
     {
       "name": "phone_inbox_search",
-      "value": "搜索标题、发件人、内容"
+      "value": "搜索收件箱"
     },
     {
       "name": "phone_inbox_waiting_agents",

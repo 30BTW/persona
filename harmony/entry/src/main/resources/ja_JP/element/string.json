@@ -6770,7 +6770,7 @@
     },
     {
       "name": "phone_inbox_search",
-      "value": "タイトル、差出人、内容を検索"
+      "value": "受信トレイを検索"
     },
     {
       "name": "phone_inbox_waiting_agents",

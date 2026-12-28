@@ -349,3 +349,95 @@ test('seeded interleaving property: concurrent refreshes, reconnects, scope swit
     model.reset();
   }
 });
+
+test('OverviewModel surfaces errors across cached KB, 404 usage fallbacks, and Hub-local interactions when assistant is offline', async () => {
+  // 1. Successful refresh with KB stats followed by total HTTP 500 failure must still surface error='failed'.
+  let failAll = false;
+  const { client: cachedClient } = makeClient(async (path) => {
+    if (failAll) throw new HttpFailure(500, 'internal_error');
+    if (path === '/api/v1/kb/stats') return { entries: { docs: 5, total: 5 }, search_index: { ready: true } };
+    return defaultResponses(path, 1);
+  });
+  const model = new OverviewModel();
+  await model.refresh(cachedClient, true);
+  assert.equal(model.error, '');
+  assert.equal(model.knowledge?.total, 5);
+
+  failAll = true;
+  await model.refresh(cachedClient, true);
+  assert.equal(model.error, 'failed');
+  assert.equal(model.needsYouError, 'failed');
+  assert.equal(model.scheduleError, 'failed');
+
+  // 2. Cold refresh with 500 everywhere except usage 404 must still surface error='failed'.
+  const { client: coldClient } = makeClient(async (path) => {
+    if (path.startsWith('/api/v1/usage/')) throw new HttpFailure(404, 'not_found');
+    throw new HttpFailure(500, 'internal_error');
+  });
+  const coldModel = new OverviewModel();
+  await coldModel.refresh(coldClient, true);
+  assert.equal(coldModel.error, 'failed');
+
+  // 3. Hub-local /interactions succeeding must NOT suppress 503 assistant_offline from assistant endpoints.
+  const { client: assistantOfflineClient } = makeClient(async (path) => {
+    if (path === '/api/v1/interactions') return { interactions: [] };
+    throw new HttpFailure(503, 'assistant_offline');
+  });
+  const offlineModel = new OverviewModel();
+  await offlineModel.refresh(assistantOfflineClient, true);
+  assert.equal(offlineModel.error, 'assistant_offline');
+  assert.equal(offlineModel.needsYouError, 'assistant_offline');
+  assert.equal(offlineModel.scheduleError, 'assistant_offline');
+});
+
+test('OverviewModel marks scheduleError when a native calendar read or recordings endpoint fails', async () => {
+  const { client } = makeClient(async (path) => defaultResponses(path, 0));
+  const model = new OverviewModel();
+  // Ongoing event avoids crossing local midnight when running after 23:30.
+  const ongoingStart = Date.now() - 60_000;
+  const ongoingEnd = Date.now() + 60_000;
+
+  globalThis.__omlCalendar.ok = true;
+  globalThis.__omlCalendar.events = [{
+    id: 'ev-1',
+    title: 'Design Review',
+    calendarName: 'Work',
+    startMs: ongoingStart,
+    endMs: ongoingEnd,
+    allDay: false
+  }];
+  await model.refresh(client, true, {});
+  assert.equal(model.scheduleError, '');
+  assert.equal(model.calendar.nextEvent?.title, 'Design Review');
+
+  // Native calendar read fails on subsequent refresh -> scheduleError must be set so UI never renders false "Clear schedule".
+  globalThis.__omlCalendar.ok = false;
+  globalThis.__omlCalendar.events = [];
+  await model.refresh(client, true, {});
+  assert.equal(model.scheduleError, 'failed');
+
+  // Confirmed empty native calendar read clears scheduleError cleanly.
+  globalThis.__omlCalendar.ok = true;
+  globalThis.__omlCalendar.events = [];
+  await model.refresh(client, true, {});
+  assert.equal(model.scheduleError, '');
+
+  // Past meeting today + HTTP 500 on /api/v1/recordings?now=1 must still surface scheduleError='failed'.
+  const { client: recFailClient } = makeClient(async (path) => {
+    if (path === '/api/v1/recordings?now=1') throw new HttpFailure(500, 'request_failed');
+    return defaultResponses(path, 0);
+  });
+  const pastStart = Date.now() - 3 * 60_000;
+  const pastEnd = Date.now() - 2 * 60_000;
+  globalThis.__omlCalendar.ok = true;
+  globalThis.__omlCalendar.events = [{
+    id: 'ev-past',
+    title: 'Earlier Standup',
+    calendarName: 'Work',
+    startMs: pastStart,
+    endMs: pastEnd,
+    allDay: false
+  }];
+  await model.refresh(recFailClient, true, {});
+  assert.equal(model.scheduleError, 'failed');
+});

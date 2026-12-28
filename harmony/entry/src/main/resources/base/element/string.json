@@ -6770,7 +6770,7 @@
     },
     {
       "name": "phone_inbox_search",
-      "value": "Search Titles, Senders, and Content"
+      "value": "Search inbox"
     },
     {
       "name": "phone_inbox_waiting_agents",

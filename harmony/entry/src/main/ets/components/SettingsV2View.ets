@@ -86,7 +86,7 @@ function categoryIcon(id: SettingsV2CategoryId): Resource {
     case 'appearance': return Symbols.appearance;
     case 'notifications': return $r('sys.symbol.bell');
     case 'assistant': return Symbols.persona;
-    case 'memory': return $r('sys.symbol.book');
+    case 'memory': return $r('sys.symbol.lightbulb');
     case 'knowledge': return $r('sys.symbol.book');
     case 'automation': return Symbols.calendar;
     case 'safety': return $r('sys.symbol.checkmark_shield');
@@ -210,8 +210,9 @@ function entryIcon(id: string): Resource {
     case 'diagnostics':
       return $r('sys.symbol.info_circle');
     case 'phone_knowledge_selection':
-    case 'memory':
       return $r('sys.symbol.book');
+    case 'memory':
+      return $r('sys.symbol.lightbulb');
     case 'phone_agent_layout': return Symbols.spaces;
     case 'launchers': return $r('sys.symbol.play_fill');
     case 'engine': return $r('sys.symbol.computer');
@@ -539,7 +540,7 @@ export struct SettingsV2ScopeBanner {
               .maxLines(1)
             SymbolGlyph($r('sys.symbol.chevron_down'))
               .fontSize('12vp')
-              .fontColor([Colors.tertiary])
+              .fontColor([Colors.secondary])
               .accessibilityLevel('no')
           }
           .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
@@ -1095,7 +1096,7 @@ export struct SettingsV2Home {
         }
 
         SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize('14vp')
+          .fontSize(String(PhoneStyle.scaledMetric(14, 17, this.env.fontScale)) + 'vp')
           .fontColor([Colors.secondary])
           .accessibilityLevel('no')
       }
@@ -1194,6 +1195,11 @@ export struct SettingsV2Home {
         .layoutWeight(1)
         .borderRadius(Tokens.radiusCapsule)
         .backgroundColor(this.elevated ? Colors.sheetControl : Colors.control)
+        .border({
+          width: PhoneStyle.surfaceEdgeWidth(0.5),
+          color: PhoneStyle.cardBorder(this.env.dark),
+          radius: Tokens.radiusCapsule
+        })
 
         if (this.showDismissSearch && this.query.trim().length > 0) {
           Button({ type: ButtonType.Circle }) {

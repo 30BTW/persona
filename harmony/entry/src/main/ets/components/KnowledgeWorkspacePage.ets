@@ -2828,7 +2828,7 @@ export struct KnowledgeWorkspacePage {
   }
 
   @Builder searchField(meetings:boolean) {
-    Search({value:this.workspace.query,placeholder:tr(meetings ? 'phone_record_search' : 'kb_search_profiles')})
+    Search({value:this.workspace.query,placeholder:tr(meetings ? 'phone_record_search' : 'knowledge_search')})
       .textFont({size:Tokens.cappedFontVp('bodyUi', this.environment.fontScale, this.listCompact())})
       .placeholderFont({size:Tokens.cappedFontVp('bodyUi', this.environment.fontScale, this.listCompact())})
       .minFontScale(Tokens.typeMinScale('bodyUi'))
@@ -2924,7 +2924,7 @@ export struct KnowledgeWorkspacePage {
           Row({ space: Tokens.spaceS }) {
             ForEach(this.visibleKinds(), (kind: string) => { this.kindChip(kind); }, (kind: string) => kind)
           }
-          .padding({ right: 20 })
+          .padding({ right: 24 })
         }
       }
       .width('100%')

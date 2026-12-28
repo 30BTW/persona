@@ -487,6 +487,7 @@ export class InboxWorkspace {
   @Trace detailLoading: boolean = false;
   @Trace feedLoading: boolean = false;
   @Trace error: string = '';
+  @Trace errorSource: 'main' | 'done' | '' = '';
   @Trace writeState: string = '';
   private writeOutbound: boolean = false;
   @Trace replyDraft: string = '';
@@ -659,6 +660,10 @@ export class InboxWorkspace {
     this.historyBefore = '';
     this.historyBeforeID = '';
     this.doneItems = [];
+    if (this.errorSource === 'done') {
+      this.error = '';
+      this.errorSource = '';
+    }
   }
 
   private matchesRowFilters(row: ResourceRow, query: string, mentionLabel: string, nowMs: number): boolean {
@@ -761,7 +766,11 @@ export class InboxWorkspace {
   async loadOlderDone():Promise<void> {
     if (this.historyBusy || this.historyEnded || this.referenceMode) return;
     let owner:OwnerSnapshot;
-    try { owner = this.capture(undefined); } catch (_) { return; }
+    try { owner = this.capture(undefined); } catch (error) {
+      this.error = error instanceof Error ? error.message : 'offline';
+      this.errorSource = 'done';
+      return;
+    }
     const rev = this.historyRevision;
     const admit = ():boolean => this.owns(owner,false) && this.historyRevision === rev;
     const query = Wire.payload(['sources','limit'],['all','100']);
@@ -770,6 +779,8 @@ export class InboxWorkspace {
     else if (this.sourceFilter !== 'all' && this.sourceFilter !== 'connector') query['source'] = this.sourceFilter;
     if (this.historyBefore && this.historyBeforeID) { query['before']=this.historyBefore; query['before_id']=this.historyBeforeID; }
     this.historyBusy = true;
+    this.error = '';
+    this.errorSource = '';
     try {
       const result = await owner.repo.call('/api/v1/inbox/done' + managerQuery(owner.managerId,query));
       if (!admit()) return;
@@ -784,7 +795,10 @@ export class InboxWorkspace {
     } catch (error) {
       if (admit()) {
         if (error instanceof HttpFailure && [404,501].includes(error.status)) this.historyEnded=true;
-        else this.error=this.errorCode(error as Error);
+        else {
+          this.error = this.errorCode(error as Error);
+          this.errorSource = 'done';
+        }
       }
     } finally { if (admit()) this.historyBusy=false; }
   }
@@ -1289,14 +1303,14 @@ export class InboxWorkspace {
     this.sendersCache.clear(); this.sendersCacheScope = ''; this.clearAllUncertainClientIds();
     this.pendingRow = row ? this.cloneRow(row) : undefined;
     this.selected = new ResourceRow(); this.selectedKey = ''; this.detail = {}; this.items = [];
-    this.error = ''; this.writeState = ''; this.sourceFilter = 'all'; this.sourceLabelOptions = []; this.accountFilter = 'all'; this.kindFilter=''; this.folderFilter = ''; this.foldersEnabled = false; this.folderRules = ''; this.folders = []; this.foldersSupported = false; this.foldersBusy = false; this.foldersError = ''; this.filterAddresses={}; this.statusFilter = 'action'; this.search = ''; this.beforeSearch = '';
+    this.error = ''; this.errorSource = ''; this.writeState = ''; this.sourceFilter = 'all'; this.sourceLabelOptions = []; this.accountFilter = 'all'; this.kindFilter=''; this.folderFilter = ''; this.foldersEnabled = false; this.folderRules = ''; this.folders = []; this.foldersSupported = false; this.foldersBusy = false; this.foldersError = ''; this.filterAddresses={}; this.statusFilter = 'action'; this.search = ''; this.beforeSearch = '';
     this.historyRevision++; this.historyBusy=false; this.historyEnded=false; this.historyBefore=''; this.historyBeforeID=''; this.doneItems=[]; this.waitingAgents=[]; this.haveDoneDays=false;
     this.triageStatus = null; this.listAsOf = ''; this.selecting = false; this.selectedIds = []; this.actionBusy = false;
     this.lastBulkUndoIds = []; this.lastMergeUndoId = ''; this.lastTodoUndoItems = [];
     this.taskLinkInFlight.clear();
     this.taskLinkBusyRevision++;
     this.clearDetailState();
-    try { this.boundRepo = client.repo(); } catch (_) { this.error = client.demo ? 'demo_unavailable' : 'offline'; return; }
+    try { this.boundRepo = client.repo(); } catch (_) { this.error = client.demo ? 'demo_unavailable' : 'offline'; this.errorSource = 'main'; return; }
     if (row) await this.openRow(row); else await this.refresh();
   }
 
@@ -1335,7 +1349,7 @@ export class InboxWorkspace {
 
   onDisconnected(): void {
     this.interruptWrite();
-    this.revision++; this.lastMetaRefreshAt = 0; this.lastMessagingRefreshAt = 0; this.lastWaitingAgentsAt = 0; this.lastMetaOwnerKey = ''; this.boundRepo = undefined; this.error = 'offline'; this.loading = false; this.detailLoading = false; this.feedLoading = false; this.draftLoading = true; this.attachmentBusy = false; this.handoffBusy = false;
+    this.revision++; this.lastMetaRefreshAt = 0; this.lastMessagingRefreshAt = 0; this.lastWaitingAgentsAt = 0; this.lastMetaOwnerKey = ''; this.boundRepo = undefined; this.error = 'offline'; this.errorSource = 'main'; this.loading = false; this.detailLoading = false; this.feedLoading = false; this.draftLoading = true; this.attachmentBusy = false; this.handoffBusy = false;
     this.connectorThreadSeq++; this.connectorThreadSendSeq++; this.connectorThreadActiveKey = '';
     this.connectorThreadLoading = false; this.connectorThreadLoadingOlder = false; this.connectorThreadSending = false;
     this.taskLinkActionBusy = false; this.taskLinkActionTaskId = ''; this.taskLinkActionKind = ''; this.taskLinkInFlight.clear(); this.taskLinkBusyRevision++;
@@ -1535,11 +1549,11 @@ export class InboxWorkspace {
   async refresh(forceMeta: boolean = true): Promise<void> {
     if (this.referenceMode) { await this.refreshConversation(); return; }
     let owner: OwnerSnapshot;
-    try { owner = this.capture(undefined); } catch (error) { this.error = error instanceof Error ? error.message : 'offline'; return; }
+    try { owner = this.capture(undefined); } catch (error) { this.error = error instanceof Error ? error.message : 'offline'; this.errorSource = 'main'; return; }
     if (!this.owns(owner, false)) return;
     const request = ++this.listRequest;
     const current = (): boolean => request === this.listRequest && this.owns(owner, false);
-    this.loading = true; this.error = '';
+    this.loading = true; this.error = ''; this.errorSource = '';
     try {
       // An explicit refresh supersedes a still-running list read. Detach its dedupe
       // entry so the new request is issued independently; the old promise remains
@@ -1602,7 +1616,7 @@ export class InboxWorkspace {
           }
         }
       }
-    } catch (error) { if (current()) this.error = this.errorCode(error as Error); }
+    } catch (error) { if (current()) { this.error = this.errorCode(error as Error); this.errorSource = 'main'; } }
     finally { if (current()) this.loading = false; }
   }
 

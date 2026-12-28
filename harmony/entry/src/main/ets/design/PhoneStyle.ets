@@ -317,9 +317,9 @@ export struct PhoneSettingsRow {
           if (this.detail) Text(this.detail).fontSize(Tokens.meta).minFontScale(Tokens.typeMinScaleFor(Tokens.meta)).maxFontScale(Tokens.interfaceScaleFor(Tokens.meta)).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
         }.layoutWeight(1)
         if (this.insetGrouped) {
-          PhoneOutlineIcon({name:'forward',color:Colors.tertiary})
+          PhoneOutlineIcon({name:'forward',color:Colors.secondary})
             .scale({x:this.symbolScale,y:this.symbolScale}).accessibilityLevel('no')
-        } else SymbolGlyph($r('sys.symbol.chevron_right')).fontSize('14vp').fontColor([Colors.secondary])
+        } else SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(String(PhoneStyle.scaledMetric(14, 17, this.env.fontScale)) + 'vp').fontColor([Colors.secondary])
       }.width('100%').constraintSize({ minHeight: PhoneStyle.groupedRowHeight(this.env.fontScale) })
         .padding({ left: PhoneStyle.formSize(12,9,this.env.fontScale), right: this.insetGrouped ? 22 : 14, top: 5, bottom: 5 })
       if (!this.last) Divider().color(this.insetGrouped ? PhoneStyle.settingsSeparator : Colors.divider).strokeWidth(0.5)

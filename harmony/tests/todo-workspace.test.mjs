@@ -1703,3 +1703,34 @@ test('loadDirections filters out taskless pinned chats while keeping secretary a
   await workspace.loadDirections();
   assert.deepEqual(workspace.directions.map(d => d.id), ['main', 'pin-active', 'pin-counted']);
 });
+
+test('closing the list-mode editor before or after remote deletion does not leave a persistent todo_gone loop on empty refresh', async () => {
+  const item = todo('t1', { title: 'Last task' });
+  const { workspace, state } = await opened({ todos: [item] });
+  workspace.beginEdit(workspace.items[0]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(workspace.selected.id, 't1');
+  assert.equal(workspace.editorOpen, true);
+
+  // Close editor, delete remotely, then refresh: list refresh succeeds empty without sticky todo_gone.
+  workspace.closeEditor();
+  state.todos = [];
+  await workspace.refresh();
+  assert.equal(workspace.items.length, 0);
+  assert.equal(workspace.targetGone, false);
+  assert.equal(workspace.error, '');
+
+  // Also cover remote deletion while the list-mode editor is open, followed by closing the editor.
+  state.todos = [item];
+  await workspace.refresh();
+  workspace.beginEdit(workspace.items[0]);
+  await new Promise((resolve) => setImmediate(resolve));
+  state.todos = [];
+  await workspace.refresh();
+  assert.equal(workspace.targetGone, true);
+  assert.equal(workspace.error, 'todo_gone');
+  workspace.closeEditor();
+  assert.equal(workspace.targetGone, false);
+  assert.equal(workspace.error, '');
+  workspace.close();
+});

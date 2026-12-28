@@ -1650,6 +1650,7 @@ export class TodoWorkspace {
       if (error.status === 401 || error.status === 403) return 'permission_denied';
       if (error.status === 404) return 'todo_gone';
       if (error.status === 409 || error.status === 410) return 'request_updated';
+      if (error.status === 503 && error.code === 'assistant_offline') return 'assistant_offline';
     }
     return error.message === 'offline' ? 'offline' : 'failed';
   }
@@ -1754,6 +1755,12 @@ export class TodoWorkspace {
         const selected = items.find((item: TodoWorkspaceItem) => item.id === selectedId && (item.manager || owner.managerId) === selectedManager);
         if (selected) {
           this.selected = selected;
+          this.targetGone = false;
+        } else if (this.listMode && !this.editorOpen) {
+          this.selected = new TodoWorkspaceItem();
+          this.titleDraft = '';
+          this.notesDraft = '';
+          this.draftReady = false;
           this.targetGone = false;
         } else this.targetGone = true;
       }
@@ -1913,7 +1920,18 @@ export class TodoWorkspace {
     this.openRow(todo).then(() => { if (this.isSelected(todo)) this.editorOpen = true; });
   }
 
-  closeEditor(): void { this.flushSelectedDraft().catch(() => undefined); this.editorOpen = false; }
+  closeEditor(): void {
+    this.flushSelectedDraft().catch(() => undefined);
+    this.editorOpen = false;
+    if (this.listMode && this.targetGone) {
+      this.selected = new TodoWorkspaceItem();
+      this.titleDraft = '';
+      this.notesDraft = '';
+      this.draftReady = false;
+      this.targetGone = false;
+      if (this.error === 'todo_gone') this.error = '';
+    }
+  }
 
   setTitleDraft(value: string): void { this.editVersion++; this.titleDraft = value; this.persistSelectedDraft(); }
   setNotesDraft(value: string): void { this.editVersion++; this.notesDraft = value; this.persistSelectedDraft(); }

@@ -1711,6 +1711,76 @@ test('bulk actions over a thousand named items go in batches one after another; 
   assert.deepEqual(sent, [['done', 'filter'], ['reopen', 1000], ['reopen', 1000], ['reopen', 500]]);
 });
 
+test('retrying loadOlderDone clears the failed error and populates done history', async () => {
+  let failDone = true;
+  const archived = { id: 'done-1', title: 'Archived message', source: 'mail', account: 'a', done_at: '2026-11-11T06:00:00Z' };
+  const f = makeHarness({ rows: [], handle: async (req) => {
+    const path = pathOnly(req.path);
+    if (path === '/api/v1/inbox/done/days') return { days: [{ day: '2026-11-11', count: 1 }] };
+    if (path !== '/api/v1/inbox/done') return undefined;
+    if (failDone) throw new HttpFailure(500, 'internal_error');
+    return { items: [archived], next: {} };
+  } });
+  const workspace = createInboxWorkspace();
+  await workspace.open(f.client);
+  workspace.statusFilter = 'done';
+
+  await workspace.loadOlderDone();
+  assert.equal(workspace.error, 'internal_error');
+  assert.equal(workspace.errorSource, 'done');
+  assert.equal(workspace.doneItems.length, 0);
+
+  failDone = false;
+  await workspace.loadOlderDone();
+  assert.equal(workspace.error, '');
+  assert.equal(workspace.errorSource, '');
+  assert.deepEqual(workspace.doneItems.map((r) => r.id), ['done-1']);
+  await workspace.close();
+});
+
+test('failed done-history page with a hidden cached done row tracks errorSource=done so retry targets loadOlderDone', async () => {
+  let pageCalls = 0;
+  let failSecondPage = true;
+  const page1 = { id: 'done-a', title: 'Account A done', source: 'mail', account: 'acct-a', done_at: '2026-11-11T08:00:00Z' };
+  const page2 = { id: 'done-b', title: 'Account B done', source: 'mail', account: 'acct-b', done_at: '2026-11-11T06:00:00Z' };
+  const f = makeHarness({ rows: [], handle: async (req) => {
+    const path = pathOnly(req.path);
+    if (path === '/api/v1/inbox/done/days') return { days: [{ day: '2026-11-11', count: 2 }] };
+    if (path !== '/api/v1/inbox/done') return undefined;
+    pageCalls++;
+    if (!queryValue(req.path, 'before_id')) {
+      return { items: [page1], next: { before: page1.done_at, before_id: page1.id } };
+    }
+    if (failSecondPage) throw new HttpFailure(500, 'internal_error');
+    return { items: [page2], next: {} };
+  } });
+  const workspace = createInboxWorkspace();
+  await workspace.open(f.client);
+  workspace.statusFilter = 'done';
+
+  // Page 1 loads acct-a row; filtering to acct-b leaves zero visible rows while doneItems.length > 0.
+  await workspace.loadOlderDone();
+  assert.equal(workspace.doneItems.length, 1);
+  workspace.accountFilter = 'acct-b';
+  assert.equal(workspace.filteredItems.length, 0);
+
+  // Page 2 fails: errorSource must explicitly mark 'done' even though doneItems.length > 0.
+  await workspace.loadOlderDone();
+  assert.equal(workspace.error, 'internal_error');
+  assert.equal(workspace.errorSource, 'done');
+  assert.equal(workspace.doneItems.length, 1);
+  assert.equal(workspace.filteredItems.length, 0);
+
+  // Retry via loadOlderDone (dispatched by refreshList when statusFilter==='done' && errorSource==='done') recovers page 2.
+  failSecondPage = false;
+  await workspace.loadOlderDone();
+  assert.equal(workspace.error, '');
+  assert.equal(workspace.errorSource, '');
+  assert.equal(pageCalls, 3);
+  assert.deepEqual(workspace.filteredItems.map((r) => r.id), ['done-b']);
+  await workspace.close();
+});
+
 test('InboxWorkspace preserves lazy short-circuit evaluation for accountName, inboxLineKey, and replyRecipient', () => {
   const validRow = new ResourceRow('row-valid', 'Valid Item', 'inbox');
   validRow.manager = 'work';

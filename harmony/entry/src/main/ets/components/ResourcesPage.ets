@@ -462,7 +462,7 @@ export struct ResourcesPage {
             .minFontScale(Tokens.typeMinScale('metricCompact'))
             .maxFontScale(Tokens.typeMaxScale('metricCompact'))
             .fontWeight(FontWeight.Bold)
-            .fontColor(Colors.tertiary)
+            .fontColor(Colors.ink)
           Blank().height(8)
           Text(
             this.resources.quotaLoaded
@@ -515,6 +515,11 @@ export struct ResourcesPage {
         .padding({ left: Tokens.spaceS, right: Tokens.spaceS })
         .backgroundColor(this.resources.section === sec ? (this.env.dark ? Colors.sheetCard : Colors.surface) : Color.Transparent)
         .borderRadius(Tokens.radiusControl - 1)
+        .border({
+          width: this.resources.section === sec && this.env.dark ? PhoneStyle.surfaceEdgeWidth(0.5) : 0,
+          color: Colors.divider,
+          radius: Tokens.radiusControl - 1
+        })
         .shadow(this.resources.section === sec ? PhoneStyle.cardElevation(this.env.dark) : { radius: 0, color: Color.Transparent })
         .accessibilitySelected(this.resources.section === sec)
         .accessibilityText(this.sectionLabel(sec))
@@ -524,7 +529,12 @@ export struct ResourcesPage {
     }
     .width('100%')
     .padding(3)
-    .backgroundColor(this.env.dark ? Colors.surface : Colors.control)
+    .backgroundColor(this.env.dark ? Colors.canvas : Colors.control)
+    .border({
+      width: this.env.dark ? PhoneStyle.surfaceEdgeWidth(0.5) : 0,
+      color: Colors.divider,
+      radius: Tokens.radiusControl
+    })
     .borderRadius(Tokens.radiusControl)
   }
 
