@@ -58,6 +58,11 @@ func (f *fakeT3Code) queueTool(w http.ResponseWriter, id json.RawMessage, args m
 		}
 		writeT3Tool(w, id, entry(queue[at], 16000))
 	case "cancel":
+		if f.onCancel != nil {
+			f.onCancel(tid, run, fullAccess)
+			queue = f.queue[tid]
+			at = slices.IndexFunc(queue, func(q t3codeFakeQueued) bool { return q.run == run })
+		}
 		threads := f.threads
 		if threads == nil {
 			threads = t3codeFakeThreads()
