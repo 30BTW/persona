@@ -126,6 +126,7 @@ export function createLlmProxy({
   let server = null
   let port = 0
   let started = false
+  let startPromise = null
 
   function issueKey(sessionId, { epoch = null } = {}) {
     const key = randomBytes(32).toString('hex')
@@ -376,27 +377,35 @@ export function createLlmProxy({
   }
 
   function start() {
+    if (startPromise) return startPromise
     if (started) return Promise.resolve({ port, address: `127.0.0.1:${port}` })
     started = true
-    return new Promise((resolveStart, rejectStart) => {
-      server = http.createServer((req, res) => {
+    const pending = new Promise((resolveStart, rejectStart) => {
+      const srv = http.createServer((req, res) => {
         handle(req, res).catch((err) => {
           log(`pi-companion proxy: handler error: ${err?.stack || err}`)
           jsonError(res, 500, 'proxy internal error')
         })
       })
-      server.on('error', (err) => {
+      server = srv
+      srv.on('error', (err) => {
         started = false
+        if (server === srv) server = null
+        if (startPromise === pending) startPromise = null
         rejectStart(err)
       })
-      server.listen(0, '127.0.0.1', () => {
-        port = server.address()?.port || 0
+      srv.listen(0, '127.0.0.1', () => {
+        port = srv.address()?.port || 0
+        if (startPromise === pending) startPromise = null
         resolveStart({ port, address: `127.0.0.1:${port}` })
       })
     })
+    startPromise = pending
+    return pending
   }
 
   async function close() {
+    startPromise = null
     if (!server) return
     const active = server
     server = null

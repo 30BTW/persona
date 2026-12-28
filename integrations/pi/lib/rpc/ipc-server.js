@@ -59,6 +59,7 @@ export function createBridgeIpcServer({ socketDir, handlers = {}, log, maxLineBy
   // Minimal observability for integration verification: authenticated method counts.
   const stats = { methodCalls: {} }
   let server = null
+  let startPromise = null
 
   function ensurePrivateDir() {
     // Fail closed: a private directory is the boundary that keeps other local
@@ -304,6 +305,7 @@ export function createBridgeIpcServer({ socketDir, handlers = {}, log, maxLineBy
   }
 
   function start() {
+    if (startPromise) return startPromise
     if (server) return Promise.resolve(socketPath)
     try {
       ensurePrivateDir()
@@ -319,13 +321,14 @@ export function createBridgeIpcServer({ socketDir, handlers = {}, log, maxLineBy
     } catch {
       // socket path does not exist yet
     }
-    return new Promise((resolve, reject) => {
+    const pending = new Promise((resolve, reject) => {
       const srv = createServer(createConnection)
       server = srv
       let settled = false
       const fail = (err) => {
         if (settled) return
         settled = true
+        if (startPromise === pending) startPromise = null
         // Never leave a listening server, socket file, or issued tokens behind
         // when startup fails.
         tokens.clear()
@@ -356,12 +359,16 @@ export function createBridgeIpcServer({ socketDir, handlers = {}, log, maxLineBy
           return
         }
         settled = true
+        if (startPromise === pending) startPromise = null
         resolve(socketPath)
       })
     })
+    startPromise = pending
+    return pending
   }
 
   function close() {
+    startPromise = null
     if (!server) return Promise.resolve()
     return new Promise((resolve) => {
       abortInflightAuth(() => true, new Error('bridge_server_closed'))

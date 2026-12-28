@@ -707,13 +707,26 @@ export function createPiCompanion(config = {}, deps = {}) {
     if (!proxyEnabled()) return Promise.resolve(null)
     if (llmProxy) return Promise.resolve(llmProxy)
     if (proxyPromise) return proxyPromise
-    proxyPromise = (async () => {
+    const pending = (async () => {
       const factory = typeof deps.createLlmProxy === 'function' ? deps.createLlmProxy : createLlmProxy
-      llmProxy = factory({ resolveUpstream: resolveProxyUpstream, log })
-      await llmProxy.start()
+      const instance = factory({ resolveUpstream: resolveProxyUpstream, log })
+      try {
+        await instance.start()
+      } catch (err) {
+        if (proxyPromise === pending) proxyPromise = null
+        try { await instance.close?.() } catch {}
+        throw err
+      }
+      if (stopping) {
+        if (proxyPromise === pending) proxyPromise = null
+        try { await instance.close?.() } catch {}
+        throw new RpcError('runtime is stopping', 'runtime_away')
+      }
+      llmProxy = instance
       return llmProxy
     })()
-    return proxyPromise
+    proxyPromise = pending
+    return pending
   }
 
   // Revoke exactly the credentials issued for one worker epoch in both the
@@ -886,29 +899,35 @@ export function createPiCompanion(config = {}, deps = {}) {
   function ensurePool() {
     if (pool) return Promise.resolve(pool)
     if (poolPromise) return poolPromise
-    poolPromise = (async () => {
-      const options = {
-        limit: config.workerLimit ?? 8,
-        idleMs: config.workerIdleMs ?? 300_000,
-        busy: poolBusy,
-        retiring: handleWorkerRetire,
-        create: (worker, seed) => createClientForState(seed),
-      }
-      if (Number.isFinite(config.workerReapIntervalMs)) {
-        options.reapIntervalMs = config.workerReapIntervalMs
-      }
-      if (typeof deps.createWorkerPool === 'function') {
-        pool = deps.createWorkerPool(options)
+    const pending = (async () => {
+      try {
+        const options = {
+          limit: config.workerLimit ?? 8,
+          idleMs: config.workerIdleMs ?? 300_000,
+          busy: poolBusy,
+          retiring: handleWorkerRetire,
+          create: (worker, seed) => createClientForState(seed),
+        }
+        if (Number.isFinite(config.workerReapIntervalMs)) {
+          options.reapIntervalMs = config.workerReapIntervalMs
+        }
+        if (typeof deps.createWorkerPool === 'function') {
+          pool = deps.createWorkerPool(options)
+          return pool
+        }
+        const pkg = await loadBridgePkg()
+        if (typeof pkg.createWorkerPool !== 'function') {
+          throw new RpcError('worker pool is not available', 'not_implemented')
+        }
+        pool = pkg.createWorkerPool(options)
         return pool
+      } catch (err) {
+        if (poolPromise === pending) poolPromise = null
+        throw err
       }
-      const pkg = await loadBridgePkg()
-      if (typeof pkg.createWorkerPool !== 'function') {
-        throw new RpcError('worker pool is not available', 'not_implemented')
-      }
-      pool = pkg.createWorkerPool(options)
-      return pool
     })()
-    return poolPromise
+    poolPromise = pending
+    return pending
   }
 
   function toBusyRpcError(err) {
@@ -2835,7 +2854,7 @@ export function createPiCompanion(config = {}, deps = {}) {
   async function ensureBridge() {
     if (bridgeServer) return bridgeServer
     if (bridgePromise) return bridgePromise
-    bridgePromise = (async () => {
+    const pending = (async () => {
       // The IPC layer authenticates the token and derives the session id from
       // the token record; never let params.session_id spoof another session.
       // The token record's epoch is forwarded so every handler can resolve the
@@ -2859,25 +2878,39 @@ export function createPiCompanion(config = {}, deps = {}) {
         'bridge.authorize': withAuth((p, ctx) => authorize(p, ctx)),
         'bridge.ask': withAuth((p, ctx) => askBridge(p, ctx)),
       }
-      if (typeof deps.createBridgeIpcServer === 'function') {
-        bridgeServer = deps.createBridgeIpcServer({
-          socketDir: join(dataDir, 'bridge'),
-          handlers,
-          log,
-        })
-      } else {
-        const pkg = await loadBridgePkg()
-        bridgePkg = pkg
-        bridgeServer = pkg.createBridgeIpcServer({
-          socketDir: join(dataDir, 'bridge'),
-          handlers,
-          log,
-        })
+      let instance
+      try {
+        if (typeof deps.createBridgeIpcServer === 'function') {
+          instance = deps.createBridgeIpcServer({
+            socketDir: join(dataDir, 'bridge'),
+            handlers,
+            log,
+          })
+        } else {
+          const pkg = await loadBridgePkg()
+          bridgePkg = pkg
+          instance = pkg.createBridgeIpcServer({
+            socketDir: join(dataDir, 'bridge'),
+            handlers,
+            log,
+          })
+        }
+        await instance.start?.()
+      } catch (err) {
+        if (bridgePromise === pending) bridgePromise = null
+        try { await instance?.close?.() } catch {}
+        throw err
       }
-      await bridgeServer.start?.()
+      if (stopping) {
+        if (bridgePromise === pending) bridgePromise = null
+        try { await instance?.close?.() } catch {}
+        throw new RpcError('runtime is stopping', 'runtime_away')
+      }
+      bridgeServer = instance
       return bridgeServer
     })()
-    return bridgePromise
+    bridgePromise = pending
+    return pending
   }
 
   function normalizeInteraction(params = {}) {
