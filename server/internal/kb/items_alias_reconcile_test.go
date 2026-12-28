@@ -1,10 +1,12 @@
 package kb
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"pgregory.net/rapid"
 )
 
@@ -339,4 +341,76 @@ func TestReconcileItemAliasesPreservesURLTokenAmbiguityAcrossRedirect(t *testing
 			t.Fatal("legacy-only-c1 should have merged into c1-live")
 		}
 	})
+}
+
+func TestReconcileItemAliasesInvalidatesAliasCacheWhenSurvivorUnchanged(t *testing.T) {
+	e := testEngine(t, nil)
+	st := e.Store
+	src := []kbwire.SourceRef{{Channel: "source-a", Entry: sourceEntry}}
+
+	// Survivor already carries every alias, source and metadata field of the hollow duplicate so
+	// convergeHollowPair removes the duplicate file with wrote=false.
+	if err := st.PutItem(&Item{
+		Kind:         KindDoc,
+		ID:           "doc-live",
+		CanonicalKey: "doc:key-cache",
+		Title:        "Survivor",
+		Source:       "source-a",
+		Content:      "full body",
+		Aliases:      []string{"doc-dup", "shared-alias"},
+		Sources:      src,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutItem(&Item{
+		Kind:         KindDoc,
+		ID:           "doc-dup",
+		CanonicalKey: "doc:key-cache",
+		Source:       "source-a",
+		Aliases:      []string{"shared-alias"},
+		Sources:      src,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Prime the 5-minute itemAliases snapshot while both canonical items claim the same names,
+	// marking "shared-alias" and "doc-dup" as ambiguous ("").
+	if _, ok := st.canonicalItemByName(KindDoc, "shared-alias"); ok {
+		t.Fatal("expected shared-alias to be ambiguous before reconciliation")
+	}
+
+	removed, err := e.ReconcileItemAliases()
+	if err != nil {
+		t.Fatalf("ReconcileItemAliases: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1", removed)
+	}
+	if _, ok := st.Item(KindDoc, "doc-dup"); ok {
+		t.Fatal("doc-dup still exists after reconciliation")
+	}
+
+	// Removing the hollow duplicate must invalidate the alias cache immediately even when the
+	// survivor did not need to be rewritten.
+	got, ok := st.canonicalItemByName(KindDoc, "shared-alias")
+	if !ok || got.ID != "doc-live" {
+		t.Fatalf("canonicalItemByName(shared-alias) = (%v, %v), want doc-live", got, ok)
+	}
+	got, ok = st.canonicalItemByName(KindDoc, "doc-dup")
+	if !ok || got.ID != "doc-live" {
+		t.Fatalf("canonicalItemByName(doc-dup) = (%v, %v), want doc-live", got, ok)
+	}
+
+	// A follow-up hollow sighting for the alias must resolve to doc-live instead of creating a
+	// new hollow duplicate file on disk.
+	if _, err := e.IngestItems(context.Background(), "source-b", []kbwire.Item{{
+		Kind:  KindDoc,
+		ID:    "shared-alias",
+		Title: "Mentioned in chat",
+	}}); err != nil {
+		t.Fatalf("IngestItems: %v", err)
+	}
+	if _, recreated := st.Item(KindDoc, "shared-alias"); recreated {
+		t.Fatal("stale alias cache caused IngestItems to create a duplicate hollow stub for shared-alias")
+	}
 }

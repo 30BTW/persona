@@ -623,6 +623,9 @@ func (e *Engine) convergeHollowPair(kind, canonicalID, hollowID string, extra ..
 			}
 			st.itemMeta.drop(pathHollow)
 			st.bumpCountsVersion()
+			if !wrote {
+				st.invalidateItemAliases(next.Kind)
+			}
 			removed = true
 		}
 		return commit{next: &next, wrote: wrote, removed: removed || hollow != nil}, nil
