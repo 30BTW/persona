@@ -2727,9 +2727,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         ultracodeNote = (try? c.decodeIfPresent(String.self, forKey: .ultracodeNote)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
         ultracodePending = (try? c.decodeIfPresent(Bool.self, forKey: .ultracodePending)).flatMap { $0 } ?? false
         ultracodeLostAt = (try? c.decodeIfPresent(Date.self, forKey: .ultracodeLostAt)).flatMap { $0 }.flatMap { $0.isMeaningful ? $0 : nil }
-        let legacy = try decoder.container(keyedBy: HubNaming.Field.self)
-        startedByPersona = try c.decodeIfPresent(Bool.self, forKey: .startedByPersona)
-            ?? legacy.decodeIfPresent(Bool.self, forKey: HubNaming.Field(LegacyNames.startedByField)) ?? false
+        startedByPersona = try c.decodeIfPresent(Bool.self, forKey: .startedByPersona) ?? false
         assistant = try c.decodeIfPresent(Bool.self, forKey: .assistant) ?? false
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived)
         archiveSource = try c.decodeIfPresent(AgentArchiveSource.self, forKey: .archiveSource)

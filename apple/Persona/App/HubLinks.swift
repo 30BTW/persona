@@ -229,7 +229,6 @@ final class HubLink: Identifiable {
         var c = APIClient(config: config, group: group)
         c.requestRoute = { [weak live] in try await live?.waitForRoute() }
         c.extensionsAPI = hello.features.isEmpty ? Self.remembersExtensions(group) : features.contains("extensions")
-        c.personaNaming = live.personaContracts
         let helloRoutes = TaskRouteFeatures(features)
         c.helloTaskRouteFeatures = helloRoutes
         if let roster = managerRoster() {
@@ -254,9 +253,8 @@ final class HubLink: Identifiable {
         return c
     }
 
-    /// Whether the group's hub had the extension routes at its last hello (#1859): what requests made before this launch's
-    /// hello use, so a hub from #1844 on is not asked on its old /api/v1/plugins (counted there until nobody calls it).
-    /// Written only when it changes, so rarely.
+    /// Whether the group's hub advertised extension routes at its last hello (#1859): keeps extension UI state stable
+    /// before this launch's hello. Written only when it changes, so rarely.
     private static func remembersExtensions(_ group: String) -> Bool {
         UserDefaults.standard.bool(forKey: "hubExtensionsAPI." + group)
     }

@@ -240,8 +240,7 @@
         "jarvis.push",
         "jarvisRecording",
         "jarvisRecordingReceipt",
-        "jarvis_group",
-        "started_by_jarvis"
+        "jarvis_group"
       ],
       "path_tokens": [],
       "external_refs": []

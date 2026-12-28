@@ -156,7 +156,7 @@ final class VoiceExtensionKeysUITests: XCTestCase {
 
     /// A value of the voice extension's saved settings on the mock, read synchronously for `waitUntil`.
     private func configValue(_ hub: String, _ field: String) throws -> String? {
-        var req = URLRequest(url: URL(string: hub + "/api/v1/plugins/voice/-/")!)
+        var req = URLRequest(url: URL(string: hub + "/api/v1/extensions/voice/-/")!)
         req.setValue("Bearer mock", forHTTPHeaderField: "Authorization")
         let box = ConfigBox()
         let done = DispatchSemaphore(value: 0)
@@ -173,7 +173,7 @@ final class VoiceExtensionKeysUITests: XCTestCase {
     /// One request to the voice extension's page on the mock; its status.
     @discardableResult
     private func send(_ hub: String, _ method: String, _ rest: String, _ body: [String: Any]? = nil) async throws -> Int {
-        var req = URLRequest(url: URL(string: hub + "/api/v1/plugins/voice/-/" + rest)!)
+        var req = URLRequest(url: URL(string: hub + "/api/v1/extensions/voice/-/" + rest)!)
         req.httpMethod = method
         req.setValue("Bearer mock", forHTTPHeaderField: "Authorization")
         if let body {
@@ -185,7 +185,7 @@ final class VoiceExtensionKeysUITests: XCTestCase {
     }
 
     private func setAddress(_ hub: String, _ field: String, _ url: String) async throws {
-        var req = URLRequest(url: URL(string: hub + "/api/v1/plugins/voice/-/")!)
+        var req = URLRequest(url: URL(string: hub + "/api/v1/extensions/voice/-/")!)
         req.setValue("Bearer mock", forHTTPHeaderField: "Authorization")
         let (data, _) = try await URLSession.shared.data(for: req)
         var config = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["config"] as? [String: Any] ?? [:]
@@ -195,7 +195,7 @@ final class VoiceExtensionKeysUITests: XCTestCase {
     }
 
     private func secretsSet(_ hub: String) async throws -> [String: Bool] {
-        var req = URLRequest(url: URL(string: hub + "/api/v1/plugins/voice/-/")!)
+        var req = URLRequest(url: URL(string: hub + "/api/v1/extensions/voice/-/")!)
         req.setValue("Bearer mock", forHTTPHeaderField: "Authorization")
         let (data, _) = try await URLSession.shared.data(for: req)
         let secrets = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["secrets"] as? [[String: Any]] ?? []

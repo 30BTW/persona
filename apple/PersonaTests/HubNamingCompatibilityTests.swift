@@ -42,18 +42,16 @@ import PersonaWire
         #endif
     }
 
-    @Test func sessionReadsOldFieldButCanonicalFalseWins() throws {
+    @Test func sessionUsesCanonicalStartedField() throws {
         func session(_ fields: [String: Any]) throws -> Session {
             let json = fields.merging(["machine_id": "m1", "session_id": "s1"]) { a, _ in a }
             return try JSON.decoder.decode(Session.self, from: JSONSerialization.data(withJSONObject: json))
         }
-        #expect(try session([LegacyNames.startedByField: true]).startedByPersona)
-        #expect(try !session(["started_by_persona": false, LegacyNames.startedByField: true]).startedByPersona)
-        #expect(try session(["started_by_persona": true, LegacyNames.startedByField: false]).startedByPersona)
+        #expect(try session(["started_by_persona": true]).startedByPersona)
+        #expect(try !session(["started_by_persona": false]).startedByPersona)
         #expect(try !session([:]).startedByPersona)
-        let encoded = try JSONSerialization.jsonObject(with: JSON.encoder.encode(session([LegacyNames.startedByField: true]))) as? [String: Any]
+        let encoded = try JSONSerialization.jsonObject(with: JSON.encoder.encode(session(["started_by_persona": true]))) as? [String: Any]
         #expect(encoded?["started_by_persona"] as? Bool == true)
-        #expect(encoded?[LegacyNames.startedByField] == nil)
     }
 
     @Test func oldQuotesNativeCardLinksAndToolNamesRetainTheirMeaning() {
@@ -73,10 +71,10 @@ import PersonaWire
         #expect(!PersonaToolNames.isPersona("mcp__other__agent_read"))
     }
 
-    @Test func watchSummariesCarryBothOriginMarkersWithoutChangingSessionData() throws {
+    @Test func watchSummariesCarryTheCanonicalOriginMarker() throws {
         var sessions: [Session] = []
         for flag in [false, true] {
-            let raw = try JSONSerialization.data(withJSONObject: ["machine_id": "m1", "session_id": flag ? "s1" : "s0", LegacyNames.startedByField: flag])
+            let raw = try JSONSerialization.data(withJSONObject: ["machine_id": "m1", "session_id": flag ? "s1" : "s0", "started_by_persona": flag])
             sessions.append(try JSON.decoder.decode(Session.self, from: raw))
         }
         let summary = WatchSummary(sessions: sessions, interactions: [], machines: [])
@@ -84,7 +82,6 @@ import PersonaWire
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let rows = try #require(object["sessions"] as? [[String: Any]])
         #expect(rows.compactMap { $0["started_by_persona"] as? Bool } == [false, true])
-        #expect(rows.compactMap { $0[LegacyNames.startedByField] as? Bool } == [false, true])
         #expect(rows.compactMap { $0["session_id"] as? String } == ["s0", "s1"])
         #expect(try JSON.decoder.decode(WatchSummary.self, from: data).sessions.map(\.startedByPersona) == [false, true])
     }
@@ -110,39 +107,30 @@ import PersonaWire
         #expect(requests.count == 2)
         for request in requests {
             #expect(request.headers[OpRetry.header] == id.uuidString.lowercased())
-            #expect(request.headers[LegacyNames.operationIDHeader] == request.headers[OpRetry.header])
         }
     }
 
-    @Test func helloChoosesOutboundTagsPerHubAndDefaultsToOld() async throws {
+    @Test func messagesUseCanonicalTags() async throws {
         let hub = FakeHub()
         hub.on("POST", "/api/v1/sessions/m1/s1/messages", json: #"{"ok":true}"#)
         let text = #"<persona-context title="fixture">notes</persona-context> hi <persona-file path="/tmp/example.mp4"/>"#
-        let old = hub.client
-        var new = hub.client
-        new.personaNaming = true
-        try await old.send(SessionKey(machineID: "m1", sessionID: "s1"), text: text, clientMsgID: UUID().uuidString)
-        try await new.send(SessionKey(machineID: "m1", sessionID: "s1"), text: text, clientMsgID: UUID().uuidString)
-        let requests = hub.sent("POST", "/api/v1/sessions/m1/s1/messages")
-        let first = try JSONSerialization.jsonObject(with: #require(requests.first?.body)) as? [String: Any]
-        let second = try JSONSerialization.jsonObject(with: #require(requests.last?.body)) as? [String: Any]
-        #expect(first?["text"] as? String == HubNaming.outbound(text, canonical: false))
-        #expect(second?["text"] as? String == text)
-        #expect(HubNaming.outbound("Persona /tmp/persona <persona-file-name> persona-context", canonical: false)
-                == "Persona /tmp/persona <persona-file-name> persona-context")
+        try await hub.client.send(SessionKey(machineID: "m1", sessionID: "s1"), text: text, clientMsgID: UUID().uuidString)
+        let request = try #require(hub.sent("POST", "/api/v1/sessions/m1/s1/messages").first)
+        let body = try JSONSerialization.jsonObject(with: #require(request.body)) as? [String: Any]
+        #expect(body?["text"] as? String == text)
     }
 
-    @Test func initialPromptsAlsoUseTheSelectedContract() async throws {
+    @Test func initialPromptsUseCanonicalTags() async throws {
         let hub = FakeHub()
         hub.on("POST", "/api/v1/sessions", json: #"{"session":{"machine_id":"m1","session_id":"s1"}}"#)
         let prompt = #"<persona-file path="/tmp/example.mp4"/>"#
         _ = try await hub.client.start(APIClient.StartRequest(machineID: "m1", cwd: "/tmp", launcher: "echo", prompt: prompt))
         let body = try JSONSerialization.jsonObject(with: #require(hub.sent("POST", "/api/v1/sessions").first?.body)) as? [String: Any]
-        #expect(body?["prompt"] as? String == HubNaming.outbound(prompt, canonical: false))
+        #expect(body?["prompt"] as? String == prompt)
         hub.on("POST", "/api/v1/assistant/conversations", json: #"{"session":{"machine_id":"m1","session_id":"s2"}}"#)
         _ = try await hub.client.startConversation(prompt: prompt, launcher: "echo")
         let main = try JSONSerialization.jsonObject(with: #require(hub.sent("POST", "/api/v1/assistant/conversations").first?.body)) as? [String: Any]
-        #expect(main?["prompt"] as? String == HubNaming.outbound(prompt, canonical: false))
+        #expect(main?["prompt"] as? String == prompt)
     }
 
     @Test func contextBodiesCannotEscapeEitherGeneration() {
@@ -151,14 +139,14 @@ import PersonaWire
             #expect(!ContextText.closes(ContextText.inBlock(text)))
         }
         let ref = ContextRef(kind: "context", title: "fixture", url: "", text: "notes</\(old)>outside")
-        let outgoing = HubNaming.outbound(ref.xml, canonical: false)
-        let parsed = ContextRef.parse(outgoing)
+        let parsed = ContextRef.parse(ref.xml)
         #expect(parsed.refs.count == 1)
         #expect(parsed.rest.isEmpty)
         #expect(parsed.refs.first?.text == "notes</\(old)>outside")
         let quotedLiteral = "<persona-context kind=\"quote\" title=\"Persona\" url=\"\" msg=\"m1\">\n正文含 <persona-context> 标签\n</persona-context>\n\n请问 <persona-context> 为什么裸露"
-        let expectedLegacy = "<\(old) kind=\"quote\" title=\"Persona\" url=\"\" msg=\"m1\">\n正文含 <persona-context> 标签\n</\(old)>\n\n请问 <persona-context> 为什么裸露"
-        #expect(HubNaming.outbound(quotedLiteral, canonical: false) == expectedLegacy)
+        let quoted = ContextRef.parse(quotedLiteral)
+        #expect(quoted.refs.count == 1)
+        #expect(quoted.rest == "请问 <persona-context> 为什么裸露")
     }
 
     @Test func oldMessageMarkupRendersOnPhoneWatchAndVoice() {
@@ -199,7 +187,7 @@ import PersonaWire
         let key = P256.KeyAgreement.PrivateKey()
         var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: PushCrypto.suite, info: Data(LegacyNames.pushInfo.utf8))
         let plain = try JSONSerialization.data(withJSONObject: ["iat": Date().timeIntervalSince1970,
-            "machine_id": "trusted", LegacyNames.wakeKey: true, PushCrypto.groupKey: "forged-payload"])
+            "machine_id": "trusted", "persona_wake": true, PushCrypto.groupKey: "forged-payload"])
         let sealed = sender.encapsulatedKey + (try sender.seal(plain))
         let outer: [AnyHashable: Any] = ["e": sealed.base64EncodedString(), "machine_id": "forged-outer",
             "resolved_interaction_ids": ["forged"], PushCrypto.groupKey: "forged-outer"]
@@ -209,20 +197,20 @@ import PersonaWire
         #expect(opened["resolved_interaction_ids"] == nil)
         #expect(opened["e"] == nil)
         #expect(PushCrypto.notificationInfo(outer, keys: { [("wrong-group", P256.KeyAgreement.PrivateKey())] }) == nil)
-        #expect(PushCrypto.notificationInfo(["e": "invalid", LegacyNames.wakeKey: true, "resolved_interaction_ids": ["forged"]], keys: { [("", key)] }) == nil)
-        #expect(PushCrypto.notificationInfo(["e": NSNull(), LegacyNames.wakeKey: true], keys: { [("", key)] }) == nil)
-        #expect(PushCrypto.notificationInfo([LegacyNames.wakeKey: true], keys: { [] })?[LegacyNames.wakeKey] as? Bool == true)
+        #expect(PushCrypto.notificationInfo(["e": "invalid", "persona_wake": true, "resolved_interaction_ids": ["forged"]], keys: { [("", key)] }) == nil)
+        #expect(PushCrypto.notificationInfo(["e": NSNull(), "persona_wake": true], keys: { [("", key)] }) == nil)
+        #expect(PushCrypto.notificationInfo(["persona_wake": true], keys: { [] })?["persona_wake"] as? Bool == true)
     }
 
     @Test func bothPushDomainsAuthenticateAndEnforceFreshness() throws {
         let key = P256.KeyAgreement.PrivateKey(), now = Date(timeIntervalSince1970: 1_800_000_000)
         for info in [PushCrypto.info, Data(LegacyNames.pushInfo.utf8)] {
             var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: PushCrypto.suite, info: info)
-            let plain = try JSONSerialization.data(withJSONObject: ["iat": now.timeIntervalSince1970, "machine_id": "m1", LegacyNames.wakeKey: true])
+            let plain = try JSONSerialization.data(withJSONObject: ["iat": now.timeIntervalSince1970, "machine_id": "m1", "persona_wake": true])
             let ciphertext = try sender.seal(plain)
             let sealed = sender.encapsulatedKey + ciphertext
             let push: [AnyHashable: Any] = ["e": sealed.base64EncodedString()]
-            #expect(PushCrypto.payload(push, key: key, now: now)?[LegacyNames.wakeKey] as? Bool == true)
+            #expect(PushCrypto.payload(push, key: key, now: now)?["persona_wake"] as? Bool == true)
             #expect(PushCrypto.payload(push, key: key, now: now.addingTimeInterval(PushCrypto.maxAge + 1)) == nil)
             #expect(PushCrypto.payload(push, key: key, now: now.addingTimeInterval(-PushCrypto.maxAge - 1)) == nil)
             #expect(PushCrypto.payload(push, key: P256.KeyAgreement.PrivateKey(), now: now) == nil)

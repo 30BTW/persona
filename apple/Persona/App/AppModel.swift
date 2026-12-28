@@ -8602,7 +8602,7 @@ final class AppModel {
         func encode(to encoder: Encoder) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
             try values.encode(machines, forKey: .machines)
-            try values.encode(sessions.map { NativeSessionEnvelope(session: $0) }, forKey: .sessions)
+            try values.encode(sessions, forKey: .sessions)
             try values.encode(interactions, forKey: .interactions)
             try values.encodeIfPresent(assistant?.strippingLiveFields(), forKey: .assistant)
             try values.encodeIfPresent(managers, forKey: .managers)

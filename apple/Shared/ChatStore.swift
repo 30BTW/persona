@@ -3417,7 +3417,7 @@ nonisolated struct PendingMessage: Identifiable, Hashable, Codable, Sendable {
 
     /// Comparable form: what the transcript keeps of it — the phone's image note, pasted wrappers and Claude's
     /// "[Image #21]" placeholders removed, whitespace ignored, and a context or file block read under either
-    /// generation's tag name (a hub from before the rename keeps what `HubNaming.outbound` sent it).
+    /// generation's tag name (historical transcripts may keep the previous tag).
     private static let normalized = TextMemo<String>(limit: 512)
 
     static func normalize(_ s: String) -> String {

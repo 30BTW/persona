@@ -32,13 +32,14 @@ struct PendingArrivalTests {
         #expect(s.pending.isEmpty)
     }
 
-    // A hub from before the rename gets the context block under the old tag name (HubNaming.outbound) and keeps it so in
-    // the transcript: still the message. The bubble of a new chat started from Hand to AI stayed beside it for a minute.
+    // A historical transcript may carry the old context tag name; the parser keeps it readable and matches the
+    // pending bubble.
     @Test func aContextBlockUnderTheOldTagNameArrives() {
         let s = store()
         let text = ContextRef(kind: "context", title: "Email · Sample", url: "", text: "Hi, can we move it to Tuesday?").xml + "\n\nSummarize it"
+        let oldText = text.replacingOccurrences(of: "persona-context", with: LegacyNames.contextTag)
         s.pending = [PendingMessage(text: text, images: [])]
-        s.merge([user(5, HubNaming.outbound(text, canonical: false), at: Date())])
+        s.merge([user(5, oldText, at: Date())])
         #expect(s.pending.isEmpty)
     }
 

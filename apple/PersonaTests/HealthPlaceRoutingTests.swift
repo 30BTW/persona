@@ -577,7 +577,6 @@ struct HealthPlaceRoutingTests {
         let catalog = #"""
         {"ui":[{"extension":"health","id":"home","title":"Health","placement":"nav_page","icon":"heart"}]}
         """#
-        hub.on("GET", "/api/v1/plugins/-/ui") { _ in Data(catalog.utf8) }
         hub.on("GET", "/api/v1/extensions/-/ui") { _ in Data(catalog.utf8) }
 
         let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: "slot-driver-" + UUID().uuidString))

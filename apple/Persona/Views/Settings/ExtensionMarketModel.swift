@@ -7,7 +7,7 @@ import PersonaWire
 // are the preview's digest) and removed when it came from that market; and the markets themselves (added with an
 // optional token that is never shown again, refreshed, removed). Only with a hub that says `markets: true`.
 
-/// One of GET /api/v1/plugins/-/markets.
+/// One of GET /api/v1/extensions/-/markets.
 nonisolated struct ExtensionMarket: Codable, Hashable, Sendable, Identifiable {
     var id: String
     /// What was added: https://… or github:owner/repo.
@@ -39,15 +39,12 @@ nonisolated struct ExtensionMarket: Codable, Hashable, Sendable, Identifiable {
     var wantsGitHubToken: Bool { spec.hasPrefix("github:") && !hasToken }
 
     enum CodingKeys: String, CodingKey {
-        case id, spec, name, description, homepage, plugins, warnings, error, official
+        case id, spec, name, description, homepage, plugins = "extensions", warnings, error, official
         case hasToken = "has_token", fetchedAt = "fetched_at", addedAt = "added_at", downloadsUpdatedAt = "downloads_updated_at"
     }
 }
 
 extension ExtensionMarket {
-    private enum NewKeys: String, CodingKey { case extensions }
-
-    /// The count is `extensions` under /api/v1/extensions, `plugins` under the old path (#1844).
     nonisolated init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -58,7 +55,6 @@ extension ExtensionMarket {
         hasToken = try c.decodeIfPresent(Bool.self, forKey: .hasToken) ?? false
         official = try c.decodeIfPresent(Bool.self, forKey: .official)
         plugins = try c.decodeIfPresent(Int.self, forKey: .plugins)
-            ?? decoder.container(keyedBy: NewKeys.self).decodeIfPresent(Int.self, forKey: .extensions)
         warnings = try c.decodeIfPresent([String].self, forKey: .warnings)
         error = try c.decodeIfPresent(String.self, forKey: .error)
         fetchedAt = try c.decodeIfPresent(Date.self, forKey: .fetchedAt)
@@ -126,7 +122,7 @@ nonisolated enum ExtensionPopularity {
     }
 }
 
-/// GET /api/v1/plugins/-/catalog.
+/// GET /api/v1/extensions/-/catalog.
 nonisolated struct ExtensionCatalog: Decodable, Sendable {
     var markets: [ExtensionMarket]
     var plugins: [ExtensionCatalogItem]
@@ -134,16 +130,14 @@ nonisolated struct ExtensionCatalog: Decodable, Sendable {
     var downloadsUpdatedAt: Date?
 
     private enum CodingKeys: String, CodingKey {
-        case markets, plugins, extensions, platform
+        case markets, plugins = "extensions", platform
         case downloadsUpdatedAt = "downloads_updated_at"
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         markets = try c.decodeIfPresent([ExtensionMarket].self, forKey: .markets) ?? []
-        // `extensions` under /api/v1/extensions, `plugins` under the old path (#1844).
-        plugins = try c.decodeIfPresent([ExtensionCatalogItem].self, forKey: .extensions)
-            ?? c.decodeIfPresent([ExtensionCatalogItem].self, forKey: .plugins) ?? []
+        plugins = try c.decodeIfPresent([ExtensionCatalogItem].self, forKey: .plugins) ?? []
         platform = try c.decodeIfPresent(String.self, forKey: .platform)
         downloadsUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .downloadsUpdatedAt)
         // Derive the order once when the response changes, never while a row renders (P4).
@@ -326,7 +320,7 @@ extension APIClient {
 
     func previewCatalogExtension(market: String, plugin: String) async throws -> ExtensionPreview {
         try JSON.decoder.decode(ExtensionPreview.self, from: try await request("POST", extensionPath("/-/catalog/preview"),
-                                                                             body: ["market": market, extensionsAPI ? "extension" : "plugin": plugin], timeout: 120))
+                                                                             body: ["market": market, "extension": plugin], timeout: 120))
     }
 
     func installExtension(preview: ExtensionPreview, discardRetained: Bool = false) async throws -> HubExtensionDetail {

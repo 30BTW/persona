@@ -127,17 +127,15 @@ nonisolated struct OpenerListing: Decodable, Hashable, Sendable {
     }
 }
 
-/// GET /api/v1/extensions (/api/v1/plugins on an older hub) as the marks read it: an item that does not decode is left
-/// out, not the list.
+/// GET /api/v1/extensions as the marks read it: an item that does not decode is left out, not the list.
 nonisolated struct OpenerListings: Decodable, Sendable {
     var items: [OpenerListing]
 
-    private enum CodingKeys: String, CodingKey { case extensions, plugins }
+    private enum CodingKeys: String, CodingKey { case extensions }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let all = try c.decodeIfPresent([Lossy<OpenerListing>].self, forKey: .extensions)
-            ?? c.decodeIfPresent([Lossy<OpenerListing>].self, forKey: .plugins) ?? []
+        let all = try c.decodeIfPresent([Lossy<OpenerListing>].self, forKey: .extensions) ?? []
         items = all.compactMap(\.value)
     }
 }
@@ -234,8 +232,7 @@ extension AutoConversationSource {
 
     /// Whether the hub on screen lists extensions (its hello's features): a mark drawn before the hello asks again after it.
     var hubListsExtensions: Bool {
-        let features = deps.features()
-        return features.contains("extensions") || features.contains("plugins")
+        deps.features().contains("extensions")
     }
 
     /// What the mark of a conversation `opener` opened draws in place of the origin's (`brand`): nil for the origin's.

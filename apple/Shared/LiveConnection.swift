@@ -678,8 +678,6 @@ final class LiveConnection {
     /// This connection's hello resumed the hub's broadcast stream (`resumed: true`): it replays what this app missed,
     /// so nothing needs fetching again (AppModel.didConnect). Set before `onConnected`.
     @ObservationIgnored private(set) var resumed = false
-    /// Only this connection's authenticated hello may enable canonical outbound contracts.
-    private(set) var personaContracts = false
     /// The send receipts this connection's authenticated hello vouches for (docs/protocol/protocol.md "Message feedback
     /// (#5258)"): none until it comes, and none again as soon as the socket drops, another opens or the credential
     /// changes. A receipt of a kind it does not vouch for is dropped here, before `onEvent`. Observed, so what offers
@@ -778,7 +776,6 @@ final class LiveConnection {
     }
 
     func disconnect() {
-        personaContracts = false
         trust(.untrusted)
         generation += 1
         cancelRoute()
@@ -838,7 +835,6 @@ final class LiveConnection {
         task = nil
         local?.close()
         local = nil
-        personaContracts = false
         trust(.untrusted)
         endDrop()
         stalled = false
@@ -923,7 +919,6 @@ final class LiveConnection {
     private func open(replacing reason: LinkSwitch.Reason = .config) {
         guard let config, !suspended else { return }
         if state == .connected, drop == nil, switching == nil { switching = LinkSwitch(at: .now, reason: reason) }
-        personaContracts = false
         trust(.untrusted)
         generation += 1
         cancelRoute()
@@ -1237,7 +1232,6 @@ final class LiveConnection {
         guard gen == generation else { return }
         if config?.isDemo != true { DevProbe.socket(.dropped) }
         let attempt = state != .connected // not a drop: this attempt never connected
-        personaContracts = false
         trust(.untrusted)
         if closeCode == .policyViolation, let compat = HubCompat(errorCode: closeReason?.trimmingCharacters(in: .whitespacesAndNewlines)) {
             recordIncompatibility(compat, message: incompatibleMessage)
@@ -1305,9 +1299,8 @@ final class LiveConnection {
         })
     }
 
-    /// This socket's authenticated hello: what it may send under the canonical contracts, and which receipts to trust.
+    /// This socket's authenticated hello: which receipts to trust.
     private func heard(_ hello: HubHello) {
-        personaContracts = hello.features.contains(HubNaming.feature)
         trust(hello.sendReceipts)
     }
 

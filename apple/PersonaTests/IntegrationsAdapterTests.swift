@@ -98,7 +98,7 @@ struct IntegrationsAdapterTests {
                 return (Data(#"{"default":"assistant","managers":[]}"#.utf8), response)
             }
             let transport = IntegrationsTransport.make(scope: scope, activeConfig: activeConfig, locale: { "en" }, send: send)
-            return IntegrationsClient(baseURL: scope.routedBaseURL, usesExtensionRoutes: scope.usesExtensionRoutes, transport: transport)
+            return IntegrationsClient(baseURL: scope.routedBaseURL, transport: transport)
         }
 
         let initial = try #require(IntegrationsHubScope.current(from: model))
@@ -134,7 +134,7 @@ struct IntegrationsAdapterTests {
         var createdScopes: [IntegrationsHubScope] = []
         host.configureFactory { scope in
             createdScopes.append(scope)
-            let client = IntegrationsClient(baseURL: scope.routedBaseURL, usesExtensionRoutes: scope.usesExtensionRoutes) { request in
+            let client = IntegrationsClient(baseURL: scope.routedBaseURL) { request in
                 let url = try #require(request.url)
                 let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil))
                 if url.path.hasSuffix("/managers") {
@@ -151,7 +151,6 @@ struct IntegrationsAdapterTests {
             group: "",
             config: ServerConfig(url: Self.hubURL, token: "token-a"),
             routedBaseURL: Self.hubURL,
-            usesExtensionRoutes: true,
             isDemo: false
         )
         let firstStore = try #require(await host.sync(scope: scopeA, manager: IntegrationManagerID("assistant")))
@@ -232,7 +231,6 @@ struct IntegrationsAdapterTests {
             group: "",
             config: ServerConfig(url: Self.hubURL, token: "token-live"),
             routedBaseURL: Self.hubURL,
-            usesExtensionRoutes: true,
             isDemo: false
         )
         let state = ConflictHubState()
@@ -687,7 +685,6 @@ struct IntegrationsAdapterTests {
             group: "",
             config: ServerConfig(url: Self.hubURL, token: "token-live"),
             routedBaseURL: Self.hubURL,
-            usesExtensionRoutes: true,
             isDemo: false
         )
         let hub = NegotiatingHub()
@@ -949,7 +946,6 @@ struct IntegrationsAdapterTests {
             group: "",
             config: ServerConfig(url: Self.hubURL, token: "token-live"),
             routedBaseURL: Self.hubURL,
-            usesExtensionRoutes: true,
             isDemo: false
         )
         let gate = CancelledLoadGate()

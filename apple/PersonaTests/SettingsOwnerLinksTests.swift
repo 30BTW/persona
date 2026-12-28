@@ -105,7 +105,7 @@ struct SettingsOwnerLinksTests {
         let url = try #require(URL(string: "persona://settings/extensions/notes"))
         for (manager, want) in [("work", nil), (nil, "assistant")] as [(String?, String?)] {
             let hub = FakeHub()
-            hub.on("POST", "/api/v1/plugins/notes/-/ui/home", json: #"{"open_url":"persona://settings/extensions/notes"}"#)
+            hub.on("POST", "/api/v1/extensions/notes/-/ui/home", json: #"{"open_url":"persona://settings/extensions/notes"}"#)
             let page = ExtensionViewModel(plugin: "notes", ui: "home", deps: .init(api: { hub.client }), manager: manager)
             let outcome = await page.perform(ExtensionAction(id: "settings"))
             #expect(outcome.url == url && outcome.settingsOwner == .page(manager))
@@ -127,7 +127,7 @@ struct SettingsOwnerLinksTests {
         let savedTab = UserDefaults.standard.object(forKey: "app.tab")
         defer { UserDefaults.standard.set(savedTab, forKey: "app.tab") }
         let hub = FakeHub()
-        hub.on("POST", "/api/v1/plugins/notes/-/ui/home", json: #"{"open_url":"persona://settings/connectors/phone"}"#)
+        hub.on("POST", "/api/v1/extensions/notes/-/ui/home", json: #"{"open_url":"persona://settings/connectors/phone"}"#)
         let page = ExtensionViewModel(plugin: "notes", ui: "home", deps: .init(api: { hub.client }), manager: "work")
         let outcome = await page.perform(ExtensionAction(id: "settings"))
         #expect(outcome.url?.absoluteString == "persona://settings/connectors/phone")
@@ -179,7 +179,7 @@ struct SettingsOwnerLinksTests {
     func thePhoneConnectorActionRejectsLookAlikeLinks(_ raw: String) async throws {
         let response = try JSONEncoder().encode(ExtensionActionResult(openUrl: raw))
         let hub = FakeHub()
-        hub.on("POST", "/api/v1/plugins/notes/-/ui/home") { _ in response }
+        hub.on("POST", "/api/v1/extensions/notes/-/ui/home") { _ in response }
         let page = ExtensionViewModel(plugin: "notes", ui: "home", deps: .init(api: { hub.client }))
 
         let outcome = await page.perform(ExtensionAction(id: "settings"))

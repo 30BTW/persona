@@ -57,12 +57,11 @@ extension APIClient {
         struct Body: Encodable {
             var market: String
             var extensionID: String
-            var plugin: String
             var background = true
-            enum CodingKeys: String, CodingKey { case market, plugin, extensionID = "extension", background = "async" }
+            enum CodingKeys: String, CodingKey { case market, extensionID = "extension", background = "async" }
         }
         return try Self.operation(try await request("POST", extensionPath("/-/catalog/preview"),
-                                                    body: Body(market: market, extensionID: id, plugin: id), timeout: 60))
+                                                    body: Body(market: market, extensionID: id), timeout: 60))
     }
 
     /// The user agreed to the preview: the operation it came from goes on to install (or upgrade) it.

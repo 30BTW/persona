@@ -190,12 +190,12 @@ struct ExtensionCodeHostingTests {
     }
 
     private func bodies(_ hub: FakeHub) throws -> [JSONValue] {
-        try hub.sent("POST", "/api/v1/plugins/github/-/ui/pr").map { try JSON.decoder.decode(JSONValue.self, from: $0.body ?? Data()) }
+        try hub.sent("POST", "/api/v1/extensions/github/-/ui/pr").map { try JSON.decoder.decode(JSONValue.self, from: $0.body ?? Data()) }
     }
 
     @Test func anActionsOwnValuesWinOverTheComponentsAndTheAppSendsItsPageVersion() async throws {
         let hub = FakeHub()
-        hub.on("POST", "/api/v1/plugins/github/-/ui/pr", json: #"{"view":\#(try Self.example("View.code-review.json"))}"#)
+        hub.on("POST", "/api/v1/extensions/github/-/ui/pr", json: #"{"view":\#(try Self.example("View.code-review.json"))}"#)
         let m = page(hub)
         await m.load()
         let reply = ExtensionAction(id: "reply", values: ["thread": "t1"])
@@ -217,7 +217,7 @@ struct ExtensionCodeHostingTests {
 
     @Test func aTabSendsItsValueAndTheSearch() async throws {
         let hub = FakeHub()
-        hub.on("POST", "/api/v1/plugins/github/-/ui/pr", json: #"{"view":\#(try Self.example("View.code-review.json"))}"#)
+        hub.on("POST", "/api/v1/extensions/github/-/ui/pr", json: #"{"view":\#(try Self.example("View.code-review.json"))}"#)
         let m = page(hub)
         await m.load()
         #expect(m.values["tab"] == "files", "the tabs' value is what the View says")
@@ -228,7 +228,7 @@ struct ExtensionCodeHostingTests {
 
     @Test func aComposerKeepsWhatIsTypedWhenDrawnAgain() async throws {
         let hub = FakeHub()
-        hub.on("POST", "/api/v1/plugins/github/-/ui/pr", json: #"{"view":\#(try Self.example("View.code-overview.json"))}"#)
+        hub.on("POST", "/api/v1/extensions/github/-/ui/pr", json: #"{"view":\#(try Self.example("View.code-overview.json"))}"#)
         let m = page(hub)
         await m.load()
         let composer = m.view?.sections.flatMap(\.items).compactMap { c -> ExtensionComposerComponent? in if case .composer(let x) = c { x } else { nil } }.first

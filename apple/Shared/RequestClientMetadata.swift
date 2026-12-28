@@ -45,7 +45,6 @@ nonisolated struct RequestClientMetadata: Equatable, Sendable {
     var headers: [String: String] {
         var out = [
             Self.headerName: value,
-            LegacyNames.clientHeader: value,
             Self.clientProtocolHeader: String(clientProtocol),
             Self.minHubProtocolHeader: String(minHubProtocol),
         ]

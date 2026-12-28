@@ -6,7 +6,7 @@ import PersonaWire
 
 @MainActor final class ExtensionComposeHandoffTests: XCTestCase {
     private let text = "Plan the next step."
-    private let pagePath = "/api/v1/plugins/example/-/ui/dashboard"
+    private let pagePath = "/api/v1/extensions/example/-/ui/dashboard"
     private let roster = #"{"default":"assistant","managers":[{"id":"assistant","name":"Default","online":true,"default":true},{"id":"work","name":"Work","online":true}]}"#
 
     func testComposeIsAllowedOnAnyExtensionPageIncludingTheLegacyScheme() throws {

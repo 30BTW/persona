@@ -9,7 +9,7 @@ import PersonaWire
 
 @MainActor @Suite(.serialized)
 struct ExtensionConversationSheetTests {
-    private static let path = "/api/v1/plugins/example/-/ui/page"
+    private static let path = "/api/v1/extensions/example/-/ui/page"
     private static let intentJSON = #"{"conversation":{"scope":"note","object_ref":"obj_abcd","prompt_id":"review","presentation":"panel"}}"#
     private static let validRowJSON = #"{"sessions":[{"machine_id":"box","session_id":"thread","assistant":true,"manager":"owner"}]}"#
 

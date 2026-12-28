@@ -20,7 +20,7 @@ struct IntegrationsClientTests {
             .init("GET", "/api/v1/managers", nil, body: Fixtures.roster),
             .init("GET", "/api/v1/assistant/integrations", "assistant", body: Fixtures.catalog),
         ])
-        let client = IntegrationsClient(baseURL: baseURL, usesExtensionRoutes: true) { request in
+        let client = IntegrationsClient(baseURL: baseURL) { request in
             let (data, original) = try await hub.respond(request)
             let path = try #require(original.url?.path)
             let url = try #require(URL(string: responseBase + path))
@@ -49,7 +49,7 @@ struct IntegrationsClientTests {
     func rejectsDifferentResponseURLAsInvalidResponse(_ target: String) async throws {
         let base = try #require(URL(string: "https://example.com:8443"))
         let responseURL = try #require(URL(string: target))
-        let client = IntegrationsClient(baseURL: base, usesExtensionRoutes: true) { request in
+        let client = IntegrationsClient(baseURL: base) { request in
             let url = try #require(request.url)
             #expect(url.absoluteString == "https://example.com:8443/api/v1/extensions/shared/-/?entry_lists=1")
             let response = try #require(HTTPURLResponse(url: responseURL, statusCode: 200, httpVersion: nil, headerFields: nil))
@@ -210,8 +210,8 @@ struct IntegrationsClientTests {
 
     @Test func preRosterHubAllowsOnlyTheBuiltInAssistant() async throws {
         let rosterMissing = ScriptedHub.Exchange("GET", "/api/v1/managers", nil, status: 404, body: "404 page not found")
-        let hub = ScriptedHub([rosterMissing, rosterMissing] + Fixtures.legacyCollections(manager: "assistant", extensionRoot: "plugins"))
-        let client = hub.makeClient(usesExtensionRoutes: false)
+        let hub = ScriptedHub([rosterMissing, rosterMissing] + Fixtures.legacyCollections(manager: "assistant"))
+        let client = hub.client
         await #expect(throws: IntegrationFailure.unknownManager) {
             try await client.catalog(for: IntegrationManagerID("m-work"))
         }
@@ -271,9 +271,9 @@ extension Fixtures {
     }
     """
 
-    static func legacyCollections(manager: String, extensionRoot: String = "extensions") -> [ScriptedHub.Exchange] {
+    static func legacyCollections(manager: String) -> [ScriptedHub.Exchange] {
         [
-            .init("GET", "/api/v1/\(extensionRoot)", manager, body: #"{"\#(extensionRoot)":[{"id":"shared"}]}"#),
+            .init("GET", "/api/v1/extensions", manager, body: #"{"extensions":[{"id":"shared"}]}"#),
             .init("GET", "/api/v1/channels", manager, body: #"{"channels":[{"id":"shared"}]}"#),
             .init("GET", "/api/v1/connectors", manager, body: #"{"connectors":[]}"#),
             .init("GET", "/api/v1/subscriptions", manager, body: #"{"subscriptions":[]}"#),

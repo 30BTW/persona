@@ -29,7 +29,7 @@ struct CarPlayVoiceSessionTests {
     }
 
     private static let assistantJSON = #"{"machine_id":"m1","launcher":"claude","cwd":"/tmp","conversations":[],"main":"main-1"}"#
-    private static let pluginsJSON = #"{"plugins":[{"id":"voice","name":"Voice","kind":"voice","status":"running"}]}"#
+    private static let pluginsJSON = #"{"extensions":[{"id":"voice","name":"Voice","kind":"voice","status":"running"}]}"#
 
     /// Cold start while the phone app is suspended (`live.suspended == true`, `assistantMain == nil`) with an
     /// unreachable HTTPS hub behind a configured tunnel: `assistant()`, `pluginList()`, and the voice WebSocket all
@@ -73,7 +73,7 @@ struct CarPlayVoiceSessionTests {
         )
         #expect(failure == nil)
         #expect(fakeHub.paths.contains("/api/v1/assistant"))
-        #expect(fakeHub.paths.contains { $0 == "/api/v1/plugins" || $0 == "/api/v1/extensions" })
+        #expect(fakeHub.paths.contains { $0 == "/api/v1/extensions" })
         #expect(LocalProxies.shared.routed.contains(hubID))
 
         let localURL = try #require(HubTransport.via(hub.config.url))
@@ -161,7 +161,7 @@ struct CarPlayVoiceSessionTests {
         )
         #expect(failure == nil)
         #expect(!fakeHub.paths.contains("/api/v1/assistant"), "cached assistantMain skips redundant /api/v1/assistant")
-        #expect(fakeHub.paths.contains { $0 == "/api/v1/plugins" || $0 == "/api/v1/extensions" })
+        #expect(fakeHub.paths.contains { $0 == "/api/v1/extensions" })
         #expect(LocalProxies.shared.routed.contains(hubID))
         #expect(rig.socket?.request.url?.host() == "127.0.0.1")
 
@@ -187,7 +187,6 @@ struct CarPlayVoiceSessionTests {
 
         let fake = FakeHub(url: rawURL.absoluteString)
         fake.on("GET", "/api/v1/assistant", json: Self.assistantJSON)
-        fake.on("GET", "/api/v1/plugins", json: Self.pluginsJSON)
         fake.on("GET", "/api/v1/extensions", json: Self.pluginsJSON)
 
         let link = try #require(model.link(group))
@@ -234,7 +233,6 @@ struct CarPlayVoiceSessionTests {
         let model = makeModel([hub])
         let fake = FakeHub(url: member.url.absoluteString)
         fake.on("GET", "/api/v1/assistant", json: Self.assistantJSON)
-        fake.on("GET", "/api/v1/plugins", json: Self.pluginsJSON)
         fake.on("GET", "/api/v1/extensions", json: Self.pluginsJSON)
 
         let link = try #require(model.link(hub.group))
@@ -282,7 +280,6 @@ struct CarPlayVoiceSessionTests {
         let model = makeModel([hub])
         let fake = FakeHub(url: recovered.url.absoluteString)
         fake.on("GET", "/api/v1/assistant", json: Self.assistantJSON)
-        fake.on("GET", "/api/v1/plugins", json: Self.pluginsJSON)
         fake.on("GET", "/api/v1/extensions", json: Self.pluginsJSON)
 
         let link = try #require(model.link(hub.group))
@@ -419,7 +416,6 @@ struct CarPlayVoiceSessionTests {
 
         let fake = FakeHub(url: directConfig.url.absoluteString)
         fake.on("GET", "/api/v1/assistant", json: Self.assistantJSON)
-        fake.on("GET", "/api/v1/plugins", json: Self.pluginsJSON)
         fake.on("GET", "/api/v1/extensions", json: Self.pluginsJSON)
 
         let link = try #require(model.link(hub.group))
@@ -489,7 +485,7 @@ private final class LocalCarPlayHub: @unchecked Sendable {
                     (status, body) = ("200 OK", #"{"ok":true,"hub_id":"hub-carplay","version":"test"}"#)
                 case "/api/v1/assistant":
                     (status, body) = ("200 OK", assistantJSON)
-                case "/api/v1/plugins", "/api/v1/extensions":
+                case "/api/v1/extensions":
                     (status, body) = ("200 OK", pluginsJSON)
                 default:
                     (status, body) = ("404 Not Found", #"{"error":"not found"}"#)

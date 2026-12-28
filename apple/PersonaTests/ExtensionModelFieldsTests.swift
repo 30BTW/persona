@@ -327,22 +327,22 @@ struct ExtensionModelFieldsTests {
 
     @Test func everyDetailRequestOptsIntoObjectLists() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-model-routing/-/", json: Self.detail())
-        hub.on("PUT", "/api/v1/plugins/example-model-routing/-/config", json: Self.detail())
+        hub.on("GET", "/api/v1/extensions/example-model-routing/-/", json: Self.detail())
+        hub.on("PUT", "/api/v1/extensions/example-model-routing/-/config", json: Self.detail())
         _ = try await hub.client.plugin("example-model-routing")
         _ = try await hub.client.setExtension("example-model-routing", config: [:])
         _ = try await hub.client.setExtension("example-model-routing", config: [:], preserveEntries: true)
-        #expect(hub.sent("GET", "/api/v1/plugins/example-model-routing/-/").map { $0.query["object_lists"] } == ["1"])
-        let puts = hub.sent("PUT", "/api/v1/plugins/example-model-routing/-/config")
+        #expect(hub.sent("GET", "/api/v1/extensions/example-model-routing/-/").map { $0.query["object_lists"] } == ["1"])
+        let puts = hub.sent("PUT", "/api/v1/extensions/example-model-routing/-/config")
         #expect(puts.map(\.query) == [["entry_lists": "1", "object_lists": "1"],
                                       ["entry_lists": "1", "object_lists": "1", "preserve_entries": "1"]])
     }
 
     @Test func objectListRowsStartFromTheDefaultsAndKeepAnExplicitEmptyList() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-model-routing/-/", json: Self.detail())
+        hub.on("GET", "/api/v1/extensions/example-model-routing/-/", json: Self.detail())
         var sent: [JSONValue] = []
-        hub.on("PUT", "/api/v1/plugins/example-model-routing/-/config") { req in
+        hub.on("PUT", "/api/v1/extensions/example-model-routing/-/config") { req in
             let body = try JSON.decoder.decode(JSONValue.self, from: #require(req.body))
             sent.append(body)
             // The hub answers with what it saved.
@@ -387,7 +387,7 @@ struct ExtensionModelFieldsTests {
 
     @Test func aLauncherPickedBeforeItsListIsReadClearsOnceTheListIsIn() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-model-routing/-/",
+        hub.on("GET", "/api/v1/extensions/example-model-routing/-/",
                json: Self.detail(configJSON: #"{"agent_launcher":"claude","agent_model":"opus","agent_effort":"xhigh"}"#))
         hub.on("GET", "/api/v1/model-config/providers/launcher.claude/models", json: Self.claudeJSON)
         hub.on("GET", "/api/v1/model-config/providers/launcher.codex/models", json: Self.codexJSON)
@@ -423,9 +423,9 @@ struct ExtensionModelFieldsTests {
 
     private static func echoingHub(_ detailJSON: String) -> (FakeHub, () -> [JSONValue]) {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-model-routing/-/", json: detailJSON)
+        hub.on("GET", "/api/v1/extensions/example-model-routing/-/", json: detailJSON)
         var sent: [JSONValue] = []
-        hub.on("PUT", "/api/v1/plugins/example-model-routing/-/config") { req in
+        hub.on("PUT", "/api/v1/extensions/example-model-routing/-/config") { req in
             let body = try JSON.decoder.decode(JSONValue.self, from: #require(req.body))
             sent.append(body)
             // The hub answers with the detail holding what it saved.
@@ -438,7 +438,7 @@ struct ExtensionModelFieldsTests {
 
     @Test func aLauncherTypedWhileTheLaunchersAreUnreadClearsLikeAPickedOne() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-model-routing/-/",
+        hub.on("GET", "/api/v1/extensions/example-model-routing/-/",
                json: Self.detail(configJSON: #"{"agent_launcher":"claude","agent_model":"opus","agent_effort":"max"}"#))
         // Codex's list comes late.
         hub.onAsync("GET", "/api/v1/model-config/providers/launcher.codex/models") { _ in
@@ -484,7 +484,7 @@ struct ExtensionModelFieldsTests {
         // level stay, nothing waits, and the settings are unchanged.
         for loaded in [false, true] {
             let hub = FakeHub()
-            hub.on("GET", "/api/v1/plugins/example-model-routing/-/",
+            hub.on("GET", "/api/v1/extensions/example-model-routing/-/",
                    json: Self.detail(configJSON: #"{"agent_launcher":"codex","agent_model":"gpt-4.1-legacy","agent_effort":"max"}"#))
             hub.on("GET", "/api/v1/model-config/providers/launcher.codex/models", json: Self.codexJSON)
             hub.on("GET", "/api/v1/model-config/providers/launcher.claude/models", json: Self.claudeJSON)
@@ -544,7 +544,7 @@ struct ExtensionModelFieldsTests {
 
     @Test func typedNumbersFollowRemovedEntries() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-entries/-/", json: #"""
+        hub.on("GET", "/api/v1/extensions/example-entries/-/", json: #"""
         {"id": "example-entries", "name": "Example Entries", "kind": "connectors", "status": "running", "source": "installed",
          "enabled": true, "secrets": [], "permissions": [],
          "form": {"fields": [{"name": "accounts", "type": "array", "max_items": 4, "secret": {"name": "key", "title": "Key"},

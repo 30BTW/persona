@@ -74,7 +74,7 @@ struct VoiceManagerFollowUpTests {
         defer { VoiceSupport.shared.forget(group: group) }
         let fake = FakeHub(url: config.url.absoluteString)
         fake.on("GET", "/api/v1/assistant", json: Self.assistantJSON)
-        for prefix in ["/api/v1/extensions", "/api/v1/plugins"] {
+        for prefix in ["/api/v1/extensions", "/api/v1/extensions"] {
             fake.on("GET", prefix, json: #"{"extensions":[{"id":"voice","name":"Voice","kind":"voice","status":"running","manager":"\#(stamp)"}]}"#)
             // The extension runs but has no key yet: its own manager says so.
             fake.on("GET", prefix + "/voice/info") { req in

@@ -314,11 +314,7 @@ actor ScriptedHub {
     init(_ exchanges: [Exchange]) { self.exchanges = exchanges }
 
     nonisolated var client: IntegrationsClient {
-        makeClient(usesExtensionRoutes: true)
-    }
-
-    nonisolated func makeClient(usesExtensionRoutes: Bool) -> IntegrationsClient {
-        IntegrationsClient(baseURL: URL(string: "https://example.com")!, usesExtensionRoutes: usesExtensionRoutes) { request in
+        IntegrationsClient(baseURL: URL(string: "https://example.com")!) { request in
             try await self.respond(request)
         }
     }

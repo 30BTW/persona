@@ -230,10 +230,10 @@ struct VoiceWireTests {
         #expect(VoiceEndpoint.url(secure, extensionID: "voice").absoluteString == "wss://hub.example.com/persona/api/v1/extensions/voice/ws")
     }
 
-    /// A hub from before the rename has the extension routes under /api/v1/plugins only.
+    /// A hub from before the rename has the extension routes under /api/v1/extensions only.
     @Test func socketAddressOnAnOlderHub() {
         let old = APIClient(config: ServerConfig(url: URL(string: "https://hub.example.com")!, token: "t"))
-        #expect(VoiceEndpoint.url(old, extensionID: "voice").absoluteString == "wss://hub.example.com/api/v1/plugins/voice/ws")
+        #expect(VoiceEndpoint.url(old, extensionID: "voice").absoluteString == "wss://hub.example.com/api/v1/extensions/voice/ws")
     }
 
     // MARK: PCM and the uplink

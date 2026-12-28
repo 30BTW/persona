@@ -10,12 +10,12 @@ import PersonaWire
 // schema/extension/view.schema.json); what follows is how the app reads them.
 
 nonisolated extension ExtensionUIPlace: Identifiable {
-    /// The extension that draws it: `extension` under /api/v1/extensions, `plugin` under the old path (#1844).
-    var owner: String { self.extension?.isEmpty == false ? self.extension! : (plugin ?? "") }
+    /// The extension that draws it: `extension` in `/api/v1/extensions` responses.
+    var owner: String { self.extension ?? "" }
     /// Stable identity for lists containing slots from more than one extension.
     var scopedID: String { owner + "/" + id }
     /// The extension's name (its entries say whose they are).
-    var ownerName: String? { extensionName?.isEmpty == false ? extensionName : pluginName }
+    var ownerName: String? { extensionName }
 
     /// The slots this app draws (anything else from a newer hub is ignored). `extension_page` is UI version 3's name for
     /// `plugin_page` (docs/extensions/extensions.md「UI version 3」, compatibility).

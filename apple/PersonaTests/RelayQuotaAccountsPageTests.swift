@@ -12,7 +12,7 @@ import PersonaWire
 struct RelayQuotaAccountsPageTests {
     private static let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appending(path: "Fixtures/relay-accounts-view.json")
-    private static let path = "/api/v1/plugins/quota-relay/-/ui/sidebar"
+    private static let path = "/api/v1/extensions/quota-relay/-/ui/sidebar"
 
     /// One of the fixture's views (`default`, `kiro`, `detail`) as the JSON the hub would send.
     private static func raw(_ name: String) throws -> String {

@@ -9,7 +9,7 @@ import PersonaWire
 /// value.
 @MainActor
 struct ExtensionControlsTests {
-    private static let path = "/api/v1/plugins/home/-/ui/page"
+    private static let path = "/api/v1/extensions/home/-/ui/page"
 
     private nonisolated static func view(on: Bool = false, minutes: Int = 10) -> String {
         """

@@ -8,10 +8,10 @@ import PersonaWire
 /// Retry when the plugin failed), and View in Session (persona://inbox/<id>/source) back to today's body.
 @MainActor struct InboxItemSlotTests {
     private static let list = #"""
-    {"ui":[{"plugin":"larkext","plugin_name":"飞书","id":"event","title":"事件","placement":"inbox_item","size":"full",
+    {"ui":[{"extension":"larkext","extension_name":"飞书","id":"event","title":"事件","placement":"inbox_item","size":"full",
             "connector":"lark"},
-           {"plugin":"other","id":"nowhere","title":"没有连接器","placement":"inbox_item"},
-           {"plugin":"example-gateway","id":"usage","title":"用量","placement":"nav_page"}]}
+           {"extension":"other","id":"nowhere","title":"没有连接器","placement":"inbox_item"},
+           {"extension":"example-gateway","id":"usage","title":"用量","placement":"nav_page"}]}
     """#
 
     private static let event = #"""
@@ -34,7 +34,7 @@ import PersonaWire
     }
 
     private func listing(_ hub: FakeHub, _ json: String = Self.list) {
-        hub.on("GET", "/api/v1/plugins/-/ui") { req in
+        hub.on("GET", "/api/v1/extensions/-/ui") { req in
             #expect(req.query["placement"] == "inbox_item", "only the inbox_item slot")
             return Data(json.utf8)
         }
@@ -92,7 +92,7 @@ import PersonaWire
         #expect(!s.plain(lark) && !s.plain(mail), "nothing known yet: an item waits for the list")
         await s.reload()
         #expect(s.places?.map(\.id) == ["event"], "only inbox_item contributions that name their connector")
-        #expect(s.place(for: "lark")?.plugin == "larkext" && s.place(for: "mail") == nil)
+        #expect(s.place(for: "lark")?.owner == "larkext" && s.place(for: "mail") == nil)
         #expect(!s.plain(lark) && s.plain(mail))
         #expect(InboxItemSlotModel(item: mail, slots: s).phase == .plain, "known not to be a plugin's: no spinner first")
         #expect(InboxItemSlotModel(item: lark, slots: s).phase == .asking)
@@ -113,7 +113,7 @@ import PersonaWire
         // Opened at launch, before the hub's hello: not settled as today's detail for want of its features.
         let hub = FakeHub()
         listing(hub)
-        hub.on("POST", "/api/v1/plugins/larkext/-/ui/event", json: Self.event)
+        hub.on("POST", "/api/v1/extensions/larkext/-/ui/event", json: Self.event)
         let s = slots(hub, features: [])
         let slot = InboxItemSlotModel(item: try item("lark:F1:1051", source: "lark"), slots: s, deps: .init(api: { hub.client }))
         #expect(slot.phase == .asking)
@@ -129,11 +129,11 @@ import PersonaWire
         let slot = InboxItemSlotModel(item: try item("lark:F1:1051", source: "lark"), slots: s, deps: .init(api: { hub.client }))
         await slot.start()
         #expect(slot.phase == .plain && slot.page == nil)
-        #expect(hub.sent("GET", "/api/v1/plugins/-/ui").count == 1 && hub.requests.count == 1, "nothing drawn")
+        #expect(hub.sent("GET", "/api/v1/extensions/-/ui").count == 1 && hub.requests.count == 1, "nothing drawn")
 
         // One that cannot answer at all: the same, and nothing waits on it after.
         let broken = FakeHub()
-        broken.on("GET", "/api/v1/plugins/-/ui") { _ in throw APIError(status: 500, message: "boom") }
+        broken.on("GET", "/api/v1/extensions/-/ui") { _ in throw APIError(status: 500, message: "boom") }
         let b = slots(broken)
         let other = InboxItemSlotModel(item: try item("lark:F1:1051", source: "lark"), slots: b, deps: .init(api: { broken.client }))
         await other.start()
@@ -145,7 +145,7 @@ import PersonaWire
         let hub = FakeHub()
         listing(hub)
         var bodies: [JSONValue] = []
-        hub.on("POST", "/api/v1/plugins/larkext/-/ui/event") { req in
+        hub.on("POST", "/api/v1/extensions/larkext/-/ui/event") { req in
             bodies.append(try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data()))
             if bodies.last?["action"] == .string("reply") { return Data(#"{"toast":"已回复"}"#.utf8) }
             return Data(Self.event.utf8)
@@ -185,7 +185,7 @@ import PersonaWire
                         APIError(status: 404, message: "no such item", fields: ["code": "not_found"])] {
             let hub = FakeHub()
             listing(hub)
-            hub.on("POST", "/api/v1/plugins/larkext/-/ui/event") { _ in throw refusal }
+            hub.on("POST", "/api/v1/extensions/larkext/-/ui/event") { _ in throw refusal }
             let slot = InboxItemSlotModel(item: try item("lark:F1:1051", source: "lark"), slots: slots(hub),
                                           deps: .init(api: { hub.client }))
             await slot.start()
@@ -200,20 +200,20 @@ import PersonaWire
                         APIError(status: 0, message: "连不上 hub")] {
             let hub = FakeHub()
             listing(hub)
-            hub.on("POST", "/api/v1/plugins/larkext/-/ui/event") { _ in throw failure }
+            hub.on("POST", "/api/v1/extensions/larkext/-/ui/event") { _ in throw failure }
             let slot = InboxItemSlotModel(item: try item("lark:F1:1051", source: "lark"), slots: slots(hub),
                                           deps: .init(api: { hub.client }))
             await slot.start()
-            #expect(slot.phase == .plain && slot.failure == failure.message && slot.place?.pluginName == "飞书")
+            #expect(slot.phase == .plain && slot.failure == failure.message && slot.place?.ownerName == "飞书")
 
             // Retry once the plugin is back: its page.
-            hub.on("POST", "/api/v1/plugins/larkext/-/ui/event", json: Self.event)
+            hub.on("POST", "/api/v1/extensions/larkext/-/ui/event", json: Self.event)
             await slot.retry()
             #expect(slot.phase == .plugin && slot.failure == nil && slot.page?.view != nil)
         }
         let hub = FakeHub()
         listing(hub)
-        hub.on("POST", "/api/v1/plugins/larkext/-/ui/event", json: #"{}"#)
+        hub.on("POST", "/api/v1/extensions/larkext/-/ui/event", json: #"{}"#)
         let slot = InboxItemSlotModel(item: try item("lark:F1:1051", source: "lark"), slots: slots(hub), deps: .init(api: { hub.client }))
         await slot.start()
         #expect(slot.phase == .plain && slot.failure != nil, "no view in the answer: the plugin drew nothing")
@@ -240,7 +240,7 @@ import PersonaWire
     @Test func openInChatShowsTheItemsOwnSource() async throws {
         let hub = FakeHub()
         listing(hub)
-        hub.on("POST", "/api/v1/plugins/larkext/-/ui/event") { req in
+        hub.on("POST", "/api/v1/extensions/larkext/-/ui/event") { req in
             let b = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             switch b["action"]?.string {
             case "open": return Data(#"{"open_url":"persona://inbox/lark:F1:1051/source"}"#.utf8)
@@ -278,17 +278,17 @@ import PersonaWire
         api = second.client
         #expect(slots.places == nil && slots.place(for: "lark") == nil)
         await slots.reload()
-        #expect(slots.places == [] && second.sent("GET", "/api/v1/plugins/-/ui").count == 1)
+        #expect(slots.places == [] && second.sent("GET", "/api/v1/extensions/-/ui").count == 1)
         // A failed refresh keeps the list already read for the same Hub.
         listing(second)
         await slots.reload()
-        second.on("GET", "/api/v1/plugins/-/ui") { _ in throw APIError(status: 0, message: "offline") }
+        second.on("GET", "/api/v1/extensions/-/ui") { _ in throw APIError(status: 0, message: "offline") }
         await slots.reload()
         #expect(slots.place(for: "lark")?.id == "event")
     }
 
     @Test func thePlaceAndContextCode() throws {
-        let place = try JSON.decoder.decode(ExtensionUIPlace.self, from: Data(#"{"plugin":"p","id":"u","title":"t","placement":"inbox_item","connector":"lark"}"#.utf8))
+        let place = try JSON.decoder.decode(ExtensionUIPlace.self, from: Data(#"{"extension":"p","id":"u","title":"t","placement":"inbox_item","connector":"lark"}"#.utf8))
         #expect(place.connector == "lark" && ExtensionUIPlace.slots.contains("inbox_item"))
         let ctx = try JSON.decoder.decode(JSONValue.self, from: JSONEncoder().encode(ExtensionUIContext.here(item: "lark:F1:1051")))
         #expect(ctx["item"] == .string("lark:F1:1051") && ctx["machine"] == nil && ctx["launcher"] == nil)

@@ -82,7 +82,7 @@ struct ExtensionHeaderThumbnailTests {
         let goodPath = "/api/v1/extensions/catalog/-/image/header_ok"
         let corruptPath = "/api/v1/extensions/catalog/-/image/header_corrupt"
         let missingPath = "/api/v1/extensions/catalog/-/image/header_missing"
-        hub.on("POST", "/api/v1/plugins/catalog/-/ui/detail", json: #"{"view":{"sections":[]}}"#)
+        hub.on("POST", "/api/v1/extensions/catalog/-/ui/detail", json: #"{"view":{"sections":[]}}"#)
         hub.on("GET", goodPath) { _ in png }
         hub.on("GET", corruptPath) { _ in Data("not-a-valid-image".utf8) }
         hub.on("GET", missingPath) { _ in throw APIError(status: 404, message: "not found") }

@@ -62,60 +62,57 @@ struct ExtensionEntryListsTests {
     // MARK: 1. Wire contract: entry_lists=1 & preserve_entries=1
 
     @Test func everyDetailRequestOptsIntoEntryListsAndImmediateSavesPreserveEntries() async throws {
-        for extensionsAPI in [false, true] {
-            let root = extensionsAPI ? "/api/v1/extensions" : "/api/v1/plugins"
-            let hub = FakeHub()
-            let sample = Self.makeDetail()
-            hub.on("GET", "\(root)/example-entries/-/", json: sample)
-            hub.on("PUT", "\(root)/example-entries/-/enabled", json: sample)
-            hub.on("PUT", "\(root)/example-entries/-/contributions/ui/page", json: sample)
-            hub.on("PUT", "\(root)/example-entries/-/auto-upgrade", json: sample)
-            hub.on("PUT", "\(root)/example-entries/-/config", json: sample)
-            hub.on("PUT", "\(root)/example-entries/-/secrets/entry_saved", json: sample)
-            hub.on("DELETE", "\(root)/example-entries/-/secrets/entry_saved", json: sample)
-            hub.on("DELETE", "\(root)/example-entries/-/handoff-rules/rule_1", json: sample)
-            hub.on("POST", "\(root)/-/install", json: sample)
-            hub.on("POST", "\(root)/example-entries/-/upgrade", json: sample)
+        let root = "/api/v1/extensions"
+        let hub = FakeHub()
+        let sample = Self.makeDetail()
+        hub.on("GET", "\(root)/example-entries/-/", json: sample)
+        hub.on("PUT", "\(root)/example-entries/-/enabled", json: sample)
+        hub.on("PUT", "\(root)/example-entries/-/contributions/ui/page", json: sample)
+        hub.on("PUT", "\(root)/example-entries/-/auto-upgrade", json: sample)
+        hub.on("PUT", "\(root)/example-entries/-/config", json: sample)
+        hub.on("PUT", "\(root)/example-entries/-/secrets/entry_saved", json: sample)
+        hub.on("DELETE", "\(root)/example-entries/-/secrets/entry_saved", json: sample)
+        hub.on("DELETE", "\(root)/example-entries/-/handoff-rules/rule_1", json: sample)
+        hub.on("POST", "\(root)/-/install", json: sample)
+        hub.on("POST", "\(root)/example-entries/-/upgrade", json: sample)
 
-            var client = hub.client
-            client.extensionsAPI = extensionsAPI
+        let client = hub.client
 
-            _ = try await client.plugin("example-entries")
-            _ = try await client.setExtension("example-entries", enabled: false)
-            _ = try await client.setExtensionContribution("example-entries", point: "ui", id: "page", enabled: false)
-            _ = try await client.setExtension("example-entries", autoUpgrade: true)
-            _ = try await client.setExtension("example-entries", config: ["x": .number(1)])
-            _ = try await client.setExtension("example-entries", config: ["x": .number(2)], preserveEntries: true)
-            _ = try await client.setExtension("example-entries", secret: "entry_saved", value: "placeholder-5678")
-            _ = try await client.setExtension("example-entries", secret: "entry_saved", reference: "op://Dev/Accounts/one")
-            _ = try await client.clearExtension("example-entries", secret: "entry_saved")
-            _ = try await client.removeHandoffRule("example-entries", rule: "rule_1")
-            let preview = try JSON.decoder.decode(ExtensionPreview.self, from: Data(#"{"preview_id":"pv","permissions_digest":"dig","manifest":{"id":"example-entries"},"permissions":[]}"#.utf8))
-            _ = try await client.installExtension(preview: preview)
-            _ = try await client.upgradeExtension("example-entries", preview: preview)
+        _ = try await client.plugin("example-entries")
+        _ = try await client.setExtension("example-entries", enabled: false)
+        _ = try await client.setExtensionContribution("example-entries", point: "ui", id: "page", enabled: false)
+        _ = try await client.setExtension("example-entries", autoUpgrade: true)
+        _ = try await client.setExtension("example-entries", config: ["x": .number(1)])
+        _ = try await client.setExtension("example-entries", config: ["x": .number(2)], preserveEntries: true)
+        _ = try await client.setExtension("example-entries", secret: "entry_saved", value: "placeholder-5678")
+        _ = try await client.setExtension("example-entries", secret: "entry_saved", reference: "op://Dev/Accounts/one")
+        _ = try await client.clearExtension("example-entries", secret: "entry_saved")
+        _ = try await client.removeHandoffRule("example-entries", rule: "rule_1")
+        let preview = try JSON.decoder.decode(ExtensionPreview.self, from: Data(#"{"preview_id":"pv","permissions_digest":"dig","manifest":{"id":"example-entries"},"permissions":[]}"#.utf8))
+        _ = try await client.installExtension(preview: preview)
+        _ = try await client.upgradeExtension("example-entries", preview: preview)
 
-            #expect(hub.sent("GET", "\(root)/example-entries/-/").singleQuery("entry_lists") == "1")
-            #expect(hub.sent("PUT", "\(root)/example-entries/-/enabled").singleQuery("entry_lists") == "1")
-            #expect(hub.sent("PUT", "\(root)/example-entries/-/contributions/ui/page").singleQuery("entry_lists") == "1")
-            #expect(hub.sent("PUT", "\(root)/example-entries/-/auto-upgrade").singleQuery("entry_lists") == "1")
-            #expect(hub.sent("DELETE", "\(root)/example-entries/-/secrets/entry_saved").singleQuery("entry_lists") == "1")
-            #expect(hub.sent("DELETE", "\(root)/example-entries/-/handoff-rules/rule_1").singleQuery("entry_lists") == "1")
-            #expect(hub.sent("POST", "\(root)/-/install").singleQuery("entry_lists") == "1")
-            #expect(hub.sent("POST", "\(root)/example-entries/-/upgrade").singleQuery("entry_lists") == "1")
+        #expect(hub.sent("GET", "\(root)/example-entries/-/").singleQuery("entry_lists") == "1")
+        #expect(hub.sent("PUT", "\(root)/example-entries/-/enabled").singleQuery("entry_lists") == "1")
+        #expect(hub.sent("PUT", "\(root)/example-entries/-/contributions/ui/page").singleQuery("entry_lists") == "1")
+        #expect(hub.sent("PUT", "\(root)/example-entries/-/auto-upgrade").singleQuery("entry_lists") == "1")
+        #expect(hub.sent("DELETE", "\(root)/example-entries/-/secrets/entry_saved").singleQuery("entry_lists") == "1")
+        #expect(hub.sent("DELETE", "\(root)/example-entries/-/handoff-rules/rule_1").singleQuery("entry_lists") == "1")
+        #expect(hub.sent("POST", "\(root)/-/install").singleQuery("entry_lists") == "1")
+        #expect(hub.sent("POST", "\(root)/example-entries/-/upgrade").singleQuery("entry_lists") == "1")
 
-            let secretPuts = hub.sent("PUT", "\(root)/example-entries/-/secrets/entry_saved")
-            #expect(secretPuts.count == 2)
-            #expect(secretPuts.allSatisfy { $0.query["entry_lists"] == "1" })
+        let secretPuts = hub.sent("PUT", "\(root)/example-entries/-/secrets/entry_saved")
+        #expect(secretPuts.count == 2)
+        #expect(secretPuts.allSatisfy { $0.query["entry_lists"] == "1" })
 
-            let configPuts = hub.sent("PUT", "\(root)/example-entries/-/config")
-            #expect(configPuts.count == 2)
-            #expect(configPuts[0].query == ["entry_lists": "1", "object_lists": "1"])
-            #expect(configPuts[1].query == ["entry_lists": "1", "object_lists": "1", "preserve_entries": "1"])
+        let configPuts = hub.sent("PUT", "\(root)/example-entries/-/config")
+        #expect(configPuts.count == 2)
+        #expect(configPuts[0].query == ["entry_lists": "1", "object_lists": "1"])
+        #expect(configPuts[1].query == ["entry_lists": "1", "object_lists": "1", "preserve_entries": "1"])
 
-            // Verify URL formatting puts both query parameters cleanly in canonical order.
-            let built = client.url(client.extensionPath("/example-entries/-/config"), query: APIClient.preserveEntriesQuery)
-            #expect(built.query == "entry_lists=1&object_lists=1&preserve_entries=1")
-        }
+        // Verify URL formatting puts both query parameters cleanly in canonical order.
+        let built = client.url(client.extensionPath("/example-entries/-/config"), query: APIClient.preserveEntriesQuery)
+        #expect(built.query == "entry_lists=1&object_lists=1&preserve_entries=1")
     }
 
     // MARK: 2. Decoding & Display Helpers
@@ -208,9 +205,9 @@ struct ExtensionEntryListsTests {
         var preservedConfigs: [JSONValue] = []
         var sentSecrets: [(String, String)] = []
 
-        hub.on("GET", "/api/v1/plugins/example-entries/-/") { _ in Data(currentJSON.utf8) }
+        hub.on("GET", "/api/v1/extensions/example-entries/-/") { _ in Data(currentJSON.utf8) }
         var refuseNext: APIError?
-        hub.on("PUT", "/api/v1/plugins/example-entries/-/config") { req in
+        hub.on("PUT", "/api/v1/extensions/example-entries/-/config") { req in
             let body = try JSON.decoder.decode(JSONValue.self, from: #require(req.body))
             let cfg = try #require(body["config"]?.object)
             if req.query["preserve_entries"] == "1" {
@@ -246,7 +243,7 @@ struct ExtensionEntryListsTests {
             currentJSON = Self.makeDetail(maxItems: 2, entriesJSON: encodedAccounts, secretsJSON: encodedSecrets)
             return Data(currentJSON.utf8)
         }
-        hub.on("PUT", "/api/v1/plugins/example-entries/-/secrets/entry_saved") { req in
+        hub.on("PUT", "/api/v1/extensions/example-entries/-/secrets/entry_saved") { req in
             let body = try JSON.decoder.decode([String: String].self, from: #require(req.body))
             let value = try #require(body["value"])
             sentSecrets.append(("entry_saved", value))
@@ -325,7 +322,7 @@ struct ExtensionEntryListsTests {
 
     @Test func defaultMaxEntriesCapsAt32WhenSchemaOmitsMaxItems() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-entries/-/", json: Self.makeDetail(maxItems: nil, entriesJSON: "[]", secretsJSON: "[]"))
+        hub.on("GET", "/api/v1/extensions/example-entries/-/", json: Self.makeDetail(maxItems: nil, entriesJSON: "[]", secretsJSON: "[]"))
         let page = ExtensionModel(id: "example-entries", deps: .init(api: { hub.client }))
         await page.load()
         for _ in 0..<40 { page.addEntry(to: "accounts") }
@@ -338,9 +335,9 @@ struct ExtensionEntryListsTests {
         do {
             let hub = FakeHub()
             let json = Self.makeDetail(required: false, minItems: 1)
-            hub.on("GET", "/api/v1/plugins/example-entries/-/", json: json)
+            hub.on("GET", "/api/v1/extensions/example-entries/-/", json: json)
             var sent: JSONValue?
-            hub.on("PUT", "/api/v1/plugins/example-entries/-/config") { req in
+            hub.on("PUT", "/api/v1/extensions/example-entries/-/config") { req in
                 sent = try JSON.decoder.decode(JSONValue.self, from: #require(req.body))
                 return Data(Self.makeDetail(required: false, minItems: 1, entriesJSON: "[]", secretsJSON: "[]").utf8)
             }
@@ -356,9 +353,9 @@ struct ExtensionEntryListsTests {
         do {
             let hub = FakeHub()
             let json = Self.makeDetail(required: true, minItems: 0)
-            hub.on("GET", "/api/v1/plugins/example-entries/-/", json: json)
+            hub.on("GET", "/api/v1/extensions/example-entries/-/", json: json)
             var sent: JSONValue?
-            hub.on("PUT", "/api/v1/plugins/example-entries/-/config") { req in
+            hub.on("PUT", "/api/v1/extensions/example-entries/-/config") { req in
                 sent = try JSON.decoder.decode(JSONValue.self, from: #require(req.body))
                 return Data(Self.makeDetail(required: true, minItems: 0, entriesJSON: "[]", secretsJSON: "[]").utf8)
             }
@@ -373,7 +370,7 @@ struct ExtensionEntryListsTests {
         // 3. Required list at declared minItems 1 refuses removal.
         do {
             let hub = FakeHub()
-            hub.on("GET", "/api/v1/plugins/example-entries/-/", json: Self.makeDetail(required: true, minItems: 1))
+            hub.on("GET", "/api/v1/extensions/example-entries/-/", json: Self.makeDetail(required: true, minItems: 1))
             let page = ExtensionModel(id: "example-entries", deps: .init(api: { hub.client }))
             await page.load()
             page.removeEntry(from: "accounts", key: "entry_saved")
@@ -384,8 +381,8 @@ struct ExtensionEntryListsTests {
 
     @Test func cleanImmediateSaveAdoptsRemoteEntriesAddedElsewhere() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-entries/-/", json: Self.makeDetail(maxItems: 4))
-        hub.on("PUT", "/api/v1/plugins/example-entries/-/config") { req in
+        hub.on("GET", "/api/v1/extensions/example-entries/-/", json: Self.makeDetail(maxItems: 4))
+        hub.on("PUT", "/api/v1/extensions/example-entries/-/config") { req in
             #expect(req.query["entry_lists"] == "1")
             #expect(req.query["preserve_entries"] == "1")
             // Hub preserved a second entry added elsewhere while applying the machine switch.
@@ -407,10 +404,10 @@ struct ExtensionEntryListsTests {
     @Test func setEnabledAndRebuildPreserveSavedDraftAndEntryKeys() async throws {
         let hub = FakeHub()
         var enabled = true
-        hub.on("GET", "/api/v1/plugins/example-entries/-/") { _ in
+        hub.on("GET", "/api/v1/extensions/example-entries/-/") { _ in
             Data(Self.makeDetail(maxItems: 4).replacingOccurrences(of: #""enabled": true"#, with: #""enabled": \#(enabled)"#).utf8)
         }
-        hub.on("PUT", "/api/v1/plugins/example-entries/-/enabled") { _ in
+        hub.on("PUT", "/api/v1/extensions/example-entries/-/enabled") { _ in
             enabled.toggle()
             return Data(Self.makeDetail(maxItems: 4).replacingOccurrences(of: #""enabled": true"#, with: #""enabled": \#(enabled)"#).utf8)
         }
@@ -440,7 +437,7 @@ struct ExtensionEntryListsTests {
 
     @Test func launcherFieldsInsideEntryListsTriggerLauncherLoading() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-entries/-/", json: Self.makeDetail(includeLauncherField: true))
+        hub.on("GET", "/api/v1/extensions/example-entries/-/", json: Self.makeDetail(includeLauncherField: true))
         hub.on("GET", "/api/v1/launchers", json: #"{"launchers":[{"name":"claude","source":"builtin"}]}"#)
         let page = ExtensionModel(id: "example-entries", deps: .init(api: { hub.client }))
         await page.load()
@@ -450,9 +447,9 @@ struct ExtensionEntryListsTests {
 
     @Test func undrawnInvalidConfigRoutesToFormErrorAndEntryIdErrorRoutesToFieldError() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-entries/-/", json: Self.makeDetail())
+        hub.on("GET", "/api/v1/extensions/example-entries/-/", json: Self.makeDetail())
         var errorField = "accounts[0]._id"
-        hub.on("PUT", "/api/v1/plugins/example-entries/-/config") { _ in
+        hub.on("PUT", "/api/v1/extensions/example-entries/-/config") { _ in
             throw APIError(status: 400, message: "bad config", fields: ["code": "invalid_config", "field": errorField, "message": "Refused by hub"])
         }
         let page = ExtensionModel(id: "example-entries", deps: .init(api: { hub.client }))
@@ -475,7 +472,7 @@ struct ExtensionEntryListsTests {
 
     @Test func entryListSectionRendersLightDarkDefaultAndLargestText() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-entries/-/", json: Self.makeDetail(maxItems: 3))
+        hub.on("GET", "/api/v1/extensions/example-entries/-/", json: Self.makeDetail(maxItems: 3))
         let page = ExtensionModel(id: "example-entries", deps: .init(api: { hub.client }))
         await page.load()
         // Add a second unsaved entry so both saved (Set · ends in 1234, enabled Secret) and unsaved (save-first, disabled Secret) states show.

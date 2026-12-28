@@ -14,7 +14,6 @@ import PersonaWire
         hub.on("GET", "/api/v1/lark/accounts", json: #"{"accounts":[{"id":2,"signed_in":true,"unread":0,"avatar":"photo/one","avatar_url":"\#(route)"}],"default":2}"#)
         hub.on("GET", "/api/v1/lark/conversations", json: #"{"conversations":[\#(chat)],"account_id":"user-68"}"#)
         hub.on("GET", "/api/v1/lark/conversations/studio/messages", json: #"{"messages":[\#(message)],"has_older":false}"#)
-        hub.on("GET", "/api/v1/lark/flags", json: #"{"conversations":[],"messages":[{"feed_id":"studio","chat_name":"Studio","chat_avatar":"\#(legacy)","chat_avatar_url":"\#(route)","message":\#(message)}]}"#)
         hub.on("GET", "/api/v1/lark/conversations/studio/members", json: #"{"members":[{"user_id":"river","name":"River","avatar":"\#(legacy)","avatar_url":"\#(route)"}]}"#)
         hub.on("GET", "/api/v1/lark/users/river", json: #"{"displayName":"River","avatarUrl":"photo/one","avatar_url":"\#(route)","coverUrl":"/api/media/cover"}"#)
         hub.on("GET", "/api/v1/inbox", json: #"{"items":[{"id":"l","source":"lark","kind":"mention","account":"feishu","account_name":"Lark","title":"Studio","preview":"Hello","count":1,"avatar":"\#(legacy)","avatar_url":"\#(route)","lark":{"feed_id":"studio","is_group":true}}]}"#)
@@ -22,14 +21,13 @@ import PersonaWire
         let account = try #require(try await api.larkAccounts().accounts.first)
         let conversation = try #require(try await api.larkConversations().conversations.first)
         let sender = try #require(try await api.larkMessages("studio").messages.first)
-        let flagged = try #require(try await api.larkFlags().messages.first)
         let member = try #require(try await api.larkMembers("studio", query: "").members.first)
         let profile = try await api.larkProfile("river")
         let inbox = try #require(try await api.inbox().first)
-        #expect([account.picture, conversation.picture, sender.senderPicture, member.picture, profile.picture, flagged.chatAvatarURL,
+        #expect([account.picture, conversation.picture, sender.senderPicture, member.picture, profile.picture,
                  inbox.avatarURL, inbox.larkConversation?.picture].allSatisfy { $0 == route })
         #expect(account.avatar == "photo/one" && profile.avatarUrl == "photo/one")
-        #expect([conversation.avatar, sender.senderAvatar, member.avatar, inbox.avatar, flagged.chatAvatar].allSatisfy { $0 == legacy })
+        #expect([conversation.avatar, sender.senderAvatar, member.avatar, inbox.avatar].allSatisfy { $0 == legacy })
         #expect(profile.coverUrl == "/api/media/cover")
 
         let cached = try JSON.decoder.decode(LarkMessage.self, from: JSON.encoder.encode(sender))

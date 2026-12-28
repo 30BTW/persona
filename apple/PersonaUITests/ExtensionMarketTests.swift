@@ -184,7 +184,7 @@ final class ExtensionMarketTests: XCTestCase {
     /// and off, greyed out, and its footer says the setting applies again; with the master switch on it can be flipped.
     /// Both switches are put back on after.
     @MainActor func testMasterSwitchOffGreysOutTheExtensionsSwitch() throws {
-        let master = "/api/v1/plugins/-/upgrades", own = "/api/v1/plugins/example-gateway/-/auto-upgrade"
+        let master = "/api/v1/extensions/-/upgrades", own = "/api/v1/extensions/example-gateway/-/auto-upgrade"
         defer {
             try? marketRequest("PUT", path: master, body: ["auto": true])
             try? marketRequest("PUT", path: own, body: ["auto": true])
@@ -222,9 +222,9 @@ final class ExtensionMarketTests: XCTestCase {
     }
 
     @MainActor func testRemovedMarketKeepsPreferenceButPausesUpdates() throws {
-        try marketRequest("DELETE", path: "/api/v1/plugins/-/markets/3f2a9c1d0b")
+        try marketRequest("DELETE", path: "/api/v1/extensions/-/markets/3f2a9c1d0b")
         defer {
-            try? marketRequest("POST", path: "/api/v1/plugins/-/markets", body: ["spec": "https://plugins.example.com/persona/persona-extensions.json"])
+            try? marketRequest("POST", path: "/api/v1/extensions/-/markets", body: ["spec": "https://plugins.example.com/persona/persona-extensions.json"])
         }
         let app = try launch(["-openExtension", "example-gateway"])
         let toggle = app.switches["plugin-auto-upgrade"].firstMatch

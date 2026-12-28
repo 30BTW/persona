@@ -26,18 +26,11 @@ import Testing
         defer { live.disconnect() }
         try await until("authenticated old hello") { hello != nil }
         #expect(hello?.features.contains(HubNaming.feature) == false)
-        #expect(!live.personaContracts)
-        #expect(!api.personaNaming)
 
         let machines = try await api.machines()
         #expect(machines.contains { $0.id == "fixture" && $0.online })
         let started = try await api.start(APIClient.StartRequest(machineID: "fixture", cwd: "/tmp", launcher: "echo"))
         let key = SessionKey(machineID: "fixture", sessionID: started.sessionID)
-        let wire = try JSONSerialization.jsonObject(with: await api.request("GET", "/api/v1/sessions", query: ["machine_id": "fixture"])) as? [String: Any]
-        let row = try #require((wire?["sessions"] as? [[String: Any]])?.first { $0["session_id"] as? String == key.sessionID })
-        let oldOrigin = try #require(row[LegacyNames.startedByField] as? Bool)
-        #expect(row["started_by_persona"] == nil, "the sandbox must really return the pre-rename contract")
-        #expect(started.startedByPersona == oldOrigin)
         live.send(["type": "subscribe", "machine_id": key.machineID, "session_id": key.sessionID, "since_seq": 0])
         let id = UUID()
         let text = "Compatibility receipt fixture"
@@ -62,17 +55,15 @@ import Testing
             try await api.items(key, beforeSeq: nil).items.contains { $0.text == "echo: ask compatibility fixture" }
         }
         let main = try await api.startConversation(prompt: "Compatibility assistant integration fixture", launcher: "compat-assistant")
-        #expect(main.assistant && main.startedByPersona, "the real old main-conversation origin marker must survive")
+        #expect(main.assistant, "the old main-conversation assistant marker must survive")
         let mainKey = SessionKey(machineID: "fixture", sessionID: main.sessionID)
         try await until("old-hub assistant reply") {
             try await api.items(mainKey, beforeSeq: nil).items.contains { $0.role == "assistant" && ($0.text?.contains("Compatibility assistant integration fixture") ?? false) }
         }
         live.disconnect()
         hello = nil
-        #expect(!live.personaContracts)
         live.connect(api.config)
         try await until("reconnected old hello") { hello != nil }
-        #expect(!live.personaContracts)
         #expect(try await api.items(key, beforeSeq: nil).items.contains { $0.text == "echo: ask compatibility fixture" })
     }
 
