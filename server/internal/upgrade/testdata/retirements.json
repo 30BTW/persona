@@ -2021,6 +2021,124 @@
       ],
       "state": "deprecated",
       "removed_in": ""
+    },
+    {
+      "id": "hub.legacy-request-header-aliases",
+      "kind": "wire-field",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "client-replacement"]},
+      "providers": [
+        {"file": "server/internal/compat/legacy.go", "match": "literal", "value": "func Header(h http.Header, name string) string", "count": 1},
+        {"file": "server/internal/compat/legacy.go", "match": "literal", "value": "func SetHeader(h http.Header, name, value string)", "count": 1},
+        {"file": "server/internal/hub/compatibility.go", "match": "literal", "value": "compat.SetHeader(r.Header, name, value)", "count": 1},
+        {"file": "server/internal/hub/peer_node.go", "match": "symbol", "value": "SetHeader", "count": 3},
+        {"file": "server/internal/hub/federation/peer_tunnel.go", "match": "symbol", "value": "SetHeader", "count": 4}
+      ],
+      "consumers": [
+        {"match": "json-key", "value": "X-Jarvis-Client"},
+        {"match": "json-key", "value": "X-Jarvis-Op-Id"},
+        {"match": "json-key", "value": "X-Jarvis-CSRF"},
+        {"match": "json-key", "value": "X-Jarvis-Source"},
+        {"match": "json-key", "value": "X-Jarvis-Peer-Ttl"},
+        {"match": "json-key", "value": "X-Jarvis-Peer-Source"},
+        {"match": "json-key", "value": "X-Jarvis-Peer-Node"},
+        {"match": "json-key", "value": "X-Jarvis-Peer-From"},
+        {"match": "json-key", "value": "X-Jarvis-Peer-Tunnel"},
+        {"match": "json-key", "value": "X-Jarvis-Peer-Client"},
+        {"match": "json-key", "value": "X-Jarvis-Peer-Local"},
+        {"match": "json-key", "value": "X-Jarvis-Peer-Auth"}
+      ],
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.1.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/pull/48473#discussion_r5079686249"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/50fdef8c45b96fb8921314e8d3d7185b681c19f0"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/d1505290f730e621119274ced33272935203a07f"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/fffbef636cbad3c3309bdbf52fa25afbd9518e5f"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/2cd8d713e408211a7610e209c508b9bdb674b26c"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.29.0"
+    },
+    {
+      "id": "hub.legacy-session-origin-key",
+      "kind": "wire-field",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "client-replacement"]},
+      "providers": [
+        {"file": "server/internal/proto/compatibility.go", "match": "json-key", "value": "started_by_jarvis", "type": "sessionWire", "symbol": "LegacyStarted"},
+        {"file": "server/internal/proto/compatibility.go", "match": "json-key", "value": "started_by_jarvis", "type": "sessionWireIn", "symbol": "LegacyStarted"},
+        {"file": "server/internal/proto/session_wire.go", "match": "symbol", "value": "legacyStartedMember", "count": 1},
+        {"file": "server/internal/compat/legacy.go", "match": "symbol", "value": "StartedField", "count": 1}
+      ],
+      "consumers": [
+        {"match": "json-key", "value": "started_by_jarvis"}
+      ],
+      "fallback_consumers": [
+        {"match": "json-key", "value": "started_by_jarvis", "min_supported_hub_protocol": 1, "files": ["extensions/enkeep-memory/internal/hubapi/http.go", "extensions/voice/internal/compat/legacy.go"]}
+      ],
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.1.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.10.1"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/pull/48473#discussion_r5079686249"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/50fdef8c45b96fb8921314e8d3d7185b681c19f0"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/d1505290f730e621119274ced33272935203a07f"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/fffbef636cbad3c3309bdbf52fa25afbd9518e5f"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/2cd8d713e408211a7610e209c508b9bdb674b26c"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.29.0"
+    },
+    {
+      "id": "hub.legacy-silent-wake-key",
+      "kind": "wire-field",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "client-replacement"]},
+      "providers": [
+        {"file": "server/internal/compat/legacy.go", "match": "symbol", "value": "WakeField", "count": 1},
+        {"file": "server/internal/hub/push_send.go", "match": "symbol", "value": "WakeField", "count": 1}
+      ],
+      "consumers": [
+        {"match": "json-key", "value": "jarvis_wake"}
+      ],
+      "fallback_consumers": [
+        {"match": "json-key", "value": "jarvis_wake", "min_supported_hub_protocol": 1, "files": ["extensions/voice/internal/compat/legacy.go"]}
+      ],
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.1.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/pull/48473#discussion_r5079686249"},
+        {"check": "client-replacement", "url": "https://github.com/nwverse/persona/commit/fffbef636cbad3c3309bdbf52fa25afbd9518e5f"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.29.0"
+    },
+    {
+      "id": "node.legacy-builtin-tool-registration",
+      "kind": "wire-field",
+      "requires": {"evidence": ["historical-versions", "external-consumers"]},
+      "providers": [
+        {"file": "server/internal/compat/legacy.go", "match": "symbol", "value": "LegacyTool", "count": 1},
+        {"file": "server/internal/compat/mcp.go", "match": "symbol", "value": "AddMCPAliases", "count": 1},
+        {"file": "server/internal/compat/mcp.go", "match": "symbol", "value": "CodexMCPAliases", "count": 1},
+        {"file": "server/internal/compat/mcp.go", "match": "symbol", "value": "foldAliasServerConfig", "count": 2},
+        {"file": "server/internal/node/hub_capability_snapshot.go", "match": "symbol", "value": "hubSupportsPersonaContracts", "count": 1}
+      ],
+      "consumers": [
+        {"match": "symbol", "value": "LegacyTool"},
+        {"match": "symbol", "value": "AddMCPAliases"},
+        {"match": "symbol", "value": "CodexMCPAliases"},
+        {"match": "symbol", "value": "hubSupportsPersonaContracts"}
+      ],
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.10.1"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.18.0"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.28.0"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/pull/48473#discussion_r5079686249"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.29.0"
     }
   ]
 }
