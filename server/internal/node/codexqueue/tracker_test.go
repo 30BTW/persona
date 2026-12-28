@@ -48,9 +48,10 @@ func TestWithdrawalsExternalRemovalAndVerifyDeparture(t *testing.T) {
 		func(string, string) (bool, bool, bool) { return false, false, true },
 		func(codexqueue.Candidate) (bool, bool) { return false, true },
 		func(string, string) bool { return false },
-		func(_, cid string) {
-			withdrawnID = cid
-			w.MarkWithdrawn("s1", cid, now.Add(3*time.Second))
+		func(_, cid string, commit func(time.Time) bool) {
+			if commit(now.Add(3 * time.Second)) {
+				withdrawnID = cid
+			}
 		},
 	)
 	if withdrawnID != "cid-1" {
@@ -91,7 +92,7 @@ func TestWithdrawalsSafetyGuards(t *testing.T) {
 		func(string, string) (bool, bool, bool) { return true, false, true },
 		func(codexqueue.Candidate) (bool, bool) { return false, true },
 		nil,
-		func(string, string) { called = true },
+		func(string, string, func(time.Time) bool) { called = true },
 	)
 	if called {
 		t.Fatal("item present in transcript must never be marked withdrawn")
@@ -106,7 +107,7 @@ func TestWithdrawalsSafetyGuards(t *testing.T) {
 		func(string, string) (bool, bool, bool) { return false, false, true },
 		func(codexqueue.Candidate) (bool, bool) { return false, false },
 		nil,
-		func(string, string) { called = true },
+		func(string, string, func(time.Time) bool) { called = true },
 	)
 	if called {
 		t.Fatal("unreadable queue must not mark withdrawn")

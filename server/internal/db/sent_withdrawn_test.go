@@ -81,6 +81,7 @@ func TestSentEchoReorderedWithdrawal(t *testing.T) {
 		SentAt    string `json:"sent_at,omitempty"`
 		Line      string `json:"line,omitempty"`
 		Withdrawn string `json:"withdrawn,omitempty"`
+		Consumed  string `json:"consumed,omitempty"`
 	}
 	post := func(r record) {
 		t.Helper()
@@ -165,4 +166,23 @@ func TestSentEchoReorderedWithdrawal(t *testing.T) {
 	next.SentAt = newer
 	post(next)
 	check(next)
+
+	// Send-now consumption supersedes a racing unmatched queued withdrawal, rejects
+	// late reordered queued withdrawals, and still yields to a later transcript match.
+	consume := func(r record) record { r.Withdrawn = ""; r.Consumed = "2026-12-01T12:00:06Z"; return r }
+	steered := claim("steered", at)
+	post(withdraw(steered))
+	post(consume(steered))
+	check(consume(steered))
+	post(withdraw(steered))
+	post(steered)
+	check(consume(steered))
+	matchedSteered := steered
+	matchedSteered.Line = "u9"
+	post(matchedSteered)
+	check(matchedSteered)
+	post(consume(steered))
+	check(matchedSteered)
+	post(withdraw(matchedSteered))
+	check(withdraw(matchedSteered))
 }

@@ -328,22 +328,23 @@ type WithdrawalTracker interface {
 	MarkWithdrawn(sessionID, clientID string, now time.Time) bool
 	DropTracking(sessionID, clientID string)
 	ObserveSnapshot(sessionID, home, threadID string, clientIDs []string, source int, authoritative bool, now time.Time, within time.Duration, hasExpected func(sessionID, clientID string) bool) []Candidate
-	VerifyDeparture(cand Candidate, looks []time.Duration, inTranscript func(string, string) (bool, bool, bool), stillQueued func(Candidate) (bool, bool), matchedLine func(string, string) bool, markWithdrawn func(string, string))
+	VerifyDeparture(cand Candidate, looks []time.Duration, inTranscript func(string, string) (bool, bool, bool), stillQueued func(Candidate) (bool, bool), matchedLine func(string, string) bool, markWithdrawn func(string, string, func(time.Time) bool))
 	MergeWithdrawn(sessionID string, keep map[string]time.Time, matchedLine func(string, string) bool, now time.Time) []wireids.ClientMsgID
 }
 
 // EchoRecord is the engine view of an echo record. The node adapter maps its
 // own echoRecord onto this value for NotifyEcho and the echo log. Fields stay
-// unexported; the Line/Withdrawn accessors let the node NotifyEcho impl read an
+// unexported; the Line/Withdrawn/Consumed accessors let the node NotifyEcho impl read an
 // engine-carried record.
 type EchoRecord struct {
 	line      string
 	withdrawn time.Time
+	consumed  time.Time
 }
 
 // NewEchoRecord builds an echo record.
-func NewEchoRecord(line string, withdrawn time.Time) EchoRecord {
-	return EchoRecord{line: line, withdrawn: withdrawn}
+func NewEchoRecord(line string, withdrawn, consumed time.Time) EchoRecord {
+	return EchoRecord{line: line, withdrawn: withdrawn, consumed: consumed}
 }
 
 // Line is the transcript line the echo matched.
@@ -352,11 +353,14 @@ func (e EchoRecord) Line() string { return e.line }
 // Withdrawn is when the echoed message was withdrawn (zero when live).
 func (e EchoRecord) Withdrawn() time.Time { return e.withdrawn }
 
+// Consumed is when Send-now steered the unmatched queued message into the active turn.
+func (e EchoRecord) Consumed() time.Time { return e.consumed }
+
 // EchoLog tracks sends tied to transcript lines.
 type EchoLog interface {
 	Record(sessionID, clientID string) (EchoRecord, bool)
 	Forget(sessionID, clientID string)
-	MarkQueuedWithdrawn(sessionID, clientID string, now time.Time) (rec EchoRecord, marked, matchedLine bool)
+	MarkQueuedStatus(sessionID, clientID string, consumed bool, now time.Time) (rec EchoRecord, changed, matchedLine bool)
 	HasExpected(sessionID, clientID string) bool
 	WithdrawnQueuedMap(sessionID string, now time.Time, keep time.Duration) map[string]time.Time
 }
@@ -595,7 +599,14 @@ func (f echoLogFacade) markQueuedWithdrawn(id, clientID string, at time.Time) (E
 	if f.inner == nil {
 		return EchoRecord{}, false, false
 	}
-	return f.inner.MarkQueuedWithdrawn(id, clientID, at)
+	return f.inner.MarkQueuedStatus(id, clientID, false, at)
+}
+
+func (f echoLogFacade) markQueuedConsumed(id, clientID string, at time.Time) (EchoRecord, bool, bool) {
+	if f.inner == nil {
+		return EchoRecord{}, false, false
+	}
+	return f.inner.MarkQueuedStatus(id, clientID, true, at)
 }
 
 func (f echoLogFacade) hasExpected(id, clientID string) bool {

@@ -195,7 +195,7 @@ func (n *Node) inputWaiting(p *assistantProc, waiting []string, withdrawn string
 		p.written = slices.Delete(p.written, i, i+1)
 	}
 	p.mu.Unlock()
-	n.echoes.markQueuedWithdrawn(p.id, back, time.Now()) // other clients drop their copy of it
+	n.echoes.markQueuedStatus(p.id, back, false, time.Now()) // other clients drop their copy of it
 	n.notifySessionsSoon()
 }
 
