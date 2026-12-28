@@ -687,7 +687,7 @@ func (h *Hub) writePhoneTools(registration db.PhoneToolRegistration) {
 // first for every conversation and agent (app.call phone, fleet_link.go).
 func (h *Hub) phoneToolList() []proto.Tool {
 	hints := h.phoneDeviceHints()
-	access := h.phoneToolAccess()
+	access := h.defaultModuleState()
 	h.mu.Lock()
 	ids := make([]string, 0, len(h.phoneTools))
 	for id := range h.phoneTools {
@@ -789,7 +789,7 @@ func (h *Hub) callPhoneWithWaitAutonomous(ctx context.Context, name string, args
 }
 
 func (h *Hub) callPhoneWithWaitAutonomousV2(ctx context.Context, name string, args json.RawMessage, report func(proto.MCPWaitKind), autonomous bool) assistantwire.PhoneCallResponse {
-	if policy, declared := taskcaps.PhoneToolPolicyFor(name); declared && !h.phoneToolAccess().Allowed(policy) {
+	if policy, declared := taskcaps.PhoneToolPolicyFor(name); declared && !h.defaultModuleState().Allowed(policy) {
 		return phonefallback.DisabledResponse(policy.DisabledReply())
 	}
 	if result, handled := h.phoneWriteTool(ctx, name, args); handled {

@@ -6,10 +6,15 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/taskcaps/phonefallback"
 )
 
-// phoneToolAccess reads the default manager's live hello once for the tool module gates.
-func (h *Hub) phoneToolAccess() taskcaps.ModuleState {
+// defaultModuleState reads the default manager's live hello once for the module gates.
+func (h *Hub) defaultModuleState() taskcaps.ModuleState {
 	_, manager, online, _ := h.defaultManagerFeaturesState()
-	return taskcaps.NewModuleState(online, manager.Capabilities, h.managerModuleFeatures(manager))
+	return taskcaps.NewModuleState(
+		online,
+		manager.Capabilities,
+		h.managerModuleFeatures(manager),
+		taskcaps.ModulesAnnounced(manager.Features),
+	)
 }
 
 // phoneIPadOnlyAnswer is the declared immediate answer for an iPad-skipping tool when only an iPad is connected and

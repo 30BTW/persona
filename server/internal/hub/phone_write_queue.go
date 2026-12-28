@@ -176,7 +176,7 @@ func (h *Hub) deliverPhoneWrites(ctx context.Context) {
 			h.logf("read phone write queue: %v", err)
 			return
 		}
-		access := h.phoneToolAccess()
+		access := h.defaultModuleState()
 		var next *db.PhoneWrite
 		var phone *client
 		for i := range writes {

@@ -1312,6 +1312,7 @@ func (h *Hub) deliverPushFrom(from string, n assistantwire.Notification) (out *p
 		o := h.notifyDecideFor(from, n.ID, n.DeviceID, n.Subtitle, n.SessionID, n.Title, n.Body, *n.Todo, n.RelatedKey)
 		out = &o
 	case assistantwire.NotifyHealthWater:
+		// Legacy manager notification (built-in Health through v0.27.0; producer removed in #42426): keep until the first stable containing #42426 plus the next N-1 stable (docs/operations/n1-compatibility.md).
 		return h.notifyHealthWater(from, n)
 	default:
 		return nil, fmt.Errorf("unknown notification kind %q", n.Kind)
