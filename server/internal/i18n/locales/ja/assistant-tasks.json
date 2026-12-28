@@ -249,6 +249,8 @@
   "placement_hit_repo_missing": "必要なリポジトリ {required} が見つかりません",
   "placement_hit_egress_mismatch": "出口クラス {actual} が要求された {required} と一致しません",
   "placement_hit_skill_fingerprint_mismatch": "共有スキル指紋 {actual} が要求された {required} と一致しません",
+  "placement_hit_candidate_cooldown": "直近のプローブタイムアウトにより一時的にクールダウン中",
+  "placement_hit_workspace_prepared": "タスクのワークスペースが別のコンピューターで準備済み",
   "turn1_failover_reason_no_account": "503 利用可能なアカウントなし",
   "turn1_failover_reason_overloaded": "529 サービス過負荷",
   "turn1_failover_switched": "初回ターンでツール実行前に {reason} が発生したため、{from} から予備の {to} へ自動で1回切り替えました。"

@@ -251,6 +251,8 @@
   "placement_hit_repo_missing": "missing required repository {required}",
   "placement_hit_egress_mismatch": "egress {actual} does not match required {required}",
   "placement_hit_skill_fingerprint_mismatch": "skills fingerprint {actual} does not match required {required}",
+  "placement_hit_candidate_cooldown": "temporarily skipped after recent probe timeout",
+  "placement_hit_workspace_prepared": "task workspace already prepared on another computer",
   "turn1_failover_reason_no_account": "503 no_account",
   "turn1_failover_reason_overloaded": "529 overloaded",
   "turn1_failover_switched": "Switched from {from} to backup {to} after a first-turn {reason} before any tool calls (automatic one-time failover)."

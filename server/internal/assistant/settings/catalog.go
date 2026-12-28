@@ -1299,6 +1299,8 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"only a positive value limits one direction. launcher_groups (none by default) caps " +
 				"running tasks across launchers that share one budget, on every computer: each {name, launchers (exact launcher names), " +
 				"cap}, a launcher in one group at most; a task held by a full group stays queued until it has room. " +
+				"slow_candidate_backoff (off by default) configures optional per-(task, machine) short cooldown and bounded read-only probe failover during automatic placement fallback: " +
+				"{enabled (default false), probe_timeout_ms (0 uses 2500, max 8000), cooldown_seconds (0 uses 45, max 600), max_candidates (0 uses 32, max 32)}; unknown fields inside slow_candidate_backoff are rejected. " +
 				"Get first and send the whole object",
 			Value: "the full AdmissionSettings JSON object from get; a nil pointer keeps the code default, direction_cap and min_free_disk_bytes accept 0 (disabled / per-computer opt-out) or a positive value, every other set line and time-window line must be positive",
 		},

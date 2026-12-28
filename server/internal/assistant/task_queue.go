@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
+	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/todo/queuedplans"
 	"github.com/nwverse/persona/server/internal/db"
@@ -471,6 +472,7 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 			return false
 		}
 		lim := s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg).withLauncher(cfg, s.models().StartLauncher(ctx, launcher))
+		lim.Workload = placementrank.TaskWorkload(pt.PlacementConstraints)
 		return s.machineViolation(ctx, pt.Machine, lim) == nil
 	case "assistant-tasks.admission_direction_full":
 		if gateOff || direction == "" {
@@ -495,8 +497,8 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 			return true
 		}
 		lim := s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg)
+		lim.Workload = placementrank.TaskWorkload(pt.PlacementConstraints)
 		if pt.PlacementConstraints != nil {
-			lim.Workload = pt.PlacementConstraints.Workload
 			lim.ResourceLock = pt.PlacementConstraints.ResourceLock
 		}
 		return s.machineViolation(ctx, pt.Machine, lim) == nil && s.resourceLockViolation(ctx, pt.Machine, lim.ResourceLock) == nil

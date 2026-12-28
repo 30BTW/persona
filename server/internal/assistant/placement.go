@@ -481,8 +481,8 @@ func (s *Service) placeStart(ctx context.Context, t *PlanTask, stage placementSt
 	direction := s.taskDirection(ctx, t)
 	launcher := s.models().StartLauncher(ctx, t.Launcher)
 	lim := s.withPoolLimit(ctx, s.limitsForAt(ctx, s.placementNow(), t.Machine, direction, t.Project, cfg).withLauncher(cfg, launcher), t.Pool, launcher)
+	lim.Workload = placementrank.TaskWorkload(t.PlacementConstraints)
 	if t.PlacementConstraints != nil {
-		lim.Workload = t.PlacementConstraints.Workload
 		lim.ResourceLock = t.PlacementConstraints.ResourceLock
 	}
 	spill := admissionline.SpillMode(cfg)

@@ -185,14 +185,10 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 		if err := s.normalizePlacementConstraints(ctx, &task); err != nil {
 			return "", fmt.Errorf("placement_constraints: %v; nothing was started", err)
 		}
-		workload := []string(nil)
-		if task.PlacementConstraints != nil {
-			workload = []string{task.PlacementConstraints.Workload}
-		}
 		suitable := func(alt Device) bool {
 			return s.admissionRerouteCompatible(ctx, task, from, alt, s.models().StartLauncher(ctx, a.Launcher))
 		}
-		alt, ok := s.recommendMachine(placementrank.WithManifestConstraints(ctx, task.PlacementConstraints), machine, suitable, workload...)
+		alt, ok := s.recommendMachine(placementrank.WithManifestConstraints(ctx, task.PlacementConstraints), machine, suitable, placementrank.TaskWorkload(task.PlacementConstraints))
 		if !ok {
 			return "", errors.New("no available computer can take this task with its directory and launcher; nothing was started")
 		}

@@ -249,6 +249,8 @@
   "placement_hit_repo_missing": "缺少所需代码仓库 {required}",
   "placement_hit_egress_mismatch": "网络出口 {actual} 不匹配要求的 {required}",
   "placement_hit_skill_fingerprint_mismatch": "共享技能指纹 {actual} 不匹配要求的 {required}",
+  "placement_hit_candidate_cooldown": "因近期探测超时暂时冷却跳过",
+  "placement_hit_workspace_prepared": "任务工作区已在另一台电脑准备完成",
   "turn1_failover_reason_no_account": "503 无可用上游账号",
   "turn1_failover_reason_overloaded": "529 服务过载",
   "turn1_failover_switched": "首轮尚未调用工具即遇到 {reason}，已自动一次性从 {from} 切换至备用 {to} 继续执行。"
