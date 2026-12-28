@@ -808,9 +808,9 @@ class NeedsYouU8FixtureTests(unittest.TestCase):
                 count += 1
                 if mark["client"] == "server":
                     server += 1
-        self.assertEqual(count, 33)
+        self.assertEqual(count, 29)
         self.assertEqual(server, 0)
-        self.assertEqual(clients, set(CLIENTS) - {"server"})
+        self.assertEqual(clients, set(CLIENTS) - {"server", "web"})
 
     def test_all_sources_exist_and_lines_are_in_range(self):
         checked = 0
@@ -822,7 +822,7 @@ class NeedsYouU8FixtureTests(unittest.TestCase):
                 for ref in mark["source"]:
                     self.assertIsNone(check_source_ref(ref), ref)
                     checked += 1
-        self.assertEqual(checked, 155)
+        self.assertEqual(checked, 136)
 
     def state_from_events(self, events, mutate=None):
         case = copy.deepcopy(self.cases["unsupervised_failed_start_counted"])

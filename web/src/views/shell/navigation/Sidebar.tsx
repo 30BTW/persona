@@ -55,10 +55,10 @@ import { availableConversation } from "../../../lib/conversation-deleted";
 import { groupsSupported, useGroupPreview } from "../../../lib/conversation-groups";
 import { isBackgroundSupervisor } from "../../../lib/background-supervisor";
 import { type AlwaysKind, useRecentCount } from "../../../lib/sidebar-recent";
-import { activeDirectionId, applyPinnedOrder, useOrderedSidebarDirections, usePinnedOrder } from "../../../lib/sidebar-directions";
+import { activeDirectionId, applyPinnedOrder, useDirectionsMaxVisible, useOrderedSidebarDirections, usePinnedOrder, visibleDirectionSectionCounts } from "../../../lib/sidebar-directions";
 import { useDirectionsOrder } from "../../../lib/sidebar-time-sort";
 import { useTagGroupFolds } from "../../../lib/use-tag-group-folds";
-import { countsLabel, conversationDirectionCounts, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel, visibleSectionCounts } from "../../../lib/direction-names";
+import { countsLabel, conversationDirectionCounts, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel } from "../../../lib/direction-names";
 import { useDirectionSessionsOn } from "../../../lib/direction-sessions-gate";
 import { mergeLeaderCountsWithSubtasks } from "../../../lib/conversation-subtask-status";
 import { useConversationSubtaskStatuses } from "../../use-conversation-subtask-status";
@@ -141,7 +141,7 @@ import { AssistantSwitcher } from "../../AssistantSwitcher";
 import { useSidebarTerminalGrace } from "../../sidebar-terminal-grace";
 import { sidebarPending } from "../../sidebar-pending";
 import { usePendingWorkSessions } from "../../sidebar-pending-sessions";
-import { mainDirectionCounts, sidebarHomes, useMainWaiting } from "../../assistant/use-main-waiting";
+import { mainScopeCounts, sidebarHomes, useMainWaiting } from "../../assistant/use-main-waiting";
 import { ShellLive } from "../../../core/ShellSlots";
 import { conversationPinIds, conversationPinsOrthogonal, isConversationPinned, matchesDisplayedPinnedConversation } from "../../../lib/assistant-conversation-pins";
 import { personaChatOrder, sidebarLeaders } from "../../sidebar-persona-order";
@@ -327,6 +327,8 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
   // a wide screen lists the pages in groups, as Lark does (SidebarPageList); a phone's drawer keeps the icons
   const pageList = useMemo(() => arrangePageList(sections, gridMore, order), [sections, gridMore, order]);
   const mainWaiting = useMainWaiting(active ? mainConversation : undefined);
+  const directionsMaxVisible = useDirectionsMaxVisible();
+  const [directionsOverflowOpen, setDirectionsOverflowOpen] = useState(false);
   const directionTree = useDirectionTree();
   const conversationTreeEnabled = useSidebarConversationTreeEnabled();
   const unifiedTree = conversationTreeEnabled && hasConversationHomes(directionTree) ? directionTree : undefined;
@@ -605,14 +607,21 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
     ...(showWaitingSection ? waitingChats.map((c) => c.session_id) : []),
     ...(showRecentSection && !(hasRecentGroup && recentFolded) ? recent.map((c) => c.session_id) : []),
   ];
-  const visibleDirectionIds = (showDirectionsSubsection ? directions : showPinnedChatsSubsection ? externalDirections : []).map((d) => d.id);
-  const leaderTotal = visibleSectionCounts(counts, visibleDirectionIds, visibleChatIds);
-  const homes = sidebarHomes(directionTree, conversationNodes, new Set([...visibleDirectionIds, ...visibleChatIds]), assistant?.background_supervisor);
-  const rawMainCounts = mainDirectionCounts(secretary, mainWaiting, homes);
+  const activeDirection = useMemo(
+    () => activeDirectionId(directions, revealKey),
+    [directions, revealKey],
+  );
+  const directionSectionRows = showDirectionsSubsection ? directions : showPinnedChatsSubsection ? externalDirections : [];
+  const sectionMaxVisible = showDirectionsSubsection ? directionsMaxVisible : 0;
+  const sectionOverflowOpen = showDirectionsSubsection && directionsOverflowOpen;
+  const directionSectionIds = directionSectionRows.map((d) => d.id);
+  const leaderTotal = visibleDirectionSectionCounts(counts, directionSectionRows, sectionMaxVisible, sectionOverflowOpen, activeDirection, visibleChatIds);
+  const homes = sidebarHomes(directionTree, conversationNodes, new Set([...directionSectionIds, ...visibleChatIds]), assistant?.background_supervisor);
+  const rawMainScope = mainScopeCounts(secretary, mainWaiting, homes);
   const mainCounts = useMemo(
-    () => rawMainCounts,
+    () => rawMainScope.counts,
     // Keep reference identity across unrelated session pushes so memoized PersonaRow skips redundant renders.
-    [rawMainCounts.running, rawMainCounts.needs_you, rawMainCounts.user_check, rawMainCounts.starting],
+    [rawMainScope.counts.running, rawMainScope.counts.needs_you, rawMainScope.counts.user_check, rawMainScope.counts.starting],
   );
   if (allChats && (personaFolded || (hasRecentGroup && recentFolded) || !convPlacement.showViewAll)) setAllChats(null);
   const { nav, track, reg, hover, hoverOver, highlight } = useSidebarGlide(activeKey, { request: locate.request, onSettled: locate.markRevealed, opening });
@@ -623,10 +632,6 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
   // A conversation-backed lead's row is unchanged. An external one reuses that row, but opens only its actual outside
   // Agent (never a fabricated `/persona/<direction-id>`), has no conversation menu, and is a plain row without a pair.
   const canReorderDirections = directionsOrder === "manual" && directions.length > 1;
-  const activeDirection = useMemo(
-    () => activeDirectionId(directions, revealKey),
-    [directions, revealKey],
-  );
   const directionIds = useMemo(() => directions.map((d) => d.id), [directions]);
   const onReorderDirections = useCallback((visibleOrder: string[]) => {
     void import("../../../lib/leader-order-save").then((m) => m.saveLeaderOrder(visibleOrder, manager)).catch(() => {});
@@ -750,7 +755,7 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
   // a held row moves within and between the groups and Recent: one list for the drag (hold-arrange.ts)
   const arrange = canArrangeRecent || dropsInGroups ? { onPointerDown: arrangeDown, onPointerEnter: preloadHoldArrange } : {};
 
-  const mainChat = { active: activeKey === "persona", go, main: assistant?.main ? (conversationOf(assistant.main) ?? mainConversation) : mainConversation, chord: bindings.persona, waiting: mainWaiting.count, badge: mainCounts.needs_you, background: conversationTreeEnabled ? mainCounts : undefined, onMenu: onMainMenu, reg };
+  const mainChat = { active: activeKey === "persona", go, main: assistant?.main ? (conversationOf(assistant.main) ?? mainConversation) : mainConversation, chord: bindings.persona, waiting: rawMainScope.tray, badge: rawMainScope.total, background: conversationTreeEnabled ? mainCounts : undefined, onMenu: onMainMenu, reg };
   // If an explicit locate targets a BotMux-hidden Agent while showPending is active, report filter-hidden without leaving Pending;
   // when no Agents block is mounted to host the chat's own row, report missing so Locate can fall back to Bots (#41581).
   const agentsBlockMounted = active && agentsSectionShown && !showPending && !agentsPageInDrawer;
@@ -954,6 +959,8 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
                               isHiddenFiledSession={isHiddenFiledSession}
                               activeId={activeDirection}
                               counts={counts}
+                              overflowOpen={directionsOverflowOpen}
+                              onOverflowOpenChange={setDirectionsOverflowOpen}
                               onCreateDirection={canCreateDirection ? openCreateDirection : undefined}
                               createPlacementId={NAV_CONVERSATION_CREATE_DIRECTION}
                             />

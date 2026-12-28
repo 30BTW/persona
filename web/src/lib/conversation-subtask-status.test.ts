@@ -314,6 +314,17 @@ describe("computeConversationSubtaskStatuses", () => {
       .toMatchObject({ needsYou: 1, items: [{ key: "task:todo_od_choice" }] });
   });
 
+  it("suppresses a decided top-level todo from a stale tree's anonymous needs_you remainder", () => {
+    const decided = makeTodo({ id: "decided", title: "Decided", origin: "notes", done_at: AT, phase: "done" });
+    const tree = normalizeTree({
+      directions: [{ id: "notes", name: "Notes", counts: { working: 1, needs_you: 1, stuck: 0, review: 0 }, running: true, tasks: [] }],
+    });
+    const status = computeConversationSubtaskStatuses({
+      todos: [decided], directionTree: tree, knownConversationIds: new Set(["notes"]), mainId: "main",
+    }).get("notes");
+    expect(status).toMatchObject({ phase: "running", needsYou: 0, running: 1 });
+  });
+
   it("keeps the anonymous part of a compact direction count when all returned rows are suppressed", () => {
     const compact = { ...parentTree, counts: { ...parentTree.counts, needs_you: 2 } };
     const statuses = computeConversationSubtaskStatuses({ todos: [parent, held], conversationNodes: [compact] });

@@ -85,7 +85,7 @@ import { useScope, useScoped, useScopedInteractions, useScopedMachines, useScope
 import { AssistantSwitcher } from "../../AssistantSwitcher";
 import { sidebarPending } from "../../sidebar-pending";
 import { usePendingWorkSessions } from "../../sidebar-pending-sessions";
-import { mainDirectionCounts, sidebarHomes, useMainWaiting } from "../../assistant/use-main-waiting";
+import { mainScopeCounts, sidebarHomes, useMainWaiting } from "../../assistant/use-main-waiting";
 import { ShellLive } from "../../../core/ShellSlots";
 import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../../../lib/ui-placements-client";
 import {
@@ -759,18 +759,18 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
     : visibleChatIds(hasDirections ? directions : hasPinnedChats ? externalDirections : [], displayedPinnedChats,
       pinnedTagGroups, isTagGroupFolded, waiting, showRecent ? recent : [], recentFolded);
   const historyRoute: Route = { name: "history" };
-  const rawMainCounts = mainDirectionCounts(secretary, mainWaiting, sidebarHomes(directionTree, conversationNodes, visible, background));
+  const rawMainScope = mainScopeCounts(secretary, mainWaiting, sidebarHomes(directionTree, conversationNodes, visible, background));
   const mainCounts = useMemo(
-    () => rawMainCounts,
-    [rawMainCounts.running, rawMainCounts.needs_you, rawMainCounts.user_check, rawMainCounts.starting],
+    () => rawMainScope.counts,
+    [rawMainScope.counts.running, rawMainScope.counts.needs_you, rawMainScope.counts.user_check, rawMainScope.counts.starting],
   );
   const mainChat = {
     active: activeKey === "persona",
     go,
     main: assistant?.main ? (conversationOf(assistant.main) ?? mainConversation) : mainConversation,
     chord: bindings.persona,
-    waiting: mainWaiting.count,
-    badge: mainCounts.needs_you,
+    waiting: rawMainScope.tray,
+    badge: rawMainScope.total,
     background: conversationTreeEnabled ? mainCounts : undefined,
     onMenu: onMainMenu,
     unarchivedCount: chats ? unarchived : undefined,

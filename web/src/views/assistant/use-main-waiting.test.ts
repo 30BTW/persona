@@ -10,7 +10,7 @@ import { taskDetailToTodoRow, taskSummaryToTodo } from "../../lib/todo-domain-wi
 import { withInteractionLookup, type Todo } from "../../lib/todos";
 import type { Interaction, Session } from "../../lib/types";
 import { answeredLookup, answeredSessions } from "./answered-lookup";
-import { mainDirectionCounts } from "./use-main-waiting";
+import { mainDirectionCounts, mainScopeCounts } from "./use-main-waiting";
 
 const approval: Interaction = { id: "one-question", machine_id: "studio", session_id: "garden-worker", kind: "question" };
 const secretary: Direction = {
@@ -372,4 +372,98 @@ it.each(ownKinds)("keeps Main's Core %s with an active binding but no loaded ses
   const own = detail({ quiet: false, needs: { kind },
     agents: [{ machine_id: "studio", session_id: "garden-worker", linked_at: at }] });
   expect(mainDirectionCounts(namedParent(1), mainProjection(own, briefing)).needs_you).toBe(1);
+});
+
+it("partitions main tray and badge disjointly and returns their total", () => {
+  const node = { ...secretary, counts: { ...secretary.counts, needs_you: 0 }, tasks: [] };
+  const input = {
+    waiting: [{ kind: "plan" as const, key: "plan:seeds", plan: { id: "seeds", conversation: "main", state: "open" as const, tasks: [] } }],
+    ownAsks: [],
+    count: 1,
+  };
+  const scope = mainScopeCounts(node, input);
+  expect(scope).toMatchObject({ tray: 1, badge: 0, total: 1 });
+  expect(scope.counts.needs_you).toBe(1);
+  expect(scope.total).toBe(scope.tray + scope.badge);
+  expect(mainDirectionCounts(node, input).needs_you).toBe(1);
+});
+
+it("partitions the legacy scalar-only main counts without double counting", () => {
+  const input = { waiting: [], ownAsks: [], count: 3 };
+  const scope = mainScopeCounts(secretary, input);
+  expect(scope).toMatchObject({ tray: 1, badge: 2, total: 3 });
+  expect(scope.counts.needs_you).toBe(3);
+  expect(scope.total).toBe(scope.tray + scope.badge);
+  expect(mainDirectionCounts(secretary, input).needs_you).toBe(3);
+});
+
+it("keeps requests whose home has no sidebar row in Main and excludes visible other-scope homes", () => {
+  const todo: Todo = {
+    id: "hidden-task", title: "Hidden", origin: "background", created_at: "", updated_at: "",
+    ask: { outcome: "decide", verdict: "Choose", asked_at: "" },
+    view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+  };
+  const input = {
+    waiting: [{ kind: "task" as const, key: "task:hidden-task", todo, status: "needs_you" as const, asks: [], countsOpen: true }],
+    ownAsks: [],
+    count: 1,
+    requestTodos: new Map([[todo.id, todo]]),
+  };
+  const node = { ...secretary, counts: { ...secretary.counts, needs_you: 0 }, tasks: [] };
+  const hidden = mainScopeCounts(node, input, []);
+  expect(hidden).toMatchObject({ tray: 1, badge: 0, total: 1 });
+  expect(hidden.counts.needs_you).toBe(1);
+  const home = { ...secretary, id: "background", secretary: undefined, tasks: [] };
+  const visible = mainScopeCounts(node, input, [home]);
+  expect(visible).toMatchObject({ tray: 0, badge: 0, total: 0 });
+  expect(visible.counts.needs_you).toBe(0);
+});
+
+it("subtracts a top-level unlisted tray request from the named tree's anonymous remainder", () => {
+  const node: Direction = {
+    id: "main", name: "", secretary: true, running: false,
+    counts: { working: 0, needs_you: 2, stuck: 0, review: 0 },
+    tasks: [{ id: "named", title: "Named task", state: "needs_you" }],
+  };
+  const anon: Todo = {
+    id: "anon", title: "Anonymous request", origin: "main", created_at: "", updated_at: "",
+    ask: { outcome: "decide", verdict: "Choose", asked_at: "" },
+    view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+  };
+  const input = {
+    waiting: [{ kind: "task" as const, key: "task:anon", todo: anon, status: "needs_you" as const, asks: [], countsOpen: true }],
+    ownAsks: [], count: 1, requestTodos: new Map([[anon.id, anon]]),
+  };
+  const scope = mainScopeCounts(node, input);
+  expect(scope).toMatchObject({ tray: 1, badge: 1, total: 2 });
+  expect(scope.counts.needs_you).toBe(2);
+  expect(scope.total).toBe(scope.tray + scope.badge);
+  expect(mainDirectionCounts(node, input).needs_you).toBe(2);
+});
+
+it("keeps a carried child approval separate from an anonymous tree slot", () => {
+  const input = mainProjection(parent, delivery("main"));
+  expect(input.waiting.map((item) => item.key)).toEqual(["task:delivery-main"]);
+  const node = namedParent(2);
+  const scope = mainScopeCounts(node, input);
+  expect(scope).toMatchObject({ tray: 1, badge: 1, total: 2 });
+  expect(scope.counts.needs_you).toBe(2);
+  expect(mainDirectionCounts(node, input).needs_you).toBe(2);
+});
+
+it("does not subtract an open plan from the named tree's anonymous task slot", () => {
+  const node: Direction = {
+    id: "main", name: "", secretary: true, running: false,
+    counts: { working: 0, needs_you: 2, stuck: 0, review: 0 },
+    tasks: [{ id: "named", title: "Named task", state: "needs_you" }],
+  };
+  const input = {
+    waiting: [{ kind: "plan" as const, key: "plan:seeds", plan: { id: "seeds", conversation: "main", state: "open" as const, tasks: [] } }],
+    ownAsks: [], count: 1,
+  };
+  const scope = mainScopeCounts(node, input);
+  expect(scope).toMatchObject({ tray: 1, badge: 2, total: 3 });
+  expect(scope.counts.needs_you).toBe(3);
+  expect(scope.total).toBe(scope.tray + scope.badge);
+  expect(mainDirectionCounts(node, input).needs_you).toBe(3);
 });

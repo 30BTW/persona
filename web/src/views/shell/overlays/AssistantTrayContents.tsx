@@ -1,12 +1,12 @@
 import { useRpgRoleIcons } from "../../../ui/RpgRoleIcon";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { rolePipelineInConversation, rolePipelineVisibleInDock } from "../../assistant/role-pipeline-open";
-import { rolePipelineNeedsOwner } from "../../assistant/role-pipeline-attention";
+import { rolePipelineDockOwnsCount, rolePipelineHasLiveDirectAsk } from "../../assistant/role-pipeline-attention";
 import type { AssistantView } from "../../../lib/extension-wire";
 import { summaryStatus } from "../../../lib/summary-card";
 import { LiveCard } from "../../../ui/AssistantCard";
 import { t } from "../../../i18n";
-import { conversationHandedOutIds, type AssistantEntries, type NeedsYouItem, type RunningTask } from "../../../lib/assistant-entries";
+import { conversationHandedOutIds, directUserInteraction, type AssistantEntries, type NeedsYouItem, type RunningTask } from "../../../lib/assistant-entries";
 import { needsYouBySupervisor } from "../../../lib/assistant-entries-tray";
 import { buildRowSteps, partitionRunningDetails, sanitizeOneLine, type QueuedRunningTask } from "../../../lib/assistant-overview";
 import { type BackgroundWork } from "../../../lib/background-work";
@@ -637,6 +637,7 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
   const foldBackground = useStore((s) => s.assistant?.main_background_folded) !== false;
   const conversations = useStore((s) => s.assistant?.conversations);
   const todos = useStore((s) => s.todos);
+  const interactions = useStore((s) => s.interactions);
   const useSummaries = useStore((s) => s.features.includes("sessions_list"));
   const sessionSummaries = useStore((s) => s.sessionSummaries);
   const sessionsByMachine = useStore((s) => s.sessions);
@@ -689,7 +690,11 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
     if (!rolePipelineVisibleInDock(todo)) return false;
     return rolePipelineInConversation(todo, conversation, directWaiting, handedOut);
   }) : [];
-  const pipelineNeeds = pipelines.filter(rolePipelineNeedsOwner).length;
+  // A scope-homed, live-asked or task-projected pipeline is counted on its owning tray/tree surface; the dock view
+  // adds no second count. The tray may list the task in its rest/deciding rows without an interaction.
+  const pipelineNeeds = pipelines.filter((todo) => rolePipelineDockOwnsCount(todo,
+    rolePipelineHasLiveDirectAsk(todo, interactions, directUserInteraction) ||
+    waiting.some((item) => item.kind === "task" && item.todo.id === todo.id))).length;
   const pipelineReworks = pipelines.filter((todo) => {
     const state = todo.role_pipeline?.effective_state ?? todo.role_pipeline?.state;
     return state === "rework";

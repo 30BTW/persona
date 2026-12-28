@@ -172,6 +172,9 @@ export type SidebarDirectionsSectionProps = {
   counts?: ReadonlyMap<string, LeaderCounts>;
   /** Optional controlled maximum visible directions before overflow folding (`0` = unlimited). Reads browser preference when omitted. */
   maxVisible?: number;
+  /** Controlled overflow fold state, so the section header and the rendered rows share one visible partition. */
+  overflowOpen?: boolean;
+  onOverflowOpenChange?: (open: boolean) => void;
   /** Browser-local fold key for whole-section collapse (defaults to `"directions"`). */
   foldKey?: string;
   /** Section container marker (`"directions"` default; `"pinned"` sets `data-pinned-conversations` for unified Pinned). */
@@ -204,6 +207,8 @@ export function SidebarDirectionsSection({
   activeId,
   counts,
   maxVisible,
+  overflowOpen: controlledOverflowOpen,
+  onOverflowOpenChange,
   foldKey = DIRECTIONS_FOLD_KEY,
   dataAttr = "directions",
   renderItem,
@@ -226,10 +231,12 @@ export function SidebarDirectionsSection({
   const [sectionFolded, toggleSection] = useFolded(foldKey, false, {
     holds: holdsActive ? activeId : false,
   });
-  const [overflowOpen, setOverflowOpen] = useState(false);
-  if (overflowOpen && (effectiveMaxVisible <= 0 || directions.length <= effectiveMaxVisible)) {
-    setOverflowOpen(false);
-  }
+  const [localOverflowOpen, setLocalOverflowOpen] = useState(false);
+  const overflowOpen = controlledOverflowOpen ?? localOverflowOpen;
+  const setOverflowOpen = onOverflowOpenChange ?? setLocalOverflowOpen;
+  useEffect(() => {
+    if (overflowOpen && (effectiveMaxVisible <= 0 || directions.length <= effectiveMaxVisible)) setOverflowOpen(false);
+  }, [overflowOpen, effectiveMaxVisible, directions.length, setOverflowOpen]);
   const { visible, hidden, hasOverflow } = useMemo(
     () => partitionVisibleDirections(directions, effectiveMaxVisible, overflowOpen, activeId),
     [directions, effectiveMaxVisible, overflowOpen, activeId],
@@ -404,7 +411,7 @@ export function SidebarDirectionsSection({
               type="button"
               data-directions-overflow-toggle=""
               aria-expanded={overflowOpen}
-              onClick={() => setOverflowOpen((open) => !open)}
+              onClick={() => setOverflowOpen(!overflowOpen)}
               className="relative z-10 flex w-full sidebar-row items-center gap-1 rounded-row px-2 text-left text-label font-medium text-ink-3 transition-colors hover:bg-hover hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none [@media(pointer:coarse)]:min-h-11"
             >
               <span className="min-w-0 truncate">
