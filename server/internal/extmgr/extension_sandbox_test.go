@@ -427,9 +427,7 @@ func TestExtensionSandboxDefault(t *testing.T) {
 func TestExtensionSandboxMissing(t *testing.T) {
 	for _, why := range []string{"This machine has no bwrap (bubblewrap)", "bwrap cannot set up the sandbox mounts: operation not permitted"} {
 		t.Run(why, func(t *testing.T) {
-			old := sandboxProbe
-			sandboxProbe = func() sandbox.Support { return sandbox.Support{OS: "linux", Why: why} }
-			t.Cleanup(func() { sandboxProbe = old })
+			useSandboxProbe(t, func() sandbox.Support { return sandbox.Support{OS: "linux", Why: why} })
 			h, _ := extensionTestHub(t)
 			ps := h.extensions
 			ps.sandboxes.noDefault = false
@@ -476,12 +474,10 @@ func TestExtensionSandboxMissingOfficialExemption(t *testing.T) {
 	oldKeys := officialMarketKeys
 	officialMarketKeys = []string{keyIDOf(key.text)}
 	t.Cleanup(func() { officialMarketKeys = oldKeys })
-	old := sandboxProbe
-	sandboxProbe = func() sandbox.Support {
+	useSandboxProbe(t, func() sandbox.Support {
 		t.Fatal("an exempt extension must not depend on sandbox support")
 		return sandbox.Support{}
-	}
-	t.Cleanup(func() { sandboxProbe = old })
+	})
 	ps := h.extensions
 	ps.sandboxes.noDefault = false
 	ms := h.marketsState()
@@ -556,9 +552,7 @@ func loopbackManifest(id string) *extension.Manifest {
 func TestExtensionSandboxLoopbackRewrite(t *testing.T) {
 	h, _ := extensionTestHub(t)
 	ps := h.extensions
-	old := sandboxProbe
-	sandboxProbe = func() sandbox.Support { return sandbox.Support{OS: "linux", Bwrap: "/usr/bin/bwrap"} }
-	t.Cleanup(func() { sandboxProbe = old })
+	useSandboxProbe(t, func() sandbox.Support { return sandbox.Support{OS: "linux", Bwrap: "/usr/bin/bwrap"} })
 	check := func(id, network, config string, want string) {
 		t.Helper()
 		p := &extension.Extension{Record: extension.Record{ID: id, Source: extension.SourceInstalled, Config: json.RawMessage(config),

@@ -139,3 +139,35 @@ func (b *badReplaceFake) Manifest() Manifest {
 	m.Capabilities = append(append([]Capability(nil), m.Capabilities...), Capability("not_a_real_capability"))
 	return m
 }
+
+func TestArchivePublicationDrainsBeforeHandoff(t *testing.T) {
+	r := NewRegistry(nil)
+	if err := r.Add(&fake{id: "source"}); err != nil {
+		t.Fatal(err)
+	}
+	rev := r.ArchiveRevision("source")
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- r.WithArchiveRevision("source", rev, func() error { close(entered); <-release; return nil })
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	if r.mu.TryLock() {
+		r.mu.Unlock()
+		close(release)
+		t.Fatal("source replacement did not drain a live writer")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Replace(&fake{id: "source"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.WithArchiveRevision("source", rev, func() error { t.Fatal("published under replaced source"); return nil }); err == nil {
+		t.Fatal("accepted old source generation")
+	}
+}

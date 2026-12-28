@@ -362,6 +362,17 @@ func (e *Engine) Ingest(ctx context.Context, src Source, sc SourceChat, msgs []S
 	if err := attributeChat(c, src); err != nil {
 		return 0, err
 	}
+	// A history page can commit while the live source downloads. Recheck
+	// the refreshed archive receipts before publishing any prepared line.
+	batchSeen = nil
+	n := 0
+	for i, m := range kept {
+		if _, seen := receiptLive(m.ID); !seen {
+			kept[n], lines[n] = m, lines[i]
+			n++
+		}
+	}
+	kept, lines = kept[:n], lines[:n]
 	entries := messageReceiptEntries{IDs: dups}
 	for i, m := range kept {
 		if m.ID != "" {

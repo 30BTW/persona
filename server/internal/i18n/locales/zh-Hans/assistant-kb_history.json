@@ -1,4 +1,9 @@
 {
+  "step_review": "知识历史插件将安排这次导入。它会收到临时的聊天和消息代号、消息时间和位置、是否由你发送或提到你、分页边界、导入限制和重试状态。请先确认是否交给它处理。",
+  "step_confirmed": "已确认交给知识历史插件处理。原有批准、进度和停止状态保持不变。",
+  "step_source_unavailable": "暂时无法确认 {source} 的导入交接。请检查登录账号和导入计划。",
+  "step_access": "历史导入已暂停。请检查插件隔离、登录账号和已批准的计划。已保留原进度。",
+  "step_update": "请更新 Persona 和知识历史插件后继续。已保留原进度。",
   "stopped_title": "历史导入已停止",
   "stopped_body": "{source}：{reason}。恢复之前不会再读取；先查看一下状态。",
   "off": "历史导入未开启：在 manager.json 里把 kb.history.enabled 设为 true，并在 kb.history.sources 里列出来源。",

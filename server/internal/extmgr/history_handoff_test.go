@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 )
 
@@ -43,6 +44,7 @@ func TestHistoryHandoffPostgres(t *testing.T) {
 	reg := h.extensions.reg
 	restart := func() {
 		reg = restartExtensions(h)
+		h.extensions.sandboxes.noDefault = false
 		h.startExtensions(ctx)
 	}
 	disabled := func() {
@@ -123,6 +125,10 @@ func TestHistoryHandoffPostgres(t *testing.T) {
 		t.Fatal("unsigned package took over")
 	}
 	mid := stageOfficialVoice(t, h, deviceToken("dev_phone", roleFull), dir)
+	oldKeys := officialMarketKeys
+	officialMarketKeys = []string{keyIDOf(extension.Official.SigningKey)}
+	t.Cleanup(func() { officialMarketKeys = oldKeys })
+	useSandboxProbe(t, func() sandbox.Support { return sandbox.Support{OS: "linux", Why: "no bwrap"} })
 	record, entry, err := h.marketEntry(mid, id)
 	check(err)
 	market, err := h.market(record)

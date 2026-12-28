@@ -61,7 +61,7 @@ func TestWriteHistoryIsArchiveOnly(t *testing.T) {
 		{ID: "h3", SenderID: "u2", SenderName: "李四", Text: "历史三", At: base.Add(time.Hour)},
 		{ID: "h1", Mine: true, SenderName: "本人", Text: "历史一", At: base},
 		{ID: "h2", SenderName: "", Text: "无名", At: base.Add(30 * time.Minute)},
-		{ID: "dup", SenderID: "u1", SenderName: "张三", Text: "实时一", At: base.Add(2*time.Hour + 5*time.Second)}, // the live one
+		{ID: "l1", SenderID: "u1", SenderName: "张三", Text: "实时一", At: base.Add(2*time.Hour + 5*time.Second)}, // the live one
 		{ID: "old", SenderID: "u3", SenderName: "王五", Text: "太旧", At: now.AddDate(-11, 0, 0)},
 		{ID: "sys", Type: "SYSTEM", At: base},
 	}

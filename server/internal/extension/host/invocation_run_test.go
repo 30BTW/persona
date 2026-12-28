@@ -37,6 +37,10 @@ func TestInvocationRunBindsInitializationAndExactTransportAttempt(t *testing.T) 
 	if err := p.Call(ctx, "demo.ask", nil, &callback); err != nil || callback != first || p.Run() != first {
 		t.Fatal("callback identity differs from its initialized transport", callback, err)
 	}
+	generation := p.Generation()
+	if err := p.WithGeneration(ctx, generation, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	var ignored any
 	if err := p.Call(ctx, "demo.exit", nil, &ignored); err != nil {
 		t.Fatal(err)
@@ -52,6 +56,9 @@ func TestInvocationRunBindsInitializationAndExactTransportAttempt(t *testing.T) 
 	}
 	if err := p.Call(ctx, "demo.ask", nil, &callback); err != nil || callback != next {
 		t.Fatal("replacement callback was attributed to the old run", callback, err)
+	}
+	if err := p.WithGeneration(ctx, generation, func() error { t.Fatal("retired generation published"); return nil }); err == nil {
+		t.Fatal("old generation survived replacement")
 	}
 	if InvocationRun(context.Background()) != "" {
 		t.Fatal("an unbound context acquired runtime identity")

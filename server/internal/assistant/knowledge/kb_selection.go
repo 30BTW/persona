@@ -166,6 +166,9 @@ func kbSelectionTidy(sel *kb.Selection) {
 
 // PutKBSelection validates and stores a whole document, and puts it in force.
 func (c *Component) PutKBSelection(ctx context.Context, sel kb.Selection) (*kb.Selection, error) {
+	if e := c.Current(); e != nil {
+		defer e.Store.ChangeHistoryConsent()()
+	}
 	k := &c.kb.selection
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -195,6 +198,9 @@ func (c *Component) putKBSelectionLocked(ctx context.Context, sel kb.Selection) 
 // UpdateKBSelection changes the stored document with f (on a copy of what the database has now) and stores it; f's
 // error changes nothing. changed false from f: nothing is written.
 func (c *Component) UpdateKBSelection(ctx context.Context, f func(*kb.Selection) (bool, error)) (*kb.Selection, error) {
+	if e := c.Current(); e != nil {
+		defer e.Store.ChangeHistoryConsent()()
+	}
 	k := &c.kb.selection
 	k.mu.Lock()
 	defer k.mu.Unlock()

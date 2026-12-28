@@ -1,0 +1,268 @@
+[
+  {
+    "name": "interior gap",
+    "read": {"version": 1, "round": "r", "op": "read", "chat": "c", "direction": "around", "position": 100, "limit": 10},
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T10:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 0,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 2, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running",
+          "positions": {"anchors": [{"pos": 100, "at": "2026-01-01T09:00:00Z", "mine": true, "kind": "mine"}]}
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }],
+      "page": {"ref": "p", "chat": "c", "op": "read", "messages": [{"ref": "a", "position": 98, "at": "2026-01-01T09:00:00Z"}, {"ref": "b", "position": 100, "at": "2026-01-01T09:00:00Z", "mine": true}, {"ref": "c1", "position": 102, "at": "2026-01-01T09:00:00Z"}], "direction": "around", "position": 100}
+    },
+    "response": {"version": 1, "round": "r", "op": "commit", "page": "p", "cover": [98, 102], "keep": ["b"], "context": ["a", "c1"]},
+    "accept": true,
+    "after": {"state": "running", "read": 3, "have": [[98, 102]], "checked": []}
+  },
+  {
+    "name": "empty certified deletion",
+    "read": {"version": 1, "round": "r", "op": "read", "chat": "c", "direction": "around", "position": 100, "limit": 10},
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T10:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 0,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 2, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running",
+          "positions": {"anchors": [{"pos": 100, "at": "2026-01-01T09:00:00Z", "kind": "mention"}]}
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }],
+      "page": {"ref": "p", "chat": "c", "op": "read", "deferred": true, "reason": "history_around_incomplete", "proven_lo": 98, "proven_hi": 102, "direction": "around", "position": 100}
+    },
+    "response": {"version": 1, "round": "r", "op": "commit", "page": "p", "cover": [98, 102]},
+    "accept": true,
+    "after": {"state": "running", "read": 0, "have": [[98, 102]], "checked": [100]}
+  },
+  {
+    "name": "late mention check",
+    "read": {"version": 1, "round": "r", "op": "read", "chat": "c", "direction": "around", "position": 100, "limit": 1},
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T10:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 0,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 2, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running",
+          "positions": {"anchors": [{"pos": 99, "at": "2026-01-01T09:00:00Z", "mine": true, "kind": "mine"}, {"pos": 100, "at": "2026-01-01T09:00:00Z", "kind": "mention"}], "have": [[97, 101]]}
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }],
+      "page": {"ref": "p", "chat": "c", "op": "read", "deferred": true, "reason": "history_around_incomplete", "proven_lo": 100, "proven_hi": 100, "direction": "around", "position": 100}
+    },
+    "response": {"version": 1, "round": "r", "op": "commit", "page": "p", "cover": [100, 100]},
+    "accept": true,
+    "after": {"state": "running", "read": 0, "have": [[97, 101]], "checked": [100]}
+  },
+  {
+    "name": "proof misses center",
+    "read": {"version": 1, "round": "r", "op": "read", "chat": "c", "direction": "around", "position": 100, "limit": 10},
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T10:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 0,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 2, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running",
+          "positions": {"anchors": [{"pos": 100, "at": "2026-01-01T09:00:00Z", "kind": "mention"}]}
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }],
+      "page": {"ref": "p", "chat": "c", "op": "read", "deferred": true, "reason": "history_around_incomplete", "proven_lo": 101, "proven_hi": 102, "direction": "around", "position": 100}
+    },
+    "response": {"version": 1, "round": "r", "op": "commit", "page": "p", "cover": [101, 102]},
+    "accept": false,
+    "after": {"state": "running", "read": 0, "have": [], "checked": []}
+  },
+  {
+    "name": "wait on invalid proof",
+    "read": {"version": 1, "round": "r", "op": "read", "chat": "c", "direction": "around", "position": 100, "limit": 10},
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T10:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 0,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 2, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running",
+          "positions": {"anchors": [{"pos": 100, "at": "2026-01-01T09:00:00Z", "kind": "mention"}]}
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }],
+      "page": {"ref": "p", "chat": "c", "op": "read", "deferred": true, "reason": "history_around_incomplete", "proven_lo": 101, "proven_hi": 102, "direction": "around", "position": 100}
+    },
+    "response": {"version": 1, "round": "r", "op": "wait", "page": "p", "wake_at": "2026-01-01T10:05:00Z"},
+    "accept": true,
+    "after": {"state": "paused", "read": 0, "have": [], "checked": [], "retry_at": "2026-01-01T10:05:00Z"}
+  },
+  {
+    "name": "done with pending page",
+    "read": {"version": 1, "round": "r", "op": "read", "chat": "c", "direction": "around", "position": 100, "limit": 10},
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T10:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 0,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 2, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running",
+          "positions": {"anchors": [{"pos": 100, "at": "2026-01-01T09:00:00Z", "mine": true, "kind": "mine"}]}
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }],
+      "page": {"ref": "p", "chat": "c", "op": "read", "messages": [{"ref": "a", "position": 98, "at": "2026-01-01T09:00:00Z"}, {"ref": "b", "position": 100, "at": "2026-01-01T09:00:00Z", "mine": true}, {"ref": "c1", "position": 102, "at": "2026-01-01T09:00:00Z"}], "direction": "around", "position": 100}
+    },
+    "response": {"version": 1, "round": "r", "op": "done"},
+    "accept": false,
+    "after": {"state": "running", "read": 0, "have": [], "checked": []}
+  },
+  {
+    "name": "before skips to the cursor",
+    "read": {"version": 1, "round": "r", "op": "read", "chat": "c", "direction": "before", "position": 43, "limit": 10},
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T10:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 0,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 2, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running",
+          "positions": {"anchors": [{"pos": 40, "at": "2026-01-01T09:00:00Z", "mine": true, "kind": "mine"}]}
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }],
+      "page": {"ref": "p", "chat": "c", "op": "read", "messages": [{"ref": "m39", "position": 39, "at": "2026-01-01T09:00:00Z"}, {"ref": "m40", "position": 40, "at": "2026-01-01T09:00:00Z", "mine": true}], "direction": "before", "position": 43, "more": true, "edge": 39}
+    },
+    "response": {"version": 1, "round": "r", "op": "commit", "page": "p", "cover": [39, 42], "keep": ["m40"], "context": ["m39"]},
+    "accept": true,
+    "after": {"state": "running", "read": 2, "have": [[39, 42]], "checked": []}
+  },
+  {
+    "name": "after skips from the cursor",
+    "read": {"version": 1, "round": "r", "op": "read", "chat": "c", "direction": "after", "position": 37, "limit": 10},
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T10:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 0,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 2, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running",
+          "positions": {"anchors": [{"pos": 40, "at": "2026-01-01T09:00:00Z", "mine": true, "kind": "mine"}]}
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }],
+      "page": {"ref": "p", "chat": "c", "op": "read", "messages": [{"ref": "m40", "position": 40, "at": "2026-01-01T09:00:00Z", "mine": true}, {"ref": "m42", "position": 42, "at": "2026-01-01T09:00:00Z"}], "direction": "after", "position": 37, "end": true}
+    },
+    "response": {"version": 1, "round": "r", "op": "commit", "page": "p", "cover": [38, 42], "keep": ["m40"], "context": ["m42"]},
+    "accept": true,
+    "after": {"state": "running", "read": 2, "have": [[38, 42]], "checked": []}
+  },
+  {
+    "name": "ordinary page beside an unchecked mention",
+    "read": {"version": 1, "round": "r", "op": "read", "chat": "c", "direction": "before", "position": 138, "limit": 10},
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T10:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 0,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 25, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running",
+          "positions": {"anchors": [{"pos": 86, "at": "2026-01-01T09:00:00Z", "kind": "mention"}, {"pos": 112, "at": "2026-01-01T09:00:00Z", "mine": true, "kind": "mine"}]}
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }],
+      "page": {"ref": "p", "chat": "c", "op": "read", "messages": [{"ref": "m87", "position": 87, "at": "2026-01-01T09:00:00Z"}, {"ref": "m112", "position": 112, "at": "2026-01-01T09:00:00Z", "mine": true}, {"ref": "m137", "position": 137, "at": "2026-01-01T09:00:00Z"}], "direction": "before", "position": 138, "more": true, "edge": 87}
+    },
+    "response": {"version": 1, "round": "r", "op": "commit", "page": "p", "cover": [87, 137], "keep": ["m112"], "context": ["m87", "m137"]},
+    "accept": true,
+    "after": {"state": "running", "read": 3, "have": [[87, 137]], "checked": []}
+  },
+  {
+    "name": "finish after a covered window",
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T11:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 3,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 2, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running",
+          "positions": {"anchors": [{"pos": 100, "at": "2026-01-01T09:00:00Z", "mine": true, "kind": "mine"}], "have": [[98, 102]]}
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }]
+    },
+    "response": {"version": 1, "round": "r", "op": "finish", "chat": "c"},
+    "accept": true,
+    "after": {"state": "done", "read": 3, "have": [[98, 102]], "checked": []}
+  },
+  {
+    "name": "finish without hits",
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T11:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 0,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 2, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running"
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }]
+    },
+    "response": {"version": 1, "round": "r", "op": "finish", "chat": "c"},
+    "accept": true,
+    "after": {"state": "done", "read": 0, "have": [], "checked": []}
+  },
+  {
+    "name": "finish with an uncovered window",
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T11:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 0,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 2, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running",
+          "positions": {"anchors": [{"pos": 100, "at": "2026-01-01T09:00:00Z", "mine": true, "kind": "mine"}]}
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }]
+    },
+    "response": {"version": 1, "round": "r", "op": "finish", "chat": "c"},
+    "accept": false,
+    "after": {"state": "running", "read": 0, "have": [], "checked": []}
+  },
+  {
+    "name": "finish with pending page",
+    "read": {"version": 1, "round": "r", "op": "read", "chat": "c", "direction": "around", "position": 100, "limit": 10},
+    "request": {
+      "version": 1, "round": "r", "now": "2026-01-01T10:00:00Z",
+      "sources": [{
+        "ref": "s", "zone": "Asia/Shanghai", "approved_at": "2026-01-01T10:00:00Z", "limit": 10, "anchors": true, "settings": {},
+        "chats": [{
+          "ref": "c", "kind": "group", "estimate": 37, "read": 0,
+          "plan": {"read": true, "personal": true, "mine": true, "mentions": true, "context": 2, "mention_context": 5},
+          "cutoff": "2025-12-01T00:00:00Z", "state": "running",
+          "positions": {"anchors": [{"pos": 100, "at": "2026-01-01T09:00:00Z", "mine": true, "kind": "mine"}]}
+        }],
+        "search": [{"since": "2025-12-01T00:00:00Z", "until": "2026-01-01T10:00:00Z", "done": true}]
+      }],
+      "page": {"ref": "p", "chat": "c", "op": "read", "messages": [{"ref": "a", "position": 98, "at": "2026-01-01T09:00:00Z"}, {"ref": "b", "position": 100, "at": "2026-01-01T09:00:00Z", "mine": true}, {"ref": "c1", "position": 102, "at": "2026-01-01T09:00:00Z"}], "direction": "around", "position": 100}
+    },
+    "response": {"version": 1, "round": "r", "op": "finish", "chat": "c"},
+    "accept": false,
+    "after": {"state": "running", "read": 0, "have": [], "checked": []}
+  }
+]

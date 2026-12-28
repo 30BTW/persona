@@ -331,6 +331,17 @@ func (r *Registry) ArchiveRevision(id string) uint64 {
 	return r.archiveRevision[id]
 }
 
+// WithArchiveRevision drains a local write before the feed or its owner
+// can change. The caller resolves identity before entering this section.
+func (r *Registry) WithArchiveRevision(id string, revision uint64, publish func() error) error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.archiveRevision[id] != revision || r.off[id] || r.feedsOff[id][FeedArchive] || r.currentLocked(id) == nil {
+		return errors.New("archive source changed")
+	}
+	return publish()
+}
+
 // Feeds says whether a connector's feed is on (every one is, until SetFeed says otherwise).
 func (r *Registry) Feeds(id string, f Feed) bool {
 	r.mu.RLock()

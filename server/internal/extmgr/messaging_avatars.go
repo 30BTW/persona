@@ -176,23 +176,23 @@ func messagingAvatarMedia(ref string) (*url.URL, bool) {
 
 // A multi-account source's GET me is the messaging protocol's current identity.
 // If unavailable, the original request still gets its own response or error.
-func defaultMessagingAccount(ctx context.Context, hp *hubExtension, source string) string {
+func messagingIdentity(ctx context.Context, hp *hubExtension, source string) wire.MessagingMe {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	res, err := getMessagingResource(ctx, hp, source, "me", "")
 	if err != nil {
-		return ""
+		return wire.MessagingMe{}
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return ""
+		return wire.MessagingMe{}
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 	var me wire.MessagingMe
 	if err != nil || wire.ValidateJSON("MessagingMe", raw) != nil || json.Unmarshal(raw, &me) != nil {
-		return ""
+		return wire.MessagingMe{}
 	}
-	return me.Account
+	return me
 }
 
 func getMessagingResource(ctx context.Context, hp *hubExtension, source, path, query string) (*http.Response, error) {
