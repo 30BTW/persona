@@ -35,19 +35,19 @@ func (a *app) loop(ctx context.Context) {
 func (a *app) round(ctx context.Context, now time.Time, due func(string, time.Duration, time.Time) bool) {
 	a.mu.RLock()
 	cfg := a.cfg
-	signed := a.cl.signer != nil
+	c := a.cl
+	signed := c != nil && c.signer != nil
 	perms := a.perms
 	a.mu.RUnlock()
 	rctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	c := a.client()
 
 	if due("prices", 55*time.Second, now) {
-		a.record(a.market.refreshPrices(rctx, c, now))
+		a.recordFor(c, a.market.refreshPrices(rctx, c, now))
 		a.market.track(a.watchSet(), now)
 		for _, m := range []string{marketUSDM, marketCoinM} {
 			if cfg.marketOK[m] || perms.Futures {
-				a.record(a.market.refreshMarks(rctx, c, m, now))
+				a.recordFor(c, a.market.refreshMarks(rctx, c, m, now))
 			}
 		}
 		a.checkPriceMoves(now)
@@ -57,14 +57,14 @@ func (a *app) round(ctx context.Context, now time.Time, due func(string, time.Du
 		allSpot, spotSyms := spotRuleTargets(cfg)
 		if allSpot {
 			// A wildcard may match any spot symbol: load the full spot exchangeInfo.
-			a.record(a.market.refreshRules(rctx, c, marketSpot, nil, now))
+			a.recordFor(c, a.market.refreshRules(rctx, c, marketSpot, nil, now))
 		} else {
-			a.record(a.market.refreshRules(rctx, c, marketSpot, a.market.filterKnownSpotSymbols(spotSyms), now))
+			a.recordFor(c, a.market.refreshRules(rctx, c, marketSpot, a.market.filterKnownSpotSymbols(spotSyms), now))
 		}
 	}
 	for _, m := range []string{marketUSDM, marketCoinM} {
 		if (cfg.marketOK[m] || perms.Futures) && (due("rules-"+m, time.Hour, now) || a.market.rulesAge(m, now) > 2*time.Hour) {
-			a.record(a.market.refreshRules(rctx, c, m, nil, now))
+			a.recordFor(c, a.market.refreshRules(rctx, c, m, nil, now))
 		}
 	}
 	if !signed {
@@ -73,6 +73,10 @@ func (a *app) round(ctx context.Context, now time.Time, due func(string, time.Du
 	if due("key", time.Hour, now) || (!perms.Checked && due("key-retry", 2*time.Minute, now)) {
 		a.refreshKey(rctx, now)
 		a.mu.RLock()
+		if a.cl != c {
+			a.mu.RUnlock()
+			return
+		}
 		perms = a.perms
 		a.mu.RUnlock()
 	}
@@ -81,14 +85,14 @@ func (a *app) round(ctx context.Context, now time.Time, due func(string, time.Du
 	}
 	if perms.Futures {
 		if due("futures-mode", 10*time.Minute, now) {
-			a.record(a.refreshDual(rctx, marketUSDM))
-			a.record(a.refreshDual(rctx, marketCoinM))
-			a.record(a.refreshLeverage(rctx))
+			a.recordFor(c, a.refreshDual(rctx, marketUSDM))
+			a.recordFor(c, a.refreshDual(rctx, marketCoinM))
+			a.recordFor(c, a.refreshLeverage(rctx))
 		}
 		if due("positions", 55*time.Second, now) {
 			for _, m := range []string{marketUSDM, marketCoinM} {
 				ps, err := a.readPositions(rctx, m)
-				a.record(err)
+				a.recordFor(c, err)
 				if err == nil {
 					a.watchPositions(m, ps, now)
 				}
@@ -109,13 +113,24 @@ func (a *app) round(ctx context.Context, now time.Time, due func(string, time.Du
 // refreshKey checks the key's permissions; a problem locks every write.
 func (a *app) refreshKey(ctx context.Context, now time.Time) {
 	a.mu.RLock()
+	c := a.cl
 	opts := keyCheckOptions{
 		AllowExtraPerms:        a.cfg.AllowExtraKeyPerms,
 		AllowUniversalTransfer: a.cfg.AllowUSDTTransfer,
 	}
 	a.mu.RUnlock()
-	perms, err := checkKeyWithOptions(ctx, a.client(), opts)
+	if c == nil || c.signer == nil {
+		return
+	}
+	perms, err := checkKeyWithOptions(ctx, c, opts)
+	if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
+		return
+	}
 	a.mu.Lock()
+	if a.cl != c || a.cfg.AllowExtraKeyPerms != opts.AllowExtraPerms || a.cfg.AllowUSDTTransfer != opts.AllowUniversalTransfer {
+		a.mu.Unlock()
+		return
+	}
 	prevLocked, prevChecked := a.locked, a.perms.Checked
 	switch {
 	case err == nil:
@@ -139,13 +154,21 @@ func (a *app) refreshKey(ctx context.Context, now time.Time) {
 
 // record keeps the last error and success for status.
 func (a *app) record(err error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err == nil {
-		a.lastOK, a.lastErr = a.now(), nil
+	a.recordFor(nil, err)
+}
+
+// recordFor records err only when c is still the active client generation (or c is nil).
+func (a *app) recordFor(c *client, err error) {
+	if errors.Is(err, context.Canceled) {
 		return
 	}
-	if errors.Is(err, context.Canceled) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if c != nil && a.cl != c {
+		return
+	}
+	if err == nil {
+		a.lastOK, a.lastErr = a.now(), nil
 		return
 	}
 	a.lastErr = err
