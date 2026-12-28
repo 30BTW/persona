@@ -109,7 +109,11 @@ func (m *Manager) Do(ctx context.Context, op Op) (proto.ClaudePlugin, error) {
 	case OpInstall, OpOn:
 		ch.setAuto(true)
 		for key, rec := range ch.Dirs {
+			// Forget prior opt-outs and stale Installed markers so an explicit
+			// install/on does not immediately re-opt-out if the plugin was
+			// removed outside Persona before the next periodic OpCheck.
 			rec.OptedOut = ""
+			rec.Installed = false
 			ch.Dirs[key] = rec
 		}
 	case OpUninstall, OpOff:
@@ -265,9 +269,13 @@ func (m *Manager) dir(ctx context.Context, op Op, c cli, rec *dirRecord, auto bo
 			m.logf("claude plugin: %s was removed from %s outside Persona; leaving it removed", id, c.dir)
 		case entry == nil:
 			if !auto || rec.OptedOut != "" {
+				if rec.OptedOut == "" {
+					*rec = dirRecord{}
+				}
 				break
 			}
 			if m.InUse != nil && m.InUse(c.dir) {
+				*rec = dirRecord{}
 				m.logf("claude plugin: %s not installed in %s yet: a Claude Code session there is open and would be asked to turn it on; the next check tries again", id, c.dir)
 				break
 			}
