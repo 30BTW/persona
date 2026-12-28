@@ -1464,6 +1464,8 @@ func (s *Service) taskRoutes() {
 			apierr.Write(w, http.StatusNotFound, err)
 		case errors.Is(err, permconfirm.ErrExecutionPermissionChanged):
 			writeTypedNothing(w, http.StatusConflict, "execution_permission_changed", err)
+		case apierr.WriteStartUnavailable(w, err):
+			return
 		case errors.Is(err, errTaskNotRetryable), errors.Is(err, errTaskNotInPlan), errors.Is(err, errMachineOffline), errors.As(err, &refused):
 			apierr.Write(w, http.StatusConflict, err)
 		default:

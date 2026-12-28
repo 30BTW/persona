@@ -85,7 +85,7 @@ struct UsageMapModelTests {
                               deps: .init(api: { box.connected ? hub.client : nil }, toast: { box.toasts.append($0.message) },
                                           sleep: { _ in }, now: { .now }))
         await m.start()
-        #expect(m.problem == .offline && m.overview == nil)
+        #expect(m.problem == .failed(String(localized: "Not connected to the hub yet")) && m.overview == nil)
         box.connected = true
         await m.start()
         #expect(m.problem == nil && m.overview != nil)
@@ -292,6 +292,15 @@ struct UsageMapModelTests {
         // The goal selects for the user: the unused cache first.
         m.setGoal(5 * Self.gb)
         #expect(m.selection.map(\.id) == ["/Users/me/Library/Caches/go-build"])
+    }
+
+    @Test func distinguishesStatusTimeoutFromDisconnect() {
+        let slow = APIError(status: 503, message: "Busy", fields: ["code": "deadline"])
+        let away = APIError(status: 503, message: "Disconnected", fields: ["code": "machine_offline"])
+        #expect(UsageMapModel.Problem.of(slow) == .deadline)
+        #expect(UsageMapModel.Problem.of(away) == .offline)
+        #expect(NodeHealth.unavailable(slow) == .timeout)
+        #expect(NodeHealth.unavailable(away) == .offline)
     }
 
     @Test func anOldNodeOrHubSaysWhatToUpdate() async {

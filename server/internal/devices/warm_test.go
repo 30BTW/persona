@@ -76,8 +76,8 @@ func TestShownListedAndUntil(t *testing.T) {
 	if s, _ := h.Shown("box"); !s.Listed || !s.Until.IsZero() {
 		t.Fatalf("an empty list given: %+v", s)
 	}
-	m.detach(errors.New("node exited"), false)
-	if s, _ := h.Shown("box"); !s.Listed || !s.Until.After(time.Now()) || !m.snapshot().Online {
+	m.detach(errors.New("connection timed out"), false)
+	if s, _ := h.Shown("box"); !s.Listed || !s.Until.After(time.Now()) || !m.snapshot().Online || h.summaryOf(m).StatusTimedOut {
 		t.Fatalf("within the reconnect grace: %+v", s)
 	}
 	if _, ok := h.Shown("nobody"); ok {

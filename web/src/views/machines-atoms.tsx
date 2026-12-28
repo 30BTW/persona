@@ -9,14 +9,16 @@ export const DEVICE_LOAD_FOOTNOTE_CLASS = "col-span-full px-1 text-submeta leadi
 /** Real computer online/offline status pill shared by Machines MachineCard and DevicesScene. */
 export function MachineStatusBadgeAtom({
   online,
+  tone = online ? "online" : "offline",
   label,
 }: {
   online: boolean;
+  tone?: "online" | "timeout" | "offline";
   label: string;
 }) {
   return (
-    <span className={cx("inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-1.5 text-submeta font-medium whitespace-nowrap", online ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
-      <span aria-hidden className={cx("size-1.5 rounded-full", online ? "bg-green" : "bg-ink-3")} />
+    <span data-machine-status={tone} className={cx("inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-1.5 text-submeta font-medium whitespace-nowrap", tone === "online" ? "bg-green-tint text-green" : tone === "timeout" ? "bg-orange-tint text-orange" : "bg-field text-ink-3")}>
+      <span aria-hidden className={cx("size-1.5 rounded-full", tone === "online" ? "bg-green" : tone === "timeout" ? "bg-orange" : "bg-ink-3")} />
       {label}
     </span>
   );

@@ -195,7 +195,8 @@ struct ResourcesComputersTile: View {
     @ViewBuilder private var status: some View {
         let busy = fleet.busyCount
         let offline = fleet.offlineCount
-        if busy == 0, offline == 0 {
+        let timedOut = fleet.timeoutCount
+        if busy == 0, offline == 0, timedOut == 0 {
             Text(String(localized: "resources.tile.allNormal", defaultValue: "All normal", comment: "Resources computers tile: no computer is busy or offline"))
                 .font(Theme.Font.labelStrong)
                 .foregroundStyle(.secondary)
@@ -206,6 +207,10 @@ struct ResourcesComputersTile: View {
                 if busy > 0 {
                     Text(String(localized: "resources.tile.busy", defaultValue: "\(busy) busy", comment: "Resources computers tile: how many online computers run high"))
                         .foregroundStyle(fleet.anyCritical ? Theme.danger : Theme.cautionText)
+                }
+                if timedOut > 0 {
+                    Text(verbatim: "\(timedOut) · \(String(localized: "Timed out"))")
+                        .foregroundStyle(Theme.cautionText)
                 }
                 if offline > 0 {
                     Text(String(localized: "resources.tile.offline", defaultValue: "\(offline) offline", comment: "Resources computers tile: how many computers are offline"))

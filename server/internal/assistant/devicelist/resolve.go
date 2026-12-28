@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/bus"
@@ -30,9 +31,24 @@ func DeviceFromSummary(m devices.Summary) assistantwire.Device {
 		HomeReal:       m.HomeReal,
 		Online:         m.Online,
 		Reachable:      m.Reachable,
+		StatusTimedOut: m.StatusTimedOut,
 		RepoAdapters:   m.RepoAdapters,
 		TodoCreationID: m.TodoCreationID,
 	}
+}
+
+// Reachability omits uncertain readings. Only an explicit negative entry supports an offline finding.
+func Reachability(list []assistantwire.Device, err error) map[string]bool {
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]bool, len(list))
+	for _, d := range list {
+		if d.Reachable || !d.Online && !d.StatusTimedOut {
+			out[d.ID] = d.Reachable
+		}
+	}
+	return out
 }
 
 // IsInventoryTransient reports whether an inventory fetch failure is transient (such as a hub bus
@@ -94,6 +110,9 @@ func Lookup(
 		return localDev, localOK, nil
 	}
 	list, err := fetch(ctx)
+	if apierr.NodeCode(err) == "timeout" || errors.Is(err, context.Canceled) {
+		return assistantwire.Device{}, false, fmt.Errorf("%w: %w", botcard.ErrDeviceInventoryUnavailable, err)
+	}
 	for _, d := range list {
 		if d.ID == id {
 			return d, true, nil

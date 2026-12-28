@@ -92,21 +92,21 @@ export interface PlacementRecommendResponse {
 }
 
 /** The hub's answer, read now and every 30 s while the page is in front; null until it comes and from a hub without
- *  the route (404, asked no more). */
-export function useMachineResources(): MachineResources | null {
-  const [answer, setAnswer] = useState<MachineResources | null>(null);
+ *  the route (404, asked no more). Undefined means the latest read failed. */
+export function useMachineResources(): MachineResources | null | undefined {
+  const [answer, setAnswer] = useState<MachineResources | null | undefined>(null);
   useEffect(() => {
     let live = true;
     let gone = false;
     const read = () => {
       if (gone) return Promise.resolve();
       return api<MachineResources>("/assistant/machine-resources").then(
-        (r) => live && Array.isArray(r?.machines) && setAnswer(r),
+        (r) => live && setAnswer(Array.isArray(r?.machines) ? r : undefined),
         (e) => {
           if (e instanceof ApiError && e.status === 404) {
             gone = true;
-            if (live) setAnswer(null);
           }
+          if (live) setAnswer(gone ? null : undefined);
         },
       );
     };

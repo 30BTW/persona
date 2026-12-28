@@ -200,3 +200,27 @@ func TestRestartingAndHeldNotWritten(t *testing.T) {
 		t.Error("offline/not-sent/suspended must be eligible for holding")
 	}
 }
+
+func TestStartAvailabilityResponses(t *testing.T) {
+	deadline := &rpc.Error{Code: devicewire.CodeDeadline, Message: context.DeadlineExceeded.Error(), Data: json.RawMessage(`{"delivered":"none","retryable":true}`)}
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{ErrReconnecting, http.StatusServiceUnavailable, devicewire.CodeNodeReconnecting},
+		{rpc.NotSent(deadline), http.StatusGatewayTimeout, devicewire.CodeDeadline},
+	} {
+		w := httptest.NewRecorder()
+		var body map[string]any
+		if !WriteStartUnavailable(w, fmt.Errorf("retry: %w", tc.err)) || w.Code != tc.status || json.Unmarshal(w.Body.Bytes(), &body) != nil ||
+			body["code"] != tc.code || body["delivered"] != "none" || body["retryable"] != true {
+			t.Fatalf("unexpected response for %v: %d %s", tc.err, w.Code, w.Body)
+		}
+	}
+	for _, err := range []error{ErrOffline, context.DeadlineExceeded, &rpc.Error{Code: devicewire.CodeDeadline}} {
+		if WriteStartUnavailable(httptest.NewRecorder(), err) {
+			t.Fatalf("unrelated start error intercepted: %v", err)
+		}
+	}
+}

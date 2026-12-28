@@ -370,6 +370,9 @@ func (b *organizationBuild) machineAvailability(machine string) orgAvailability 
 	}
 	shownUntil := time.Time{}
 	fleet, shownUntil, previousConn, currentConn, sample, silent := b.s.MachineFreshness(machine, device, b.now)
+	if device.StatusTimedOut && !device.Reachable {
+		return orgObserved(orgUnknown, "machine_status_timeout", "devices_list", nil)
+	}
 	if !device.Online && !device.Reachable && shownUntil.IsZero() {
 		return orgObserved(orgOffline, "machine_offline", "devices_list", nil)
 	}

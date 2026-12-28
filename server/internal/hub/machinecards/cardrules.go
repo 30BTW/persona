@@ -38,6 +38,9 @@ func ErrorCode(s proto.Machine, kind string) string {
 	if strings.Contains(e, "node-attach") || strings.Contains(e, link.NodeDownMarker) {
 		return ErrorCodeNodeServiceDown
 	}
+	if proto.MachineStatusTimedOut(e) {
+		return "timeout"
+	}
 	if kind != KindLink && kind != KindService {
 		return ""
 	}

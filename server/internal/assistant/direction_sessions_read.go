@@ -20,6 +20,7 @@ import (
 const (
 	standingComputerOffline = sidebar.ComputerOffline
 	standingComputerRemoved = sidebar.ComputerRemoved
+	standingListUnknown     = sidebar.ListUnknown
 )
 
 // How a session got into a direction: the owner filed it, or the direction's leader conversation opened it.
@@ -402,6 +403,8 @@ func (s *Service) computerState(machine string) directionComputer {
 		switch {
 		case !ok:
 			c.state = standingComputerRemoved
+		case d.StatusTimedOut && !d.Reachable:
+			c.state = sidebar.ListUnknown
 		case !d.Online && !d.Reachable:
 			c.state = standingComputerOffline
 		}

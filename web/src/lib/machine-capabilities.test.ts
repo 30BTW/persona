@@ -1,5 +1,6 @@
 // The capability index's rows and the hand-off's ranked targets (#8037).
 import { describe, expect, it } from "vitest";
+import { t } from "../i18n";
 import { capabilityRow, osFamily, rankTargets, runtimeGroups, toolsText, type TargetCandidate } from "./machine-capabilities";
 import type { Machine, MachineMetrics } from "./types";
 
@@ -48,17 +49,19 @@ describe("capabilityRow", () => {
 describe("rankTargets", () => {
   const source = mac({ id: "laptop", name: "Travel Laptop" });
 
-  it("leaves out the source and makes offline, pending and critical computers ineligible, each saying why", () => {
+  it("excludes the source and explains timeouts, disconnections, pending approval and critical load", () => {
     const candidates: TargetCandidate[] = [
       { machine: source },
-      { machine: linux({ id: "nas", name: "NAS", online: false, error: "timed out" }) },
+      { machine: linux({ id: "slow", name: "Slow", online: false, error: "timed out" }) },
+      { machine: linux({ id: "away", name: "Away", online: false, error_code: "link_offline" }) },
       { machine: linux({ id: "new", name: "New", trust: "pending" }) },
       { machine: linux({ id: "hot", name: "Hot" }), metrics: sample("hot", 60 * GB, 64 * GB) },
       { machine: mac({ id: "mini", name: "Mini" }), metrics: sample("mini", 10 * GB, 32 * GB) },
     ];
     const r = rankTargets(source, candidates);
-    expect(r.map((x) => [x.machine.id, x.eligible])).toEqual([["mini", true], ["nas", false], ["new", false], ["hot", false]]);
-    expect(r.find((x) => x.machine.id === "nas")?.reason).toBe("离线");
+    expect(r.map((x) => [x.machine.id, x.eligible])).toEqual([["mini", true], ["slow", false], ["away", false], ["new", false], ["hot", false]]);
+    expect(r.find((x) => x.machine.id === "slow")?.reason).toBe(t("node-health.timeout_title"));
+    expect(r.find((x) => x.machine.id === "away")?.reason).toBe(t("lib-machine-capabilities.target_offline"));
     expect(r.find((x) => x.machine.id === "new")?.reason).toBe("尚未确认或尚未连接");
     expect(r.find((x) => x.machine.id === "hot")?.reason).toBe("内存 94%");
     expect(r[0].reason).toBe("同一系统 · 空闲内存 22 GB");

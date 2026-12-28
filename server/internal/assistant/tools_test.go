@@ -1187,6 +1187,18 @@ func TestAgentStartCallerCancellationKeepsUnknownResultNeutral(t *testing.T) {
 	}
 }
 
+func TestMachineStatusTimeoutPreventsDispatch(t *testing.T) {
+	ctx := withRequestDevices(context.Background(), Device{ID: "slow", StatusTimedOut: true})
+	_, err := newTestService(t, newFakeHub()).taskDevice(ctx, "slow")
+	if startResultUnknown(err) || sendUnknown(err) || nodeDelivered(err) != "none" || !errors.Is(err, rpc.ErrNotSent) {
+		t.Fatalf("a status timeout cannot leave a start or send in doubt: %v", err)
+	}
+	var re *rpc.Error
+	if !errors.As(err, &re) || re.Code != devicewire.CodeDeadline || string(re.Data) != `{"delivered":"none","retryable":true}` {
+		t.Fatalf("missing retryable deadline: %+v", re)
+	}
+}
+
 // Which failures leave the start's outcome unknown, and which are definite.
 func TestStartResultUnknown(t *testing.T) {
 	for _, tc := range []struct {

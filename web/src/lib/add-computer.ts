@@ -6,6 +6,7 @@ import { ApiError, errorText } from "./api";
 import { BUILTIN_MANAGER } from "./manager-choice";
 import type { Machine } from "./types";
 import { isPending } from "./computer-reads";
+import { connectionTimedOut } from "./connection-failure";
 
 export { canAddComputer, canConfirmComputer, isPending, MACHINE_TRUST_FEATURE, MACHINES_ADD_FEATURE, neverConnected, pendingToConfirm } from "./computer-reads";
 
@@ -153,8 +154,11 @@ export function confirmStage(m: Machine | undefined): AddStage {
 }
 
 /** A machine's error_code (docs/assistant/onboarding.md 5.3) in words; "" for a code this page does not know. */
-export function machineErrorText(code: string | undefined): string {
+export function machineErrorText(code: string | undefined, machine?: Machine): string {
+  if (machine && connectionTimedOut(machine)) return t("node-health.timeout_title");
   switch (code) {
+    case "timeout":
+      return t("node-health.timeout_title");
     case "node_service_down":
       return t("lib-add-computer.code_node_service_down");
     case "link_offline":

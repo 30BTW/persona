@@ -112,7 +112,7 @@ internal class MachineHealthViewModel(private val management: MachineManagement)
             catch (error: Exception) {
                 if (mine != seq) return@launch
                 val answer = hubAnswer(error)
-                val why = DoctorUnavailable.of(answer?.status, answer?.message ?: error.message, answer?.json ?: true, hubOriginal(error))
+                val why = DoctorUnavailable.of(answer?.status, answer?.message ?: error.message, answer?.json ?: true, hubOriginal(error), hubCodedFailure(error)?.code)
                 mutable.update { it.copy(doctor = why?.let(DoctorLoad::Unavailable) ?: DoctorLoad.Failed(failureReasonText(error))) }
             } finally { if (mine == seq) mutable.update { it.copy(checking = false) } }
         }

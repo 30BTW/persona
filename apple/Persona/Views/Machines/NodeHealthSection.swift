@@ -59,7 +59,7 @@ struct NodeHealthSection: View {
 
     @ViewBuilder private var content: some View {
         if !machine.online {
-            line(String(localized: "The machine is offline. Once it's connected you can check what this computer can do."))
+            line(NodeHealth.connectionTimedOut(machine) ? String(localized: "Connection timed out") : String(localized: "The machine is offline. Once it's connected you can check what this computer can do."))
         } else if let model {
             switch model.load {
             case .idle, .loading:
@@ -225,6 +225,8 @@ struct NodeHealthSection: View {
             line(String(localized: "This hub version doesn't support the self-check yet. Update the hub to see it here."))
         case .forbidden:
             line(String(localized: "This device can only answer questions. The self-check needs a device with full access."))
+        case .timeout:
+            line(String(localized: "The computer didn't answer in time. Try again."))
         case .offline:
             line(String(localized: "This computer just went offline. Check again once it's connected."))
         }

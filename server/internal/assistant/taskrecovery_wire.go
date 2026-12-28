@@ -126,9 +126,9 @@ func (h taskRecoveryHost) ResumeStopped(ctx context.Context, origin, machine str
 	if !stoppedAgent(session) {
 		return false, nil
 	}
-	device, ok := h.s.device(ctx, machine)
-	if !ok || !device.Reachable {
-		return true, rpc.NotSent(machineOffline(device.Name))
+	device, lookupErr := h.s.taskDevice(ctx, machine)
+	if lookupErr != nil {
+		return true, rpc.NotSent(lookupErr)
 	}
 	const why = "a Persona manager or computer restart interrupted this supervised task"
 	if err := h.s.resumeAllowed(ctx, origin, device, session, why, nil, resumeReview{}); err != nil {

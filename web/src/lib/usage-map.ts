@@ -190,8 +190,8 @@ export function usageFailure(e: unknown): UsageFailure {
     if (e.status === 409 && code === "node_outdated") return { kind: "node_outdated", text: t("machines-usagemap.err_node_outdated") };
     if (e.status === 404 && (!code || !e.isJson)) return { kind: "hub_outdated", text: t("machines-usagemap.err_hub_outdated") };
     if (e.status === 403) return { kind: "forbidden", text: t("machines-usagemap.err_forbidden") };
-    if (e.status === 503 || code === "machine_offline") return { kind: "offline", text: t("machines-usagemap.err_offline") };
-    if (e.status === 504 || code === "deadline") return { kind: "deadline", text: t("machines-usagemap.err_deadline") };
+    if (code === "machine_offline") return { kind: "offline", text: t("machines-usagemap.err_offline") };
+    if (e.status === 408 || e.status === 504 || code === "deadline" || code === "timeout" || code === "node_rpc_timeout") return { kind: "deadline", text: t("machines-usagemap.err_deadline") };
   }
   return { kind: "error", text: errorText(e) };
 }

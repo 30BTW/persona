@@ -1938,6 +1938,12 @@ func (s *Service) todoRoutes() {
 						apierr.WriteCode(w, http.StatusNotFound, "machine_not_found", i18n.Err("assistant-todos.machine_not_found"))
 						return
 					}
+				case standingListUnknown:
+					if extension {
+						w.Header().Set("Retry-After", strconv.Itoa(todoTakeRetrySeconds))
+						apierr.WriteCode(w, http.StatusServiceUnavailable, "status_unavailable", i18n.Err("http-status.unavailable"))
+						return
+					}
 				case standingComputerOffline:
 					if extension {
 						w.Header().Set("Retry-After", strconv.Itoa(todoTakeOfflineRetrySeconds))

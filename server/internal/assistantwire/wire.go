@@ -297,6 +297,8 @@ type Device struct {
 	Online  bool   `json:"online"`
 	// Reachable: a call to it would go out now (its link is up; Online can lag a reconnect).
 	Reachable bool `json:"reachable"`
+	// StatusTimedOut means the last connection check timed out. Older hubs omit it.
+	StatusTimedOut bool `json:"status_timed_out,omitempty"`
 	// Version is its node's build ("" while not reported); ModelConfiguration: that node takes a launcher's model
 	// (--model) and effort, which "Models" needs of the machine a launcher purpose runs on.
 	Version            string `json:"version,omitempty"`

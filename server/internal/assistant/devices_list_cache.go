@@ -74,6 +74,11 @@ func (s *Service) deviceInventoryWithErr(ctx context.Context) (devicesListReply,
 	return s.devicesList.Read(ctx, s.fetchDevicesList)
 }
 
+func (s *Service) machineReachability(ctx context.Context) map[string]bool {
+	reply, err := s.deviceInventoryWithErr(ctx)
+	return devicelist.Reachability(reply.Devices, err)
+}
+
 func (s *Service) deviceInventory(ctx context.Context) devicesListReply {
 	reply, _ := s.deviceInventoryWithErr(ctx)
 	return reply

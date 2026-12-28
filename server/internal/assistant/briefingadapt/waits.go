@@ -215,6 +215,9 @@ func WaitDuration(l i18n.Lang, d time.Duration) string {
 }
 
 func WaitLine(l i18n.Lang, w modapi.BriefWait, elapsed string, loc *time.Location) string {
+	if w.Kind == "status_unknown" {
+		return w.Title + " — " + i18n.T(l, "assistant-tasks.placement_hit_unresponsive")
+	}
 	line := i18n.T(l, "assistant-briefing.wait_line", i18n.Args{"title": w.Title,
 		"kind": i18n.T(l, "assistant-briefing.wait_kind_"+w.Kind), "wait": elapsed})
 	if !w.Until.IsZero() {

@@ -1852,6 +1852,24 @@ var (
 	errMachineOffline   = errors.New("machine offline") // matched with errors.Is; the text is machineOffline's
 )
 
+func (s *Service) taskDevice(ctx context.Context, id string) (Device, error) {
+	d, ok, err := s.deviceWithErr(ctx, id)
+	if err != nil {
+		return Device{}, startfailure.BeforeDispatch(err)
+	}
+	if !ok {
+		return Device{}, i18n.Err("http-status.unavailable")
+	}
+	if !d.Reachable {
+		return Device{}, machineUnavailable(d)
+	}
+	return d, nil
+}
+
+func machineUnavailable(d Device) error {
+	return startfailure.Unavailable(d, machineOffline)
+}
+
 // machineOffline is errMachineOffline for machine name, said in the request's language.
 func machineOffline(name string) error {
 	return offlineError{i18n.Err("assistant-tasks.machine_offline", i18n.Args{"name": name})}
@@ -2162,7 +2180,7 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 		return nil, false, i18n.Err("assistant-tasks.no_machine", i18n.Args{"machine": strconv.Quote(t.Machine)})
 	}
 	if !m.Reachable {
-		return nil, false, machineOffline(m.Name)
+		return nil, false, machineUnavailable(m)
 	}
 	launcher, model, from := t.Launcher, t.Model, s.ranLauncher(ctx, t)
 	now := time.Now()
@@ -2432,13 +2450,8 @@ func (s *Service) continueTask(ctx context.Context, cur Todo) (json.RawMessage, 
 		return nil, i18n.Err("assistant-agents_work.conversation_invalid")
 	}
 	at := s.cutRow(cut) // the turn picked, by the identity it shows by: every check below goes by it
-	m, ok := s.device(ctx, cut.MachineID)
-	if !ok || !m.Reachable {
-		name := cut.MachineID
-		if ok {
-			name = m.Name
-		}
-		return nil, machineOffline(name)
+	if _, lookupErr := s.taskDevice(ctx, cut.MachineID); lookupErr != nil {
+		return nil, lookupErr
 	}
 	st, claimed := s.tasks.starts.Claim(cur.ID)
 	if !claimed {

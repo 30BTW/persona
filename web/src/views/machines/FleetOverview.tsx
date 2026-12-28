@@ -7,6 +7,7 @@
 // In the Machines page's lazy chunk; its styles are fleet.css.
 import { useMemo, useState } from "react";
 import { formatNumber, t } from "../../i18n";
+import { connectionTimedOut } from "../../lib/connection-failure";
 import { formatRpm, formatTps, useLiveRate, type LiveRateWindow } from "../../lib/live-rate";
 import { level, memPercent, percent, type DetailPoint, type Level } from "../../lib/machine-detail";
 import { useMachineResources, type MachineResource, type PlacementRecommendation } from "../../lib/machine-resources";
@@ -30,6 +31,7 @@ interface Row {
   id: string;
   name: string;
   online: boolean;
+  state: string;
   cpu?: number;
   mem?: number;
   perCore?: number;
@@ -42,6 +44,7 @@ function fromHub(r: MachineResource): Row {
     id: r.id,
     name: r.name,
     online: r.online,
+    state: r.state || (r.online ? "online" : "offline"),
     cpu: r.cpu_busy_percent ?? undefined,
     mem: memPercent(used, r.memory_total_bytes ?? undefined),
     perCore: r.load_1m !== null && r.cores ? r.load_1m / r.cores : undefined,
@@ -56,6 +59,7 @@ function fromSample(m: Machine, x?: MachineMetrics): Row {
     id: m.id,
     name: m.name,
     online: m.online && x?.online !== false,
+    state: m.online ? (x?.online === false ? "unresponsive" : "online") : connectionTimedOut(m) ? "timeout" : "offline",
     cpu: l?.cpu,
     mem: memPercent(l?.mem_used, l?.mem_total ?? x?.system?.memory ?? m.system?.memory),
     perCore: l?.load !== undefined && cores ? l.load / cores : undefined,
@@ -168,7 +172,8 @@ export function FleetOverview({ machines, metrics, onMachine }: { machines: Mach
     return order.map((id) => {
       const hub = byId.get(id);
       const m = machines.find((x) => x.id === id)!;
-      return hub ? fromHub(hub) : fromSample(m, metrics?.find((x) => x.machine_id === id));
+      if (hub && !(hub.state === "offline" && connectionTimedOut(m))) return fromHub(hub);
+      return fromSample(m, metrics?.find((x) => x.machine_id === id));
     });
   }, [res, machines, metrics]);
   const online = rows.filter((r) => r.online);
@@ -185,6 +190,7 @@ export function FleetOverview({ machines, metrics, onMachine }: { machines: Mach
     <div className="fl-grid" data-fleet-overview>
       <section className="fl-card fl-rows" data-fleet-rows>
         <h3>{t("machines.fleet_title")}</h3>
+        {res === undefined && <p role="status">{t("machines-machinedetail.no_metrics")}</p>}
         <div className="fl-table" role="table" aria-label={t("machines.fleet_title")} data-live-rate={showLive || undefined}>
           <div className="fl-head" role="row">
             <span role="columnheader" />
@@ -205,7 +211,7 @@ export function FleetOverview({ machines, metrics, onMachine }: { machines: Mach
             const lrSupported = Boolean(lr?.supported);
             const lrLive = Boolean(lrSupported && lr?.state === "live");
             return (
-              <button key={r.id} type="button" role="row" className="fl-row" data-fleet-row={r.id} data-offline={r.online ? undefined : true} onClick={() => onMachine(r.id)}>
+              <button key={r.id} type="button" role="row" className="fl-row" data-fleet-row={r.id} data-offline={r.state === "offline" ? true : undefined} data-state={r.state} onClick={() => onMachine(r.id)}>
                 <span role="cell" className="fl-name">
                   <i aria-hidden style={{ background: color.get(r.id) ?? "var(--ink-3)" }} />
                   <span className="truncate">{r.name}</span>
@@ -261,7 +267,9 @@ export function FleetOverview({ machines, metrics, onMachine }: { machines: Mach
                     </span>
                   </>
                 ) : (
-                  <span role="cell" className="fl-offline">{t("machines.res_offline")}</span>
+                  <span role="cell" className="fl-offline">{t(r.state === "offline" ? "machines.res_offline" :
+                    r.state === "pending" ? "machines-machinedetail.connecting" :
+                    r.state === "timeout" || r.state === "unresponsive" ? "node-health.timeout_title" : "chat-swarmboard.state_unknown")}</span>
                 )}
               </button>
             );

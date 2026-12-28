@@ -260,7 +260,7 @@ func (s *Service) retryReconnectStart(ctx context.Context, p *TaskPlan, i int) (
 	t := p.Tasks[i]
 	m, ok := s.reconnectStartMachine(ctx, t)
 	started, err := startfailure.RetryReconnect(ok, m.Reachable, t.Queue.Claimed, time.Now().Before(t.Queue.NextAt),
-		machineOffline(m.Name), errTaskNotRetryable, func() bool { return s.dispatchReconnectStart(ctx, p, i, t) })
+		machineUnavailable(m), errTaskNotRetryable, func() bool { return s.dispatchReconnectStart(ctx, p, i, t) })
 	if err != nil {
 		return nil, false, err
 	}

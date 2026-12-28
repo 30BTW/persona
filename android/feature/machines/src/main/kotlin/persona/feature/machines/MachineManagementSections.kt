@@ -268,11 +268,11 @@ internal fun MoveToManagerSheet(roster: persona.core.contracts.api.ManagerRoster
  * "Launchers N": each launcher's name and the model it runs (the last part of a provider path). With [onLauncher] (the hub
  * manages extensions) a row opens the launcher's page, where extensions may draw a section for its gateway.
  */
-internal fun LazyListScope.machineLaunchers(online: Boolean, state: MachineActionsState, onLauncher: ((String) -> Unit)? = null) {
+internal fun LazyListScope.machineLaunchers(machine: Machine, state: MachineActionsState, onLauncher: ((String) -> Unit)? = null) {
     val launchers = state.launchers.orEmpty()
-    item("launchers-title") { JSectionHeader(stringResource(R.string.machines_launchers), count = launchers.size.takeIf { online && state.launchers != null }) }
+    item("launchers-title") { JSectionHeader(stringResource(R.string.machines_launchers), count = launchers.size.takeIf { machine.online && state.launchers != null }) }
     when {
-        !online -> item("launchers-offline") { MachineCaption(stringResource(R.string.machines_launchers_offline), Modifier.padding(horizontal = rowPadding)) }
+        !machine.online -> item("launchers-offline") { MachineCaption(stringResource(if (machine.connectionTimedOut()) R.string.machines_offline_timeout else R.string.machines_launchers_offline), Modifier.padding(horizontal = rowPadding)) }
         state.launchersError != null && launchers.isEmpty() -> item("launchers-error") {
             JInlineStatus(stringResource(R.string.machines_launchers_error, state.launchersError.text()), tone = InlineTone.Failed)
         }

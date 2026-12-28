@@ -8,6 +8,7 @@
 // in ResourcesSummary.css (utility classes new to the app would land on every first screen).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatNumber, t } from "../../i18n";
+import { connectionTimedOut } from "../../lib/connection-failure";
 import { formatRpm, formatTps, useLiveRate } from "../../lib/live-rate";
 import { level, memPercent, usedOfTotal, type Level } from "../../lib/machine-detail";
 import { useShownManager } from "../../lib/manager-choice";
@@ -355,7 +356,7 @@ interface Exception {
   id: string;
   name: string;
   detail: string;
-  level: Level | "offline";
+  level: Level | "offline" | "timeout";
 }
 
 /** The online computers' CPU (each weighted by its cores) and memory (used of total, together), and the computers to
@@ -369,7 +370,7 @@ export function fleetOf(machines: Machine[], metrics?: MachineMetrics[]) {
   const exceptions: Exception[] = [];
   for (const m of machines) {
     if (!m.online) {
-      exceptions.push({ id: m.id, name: m.name, detail: "", level: "offline" });
+      exceptions.push({ id: m.id, name: m.name, detail: "", level: connectionTimedOut(m) ? "timeout" : "offline" });
       continue;
     }
     const x = metrics?.find((v) => v.machine_id === m.id);
@@ -408,7 +409,7 @@ export function fleetOf(machines: Machine[], metrics?: MachineMetrics[]) {
   };
 }
 const rank = (l: Exception["level"]) => (l === "critical" ? 0 : l === "warning" ? 1 : 2);
-const LEVEL_COLOR: Record<Exception["level"], string> = { critical: "var(--red)", warning: "var(--orange)", offline: "var(--ink-3)", normal: "var(--ink-3)" };
+const LEVEL_COLOR: Record<Exception["level"], string> = { critical: "var(--red)", warning: "var(--orange)", offline: "var(--ink-3)", timeout: "var(--orange)", normal: "var(--ink-3)" };
 
 function ComputersCard({ machines, metrics, onSection, onMachine }: { machines: Machine[]; metrics?: MachineMetrics[]; onSection: (s: ResourcesSection) => void; onMachine: (id: string) => void }) {
   const f = fleetOf(machines, metrics);
@@ -446,7 +447,7 @@ function ComputersCard({ machines, metrics, onSection, onMachine }: { machines: 
               <span className={e.level === "offline" ? "text-ink-3" : "text-ink"}>{e.name}</span>
               {e.detail && <span className="rs-meta rs-flag-detail">{e.detail}</span>}
               <span className="rs-flag-end" style={{ color: LEVEL_COLOR[e.level] }}>
-                {t(e.level === "offline" ? "machines.res_offline" : e.level === "critical" ? "machines.res_busy" : "machines.res_high")}
+                {t(e.level === "timeout" ? "node-health.timeout_title" : e.level === "offline" ? "machines.res_offline" : e.level === "critical" ? "machines.res_busy" : "machines.res_high")}
               </span>
             </button>
           ))}

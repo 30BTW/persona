@@ -31,6 +31,11 @@ func TestErrorCode(t *testing.T) {
 			LastSeen: seen}, KindService, ErrorCodeNodeServiceDown},
 		{"never connected", proto.Machine{Error: "等这台电脑的 Persona Link 连上来"}, KindLink, ErrorCodeNeverConnected},
 		{"link went away", proto.Machine{Error: "link closed: failed to get reader", LastSeen: seen}, KindLink, ErrorCodeLinkOffline},
+		{"attach failure", proto.Machine{Error: "node-attach: context deadline exceeded"}, KindLink, ErrorCodeNodeServiceDown},
+		{"resident unavailable", proto.Machine{Error: link.NodeDownMarker + ": i/o timeout"}, KindService, ErrorCodeNodeServiceDown},
+		{"late link reply", proto.Machine{Error: "context deadline exceeded", LastSeen: seen}, KindLink, "timeout"},
+		{"late service reply", proto.Machine{Error: "read: i/o timeout"}, KindService, "timeout"},
+		{"recovered", proto.Machine{Online: true, Error: "connection timed out"}, KindLink, ""},
 		{"service machine offline", proto.Machine{Error: "dial tcp: refused", LastSeen: seen}, KindService, ErrorCodeLinkOffline},
 		{"ssh machine offline", proto.Machine{Error: "ssh: refused", LastSeen: seen}, "ssh", ""},
 	} {

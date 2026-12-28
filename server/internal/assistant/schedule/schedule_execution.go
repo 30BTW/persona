@@ -840,13 +840,24 @@ func (c *Component) checkTaskModelCapabilities(ctx context.Context, machine stri
 }
 
 func (c *Component) lookupDevice(ctx context.Context, id string) (assistantwire.Device, bool, error) {
+	var d assistantwire.Device
+	var found bool
+	var err error
 	if host, ok := c.host.(interface {
 		DeviceWithErr(context.Context, string) (assistantwire.Device, bool, error)
 	}); ok {
-		return host.DeviceWithErr(ctx, id)
+		d, found, err = host.DeviceWithErr(ctx, id)
+	} else {
+		d, found = c.host.Device(ctx, id)
 	}
-	d, ok := c.host.Device(ctx, id)
-	return d, ok, nil
+	if err == nil && found && !d.Online {
+		if d.Reachable {
+			d.Online = true
+		} else if d.StatusTimedOut {
+			err = context.DeadlineExceeded
+		}
+	}
+	return d, found, err
 }
 
 // deviceInventoryErr wraps transient device-list query failures so pre-delivery retry recognizes them

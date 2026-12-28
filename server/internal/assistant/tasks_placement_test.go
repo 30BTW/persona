@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -20,6 +21,13 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+func requirePlacementSuccess(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestUpdatePlanTaskKeepsNotesAddedAfterPlacement(t *testing.T) {
 	ctx := t.Context()
@@ -37,9 +45,7 @@ func TestUpdatePlanTaskKeepsNotesAddedAfterPlacement(t *testing.T) {
 	s.updatePlanTask(ctx, plan.ID, 0, task)
 
 	saved, err := s.loadPlan(ctx, plan.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requirePlacementSuccess(t, err)
 	got := saved.Tasks[0]
 	if got.Why != task.Why {
 		t.Fatalf("stored why = %q, want %q", got.Why, task.Why)
@@ -54,22 +60,16 @@ func TestFixedTaskPreviewKeepsTheRequestedMachine(t *testing.T) {
 	ctx := context.Background()
 	s.models().HealthRound(ctx, true)
 	res, err := s.toolTaskPlan(ctx, "conv9", json.RawMessage(`{"tasks":[{"title":"Inspect files","permission":"bypassPermissions","prompt":"Inspect files without writing","machine":"l4","cwd":"~/code/app","launcher":"work","why":"Files are local"}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requirePlacementSuccess(t, err)
 	id := regexp.MustCompile(`plan_[0-9a-f]+`).FindString(res)
 	p, err := s.loadPlan(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requirePlacementSuccess(t, err)
 	if task := p.Tasks[0]; task.Machine != "l4" || task.Cwd != "/home/me/code/app" || strings.Contains(task.Why, "instead") || !placementrank.IsFixed(task.MachinePolicy) {
 		t.Fatalf("fixed task moved during preview or lost fixed policy: %+v", task)
 	}
 	// The persisted JSON uses the same codec when a manager reads the plan again.
 	raw, err := json.Marshal(p.Tasks)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requirePlacementSuccess(t, err)
 	restored := planFromRow(db.TaskPlanRow{ID: p.ID, Tasks: raw, State: p.State})
 	if restored.Tasks[0].Machine != "l4" || !placementrank.IsFixed(restored.Tasks[0].MachinePolicy) {
 		t.Fatalf("stored routing changed: %+v", restored)
@@ -81,16 +81,12 @@ func TestFixedTaskHealthChangesBetweenPreviewDispatchAndRetry(t *testing.T) {
 	ctx := context.Background()
 	args := json.RawMessage(`{"tasks":[{"title":"Inspect files","prompt":"Inspect local files","machine":"l4","cwd":"~/code/app","launcher":"work","permission":"bypassPermissions"}]}`)
 	res, err := s.toolTaskPlan(ctx, "conv9", args)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requirePlacementSuccess(t, err)
 	id := regexp.MustCompile(`plan_[0-9a-f]+`).FindString(res)
 	// The launcher fails after the preview, before dispatch.
 	s.models().HealthRound(ctx, true)
 	p, err := s.startPlan(ctx, id, []PlanTask{{Title: "Inspect files"}}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	requirePlacementSuccess(t, err)
 	todoID := p.Tasks[0].TodoID
 	waitFor(t, "fixed target failure", func() bool { return todoNow(s, todoID).StartError != "" })
 	if starts := taskStartMachines(f); len(starts) != 0 {
@@ -136,9 +132,7 @@ func TestFixedTaskAsyncAuthenticationFailureIsNotMoved(t *testing.T) {
 	s, f := launcherHealthHubOn(t, newStorelessService)
 	f.failStart = &rpc.Error{Message: "Not logged in; sign in to continue"}
 	res, err := s.toolTaskPlan(context.Background(), "conv9", json.RawMessage(`{"tasks":[{"title":"Inspect","prompt":"Inspect","machine":"l4","cwd":"/work","launcher":"work","readonly":true}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requirePlacementSuccess(t, err)
 	if !strings.Contains(res, "Queued 1 task(s)") || strings.Contains(res, "Started 1") {
 		t.Fatalf("claimed a start: %s", res)
 	}
@@ -152,9 +146,7 @@ func TestFixedTaskAsyncAuthenticationFailureIsNotMoved(t *testing.T) {
 	}
 	waitFor(t, "asynchronous failure receipt", func() bool {
 		items, _, err := s.feed(context.Background(), "conv9", time.Time{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		requirePlacementSuccess(t, err)
 		for _, item := range items {
 			if item.Kind == feedReceipt {
 				var receipt receiptBody
@@ -216,12 +208,19 @@ func TestTaskStartRequiresTheRequestedSessionIdentity(t *testing.T) {
 
 func TestFixedTaskUnknownOrOfflineTargetNeverFallsBack(t *testing.T) {
 	s, f := launcherHealthHubOn(t, newStorelessService)
-	f.devices[1].Reachable = false
-	_, _, err := s.startTaskAgent(context.Background(), &PlanTask{Machine: "l4", Cwd: "/work", Launcher: "work"}, false)
-	if !errors.Is(err, errMachineOffline) {
-		t.Fatalf("offline target: %v", err)
+	for _, tc := range []struct {
+		online bool
+		want   error
+	}{{false, errMachineOffline}, {true, apierr.ErrReconnecting}} {
+		f.mu.Lock()
+		f.devices[1].Online, f.devices[1].Reachable = tc.online, false
+		f.mu.Unlock()
+		_, _, err := s.startTaskAgent(context.Background(), &PlanTask{Machine: "l4", Cwd: "/work", Launcher: "work"}, false)
+		if !errors.Is(err, tc.want) {
+			t.Fatalf("fixed target online=%t: got %v, want %v", tc.online, err, tc.want)
+		}
 	}
-	_, _, err = s.startTaskAgent(context.Background(), &PlanTask{Machine: "unknown", Cwd: "/work", Launcher: "work"}, false)
+	_, _, err := s.startTaskAgent(context.Background(), &PlanTask{Machine: "unknown", Cwd: "/work", Launcher: "work"}, false)
 	if err == nil {
 		t.Fatal("unknown target accepted")
 	}
@@ -290,9 +289,7 @@ func TestReturnedTaskFailureCountsOnceAndPendingSuccessIsFollowed(t *testing.T) 
 func TestTaskPlanReportsQueuedDispatchBeforeAnAgentExists(t *testing.T) {
 	s, _ := newTaskService(t)
 	res, err := s.toolTaskPlan(context.Background(), "conv1", planArgs(true))
-	if err != nil {
-		t.Fatal(err)
-	}
+	requirePlacementSuccess(t, err)
 	if !strings.Contains(res, "Queued 1 task(s)") || strings.Contains(res, "Started 1 task(s)") || !strings.Contains(res, "not confirmation") {
 		t.Fatalf("dispatch was reported as an actual start: %s", res)
 	}
@@ -396,13 +393,9 @@ func TestTaskPlanKeepsTheExplicitBypassWhateverTheDefaultsSay(t *testing.T) {
 			second := maps.Clone(task)
 			second["title"], second["cwd"] = "Inspect more code", "/code/lib"
 			args, err := json.Marshal(map[string]any{"tasks": []map[string]any{task, second}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			requirePlacementSuccess(t, err)
 			res, err := s.toolTaskPlan(ctx, "conv1", args)
-			if err != nil {
-				t.Fatal(err)
-			}
+			requirePlacementSuccess(t, err)
 			id := regexp.MustCompile(`plan_[0-9a-f]+`).FindString(res)
 			plan, err := s.loadPlan(ctx, id)
 			if err != nil {

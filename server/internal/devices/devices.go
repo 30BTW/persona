@@ -1080,8 +1080,8 @@ func wireError(err error) error {
 		return &rpc.Error{Code: devicewire.CodeNodeClosed, Message: err.Error()}
 	case errors.Is(err, rpc.ErrNotSent):
 		switch {
-		case errors.Is(err, context.DeadlineExceeded):
-			return &rpc.Error{Code: devicewire.CodeDeadline, Message: err.Error()}
+		case apierr.NodeCode(err) == "timeout":
+			return &rpc.Error{Code: devicewire.CodeDeadline, Message: err.Error(), Data: json.RawMessage(`{"delivered":"none","retryable":true}`)}
 		case errors.Is(err, context.Canceled):
 			return &rpc.Error{Code: devicewire.CodeNodeClosed, Message: err.Error()}
 		case errors.Is(err, errOffline), errors.Is(err, rpc.ErrClosed), isTransportError(err):
@@ -1091,13 +1091,9 @@ func wireError(err error) error {
 		return &rpc.Error{Code: devicewire.CodeNodeClosed, Message: err.Error()}
 	case errors.Is(err, errOffline), errors.Is(err, rpc.ErrClosed): // closed before it went out
 		return &rpc.Error{Code: devicewire.CodeMachineOffline, Message: err.Error()}
-	case errors.Is(err, context.DeadlineExceeded):
+	case apierr.NodeCode(err) == "timeout":
 		return &rpc.Error{Code: devicewire.CodeDeadline, Message: err.Error()}
 	case isTransportError(err):
-		var ne net.Error
-		if errors.As(err, &ne) && ne.Timeout() {
-			return &rpc.Error{Code: devicewire.CodeDeadline, Message: err.Error()}
-		}
 		// Any raw transport write/stream failure not marked ErrNotSent may have partially reached the node.
 		return &rpc.Error{Code: devicewire.CodeNodeClosed, Message: err.Error()}
 	}
@@ -1177,6 +1173,7 @@ func (d *Devices) summaryOf(m *Machine) Summary {
 		TodoCreationID:      m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.TodoCreationID),
 		BoundaryConstraints: m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.BoundaryConstraints),
 		GoalSync:            m.online && m.info.Protocol > 0 && slices.Contains(m.info.Capabilities, nodeproto.GoalSync)}
+	s.StatusTimedOut = !s.Online && proto.MachineStatusTimedOut(m.err)
 	m.mu.Unlock()
 	s.Reachable = m.reachable()
 	s.HubOwn = d.hubOwn(m)
@@ -1286,6 +1283,7 @@ type Summary struct {
 	// the Agents there without asking the node again (assistant/task_handoff.go, nodeExecutable).
 	Executable          string
 	Online, Reachable   bool
+	StatusTimedOut      bool
 	RepoAdapters        bool // the online node advertised a local repository adapter
 	TodoCreationID      bool
 	BoundaryConstraints bool

@@ -359,7 +359,7 @@ function Headline({ link, greeting, date, done, meetings, follow, failed, needs,
  *  then the plain reason from the error text (#3633); else the raw error or "Offline". */
 export function offlineLine(m: Machine): string {
   if (isPending(m)) return t("machines.never_connected");
-  const coded = machineErrorText(m.error_code);
+  const coded = machineErrorText(m.error_code, m);
   if (coded) return coded;
   if (disconnectExpected(m)) return t("machines.waiting_node");
   return classifyConnection(m)?.title ?? (m.error || t("home.offline"));

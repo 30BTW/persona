@@ -79,8 +79,8 @@ export function diagnosisFailure(e: unknown): DiagnosisFailure {
     if (e.status === 409 && code === "node_outdated") return { kind: "node_outdated", text: t("lib-machine-diagnosis.node_outdated") };
     if (e.status === 404 && (!code || !e.isJson)) return { kind: "hub_outdated", text: t("lib-machine-diagnosis.hub_outdated") };
     if (e.status === 403) return { kind: "forbidden", text: t("lib-machine-diagnosis.forbidden") };
-    if (e.status === 503 || code === "machine_offline") return { kind: "offline", text: t("lib-machine-diagnosis.offline") };
-    if (e.status === 504 || code === "deadline") return { kind: "deadline", text: t("lib-machine-diagnosis.deadline") };
+    if (code === "machine_offline") return { kind: "offline", text: t("lib-machine-diagnosis.offline") };
+    if (e.status === 408 || e.status === 504 || code === "deadline" || code === "timeout" || code === "node_rpc_timeout") return { kind: "deadline", text: t("lib-machine-diagnosis.deadline") };
   }
   return { kind: "error", text: errorText(e) };
 }

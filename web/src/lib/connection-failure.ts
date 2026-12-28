@@ -19,11 +19,18 @@ const VERSION = /version mismatch|protocol version|unknown method|incompatible|ä
 const TIMEOUT = /timed out|timeout|deadline exceeded|no pong/i;
 const UNREACHABLE = /refused|no route|unreachable|could not resolve|name or service|no such host|network is|connection (reset|closed|lost)|broken pipe|\beof\b|node exited|waiting for|lookup |dial /i;
 
+/** Older hubs can attach a generic link code to a timeout. Specific service failures take precedence. */
+export function connectionTimedOut(m: Machine): boolean {
+  return !m.online && (m.error_code === "timeout" ||
+    ((!m.error_code || m.error_code === "link_offline" || m.error_code === "never_connected") && TIMEOUT.test(m.error ?? "")));
+}
+
 /** What a machine that is not online says about why, read from the error text the hub keeps, with a next step; null
  * when the text does not say (nothing is guessed). A planned restart (a deployment) is not a failure: the caller
  * leaves those out. Matching order matters: "connection timed out" is a timeout, not "connection â€¦". */
 export function classifyConnection(m: Machine): ConnectionFailure | null {
   if (m.online) return null;
+  if (connectionTimedOut(m)) return { kind: "timeout", title: t("node-health.timeout_title"), next: t("node-health.timeout_next") };
   const text = m.error ?? "";
   if (!text) return null;
   const link = m.kind === "link" || m.kind === "service";

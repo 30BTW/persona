@@ -4,6 +4,7 @@
 // runtime with its named entries) and the node's detected tools. Pure: the page fetches, this only reads.
 import { t } from "../i18n";
 import { isPending, neverConnected } from "./add-computer";
+import { connectionTimedOut } from "./connection-failure";
 import { agentId, agentName } from "./agent-kind";
 import { bytesBin, connectionText, type DetailMachine } from "./machine-detail";
 import { alertTitle, machineAlerts, readings, worst, type MachineAlert, type Severity } from "./machine-alerts";
@@ -12,7 +13,7 @@ import { routeText } from "./hub-route";
 import { providerTitle } from "./provider-titles";
 import type { Launcher, Machine, MachineMetrics } from "./types";
 
-export type MachinePresence = "online" | "offline" | "pending" | "not_connected";
+export type MachinePresence = "online" | "offline" | "timeout" | "pending" | "not_connected";
 
 export interface RuntimeGroup {
   /** agentId of the runtime ("claude", "codex"). */
@@ -44,6 +45,7 @@ export interface CapabilityRow {
 
 export function presenceOf(m: Machine): MachinePresence {
   if (isPending(m)) return "pending";
+  if (connectionTimedOut(m)) return "timeout";
   if (neverConnected(m)) return "not_connected";
   return m.online ? "online" : "offline";
 }
@@ -170,9 +172,9 @@ export function rankTargets(source: Machine, candidates: readonly TargetCandidat
       const critical = alerts.find((a) => a.severity === "critical");
       let eligible = true;
       let reason: string;
-      if (presence === "offline") {
+      if (presence === "offline" || presence === "timeout") {
         eligible = false;
-        reason = t("lib-machine-capabilities.target_offline");
+        reason = t(presence === "timeout" ? "node-health.timeout_title" : "lib-machine-capabilities.target_offline");
       } else if (presence === "pending" || presence === "not_connected") {
         eligible = false;
         reason = t("lib-machine-capabilities.target_pending");

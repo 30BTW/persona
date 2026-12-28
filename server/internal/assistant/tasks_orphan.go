@@ -144,7 +144,11 @@ func (s *Service) orphanAgents(ctx context.Context, t Todo, now time.Time, reach
 		if a.ReleasedAt != nil || a.DismissedAt != nil {
 			continue
 		}
-		oa := orphanAgent{machine: a.MachineID, session: a.SessionID, reachable: reachable[a.MachineID]}
+		up, listed := reachable[a.MachineID]
+		if !listed {
+			return nil, false
+		}
+		oa := orphanAgent{machine: a.MachineID, session: a.SessionID, reachable: up}
 		if oa.reachable {
 			if s.devs != nil {
 				oa.connected = s.devs.ConnectedAt(a.MachineID)
@@ -234,19 +238,12 @@ func (s *Service) orphanWatch(ctx context.Context, now time.Time) {
 	}
 	reachable := map[string]bool{}
 	if len(open) > 0 {
-		devices := s.devices(ctx)
-		for _, d := range devices {
-			reachable[d.ID] = d.Reachable
-		}
+		reachable = s.machineReachability(ctx)
 	}
 	cache := taskapp.NewOrphanSessionCache()
 	found, unknown := map[string]TodoOrphan{}, map[string]bool{}
 	listed := map[string][]orphanAgent{}
 	for _, t := range open {
-		if len(reachable) == 0 && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.active() }) {
-			unknown[t.ID] = !orphanWaitsOnDecision(t)
-			continue
-		}
 		agents, known := s.orphanAgents(ctx, t, now, reachable, cache)
 		if !known {
 			unknown[t.ID] = !orphanWaitsOnDecision(t)

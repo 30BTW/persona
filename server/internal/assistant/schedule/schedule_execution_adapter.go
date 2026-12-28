@@ -273,7 +273,10 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 		if workout.UsesOngoingChat() && !sourceOK {
 			return taskAttemptResult{task: t, run: run, err: apierr.ErrOffline}
 		}
-		m, known := c.host.Device(ctx, t.MachineID)
+		m, known, lookupErr := c.lookupDevice(ctx, t.MachineID)
+		if lookupErr != nil && !workout.UsesOngoingChat() {
+			return taskAttemptResult{task: t, run: run, err: deviceInventoryErr(lookupErr)}
+		}
 		if workout.UsesOngoingChat() && !known {
 			m.ID = t.MachineID // a logical chat can outlive the computer where it started
 		}

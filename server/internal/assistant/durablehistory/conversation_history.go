@@ -781,7 +781,7 @@ func partialHistoryPage(page Page) Page {
 func (c *Component) MachineOffline(ctx context.Context, machine string) bool {
 	for _, d := range c.host.DeviceList(ctx) {
 		if d.ID == machine {
-			return !d.Online && !d.Reachable
+			return !d.Online && !d.Reachable && !d.StatusTimedOut
 		}
 	}
 	return false

@@ -45,8 +45,8 @@ func (s *Service) resumePrecheck(ctx context.Context, self string, am Device, c 
 	if review.reviewer != "" {
 		s.todos.noteResumeCheck(self, review, am.ID, c, (c.Capabilities == nil && !c.Archived) || c.Archived && !cause.AllowsSupervisorResume() || !cause.SupervisorMayResume())
 	}
-	d, ok := s.device(ctx, am.ID)
-	return taskapp.CheckResumePrecheck(c, agentLabel(c), am.Name, cause, why, ok && d.Reachable, machineOffline(am.Name), codexAppSpace, stoppedAgent(c))
+	_, lookupErr := s.taskDevice(ctx, am.ID)
+	return taskapp.CheckResumePrecheck(c, agentLabel(c), am.Name, cause, why, lookupErr == nil, lookupErr, codexAppSpace, stoppedAgent(c))
 }
 
 type inboxAgentResumeKey struct{}

@@ -35,8 +35,8 @@ import SwiftUI
             if e.status == 409, e.code == "node_outdated" { return .nodeOutdated }
             if e.status == 404, e.code == nil { return .hubOutdated }
             if e.status == 403 { return .forbidden }
-            if e.status == 503 || e.code == "machine_offline" { return .offline }
-            if e.status == 504 || e.code == "deadline" { return .deadline }
+            if NodeHealth.statusReadTimedOut(e) { return .deadline }
+            if e.code == "machine_offline" { return .offline }
             return .failed(e.localizedDescription)
         }
 
@@ -205,7 +205,7 @@ import SwiftUI
 
     /// Asks the node for one folder (or the overview, ""); a slow one answers "scanning" with what it has so far.
     func load(path: String, rescan: Bool = false) async {
-        guard let api = deps.api() else { problem = .offline; return }
+        guard let api = deps.api() else { problem = .failed(String(localized: "Not connected to the hub yet")); return }
         loadingPaths.insert(path)
         defer { loadingPaths.remove(path) }
         do {

@@ -32,7 +32,7 @@ export function OfflineSection({ machine, reason, onReconnect, onRedeploy, onHan
   const [details, setDetails] = useState(false);
   const [busy, setBusy] = useState(false);
   const failure = classifyConnection({ ...machine, online: false });
-  const title = machineErrorText(machine.error_code) || failure?.title || t("machines-alerts.offline_unknown");
+  const title = machineErrorText(machine.error_code, machine) || failure?.title || t("machines-alerts.offline_unknown");
   const seen = relativeTime(machine.last_seen);
   const deployment = machineDeployment(machine);
   const version = reason === "version" || reason === "node_outdated";

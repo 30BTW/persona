@@ -2104,8 +2104,8 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait b
 		return "", err // rework pending registration failed: never send unregistered
 	}
 	if resumeStopped {
-		if _, ok := s.device(ctx, c.MachineID); !ok {
-			return "", errors.New("its machine is offline")
+		if _, ok, err := s.deviceWithErr(ctx, c.MachineID); err != nil || !ok {
+			return "", cmp.Or(err, errors.New("its machine is offline"))
 		}
 		sent, err := s.resumeStoppedTaskAgent(ctx, t, c, text, "")
 		if err == nil {
@@ -2117,8 +2117,8 @@ func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait b
 }
 
 func (s *Service) sendTaskInputTo(ctx context.Context, t Todo, c proto.Session, text string, wait bool, event *taskInboxEvent, rework bool, beforeSend func(context.Context) error) (string, error) {
-	if _, ok := s.device(ctx, c.MachineID); !ok {
-		return "", errors.New("its machine is offline")
+	if _, ok, err := s.deviceWithErr(ctx, c.MachineID); err != nil || !ok {
+		return "", cmp.Or(err, errors.New("its machine is offline"))
 	}
 	send := func(ctx context.Context) error {
 		// The user may complete or reopen the task during session lookup or before an offline send starts.
@@ -2197,9 +2197,9 @@ func (s *Service) sendTaskInputTo(ctx context.Context, t Todo, c proto.Session, 
 // resumeStoppedTaskAgent resumes only an explicit rework of a recorded herdr leader task. The ordinary guarded
 // resume path supplies context compaction, stop provenance, the task workspace, and the resume note on the card.
 func (s *Service) resumeStoppedTaskAgent(ctx context.Context, t Todo, c proto.Session, text, clientMsgID string) (string, error) {
-	am, ok := s.device(ctx, c.MachineID)
-	if !ok {
-		return "", errors.New("its machine is offline")
+	am, ok, lookupErr := s.deviceWithErr(ctx, c.MachineID)
+	if lookupErr != nil || !ok {
+		return "", cmp.Or(lookupErr, errors.New("its machine is offline"))
 	}
 	reviewer, _ := ctx.Value(reworkReviewerKey{}).(resumeReview)
 	if err := s.resumeAllowed(ctx, cmp.Or(t.Origin, supervisorOf(t)), am, c, "rework of this task", nil, reviewer); err != nil {

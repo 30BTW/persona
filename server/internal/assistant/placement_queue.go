@@ -848,10 +848,20 @@ func (s *Service) assignPendingPlacementChecked(ctx context.Context, planID, con
 	if placementAssignRPCError(stage1Ctx, targetMachine, budget, nil) != nil {
 		return stage1TimeoutFail(targetMachine, nil)
 	}
-	m, ok := s.machineByName(stage1Ctx, targetMachine)
+	inventory, readErr := s.deviceInventoryWithErr(stage1Ctx)
+	if readErr != nil {
+		return stage1Fail(&placementHTTPError{status: http.StatusServiceUnavailable, code: apierr.NodeCode(readErr), err: readErr})
+	}
+	m, ok := machineNamed(inventory.Devices, targetMachine)
 	if !ok {
 		return stage1Fail(&placementHTTPError{status: http.StatusUnprocessableEntity, code: "unknown_machine",
 			err: fmt.Errorf("unknown machine %q", targetMachine)})
+	}
+	if !m.Reachable && m.StatusTimedOut {
+		return stage1TimeoutFail(m.ID, context.DeadlineExceeded)
+	}
+	if !m.Reachable && m.Online {
+		return stage1Fail(&placementHTTPError{status: http.StatusServiceUnavailable, code: "node_reconnecting", err: machineUnavailable(m)})
 	}
 	if !m.Reachable {
 		return stage1Fail(&placementHTTPError{status: http.StatusUnprocessableEntity, code: "machine_offline",

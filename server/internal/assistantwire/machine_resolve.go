@@ -85,3 +85,17 @@ func MachineCandidates(devices []Device) []string {
 	}
 	return out
 }
+
+// ConnectionState is the inventory label for tools that do not have a resource snapshot.
+func ConnectionState(d Device) string {
+	switch {
+	case d.Reachable:
+		return "online"
+	case d.StatusTimedOut:
+		return "unresponsive"
+	case d.Online:
+		return "online"
+	default:
+		return "offline"
+	}
+}

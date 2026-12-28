@@ -57,6 +57,9 @@ func (c *Chat) observe(ctx context.Context) executionView {
 		return out
 	}
 	if !d.Online && !d.Reachable {
+		if d.StatusTimedOut {
+			return c.withLast(ctx, out)
+		}
 		out.State = proto.ExecutionOffline
 	} else {
 		cctx, cancel := context.WithTimeout(ctx, 2*time.Second)

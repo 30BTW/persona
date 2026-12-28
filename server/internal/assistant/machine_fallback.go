@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logread"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -78,11 +79,11 @@ func (s *Service) machinePhysicallyOffline(ctx context.Context, machine string) 
 	}
 	if pd := s.logicalHistory().PhysicalDevices(); pd != nil {
 		if m, ok := pd.Summary(machine); ok {
-			return !m.Online
+			return !m.Online && !m.Reachable && !m.StatusTimedOut
 		}
 	}
 	if d, ok := s.device(ctx, machine); ok {
-		return !d.Online && !d.Reachable
+		return !d.Online && !d.Reachable && !d.StatusTimedOut
 	}
 	return false
 }
@@ -370,11 +371,7 @@ func (s *Service) getMachineFallbacks(ctx context.Context) (string, error) {
 	if len(devs) > 0 {
 		b.WriteString("available computers:\n")
 		for _, d := range devs {
-			status := "offline"
-			if d.Online || d.Reachable {
-				status = "online"
-			}
-			fmt.Fprintf(&b, "- %s (%s, %s)\n", d.ID, cmp.Or(d.Name, d.ID), status)
+			fmt.Fprintf(&b, "- %s (%s, %s)\n", d.ID, cmp.Or(d.Name, d.ID), assistantwire.ConnectionState(d))
 		}
 	}
 	return b.String(), nil

@@ -464,7 +464,7 @@ func (d *Devices) shareClaimConfirm(w http.ResponseWriter, r *http.Request) erro
 		var f shareFault
 		if errors.As(err, &f) {
 			switch f.code {
-			case "source_changed", "source_unsupported", "source_incomplete", "source_limit", proto.CodeNodeOutdated, devicewire.CodeMachineOffline, "mesh_machine_unsupported", "manager_unsupported", "authority_unavailable":
+			case "source_changed", "source_unsupported", "source_incomplete", "source_limit", proto.CodeNodeOutdated, devicewire.CodeMachineOffline, devicewire.CodeDeadline, devicewire.CodeNodeReconnecting, "mesh_machine_unsupported", "manager_unsupported", "authority_unavailable":
 				return err
 			}
 		}

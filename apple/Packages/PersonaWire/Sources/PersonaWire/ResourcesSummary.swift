@@ -16,14 +16,16 @@ public nonisolated struct ResourcesFleetMachine: Hashable, Sendable {
     public var id: String
     public var name: String
     public var online: Bool
+    public var timedOut: Bool
     public var cores: Int?
     public var memory: Int64?
     public var metrics: MachineMetrics?
 
-    public init(id: String, name: String, online: Bool, cores: Int? = nil, memory: Int64? = nil, metrics: MachineMetrics? = nil) {
+    public init(id: String, name: String, online: Bool, timedOut: Bool = false, cores: Int? = nil, memory: Int64? = nil, metrics: MachineMetrics? = nil) {
         self.id = id
         self.name = name
         self.online = online
+        self.timedOut = timedOut
         self.cores = cores
         self.memory = memory
         self.metrics = metrics
@@ -36,6 +38,7 @@ public nonisolated struct ResourcesFleetException: Hashable, Sendable, Identifia
         case critical = 0
         case warning = 1
         case offline = 2
+        case timeout = 3
 
         public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
     }
@@ -88,7 +91,7 @@ public nonisolated struct ResourcesFleetSummary: Hashable, Sendable {
 
         for (index, m) in machines.enumerated() {
             if !m.online {
-                rawExceptions.append((index, ResourcesFleetException(id: m.id, name: m.name, level: .offline)))
+                rawExceptions.append((index, ResourcesFleetException(id: m.id, name: m.name, level: m.timedOut ? .timeout : .offline)))
                 continue
             }
             onlineCount += 1

@@ -13,6 +13,16 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func TestReadinessComputerTimeout(t *testing.T) {
+	f := newFakeHubRD1().withMachine()
+	f.devices = []assistantwire.Device{{ID: "server", Name: "Example", StatusTimedOut: true}}
+	r := getReadinessRD1(t, newStorelessServiceRD1(t, f), "", "")
+	c := readinessStepRD1(t, r, StepComputer)
+	if c.State != StepChecking || c.Code != CodeNodeReconnecting || c.Action != nil {
+		t.Fatalf("a timeout must not prompt a wake action: %+v", c)
+	}
+}
+
 // A computer that is not online is named, and said to be asleep rather than the hub unreachable.
 func TestReadinessComputerOffline(t *testing.T) {
 	f := newFakeHubRD1().withMachine()

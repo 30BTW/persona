@@ -59,6 +59,8 @@ func ShareErrorKey(code string) string {
 		return "sharing.source_unsupported"
 	case proto.CodeNodeOutdated:
 		return "sharing.node_outdated"
+	case devicewire.CodeDeadline:
+		return "http-status.timeout"
 	case devicewire.CodeMachineOffline:
 		return "sharing.machine_offline"
 	case "mesh_machine_unsupported":

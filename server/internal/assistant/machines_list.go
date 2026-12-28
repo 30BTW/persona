@@ -23,11 +23,8 @@ func known(v any) machineFact           { return placementrank.KnownFact(v) }
 func unknown(reason string) machineFact { return placementrank.UnknownFact(reason) }
 
 func (s *Service) silentNode(d Device, sample *proto.MetricSample, now time.Time) (bool, time.Duration) {
-	if !d.Reachable || sample == nil {
-		return false, 0
-	}
 	var connectedAt time.Time
-	if s.devs != nil {
+	if d.Reachable && sample != nil && s.devs != nil {
 		connectedAt = s.devs.ConnectedAt(d.ID)
 	}
 	return placementrank.SilentNode(d, sample, connectedAt, now)
@@ -76,52 +73,9 @@ func (s *Service) collectMachineSnapshots(ctx context.Context, excludeSpaceSessi
 			State: assistantwire.MachineResourceStatePending,
 			IsHub: s.isHubMachine(ctx, d, m),
 		}
-		if stale, silent := s.silentNode(d, sample, now); stale {
-			row.SetState("unresponsive", known(map[string]any{"category": "no_recent_report", "last_report_age_seconds": int64(silent.Seconds()),
-				"detail": fmt.Sprintf("the link is up but the node has reported nothing for %s", silent.Round(time.Second))}))
-		} else if d.Reachable {
-			row.SetState("online", unknown("not_applicable"))
-		} else if m == nil {
-			row.SetState("pending", unknown("manager_snapshot_unavailable"))
-		} else if m.Error != "" {
-			row.SetState("offline", known(map[string]string{"category": placementrank.ConnectionReason(m.Error), "detail": m.Error}))
-		} else if !d.Online {
-			row.SetState("offline", unknown("no_connection_error_reported"))
-		}
-		sum.State = assistantwire.MachineResourceState(row.State())
-		sum.Online = row.State() == "online"
-		if m != nil {
-			if osName := machinePlatformOS(m); osName != "" {
-				sum.OS = &osName
-			}
-			if arch := machinePlatformArch(m); arch != "" {
-				sum.Arch = &arch
-			}
-			if m.System != nil {
-				os := m.System.Name
-				if os == "" {
-					os = m.System.OS
-				}
-				if os == "" {
-					os = m.OS
-				}
-				if os != "" {
-					row.SetOS(known(os))
-				}
-				if m.System.Cores > 0 {
-					cores := m.System.Cores
-					row.SetCores(known(cores))
-					sum.Cores = &cores
-				}
-			} else if m.OS != "" {
-				row.SetOS(known(m.OS))
-			}
-			if d.Reachable && outdated != nil {
-				row.SetNodeOutdated(known(*outdated))
-			} else if d.Reachable {
-				row.SetNodeOutdated(unknown("target_version_not_confirmed"))
-			}
-		}
+		stale, silent := s.silentNode(d, sample, now)
+		placementrank.RecordConnection(&row, &sum, d, m, stale, silent)
+		placementrank.RecordPlatform(&row, &sum, d, m, outdated)
 		if sample != nil {
 			placementrank.RecordResourceSample(&row, &sum, d, sample, s.devs.ConnectedAt(d.ID), now)
 		}
@@ -131,17 +85,9 @@ func (s *Service) collectMachineSnapshots(ctx context.Context, excludeSpaceSessi
 			} else if list, err := s.sessions(ctx, d.ID); err != nil {
 				row.SetWorkingAgents(unknown("sessions_unavailable"))
 			} else {
-				count := 0
-				for _, c := range list {
-					if !c.HiddenByDirectory() && !c.Assistant && !c.Archived && c.State == proto.StateWorking {
-						if excludeSpaceSessions && (runSpace(c) != "" || identity.InSpace(c.Cwd)) {
-							continue
-						}
-						count++
-					}
-				}
-				row.SetWorkingAgents(known(count))
-				sum.WorkingAgents = &count
+				placementrank.RecordWorkingAgents(&row, &sum, list, func(c proto.Session) bool {
+					return excludeSpaceSessions && (runSpace(c) != "" || identity.InSpace(c.Cwd))
+				})
 			}
 		}
 		if failed, names, notLoggedIn, loaded := s.models().MachineHealthSummary(ctx, d.ID); loaded {

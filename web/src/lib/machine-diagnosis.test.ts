@@ -1,10 +1,24 @@
 // What is using a computer (#8037): how a failed diagnosis reads (an older node, an older hub, a device that isn't
 // fully trusted, the computer away), and the capability index's tools read: three at a time, kept 10 minutes.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { usageFailure } from "./usage-map";
 import { ApiError, setPairedToken } from "./api";
 import { diagnosisFailure, onToolsReconnect, requestTools, resetTools, retryable, toolsOf, type Diagnosis } from "./machine-diagnosis";
 
 const err = (status: number, body: Record<string, unknown> = {}, json = true) => new ApiError(status, String(body.error ?? "failed"), body, json);
+
+describe("computer status reads", () => {
+  for (const classify of [diagnosisFailure, usageFailure]) {
+    it(`${classify.name} reserves offline for an explicit disconnect`, () => {
+      for (const code of ["deadline", "timeout", "node_rpc_timeout"]) {
+        expect(classify(err(503, { code })).kind).toBe("deadline");
+      }
+      expect(classify(err(503, { code: "assistant_offline" })).kind).toBe("error");
+      expect(classify(err(503)).kind).toBe("error");
+      expect(classify(err(503, { code: "machine_offline" })).kind).toBe("offline");
+    });
+  }
+});
 
 describe("diagnosisFailure", () => {
   it("tells an older node by its 409 code", () => {

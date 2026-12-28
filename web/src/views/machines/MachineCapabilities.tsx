@@ -159,14 +159,14 @@ export function MachineCapabilities({ machines, metrics, launcherIssues, onAlert
 
 function Row({ row: r, heads, onAlert }: { row: CapabilityRow; heads: string[]; onAlert: (mid: string, kind: AlertKind) => void }) {
   const detail = { name: "machine" as const, mid: r.id };
-  const presence = r.presence === "online" ? t("machines-capabilities.online") : r.presence === "pending" ? t("machines-capabilities.pending") : r.presence === "not_connected" ? t("machines-capabilities.not_connected") : t("machines-capabilities.offline");
+  const presence = r.presence === "online" ? t("machines-capabilities.online") : r.presence === "pending" ? t("machines-capabilities.pending") : r.presence === "not_connected" ? t("machines-capabilities.not_connected") : t(r.presence === "timeout" ? "node-health.timeout_title" : "machines-capabilities.offline");
   const resources = [r.cores ? t("machines-capabilities.cores", { count: r.cores }) : "", r.memory ? bytesBin(r.memory).replace(/\.00 /, " ") : ""].filter(Boolean).join(" · ");
   return (
     <div role="row" data-row={r.id} className={cx("grid gap-x-3 gap-y-2 rounded-card bg-surface px-4 py-3 shadow-card @min-[66rem]:rounded-none @min-[66rem]:shadow-none", COLS)}>
       <Cell label={heads[0]} wide>
         <a href={href(detail)} onClick={(e) => onLinkClick(e, detail)} className="block truncate text-meta font-semibold text-ink hover:underline">{r.name}</a>
-        <span className={cx("mt-0.5 inline-flex items-center gap-1 text-submeta", r.presence === "online" ? "text-green" : "text-ink-3")}>
-          <span className={cx("size-1.5 rounded-full", r.presence === "online" ? "bg-green" : "bg-ink-3")} aria-hidden />
+        <span className={cx("mt-0.5 inline-flex items-center gap-1 text-submeta", r.presence === "online" ? "text-green" : r.presence === "timeout" ? "text-orange" : "text-ink-3")}>
+          <span className={cx("size-1.5 rounded-full", r.presence === "online" ? "bg-green" : r.presence === "timeout" ? "bg-orange" : "bg-ink-3")} aria-hidden />
           {presence}
         </span>
         {r.alerts.length > 0 && (

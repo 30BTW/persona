@@ -194,7 +194,10 @@ func (s *Component) taskInputExecution(ctx context.Context, t Task, record *mode
 // Only a verified missing default allows preparation. Explicit paths and permission errors still
 // go through taskExecution's existing checks.
 func (c *Component) taskInputDefaultDirectory(ctx context.Context, machine, space string) (string, error) {
-	d, ok := c.host.Device(ctx, machine)
+	d, ok, err := c.lookupDevice(ctx, machine)
+	if err != nil {
+		return "", deviceInventoryErr(err)
+	}
 	if !ok || !d.Online {
 		return "", i18n.Err("assistant-schedule.execution_offline")
 	}

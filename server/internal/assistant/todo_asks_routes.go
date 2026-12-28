@@ -401,6 +401,8 @@ func (s *Service) writeAnswerError(w http.ResponseWriter, r *http.Request, id st
 		writeTypedNothing(w, http.StatusServiceUnavailable, "", i18n.Err("http-status.unavailable"))
 	case errors.Is(err, db.ErrTodoNotFound):
 		writeTypedNothing(w, http.StatusNotFound, "todo_not_found", err)
+	case errors.As(err, &notRetried) && apierr.WriteStartUnavailable(w, err):
+		return true
 	case errors.As(err, &notRetried) && (errors.Is(err, errTaskNotRetryable) || errors.Is(err, errTaskNotInPlan) ||
 		errors.Is(err, errMachineOffline) || errors.As(err, &refused) || errors.Is(err, errPlanNotFound) || errors.Is(err, errPlanNotOpen)):
 		writeTypedNothing(w, http.StatusConflict, "", err) // a start the retry route refuses too: nothing started

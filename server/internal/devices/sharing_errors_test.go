@@ -299,7 +299,7 @@ func TestProjectShareErrorClassification(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
 		defer cancel()
 		_, err := env.d.projectShare(ctx, owner, nil)
-		assertFault(t, err, http.StatusServiceUnavailable, devicewire.CodeMachineOffline)
+		assertFault(t, err, http.StatusGatewayTimeout, devicewire.CodeDeadline)
 	})
 
 	t.Run("node is restarting", func(t *testing.T) {
@@ -309,7 +309,7 @@ func TestProjectShareErrorClassification(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 		_, err := env.d.projectShare(ctx, owner, nil)
-		assertFault(t, err, http.StatusServiceUnavailable, devicewire.CodeMachineOffline)
+		assertFault(t, err, http.StatusServiceUnavailable, devicewire.CodeNodeReconnecting)
 	})
 
 	// Class 4: Computer connected through another hub (mesh-member-carried / derived machine).
