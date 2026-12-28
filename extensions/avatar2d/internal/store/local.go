@@ -197,11 +197,18 @@ func (s *Store) localInfo() map[string]any {
 }
 
 // ValidateLocal checks the on-disk footprint as well as the decoded pack.
+// A configured pack directory may itself be a symbolic link (resolved like
+// checkLocal does); symbolic links inside it are still refused.
 func ValidateLocal(path string) error {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return RedactError(err, path)
+	}
+	path = real
 	var size int64
 	count := 0
 	lim := defaultLimits()
-	err := filepath.WalkDir(path, func(name string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(path, func(name string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -226,8 +233,10 @@ func ValidateLocal(path string) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return RedactError(err, path)
 	}
-	_, err = rig.Load(path)
-	return err
+	if _, err = rig.Load(path); err != nil {
+		return RedactError(err, path)
+	}
+	return nil
 }

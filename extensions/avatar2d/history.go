@@ -95,6 +95,11 @@ func (c *session) report(reason string) Doc {
 	return out
 }
 
+const (
+	historyKeep     = 50
+	historyMaxBytes = 8 << 20
+)
+
 // Only the last 50 calls can be queried. Rotate via a private temporary
 // file, preserving the legacy JSON-lines format without unbounded growth.
 func (s *service) readHistory() {
@@ -108,7 +113,7 @@ func (s *service) readHistory() {
 	}
 	s.statsPath = filepath.Join(dir, "calls.jsonl")
 	st, err = os.Lstat(s.statsPath)
-	if err != nil || !st.Mode().IsRegular() || st.Size() > 8<<20 {
+	if err != nil || !st.Mode().IsRegular() || st.Size() > historyMaxBytes {
 		return
 	}
 	f, err := os.Open(s.statsPath)
@@ -127,23 +132,40 @@ func (s *service) readHistory() {
 		}
 	}
 	slices.Reverse(s.recent)
-	s.recent = s.recent[:min(50, len(s.recent))]
+	s.recent = s.recent[:min(historyKeep, len(s.recent))]
 }
 func (s *service) record(entry Doc) {
 	s.historyMu.Lock()
 	defer s.historyMu.Unlock()
-	s.recent = append([]Doc{entry}, s.recent[:min(len(s.recent), 49)]...)
+	s.recent = append([]Doc{entry}, s.recent[:min(len(s.recent), historyKeep-1)]...)
 	if s.statsPath == "" {
 		return
 	}
+	// Keep the newest entries whose JSON lines fit the same size cap that
+	// readHistory accepts, so a record never writes a file that cannot be
+	// read back on the next start.
+	lines := make([][]byte, 0, len(s.recent))
+	total := 0
+	for _, e := range s.recent {
+		b, err := json.Marshal(e)
+		if err != nil {
+			return
+		}
+		b = append(b, '\n')
+		if total+len(b) > historyMaxBytes {
+			break
+		}
+		total += len(b)
+		lines = append(lines, b)
+	}
+	s.recent = s.recent[:len(lines)]
 	f, err := os.CreateTemp(filepath.Dir(s.statsPath), ".calls-")
 	if err != nil {
 		return
 	}
 	defer os.Remove(f.Name())
-	enc := json.NewEncoder(f)
-	for i := len(s.recent) - 1; i >= 0; i-- {
-		if enc.Encode(s.recent[i]) != nil {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if _, err := f.Write(lines[i]); err != nil {
 			f.Close()
 			return
 		}

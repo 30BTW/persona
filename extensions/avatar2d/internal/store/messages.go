@@ -494,11 +494,7 @@ func newExplainCtx(kind string, scrub []string, prefix string) *explainCtx {
 }
 
 func (c *explainCtx) clean(text string) string {
-	for _, root := range c.scrub {
-		text = strings.ReplaceAll(text, root+"/", "")
-		text = strings.ReplaceAll(text, root, ".")
-	}
-	return text
+	return RedactPaths(text, c.scrub...)
 }
 
 func (c *explainCtx) file(name string) *string {
@@ -507,13 +503,16 @@ func (c *explainCtx) file(name string) *string {
 	}
 	name = strings.TrimSpace(name)
 	for _, root := range c.scrub {
-		if strings.HasPrefix(name, root+"/") {
-			v := name[len(root)+1:]
-			return &v
+		for _, sep := range []string{"/", `\`} {
+			if strings.HasPrefix(name, root+sep) {
+				v := name[len(root)+1:]
+				return &v
+			}
 		}
 	}
-	if strings.HasPrefix(name, "/") {
-		v := name[strings.LastIndex(name, "/")+1:]
+	if strings.HasPrefix(name, "/") || strings.HasPrefix(name, `\`) || driveRe.MatchString(name) {
+		cleaned := strings.ReplaceAll(name, `\\`, `\`)
+		v := cleaned[strings.LastIndexAny(cleaned, `/\`)+1:]
 		return &v
 	}
 	if name == "RECTS.json" {

@@ -375,15 +375,27 @@ func (s *service) refresh(now bool) (Doc, error) {
 			if e != nil {
 				continue
 			}
-			select {
-			case call.swaps <- change{other, i}:
+			if call.queueSwap(change{other, i}) {
 				switched++
-			default:
 			}
 		}
 	}
 	return Doc{"pack": c.pack.ID, "version": meta["version"], "variant": meta["variant"], "sessions_switched": switched, "poster": v.poster(i).etag}, nil
 }
+
+// restoreActive rolls the stored selection back after a failed refresh so the
+// library and the live engine keep agreeing on the active pack.
+func (s *service) restoreActive(meta Doc) {
+	if s.app.cfg.Pack != "" || meta == nil {
+		return
+	}
+	pid := text(meta["pack"])
+	if pid == "" {
+		return
+	}
+	_, _ = s.store.SetActive(pid, integer(meta["version"]), text(meta["variant"]))
+}
+
 func (s *service) variantChanged(v *view, i int) {
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
@@ -459,8 +471,13 @@ func (s *service) launch(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 400, "bad request")
 		return
 	}
+	// Serialize the active-pack choice with library mutations so a session
+	// launched during a switch either sees the new active pack or is present
+	// when refresh broadcasts the pending swap.
+	s.mutations.Lock()
 	c, err := s.resolve(body.ID)
 	if err != nil {
+		s.mutations.Unlock()
 		refuse(w, 404, "unknown avatar_id")
 		return
 	}
@@ -470,6 +487,7 @@ func (s *service) launch(w http.ResponseWriter, r *http.Request) {
 	}
 	v, cap, estimate, err := c.selectView(body.Video)
 	if err != nil {
+		s.mutations.Unlock()
 		refuse(w, 400, "invalid video size")
 		return
 	}
@@ -477,11 +495,13 @@ func (s *service) launch(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	if s.calls[body.Room] != nil {
 		s.mu.Unlock()
+		s.mutations.Unlock()
 		refuse(w, 409, "exists")
 		return
 	}
 	if len(s.calls) >= s.app.cfg.Max {
 		s.mu.Unlock()
+		s.mutations.Unlock()
 		refuse(w, 503, "busy")
 		return
 	}
@@ -506,6 +526,7 @@ func (s *service) launch(w http.ResponseWriter, r *http.Request) {
 	call.current.Store(v)
 	s.calls[body.Room] = call
 	s.mu.Unlock()
+	s.mutations.Unlock()
 	// The hub must not upgrade or stop the extension until serveCall ends.
 	s.app.busy.add(1)
 	if estimate > budget {
@@ -728,7 +749,7 @@ func (s *service) library(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		result, err = s.store.Delete(id, n)
-		if err == nil && id == s.active.Load().pack.ID {
+		if err == nil && strings.EqualFold(id, s.active.Load().pack.ID) {
 			_, err = s.refresh(false)
 		}
 	case "PUT":
@@ -748,8 +769,12 @@ func (s *service) library(w http.ResponseWriter, r *http.Request) {
 		if req.Version != nil {
 			n = *req.Version
 		}
+		_, prev, _ := s.store.Active()
 		if _, err = s.store.SetActive(req.Pack, n, req.Variant); err == nil {
 			result, err = s.refresh(req.When == "now")
+			if err != nil {
+				s.restoreActive(prev)
+			}
 		}
 	case "POST":
 		as := q.Get("as")
@@ -773,6 +798,7 @@ func (s *service) library(w http.ResponseWriter, r *http.Request) {
 			refuse(w, 400, "empty")
 			return
 		}
+		_, prev, _ := s.store.Active()
 		result = s.store.ImportZip(data, name, as, q.Get("pack"), yes("activate"))
 		code = 201
 		if result["ok"] != true {
@@ -792,11 +818,18 @@ func (s *service) library(w http.ResponseWriter, r *http.Request) {
 			}
 		} else if result["activated"] == true {
 			_, err = s.refresh(false)
+			if err != nil {
+				s.restoreActive(prev)
+			}
 		}
 	}
 	if err != nil {
-		result = Doc{"error": "store_error", "message": err.Error()}
 		code = store.Status(err)
+		paths := []string{s.app.data, s.app.cfg.Pack}
+		if s.store != nil {
+			paths = append(paths, s.store.DataDir(), s.store.LocalDir())
+		}
+		result = Doc{"error": "store_error", "message": store.RedactMessage(err, paths...)}
 		var se *store.StoreError
 		if errors.As(err, &se) && len(se.Problems) > 0 {
 			result["error"], result["problems"] = se.Problems[0].Code, se.Problems

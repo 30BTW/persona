@@ -24,7 +24,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -175,11 +174,11 @@ func New(dataDir, local string) (*Store, error) {
 		return nil, errors.New("store: data directory is required")
 	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		return nil, err
+		return nil, RedactError(err, dataDir)
 	}
 	real, err := filepath.EvalSymlinks(dataDir)
 	if err != nil {
-		return nil, err
+		return nil, RedactError(err, dataDir)
 	}
 	s := &Store{
 		limits:     defaultLimits(),
@@ -191,7 +190,7 @@ func New(dataDir, local string) (*Store, error) {
 	}
 	for _, d := range []string{s.packsDir, s.importsDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
-			return nil, err
+			return nil, RedactError(err, dataDir, real, d)
 		}
 		if !isRealDir(d) {
 			return nil, fmt.Errorf("store directory must not be a symlink: %s", filepath.Base(d))
@@ -200,7 +199,7 @@ func New(dataDir, local string) (*Store, error) {
 	// Clean only our abandoned staging directories, never pack versions.
 	entries, err := os.ReadDir(s.importsDir)
 	if err != nil {
-		return nil, err
+		return nil, RedactError(err, dataDir, real, s.importsDir)
 	}
 	for _, entry := range entries {
 		if !entry.IsDir() || !importRe.MatchString(entry.Name()) {
@@ -208,11 +207,26 @@ func New(dataDir, local string) (*Store, error) {
 		}
 		if st, e := entry.Info(); e == nil && time.Since(st.ModTime()).Seconds() > s.limits.StagingTTL {
 			if err = s.removeTree(filepath.Join(s.importsDir, entry.Name())); err != nil {
-				return nil, err
+				return nil, RedactError(err, dataDir, real, s.importsDir)
 			}
 		}
 	}
 	return s, nil
+}
+
+// DataDir returns the resolved private data directory.
+func (s *Store) DataDir() string { return s.data }
+
+// LocalDir returns the resolved configured local pack directory, or "" when
+// it is unset or cannot be resolved.
+func (s *Store) LocalDir() string {
+	if s.localPath == "" {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(expandPath(s.localPath)); err == nil {
+		return real
+	}
+	return ""
 }
 
 // ---------------------------------------------------------------------------
@@ -436,14 +450,7 @@ func (s *Store) removeTree(path string) error {
 	return os.RemoveAll(aside)
 }
 
-// diskFree returns the free bytes of the filesystem holding path.
-func diskFree(path string) (uint64, error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
-		return 0, err
-	}
-	return st.Bavail * uint64(st.Bsize), nil
-}
+// diskFree is implemented in diskfree_unix.go and diskfree_other.go.
 
 // ---------------------------------------------------------------------------
 // state.json

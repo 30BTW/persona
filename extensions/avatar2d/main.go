@@ -211,7 +211,7 @@ func (a *app) start() {
 	a.set("installing", "openh264", "正在准备并校验 Cisco OpenH264。", nil)
 	lib, err := codec.Load(a.ctx, a.data, a.cfg.Path, a.cfg.Enabled)
 	if err != nil {
-		a.set("error", "openh264", err.Error(), nil)
+		a.set("error", "openh264", store.RedactMessage(err, a.data, a.cfg.Path), nil)
 		return
 	}
 	a.set("starting", "engine", "正在加载角色包。", nil)
@@ -228,7 +228,11 @@ func (a *app) start() {
 		_, err = svc.refresh(false)
 	}
 	if err != nil {
-		a.set("error", "engine", err.Error(), nil)
+		paths := []string{a.data, a.cfg.Pack, a.cfg.Path}
+		if svc.store != nil {
+			paths = append(paths, svc.store.DataDir(), svc.store.LocalDir())
+		}
+		a.set("error", "engine", store.RedactMessage(err, paths...), nil)
 		return
 	}
 	a.set("ready", "engine", "数字人已就绪。", svc)
@@ -305,12 +309,12 @@ func programFor(a *app) ext.Program {
 				var err error
 				a.data, err = os.MkdirTemp("", "avatar2d-")
 				if err != nil {
-					return nil, err
+					return nil, store.RedactError(err)
 				}
 				go func() { <-ctx.Done(); _ = os.RemoveAll(a.data) }()
 			}
 			if err := os.MkdirAll(a.data, 0700); err != nil {
-				return nil, err
+				return nil, store.RedactError(err, a.data)
 			}
 			var raw struct{ Extension, Plugin struct{ Socket string } }
 			_ = json.Unmarshal(in.Raw, &raw)
@@ -331,7 +335,7 @@ func programFor(a *app) ext.Program {
 				a.set("error", "settings", err.Error(), nil)
 			}
 			if e := a.listen("unix", socket, a.routes(true)); e != nil {
-				return nil, e
+				return nil, store.RedactError(e, a.data, socket)
 			}
 			if err == nil {
 				go a.start()

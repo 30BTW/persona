@@ -363,7 +363,7 @@ func (s *Store) stagePack(tree, prefix, d string, files []string) (*rig.Pack, []
 	var pjDoc any
 	_ = json.Unmarshal(pjBytes, &pjDoc)
 	var refs []jsonRef
-	jsonStrings(pjDoc, "", func(field, value string) {
+	packRefs(pjDoc, "", func(field, value string) {
 		if strings.HasSuffix(strings.ToLower(value), ".png") {
 			refs = append(refs, jsonRef{field: field, value: value})
 		}

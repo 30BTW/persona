@@ -184,7 +184,7 @@ func impRect(v any, field string, w, h int) ([4]int, error) {
 		r[i] = n
 	}
 	x, y, rw, rh := r[0], r[1], r[2], r[3]
-	if rw < 1 || rh < 1 || x < 0 || y < 0 || x+rw > w || y+rh > h {
+	if rw < 1 || rh < 1 || x < 0 || y < 0 || rw > w || rh > h || x > w-rw || y > h-rh {
 		return bad()
 	}
 	return r, nil
