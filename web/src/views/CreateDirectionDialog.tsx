@@ -3,9 +3,9 @@
 // names, and pins it via POST /api/v1/assistant/directions/{id}/make. Includes active direction quota
 // visibility, in-place cleanup when at capacity, single-flight submission fencing, and semi-failure
 // recovery that retries only /make without creating duplicate orphan conversations.
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
-import { api, enc, errorText } from "../lib/api";
+import { api, credentialOwner, enc, errorText, subscribeCredentialOwner } from "../lib/api";
 import { conversationPinIds } from "../lib/assistant-conversation-pins";
 import { startConversation } from "../lib/assistant-start";
 import { conversationPage } from "../lib/conversation-page";
@@ -123,6 +123,8 @@ interface CreateDirectionDialogViewProps
   controlledManager: boolean;
 }
 
+const EMPTY_IDS: readonly string[] = [];
+
 async function defaultRefresh(): Promise<void> {
   await Promise.allSettled([refreshAssistant(), refreshDirectionTree({ force: true })]);
 }
@@ -142,8 +144,9 @@ function CreateDirectionDialogView({
   const nameInputId = useId();
   const promptInputId = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
 
-  const effectiveScope = JSON.stringify([chosen ?? "", shown]);
+  const effectiveScope = JSON.stringify([owner, chosen ?? "", shown]);
   const [instance, setInstance] = useState<{ scope: string; open: boolean; epoch: number }>(() => ({
     scope: effectiveScope,
     open,
@@ -162,29 +165,55 @@ function CreateDirectionDialogView({
   const [busyEpoch, setBusyEpoch] = useState<number | null>(null);
   const [errorState, setErrorState] = useState<{ epoch: number; message: string } | null>(null);
   const [createdState, setCreatedState] = useState<{ epoch: number; session: Session; manager: string | undefined } | null>(null);
-  const [endedInDialog, setEndedInDialog] = useState<readonly string[]>([]);
-  const [confirmCleanupId, setConfirmCleanupId] = useState<string | null>(null);
-  const [endingCleanupId, setEndingCleanupId] = useState<string | null>(null);
-  const [serverLimitHit, setServerLimitHit] = useState<number | null>(null);
+  const [endedInDialogState, setEndedInDialogState] = useState<{ epoch: number; ids: readonly string[] }>({
+    epoch: 0,
+    ids: EMPTY_IDS,
+  });
+  const [confirmCleanupState, setConfirmCleanupState] = useState<{ epoch: number; id: string | null }>({
+    epoch: 0,
+    id: null,
+  });
+  const [endingCleanupState, setEndingCleanupState] = useState<{ epoch: number; id: string | null }>({
+    epoch: 0,
+    id: null,
+  });
+  const [serverLimitHitState, setServerLimitHitState] = useState<{ epoch: number; limit: number | null }>({
+    epoch: 0,
+    limit: null,
+  });
 
   const busy = busyEpoch === effectiveEpoch;
   const error = errorState?.epoch === effectiveEpoch ? errorState.message : "";
   const createdSession = createdState?.epoch === effectiveEpoch ? createdState : null;
+  const endedInDialog = endedInDialogState.epoch === effectiveEpoch ? endedInDialogState.ids : EMPTY_IDS;
+  const confirmCleanupId = confirmCleanupState.epoch === effectiveEpoch ? confirmCleanupState.id : null;
+  const endingCleanupId = endingCleanupState.epoch === effectiveEpoch ? endingCleanupState.id : null;
+  const serverLimitHit = serverLimitHitState.epoch === effectiveEpoch ? serverLimitHitState.limit : null;
 
   const mountedRef = useRef(true);
   const openRef = useRef(open);
   const activeEpochRef = useRef(effectiveEpoch);
+  const chosenRef = useRef(chosen);
   const busyLockRef = useRef(false);
+  const cleanupLockRef = useRef(false);
+  const cleanupSeqRef = useRef(0);
   const onCloseRef = useRef(onClose);
   const onNavigateRef = useRef(onNavigate);
   const depsRef = useRef(deps);
 
   useLayoutEffect(() => {
+    const epochChanged = activeEpochRef.current !== effectiveEpoch;
     openRef.current = open;
     activeEpochRef.current = effectiveEpoch;
+    chosenRef.current = chosen;
     onCloseRef.current = onClose;
     onNavigateRef.current = onNavigate;
     depsRef.current = deps;
+    if (epochChanged) {
+      busyLockRef.current = false;
+      cleanupLockRef.current = false;
+      cleanupSeqRef.current += 1;
+    }
   });
 
   useEffect(() => {
@@ -192,20 +221,25 @@ function CreateDirectionDialogView({
     return () => {
       mountedRef.current = false;
       activeEpochRef.current = 0;
+      busyLockRef.current = false;
+      cleanupLockRef.current = false;
+      cleanupSeqRef.current += 1;
     };
   }, []);
 
   useEffect(() => {
     busyLockRef.current = false;
+    cleanupLockRef.current = false;
+    cleanupSeqRef.current += 1;
     setName("");
     setPrompt("");
     setNameError("");
     setErrorState(null);
     setCreatedState(null);
-    setEndedInDialog([]);
-    setConfirmCleanupId(null);
-    setEndingCleanupId(null);
-    setServerLimitHit(null);
+    setEndedInDialogState({ epoch: effectiveEpoch, ids: EMPTY_IDS });
+    setConfirmCleanupState({ epoch: effectiveEpoch, id: null });
+    setEndingCleanupState({ epoch: effectiveEpoch, id: null });
+    setServerLimitHitState({ epoch: effectiveEpoch, limit: null });
     if (open) {
       queueMicrotask(() => {
         if (mountedRef.current && openRef.current) nameInputRef.current?.focus();
@@ -229,10 +263,25 @@ function CreateDirectionDialogView({
     [activeDirections, pinnedSet],
   );
 
-  const isCurrent = (epoch: number, expectedChosen?: string | null) => {
-    if (!mountedRef.current || !openRef.current || activeEpochRef.current !== epoch) return false;
-    if (!controlledManager && expectedChosen !== undefined && chosenManager() !== expectedChosen) return false;
+  const isSameOwnerAndManager = (
+    expectedOwner: string,
+    targetManager: string | undefined,
+    expectedChosen?: string | null,
+  ) => {
+    if (credentialOwner() !== expectedOwner) return false;
+    if (controlledManager) return chosenRef.current === targetManager;
+    if (expectedChosen !== undefined && chosenManager() !== expectedChosen) return false;
     return true;
+  };
+
+  const isCurrent = (
+    epoch: number,
+    expectedOwner: string,
+    targetManager: string | undefined,
+    expectedChosen?: string | null,
+  ) => {
+    if (!mountedRef.current || !openRef.current || activeEpochRef.current !== epoch) return false;
+    return isSameOwnerAndManager(expectedOwner, targetManager, expectedChosen);
   };
 
   const doRefresh = async () => {
@@ -246,44 +295,65 @@ function CreateDirectionDialogView({
 
   const handleEndCleanupDirection = async (d: Direction) => {
     const epoch = activeEpochRef.current;
+    const expectedOwner = owner;
+    const targetManager = chosen;
     const expectedChosen = controlledManager ? undefined : chosenManager();
-    if (busy || busyLockRef.current || endingCleanupId || !isCurrent(epoch, expectedChosen)) return;
-    setEndingCleanupId(d.id);
+    if (
+      busy ||
+      busyLockRef.current ||
+      cleanupLockRef.current ||
+      endingCleanupId ||
+      !isCurrent(epoch, expectedOwner, targetManager, expectedChosen)
+    ) {
+      return;
+    }
+    cleanupLockRef.current = true;
+    const seq = ++cleanupSeqRef.current;
+    setEndingCleanupState({ epoch, id: d.id });
     setErrorState(null);
     try {
       const actions = depsRef.current;
-      const headers = ownerHeaders(chosen);
+      const headers = ownerHeaders(targetManager);
       if (actions?.endDirection) {
         await actions.endDirection(d.id, headers);
       } else {
         await api(`/assistant/directions/${enc(d.id)}/end`, { method: "POST", json: {}, headers });
       }
-      if (!isCurrent(epoch, expectedChosen)) return;
-      setEndedInDialog((prev) => (prev.includes(d.id) ? prev : [...prev, d.id]));
-      setConfirmCleanupId(null);
-      (actions?.notify ?? toast)(t("conversation-menu.leader_ended", { title: directionTitle(d) }), "ok");
+      if (!isSameOwnerAndManager(expectedOwner, targetManager, expectedChosen)) return;
+      if (isCurrent(epoch, expectedOwner, targetManager, expectedChosen)) {
+        setEndedInDialogState((prev) => {
+          const base = prev.epoch === epoch ? prev.ids : EMPTY_IDS;
+          return { epoch, ids: base.includes(d.id) ? base : [...base, d.id] };
+        });
+        setConfirmCleanupState({ epoch, id: null });
+        (actions?.notify ?? toast)(t("conversation-menu.leader_ended", { title: directionTitle(d) }), "ok");
+      }
       await doRefresh();
-      if (!isCurrent(epoch, expectedChosen)) return;
+      if (!isCurrent(epoch, expectedOwner, targetManager, expectedChosen)) return;
       if (activeCount - 1 < effectiveLimit) {
-        setServerLimitHit(null);
+        setServerLimitHitState({ epoch, limit: null });
       }
     } catch (err) {
-      if (!isCurrent(epoch, expectedChosen)) return;
+      if (!isCurrent(epoch, expectedOwner, targetManager, expectedChosen)) return;
       setErrorState({ epoch, message: t("conversation-menu.leader_failed", { error: errorText(err) }) });
     } finally {
-      if (mountedRef.current) setEndingCleanupId(null);
+      if (activeEpochRef.current === epoch && cleanupSeqRef.current === seq) {
+        cleanupLockRef.current = false;
+        if (mountedRef.current) setEndingCleanupState({ epoch, id: null });
+      }
     }
   };
 
-  const onCancel = () => setConfirmCleanupId(null);
+  const onCancel = () => setConfirmCleanupState({ epoch: activeEpochRef.current, id: null });
   const onConfirm = (d: Direction) => () => void handleEndCleanupDirection(d);
   const onExpand = (id: string) => () => {
-    setConfirmCleanupId(id);
+    setConfirmCleanupState({ epoch: activeEpochRef.current, id });
     setErrorState(null);
   };
 
   const promoteSession = async (
     epoch: number,
+    expectedOwner: string,
     expectedChosen: string | null | undefined,
     session: Session,
     targetManager: string | undefined,
@@ -302,12 +372,12 @@ function CreateDirectionDialogView({
         });
       }
     } catch (err) {
-      if (!isCurrent(epoch, expectedChosen)) return;
+      if (!isCurrent(epoch, expectedOwner, targetManager, expectedChosen)) return;
       const msg = errorText(err);
       setCreatedState({ epoch, session, manager: targetManager });
       const hitLimit = parseDirectionLimitError(msg);
       if (hitLimit !== null) {
-        setServerLimitHit(hitLimit);
+        setServerLimitHitState({ epoch, limit: hitLimit });
         setErrorState({
           epoch,
           message: t("direction-sessions.create_limit_reached", {
@@ -324,8 +394,9 @@ function CreateDirectionDialogView({
       return;
     }
 
+    if (!isSameOwnerAndManager(expectedOwner, targetManager, expectedChosen)) return;
     await doRefresh();
-    if (!isCurrent(epoch, expectedChosen)) return;
+    if (!isCurrent(epoch, expectedOwner, targetManager, expectedChosen)) return;
     setCreatedState(null);
     setErrorState(null);
     onCloseRef.current();
@@ -339,8 +410,17 @@ function CreateDirectionDialogView({
 
   const handleConfirm = async () => {
     const epoch = activeEpochRef.current;
+    const expectedOwner = owner;
+    const targetManager = chosen;
     const expectedChosen = controlledManager ? undefined : chosenManager();
-    if (busyLockRef.current || endingCleanupId || !isCurrent(epoch, expectedChosen)) return;
+    if (
+      busyLockRef.current ||
+      cleanupLockRef.current ||
+      endingCleanupId ||
+      !isCurrent(epoch, expectedOwner, targetManager, expectedChosen)
+    ) {
+      return;
+    }
     const trimmedName = name.trim();
     if (!trimmedName) {
       setNameError(t("direction-sessions.create_name_required"));
@@ -362,7 +442,6 @@ function CreateDirectionDialogView({
 
     try {
       const actions = depsRef.current;
-      const targetManager = chosen;
       const headers = ownerHeaders(targetManager);
       const trimmedPrompt = prompt.trim();
       const opId = uuid();
@@ -376,7 +455,7 @@ function CreateDirectionDialogView({
         );
         session = started.session;
       } catch (err) {
-        if (!isCurrent(epoch, expectedChosen)) return;
+        if (!isCurrent(epoch, expectedOwner, targetManager, expectedChosen)) return;
         setErrorState({
           epoch,
           message: t("direction-sessions.create_start_failed", { error: errorText(err) }),
@@ -384,8 +463,10 @@ function CreateDirectionDialogView({
         return;
       }
 
-      // Record the newly created conversation immediately so even a step-2 /make failure leaves
-      // local routing, session cache, and optimistic first-message outbox consistent.
+      if (!isSameOwnerAndManager(expectedOwner, targetManager, expectedChosen)) return;
+
+      // Record the newly created conversation immediately within the same owner/manager scope so
+      // even a step-2 /make failure or local unmount leaves session cache and outbox consistent.
       (actions?.noteConversation ?? noteConversation)(session.session_id, targetManager);
       if (session.machine_id && session.session_id) {
         (actions?.upsertSession ?? upsertSession)(
@@ -396,8 +477,8 @@ function CreateDirectionDialogView({
         (actions?.noteSent ?? noteSent)(session.machine_id, session.session_id, { text: trimmedPrompt });
       }
 
-      if (!isCurrent(epoch, expectedChosen)) return;
-      await promoteSession(epoch, expectedChosen, session, targetManager, trimmedName);
+      if (!isCurrent(epoch, expectedOwner, targetManager, expectedChosen)) return;
+      await promoteSession(epoch, expectedOwner, expectedChosen, session, targetManager, trimmedName);
     } finally {
       if (activeEpochRef.current === epoch) {
         busyLockRef.current = false;
@@ -408,8 +489,18 @@ function CreateDirectionDialogView({
 
   const retry = async () => {
     const epoch = activeEpochRef.current;
+    const expectedOwner = owner;
+    const targetManager = chosen;
     const expectedChosen = controlledManager ? undefined : chosenManager();
-    if (!createdSession || busyLockRef.current || endingCleanupId || !isCurrent(epoch, expectedChosen)) return;
+    if (
+      !createdSession ||
+      busyLockRef.current ||
+      cleanupLockRef.current ||
+      endingCleanupId ||
+      !isCurrent(epoch, expectedOwner, targetManager, expectedChosen)
+    ) {
+      return;
+    }
     const trimmedName = name.trim();
     if (!trimmedName) {
       setNameError(t("direction-sessions.create_name_required"));
@@ -429,7 +520,14 @@ function CreateDirectionDialogView({
     setNameError("");
     setErrorState(null);
     try {
-      await promoteSession(epoch, expectedChosen, createdSession.session, createdSession.manager, trimmedName);
+      await promoteSession(
+        epoch,
+        expectedOwner,
+        expectedChosen,
+        createdSession.session,
+        createdSession.manager,
+        trimmedName,
+      );
     } finally {
       if (activeEpochRef.current === epoch) {
         busyLockRef.current = false;
@@ -439,7 +537,7 @@ function CreateDirectionDialogView({
   };
 
   const handleRecover = () => {
-    if (!createdSession || busy) return;
+    if (!createdSession || busy || busyLockRef.current || cleanupLockRef.current || Boolean(endingCleanupId)) return;
     const { session, manager: targetManager } = createdSession;
     const actions = depsRef.current;
     void doRefresh();
@@ -625,7 +723,7 @@ function CreateDirectionDialogView({
                           <Button
                             size="sm"
                             tone="quiet"
-                            disabled={Boolean(endingCleanupId)}
+                            disabled={busy || Boolean(endingCleanupId)}
                             onClick={onCancel}
                             className="whitespace-nowrap"
                           >
@@ -635,7 +733,7 @@ function CreateDirectionDialogView({
                             size="sm"
                             tone="danger"
                             busy={isEnding}
-                            disabled={Boolean(endingCleanupId)}
+                            disabled={busy || Boolean(endingCleanupId)}
                             data-direction-cleanup-confirm={d.id}
                             onClick={onConfirm(d)}
                             className="whitespace-nowrap"
