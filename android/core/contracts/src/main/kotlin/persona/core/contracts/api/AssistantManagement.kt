@@ -273,6 +273,20 @@ interface AssistantManagement {
     /** The owner's memory organization history. Older hubs and restricted pairings return null. */
     suspend fun memoryDreams(): MemoryDreamStatus? = null
     suspend fun undoMemoryDream(id: String): MemoryDreamStatus = throw UnsupportedOperationException("Memory organization history unavailable")
+    /**
+     * Pending memory organization suggestions (`GET /api/v1/assistant/memory/dreams/proposals`). Null when the hub or
+     * pairing does not offer suggestions (404, 403, 405 or an older transport): the settings page hides the section.
+     */
+    suspend fun memoryDreamProposals(): MemoryDreamProposalsResponse? = null
+    /**
+     * Approves one pending suggestion (`POST /api/v1/assistant/memory/dreams/proposals/{id}/approve`). Null when the
+     * route is unavailable (404 or 405). Throws [MemoryDreamProposalConflictException] on 409 so the caller rereads
+     * the authoritative list without replaying the decision, [MemoryDreamProposalDeniedException] on 422, and
+     * [MemoryDreamProposalForbiddenException] on 403.
+     */
+    suspend fun approveMemoryDreamProposal(id: String): MemoryDreamProposalDecisionResponse? = null
+    /** Rejects one pending suggestion (`POST /api/v1/assistant/memory/dreams/proposals/{id}/reject`). */
+    suspend fun rejectMemoryDreamProposal(id: String): MemoryDreamProposalDecisionResponse? = null
     suspend fun editMemory(name: String, edit: MemoryEdit): MemoryFile = throw UnsupportedOperationException("Memory editing unavailable")
     suspend fun deleteMemory(name: String)
     /**

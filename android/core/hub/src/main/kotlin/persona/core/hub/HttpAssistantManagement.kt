@@ -765,9 +765,42 @@ class HttpAssistantManagement private constructor(
         // A refusal could carry more history than the bounded error body. Read the authoritative result.
         if (failure.status == 409) memoryDreams() ?: throw failure else throw failure
     }
+    override suspend fun memoryDreamProposals(): MemoryDreamProposalsResponse? = try {
+        JsonCodec.decodeFromJsonElement(assistant("GET", "memory", "dreams", "proposals"))
+    } catch (failure: HubFailure) {
+        if (failure.status == 404 || failure.status == 403 || failure.status == 405) null else throw failure
+    } catch (_: SerializationException) {
+        // A malformed payload cannot be shown safely; hide the section instead of failing the memory page.
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+    override suspend fun approveMemoryDreamProposal(id: String): MemoryDreamProposalDecisionResponse? =
+        decideMemoryDreamProposal(id, "approve")
+    override suspend fun rejectMemoryDreamProposal(id: String): MemoryDreamProposalDecisionResponse? =
+        decideMemoryDreamProposal(id, "reject")
+    private suspend fun decideMemoryDreamProposal(id: String, action: String): MemoryDreamProposalDecisionResponse? = try {
+        JsonCodec.decodeFromJsonElement(
+            assistant("POST", "memory", "dreams", "proposals", proposalId(id), action, body = buildJsonObject { }),
+        )
+    } catch (failure: HubFailure) {
+        when {
+            failure.status == 404 || failure.status == 405 -> null
+            failure.status == 403 -> throw MemoryDreamProposalForbiddenException(failure.message)
+            failure.status == 409 -> throw MemoryDreamProposalConflictException(failure.code, failure.message)
+            failure.status == 422 -> throw MemoryDreamProposalDeniedException(failure.message)
+            else -> throw failure
+        }
+    } catch (error: SerializationException) {
+        throw HubFailure(HubError.Protocol, "invalid memory suggestion response", cause = error, retryable = false)
+    }
     private fun memoryName(name: String): String {
         require(name.isNotBlank() && name != "." && name != ".." && '/' !in name && '\\' !in name)
         return name
+    }
+    private fun proposalId(id: String): String {
+        require(id.isNotBlank() && id != "." && id != "..")
+        return id
     }
     override suspend fun saveMemory(name: String, content: String) {
         assistant("PUT", "memory", memoryName(name), body = buildJsonObject { put("content", content) })
