@@ -986,6 +986,16 @@ func (d *Devices) heldStartExpire(ctx context.Context) {
 		sctx, cancel := heldStoreCtx(ctx)
 		ok, err := d.heldStore().SettleHeldOperation(sctx, e.seq, db.HeldWaiting, db.HeldFailed, db.HeldExpired, "")
 		cancel()
+		var before heldStartRow
+		hasBefore := false
+		if err == nil && !ok {
+			h.mu.Lock()
+			if r := h.rowLocked(e.machine, e.seq); r != nil {
+				before, hasBefore = *r, true
+			}
+			h.mu.Unlock()
+			d.heldStartSync(ctx, e.machine, e.seq)
+		}
 		var snap heldStartRow
 		changed := false
 		h.mu.Lock()
@@ -997,8 +1007,9 @@ func (d *Devices) heldStartExpire(ctx context.Context) {
 				r.State, r.Failure, r.Error = db.HeldFailed, db.HeldExpired, ""
 				snap, changed = *r, true
 			default:
-				r.State, r.Failure, r.Error = db.HeldFailed, db.HeldUnclear, ""
-				snap, changed = *r, true
+				if !hasBefore || r.State != before.State || r.Failure != before.Failure || r.Error != before.Error || !r.HeldAt.Equal(before.HeldAt) {
+					snap, changed = *r, true
+				}
 			}
 		}
 		h.mu.Unlock()
