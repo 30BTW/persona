@@ -1,9 +1,5 @@
 import { useSidebarDerivedNav } from "../../../lib/labs";
 import { countUse, withUse, wrapUseItem } from "../../../lib/ui-placement-activation";
-import {
-  setAgentReposLoaderForTest as setAgentChunkReposLoader,
-  setHighlightsLoaderForTest as setAgentChunkHighlightsLoader,
-} from "../../agents/agent-chunk-loaders";
 import { pendingPlanCounts } from "../../../lib/pending-plan-counts";
 import { useFeed } from "../../../lib/feed";
 import { chooseAgentRowStyle, chooseAgentSort, useAgentRowStyle, type AgentRowStyle, useAgentSort, useAgentsDisplay, useBotmuxHidden, useHideAgentIntroducedUnread, useSelectiveOnlyUnread, type AgentSort, type AgentsDisplay } from "../../../lib/agents-display";
@@ -1383,7 +1379,6 @@ export function setHighlightsLoaderForTest(loader: (() => Promise<HighlightsMod>
   highlightsLoader = loader ?? (() => import("../../agents/HighlightsList"));
   loadedHighlights = null;
   loadingHighlights = null;
-  setAgentChunkHighlightsLoader(loader);
 }
 function useHighlightsModule(enabled: boolean): { mod: HighlightsMod | null; error: { message: string; chunk: boolean } | null; retry: () => void } {
   const [mod, setMod] = useState<HighlightsMod | null>(() => loadedHighlights);
@@ -2208,7 +2203,6 @@ export function setAgentReposLoaderForTest(loader: (() => Promise<AgentReposMod>
   agentReposLoader = loader ?? (() => import("../../../lib/agent-repos"));
   loadedAgentRepos = null;
   loadingAgentRepos = null;
-  setAgentChunkReposLoader(loader);
 }
 function useAgentReposModule(enabled: boolean): { mod: AgentReposMod | null; error: { message: string; chunk: boolean } | null; retry: () => void } {
   const [mod, setMod] = useState<AgentReposMod | null>(() => loadedAgentRepos);

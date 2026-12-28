@@ -18,7 +18,7 @@ import { taskBadge } from "../../lib/task-badge";
 import { ownEntry, toolDisplayName, toolLabel } from "../../lib/turns";
 import { personaToolVerb, SUBJECT_KEYS, toolChip } from "../../lib/tool-chips";
 import type { Item } from "../../lib/types";
-import { toolDurationLabel, toolDurationMs, type ToolStep } from "../../lib/work-groups";
+import { tsMs, workDuration, type ToolStep } from "../../lib/work-groups";
 import { Button, cx, Spinner } from "../../ui/atoms";
 import { DisclosureChevron } from "../../ui/Disclosure";
 import { DisclosureBody } from "../../ui/DisclosureSection";
@@ -37,6 +37,20 @@ import { useReveal } from "./search-reveal";
 import { Thumb } from "./Steps";
 import { turnCapsule } from "./TurnStatusCapsule";
 import { t } from "../../i18n";
+
+/** A tool call's own elapsed time, from its call timestamp to its result's (#8163). Both are transcript timestamps
+ *  rather than provider-recorded timing; null when either is missing or unparseable, or the result predates the call. */
+export function toolDurationMs(s: ToolStep): number | null {
+  const start = tsMs(s.use.ts);
+  const end = tsMs(s.result?.ts);
+  return start !== null && end !== null && end >= start ? end - start : null;
+}
+
+/** Only reliable spans of at least 30 seconds warrant an action-row duration; unfinished calls do not guess. */
+export function toolDurationLabel(s: ToolStep): string | null {
+  const ms = toolDurationMs(s);
+  return ms !== null && ms >= 30_000 ? workDuration(ms) : null;
+}
 
 // A plan or questions are drawn only once their step is opened (step-detail-kind.ts says which steps have one), so the
 // detail's chunk loads then, or as the pointer or focus reaches such a row: not on every first screen.

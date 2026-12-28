@@ -3,7 +3,6 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import { rolePipelineInConversation, rolePipelineVisibleInDock } from "../../assistant/role-pipeline-open";
 import { rolePipelineDockOwnsCount, rolePipelineHasLiveDirectAsk } from "../../assistant/role-pipeline-attention";
 import type { AssistantView } from "../../../lib/extension-wire";
-import { summaryStatus } from "../../../lib/summary-card";
 import { LiveCard } from "../../../ui/AssistantCard";
 import { t } from "../../../i18n";
 import { conversationHandedOutIds, directUserInteraction, type AssistantEntries, type NeedsYouItem, type RunningTask } from "../../../lib/assistant-entries";
@@ -53,6 +52,15 @@ import { interactionTime, needsYouTime, needsYouTimeParts, type NeedsYouTime } f
 import { subscribeVerifyDrawer, verifyDrawerEnabled } from "../../../lib/labs";
 import { taskStory, taskStoryDecisionLine, taskStoryVerificationLine, type StoryConfidence } from "../../../lib/task-story";
 import { openPanel } from "../../../lib/panel";
+
+/** What the summary says under its title: the text of its leading section keyed `status` (its update time), "" without
+ *  one. The hub's words. */
+export function summaryStatus(card: AssistantView | undefined): string {
+  const first = card?.view.sections?.[0];
+  if (first?.key !== "status") return "";
+  for (const it of first.items ?? []) if (it?.type === "text" && typeof it.text === "string" && it.text) return it.text;
+  return "";
+}
 
 const VerifyDrawer = lazy(() => import("../../assistant/VerifyDrawer").then((module) => ({ default: module.VerifyDrawer })));
 const RolePipelineMiniRail = lazy(() => import("../../assistant/RolePipelineMiniRail"));

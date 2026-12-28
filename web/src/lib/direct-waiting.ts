@@ -129,8 +129,3 @@ export function takeDirectWaitingRequest(conversation: string): boolean {
   return true;
 }
 
-/** Opens the In progress tray over this conversation's composer (the Today card's "N tasks in progress", S16): the one
- *  way to the list of running work. */
-export function requestRunningTray(conversation: string): void {
-  window.dispatchEvent(new CustomEvent("persona:task-running", { detail: conversation }));
-}

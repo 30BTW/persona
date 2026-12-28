@@ -24,7 +24,7 @@ import { backPastOverlays, navigateOverlay } from "../../lib/back-close";
 import { BASE, stripBase } from "../../lib/base";
 import { settingsTarget } from "../../lib/channels";
 import { lazyPage } from "../../lib/lazy-page";
-import { SHORT_SETTINGS_IDS, useShortSettings } from "../../lib/looks";
+import { useShortSettings } from "../../lib/looks";
 import { otherManager, pinManagerAt, useChosenManager, useShownManager } from "../../lib/manager-choice";
 import { useHasUnseenLabs } from "../../lib/labs-seen";
 import { href, navigate, subscribeRoute } from "../../lib/router";
@@ -90,6 +90,17 @@ import {
   type V2CategoryId,
   type V2SearchResult,
 } from "./registry";
+
+/** Settings v2 category ids kept visible in Short Settings (#16898). General holds Templates so users can always
+ *  restore Default from the list. */
+const SHORT_SETTINGS_IDS: ReadonlySet<string> = new Set([
+  "general",
+  "assistant",
+  "models",
+  "agents",
+  "integrations",
+  "hub",
+]);
 
 const ContinuousScrollStream = lazyPage(() =>
   import("./ContinuousScrollStream").then((m) => m.ContinuousScrollStream),
