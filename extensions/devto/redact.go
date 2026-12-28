@@ -57,7 +57,7 @@ func redactHeaderValue(text, keyword string) string {
 			for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
 				k++
 			}
-			if k < len(text) && text[k] == ':' {
+			if k < len(text) && (text[k] == ':' || text[k] == '=') {
 				k++
 				for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
 					k++
@@ -138,6 +138,9 @@ func redactSecrets(text string) string {
 		if u, err := url.Parse(raw); err == nil && u != nil && u.User != nil {
 			if pass, ok := u.User.Password(); ok && pass != "" {
 				text = strings.ReplaceAll(text, pass, "[REDACTED]")
+				if escaped := url.QueryEscape(pass); escaped != pass {
+					text = strings.ReplaceAll(text, escaped, "[REDACTED]")
+				}
 			}
 		}
 	}

@@ -20,6 +20,10 @@ const apiBase = "https://dev.to/api"
 var errUnavailable = errors.New("DEV Community could not be reached; try again later")
 var errNotFound = errors.New("DEV Community could not find that article")
 
+type inputError string
+
+func (e inputError) Error() string { return string(e) }
+
 type client struct {
 	base  string
 	http  *http.Client
@@ -149,7 +153,7 @@ func transportError(ctx context.Context, err error) error {
 
 func (c *client) articles(ctx context.Context, tag string, page int) ([]article, error) {
 	if page < 1 || page > 20 {
-		return nil, errors.New("page must be between 1 and 20")
+		return nil, inputError("page must be between 1 and 20")
 	}
 	q := url.Values{"per_page": {"30"}, "page": {strconv.Itoa(page)}}
 	if tag != "" {
@@ -164,7 +168,7 @@ func (c *client) articles(ctx context.Context, tag string, page int) ([]article,
 
 func (c *client) article(ctx context.Context, id int64) (article, error) {
 	if id <= 0 {
-		return article{}, errors.New("invalid article ID")
+		return article{}, inputError("invalid article ID")
 	}
 	var out article
 	if err := c.getJSON(ctx, "/articles/"+strconv.FormatInt(id, 10), 5*time.Minute, &out, "DEV returned an unexpected article"); err != nil {

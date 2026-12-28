@@ -97,6 +97,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			return nil, err
 		}
 		comments, err := c.comments(ctx, st.ArticleID)
+		a.record(gen, err)
 		if err != nil {
 			return nil, err
 		}

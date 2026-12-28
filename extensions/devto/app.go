@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -87,9 +86,13 @@ func (a *app) record(gen uint64, err error) {
 	}
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
-	} else if !errors.Is(err, context.Canceled) && !errors.Is(err, errNotFound) && !strings.Contains(err.Error(), "invalid") {
-		a.lastErr = err
+		return
 	}
+	var ie inputError
+	if errors.Is(err, context.Canceled) || errors.Is(err, errNotFound) || errors.As(err, &ie) {
+		return
+	}
+	a.lastErr = err
 }
 
 func (a *app) status() map[string]any {
