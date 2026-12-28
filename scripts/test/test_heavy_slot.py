@@ -762,6 +762,36 @@ class MachineLoadTests(unittest.TestCase):
                 self.replace("running", lambda _directory: {"go": [{}] * go, "web": [{}] * web})
                 self.assertEqual(waits, bool(heavy_slot.no_room("unused", "go", counts, (75, 25))))
 
+    def test_no_room_and_status_handle_transiently_unreadable_meminfo(self):
+        self.replace("memory_gib", lambda: None)
+        reason = heavy_slot.no_room("unused", "go", {"go": 1, "total": 0}, (75, 25))
+        self.assertTrue(reason)
+
+        # status() can see load_limits succeed initially, then memory_gib() fail transiently on display.
+        calls = iter([(100.0, 80.0), None])
+        self.replace("memory_gib", lambda: next(calls))
+        self.replace("cpu_percent", lambda: 12.0)
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as slot_directory, contextlib.redirect_stdout(out):
+            code = heavy_slot.status({"PERSONA_HEAVY_SLOTS_LOAD": "1", "PERSONA_HEAVY_SLOT_DIR": slot_directory})
+        self.assertEqual(0, code)
+        self.assertIn("unreadable", out.getvalue())
+
+    def test_acquire_does_not_crash_when_limits_lifted_behind_earlier_ticket(self):
+        if heavy_slot.fcntl is None:
+            self.skipTest("requires fcntl")
+        with tempfile.TemporaryDirectory() as slot_directory:
+            (Path(slot_directory) / "config.json").write_text('{"go": 0, "total": 0}\n', encoding="utf-8")
+            _, earlier_ticket = heavy_slot.join_queue(slot_directory, "go", ["sleep", "1"])
+            try:
+                fds, _, busy = heavy_slot.acquire(
+                    slot_directory, "go", {}, 0.05, ["echo", "ok"], nested=False, load=None
+                )
+            finally:
+                os.close(earlier_ticket)
+        self.assertIsNone(fds)
+        self.assertTrue(busy)
+
 
 class HeavySlotDefaultsTests(unittest.TestCase):
     def test_default_counts_follow_the_cores(self):

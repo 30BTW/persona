@@ -339,7 +339,10 @@ def no_room(directory, kind, counts, load):
     """Why one more command of the kind may not start by load now; None when it may. Below the fixed counts only the
     memory can hold it up."""
     cpu_ceiling, memory_floor = load
-    _, available = memory_gib()
+    mem = memory_gib()
+    if mem is None:
+        return "available memory could not be read"
+    _, available = mem
     if available < memory_floor:
         return f"{available:.1f} GiB of memory available, under the {memory_floor:.1f} GiB floor"
     builds = running(directory)
@@ -433,7 +436,8 @@ def acquire(directory, kind, env, timeout, command, nested, load):
                     record_holder(fd, kind, command)
                 held = taken
                 return held, (time.monotonic() - start if announced else 0.0), None
-            busy = f"{sum(map(len, running(directory).values())) if load else limits[full]} busy"
+            busy = (f"{sum(map(len, running(directory).values()))} busy" if load
+                    else f"{limits[full]} busy" if full in limits else "earlier calls in line")
             left = start + (0 if nested else timeout) - time.monotonic()
             if left <= 0:
                 across = " across all kinds" if full == TOTAL else ""
@@ -647,8 +651,10 @@ def status(env=None):
     print(f"slots in {directory} ({cores()} cores)")
     load = load_limits(env)
     if load:
+        mem = memory_gib()
+        mem_text = f"{mem[1]:.1f} GiB of memory available" if mem is not None else "available memory unreadable"
         print(f"load: CPU {cpu_percent():.0f}% busy (ceiling {load[0]:g}%), "
-              f"{memory_gib()[1]:.1f} GiB of memory available (floor {load[1]:.1f} GiB)")
+              f"{mem_text} (floor {load[1]:.1f} GiB)")
     elif env.get("PERSONA_HEAVY_SLOTS_LOAD", "").strip() == "1":
         print("load: cannot be read on this system, so go and web have fixed counts")
     for kind in (LOAD, TOTAL, *CORES_PER_SLOT):
