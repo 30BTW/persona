@@ -139,6 +139,9 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	res, err := httpClient.Do(req)
 	if err != nil {
+		if res != nil && res.Body != nil {
+			_ = res.Body.Close()
+		}
 		return sanitizeTransportError(ctx, err, c.token)
 	}
 	defer res.Body.Close()
