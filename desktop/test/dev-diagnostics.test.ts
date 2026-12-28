@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -212,6 +212,7 @@ test("clear() and read() serialize against concurrent note() calls", async () =>
 
 interface ElectronHarness {
   userData: string;
+  crashDumps: string;
   windows: EventEmitter[];
   app: EventEmitter & {
     getPath(name: string): string;
@@ -253,6 +254,7 @@ async function installWithStubElectron(t: test.TestContext, opts: { preEnable?: 
   const powerMonitor = Object.assign(new EventEmitter(), { isOnBatteryPower: () => false });
   const harness: ElectronHarness = {
     userData,
+    crashDumps,
     windows,
     app,
     powerMonitor,
@@ -389,4 +391,49 @@ test("diagnostics observes view responsiveness without browser-window-created", 
   assert.equal(contents.listenerCount("unresponsive"), 0);
   await h.invoke("desktop:dev-diagnostics-set", false);
   assert.equal(h.app.listenerCount("web-contents-created"), 0);
+});
+
+test("dev diagnostics preserves ON_FILE across reloads for crash dump counting and returns 0 crashDumps when off", async (t) => {
+  const h = await installWithStubElectron(t);
+  const now = Date.now();
+  const olderDumpAt = now - 120_000;
+  const enabledAt = now - 60_000;
+  const crashAt = now - 30_000;
+  const afterReenableAt = now + 10_000;
+
+  const olderDump = join(h.crashDumps, "older.dmp");
+  const crashDump = join(h.crashDumps, "crash.dmp");
+  await writeFile(olderDump, "old", "utf8");
+  await utimes(olderDump, new Date(olderDumpAt), new Date(olderDumpAt));
+  await writeFile(crashDump, "crash", "utf8");
+  await utimes(crashDump, new Date(crashAt), new Date(crashAt));
+
+  // While diagnostics are OFF, read must report 0 crash dumps rather than counting historical .dmp files.
+  const initialOff = await h.invoke("desktop:dev-diagnostics-read") as { lines: string[]; crashDumps: number };
+  assert.equal(initialOff.crashDumps, 0, "crashDumps must be 0 when diagnostics have not been enabled");
+
+  // Simulate an app relaunch or page reload after a crash: ON_FILE already exists from before the crash,
+  // and startDevMode() calls setDevDiagnostics(true) again when the page loads.
+  await mkdir(join(h.userData, "dev-diagnostics"), { recursive: true });
+  await writeFile(join(h.userData, "dev-diagnostics", "on"), new Date(enabledAt).toISOString(), "utf8");
+  await h.invoke("desktop:dev-diagnostics-set", true);
+
+  const afterReload = await h.invoke("desktop:dev-diagnostics-read") as { lines: string[]; crashDumps: number };
+  assert.equal(afterReload.crashDumps, 1, "re-enabling while already on must preserve ON_FILE so crash dumps from before reload remain counted");
+
+  // Turning diagnostics OFF clears ON_FILE, and reading while OFF must return 0 crash dumps.
+  await h.invoke("desktop:dev-diagnostics-set", false);
+  const afterOff = await h.invoke("desktop:dev-diagnostics-read") as { lines: string[]; crashDumps: number };
+  assert.equal(afterOff.crashDumps, 0, "crashDumps must be 0 after diagnostics are turned off");
+
+  // Re-enabling after turning OFF starts a fresh window that excludes prior crash dumps and counts new ones.
+  await h.invoke("desktop:dev-diagnostics-set", true);
+  const freshOn = await h.invoke("desktop:dev-diagnostics-read") as { lines: string[]; crashDumps: number };
+  assert.equal(freshOn.crashDumps, 0, "freshly enabling after turning off must not count dumps from before the new window");
+
+  const newDump = join(h.crashDumps, "after-reenable.dmp");
+  await writeFile(newDump, "new", "utf8");
+  await utimes(newDump, new Date(afterReenableAt), new Date(afterReenableAt));
+  const withNewDump = await h.invoke("desktop:dev-diagnostics-read") as { lines: string[]; crashDumps: number };
+  assert.equal(withNewDump.crashDumps, 1, "dumps written after the new start time must be counted");
 });

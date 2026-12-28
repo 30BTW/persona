@@ -104,7 +104,10 @@ export function installDevDiagnostics(): void {
     const run = toggleChain.then(async () => {
       if (on) {
         await mkdir(dir, { recursive: true });
-        await writeFile(join(dir, ON_FILE), new Date().toISOString(), "utf8");
+        const existing = await readFile(join(dir, ON_FILE), "utf8").catch(() => "");
+        if (!Number.isFinite(Date.parse(existing))) {
+          await writeFile(join(dir, ON_FILE), new Date().toISOString(), "utf8");
+        }
         start();
       } else {
         stop?.();
@@ -119,8 +122,9 @@ export function installDevDiagnostics(): void {
 
   ipcMain.handle("desktop:dev-diagnostics-read", async (event) => {
     if (!allowed(event)) return { lines: [], crashDumps: 0 };
-    const since = Date.parse(await readFile(join(dir, ON_FILE), "utf8").catch(() => "")) || 0;
-    return { lines: await record.read(), crashDumps: await countDumps(since) };
+    await toggleChain;
+    const since = Date.parse(await readFile(join(dir, ON_FILE), "utf8").catch(() => ""));
+    return { lines: await record.read(), crashDumps: Number.isFinite(since) ? await countDumps(since) : 0 };
   });
 
   void readFile(join(dir, ON_FILE), "utf8")
