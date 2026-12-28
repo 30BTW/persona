@@ -898,9 +898,10 @@ extension and its host binding share the ID `knowledge-history` (#31852).
   after backup. The process receives no file paths, names, messages, credentials or KB permissions.
   A verified official package can replace the program in its slot. Work is cancelled when its process ends,
   including on replacement, disable and uninstall. Restoring a built-in after uninstall requires enabling it.
-- **Archive.** One driver from the same Go module runs inside the manager against
-  `server/internal/knowledgeuihost/historyadapt`. It shares one call lock across the four existing
-  `kb_history_*` tools, selection requests and import rounds. The adapter backs up the open archive.
+- **Archive.** The four owner tools and the selection page use independent controls supplied by
+  `server/internal/knowledgeuihost/historyadapt`. Only scheduled work needs the in-process driver.
+  Listings and imports share a call lock. A fresh selection is required for consent and provider
+  reads even when daily ingestion can continue from cache. The adapter backs up the open archive.
   The host checks selection, retention, revocation and widening through `server/internal/kb/historyconsent`
   and revalidates each write in `server/internal/kb/history_assets.go`. Day files, attachments, plans,
   STOP, cursors, anchor snapshots and journal, pacing and staged media stay in place. No extension

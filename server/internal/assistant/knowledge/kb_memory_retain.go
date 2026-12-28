@@ -29,7 +29,7 @@ type MemoryRetainer interface {
 // BindExtensions attaches the optional history, workspace and memory providers before the component's background loops start.
 func (c *Component) BindExtensions(host any) {
 	history, _ := host.(HistoryProvider)
-	c.BindHistory(history)
+	c.bindImporter(history)
 	c.memoryRetainer, _ = host.(MemoryRetainer)
 	c.workspaces, _ = host.(WorkspaceProvider)
 }

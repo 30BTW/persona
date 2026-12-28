@@ -102,8 +102,8 @@ func (d *historyDriver) step(ctx context.Context, work *historyWork, anchors *hi
 
 var errCheckpointOwner = errors.New("history: checkpoint belongs to another conversation")
 
-func (d *historyDriver) matchesCheckpoint(st history.HistoryState, chat planChat) bool {
-	return st.Source == chat.FiledAs && (st.Connector == "" || st.Connector == d.source) && (st.SourceID == "" || string(st.SourceID) == chat.ID)
+func matchesCheckpoint(source string, st history.HistoryState, chat planChat) bool {
+	return st.Source == chat.FiledAs && (st.Connector == "" || st.Connector == source) && (st.SourceID == "" || string(st.SourceID) == chat.ID)
 }
 
 // loadState is the chat's state for what it reads now: a new one when there is none, or when the selection reads more
@@ -121,7 +121,7 @@ func (d *historyDriver) loadCheckpoint(e Assets, w historyWork) (history.History
 	if err != nil {
 		return history.HistoryState{}, false, err
 	}
-	if ok && !d.matchesCheckpoint(st, w.chat) {
+	if ok && !matchesCheckpoint(d.source, st, w.chat) {
 		return history.HistoryState{}, false, errCheckpointOwner
 	}
 	interrupted := ok && historyInterrupted(st)
@@ -151,7 +151,7 @@ func (d *historyDriver) saveState(ctx context.Context, e Assets, w historyWork, 
 	if err := e.PutHistoryState(w.id, *st); err != nil {
 		return failed(ctx, "state_save_failed", err)
 	}
-	d.recordChatProgress(w.chat.FiledAs, w.chat.ID, *st)
+	recordChatProgress(d.data, d.source, d.key, w.chat.FiledAs, w.chat.ID, *st)
 	return nil
 }
 
