@@ -275,6 +275,134 @@ func (o *op) enqueueATC(p project, w *store.ATCWaiter) string {
 	return w.ID
 }
 
+func findQueueItem(items []*store.QueueItem, id string) *store.QueueItem {
+	if id == "" {
+		return nil
+	}
+	for _, q := range items {
+		if q != nil && q.ID == id {
+			return q
+		}
+	}
+	return nil
+}
+
+func syntheticSessionOption(machine, key, title string) SessionOption {
+	m, sid, planned := parseAgentKey(key)
+	if planned || sid == "" {
+		sid = key
+	}
+	if m == "" {
+		m = machine
+	}
+	return SessionOption{
+		Machine:  m,
+		Session:  sid,
+		Title:    title,
+		State:    "working",
+		Starting: true,
+	}
+}
+
+func waiterCwd(reqMachine, reqCwd, resolvedCwd string) string {
+	req := strings.TrimSpace(reqMachine)
+	if req == "" || req == "auto" {
+		return strings.TrimSpace(reqCwd)
+	}
+	return first(strings.TrimSpace(reqCwd), strings.TrimSpace(resolvedCwd))
+}
+
+func waiterResource(p project, w *store.ATCWaiter, q *store.QueueItem) string {
+	if res := strings.TrimSpace(w.Resource); res != "" {
+		return res
+	}
+	if q != nil {
+		if res := strings.TrimSpace(q.Resource); res != "" {
+			return res
+		}
+	}
+	if w.AgentKey != "" {
+		if m := p.Agents[w.AgentKey]; m != nil {
+			if res := strings.TrimSpace(m.Resource); res != "" {
+				return res
+			}
+		}
+	}
+	for _, sl := range p.ATCSlots {
+		if sl.ID == w.SlotID && sl.Kind == "resource" {
+			return sl.ID
+		}
+	}
+	return ""
+}
+
+func (o *op) reconcileBlockedWaiter(p project, w *store.ATCWaiter) {
+	if q := findQueueItem(p.WorkQueue, w.QueueItemID); q != nil && q.Status == "queued_slot" {
+		q.Status = "blocked"
+		q.UpdatedAt = o.nowAt
+	}
+	if w.AgentKey != "" {
+		if m := p.Agents[w.AgentKey]; m != nil && m.State == "queued_slot" {
+			m.State = "halted"
+			m.UpdatedAt = o.nowAt
+		}
+	}
+	if w.RelayID != "" {
+		for i := range p.Relays {
+			if p.Relays[i].ID == w.RelayID && p.Relays[i].Status == "waiting_slot" {
+				p.Relays[i].Status = "blocked"
+				p.Relays[i].LastError = "ATC 排队任务触发红灯门禁"
+			}
+		}
+	}
+}
+
+func (o *op) resetQueuedAgent(p project, agentKey string) {
+	if agentKey == "" {
+		return
+	}
+	if m := p.Agents[agentKey]; m != nil && m.State == "queued_slot" {
+		if isPlannedKey(agentKey) || m.Role == "planned" {
+			m.State = "planned"
+		} else {
+			m.State = "active"
+		}
+		m.UpdatedAt = o.nowAt
+	}
+}
+
+func (o *op) dropWaitersForRelays(p project, relayIDs map[string]bool) {
+	if len(relayIDs) == 0 || len(p.ATCQueue) == 0 {
+		return
+	}
+	p.ATCQueue = slices.DeleteFunc(p.ATCQueue, func(w *store.ATCWaiter) bool {
+		if w == nil {
+			return true
+		}
+		if w.RelayID != "" && relayIDs[w.RelayID] {
+			o.resetQueuedAgent(p, w.AgentKey)
+			return true
+		}
+		return false
+	})
+}
+
+func (o *op) reconcileCancelledWaiter(p project, w *store.ATCWaiter) {
+	if q := findQueueItem(p.WorkQueue, w.QueueItemID); q != nil && q.Status == "queued_slot" {
+		q.Status = "open"
+		q.UpdatedAt = o.nowAt
+	}
+	o.resetQueuedAgent(p, w.AgentKey)
+	if w.RelayID != "" {
+		for i := range p.Relays {
+			if p.Relays[i].ID == w.RelayID && p.Relays[i].Status == "waiting_slot" {
+				p.Relays[i].Status = "armed"
+				p.Relays[i].LastError = ""
+			}
+		}
+	}
+}
+
 // drainATCQueue scans queued ATC tasks and dispatches them in FIFO order once their required slots become available.
 func (o *op) drainATCQueue(p project, auto bool) ([]string, error) {
 	if len(p.ATCQueue) == 0 || p.Status != "active" {
@@ -287,23 +415,56 @@ func (o *op) drainATCQueue(p project, auto bool) ([]string, error) {
 		if w == nil {
 			continue
 		}
-		res := ""
-		for _, sl := range p.ATCSlots {
-			if sl.ID == w.SlotID && sl.Kind == "resource" {
-				res = sl.ID
-				break
+		var q *store.QueueItem
+		if w.QueueItemID != "" {
+			q = findQueueItem(p.WorkQueue, w.QueueItemID)
+			if q == nil || q.Status != "queued_slot" {
+				continue
 			}
+			if !w.ForceConflict {
+				if conflicts := queueConflicts(p.WorkQueue); len(conflicts[q.ID]) > 0 {
+					remain = append(remain, w)
+					continue
+				}
+			}
+		}
+		if w.RelayID != "" {
+			idx := slices.IndexFunc(p.Relays, func(r store.RelayEdge) bool { return r.ID == w.RelayID })
+			if idx < 0 || p.Relays[idx].Status != "waiting_slot" {
+				o.resetQueuedAgent(p, w.AgentKey)
+				continue
+			}
+			if isPlannedKey(w.AgentKey) && p.Agents[w.AgentKey] == nil {
+				p.Relays[idx].Status = "blocked"
+				p.Relays[idx].LastError = "下游预设节点不存在"
+				continue
+			}
+		} else if isPlannedKey(w.AgentKey) && p.Agents[w.AgentKey] == nil {
+			continue
+		}
+		res := waiterResource(p, w, q)
+		if res != "" && strings.TrimSpace(w.Resource) == "" {
+			w.Resource = res
 		}
 		machine, cwd, blocked := o.pickMachineWithATC(p, cat, w.Machine, w.Cwd, res)
 		if blocked != "" {
+			w.SlotID = blocked
+			if w.RelayID != "" {
+				for i := range p.Relays {
+					if p.Relays[i].ID == w.RelayID && p.Relays[i].Status == "waiting_slot" {
+						p.Relays[i].LastError = "等待 ATC 槽位释放：" + blocked
+					}
+				}
+			}
 			remain = append(remain, w)
 			continue
 		}
 		if auto && (policy.Red(w.Title+w.Prompt) || policy.Scope(w.Title+w.Prompt) || o.level(p, "") == "red") {
 			_ = o.block(p, "ATC 排队任务触发红灯："+clip(w.Title, 60), "atc:"+w.ID, "")
+			o.reconcileBlockedWaiter(p, w)
 			continue
 		}
-		key, err := o.executeTeamLaunch(p, teamLaunchSpec{
+		spec := teamLaunchSpec{
 			AgentKey:    w.AgentKey,
 			QueueItemID: w.QueueItemID,
 			RelayID:     w.RelayID,
@@ -315,16 +476,23 @@ func (o *op) drainATCQueue(p project, auto bool) ([]string, error) {
 			Mode:        first(w.Mode, "plan"),
 			Resource:    res,
 			Auto:        auto,
-		})
+		}
+		if q != nil {
+			spec.Topic = q.Topic
+			spec.TargetFiles = q.TargetFiles
+		} else if w.AgentKey != "" {
+			if m := p.Agents[w.AgentKey]; m != nil {
+				spec.Topic = m.Topic
+			}
+		}
+		key, err := o.executeTeamLaunch(p, spec)
 		if err != nil {
 			remain = append(remain, w)
 			continue
 		}
 		started = append(started, key)
-		// Refresh occupancy estimates in cat to avoid over-dispatching and overflowing slots within the same loop batch.
-		cat.Sessions = append(cat.Sessions, SessionOption{
-			Machine: machine, Session: key, Title: w.Title, State: "working", Starting: true,
-		})
+		// Refresh occupancy estimates in cat with the raw session ID so both machine and resource slots reflect the new launch.
+		cat.Sessions = append(cat.Sessions, syntheticSessionOption(machine, key, w.Title))
 	}
 	p.ATCQueue = remain
 	return started, nil
@@ -339,14 +507,7 @@ func (o *op) releaseATCWaiter(p project, a args) (string, error) {
 		}
 		w := p.ATCQueue[idx]
 		p.ATCQueue = slices.Delete(p.ATCQueue, idx, idx+1)
-		if w.QueueItemID != "" {
-			for _, q := range p.WorkQueue {
-				if q != nil && q.ID == w.QueueItemID && q.Status == "queued_slot" {
-					q.Status = "open"
-					q.UpdatedAt = o.nowAt
-				}
-			}
-		}
+		o.reconcileCancelledWaiter(p, w)
 		return id, nil
 	}
 	started, err := o.drainATCQueue(p, false)
@@ -482,19 +643,22 @@ func (o *op) queueClaim(p project, a args) (string, error) {
 			continue
 		}
 		reqMachine := first(strings.TrimSpace(a["machine"]), item.Machine)
+		reqCwd := strings.TrimSpace(a["cwd"])
 		reqLauncher := first(strings.TrimSpace(a["launcher"]), item.Launcher)
 		reqMode := first(strings.TrimSpace(a["mode"]), item.Mode, "plan")
-		machine, cwd, blockedSlot := o.pickMachineWithATC(p, cat, reqMachine, a["cwd"], item.Resource)
+		machine, cwd, blockedSlot := o.pickMachineWithATC(p, cat, reqMachine, reqCwd, item.Resource)
 		if blockedSlot != "" {
 			wid := o.enqueueATC(p, &store.ATCWaiter{
-				SlotID:      blockedSlot,
-				QueueItemID: item.ID,
-				Title:       item.Title,
-				Machine:     reqMachine,
-				Launcher:    reqLauncher,
-				Mode:        reqMode,
-				Cwd:         cwd,
-				Prompt:      item.Prompt,
+				SlotID:        blockedSlot,
+				QueueItemID:   item.ID,
+				Resource:      item.Resource,
+				ForceConflict: a["force"] == "true",
+				Title:         item.Title,
+				Machine:       reqMachine,
+				Launcher:      reqLauncher,
+				Mode:          reqMode,
+				Cwd:           waiterCwd(reqMachine, reqCwd, cwd),
+				Prompt:        item.Prompt,
 			})
 			item.Status = "queued_slot"
 			item.UpdatedAt = o.nowAt
@@ -528,9 +692,7 @@ func (o *op) queueClaim(p project, a args) (string, error) {
 		item.ClaimedBy = key
 		item.UpdatedAt = o.nowAt
 		claimed = append(claimed, dto{"id": item.ID, "title": item.Title, "agent": key, "machine": machine})
-		cat.Sessions = append(cat.Sessions, SessionOption{
-			Machine: machine, Session: key, Title: item.Title, State: "working", Starting: true,
-		})
+		cat.Sessions = append(cat.Sessions, syntheticSessionOption(machine, key, item.Title))
 		count++
 		if count >= batch {
 			break
@@ -557,6 +719,7 @@ func (o *op) queueComplete(p project, a args) (string, error) {
 				q.Output = clip(out, 1600)
 			}
 			q.UpdatedAt = o.nowAt
+			p.ATCQueue = slices.DeleteFunc(p.ATCQueue, func(w *store.ATCWaiter) bool { return w != nil && w.QueueItemID == id })
 			return q.ID, nil
 		}
 	}

@@ -1729,9 +1729,17 @@ func (o *op) removeAgentNode(p project, a args) (string, error) {
 		m.ManualPinned = false
 		m.UpdatedAt = o.nowAt
 	}
-	p.Relays = slices.DeleteFunc(p.Relays, func(r store.RelayEdge) bool { return r.From == key || r.To == key })
+	removedRelays := map[string]bool{}
+	p.Relays = slices.DeleteFunc(p.Relays, func(r store.RelayEdge) bool {
+		if r.From == key || r.To == key {
+			removedRelays[r.ID] = true
+			return true
+		}
+		return false
+	})
 	delete(p.Layout, key)
 	delete(p.Waits, key)
+	o.dropWaitersForRelays(p, removedRelays)
 	p.ATCQueue = slices.DeleteFunc(p.ATCQueue, func(w *store.ATCWaiter) bool { return w != nil && w.AgentKey == key })
 	return key, nil
 }
@@ -1814,15 +1822,18 @@ func (o *op) unlinkAgents(p project, a args) (string, error) {
 	from := strings.TrimSpace(a["from"])
 	to := strings.TrimSpace(a["to"])
 	before := len(p.Relays)
+	removedRelays := map[string]bool{}
 	p.Relays = slices.DeleteFunc(p.Relays, func(r store.RelayEdge) bool {
-		if id != "" && r.ID == id {
+		if (id != "" && r.ID == id) || (from != "" && to != "" && r.From == from && r.To == to) {
+			removedRelays[r.ID] = true
 			return true
 		}
-		return from != "" && to != "" && r.From == from && r.To == to
+		return false
 	})
 	if len(p.Relays) == before {
 		return "", errors.New("未找到指定的显式接力边（自动推导协作边不可手动断开）")
 	}
+	o.dropWaitersForRelays(p, removedRelays)
 	return first(id, from+"->"+to), nil
 }
 
@@ -2126,11 +2137,12 @@ func (o *op) launchTeamAgent(p project, a args) (string, error) {
 		wid := o.enqueueATC(p, &store.ATCWaiter{
 			SlotID:   blockedSlot,
 			AgentKey: key,
+			Resource: resource,
 			Title:    title,
 			Machine:  reqMachine,
 			Launcher: launcher,
 			Mode:     mode,
-			Cwd:      cwd,
+			Cwd:      waiterCwd(reqMachine, reqCwd, cwd),
 			Prompt:   prompt,
 		})
 		return toJSON(dto{"queued": true, "slot": blockedSlot, "waiter": wid}), nil
@@ -2241,11 +2253,12 @@ func (o *op) fireRelay(p project, relayID, upstreamSummary string, auto bool) (s
 			SlotID:   blockedSlot,
 			AgentKey: rel.To,
 			RelayID:  rel.ID,
+			Resource: targetMeta.Resource,
 			Title:    targetMeta.Title,
 			Machine:  targetMeta.Machine,
 			Launcher: targetMeta.Launcher,
 			Mode:     first(targetMeta.Mode, "plan"),
-			Cwd:      cwd,
+			Cwd:      waiterCwd(targetMeta.Machine, targetMeta.Cwd, cwd),
 			Prompt:   first(targetMeta.Prompt, rel.Instruction) + "\n\n【上游结论】\n" + clip(summary, 3000),
 		})
 		return "queued:" + blockedSlot, nil

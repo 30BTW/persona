@@ -179,18 +179,20 @@ type ATCSlot struct {
 
 // ATCWaiter represents a queued task waiting for a scarce resource slot to open.
 type ATCWaiter struct {
-	ID          string    `json:"id"`
-	SlotID      string    `json:"slot_id"`
-	AgentKey    string    `json:"agent_key,omitempty"`
-	QueueItemID string    `json:"queue_item_id,omitempty"`
-	RelayID     string    `json:"relay_id,omitempty"`
-	Title       string    `json:"title"`
-	Machine     string    `json:"machine,omitempty"`
-	Launcher    string    `json:"launcher,omitempty"`
-	Mode        string    `json:"mode,omitempty"`
-	Cwd         string    `json:"cwd,omitempty"`
-	Prompt      string    `json:"prompt,omitempty"`
-	EnqueuedAt  time.Time `json:"enqueued_at"`
+	ID            string    `json:"id"`
+	SlotID        string    `json:"slot_id"`
+	AgentKey      string    `json:"agent_key,omitempty"`
+	QueueItemID   string    `json:"queue_item_id,omitempty"`
+	RelayID       string    `json:"relay_id,omitempty"`
+	Resource      string    `json:"resource,omitempty"`
+	ForceConflict bool      `json:"force_conflict,omitempty"`
+	Title         string    `json:"title"`
+	Machine       string    `json:"machine,omitempty"`
+	Launcher      string    `json:"launcher,omitempty"`
+	Mode          string    `json:"mode,omitempty"`
+	Cwd           string    `json:"cwd,omitempty"`
+	Prompt        string    `json:"prompt,omitempty"`
+	EnqueuedAt    time.Time `json:"enqueued_at"`
 }
 
 type CharterConfig struct {
