@@ -36,6 +36,11 @@ import type { MenuItem } from "../../ui/menu-model";
 import { When } from "../../ui/When";
 import { TaskDetailView } from "../../views/tasks/TaskDetailView";
 import { reorganizeWorkspaceTasks, type WorkspaceFilterOption } from "./api";
+import {
+  directionGroupDotStyle,
+  directionGroupHueVar,
+  type DirectionGroupMeta,
+} from "./direction-group-color";
 import { TaskStatusIndicator } from "./TaskStatusMark";
 import type { HydratedTaskMeta } from "./useTaskTitleHydration";
 import {
@@ -495,6 +500,7 @@ export interface TaskWorkspaceDirectionKanbanProps {
   directionByTask: ReadonlyMap<string, { id: string; label: string }>;
   directionOptions: readonly WorkspaceFilterOption[];
   directionLabelById?: ReadonlyMap<string, string>;
+  directionGroupById?: ReadonlyMap<string, DirectionGroupMeta>;
   resolveTitle: (id: string) => string;
   showEmptyDirections?: boolean;
   nestingMode?: DirectionKanbanNestingMode;
@@ -515,6 +521,7 @@ export function TaskWorkspaceDirectionKanban({
   directionByTask,
   directionOptions,
   directionLabelById,
+  directionGroupById,
   resolveTitle,
   showEmptyDirections = false,
   nestingMode = "auto",
@@ -970,6 +977,7 @@ export function TaskWorkspaceDirectionKanban({
           {visibleColumns.map((col) => {
             const isDropTarget = dragOverKey === col.key;
             const isAdding = addingColKey === col.key;
+            const colGroup = !col.uncategorized ? directionGroupById?.get(col.directionId) : undefined;
             const addButtonLabel = col.uncategorized
               ? t("task-workspace.kanban_quick_add")
               : t("task-workspace.kanban_add_to_direction");
@@ -981,8 +989,11 @@ export function TaskWorkspaceDirectionKanban({
                 data-testid="tw-kanban-column"
                 data-direction-id={col.directionId}
                 data-uncategorized={col.uncategorized ? "true" : "false"}
+                data-group-color={colGroup?.color}
+                data-group-tag={colGroup?.tag}
                 data-flattened={col.umbrellaParent ? "true" : "false"}
                 data-drop-target={isDropTarget ? "true" : "false"}
+                style={colGroup ? directionGroupHueVar(colGroup.color) : undefined}
                 aria-label={col.label}
                 onDragOver={(e) => handleColumnDragOver(e, col.key)}
                 onDragLeave={(e) => handleColumnDragLeave(e, col.key)}
@@ -990,19 +1001,35 @@ export function TaskWorkspaceDirectionKanban({
               >
                 <header className="tw-kanban-col-header">
                   <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <Icon
-                      name={col.uncategorized ? "inbox" : "target"}
-                      size={13}
-                      stroke={2}
-                      className="shrink-0 text-ink-3"
-                    />
+                    {colGroup ? (
+                      <span
+                        className="tw-group-dot"
+                        data-testid="tw-kanban-col-group-dot"
+                        data-group-color={colGroup.color}
+                        data-group-tag={colGroup.tag}
+                        title={colGroup.tag}
+                        aria-hidden="true"
+                        style={directionGroupDotStyle(colGroup.color)}
+                      />
+                    ) : (
+                      <Icon
+                        name={col.uncategorized ? "inbox" : "target"}
+                        size={13}
+                        stroke={2}
+                        className="shrink-0 text-ink-3"
+                      />
+                    )}
                     {col.uncategorized ? (
                       <h3 className="truncate text-label font-semibold text-ink">{col.label}</h3>
                     ) : (
                       <button
                         type="button"
                         className="tw-kanban-col-title"
-                        title={t("task-workspace.open_direction_workspace", { direction: col.label })}
+                        title={
+                          colGroup
+                            ? `${t("task-workspace.open_direction_workspace", { direction: col.label })} · ${colGroup.tag}`
+                            : t("task-workspace.open_direction_workspace", { direction: col.label })
+                        }
                         onClick={() => onSelectDirection(col.directionId)}
                       >
                         <span className="truncate">{col.label}</span>

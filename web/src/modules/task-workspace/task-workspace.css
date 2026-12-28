@@ -1603,9 +1603,17 @@ button.tw-metric-card:focus-visible {
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 
+.tw-direction-card[data-group-color] {
+  border-color: color-mix(in srgb, var(--tw-group-hue) 26%, var(--line));
+}
+
 .tw-direction-card:hover {
   background: var(--hover);
   border-color: var(--line-strong);
+}
+
+.tw-direction-card[data-group-color]:hover {
+  border-color: color-mix(in srgb, var(--tw-group-hue) 44%, var(--line-strong));
 }
 
 .tw-direction-card:focus-visible {
@@ -1819,6 +1827,58 @@ button.tw-metric-card:focus-visible {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent-tint) 38%, var(--inset));
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.tw-group-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.tw-group-dot-lg {
+  width: 9px;
+  height: 9px;
+}
+
+.tw-direction-group-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 7rem;
+  min-width: 0;
+  flex-shrink: 0;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-chip);
+  color: var(--ink);
+  font-size: var(--text-submeta);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.tw-direction-group-pill-overview {
+  max-width: 180px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 9999px;
+}
+
+.tw-history-dir-pill {
+  flex: 0 1 auto;
+  max-width: 48%;
+}
+
+.tw-history-dir-pill:only-child {
+  max-width: 100%;
+}
+
+.tw-kanban-col[data-group-color] .tw-kanban-col-header {
+  border-top-left-radius: calc(var(--radius-card) - 1px);
+  border-top-right-radius: calc(var(--radius-card) - 1px);
+  background: color-mix(in srgb, var(--tw-group-hue) 10%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--tw-group-hue) 24%, var(--line));
 }
 
 .tw-kanban-col-header {
