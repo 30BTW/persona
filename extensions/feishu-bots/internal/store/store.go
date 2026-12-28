@@ -1875,7 +1875,7 @@ func (s *Store) SaveRegistrationForBot(reg PendingRegistration, expectedBotUpdat
 	if !ok {
 		return PendingRegistration{}, fmt.Errorf("%w: bot %q was removed", ErrRegistrationStale, id)
 	}
-	if !expectedBotUpdatedAt.IsZero() && !bot.UpdatedAt.Equal(expectedBotUpdatedAt) {
+	if !bot.UpdatedAt.Equal(expectedBotUpdatedAt) {
 		return PendingRegistration{}, fmt.Errorf("%w: bot %q changed", ErrRegistrationStale, id)
 	}
 	return s.saveRegistrationLocked(reg)

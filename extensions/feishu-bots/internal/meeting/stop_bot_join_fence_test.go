@@ -94,6 +94,96 @@ func TestStopBotFencesInFlightMeetingJoin(t *testing.T) {
 	}
 }
 
+func TestOrdinaryLeaveDuringGreetingFinalizesPublishedJoin(t *testing.T) {
+	var (
+		greetingEntered = make(chan struct{})
+		greetingRelease = make(chan struct{})
+		greetingOnce    sync.Once
+		leaveCalls      int
+		leaveMu         sync.Mutex
+	)
+	fakeFeishu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "tok_leave_greet", "expire": 7200})
+		case "/open-apis/vc/v1/bots/join":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]string{"meeting_id": "vc_mt_leave_before_watch"}})
+		case "/open-apis/vc/v1/bots/message":
+			greetingOnce.Do(func() { close(greetingEntered) })
+			<-greetingRelease
+		case "/open-apis/vc/v1/bots/leave":
+			leaveMu.Lock()
+			leaveCalls++
+			leaveMu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+		case "/open-apis/vc/v1/bots/events":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"events": []any{}}})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+		}
+	}))
+	t.Cleanup(fakeFeishu.Close)
+	t.Cleanup(func() { close(greetingRelease) })
+
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(st, nil, nil)
+	mgr.pollInterval = time.Hour
+	bot := store.BotConfig{
+		ID:        "leave-greeting-bot",
+		Name:      "Leave Greeting Bot",
+		Enabled:   true,
+		AppID:     "cli_leave_greeting",
+		AppSecret: "sec_leave_greeting",
+		Meeting:   store.MeetingConfig{Greeting: "hello before leave"},
+	}
+	client := feishu.NewClient(bot.AppID, bot.AppSecret, "feishu").WithBaseURL(fakeFeishu.URL)
+	t.Cleanup(func() { mgr.StopBot(bot.ID) })
+
+	type joinResult struct {
+		rec store.MeetingRecord
+		err error
+	}
+	done := make(chan joinResult, 1)
+	go func() {
+		rec, joinErr := mgr.JoinByNumber(context.Background(), bot, client, "123456781", "", "Leave Greeting Topic")
+		done <- joinResult{rec, joinErr}
+	}()
+	<-greetingEntered
+	if err := mgr.Leave(context.Background(), bot.ID, "vc_mt_leave_before_watch"); err != nil {
+		t.Fatalf("Leave failed: %v", err)
+	}
+
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	var res joinResult
+	select {
+	case res = <-done:
+	case <-timer.C:
+		t.Fatal("timed out waiting for join after ordinary Leave")
+	}
+	if res.err != nil {
+		t.Fatalf("ordinary Leave misclassified as StopBot: %v", res.err)
+	}
+	waitUntil(t, 2*time.Second, func() bool {
+		cur, ok := st.FindMeeting(bot.ID, res.rec.ID)
+		return ok && cur.Status == "ended" && cur.EndReason == "manual_leave"
+	})
+	waitUntil(t, 2*time.Second, func() bool {
+		mgr.mu.Lock()
+		defer mgr.mu.Unlock()
+		return mgr.activeByBot[bot.ID] == nil
+	})
+	leaveMu.Lock()
+	gotLeaves := leaveCalls
+	leaveMu.Unlock()
+	if gotLeaves == 0 {
+		t.Fatal("expected Leave to call BotLeaveMeeting")
+	}
+}
+
 func TestStopBotDuringGreetingAbandonsPublishedJoin(t *testing.T) {
 	var (
 		greetingEntered = make(chan struct{})

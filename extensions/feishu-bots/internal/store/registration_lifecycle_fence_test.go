@@ -124,6 +124,60 @@ func TestRegistrationEmptyLifecycleIDRejectedAgainstCurrentLifecycle(t *testing.
 	}
 }
 
+func TestSaveRegistrationForBotRejectsZeroUpdatedAtSnapshotAfterRecreate(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, err := NewKeyRing("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetKeyRing(kr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertBot(BotConfig{ID: "zero-snapshot-bot", Name: "Legacy Bot"}); err != nil {
+		t.Fatal(err)
+	}
+	st.mu.Lock()
+	legacy := st.data.Bots["zero-snapshot-bot"]
+	legacy.UpdatedAt = time.Time{}
+	st.data.Bots["zero-snapshot-bot"] = legacy
+	st.mu.Unlock()
+
+	if _, err := st.SaveRegistrationForBot(PendingRegistration{
+		BotID:       "zero-snapshot-bot",
+		Region:      "feishu",
+		Status:      RegStatusPending,
+		LifecycleID: "rg_zero_first",
+		CreatedAt:   time.Unix(1_700_000_200, 0).UTC(),
+	}, time.Time{}); err != nil {
+		t.Fatalf("unchanged zero timestamp snapshot should be accepted: %v", err)
+	}
+	if _, err := st.DeleteBot("zero-snapshot-bot"); err != nil {
+		t.Fatal(err)
+	}
+	recreated, err := st.UpsertBot(BotConfig{ID: "zero-snapshot-bot", Name: "Recreated Bot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recreated.UpdatedAt.IsZero() {
+		t.Fatal("recreated bot unexpectedly has zero UpdatedAt")
+	}
+	if _, err := st.SaveRegistrationForBot(PendingRegistration{
+		BotID:       "zero-snapshot-bot",
+		Region:      "feishu",
+		Status:      RegStatusPending,
+		LifecycleID: "rg_zero_stale",
+		CreatedAt:   time.Unix(1_700_000_201, 0).UTC(),
+	}, time.Time{}); !errors.Is(err, ErrRegistrationStale) {
+		t.Fatalf("stale zero timestamp snapshot save = %v, want ErrRegistrationStale", err)
+	}
+	if _, exists := st.GetRegistration("zero-snapshot-bot"); exists {
+		t.Fatal("stale zero timestamp registration save resurrected state for recreated bot")
+	}
+}
+
 func TestRegistrationConditionalSavesFenceDeletionAndReplacement(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {
