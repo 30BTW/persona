@@ -397,6 +397,7 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 		}
 		trash = aside
 		delete(r.extensions, id)
+		delete(r.refSchemes, id)
 		if back != nil {
 			delete(r.yielded, id)
 			r.extensions[id] = back

@@ -281,9 +281,42 @@ func (r *Registry) ValidateDependencyGraph(candidates ...*Manifest) error {
 }
 
 // DependencyOrder is the changed extensions and all their transitive dependents, dependencies first. No ids means
-// all extensions. Cyclic records are still returned (their Missing diagnosis prevents activation), never deleted.
+// all extensions. Secret providers whose schemes another extension's secrets reference are ordered before those
+// reference holders. Cyclic records are still returned (their Missing diagnosis prevents activation), never deleted.
 func (r *Registry) DependencyOrder(ids ...string) []*Extension {
 	g := r.dependencyGraph(context.Background())
+	r.mu.Lock()
+	refSchemes := make(map[string][]string, len(r.refSchemes))
+	for id, held := range r.refSchemes {
+		if g.nodes[id] != nil {
+			refSchemes[id] = slices.Clone(held)
+		}
+	}
+	r.mu.Unlock()
+
+	nodeIDs := slices.Sorted(maps.Keys(g.nodes))
+	schemeProvider := map[string]string{}
+	for _, id := range nodeIDs {
+		p := g.nodes[id]
+		if p != nil && p.Record.Enabled && p.Problem == "" && p.Manifest != nil {
+			for _, s := range p.Manifest.Schemes() {
+				if _, exists := schemeProvider[s]; !exists {
+					schemeProvider[s] = id
+				}
+			}
+		}
+	}
+	for _, id := range nodeIDs {
+		p := g.nodes[id]
+		if p != nil && p.Full != nil {
+			for _, s := range p.Full.Schemes() {
+				if _, exists := schemeProvider[s]; !exists {
+					schemeProvider[s] = id
+				}
+			}
+		}
+	}
+
 	selected := map[string]bool{}
 	if len(ids) == 0 {
 		for id := range g.nodes {
@@ -314,9 +347,15 @@ func (r *Registry) DependencyOrder(ids ...string) []*Extension {
 					schemes = append(schemes, p.Full.Schemes()...)
 				}
 			}
-			for _, id := range r.ReferenceHolders(schemes) {
-				if !selected[id] && g.nodes[id] != nil {
-					selected[id], changed = true, true
+			for id, held := range refSchemes {
+				if selected[id] {
+					continue
+				}
+				for _, s := range held {
+					if slices.Contains(schemes, s) {
+						selected[id], changed = true, true
+						break
+					}
 				}
 			}
 		}
@@ -333,10 +372,19 @@ func (r *Registry) DependencyOrder(ids ...string) []*Extension {
 		if p == nil {
 			return
 		}
-		deps := slices.Clone(p.Full.Depends)
-		slices.SortFunc(deps, func(a, b Dependency) int { return strings.Compare(a.ID, b.ID) })
-		for _, dep := range deps {
-			visit(dep.ID)
+		depIDs := make([]string, 0, len(p.Full.Depends)+len(refSchemes[id]))
+		for _, dep := range p.Full.Depends {
+			depIDs = append(depIDs, dep.ID)
+		}
+		for _, scheme := range refSchemes[id] {
+			if provID := schemeProvider[scheme]; provID != "" && provID != id {
+				depIDs = append(depIDs, provID)
+			}
+		}
+		slices.Sort(depIDs)
+		depIDs = slices.Compact(depIDs)
+		for _, depID := range depIDs {
+			visit(depID)
 		}
 		out = append(out, p)
 	}

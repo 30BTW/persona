@@ -164,6 +164,7 @@ func (r *Registry) RemoveDev(id string) error {
 	}
 	delete(r.extensions, id)
 	delete(r.devSecrets, id)
+	delete(r.refSchemes, id)
 	r.mu.Unlock()
 	unlock()
 	mutation.changed(Change{ID: id, Kind: "removed", Old: p})

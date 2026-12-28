@@ -470,6 +470,7 @@ func (r *Registry) Load(ctx context.Context) error {
 	r.mu.Lock()
 	r.dropStalePreviews()
 	clear(r.dormant)
+	clear(r.refSchemes)
 	persisted := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		persisted[row.ID] = true
@@ -511,7 +512,9 @@ func (r *Registry) Load(ctx context.Context) error {
 		}
 	}
 	r.mu.Unlock()
-	return r.prepareStandardBuiltins(ctx, rows)
+	err = r.prepareStandardBuiltins(ctx, rows)
+	r.refreshAllReferences(ctx)
+	return err
 }
 
 // markMemoryOnlyLocked gives a rowless compiled standard built-in its stable runtime generation. Called with

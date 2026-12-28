@@ -568,6 +568,9 @@ func (r *Registry) saveConfig(ctx context.Context, id string, raw json.RawMessag
 		*committed = configRevision(p)
 	}
 	r.mu.Unlock()
+	if len(prepared.deleted) > 0 {
+		r.refreshReferences(ctx, id)
+	}
 	return finish(nil)
 }
 
@@ -753,8 +756,12 @@ func (r *Registry) setSecret(ctx context.Context, id, name, value, actor string,
 		p.Record.UpdatedAt = revision
 		p.Record.memoryOnlyBuiltin = false
 		r.mu.Unlock()
-	} else if err := r.store.PutExtensionSecret(ctx, p.Record.StorageKey(), name, sealed); err != nil {
-		return err
+		r.noteReferences(id, map[string]string{name: value})
+	} else {
+		if err := r.store.PutExtensionSecret(ctx, p.Record.StorageKey(), name, sealed); err != nil {
+			return err
+		}
+		r.refreshReferences(ctx, id)
 	}
 	unlock()
 	r.audit(ctx, id, "secret_set", actor, detail)
@@ -792,6 +799,7 @@ func (r *Registry) DeleteSecret(ctx context.Context, id, name, actor string) err
 	if err := r.store.DeleteExtensionSecret(ctx, p.Record.StorageKey(), name); err != nil {
 		return err
 	}
+	r.refreshReferences(ctx, id)
 	unlock()
 	r.audit(ctx, id, "secret_delete", actor, map[string]any{"name": name})
 	mutation.changed(Change{ID: id, Kind: "secret"})
@@ -824,6 +832,7 @@ func (r *Registry) Secrets(ctx context.Context, id string) (map[string]string, e
 				out[name] = value
 			}
 		}
+		r.noteReferences(id, out)
 		return out, nil
 	}
 	if r.store == nil || r.seal == nil {
