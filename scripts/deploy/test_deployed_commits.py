@@ -328,6 +328,32 @@ class DeployedCommitsTest(unittest.TestCase):
         self.assertIn("--pr", bad.stderr)
         self.assertFalse((self.bin / "calls").exists())
 
+    def test_unrelated_base_omits_base_line_instead_of_anchoring_uncontained_tip(self):
+        self.git("checkout", "-q", "--orphan", "unrelated")
+        orphan = self.commit("feat: unrelated shallow or orphan history")
+        out = self.base / "unrelated.txt"
+        run = self.run_script("--out", str(out), "--no-open-prs", "--commit", orphan, "--base", "origin/main")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        text = out.read_text()
+        self.assertNotIn("# base:", text)
+        self.assertIn(f"{orphan} feat: unrelated shallow or orphan history", text.splitlines())
+
+    def test_deployed_by_fails_closed_when_missing_rev_list_errors(self):
+        from unittest import mock
+        mod = load_module()
+        ancestors = {self.deployed}
+        known = {self.deployed, self.other}
+
+        def fake_git(*args, check=True, input=None):
+            if args[:2] == ("rev-list", "--no-merges") and len(args) == 4:
+                return subprocess.CompletedProcess(["git", *args], 0, f"{self.other}\n", "")
+            if args[:2] == ("rev-list", "--no-merges") and len(args) == 5:
+                return subprocess.CompletedProcess(["git", *args], 128, "", "fatal: missing object\n")
+            raise AssertionError(f"unexpected git call: {args}")
+
+        with mock.patch.object(mod, "git", side_effect=fake_git):
+            self.assertEqual(mod.deployed_by(self.deployed, self.other, "main", ancestors, known), "")
+
 
 if __name__ == "__main__":
     unittest.main()
