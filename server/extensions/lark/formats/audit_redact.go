@@ -394,7 +394,7 @@ func redactCardNode(node any, key string, mask uint8, hits *int, markdown bool) 
 				out[childKey] = redactCardConfig(child, mask, hits)
 				continue
 			}
-			if mdCols != nil && childKey == "rows" {
+			if tag == "table" && childKey == "rows" {
 				if rows, ok := child.([]any); ok {
 					outRows := make([]any, len(rows))
 					for i, rawRow := range rows {

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 func syntheticGB11643(prefix17 string) string {
@@ -351,4 +353,153 @@ func TestRedactCardJSONTableAndMailtoAndSchema10(t *testing.T) {
 	if !strings.Contains(redV1, `"tag":"note"`) {
 		t.Fatalf("v1 card missing note element: %s", redV1)
 	}
+}
+
+func TestRedactCardJSONPlainTextTableStructuralAndSkippedKeys(t *testing.T) {
+	validID := syntheticGB11643("11010519900101001")
+	validCard := syntheticLuhn("622202000000000")
+
+	// Card 2.0 table with only plain-text columns (no lark_md/markdown column) whose
+	// column keys collide with structural keys, skipped subtrees, config, and link keys.
+	tableCard := map[string]any{
+		"schema": "2.0",
+		"body": map[string]any{
+			"elements": []any{
+				map[string]any{
+					"tag": "table",
+					"columns": []any{
+						map[string]any{"name": "name", "display_name": "Contact", "data_type": "text"},
+						map[string]any{"name": "value", "display_name": "Value", "data_type": "text"},
+						map[string]any{"name": "type", "display_name": "Type", "data_type": "text"},
+						map[string]any{"name": "config", "display_name": "Config", "data_type": "text"},
+						map[string]any{"name": "url", "display_name": "Link", "data_type": "text"},
+					},
+					"rows": []any{
+						map[string]any{
+							"name":   "alice@example.com",
+							"value":  "13800138000",
+							"type":   validID,
+							"config": validCard,
+							"url":    "bob@example.org",
+						},
+					},
+				},
+			},
+		},
+	}
+	raw, err := json.Marshal(tableCard)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	red, _, hits := RedactCardJSON(string(raw), "", nil, "masked")
+	if hits != 5 {
+		t.Fatalf("plain-text table hits = %d, want 5; card=%s", hits, red)
+	}
+	for _, secret := range []string{"alice@example.com", "13800138000", validID, validCard, "bob@example.org"} {
+		if strings.Contains(red, secret) {
+			t.Fatalf("plain-text table leaked %q: %s", secret, red)
+		}
+	}
+	// Column schema names stay intact and plain-text cells use unescaped stars.
+	if !strings.Contains(red, `"name":"******example.com"`) {
+		t.Fatalf("expected plain-text masked email in name cell: %s", red)
+	}
+	if !strings.Contains(red, `"value":"***********"`) {
+		t.Fatalf("expected plain-text masked phone in value cell: %s", red)
+	}
+	if !strings.Contains(red, `"name":"name"`) || !strings.Contains(red, `"name":"value"`) {
+		t.Fatalf("column definitions should keep original column keys: %s", red)
+	}
+
+	// Second pass must remain strictly idempotent.
+	again, _, againHits := RedactCardJSON(red, "", nil, "masked")
+	if againHits != 0 || again != red {
+		t.Fatalf("second pass not idempotent: hits=%d eq=%v", againHits, again == red)
+	}
+}
+
+func TestRedactCardJSONTableProperty(t *testing.T) {
+	colKeyPool := []string{"name", "value", "type", "config", "url", "behaviors", "lines", "token", "details"}
+	dataTypes := []string{"text", "number", "lark_md", "markdown"}
+	secretValues := []string{
+		"alice@example.com",
+		"13800138000",
+		syntheticGB11643("11010519900101001"),
+		syntheticLuhn("622202000000000"),
+	}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		numCols := rapid.IntRange(1, 4).Draw(rt, "numCols")
+		picked := make([]string, 0, numCols)
+		seen := make(map[string]bool, numCols)
+		for len(picked) < numCols {
+			k := rapid.SampledFrom(colKeyPool).Draw(rt, "colKey")
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			picked = append(picked, k)
+		}
+
+		cols := make([]any, 0, numCols)
+		row := make(map[string]any, numCols)
+		secrets := make(map[string]string, numCols)
+		isMD := make(map[string]bool, numCols)
+		for _, k := range picked {
+			dt := rapid.SampledFrom(dataTypes).Draw(rt, "dataType_"+k)
+			sec := rapid.SampledFrom(secretValues).Draw(rt, "secret_"+k)
+			cols = append(cols, map[string]any{
+				"name":         k,
+				"display_name": "Col " + k,
+				"data_type":    dt,
+			})
+			row[k] = sec
+			secrets[k] = sec
+			isMD[k] = dt == "lark_md" || dt == "markdown"
+		}
+
+		card := map[string]any{
+			"schema": "2.0",
+			"body": map[string]any{
+				"elements": []any{
+					map[string]any{
+						"tag":     "table",
+						"columns": cols,
+						"rows":    []any{row},
+					},
+				},
+			},
+		}
+		raw, err := json.Marshal(card)
+		if err != nil {
+			rt.Fatal(err)
+		}
+
+		red, _, hits := RedactCardJSON(string(raw), "", nil, "masked")
+		if hits != numCols {
+			rt.Fatalf("hits = %d, want %d; raw=%s red=%s", hits, numCols, raw, red)
+		}
+		parsed, ok := decodeCardJSONObject(red)
+		if !ok {
+			rt.Fatalf("redacted card is invalid JSON: %s", red)
+		}
+		el := parsed["body"].(map[string]any)["elements"].([]any)[0].(map[string]any)
+		gotRow := el["rows"].([]any)[0].(map[string]any)
+		for k, sec := range secrets {
+			val, _ := gotRow[k].(string)
+			if strings.Contains(val, sec) {
+				rt.Fatalf("column %q still contains secret %q: got %q", k, sec, val)
+			}
+			hasEscaped := strings.Contains(val, `\*`)
+			if isMD[k] != hasEscaped {
+				rt.Fatalf("column %q markdown=%v but escaped stars=%v in %q", k, isMD[k], hasEscaped, val)
+			}
+		}
+
+		again, _, againHits := RedactCardJSON(red, "", nil, "masked")
+		if againHits != 0 || again != red {
+			rt.Fatalf("not idempotent: hits=%d", againHits)
+		}
+	})
 }
