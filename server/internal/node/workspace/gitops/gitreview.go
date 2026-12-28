@@ -788,18 +788,6 @@ func (n *Service) reviewHunks(ctx context.Context, root, base, target string, sp
 	if len(order) == 0 {
 		return nil
 	}
-	byHeader := make(map[string]*proto.GitReviewFile, len(order))
-	for _, f := range order {
-		byHeader[diffHeaderLine(f.OldPath, f.Path)] = f
-	}
-	for _, f := range order {
-		if f.OldPath != "" {
-			// Exclusions can cause Git to show a rename as an addition.
-			if header := diffHeaderLine(f.Path, f.Path); byHeader[header] == nil {
-				byHeader[header] = f
-			}
-		}
-	}
 	if len(spec) > 0 {
 		exclude = append(spec, exclude...)
 	}
@@ -821,14 +809,91 @@ func (n *Service) reviewHunks(ctx context.Context, root, base, target string, sp
 		return err
 	}
 	defer func() {
-		cancel() // the rest of a patch over the page is not read
+		cancel() // the rest of a patch over the page or past the listed files is not read
 		_ = cmd.Wait()
 	}()
-	r := bufio.NewReaderSize(stdout, 64<<10)
+	parseReviewPatch(stdout, order, page)
+	return nil
+}
+
+const maxPendingHeaderLines = 32
+
+type diffCandidate struct {
+	file         *proto.GitReviewFile
+	renameAsAdd  bool
+	continuation bool
+}
+
+func buildReviewHeaderIndex(order []*proto.GitReviewFile) map[string][]diffCandidate {
+	byHeader := make(map[string][]diffCandidate, len(order))
+	for _, f := range order {
+		h := diffHeaderLine(f.OldPath, f.Path)
+		byHeader[h] = append(byHeader[h], diffCandidate{file: f})
+	}
+	for _, f := range order {
+		if f.OldPath != "" {
+			// Exclusions can cause Git to show a rename as an addition.
+			if h := diffHeaderLine(f.Path, f.Path); h != diffHeaderLine(f.OldPath, f.Path) {
+				byHeader[h] = append(byHeader[h], diffCandidate{file: f, renameAsAdd: true})
+			}
+		}
+	}
+	return byHeader
+}
+
+// ambiguousDiffHeader reports whether an unquoted "diff --git a/<old> b/<new>" line contains " b/" more than once,
+// so distinct old/new path pairs (including unlisted files) can produce the exact same header.
+func ambiguousDiffHeader(line string) bool {
+	return strings.HasPrefix(line, "diff --git a/") && strings.Count(line, " b/") > 1
+}
+
+// parseReviewPatch distributes a Git patch stream into order's files until the page budget fills, EOF, or a new
+// non-continuation section begins after every file in order has been seen.
+func parseReviewPatch(src io.Reader, order []*proto.GitReviewFile, page *reviewBudget) {
+	if len(order) == 0 {
+		return
+	}
+	byHeader := buildReviewHeaderIndex(order)
+	r := bufio.NewReaderSize(src, 64<<10)
 	seen := make(map[*proto.GitReviewFile]bool, len(order))
 	var cur *proto.GitReviewFile
-	var bytes, lines int
+	var curHeader string
+	var curSections int
+	var pending []diffCandidate
+	var pendingLines []string
+	var constrained, sawRenameOrCopy, sawModeChange bool
+	var bytes, lines, contBytes, contLines int
 	inHunk := false
+
+	flush := func() {
+		if cur != nil {
+			if cur.Big {
+				cur.Hunks = nil
+			}
+		} else if len(pending) > 0 && sawModeChange && !sawRenameOrCopy {
+			inPlace := keepCandidates(pending, func(c diffCandidate) bool {
+				return !c.renameAsAdd && c.file.OldPath == "" && c.file.Added == 0 && c.file.Deleted == 0 && !c.file.Binary
+			})
+			if len(inPlace) == 1 {
+				f := inPlace[0].file
+				seen[f] = true
+				for _, pl := range pendingLines {
+					if !page.line(f, pl, &inHunk, &bytes, &lines) {
+						break
+					}
+				}
+				if f.Big {
+					f.Hunks = nil
+				}
+			}
+		}
+		cur, curHeader, curSections = nil, "", 0
+		pending = nil
+		pendingLines = pendingLines[:0]
+		constrained, sawRenameOrCopy, sawModeChange = false, false, false
+		inHunk, bytes, lines, contBytes, contLines = false, 0, 0, 0, 0
+	}
+
 	for {
 		line, err := r.ReadString('\n')
 		if line == "" && err != nil {
@@ -836,21 +901,98 @@ func (n *Service) reviewHunks(ctx context.Context, root, base, target string, sp
 		}
 		line = strings.TrimSuffix(line, "\n")
 		if strings.HasPrefix(line, "diff --git ") {
-			next := byHeader[line]
-			if next != nil && next == cur && cur.Status == "type_changed" {
-				// The deletion and creation share one file budget.
-				inHunk = false
+			if cur != nil && cur.Status == "type_changed" && curSections == 1 && line == curHeader {
+				// Confirm the next section is the creation half of the same type change before sharing its file budget,
+				// because a listed type change that became a deletion before diff generation can be followed by a
+				// colliding rename with the exact same header.
+				if cur.Big {
+					cur.Hunks = nil
+				}
+				contFile := cur
+				savedBytes, savedLines := bytes, lines
+				cur, curSections = nil, 0
+				inHunk, bytes, lines = false, 0, 0
+				contBytes, contLines = savedBytes, savedLines
+				pendingLines = pendingLines[:0]
+				constrained, sawRenameOrCopy, sawModeChange = false, false, false
+				pending = append([]diffCandidate{{file: contFile, renameAsAdd: true, continuation: true}},
+					keepCandidates(byHeader[line], func(c diffCandidate) bool { return !seen[c.file] })...)
+				if err != nil {
+					break
+				}
 				continue
 			}
-			if cur != nil && cur.Big {
-				cur.Hunks = nil
+			flush()
+			if len(seen) == len(order) {
+				break
 			}
-			cur = next
-			inHunk, bytes, lines = false, 0, 0
-			if seen[cur] {
-				cur = nil
-			} else if cur != nil {
-				seen[cur] = true
+			cands := byHeader[line]
+			if len(cands) == 1 && !ambiguousDiffHeader(line) {
+				if f := cands[0].file; !seen[f] {
+					cur, curHeader, curSections = f, line, 1
+					seen[f] = true
+				}
+			} else if len(cands) > 0 {
+				unseen := keepCandidates(cands, func(c diffCandidate) bool { return !seen[c.file] })
+				if len(unseen) > 0 {
+					curHeader = line
+					pending = unseen
+				}
+			}
+		} else if len(pending) > 0 {
+			if hunkHead.MatchString(line) || len(pendingLines) >= maxPendingHeaderLines {
+				pending = nil
+				pendingLines = pendingLines[:0]
+				constrained, sawRenameOrCopy, sawModeChange = false, false, false
+				contBytes, contLines = 0, 0
+				if len(seen) == len(order) {
+					break
+				}
+			} else {
+				pendingLines = append(pendingLines, line)
+				var identifies, renameOrCopy, modeChange bool
+				pending, identifies, renameOrCopy, modeChange = filterDiffCandidates(pending, line)
+				if identifies {
+					constrained = true
+				}
+				if renameOrCopy {
+					sawRenameOrCopy = true
+				}
+				if modeChange {
+					sawModeChange = true
+				}
+				if len(pending) == 0 {
+					pendingLines = pendingLines[:0]
+					constrained, sawRenameOrCopy, sawModeChange = false, false, false
+					contBytes, contLines = 0, 0
+					if len(seen) == len(order) {
+						break
+					}
+				} else if len(pending) == 1 && constrained {
+					cand := pending[0]
+					cur = cand.file
+					if cand.continuation {
+						curSections = 2
+						bytes, lines = contBytes, contLines
+					} else {
+						curSections = 1
+						seen[cur] = true
+					}
+					pending = nil
+					constrained, sawRenameOrCopy, sawModeChange = false, false, false
+					contBytes, contLines = 0, 0
+					full := false
+					for _, pl := range pendingLines {
+						if !page.line(cur, pl, &inHunk, &bytes, &lines) {
+							full = true
+							break
+						}
+					}
+					pendingLines = pendingLines[:0]
+					if full {
+						break
+					}
+				}
 			}
 		} else if cur != nil {
 			if !page.line(cur, line, &inHunk, &bytes, &lines) {
@@ -861,15 +1003,118 @@ func (n *Service) reviewHunks(ctx context.Context, root, base, target string, sp
 			break
 		}
 	}
-	if cur != nil && cur.Big {
-		cur.Hunks = nil
-	}
+	flush()
 	for _, f := range order {
 		if !seen[f] && !f.Binary && f.Added+f.Deleted > 0 {
 			f.Big = true
 		}
 	}
-	return nil
+}
+
+func keepCandidates(cands []diffCandidate, keep func(diffCandidate) bool) []diffCandidate {
+	var out []diffCandidate
+	for _, c := range cands {
+		if keep(c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func filterDiffCandidates(pending []diffCandidate, line string) (next []diffCandidate, identifies, renameOrCopy, modeChange bool) {
+	switch {
+	case strings.HasPrefix(line, "rename from "):
+		v := strings.TrimPrefix(line, "rename from ")
+		return keepCandidates(pending, func(c diffCandidate) bool {
+			return !c.renameAsAdd && c.file.OldPath != "" && c.file.Status != "copied" && v == diffHeaderPart("", c.file.OldPath)
+		}), true, true, false
+	case strings.HasPrefix(line, "rename to "):
+		v := strings.TrimPrefix(line, "rename to ")
+		return keepCandidates(pending, func(c diffCandidate) bool {
+			return !c.renameAsAdd && c.file.OldPath != "" && c.file.Status != "copied" && v == diffHeaderPart("", c.file.Path)
+		}), true, true, false
+	case strings.HasPrefix(line, "copy from "):
+		v := strings.TrimPrefix(line, "copy from ")
+		return keepCandidates(pending, func(c diffCandidate) bool {
+			return !c.renameAsAdd && c.file.OldPath != "" && c.file.Status != "renamed" && v == diffHeaderPart("", c.file.OldPath)
+		}), true, true, false
+	case strings.HasPrefix(line, "copy to "):
+		v := strings.TrimPrefix(line, "copy to ")
+		return keepCandidates(pending, func(c diffCandidate) bool {
+			return !c.renameAsAdd && c.file.OldPath != "" && c.file.Status != "renamed" && v == diffHeaderPart("", c.file.Path)
+		}), true, true, false
+	case strings.HasPrefix(line, "new file mode "):
+		return keepCandidates(pending, func(c diffCandidate) bool {
+			return c.renameAsAdd || (c.file.OldPath == "" && (c.file.Status == "" || c.file.Status == "added" || c.file.Status == "type_changed"))
+		}), true, false, false
+	case strings.HasPrefix(line, "deleted file mode "):
+		return keepCandidates(pending, func(c diffCandidate) bool {
+			return !c.renameAsAdd && c.file.OldPath == "" && (c.file.Status == "" || c.file.Status == "deleted" || c.file.Status == "type_changed")
+		}), true, false, false
+	case strings.HasPrefix(line, "old mode "), strings.HasPrefix(line, "new mode "):
+		return pending, false, false, true
+	case strings.HasPrefix(line, "--- "):
+		v := strings.TrimSuffix(strings.TrimPrefix(line, "--- "), "\t")
+		if v == "/dev/null" {
+			return keepCandidates(pending, func(c diffCandidate) bool {
+				return c.renameAsAdd || (c.file.OldPath == "" && (c.file.Status == "" || c.file.Status == "added" || c.file.Status == "type_changed"))
+			}), true, false, false
+		}
+		return keepCandidates(pending, func(c diffCandidate) bool {
+			if c.renameAsAdd || c.file.Status == "added" {
+				return false
+			}
+			oldPath := c.file.OldPath
+			if oldPath == "" {
+				oldPath = c.file.Path
+			}
+			return v == diffHeaderPart("a/", oldPath)
+		}), true, false, false
+	case strings.HasPrefix(line, "+++ "):
+		v := strings.TrimSuffix(strings.TrimPrefix(line, "+++ "), "\t")
+		if v == "/dev/null" {
+			return keepCandidates(pending, func(c diffCandidate) bool {
+				return !c.renameAsAdd && c.file.OldPath == "" && (c.file.Status == "" || c.file.Status == "deleted" || c.file.Status == "type_changed")
+			}), true, false, false
+		}
+		return keepCandidates(pending, func(c diffCandidate) bool {
+			return c.file.Status != "deleted" && v == diffHeaderPart("b/", c.file.Path)
+		}), true, false, false
+	case strings.HasPrefix(line, "Binary files ") && strings.HasSuffix(line, " differ"):
+		rest := strings.TrimSuffix(strings.TrimPrefix(line, "Binary files "), " differ")
+		return keepCandidates(pending, func(c diffCandidate) bool {
+			return matchBinaryDiffPair(c, rest)
+		}), true, false, false
+	default:
+		return pending, false, false, false
+	}
+}
+
+func matchBinaryDiffPair(c diffCandidate, rest string) bool {
+	newPart := diffHeaderPart("b/", c.file.Path)
+	if c.renameAsAdd {
+		return rest == "/dev/null and "+newPart
+	}
+	oldPath := c.file.OldPath
+	if oldPath == "" {
+		oldPath = c.file.Path
+	}
+	oldPart := diffHeaderPart("a/", oldPath)
+	if c.file.OldPath != "" {
+		return rest == oldPart+" and "+newPart
+	}
+	switch c.file.Status {
+	case "added":
+		return rest == "/dev/null and "+newPart
+	case "deleted":
+		return rest == oldPart+" and /dev/null"
+	case "modified":
+		return rest == oldPart+" and "+newPart
+	default:
+		return rest == oldPart+" and "+newPart ||
+			rest == "/dev/null and "+newPart ||
+			rest == oldPart+" and /dev/null"
+	}
 }
 
 // line takes one line of a file's section of the patch: its header lines (the blob ids, binary), a hunk's head, or a
