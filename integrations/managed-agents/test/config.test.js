@@ -348,3 +348,37 @@ test('createSecrets ignores inherited env properties and invalidates cache on ba
   current = 1_500
   await assert.rejects(s.resolve('env:API_KEY'), /not set/)
 })
+
+test('parseConfig rejects prefixed secret headers, non-object maps, colliding model_headers, and duplicate start launchers', () => {
+  const bad = (p) => parseConfig({ profiles: [{ id: 'x', mode: 'cloud', api_key: 'env:K', ...p }] }).problems[0]
+
+  // Prefixed secret header in plaintext headers must be refused (bypassing model_headers).
+  assert.match(bad({ headers: { 'X-User-Model-Header-Authorization': 'Bearer sk-inline-secret' } }) ?? '', /never in headers/)
+  assert.match(bad({ headers: { 'x-user-model-header-x-api-key': 'sk-inline-secret' } }) ?? '', /never in headers/)
+  assert.match(bad({ model_header_prefix: 'X-Custom-', headers: { 'X-Custom-Cookie': 'sid=123' } }) ?? '', /never in headers/)
+  assert.ok(!(bad({ headers: { 'X-User-Model-Header-Authorization': 'Bearer sk-inline-secret' } }) ?? '').includes('sk-inline-secret'))
+
+  // Non-plain objects for headers/model_headers/list/start must be rejected rather than iterated as strings/arrays.
+  assert.match(bad({ headers: 'not-an-object' }) ?? '', /headers/)
+  assert.match(bad({ headers: ['a', 'b'] }) ?? '', /headers/)
+  assert.match(bad({ model_headers: 'env:K' }) ?? '', /model_headers/)
+  assert.match(bad({ list: 'bad' }) ?? '', /list/)
+  assert.match(bad({ start: ['bad'] }) ?? '', /start/)
+
+  // Case-insensitive duplicate keys in model_headers or collisions with headers must be rejected.
+  assert.match(bad({ model_headers: { Authorization: 'env:A', authorization: 'env:B' } }) ?? '', /model_headers/)
+  assert.match(bad({ headers: { 'X-User-Model-Header-X-Org': 'a' }, model_headers: { 'x-org': 'env:ORG' } }) ?? '', /model_headers/)
+
+  // Duplicate start.launcher across enabled profiles must be rejected, while disabled profiles do not collide.
+  const dup = parseConfig({
+    profiles: [
+      { id: 'p1', mode: 'cloud', api_key: 'env:K', start: { agent: 'ag-1', launcher: 'shared-ma' } },
+      { id: 'p2', mode: 'cloud', api_key: 'env:K', start: { agent: 'ag-2', launcher: 'shared-ma' } },
+      { id: 'p3', mode: 'cloud', api_key: 'env:K', disabled: true, start: { agent: 'ag-3', launcher: 'shared-ma' } },
+    ],
+  })
+  assert.equal(dup.profiles.length, 1)
+  assert.equal(dup.profiles[0].id, 'p1')
+  assert.equal(dup.problems.length, 1)
+  assert.match(dup.problems[0], /start\.launcher shared-ma appears twice/)
+})
