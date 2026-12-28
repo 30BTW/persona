@@ -343767,24 +343767,24 @@
         }
       }
     },
-    "Restores every page to its default order and visibility. The everyday pages show again.": {
+    "Restores every page to its default order and visibility.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restores every page to its default order and visibility. The everyday pages show again."
+            "value": "Restores every page to its default order and visibility."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将所有页面恢复为默认顺序和显示状态，常用页面会重新显示。"
+            "value": "将所有页面恢复为默认顺序和显示状态。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "すべてのページを既定の並び順と表示状態に戻し、よく使うページが再び表示されます。"
+            "value": "すべてのページを既定の並び順と表示状態に戻します。"
           }
         }
       }

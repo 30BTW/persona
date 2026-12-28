@@ -329,7 +329,7 @@ struct SidebarPagesSettingsView: View {
                 .disabled(busy)
                 .accessibilityIdentifier("sidebar-pages-reset")
             } footer: {
-                Text(String(localized: "Restores every page to its default order and visibility. The everyday pages show again."))
+                Text(String(localized: "Restores every page to its default order and visibility."))
             }
         }
     }
