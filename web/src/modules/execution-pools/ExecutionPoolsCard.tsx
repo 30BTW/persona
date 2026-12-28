@@ -4,7 +4,7 @@
 // Hides silently on older hubs (404).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
-import { ApiError, errorText } from "../../lib/api";
+import { ApiError, errorText, isAbort } from "../../lib/api";
 import { isRevisionConflict, runtimeLabel, type ChannelModel, type ExecutionCatalog } from "../../lib/execution";
 import {
   deleteExecutionPool,
@@ -262,6 +262,18 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
   const resolveSeqRef = useRef(0);
   const routeFetchSeqRef = useRef<Record<string, number>>({});
   const fetchingRouteRef = useRef<Record<string, boolean>>({});
+  const routeFetchControllersRef = useRef<Record<string, AbortController>>({});
+  const abortRouteFetch = (routeKey: string) => {
+    const ctrl = routeFetchControllersRef.current[routeKey];
+    if (!ctrl) return;
+    delete routeFetchControllersRef.current[routeKey];
+    ctrl.abort();
+  };
+  const abortAllRouteFetches = () => {
+    const controllers = routeFetchControllersRef.current;
+    routeFetchControllersRef.current = {};
+    for (const ctrl of Object.values(controllers)) ctrl.abort();
+  };
   const draftRef = useRef<PoolDraft | null>(draft);
   const routeMachineScopeRef = useRef<Record<string, string>>(routeMachineScope);
   draftRef.current = draft;
@@ -288,6 +300,9 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
       mountedRef.current = false;
       draftEpochRef.current += 1;
       resolveSeqRef.current += 1;
+      const controllers = routeFetchControllersRef.current;
+      routeFetchControllersRef.current = {};
+      for (const ctrl of Object.values(controllers)) ctrl.abort();
     };
   }, []);
   const invalidateResolve = () => {
@@ -313,6 +328,11 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
     for (const key of staleKeys) {
       routeFetchSeqRef.current[key] = (routeFetchSeqRef.current[key] ?? 0) + 1;
       delete fetchingRouteRef.current[key];
+      const ctrl = routeFetchControllersRef.current[key];
+      if (ctrl) {
+        delete routeFetchControllersRef.current[key];
+        ctrl.abort();
+      }
     }
     setFetchingRoute((prev) => {
       let changed = false;
@@ -343,6 +363,7 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
     resolveSeqRef.current += 1;
     resolvingRef.current = false;
     setResolving(false);
+    abortAllRouteFetches();
     routeFetchSeqRef.current = {};
     fetchingRouteRef.current = {};
     setFetchingRoute({});
@@ -429,6 +450,7 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
       setSelectedID(view.pools[0].id);
       showPool(view.pools[0]);
     } else if (!draft?.isNew) {
+      abortAllRouteFetches();
       setSelectedID(null);
       setDraft(null);
     }
@@ -479,6 +501,9 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
 
   const handleFetchRouteModels = async (routeKey: string, row: RouteRow) => {
     if (fetchingRouteRef.current[routeKey] || !draft) return;
+    abortRouteFetch(routeKey);
+    const controller = new AbortController();
+    routeFetchControllersRef.current[routeKey] = controller;
     const epoch = draftEpochRef.current;
     const expectedSig = routeSig(draft, row, routeMachineScope[routeKey]);
     const seq = (routeFetchSeqRef.current[routeKey] ?? 0) + 1;
@@ -509,6 +534,7 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
         const res = await discoverNativeModels(rt, {
           machines: targets,
           refresh: true,
+          signal: controller.signal,
         });
         if (!isCurrent()) return;
         setLiveLocalModels((prev) => ({
@@ -528,15 +554,19 @@ export function ExecutionPoolsCard({ onMissing, onConnections }: { onMissing?: (
         }
       } else if (row.channel.trim()) {
         const ch = row.channel.trim();
-        const models = await discoverGatewayModels(ch);
+        const models = await discoverGatewayModels(ch, { signal: controller.signal });
         if (!isCurrent()) return;
         setLiveGatewayModels((prev) => ({ ...prev, [ch]: models }));
       }
     } catch (e) {
+      if (controller.signal.aborted || isAbort(e)) return;
       if (isCurrent()) {
         setFetchIssues((prev) => ({ ...prev, [routeKey]: classifyPoolModelFetchError(e) }));
       }
     } finally {
+      if (routeFetchControllersRef.current[routeKey] === controller) {
+        delete routeFetchControllersRef.current[routeKey];
+      }
       if (isCurrent()) {
         delete fetchingRouteRef.current[routeKey];
         setFetchingRoute((prev) => ({ ...prev, [routeKey]: false }));
