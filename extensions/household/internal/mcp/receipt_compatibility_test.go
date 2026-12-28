@@ -54,6 +54,14 @@ func TestReceiptTrimmingKeepsPendingReservations(t *testing.T) {
 	if _, err := trimReceipts([]toolReceipt{committed("only")}, 0, int64(len(onlyRaw))-1, "only"); !errors.Is(err, safefile.ErrTooLarge) {
 		t.Fatalf("over-limit kept entry trim = %v, want ErrTooLarge", err)
 	}
+	twoPending := []toolReceipt{pending, {RequestID: "pending2", Contribution: "household_save", ArgsHash: "h", Pending: true}}
+	twoRaw, err := encodeReceipts(twoPending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := trimReceipts(twoPending, 1, int64(len(twoRaw))-1, ""); !errors.Is(err, safefile.ErrTooLarge) {
+		t.Fatalf("all-pending over count and bytes trim = %v, want ErrTooLarge", err)
+	}
 }
 
 func TestReceiptBeginTrimsCommittedEntriesForRoom(t *testing.T) {
@@ -149,11 +157,146 @@ func TestReceiptReplaysLegacyFloatHashAndVersionsNewHashes(t *testing.T) {
 	if err != nil || !found || rec.HashVersion != receiptHashVersion {
 		t.Fatalf("new receipt = %+v found=%v err=%v", rec, found, err)
 	}
+	if rec.ArgsHash != legacyArgsDigest(t, newArgs) || rec.ArgsHashV2 != exactArgsDigest(t, newArgs) || rec.ArgsHash == rec.ArgsHashV2 {
+		t.Fatalf("persisted hashes = %+v, want legacy args_hash and exact args_hash_v2", rec)
+	}
 	if _, err := callExt(t, h, "do", wire.MCPToolDoParams{
 		Contribution: "household_save",
 		Args:         wire.MCPToolArguments(json.RawMessage(`{"type":"item","title":"牛奶","values":{"qty":1}}`)),
 		RequestID:    "new-1",
 	}); extCode(err) != "conflict" {
 		t.Fatalf("changed number spelling code = %q (%v), want conflict", extCode(err), err)
+	}
+}
+
+func exactArgsDigest(t *testing.T, raw string) string {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:])
+}
+
+type legacyBinaryReceipt struct {
+	RequestID    string    `json:"request_id"`
+	Contribution string    `json:"contribution"`
+	ArgsHash     string    `json:"args_hash"`
+	ResultText   string    `json:"result_text"`
+	At           time.Time `json:"at"`
+	Pending      bool      `json:"pending,omitempty"`
+}
+
+func TestReceiptManualRollbackAcceptsLegacyArgsHash(t *testing.T) {
+	dir := t.TempDir()
+	args := `{"type":"item","title":"回滚","values":{"qty":1.0}}`
+	h := NewExtHandler(dir, store.Open(dir), imports.Open(dir), shanghai, nil)
+	if _, err := callExt(t, h, "do", wire.MCPToolDoParams{
+		Contribution: "household_save",
+		Args:         wire.MCPToolArguments(json.RawMessage(args)),
+		RequestID:    "rollback-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, receiptFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file receiptFile
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Entries) != 1 {
+		t.Fatalf("entries = %+v", file.Entries)
+	}
+	entry := file.Entries[0]
+	if entry.ArgsHash != legacyArgsDigest(t, args) || entry.ArgsHashV2 != exactArgsDigest(t, args) {
+		t.Fatalf("entry hashes = %+v", entry)
+	}
+	// An older binary ignores args_hash_v2 and hash_version and recomputes the float64 hash from args_hash.
+	var old legacyBinaryReceipt
+	if err := json.Unmarshal(mustJSON(t, entry), &old); err != nil {
+		t.Fatal(err)
+	}
+	if old.ArgsHash != legacyArgsDigest(t, args) || old.ArgsHash != entry.ArgsHash {
+		t.Fatalf("old binary args_hash = %q, want %q", old.ArgsHash, legacyArgsDigest(t, args))
+	}
+	if old.ArgsHash == exactArgsDigest(t, args) {
+		t.Fatal("test fixture needs a number spelling whose legacy and exact hashes differ")
+	}
+	// The new binary still replays the same request after the receipt was written.
+	if _, err := callExt(t, h, "do", wire.MCPToolDoParams{
+		Contribution: "household_save",
+		Args:         wire.MCPToolArguments(json.RawMessage(args)),
+		RequestID:    "rollback-1",
+	}); err != nil {
+		t.Fatalf("new replay: %v", err)
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestReceiptTransitionalV2RecordsRemainStrict(t *testing.T) {
+	args := `{"amount":1.0}`
+	exact := exactArgsDigest(t, args)
+	legacy := legacyArgsDigest(t, args)
+	transitional := toolReceipt{RequestID: "t", Contribution: "household_restock", ArgsHash: exact, HashVersion: receiptHashVersion}
+	if !receiptArgsMatch(transitional, json.RawMessage(args), exact) {
+		t.Fatal("transitional v2 record rejected its own exact hash")
+	}
+	otherExact := exactArgsDigest(t, `{"amount":1}`)
+	if receiptArgsMatch(transitional, json.RawMessage(`{"amount":1}`), otherExact) {
+		t.Fatal("transitional v2 record matched a different spelling")
+	}
+	old := toolReceipt{RequestID: "old", Contribution: "household_restock", ArgsHash: legacy}
+	if !receiptArgsMatch(old, json.RawMessage(args), exact) {
+		t.Fatal("legacy record rejected its float64 hash")
+	}
+	if receiptArgsMatch(old, json.RawMessage(`{"amount":2}`), exactArgsDigest(t, `{"amount":2}`)) {
+		t.Fatal("legacy record matched different arguments")
+	}
+	oldExact := toolReceipt{RequestID: "old-exact", Contribution: "household_restock", ArgsHash: exact}
+	if !receiptArgsMatch(oldExact, json.RawMessage(args), exact) {
+		t.Fatal("old record with exact hash did not match current exact hash")
+	}
+}
+
+func TestReceiptLargeIntegersNeverCollide(t *testing.T) {
+	first := `{"amount":9007199254740992}`
+	second := `{"amount":9007199254740993}`
+	if legacyArgsDigest(t, first) != legacyArgsDigest(t, second) {
+		t.Fatal("fixture must share a legacy float64 hash")
+	}
+	if exactArgsDigest(t, first) == exactArgsDigest(t, second) {
+		t.Fatal("exact hashes collided for distinct large integers")
+	}
+	dir := t.TempDir()
+	h := NewExtHandler(dir, store.Open(dir), imports.Open(dir), shanghai, nil)
+	args := wire.MCPToolArguments(json.RawMessage(`{"type":"item","title":"大数","values":{"qty":` + `9007199254740992}}`))
+	out, err := callExt(t, h, "do", wire.MCPToolDoParams{Contribution: "household_save", Args: args, RequestID: "big-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := callExt(t, h, "do", wire.MCPToolDoParams{Contribution: "household_save", Args: args, RequestID: "big-1"})
+	if err != nil || replay.(wire.MCPToolCallResult).Text != out.(wire.MCPToolCallResult).Text {
+		t.Fatalf("same large integer replay = %v, err=%v", replay, err)
+	}
+	colliding := wire.MCPToolArguments(json.RawMessage(`{"type":"item","title":"大数","values":{"qty":` + `9007199254740993}}`))
+	if _, err := callExt(t, h, "do", wire.MCPToolDoParams{Contribution: "household_save", Args: colliding, RequestID: "big-1"}); extCode(err) != "conflict" {
+		t.Fatalf("colliding large integer code = %q (%v), want conflict", extCode(err), err)
 	}
 }
