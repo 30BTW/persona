@@ -50,8 +50,11 @@ class CannotRun(Exception):
     pass
 
 
+NO_HOOKS = ("-c", "core.hooksPath=" + os.devnull)
+
+
 def git(root, *args, check=True):
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=120)
+    r = subprocess.run(["git", *NO_HOOKS, "-C", str(root), *args], capture_output=True, timeout=120)
     if check and r.returncode != 0:
         raise CannotRun(f"git {' '.join(args)}: {r.stderr.decode(errors='replace').strip()}")
     return r
@@ -134,8 +137,10 @@ def merged_tree(root, base, head):
         tree = Path(temp) / "tree"
         git(root, "worktree", "add", "-q", "--detach", str(tree), base)
         try:
-            merged = git(tree, "-c", "user.name=merge-pr", "-c", "user.email=merge-pr@example.com", "merge", "-q",
-                         "--no-edit", "--no-ff", head, check=False)
+            merged = git(tree, "-c", "user.name=merge-pr", "-c", "user.email=merge-pr@example.com",
+                         "-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false",
+                         "-c", "merge.verifySignatures=false",
+                         "merge", "-q", "--no-edit", "--no-ff", "--no-verify", "--no-gpg-sign", head, check=False)
             if merged.returncode != 0:
                 if git(tree, "ls-files", "-u", check=False).stdout.strip():
                     raise Conflict()
