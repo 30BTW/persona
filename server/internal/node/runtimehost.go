@@ -39,6 +39,9 @@ import (
 
 // RuntimeHost serves runtime connections and owns their registrations; a resident starts it once and attaches each manager session, and runtimes can register without a manager.
 type RuntimeHost struct {
+	// Only the standalone node owned by a local slot can transfer a companion.
+	slotRelease func() bool
+
 	reg     *runtimeRegistry
 	dataDir string
 	path    string

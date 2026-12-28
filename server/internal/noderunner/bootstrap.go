@@ -213,6 +213,9 @@ func runBootstrap(ctx context.Context, socket, dir, conv, version string) error 
 	}
 	o := NewOptions(dir, conv, version, child.Argv)
 	o.environment, o.cwd, o.runtime = child.Env, child.Cwd, child.Runtime
+	if child.LocalTransfer {
+		o.detachLimit = time.Minute
+	}
 	if cache != nil { // a nil *cachewarm.Proxy must stay a nil capability
 		o.cache = cache
 		o.cachePolicy = resources.CachePolicy

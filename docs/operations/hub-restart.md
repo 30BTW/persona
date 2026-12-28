@@ -231,6 +231,26 @@ Machines without a resident node (where the hub starts `node --stdio` directly o
   Before #4259 a blue-green switch SIGKILLed it: its Claude processes, each leading its own process group, went on beside the ones the next node resumed for the same conversations,
   and that node refused them the assistant's tools. `scripts/deploy/hub-systemd.sh` says so after a switch on a machine with no resident node (no `node-attach.sock`).
 
+### Local companion transfer during a slot switch
+
+On the hub computer a standalone node can keep the built-in Antigravity companion running across a blue-green switch.
+The checked standby offers its process identity before announcing readiness. The outgoing slot confirms only on an
+explicit release while the edge still holds traffic for that slot. The control listener closes before service shutdown.
+The node verifies both slot processes and the offer again at shutdown. Offers expire after one minute.
+
+The next standalone node owns the local sockets before it attaches at the recorded output cursor. It recovers the
+original package hash and executable identity, and waits for the companion's session list before checking for upgrades.
+Failed adoption requires reclaim before replacement. A detached local companion runner starts shutdown after one
+minute even while busy, allowing three default edge release intervals for activation or rollback. An older slot
+without a compatible offer gets the previous stop behavior. Remote nodes, external adapters and other headless
+conversations retain their existing lifecycles.
+
+If the standby fails after release, a rollback build without transfer support can skip a detached companion
+while its original launcher PID is still visible. It may start a second companion until the detached runner
+expires (60 seconds, up to one second to check, then up to five seconds before kill). A compatible owner
+checks receipts and occupied endpoints even without runner metadata. It keeps ambiguous process records,
+retries after one, two and four seconds, then checks for exit every ten seconds before resuming startup.
+
 ### Clients tolerate short disconnects
 
 The shared client approach (done on web and Android; for iOS / Mac see the issue at the end):
