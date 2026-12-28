@@ -32,6 +32,7 @@ import persona.core.hub.PairedHub
 import persona.core.hub.endpointKey
 import persona.spacepro.i18n.SpatialLocale
 import persona.spacepro.pairing.PairingInputParser
+import persona.spacepro.remote.DemoWebAssetServer
 import persona.spacepro.remote.HubScreenPage
 import java.util.Locale
 
@@ -73,9 +74,61 @@ internal object SpatialHubEndpoints {
         systemOrigins: Set<String>,
     ): HubWebAccess? {
         if (token.isBlank()) return null
-        val normalizedLive = PairingInputParser.normalizeUrl(liveUrl)
+        val safeAllowedUrls = allAllowedUrls
+            .mapNotNull { url -> PairingInputParser.normalizeUrl(url)?.takeIf(HubScreenPage::isAllowedHubUrl) }
+            .distinctBy(::endpointKey)
+        val loopbackHttp = safeAllowedUrls.firstOrNull { url ->
+            url.startsWith("http://", ignoreCase = true) && PairingInputParser.isLoopbackUrl(url)
+        }
+        val trimmedLiveUrl = liveUrl.trim()
+        val normalizedLive = PairingInputParser.normalizeUrl(trimmedLiveUrl)
             ?.takeIf(HubScreenPage::isAllowedHubUrl)
-            ?: return null
+        if (normalizedLive == null) {
+            val liveUri = runCatching { java.net.URI(trimmedLiveUrl) }.getOrNull()
+            val liveHost = liveUri?.host
+            val liveIsLoopback = liveHost != null && PairingInputParser.isLoopbackUrl(trimmedLiveUrl)
+            val liveIsEmpty = trimmedLiveUrl.isEmpty()
+
+            if ((liveIsLoopback || liveIsEmpty) && loopbackHttp != null) {
+                return HubWebAccess(
+                    hubUrl = loopbackHttp,
+                    bearerToken = token,
+                    hubFingerprint = null,
+                    systemTrusted = true,
+                    loopbackPreferred = true,
+                )
+            }
+
+            val selectedHttps = safeAllowedUrls.firstOrNull { url ->
+                url.startsWith("https://", ignoreCase = true) &&
+                    liveHost != null &&
+                    runCatching { java.net.URI(url).host }.getOrNull()
+                        ?.equals(liveHost, ignoreCase = true) == true
+            } ?: safeAllowedUrls.firstOrNull { url ->
+                url.startsWith("https://", ignoreCase = true) &&
+                    !PairingInputParser.isLoopbackUrl(url)
+            } ?: if (liveIsEmpty) loopbackHttp else null
+
+            if (selectedHttps == null) return null
+            if (selectedHttps == loopbackHttp) {
+                return HubWebAccess(
+                    hubUrl = selectedHttps,
+                    bearerToken = token,
+                    hubFingerprint = null,
+                    systemTrusted = true,
+                    loopbackPreferred = true,
+                )
+            }
+            val selectedSystemTrusted = fingerprint == null ||
+                (HubScreenPage.originKey(selectedHttps)?.let { it in systemOrigins } == true)
+            return HubWebAccess(
+                hubUrl = selectedHttps,
+                bearerToken = token,
+                hubFingerprint = fingerprint,
+                systemTrusted = selectedSystemTrusted,
+                loopbackPreferred = PairingInputParser.isLoopbackUrl(selectedHttps),
+            )
+        }
         if (normalizedLive.startsWith("http://", ignoreCase = true) && PairingInputParser.isLoopbackUrl(normalizedLive)) {
             return HubWebAccess(
                 hubUrl = normalizedLive,
@@ -87,14 +140,10 @@ internal object SpatialHubEndpoints {
         }
         val liveSystemTrusted = fingerprint == null ||
             (HubScreenPage.originKey(normalizedLive)?.let { it in systemOrigins } == true)
-        val loopbackHttp = allAllowedUrls
-            .mapNotNull(PairingInputParser::normalizeUrl)
-            .firstOrNull { url ->
-                url.startsWith("http://", ignoreCase = true) && PairingInputParser.isLoopbackUrl(url)
-            }
+        val liveIsLoopback = PairingInputParser.isLoopbackUrl(normalizedLive)
         if (
             loopbackHttp != null &&
-            PairingInputParser.isLoopbackUrl(normalizedLive) &&
+            liveIsLoopback &&
             normalizedLive.startsWith("https://", ignoreCase = true) &&
             !liveSystemTrusted
         ) {
@@ -132,6 +181,21 @@ internal object SpatialHubEndpoints {
         val baseUri = runCatching { java.net.URI(base) }.getOrNull() ?: return null
         if (baseUri.rawQuery != null || baseUri.rawFragment != null) return null
         val target = base + destination.routePath
+        if (!HubScreenPage.isSameHubOrigin(target, base)) return null
+        return target
+    }
+
+    /** Tokenless same-origin URL for the full Mac desktop web shell's SPA routes. */
+    fun buildDesktopShellWebUrl(access: HubWebAccess, route: String): String? {
+        if (access.bearerToken.isBlank()) return null
+        val base = PairingInputParser.normalizeUrl(access.hubUrl)
+            ?.takeIf(HubScreenPage::isAllowedHubUrl)
+            ?.trimEnd('/')
+            ?: return null
+        val normalizedRoute = DemoWebAssetServer.normalizeSpaRoute(route) ?: return null
+        val baseUri = runCatching { java.net.URI(base) }.getOrNull() ?: return null
+        if (baseUri.rawQuery != null || baseUri.rawFragment != null) return null
+        val target = base + normalizedRoute
         if (!HubScreenPage.isSameHubOrigin(target, base)) return null
         return target
     }

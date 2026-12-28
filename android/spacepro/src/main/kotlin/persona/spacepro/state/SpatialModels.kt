@@ -1464,6 +1464,9 @@ data class SpatialUiState(
      * across high-frequency `copy(...)` mutations (`terminalSnapshots`, `drafts`, `voiceState`, notices).
      */
     val projectionMemo: SpatialUiProjectionMemo = SpatialUiProjectionMemo(),
+    val preferMacDesktopWebShell: Boolean = true,
+    val webShellRoute: String = "/",
+    val webShellRouteEpoch: Long = 0L,
 ) {
     /** Clears strictly the top-most visible notice (`bannerNotice`, then `photoNotice`, then `approvalReceipt`). */
     fun withShownNoticeDismissed(): SpatialUiState = when {
