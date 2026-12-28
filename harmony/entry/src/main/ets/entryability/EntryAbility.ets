@@ -856,7 +856,8 @@ export default class EntryAbility extends UIAbility {
     if (!message.profile || !client.profile?.id || message.profile !== client.profile.id) {
       return;
     }
-    if (message.manager && client.profile?.manager && message.manager !== client.profile.manager) {
+    const activeManager = client.profile?.manager || '';
+    if (message.manager && message.manager !== activeManager) {
       return;
     }
     if (message.fleet) {
