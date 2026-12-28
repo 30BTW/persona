@@ -113,6 +113,7 @@ type Manager struct {
 	statePersistWindow      time.Duration
 	pollErrLogWindow        time.Duration
 	calendarRefresh         CalendarTokenRefresher
+	calendarRefreshLocks    map[string]*sync.Mutex
 	tokenRefusedCode        map[int]bool
 
 	mu                 sync.Mutex
@@ -319,6 +320,7 @@ func NewManager(st *store.Store, hc *hub.Client, logf func(string, ...any)) *Man
 		statePersistEveryN:      statePersistEveryNLines,
 		statePersistWindow:      statePersistMinInterval,
 		pollErrLogWindow:        pollErrorLogMinInterval,
+		calendarRefreshLocks:    map[string]*sync.Mutex{},
 		tokenRefusedCode: map[int]bool{
 			99991661: true,
 			99991663: true,
@@ -465,6 +467,35 @@ func (m *Manager) ActiveMeetings(botID string) []store.MeetingRecord {
 		return out[i].ID < out[j].ID
 	})
 	return out
+}
+
+// StopBot fences off all active meeting sessions of botID without leaving the
+// meeting or generating summaries, so deleted/disabled/rotated credentials can
+// never keep polling or sending under the old configuration.
+func (m *Manager) StopBot(botID string) {
+	botID = strings.TrimSpace(botID)
+	if botID == "" {
+		return
+	}
+	m.mu.Lock()
+	sessions := make([]*activeSession, 0, len(m.activeByBot[botID]))
+	for _, sess := range m.activeByBot[botID] {
+		sessions = append(sessions, sess)
+	}
+	m.mu.Unlock()
+	for _, sess := range sessions {
+		if sess == nil {
+			continue
+		}
+		sess.persistMu.Lock()
+		sess.mu.Lock()
+		if !sess.finalized {
+			sess.detached = true
+		}
+		sess.mu.Unlock()
+		sess.persistMu.Unlock()
+		sess.cancel()
+	}
 }
 
 // SetBotIdentity records a bot's Feishu open_id and app_name for self-echo
@@ -1088,8 +1119,9 @@ func (m *Manager) convergeStaleRecord(rec store.MeetingRecord, bot store.BotConf
 		m.mu.Unlock()
 		participants := buildDirectoryFromEntries(entries, botOpenID)
 		if sum, err := m.generateAndDeliverSummary(rec, bot, client, lines, participants, botOpenID); err != nil {
-			m.logf("feishu-bots [%s]: stale meeting %s summary recovery failed: %v", rec.BotID, rec.ID, err)
-			rec.Error = truncateError("summary: " + err.Error())
+			safeErr := proactive.SanitizeOutbound(err.Error())
+			m.logf("feishu-bots [%s]: stale meeting %s summary recovery failed: %s", rec.BotID, rec.ID, safeErr)
+			rec.Error = truncateError("summary: " + safeErr)
 		} else if sum != "" {
 			rec.Summary = sum
 			if strings.HasPrefix(rec.Error, "poll: ") || strings.HasPrefix(rec.Error, "summary: ") {
@@ -1369,43 +1401,83 @@ func (m *Manager) isTokenRefused(err error) bool {
 	return false
 }
 
+func (m *Manager) calendarRefreshLock(botID string) *sync.Mutex {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.calendarRefreshLocks == nil {
+		m.calendarRefreshLocks = map[string]*sync.Mutex{}
+	}
+	lock := m.calendarRefreshLocks[botID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		m.calendarRefreshLocks[botID] = lock
+	}
+	return lock
+}
+
 func (m *Manager) refreshCalendarToken(ctx context.Context, bot store.BotConfig, refresher CalendarTokenRefresher, now time.Time) (store.BotConfig, bool) {
-	tok, err := refresher(ctx, bot)
+	lock := m.calendarRefreshLock(bot.ID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	latest := bot
+	if m.store != nil {
+		cur, ok := m.store.GetBot(bot.ID)
+		if !ok {
+			return bot, false
+		}
+		latest = cur
+	}
+	changed := latest.Meeting.CalendarUserToken != bot.Meeting.CalendarUserToken ||
+		latest.Meeting.CalendarRefreshToken != bot.Meeting.CalendarRefreshToken ||
+		!latest.Meeting.CalendarTokenExpiresAt.Equal(bot.Meeting.CalendarTokenExpiresAt)
+	if userToken := strings.TrimSpace(latest.Meeting.CalendarUserToken); changed && userToken != "" &&
+		(latest.Meeting.CalendarTokenExpiresAt.IsZero() || latest.Meeting.CalendarTokenExpiresAt.After(now.Add(calendarRefreshLead))) {
+		// Another scan already refreshed this bot after our snapshot was taken.
+		return latest, true
+	}
+
+	tok, err := refresher(ctx, latest)
 	if err != nil {
-		m.logf("feishu-bots [%s]: calendar token refresh failed: %v", bot.ID, err)
+		m.logf("feishu-bots [%s]: calendar token refresh failed: %s", latest.ID, proactive.SanitizeOutbound(err.Error()))
 		if feishu.IsInvalidGrant(err) {
 			// Refresh token expired/revoked/rotated: clear dead tokens and record a clear re-auth state
 			// so subsequent scans do not loop indefinitely against Feishu's token endpoint.
-			msg := "飞书日历授权已失效，请重新点击一键授权飞书日历（" + err.Error() + "）"
+			msg := "飞书日历授权已失效，请重新点击一键授权飞书日历（" + proactive.SanitizeOutbound(err.Error()) + "）"
 			if m.store != nil {
-				_, _ = m.store.FailBotCalendarAuth(bot.ID, bot.AppID, msg)
+				if _, ferr := m.store.FailBotCalendarAuthIfRefresh(latest.ID, latest.AppID, latest.Meeting.CalendarRefreshToken, msg); ferr != nil {
+					if errors.Is(ferr, store.ErrBotNotFound) || errors.Is(ferr, store.ErrBotAppChanged) || errors.Is(ferr, store.ErrCalendarAuthChanged) {
+						return latest, false
+					}
+				}
 			}
-			m.recordBotScan(bot.ID, BotScanStatus{
+			m.recordBotScan(latest.ID, BotScanStatus{
 				LastScanAt: now,
 				Status:     "auth_expired",
 				Detail:     msg,
 			})
 		} else {
-			m.recordBotScan(bot.ID, BotScanStatus{
+			m.recordBotScan(latest.ID, BotScanStatus{
 				LastScanAt: now,
 				Status:     "error",
-				Detail:     "刷新飞书日历令牌失败：" + err.Error(),
+				Detail:     "刷新飞书日历令牌失败：" + proactive.SanitizeOutbound(err.Error()),
 			})
 		}
-		return bot, false
+		return latest, false
 	}
 
 	if m.store != nil {
-		saved, serr := m.store.UpdateBotCalendarToken(bot.ID, bot.AppID, tok.AccessToken, tok.RefreshToken, false, tok.ExpiresAt)
+		saved, serr := m.store.UpdateBotCalendarTokenIfRefresh(latest.ID, latest.AppID, latest.Meeting.CalendarRefreshToken, tok.AccessToken, tok.RefreshToken, tok.ExpiresAt)
 		if serr == nil {
 			return saved, true
 		}
-		if errors.Is(serr, store.ErrBotNotFound) || errors.Is(serr, store.ErrBotAppChanged) {
-			return bot, false
+		if errors.Is(serr, store.ErrBotNotFound) || errors.Is(serr, store.ErrBotAppChanged) || errors.Is(serr, store.ErrCalendarAuthChanged) {
+			return latest, false
 		}
-		m.logf("feishu-bots [%s]: persist refreshed calendar token failed: %v", bot.ID, serr)
+		m.logf("feishu-bots [%s]: persist refreshed calendar token failed: %v", latest.ID, serr)
+		return latest, false
 	}
-	updated := bot
+	updated := latest
 	updated.Meeting.CalendarUserToken = strings.TrimSpace(tok.AccessToken)
 	if strings.TrimSpace(tok.RefreshToken) != "" {
 		updated.Meeting.CalendarRefreshToken = strings.TrimSpace(tok.RefreshToken)
@@ -1773,7 +1845,7 @@ func isPermissionScopeError(err error) bool {
 }
 
 func formatPollError(err error) string {
-	raw := strings.TrimSpace(err.Error())
+	raw := proactive.SanitizeOutbound(strings.TrimSpace(err.Error()))
 	if isPermissionScopeError(err) {
 		return truncateError("poll: " + raw + "；" + missingVCPermissionHint)
 	}
@@ -2281,11 +2353,12 @@ func (m *Manager) answerMeetingQuestion(sess *activeSession, existingRef *hub.Se
 		if shutdownCtx.Err() != nil {
 			return
 		}
-		m.logf("feishu-bots [%s]: meeting %s Q&A failed: %v", sess.bot.ID, sess.record.MeetingID, err)
+		safeErr := proactive.SanitizeOutbound(err.Error())
+		m.logf("feishu-bots [%s]: meeting %s Q&A failed: %s", sess.bot.ID, sess.record.MeetingID, safeErr)
 		sess.persistMu.Lock()
 		sess.mu.Lock()
 		if !sess.finalized && !sess.detached {
-			sess.record.Error = truncateError("qa: " + err.Error())
+			sess.record.Error = truncateError("qa: " + safeErr)
 			recCopy := sess.record
 			sess.mu.Unlock()
 			_ = m.store.SaveMeeting(recCopy)
@@ -2308,11 +2381,12 @@ func (m *Manager) answerMeetingQuestion(sess *activeSession, existingRef *hub.Se
 		if shutdownCtx.Err() != nil {
 			return
 		}
-		m.logf("feishu-bots [%s]: meeting %s reply send failed: %v", sess.bot.ID, sess.record.MeetingID, err)
+		safeErr := proactive.SanitizeOutbound(err.Error())
+		m.logf("feishu-bots [%s]: meeting %s reply send failed: %s", sess.bot.ID, sess.record.MeetingID, safeErr)
 		sess.persistMu.Lock()
 		sess.mu.Lock()
 		if !sess.finalized && !sess.detached {
-			sess.record.Error = truncateError("reply: " + err.Error())
+			sess.record.Error = truncateError("reply: " + safeErr)
 			recCopy := sess.record
 			sess.mu.Unlock()
 			_ = m.store.SaveMeeting(recCopy)
@@ -2348,12 +2422,12 @@ func (m *Manager) startReadOnlyMeetingSession(ctx context.Context, bot store.Bot
 	}
 	ref, err := m.hub.StartConversation(ctx, req)
 	if err != nil && req.Effort != "" && isUnsupportedStartEffortError(err) {
-		m.logf("feishu-bots [%s]: launcher rejected effort=%q (%v); retrying without explicit effort", bot.ID, req.Effort, err)
+		m.logf("feishu-bots [%s]: launcher rejected effort=%q (%s); retrying without explicit effort", bot.ID, req.Effort, proactive.SanitizeOutbound(err.Error()))
 		req.Effort = ""
 		ref, err = m.hub.StartConversation(ctx, req)
 	}
 	if err != nil && req.PermissionMode != "" && isUnsupportedPermissionModeError(err) {
-		m.logf("feishu-bots [%s]: launcher rejected permission_mode=%q (%v); retrying with prompt-level read-only guardrails", bot.ID, req.PermissionMode, err)
+		m.logf("feishu-bots [%s]: launcher rejected permission_mode=%q (%s); retrying with prompt-level read-only guardrails", bot.ID, req.PermissionMode, proactive.SanitizeOutbound(err.Error()))
 		req.PermissionMode = ""
 		ref, err = m.hub.StartConversation(ctx, req)
 	}
@@ -2429,7 +2503,7 @@ func (m *Manager) finalizeWithReason(sess *activeSession, reason string) {
 	// state save completes before we mark finalized and snapshot the final record.
 	sess.persistMu.Lock()
 	sess.mu.Lock()
-	if sess.finalized {
+	if sess.finalized || sess.detached {
 		sess.mu.Unlock()
 		sess.persistMu.Unlock()
 		return
@@ -2476,8 +2550,9 @@ func (m *Manager) finalizeWithReason(sess *activeSession, reason string) {
 	if len(lines) > 0 && m.hub != nil && m.hub.Ready() {
 		sum, err := m.generateAndDeliverSummary(rec, sess.bot, sess.client, lines, participants, botOpenID)
 		if err != nil {
-			m.logf("feishu-bots [%s]: meeting %s summary failed: %v", sess.bot.ID, rec.MeetingID, err)
-			rec.Error = truncateError("summary: " + err.Error())
+			safeErr := proactive.SanitizeOutbound(err.Error())
+			m.logf("feishu-bots [%s]: meeting %s summary failed: %s", sess.bot.ID, rec.MeetingID, safeErr)
+			rec.Error = truncateError("summary: " + safeErr)
 		} else if sum != "" {
 			rec.Summary = sum
 			if strings.HasPrefix(rec.Error, "summary: ") || strings.HasPrefix(rec.Error, "poll: ") {

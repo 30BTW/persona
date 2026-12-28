@@ -341,17 +341,13 @@ func (s *Service) refreshBotCalendarToken(ctx context.Context, bot store.BotConf
 	}
 	defer release()
 
-	latest := bot
-	st, _, _ := s.snapshotDeps()
-	if st != nil {
-		if cur, ok := st.GetBot(bot.ID); ok {
-			latest = cur
-		}
-	}
-	if strings.TrimSpace(latest.AppID) == "" || strings.TrimSpace(latest.AppSecret) == "" || strings.TrimSpace(latest.Meeting.CalendarRefreshToken) == "" {
+	// The meeting manager re-reads the latest bot config under its per-bot refresh
+	// lock and fences the store update with this exact refresh token, so the token
+	// used for the exchange must be the one passed in.
+	if strings.TrimSpace(bot.AppID) == "" || strings.TrimSpace(bot.AppSecret) == "" || strings.TrimSpace(bot.Meeting.CalendarRefreshToken) == "" {
 		return feishu.UserOAuthToken{}, errors.New("missing app credentials or calendar refresh_token")
 	}
-	return s.getUserOAuth().RefreshUserToken(ctx, latest.Domain, latest.AppID, latest.AppSecret, latest.Meeting.CalendarRefreshToken)
+	return s.getUserOAuth().RefreshUserToken(ctx, bot.Domain, bot.AppID, bot.AppSecret, bot.Meeting.CalendarRefreshToken)
 }
 
 // resumePendingCalendarAuths restarts background pollers for unexpired pending calendar OAuth flows on startup.

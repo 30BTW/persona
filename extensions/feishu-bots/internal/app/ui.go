@@ -381,6 +381,9 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		if _, err := storeRef.UpsertBot(cfg); err != nil {
 			return &wire.ActionResult{Toast: "切换失败：" + err.Error(), View: s.buildView(st)}, nil
 		}
+		if !cfg.Enabled {
+			s.stopBotMeetings(cfg.ID)
+		}
 		s.syncAllRunners()
 		nextState := pageState{Tab: tabBot, BotID: cfg.ID, NewMode: st.NewMode, RuleID: st.RuleID}
 		actionLabel := "已启用"
@@ -501,6 +504,7 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		s.stopRegistrationPoller(botID)
 		s.stopCalAuthPoller(botID)
+		s.stopBotMeetings(botID)
 		deleted, err := storeRef.DeleteBot(botID)
 		if err != nil {
 			return &wire.ActionResult{Toast: "删除失败：" + err.Error(), View: s.buildView(st)}, nil
@@ -621,7 +625,8 @@ func (s *Service) handleSaveBot(ctx context.Context, r *ext.UIRequest, st pageSt
 	if botID == "" {
 		return &wire.ActionResult{Toast: "请填写 Bot ID", View: s.buildView(st)}, nil
 	}
-	cfg, exists := storeRef.GetBot(botID)
+	oldCfg, exists := storeRef.GetBot(botID)
+	cfg := oldCfg
 	if !exists {
 		cfg = storeRef.GetSettings().NewBotConfig(botID, true)
 	}
@@ -683,6 +688,11 @@ func (s *Service) handleSaveBot(ctx context.Context, r *ext.UIRequest, st pageSt
 	saved, err := storeRef.UpsertBot(cfg)
 	if err != nil {
 		return &wire.ActionResult{Toast: "保存失败：" + err.Error(), View: s.buildView(st)}, nil
+	}
+	if exists && (strings.TrimSpace(oldCfg.AppID) != strings.TrimSpace(saved.AppID) ||
+		strings.TrimSpace(oldCfg.AppSecret) != strings.TrimSpace(saved.AppSecret) ||
+		strings.TrimSpace(oldCfg.Domain) != strings.TrimSpace(saved.Domain)) {
+		s.stopBotMeetings(saved.ID)
 	}
 	s.syncAllRunners()
 	nextState := pageState{Tab: tabBot, BotID: saved.ID, NewMode: st.NewMode, RuleID: st.RuleID}

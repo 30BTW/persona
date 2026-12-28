@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -352,6 +353,8 @@ const (
 	maxHubErrorBodyRunes = 512
 )
 
+var hubLocalPathPattern = regexp.MustCompile(`(?i)(?:[a-z]:\\[^\s"'` + "`" + `<>]+|\\\\[^\s"'` + "`" + `<>]+|(?:\\?/)(?:home|Users|data00|root|tmp|var|private|etc|opt|srv|mnt|run|Library|Applications|Volumes|usr|bin|sbin|workspace|data|System)(?:\\?/)[^\s"'` + "`" + `<>]+)`)
+
 func (c *Client) redactToken(s string) string {
 	if c.token != "" {
 		return strings.ReplaceAll(s, c.token, "[REDACTED]")
@@ -394,7 +397,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 		return fmt.Errorf("hub %s %s: response exceeded %d bytes", method, path, hubResponseLimit)
 	}
 	if resp.StatusCode >= 300 {
-		snippet := c.redactToken(strings.TrimSpace(string(raw)))
+		snippet := hubLocalPathPattern.ReplaceAllString(c.redactToken(strings.TrimSpace(string(raw))), "[local-path]")
 		if runes := []rune(snippet); len(runes) > maxHubErrorBodyRunes {
 			snippet = strings.TrimSpace(string(runes[:maxHubErrorBodyRunes])) + "…"
 		}

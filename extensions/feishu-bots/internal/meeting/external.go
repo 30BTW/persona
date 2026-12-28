@@ -313,6 +313,9 @@ func sanitizePublicMeetingRecord(rec store.MeetingRecord) store.MeetingRecord {
 	if pub.Error != "" {
 		pub.Error = proactive.SanitizeOutbound(pub.Error)
 	}
+	if pub.Summary != "" {
+		pub.Summary = proactive.SanitizeOutbound(pub.Summary)
+	}
 	return pub
 }
 

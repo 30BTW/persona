@@ -109,6 +109,7 @@ func (s *Service) StartRegistration(ctx context.Context, opts RegisterStartOpts)
 		interval = defaultRegInterval
 	}
 	now := s.now()
+	baseAppID := strings.TrimSpace(cfg.AppID)
 	reg := store.PendingRegistration{
 		BotID:             botID,
 		Region:            ch.Region,
@@ -121,6 +122,7 @@ func (s *Service) StartRegistration(ctx context.Context, opts RegisterStartOpts)
 		EnableGroupAllMsg: opts.EnableGroupAllMsg,
 		EnableMeeting:     enableMeeting,
 		EnableCalendar:    opts.EnableCalendar,
+		BaseAppID:         &baseAppID,
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
@@ -157,6 +159,10 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 	if reg.Status != store.RegStatusPending {
 		return reg.Redacted(), true, nil
 	}
+	if _, exists := st.GetBot(botID); !exists {
+		s.stopRegistrationPoller(botID)
+		return store.PendingRegistration{}, false, nil
+	}
 
 	if err := s.ensureKeyRing(ctx); err != nil {
 		s.logf("feishu-bots: registration keyring warning (%s): %v", botID, err)
@@ -178,7 +184,10 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 	// If credentials were already obtained on a prior poll (for example, a restart or
 	// transient save failure happened mid-finish), retry finishing without creating another app.
 	if reg.AppID != "" && reg.AppSecret != "" {
-		done, ferr := s.finishRegistration(ctx, st, reg)
+		done, keep, ferr := s.finishRegistration(ctx, st, reg)
+		if !keep {
+			return store.PendingRegistration{}, false, nil
+		}
 		return done.Redacted(), true, ferr
 	}
 
@@ -201,6 +210,14 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 	}
 
 	ticket, err := s.getRegistrar().Poll(ctx, reg.Region, reg.DeviceCode)
+	if _, still := st.GetRegistration(botID); !still {
+		s.stopRegistrationPoller(botID)
+		return store.PendingRegistration{}, false, nil
+	}
+	if _, still := st.GetBot(botID); !still {
+		s.stopRegistrationPoller(botID)
+		return store.PendingRegistration{}, false, nil
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return reg.Redacted(), true, ctx.Err()
@@ -229,7 +246,10 @@ func (s *Service) PollRegistrationOnce(ctx context.Context, botID string) (store
 		} else {
 			return reg.Redacted(), true, serr
 		}
-		done, ferr := s.finishRegistration(ctx, st, reg)
+		done, keep, ferr := s.finishRegistration(ctx, st, reg)
+		if !keep {
+			return store.PendingRegistration{}, false, nil
+		}
 		return done.Redacted(), true, ferr
 
 	case feishu.PollPending:
@@ -314,28 +334,46 @@ func switchRegistrationRegion(reg *store.PendingRegistration, tenantBrand string
 	return true
 }
 
-func (s *Service) finishRegistration(ctx context.Context, st *store.Store, reg store.PendingRegistration) (store.PendingRegistration, error) {
+func (s *Service) finishRegistration(ctx context.Context, st *store.Store, reg store.PendingRegistration) (store.PendingRegistration, bool, error) {
 	cfg, ok := st.GetBot(reg.BotID)
 	if !ok {
-		cfg = st.GetSettings().NewBotConfig(reg.BotID, true)
-		cfg.Name = reg.BotID
+		s.stopRegistrationPoller(reg.BotID)
+		return store.PendingRegistration{}, false, nil
 	}
-	cfg.AppID = reg.AppID
-	cfg.AppSecret = reg.AppSecret
-	cfg.Domain = feishu.NormalizeRegion(reg.Region)
-	if strings.TrimSpace(cfg.OwnerOpenID) == "" && strings.TrimSpace(reg.OwnerOpenID) != "" {
-		cfg.OwnerOpenID = strings.TrimSpace(reg.OwnerOpenID)
-	}
-	cfg.Enabled = true
-	if reg.EnableMeeting && !cfg.Meeting.AcceptInvites {
-		cfg.Meeting.AcceptInvites = true
-	}
-
-	if _, err := st.UpsertBot(cfg); err != nil {
+	prevCfg := cfg
+	cfg, err := st.ApplyRegistrationCredentials(
+		reg.BotID,
+		reg.BaseAppID,
+		reg.AppID,
+		reg.AppSecret,
+		reg.OwnerOpenID,
+		feishu.NormalizeRegion(reg.Region),
+		reg.EnableMeeting,
+	)
+	if err != nil {
+		if errors.Is(err, store.ErrBotNotFound) {
+			s.stopRegistrationPoller(reg.BotID)
+			return store.PendingRegistration{}, false, nil
+		}
+		if errors.Is(err, store.ErrBotAppChanged) {
+			reg.Status = store.RegStatusFailed
+			reg.LastError = "机器人绑定的飞书应用已变更，请重新发起一键创建。"
+			reg.DeviceCode = ""
+			reg.AppSecret = ""
+			saved, _ := st.SaveRegistration(reg)
+			s.stopRegistrationPoller(reg.BotID)
+			return saved, true, nil
+		}
 		// Keep reg.Status = pending with sealed AppID/AppSecret intact so next poll retries cleanly.
 		reg.LastError = "写入机器人配置失败（将自动重试）：" + err.Error()
 		saved, _ := st.SaveRegistration(reg)
-		return saved, err
+		return saved, true, err
+	}
+
+	if strings.TrimSpace(prevCfg.AppID) != strings.TrimSpace(cfg.AppID) ||
+		strings.TrimSpace(prevCfg.AppSecret) != strings.TrimSpace(cfg.AppSecret) ||
+		strings.TrimSpace(prevCfg.Domain) != strings.TrimSpace(cfg.Domain) {
+		s.stopBotMeetings(reg.BotID)
 	}
 
 	// Best-effort AutoConfigure: never blocks saving credentials or starting the WebSocket runner.
@@ -354,6 +392,11 @@ func (s *Service) finishRegistration(ctx context.Context, st *store.Store, reg s
 	// Start the bot's WebSocket long connection immediately.
 	s.syncAllRunners()
 
+	if _, exists := st.GetBot(reg.BotID); !exists {
+		s.stopRegistrationPoller(reg.BotID)
+		return store.PendingRegistration{}, false, nil
+	}
+
 	// Mark registration completed and clear secret fields from PendingRegistration.
 	reg.Status = store.RegStatusCompleted
 	reg.LastError = ""
@@ -363,9 +406,9 @@ func (s *Service) finishRegistration(ctx context.Context, st *store.Store, reg s
 	saved, err := st.SaveRegistration(reg)
 	s.stopRegistrationPoller(reg.BotID)
 	if err != nil {
-		return reg, err
+		return reg, true, err
 	}
-	return saved, nil
+	return saved, true, nil
 }
 
 // CancelRegistration stops background polling and removes the pending registration for botID.
