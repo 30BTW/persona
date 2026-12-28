@@ -233,10 +233,16 @@ func (h *hubTodos) edit(ctx context.Context, row todoRow, change map[string]any)
 	if err == nil {
 		return nil
 	}
-	var he *ext.HubHTTPError
-	if errors.As(err, &he) && h.currentMode() != modeLegacy && ext.IsExtensionRouteAbsent(err) {
+	if h.currentMode() != modeLegacy && ext.IsExtensionRouteAbsent(err) {
 		h.setMode(modeLegacy)
-		return h.patch(ctx, "/api/v1/todos/"+row.ID, body)
+		err = h.patch(ctx, "/api/v1/todos/"+row.ID, body)
+		if err == nil {
+			return nil
+		}
+	}
+	var he *ext.HubHTTPError
+	if errors.As(err, &he) {
+		return hubWriteErrorCtx(ctx, err)
 	}
 	return err
 }
@@ -248,7 +254,9 @@ func (h *hubTodos) writePath(id string) string {
 	return "/api/v1/tasks/" + id
 }
 
-// patch sends one conditional edit and maps the answer to the sync's errors.
+// patch sends one conditional edit. Non-200/non-409 responses are returned as
+// raw *ext.HubHTTPError so edit can classify route-absence before mapping to
+// sync errors.
 func (h *hubTodos) patch(ctx context.Context, path string, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, h.base+path, bytes.NewReader(body))
 	if err != nil {
@@ -274,10 +282,10 @@ func (h *hubTodos) patch(ctx context.Context, path string, body []byte) error {
 		Error   string `json:"error"`
 	}
 	_ = json.Unmarshal(raw, &e)
-	return hubWriteErrorCtx(ctx, &ext.HubHTTPError{
+	return &ext.HubHTTPError{
 		StatusCode: res.StatusCode, Method: http.MethodPatch, Path: path,
 		Code: e.Code, Message: cmp.Or(e.Message, e.Error), Body: raw,
-	})
+	}
 }
 
 // closedRows is how many closed to-dos a list brings; a linked one past them is read by itself.
@@ -413,10 +421,11 @@ func (h *hubTodos) listSplit(ctx context.Context) ([]todoRow, bool, error) {
 		rows = append(rows, pageRows...)
 		cursor = nextCursor
 	}
-	closed, _, _, closedErr := h.taskPage(ctx, "closed", "")
+	closed, _, closedSeen, closedErr := h.taskPage(ctx, "closed", "")
 	if closedErr != nil {
 		partial = true // closed rows beyond the first page are fetched individually by id
 	} else {
+		revisionSeen = revisionSeen || closedSeen
 		rows = append(rows, closed...)
 	}
 
