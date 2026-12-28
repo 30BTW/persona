@@ -1,5 +1,12 @@
 # Lessons: hub / node and networking
 
+## Forwarded usage needs separate display and inventory identities (#45370)
+
+The generic reader can receive a second hub's public usage rows. Scoping each ID to the gateway protects the
+scheduler's inventory but loses the link to a subscription also read locally. Keep the original public ID for
+display reconciliation and test the actual JSON round trip. A reset time or a human-readable label can be shared
+by unrelated seats. Neither establishes identity.
+
 ## A marker that two kinds of install share cannot decide a changed default (2026-12-27, #39560)
 
 Recording and Health went from on to off by default, and an upgrade kept them on where the settings proved an older
