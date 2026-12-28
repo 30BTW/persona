@@ -21,7 +21,7 @@ import {
   canAutoSendOfflineItem,
   canManualSendOfflineItem
 } from '../core/OfflineOutboxQueue';
-import type { OfflineOutboxItem } from '../core/OfflineOutboxQueue';
+import type { OfflineOutboxChatState, OfflineOutboxItem } from '../core/OfflineOutboxQueue';
 import type { ClientModel } from './ClientModel';
 
 export interface ClientMessagingHost {
@@ -768,7 +768,13 @@ export class ClientMessagingController {
     }
 
     if (!owns()) return false;
-    const marked = await this.offlineOutbox.claimForDispatch(scope, target, item.id, mode);
+    let marked: OfflineOutboxItem | undefined;
+    try {
+      marked = await this.offlineOutbox.claimForDispatch(scope, target, item.id, mode);
+    } catch (_) {
+      if (current()) this.model.error = 'cache_unavailable';
+      return false;
+    }
     if (!marked) return false;
     // A failed UI read cannot strand a committed sending marker before transport.
     if (current()) {
@@ -836,15 +842,19 @@ export class ClientMessagingController {
       }
     }
 
-    const nextState = await this.offlineOutbox.settleDispatchResult(
-      scope,
-      target,
-      item.id,
-      ok ? 'sent' : (unknownOutcome ? 'failed_unknown' : 'failed_pre_dispatch'),
-      errorCode
-    );
-    if (current()) {
-      this.model.offlineQueueItems = this.ownedItems(nextState.items, scope, target);
+    try {
+      const nextState = await this.offlineOutbox.settleDispatchResult(
+        scope,
+        target,
+        item.id,
+        ok ? 'sent' : (unknownOutcome ? 'failed_unknown' : 'failed_pre_dispatch'),
+        errorCode
+      );
+      if (current()) {
+        this.model.offlineQueueItems = this.ownedItems(nextState.items, scope, target);
+      }
+    } catch (_) {
+      if (current()) this.model.error = 'cache_unavailable';
     }
     return ok;
   }
@@ -855,13 +865,24 @@ export class ClientMessagingController {
     const repo = this.repository;
     this.drainingRepository = repo;
     try {
-      const targets = await this.offlineOutbox.listScopeTargets(scope);
+      let targets: string[];
+      try {
+        targets = await this.offlineOutbox.listScopeTargets(scope);
+      } catch (_) {
+        return;
+      }
       for (let t = 0; t < targets.length; t++) {
         if (!this.model.owns(generation, scope) || this.repository !== repo || !this.model.connected) return;
         const target = targets[t];
         const row = this.resolveOfflineTargetRow(target);
         if (!row) continue;
-        const state = await this.offlineOutbox.loadChat(scope, target);
+        let state: OfflineOutboxChatState;
+        try {
+          state = await this.offlineOutbox.loadChat(scope, target);
+        } catch (_) {
+          if (!this.model.owns(generation, scope) || this.repository !== repo || !this.model.connected) return;
+          continue;
+        }
         if (!this.model.owns(generation, scope) || this.repository !== repo || !this.model.connected) return;
         if (target === this.model.target()) {
           this.model.offlineQueueItems = this.ownedItems(state.items, scope, target);
