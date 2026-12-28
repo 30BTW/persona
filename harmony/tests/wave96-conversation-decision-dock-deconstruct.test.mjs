@@ -94,8 +94,9 @@ test('the queue remains inside the measured composer, outside the transcript and
 // Exercise the full observed model with replaceable host inputs, not copied formulas.
 const Tokens = new Function('return (' + stripTypeScriptTypes(read('design/Tokens').replace('export class', 'class')) + ')')();
 const paste = read('models/ConversationWave38Support').match(/export (async function executeInlinePasteAction\([\s\S]*?^})/m)[1];
-const executeInlinePasteAction = new Function('Haptics', 'Tokens', 'mergeDroppedTextIntoDraft', 'toastCenter', 'tr',
-  'return ' + stripTypeScriptTypes(paste))({ tap() {} }, Tokens, mergeDroppedTextIntoDraft, { success() {} }, key => key);
+const releasePixelMapSafely = async (pixelMap) => { if (pixelMap && typeof pixelMap.release === 'function') { try { await Promise.resolve(pixelMap.release()); } catch (_) {} } };
+const executeInlinePasteAction = new Function('Haptics', 'Tokens', 'mergeDroppedTextIntoDraft', 'toastCenter', 'tr', 'releasePixelMapSafely',
+  'return ' + stripTypeScriptTypes(paste))({ tap() {} }, Tokens, mergeDroppedTextIntoDraft, { success() {} }, key => key, releasePixelMapSafely);
 const store = read('models/ChatAttachments');
 const attachmentDeps = { util: { generateRandomUUID: () => 'paste-id' }, fileUri: { getUriFromPath: path => path },
   image: { createImagePacker: () => ({ packToData: pixels => pixels.bytes, release() {} }) },

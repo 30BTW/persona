@@ -1026,7 +1026,7 @@ test('Wave 69 governance, strictly read-only swarm pulse, live wiring & line rat
 
   // Live producer/consumer wiring
   assert.match(controllersSrc, /normalizeExternalDropToComposer\(rawRecords, existingKeys\)/);
-  assert.match(controllersSrc, /applyComposerDropToDraft\(host\.model\.draft, norm, Tokens\.maxMessage, existingKeys\)/);
+  assert.match(controllersSrc, /applyComposerDropToDraft\(host\.model\.draft, norm, Tokens\.maxMessage, existingKeys, utf8Bytes\)/);
   assert.match(controllersSrc, /applied\.capacityRejectedCount > 0/);
   assert.match(controllersSrc, /tr\('composer_drop_limit_reached'\)/);
   assert.match(controllersSrc, /return crossPaneDropIdentityKey\(payload\);/);

@@ -57,7 +57,9 @@ test('both continuation paths and ordinary rows retain the live item through the
   assert.equal(list.match(/this\.workBody\(entry\)/g)?.length, 2);
   assert.match(host, /workBody: this\.messageRow\b/);
   assert.match(host, /@LocalBuilder messageRow\(entry: RepeatItem<ConversationLine>\) \{\s*ConversationMessageRow\(\{\s*messages: this\.messages, line: entry\.item/);
-  assert.match(host, /@Builder messageBody\(entry: RepeatItem<ConversationLine>\)[\s\S]*?this\.messageRow\(entry\)/);
+  assert.match(host, /@Builder messageBody\(entry: RepeatItem<ConversationLine> \| undefined, editor: SessionRevision, intent: string\)[\s\S]*?if \(entry\) \{\s*this\.messageRow\(entry\)/);
+  assert.equal(host.match(/this\.messageBody\(entry, this\.revisions, this\.messages\.editControlKey\(\)\)/g)?.length, 4);
+  assert.match(host, /if \(!this\.viewingHistory && this\.messages\.editRecoveryVisible\) \{\s*this\.messageBody\(undefined, this\.revisions, this\.messages\.editControlKey\(\)\)/);
   assert.match(host, /ConversationMessageBubble\(\{\s*messages: this\.messages, line: entry\.item/);
   assert.equal(row.match(/@Require @Param line: ConversationLine;/g)?.length, 3);
   assert.match(row, /if \(this\.line\.continuation\) this\.workBody\(\)/);

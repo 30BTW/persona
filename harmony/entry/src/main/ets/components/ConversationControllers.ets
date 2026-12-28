@@ -18,12 +18,14 @@ import type { SessionRevisionRestore } from '../core/SessionRevision';
 import { ConversationRevisionLease } from '../core/ConversationRevisionLease';
 import { classifyClaudeTakeoverError, claudeTakeoverReasonMessageKey } from '../core/ClaudeTakeover';
 import { canMoveQueueItem, canMutateQueueItem, mergeQueuedTakeBackDraft, queueKeepSwapped, queueKeepWithout } from '../core/ComposerQueue';
+import { utf8Bytes } from '../core/TranscriptCache';
 import type { ComposerQueueState } from '../core/ComposerQueue';
 import { btwQuestion } from '../core/SideChat';
 import type { SideQuestionQuote } from '../core/SideChat';
 import { SlashCommandChoice, SlashContext, typedLocalCommand } from '../core/SlashCommands';
 import { pickerAvailable } from '../core/AssistantModelSwitchLogic';
 import { sideQuestionTabsStore } from '../models/SideSessions';
+import type { ComposerDropSelection } from '../core/DragDropPayload';
 import {
   applyComposerDropToDraft,
   crossPaneDropIdentityKey,
@@ -449,16 +451,12 @@ export interface ConversationDropHost {
   model: ClientModel;
   attachments: ChatAttachments;
   canAcceptDrop: boolean;
-  getDroppedChipsTargetKey: () => string;
-  setDroppedChipsTargetKey: (v: string) => void;
-  getDroppedRefChips: () => CrossPaneDropPayload[];
-  setDroppedRefChips: (chips: CrossPaneDropPayload[]) => void;
-  droppedRefSnippets: Map<string, string>;
-  dropChipKey: (item: CrossPaneDropPayload) => string;
+  selection: ComposerDropSelection;
+  publish: (selection: ComposerDropSelection) => void;
 }
 
 export function runConversationComposerDrop(host: ConversationDropHost, event: DragEvent): void {
-  if (!host.canAcceptDrop) {
+  if (!host.canAcceptDrop || host.model.draftLoading) {
     event.setResult(DragResult.DRAG_FAILED);
     return;
   }
@@ -466,52 +464,52 @@ export function runConversationComposerDrop(host: ConversationDropHost, event: D
   try {
     rawRecords = extractUnifiedDropRecords(event.getData() as unifiedDataChannel.UnifiedData | undefined);
   } catch (_) {
-    rawRecords = [];
+    event.setResult(DragResult.DRAG_FAILED);
+    toastCenter.error(tr('composer_drop_rejected'));
+    return;
   }
-  const currentKey = host.model.selected?.key() || '';
-  const sameTarget = currentKey === host.getDroppedChipsTargetKey();
-  const existingKeys: Set<string> = new Set();
-  if (sameTarget) {
-    const currentChips = host.getDroppedRefChips();
-    for (let i = 0; i < currentChips.length; i++) {
-      existingKeys.add(host.dropChipKey(currentChips[i]));
-    }
-  }
+  const owner = JSON.stringify([host.model.target(), host.model.pairingRevision()]);
+  const selection = host.selection.current(owner, host.model.draft);
+  const existingKeys = new Set<string>(selection.chips.map((item: CrossPaneDropPayload): string => conversationDropChipKey(item)));
   const norm = normalizeExternalDropToComposer(rawRecords, existingKeys);
-  let nextChips: CrossPaneDropPayload[] = [];
-  if (norm.structured.length > 0) {
-    if (!sameTarget) {
-      host.setDroppedChipsTargetKey(currentKey);
-      host.setDroppedRefChips([]);
-      host.droppedRefSnippets.clear();
-    }
-    nextChips = host.getDroppedRefChips().slice();
-  }
-  const applied = applyComposerDropToDraft(host.model.draft, norm, Tokens.maxMessage, existingKeys);
-  let handled = 0;
-  let firstStructured: CrossPaneDropPayload | undefined = undefined;
-  if (applied.acceptedStructured.length > 0) {
-    for (let i = 0; i < applied.acceptedStructured.length; i++) {
-      const item = applied.acceptedStructured[i];
-      const snippet = applied.acceptedSnippets[i];
-      const chipKey = host.dropChipKey(item);
-      host.droppedRefSnippets.set(chipKey, snippet);
-      existingKeys.add(chipKey);
-      nextChips.push(item);
-      if (!firstStructured) firstStructured = item;
-      handled++;
-    }
-    host.setDroppedRefChips(nextChips);
-  }
-  if (applied.acceptedPlainCount > 0) {
-    handled += applied.acceptedPlainCount;
-  }
-  if (handled > 0 && applied.nextDraft !== host.model.draft) {
+  const applied = applyComposerDropToDraft(host.model.draft, norm, Tokens.maxMessage, existingKeys, utf8Bytes);
+  const firstStructured = applied.acceptedStructured[0];
+  const handled = applied.acceptedStructured.length + applied.acceptedPlainCount;
+  if (handled > 0) {
     host.model.updateDraft(applied.nextDraft);
+    if (host.model.draft !== applied.nextDraft) {
+      event.setResult(DragResult.DRAG_FAILED);
+      toastCenter.error(tr('composer_drop_rejected'));
+      return;
+    }
+    host.publish(selection.append(applied));
   }
+  let attachmentRejected = false;
   if (norm.attachments.length > 0 && !host.model.demo) {
-    host.attachments.addDroppedUris(norm.attachments).catch(() => {});
-    handled++;
+    const filesOnly = handled === 0;
+    if (host.attachments.busy || host.attachments.queueRecoveryPending) {
+      attachmentRejected = true;
+      Haptics.semantic('action_blocked');
+      toastCenter.error(tr('composer_drop_rejected'));
+      if (filesOnly) { event.setResult(DragResult.DRAG_FAILED); return; }
+    } else {
+      const generation = host.model.connectionGeneration(), scope = host.model.scope();
+      const current = (): boolean => host.model.owns(generation, scope) &&
+        JSON.stringify([host.model.target(), host.model.pairingRevision()]) === owner;
+      // The drag reports admission synchronously. The success toast requires
+      // the attachment store's acknowledgement on the same editor.
+      const complete = (count: number): void => {
+        if (!current()) return;
+        if (count !== norm.attachments.length) toastCenter.error(tr('composer_drop_rejected'));
+        else if (filesOnly) { Haptics.semantic('drop_accept'); toastCenter.success(tr('composer_drop_added')); }
+      };
+      void host.attachments.addDroppedUris(norm.attachments, current).then(complete, (): void => complete(0));
+      if (filesOnly) {
+        if (applied.capacityRejectedCount > 0) toastCenter.info(tr('composer_drop_limit_reached'));
+        event.setResult(DragResult.DRAG_SUCCESSFUL);
+        return;
+      }
+    }
   }
   const totalRejected = norm.rejectedCount;
   if (handled === 0) {
@@ -531,6 +529,10 @@ export function runConversationComposerDrop(host: ConversationDropHost, event: D
       Haptics.semantic('action_blocked');
       toastCenter.error(tr('composer_drop_rejected'));
     }
+    return;
+  }
+  if (attachmentRejected) {
+    event.setResult(DragResult.DRAG_FAILED);
     return;
   }
   if (applied.capacityRejectedCount > 0) {
@@ -725,14 +727,9 @@ export function presentConversationPhotoDialog(
   });
 }
 
-export function stripConversationDroppedSnippet(draft: string, snippet: string): string {
-  if (!snippet || !draft.includes(snippet)) return draft;
-  const idx = draft.indexOf(snippet);
-  const before = draft.slice(0, idx);
-  const after = draft.slice(idx + snippet.length);
-  return (before.replace(/[ \t]+$/, '') +
-    (before.trim() && after.trim() && !before.endsWith('\n') && !after.startsWith('\n') ? '\n' : '') +
-    after.replace(/^[ \t]+/, '')).replace(/\n{3,}/g, '\n\n').trim();
+export function stripConversationDroppedSnippet(draft: string, snippet: string, offset: number): string {
+  if (!snippet || offset < 0 || draft.slice(offset, offset + snippet.length) !== snippet) return draft;
+  return draft.slice(0, offset) + draft.slice(offset + snippet.length);
 }
 
 export function conversationDropChipKey(payload: CrossPaneDropPayload): string {

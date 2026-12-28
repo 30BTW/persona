@@ -175,6 +175,7 @@ export class ConversationMessages {
   @Trace branchSwitchers: Record<string, BranchSwitcherState> = {};
   @Trace tailDisclosure: TailDisclosureState | null = null;
   @Trace lines: ConversationLine[] = [];
+  @Trace editRecoveryVisible: boolean = false;
   @Trace imageGallery: MessageImageGalleryEntry[] = [];
   readonly imageIndices: Map<string, number> = new Map();
   @Trace expanded: string[] = [];
@@ -283,6 +284,8 @@ export class ConversationMessages {
     this.tailDisclosure = view.tail_disclosure;
 
     if (!this.viewingHistory && this.active && this.model.transcriptHistoryReady && this.model.hasMoreMessages) this.model.prefetchOlder();
+    let pendingReplacement = '';
+    let boundEdit = false;
     let displayMessages: ChatMessage[];
     let displayFeed: Record<string, Object>[];
     let stretchSources: Map<string, TranscriptItem> | undefined;
@@ -300,8 +303,11 @@ export class ConversationMessages {
       this.lastBranchMessages = []; this.lastBranchFeed = []; this.lastBranchBanner = null; this.lastBranchSwitchers = {};
       displayMessages = this.model.messages;
       displayFeed = currentFeed;
-      if ((this.revisions.editState === 'rewinding' || this.revisions.editState === 'sending' || this.revisions.editState === 'send_failed') &&
-        this.revisions.editItemId) {
+      const editing = this.revisions.editState === 'rewinding' || this.revisions.editState === 'sending' ||
+        this.revisions.editState === 'send_failed';
+      boundEdit = editing && !!this.revisions.editItemId &&
+        this.revisions.ownsReplacement(this.model.target(), this.model.transcriptHistory());
+      if (boundEdit) {
         const editIdx = displayMessages.findIndex((msg: ChatMessage): boolean => msg.itemId === this.revisions.editItemId);
         const editedText = this.revisions.editOptimisticText || this.revisions.editText;
         if (editIdx >= 0) {
@@ -313,6 +319,7 @@ export class ConversationMessages {
           const pending = new ChatMessage('edit-pending:' + this.revisions.editItemId, 'user', editedText);
           pending.itemId = this.revisions.editItemId;
           pending.ownerTarget = this.model.target();
+          pendingReplacement = pending.id;
           displayMessages = displayMessages.concat([pending]);
         }
       }
@@ -359,6 +366,8 @@ export class ConversationMessages {
     const frame: TimelineFrame = {
       timeline: live ? this.feed.timeline : undefined,
       history: live ? this.model.transcriptHistory() : '',
+      ownerTarget: live ? this.model.target() : '',
+      pendingReplacement: pendingReplacement,
       authoritative: live && anchored,
       ready: !live || (anchored && !this.model.turnWorking()),
       error: live && !!this.model.itemsPageError && !retry,
@@ -429,6 +438,15 @@ export class ConversationMessages {
       line.cardReplyReceiptKey = receipt ? receipt.viewId + ':' + receipt.targetLineId : '';
       line.summaryViewKey = !view.viewing_history && line.card ? lineSummaryViewKey(line.card, this.feed.views, this.feed.conversationId, this.feed.viewBlocks) : '';
     }
+    // A node receipt, restored draft, and projected history may arrive in any order.
+    // Keep active edit/recovery controls reachable even when the original prompt is absent.
+    const editState = this.revisions.editState;
+    const hasEditRow = !!this.revisions.editItemId && display.some((line: ConversationLine): boolean =>
+      line.message?.role === 'user' && line.message?.itemId === this.revisions.editItemId);
+    const activeEdit = editState === 'send_failed' || editState === 'editing' ||
+      editState === 'rewinding' || editState === 'sending';
+    this.editRecoveryVisible = !this.viewingHistory && activeEdit && this.revisions.isCurrent() &&
+      (editState === 'editing' ? !hasEditRow : (!boundEdit || !hasEditRow));
     this.reading.markLatest(display);
     this.prefetchReplyCatalogPrices(displayMessages);
     const place = this.reading.readingPlace(), placed = place ? this.lineIndexCache.get(this.lines, this.linesPosVersion, 'reading', place.id) : -1;
@@ -1020,8 +1038,54 @@ export class ConversationMessages {
       owner.loadChat(owner.selected).catch((): void => {});
     }
   }
+  displaysEditUpdating(line?: ConversationLine): boolean {
+    const busy = this.revisions.editState === 'rewinding' || this.revisions.editState === 'sending';
+    if (!busy) return false;
+    if (!line) return this.editRecoveryVisible;
+    const message = line.message;
+    return !this.editRecoveryVisible && message?.role === 'user' && !!message.itemId &&
+      message.itemId === this.revisions.editItemId;
+  }
+  displaysEditControls(line?: ConversationLine): boolean {
+    const recoverable = this.revisions.editState === 'send_failed' ||
+      (this.revisions.editState === 'editing' && this.editRecoveryVisible);
+    if (!recoverable) return false;
+    if (!line) return this.editRecoveryVisible;
+    const message = line.message;
+    return !this.editRecoveryVisible && message?.role === 'user' && !!message.itemId &&
+      message.itemId === this.revisions.editItemId;
+  }
+  editDeliveryError(): string {
+    if (this.revisions.editState === 'editing') {
+      return this.revisions.editError || 'session_revision_target_changed';
+    }
+    return this.editRecoveryVisible && !this.revisions.editCheckNeeded ? 'session_revision_target_changed' :
+      this.revisions.editError || 'failed';
+  }
+  editControlKey(): string {
+    if (this.revisions.editState !== 'send_failed' &&
+      !(this.revisions.editState === 'editing' && this.editRecoveryVisible)) return '';
+    return this.revisions.deliveryKey() + (this.editRecoveryVisible ? '/recovery' : '/row');
+  }
+  acceptsEditControl(editor: SessionRevision, intent: string): boolean {
+    const active = editor.editState === 'send_failed' || (editor.editState === 'editing' && this.editRecoveryVisible);
+    return this.mounted && this.active && !this.viewingHistory && this.revisions === editor && editor.isCurrent() &&
+      active && this.editControlKey() === intent;
+  }
   async retryInPlaceEditSend(): Promise<void> {
     const owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), target = owner.target();
+    if (this.editRecoveryVisible && (this.revisions.editState === 'editing' || !this.revisions.editCheckNeeded)) {
+      if (this.active && this.revisions.isCurrent()) {
+        await owner.loadChat(owner.selected).catch((error: Error): void => {
+          if (this.model === owner && owner.owns(generation, scope) && owner.target() === target) owner.reportError(error);
+        });
+        if (this.active && this.model === owner && owner.owns(generation, scope) && owner.target() === target &&
+          this.revisions.isCurrent() && this.revisions.editState === 'editing' && this.revisions.editSourceState === 'failed') {
+          this.revisions.retry();
+        }
+      }
+      return;
+    }
     const ok = await this.revisions.retryEditSend();
     if (ok && this.active && this.model === owner && owner.owns(generation, scope) && owner.target() === target) {
       Haptics.success();
@@ -1401,7 +1465,11 @@ export class ConversationMessages {
     if (!working) return false;
     for (let i = this.lines.length - 1; i >= 0; i--) {
       const candidate = this.lines[i].message;
-      if (candidate && candidate.role === 'assistant') return candidate.id === message.id;
+      if (!candidate) continue;
+      // Working is conversation-wide. A later turn owns it even before its
+      // first assistant delta, so never repair an earlier reply as a live tail.
+      if (candidate.role === 'user' || candidate.event?.supervision_user === true) return false;
+      if (candidate.role === 'assistant') return candidate.id === message.id;
     }
     return false;
   }

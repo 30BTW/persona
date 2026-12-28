@@ -443,6 +443,7 @@ export struct MarkdownText {
   @Local blocks: BoundRow<MarkdownBlock>[] = [];
   private prevText: string = '';
   private prevExtractSlots: boolean = false;
+  private parsedWithTailRepair: boolean = false;
   private attachedTranslation: ReplyTranslationEntry | undefined = undefined;
   private detachTranslation: (() => void) | undefined = undefined;
   private codeMetricsCache: BoundedLruMap<string, CodeBlockMetrics> = new BoundedLruMap<string, CodeBlockMetrics>(CODE_BLOCK_CACHE_LIMIT);
@@ -495,6 +496,7 @@ export struct MarkdownText {
     this.releaseInlineMath();
     this.prevText = '';
     this.prevExtractSlots = false;
+    this.parsedWithTailRepair = false;
     this.wrappedCodeKeys = [];
     this.copiedCodeKey = '';
     this.pressedCodeKey = '';
@@ -509,6 +511,7 @@ export struct MarkdownText {
     this.releaseInlineMath();
     this.prevText = '';
     this.prevExtractSlots = false;
+    this.parsedWithTailRepair = false;
     this.wrappedCodeKeys = [];
     this.copiedCodeKey = '';
     this.pressedCodeKey = '';
@@ -529,6 +532,13 @@ export struct MarkdownText {
     }
   }
   @Monitor('streaming', 'workspaceRoot') fileLinkScopeChanged(): void {
+    // A simultaneous text/slot change owns the parse in textChanged, in either
+    // monitor order. A phase change alone can reveal an entirely withheld reply.
+    if (this.disposed || this.prevText !== this.text || this.prevExtractSlots !== this.extractTranslationSlots) return;
+    if (this.parsedWithTailRepair !== (this.streaming && !this.extractTranslationSlots)) {
+      this.parseBlocks();
+      return;
+    }
     if (this.blocks.length > 0) {
       this.refreshShortFileLabels(this.blocks.map((b: BoundRow<MarkdownBlock>) => b.value));
     }
@@ -642,6 +652,7 @@ export struct MarkdownText {
     const entries = this.streaming && !extractSlots ? this.cache.update(source, true) : undefined;
     const parsed = entries ? entries.map((entry: KeyedMarkdownBlock) => entry.block) :
       this.documents ? this.documents.parse(source, extractSlots) : parseMarkdown(source, extractSlots);
+    this.parsedWithTailRepair = entries !== undefined;
     this.refreshShortFileLabels(parsed);
     const keys = new Map<MarkdownBlock, string>();
     parsed.forEach((block: MarkdownBlock, index: number) => {

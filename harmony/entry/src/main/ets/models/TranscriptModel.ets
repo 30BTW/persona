@@ -8,7 +8,7 @@ import type { Request } from '../core/rustcore/WireTypes';
 import { ConversationPlanReplay, samePlanSummary } from '../core/ConversationPlan';
 import type { ConversationPlan } from '../core/ConversationPlan';
 import type { TailBranchSummary } from '../core/RewindEdit';
-import { parseTailBranches } from '../core/RewindEdit';
+import { currentEditBranches, parseTailBranches } from '../core/RewindEdit';
 import { HubRepository, segment } from './HubRepository';
 import { ResourceRow, Wire } from './Wire';
 import { LocalStore } from '../platform/LocalStore';
@@ -1513,6 +1513,9 @@ export class TranscriptModel {
       this.publishedVersion = ver;
     }
     if ((this.liveText || this.pacer.pendingText(this.deltaPacerKey()) !== undefined) && this.previewLanded()) this.clearPreview();
+    // Use the merged transcript. A delta omits the anchor and may replay
+    // old rows, so the delta by itself cannot validate or retire an edit.
+    this.latestTailBranches = currentEditBranches(this.publishedItems, this.latestTailBranches);
     this.publish(this.publishedItems, this.currentHasMore() === true, this.historyReady);
     if (!this.liveSubscription) return; // The visible chat owns its cache and WebSocket subscription.
     if (this.deferringCatchupPersist || this.pendingAuthoritativeReplace || ((!this._anchored || this._partial) && !allowUnanchoredPersist)) return; // Never persist unanchored, fallback, mismatched-mode, or mid-catch-up views.

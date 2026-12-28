@@ -35,7 +35,11 @@ registerHooks({
       }`, shortCircuit: true
     };
     if (url === 'persona-rewind-edit:arkts') return {
-      format: 'module', source: `let seq = 0; export const util = { generateRandomUUID() { seq++; return 'uuid-' + seq; } };`, shortCircuit: true
+      format: 'module', source: `let seq = 0; export const util = {
+        generateRandomUUID() { seq++; return 'uuid-' + seq; },
+        Base64Helper: class { decodeSync(raw) { return Buffer.from(raw, 'base64'); } },
+        TextDecoder: { create: () => ({ decodeToString: data => data.toString('utf8') }) }
+      };`, shortCircuit: true
     };
     if (url.endsWith('.ets')) {
       const source = readFileSync(new URL(url), 'utf8').replace(/@ObservedV2\s*/g, '').replace(/@Trace\s+/g, '');
@@ -73,7 +77,10 @@ const branchViewFixture = JSON.parse(
   readFileSync(new URL('../../spec/fixtures/rewind-edit/branch_view.json', import.meta.url), 'utf8')
 );
 
+const afterLocalIO = () => new Promise((resolve) => setImmediate(resolve));
+
 function createHarness(options = {}) {
+  const views = options.views ?? new Map();
   const calls = [];
   const settleDelays = [];
   const sessionRow = options.sessionRow || ResourceRow.from({
@@ -128,6 +135,8 @@ function createHarness(options = {}) {
     profile: { manager: selected.manager || 'personal' },
     connected: options.connected !== undefined ? options.connected : true,
     demo: options.demo === true,
+    features: options.features || [],
+    canSend: () => options.canSend?.() ?? true,
     draft: options.draft || '',
     draftRevision: options.draftRevision || 'draft-v1',
     decision: options.decision,
@@ -138,6 +147,20 @@ function createHarness(options = {}) {
     owns: (generation, scope) => generation === 7 && scope === 'hub:personal',
     repo: () => repository,
     operationBlocked: () => false,
+    captureView(key) {
+      return {
+        storageKey: key, epoch: 1, valid: () => true,
+        read: async () => views.get(key) || '',
+        compareAndWrite: async (expected, raw) => {
+          await options.beforeSave?.(raw);
+          if ((views.get(key) || '') !== expected) throw new Error('request_updated');
+          views.set(key, raw);
+        },
+        clearIfUnchanged: async (raw) => {
+          if (views.get(key) === raw) views.delete(key);
+        }
+      };
+    },
     hasLocalSendInFlight: () => options.localSending === true,
     revisionSessionRow: () => sessionRow,
     revisionConversationRow: () => conversationRow
@@ -377,6 +400,7 @@ test('in-place edit keeps bottom draft untouched, cancels with zero requests, an
     items
   });
 
+  await afterLocalIO();
   // Open editor and cancel -> 0 network requests, bottom draft untouched.
   assert.equal(revision.beginEdit('codex-u1#0', 'Original request'), true);
   assert.equal(model.draft, 'keep bottom composer draft');
@@ -435,6 +459,7 @@ test('terminal Claude in-place edit waits 1500ms settle delay and sends clear_dr
     items: [{ id: '11111111-1111-4111-8111-111111111111#0', seq: 1, role: 'user', kind: 'text', text: 'Old command' }]
   });
 
+  await afterLocalIO();
   assert.equal(revision.beginEdit('11111111-1111-4111-8111-111111111111#0'), true);
   revision.updateEditText('New command');
   assert.equal(await revision.submitEdit(), true);
@@ -460,6 +485,7 @@ test('rewind failure preserves edited draft in inline editor and never sends a r
         return undefined;
       }
     });
+    await afterLocalIO();
     assert.equal(revision.beginEdit('12#0'), true);
     revision.updateEditText('Carefully edited draft text');
     assert.equal(await revision.submitEdit(), false);
@@ -486,6 +512,7 @@ test('send failure after rewind latches editRewound and retryEditSend never retr
     }
   });
 
+  await afterLocalIO();
   assert.equal(revision.beginEdit('turn-7#0'), true);
   revision.updateEditText('Updated text');
   assert.equal(await revision.submitEdit(), false);
@@ -496,7 +523,8 @@ test('send failure after rewind latches editRewound and retryEditSend never retr
   const firstClientMsgId = calls[1].body.client_msg_id;
   const firstEditGroupId = calls[1].body.edit_group_id;
 
-  // Retry sends ONLY /messages with the exact same client_msg_id and edit_group_id.
+  // Server delivers the rewound transcript; retry sends ONLY /messages with the exact same client_msg_id and edit_group_id.
+  revision.updateItems([], 'hist-after-rewind');
   assert.equal(await revision.retryEditSend(), true);
   assert.equal(revision.editState, 'idle');
   assert.equal(calls.length, 3);
@@ -516,6 +544,7 @@ test('transcript change during inline edit blocks submit until acknowledged and 
     ]
   });
 
+  await afterLocalIO();
   assert.equal(revision.beginEdit('u1#0'), true);
   revision.updateEditText('Edited while another device writes');
   revision.updateItems([
@@ -655,4 +684,415 @@ test('HarmonyOS UI wiring and trilingual resources cover Track A in-place edit a
       assert.ok(typeof value === 'string' && value.trim().length > 0, `Missing or empty key ${key} in ${locale}`);
     }
   }
+});
+
+test('B06: a committed rewind survives a disconnected terminal settle delay and restarts only its replacement', async () => {
+  const views = new Map();
+  const options = { views, session: { assistant: false, source_kind: '' }, draft: 'separate composer' };
+  const first = createHarness(options);
+  await afterLocalIO();
+  const edit = first.revision;
+  assert.equal(edit.beginEdit('u1#0'), true);
+  edit.updateEditText('new command');
+  edit.setSettleDelayForTests(async () => {
+    first.model.connected = false;
+    edit.hide();
+  });
+  assert.equal(await edit.submitEdit(), false);
+  assert.equal(first.calls.length, 1);
+  assert.ok(first.calls[0].path.endsWith('/rewind'));
+  const other = createHarness({ ...options, session: { ...options.session, machine_id: 'other' } });
+  const resumed = createHarness({ ...options, history: 'hist-after-rewind', items: [] });
+  await afterLocalIO();
+  assert.equal(other.revision.editState, 'idle');
+  assert.equal(resumed.revision.editState, 'send_failed');
+  assert.equal(resumed.revision.editText, 'new command');
+  assert.equal(resumed.calls.length, 0);
+  assert.equal(await resumed.revision.retryEditSend(), true);
+  assert.equal(resumed.calls.length, 1);
+  assert.ok(resumed.calls[0].path.endsWith('/messages'));
+  assert.equal(resumed.calls[0].body.clear_draft, 'Original prompt');
+  assert.equal(resumed.calls[0].body.edit_group_id, 'bg_new_1');
+  assert.equal(resumed.calls[0].body.text, 'new command');
+  assert.equal(resumed.model.draft, 'separate composer');
+  const reopened = createHarness(options);
+  await afterLocalIO();
+  assert.equal(reopened.revision.editState, 'idle');
+});
+
+test('B06: an uncommitted local edit intent blocks destructive rewind and stays editable', async () => {
+  const { revision, calls } = createHarness({ beforeSave() { throw new Error('disk busy'); } });
+  await afterLocalIO();
+  assert.equal(revision.beginEdit('u1#0'), true);
+  revision.updateEditText('must survive');
+  assert.equal(await revision.submitEdit(), false);
+  assert.equal(calls.length, 0);
+  assert.equal(revision.editText, 'must survive');
+  assert.equal(revision.editState, 'editing');
+  assert.ok(revision.editError);
+});
+
+test('B06: replacement retry after remount uses the same operation, quote, image and branch', async () => {
+  const views = new Map();
+  const prefix = '<persona-context kind="quote">source</persona-context>\n\n';
+  const first = createHarness({
+    views,
+    items: [
+      { id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: prefix + 'old' },
+      { id: 'u1#1', seq: 1, role: 'user', kind: 'image' }
+    ],
+    handle({ path }) {
+      if (path.endsWith('/messages')) throw new HttpFailure(503, 'offline');
+    }
+  });
+  await afterLocalIO();
+  assert.equal(first.revision.beginEdit('u1#0', 'old'), true);
+  first.revision.updateEditText('retained');
+  assert.equal(await first.revision.submitEdit(), false);
+  const original = first.calls[1];
+  first.revision.hide();
+  const otherHistory = createHarness({ views, history: 'another-history' });
+  await afterLocalIO();
+  assert.equal(await otherHistory.revision.retryEditSend(), false);
+  assert.equal(otherHistory.calls.length, 0);
+  otherHistory.revision.hide();
+  const second = createHarness({ views, history: 'hist-after-rewind', items: [] });
+  await afterLocalIO();
+  assert.equal(await second.revision.retryEditSend(), true);
+  assert.deepEqual(second.calls, [original]);
+  assert.equal(second.calls[0].body.reuse_images_from_item_id, 'u1#0');
+  assert.equal(second.calls[0].body.text, prefix + 'retained');
+});
+
+test('B06: late rewind success is recorded for the captured target after navigation, without dispatch', async () => {
+  const views = new Map();
+  const late = Promise.withResolvers();
+  const first = createHarness({ views, handle: () => late.promise });
+  await afterLocalIO();
+  first.revision.beginEdit('u1#0');
+  first.revision.updateEditText('return after ack');
+  const sending = first.revision.submitEdit();
+  await afterLocalIO();
+  assert.equal(first.calls.length, 1);
+  first.revision.hide();
+  late.resolve({ history: 'h2', branch_group_id: 'new-branch' });
+  assert.equal(await sending, false);
+  assert.equal(first.calls.length, 1);
+  const second = createHarness({ views, history: 'h2', items: [] });
+  await afterLocalIO();
+  assert.equal(second.revision.editText, 'return after ack');
+  assert.equal(await second.revision.retryEditSend(), true);
+  assert.equal(second.calls.length, 1);
+  assert.equal(second.calls[0].body.edit_group_id, 'new-branch');
+});
+
+test('B06: unknown receipts never cause a second POST, even after remount', async () => {
+  for (const step of ['/rewind', '/messages']) {
+    const views = new Map();
+    const first = createHarness({
+      views, handle({path}) { if (path.endsWith(step)) throw new HttpFailure(202, 'result_unknown', true); }
+    });
+    await afterLocalIO();
+    first.revision.beginEdit('u1#0');
+    first.revision.updateEditText('not safe to resend');
+    assert.equal(await first.revision.submitEdit(), false);
+    await first.revision.retryEditSend();
+    await first.revision.submitEdit();
+    assert.equal(first.calls.filter(c => c.path.endsWith(step)).length, 1);
+    first.revision.hide();
+    const second = createHarness({ views, history: step === '/rewind' ? 'hist-1' : 'hist-after-rewind' });
+    await afterLocalIO();
+    assert.equal(second.revision.editText, 'not safe to resend');
+    await second.revision.retryEditSend();
+    await second.revision.submitEdit();
+    assert.deepEqual(second.calls.filter(c => c.method === 'POST'), []);
+  }
+});
+
+test('B07: a slow full-item read must never allow submitting edited clipped text', async () => {
+  const full = 'Line1 ' + 'x'.repeat(25000) + '\nSUFFIX';
+  const clipped = full.slice(0, 24576) + '\n… (truncated)';
+  const pending = Promise.withResolvers();
+  const { revision, calls } = createHarness({
+    items: [{id:'u1#0',seq:1,role:'user',kind:'text',text:clipped,full_size:full.length}],
+    handle({path}) { if (path.endsWith('/full')) return pending.promise; }
+  });
+  await afterLocalIO();
+  assert.equal(revision.beginEdit('u1#0', clipped), true);
+  revision.updateEditText(clipped.replace('Line1', 'Line2'));
+  assert.equal(revision.canSubmitEdit(), false);
+  assert.equal(await revision.submitEdit(), false);
+  assert.deepEqual(calls.map(c => c.method), ['GET']);
+  pending.resolve({id:'u1#0',text:full});
+  await afterLocalIO();
+  assert.ok(revision.editText === full);
+  revision.updateEditText(revision.editText.replace('Line1', 'Line2'));
+  assert.equal(await revision.submitEdit(), true);
+  assert.ok(calls.at(-1).body.text === full.replace('Line1', 'Line2'));
+});
+
+test('B07: hydrating a clipped quote re-splits the complete prefix exactly once', async () => {
+  const envelope = text => '<persona-context kind="quote">' + text + '</persona-context>\n\n';
+  const suffix = 'Line1 request';
+  const full = envelope('x'.repeat(25000)) + suffix;
+  const clipped = envelope('partial') + suffix;
+  const { revision, calls } = createHarness({
+    items: [{id:'u1#0',seq:1,role:'user',kind:'text',text:clipped,full_size:full.length}],
+    handle({path}) { if (path.endsWith('/full')) return { id:'u1#0', text:full }; }
+  });
+  await afterLocalIO();
+  assert.equal(revision.beginEdit('u1#0', suffix), true);
+  await afterLocalIO();
+  assert.equal(revision.editText.length, suffix.length);
+  revision.updateEditText('new');
+  assert.equal(await revision.submitEdit(), true);
+  assert.ok(calls.at(-1).body.text === envelope('x'.repeat(25000)) + 'new');
+});
+
+test('B07: failed or unrelated hydration keeps the preview read-only and sends nothing', async () => {
+  for (const result of [undefined, {id:'wrong#0', text:'wrong turn'}, {id:'u1#0', text:'cut', full_size:45}]) {
+    const { revision, calls } = createHarness({
+      items: [{id:'u1#0',seq:1,role:'user',kind:'text',text:'cut',full_size:45}],
+      handle({path}) {
+        if (path.endsWith('/full')) {
+          if (!result) throw new HttpFailure(503, 'offline');
+          return result;
+        }
+      }
+    });
+    await afterLocalIO();
+    revision.beginEdit('u1#0');
+    await afterLocalIO();
+    revision.updateEditText('user edit');
+    assert.equal(revision.canSubmitEdit(), false);
+    assert.equal(await revision.submitEdit(), false);
+    assert.ok(revision.editError);
+    assert.deepEqual(calls.map(c => c.method), ['GET']);
+  }
+});
+
+test('B06: concurrent windows cannot both rewind the same local edit slot', async () => {
+  const views = new Map();
+  const first = createHarness({ views });
+  const second = createHarness({ views });
+  await afterLocalIO();
+  first.revision.beginEdit('u1#0');
+  first.revision.updateEditText('window A');
+  second.revision.beginEdit('u1#0');
+  second.revision.updateEditText('window B');
+  const outcomes = await Promise.all([first.revision.submitEdit(), second.revision.submitEdit()]);
+  assert.equal(outcomes.filter(Boolean).length, 1);
+  const requests = first.calls.concat(second.calls);
+  assert.equal(requests.filter(c => c.path.endsWith('/rewind')).length, 1);
+  assert.equal(requests.filter(c => c.path.endsWith('/messages')).length, 1);
+  const loser = outcomes[0] ? second : first;
+  assert.ok(loser.revision.editText.startsWith('window '));
+});
+
+test('B06: a changed transcript between rewind and its reply cannot redirect the replacement', async () => {
+  const late = Promise.withResolvers();
+  const { revision, calls } = createHarness({ handle: ({path}) => path.endsWith('/rewind') ? late.promise : undefined });
+  await afterLocalIO();
+  revision.beginEdit('u1#0');
+  revision.updateEditText('do not redirect');
+  const submitted = revision.submitEdit();
+  await afterLocalIO();
+  revision.updateItems([], 'newer-history');
+  late.resolve({history:'rewound-history',branch_group_id:'original-group'});
+  assert.equal(await submitted, false);
+  assert.equal(revision.history(), 'newer-history');
+  assert.equal(revision.editText, 'do not redirect');
+  assert.equal(await revision.retryEditSend(), false);
+  assert.equal(calls.length, 1);
+});
+
+test('B06: checking a pending rewind restores its acknowledged branch before a separate explicit retry', async () => {
+  let receipt;
+  const views = new Map();
+  const { revision, calls } = createHarness({
+    views, features: ['client_ops'],
+    handle(call) {
+      if (call.path.endsWith('/rewind')) throw new HttpFailure(202, 'pending', true, true);
+      if (call.path.includes('/ops/')) return receipt;
+    }
+  });
+  await afterLocalIO();
+  revision.beginEdit('u1#0');
+  revision.updateEditText('survive lost rewind result');
+  assert.equal(await revision.submitEdit(), false);
+  const rewind = calls[0];
+  const body = Buffer.from(JSON.stringify({
+    restore:'conversation',branch_group_id:'recovered',history:'h2'
+  })).toString('base64');
+  receipt = {id:rewind.op, kind:'rewind', state:'done', target:{path:rewind.path}, result:{status:200,body}};
+  revision.updateItems([], 'h2');
+  assert.equal(await revision.retryEditSend(), false);
+  assert.equal(calls[1]?.path, '/api/v1/ops/' + rewind.op);
+  assert.equal(calls.length, 2);
+  assert.equal(await revision.retryEditSend(), true);
+  assert.equal(calls.length, 3);
+  assert.ok(calls[2].path.endsWith('/messages'));
+  assert.equal(calls[2].body.edit_group_id, 'recovered');
+});
+
+test('B06: check a lost message receipt by immutable target, never post it twice', async () => {
+  const views = new Map();
+  let receipt;
+  const { revision, calls } = createHarness({
+    views, features: ['client_ops'],
+    handle(call) {
+      if (call.path.endsWith('/messages')) throw new HttpFailure(202, 'result_unknown', true);
+      if (call.path.includes('/ops/')) return receipt;
+    }
+  });
+  await afterLocalIO();
+  revision.beginEdit('u1#0');
+  revision.updateEditText('awaiting ack');
+  assert.equal(await revision.submitEdit(), false);
+  const send = calls[1];
+  receipt = {id:send.op, kind:'message', state:'done', target:{path:'/different'}};
+  assert.equal(await revision.retryEditSend(), false);
+  assert.equal(revision.editText, 'awaiting ack');
+  receipt.target.path = send.path;
+  assert.equal(await revision.retryEditSend(), true);
+  assert.equal(revision.editState, 'idle');
+  assert.equal(calls.filter(c => c.path.endsWith('/messages')).length, 1);
+  assert.equal(views.size, 0);
+});
+
+test('B06: an indeterminate transport error is not proof that rewind failed', async () => {
+  const { revision, calls } = createHarness({ handle() { throw new Error('transport ended'); } });
+  await afterLocalIO();
+  revision.beginEdit('u1#0');
+  revision.updateEditText('pending rewind');
+  assert.equal(await revision.submitEdit(), false);
+  await revision.submitEdit();
+  await revision.retryEditSend();
+  assert.equal(calls.length, 1);
+  assert.equal(revision.editText, 'pending rewind');
+});
+
+test('B07: a shorter-than-advertised full response does not authorize replacement', async () => {
+  const { revision, calls } = createHarness({
+    items: [{id:'u1#0',seq:1,role:'user',kind:'text',text:'cut',full_size:101}],
+    handle() { return {id:'u1#0',text:'no suffix'}; }
+  });
+  await afterLocalIO();
+  revision.beginEdit('u1#0');
+  await afterLocalIO();
+  revision.updateEditText('updated');
+  assert.equal(await revision.submitEdit(), false);
+  assert.equal(calls.length, 1);
+  assert.ok(revision.editError);
+});
+
+test('B07: replacing a large Unicode message must fit the send budget before rewind', async () => {
+  const { revision, calls } = createHarness();
+  await afterLocalIO();
+  revision.beginEdit('u1#0');
+  revision.updateEditText('🌿'.repeat(25100));
+  assert.equal(revision.canSubmitEdit(), false);
+  assert.equal(await revision.submitEdit(), false);
+  assert.equal(calls.length, 0);
+  assert.equal(revision.editError, 'chat_attachment_text_too_large');
+});
+
+test('B06: a negative rewind receipt returns to review and cannot directly send a replacement', async () => {
+  let receipt;
+  const { revision, calls } = createHarness({
+    features: ['client_ops'],
+    handle(call) {
+      if (call.path.endsWith('/rewind')) throw new HttpFailure(202, 'pending', true, true);
+      if (call.path.includes('/ops/')) return receipt;
+    }
+  });
+  await afterLocalIO();
+  revision.beginEdit('u1#0');
+  revision.updateEditText('keep under review');
+  assert.equal(await revision.submitEdit(), false);
+  receipt = {id:calls[0].op, kind:'rewind', state:'failed', target:{path:calls[0].path}};
+  assert.equal(await revision.retryEditSend(), false);
+  assert.equal(revision.editState, 'editing');
+  assert.equal(revision.editText, 'keep under review');
+  assert.equal(revision.canSubmitEdit(), false);
+  assert.equal(revision.acknowledgeEditBranchChange(), true);
+  assert.equal(revision.canSubmitEdit(), true);
+  assert.equal(calls.filter(c => c.method === 'POST').length, 1);
+});
+
+test('B06: a chat unable to accept its replacement cannot rewind first', async () => {
+  let allowed = true;
+  const {revision, calls} = createHarness({ canSend: () => allowed });
+  await afterLocalIO();
+  revision.beginEdit('u1#0');
+  revision.updateEditText('recover later');
+  allowed = false;
+  assert.equal(revision.canSubmitEdit(), false);
+  assert.equal(await revision.submitEdit(), false);
+  assert.equal(calls.length, 0);
+  assert.equal(revision.editText, 'recover later');
+  allowed = true;
+  assert.equal(await revision.submitEdit(), true);
+});
+
+test('B07: a matching full-item transcript event updates the editor fingerprint without losing the full text', async () => {
+  const fullText = 'This is a complete message.';
+  const item = {id:'u1#0',seq:1,role:'user',kind:'text',text:fullText};
+  const { revision, calls } = createHarness({
+    items: [{...item,text:'This...',full_size:fullText.length}],
+    handle({path}) {
+      if (!path.endsWith('/full')) return;
+      revision.updateItems([item], 'hist-1');
+      return item;
+    }
+  });
+  await afterLocalIO();
+  revision.beginEdit('u1#0');
+  await afterLocalIO();
+  assert.equal(revision.editBranchChanged, false);
+  assert.equal(revision.editText, fullText);
+  revision.updateEditText('updated complete message');
+  assert.equal(await revision.submitEdit(), true);
+  assert.equal(calls.at(-2).body.prompt, fullText);
+  assert.equal(calls.at(-1).body.text, 'updated complete message');
+});
+
+test('B07: a different full source at confirmation does not rewind a same-sized clipped preview', async () => {
+  let text = 'abcdef';
+  const { revision, calls } = createHarness({
+    items: [{id:'u1#0',seq:1,role:'user',kind:'text',text:'abc…',full_size:6}],
+    handle({path}) { if (path.endsWith('/full')) return { id:'u1#0', text }; }
+  });
+  await afterLocalIO();
+  revision.beginEdit('u1#0');
+  await afterLocalIO();
+  revision.updateEditText('new answer');
+  text = 'abcxyz';
+  assert.equal(await revision.submitEdit(), false);
+  assert.equal(revision.editText, 'new answer');
+  assert.equal(revision.editBranchChanged, true);
+  assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+});
+
+test('retry on a failed full read can only fetch the original and cannot acknowledge a changed branch', async () => {
+  const full = 'original'.repeat(4000);
+  let reads = 0;
+  const { revision, calls } = createHarness({
+    items: [{ id: 'u1#0', seq: 1, role: 'user', kind: 'text', text: 'original', full_size: full.length }],
+    handle({ path }) {
+      if (!path.endsWith('/full') || ++reads === 1) throw new Error('unavailable');
+      return { id: 'u1#0', text: full };
+    }
+  });
+  await afterLocalIO();
+  assert.equal(revision.beginEdit('u1#0'), true);
+  await afterLocalIO();
+  assert.equal(revision.editSourceState, 'failed');
+  assert.equal(revision.retry(), true);
+  await afterLocalIO();
+  assert.equal(revision.editText, full);
+  revision.editBranchChanged = true;
+  assert.equal(revision.retry(), false);
+  assert.equal(revision.editBranchChanged, true);
+  assert.deepEqual(calls.map(c => c.method), ['GET', 'GET']);
 });

@@ -337,6 +337,108 @@ export interface NormalizedComposerDrop {
   readonly duplicateExistingCount: number;
 }
 
+class ComposerDropSpan {
+  readonly item: CrossPaneDropPayload;
+  readonly offset: number;
+  readonly inserted: string;
+  constructor(item: CrossPaneDropPayload, offset: number, inserted: string) {
+    this.item = item;
+    this.offset = offset;
+    this.inserted = inserted;
+  }
+}
+
+/** A chip can only remove the text the drop introduced. Preserve the original
+ * whitespace and identical snippets the author typed. An overlapping edit
+ * relinquishes the chip without changing the user's draft. */
+export class ComposerDropSelection {
+  readonly owner: string;
+  readonly text: string;
+  private readonly spans: ComposerDropSpan[];
+  readonly chips: CrossPaneDropPayload[];
+
+  constructor(owner: string = '', text: string = '', spans: ComposerDropSpan[] = []) {
+    this.owner = owner;
+    this.text = text;
+    this.spans = spans;
+    this.chips = spans.map((span: ComposerDropSpan): CrossPaneDropPayload => span.item);
+  }
+
+  current(owner: string, text: string): ComposerDropSelection {
+    if (owner !== this.owner) return new ComposerDropSelection(owner, text);
+    if (text === this.text) return this;
+    if (!text || !this.spans.length) return new ComposerDropSelection(owner, text);
+    const oldLen = this.text.length, newLen = text.length;
+    const minLen = Math.min(oldLen, newLen);
+    let maxPrefix = 0;
+    while (maxPrefix < minLen && this.text[maxPrefix] === text[maxPrefix]) maxPrefix++;
+    let maxSuffix = 0;
+    while (maxSuffix < minLen && this.text[oldLen - 1 - maxSuffix] === text[newLen - 1 - maxSuffix]) maxSuffix++;
+    const minTail = oldLen - maxSuffix;
+    const removed = Math.max(0, oldLen - newLen);
+    // Any single contiguous edit that maps this.text -> text lies inside [editMinStart, editMaxEnd].
+    // Spans intersecting this ambiguity envelope (or fused directly to a non-whitespace token at its
+    // edge) cannot be aligned uniquely, so relinquish chip ownership instead of corrupting user text.
+    const editMinStart = Math.max(0, Math.min(maxPrefix, minTail - removed));
+    const editMaxEnd = Math.min(oldLen, Math.max(minTail, maxPrefix + removed));
+    const shift = newLen - oldLen;
+    const kept: ComposerDropSpan[] = [];
+    for (const span of this.spans) {
+      const spanStart = span.offset;
+      const spanEnd = span.offset + span.inserted.length;
+      if (spanEnd <= editMinStart) {
+        if (text.slice(spanStart, spanEnd) !== span.inserted) continue;
+        if (spanEnd === editMinStart && spanEnd < newLen &&
+          !/\s/.test(span.inserted[span.inserted.length - 1]) && !/\s/.test(text[spanEnd]) &&
+          (spanEnd === oldLen || /\s/.test(this.text[spanEnd]))) {
+          continue;
+        }
+        kept.push(span);
+      } else if (spanStart >= editMaxEnd) {
+        const nextStart = spanStart + shift;
+        if (nextStart < 0 || text.slice(nextStart, nextStart + span.inserted.length) !== span.inserted) continue;
+        if (spanStart === editMaxEnd && nextStart > 0 &&
+          !/\s/.test(span.inserted[0]) && !/\s/.test(text[nextStart - 1]) &&
+          (spanStart === 0 || /\s/.test(this.text[spanStart - 1]))) {
+          continue;
+        }
+        kept.push(new ComposerDropSpan(span.item, nextStart, span.inserted));
+      }
+    }
+    return new ComposerDropSelection(owner, text, kept);
+  }
+
+  append(result: ComposerDropApplyResult): ComposerDropSelection {
+    const next = this.spans.slice();
+    let end = this.text.length;
+    for (let i = 0; i < result.acceptedStructured.length; i++) {
+      const item = result.acceptedStructured[i], snippet = result.acceptedSnippets[i];
+      const start = result.nextDraft.indexOf(snippet, end);
+      if (start < 0) break;
+      const after = start + snippet.length;
+      next.push(new ComposerDropSpan(item, end, result.nextDraft.slice(end, after)));
+      end = after;
+    }
+    return new ComposerDropSelection(this.owner, result.nextDraft, next);
+  }
+
+  without(item: CrossPaneDropPayload, text: string,
+    strip: (draft: string, snippet: string, offset: number) => string): ComposerDropSelection {
+    const selection = this.current(this.owner, text);
+    const removed = selection.spans.find((span: ComposerDropSpan): boolean => span.item === item);
+    if (!removed) return selection;
+    const result = strip(text, removed.inserted, removed.offset);
+    if (result === text) return selection;
+    const kept: ComposerDropSpan[] = [];
+    for (const span of selection.spans) {
+      if (span === removed) continue;
+      kept.push(span.offset < removed.offset ? span :
+        new ComposerDropSpan(span.item, span.offset - removed.inserted.length, span.inserted));
+    }
+    return new ComposerDropSelection(this.owner, result, kept);
+  }
+}
+
 export interface ComposerDropApplyResult {
   readonly nextDraft: string;
   readonly acceptedStructured: CrossPaneDropPayload[];
@@ -676,10 +778,12 @@ export function applyComposerDropToDraft(
   currentDraft: string,
   norm: NormalizedComposerDrop,
   maxLen: number,
-  existingChipKeys?: ReadonlySet<string>
+  existingChipKeys?: ReadonlySet<string>,
+  measure: (text: string) => number = (text: string): number => text.length
 ): ComposerDropApplyResult {
   const limit = Number.isFinite(maxLen) && maxLen > 0 ? Math.floor(maxLen) : 0;
   let nextDraft = currentDraft;
+  let remaining = limit - measure(currentDraft);
   const acceptedStructured: CrossPaneDropPayload[] = [];
   const acceptedSnippets: string[] = [];
   const seenKeys: Set<string> = new Set();
@@ -699,10 +803,12 @@ export function applyComposerDropToDraft(
     const sep = nextDraft.length > 0 && !/\s$/.test(nextDraft)
       ? (item.kind === 'code_file' ? ' ' : '\n')
       : '';
-    if (nextDraft.length + sep.length + snippet.length > limit) {
+    const cost = sep.length + measure(snippet);
+    if (cost > remaining) {
       capacityRejectedCount++;
       continue;
     }
+    remaining -= cost;
     seenKeys.add(idKey);
     nextDraft = nextDraft + sep + snippet;
     acceptedStructured.push(item);
@@ -713,10 +819,12 @@ export function applyComposerDropToDraft(
     const cleanText = sanitizeDropText(norm.snippets[i], MAX_DROP_TEXT_CHARS).trim();
     if (!cleanText) continue;
     const sep = nextDraft.length > 0 && !/\s$/.test(nextDraft) ? '\n' : '';
-    if (nextDraft.length + sep.length + cleanText.length > limit) {
+    const cost = sep.length + measure(cleanText);
+    if (cost > remaining) {
       capacityRejectedCount++;
       continue;
     }
+    remaining -= cost;
     nextDraft = nextDraft + sep + cleanText;
     acceptedPlainCount++;
   }

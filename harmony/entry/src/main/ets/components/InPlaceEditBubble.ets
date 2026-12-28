@@ -1,3 +1,4 @@
+import { ButtonStyles } from '../design/Controls';
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { tr, trError } from '../design/Strings';
@@ -42,6 +43,7 @@ export struct InPlaceEditBubble {
       TextArea({ text: this.revisions.editText, placeholder: tr('edit_message_placeholder') })
         .keyboardAppearance(this.env.dark ? KeyboardAppearance.DARK_IMMERSIVE : KeyboardAppearance.LIGHT_IMMERSIVE)
         .maxLength(Tokens.maxMessage)
+        .enabled(this.revisions.editSourceState === 'ready')
         .width('100%')
         .constraintSize({ minHeight: Tokens.controlTouch })
         .fontSize(Tokens.typeSize('bodyReading', this.env.isCompactSlab))
@@ -58,7 +60,23 @@ export struct InPlaceEditBubble {
         .onChange((value: string) => this.revisions.updateEditText(value))
         .id(this.inputId)
 
-      if (this.revisions.editBranchChanged) {
+      if (this.revisions.editSourceState === 'loading') {
+        LoadingProgress().width(20).height(20).color(Colors.secondary)
+      } else if (this.revisions.editSourceState === 'failed') {
+        Row({ space: Tokens.spaceS }) {
+          Text(trError(this.revisions.editError))
+            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontColor(Colors.danger)
+            .layoutWeight(1)
+          Button(tr('retry'), { type: ButtonType.Capsule })
+            .attributeModifier(ButtonStyles.quiet)
+            .constraintSize({ minHeight: Tokens.controlBar })
+            .onClick(() => this.revisions.retry())
+            .id('chat.inline_edit.retry_source')
+        }.width('100%')
+      } else if (this.revisions.editBranchChanged) {
         Row({ space: Tokens.spaceS }) {
           Text(tr('edit_branch_changed_notice'))
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
