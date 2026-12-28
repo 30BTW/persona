@@ -7,8 +7,8 @@ let sdk;
 globalThis.__playbackSdk = () => sdk;
 const modules = {
   '@kit.AbilityKit': 'export const abilityAccessCtrl = {}, common = {}, Permissions = {};',
-  '@kit.CoreSpeechKit': 'export const speechRecognizer = {}; export const textToSpeech={createEngine(){throw new Error("unexpected meeting speech output");}};',
-  '@kit.ArkTS': 'export const util = {};',
+  '@kit.CoreSpeechKit': 'export const speechRecognizer = { createEngine: (...args) => globalThis.__playbackSdk().createSpeechEngine(...args) }; export const textToSpeech={createEngine(){throw new Error("unexpected meeting speech output");}};',
+  '@kit.ArkTS': 'export const util = { generateRandomUUID: () => "speech-session-1" };',
   '@kit.CoreFileKit': `export const fileIo = {
     OpenMode: {READ_ONLY: 0},
     statSync: (...args) => globalThis.__playbackSdk().stat(...args),
@@ -39,7 +39,7 @@ registerHooks({
     return next(url, context);
   }
 });
-const {NativeRecording} = await import('../entry/src/main/ets/platform/NativeRecording.ets');
+const {NativeMeetingSpeech, NativeRecording} = await import('../entry/src/main/ets/platform/NativeRecording.ets');
 
 async function fixture() {
   const id = '00000000-0000-4000-8000-000000000001';
@@ -157,4 +157,41 @@ test('a stop racing an unfinished synthetic echo reconfiguration releases the ne
   const change=platform.enableSpeakerEcho(entry.id);await created.promise;
   const stop=platform.stop();gate.resolve();assert.equal(await change,false);await stop;
   assert.deepEqual([starts,releases,platform.capturer,platform.fileDescriptor],[0,1,undefined,-1]);
+});
+
+test('stopping NativeMeetingSpeech before onStart settles finish and open immediately without calling engine.finish or waiting on timers', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { state } = await fixture();
+  const listening = Promise.withResolvers();
+  const engine = {
+    finishCalls: 0,
+    cancelCalls: 0,
+    shutdownCalls: 0,
+    setListener() {},
+    startListening() { listening.resolve(); },
+    finish() { this.finishCalls++; },
+    cancel() { this.cancelCalls++; },
+    shutdown() { this.shutdownCalls++; }
+  };
+  state.createSpeechEngine = async () => engine;
+
+  const speech = new NativeMeetingSpeech();
+  let openSettled = false;
+  let finishSettled = false;
+  let failedCalls = 0;
+
+  const opening = speech.open(() => {}, () => { failedCalls++; }).then(() => { openSettled = true; });
+  await listening.promise;
+
+  // User stops recording before Core Speech emits onStart.
+  const finishing = speech.finish().then(() => { finishSettled = true; });
+  await new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+
+  assert.equal(finishSettled, true, 'finish() must settle immediately when engine never reached onStart');
+  assert.equal(openSettled, true, 'open() must unblock immediately when release() runs before onStart');
+  assert.equal(engine.finishCalls, 0, 'engine.finish() must not be called on an unstarted recognizer');
+  assert.equal(engine.cancelCalls, 1);
+  assert.equal(engine.shutdownCalls, 1);
+  assert.equal(failedCalls, 0);
+  await Promise.all([opening, finishing]);
 });

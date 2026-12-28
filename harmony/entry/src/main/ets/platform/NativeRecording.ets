@@ -215,6 +215,7 @@ export class NativeMeetingSpeech {
   private failedInput:boolean=false;
   private reportFailure:()=>void=()=>{};
   private lastEnd:number=0;
+  private started:()=>void=()=>{};
   private complete:()=>void=()=>{};
   private readonly done:Promise<void>;
   constructor() { this.done=new Promise<void>((resolve) => { this.complete=resolve; }); }
@@ -224,10 +225,9 @@ export class NativeMeetingSpeech {
     const engine=await speechRecognizer.createEngine({language:'zh-CN',online:1,extraParams:{locate:'CN',recognizerMode:'long'}});
     if (this.closed) { engine.shutdown(); return; }
     this.engine=engine;
-    let started:()=>void=()=>{};
-    const start=new Promise<void>((resolve) => { started=resolve; });
+    const start=new Promise<void>((resolve) => { this.started=resolve; });
     engine.setListener({
-      onStart:(id:string):void => { if (id===this.session && !this.closed) { this.ready=true; started(); } },
+      onStart:(id:string):void => { if (id===this.session && !this.closed) { this.ready=true; this.started(); } },
       onEvent:(_id:string,_code:number,_message:string):void => {},
       onResult:(id:string,result:speechRecognizer.SpeechRecognitionResult):void => {
         if (id!==this.session || this.closed || !result.isFinal || !result.result.trim()) return;
@@ -236,11 +236,12 @@ export class NativeMeetingSpeech {
       onComplete:(id:string):void => { if (id===this.session) this.complete(); },
       onError:(id:string,_code:number,_message:string):void => {
         if (id!==this.session || this.closed) return;
-        this.failedInput=true; this.ready=false; started(); this.complete(); this.drain(); unavailable();
+        this.failedInput=true; this.ready=false; this.started(); this.complete(); this.drain(); unavailable();
       }
     });
     engine.startListening({sessionId:this.session,audioInfo:{audioType:'pcm',sampleRate:SAMPLE_RATE,soundChannel:1,sampleBit:16},
       extraParams:{recognitionMode:1,maxAudioDuration:3600040}});
+    if (this.closed) return;
     let timer:number=-1;
     try { await Promise.race([start,new Promise<void>((resolve)=>{timer=setTimeout(resolve,8000);})]); }
     finally { clearTimeout(timer); }
@@ -277,7 +278,7 @@ export class NativeMeetingSpeech {
     this.pump();
   }
   async finish():Promise<void> {
-    if (!this.engine || this.closed) { this.release(); return; }
+    if (!this.engine || this.closed || !this.ready) { this.release(); return; }
     let timer:number=-1;
     try {
       this.endedInput=true;
@@ -285,13 +286,13 @@ export class NativeMeetingSpeech {
       const drained=new Promise<void>((resolve)=>{this.drain=resolve;});
       this.pump();
       await drained;
-      if (this.closed || this.failedInput) return;
+      if (this.closed || this.failedInput || !this.ready) return;
       this.engine.finish(this.session);
       await Promise.race([this.done,new Promise<void>((resolve)=>{timer=setTimeout(resolve,3000);})]);
     } catch (_) {} finally { clearTimeout(timer); this.release(); }
   }
   release():void {
-    this.closed=true; this.ready=false; clearTimeout(this.pumpTimer); this.queued=[]; this.drain(); this.complete();
+    this.closed=true; this.ready=false; clearTimeout(this.pumpTimer); this.queued=[]; this.started(); this.drain(); this.complete();
     const engine=this.engine; this.engine=undefined;
     if (engine) { try { engine.cancel(this.session); } catch (_) {} try { engine.shutdown(); } catch (_) {} }
   }
