@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,8 +16,9 @@ import (
 )
 
 const (
-	recordIDMost = 128
-	seenMost     = 512
+	recordIDMost  = 128
+	seenMost      = 512
+	maxStateBytes = 4 << 20
 )
 
 type record struct {
@@ -95,28 +97,68 @@ func load(path string, now time.Time, hubZone ...string) (state, error) {
 		fallback = hubZone[0]
 	}
 	s := state{HubZone: fallback}
-	b, err := os.ReadFile(path)
+	linfo, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
 	}
 	if err != nil {
 		return s, err
 	}
-	err = json.Unmarshal(b, &s)
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+		return state{}, errors.New("water state path must be a regular file")
+	}
+
+	var b []byte
+	if linfo.Size() > maxStateBytes {
+		err = errors.New("water state file exceeds maximum size")
+	} else {
+		f, oerr := os.Open(path)
+		if oerr != nil {
+			return s, oerr
+		}
+		finfo, serr := f.Stat()
+		if serr != nil {
+			_ = f.Close()
+			return s, serr
+		}
+		if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+			_ = f.Close()
+			return state{}, errors.New("water state path must be a regular file")
+		}
+		b, err = io.ReadAll(io.LimitReader(f, maxStateBytes+1))
+		_ = f.Close()
+		if err != nil {
+			return s, err
+		}
+		if len(b) > maxStateBytes {
+			err = errors.New("water state file exceeds maximum size")
+		}
+	}
 	if err == nil {
+		err = json.Unmarshal(b, &s)
+	}
+	if err == nil {
+		seenIDs := make(map[string]struct{}, len(s.Records))
 		for _, r := range s.Records {
 			if r.ID == "" || len(r.ID) > recordIDMost || r.At.IsZero() || r.ML < 1 || r.ML > 3000 {
 				err = errors.New("invalid record")
 				break
 			}
+			if _, dup := seenIDs[r.ID]; dup {
+				err = errors.New("duplicate record id")
+				break
+			}
+			seenIDs[r.ID] = struct{}{}
 			if numStr, ok := strings.CutPrefix(r.ID, "d"); ok {
 				if n, perr := strconv.ParseUint(numStr, 10, 64); perr == nil && n > s.Sequence {
 					s.Sequence = n
 				}
 			}
 		}
-		if p := s.Pending; p != nil && (p.At.IsZero() || p.RetryAt.IsZero() || p.Attempts < 1 || p.Attempts > 3 || p.Notice.UI != "water" || p.Notice.ID != "water-reminder") {
-			err = errors.New("invalid pending reminder")
+		if err == nil {
+			if p := s.Pending; p != nil && (p.At.IsZero() || p.RetryAt.IsZero() || p.Attempts < 1 || p.Attempts > 3 || p.Notice.UI != "water" || p.Notice.ID != "water-reminder") {
+				err = errors.New("invalid pending reminder")
+			}
 		}
 	}
 	if err != nil {
@@ -134,7 +176,22 @@ func load(path string, now time.Time, hubZone ...string) (state, error) {
 
 // save replaces a private file atomically; a failed write leaves the prior state intact.
 func save(path string, s state) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	dir := filepath.Dir(path)
+	if info, err := os.Lstat(dir); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return errors.New("water state directory must be a real directory")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return errors.New("water state path must be a regular file")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	b, err := json.Marshal(s)
