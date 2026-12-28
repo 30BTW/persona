@@ -26,8 +26,9 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 export function apply(ctx, config = {}) {
   ctx.inject(['sessionController'], (scope) => {
     const log = (message) => scope.logger?.info?.(message)
-    const socket = typeof config.socket === 'string' && config.socket !== ''
-      ? config.socket : defaultSocketPath()
+    const warn = (message) => (scope.logger?.warn ?? log)(message)
+    const configuredSocket = typeof config.socket === 'string' ? config.socket.trim() : ''
+    const socket = configuredSocket || defaultSocketPath()
     const daemon = config.listen !== undefined && config.listen !== null && config.listen !== false
     const autoUpdate = typeof config.autoUpdate === 'boolean' ? config.autoUpdate : !daemon
     let store
@@ -51,8 +52,19 @@ export function apply(ctx, config = {}) {
       log,
     })
     scope.effect(() => {
-      loader.start().catch((err) => (scope.logger?.warn ?? log)(`persona-dsh-runtime: ${err.message}`))
-      return () => void loader.stop()
+      try {
+        Promise.resolve(loader.start()).catch((err) => warn(`persona-dsh-runtime: ${err?.message ?? err}`))
+      } catch (err) {
+        warn(`persona-dsh-runtime: ${err?.message ?? err}`)
+      }
+      return () => {
+        try {
+          return Promise.resolve(loader.stop()).catch((err) => warn(`persona-dsh-runtime: ${err?.message ?? err}`))
+        } catch (err) {
+          warn(`persona-dsh-runtime: ${err?.message ?? err}`)
+          return Promise.resolve()
+        }
+      }
     }, 'persona-dsh-runtime: DSH sessions in Persona')
   })
 }
