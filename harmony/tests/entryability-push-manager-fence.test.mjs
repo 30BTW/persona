@@ -27,6 +27,7 @@ registerHooks({
         '../core/ShareExtensionFlow',
         '../core/MeetingGuard',
         '../core/FleetLiveState',
+        '../core/SessionRouteOwner',
         '../core/PushNotificationPolicy',
         '../core/NativeTemplates'
       ]) {

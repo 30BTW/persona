@@ -1,7 +1,8 @@
 import { common } from '@kit.AbilityKit';
 import { formBindingData, formProvider } from '@kit.FormKit';
 import type { ClientModel } from '../models/ClientModel';
-import { Wire } from '../models/Wire';
+import { Wire, type ResourceRow } from '../models/Wire';
+import { sessionRouteOwner } from '../core/SessionRouteOwner';
 import type { WidgetSnapshot } from '../core/WidgetSnapshot';
 import {
   buildWidgetSnapshot,
@@ -108,9 +109,53 @@ async function publishWidgetBindings(registry: WidgetFormRegistry, snapshot: Wid
   return { staleIds: staleIds, retryIds: retryIds };
 }
 
-interface ResolvedTodoToggle {
-  readonly done: boolean;
-  readonly queuedAt: number;
+// A queued action is a particular click, not just a task. Wall time can move
+// backwards; a later click can carry an earlier timestamp and the same value.
+const WIDGET_TOGGLE_OPERATIONS = 'widget_toggle_operations_v1';
+
+function toggleIdentity(entry: WidgetPendingTodoToggle): string {
+  return JSON.stringify([entry.profileId, entry.managerId, entry.demoMode, entry.todoId, entry.done, entry.queuedAt]);
+}
+
+// Keep only bindings for operations that are still queued. The queue is bounded
+// by WIDGET_PENDING_TOGGLES_LIMIT and MutationStore owns the actual receipts.
+function pendingOperations(raw: string, queue: WidgetPendingTodoToggle[]): Record<string, string> {
+  const previous = Wire.parse(raw);
+  const retained: Record<string, string> = {};
+  for (const entry of queue) {
+    const key = toggleIdentity(entry), operation = Wire.text(previous, key);
+    if (operation) retained[key] = operation;
+  }
+  return retained;
+}
+
+function writePending(queue: WidgetPendingTodoToggle[], operations: string): Record<string, string> {
+  const writes: Record<string, string> = {};
+  writes[WIDGET_STORE_PENDING_TOGGLES_KEY] = serializePendingTodoToggles(queue);
+  writes[WIDGET_TOGGLE_OPERATIONS] = JSON.stringify(pendingOperations(operations, queue));
+  return writes;
+}
+
+// Check for replacement clicks in the same WAL transaction that binds the
+// operation UUID. A later drain can recover a confirmed write after a crash.
+function claimToggle(context: common.Context, key: string, isCurrent: () => boolean,
+  proposed: string, replacing: string): Promise<string> {
+  return widgetSharedStore.update<string>(
+    context, [WIDGET_STORE_PENDING_TOGGLES_KEY, WIDGET_TOGGLE_OPERATIONS],
+    (current: Record<string, string>): WidgetStoreMutation<string> => {
+      const queue = parsePendingTodoToggles(current[WIDGET_STORE_PENDING_TOGGLES_KEY]);
+      if (!isCurrent() || !queue.some((entry: WidgetPendingTodoToggle): boolean => toggleIdentity(entry) === key)) {
+        return { writes: {}, result: '' };
+      }
+      const ops = pendingOperations(current[WIDGET_TOGGLE_OPERATIONS] || '', queue);
+      const existing = ops[key] || '';
+      if (existing !== replacing) return { writes: {}, result: existing };
+      ops[key] = proposed;
+      const writes: Record<string, string> = {};
+      writes[WIDGET_TOGGLE_OPERATIONS] = JSON.stringify(ops);
+      return { writes: writes, result: proposed };
+    }, WIDGET_PREFS_NAME, undefined, false, isCurrent
+  );
 }
 
 async function prepareWidgetBatch(
@@ -215,8 +260,16 @@ class NativeFormSyncController {
   // A new sync is not proof that a particular desktop form has stopped showing the old owner.
   private pendingClears: Map<string, number> = new Map();
   private clearObligationSeq: number = 0;
+  private lastClearSeq: number = 0;
+
+  // Profile removal can blank the desktop before the model's connection changes.
+  // Ordinary refreshes may supersede one another; clearing retires all earlier producers.
+  clearedSince(seq: number): boolean {
+    return this.lastClearSeq > seq;
+  }
 
   private recordClearObligation(seq: number): void {
+    this.lastClearSeq = Math.max(this.lastClearSeq, seq);
     if (seq > this.clearObligationSeq) this.clearObligationSeq = seq;
     if (this.rendered) {
       for (const id of this.rendered.formIds) this.pendingClears.set(id, seq);
@@ -225,9 +278,9 @@ class NativeFormSyncController {
 
   // A submitted FormKit update cannot be cancelled. Submit the newest batch only after it settles.
   apply(context: common.Context, legacy: WidgetSnapshot, cards: WidgetCardsSnapshot | undefined,
-    seq: number, mode: 'sync' | 'refresh' | 'clear' = 'sync'): Promise<boolean> {
+    seq: number, mode: 'sync' | 'refresh' | 'clear' = 'sync', owns: () => boolean = (): boolean => true): Promise<boolean> {
     if (mode === 'clear') this.recordClearObligation(seq);
-    const current = (): boolean => seq === this.syncSeq;
+    const current = (): boolean => seq === this.syncSeq && owns();
     this.applying = this.applying.then(async (): Promise<boolean> => {
       const batch = await prepareWidgetBatch(context, legacy, cards, current, mode !== 'refresh',
         mode === 'clear' ? this.rendered : undefined);
@@ -333,7 +386,12 @@ class NativeFormSyncController {
     }, WIDGET_SYNC_DEBOUNCE_MS);
   }
 
-  async syncFromModel(context: common.Context, model: ClientModel, force: boolean): Promise<void> {
+  private stableSyncKey(legacy: WidgetSnapshot, cards: WidgetCardsSnapshot): string {
+    const legacyKey = serializeWidgetSnapshot(legacy).replace(/"updatedAt":\d+/g, '"updatedAt":0');
+    return legacyKey + '|' + serializeWidgetCardsSnapshot(cards).replace(/"updatedAt":\d+/g, '"updatedAt":0');
+  }
+
+  async syncFromModel(context: common.Context, model: ClientModel, force: boolean, isCurrent: () => boolean = (): boolean => true): Promise<void> {
     if (!model.ready) return;
     const seq = ++this.syncSeq;
     const rawPending = await widgetSharedStore.get(
@@ -341,14 +399,14 @@ class NativeFormSyncController {
       WIDGET_STORE_PENDING_TOGGLES_KEY,
       WIDGET_PREFS_NAME
     );
-    if (seq !== this.syncSeq) return;
+    if (seq !== this.syncSeq || !isCurrent()) return;
     const pending = parsePendingTodoToggles(rawPending);
     const legacy = buildWidgetSnapshotFromModel(model);
     const cards = buildWidgetCardsSnapshotFromModel(model, pending);
-    const serialized = serializeWidgetSnapshot(legacy) + '|' + serializeWidgetCardsSnapshot(cards);
+    const serialized = this.stableSyncKey(legacy, cards);
     if (!force && serialized === this.lastSerialized) return;
-    const ok = await this.apply(context, legacy, cards, seq);
-    if (ok && seq === this.syncSeq) {
+    const ok = await this.apply(context, legacy, cards, seq, 'sync', isCurrent);
+    if (ok && seq === this.syncSeq && isCurrent()) {
       this.lastSerialized = serialized;
     }
   }
@@ -406,6 +464,13 @@ export function resolveWidgetTodayTokens(model: ClientModel): number {
   return Math.max(0, Math.floor(messageTotal));
 }
 
+// Interactive reminders share a single write scope. Never attach that scope
+// to a same-ID reminder from another manager or another directory.
+function ownsWidgetTodo(model: ClientModel, todo: ResourceRow): boolean {
+  return (!todo.group || todo.group === model.profile?.id) &&
+    (!todo.manager || todo.manager === model.profile?.manager);
+}
+
 export function buildWidgetSnapshotFromModel(model: ClientModel): WidgetSnapshot {
   let needsYouCount = 0;
   let workingCount = 0;
@@ -459,9 +524,10 @@ export function buildWidgetSnapshotFromModel(model: ClientModel): WidgetSnapshot
 
   let openTodos = 0;
   for (const todo of model.todos) {
+    if (!ownsWidgetTodo(model, todo)) continue;
     const data = todo.data();
     const state = (todo.state || Wire.text(data, 'state') || Wire.text(data, 'status')).toLowerCase();
-    if (state !== 'done' && state !== 'completed' && !Wire.bool(data, 'done')) {
+    if (state !== 'done' && state !== 'completed' && !Wire.bool(data, 'done') && !Wire.text(data, 'done_at')) {
       openTodos++;
     }
   }
@@ -485,36 +551,18 @@ export function buildWidgetCardsSnapshotFromModel(
   const todos: WidgetTodoSource[] = [];
   for (let i = 0; i < model.todos.length; i++) {
     const todo = model.todos[i];
+    if (!ownsWidgetTodo(model, todo)) continue;
     const data = todo.data();
     const state = (todo.state || Wire.text(data, 'state') || Wire.text(data, 'status')).toLowerCase();
     todos.push({
       id: todo.id,
       title: todo.title || Wire.text(data, 'title'),
-      done: Wire.bool(data, 'done') || state === 'done' || state === 'completed',
+      done: Wire.bool(data, 'done') || !!Wire.text(data, 'done_at') || state === 'done' || state === 'completed',
       urgent: state === 'needs_you' || Wire.bool(data, 'urgent') || Wire.text(data, 'priority') === 'high',
       dueDate: Wire.text(data, 'due_date'),
       dueAt: Wire.text(data, 'due_at'),
       stage: Wire.text(data, 'stage'),
       state: state
-    });
-  }
-
-  const agents: WidgetAgentSource[] = [];
-  for (let i = 0; i < model.sessions.length; i++) {
-    const row = model.sessions[i];
-    const data = row.data();
-    if (Wire.bool(data, 'hidden_by_directory')) continue;
-    const rawState = (row.state || Wire.text(data, 'status')).toLowerCase();
-    agents.push({
-      machine: row.machine,
-      session: row.session || row.id,
-      title: row.title,
-      state: rawState,
-      needsYou: Wire.bool(data, 'needs_you') || rawState === 'needs_you' || rawState === 'blocked',
-      working: Wire.bool(data, 'working') || rawState === 'working' || rawState === 'running',
-      unread: Wire.bool(data, 'unread') || rawState === 'unread' || rawState === 'done',
-      archived: Wire.bool(data, 'archived'),
-      assistant: Wire.bool(data, 'assistant')
     });
   }
 
@@ -533,15 +581,33 @@ export function buildWidgetCardsSnapshotFromModel(
   const managerId = model.profile?.manager || '';
   const expectedScope = `${profileId}\0${managerId}\0${model.demo ? '1' : '0'}`;
 
+  // Agents and Swarms use the same directory as the aggregate count. The profile on
+  // the snapshot itself remains the owner of local to-dos and meetings.
+  const agents: WidgetAgentSource[] = [];
   const swarms: WidgetSwarmSource[] = [];
   const rawCatalogRows = model.directoryReady && Array.isArray(model.directorySessions) && model.directorySessions.length > 0
     ? model.directorySessions
     : model.sessions;
   for (let i = 0; i < rawCatalogRows.length; i++) {
     const row = rawCatalogRows[i];
-    if (!row || row.kind !== 'session') continue;
+    if (!row || (row.kind && row.kind !== 'session')) continue;
     const data = row.data();
     if (Wire.bool(data, 'archived') || Wire.bool(data, 'assistant') || Wire.bool(data, 'hidden_by_directory')) continue;
+    const owner = sessionRouteOwner(row.group, row.manager || Wire.text(data, 'manager', Wire.text(data, 'manager_id')),
+      profileId, managerId);
+    const rawState = (row.state || Wire.text(data, 'status')).toLowerCase();
+    agents.push({
+      owner: owner,
+      machine: row.machine,
+      session: row.session || row.id,
+      title: row.title,
+      state: rawState,
+      needsYou: Wire.bool(data, 'needs_you') || rawState === 'needs_you' || rawState === 'blocked',
+      working: Wire.bool(data, 'working') || rawState === 'working' || rawState === 'running',
+      unread: Wire.bool(data, 'unread') || rawState === 'unread' || rawState === 'done',
+      archived: false,
+      assistant: false
+    });
     const swarmRec = Wire.object(data, 'swarm');
     const machineId = row.machine || '';
     const sessionId = row.session || row.id || '';
@@ -550,6 +616,7 @@ export function buildWidgetCardsSnapshotFromModel(
       const waitingCount = Wire.number(swarmRec, 'waiting_count', Wire.number(swarmRec, 'waiting', 0));
       const workerCount = Wire.number(swarmRec, 'worker_count', Wire.number(swarmRec, 'member_count', 0));
       swarms.push({
+        owner: owner,
         machine: machineId,
         session: sessionId,
         swarmId: Wire.text(swarmRec, 'swarm_id') || Wire.text(swarmRec, 'id'),
@@ -578,6 +645,7 @@ export function buildWidgetCardsSnapshotFromModel(
       }
       if (workerCount > 0) {
         swarms.push({
+          owner: owner,
           machine: machineId,
           session: sessionId,
           swarmId: '',
@@ -663,12 +731,11 @@ export async function prunePendingWidgetTogglesForHub(
   try {
     await widgetSharedStore.update<void>(
       context,
-      [WIDGET_STORE_PENDING_TOGGLES_KEY],
+      [WIDGET_STORE_PENDING_TOGGLES_KEY, WIDGET_TOGGLE_OPERATIONS],
       (current: Record<string, string>): WidgetStoreMutation<void> => {
         const cur = parsePendingTodoToggles(current[WIDGET_STORE_PENDING_TOGGLES_KEY] || '');
         const remaining = cur.filter((entry: WidgetPendingTodoToggle) => entry.profileId !== forgottenHubId);
-        const writes: Record<string, string> = {};
-        writes[WIDGET_STORE_PENDING_TOGGLES_KEY] = serializePendingTodoToggles(remaining);
+        const writes = writePending(remaining, current[WIDGET_TOGGLE_OPERATIONS] || '');
         return { writes: writes, result: undefined };
       },
       WIDGET_PREFS_NAME
@@ -676,144 +743,103 @@ export async function prunePendingWidgetTogglesForHub(
   } catch (_) {}
 }
 
-let activeWidgetTodoToggleDrain: Promise<number> | null = null;
+// Ability recreation can overlap two resume callbacks. Serialize access to the
+// shared queue, but bind each request to the connection that requested the drain.
+let toggleDrainTail: Promise<number> = Promise.resolve(0);
 
-/**
- * Reconciles interactive todo completion toggles queued from `TodosInteractiveWidget`:
- * - Serializes overlapping drains so foreground/reconnect triggers never duplicate Hub mutations.
- * - Strictly scopes execution to `(model.profile.id, model.profile.manager, model.demo, generation, scope)`
- *   and re-checks scope before each toggle so mid-drain Hub/manager/demo switches never cross-dispatch.
- * - Expires entries older than 24h and drops entries for forgotten profiles or permanent 4xx errors.
- * - Preserves valid entries belonging to other paired Hubs until those Hubs become active.
- * - Retains retryable network/5xx errors in SQLite WAL for the next reconnect.
- */
-export function drainPendingWidgetTodoToggles(
+export async function drainPendingWidgetTodoToggles(
   context: common.Context,
   model: ClientModel
 ): Promise<number> {
-  const prev = activeWidgetTodoToggleDrain;
-  const run = (async (): Promise<number> => {
-    if (prev) {
-      try {
-        await prev;
-      } catch (_) {}
-    }
-    return await runDrainPendingWidgetTodoToggles(context, model);
-  })();
-  activeWidgetTodoToggleDrain = run;
-  return run.finally(() => {
-    if (activeWidgetTodoToggleDrain === run) {
-      activeWidgetTodoToggleDrain = null;
-    }
-  });
-}
-
-async function runDrainPendingWidgetTodoToggles(
-  context: common.Context,
-  model: ClientModel
-): Promise<number> {
-  if (!model.ready || (!model.connected && !model.demo)) return 0;
-  const activeProfileId = model.profile?.id || '';
-  const activeManagerId = model.profile?.manager || '';
-  const activeDemo = model.demo;
+  if (!model.ready || !model.connected) return 0;
+  const profile = model.profile?.id || '', manager = model.profile?.manager || '', demo = model.demo;
   const hasGen = typeof model.connectionGeneration === 'function';
   const hasScope = typeof model.scope === 'function';
   const hasOwns = typeof model.owns === 'function';
+  const hasRepo = typeof model.repo === 'function';
   const generation = hasGen ? model.connectionGeneration() : -1;
   const scope = hasScope ? model.scope() : '';
-  const stillSameScope = (): boolean => {
-    if (!model.ready || (!model.connected && !model.demo)) return false;
-    if ((model.profile?.id || '') !== activeProfileId) return false;
-    if ((model.profile?.manager || '') !== activeManagerId) return false;
-    if (model.demo !== activeDemo) return false;
-    if (hasOwns && hasGen && hasScope && !model.owns(generation, scope)) return false;
-    return true;
-  };
-
-  let appliedCount = 0;
-  let droppedCount = 0;
-  try {
-    const rawPending = await widgetSharedStore.get(
-      context,
-      WIDGET_STORE_PENDING_TOGGLES_KEY,
-      WIDGET_PREFS_NAME
-    );
-    if (!stillSameScope()) return 0;
-    const pending = parsePendingTodoToggles(rawPending);
-    if (pending.length === 0) return 0;
-
-    const knownProfileIds: string[] = [];
-    if (Array.isArray(model.profiles)) {
-      for (let i = 0; i < model.profiles.length; i++) {
-        const pid = model.profiles[i]?.id;
-        if (typeof pid === 'string' && pid.trim().length > 0) {
-          knownProfileIds.push(pid.trim());
-        }
+  const repo = hasRepo ? model.repo() : undefined;
+  const seq = formSyncController.currentSeq();
+  const isCurrent = (): boolean => !formSyncController.clearedSince(seq) &&
+    model.ready && model.connected && model.demo === demo &&
+    (model.profile?.id || '') === profile && (model.profile?.manager || '') === manager &&
+    (!hasOwns || !hasGen || !hasScope || model.owns(generation, scope)) &&
+    (!hasRepo || model.repo() === repo);
+  const drain = toggleDrainTail.then((): Promise<number> => drainOwnedToggles(context, model, isCurrent, profile, manager, demo));
+  const settled = drain.catch((error: Error): number => {
+    // The unmodified WAL and its operation bindings are retried on the next resume.
+    if (isCurrent() && typeof model.reportError === 'function') model.reportError(error);
+    return 0;
+  });
+  toggleDrainTail = settled;
+  // Only WAL admission, writes and settlement are serialized. A slow directory
+  // read must not hold up a subsequent tap or a newly selected Hub.
+  const applied = await settled;
+  if (applied > 0 && isCurrent()) {
+    try {
+      if (typeof model.refreshTodosSnapshot === 'function') {
+        await model.refreshTodosSnapshot(true);
       }
+      if (isCurrent()) await formSyncController.syncFromModel(context, model, false, isCurrent);
+    } catch (error) {
+      if (isCurrent() && typeof model.reportError === 'function') model.reportError(error as Error);
     }
-    const partitioned = partitionPendingTodoToggles(
-      pending,
-      activeProfileId,
-      activeManagerId,
-      activeDemo,
-      knownProfileIds,
-      Date.now()
+  }
+  return applied;
+}
+
+async function drainOwnedToggles(context: common.Context, model: ClientModel, isCurrent: () => boolean,
+  profile: string, manager: string, demo: boolean): Promise<number> {
+  if (!isCurrent()) return 0;
+  const raw = await widgetSharedStore.get(context, WIDGET_STORE_PENDING_TOGGLES_KEY, WIDGET_PREFS_NAME);
+  if (!isCurrent()) return 0;
+  const pending = parsePendingTodoToggles(raw);
+  if (!pending.length) return 0;
+  const knownProfileIds: string[] = [];
+  if (Array.isArray(model.profiles)) {
+    for (const p of model.profiles) {
+      if (typeof p?.id === 'string' && p.id.trim().length > 0) knownProfileIds.push(p.id.trim());
+    }
+  }
+  const partition = partitionPendingTodoToggles(pending, profile, manager, demo, knownProfileIds, Date.now());
+
+  // Never re-partition fresh entries using an earlier profile list or demo bit.
+  const discarded = new Set<string>(pending.map(toggleIdentity));
+  for (const entry of partition.keepForOtherProfiles) discarded.delete(toggleIdentity(entry));
+  for (const entry of partition.toApply) discarded.delete(toggleIdentity(entry));
+  const acknowledged = new Set<string>();
+  for (const entry of partition.toApply) {
+    if (!isCurrent()) break;
+    const key = toggleIdentity(entry);
+    const status = typeof model.applyPendingWidgetTodoToggle === 'function'
+      ? await model.applyPendingWidgetTodoToggle(entry.todoId, entry.done, entry.managerId,
+          (proposed: string, replacing: string): Promise<string> => claimToggle(context, key, isCurrent, proposed, replacing),
+          isCurrent)
+      : await model.applyWidgetTodoToggle(entry.todoId, entry.done, entry.managerId);
+    if (status === 'applied') acknowledged.add(key);
+    else if (status === 'drop' && isCurrent()) discarded.add(key);
+  }
+
+  // Existing receipts remain authoritative for precisely the admitted entry
+  // even if the user switched profiles while the server was completing it.
+  if (acknowledged.size > 0 || (isCurrent() && discarded.size > 0)) {
+    await widgetSharedStore.update<void>(
+      context, [WIDGET_STORE_PENDING_TOGGLES_KEY, WIDGET_TOGGLE_OPERATIONS],
+      (current: Record<string, string>): WidgetStoreMutation<void> => {
+        const latest = parsePendingTodoToggles(current[WIDGET_STORE_PENDING_TOGGLES_KEY]);
+        const canDiscard = isCurrent();
+        const kept = latest.filter((entry: WidgetPendingTodoToggle): boolean => {
+          const key = toggleIdentity(entry);
+          return !acknowledged.has(key) && !(canDiscard && discarded.has(key));
+        });
+        return { writes: writePending(kept, current[WIDGET_TOGGLE_OPERATIONS] || ''), result: undefined };
+      }, WIDGET_PREFS_NAME
     );
-    droppedCount += partitioned.droppedCount;
-
-    const resolvedByKey = new Map<string, ResolvedTodoToggle>();
-    for (let i = 0; i < partitioned.toApply.length; i++) {
-      if (!stillSameScope()) break;
-      const entry = partitioned.toApply[i];
-      const status = await model.applyWidgetTodoToggle(entry.todoId, entry.done, entry.managerId);
-      const entryKey = `${entry.profileId}\0${entry.managerId}\0${entry.demoMode ? '1' : '0'}\0${entry.todoId}`;
-      if (status === 'applied') {
-        appliedCount++;
-        resolvedByKey.set(entryKey, { done: entry.done, queuedAt: entry.queuedAt });
-      } else if (status === 'drop' && stillSameScope()) {
-        droppedCount++;
-        resolvedByKey.set(entryKey, { done: entry.done, queuedAt: entry.queuedAt });
-      }
-    }
-
-    if (resolvedByKey.size > 0 || partitioned.droppedCount > 0) {
-      // Re-read inside an atomic transaction so any NEW toggle clicked while network calls ran is preserved!
-      await widgetSharedStore.update<void>(
-        context,
-        [WIDGET_STORE_PENDING_TOGGLES_KEY],
-        (current: Record<string, string>): WidgetStoreMutation<void> => {
-          const latest = parsePendingTodoToggles(current[WIDGET_STORE_PENDING_TOGGLES_KEY] || '');
-          const latestPart = partitionPendingTodoToggles(
-            latest,
-            activeProfileId,
-            activeManagerId,
-            activeDemo,
-            knownProfileIds,
-            Date.now()
-          );
-          const keptActive: WidgetPendingTodoToggle[] = [];
-          for (let i = 0; i < latestPart.toApply.length; i++) {
-            const e = latestPart.toApply[i];
-            const k = `${e.profileId}\0${e.managerId}\0${e.demoMode ? '1' : '0'}\0${e.todoId}`;
-            const resolved = resolvedByKey.get(k);
-            if (!resolved || e.done !== resolved.done || e.queuedAt > resolved.queuedAt) {
-              keptActive.push(e);
-            }
-          }
-          const merged = latestPart.keepForOtherProfiles.concat(keptActive);
-          const writes: Record<string, string> = {};
-          writes[WIDGET_STORE_PENDING_TOGGLES_KEY] = serializePendingTodoToggles(merged);
-          return { writes: writes, result: undefined };
-        },
-        WIDGET_PREFS_NAME
-      );
-    }
-
-    if ((appliedCount > 0 || droppedCount > 0) && stillSameScope()) {
-      await refreshWidgetFromModelNow(context, model);
-    }
-  } catch (_) {}
-  return appliedCount;
+    // Publish the confirmed completion before the directory read can finish.
+    if (isCurrent()) await formSyncController.syncFromModel(context, model, true, isCurrent);
+  }
+  return acknowledged.size;
 }
 
 export async function refreshWidgetFromModelNow(context: common.Context, model: ClientModel): Promise<void> {

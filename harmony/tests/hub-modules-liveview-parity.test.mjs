@@ -88,9 +88,9 @@ registerHooks({
             CapsuleType: { CAPSULE_TYPE_TEXT: 1, CAPSULE_TYPE_TIMER: 2, CAPSULE_TYPE_PROGRESS: 3 },
             LifeCycleMode: { STOP_BY_APP: 0, AUTO_STOP_WHEN_APP_TERMINATE: 1 },
             async isLiveViewEnabled() { return s.systemEnabled; },
-            async startLiveView() { s.started++; },
-            async updateLiveView() {},
-            async stopLiveView() { s.stopped++; }
+            async startLiveView() { s.started++; return { resultCode: 0 }; },
+            async updateLiveView() { return { resultCode: 0 }; },
+            async stopLiveView() { s.stopped++; return { resultCode: 0 }; }
           };
         `
       };

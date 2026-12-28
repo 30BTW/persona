@@ -472,6 +472,7 @@ export class ShellWorkstation {
       working: this.floatWindow.pulseWorking,
       unread: this.floatWindow.pulseUnread,
       topPendingTitle: this.floatWindow.pulseTopTitle,
+      topPendingProfile: this.floatWindow.pulseTopProfile,
       topPendingManager: this.floatWindow.pulseTopManager,
       topPendingMachine: this.floatWindow.pulseTopMachine,
       topPendingSession: this.floatWindow.pulseTopSession

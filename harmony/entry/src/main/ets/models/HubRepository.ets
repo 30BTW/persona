@@ -17,6 +17,7 @@ import { ResourceRow, Wire, ChatMessage, Decision, DecisionField, SessionLaunche
 import { LocalStore } from '../platform/LocalStore';
 import { MutationStore, MutationRecord } from './MutationStore';
 import type { PersonalTodoRequest } from '../core/PersonalTodos';
+import type { MessageReceiptTarget } from '../core/TransportPolicy';
 import type { CallFirstStartOptions } from '../core/StarterCallCoordinator';
 import {
   domainDetailRow,
@@ -258,7 +259,8 @@ export class HubRepository {
     op: string,
     messageRequestBytes: number | undefined,
     timeout: number | undefined,
-    headers: Record<string, string> | undefined
+    headers: Record<string, string> | undefined,
+    receiptTarget: MessageReceiptTarget = 'agent'
   ): Promise<string> {
     const verb = (method || 'GET').toUpperCase();
     const isTaskFamily = (p: string): boolean =>
@@ -278,7 +280,7 @@ export class HubRepository {
       let responseText: string;
       try {
         try {
-          responseText = await this.transport.request(path, method, payload, op, messageRequestBytes, timeout, headers);
+          responseText = await this.transport.request(path, method, payload, op, messageRequestBytes, timeout, headers, receiptTarget);
         } catch (error) {
           const evidence = error instanceof HttpFailure ? error as Object as RouteAbsenceEvidence : undefined;
           const legacyPath = legacyPathForTaskPath(path, method);
@@ -318,7 +320,7 @@ export class HubRepository {
   async call(path: string, method: string = 'GET', body: Record<string, Object> = {}, op: string = '', admit?: () => boolean, completedAsAck: boolean = false,
     acknowledged?: (result: Record<string, Object>) => boolean, emptyRequest: boolean = false,
     messageRequestBytes?: number, extraHeaders?: Record<string, string>, customTimeout?: number,
-    prepare?: (recordId: string) => Promise<boolean>): Promise<Record<string, Object>> {
+    prepare?: (recordId: string) => Promise<boolean>, receiptTarget: MessageReceiptTarget = 'agent'): Promise<Record<string, Object>> {
     const payload=method==='GET' || emptyRequest && !Object.keys(body).length ? '' : JSON.stringify(body);
     const catalogRead = method === 'GET' && /^\/api\/v1\/machines\/[^/]+\/launchers\/[^/]+\/models(?:\?|$)/.test(path);
     // An earlier transcript page can make the Hub read a long file from the computer; it is prefetched, so waiting is unseen.
@@ -332,7 +334,7 @@ export class HubRepository {
       if (admit && !admit()) throw new HttpFailure(0, 'request_updated', false);
       let result: Record<string, Object>;
       try {
-        result = Wire.parse(await this.requestWithLegacyTwin(path, method, payload, op, messageRequestBytes, timeout, extraHeaders));
+        result = Wire.parse(await this.requestWithLegacyTwin(path, method, payload, op, messageRequestBytes, timeout, extraHeaders, receiptTarget));
       } catch (error) {
         if (error instanceof HttpFailure && error.status !== 409) throw error;
         const normalized = this.propagateCallFailure(error as Object);
@@ -359,7 +361,7 @@ export class HubRepository {
         if (!prepared) { await this.mutations.finish(record, 'failed'); throw new HttpFailure(0, 'request_updated', false); }
       }
       if (admit && !admit()) { await this.mutations.finish(record, 'failed'); throw new HttpFailure(0, 'request_updated', false); }
-      const result = Wire.parse(await this.requestWithLegacyTwin(path, method, payload, record.id, messageRequestBytes, timeout, extraHeaders));
+      const result = Wire.parse(await this.requestWithLegacyTwin(path, method, payload, record.id, messageRequestBytes, timeout, extraHeaders, receiptTarget));
       const state = Wire.text(result, 'state');
       if (state === 'pending' || state === 'unknown' || Wire.text(result, 'delivered') === 'unknown') {
         pendingReceipt = state === 'pending'; await this.mutations.finish(record, pendingReceipt ? 'pending' : 'unknown');
@@ -713,7 +715,7 @@ export class HubRepository {
   }
   async send(row: ResourceRow, text: string, op: string, context: string, images: Object[] = [], admit?: () => boolean, messageRequestBytes?: number,
     editGroupId: string = '', reuseImagesFromItemId: string = '', clearDraft: string = '', applySwitch: boolean = false, steer?: boolean,
-    prepare?: (recordId: string) => Promise<boolean>): Promise<Record<string, Object>> {
+    prepare?: (recordId: string) => Promise<boolean>, receiptTarget?: MessageReceiptTarget): Promise<Record<string, Object>> {
     const sid = row.session || row.id;
     if (sid.includes('@') || Wire.bool(row.data(), 'is_subagent') || Wire.text(row.data(), 'source_kind') === 'subagent_transcript') {
       throw new HttpFailure(409, 'subagent_read_only');
@@ -725,7 +727,9 @@ export class HubRepository {
     if (clearDraft) body['clear_draft'] = clearDraft;
     if (applySwitch) body['apply_switch'] = true;
     if (typeof steer === 'boolean') body['steer'] = steer;
-    return this.call('/api/v1/sessions/' + segment(row.machine) + '/' + segment(sid) + '/messages', 'POST', body, op, admit, true, undefined, false, messageRequestBytes, undefined, applySwitch ? HUB_SWITCH_SEND_WAIT_MS : undefined, prepare);
+    const target: MessageReceiptTarget = receiptTarget ?? (row.kind === 'conversation' || Wire.bool(row.data(), 'assistant') ? 'assistant' : 'agent');
+    return this.call('/api/v1/sessions/' + segment(row.machine) + '/' + segment(sid) + '/messages', 'POST', body,
+      op, admit, true, undefined, false, messageRequestBytes, undefined, applySwitch ? HUB_SWITCH_SEND_WAIT_MS : undefined, prepare, target);
   }
   async gitReview(machine: string, cwd: string, paths: readonly string[] = [], admit?: () => boolean): Promise<Record<string, Object>> {
     const query: string[] = ['cwd=' + segment(cwd)];

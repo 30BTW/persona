@@ -6,6 +6,25 @@
  * with exact fallback defaults if any individual task rejects.
  */
 
+/** Callbacks are the identity of subscriptions. The existing void registration API stays stable. */
+const clientHookReleases: WeakMap<Object, () => void> = new WeakMap();
+
+export function bindClientHook(hook: Object, release: () => void): void {
+  clientHookReleases.set(hook, release);
+}
+
+export function subscribeClientHook<T extends Object>(listeners: Set<T>, hook: T): void {
+  listeners.add(hook);
+  bindClientHook(hook, (): void => { listeners.delete(hook); });
+}
+
+export function releaseClientHook(hook: Object): void {
+  const release = clientHookReleases.get(hook);
+  if (!release) return;
+  clientHookReleases.delete(hook);
+  release();
+}
+
 export interface ColdStartMetrics {
   readonly openMs: number;
   readonly parallelStageMs: number;

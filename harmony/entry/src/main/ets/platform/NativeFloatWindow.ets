@@ -103,6 +103,7 @@ export interface FloatPulseSummary {
   readonly working: number;
   readonly unread: number;
   readonly topPendingTitle: string;
+  readonly topPendingProfile?: string;
   readonly topPendingManager?: string;
   readonly topPendingMachine: string;
   readonly topPendingSession: string;
@@ -314,6 +315,7 @@ export class NativeFloatWindow {
   @Trace pulseWorking: number = 0;
   @Trace pulseUnread: number = 0;
   @Trace pulseTopTitle: string = '';
+  @Trace pulseTopProfile: string = '';
   @Trace pulseTopManager: string = '';
   @Trace pulseTopMachine: string = '';
   @Trace pulseTopSession: string = '';
@@ -498,6 +500,7 @@ export class NativeFloatWindow {
     this.pulseWorking = summary.working;
     this.pulseUnread = summary.unread;
     this.pulseTopTitle = summary.topPendingTitle;
+    this.pulseTopProfile = summary.topPendingProfile || summary.hubId;
     this.pulseTopManager = summary.topPendingManager || '';
     this.pulseTopMachine = summary.topPendingMachine;
     this.pulseTopSession = summary.topPendingSession;

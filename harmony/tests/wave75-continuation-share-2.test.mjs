@@ -217,7 +217,7 @@ test('3. Runtime EntryAbility.onContinue and IndexRouteHelpers enforce isolation
           specifier === '../core/XiaoYiRoutes' || specifier === '../core/NativeShortcuts' ||
           specifier === '../core/HomeShortcuts' || specifier === '../core/ShareExtensionFlow' ||
           specifier === '../core/MeetingGuard' || specifier === '../core/PushNotificationPolicy' ||
-          specifier === '../core/NativeTemplates') {
+          specifier === '../core/SessionRouteOwner' || specifier === '../core/NativeTemplates') {
           return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
         }
         if (specifier === '../models/Wire') return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
