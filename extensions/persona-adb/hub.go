@@ -71,12 +71,12 @@ func (c hubConfig) allowedSerials() []string {
 // Lock order: mu is never held while acquiring leases.mu, ledger.mu, audit.mu,
 // or performing RPC/filesystem I/O.
 type hubApp struct {
-	mu          sync.RWMutex
-	cfg         hubConfig
-	hub         *ext.Hub
-	audit       *auditLog
-	leases      *leaseTable
-	ledger      *writeLedger
+	mu            sync.RWMutex
+	cfg           hubConfig
+	hub           *ext.Hub
+	audit         *auditLog
+	leases        *leaseTable
+	ledger        *writeLedger
 	dataDir       string
 	fallbackDir   string
 	renewEvery    time.Duration
@@ -243,6 +243,9 @@ func decodeObject(raw json.RawMessage, dst any) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return errors.New("expected JSON object")
+	}
+	if err := adbwire.CheckStrictJSONObject(raw, adbwire.MaxRPCJSONBytes); err != nil {
+		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	if err := dec.Decode(dst); err != nil {
