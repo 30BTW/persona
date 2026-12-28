@@ -401,13 +401,20 @@ func InertPythonCode(words []string) bool {
 	return strings.Count(bare, "import") == len(LarkPythonImport.FindAllString(bare, -1))
 }
 
+const pythonCommonReachWords = `os|posix|nt|modules|system|popen\w*|spawn\w*|exec\w*|fork\w*|eval|` +
+	`compile|getattr|setattr|delattr|attrgetter|itemgetter|methodcaller|vars|globals|locals|breakpoint|help|pty|ctypes|importlib|runpy|pickle|marshal|` +
+	`Formatter|get_field|get_value|posix_spawn\w*|environ|putenv|unsetenv|get_type_hints|ForwardRef|_eval_type|` +
+	`meta_path|path_hooks|path_importer_cache|find_spec|find_module|load_module|create_module|source_to_code|` +
+	`remote_exec|breakpointhook|excepthook|unraisablehook|displayhook|addaudithook|settrace|setprofile|call_tracing|monitoring|` +
+	`gi_frame|gi_code|cr_frame|cr_code|ag_frame|ag_code|tb_frame|f_builtins|f_globals|f_locals|f_back|f_code|f_trace|` +
+	`func_globals|func_code|func_closure|inspect|builtins|bltns|` +
+	`FunctionType|CodeType|LambdaType|ModuleType|FrameType|TracebackType|annotationlib`
+
 var (
 	// LarkPythonImport: `import a, b.c as d` (2) and `from a.b import c` (3).
 	LarkPythonImport = lazyre.New(`(?m)(?:^|;)[ \t]*(?:(import)[ \t]+([\w., \t]+)|(from)[ \t]+([\w.]+)[ \t]+import\b)`)
 	// LarkPythonReach: names that reach a process, other code or the interpreter's internals, as words of the code.
-	LarkPythonReach = lazyre.New(`\b(?:os|posix|nt|modules|subprocess|system|popen\w*|spawn\w*|exec\w*|fork\w*|eval|` +
-		`compile|getattr|setattr|delattr|attrgetter|itemgetter|methodcaller|vars|globals|locals|breakpoint|help|pty|ctypes|importlib|runpy|pickle|marshal|` +
-		`Formatter|get_field|get_value|posix_spawn\w*|environ|putenv|unsetenv|get_type_hints|ForwardRef|_eval_type)\b|(?:^|[^\w])_+[A-Za-z]`)
+	LarkPythonReach = lazyre.New(`\b(?:subprocess|` + pythonCommonReachWords + `)\b|(?:^|[^\w])_+[A-Za-z]`)
 	// LarkPythonCall: a call by bare name (not a method), and what code defines: `def f`, `class C`, `f = lambda`.
 	LarkPythonCall       = lazyre.New(`(?:^|[^.\w])([A-Za-z_]\w*)\s*\(`)
 	LarkPythonDefined    = lazyre.New(`(?m)(?:^|;)[ \t]*(?:(?:def|class)[ \t]+(\w+)|(\w+)[ \t]*=[ \t]*lambda\b)`)
