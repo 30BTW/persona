@@ -496,6 +496,9 @@ func TestAVisitorsStartIsKeptWithItsProcess(t *testing.T) {
 			done := make(chan error, 1)
 			go func(h *visitorNodeHarness) { _, err := h.call(c.method, p); done <- err }(w.h)
 			<-asked
+			if err := w.h.peer.Call(t.Context(), "node.info", map[string]any{}, nil); err != nil { // what the node saved before it answers has reached the hub
+				t.Fatal(err)
+			}
 			if st := string(w.h.state(c.id)); !strings.Contains(st, `"visitor":true`) || !strings.Contains(st, `"visitor_process":"`) {
 				t.Errorf("kept as %s when the runtime is asked", st)
 			}

@@ -2,13 +2,10 @@ package testkit
 
 import (
 	"encoding/json"
-	"errors"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // modeCycle is what shift+tab walks through in a Claude Code started without bypass permissions.
@@ -142,13 +139,16 @@ func CheckTerminalModeSwitchUnseenIsUnknown(t *testing.T, fixture ModelQueueFixt
 			if !slices.Equal(s.went, []string{"acceptEdits", "plan"}) || len(d.Typed()) != 1 {
 				t.Fatalf("went through %v, typed %v; want one key", s.went, d.Typed())
 			}
-			var refused *rpc.Error
-			var data struct {
-				Delivered string `json:"delivered"`
-				Retryable *bool  `json:"retryable"`
+			var refused struct { // as the caller receives it; rpc's own tests use this package, so it cannot import rpc
+				Code string `json:"code"`
+				Data struct {
+					Delivered string `json:"delivered"`
+					Retryable *bool  `json:"retryable"`
+				} `json:"data"`
 			}
-			if !errors.As(err, &refused) || json.Unmarshal(refused.Data, &data) != nil || refused.Code != d.ModesTUIFailed ||
-				data.Delivered != "unknown" || data.Retryable == nil || *data.Retryable {
+			answer, marshalErr := json.Marshal(err)
+			if marshalErr != nil || json.Unmarshal(answer, &refused) != nil || refused.Code != d.ModesTUIFailed ||
+				refused.Data.Delivered != "unknown" || refused.Data.Retryable == nil || *refused.Data.Retryable {
 				t.Fatalf("answered %+v", err)
 			}
 			if took <= 15*time.Second || took >= 20*time.Second {
