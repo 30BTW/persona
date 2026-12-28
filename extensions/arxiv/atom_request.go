@@ -75,6 +75,9 @@ func (c *client) atom(ctx context.Context, query url.Values, limit int64) ([]byt
 	defer release()
 	res, err := c.http.Do(req)
 	if err != nil {
+		if res != nil && res.Body != nil {
+			_ = res.Body.Close()
+		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

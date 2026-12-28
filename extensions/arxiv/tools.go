@@ -63,6 +63,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 	}
 	switch name {
 	case "arxiv_search":
+		in.Query = strings.TrimSpace(in.Query)
 		if in.Query == "" {
 			in.Recent = true
 		}

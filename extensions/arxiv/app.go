@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"sync"
 	"time"
@@ -39,7 +40,18 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	return nil, nil
 }
 
+func shouldIgnoreHealthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ie inputError
+	return errors.Is(err, context.Canceled) || errors.Is(err, errNotFound) || errors.As(err, &ie)
+}
+
 func (a *app) record(err error) {
+	if shouldIgnoreHealthError(err) {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err == nil {
