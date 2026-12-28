@@ -9,16 +9,16 @@ import (
 )
 
 // The manager coalesces pending puts and separately merges against the saved row.
-// Both paths must preserve omitted keys, including across an explicit clear.
+// On both paths a key that an older node omitted is a cleared value, except that a segment epoch never moves back.
 func TestNodeSessionRestartFields(t *testing.T) {
 	d, ctx := open(t), t.Context()
-	for _, tc := range []struct{ key, initial, update, want, final string }{
-		{"is_main", "true", "false", "false", "true"},
-		{"plan_then", `"default"`, `""`, `""`, `"acceptEdits"`},
-		{"task_execution", "true", "false", "false", "true"},
-		{"desktop_import_plan", "true", "false", "false", "true"},
-		{"retired_at_epoch", "10", "4", "10", "30"},
-		{"min_segment_epoch", "20", "6", "20", "40"},
+	for _, tc := range []struct{ key, initial, omitted, update, want, final string }{
+		{"is_main", "true", "false", "false", "false", "true"},
+		{"plan_then", `"default"`, `""`, `""`, `""`, `"acceptEdits"`},
+		{"task_execution", "true", "false", "false", "false", "true"},
+		{"desktop_import_plan", "true", "false", "false", "false", "true"},
+		{"retired_at_epoch", "10", "10", "4", "10", "30"},
+		{"min_segment_epoch", "20", "20", "6", "20", "40"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			var pending NodeSession
@@ -51,7 +51,8 @@ func TestNodeSessionRestartFields(t *testing.T) {
 				}
 			}
 			put(tc.initial, tc.initial)
-			put("", tc.initial) // old node
+			put("", tc.omitted) // an older node cleared it
+			put(tc.initial, tc.initial)
 			put(tc.update, tc.want)
 			put("", tc.want)
 			put(tc.final, tc.final)
@@ -69,6 +70,13 @@ func TestMergeNodeSessionRestartFields(t *testing.T) {
 			put := make(map[string]any)
 			for _, key := range []string{"is_main", "task_execution", "desktop_import_plan", "plan_then", "retired_at_epoch", "min_segment_epoch"} {
 				if !rapid.Bool().Draw(t, "include "+key) {
+					switch key {
+					case "retired_at_epoch", "min_segment_epoch":
+					case "plan_then":
+						want[key] = ""
+					default:
+						want[key] = false
+					}
 					continue
 				}
 				switch key {

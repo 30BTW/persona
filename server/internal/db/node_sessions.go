@@ -171,14 +171,14 @@ type NodeSession struct {
 	DispatchReadonly         bool   `json:"dispatch_readonly,omitempty"`
 	EnforceReadonlyRuntime   string `json:"enforce_readonly_runtime,omitempty"`
 	EnforceReadonlyOSSandbox bool   `json:"enforce_readonly_os_sandbox,omitempty"`
-	// The latest snapshot owns main status, post-plan mode, strict execution and the desktop import mode.
-	// A nil pointer means the sending node omitted that key. False and "" clear an earlier value.
-	IsMain            *bool   `json:"is_main,omitempty"`
-	PlanThen          *string `json:"plan_then,omitempty"`
-	TaskExecution     *bool   `json:"task_execution,omitempty"`
-	DesktopImportPlan *bool   `json:"desktop_import_plan,omitempty"`
-	RetiredAtEpoch    int64   `json:"retired_at_epoch,omitempty"`
-	MinSegmentEpoch   int64   `json:"min_segment_epoch,omitempty"`
+	// The latest snapshot owns main status, post-plan mode, strict execution and the desktop import mode. Older nodes
+	// omit a false or empty value, so an omission clears. The two segment epochs only move forward.
+	IsMain            bool   `json:"is_main"`
+	PlanThen          string `json:"plan_then"`
+	TaskExecution     bool   `json:"task_execution"`
+	DesktopImportPlan bool   `json:"desktop_import_plan"`
+	RetiredAtEpoch    int64  `json:"retired_at_epoch,omitempty"`
+	MinSegmentEpoch   int64  `json:"min_segment_epoch,omitempty"`
 	// What an assistant conversation's rewinds left (node/session_state.go): the one its next message goes on from, the
 	// cuts its transcript does not show by itself, and the messages that go in again. Node-owned, the cuts and messages
 	// opaque here. Every put carries the whole record, so the newest wins and an omission clears.
@@ -259,13 +259,8 @@ const putNodeSessionSQL = `WITH saved AS (
 			THEN EXCLUDED.value || jsonb_build_object('stop_cause', settings.value->'stop_cause',
 				'stop_cause_at', settings.value->'stop_cause_at')
 			ELSE EXCLUDED.value END)
-			-- An older node can omit any key. Each segment fence advances independently.
-			|| jsonb_build_object(
-				'is_main', COALESCE($89::boolean, (settings.value->>'is_main')::boolean),
-				'plan_then', COALESCE($90::text, settings.value->>'plan_then'),
-				'task_execution', COALESCE($91::boolean, (settings.value->>'task_execution')::boolean),
-				'desktop_import_plan', COALESCE($92::boolean, (settings.value->>'desktop_import_plan')::boolean),
-				'retired_at_epoch', GREATEST($93::bigint, (settings.value->>'retired_at_epoch')::bigint),
+			-- Each segment fence advances independently.
+			|| jsonb_build_object('retired_at_epoch', GREATEST($93::bigint, (settings.value->>'retired_at_epoch')::bigint),
 				'min_segment_epoch', GREATEST($94::bigint, (settings.value->>'min_segment_epoch')::bigint))
 			-- ran_at only moves forward; an older node omitting a role cannot clear it.
 			-- automatic_compacts preserves an older node's omission, but accepts explicit JSON null or [].
@@ -563,12 +558,12 @@ type nodeModel struct {
 	EnforceReadonlyRuntime   string `json:"enforce_readonly_runtime"`
 	EnforceReadonlyOSSandbox bool   `json:"enforce_readonly_os_sandbox"`
 
-	IsMain            *bool   `json:"is_main"`
-	PlanThen          *string `json:"plan_then"`
-	TaskExecution     *bool   `json:"task_execution"`
-	DesktopImportPlan *bool   `json:"desktop_import_plan"`
-	RetiredAtEpoch    int64   `json:"retired_at_epoch"`
-	MinSegmentEpoch   int64   `json:"min_segment_epoch"`
+	IsMain            bool   `json:"is_main"`
+	PlanThen          string `json:"plan_then"`
+	TaskExecution     bool   `json:"task_execution"`
+	DesktopImportPlan bool   `json:"desktop_import_plan"`
+	RetiredAtEpoch    int64  `json:"retired_at_epoch"`
+	MinSegmentEpoch   int64  `json:"min_segment_epoch"`
 
 	PendingRewindAnchor  string          `json:"pending_rewind_anchor"`
 	PendingRewindCutUUID string          `json:"pending_rewind_cut_uuid"`

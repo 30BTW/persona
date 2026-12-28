@@ -48,7 +48,8 @@ var recordFieldRules = []struct{ load, put, adopt, restore, fields string }{
 	{"in+own", "own|in", "own+in", "own", "SegmentInputs"},
 	{"own|in", "own|in", "own", "own", "SegmentOperation LaunchTranscript TodoCreationID RuntimeAssistant"},
 	{"own", "own|in", "own", "own", "CreationID IsSubagent OrcaBackendWorkspace"},
-	{"own", "max", "own", "own", "RetiredAtEpoch MinSegmentEpoch StopCauseAt"},
+	{"max", "max", "own", "own", "RetiredAtEpoch MinSegmentEpoch"},
+	{"own", "max", "own", "own", "StopCauseAt"},
 	{"own", "in|own", "own", "own", "RanAt OrcaTerminal"},
 	{"own|in", "own", "own", "own", "CodexGoalPause"},
 	{"in|own", "own", "own", "own", "DiscussionLedger"}, // two readable ledgers: compaction/discussion

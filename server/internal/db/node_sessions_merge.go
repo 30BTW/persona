@@ -1,7 +1,6 @@
 package db
 
 import (
-	"cmp"
 	"encoding/json"
 	"slices"
 
@@ -56,11 +55,7 @@ func MergeNodeSession(newer *NodeSession, older NodeSession) {
 	mergedStartUnknown := olderStartUnknown && newer.StartedAt.IsZero()
 	newer.startUnknownOverride = &mergedStartUnknown
 
-	// Match the SQL conflict update. Only an omitted key inherits the previous snapshot.
-	newer.IsMain = cmp.Or(newer.IsMain, older.IsMain)
-	newer.PlanThen = cmp.Or(newer.PlanThen, older.PlanThen)
-	newer.TaskExecution = cmp.Or(newer.TaskExecution, older.TaskExecution)
-	newer.DesktopImportPlan = cmp.Or(newer.DesktopImportPlan, older.DesktopImportPlan)
+	// Match the SQL conflict update.
 	newer.RetiredAtEpoch = max(newer.RetiredAtEpoch, older.RetiredAtEpoch)
 	newer.MinSegmentEpoch = max(newer.MinSegmentEpoch, older.MinSegmentEpoch)
 
