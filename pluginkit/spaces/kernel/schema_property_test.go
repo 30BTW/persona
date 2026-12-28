@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -258,51 +259,73 @@ func TestSchemaRoundTripAndValidationProperty(t *testing.T) {
 		total.rollupProps += stats.rollupProps
 
 		// Each mutation breaks exactly one invariant and must be refused.
+		firstA := func(b *Base) *Entity {
+			for _, e := range b.Spaces[0].Entities {
+				if e != nil && e.Type == "a" {
+					return e
+				}
+			}
+			t.Fatalf("seed %d: no entity of type a", seed)
+			return nil
+		}
 		invalid := []struct {
-			name   string
-			mutate func(b *Base)
+			name    string
+			mutate  func(b *Base)
+			wantErr string
 		}{
-			{"empty type name", func(b *Base) { b.Spaces[0].Types[0].Name = "" }},
-			{"bad prop key", func(b *Base) { b.Spaces[0].Types[0].Props[0].Key = "Bad" }},
-			{"builtin prop key", func(b *Base) { b.Spaces[0].Types[0].Props[0].Key = "title" }},
-			{"unknown prop kind", func(b *Base) { b.Spaces[0].Types[0].Props[0].Kind = "bogus" }},
-			{"duplicate prop key", func(b *Base) { b.Spaces[0].Types[0].Props[1].Key = b.Spaces[0].Types[0].Props[0].Key }},
-			{"unknown stage phase", func(b *Base) { b.Spaces[0].Types[1].Flow[0].Phase = "later" }},
-			{"duplicate stage name", func(b *Base) { b.Spaces[0].Types[1].Flow[1].Name = b.Spaces[0].Types[1].Flow[0].Name }},
-			{"unknown view kind", func(b *Base) { b.Spaces[0].Types[0].Views[0].Kind = "map" }},
-			{"card lead missing", func(b *Base) { b.Spaces[0].Types[0].Card.Lead = "nope" }},
-			{"bad entity status", func(b *Base) { b.Spaces[0].Entities[0].Status = "不存在" }},
-			{"padded entity title", func(b *Base) { b.Spaces[0].Entities[0].Title = " 甲 " }},
+			{"empty type name", func(b *Base) { b.Spaces[0].Types[0].Name = "" }, ""},
+			{"bad prop key", func(b *Base) { b.Spaces[0].Types[0].Props[0].Key = "Bad" }, ""},
+			{"builtin prop key", func(b *Base) { b.Spaces[0].Types[0].Props[0].Key = "title" }, ""},
+			{"unknown prop kind", func(b *Base) { b.Spaces[0].Types[0].Props[0].Kind = "bogus" }, ""},
+			{"duplicate prop key", func(b *Base) { b.Spaces[0].Types[0].Props[1].Key = b.Spaces[0].Types[0].Props[0].Key }, ""},
+			{"unknown stage phase", func(b *Base) { b.Spaces[0].Types[1].Flow[0].Phase = "later" }, ""},
+			{"duplicate stage name", func(b *Base) { b.Spaces[0].Types[1].Flow[1].Name = b.Spaces[0].Types[1].Flow[0].Name }, ""},
+			{"unknown view kind", func(b *Base) { b.Spaces[0].Types[0].Views[0].Kind = "map" }, ""},
+			{"card lead missing", func(b *Base) { b.Spaces[0].Types[0].Card.Lead = "nope" }, ""},
+			{"bad entity status", func(b *Base) { b.Spaces[0].Entities[0].Status = "不存在" }, ""},
+			{"padded entity title", func(b *Base) { b.Spaces[0].Entities[0].Title = " 甲 " }, ""},
 			{"unknown value key", func(b *Base) {
 				if b.Spaces[0].Entities[0].Values == nil {
 					b.Spaces[0].Entities[0].Values = map[string]any{}
 				}
 				b.Spaces[0].Entities[0].Values["nope"] = "x"
-			}},
+			}, ""},
 			{"stored rollup value", func(b *Base) {
-				if b.Spaces[0].Entities[0].Values == nil {
-					b.Spaces[0].Entities[0].Values = map[string]any{}
+				e := firstA(b)
+				if e.Values == nil {
+					e.Values = map[string]any{}
 				}
-				b.Spaces[0].Entities[0].Values["cnt"] = 1.0
-			}},
+				e.Values["cnt"] = 1.0
+			}, "汇总「数量」不能存储值"},
 			{"dangling relation", func(b *Base) {
-				if b.Spaces[0].Entities[0].Values == nil {
-					b.Spaces[0].Entities[0].Values = map[string]any{}
+				e := firstA(b)
+				if e.Values == nil {
+					e.Values = map[string]any{}
 				}
-				b.Spaces[0].Entities[0].Values["rel_b"] = []any{"missing"}
-			}},
+				e.Values["rel_b"] = []any{"missing"}
+			}, "关联的记录不存在或类型不对"},
 			{"self typed relation", func(b *Base) {
-				if b.Spaces[0].Entities[0].Values == nil {
-					b.Spaces[0].Entities[0].Values = map[string]any{}
+				e := firstA(b)
+				if e.Values == nil {
+					e.Values = map[string]any{}
 				}
-				b.Spaces[0].Entities[0].Values["rel_b"] = []any{b.Spaces[0].Entities[0].ID}
-			}},
+				e.Values["rel_b"] = []any{e.ID}
+			}, "不能关联它自己"},
 		}
 		for _, tc := range invalid {
 			c := spClone(t, raw)
 			tc.mutate(c)
-			if err := c.Check(); err == nil {
+			err := c.Check()
+			if err == nil {
 				t.Fatalf("seed %d mutation %s was accepted", seed, tc.name)
+			}
+			if tc.wantErr != "" {
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("seed %d mutation %s: error = %v, want it to name %q", seed, tc.name, err, tc.wantErr)
+				}
+				if strings.Contains(err.Error(), "没有属性") {
+					t.Fatalf("seed %d mutation %s: error = %v hit the unknown value key branch", seed, tc.name, err)
+				}
 			}
 			total.invalidRefused++
 		}
