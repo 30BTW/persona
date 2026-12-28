@@ -1013,7 +1013,7 @@
         },
         "harmony/entry/src/main/ets/components/PhoneSessionHeading.ets": {"containers": ["build"], "bindings": ["compactTitle"]},
         "harmony/entry/src/main/ets/components/RemovalActions.ets": {"builders": ["buildWave40ChatActions"]},
-        "harmony/entry/src/main/ets/components/SessionReviewMenu.ets": {"bindings": ["TitleSessionActionsMenu"]},
+        "harmony/entry/src/main/ets/components/SessionReviewMenu.ets": {"bindings": ["TitleSessionActionsMenu", "SessionActionsMenu", "SessionActionsChooserList"]},
         "harmony/entry/src/main/ets/core/ConversationPlacements.ts": {"bindings": ["headerPlacements"]}
       }
     },
