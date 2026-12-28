@@ -29,6 +29,7 @@ type Entry struct {
 	record       wire.MemoryEntry
 	id           string
 	source       string
+	workerShared bool
 	sceneMatched bool
 	where        *proto.AssistantEntryWhere
 	who          *proto.AssistantEntryWho
@@ -59,6 +60,12 @@ func (e Entry) AllSources(allowed func(string) bool) bool {
 		}
 	}
 	return true
+}
+
+// WithVerifiedWorkerShare records a verified grant for display only.
+func (e Entry) WithVerifiedWorkerShare() Entry {
+	e.workerShared = true
+	return e
 }
 
 // AtObservation uses the time of a verified local source revision.

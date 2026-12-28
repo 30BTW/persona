@@ -54,9 +54,9 @@ func TestClassifyAndSanitizeTurnMemoryInjections(t *testing.T) {
 	if !ok {
 		t.Fatal("FromWire project failed")
 	}
-	proj = proj.AtSource("archive", true, true)
+	proj = proj.AtSource("archive", true, true).WithVerifiedWorkerShare()
 
-	ext, ok, _ := FromWire(wire.MemoryEntry{ID: "hs-1", Text: "Prefers concise release notes machine_id=box-42 session_id=s-99", SourceRef: "external:notes/1.md", Layer: "fact", Status: "active"})
+	ext, ok, _ := FromWire(wire.MemoryEntry{ID: "hs-1", Text: "Prefers concise release notes machine_id=box-42 session_id=s-99", SourceRef: "projects/alpha/summary.md", Layer: "fact", Status: "active"})
 	if !ok {
 		t.Fatal("FromWire extension memory failed")
 	}
@@ -110,14 +110,12 @@ func TestClassifyInjectionSourceNeutralExtensionLabel(t *testing.T) {
 			t.Fatalf("%s source = %q, want extension", source, got)
 		}
 	}
-	// Project and local classifications stay unchanged.
-	if got := ClassifyInjectionSource(fromWire("archive", "projects/alpha/memory.jsonl")); got != proto.MemoryInjectionSourceProjectShared {
-		t.Fatalf("projects/ ref = %q, want project_shared", got)
+	for _, ref := range []string{"projects/alpha/memory.jsonl", "project/alpha/summary.md", "projects/alpha/chats/log.md", "shared:unverified"} {
+		if got := ClassifyInjectionSource(fromWire("archive", ref)); got != proto.MemoryInjectionSourceLocalKB {
+			t.Fatalf("unverified %q source = %q, want local_kb", ref, got)
+		}
 	}
-	if got := ClassifyInjectionSource(fromWire("archive", "project/alpha/memory.jsonl")); got != proto.MemoryInjectionSourceProjectShared {
-		t.Fatalf("project/ ref = %q, want project_shared", got)
-	}
-	for _, source := range []string{"archive", "local", "kb", ""} {
+	for _, source := range []string{"archive", "local", "kb", "local_kb", ""} {
 		if got := ClassifyInjectionSource(fromWire(source, "chats/c1/summary.md")); got != proto.MemoryInjectionSourceLocalKB {
 			t.Fatalf("local source %q = %q, want local_kb", source, got)
 		}

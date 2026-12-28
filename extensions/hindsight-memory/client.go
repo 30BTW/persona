@@ -20,13 +20,15 @@ import (
 )
 
 type config struct {
-	Endpoint       string `json:"endpoint"`
-	Enabled        bool   `json:"enabled"`
-	AllowWrites    bool   `json:"allow_writes"`
-	OwnerID        string `json:"owner_id"`
-	DatasetID      string `json:"dataset_id"`
-	BankPrefix     string `json:"bank_prefix"`
-	TimeoutSeconds int    `json:"timeout_seconds"`
+	Endpoint          string   `json:"endpoint"`
+	Enabled           bool     `json:"enabled"`
+	AllowWrites       bool     `json:"allow_writes"`
+	OwnerID           string   `json:"owner_id"`
+	DatasetID         string   `json:"dataset_id"`
+	BankPrefix        string   `json:"bank_prefix"`
+	RecallRerankPrune *bool    `json:"recall_rerank_prune"`
+	RecallMinScore    *float64 `json:"recall_min_score"`
+	TimeoutSeconds    int      `json:"timeout_seconds"`
 }
 
 const sandboxHost = "host.persona.internal"
@@ -59,6 +61,13 @@ func normalizeConfig(c config, key string) (config, error) {
 	}
 	if c.DatasetID == "" {
 		c.DatasetID = "default"
+	}
+	if c.RecallRerankPrune == nil {
+		prune := true
+		c.RecallRerankPrune = &prune
+	}
+	if c.RecallMinScore != nil && *c.RecallMinScore < 0 {
+		return c, invalid("Minimum recall score must be nonnegative.")
 	}
 	if c.TimeoutSeconds == 0 {
 		c.TimeoutSeconds = 120

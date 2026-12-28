@@ -19,7 +19,15 @@ func (e *engine) configuredPartition(space string) partition {
 	return partition{OwnerID: e.cfg.OwnerID, SpaceID: space, DatasetID: e.cfg.DatasetID}
 }
 
+// A missing scores object is a legacy response. In passthrough mode the
+// fused rank alone does not distinguish a relevant hit from a nearest neighbor.
+type recallScores struct {
+	Reranker *float64 `json:"reranker"`
+	Keyword  *float64 `json:"keyword"`
+}
+
 type providerMemory struct {
+	Scores      *recallScores     `json:"scores,omitempty"`
 	ID          string            `json:"id"`
 	Text        string            `json:"text"`
 	Type        string            `json:"type"`
@@ -33,6 +41,15 @@ type providerMemory struct {
 	State       string            `json:"state"`
 	Edited      string            `json:"edited_at"`
 	Invalidated string            `json:"invalidated_at"`
+}
+
+func (m providerMemory) supportsQuery(query string) bool {
+	s := m.Scores
+	if s == nil || s.Reranker != nil || (s.Keyword != nil && *s.Keyword > 0) {
+		return true
+	}
+	// The keyword arm can miss a literal phrase in unsegmented text.
+	return utf8.RuneCountInString(query) >= 2 && strings.Contains(m.Text, query)
 }
 
 func (m providerMemory) kind() string {
@@ -171,7 +188,7 @@ type recallResponse struct {
 	Facts   map[string]providerMemory `json:"source_facts"`
 }
 
-func (b *bank) recallCandidates(a access, res recallResponse) []candidate {
+func (b *bank) recallCandidates(a access, res recallResponse, query string) []candidate {
 	type match struct {
 		candidate
 		parents []string
@@ -179,6 +196,9 @@ func (b *bank) recallCandidates(a access, res recallResponse) []candidate {
 	var matches []match
 	rawFacts := make(map[string]candidate)
 	for _, m := range res.Results {
+		if !m.supportsQuery(query) {
+			continue
+		}
 		c, allowed := b.candidate(a, m, res.Facts)
 		if !allowed {
 			continue
@@ -290,12 +310,16 @@ func (e *engine) recall(ctx context.Context, p recallRequest) (recallResult, err
 	var res recallResponse
 	query := map[string]any{
 		"query": p.Query, "budget": "mid", "max_tokens": p.MaxTokens,
-		"types": []string{"world", "experience", "observation"},
+		"rerank": map[string]bool{"prune": *e.cfg.RecallRerankPrune},
+		"types":  []string{"world", "experience", "observation"},
 		// The adapter folds only authorized parents and keeps their full text.
 		"prefer_observations": false,
 		// Hindsight rejects a flat tags filter alongside compound groups.
 		"tag_groups": groups,
 		"include":    map[string]any{"source_facts": map[string]int{"max_tokens": p.MaxTokens}},
+	}
+	if floor := e.cfg.RecallMinScore; floor != nil {
+		query["min_scores"] = map[string]float64{"final": *floor}
 	}
 	if err := b.client.request(ctx, http.MethodPost, b.path+"/memories/recall", query, &res); err != nil || res.Results == nil {
 		result.Degraded = "provider_unavailable"
@@ -313,7 +337,7 @@ func (e *engine) recall(ctx context.Context, p recallRequest) (recallResult, err
 	// the newest ledger so only its committed document records authorize the
 	// provider response. Purge tombstones remain a hard fence.
 	b.state = current
-	result.Candidates = b.recallCandidates(p.access, res)
+	result.Candidates = b.recallCandidates(p.access, res, strings.TrimSpace(p.Query))
 	if len(result.Candidates) > p.Limit {
 		result.Truncated = true
 		result.Candidates = result.Candidates[:p.Limit]
