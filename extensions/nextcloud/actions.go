@@ -8,13 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
 const (
-	maxNameBytes = 250
-	maxNoteBytes = 30000
+	maxNameBytes         = 250
+	maxNoteBytes         = 30000
+	detachedWriteTimeout = 30 * time.Second
 )
 
 type createArgs struct {
@@ -143,23 +146,26 @@ func (a *app) saveConfirmedNote(ctx context.Context, requestID string, cl *clien
 		}
 		return nil
 	}
+	var accountChanged atomic.Bool
 	text, replayed, err := receipts.commitWithKeys(ctx, requestID, key, legacyKey, preflight, func() (string, error) {
-		if err := cl.createNote(ctx, cl.username, in.Path, []byte(in.Text)); err != nil {
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedWriteTimeout)
+		defer cancel()
+		if err := cl.createNote(writeCtx, cl.username, in.Path, []byte(in.Text)); err != nil {
 			a.noteOutcome(cl, err)
 			return "", err
+		}
+		if !a.noteOutcome(cl, nil) {
+			accountChanged.Store(true)
+		} else if hub != nil {
+			_ = hub.Invalidate(pageUI)
 		}
 		return "Created Nextcloud Markdown note: " + in.Path, nil
 	})
 	if err != nil {
 		return actionResult{}, err
 	}
-	if !replayed {
-		if !a.noteOutcome(cl, nil) {
-			return actionResult{}, errors.New(textsFor(cl.locale).noteAccount)
-		}
-		if hub != nil {
-			_ = hub.Invalidate(pageUI)
-		}
+	if !replayed && accountChanged.Load() {
+		return actionResult{}, errors.New(textsFor(cl.locale).noteAccount)
 	}
 	return actionResult{Text: text}, nil
 }
