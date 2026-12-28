@@ -39,17 +39,35 @@ func StripReservedSendFields(p map[string]any) {
 }
 
 // ValidateSendControls validates optional client-supplied control fields on a hub send request (`steer`,
-// `migrate_auth_mode`), canonicalizing valid values in place and returning (status, code, i18nKey) on failure.
-// Explicit native sign-in migration (`migrate_auth_mode`) is only permitted for owner full-device sends (#36259).
+// `migrate_auth_mode`) case-insensitively to match downstream Go struct unmarshaling, rejecting duplicate
+// case-variant keys, canonicalizing valid keys and values in place, and returning (status, code, i18nKey)
+// on failure. Explicit native sign-in migration (`migrate_auth_mode`) is only permitted for owner
+// full-device sends (#36259).
 func ValidateSendControls(p map[string]any, allowMigrate bool) (status int, code, i18nKey string) {
-	if raw, present := p["steer"]; present {
-		if _, ok := raw.(bool); !ok {
+	steerKeys := collectFoldedKeys(p, "steer")
+	if len(steerKeys) > 1 {
+		return http.StatusBadRequest, "invalid_steer", "hub-send.invalid_steer"
+	}
+	if len(steerKeys) == 1 {
+		k := steerKeys[0]
+		v, ok := p[k].(bool)
+		if !ok {
 			return http.StatusBadRequest, "invalid_steer", "hub-send.invalid_steer"
 		}
+		if k != "steer" {
+			delete(p, k)
+			p["steer"] = v
+		}
 	}
-	if raw, present := p["migrate_auth_mode"]; present {
+	migrateKeys := collectFoldedKeys(p, "migrate_auth_mode")
+	if len(migrateKeys) > 1 {
+		return http.StatusBadRequest, "invalid_migrate_auth_mode", "hub-send.invalid_migrate_auth_mode"
+	}
+	if len(migrateKeys) == 1 {
+		k := migrateKeys[0]
+		raw := p[k]
 		if raw == nil {
-			delete(p, "migrate_auth_mode")
+			delete(p, k)
 			return 0, "", ""
 		}
 		mode, ok := raw.(string)
@@ -58,7 +76,7 @@ func ValidateSendControls(p map[string]any, allowMigrate bool) (status int, code
 		}
 		trimmed := strings.TrimSpace(mode)
 		if trimmed == "" {
-			delete(p, "migrate_auth_mode")
+			delete(p, k)
 			return 0, "", ""
 		}
 		canonical, valid := proto.CanonicalAgyNativeAuthMode(trimmed)
@@ -68,9 +86,22 @@ func ValidateSendControls(p map[string]any, allowMigrate bool) (status int, code
 		if !allowMigrate {
 			return http.StatusForbidden, "forbidden", "hub-send.migrate_forbidden"
 		}
+		if k != "migrate_auth_mode" {
+			delete(p, k)
+		}
 		p["migrate_auth_mode"] = canonical
 	}
 	return 0, "", ""
+}
+
+func collectFoldedKeys(p map[string]any, target string) []string {
+	var keys []string
+	for k := range p {
+		if strings.EqualFold(k, target) {
+			keys = append(keys, k)
+		}
+	}
+	return keys
 }
 
 // KeepableConflictCode reports whether a 409 send refusal should be handed to assistant.keep_undelivered so the
