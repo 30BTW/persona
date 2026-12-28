@@ -259,7 +259,7 @@ func TestHubMessagesWiresOriginAndSenderKind(t *testing.T) {
 			return map[string]any{
 				"messages": []map[string]any{
 					{"seq": 1, "at": at, "role": "user", "text": "Direct owner words", "origin": "human_direct", "sender_kind": "human"},
-					{"seq": 2, "at": at.Add(time.Minute), "role": "user", "text": "Relayed task note", "origin": "conversation", "sender_kind": "agent"},
+					{"seq": 2, "at": at.Add(time.Minute), "role": "user", "text": "Relayed task note", "origin": "a2a_relay", "sender_kind": "agent"},
 				},
 			}, nil
 		},
@@ -271,7 +271,7 @@ func TestHubMessagesWiresOriginAndSenderKind(t *testing.T) {
 	if turns[0].Origin != "human_direct" || turns[0].SenderKind != "human" {
 		t.Fatalf("turns[0] provenance = (%q, %q), want (human_direct, human)", turns[0].Origin, turns[0].SenderKind)
 	}
-	if turns[1].Origin != "conversation" || turns[1].SenderKind != "agent" {
-		t.Fatalf("turns[1] provenance = (%q, %q), want (conversation, agent)", turns[1].Origin, turns[1].SenderKind)
+	if turns[1].Origin != "a2a_relay" || turns[1].SenderKind != "agent" {
+		t.Fatalf("turns[1] provenance = (%q, %q), want (a2a_relay, agent)", turns[1].Origin, turns[1].SenderKind)
 	}
 }
