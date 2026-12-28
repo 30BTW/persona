@@ -27,6 +27,7 @@ export struct PhonePairingForm {
   @Event onSystemScan: () => void = () => {};
   @Event onPhoto: () => void = () => {};
   @Event onScanned: (value: string) => void = () => {};
+  @Event onPermissionPrompt: (active: boolean) => void = () => {};
   @Event onAccessExpanded: (expanded: boolean) => void = () => {};
   @Event onAccessID: (value: string) => void = () => {};
   @Event onAccessSecret: (value: string) => void = () => {};
@@ -302,7 +303,11 @@ export struct PhonePairingForm {
               }
             }
           } else {
-            PhonePairPreview({ active: !this.busy, onCode: (value: string) => this.onScanned(value) })
+            PhonePairPreview({
+              active: !this.busy,
+              onCode: (value: string) => this.onScanned(value),
+              onPermissionPrompt: (active: boolean) => this.onPermissionPrompt(active)
+            })
             Column({ space: 12 }) {
               this.actionRow(tr('phone_pair_system_scan'), $r('sys.symbol.qrcode'), 'pair.systemScan', () => this.onSystemScan())
               this.actionRow(tr('phone_pair_photo'), $r('sys.symbol.picture_on_square'), 'pair.choosePhoto', () => this.onPhoto())

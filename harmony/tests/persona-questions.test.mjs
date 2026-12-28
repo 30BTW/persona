@@ -60,6 +60,7 @@ registerHooks({
         export const nativeNotifications={async initialize(){},async clear(){},features(){return [];},receive(){}};
         export const nativeLiveView={async initialize(){},async receiveFleetEvent(){},async syncFromModel(){},async stopNow(){},setForeground(){}};
         export function resolveManagerScope(value){return value;}
+        export function requireManagerList(raw){return Array.isArray(raw)?raw:[];}
         export class SessionWorkspace {}
         export class HubTransport { async request(){return '{}';} close(){} }
         export class EndpointConfig {}

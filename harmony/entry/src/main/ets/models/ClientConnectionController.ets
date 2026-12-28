@@ -31,7 +31,7 @@ import { ChatAttachments } from './ChatAttachments';
 import { nativeNotifications } from '../platform/NativeNotifications';
 import { nativeLiveView } from '../platform/NativeLiveView';
 import type { LiveViewPrefsStorage } from '../platform/NativeLiveView';
-import { resolveManagerScope } from '../core/ScopePolicy';
+import { requireManagerList, resolveManagerScope } from '../core/ScopePolicy';
 import { SessionWorkspace } from './SessionWorkspace';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
@@ -608,6 +608,7 @@ export class ClientConnectionController {
       await this.host.local().open(context);
       if (this.host.retired()) { await this.host.local().close(); return; }
       const roster = Wire.parse(await probe.request('/api/v1/managers'));
+      requireManagerList(roster['managers']);
       profile.manager = resolveManagerScope('', Wire.text(roster, 'default'),
         Wire.rows(roster, 'managers').map((row: Record<string, Object>): string => Wire.text(row, 'id')));
     } finally { this.cancelPendingRoute = undefined; probe.close(); }
@@ -1161,7 +1162,8 @@ export class ClientConnectionController {
     try {
       const roster = Wire.parse(await probe.request('/api/v1/managers'));
       if (!current()) return;
-      defaultOwner = Wire.text(roster, 'default'); this.model.rosterDefaultId = defaultOwner;
+      requireManagerList(roster['managers']);
+      defaultOwner = Wire.text(roster, 'default').trim(); this.model.rosterDefaultId = defaultOwner;
       const managerId = resolveManagerScope(profile.manager, defaultOwner, Wire.rows(roster, 'managers').map((item: Record<string, Object>): string => Wire.text(item, 'id')));
       if (managerId !== profile.manager) {
         const canonical = profile.clone(managerId);

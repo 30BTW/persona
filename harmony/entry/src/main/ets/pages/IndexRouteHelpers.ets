@@ -4,6 +4,7 @@ import { UIContext } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { detectBarcode, scanBarcode, scanCore } from '@kit.ScanKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import type { OutboundVoiceStartRequest } from '../core/UrgentCallSession';
 import { ClientModel } from '../models/ClientModel';
@@ -71,6 +72,9 @@ export function classifyIndexPairFailure(error: Error): PairFailureResolution {
   }
   if (['hub_identity_mismatch', 'hub_pin_mismatch', 'tls_pin_mismatch'].includes(name)) {
     return { diagnosticCode, errorKey: 'hub_identity_error', expandAccess: false };
+  }
+  if (['credentials_require_https', 'invalid_pairing', 'invalid_pin', 'hub_unavailable', 'pairing_already_used'].includes(name)) {
+    return { diagnosticCode, errorKey: name, expandAccess: false };
   }
   return {
     diagnosticCode,
@@ -569,6 +573,8 @@ export interface IndexPairingHost {
   setPasswordAuthorizing: (v: boolean) => void;
   getConfirmingScan: () => boolean;
   setConfirmingScan: (v: boolean) => void;
+  setVerifyingTrust?: (v: boolean) => void;
+  setScanAllowWide?: (v: boolean) => void;
   isPasswordActive: (addr: string) => boolean;
   isScanActive: (rev: number) => boolean;
   isPhotoActive: (rev: number) => boolean;
@@ -618,23 +624,29 @@ export function runIndexConfirmScannedPairing(host: IndexPairingHost, value: str
   const active = (): boolean => host.isScanActive(revision);
   const cancel = (): void => { if (active()) host.setConfirmingScan(false); };
   host.setConfirmingScan(true);
-  host.uiContext.showAlertDialog({
-    title: tr('phone_pair_title'),
-    message: pairing.initialAddress,
-    cancel,
-    primaryButton: { value: tr('cancel'), action: cancel },
-    secondaryButton: {
-      value: tr('connect'),
-      action: () => {
-        if (!active()) return;
-        host.setConfirmingScan(false);
-        host.onScannedConfirmed(value);
+  try {
+    host.uiContext.showAlertDialog({
+      title: tr('phone_pair_title'),
+      message: pairing.initialAddress,
+      cancel,
+      primaryButton: { value: tr('cancel'), action: cancel },
+      secondaryButton: {
+        value: tr('connect'),
+        action: () => {
+          if (!active()) return;
+          host.setConfirmingScan(false);
+          host.onScannedConfirmed(value);
+        }
       }
-    }
-  });
+    });
+  } catch (err) {
+    host.setConfirmingScan(false);
+    if (revision === host.getScanRevision()) host.setScanning(false);
+    throw err as Error;
+  }
 }
 
-export async function runIndexChoosePairingPhoto(host: IndexPairingHost, useSystemScan: boolean = false): Promise<void> {
+export async function runIndexChoosePairingPhoto(host: IndexPairingHost, useSystemScan: boolean = false, allowWide: boolean = false): Promise<void> {
   if (host.getScanning() || host.model.busy) return;
   const revision = host.nextScanRevision();
   const active = (): boolean => host.isPhotoActive(revision);
@@ -642,6 +654,11 @@ export async function runIndexChoosePairingPhoto(host: IndexPairingHost, useSyst
   host.model.error = '';
   try {
     if (useSystemScan) {
+      if (!canIUse('SystemCapability.Multimedia.Scan.ScanBarcode') ||
+        !canIUse('SystemCapability.Multimedia.Scan.Core') || !scanCore.isDefaultScanSupported()) {
+        host.model.error = 'phone_pair_scan_unavailable';
+        return;
+      }
       const abilityCtx = host.uiContext.getHostContext() as common.UIAbilityContext;
       if (!abilityCtx) return;
       const raw = await phonePairScanner.scanWithSystemUI(abilityCtx);
@@ -652,8 +669,13 @@ export async function runIndexChoosePairingPhoto(host: IndexPairingHost, useSyst
         host.model.error = classifyUnrecognizedPairQr(raw);
         return;
       }
+      if (allowWide) host.setScanAllowWide?.(true);
+      try {
+        runIndexConfirmScannedPairing(host, raw);
+      } finally {
+        if (allowWide && !host.getConfirmingScan()) host.setScanAllowWide?.(false);
+      }
       host.setScanning(false);
-      runIndexConfirmScannedPairing(host, raw);
       return;
     }
     const options = new photoAccessHelper.PhotoSelectOptions();
@@ -663,20 +685,28 @@ export async function runIndexChoosePairingPhoto(host: IndexPairingHost, useSyst
     if (!active() || !selected.photoUris.length) return;
     const found = await detectBarcode.decode({ uri: selected.photoUris[0] }, { scanTypes: [scanCore.ScanType.QR_CODE] });
     if (!active()) return;
-    const codes = Array.from(new Set<string>(found.map((item: scanBarcode.ScanResult) => item.originalValue).filter((v: string) => !!v)));
+    const foundItems = Array.isArray(found) ? found : [];
+    const codes = Array.from(new Set<string>(foundItems.map((item: scanBarcode.ScanResult) => item.originalValue).filter((v: string) => !!v)));
     if (codes.length !== 1) throw new Error('phone_pair_photo_invalid');
     try {
       Pairing.parse(codes[0]);
     } catch (_) {
       throw new Error(classifyUnrecognizedPairQr(codes[0]));
     }
-    host.setScanning(false);
     runIndexConfirmScannedPairing(host, codes[0]);
+    host.setScanning(false);
   } catch (err) {
     const code = (err as BusinessError).code;
     const msg = (err as Error).message;
+    if (code && code !== 13900012 && code !== 1000500002) {
+      hilog.error(0x0000, 'PersonaPair', 'pairing scan/photo failed mode=%{public}s code=%{public}d', useSystemScan ? 'system' : 'photo', code);
+    }
     if (active() && code !== 13900012 && code !== 1000500002) {
-      host.model.error = msg === 'phone_pair_computer_link' ? msg : (useSystemScan ? 'phone_pair_qr_unrecognized' : 'phone_pair_photo_invalid');
+      if (msg === 'phone_pair_computer_link' || msg === 'phone_pair_qr_unrecognized' || msg === 'phone_pair_photo_invalid') {
+        host.model.error = msg;
+      } else {
+        host.model.error = useSystemScan ? 'phone_pair_camera_failed' : 'phone_pair_photo_invalid';
+      }
     }
   } finally {
     if (revision === host.getScanRevision()) host.setScanning(false);
@@ -703,20 +733,30 @@ export async function runIndexConnectPairing(host: IndexPairingHost): Promise<vo
     const pairing = host.pairSsh.prepare(input, current);
     const target: PairingTarget = await pairing.inspect();
     if (!current()) return;
+    host.setVerifyingTrust?.(true);
     host.model.busy = false;
+    const cancelTrust = (): void => {
+      if (!host.stillSamePairingRevision()) return;
+      host.setVerifyingTrust?.(false);
+      host.pairSsh.cancelAttempt();
+    };
     host.uiContext.showAlertDialog({
       title: tr('verify'),
       message: target.name + '\n' + target.baseUrl + '\n' + target.hubId,
-      cancel: () => { if (current()) host.pairSsh.cancelAttempt(); },
-      primaryButton: { value: tr('cancel'), action: () => { if (current()) host.pairSsh.cancelAttempt(); } },
+      cancel: cancelTrust,
+      primaryButton: { value: tr('cancel'), action: cancelTrust },
       secondaryButton: {
         value: tr('trust'),
         action: () => {
+          if (!host.stillSamePairingRevision()) return;
+          host.setVerifyingTrust?.(false);
           if (current()) void host.redeemPairing(pairing, target, current);
         }
       }
     });
   } catch (error) {
+    if (!host.stillSamePairingRevision()) return;
+    host.setVerifyingTrust?.(false);
     if (!current()) return;
     host.pairSsh.cancelAttempt();
     host.onPairFailure(error as Error);

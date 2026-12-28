@@ -121,9 +121,10 @@ globalThis.wave110SDK = { openDatabase, asset, widget, fileIo };
 const sdk = new Map([
   ['@kit.BasicServicesKit', 'export const screenLock = { async isScreenLocked() { return false; } };'],
   ['@kit.LocalizationKit', 'export const i18n = {};'],
+  ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
   ['@kit.CoreFileKit', 'export const fileIo = globalThis.wave110SDK.fileIo;'],
   ['route-dependencies', `export const common={}, KeyCode={}, UIContext={}, util={}, photoAccessHelper={}, detectBarcode={},
-    scanBarcode={}, scanCore={}, BusinessError=Error, ClientModel={}, ResourceRow={}, Wire={}, ProjectCatalog={},
+    scanBarcode={}, scanCore={}, hilog={info(){},warn(){},error(){},debug(){}}, BusinessError=Error, ClientModel={}, ResourceRow={}, Wire={}, ProjectCatalog={},
     ProjectWorktree={}, NavigationContext={}, AgentReconnectRetryCoordinator={}, AgentStartBlocker={}, resolveDefaultAgentFolder={},
     Pairing={}, PairingTarget={}, PairingSsh={}, classifyUnrecognizedPairQr=()=>'phone_pair_qr_unrecognized', phonePairScanner={scanWithSystemUI:async()=>''}, phonePasswordLogin={}, isPairingAddress={}, deviceFeatures={}, urgentCallCenter={},
     nativeVoipCall={}, toastCenter={}, Haptics={}, tr={}, trError={}, formatSharedDraftText={}, formatSharedMediaUrisSummary={};`],

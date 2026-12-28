@@ -489,6 +489,9 @@ export function parsePairingLink(input: string): ParsedPairingLink {
     throw new Error('invalid_pairing');
   }
   const pin = single('fp');
+  if (pin && !isValidSpkiPin(pin)) {
+    throw new Error('invalid_pairing');
+  }
   const pinNext = single('fp_next');
   if (pinNext && !isValidSpkiPin(pinNext)) {
     throw new Error('invalid_pairing');

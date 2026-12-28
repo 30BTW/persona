@@ -1,4 +1,5 @@
 import type { HubAccess } from '../core/HubAccess';
+import type { MessageReceiptTarget } from '../core/TransportPolicy';
 import type { HubCompatState } from '../core/HubCompat';
 import {
   CLIENT_PROTOCOL,
@@ -758,7 +759,8 @@ export class HubTransport {
   }
 
   private async requestData(path: string, method: string, body: rcp.RequestContent | undefined, contentType: string, limit: number, opId: string, acceptTransfer: boolean = false, transferTimeout: number = REQUEST_TIMEOUT_MS, extraHeaders?: Record<string, string>, allowNotModified: boolean = false, binaryOptions?: BinaryReadOptions,
-    textBytes?: number, previousTry?: HubRequestMetrics, unconditionalRetry: boolean = false, dedicatedSession: boolean = false): Promise<BytesResponse> {
+    textBytes?: number, previousTry?: HubRequestMetrics, unconditionalRetry: boolean = false, dedicatedSession: boolean = false,
+    receiptTarget: MessageReceiptTarget = 'agent'): Promise<BytesResponse> {
     const generation = this.generation; this.assertLive(generation);
     const verb = method.toUpperCase();
     if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].includes(verb)) throw new Error('invalid_method');
@@ -934,7 +936,7 @@ export class HubTransport {
         if (response.statusCode === 202 && !['GET', 'HEAD'].includes(verb) && !acceptTransfer && !offloadRunRequest && !outboundApprovalPost) {
           const receipt = utf8String(bytes, false);
           if (!recordedDecision202(verb, path, receipt)) {
-            const state = messagePost ? heldReceipt202(receipt, opId) : 'pending';
+            const state = messagePost ? heldReceipt202(receipt, opId, receiptTarget) : 'pending';
             if (state !== 'held') throw new HttpFailure(202, state === 'unknown' ? 'result_unknown' : 'pending', true, state === 'pending');
           }
         }
@@ -993,7 +995,7 @@ export class HubTransport {
       }
     }
     return this.requestData(path, method, body, contentType, limit, opId, acceptTransfer, transferTimeout, extraHeaders,
-      allowNotModified, binaryOptions, textBytes, metrics, true, dedicatedSession);
+      allowNotModified, binaryOptions, textBytes, metrics, true, dedicatedSession, receiptTarget);
   }
 
   async requestWithResponse(
@@ -1020,7 +1022,8 @@ export class HubTransport {
       headers: response.headers || {}
     };
   }
-  async request(path: string, method: string = 'GET', body: string = '', opId: string = '', messageRequestBytes: number = MAX_HTTP_BYTES, transferTimeout: number = REQUEST_TIMEOUT_MS, extraHeaders?: Record<string, string>): Promise<string> {
+  async request(path: string, method: string = 'GET', body: string = '', opId: string = '', messageRequestBytes: number = MAX_HTTP_BYTES,
+    transferTimeout: number = REQUEST_TIMEOUT_MS, extraHeaders?: Record<string, string>, receiptTarget: MessageReceiptTarget = 'agent'): Promise<string> {
     const verb = method.toUpperCase();
     const requestLimit = maxRequestBytesFor(verb, path, messageRequestBytes);
     const textBytes = utf8(body).length;
@@ -1038,7 +1041,8 @@ export class HubTransport {
       !earlier && /\/items(?:\?|$)/.test(path) ? 'transport_failed' : 'request_updated');
     let response: BytesResponse;
     try {
-      response = await this.requestData(path, method, body || undefined, 'application/json', responseLimit, opId, false, transferTimeout, extraHeaders, false, undefined, textBytes);
+      response = await this.requestData(path, method, body || undefined, 'application/json', responseLimit, opId, false,
+        transferTimeout, extraHeaders, false, undefined, textBytes, undefined, false, false, receiptTarget);
     } catch (error) {
       if (paged && !fence.current(ticket)) throw retired();
       throw error as Error;
