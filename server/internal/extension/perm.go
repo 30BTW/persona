@@ -267,11 +267,42 @@ func hostIntegrationConsent(m *Manifest) []string {
 	return out
 }
 
+// newHostIntegrations returns m's host integrations whose IDs old did not declare.
+// Matching by ID keeps Added and MorePermissions aligned with hostIntegrationConsent
+// so a compatible version-range update is not treated as a new capability grant.
+func newHostIntegrations(old, m *Manifest) []HostIntegrationSpec {
+	var had []string
+	if old != nil {
+		had = hostIntegrationConsent(old)
+	}
+	var out []HostIntegrationSpec
+	for _, h := range m.HostIntegrations {
+		if !slices.Contains(had, h.ID) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 // sortedSchemes are the schemes m's secret_providers claim, sorted: what the digest holds of them.
 func sortedSchemes(m *Manifest) []string {
 	out := slices.Clone(m.Schemes())
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// newSecretSchemes returns the secret_providers schemes m claims that old did not.
+func newSecretSchemes(old, m *Manifest) []string {
+	var had, out []string
+	if old != nil {
+		had = old.Schemes()
+	}
+	for _, s := range m.Schemes() {
+		if !slices.Contains(had, s) && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // sortedRepositoryHosts are the hosts m's repository_providers claim, sorted: what the digest holds of them.
@@ -952,13 +983,7 @@ func addedWith(l i18n.Lang, old, m *Manifest, config json.RawMessage, ts Transla
 	if more := NewTools(old, m); len(more) > 0 {
 		out = append(out, toolsLine(l, more, permissionText(l, "tools_more_title")))
 	}
-	var moreIntegrations []HostIntegrationSpec
-	for _, h := range m.HostIntegrations {
-		if !slices.Contains(old.HostIntegrations, h) {
-			moreIntegrations = append(moreIntegrations, h)
-		}
-	}
-	if len(moreIntegrations) > 0 {
+	if moreIntegrations := newHostIntegrations(old, m); len(moreIntegrations) > 0 {
 		out = append(out, hostIntegrationLines(l, moreIntegrations, permissionText(l, "host_integrations_title")))
 	}
 	var hosts []string
@@ -1023,13 +1048,7 @@ func addedWith(l i18n.Lang, old, m *Manifest, config json.RawMessage, ts Transla
 	if m.Permissions.AuthRelay && !old.Permissions.AuthRelay {
 		out = append(out, permissionLine(l, "auth_relay"))
 	}
-	var schemes []string
-	for _, s := range m.Schemes() {
-		if !slices.Contains(old.Schemes(), s) {
-			schemes = append(schemes, s)
-		}
-	}
-	if len(schemes) > 0 {
+	if schemes := newSecretSchemes(old, m); len(schemes) > 0 {
 		out = append(out, secretProviderLine(l, "secret_provider_more_title", schemes))
 	}
 	if kinds := newLarkTokenKinds(old, m); len(kinds) > 0 {
