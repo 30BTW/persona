@@ -628,7 +628,7 @@ test('Knowledge detail immutable leaves key by full content while minutes select
     "String(index) + ':' + Wire.text(item, 'kind') + '/' + Wire.text(item, 'id') + ':' + Wire.text(item, 'title')",
     "String(index) + ':' + Wire.text(action, 'id') + ':' + Wire.text(action, 'what')"
   ]) assert.ok(page.includes(key), 'missing content-sensitive native ForEach key: ' + key);
-  assert.match(page, /Repeat\(this\.activeTranscriptShownRows\)[\s\S]*?\.key\(\(line: TranscriptRow\): string => line\.id\)[\s\S]*?\.virtualScroll\(/);
+  assert.match(page, /Repeat\(this\.activeTranscriptShownRows\)[\s\S]*?\.key\(\(line: TranscriptRow\): string => transcriptRowRepeatKey\(line\)\)[\s\S]*?\.virtualScroll\(/);
   assert.ok(page.includes("this.selectedActions.includes(Wire.text(action, 'id'))"));
   assert.equal(page.split("String(index) + ':' + line").length - 1 >= 2, true, 'search snippets and timeline lines keep full-line identity');
 });

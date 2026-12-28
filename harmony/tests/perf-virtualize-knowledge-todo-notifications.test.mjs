@@ -642,9 +642,10 @@ test('Virtualization, stable keys, memoization, and zero-copy readData contracts
   assert.match(kbSrc, /@Computed get activeTranscriptMatchIds\(\): ReadonlySet<string>/);
   assert.match(kbSrc, /Repeat\(this\.entryRowBindings\)[\s\S]*?\.virtualScroll\(\{[\s\S]*?reusable:\s*true/);
   assert.match(kbSrc, /Repeat\(this\.resultRowBindings\)[\s\S]*?\.virtualScroll\(\{[\s\S]*?reusable:\s*true/);
-  assert.match(kbSrc, /Repeat\(this\.visibleLocalEntries\)[\s\S]*?\.key\(\(entry: KnowledgeRecordingEntry\): string => entry\.id\)[\s\S]*?\.virtualScroll\(\{[\s\S]*?reusable:\s*true/);
+  assert.match(kbSrc, /Repeat\(this\.activeOtherRecordings\)[\s\S]*?\.key\(\(activeItem: ActiveHubRecording\): string => activeRecordingRepeatKey\(activeItem,\s*this\.activeRecordings\.isStopping\(activeItem\.id\)\)\)[\s\S]*?\.virtualScroll\(\{[\s\S]*?reusable:\s*true/);
+  assert.match(kbSrc, /Repeat\(this\.visibleLocalEntries\)[\s\S]*?\.key\(\(entry: KnowledgeRecordingEntry\): string => localRecordingRepeatKey\(entry\.id,\s*entry\.title,\s*entry\.duration,[\s\S]*?entry\.revision\)\)[\s\S]*?\.virtualScroll\(\{[\s\S]*?reusable:\s*true/);
   assert.match(kbSrc, /Repeat\(this\.demoRecordings\)[\s\S]*?\.key\(\(entry: ResourceRow\): string => entry\.key\(\)\)[\s\S]*?\.virtualScroll\(\{[\s\S]*?reusable:\s*true/);
-  assert.match(kbSrc, /Repeat\(this\.activeTranscriptShownRows\)[\s\S]*?\.key\(\(line: TranscriptRow\): string => line\.id\)[\s\S]*?\.virtualScroll\(\{[\s\S]*?reusable:\s*true/);
+  assert.match(kbSrc, /Repeat\(this\.activeTranscriptShownRows\)[\s\S]*?\.key\(\(line: TranscriptRow\): string => transcriptRowRepeatKey\(line\)\)[\s\S]*?\.virtualScroll\(\{[\s\S]*?reusable:\s*true/);
   assert.match(kbSrc, /id\('knowledge\.recording\.transcript\.list'\)/);
   assert.match(kbSrc, /id\('knowledge\.transcript\.' \+ String\(entry\.index\)\)/);
   assert.match(kbSrc, /this\.activeTranscriptMatchIds\.has\(entry\.item\.id\)/);

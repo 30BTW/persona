@@ -1,8 +1,9 @@
 import { ClientModel } from './ClientModel';
 import { MachineSubscriptionUsage, SubscriptionAccount } from './MachineSubscriptionUsage';
-import { Wire } from './Wire';
+import { HubProfile, Wire } from './Wire';
 import { HttpFailure } from '../platform/HubTransport';
 import { OperationSlot } from '../core/OperationSlot';
+import { DEFAULT_SPACE_WARM_TTL_MS, computeSecondaryHubSignature, isSpaceModelWarm } from '../core/SpaceModelHoist';
 import {
   evaluateResourcesTodaySummary,
   buildResourcesTodayCurve,
@@ -58,9 +59,38 @@ export class ResourcesModel {
   private loadedScope: string = '';
   private loadedGeneration: number = -1;
   private loadedDemo: boolean = false;
+  private loadedSecondarySignature: string = '';
 
   setSection(next: ResourcesSection): void {
     this.section = next;
+  }
+
+  private secondarySignatureFor(client: ClientModel): string {
+    const owners: ClientModel[] = typeof client.directoryOwners === 'function' ? client.directoryOwners() : [];
+    const ownerEntries = owners.map((owner: ClientModel): string => `${owner.scope()}@${owner.connectionGeneration()}#${owner.connected ? 1 : 0}`);
+    const profileIds = Array.isArray(client.profiles) ? client.profiles.map((p: HubProfile): string => p.id) : [];
+    return computeSecondaryHubSignature(typeof client.forgottenEpoch === 'number' ? client.forgottenEpoch : 0, ownerEntries, profileIds);
+  }
+
+  isWarmFor(client: ClientModel, nowMs: number = Date.now(), ttlMs: number = DEFAULT_SPACE_WARM_TTL_MS): boolean {
+    const unhealthy = this.fleetSummary.incomplete || this.fleetSummary.missingOwners || this.quotaError;
+    return isSpaceModelWarm(
+      this.loadedClient,
+      client,
+      this.loadedScope,
+      client.scope(),
+      this.loadedGeneration,
+      client.connectionGeneration(),
+      this.loadedDemo,
+      client.demo,
+      this.lastUpdatedMs,
+      this.loading,
+      unhealthy,
+      nowMs,
+      ttlMs,
+      this.loadedSecondarySignature,
+      this.secondarySignatureFor(client)
+    );
   }
 
   private invalidateReads(): void {
@@ -83,6 +113,7 @@ export class ResourcesModel {
     this.loadedScope = '';
     this.loadedGeneration = -1;
     this.loadedDemo = false;
+    this.loadedSecondarySignature = '';
     this.quotaLoaded = false;
     this.quotaError = false;
     this.todaySummary = evaluateResourcesTodaySummary(null);
@@ -94,7 +125,9 @@ export class ResourcesModel {
   }
 
   private bind(client: ClientModel, generation: number, scope: string): void {
-    if (this.loadedClient && (this.loadedClient !== client || this.loadedScope !== scope || this.loadedDemo !== client.demo)) {
+    const secondarySig = this.secondarySignatureFor(client);
+    if (this.loadedClient && (this.loadedClient !== client || this.loadedScope !== scope || this.loadedDemo !== client.demo ||
+      (this.loadedSecondarySignature && this.loadedSecondarySignature !== secondarySig))) {
       this.reset();
     } else if (!client.connected || this.loadedGeneration !== generation) {
       this.invalidateReads();
@@ -103,6 +136,7 @@ export class ResourcesModel {
     this.loadedScope = scope;
     this.loadedGeneration = generation;
     this.loadedDemo = client.demo;
+    this.loadedSecondarySignature = secondarySig;
   }
 
   private seedMachinesFromClient(client: ClientModel): ResourcesFleetMachineInput[] {

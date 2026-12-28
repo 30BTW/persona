@@ -34,6 +34,7 @@ import { TokenUsageSheet } from './TokenUsageSheet';
 @ComponentV2
 export struct ResourcesPage {
   @Require @Param model: ClientModel;
+  @Param resourcesModel?: ResourcesModel = undefined;
   @Param initialSection: string = 'usage';
   @Param active: boolean = true;
   @Event onMachineAction: (kind: string, row?: ResourceRow) => void = () => {};
@@ -59,13 +60,16 @@ export struct ResourcesPage {
   }
 
   @Local private env: NativeEnvironment = nativeEnvironment;
-  @Local private resources: ResourcesModel = new ResourcesModel();
+  @Local private ownedResources: ResourcesModel = new ResourcesModel();
+  @Local private activeSection: ResourcesSection = 'usage';
   @Local private paneWidth: number = 0;
 
+  private get resources(): ResourcesModel { return this.resourcesModel ?? this.ownedResources; }
   @Computed get isCompact(): boolean { return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth); }
 
   aboutToAppear(): void {
-    this.resources.setSection(parseResourcesSection(this.initialSection));
+    this.activeSection = parseResourcesSection(this.initialSection);
+    this.resources.setSection(this.activeSection);
     this.onScopeOrConnectionChanged();
   }
 
@@ -75,11 +79,15 @@ export struct ResourcesPage {
 
   @Monitor('initialSection')
   onInitialSectionChanged(): void {
-    this.resources.setSection(parseResourcesSection(this.initialSection));
+    this.activeSection = parseResourcesSection(this.initialSection);
+    this.resources.setSection(this.activeSection);
   }
 
-  @Monitor('model.connected', 'model.profile', 'model.demo', 'active')
+  @Monitor('model.connected', 'model.profile', 'model.demo', 'active', 'resourcesModel')
   onScopeOrConnectionChanged(): void {
+    if (this.activeSection && this.resources.section !== this.activeSection) {
+      this.resources.setSection(this.activeSection);
+    }
     if (!this.active) {
       this.resources.suspend();
       return;
@@ -89,6 +97,10 @@ export struct ResourcesPage {
   }
 
   private syncSubscriptionsAndRefresh(): void {
+    if (typeof this.resources.isWarmFor === 'function' && this.resources.isWarmFor(this.model) &&
+      (!this.model.demo || this.resources.subscriptions.accounts.length > 0)) {
+      return;
+    }
     this.resources.refresh(this.model).catch(() => undefined);
     if (this.model.demo) {
       const now = Date.now();
@@ -199,9 +211,14 @@ export struct ResourcesPage {
 
   private selectSection(sec: ResourcesSection): void {
     Haptics.selection();
+    this.activeSection = sec;
     this.resources.setSection(sec);
     if (sec === 'quotas' && !this.model.demo && this.model.connected) {
-      this.resources.refreshQuotas(this.model).catch(() => undefined);
+      if (typeof this.resources.isWarmFor === 'function' && !this.resources.isWarmFor(this.model)) {
+        this.resources.refresh(this.model).catch(() => undefined);
+      } else {
+        this.resources.refreshQuotas(this.model).catch(() => undefined);
+      }
     }
   }
 

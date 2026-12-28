@@ -19,7 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [inbox-twin-computer-and-retry](#inbox-twin-computer-and-retry) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `gap` |
+| [inbox-twin-computer-and-retry](#inbox-twin-computer-and-retry) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [workspace-project-groups](#workspace-project-groups) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
 | [orca-bot-rows](#orca-bot-rows) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `gap` |
 | [reply-visualizations](#reply-visualizations) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
@@ -115,11 +115,11 @@
    - **Web** (`shipped`): PR 1a adds the computer selector and contextual retry actions.
    - **iOS** (`shipped`): Native AI twin settings include a computer picker. Selection mode retries failed items by manager and asks first from ten items.
    - **Android** (`gap`): A follow-up slice will add native settings and bulk retry.
-   - **Harmony** (`gap`): A follow-up slice will add native settings and bulk retry.
+   - **Harmony** (`shipped`): Native AI twin settings include a computer picker with assistant-default fallback (#47998). Inbox selection mode retries failed items scoped by manager with confirmation from ten items (#48002).
 5. **Exit bar**: Each client can select or reset the computer and retry only eligible failed items.
 6. **Evidence**:
    - Issues: [#45607](https://github.com/nwverse/persona/issues/45607)
-   - Paths: `server/internal/extmgr/inbox_twin_settings.go`, `server/internal/assistant/inbox_bulk.go`, `web/src/views/settings/InboxTwinSettings.tsx`, `web/src/views/inbox/InboxList.tsx`, `apple/Persona/Views/Settings/InboxTwinSettingsModel.swift`, `apple/Persona/Views/Settings/InboxTwinSettingsView.swift`, `apple/Persona/App/InboxBulk.swift`, `apple/Persona/App/InboxStore.swift`, `apple/Persona/Views/Inbox/InboxProjection.swift`, `apple/Persona/Views/Inbox/InboxView.swift`, `apple/Shared/InboxModels.swift`
+   - Paths: `server/internal/extmgr/inbox_twin_settings.go`, `server/internal/assistant/inbox_bulk.go`, `web/src/views/settings/InboxTwinSettings.tsx`, `web/src/views/inbox/InboxList.tsx`, `apple/Persona/Views/Settings/InboxTwinSettingsModel.swift`, `apple/Persona/Views/Settings/InboxTwinSettingsView.swift`, `apple/Persona/App/InboxBulk.swift`, `apple/Persona/App/InboxStore.swift`, `apple/Persona/Views/Inbox/InboxProjection.swift`, `apple/Persona/Views/Inbox/InboxView.swift`, `apple/Shared/InboxModels.swift`, `harmony/entry/src/main/ets/core/InboxTwinSettings.ts`, `harmony/entry/src/main/ets/components/settings/InboxTwinSettingsPage.ets`, `harmony/entry/src/main/ets/core/InboxBulkRetry.ts`, `harmony/entry/src/main/ets/models/InboxWorkspace.ets`, `harmony/entry/src/main/ets/components/InboxWorkspacePage.ets`
 
 ### workspace-project-groups
 

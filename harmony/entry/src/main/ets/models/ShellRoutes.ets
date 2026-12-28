@@ -98,6 +98,10 @@ export class ShellRoutes {
   @Trace startSearchInAgents: boolean = false;
   @Trace pendingSearchHit: string = '';
   pendingSearchTarget: string = '';
+  private inFlightLinkKey: string = '';
+  private inFlightLinkIntent: number = -1;
+  private inFlightLinkOwner: ClientModel | undefined = undefined;
+  private inFlightLinkStack: NavPathStack | undefined = undefined;
   rowVisibility: Map<string, number> = new Map();
   @Trace readerAddress: string = '';
   @Trace readerTitle: string = '';
@@ -381,8 +385,31 @@ export class ShellRoutes {
       item.extensionId === HEALTH_EXTENSION_ID && item.uiId === HEALTH_EXTENSION_HOME_UI_ID);
     return entry && this.applications.accepts(entry) ? entry : undefined;
   }
+  private dismissDeletedDestination(name: string, param: Object): void {
+    const last = this.stack.size() - 1;
+    if (last < 0 || !['conversation', 'assistant', 'session'].includes(name) ||
+      this.activeChild !== this.childKey(name, param) || this.stack.getAllPathName()[last] !== name ||
+      this.stack.getParamByIndex(last) !== param) return;
+    this.routeRevision++;
+    this.activeChild = '';
+    this.shownName = '';
+    this.shownParam = '';
+    this.detailRoute = '';
+    this.detailSelection = '';
+    this.chatReady = false;
+    this.detailOwner = undefined;
+    if (last > 0) this.stack.popToIndex(last - 1);
+    else this.stack.clear();
+    this.savePath();
+    if (!this.stack.size() && this.model.section === 0) void this.openMain();
+  }
   onConversationDeleted(deletedId: string): void {
-    if ((this.detailModel.selected.session || this.detailModel.selected.id) === deletedId) void this.openMain();
+    const owner = this.detailModel, removed = owner.selected;
+    if (!deletedId || this.detailOwner !== owner || this.detailRoute !== this.activeChild ||
+      removed.session !== deletedId || !Wire.bool(removed.readData(), 'deleted')) return;
+    const previous = Wire.text(removed.readData(), 'previousKey');
+    if (!previous || this.detailSelection !== JSON.stringify([owner.scope(), previous])) return;
+    this.dismissDeletedDestination(this.shownName, this.shownParam);
   }
   onMachineRemoved(removedId: string): void {
     if (this.phoneSettingsMachine?.id === removedId) this.phoneSettingsMachine = undefined;
@@ -912,11 +939,34 @@ export class ShellRoutes {
     } catch (error) { if (current()) root.reportError(error as Error); }
   }
   async openLinkedResource(row: ResourceRow, beforePush?: (destination:string) => boolean, hit: string = ''): Promise<void> {
-    const generation = this.model.connectionGeneration(), scope = this.model.scope(), source = this.activeChild;
+    const root = this.model, stack = this.stack, section = root.section, revision = this.routeRevision;
+    const generation = root.connectionGeneration(), scope = root.scope(), source = this.activeChild;
+    const candidate = this.routeTarget(row, false);
+    const candidateName = NavigationContext.destination(candidate);
+    const candidateParam = JSON.stringify(candidate);
+    const routeKey = (n: string, p: string): string => typeof this.childKey === 'function' ? this.childKey(n, p) : n + ':' + p;
+    const candidateKey = routeKey(candidateName, candidateParam);
+    const tentativeKey = JSON.stringify([generation, scope, section, revision, source, candidateKey, hit]);
+    if (this.inFlightLinkKey === tentativeKey && this.inFlightLinkIntent === this.navigationIntent &&
+      this.inFlightLinkOwner === root && this.inFlightLinkStack === stack) return;
+    const topIdx = this.stack.size() - 1;
+    if (topIdx >= 0 && typeof this.stack.getAllPathName === 'function' && typeof this.stack.getParamByIndex === 'function' &&
+      this.stack.getAllPathName()[topIdx] === candidateName &&
+      this.stack.getParamByIndex(topIdx) === candidateParam &&
+      this.activeChild !== candidateKey) {
+      return;
+    }
+    const intent = (this.navigationIntent || 0) + 1;
+    this.navigationIntent = this.inFlightLinkIntent = intent;
+    this.inFlightLinkKey = tentativeKey;
+    this.inFlightLinkOwner = root;
+    this.inFlightLinkStack = stack;
+    const current = (): boolean => this.model === root && root.owns(generation, scope) && this.stack === stack &&
+      root.section === section && this.routeRevision === revision && this.activeChild === source && this.navigationIntent === intent;
     try {
-      if (!['inbox', 'todo', 'knowledge', 'file', 'todo_source', 'todo_thread'].includes(row.kind)) await this.model.viewFor(row, row.kind === 'session');
-      if (!this.model.owns(generation, scope) || this.activeChild !== source) return;
-      const target = this.routeTarget(row, false), name = NavigationContext.destination(target), data = target.data();
+      if (!['inbox', 'todo', 'knowledge', 'file', 'todo_source', 'todo_thread'].includes(candidate.kind)) await root.viewFor(candidate, candidate.kind === 'session');
+      if (!current()) return;
+      const target = candidate, name = candidateName, data = target.data();
       if (beforePush && !beforePush(name)) return;
       this.chatReady = false; this.detailRoute = '';
       const handoff = target.kind === 'inbox' && Wire.bool(data, 'open_handoff');
@@ -928,7 +978,16 @@ export class ShellRoutes {
         this.pendingSearchTarget = this.hitIdentity(target);
       }
       this.stack.pushPath({ name: name, param: param }); this.savePath();
-    } catch (error) { if (this.model.owns(generation, scope) && this.activeChild === source) this.model.reportError(error as Error); }
+    } catch (error) { if (current()) root.reportError(error as Error); }
+    finally {
+      if (this.inFlightLinkIntent === intent && this.inFlightLinkKey === tentativeKey &&
+        this.inFlightLinkOwner === root && this.inFlightLinkStack === stack) {
+        this.inFlightLinkKey = '';
+        this.inFlightLinkIntent = -1;
+        this.inFlightLinkOwner = undefined;
+        this.inFlightLinkStack = undefined;
+      }
+    }
   }
 
   openMemoryDreamSource(name: string, param: Object, href: string): void {
@@ -1505,7 +1564,14 @@ export class ShellRoutes {
       if (row.key() !== view.selected.key()) {
         await view.select(row, true, ownsRoute, name === 'session' ? ready : undefined);
       } else if (name === 'session' || name === 'conversation') { if (view.connected) view.showConversation(row); }
-      if (!ownsRoute() || view.selected.key() !== row.key()) return;
+      if (!ownsRoute()) return;
+      if (view.selected.key() !== row.key()) {
+        // A deletion can retire the destination during viewFor or the outgoing draft write.
+        if (row.kind === 'conversation' && typeof view.revisionConversationRow === 'function' && !view.revisionConversationRow(row)) {
+          this.dismissDeletedDestination(name, param);
+        }
+        return;
+      }
       ready();
       if (name === 'assistant' || name === 'settings' && descriptor.page === 'voice') view.watchDecisions(true);
     } catch (error) { if (revision === this.routeRevision && this.activeChild === key && this.model.owns(generation, scope)) this.model.reportError(error as Error); }

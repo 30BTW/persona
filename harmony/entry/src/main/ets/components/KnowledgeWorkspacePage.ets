@@ -77,6 +77,11 @@ import {
   TranscriptViewData
 } from '../core/TranscriptSearch';
 import {
+  activeRecordingRepeatKey,
+  localRecordingRepeatKey,
+  transcriptRowRepeatKey
+} from '../core/KnowledgeRepeatKeys';
+import {
   DEFAULT_DETAIL_MEMO_CAPACITY,
   KnowledgeDetailRenderCache
 } from '../core/WorkspaceRenderCache';
@@ -3415,7 +3420,7 @@ export struct KnowledgeWorkspacePage {
             this.activeRecordingListItem(entry)
           }, { cachedCount: 4 })
           .templateId((): string => 'active_recording')
-          .key((activeItem: ActiveHubRecording): string => activeItem.id)
+          .key((activeItem: ActiveHubRecording): string => activeRecordingRepeatKey(activeItem, this.activeRecordings.isStopping(activeItem.id)))
           .virtualScroll({
             totalCount: this.activeOtherRecordings.length,
             reusable: true,
@@ -3433,7 +3438,7 @@ export struct KnowledgeWorkspacePage {
             this.localRecordingListItem(entry)
           }, { cachedCount: 6 })
           .templateId((): string => 'local_recording')
-          .key((entry: KnowledgeRecordingEntry): string => entry.id)
+          .key((entry: KnowledgeRecordingEntry): string => localRecordingRepeatKey(entry.id, entry.title, entry.duration, entry.startedAt, entry.endedAt, entry.captureState, entry.transcriptionState, entry.uploadState, entry.serverStatus, entry.revision))
           .virtualScroll({
             totalCount: this.visibleLocalEntries.length,
             reusable: true,
@@ -6350,7 +6355,7 @@ export struct KnowledgeWorkspacePage {
                   this.transcriptRowItem(entry)
                 }, { cachedCount: 10 })
                 .templateId((): string => 'transcript_row')
-                .key((line: TranscriptRow): string => line.id)
+                .key((line: TranscriptRow): string => transcriptRowRepeatKey(line))
                 .virtualScroll({
                   totalCount: this.activeTranscriptShownRows.length,
                   reusable: true,

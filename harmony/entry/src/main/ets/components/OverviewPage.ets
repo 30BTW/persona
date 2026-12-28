@@ -44,6 +44,7 @@ import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironm
 @ComponentV2
 export struct OverviewPage {
   @Require @Param model: ClientModel;
+  @Param overviewModel?: OverviewModel = undefined;
   @Param active: boolean = true;
   @Event onNavigate: (kind: string, primary: string, secondary: string) => void = () => {};
   @Event onOpenResources: (section: ResourcesSection) => void = () => {};
@@ -84,9 +85,10 @@ export struct OverviewPage {
   }
 
   @Local private env: NativeEnvironment = nativeEnvironment;
-  @Local private overview: OverviewModel = new OverviewModel();
+  @Local private ownedOverview: OverviewModel = new OverviewModel();
   @Local private paneWidth: number = 0;
 
+  private get overview(): OverviewModel { return this.overviewModel ?? this.ownedOverview; }
   @Computed get isCompact(): boolean { return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth); }
 
   private refreshOverview(force: boolean = false): void {
@@ -96,17 +98,19 @@ export struct OverviewPage {
 
   aboutToAppear(): void {
     this.overview.quotaExpiry.setActive(this.active);
-    this.refreshOverview(false);
+    if (this.active && !this.overview.isWarmFor(this.model)) {
+      this.refreshOverview(false);
+    }
   }
 
   aboutToDisappear(): void {
     this.overview.quotaExpiry.setActive(false);
   }
 
-  @Monitor('model.connected', 'model.profile', 'model.demo', 'active')
+  @Monitor('model.connected', 'model.profile', 'model.demo', 'active', 'overviewModel')
   onScopeChanged(): void {
     this.overview.quotaExpiry.setActive(this.active);
-    if (this.active) {
+    if (this.active && !this.overview.isWarmFor(this.model)) {
       this.refreshOverview(false);
     }
   }

@@ -23,8 +23,8 @@ items:
         status: gap
         note: A follow-up slice will add native settings and bulk retry.
       harmony:
-        status: gap
-        note: A follow-up slice will add native settings and bulk retry.
+        status: shipped
+        note: Native AI twin settings include a computer picker with assistant-default fallback (#47998). Inbox selection mode retries failed items scoped by manager with confirmation from ten items (#48002).
     exit_bar: Each client can select or reset the computer and retry only eligible failed items.
     evidence:
       issues: [45607]
@@ -40,6 +40,11 @@ items:
         - apple/Persona/Views/Inbox/InboxProjection.swift
         - apple/Persona/Views/Inbox/InboxView.swift
         - apple/Shared/InboxModels.swift
+        - harmony/entry/src/main/ets/core/InboxTwinSettings.ts
+        - harmony/entry/src/main/ets/components/settings/InboxTwinSettingsPage.ets
+        - harmony/entry/src/main/ets/core/InboxBulkRetry.ts
+        - harmony/entry/src/main/ets/models/InboxWorkspace.ets
+        - harmony/entry/src/main/ets/components/InboxWorkspacePage.ets
   - id: workspace-project-groups
     title: Preserve native project groups when choosing an Agent workspace
     priority: P2

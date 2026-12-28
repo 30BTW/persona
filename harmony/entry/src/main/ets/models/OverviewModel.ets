@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { ClientModel } from './ClientModel';
-import { ResourceRow, Wire } from './Wire';
+import { HubProfile, ResourceRow, Wire } from './Wire';
 import { HttpFailure } from '../platform/HubTransport';
 import { NativeCalendarEvents } from '../platform/NativeCalendarEvents';
 import { nativeLiveView } from '../platform/NativeLiveView';
@@ -8,6 +8,7 @@ import { projectOverviewMeetingsForLiveView } from '../core/FleetLiveState';
 import { parseActiveRecordingsNow } from '../core/SupervisionFleet';
 import { parseUsageHoursResponse } from '../core/TokenUsage';
 import type { UsageHoursResponse } from '../core/TokenUsage';
+import { DEFAULT_SPACE_WARM_TTL_MS, computeSecondaryHubSignature, isSpaceModelWarm } from '../core/SpaceModelHoist';
 import {
   parseFleetMachine,
   readResourcesMetrics,
@@ -114,13 +115,50 @@ export class OverviewModel {
   @Trace lastLoadedMs: number = 0;
 
   private loadRevision: number = 0;
+  private loadedClient: ClientModel | undefined = undefined;
   private loadedScope: string = '';
+  private loadedGeneration: number = -1;
+  private loadedDemo: boolean = false;
+  private loadedSecondarySignature: string = '';
   private loadingGeneration: number = -1;
+
+  private secondarySignatureFor(client: ClientModel): string {
+    const owners: ClientModel[] = typeof client.directoryOwners === 'function' ? client.directoryOwners() : [];
+    const ownerEntries = owners.map((owner: ClientModel): string => `${owner.scope()}@${owner.connectionGeneration()}#${owner.connected ? 1 : 0}`);
+    const profileIds = Array.isArray(client.profiles) ? client.profiles.map((p: HubProfile): string => p.id) : [];
+    return computeSecondaryHubSignature(typeof client.forgottenEpoch === 'number' ? client.forgottenEpoch : 0, ownerEntries, profileIds);
+  }
+
+  isWarmFor(client: ClientModel, nowMs: number = Date.now(), ttlMs: number = DEFAULT_SPACE_WARM_TTL_MS): boolean {
+    const unhealthy = !!this.error || !!this.needsYouError || !!this.scheduleError ||
+      !!this.knowledgeError || this.computers.fleet.missingOwners || this.computers.fleet.incomplete;
+    return isSpaceModelWarm(
+      this.loadedClient,
+      client,
+      this.loadedScope,
+      client.scope(),
+      this.loadedGeneration,
+      client.connectionGeneration(),
+      this.loadedDemo,
+      client.demo,
+      this.lastLoadedMs,
+      this.loading,
+      unhealthy,
+      nowMs,
+      ttlMs,
+      this.loadedSecondarySignature,
+      this.secondarySignatureFor(client)
+    );
+  }
 
   reset(): void {
     this.quotaExpiry.clear();
     this.loadRevision++;
+    this.loadedClient = undefined;
     this.loadedScope = '';
+    this.loadedGeneration = -1;
+    this.loadedDemo = false;
+    this.loadedSecondarySignature = '';
     this.loadingGeneration = -1;
     this.loading = false;
     this.greetingPeriod = greetingPeriodForHour(new Date().getHours());
@@ -236,10 +274,17 @@ export class OverviewModel {
   async refresh(client: ClientModel, force: boolean = false, hostContext?: common.Context): Promise<void> {
     const scope = client.scope();
     const generation = client.connectionGeneration();
-    if (this.loadedScope && this.loadedScope !== scope) {
+    const secondarySig = this.secondarySignatureFor(client);
+    if ((this.loadedClient && (this.loadedClient !== client || this.loadedDemo !== client.demo)) ||
+      (this.loadedScope && this.loadedScope !== scope) ||
+      (this.loadedSecondarySignature && this.loadedSecondarySignature !== secondarySig)) {
       this.reset();
     }
+    this.loadedClient = client;
     this.loadedScope = scope;
+    this.loadedGeneration = generation;
+    this.loadedDemo = client.demo;
+    this.loadedSecondarySignature = secondarySig;
     this.greetingPeriod = greetingPeriodForHour(new Date().getHours());
 
     if (client.demo) {
