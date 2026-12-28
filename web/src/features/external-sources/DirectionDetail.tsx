@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -17,7 +18,7 @@ import type { DirectionDetailRead } from "../../lib/direction-sessions";
 import { useDirectionSessionsOn } from "../../lib/direction-sessions-gate";
 import { useDirectionOutlineLab } from "../../lib/labs";
 import { directionTitle, type DirectionTree } from "../../lib/direction-tree";
-import { sameManager, useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
+import { messageManager, sameManager, useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
 import { navigate, type Route } from "../../lib/router";
 import { onHubEvent, useStore } from "../../lib/store";
 import { decisionDismissed } from "../../lib/supervision";
@@ -46,6 +47,7 @@ import {
   readScopedDirectionTree,
   type ExternalDirectionInfo,
 } from "./api";
+import { CandidateFence, type TaskFetchResolution } from "./direction-fence";
 import { ExternalSourcesEntry } from "./ExternalSourcesEntry";
 
 // The direction's question outline (#38708), as the daily feed (today / yesterday / earlier), with its Labs switch on.
@@ -149,10 +151,25 @@ function todoRoundSignature(td: Todo | undefined): string {
   ]);
 }
 
-function hubMessageMatchesManager(msg: Record<string, unknown>, targetManager: string, isDefaultManager: boolean): boolean {
-  const msgManager = typeof msg.manager === "string" && msg.manager.trim() ? msg.manager.trim() : undefined;
-  return msgManager ? sameManager(msgManager, targetManager) : isDefaultManager;
+function hubMessageMatchesManager(msg: Record<string, unknown>, targetManager: string): boolean {
+  return sameManager(messageManager(msg), targetManager);
 }
+
+function classifyTaskDetail(todo: Todo | null, notFound: boolean | undefined, directionId: string, manager: string): TaskFetchResolution {
+  if (notFound) return { notFound: true, todo: null, excluded: true, hasOpenAsk: false };
+  if (!todo) return { todo: null, excluded: false, hasOpenAsk: false };
+  const todoDir = todo.effective_direction_id?.trim() || todo.direction_id?.trim() || "";
+  const wrongDirection = Boolean(todoDir && todoDir !== directionId);
+  const wrongManager = Boolean(todo.manager && !sameManager(todo.manager, manager));
+  return {
+    todo,
+    excluded: wrongDirection || wrongManager || isDecisionSuppressedOrSettled(todo),
+    hasOpenAsk: Boolean(currentOpenAsk(todo)),
+  };
+}
+
+// Coalesces bursts of directions frames into one leader/tree refresh while bounding refresh frequency.
+const LIVE_REFRESH_COALESCE_MS = 120;
 
 type DirectionsReadState = {
   scopeKey: string;
@@ -165,12 +182,6 @@ type ScopedTreeState = {
   scopeKey: string;
   status: "loading" | "ready" | "unavailable";
   tree: DirectionTree | null;
-};
-
-type FetchedAskState = {
-  key: string;
-  status: "loading" | "resolved" | "excluded" | "failed";
-  todo: Todo | null;
 };
 
 export function DirectionDetail({ id, manager: named, onToggleSidebar, backRoute = { name: "todos" } }: {
@@ -284,8 +295,20 @@ export function DirectionDetail({ id, manager: named, onToggleSidebar, backRoute
       setLeadersRefreshTick((n) => n + 1);
       setTreeRefreshTick((n) => n + 1);
     };
+    let directionsTimer: ReturnType<typeof setTimeout> | undefined;
+    let directionsPending = false;
+    const scheduleDirectionsRefresh = () => {
+      directionsPending = true;
+      if (directionsTimer !== undefined) return;
+      directionsTimer = setTimeout(() => {
+        directionsTimer = undefined;
+        if (!directionsPending) return;
+        directionsPending = false;
+        refreshLive();
+      }, LIVE_REFRESH_COALESCE_MS);
+    };
     const offDirections = onHubEvent("directions", (msg) => {
-      if (hubMessageMatchesManager(msg, manager, isDefaultManager)) refreshLive();
+      if (hubMessageMatchesManager(msg, manager)) scheduleDirectionsRefresh();
     });
     const offHello = onHubEvent("hello", () => refreshLive());
     const offTodos = onTodoReadsChanged((change) => {
@@ -296,12 +319,13 @@ export function DirectionDetail({ id, manager: named, onToggleSidebar, backRoute
     };
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
     return () => {
+      if (directionsTimer !== undefined) clearTimeout(directionsTimer);
       offDirections();
       offHello();
       offTodos();
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [manager, isDefaultManager]);
+  }, [manager]);
 
   const activeTreeState: ScopedTreeState = treeState.scopeKey === scopeKey
     ? treeState
@@ -425,191 +449,74 @@ export function DirectionDetail({ id, manager: named, onToggleSidebar, backRoute
 
   // Strict per-visit initial fetch budget of 1: once granted to a candidate task ID during this visit,
   // never fan out to fetch a second different task; subsequent updates coalesce only for that candidate.
-  const initialBudgetRef = useRef<{ scopeKey: string; taskId: string | null }>({ scopeKey: "", taskId: null });
-  if (initialBudgetRef.current.scopeKey !== scopeKey) {
-    initialBudgetRef.current = { scopeKey, taskId: null };
-  }
-  if (!loadedAskDecision && fallbackCandidate && initialBudgetRef.current.taskId === null) {
-    initialBudgetRef.current.taskId = fallbackCandidate.id;
-  }
-  const boundedCandidate =
-    !loadedAskDecision && fallbackCandidate && initialBudgetRef.current.taskId === fallbackCandidate.id
-      ? fallbackCandidate
-      : undefined;
+  const fenceRef = useRef<CandidateFence | null>(null);
+  if (fenceRef.current === null) fenceRef.current = new CandidateFence();
+  const fence = fenceRef.current;
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
 
+  const boundedCandidateId = fence.syncBudget(scopeKey, Boolean(loadedAskDecision), fallbackCandidate?.id);
+  const boundedCandidate = boundedCandidateId && fallbackCandidate?.id === boundedCandidateId ? fallbackCandidate : undefined;
   const candidateId = boundedCandidate?.id;
   const candidateScopeKey = candidateId ? JSON.stringify([scopeKey, candidateId]) : "";
   const candidateStoreSig = candidateId ? todoRoundSignature(scopedTodosById.get(candidateId)) : "";
-
-  const [revalidation, setRevalidation] = useState<{ scopeKey: string; count: number }>({ scopeKey: "", count: 0 });
-  const [fetchedAsk, setFetchedAsk] = useState<FetchedAskState | null>(null);
-  const revalidateCount = revalidation.scopeKey === candidateScopeKey ? revalidation.count : 0;
+  fence.setLatestStoreSig(candidateStoreSig);
 
   // Give each entry into a candidateScopeKey a unique visit id so A -> undefined -> A never flashes stale state.
-  const visitRef = useRef<{ scopeKey: string; id: number }>({ scopeKey: "", id: 0 });
-  if (visitRef.current.scopeKey !== candidateScopeKey) {
-    visitRef.current = { scopeKey: candidateScopeKey, id: visitRef.current.id + 1 };
-  }
-  const visitId = visitRef.current.id;
+  const visitId = fence.enterCandidateScope(candidateScopeKey);
+  const revalidateCount = fence.revalidateCountFor(candidateScopeKey);
 
-  const askGenRef = useRef(0);
-  const inFlightRef = useRef(false);
-  const pendingRevalidateRef = useRef(false);
-  const settledScopeRef = useRef<string | null>(null);
-  const terminalScopeRef = useRef<string | null>(null);
-  const failedScopeRef = useRef<string | null>(null);
-  const seenStoreSigRef = useRef<{ scopeKey: string; sig: string }>({ scopeKey: "", sig: "" });
-  const latestStoreSigRef = useRef(candidateStoreSig);
-  latestStoreSigRef.current = candidateStoreSig;
-
-  const triggerRevalidation = useCallback((scope: string, syncSig?: string) => {
-    if (syncSig !== undefined) {
-      seenStoreSigRef.current = { scopeKey: scope, sig: syncSig };
-    }
-    setRevalidation((prev) => ({ scopeKey: scope, count: prev.scopeKey === scope ? prev.count + 1 : 1 }));
-  }, []);
-
-  // Track genuine store round changes without re-fetching when the store merely hydrates an already-in-flight candidate.
+  // Track genuine store round changes without re-fetching when the store merely hydrates an already in-flight candidate.
   useEffect(() => {
-    if (!candidateScopeKey) {
-      seenStoreSigRef.current = { scopeKey: "", sig: "" };
-      return;
-    }
-    const prev = seenStoreSigRef.current;
-    if (prev.scopeKey !== candidateScopeKey) {
-      seenStoreSigRef.current = { scopeKey: candidateScopeKey, sig: candidateStoreSig };
-      return;
-    }
-    if (candidateStoreSig && prev.sig && candidateStoreSig !== prev.sig) {
-      seenStoreSigRef.current = { scopeKey: candidateScopeKey, sig: candidateStoreSig };
-      terminalScopeRef.current = null;
-      failedScopeRef.current = null;
-      triggerRevalidation(candidateScopeKey);
-    } else if (candidateStoreSig && !prev.sig) {
-      seenStoreSigRef.current = { scopeKey: candidateScopeKey, sig: candidateStoreSig };
-    }
-  }, [candidateScopeKey, candidateStoreSig, triggerRevalidation]);
+    if (fence.observeStoreSig(candidateScopeKey, candidateStoreSig)) rerender();
+  }, [fence, candidateScopeKey, candidateStoreSig]);
 
   // Re-validate this same candidate when another window, hub push, or reconnect signals a change -
   // including recovering from a transient detail-fetch failure.
   useEffect(() => {
     if (!candidateScopeKey || !candidateId) return;
-    const scheduleCoalescedRevalidate = () => {
-      if (terminalScopeRef.current === candidateScopeKey) return;
-      if (inFlightRef.current) {
-        pendingRevalidateRef.current = true;
-      } else if (settledScopeRef.current === candidateScopeKey) {
-        triggerRevalidation(candidateScopeKey, latestStoreSigRef.current);
-      }
-    };
     const offReads = onTodoReadsChanged((change) => {
-      if (change === "reset") {
-        terminalScopeRef.current = null;
-        failedScopeRef.current = null;
-        triggerRevalidation(candidateScopeKey, latestStoreSigRef.current);
-        return;
-      }
-      if (typeof change === "object") {
-        const managerMatches = change.manager
-          ? sameManager(change.manager, manager)
-          : isDefaultManager;
-        if (change.id === candidateId && managerMatches) {
-          terminalScopeRef.current = null;
-          failedScopeRef.current = null;
-          triggerRevalidation(candidateScopeKey, latestStoreSigRef.current);
-        }
-        return;
-      }
-      if (change === "detail") {
-        scheduleCoalescedRevalidate();
-      }
+      if (fence.onReadsChanged(change, candidateScopeKey, candidateId, manager, isDefaultManager)) rerender();
     });
     const offDirections = onHubEvent("directions", (msg) => {
-      if (!hubMessageMatchesManager(msg, manager, isDefaultManager)) return;
-      if (failedScopeRef.current === candidateScopeKey || settledScopeRef.current === candidateScopeKey) {
-        scheduleCoalescedRevalidate();
-      }
+      if (!hubMessageMatchesManager(msg, manager)) return;
+      if (fence.onDirectionsFrame(true, candidateScopeKey)) rerender();
     });
     const offHello = onHubEvent("hello", () => {
-      if (failedScopeRef.current === candidateScopeKey) {
-        failedScopeRef.current = null;
-        scheduleCoalescedRevalidate();
-      }
+      if (fence.onHello(candidateScopeKey)) rerender();
     });
     return () => {
       offReads();
       offDirections();
       offHello();
     };
-  }, [candidateScopeKey, candidateId, manager, isDefaultManager, triggerRevalidation]);
+  }, [fence, candidateScopeKey, candidateId, manager, isDefaultManager]);
 
   const fetchKey = candidateScopeKey ? `${visitId}\u0000${candidateScopeKey}\u0000${revalidateCount}` : "";
 
   useEffect(() => {
-    const gen = ++askGenRef.current;
-    pendingRevalidateRef.current = false;
-    if (!fetchKey || !candidateId) {
-      inFlightRef.current = false;
-      settledScopeRef.current = null;
-      terminalScopeRef.current = null;
-      failedScopeRef.current = null;
-      setFetchedAsk(null);
-      return;
-    }
+    const request = fence.beginFetch(fetchKey, candidateScopeKey, candidateId ?? "");
+    if (!request.active) return;
     const controller = new AbortController();
-    inFlightRef.current = true;
-    setFetchedAsk({ key: fetchKey, status: "loading", todo: null });
-    void readDirectionTaskDetail(requestManager, candidateId, controller.signal).then(
+    rerender();
+    void readDirectionTaskDetail(requestManager, candidateId!, controller.signal).then(
       ({ todo, notFound }) => {
-        if (controller.signal.aborted || askGenRef.current !== gen || owner !== credentialOwner()) return;
-        inFlightRef.current = false;
-        settledScopeRef.current = candidateScopeKey;
-        failedScopeRef.current = null;
-        if (notFound) {
-          terminalScopeRef.current = candidateScopeKey;
-          setFetchedAsk({ key: fetchKey, status: "excluded", todo: null });
-        } else if (todo) {
-          const todoDir = todo.effective_direction_id?.trim() || todo.direction_id?.trim() || "";
-          const wrongDirection = Boolean(todoDir && todoDir !== id);
-          const wrongManager = Boolean(todo.manager && !sameManager(todo.manager, manager));
-          if (wrongDirection || wrongManager || isDecisionSuppressedOrSettled(todo)) {
-            terminalScopeRef.current = candidateScopeKey;
-            setFetchedAsk({ key: fetchKey, status: "excluded", todo: null });
-          } else {
-            if (!currentOpenAsk(todo)) terminalScopeRef.current = candidateScopeKey;
-            setFetchedAsk({ key: fetchKey, status: "resolved", todo });
-          }
-        } else {
-          terminalScopeRef.current = candidateScopeKey;
-          setFetchedAsk({ key: fetchKey, status: "resolved", todo: null });
-        }
-        if (pendingRevalidateRef.current && terminalScopeRef.current !== candidateScopeKey) {
-          pendingRevalidateRef.current = false;
-          triggerRevalidation(candidateScopeKey, latestStoreSigRef.current);
-        }
+        if (!fence.isFetchResponseCurrent(request, controller.signal.aborted, owner, credentialOwner())) return;
+        fence.completeFetchSuccess(request, classifyTaskDetail(todo, notFound, id, manager));
+        rerender();
       },
       () => {
-        if (controller.signal.aborted || askGenRef.current !== gen || owner !== credentialOwner()) return;
-        inFlightRef.current = false;
-        settledScopeRef.current = candidateScopeKey;
-        // Transient read failure is NOT terminal: allow subsequent updates/reconnects to recover cleanly.
-        failedScopeRef.current = candidateScopeKey;
-        setFetchedAsk({ key: fetchKey, status: "failed", todo: null });
-        if (pendingRevalidateRef.current) {
-          pendingRevalidateRef.current = false;
-          triggerRevalidation(candidateScopeKey, latestStoreSigRef.current);
-        }
+        if (!fence.isFetchResponseCurrent(request, controller.signal.aborted, owner, credentialOwner())) return;
+        fence.completeFetchFailure(request);
+        rerender();
       },
     );
     return () => {
-      askGenRef.current += 1;
-      inFlightRef.current = false;
-      pendingRevalidateRef.current = false;
+      fence.cancelFetch();
       controller.abort();
     };
-  }, [fetchKey, candidateScopeKey, candidateId, requestManager, manager, id, owner, triggerRevalidation]);
+  }, [fence, fetchKey, candidateScopeKey, candidateId, requestManager, manager, id, owner]);
 
-  const currentFetchedAsk = fetchKey && fetchedAsk?.key === fetchKey ? fetchedAsk : null;
+  const currentFetchedAsk = fetchKey ? fence.currentFetchedAsk(fetchKey) : null;
 
   const { decisionStatus, summaryDecision, decisionLoading, decisionDetailFailed, pendingTotalCount } = useMemo(() => {
     if (activeTreeState.status === "loading") {

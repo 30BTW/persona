@@ -24,10 +24,26 @@ vi.hoisted(() => {
 });
 
 const apiMock = vi.fn(async (_path: string, _init?: unknown): Promise<unknown> => ({}));
+const hubListeners = vi.hoisted(() => new Map<string, Set<(msg: Record<string, unknown>) => void>>());
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
   api: (path: string, init?: unknown) => apiMock(path, init),
 }));
+vi.mock("../../lib/store", async (orig) => {
+  const actual = await orig<typeof import("../../lib/store")>();
+  return {
+    ...actual,
+    onHubEvent: (type: string, listener: (msg: Record<string, unknown>) => void) => {
+      if (!hubListeners.has(type)) hubListeners.set(type, new Set());
+      hubListeners.get(type)!.add(listener);
+      const off = actual.onHubEvent(type, listener);
+      return () => {
+        hubListeners.get(type)?.delete(listener);
+        off();
+      };
+    },
+  };
+});
 
 const { setToken } = await import("../../lib/api");
 const { getState } = await import("../../lib/store");
@@ -67,6 +83,22 @@ const flush = async () => {
   }
 };
 
+function emitHub(type: string, fields: Record<string, unknown> = {}) {
+  const msg = { type, ...fields };
+  hubListeners.get(type)?.forEach((listener) => listener(msg));
+}
+
+const waitFor = async (check: () => boolean, timeoutMs = 2000) => {
+  const started = Date.now();
+  while (!check()) {
+    if (Date.now() - started > timeoutMs) throw new Error("waitFor timed out");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+  await flush();
+};
+
 type Deferred<T = unknown> = { promise: Promise<T>; resolve: (value: T) => void; reject: (err: unknown) => void };
 function deferred<T = unknown>(): Deferred<T> {
   let resolve!: (value: T) => void;
@@ -94,6 +126,7 @@ afterEach(async () => {
   host.remove();
   history.replaceState(null, "", "/");
   seed(initialState);
+  hubListeners.clear();
   resetDirectionTree();
   resetScopedDirectionTrees();
   resetRoster();
@@ -988,14 +1021,319 @@ describe("Direction detail", () => {
     expect(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent).toContain("Initial telemetry report v1");
     expect(host.querySelector('[data-testid="direction-summary-decision"]')?.textContent).toContain("Couldn't load question details right now.");
 
-    // Subsequent update refreshes BOTH the leader progress report AND recovers the failed task detail.
+    // A real hub directions frame (unstamped: the built-in assistant) refreshes BOTH the leader progress report
+    // AND recovers the failed task detail, without any manual todo reset.
     reportVersion = 2;
-    await act(async () => { todoReadsChanged("reset"); });
-    await flush();
-    expect(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent).toContain("Updated milestone report v2");
+    await act(async () => { emitHub("directions"); });
+    await waitFor(() => Boolean(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent?.includes("Updated milestone report v2")));
     expect(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent).not.toContain("Initial telemetry report v1");
     expect(host.querySelector('[data-testid="direction-summary-decision"]')?.textContent).toContain("Run schema cutover tonight?");
     expect(host.querySelector('[data-testid="direction-summary-cost-of-waiting"]')?.textContent).toContain("Holds back next sprint migration");
+  });
+
+  it("matches unstamped hub directions frames to the built-in assistant when another manager is the roster default (P2 #2)", async () => {
+    setRoster({
+      default: "mgr_a",
+      managers: [
+        { id: "mgr_a", name: "Alpha", online: true },
+        { id: "assistant", name: "Home", online: true, builtin: true },
+      ],
+    });
+    let progressVersion = 1;
+    let taskAttempt = 0;
+    apiMock.mockImplementation(async (path) => {
+      if (path === "/assistant/leaders") {
+        return {
+          leaders: [{
+            id: "dir_core",
+            name: "Core Platform",
+            progress: {
+              reached: progressVersion === 1 ? "Old report" : "New report",
+              at: iso(HOUR),
+            },
+          }],
+        };
+      }
+      if (path === TREE_READ) {
+        return {
+          directions: [{
+            id: "dir_core",
+            name: "Core Platform",
+            running: false,
+            counts: { working: 0, needs_you: 1, stuck: 0, review: 0 },
+            tasks: [{ id: "task_ask", title: "Approve rollout", state: "needs_you" }],
+          }],
+        };
+      }
+      if (path === "/tasks/task_ask") {
+        taskAttempt += 1;
+        if (taskAttempt === 1) throw new Error("temporary network timeout");
+        return {
+          task: {
+            id: "task_ask", title: "Approve rollout", manager: "assistant", effective_direction_id: "dir_core",
+            phase: "needs_you", notes: "", created_at: iso(HOUR), updated_at: iso(5_000), done_at: null, quiet: false, agents: [],
+            ask: {
+              outcome: "decide",
+              verdict: "Ready",
+              headline: "Run cutover tonight?",
+              asked_at: iso(5_000),
+              cost_of_waiting: "Slips release",
+            },
+          },
+          criteria: [], rounds: [], decisions: [],
+        };
+      }
+      return {};
+    });
+    seed({ todos: [], todosLoaded: true, todosSupported: true, assistant: { machine_id: "m1", main: "main", conversations: [], todos_v2: true } });
+
+    await act(async () => root.render(<DirectionDetail id="dir_core" manager="assistant" />));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await flush();
+    expect(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent).toContain("Old report");
+    expect(host.querySelector('[data-testid="direction-summary-decision"]')?.textContent).toContain("Couldn't load question details right now.");
+    const leadersBefore = apiMock.mock.calls.filter(([path]) => path === "/assistant/leaders").length;
+    const treesBefore = apiMock.mock.calls.filter(([path]) => path === TREE_READ).length;
+
+    progressVersion = 2;
+    await act(async () => { emitHub("directions"); });
+    await waitFor(() => Boolean(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent?.includes("New report")));
+    await waitFor(() => Boolean(host.querySelector('[data-testid="direction-summary-decision"]')?.textContent?.includes("Run cutover tonight?")));
+    expect(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent).not.toContain("Old report");
+    expect(host.querySelector('[data-testid="direction-summary-cost-of-waiting"]')?.textContent).toContain("Slips release");
+    expect(apiMock.mock.calls.filter(([path]) => path === "/assistant/leaders").length).toBeGreaterThan(leadersBefore);
+    expect(apiMock.mock.calls.filter(([path]) => path === TREE_READ).length).toBeGreaterThan(treesBefore);
+  });
+
+  it("keeps unstamped built-in assistant frames from polluting another manager's direction detail (P2 #2)", async () => {
+    setRoster({
+      default: "mgr_a",
+      managers: [
+        { id: "mgr_a", name: "Alpha", online: true },
+        { id: "mgr_b", name: "Beta", online: true },
+        { id: "assistant", name: "Home", online: true, builtin: true },
+      ],
+    });
+    let leadersVersion = 1;
+    let taskAttempt = 0;
+    apiMock.mockImplementation(async (path, init) => {
+      const headers = (init as { headers?: Record<string, string> } | undefined)?.headers;
+      const mgr = headers?.["X-Persona-Manager"] ?? "mgr_a";
+      if (path === "/assistant/leaders") {
+        return {
+          leaders: [{
+            id: "dir_shared",
+            name: mgr === "mgr_b" ? "Beta Direction" : "Other Direction",
+            progress: {
+              reached: leadersVersion === 1 ? "Beta report v1" : "Beta report v2",
+              at: iso(HOUR),
+            },
+          }],
+        };
+      }
+      if (path === TREE_READ) {
+        return {
+          directions: [{
+            id: "dir_shared",
+            name: mgr === "mgr_b" ? "Beta Direction" : "Other Direction",
+            running: false,
+            counts: { working: 0, needs_you: 1, stuck: 0, review: 0 },
+            tasks: [{ id: "task_shared", title: "Beta ask", state: "needs_you" }],
+          }],
+        };
+      }
+      if (path === "/tasks/task_shared") {
+        taskAttempt += 1;
+        if (taskAttempt === 1) throw new Error("temporary network timeout");
+        return {
+          task: {
+            id: "task_shared", title: "Beta ask", manager: mgr, effective_direction_id: "dir_shared",
+            phase: "needs_you", notes: "", created_at: iso(HOUR), updated_at: iso(5_000), done_at: null, quiet: false, agents: [],
+            ask: {
+              outcome: "decide",
+              verdict: "Ready",
+              headline: "Beta question?",
+              asked_at: iso(5_000),
+              cost_of_waiting: "Beta cost",
+            },
+          },
+          criteria: [], rounds: [], decisions: [],
+        };
+      }
+      return {};
+    });
+    seed({ todos: [], todosLoaded: true, todosSupported: true, assistant: { machine_id: "m1", main: "main", conversations: [], todos_v2: true } });
+
+    await act(async () => root.render(<DirectionDetail id="dir_shared" manager="mgr_b" />));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await flush();
+    expect(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent).toContain("Beta report v1");
+    expect(host.querySelector('[data-testid="direction-summary-decision"]')?.textContent).toContain("Couldn't load question details right now.");
+    const calls = () => ({
+      leaders: apiMock.mock.calls.filter(([path]) => path === "/assistant/leaders").length,
+      trees: apiMock.mock.calls.filter(([path]) => path === TREE_READ).length,
+      tasks: apiMock.mock.calls.filter(([path]) => path === "/tasks/task_shared").length,
+    });
+    const before = calls();
+
+    // Unstamped frames belong to the built-in assistant, never to mgr_b: ignored for refresh and revalidation.
+    await act(async () => { emitHub("directions"); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 220)); });
+    await flush();
+    expect(calls()).toEqual(before);
+    expect(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent).toContain("Beta report v1");
+    expect(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent).not.toContain("Beta report v2");
+    expect(host.querySelector('[data-testid="direction-summary-decision"]')?.textContent).toContain("Couldn't load question details right now.");
+
+    // A frame stamped with the viewed manager does refresh and recover the failed detail.
+    leadersVersion = 2;
+    await act(async () => { emitHub("directions", { manager: "mgr_b" }); });
+    await waitFor(() => Boolean(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent?.includes("Beta report v2")));
+    await waitFor(() => Boolean(host.querySelector('[data-testid="direction-summary-decision"]')?.textContent?.includes("Beta question?")));
+    expect(calls().tasks).toBe(before.tasks + 1);
+  });
+
+  it.each([
+    { label: "default assistant, route follows default", defaultManager: "assistant", named: undefined, effective: "assistant", refreshes: true },
+    { label: "default assistant, route explicitly shows another manager", defaultManager: "assistant", named: "mgr_b", effective: "mgr_b", refreshes: false },
+    { label: "default mgr_a, route explicitly shows assistant", defaultManager: "mgr_a", named: "assistant", effective: "assistant", refreshes: true },
+    { label: "default mgr_a, route follows default", defaultManager: "mgr_a", named: undefined, effective: "mgr_a", refreshes: false },
+  ])("routes unstamped hub directions frames by built-in manager semantics ($label)", async ({ defaultManager, named, effective, refreshes }) => {
+    setRoster({
+      default: defaultManager,
+      managers: [
+        { id: "assistant", name: "Home", online: true, builtin: true },
+        { id: "mgr_a", name: "Alpha", online: true },
+        { id: "mgr_b", name: "Beta", online: true },
+      ],
+    });
+    let progressVersion = 1;
+    let taskAttempt = 0;
+    apiMock.mockImplementation(async (path) => {
+      if (path === "/assistant/leaders") {
+        return {
+          leaders: [{
+            id: "dir_core",
+            name: "Core Platform",
+            progress: { reached: `Report v${progressVersion}`, at: iso(HOUR) },
+          }],
+        };
+      }
+      if (path === TREE_READ) {
+        return {
+          directions: [{
+            id: "dir_core",
+            name: "Core Platform",
+            running: false,
+            counts: { working: 0, needs_you: 1, stuck: 0, review: 0 },
+            tasks: [{ id: "task_shared", title: "Approve rollout", state: "needs_you" }],
+          }],
+        };
+      }
+      if (path === "/tasks/task_shared") {
+        taskAttempt += 1;
+        if (taskAttempt === 1) throw new Error("temporary network timeout");
+        return {
+          task: {
+            id: "task_shared", title: "Approve rollout", manager: effective, effective_direction_id: "dir_core",
+            phase: "needs_you", notes: "", created_at: iso(HOUR), updated_at: iso(5_000), done_at: null, quiet: false, agents: [],
+            ask: {
+              outcome: "decide",
+              verdict: "Ready",
+              headline: "Run cutover tonight?",
+              asked_at: iso(5_000),
+              cost_of_waiting: "Slips release",
+            },
+          },
+          criteria: [], rounds: [], decisions: [],
+        };
+      }
+      return {};
+    });
+    seed({ todos: [], todosLoaded: true, todosSupported: true, assistant: { machine_id: "m1", main: "main", conversations: [], todos_v2: true } });
+
+    await act(async () => root.render(<DirectionDetail id="dir_core" {...(named === undefined ? {} : { manager: named })} />));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await flush();
+    expect(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent).toContain("Report v1");
+    expect(host.querySelector('[data-testid="direction-summary-decision"]')?.textContent).toContain("Couldn't load question details right now.");
+    const counts = () => ({
+      leaders: apiMock.mock.calls.filter(([path]) => path === "/assistant/leaders").length,
+      trees: apiMock.mock.calls.filter(([path]) => path === TREE_READ).length,
+      tasks: apiMock.mock.calls.filter(([path]) => path === "/tasks/task_shared").length,
+    });
+    const before = counts();
+
+    progressVersion = 2;
+    await act(async () => { emitHub("directions"); });
+    if (refreshes) {
+      await waitFor(() => Boolean(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent?.includes("Report v2")));
+      await waitFor(() => Boolean(host.querySelector('[data-testid="direction-summary-decision"]')?.textContent?.includes("Run cutover tonight?")));
+      expect(counts().leaders).toBeGreaterThan(before.leaders);
+      expect(counts().trees).toBeGreaterThan(before.trees);
+      expect(counts().tasks).toBeGreaterThan(before.tasks);
+    } else {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 220)); });
+      await flush();
+      expect(counts()).toEqual(before);
+      expect(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent).toContain("Report v1");
+      expect(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent).not.toContain("Report v2");
+      expect(host.querySelector('[data-testid="direction-summary-decision"]')?.textContent).toContain("Couldn't load question details right now.");
+      expect(taskAttempt).toBe(1);
+    }
+  });
+
+  it("coalesces bursts of matching directions frames into a single live refresh (P2 #1)", async () => {
+    setRoster({
+      default: "assistant",
+      managers: [{ id: "assistant", name: "Home", online: true }],
+    });
+    let version = 1;
+    apiMock.mockImplementation(async (path) => {
+      if (path === "/assistant/leaders") {
+        return {
+          leaders: [{
+            id: "dir_core",
+            name: "Core Platform",
+            progress: { reached: `Report v${version}`, at: iso(HOUR) },
+          }],
+        };
+      }
+      if (path === TREE_READ) {
+        return {
+          directions: [{
+            id: "dir_core",
+            name: "Core Platform",
+            running: false,
+            counts: { working: 0, needs_you: 0, stuck: 0, review: 0 },
+            tasks: [],
+          }],
+        };
+      }
+      return {};
+    });
+    seed({ todos: [], todosLoaded: true, todosSupported: true, assistant: { machine_id: "m1", main: "main", conversations: [], todos_v2: true } });
+
+    await act(async () => root.render(<DirectionDetail id="dir_core" />));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await flush();
+    const leaders = () => apiMock.mock.calls.filter(([path]) => path === "/assistant/leaders").length;
+    const trees = () => apiMock.mock.calls.filter(([path]) => path === TREE_READ).length;
+    expect(leaders()).toBe(1);
+    expect(trees()).toBe(1);
+
+    version = 2;
+    await act(async () => {
+      for (let i = 0; i < 8; i += 1) emitHub("directions");
+    });
+    // The burst is coalesced, not a per-frame storm.
+    expect(leaders()).toBe(1);
+    await waitFor(() => leaders() === 2);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 220)); });
+    await flush();
+    expect(leaders()).toBe(2);
+    expect(trees()).toBe(2);
+    expect(host.querySelector('[data-testid="direction-summary-reached"]')?.textContent).toContain("Report v2");
   });
 
   it("isolates DirectionSummary lazy load failure inside local ErrorBoundary while keeping task list, Back, and task links working (P1-5)", async () => {

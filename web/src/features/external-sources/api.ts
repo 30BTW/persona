@@ -13,6 +13,7 @@ import type {
 import { defaultManager, onDefaultManager, sameManager } from "../../lib/manager-choice";
 import { currentRoster } from "../../lib/managers";
 import { bindScopedAssistant, currentAssistant, ownedAssistant } from "../../lib/scoped-assistant-api";
+import { ScopedTreeFence, type ScopedTreeEnv } from "./direction-fence";
 import { onHubEvent } from "../../lib/store";
 import { taskDetailToTodoRow } from "../../lib/todo-domain-wire";
 import type { TodoWaitKind } from "../../lib/todo-wait-wire";
@@ -554,13 +555,10 @@ function scopedDirectionTreePath(): string {
   }
 }
 
-let scopedTreeGeneration = 0;
-let scopedTreeSeq = 0;
-const scopedTreeAppliedSeq = new Map<string, number>();
+const scopedTreeFence = new ScopedTreeFence();
 
 function invalidateScopedDirectionTrees() {
-  scopedTreeGeneration += 1;
-  scopedTreeAppliedSeq.clear();
+  scopedTreeFence.invalidate();
 }
 
 onCredentialChange(invalidateScopedDirectionTrees);
@@ -695,45 +693,42 @@ export async function readScopedDirectionTree(
   signal?: AbortSignal,
 ): Promise<ScopedDirectionTreeRead> {
   const owner = credentialOwner();
-  const gen = scopedTreeGeneration;
-  const seq = ++scopedTreeSeq;
   const path = scopedDirectionTreePath();
   const initialRoster = currentRoster();
   const explicit = Boolean(manager);
   const targetManager = manager ?? initialRoster?.default ?? defaultManager();
-  const scopeKey = JSON.stringify([owner, targetManager, gen]);
-
-  const isStillCurrent = (): boolean => {
-    if (signal?.aborted) return false;
-    if (owner !== credentialOwner()) return false;
-    if (gen !== scopedTreeGeneration) return false;
-    if (!explicit) {
-      const activeDefault = currentRoster()?.default ?? defaultManager();
-      if (activeDefault !== targetManager) return false;
-    }
-    const applied = scopedTreeAppliedSeq.get(scopeKey) ?? 0;
-    return seq >= applied;
-  };
+  const handle = scopedTreeFence.begin(owner, targetManager, explicit);
+  const env = (): ScopedTreeEnv => ({
+    owner: credentialOwner(),
+    defaultManager: currentRoster()?.default ?? defaultManager(),
+    aborted: Boolean(signal?.aborted),
+  });
 
   try {
     const useScopedClient = initialRoster !== null || explicit;
     const raw = useScopedClient
       ? await externalClient(manager, "direction-tree").read<unknown>(path, { signal, fresh: true })
       : await api<unknown>(path, { signal, dedupe: false });
-    if (!isStillCurrent()) return { status: "stale" };
+    if (!scopedTreeFence.isCurrent(handle, env())) return { status: "stale" };
     if (!useScopedClient) {
       const settledRoster = currentRoster();
       if (settledRoster && settledRoster.default !== targetManager) return { status: "stale" };
     }
-    scopedTreeAppliedSeq.set(scopeKey, seq);
+    if (!scopedTreeFence.accept(handle, env())) return { status: "stale" };
     const tree = normalizeScopedDirectionTree(raw);
-    const snapshot: ScopedDirectionTreeSnapshot = { owner, manager: targetManager, generation: gen, seq, tree };
+    const snapshot: ScopedDirectionTreeSnapshot = {
+      owner: handle.owner,
+      manager: targetManager,
+      generation: handle.generation,
+      seq: handle.seq,
+      tree,
+    };
     return tree ? { status: "ready", snapshot, tree } : { status: "unavailable", snapshot };
   } catch {
-    if (!isStillCurrent()) return { status: "stale" };
+    if (!scopedTreeFence.isCurrent(handle, env())) return { status: "stale" };
     return {
       status: "unavailable",
-      snapshot: { owner, manager: targetManager, generation: gen, seq, tree: null },
+      snapshot: { owner: handle.owner, manager: targetManager, generation: handle.generation, seq: handle.seq, tree: null },
     };
   }
 }
