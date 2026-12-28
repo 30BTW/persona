@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -56,6 +57,8 @@ type webClient struct {
 	http     *http.Client
 	now      func() time.Time
 	deviceID string
+	gate     *credentialGate
+	gen      uint64
 
 	// Base URLs are overridable in tests.
 	apiBase    string
@@ -108,10 +111,34 @@ func (c *webClient) currentTime() time.Time {
 	return time.Now()
 }
 
+func (c *webClient) stale() bool {
+	return c != nil && c.gate != nil && c.gate.current() != c.gen
+}
+
+// saveWebCurrent writes rec while the caller holds the token path lock (when a
+// gate is configured), so generation fencing stays atomic with the write.
+func (c *webClient) saveWebCurrent(rec *webTokenRecord) error {
+	write := func() error { return c.store.saveWeb(rec) }
+	if c.gate != nil {
+		return c.gate.ifCurrent(c.gen, write)
+	}
+	return write()
+}
+
 // resolveWorkDrive returns the preferred working drive, discovering
 // resource_drive_id from the user host on first use and persisting it. It
 // never blocks operations on discovery failure: callers fall back to the token
 // default drive.
+func tokenAccountKey(r *webTokenRecord) string {
+	if r == nil {
+		return ""
+	}
+	if r.UserID != "" {
+		return "uid:" + r.UserID
+	}
+	return "token:" + r.AccessToken
+}
+
 func (c *webClient) resolveWorkDrive(ctx context.Context) (string, *webTokenRecord, error) {
 	rec, err := c.token(ctx)
 	if err != nil {
@@ -120,21 +147,52 @@ func (c *webClient) resolveWorkDrive(ctx context.Context) (string, *webTokenReco
 	if id := rec.workDrive(); id != "" && rec.ResourceDrive != "" {
 		return id, rec, nil
 	}
+	accountKey := tokenAccountKey(rec)
 	if raw, perr := c.getUserInfoRaw(ctx); perr == nil {
 		var u struct {
 			ResourceDriveID string `json:"resource_drive_id"`
 		}
 		if jsonUnmarshal(raw, &u) == nil && u.ResourceDriveID != "" {
 			c.mu.Lock()
-			if cur, lerr := c.store.loadWeb(); lerr == nil && cur != nil {
-				rec = cur
+			unlockPath := func() {}
+			if c.gate != nil && c.store != nil {
+				unlockPath = c.gate.lockToken(c.store.path)
 			}
+			if c.stale() {
+				unlockPath()
+				c.mu.Unlock()
+				return "", nil, errCredentialGeneration
+			}
+			cur, lerr := c.store.loadWeb()
+			if lerr != nil || cur == nil {
+				// Never write the pre-discovery record back: a concurrent
+				// login may have replaced it with another account's token.
+				unlockPath()
+				c.mu.Unlock()
+				return rec.workDrive(), rec, nil
+			}
+			if tokenAccountKey(cur) != accountKey {
+				// The account changed while discovery was in flight; the
+				// drive id belongs to the old account and must not be
+				// persisted onto the new token.
+				unlockPath()
+				c.mu.Unlock()
+				return cur.workDrive(), cur, nil
+			}
+			rec = cur
 			rec.ResourceDrive = u.ResourceDriveID
 			// Best-effort persistence; a failure here only costs a rediscovery.
-			_ = c.store.saveWeb(rec)
+			serr := c.saveWebCurrent(rec)
+			unlockPath()
 			c.mu.Unlock()
+			if errors.Is(serr, errCredentialGeneration) {
+				return "", nil, serr
+			}
 			return u.ResourceDriveID, rec, nil
 		}
+	}
+	if c.stale() {
+		return "", nil, errCredentialGeneration
 	}
 	if cur, lerr := c.store.loadWeb(); lerr == nil && cur != nil {
 		rec = cur
@@ -151,6 +209,9 @@ func (c *webClient) base() string {
 
 // token returns a valid access token, refreshing when close to expiry.
 func (c *webClient) token(ctx context.Context) (*webTokenRecord, error) {
+	if c.stale() {
+		return nil, errCredentialGeneration
+	}
 	rec, err := c.store.loadWeb()
 	if err != nil {
 		return nil, err
@@ -168,6 +229,13 @@ func (c *webClient) token(ctx context.Context) (*webTokenRecord, error) {
 func (c *webClient) refresh(ctx context.Context, old *webTokenRecord) (*webTokenRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.gate != nil && c.store != nil {
+		unlock := c.gate.lockToken(c.store.path)
+		defer unlock()
+	}
+	if c.stale() {
+		return nil, errCredentialGeneration
+	}
 	now := c.currentTime()
 	// Another goroutine may have refreshed while we waited. Reuse the stored
 	// token only if it is valid and replaces the rejected access token.
@@ -235,7 +303,7 @@ func (c *webClient) refresh(ctx context.Context, old *webTokenRecord) (*webToken
 		ExpireAt:      now.Add(time.Duration(expires) * time.Second),
 		UpdatedAt:     now,
 	}
-	if err := c.store.saveWeb(rec); err != nil {
+	if err := c.saveWebCurrent(rec); err != nil {
 		return nil, err
 	}
 	return rec, nil
