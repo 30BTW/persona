@@ -82,6 +82,17 @@ final class AppModel {
     @ObservationIgnored private(set) var registryUnreadable = false
     @ObservationIgnored private let readHubRegistry: () -> HubStore.Loaded
     @ObservationIgnored private let hubSelectionDefaults: UserDefaults
+    @ObservationIgnored private let placeDefaults: UserDefaults
+    #if os(iOS)
+    let phoneChats: PhoneChatResume
+    #endif
+    var usesPhoneChats: Bool {
+        #if os(iOS)
+        phoneChats.enabled
+        #else
+        false
+        #endif
+    }
     /// The credentials upgrade in flight (upgradeCredentials).
     @ObservationIgnored var credentialsUpgrade: Task<Void, Never>?
     /// The overview section a chat opens on once, as it appears (a completion notice's View, #25811): read and cleared
@@ -678,7 +689,7 @@ final class AppModel {
         if tab == .chats {
             openChat = nil
             openPersonalAgent = nil
-            Self.rememberChat(nil)
+            rememberAgentVisit(nil)
             agentsNavigationRevision += 1
             agentsListReveal = agentsNavigationRevision
         }
@@ -747,7 +758,7 @@ final class AppModel {
     /// Remembered across launches together with the open dev chat (restoreChat), so a relaunch lands where you were.
     var selectedTab: AppTab = .assistant {
         didSet {
-            UserDefaults.standard.set(selectedTab.rawValue, forKey: "app.tab")
+            if !usesPhoneChats { placeDefaults.set(selectedTab.rawValue, forKey: "app.tab") }
             DevMode.shared.tab(selectedTab) // the screen in front, while Developing Persona records (#9460)
             #if DEBUG
             ShellTrace.shared.note("tab \(oldValue)->\(selectedTab)")
@@ -774,6 +785,14 @@ final class AppModel {
 
     /// The iPhone's shell while it is on screen (`ShellState`): it takes every new tab as it is set.
     @ObservationIgnored weak var tabRouter: (any TabRouter)?
+
+    /// An explicit tap in the trial opens the Agents list. It must not clear or replace the regular layout's
+    /// last Agent. Targeted opens still go through openChat, independently of this launch preference.
+    var agentVisit: String? { usesPhoneChats ? nil : Self.rememberedChat }
+
+    func rememberAgentVisit(_ key: SessionKey?) {
+        if !usesPhoneChats { Self.rememberChat(key) }
+    }
 
     /// The dev chat that was open; saved when a chat opens, cleared when going back to the list.
     static func rememberChat(_ key: SessionKey?) {
@@ -986,7 +1005,10 @@ final class AppModel {
                 #endif
             }
             if newValue != old { withMutation(keyPath: \.assistantCurrent) {} }
-            UserDefaults.standard.set(newValue?.path ?? "", forKey: "assistant.current")
+            #if os(iOS)
+            if usesPhoneChats { phoneChats.selected(newValue, in: self) }
+            #endif
+            if !usesPhoneChats { placeDefaults.set(newValue?.path ?? "", forKey: "assistant.current") }
             #if DEBUG
             if newValue != old {
                 let name = { (k: SessionKey?) in k == nil ? "none" : k == self.assistantMain ? "main" : "other" }
@@ -1017,6 +1039,9 @@ final class AppModel {
     /// An async hub/manager refresh's fallback, only if no newer New Chat happened while it was away.
     func selectAssistantMain(after generation: Int) {
         guard generation == assistantNewChat, assistantCurrent == nil else { return }
+        #if os(iOS)
+        if usesPhoneChats, phoneChats.choice != .main || assistantMain == nil { return }
+        #endif
         assistantCurrent = assistantMain
     }
     /// Bumped whenever another page hands the user to a Persona conversation (`askPersona`): the Persona tab goes back
@@ -1157,7 +1182,8 @@ final class AppModel {
 
     /// `personas`: a store of its own (tests: a folder and defaults of their own); the app's otherwise.
     init(stateFolder: URL? = nil, personas store: PersonaStore? = nil,
-         readHubRegistry: @escaping () -> HubStore.Loaded = { HubStore.read() }, hubSelectionDefaults: UserDefaults = .standard) {
+         readHubRegistry: @escaping () -> HubStore.Loaded = { HubStore.read() }, hubSelectionDefaults: UserDefaults = .standard,
+         homeDefaults: UserDefaults? = AppModel.savedPlace) {
         self.stateFolder = stateFolder
         // The composer's saved state (drafts, quotes, comments) defaults to the app's own folder, read before this
         // ran. A model with a folder of its own (tests, #24231) reads and writes only that one, so two models never
@@ -1172,6 +1198,11 @@ final class AppModel {
         navigationCounts = NavigationCounts(folder: stateFolder)
         self.readHubRegistry = readHubRegistry
         self.hubSelectionDefaults = hubSelectionDefaults
+        placeDefaults = homeDefaults ?? .standard
+        #if os(iOS)
+        phoneChats = PhoneChatResume(defaults: placeDefaults,
+                                     phone: homeDefaults != nil && UIDevice.current.userInterfaceIdiom == .phone)
+        #endif
         personas = store ?? PersonaStore()
         RetiredPreferences.clear(from: .standard)
         Task.detached(priority: .utility) { LarkAttachment.staging.sweep() }
@@ -1204,14 +1235,14 @@ final class AppModel {
         }
         #endif
         hubGroup = hubSelectionDefaults.string(forKey: Self.hubGroupKey) ?? ""
-        if let raw = Self.savedPlace?.string(forKey: "app.tab"), let tab = AppTab(rawValue: raw) {
+        if !usesPhoneChats, let raw = homeDefaults?.string(forKey: "app.tab"), let tab = AppTab(rawValue: raw) {
             selectedTab = tab
         }
         // Remembered as `SessionKey.path`: no group in it is the default group.
-        if selectedTab == .chats, let v = Self.savedPlace?.string(forKey: "dev.openChat") {
+        if selectedTab == .chats, let v = homeDefaults?.string(forKey: "dev.openChat") {
             openChat = SessionKey(path: v)
         }
-        if let v = Self.savedPlace?.string(forKey: "assistant.current") {
+        if !usesPhoneChats, let v = homeDefaults?.string(forKey: "assistant.current") {
             assistantCurrent = SessionKey(path: v)
         }
         connection.lives = { [weak self] in self?.links.map(\.live) ?? [] }
@@ -1422,6 +1453,11 @@ final class AppModel {
         relabelMachines()
         syncExtensionSurfaces()
         #if os(iOS)
+        if usesPhoneChats, let old = phoneChats.scope, let next = phoneChatScope,
+           old.group == next.group, old.account != next.account {
+            phoneChats.changedPairing(from: old, to: next, in: self)
+            phoneChats.resume(next, in: self)
+        }
         pageVisibility.follow(hub?.group, link: hub.map(ObjectIdentifier.init))
         #if canImport(PersonaNavigationSchedules)
         syncNavigationBinding()
@@ -1566,6 +1602,9 @@ final class AppModel {
 
     func start() {
         guard isPaired else { return }
+        #if os(iOS)
+        if usesPhoneChats { phoneChats.resume(phoneChatScope, in: self) }
+        #endif
         for link in links {
             // Launched in the background (a push, a file from the watch): the socket waits for the app to open.
             link.live.suspended = UIApplication.shared.applicationState == .background
@@ -2450,8 +2489,8 @@ final class AppModel {
                 assistantCurrent = assistantMain
             }
             if let current = assistantCurrent {
-                assistantCurrent = Self.followingMainRoute(current: current, previous: previousMain, updated: assistantMain,
-                                                           mainID: st.main)
+                let next = Self.followingMainRoute(current: current, previous: previousMain, updated: assistantMain, mainID: st.main)
+                if next != current { assistantCurrent = next }
             }
             // Assistant snapshots are the settings-level refresh signal. Session.rev is deliberately not used here:
             // it ticks during transcript streaming and is not published through SessionCell to the composer.
@@ -2480,7 +2519,16 @@ final class AppModel {
                 syncConversationTags(from: st.conversations, group: api.group)
             }
             // Only on the very first launch: after New Chat the key exists but is empty, and the home page stays.
-            let neverChosen = UserDefaults.standard.object(forKey: "assistant.current") == nil
+            #if os(iOS)
+            if usesPhoneChats {
+                phoneChats.resume(phoneChatScope, in: self)
+                if assistantCurrent == nil, phoneChats.choice == .main, let main = assistantMain {
+                    assistantCurrent = main
+                }
+                phoneChats.reconcile(in: self)
+            }
+            #endif
+            let neverChosen = !usesPhoneChats && placeDefaults.object(forKey: "assistant.current") == nil
             if assistantCurrent == nil, neverChosen {
                 if let main = assistantMain {
                     assistantCurrent = main
@@ -3609,6 +3657,9 @@ final class AppModel {
         retainedSessionKeys.remove(key)
         clearMissingSessionDetail(key)
         publishSessionDetail(row, for: key)
+        #if os(iOS)
+        phoneChats.fallBack(from: key, in: self)
+        #endif
     }
 
     /// An archive row can be shown as soon as it is opened, outside the active list and its counts.
@@ -3856,6 +3907,9 @@ final class AppModel {
                     dropRetainedSessionRow(key)
                 }
                 noteMissingSessionDetail(key)
+                #if os(iOS)
+                if answer.hidden || answer.confirmedMissing { phoneChats.fallBack(from: key, in: self) }
+                #endif
                 return
             }
             if full.unlisted {
@@ -5570,7 +5624,13 @@ final class AppModel {
         }
         if assistantCurrent == key {
             let main = fallback ?? assistantMain
-            assistantCurrent = main.flatMap { $0.group == key.group && !isDeletedConversation($0) ? $0 : nil }
+            let next = main.flatMap { $0.group == key.group && !isDeletedConversation($0) ? $0 : nil }
+            #if os(iOS)
+            if usesPhoneChats { phoneChats.returnToMain(next, in: self) }
+            else { assistantCurrent = next }
+            #else
+            assistantCurrent = next
+            #endif
             if assistantCurrent == nil, key.group == hub?.group {
                 // Another device can replace the main chat and then delete the former main before we read the new route.
                 let page = assistantPageGeneration, navigation = assistantNewChat
@@ -5711,7 +5771,12 @@ final class AppModel {
         readSettingsForNewTaskConversations(olds)
         // A link may have opened a child before this list held its parent. Once the parent row is here, that page is
         // the parent's. An ordinary open is not a child, so a list update does not move it.
-        if !olds.isEmpty { redirectFoldedOpenChat() }
+        if !olds.isEmpty {
+            redirectFoldedOpenChat()
+            #if os(iOS)
+            phoneChats.reconcile(in: self)
+            #endif
+        }
     }
 
     private func redirectFoldedOpenChat() {
@@ -6817,9 +6882,41 @@ final class AppModel {
         return cell
     }
 
+    #if os(iOS)
+    /// Only on replacement of the account in a still-named group. The ordinary editing path stays per key.
+    func takePhoneInputs(in group: String) -> PhoneChatResume.SavedInputs {
+        let leaving = PhoneChatResume.SavedInputs(drafts: drafts.filter { $0.key.group == group },
+                                                   contexts: composerContexts.filter { $0.key.group == group },
+                                                   comments: composerComments.filter { $0.key.group == group })
+        draftCells = draftCells.filter { $0.key.group != group }
+        heldAttachments = heldAttachments.filter { $0.key.group != group }
+        composerInbox = composerInbox.filter { $0.key.group != group }
+        if !leaving.drafts.isEmpty { drafts = drafts.filter { $0.key.group != group } }
+        if !leaving.contexts.isEmpty { composerContexts = composerContexts.filter { $0.key.group != group } }
+        if !leaving.comments.isEmpty { composerComments = composerComments.filter { $0.key.group != group } }
+        flushDraftCaches()
+        return leaving
+    }
+
+    func restorePhoneInputs(_ saved: PhoneChatResume.SavedInputs, group: String, excluding edited: Set<SessionKey>) {
+        func eligible(_ key: SessionKey) -> Bool {
+            key.group == group && !edited.contains(key) && !isDeletedConversation(key) && !draftMarks.contains(key)
+        }
+        let text = saved.drafts.filter { eligible($0.key) }
+        let refs = saved.contexts.filter { eligible($0.key) }
+        let notes = saved.comments.filter { eligible($0.key) }
+        if !text.isEmpty { drafts.merge(text) { current, _ in current } }
+        if !refs.isEmpty { composerContexts.merge(refs) { current, _ in current } }
+        if !notes.isEmpty { composerComments.merge(notes) { current, _ in current } }
+    }
+    #endif
+
     /// Hot-path single-key draft mutation: syncs only `key`'s cell, updates `draftMarks` in O(1),
     /// and coalesces disk persistence without scanning all drafts (#32101).
     func setDraft(_ text: String, for key: SessionKey) {
+        #if os(iOS)
+        phoneChats.noteTyping(in: key)
+        #endif
         let existing = draftStorage[key]
         if text.isEmpty {
             guard existing != nil else { return }
@@ -6860,6 +6957,11 @@ final class AppModel {
     @ObservationIgnored private var starterDrafts: [String: StarterDraft] = [:]
 
     func starterDraft(_ page: String) -> StarterDraft {
+        #if os(iOS)
+        if usesPhoneChats, let scope = phoneChats.scope, page.isEmpty {
+            return phoneChats.starter(in: scope, folder: stateFolder)
+        }
+        #endif
         let scope = page.isEmpty ? assistantManagerID.map { "assistant:" + $0 } ?? page : page
         let key = hubGroup + "/" + scope
         if let draft = starterDrafts[key] { return draft }
@@ -8568,6 +8670,9 @@ final class AppModel {
         interactions = Dictionary(allInteractions.map { ($0.uid, $0) }, uniquingKeysWith: { a, _ in a })
         assistantConfig = heldAssistant(hub?.group ?? "")
         _ = keepingUndeletedConversations(allSessions)
+        #if os(iOS)
+        if usesPhoneChats { phoneChats.resume(phoneChatScope, in: self) }
+        #endif
         followedScope = assistantScope // what was just restored was worked out for it
         #if DEBUG || PERF_SIGNPOST
         if restoredAny { PerfTrace.event("Snapshot restored") }
@@ -8693,7 +8798,10 @@ final class AppModel {
         DirectionFilings.shared.forget() // moves out to the other hub
         // The picked group's settings are read again: until that read finishes, the page shows its loading state.
         assistantConfigLoadFailed = false
-        if let a = assistantCurrent, a.group != hub?.group { assistantCurrent = assistantMain }
+        #if os(iOS)
+        if usesPhoneChats { phoneChats.resume(phoneChatScope, in: self) }
+        #endif
+        if !usesPhoneChats, let a = assistantCurrent, a.group != hub?.group { assistantCurrent = assistantMain }
         InboxStore.shared.forget()
         TasksStore.shared.forget()
         InboxStore.shared.reload()
@@ -8781,7 +8889,10 @@ final class AppModel {
         refreshAssistantNotifications(reset: switched)
         #endif
         if switched {
-            if let a = assistantCurrent, let s = session(a), s.assistant, !s.inSpace, !assistantShows(s.manager) { assistantCurrent = assistantMain }
+            #if os(iOS)
+            if usesPhoneChats { phoneChats.resume(phoneChatScope, in: self) }
+            #endif
+            if !usesPhoneChats, let a = assistantCurrent, let s = session(a), s.assistant, !s.inSpace, !assistantShows(s.manager) { assistantCurrent = assistantMain }
             assistantSwitches += 1
             // Another assistant's computers on the Agents list: it starts again, as for another computer or hub (#12514). The
             // rows it noted unseen stay noted: those still shown keep their place once read, even when the rows did not change.

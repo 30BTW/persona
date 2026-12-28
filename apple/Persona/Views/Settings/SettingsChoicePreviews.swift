@@ -48,6 +48,31 @@ private struct SettingsChoicePreview<Example: View>: View {
     }
 }
 
+struct PhoneChatsPreview: View {
+    let title: String
+    let enabled: Bool
+
+    var body: some View {
+        SettingsChoicePreview(title: title, identifier: "settings-preview-phone-chats", selected: enabled) { trial in
+            VStack(spacing: Theme.Space.s) {
+                HStack(spacing: Theme.Space.xs) {
+                    if trial { HistoryMark() } else { PersonaAvatar(size: Theme.Size.iconXS) }
+                    Spacer(minLength: Theme.Space.xs)
+                    ThemedIcon(Theme.Icon.compose)
+                }
+                Text("Weekend Trip [Direction Badge Preview]")
+                    .padding(Theme.Space.xs)
+                    .background(Theme.Fill.well, in: Capsule())
+                HStack(spacing: Theme.Space.s) {
+                    ThemedIcon(trial ? Theme.Icon.conversation : Theme.Icon.ai)
+                    if !trial { ThemedIcon(Theme.Icon.agents) }
+                    ThemedIcon(trial ? Theme.Icon.topicGeneral : Theme.Icon.more)
+                }
+            }
+        }
+    }
+}
+
 struct SidebarConversationTreeSettingsPreview: View {
     let title: String
     let enabled: Bool

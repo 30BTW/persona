@@ -83,6 +83,7 @@ struct PinnedPlace: View {
 
     @ViewBuilder private var root: some View {
         switch card.target {
+        case .shell, .space: EmptyView() // Home destinations and spaces use their real shell pages.
         case .messages: EmptyView() // Messages is placed through Conversation Layout.
         case .route(let route):
             ShellDestinations.place(route, path: $path, accounts: accounts)

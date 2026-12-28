@@ -1701,6 +1701,20 @@ Android's `JMenu` takes a choice list in groups: an action can open a group with
   shows only the composer at the foot, with the drawer as the way out. Who it serves:
   anyone on a phone — the assistant and whatever they use daily, one thumb away. The layout is Settings › Appearance ›
   Sidebar › Tab Bar, what a phone gets with nothing picked (`docs/apple/ios.md` "Tab Bar layout").
+- **Chats first (iPhone trial, #42803)**: for people who want to resume a conversation without navigating a work tree.
+  Initially off. Settings › About & Labs › Labs changes this phone only, without writing the saved navigation layout,
+  console template, shared pins or Messages placement. Turning it off restores the previous layout. On, the two-stroke
+  history button and leading-edge swipe reveal the main conversation, pinned and recent conversations, search and New Chat
+  on a full-width material layer. The conversation stays still. The title uses the assistant's identity on Main Chat and
+  the chat title elsewhere. Prose uses the page, not a second box; pending decisions and work still have their own rows.
+  Chats and More bound a strip of up to four shortcuts. Agent is available in More without needing a shortcut.
+  A custom strip is necessary here: a system tab bar would make its own overflow and cannot receive an interactive
+  insertion preview across navigation stacks. More shares the chat field's inset and baseline. Hold a card until it
+  lifts, move it to the strip, then release. Drag along the strip to reorder or back up to return a card. Edit also
+  supports taps, including moving a shortcut one place or returning it. Only Done commits. Cancel, an interruption or
+  changing the owner discards the edit. Keep a full touch target for each shortcut even at the smallest width.
+  `Theme.PhoneChats` owns the inset, tile and strip metrics, hold threshold and history travel. Reduce Transparency
+  uses an opaque page and Reduce Motion removes settling and reordering animations.
 - **Phone tab bar (web, opt-in, #16761)**: Settings › Appearance › **Phone navigation** › **Tab bar** puts four
   places along the bottom of a narrow web page: the main chat, Agents, **External** (the chats Lark /agent and other
   extensions opened, `/history/external`) and Settings (`web/src/views/shell/navigation/PhoneTabBar.tsx`, `web/src/lib/phone-nav.ts`).

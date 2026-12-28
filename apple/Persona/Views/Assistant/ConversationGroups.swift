@@ -141,13 +141,27 @@ nonisolated extension APIClient.AssistantState {
     }
 }
 
+/// A phone history command must still refer to the same editable conversation after a menu
+/// or the name prompt has closed. The ordinary sidebar and All Chats keep their original target.
+@MainActor struct ConversationGroupRequest {
+    let current: @MainActor () -> Session?
+
+    func move(to group: String, in model: AppModel) {
+        Task { @MainActor in
+            guard let session = current() else { return }
+            _ = await model.moveConversationToGroup(session, group: group)
+        }
+    }
+}
+
 /// Sidebar conversation group context-menu actions (`New group…`, `Move to group ›`, `Remove from group`) (#45539).
 /// Supports direct transitions from Pinned, another custom group, or Recent without requiring an intermediate unpin.
 struct ConversationGroupMenuItems: View {
     @Environment(AppModel.self) private var model
     let session: Session
     var tasks: AssistantTaskChats = .none
-    var onNewGroup: (Session) -> Void
+    var historyRequest: ConversationGroupRequest? = nil
+    var onNewGroup: (ConversationGroupRequest) -> Void
 
     nonisolated struct MenuState: Equatable, Sendable {
         var canCreate: Bool
@@ -172,12 +186,19 @@ struct ConversationGroupMenuItems: View {
         )
     }
 
+    private var request: ConversationGroupRequest {
+        if let historyRequest { return historyRequest }
+        return ConversationGroupRequest { [session] in session }
+    }
+
     private func confirm(_ group: String) {
-        Task { _ = await model.moveConversationToGroup(session, group: group) }
+        request.move(to: group, in: model)
     }
 
     private func expand() {
-        onNewGroup(session)
+        let action = request
+        guard action.current() != nil else { return }
+        onNewGroup(action)
     }
 
     var body: some View {
@@ -235,7 +256,7 @@ struct ConversationGroupMenuItems: View {
 /// Alert prompting for a new sidebar conversation group name and moving `target` into it atomically (#45539).
 struct NewConversationGroupAlert: ViewModifier {
     @Environment(AppModel.self) private var model
-    @Binding var target: Session?
+    @Binding var target: ConversationGroupRequest?
     @State private var name = ""
 
     private var presented: Binding<Bool> {
@@ -251,11 +272,10 @@ struct NewConversationGroupAlert: ViewModifier {
     }
 
     private func confirm() {
-        guard let session = target else { return }
+        guard let request = target else { return }
         let chosen = name
-        target = nil
-        name = ""
-        Task { _ = await model.moveConversationToGroup(session, group: chosen) }
+        dismiss()
+        request.move(to: chosen, in: model)
     }
 
     func body(content: Content) -> some View {
@@ -273,7 +293,7 @@ struct NewConversationGroupAlert: ViewModifier {
 }
 
 extension View {
-    func newConversationGroupAlert(_ target: Binding<Session?>) -> some View {
+    func newConversationGroupAlert(_ target: Binding<ConversationGroupRequest?>) -> some View {
         modifier(NewConversationGroupAlert(target: target))
     }
 }

@@ -68,7 +68,7 @@ struct RootView: View {
     private var usesSidebar: Bool {
         #if os(iOS)
         // Nothing picked: Merged where wide, the shell at compact width (#4206).
-        NavigationLayout.offered
+        NavigationLayout.offered && !(usesShell && model.usesPhoneChats)
             && NavigationLayout.effective(picked: navigation, regular: !((heldWidthClass ?? widthClass) == .compact || flipped)) == .sidebar
         #else
         false
@@ -151,7 +151,7 @@ struct RootView: View {
                 #if os(visionOS)
                 RootTabs().visionShell()
                 #elseif os(iOS)
-                if NativeTemplateStore.shared.enabled {
+                if NativeTemplateStore.shared.enabled && !(usesShell && model.usesPhoneChats) {
                     AgentConsoleRoot()
                         .id("agent-console")
                         .background { ToastWindowHook() }

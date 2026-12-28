@@ -12,6 +12,7 @@ struct ShellHome: View {
     @Environment(\.shellRailEdge) private var railEdge
     /// The bar beside the status bar (the open iPhone Duo upright, #7682): the page starts that much higher.
     @Environment(\.statusBarRow) private var statusRow
+    @Environment(\.shell) private var shell
     #if os(iOS)
     @Environment(\.duoExpandedSafeBottom) private var duoExpandedSafeBottom
     #endif
@@ -87,7 +88,8 @@ struct ShellHome: View {
     }
 
     @inline(never) private func homeScroll() -> AnyView {
-        ScrollView {
+        let layout = ChatLayout(on: true, reading: shell?.phoneChats == true)
+        return ScrollView {
             if let pending {
                 FirstMessagePending(pending: pending, name: model.assistantShownName, shell: true, resendable: !starting, resend: resend, delete: delete)
                     // The page's height inside its margins, the message at its bottom (a long one runs up out of it, as the
@@ -112,7 +114,7 @@ struct ShellHome: View {
         .dismissesKeyboardOnTap()
         .contentMargins(.top, topRoom, for: .scrollContent)
         // Room to scroll the last things to ask clear of the fade.
-        .contentMargins(.bottom, pending == nil ? Self.fade : ChatView.newestGap, for: .scrollContent)
+        .contentMargins(.bottom, pending == nil ? Self.fade : ChatView.newestGap(for: layout), for: .scrollContent)
         .onPreferenceChange(WelcomeFold.self) { room.fold = $0 }
         .background(Theme.pageBackground.ignoresSafeArea())
         .stackSegment()
@@ -144,11 +146,12 @@ struct ShellHome: View {
             if let m = model.assistantManagerOffline { ManagerOfflineNote(manager: m) }
             StarterComposer(disabled: pending != nil || starting || model.assistantManagerOffline != nil, shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort),
                             gate: model.readinessGate(route: $route), offersClear: cleared && pending == nil, call: call, send: send)
+                .environment(\.phoneChatComposer, shell?.phoneChats == true)
                 .environment(\.mentionRoom, listRoom)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.composerAtRest($0, typeSize: typeSize) }
                 .onPreferenceChange(MentionMenuOpen.self) { open in withAnimation(Theme.Motion.standard) { mentionOpen = open } }
         }
-        .padding(.horizontal, Theme.Space.m)
+        .padding(.horizontal, shell?.phoneChats == true ? Theme.PhoneChats.inset : Theme.Space.m)
         .padding(.bottom, DuoExpandedBottomLayout.chatFooterBottomPadding(
             duoLandscapeClearance: duoLandscapeBottomClearance,
             composerTyping: false

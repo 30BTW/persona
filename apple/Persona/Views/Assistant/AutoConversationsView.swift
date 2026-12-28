@@ -33,7 +33,7 @@ struct AutoConversationsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var filter: Filter
     @State private var deleting = ConversationDeleteController()
-    @State private var creatingGroupFor: Session?
+    @State private var creatingGroupFor: ConversationGroupRequest?
     private let taskChats = AssistantTaskChatsStore.shared
     var open: (SessionKey) -> Void
 
