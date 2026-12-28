@@ -126,7 +126,11 @@ class InboxRepositoryTest {
                 listOf("held-perm", "held-plan", "held-screen", "held-elicit", "deleg-q", "user-q"),
                 escalated.map { it.id },
             )
-        } finally { directory.deleteRecursively() }
+        } finally {
+            // The repository may still be writing its reply journal there.
+            backgroundScope.coroutineContext[Job]!!.cancelAndJoin()
+            directory.deleteRecursively()
+        }
     }
 
     @Test fun inboxInteractionsStayEmptyWhenOnlySupervisorHeldCardsExist() = runTest {
@@ -445,6 +449,67 @@ class InboxRepositoryTest {
             assertEquals(emptyList<String>(), repository.larkOutbox("feed").first().map { it.id })
         } finally {
             backgroundScope.coroutineContext[Job]!!.cancelAndJoin()
+            directory.deleteRecursively()
+        }
+    }
+
+    /** The pages keep a window of their own; this copy only names a chat's manager and reads its messages for Hand to AI. */
+    @Test fun onlyTheLastOpenedLarkChatsKeepTheirMessages() = runTest {
+        val directory = Files.createTempDirectory("inbox-lark-windows-test").toFile()
+        try {
+            val repository = larkRepository(FakeTransport(), InboxReplyJournal(directory, "hub/generation"))
+            runCurrent()
+            for (n in 1..20) repository.acceptLarkWindow("f$n", listOf(row("m$n", 1, "hi")), "m-3")
+            assertEquals((13..20).map { "f$it" }, repository.heldLarkWindows())
+            // Opened again it is the newest, and a page of the same chat replaces its copy rather than adding one.
+            repository.acceptLarkWindow("f13", listOf(row("m13", 1, "hi"), row("m14", 2, "again")), "m-3")
+            repository.acceptLarkWindow("f21", listOf(row("m21", 1, "hi")), "m-3")
+            assertEquals((15..20).map { "f$it" } + listOf("f13", "f21"), repository.heldLarkWindows())
+        } finally {
+            backgroundScope.coroutineContext[Job]!!.cancelAndJoin()
+            directory.deleteRecursively()
+        }
+    }
+
+    // Two managers' copies of one chat: the outbox's retry has no page to name one, so the chat's window must still do it.
+    @Test fun aChatWithAReplyStillToSendKeepsTheManagerItWasOpenedAs() = runBlocking {
+        val directory = Files.createTempDirectory("inbox-lark-unsent-test").toFile()
+        val owner = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            AssistantManagerChoice.choose("hub", null, "assistant")
+            val named = MutableStateFlow(emptyMap<String, String?>())
+            val transport = FakeTransport().apply {
+                items = JsonArray(listOf("assistant", "m-3").map { manager -> buildJsonObject {
+                    put("id", "lark:f1"); put("source", "lark"); put("kind", "group"); put("title", "f1"); put("manager", manager)
+                    putJsonObject("lark") { put("feed_id", "f1") }
+                } })
+                onReply = { id ->
+                    val manager = currentCoroutineContext()[RequestManager]?.id
+                    named.update { it + (id to manager) }
+                    buildJsonObject { put("message_id", "om_$id") }
+                }
+            }
+            val hub = FakeHub()
+            val repository = repository(transport, directory, owner, hub)
+            withTimeout(5_000) { repository.snapshot.first { it.contentSource != null } }
+            repository.refresh()
+            hub.state.value = ConnectionState.WaitingForNetwork
+            repository.acceptLarkWindow("f1", listOf(row("m1", 10, "hi")), "m-3")
+            repository.acceptLarkWindow("f2", listOf(row("root", 10, "hi")), "m-3")
+            for ((target, id) in listOf("f1" to "chat", "thread:root" to "thread")) {
+                assertTrue(runCatching { repository.reply(ReplyTarget.Lark(target), ReplyRequest("later", id)) }.isFailure)
+            }
+            for (n in 3..20) repository.acceptLarkWindow("f$n", listOf(row("n$n", 10, "hi")), null)
+            assertEquals(listOf("f1", "f2") + (13..20).map { "f$it" }, repository.heldLarkWindows())
+            hub.state.value = ConnectionState.Online
+            repository.reply(ReplyTarget.Lark("f1"), ReplyRequest("later", "chat"))
+            assertEquals(mapOf("chat" to "m-3"), named.value)
+            // Sent, it no longer holds its window; the thread's reply still waits.
+            for (n in 21..28) repository.acceptLarkWindow("f$n", listOf(row("n$n", 10, "hi")), null)
+            assertEquals(listOf("f2") + (21..28).map { "f$it" }, repository.heldLarkWindows())
+        } finally {
+            AssistantManagerChoice.reset(); AssistantManagerChoice.forgetItems()
+            owner.coroutineContext[Job]!!.cancelAndJoin()
             directory.deleteRecursively()
         }
     }

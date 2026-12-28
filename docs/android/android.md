@@ -1306,6 +1306,11 @@ cached whole histories) are skipped before reading or decoding; such files are p
 paint. The latest page and older-history cursors remain available online. Rolling back this change restores the previous
 cache-restore policy without a cache migration or data deletion.
 
+In memory, `LarkInboxRepository` keeps the windows on screen and the last four closed ones. `RealInboxRepository` has a copy of
+the messages of the last eight chats opened (`acceptLarkWindow`, `trimWindows`), for Hand to AI and for the manager a chat was
+opened as; a chat with a reply still to send keeps its copy until the reply is out, and one with a refused reply for as long
+as the outbox holds it.
+
 Inbox/assistant JSON requests stream into the decoder on `Dispatchers.IO`, without first retaining a complete byte array and string. A process-wide permit covers request through decoding, so simultaneous repositories and pairing scopes cannot accumulate buffered responses while waiting to parse. Waiting callers are cancellable; decoding checks both coroutine cancellation and the current pairing before reading chunks and before returning a result.
 
 The decoder rejects responses exceeding 4 MiB of decompressed JSON, 100,000 structural delimiters outside strings, or 128 nesting levels with `response_too_large`. The structural budget also bounds compact JSON that expands into many small objects. These are safety limits, not truncation or pagination: over-limit results are not partially applied, and existing repository data remains. Large endpoints still need server pagination to return additional data. Existing media and APK streaming behavior, authentication, TLS and pairing data are unchanged. A device crash stack identifies an allocation failure, not necessarily the largest retained object; large-response/concurrency regression tests do not replace device validation of the reported crash.
