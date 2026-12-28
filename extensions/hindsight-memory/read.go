@@ -16,7 +16,8 @@ import (
 )
 
 func (e *engine) configuredPartition(space string) partition {
-	return partition{OwnerID: e.cfg.OwnerID, SpaceID: space, DatasetID: e.cfg.DatasetID}
+	cfg := e.currentConfig()
+	return partition{OwnerID: cfg.OwnerID, SpaceID: space, DatasetID: cfg.DatasetID}
 }
 
 // A missing scores object is a legacy response. In passthrough mode the
@@ -307,10 +308,15 @@ func (e *engine) recall(ctx context.Context, p recallRequest) (recallResult, err
 		}
 		groups = append(groups, map[string]any{"tags": tags, "match": "any_strict"})
 	}
+	cfg := e.currentConfig()
+	prune := true
+	if cfg.RecallRerankPrune != nil {
+		prune = *cfg.RecallRerankPrune
+	}
 	var res recallResponse
 	query := map[string]any{
 		"query": p.Query, "budget": "mid", "max_tokens": p.MaxTokens,
-		"rerank": map[string]bool{"prune": *e.cfg.RecallRerankPrune},
+		"rerank": map[string]bool{"prune": prune},
 		"types":  []string{"world", "experience", "observation"},
 		// The adapter folds only authorized parents and keeps their full text.
 		"prefer_observations": false,
@@ -318,7 +324,7 @@ func (e *engine) recall(ctx context.Context, p recallRequest) (recallResult, err
 		"tag_groups": groups,
 		"include":    map[string]any{"source_facts": map[string]int{"max_tokens": p.MaxTokens}},
 	}
-	if floor := e.cfg.RecallMinScore; floor != nil {
+	if floor := cfg.RecallMinScore; floor != nil {
 		query["min_scores"] = map[string]float64{"final": *floor}
 	}
 	if err := b.client.request(ctx, http.MethodPost, b.path+"/memories/recall", query, &res); err != nil || res.Results == nil {
@@ -601,7 +607,8 @@ func (e *engine) answerEntries(ctx context.Context, env entriesEnvelope) (entrie
 	if p.Contribution != contributionID || p.Limit < 1 || p.Limit > 500 || len(p.After) > 512 {
 		return out, invalid("Invalid memory.entries request.")
 	}
-	if !e.cfg.Enabled {
+	cfg := e.currentConfig()
+	if !cfg.Enabled {
 		return out, errNotReady
 	}
 	if env.ContractVersion != 0 && env.ContractVersion != 2 {
@@ -610,13 +617,13 @@ func (e *engine) answerEntries(ctx context.Context, env entriesEnvelope) (entrie
 	v2 := env.ContractVersion == 2
 	// The private v2 engine grant carries the configured dataset. A mismatch is
 	// an out-of-scope read and must never downgrade to the broader path.
-	if v2 && env.DatasetID != e.cfg.DatasetID {
+	if v2 && env.DatasetID != cfg.DatasetID {
 		return out, errDenied
 	}
 	// An empty page still belongs to the negotiated dataset. The host treats
 	// a missing acknowledgement as a legacy response.
 	if v2 {
-		out.ContractVersion, out.DatasetID = 2, e.cfg.DatasetID
+		out.ContractVersion, out.DatasetID = 2, cfg.DatasetID
 	}
 	if p.Domain != "" && p.Domain != "work" && p.Domain != "general" {
 		return out, nil
@@ -823,12 +830,13 @@ func (e *engine) entriesAccess(env entriesEnvelope) (access, error) {
 }
 
 func (e *engine) recallRPC(ctx context.Context, raw json.RawMessage) (any, error) {
+	cfg := e.currentConfig()
 	var header struct {
 		Visibility json.RawMessage `json:"visibility"`
 		OwnerID    string          `json:"owner_id"`
 		MaxTokens  int             `json:"max_tokens"`
 	}
-	if json.Unmarshal(raw, &header) != nil || header.OwnerID != e.cfg.OwnerID {
+	if json.Unmarshal(raw, &header) != nil || header.OwnerID != cfg.OwnerID {
 		return nil, errDenied
 	}
 	if len(header.Visibility) > 0 && header.Visibility[0] == '[' {
@@ -853,7 +861,7 @@ func (e *engine) recallRPC(ctx context.Context, raw json.RawMessage) (any, error
 		return e.recall(ctx, legacy.recallRequest)
 	}
 	var env entriesEnvelope
-	if json.Unmarshal(raw, &env) != nil || env.DatasetID != e.cfg.DatasetID || env.Visibility == "" {
+	if json.Unmarshal(raw, &env) != nil || env.DatasetID != cfg.DatasetID || env.Visibility == "" {
 		return nil, errDenied
 	}
 	a, err := e.entriesAccess(env)

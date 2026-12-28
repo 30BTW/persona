@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -66,8 +67,8 @@ func normalizeConfig(c config, key string) (config, error) {
 		prune := true
 		c.RecallRerankPrune = &prune
 	}
-	if c.RecallMinScore != nil && *c.RecallMinScore < 0 {
-		return c, invalid("Minimum recall score must be nonnegative.")
+	if c.RecallMinScore != nil && (math.IsNaN(*c.RecallMinScore) || math.IsInf(*c.RecallMinScore, 0) || *c.RecallMinScore < 0) {
+		return c, invalid("Minimum recall score must be a finite nonnegative number.")
 	}
 	if c.TimeoutSeconds == 0 {
 		c.TimeoutSeconds = 120
@@ -166,6 +167,9 @@ func missing(err error) bool {
 }
 
 func (c *hindsightClient) request(ctx context.Context, method, path string, body, out any) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var payload io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -187,6 +191,9 @@ func (c *hindsightClient) request(ctx context.Context, method, path string, body
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
+		if res != nil && res.Body != nil {
+			_ = res.Body.Close()
+		}
 		// Do not return URL, headers, provider error bodies, or request content.
 		return &ext.Error{Code: "not_ready", Message: "Hindsight is unavailable or timed out."}
 	}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -196,10 +197,27 @@ type bankState struct {
 }
 
 type engine struct {
+	mu      *sync.RWMutex
 	cfg     config
 	client  *hindsightClient
 	dir     string
 	changed func(string)
+}
+
+func (e *engine) snapshot() (config, *hindsightClient, string, func(string)) {
+	if e.mu != nil {
+		e.mu.RLock()
+		defer e.mu.RUnlock()
+	}
+	return e.cfg, e.client, e.dir, e.changed
+}
+
+func (e *engine) currentConfig() config {
+	if e.mu != nil {
+		e.mu.RLock()
+		defer e.mu.RUnlock()
+	}
+	return e.cfg
 }
 
 type bank struct {
@@ -210,27 +228,35 @@ type bank struct {
 	changed        func(string)
 }
 
-func (e *engine) bankID(p partition) (string, error) {
-	if !e.cfg.Enabled || e.client == nil {
+func bankIDFor(cfg config, client *hindsightClient, p partition) (string, error) {
+	if !cfg.Enabled || client == nil {
 		return "", errNotReady
 	}
-	if p.OwnerID != e.cfg.OwnerID || !spacePattern.MatchString(p.SpaceID) || !validCoordinate(p.DatasetID) {
+	if p.OwnerID != cfg.OwnerID || !spacePattern.MatchString(p.SpaceID) || !validCoordinate(p.DatasetID) {
 		return "", errDenied
 	}
-	return e.cfg.BankPrefix + "-" + digest(p)[:32], nil
+	return cfg.BankPrefix + "-" + digest(p)[:32], nil
+}
+
+func (e *engine) bankID(p partition) (string, error) {
+	cfg, client, _, _ := e.snapshot()
+	return bankIDFor(cfg, client, p)
 }
 
 func (e *engine) openBank(ctx context.Context, p partition, write bool) (*bank, error) {
-	if write && !e.cfg.AllowWrites {
+	cfg, client, dir, changed := e.snapshot()
+	if write && !cfg.AllowWrites {
 		return nil, errDenied
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	b, err := e.bankFor(p)
+	id, err := bankIDFor(cfg, client, p)
 	if err != nil {
 		return nil, err
 	}
+	file := filepath.Join(dir, "banks", digest(cfg.Endpoint), id+".json")
+	b := &bank{id: id, path: "/v1/default/banks/" + id, file: file, client: client, changed: changed}
 	if err := b.acquire(ctx); err != nil {
 		return nil, err
 	}
@@ -238,13 +264,14 @@ func (e *engine) openBank(ctx context.Context, p partition, write bool) (*bank, 
 }
 
 func (e *engine) bankFor(p partition) (*bank, error) {
-	id, err := e.bankID(p)
+	cfg, client, dir, changed := e.snapshot()
+	id, err := bankIDFor(cfg, client, p)
 	if err != nil {
 		return nil, err
 	}
 	// Ledgers and operation receipts belong to a single service endpoint.
-	file := filepath.Join(e.dir, "banks", digest(e.cfg.Endpoint), id+".json")
-	return &bank{id: id, path: "/v1/default/banks/" + id, file: file, client: e.client, changed: e.changed}, nil
+	file := filepath.Join(dir, "banks", digest(cfg.Endpoint), id+".json")
+	return &bank{id: id, path: "/v1/default/banks/" + id, file: file, client: client, changed: changed}, nil
 }
 
 // A project summary has one current text. Retire its old private segment
@@ -428,5 +455,12 @@ func (b *bank) begin(p *intent) error {
 }
 
 func (e *engine) deadline(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, time.Duration(e.cfg.TimeoutSeconds)*time.Second)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	timeoutSec := e.currentConfig().TimeoutSeconds
+	if timeoutSec <= 0 {
+		timeoutSec = 120
+	}
+	return context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 }
