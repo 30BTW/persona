@@ -8,11 +8,7 @@
  */
 export function reviewText(texts: Record<string, string | undefined>, rules: Intl.PluralRules, name: string, vars?: Record<string, string | number>): string {
   const counted = typeof vars?.count === "number" ? (texts[`${name}_${rules.select(vars.count)}`] ?? texts[`${name}_other`]) : undefined;
-  let out = counted ?? texts[name] ?? name;
-  if (vars) {
-    for (const [k, v] of Object.entries(vars)) {
-      out = out.replace(`{${k}}`, String(v));
-    }
-  }
-  return out;
+  const template = counted ?? texts[name] ?? name;
+  if (!vars) return template;
+  return template.replace(/\{(\w+)\}/g, (match, key: string) => (Object.hasOwn(vars, key) ? String(vars[key]) : match));
 }

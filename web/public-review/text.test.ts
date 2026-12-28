@@ -33,4 +33,17 @@ describe("the shared review page's texts", () => {
   it("returns an unknown name as itself", () => {
     expect(reviewText(en, english, "no_such_text")).toBe("no_such_text");
   });
+
+  it("preserves literal dollar replacement patterns in user-supplied values", () => {
+    expect(reviewText(en, english, "reviewer_label", { name: "A $& $$ $` $' B" })).toBe("Reviewer: A $& $$ $` $' B");
+    expect(reviewText(en, english, "external_image_blocked", { alt: "Price $$5 ($&)" })).toBe("External image blocked: Price $$5 ($&)");
+    expect(reviewText(en, english, "invited_as", { label: "$& reviewer" })).toBe("Invited as $& reviewer");
+    expect(reviewText(en, english, "replying_to", { name: "$$100" })).toBe("Replying to $$100");
+  });
+
+  it("substitutes repeated placeholders in one pass without cross-variable interpolation or prototype lookup", () => {
+    expect(reviewText({ repeated: "{name} ({name})" }, english, "repeated", { name: "Ada" })).toBe("Ada (Ada)");
+    expect(reviewText({ pair: "{first} / {second}" }, english, "pair", { first: "{second}", second: "SECRET" })).toBe("{second} / SECRET");
+    expect(reviewText({ proto: "{toString} {name}" }, english, "proto", { name: "Ada" })).toBe("{toString} Ada");
+  });
 });
