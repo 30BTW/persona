@@ -34,6 +34,29 @@ function recordedLabel(
   return ago(iso);
 }
 
+/** Tailwind's `@xl` container breakpoint (36rem), which switches the desk between one column and side by side. */
+const XL_CONTAINER_REM = 36;
+
+/** Whether the desk draws its single-column reading pane right now. The list and the Back control follow the
+ *  `@container` section's width, not the viewport, so a wide window beside an open knowledge list can still be one
+ *  column. Without layout (jsdom), fall back to the viewport query. */
+function singlePaneAt(anchor: HTMLElement | null): boolean {
+  if (!anchor) return false;
+  const view = anchor.ownerDocument?.defaultView;
+  if (view && view.getComputedStyle(anchor).display === "none") return false;
+  const container = anchor.closest<HTMLElement>("[data-project-memory]");
+  const width = container?.getBoundingClientRect().width ?? 0;
+  if (width > 0) {
+    const rootPx = view ? Number.parseFloat(view.getComputedStyle(anchor.ownerDocument.documentElement).fontSize) : 16;
+    const rem = Number.isFinite(rootPx) && rootPx > 0 ? rootPx : 16;
+    return width < XL_CONTAINER_REM * rem;
+  }
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia(ONE_PANE).matches;
+  }
+  return false;
+}
+
 /** Full text of one memory record, with its type, recorded time, source note and the retire action. */
 export function ProjectMemoryReader({
   record,
@@ -48,11 +71,11 @@ export function ProjectMemoryReader({
   const backRef = useRef<HTMLButtonElement>(null);
   const when = recordedLabel(record.recorded_at, formatAgo, now);
   const exact = whenExact(record.recorded_at);
-  // On a single-column page the reader replaces the list; move focus to its Back control so keyboard users land in
+  // On a single-column desk the reader replaces the list; move focus to its Back control so keyboard users land in
   // the opened pane. On a side-by-side layout focus stays on the list row that was chosen.
   useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    if (window.matchMedia(ONE_PANE).matches) backRef.current?.focus();
+    const back = backRef.current;
+    if (back && singlePaneAt(back)) back.focus();
   }, [record.id]);
   return (
     <article

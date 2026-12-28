@@ -300,6 +300,76 @@ function findRow(root: HTMLElement | null, id: string): HTMLButtonElement | null
   return null;
 }
 
+/** Tailwind's `@xl` container breakpoint (36rem), which switches the desk between one column and side by side. */
+const XL_CONTAINER_REM = 36;
+
+/** Whether the desk section is actually in its one-column layout. The grid follows the `@container` section's width,
+ *  not the viewport, so a wide window beside an open knowledge list can still be one column. Without layout (jsdom),
+ *  fall back to the viewport query. */
+function singlePaneAt(root: HTMLElement | null): boolean {
+  if (!root) return false;
+  const width = root.getBoundingClientRect().width;
+  if (width > 0) {
+    const view = root.ownerDocument?.defaultView;
+    const rootPx = view ? Number.parseFloat(view.getComputedStyle(root.ownerDocument.documentElement).fontSize) : 16;
+    const rem = Number.isFinite(rootPx) && rootPx > 0 ? rootPx : 16;
+    return width < XL_CONTAINER_REM * rem;
+  }
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia(ONE_PANE).matches;
+  }
+  return false;
+}
+
+/** A field being edited owns Escape, so the section's reading-pane handler must leave it alone. */
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (target.isContentEditable) return true;
+  return target.closest('[contenteditable]:not([contenteditable="false"])') !== null;
+}
+
+/** Whether `target` belongs to the row of the record with `id` (its open or retire control, or its list item). */
+function isRetiredRowTarget(root: HTMLElement | null, target: HTMLElement, id: string): boolean {
+  const owner = target.closest<HTMLElement>("[data-memory-row], [data-memory-row-retire]");
+  if (owner && (owner.dataset.memoryRow === id || owner.dataset.memoryRowRetire === id)) return true;
+  const item = findRow(root, id)?.closest<HTMLElement>("li");
+  return Boolean(item && item.contains(target));
+}
+
+/** After a retirement only a lost focus (or one still on the removed row) is restored; the user's own focus stays. */
+function shouldRestoreAfterRemoval(root: HTMLElement | null, id: string): boolean {
+  const active = typeof document !== "undefined" ? document.activeElement : null;
+  if (!active || active === document.body) return true;
+  if (!(active instanceof HTMLElement)) return false;
+  if (!active.isConnected) return true;
+  return isRetiredRowTarget(root, active, id);
+}
+
+/** Focus a list row that is still there after a removal, then the Show all button, the search field or the section. */
+function restoreFocusAfterRemoval(root: HTMLElement | null, nextId: string | null, prevId: string | null): void {
+  if (!root) return;
+  const neighbor = (nextId ? findRow(root, nextId) : null) ?? (prevId ? findRow(root, prevId) : null);
+  const target = neighbor ?? root.querySelector<HTMLButtonElement>("button[data-memory-row]");
+  if (target) {
+    target.focus();
+    target.scrollIntoView?.({ block: "nearest" });
+    return;
+  }
+  const showAll = root.querySelector<HTMLElement>("[data-show-all]");
+  if (showAll) {
+    showAll.focus();
+    return;
+  }
+  const search = root.querySelector<HTMLElement>("[data-memory-search]");
+  if (search) {
+    search.focus();
+    return;
+  }
+  root.focus();
+}
+
 function MemoryRow({
   record,
   selected,
@@ -337,8 +407,8 @@ function MemoryRow({
           aria-current={current ? "true" : undefined}
           onClick={onOpen}
           className={cx(
-            "flex min-h-11 min-w-0 flex-1 flex-col items-start gap-0.5 rounded-control px-4 py-2.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:min-h-8 sm:py-2",
-            current && "shadow-[inset_2px_0_0_var(--accent)]",
+            "flex min-h-11 min-w-0 flex-1 flex-col items-start gap-0.5 rounded-control border-l-2 px-4 py-2.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent sm:min-h-8 sm:py-2",
+            current ? "border-accent" : "border-transparent",
           )}
         >
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-submeta">
@@ -480,23 +550,124 @@ export function ProjectMemoryView({
   const searchId = useId();
   const sectionRef = useRef<HTMLElement>(null);
   const prevReadingRef = useRef<string | null>(null);
+  const retireTargetRef = useRef<{ id: string; nextId: string | null; prevId: string | null } | null>(null);
+  const prevRetireRef = useRef<{ id: string; busy: boolean } | null>(null);
+  const retirePendingRef = useRef(false);
 
   const reading = selectedRecord ?? (selectedId ? records.find((r) => r.id === selectedId) ?? null : null);
   const readingId = reading?.id ?? null;
+
+  // Opening another record while a 404 retirement waits for its authoritative read drops the pending focus handoff.
+  useEffect(() => {
+    const anchor = retireTargetRef.current;
+    if (!anchor || !readingId || readingId === anchor.id) return;
+    retireTargetRef.current = null;
+    retirePendingRef.current = false;
+  }, [readingId]);
 
   useEffect(() => {
     const prev = prevReadingRef.current;
     prevReadingRef.current = readingId;
     if (readingId || !prev) return;
     const root = sectionRef.current;
+    if (!root) return;
     const row = findRow(root, prev);
     if (row) {
       row.focus();
       row.scrollIntoView?.({ block: "nearest" });
-    } else if (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(ONE_PANE).matches) {
-      root?.querySelector<HTMLElement>("[data-memory-search]")?.focus();
+      return;
     }
+    const anchor = retireTargetRef.current?.id === prev ? retireTargetRef.current : null;
+    if (anchor) {
+      retireTargetRef.current = null;
+      retirePendingRef.current = false;
+      if (!shouldRestoreAfterRemoval(root, prev)) return;
+      restoreFocusAfterRemoval(root, anchor.nextId, anchor.prevId);
+      return;
+    }
+    restoreFocusAfterRemoval(root, null, null);
   }, [readingId]);
+
+  // Note the visible neighbours of a row when its retire dialog opens, before the optimistic removal unmounts it.
+  useEffect(() => {
+    if (!retiring || retireBusy) return;
+    const ordered = showAll
+      ? records.filter((record) => recordMatches(record, typeFilter, queryTokens(query)))
+      : records;
+    const index = ordered.findIndex((record) => record.id === retiring.id);
+    if (index < 0) return;
+    retireTargetRef.current = {
+      id: retiring.id,
+      nextId: ordered[index + 1]?.id ?? null,
+      prevId: ordered[index - 1]?.id ?? null,
+    };
+    retirePendingRef.current = false;
+  }, [retiring, retireBusy, records, showAll, typeFilter, query]);
+
+  // A successful retirement closes the dialog after the reconciled list has replaced the row: put the focus on the
+  // next valid row, Show all or the search field however the row was opened and whatever the desk layout is.
+  useEffect(() => {
+    const prev = prevRetireRef.current;
+    prevRetireRef.current = retiring ? { id: retiring.id, busy: retireBusy } : null;
+    if (!prev || retiring || retireBusy) return;
+    if (!prev.busy) {
+      retireTargetRef.current = null;
+      retirePendingRef.current = false;
+      return;
+    }
+    if (records.some((record) => record.id === prev.id)) {
+      // A 404 restored the snapshot and queued an authoritative read: keep the anchor until that list drops the row.
+      retirePendingRef.current = true;
+      return;
+    }
+    const anchor = retireTargetRef.current?.id === prev.id ? retireTargetRef.current : null;
+    retireTargetRef.current = null;
+    retirePendingRef.current = false;
+    const root = sectionRef.current;
+    if (!shouldRestoreAfterRemoval(root, prev.id)) return;
+    restoreFocusAfterRemoval(root, anchor?.nextId ?? null, anchor?.prevId ?? null);
+  }, [retiring, retireBusy, records]);
+
+  // The authoritative read after a 404 retires: restore once the reconciled list drops the row, and drop the anchor
+  // if that read fails or the desk leaves its ready state so nothing from the old page can steer focus later.
+  useEffect(() => {
+    if (!retirePendingRef.current) return;
+    if (stale || phase === "loading" || phase === "error" || phase === "unavailable") {
+      retirePendingRef.current = false;
+      retireTargetRef.current = null;
+      return;
+    }
+    const anchor = retireTargetRef.current;
+    if (!anchor) {
+      retirePendingRef.current = false;
+      return;
+    }
+    if (records.some((record) => record.id === anchor.id)) return;
+    retirePendingRef.current = false;
+    retireTargetRef.current = null;
+    const root = sectionRef.current;
+    if (!shouldRestoreAfterRemoval(root, anchor.id)) return;
+    restoreFocusAfterRemoval(root, anchor.nextId, anchor.prevId);
+  }, [records, phase, stale]);
+
+  // A user who moves focus to another control while a 404 retirement waits keeps it; unmount drops the anchor too.
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      if (!retirePendingRef.current) return;
+      const anchor = retireTargetRef.current;
+      const target = event.target;
+      if (!anchor || !(target instanceof HTMLElement) || !target.isConnected) return;
+      if (isRetiredRowTarget(sectionRef.current, target, anchor.id)) return;
+      retireTargetRef.current = null;
+      retirePendingRef.current = false;
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      retirePendingRef.current = false;
+      retireTargetRef.current = null;
+    };
+  }, []);
 
   if (phase === "unavailable" || phase === "loading") return null;
 
@@ -511,7 +682,8 @@ export function ProjectMemoryView({
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Escape") return;
     if (retiring || retireBusy) return;
-    if (reading) {
+    if (isEditableTarget(event.target)) return;
+    if (reading && singlePaneAt(sectionRef.current)) {
       event.stopPropagation();
       onCloseRecord();
     }
@@ -534,7 +706,8 @@ export function ProjectMemoryView({
       data-memory-phase={phase}
       data-memory-stale={stale ? "true" : undefined}
       onKeyDown={onKeyDown}
-      className="@container min-w-0"
+      tabIndex={-1}
+      className="@container min-w-0 outline-none"
     >
       <SectionTitle title={<span id={titleId}>{t("knowledge-projectmemory.title")}</span>} count={phase === "ready" ? records.length : undefined} />
       {phase === "error" ? (
@@ -604,7 +777,7 @@ export function ProjectMemoryView({
                 <div className="mb-2 flex flex-col gap-2">
                   <label
                     htmlFor={searchId}
-                    className="flex min-h-11 items-center gap-2 rounded-control bg-surface px-3 shadow-btn focus-within:shadow-[inset_0_0_0_1px_var(--accent)] sm:min-h-9"
+                    className="flex min-h-11 items-center gap-2 rounded-control bg-surface px-3 shadow-btn focus-within:ring-1 focus-within:ring-accent sm:min-h-9"
                   >
                     <Icon name="search" size={14} className="shrink-0 text-ink-3" />
                     <input
@@ -635,7 +808,7 @@ export function ProjectMemoryView({
                       role="radiogroup"
                       label={t("knowledge-projectmemory.filter_label")}
                       className="flex flex-wrap gap-0.5 rounded-control p-0.5"
-                      thumbClassName="rounded-[6px]"
+                      thumbClassName="rounded-chip"
                     >
                       {FILTER_TYPES.map((value, i) => {
                         const active = activeFilter === value;
@@ -653,7 +826,7 @@ export function ProjectMemoryView({
                               onSegmentKey(event, i, FILTER_TYPES.length, (j) => onTypeFilterChange(FILTER_TYPES[j]!))
                             }
                             className={cx(
-                              "relative z-[1] flex min-h-11 flex-1 items-center justify-center gap-1 rounded-[6px] px-2.5 text-tree-row whitespace-nowrap transition-colors duration-150 sm:min-h-8 sm:flex-none",
+                              "relative z-[1] flex min-h-11 flex-1 items-center justify-center gap-1 rounded-chip px-2.5 text-tree-row whitespace-nowrap transition-colors duration-150 sm:min-h-8 sm:flex-none",
                               active ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2",
                             )}
                           >

@@ -132,6 +132,15 @@ function stubNarrow(matches: boolean) {
   });
 }
 
+function stubDeskWidth(width: number) {
+  const desk = host.querySelector<HTMLElement>("[data-project-memory]")!;
+  Object.defineProperty(desk, "getBoundingClientRect", {
+    configurable: true,
+    value: () => ({ x: 0, y: 0, top: 0, left: 0, right: width, bottom: 0, width, height: 0, toJSON: () => ({}) }),
+  });
+  return desk;
+}
+
 async function waitForReader() {
   for (let i = 0; i < 200; i++) {
     if (document.querySelector("[data-project-memory-reader]")) return;
@@ -1688,5 +1697,296 @@ describe("ProjectMemory desk", () => {
     await act(async () => gets[1]!.resolve({ records: [MEMORY[0]!] }));
     await flush();
     expect(host.textContent).toContain(MEMORY[0]!.text);
+  });
+});
+
+describe("ProjectMemory layout-aware focus and Escape", () => {
+  it("focuses Back when the desk container is one column on a wide viewport", async () => {
+    stubNarrow(false);
+    await mount({ list: listOf(MEMORY.slice(0, 3)), retire: vi.fn() });
+    stubDeskWidth(400);
+    const row = rowOf("pit-1")!;
+    await act(async () => {
+      row.focus();
+      row.click();
+    });
+    await waitForReader();
+    expect(document.activeElement).toBe(readerOf()!.querySelector("[data-reader-back]"));
+  });
+
+  it("keeps the reading pane open on Escape from the search field and in side-by-side layout", async () => {
+    stubNarrow(false);
+    await mount({ list: listOf(MEMORY), retire: vi.fn() });
+    stubDeskWidth(900);
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-show-all]")!.click());
+    await flush();
+    const row = rowOf("pit-1")!;
+    await act(async () => {
+      row.focus();
+      row.click();
+    });
+    await waitForReader();
+    // Side by side, opening keeps the focus on the row and Escape does nothing.
+    expect(document.activeElement).toBe(row);
+    await act(async () => {
+      readerOf()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await flush();
+    expect(readerOf()).toBeTruthy();
+    // In a one-column container Escape goes back as Back does, except while editing the search field.
+    stubDeskWidth(400);
+    const search = searchOf()!;
+    await act(async () => {
+      search.focus();
+      setInputValue(search, "fork");
+      search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await flush();
+    expect(readerOf()).toBeTruthy();
+    await act(async () => {
+      readerOf()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await flush();
+    expect(readerOf()).toBeNull();
+    expect(document.activeElement).toBe(rowOf("pit-1"));
+  });
+
+  it("restores focus to the next valid row after retiring a row that is not open", async () => {
+    const remaining = [MEMORY[0]!, MEMORY[2]!];
+    await mount({ list: listOf(MEMORY.slice(0, 3)), retire: vi.fn(async () => retireResult(remaining)) });
+    const opener = host.querySelector<HTMLButtonElement>('[data-memory-row-retire="pit-1"]')!;
+    await act(async () => {
+      opener.focus();
+      opener.click();
+    });
+    expect(dialog()).toBeTruthy();
+    await act(async () => buttons(t("knowledge-projectmemory.retire")).at(-1)!.click());
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(rowOf("pit-1")).toBeNull();
+    expect(document.activeElement).toBe(rowOf("out-1"));
+  });
+
+  it("restores focus to the next row after retiring the record open in the reader", async () => {
+    stubNarrow(true);
+    const remaining = [MEMORY[0]!, MEMORY[2]!];
+    await mount({ list: listOf(MEMORY.slice(0, 3)), retire: vi.fn(async () => retireResult(remaining)) });
+    const row = rowOf("pit-1")!;
+    await act(async () => {
+      row.focus();
+      row.click();
+    });
+    await waitForReader();
+    await act(async () => readerOf()!.querySelector<HTMLButtonElement>("[data-memory-reader-retire]")!.click());
+    expect(dialog()).toBeTruthy();
+    await act(async () => buttons(t("knowledge-projectmemory.retire")).at(-1)!.click());
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(readerOf()).toBeNull();
+    expect(document.activeElement).toBe(rowOf("out-1"));
+  });
+
+  it("restores focus after retiring a record in the collapsed preview", async () => {
+    const remaining = MEMORY.filter((record) => record.id !== "pit-2");
+    await mount({ list: listOf(MEMORY), retire: vi.fn(async () => retireResult(remaining)) });
+    expect(host.querySelectorAll("li")).toHaveLength(5);
+    expect(searchOf()).toBeNull();
+    const opener = host.querySelector<HTMLButtonElement>('[data-memory-row-retire="pit-2"]')!;
+    await act(async () => {
+      opener.focus();
+      opener.click();
+    });
+    expect(dialog()).toBeTruthy();
+    await act(async () => buttons(t("knowledge-projectmemory.retire")).at(-1)!.click());
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(rowOf("pit-2")).toBeNull();
+    // The sixth record takes the freed preview slot and receives the focus.
+    expect(rowOf("out-2")).toBeTruthy();
+    expect(document.activeElement).toBe(rowOf("out-2"));
+  });
+
+  it("restores focus after a 404 retire when the authoritative read removes the row", async () => {
+    const remaining = [MEMORY[0]!, MEMORY[2]!];
+    let reads = 0;
+    const pending: Array<(value: { records: ProjectMemoryRecord[] }) => void> = [];
+    const list = vi.fn((_signal?: AbortSignal) => {
+      reads += 1;
+      if (reads === 1) return Promise.resolve({ records: MEMORY.slice(0, 3) });
+      return new Promise<{ records: ProjectMemoryRecord[] }>((resolve) => pending.push(resolve));
+    });
+    const retire = vi.fn(async () => {
+      throw new ApiError(404, "gone", {});
+    });
+    await mount({ list, retire });
+    const opener = host.querySelector<HTMLButtonElement>('[data-memory-row-retire="pit-1"]')!;
+    await act(async () => {
+      opener.focus();
+      opener.click();
+    });
+    expect(dialog()).toBeTruthy();
+    await act(async () => buttons(t("knowledge-projectmemory.retire")).at(-1)!.click());
+    await flush();
+    // The 404 closes the dialog while the snapshot still holds the row; the fresh read is still in flight.
+    expect(dialog()).toBeNull();
+    expect(reads).toBe(2);
+    expect(rowOf("pit-1")).toBeTruthy();
+    await act(async () => pending[0]!({ records: remaining }));
+    await flush();
+    expect(rowOf("pit-1")).toBeNull();
+    expect(document.activeElement).toBe(rowOf("out-1"));
+  });
+
+  it("falls back to Show all when retiring leaves no visible rows", async () => {
+    const extra: ProjectMemoryRecord = { id: "dec-3", type: "decision", text: "Unique zebra token.", recorded_at: WHEN };
+    const records = [...MEMORY, extra];
+    const remaining = records.filter((record) => record.id !== "dec-3");
+    await mount({ list: listOf(records), retire: vi.fn(async () => retireResult(remaining)) });
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-show-all]")!.click());
+    await flush();
+    await act(async () => setInputValue(searchOf()!, "zebra"));
+    await flush();
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    const opener = host.querySelector<HTMLButtonElement>('[data-memory-row-retire="dec-3"]')!;
+    await act(async () => {
+      opener.focus();
+      opener.click();
+    });
+    expect(dialog()).toBeTruthy();
+    await act(async () => buttons(t("knowledge-projectmemory.retire")).at(-1)!.click());
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(host.querySelector("[data-memory-no-results]")).toBeTruthy();
+    const showAll = host.querySelector<HTMLButtonElement>("[data-show-all]")!;
+    expect(showAll).toBeTruthy();
+    expect(document.activeElement).toBe(showAll);
+  });
+
+  it("falls back to the search field when retiring leaves no visible rows and no Show all", async () => {
+    const remaining = MEMORY.slice(1);
+    await mount({ list: listOf(MEMORY), retire: vi.fn(async () => retireResult(remaining)) });
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-show-all]")!.click());
+    await flush();
+    await act(async () => setInputValue(searchOf()!, "Ship"));
+    await flush();
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    const opener = host.querySelector<HTMLButtonElement>('[data-memory-row-retire="dec-1"]')!;
+    await act(async () => {
+      opener.focus();
+      opener.click();
+    });
+    expect(dialog()).toBeTruthy();
+    await act(async () => buttons(t("knowledge-projectmemory.retire")).at(-1)!.click());
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(host.querySelector("[data-memory-no-results]")).toBeTruthy();
+    expect(host.querySelector("[data-show-all]")).toBeNull();
+    expect(document.activeElement).toBe(searchOf());
+  });
+
+  it("keeps the reading pane open on Escape from textarea, select and contenteditable targets", async () => {
+    stubNarrow(true);
+    await mount({ list: listOf(MEMORY.slice(0, 3)), retire: vi.fn() });
+    const row = rowOf("pit-1")!;
+    await act(async () => {
+      row.focus();
+      row.click();
+    });
+    await waitForReader();
+    const section = host.querySelector<HTMLElement>("[data-project-memory]")!;
+    const textarea = document.createElement("textarea");
+    const select = document.createElement("select");
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    section.append(textarea, select, editable);
+    for (const target of [textarea, select, editable]) {
+      await act(async () => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      await flush();
+      expect(readerOf()).toBeTruthy();
+    }
+  });
+
+  it("keeps the user's chosen record focused when a pending 404 read removes the retired row", async () => {
+    stubNarrow(false);
+    const records = MEMORY.slice(0, 4);
+    const pending: Array<(value: { records: ProjectMemoryRecord[] }) => void> = [];
+    let reads = 0;
+    const list = vi.fn((_signal?: AbortSignal) => {
+      reads += 1;
+      if (reads === 1) return Promise.resolve({ records });
+      return new Promise<{ records: ProjectMemoryRecord[] }>((resolve) => pending.push(resolve));
+    });
+    const retire = vi.fn(async () => {
+      throw new ApiError(404, "gone", {});
+    });
+    await act(async () => root.render(<ProjectMemory deps={{ list, retire }} current={() => true} />));
+    await flush();
+    stubDeskWidth(900);
+    const opener = host.querySelector<HTMLButtonElement>('[data-memory-row-retire="pit-1"]')!;
+    await act(async () => {
+      opener.focus();
+      opener.click();
+    });
+    expect(dialog()).toBeTruthy();
+    await act(async () => buttons(t("knowledge-projectmemory.retire")).at(-1)!.click());
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(rowOf("pit-1")).toBeTruthy();
+    expect(reads).toBe(2);
+    // While the authoritative read is pending, the user opens another record.
+    const chosen = rowOf("dec-2")!;
+    await act(async () => {
+      chosen.focus();
+      chosen.click();
+    });
+    await waitForReader();
+    expect(document.activeElement).toBe(chosen);
+    await act(async () =>
+      pending[0]!({ records: records.filter((record) => record.id !== "pit-1") }),
+    );
+    await flush();
+    expect(rowOf("pit-1")).toBeNull();
+    expect(document.activeElement).toBe(rowOf("dec-2"));
+  });
+
+  it("keeps focus in the search field when a pending 404 read removes the retired row", async () => {
+    stubNarrow(false);
+    const records = MEMORY.slice(0, 6);
+    const pending: Array<(value: { records: ProjectMemoryRecord[] }) => void> = [];
+    let reads = 0;
+    const list = vi.fn((_signal?: AbortSignal) => {
+      reads += 1;
+      if (reads === 1) return Promise.resolve({ records });
+      return new Promise<{ records: ProjectMemoryRecord[] }>((resolve) => pending.push(resolve));
+    });
+    const retire = vi.fn(async () => {
+      throw new ApiError(404, "gone", {});
+    });
+    await act(async () => root.render(<ProjectMemory deps={{ list, retire }} current={() => true} />));
+    await flush();
+    stubDeskWidth(900);
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-show-all]")!.click());
+    await flush();
+    const opener = host.querySelector<HTMLButtonElement>('[data-memory-row-retire="pit-1"]')!;
+    await act(async () => {
+      opener.focus();
+      opener.click();
+    });
+    expect(dialog()).toBeTruthy();
+    await act(async () => buttons(t("knowledge-projectmemory.retire")).at(-1)!.click());
+    await flush();
+    expect(dialog()).toBeNull();
+    expect(reads).toBe(2);
+    const search = searchOf()!;
+    await act(async () => search.focus());
+    expect(document.activeElement).toBe(search);
+    await act(async () =>
+      pending[0]!({ records: records.filter((record) => record.id !== "pit-1") }),
+    );
+    await flush();
+    expect(rowOf("pit-1")).toBeNull();
+    expect(document.activeElement).toBe(searchOf());
   });
 });
