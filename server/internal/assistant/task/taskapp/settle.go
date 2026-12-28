@@ -1223,16 +1223,27 @@ func AllStoppedSummary(
 			if child.MachineID != mkey[0] || child.ParentSessionID != mkey[1] && child.RootSessionID != mkey[1] {
 				continue
 			}
+			w := child.Work
+			hasWake := w != nil && !w.WakeAt.IsZero()
 			if child.Starting || len(child.Queued) > 0 ||
 				child.PendingInteractions > 0 || child.State == proto.StateNeedsYou || child.AwaitsReply ||
-				child.Loop != nil || child.TurnErrorResumes || child.Work != nil &&
-				(child.Work.InteractionID != "" || !child.Work.WakeAt.IsZero() && child.Work.WakeAt.After(now)) {
+				child.Loop != nil || child.TurnErrorResumes ||
+				w != nil && w.InteractionID != "" || hasWake && w.WakeAt.After(now) {
 				return "", "", 0, false
 			}
-			if child.State == proto.StateWorking || child.Status == proto.StatusWorking ||
-				child.BackgroundWorking || child.BackgroundWaiting || todoruntime.BackgroundRunning(child) {
+			running := child.State == proto.StateWorking || child.Status == proto.StatusWorking ||
+				child.BackgroundWorking || child.BackgroundWaiting || todoruntime.BackgroundRunning(child)
+			// A due wake starts the quiet interval for an idle child, even without
+			// UpdatedAt. Later activity wins. Running work still needs its own timestamp.
+			if running || hasWake {
 				at, waiting := AllStoppedBackground(child, now)
-				if waiting || at.IsZero() || now.Sub(at) < after {
+				if waiting || running && at.IsZero() {
+					return "", "", 0, false
+				}
+				if hasWake && w.WakeAt.After(at) {
+					at = w.WakeAt
+				}
+				if now.Sub(at) < after {
 					return "", "", 0, false
 				}
 				if at.After(since) {
