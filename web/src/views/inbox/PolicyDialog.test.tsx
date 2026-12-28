@@ -209,8 +209,8 @@ describe("收件箱规则", () => {
     setRoster({
       default: "m-a",
       managers: [
-        { id: "m-a", name: "Manager A", online: true, installed: true },
-        { id: "m-b", name: "Manager B", online: true, installed: true },
+        { id: "m-a", name: "Manager A", online: true },
+        { id: "m-b", name: "Manager B", online: true },
       ],
     });
     chooseManager("m-a");

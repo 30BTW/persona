@@ -25,18 +25,19 @@ interface StatusTail {
 function splitStatusTail(text: string): StatusTail | null {
   const trimmed = text.trim();
   const lastAscii = trimmed.lastIndexOf("(HTTP ");
+  // i18n-ignore: full-width paren matched against the hub's own zh-Hans/ja error output.
   const lastFull = trimmed.lastIndexOf("（HTTP ");
   const idx = Math.max(lastAscii, lastFull);
   if (idx < 0) return null;
   const opener = trimmed[idx];
-  const closes = trimmed.endsWith("）") || trimmed.endsWith(")");
+  const closes = trimmed.endsWith("）") || trimmed.endsWith(")"); // i18n-ignore: hub output bracket forms
   if (!closes) return null;
   const inner = trimmed.slice(idx + 1, -1);
-  const match = /^HTTP\s*\d{3}(?:\s*[,，][^:：]*)?(?:\s*[:：]\s*([\s\S]*))?$/i.exec(inner);
+  const match = /^HTTP\s*\d{3}(?:\s*[,，][^:：]*)?(?:\s*[:：]\s*([\s\S]*))?$/i.exec(inner); // i18n-ignore: hub status-tail punctuation
   if (!match) return null;
   const base = trimmed.slice(0, idx).trim();
   if (!base) return null;
-  return { base, reason: (match[1] ?? "").trim(), fullWidth: opener === "（" };
+  return { base, reason: (match[1] ?? "").trim(), fullWidth: opener === "（" }; // i18n-ignore: bracket detection from hub text
 }
 
 /** Keep the hub's own sentence for the reader, but drop a trailing diagnostic status tail such as
@@ -51,5 +52,5 @@ export function plainErrorText(e: unknown): string {
   if (!tail) return text;
   const reason = e instanceof ApiError ? hubErrorReason(e) : tail.reason;
   if (!reason) return tail.base;
-  return tail.fullWidth ? `${tail.base}（${reason}）` : `${tail.base} (${reason})`;
+  return tail.fullWidth ? `${tail.base}（${reason}）` : `${tail.base} (${reason})`; // i18n-ignore: mirror hub full-width wrapping
 }

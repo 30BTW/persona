@@ -50,7 +50,7 @@
   "reply_label": "你的回答",
   "reply_placeholder": "输入自定义指示…",
   "reply_add_images": "添加图片",
-  "reply_images_too_many": "最多可附加 {max} 张图片。",
+  "reply_images_limit": "最多可附加 {max} 张图片。",
   "reply_images_too_large": "图片过大，无法附加。",
   "reply_images_invalid": "仅支持附加 PNG、JPEG、WebP 或 GIF 图片。",
   "reply_send": "发送",

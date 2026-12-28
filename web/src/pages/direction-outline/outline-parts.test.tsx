@@ -219,8 +219,8 @@ describe("AddToOutline and OutlineRules concurrency fencing", () => {
     let resolveList!: (a: ReturnType<typeof parseOutlineAnswer>) => void;
     let resolveAdd!: () => void;
     const c = client({
-      list: vi.fn(() => new Promise((resolve) => { resolveList = resolve; })),
-      add: vi.fn(() => new Promise((resolve) => { resolveAdd = () => resolve({} as never); })),
+      list: vi.fn(() => new Promise<ReturnType<typeof parseOutlineAnswer>>((resolve) => { resolveList = resolve; })),
+      add: vi.fn(() => new Promise<never>((resolve) => { resolveAdd = () => resolve({} as never); })),
     });
 
     await render(<MessageOutlineAction conversation="dir-1" anchor="item-9" text="Investigate latency" client={c} />);
@@ -247,7 +247,7 @@ describe("AddToOutline and OutlineRules concurrency fencing", () => {
     let resolveAdd!: () => void;
     const done = vi.fn();
     const c = client({
-      add: vi.fn(() => new Promise((resolve) => { resolveAdd = () => resolve({} as never); })),
+      add: vi.fn(() => new Promise<never>((resolve) => { resolveAdd = () => resolve({} as never); })),
     });
     await render(<AddToOutlineForm direction="dir-1" conversation="dir-1" anchor="item-1" text="T" onDone={done} client={c} />);
     await press(button("Add"));

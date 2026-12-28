@@ -63,7 +63,7 @@ export function stageReplyImageFiles(
       continue;
     }
     if (heldCount >= limits.per_message) {
-      firstError ||= t("assistant-decisionrow.reply_images_too_many", { max: limits.per_message });
+      firstError ||= t("assistant-decisionrow.reply_images_limit", { max: limits.per_message });
       break;
     }
     const id = nextId();
@@ -88,7 +88,7 @@ export async function fitReplyImageCandidate(
     return {
       ok: false,
       error: room === "count"
-        ? t("assistant-decisionrow.reply_images_too_many", { max: limits.per_message })
+        ? t("assistant-decisionrow.reply_images_limit", { max: limits.per_message })
         : t("assistant-decisionrow.reply_images_too_large"),
     };
   }

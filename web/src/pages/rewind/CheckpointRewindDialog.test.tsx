@@ -542,13 +542,14 @@ describe("CheckpointRewindDialog", () => {
           throw new Error(`seed=${seed} step=${res.violation?.stepIndex} action=${JSON.stringify(res.violation?.action)}: ${res.violation?.message}`);
         }
       } finally {
-        if (activeState) {
+        const state = activeState as RefState | null;
+        if (state) {
           await act(async () => {
-            for (const p of activeState!.pendingPreviews) if (!p.settled) { p.settled = true; p.deferred.resolve(null); }
-            for (const c of activeState!.pendingConfirms) if (!c.settled) { c.settled = true; c.deferred.resolve(); }
+            for (const p of state.pendingPreviews) if (!p.settled) { p.settled = true; p.deferred.resolve(null); }
+            for (const c of state.pendingConfirms) if (!c.settled) { c.settled = true; c.deferred.resolve(); }
           });
-          await act(async () => activeState!.rootEl.unmount());
-          activeState.hostEl.remove();
+          await act(async () => state.rootEl.unmount());
+          state.hostEl.remove();
           activeState = null;
         }
       }

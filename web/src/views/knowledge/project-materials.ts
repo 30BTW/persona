@@ -53,10 +53,12 @@ const STATUS_KV_RE = new RegExp(
 );
 const LEAD_META_RE = /^(?:[*_`]*\s*(?:\d{4}-\d{2}-\d{2}|(?:ADR|DEC|D)-?\d+)\s*[*_`]*\s*[:：—–·\-]\s*)+/i;
 const PREFIX_STATUS_RE = new RegExp(
+  // i18n-ignore: CJK status markers parsed from user-authored DECISIONS.md
   `^(?:[*_\`]*(?:${INACTIVE_EN_STATUS})[*_\`]*(?:\\s*[:：—–\\-|·]|\\s+by\\b|\\s*$)|\`(?:${INACTIVE_EN_STATUS})\`\\s|[*_\`]*(?:${INACTIVE_ZH_STATUS}|${INACTIVE_ZH_DRAFT})[*_\`]*(?:\\s*[:：—–\\-|·]|$))`,
   "i",
 );
 const TRAILING_EN_STATUS_RE = new RegExp(
+  // i18n-ignore: CJK punctuation parsed from user-authored DECISIONS.md
   `(?:—|–|\\s-\\s|\\||·|,|;)\\s*[*_\`]*(?:${INACTIVE_EN_STATUS})[*_\`]*(?:\\s+(?:by\\b[^,;]*|confirmation|approval|review|decision))?\\s*[.。]?$`,
   "i",
 );

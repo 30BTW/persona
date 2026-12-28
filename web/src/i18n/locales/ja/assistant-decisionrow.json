@@ -50,7 +50,7 @@
   "reply_label": "回答を入力",
   "reply_placeholder": "独自の指示を入力…",
   "reply_add_images": "画像を追加",
-  "reply_images_too_many": "画像は最大 {max} 枚まで添付できます。",
+  "reply_images_limit": "画像は最大 {max} 枚まで添付できます。",
   "reply_images_too_large": "画像サイズが大きすぎるため添付できません。",
   "reply_images_invalid": "添付できる画像は PNG、JPEG、WebP、GIF のみです。",
   "reply_send": "送信",

@@ -460,7 +460,7 @@ export function DecisionReply({
                 <img
                   src={item.url}
                   alt={item.name}
-                  className={cx("size-full rounded-[7px] object-cover", item.preparing && "opacity-50 blur-[2px]")}
+                  className={cx("size-full rounded-control object-cover", item.preparing && "opacity-50 blur-[2px]")}
                 />
               )}
               {item.preparing && (

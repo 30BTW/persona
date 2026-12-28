@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import { DOUBLE_PRESS_MS } from "../../lib/click-intent";
-import { parseOutlineAnswer, type OutlineAnswer, type OutlineClient, type OutlineQuery } from "../../lib/overview-outline";
+import { parseOutlineAnswer, parseOutlineNode, type OutlineAnswer, type OutlineClient, type OutlineNode, type OutlineQuery } from "../../lib/overview-outline";
 import { DirectionOutline, OUTLINE_UNDO_MS, type DirectionOutlineProps } from "./DirectionOutline";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -378,7 +378,7 @@ describe("DirectionOutline", () => {
     let resolveAck!: () => void;
     let resolveClearRead!: () => void;
     f.client.list = vi.fn(async (_q, m) => answer([leaf(m === "m2" ? "b" : "a", { read: true })]));
-    f.client.ack = vi.fn(() => new Promise<OutlineNode>((resolve) => { resolveAck = () => resolve(leaf("a")); }));
+    f.client.ack = vi.fn(() => new Promise<OutlineNode>((resolve) => { resolveAck = () => resolve(parseOutlineNode(leaf("a"))); }));
     f.client.clearRead = vi.fn(() => new Promise<number>((resolve) => { resolveClearRead = () => resolve(1); }));
 
     await render({ client: f.client, manager: "m1", onCounts });
@@ -389,7 +389,7 @@ describe("DirectionOutline", () => {
     });
     expect(f.client.clearRead).toHaveBeenCalledTimes(1);
 
-    const checkBtn = q('[data-outline-node="a"] [data-outline-check]');
+    const checkBtn = q('[data-outline-node="a"] [data-outline-check]')!;
     await act(async () => { checkBtn.click(); });
     await act(async () => { vi.advanceTimersByTime(DOUBLE_PRESS_MS); });
     expect(f.client.ack).toHaveBeenCalledTimes(1);
@@ -598,7 +598,7 @@ describe("DirectionOutline", () => {
                 else cov.staleAckAfterSwitchNoRefresh++;
               }
               if (action.outcome === "ok") {
-                await act(async () => { op.deferred.resolve(leaf(`row-${op.manager}`)); });
+                await act(async () => { op.deferred.resolve(parseOutlineNode(leaf(`row-${op.manager}`))); });
               } else {
                 if (!live && action.outcome === "not_found") cov.staleError404Dropped++;
                 await act(async () => { op.deferred.reject(new Error(action.outcome)); });
