@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -16,8 +17,29 @@ import (
 )
 
 type app struct {
-	store
+	mu     sync.RWMutex
+	store  store
 	locale string
+}
+
+func (a *app) snapshot() (store, string) {
+	a.mu.RLock()
+	s, loc := a.store, a.locale
+	a.mu.RUnlock()
+	return s, loc
+}
+
+func clipRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if runes := []rune(s); len(runes) > max {
+		if max == 1 {
+			return "…"
+		}
+		return string(runes[:max-1]) + "…"
+	}
+	return s
 }
 
 const (
@@ -40,7 +62,8 @@ func (a *app) call(_ context.Context, raw json.RawMessage) (any, error) {
 	if decode(bytes.NewReader(p.Args), &k) != nil {
 		return nil, refused
 	}
-	w, err := a.load(k.Workspace)
+	s, _ := a.snapshot()
+	w, err := s.load(k.Workspace)
 	if err != nil {
 		return nil, refused
 	}
@@ -76,11 +99,12 @@ func (a *app) describe(_ context.Context, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	// Validate on a detached copy. Only do can commit a candidate.
-	w, err := a.load(p.Workspace)
+	s, loc := a.snapshot()
+	w, err := s.load(p.Workspace)
 	if err != nil || w.submit(p.access, p.candidate) != nil {
 		return nil, refused
 	}
-	summary := fmt.Sprintf(wordsFor(a.locale).submit, w.Title, p.Scope, p.Text)
+	summary := fmt.Sprintf(wordsFor(loc).submit, w.Title, p.Scope, p.Text)
 	if utf8.RuneCountInString(summary) > 2000 {
 		return nil, refused
 	}
@@ -96,7 +120,8 @@ func (a *app) do(_ context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = a.update(p.Workspace, false, func(w *workspace) error { return w.submit(p.access, p.candidate) })
+	s, _ := a.snapshot()
+	err = s.update(p.Workspace, false, func(w *workspace) error { return w.submit(p.access, p.candidate) })
 	if err != nil {
 		return nil, refused
 	}
@@ -106,10 +131,11 @@ func (a *app) do(_ context.Context, raw json.RawMessage) (any, error) {
 type words struct{ title, empty, current, decision, file, pending, submit, failed string }
 
 func wordsFor(locale string) words {
+	loc := strings.ToLower(strings.TrimSpace(locale))
 	switch {
-	case locale == "", strings.HasPrefix(locale, "zh"):
+	case loc == "", strings.HasPrefix(loc, "zh"):
 		return words{"方向工作台", "尚无方向。创建或导入方向后，可在这里查看进展。", "当前简报", "已确认", "最新产物", "待审建议 %d 条", "向「%s」提交建议（%s），供审阅。正式简报保持不变。\n%s", "无法读取工作台，请检查存储后重试。"}
-	case strings.HasPrefix(locale, "ja"):
+	case strings.HasPrefix(loc, "ja"):
 		return words{"方針ワークスペース", "方針を作成または読み込むと、ここで進捗を確認できます。", "現在の概要", "確定済み", "最新の成果物", "確認待ちの提案 %d 件", "「%s」に提案（%s）を提出します。正式な概要は変わりません。\n%s", "データを読み込めません。保存先を確認して再試行してください。"}
 	default:
 		return words{"Direction workspace", "Create or import a direction to see its progress here.", "Current brief", "Confirmed", "Latest artifact", "Pending suggestions · %d", "Submit a suggestion to %s (%s) for review. The current brief will stay unchanged.\n%s", "Cannot read the workspace. Check storage and try again."}
@@ -117,29 +143,35 @@ func wordsFor(locale string) words {
 }
 
 func (a *app) render(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
-	l := wordsFor(r.Locale)
+	s, defaultLocale := a.snapshot()
+	locale := defaultLocale
+	if r != nil && strings.TrimSpace(r.Locale) != "" {
+		locale = r.Locale
+	}
+	l := wordsFor(locale)
 	v := &wire.View{Title: l.title, NoCache: true}
-	entries, err := os.ReadDir(filepath.Join(string(a.store), "directions"))
-	if a.store == "" || err != nil && !errors.Is(err, os.ErrNotExist) {
+	if s == "" {
 		return nil, &ext.Error{Code: "unavailable", Message: l.failed}
 	}
+	entries, err := os.ReadDir(filepath.Join(string(s), "directions"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, &ext.Error{Code: "unavailable", Message: l.failed}
+	}
+	totalItems := 0
 	for _, e := range entries {
 		if !e.IsDir() || !validID.MatchString(e.Name()) {
 			continue
 		}
-		w, err := a.load(e.Name())
+		w, err := s.load(e.Name())
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return nil, &ext.Error{Code: "unavailable", Message: l.failed}
 		}
-		section := wire.Section{Title: w.Title}
+		section := wire.Section{Title: clipRunes(w.Title, 200)}
 		add := func(text string) {
-			if runes := []rune(text); len(runes) > 600 {
-				text = string(runes[:599]) + "…"
-			}
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: text})
+			section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: clipRunes(text, 600)})
 		}
 		if w.Current != "" {
 			add(l.current + " · " + w.Current)
@@ -160,6 +192,10 @@ func (a *app) render(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
 			add(l.file + " · " + latest.Summary + " · " + latest.Date)
 		}
 		add(fmt.Sprintf(l.pending, len(w.Candidates)))
+		if totalItems+len(section.Items) > wire.ItemsMost {
+			break
+		}
+		totalItems += len(section.Items)
 		v.Sections = append(v.Sections, section)
 	}
 	if len(v.Sections) == 0 {

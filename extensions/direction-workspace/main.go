@@ -44,8 +44,13 @@ func program() ext.Program {
 	return ext.Program{
 		ID: spec.ID, Version: spec.Version, Manifest: manifest,
 		Init: func(_ context.Context, i *ext.Init, _ *ext.Hub) (map[string]any, error) {
+			if i == nil {
+				return nil, &ext.Error{Code: "invalid", Message: "init parameters required"}
+			}
+			a.mu.Lock()
 			a.store = store(i.Info().DataDir)
 			a.locale = i.Hub.Locale
+			a.mu.Unlock()
 			return nil, nil
 		},
 		UI: map[string]ext.Page{"workspace": {Render: a.render}},

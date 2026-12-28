@@ -19,6 +19,7 @@ const (
 	maxImportFileBytes  = 4 << 20
 	maxImportTotalBytes = 16 << 20
 	maxImportDepth      = 32
+	maxMappingDepth     = 16
 )
 
 // readPilotFile reads one pilot file with a hard size cap. When budget is
@@ -176,6 +177,13 @@ func (m pilotMeta) descriptorBinding() binding {
 // direction identifiers and folders are slash paths relative to the mapping
 // file directory. A path in the mapping is never opened.
 func mapping(raw []byte, ids, folders []string) (binding, error) {
+	return mappingDepth(raw, ids, folders, 0)
+}
+
+func mappingDepth(raw []byte, ids, folders []string, depth int) (binding, error) {
+	if depth > maxMappingDepth {
+		return binding{}, errors.New("project mapping nested too deeply")
+	}
 	var list []pilotMeta
 	if json.Unmarshal(raw, &list) == nil {
 		var match binding
@@ -207,7 +215,7 @@ func mapping(raw []byte, ids, folders []string) (binding, error) {
 	}
 	for _, group := range []string{"directions", "projects", "workspaces"} {
 		if nested, ok := m[group]; ok {
-			return mapping(nested, ids, folders)
+			return mappingDepth(nested, ids, folders, depth+1)
 		}
 	}
 	decode := func(v json.RawMessage) (binding, error) {

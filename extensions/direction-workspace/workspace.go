@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"regexp"
@@ -185,18 +186,25 @@ func (w *workspace) authorize(scope string, s selection) (access, error) {
 	return key, nil
 }
 
+func digestMatches(code, want string) bool {
+	if code == "" || want == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(digest(code)), []byte(want)) == 1
+}
+
 func (w *workspace) allowed(k access, project bool) (selection, error) {
 	if k.Workspace != w.ID || k.Code == "" {
 		return selection{}, denied
 	}
 	if project {
-		if k.Scope != "" || w.Projection == nil || k.Project == "" || k.Project != w.Project || k.Revision != w.Revision || digest(k.Code) != w.Projection.Digest {
+		if k.Scope != "" || w.Projection == nil || k.Project == "" || k.Project != w.Project || k.Revision != w.Revision || !digestMatches(k.Code, w.Projection.Digest) {
 			return selection{}, denied
 		}
 		return w.Projection.selection, nil
 	}
 	g, ok := w.Handoffs[k.Scope]
-	if !ok || k.Project != "" || k.Revision != 0 || digest(k.Code) != g.Digest {
+	if !ok || k.Project != "" || k.Revision != 0 || !digestMatches(k.Code, g.Digest) {
 		return selection{}, denied
 	}
 	return g.selection, nil

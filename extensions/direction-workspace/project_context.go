@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"unicode"
@@ -65,14 +66,21 @@ type publishedArtifact struct {
 // projectContext is a host-only read. Ordinary MCP reads still require a bearer
 // grant. A missing KB stamp (including all older grants) never opts a project in.
 func (a *app) projectContext(ctx context.Context, raw json.RawMessage) (any, error) {
-	if ext.Contribution(raw) != projectionTool || a.store == "" {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s, _ := a.snapshot()
+	if ext.Contribution(raw) != projectionTool || s == "" {
 		return nil, refused
 	}
-	entries, err := os.ReadDir(filepath.Join(string(a.store), "directions"))
+	entries, err := os.ReadDir(filepath.Join(string(s), "directions"))
+	if errors.Is(err, os.ErrNotExist) {
+		return []publication{}, nil
+	}
 	if err != nil {
 		return nil, refused
 	}
-	var rows []publication
+	rows := []publication{}
 	for _, e := range entries {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -80,7 +88,7 @@ func (a *app) projectContext(ctx context.Context, raw json.RawMessage) (any, err
 		if !e.IsDir() || !validID.MatchString(e.Name()) {
 			continue
 		}
-		w, err := a.load(e.Name())
+		w, err := s.load(e.Name())
 		g := w.Projection
 		if err != nil || g == nil || g.Digest == "" || g.KB == nil || *g.KB != w.publicationBinding() || w.Project == "" || !validProjectID(w.Project) || w.Revision <= 0 {
 			continue
