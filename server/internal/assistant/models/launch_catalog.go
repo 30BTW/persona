@@ -1802,6 +1802,29 @@ func (c *Component) TaskStartCompatibilityModel(ctx context.Context, req LaunchR
 	return c.StartLauncher(ctx, cmp.Or(resolved.LegacyLauncher, resolved.Runtime)), resolved.EffectiveModel(), nil
 }
 
+// PlacementLauncherTarget is the launcher and model automatic placement judges on machine once req resolved there to
+// resolved. The candidate filter and the assignment gate share it, so they never disagree about a computer (#45309).
+//
+// A task that names a launcher, preset, runtime or channel is judged by what it resolved to. For one that names none,
+// resolution may have switched away from the launcher its selection gives (a direction lead's pin, the space's default,
+// the balanced pool, else agent.new) because that one is missing or failing here; that launcher is then the target.
+//
+// With checkPresence, a target this computer lacks comes back as missing. The filter's second pass and the assignment
+// leave it false, so fitLauncher may still swap a missing launcher; a failing one is the target either way.
+func (c *Component) PlacementLauncherTarget(ctx context.Context, req LaunchResolveReq, machine, resolved, resolvedModel string, checkPresence bool) (target, targetModel string, missing bool) {
+	if !hasLaunchSelection(req.Draft.Launcher, req.Draft.Runtime, req.Draft.Channel) && strings.TrimSpace(req.Draft.Preset) == "" {
+		if own, ownModel, err := c.taskStartSelection(ctx, req, machine); err == nil && own != resolved {
+			if checkPresence && !c.LauncherOn(ctx, machine, own) {
+				return own, ownModel, true
+			}
+			if _, bad := c.LauncherUnusable(ctx, machine, own); bad {
+				return own, ownModel, false
+			}
+		}
+	}
+	return resolved, resolvedModel, checkPresence && !c.LauncherOn(ctx, machine, resolved)
+}
+
 // FitTaskLaunch rechecks launch compatibility on the destination after placement reroutes a task.
 func (c *Component) FitTaskLaunch(ctx context.Context, req LaunchResolveReq, priorDefault string, explicitLauncher bool, params map[string]any) (assistantwire.ResolvedLaunchWire, *TierPick, error) {
 	str := func(k string) string { v, _ := params[k].(string); return strings.TrimSpace(v) }
