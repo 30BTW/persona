@@ -108,4 +108,70 @@ describe("iPhone control", () => {
     expect(post.path).toMatch(/\/machines\/mb\/iphone\/forget$/);
     expect(post.body).toEqual({ device: "dev-1" });
   });
+
+  it("scopes in-flight action state per machine and ignores late finally cleanup from a previous machine", async () => {
+    const cable2: IPhoneDevice = { ...cable, id: "dev-2", name: "工作 iPhone" };
+    await render(status({ devices: [cable] }));
+    take("GET").answer(status({ devices: [cable] }));
+    await flush();
+
+    // Start pairing on mb and keep its POST in flight.
+    await click(host.querySelector('[data-testid="iphone-pair-dev-1"]'));
+    const mbPost = take("POST");
+    expect(mbPost.path).toMatch(/\/machines\/mb\/iphone\/pair$/);
+
+    // Switch to mb2 while mb's POST is still pending.
+    act(() => root.render(<IPhoneSection mid="mb2" iphone={status({ devices: [cable2] })} online mac />));
+    await flush();
+    take("GET").answer(status({ devices: [cable2] }));
+    await flush();
+
+    const pair2 = host.querySelector<HTMLButtonElement>('[data-testid="iphone-pair-dev-2"]');
+    expect(pair2).not.toBeNull();
+    expect(pair2?.disabled).toBe(false);
+    expect(text()).not.toContain("正在与此 iPhone 配对…");
+
+    // Start pairing on mb2, then let mb's stale POST finish: mb2's in-flight UI must stay active.
+    await click(pair2);
+    const mb2Post = take("POST");
+    expect(mb2Post.path).toMatch(/\/machines\/mb2\/iphone\/pair$/);
+    expect(text()).toContain("正在与此 iPhone 配对…");
+
+    mbPost.answer(status({ devices: [cable] }));
+    await flush();
+    expect(text()).toContain("正在与此 iPhone 配对…");
+
+    mb2Post.answer(status({ devices: [cable2], job: { kind: "pair", state: "running", code: "trust_pending", device: "dev-2" } }));
+    await flush();
+    expect(text()).toContain("请在这台 iPhone 上轻点「信任」，然后输入锁屏密码");
+  });
+
+  it("closes an open Forget menu when switching machines", async () => {
+    await render(status({ devices: [paired] }));
+    take("GET").answer(status({ devices: [paired] }));
+    await flush();
+    await click(host.querySelector('[data-testid="iphone-device-dev-1"] button[aria-label]'));
+    expect(document.querySelector('[role="menuitem"]')).not.toBeNull();
+
+    // Switch to mb2: the Forget menu opened on mb must close.
+    act(() => root.render(<IPhoneSection mid="mb2" iphone={status({ devices: [paired] })} online mac />));
+    await flush();
+    expect(document.querySelector('[role="menuitem"]')).toBeNull();
+  });
+
+  it("prevents duplicate POST calls when Pair is clicked twice before re-render", async () => {
+    await render(status({ devices: [cable] }));
+    take("GET").answer(status({ devices: [cable] }));
+    await flush();
+
+    const pairBtn = host.querySelector<HTMLButtonElement>('[data-testid="iphone-pair-dev-1"]')!;
+    act(() => {
+      pairBtn.click();
+      pairBtn.click();
+    });
+    await flush();
+    expect(pending.filter((p) => p.method === "POST")).toHaveLength(1);
+    take("POST").answer(status({ devices: [cable] }));
+    await flush();
+  });
 });

@@ -5,7 +5,7 @@
 // those runs, Forget in a paired iPhone's menu. Developer Mode and the iPhone's own consent are given on the iPhone, so
 // for those the section says where. The hub is asked again when the page opens, every 2 s while a job runs and every
 // 5 s while the next step is at the iPhone, only while the tab is shown.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { iphonePollEvery, iphoneView, newerIPhone, type IPhoneAction, type IPhoneRow, type IPhoneTone, type MachineIPhone } from "../../lib/iphone";
 import { stateName } from "../../lib/state-labels";
 import { Button, cx, EASE, IconButton, Menu, Spinner, useMenu } from "../../ui/atoms";
@@ -16,9 +16,42 @@ import { t } from "../../i18n";
 
 export function IPhoneSection({ mid, iphone, online, mac }: { mid: string; iphone: MachineIPhone; online: boolean; mac: boolean }) {
   // The action whose request is on the way: its row shows it at once, before the hub answers (principle 7).
-  const [asked, setAsked] = useState<{ action: IPhoneAction; device?: string } | null>(null);
+  const [askedState, setAskedState] = useState<{ mid: string; action: IPhoneAction; device?: string } | null>(null);
   const menu = useMenu();
-  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [menuState, setMenuState] = useState<{ mid: string; device: string } | null>(null);
+  const mountedRef = useRef(true);
+  const scopeEpochRef = useRef(0);
+  const runSeqRef = useRef(0);
+  const runningRef = useRef(false);
+  const closeMenuRef = useRef(menu.close);
+  closeMenuRef.current = menu.close;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scopeEpochRef.current += 1;
+      runSeqRef.current += 1;
+      runningRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    scopeEpochRef.current += 1;
+    runSeqRef.current += 1;
+    runningRef.current = false;
+    setAskedState(null);
+    setMenuState(null);
+    closeMenuRef.current();
+  }, [mid]);
+
+  useEffect(() => {
+    if (!online) {
+      setMenuState(null);
+      closeMenuRef.current();
+    }
+  }, [online]);
+
   const { shown, enabled, saving, checking, toggle, postAction, recheck } = useMachineExtensionControl({
     mid,
     resource: "iphone",
@@ -30,12 +63,23 @@ export function IPhoneSection({ mid, iphone, online, mac }: { mid: string; iphon
       on ? t("machines-iphonesection.turn_on_failed", { error }) : t("machines-iphonesection.turn_off_failed", { error }),
   });
 
+  const asked = askedState?.mid === mid ? { action: askedState.action, device: askedState.device } : null;
+  const menuFor = menuState?.mid === mid ? menuState.device : null;
+
   const run = async (action: IPhoneAction, device?: string) => {
-    setAsked({ action, device });
+    if (runningRef.current) return;
+    const targetMid = mid;
+    const epoch = scopeEpochRef.current;
+    const seq = ++runSeqRef.current;
+    runningRef.current = true;
+    setAskedState({ mid: targetMid, action, device });
     try {
       await postAction(action, device ? { device } : {});
     } finally {
-      setAsked(null);
+      if (scopeEpochRef.current === epoch && runSeqRef.current === seq) {
+        runningRef.current = false;
+        if (mountedRef.current) setAskedState((cur) => (cur?.mid === targetMid ? null : cur));
+      }
     }
   };
 
@@ -108,7 +152,7 @@ export function IPhoneSection({ mid, iphone, online, mac }: { mid: string; iphon
                         run={run}
                         menuOpen={menuFor === r.device.id && !!menu.anchor}
                         openMenu={(e) => {
-                          setMenuFor(r.device.id);
+                          setMenuState({ mid, device: r.device.id });
                           menu.open(e);
                         }}
                       />
