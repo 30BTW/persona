@@ -17,6 +17,9 @@ func hasRoster(raw json.RawMessage) bool    { return hasSaveMode(raw, "roster") 
 func hasStocktake(raw json.RawMessage) bool { return hasSaveMode(raw, "stocktake") }
 
 func hasSaveMode(raw json.RawMessage, mode string) bool {
+	if len(raw) > maxArgsBytes {
+		return false
+	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
 		return false
