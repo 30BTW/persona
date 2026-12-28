@@ -322,13 +322,13 @@ func formatFix(fix string) string {
 }
 
 func parseRateLimitWait(res *http.Response) time.Duration {
+	const maxRetryAfterSec = int64(maxRetryAfterCap / time.Second)
 	if raw := strings.TrimSpace(res.Header.Get("Retry-After")); raw != "" {
 		if secs, err := strconv.ParseInt(raw, 10, 64); err == nil && secs > 0 {
-			d := time.Duration(secs) * time.Second
-			if d > maxRetryAfterCap {
+			if secs >= maxRetryAfterSec {
 				return maxRetryAfterCap
 			}
-			return d
+			return time.Duration(secs) * time.Second
 		}
 		if ts, err := http.ParseTime(raw); err == nil {
 			d := time.Until(ts)
@@ -343,7 +343,14 @@ func parseRateLimitWait(res *http.Response) time.Duration {
 	}
 	if raw := strings.TrimSpace(res.Header.Get("X-RateLimit-Reset")); raw != "" {
 		if unixSec, err := strconv.ParseInt(raw, 10, 64); err == nil {
-			d := time.Until(time.Unix(unixSec, 0)) + time.Second
+			now := time.Now()
+			if unixSec >= now.Unix()+maxRetryAfterSec {
+				return maxRetryAfterCap
+			}
+			if unixSec < now.Unix() {
+				return 5 * time.Second
+			}
+			d := time.Unix(unixSec, 0).Sub(now) + time.Second
 			if d < time.Second {
 				d = 5 * time.Second
 			}
