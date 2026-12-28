@@ -167,6 +167,10 @@ type NodeSession struct {
 	// writes, and none may take it back. VisitorProcess is the process the session last ran in (nodekit.VisitorProcessRunning).
 	Visitor        bool   `json:"visitor,omitempty"`
 	VisitorProcess string `json:"visitor_process,omitempty"`
+	// DispatchReadonly latches like Visitor. The first runtime binding owns its sandbox evidence.
+	DispatchReadonly         bool   `json:"dispatch_readonly,omitempty"`
+	EnforceReadonlyRuntime   string `json:"enforce_readonly_runtime,omitempty"`
+	EnforceReadonlyOSSandbox bool   `json:"enforce_readonly_os_sandbox,omitempty"`
 	// What an assistant conversation's rewinds left (node/session_state.go): the one its next message goes on from, the
 	// cuts its transcript does not show by itself, and the messages that go in again. Node-owned, the cuts and messages
 	// opaque here. Every put carries the whole record, so the newest wins and an omission clears.
@@ -234,7 +238,9 @@ const putNodeSessionSQL = `WITH saved AS (
 				'session_profile', $73::text, 'system_prompt', $74::text, 'router_preassigned_id', $75::text)
 			|| jsonb_build_object('visitor', $76::boolean, 'visitor_process', $77::text, 'boundary_constraints', $78::jsonb)
 			|| jsonb_build_object('pending_rewind_anchor', $79::text, 'pending_rewind_cut_uuid', $80::text, 'pending_rewind_reset', $81::boolean,
-				'pending_rewind_cut', $82::jsonb, 'rewind_cuts', $83::jsonb, 'rewind_held', $84::jsonb, 'opening_freeze', $85::jsonb), now() FROM saved
+				'pending_rewind_cut', $82::jsonb, 'rewind_cuts', $83::jsonb, 'rewind_held', $84::jsonb, 'opening_freeze', $85::jsonb)
+			|| jsonb_build_object('dispatch_readonly', $86::boolean, 'enforce_readonly_runtime', $87::text,
+				'enforce_readonly_os_sandbox', $88::boolean), now() FROM saved
 		ON CONFLICT (key) DO UPDATE SET value = (CASE
 			WHEN COALESCE((settings.value->>'stop_cause_at')::bigint, 0) > $26
 				OR (COALESCE((settings.value->>'stop_cause_at')::bigint, 0) = $26
@@ -273,6 +279,12 @@ const putNodeSessionSQL = `WITH saved AS (
 				'remote_agent', COALESCE((settings.value->>'remote_agent')::boolean, false) OR $38::boolean,
 				'runtime_assistant', COALESCE((settings.value->>'runtime_assistant')::boolean, false) OR $41::boolean,
 				'visitor', COALESCE((settings.value->>'visitor')::boolean, false) OR $76::boolean,
+				'dispatch_readonly', COALESCE((settings.value->>'dispatch_readonly')::boolean, false) OR $86::boolean,
+				'enforce_readonly_runtime', COALESCE(NULLIF(settings.value->>'enforce_readonly_runtime', ''), $87::text),
+				'enforce_readonly_os_sandbox', CASE
+					WHEN NULLIF(settings.value->>'enforce_readonly_runtime', '') IS NULL THEN $88::boolean
+					ELSE COALESCE((settings.value->>'enforce_readonly_os_sandbox')::boolean, false)
+						AND (settings.value->>'enforce_readonly_runtime' <> $87::text OR $88::boolean) END,
 				'boundary_constraints', COALESCE($78::jsonb, settings.value->'boundary_constraints'),
 				'external_resume', COALESCE((settings.value->>'external_resume')::boolean, $43::boolean),
 				'launch_transcript', COALESCE(NULLIF(settings.value->>'launch_transcript', ''), $44::text),
@@ -417,7 +429,8 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 		s.FreshFork, s.InheritedTitle, s.TodoCreationID, s.RevokedGuestRoomID, jsonOrNil(s.CodexGoalPause), s.RecoveryPending,
 		s.RecoveryHookPending, s.SegmentRetired, s.SideOf, s.SidePromoted, jsonOrNil(s.MCPPolicy), s.CompactProfile, s.CompactInstructions, s.DiscussionLedger, discussionRevision(s.DiscussionLedger), jsonOrNil(s.PendingModel), s.DesktopSeedRetry, jsonOrNil(contentTaint), s.ReclaimedHerdr && s.Pane == "",
 		s.SessionProfile, s.SystemPrompt, s.RouterPreassignedID, s.Visitor, s.VisitorProcess, jsonOrNil(boundaryConstraints),
-		s.PendingRewindAnchor, s.PendingRewindCutUUID, s.PendingRewindReset, jsonOrNil(s.PendingRewindCut), jsonOrNil(s.RewindCuts), jsonOrNil(rewindHeld), jsonOrNil(openingFreeze))
+		s.PendingRewindAnchor, s.PendingRewindCutUUID, s.PendingRewindReset, jsonOrNil(s.PendingRewindCut), jsonOrNil(s.RewindCuts), jsonOrNil(rewindHeld), jsonOrNil(openingFreeze),
+		s.DispatchReadonly, s.EnforceReadonlyRuntime, s.EnforceReadonlyOSSandbox)
 	return err
 }
 
@@ -526,6 +539,10 @@ type nodeModel struct {
 	Visitor             bool                       `json:"visitor"`
 	VisitorProcess      string                     `json:"visitor_process"`
 
+	DispatchReadonly         bool   `json:"dispatch_readonly"`
+	EnforceReadonlyRuntime   string `json:"enforce_readonly_runtime"`
+	EnforceReadonlyOSSandbox bool   `json:"enforce_readonly_os_sandbox"`
+
 	PendingRewindAnchor  string          `json:"pending_rewind_anchor"`
 	PendingRewindCutUUID string          `json:"pending_rewind_cut_uuid"`
 	PendingRewindReset   bool            `json:"pending_rewind_reset"`
@@ -585,6 +602,8 @@ func (d *DB) NodeSessions(ctx context.Context, machine string) (map[string]NodeS
 		s.AgyIdleCompacted = jsonOrNil(m.AgyIdleCompacted)
 		s.IsSubagent = m.IsSubagent
 		s.Visitor, s.VisitorProcess = m.Visitor, m.VisitorProcess
+		s.DispatchReadonly = m.DispatchReadonly
+		s.EnforceReadonlyRuntime, s.EnforceReadonlyOSSandbox = m.EnforceReadonlyRuntime, m.EnforceReadonlyOSSandbox
 		s.ParentSessionID = m.ParentSessionID
 		s.ParentMachineID = m.ParentMachineID
 		s.SubagentOrigin = m.SubagentOrigin

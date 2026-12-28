@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/resident"
+	"pgregory.net/rapid"
 )
 
 func TestNextMetricsEpochMonotonicAcrossConnections(t *testing.T) {
@@ -299,5 +300,64 @@ func TestStateMatchesRemoteTracksRouterFieldsAsDurable(t *testing.T) {
 	remoteFull := []byte(`{"launcher":"opencode","cwd":"/a","session_profile":"router","system_prompt":"Route only.","router_preassigned_id":"pre-1"}`)
 	if !resident.StateMatchesRemote(local, remoteFull) {
 		t.Fatal("StateMatchesRemote rejected identical durable router state")
+	}
+}
+
+func TestReadonlyReconcile(t *testing.T) {
+	type state struct {
+		Model    string `json:"model"`
+		Dispatch bool   `json:"dispatch_readonly,omitempty"`
+		Runtime  string `json:"enforce_readonly_runtime,omitempty"`
+		Sandbox  bool   `json:"enforce_readonly_os_sandbox,omitempty"`
+	}
+	for name, local := range map[string]state{
+		"builtin":  {Model: "m", Dispatch: true},
+		"external": {Model: "m", Dispatch: true, Runtime: "agy", Sandbox: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rapid.Check(t, func(t *rapid.T) {
+				sd := resident.NewStateDirty()
+				// Each connection starts with empty memory. An old hub never echoes the new fields.
+				reconnect := func(remote state, want int) {
+					t.Helper()
+					sd.NextConnEpoch()
+					var cur state
+					var sends []state
+					resident.ReconcileMerged(sd, map[string]state{"s": remote},
+						func(rows map[string]state) {
+							if cur == (state{}) {
+								cur = rows["s"]
+							}
+						},
+						func(string) (state, bool, bool) { return cur, cur != (state{}), false },
+						func(state) bool { return false },
+						func(_ string, v state, _, _ uint64) { sends = append(sends, v) })
+					if cur != local || len(sends) != want || (want > 0 && sends[0] != local) {
+						t.Fatalf("remote %+v: restored %+v, sent %+v, want %+v and %d sends", remote, cur, sends, local, want)
+					}
+				}
+				legacy := state{Model: "m"}
+				for range rapid.IntRange(2, 5).Draw(t, "versions") {
+					resident.RecordState(sd, "s", local)
+					reconnect(legacy, 1)
+					reconnect(legacy, 0)
+					reconnect(legacy, 0)
+					for range rapid.IntRange(1, 5).Draw(t, "reconnects") {
+						switch rapid.IntRange(0, 2).Draw(t, "snapshot") {
+						case 0:
+							reconnect(legacy, 0)
+						case 1:
+							reconnect(state{Model: "older"}, 1) // unrelated differences must still be sent
+						case 2:
+							reconnect(state{Model: "m", Runtime: "other"}, 1) // a conflicting binding is not an omission
+						}
+					}
+				}
+				reconnect(local, 0)
+				if len(sd.SnapshotDirty()) != 0 {
+					t.Fatal("the stored read-only state was not acknowledged")
+				}
+			})
+		})
 	}
 }
