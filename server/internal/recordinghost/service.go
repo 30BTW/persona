@@ -264,6 +264,26 @@ func (s *Service) BindRun(id string, spec *host.Spec) {
 	s.bindCaptureToken(id, spec)
 }
 
+// SandboxSockets returns the exact socket files for bridges that are started
+// and whose consumer set authorizes id. Other ids and absent bridges yield no
+// paths; socket access still requires a per-run token.
+func (s *Service) SandboxSockets(id string) []string {
+	if s == nil || !s.serves(id) {
+		return nil
+	}
+	var paths []string
+	if s.session != nil && s.session.consumers.allows(id) {
+		paths = append(paths, s.session.path)
+	}
+	if s.audio != nil && s.audio.consumers.allows(id) {
+		paths = append(paths, s.audio.path)
+	}
+	if s.transcription != nil && s.transcription.consumers.allows(id) {
+		paths = append(paths, s.transcription.path)
+	}
+	return paths
+}
+
 // RevokeRun drops grants and the credential for one id. When generation is
 // nonzero it only clears a credential bound to that generation: a late stop
 // of an old process must not erase a newer run's token. Generation 0 revokes

@@ -57,6 +57,9 @@ type Plan struct {
 	// none for every extension the owner granted nothing.
 	Grants      []GrantedPath
 	ProxySocket string
+	// AllowedSockets are absolute paths of host-owned Unix sockets this program may connect to. Each socket file is
+	// mounted or allowed by itself, never the directory containing it.
+	AllowedSockets []string
 	// ProxyURL (macOS) is the hub's proxy on loopback with the extension's credential; its port is the only one the
 	// profile lets the program reach (Darwin).
 	ProxyURL string
@@ -503,6 +506,9 @@ func linuxSetup(plan Plan, initMount ...string) []string {
 		"--bind", plan.Run, plan.Run,
 		"--ro-bind", plan.Self, SelfPath,
 	)
+	for _, sock := range plan.AllowedSockets {
+		args = append(args, "--ro-bind", sock, sock)
+	}
 	args = append(args, initMount...)
 	if plan.Tools != "" {
 		args = append(args, "--ro-bind-try", plan.Tools, plan.Tools)
@@ -566,6 +572,7 @@ func Darwin(plan Plan) (string, []string, []string) {
 	// its own (literal): reading it gives only where it points, and what is behind it is checked by its real path.
 	var links []string
 	paths := []string{plan.Pkg, plan.Data, plan.Run, tmp, plan.Command, plan.Tools, plan.MachineTools}
+	paths = append(paths, plan.AllowedSockets...)
 	for _, g := range plan.Grants {
 		paths = append(paths, g.path)
 	}
@@ -604,6 +611,12 @@ func Darwin(plan Plan) (string, []string, []string) {
 		toolsRule(plan.Tools, real),
 		toolsRule(plan.MachineTools, real),
 		linkRule,
+	}
+	for _, sock := range plan.AllowedSockets {
+		realSocket := real(sock)
+		rules = append(rules,
+			`(allow network-outbound (remote unix-socket (literal `+q(realSocket)+`)))`,
+			`(allow file-read* (literal `+q(realSocket)+`))`)
 	}
 	// The owner's grants come last and only allow reading (and running a granted helper): the network and write
 	// denials above stay whole.

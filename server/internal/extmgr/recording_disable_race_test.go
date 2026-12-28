@@ -53,6 +53,9 @@ func (r *raceRuntime) Close()                       { r.inner.Close() }
 func (r *raceRuntime) BindRun(id string, spec *host.Spec) {
 	r.inner.BindRun(id, spec)
 }
+func (r *raceRuntime) SandboxSockets(id string) []string {
+	return r.inner.SandboxSockets(id)
+}
 func (r *raceRuntime) RunCredential(id string, generation uint64) (string, string, bool) {
 	return r.inner.RunCredential(id, generation)
 }

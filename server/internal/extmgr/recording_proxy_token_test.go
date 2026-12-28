@@ -14,10 +14,11 @@ type proxySeamsFake struct {
 	token string
 }
 
-func (proxySeamsFake) Start() func() (func(), bool) { return nil }
-func (proxySeamsFake) Close()                       {}
-func (proxySeamsFake) BindRun(string, *host.Spec)   {}
-func (proxySeamsFake) RevokeRun(string, uint64)     {}
+func (proxySeamsFake) Start() func() (func(), bool)   { return nil }
+func (proxySeamsFake) Close()                         {}
+func (proxySeamsFake) BindRun(string, *host.Spec)     {}
+func (proxySeamsFake) SandboxSockets(string) []string { return nil }
+func (proxySeamsFake) RevokeRun(string, uint64)       {}
 func (p proxySeamsFake) RunCredential(string, uint64) (string, string, bool) {
 	return "run", p.token, p.token != ""
 }

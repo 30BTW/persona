@@ -1125,6 +1125,9 @@ func (r *revokeRecorder) Close()                       { r.inner.Close() }
 func (r *revokeRecorder) BindRun(id string, spec *host.Spec) {
 	r.inner.BindRun(id, spec)
 }
+func (r *revokeRecorder) SandboxSockets(id string) []string {
+	return r.inner.SandboxSockets(id)
+}
 func (r *revokeRecorder) RunCredential(id string, generation uint64) (string, string, bool) {
 	return r.inner.RunCredential(id, generation)
 }

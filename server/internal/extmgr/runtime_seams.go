@@ -18,6 +18,8 @@ type RuntimeSeams interface {
 	Start() (audioAdmission func() (func(), bool))
 	Close()
 	BindRun(id string, spec *host.Spec)
+	// SandboxSockets returns the exact started bridge socket files the id may connect to.
+	SandboxSockets(id string) []string
 	RevokeRun(id string, generation uint64)
 	RunCredential(id string, generation uint64) (runID, token string, ok bool)
 	RunBinding(id string) (storageKey, generation string)
@@ -30,4 +32,11 @@ func (h *Manager) TranscriptionChoiceChanged() {
 	if h != nil && h.opts.Runtime != nil {
 		h.opts.Runtime.ChoiceChanged()
 	}
+}
+
+func (h *Manager) sandboxSockets(id string) []string {
+	if h == nil || h.opts.Runtime == nil {
+		return nil
+	}
+	return h.opts.Runtime.SandboxSockets(id)
 }

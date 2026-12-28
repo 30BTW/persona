@@ -32,6 +32,7 @@ type handoffRuntimeFake struct{}
 func (handoffRuntimeFake) Start() func() (func(), bool)                        { return nil }
 func (handoffRuntimeFake) Close()                                              {}
 func (handoffRuntimeFake) BindRun(string, *host.Spec)                          {}
+func (handoffRuntimeFake) SandboxSockets(string) []string                      { return nil }
 func (handoffRuntimeFake) RevokeRun(string, uint64)                            {}
 func (handoffRuntimeFake) RunCredential(string, uint64) (string, string, bool) { return "", "", false }
 func (handoffRuntimeFake) RunBinding(id string) (string, string) {

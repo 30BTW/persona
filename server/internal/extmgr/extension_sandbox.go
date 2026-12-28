@@ -459,7 +459,7 @@ func (ps *extensions) confine(ctx context.Context, p *extension.Extension, hp *h
 			}
 		}
 		plan := sandbox.Plan{ID: id, Command: command, Args: args, Pkg: pkg, Data: data, Run: run, Tools: tools, MachineTools: machineTools,
-			MemoryMB: limits.MemoryMB, CPUPercent: limits.CPUPercent, OOMScoreAdj: s.OOMScoreAdj, Scope: sup.Scope, Env: os.Environ()}
+			MemoryMB: limits.MemoryMB, CPUPercent: limits.CPUPercent, OOMScoreAdj: s.OOMScoreAdj, Scope: sup.Scope, Env: os.Environ(), AllowedSockets: ps.h.sandboxSockets(id)}
 		if runtime.GOOS == "darwin" {
 			plan.ProxyURL = proxyURL
 			// Checked again at every start, so a path changed since (a link moved, a folder made writable) is caught.

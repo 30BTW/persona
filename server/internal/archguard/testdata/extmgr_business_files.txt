@@ -1,5 +1,4 @@
 # Legacy production files in extmgr that serve one extension, by name (extmgrBusinessFile). Remove retired files.
-capture_bridge.go
 github_auth.go
 github_checks_extension.go
 imessage.go
