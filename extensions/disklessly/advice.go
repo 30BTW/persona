@@ -102,6 +102,17 @@ type adviceGoal struct {
 	Fullest bool    `json:"fullest,omitempty"`
 }
 
+// maxAdviceGoalGiB matches the disklessly_advise goal.free_gib schema maximum.
+const maxAdviceGoalGiB = 100000
+
+// validateAdviceGoal keeps goal.free_gib inside the declared schema bounds before it is scaled to bytes.
+func validateAdviceGoal(g adviceGoal) error {
+	if math.IsNaN(g.FreeGiB) || math.IsInf(g.FreeGiB, 0) || g.FreeGiB < 0 || g.FreeGiB > maxAdviceGoalGiB {
+		return fmt.Errorf("goal.free_gib 要在 0 到 %d 之间", maxAdviceGoalGiB)
+	}
+	return nil
+}
+
 type adviceOptions struct {
 	Machine string
 	Goal    adviceGoal
@@ -195,6 +206,9 @@ func adviceCallp(tool string, args map[string]any) *adviceCall {
 // buildAdvice ranks what could free space on the computers st knows, from what is already
 // cached. It changes nothing in st apart from loading cold indexes.
 func buildAdvice(st *State, now time.Time, opt adviceOptions) (*advice, error) {
+	if err := validateAdviceGoal(opt.Goal); err != nil {
+		return nil, err
+	}
 	var targets []*Machine
 	if strings.TrimSpace(opt.Machine) != "" {
 		m := st.machine(opt.Machine)

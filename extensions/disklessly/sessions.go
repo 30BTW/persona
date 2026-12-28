@@ -125,6 +125,26 @@ type CloudEntry struct {
 	Title      string `json:"title"`
 }
 
+// Bounds of the exclude_sessions payload: one entry is a transcript path or session id.
+const (
+	maxSessionExcludes     = 2000
+	maxSessionExcludeBytes = 4096
+)
+
+// checkSessionExcludes keeps the exclusion list within the payload bounds before it is written
+// into the archive script.
+func checkSessionExcludes(in []string) error {
+	if len(in) > maxSessionExcludes {
+		return fmt.Errorf("exclude_sessions 最多 %d 个", maxSessionExcludes)
+	}
+	for _, e := range in {
+		if len(e) > maxSessionExcludeBytes {
+			return fmt.Errorf("exclude_sessions 每项最多 %d 字节", maxSessionExcludeBytes)
+		}
+	}
+	return nil
+}
+
 // cleanSessionExcludes normalizes exclusion entries for --exclude-from: one per line, so
 // entries that are empty, comments or contain a line break are dropped.
 func cleanSessionExcludes(in []string) []string {
@@ -223,7 +243,9 @@ func (o sessionRunOutcome) err() error {
 	case o.exitCode != 0 && o.noBackend():
 		// The same reason and fix as a computer whose refresh found no backend.
 		p := noBackendProblem(nil)
-		return &detailError{msg: p.text(), raw: strings.TrimSpace(msg), command: p.Command}
+		de := rawError(p.text(), msg).(*detailError)
+		de.command = p.Command
+		return de
 	case o.exitCode != 0:
 		return rawError(fmt.Sprintf("配套小工具搬对话时出错了（退出码 %d）；没确认放进网盘的对话都还留在电脑上，没有删", o.exitCode), msg)
 	case o.report == nil || !o.report.OK:

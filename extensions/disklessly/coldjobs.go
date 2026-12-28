@@ -103,26 +103,57 @@ func scratchOf(st *State, m *Machine) *scratch {
 	return sc
 }
 
+// errScratchStale aborts an update that would merge a job's result onto a different generation.
+var errScratchStale = errors.New("job result belongs to an earlier generation")
+
+// errStoreChanged aborts a job update when the extension switched data directories meanwhile.
+var errStoreChanged = errors.New("data directory changed while the job ran")
+
 // apply merges what the job changed into the current state: the machine's probe fields, its
-// scan, its cold index and new history records. A machine removed meanwhile is left out.
-func (sc *scratch) apply(st *State) {
+// scan, its cold index and new history records. It returns false without changing st when the
+// machine was removed meanwhile, its connection settings or updated stamp changed since the job
+// started (an edit, a delete and re-add, or another committed scan), or its cold index changed
+// concurrently while the job also changed it, so a stale result is never written onto a different
+// computer, configuration or concurrent edit.
+func (sc *scratch) apply(st *State) bool {
 	m := st.machine(sc.orig.ID)
-	if m == nil || m.ID != sc.orig.ID {
-		return
+	if m == nil || m.ID != sc.orig.ID || machineFenceKey(m) != machineFenceKey(&sc.orig) {
+		return false
 	}
 	n := sc.m
-	if n.Reachable != sc.orig.Reachable || n.Platform != sc.orig.Platform || n.BinaryVersion != sc.orig.BinaryVersion ||
-		n.ScanMode != sc.orig.ScanMode || n.LastError != sc.orig.LastError || !n.UpdatedAt.Equal(sc.orig.UpdatedAt) {
-		m.Reachable, m.Platform, m.BinaryVersion, m.ScanMode, m.LastError, m.UpdatedAt =
-			n.Reachable, n.Platform, n.BinaryVersion, n.ScanMode, n.LastError, n.UpdatedAt
+	// Merge each changed probe field only while the stored value still matches the job's baseline,
+	// so a concurrent check or edit is never clobbered by a stale snapshot.
+	if n.Reachable != sc.orig.Reachable && m.Reachable == sc.orig.Reachable {
+		m.Reachable = n.Reachable
+	}
+	if n.Platform != sc.orig.Platform && m.Platform == sc.orig.Platform {
+		m.Platform = n.Platform
+	}
+	if n.BinaryVersion != sc.orig.BinaryVersion && m.BinaryVersion == sc.orig.BinaryVersion {
+		m.BinaryVersion = n.BinaryVersion
+	}
+	if n.ScanMode != sc.orig.ScanMode && m.ScanMode == sc.orig.ScanMode {
+		m.ScanMode = n.ScanMode
+	}
+	if n.LastError != sc.orig.LastError && m.LastError == sc.orig.LastError {
+		m.LastError = n.LastError
+	}
+	if !n.UpdatedAt.Equal(sc.orig.UpdatedAt) && m.UpdatedAt.Equal(sc.orig.UpdatedAt) {
+		m.UpdatedAt = n.UpdatedAt
 	}
 	if s := sc.st.Scans[m.ID]; s != nil && s != sc.scan {
 		if st.Scans == nil {
 			st.Scans = map[string]*Scan{}
 		}
-		st.Scans[m.ID] = s
+		cur := st.Scans[m.ID]
+		if cur == nil || sc.scan == nil || reflect.DeepEqual(cur, sc.scan) {
+			st.Scans[m.ID] = s
+		}
 	}
 	if c := sc.st.Cold[m.ID]; !reflect.DeepEqual(c, sc.coldBefore) {
+		if !reflect.DeepEqual(st.cold(m.ID), sc.coldBefore) {
+			return false
+		}
 		if c == nil {
 			st.dropCold(m.ID)
 		} else {
@@ -135,6 +166,7 @@ func (sc *scratch) apply(st *State) {
 			st.History = st.History[:maxHistoryItems]
 		}
 	}
+	return true
 }
 
 // jobWork runs a job on its scratch state and returns the outcome to show.
@@ -161,7 +193,8 @@ func (a *app) startJob(id, kind, label string, work jobWork) (started bool, cur 
 	a.jobs.mu.Unlock()
 
 	var sc *scratch
-	err = a.db().read(func(st *State) {
+	db := a.db()
+	err = db.read(func(st *State) {
 		if m := st.machine(id); m != nil && m.ID == id {
 			sc = scratchOf(st, m)
 		}
@@ -188,17 +221,37 @@ func (a *app) startJob(id, kind, label string, work jobWork) (started bool, cur 
 		sem <- struct{}{}
 		defer func() { <-sem }()
 		note, werr := work(context.Background(), sc, a.now().UTC())
-		uerr := a.db().update(func(st *State, _ time.Time) error {
-			sc.apply(st)
-			return nil
-		})
+		stale := false
+		storeChanged := a.db() != db
+		var uerr error
+		if !storeChanged {
+			uerr = db.update(func(st *State, _ time.Time) error {
+				if a.db() != db {
+					return errStoreChanged
+				}
+				if !sc.apply(st) {
+					return errScratchStale
+				}
+				return nil
+			})
+			switch {
+			case errors.Is(uerr, errStoreChanged):
+				uerr, storeChanged = nil, true
+			case errors.Is(uerr, errScratchStale):
+				uerr, stale = nil, true
+			}
+		}
 		a.jobs.mu.Lock()
 		job.Finished = a.now()
 		job.Note = note
 		switch {
+		case storeChanged:
+			job.Err = "扩展的数据目录变了，这次结果没有保存，请重新检查"
 		case werr != nil:
 			job.Err, job.Raw = humanizeErrFor(sc.m, werr)
 			job.Command = errCommand(werr)
+		case stale:
+			job.Err = "这台电脑的设置或状态在任务运行期间变了，这次结果没有保存，请重新检查"
 		case uerr != nil:
 			job.Err = "结果没能保存：" + uerr.Error()
 		}
@@ -334,8 +387,8 @@ func (a *app) coldAction(_ context.Context, action, machine, id string) (string,
 
 	case "cold-restore":
 		id = strings.TrimSpace(id)
-		if id == "" || strings.HasPrefix(id, "-") || strings.ContainsAny(id, "\r\n\x00") {
-			return "", fmt.Errorf("对话编号 %q 不对", id)
+		if id == "" || len(id) > maxSessionEntryIDBytes || strings.HasPrefix(id, "-") || strings.ContainsAny(id, "\r\n\x00") {
+			return "", fmt.Errorf("对话编号 %q 不对", clipRunes(id, 60))
 		}
 		if entry != nil && !entry.Local {
 			// Refused at once, as RestoreCold would: another device's row belongs to that device.

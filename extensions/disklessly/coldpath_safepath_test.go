@@ -78,11 +78,10 @@ func TestColdPathConfined(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(root, url.PathEscape("linked")+".json")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.coldPath("linked"); !errors.Is(err, pluginkit.ErrPathEscape) {
-		t.Fatalf("symlink escape error = %v, want ErrPathEscape", err)
+	if createSymlink(t, target, link) {
+		if _, err := s.coldPath("linked"); !errors.Is(err, pluginkit.ErrPathEscape) {
+			t.Fatalf("symlink escape error = %v, want ErrPathEscape", err)
+		}
 	}
 }
 

@@ -2,6 +2,8 @@ package main
 
 import (
 	"cmp"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Categories of reclaimable items and coding-agent sessions.
@@ -139,6 +142,9 @@ type Machine struct {
 	ScanMode      string    `json:"scan_mode,omitempty"` // "disklessly-cli" or "builtin-sh"
 	LastError     string    `json:"last_error,omitempty"`
 	UpdatedAt     time.Time `json:"updated_at,omitzero"`
+	// Revision identifies this machine instance; deleting and re-adding a machine gives it a new
+	// revision so background work started for the earlier instance is fenced.
+	Revision string `json:"revision,omitempty"`
 }
 
 // MountInfo describes the root/data filesystem usage on a machine.
@@ -453,6 +459,7 @@ func (st *State) ensureDefaults(now time.Time) {
 			Enabled:   true,
 			Reachable: true,
 			UpdatedAt: now,
+			Revision:  newMachineRevision(),
 		}
 		st.Machines = append([]*Machine{local}, st.Machines...)
 	}
@@ -536,8 +543,44 @@ type MachineInput struct {
 	Enabled      *bool
 }
 
+// Bounds of the fields a user can enter for a machine: names are shown in page rows and state
+// JSON, and the identity file is passed to ssh. The name bound leaves room for a discovered
+// "alias (hostname)" pair built from two 128-byte hosts.
+const (
+	maxMachineNameRunes         = 300
+	maxMachineUserBytes         = 128
+	maxMachineIdentityFileBytes = 4096
+)
+
+// validateMachineInput rejects machine fields above their bounds before they reach state, the
+// page or the ssh command line.
+func validateMachineInput(in MachineInput) error {
+	if in.Port < 0 || in.Port > 65535 {
+		return errors.New("SSH 端口要在 1 到 65535 之间")
+	}
+	name := strings.TrimSpace(in.Name)
+	if utf8.RuneCountInString(name) > maxMachineNameRunes {
+		return fmt.Errorf("电脑名字最多 %d 个字", maxMachineNameRunes)
+	}
+	if strings.ContainsAny(name, "\x00\r\n") {
+		return errors.New("电脑名字不能包含换行或控制字符")
+	}
+	user := strings.TrimSpace(in.User)
+	if len(user) > maxMachineUserBytes || strings.ContainsAny(user, "\x00\r\n") {
+		return fmt.Errorf("登录用户名最多 %d 个字符，且不能包含换行或控制字符", maxMachineUserBytes)
+	}
+	idf := strings.TrimSpace(in.IdentityFile)
+	if len(idf) > maxMachineIdentityFileBytes || strings.ContainsAny(idf, "\x00\r\n") {
+		return fmt.Errorf("密钥文件路径最多 %d 个字符，且不能包含换行或控制字符", maxMachineIdentityFileBytes)
+	}
+	return nil
+}
+
 func (st *State) upsertMachine(in MachineInput, now time.Time) (*Machine, error) {
 	st.ensureDefaults(now)
+	if err := validateMachineInput(in); err != nil {
+		return nil, err
+	}
 	host := strings.TrimSpace(in.Host)
 	id := strings.TrimSpace(in.ID)
 	if id == "local" || isLocalConnection(host, in.Port) {
@@ -639,6 +682,7 @@ func (st *State) upsertMachine(in MachineInput, now time.Time) (*Machine, error)
 		Enabled:      enabled,
 		Reachable:    true,
 		UpdatedAt:    now,
+		Revision:     newMachineRevision(),
 	}
 	st.Machines = append(st.Machines, m)
 	return m, nil
@@ -738,6 +782,38 @@ func connectionKey(host string, port int, user string) string {
 		user = os.Getenv("USER")
 	}
 	return net.JoinHostPort(strings.ToLower(strings.Trim(host, "[]")), strconv.Itoa(port)) + "/" + user
+}
+
+// machineConnectionKey names the connection settings a background job or cached inventory was
+// taken against.
+func machineConnectionKey(m *Machine) string {
+	if m == nil {
+		return ""
+	}
+	return strings.Join([]string{m.Host, m.Hostname, m.User, strconv.Itoa(m.Port), m.IdentityFile, strconv.FormatBool(m.IsLocal)}, "\x00")
+}
+
+// machineFenceKey names both the connection settings and the instance revision a background job
+// or cached inventory was taken against. Work started for different settings or a deleted and
+// re-added machine belongs to another generation and is never merged onto the new ones. The hub's
+// own computer cannot be deleted or re-added, so it is identified by its connection settings only.
+func machineFenceKey(m *Machine) string {
+	if m == nil {
+		return ""
+	}
+	if m.IsLocal {
+		return machineConnectionKey(m)
+	}
+	return machineConnectionKey(m) + "\x00" + m.Revision
+}
+
+// newMachineRevision returns a random instance token for a newly created machine.
+func newMachineRevision() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}
+	return hex.EncodeToString(b[:])
 }
 
 func isGitUser(user string) bool {
@@ -1082,7 +1158,7 @@ func (st *State) DiscoverMachines(homeDir string, now time.Time) int {
 		return 0
 	}
 	var entries []SSHHostEntry
-	if raw, err := os.ReadFile(filepath.Join(homeDir, ".ssh", "config")); err == nil {
+	if raw, err := readDiscoveryFileBounded(filepath.Join(homeDir, ".ssh", "config"), maxDiscoveryFileBytes); err == nil {
 		entries = ParseSSHConfig(string(raw))
 	}
 	resolve := func(host, hostname, user string, port int) (string, string, int) {
@@ -1159,6 +1235,12 @@ func (st *State) DiscoverMachines(homeDir string, now time.Time) int {
 	})
 	added := 0
 	mergeOne := func(in MachineInput) {
+		// Discovered names such as "alias (hostname)" can exceed the input bound; clip them instead of
+		// dropping an otherwise valid host.
+		in.Name = clipRunes(oneLine(in.Name), maxMachineNameRunes)
+		if in.Name == "" {
+			in.Name = in.Host
+		}
 		in.Hostname, in.User, in.Port = resolve(in.Host, in.Hostname, in.User, in.Port)
 		key := connectionKey(in.Hostname, in.Port, in.User)
 		if in.Host == "" || isLocalConnection(in.Host, in.Port) || isLocalConnection(in.Hostname, in.Port) || !IsConcreteHost(in.Host) || isGitSSHHost(in.Host, in.Hostname, in.User) || st.DeletedMachines[key] || st.DeletedMachines["host:"+strings.ToLower(in.Host)] {
@@ -1207,7 +1289,7 @@ func (st *State) DiscoverMachines(homeDir string, now time.Time) int {
 		filepath.Join(".persona", "config.json"),
 		filepath.Join(".config", "persona", "config.json"),
 	} {
-		if raw, err := os.ReadFile(filepath.Join(homeDir, rel)); err == nil {
+		if raw, err := readDiscoveryFileBounded(filepath.Join(homeDir, rel), maxDiscoveryFileBytes); err == nil {
 			for _, m := range ParsePersonaConfig(raw) {
 				mergeOne(m)
 			}
@@ -1219,7 +1301,7 @@ func (st *State) DiscoverMachines(homeDir string, now time.Time) int {
 		filepath.Join(".local", "share", "disklessly", "machines", "config.json"),
 		filepath.Join("Library", "Application Support", "Disklessly", "machines", "config.json"),
 	} {
-		if raw, err := os.ReadFile(filepath.Join(homeDir, rel)); err == nil {
+		if raw, err := readDiscoveryFileBounded(filepath.Join(homeDir, rel), maxDiscoveryFileBytes); err == nil {
 			var dcfg struct {
 				Hosts []struct {
 					Host        string `json:"host"`

@@ -579,6 +579,8 @@ func coldProblem(st *State, m *Machine, cat *ColdCatalog, state string) coldAdvi
 		r.button = a.retry + " " + machineLabel(m)
 	}
 	a.problem = a.renamed(r)
+	a.Reason, a.Next, a.Lead = redactHomePath(a.Reason), redactHomePath(a.Next), redactHomePath(a.Lead)
+	a.Command, a.Raw = redactHomePath(a.Command), redactHomePath(a.Raw)
 	return a
 }
 
@@ -744,8 +746,9 @@ func noBackendProblem(m *Machine) problem {
 	return p
 }
 
-// detailsKey names what the 详情 toggle of a part of the page opens.
-func detailsKey(kind, id string) string { return kind + "-" + id }
+// detailsKey names what the 详情 toggle of a part of the page opens, bounded so long machine IDs
+// still match the state the toggle stores.
+func detailsKey(kind, id string) string { return boundedKey(kind+"-", id) }
 
 // detailsItems is the 详情 toggle for raw (nothing without it) and, when open, the raw text.
 func (d draw) detailsItems(key, raw string) []wire.Component {
@@ -927,7 +930,7 @@ func (d draw) machineStateItems(m *Machine, cat *ColdCatalog, state string) []wi
 			confirm += "在 Mac 上还会去掉 Homebrew 给这个没签名的程序加的隔离标记，不然远程登录时它运行不了。"
 		}
 		if cat != nil && cat.CLI.Path != "" && !brewManaged(cat.CLI) {
-			confirm += "原来的 " + cat.CLI.Path + " 不会删；如果系统先找到的还是它，装完会提醒你。"
+			confirm += "原来的 " + clip(cat.CLI.Path, 200) + " 不会删；如果系统先找到的还是它，装完会提醒你。"
 		}
 		items = append(items, wire.Component{Type: wire.ComponentButton, Title: brewButtonTitle(adv.upgrade),
 			Action: &wire.Action{ID: "cold-brew", Values: map[string]string{"m": m.ID}, Confirm: confirm}})
@@ -1261,7 +1264,7 @@ func (d draw) coldRow(h ColdHit) wire.Component {
 	}
 	// Another device's row is not restored here: its original path belongs to that device.
 	if h.Location != LocLocal && h.Local {
-		confirm := fmt.Sprintf("把「%s」从网盘拿回来，放回原来的位置 %s？", clip(title, 60), cmp.Or(h.Path, "（原来的位置）"))
+		confirm := fmt.Sprintf("把「%s」从网盘拿回来，放回原来的位置 %s？", clip(title, 60), clip(cmp.Or(h.Path, "（原来的位置）"), 200))
 		if hint := resumeHint(h.ColdEntry); hint != "" {
 			confirm += "拿回来后可以运行 " + hint + " 接着聊。"
 		}
@@ -1279,7 +1282,7 @@ func toggle(open, key string) string {
 	if open == key {
 		return ""
 	}
-	return clipRunes(key, 100)
+	return clipRunes(key, maxDetailKeyRunes)
 }
 
 func lastPathElem(p string) string {
@@ -1334,6 +1337,7 @@ func (a *app) renderSessions(_ context.Context, r *ext.UIRequest) (*wire.View, e
 }
 
 func (a *app) sessionsView(r *ext.UIRequest, p sessPage, deep *deepResult) (*wire.View, error) {
+	p = sanitizeSessPage(p)
 	var v *wire.View
 	err := a.db().read(func(st *State) {
 		d := a.drawer(st, r)
@@ -1363,10 +1367,13 @@ func (d draw) sessionsFallbackSummary(m *Machine, query string) string {
 }
 
 func (d draw) sessionsPage(p sessPage, deep *deepResult) *wire.View {
+	p = sanitizeSessPage(p)
 	var m *Machine
 	if p.Machine != "" && p.Machine != allMachines {
 		if m = d.st.machine(p.Machine); m == nil || !m.Enabled {
 			m, p.Machine = nil, ""
+		} else {
+			p.Machine = m.ID
 		}
 	}
 	const maxFilterChoices = 100
@@ -1418,6 +1425,7 @@ func (a *app) actionSessions(ctx context.Context, r *ext.UIRequest) (*wire.Actio
 	if err := r.DecodeState(&p); err != nil {
 		return nil, &ext.Error{Code: "invalid", Message: pageStateLost}
 	}
+	p = sanitizeSessPage(p)
 	res := &wire.ActionResult{}
 	var deep *deepResult
 	switch {

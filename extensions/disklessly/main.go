@@ -110,6 +110,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 		if home != "" {
 			a.store.homeDir = home
 		}
+		a.resetGeneration()
 		rememberDataDir(dir)
 	}
 	if a.stop != nil {

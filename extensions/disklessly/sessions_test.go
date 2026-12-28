@@ -354,8 +354,8 @@ func TestSessionPathsThroughSymlink(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(real, filepath.Join(home, ".claude", "projects")); err != nil {
-		t.Fatal(err)
+	if !createSymlink(t, real, filepath.Join(home, ".claude", "projects")) {
+		t.Skip("symlinks are unavailable on this platform")
 	}
 	cold := filepath.Join(real, "p", "s.jsonl")
 	if err := os.WriteFile(cold, make([]byte, 8192), 0o600); err != nil {

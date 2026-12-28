@@ -342,6 +342,9 @@ func ExecuteClean(
 	if m == nil {
 		return nil, nil, errors.New("找不到这台电脑")
 	}
+	if err := checkSessionExcludes(sessionExcludes); err != nil {
+		return nil, nil, err
+	}
 	scan := st.Scans[m.ID]
 	if scan == nil {
 		var err error

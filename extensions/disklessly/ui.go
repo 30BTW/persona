@@ -19,6 +19,11 @@ const (
 	pageUI = "disklessly"
 	cardUI = "disklessly-card"
 
+	// maxPageMachineRunes and maxDetailKeyRunes keep hand-edited page state and action values
+	// inside the View state budget.
+	maxPageMachineRunes = 320
+	maxDetailKeyRunes   = 128
+
 	homeTitle = "硬盘空间"
 	// pageStateLost is what a page whose saved state cannot be read says.
 	pageStateLost = "这一页的状态过期了，请关掉它重新打开。"
@@ -197,23 +202,48 @@ func (a *app) drawer(st *State, r *ext.UIRequest) draw {
 	return draw{st: st, now: a.now(), loc: loc, uiVersion: uiVer, jobs: a.jobSnapshot()}
 }
 
+// sanitizePage keeps hand-edited page state and action values within the View state budget.
+func sanitizePage(p page) page {
+	p.Machine = clipRunes(strings.TrimSpace(p.Machine), maxPageMachineRunes)
+	p.Query = clipQuery(p.Query)
+	p.SessQuery = clipQuery(p.SessQuery)
+	p.Open = clipRunes(strings.TrimSpace(p.Open), maxDetailKeyRunes)
+	switch p.Mode {
+	case modeNewMachine, modeEditMach, modeAdvice:
+	default:
+		p.Mode = ""
+	}
+	return p
+}
+
+// sanitizeSessPage keeps the AI 对话 page state within the View state budget.
+func sanitizeSessPage(p sessPage) sessPage {
+	p.Machine = clipRunes(strings.TrimSpace(p.Machine), maxPageMachineRunes)
+	p.Query = clipQuery(p.Query)
+	p.Open = clipRunes(strings.TrimSpace(p.Open), maxDetailKeyRunes)
+	return p
+}
+
 func (d draw) view(p page) *wire.View {
+	p = sanitizePage(p)
 	switch p.Mode {
 	case modeNewMachine:
-		return d.machineForm(p, nil)
+		return d.machineForm(page{Mode: modeNewMachine}, nil)
 	case modeEditMach:
 		m := d.st.machine(p.Machine)
 		if m == nil {
 			return d.home(page{})
 		}
-		return d.machineForm(p, m)
+		return d.machineForm(page{Machine: m.ID, Mode: modeEditMach}, m)
 	case modeAdvice:
-		return d.adviceAllView(p)
+		return d.adviceAllView(page{Mode: modeAdvice})
 	}
 	return d.home(p)
 }
 
 func (d draw) home(p page) *wire.View {
+	p = sanitizePage(p)
+	p.Mode = ""
 	statuses := d.st.statuses()
 	if len(statuses) == 0 {
 		d.st.ensureDefaults(d.now)
@@ -1228,6 +1258,7 @@ func categoryNames(ids []string) string {
 // ---- Machine Form (Add / Edit SSH Machine) ----
 
 func (d draw) machineForm(p page, m *Machine) *wire.View {
+	p = sanitizePage(p)
 	title := "添加一台电脑"
 	hostVal, nameVal, userVal, portVal, idFileVal := "", "", "", "", ""
 	intro := "Disklessly 通过远程登录（SSH）连到别的电脑，只读取硬盘用了多少；要删东西之前都会先问你。运行 Persona 的电脑需要能用 ssh 不输密码直接登录它（一般已经写在 ~/.ssh/config 里）。"
@@ -1431,6 +1462,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	if err := r.DecodeState(&p); err != nil {
 		return nil, &ext.Error{Code: "invalid", Message: pageStateLost}
 	}
+	p = sanitizePage(p)
 	res := &wire.ActionResult{}
 	var deep *deepResult
 
@@ -1446,7 +1478,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		p.Tab = r.Values["tab"]
 		p.Mode = modeHome
 	case "search":
-		p.Query = strings.TrimSpace(r.Values["q"])
+		p.Query = clipQuery(strings.TrimSpace(r.Values["q"]))
 	case "details":
 		p.Open = toggle(p.Open, r.Values["k"])
 	case "scan", "scan-all", "clean-safe", "clean-category", "clean-item", "clean-selected":

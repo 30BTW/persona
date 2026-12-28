@@ -717,8 +717,8 @@ func TestReferenceProbeAgentCwd(t *testing.T) {
 	write(filepath.Join(proc, "102", "cmdline"), "codex\x00resume\x00--last\x00")
 	write(filepath.Join(proc, "103", "cmdline"), "codex\x00resume\x00--dangerously-bypass-approvals-and-sandbox\x00"+optUUID+"\x00")
 	for pid, cwd := range map[string]string{"101": "/work/demo-app", "102": "/work/other.app"} {
-		if err := os.Symlink(cwd, filepath.Join(proc, pid, "cwd")); err != nil {
-			t.Fatal(err)
+		if !createSymlink(t, cwd, filepath.Join(proc, pid, "cwd")) {
+			t.Skip("symlinks are unavailable on this platform")
 		}
 	}
 	claudeOld := filepath.Join(home, ".claude", "projects", "-work-demo-app", "old-session.jsonl")

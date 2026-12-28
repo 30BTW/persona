@@ -22,6 +22,12 @@ const (
 	findMaxLimit     = 50
 	findOnComputer   = "on_computer"
 	findOnDrive      = "on_drive"
+	// Input bounds: keywords maxItems matches the tool schema; each hint is bounded so a huge
+	// payload cannot bloat the answer or comparisons.
+	findMaxKeywords     = 12
+	findMaxKeywordRunes = 200
+	findMaxProjectRunes = 200
+	findMaxToolRunes    = 80
 )
 
 // findInput is what the assistant extracted from the user's description.
@@ -122,10 +128,22 @@ func parseFind(st *State, in findInput, loc *time.Location) (findQuery, error) {
 	if q.limit < 1 || q.limit > findMaxLimit {
 		return q, fmt.Errorf("limit 要在 1 到 %d 之间", findMaxLimit)
 	}
+	if len(in.Keywords) > findMaxKeywords {
+		return q, fmt.Errorf("keywords 最多 %d 个", findMaxKeywords)
+	}
 	for _, k := range in.Keywords {
+		if utf8.RuneCountInString(strings.TrimSpace(k)) > findMaxKeywordRunes {
+			return q, fmt.Errorf("每个 keyword 最多 %d 个字", findMaxKeywordRunes)
+		}
 		if k = strings.ToLower(strings.TrimSpace(k)); k != "" && !slices.Contains(q.words, k) {
 			q.words = append(q.words, k)
 		}
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(in.Project)) > findMaxProjectRunes {
+		return q, fmt.Errorf("project 最多 %d 个字", findMaxProjectRunes)
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(in.Tool)) > findMaxToolRunes {
+		return q, fmt.Errorf("tool 最多 %d 个字", findMaxToolRunes)
 	}
 	switch in.Match {
 	case "", "any":

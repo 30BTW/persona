@@ -95,6 +95,7 @@ func adviceAllLink(steps, look int) wire.Component {
 // adviceAllView is the read-only page of every step and every 建议先看 item, in order. Its rows
 // open the page that has each step's button, as the block's rows do.
 func (d draw) adviceAllView(p page) *wire.View {
+	p = sanitizePage(p)
 	v := &wire.View{Title: adviceAllTitle, State: ext.EncodeState(p)}
 	adv, err := buildAdvice(d.st, d.now, adviceOptions{})
 	intro := wire.Section{Items: []wire.Component{{Type: wire.ComponentText, Style: wire.TextStyleSecondary,

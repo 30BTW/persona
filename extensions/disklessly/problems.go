@@ -5,10 +5,67 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 )
+
+// redactHomePath replaces the hub account's home directory prefix in text shown to people or the
+// assistant with "~", so an error or raw detail never carries a sensitive host path. Only a whole
+// path prefix is replaced: a longer path such as /opt/home/user is left alone.
+func redactHomePath(s string) string {
+	if s == "" {
+		return s
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return s
+	}
+	home = strings.TrimRight(strings.TrimSpace(home), `/\`)
+	if home == "" || !filepath.IsAbs(home) || len(home) <= 1 {
+		return s
+	}
+	var b strings.Builder
+	for {
+		i := strings.Index(s, home)
+		if i < 0 {
+			b.WriteString(s)
+			break
+		}
+		end := i + len(home)
+		prevOK := i == 0 || !isPathByte(s[i-1])
+		if prevOK && pathEndsAfter(s, end) {
+			b.WriteString(s[:i])
+			b.WriteByte('~')
+			s = s[end:]
+			continue
+		}
+		b.WriteString(s[:end])
+		s = s[end:]
+	}
+	return b.String()
+}
+
+// isPathByte reports a byte that can continue a path or file name, so a home directory inside a
+// longer path (/opt/home/user) is not mistaken for the prefix.
+func isPathByte(c byte) bool {
+	return c == '/' || c == '\\' || c == '.' || c == '_' || c == '-' || c == '+' || c == '@' || c == '%' ||
+		c >= 0x80 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// pathEndsAfter reports that a path ending at end in s really ends there: end of text or a
+// separator/delimiter, not a byte that continues the same file name (/home/user+work, /home/user数据).
+func pathEndsAfter(s string, end int) bool {
+	if end == len(s) {
+		return true
+	}
+	switch s[end] {
+	case '/', '\\', ' ', '\t', '\r', '\n', '"', '\'', '`', ':', ',', ';', ')', ']', '}', '>', '|':
+		return true
+	}
+	return false
+}
 
 // What the pages, toasts and MCP tools say when something is wrong: which machine, one sentence
 // of cause, the next step (a button or a command to copy), and the raw text (an SSH line, a CLI
@@ -128,6 +185,7 @@ var (
 // sshProblem words a failed run on machine m; raw is the error text as runError writes it
 // ("SSH 连接 <host> 失败：<OpenSSH's last line>"), also as stored in older state files.
 func sshProblem(m *Machine, raw string) problem {
+	raw = redactHomePath(raw)
 	name := "「" + machineLabel(m) + "」"
 	if loc := localFailRE.FindStringIndex(raw); loc != nil || m.IsLocal {
 		line := raw
@@ -238,6 +296,8 @@ func sshProblem(m *Machine, raw string) problem {
 		p.Lead = "远程登录" + name + "没有成功。" + unreachableCauses + "先确认它开着、连着同一个网络，再点「重试」；具体原因在「详情」里。"
 		p.CmdIntro = hubCmdIntro
 	}
+	p.Reason, p.Next, p.Lead = redactHomePath(p.Reason), redactHomePath(p.Next), redactHomePath(p.Lead)
+	p.Command, p.Raw = redactHomePath(p.Command), redactHomePath(p.Raw)
 	return p
 }
 
@@ -254,13 +314,13 @@ func humanize(s string) (msg, raw string) {
 	if loc := sshFailRE.FindStringSubmatchIndex(s); loc != nil {
 		host := s[loc[2]:loc[3]]
 		p := sshProblem(&Machine{ID: host, Host: host, Name: host}, s[loc[0]:])
-		return s[:loc[0]] + p.text(), p.Raw
+		return redactHomePath(s[:loc[0]]) + p.text(), p.Raw
 	}
 	if loc := localFailRE.FindStringIndex(s); loc != nil {
 		p := sshProblem(&Machine{ID: "local", IsLocal: true}, s[loc[0]:])
-		return s[:loc[0]] + p.text(), p.Raw
+		return redactHomePath(s[:loc[0]]) + p.text(), p.Raw
 	}
-	return s, ""
+	return redactHomePath(s), ""
 }
 
 // detailError is an error whose message is for people; raw is what the CLI or the tool said, and
@@ -269,7 +329,9 @@ type detailError struct{ msg, raw, command string }
 
 func (e *detailError) Error() string { return e.msg }
 
-func rawError(msg, raw string) error { return &detailError{msg: msg, raw: strings.TrimSpace(raw)} }
+func rawError(msg, raw string) error {
+	return &detailError{msg: redactHomePath(msg), raw: redactHomePath(strings.TrimSpace(raw))}
+}
 
 // humanizeErr is humanize for an error, with a detailError's raw part.
 func humanizeErr(err error) (msg, raw string) {
@@ -302,7 +364,7 @@ func humanizeErrFor(m *Machine, err error) (msg, raw string) {
 	s := err.Error()
 	if loc := sshFailRE.FindStringIndex(s); loc != nil {
 		p := sshProblem(m, s[loc[0]:])
-		msg, raw = s[:loc[0]]+p.text(), p.Raw
+		msg, raw = redactHomePath(s[:loc[0]])+p.text(), p.Raw
 		var de *detailError
 		if errors.As(err, &de) && de.raw != "" {
 			raw = strings.TrimSpace(raw + "\n" + de.raw)

@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // `disklessly mcp` serves the Disklessly fleet disk watermark, scan, safe cleanup and cold-session tiering tools
@@ -17,6 +18,10 @@ import (
 // Read-only tools are listed in persona-extension.json's `allow`; write tools require user confirmation.
 
 const mcpProtocol = "2025-06-18"
+
+// maxSearchQueryRunes bounds a sessions_search query at the UI's string limit; longer queries would
+// also be split into an unbounded number of CLI arguments by a deep search.
+const maxSearchQueryRunes = 2000
 
 type mcpServer struct {
 	store    *store
@@ -351,7 +356,14 @@ func (m *mcpServer) call(ctx context.Context, name string, raw json.RawMessage) 
 		}
 		dec := json.NewDecoder(strings.NewReader(string(raw)))
 		dec.DisallowUnknownFields()
-		return dec.Decode(v)
+		if err := dec.Decode(v); err != nil {
+			return err
+		}
+		var extra json.RawMessage
+		if err := dec.Decode(&extra); err != io.EOF {
+			return errors.New("参数不是单个 JSON 值")
+		}
+		return nil
 	}
 
 	switch name {
@@ -519,6 +531,9 @@ func (m *mcpServer) call(ctx context.Context, name string, raw json.RawMessage) 
 		if strings.TrimSpace(in.Query) == "" {
 			return nil, errors.New("query 不能为空")
 		}
+		if utf8.RuneCountInString(in.Query) > maxSearchQueryRunes {
+			return nil, fmt.Errorf("query 太长（最多 %d 个字）", maxSearchQueryRunes)
+		}
 		limit := cmp.Or(in.Limit, 20)
 		if limit < 1 || limit > 200 {
 			limit = 20
@@ -587,19 +602,29 @@ func (m *mcpServer) call(ctx context.Context, name string, raw json.RawMessage) 
 
 	case "disklessly_advise":
 		var in struct {
-			Machine string      `json:"machine"`
-			Goal    *adviceGoal `json:"goal"`
-			Refresh bool        `json:"refresh"`
+			Machine string `json:"machine"`
+			Goal    *struct {
+				FreeGiB *float64 `json:"free_gib"`
+				Fullest bool     `json:"fullest"`
+			} `json:"goal"`
+			Refresh bool `json:"refresh"`
 		}
 		if err := args(&in); err != nil {
 			return nil, err
 		}
 		opt := adviceOptions{Machine: strings.TrimSpace(in.Machine)}
 		if in.Goal != nil {
-			if in.Goal.FreeGiB < 0 {
-				return nil, errors.New("goal.free_gib 要大于 0")
+			g := adviceGoal{Fullest: in.Goal.Fullest}
+			if in.Goal.FreeGiB != nil {
+				if err := validateAdviceGoal(adviceGoal{FreeGiB: *in.Goal.FreeGiB}); err != nil {
+					return nil, err
+				}
+				if *in.Goal.FreeGiB <= 0 {
+					return nil, fmt.Errorf("goal.free_gib 要大于 0 且不超过 %d", maxAdviceGoalGiB)
+				}
+				g.FreeGiB = *in.Goal.FreeGiB
 			}
-			opt.Goal = *in.Goal
+			opt.Goal = g
 		}
 		if !in.Refresh {
 			var aerr error
@@ -646,7 +671,8 @@ func (m *mcpServer) call(ctx context.Context, name string, raw json.RawMessage) 
 			return nil, err
 		}
 		var ferr error
-		err = m.store.read(func(st *State) { out, ferr = findSessions(st, in, m.store.now(), time.Local) })
+		// Date-only after/before windows are read at UTC midnight, independent of the hub host's local time zone.
+		err = m.store.read(func(st *State) { out, ferr = findSessions(st, in, m.store.now(), time.UTC) })
 		return out, cmp.Or(err, ferr)
 
 	case "disklessly_sessions_offload":
@@ -765,7 +791,9 @@ func (m *mcpServer) call(ctx context.Context, name string, raw json.RawMessage) 
 			return nil, fmt.Errorf("method 只能是 brew 或 copy，收到 %q", method)
 		}
 		err = m.store.update(func(st *State, now time.Time) error {
-			sc.apply(st)
+			if !sc.apply(st) {
+				return errors.New("这台电脑的设置在这次安装期间变了，结果没有保存，请重新检查")
+			}
 			if mach := st.machine(sc.orig.ID); mach != nil {
 				out = map[string]any{"machine": mach.ID, "method": method, "note": note, "status": coldStatusOf(st, mach, now)}
 			}
@@ -864,10 +892,10 @@ func coldStatusOf(st *State, mach *Machine, now time.Time) map[string]any {
 	if state != ColdReady && adv.Reason != "" {
 		// The same words as the AI 对话 page: what is wrong, what to do, a command to copy;
 		// detail is the raw text (an SSH line, the CLI's answer) for 详情.
-		res["message"] = adv.Reason
-		res["next"] = adv.Next
+		res["message"] = redactHomePath(adv.Reason)
+		res["next"] = redactHomePath(adv.Next)
 		if adv.Command != "" {
-			res["command"] = adv.Command
+			res["command"] = redactHomePath(adv.Command)
 		}
 		switch {
 		case adv.brew:
@@ -880,7 +908,7 @@ func coldStatusOf(st *State, mach *Machine, now time.Time) map[string]any {
 		res["cause"] = c
 	}
 	if d := cmp.Or(adv.Raw, cat.Detail); d != "" {
-		res["detail"] = d
+		res["detail"] = redactHomePath(d)
 	}
 	if cat.Brew != "" {
 		res["homebrew"] = cat.Brew
