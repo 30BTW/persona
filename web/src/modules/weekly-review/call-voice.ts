@@ -177,12 +177,15 @@ export function browserVoice(o: { machineId?: string; conversationId?: string; l
       const path = `${sessionPath(mid, sid)}/items`;
       const ac = new AbortController();
       let stopPollWait: (() => void) | null = null;
+      const clearPollWait = () => {
+        stopPollWait?.();
+      };
       const aborted = new Promise<typeof ABORTED>((resolve) => {
         ac.signal.addEventListener("abort", () => resolve(ABORTED), { once: true });
       });
       const cancelAsk = () => {
         ac.abort();
-        stopPollWait?.();
+        clearPollWait();
       };
       asking = cancelAsk;
       const wait = (ms: number) =>
@@ -239,7 +242,7 @@ export function browserVoice(o: { machineId?: string; conversationId?: string; l
         if (closed || cut !== cutCount) return null;
         return last || null;
       } finally {
-        stopPollWait?.();
+        clearPollWait();
         if (asking === cancelAsk) asking = null;
       }
     },
