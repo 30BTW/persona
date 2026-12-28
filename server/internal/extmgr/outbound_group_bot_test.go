@@ -218,7 +218,7 @@ func TestOutboundGroupBotIsolation(t *testing.T) {
 	}
 	p.Connector = ""
 	all, err := h.outboundPrepare(t.Context(), p)
-	if err != nil || len(all.Options) != 2 || all.Options[0].OptionKey != send.OptionKey || all.Options[1].Identity != connector.OutboundIdentityUser {
+	if err != nil || len(all.Options) != 2 || all.Options[1].OptionKey != send.OptionKey || all.Options[0].Identity != connector.OutboundIdentityUser {
 		t.Fatalf("approval options: %+v, %v", all, err)
 	}
 	cli := &testOutboundConnector{id: "larkcli", name: "CLI", caps: []connector.Capability{connector.CapOutboundSend}}

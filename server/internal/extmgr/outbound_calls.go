@@ -72,15 +72,6 @@ type preparedOutboundConnector struct {
 	options         []assistantwire.InboxOutboundOption
 }
 
-func outboundChannelFamily(channel string) string {
-	switch strings.TrimSpace(channel) {
-	case "larkcli", "lark":
-		return "lark"
-	default:
-		return strings.TrimSpace(channel)
-	}
-}
-
 // outboundPrepare fans out read-only PrepareOutbound calls concurrently across
 // every enabled connector declaring CapOutboundSend. A single connector failing
 // or timing out degrades only that connector's option to disabled and never
@@ -100,7 +91,7 @@ func (h *Manager) outboundPrepare(ctx context.Context, p assistantwire.InboxOutb
 			return assistantwire.InboxOutboundPrepareResult{}, errors.New("outbound prepare received invalid connector")
 		}
 	}
-	channel := sanitizeOutboundNoSpaceToken(outboundChannelFamily(p.Channel), maxOutboundChannelBytes)
+	channel := sanitizeOutboundNoSpaceToken(outboundvoice.ChannelFamily(p.Channel), maxOutboundChannelBytes)
 	target := sanitizeOutboundCanonicalTarget(p.Target)
 	if channel == "" || target == "" {
 		return assistantwire.InboxOutboundPrepareResult{}, errors.New("outbound prepare requires a valid channel and target")
@@ -122,8 +113,7 @@ func (h *Manager) outboundPrepare(ctx context.Context, p assistantwire.InboxOutb
 			return assistantwire.InboxOutboundPrepareResult{}, errors.New("outbound prepare received invalid source_account")
 		}
 	}
-	groupBot := p.IncludeGroupBot && (filterConn == "" || filterConn == "larkcli") &&
-		outboundvoice.GroupBotRequest(p.Channel, p.Target, p.SourceAccount, p.ReplyTo, p.ReplyInThread)
+	groupBot := h.offerGroupBot(p, filterConn)
 	var candidates []outboundCandidate
 	for _, c := range h.connectors.All() {
 		if c == nil || !h.connectors.Enabled(c.ID()) {
@@ -131,9 +121,6 @@ func (h *Manager) outboundPrepare(ctx context.Context, p assistantwire.InboxOutb
 		}
 		if filterConn != "" && c.ID() != filterConn {
 			continue
-		}
-		if c.ID() == "larkcli" {
-			groupBot = false // an enabled CLI owns its choices, including refusals and legacy replies
 		}
 		if s, ok := connector.OutboundSenderOf(c); ok {
 			candidates = append(candidates, outboundCandidate{conn: c, sender: s})
@@ -159,6 +146,7 @@ func (h *Manager) outboundPrepare(ctx context.Context, p assistantwire.InboxOutb
 		SourceAccount: sourceAccount,
 	}
 
+	// Each probe writes only its own result slot.
 	results := make([]preparedOutboundConnector, len(candidates))
 	var wg sync.WaitGroup
 	var all []assistantwire.InboxOutboundOption
@@ -230,7 +218,10 @@ func (h *Manager) outboundPrepare(ctx context.Context, p assistantwire.InboxOutb
 			previewsByConn[r.connectorID] = r.replyPreview
 		}
 	}
-	sortOutboundOptions(all)
+
+	// Replacing a connector changes registration order. Keep source order
+	// stable across updates and preserve each source's own option order.
+	sort.SliceStable(all, func(i, j int) bool { return all[i].Connector < all[j].Connector })
 	replyPreview := ""
 	if replyTo != "" && len(previewsByConn) > 0 {
 		for _, opt := range all {
@@ -364,7 +355,7 @@ func (h *Manager) outboundSend(ctx context.Context, p assistantwire.InboxOutboun
 	connID := strings.TrimSpace(p.Connector)
 	optKey := sanitizeOutboundOptionKey(p.OptionKey)
 	reqKey := sanitizeOutboundNoSpaceToken(p.RequestKey, maxOutboundRequestKeyBytes)
-	channel := sanitizeOutboundNoSpaceToken(outboundChannelFamily(p.Channel), maxOutboundChannelBytes)
+	channel := sanitizeOutboundNoSpaceToken(outboundvoice.ChannelFamily(p.Channel), maxOutboundChannelBytes)
 	target := sanitizeOutboundCanonicalTarget(p.Target)
 	if connID == "" || optKey == "" || reqKey == "" || channel == "" || target == "" || strings.TrimSpace(p.Text) == "" {
 		return assistantwire.InboxOutboundSendResult{
@@ -398,7 +389,7 @@ func (h *Manager) outboundSend(ctx context.Context, p assistantwire.InboxOutboun
 			}, nil
 		}
 	}
-	if connID == "larkcli" && strings.HasPrefix(optKey, outboundvoice.GroupBotPrefix) {
+	if strings.HasPrefix(optKey, outboundvoice.GroupBotPrefix) {
 		return h.sendGroupBot(ctx, p), nil
 	}
 	if h.connectors == nil || !h.connectors.Enabled(connID) {
@@ -531,7 +522,7 @@ func derivePrepareAliasAccountScope(sourceAccount string, optsA, optsB []assista
 
 func hasMatchingAccountOption(opts []assistantwire.InboxOutboundOption, accountScope string) bool {
 	for _, opt := range opts {
-		if messagingOptionMatchesAccount(opt.OptionKey, accountScope) {
+		if outboundvoice.OptionMatchesSourceAccount(opt.OptionKey, accountScope) {
 			return true
 		}
 	}
@@ -544,7 +535,7 @@ func filterConnectorOptionsForAccount(opts []assistantwire.InboxOutboundOption, 
 	}
 	var out []assistantwire.InboxOutboundOption
 	for _, opt := range opts {
-		if messagingOptionMatchesAccount(opt.OptionKey, accountScope) {
+		if outboundvoice.OptionMatchesSourceAccount(opt.OptionKey, accountScope) {
 			out = append(out, opt)
 		}
 	}
@@ -797,12 +788,8 @@ func degradedOutboundOption(c connector.Connector, err error, dispatchTarget str
 	if label == "" {
 		label = connID
 	}
-	optKey := "unavailable"
-	identity := connectorwire.OutboundIdentityUser
-	if connID == "larkcli" {
-		optKey = "bot"
-		identity = connectorwire.OutboundIdentityBot
-	}
+	// A failed probe identifies the source, never a selectable sender.
+	const optKey = "unavailable"
 	reason := "sender is unavailable right now"
 	if errors.Is(err, context.DeadlineExceeded) {
 		reason = "timed out checking sender availability"
@@ -814,7 +801,6 @@ func degradedOutboundOption(c connector.Connector, err error, dispatchTarget str
 		Connector:         connID,
 		OptionKey:         optKey,
 		Label:             label,
-		Identity:          identity,
 		ChatScope:         connectorwire.OutboundChatScopeUnknown,
 		DispatchTarget:    sanitizeOutboundCanonicalTarget(dispatchTarget),
 		Disabled:          true,
@@ -834,7 +820,7 @@ func sanitizePreparedOptions(c connector.Connector, raw []connectorwire.Outbound
 	out := make([]assistantwire.InboxOutboundOption, 0, limit)
 	for _, opt := range raw[:limit] {
 		optKey := sanitizeOutboundOptionKey(opt.OptionKey)
-		if optKey == "" || !opt.Identity.Valid() {
+		if optKey == "" || strings.HasPrefix(optKey, outboundvoice.GroupBotPrefix) || !opt.Identity.Valid() {
 			continue
 		}
 		if _, dup := seen[optKey]; dup {
@@ -866,31 +852,6 @@ func sanitizePreparedOptions(c connector.Connector, raw []connectorwire.Outbound
 		})
 	}
 	return out
-}
-
-func sortOutboundOptions(opts []assistantwire.InboxOutboundOption) {
-	rank := func(o assistantwire.InboxOutboundOption) int {
-		if o.Connector == "larkcli" {
-			if o.OptionKey == "bot" {
-				return 0
-			}
-			return 1
-		}
-		return 2
-	}
-	sort.SliceStable(opts, func(i, j int) bool {
-		ri, rj := rank(opts[i]), rank(opts[j])
-		if ri != rj {
-			return ri < rj
-		}
-		if opts[i].Connector != opts[j].Connector {
-			return opts[i].Connector < opts[j].Connector
-		}
-		if opts[i].Connector == "larkcli" && opts[i].OptionKey != opts[j].OptionKey {
-			return opts[i].OptionKey < opts[j].OptionKey
-		}
-		return false
-	})
 }
 
 // stripUnsafeOutboundDisplay removes ANSI/CSI/OSC escape sequences, C0/C1

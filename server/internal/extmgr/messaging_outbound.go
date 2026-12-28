@@ -43,11 +43,6 @@ var (
 	messagingRawAtTagRe = lazyre.New(`(?i)<\s*/?\s*at(?:\s|/|>|$)`)
 )
 
-type messagingSendersResponse struct {
-	Options       []proto.SenderOption `json:"options"`
-	DefaultSender proto.SenderKey      `json:"default_sender,omitempty"`
-}
-
 type messagingOutboundRequest struct {
 	SelectedSender proto.SenderKey                 `json:"selected_sender"`
 	Text           string                          `json:"text"`
@@ -105,110 +100,6 @@ func (h *Manager) messagingOwnerOutboundIdentity(ctx context.Context) string {
 		return ""
 	}
 	return identity
-}
-
-func messagingOptionMatchesAccount(optionKey, account string) bool {
-	if account == "" {
-		return false
-	}
-	return optionKey == account || optionKey == "acct:"+account || strings.HasPrefix(optionKey, "acct:"+account+":")
-}
-
-// enforceMessagingCrossChannelThreadGuard marks cross-connector options
-// disabled when replying inside a thread whose reply_to belongs to source, so
-// GET /senders surfaces the disabled reason and POST /outbound rejects with
-// 400 before claiming or recording a SentAsUser row.
-func enforceMessagingCrossChannelThreadGuard(opts []assistantwire.InboxOutboundOption, source string, replyInThread bool, lang i18n.Lang) {
-	if !replyInThread || source == "" {
-		return
-	}
-	reason := i18n.T(lang, "assistant-outbound.larkcli_cross_channel_thread_unsupported")
-	for i := range opts {
-		if opts[i].Connector != source && !opts[i].Disabled {
-			opts[i].Disabled = true
-			opts[i].UnavailableReason = reason
-			opts[i].Hint = ""
-		}
-	}
-}
-
-// chooseMessagingDefaultSender selects the initial default sender for a
-// messaging composer strictly without silent auto-promotion:
-//   - larkcli honors ownerIdentity (never auto-promoting bot -> user).
-//   - other sources lock to Connector==source and account (or the single
-//     option of source when account is empty); if disabled or absent, never
-//     silently switch to another account or to a bot.
-func chooseMessagingDefaultSender(options []assistantwire.InboxOutboundOption, source, account, ownerIdentity string) proto.SenderKey {
-	if len(options) == 0 {
-		return ""
-	}
-	if source == "larkcli" {
-		for _, opt := range options {
-			if outboundvoice.IsBotInviteOption(opt) {
-				continue
-			}
-			if opt.Connector == "larkcli" && opt.OptionKey == ownerIdentity && string(opt.Identity) == ownerIdentity {
-				return opt.Key
-			}
-		}
-		if ownerIdentity == "bot" {
-			for _, opt := range options {
-				if outboundvoice.IsBotInviteOption(opt) {
-					continue
-				}
-				if opt.Identity == connectorwire.OutboundIdentityBot {
-					return opt.Key
-				}
-			}
-		}
-		return ""
-	}
-	var sameConn []assistantwire.InboxOutboundOption
-	for _, opt := range options {
-		if opt.Connector == source && !outboundvoice.IsBotInviteOption(opt) {
-			sameConn = append(sameConn, opt)
-		}
-	}
-	if len(sameConn) == 0 {
-		return ""
-	}
-	if account != "" {
-		var matched []assistantwire.InboxOutboundOption
-		for _, opt := range sameConn {
-			if messagingOptionMatchesAccount(opt.OptionKey, account) {
-				matched = append(matched, opt)
-			}
-		}
-		if len(matched) == 1 {
-			return matched[0].Key
-		}
-		return ""
-	}
-	if len(sameConn) == 1 {
-		return sameConn[0].Key
-	}
-	return ""
-}
-
-func toMessagingProtoSenderOptions(options []assistantwire.InboxOutboundOption) []proto.SenderOption {
-	if len(options) == 0 {
-		return []proto.SenderOption{}
-	}
-	out := make([]proto.SenderOption, len(options))
-	for i, opt := range options {
-		out[i] = proto.SenderOption{
-			Key:               opt.Key,
-			Label:             sanitizeOutboundDisplay(opt.Label, maxOutboundLabelRunes),
-			Detail:            sanitizeOutboundDisplay(opt.Detail, maxOutboundDetailRunes),
-			Connector:         opt.Connector,
-			Identity:          proto.OutboundIdentity(opt.Identity),
-			ChatScope:         proto.OutboundChatScope(opt.ChatScope),
-			Disabled:          opt.Disabled,
-			UnavailableReason: sanitizeOutboundDisplay(opt.UnavailableReason, maxOutboundReasonRunes),
-			Hint:              sanitizeOutboundDisplay(opt.Hint, maxOutboundHintRunes),
-		}
-	}
-	return out
 }
 
 func validateMessagingOutboundPath(r *http.Request) (source, convID string, ok bool) {
@@ -293,10 +184,14 @@ func (h *Manager) serveMessagingSenders(w http.ResponseWriter, r *http.Request) 
 		writeErrCode(w, http.StatusBadRequest, "bad_request", err)
 		return
 	}
-	enforceMessagingCrossChannelThreadGuard(res.Options, source, replyInThread, lang)
-	writeJSON(w, messagingSendersResponse{
-		Options:       toMessagingProtoSenderOptions(res.Options),
-		DefaultSender: chooseMessagingDefaultSender(res.Options, source, account, ownerIdentity),
+	outboundvoice.EnforceCrossChannelThreadGuard(res.Options, source, replyInThread, lang)
+	opts := outboundvoice.ToProtoSenderOptions(res.Options, sanitizeOutboundDisplay)
+	if opts == nil {
+		opts = []proto.SenderOption{}
+	}
+	writeJSON(w, assistantwire.InboxSendersResponse{
+		Options:       opts,
+		DefaultSender: outboundvoice.ChooseInboxDefaultSender(res.Options, source, account, ownerIdentity),
 	})
 }
 
@@ -957,7 +852,7 @@ func (h *Manager) serveMessagingOutbound(w http.ResponseWriter, r *http.Request)
 		})
 		return
 	}
-	enforceMessagingCrossChannelThreadGuard(prep.Options, source, in.Thread, lang)
+	outboundvoice.EnforceCrossChannelThreadGuard(prep.Options, source, in.Thread, lang)
 	var chosen *assistantwire.InboxOutboundOption
 	for i := range prep.Options {
 		if prep.Options[i].Key == in.SelectedSender {

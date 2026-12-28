@@ -467,7 +467,7 @@ func (s *Service) lookupOutboundChatTitle(ctx context.Context, channel, target s
 // invalid chat IDs, and cross-chat mismatches all return false so standing-grant
 // sends fall back to manual owner approval.
 func (s *Service) verifyOutboundReplyTarget(ctx context.Context, channel, identity, target, replyTo string) bool {
-	if channel != "larkcli" || identity != "bot" || !validMessageChat(target) || !outboundvoice.ValidLarkReplyMessageID(replyTo) {
+	if identity != "bot" || target == "" || replyTo == "" {
 		return false
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, outboundReplyChatTimeout)
@@ -481,7 +481,7 @@ func (s *Service) verifyOutboundReplyTarget(ctx context.Context, channel, identi
 		}, &res); err != nil {
 		return false
 	}
-	return res.Found && validMessageChat(res.Target) && res.Target == target
+	return res.Found && res.Target == target
 }
 
 func (s *Service) outboundSendBlocked(ctx context.Context, machine, session string) bool {
@@ -504,7 +504,7 @@ func isOutboundPreTransportError(err error) bool {
 }
 
 func (s *Service) prepareOutboundRequest(ctx context.Context, params assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
-	prepCtx, cancel := context.WithTimeout(i18n.With(ctx, s.lang(ctx)), outboundPrepareWait)
+	prepCtx, cancel := context.WithTimeout(i18n.With(ctx, i18n.From(ctx).Or(s.lang(ctx))), outboundPrepareWait)
 	defer cancel()
 	var res assistantwire.InboxOutboundPrepareResult
 	if err := s.appCall(prepCtx, AppInbox, assistantwire.InboxOutboundPrepare, params, &res); err != nil {
@@ -659,24 +659,24 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		if vErr != nil {
 			return "", i18n.Err("assistant-outbound.prepare_failed")
 		}
-		if outboundvoice.TargetExcludedByVisibility(visCfg, in.Channel, "larkcli", in.Target, in.Target, "", connectorwire.OutboundChatScopeGroup) {
+		if outboundvoice.TargetExcludedByVisibility(visCfg, in.Channel, in.Channel, in.Target, in.Target, "", connectorwire.OutboundChatScopeGroup) {
 			return "", i18n.Err("assistant-outbound.larkcli_chat_excluded")
 		}
 		// A standing probe never fans out to external senders. Only an
 		// exact group grant can select the paired bot in the CLI's absence.
 		probe := prepParams(identity)
-		probe.Connector = "larkcli"
+		probe.Connector = grant.Messages.Channel
 		botPrep, botPrepErr := s.prepareOutboundRequest(ctx, probe)
 		switch {
 		case botPrepErr != nil:
 			// Fail closed out of automatic standing send into manual approval.
 		case !botPrep.HasCapOutboundSend && len(botPrep.Options) == 0:
-			if in.Channel != "larkcli" || in.ReplyTo != "" || in.ReplyInThread {
+			if !plainBotGroupRequest {
 				// Legacy connectorReply cannot carry native reply_to/reply_in_thread
 				// or verify reply_to ownership; fail closed out of standing send.
 				break
 			}
-			if visCfg != nil && visCfg.DirectChats && visCfg.AppliesTo("larkcli") {
+			if visCfg != nil && visCfg.DirectChats && visCfg.AppliesTo(in.Channel) {
 				return "", i18n.Err("assistant-outbound.larkcli_chat_excluded")
 			}
 			s.standingMu.Lock()

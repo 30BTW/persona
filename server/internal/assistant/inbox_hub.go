@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
@@ -179,7 +180,8 @@ var (
 func (s *Service) connectorReply(ctx context.Context, source string, r connector.InboxReply, sendID string) (bool, error) {
 	var sent assistantwire.InboxSent
 	params := map[string]any{"source": source, "reply": r, "send_id": sendID, "draft": inboxDraftSent(ctx)}
-	if source == "larkcli" {
+	// Old reply records carry the source and native chat in the thread.
+	if strings.HasPrefix(r.Thread, source+":") && messageTarget(r.Thread) != "" {
 		identity, err := s.outboundIdentity(ctx)
 		if err != nil {
 			return false, err

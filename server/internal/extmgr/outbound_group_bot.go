@@ -10,10 +10,19 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/botport"
+	"github.com/nwverse/persona/server/internal/cliwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// The paired sender shares the original route. An enabled owner always
+// takes precedence, including when it has no usable options.
+func (h *Manager) offerGroupBot(p assistantwire.InboxOutboundPrepareParams, filter string) bool {
+	return p.IncludeGroupBot && (filter == "" || filter == cliwire.ConnectorID) &&
+		outboundvoice.GroupBotRequest(p.Channel, p.Target, p.SourceAccount, p.ReplyTo, p.ReplyInThread) &&
+		(h.connectorOf(cliwire.ConnectorID) == nil || !h.connectors.Enabled(cliwire.ConnectorID))
+}
 
 // groupBotSnapshot applies the scheduled delivery allowlist to a group only.
 // A connection, a pairing and the owner's opt-in are all necessary. Do not
@@ -21,11 +30,11 @@ import (
 func (h *Manager) groupBotSnapshot(chat string) (botport.Client, string) {
 	// A late approval cannot retain a fallback that a fresh prepare would
 	// no longer offer. Do not redirect its payload to the newly enabled CLI.
-	if h.connectors.Get("larkcli") != nil && h.connectors.Enabled("larkcli") {
+	if h.connectors.Get(cliwire.ConnectorID) != nil && h.connectors.Enabled(cliwire.ConnectorID) {
 		return nil, ""
 	}
 	if h.cfg == nil || !botport.Available(h.modules()) || h.drQuarantined() ||
-		outboundvoice.TargetExcludedByVisibility(h.cfg.Inbox.Visibility, "larkcli", "lark", chat, chat, chat, connectorwire.OutboundChatScopeGroup) {
+		outboundvoice.TargetExcludedByVisibility(h.cfg.Inbox.Visibility, cliwire.ConnectorID, "lark", chat, chat, chat, connectorwire.OutboundChatScopeGroup) {
 		return nil, ""
 	}
 	b := &h.bots
@@ -79,7 +88,7 @@ func (h *Manager) prepareGroupBot(ctx context.Context, p assistantwire.InboxOutb
 		return nil
 	}
 	return []assistantwire.InboxOutboundOption{{
-		Key: proto.SenderKey("larkcli:" + key), Connector: "larkcli", OptionKey: key,
+		Key: proto.SenderKey(cliwire.ConnectorID + ":" + key), Connector: cliwire.ConnectorID, OptionKey: key,
 		Label:    i18n.T(i18n.From(ctx), "assistant-outbound.bot"),
 		Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup,
 		DispatchTarget: p.Target, ResolvedTarget: p.Target,
@@ -90,7 +99,7 @@ func (h *Manager) sendGroupBot(ctx context.Context, p assistantwire.InboxOutboun
 	// Unavailable is reserved for a proven pre-transport refusal. Once Send
 	// or Reply is invoked, an ambiguous receipt must never permit a fallback.
 	unavailable := assistantwire.InboxOutboundSendResult{Outcome: connectorwire.OutboundOutcomeUnavailable}
-	if !outboundvoice.GroupBotRequest(p.Channel, p.Target, "", p.ReplyTo, p.ReplyInThread) ||
+	if p.Connector != cliwire.ConnectorID || !outboundvoice.GroupBotRequest(p.Channel, p.Target, "", p.ReplyTo, p.ReplyInThread) ||
 		p.AccountScope != "default" || p.ChatScope != connectorwire.OutboundChatScopeGroup || p.ResolvedTarget != p.Target ||
 		p.RequestKey == "" || callerKey(p.RequestKey, feishuMaxUUID) != p.RequestKey {
 		return unavailable
