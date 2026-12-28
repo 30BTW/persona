@@ -113,6 +113,7 @@ export class UrgentCallCenter {
 
   private readonly machine: UrgentCallStateMachine = new UrgentCallStateMachine();
   private ownerModel: ClientModel | undefined = undefined;
+  private ownerScope: string = '';
   private abilityContext: common.UIAbilityContext | undefined = undefined;
   private ringTimer: number = -1;
   private elapsedTimer: number = -1;
@@ -126,6 +127,7 @@ export class UrgentCallCenter {
   private answeringEpoch: number = -1;
   private endingEpoch: number = -1;
   private liveCallsSeq: number = 0;
+  private feedbackSeq: number = 0;
   private onOpenReviewCall: ((reviewId: string, callId: string) => void) | undefined = undefined;
   private onRemoteEndVoiceCall: ((callIds: string[]) => void) | undefined = undefined;
   private onStartOutboundRealtime: ((mid: string, sid: string, outbound: OutboundVoiceStartRequest, onEnded: (sec: number, transcript: string) => void) => void) | undefined = undefined;
@@ -167,7 +169,20 @@ export class UrgentCallCenter {
     onRemoteEndVoiceCall?: (callIds: string[]) => void,
     onStartOutboundRealtime?: (mid: string, sid: string, outbound: OutboundVoiceStartRequest, onEnded: (sec: number, transcript: string) => void) => void
   ): void {
+    const nextScope = typeof model.scope === 'function' ? model.scope() : '';
+    const switchedOwner = (this.ownerModel !== undefined && this.ownerModel !== model) ||
+      (this.ownerScope !== '' && nextScope !== '' && this.ownerScope !== nextScope);
     this.ownerModel = model;
+    if (nextScope) this.ownerScope = nextScope;
+    if (switchedOwner) {
+      this.liveCallsSeq++;
+      this.ringRequestSeq++;
+      this.feedbackSeq++;
+      this.pendingRingCallId = '';
+      this.liveCalls = [];
+      this.feedbackSubmitted = '';
+      this.feedbackAutoTightened = false;
+    }
     if (context) this.abilityContext = context;
     if (onOpenReviewCall) this.onOpenReviewCall = onOpenReviewCall;
     if (onRemoteEndVoiceCall) this.onRemoteEndVoiceCall = onRemoteEndVoiceCall;
@@ -239,7 +254,11 @@ export class UrgentCallCenter {
     }
     if (this.activeCall && this.activeCall.id === ev.id && this.phase === 'ringing') {
       const epoch = this.callEpoch;
+      if (this.endingEpoch === epoch) return;
+      this.endingEpoch = epoch;
       this.clearTimers();
+      this.stopDictation();
+      nativeReadAloud.stop().catch(() => {});
       await nativeVoipCall.reportCallStateChange(ev.id, 'disconnected');
       if (epoch === this.callEpoch) {
         this.resetCallState();
@@ -327,6 +346,9 @@ export class UrgentCallCenter {
 
   async ringIncoming(model: ClientModel, callId: string, prefetched?: UrgentCallInfo): Promise<boolean> {
     this.ownerModel = model;
+    const scope = typeof model.scope === 'function' ? model.scope() : '';
+    const generation = typeof model.connectionGeneration === 'function' ? model.connectionGeneration() : 0;
+    if (scope) this.ownerScope = scope;
     this.error = '';
     const ringSeq = ++this.ringRequestSeq;
     this.pendingRingCallId = callId;
@@ -341,7 +363,8 @@ export class UrgentCallCenter {
         return false;
       }
     }
-    if (ringSeq !== this.ringRequestSeq) return false;
+    const owns = typeof model.owns === 'function' ? model.owns(generation, scope) : true;
+    if (ringSeq !== this.ringRequestSeq || this.ownerModel !== model || !owns) return false;
     this.pendingRingCallId = '';
     if (!info) return false;
 
@@ -350,6 +373,7 @@ export class UrgentCallCenter {
     this.endingEpoch = -1;
     this.clearTimers();
     this.stopDictation();
+    nativeReadAloud.stop().catch(() => {});
     this.activeCall = info;
     this.callMode = 'walkie_talkie';
     this.elapsedSeconds = 0;
@@ -366,6 +390,9 @@ export class UrgentCallCenter {
       : (info.title ? tr('urgent_call_ring_prefix').replace('{title}', info.title) : tr('urgent_call_default_caller'));
     const nativeResult = await nativeVoipCall.reportIncomingCall(this.abilityContext, info.id, callerTitle);
     if (epoch !== this.callEpoch || this.endingEpoch === epoch || !this.activeCall || this.activeCall.id !== info.id || this.phase !== 'ringing') {
+      if (!this.activeCall || this.activeCall.id !== info.id) {
+        nativeVoipCall.reportCallStateChange(info.id, 'disconnected').catch(() => {});
+      }
       return false;
     }
     this.systemCallUiActive = nativeResult.systemCallUiShown;
@@ -560,9 +587,11 @@ export class UrgentCallCenter {
   }
 
   async confirmPending(): Promise<void> {
+    if (!this.hasActiveCall()) return;
+    const epoch = this.callEpoch;
     const outcome = this.machine.handleReadBack('', true);
     this.syncFromMachine();
-    await this.applyTurnOutcome(outcome);
+    await this.applyTurnOutcome(outcome, epoch);
   }
 
   cancelPending(): void {
@@ -576,37 +605,42 @@ export class UrgentCallCenter {
   async submitSpokenOrTyped(text: string): Promise<void> {
     const clean = (text || '').trim();
     if (!clean || !this.hasActiveCall()) return;
+    const epoch = this.callEpoch;
     const outcome = this.machine.handleOwnerTurn(clean);
     this.syncFromMachine();
-    await this.applyTurnOutcome(outcome);
+    await this.applyTurnOutcome(outcome, epoch);
   }
 
-  private async applyTurnOutcome(outcome: UrgentCallTurnOutcome): Promise<void> {
+  private async applyTurnOutcome(outcome: UrgentCallTurnOutcome, expectedEpoch: number): Promise<void> {
+    const stillActive = (): boolean =>
+      expectedEpoch === this.callEpoch && this.endingEpoch !== expectedEpoch && this.hasActiveCall();
     if (outcome.kind === 'confirm_needed') {
-      this.speakPersonaLine(tr('urgent_call_confirm_prompt').replace('{choice}', outcome.prompt));
+      if (stillActive()) this.speakPersonaLine(tr('urgent_call_confirm_prompt').replace('{choice}', outcome.prompt));
       return;
     }
     if (outcome.kind === 'cancelled') {
-      this.speakPersonaLine(tr('urgent_call_cancelled_prompt'));
+      if (stillActive()) this.speakPersonaLine(tr('urgent_call_cancelled_prompt'));
       return;
     }
     if (outcome.kind === 'resolved' && outcome.resolvedCardId && outcome.resolution) {
       await this.resolveCardOnHub(outcome.resolvedCardId, outcome.resolution);
-      this.speakPersonaLine(tr('urgent_call_done_prompt'));
+      if (stillActive()) this.speakPersonaLine(tr('urgent_call_done_prompt'));
       return;
     }
     if (outcome.kind === 'forward_text' && outcome.forwardedText) {
       await this.forwardWordsToConversation(outcome.forwardedText);
-      this.speakPersonaLine(tr('urgent_call_forwarded_prompt'));
+      if (stillActive()) this.speakPersonaLine(tr('urgent_call_forwarded_prompt'));
       return;
     }
     if (outcome.kind === 'screen_only') {
-      this.speakPersonaLine(tr('urgent_call_screen_only_approval'));
+      if (stillActive()) this.speakPersonaLine(tr('urgent_call_screen_only_approval'));
       return;
     }
     if (outcome.kind === 'hang_up') {
-      this.speakPersonaLine(tr('urgent_call_goodbye_prompt'));
-      await this.hangUp();
+      if (stillActive()) {
+        this.speakPersonaLine(tr('urgent_call_goodbye_prompt'));
+        await this.hangUp();
+      }
     }
   }
 
@@ -617,12 +651,17 @@ export class UrgentCallCenter {
   ): Promise<UrgentCallFeedbackResponse | undefined> {
     const cleanId = (callId || '').trim();
     if (!cleanId) return undefined;
+    const seq = ++this.feedbackSeq;
+    const generation = typeof model.connectionGeneration === 'function' ? model.connectionGeneration() : 0;
+    const scope = typeof model.scope === 'function' ? model.scope() : '';
     try {
       const raw = await model.repo().call(
         urgentCallFeedbackPath(cleanId),
         'POST',
         buildUrgentCallFeedbackBody(verdict)
       );
+      const owns = typeof model.owns === 'function' ? model.owns(generation, scope) : true;
+      if (seq !== this.feedbackSeq || (this.ownerModel && this.ownerModel !== model) || !owns) return undefined;
       const parsed = parseUrgentCallFeedbackResponse(raw);
       if (parsed) {
         this.feedbackSubmitted = parsed.feedback;
