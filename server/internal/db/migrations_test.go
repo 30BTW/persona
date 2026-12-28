@@ -781,7 +781,9 @@ func TestNullRowAfterTheSplitIsItsFileOnly(t *testing.T) {
 
 // The ordinary migration sets in the two release tags. A few migrations dated
 // before each cutoff landed after that release.
-func TestHubSettingsUpgrade(t *testing.T) {
+func hubSettingsReleases(t *testing.T) map[string]fs.FS {
+	t.Helper()
+	releases := make(map[string]fs.FS)
 	for _, release := range []struct {
 		tag     string
 		last    int64
@@ -790,16 +792,22 @@ func TestHubSettingsUpgrade(t *testing.T) {
 		{"v0.10.1", 20261205190203, []int64{20261204091445, 20261204101500, 20261204190000, 20261205141500, 20261205160000}},
 		{"v0.27.0", 20261223090000, []int64{20261221120000, 20261222120000, 20261223061928, 20261223072719}},
 	} {
-		t.Run(release.tag, func(t *testing.T) {
+		releases[release.tag] = buildOf(t, func(v int64) bool {
+			return v <= release.last && !slices.Contains(release.missing, v)
+		}, nil)
+	}
+	return releases
+}
+
+func TestHubSettingsUpgrade(t *testing.T) {
+	for tag, files := range hubSettingsReleases(t) {
+		t.Run(tag, func(t *testing.T) {
 			ctx, url := t.Context(), freshDatabase(t)
 			old, err := Attach(ctx, url, AllSets)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer old.Close()
-			files := buildOf(t, func(v int64) bool {
-				return v <= release.last && !slices.Contains(release.missing, v)
-			}, nil)
 			if err := old.migrateFrom(ctx, files); err != nil {
 				t.Fatal(err)
 			}

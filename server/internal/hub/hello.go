@@ -113,7 +113,7 @@ func (h *Hub) hello() wsHello {
 		FPNext:            fpNext,
 		// The hubs of this hub's mesh group, itself included (docs/archive/operations/plan-hub-mesh.md 2.6): only after authentication.
 		Mesh: wsHelloMesh{Hubs: h.meshHubs()},
-		// Push grading switch (hub.ln_mode / push_grading): synced on hello and on switch toggles.
+		// Push grading switch synced on hello and on switch toggles.
 		PushGrading: h.push.pushGradingOn(),
 		// the user's language (feature locale, locale.go)
 		Locale: string(h.userLang()),
