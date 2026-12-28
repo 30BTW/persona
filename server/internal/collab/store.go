@@ -173,9 +173,19 @@ func (s *MemoryStore) Atomically(fn func() error) error {
 	}
 	s.batching = true
 	s.mu.Unlock()
+	done := false
+	defer func() {
+		if !done {
+			s.mu.Lock()
+			s.batching = false
+			s.restoreLocked()
+			s.mu.Unlock()
+		}
+	}()
 	err := fn()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	done = true
 	s.batching = false
 	if err == nil {
 		err = s.flushLocked()
@@ -404,10 +414,16 @@ func (s *MemoryStore) flushLocked() error {
 			s.restoreLocked()
 			return err
 		}
+		persisted := false
+		defer func() {
+			if !persisted {
+				s.restoreLocked()
+			}
+		}()
 		if err := s.persist(raw); err != nil {
-			s.restoreLocked()
 			return err
 		}
+		persisted = true
 		s.lastFlushed = raw
 		return nil
 	}
