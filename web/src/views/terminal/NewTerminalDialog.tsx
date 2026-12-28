@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, enc, errorText } from "../../lib/api";
 import { useScopedMachines } from "../../lib/current-assistant";
@@ -16,19 +16,54 @@ export function NewTerminalDialog({ open, onClose, onOpened }: { open: boolean; 
   const newSpace = useStore(s => s.features.includes("pane_new_space"));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const mountedRef = useRef(true);
+  const openRef = useRef(open);
+  const epochRef = useRef(0);
+  const pendingRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  const onOpenedRef = useRef(onOpened);
+  useLayoutEffect(() => {
+    openRef.current = open;
+    onCloseRef.current = onClose;
+    onOpenedRef.current = onOpened;
+  });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      epochRef.current += 1;
+      pendingRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    epochRef.current += 1;
+    pendingRef.current = false;
+    setPending(false);
+    setError("");
+  }, [open]);
   const choices = useMemo(() => machines.filter(m => m.online).map(machine => ({ machine,
     spaces: buildTerminalTree(listing[machine.id]?.data, []).filter(s => s.canOpen),
     home: newSpace ? homeShellHost(listing[machine.id]?.data) : undefined,
   })), [machines, listing, newSpace]);
   const start = async (mid: string, at: { kind: string; workspace_id: string } | { kind: string; cwd: "~"; new_space: true }) => {
-    if (pending) return;
+    if (pendingRef.current || !mountedRef.current || !openRef.current) return;
+    const epoch = epochRef.current;
+    pendingRef.current = true;
     setPending(true); setError("");
     try {
       const result = await api<{ terminal: string }>(`/machines/${enc(mid)}/panes`, { method: "POST", json: at });
+      if (!mountedRef.current || !openRef.current || epochRef.current !== epoch) return;
       navigate({ name: "terminal", mid, id: result.terminal });
-      onClose(); onOpened?.();
-    } catch (e) { setError(t("terminal-terminalpage.new_failed", { error: errorText(e) })); }
-    finally { setPending(false); }
+      onCloseRef.current(); onOpenedRef.current?.();
+    } catch (e) {
+      if (!mountedRef.current || !openRef.current || epochRef.current !== epoch) return;
+      setError(t("terminal-terminalpage.new_failed", { error: errorText(e) }));
+    } finally {
+      if (epochRef.current === epoch) {
+        pendingRef.current = false;
+        if (mountedRef.current) setPending(false);
+      }
+    }
   };
   return <Dialog open={open} onClose={onClose} title={t("terminal-terminalpage.new_terminal")}>
     <div className="space-y-3">

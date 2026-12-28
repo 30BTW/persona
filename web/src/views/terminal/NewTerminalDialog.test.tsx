@@ -40,4 +40,51 @@ describe("Agents + New terminal", () => {
     expect(api).toHaveBeenCalledWith("/machines/one/panes", { method: "POST", json: { kind: "herdr", cwd: "~", new_space: true } });
     env.features = []; await render(); expect([...document.querySelectorAll("button")].some(b => b.textContent === t("terminal-terminalpage.new_terminal"))).toBe(false);
   });
+  it("prevents rapid double-clicks before re-render from creating duplicate terminals", async () => {
+    let resolveReq!: (v: { terminal: string }) => void;
+    vi.mocked(api).mockImplementation(() => new Promise((r) => { resolveReq = r; }));
+    await render();
+    const label = t("terminal-terminalpage.new_in_space", { name: "Example" });
+    await act(async () => {
+      const btn = button(label);
+      btn.click();
+      btn.click();
+    });
+    expect(api).toHaveBeenCalledTimes(1);
+    await act(async () => { resolveReq({ terminal: "pane:once" }); });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith({ name: "terminal", mid: "one", id: "pane:once" });
+  });
+  it("does not navigate or fire callbacks when a terminal creation settles after closing or unmounting", async () => {
+    let resolveReq!: (v: { terminal: string }) => void;
+    vi.mocked(api).mockImplementation(() => new Promise((r) => { resolveReq = r; }));
+    const opened = vi.fn();
+    await act(async () => root.render(<NewTerminalDialog open onClose={close} onOpened={opened} />));
+    const label = t("terminal-terminalpage.new_in_space", { name: "Example" });
+    await act(async () => { button(label).click(); });
+    await act(async () => root.render(<NewTerminalDialog open={false} onClose={close} onOpened={opened} />));
+    await act(async () => { resolveReq({ terminal: "pane:stale" }); });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(opened).not.toHaveBeenCalled();
+  });
+  it("clears stale error on reopen and prevents an abandoned request from clobbering a newer one", async () => {
+    let rejectFirst!: (err: Error) => void;
+    let resolveSecond!: (v: { terminal: string }) => void;
+    vi.mocked(api)
+      .mockImplementationOnce(() => new Promise((_r, rej) => { rejectFirst = rej; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveSecond = r; }));
+    await render();
+    const label = t("terminal-terminalpage.new_in_space", { name: "Example" });
+    await act(async () => { button(label).click(); });
+    await act(async () => root.render(<NewTerminalDialog open={false} onClose={close} />));
+    await act(async () => root.render(<NewTerminalDialog open onClose={close} />));
+    await act(async () => { button(label).click(); });
+    expect(api).toHaveBeenCalledTimes(2);
+    await act(async () => { rejectFirst(new Error("stale failure")); });
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(button(label).disabled).toBe(true);
+    await act(async () => { resolveSecond({ terminal: "pane:fresh" }); });
+    expect(navigate).toHaveBeenCalledWith({ name: "terminal", mid: "one", id: "pane:fresh" });
+  });
 });
