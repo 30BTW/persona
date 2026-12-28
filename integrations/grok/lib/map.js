@@ -1,4 +1,4 @@
-import { appToolName } from '../../runtime-sdk/index.js'
+import { appToolName, clipInput } from '../../runtime-sdk/index.js'
 import { assistantPreview } from '../../runtime-sdk/lib/assistant-preview.js'
 import { stripSnapshotBlocks } from '../../runtime-sdk/lib/compat.js'
 
@@ -80,10 +80,12 @@ export function updateItems(state, update, { replay = false, ts } = {}) {
     const text = update.content?.type === 'text' ? update.content.text || '' : ''
     if (!text) return
     if (role === 'user') {
+      const visible = visibleText(text)
+      if (!visible) return
       // The live prompt is echoed locally for client_msg_id. Native replay remains the source after a reconnect.
-      if (!replay && state.echo && visibleText(text) === visibleText(state.echo.text)) return
+      if (!replay && state.echo && visible === visibleText(state.echo.text)) return
       state.segment = null
-      addItem(state, stamped({ role, kind, text: visibleText(text) }))
+      addItem(state, stamped({ role, kind, text: visible }))
       state.lastText = ''
       return
     }
@@ -101,7 +103,7 @@ export function updateItems(state, update, { replay = false, ts } = {}) {
     const name = update._meta?.['x.ai/tool']?.name || update.title || 'Tool'
     const input = plainObject(update.rawInput) ? update.rawInput : {}
     state.tools.set(update.toolCallId, update)
-    addItem(state, stamped({ role: 'assistant', kind: 'tool_use', tool_use_id: update.toolCallId, tool_name: toolName(name), tool_input: input }))
+    addItem(state, stamped({ role: 'assistant', kind: 'tool_use', tool_use_id: update.toolCallId, tool_name: toolName(name), tool_input: clipInput(input) }))
   } else if (type === 'tool_call_update') {
     state.segment = null
     const prev = state.tools.get(update.toolCallId) || {}
@@ -137,7 +139,7 @@ export function updateItems(state, update, { replay = false, ts } = {}) {
       }
       if (plainObject(update.rawInput) &&
           Object.keys(update.rawInput).length && (!useItem.tool_input || !Object.keys(useItem.tool_input).length)) {
-        useItem.tool_input = update.rawInput
+        useItem.tool_input = clipInput(update.rawInput)
         state.rev++
       }
     }
