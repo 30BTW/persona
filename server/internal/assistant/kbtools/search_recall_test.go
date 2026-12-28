@@ -638,7 +638,7 @@ func TestSemanticResultsPreserveLexicalStop(t *testing.T) {
 		{kbwire.SearchStopComplete, kbwire.SearchCauseNone, false},
 		{kbwire.SearchStopScanTruncated, kbwire.SearchCauseDeadline, true},
 	} {
-		out, err := c.formatSearchToolOutput(t.Context(), "delivery", "", 0, 0, nil, false, false, false, true, tc.reason, tc.cause, match)
+		out, err := c.formatSearchToolOutput(t.Context(), nil, "delivery", "", 0, 0, nil, false, false, false, true, tc.reason, tc.cause, match)
 		if err != nil {
 			t.Fatal(err)
 		}

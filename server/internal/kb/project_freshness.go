@@ -527,7 +527,7 @@ func (e *Engine) projectEntry(p *Project, catalog func() map[string]kbwire.Proje
 func projectListEntry(p *Project, sources []kbwire.ProjectSource, freshness *kbwire.ProjectFreshness) Entry {
 	en := Entry{Kind: KindProject, ID: p.Slug, Name: p.Name, OneLine: p.OneLine, Importance: p.Importance,
 		Relevance: p.Relevance, Tags: p.Tags, Updated: p.Updated, Extra: p.Kind + " · " + p.Status,
-		ProjectMode: p.Mode, Sources: sources,
+		ProjectMode: p.Mode, ProjectStatus: p.Status, Sources: sources,
 		Freshness: freshness}
 	sens, cat := SensitivityOfTagging(p.Tagging)
 	applyEntrySensitivity(&en, sens, cat)

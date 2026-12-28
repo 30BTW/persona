@@ -2110,6 +2110,23 @@ Project rewrite prompts name the owner in the third person and can return an opt
 
 ## Search
 
+For Assistant tool callers, `kb_search` defaults to a JSON coverage line followed by text.
+Set `format=structured` for one JSON object with the same coverage fields and a `hits` array
+(empty on no matches). Each hit gives `path`, `snippet`, `layer` (original or derived),
+`kind` and `id` when available for `kb_get`, and inclusive one-based `start_line` and `end_line`.
+Lines refer to the searched file as visible to the caller, including blank lines. A nearby match
+joins contributing lines with ` | `. Check `fallback`, `hybrid`, `skipped_extra_dirs` and the stop
+fields before treating results as exact or exhaustive. Semantic results remain separate.
+
+Both tools combine exact `tag`, connector `source`, project `status` (active, paused, done or ignored)
+and RFC3339 `since` (inclusive) and `until` (exclusive) before limiting rows. The window uses the
+list entry's updated time, such as a chat's last activity or an event's start. For example,
+`since=2026-01-02T00:00:00+08:00` includes an entry at `2026-01-01T16:00:00Z`. Missing times
+cannot match a window. Empty strings omit these filters. Scoped guests cannot filter by hidden
+connector identity. For docs, meetings and events, `body_state` accepts a list of alternatives,
+including the empty string for unspecified state. Entry filters restrict search to listed entries
+with matching metadata, excluding extra notes and semantic recall.
+
 Reworked after feedback on 2026-10-31: "I find results but can't locate them after opening; going back errors too" (`kb/find.go`):
 
 - Results are entries, not lines: find every line containing all keywords (profiles, timelines, records and all chats, ~420k lines / 25 MB; first check the whole file for all keywords, with 8 concurrent readers, ~150 ms on real data),
