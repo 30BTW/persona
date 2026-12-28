@@ -124,6 +124,12 @@
   Reject unknown fields and duplicate model and span pairs before selecting reminders.
   Verify the original bytes survive a failed check and a corrected file works on the next read.
 
+- A Jellyfin entry can span several episode numbers (#45381). Keep the
+  file's runtime once and check the entire overlapping range before
+  proposing a sequence. An absent playback position is unknown. Test
+  a late resume point beside an earlier unfinished entry and keep both
+  account checks on the same connection.
+
 - A Reader metadata item can have no progress value (#45229). A zero
   fraction is different from missing progress. Check the remaining word
   ceiling before rounding minutes and charge a transition only when the
