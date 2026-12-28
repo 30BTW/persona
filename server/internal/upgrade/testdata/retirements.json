@@ -41,7 +41,14 @@
     {"file": "server/internal/node/node.go", "match": "symbol", "value": "SettingsV2", "count": 3},
     {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "v.TodosV2 = nil", "count": 1},
     {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "v.IntegrationsV2 = nil", "count": 1},
-    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "v.SettingsV2 = labsPreference{}", "count": 1}
+    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "v.SettingsV2 = labsPreference{}", "count": 1},
+    {"file": "server/internal/assistant/service_run.go", "match": "symbol", "value": "retireModelLedPolicy", "count": 1},
+    {"file": "server/internal/assistant/orchestration_policy.go", "match": "symbol", "value": "RetireStoredModelLed", "count": 1},
+    {"file": "server/internal/assistant/settings/model_led_retired.go", "match": "symbol", "value": "RetireStoredModelLed", "count": 1},
+    {"file": "server/internal/assistant/settings/model_led_retired.go", "match": "symbol", "value": "RetireModelLedPolicy", "count": 1},
+    {"file": "server/internal/assistant/settings/orchestration_policy.go", "match": "symbol", "value": "RetireModelLedPolicy", "count": 1},
+    {"file": "server/internal/assistant/settings/orchestration_policy.go", "match": "literal", "value": "+ OrchestrationGuided +", "count": 1},
+    {"file": "server/internal/assistant/settings/orchestration_policy.go", "match": "literal", "value": "\"model_led\"", "count": 1}
   ],
   "items": [
     {
@@ -325,9 +332,27 @@
         {"match": "symbol", "value": "RouteModelLedBundlePreview"},
         {"match": "literal", "value": "assistant.model_led_bundle"}
       ],
-      "evidence": [],
-      "state": "deprecated",
-      "removed_in": ""
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/blob/v0.15.0/apple/Shared/ModelLedBundle.swift"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/blob/v0.15.0/web/src/lib/model-led-bundle.ts"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/blob/v0.15.0/android/feature/assistant/src/main/kotlin/persona/feature/assistant/settings/AssistantModelLedBundle.kt"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/blob/v0.15.0/harmony/entry/src/main/ets/core/LabsSettings.ts"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/pull/29670"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/v0.21.0/server/internal/proto/features_protocol.go"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/main/server/internal/upgrade/hub_checks.go"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/v0.15.0/apple/Shared/HubUpdate.swift"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/v0.15.0/android/core/contracts/src/main/kotlin/persona/core/contracts/api/HubNotice.kt"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/v0.15.0/harmony/entry/src/main/ets/core/HubCompat.ts"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/v0.15.0/web/src/lib/early-contract.ts"},
+        {"check": "mcp", "url": "https://github.com/nwverse/persona/blob/main/server/internal/hub/testdata/prompts/mcp_tools/assistant/persona_settings.golden"},
+        {"check": "mcp", "url": "https://github.com/nwverse/persona/blob/v0.13.0/server/internal/prompts/mcp/assistant/persona_settings.md"},
+        {"check": "cli", "url": "https://github.com/nwverse/persona/blob/main/docs/integrations/script-cli.md"},
+        {"check": "cli", "url": "https://github.com/nwverse/persona/blob/main/docs/operations/runtime-cli.md"},
+        {"check": "extensions", "url": "https://github.com/nwverse/persona/tree/main/extensions"},
+        {"check": "extensions", "url": "https://github.com/nwverse/persona/blob/main/docs/extensions/extensions.md"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.28.0"
     },
     {
       "id": "assistant.model-led-bundle-post",
@@ -343,9 +368,27 @@
         {"match": "symbol", "value": "RouteModelLedBundleApply"},
         {"match": "literal", "value": "assistant.model_led_bundle"}
       ],
-      "evidence": [],
-      "state": "deprecated",
-      "removed_in": ""
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/blob/v0.15.0/apple/Shared/ModelLedBundle.swift"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/blob/v0.15.0/web/src/lib/model-led-bundle.ts"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/blob/v0.15.0/android/feature/assistant/src/main/kotlin/persona/feature/assistant/settings/AssistantModelLedBundle.kt"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/blob/v0.15.0/harmony/entry/src/main/ets/core/LabsSettings.ts"},
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/pull/29671"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/v0.21.0/server/internal/proto/features_protocol.go"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/main/server/internal/upgrade/hub_checks.go"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/v0.15.0/apple/Shared/HubUpdate.swift"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/v0.15.0/android/core/contracts/src/main/kotlin/persona/core/contracts/api/HubNotice.kt"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/v0.15.0/harmony/entry/src/main/ets/core/HubCompat.ts"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/blob/v0.15.0/web/src/lib/early-contract.ts"},
+        {"check": "mcp", "url": "https://github.com/nwverse/persona/blob/main/server/internal/hub/testdata/prompts/mcp_tools/assistant/persona_settings.golden"},
+        {"check": "mcp", "url": "https://github.com/nwverse/persona/blob/v0.13.0/server/internal/prompts/mcp/assistant/persona_settings.md"},
+        {"check": "cli", "url": "https://github.com/nwverse/persona/blob/main/docs/integrations/script-cli.md"},
+        {"check": "cli", "url": "https://github.com/nwverse/persona/blob/main/docs/operations/runtime-cli.md"},
+        {"check": "extensions", "url": "https://github.com/nwverse/persona/tree/main/extensions"},
+        {"check": "extensions", "url": "https://github.com/nwverse/persona/blob/main/docs/extensions/extensions.md"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.28.0"
     },
     {
       "id": "assistant.model-led-storage",

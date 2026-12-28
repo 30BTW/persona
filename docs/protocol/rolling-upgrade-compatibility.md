@@ -45,9 +45,14 @@ under `keep`. A provider can specify a Go type, field and exact count to disting
 
 Protocol 2 makes no promise about the mixed `/api/v1/todos` collection or `tasks_kernel`. Migrate callers
 and establish the protocol guarantee separately. Check GET and POST independently. Replace the old
-`/push/ln-mode` calls before removing the aliases. Verify MCP, CLI and extension usage of the retired
-model-led bundle separately. Keep the stored `model_led` to `guided` conversion until old data can no
-longer be restored.
+`/push/ln-mode` calls before removing the aliases. The retired model-led bundle routes and the
+`assistant.model_led_bundle` key were removed in `v0.28.0`: the only clients that still called them were
+`v0.12.0`–`v0.15.0`, which declare client protocol 1 and are rejected by the protocol-2 floor, and no MCP, CLI,
+script or extension caller used them. The stored `model_led` to `guided` conversion stays in the ledger's
+permanent `keep` targets because `v0.12.0`–`v0.15.0` can jump directly to the latest release; the
+`assistant.model-led-storage` item remains as the record of that migration but is not a removal target. The
+monotonicity guard requires every item ID from the merge base to remain, so it cannot be moved into `keep` or
+marked `removed`; the conversion selectors are also copied into `keep` to pin them.
 
 For each new item, use a stable ID and `deprecated` state. Scan by method and route, exact JSON key,
 symbol, nested JSON configuration path or literal. Check reported locations, including shipped generated

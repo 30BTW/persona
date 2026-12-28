@@ -20,8 +20,9 @@ func TestRetirementFallbackConsumersRealLedger(t *testing.T) {
 	if len(l.Items) != 101 {
 		t.Fatalf("items = %d, want 101", len(l.Items))
 	}
-	if len(l.Keep) != 41 {
-		t.Fatalf("keep targets = %d, want 41", len(l.Keep))
+	// The seven model_led storage-migration targets are permanent: v0.12-v0.15 clients can jump to this release.
+	if len(l.Keep) != 48 {
+		t.Fatalf("keep targets = %d, want 48", len(l.Keep))
 	}
 	for _, id := range []string{"assistant.legacy-todos-get", "assistant.legacy-todos-post"} {
 		r := l.byID(id)

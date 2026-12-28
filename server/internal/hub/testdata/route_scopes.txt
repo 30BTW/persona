@@ -380,7 +380,6 @@ assistant.ask        GET /api/v1/assistant/reporters
 -                    GET /api/v1/assistant/search
 -                    GET /api/v1/assistant/segments
 -                    GET /api/v1/assistant/self-check
--                    GET /api/v1/assistant/settings/model-led-bundle
 -                    GET /api/v1/assistant/skills
 -                    GET /api/v1/assistant/standing-authorizations
 -                    GET /api/v1/assistant/starred
@@ -1042,7 +1041,6 @@ tasks.schedule       POST /api/v1/assistant/placement/{todo_id}/defer
 -                    POST /api/v1/assistant/saved-prompts
 -                    POST /api/v1/assistant/settings/copy
 -                    POST /api/v1/assistant/settings/copy/preview
--                    POST /api/v1/assistant/settings/model-led-bundle
 -                    POST /api/v1/assistant/settings/pref-scope/drift
 -                    POST /api/v1/assistant/settings/pref-scope/resolve
 -                    POST /api/v1/assistant/starred

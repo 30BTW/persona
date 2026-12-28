@@ -225,8 +225,6 @@ func MissingManagedSettingError(k *kernel.Kernel, key string, errUIUnavailable, 
 	switch {
 	case key == UIPlacementsKey:
 		return errUIUnavailable
-	case key == RetiredModelLedBundleKey:
-		return ErrModelLedBundleRetired
 	}
 	if _, ok := DirectionPromptID(key); ok {
 		return errNoDirection
