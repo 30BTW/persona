@@ -78,6 +78,9 @@ func itemURL(id int64) string         { return fmt.Sprintf("%s/item?id=%d", webB
 // get reads path, from the cache when it is younger than fresh (0 always reads). When the site fails, an older copy
 // stands in and says why in stale, unless the thing is gone or the caller gave up.
 func (s *site) get(ctx context.Context, path string, fresh time.Duration, validate func([]byte) error) (reading, error) {
+	if err := ctx.Err(); err != nil {
+		return reading{}, requestError(err)
+	}
 	old, had := s.lookup(path)
 	if had && fresh > 0 && time.Since(old.at) < fresh {
 		return reading{body: old.body, at: old.at}, nil
@@ -115,7 +118,7 @@ func (s *site) fetch(ctx context.Context, path string) ([]byte, error) {
 		if res != nil && res.Body != nil {
 			_ = res.Body.Close()
 		}
-		return nil, requestError(err)
+		return nil, requestErrorCtx(ctx, err)
 	}
 	defer res.Body.Close()
 	body, err := ext.ReadBounded(res.Body, answerMost)
@@ -123,6 +126,9 @@ func (s *site) fetch(ctx context.Context, path string) ([]byte, error) {
 		if errors.Is(err, ext.ErrResponseTooLarge) {
 			return nil, errBadAnswer
 		}
+		return nil, requestErrorCtx(ctx, err)
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, requestError(err)
 	}
 	switch {
@@ -187,6 +193,20 @@ func scrubTransportText(text string) string {
 	return authHeaderSecretRe.ReplaceAllString(text, "${1} [redacted]")
 }
 
+// requestErrorCtx prefers the caller's context cancellation or deadline over wrapped
+// transport errors (such as net.ErrClosed or io.ErrUnexpectedEOF) before falling back to requestError.
+func requestErrorCtx(ctx context.Context, err error) error {
+	if ctx != nil {
+		switch {
+		case errors.Is(ctx.Err(), context.Canceled):
+			return context.Canceled
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			return errSlow
+		}
+	}
+	return requestError(err)
+}
+
 // requestError says a failed request in words: too slow, the caller gone, or no way there.
 func requestError(err error) error {
 	var neterr net.Error
@@ -210,6 +230,9 @@ func (s *site) lookup(path string) (cached, bool) {
 func (s *site) store(path string, body []byte, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if prev, ok := s.cache[path]; ok && prev.at.After(at) {
+		return
+	}
 	s.cache[path] = cached{body: body, at: at}
 	for len(s.cache) > cacheEntries {
 		var oldest string

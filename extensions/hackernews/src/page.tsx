@@ -1,6 +1,6 @@
 import { open } from "@persona/extension";
 import { Button, Divider, Link, Loading, Row, Section, Segmented, Text, View, type NativeAction, type CallbackAction, type Node } from "@persona/extension/ui";
-import { active, chunks, clip, feeds, filter, gone, isFeed, itemURL, oneLine, plain, safeLink, type Feed, type Item } from "./model.ts";
+import { active, chunks, clip, displayTitle, feeds, filter, gone, isFeed, itemURL, oneLine, plain, safeLink, type Feed, type Item } from "./model.ts";
 import { ago, describe, fmt, meta, textsFor } from "./i18n.ts";
 import { errorText, HackerNews, type Listing, type Thread } from "./service.ts";
 export interface PageState { l: Feed; s: number; a: boolean }
@@ -49,7 +49,7 @@ export function page(props: PageProps): Node {
     if (loaded.kind !== "story" || !story) throw new Error("story page needs a thread");
     if (gone(story)) return <View key="page" title="Hacker News" state={JSON.stringify(state)}><Section key="gone-section">{bodyText("gone", t.gone)}</Section>{tail}</View>;
     const { comments, missed, at, stale } = loaded.thread;
-    return <View key="page" title={clip(story.title, 200)} state={JSON.stringify(state)}>
+    return <View key="page" title={clip(displayTitle(story), 200)} state={JSON.stringify(state)}>
       <Section key="story-head">{bodyText("story-meta", meta(t, story, now), "caption")}
         {stale ? bodyText("stale", fmt(t.stale, errorText(stale, locale), ago(t, now - at))) : null}
         {chunks(clip(plain(story.text), 12000)).map((part, i) => bodyText(`body-${i}`, part, "body"))}
@@ -75,7 +75,7 @@ export function page(props: PageProps): Node {
       {l.missed ? bodyText("missed", fmt(t.missed, l.missed)) : null}
     </Section> : null}
     <Section key="stories" title={title} footer={description ? (state.a ? t.unfiltered : clip(fmt(t.byInterests, description), 1800)) : undefined}>
-      {shown.map(it => <Row key={`story-${it.id}`} title={clip(it.title, 300)} subtitle={clip(meta(t, it, now), 300)} action={act(`story:${it.id}`, { ...state, s: it.id }, clip(it.title, 200))} />)}
+      {shown.map(it => { const rowTitle = displayTitle(it); return <Row key={`story-${it.id}`} title={clip(rowTitle, 300)} subtitle={clip(meta(t, it, now), 300)} action={act(`story:${it.id}`, { ...state, s: it.id }, clip(rowTitle, 200))} />; })}
       {!shown.length ? bodyText("empty", t.nothing) : null}
       {active(f) && (state.a || shown.length < l.stories.length) ? <Row key="all" title={state.a ? t.filterAgain : fmt(t.showAll, l.stories.length)} action={act("all")} /> : null}
     </Section>

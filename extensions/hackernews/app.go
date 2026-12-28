@@ -75,8 +75,8 @@ func (a *app) read(ctx context.Context, path string, fresh time.Duration, valida
 	defer a.mu.Unlock()
 	switch {
 	case failure == nil:
-		if rd.live {
-			a.lastOK = rd.at.UTC()
+		if rd.live && rd.at.After(a.lastOK) {
+			a.lastOK = rd.at
 		}
 	case errors.Is(failure, errNotFound), errors.Is(failure, context.Canceled):
 		// about one item, or the caller gave up: not the connector's state
@@ -101,7 +101,7 @@ func (a *app) status() connectorStatus {
 	defer a.mu.Unlock()
 	st := connectorStatus{State: "ok", Account: textsFor(a.locale).account}
 	if !a.lastOK.IsZero() {
-		at := a.lastOK
+		at := a.lastOK.UTC()
 		st.LastSync = &at
 	}
 	if a.lastErr != nil && a.lastErrAt.After(a.lastOK) {

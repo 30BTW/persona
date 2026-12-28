@@ -151,7 +151,7 @@ func (a *app) toolStories(ctx context.Context, list string, filtered bool, extra
 	}
 	now := time.Now()
 	for i, it := range shown {
-		fmt.Fprintf(&b, "\n%d. %s (id %d)\n   %s\n   %s", i+1, oneLine(it.Title), it.ID, en.meta(it, now), itemURL(it.ID))
+		fmt.Fprintf(&b, "\n%d. %s (id %d)\n   %s\n   %s", i+1, it.displayTitle(), it.ID, en.meta(it, now), itemURL(it.ID))
 		if it.URL != "" {
 			b.WriteString(" · " + it.URL)
 		}
@@ -171,10 +171,7 @@ func (a *app) toolItem(ctx context.Context, id int64, comments int) (string, err
 	}
 	en, now := locales["en"], time.Now()
 	var b strings.Builder
-	title := oneLine(s.Title)
-	if title == "" { // a comment's id: it has no title
-		title = s.Type + " by " + s.By
-	}
+	title := s.displayTitle()
 	fmt.Fprintf(&b, "%q %s\n%s\n", title, itemURL(s.ID), en.meta(s, now))
 	if th.stale != nil {
 		fmt.Fprintf(&b, "(This read failed: %s. This is what was read %s.)\n", oneLine(th.stale.Error()), en.ago(now.Sub(th.at)))
