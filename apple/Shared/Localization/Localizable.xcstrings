@@ -37752,19 +37752,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Arrives with the next message"
+            "value": "Held quietly for your next message"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "次のメッセージと一緒に届きます"
+            "value": "自動返信せず、次のメッセージに含まれます"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "随下一轮消息送达"
+            "value": "未自动唤醒，你下次发消息时带上"
           }
         }
       },
@@ -120361,19 +120361,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Item %1$lld: %2$@, arrives with the next message"
+            "value": "Item %1$lld: %2$@, held quietly for your next message"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld件目：%2$@（次のメッセージと一緒に届きます）"
+            "value": "%1$lld件目：%2$@（自動返信せず、次のメッセージに含まれます）"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "第 %1$lld 条：%2$@，随下一轮消息送达"
+            "value": "第 %1$lld 条：%2$@，未自动唤醒，你下次发消息时带上"
           }
         }
       },

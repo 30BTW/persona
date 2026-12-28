@@ -9274,7 +9274,7 @@
     },
     {
       "name": "composer_queue_arrives_next",
-      "value": "随下一条消息送达"
+      "value": "未自动唤醒，你下次发消息时带上"
     },
     {
       "name": "starred_messages",

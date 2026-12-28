@@ -9274,7 +9274,7 @@
     },
     {
       "name": "composer_queue_arrives_next",
-      "value": "Arrives with next message"
+      "value": "Held quietly for your next message"
     },
     {
       "name": "starred_messages",

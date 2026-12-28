@@ -206,8 +206,8 @@ class ChatQueueStripTest {
         rule.onNodeWithContentDescription("排队中 1 条，已展开").assertExists()
         rule.onAllNodesWithContentDescription("还有 1 条别的对话在排队").assertCountEquals(0)
         rule.onNodeWithText("来自「早报」：备忘").assertExists()
-        rule.onNodeWithText("随下一轮消息送达").assertExists()
-        rule.onNodeWithContentDescription("第 1 条：来自「早报」：备忘。随下一轮消息送达").assertExists()
+        rule.onNodeWithText("未自动唤醒，你下次发消息时带上").assertExists()
+        rule.onNodeWithContentDescription("第 1 条：来自「早报」：备忘。未自动唤醒，你下次发消息时带上").assertExists()
         rule.onNodeWithText("不唤醒", substring = true).assertDoesNotExist()
     }
 
@@ -1008,7 +1008,7 @@ class ChatQueueStripTest {
         rule.onNodeWithContentDescription("排队中 4 条，已展开").assertExists()
         rule.onAllNodesWithContentDescription("还有 4 条别的对话在排队").assertCountEquals(0)
         rule.onAllNodesWithText("立即发送").assertCountEquals(0)
-        rule.onNodeWithContentDescription("第 1 条：来自「早报」：备忘 1。随下一轮消息送达").assertExists().performClick()
+        rule.onNodeWithContentDescription("第 1 条：来自「早报」：备忘 1。未自动唤醒，你下次发消息时带上").assertExists().performClick()
         rule.waitForIdle()
         rule.onNodeWithText("复制").assertIsEnabled()
         rule.onNodeWithText("撤回编辑").assertDoesNotExist()
@@ -1057,7 +1057,7 @@ class ChatQueueStripTest {
         )
 
         // Tapping a flattened relayed row opens the copy-only action sheet.
-        rule.onNodeWithContentDescription("第 1 条：来自「早报 1」：汇总 1。随下一轮消息送达").performClick()
+        rule.onNodeWithContentDescription("第 1 条：来自「早报 1」：汇总 1。未自动唤醒，你下次发消息时带上").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("复制").assertIsEnabled()
         rule.onNodeWithText("撤回编辑").assertDoesNotExist()

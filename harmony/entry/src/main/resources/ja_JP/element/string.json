@@ -9274,7 +9274,7 @@
     },
     {
       "name": "composer_queue_arrives_next",
-      "value": "次のメッセージと一緒に届きます"
+      "value": "自動返信せず、次のメッセージに含まれます"
     },
     {
       "name": "starred_messages",

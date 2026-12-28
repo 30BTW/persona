@@ -6,7 +6,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { t } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { api, ApiError, setToken } from "../../lib/api";
 import { getQuotes, onDraftEvent, setQuotes, withQuoteBlock, type DraftEvent } from "../../lib/drafts";
 import type { Session } from "../../lib/types";
@@ -751,16 +751,38 @@ describe("QueuePanel relayed group", () => {
   it("shows no-wake relays arriving with the next message in an idle chat", () => {
     const idle = { ...persona(["来自「日报」（不唤醒）：备忘"], 1), state: "idle" } as Session;
     render(<QueuePanel session={idle} draftKey="qp-rg" canEdit persona="Nova" />);
-    expect(summary().textContent).toBe("1 条静默留档来自其他对话 · 免唤醒 · 下次对话自动带入");
+    expect(summary().textContent).toBe("1 条暂存消息来自其他对话 · 未自动唤醒，你下次发消息时带上");
     expect(deliver().className).toContain("text-ink-2");
     expect(rows()).toHaveLength(0);
     click(summary());
-    expect(summary().textContent).toBe("1 条静默留档来自其他对话 · 免唤醒 · 下次对话自动带入");
+    expect(summary().textContent).toBe("1 条暂存消息来自其他对话 · 未自动唤醒，你下次发消息时带上");
     expect(within(0, "[data-queue-from]").textContent).toBe("日报");
     expect(texts()).toEqual(["备忘"]);
-    expect(rows()[0].getAttribute("aria-label")).toBe("第 1 条排队消息：来自「日报」 · 备忘 · 免唤醒 · 下次对话自动带入");
+    expect(rows()[0].getAttribute("aria-label")).toBe("第 1 条排队消息：来自「日报」 · 备忘 · 未自动唤醒，你下次发消息时带上");
     expect(rows()[0].querySelector("button")).toBeNull();
     expect(host.textContent).not.toContain("对话空闲后送达");
+  });
+
+  it("renders singular and plural quiet relay summaries clearly across locales", async () => {
+    const one = { ...persona(["来自「日报」（不唤醒）：备忘"], 1), state: "idle" } as Session;
+    const two = { ...persona(["来自「日报」（不唤醒）：备忘一", "来自「周报」（不唤醒）：备忘二"], 2), state: "idle" } as Session;
+    try {
+      await initI18n("en");
+      render(<QueuePanel session={one} draftKey="qp-rg-en-1" canEdit persona="Nova" />);
+      expect(summary().textContent).toBe("1 note from another chat · Held quietly for your next message");
+      render(<QueuePanel session={two} draftKey="qp-rg-en-2" canEdit persona="Nova" />);
+      expect(summary().textContent).toBe("2 notes from other chats · Held quietly for your next message");
+
+      await initI18n("ja");
+      render(<QueuePanel session={two} draftKey="qp-rg-ja-2" canEdit persona="Nova" />);
+      expect(summary().textContent).toBe("別の会話からの静かなメモ2件 · 自動返信せず、次のメッセージに含まれます");
+
+      await initI18n("zh-Hans");
+      render(<QueuePanel session={two} draftKey="qp-rg-zh-2" canEdit persona="Nova" />);
+      expect(summary().textContent).toBe("2 条暂存消息来自其他对话 · 未自动唤醒，你下次发消息时带上");
+    } finally {
+      await initI18n("zh-Hans");
+    }
   });
 
   it("shows deferred timing separately while keeping Deliver now available", () => {
@@ -789,7 +811,7 @@ describe("QueuePanel relayed group", () => {
     expect(summary()).not.toBeNull();
     view(waiting);
     expect(deliver()).not.toBeNull();
-    expect(summary().textContent).toContain("免唤醒 · 下次对话自动带入");
+    expect(summary().textContent).toContain("未自动唤醒，你下次发消息时带上");
     click(summary());
     expect(texts()).toEqual(["备忘"]);
   });
@@ -832,7 +854,7 @@ describe("QueuePanel relayed group", () => {
     click(deliver());
     await settle();
     expect(onNotify).toHaveBeenLastCalledWith(t("chat-queuepanel.delivery_failed"), "error");
-    expect(summary().textContent).toContain("免唤醒 · 下次对话自动带入");
+    expect(summary().textContent).toContain("未自动唤醒，你下次发消息时带上");
     expect(deliver().disabled).toBe(false);
     click(deliver());
     await settle();
@@ -872,7 +894,7 @@ describe("QueuePanel relayed group", () => {
     expect(summary().textContent).toBe("2 条消息来自其他对话");
     click(summary());
     expect(rows().map((row) => row.querySelector("[data-queue-note]")?.textContent)).toEqual([
-      "免唤醒 · 下次对话自动带入", "随下一轮消息或按时送达",
+      "未自动唤醒，你下次发消息时带上", "随下一轮消息或按时送达",
     ]);
   });
 
@@ -882,10 +904,10 @@ describe("QueuePanel relayed group", () => {
     click(summary());
     expect(texts()).toEqual(["备忘", "帮我看下日程", "督办消息"]);
     expect(rows().map((row) => row.querySelector("[data-queue-note]")?.textContent)).toEqual([
-      "免唤醒 · 下次对话自动带入", "对话空闲后送达", "对话空闲后送达",
+      "未自动唤醒，你下次发消息时带上", "对话空闲后送达", "对话空闲后送达",
     ]);
     expect(rows().map((row) => row.getAttribute("aria-label"))).toEqual([
-      "第 1 条排队消息：来自「日报」 · 备忘 · 免唤醒 · 下次对话自动带入",
+      "第 1 条排队消息：来自「日报」 · 备忘 · 未自动唤醒，你下次发消息时带上",
       "第 2 条排队消息：来自「主对话」 · 帮我看下日程 · 对话空闲后送达",
       "第 3 条排队消息：其他对话 · 督办消息 · 对话空闲后送达",
     ]);
