@@ -1545,7 +1545,15 @@ program, missing PostgreSQL client tools, or unverified backup space or restore 
 legacy database. The installer reads the active database identities and, for a moved built-in Manager, the
 corresponding `MovedIn` and `MovedOut` records. The candidate dumps each affected database once, regardless of how many
 generations it crosses. The PostgreSQL role needs permission to create and rename the selected databases on the primary, and
-the Hub machine needs `pg_dump`, `pg_restore`, and `psql`.
+the Hub machine needs `pg_dump`, `pg_restore`, and `psql`. The controlled dump uses
+`pg_dump --compress=zstd:1`. The pre-update compatibility check runs a metadata-only dump with that
+compression against every affected database before writers stop, so a client that is missing, older
+than the server, or built without zstd is blocked before any downtime. Homebrew's `libpq` formula is
+built without zstd; on a machine where PostgreSQL runs in Docker, install a full client package such as
+`postgresql@18` instead. `pg_dump` may be newer than the server but must not be older (the server
+itself is PostgreSQL 16 or newer). If a client is unusable despite the check, the dump fails with a
+compression-algorithm or server-version error before `may_commit`, no controlled migration starts, and
+the previous programs remain available for rollback.
 
 ### Stopped database backup and recovery
 

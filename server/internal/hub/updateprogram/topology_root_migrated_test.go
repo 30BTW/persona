@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/hub"
@@ -261,4 +262,138 @@ func topologyShortTempDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return dir
+}
+
+// TestControlledTopologyBlocksUnusableDumpClientBeforeDowntime verifies that a
+// pg_dump found on PATH but unable to use zstd fails the dump probe before any
+// writer is stopped or backup directory is created.
+func TestControlledTopologyBlocksUnusableDumpClientBeforeDowntime(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("controlled topology fixture needs a Unix Hub")
+	}
+	base := os.Getenv(dbtest.Env)
+	if base == "" {
+		t.Skip("disposable PostgreSQL is required")
+	}
+	hubURL, dropHub, err := dbtest.Own(t.Context(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(dropHub)
+	dbHandle, err := db.Open(t.Context(), hubURL, db.HubSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbHandle.Close()
+	configDir := t.TempDir()
+	managerURL, dropManager, err := dbtest.Own(t.Context(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(dropManager)
+	managerParsed, err := url.Parse(managerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := managerconf.OwnDatabase{URL: managerURL, Name: managerParsed.Path[1:], Moved: time.Now()}
+	if err := managerconf.WriteOwnDatabase(configDir, manager); err != nil {
+		t.Fatal(err)
+	}
+	managerDB, err := db.Open(t.Context(), managerURL, db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := managerDB.MarkMovedIn(t.Context(), "fresh install"); err != nil {
+		managerDB.Close()
+		t.Fatal(err)
+	}
+	managerDB.Close()
+	policy, err := installupgrade.ParseHubPolicy([]byte(`{"format":1,"hub_from_generation":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := db.Attach(t.Context(), hubURL, db.HubSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer active.Close()
+	databases, err := updateprogram.InspectHubDatabases(t.Context(), &updateprogram.DatabaseConfig{
+		Dir: configDir, DatabaseURL: hubURL, AssistantStartsBuiltin: true,
+	}, active, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if databases.Plan().Empty() {
+		t.Fatal("expected a controlled Hub cutover plan")
+	}
+
+	tools := t.TempDir()
+	marker := filepath.Join(tools, "dump-called")
+	script := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$@" > %q
+for arg in "$@"; do
+  case "$arg" in
+    --compress=zstd*) echo "compression algorithm zstd is unsupported" >&2; exit 1 ;;
+  esac
+done
+exit 0
+`, marker)
+	if err := os.WriteFile(filepath.Join(tools, "pg_dump"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", tools)
+
+	why := updateprogram.BreakingTopology(t.Context(), databases.Plan(), databases.Split(), updateprogram.TopologyDeps{
+		EdgeStatus: func() (hubedge.Msg, error) {
+			return hubedge.Msg{CutoverProto: updateprogram.RequiredCutoverProto}, nil
+		},
+		Target:      func() (string, error) { return filepath.Join(configDir, "personad"), nil },
+		Services:    updateprogram.Finder{},
+		InstallRoot: filepath.Join(configDir, "update"),
+		DatabaseURL: hubURL,
+		ConfigDir:   configDir,
+		Assistant:   updateprogram.AssistantTopologyConfig{StartsBuiltin: true},
+	})
+	if why != "upgrade_install_pg_dump" {
+		t.Fatalf("unusable dump client reason = %q, want upgrade_install_pg_dump", why)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("dump probe did not invoke pg_dump: %v", err)
+	}
+	backupRoot := updateprogram.InstallState(filepath.Join(configDir, "update")).BackupRoot()
+	if _, err := os.Stat(backupRoot); !os.IsNotExist(err) {
+		t.Fatalf("preflight created the backup root %s: %v", backupRoot, err)
+	}
+	// The topology check is read-only: the database remains writable, so writers were never stopped.
+	conn, err := pgx.Connect(t.Context(), hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(t.Context())
+	if _, err := conn.Exec(t.Context(), "CREATE TABLE preflight_write_probe (id int)"); err != nil {
+		t.Fatalf("database is not writable after preflight: %v", err)
+	}
+}
+
+// TestControlledTopologySkipsDumpProbeForOrdinaryUpgrade ensures the client
+// probe only runs when a controlled database cutover actually matches.
+func TestControlledTopologySkipsDumpProbeForOrdinaryUpgrade(t *testing.T) {
+	tools := t.TempDir()
+	marker := filepath.Join(tools, "dump-called")
+	script := fmt.Sprintf(`#!/bin/sh
+echo called > %q
+exit 0
+`, marker)
+	if err := os.WriteFile(filepath.Join(tools, "pg_dump"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", tools)
+	why := updateprogram.BreakingTopology(context.Background(), installupgrade.CutoverPlan{}, false,
+		updateprogram.TopologyDeps{InstallRoot: t.TempDir()})
+	if why != "" {
+		t.Fatalf("ordinary upgrade was gated: %q", why)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("pg_dump probe ran for an ordinary upgrade")
+	}
 }

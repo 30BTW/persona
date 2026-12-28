@@ -117,7 +117,7 @@
   "upgrade_split_database": "Persona サーバーと組み込みマネージャーがデータベースを共有しています。組み込みマネージャーのデータベースを分離してから更新してください。",
   "upgrade_restart_edge": "Persona サーバーの入口プロセスでは、このデータベース更新を保護できません。現在のプログラムで Persona サーバーのシステムサービスを再起動してから、もう一度確認してください。",
   "upgrade_split_node": "Persona サーバーを動かしているコンピューターで、Persona のバックグラウンドサービスが Persona サーバーと同じプログラムを使用しています。バックグラウンドサービスを専用の persona-node に切り替えるか、停止して無効にしてから更新してください。",
-  "upgrade_install_pg_dump": "Persona サーバーが pg_dump を見つけられません。Persona サーバーの実行環境に PostgreSQL クライアントツールをインストールしてから更新してください。",
+  "upgrade_install_pg_dump": "Persona サーバーで使用可能な pg_dump がありません。データベースと同じメジャーバージョン以上で zstd 対応の PostgreSQL クライアントツールをインストールしてください。Homebrew の libpq には zstd が含まれないため、postgresql@18 などの完全な PostgreSQL パッケージを使用してください。その後更新してください。",
   "upgrade_restore_permission": "Persona サーバーは、バックアップを復元できることを確認できません。pg_restore と psql がインストールされ、バックアップ用アカウントがプライマリでデータベースを作成し、名前を変更できることを確認してください。",
   "upgrade_backup_space": "データベースのバックアップに十分な空き容量を確認できませんでした。Persona サーバーを動かしているコンピューターで空き容量を確保してから、もう一度確認してください。",
   "upgrade_controlled_runner": "このバージョンのデータベース移行には、書き込みの停止と検証済みのバックアップが必要です。この手順に対応したインストーラーを使用してください。"
