@@ -1368,9 +1368,11 @@ async function showSetup(): Promise<void> {
         } catch (error) {
           // Do not leave a live window using a hub that the setup state no longer owns.
           if (generation === hubWindow.generation && hub?.url.href === next.url.href) {
-            hub = undefined;
+            hub = previousHub;
             hubRoute = previousRoute;
             hubPins = previousPins;
+            pendingInitialURL = undefined;
+            connectionFailed = attempt.previousConnectionFailed;
             stopRouteController();
             hubWindow.replace();
             const failedWindow = mainWindow;
