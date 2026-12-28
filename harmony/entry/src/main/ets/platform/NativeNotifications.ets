@@ -22,7 +22,8 @@ export class NativeNotifications {
   @Trace error: string = '';
   private context: common.UIAbilityContext | undefined;
   private seen: string[] = [];
-  private inFlight: Set<string> = new Set();
+  private inFlight: Map<string, number> = new Map();
+  private flightSeq: number = 0;
   private sequence: number = Math.floor(Date.now() % 2147483646);
   private epoch: number = 0;
   private hubEpochs: Map<string, number> = new Map();
@@ -107,9 +108,13 @@ export class NativeNotifications {
     const row = catalog.find((item) => item.machine === machine && (item.session || item.id) === session);
     if (row && Wire.bool(row.data(), 'quiet')) return;
     const key = this.identity(model, data); if (this.seen.includes(key) || this.inFlight.has(key)) return;
-    this.inFlight.add(key);
+    const flightId = ++this.flightSeq;
+    this.inFlight.set(key, flightId);
     const generation = model.connectionGeneration(), scope = model.scope(), profile = model.profile.id, manager = model.profile.manager;
     const id = this.sequence = this.sequence % 2147483646 + 1, epoch = this.epoch, hubEpoch = this.hubEpochs.get(profile) || 0;
+    const stillCurrent = (): boolean => epoch === this.epoch && hubEpoch === (this.hubEpochs.get(profile) || 0) &&
+      model.owns(generation, scope) && model.alerts && this.granted;
+    let publishedOk = false;
     try {
       const bundleName = getCachedBundleName();
       if (!bundleName) throw new Error('bundle_info_unavailable');
@@ -123,10 +128,12 @@ export class NativeNotifications {
             [profile, manager, MEETING_GUARD_CATEGORY, rawLink || '/meetings', guardRecordingId]
           )
         : await this.sessionTarget(model, catalog, row, machine, session, profile, manager);
+      if (!stillCurrent()) return;
       const agent = await wantAgent.getWantAgent({ wants: [{ bundleName: bundleName, abilityName: 'EntryAbility', action: NOTIFICATION_ACTION, parameters: target }],
         actionType: wantAgent.OperationType.START_ABILITY, requestCode: id, actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG] });
       let actionButtons: Array<notificationManager.NotificationActionButton> | undefined = undefined;
       if (guardRecordingId) {
+        if (!stillCurrent()) return;
         const endParams = Wire.payload(
           ['profile', 'manager', 'notificationCategory', 'notificationAction', 'recording_id'],
           [profile, manager, MEETING_GUARD_CATEGORY, MEETING_GUARD_END_ACTION, guardRecordingId]
@@ -140,7 +147,7 @@ export class NativeNotifications {
         });
         actionButtons = [{ title: tr('meeting_guard_end_action'), wantAgent: endAgent }];
       }
-      if (epoch !== this.epoch || hubEpoch !== (this.hubEpochs.get(profile) || 0) || !model.owns(generation, scope) || !model.alerts || !this.granted) return;
+      if (!stillCurrent()) return;
       const request: notificationManager.NotificationRequest = {
         id: id, content: { notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
           normal: { title: Wire.text(data, 'title', tr('persona')).slice(0, 256), text: Wire.text(data, 'body', Wire.text(data, 'subtitle')).slice(0, 2048) } },
@@ -155,18 +162,22 @@ export class NativeNotifications {
       this.published.set(id, profile);
       for (const previous of this.published.keys()) { if (this.published.size <= 128) break; this.published.delete(previous); }
       await notificationManager.publish(request);
-      if (epoch !== this.epoch || hubEpoch !== (this.hubEpochs.get(profile) || 0) || !model.owns(generation, scope) || !model.alerts || !this.granted) {
+      publishedOk = true;
+      if (!stillCurrent()) {
         await this.cancel(id); this.published.delete(id); return;
       }
       this.seen = this.seen.concat([key]).slice(-128);
-    } catch (_) { if (epoch === this.epoch && model.owns(generation, scope)) this.error = 'notifications_unavailable'; }
-    finally { this.inFlight.delete(key); }
+    } catch (_) {
+      if (!publishedOk) this.published.delete(id);
+      if (stillCurrent()) this.error = 'notifications_unavailable';
+    }
+    finally { if (this.inFlight.get(key) === flightId) this.inFlight.delete(key); }
   }
   async clear(hub: string = ''): Promise<void> {
     if (!hub) { this.epoch++; this.seen = []; this.inFlight.clear(); this.published.clear(); await notificationManager.cancelAll(); return; }
     this.hubEpochs.set(hub, (this.hubEpochs.get(hub) || 0) + 1);
     this.seen = this.seen.filter((key: string) => !isHubStateKey('draft:' + key, hub));
-    for (const key of this.inFlight) if (isHubStateKey('draft:' + key, hub)) this.inFlight.delete(key);
+    for (const key of Array.from(this.inFlight.keys())) if (isHubStateKey('draft:' + key, hub)) this.inFlight.delete(key);
     const ids = new Set<number>();
     for (const id of this.published.keys()) if (this.published.get(id) === hub) ids.add(id);
     let failed = false;
