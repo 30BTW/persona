@@ -566,7 +566,7 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 		lcancel()
 		listedOK := err == nil
 		if listedOK {
-			m.acceptSessionsListWithCompleteness(snap, list.Sessions, !list.Incomplete, true)
+			m.acceptSessionsListWithCompleteness(snap, list.Sessions, list.Complete(), true)
 			m.notePersonaFilterCounts(list.PersonaFilter)
 			updates = true
 		} else if ctx.Err() == nil {
@@ -735,7 +735,7 @@ func (m *Machine) retryInitialSessionGate(ctx context.Context, peer *rpc.Peer, i
 				list, err := buswire.Call(lctx, peer, devicewire.SessionsListMethod, buswire.None{})
 				lcancel()
 				if err == nil {
-					m.acceptSessionsListWithCompleteness(snapshot, list.Sessions, !list.Incomplete, true)
+					m.acceptSessionsListWithCompleteness(snapshot, list.Sessions, list.Complete(), true)
 					m.notePersonaFilterCounts(list.PersonaFilter)
 					listedOK = true
 					m.slog().Info("retried initial sessions.list succeeded", slog.String("event", "initial_list_retry_ok"), slog.String("machine_id", m.cfg.ID), slog.Int("sessions", len(list.Sessions)))

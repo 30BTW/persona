@@ -879,8 +879,8 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	}
 	clear(out[j:])
 	if j == 0 {
-		// No row kept is nil, as the list always was: sessions.changed and sessions.list say null, not [], and the manager
-		// takes [] from a sessions.list as a list emptied (devices.go), null as none given.
+		// No row kept is nil, as the list always was: sessions.changed says null, not []. The manager takes both as a
+		// complete empty list (devicewire.SessionsListReply).
 		n.foregroundStall.observe(nil, now, nil)
 		return nil
 	}

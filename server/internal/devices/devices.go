@@ -1024,12 +1024,9 @@ func (d *Devices) callNode(ctx context.Context, p devicewire.NodeCall) (_ json.R
 	}
 	d.observeQuotaCheck(p.Method, out)
 	if p.Method == "sessions.list" { // the hub had the node list them again (its agent filters): the manager's list
-		var list struct {
-			Sessions   []proto.Session `json:"sessions"`
-			Incomplete bool            `json:"incomplete"`
-		}
-		if json.Unmarshal(out, &list) == nil && list.Sessions != nil {
-			sessions, accepted := m.acceptSessionsListWithCompleteness(snapshot, list.Sessions, !list.Incomplete, true)
+		var list devicewire.SessionsListReply
+		if json.Unmarshal(out, &list) == nil && list.SessionsPresent {
+			sessions, accepted := m.acceptSessionsListWithCompleteness(snapshot, list.Sessions, list.Complete(), true)
 			if accepted && m.hasRouteLeaseAnnotations() {
 				if raw, merr := json.Marshal(map[string]any{"sessions": sessions}); merr == nil {
 					out = raw
@@ -1270,15 +1267,12 @@ func (d *Devices) Relist(ctx context.Context, id string) error {
 	if m == nil {
 		return ErrNoMachine
 	}
-	var list struct {
-		Sessions   []proto.Session `json:"sessions"`
-		Incomplete bool            `json:"incomplete"`
-	}
+	var list devicewire.SessionsListReply
 	snapshot := new(sessionSnapshot)
 	if err := m.callWithSnapshot(ctx, "sessions.list", json.RawMessage(`{}`), &list, snapshot); err != nil {
 		return err
 	}
-	m.acceptSessionsListWithCompleteness(snapshot, list.Sessions, !list.Incomplete, true)
+	m.acceptSessionsListWithCompleteness(snapshot, list.Sessions, list.Complete(), true)
 	return nil
 }
 

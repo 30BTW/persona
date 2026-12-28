@@ -1413,26 +1413,28 @@ func (m *Machine) session(id string) (proto.Session, bool) {
 // decodeSessions decodes a node's sessions.changed as json.Unmarshal does, false when it does not decode: only the
 // sessions whose bytes changed since its last list (proto.SessionListDecoder), unless the event is one
 // proto.ScanSessionList leaves to json.Unmarshal. raws are the rows' bytes, nil for a list json.Unmarshal decoded.
-func (m *Machine) decodeSessions(params json.RawMessage) (list []proto.Session, raws []string, incomplete bool, ok bool) {
+// present reports whether the event carried a "sessions" member, including an explicit null: that is a complete empty
+// list, while a missing member is an inventory the node did not give.
+func (m *Machine) decodeSessions(params json.RawMessage) (list []proto.Session, raws []string, incomplete, present bool, ok bool) {
 	if rest, rows, scanned := proto.ScanSessionList(params); scanned && proto.DecodeChangedSessions {
 		if len(rest) > 2 {
 			var meta struct {
 				Incomplete bool `json:"incomplete"`
 			}
 			if err := json.Unmarshal(rest, &meta); err != nil {
-				return nil, nil, false, false
+				return nil, nil, false, false, false
 			}
 			incomplete = meta.Incomplete
 		}
 		list, raws, err := m.lists.Decode(rows)
-		return list, raws, incomplete, err == nil
+		// ScanSessionList accepts only an array value for sessions, so the member is present here.
+		return list, raws, incomplete, true, err == nil
 	}
-	var p struct {
-		Sessions   []proto.Session `json:"sessions"`
-		Incomplete bool            `json:"incomplete"`
+	var p devicewire.SessionsListReply // the same members as a sessions.list answer
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, nil, false, false, false
 	}
-	err := json.Unmarshal(params, &p)
-	return p.Sessions, nil, p.Incomplete, err == nil
+	return p.Sessions, nil, p.Incomplete, p.SessionsPresent, true
 }
 
 // onEvent takes what is the manager's of a node's event, and passes every event on to the hub as it came.
@@ -1480,29 +1482,33 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 		defer m.sessionsEventMu.Unlock() // held through OnEvent and forward below
 		var list []proto.Session
 		var raws []string
-		var incomplete bool
+		var incomplete, present bool
 		var ok bool
 		if patched && patchedList != nil {
 			list, raws, ok = patchedList, patchedRaws, true
+			present = true // a patch rebuilds the whole list
 		} else {
-			list, raws, incomplete, ok = m.decodeSessions(params)
+			list, raws, incomplete, present, ok = m.decodeSessions(params)
 		}
 		if !ok {
 			m.listBase.forget()
 		} else {
-			if incomplete {
+			// A missing sessions member is an inventory the node did not give: treat it as incomplete. An explicit
+			// null is a complete empty list (nodes through v0.24 encode zero sessions as null).
+			complete := present && !incomplete
+			if !complete {
 				m.listBase.lost() // the node writes whole lists until a complete one: no request is outstanding
 			} else {
 				m.listBase.take(list, raws, patched)
 			}
 			var annotated bool
-			if patched && !incomplete {
+			if patched && complete {
 				annotated = m.setSessionsPatchEvent(list, true, patchedDelta)
 			} else {
-				annotated = m.setSessionsEvent(list, !incomplete)
+				annotated = m.setSessionsEvent(list, complete)
 			}
 			if annotated {
-				if raw, err := json.Marshal(sessionEventPayload(list, !incomplete)); err == nil {
+				if raw, err := json.Marshal(sessionEventPayload(list, complete)); err == nil {
 					params = raw
 				}
 			}

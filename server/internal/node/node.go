@@ -2569,8 +2569,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		// The node no longer refuses an update while conversations are busy — every session is held by a
 		// detached session host and handed over at the exit. The legacy Hub deployment path still decodes
 		// update_busy from older nodes; the current session_host_v1 flow does not read it.
-		// An explicitly empty list is a successful read. Missing or null
-		// inventories cannot authorize a planned restart.
+		// An empty list goes as [], not null: hubs from v0.25.0 can read
+		// null here as a list not given, and hold a planned restart.
 		if visible == nil {
 			visible = []proto.Session{}
 		}
