@@ -641,4 +641,187 @@ describe("StoragePanel", () => {
       { targets: ["pip-cache"], dry_run: false, confirm: true },
     ]);
   });
+
+  it("prevents duplicate destructive cleanup requests and keeps the first request unaborted on rapid double-click", async () => {
+    let resolveCleanup!: (res: Response) => void;
+    const destructiveCalls: { body: unknown; signal?: AbortSignal | null }[] = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/machines/devbox/storage") {
+          return Promise.resolve(
+            json({ machine_id: "devbox", at: 1000, os: "linux", supported: true, collected_ms: 1, mounts: [] }),
+          );
+        }
+        if (url === "/api/v1/machines/devbox/storage/hotspots") {
+          return Promise.resolve(
+            json({
+              machine_id: "devbox",
+              at: 1001,
+              os: "linux",
+              partial: false,
+              duration_ms: 10,
+              categories: [
+                {
+                  id: "pip-cache",
+                  path: "~/.cache/pip",
+                  bytes: 500 * MB,
+                  reclaimable_bytes: 500 * MB,
+                  status: "ok",
+                  cleanable: true,
+                  cleanup_target_id: "pip-cache",
+                },
+              ],
+            }),
+          );
+        }
+        if (url === "/api/v1/machines/devbox/storage/cleanup" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as { targets: string[]; dry_run?: boolean; confirm?: boolean };
+          if (body.dry_run) {
+            return Promise.resolve(
+              json({
+                machine_id: "devbox",
+                dry_run: true,
+                estimated_bytes: 500 * MB,
+                freed_bytes: 0,
+                items: [{ target_id: "pip-cache", path: "~/.cache/pip", bytes: 500 * MB, status: "preview" }],
+              }),
+            );
+          }
+          destructiveCalls.push({ body, signal: init.signal });
+          return new Promise<Response>((resolve, reject) => {
+            const onAbort = () => reject(new DOMException("aborted", "AbortError"));
+            init.signal?.addEventListener("abort", onAbort, { once: true });
+            resolveCleanup = resolve;
+          });
+        }
+        return Promise.resolve(json({ error: "unexpected" }, 500));
+      }),
+    );
+
+    act(() => root.render(<StoragePanel machines={machines} />));
+    await flush();
+
+    click(scanButton());
+    await flush();
+    click(host.querySelector('[data-testid="storage-preview-cleanup"]'));
+    await flush();
+
+    const confirmBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="storage-confirm-cleanup"]')!;
+    act(() => {
+      confirmBtn.click();
+      confirmBtn.click();
+    });
+
+    expect(destructiveCalls).toHaveLength(1);
+    expect(destructiveCalls[0]?.signal?.aborted).toBe(false);
+
+    act(() => {
+      resolveCleanup(
+        json({
+          machine_id: "devbox",
+          dry_run: false,
+          estimated_bytes: 500 * MB,
+          freed_bytes: 500 * MB,
+          items: [{ target_id: "pip-cache", path: "~/.cache/pip", bytes: 500 * MB, status: "cleaned" }],
+        }),
+      );
+    });
+    await flush();
+
+    expect(host.querySelector('[data-testid="storage-cleanup-result"]')).not.toBeNull();
+  });
+
+  it("prevents duplicate hotspot scans and dry-run previews on rapid double-click before re-render", async () => {
+    let resolveScan!: (res: Response) => void;
+    let resolvePreview!: (res: Response) => void;
+    const scanSignals: Array<AbortSignal | null | undefined> = [];
+    const previewSignals: Array<AbortSignal | null | undefined> = [];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/machines/devbox/storage") {
+          return Promise.resolve(
+            json({ machine_id: "devbox", at: 1000, os: "linux", supported: true, collected_ms: 1, mounts: [] }),
+          );
+        }
+        if (url === "/api/v1/machines/devbox/storage/hotspots") {
+          scanSignals.push(init?.signal);
+          return new Promise<Response>((resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+            resolveScan = resolve;
+          });
+        }
+        if (url === "/api/v1/machines/devbox/storage/cleanup" && init?.method === "POST") {
+          previewSignals.push(init.signal);
+          return new Promise<Response>((resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+            resolvePreview = resolve;
+          });
+        }
+        return Promise.resolve(json({ error: "unexpected" }, 500));
+      }),
+    );
+
+    act(() => root.render(<StoragePanel machines={machines} />));
+    await flush();
+
+    const scanBtn = scanButton() as HTMLButtonElement;
+    act(() => {
+      scanBtn.click();
+      scanBtn.click();
+    });
+    expect(scanSignals).toHaveLength(1);
+    expect(scanSignals[0]?.aborted).toBe(false);
+
+    act(() => {
+      resolveScan(
+        json({
+          machine_id: "devbox",
+          at: 1001,
+          os: "linux",
+          partial: false,
+          duration_ms: 10,
+          categories: [
+            {
+              id: "pip-cache",
+              path: "~/.cache/pip",
+              bytes: 500 * MB,
+              reclaimable_bytes: 500 * MB,
+              status: "ok",
+              cleanable: true,
+              cleanup_target_id: "pip-cache",
+            },
+          ],
+        }),
+      );
+    });
+    await flush();
+
+    const previewBtn = host.querySelector<HTMLButtonElement>('[data-testid="storage-preview-cleanup"]')!;
+    act(() => {
+      previewBtn.click();
+      previewBtn.click();
+    });
+    expect(previewSignals).toHaveLength(1);
+    expect(previewSignals[0]?.aborted).toBe(false);
+
+    act(() => {
+      resolvePreview(
+        json({
+          machine_id: "devbox",
+          dry_run: true,
+          estimated_bytes: 500 * MB,
+          freed_bytes: 0,
+          items: [{ target_id: "pip-cache", path: "~/.cache/pip", bytes: 500 * MB, status: "preview" }],
+        }),
+      );
+    });
+    await flush();
+    expect(document.body.querySelector('[data-testid="storage-preview-list"]')).not.toBeNull();
+  });
 });
