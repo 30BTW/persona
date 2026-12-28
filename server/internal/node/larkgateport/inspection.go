@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
+	"github.com/nwverse/persona/server/internal/shellread"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -74,12 +75,28 @@ func ReadFormattingPipeline(cmd string, gates []proto.CommandGate, validTimeout 
 			if words[j], dynamic, _ = shellcmd.DecodeWord(arg, nil); dynamic {
 				return false
 			}
+			if i > 0 && hasUnquotedGlob(arg) {
+				return false
+			}
 		}
 		if i > 0 {
 			// Do not inherit larkFilters: sort/uniq have output paths, and this exception never includes interpreters or
-			// general-purpose print commands. Only these fixed stdin/stdout filters qualify.
+			// general-purpose print commands. Only these fixed stdin/stdout filters qualify, strictly over stdin.
 			switch words[0] {
-			case "jq", "head", "tail", "grep", "cut", "tr", "wc", "column":
+			case "jq", "head", "tail", "grep", "wc", "column":
+				if !shellread.StreamFilter(words) {
+					return false
+				}
+				continue
+			case "cut":
+				if !stdinCut(words[1:]) {
+					return false
+				}
+				continue
+			case "tr":
+				if !stdinTr(words[1:]) {
+					return false
+				}
 				continue
 			default:
 				return false
@@ -97,6 +114,125 @@ func ReadFormattingPipeline(cmd string, gates []proto.CommandGate, validTimeout 
 		}
 	}
 	return true
+}
+
+func hasUnquotedGlob(word *syntax.Word) bool {
+	for _, part := range word.Parts {
+		if lit, ok := part.(*syntax.Lit); ok && strings.ContainsAny(lit.Value, "*?[") {
+			return true
+		}
+	}
+	return false
+}
+
+// stdinCut accepts cut invocations that read strictly from stdin with no file operands.
+func stdinCut(args []string) bool {
+	hasSelector := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return hasSelector && i == len(args)-1
+		}
+		if strings.HasPrefix(a, "--") {
+			key, val, inline := strings.Cut(a, "=")
+			switch key {
+			case "--complement", "--only-delimited", "--zero-terminated":
+				if inline {
+					return false
+				}
+			case "--bytes", "--characters", "--fields":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if val == "" {
+					return false
+				}
+				hasSelector = true
+			case "--delimiter", "--output-delimiter":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+				}
+			default:
+				return false
+			}
+			continue
+		}
+		if !strings.HasPrefix(a, "-") || len(a) < 2 {
+			return false
+		}
+		for j := 1; j < len(a); j++ {
+			switch a[j] {
+			case 's', 'n', 'z':
+			case 'b', 'c', 'f':
+				val := a[j+1:]
+				if val == "" {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if val == "" {
+					return false
+				}
+				hasSelector = true
+				j = len(a)
+			case 'd':
+				if j+1 == len(a) {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+				}
+				j = len(a)
+			default:
+				return false
+			}
+		}
+	}
+	return hasSelector
+}
+
+// stdinTr accepts tr invocations with known boolean flags and 1 or 2 character-set operands.
+func stdinTr(args []string) bool {
+	afterEnd := false
+	operands := 0
+	for _, a := range args {
+		if !afterEnd && a == "--" {
+			afterEnd = true
+			continue
+		}
+		if !afterEnd && strings.HasPrefix(a, "--") {
+			switch a {
+			case "--complement", "--delete", "--squeeze-repeats", "--truncate-set1":
+				continue
+			default:
+				return false
+			}
+		}
+		if !afterEnd && operands == 0 && strings.HasPrefix(a, "-") && len(a) > 1 {
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 'c', 'C', 'd', 's', 't':
+				default:
+					return false
+				}
+			}
+			continue
+		}
+		operands++
+		if operands > 2 {
+			return false
+		}
+	}
+	return operands >= 1
 }
 
 // ArgsHaveShellExpansion reports whether the argument words of one split
