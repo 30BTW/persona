@@ -68,6 +68,7 @@ export struct AssistantHTMLCard {
   private modalController: webview.WebviewController = new webview.WebviewController();
   private inlineAttached: boolean = false;
   private modalAttached: boolean = false;
+  private mounted: boolean = false;
   private allowInlineBlankLoad: boolean = true;
   private allowModalBlankLoad: boolean = true;
   private inlineDocPending: boolean = false;
@@ -85,6 +86,7 @@ export struct AssistantHTMLCard {
   });
 
   aboutToAppear(): void {
+    this.mounted = true;
     this.unsubscribeBudget = HTMLExecutionBudget.shared.subscribe(() => {
       this.syncBudget();
     });
@@ -92,6 +94,7 @@ export struct AssistantHTMLCard {
   }
 
   aboutToDisappear(): void {
+    this.mounted = false;
     this.unsubscribeBudget?.();
     this.unsubscribeBudget = undefined;
     this.teardownExecution();
@@ -222,14 +225,16 @@ export struct AssistantHTMLCard {
 
   private resetControllerToBlank(controller: webview.WebviewController, inline: boolean): void {
     const attached = inline ? this.inlineAttached : this.modalAttached;
-    if (!attached) return;
     if (inline) {
+      this.inlineAttached = false;
       this.allowInlineBlankLoad = true;
       this.inlineDocPending = false;
     } else {
+      this.modalAttached = false;
       this.allowModalBlankLoad = true;
       this.modalDocPending = false;
     }
+    if (!attached) return;
     try {
       controller.stop();
       controller.loadUrl('about:blank');
@@ -302,6 +307,18 @@ export struct AssistantHTMLCard {
           JSON.stringify(frame.html) + ',' + (frame.finalized ? 'true' : 'false') + ');'
       ).catch(() => {});
     } catch (_) {}
+  }
+
+  @Monitor('expanded')
+  expandedChanged(): void {
+    if (this.expanded) {
+      this.resetControllerToBlank(this.inlineController, true);
+      this.modalAttached = false;
+    } else {
+      this.resetControllerToBlank(this.modalController, false);
+      this.inlineAttached = false;
+    }
+    this.loadedSignature = '';
   }
 
   @Monitor('active', 'env.foreground')
@@ -421,7 +438,13 @@ export struct AssistantHTMLCard {
   private applyDisplayMode(mode: HTMLCardDisplayMode): void {
     const wantExpanded = mode === 'fullscreen' || mode === 'side_panel';
     if (this.expanded === wantExpanded) return;
-    this.modalAttached = false;
+    if (wantExpanded) {
+      this.resetControllerToBlank(this.inlineController, true);
+      this.modalAttached = false;
+    } else {
+      this.resetControllerToBlank(this.modalController, false);
+      this.inlineAttached = false;
+    }
     this.loadedSignature = '';
     this.expanded = wantExpanded;
   }
@@ -525,10 +548,14 @@ export struct AssistantHTMLCard {
     }
     this.model.performHTMLAction(Wire.text(this.item, 'key') || this.componentKey, request, capturedVersion)
       .then((ok: boolean): void => {
-        this.actionState.complete(request, ok);
+        if (this.mounted && this.model.viewVersion === capturedVersion) {
+          this.actionState.complete(request, ok);
+        }
       })
       .catch((): void => {
-        this.actionState.complete(request, false);
+        if (this.mounted && this.model.viewVersion === capturedVersion) {
+          this.actionState.complete(request, false);
+        }
       });
   }
 
