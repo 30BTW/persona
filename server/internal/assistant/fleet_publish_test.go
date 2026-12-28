@@ -690,12 +690,13 @@ func TestFleetOfflineSidebarBatch(t *testing.T) {
 func TestNodeEventProjectionKeepsTurnBoundary(t *testing.T) {
 	for _, burst := range []bool{false, true} {
 		ft, _ := newLogicalIndexFleet(t, false)
-		row := proto.Session{SessionID: "x", Status: proto.StatusIdle, Rev: 1}
+		handed, row := []string(nil), proto.Session{SessionID: "x", Status: proto.StatusIdle, Rev: 1}
+		ft.s.sessionsSeen = func(d DeviceSessions) { handed = append(handed, d.Sessions[0].Status) }
 		ft.s.fleetKeepPrevious("mac", []proto.Session{row})
 		logicalhistorytest.NewEvents(ft.s.inOrder, ft.sessions).Turn(t, row, burst)
 		got := ft.s.fleetPrevious("mac")["x"]
-		if gen, ok := donealert.TurnGen(ft.s.turnsBook(), "mac/x"); !ok || gen != 2 || got.Status != proto.StatusDone || got.Rev != 3 {
-			t.Fatalf("burst=%v row=%+v tracked=%v generation=%d", burst, got, ok, gen)
+		if gen, ok := donealert.TurnGen(ft.s.turnsBook(), "mac/x"); !ok || gen != 2 || got.Status != proto.StatusDone || got.Rev != 3 || burst && !slices.Equal(handed, []string{proto.StatusDone}) {
+			t.Fatalf("burst=%v row=%+v tracked=%v generation=%d handed=%v, want both edges and SessionsChanged on the newest list only", burst, got, ok, gen, handed)
 		}
 	}
 }
@@ -722,9 +723,8 @@ func TestNodeEventOldConnectionListDoesNotStampNewConnection(t *testing.T) {
 		defer ft.d.mu.Unlock()
 		ft.d.machines["mac"].unlisted, ft.d.machines["mac"].connected = unlisted, time.Unix(1000, 0)
 	}, func() time.Time { return ft.s.fleetPreviousConn("mac") })
-	status := ft.s.fleetPrevious("mac")["x"].Status
-	if _, ended := ft.s.turnsBook().EndedAt("mac/x"); ended || status != proto.StatusUnknown {
-		t.Fatalf("first stop=%s ended=%v", status, ended)
+	if _, ended := ft.s.turnsBook().EndedAt("mac/x"); ended || ft.s.fleetPrevious("mac")["x"].Status != proto.StatusUnknown {
+		t.Fatalf("first stop=%s ended=%v", ft.s.fleetPrevious("mac")["x"].Status, ended)
 	}
 }
 func TestNodeEventOldDoneDoesNotSettleLaterSendWait(t *testing.T) {

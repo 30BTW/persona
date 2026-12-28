@@ -62,7 +62,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 }
 
 func (s *Service) setSessionsFromNode(machine string, list []proto.Session, p logicalhistory.Projection) {
-	now, after, projecting := p.Begin(s.inOrder)
+	now, after := p.Begin(s.inOrder)
 	delta := p.Delta(&s.fleet.dirty, s.devs, machine)
 	list = s.deletionRows(context.Background(), machine, list, false)
 	list = slices.DeleteFunc(list, func(row proto.Session) bool { return row.IsDeleted() })
@@ -253,12 +253,8 @@ func (s *Service) setSessionsFromNode(machine string, list []proto.Session, p lo
 	s.sessionsChanged(machine)
 	s.searchIndex().ObserveSessions(machine, list) // the chat search index reads what changed (searchindex)
 	s.durableHistory().ObserveSessions(machine, list)
-	d := DeviceSessions{MachineID: machine, Sessions: list, Connected: connected}
-	if projecting {
-		after(func() { s.SessionsChanged(context.Background(), d) })
-	} else {
-		s.fleet.q.lists.Put(machine, d, after, func(d DeviceSessions) { s.SessionsChanged(context.Background(), d) })
-	}
+	// Messages from other conversations, for those no longer running; the todos' links and herdr marks (newest list only, a projected one too: #27746).
+	s.fleet.q.lists.Put(machine, DeviceSessions{MachineID: machine, Sessions: list, Connected: connected}, s.inOrder, func(d DeviceSessions) { s.SessionsChanged(context.Background(), d) })
 }
 
 // turnEndSeen is what a working → stopped edge of sess starts: its finished push, the next message's suggestion and the turn's end for the conversations and tasks (TurnEnded). The caller ends a "just me" mark after it (justMeEnded).

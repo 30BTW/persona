@@ -1,5 +1,21 @@
 # Lessons: hub / node and networking
 
+## An ordered queue of whole snapshots needs a limit of its own (2026-12-28)
+
+`sessions.changed` was projected on the device worker, whose queue is held to 16 MiB per machine. Moving the projection
+to the assistant's ordered queue kept that worker free and moved the backlog to a queue without a limit: every waiting
+event held a copy of the machine's whole list (about 1.5 KB a session before its text), and two lists that differ in
+one session's status could not share a place. The same change handed every waiting list to `SessionsChanged`, which had
+taken only the newest one per machine since #27746, so the worker also got slower as the backlog grew. A manager whose
+worker was busy all the time grew by about 9 GB an hour in a soak.
+
+- Work moved off a bounded queue needs a limit where it lands. Say what gives way when it is full, and what that loses.
+- A rule that two events may not be merged is not a limit: with many Agents at work hardly any two lists are alike.
+- What reads only the latest state takes the newest value per key (`internal/assistant/coalesce`), however its caller is
+  scheduled.
+- A soak in which the consumer keeps up shows nothing. Slow the consumer down or raise the rate until it is never idle,
+  then compare heap profiles (`-sample_index=inuse_space`) taken minutes apart.
+
 ## Pool headroom belongs to a PostgreSQL server (#45388)
 
 Different database names can share one connection limit. Idle clients still occupy slots and a separate
