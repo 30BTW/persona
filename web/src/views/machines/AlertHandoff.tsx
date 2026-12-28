@@ -1,10 +1,10 @@
 // Confirm the selected work and destination before asking the assistant to move it in the background.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { sessionTitle, stateOf } from "../../lib/format";
 import { rankTargets } from "../../lib/machine-capabilities";
 import { onToolsChange, requestTools, toolsOf } from "../../lib/machine-diagnosis";
-import { errorText } from "../../lib/api";
+import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { conversationPage } from "../../lib/conversation-page";
 import { machineID, sessionID } from "../../lib/ids-wire";
 import { defaultHandoff, MACHINE_HANDOFF_LIMIT, newMachineHandoffID, queueMachineHandoff } from "../../lib/machine-handoff";
@@ -14,6 +14,22 @@ import { getState } from "../../lib/store";
 import type { Machine, MachineMetrics, Session } from "../../lib/types";
 import { Button, cx, Dialog, StatePill, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+
+interface HandoffState {
+  scope: string;
+  picked: Set<string>;
+  target: string;
+  asking: { target: Machine; agents: Session[] } | null;
+  sending: boolean;
+}
+
+const initialHandoffState = (scope: string, agents: readonly Session[], best: string): HandoffState => ({
+  scope,
+  picked: new Set(defaultHandoff(agents).map((s) => s.session_id)),
+  target: best,
+  asking: null,
+  sending: false,
+});
 
 function useToolsTick(): number {
   const [n, setN] = useState(0);
@@ -30,8 +46,9 @@ export function HandoffStep({ source, agents, machines, metrics, launcherIssues,
   onBack: () => void;
   onDone: () => void;
 }) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const scopeKey = `${owner}\0${source.id}`;
   const tick = useToolsTick();
-  const [picked, setPicked] = useState<Set<string>>(() => new Set(defaultHandoff(agents).map((s) => s.session_id)));
   // the tools of the online computers, for the ranking (asked lazily, at most three at a time, kept 10 minutes)
   useEffect(() => {
     for (const m of [source, ...machines]) if (m.online) requestTools(m.id);
@@ -46,14 +63,53 @@ export function HandoffStep({ source, agents, machines, metrics, launcherIssues,
     [source, machines, metrics, launcherIssues, tick],
   );
   const best = ranked.find((r) => r.eligible)?.machine.id ?? "";
-  const [target, setTarget] = useState<string>(best);
+
+  const [state, setState] = useState<HandoffState>(() => initialHandoffState(scopeKey, agents, best));
+  const active = state.scope === scopeKey ? state : initialHandoffState(scopeKey, agents, best);
+  if (state.scope !== scopeKey) {
+    setState(active);
+  }
+  const { picked, target, asking, sending } = active;
+
+  const mountedRef = useRef(true);
+  const prevScopeRef = useRef(scopeKey);
+  const scopeEpochRef = useRef(0);
+  const sendingRef = useRef(false);
+  const lastSubmission = useRef<{ selection: string; request: MachineHandoffRequest } | null>(null);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sendingRef.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (prevScopeRef.current !== scopeKey) {
+      prevScopeRef.current = scopeKey;
+      scopeEpochRef.current += 1;
+      sendingRef.current = false;
+      lastSubmission.current = null;
+    }
+  }, [scopeKey]);
+
+  const patch = (next: Partial<HandoffState>) => {
+    setState((cur) => ({
+      ...(cur.scope === scopeKey ? cur : initialHandoffState(scopeKey, agents, best)),
+      ...next,
+    }));
+  };
+
   useEffect(() => {
     // the pick goes away when that computer is no longer eligible; a first eligible one is picked when there was none
-    if (!ranked.some((r) => r.eligible && r.machine.id === target)) setTarget(best);
-  }, [ranked, target, best]);
-  const [asking, setAsking] = useState<{ target: Machine; agents: Session[] } | null>(null);
-  const lastSubmission = useRef<{ selection: string; request: MachineHandoffRequest }>(null);
-  const [sending, setSending] = useState(false);
+    if (!ranked.some((r) => r.eligible && r.machine.id === target)) {
+      setState((cur) => (cur.scope === scopeKey && cur.target !== best ? { ...cur, target: best } : cur));
+    }
+  }, [ranked, target, best, scopeKey]);
+
   const chosen = agents.filter((s) => picked.has(s.session_id));
   const to = machines.find((m) => m.id === target);
 
@@ -61,30 +117,56 @@ export function HandoffStep({ source, agents, machines, metrics, launcherIssues,
     const next = new Set(picked);
     if (next.has(sid)) next.delete(sid);
     else if (next.size < MACHINE_HANDOFF_LIMIT) next.add(sid);
-    setPicked(next);
+    patch({ picked: next });
   };
   const send = async () => {
-    if (!asking || sending) return;
+    const reqOwner = credentialOwner();
+    const reqScope = scopeKey;
+    const reqAsking = asking;
+    if (!reqAsking || sendingRef.current || sending || reqOwner !== owner || prevScopeRef.current !== reqScope) return;
+    const reqEpoch = scopeEpochRef.current;
     const assistant = getState().assistant;
     const manager = source.manager ?? assistant?.manager;
-    const sessionIDs = asking.agents.map((s) => sessionID(s.session_id));
-    const selection = JSON.stringify([source.id, asking.target.id, [...sessionIDs].sort()]);
+    const sessionIDs = reqAsking.agents.map((s) => sessionID(s.session_id));
+    const selection = JSON.stringify([reqOwner, source.id, reqAsking.target.id, [...sessionIDs].sort()]);
     const request = lastSubmission.current?.selection === selection ? lastSubmission.current.request : {
-      request_id: newMachineHandoffID(), source_machine_id: machineID(source.id), target_machine_id: machineID(asking.target.id), session_ids: sessionIDs,
+      request_id: newMachineHandoffID(), source_machine_id: machineID(source.id), target_machine_id: machineID(reqAsking.target.id), session_ids: sessionIDs,
     };
     lastSubmission.current = { selection, request };
-    setSending(true);
+    sendingRef.current = true;
+    patch({ sending: true });
+    const isSameScope = () => scopeEpochRef.current === reqEpoch && credentialOwner() === reqOwner;
+    const isLocalCurrent = () => mountedRef.current && prevScopeRef.current === reqScope && isSameScope();
     try {
       const item = await queueMachineHandoff(request, manager);
+      if (prevScopeRef.current === reqScope && isSameScope()) {
+        lastSubmission.current = null;
+      }
+      if (!isSameScope()) return;
+      const targetMachineId = assistant?.main_machine_id ?? assistant?.machine_id;
       toast(t("machines-alerts.handoff_saved"), "ok", {
         label: t("machines-alerts.handoff_view_progress"),
-        run: () => navigate(conversationPage(item.conversation, assistant?.main_machine_id ?? assistant?.machine_id, manager)),
+        run: () => {
+          if (credentialOwner() === reqOwner) {
+            navigate(conversationPage(item.conversation, targetMachineId, manager));
+          }
+        },
       });
-      onDone();
+      if (isLocalCurrent()) {
+        setState((cur) => (cur.scope === reqScope ? { ...cur, asking: null, sending: false } : cur));
+        onDoneRef.current();
+      }
     } catch (e) {
-      toast(errorText(e), "error");
+      if (isLocalCurrent()) {
+        toast(errorText(e), "error");
+      }
     } finally {
-      setSending(false);
+      if (prevScopeRef.current === reqScope && isSameScope()) {
+        sendingRef.current = false;
+      }
+      if (isLocalCurrent()) {
+        setState((cur) => (cur.scope === reqScope && cur.sending ? { ...cur, sending: false } : cur));
+      }
     }
   };
 
@@ -128,7 +210,7 @@ export function HandoffStep({ source, agents, machines, metrics, launcherIssues,
             data-target={r.machine.id}
             data-eligible={r.eligible}
           >
-            <input type="radio" name="handoff-target" className="size-4 shrink-0 accent-accent" disabled={!r.eligible} checked={target === r.machine.id} onChange={() => setTarget(r.machine.id)} />
+            <input type="radio" name="handoff-target" className="size-4 shrink-0 accent-accent" disabled={!r.eligible} checked={target === r.machine.id} onChange={() => patch({ target: r.machine.id })} />
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5">
                 <span className="truncate text-meta font-medium text-ink">{r.machine.name}</span>
@@ -144,7 +226,7 @@ export function HandoffStep({ source, agents, machines, metrics, launcherIssues,
 
       {agents.length > MACHINE_HANDOFF_LIMIT && <p className="text-submeta text-ink-3">{t("machines-alerts.handoff_limit", { count: MACHINE_HANDOFF_LIMIT })}</p>}
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Button tone="primary" icon="forward" disabled={!to || !chosen.length} onClick={() => to && setAsking({ target: to, agents: chosen })} testId="handoff-next">
+        <Button tone="primary" icon="forward" disabled={!to || !chosen.length} onClick={() => to && patch({ asking: { target: to, agents: chosen } })} testId="handoff-next">
           {t("machines-alerts.handoff_send")}
         </Button>
         <span className="text-submeta text-ink-3">{t("machines-alerts.handoff_note")}</span>
@@ -152,11 +234,11 @@ export function HandoffStep({ source, agents, machines, metrics, launcherIssues,
 
       <Dialog
         open={!!asking}
-        onClose={() => !sending && setAsking(null)}
+        onClose={() => !sending && !sendingRef.current && patch({ asking: null })}
         title={t("machines-alerts.handoff_confirm_title")}
         footer={
           <>
-            <Button tone="quiet" disabled={sending} onClick={() => setAsking(null)}>
+            <Button tone="quiet" disabled={sending} onClick={() => patch({ asking: null })}>
               {t("common.cancel")}
             </Button>
             <Button tone="primary" busy={sending} onClick={() => void send()} testId="handoff-confirm">
