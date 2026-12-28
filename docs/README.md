@@ -293,6 +293,7 @@ see [Extensions](#extensions).
 - [`docs/extensions/lark-migration.md`](extensions/lark-migration.md) Feature migration history
 - [`docs/extensions/lark-migration-inventory.md`](extensions/lark-migration-inventory.md) Source ownership and migration checklist
 - [`docs/extensions/deepseek-speech.md`](extensions/deepseek-speech.md) DeepSeek speech
+- [`docs/extensions/doubao-asr.md`](extensions/doubao-asr.md) Doubao ASR (unofficial private endpoint)
 - [`docs/extensions/openai-speech.md`](extensions/openai-speech.md) OpenAI-compatible speech
 - [`docs/extensions/volcengine-speech.md`](extensions/volcengine-speech.md) Volcengine speech
 

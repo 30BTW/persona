@@ -3174,5 +3174,25 @@
         "自動化"
       ]
     }
+  },
+  "doubao-asr": {
+    "en": {
+      "name": "Doubao ASR",
+      "description": "Transcribe meetings, dictation and audio files through the non-official private speech endpoint used by the Doubao IME Android client. Audio is sent to Doubao servers; the built-in fixed client identifier is not an account or device secret. No official stability is promised; for personal learning and local use only.",
+      "tags": [
+        "Speech",
+        "Transcription",
+        "Doubao"
+      ]
+    },
+    "ja": {
+      "name": "Doubao ASR",
+      "description": "Doubao IME Android クライアントが使う非公式のプライベート音声エンドポイントで、会議・音声入力・音声ファイルを文字起こしします。音声は Doubao サーバーへ送信されます。内蔵の固定クライアント ID はアカウントや端末の秘密情報ではありません。公式の安定性保証はなく、個人の学習・ローカル利用のみを目的とします。",
+      "tags": [
+        "音声",
+        "文字起こし",
+        "Doubao"
+      ]
+    }
   }
 }

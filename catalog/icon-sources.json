@@ -256,6 +256,14 @@
       "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/LICENSE",
       "license_file": "assets/LICENSE",
       "attribution": "Original geometric causal topology workspace artwork drawn for Project Hub."
+    },
+    "doubao-asr-original": {
+      "repository": "https://github.com/nwverse/persona",
+      "revision": "main",
+      "license": "MIT",
+      "license_url": "https://raw.githubusercontent.com/nwverse/persona/main/extensions/doubao-asr/assets/LICENSE",
+      "license_file": "assets/LICENSE",
+      "attribution": "Original artwork drawn for the doubao-asr extension by its contributor from flat geometric shapes via extensions/doubao-asr/tools/draw_icon.go; it depicts no existing character and is not the mark of any external service."
     }
   },
   "icons": {
@@ -1988,6 +1996,17 @@
       "height": 512,
       "trademark_owner": "None",
       "usage": "Original geometric causal topology icon for Project Hub."
+    },
+    "doubao-asr": {
+      "path": "assets/icon.png",
+      "source_id": "doubao-asr-original",
+      "source_url": "https://raw.githubusercontent.com/nwverse/persona/main/extensions/doubao-asr/tools/draw_icon.go",
+      "sha256": "da94b1f55fa30e2e7897ff330fec4b1bbfc4ba162ad61054c59c18f89889d58a",
+      "format": "png",
+      "width": 512,
+      "height": 512,
+      "trademark_owner": "doubao-asr contributors",
+      "usage": "Original icon of this Persona transcription extension, drawn from flat geometric shapes (microphone, sound-wave bars and transcript lines) by tools/draw_icon.go; it depicts no existing character and is not the mark of any external service. Doubao and ByteDance marks identify the public service this integration talks to and imply no affiliation or endorsement."
     }
   }
 }
