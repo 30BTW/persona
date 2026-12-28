@@ -1743,7 +1743,7 @@ func safeReadonlyGitConfigFlag(kv string) bool {
 		"status.short", "status.aheadbehind", "status.relativepaths",
 		"status.renames", "status.renamelimit",
 		"grep.linenumber", "grep.patterntype", "grep.extendedregexp",
-		"grep.fallbacktonoindex", "grep.fullname", "grep.threads", "grep.column",
+		"grep.fullname", "grep.threads", "grep.column",
 		"merge.conflictstyle", "merge.renamelimit",
 		"i18n.logoutputencoding", "i18n.commitencoding",
 		"format.pretty", "format.subjectprefix", "format.numbered",
