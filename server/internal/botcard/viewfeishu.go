@@ -224,11 +224,24 @@ func viewFeishuElementsLang(v *wire.View, lang i18n.Lang, resolveDiagram func(*w
 			if !componentStatic(&sec.Items[i]) {
 				continue
 			}
-			for _, el := range viewItemElementsLangWith(&sec.Items[i], lang, resolveDiagram) {
-				if probe.fit(el) {
-					probe.add(el)
-					accepted = append(accepted, el)
+			itemEls := viewItemElementsLangWith(&sec.Items[i], lang, resolveDiagram)
+			if len(itemEls) == 0 {
+				continue
+			}
+			// Fit all elements of one compiled item (e.g. chart/table title + body + caption) atomically
+			// so a rejected chart or table never leaves an orphaned title, caption, or section header.
+			itemProbe := probe
+			fitsAll := true
+			for _, el := range itemEls {
+				if !itemProbe.fit(el) {
+					fitsAll = false
+					break
 				}
+				itemProbe.add(el)
+			}
+			if fitsAll {
+				probe = itemProbe
+				accepted = append(accepted, itemEls...)
 			}
 		}
 		if len(accepted) == 0 {
