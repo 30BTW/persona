@@ -158,7 +158,6 @@ export class ConversationTopicsStore {
     conversationId: string,
     key: string,
     cell: ConversationTopicsCell,
-    generation: number,
     scope: string
   ): void {
     if (this.cells.get(key) !== cell) return;
@@ -168,7 +167,13 @@ export class ConversationTopicsStore {
       const pendingVersion = this.pendingInvalidateVersion.get(key);
       if (pendingVersion !== undefined) {
         this.pendingInvalidateVersion.delete(key);
-        if (!model.owns(generation, scope)) return;
+        if (
+          model.scope() !== scope ||
+          !model.owns(model.connectionGeneration(), scope) ||
+          (!model.connected && !model.demo)
+        ) {
+          return;
+        }
         const current = cell.currentVersion();
         if (current === null || pendingVersion <= 0 || current < pendingVersion) {
           void this.load(model, conversationId, true);
@@ -320,7 +325,7 @@ export class ConversationTopicsStore {
       if (!this.canApplyMutation(model, generation, scope, key, mutEpoch)) return;
       this.handleMutationError(model, conversationId, cell, error as Error);
     } finally {
-      this.endMutation(model, conversationId, key, cell, generation, scope);
+      this.endMutation(model, conversationId, key, cell, scope);
     }
     if (shouldReload && model.owns(generation, scope)) {
       await this.load(model, conversationId, true);
@@ -376,7 +381,7 @@ export class ConversationTopicsStore {
       this.handleMutationError(model, conversationId, cell, error as Error);
       return false;
     } finally {
-      this.endMutation(model, conversationId, key, cell, generation, scope);
+      this.endMutation(model, conversationId, key, cell, scope);
     }
   }
 
@@ -502,7 +507,7 @@ export class ConversationTopicsStore {
       this.handleMutationError(model, conversationId, cell, error as Error);
       return false;
     } finally {
-      this.endMutation(model, conversationId, key, cell, generation, scope);
+      this.endMutation(model, conversationId, key, cell, scope);
     }
   }
 
