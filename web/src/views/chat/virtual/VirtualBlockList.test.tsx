@@ -93,4 +93,84 @@ describe("oversized reply block virtualization", () => {
     await settle();
     expect(mountedBlocks()).not.toContain(0);
   });
+
+  it("keeps ResizeObserver subscriptions stable across re-renders and ignores unchanged heights", async () => {
+    const observed = new Map<Element, number>();
+    const unobserved = new Map<Element, number>();
+    let cb: ResizeObserverCallback | null = null;
+    const OrigRO = globalThis.ResizeObserver;
+    class SpyResizeObserver {
+      constructor(callback: ResizeObserverCallback) { cb = callback; }
+      observe(el: Element) { observed.set(el, (observed.get(el) ?? 0) + 1); }
+      unobserve(el: Element) { unobserved.set(el, (unobserved.get(el) ?? 0) + 1); }
+      disconnect() {}
+    }
+    (globalThis as { ResizeObserver: unknown }).ResizeObserver = SpyResizeObserver;
+    try {
+      const list = blocks(10);
+      await draw(list);
+      const b0 = host.querySelector<HTMLElement>('[data-vblock-index="0"]')!;
+      expect(b0).toBeTruthy();
+      const obsBefore = observed.get(b0) ?? 0;
+      const unobsBefore = unobserved.get(b0) ?? 0;
+      expect(obsBefore).toBe(1);
+
+      // Re-render with a new renderBlock closure and same blocks: ref must stay stable (no unobserve/re-observe churn)
+      let renderCount = 0;
+      await draw(list, (index) => { renderCount++; return <p data-block-text>block {index} v2</p>; });
+      expect(observed.get(b0)).toBe(obsBefore);
+      expect(unobserved.get(b0) ?? 0).toBe(unobsBefore);
+
+      // Simulate ResizeObserver reporting the exact same height twice: unchanged height must not cause extra renders
+      Object.defineProperty(b0, "getBoundingClientRect", { configurable: true, value: () => ({ height: 120, top: 0, bottom: 120, left: 0, right: 800, width: 800 }) });
+      const entry = { target: b0, contentRect: { height: 120 } } as unknown as ResizeObserverEntry;
+      await act(async () => { cb?.([entry], {} as ResizeObserver); });
+      await settle();
+      const rendersAfterFirstResize = renderCount;
+      await act(async () => { cb?.([entry], {} as ResizeObserver); });
+      await settle();
+      expect(renderCount).toBe(rendersAfterFirstResize);
+    } finally {
+      (globalThis as { ResizeObserver: unknown }).ResizeObserver = OrigRO;
+    }
+  });
+
+  it("re-measures mounted blocks synchronously on content updates with unchanged key and observes [data-chat-content]", async () => {
+    const observed = new Set<Element>();
+    const OrigRO = globalThis.ResizeObserver;
+    class TrackRO {
+      observe(el: Element) { observed.add(el); }
+      unobserve() {}
+      disconnect() {}
+    }
+    (globalThis as { ResizeObserver: unknown }).ResizeObserver = TrackRO;
+    const chatContent = document.createElement("div");
+    chatContent.setAttribute("data-chat-content", "");
+    scroller.innerHTML = "";
+    chatContent.append(host);
+    scroller.append(chatContent);
+    try {
+      const list = blocks(6);
+      await draw(list, (index) => <p data-block-text>short {index}</p>);
+      expect(observed.has(chatContent)).toBe(true);
+
+      const b0 = host.querySelector<HTMLElement>('[data-vblock-index="0"]')!;
+      let h = 80;
+      Object.defineProperty(b0, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ height: h, top: 0, bottom: h, left: 0, right: 800, width: 800 }),
+      });
+      // Initial commit measures 80
+      await draw(list, (index) => <p data-block-text>v1 {index}</p>);
+      const beforeTotal = parseFloat(host.querySelector<HTMLElement>("[data-virtual-blocks]")?.style.height || "0");
+
+      // Synchronous content growth (same block key) must re-measure in useLayoutEffect before paint
+      h = 260;
+      await draw(list, (index) => <p data-block-text>expanded {index}</p>);
+      const afterTotal = parseFloat(host.querySelector<HTMLElement>("[data-virtual-blocks]")?.style.height || "0");
+      expect(afterTotal).toBeGreaterThan(beforeTotal + 100);
+    } finally {
+      (globalThis as { ResizeObserver: unknown }).ResizeObserver = OrigRO;
+    }
+  });
 });

@@ -179,11 +179,13 @@ export function preloadScript(files: PreloadFiles, { earlyAssistant = false } = 
 })();`;
 }
 
-/** Font registration and the Hub read are deferred until after the app commits and the browser has painted it. */
-export function fontStartupScript(module: string): string {
+/** Font registration, the Hub read, and optional post-paint idle chunk prefetch are deferred until after the app
+ *  commits and the browser has painted it. */
+export function fontStartupScript(module: string, prefetch: readonly string[] = []): string {
+  const warmSet = prefetch.length ? `\n  window.__personaWarm = ${JSON.stringify(prefetch)};` : "";
   return `(function () {
   var root = document.getElementById("root");
-  if (/^screen\\/[^/]/.test(location.pathname.slice(new URL(document.baseURI).pathname.length))) return;
+  if (/^screen\\/[^/]/.test(location.pathname.slice(new URL(document.baseURI).pathname.length))) return;${warmSet}
   function start() {
     requestAnimationFrame(function () {
       requestAnimationFrame(function () {

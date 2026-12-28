@@ -46,6 +46,8 @@ export function VirtualBlockList({
   const [pinVersion, setPinVersion] = useState(0);
   const [scrollMargin, setScrollMargin] = useState(0);
   const elementsRef = useRef(new Map<number, HTMLDivElement>());
+  const elIndexRef = useRef(new WeakMap<Element, number>());
+  const blockRefCallbacksRef = useRef(new Map<number, (el: HTMLDivElement | null) => void>());
   const lastHeightRef = useRef(new WeakMap<Element, { key: string; height: number }>());
   const observerRef = useRef<ResizeObserver | null>(null);
   const virtualizerRef = useRef<ReturnType<typeof useVirtualizer<HTMLElement, HTMLDivElement>> | null>(null);
@@ -134,36 +136,75 @@ export function VirtualBlockList({
       observerRef.current = new win.ResizeObserver((entries) => {
         for (const entry of entries) {
           const target = entry.target as HTMLElement;
-          for (const [i, node] of elementsRef.current) {
-            if (node !== target) continue;
-            const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect?.height ?? target.getBoundingClientRect().height;
-            applyRef.current(i, target, height);
-            break;
-          }
+          const i = elIndexRef.current.get(target);
+          if (i === undefined || elementsRef.current.get(i) !== target) continue;
+          const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect?.height ?? target.getBoundingClientRect().height;
+          applyRef.current(i, target, height);
         }
       });
     }
+    const old = elementsRef.current.get(index);
     if (el) {
+      if (old && old !== el) {
+        observerRef.current?.unobserve(old);
+        elIndexRef.current.delete(old);
+      }
       elementsRef.current.set(index, el);
-      observerRef.current?.observe(el);
+      elIndexRef.current.set(el, index);
+      if (old !== el) observerRef.current?.observe(el);
     } else {
-      const old = elementsRef.current.get(index);
-      if (old) observerRef.current?.unobserve(old);
+      if (old) {
+        observerRef.current?.unobserve(old);
+        elIndexRef.current.delete(old);
+      }
       elementsRef.current.delete(index);
+      if (index >= blocksRef.current.length) blockRefCallbacksRef.current.delete(index);
     }
   }, []);
 
-  // Measure the list's offset inside the scroll content and the visible block heights after each commit.
+  const blockRefFor = useCallback((index: number) => {
+    let cb = blockRefCallbacksRef.current.get(index);
+    if (!cb) {
+      cb = (el: HTMLDivElement | null) => observeBlock(index, el);
+      blockRefCallbacksRef.current.set(index, cb);
+    }
+    return cb;
+  }, [observeBlock]);
+
+  const measureScrollMargin = useCallback(() => {
+    if (!env.ready || !scroller) return;
+    const c = containerRef.current;
+    if (!c) return;
+    const cr = c.getBoundingClientRect();
+    if (cr.width === 0 && cr.height === 0) return;
+    const sr = scroller.getBoundingClientRect();
+    const next = cr.top - sr.top + scroller.scrollTop;
+    if (Number.isFinite(next)) setScrollMargin((prev) => (Math.abs(prev - next) >= 0.5 ? next : prev));
+  }, [env.ready, scroller]);
+
+  // Observe layout changes around the list before first paint so header/sibling growth updates scrollMargin synchronously.
   useLayoutEffect(() => {
     if (!env.ready || !scroller) return;
     const container = containerRef.current;
-    if (!container) return;
-    const cr = container.getBoundingClientRect();
-    if (!(cr.width === 0 && cr.height === 0)) {
-      const sr = scroller.getBoundingClientRect();
-      const next = cr.top - sr.top + scroller.scrollTop;
-      if (Number.isFinite(next)) setScrollMargin((prev) => (Math.abs(prev - next) >= 0.5 ? next : prev));
-    }
+    const content = container?.parentElement;
+    const win = container?.ownerDocument?.defaultView;
+    if (!content || !win || typeof win.ResizeObserver === "undefined") return;
+    const ro = new win.ResizeObserver(measureScrollMargin);
+    const targets = new Set<Element>([content, scroller]);
+    const chatContent = container.closest?.<HTMLElement>("[data-chat-content]");
+    if (chatContent) targets.add(chatContent);
+    if (scroller.firstElementChild) targets.add(scroller.firstElementChild);
+    for (const target of targets) ro.observe(target);
+    measureScrollMargin();
+    return () => ro.disconnect();
+  }, [env.ready, scroller, measureScrollMargin]);
+
+  // Synchronously calibrate scrollMargin and re-measure the few currently mounted viewport blocks on commit so
+  // synchronous content height changes (e.g. Markdown finishing, <details> toggle, sibling banners) update before paint
+  // without 1-frame clipping; measureScrollMargin and applyHeight skip state/virtualizer updates when unchanged.
+  useLayoutEffect(() => {
+    if (!env.ready || !scroller) return;
+    measureScrollMargin();
     for (const [index, el] of elementsRef.current) {
       if (!el.isConnected) continue;
       const height = el.getBoundingClientRect().height;
@@ -171,32 +212,11 @@ export function VirtualBlockList({
     }
   });
 
-  useEffect(() => {
-    if (!env.ready || !scroller) return;
-    const container = containerRef.current;
-    const content = container?.parentElement;
-    const win = container?.ownerDocument?.defaultView;
-    if (!content || !win || typeof win.ResizeObserver === "undefined") return;
-    const measure = () => {
-      const c = containerRef.current;
-      if (!c) return;
-      const cr = c.getBoundingClientRect();
-      if (cr.width === 0 && cr.height === 0) return;
-      const sr = scroller.getBoundingClientRect();
-      const next = cr.top - sr.top + scroller.scrollTop;
-      if (Number.isFinite(next)) setScrollMargin((prev) => (Math.abs(prev - next) >= 0.5 ? next : prev));
-    };
-    const ro = new win.ResizeObserver(measure);
-    ro.observe(content);
-    ro.observe(scroller);
-    measure();
-    return () => ro.disconnect();
-  }, [env.ready, scroller]);
-
   useEffect(() => () => {
     observerRef.current?.disconnect();
     observerRef.current = null;
     elementsRef.current.clear();
+    blockRefCallbacksRef.current.clear();
   }, []);
 
   if (!env.ready && typeof document === "undefined") {
@@ -246,7 +266,7 @@ export function VirtualBlockList({
         return (
           <div
             key={block.key}
-            ref={(el) => observeBlock(item.index, el)}
+            ref={blockRefFor(item.index)}
             data-vblock=""
             data-vblock-index={item.index}
             data-vblock-start={block.start}

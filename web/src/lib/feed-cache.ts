@@ -191,15 +191,29 @@ export function feedCacheAfterClear(page: FeedCache, floor?: number): FeedCache 
   return { ...page, items, clearFloorSeq: clear };
 }
 
+const isImageData = (rec: Record<string, unknown>) =>
+  rec.type === "base64" || String(rec.mime ?? rec.media_type ?? "").startsWith("image/");
+
 // Keep lazy image metadata, including dimensions, so the normal image component can load bytes from the hub.
 export function withoutImageBodies(this: Record<string, unknown>, name: string, value: unknown): unknown {
   if (name === "image" && object(value)) {
     const { data: _data, ...metadata } = value;
     return { ...metadata, lazy: true };
   }
-  if (name === "data" && (this.type === "base64" || String(this.mime ?? this.media_type ?? "").startsWith("image/"))) return undefined;
+  if (name === "data" && isImageData(this)) return undefined;
   if (typeof value === "string") return value.length >= 19 && DATA_IMAGE_TEST.test(value) ? value.replace(DATA_IMAGE_URI, "[image omitted]") : value;
   return value;
+}
+
+/** True iff `withoutImageBodies` would alter any value in a JSON-parsed tree (no getter, Symbol, or cycle). */
+export function hasImageBody(value: unknown, name = ""): boolean {
+  if (typeof value === "string") return value.length >= 19 && DATA_IMAGE_TEST.test(value);
+  if (!object(value)) return Array.isArray(value) && value.some((v) => hasImageBody(v));
+  if (name === "image" && (Object.hasOwn(value, "data") || value.lazy !== true)) return true;
+  for (const k in value) {
+    if ((k === "data" && isImageData(value)) || hasImageBody(value[k], k)) return true;
+  }
+  return false;
 }
 
 function serializePage(page: FeedCache): string | null {
@@ -242,7 +256,7 @@ export function readFeedCache(scope: string | null = feedCacheScope()): FeedCach
     }
     // A record with embedded image bytes was not written by this version. Never hydrate an unsanitized record.
     // Nor one an older version wrote with a refusal record's whole line in it (#2528): it is never shown again.
-    if (JSON.stringify(parsed, withoutImageBodies) !== JSON.stringify(parsed) || containsCredential(raw) || parsed.items.some(hasPrivateRefusal)) {
+    if (hasImageBody(parsed) || containsCredential(raw) || parsed.items.some(hasPrivateRefusal)) {
       discardFeedCache(scope);
       return null;
     }

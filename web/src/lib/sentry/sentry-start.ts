@@ -55,7 +55,8 @@ import { entryBuild, pageType, regionOf, testidOp } from "../rum/names";
 import { pageLife } from "../rum/page-life";
 import { newTraceId } from "../rum/trace";
 import { awayAttributes, connectionAttributes, loadAttributes, ResourceSizes, responseHeaderAttributes } from "./net";
-import { FOREIGN_USER_TIMING, HEALTH_MARK_PREFIX, REQUEST_HEADERS, RESPONSE_HEADERS, safeHealthDetail, safeHealthEnum, scrubBreadcrumb, scrubEnvelope, scrubEvent, scrubMetric, scrubSpan, type Scrubbers } from "./scrub";
+import { FOREIGN_USER_TIMING, HEALTH_MARK_PREFIX, REQUEST_HEADERS, RESPONSE_HEADERS, safeHealthDetail, safeHealthEnum, scrubBreadcrumb, scrubEvent, scrubMetric, scrubSpan, type Scrubbers } from "./scrub";
+import { prepareEnvelope, startScrubWorker, stopScrubWorker } from "./scrub-worker";
 export { HEALTH_MARK_PREFIX, safeHealthDetail };
 
 export const SDK_FEATURE = "telemetry_sdk";
@@ -69,32 +70,14 @@ const OWN_REPORTS = /\/api\/v1\/(?:telemetry\/|error-reports)/;
 const apiRequests = () => new RegExp(`^(?:${escapeRegExp(location.origin)})?${escapeRegExp(BASE)}/api/v1/(?!telemetry/|error-reports)`);
 /** A body this big or smaller may go with keepalive as the page is hidden (the browser's limit is 64 KB in all). */
 const KEEPALIVE_MOST = 60_000;
-/** A body bigger than this goes gzipped (Content-Encoding: gzip, which the server takes). */
-const GZIP_FROM = 16_384;
 /** How often the profiler hands over a chunk and starts the next. The SDK gives each JS profiler room for 3,000 samples
  *  (30 s at its 10 ms interval) but only rotates them every 60 s, so on its own each minute's chunk stops sampling after
  *  about half a minute (measured on the mock data at CPU 4x: 32 to 40 s of every 60). Rotating sooner keeps it whole. */
 const PROFILE_CHUNK_MS = 25_000;
-/** The items whose payload the transport scrubs itself (scrub.ts scrubEnvelope): replay recordings and profiles. */
-const SCRUBBED_ITEMS = /"type":"(?:replay_recording|profile_chunk|profile)"/;
 
 /** What the transport sends for an envelope: replay recordings scrubbed, and gzipped when it is big; null: not sent. */
-async function prepared(body: string | Uint8Array, s: Scrubbers): Promise<{ body: BodyInit; size: number; gzip: boolean } | null> {
-  let bytes: Uint8Array;
-  if (typeof body === "string") {
-    const text = SCRUBBED_ITEMS.test(body) ? scrubEnvelope(body, s) : body;
-    if (text === null) return null;
-    bytes = new TextEncoder().encode(text);
-  } else {
-    // a binary envelope is one with a compressed recording, which cannot be scrubbed: never sent
-    if (SCRUBBED_ITEMS.test(new TextDecoder().decode(body))) return null;
-    bytes = body;
-  }
-  if (bytes.length > GZIP_FROM && typeof CompressionStream === "function") {
-    const gz = await new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
-    return { body: gz, size: gz.byteLength, gzip: true };
-  }
-  return { body: bytes as BodyInit, size: bytes.length, gzip: false };
+function prepared(body: string | Uint8Array, s: Scrubbers) {
+  return prepareEnvelope(body, s);
 }
 
 /**
@@ -342,6 +325,7 @@ export async function startSentry(deps: SentryDeps): Promise<SentryHandle | null
     const sizes = new ResourceSizes();
     // when each request started on the page's clock, for its awayAttributes
     const requestStarts = new WeakMap<object, number>();
+    startScrubWorker();
     const stop = () => {
       if (stopped) return;
       stopped = true;
@@ -351,6 +335,7 @@ export async function startSentry(deps: SentryDeps): Promise<SentryHandle | null
       uiProfiler.stopProfiler();
       stopHealth?.();
       stopReplay?.();
+      stopScrubWorker();
       void close(2_000).catch(() => {});
     };
     init({

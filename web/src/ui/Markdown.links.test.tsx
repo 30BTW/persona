@@ -656,4 +656,49 @@ describe("inline Markdown links", () => {
       expect(at(`${hub}/kb/docs/a`)).toBeUndefined();
     });
   });
+
+  it("resolves cached todo and session links via O(1) WeakMap and 8-char prefix indexes including ambiguity and exact precedence", async () => {
+    updateTodoCache(() => ({
+      todos: [{ id: "todo_fast_1", title: "Fast Todo Title", created_at: "", updated_at: "" }],
+    }));
+    Object.assign(getState(), {
+      machines: [{ id: "m1", name: "StudioMac", status: "online" }],
+      assistant: {
+        machine_id: "m1",
+        conversations: [
+          session("11112222-aaaa-bbbb", "Unique Prefix Chat", { assistant: true }),
+          session("33334444-aaaa-1111", "Ambiguous A", { assistant: true }),
+          session("33334444-bbbb-2222", "Ambiguous B", { assistant: true }),
+          session("55556666", "Exact Short Chat", { assistant: true }),
+          session("55556666-cccc-3333", "Longer Same Prefix", { assistant: true }),
+        ],
+      },
+      sessions: {
+        m1: [session("agent-fast-1", "Fast Agent Session")],
+      },
+      sessionSummaries: [],
+    });
+
+    const links = await draw([
+      `${location.origin}/todos/todo_fast_1`,
+      `[agent-fast-1](/s/m1/agent-fast-1)`,
+      `[11112222](/persona/11112222)`,
+      `[33334444](/persona/33334444)`,
+      `[55556666](/persona/55556666)`,
+    ].join(" "), { mid: "m1" });
+    expect(links.map((a) => a.textContent)).toEqual([
+      "Fast Todo Title",
+      "Fast Agent Session",
+      "Unique Prefix Chat",
+      chatLabel(),
+      "Exact Short Chat",
+    ]);
+
+    // Updating todo cache invalidates WeakMap index cleanly
+    act(() => updateTodoCache(() => ({
+      todos: [{ id: "todo_fast_1", title: "Updated Todo Title", created_at: "", updated_at: "" }],
+    })));
+    const updated = await draw(`${location.origin}/todos/todo_fast_1`, { mid: "m1" });
+    expect(updated[0].textContent).toBe("Updated Todo Title");
+  });
 });

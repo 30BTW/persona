@@ -296,4 +296,76 @@ describe("the lazy Markdown worker", () => {
     await expect(handle.done).rejects.toMatchObject({ name: "AbortError" });
     expect(worker.posted.filter((m) => m.kind === "cancel")).toEqual([]);
   });
+
+  it("recovers from transient runtime worker crashes up to bounded restarts, then permanently falls back", async () => {
+    const req = (source: string) => ({
+      source,
+      lineBreaks: false,
+      sharePreview: false,
+      katex: false,
+      highlight: false,
+      images: "" as const,
+      agentEmbeds: false,
+      linkable: [],
+      shorten: [],
+    });
+    // First compile succeeds so worker is proven ready (workerEverReady = true)
+    compileInProcess();
+    const ok = await compileInWorker(req("hello world"));
+    expect(ok).toBeTruthy();
+    expect(FakeWorker.instances).toHaveLength(1);
+    expect(markdownWorkerSupported()).toBe(true);
+
+    // Runtime crash #1 and #2: pending request falls back to main thread, worker stays supported and restarts
+    for (let crashNum = 1; crashNum <= 2; crashNum++) {
+      FakeWorker.handler = (worker) => { queueMicrotask(() => worker.fail()); };
+      const fallback = await compileInWorker(req(`crash ${crashNum}`));
+      expect(fallback).toBeTruthy();
+      expect(FakeWorker.instances[crashNum - 1].terminated).toBe(true);
+      expect(markdownWorkerSupported()).toBe(true);
+    }
+
+    // Runtime crash #3 exceeds MAX_WORKER_RESTARTS (2): permanently disables worker
+    FakeWorker.handler = (worker) => { queueMicrotask(() => worker.fail()); };
+    const finalFallback = await compileInWorker(req("crash 3"));
+    expect(finalFallback).toBeTruthy();
+    expect(markdownWorkerSupported()).toBe(false);
+    expect(FakeWorker.instances).toHaveLength(3);
+  });
+
+  it("ignores stale error/message events from a terminated worker after a restart", async () => {
+    const req = (source: string) => ({
+      source,
+      lineBreaks: false,
+      sharePreview: false,
+      katex: false,
+      highlight: false,
+      images: "" as const,
+      agentEmbeds: false,
+      linkable: [],
+      shorten: [],
+    });
+    compileInProcess();
+    await compileInWorker(req("first ok"));
+    const firstWorker = FakeWorker.instances[0];
+    const savedOnError = firstWorker.onerror;
+
+    // Crash worker #1 once
+    FakeWorker.handler = (worker) => { queueMicrotask(() => worker.fail()); };
+    await compileInWorker(req("trigger crash"));
+    expect(firstWorker.terminated).toBe(true);
+    expect(firstWorker.onerror).toBeNull();
+    expect(firstWorker.onmessage).toBeNull();
+    expect(firstWorker.onmessageerror).toBeNull();
+
+    // Restart worker #2 and verify stale callback from worker #1 cannot kill worker #2
+    compileInProcess();
+    const secondPromise = compileInWorker(req("second ok"));
+    const secondWorker = FakeWorker.instances[1];
+    expect(secondWorker).toBeTruthy();
+    savedOnError?.({ preventDefault() {} } as ErrorEvent);
+    expect(secondWorker.terminated).toBe(false);
+    expect(markdownWorkerSupported()).toBe(true);
+    expect(await secondPromise).toBeTruthy();
+  });
 });

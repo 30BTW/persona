@@ -110,6 +110,7 @@ function startupPreload(idle: Set<string>): Plugin {
   let startup: string[] | undefined; // the first screen's files, set by transformIndexHtml for the client page
   let screens: [string, string[]][] = []; // each language's first screen of the App (not the live screen)
   let earlyFiles: string[] = []; // the main conversation's early entry chunks and their static dependencies, set by transformIndexHtml
+  let coalescedFiles: string[] = []; // post-paint coalesced chunks (chat-rare) that also get .br copies
   let earlyCatalogs: [string, string][] = [];
   let idleFiles: string[] = []; // their files beyond the first screen's, set by transformIndexHtml
   let partCss: { file: string; whole: string; css: string } | undefined; // the first screen's part of the stylesheet
@@ -165,7 +166,7 @@ function startupPreload(idle: Set<string>): Plugin {
       // Development updates still validate modules and resources, but skip release compression and budgets.
       if (partCss) await writeFile(join(dir!, partCss.file), partCss.css);
       if (!enforceBudgets) return;
-      await brotliCopies(dir!, [...new Set([...startup, ...earlyFiles])]);
+      await brotliCopies(dir!, [...new Set([...startup, ...earlyFiles, ...coalescedFiles])]);
       const bytes = await firstScreenBytes(dir!, screens, [...Object.keys(bundle), ...(partCss ? [partCss.file] : [])]);
       const overBudget = firstScreenOverBudget(bytes);
       if (overBudget) this.error(overBudget);
@@ -294,9 +295,17 @@ function startupPreload(idle: Set<string>): Plugin {
         for (const [tag, source] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
           html = html.replace(tag, `<script>${await compact(source)}</script>`);
         }
+        coalescedFiles = chunks
+          .filter((c) => c.name === "chat-early" || c.name === "chat-rare")
+          .map((c) => c.fileName)
+          .sort();
+        const postPaintChunks = chunks
+          .filter((c) => c.name === "chat-early")
+          .map((c) => c.fileName)
+          .sort();
         return {
           html: preloadAfterBase(html, await compact(preloadScript(files, { earlyAssistant: true }))),
-          tags: [fontTag(await compact(fontStartupScript(fonts.fileName)))],
+          tags: [fontTag(await compact(fontStartupScript(fonts.fileName, postPaintChunks)))],
         };
       },
     },
@@ -353,6 +362,44 @@ const STANDALONE_CHUNK: ReadonlySet<string> = new Set(CORE_ONLY ? [] : [
 ]);
 /** The pages lazyPage loads at idle: startup-preload finds them while it transforms, before Rolldown cuts the chunks. */
 const IDLE_PAGES = new Set<string>();
+// Heavy or Markdown-parser early entries that stay in their own chunks rather than coalescing into chat-early.
+const HEAVY_EARLY_EXCLUDES = [
+  src("ui/Markdown.tsx"),
+  src("views/extensions/ViewMarkdown.tsx"),
+  src("views/extensions/ViewBody.tsx"),
+  src("views/extensions/ExtensionChart.tsx"),
+  src("views/chat/Interactions.tsx"),
+  src("views/chat/ChatNavRail.tsx"),
+];
+const HEAVY_EARLY_SET = new Set(HEAVY_EARLY_EXCLUDES);
+const CHAT_EARLY_ROOTS = [...earlyEntryIds].filter((id) => !HEAVY_EARLY_SET.has(id)).sort();
+// Light __personaI18nRest notices, banners, and auxiliary chat/sidebar views coalesced into one post-paint chunk.
+const CHAT_RARE_ROOTS = [
+  "ui/ArchivedNotice.tsx",
+  "views/chat/TakeoverAction.tsx",
+  "views/chat/ClosedTaskNotice.tsx",
+  "views/chat/PutInTerminal.tsx",
+  "views/chat/ItemsUpdatingNotice.tsx",
+  "views/chat/BackgroundFoldGroup.tsx",
+  "views/chat/PinnedAnchorBar.tsx",
+  "views/chat/GoalBar.tsx",
+  "views/chat/HandoffBack.tsx",
+  "views/chat/InboxBack.tsx",
+  "views/chat/NotFoundNotice.tsx",
+  "views/chat/SessionChangeStatus.tsx",
+  "views/ShellQuestionCard.tsx",
+  "views/chat/EarlierStretches.tsx",
+  "views/chat/CodexReadOnlyLine.tsx",
+  "views/shell/chat/ReadOnlyAgentLine.tsx",
+  "views/chat/UltracodeLostNote.tsx",
+  "views/chat/ModelFallbackCard.tsx",
+  "views/chat/AgyQuotaNotice.tsx",
+  "views/chat/CheckpointForkBar.tsx",
+  "views/DeletedConversation.tsx",
+  "views/chat/RewindSlot.tsx",
+  "views/chat/SourceMessage.tsx",
+  "views/ConversationGroupEditor.tsx",
+].map(src);
 
 export default defineConfig({
   // Under Vitest the catalogs reach the tests' module runner as files it reads (web/i18n-catalogs.ts, the file form).
@@ -451,6 +498,10 @@ export default defineConfig({
               src("views/session/files/FilesAtoms.tsx"),
               src("views/link/LinkPanelAtoms.tsx"),
             ],
+          },
+          coalesced: {
+            "chat-early": { roots: CHAT_EARLY_ROOTS, excludeRoots: HEAVY_EARLY_EXCLUDES },
+            "chat-rare": { roots: CHAT_RARE_ROOTS, excludeRoots: [...earlyEntryIds] },
           },
         }),
         assetFileNames: (asset) => ((asset.names ?? []).some((n) => n.startsWith("admin")) ? "admin/assets/[name]-[hash][extname]" : "assets/[name]-[hash][extname]"),

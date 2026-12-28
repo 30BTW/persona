@@ -313,6 +313,15 @@ describe("FOREIGN_USER_TIMING", () => {
   });
 });
 
+describe("scrubUrls fast-path parity", () => {
+  it("handles plain text without slashes or dots, IPv4, host names, and URLs identically", () => {
+    expect(scrubUrls("plain message without punctuation", s)).toBe("plain message without punctuation");
+    expect(scrubUrls("plain text with a dot. no ip here", s)).toBe("plain text with a dot. no ip here");
+    expect(scrubUrls("connect failed to 10.20.30.40 and hub.example.com", s)).toBe("connect failed to <host> and <host>");
+    expect(scrubUrls("GET https://hub.example.com/api/v1/sessions/abc123?token=secret", s)).toContain("/api/v1/sessions/");
+    expect(scrubUrls("GET https://hub.example.com/api/v1/sessions/abc123?token=secret", s)).not.toContain("secret");
+  });
+});
 
 describe("scrubMetric", () => {
   it("drops replay_id, user fields, DOM ids and unknown attributes, templates ui.element.url, and keeps safe dimensions", () => {

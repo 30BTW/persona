@@ -43,8 +43,12 @@ type HighlightEntry = {
 };
 type Entry = CompileEntry | WarmupEntry | HighlightEntry;
 
+const MAX_WORKER_RESTARTS = 2;
+
 let worker: Worker | null = null;
 let workerFailed = false;
+let workerEverReady = false;
+let workerRestarts = 0;
 let nextId = 1;
 const pending = new Map<number, Entry>();
 
@@ -55,11 +59,23 @@ export function markdownWorkerSupported(): boolean {
   return !workerFailed && typeof Worker !== "undefined";
 }
 
-function failWorker(): void {
-  workerFailed = true;
+function failWorker(target?: Worker): void {
+  if (target && worker !== target) return;
   const failed = worker;
   worker = null;
-  failed?.terminate();
+  if (failed) {
+    failed.onmessage = null;
+    failed.onerror = null;
+    failed.onmessageerror = null;
+    failed.terminate();
+  }
+  // Startup failures (never answered a request) disable the worker permanently; transient runtime crashes after
+  // successful replies may restart up to MAX_WORKER_RESTARTS times while pending requests fall back cleanly.
+  if (!workerEverReady || workerRestarts >= MAX_WORKER_RESTARTS) {
+    workerFailed = true;
+  } else {
+    workerRestarts++;
+  }
   void fallBackPending();
 }
 
@@ -83,16 +99,22 @@ function spawnWorker(): Worker | null {
   if (!markdownWorkerSupported()) return null;
   if (worker) return worker;
   try {
-    worker = new Worker(new URL("./markdown.worker.ts", import.meta.url), { type: "module", name: "persona-markdown" });
-    worker.onmessage = (event: MessageEvent<MarkdownWorkerReply>) => receive(event.data);
-    worker.onerror = (event) => {
+    const created = new Worker(new URL("./markdown.worker.ts", import.meta.url), { type: "module", name: "persona-markdown" });
+    worker = created;
+    created.onmessage = (event: MessageEvent<MarkdownWorkerReply>) => {
+      if (worker !== created) return;
+      receive(event.data);
+    };
+    created.onerror = (event) => {
       event.preventDefault?.();
-      failWorker();
+      if (worker !== created) return;
+      failWorker(created);
     };
-    worker.onmessageerror = () => {
-      failWorker();
+    created.onmessageerror = () => {
+      if (worker !== created) return;
+      failWorker(created);
     };
-    return worker;
+    return created;
   } catch {
     workerFailed = true;
     worker = null;
@@ -141,6 +163,7 @@ async function fallBackPending(): Promise<void> {
 }
 
 function receive(reply: MarkdownWorkerReply): void {
+  workerEverReady = true;
   const entry = pending.get(reply.id);
   if (!entry) return;
   switch (reply.kind) {
@@ -315,9 +338,16 @@ export function requestHighlight(options: {
 
 /** Tests: terminate the worker and forget pending requests and the failed flag. */
 export function resetMarkdownWorkerForTests(): void {
-  worker?.terminate();
+  if (worker) {
+    worker.onmessage = null;
+    worker.onerror = null;
+    worker.onmessageerror = null;
+    worker.terminate();
+  }
   worker = null;
   workerFailed = false;
+  workerEverReady = false;
+  workerRestarts = 0;
   for (const entry of pending.values()) entry.cleanup();
   pending.clear();
   nextId = 1;

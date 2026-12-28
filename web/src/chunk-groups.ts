@@ -17,7 +17,12 @@
 
 /** The module graph as Rolldown's chunking context shows it. */
 export interface ModuleGraph {
-  getModuleInfo(id: string): { readonly importedIds: readonly string[] } | null;
+  getModuleInfo(id: string): {
+    readonly importedIds: readonly string[];
+    readonly dynamicallyImportedIds?: readonly string[];
+    readonly importers?: readonly string[];
+    readonly dynamicImporters?: readonly string[];
+  } | null;
 }
 
 /** The modules `roots` import statically, roots included, without going into or past `stop`. */
@@ -53,6 +58,9 @@ export interface ChunkPlan {
   mermaid?: string;
   /** Readable chunk names for modules shared by several lazy chunks (module ids: forward slashes on every platform). */
   named?: Readonly<Record<string, readonly string[]>>;
+  /** Coalesced lazy buckets merged from fragmented lazy entries beyond startup/app/idle (e.g. `chat-early`, `chat-rare`).
+   *  Modules already assigned to earlier groups, modules in `excludeRoots` closures, and other lazy entries stay out. */
+  coalesced?: Readonly<Record<string, { readonly roots: readonly string[]; readonly excludeRoots?: readonly string[] }>>;
 }
 
 /** Each module's group under `plan` in one graph: "entry-shared", "entry-first", "app-first", "idle-<n>",
@@ -76,6 +84,7 @@ export function groupOf(plan: ChunkPlan, graph: ModuleGraph): Map<string, string
   const app = closure(graph, plan.app, loaded);
   for (const id of app) out.set(id, "app-first");
   const before = new Set([...loaded, ...app]);
+  const clientStartup = new Set([...closure(graph, [main, ...plan.app]), ...plan.standalone]);
   [...plan.idle].sort().forEach((root, i) => {
     for (const id of closure(graph, [root], before)) if (!out.has(id)) out.set(id, `idle-${i}`);
   });
@@ -91,6 +100,51 @@ export function groupOf(plan: ChunkPlan, graph: ModuleGraph): Map<string, string
     for (const id of closure(graph, [mermaid], before)) {
       if (id !== mermaid && id.startsWith(packageDir) && !out.has(id)) out.set(id, "mermaid-runtime");
     }
+  }
+
+  // Modules statically reachable from any dynamic import made by an idle-tier chunk stay out of coalesced
+  // buckets so idle chunks never inherit a merged bucket (and all its transitive imports) in their preload maps.
+  const idleDynamicRoots: string[] = [];
+  for (const [id, group] of out) {
+    if (!group.startsWith("idle-")) continue;
+    const dyn = graph.getModuleInfo(id)?.dynamicallyImportedIds;
+    if (dyn?.length) idleDynamicRoots.push(...dyn);
+  }
+  const idleDynamicClosure = idleDynamicRoots.length ? closure(graph, idleDynamicRoots, before) : undefined;
+
+  for (const [group, spec] of Object.entries(plan.coalesced ?? {})) {
+    const rootSet = new Set(spec.roots);
+    const excluded = spec.excludeRoots?.length ? closure(graph, spec.excludeRoots, before) : undefined;
+    const candidates = new Set<string>();
+    const stack = spec.roots.filter((id) => Boolean(graph.getModuleInfo(id)));
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (candidates.has(id) || before.has(id) || out.has(id) || excluded?.has(id) || idleDynamicClosure?.has(id)) continue;
+      const info = graph.getModuleInfo(id);
+      if (!info) continue;
+      if (!rootSet.has(id) && (info.dynamicImporters?.length ?? 0) > 0) continue;
+      candidates.add(id);
+      stack.push(...info.importedIds);
+    }
+    // Fixed-point self-contained exclusive-ownership pruning:
+    // 1) Every static importer of a kept module must be inside `candidates`, so external chunks (Login,
+    //    admin, Settings, Inbox, Knowledge, Machines, idle-*) never acquire a static edge into this bucket.
+    // 2) Every static dependency of a kept module must already be in `before` (startup/app-first) or
+    //    inside `candidates`, so this bucket never pulls unrelated heavy chunks into preload maps.
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const id of candidates) {
+        const info = graph.getModuleInfo(id);
+        const hasExternalImporter = info?.importers?.some((imp) => !candidates.has(imp));
+        const hasExternalDep = info?.importedIds.some((dep) => !clientStartup.has(dep) && !candidates.has(dep));
+        if (hasExternalImporter || hasExternalDep) {
+          candidates.delete(id);
+          changed = true;
+        }
+      }
+    }
+    for (const id of candidates) out.set(id, group);
   }
   return out;
 }

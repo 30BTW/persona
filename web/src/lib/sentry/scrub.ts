@@ -316,10 +316,15 @@ function hostsOf(origin: string): string[] {
   return hosts;
 }
 
+const IPV4_IN_TEXT = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g;
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+
 /** text without the page's own host or any IPv4 address in it. */
 function hostless(text: string, s: Scrubbers): string {
-  for (const h of hostsOf(s.origin)) if (h) text = text.split(h).join("<host>");
-  return text.replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, "<host>");
+  if (!text) return text;
+  for (const h of hostsOf(s.origin)) if (h && text.includes(h)) text = text.replaceAll(h, "<host>");
+  return text.includes(".") ? text.replace(IPV4_IN_TEXT, "<host>") : text;
 }
 
 /** A page's type as lib/rum/names.ts names it ("assistant", "session.chat", "settings/labs"). */
@@ -332,7 +337,9 @@ const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s'"<>()]+|\/api\/v1\/[^\s'"<>()]
 
 /** text with every URL in it as its template and no host or address left (an attribute's value, a style). */
 export function scrubUrls(text: string, s: Scrubbers): string {
-  return hostless(text.replace(URL_IN_TEXT, (u) => urlTemplate(u, s)), s);
+  if (!text) return text;
+  const replaced = text.includes("/") ? text.replace(URL_IN_TEXT, (u) => urlTemplate(u, s)) : text;
+  return hostless(replaced, s);
 }
 
 type Recorded = { type?: number; data?: Record<string, unknown> };
@@ -456,8 +463,8 @@ export function scrubProfile(payload: Record<string, unknown>, s: Scrubbers): Re
  *  for this) has every event pass scrubRecordingEvent; a profile's frames name its scripts' URLs, so it passes
  *  scrubProfile. Each item's length is set again. null when the envelope cannot be read: it is not sent. */
 export function scrubEnvelope(envelope: string, s: Scrubbers): string | null {
-  const bytes = new TextEncoder().encode(envelope);
-  const decoder = new TextDecoder();
+  const bytes = TEXT_ENCODER.encode(envelope);
+  const decoder = TEXT_DECODER;
   const NL = 10;
   let at = bytes.indexOf(NL);
   if (at < 0) return null;
@@ -496,14 +503,14 @@ export function scrubEnvelope(envelope: string, s: Scrubbers): string | null {
       } catch {
         return null; // compressed or unreadable: never sent unscrubbed
       }
-      envelopeOut += `${JSON.stringify({ ...header, length: new TextEncoder().encode(text).length })}\n${text}\n`;
+      envelopeOut += `${JSON.stringify({ ...header, length: TEXT_ENCODER.encode(text).length })}\n${text}\n`;
     } else if (header.type === "profile_chunk" || header.type === "profile") {
       try {
         text = JSON.stringify(scrubProfile(JSON.parse(text) as Record<string, unknown>, s));
       } catch {
         return null;
       }
-      envelopeOut += `${JSON.stringify({ ...header, ...(typeof header.length === "number" ? { length: new TextEncoder().encode(text).length } : {}) })}\n${text}\n`;
+      envelopeOut += `${JSON.stringify({ ...header, ...(typeof header.length === "number" ? { length: TEXT_ENCODER.encode(text).length } : {}) })}\n${text}\n`;
     } else {
       envelopeOut += `${headerText}\n${text}\n`;
     }
