@@ -34,12 +34,26 @@ export function Shell({ hubName, onLogout }: { hubName: string; onLogout: () => 
   // inset and drag strip there (styles.css, #16992). Full screen has no controls to clear.
   const chromeMode = useShellChromeMode();
 
+  const mountedRef = useRef(true);
+  const loggingOutRef = useRef(false);
+
+  useEffect(() => () => { mountedRef.current = false; }, []);
+
   // The banner and TLS state are needed on every page: one overview fetch when the shell opens.
   useEffect(() => {
-    adminApi<Overview>("/overview").then(
-      (o) => share({ restart: o.restart, canRestart: o.hub.can_restart, tls: o.tls, hubName: o.hub.name, startedAt: o.hub.started_at, hubId: o.hub.hub_id }),
+    const ac = new AbortController();
+    let live = true;
+    adminApi<Overview>("/overview", "GET", undefined, undefined, ac.signal).then(
+      (o) => {
+        if (!live) return;
+        share({ restart: o.restart, canRestart: o.hub.can_restart, tls: o.tls, hubName: o.hub.name, startedAt: o.hub.started_at, hubId: o.hub.hub_id });
+      },
       () => {},
     );
+    return () => {
+      live = false;
+      ac.abort();
+    };
   }, []);
 
   // Center or member: asked again on every page change (the center may have changed meanwhile, or gone offline).
@@ -52,12 +66,14 @@ export function Shell({ hubName, onLogout }: { hubName: string; onLogout: () => 
   }, [page, name]);
 
   const logout = async () => {
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
     try {
       await adminApi("/logout", "POST");
     } catch {
       // the cookie is cleared either way; a logout_failed means the server row may outlive it until it expires
     }
-    onLogout();
+    if (mountedRef.current) onLogout();
   };
 
   return (
@@ -223,36 +239,80 @@ function RestartBanner() {
   const { restart, canRestart, startedAt } = useShared();
   const [asking, setAsking] = useState(false);
   const [phase, setPhase] = useState<"idle" | "restarting" | "slow">("idle");
+  const mountedRef = useRef(true);
+  const restartingRef = useRef(false);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollSleepResolveRef = useRef<(() => void) | null>(null);
+  const pollAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    mountedRef.current = false;
+    if (pollTimerRef.current !== null) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    pollSleepResolveRef.current?.();
+    pollSleepResolveRef.current = null;
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
+  }, []);
+
   if (!restart.required && phase === "idle") return null;
 
   const run = async () => {
+    if (restartingRef.current) return;
+    restartingRef.current = true;
     setAsking(false);
     setPhase("restarting");
     try {
       await adminApi("/restart", "POST");
     } catch (e) {
+      restartingRef.current = false;
+      if (!mountedRef.current) return;
       setPhase("idle");
       toast(errorText(e), "error");
+      return;
+    }
+    if (!mountedRef.current) {
+      restartingRef.current = false;
       return;
     }
     // Back when the overview answers with a newer start time; give up waiting after 90 seconds.
     const until = Date.now() + 90_000;
     let down = false;
-    while (Date.now() < until) {
-      await new Promise((r) => setTimeout(r, 1500));
-      try {
-        const o = await adminApi<Overview>("/overview");
-        if (startedAt ? o.hub.started_at !== startedAt : down) {
-          share({ restart: o.restart, canRestart: o.hub.can_restart, tls: o.tls, hubName: o.hub.name, startedAt: o.hub.started_at });
-          setPhase("idle");
-          toast(t("admin-shell.restarted"), "ok");
-          return;
+    try {
+      while (mountedRef.current && Date.now() < until) {
+        await new Promise<void>((resolve) => {
+          pollSleepResolveRef.current = resolve;
+          pollTimerRef.current = setTimeout(() => {
+            pollTimerRef.current = null;
+            pollSleepResolveRef.current = null;
+            resolve();
+          }, 1500);
+        });
+        if (!mountedRef.current) return;
+        const ac = new AbortController();
+        pollAbortRef.current = ac;
+        try {
+          const o = await adminApi<Overview>("/overview", "GET", undefined, undefined, ac.signal);
+          if (!mountedRef.current) return;
+          if (startedAt ? o.hub.started_at !== startedAt : down) {
+            share({ restart: o.restart, canRestart: o.hub.can_restart, tls: o.tls, hubName: o.hub.name, startedAt: o.hub.started_at });
+            setPhase("idle");
+            toast(t("admin-shell.restarted"), "ok");
+            return;
+          }
+        } catch {
+          if (!mountedRef.current) return;
+          down = true; // still on its way back
+        } finally {
+          if (pollAbortRef.current === ac) pollAbortRef.current = null;
         }
-      } catch {
-        down = true; // still on its way back
       }
+      if (mountedRef.current) setPhase("slow");
+    } finally {
+      restartingRef.current = false;
     }
-    setPhase("slow");
   };
 
   if (phase === "restarting")
