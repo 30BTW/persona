@@ -219,6 +219,9 @@ def main():
         if idx + 1 >= len(sys.argv) or not sys.argv[idx + 1] or sys.argv[idx + 1].startswith("-"):
             sys.exit("--only requires a bundle identifier")
         only = sys.argv[idx + 1]
+        if only not in TARGETS:
+            known = ", ".join(sorted(TARGETS))
+            sys.exit(f"unknown --only bundle identifier: {only} (configured targets: {known})")
     if "--prune-ci-dev-certificates" in sys.argv:
         keep = KEEP_CI_DEVELOPMENT_CERTIFICATES
         if "--prune-keep" in sys.argv:
