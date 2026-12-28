@@ -113,6 +113,8 @@ function createHarness(statImpl, chmodImpl) {
   const workspace = {
     currentMachineId: () => machineId,
     setMachine(nextM) { machineId = nextM; },
+    boundRow: () => model.selected,
+    canChmodFiles: () => true,
     statFileInfo: (p) => statImpl(p, { scope, machineId, gen }),
     chmodFile: (p, mode) => chmodImpl(p, mode, { scope, machineId, gen })
   };
@@ -302,4 +304,29 @@ test('seeded interleaving: 50 seeds of stat, chmod, confirm dialogs, entry/machi
     await new Promise((r) => setImmediate(r));
     assert.equal(toasts.length, toastsBeforeUnmount, `seed=${seed}: post-unmount dialog leaked toast`);
   }
+});
+
+test('detached read-only row blocks FileInfoSheet permission editing even when primary selection is writable', async () => {
+  const chmods = [];
+  const { model, workspace, sheet, dialogs } = createHarness(
+    async () => ({ kind: 'file', mode: 0o644, owner: 'alice', size: 10, hasSize: true }),
+    async (p, mode) => { chmods.push({ p, mode }); return mode; }
+  );
+  const detachedReadOnly = { key: () => 'session:m1:A', data: () => ({ read_only: true }) };
+  model.selected = { key: () => 'session:m2:B', data: () => ({ read_only: false }) };
+  workspace.boundRow = () => detachedReadOnly;
+  workspace.canChmodFiles = () => false;
+  sheet.row = detachedReadOnly;
+
+  sheet.aboutToAppear();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(sheet.canEditPermissions(), false);
+  sheet.editingPermissions = true;
+  sheet.draftMode = 0o755;
+  sheet.confirmPermissionSave();
+  assert.equal(dialogs.length, 0, 'read-only detached row must not open chmod confirmation dialog');
+  assert.equal(chmods.length, 0);
+  sheet.aboutToDisappear();
 });

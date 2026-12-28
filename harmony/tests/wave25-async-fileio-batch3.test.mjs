@@ -19,7 +19,9 @@ const CONVERTED_FILES = [
   'models/NewAgentAttachments.ets',
   'platform/NativePhoneToolsExtended.ets',
   'platform/NativeVisionTools.ets',
-  'platform/MessageThumbnailCache.ets'
+  'platform/MessageThumbnailCache.ets',
+  'components/SessionTools.ets',
+  'platform/WorkspaceFileIO.ets'
 ];
 
 const UPDATED_CALLERS = [
@@ -29,8 +31,6 @@ const UPDATED_CALLERS = [
 ];
 
 const RETAINED_SYNC_FILES = new Map([
-  // Retained on origin/main pending WorkspaceFileIO extraction PR.
-  ['components/SessionTools.ets', 17],
   // Sync SQLite transaction mutator and sync SharedData builders.
   ['platform/ShareFileAccess.ets', 5],
   // Wave 25b retains only 1 realtime AudioRenderer writeData readSync + 13 sync-caller-contract calls.

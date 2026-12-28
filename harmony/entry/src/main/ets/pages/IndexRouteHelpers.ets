@@ -624,12 +624,16 @@ export function runIndexConfirmScannedPairing(host: IndexPairingHost, value: str
   if (host.getConfirmingScan() || host.model.busy) return;
   const pairing = Pairing.parse(value);
   const revision = host.nextScanRevision();
-  const active = (): boolean => host.isScanActive(revision);
-  const cancel = (): void => {
-    if (active() || (revision === host.getScanRevision() && host.getConfirmingScan())) host.setConfirmingScan(false);
+  // A fold may make the scan ineligible to connect. Its dialog still owns dismissal.
+  const settle = (connect: boolean): void => {
+    if (revision !== host.getScanRevision() || !host.getConfirmingScan()) return;
+    const admitted = connect && host.isScanActive(revision);
+    host.setConfirmingScan(false);
+    if (admitted) host.onScannedConfirmed(value);
   };
+  const cancel = (): void => settle(false);
   host.setConfirmingScan(true);
-  if (!active()) {
+  if (!host.isScanActive(revision)) {
     host.setConfirmingScan(false);
     return;
   }
@@ -639,22 +643,13 @@ export function runIndexConfirmScannedPairing(host: IndexPairingHost, value: str
       message: pairing.initialAddress,
       cancel,
       primaryButton: { value: tr('cancel'), action: cancel },
-      secondaryButton: {
-        value: tr('connect'),
-        action: () => {
-          if (!active()) {
-            if (revision === host.getScanRevision() && host.getConfirmingScan()) host.setConfirmingScan(false);
-            return;
-          }
-          host.setConfirmingScan(false);
-          host.onScannedConfirmed(value);
-        }
-      }
+      secondaryButton: { value: tr('connect'), action: () => settle(true) }
     });
-  } catch (err) {
-    host.setConfirmingScan(false);
-    if (revision === host.getScanRevision()) host.setScanning(false);
-    throw err as Error;
+  } catch (error) {
+    if (revision !== host.getScanRevision()) return;
+    if (host.getConfirmingScan()) cancel();
+    host.setScanning(false);
+    host.onPairFailure(error as Error);
   }
 }
 

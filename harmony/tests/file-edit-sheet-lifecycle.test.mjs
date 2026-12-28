@@ -48,6 +48,10 @@ function compileFileEditSheet() {
     new URL('../entry/src/main/ets/components/FileEditSheet.ets', import.meta.url),
     'utf8'
   );
+  const helpers = raw
+    .slice(0, raw.indexOf('@ComponentV2'))
+    .replace(/^import[\s\S]*?;\s*/gm, '')
+    .replaceAll('export ', '');
   const body = raw
     .split('export struct FileEditSheet {')[1]
     .split('  build() {')[0]
@@ -68,12 +72,12 @@ function compileFileEditSheet() {
     tr: (k) => k,
     trError: (k) => k
   };
-  const js = stripTypeScriptTypes('class Subject {' + body + '\n}', { mode: 'transform' });
-  const Cls = new Function(...Object.keys(env), 'return ' + js)(...Object.values(env));
-  return { Cls, hapticsCalls, toastCalls };
+  const js = stripTypeScriptTypes(helpers + '\nclass Subject {' + body + '\n}', { mode: 'transform' });
+  const { Subject: Cls, FileEditDismissal } = new Function(...Object.keys(env), js + '\nreturn { Subject, FileEditDismissal };')(...Object.values(env));
+  return { Cls, FileEditDismissal, hapticsCalls, toastCalls };
 }
 
-const { Cls: FileEditSheet, hapticsCalls, toastCalls } = compileFileEditSheet();
+const { Cls: FileEditSheet, FileEditDismissal, hapticsCalls, toastCalls } = compileFileEditSheet();
 
 function makeWorkspace(overrides = {}) {
   return {
@@ -81,10 +85,17 @@ function makeWorkspace(overrides = {}) {
     selectedFileName: 'a.txt',
     selectedFileText: 'hello\n',
     selectedFileRevision: 'rev-1',
+    selectedFileMtime: 'm1',
     selectedFileSha256: 'sha-1',
     currentPath: '/repo',
     cwd: '/repo',
     fileError: '',
+    isCurrent: () => true,
+    currentTarget: () => 'target-1',
+    currentRevision: () => 1,
+    fileSelectionRevision: () => 1,
+    folderSelectionRevision: () => 1,
+    fileEditEligibility: () => ({ editable: true, reasonKey: '' }),
     canWriteTextFiles: () => true,
     loadMachineFilePreview: async () => ({
       ok: true,
@@ -136,6 +147,7 @@ test('unmounting while save(), saveAsCopy(), or reloadRemote() is in flight must
 
   const sheet1 = new FileEditSheet();
   sheet1.workspace = ws1;
+  sheet1.dismissal = new FileEditDismissal();
   sheet1.mode = 'cas';
   sheet1.onSaved = () => { savedEvents++; };
   sheet1.onClose = () => { closeEvents++; };
@@ -170,6 +182,7 @@ test('unmounting while save(), saveAsCopy(), or reloadRemote() is in flight must
   });
   const sheet2 = new FileEditSheet();
   sheet2.workspace = ws2;
+  sheet2.dismissal = new FileEditDismissal();
   sheet2.mode = 'cas';
   sheet2.aboutToAppear();
   await Promise.resolve();
@@ -191,6 +204,7 @@ test('unmounting while save(), saveAsCopy(), or reloadRemote() is in flight must
   const ws3 = makeWorkspace({ saveSelectedAsCopy: () => copyGate.promise });
   const sheet3 = new FileEditSheet();
   sheet3.workspace = ws3;
+  sheet3.dismissal = new FileEditDismissal();
   sheet3.mode = 'edit';
   sheet3.onSaved = () => { savedEvents++; };
   sheet3.onClose = () => { closeEvents++; };
@@ -214,6 +228,7 @@ test('unmounting while save(), saveAsCopy(), or reloadRemote() is in flight must
   });
   const sheet4 = new FileEditSheet();
   sheet4.workspace = ws4;
+  sheet4.dismissal = new FileEditDismissal();
   sheet4.mode = 'edit';
   sheet4.aboutToAppear();
   const reloadP = sheet4.reloadRemote();
@@ -239,6 +254,7 @@ test('edits typed while save() is in flight must not be marked saved or discarde
 
   const sheet = new FileEditSheet();
   sheet.workspace = ws;
+  sheet.dismissal = new FileEditDismissal();
   sheet.mode = 'edit';
   sheet.onSaved = () => { savedCalls++; };
   sheet.onClose = () => { closeCalls++; };
@@ -264,9 +280,9 @@ test('inspectCasRemoteVersion bumping previewSeq must not wedge loadingCas, and 
   let callNum = 0;
 
   const ws = makeWorkspace({
-    loadMachineFilePreview: async (_path, _root, apply) => {
+    loadMachineFilePreview: async () => {
       callNum++;
-      if (callNum === 1 && apply) return casLoadGate.promise;
+      if (callNum === 1) return casLoadGate.promise;
       throw new Error('transport_reset');
     },
     writeQuickFile: async () => { throw new Error('unexpected_network_throw'); },
@@ -276,6 +292,7 @@ test('inspectCasRemoteVersion bumping previewSeq must not wedge loadingCas, and 
 
   const sheet = new FileEditSheet();
   sheet.workspace = ws;
+  sheet.dismissal = new FileEditDismissal();
   sheet.mode = 'cas';
   sheet.aboutToAppear();
   assert.equal(sheet.loadingCas, true);
@@ -294,6 +311,7 @@ test('inspectCasRemoteVersion bumping previewSeq must not wedge loadingCas, and 
   // Unexpected rejections from workspace methods must not cause unhandled rejections and must release saving.
   const sheetEdit = new FileEditSheet();
   sheetEdit.workspace = ws;
+  sheetEdit.dismissal = new FileEditDismissal();
   sheetEdit.mode = 'edit';
   sheetEdit.aboutToAppear();
   sheetEdit.draftText = 'edited';
@@ -361,6 +379,7 @@ test('deterministic 50-seed interleaving: CAS loads, saves, conflicts, copies, r
 
     const sheet = new FileEditSheet();
     sheet.workspace = ws;
+    sheet.dismissal = new FileEditDismissal();
     sheet.mode = seed % 2 === 0 ? 'cas' : 'edit';
     sheet.onSaved = () => { if (!mountedNow) postUnmountCallbacks++; };
     sheet.onClose = () => { if (!mountedNow) postUnmountCallbacks++; };

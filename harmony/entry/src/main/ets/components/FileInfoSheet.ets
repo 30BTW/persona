@@ -25,7 +25,7 @@ import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
 import { SessionWorkspace, WorkspaceEntry } from '../models/SessionWorkspace';
-import { Wire } from '../models/Wire';
+import { ResourceRow, Wire } from '../models/Wire';
 import { toastCenter } from '../models/ToastCenter';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
@@ -39,6 +39,7 @@ export struct FileInfoSheet {
   @Require @Param model: ClientModel;
   @Require @Param workspace: SessionWorkspace;
   @Require @Param entry: WorkspaceEntry;
+  @Param row: ResourceRow | undefined = undefined;
   @Event onGoToRealLocation: (path: string, isDirectory: boolean) => void = (_path: string, _isDir: boolean) => {};
   @Event onClose: () => void = () => {};
 
@@ -76,7 +77,8 @@ export struct FileInfoSheet {
   }
 
   private contextKey(): string {
-    return JSON.stringify([this.model.scope(), this.workspace.currentMachineId(), this.entry.path]);
+    const rowKey = this.row ? this.row.key() : '';
+    return JSON.stringify([this.model.scope(), this.workspace.currentMachineId(), rowKey, this.entry.path]);
   }
 
   private resetContextState(): void {
@@ -93,7 +95,7 @@ export struct FileInfoSheet {
     this.savingMode = false;
   }
 
-  @Monitor('model', 'model.connected', 'model.profile', 'model.selected', 'workspace', 'workspace.cwd', 'entry')
+  @Monitor('model', 'model.connected', 'model.profile', 'model.selected', 'workspace', 'workspace.cwd', 'entry', 'row')
   onContextChanged(): void {
     const nextKey = this.contextKey();
     if (nextKey !== this.boundContextKey) {
@@ -168,10 +170,12 @@ export struct FileInfoSheet {
 
   private canEditPermissions(): boolean {
     if (!this.model.connected) return false;
-    const selectedData = this.model.selected.data();
-    if (Wire.bool(selectedData, 'read_only', Wire.bool(selectedData, 'readonly')) || Wire.text(selectedData, 'read_only_reason')) {
+    const ownerRow = this.workspace.boundRow();
+    const selectedData = ownerRow ? ownerRow.data() : undefined;
+    if (!selectedData || Wire.bool(selectedData, 'read_only', Wire.bool(selectedData, 'readonly')) || Wire.text(selectedData, 'read_only_reason')) {
       return false;
     }
+    if (!this.workspace.canChmodFiles()) return false;
     if (this.isWindows()) return false;
     if (this.info?.symlink || this.entry.symlink) return false;
     const features = this.model.features;
@@ -213,7 +217,7 @@ export struct FileInfoSheet {
   }
 
   private confirmPermissionSave(): void {
-    if (!this.mounted || !this.editingPermissions || !this.hasMode || this.originalMode === this.draftMode || this.savingMode) return;
+    if (!this.mounted || !this.editingPermissions || !this.hasMode || this.originalMode === this.draftMode || this.savingMode || !this.canEditPermissions()) return;
     const owner = this.model;
     const ws = this.workspace;
     const generation = owner.connectionGeneration();
@@ -246,7 +250,8 @@ export struct FileInfoSheet {
             ws.currentMachineId() !== machineId ||
             this.entry.path !== targetPath ||
             this.originalMode !== expectedOriginal ||
-            (this.draftMode & 0o777) !== targetMode
+            (this.draftMode & 0o777) !== targetMode ||
+            !this.canEditPermissions()
           ) {
             return;
           }
@@ -266,7 +271,7 @@ export struct FileInfoSheet {
     machineId: string,
     ctxSeq: number
   ): Promise<void> {
-    if (!this.mounted || this.savingMode) return;
+    if (!this.mounted || this.savingMode || !this.canEditPermissions()) return;
     const seq = ++this.saveSeq;
     const isCurrent = (): boolean =>
       this.mounted &&
