@@ -3,11 +3,14 @@ import copy
 import gzip
 import hashlib
 import http.client
+import http.server
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
@@ -21,9 +24,10 @@ from test_node_artifacts import release
 
 class PublisherSetupTests(unittest.TestCase):
     def test_promotion_declares_protocol_without_assuming_confirmation(self):
-        with tempfile.TemporaryDirectory() as directory, patch('urllib.request.urlopen') as open_url:
+        with tempfile.TemporaryDirectory() as directory, patch('urllib.request.build_opener') as build_opener:
             root = Path(directory)
             (root / 'hub.json').write_text(json.dumps({'token': 'fixture'}))
+            open_url = build_opener.return_value.open
             open_url.return_value.__enter__.return_value.read.return_value = b'{}'
             for path, method in [('hub/update/check', 'POST'), ('hub/update/settings', 'PUT')]:
                 promoter.api(root, path, method, {})
@@ -33,6 +37,64 @@ class PublisherSetupTests(unittest.TestCase):
                 self.assertEqual(json.loads(req.data), {})
             promoter.api(root, 'health')
             self.assertFalse(open_url.call_args.args[0].has_header('X-persona-client-protocol'))
+
+    def test_api_bypasses_env_proxy_and_handles_empty_or_null_listen(self):
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get('Authorization')))
+                body = b'{"ok":true}'
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                return
+
+        proxy_hits = []
+
+        class SpyProxy(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                proxy_hits.append((self.path, self.headers.get('Authorization')))
+                self.send_response(502)
+                self.end_headers()
+
+            def log_message(self, format, *args):
+                return
+
+        hub = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        proxy = http.server.ThreadingHTTPServer(('127.0.0.1', 0), SpyProxy)
+        self.addCleanup(hub.server_close)
+        self.addCleanup(hub.shutdown)
+        self.addCleanup(proxy.server_close)
+        self.addCleanup(proxy.shutdown)
+        threading.Thread(target=hub.serve_forever, daemon=True).start()
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+
+        proxy_url = f'http://127.0.0.1:{proxy.server_port}'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'hub.json').write_text(json.dumps({
+                'listen': f'127.0.0.1:{hub.server_port}',
+                'token': 'secret-hub-token',
+            }))
+            with patch.dict(os.environ, {'HTTP_PROXY': proxy_url, 'http_proxy': proxy_url,
+                                         'ALL_PROXY': proxy_url, 'all_proxy': proxy_url, 'NO_PROXY': ''}):
+                self.assertEqual(promoter.api(root, 'health'), {'ok': True})
+            self.assertEqual(proxy_hits, [])
+            self.assertEqual(seen, [('/api/v1/health', 'Bearer secret-hub-token')])
+
+            for listen in ('', None):
+                (root / 'hub.json').write_text(json.dumps({'listen': listen, 'token': 'tok'}))
+                with self.subTest(listen=listen):
+                    self.assertEqual(promoter._hub_port(json.loads((root / 'hub.json').read_text())), '18660')
+
+            for bad_listen in ('18660', ':0', ':70000', ':18660/evil', 18660):
+                with self.subTest(bad_listen=bad_listen), self.assertRaises(ValueError):
+                    promoter._hub_port({'listen': bad_listen})
 
     def test_item_custom_labels_and_builtin_ids(self):
         fields = [{'id': 'random-host', 'label': 'host', 'value': 'example.invalid'},

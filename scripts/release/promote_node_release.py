@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import tempfile
 import time
@@ -33,6 +34,17 @@ def _sha256_file(path):
     return hasher.hexdigest()
 
 
+def _hub_port(cfg):
+    raw = cfg.get('listen')
+    address = ':18660' if raw is None or raw == '' else raw
+    if not isinstance(address, str) or ':' not in address:
+        raise ValueError('hub.json listen address must include a port')
+    port = address.rsplit(':', 1)[1]
+    if not re.fullmatch(r'[0-9]{1,5}', port) or not 1 <= int(port) <= 65535:
+        raise ValueError('hub.json listen port is out of range')
+    return port
+
+
 def hub_headers(cfg):
     return {'Authorization': 'Bearer ' + cfg['token'], 'X-Persona-Client': 'node-release/1',
             'X-Persona-Client-Protocol': '3', 'X-Persona-Min-Hub-Protocol': '1'}
@@ -40,7 +52,7 @@ def hub_headers(cfg):
 
 def relay(root, target, action, params=None, timeout=50):
     cfg = json.loads((root / 'hub.json').read_text())
-    port = cfg.get('listen', ':18660').rsplit(':', 1)[1]
+    port = _hub_port(cfg)
     mid = urllib.parse.quote(target['machine_id'], safe='')
     payload = {key: value for key, value in target.items() if key != 'machine_id'}
     payload['params'] = params or {}
@@ -48,7 +60,8 @@ def relay(root, target, action, params=None, timeout=50):
         f'http://127.0.0.1:{port}/api/v1/machines/{mid}/node-update/{action}',
         method='POST', data=json.dumps(payload).encode(),
         headers={**hub_headers(cfg), 'Content-Type': 'application/json'})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(request, timeout=timeout) as response:
         parsed = json.load(response)
     if not isinstance(parsed, dict):
         raise ValueError('Hub node-update relay returned a non-object JSON payload')
@@ -57,10 +70,11 @@ def relay(root, target, action, params=None, timeout=50):
 
 def machine_inventory(root):
     cfg = json.loads((root / 'hub.json').read_text())
-    port = cfg.get('listen', ':18660').rsplit(':', 1)[1]
+    port = _hub_port(cfg)
     request = urllib.request.Request(f'http://127.0.0.1:{port}/api/v1/machines',
                                     headers=hub_headers(cfg))
-    with urllib.request.urlopen(request, timeout=30) as response:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(request, timeout=30) as response:
         parsed = json.load(response)
     if not isinstance(parsed, dict) or 'machines' not in parsed:
         raise ValueError('Hub machine inventory did not return a machines object')
