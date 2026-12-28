@@ -3,8 +3,10 @@
 // that chunk back, then lets it in, and checks that a reader at the end is still at the end and one who scrolled up is
 // left where they read, in the plain transcript and in the virtualized one a long conversation uses.
 //
+// The card chunks are held by their URLs, as a build or Vite's dev server serves them; a run that held none fails.
 // Start the mock with MOCK_TASKS=1 (hand-off cards in the main conversation; add MOCK_LONG_ASSISTANT=1 for a long one,
-// which is virtualized) and Vite (or `vite preview`) pointing at it (PERSONA_HUB_URL).
+// which is virtualized) and the built web app pointing at it (`vite build`, then `vite preview` with PERSONA_HUB_URL);
+// Vite's dev server works too, its module URLs are held as well.
 // node web/e2e/late-card.mjs <loopback web URL> <artifact directory> [--long] [Chromium executable]
 // `--long`: the mock runs with MOCK_LONG_ASSISTANT=1; the window is 2,400 px tall so the cards' rows are mounted.
 import { mkdirSync } from "node:fs";
@@ -23,7 +25,9 @@ const watchdog = setTimeout(() => {
   process.exit(124);
 }, 240_000);
 const root = base.replace(/\/$/, "");
-const CARD_CHUNKS = /\/assets\/(HandoffGroup|InboxForwardGroup)-[A-Za-z0-9_-]{8}\.js$/;
+// The card chunks as a build names them (/assets/HandoffGroup-<hash>.js) and as Vite's dev server serves their modules
+// (/src/views/assistant/HandoffGroup.tsx, with or without a query); the run fails unless it held at least one.
+const CARD_CHUNKS = /\/(?:assets\/(?:HandoffGroup|InboxForwardGroup|HandoffTaskCard)-[A-Za-z0-9_-]{8}\.js|src\/views\/assistant\/(?:HandoffGroup|InboxForwardGroup|HandoffTaskCard)\.tsx)(?:\?.*)?$/;
 const failures = [];
 const check = (name, ok, detail) => {
   console.log(`${ok ? "PASS" : "FAIL"}: ${name} (${detail})`);
@@ -36,7 +40,9 @@ async function run(how) {
   await context.addInitScript(() => localStorage.setItem("persona.language", "en"));
   let release;
   const held = new Promise((r) => (release = r));
+  let holding = 0;
   await context.route(CARD_CHUNKS, async (route) => {
+    holding++;
     await held;
     await route.continue();
   });
@@ -68,6 +74,9 @@ async function run(how) {
       await settled();
     }
     const before = await view();
+    // without a held request the cards came in with the rest, and nothing below tests a late card
+    check(`${long ? "long" : "short"} conversation: a card chunk was held back`, holding > 0, `${holding} request(s) held`);
+    if (!holding) return;
     if (how === "end") check(`${long ? "long" : "short"} conversation: the reader is at the end while the cards are on their way`, before.gap <= 2, `gap ${before.gap}`);
     release();
     await page.waitForFunction(() => document.querySelectorAll("[data-chat-scroll] [data-row-loading]").length === 0, null, { timeout: 20_000 });
