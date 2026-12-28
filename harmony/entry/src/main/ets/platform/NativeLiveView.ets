@@ -1,5 +1,6 @@
 import { liveViewManager } from '@kit.LiveViewKit';
-import { bundleManager, common, wantAgent } from '@kit.AbilityKit';
+import { common, wantAgent } from '@kit.AbilityKit';
+import { getCachedBundleName } from './BundleInfoCache';
 import type { WantAgent } from '@ohos.wantAgent';
 import type { ClientModel } from '../models/ClientModel';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -2990,7 +2991,8 @@ export class NativeLiveView {
     ownerManagerOverride?: string
   ): Promise<WantAgent | undefined> {
     try {
-      const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+      const bundleName = getCachedBundleName();
+      if (!bundleName) return undefined;
       const profile = ownerProfileOverride !== undefined
         ? ownerProfileOverride
         : spec.id === MEETING_LIVE_VIEW_ID
@@ -3019,7 +3021,7 @@ export class NativeLiveView {
       if (!uri) return undefined;
       params['personaCardUri'] = uri;
       return await wantAgent.getWantAgent({
-        wants: [{ bundleName: info.name, abilityName: 'EntryAbility', action: LIVE_VIEW_ACTION, parameters: params }],
+        wants: [{ bundleName: bundleName, abilityName: 'EntryAbility', action: LIVE_VIEW_ACTION, parameters: params }],
         actionType: wantAgent.OperationType.START_ABILITY,
         requestCode: spec.id,
         actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]

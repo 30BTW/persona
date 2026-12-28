@@ -27,6 +27,7 @@ import {
   resolveBlockedDecisionRound,
   resolveDecisionCardActions
 } from '../core/CardActions';
+import { sharedMinuteTicker } from '../core/SharedMinuteTicker';
 import { assistantCardResource } from '../models/AssistantCardLinks';
 import { ComposeListItemV2, ContentItemV2, LengthMetrics } from '@kit.ArkUI';
 import {
@@ -955,16 +956,20 @@ export struct AssistantCards {
 
   @Local private editorReady: boolean = false;
   @Local private needsTimeNow: number = Date.now();
-  private needsTickTimer: number = -1;
+  private stopNeedsTicker: (() => void) | undefined = undefined;
   aboutToAppear(): void {
     this.images.decisionImagesUnmounted = false;
     this.syncRequests();
     if (this.dockOnly) this.onDockVisibility(this.visibleDock);
     this.needsTimeNow = Date.now();
-    this.needsTickTimer = setInterval(() => { this.needsTimeNow = Date.now(); }, 60000);
+    this.stopNeedsTicker?.();
+    this.stopNeedsTicker = sharedMinuteTicker.subscribe((nowMs: number): void => {
+      this.needsTimeNow = nowMs;
+    });
   }
   aboutToDisappear():void {
-    if (this.needsTickTimer !== -1) { clearInterval(this.needsTickTimer); this.needsTickTimer = -1; }
+    this.stopNeedsTicker?.();
+    this.stopNeedsTicker = undefined;
     this.images.decisionImagesUnmounted = true;
     this.setWaveTrayInputFocus(false);
     this.images.releaseDecisionImages();

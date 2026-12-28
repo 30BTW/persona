@@ -1,5 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { bundleManager } from '@kit.AbilityKit';
+import { getCachedVersionCode } from '../platform/BundleInfoCache';
 import type { BusinessError } from '@kit.BasicServicesKit';
 import { BackupExtensionAbility, type BundleVersion, fileIo } from '@kit.CoreFileKit';
 import { preferences } from '@kit.ArkData';
@@ -46,14 +46,8 @@ interface RestoreStore {
  */
 export default class EntryBackupAbility extends BackupExtensionAbility {
   private resolveInstalledVersionCode(): number {
-    try {
-      const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
-      const ver = info?.versionCode;
-      if (typeof ver === 'number' && Number.isSafeInteger(ver) && ver > 0) {
-        return ver;
-      }
-    } catch (_) {}
-    return 0;
+    const ver = getCachedVersionCode();
+    return Number.isSafeInteger(ver) && ver > 0 ? ver : 0;
   }
 
   private async readAllowlistedStores(): Promise<StoreReadResult> {

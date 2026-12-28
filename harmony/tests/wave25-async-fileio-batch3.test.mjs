@@ -21,7 +21,9 @@ const CONVERTED_FILES = [
   'platform/NativeVisionTools.ets',
   'platform/MessageThumbnailCache.ets',
   'components/SessionTools.ets',
-  'platform/WorkspaceFileIO.ets'
+  'platform/WorkspaceFileIO.ets',
+  'platform/ShareFileAccess.ets',
+  'platform/NativeRecording.ets'
 ];
 
 const UPDATED_CALLERS = [
@@ -30,12 +32,8 @@ const UPDATED_CALLERS = [
   'components/ConversationPhotoViewer.ets'
 ];
 
-const RETAINED_SYNC_FILES = new Map([
-  // Sync SQLite transaction mutator and sync SharedData builders.
-  ['platform/ShareFileAccess.ets', 5],
-  // Wave 25b retains only 1 realtime AudioRenderer writeData readSync + 13 sync-caller-contract calls.
-  ['platform/NativeRecording.ets', 14]
-]);
+// All 275 main-thread fileIo.*Sync calls across HarmonyOS have been eliminated (0 retained).
+const RETAINED_SYNC_FILES = new Map([]);
 
 const WAVE23_24_FILES = new Set([
   'WebPublishPage.ets', 'ExtensionPage.ets', 'HealthWorkspacePage.ets',
@@ -388,22 +386,16 @@ test('runtime: NewAgentAttachments aborts pickFiles cleanly if sessionEpoch adva
   }
 });
 
-test('wave 25b converts 50 NativeRecording.ets sync refs to async while preserving L724 writeData and 13 sync-caller-contract calls', () => {
+test('NativeRecording.ets and ShareFileAccess.ets contain zero fileIo.*Sync calls and use async double-buffered playback and atomic async doc writes', () => {
   const rec = readEts('platform/NativeRecording.ets');
   const allSyncHits = rec.match(syncCallRe) || [];
-  assert.equal(allSyncHits.length, 14, `Expected exactly 14 retained sync calls in NativeRecording.ets, got ${allSyncHits.length}: ${allSyncHits.join(', ')}`);
+  assert.deepEqual(allSyncHits, [], `Expected 0 sync calls in NativeRecording.ets, got ${allSyncHits.join(', ')}`);
 
-  // Verify the 13 sync-caller-contract calls stay in loadRoom/meetingConsent/clearMeetingConsent/writeDocument
-  const syncBlock = rec.slice(rec.indexOf('loadRoom('), rec.indexOf('async load('));
-  assert.equal((syncBlock.match(syncCallRe) || []).length, 13, 'sync-caller-contract block must retain exactly 13 sync calls');
+  const shareAccess = readEts('platform/ShareFileAccess.ets');
+  const shareSyncHits = shareAccess.match(syncCallRe) || [];
+  assert.deepEqual(shareSyncHits, [], `Expected 0 sync calls in ShareFileAccess.ets, got ${shareSyncHits.join(', ')}`);
 
-  // Verify the 1 realtime AudioRenderer writeData callback retains readSync
-  const writeDataIdx = rec.indexOf("device.on('writeData'");
-  assert.ok(writeDataIdx > 0);
-  const writeDataSlice = rec.slice(writeDataIdx, writeDataIdx + 900);
-  assert.deepEqual(writeDataSlice.match(syncCallRe) || [], ['fileIo.readSync']);
-
-  // Verify converted async methods use async fileIo APIs and sanitize close/fsync catches
+  // Verify async document writes and playback prefetch use async fileIo APIs and sanitize close/fsync catches
   assert.match(rec, /async initialize[\s\S]*await fileIo\.stat\(this\.directory\)[\s\S]*await fileIo\.mkdir\(this\.directory, true\)/);
   assert.match(rec, /private async ensureCapacity[\s\S]*await fileIo\.listFile\(this\.directory\)[\s\S]*await fileIo\.stat/);
   assert.match(rec, /async readMeetingPCM[\s\S]*await fileIo\.open[\s\S]*await fileIo\.stat\(file\.fd\)[\s\S]*await fileIo\.read\(file\.fd[\s\S]*cleanup:recording_pcm_close/);
@@ -411,5 +403,8 @@ test('wave 25b converts 50 NativeRecording.ets sync refs to async while preservi
   assert.match(rec, /async truncateTrailingAudio[\s\S]*typeof fileIo\.truncate === 'function'[\s\S]*await fileIo\.truncate/);
   assert.match(rec, /async forgetProfile[\s\S]*await fileIo\.listFile\(this\.directory\)[\s\S]*await fileIo\.readText\(path\)[\s\S]*await fileIo\.unlink\(ownedPath\)/);
   assert.match(rec, /private async runTranscription[\s\S]*await fileIo\.open\(path[\s\S]*await fileIo\.read\(input\.fd[\s\S]*cleanup:recording_asr_close/);
+  assert.match(rec, /private async writeDocumentUnlocked[\s\S]*await fileIo\.open[\s\S]*await fileIo\.write[\s\S]*await fileIo\.fsync[\s\S]*await fileIo\.close[\s\S]*await fileIo\.rename/);
+  assert.match(rec, /async loadRoom[\s\S]*await fileIo\.access[\s\S]*await fileIo\.readText/);
+  assert.match(rec, /async playLocal[\s\S]*await fileIo\.read\(file\.fd, chunkBuf/);
   assert.doesNotMatch(rec, /fileIo\.truncateSync/);
 });

@@ -149,6 +149,7 @@ registerHooks({
         shortCircuit: true,
         source: `
           export class HttpFailure extends Error { constructor(status=500, code="", resultUnknown=false, resultPending=false){ super(code); this.status=status; this.code=code; this.resultUnknown=resultUnknown; this.resultPending=resultPending; } }
+          export function getCachedVersionCode() { return 1000000; }
           export class HubTransport { close(){} }
           export class EndpointConfig {}
           export class CredentialVault {}

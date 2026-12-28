@@ -121,8 +121,17 @@ export struct ChatExportSheet {
             return { clarifyMessage: tr('harmony_share_empty') };
           }
           const fileData = pngUri
-            ? buildFileSharedData(uniformTypeDescriptor.UniformDataType.PNG, pngUri, snapshotTitle, '', appBundleName)
+            ? await buildFileSharedData(uniformTypeDescriptor.UniformDataType.PNG, pngUri, snapshotTitle, '', appBundleName)
             : undefined;
+          if (!shareCurrent()) {
+            if (capturedPath) {
+              try { await fileIo.unlink(capturedPath); } catch (err) {
+                const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+                console.warn('cleanup:export_share_stale_unlink', typeof code === 'number' ? code : 0);
+              }
+            }
+            return { clarifyMessage: tr('harmony_share_empty') };
+          }
           if (fileData) return { data: fileData };
           if (capturedPath) {
             try { await fileIo.unlink(capturedPath); } catch (err) {

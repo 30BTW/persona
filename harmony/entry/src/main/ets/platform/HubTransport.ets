@@ -30,7 +30,7 @@ import { NativeScreenVideo } from './NativeScreenVideo';
 import { defaultHealthIntakeRoute } from '../core/WireCompatibility';
 import { extensionStreamManagerOverride } from '../core/VoiceManagerRouting';
 import { clientLocale } from '../core/ClientLocale';
-import { bundleManager } from '@kit.AbilityKit';
+import { getCachedBundleInfo, isDebugBundle } from './BundleInfoCache';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { i18n } from '@kit.LocalizationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -100,11 +100,7 @@ export interface TransportProxy {
 }
 
 export function isDebugAppBuild(): boolean {
-  try {
-    return bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION).appInfo?.debug === true;
-  } catch (_) {
-    return false;
-  }
+  return isDebugBundle();
 }
 
 export function isDebugLoopbackMockUrl(rawUrl: string, debugBuild: boolean = isDebugAppBuild()): boolean {
@@ -701,10 +697,12 @@ export class HubTransport {
   }
 
   private clientMetadata(): ClientMetadata {
-    const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+    const info = getCachedBundleInfo(false);
     const os: ClientOSMetadata = { name: 'HarmonyOS', version: deviceInfo.osFullName, sdk: deviceInfo.sdkApiVersion };
-    const version = /^[A-Za-z0-9._+-]{1,64}$/.test(info.versionName) ? info.versionName : String(info.versionCode);
-    return { platform: 'harmony', version: version, build: String(info.versionCode), os: os };
+    const versionName = typeof info?.versionName === 'string' ? info.versionName : '';
+    const versionCode = typeof info?.versionCode === 'number' && Number.isFinite(info.versionCode) ? info.versionCode : 0;
+    const version = /^[A-Za-z0-9._+-]{1,64}$/.test(versionName) ? versionName : String(versionCode);
+    return { platform: 'harmony', version: version, build: String(versionCode), os: os };
   }
   private appBuildNumber(): number {
     try {

@@ -812,6 +812,7 @@ test('Overview and Resources round-trip their active section and independent sta
       state.savePath();
     }
     owner.section = active; state.stack = state.paths.get(`${owner.scope()}:${active}`); state.savePath();
+    state.flushSavedPath();
     const restored = routeFixture();
     restored.owner.section = 0;
     restored.owner.loadView = async () => owner.saved.at(-1)[1];

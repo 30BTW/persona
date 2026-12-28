@@ -18,6 +18,7 @@ import { rpc } from '@kit.IPCKit';
 import { window } from '@kit.ArkUI';
 import { Strings, tr } from '../design/Strings';
 import { ClientModel, client } from '../models/ClientModel';
+import { NavigationContext } from '../models/NavigationContext';
 import { TranscriptModel } from '../models/TranscriptModel';
 import { nativeNotifications, NOTIFICATION_ACTION } from '../platform/NativeNotifications';
 import { LIVE_VIEW_ACTION, nativeLiveView } from '../platform/NativeLiveView';
@@ -275,7 +276,19 @@ export default class EntryAbility extends UIAbility {
     nativeDesktopStatusBar.initialize(this.context).catch(() => {});
     nativeHomeShortcuts.loadRecentChats(this.context).catch(() => {});
     phoneTextSize.attach(this.context);
-    nativeTemplateStore.load(this.context);
+    if (typeof nativeTemplateStore.loadAsync === 'function') {
+      nativeTemplateStore.loadAsync(this.context).catch(() => {});
+    } else {
+      nativeTemplateStore.load(this.context);
+    }
+    if (typeof client.archiveStore?.bindContext === 'function') {
+      client.archiveStore.bindContext(this.context);
+    }
+    if (typeof NavigationContext.setTransitionWindowHandler === 'function') {
+      NavigationContext.setTransitionWindowHandler((idleMs: number): void => {
+        perf.harmonyPerfMonitor.beginWindow(idleMs);
+      });
+    }
     nativeHandPreference.attach(this.context).catch(() => {});
     try {
       this.callee.on('refreshWidget', (_data: rpc.MessageSequence): rpc.Parcelable => {
@@ -413,8 +426,12 @@ export default class EntryAbility extends UIAbility {
       }
       this.shareGeneration++;
       // Legacy shortcuts also go through the shared card alias checks in parseHomeLaunchWant.
-      const cachedRecents = readCachedRecentChatShortcutsSync(this.context);
+      // Only read cached recent shortcuts synchronously when the incoming Want is actually an
+      // OPEN_CHAT shortcut missing explicit machine/session routing; skip disk IPC on normal launch.
       const rawShortcutAction = Wire.text(params, 'personaShortcutAction') || (want.action || '');
+      const needsCachedRecents = rawShortcutAction === SHORTCUT_ACTION_OPEN_CHAT &&
+        (!Wire.text(params, 'machine') || !Wire.text(params, 'session'));
+      const cachedRecents = needsCachedRecents ? readCachedRecentChatShortcutsSync(this.context) : [];
       if (
         rawShortcutAction === SHORTCUT_ACTION_OPEN_CHAT &&
         !Wire.text(params, 'machine') &&
@@ -692,7 +709,7 @@ export default class EntryAbility extends UIAbility {
     let topSession = '';
     for (const row of rows) {
       if (row.kind !== 'session') continue;
-      const data = row.data();
+      const data = row.readData();
       if (Wire.bool(data, 'archived') || Wire.bool(data, 'assistant') || Wire.bool(data, 'hidden_by_directory')) continue;
       const rawState = row.state || Wire.text(data, 'status');
       if (Wire.bool(data, 'needs_you') || rawState === 'needs_you' || rawState === 'blocked') {
@@ -733,7 +750,7 @@ export default class EntryAbility extends UIAbility {
       const rows = client.directoryReady && client.directorySessions.length ? client.directorySessions : client.sessions;
       const urgent = rows.find((row) => {
         if (row.kind !== 'session') return false;
-        const data = row.data();
+        const data = row.readData();
         if (Wire.bool(data, 'archived') || Wire.bool(data, 'assistant') || Wire.bool(data, 'hidden_by_directory')) return false;
         const rawState = row.state || Wire.text(data, 'status');
         return Wire.bool(data, 'needs_you') || rawState === 'needs_you' || rawState === 'blocked';
@@ -901,6 +918,7 @@ export default class EntryAbility extends UIAbility {
     );
   }
   onWindowStageDestroy(): void {
+    NavigationContext.flushPendingSaves();
     this.contentLoadToken++;
     try { perf.harmonyPerfMonitor.markContentLoading(); } catch (_) {}
     this.stage = undefined;
@@ -922,7 +940,11 @@ export default class EntryAbility extends UIAbility {
     nativeHarmonyShare.resume();
   }
   onBackground(): void {
+    NavigationContext.flushPendingSaves();
     try { perf.harmonyPerfMonitor.onBackground(); } catch (_) {}
+    if (typeof activeRecordingsStore.setForeground === 'function') {
+      activeRecordingsStore.setForeground(false);
+    }
     nativeEnvironment.foreground = false;
     if (this.mockWindow) return;
     try { harmonyNetworkTelemetry.onBackground(); } catch (_) {}
@@ -953,6 +975,9 @@ export default class EntryAbility extends UIAbility {
   }
   onForeground(): void {
     try { perf.harmonyPerfMonitor.onForeground(this.stage); } catch (_) {}
+    if (typeof activeRecordingsStore.setForeground === 'function') {
+      activeRecordingsStore.setForeground(true);
+    }
     nativeEnvironment.foreground = true;
     if (this.mockWindow) return;
     try { harmonyNetworkTelemetry.onForeground(); } catch (_) {}
@@ -977,6 +1002,10 @@ export default class EntryAbility extends UIAbility {
     deviceFeatures.foreground().catch(() => {});
   }
   onDestroy(): void {
+    NavigationContext.flushPendingSaves();
+    if (typeof NavigationContext.setTransitionWindowHandler === 'function') {
+      NavigationContext.setTransitionWindowHandler(undefined);
+    }
     try { perf.harmonyPerfMonitor.dispose(); } catch (_) {}
     this.destroyed = true;
     if (this.mockWindow) this.closeMockWindow();

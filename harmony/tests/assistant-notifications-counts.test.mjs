@@ -138,6 +138,7 @@ registerHooks({
         shortCircuit: true,
         source: `
           export const hilog = { info() {}, error() {} };
+          export function getCachedVersionCode() { return 1000000; }
           export class HttpFailure extends Error {
             constructor(status = 0, code = 'request_failed', resultUnknown = false, resultPending = false, userMessage = '') {
               super(code || 'request_failed');

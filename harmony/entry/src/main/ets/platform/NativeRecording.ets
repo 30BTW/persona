@@ -318,6 +318,7 @@ export class NativeRecording {
   private voiceStop: (()=>void) | undefined;
   private silenceUntil:number=0;
   private voiceEpoch:number=0;
+  private docQueues: Map<string, Promise<void>> = new Map();
   private echoActive:boolean=false;
   private changingSource:Promise<boolean>|undefined;
   private onCaptureFailure:((reason:string)=>void)|undefined;
@@ -597,56 +598,91 @@ export class NativeRecording {
     try { return await this.stopping; } finally { this.stopping = undefined; }
   }
 
+  private enqueueDoc<T>(path: string, work: () => Promise<T>): Promise<T> {
+    const prev = this.docQueues.get(path) || Promise.resolve();
+    const next = prev.then(work, work);
+    const settled = next.then((): void => {}, (): void => {});
+    this.docQueues.set(path, settled);
+    settled.then((): void => {
+      if (this.docQueues.get(path) === settled) this.docQueues.delete(path);
+    });
+    return next;
+  }
+
+  private async waitPendingDoc(path: string): Promise<void> {
+    const pending = this.docQueues.get(path);
+    if (pending) await pending;
+  }
+
   async save(entry: KnowledgeRecordingEntry): Promise<void> {
     this.requireReady();
     if (!this.validId(entry.id) || JSON.stringify(entry).length > 5 * 1024 * 1024) throw new Error('storage_unavailable');
-    this.writeDocument(this.manifestPath(entry.id),JSON.stringify(entry));
+    await this.writeDocument(this.manifestPath(entry.id), JSON.stringify(entry));
   }
 
-  saveRoom(journal:MeetingJournal):void {
-    const raw=JSON.stringify(journal);
-    if (raw.length>6*1024*1024) throw new Error('storage_unavailable');
-    this.writeDocument(this.roomPath(journal.id),raw);
+  async saveRoom(journal: MeetingJournal): Promise<void> {
+    const raw = JSON.stringify(journal);
+    if (raw.length > 6 * 1024 * 1024) throw new Error('storage_unavailable');
+    await this.writeDocument(this.roomPath(journal.id), raw);
   }
-  loadRoom(id:string,profile:string,hub:string,manager:string):MeetingJournal|undefined {
-    const path=this.roomPath(id);
-    if (!fileIo.accessSync(path)) return undefined;
-    const journal=JSON.parse(fileIo.readTextSync(path)) as MeetingJournal;
-    if (journal.id!==id || journal.profileId!==profile || journal.hubId!==hub || journal.managerId!==manager ||
-      !((journal.transcription==='hub' || journal.privateMark===true) && journal.role==='off') && !['listener','participant'].includes(journal.role) ||
-      !Array.isArray(journal.lines) || !Array.isArray(journal.asks) || !Number.isSafeInteger(journal.next) || journal.next<0 ||
-      journal.effectiveTranscription!=='hub' && journal.next>journal.lines.length) throw new Error('request_updated');
+  async loadRoom(id: string, profile: string, hub: string, manager: string): Promise<MeetingJournal | undefined> {
+    const path = this.roomPath(id);
+    await this.waitPendingDoc(path);
+    if (!(await fileIo.access(path))) return undefined;
+    const journal = JSON.parse(await fileIo.readText(path)) as MeetingJournal;
+    if (journal.id !== id || journal.profileId !== profile || journal.hubId !== hub || journal.managerId !== manager ||
+      !((journal.transcription === 'hub' || journal.privateMark === true) && journal.role === 'off') && !['listener', 'participant'].includes(journal.role) ||
+      !Array.isArray(journal.lines) || !Array.isArray(journal.asks) || !Number.isSafeInteger(journal.next) || journal.next < 0 ||
+      journal.effectiveTranscription !== 'hub' && journal.next > journal.lines.length) throw new Error('request_updated');
     return journal;
   }
-  private roomPath(id:string):string { return this.manifestPath(id).replace(/\.json$/,'.room.json'); }
-  private consentPath(id:string):string {return this.manifestPath(id).replace(/\.json$/,'.consent.json');}
-  saveMeetingConsent(grant:MeetingAudioConsent):void {this.writeDocument(this.consentPath(grant.id),JSON.stringify(grant));}
-  meetingConsent(id:string):MeetingAudioConsent|undefined {
-    const path=this.consentPath(id);
-    if(!fileIo.accessSync(path))return undefined;
-    const data=JSON.parse(fileIo.readTextSync(path)) as MeetingAudioConsent;
-    if(data.id!==id || typeof data.wifiOnly!=='boolean' || typeof data.serviceRef!=='string' || typeof data.serviceName!=='string' ||
-      typeof data.credentialKey!=='string' || !/^[A-Za-z0-9_-]{43}$/.test(data.credentialKey))return undefined;
+  private roomPath(id: string): string { return this.manifestPath(id).replace(/\.json$/, '.room.json'); }
+  private consentPath(id: string): string { return this.manifestPath(id).replace(/\.json$/, '.consent.json'); }
+  async saveMeetingConsent(grant: MeetingAudioConsent): Promise<void> {
+    await this.writeDocument(this.consentPath(grant.id), JSON.stringify(grant));
+  }
+  async meetingConsent(id: string): Promise<MeetingAudioConsent | undefined> {
+    const path = this.consentPath(id);
+    await this.waitPendingDoc(path);
+    if (!(await fileIo.access(path))) return undefined;
+    const data = JSON.parse(await fileIo.readText(path)) as MeetingAudioConsent;
+    if (data.id !== id || typeof data.wifiOnly !== 'boolean' || typeof data.serviceRef !== 'string' || typeof data.serviceName !== 'string' ||
+      typeof data.credentialKey !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(data.credentialKey)) return undefined;
     return data;
   }
-  clearMeetingConsent(id:string):void {
-    const path=this.consentPath(id);
-    if(fileIo.accessSync(path)){
-      try{fileIo.unlinkSync(path);}catch(_){this.writeDocument(path,'{}');}
-    }
+  async clearMeetingConsent(id: string): Promise<void> {
+    const path = this.consentPath(id);
+    await this.enqueueDoc(path, async (): Promise<void> => {
+      if (await fileIo.access(path)) {
+        try {
+          await fileIo.unlink(path);
+        } catch (_) {
+          await this.writeDocumentUnlocked(path, '{}');
+        }
+      }
+    });
   }
-  private writeDocument(destination:string,content:string):void {
+  private writeDocument(destination: string, content: string): Promise<void> {
+    return this.enqueueDoc(destination, (): Promise<void> => this.writeDocumentUnlocked(destination, content));
+  }
+  private async writeDocumentUnlocked(destination: string, content: string): Promise<void> {
     const temporary = destination + '.tmp';
-    const file = fileIo.openSync(temporary, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+    const file = await fileIo.open(temporary, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
     let open = true;
     try {
-      if (fileIo.writeSync(file.fd, content) !== utf8Length(content)) throw new Error('storage_unavailable');
-      fileIo.fsyncSync(file.fd);
-      fileIo.closeSync(file.fd); open = false;
-      fileIo.renameSync(temporary, destination);
+      if ((await fileIo.write(file.fd, content)) !== utf8Length(content)) throw new Error('storage_unavailable');
+      await fileIo.fsync(file.fd);
+      await fileIo.close(file.fd);
+      open = false;
+      await fileIo.rename(temporary, destination);
     } catch (error) {
-      if (open) { try { fileIo.closeSync(file.fd); } catch (_) { } }
-      try { fileIo.unlinkSync(temporary); } catch (_) { }
+      if (open) {
+        try { await fileIo.close(file.fd); } catch (closeErr) {
+          const code = closeErr ? (closeErr as Object as Record<string, Object>)['code'] : undefined;
+          console.warn('cleanup:recording_doc_close', typeof code === 'number' ? code : 0);
+        }
+      }
+      try { await fileIo.unlink(temporary); } catch (_) {}
       throw error as Error;
     }
   }
@@ -722,6 +758,47 @@ export class NativeRecording {
       throw new Error('request_updated');
     }
     let renderer: audio.AudioRenderer | undefined, closed = false, remaining = size, finishing = false;
+    const PREFETCH_CHUNK_BYTES = 64 * 1024;
+    const PREFETCH_HIGH_WATER = 128 * 1024;
+    let prefetchQueue: Uint8Array[] = [];
+    let prefetchHeadOffset = 0;
+    let bufferedBytes = 0;
+    let fileOffset = 0;
+    let prefetchEof = false;
+    let prefetchError = false;
+    let prefetchTask: Promise<void> | undefined = undefined;
+    const ensurePrefetched = (): Promise<void> => {
+      if (prefetchTask) return prefetchTask;
+      if (closed || finishing || prefetchEof || prefetchError || bufferedBytes >= PREFETCH_HIGH_WATER || fileOffset >= size) {
+        return Promise.resolve();
+      }
+      const task = (async (): Promise<void> => {
+        try {
+          while (!closed && !finishing && !prefetchEof && !prefetchError &&
+            bufferedBytes < PREFETCH_HIGH_WATER && fileOffset < size) {
+            const toRead = Math.min(PREFETCH_CHUNK_BYTES, size - fileOffset);
+            const chunkBuf = new ArrayBuffer(toRead);
+            const got = await fileIo.read(file.fd, chunkBuf, { offset: fileOffset, length: toRead });
+            if (closed) break;
+            if (!Number.isFinite(got) || got <= 0 || got > toRead) {
+              prefetchError = true;
+              break;
+            }
+            fileOffset += got;
+            prefetchQueue.push(got === toRead ? new Uint8Array(chunkBuf) : new Uint8Array(chunkBuf, 0, got));
+            bufferedBytes += got;
+            if (fileOffset >= size) prefetchEof = true;
+          }
+        } catch (_) {
+          if (!closed) prefetchError = true;
+        }
+      })();
+      prefetchTask = task;
+      task.finally((): void => {
+        if (prefetchTask === task) prefetchTask = undefined;
+      });
+      return task;
+    };
     const release = async (): Promise<void> => {
       if (closed) return;
       closed = true;
@@ -734,13 +811,20 @@ export class NativeRecording {
           try { await device.release(); } catch (_) { }
         }
       } finally {
+        const pendingRead = prefetchTask;
+        if (pendingRead) {
+          try { await pendingRead; } catch (_) {}
+        }
+        prefetchQueue = [];
+        prefetchHeadOffset = 0;
+        bufferedBytes = 0;
         try { await fileIo.close(file); } catch (err) {
           const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
           console.warn('cleanup:recording_play_close', typeof code === 'number' ? code : 0);
         }
       }
     };
-    const finish = (failed:boolean): void => {
+    const finish = (failed: boolean): void => {
       if (finishing || closed) return;
       finishing = true;
       setTimeout(() => {
@@ -758,20 +842,48 @@ export class NativeRecording {
       });
       if (closed || !admit() || generation !== this.playbackGeneration) { await device.release(); throw new Error('request_updated'); }
       renderer = device;
+      await ensurePrefetched();
+      if (closed || !admit() || generation !== this.playbackGeneration) { throw new Error('request_updated'); }
+      if (prefetchError) { throw new Error('phone_record_play_failed'); }
       device.on('markReach', size / 2, () => { if (!remaining) finish(false); });
-      device.on('writeData', (buffer:ArrayBuffer):audio.AudioDataCallbackResult => {
+      device.on('writeData', (buffer: ArrayBuffer): audio.AudioDataCallbackResult => {
         if (closed || finishing || !admit() || generation !== this.playbackGeneration) { finish(false); return audio.AudioDataCallbackResult.INVALID; }
         if (!remaining) return audio.AudioDataCallbackResult.INVALID;
         try {
-          const chunk = Math.min(remaining,buffer.byteLength);
-          if (chunk !== buffer.byteLength) new Uint8Array(buffer).fill(0);
-          const read = fileIo.readSync(file.fd,buffer,{length:chunk});
-          if (read !== chunk || !read) { finish(true); return audio.AudioDataCallbackResult.INVALID; }
-          remaining -= read;
+          const chunk = Math.min(remaining, buffer.byteLength);
+          if (bufferedBytes < chunk) {
+            if (prefetchError || prefetchEof) {
+              finish(true);
+              return audio.AudioDataCallbackResult.INVALID;
+            }
+            void ensurePrefetched();
+            return audio.AudioDataCallbackResult.INVALID;
+          }
+          const out = new Uint8Array(buffer);
+          if (chunk !== buffer.byteLength) out.fill(0);
+          let copied = 0;
+          while (copied < chunk && prefetchQueue.length > 0) {
+            const head = prefetchQueue[0];
+            const available = head.byteLength - prefetchHeadOffset;
+            const take = Math.min(chunk - copied, available);
+            out.set(head.subarray(prefetchHeadOffset, prefetchHeadOffset + take), copied);
+            copied += take;
+            prefetchHeadOffset += take;
+            if (prefetchHeadOffset >= head.byteLength) {
+              prefetchQueue.shift();
+              prefetchHeadOffset = 0;
+            }
+          }
+          bufferedBytes -= copied;
+          if (copied !== chunk || !copied) { finish(true); return audio.AudioDataCallbackResult.INVALID; }
+          remaining -= copied;
           if (!remaining) setTimeout(() => {
             if (closed || finishing || generation !== this.playbackGeneration) return;
             device.drain().then(() => finish(false)).catch(() => finish(true));
-          },0);
+          }, 0);
+          else if (bufferedBytes < PREFETCH_HIGH_WATER && !prefetchEof) {
+            void ensurePrefetched();
+          }
           return audio.AudioDataCallbackResult.VALID;
         } catch (_) { finish(true); return audio.AudioDataCallbackResult.INVALID; }
       });
@@ -816,12 +928,36 @@ export class NativeRecording {
     if (engine) await this.asrPending?.catch(() => undefined);
   }
 
+  private async unlinkQuietly(path: string): Promise<void> {
+    try {
+      await fileIo.unlink(path);
+    } catch (_) {
+      return;
+    }
+  }
+
   async remove(id: string): Promise<void> {
     this.requireReady();
     if (!this.validId(id) || id === this.activeId) throw new Error('recording_busy');
-    for (const path of [this.audioPath(id),this.manifestPath(id),this.roomPath(id),this.roomPath(id)+'.tmp',this.consentPath(id),this.consentPath(id)+'.tmp']) {
-      try { await fileIo.unlink(path); } catch (_) { }
-    }
+    const manifest = this.manifestPath(id);
+    const room = this.roomPath(id);
+    const consent = this.consentPath(id);
+    const audio = this.audioPath(id);
+    await Promise.all([
+      this.enqueueDoc(manifest, async (): Promise<void> => {
+        await this.unlinkQuietly(manifest);
+        await this.unlinkQuietly(manifest + '.tmp');
+      }),
+      this.enqueueDoc(room, async (): Promise<void> => {
+        await this.unlinkQuietly(room);
+        await this.unlinkQuietly(room + '.tmp');
+      }),
+      this.enqueueDoc(consent, async (): Promise<void> => {
+        await this.unlinkQuietly(consent);
+        await this.unlinkQuietly(consent + '.tmp');
+      }),
+      this.unlinkQuietly(audio)
+    ]);
   }
 
   private createWriteQueue(

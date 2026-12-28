@@ -33,7 +33,8 @@ import { nativeLiveView } from '../platform/NativeLiveView';
 import type { LiveViewPrefsStorage } from '../platform/NativeLiveView';
 import { requireManagerList, resolveManagerScope } from '../core/ScopePolicy';
 import { SessionWorkspace } from './SessionWorkspace';
-import { bundleManager, common } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
+import { getCachedVersionCode } from '../platform/BundleInfoCache';
 import { preferences } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
 import { HubTransport, EndpointConfig, HttpFailure } from '../platform/HubTransport';
@@ -198,6 +199,9 @@ export class ClientConnectionController {
   private static nextConnectionKey: number = 0;
   private connectionKey: number = ++ClientConnectionController.nextConnectionKey;
   private readonly fence = new ReconnectEpochFence();
+  private lifecycleEpoch: number = 0;
+  private isShutDown: boolean = false;
+  private cancelDeferredColdStart: (() => void) | undefined = undefined;
   private liveSocket?: HubTransport;
   private readonly model: ClientModel;
   private readonly host: ClientConnectionHost;
@@ -645,29 +649,52 @@ export class ClientConnectionController {
   }
 
   async initialize(context: common.UIAbilityContext): Promise<void> {
+    const epoch = ++this.lifecycleEpoch;
+    this.isShutDown = false;
+    this.cancelDeferredColdStart?.();
+    this.cancelDeferredColdStart = undefined;
     if (!this.model.isDetached()) HubTransport.setDemoModeSource?.((): boolean => this.model.demo);
     const bootStart = Date.now();
     this.context = context;
+    if (typeof this.model.archiveStore.bindContext === 'function') {
+      this.model.archiveStore.bindContext(context);
+    }
     dictationPreference.load(context);
     this.model.ssh.initialize(context);
     this.vault = new CredentialVault(context);
     this.model.confidentialVault = new ConfidentialVault(context);
+    const canRunDeferred = (): boolean => !this.isShutDown && epoch === this.lifecycleEpoch && !this.host.retired() && !this.model.isDetached();
     const phase = await executeColdStartStages({
       openStore: (): Promise<void> => this.host.local().open(context),
       readQuestionCardHeight: (): Promise<string> => this.host.local().get('ui.questionCardHeight'),
       readPreferences: (): Promise<string> => this.host.local().get('preferences'),
-      initializeNotifications: (): Promise<void> => nativeNotifications.initialize(context),
+      initializeNotifications: (): Promise<void> => canRunDeferred() ? nativeNotifications.initialize(context) : Promise.resolve(),
       readProfiles: (): Promise<string> => this.host.local().get('profiles'),
       restoreCleanup: (): Promise<void> => this.host.restoreCleanup(),
-      openArchiveStore: (): Promise<void> => this.model.archiveStore.open(context).catch((): void => {}),
+      openArchiveStore: (): Promise<void> => {
+        if (!canRunDeferred()) return Promise.resolve();
+        if (typeof this.model.archiveStore.isClosed === 'function' && this.model.archiveStore.isClosed()) {
+          return Promise.resolve();
+        }
+        return this.model.archiveStore.open(context).catch((): void => {});
+      },
       warmBackgroundCaches: (): void => {
-        if (!this.model.isDetached()) {
+        if (canRunDeferred()) {
           nativeLiveView.initialize(context, new LocalLiveViewPrefsStorage(this.host.local())).catch((): void => {});
           replyTranslationStore.loadLocalPrefs(this.host.local()).catch((): void => {});
           this.model.localAiBridge.initialize(context).catch((): void => {});
         }
       }
     });
+    if (this.isShutDown || epoch !== this.lifecycleEpoch) {
+      phase.cancelDeferred();
+      return;
+    }
+    this.cancelDeferredColdStart = phase.cancelDeferred;
+    if (!canRunDeferred()) {
+      this.cancelDeferredColdStart();
+      this.cancelDeferredColdStart = undefined;
+    }
     const share = Number(phase.questionCardHeight);
     if (phase.questionCardHeight && Number.isFinite(share)) this.model.questionCardHeightShare = Math.max(0, Math.min(1, share));
     const preferences = Wire.parse(phase.preferencesRaw);
@@ -719,6 +746,7 @@ export class ClientConnectionController {
     const profileSelectStart = Date.now();
     try {
       await this.model.retryCleanup();
+      if (this.isShutDown || epoch !== this.lifecycleEpoch) return;
       const active = Wire.text(saved, 'active');
       if (active === 'demo') { await this.model.useDemo(true); return; }
       const profile = this.model.profiles.find((item: HubProfile): boolean => item.id === active) || this.model.profiles.find((item: HubProfile): boolean => !this.host.cleanupProfiles().has(item.id));
@@ -740,12 +768,7 @@ export class ClientConnectionController {
     }
   }
   appBuildNumber(): number {
-    try {
-      const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
-      return typeof info?.versionCode === 'number' && Number.isFinite(info.versionCode) ? info.versionCode : 0;
-    } catch (_) {
-      return 0;
-    }
+    return getCachedVersionCode();
   }
   dismissHubCompatNotice(): void { this.model.hubCompatNoticeDismissed = true; }
   showHubCompatBanner(): boolean {
@@ -2188,6 +2211,10 @@ export class ClientConnectionController {
   }
 
   async shutdown(): Promise<void> {
+    this.lifecycleEpoch++;
+    this.isShutDown = true;
+    this.cancelDeferredColdStart?.();
+    this.cancelDeferredColdStart = undefined;
     await this.model.background();
     this.host.retireViews();
     if (!this.model.isDetached()) {

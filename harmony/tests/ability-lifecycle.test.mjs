@@ -26,6 +26,7 @@ registerHooks({
  load(url,context,next){
   if(url.startsWith('ability-test:'))return {format:'module',shortCircuit:true,source:`const s=globalThis.__personaAbilityTest;
    export const phoneTextSize={attach(){},refresh(scale){s.fontScale=scale;},detach(){}};
+   export const NavigationContext={flushPendingSaves(){s.navigationFlushes=(s.navigationFlushes||0)+1;}};
    export const nativeTemplateStore={load(){},openPendingLink(v){s.templateLinks=(s.templateLinks||[]).concat([v]);}};
    export const parseDebugMockHubLaunch=params=>params.mockHubUrl ? {appearance:params.mode,language:params.locale} : undefined;
    export const phonePasswordLogin={receive(uri){if(!s.expectPasswordReturn || uri!==s.expectPasswordReturn)return false;s.receivedPasswordReturn=uri;return true;}};
