@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/agentjson"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agentutil"
+	"maps"
 	"net"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -255,6 +257,9 @@ type t3codeBridge struct {
 	threads   map[string]t3codeThreadListed        // T3 thread id -> last listed
 	asks      map[string]*t3codeAsk                // "<thread id>/<request id>" -> a question's card (t3codebridge_questions.go)
 	waiting   map[string]*t3codeWaiting            // Persona session_id -> a start with no first message (t3codebridge_waiting.go)
+	started   map[string]*t3codeStarted            // T3 thread id -> thread launched directly via startThread, kept until t3_thread_list includes it
+	launching int                                  // in-flight startThread launches before they record into started/threads
+	idleScans map[*t3codeIdleScan]struct{}         // active checkIdle scans collecting pending/retired started IDs to verify against seen
 	efforts   map[string]*t3codeEffort             // T3 thread id -> the thinking effort Persona started it with (t3codebridge_modes.go)
 	worktrees map[string]*t3codeRememberedWorktree // T3 thread id -> worktree path Persona launched it in (t3codebridge_worktree.go)
 	queues    map[string]t3codeQueueSeen           // T3 thread id -> its queued messages as last read (t3codebridge_queue.go)
@@ -318,6 +323,20 @@ type t3codeThreadListed struct {
 	read bool
 }
 
+// t3codeStarted is a thread launched directly via startThread (with a prompt), kept until
+// t3_thread_list includes it (or session.close archives it) so a stale in-flight refresh or
+// projection lag cannot drop its session mapping or let checkIdle report idle early.
+type t3codeStarted struct {
+	thread  t3codeThreadListed
+	project t3codeProject
+}
+
+// t3codeIdleScan tracks started thread IDs that existed at scan start or were registered/retired
+// while checkIdle was in flight, so concurrent refresh retirement cannot hide an unchecked thread.
+type t3codeIdleScan struct {
+	mustSee map[string]struct{}
+}
+
 func newT3CodeBridge(mcp *t3codeMCP, conn net.Conn, logf func(string, ...any)) *t3codeBridge {
 	return &t3codeBridge{
 		mcp:         mcp,
@@ -329,6 +348,8 @@ func newT3CodeBridge(mcp *t3codeMCP, conn net.Conn, logf func(string, ...any)) *
 		threads:     map[string]t3codeThreadListed{},
 		asks:        map[string]*t3codeAsk{},
 		waiting:     map[string]*t3codeWaiting{},
+		started:     map[string]*t3codeStarted{},
+		idleScans:   map[*t3codeIdleScan]struct{}{},
 		efforts:     map[string]*t3codeEffort{},
 		worktrees:   map[string]*t3codeRememberedWorktree{},
 		queues:      map[string]t3codeQueueSeen{},
@@ -453,6 +474,7 @@ func (b *t3codeBridge) refresh(ctx context.Context) error {
 		byID[th.ThreadID] = th
 	}
 	out = append(out, b.waitingRowsLocked(threadOf, byID, complete)...)
+	out = append(out, b.startedRowsLocked(threadOf, byID, projects)...)
 	for tid, e := range b.efforts {
 		if _, ok := byID[tid]; !ok && e.listed && complete { // listed once and no more (archived, deleted)
 			delete(b.efforts, tid)
@@ -659,6 +681,13 @@ func (b *t3codeBridge) checkIdle(ctx context.Context) bool {
 	if b.mcp == nil {
 		return false
 	}
+	scan := b.beginIdleScan()
+	finished := false
+	defer func() {
+		if !finished {
+			b.endIdleScan(scan)
+		}
+	}()
 	threads, complete, err := b.scanThreads(ctx, true)
 	if err != nil || !complete {
 		return false
@@ -687,12 +716,128 @@ func (b *t3codeBridge) checkIdle(ctx context.Context) bool {
 			return false
 		}
 	}
+	idle := b.finishIdleScan(scan, seen)
+	finished = true
+	return idle
+}
+
+func (b *t3codeBridge) beginIdleScan() *t3codeIdleScan {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	scan := &t3codeIdleScan{mustSee: make(map[string]struct{}, len(b.started))}
+	for tid := range b.started {
+		scan.mustSee[tid] = struct{}{}
+	}
+	if b.idleScans == nil {
+		b.idleScans = map[*t3codeIdleScan]struct{}{}
+	}
+	b.idleScans[scan] = struct{}{}
+	return scan
+}
+
+func (b *t3codeBridge) endIdleScan(scan *t3codeIdleScan) {
+	b.mu.Lock()
+	delete(b.idleScans, scan)
+	b.mu.Unlock()
+}
+
+// markIdleScansLocked records tid on every active checkIdle scan so concurrent started-thread
+// registration or retirement cannot let a scan skip verifying tid against seen. b.mu held.
+func (b *t3codeBridge) markIdleScansLocked(tid string) {
+	if tid == "" {
+		return
+	}
+	for scan := range b.idleScans {
+		scan.mustSee[tid] = struct{}{}
+	}
+}
+
+// recordStartedLocked tracks a newly launched thread so stale refreshes preserve its routing
+// until t3_thread_list includes it and active idle scans verify it against seen. When refresh
+// already listed the thread while launch was in flight, preserve the fresher listed entry
+// without re-inserting into b.started so later archiving cannot resurrect it. b.mu held.
+func (b *t3codeBridge) recordStartedLocked(sid string, th t3codeThreadListed, p t3codeProject) {
+	b.markIdleScansLocked(th.ThreadID)
+	if b.threadOf == nil {
+		b.threadOf = map[string]string{}
+	}
+	if _, inThreads := b.threads[th.ThreadID]; inThreads && b.started[th.ThreadID] == nil {
+		if b.threadOf[sid] == "" {
+			b.threadOf[sid] = th.ThreadID
+		}
+		return
+	}
+	if b.threads == nil {
+		b.threads = map[string]t3codeThreadListed{}
+	}
+	if b.started == nil {
+		b.started = map[string]*t3codeStarted{}
+	}
+	b.threadOf[sid] = th.ThreadID
+	b.threads[th.ThreadID] = th
+	b.started[th.ThreadID] = &t3codeStarted{thread: th, project: p}
+}
+
+func (b *t3codeBridge) finishIdleScan(scan *t3codeIdleScan, seen map[string]bool) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.idleScans, scan)
+	if b.launching > 0 {
+		return false
+	}
 	for _, w := range b.waiting {
 		if w.thread.ThreadID != "" && !seen[w.thread.ThreadID] {
 			return false
 		}
 	}
+	for tid := range b.started {
+		if !seen[tid] {
+			return false
+		}
+	}
+	for tid := range scan.mustSee {
+		if !seen[tid] {
+			return false
+		}
+	}
 	return len(b.asks) == 0
+}
+
+// startedRowsLocked keeps directly launched threads routable and visible across stale refreshes
+// until t3_thread_list includes them, then retires each entry so later archiving or deletion is
+// not resurrected. b.mu held.
+func (b *t3codeBridge) startedRowsLocked(threadOf map[string]string, byID map[string]t3codeThreadListed, projects map[string]t3codeProject) []agentjson.Object {
+	var out []agentjson.Object
+	for _, tid := range slices.Sorted(maps.Keys(b.started)) {
+		st := b.started[tid]
+		if st == nil {
+			delete(b.started, tid)
+			continue
+		}
+		if _, listed := byID[tid]; listed {
+			delete(b.started, tid)
+			b.markIdleScansLocked(tid)
+			continue
+		}
+		th := st.thread
+		if e := b.efforts[tid]; e != nil {
+			th.effort = e.level
+		}
+		if rw := b.worktrees[tid]; rw != nil && th.worktreePath == "" {
+			th.worktreePath = rw.path
+		}
+		proj := st.project
+		if p, ok := projects[th.ProjectID]; ok {
+			proj = p
+		}
+		row, sid := mapT3CodeThread(th, proj)
+		if sid == "" {
+			delete(b.started, tid)
+			continue
+		}
+		out = append(out, row)
+		threadOf[sid] = tid
+		byID[tid] = th
+	}
+	return out
 }
