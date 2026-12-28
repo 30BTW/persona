@@ -171,6 +171,14 @@ type NodeSession struct {
 	DispatchReadonly         bool   `json:"dispatch_readonly,omitempty"`
 	EnforceReadonlyRuntime   string `json:"enforce_readonly_runtime,omitempty"`
 	EnforceReadonlyOSSandbox bool   `json:"enforce_readonly_os_sandbox,omitempty"`
+	// The latest snapshot owns main status, post-plan mode, strict execution and the desktop import mode.
+	// A nil pointer means the sending node omitted that key. False and "" clear an earlier value.
+	IsMain            *bool   `json:"is_main,omitempty"`
+	PlanThen          *string `json:"plan_then,omitempty"`
+	TaskExecution     *bool   `json:"task_execution,omitempty"`
+	DesktopImportPlan *bool   `json:"desktop_import_plan,omitempty"`
+	RetiredAtEpoch    int64   `json:"retired_at_epoch,omitempty"`
+	MinSegmentEpoch   int64   `json:"min_segment_epoch,omitempty"`
 	// What an assistant conversation's rewinds left (node/session_state.go): the one its next message goes on from, the
 	// cuts its transcript does not show by itself, and the messages that go in again. Node-owned, the cuts and messages
 	// opaque here. Every put carries the whole record, so the newest wins and an omission clears.
@@ -240,7 +248,10 @@ const putNodeSessionSQL = `WITH saved AS (
 			|| jsonb_build_object('pending_rewind_anchor', $79::text, 'pending_rewind_cut_uuid', $80::text, 'pending_rewind_reset', $81::boolean,
 				'pending_rewind_cut', $82::jsonb, 'rewind_cuts', $83::jsonb, 'rewind_held', $84::jsonb, 'opening_freeze', $85::jsonb)
 			|| jsonb_build_object('dispatch_readonly', $86::boolean, 'enforce_readonly_runtime', $87::text,
-				'enforce_readonly_os_sandbox', $88::boolean), now() FROM saved
+				'enforce_readonly_os_sandbox', $88::boolean)
+			|| jsonb_build_object('is_main', $89::boolean, 'plan_then', $90::text,
+				'task_execution', $91::boolean, 'desktop_import_plan', $92::boolean,
+				'retired_at_epoch', $93::bigint, 'min_segment_epoch', $94::bigint), now() FROM saved
 		ON CONFLICT (key) DO UPDATE SET value = (CASE
 			WHEN COALESCE((settings.value->>'stop_cause_at')::bigint, 0) > $26
 				OR (COALESCE((settings.value->>'stop_cause_at')::bigint, 0) = $26
@@ -248,6 +259,14 @@ const putNodeSessionSQL = `WITH saved AS (
 			THEN EXCLUDED.value || jsonb_build_object('stop_cause', settings.value->'stop_cause',
 				'stop_cause_at', settings.value->'stop_cause_at')
 			ELSE EXCLUDED.value END)
+			-- An older node can omit any key. Each segment fence advances independently.
+			|| jsonb_build_object(
+				'is_main', COALESCE($89::boolean, (settings.value->>'is_main')::boolean),
+				'plan_then', COALESCE($90::text, settings.value->>'plan_then'),
+				'task_execution', COALESCE($91::boolean, (settings.value->>'task_execution')::boolean),
+				'desktop_import_plan', COALESCE($92::boolean, (settings.value->>'desktop_import_plan')::boolean),
+				'retired_at_epoch', GREATEST($93::bigint, (settings.value->>'retired_at_epoch')::bigint),
+				'min_segment_epoch', GREATEST($94::bigint, (settings.value->>'min_segment_epoch')::bigint))
 			-- ran_at only moves forward; an older node omitting a role cannot clear it.
 			-- automatic_compacts preserves an older node's omission, but accepts explicit JSON null or [].
 			|| jsonb_build_object('ran_at', GREATEST(COALESCE((settings.value->>'ran_at')::bigint, 0), $36::bigint),
@@ -430,7 +449,8 @@ func (d *DB) PutNodeSession(ctx context.Context, machine, id string, s NodeSessi
 		s.RecoveryHookPending, s.SegmentRetired, s.SideOf, s.SidePromoted, jsonOrNil(s.MCPPolicy), s.CompactProfile, s.CompactInstructions, s.DiscussionLedger, discussionRevision(s.DiscussionLedger), jsonOrNil(s.PendingModel), s.DesktopSeedRetry, jsonOrNil(contentTaint), s.ReclaimedHerdr && s.Pane == "",
 		s.SessionProfile, s.SystemPrompt, s.RouterPreassignedID, s.Visitor, s.VisitorProcess, jsonOrNil(boundaryConstraints),
 		s.PendingRewindAnchor, s.PendingRewindCutUUID, s.PendingRewindReset, jsonOrNil(s.PendingRewindCut), jsonOrNil(s.RewindCuts), jsonOrNil(rewindHeld), jsonOrNil(openingFreeze),
-		s.DispatchReadonly, s.EnforceReadonlyRuntime, s.EnforceReadonlyOSSandbox)
+		s.DispatchReadonly, s.EnforceReadonlyRuntime, s.EnforceReadonlyOSSandbox,
+		s.IsMain, s.PlanThen, s.TaskExecution, s.DesktopImportPlan, s.RetiredAtEpoch, s.MinSegmentEpoch)
 	return err
 }
 
@@ -543,6 +563,13 @@ type nodeModel struct {
 	EnforceReadonlyRuntime   string `json:"enforce_readonly_runtime"`
 	EnforceReadonlyOSSandbox bool   `json:"enforce_readonly_os_sandbox"`
 
+	IsMain            *bool   `json:"is_main"`
+	PlanThen          *string `json:"plan_then"`
+	TaskExecution     *bool   `json:"task_execution"`
+	DesktopImportPlan *bool   `json:"desktop_import_plan"`
+	RetiredAtEpoch    int64   `json:"retired_at_epoch"`
+	MinSegmentEpoch   int64   `json:"min_segment_epoch"`
+
 	PendingRewindAnchor  string          `json:"pending_rewind_anchor"`
 	PendingRewindCutUUID string          `json:"pending_rewind_cut_uuid"`
 	PendingRewindReset   bool            `json:"pending_rewind_reset"`
@@ -604,6 +631,9 @@ func (d *DB) NodeSessions(ctx context.Context, machine string) (map[string]NodeS
 		s.Visitor, s.VisitorProcess = m.Visitor, m.VisitorProcess
 		s.DispatchReadonly = m.DispatchReadonly
 		s.EnforceReadonlyRuntime, s.EnforceReadonlyOSSandbox = m.EnforceReadonlyRuntime, m.EnforceReadonlyOSSandbox
+		s.IsMain, s.PlanThen = m.IsMain, m.PlanThen
+		s.TaskExecution, s.DesktopImportPlan = m.TaskExecution, m.DesktopImportPlan
+		s.RetiredAtEpoch, s.MinSegmentEpoch = m.RetiredAtEpoch, m.MinSegmentEpoch
 		s.ParentSessionID = m.ParentSessionID
 		s.ParentMachineID = m.ParentMachineID
 		s.SubagentOrigin = m.SubagentOrigin

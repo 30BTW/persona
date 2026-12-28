@@ -69,7 +69,7 @@ func TestStateDirtyReconcileStatesAndClaudeDirs(t *testing.T) {
 		Launcher  string    `json:"launcher"`
 		Cwd       string    `json:"cwd"`
 		Model     string    `json:"model,omitempty"`
-		IsMain    bool      `json:"is_main,omitempty"`
+		IsLeader  bool      `json:"is_leader,omitempty"`
 		StartedAt time.Time `json:"started_at"`
 	}
 
@@ -79,8 +79,8 @@ func TestStateDirtyReconcileStatesAndClaudeDirs(t *testing.T) {
 
 	loc := time.FixedZone("UTC+8", 8*3600)
 	t0 := time.Date(2026, 12, 19, 22, 0, 0, 123456789, loc)
-	// s1 matches remote (ignoring node-only IsMain and UTC/microsecond normalization).
-	resident.RecordState(sd, "s1", sampleState{Launcher: "claude", Cwd: "/a", IsMain: true, StartedAt: t0})
+	// s1 matches remote (ignoring node-only IsLeader and UTC/microsecond normalization).
+	resident.RecordState(sd, "s1", sampleState{Launcher: "claude", Cwd: "/a", IsLeader: true, StartedAt: t0})
 	// s2 is missing on remote (dropped due to DB timeout).
 	v2 := resident.RecordState(sd, "s2", sampleState{Launcher: "codex", Cwd: "/b", Model: "gpt-5"})
 	// s3 diverged (remote still has older model).
@@ -148,7 +148,7 @@ func TestStateDirtyTwoGenerationReconnectFreshNode2(t *testing.T) {
 		Guest             []string  `json:"guest"`
 		GuestKind         string    `json:"guest_kind,omitempty"`
 		CodexStartTier    string    `json:"codex_start_tier,omitempty"`
-		DesktopImportPlan string    `json:"desktop_import_plan,omitempty"`
+		DesktopImportPlan bool      `json:"desktop_import_plan,omitempty"`
 		GuestWebRead      *bool     `json:"guest_web_read,omitempty"`
 	}
 
@@ -210,7 +210,7 @@ func TestStateDirtyTwoGenerationReconnectFreshNode2(t *testing.T) {
 	// Transient-only keys match remote and clear cleanly.
 	resident.RecordState(sd, "s-transient", fullState{
 		Launcher: "codex", Cwd: "/t", StartedAt: now,
-		CodexStartTier: "pro", DesktopImportPlan: "plan", GuestWebRead: &webRead,
+		CodexStartTier: "pro", DesktopImportPlan: true, GuestWebRead: &webRead,
 	})
 	// >60d omitted session resyncs at most once across reconnects.
 	resident.RecordState(sd, "s-aged-65d", fullState{Launcher: "claude", Cwd: "/old", StartedAt: now.Add(-65 * 24 * time.Hour)})
@@ -222,7 +222,7 @@ func TestStateDirtyTwoGenerationReconnectFreshNode2(t *testing.T) {
 		"s-updated-merged": {Launcher: "claude", Cwd: "/upd", Model: "sonnet", StartedAt: now, SegmentInputs: []string{"hub-in"}},
 		"g-local-revoked":  {Launcher: "claude", Cwd: "/g-loc", StartedAt: now, Guest: []string{"Read"}},
 		"g-remote-revoked": {Launcher: "claude", Cwd: "/g-rem", StartedAt: now, Guest: []string{}, GuestKind: "revoked"},
-		"s-transient":      {Launcher: "codex", Cwd: "/t", StartedAt: now},
+		"s-transient":      {Launcher: "codex", Cwd: "/t", StartedAt: now, DesktopImportPlan: true},
 	}
 
 	pushed := map[string]fullState{}
@@ -288,6 +288,39 @@ func TestStateDirtyTwoGenerationReconnectFreshNode2(t *testing.T) {
 	)
 	if slices.Contains(pushOrder, "s-aged-65d") {
 		t.Fatalf("aged >60d session kept resyncing on Node_3: %v", pushOrder)
+	}
+}
+
+func TestRestartFieldsReconcileAfterLostWrite(t *testing.T) {
+	for _, tc := range []struct{ key, saved, local string }{
+		{"is_main", "true", "false"},
+		{"plan_then", `"default"`, `""`},
+		{"task_execution", "true", "false"},
+		{"desktop_import_plan", "true", "false"},
+		{"retired_at_epoch", "1", "10"},
+		{"min_segment_epoch", "2", "20"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			sd := resident.NewStateDirty()
+			snapshot := func(value string) []byte {
+				return []byte(fmt.Sprintf(`{%q:%s}`, tc.key, value))
+			}
+			stored, local := snapshot(tc.saved), snapshot(tc.local)
+			for _, pair := range []struct{ pending, remote []byte }{{stored, []byte("{}")}, {local, stored}} {
+				sd.Record("s", pair.pending)
+				for i, remote := range [][]byte{pair.remote, pair.remote, pair.pending} {
+					sd.NextConnEpoch()
+					resend := sd.ReconcileRemote(map[string][]byte{"s": remote})
+					if i < 2 {
+						if len(resend) != 1 || string(resend[0].Payload()) != string(pair.pending) {
+							t.Fatalf("reconnect %d: expected resend of %s against %s", i+1, pair.pending, remote)
+						}
+					} else if len(resend) != 0 || len(sd.SnapshotDirty()) != 0 {
+						t.Fatalf("matching load did not confirm %s", pair.pending)
+					}
+				}
+			}
+		})
 	}
 }
 

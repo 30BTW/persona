@@ -38,11 +38,9 @@ func readonlyStore(t *testing.T) *db.DB {
 	return store
 }
 
-// The two standalone nodes share only the manager's PostgreSQL store and the working directory.
-// The manager also has to read back a stop written by session.close before the node can resume.
-func reloadReadonlyClaude(t *testing.T, id string, record func(string, json.RawMessage)) *planTestHarness {
+// Pass state.put and state.load through the manager's record type and PostgreSQL store.
+func newStoredPlanNode(t *testing.T, store *db.DB, cwd string, onReq func(context.Context, string, json.RawMessage) (any, error), record func(string, json.RawMessage)) *planTestHarness {
 	t.Helper()
-	store := readonlyStore(t)
 	save := func(event string, raw json.RawMessage) {
 		if record != nil {
 			record(event, raw)
@@ -60,16 +58,27 @@ func reloadReadonlyClaude(t *testing.T, id string, record func(string, json.RawM
 			t.Error(err)
 		}
 	}
-	load := func(ctx context.Context, method string, _ json.RawMessage) (any, error) {
+	load := func(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 		if method == "state.load" {
 			rows, err := store.NodeSessions(ctx, "test-box")
 			return map[string]any{"sessions": rows}, err
 		}
+		if onReq != nil {
+			return onReq(ctx, method, raw)
+		}
 		return map[string]any{"ok": true}, nil
 	}
+	return newPlanTestHarnessWithEvents(t, "2.1.332", cwd, load, save)
+}
+
+// The two standalone nodes share only the manager's PostgreSQL store and the working directory.
+// The manager also has to read back a stop written by session.close before the node can resume.
+func reloadReadonlyClaude(t *testing.T, id string, record func(string, json.RawMessage)) *planTestHarness {
+	t.Helper()
+	store := readonlyStore(t)
 	cwd := t.TempDir()
 	if !t.Run("start", func(t *testing.T) {
-		h := newPlanTestHarnessWithEvents(t, "2.1.332", cwd, load, save)
+		h := newStoredPlanNode(t, store, cwd, nil, record)
 		h.call(t, "session.start", map[string]any{"session_id": id, "cwd": cwd, "launcher": "claude",
 			"permission_mode": proto.ModePlan, "enforce_readonly": true})
 		h.herdr.waitResumeArgv(t)
@@ -79,12 +88,17 @@ func reloadReadonlyClaude(t *testing.T, id string, record func(string, json.RawM
 	if rows, err := store.NodeSessions(t.Context(), "test-box"); err != nil || rows[id].Launcher != "claude" {
 		t.Fatalf("missing Claude state.put: %v", err)
 	}
-	h := newPlanTestHarnessWithEvents(t, "2.1.332", cwd, load, save)
+	h := newStoredPlanNode(t, store, cwd, nil, record)
+	h.restorePane(t, id)
+	return h
+}
+
+func (h *planTestHarness) restorePane(t *testing.T, id string) {
+	t.Helper()
 	h.herdr.mu.Lock()
 	h.herdr.started, h.herdr.sessionID = true, id
 	h.herdr.mu.Unlock()
 	h.call(t, "sessions.list", map[string]any{})
-	return h
 }
 
 func TestReadonlyClaudeAfterRestart(t *testing.T) {
