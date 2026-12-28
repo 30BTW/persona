@@ -230,6 +230,7 @@ func (w *ReplyWaits) RetireMerged(other, merged ReplyNotice) {
 	if !ShouldRetireMergedReplyWake(other.mode, merged.mode, other.key, merged.key) {
 		return
 	}
+	w.handled.MarkRetracted(other.id(), other.key, time.Now())
 	if mergedBatch := w.batches[merged.batch()]; mergedBatch != nil && len(mergedBatch.retired) > 0 {
 		if len(other.targets) == 0 {
 			mergedBatch.retired = nil
@@ -240,7 +241,6 @@ func (w *ReplyWaits) RetireMerged(other, merged ReplyNotice) {
 		}
 	}
 	if otherBatch := w.batches[other.batch()]; otherBatch != nil {
-		w.handled.MarkRetracted(other.id(), other.key, time.Now())
 		recordRetired := otherBatch.wakeKey != other.key
 		if len(other.targets) > 0 {
 			for _, dt := range other.targets {
