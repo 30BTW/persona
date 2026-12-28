@@ -225,7 +225,10 @@ export class NativeDictation {
       this.listenStartedAt = Date.now();
       this.timeout(this.hubSession?.isWorking() === true ? HUB_LISTEN_TIMEOUT_MS : DEVICE_LISTEN_TIMEOUT_MS);
       this.listener.listening(this.activeLocale);
-    } catch (_) { this.fail('phone_dictation_unavailable'); }
+    } catch (_) {
+      if (!this.active() || this.ending || this.settled) return;
+      this.fail('phone_dictation_unavailable');
+    }
   }
 
   private publishPreview(): void {
@@ -417,7 +420,7 @@ export class NativeDictation {
   }
 
   private fail(key: string): void {
-    if (!this.active()) return;
+    if (!this.active() || this.settled) return;
     this.release(true);
     this.listener.failed(key);
   }
