@@ -101,11 +101,11 @@ func (b *Book) Tree(kind, id string) (Tree, error) {
 			p = next
 		}
 	}
-	for _, x := range b.items {
+	b.Each(func(x *record.InboxItem) {
 		if x.Parent != nil && x.Parent.Kind == kind && x.Parent.ID == id && x.ID != id {
 			t.children = append(t.children, x.Listed())
 		}
-	}
+	})
 	inboxcontext.SortTreeChildren(t.children, func(it record.InboxItem) time.Time { return it.StartedAt }, func(it record.InboxItem) string { return it.ID })
 	return t, nil
 }

@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -291,5 +292,21 @@ func TestAnUnfinishedPurgeKeepsReadersOut(t *testing.T) {
 	purge(true)
 	if err := b.Ready(t.Context()); err != nil {
 		t.Errorf("a reader after the purge got %v", err)
+	}
+}
+
+// An item a collection has started but not let in yet is already there for whoever would add it again or list it.
+func TestReadsCountWhatTheRunningRoundStarted(t *testing.T) {
+	b, _, _ := loaded(t, &item{ID: "root"})
+	r := b.BeginRound(false)
+	b.Hold()
+	r.Stage(&item{ID: "staged", Parent: &record.InboxParent{Kind: ParentInbox, ID: "root"}}, "source")
+	b.Release()
+	if got := b.ExistingIDs([]string{"root", "staged", "other"}); !got["root"] || !got["staged"] || got["other"] {
+		t.Fatalf("existing = %v", got)
+	}
+	tree, err := b.Tree(ParentInbox, "root")
+	if err != nil || len(tree.Children()) != 1 || tree.Children()[0].ID != "staged" {
+		t.Fatalf("children = %+v, %v", tree.Children(), err)
 	}
 }
