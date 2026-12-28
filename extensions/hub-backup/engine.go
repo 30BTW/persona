@@ -197,11 +197,15 @@ func (osCommandExecutor) Run(ctx context.Context, spec CommandSpec) CommandResul
 
 // pgConfig is the parsed PostgreSQL connection target from <persona_home>/hub.json.
 type pgConfig struct {
-	Host      string
-	Port      int
-	User      string
-	Password  string
-	PrimaryDB string
+	Host        string
+	Port        int
+	User        string
+	Password    string
+	PrimaryDB   string
+	SSLMode     string
+	SSLRootCert string
+	SSLCert     string
+	SSLKey      string
 }
 
 type resolvedTools struct {
@@ -355,13 +359,14 @@ func (e *BackupEngine) Start(
 	}
 
 	go func() {
-		defer func() {
+		release := sync.OnceFunc(func() {
 			_ = syscall.Flock(int(pre.lockFile.Fd()), syscall.LOCK_UN)
 			_ = pre.lockFile.Close()
 			e.mu.Lock()
 			e.snap = RunSnapshot{Phase: PhaseIdle}
 			e.mu.Unlock()
-		}()
+		})
+		defer release()
 
 		runCtx, cancel := context.WithTimeout(lifeCtx, backupHardTimeout)
 		defer cancel()
@@ -372,12 +377,13 @@ func (e *BackupEngine) Start(
 				onChange(p, nil)
 			}
 		})
-		ch <- outcome
-		close(ch)
+		release()
 		if onChange != nil {
 			o := outcome
 			onChange(PhaseIdle, &o)
 		}
+		ch <- outcome
+		close(ch)
 	}()
 
 	return ch, nil
@@ -578,37 +584,68 @@ func parsePGConfig(hubJSONPath string) (pgConfig, error) {
 	if scheme != "postgres" && scheme != "postgresql" {
 		return pgConfig{}, fmt.Errorf("unsupported database_url scheme %q", u.Scheme)
 	}
+	q := u.Query()
 	host := u.Hostname()
 	if host == "" {
-		host = "127.0.0.1"
+		host = q.Get("host")
 	}
 	port := defaultPGPort
-	if p := u.Port(); p != "" {
+	p := u.Port()
+	if p == "" {
+		p = strings.TrimSpace(q.Get("port"))
+	}
+	if p != "" {
 		parsedPort, err := strconv.Atoi(p)
 		if err != nil || parsedPort <= 0 || parsedPort > 65535 {
 			return pgConfig{}, errors.New("hub.json database_url has invalid port")
 		}
 		port = parsedPort
 	}
-	user := ""
-	pass := ""
-	if u.User != nil {
-		user = u.User.Username()
-		pass, _ = u.User.Password()
+	user := u.User.Username()
+	if user == "" {
+		user = q.Get("user")
 	}
-	primaryDB := strings.TrimPrefix(u.Path, "/")
-	if user == "" || primaryDB == "" {
+	pass, hasPassword := u.User.Password()
+	if !hasPassword {
+		pass = q.Get("password")
+	}
+	mode, rootCert, cert, key := q.Get("sslmode"), q.Get("sslrootcert"), q.Get("sslcert"), q.Get("sslkey")
+	for _, value := range []string{host, user, pass, mode, rootCert, cert, key} {
+		if strings.ContainsAny(value, "\x00\r\n") {
+			return pgConfig{}, errors.New("hub.json database_url contains invalid control characters")
+		}
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	trimmedUser := strings.TrimSpace(user)
+	if strings.HasPrefix(host, "-") || strings.HasPrefix(trimmedUser, "-") {
+		return pgConfig{}, errors.New("hub.json database_url has invalid host or user")
+	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case "", "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+	default:
+		return pgConfig{}, errors.New("hub.json database_url has invalid sslmode")
+	}
+	primaryDB := strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), "/")
+	if trimmedUser == "" || primaryDB == "" {
 		return pgConfig{}, errors.New("hub.json database_url missing user or database name")
 	}
 	if _, err := ParseDBName(primaryDB); err != nil {
 		return pgConfig{}, fmt.Errorf("hub.json database_url: %w", err)
 	}
 	return pgConfig{
-		Host:      host,
-		Port:      port,
-		User:      user,
-		Password:  pass,
-		PrimaryDB: primaryDB,
+		Host:        host,
+		Port:        port,
+		User:        user,
+		Password:    pass,
+		PrimaryDB:   primaryDB,
+		SSLMode:     mode,
+		SSLRootCert: strings.TrimSpace(rootCert),
+		SSLCert:     strings.TrimSpace(cert),
+		SSLKey:      strings.TrimSpace(key),
 	}, nil
 }
 
@@ -780,6 +817,18 @@ func pgEnv(pg pgConfig) []string {
 	env := []string{"PGCONNECT_TIMEOUT=10"}
 	if pg.Password != "" {
 		env = append(env, "PGPASSWORD="+pg.Password)
+	}
+	if pg.SSLMode != "" {
+		env = append(env, "PGSSLMODE="+pg.SSLMode)
+	}
+	if pg.SSLRootCert != "" {
+		env = append(env, "PGSSLROOTCERT="+pg.SSLRootCert)
+	}
+	if pg.SSLCert != "" {
+		env = append(env, "PGSSLCERT="+pg.SSLCert)
+	}
+	if pg.SSLKey != "" {
+		env = append(env, "PGSSLKEY="+pg.SSLKey)
 	}
 	return env
 }
@@ -1340,6 +1389,34 @@ func listValidDirs(parent string, pat *regexp.Regexp) []string {
 	if err != nil {
 		return nil
 	}
+	if pat == snapDirPattern {
+		type snapEntry struct {
+			name string
+			at   time.Time
+		}
+		var snaps []snapEntry
+		for _, ent := range entries {
+			if !ent.IsDir() || !pat.MatchString(ent.Name()) {
+				continue
+			}
+			at, err := time.Parse(snapshotTimeLayout, ent.Name())
+			if err != nil {
+				continue
+			}
+			snaps = append(snaps, snapEntry{name: ent.Name(), at: at})
+		}
+		slices.SortFunc(snaps, func(a, b snapEntry) int {
+			if order := a.at.Compare(b.at); order != 0 {
+				return order
+			}
+			return strings.Compare(a.name, b.name)
+		})
+		out := make([]string, 0, len(snaps))
+		for _, s := range snaps {
+			out = append(out, filepath.Join(parent, s.name))
+		}
+		return out
+	}
 	var names []string
 	for _, ent := range entries {
 		if ent.IsDir() && pat.MatchString(ent.Name()) {
@@ -1355,13 +1432,19 @@ func listValidDirs(parent string, pat *regexp.Regexp) []string {
 }
 
 func pruneDirs(parent string, pat *regexp.Regexp, keep int, protected string) []string {
+	if keep < 0 {
+		keep = 0
+	}
 	dirs := listValidDirs(parent, pat)
 	if len(dirs) <= keep {
 		return nil
 	}
 	dropCount := len(dirs) - keep
 	var removed []string
-	for _, d := range dirs[:dropCount] {
+	for _, d := range dirs {
+		if len(removed) == dropCount {
+			break
+		}
 		name := filepath.Base(d)
 		if keep > 0 && protected != "" && name == protected {
 			continue
