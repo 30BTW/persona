@@ -12,6 +12,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // drainServer is one slot's HTTP server for the drain tests: closed is closed once it saw a connection close.
@@ -348,4 +350,58 @@ func TestLoggerPrefixesTheSlotName(t *testing.T) {
 	if got := none.Logger().Prefix(); got != "" {
 		t.Fatalf("no slot's prefix = %q", got)
 	}
+}
+
+func TestManagerReadAcrossSlots(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		old := &Slot{Name: "a"}
+		next := &Slot{Name: "b", Standby: true}
+		old.ExpectManager(false)
+		next.ExpectManager(false)
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/assistant", nil)
+		var online atomic.Bool
+		await := func(s *Slot) bool { return s.AwaitManagerRead(r, assistantwire.AssistantID, online.Load) }
+		start := time.Now()
+		if !await(old) || !time.Now().Equal(start) {
+			t.Fatal("ordinary offline request entered handoff wait")
+		}
+		for range 2 {
+			done := make(chan bool, 1)
+			go func() { done <- await(next) }()
+			synctest.Wait()
+			next.ManagerArrived() // a fleeting connection is gone by the time the reader runs
+			synctest.Wait()
+			online.Store(true)
+			old.ManagerArrived()
+			synctest.Wait()
+			if len(done) != 0 {
+				t.Fatal("a stale signal or the previous slot released a read")
+			}
+			next.ManagerArrived()
+			if !<-done {
+				t.Fatal("the new slot did not release the read")
+			}
+			online.Store(false)
+		}
+		synctest.Sleep(DefaultChildHandoverHold - time.Second)
+		next.ExpectManager(false)
+		time.AfterFunc(time.Second/2, next.ManagerReadChanged)
+		if await(next) || time.Since(start) != DefaultChildHandoverHold {
+			t.Fatal("wake or repeated setup extended the window")
+		}
+	})
+}
+
+func TestManagerReadAfterStartupTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Slot{Standby: true}
+		s.ExpectManager(true)
+		start := time.Now()
+		s.AwaitManager(t.Context())
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/assistant", nil)
+		s.AwaitManagerRead(r, assistantwire.AssistantID, func() bool { return false })
+		if time.Since(start) != ManagerWait {
+			t.Fatal("read added a second wait after startup timeout")
+		}
+	})
 }

@@ -556,6 +556,10 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 			return
 		}
 		defer turnDone()
+		if !send && !h.slot.AwaitManagerRead(r, id, func() bool { return h.busConnOf(id) != nil }) {
+			writeErrCode(w, http.StatusServiceUnavailable, assistantwire.CodeAssistantOffline, errAssistantOffline)
+			return
+		}
 		r = r.WithContext(rpc.WithAfterDispatched(r.Context(), turnDone))
 	}
 	large := r.Body != nil && r.Body != http.NoBody && r.ContentLength >= bodyStreamMin && r.ContentLength <= relayLimit(r) && r.Method != http.MethodDelete

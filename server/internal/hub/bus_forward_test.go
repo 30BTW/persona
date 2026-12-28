@@ -849,3 +849,24 @@ func TestChildModeProbationExitHaltsRespawnAndRollsBackImmediately(t *testing.T)
 		h.superviseAssistant, func(ctx context.Context, p update.Pending) { h.upd.Confirm(ctx, p) }, func() bool { return h.bus.handover.IsHolding(busAssistant) },
 	)
 }
+
+func TestSlotManagerReadHandoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHub(t)
+		h.slot = &hubedge.Slot{Name: "b", Standby: true}
+		h.slot.ExpectManager(false)
+		upgradetest.CheckManagerReads(t, h.forwardHTTP, func(w http.ResponseWriter, r *http.Request) {
+			h.relayLinkConn(w, r, devicewire.Accept{Kind: devicewire.AcceptLink, MachineID: "box"}, nil, bus.MaxMessage)
+		}, func(peer *rpc.Peer, epoch int64) {
+			if peer == nil {
+				h.busEnded(h.busConnOf(busAssistant))
+				return
+			}
+			c := &busConn{peer: peer, ident: db.BusIdentity{ID: busAssistant, Role: bus.RoleManager}}
+			h.bus.mu.Lock()
+			h.swapActiveBusConnLocked(c, busPresence{ID: busAssistant}, epoch)
+			h.bus.mu.Unlock()
+			h.slot.ManagerArrived()
+		}, func() { h.applyDeviceStates(devicewire.States{}) })
+	})
+}

@@ -177,14 +177,13 @@ func (h *Hub) serveLinkStream(w http.ResponseWriter, r *http.Request) {
 // relayLinkConn takes Persona Link's connection and hands it to the manager: 503 assistant_offline while there is none
 // (Persona Link tries again).
 func (h *Hub) relayLinkConn(w http.ResponseWriter, r *http.Request, a devicewire.Accept, opts *websocket.AcceptOptions, limit int64) {
-	// Right after the hub started (its listeners come up before the managers do) an absent manager's link waits for
-	// that manager a little, within what Persona Link gives a handshake. A connected non-carrier manager takes it as
-	// before; the carrier keeps its existing wait for its first report.
+	// A promoted slot also needs the replacement's inventory after the first warm start.
 	owner := h.machineOwner(a.MachineID)
 	if !h.waitHandoverHoldHTTP(w, r, owner) {
 		return
 	}
-	if (owner == h.devicesOwner() || h.busConnOf(owner) == nil) && !h.awaitManagerFor(r.Context(), owner, linkManagerWait) {
+	if !h.slot.AwaitManagerRead(r, owner, h.linkManagerReady) ||
+		(owner == h.devicesOwner() || h.busConnOf(owner) == nil) && !h.awaitManagerFor(r.Context(), owner, linkManagerWait) {
 		writeErrCode(w, http.StatusServiceUnavailable, "assistant_offline", errAssistantOffline)
 		return
 	}
