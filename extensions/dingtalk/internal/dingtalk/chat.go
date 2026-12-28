@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/dingtalk/internal/dingtalk/api"
@@ -435,15 +436,16 @@ func fileMime(name string, data []byte) string {
 
 func sanitizeFileName(raw string) string {
 	s := path.Base(strings.ReplaceAll(raw, "\\", "/"))
+	s = strings.ToValidUTF8(s, "")
 	var b strings.Builder
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
 			continue
 		}
 		b.WriteRune(r)
 	}
 	s = strings.TrimSpace(b.String())
-	if s == "" || s == "." || s == ".." {
+	if s == "" || s == "/" || strings.Trim(s, ".") == "" {
 		return ""
 	}
 	return s
