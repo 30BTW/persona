@@ -107,7 +107,7 @@ type Policy interface {
 }
 
 // InteractionBlocked reports whether interaction ix must not be posted into a to-do's bound chat thread under the
-// health / sensitive-space Outbound rule.
+// health / sensitive-space Outbound rule. Store errors while reading noted conversation spaces fail closed.
 func InteractionBlocked(ix proto.Interaction, p Policy) bool {
 	if ix.Private {
 		return true
@@ -115,14 +115,35 @@ func InteractionBlocked(ix proto.Interaction, p Policy) bool {
 	if p == nil {
 		return false
 	}
-	if ix.MachineID != "" && ix.SessionID != "" && p.JustMe(ix.MachineID, ix.SessionID) {
-		return true
+	var sessionMach string
+	if ix.SessionID != "" {
+		if ix.MachineID != "" && p.JustMe(ix.MachineID, ix.SessionID) {
+			return true
+		}
+		sessionMach = p.SessionMachine(ix.SessionID)
+		if sessionMach != "" && sessionMach != ix.MachineID && p.JustMe(sessionMach, ix.SessionID) {
+			return true
+		}
+	}
+	if ix.ExecutionCwd != "" {
+		if sp := identity.SpaceAt(ix.ExecutionCwd); sp != "" && p.SpaceBlocked(sp) {
+			return true
+		}
 	}
 	if p.IxPolicyBlocked(ix) {
 		return true
 	}
-	if ix.SessionID != "" && p.SessionSpaceBlocked(ix.MachineID, ix.SessionID) {
-		return true
+	if ix.SessionID != "" {
+		if p.SessionSpaceBlocked(cmp.Or(ix.MachineID, sessionMach), ix.SessionID) {
+			return true
+		}
+		noted, err := p.NotedSpaces([]string{ix.SessionID})
+		if err != nil {
+			return true
+		}
+		if sp := noted[ix.SessionID]; sp != "" && p.SpaceBlocked(sp) {
+			return true
+		}
 	}
 	return p.IxSensitive(ix)
 }
@@ -170,8 +191,25 @@ func TodoBlocked(
 	if p == nil {
 		return false
 	}
-	if sourceSpace != "" && p.SpaceBlocked(sourceSpace) {
-		return true
+	if sourceSpace != "" {
+		if p.SpaceBlocked(sourceSpace) {
+			return true
+		}
+		if sp := identity.SpaceAt(sourceSpace); sp != "" && sp != sourceSpace && p.SpaceBlocked(sp) {
+			return true
+		}
+	}
+	sessionMachCache := map[string]string{}
+	sessionMachine := func(sid string) string {
+		if sid == "" {
+			return ""
+		}
+		if m, ok := sessionMachCache[sid]; ok {
+			return m
+		}
+		m := p.SessionMachine(sid)
+		sessionMachCache[sid] = m
+		return m
 	}
 	checkJustMe := func(hint, sid string) bool {
 		if sid == "" {
@@ -181,11 +219,11 @@ func TodoBlocked(
 			return true
 		}
 		for _, m := range candidateMachines {
-			if m != "" && p.JustMe(m, sid) {
+			if m != "" && m != hint && p.JustMe(m, sid) {
 				return true
 			}
 		}
-		if m := p.SessionMachine(sid); m != "" && p.JustMe(m, sid) {
+		if m := sessionMachine(sid); m != "" && m != hint && p.JustMe(m, sid) {
 			return true
 		}
 		return false
@@ -193,7 +231,13 @@ func TodoBlocked(
 	if checkJustMe(sourceMachine, sourceSession) || checkJustMe("", origin) || checkJustMe("", supervisor) {
 		return true
 	}
-	if sourceSession != "" && p.SessionSpaceBlocked(sourceMachine, sourceSession) {
+	if sourceSession != "" && p.SessionSpaceBlocked(cmp.Or(sourceMachine, sessionMachine(sourceSession)), sourceSession) {
+		return true
+	}
+	if origin != "" && p.SessionSpaceBlocked(sessionMachine(origin), origin) {
+		return true
+	}
+	if supervisor != "" && p.SessionSpaceBlocked(sessionMachine(supervisor), supervisor) {
 		return true
 	}
 	var checkNoted []string
@@ -205,8 +249,10 @@ func TodoBlocked(
 		}
 	}
 	addNoted(sourceSession)
+	addNoted(origin)
+	addNoted(supervisor)
 	for _, ag := range agents {
-		if ag.machine != "" && ag.session != "" && p.JustMe(ag.machine, ag.session) {
+		if checkJustMe(ag.machine, ag.session) {
 			return true
 		}
 		if ag.cwd != "" {
@@ -215,7 +261,7 @@ func TodoBlocked(
 			}
 		}
 		if ag.session != "" {
-			if p.SessionSpaceBlocked(ag.machine, ag.session) {
+			if p.SessionSpaceBlocked(cmp.Or(ag.machine, sessionMachine(ag.session)), ag.session) {
 				return true
 			}
 			addNoted(ag.session)
