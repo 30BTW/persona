@@ -68,6 +68,12 @@
   reconstruct the original text, including final whitespace. Intermediate
   approvals must not upload anything or store draft text in a receipt.
 
+- An arXiv ID without a version can resolve to a newer entry (#45364).
+  Reconcile the Atom ID before reading citation fields. Keep the first
+  submission date separate from the requested version's date and test
+  reordered, missing and repeated entries. Preserve full author names
+  literally when no family-name boundary is available.
+
 - Count recurring documents by the stored date, preserving the written
   calendar day of older offset timestamps (#45084). Rebuild every page
   request from the original filters and verify the returned fields.
