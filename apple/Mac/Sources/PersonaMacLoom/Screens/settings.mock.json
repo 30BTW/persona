@@ -18,6 +18,7 @@
     "app.approveRecommendationChange": null,
     "app.cancelRecommendationChange": null,
     "app.ignoreRecommendation": null,
+    "app.retryRecommendationPlan": null,
     "app.applyRecommendationSelection": {"value": true, "delayMs": 2},
     "app.undoProtectedChange": {"value": null, "delayMs": 2}
   },

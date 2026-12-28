@@ -201,3 +201,48 @@ test "recommendation updates open the grouped preview, ignore, and undo" {
     advance(20)
     expectCall("app.applyRecommendationSelection", count: 1)
 }
+
+test "recommended updates that fail to load say so, and Try Again loads them" {
+    expect(!element("recommendation-plan-failed").exists && !element("recommendation-plan-retry").exists)
+    set(recommendation: ["available": false, "planFailed": true, "status": "", "undoAvailable": false])
+    expect(element("recommendation-plan-failed").text == "Layout.Recommendation.LoadFailed")
+    expect(!element("recommendation-review").exists)
+    expectCall("app.retryRecommendationPlan", count: 0)
+    tap("recommendation-plan-retry")
+    expectCall("app.retryRecommendationPlan", count: 1)
+    set(recommendation: ["available": true, "planFailed": false, "summary": "2 changes", "status": "", "undoAvailable": false])
+    expect(element("recommendation-review").exists)
+    expect(!element("recommendation-plan-failed").exists && !element("recommendation-plan-retry").exists)
+}
+
+test "the first timeline edit names the pending change under one heading" {
+    set(timelineLayout: ["available": true, "adopted": false, "scope": "macos:regular", "revision": "r1", "digest": "d1",
+                         "status": "ready", "feedback": "", "canEdit": true, "canRetry": false, "hasAnyOverride": false,
+                         "hasInactiveChoices": false, "entryIDs": ["supervision", "settled_dispatch"],
+                         "entries": [["id": "supervision", "position": "inside"], ["id": "settled_dispatch", "position": "outside"]]])
+    scroll(400)
+    expect(element("timeline-takeover-intro").exists && !element("timeline-takeover-confirm-box").exists)
+    tap("timeline-class-supervision")
+    expect(element("timeline-takeover-change").text == "Layout.Timeline.Class.supervision → Layout.Timeline.ShowInTimeline")
+    expect(contains(element("timeline-takeover-confirm-box").text, "Layout.Timeline.AppliesToAll"))
+    expect(!element("timeline-takeover-intro").exists)
+    tap("timeline-class-settled_dispatch")
+    expect(element("timeline-takeover-change").text == "Layout.Timeline.Class.settled_dispatch → Layout.Timeline.FoldInGroup")
+    tap("timeline-takeover-cancel")
+    expect(!element("timeline-takeover-confirm-box").exists && element("timeline-takeover-intro").exists)
+    expectCall("app.editTimeline", count: 0)
+    tap("timeline-class-supervision")
+    tap("timeline-takeover-confirm")
+    advance(20)
+    expectCall("app.editTimeline", args: ["position", "supervision", "outside", false], count: 1)
+}
+
+test "a pending initial state or grouping is named as well" {
+    set(timelineLayout: ["available": true, "adopted": false, "scope": "macos:regular", "revision": "r1", "digest": "d1",
+                         "status": "ready", "feedback": "", "canEdit": true, "entryIDs": [], "entries": []],
+        pendingTimelineScope: "macos:regular", pendingTimelineRevision: "r1", pendingTimelineDigest: "d1",
+        pendingTimelineKind: "disclosure", pendingTimelineValue: "expanded")
+    expect(element("timeline-takeover-change").text == "Layout.Timeline.InitialState → Layout.Timeline.Disclosure.expanded")
+    set(pendingTimelineKind: "grouping", pendingTimelineValue: "same_class")
+    expect(element("timeline-takeover-change").text == "Layout.Timeline.Grouping → Layout.Timeline.Grouping.same_class")
+}

@@ -24,6 +24,7 @@
     {"name": "app.approveRecommendationChange", "parameters": ["id"], "optional": 0, "kind": "action", "access": "app", "summary": "Select one recommended layout change in the preview."},
     {"name": "app.cancelRecommendationChange", "parameters": ["id"], "optional": 0, "kind": "action", "access": "app", "summary": "Deselect one recommended layout change in the preview."},
     {"name": "app.ignoreRecommendation", "parameters": [], "optional": 0, "kind": "action", "access": "app", "summary": "Ignore the current recommendation version on this Mac until the hub's recommendation changes."},
+    {"name": "app.retryRecommendationPlan", "parameters": [], "optional": 0, "kind": "action", "access": "app", "summary": "Load the recommended layout updates again after they failed to load."},
     {"name": "app.applyRecommendationSelection", "parameters": [], "optional": 0, "kind": "async", "access": "app", "summary": "Apply the selected recommended layout changes as one atomic update; replies whether the preview closed."},
     {"name": "app.undoProtectedChange", "parameters": [], "optional": 0, "kind": "async", "access": "app", "summary": "Undo the last protected grouped layout update or preset application in one step."}
   ]

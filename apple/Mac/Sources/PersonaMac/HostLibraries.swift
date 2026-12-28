@@ -127,6 +127,9 @@ final class HostLibraries {
         libs.implementAction("app.ignoreRecommendation") { [weak self] _, _ in
             self?.controller?.ignoreRecommendation()
         }
+        libs.implementAction("app.retryRecommendationPlan") { [weak self] _, _ in
+            self?.controller?.retryRecommendationPlan()
+        }
         libs.implementAsync("app.applyRecommendationSelection") { [weak self] _, call in
             guard let controller = self?.controller else { return call.reply(.bool(false)) }
             Task { @MainActor in
