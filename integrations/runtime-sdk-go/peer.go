@@ -72,12 +72,22 @@ func newPeer(
 }
 
 func (p *peer) start() {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.mu.Unlock()
+
 	go p.readLoop()
 }
 
 func (p *peer) readLoop() {
 	r := bufio.NewReaderSize(p.conn, 64*1024)
 	for {
+		if p.isClosed() {
+			return
+		}
 		line, err := readLineLimited(r, p.maxFrame)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -85,6 +95,9 @@ func (p *peer) readLoop() {
 			} else {
 				p.close(err)
 			}
+			return
+		}
+		if p.isClosed() {
 			return
 		}
 		trimmed := bytes.TrimSpace(line)

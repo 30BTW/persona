@@ -128,17 +128,24 @@ func (d *sendDedup) do(
 
 	res, err = fn(ctx)
 	unknown := isDeliveredUnknown(err)
-	leaderCanceled := err != nil && !unknown && ctx.Err() != nil && (errors.Is(err, ctx.Err()) || errors.Is(err, ErrCancelled))
+	leaderCanceled := err != nil && !unknown && ctx.Err() != nil &&
+		(errors.Is(err, ctx.Err()) || errors.Is(err, ErrCancelled) ||
+			(errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, ErrTimeout)))
 
 	d.mu.Lock()
 	entry.res = res
 	entry.err = err
 	entry.unknown = unknown
 	entry.retryWaiters = leaderCanceled
+	entry.at = d.now()
 	entry.settled = true
 	settled = true
-	if err != nil && !unknown && d.entries[clientMsgID] == entry {
-		d.deleteLocked(clientMsgID)
+	if err != nil && !unknown {
+		if d.entries[clientMsgID] == entry {
+			d.deleteLocked(clientMsgID)
+		}
+	} else if d.entries[clientMsgID] == entry {
+		d.moveToBackLocked(clientMsgID)
 	}
 	d.trimLocked(clientMsgID)
 	close(entry.done)
@@ -175,6 +182,16 @@ func (d *sendDedup) deleteLocked(key string) {
 			break
 		}
 	}
+}
+
+func (d *sendDedup) moveToBackLocked(key string) {
+	for i, k := range d.order {
+		if k == key {
+			d.order = append(d.order[:i], d.order[i+1:]...)
+			break
+		}
+	}
+	d.order = append(d.order, key)
 }
 
 func isDeliveredUnknown(err error) bool {
@@ -294,6 +311,9 @@ func (d *eventDedup) do(key string, send func() error) (bool, error) {
 		return false, err
 	}
 	entry.at = d.now()
+	if d.entries[key] == entry {
+		d.moveToBackLocked(key)
+	}
 	d.trimLocked(key)
 	close(entry.done)
 	d.mu.Unlock()
@@ -352,6 +372,16 @@ func (d *eventDedup) trimLocked(keep string) {
 	}
 }
 
+func (d *eventDedup) moveToBackLocked(key string) {
+	for i, k := range d.order {
+		if k == key {
+			d.order = append(d.order[:i], d.order[i+1:]...)
+			break
+		}
+	}
+	d.order = append(d.order, key)
+}
+
 // mark records key at the current time, evicting the oldest settled entry when full.
 func (d *eventDedup) mark(key string) {
 	if key == "" {
@@ -362,15 +392,15 @@ func (d *eventDedup) mark(key string) {
 	now := d.now()
 	if existing, exists := d.entries[key]; exists && existing.settled {
 		existing.at = now
+		d.moveToBackLocked(key)
 		return
-	} else if !exists {
-		d.order = append(d.order, key)
 	}
 	d.entries[key] = &eventDedupEntry{
 		key:     key,
 		at:      now,
 		settled: true,
 	}
+	d.moveToBackLocked(key)
 	d.trimLocked(key)
 }
 

@@ -1414,6 +1414,55 @@ test('an in-doubt send expires after ten minutes', async (t) => {
   assert.equal(calls, 2, 'an expired in-doubt outcome no longer blocks a resend')
 })
 
+test('send dedup TTL starts at settlement for slow sends (success and in-doubt)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] })
+  const n = await startFakeNode(t)
+  const calls = { ok: 0, unknown: 0 }
+  const rt = createRuntime({ ...minimal(), send: async ({ client_msg_id: id }) => {
+    if (id === 'm-slow-ok') {
+      calls.ok++
+      if (calls.ok === 1) {
+        await new Promise((resolve) => setImmediate(resolve))
+        t.mock.timers.tick(12 * 60 * 1000)
+        return { queued: false }
+      }
+      return { queued: true }
+    }
+    if (id === 'm-slow-unknown') {
+      calls.unknown++
+      if (calls.unknown === 1) {
+        await new Promise((resolve) => setImmediate(resolve))
+        t.mock.timers.tick(12 * 60 * 1000)
+        throw new RpcError('send outcome is unknown', 'send_failed', { delivered: 'unknown' })
+      }
+      return { queued: true }
+    }
+  } }, { runtime: 'toy', socketPath: n.path, retryMs: 20, pushDelayMs: 5 })
+  t.after(() => rt.stop())
+  await rt.start()
+  await n.ready
+
+  const okParams = { session_id: 's1', text: 'slow-ok', client_msg_id: 'm-slow-ok' }
+  assert.deepEqual(await n.peer.call('session.send', okParams), { ok: true })
+  // Immediately after settlement (5m < 10m post-settlement TTL), retry must deduplicate.
+  t.mock.timers.tick(5 * 60 * 1000)
+  assert.deepEqual(await n.peer.call('session.send', okParams), { ok: true })
+  assert.equal(calls.ok, 1, 'slow send retry within post-settlement TTL must not re-execute')
+  // Past 10m after settlement, retry expires and executes again.
+  t.mock.timers.tick(5 * 60 * 1000 + 1)
+  assert.deepEqual(await n.peer.call('session.send', okParams), { ok: true, queued: true })
+  assert.equal(calls.ok, 2)
+
+  const unknownParams = { session_id: 's1', text: 'slow-unknown', client_msg_id: 'm-slow-unknown' }
+  await assert.rejects(n.peer.call('session.send', unknownParams), (err) => err.data?.delivered === 'unknown')
+  t.mock.timers.tick(5 * 60 * 1000)
+  await assert.rejects(n.peer.call('session.send', unknownParams), (err) => err.data?.delivered === 'unknown')
+  assert.equal(calls.unknown, 1, 'slow in-doubt retry within post-settlement TTL must stay cached')
+  t.mock.timers.tick(5 * 60 * 1000 + 1)
+  assert.deepEqual(await n.peer.call('session.send', unknownParams), { ok: true, queued: true })
+  assert.equal(calls.unknown, 2)
+})
+
 test('recent: pinned and phone-touched sessions always, the rest by age up to the limit, newest first', async (t) => {
   const n = await startFakeNode(t)
   const rt = createRuntime(minimal({ send: async () => {} }), { runtime: 'toy', socketPath: n.path, retryMs: 20, pushDelayMs: 5 })
