@@ -41,6 +41,32 @@ export struct TodoKanbanBoard {
   @Local private paneWidth: number = 360;
   @Local private moveCardTarget: KanbanCard | undefined = undefined;
   @Local private moveSheetOpen: boolean = false;
+  @Local private moving: boolean = false;
+  @Local private undoing: boolean = false;
+  private mounted: boolean = false;
+  private actionSeq: number = 0;
+
+  aboutToAppear(): void {
+    this.mounted = true;
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.actionSeq++;
+    this.moving = false;
+    this.undoing = false;
+    this.moveSheetOpen = false;
+    this.moveCardTarget = undefined;
+  }
+
+  @Monitor('workspace', 'workspace.boardSubMode')
+  onBoardContextChanged(): void {
+    this.actionSeq++;
+    this.moving = false;
+    this.undoing = false;
+    this.moveSheetOpen = false;
+    this.moveCardTarget = undefined;
+  }
 
   @Computed get isCompact(): boolean {
     return this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth);
@@ -115,31 +141,54 @@ export struct TodoKanbanBoard {
   }
 
   private async applyMove(card: KanbanCard, option: KanbanDirectionOption): Promise<void> {
+    if (!this.mounted || this.moving || this.undoing || this.workspace.boardReorganizingId) return;
     this.moveSheetOpen = false;
     this.moveCardTarget = undefined;
     if (card.directionId === option.directionId) return;
+    const ws = this.workspace;
+    const seq = ++this.actionSeq;
+    this.moving = true;
     Haptics.selection();
-    const ok = await this.workspace.reorganizeTodoDirection(card.id, option.directionId, option.label, true);
-    if (ok) {
-      Haptics.success();
-      toastCenter.success(
-        tr('kanban_moved_toast')
-          .replace('{title}', card.title)
-          .replace('{direction}', option.label)
-      );
-    } else {
-      Haptics.error();
-      toastCenter.error(tr('kanban_move_failed'));
+    try {
+      const ok = await ws.reorganizeTodoDirection(card.id, option.directionId, option.label, true);
+      if (!this.mounted || seq !== this.actionSeq || this.workspace !== ws) return;
+      if (ok) {
+        Haptics.success();
+        toastCenter.success(
+          tr('kanban_moved_toast')
+            .replace('{title}', card.title)
+            .replace('{direction}', option.label)
+        );
+      } else {
+        Haptics.error();
+        toastCenter.error(tr('kanban_move_failed'));
+      }
+    } finally {
+      if (this.mounted && seq === this.actionSeq) {
+        this.moving = false;
+      }
     }
   }
 
   private async handleUndoMove(): Promise<void> {
+    if (!this.mounted || this.undoing || this.moving || this.workspace.boardReorganizingId || !this.workspace.boardUndoMove) return;
+    const ws = this.workspace;
+    const seq = ++this.actionSeq;
+    this.undoing = true;
     Haptics.selection();
-    const ok = await this.workspace.undoReorganizeDirection(tr('kanban_unassigned'));
-    if (ok) {
-      toastCenter.success(tr('kanban_undone_toast'));
-    } else {
-      toastCenter.error(tr('kanban_move_failed'));
+    try {
+      const ok = await ws.undoReorganizeDirection(tr('kanban_unassigned'));
+      if (!this.mounted || seq !== this.actionSeq || this.workspace !== ws) return;
+      if (ok) {
+        toastCenter.success(tr('kanban_undone_toast'));
+      } else {
+        Haptics.error();
+        toastCenter.error(tr('kanban_move_failed'));
+      }
+    } finally {
+      if (this.mounted && seq === this.actionSeq) {
+        this.undoing = false;
+      }
     }
   }
 
@@ -303,7 +352,7 @@ export struct TodoKanbanBoard {
             .fontColor(Colors.link)
             .backgroundColor(Colors.needsWash)
             .flexShrink(0)
-            .enabled(!this.workspace.boardReorganizingId)
+            .enabled(!this.moving && !this.undoing && !this.workspace.boardReorganizingId)
             .onClick(() => {
               Haptics.selection();
               this.moveCardTarget = card;
@@ -448,6 +497,7 @@ export struct TodoKanbanBoard {
             .width('100%')
             .backgroundColor(Colors.sheetCard)
             .borderRadius(PhoneStyle.cardRadius)
+            .enabled(!this.moving && !this.undoing && !this.workspace.boardReorganizingId)
             .onClick(() => {
               if (this.moveCardTarget) {
                 void this.applyMove(this.moveCardTarget, opt);
@@ -519,6 +569,7 @@ export struct TodoKanbanBoard {
             .maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
             .fontWeight(FontWeight.Bold)
             .fontColor(Colors.link)
+            .enabled(!this.undoing && !this.moving && !this.workspace.boardReorganizingId)
             .onClick(() => { void this.handleUndoMove(); })
             .id('kanban.undo.move')
         }
