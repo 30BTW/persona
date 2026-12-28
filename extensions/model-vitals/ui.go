@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -32,6 +34,10 @@ type uiStrings struct {
 	cardSummary      string
 	cardTopModel     string
 	cardMachines     string
+	trendLine        string
+	trendNoBaseline  string
+	fieldSep         string
+	unitSpace        string
 }
 
 var uiLocaleStrings = map[string]uiStrings{
@@ -52,10 +58,14 @@ var uiLocaleStrings = map[string]uiStrings{
 		perToolStepLabel: "Tools/step",
 		callsLabel:       "Calls",
 		footnote:         "— indicates no available sample. Visible proxy reflects thinking text markers only; multi-tool steps do not imply overlapping execution.",
+		trendLine:        "Vs yesterday: steps {steps} · TTFT {ttft} · est. TPS {tps}",
+		trendNoBaseline:  "Vs yesterday: no earlier baseline recorded yet.",
 		cardEmpty:        "Select computers in extension settings to compare local model speed, reasoning, and tool behavior.",
 		cardSummary:      "%d steps across %d variants today (%d models).",
 		cardTopModel:     "Most active: %s (%d steps)",
 		cardMachines:     "Computers: %d configured (%d online)",
+		fieldSep:         " ",
+		unitSpace:        " ",
 	},
 	"zh-Hans": {
 		title:            "模型体检",
@@ -74,32 +84,40 @@ var uiLocaleStrings = map[string]uiStrings{
 		perToolStepLabel: "每工具步",
 		callsLabel:       "调用",
 		footnote:         "— 表示暂无可用样本。可见思考仅依据日志文本标记；多工具步不代表执行时间真正重叠。",
+		trendLine:        "对比昨日：步数 {steps} · TTFT {ttft} · 估算 TPS {tps}",
+		trendNoBaseline:  "对比昨日：暂无更早基线数据。",
 		cardEmpty:        "请在扩展设置中选择电脑，以对比本机模型的响应速度、思考和工具行为。",
 		cardSummary:      "今日共 %d 步，覆盖 %d 个配置档位（%d 个模型）。",
 		cardTopModel:     "最活跃：%s（%d 步）",
 		cardMachines:     "电脑：已选 %d 台（在线 %d 台）",
+		fieldSep:         " ",
+		unitSpace:        " ",
 	},
 	"ja": {
 		title:            "モデルバイタル",
 		cardTitle:        "モデルバイタル · 今日",
-		noMachines:       "コンピューターがまだ選択されていません。拡張機能の設定で 1 台以上のコンピューターを選ぶと、応答速度・推論・ツール利用の統計を集計します。",
+		noMachines:       "コンピューターがまだ選択されていません。拡張機能の設定で1台以上のコンピューターを選ぶと、応答速度・推論・ツール利用の統計を集計します。",
 		waitingForSync:   "選択されたコンピューターからの初回同期を待っています。派生数値のみを集計し、プロンプトや本文は送信しません。",
-		todayHeader:      "今日 · %s  更新 %s",
+		todayHeader:      "今日（%s）更新%s",
 		noStepsToday:     "今日のモデル呼び出し記録はまだありません。",
 		stepsUnit:        "ステップ",
 		reasonLabel:      "推論率",
 		visibleLabel:     "可視推論",
 		activeMeanLabel:  "発動平均",
-		estTPSLabel:      "推定 TPS",
-		ttftLabel:        "ターン TTFT",
+		estTPSLabel:      "推定TPS",
+		ttftLabel:        "ターンTTFT",
 		multiToolLabel:   "複数ツール",
 		perToolStepLabel: "ツール/ステップ",
 		callsLabel:       "呼び出し",
-		footnote:         "— はサンプルなしを示します。可視推論はテキスト記号のみに基づき、複数ツールステップは並列実行の重複を意味しません。",
+		footnote:         "—はサンプルなしを示します。可視推論はテキスト記号のみに基づき、複数ツールステップは並列実行の重複を意味しません。",
+		trendLine:        "昨日比：ステップ{steps}・TTFT{ttft}・推定TPS{tps}",
+		trendNoBaseline:  "昨日比：比較できる過去データがまだありません。",
 		cardEmpty:        "拡張機能の設定でコンピューターを選択すると、ローカルモデルの速度・推論・ツール挙動を比較できます。",
-		cardSummary:      "今日 %d ステップ、%d バリアント（%d モデル）。",
-		cardTopModel:     "最多：%s（%d ステップ）",
-		cardMachines:     "コンピューター：%d 台設定（%d 台オンライン）",
+		cardSummary:      "今日%dステップ、%dバリアント（%dモデル）。",
+		cardTopModel:     "最多：%s（%dステップ）",
+		cardMachines:     "コンピューター：%d台設定（%d台オンライン）",
+		fieldSep:         "",
+		unitSpace:        "",
 	},
 }
 
@@ -122,6 +140,54 @@ func ratioText(num, den float64, unit string) string {
 		return "—"
 	}
 	return fmt.Sprintf("%.1f%s", num/den, unit)
+}
+
+func formatDeltaPct(cur, prev float64) string {
+	if prev <= 0 || math.IsNaN(cur) || math.IsNaN(prev) || math.IsInf(cur, 0) || math.IsInf(prev, 0) {
+		return "—"
+	}
+	pct := (cur - prev) / prev * 100
+	rounded := math.Round(pct*10) / 10
+	if rounded == 0 {
+		return "0.0%"
+	}
+	if rounded > 0 {
+		return fmt.Sprintf("+%.1f%%", rounded)
+	}
+	return fmt.Sprintf("%.1f%%", rounded)
+}
+
+// dayTrendLine compares today with yesterday for the declarative summary page and overview card.
+// It reports ok=false when today has no recorded steps; hasBaseline=false when yesterday has no
+// baseline data, in which case line is the truthful no-baseline note rather than a fabricated 0%.
+func dayTrendLine(rows []AggRow, today string, str uiStrings) (line string, hasBaseline bool, ok bool) {
+	yesterday, valid := shiftYMD(today, -1)
+	if !valid {
+		return "", false, false
+	}
+	todayAgg := aggregateMergedRows(rows, today, today, "")
+	if todayAgg.Counters.Steps == 0 {
+		return "", false, false
+	}
+	ydayAgg := aggregateMergedRows(rows, yesterday, yesterday, "")
+	if ydayAgg.Counters.Steps == 0 {
+		return str.trendNoBaseline, false, true
+	}
+	cur := buildCoreMetrics(todayAgg)
+	prev := buildCoreMetrics(ydayAgg)
+	steps := formatDeltaPct(float64(todayAgg.Counters.Steps), float64(ydayAgg.Counters.Steps))
+	ttft := "—"
+	if todayAgg.Counters.TTFTN > 0 && todayAgg.Counters.TTFTMs > 0 && ydayAgg.Counters.TTFTN > 0 && ydayAgg.Counters.TTFTMs > 0 {
+		curMean := float64(todayAgg.Counters.TTFTMs) / float64(todayAgg.Counters.TTFTN)
+		prevMean := float64(ydayAgg.Counters.TTFTMs) / float64(ydayAgg.Counters.TTFTN)
+		ttft = formatDeltaPct(curMean, prevMean)
+	}
+	tps := "—"
+	if cur.EstStepTPS != nil && prev.EstStepTPS != nil && *prev.EstStepTPS > 0 {
+		tps = formatDeltaPct(*cur.EstStepTPS, *prev.EstStepTPS)
+	}
+	line = strings.NewReplacer("{steps}", steps, "{ttft}", ttft, "{tps}", tps).Replace(str.trendLine)
+	return line, true, true
 }
 
 func (a *app) querySnapshot(ctx context.Context, r *ext.QueryRequest) (*wire.UIQueryResult, error) {
@@ -172,7 +238,7 @@ func (a *app) renderSummary(ctx context.Context, r *ext.UIRequest) (*wire.View, 
 
 	by := map[string]*Counters{}
 	for _, row := range snap.Rows {
-		if row.Date != snap.Today {
+		if row.Date != snap.Today || row.Counters == (Counters{}) {
 			continue
 		}
 		k := fmt.Sprintf("%s · %s · %s", row.Model, row.Effort, row.Runtime)
@@ -198,24 +264,32 @@ func (a *app) renderSummary(ctx context.Context, r *ext.UIRequest) (*wire.View, 
 	if len(keys) == 0 {
 		add(str.noStepsToday)
 	}
+	sep := str.fieldSep
+	tokUnit := str.unitSpace + "tok"
+	secUnit := str.unitSpace + "s"
+	field := func(label, value string) string { return label + sep + value }
 	for _, k := range keys[:min(40, len(keys))] {
 		c := by[k]
-		trigger := fmt.Sprintf("%s %s", str.reasonLabel, ratioText(100*float64(c.Active), float64(c.ReasonN), "%"))
+		triggerLabel := str.reasonLabel
+		triggerValue := ratioText(100*float64(c.Active), float64(c.ReasonN), "%")
 		if c.ReasonN == 0 && c.VisibleN > 0 {
-			trigger = fmt.Sprintf("%s %s", str.visibleLabel, ratioText(100*float64(c.Visible), float64(c.VisibleN), "%"))
+			triggerLabel = str.visibleLabel
+			triggerValue = ratioText(100*float64(c.Visible), float64(c.VisibleN), "%")
 		}
-		speed := fmt.Sprintf("%s %s", str.estTPSLabel, ratioText(float64(c.EstimateTokens)*1000, float64(c.EstimateMs), ""))
 		add(fmt.Sprintf(
-			"%s · %d %s\n%s · %s %s · %s · %s %s\n%s %s · %s %s · %s %d",
-			k, c.Steps, str.stepsUnit,
-			trigger,
-			str.activeMeanLabel, ratioText(float64(c.Reason), float64(c.Active), " tok"),
-			speed,
-			str.ttftLabel, ratioText(float64(c.TTFTMs)/1000, float64(c.TTFTN), " s"),
-			str.multiToolLabel, ratioText(100*float64(c.Multi), float64(c.ToolSteps), "%"),
-			str.perToolStepLabel, ratioText(float64(c.Tools), float64(c.ToolSteps), ""),
-			str.callsLabel, c.Tools,
+			"%s · %d%s%s\n%s · %s · %s\n%s · %s · %s · %s",
+			k, c.Steps, sep, str.stepsUnit,
+			field(triggerLabel, triggerValue),
+			field(str.activeMeanLabel, ratioText(float64(c.Reason), float64(c.Active), tokUnit)),
+			field(str.estTPSLabel, ratioText(float64(c.EstimateTokens)*1000, float64(c.EstimateMs), "")),
+			field(str.ttftLabel, ratioText(float64(c.TTFTMs)/1000, float64(c.TTFTN), secUnit)),
+			field(str.multiToolLabel, ratioText(100*float64(c.Multi), float64(c.ToolSteps), "%")),
+			field(str.perToolStepLabel, ratioText(float64(c.Tools), float64(c.ToolSteps), "")),
+			field(str.callsLabel, strconv.FormatInt(c.Tools, 10)),
 		))
+	}
+	if line, _, ok := dayTrendLine(snap.Rows, snap.Today, str); ok {
+		add(line)
 	}
 	add(str.footnote)
 	v.Sections = []wire.Section{section}
@@ -272,6 +346,9 @@ func (a *app) renderCard(ctx context.Context, r *ext.UIRequest) (*wire.View, err
 		}
 		if topModel != "" {
 			add(fmt.Sprintf(str.cardTopModel, topModel, topSteps))
+		}
+		if line, hasBaseline, ok := dayTrendLine(snap.Rows, snap.Today, str); ok && hasBaseline {
+			add(line)
 		}
 	}
 	add(fmt.Sprintf(str.cardMachines, snap.ConfiguredMachines, online))

@@ -178,6 +178,7 @@ func hubProgram(a *app) ext.Program {
 			"node": func(context.Context, string, json.RawMessage) (any, error) {
 				return map[string]any{}, nil
 			},
+			ext.ConnectorNamespace: a.connectorMethods(),
 		},
 	}
 }
@@ -571,11 +572,11 @@ func mergeMachineSnapshots(
 			}
 		}
 		ms.Partial = rec.Snapshot.Partial
-		recErrors := max(rec.Snapshot.Errors, int64(0))
+		recErrors := min(max(rec.Snapshot.Errors, int64(0)), MaxCounterVal)
 		ms.Errors = recErrors
 		machines = append(machines, ms)
 
-		totalErrors += recErrors
+		totalErrors = satAddNonNeg(totalErrors, recErrors)
 		if rec.Snapshot.Partial {
 			anyPartial = true
 		}
@@ -585,7 +586,7 @@ func mergeMachineSnapshots(
 				continue
 			}
 			if s.Files > 0 {
-				sourceFiles[s.Runtime] += s.Files
+				sourceFiles[s.Runtime] = satAddNonNeg(sourceFiles[s.Runtime], s.Files)
 			}
 			if s.LastAt != "" {
 				if t, err := time.Parse(time.RFC3339, s.LastAt); err == nil {
@@ -597,12 +598,12 @@ func mergeMachineSnapshots(
 		}
 
 		for _, row := range rec.Snapshot.Rows {
-			if !isValidYMD(row.Date) || row.Date < cutoff || row.Date > today || !row.Counters.Valid() {
+			if !isValidYMD(row.Date) || row.Date < cutoff || row.Date > today || !countersConsistent(row.Counters) {
 				continue
 			}
 			k := aggKey{
 				Date:    row.Date,
-				Runtime: row.Runtime,
+				Runtime: SafeRuntime(row.Runtime),
 				Model:   SafeLabel(row.Model, false),
 				Effort:  SafeLabel(row.Effort, true),
 			}

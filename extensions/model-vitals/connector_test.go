@@ -1,0 +1,340 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/exttest"
+	"github.com/nwverse/persona/sdk/go/wire"
+)
+
+func TestConnectorConformance(t *testing.T) {
+	emptyCfg := json.RawMessage(`{"machines":[],"timezone":"UTC"}`)
+	exttest.Check(t, manifest, exttest.Serve(t, hubProgram(newApp(""))), emptyCfg)
+	exttest.CheckConnectors(t, manifest, exttest.Serve(t, hubProgram(newApp(""))), emptyCfg)
+
+	cfg, _ := json.Marshal(map[string]any{"machines": []string{"m-1"}, "timezone": "UTC"})
+	h := exttest.Start(t, manifest, exttest.Serve(t, hubProgram(newApp(""))), cfg)
+
+	var st wire.ConnectorStatus
+	if err := h.Call("connector.status", wire.ConnectorParams{Contribution: connectorID}, &st); err != nil {
+		t.Fatalf("connector.status: %v", err)
+	}
+	if st.State != wire.ConnectorStateOk || !strings.Contains(st.Account, "1 configured") {
+		t.Fatalf("configured status = %+v", st)
+	}
+	if len(st.SyncHealth) != 1 || st.SyncHealth[0].State != wire.SyncStateDegraded {
+		t.Fatalf("configured sync health = %+v", st.SyncHealth)
+	}
+
+	var list wire.ConnectorTools
+	if err := h.Call("connector.tools.list", wire.ConnectorParams{Contribution: connectorID}, &list); err != nil {
+		t.Fatalf("connector.tools.list: %v", err)
+	}
+	if len(list.Tools) != 3 {
+		t.Fatalf("tools.list returned %d tools", len(list.Tools))
+	}
+	for _, tool := range list.Tools {
+		var res wire.ConnectorCallResult
+		params := wire.ConnectorCallParams{Contribution: connectorID, Name: tool.Name, Args: json.RawMessage(`{}`)}
+		if err := h.Call("connector.tools.call", params, &res); err != nil {
+			t.Fatalf("connector.tools.call %s: %v", tool.Name, err)
+		}
+		if res.Text == "" {
+			t.Fatalf("connector.tools.call %s returned empty text", tool.Name)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal([]byte(res.Text), &decoded); err != nil {
+			t.Fatalf("connector.tools.call %s text is not JSON: %v", tool.Name, err)
+		}
+	}
+
+	var callErr error
+	callErr = h.Call("connector.tools.call", wire.ConnectorCallParams{Contribution: connectorID, Name: toolSummary, Args: json.RawMessage(`{"bogus":true}`)}, nil)
+	var extErr *ext.Error
+	if !errors.As(callErr, &extErr) || extErr.Code != "invalid_params" || extErr.Message == "" {
+		t.Fatalf("unknown field error = %v", callErr)
+	}
+}
+
+func TestConnectorMethodDispatchAndContributionCheck(t *testing.T) {
+	a := newInsightApp(time.Date(2026, 12, 27, 14, 0, 0, 0, time.UTC), "UTC", nil, nil, nil)
+	h := a.connectorMethods()
+	if _, err := h(context.Background(), "status", json.RawMessage(`{"contribution":"other"}`)); err == nil {
+		t.Fatalf("wrong contribution must be refused")
+	} else {
+		var extErr *ext.Error
+		if !errors.As(err, &extErr) || extErr.Code != wire.ErrorCodeNoContribution {
+			t.Fatalf("wrong contribution error = %v", err)
+		}
+	}
+	if _, err := h(context.Background(), "actions.list", json.RawMessage(`{"contribution":"model"}`)); err == nil {
+		t.Fatalf("actions.list must be unknown_method")
+	} else {
+		var extErr *ext.Error
+		if !errors.As(err, &extErr) || extErr.Code != wire.ErrorCodeUnknownMethod {
+			t.Fatalf("actions.list error = %v", err)
+		}
+	}
+	res, err := h(context.Background(), "status", json.RawMessage(`{"contribution":"model"}`))
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	st, ok := res.(wire.ConnectorStatus)
+	if !ok || st.State != wire.ConnectorStateNotConfigured || st.Error == "" || len(st.Guide) == 0 {
+		t.Fatalf("unconfigured status = %#v", res)
+	}
+	toolsRes, err := h(context.Background(), "tools.list", json.RawMessage(`{"contribution":"model"}`))
+	if err != nil {
+		t.Fatalf("tools.list: %v", err)
+	}
+	tools, ok := toolsRes.(wire.ConnectorTools)
+	if !ok || len(tools.Tools) != 3 {
+		t.Fatalf("tools.list = %#v", toolsRes)
+	}
+}
+
+func TestConnectorToolArgumentValidation(t *testing.T) {
+	now := time.Date(2026, 12, 27, 14, 0, 0, 0, time.UTC)
+	records := map[string]machineRecord{
+		"m-1": recSnap(now, "Box", row("2026-12-27", RuntimeCodex, "m", "high", Counters{Steps: 1})),
+	}
+	a := newInsightApp(now, "UTC", []string{"m-1"}, []hubMachine{{ID: "m-1", Name: "Box", Online: true}}, records)
+
+	longMachine := strings.Repeat("a", 129)
+	longWindow := strings.Repeat("7", 64)
+	longRuntime := strings.Repeat("c", 64)
+	longSort := strings.Repeat("s", 64)
+	largeArgs := `{"window":"7d","machine":"` + strings.Repeat("x", maxToolArgsBytes) + `"}`
+
+	invalid := []struct {
+		name string
+		args string
+	}{
+		{"unknown field", `{"bogus":1}`},
+		{"unknown field case", `{"Window":"7d"}`},
+		{"duplicate key", `{"window":"7d","window":"today"}`},
+		{"nested object", `{"window":{"value":"7d"}}`},
+		{"nested array", `{"machine":["Box"]}`},
+		{"array args", `[]`},
+		{"string args", `"7d"`},
+		{"number args", `7`},
+		{"bool args", `true`},
+		{"too large", largeArgs},
+		{"window invalid", `{"window":"90d"}`},
+		{"window empty", `{"window":""}`},
+		{"window wrong case", `{"window":"TODAY"}`},
+		{"window too long", `{"window":"` + longWindow + `"}`},
+		{"window wrong type", `{"window":7}`},
+		{"runtime invalid", `{"runtime":"gpt"}`},
+		{"runtime wrong case", `{"runtime":"Codex"}`},
+		{"runtime empty", `{"runtime":""}`},
+		{"runtime too long", `{"runtime":"` + longRuntime + `"}`},
+		{"runtime wrong type", `{"runtime":true}`},
+		{"machine path unix", `{"machine":"/home/secret/path"}`},
+		{"machine path windows", `{"machine":"C:\\Users\\secret"}`},
+		{"machine control char", `{"machine":"Box\u0007"}`},
+		{"machine too long", `{"machine":"` + longMachine + `"}`},
+		{"machine wrong type", `{"machine":123}`},
+		{"sort invalid", `{"sort_by":"speed"}`},
+		{"sort empty", `{"sort_by":""}`},
+		{"sort wrong case", `{"sort_by":"TTFT"}`},
+		{"sort too long", `{"sort_by":"` + longSort + `"}`},
+		{"limit zero", `{"limit":0}`},
+		{"limit negative", `{"limit":-1}`},
+		{"limit too high", `{"limit":51}`},
+		{"limit float", `{"limit":1.5}`},
+		{"limit string", `{"limit":"10"}`},
+		{"limit bool", `{"limit":true}`},
+		{"include_offline string", `{"include_offline":"yes"}`},
+		{"include_offline number", `{"include_offline":1}`},
+	}
+	for _, tc := range invalid {
+		for _, tool := range []string{toolSummary, toolModels, toolNodes} {
+			// Skip fields that belong to another tool? Unknown-field rejection must cover all tools,
+			// and every listed case is invalid for at least the tool that declares the field; the
+			// summary and nodes schemas reject all of these fields as unknown too.
+			_, err := mustToolCall(t, a, tool, tc.args)
+			if err == nil {
+				t.Fatalf("%s with %s (%s) unexpectedly succeeded", tool, tc.name, tc.args)
+			}
+			var extErr *ext.Error
+			if !errors.As(err, &extErr) || extErr.Code != "invalid_params" {
+				t.Fatalf("%s with %s: error = %v, want invalid_params", tool, tc.name, err)
+			}
+			if extErr.Message == "" {
+				t.Fatalf("%s with %s: empty error message", tool, tc.name)
+			}
+			for _, leaked := range []string{"/home/secret", "C:\\Users", "secret", longMachine, longWindow, longRuntime, longSort} {
+				if leaked != "" && strings.Contains(extErr.Message, leaked) {
+					t.Fatalf("%s with %s: error leaks input %q: %s", tool, tc.name, leaked, extErr.Message)
+				}
+			}
+		}
+	}
+
+	// Valid boundary arguments succeed and return structured JSON.
+	valid := []struct {
+		tool string
+		args string
+	}{
+		{toolSummary, `{}`},
+		{toolSummary, `null`},
+		{toolSummary, `{"window":"today"}`},
+		{toolSummary, `{"window":"30d","runtime":"agy","machine":"Box"}`},
+		{toolSummary, `{"window":"7d","runtime":"claude","machine":"m-1"}`},
+		{toolModels, `{}`},
+		{toolModels, `{"window":"7d","sort_by":"parallel_tools","limit":1}`},
+		{toolModels, `{"window":"30d","sort_by":"reasoning","limit":50}`},
+		{toolModels, `{"sort_by":"ttft","limit":10,"runtime":"codex"}`},
+		{toolNodes, `{}`},
+		{toolNodes, `{"include_offline":false}`},
+		{toolNodes, `{"include_offline":true}`},
+	}
+	for _, tc := range valid {
+		text, err := mustToolCall(t, a, tc.tool, tc.args)
+		if err != nil {
+			t.Fatalf("%s %s: %v", tc.tool, tc.args, err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal([]byte(text), &decoded); err != nil {
+			t.Fatalf("%s %s: output not JSON: %v", tc.tool, tc.args, err)
+		}
+		if len(text) > maxToolTextBytes {
+			t.Fatalf("%s %s: output too large: %d", tc.tool, tc.args, len(text))
+		}
+	}
+
+	// Trailing JSON inside raw args is refused by the strict decoder.
+	var summaryParsed summaryArgs
+	if err := decodeStrictObject(json.RawMessage(`{} {}`), summaryArgKeys, &summaryParsed); err == nil {
+		t.Fatalf("trailing JSON args must be refused")
+	} else {
+		var extErr *ext.Error
+		if !errors.As(err, &extErr) || extErr.Code != "invalid_params" {
+			t.Fatalf("trailing JSON error = %v", err)
+		}
+	}
+
+	// Unknown tool name is refused without echoing the name.
+	_, err := mustToolCall(t, a, "model_vitals_delete", `{}`)
+	var extErr *ext.Error
+	if !errors.As(err, &extErr) || extErr.Code != wire.ErrorCodeUnknownMethod {
+		t.Fatalf("unknown tool error = %v", err)
+	}
+	if strings.Contains(extErr.Message, "model_vitals_delete") {
+		t.Fatalf("unknown tool message echoes name: %q", extErr.Message)
+	}
+
+	// Unknown machine filter is rejected without echoing the value.
+	_, err = mustToolCall(t, a, toolSummary, `{"machine":"No Such Box"}`)
+	if !errors.As(err, &extErr) || extErr.Code != "invalid_params" || strings.Contains(extErr.Message, "No Such Box") {
+		t.Fatalf("unknown machine error = %v", err)
+	}
+
+	// Ambiguous machine name asks for the machine ID.
+	ambig := newInsightApp(now, "UTC", []string{"m-1", "m-2"}, []hubMachine{
+		{ID: "m-1", Name: "Same", Online: true},
+		{ID: "m-2", Name: "Same", Online: true},
+	}, nil)
+	_, err = mustToolCall(t, ambig, toolSummary, `{"machine":"Same"}`)
+	if !errors.As(err, &extErr) || extErr.Code != "invalid_params" || !strings.Contains(extErr.Message, "machine ID") {
+		t.Fatalf("ambiguous machine error = %v", err)
+	}
+}
+
+func TestConnectorUsesFetchedKnownMachinesOnColdCache(t *testing.T) {
+	now := time.Date(2026, 12, 27, 14, 0, 0, 0, time.UTC)
+	records := map[string]machineRecord{
+		"m-1": recSnap(now, "Workstation A", row("2026-12-27", RuntimeCodex, "model-a", "high", Counters{Steps: 2})),
+		"m-2": recSnap(now, "Laptop B", row("2026-12-27", RuntimeCodex, "model-a", "high", Counters{Steps: 1})),
+	}
+	a := newInsightApp(now, "UTC", []string{"m-1", "m-2"}, nil, records)
+	lister := &countingLister{machines: []hubMachine{
+		{ID: "m-1", Name: "Workstation A", Online: true},
+		{ID: "m-2", Name: "Laptop B", Online: false},
+	}}
+	a.knownAt = time.Time{}
+	a.lister = lister
+	a.nodes = panicNodes{}
+
+	nodes := decodeJSONMap(t, callToolOK(t, a, toolNodes, `{}`))
+	if numOf(t, nodes, "configured") != 2 || numOf(t, nodes, "online") != 1 || numOf(t, nodes, "synced") != 2 {
+		t.Fatalf("cold-cache nodes summary: %v", nodes)
+	}
+	byID := map[string]map[string]any{}
+	for _, item := range nodes["computers"].([]any) {
+		m := item.(map[string]any)
+		byID[m["id"].(string)] = m
+	}
+	if byID["m-1"]["name"] != "Workstation A" || byID["m-1"]["status"] != "online" || byID["m-1"]["online"] != true {
+		t.Fatalf("cold-cache online entry: %v", byID["m-1"])
+	}
+	if byID["m-2"]["name"] != "Laptop B" || byID["m-2"]["status"] != "offline" || byID["m-2"]["online"] != false {
+		t.Fatalf("cold-cache offline entry: %v", byID["m-2"])
+	}
+	noOffline := decodeJSONMap(t, callToolOK(t, a, toolNodes, `{"include_offline":false}`))
+	comps := noOffline["computers"].([]any)
+	if len(comps) != 1 || comps[0].(map[string]any)["id"] != "m-1" {
+		t.Fatalf("cold-cache include_offline=false: %v", noOffline)
+	}
+	// Machine name filtering resolves the fetched display name even when a.known started empty.
+	byName := decodeJSONMap(t, callToolOK(t, a, toolSummary, `{"window":"today","machine":"Workstation A"}`))
+	if numOf(t, subMap(t, byName, "current"), "steps") != 2 {
+		t.Fatalf("cold-cache name filter: %v", byName)
+	}
+	if f := subMap(t, byName, "filters"); f["machine_id"] != "m-1" || f["machine"] != "Workstation A" {
+		t.Fatalf("cold-cache name filter metadata: %v", f)
+	}
+	st := a.connectorStatus(context.Background())
+	if !strings.Contains(st.Account, "2 configured, 1 online, 2 synced") {
+		t.Fatalf("cold-cache status account: %q", st.Account)
+	}
+	if len(st.SyncHealth) != 2 {
+		t.Fatalf("cold-cache sync health: %+v", st.SyncHealth)
+	}
+	healthStates := map[wire.SyncState]int{}
+	for _, sh := range st.SyncHealth {
+		healthStates[sh.State]++
+	}
+	if healthStates[wire.SyncStateHealthy] != 1 || healthStates[wire.SyncStateDegraded] != 1 {
+		t.Fatalf("cold-cache sync health states: %v", healthStates)
+	}
+	if lister.calls != 1 {
+		t.Fatalf("known machines should be fetched once and cached, calls = %d", lister.calls)
+	}
+}
+
+func TestSanitizeRelativeDotPathBoundaries(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"foo ./secret/a", "foo [path]"},
+		{"foo ../secret/a", "foo [path]"},
+		{"./secret/a", "[path]"},
+		{"../secret/a", "[path]"},
+		{"v1.0/beta", "v1.0[path]"},
+		{"x../secret", "x..[path]"},
+		{"foo. /secret", "foo. [path]"},
+	}
+	for _, tc := range cases {
+		if got := sanitizeDisplayText(tc.in, 200); got != tc.want {
+			t.Errorf("sanitizeDisplayText(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestAccountSummaryHandlesMinInt64(t *testing.T) {
+	got := fmtAccountSummary(1, 0, 0, math.MinInt64, math.MinInt64, 0)
+	want := "1 configured, 0 online, 0 synced; -9223372036854775808 steps today, -9223372036854775808 steps retained"
+	if got != want {
+		t.Fatalf("fmtAccountSummary = %q, want %q", got, want)
+	}
+}

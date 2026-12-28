@@ -182,6 +182,19 @@ func asString(v any) string {
 	return s
 }
 
+func satAddNonNeg(a, b int64) int64 {
+	if a < 0 {
+		a = 0
+	}
+	if b < 0 {
+		b = 0
+	}
+	if a > MaxCounterVal-b {
+		return MaxCounterVal
+	}
+	return a + b
+}
+
 func boolToInt64(b bool) int64 {
 	if b {
 		return 1
@@ -210,7 +223,9 @@ var (
 	}
 	modelLabelRe  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_./:+@-]{0,95}$`)
 	hex24Re       = regexp.MustCompile(`[a-fA-F0-9]{24}`)
-	secretTokenRe = regexp.MustCompile(`(?i)(?:^|/)(?:sk-|key-|token-)`)
+	secretTokenRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:sk-|key-|token-|secret-)`)
+	pathMarkerRe  = regexp.MustCompile(`(?i)/(?:home|users|etc|var|tmp|root|mnt|volumes|private|applications|library)/`)
+	pathPrefixRe  = regexp.MustCompile(`(?i)^(?:home|users|etc|var|tmp|root|mnt|volumes|private|applications|library)/`)
 )
 
 // SafeLabel sanitizes a model identifier or reasoning effort value, rejecting secrets,
@@ -232,10 +247,31 @@ func SafeLabel(value string, isEffort bool) string {
 			return UnknownLabel
 		}
 	}
+	lower := strings.ToLower(value)
+	if strings.Contains(value, "..") || strings.Contains(value, "//") || strings.Count(value, "/") > 1 {
+		return UnknownLabel
+	}
+	if len(lower) >= 3 && lower[0] >= 'a' && lower[0] <= 'z' && lower[1] == ':' && lower[2] == '/' {
+		return UnknownLabel
+	}
+	if pathPrefixRe.MatchString(lower) || pathMarkerRe.MatchString(lower) {
+		return UnknownLabel
+	}
 	if hex24Re.MatchString(value) || secretTokenRe.MatchString(value) {
 		return UnknownLabel
 	}
 	return value
+}
+
+// SafeRuntime returns a known runtime label or UnknownLabel so node-supplied runtime
+// strings are never echoed raw into tool output or UI text.
+func SafeRuntime(value string) string {
+	switch value {
+	case RuntimeCodex, RuntimeClaudeCode, RuntimeAntigravity:
+		return value
+	default:
+		return UnknownLabel
+	}
 }
 
 // ResolveLocation resolves an optional IANA timezone name (or a canonical fixed offset such as
