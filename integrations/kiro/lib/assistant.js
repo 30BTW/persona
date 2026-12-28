@@ -145,6 +145,15 @@ function isInside(root, p) {
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('../') && !isAbsolute(rel)
 }
 
+function isSafeMemoryTarget(p) {
+  try {
+    const st = lstatSync(p)
+    return st.isFile() && st.nlink === 1
+  } catch (err) {
+    return err?.code === 'ENOENT'
+  }
+}
+
 // A write whose every path field resolves inside the assistant memory directory.
 // Component-wise symlink resolution plus the lexical check refuse `..` and link escapes.
 // A patch, diff or path list can name other files, so a write carrying one is never a
@@ -178,6 +187,7 @@ export function isMemoryWrite(kind, input, memoryDir, cwd) {
       keyed = realPath(file, base)
       lexical = realPath(resolve(cwd, file))
     }
-    return isInside(root, keyed) && isInside(root, lexical)
+    return isInside(root, keyed) && isInside(root, lexical) &&
+      isSafeMemoryTarget(keyed) && (lexical === keyed || isSafeMemoryTarget(lexical))
   })
 }
