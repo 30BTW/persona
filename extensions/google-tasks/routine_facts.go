@@ -16,11 +16,12 @@ import (
 )
 
 const (
-	routineFactsID       = "tasks"
-	maxTaskListsToScan   = 10
-	maxRoutineBodyChars  = 1600
-	maxRoutineFactChars  = 280
-	maxRoutineTitleChars = 80
+	routineFactsID        = "tasks"
+	routineCollectTimeout = 10 * time.Second
+	maxTaskListsToScan    = 10
+	maxRoutineBodyChars   = 1600
+	maxRoutineFactChars   = 280
+	maxRoutineTitleChars  = 80
 )
 
 type datedTask struct {
@@ -114,6 +115,9 @@ func (a *app) fetchOpenTasksAcrossLists(ctx context.Context, useCache bool) ([]t
 func (a *app) fetchOpenTasksAcrossListsFor(ctx context.Context, cli *client, useCache bool) ([]taskList, []task, bool, error) {
 	if cli == nil {
 		return nil, nil, false, errNotConfigured
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, false, err
 	}
 	var (
 		lists     []taskList
@@ -241,12 +245,8 @@ func (a *app) collectRoutineFacts(ctx context.Context, req wire.RoutineFactsPara
 		return wire.RoutineFactsResult{}, nil
 	}
 
-	callCtx := ctx
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		callCtx, cancel = context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-	}
+	callCtx, cancel := context.WithTimeout(ctx, routineCollectTimeout)
+	defer cancel()
 
 	lists, items, _, err := a.fetchOpenTasksAcrossListsFor(callCtx, cli, true)
 	if err != nil {
