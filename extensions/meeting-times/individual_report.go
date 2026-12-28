@@ -13,6 +13,9 @@ type individualTradeoff struct {
 }
 
 type individualGuest struct {
+	Fixed         bool                `json:"fixed,omitempty"`
+	Compatible    int                 `json:"compatible_starts"`
+	BlockedBy     []int               `json:"blocked_by_fixed_participants,omitempty"`
 	Guest         int                 `json:"participant"`
 	Label         string              `json:"label,omitempty"`
 	Zone          string              `json:"zone"`
@@ -27,6 +30,7 @@ type individualGuest struct {
 }
 
 type individualSession struct {
+	Fixed   bool         `json:"fixed,omitempty"`
 	Guest   int          `json:"participant"`
 	Start   time.Time    `json:"start"`
 	End     time.Time    `json:"end"`
@@ -36,6 +40,8 @@ type individualSession struct {
 }
 
 type individualReport struct {
+	Fixed             int                 `json:"fixed_sessions,omitempty"`
+	Conflicts         []fixedConflict     `json:"fixed_conflicts,omitempty"`
 	Organizer         string              `json:"organizer_zone"`
 	From              string              `json:"from"`
 	Through           string              `json:"through"`
@@ -60,6 +66,7 @@ func (p *individualPlanner) session(pair scheduledPair) individualSession {
 	start := p.first.Add(time.Duration(row.minute) * time.Minute)
 	end := start.Add(time.Duration(duration) * time.Minute)
 	session := individualSession{
+		Fixed: p.grid.required&(1<<pair.guest) != 0,
 		Guest: pair.guest + 2, Minutes: duration, Start: start, End: end,
 		Margin: row.pairs[pair.guest].margin,
 	}
@@ -136,6 +143,8 @@ func (p *individualPlanner) describe(t *agendaTable) error {
 			row.Reason = "no_upcoming_starts"
 		case row.Starts == 0:
 			row.Reason = "no_shared_opening"
+		case row.Compatible == 0:
+			row.Reason = "fixed_sessions"
 		default:
 			other, err := p.tradeoff(t, chosen, i)
 			if err != nil {

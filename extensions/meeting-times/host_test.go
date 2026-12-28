@@ -142,7 +142,7 @@ func TestMeetingRefusalsUseTheCurrentLanguageAndOmitPrivateLabels(t *testing.T) 
 		if err := json.Unmarshal(data, &labels); err != nil {
 			t.Fatal(err)
 		}
-		for _, code := range []error{errInput, errWindow, errZone, errInstant, errSelection, errScope, errSeries, errSeriesSelection, errBusyFormat, errBusyLimit, errBusySeries, errBusyClock, errBusyRange, errIndividual, errIndividualSelection} {
+		for _, code := range []error{errInput, errWindow, errZone, errInstant, errSelection, errScope, errSeries, errSeriesSelection, errBusyFormat, errBusyLimit, errBusySeries, errBusyClock, errBusyRange, errIndividual, errIndividualSelection, errFixedSession} {
 			if labels[code.Error()] == "" {
 				t.Error(lang, code)
 			}

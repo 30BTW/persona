@@ -13,5 +13,6 @@
   "busy_clock": "A local date or time is missing or repeated. Supply timed events in UTC and check the selected time zone.",
   "busy_range": "Choose a valid first date, 1–14 calendar days and an optional gap of up to 60 minutes.",
   "individual": "Check the dates, grid and gap. Give one duration from 1 to 240 minutes per guest. Priority numbers must refer to distinct guests, starting at 2.",
-  "individual_selection": "Review the schedule again. Choose listed guests only once, each with a short event title, and use the latest preview."
+  "individual_selection": "Review the schedule again. Choose listed guests only once, each with a short event title, and use the latest preview.",
+  "fixed_session": "Choose each fixed guest once, starting at participant 2. Provide a full timestamp with a UTC offset and whole minutes."
 }

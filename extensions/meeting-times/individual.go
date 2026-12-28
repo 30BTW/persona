@@ -19,13 +19,14 @@ var (
 )
 
 type individualRules struct {
-	People   []participant `json:"participants"`
-	From     string        `json:"from"`
-	Days     int           `json:"days,omitempty"`
-	Step     int           `json:"step_minutes,omitempty"`
-	Minutes  []int         `json:"session_minutes,omitempty"`
-	Gap      int           `json:"gap_minutes,omitempty"`
-	Priority []int         `json:"priority_participants,omitempty"`
+	Fixed    []fixedSession `json:"fixed_sessions,omitempty"`
+	People   []participant  `json:"participants"`
+	From     string         `json:"from"`
+	Days     int            `json:"days,omitempty"`
+	Step     int            `json:"step_minutes,omitempty"`
+	Minutes  []int          `json:"session_minutes,omitempty"`
+	Gap      int            `json:"gap_minutes,omitempty"`
+	Priority []int          `json:"priority_participants,omitempty"`
 }
 
 type chosenSession struct {
@@ -72,6 +73,11 @@ func parseIndividuals(tool string, raw []byte) (individualRequest, error) {
 		}
 	}
 	slices.Sort(q.Priority)
+	if keys["fixed_sessions"] {
+		if err := q.normalizeFixed(); err != nil {
+			return individualRequest{}, err
+		}
+	}
 	switch tool {
 	case individualTool:
 		if keys["preview"] || keys["selected"] {
@@ -102,7 +108,7 @@ type individualPlanner struct {
 	report individualReport
 }
 
-func indexIndividuals(ctx context.Context, q individualRequest, now time.Time) (*individualPlanner, error) {
+func indexIndividuals(ctx context.Context, q individualRequest, schedules []schedule, now time.Time) (*individualPlanner, error) {
 	from, _ := civil(q.From)
 	until := from.AddDate(0, 0, q.Days)
 	begin, stop := dayKey(from), dayKey(until)
@@ -117,11 +123,7 @@ func indexIndividuals(ctx context.Context, q individualRequest, now time.Time) (
 	// the longest session and the margin on either side.
 	longest := slices.Max(q.Minutes)
 	size := q.Days*1440 + 52*60 + longest + 2*marginLimit
-	for i, person := range q.People {
-		schedule, err := compile(person)
-		if err != nil {
-			return nil, err
-		}
+	for i, schedule := range schedules {
 		grid, err := indexSchedule(ctx, schedule, p.first, size)
 		if err != nil {
 			return nil, err
@@ -135,7 +137,7 @@ func indexIndividuals(ctx context.Context, q individualRequest, now time.Time) (
 			p.grid.priority |= 1 << (i - 1)
 		}
 		p.report.Guests = append(p.report.Guests, individualGuest{
-			Guest: i + 1, Label: schedule.label, Zone: person.Zone, Minutes: q.Minutes[i-1], Priority: priority,
+			Guest: i + 1, Label: schedule.label, Zone: q.People[i].Zone, Minutes: q.Minutes[i-1], Priority: priority,
 			HostCoverage: coverage{Person: 1}, GuestCoverage: coverage{Person: i + 1},
 		})
 	}
@@ -189,9 +191,23 @@ func calculateIndividuals(ctx context.Context, tool string, raw []byte, now time
 	if err != nil {
 		return individualReport{}, err
 	}
-	plan, err := indexIndividuals(ctx, q, now)
+	normalized, schedules, err := resolveSchedules(q.People)
 	if err != nil {
 		return individualReport{}, err
+	}
+	q.People = normalized
+	plan, err := indexIndividuals(ctx, q, schedules, now)
+	if err != nil {
+		return individualReport{}, err
+	}
+	if err := plan.holdFixed(ctx, q, now); err != nil {
+		return individualReport{}, err
+	}
+	if len(plan.report.Conflicts) > 0 {
+		if tool == individualCalendarTool {
+			return individualReport{}, errIndividualSelection
+		}
+		return plan.report, nil
 	}
 	table, err := solveAgenda(ctx, plan.grid, q.Gap)
 	if err != nil {

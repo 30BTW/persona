@@ -325,6 +325,12 @@
   starts for the same date. Validate the full set of chosen instants
   before writing any events and reject two choices for one date.
 
+- A handoff can state the same working hours explicitly after the
+  initial search omitted them (#45374). Validate before materializing
+  defaults and normalize only fields whose order does not matter. A
+  fixed appointment can sit off the regular search grid. Test that it
+  still constrains every alternative and cannot be moved by a priority.
+
 - The first open slot for a flexible interview can be another guest's
   only option (#45345). Keep a best plan per exact subset of guests so
   the same calculation can explain the cost of including someone else.

@@ -247,6 +247,57 @@ appointments. In the last case, `if_included` explains a feasible trade-off.
 It shows the example time, how many guests would fit and who would be
 added, moved or displaced. To change priorities, request a fresh plan.
 
+### Keep times you have already agreed to
+
+If participant 2 has already accepted 10:10, keep that start fixed and
+let Assistant find the other openings around it. This example keeps a
+20-minute appointment and leaves at least 10 minutes between meetings.
+
+```json
+{
+  "participants": [
+    {"zone": "UTC", "hours": [{"start": "09:00", "end": "12:00"}]},
+    {"zone": "UTC"},
+    {"zone": "Europe/Paris"}
+  ],
+  "from": "2028-02-28",
+  "days": 1,
+  "session_minutes": [20, 30],
+  "gap_minutes": 10,
+  "fixed_sessions": [
+    {"participant": 2, "start": "2028-02-28T10:10:00Z"}
+  ]
+}
+```
+
+Use a full timestamp with an explicit offset, to the minute. Place the
+start on an upcoming organizer date within the search range. Each guest
+can have one fixed time. The host is always participant 1. A fixed guest
+still uses the corresponding duration in `session_minutes`. The example
+above therefore requires both people to be available at 10:10 for that
+whole duration.
+
+- An agreed start can fall between grid points. Other appointments still
+  start on the grid. Each proposed session and each trade-off preserves
+  every fixed time and the minimum gap. This applies even when a different
+  guest has priority.
+- `shared_starts` counts the original grid openings for the pair.
+  `compatible_starts` counts openings left after fixing the agreed times.
+  A fixed guest has one accepted start even if it is off the grid.
+  `blocked_by_fixed_participants` lists fixed guests whose appointments
+  rule out at least one otherwise available grid time. A guest left with
+  no start because of those commitments has reason `fixed_sessions`.
+- If any agreement is impossible, `fixed_conflicts` explains the problems
+  and there are no sessions or export preview. Check dates, already-started
+  meetings, the relevant person's first unavailable minute and conflicting
+  appointments. A negative elapsed gap indicates overlap. Existing busy
+  periods still apply, including a busy period at a fixed time. Verify
+  whether that period is the meeting itself before changing the inputs.
+- Only successful plans with the same reviewed fixed sessions can be
+  exported. Adding or releasing an agreement requires a new preview.
+  Holding an otherwise unchanged meeting does not give its calendar
+  event a new identifier. A fixed session is still optional at export.
+
 ### Save a subset of the appointments
 
 Use `meetingtimes_individual_calendar` with the original rules and
@@ -270,6 +321,16 @@ labels, attendees, availability or alerts. The organizer can save a subset
 even if some guests have no appointment. Unselected trade-offs cannot be
 exported. A changed plan or expired session requires another preview.
 Exporting a file does not reserve time or contact anyone.
+
+### Reuse equivalent schedules
+
+Shared, recurring and individual calls use the same interpretation of
+omitted hours and weekdays. Describing the weekday defaults explicitly,
+reordering windows, weekdays or days off, or expressing the same busy
+interval with another UTC offset preserves a preview. An explicitly empty
+hours or weekday list remains invalid. Participant order, labels, real
+time constraints and the reviewed appointments still matter. If an older
+version's preview is rejected after upgrading, check the plan again.
 
 ## Bring busy times from a calendar
 

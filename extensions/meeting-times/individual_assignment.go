@@ -26,6 +26,7 @@ type agendaGrid struct {
 	minutes  []int
 	starts   []int
 	priority int
+	required int
 }
 
 func (g *agendaGrid) nextRow(slot, guest, gap int) int {
@@ -137,6 +138,8 @@ func (r agendaRank) better(other agendaRank) bool {
 // Compare complete assignments. Only apply the scarcity preference
 // after maximizing priority attendance and the number of guests.
 func (t *agendaTable) best(include int) (agendaRank, bool) {
+	// Every competing alternative must also retain the agreed sessions.
+	include |= t.grid.required
 	var best agendaRank
 	found := false
 	for mask := 0; mask < t.stride; mask++ {

@@ -29,6 +29,10 @@ func (r *individualReport) prepare(tool string, q individualRequest, now time.Ti
 		titles[entry.Guest] = entry.Title
 	}
 	events := make([]calendarEvent, 0, len(q.Selected))
+	// Fixing an already planned time changes the selection constraints
+	// but the same occurrence in the same schedule keeps its calendar UID.
+	eventRules := q.individualRules
+	eventRules.Fixed = nil
 	var exported []int
 	for _, meeting := range r.Sessions {
 		title, chosen := titles[meeting.Guest]
@@ -40,7 +44,7 @@ func (r *individualReport) prepare(tool string, q individualRequest, now time.Ti
 		}
 		// An event keeps its ID when the owner exports a subset or
 		// gives it a different title.
-		raw, err := json.Marshal([]any{"meeting-times-interview-v1", q.individualRules, meeting.Guest, meeting.Start, meeting.End})
+		raw, err := json.Marshal([]any{"meeting-times-interview-v1", eventRules, meeting.Guest, meeting.Start, meeting.End})
 		if err != nil {
 			return errScope
 		}
