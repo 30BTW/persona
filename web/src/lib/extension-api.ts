@@ -1,8 +1,6 @@
 // The hub's extension routes live under /api/v1/extensions/… with the keys extensions, extension and
 // extension_name (docs/extensions/extensions.md "Naming and compatibility").
 
-export const EXTENSIONS_FEATURE = "extensions";
-
 /** The routes' root under /api/v1. */
 export function extRoot(): "/extensions" {
   return "/extensions";

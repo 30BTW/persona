@@ -20,7 +20,7 @@ export interface UIPlace {
   icon?: string;
   /** The page (nav_page or plugin_page of the same extension) an overview_card opens. */
   opens?: string;
-  /** On a nav_page's entry; updated by the plugin_ui event. */
+  /** On a nav_page's entry; updated by the extension_ui event. */
   badge?: UIBadge | null;
   /** The connector whose inbox items an inbox_item draws (the items' `source`). */
   connector?: string;
@@ -117,7 +117,7 @@ export const placesOf = (list: readonly UIPlace[], placement: SlotName) => list.
 export const inboxItemPlace = (list: readonly UIPlace[], source?: string): UIPlace | undefined =>
   source ? list.find((u) => u.placement === "inbox_item" && !!u.connector && u.connector === source) : undefined;
 
-/** The plugin_ui event: a nav_page's badge changed (null clears it). */
+/** The extension_ui event: a nav_page's badge changed (null clears it). */
 export interface BadgeEvent {
   extension: string;
   id: string;
