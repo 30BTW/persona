@@ -300,3 +300,109 @@ test('B02 default hasAttachments predicate fails closed to review-on-release', a
     () => h.events.push('send'), () => h.events.push('edit'));
   assert.equal(defaultCallbacks().reviewOnRelease(), true);
 });
+
+test('P1 Conversation.ets wires live hasAttachments into both field-hold and capsule voice entry modes', async () => {
+  const conversation = read('components/Conversation');
+
+  // Extract both production call sites from Conversation.ets and execute their exact lambdas.
+  const fieldStart = conversation.indexOf('private fieldHoldCallbacks():');
+  assert.ok(fieldStart >= 0, 'fieldHoldCallbacks must exist in Conversation.ets');
+  const fieldBlock = conversation.slice(fieldStart, conversation.indexOf('\n  }', fieldStart) + 4);
+  const fieldArgsMatch = fieldBlock.match(/makeFieldHoldCallbacks\(([\s\S]*?)\n\s*\);/);
+  assert.ok(fieldArgsMatch, 'fieldHoldCallbacks must call makeFieldHoldCallbacks(...)');
+  const fieldLambdaMatch = fieldArgsMatch[1].match(/\(\):\s*boolean\s*=>\s*[^\n,]+this\.attachments[^\n,]*/);
+  assert.ok(fieldLambdaMatch, 'fieldHoldCallbacks must pass hasAttachments predicate to makeFieldHoldCallbacks');
+
+  const stripCallStart = conversation.indexOf('ConversationTalkCapsuleStrip({');
+  assert.ok(stripCallStart >= 0, 'ConversationTalkCapsuleStrip call site must exist in Conversation.ets');
+  const stripBlock = conversation.slice(stripCallStart, conversation.indexOf('})', stripCallStart) + 2);
+  const stripLambdaMatch = stripBlock.match(/hasAttachments:\s*(\(\):\s*boolean\s*=>\s*[^\n,]+)/);
+  assert.ok(stripLambdaMatch, 'ConversationTalkCapsuleStrip must bind hasAttachments predicate');
+
+  const compilePredicate = (expr) => Function('return (' + stripTypeScriptTypes(expr) + ')();');
+  const fieldHasAttachments = (ctx) => compilePredicate(fieldLambdaMatch[0]).call(ctx);
+  const stripHasAttachments = (ctx) => compilePredicate(stripLambdaMatch[1]).call(ctx);
+
+  for (const [label, state, expectedReview] of [
+    ['empty ordinary draft releases directly to send', { busy: false, queueRecoveryPending: false, attachments: [] }, false],
+    ['staged attachment forces review-on-release', { busy: false, queueRecoveryPending: false, attachments: [{ id: 'a1' }] }, true],
+    ['busy attachment preparation forces review-on-release', { busy: true, queueRecoveryPending: false, attachments: [] }, true],
+    ['pending queue recovery forces review-on-release', { busy: false, queueRecoveryPending: true, attachments: [] }, true]
+  ]) {
+    const ctx = { attachments: state };
+    const hField = harness('field');
+    const cb = hField.voice.makeFieldHoldCallbacks(
+      hField.model, () => true, () => true, () => true, yes, yes, () => ({}),
+      () => hField.events.push('send'), () => hField.events.push('edit'),
+      () => fieldHasAttachments(ctx)
+    );
+    assert.equal(cb.reviewOnRelease(), expectedReview, 'field-hold: ' + label);
+
+    const hCapsule = harness('capsule');
+    const wrapper = Object.assign(
+      new (Function(...Object.keys(hCapsule.kit), code + '\nreturn ConversationTalkCapsuleStrip;')(...Object.values(hCapsule.kit)))(),
+      {
+        coordinator: hCapsule.voice,
+        model: hCapsule.model,
+        controlsActive: true,
+        hasAttachments: () => stripHasAttachments(ctx),
+        canSendCurrent: () => true,
+        isComposerAvailable: () => true,
+        canAdmission: yes,
+        isMounted: yes,
+        onSendDraft: () => hCapsule.events.push('send'),
+        onRequestInputFocus: () => hCapsule.events.push('edit')
+      }
+    );
+    assert.equal(wrapper.build().reviewOnRelease(), expectedReview, 'capsule: ' + label);
+
+    // End-to-end hold-release check using the compiled Conversation.ets predicates for BOTH modes.
+    hField.model.hasAttachments = fieldHasAttachments(ctx);
+    await hField.begin();
+    hField.up();
+    hField.engine.result('hello');
+    hField.engine.complete();
+    assert.deepEqual(hField.events, [expectedReview ? 'edit' : 'send'], 'e2e field release: ' + label);
+
+    hCapsule.model.hasAttachments = stripHasAttachments(ctx);
+    await hCapsule.begin();
+    hCapsule.up();
+    hCapsule.engine.result('hello');
+    hCapsule.engine.complete();
+    assert.deepEqual(hCapsule.events, [expectedReview ? 'edit' : 'send'], 'e2e capsule release: ' + label);
+  }
+});
+
+for (const kind of ['field', 'capsule']) {
+  test(`P1 ${kind} latches reviewOnRelease at finger-up so false->true->false never auto-sends after showing release-to-edit`, async () => {
+    const h = harness(kind);
+    // 1. Start recording on an ordinary empty draft (hasAttachments = false).
+    h.model.hasAttachments = false;
+    await h.begin();
+
+    // 2. While held, an attachment begins preparing -> UI shows "Release to edit" at finger-up.
+    h.model.hasAttachments = true;
+    h.up();
+
+    // 3. Before transcription completes, attachment preparation fails/cancels (hasAttachments = false).
+    h.model.hasAttachments = false;
+    h.engine.result('spoken while attachment preparing');
+    h.engine.complete();
+
+    assert.equal(h.model.draft, 'spoken while attachment preparing');
+    assert.deepEqual(h.events, ['edit'], 'must stay in edit/review after finger-up saw reviewOnRelease=true');
+    assert.equal(h.timerCount(), 0);
+
+    // 4. Subsequent ordinary hold on an empty draft resets the latch cleanly and sends directly.
+    h.model.draft = '';
+    h.model.draftRevision = 'v2';
+    h.events.length = 0;
+    await h.begin();
+    h.up();
+    h.engine.result('ordinary next send');
+    h.engine.complete();
+    assert.equal(h.model.draft, 'ordinary next send');
+    assert.deepEqual(h.events, ['send'], 'latched review flag must reset cleanly after finish');
+    assert.equal(h.timerCount(), 0);
+  });
+}

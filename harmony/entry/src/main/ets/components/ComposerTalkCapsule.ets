@@ -418,6 +418,7 @@ export class ComposerFieldHoldCatcher {
   private activeRunId: number = 0;
   private heldOwner: string = '';
   private heldRevision: string = '';
+  private reviewOnReleaseLatched: boolean = false;
 
   isActive(): boolean { return this.activeRunId !== 0; }
 
@@ -437,6 +438,7 @@ export class ComposerFieldHoldCatcher {
     this.dictation = undefined;
     this.heldOwner = '';
     this.heldRevision = '';
+    this.reviewOnReleaseLatched = false;
   }
 
   private publish(cb: ComposerFieldHoldCallbacks): void {
@@ -466,6 +468,7 @@ export class ComposerFieldHoldCatcher {
 
     this.startX = x;
     this.startY = y;
+    this.reviewOnReleaseLatched = false;
     const hadDraft = this.machine.draft.length > 0 || cb.reviewOnRelease();
     const runId = this.machine.runId;
     this.activeRunId = runId;
@@ -503,11 +506,12 @@ export class ComposerFieldHoldCatcher {
       },
       completed: (text: string, reviewOnly?: boolean): void => {
         const released = this.transcribing;
+        const reviewAtRelease = this.reviewOnReleaseLatched;
         if (!settle()) return;
         if (released) {
           // Recovered speech and existing text stay editable. Only a final transcript
           // for the original empty draft is eligible for release-to-send.
-          const review = reviewOnly === true || hadDraft || cb.reviewOnRelease() || !text.trim();
+          const review = reviewOnly === true || hadDraft || reviewAtRelease || cb.reviewOnRelease() || !text.trim();
           const outcome = this.machine.releaseHold(text, Tokens.maxMessage, review);
           this.publish(cb);
           this.applyOutcome(outcome, owner, cb);
@@ -555,6 +559,7 @@ export class ComposerFieldHoldCatcher {
       this.cancel(cb);
       return;
     }
+    this.reviewOnReleaseLatched = this.reviewOnReleaseLatched || cb.reviewOnRelease();
     this.transcribing = true;
     this.publish(cb);
     this.dictation.finish();

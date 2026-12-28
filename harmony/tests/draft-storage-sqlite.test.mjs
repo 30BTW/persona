@@ -186,6 +186,105 @@ test('appendForwards and forwardedImages enforce maxPerTransfer, exact matching,
   assert.deepEqual(ok, [{ mime: 'image/png', data: img.data }]);
 });
 
+test('P2 appendForwards ignores images on deduplicated forward references cleanly and still catches real mismatches', async t => {
+  const open = localStoreDatabase(t);
+  const model = pane(await open('forward-dedup.db'), 'main');
+  const store = new ChatDraftStore(model.local);
+  const target = model.target();
+
+  const ref1 = { kind: 'forward', msg: 'm1', url: 'persona://session/d/c?at=m1' };
+  const ref2 = { kind: 'forward', msg: 'm2', url: 'persona://session/d/c?at=m2' };
+  const img1Id = randomUUID();
+  const img1Data = Buffer.from('photo-one-bytes').toString('base64');
+  const img1 = new DraftForwardImage(img1Id, 'image/png', img1Data, 'm1');
+
+  // 1. Initial forward stages ref1 + img1.
+  const first = await store.appendForwards(target, [ref1], [img1], 'rev-1', () => true);
+  assert.equal(first.revision, 'rev-1');
+
+  // 2. Re-forwarding the exact same photo-bearing message with a newly loaded UUID succeeds without throwing
+  //    chat_attachment_selection_changed, preserves original ref/image/revision, and writes no orphaned media chunks.
+  const dupImgId = randomUUID();
+  const dupImg = new DraftForwardImage(dupImgId, 'image/png', img1Data, 'm1');
+  const repeated = await store.appendForwards(target, [ref1], [dupImg], 'rev-2', () => true);
+  assert.equal(repeated.context, first.context);
+  assert.equal(repeated.revision, 'rev-1');
+  assert.equal(await model.local.get('draftmedia:' + target + ':' + dupImgId + ':0'), '', 'skipped duplicate image must not leak chunks');
+  assert.deepEqual(await store.forwardedImages(target, repeated.context, 4, () => true), [{ mime: 'image/png', data: img1Data }]);
+
+  // 3. Mixed batch containing one already-forwarded photo-bearing message + one brand-new photo-bearing message
+  //    stages the new ref & image cleanly, skips the duplicate without throwing, and leaks zero chunks for the duplicate.
+  const dupImgId2 = randomUUID();
+  const img2Id = randomUUID();
+  const img2Data = Buffer.from('photo-two-bytes').toString('base64');
+  const mixed = await store.appendForwards(
+    target,
+    [ref1, ref2],
+    [
+      new DraftForwardImage(dupImgId2, 'image/png', img1Data, 'm1'),
+      new DraftForwardImage(img2Id, 'image/jpeg', img2Data, 'm2')
+    ],
+    'rev-3',
+    () => true
+  );
+  assert.equal(mixed.revision, 'rev-3');
+  assert.deepEqual(JSON.parse(mixed.context).contexts.map(r => r.msg), ['m1', 'm2']);
+  assert.equal(await model.local.get('draftmedia:' + target + ':' + dupImgId2 + ':0'), '', 'skipped duplicate in mixed batch must not leak chunks');
+  assert.deepEqual(
+    await store.forwardedImages(target, mixed.context, 4, () => true),
+    [{ mime: 'image/png', data: img1Data }, { mime: 'image/jpeg', data: img2Data }]
+  );
+
+  // 4. Shared image ID between a skipped duplicate ref and a brand-new ref in the same batch preserves the new ref's chunks.
+  const ref3 = { kind: 'forward', msg: 'm3', url: 'persona://session/d/c?at=m3' };
+  const sharedId = randomUUID();
+  const img3Data = Buffer.from('photo-three-bytes').toString('base64');
+  const shared = await store.appendForwards(
+    target,
+    [ref1, ref3],
+    [
+      new DraftForwardImage(sharedId, 'image/png', img1Data, 'm1'),
+      new DraftForwardImage(sharedId, 'image/png', img3Data, 'm3')
+    ],
+    'rev-4',
+    () => true
+  );
+  assert.deepEqual(JSON.parse(shared.context).contexts.map(r => r.msg), ['m1', 'm2', 'm3']);
+  assert.deepEqual(
+    await store.forwardedImages(target, shared.context, 4, () => true),
+    [
+      { mime: 'image/png', data: img1Data },
+      { mime: 'image/jpeg', data: img2Data },
+      { mime: 'image/png', data: img3Data }
+    ]
+  );
+
+  // 5. Real selection-changed mismatch (unaccounted non-duplicate image, or non-forward ref with matching msg) still fails closed.
+  await assert.rejects(
+    store.appendForwards(
+      target,
+      [ref1],
+      [
+        new DraftForwardImage(randomUUID(), 'image/png', img1Data, 'm1'),
+        new DraftForwardImage(randomUUID(), 'image/png', img1Data, 'unmatched-msg')
+      ],
+      'rev-5',
+      () => true
+    ),
+    /chat_attachment_selection_changed/
+  );
+  await assert.rejects(
+    store.appendForwards(
+      target,
+      [{ kind: 'quote', msg: 'm1', url: 'persona://session/d/c?at=m1' }],
+      [new DraftForwardImage(randomUUID(), 'image/png', img1Data, 'm1')],
+      'rev-6',
+      () => true
+    ),
+    /chat_attachment_selection_changed/
+  );
+});
+
 test('P2 UUID validation rejects 36-char hyphenless hex strings across take-back and forward paths', async t => {
   const open = localStoreDatabase(t);
   const model = pane(await open('strict-uuid.db'), 'main');

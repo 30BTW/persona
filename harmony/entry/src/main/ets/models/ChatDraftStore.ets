@@ -371,26 +371,41 @@ export class ChatDraftStore {
       const values=new Map<string,string>();
       if (images.length > DraftForwardImage.maxPerTransfer) throw new Error('chat_attachment_limit_reached');
       const stagedIds = new Set<string>(savedForwardImages(result.context).map((f: Record<string,Object>) => Wire.text(f,'id')));
-      let stagedCount = 0;
+      const skippedForwardItems = new Set<string>();
+      const matchedImageIndices = new Set<number>();
+      let addedCount = 0;
       for (const original of references) {
         const item=Wire.text(original,'msg'),origin=Wire.text(original,'url');
-        if(item && refs.some((ref:Record<string,Object>)=>Wire.text(ref,'kind')==='forward' && Wire.text(ref,'msg')===item && Wire.text(ref,'url')===origin))continue;
+        if(item && refs.some((ref:Record<string,Object>)=>Wire.text(ref,'kind')==='forward' && Wire.text(ref,'msg')===item && Wire.text(ref,'url')===origin)) {
+          if (Wire.text(original, 'kind') === 'forward') skippedForwardItems.add(item);
+          continue;
+        }
         const entry=Wire.parse(JSON.stringify(original));entry['local_transfer']=revision;
         const photos:Record<string,Object>[]=[];
-        for(const accepted of images) {
+        for(let i = 0; i < images.length; i++) {
+          const accepted = images[i];
           if (!item || accepted.item !== item || Wire.text(entry, 'kind') !== 'forward') continue;
           if (!accepted.data || stagedIds.has(accepted.id)) throw new Error('chat_attachment_selection_changed');
           stagedIds.add(accepted.id);
-          stagedCount++;
+          matchedImageIndices.add(i);
           if(!UUID_PATTERN.test(accepted.id) || !['image/jpeg','image/png'].includes(accepted.mime) || accepted.data.length>4*1024*1024) throw new Error('chat_attachment_request_too_large');
           const chunks=Math.ceil(accepted.data.length/FORWARD_CHUNK);
-          for(let i=0;i<chunks;i++) values.set(imageKey(target,accepted.id,i),accepted.data.slice(i*FORWARD_CHUNK,(i+1)*FORWARD_CHUNK));
+          for(let c=0;c<chunks;c++) values.set(imageKey(target,accepted.id,c),accepted.data.slice(c*FORWARD_CHUNK,(c+1)*FORWARD_CHUNK));
           photos.push(Wire.payload(['id','mime','chunks'],[accepted.id,accepted.mime,chunks]));
         }
         if(photos.length)entry['local_images']=photos;
         refs.push(entry);
+        addedCount++;
       }
-      if (stagedCount !== images.length) throw new Error('chat_attachment_selection_changed');
+      for (let i = 0; i < images.length; i++) {
+        if (matchedImageIndices.has(i)) continue;
+        const skipped = images[i];
+        if (!skipped.item || !skippedForwardItems.has(skipped.item)) throw new Error('chat_attachment_selection_changed');
+      }
+      if (!addedCount) {
+        if (!current()) throw new Error('request_updated');
+        return result;
+      }
       result.context=JSON.stringify(Wire.payload(['contexts'],[refs]));result.revision=revision;
       values.set(key,JSON.stringify(result));
       if(!current())throw new Error('request_updated');

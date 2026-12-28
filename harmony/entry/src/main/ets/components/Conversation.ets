@@ -2698,7 +2698,8 @@ export struct Conversation {
       (): boolean => this.mounted,
       (): Object | undefined => this.getUIContext().getHostContext(),
       (): void => { void this.dock.sendDraft(); },
-      (): void => { this.dock.requestFocusSafely('chat.input', 60); }
+      (): void => { this.dock.requestFocusSafely('chat.input', 60); },
+      (): boolean => this.attachments.busy || this.attachments.queueRecoveryPending || this.attachments.attachments.length > 0
     );
   }
 
@@ -2966,6 +2967,7 @@ export struct Conversation {
                 canAdmission: (): boolean => this.admission(),
                 isMounted: (): boolean => this.mounted,
                 isComposerAvailable: (): boolean => this.composerAvailable(),
+                hasAttachments: (): boolean => this.attachments.busy || this.attachments.queueRecoveryPending || this.attachments.attachments.length > 0,
                 onSendDraft: (): void => { void this.dock.sendDraft(); },
                 onRequestInputFocus: (): void => this.dock.requestFocusSafely('chat.input', 60)
               })
