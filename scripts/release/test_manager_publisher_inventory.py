@@ -83,6 +83,55 @@ class ModuleClosureTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_publish_apply_timeout_covers_controlled_guardian_budget_and_validates_override(self):
+        receipt_apply = json.dumps({'manager_id': 'assistant', 'run_id': 'run-1',
+                                    'source': 'a' * 40, 'phase': 'confirmed'}).encode() + b'\n'
+        receipt_check = json.dumps({'manager_id': 'assistant', 'run_id': 'run-1',
+                                    'source': 'a' * 40, 'phase': 'checked'}).encode() + b'\n'
+        base_target = {'manager_id': 'assistant', 'freeze': False, 'activation_enabled': True}
+
+        # Default apply=True must exceed promote_manager_release's 840s controlled deadline + staging/check margin.
+        client = Mock()
+        client.exec_command.return_value = fake_streams(receipt_apply)
+        sftp_cm = Mock()
+        sftp_cm.__enter__ = Mock(return_value=Mock())
+        sftp_cm.__exit__ = Mock(return_value=False)
+        client.open_sftp.return_value = sftp_cm
+        cfg = {'target': base_target, 'remote_root': '/example'}
+        with patch.object(publisher, 'manager_manifest', return_value={'commit': 'a' * 40, 'files': {}}), \
+                patch.object(publisher, 'connect_publisher', return_value=(client, None)), \
+                patch.object(publisher, 'prepare_remote_staging'), \
+                patch.object(publisher, 'validate_remote_upload', return_value='/example/staged/f'), \
+                patch.object(publisher, 'collect_output', return_value=(receipt_apply.decode(), '', 0)) as collect, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            publisher.publish(cfg, Path('/example/artifacts'), 'assistant', 'run-1', apply=True)
+        exec_timeout = client.exec_command.call_args.kwargs['timeout']
+        collect_timeout = collect.call_args.args[2]
+        self.assertGreaterEqual(exec_timeout, 1200)
+        self.assertEqual(exec_timeout, collect_timeout)
+
+        # Explicit positive cfg['timeout'] is honored.
+        client_custom = Mock()
+        client_custom.exec_command.return_value = fake_streams(receipt_check)
+        cfg_custom = {'target': {'manager_id': 'assistant'}, 'remote_root': '/example', 'timeout': 1500}
+        with patch.object(publisher, 'manager_manifest', return_value={'commit': 'a' * 40, 'files': {}}), \
+                patch.object(publisher, 'connect_publisher', return_value=(client_custom, None)), \
+                patch.object(publisher, 'collect_output', return_value=(receipt_check.decode(), '', 0)) as collect, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            publisher.publish(cfg_custom, Path('/example/artifacts'), 'assistant', 'run-1', apply=False)
+        self.assertEqual(client_custom.exec_command.call_args.kwargs['timeout'], 1500)
+        self.assertEqual(collect.call_args.args[2], 1500)
+
+        # Invalid cfg['timeout'] fails closed before opening SSH.
+        for bad in (0, -5, True, False, float('inf'), float('nan'), '600'):
+            with self.subTest(timeout=bad):
+                cfg_bad = {'target': {'manager_id': 'assistant'}, 'remote_root': '/example', 'timeout': bad}
+                with patch.object(publisher, 'manager_manifest', return_value={'commit': 'a' * 40, 'files': {}}), \
+                        patch.object(publisher, 'connect_publisher') as connect:
+                    with self.assertRaisesRegex(ValueError, 'timeout'):
+                        publisher.publish(cfg_bad, Path('/example/artifacts'), 'assistant', 'run-1', apply=False)
+                    connect.assert_not_called()
+
 
 class LocalInventoryTests(unittest.TestCase):
     def setUp(self):
