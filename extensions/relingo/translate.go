@@ -20,6 +20,10 @@ import (
 const (
 	translateHost            = "api.mymemory.translated.net"
 	maxTranslatorResponseLen = 1 << 20
+	// translationBudget bounds one render's translation calls together so a
+	// multi-paragraph passage cannot exceed the hub's page timeout when the
+	// translator is slow or unreachable.
+	translationBudget = 4 * time.Second
 )
 
 type translator interface {
@@ -99,6 +103,9 @@ func (a *app) translateCached(ctx context.Context, text, target string) (string,
 	st := a.currentStore()
 	if got, ok := st.translation(key); ok {
 		return got, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	out, err := a.tr.Translate(ctx, text, target)
 	if err != nil {
