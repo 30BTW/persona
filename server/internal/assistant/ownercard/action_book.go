@@ -296,8 +296,13 @@ func (book *ActionBook) Decide(ctx context.Context, proof ReplyProof, allow bool
 			}
 			item.State = ActionDenied
 			if allow {
-				item.State = ActionGranted
-				result.ItemIDs = append(result.ItemIDs, item.ID)
+				if batch.FailedItem != "" {
+					item.State = ActionStopped
+					item.Outcome = "stopped"
+				} else {
+					item.State = ActionGranted
+					result.ItemIDs = append(result.ItemIDs, item.ID)
+				}
 			}
 			item.DecisionEvent = proof.EventID
 			item.DecidedAt = &now
@@ -596,6 +601,7 @@ func (book *ActionBook) ConsumeBuiltin(ctx context.Context, machine, session, to
 			return nil, err
 		}
 		var execution *ActionExecution
+		var blockedErr error
 		for bi := range doc.Batches {
 			batch := &doc.Batches[bi]
 			if batch.CodeScriptHash != "" || batch.MachineID != machine || batch.SessionID != session {
@@ -608,16 +614,27 @@ func (book *ActionBook) ConsumeBuiltin(ctx context.Context, machine, session, to
 					continue
 				}
 				if batch.FailedItem != "" {
-					return nil, fmt.Errorf("owner-action batch %s already stopped at %s: %s", batch.ID, batch.FailedItem, batch.Failure)
+					if blockedErr == nil {
+						blockedErr = fmt.Errorf("owner-action batch %s already stopped at %s: %s", batch.ID, batch.FailedItem, batch.Failure)
+					}
+					break
 				}
+				orderBlocked := false
 				for earlier := 0; earlier < ii; earlier++ {
 					if !BuiltinWrite(batch.Items[earlier].Tool) {
 						continue
 					}
 					state := batch.Items[earlier].State
 					if state == ActionGranted || state == ActionConsumed && batch.Items[earlier].Outcome == "running" {
-						return nil, fmt.Errorf("owner-action batch %s must execute item %d before item %d", batch.ID, earlier+1, ii+1)
+						if blockedErr == nil {
+							blockedErr = fmt.Errorf("owner-action batch %s must execute item %d before item %d", batch.ID, earlier+1, ii+1)
+						}
+						orderBlocked = true
+						break
 					}
+				}
+				if orderBlocked {
+					break
 				}
 				now := time.Now().UTC()
 				item.State = ActionConsumed
@@ -631,6 +648,9 @@ func (book *ActionBook) ConsumeBuiltin(ctx context.Context, machine, session, to
 			}
 		}
 		if execution == nil {
+			if blockedErr != nil {
+				return nil, blockedErr
+			}
 			// A built-in's ordinary direct path may not itself have a card (switch
 			// and rollback). Never let the exact call bypass a pending, denied,
 			// stopped or already consumed durable decision. A fresh batch is a new
@@ -751,6 +771,7 @@ func ownerActionBatchActive(batch ActionBatch) bool {
 // TTL: expiring one would silently undo an owner's recorded decision.
 func pruneOwnerActionDocument(doc *ActionDocument, now time.Time) {
 	kept := doc.Batches[:0]
+	keptBatches := map[string]bool{}
 	liveEvents := map[string]bool{}
 	for _, batch := range doc.Batches {
 		terminal := !ownerActionBatchActive(batch)
@@ -766,6 +787,7 @@ func pruneOwnerActionDocument(doc *ActionDocument, now time.Time) {
 		}
 		if !old {
 			kept = append(kept, batch)
+			keptBatches[batch.ID] = true
 			for _, item := range batch.Items {
 				if item.DecisionEvent != "" {
 					liveEvents[item.DecisionEvent] = true
@@ -774,8 +796,8 @@ func pruneOwnerActionDocument(doc *ActionDocument, now time.Time) {
 		}
 	}
 	doc.Batches = kept
-	for event := range doc.Decisions {
-		if !liveEvents[event] {
+	for event, decision := range doc.Decisions {
+		if !liveEvents[event] && !keptBatches[decision.BatchID] {
 			delete(doc.Decisions, event)
 		}
 	}
