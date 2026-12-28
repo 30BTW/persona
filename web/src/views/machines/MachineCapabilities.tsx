@@ -4,9 +4,9 @@
 // reaches it. A table where the page is wide enough, one card per computer where it is not (a container query, so
 // the sidebar's width counts). Launchers and tools are read lazily for the online computers, at most three at a time,
 // and kept 10 minutes (lib/machine-diagnosis.ts for the tools); the cards never wait for them.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { api, enc } from "../../lib/api";
+import { api, credentialOwner, enc, isAbort, onCredentialChange, subscribeCredentialOwner } from "../../lib/api";
 import { bytesBin } from "../../lib/machine-detail";
 import { capabilityRow, toolsText, type CapabilityRow, type ListState } from "../../lib/machine-capabilities";
 import { onToolsChange, requestTools, toolsOf } from "../../lib/machine-diagnosis";
@@ -23,41 +23,81 @@ const launchersKept = new Map<string, { at: number; value: Launcher[] | null }>(
 const launchersAsked = new Set<string>();
 const launchersQueue: string[] = [];
 const launcherListeners = new Set<() => void>();
+const activeControllers = new Set<AbortController>();
 let launchersRunning = 0;
+let cacheEpoch = 0;
+let cacheOwner = credentialOwner();
+
+function clearLauncherCache(nextOwner = credentialOwner(), notify = true) {
+  cacheEpoch += 1;
+  cacheOwner = nextOwner;
+  for (const controller of activeControllers) controller.abort();
+  activeControllers.clear();
+  launchersKept.clear();
+  launchersAsked.clear();
+  launchersQueue.length = 0;
+  launchersRunning = 0;
+  if (notify) launcherListeners.forEach((l) => l());
+}
+
+function ensureLauncherOwner() {
+  const currentOwner = credentialOwner();
+  if (cacheOwner !== currentOwner) clearLauncherCache(currentOwner, false);
+}
+
+onCredentialChange(() => {
+  clearLauncherCache(credentialOwner(), true);
+});
 
 function pumpLaunchers() {
+  ensureLauncherOwner();
+  const epoch = cacheEpoch;
+  const reqOwner = cacheOwner;
   while (launchersRunning < 3 && launchersQueue.length) {
     const mid = launchersQueue.shift()!;
+    const controller = new AbortController();
+    activeControllers.add(controller);
     launchersRunning++;
-    api<{ launchers?: Launcher[] }>(`/machines/${enc(mid)}/launchers`)
-      .then((r) => r.launchers ?? [], () => null)
-      .then((value) => {
-        launchersKept.set(mid, { at: Date.now(), value });
+    api<{ launchers?: Launcher[] }>(`/machines/${enc(mid)}/launchers`, { signal: controller.signal })
+      .then(
+        (r) => ({ ok: true as const, value: r.launchers ?? [] }),
+        (err) => ({ ok: false as const, aborted: controller.signal.aborted || isAbort(err) }),
+      )
+      .then((res) => {
+        activeControllers.delete(controller);
+        if (epoch !== cacheEpoch || credentialOwner() !== reqOwner) return;
+        launchersRunning = Math.max(0, launchersRunning - 1);
         launchersAsked.delete(mid);
-        launchersRunning--;
+        if (!res.ok && res.aborted) {
+          pumpLaunchers();
+          return;
+        }
+        launchersKept.set(mid, { at: Date.now(), value: res.ok ? res.value : null });
         launcherListeners.forEach((l) => l());
         pumpLaunchers();
       });
   }
 }
 
-function launchersOf(mid: string): Launcher[] | null | undefined {
+function readLaunchers(mid: string): Launcher[] | null | undefined {
+  ensureLauncherOwner();
+  return launchersKept.get(mid)?.value;
+}
+
+function requestLaunchers(mid: string) {
+  ensureLauncherOwner();
   const kept = launchersKept.get(mid);
-  if (kept && Date.now() - kept.at < LAUNCHERS_TTL_MS) return kept.value;
+  if (kept && Date.now() - kept.at < LAUNCHERS_TTL_MS) return;
   if (!launchersAsked.has(mid)) {
     launchersAsked.add(mid);
     launchersQueue.push(mid);
     queueMicrotask(pumpLaunchers);
   }
-  return kept?.value;
 }
 
 /** For tests: forget every computer's launchers. */
 export function resetCapabilityCache() {
-  launchersKept.clear();
-  launchersAsked.clear();
-  launchersQueue.length = 0;
-  launchersRunning = 0;
+  clearLauncherCache(credentialOwner(), false);
 }
 
 function useCacheTick(): number {
@@ -83,14 +123,20 @@ export function MachineCapabilities({ machines, metrics, launcherIssues, onAlert
   launcherIssues: (mid: string) => number;
   onAlert: (mid: string, kind: AlertKind) => void;
 }) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const tick = useCacheTick();
   useEffect(() => {
-    for (const m of machines) if (m.online) requestTools(m.id);
-  }, [machines]);
+    for (const m of machines) {
+      if (m.online) {
+        requestTools(m.id);
+        requestLaunchers(m.id);
+      }
+    }
+  }, [machines, owner]);
   const rows = useMemo(
-    () => machines.map((m) => capabilityRow({ machine: m, machines, metrics: metrics?.find((x) => x.machine_id === m.id), launcherIssues: launcherIssues(m.id), launchers: m.online ? launchersOf(m.id) : undefined, tools: m.online ? toolsOf(m.id) : undefined })),
+    () => machines.map((m) => capabilityRow({ machine: m, machines, metrics: metrics?.find((x) => x.machine_id === m.id), launcherIssues: launcherIssues(m.id), launchers: m.online ? readLaunchers(m.id) : undefined, tools: m.online ? toolsOf(m.id) : undefined })),
     // tick: a computer's launchers or tools came in
-    [machines, metrics, launcherIssues, tick],
+    [machines, metrics, launcherIssues, tick, owner],
   );
   const heads = [t("machines-capabilities.col_computer"), t("machines-capabilities.col_system"), t("machines-capabilities.col_resources"), t("machines-capabilities.col_engines"), t("machines-capabilities.col_runtimes"), t("machines-capabilities.col_tools"), t("machines-capabilities.col_reach")];
   return (
