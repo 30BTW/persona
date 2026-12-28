@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -307,19 +308,19 @@ func (e *edgeMemo) read(f *os.File, size int64) {
 		found := false
 		withLineAt(f, refs.text.at, refs.text.size, func(line []byte) { found = e.lastText(line) })
 		if !found { // its text was thinking, or only botmux's sentinel: the words before it
-			eachLineBack(f, lo, refs.text.at, usageMaxLine, func(line []byte) bool { return !e.lastText(line) })
+			eachLineBack(f, lo, refs.text.at, usageledger.MaxLine, func(line []byte) bool { return !e.lastText(line) })
 		}
 	}
 	if refs.exchange.size > 0 {
 		found := false
 		withLineAt(f, refs.exchange.at, refs.exchange.size, func(line []byte) { found = e.exchangeTime(line) })
 		if !found { // a nested message's mark: the exchange before it
-			eachLineBack(f, lo, refs.exchange.at, usageMaxLine, func(line []byte) bool { return !e.exchangeTime(line) })
+			eachLineBack(f, lo, refs.exchange.at, usageledger.MaxLine, func(line []byte) bool { return !e.exchangeTime(line) })
 		}
 	}
 	if refs.reply {
 		var gotTokens, gotModel bool
-		eachLineBack(f, lo, hi, usageMaxLine, func(line []byte) bool {
+		eachLineBack(f, lo, hi, usageledger.MaxLine, func(line []byte) bool {
 			var row edgeRow
 			if lineKind(line) != 'a' || json.Unmarshal(line, &row) != nil || row.Type != "assistant" || row.Message == nil {
 				return true

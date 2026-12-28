@@ -4,6 +4,6 @@
 #   subpackage_aliases: type/var/const aliases targeting a package under internal/node;
 #   test_assigned_vars: package-level variables that only test files assign.
 # Lower a number when the glue is removed; do not raise it.
-forwarders 1809
-subpackage_aliases 520
-test_assigned_vars 286
+forwarders 1789
+subpackage_aliases 513
+test_assigned_vars 285

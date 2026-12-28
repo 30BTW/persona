@@ -1,10 +1,12 @@
 package node
 
 import (
-	"os"
 	"path/filepath"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -20,53 +22,51 @@ func runtimeQuotaScope(runtime, launcher string) string {
 	return proto.RuntimeQuotaScope(runtime, launcher)
 }
 
-// runtimeQuotaScope returns the node's quota scope for a runtime-backed launcher. For the built-in
-// Antigravity launcher without an explicit API key override, it folds the active OAuth account stamp
-// so switching accounts invalidates stale usage-limit health records on the hub.
+func agySignInStamp(tokenPath string) string { return agy.EffectiveSignInStamp(tokenPath, nil) }
+
+// The agy source owns the built-in Antigravity account stamp; the node supplies its GOOS/keychain
+// composition seam. Every other runtime keeps the generic scope.
 func (n *Node) runtimeQuotaScope(runtime, launcher string) string {
-	if runtime == agyRuntimeID && launcher == agyAgent && n != nil && n.home != "" &&
-		os.Getenv("GEMINI_API_KEY") == "" && os.Getenv("GOOGLE_API_KEY") == "" {
-		if stamp := agy.EffectiveSignInStamp(filepath.Join(n.agyDataRoot(), "antigravity-oauth-token"), nil); stamp != "" && stamp != "none" {
-			return proto.RuntimeAccountQuotaScope(runtime, launcher, stamp)
-		}
+	if n == nil || n.home == "" {
+		return runtimeQuotaScope(runtime, launcher)
 	}
-	return runtimeQuotaScope(runtime, launcher)
+	return agy.RuntimeQuotaScope(runtime, launcher, n.agyDataRoot(), agySignInStamp)
 }
 
 func (n *Node) withRuntimeQuotaScopes(list []proto.Launcher) []proto.Launcher {
-	for i := range list {
-		if list[i].Source == agyRuntimeID && list[i].Name == agyAgent {
-			list[i].QuotaScope = n.runtimeQuotaScope(list[i].Source, list[i].Name)
-		}
+	dataRoot := ""
+	if n.home != "" {
+		dataRoot = n.agyDataRoot()
 	}
+	agy.StampRuntimeLauncherScopes(list, dataRoot, agySignInStamp)
 	return list
 }
 
-// Fill only configuration known to select a profile. A dynamic shell wrapper
-// stays on the older launcher-scoped path until it can identify its profile.
-func launcherQuotaScopes(list []proto.Launcher) []proto.Launcher {
-	return usagequota.LauncherQuotaScopes(list, realPath)
-}
-
+// setTerminalQuotaScope fills only a profile directory a source knows. A dynamic shell wrapper keeps
+// the launcher-scoped path until it identifies its profile. Sources are the family owners, in the old
+// switch precedence; each accepts its own agents.
 func (n *Node) setTerminalQuotaScope(s *proto.Session) {
 	if s.TurnErrorKind != proto.TurnErrorUsageLimit {
 		return
 	}
-	var scope string
-	switch s.Agent {
-	case "", "claude":
-		if path := n.claudeTranscript(s.SessionID, false); path != "" {
-			projects := filepath.Dir(filepath.Dir(path))
-			if filepath.Base(projects) == "projects" {
-				scope = quotaProfileScope("claude", filepath.Dir(projects))
+	sources := []agentexec.ProfileDirSource{
+		claude.NewProfileDirSource(func(id string) string { return n.claudeTranscript(id, false) }),
+		codex.NewProfileDirSource(func(id string) string {
+			source, ok := n.codexSource(id)
+			if !ok {
+				return ""
 			}
-		}
-	case "codex":
-		if src, ok := n.codexSource(s.SessionID); ok {
-			scope = quotaProfileScope("codex", src.home)
-		}
+			return source.home
+		}),
 	}
-	if scope != "" {
-		s.SetQuotaScope(scope)
+	for _, source := range sources {
+		agent, dir, known := source.ProfileDir(s.SessionID, s.Agent)
+		if !known {
+			continue
+		}
+		if scope := quotaProfileScope(agent, dir); scope != "" {
+			s.SetQuotaScope(scope)
+		}
+		return
 	}
 }

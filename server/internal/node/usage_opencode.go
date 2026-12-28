@@ -12,8 +12,6 @@ import (
 
 type opencodeNodeEnv struct{ n *Node }
 
-func (e opencodeNodeEnv) DBPath() string { return e.n.opencodeDB() }
-
 func (e opencodeNodeEnv) SQL(ctx context.Context, query string, into any) error {
 	return querySQLite(ctx, e.n.opencodeDB(), query, into)
 }
@@ -27,7 +25,7 @@ func (e opencodeNodeEnv) Loggerf(format string, args ...any) {
 }
 
 func (n *Node) usageQueries() []usageledger.Query {
-	return []usageledger.Query{usageledger.NewOpencodeQuery()}
+	return []usageledger.Query{usageledger.NewOpencodeQuery(n.opencodeDB())}
 }
 
 // opencodeDB is opencode's database path; "" for a session-scoped node.

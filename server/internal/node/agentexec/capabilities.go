@@ -86,6 +86,14 @@ type UsageReader interface {
 	ReadUsage(context.Context, proto.Launcher) ([]proto.UsageNodeAccount, error)
 }
 
+// ProfileDirSource answers the profile directory that owns a local terminal session's usage-limit
+// quota. The source itself decides which reported agent names it accepts; the common quota flow
+// only iterates sources and never branches on an agent name. known is false for agents and
+// sessions the source does not own. The returned agent key and directory feed the opaque scope key.
+type ProfileDirSource interface {
+	ProfileDir(sessionID, agent string) (agentKey, dir string, known bool)
+}
+
 type HookInstaller interface {
 	InstallHooks(context.Context, proto.Launcher) error
 }

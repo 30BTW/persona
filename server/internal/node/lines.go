@@ -22,7 +22,7 @@ func eachLine(r io.Reader, fn func([]byte)) int64 {
 }
 
 // eachLineAt is eachLine telling fn where in r each line starts and how long it is (with its newline), and stopping
-// after the line fn returns false for (the bytes returned include that line). Lines longer than usageMaxLine are
+// after the line fn returns false for (the bytes returned include that line). Lines longer than MaxLine are
 // skipped, but counted.
 func eachLineAt(r io.Reader, fn func(line []byte, at, size int64) bool) int64 {
 	return codexlivetools.ScanLines(r, fn)

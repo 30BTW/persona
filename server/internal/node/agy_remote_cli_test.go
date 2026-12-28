@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
 )
@@ -122,7 +123,7 @@ func TestAgyRemoteCLIListedBesideAgy(t *testing.T) {
 		t.Fatalf("local pane line changed: %q", got)
 	}
 	// The usage poller never asks the remote row through `acp`.
-	if isAgyWrapperLauncher(remote) {
+	if usagequota.IsAgyWrapperLauncher(remote) {
 		t.Fatal("the remote row is no usage wrapper")
 	}
 	if n.agyUsageLaunchers(t.Context()) != nil {
@@ -300,7 +301,7 @@ exec agy --remote-agent "$@"
 		t.Fatalf("PATH launchers = %v", got)
 	}
 	for _, l := range scan.list {
-		if l.Agent != agyAgent || l.RuntimeFallback || !l.RemoteAgent || isAgyRemoteCLIRow(l) || isAgyWrapperLauncher(l) {
+		if l.Agent != agyAgent || l.RuntimeFallback || !l.RemoteAgent || isAgyRemoteCLIRow(l) || usagequota.IsAgyWrapperLauncher(l) {
 			t.Fatalf("remote wrapper = %+v", l)
 		}
 	}

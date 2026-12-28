@@ -22,8 +22,6 @@ type ledgerOpencodeEnv struct {
 	db     string
 }
 
-func (e ledgerOpencodeEnv) DBPath() string { return e.db }
-
 func (e ledgerOpencodeEnv) SQL(ctx context.Context, query string, into any) error {
 	return sqlitecli.ReadJSON(ctx, e.sqlite, e.db, nil, into, query)
 }
@@ -72,7 +70,7 @@ func TestUsageOpencode(t *testing.T) {
 		step("msg_2", now, false, 7, 0, 0), // under way
 		`INSERT INTO session_message VALUES ('msg_u', 'ses_1', 'user', 1, `+fmt.Sprint(ms(now))+`, 0, '{}')`)
 	ctx, cutoff := context.Background(), now.Add(-Window)
-	q := NewOpencodeQuery()
+	q := NewOpencodeQuery(db)
 	recs := q.Poll(ctx, env, cutoff)
 	if len(recs) != 1 || recs[0].Key != "opencode:msg_1" || recs[0].Output != 25 || recs[0].CacheRead != 100 || recs[0].Session != "ses_1" {
 		t.Fatalf("first poll = %+v", recs)
@@ -93,7 +91,7 @@ func TestUsageOpencode(t *testing.T) {
 	// Through the meter: the session's launcher, the agent.
 	m := NewLiveMeter()
 	m.LauncherOf = func(s string) string { return "launcher-of-" + s }
-	for _, r := range NewOpencodeQuery().Poll(ctx, env, cutoff) {
+	for _, r := range NewOpencodeQuery(db).Poll(ctx, env, cutoff) {
 		m.Add(&File{}, r, cutoff)
 	}
 	var total int64
@@ -112,7 +110,7 @@ func TestUsageOpencode(t *testing.T) {
 		t.Fatalf("dir without a session table = %q", q.Dir("ses_1"))
 	}
 	sql(`CREATE TABLE session (id text PRIMARY KEY, directory text NOT NULL)`, `INSERT INTO session VALUES ('ses_1', '/work/shop')`)
-	withDirs := NewOpencodeQuery()
+	withDirs := NewOpencodeQuery(db)
 	if recs := withDirs.Poll(ctx, env, cutoff); len(recs) != 3 || withDirs.Dir("ses_1") != "/work/shop" {
 		t.Fatalf("poll = %d records, dir %q", len(recs), withDirs.Dir("ses_1"))
 	}
@@ -126,7 +124,7 @@ func TestUsageOpencode(t *testing.T) {
 	}
 	// No database: nothing, quietly.
 	missing := ledgerOpencodeEnv{sqlite: sqlite, db: filepath.Join(t.TempDir(), "none.db")}
-	if recs := NewOpencodeQuery().Poll(ctx, missing, cutoff); recs != nil || !NewOpencodeQuery().First(ctx, missing).IsZero() {
+	if recs := NewOpencodeQuery(missing.db).Poll(ctx, missing, cutoff); recs != nil || !NewOpencodeQuery(missing.db).First(ctx, missing).IsZero() {
 		t.Fatalf("without a database = %+v", recs)
 	}
 }
@@ -137,7 +135,6 @@ type fakeOpencodeEnv struct {
 	sqlFn func(ctx context.Context, query string, into any) error
 }
 
-func (e *fakeOpencodeEnv) DBPath() string { return e.db }
 func (e *fakeOpencodeEnv) SQL(ctx context.Context, query string, into any) error {
 	return e.sqlFn(ctx, query, into)
 }
@@ -235,7 +232,7 @@ func TestUsageOpencodeStateMachine(t *testing.T) {
 	}
 
 	ctx, cutoff := context.Background(), now.Add(-Window)
-	q := NewOpencodeQuery()
+	q := NewOpencodeQuery(db)
 	recs := q.Poll(ctx, env, cutoff)
 	if len(recs) != 1 || recs[0].Key != "opencode:msg_1" || recs[0].Output != 25 || recs[0].CacheRead != 100 || q.Dir("ses_1") != "/work/shop" {
 		t.Fatalf("first poll = %+v dir=%q", recs, q.Dir("ses_1"))
@@ -287,7 +284,7 @@ func TestUsageOpencodeReadDirsRetriesAfterTransientSQLErrorAndNilGuards(t *testi
 	if !nilQ.First(context.Background(), nil).IsZero() {
 		t.Fatal("nil First must return zero time")
 	}
-	qNilEnv := NewOpencodeQuery()
+	qNilEnv := NewOpencodeQuery("")
 	if qNilEnv.Poll(context.Background(), nil, time.Now()) != nil {
 		t.Fatal("Poll(nil env) must return nil")
 	}
@@ -341,7 +338,7 @@ func TestUsageOpencodeReadDirsRetriesAfterTransientSQLErrorAndNilGuards(t *testi
 		},
 	}
 
-	q := &opencodeQuery{}
+	q := &opencodeQuery{dbPath: db}
 	recs := q.Poll(context.Background(), env, now.Add(-Window))
 	if len(recs) != 1 {
 		t.Fatalf("first poll recs = %+v, want 1", recs)

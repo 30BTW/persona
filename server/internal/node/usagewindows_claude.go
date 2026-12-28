@@ -128,7 +128,16 @@ func (n *Node) collectClaudeCLIUsage(ctx context.Context, dirs []string, prevPro
 			// The directory's own settings, not the env's: a default ~/.claude probed with CLAUDE_CONFIG_DIR unset is
 			// still read from its own settings.json.
 			settings := claudeUsageSettings(t.dir, n.home)
-			acct, ok, modelTurn := orchestrator.ReadClaudeCLIUsage(n.claudeUsageDeps(), ctx, configDir, env, settings, !t.noPrintFallback)
+			acct, ok, modelTurn := orchestrator.ReadClaudeCLIUsage(
+				orchestrator.NewClaudeUsageDeps(
+					n.usageNow,
+					func(ctx context.Context, configDir string, env []string, args []string, withEndMarker bool) (*exec.Cmd, error) {
+						return claudeUsageCommand(ctx, configDir, env, args, withEndMarker)
+					},
+					writeTempFile,
+					killGroupOnCancel,
+					msysCmdLine,
+				), ctx, configDir, env, settings, !t.noPrintFallback)
 			if ctx.Err() != nil {
 				return nil // canceled by disable/shutdown; do not record a probe timestamp
 			}
@@ -252,20 +261,6 @@ func defaultClaudeUsageCommand(ctx context.Context, configDir string, env []stri
 	}
 	cmd.Env = env
 	return cmd, nil
-}
-
-// claudeUsageDeps binds the orchestrator driver's narrow host ports to the node
-// clock and process seams.
-func (n *Node) claudeUsageDeps() orchestrator.ClaudeUsageDeps {
-	return orchestrator.NewClaudeUsageDeps(
-		n.usageNow,
-		func(ctx context.Context, configDir string, env []string, args []string, withEndMarker bool) (*exec.Cmd, error) {
-			return claudeUsageCommand(ctx, configDir, env, args, withEndMarker)
-		},
-		writeTempFile,
-		killGroupOnCancel,
-		msysCmdLine,
-	)
 }
 
 // claudeConfigPathForDir resolves the .claude.json path for a discovered Claude config directory dir when enriching

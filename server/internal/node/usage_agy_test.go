@@ -2,6 +2,7 @@ package node
 
 import (
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/usagezst"
 	"os"
 	"path/filepath"
 	"slices"
@@ -92,7 +93,9 @@ func TestUsageMeterAgyEndToEnd(t *testing.T) {
 	if len(listed) != 4 {
 		t.Fatalf("listed %d agy files, want 4 (skipping duplicate full transcript and .hidden)", len(listed))
 	}
-	if got := (usagemeterlocal.Agy{}).StartDir(p1, headCwd); got != "/work/app" {
+	if got := (usagemeterlocal.Agy{}).StartDir(p1, func(path string) string {
+		return usagezst.HeadCwd(path, usageledger.Host.Open, usageledger.DirHeadMost)
+	}); got != "/work/app" {
 		t.Fatalf("startDir(p1) = %q, want /work/app", got)
 	}
 	for _, id := range []string{conv1, conv2, convFork, convParallel} {
@@ -331,7 +334,7 @@ func TestUsageMeterAgySubagentAndSwarmInheritance(t *testing.T) {
 		}
 	}
 
-	wantDir := n.usageDirKey(projectDir, true)
+	wantDir := usageledger.DirKey(projectDir, n.home, true)
 	minute := now.Unix() / 60 * 60
 	wantKey := usageledger.Key{Minute: minute, Model: "gemini-4-neon-high", Launcher: "custom-agy", Agent: agyAgent, Dir: wantDir}
 	if len(m.Buckets) != 1 {
@@ -403,7 +406,7 @@ func TestUsageMeterAgyZeroByteInitialScanDefersAttribution(t *testing.T) {
 		}
 	}
 
-	wantKey := usageledger.Key{Minute: now.Unix() / 60 * 60, Model: "gemini-4-neon-high", Launcher: "custom-agy", Agent: agyAgent, Dir: n.usageDirKey(projectDir, true)}
+	wantKey := usageledger.Key{Minute: now.Unix() / 60 * 60, Model: "gemini-4-neon-high", Launcher: "custom-agy", Agent: agyAgent, Dir: usageledger.DirKey(projectDir, n.home, true)}
 	b := m.Buckets[wantKey]
 	if b == nil || b.Requests != 1 || b.Input != 700 || b.CacheRead != 1300 || b.Output != 70 {
 		t.Fatalf("bucket = %+v, want %+v with req=1 in=700 cr=1300 out=70; all=%+v", b, wantKey, m.Buckets)

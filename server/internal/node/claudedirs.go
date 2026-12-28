@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -307,8 +308,8 @@ func (n *Node) claudeDirExplicit(dir, real string, explicit []string) bool {
 }
 
 func (n *Node) claudeDirTemporary(dir, real string) bool {
-	return usageTempDir(filepath.Clean(n.expandClaudeDir(dir))) ||
-		(real != "" && usageTempDir(filepath.Clean(real)))
+	return usageledger.TempDir(filepath.Clean(n.expandClaudeDir(dir))) ||
+		(real != "" && usageledger.TempDir(filepath.Clean(real)))
 }
 
 // projectDirs: the projects directory of each config directory. Two config directories may share one through a

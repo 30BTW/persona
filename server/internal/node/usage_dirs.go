@@ -8,26 +8,9 @@ import (
 	"github.com/nwverse/persona/server/internal/node/usagezst"
 )
 
-// Project-directory resolution lives in node/agentexec/usageledger. The root
-// keeps the *Node key/session wrappers and the connection-scoped handle.
-
-func usageTempDir(path string) bool { return usageledger.TempDir(path) }
-
-// headCwd reads the first cwd of a transcript head through usagezst.
-func headCwd(path string) string {
-	return usagezst.HeadCwd(path, usageledger.Host.Open, usageledger.DirHeadMost)
-}
-
-// usageDirsOn is the connection's resolver while its manager keeps directories.
+// usageDirsOn holds the directory book while this connection's manager keeps it.
 type usageDirsOn struct {
 	p atomic.Pointer[usageledger.DirBook]
-}
-
-func (o *usageDirsOn) get() *usageledger.DirBook { return o.p.Load() }
-
-// usageDirKey names a bucket directory from the node home.
-func (n *Node) usageDirKey(cwd string, temps bool) string {
-	return usageledger.DirKey(cwd, n.home, temps)
 }
 
 // usageKeepsDirs asks the manager for directory attribution features.
@@ -73,7 +56,9 @@ func (n *Node) usageFileDirs(temps bool) func(usageledger.Path) string {
 		if dir, ok := sessions[key]; ok && session != "" {
 			return dir
 		}
-		dir := n.usageSessionDir(session, f.Source.StartDir(f.Path, headCwd), temps)
+		dir := n.usageSessionDir(session, f.Source.StartDir(f.Path, func(path string) string {
+			return usagezst.HeadCwd(path, usageledger.Host.Open, usageledger.DirHeadMost)
+		}), temps)
 		sessions[key] = dir
 		return dir
 	}
@@ -83,8 +68,8 @@ func (n *Node) usageFileDirs(temps bool) func(usageledger.Path) string {
 func (n *Node) usageSessionDir(session, recorded string, temps bool) string {
 	if session != "" {
 		if st, ok := n.state.get(session); ok && st.Cwd != "" {
-			return n.usageDirKey(st.Cwd, temps)
+			return usageledger.DirKey(st.Cwd, n.home, temps)
 		}
 	}
-	return n.usageDirKey(recorded, temps)
+	return usageledger.DirKey(recorded, n.home, temps)
 }

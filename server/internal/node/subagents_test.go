@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -381,7 +382,7 @@ func TestSubagentEdgesAppendedRepliesKeepUsage(t *testing.T) {
 
 func TestSubagentEdgesSkipOversizedLine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent-test.jsonl")
-	body := `{"type":"user","timestamp":"2026-01-01T00:00:00Z"}` + "\n" + strings.Repeat("x", usageMaxLine+1) + "\n" +
+	body := `{"type":"user","timestamp":"2026-01-01T00:00:00Z"}` + "\n" + strings.Repeat("x", usageledger.MaxLine+1) + "\n" +
 		edgeReply("after", "2026-01-01T00:01:00Z", "model-a", `[{"type":"tool_use","id":"a","name":"Read","input":{}}]`, `{"input_tokens":10}`)
 	st := writeBody(t, path, body)
 	if got := subagentEdgesCached(path, st, true); got.calls != 1 || got.tokens != 10 || got.model != "model-a" {
@@ -585,7 +586,7 @@ func TestSubagentEdgesLastWordsBeforeOversizedLine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent-test.jsonl")
 	body := `{"type":"user","timestamp":"2026-01-01T00:00:00Z"}` + "\n" +
 		edgeReply("a", "2026-01-01T00:00:01Z", "model-a", `[{"type":"text","text":"Before the picture"}]`, "") +
-		strings.Repeat("x", usageMaxLine+1) + "\n" + `{"type":"system","timestamp":"2026-01-01T00:00:02Z"}` + "\n"
+		strings.Repeat("x", usageledger.MaxLine+1) + "\n" + `{"type":"system","timestamp":"2026-01-01T00:00:02Z"}` + "\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

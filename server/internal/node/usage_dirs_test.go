@@ -73,12 +73,12 @@ func TestUsageMeterAsksTheManager(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatalf("keeps=%v: no report", keeps)
 		}
-		if keeps != (n.usageDirs.get() != nil) {
-			t.Errorf("keeps=%v: resolver %v", keeps, n.usageDirs.get())
+		if keeps != (n.usageDirs.p.Load() != nil) {
+			t.Errorf("keeps=%v: resolver %v", keeps, n.usageDirs.p.Load())
 		}
 		cancel()
 		<-done
-		if n.usageDirs.get() != nil {
+		if n.usageDirs.p.Load() != nil {
 			t.Error("the resolver outlived its connection")
 		}
 	}
@@ -122,7 +122,7 @@ func TestUsageMeterTempDirs(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatalf("temps=%v: no report", temps)
 		}
-		dirs := n.usageDirs.get()
+		dirs := n.usageDirs.p.Load()
 		dirs.Mu.Lock()
 		asked := dirs.Asked[want]
 		dirs.Mu.Unlock()

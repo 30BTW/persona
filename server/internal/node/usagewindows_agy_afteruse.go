@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/usagedir"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -162,7 +163,7 @@ func (n *Node) readAgyProfileAfterUse(ctx context.Context, launcher string) {
 		source := target.sourceKey()
 		account.SourceKey, account.Launchers = source, []string{launcher}
 		now := time.Now()
-		st.setAccounts(mergeUsage(st.accounts, map[string]proto.UsageNodeAccount{source: account}, now), now)
+		st.setAccounts(usagequota.MergeUsage(st.accounts, map[string]proto.UsageNodeAccount{source: account}, now), now)
 	} else {
 		st.agyProbes[launcher] = agyUsageProbe{next: started.Add(orchestrator.AgyErrorBackoff), failed: true}
 	}
