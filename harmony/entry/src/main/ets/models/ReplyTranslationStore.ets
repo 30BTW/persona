@@ -258,6 +258,8 @@ export class ReplyTranslationStore {
   private readonly ownersByKey: Map<string, ReplyTranslationOwner> = new Map<string, ReplyTranslationOwner>();
   private prefsSaveSeq: number = 0;
   private prefsEpoch: number = 0;
+  private fetchEpoch: number = 0;
+  private replyModeEpoch: number = 0;
   private resetEpoch: number = 0;
   private confirmedPrefs: TranslationPrefsData = { enabled: false, target: DEFAULT_TRANSLATION_TARGET, mail: true };
   private confirmedSaveSeq: number = 0;
@@ -304,6 +306,7 @@ export class ReplyTranslationStore {
 
   private createTransport(cacheKey: string, owner: ReplyTranslationOwner): ReplyTranslationTransport {
     const getOwner = (): ReplyTranslationOwner => this.ownersByKey.get(cacheKey) || owner;
+    const resetEpoch = this.resetEpoch;
     const transport: ReplyTranslationTransport = {
       start: async (text: string, target: string): Promise<ReplyTranslationAnswer> => {
         const body = Wire.payload(['text', 'target', 'stream'], [text, target, true]);
@@ -313,7 +316,9 @@ export class ReplyTranslationStore {
           );
           return this.decodeWireAnswer(raw);
         } catch (error) {
-          if (error instanceof HttpFailure && error.code === TRANSLATION_SWITCHED_OFF) this.noteSwitch(getOwner().scopeKey, true);
+          if (resetEpoch === this.resetEpoch && error instanceof HttpFailure && error.code === TRANSLATION_SWITCHED_OFF) {
+            this.noteSwitch(getOwner().scopeKey, true);
+          }
           throw error as Error;
         }
       },
@@ -323,7 +328,8 @@ export class ReplyTranslationStore {
           await getOwner().callDirect(TRANSLATE_MESSAGE_PATH, 'POST', body, TRANSLATE_POLL_TIMEOUT_MS)
         );
         const answer = this.decodeWireAnswer(raw);
-        if (answer.events?.some((event: ReplyTranslationEvent): boolean => event.code === TRANSLATION_SWITCHED_OFF)) {
+        if (resetEpoch === this.resetEpoch &&
+          answer.events?.some((event: ReplyTranslationEvent): boolean => event.code === TRANSLATION_SWITCHED_OFF)) {
           this.noteSwitch(getOwner().scopeKey, true);
         }
         return answer;
@@ -525,6 +531,8 @@ export class ReplyTranslationStore {
     this.switchReadAt.clear();
     this.resetEpoch++;
     this.prefsEpoch++;
+    this.fetchEpoch++;
+    this.replyModeEpoch++;
     this.prefsSaveSeq++;
     this.confirmedSaveSeq = this.prefsSaveSeq;
     this.savingPrefs = false;
@@ -535,13 +543,17 @@ export class ReplyTranslationStore {
 
   async loadLocalPrefs(local: LocalStore): Promise<void> {
     const epoch = this.prefsEpoch;
+    const modeEpoch = this.replyModeEpoch;
+    const resetEpoch = this.resetEpoch;
     try {
       const savedMode = await local.get(DEVICE_REPLY_MODE_KEY);
-      if (savedMode) this.replyMode = normalizeReplyTranslationMode(savedMode);
+      if (savedMode && modeEpoch === this.replyModeEpoch && resetEpoch === this.resetEpoch) {
+        this.replyMode = normalizeReplyTranslationMode(savedMode);
+      }
     } catch (_) {}
     try {
       const savedPrefs = await local.get(DEVICE_PREFS_KEY);
-      if (savedPrefs && epoch === this.prefsEpoch) {
+      if (savedPrefs && epoch === this.prefsEpoch && resetEpoch === this.resetEpoch) {
         const parsed = Wire.parse(savedPrefs);
         const maybe = parseDeviceTranslatePrefs(Wire.payload(['translate'], [parsed]));
         if (maybe) {
@@ -555,6 +567,7 @@ export class ReplyTranslationStore {
 
   async setDefaultReplyMode(local: LocalStore, next: ReplyTranslationMode): Promise<void> {
     const normalized = normalizeReplyTranslationMode(next);
+    this.replyModeEpoch++;
     if (this.replyMode === normalized) return;
     this.replyMode = normalized;
     try {
@@ -563,15 +576,19 @@ export class ReplyTranslationStore {
   }
 
   async fetchRemotePrefs(owner: ReplyTranslationOwner): Promise<TranslationPrefsData> {
+    const resetEpoch = this.resetEpoch;
     const epoch = ++this.prefsEpoch;
+    this.fetchEpoch++;
+    this.savingPrefs = false;
     const deviceId = await owner.deviceId();
-    if (!deviceId || epoch !== this.prefsEpoch) return this.prefs;
+    if (!deviceId || epoch !== this.prefsEpoch || resetEpoch !== this.resetEpoch) return this.prefs;
     const raw = await owner.callDirect('/api/v1/devices/' + encodeURIComponent(deviceId) + '/prefs', 'GET', {}, 15000);
-    if (epoch !== this.prefsEpoch) return this.prefs;
+    if (epoch !== this.prefsEpoch || resetEpoch !== this.resetEpoch) return this.prefs;
     const parsed = parseDeviceTranslatePrefs(raw);
     if (parsed) {
       this.prefs = parsed;
       this.confirmedPrefs = parsed;
+      this.confirmedSaveSeq = this.prefsSaveSeq;
     }
     this.prefsLoaded = true;
     this.prefsError = '';
@@ -592,15 +609,17 @@ export class ReplyTranslationStore {
     this.prefsError = '';
     const seq = ++this.prefsSaveSeq;
     const resetEpoch = this.resetEpoch;
+    const fetchEpoch = this.fetchEpoch;
     this.prefsEpoch++;
     this.savingPrefs = true;
+    const stillCurrent = (): boolean => resetEpoch === this.resetEpoch && fetchEpoch === this.fetchEpoch;
     try {
       const deviceId = await owner.deviceId();
-      if (resetEpoch !== this.resetEpoch) return false;
+      if (!stillCurrent()) return false;
       if (!deviceId) throw new Error('device_unavailable');
       const payload = buildTranslatePrefsPayload(normalized);
       const raw = await owner.callDirect('/api/v1/devices/' + encodeURIComponent(deviceId) + '/prefs', 'PUT', payload, 15000);
-      if (resetEpoch !== this.resetEpoch) return false;
+      if (!stillCurrent()) return false;
       const serverPrefs = parseDeviceTranslatePrefs(raw);
       const confirmed = serverPrefs || normalized;
       if (seq > this.confirmedSaveSeq) {
@@ -613,7 +632,7 @@ export class ReplyTranslationStore {
       await local.put(DEVICE_PREFS_KEY, JSON.stringify(confirmed)).catch(() => {});
       return true;
     } catch (error) {
-      if (resetEpoch === this.resetEpoch && seq === this.prefsSaveSeq) {
+      if (stillCurrent() && seq === this.prefsSaveSeq) {
         if (error instanceof HttpFailure) {
           this.prefsError = error.userMessage || error.code || 'failed';
         } else {
@@ -625,7 +644,7 @@ export class ReplyTranslationStore {
       }
       return false;
     } finally {
-      if (resetEpoch === this.resetEpoch && seq === this.prefsSaveSeq) this.savingPrefs = false;
+      if (stillCurrent() && seq === this.prefsSaveSeq) this.savingPrefs = false;
     }
   }
 }
