@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -245,12 +244,12 @@ func loadTrainingZone(value string) (*time.Location, error) {
 	if len(trimmed) != 6 || (trimmed[0] != '+' && trimmed[0] != '-') || trimmed[3] != ':' {
 		return nil, errors.New("unknown timezone")
 	}
-	hours, err := strconv.Atoi(trimmed[1:3])
-	if err != nil || hours > 23 {
+	hours, ok := parseTwoASCIIDigits(trimmed[1:3])
+	if !ok || hours > 23 {
 		return nil, errors.New("invalid offset")
 	}
-	minutes, err := strconv.Atoi(trimmed[4:6])
-	if err != nil || minutes > 59 {
+	minutes, ok := parseTwoASCIIDigits(trimmed[4:6])
+	if !ok || minutes > 59 {
 		return nil, errors.New("invalid offset")
 	}
 	seconds := hours*3600 + minutes*60
@@ -258,6 +257,13 @@ func loadTrainingZone(value string) (*time.Location, error) {
 		seconds = -seconds
 	}
 	return time.FixedZone(trimmed, seconds), nil
+}
+
+func parseTwoASCIIDigits(s string) (int, bool) {
+	if len(s) != 2 || s[0] < '0' || s[0] > '9' || s[1] < '0' || s[1] > '9' {
+		return 0, false
+	}
+	return int(s[0]-'0')*10 + int(s[1]-'0'), true
 }
 
 // TrainingDay attributes this report using its own zone, falling back to the
