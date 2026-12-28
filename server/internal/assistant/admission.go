@@ -273,14 +273,14 @@ func (s *Service) machineFacts(machineID string) (facts loadadmit.ResourceFacts,
 
 // dynamicSlots evaluates headroom from the current facts plus recent-start and claim reservations.
 func (s *Service) dynamicSlots(machineID string, facts loadadmit.ResourceFacts, lim admissionLimits, claims int, resolved ...loadadmit.ExternalReading) loadadmit.Result {
-	budget := loadadmit.SessionBudget(lim.Workload, lim.SessionMemoryBytes())
+	budget := loadadmit.EffectiveSessionBudget(lim.Workload, lim.SessionMemoryBytes(), lim.AdaptivePlacement(), facts.MemTotal())
 	reserved := loadadmit.ReservedMemory(s.admission.reservations.Memory(machineID, time.Now()), claims, budget)
 	var samples []float64
 	if facts.Load1() != nil {
 		samples = s.admission.loads.Observe(machineID, facts.SampleT(), *facts.Load1())
 	}
 	in := loadadmit.SlotInput(facts, lim.Workload, lim.MinMemory(), reserved, lim.MaxSwap(), samples).
-		WithSessionMemory(lim.SessionMemoryBytes()).WithExternalReading(loadadmit.ExternalReadingFromFacts(facts, lim.ExternalSignals(), time.Now(), resolved...))
+		WithSessionMemory(lim.SessionMemoryBytes()).WithAdaptivePlacement(lim.AdaptivePlacement()).WithExternalReading(loadadmit.ExternalReadingFromFacts(facts, lim.ExternalSignals(), time.Now(), resolved...))
 	return loadadmit.Evaluate(in)
 }
 
@@ -339,7 +339,7 @@ func (s *Service) machineViolationWith(p *placement, machineID string, lim admis
 	// line counts working sessions from the fleet snapshot when one exists, not idle runtime processes.
 	working, hasWorking := s.workingSessions(machineID)
 	memory := loadadmit.NewMemoryPolicy(lim.MinMemory(), lim.Workload, lim.SessionMemoryBytes(),
-		s.admission.reservations.Memory(machineID, time.Now()), claims, loadadmit.ExternalFromFacts(facts, lim.ExternalSignals(), time.Now()))
+		s.admission.reservations.Memory(machineID, time.Now()), claims, loadadmit.ExternalFromFacts(facts, lim.ExternalSignals(), time.Now())).WithAdaptivePlacement(lim.AdaptivePlacement())
 	for _, v := range loadadmit.CoreViolations(facts, lim.MinMemory(), lim.MaxProcs(), lim.LoadPerCore(), lim.MaxSwap(),
 		claims, working, hasWorking, memory) {
 		hit(admissionline.Message(v.Key(), v.Args()))
@@ -440,7 +440,7 @@ func (s *Service) rankedAdmissionCandidates(ctx context.Context, except string, 
 		if !ok {
 			continue
 		}
-		score = score.WithFreeSlots(s.dynamicSlots(d.ID, facts, lim, claims).Total())
+		score = score.WithDynamicResult(s.dynamicSlots(d.ID, facts, lim, claims), facts.MemTotal(), facts.OS())
 		score = placementrank.ApplyContextManifestBonus(ctx, s.devs, d.ID, score)
 		if p != nil {
 			c := p.candidate(d.ID)
@@ -449,9 +449,7 @@ func (s *Service) rankedAdmissionCandidates(ctx context.Context, except string, 
 		}
 		candidates = append(candidates, rankedAdmissionCandidate{d: d, score: score})
 	}
-	slices.SortFunc(candidates, func(a, b rankedAdmissionCandidate) int {
-		return placementrank.CompareScoresForMode(admissionline.DynamicSlotsMode(cfg), a.score, b.score)
-	})
+	placementrank.SortRankedCandidates(candidates, admissionline.DynamicSlotsMode(cfg), placementrank.ResolveWorkloadArg(workload...), admissionline.ResolveAdaptivePlacement(cfg), func(c *rankedAdmissionCandidate) *placementrank.CandidateScore { return &c.score })
 	return candidates
 }
 
@@ -600,8 +598,9 @@ func (s *Service) claimIfAllowed(ctx context.Context, machineID, direction strin
 		s.admission.resourceLockClaims = map[[2]string]int{}
 	}
 	s.admission.machineClaims[machineID]++
-	if lim.Dynamic == admissionline.DynamicSlotsOn || lim.SessionMemoryBytes() != nil {
-		s.admission.reservations.NoteBytes(machineID, loadadmit.SessionBudget(lim.Workload, lim.SessionMemoryBytes()), time.Now())
+	if lim.TracksReservations(lim.Dynamic) {
+		facts, _, _ := s.machineFacts(machineID)
+		s.admission.reservations.NoteBytes(machineID, loadadmit.EffectiveSessionBudget(lim.Workload, lim.SessionMemoryBytes(), lim.AdaptivePlacement(), facts.MemTotal()), time.Now())
 	}
 	if direction != "" {
 		s.admission.directionClaims[direction]++
