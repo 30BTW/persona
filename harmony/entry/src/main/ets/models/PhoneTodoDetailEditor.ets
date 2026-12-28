@@ -95,8 +95,16 @@ export class PhoneTodoDetailEditor {
     this.askVerdict=''; this.askSummary=''; this.askRecommend='';
   }
 
+  private rowKey(row: TodoWorkspaceItem): string {
+    return JSON.stringify([row.manager, row.id]);
+  }
+
+  private matchesSelected(workspace: TodoWorkspace, expectedKey: string = this.key): boolean {
+    return !expectedKey || this.rowKey(workspace.selected) === expectedKey;
+  }
+
   sync(workspace: TodoWorkspace): void {
-    const row=workspace.selected, key=JSON.stringify([row.manager,row.id]);
+    const row=workspace.selected, key=this.rowKey(row);
     if (this.key!==key) { this.reset(); this.key=key; }
     this.askVerdict = row.askVerdict();
     this.askSummary = row.askSummary();
@@ -115,6 +123,7 @@ export class PhoneTodoDetailEditor {
 
   commitTitle(workspace: TodoWorkspace): void {
     this.titleFocused=false;
+    if (!this.matchesSelected(workspace)) { this.sync(workspace); return; }
     if (!this.titleTouched) { this.sync(workspace); return; }
     this.titleTouched=false;
     const value=this.title.trim(), current=workspace.selected.title;
@@ -123,6 +132,7 @@ export class PhoneTodoDetailEditor {
   }
 
   change(workspace: TodoWorkspace, value: PhoneTodoPlan, field: string): void {
+    if (!this.matchesSelected(workspace)) { this.sync(workspace); return; }
     if (!workspace.detailEditable() || this.unavailable.includes(field)) return;
     this.plan=value;
     this.queue(workspace,field,field==='project' ? 0 : 400);
@@ -130,7 +140,11 @@ export class PhoneTodoDetailEditor {
 
   private queue(workspace: TodoWorkspace, field: string, delay: number): void {
     if (!this.pending.includes(field)) this.pending=this.pending.concat([field]);
-    clearTimeout(this.timer); this.timer=setTimeout(() => { this.flush(workspace).catch(() => {}); },delay);
+    const revision=this.revision;
+    clearTimeout(this.timer); this.timer=setTimeout(() => {
+      if (revision!==this.revision) return;
+      this.flush(workspace).catch(() => {});
+    },delay);
   }
 
   async finish(workspace: TodoWorkspace): Promise<void> {
@@ -139,31 +153,47 @@ export class PhoneTodoDetailEditor {
   }
 
   async flush(workspace: TodoWorkspace): Promise<void> {
+    const revision=this.revision;
+    if (this.running) {
+      while (this.running && revision===this.revision) {
+        await this.running;
+      }
+      if (revision===this.revision && this.pending.length) await this.flush(workspace);
+      return;
+    }
     clearTimeout(this.timer); this.timer=-1;
-    if (this.running) { await this.running; if (this.pending.length) await this.flush(workspace); return; }
     if (!this.pending.length) return;
-    const fields=this.pending, revision=this.revision, title=this.title.trim(), next=this.plan.copy();
+    const targetKey=this.key;
+    if (!this.matchesSelected(workspace, targetKey)) {
+      this.sync(workspace);
+      return;
+    }
+    const fields=this.pending, title=this.title.trim(), next=this.plan.copy();
     this.pending=[];
-    const run=this.saveFields(workspace,fields,next,title,revision); this.running=run;
+    const run=this.saveFields(workspace,fields,next,title,revision,targetKey); this.running=run;
     try { await run; } finally {
       if (this.running===run) {
         this.running=undefined;
-        if (this.pending.length) await this.flush(workspace); else this.sync(workspace);
+        if (revision===this.revision) {
+          if (!this.matchesSelected(workspace, targetKey)) this.sync(workspace);
+          else if (this.pending.length) await this.flush(workspace);
+          else this.sync(workspace);
+        }
       }
     }
   }
 
-  private async saveFields(workspace: TodoWorkspace, fields: string[], plan: PhoneTodoPlan, title: string, revision: number): Promise<void> {
+  private async saveFields(workspace: TodoWorkspace, fields: string[], plan: PhoneTodoPlan, title: string, revision: number, targetKey: string): Promise<void> {
     // Independent PATCHes keep a renamed KB project from preventing a title or due-date save.
     for (const part of [['title'],['due','remind','priority'],['project']]) {
-      if (revision!==this.revision || !workspace.detailEditable()) return;
+      if (revision!==this.revision || !workspace.detailEditable() || !this.matchesSelected(workspace, targetKey)) return;
       const active=part.filter((name: string) => fields.includes(name));
       if (!active.length) continue;
       const selected=workspace.selected;
       const body=active[0]==='title' ? Wire.payload(['title'],[title]) : plan.changeFrom(PhoneTodoPlan.from(selected),active);
       if (!Object.keys(body).length) continue;
       const ok=await workspace.updateInlineDetail(selected,body);
-      if (revision!==this.revision) return;
+      if (revision!==this.revision || !this.matchesSelected(workspace, targetKey)) return;
       if (!ok && workspace.error==='todo_detail_unsupported') this.unavailable=this.unavailable.concat(active);
       if (!ok && (workspace.writeState==='pending' || workspace.writeState==='unknown' || workspace.error==='permission_denied')) return;
     }
