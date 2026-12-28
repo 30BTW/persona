@@ -379,12 +379,7 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 					}
 					if msg.Handover != "" {
 						handovers = append(handovers, msg.Handover)
-					}
-					if to != "" {
-						msg.OnceID = ""
-						msg.TriedAt, msg.Looks, msg.LookAfter = time.Time{}, 0, time.Time{}
-						moved++
-					} else if msg.Handover == "" {
+					} else if to == "" {
 						retained = append(retained, msg)
 					}
 				}
@@ -423,6 +418,11 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 							keptOld = append(keptOld, msg)
 							continue
 						}
+						if !msg.RetryStopped && !msg.Withdrawn { // Only live sends start a new attempt at the new destination.
+							msg.OnceID = ""
+							msg.clearAttemptState()
+						}
+						moved++
 						r.st.Queue[d.to] = append(r.st.Queue[d.to], msg)
 						if d.to != to {
 							extraDrain[d.to] = d.machine
