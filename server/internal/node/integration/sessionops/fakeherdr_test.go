@@ -91,6 +91,15 @@ func (h *terminal) configureClaude(id, status, cwd string) {
 	h.agentKind, h.agentStatus, h.agentID, h.agentCwd = "claude", status, id, cwd
 }
 
+// configureAgy makes the reported agent an Antigravity (agy) session on the pane. The herdr
+// antigravity_cli integration reports the conversation UUID in agent_session with its source,
+// which is how the node binds the pane row to the agy conversation.
+func (h *terminal) configureAgy(conversation, status, cwd string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.agentKind, h.agentStatus, h.agentID, h.agentCwd = "agy", status, conversation, cwd
+}
+
 // writeHistory leaves the thread's history file on this computer, which is how the node knows a thread no app-server has.
 func (n *testNode) writeHistory() {
 	n.t.Helper()
@@ -158,8 +167,13 @@ func (h *terminal) answer(method string, params json.RawMessage) (any, func(stri
 	if cwd == "" {
 		cwd = h.n.codexHome
 	}
+	agentSession := map[string]any{"kind": "id", "value": id}
+	if kind == "agy" {
+		agentSession["source"] = "herdr:antigravity_cli"
+		agentSession["agent"] = "agy"
+	}
 	agent := map[string]any{"agent": kind, "agent_status": status, "pane_id": pane, "tab_id": "w1:t1", "workspace_id": "w1",
-		"cwd": cwd, "agent_session": map[string]any{"kind": "id", "value": id}}
+		"cwd": cwd, "agent_session": agentSession}
 	if h.agentLeft {
 		agent = map[string]any{"pane_id": pane, "tab_id": "w1:t1", "workspace_id": "w1", "cwd": cwd}
 	}
