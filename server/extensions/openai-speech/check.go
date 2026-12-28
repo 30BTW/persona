@@ -72,10 +72,11 @@ func (b *board) load(dir, print string) {
 	// states from the previous one before consulting the file, so a mismatch or
 	// missing file can never show the old service status under the new settings.
 	b.print = print
+	b.path = ""
 	b.asr = nil
 	b.tts = nil
 	b.last = time.Time{}
-	if dir == "" {
+	if dir == "" || !safeStatusDir(dir) {
 		return
 	}
 	b.path = filepath.Join(dir, statusFile)
@@ -146,6 +147,7 @@ func (b *board) reset() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.print = ""
+	b.path = ""
 	b.asr = nil
 	b.tts = nil
 	b.last = time.Time{}
@@ -167,6 +169,27 @@ func (b *board) record(print, service string, err error, latency time.Duration, 
 		st.Kind = kindOf(err)
 	}
 	b.put(print, service, st)
+}
+
+// recordIfCurrent stores an outcome only while print is still the active
+// configuration generation, preventing late results from an earlier generation
+// from overwriting memory or status.json.
+func (b *board) recordIfCurrent(print, service string, err error, latency time.Duration, source string) {
+	st := &serviceState{At: time.Now().UTC(), OK: err == nil, Latency: latency.Milliseconds(), Source: source}
+	if err != nil {
+		st.Kind = kindOf(err)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.print != print {
+		return
+	}
+	if service == serviceASR {
+		b.asr = st
+	} else {
+		b.tts = st
+	}
+	b.save(print, map[string]*serviceState{serviceASR: b.asr, serviceTTS: b.tts})
 }
 
 func (b *board) put(print, service string, st *serviceState) {
@@ -516,6 +539,7 @@ func (pl *Plugin) stateRow(l string, key, service string, st *serviceState, conf
 func (pl *Plugin) statusAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
 	l := pl.uiLang(r)
 	cfg := pl.snapshot()
+	print := fingerprint(cfg.key, cfg.form)
 	sttEndpoint, sttErr := cfg.form.sttEndpoint()
 	ttsEndpoint, _, ttsErr := cfg.form.ttsEndpoint()
 	configured := sttEndpoint != "" || sttErr != nil || ttsEndpoint != "" || ttsErr != nil
@@ -549,10 +573,10 @@ func (pl *Plugin) statusAction(ctx context.Context, r *ext.UIRequest) (*wire.Act
 	}
 	n := pl.tests.Add(1)
 	if res.asrTried {
-		pl.board.set(serviceASR, res.asrErr, res.asrLat, sourceTest)
+		pl.board.recordIfCurrent(print, serviceASR, res.asrErr, res.asrLat, sourceTest)
 	}
 	if res.ttsTried {
-		pl.board.set(serviceTTS, res.ttsErr, res.ttsLat, sourceTest)
+		pl.board.recordIfCurrent(print, serviceTTS, res.ttsErr, res.ttsLat, sourceTest)
 	}
 	pl.logf("test %d: recognition %s, synthesis %s", n,
 		map[bool]string{true: outcomeOf(res.asrErr, res.asrLat), false: "not tried"}[res.asrTried],
