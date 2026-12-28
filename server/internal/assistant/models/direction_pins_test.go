@@ -184,6 +184,9 @@ func TestPlacementLauncherTargetFollowsTheTasksOwnSelection(t *testing.T) {
 		{"switched off a healthy agent.new", assistantwire.LaunchDraftInput{}, "", nil, false, "", "codex", "codex"},
 		{"own launcher", assistantwire.LaunchDraftInput{Launcher: "codex"}, "lead-1", nil, false, "pinned", "codex", "codex"},
 		{"own runtime", assistantwire.LaunchDraftInput{Runtime: "codex"}, "lead-1", nil, false, "pinned", "codex", "codex"},
+		{"terminal host keeps the default", assistantwire.LaunchDraftInput{Host: proto.EngineHerdr}, "", nil, false, "claude", "codex", "claude"},
+		{"terminal host keeps the pin", assistantwire.LaunchDraftInput{Host: proto.EngineOrca}, "lead-1", nil, false, "pinned", "codex", "pinned"},
+		{"runtime host runs its own", assistantwire.LaunchDraftInput{Host: proto.EnginePaseo}, "", nil, false, "claude", "codex", "codex"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tier := ModelTier{Launcher: "codex", Model: "m1"}

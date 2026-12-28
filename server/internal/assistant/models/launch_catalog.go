@@ -1805,8 +1805,9 @@ func (c *Component) TaskStartCompatibilityModel(ctx context.Context, req LaunchR
 // PlacementLauncherTarget is the launcher and model automatic placement judges on machine once req resolved there to
 // resolved. The candidate filter and the assignment gate share it, so they never disagree about a computer (#45309).
 //
-// A task that names a launcher, preset, runtime, channel or host is judged by what it resolved to: a named host runs its
-// own launchers, so a default it replaced there never starts. For one that names none,
+// A task that names a launcher, preset, runtime or channel is judged by what it resolved to, and so is one that names a
+// host with launchers of its own (the Antigravity companion, a runtime engine): a default it replaced there never starts.
+// A terminal host runs the computer's launchers, so it chooses none. For a task that chose none,
 // resolution may have switched away from the launcher its selection gives (a direction lead's pin, the space's default,
 // the balanced pool, else agent.new) because that one is missing or failing here; that launcher is then the target.
 //
@@ -1814,7 +1815,7 @@ func (c *Component) TaskStartCompatibilityModel(ctx context.Context, req LaunchR
 // leave it false, so fitLauncher may still swap a missing launcher; a failing one is the target either way.
 func (c *Component) PlacementLauncherTarget(ctx context.Context, req LaunchResolveReq, machine, resolved, resolvedModel string, checkPresence bool) (target, targetModel string, missing bool) {
 	if !hasLaunchSelection(req.Draft.Launcher, req.Draft.Runtime, req.Draft.Channel) &&
-		strings.TrimSpace(req.Draft.Preset) == "" && strings.TrimSpace(req.Draft.Host) == "" {
+		strings.TrimSpace(req.Draft.Preset) == "" && !companionHost(req.Draft.Host) && !proto.RuntimeEngine(strings.TrimSpace(req.Draft.Host)) {
 		if own, ownModel, err := c.taskStartSelection(ctx, req, machine); err == nil && own != resolved {
 			if checkPresence && !c.LauncherOn(ctx, machine, own) {
 				return own, ownModel, true
