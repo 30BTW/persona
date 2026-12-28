@@ -18,23 +18,25 @@ import (
 // feed kept, no card pending, no store.
 type fakeHost struct {
 	*platformtest.FakeBase
-	hiddenSpaces  map[string]bool   // the spaces extensions may not see
-	hiddenTodos   map[string]bool   // the to-dos judged, true for hidden
-	hiddenCalls   [][]string        // ids asked through TodosHidden
-	titles        map[string]string // to-do → its title
-	todosErr      error             // the to-dos cannot be read
-	openTodos     map[string]bool   // the to-dos in memory and not done
-	noted         map[string]string // conversation → its noted space
-	spaces        map[string]string // conversation → its space as ConversationSpace tells it
-	machines      map[string]string // conversation → its machine
-	assistantRows map[string]bool   // the sessions a computer lists as the assistant's
-	kept          []assistantwire.FeedItem
-	plans         map[string]keptPlan
-	shown         []string // the conversations Shown was asked for, in order
-	pending       []proto.Interaction
-	interactions  InteractionStore  // the cards' store; nil: the manager keeps none
-	fleetNames    map[string]string // an id → the id of the computer the fleet names by it
-	sessionReads  []string          // the machines whose sessions were read, in order
+	hiddenSpaces    map[string]bool   // the spaces extensions may not see
+	hiddenTodos     map[string]bool   // the to-dos judged, true for hidden
+	hiddenCalls     [][]string        // ids asked through TodosHidden
+	titles          map[string]string // to-do → its title
+	todosErr        error             // the to-dos cannot be read
+	openTodos       map[string]bool   // the to-dos in memory and not done
+	noted           map[string]string // conversation → its noted space
+	spaces          map[string]string // conversation → its space as ConversationSpace tells it
+	machines        map[string]string // conversation → its machine
+	assistantRows   map[string]bool   // the sessions a computer lists as the assistant's
+	kept            []assistantwire.FeedItem
+	plans           map[string]keptPlan
+	shown           []string // the conversations Shown was asked for, in order
+	pending         []proto.Interaction
+	interactions    InteractionStore  // the cards' store; nil: the manager keeps none
+	fleetNames      map[string]string // an id → the id of the computer the fleet names by it
+	sessionReads    []string          // the machines whose sessions were read, in order
+	routineSessions map[string]string // routine id → conversation id
+	scheduleFailed  bool              // simulate schedule read failure (RoutineSessions returns ok=false)
 }
 
 // keptPlan is a plan of the feed kept without a database: its last change and whether it is open.
@@ -119,7 +121,13 @@ func (h *fakeHost) NotedSpaces(_ context.Context, ids []string) map[string]strin
 func (h *fakeHost) PendingInteractions() []proto.Interaction { return h.pending }
 
 func (h *fakeHost) RoutineSessions(context.Context) (map[string]string, bool) {
-	return map[string]string{}, true
+	if h.scheduleFailed {
+		return nil, false
+	}
+	if h.routineSessions == nil {
+		return map[string]string{}, true
+	}
+	return h.routineSessions, true
 }
 
 func (h *fakeHost) Sessions(ctx context.Context, machine string) ([]proto.Session, error) {

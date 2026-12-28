@@ -603,10 +603,11 @@ func (f *extFeedDigestFilter) filterTodayBody(b assistantwire.TodayBody) (json.R
 func (f *extFeedDigestFilter) filterBriefBody(ref string, b ExtBriefBody) (json.RawMessage, bool) {
 	if ref != "" {
 		f.ensureScheduleLoaded()
-		if f.scheduleOK {
-			if sid, exists := f.routineSessions[ref]; exists && sid != "" && !f.conversationShown(sid) {
-				return nil, false
-			}
+		if !f.scheduleOK {
+			return nil, false
+		}
+		if sid, exists := f.routineSessions[ref]; exists && sid != "" && !f.conversationShown(sid) {
+			return nil, false
 		}
 	}
 	// Provider contributions carry external/other-provider digests and stay hidden from extension feeds.
@@ -741,16 +742,19 @@ func (f *extFeedDigestFilter) filterBriefBody(ref string, b ExtBriefBody) (json.
 	}
 
 	sources := make([]modapi.BriefConfirmationCount, 0, len(b.Confirmations.Sources))
+	droppedUserNotified := 0
+	droppedAutoAuthorized := 0
 	for _, src := range b.Confirmations.Sources {
-		if src.TodoID != "" && !f.todoShown(src.TodoID) {
-			continue
-		}
-		if !f.sessionShown(src.MachineID, src.SessionID) {
+		if (src.TodoID != "" && !f.todoShown(src.TodoID)) || !f.sessionShown(src.MachineID, src.SessionID) {
+			droppedUserNotified += max(0, src.UserNotified)
+			droppedAutoAuthorized += max(0, src.AutoAuthorized)
 			continue
 		}
 		sources = append(sources, src)
 	}
 	b.Confirmations.Sources = sources
+	b.Confirmations.UserNotified = max(0, b.Confirmations.UserNotified-droppedUserNotified)
+	b.Confirmations.AutoAuthorized = max(0, b.Confirmations.AutoAuthorized-droppedAutoAuthorized)
 
 	raw, err := json.Marshal(b)
 	return raw, err == nil

@@ -3,15 +3,19 @@ package feed
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -260,4 +264,169 @@ func TestExtensionFeedKeepsEmptyNudgeExhaustedNoticeWithAnyOwnerIDSource(t *test
 	if slices.Contains(hiddenIDs, "u1#0") {
 		t.Fatalf("TodosHidden received owner item id %q: %v", "u1#0", hiddenIDs)
 	}
+}
+
+func TestExtensionFeedBriefFailsClosedWhenScheduleUnavailable(t *testing.T) {
+	h := memoryHost(t)
+	h.hiddenSpaces = map[string]bool{identity.SpaceHealth: true}
+	h.scheduleFailed = true
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+
+	items := []assistantwire.FeedItem{
+		card("b-routine", modapi.FeedKindBrief, "routine_health", at, ExtBriefBody{
+			Title:  "Health routine brief title",
+			Notice: "Private health summary",
+		}),
+		card("b-noref", modapi.FeedKindBrief, "", at.Add(time.Second), ExtBriefBody{
+			Title: "General brief",
+		}),
+	}
+
+	out, _, _ := ExtensionFeed(New(h), context.Background(), items, map[string]*testPlan{}, planTasks, h.said)
+	if want := []string{"b-noref"}; !slices.Equal(ids(out), want) {
+		t.Fatalf("briefs shown when schedule read failed = %v, want %v (routine-scoped briefs must fail closed)", ids(out), want)
+	}
+}
+
+func TestExtensionFeedBriefAdjustsConfirmationTotalsForHiddenSources(t *testing.T) {
+	h := memoryHost(t)
+	h.hiddenSpaces = map[string]bool{identity.SpaceHealth: true}
+	h.hiddenTodos = map[string]bool{"todo-shown": false, "todo-hidden": true}
+	h.SetSessions("mac",
+		proto.Session{MachineID: "mac", SessionID: "s-shown"},
+		proto.Session{MachineID: "mac", SessionID: "s-health", Space: identity.SpaceHealth},
+	)
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+
+	brief := ExtBriefBody{
+		Title: "Morning brief",
+		At:    at,
+		Confirmations: modapi.BriefConfirmations{
+			Since:          at,
+			UserNotified:   5,
+			AutoAuthorized: 4,
+			Sources: []modapi.BriefConfirmationCount{
+				{MachineID: "mac", SessionID: "s-shown", TodoID: "todo-shown", Kind: "permission", UserNotified: 1, AutoAuthorized: 1},
+				{MachineID: "mac", SessionID: "s-shown", TodoID: "todo-hidden", Kind: "permission", UserNotified: 2, AutoAuthorized: 1},
+				{MachineID: "mac", SessionID: "s-health", Kind: "permission", UserNotified: 2, AutoAuthorized: 2},
+			},
+		},
+	}
+	items := []assistantwire.FeedItem{card("b-1", modapi.FeedKindBrief, "", at, brief)}
+
+	out, _, _ := ExtensionFeed(New(h), context.Background(), items, map[string]*testPlan{}, planTasks, h.said)
+	if len(out) != 1 {
+		t.Fatalf("items = %v, want 1 brief", ids(out))
+	}
+	var got ExtBriefBody
+	if err := json.Unmarshal(out[0].Body, &got); err != nil {
+		t.Fatalf("unmarshal brief: %v", err)
+	}
+	if len(got.Confirmations.Sources) != 1 || got.Confirmations.Sources[0].TodoID != "todo-shown" {
+		t.Fatalf("Confirmations.Sources = %+v, want only todo-shown", got.Confirmations.Sources)
+	}
+	if got.Confirmations.UserNotified != 1 || got.Confirmations.AutoAuthorized != 1 {
+		t.Fatalf("Confirmations totals = (UserNotified=%d, AutoAuthorized=%d), want (1, 1)", got.Confirmations.UserNotified, got.Confirmations.AutoAuthorized)
+	}
+}
+
+func TestExtensionFeedBriefFailClosedAndTotalsProperty(t *testing.T) {
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	rapid.Check(t, func(rt *rapid.T) {
+		scheduleFailed := rapid.Bool().Draw(rt, "scheduleFailed")
+		routineHidden := rapid.Bool().Draw(rt, "routineHidden")
+		hasRef := rapid.Bool().Draw(rt, "hasRef")
+		nSources := rapid.IntRange(0, 6).Draw(rt, "nSources")
+
+		h := memoryHost(t)
+		h.hiddenSpaces = map[string]bool{identity.SpaceHealth: true}
+		h.scheduleFailed = scheduleFailed
+		h.hiddenTodos = map[string]bool{"todo-shown": false, "todo-hidden": true}
+		h.spaces = map[string]string{"conv-shown": "", "conv-hidden": identity.SpaceHealth}
+		if routineHidden {
+			h.routineSessions = map[string]string{"routine-1": "conv-hidden"}
+		} else {
+			h.routineSessions = map[string]string{"routine-1": "conv-shown"}
+		}
+		h.SetSessions("mac",
+			proto.Session{MachineID: "mac", SessionID: "s-shown"},
+			proto.Session{MachineID: "mac", SessionID: "s-health", Space: identity.SpaceHealth},
+		)
+
+		sources := make([]modapi.BriefConfirmationCount, 0, nSources)
+		var totalUser, totalAuto, wantUser, wantAuto, wantKept int
+		for i := range nSources {
+			hiddenSess := rapid.Bool().Draw(rt, fmt.Sprintf("hiddenSess_%d", i))
+			todoMode := rapid.IntRange(0, 2).Draw(rt, fmt.Sprintf("todoMode_%d", i)) // 0: none, 1: shown, 2: hidden
+			u := rapid.IntRange(0, 5).Draw(rt, fmt.Sprintf("u_%d", i))
+			a := rapid.IntRange(0, 5).Draw(rt, fmt.Sprintf("a_%d", i))
+			src := modapi.BriefConfirmationCount{
+				MachineID:      "mac",
+				SessionID:      "s-shown",
+				Kind:           "permission",
+				UserNotified:   u,
+				AutoAuthorized: a,
+			}
+			if hiddenSess {
+				src.SessionID = "s-health"
+			}
+			switch todoMode {
+			case 1:
+				src.TodoID = "todo-shown"
+			case 2:
+				src.TodoID = "todo-hidden"
+			}
+			sources = append(sources, src)
+			totalUser += u
+			totalAuto += a
+			if !hiddenSess && todoMode != 2 {
+				wantKept++
+				wantUser += u
+				wantAuto += a
+			}
+		}
+
+		ref := ""
+		if hasRef {
+			ref = "routine-1"
+		}
+		brief := ExtBriefBody{
+			Title: "Daily brief",
+			At:    at,
+			Confirmations: modapi.BriefConfirmations{
+				Since:          at,
+				UserNotified:   totalUser,
+				AutoAuthorized: totalAuto,
+				Sources:        sources,
+			},
+		}
+		items := []assistantwire.FeedItem{card("b-prop", modapi.FeedKindBrief, ref, at, brief)}
+		out, _, _ := ExtensionFeed(New(h), context.Background(), items, map[string]*testPlan{}, planTasks, h.said)
+
+		expectHidden := hasRef && (scheduleFailed || routineHidden)
+		if expectHidden {
+			if len(out) != 0 {
+				rt.Fatalf("expected brief to be hidden (hasRef=%v scheduleFailed=%v routineHidden=%v), got %d items", hasRef, scheduleFailed, routineHidden, len(out))
+			}
+			return
+		}
+		if len(out) != 1 {
+			rt.Fatalf("expected 1 brief, got %d", len(out))
+		}
+		var got ExtBriefBody
+		if err := json.Unmarshal(out[0].Body, &got); err != nil {
+			rt.Fatalf("unmarshal brief: %v", err)
+		}
+		if len(got.Confirmations.Sources) != wantKept {
+			rt.Fatalf("kept sources = %d, want %d", len(got.Confirmations.Sources), wantKept)
+		}
+		for _, src := range got.Confirmations.Sources {
+			if src.SessionID == "s-health" || src.TodoID == "todo-hidden" {
+				rt.Fatalf("leaked hidden confirmation source: %+v", src)
+			}
+		}
+		if got.Confirmations.UserNotified != wantUser || got.Confirmations.AutoAuthorized != wantAuto {
+			rt.Fatalf("totals = (%d, %d), want (%d, %d)", got.Confirmations.UserNotified, got.Confirmations.AutoAuthorized, wantUser, wantAuto)
+		}
+	})
 }
