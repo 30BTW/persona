@@ -22,25 +22,37 @@ const managerMoveLock int64 = 0x706d6d6f7665
 // ErrManagerBusy: another process uses the manager's tables in the shared database; the move waits for a later start.
 var ErrManagerBusy = errors.New("another process still uses the manager's tables in this database")
 
+// ErrShareHoldReleased reports that a ShareHold was released before or during Check.
+var ErrShareHoldReleased = errors.New("manager share hold was released")
+
 // ShareHold is the advisory lock's share held on a connection of its own (not the pool's: it outlives the manager's
 // database handle, and its loss is noticed).
 type ShareHold struct {
-	url  string
-	mu   sync.Mutex
-	conn *pgx.Conn
+	url      string
+	opMu     sync.Mutex // serializes Check / Ping / reconnect against Release and concurrent Check
+	mu       sync.Mutex // guards conn, released, and cancelOp
+	conn     *pgx.Conn
+	released bool
+	cancelOp context.CancelFunc
 }
 
 // HoldManagerShare holds the advisory lock's share on a connection of its own to the database at url, until Release:
 // a manager running on the database it shares with the hub, so a move by another process waits for it.
 func HoldManagerShare(ctx context.Context, url string) (*ShareHold, error) {
 	h := &ShareHold{url: url}
-	if err := h.take(ctx); err != nil {
+	if err := h.takeLocked(ctx); err != nil {
 		return nil, err
 	}
 	return h, nil
 }
 
-func (h *ShareHold) take(ctx context.Context) error {
+func (h *ShareHold) takeLocked(ctx context.Context) error {
+	h.mu.Lock()
+	released := h.released
+	h.mu.Unlock()
+	if released {
+		return ErrShareHoldReleased
+	}
 	cfg, err := pgx.ParseConfig(h.url)
 	if err != nil {
 		return err
@@ -57,28 +69,76 @@ func (h *ShareHold) take(ctx context.Context) error {
 		return err
 	}
 	h.mu.Lock()
+	if h.released {
+		h.mu.Unlock()
+		_ = c.Close(context.Background())
+		return ErrShareHoldReleased
+	}
+	prev := h.conn
 	h.conn = c
 	h.mu.Unlock()
+	if prev != nil {
+		_ = prev.Close(context.Background())
+	}
 	return nil
 }
 
 // Check makes sure the share is still held: its connection answers, else it is taken again on a new one (the server
 // restarted). An error: it is not held now.
 func (h *ShareHold) Check(ctx context.Context) error {
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
+
 	h.mu.Lock()
+	if h.released {
+		h.mu.Unlock()
+		return ErrShareHoldReleased
+	}
+	opCtx, cancel := context.WithCancel(ctx)
+	h.cancelOp = cancel
 	c := h.conn
 	h.mu.Unlock()
-	if c != nil && c.Ping(ctx) == nil {
+	defer func() {
+		h.mu.Lock()
+		h.cancelOp = nil
+		h.mu.Unlock()
+		cancel()
+	}()
+
+	if c != nil && c.Ping(opCtx) == nil {
+		h.mu.Lock()
+		released := h.released
+		h.mu.Unlock()
+		if released {
+			return ErrShareHoldReleased
+		}
 		return nil
 	}
 	if c != nil {
 		_ = c.Close(context.Background())
+		h.mu.Lock()
+		if h.conn == c {
+			h.conn = nil
+		}
+		h.mu.Unlock()
 	}
-	return h.take(ctx)
+	return h.takeLocked(opCtx)
 }
 
 // Release lets it go.
 func (h *ShareHold) Release() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.released = true
+	cancel := h.cancelOp
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
 	h.mu.Lock()
 	c := h.conn
 	h.conn = nil
