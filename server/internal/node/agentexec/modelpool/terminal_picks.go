@@ -20,6 +20,7 @@ type TerminalPicks struct {
 	permissions map[string]terminalPermission
 	efforts     map[string]effortChange
 	confirmed   map[string]terminalEffort
+	left        map[string]leftMode // by pane
 }
 
 // TerminalPort supplies the process, input and storage effects for one node
@@ -154,6 +155,28 @@ func (s *TerminalPicks) setPermission(id string, pick terminalPermission) {
 		s.permissions = make(map[string]terminalPermission)
 	}
 	s.permissions[id] = pick
+}
+
+// leftMode is a session whose last change of mode failed after a key, and the mode its terminal showed then.
+type leftMode struct{ id, shown string }
+
+func (s *TerminalPicks) leftMode(pane string) leftMode {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.left[pane]
+}
+
+func (s *TerminalPicks) setLeftMode(pane string, left leftMode) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if left.id == "" {
+		delete(s.left, pane)
+		return
+	}
+	if s.left == nil {
+		s.left = make(map[string]leftMode)
+	}
+	s.left[pane] = left
 }
 
 // effortChange keeps a busy Claude Code's requested effort separate from its confirmed effort.

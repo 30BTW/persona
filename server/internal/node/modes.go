@@ -649,7 +649,7 @@ func (d updateDeps) InputTurn(ctx context.Context, id string) (func(), error) {
 func (d updateDeps) TakeModesInput(id string) func() { return d.n.switches().modesInput.Take(id) }
 func (d updateDeps) DriveModes(id string) func()     { return d.n.driveModes(id) }
 func (d updateDeps) TuiSetMode(ctx context.Context, id, pane, mode string) (bool, error) {
-	return d.n.tuiSetMode(ctx, id, pane, mode)
+	return d.n.terminalEdits().DriveMode(ctx, modesPaneDriver{d.n}, id, pane, mode)
 }
 func (d updateDeps) ModesOf(id string) (string, string) { return d.n.modesOf(id) }
 func (d updateDeps) PreservePlanThen(id, prevMode, newMode string) {
@@ -919,9 +919,6 @@ func (n *Node) noPaneForModes(id string) error {
 	return refusal(proto.CodeModesNotRunning, i18n.T(i18n.Default, "rpc-errors.modes_not_running"), nil)
 }
 func tuiMode(screen string) string { return modelpool.TuiMode(screen) }
-func (n *Node) tuiSetMode(ctx context.Context, id, pane, mode string) (bool, error) {
-	return modelpool.DriveTuiMode(ctx, modesPaneDriver{n}, id, pane, mode)
-}
 
 type boxState struct {
 	text           string // the box's text as shown ("" for none)

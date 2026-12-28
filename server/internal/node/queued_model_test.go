@@ -214,6 +214,7 @@ func claudeQueue(t *testing.T, status string, record bool) testkit.ModelQueue {
 			mode, _ := n.modesOf(sidA)
 			return mode
 		},
+		ReadLive:          func() { n.readLive(t.Context(), modelQueueTestPane) },
 		PermissionFailed:  func() bool { return n.switches().Permission(sidA).Failed() },
 		PendingPermission: func() string { return n.switches().Permission(sidA).Mode() },
 		RestartMode:       func() string { return n.switches().restartMode(sidA) },
