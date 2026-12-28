@@ -44,6 +44,8 @@ export interface HealthSnapshotBacking {
   remove: (key: string) => Promise<void>;
   /** Explicit old-account cleanup: validates the key/epoch but not the retired live scope. */
   removeForCleanup?: (key: string) => Promise<void>;
+  /** Explicit scope-bounded prefix listing for cleanup across app restarts. */
+  keysForCleanup?: (prefix: string) => Promise<string[]>;
 }
 
 interface DailyRefresh {
@@ -519,6 +521,31 @@ class NativeHealthSyncController {
     });
   }
 
+  async listWatchedSnapshotTypesForCleanup(
+    backing: HealthSnapshotBacking | undefined,
+    scope: string = 'default',
+    typePrefix: string = ''
+  ): Promise<string[]> {
+    if (!backing || !backing.keysForCleanup || isDemoHealthScope(scope)) return [];
+    const normScope = normalizeScope(scope);
+    const scopePrefix = watchedSampleKeyFor(normScope, '');
+    const fullPrefix = scopePrefix + typePrefix;
+    try {
+      const keys = await backing.keysForCleanup(fullPrefix);
+      const out: string[] = [];
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        if (key.startsWith(fullPrefix)) {
+          const typeName = key.slice(scopePrefix.length);
+          if (typeName) out.push(typeName);
+        }
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
+
   async clearScopeData(
     backing: HealthSnapshotBacking | undefined,
     scope: string
@@ -528,8 +555,11 @@ class NativeHealthSyncController {
     this.scopeDeletionGen.set(normScope, this.currentDeletionGen(normScope) + 1);
     await this.runSerializedForScope<void>(normScope, async (): Promise<void> => {
       const watched = await this.loadWatchedTypes(backing, normScope);
-      for (let i = 0; i < watched.length; i++) {
-        await this.removeBacking(backing, watchedSampleKeyFor(normScope, watched[i]));
+      const relayTypes = await this.listWatchedSnapshotTypesForCleanup(backing, normScope, 'relay_');
+      const allTypes = new Set<string>(watched);
+      for (let i = 0; i < relayTypes.length; i++) allTypes.add(relayTypes[i]);
+      for (const typeName of Array.from(allTypes)) {
+        await this.removeBacking(backing, watchedSampleKeyFor(normScope, typeName));
       }
       await this.removeBacking(backing, watchedTypesKeyFor(normScope));
       await this.removeBacking(backing, summaryKeyFor(normScope));
