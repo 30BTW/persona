@@ -223,6 +223,7 @@ interface ElectronHarness {
   powerMonitor: EventEmitter & { isOnBatteryPower(): boolean };
   crashStarts: number;
   invoke(channel: string, ...args: unknown[]): Promise<unknown>;
+  invokeRaw(channel: string, event: unknown, ...args: unknown[]): Promise<unknown>;
   resolveReady(): void;
 }
 
@@ -265,6 +266,11 @@ async function installWithStubElectron(t: test.TestContext, opts: { preEnable?: 
       assert.ok(fn, `handler registered for ${channel}`);
       const mainFrame = { url: "https://hub.example/settings" };
       return fn({ senderFrame: mainFrame, sender: { mainFrame } }, ...args);
+    },
+    async invokeRaw(channel, event, ...args) {
+      const fn = handlers.get(channel);
+      assert.ok(fn, `handler registered for ${channel}`);
+      return fn(event, ...args);
     },
   };
 
@@ -436,4 +442,67 @@ test("dev diagnostics preserves ON_FILE across reloads for crash dump counting a
   await utimes(newDump, new Date(afterReenableAt), new Date(afterReenableAt));
   const withNewDump = await h.invoke("desktop:dev-diagnostics-read") as { lines: string[]; crashDumps: number };
   assert.equal(withNewDump.crashDumps, 1, "dumps written after the new start time must be counted");
+});
+
+test("dev diagnostics rejects destroyed senders and detached frames without throwing", async (t) => {
+  const h = await installWithStubElectron(t);
+  await h.invoke("desktop:dev-diagnostics-set", true);
+
+  const destroyedFrame = { url: "https://hub.example/settings", detached: false };
+  const destroyedEvent = {
+    senderFrame: destroyedFrame,
+    sender: {
+      isDestroyed: () => true,
+      get mainFrame() { throw new TypeError("Object has been destroyed"); },
+    },
+  };
+  assert.deepEqual(await h.invokeRaw("desktop:dev-diagnostics-set", destroyedEvent, false), { on: false });
+  assert.deepEqual(await h.invokeRaw("desktop:dev-diagnostics-read", destroyedEvent), { lines: [], crashDumps: 0 });
+
+  const detachedFrame = { url: "https://hub.example/settings", detached: true };
+  const detachedEvent = {
+    senderFrame: detachedFrame,
+    sender: { isDestroyed: () => false, mainFrame: detachedFrame },
+  };
+  assert.deepEqual(await h.invokeRaw("desktop:dev-diagnostics-set", detachedEvent, false), { on: false });
+  assert.deepEqual(await h.invokeRaw("desktop:dev-diagnostics-read", detachedEvent), { lines: [], crashDumps: 0 });
+
+  // Diagnostics must still be ON after rejected IPC calls.
+  const stillOn = await h.invoke("desktop:dev-diagnostics-read") as { lines: string[] };
+  assert.ok(stillOn.lines.length >= 1, "rejected IPC calls must not disable active diagnostics");
+});
+
+test("dev diagnostics stop() finishes listener and disk cleanup when a tracked WebContents is already destroyed", async (t) => {
+  const h = await installWithStubElectron(t);
+  await h.invoke("desktop:dev-diagnostics-set", true);
+
+  let zombieDestroyed = false;
+  const zombie = Object.assign(new EventEmitter(), {
+    isDestroyed: () => zombieDestroyed,
+  });
+  const origRemove = zombie.removeListener.bind(zombie);
+  zombie.removeListener = ((event: string | symbol, listener: (...args: unknown[]) => void) => {
+    if (zombieDestroyed) throw new TypeError("Object has been destroyed");
+    return origRemove(event, listener);
+  }) as typeof zombie.removeListener;
+
+  const live = new EventEmitter();
+  h.app.emit("web-contents-created", {}, zombie);
+  h.app.emit("web-contents-created", {}, live);
+  assert.equal(live.listenerCount("unresponsive"), 1);
+
+  // Electron destroys the native WebContents before stop() runs without having cleared the map entry.
+  zombieDestroyed = true;
+  await h.invoke("desktop:dev-diagnostics-set", false);
+
+  assert.equal(live.listenerCount("unresponsive"), 0, "stop() must continue detaching subsequent WebContents");
+  assert.equal(h.app.listenerCount("browser-window-created"), 0, "stop() must remove app listeners");
+  assert.equal(h.app.listenerCount("web-contents-created"), 0, "stop() must remove web-contents-created listener");
+  assert.equal(h.powerMonitor.listenerCount("suspend"), 0, "stop() must remove powerMonitor listeners");
+  await assert.rejects(access(join(h.userData, "dev-diagnostics")), "stop() must still clear diagnostics directory");
+
+  // Re-enabling after a destroyed-window stop must attach cleanly again.
+  await h.invoke("desktop:dev-diagnostics-set", true);
+  assert.equal(h.app.listenerCount("web-contents-created"), 1);
+  assert.equal(h.powerMonitor.listenerCount("suspend"), 1);
 });
