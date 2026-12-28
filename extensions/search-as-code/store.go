@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -25,6 +24,18 @@ const (
 	maxCodeLen  = 4000
 	defaultLim  = 25
 	maxLimitCap = 100
+	// maxStateFileBytes bounds the state file read into memory; maxLocatorFileBytes bounds the data-dir pointer.
+	maxStateFileBytes   = 32 << 20
+	maxLocatorFileBytes = 64 << 10
+	// maxDescriptionRunes matches the page form limit for a recipe description.
+	maxDescriptionRunes = 2000
+	// maxQueryRunes and maxFilterRunes bound search input kept in history and last_run without rejecting ordinary
+	// long pasted queries (the page form clips at 1500 runes).
+	maxQueryRunes  = 16000
+	maxFilterRunes = 1024
+	// maxExternalCodeBytes bounds pipeline code supplied through the HTTP API, MCP tools and the page code form.
+	// Saved recipes use maxCodeLen; history reruns accept any compiled listing produced within these bounds.
+	maxExternalCodeBytes = 64 << 10
 )
 
 var validID = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,47}$`)
@@ -158,7 +169,7 @@ func (s *store) pruneCache(dir, suffix string, keep map[string]bool) (bool, erro
 	}
 	root, err := os.OpenRoot(s.dir)
 	if err != nil {
-		return false, err
+		return false, withoutPath(err)
 	}
 	defer root.Close()
 	entries, err := fs.ReadDir(root.FS(), dir)
@@ -166,7 +177,7 @@ func (s *store) pruneCache(dir, suffix string, keep map[string]bool) (bool, erro
 		return false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, withoutPath(err)
 	}
 	removed := false
 	for _, entry := range entries {
@@ -176,7 +187,7 @@ func (s *store) pruneCache(dir, suffix string, keep map[string]bool) (bool, erro
 			continue
 		}
 		if err := root.Remove(filepath.Join(dir, name)); err != nil {
-			return false, err
+			return false, withoutPath(err)
 		}
 		removed = true
 	}
@@ -323,6 +334,9 @@ func (st *State) upsertRecipe(in RecipeInput, now time.Time) (*Recipe, error) {
 	}
 	if name == "" || utf8.RuneCountInString(name) > 80 {
 		return nil, errors.New("名称必须填，最多 80 个字")
+	}
+	if utf8.RuneCountInString(desc) > maxDescriptionRunes {
+		return nil, fmt.Errorf("说明最多 %d 个字", maxDescriptionRunes)
 	}
 	if !isValidScope(scope) {
 		return nil, fmt.Errorf("不支持的范围 %q（可选：%s）", scope, strings.Join(scopes, ", "))
@@ -501,16 +515,20 @@ func (s *store) update(f func(st *State, now time.Time) error) error {
 	defer s.mu.Unlock()
 	if s.dir != "" {
 		if err := os.MkdirAll(s.dir, 0o700); err != nil {
-			return err
+			return withoutPath(err)
 		}
 		lock, err := os.OpenFile(filepath.Join(s.dir, ".search_as_code.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 		if err != nil {
-			return err
+			return withoutPath(err)
 		}
-		defer lock.Close()
-		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-			return err
+		if err := lockFileExclusive(lock); err != nil {
+			_ = lock.Close()
+			return withoutPath(err)
 		}
+		defer func() {
+			_ = unlockFile(lock)
+			_ = lock.Close()
+		}()
 	}
 	st, err := s.load()
 	if err != nil {
@@ -549,17 +567,17 @@ func (s *store) load() (*State, error) {
 	if s.dir != "" {
 		s.seen = s.stat()
 		var err error
-		raw, err = os.ReadFile(s.path())
+		raw, err = readRegularFileBounded(s.path(), maxStateFileBytes)
 		if errors.Is(err, os.ErrNotExist) {
 			raw = nil
 		} else if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("搜索状态文件无法读取（文件保持原样）：%w", err)
 		}
 	}
 	st := &State{DefaultScope: "conversation", Recipes: []*Recipe{}, History: []RunSummary{}}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, st); err != nil {
-			return nil, fmt.Errorf("%s 无法读取（文件保持原样）：%v", s.path(), err)
+			return nil, fmt.Errorf("搜索状态文件无法读取（文件保持原样）：%v", err)
 		}
 	}
 	st.Recipes = slices.DeleteFunc(st.Recipes, func(r *Recipe) bool { return r == nil })
@@ -581,18 +599,7 @@ func (s *store) save(st *State) error {
 		s.mem = raw
 		return nil
 	}
-	tmp, err := os.CreateTemp(s.dir, stateFile+".*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(append(raw, '\n'))
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), s.path())
-	}
+	err = writeFileAtomic(s.path(), append(raw, '\n'), 0o600)
 	s.seen = s.stat()
 	return err
 }
@@ -609,7 +616,7 @@ var locatorFile = func() string {
 func rememberDataDir(dir string) {
 	if path := locatorFile(); path != "" && dir != "" {
 		if os.MkdirAll(filepath.Dir(path), 0o700) == nil {
-			_ = os.WriteFile(path, []byte(dir+"\n"), 0o600)
+			_ = writeFileAtomic(path, []byte(dir+"\n"), 0o600)
 		}
 	}
 }
@@ -622,7 +629,7 @@ func dataDir(flagDir string) (string, error) {
 		return d, nil
 	}
 	if path := locatorFile(); path != "" {
-		if raw, err := os.ReadFile(path); err == nil {
+		if raw, err := readRegularFileBounded(path, maxLocatorFileBytes); err == nil {
 			if d := strings.TrimSpace(string(raw)); d != "" {
 				if fi, err := os.Stat(d); err == nil && fi.IsDir() {
 					return d, nil

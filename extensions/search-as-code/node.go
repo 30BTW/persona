@@ -85,7 +85,7 @@ func (w *nodeWorker) rpc(ctx context.Context, method string, params json.RawMess
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
 		}
-		return w.search(p)
+		return w.searchContext(ctx, p)
 	case "index":
 		var p indexParams
 		if len(params) > 0 {
@@ -93,9 +93,12 @@ func (w *nodeWorker) rpc(ctx context.Context, method string, params json.RawMess
 				return nil, err
 			}
 		}
-		return w.index(p), nil
+		return w.indexContext(ctx, p)
 	case "projects":
-		_, stats := loadSessions(w.state())
+		_, stats := loadSessionsContext(ctx, w.state())
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return map[string]any{"projects": projectList(stats.ByProject)}, nil
 	case "restore":
 		var p struct {
@@ -112,6 +115,13 @@ func (w *nodeWorker) rpc(ctx context.Context, method string, params json.RawMess
 
 // search runs the hub's program over this computer's sessions, named with the computer the hub knows it as.
 func (w *nodeWorker) search(p nodeSearchParams) (*ExecutionResult, error) {
+	return w.searchContext(context.Background(), p)
+}
+
+func (w *nodeWorker) searchContext(ctx context.Context, p nodeSearchParams) (*ExecutionResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(p.Program.Steps) > maxSteps {
 		return nil, errors.New("too many steps")
 	}
@@ -120,14 +130,21 @@ func (w *nodeWorker) search(p nodeSearchParams) (*ExecutionResult, error) {
 	}
 	st := w.state()
 	st.semHints, st.semActive = hintMap(p.Semantic), p.Fused
-	sessions, stats := loadSessions(st)
+	sessions, stats := loadSessionsContext(ctx, st)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	for _, s := range sessions {
 		s.Machine, s.MachineName = p.Machine, p.MachineName
 	}
 	// Repository files are the hub's: scan_files finds nothing here.
 	st.RepoDirs = nil
 	prog := withLimit(p.Program, programLimit(p.Program))
-	return executeSessions(st, sessions, stats, prog, w.now()), nil
+	res := executeSessionsContext(ctx, st, sessions, stats, prog, w.now())
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 // indexCursor orders sessions by update time, then id, so a page boundary between sessions updated at the same
@@ -159,11 +176,19 @@ type indexPage struct {
 
 // index is a page of the sessions updated after the cursor, oldest first, each compacted.
 func (w *nodeWorker) index(p indexParams) indexPage {
+	page, _ := w.indexContext(context.Background(), p)
+	return page
+}
+
+func (w *nodeWorker) indexContext(ctx context.Context, p indexParams) (indexPage, error) {
 	limit := p.Limit
 	if limit <= 0 || limit > indexPageSessions {
 		limit = indexPageSessions
 	}
-	sessions, stats := loadSessions(w.state())
+	sessions, stats := loadSessionsContext(ctx, w.state())
+	if err := ctx.Err(); err != nil {
+		return indexPage{Cursor: p.After}, err
+	}
 	missing := make(map[string]bool, len(p.Known))
 	for _, id := range p.Known {
 		missing[id] = true
@@ -193,7 +218,7 @@ func (w *nodeWorker) index(p indexParams) indexPage {
 		out.Sessions = append(out.Sessions, compactSession(s))
 		out.Cursor = indexCursor{At: s.UpdatedAt, ID: s.SessionID}
 	}
-	return out
+	return out, nil
 }
 
 // compactSession is a session as the synced index keeps it: its metadata and the user and assistant turns, each

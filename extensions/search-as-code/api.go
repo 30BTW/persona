@@ -136,6 +136,11 @@ func (a *app) apiSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	code, text := strings.TrimSpace(q.Get("code")), strings.TrimSpace(q.Get("q"))
+	if err := checkExternalSearchInput(code, text); err != nil {
+		apiFail(w, http.StatusBadRequest, "invalid_program", err.Error())
+		return
+	}
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	var prog SearchProgram
 	var scan *State
@@ -148,7 +153,7 @@ func (a *app) apiSearch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		prog, err = CompileProgram(CompileInput{
-			Query: strings.TrimSpace(q.Get("q")), Code: strings.TrimSpace(q.Get("code")), Recipe: rec,
+			Query: text, Code: code, Recipe: rec,
 			Scope: scope, Harness: q.Get("harness"), Model: q.Get("model"), Since: q.Get("since"),
 			Limit: cmp.Or(limit, defaultLim), ProjectKey: projectKey,
 		})
@@ -157,7 +162,11 @@ func (a *app) apiSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		prog, scan = pinProgram(prog, scope, projectKey), st.scanState()
 	})
-	if err = cmp.Or(rerr, err); err != nil {
+	if rerr != nil {
+		apiFail(w, http.StatusInternalServerError, "state", rerr.Error())
+		return
+	}
+	if err != nil {
 		apiFail(w, http.StatusBadRequest, "invalid_program", err.Error())
 		return
 	}
