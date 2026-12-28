@@ -38,9 +38,6 @@ func (s RoutineChecks) Select(ctx context.Context, machine, self string, lines [
 		return nil
 	}
 	current := s.started(machine, self, task.ID)
-	if current.IsZero() {
-		return nil
-	}
 
 	selected := make(map[string]bool)
 	refs := [][2]string{{machine, self}}
@@ -54,7 +51,7 @@ func (s RoutineChecks) Select(ctx context.Context, machine, self string, lines [
 			}
 			continue
 		}
-		if !l.At.Before(current) {
+		if current.IsZero() || !l.At.Before(current) {
 			continue
 		}
 		original := s.started(machine, l.Asker, task.ID)
@@ -82,22 +79,22 @@ func (s RoutineChecks) Select(ctx context.Context, machine, self string, lines [
 	return selected
 }
 
-// Prior rechecks the caller outside the write locks. A scheduled conversation
+// Report rechecks the caller outside the write locks. A scheduled conversation
 // can also host an ordinary interactive turn.
-func (s RoutineChecks) Prior(ctx context.Context, h Host, b *AskTodoBook, machine, self, id string, now time.Time, hidden map[string]bool) *AskTodo {
+func (s RoutineChecks) Report(ctx context.Context, h Host, b *AskTodoBook, machine, self, id string, now time.Time, hidden map[string]bool) (string, *AskTodo) {
+	runID, successor := s.sc.QuestionCheckRun(ctx, machine, self)
+	if !successor {
+		return runID, nil
+	}
 	a, ok := FindAskTodoRecord(ctx, h, b, id)
 	if !ok || string(a.SessionID) == self || hidden[string(a.SessionID)] {
-		return nil
-	}
-	task, ok := s.sc.ScheduledRoundOf(ctx, machine, self)
-	if !ok || task.RunSessionID != self {
-		return nil
+		return runID, nil
 	}
 	row := OpenLifecycle(ctx, h)[id]
 	line := prompts.SnapshotAsked{TodoID: id, Asker: string(a.SessionID), AskerMachine: string(a.MachineID), At: a.AskedAt,
 		NeedsRecheck: SnapshotNeedsRecheck(row.State(), overviewdigest.TimeValue(row.ExpiresAt()), a.AskedAt, now)}
 	if !s.Select(ctx, machine, self, []prompts.SnapshotAsked{line})[id] {
-		return nil
+		return runID, nil
 	}
-	return &a
+	return runID, &a
 }

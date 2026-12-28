@@ -31,7 +31,7 @@ func ScheduleChecks(h checkHost, b *AskTodoBook, rot *livesnapshot.AskRotation, 
 		}, func(AskTodo) bool { return false }, true)
 		return checks(ctx).batch(ctx, machine, self, lines, hidden(ctx, self), rot)
 	}
-	return schedule.WithQuestionChecks(selectBatch, func(ctx context.Context, run schedule.ScheduleRun) bool {
+	return schedule.WithQuestionChecks(selectBatch, func(ctx context.Context, run schedule.ScheduleRun) (complete, known bool) {
 		return checksConfirmed(ctx, h, run)
 	})
 }
@@ -48,13 +48,13 @@ func (s RoutineChecks) batch(ctx context.Context, machine, self string, lines []
 
 // Read persisted assessments, never the model's reply or the in-memory book.
 // A question that left the queue concurrently no longer needs a report.
-func checksConfirmed(ctx context.Context, h checkHost, run schedule.ScheduleRun) bool {
+func checksConfirmed(ctx context.Context, h checkHost, run schedule.ScheduleRun) (complete, known bool) {
 	var list []AskTodo
 	if h.Store() == nil || run.ID == "" {
-		return false
+		return false, false
 	}
 	if _, err := h.Store().Setting(ctx, Key, &list); err != nil {
-		return false
+		return false, false
 	}
 	for _, id := range run.QuestionChecks {
 		if id == "" {
@@ -62,7 +62,7 @@ func checksConfirmed(ctx context.Context, h checkHost, run schedule.ScheduleRun)
 		}
 		open, known := h.AskTodoStillOpen(ctx, id)
 		if !known {
-			return false
+			return false, false
 		}
 		if !open {
 			continue
@@ -76,15 +76,15 @@ func checksConfirmed(ctx context.Context, h checkHost, run schedule.ScheduleRun)
 			if !a.asker(run.MachineID, run.SessionID) {
 				check = a.RoutineCheck
 				if check == nil || string(check.Reporter) != run.SessionID {
-					return false
+					return false, true
 				}
 			}
 			ok = check != nil && string(check.RunID) == run.ID && !check.At.Before(run.At)
 			break
 		}
 		if !ok {
-			return false
+			return false, true
 		}
 	}
-	return true
+	return true, true
 }

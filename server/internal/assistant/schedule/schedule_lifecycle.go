@@ -322,7 +322,10 @@ func (c *Component) ReconcileRun(ctx context.Context, machine, sid string) {
 			return
 		}
 		if text == "" && runOutput(items) {
-			text = c.questionCheckFailure(ctx, r)
+			var known bool
+			if text, known = c.questionCheckFailure(ctx, r); !known {
+				return
+			}
 		}
 		r.DeliveryUnknown = false // the exact injected prompt and its end prove delivery
 		switch {

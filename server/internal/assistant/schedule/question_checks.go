@@ -6,16 +6,17 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type checkBatch [prompts.AskRecheckSlots]string
 
 type questionChecks struct {
 	selectBatch func(context.Context, string, string) prompts.Snapshot
-	confirmed   func(context.Context, ScheduleRun) bool
+	confirmed   func(context.Context, ScheduleRun) (complete, known bool)
 }
 
-func WithQuestionChecks(selectBatch func(context.Context, string, string) prompts.Snapshot, confirmed func(context.Context, ScheduleRun) bool) Option {
+func WithQuestionChecks(selectBatch func(context.Context, string, string) prompts.Snapshot, confirmed func(context.Context, ScheduleRun) (complete, known bool)) Option {
 	return func(c *Component) {
 		c.sourceChecks = questionChecks{selectBatch, confirmed}
 	}
@@ -37,18 +38,38 @@ func (c *Component) QuestionRound(ctx context.Context, machine, session string) 
 	return ok && t.CanCheckQuestions(machine, session)
 }
 
-// QuestionCheckRun binds a saved assessment to the actual scheduled input. An
-// interactive turn in the same conversation cannot satisfy a previous run.
-func (c *Component) QuestionCheckRun(ctx context.Context, machine, session string) string {
+// QuestionCheckRun binds the report to the scheduled input. Only a verified
+// grant on the same turn also permits a report on a predecessor's question.
+func (c *Component) QuestionCheckRun(ctx context.Context, machine, session string) (runID string, successor bool) {
 	r, ok := c.LiveRound(machine, session, time.Now())
 	if !ok || r.runID == "" {
-		return ""
+		return "", false
 	}
-	items, ok := c.host.LastTurnItems(ctx, machine, session)
-	if ok && runInput(items) == r.runID {
-		return r.runID
+	page, ok := c.readTurnOriginPage(ctx, machine, session)
+	if !ok || page.Partial || page.Fallback || len(page.Items) == 0 {
+		return "", false
 	}
-	return ""
+	_, turn := splitLastTurn(page.Items)
+	if origin := page.TurnOrigin; origin != nil {
+		if !origin.Complete || origin.Opening == nil || len(origin.UserItems) != 1 || origin.Opening.ID != origin.UserItems[0].ID {
+			return "", false
+		}
+		turn = []proto.Item{*origin.Opening}
+	}
+	if len(turn) == 0 {
+		return "", false
+	}
+	if runInput(turn) != r.runID {
+		// Older nodes kept the run key but not the ID in the prompt source.
+		// Only a manager-owned draft for this exact dispatch can substitute.
+		key := runKeyIn(turn[0])
+		draft, bound := c.currentTaskStateDraft(key)
+		if !bound || draft.RunID != r.runID || draft.TaskID != r.Task || !matchesRun(turn, ScheduleRun{ID: r.runID}, key) {
+			return "", false
+		}
+	}
+	t, granted := c.taskForRound(ctx, r, true)
+	return r.runID, granted && t.CanCheckQuestions(machine, session) && RoundTurn(turn, r.at, t.Label())
 }
 
 // Send the IDs in the task input itself. The node can omit identical context
@@ -60,16 +81,25 @@ func (c *Component) attachQuestionChecks(ctx context.Context, t Task, params map
 	s := c.sourceChecks.selectBatch(ctx, t.RunMachineID, t.RunSessionID)
 	ids := append(s.AskChecks(), s.RoutineChecks()...)
 	if len(ids) > 0 {
-		params["text"] = params["text"].(string) + "\n\n" + s.RenderQuestionChecks()
+		params["text"] = s.RenderQuestionChecks(params["text"].(string))
 	}
 	var batch checkBatch
 	copy(batch[:], ids)
 	return batch
 }
 
-func (c *Component) questionCheckFailure(ctx context.Context, run ScheduleRun) string {
-	if run.QuestionChecks == (checkBatch{}) || c.sourceChecks.confirmed != nil && c.sourceChecks.confirmed(ctx, run) {
-		return ""
+// An unavailable reader is not evidence of a missing report. Keep the
+// receipt unresolved so reconciliation can inspect it again without a send.
+func (c *Component) questionCheckFailure(ctx context.Context, run ScheduleRun) (text string, known bool) {
+	if run.QuestionChecks == (checkBatch{}) {
+		return "", true
 	}
-	return i18n.T(c.lang(ctx), "assistant-schedule.question_checks_missing")
+	if c.sourceChecks.confirmed == nil {
+		return "", false
+	}
+	complete, known := c.sourceChecks.confirmed(ctx, run)
+	if !known || complete {
+		return "", known
+	}
+	return i18n.T(c.lang(ctx), "assistant-schedule.question_checks_missing"), true
 }

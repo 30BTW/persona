@@ -56,16 +56,12 @@ func (s Snapshot) RoutineChecks() []string {
 	return s.checksFor(false)
 }
 
-// RenderQuestionChecks reuses the snapshot instructions without any question text.
-func (s Snapshot) RenderQuestionChecks() string {
-	var text string
-	if ids := s.AskChecks(); len(ids) != 0 {
-		text = render("assistant/snapshot_ask_checks", ids)
-	}
-	if ids := s.RoutineChecks(); len(ids) != 0 {
-		text += "\n" + render("assistant/snapshot_routine_checks", ids)
-	}
-	return text
+// RenderQuestionChecks adds only the selected IDs and their instructions.
+func (s Snapshot) RenderQuestionChecks(task string) string {
+	return render("assistant/task_question_checks", struct {
+		Task string
+		Snapshot
+	}{task, s})
 }
 
 func (s Snapshot) checksFor(mine bool) []string {

@@ -3662,7 +3662,14 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 					return
 				}
 			}
-			if text = c.questionCheckFailure(ctx, run); text != "" {
+			var checksKnown bool
+			if text, checksKnown = c.questionCheckFailure(ctx, run); !checksKnown {
+				saveStagedState = true
+				unconfirmed()
+				cancelVerify()
+				return
+			}
+			if text != "" {
 				missingChecks = true
 				break
 			}

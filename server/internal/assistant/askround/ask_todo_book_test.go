@@ -194,24 +194,29 @@ func TestScheduledQuestionChecksNeedPersistedReceipts(t *testing.T) {
 	}
 	record(mine, nil, "other-run")
 	record(other, &other, run.ID)
-	if checksConfirmed(ctx, h, run) {
+	if checked, known := checksConfirmed(ctx, h, run); !known || checked {
 		t.Fatal("a partial batch and a report from another run counted as completion")
 	}
 	h.stillOpen = func(id string) (bool, bool) { return id != string(mine.TodoID), true }
-	if !checksConfirmed(ctx, h, run) {
+	if checked, known := checksConfirmed(ctx, h, run); !known || !checked {
 		t.Fatal("a question closed concurrently still needed a check")
 	}
 	h.stillOpen = nil
 	b.list[0].Recheck.RunID = assistantwire.ScheduleRunID(run.ID)
-	if checksConfirmed(ctx, h, run) {
+	if checked, known := checksConfirmed(ctx, h, run); !known || checked {
 		t.Fatal("unpersisted change satisfied a scheduled run")
 	}
 	record(mine, nil, run.ID)
-	if !checksConfirmed(ctx, h, run) {
+	if checked, known := checksConfirmed(ctx, h, run); !known || !checked {
 		t.Fatal("both the original asker and its successor persisted checks")
 	}
+	h.stillOpen = func(string) (bool, bool) { return false, false }
+	if _, known := checksConfirmed(ctx, h, run); known {
+		t.Fatal("unreadable question state was treated as a missing report")
+	}
+	h.stillOpen = nil
 	run.SessionID = "different"
-	if checksConfirmed(ctx, h, run) {
+	if checked, known := checksConfirmed(ctx, h, run); !known || checked {
 		t.Fatal("a different session claimed the reports")
 	}
 }
