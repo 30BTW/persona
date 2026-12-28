@@ -347,6 +347,9 @@
   function onWindowBlur() {
     clearSpacePassthrough();
   }
+  function onPageHide() {
+    stopAnnotation();
+  }
   function onVisibilityChange() {
     if (document.hidden || document.visibilityState === "hidden") clearSpacePassthrough();
   }
@@ -434,6 +437,7 @@
     document.addEventListener("visibilitychange", onVisibilityChange, true);
     if (typeof globalThis.addEventListener === "function") {
       globalThis.addEventListener("blur", onWindowBlur);
+      globalThis.addEventListener("pagehide", onPageHide);
     }
     return true;
   }
@@ -452,6 +456,7 @@
     document.removeEventListener("visibilitychange", onVisibilityChange, true);
     if (typeof globalThis.removeEventListener === "function") {
       globalThis.removeEventListener("blur", onWindowBlur);
+      globalThis.removeEventListener("pagehide", onPageHide);
     }
     currentEl = null;
     picked = [];

@@ -32,7 +32,11 @@ async function worker(t, data = {}) {
   globalThis.chrome = chrome;
   t.after(() => { delete globalThis.chrome; });
   await import(`../background.js?${t.name}`);
-  const message = (type) => new Promise(resolve => chrome.runtime.onMessage.fire({ type }, {}, resolve));
+  const message = (type) => new Promise(resolve => chrome.runtime.onMessage.fire(
+    { type },
+    chrome.runtime.id ? { id: chrome.runtime.id } : {},
+    resolve,
+  ));
   return { ...chrome, menus, sent, message };
 }
 
@@ -330,7 +334,7 @@ test("background serializes popup URL-rule writes with disableOnSite and toggle 
     closedReply,
   );
   const disableDone = new Promise((resolve) =>
-    w.runtime.onMessage.fire({ type: "persona.disableOnSite", url: "https://second.example/path" }, {}, resolve));
+    w.runtime.onMessage.fire({ type: "persona.disableOnSite", url: "https://second.example/path" }, { id: "ext-persona-test" }, resolve));
 
   // Popup toggles selection ON then OFF while port closes immediately.
   w.runtime.onMessage.fire({ type: "persona.saveTogglePreference", key: "selection", enabled: true }, popupSender, closedReply);
@@ -404,4 +408,75 @@ test("runTogglePersona deduplicates by arrival time across slow writes and queue
   assert.equal(resA.enabled, true, "first distinct press should toggle false -> true");
   assert.equal(resB.enabled, false, "second distinct press 700ms later must not collapse behind slow popup write");
   assert.equal(data["persona.showSelectionButton"], false);
+});
+
+test("background onMessage rejects foreign extension senders and swallows closed-port sendResponse throws", async (t) => {
+  const data = {
+    "persona.inPageHotkeys": true,
+    "persona.showSelectionButton": false,
+    "persona.contextMenusEnabled": true,
+  };
+  const w = await worker(t, data);
+  let commandsCalls = 0;
+  let captureCalls = 0;
+  w.runtime.id = "ext-persona-owner";
+  w.commands.getAll = (cb) => { commandsCalls++; cb([]); };
+  w.tabs.captureVisibleTab = async () => { captureCalls++; return "data:image/png;base64,AA"; };
+
+  const foreignSenders = [
+    {},
+    null,
+    { id: "foreign-extension" },
+    { id: "foreign-extension", tab: { id: 1, windowId: 1 }, frameId: 0, documentId: "d1", url: "https://example.com" },
+  ];
+  const rpcs = [
+    { type: "persona.getSettings" },
+    { type: "persona.toggleEnabled" },
+    { type: "persona.getCommandBindings" },
+    { type: "persona.captureScreenshot" },
+    { type: "persona.listDestinations" },
+    { type: "persona.disableOnSite", url: "https://evil.example/page" },
+    { type: "persona.prepareComment", selection: "hi" },
+    { type: "persona.submitComment", attempt: {}, retry: false },
+  ];
+  for (const sender of foreignSenders) {
+    for (const msg of rpcs) {
+      let reply;
+      const asyncFlag = w.runtime.onMessage.fire(msg, sender, (res) => { reply = res; });
+      assert.equal(asyncFlag, false, `foreign sender must be rejected synchronously for ${msg.type}`);
+      assert.deepEqual(reply, { ok: false, error: "Unauthorized" }, `foreign sender must receive Unauthorized for ${msg.type}`);
+      assert.doesNotThrow(
+        () => w.runtime.onMessage.fire(msg, sender, () => { throw new Error("port closed"); }),
+        `foreign sender with closed port must not throw for ${msg.type}`,
+      );
+    }
+    let unrelatedReplied = false;
+    assert.equal(
+      w.runtime.onMessage.fire({ type: "thirdparty.ping" }, sender, () => { unrelatedReplied = true; }),
+      false,
+      "unrelated foreign message must be ignored synchronously",
+    );
+    assert.equal(unrelatedReplied, false, "unrelated foreign message must not receive a Persona reply");
+  }
+  await new Promise((r) => setImmediate(r));
+  assert.equal(commandsCalls, 0, "foreign getCommandBindings must not invoke chrome.commands.getAll");
+  assert.equal(captureCalls, 0, "foreign captureScreenshot must not invoke chrome.tabs.captureVisibleTab");
+  assert.equal(data["persona.showSelectionButton"], false, "foreign toggleEnabled must not mutate storage");
+  assert.equal(data["persona.urlRulesList"], undefined, "foreign disableOnSite must not mutate storage");
+
+  // Same-extension sender whose port closes while async RPC is in flight must not leak unhandledRejection.
+  const sameSender = { id: "ext-persona-owner", tab: { id: 1, windowId: 1 }, frameId: 0, documentId: "d1", url: "https://ok.example" };
+  let unhandled;
+  const onUnhandled = (err) => { unhandled = err; };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const throwingReply = () => { throw new Error("The message port closed before a response was received."); };
+    for (const msg of rpcs) {
+      w.runtime.onMessage.fire(msg, sameSender, throwingReply);
+    }
+    for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+    assert.equal(unhandled, undefined, `closed-port sendResponse must not leak unhandledRejection: ${unhandled}`);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
 });
