@@ -362,6 +362,12 @@
   selected dates. Keep exact busy intervals separate from the compacted
   list when calculating daily totals.
 
+- An itinerary delay must follow elapsed time in the original sequence
+  (#45386). Keep the latest outstanding finish on both timelines and
+  distinguish an already short transfer from additional pressure. Each
+  later shift is bounded separately. Test a one-minute overrun and an
+  arrival with the same clock reading after the offset changes.
+
 - A trip plan just outside a search date can still consume transfer time (#45124).
   Apply the connection allowance on the timeline before clipping to local hours.
   Merge nested bookings before measuring gaps and preserve both offsets when a

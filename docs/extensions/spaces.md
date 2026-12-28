@@ -521,6 +521,83 @@ One start counts at most once. A negative gap is an overlap. A gap from zero up 
 but excluding, your chosen minimum is a short connection. Setting the minimum to zero
 keeps the overlap checks. The minimum does not estimate travel time between addresses.
 
+### Check a delay
+
+Ask Assistant “My train will arrive 50 minutes late. I can move the
+walk by up to 45 minutes. Can I still reach the timed entry with my
+usual connection allowance?” Start with an enabled itinerary. Check
+the train and walk IDs in `trip_report`. Use `trip_delay` with the
+selected trip and replace the example IDs with the saved ones.
+
+```json
+{
+  "trip_id": "e1",
+  "plan_id": "e2",
+  "mode": "arrival",
+  "delay_minutes": 50,
+  "flexible": [
+    {"plan_id": "e3", "max_delay_minutes": 45}
+  ]
+}
+```
+
+`arrival` changes only the end of the selected plan. Use `whole` when
+departure and arrival move by the same number of elapsed minutes.
+Choose 1–2,880 minutes of delay. By default all other stops remain
+fixed. List up to 12 later activities the traveler would be willing to
+start later and a limit of 1–2,880 minutes for each. Their durations
+stay unchanged. Stays and other entries marked to allow overlap do not
+constrain the sequence.
+
+#### Read the connections
+
+Consider a 10:00 arrival, an 11:00–12:00 walk and a 13:30 reservation,
+all in one zone. With a 45-minute minimum, there are 15 minutes to
+spare before the walk. A 50-minute delay requires starting the walk
+at 11:35. Finishing at 12:35 still leaves 55 minutes for the next
+connection. In this example the maximum absorbable delay rises from
+15 to 60 minutes when the walk can move by 45 minutes.
+
+- `connection_headroom` uses the original gaps, the saved minimum and
+  the explicitly allowed shifts. It considers connections only. The
+  trip boundaries, booking restrictions and live availability are
+  separate. A missing estimate can mean there is no later timed stop,
+  incomplete time information or an existing connection problem.
+- `effects` follows the original order of real instants. Each row
+  shows both local endpoints, including offsets. The latest preceding
+  finish controls a transfer. An overlap has a negative gap. The
+  required extra minutes include any overlap and the saved minimum.
+- The calculation moves a flexible activity only as far as needed to
+  compensate for this delay, up to its limit. Existing short connections
+  stay separate. Check the first new or worse gap before relying on
+  subsequent conditional times. Fixed tickets are never moved silently.
+  Once the projected latest finish returns to the original timeline,
+  later unaffected stops are omitted.
+- Review up to 40 affected rows. If any are missing, `omitted_effects`
+  reports the number and no change can be applied. The report excludes
+  prices, addresses, booking identifiers and private notes. Plan titles
+  can still be sensitive.
+
+#### Save local clock changes
+
+A preview with `can_apply` requires complete trip boundaries, no
+unresolved times on sequential plans, no current or new connection
+problems, and all dates within the trip. Linked calendar bookings
+can be simulated. A proposed edit to one prevents saving. Unchanged
+bookings can still serve as fixed constraints.
+
+After reviewing all local changes, pass the same parameters to
+`trip_delay_apply` along with the returned `revision` and `preview`.
+The storage update rebuilds the scenario and verifies the resulting
+instants before replacing any records. Only the named stop and the
+flexible plans that need adjustment change. Each keeps its own zones,
+with explicit offsets for repeated clock times. A date can roll over
+at midnight. Trip dates, costs, packing and notes are preserved.
+
+Check `trip_report` after a lost response. Applying the same preview
+again cannot add a second delay. These tools have no live transport
+data and make no changes to external reservations or calendars.
+
 ### Move or export dates
 
 Choose **Change dates**, enter a new departure day and preview the result. Review the

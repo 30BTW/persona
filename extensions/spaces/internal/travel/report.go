@@ -248,10 +248,9 @@ func (p Plan) NeedsReview() bool {
 	return p.TimeProblem != "" || p.Outside || p.Connection != nil && p.Connection.Problem != ""
 }
 
-// Count each blocked start once against the latest outstanding finish.
-// Checking only the preceding start would miss an event nested inside a
-// longer booking. Stays marked as parallel do not consume connection time.
-func (r *Report) connections() {
+// Connection checks and delay projections use the same actual order.
+// Stays marked as parallel do not consume connection time.
+func (r *Report) timedSequence() []*Plan {
 	var ordered []*Plan
 	for i := range r.Plans {
 		p := &r.Plans[i]
@@ -262,8 +261,14 @@ func (r *Report) connections() {
 	slices.SortFunc(ordered, func(a, b *Plan) int {
 		return cmp.Or(a.Start.Compare(b.Start), b.End.Compare(a.End), strings.Compare(a.ID, b.ID))
 	})
+	return ordered
+}
+
+// Count each blocked start once against the latest outstanding finish.
+// The preceding start may be nested inside a longer booking.
+func (r *Report) connections() {
 	var last *Plan
-	for _, p := range ordered {
+	for _, p := range r.timedSequence() {
 		if last != nil {
 			seconds := p.Start.Unix() - last.End.Unix()
 			c := &Connection{AfterID: last.ID, AfterTitle: last.Title, Minutes: seconds / 60}

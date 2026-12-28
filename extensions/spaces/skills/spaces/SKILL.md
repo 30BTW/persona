@@ -7,7 +7,7 @@ description: 用户的「空间」：用类型、属性和关联管理任何一�
 
 空间里的东西都有类型（比如 目标、任务、书、物品）。每个类型有自己的属性、生命周期、卡片和视图，页面、看板、进度和汇总都从这份结构生成，所以改动结构前要先看清结构。
 
-The read-only tools are `schema`, `query`, `trip_report`, `trip_calendar`, `trip_preview`, `trip_import_preview`, `trip_canceled`, `trip_expenses`, `trip_split_preview`, `trip_statement`, `subscription_plan`, `project_plan`, `project_workload`, `bookmark_preview`, `trip_packing` and `trip_openings`. Explain changes and ask before running a write. Reply in the user's language.
+The read-only tools are `schema`, `query`, `trip_report`, `trip_calendar`, `trip_preview`, `trip_import_preview`, `trip_canceled`, `trip_expenses`, `trip_split_preview`, `trip_statement`, `subscription_plan`, `project_plan`, `project_workload`, `bookmark_preview`, `trip_packing`, `trip_openings` and `trip_delay`. Explain changes and ask before running a write. Reply in the user's language.
 
 ## Bring browser bookmarks into a reading space
 
@@ -47,6 +47,13 @@ Use `subscription_plan` for upcoming bills, spending comparisons and the owner's
 2. Use `missing` to review suggestions and `variants` when naming or categories differ. A suggestion counts each distinct trip once. Explain how often it was actually packed. Use `packed_only` or `min_trips` to narrow evidence when requested. Inspect `current`, `duplicates` and `unpacked` separately. Never infer a quantity from repeated names.
 3. Preview an exact selection with `trip_packing` and the original `trip_id`, `source_ids`, filters and `revision`. Pass `changes` containing up to twelve total `copy_ids`, `pack_ids` or `unpack_ids`. Omit section and offset. Show the destination, every selected name, category and action and the resulting counts.
 4. Only after the owner agrees, pass the same request plus the exact `preview` to `trip_packing_apply`. New items start unpacked, without old notes or custom fields. No reference trip is edited. After any stale or uncertain result, reread the lists before proposing another batch.
+
+## Check a delayed arrival or departure
+
+1. Read `trip_report` for the chosen itinerary. Confirm the exact delayed plan and the minutes of delay. Use `trip_delay` with `mode: arrival` when only the end changes, or `whole` when both ends move by the same elapsed time. Never infer a schedule change from an unverified forecast.
+2. Keep later stops fixed by default. Use `flexible` only for activities the owner is willing to move, each with its exact plan ID and maximum delay. A connection buffer is the owner's planning rule. It cannot establish a real transfer, check-in deadline or transport availability.
+3. Explain the original and proposed local times including offset changes, the first new or worse connection, earlier problems, any dependent later rows and the fixed versus flexible headroom. Check `save_blockers`. Do not claim a missed connection can be made because a later gap absorbs the delay.
+4. Review every proposed edit with the owner. Only after permission, and only with `can_apply`, repeat the complete request plus `revision` and `preview` in `trip_delay_apply`. This changes local Spaces plans only. It cannot change linked reservations or contact anyone. After an uncertain response check `trip_report` and never retry the delay on a new preview without approval.
 
 ## Find a time on a trip
 
