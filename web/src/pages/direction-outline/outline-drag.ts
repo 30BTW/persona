@@ -35,6 +35,7 @@ export function outlineDropAt(x: number, y: number, subject: OutlineDragSubject,
   if (!hit) return null;
   const kind = hit.dataset.outlineDrop;
   if (kind === "new") return { kind: "new-group" };
+  if (kind !== "group" && kind !== "row") return null;
   const target = hit.dataset.outlineDropId;
   if (!target || target === subject.id) return null;
   const box = hit.getBoundingClientRect();
@@ -90,6 +91,10 @@ export function useOutlineDrag({ canDrop, onDrop, onStep }: OutlineDragOptions) 
     const move = (ev: PointerEvent) => {
       const l = live.current;
       if (!l || ev.pointerId !== l.pointer) return;
+      if (ev.pointerType === "mouse" && ev.buttons === 0) {
+        stop();
+        return;
+      }
       if (!l.active && Math.hypot(ev.clientX - l.startX, ev.clientY - l.startY) < DRAG_THRESHOLD_PX) return;
       l.active = true;
       ev.preventDefault();
@@ -100,12 +105,15 @@ export function useOutlineDrag({ canDrop, onDrop, onStep }: OutlineDragOptions) 
     const up = (ev: PointerEvent) => {
       const l = live.current;
       if (!l || ev.pointerId !== l.pointer) return;
-      const { active, drop } = l;
+      const { active, drop, subject } = l;
       stop();
-      if (active && drop) latest.current.onDrop(l.subject, drop);
+      if (active && drop && latest.current.canDrop(subject, drop)) latest.current.onDrop(subject, drop);
     };
     const cancel = (ev: PointerEvent) => {
       if (live.current && ev.pointerId === live.current.pointer) stop();
+    };
+    const blur = () => {
+      if (live.current) stop();
     };
     const key = (ev: globalThis.KeyboardEvent) => {
       if (ev.key === "Escape" && live.current) {
@@ -117,11 +125,13 @@ export function useOutlineDrag({ canDrop, onDrop, onStep }: OutlineDragOptions) 
     win.addEventListener("pointermove", move, { passive: false });
     win.addEventListener("pointerup", up);
     win.addEventListener("pointercancel", cancel);
+    win.addEventListener("blur", blur);
     win.addEventListener("keydown", key, true);
     detach.current = () => {
       win.removeEventListener("pointermove", move);
       win.removeEventListener("pointerup", up);
       win.removeEventListener("pointercancel", cancel);
+      win.removeEventListener("blur", blur);
       win.removeEventListener("keydown", key, true);
       try {
         if (handle.hasPointerCapture?.(e.pointerId)) handle.releasePointerCapture(e.pointerId);
