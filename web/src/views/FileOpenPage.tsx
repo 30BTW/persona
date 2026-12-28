@@ -1,8 +1,8 @@
 // Tokenless `/file` open-in-new-tab handoff page: mints a short-lived single-resource signed URL using the browser's
 // normal Authorization header so plain file links never carry long-lived device tokens in DOM, copied links, or history.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
-import { api, enc, errorText, fileDownloadURL, isAbort } from "../lib/api";
+import { api, credentialOwner, enc, errorText, fileDownloadURL, isAbort, subscribeCredentialOwner } from "../lib/api";
 import { dirName, fileName } from "../lib/files";
 import { navigate, type Route } from "../lib/router";
 import { safeApiPath } from "../lib/safe-media-url";
@@ -58,20 +58,81 @@ function validatedTarget(route: FileOpenRoute): { apiURL: string; name: string; 
 }
 
 export function FileOpenPage({ route }: { route: FileOpenRoute }) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const resolved = validatedTarget(route);
-  const [phase, setPhase] = useState<Phase>(() => (resolved ? { kind: "loading" } : { kind: "invalid" }));
+  const targetKey = resolved
+    ? JSON.stringify([
+        owner,
+        resolved.apiURL,
+        resolved.inlineNavigate,
+        resolved.name,
+        resolved.machine?.mid ?? "",
+        resolved.machine?.path ?? "",
+        route.cwd ?? "",
+        Boolean(route.download),
+      ])
+    : "";
+  const [phaseState, setPhaseState] = useState<{ key: string; phase: Phase }>(() => ({
+    key: targetKey,
+    phase: resolved ? { kind: "loading" } : { kind: "invalid" },
+  }));
   const [attempt, setAttempt] = useState(0);
-  const [downloading, setDownloading] = useState(false);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+
+  const mountedRef = useRef(true);
+  const scopeEpochRef = useRef(0);
+  const opSeqRef = useRef(0);
+  const redownloadBusyRef = useRef(false);
+
+  useLayoutEffect(() => {
+    scopeEpochRef.current += 1;
+    redownloadBusyRef.current = false;
+    return () => {
+      scopeEpochRef.current += 1;
+      redownloadBusyRef.current = false;
+    };
+  }, [targetKey]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scopeEpochRef.current += 1;
+      opSeqRef.current += 1;
+      redownloadBusyRef.current = false;
+    };
+  }, []);
+
+  const phase: Phase = !resolved
+    ? { kind: "invalid" }
+    : phaseState.key === targetKey
+      ? phaseState.phase
+      : { kind: "loading" };
+  const downloading = Boolean(targetKey) && downloadingKey === targetKey;
 
   const label = resolved?.name || "";
 
   useEffect(() => {
-    if (!resolved) {
-      setPhase({ kind: "invalid" });
+    if (!resolved || !targetKey) {
+      setPhaseState({ key: "", phase: { kind: "invalid" } });
+      setDownloadingKey(null);
       return;
     }
     const ac = new AbortController();
-    setPhase({ kind: "loading" });
+    const reqKey = targetKey;
+    const reqOwner = owner;
+    const reqEpoch = scopeEpochRef.current;
+    const reqSeq = ++opSeqRef.current;
+    let inlineTimer: number | undefined;
+    const isCurrent = () =>
+      mountedRef.current &&
+      !ac.signal.aborted &&
+      scopeEpochRef.current === reqEpoch &&
+      opSeqRef.current === reqSeq &&
+      credentialOwner() === reqOwner;
+
+    setPhaseState({ key: reqKey, phase: { kind: "loading" } });
+    setDownloadingKey(null);
 
     (async () => {
       if (resolved.machine && !route.download) {
@@ -80,26 +141,26 @@ export function FileOpenPage({ route }: { route: FileOpenRoute }) {
             `/machines/${enc(resolved.machine.mid)}/stat?paths=${enc(resolved.machine.path)}&cwd=${enc(route.cwd ?? "")}`,
             { signal: ac.signal },
           );
-          if (ac.signal.aborted) return;
+          if (!isCurrent()) return;
           if (stat?.stats?.[0]?.kind === "dir") {
             navigate({ name: "machine", mid: resolved.machine.mid, subview: "files", path: resolved.machine.path }, true);
             return;
           }
         } catch (err) {
-          if (ac.signal.aborted || isAbort(err)) return;
+          if (!isCurrent() || isAbort(err)) return;
           // Fall through to signing/downloading if stat is unavailable on older nodes.
         }
       }
 
       const signed = await signURL(resolved.apiURL, { fresh: true, signal: ac.signal });
-      if (ac.signal.aborted) return;
+      if (!isCurrent()) return;
       if (!signed) throw new Error(t("file-open.invalid_link"));
 
       if (resolved.inlineNavigate) {
         window.location.replace(signed);
         // If the hub answers with Content-Disposition: attachment instead of inline, keep the tab informative.
-        window.setTimeout(() => {
-          if (!ac.signal.aborted) setPhase({ kind: "started" });
+        inlineTimer = window.setTimeout(() => {
+          if (isCurrent()) setPhaseState({ key: reqKey, phase: { kind: "started" } });
         }, 1200);
         return;
       }
@@ -111,27 +172,54 @@ export function FileOpenPage({ route }: { route: FileOpenRoute }) {
       document.body.append(a);
       a.click();
       a.remove();
-      setPhase({ kind: "started" });
+      setPhaseState({ key: reqKey, phase: { kind: "started" } });
     })().catch((err: unknown) => {
-      if (ac.signal.aborted || isAbort(err)) return;
-      setPhase({ kind: "error", message: errorText(err) });
+      if (!isCurrent() || isAbort(err)) return;
+      setPhaseState({ key: reqKey, phase: { kind: "error", message: errorText(err) } });
     });
 
-    return () => ac.abort();
-  }, [resolved?.apiURL, resolved?.inlineNavigate, resolved?.name, resolved?.machine?.mid, resolved?.machine?.path, route.cwd, route.download, attempt]);
+    return () => {
+      ac.abort();
+      if (inlineTimer !== undefined) window.clearTimeout(inlineTimer);
+      opSeqRef.current += 1;
+    };
+  }, [targetKey, owner, resolved?.apiURL, resolved?.inlineNavigate, resolved?.name, resolved?.machine?.mid, resolved?.machine?.path, route.cwd, route.download, attempt]);
 
   const redownload = useCallback(async () => {
-    if (!resolved || downloading) return;
-    setDownloading(true);
+    if (!resolved || !targetKey || redownloadBusyRef.current) return;
+    const reqKey = targetKey;
+    const reqOwner = owner;
+    const reqEpoch = scopeEpochRef.current;
+    if (!mountedRef.current || credentialOwner() !== reqOwner) return;
+    const reqSeq = ++opSeqRef.current;
+    redownloadBusyRef.current = true;
+    setDownloadingKey(reqKey);
     try {
       await downloadHubFile(resolved.apiURL, resolved.name);
-      setPhase({ kind: "started" });
+      if (
+        mountedRef.current &&
+        scopeEpochRef.current === reqEpoch &&
+        opSeqRef.current === reqSeq &&
+        credentialOwner() === reqOwner
+      ) {
+        setPhaseState({ key: reqKey, phase: { kind: "started" } });
+      }
     } catch (err) {
-      setPhase({ kind: "error", message: errorText(err) });
+      if (
+        mountedRef.current &&
+        scopeEpochRef.current === reqEpoch &&
+        opSeqRef.current === reqSeq &&
+        credentialOwner() === reqOwner
+      ) {
+        setPhaseState({ key: reqKey, phase: { kind: "error", message: errorText(err) } });
+      }
     } finally {
-      setDownloading(false);
+      if (scopeEpochRef.current === reqEpoch && opSeqRef.current === reqSeq) {
+        redownloadBusyRef.current = false;
+        if (mountedRef.current) setDownloadingKey(null);
+      }
     }
-  }, [resolved, downloading]);
+  }, [resolved, targetKey, owner]);
 
   const openInApp = useCallback(() => {
     if (!resolved?.machine) {
