@@ -25,6 +25,19 @@ const ModuleID = "knowledge-history"
 // until #16266: switching it off switches the import off too.
 const PagesModuleID = "knowledge-ui"
 
+// SupervisedJobIdentity is the persisted supervised_jobs identity of history
+// source lines (probe_kind/probe_target). The generic background-job watcher
+// receives it from this seam when the source is registered; it never names the
+// identity itself. Existing rows keep this exact value.
+const (
+	SupervisedJobKind   = "builtin"
+	SupervisedJobTarget = "kb_history"
+)
+
+// SupervisedJobTitle names a newly registered history source row. Existing
+// rows keep their stored title.
+func SupervisedJobTitle(source string) string { return "History source " + source }
+
 // Layer is what the core asks of the knowledge history module. The consent/checkpoint projection is core-owned
 // (internal/kb/historyconsent); the module is the driver.
 type Layer interface {

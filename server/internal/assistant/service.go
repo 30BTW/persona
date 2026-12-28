@@ -938,7 +938,7 @@ func New(o Options) *Service {
 	s.lark.timings, s.lark.lists = maps.Clone(o.LarkTimings), maps.Clone(o.LarkTimingLists)
 	s.loadRecording()
 	s.knowledge.LoadUI() // the knowledge history import's module (knowledge/knowledge_ui.go)
-	reg.Register(bgjob.WithExtensions(s, s.knowledge, &s.extEvents.jobs))
+	reg.Register(bgjob.WithExtensions(s, &s.extEvents.jobs, s.knowledge))
 	reg.Register(knowledge.NewModule(s.knowledge)) // the knowledge base's entries, through its own Kernel
 	s.durableHistory().Routes()
 	reg.Register(newInboxModule(s)) // the Inbox's routes, bus methods, hooks and snapshot part (inbox_module.go)

@@ -213,6 +213,12 @@ func (c *Component) hostPressureForeground() pressurewire.Foreground {
 		DBLockNotAvailableTotal: lockRefused}
 }
 func (c *Component) JobWakes() <-chan string { return c.kb.history.jobWake }
+func (c *Component) JobIdentity() (string, string) {
+	return knowledgeuihost.SupervisedJobKind, knowledgeuihost.SupervisedJobTarget
+}
+func (c *Component) JobTitle(source string) string {
+	return knowledgeuihost.SupervisedJobTitle(source)
+}
 func (c *Component) JobSnapshots(ctx context.Context) []bgjobwire.JobSnapshot {
 	ctx, done, _, ok := c.historyRun(ctx)
 	if !ok {
