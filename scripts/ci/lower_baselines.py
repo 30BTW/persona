@@ -39,6 +39,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON = sys.executable or "python3"
 TAIL_LINES = 15  # lines of a failed update's output shown in the report
+KILL_DRAIN_TIMEOUT = 5  # bounded wait to drain stdout after SIGKILL on timeout
 
 
 class Ratchet:
@@ -307,16 +308,37 @@ def run_command(root, ratchet):
         return 127, str(error)
     try:
         out, _ = process.communicate(timeout=ratchet.timeout)
-    except subprocess.TimeoutExpired:
-        try:
-            if group:
+    except subprocess.TimeoutExpired as timeout_error:
+        if group:
+            try:
                 os.killpg(process.pid, signal.SIGKILL)
-            else:
+            except (ProcessLookupError, PermissionError):
+                try:
+                    process.kill()
+                except (ProcessLookupError, PermissionError):
+                    pass
+        else:
+            try:
                 process.kill()
-        except (ProcessLookupError, PermissionError):
-            process.kill()
-        out, _ = process.communicate()
-        return None, out.decode("utf-8", "replace")
+            except (ProcessLookupError, PermissionError):
+                pass
+        try:
+            out, _ = process.communicate(timeout=KILL_DRAIN_TIMEOUT)
+        except subprocess.TimeoutExpired as drain_error:
+            if process.stdout is not None:
+                try:
+                    process.stdout.close()
+                except OSError:
+                    pass
+            try:
+                process.wait(timeout=KILL_DRAIN_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                pass
+            out = drain_error.output if drain_error.output is not None else timeout_error.output
+        if out is None:
+            out = b""
+        text = out.decode("utf-8", "replace") if isinstance(out, bytes) else out
+        return None, text
     return process.returncode, out.decode("utf-8", "replace")
 
 
