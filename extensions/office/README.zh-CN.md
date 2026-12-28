@@ -177,7 +177,15 @@ office word-diff earlier.docx revised.docx --section replaced --excerpts
 保存的域结果可能已过期。需要检查各文件中保留的修订和域时，请分别使用 `review`。
 正文含文本框、备用内容或嵌入文档引用时停止比较。
 
-同一表格编号和列的原文可在插入行后继续匹配。仅出现一次的段落跨过保留文字时可推断为移动。
+[标为删除的行](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.deleted?view=openxml-3.0.1)
+和[标为删除的单元格](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.celldeletion?view=openxml-3.0.1)
+中仍可能有普通文字。比较时会跳过其中的段落和嵌套表格。`excluded_deleted_rows` 和
+`excluded_deleted_cells` 统计当前的删除标记。`excluded_deleted_table_paragraphs` 统计由此跳过的段落，
+也计入 `empty_or_excluded_paragraphs`。仅删除段落标记不会排除段落文字。历史属性快照不影响当前行。
+
+报告中的位置和结构数量取自原文档。匹配时按排除删除项之后的表格、行和单元格顺序计算。
+例如接受前一格的删除后，同一段文字即使在新版中向前移动一列也能匹配。
+删除标记出现过晚或互相矛盾时停止比较。同一表格保留列的原文可在插入行后继续匹配。仅出现一次的段落跨过保留文字时可推断为移动。
 前后各有一个段落且位置在同一正文区域或同一表格位置时可推断为替换。
 小范围使用有计算上限的公共子序列匹配，大范围按顺序寻找两版都只出现一次的段落。
 仍无法可靠配对时显示 `alignment_limited`。请通过 `--section unresolved` 查看两侧范围并人工核对，

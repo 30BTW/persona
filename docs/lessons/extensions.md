@@ -239,6 +239,12 @@
   excerpts against unrelated later text. Keep field marker stacks separate
   across notes, comments and nested text boxes.
 
+- A deleted Word row can still contain ordinary runs (#45357). Read
+  current row and cell properties before their paragraphs, skip prior
+  property snapshots and keep source coordinates separate from the
+  surviving comparison columns. A deletion on a paragraph mark alone
+  does not remove the paragraph's words.
+
 - A Word paragraph may keep its text across a change in run boundaries
   (#45335). Join its runs before matching and number empty paragraphs
   before excluding them. A tab stop in paragraph properties is not a

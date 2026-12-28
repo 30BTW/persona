@@ -92,7 +92,7 @@ func compareWordFiles(opt wordDiffOptions) (wordComparison, error) {
 	if err != nil {
 		return wordComparison{}, err
 	}
-	scope := fmt.Sprintf("word-diff-v1/%s/%s/%s/%t", before.digest, after.digest, opt.section, opt.excerpts)
+	scope := fmt.Sprintf("word-diff-v2/%s/%s/%s/%t", before.digest, after.digest, opt.section, opt.excerpts)
 	revision := fmt.Sprintf("%x", sha256.Sum256([]byte(scope)))
 	if opt.revision != "" && opt.revision != revision {
 		return wordComparison{}, errWordChanged

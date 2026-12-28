@@ -158,7 +158,7 @@ func wordChanges(before, after wordContent, opt wordDiffOptions, budget alignmen
 	moves, movedTo := w.movedParagraphs(a, b)
 	out := wordComparison{
 		Basis:    "stored_main_body_and_table_paragraphs",
-		Excludes: []string{"formatting_and_styles", "other_parts", "drawings_and_math", "field_instructions", "deleted_and_move_source_content", "directly_hidden_runs", "empty_paragraphs"},
+		Excludes: []string{"formatting_and_styles", "other_parts", "drawings_and_math", "field_instructions", "deleted_and_move_source_content", "deleted_table_rows_and_cells", "directly_hidden_runs", "empty_paragraphs"},
 		Before:   before.summary, After: after.summary, Section: opt.section, Offset: opt.offset, Changes: []paragraphChange{},
 	}
 	totals := &out.Totals
@@ -204,8 +204,7 @@ func wordChanges(before, after wordContent, opt wordDiffOptions, budget alignmen
 		case gapSpan:
 			_, moved := moves[g.a]
 			if g.endA-g.a == 1 && g.endB-g.b == 1 && !moved && !movedTo[g.b] {
-				x, y := a[g.a].at, b[g.b].at
-				if x.Table == y.Table && x.Column == y.Column && x.Row == y.Row {
+				if a[g.a].projected == b[g.b].projected {
 					totals.Replaced++
 					emit("replaced", a[g.a:g.endA], b[g.b:g.endB])
 					continue

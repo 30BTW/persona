@@ -220,7 +220,19 @@ table structure and accepting revisions are outside this comparison. Field resul
 can be stale. Use `review` to inspect retained markup in each file. Text boxes,
 alternate content and embedded document references in the body stop the comparison.
 
-Exact text matches within the same table number and column can survive a row insertion.
+A [row marked as deleted](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.deleted?view=openxml-3.0.1)
+or a [cell marked as deleted](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.celldeletion?view=openxml-3.0.1)
+can still hold ordinary text. The comparison skips its paragraphs and nested tables.
+`excluded_deleted_rows` and `excluded_deleted_cells` count current deletion markers.
+`excluded_deleted_table_paragraphs` counts the paragraphs skipped for those markers,
+also included in `empty_or_excluded_paragraphs`. A deleted paragraph mark alone does
+not exclude its text. Historical property snapshots do not change the current row.
+
+The reported locations and structural counts use the original document. Matching
+uses the surviving rows, cells and tables after these exclusions. A retained cell
+can therefore match the same text in an earlier physical column when the preceding
+cell deletion is accepted. A late or contradictory deletion marker stops comparison.
+Exact text in the same surviving column and table can also survive a row insertion.
 A unique paragraph crossing retained text can be reported as moved. An isolated pair
 in the same body or table position can be reported as replaced. These are inferences
 from stored text. Small gaps use a bounded common subsequence calculation. Larger

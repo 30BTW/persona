@@ -39,22 +39,26 @@ type paragraphPosition struct {
 }
 
 type bodyParagraph struct {
-	at    paragraphPosition
-	value string
+	projected tablePosition
+	at        paragraphPosition
+	value     string
 }
 
 type bodySummary struct {
-	Paragraphs int `json:"paragraphs"`
-	Compared   int `json:"compared_paragraphs"`
-	Empty      int `json:"empty_or_excluded_paragraphs"`
-	Characters int `json:"characters"`
-	Tables     int `json:"tables"`
-	Rows       int `json:"table_rows"`
-	Cells      int `json:"table_cells"`
-	Hidden     int `json:"excluded_hidden_runs"`
-	Deleted    int `json:"excluded_revision_containers"`
-	Fields     int `json:"stored_fields"`
-	Drawings   int `json:"drawing_elements"`
+	DeletedRows       int `json:"excluded_deleted_rows"`
+	DeletedCells      int `json:"excluded_deleted_cells"`
+	DeletedParagraphs int `json:"excluded_deleted_table_paragraphs"`
+	Paragraphs        int `json:"paragraphs"`
+	Compared          int `json:"compared_paragraphs"`
+	Empty             int `json:"empty_or_excluded_paragraphs"`
+	Characters        int `json:"characters"`
+	Tables            int `json:"tables"`
+	Rows              int `json:"table_rows"`
+	Cells             int `json:"table_cells"`
+	Hidden            int `json:"excluded_hidden_runs"`
+	Deleted           int `json:"excluded_revision_containers"`
+	Fields            int `json:"stored_fields"`
+	Drawings          int `json:"drawing_elements"`
 }
 
 type wordContent struct {
@@ -63,85 +67,23 @@ type wordContent struct {
 	paragraphs []bodyParagraph
 }
 
-type wordTableCursor struct {
-	number, row, column, paragraph int
-	rowOpen, cellOpen              bool
-}
-
 type bodyParser struct {
-	out          wordContent
-	limits       wordContentLimits
-	body         bool
-	skip         int
-	tables       []wordTableCursor
-	position     paragraphPosition
-	inText       bool
-	hidden       bool
-	runDepth     int
-	paragraph    strings.Builder
-	run          strings.Builder
-	fields       []bool // true while reading an instruction, false for its stored result
-	instructions int
-}
-
-func (p *bodyParser) openTablePart(name string) error {
-	if p.position.Paragraph != 0 {
-		return errWordContent
-	}
-	if name == "tbl" {
-		if len(p.tables) >= p.limits.paraDepth {
-			return errCheckLimitExceeded
-		}
-		if n := len(p.tables); n != 0 && !p.tables[n-1].cellOpen {
-			return errWordContent
-		}
-		p.out.summary.Tables++
-		p.tables = append(p.tables, wordTableCursor{number: p.out.summary.Tables})
-		return nil
-	}
-	if len(p.tables) == 0 {
-		return errWordContent
-	}
-	cur := &p.tables[len(p.tables)-1]
-	switch name {
-	case "tr":
-		if cur.rowOpen {
-			return errWordContent
-		}
-		cur.rowOpen = true
-		cur.row++
-		cur.column = 0
-		p.out.summary.Rows++
-	case "tc":
-		if !cur.rowOpen || cur.cellOpen {
-			return errWordContent
-		}
-		cur.cellOpen = true
-		cur.column++
-		cur.paragraph = 0
-		p.out.summary.Cells++
-	}
-	return nil
-}
-
-func (p *bodyParser) startParagraph() error {
-	if p.position.Paragraph != 0 {
-		return errWordContent
-	}
-	if p.out.summary.Paragraphs >= p.limits.paragraphs {
-		return errCheckLimitExceeded
-	}
-	p.out.summary.Paragraphs++
-	p.position = paragraphPosition{Paragraph: p.out.summary.Paragraphs}
-	if n := len(p.tables); n > 0 {
-		cur := &p.tables[n-1]
-		if !cur.cellOpen {
-			return errWordContent
-		}
-		cur.paragraph++
-		p.position.Table, p.position.Row, p.position.Column, p.position.InCell = cur.number, cur.row, cur.column, cur.paragraph
-	}
-	return nil
+	comparisonTables int
+	propertyDepth    int
+	revisionMarker   bool
+	out              wordContent
+	limits           wordContentLimits
+	body             bool
+	skip             int
+	tables           []wordTableCursor
+	position         paragraphPosition
+	inText           bool
+	hidden           bool
+	runDepth         int
+	paragraph        strings.Builder
+	run              strings.Builder
+	fields           []bool // true while reading an instruction, false for its stored result
+	instructions     int
 }
 
 func (p *bodyParser) fieldMarker(t xml.StartElement) error {
@@ -235,13 +177,27 @@ func (p *bodyParser) start(path partPath, t xml.StartElement) error {
 		return errWordContent
 	case "altChunk", "subDoc":
 		return errWordStructure
+	case "trPrChange", "tcPrChange", "tblPrChange", "tblPrExChange", "tblGridChange", "rPrChange", "pPrChange", "sectPrChange":
+		// These snapshots describe prior formatting, not current content.
+		p.skip = depth
+	case "trPr", "tcPr":
+		return p.openTableProperties(path)
+	case "cellDel", "cellIns":
+		return p.tableRevision(path)
+	case "ins":
+		if p.propertyDepth != 0 {
+			return p.tableRevision(path)
+		}
 	case "del", "moveFrom":
+		if p.propertyDepth != 0 {
+			return p.tableRevision(path)
+		}
 		p.out.summary.Deleted++
 		p.skip = depth
 	case "tbl", "tr", "tc":
 		return p.openTablePart(name)
 	case "p":
-		return p.startParagraph()
+		return p.startParagraph(depth)
 	case "drawing", "object", "pict":
 		p.out.summary.Drawings++
 	case "r":
@@ -315,33 +271,18 @@ func (p *bodyParser) end(path partPath, t xml.EndElement) error {
 		} else {
 			p.out.summary.Compared++
 			p.out.summary.Characters += utf8.RuneCountInString(value)
-			p.out.paragraphs = append(p.out.paragraphs, bodyParagraph{at: p.position, value: value})
+			p.retainParagraph(value)
 		}
 		p.paragraph.Reset()
 		p.position = paragraphPosition{}
-	case "tc", "tr", "tbl":
-		n := len(p.tables)
-		if n == 0 {
+	case "trPr", "tcPr":
+		if p.propertyDepth != len(path) {
 			return errWordContent
 		}
-		cur := &p.tables[n-1]
-		switch t.Name.Local {
-		case "tc":
-			if !cur.cellOpen {
-				return errWordContent
-			}
-			cur.cellOpen = false
-		case "tr":
-			if !cur.rowOpen || cur.cellOpen {
-				return errWordContent
-			}
-			cur.rowOpen = false
-		case "tbl":
-			if cur.rowOpen {
-				return errWordContent
-			}
-			p.tables = p.tables[:n-1]
-		}
+		p.propertyDepth = 0
+		p.revisionMarker = false
+	case "tc", "tr", "tbl":
+		return p.closeTablePart(t.Name.Local)
 	}
 	return nil
 }

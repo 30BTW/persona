@@ -3,7 +3,7 @@ package office
 import "slices"
 
 // Ignore shifts from a new row or an earlier paragraph. Moving a value
-// into another physical column or table changes what the value describes.
+// into another surviving column or table changes what the value describes.
 type paragraphKey struct {
 	table, column int
 	value         string
@@ -14,7 +14,7 @@ func paragraphIDs(before, after []bodyParagraph) ([]int, []int) {
 	intern := func(lines []bodyParagraph) []int {
 		result := make([]int, len(lines))
 		for i, p := range lines {
-			k := paragraphKey{table: p.at.Table, column: p.at.Column, value: p.value}
+			k := paragraphKey{table: p.projected.table, column: p.projected.column, value: p.value}
 			if codes[k] == 0 {
 				codes[k] = len(codes) + 1
 			}
