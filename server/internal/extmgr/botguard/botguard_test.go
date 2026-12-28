@@ -591,8 +591,40 @@ func TestShouldQueueOwnerMessageAndTopLevelTopicsCommands(t *testing.T) {
 
 	for _, tc := range positive {
 		t.Run("queue_"+tc.name, func(t *testing.T) {
-			if !ShouldQueueOwnerMessage(tc.ev, tc.botOpenID, true) {
+			if !ShouldQueueOwnerMessage(tc.ev, tc.botOpenID, true, false) {
 				t.Fatalf("ShouldQueueOwnerMessage(%s) = false, want true", tc.name)
+			}
+		})
+	}
+
+	unlistedPositive := []struct {
+		name      string
+		ev        botcard.MessageEvent
+		botOpenID string
+	}{
+		{name: "unlisted_topics_bare", ev: makeGroupText("/topics"), botOpenID: "ou_bot"},
+		{name: "unlisted_topics_on", ev: makeGroupText("/topics on"), botOpenID: "ou_bot"},
+		{name: "unlisted_topics_home", ev: makeGroupText("/topics home"), botOpenID: "ou_bot"},
+		{name: "unlisted_topics_space_bind", ev: makeGroupText("/topics space health"), botOpenID: "ou_bot"},
+		{name: "unlisted_topics_space_clear", ev: makeGroupText("/topics space off"), botOpenID: "ou_bot"},
+		{name: "unlisted_topics_off", ev: makeGroupText("/topics off"), botOpenID: "ou_bot"},
+		{name: "unlisted_fullwidth_slash_on", ev: makeGroupText("／topics on"), botOpenID: "ou_bot"}, // i18n-ignore: command fixture
+		{name: "unlisted_zh_on", ev: makeGroupText("/话题群 开"), botOpenID: "ou_bot"},                  // i18n-ignore: command fixture
+		{name: "unlisted_zh_home", ev: makeGroupText("/话题群 主群"), botOpenID: "ou_bot"},               // i18n-ignore: command fixture
+		{name: "unlisted_zh_space", ev: makeGroupText("/话题群 空间 demo"), botOpenID: "ou_bot"},         // i18n-ignore: command fixture
+		{name: "unlisted_post_topics_on", ev: makeGroupPost(`{"content":[[{"tag":"text","text":"/topics on"}]]}`), botOpenID: "ou_bot"},
+		{name: "unlisted_post_localized_topics_home", ev: makeGroupPost(`{"zh_cn":{"content":[[{"tag":"text","text":"/topics home"}]]}}`), botOpenID: "ou_bot"},
+		{name: "unlisted_topics_on_with_uncached_bot_id", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("@_user_1 /topics on")
+			ev.Message.Mentions = []botcard.Mention{{Key: "@_user_1", Name: "Persona"}}
+			return ev
+		}(), botOpenID: ""},
+	}
+
+	for _, tc := range unlistedPositive {
+		t.Run("queue_"+tc.name, func(t *testing.T) {
+			if !ShouldQueueOwnerMessage(tc.ev, tc.botOpenID, false, false) {
+				t.Fatalf("ShouldQueueOwnerMessage(%s, allowed=false, blocked=false) = false, want true", tc.name)
 			}
 		})
 	}
@@ -601,12 +633,53 @@ func TestShouldQueueOwnerMessageAndTopLevelTopicsCommands(t *testing.T) {
 		name        string
 		ev          botcard.MessageEvent
 		chatAllowed bool
+		chatBlocked bool
 	}{
 		{name: "ordinary_unmentioned_top_level_text", ev: makeGroupText("just chatting"), chatAllowed: true},
 		{name: "unknown_topics_subcommand", ev: makeGroupText("/topics status"), chatAllowed: true},
 		{name: "incomplete_topics_space", ev: makeGroupText("/topics space"), chatAllowed: true},
 		{name: "too_many_topics_args", ev: makeGroupText("/topics space a b"), chatAllowed: true},
-		{name: "unlisted_group_topics_off", ev: makeGroupText("/topics off"), chatAllowed: false},
+		{name: "blocked_unlisted_group_topics_on", ev: makeGroupText("/topics on"), chatAllowed: false, chatBlocked: true},
+		{name: "blocked_unlisted_group_topics_home", ev: makeGroupText("/topics home"), chatAllowed: false, chatBlocked: true},
+		{name: "blocked_unlisted_group_topics_space", ev: makeGroupText("/topics space health"), chatAllowed: false, chatBlocked: true},
+		{name: "blocked_allowed_group_topics_off", ev: makeGroupText("/topics off"), chatAllowed: true, chatBlocked: true},
+		{name: "blocked_allowed_group_threaded_text", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("hello in thread")
+			ev.Message.ThreadID = "omt_1"
+			return ev
+		}(), chatAllowed: true, chatBlocked: true},
+		{name: "unlisted_group_ordinary_text", ev: makeGroupText("just chatting"), chatAllowed: false},
+		{name: "unlisted_group_threaded_ordinary_text", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("hello in thread")
+			ev.Message.ThreadID = "omt_1"
+			return ev
+		}(), chatAllowed: false},
+		{name: "unlisted_group_mentioned_ordinary_text", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("@_user_1 hello")
+			ev.Message.Mentions = []botcard.Mention{{Key: "@_user_1", Name: "Persona", ID: botcard.UserID{OpenID: "ou_bot"}}}
+			return ev
+		}(), chatAllowed: false},
+		{name: "unlisted_group_elsewhere_ai", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("@_user_1 /ai summarize")
+			ev.Message.Mentions = []botcard.Mention{{Key: "@_user_1", Name: "Persona", ID: botcard.UserID{OpenID: "ou_bot"}}}
+			return ev
+		}(), chatAllowed: false},
+		{name: "unlisted_group_unknown_topics_subcommand", ev: makeGroupText("/topics status"), chatAllowed: false},
+		{name: "unlisted_group_empty_chat_id", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("/topics on")
+			ev.Message.ChatID = ""
+			return ev
+		}(), chatAllowed: false},
+		{name: "unlisted_p2p_topics_on", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("/topics on")
+			ev.Message.ChatType = "p2p"
+			return ev
+		}(), chatAllowed: false},
+		{name: "unlisted_non_user_sender_topics_on", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("/topics on")
+			ev.Sender.SenderType = "app"
+			return ev
+		}(), chatAllowed: false},
 		{name: "non_user_sender_topics_off", ev: func() botcard.MessageEvent {
 			ev := makeGroupText("/topics off")
 			ev.Sender.SenderType = "app"
@@ -617,17 +690,27 @@ func TestShouldQueueOwnerMessageAndTopLevelTopicsCommands(t *testing.T) {
 			ev.Message.MessageType = "image"
 			return ev
 		}(), chatAllowed: true},
+		{name: "unlisted_image_message", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("/topics on")
+			ev.Message.MessageType = "image"
+			return ev
+		}(), chatAllowed: false},
 		{name: "merge_forward_message", ev: func() botcard.MessageEvent {
 			ev := makeGroupText("/topics off")
 			ev.Message.MessageType = "merge_forward"
 			return ev
 		}(), chatAllowed: true},
+		{name: "unlisted_merge_forward_message", ev: func() botcard.MessageEvent {
+			ev := makeGroupText("/topics on")
+			ev.Message.MessageType = "merge_forward"
+			return ev
+		}(), chatAllowed: false},
 	}
 
 	for _, tc := range negative {
 		t.Run("skip_"+tc.name, func(t *testing.T) {
-			if ShouldQueueOwnerMessage(tc.ev, "ou_bot", tc.chatAllowed) {
-				t.Fatalf("ShouldQueueOwnerMessage(%s) = true, want false", tc.name)
+			if ShouldQueueOwnerMessage(tc.ev, "ou_bot", tc.chatAllowed, tc.chatBlocked) {
+				t.Fatalf("ShouldQueueOwnerMessage(%s, allowed=%t, blocked=%t) = true, want false", tc.name, tc.chatAllowed, tc.chatBlocked)
 			}
 		})
 	}
@@ -705,7 +788,7 @@ func TestVerifyInboundGateSameAppReconnectAndTopLevelTopicsOffRecall(t *testing.
 				ev.Message.Content = `{"content":[[{"tag":"text","text":"/topics off"}]]}`
 			}
 
-			if !ShouldQueueOwnerMessage(ev, "ou_bot", true) {
+			if !ShouldQueueOwnerMessage(ev, "ou_bot", true, false) {
 				t.Fatalf("top-level unmentioned /topics off (%s) was not queued for recall tracking", msgType)
 			}
 
@@ -779,4 +862,143 @@ func TestMessageInOtherContext(t *testing.T) {
 	if MessageInOtherContext(m, NewMessageRef(cA, "ou_me", "oc_p2p", "om_2")) {
 		t.Fatal("different message id reported as other context")
 	}
+}
+
+func TestShouldAcceptRecallAndUnlistedTopicsOptInRecall(t *testing.T) {
+	t.Run("ShouldAcceptRecall_matrix", func(t *testing.T) {
+		for _, tc := range []struct {
+			chatAllowed bool
+			hasQueued   bool
+			want        bool
+		}{
+			{chatAllowed: false, hasQueued: false, want: false},
+			{chatAllowed: false, hasQueued: true, want: true},
+			{chatAllowed: true, hasQueued: false, want: true},
+			{chatAllowed: true, hasQueued: true, want: true},
+		} {
+			if got := ShouldAcceptRecall(tc.chatAllowed, tc.hasQueued); got != tc.want {
+				t.Fatalf("ShouldAcceptRecall(%t, %t) = %t, want %t", tc.chatAllowed, tc.hasQueued, got, tc.want)
+			}
+		}
+	})
+
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	for _, cmd := range []struct {
+		name    string
+		msgType string
+		content string
+	}{
+		{name: "topics_on_text", msgType: "text", content: botcard.TextContent("/topics on")},
+		{name: "topics_home_text", msgType: "text", content: botcard.TextContent("/topics home")},
+		{name: "topics_space_text", msgType: "text", content: botcard.TextContent("/topics space health")},
+		{name: "topics_on_post", msgType: "post", content: `{"content":[[{"tag":"text","text":"/topics on"}]]}`},
+	} {
+		t.Run("unlisted_owner_"+cmd.name+"_recalled_across_same_app_reconnect", func(t *testing.T) {
+			var ev botcard.MessageEvent
+			ev.Sender.SenderType = "user"
+			ev.Sender.SenderID.OpenID = "ou_owner"
+			ev.Message.ChatType = "group"
+			ev.Message.ChatID = "oc_unlisted"
+			ev.Message.MessageID = "om_unlisted_" + cmd.name
+			ev.Message.MessageType = cmd.msgType
+			ev.Message.Content = cmd.content
+			ev.Message.CreateTime = strconv.FormatInt(now.Add(-2*time.Minute).UnixMilli(), 10)
+
+			if !ShouldQueueOwnerMessage(ev, "ou_bot", false, false) {
+				t.Fatalf("unlisted non-blocked owner %s was not queued", cmd.name)
+			}
+
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			oldClient := &fakeClient{
+				appID:  "cli_same",
+				domain: "https://open.feishu.cn",
+				messageFn: func(_ context.Context, _ string) ([]botcard.Item, error) {
+					close(entered)
+					<-release
+					return nil, &botcard.APIError{Op: "read message", Code: 500, Msg: "temporary outage"}
+				},
+			}
+			newClient := &fakeClient{appID: "cli_same", domain: "https://open.feishu.cn"}
+
+			var mu sync.Mutex
+			currentClient := oldClient
+			queuedRef := NewMessageRef(oldClient, "ou_owner", ev.Message.ChatID, ev.Message.MessageID)
+			queuedRecalled := false
+			assistantNotified := false
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				<-entered
+				mu.Lock()
+				// Same-app reconnect swaps the client pointer while preserving MessageRef identity.
+				currentClient = newClient
+				recallRef := NewMessageRef(currentClient, "ou_owner", ev.Message.ChatID, ev.Message.MessageID)
+				unhanded := recallRef == queuedRef
+				if ShouldAcceptRecall(false, unhanded) {
+					if unhanded {
+						queuedRecalled = true
+					} else {
+						assistantNotified = true
+					}
+				}
+				mu.Unlock()
+				close(release)
+			}()
+
+			proceed := VerifyInboundGate(context.Background(), oldClient, ev, now, time.Second, nil, func(apiRecalled bool) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				if apiRecalled {
+					queuedRecalled = true
+					return false
+				}
+				return PostAwaitAllowed(true, queuedRecalled, false, queuedRef, currentClient, oldClient, "ou_owner", ev.Message.ChatID, ev.Message.MessageID)
+			})
+			<-done
+
+			if proceed {
+				t.Fatalf("recalled unlisted %s proceeded after fail-open API await", cmd.name)
+			}
+			if !queuedRecalled {
+				t.Fatalf("recalled unlisted %s did not mark queuedRecalled=true", cmd.name)
+			}
+			if assistantNotified {
+				t.Fatalf("recalled unlisted %s unexpectedly forwarded recall to assistant", cmd.name)
+			}
+		})
+	}
+
+	t.Run("unlisted_recall_without_matching_queued_ref_rejected", func(t *testing.T) {
+		client := &fakeClient{appID: "cli_same", domain: "https://open.feishu.cn"}
+		queuedRef := NewMessageRef(client, "ou_owner", "oc_unlisted", "om_queued")
+		otherMsgRef := NewMessageRef(client, "ou_owner", "oc_unlisted", "om_other")
+		if otherMsgRef == queuedRef {
+			t.Fatal("distinct message IDs produced identical MessageRef")
+		}
+		if ShouldAcceptRecall(false, otherMsgRef == queuedRef) {
+			t.Fatal("unlisted recall without matching queued ref was accepted")
+		}
+	})
+
+	t.Run("non_owner_topics_on_in_unlisted_group_not_queued_and_recall_rejected", func(t *testing.T) {
+		var ev botcard.MessageEvent
+		ev.Sender.SenderType = "user"
+		ev.Sender.SenderID.OpenID = "ou_guest"
+		ev.Message.ChatType = "group"
+		ev.Message.ChatID = "oc_unlisted"
+		ev.Message.MessageID = "om_guest_topics"
+		ev.Message.MessageType = "text"
+		ev.Message.Content = botcard.TextContent("/topics on")
+
+		ownerID := "ou_owner"
+		queued := ev.Sender.SenderID.OpenID == ownerID && ShouldQueueOwnerMessage(ev, "ou_bot", false, false)
+		if queued {
+			t.Fatal("non-owner /topics on in unlisted group was queued")
+		}
+		if ShouldAcceptRecall(false, queued) {
+			t.Fatal("unlisted recall for unqueued non-owner message was accepted")
+		}
+	})
 }

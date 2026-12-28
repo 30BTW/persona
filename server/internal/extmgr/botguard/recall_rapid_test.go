@@ -91,7 +91,7 @@ func TestVerifyInboundGateInterleavingsRapid(t *testing.T) {
 			ev.Message.Content = botcard.TextContent("ordinary chatter")
 		}
 
-		shouldQueue := ShouldQueueOwnerMessage(ev, "ou_bot", true)
+		shouldQueue := ShouldQueueOwnerMessage(ev, "ou_bot", true, false)
 		wantQueue := msgKind != "top_level_ordinary"
 		if shouldQueue != wantQueue {
 			rt.Fatalf("ShouldQueueOwnerMessage(%s) = %t, want %t", msgKind, shouldQueue, wantQueue)
@@ -470,6 +470,326 @@ func TestNameCacheInvariantsRapid(t *testing.T) {
 				rt.Fatalf("step %d cache bounds violated: names=%d order=%d misses=%d", i, len(cache.names), len(cache.order), len(cache.misses))
 			}
 			cache.mu.Unlock()
+		}
+	})
+}
+
+// TestUnlistedTopicsRecallStateMachineRapid verifies queuing, local recall cancellation,
+// assistant-notification isolation, and same-app reconnect invariants across randomized
+// combinations of chatAllowed, chatBlocked, senderRole, /topics variants vs ordinary text,
+// queue/recall timing, handoff state, and client/owner identity transitions.
+func TestUnlistedTopicsRecallStateMachineRapid(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+
+		chatAllowed := rapid.Bool().Draw(rt, "chat_allowed")
+		chatBlocked := rapid.Bool().Draw(rt, "chat_blocked")
+		senderRole := rapid.SampledFrom([]string{"owner", "guest", "app"}).Draw(rt, "sender_role")
+		msgKind := rapid.SampledFrom([]string{
+			"dm", "topic_thread", "group_mention",
+			"topics_bare", "topics_on", "topics_home", "topics_space",
+			"topics_space_clear", "topics_off", "topics_post_on", "topics_zh_home",
+			"topics_invalid", "ordinary_text", "elsewhere_ai", "merge_forward",
+		}).Draw(rt, "msg_kind")
+		ageKind := rapid.SampledFrom([]string{"fresh_1s", "late_2m"}).Draw(rt, "age_kind")
+		apiOutcome := rapid.SampledFrom([]string{"live", "deleted", "gone_230011", "http_500"}).Draw(rt, "api_outcome")
+		recallTiming := rapid.SampledFrom([]string{
+			"none", "before_gate", "during_await", "after_gate_before_handoff", "after_handoff", "unmatched_msg_id",
+		}).Draw(rt, "recall_timing")
+		identityShift := rapid.SampledFrom([]string{
+			"none", "same_app_reconnect", "cross_app_switch", "cross_domain_switch",
+			"bot_disabled", "owner_unpaired", "owner_changed",
+		}).Draw(rt, "identity_shift")
+
+		createTime := strconv.FormatInt(now.Add(-1*time.Second).UnixMilli(), 10)
+		isLate := ageKind == "late_2m"
+		if isLate {
+			createTime = strconv.FormatInt(now.Add(-2*time.Minute).UnixMilli(), 10)
+		}
+
+		ev := makeEvent("om_rapid_unlisted", createTime)
+		switch senderRole {
+		case "owner":
+			ev.Sender.SenderType = "user"
+			ev.Sender.SenderID.OpenID = "ou_owner"
+		case "guest":
+			ev.Sender.SenderType = "user"
+			ev.Sender.SenderID.OpenID = "ou_guest"
+		case "app":
+			ev.Sender.SenderType = "app"
+			ev.Sender.SenderID.OpenID = "ou_owner"
+		}
+
+		ev.Message.MessageType = "text"
+		ev.Message.ChatType = "group"
+		ev.Message.ChatID = "oc_group"
+		isTopicsCmd := false
+		switch msgKind {
+		case "dm":
+			ev.Message.ChatType = "p2p"
+			ev.Message.ChatID = "oc_p2p"
+			ev.Message.Content = botcard.TextContent("hello dm")
+		case "topic_thread":
+			ev.Message.ThreadID = "omt_1"
+			ev.Message.Content = botcard.TextContent("topic reply")
+		case "group_mention":
+			ev.Message.Mentions = []botcard.Mention{{Key: "@_user_1", Name: "Persona", ID: botcard.UserID{OpenID: "ou_bot"}}}
+			ev.Message.Content = botcard.TextContent("@_user_1 hello")
+		case "topics_bare":
+			ev.Message.Content = botcard.TextContent("/topics")
+			isTopicsCmd = true
+		case "topics_on":
+			ev.Message.Content = botcard.TextContent("/topics on")
+			isTopicsCmd = true
+		case "topics_home":
+			ev.Message.Content = botcard.TextContent("/topics home")
+			isTopicsCmd = true
+		case "topics_space":
+			ev.Message.Content = botcard.TextContent("/topics space health")
+			isTopicsCmd = true
+		case "topics_space_clear":
+			ev.Message.Content = botcard.TextContent("/topics space off")
+			isTopicsCmd = true
+		case "topics_off":
+			ev.Message.Content = botcard.TextContent("/topics off")
+			isTopicsCmd = true
+		case "topics_post_on":
+			ev.Message.MessageType = "post"
+			ev.Message.Content = `{"content":[[{"tag":"text","text":"/topics on"}]]}`
+			isTopicsCmd = true
+		case "topics_zh_home":
+			ev.Message.Content = botcard.TextContent("/话题群 主群") // i18n-ignore: command fixture
+			isTopicsCmd = true
+		case "topics_invalid":
+			ev.Message.Content = botcard.TextContent("/topics status")
+		case "ordinary_text":
+			ev.Message.Content = botcard.TextContent("ordinary chatter")
+		case "elsewhere_ai":
+			ev.Message.Mentions = []botcard.Mention{{Key: "@_user_1", Name: "Persona", ID: botcard.UserID{OpenID: "ou_bot"}}}
+			ev.Message.Content = botcard.TextContent("@_user_1 /ai summarize")
+		case "merge_forward":
+			ev.Message.MessageType = "merge_forward"
+			ev.Message.Content = botcard.TextContent("/topics on")
+		}
+
+		// Mirror queueMessageLocked: owner open_id check precedes ShouldQueueOwnerMessage;
+		// groupChatBlocked applies only to non-p2p chats.
+		effectiveBlocked := ev.Message.ChatType != "p2p" && chatBlocked
+		shouldQueue := ev.Sender.SenderID.OpenID == "ou_owner" &&
+			ShouldQueueOwnerMessage(ev, "ou_bot", chatAllowed, effectiveBlocked)
+
+		wantQueue := false
+		if senderRole == "owner" && !effectiveBlocked {
+			if chatAllowed {
+				wantQueue = msgKind == "dm" || msgKind == "topic_thread" || msgKind == "group_mention" || msgKind == "elsewhere_ai" || isTopicsCmd
+			} else {
+				wantQueue = ev.Message.ChatType != "p2p" && isTopicsCmd
+			}
+		}
+		if shouldQueue != wantQueue {
+			rt.Fatalf("shouldQueue=%t, want %t (allowed=%t blocked=%t role=%s kind=%s)",
+				shouldQueue, wantQueue, chatAllowed, chatBlocked, senderRole, msgKind)
+		}
+
+		// Model the extmgr pending/recent/recall state machine.
+		var mu sync.Mutex
+		enteredAwait := make(chan struct{})
+		releaseAwait := make(chan struct{})
+		origClient := &fakeClient{
+			appID:  "cli_primary",
+			domain: "https://open.feishu.cn",
+			messageFn: func(_ context.Context, messageID string) ([]botcard.Item, error) {
+				close(enteredAwait)
+				<-releaseAwait
+				switch apiOutcome {
+				case "live":
+					return []botcard.Item{{MessageID: messageID, Deleted: false}}, nil
+				case "deleted":
+					return []botcard.Item{{MessageID: messageID, Deleted: true}}, nil
+				case "gone_230011":
+					return nil, &botcard.APIError{Op: "read message", Code: 230011, Msg: "withdrawn"}
+				default:
+					return nil, &botcard.APIError{Op: "read message", Code: 500, Msg: "server error"}
+				}
+			},
+		}
+		reconnectedClient := &fakeClient{appID: "cli_primary", domain: "https://open.feishu.cn"}
+		otherAppClient := &fakeClient{appID: "cli_other", domain: "https://open.feishu.cn"}
+		otherDomainClient := &fakeClient{appID: "cli_primary", domain: "https://open.larksuite.com"}
+
+		var currentClient ClientIdentity = origClient
+		currentOwner := "ou_owner"
+		hasQueued := shouldQueue
+		var queuedRef MessageRef
+		if hasQueued {
+			queuedRef = NewMessageRef(origClient, currentOwner, ev.Message.ChatID, ev.Message.MessageID)
+		}
+		queuedRecalled := false
+		queuedHanded := false
+		recentState := "none" // "none" | "canceled" | "handed_dm" | "handed_group"
+		recallAccepted := false
+		assistantNotifiedRecall := false
+		commandMutated := false
+
+		deliverRecall := func(recalledMsgID string) {
+			mu.Lock()
+			defer mu.Unlock()
+			if currentClient == nil || currentOwner == "" {
+				return
+			}
+			ref := NewMessageRef(currentClient, currentOwner, ev.Message.ChatID, recalledMsgID)
+			matchedQueued := hasQueued && ref == queuedRef
+			unhanded := matchedQueued && !queuedHanded && recentState != "handed_dm" && recentState != "handed_group"
+			if !ShouldAcceptRecall(chatAllowed, unhanded) {
+				return
+			}
+			recallAccepted = true
+			if unhanded || recentState == "canceled" {
+				if unhanded {
+					queuedRecalled = true
+				}
+				return
+			}
+			isOwnerDM := ev.Message.ChatType == "p2p" && chatAllowed
+			if isOwnerDM || (matchedQueued && recentState == "handed_group") || (!matchedQueued && recentState == "handed_group" && ref == queuedRef) {
+				if matchedQueued {
+					queuedRecalled = true
+				}
+				assistantNotifiedRecall = true
+			}
+		}
+
+		applyIdentityShift := func() {
+			mu.Lock()
+			defer mu.Unlock()
+			switch identityShift {
+			case "same_app_reconnect":
+				currentClient = reconnectedClient
+			case "cross_app_switch":
+				currentClient = otherAppClient
+			case "cross_domain_switch":
+				currentClient = otherDomainClient
+			case "bot_disabled":
+				currentClient = nil
+			case "owner_unpaired":
+				currentOwner = ""
+			case "owner_changed":
+				currentOwner = "ou_other_owner"
+			}
+		}
+
+		if recallTiming == "before_gate" {
+			deliverRecall(ev.Message.MessageID)
+		} else if recallTiming == "unmatched_msg_id" {
+			deliverRecall("om_unmatched_other")
+		}
+
+		// Mirror botMessage: gate runs only for p2p or non-blocked owner/allowed-guest group messages.
+		runsGate := ev.Sender.SenderType == "user" && (ev.Message.ChatType == "p2p" || !effectiveBlocked && senderRole == "owner")
+		var concurrentDone sync.WaitGroup
+		if runsGate && isLate {
+			concurrentDone.Add(1)
+			go func() {
+				defer concurrentDone.Done()
+				<-enteredAwait
+				applyIdentityShift()
+				if recallTiming == "during_await" {
+					deliverRecall(ev.Message.MessageID)
+				}
+				close(releaseAwait)
+			}()
+		} else {
+			close(releaseAwait)
+			applyIdentityShift()
+			if recallTiming == "during_await" {
+				deliverRecall(ev.Message.MessageID)
+			}
+		}
+
+		proceed := false
+		var activeClient ClientIdentity = origClient
+		if runsGate {
+			proceed = VerifyInboundGate(context.Background(), origClient, ev, now, 15*time.Millisecond, nil, func(apiRecalled bool) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				if apiRecalled {
+					if hasQueued {
+						queuedRecalled = true
+					}
+					return false
+				}
+				if !PostAwaitAllowed(hasQueued, queuedRecalled, recentState == "canceled", queuedRef, currentClient, activeClient, currentOwner, ev.Message.ChatID, ev.Message.MessageID) {
+					return false
+				}
+				activeClient = currentClient
+				return true
+			})
+		}
+		concurrentDone.Wait()
+
+		if proceed && senderRole == "owner" && !effectiveBlocked {
+			if recallTiming == "after_gate_before_handoff" {
+				deliverRecall(ev.Message.MessageID)
+			}
+			if isTopicsCmd && ev.Message.ChatType != "p2p" {
+				commandMutated = true
+			} else if chatAllowed && (msgKind == "dm" || msgKind == "topic_thread" || msgKind == "group_mention" || msgKind == "elsewhere_ai") {
+				mu.Lock()
+				ref := NewMessageRef(activeClient, ev.Sender.SenderID.OpenID, ev.Message.ChatID, ev.Message.MessageID)
+				if currentClient != nil && currentOwner != "" &&
+					ref == NewMessageRef(currentClient, currentOwner, ev.Message.ChatID, ev.Message.MessageID) &&
+					recentState != "canceled" && !queuedRecalled {
+					queuedHanded = true
+					if ev.Message.ChatType == "p2p" {
+						recentState = "handed_dm"
+					} else {
+						recentState = "handed_group"
+					}
+				}
+				mu.Unlock()
+			}
+			if recallTiming == "after_handoff" {
+				deliverRecall(ev.Message.MessageID)
+			}
+		}
+
+		mu.Lock()
+		if hasQueued && queuedRecalled && !queuedHanded && recentState != "handed_dm" && recentState != "handed_group" {
+			recentState = "canceled"
+		}
+		finalRecalled := queuedRecalled
+		finalState := recentState
+		finalAccepted := recallAccepted
+		finalNotified := assistantNotifiedRecall
+		mu.Unlock()
+
+		// Invariant A: unlisted chat recalls NEVER forward to the assistant.
+		if !chatAllowed && finalNotified {
+			rt.Fatalf("unlisted chat recall forwarded to assistant (kind=%s recall=%s id=%s)", msgKind, recallTiming, identityShift)
+		}
+
+		// Invariant B: unlisted chat recall without a matching queued ref is NEVER accepted.
+		if !chatAllowed && (!hasQueued || recallTiming == "unmatched_msg_id") && finalAccepted {
+			rt.Fatalf("unlisted chat recall accepted without matching queued ref (hasQueued=%t recall=%s)", hasQueued, recallTiming)
+		}
+
+		// Invariant C: owner unlisted non-blocked /topics command recalled before/during await (with valid identity)
+		// or confirmed gone by API NEVER executes and settles as canceled locally.
+		if !chatAllowed && !effectiveBlocked && senderRole == "owner" && isTopicsCmd && ev.Message.ChatType != "p2p" {
+			apiSaysGone := isLate && (apiOutcome == "deleted" || apiOutcome == "gone_230011")
+			idValid := identityShift == "none" || identityShift == "same_app_reconnect"
+			recalledBeforeOrDuring := recallTiming == "before_gate" || (recallTiming == "during_await" && idValid)
+			if (apiSaysGone || recalledBeforeOrDuring) && (commandMutated || !finalRecalled || finalState != "canceled" || finalNotified) {
+				rt.Fatalf("unlisted /topics recall invariant violated: mutated=%t recalled=%t state=%s notified=%t (kind=%s api=%s recall=%s id=%s)",
+					commandMutated, finalRecalled, finalState, finalNotified, msgKind, apiOutcome, recallTiming, identityShift)
+			}
+			if !apiSaysGone && !recalledBeforeOrDuring && idValid && !commandMutated {
+				rt.Fatalf("live unlisted /topics command blocked unexpectedly (kind=%s api=%s recall=%s id=%s)",
+					msgKind, apiOutcome, recallTiming, identityShift)
+			}
+			if !idValid && commandMutated {
+				rt.Fatalf("identity-invalidated unlisted /topics command executed (kind=%s id=%s)", msgKind, identityShift)
+			}
 		}
 	})
 }

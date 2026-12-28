@@ -40,7 +40,7 @@ func (b *botHub) messageInOtherContextLocked(ref botMessageRef) bool {
 func (b *botHub) queueMessageLocked(ev botcard.MessageEvent) *botQueuedMessage {
 	msg := ev.Message
 	if b.api == nil || b.set.Owner == nil || ev.Sender.SenderID.OpenID != b.set.Owner.OpenID ||
-		!botguard.ShouldQueueOwnerMessage(ev, b.info.OpenID, botChatAllowed(b.set, msg.ChatID)) {
+		!botguard.ShouldQueueOwnerMessage(ev, b.info.OpenID, botChatAllowed(b.set, msg.ChatID), msg.ChatType != "p2p" && b.set.groupChatBlocked(msg.ChatID)) {
 		return nil
 	}
 	ref := botMessageReference(b.api, b.set.Owner.OpenID, msg.ChatID, msg.MessageID)

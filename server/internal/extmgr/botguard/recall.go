@@ -71,9 +71,9 @@ func MentionsBot(mentions []botcard.Mention, botOpenID string) bool {
 }
 
 // IsExecutableTopicsCommand reports whether ev is a non-forward text or rich-text /topics
-// command that the hub executes directly in an opted-in group even without a thread_id or
-// @-mention (for example, "/topics off", "/topics home", "/topics space <slug>", or their
-// Chinese and full-width slash equivalents).
+// command that the hub executes directly in a non-blocked group (opted-in or unlisted) even
+// without a thread_id or @-mention (for example, "/topics", "/topics on", "/topics off",
+// "/topics home", "/topics space <slug>", or their Chinese and full-width slash equivalents).
 func IsExecutableTopicsCommand(ev botcard.MessageEvent) bool {
 	msg := ev.Message
 	if msg.MessageType != "text" && msg.MessageType != "post" {
@@ -128,19 +128,34 @@ func isTopicsCommandText(text string, mentions []botcard.Mention) bool {
 	return false
 }
 
-// ShouldQueueOwnerMessage reports whether an owner message in an opted-in chat (or DM)
-// must be tracked in the pending recall queue. In addition to DMs, threaded group messages,
-// and top-level messages that @-mention the bot, it tracks top-level executable /topics
-// commands so a recall during the delayed-recall API await blocks hub-side execution.
-func ShouldQueueOwnerMessage(ev botcard.MessageEvent, botOpenID string, chatAllowed bool) bool {
+// ShouldQueueOwnerMessage reports whether an owner message must be tracked in the pending
+// recall queue. Blocked chats are never queued. In allowed chats (the owner DM and opted-in
+// topic groups), it tracks DMs, threaded group messages, messages that @-mention the bot,
+// and executable /topics commands. In non-blocked unlisted groups (!chatAllowed && !chatBlocked),
+// it tracks only executable /topics commands so a recall while queued or during the
+// delayed-recall API await blocks hub-side opt-in or command execution without broadening
+// tracking to ordinary group messages.
+func ShouldQueueOwnerMessage(ev botcard.MessageEvent, botOpenID string, chatAllowed, chatBlocked bool) bool {
 	msg := ev.Message
-	if !chatAllowed || ev.Sender.SenderType != "user" {
+	if chatBlocked || ev.Sender.SenderType != "user" {
 		return false
+	}
+	if !chatAllowed {
+		return msg.ChatType != "p2p" && msg.ChatID != "" && IsExecutableTopicsCommand(ev)
 	}
 	if msg.ChatType == "p2p" || msg.ThreadID != "" || MentionsBot(msg.Mentions, botOpenID) {
 		return true
 	}
 	return IsExecutableTopicsCommand(ev)
+}
+
+// ShouldAcceptRecall reports whether an inbound recall event may be processed for a chat.
+// Allowed chats (the owner DM and opted-in topic groups) always enter recall handling;
+// unlisted chats are accepted only when an exact unhanded-off queued owner message reference
+// matches so pending hub-side /topics commands can be canceled locally without forwarding
+// recalls to the assistant or relaxing gating for ordinary unlisted-group messages.
+func ShouldAcceptRecall(chatAllowed, hasQueued bool) bool {
+	return chatAllowed || hasQueued
 }
 
 // PostAwaitAllowed decides whether an inbound message may continue after VerifyInboundGate's
