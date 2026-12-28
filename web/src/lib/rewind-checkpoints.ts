@@ -1,7 +1,7 @@
 // Turn checkpoints for "Rewind to here" (Labs: workspace_checkpoint_rewind). Read only while that Labs switch is on and
 // something asks for them: a message menu that can rewind, or the optional fork shortcut (#36533). Opening a chat reads
 // nothing, so a default install makes no request and adds no bytes to the first screen.
-import { api, ApiError, sessionPath } from "./api";
+import { api, ApiError, credentialOwner, onCredentialChange, sessionPath, subscribeCredentialOwner } from "./api";
 import { promptsOf, type CheckpointPreview, type CheckpointTurn } from "./rewind";
 import type { Item } from "./types";
 
@@ -59,6 +59,9 @@ interface CheckpointSession {
   /** How many prompts the last read covered, failed or not; a later prompt makes the next request read again. */
   readFor?: number;
   reading?: AbortController;
+  /** Prompt count captured when `reading` started, so requests for newer prompts queue a follow-up read. */
+  readingFor?: number;
+  reread?: boolean;
   /** The last read failed because Git could not read the checkpoints (409 checkpoints_unreadable, #36558). */
   unreadable?: boolean;
 }
@@ -69,7 +72,10 @@ interface CheckpointSession {
 const sessions = new Map<string, CheckpointSession>();
 let pending: { key: string; turn: number } | null = null;
 let version = 0;
+let generation = 0;
 const listeners = new Set<() => void>();
+
+const readOwner = () => (typeof credentialOwner === "function" ? credentialOwner() : "");
 
 function changed(): void {
   version += 1;
@@ -78,6 +84,22 @@ function changed(): void {
 
 function stopReading(at: CheckpointSession | undefined): void {
   at?.reading?.abort();
+}
+
+function clearAllSessions(): void {
+  const had = sessions.size > 0 || pending !== null;
+  for (const at of sessions.values()) stopReading(at);
+  sessions.clear();
+  pending = null;
+  generation += 1;
+  if (had) changed();
+}
+
+readOwner();
+if (typeof window !== "undefined" && typeof subscribeCredentialOwner === "function") {
+  subscribeCredentialOwner(clearAllSessions);
+} else if (typeof onCredentialChange === "function") {
+  onCredentialChange(clearAllSessions);
 }
 
 /** Calls listener whenever a chat's known checkpoints change, for useSyncExternalStore with checkpointsVersion. */
@@ -92,6 +114,7 @@ export function checkpointsVersion(): number {
 
 /** A chat whose checkpoints are already known. */
 export function registerCheckpointSession(key: string, items: readonly Item[], points: readonly CheckpointTurn[]): void {
+  readOwner();
   stopReading(sessions.get(key));
   sessions.set(key, { items, points, readFor: promptsOf(items as Item[]).length });
   changed();
@@ -99,6 +122,7 @@ export function registerCheckpointSession(key: string, items: readonly Item[], p
 
 /** A chat whose checkpoints are read by load the first time requestCheckpoints asks, and again after a new prompt. */
 export function watchCheckpointSession(key: string, items: readonly Item[], load: CheckpointLoader): void {
+  readOwner();
   stopReading(sessions.get(key));
   sessions.set(key, { items, points: [], load });
   changed();
@@ -115,13 +139,21 @@ export function setCheckpointItems(key: string, items: readonly Item[]): void {
  * Listeners hear the result. A chat registered without a loader, or not registered (the Labs switch off), reads nothing.
  */
 export function requestCheckpoints(key: string): void {
+  const owner = readOwner();
   const at = sessions.get(key);
-  if (!at?.load || at.reading) return;
+  if (!at?.load) return;
   const prompts = promptsOf(at.items as Item[]).length;
+  if (at.reading) {
+    if (at.readingFor !== prompts) at.reread = true;
+    return;
+  }
   if (at.readFor === prompts) return;
+  const gen = generation;
   const reading = new AbortController();
   at.reading = reading;
-  const current = () => sessions.get(key) === at && !reading.signal.aborted;
+  at.readingFor = prompts;
+  at.reread = false;
+  const current = () => gen === generation && sessions.get(key) === at && !reading.signal.aborted && readOwner() === owner;
   void at.load(reading.signal)
     .then((points) => {
       if (!current()) return;
@@ -135,9 +167,13 @@ export function requestCheckpoints(key: string): void {
     })
     .finally(() => {
       if (!current()) return;
+      const shouldReread = at.reread === true;
       at.reading = undefined;
+      at.readingFor = undefined;
+      at.reread = false;
       at.readFor = prompts;
       changed();
+      if (shouldReread) requestCheckpoints(key);
     });
 }
 
@@ -164,6 +200,7 @@ export function checkpointsUnreadable(key: string): boolean {
 
 /** The turn a menu row chose, read once by the rewind it starts (the menu and the rewind share this lazy chunk). */
 export function chooseCheckpointTurn(key: string, turn: number): void {
+  readOwner();
   pending = { key, turn };
 }
 
