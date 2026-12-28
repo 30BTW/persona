@@ -2,11 +2,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setToken } from "../lib/api";
+import { READ_TIMEOUT_MS, setToken } from "../lib/api";
 import { GSTATIC_TAILWIND_URL } from "../lib/agent-embed-doc";
 import { closePanel, getPanel } from "../lib/panel";
 import { resetPathPresence } from "../lib/path-presence";
-import { AGENT_EMBED_SANDBOX } from "./AgentEmbed";
+import { AgentEmbed, AGENT_EMBED_SANDBOX } from "./AgentEmbed";
 import { Markdown } from "./Markdown";
 import { forgetMarkdown } from "./markdown-cache";
 
@@ -277,5 +277,109 @@ describe("Markdown <agent-embed> integration", () => {
       "*",
     );
     document.documentElement.classList.remove("dark");
+  });
+
+  it("transitions to the error fallback instead of hanging in loading when a read times out", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+        const signal = init?.signal;
+        return new Promise<Response>((_resolve, reject) => {
+          const onAbort = () => reject(new DOMException("aborted", "AbortError"));
+          if (signal?.aborted) {
+            onAbort();
+            return;
+          }
+          signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      });
+
+      await act(async () => {
+        root.render(
+          <AgentEmbed
+            mid="m1"
+            cwd="/Users/alice"
+            path="/Users/alice/.gemini/antigravity/brain/c1/slow.html"
+          />,
+        );
+      });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('[data-agent-embed="loading"]')).not.toBeNull();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(READ_TIMEOUT_MS + 1);
+      });
+
+      expect(host.querySelector('[data-agent-embed="loading"]')).toBeNull();
+      expect(host.querySelector('[data-agent-embed="error"]')).not.toBeNull();
+      expect(host.querySelector("[data-agent-embed-retry]")).not.toBeNull();
+      expect(host.querySelector("[data-agent-embed-fallback-link]")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not fetch an untrusted path without approval when switching from a trusted or approved path", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(makeHtmlResponse("<div>Trusted</div>"))
+      .mockResolvedValueOnce(makeHtmlResponse("<div>Approved untrusted</div>"));
+
+    await act(async () => {
+      root.render(
+        <AgentEmbed
+          mid="m1"
+          cwd="/Users/alice"
+          path="/Users/alice/.gemini/antigravity/brain/c1/trusted.html"
+        />,
+      );
+    });
+    await settle();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("iframe")).not.toBeNull();
+
+    // Switch props in place to an untrusted path: must gate immediately without issuing a fetch.
+    await act(async () => {
+      root.render(
+        <AgentEmbed
+          mid="m1"
+          cwd="/tmp"
+          path="/tmp/untrusted-after-switch.html"
+        />,
+      );
+    });
+    await settle();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(host.querySelector("iframe")).toBeNull();
+    expect(host.querySelector('[data-agent-embed="gated"]')).not.toBeNull();
+
+    // Explicit approval loads the new untrusted path, and switching again to another untrusted path re-gates.
+    const loadBtn = host.querySelector<HTMLButtonElement>("[data-agent-embed-load]");
+    expect(loadBtn).not.toBeNull();
+    await act(async () => {
+      loadBtn?.click();
+    });
+    await settle();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(host.querySelector("iframe")).not.toBeNull();
+
+    await act(async () => {
+      root.render(
+        <AgentEmbed
+          mid="m1"
+          cwd="/tmp"
+          path="/tmp/second-untrusted.html"
+        />,
+      );
+    });
+    await settle();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(host.querySelector("iframe")).toBeNull();
+    expect(host.querySelector('[data-agent-embed="gated"]')).not.toBeNull();
   });
 });
