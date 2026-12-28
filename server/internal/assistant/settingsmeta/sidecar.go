@@ -25,17 +25,24 @@ func NewWithRegistered(enabled bool, registered []assistantwire.SettingMetadata)
 	return Sidecar{enabled: enabled, extra: slices.Clone(registered)}
 }
 
-// View returns a detached copy of the catalog, or no view when disabled.
-func (s Sidecar) View() (assistantwire.SettingsMetadataCatalog, bool) {
-	if !s.enabled {
-		return assistantwire.SettingsMetadataCatalog{}, false
-	}
+// mergedCatalog returns the static catalog with the registered entries appended, sorted and rehashed. View and
+// Compare must use the same merged set so a client comparing a View's own keys and hash sees no drift.
+func (s Sidecar) mergedCatalog() assistantwire.SettingsMetadataCatalog {
 	view := catalog()
 	if len(s.extra) > 0 {
 		view.Entries = append(slices.Clone(view.Entries), s.extra...)
 		slices.SortFunc(view.Entries, func(a, b assistantwire.SettingMetadata) int { return cmp.Compare(a.Key, b.Key) })
 		view.CatalogHash = schemaHash(view.Entries)
 	}
+	return view
+}
+
+// View returns a detached copy of the catalog, or no view when disabled.
+func (s Sidecar) View() (assistantwire.SettingsMetadataCatalog, bool) {
+	if !s.enabled {
+		return assistantwire.SettingsMetadataCatalog{}, false
+	}
+	view := s.mergedCatalog()
 	view.Entries = slices.Clone(view.Entries)
 	return view, true
 }

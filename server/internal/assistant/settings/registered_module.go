@@ -115,15 +115,33 @@ func SaveRegistered(ctx context.Context, st storeReader, key string, value json.
 	return st.PutSetting(ctx, key, value)
 }
 
-// RegisteredChangeText renders the before → after approval line for a registered setting. The title comes from the
-// same Meta as the catalog and metadata; the two values are the module's own Describe lines in the card language.
-func RegisteredChangeText(lang i18n.Lang, s modapi.Setting, before, after json.RawMessage) string {
-	title := ""
-	if s.Meta != nil {
-		title = s.Meta.Title
+// CardTitleFunc returns the localized card-title callback for a registered key, or nil for a legacy key that keeps
+// its central CardTitleKeys mapping.
+func CardTitleFunc(k *kernel.Kernel, key string) func(i18n.Lang) string {
+	s, ok := k.Setting(key)
+	if !ok || s.Meta == nil {
+		return nil
 	}
+	return func(l i18n.Lang) string { return RegisteredCardTitle(s, l) }
+}
+
+// RegisteredCardTitle returns the localized approval-card title for a registered setting. The module supplies it
+// through Meta.CardTitle (its Prompts().Translate), so the card title follows the card language like the value line.
+func RegisteredCardTitle(s modapi.Setting, lang i18n.Lang) string {
+	if s.Meta != nil && s.Meta.CardTitle != nil {
+		return s.Meta.CardTitle(string(lang))
+	}
+	if s.Meta != nil {
+		return s.Meta.Title
+	}
+	return s.Key
+}
+
+// RegisteredChangeText renders the before → after approval line for a registered setting. The title is the localized
+// card title from the same Meta; the two values are the module's own Describe lines in the card language.
+func RegisteredChangeText(lang i18n.Lang, s modapi.Setting, before, after json.RawMessage) string {
 	return i18n.T(lang, "assistant-settings_tool.change_module_registered", i18n.Args{
-		"title":  title,
+		"title":  RegisteredCardTitle(s, lang),
 		"before": s.Describe(before, string(lang)),
 		"after":  s.Describe(after, string(lang)),
 	})

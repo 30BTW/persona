@@ -79,10 +79,11 @@ func (values ModuleValues) Hidden(ctx context.Context, key string) bool {
 	if key == WeeklyReviewKey {
 		return !values.weekly.Enabled(ctx)
 	}
-	setting, loaded := values.setting(ctx, key)
+	_, loaded := values.setting(ctx, key)
 	if !loaded {
-		// A self-described registered key exists only while its module is loaded: hide it when the module is off.
-		if setting.Meta != nil || values.isRegisteredKey(key) {
+		// A compiled module that declares the key but is not loaded (switched off or rejected) hides it, whether it is
+		// a legacy profile key or a self-described registered key.
+		if values.isRegisteredKey(key) {
 			return true
 		}
 		if _, known := profileSettings[key]; !known {

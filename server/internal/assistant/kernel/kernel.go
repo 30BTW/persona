@@ -530,7 +530,7 @@ func (h *host) AddSetting(s modapi.Setting) error {
 	case s.Meta == nil && !slices.Contains(modapi.LegacyProfileSettingKeys(), s.Key):
 		return fmt.Errorf("setting %q needs its catalog, metadata and card description in Meta", s.Key)
 	case s.Meta != nil && !s.Meta.Complete():
-		return fmt.Errorf("setting %q Meta must set Title, About, Value, Default, Scope, Exposure and Risk", s.Key)
+		return fmt.Errorf("setting %q Meta must set Title, CardTitle, About, Value, Default, Scope, Exposure and Risk", s.Key)
 	}
 	if _, ok := h.settings[s.Key]; ok {
 		return fmt.Errorf("setting %q added twice", s.Key)

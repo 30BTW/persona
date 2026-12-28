@@ -264,7 +264,7 @@ func (s *Service) moduleSettingGet(key string) func(context.Context) (string, er
 }
 
 func bindModuleSetting(service *Service, ctx context.Context, key string) ownSetting {
-	return ownSetting{Setting: settings.EntryFor(service.moduleKernel(ctx), key, []string{"get", "set"}), get: service.moduleSettingGet(key),
+	return ownSetting{Setting: settings.EntryFor(service.moduleKernel(ctx), key, []string{"get", "set"}), cardTitle: settings.CardTitleFunc(service.moduleKernel(ctx), key), get: service.moduleSettingGet(key),
 		set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 			proposal, summary, err := moduleValues(service, ctx).Prepare(ctx, key, raw)
 			if err != nil {

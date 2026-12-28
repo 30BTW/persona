@@ -53,7 +53,16 @@ func (drillRegisteredModule) Register(h modapi.Host) error {
 		Check:    check,
 		Describe: func(value json.RawMessage, _ string) string { return string(value) },
 		Meta: &modapi.SettingMeta{
-			Title:    "Drill answer",
+			Title: "Drill answer",
+			CardTitle: func(lang string) string {
+				if lang == "zh-Hans" {
+					return "演练答案"
+				}
+				if lang == "ja" {
+					return "ドリル回答"
+				}
+				return "Drill answer"
+			},
 			About:    "A test module setting that exercises module-registered storage.",
 			Value:    "a whole number from 1 to 100 (default 42)",
 			Default:  "int:42",
@@ -85,7 +94,12 @@ func itoa(n int) string {
 
 func newDrillService(t *testing.T, store assistant.Store, off ...string) (*assistant.Service, *batchTestHub) {
 	t.Helper()
-	hub := newBatchTestHub("en", false, assistant.Device{ID: "server", Online: true})
+	return newDrillServiceLocale(t, store, "en", off...)
+}
+
+func newDrillServiceLocale(t *testing.T, store assistant.Store, locale string, off ...string) (*assistant.Service, *batchTestHub) {
+	t.Helper()
+	hub := newBatchTestHub(locale, false, assistant.Device{ID: "server", Online: true})
 	s := assistant.New(assistant.Options{
 		Hub:        hub,
 		Store:      func() assistant.Store { return store },
@@ -359,5 +373,50 @@ func TestRegisteredModuleSettingNullRestoresDefault(t *testing.T) {
 	// Null is persisted as JSON null so the default is derived on read.
 	if raw, found := store.Raw(drillRegisteredSettingKey); !found || strings.TrimSpace(string(raw)) != "null" {
 		t.Fatalf("reset row = %q found=%v, want null", raw, found)
+	}
+}
+
+// TestRegisteredModuleSettingCardTitleLocalized proves the approval-card title and body follow the card language:
+// the module's Meta.CardTitle supplies the localized title (like Describe), while Meta.Title stays the English
+// catalog title the model sees.
+func TestRegisteredModuleSettingCardTitleLocalized(t *testing.T) {
+	for _, tc := range []struct {
+		locale, wantTitle string
+	}{
+		{"en", "Drill answer"},
+		{"zh-Hans", "演练答案"},
+		{"ja", "ドリル回答"},
+	} {
+		t.Run(tc.locale, func(t *testing.T) {
+			ctx := t.Context()
+			store := newDurableBatchMemStore()
+			s, hub := newDrillServiceLocale(t, store, tc.locale)
+
+			// The catalog/list title stays English regardless of the card language.
+			list := callSettingsTool(ctx, s, "main-sess", map[string]any{"action": "list", "query": "drill"})
+			if text := toolText(list); !strings.Contains(text, "Drill answer") {
+				t.Fatalf("catalog title must stay English: %s", text)
+			}
+
+			run := make(chan proto.ToolResult, 1)
+			go func() {
+				run <- callSettingsTool(ctx, s, "main-sess", map[string]any{"action": "set", "key": drillRegisteredSettingKey, "value": 5})
+			}()
+			card := awaitBatchCard(t, hub)
+			if !strings.Contains(card.Summary, tc.wantTitle) {
+				t.Fatalf("%s card body %q does not contain localized title %q", tc.locale, card.Summary, tc.wantTitle)
+			}
+			var input struct {
+				Setting string `json:"setting"`
+			}
+			if err := json.Unmarshal(card.ToolInput, &input); err != nil {
+				t.Fatalf("decode card tool input: %v", err)
+			}
+			if input.Setting != tc.wantTitle {
+				t.Fatalf("%s card title = %q, want %q (tool input %s)", tc.locale, input.Setting, tc.wantTitle, card.ToolInput)
+			}
+			answerCard(t, ctx, s, card.ID, false)
+			<-run
+		})
 	}
 }

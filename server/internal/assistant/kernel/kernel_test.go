@@ -52,7 +52,7 @@ func TestLoaderKeepsRegistrationAcrossSnapshots(t *testing.T) {
 func setting(key string) modapi.Setting {
 	return modapi.Setting{Key: key, Value: func(json.RawMessage) json.RawMessage { return nil },
 		Check: func(json.RawMessage) (json.RawMessage, error) { return nil, nil }, Describe: func(json.RawMessage, string) string { return "" },
-		Meta: &modapi.SettingMeta{Title: "T", About: "A", Value: "v", Default: "bool:false",
+		Meta: &modapi.SettingMeta{Title: "T", CardTitle: func(string) string { return "T" }, About: "A", Value: "v", Default: "bool:false",
 			Scope: "account", Exposure: "advanced", Risk: "low"}}
 }
 

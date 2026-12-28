@@ -202,13 +202,19 @@ type Setting struct {
 	Meta *SettingMeta
 }
 
-// SettingMeta is the owner-facing description of a module-registered setting. Every field is read by the manager
-// catalog (Title, About, Value), the settings metadata sidecar (Default, Scope, Exposure, Risk) and the approval card
-// (Title). The text is the English source; a module may localize the value line through Setting.Describe.
+// SettingMeta is the owner-facing description of a module-registered setting. Title is the English source shown to
+// the model in the catalog; CardTitle localizes the approval-card title in the card language, the same way Setting
+// Describe localizes the before/after line (a module words it through its Host's Prompts().Translate). The remaining
+// fields feed the manager catalog (About, Value) and the settings metadata sidecar (Default, Scope, Exposure, Risk).
+// The sidecar view is opt-in and no product process enables it yet, so those metadata fields take effect only when a
+// caller wires settingsmeta.NewWithRegistered.
 type SettingMeta struct {
-	// Title is the card and catalog title, a short noun phrase.
+	// Title is the English catalog title, a short noun phrase, shown to the model.
 	Title string
-	// About is the one-paragraph explanation of what the setting does and its default.
+	// CardTitle returns the localized approval-card title for lang (en, zh-Hans, ja). Required; a module supplies it
+	// through its Host's Prompts().Translate, like Setting.Describe.
+	CardTitle func(lang string) string
+	// About is the one-paragraph English explanation of what the setting does and its default.
 	About string
 	// Value tells the model the accepted JSON shape and range, e.g. "true or false (default false)".
 	Value string
@@ -223,9 +229,9 @@ type SettingMeta struct {
 	Risk assistantwire.SettingRisk
 }
 
-// Complete reports whether Meta carries every field the catalog and metadata sidecar require.
+// Complete reports whether Meta carries every field the catalog, card and metadata sidecar require.
 func (m *SettingMeta) Complete() bool {
-	return m != nil && m.Title != "" && m.About != "" && m.Value != "" &&
+	return m != nil && m.Title != "" && m.CardTitle != nil && m.About != "" && m.Value != "" &&
 		m.Default != "" && m.Scope != "" && m.Exposure != "" && m.Risk != ""
 }
 
