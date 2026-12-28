@@ -247,8 +247,8 @@ func Tells[M, G any](mail Mail[M, G], msg M) bool {
 	return mail.Ours(msg) && structured && len(signals) > 0
 }
 
-// Locate is queue without absorbed, and where msg is in it as it was read; false when it is not. Only with anywhere may
-// it be behind the first place.
+// Locate is queue without absorbed, and where msg is in rest; false when msg or any absorbed entry is missing.
+// Only with anywhere may msg be behind the first place, and absorbed entries never consume queue[0] or the located msg.
 func Locate[M any](queue []M, msg M, absorbed []M, anywhere bool, same func(a, b M) bool) (rest []M, at int, ok bool) {
 	at = slices.IndexFunc(queue, func(queued M) bool { return same(queued, msg) })
 	if at < 0 || at > 0 && !anywhere {
@@ -257,8 +257,42 @@ func Locate[M any](queue []M, msg M, absorbed []M, anywhere bool, same func(a, b
 	if len(absorbed) == 0 {
 		return queue, at, true
 	}
-	rest, ok = RemoveAbsorbed(queue, absorbed, same)
-	return rest, at, ok
+	if at == 0 {
+		rest, ok = RemoveAbsorbed(queue, absorbed, same)
+		return rest, 0, ok
+	}
+	if len(queue) <= len(absorbed)+1 {
+		return nil, 0, false
+	}
+	matched := make([]bool, len(queue))
+	for _, target := range absorbed {
+		found := false
+		for i := 1; i < len(queue); i++ {
+			if i == at || matched[i] {
+				continue
+			}
+			if same(queue[i], target) {
+				matched[i] = true
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, 0, false
+		}
+	}
+	rest = make([]M, 0, len(queue)-len(absorbed))
+	newAt := 0
+	for i, m := range queue {
+		if matched[i] {
+			continue
+		}
+		if i == at {
+			newAt = len(rest)
+		}
+		rest = append(rest, m)
+	}
+	return rest, newAt, true
 }
 
 // Undelivered is moved without the messages whose every signal their receiver has: has tells. It is false when a receiver
