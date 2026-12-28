@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 	"maps"
 	"slices"
 	"strings"
@@ -333,15 +332,9 @@ func (s *Service) relayHasUnresolvedSupervision(to string) bool {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
-		return true
-	}
-	for _, m := range b.st.Queue[to] {
-		if m.unresolvedSupervision() || m.Tool == superviseTool && !b.doubted[relayMsgID(to, m)].IsZero() {
-			return true
-		}
-	}
-	return false
+	return !s.relayLocked(context.Background()) || slices.ContainsFunc(b.st.Queue[to], func(m relayMsg) bool {
+		return m.unresolvedSupervision() || m.Tool == superviseTool && !b.doubted[relayMsgID(to, m)].IsZero()
+	})
 }
 
 // relayReplacing: conversation to is a background supervisor reserved for its replacement (supervise_round.go
@@ -843,7 +836,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 					b.mu.Unlock()
 					if ended = end == supervisequeue.CodeExpired; end != "" {
 						s.logf("relay to %s: not taken for good (%s): %v", short(id), end, err)
-						stays, then = s.relayRefused(machine, id, &msg, &rpc.Error{Code: end, Message: err.Error()})
+						stays, then = s.relayRefused(machine, id, &msg, supervisequeue.EndRefusal(end, err))
 						refused = !ended || !stays // what can't leave goes on at the same pace
 					}
 					if !refused {
@@ -876,7 +869,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 					}
 				case msg.Tool == superviseTool:
 					then = func(ctx context.Context) { s.markRelayTaskResultOutcome(ctx, msg, assistantwire.TaskResultUnconfirmed) }
-				case msg.Tool == askAnswerTool && !strings.HasPrefix(msg.From, approvalResultFrom):
+				case msg.Tool == askAnswerTool && !supervisequeue.IsApprovalAnswer((*relayMessage)(&msg), approvalResultFrom):
 					// Preserve an owner's card answer when a side conversation is gone by moving it to the main conversation,
 					here := s.settings(context.Background())
 					if here.Main != "" && here.Main != id && s.moveRelay(here.Main, msg) {

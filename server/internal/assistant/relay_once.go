@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -244,13 +245,9 @@ func (s *Service) recordQueuedDoubt(to string, msg *relayMsg) {
 		// Keep the doubt with the durable queue head too. A restart loses b.doubted, and a confirmation may rewrite
 		// the head's signals while this send is in flight; neither may turn a late-visible original into a replay (#5732).
 		q := b.st.Queue[to]
-		for i := range q {
-			if relayMsgID(to, q[i]) != id {
-				continue
-			}
+		if i := slices.IndexFunc(q, func(m relayMsg) bool { return relayMsgID(to, m) == id }); i >= 0 {
 			supervisequeue.SaveCheck((*relayMessage)(&q[i]), (*relayMessage)(msg))
 			s.saveRelayBestEffortLocked()
-			break
 		}
 	}
 	b.mu.Unlock()

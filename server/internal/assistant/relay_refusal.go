@@ -62,8 +62,7 @@ func refusedForGood(err error) bool {
 // approvalResultFrom starts the From of an approval result's relay message (approval_journal.go), which is otherwise a
 const approvalResultFrom = "approval-result-"
 
-// relayRefused handles a permanent refusal. A retained review receipt travels
-// with the queued message until the task ledger can store it.
+// relayRefused retains a review receipt with the message until the task ledger can store it.
 func (s *Service) relayRefused(machine, to string, head *relayMsg, err error) (stays bool, then func(context.Context)) {
 	msg := *head
 	code, _ := relayErrCode(err)
@@ -104,30 +103,26 @@ func (s *Service) relayRefused(machine, to string, head *relayMsg, err error) (s
 		}
 	case msg.Tool == askAnswerTool && supervisequeue.TerminalInputRefusal(err, code) && s.settings(ctx).Main == to:
 		return false, push
-	case msg.Tool == askAnswerTool && strings.HasPrefix(msg.From, approvalResultFrom):
-		// It waits for the conversation the approval came from: it has no fallback (deliverApprovalResults). A
-		if supervisionRefusalCode(code) {
-			return false, push
-		}
-		what = "an approval result stays queued"
-		return true, nil
 	case msg.Tool == askAnswerTool:
-		// The owner's answer to a card goes to the main conversation, as when the conversation that asked is gone
+		switch supervisequeue.AnswerFallback((*relayMessage)(&msg), err, supervisionRefusalCode(code), approvalResultFrom) {
+		case supervisequeue.NotifyApprovalUnconfirmed:
+			what = "approval result " + relayMsgID(to, msg) + " remains unconfirmed after retry and leaves the queue. The owner is notified"
+			return false, func(ctx context.Context) { s.approvalUnconfirmed(ctx, machine, to, msg) }
+		case supervisequeue.NotifyOwner:
+			return false, push
+		case supervisequeue.KeepApproval:
+			what = "an approval result stays queued"
+			return true, nil
+		}
 		here := s.settings(ctx)
-		if here.Main == "" || here.Main == to {
-			what = "a card answer stays queued"
+		if here.Main == "" || here.Main == to || !s.moveRelay(here.Main, msg) {
+			what = "the answer stays queued until the main conversation can take it"
 			return true, nil
 		}
-		if !s.moveRelay(here.Main, msg) {
-			what = "a card answer stays queued: the main conversation's queue could not be saved"
-			return true, nil
-		}
-		what = "a card answer moved to the main conversation"
+		what = "the main conversation took the fallback"
 		return false, func(ctx context.Context) {
 			s.publish(ctx)
-			if c, ok := s.session(ctx, here.MachineID, here.Main); ok && c.Status != proto.StatusWorking && !c.Starting {
-				s.drainRelays(here.MachineID, []proto.Session{c})
-			}
+			s.drainIfIdle(ctx, here.mainRouteMachine(), here.Main)
 		}
 	case msg.Tool == "conversation_send" || msg.Tool == "conversation_new":
 		// The notice is saved before the message leaves the queue: after that nobody could write it again.

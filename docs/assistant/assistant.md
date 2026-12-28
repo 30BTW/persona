@@ -2791,7 +2791,7 @@ operation then read as accepted and the bubble waited for the transcript and wen
   nothing do not go on telling each other. The hour and the day count refusals without a pause of more than three hours,
   as nothing is refused while the conversation is at work. What was told, and since when, is kept in
   `relayState.SetupNotified`: a restart neither repeats it nor, once the refusals have lasted five minutes, starts them
-  again. After a day without a refusal it no longer counts. What can't leave the queue (an approval result, an answer in
+  again. After a day without a refusal it no longer counts. What can't leave the queue (a protected approval result, an answer in
   the main conversation) goes on at the same pace after its day.
 
   The gap ends early when the default, the conversation's launcher or its pin is chosen again (`choiceChanged`), when a switch of the
@@ -2809,7 +2809,7 @@ operation then read as accepted and the bubble waited for the transcript and wen
   | --- | --- |
   | Supervision message | One try, then the owner's push. With `assistant_supervision_runtime` it asks for a Claude Code or Codex supervisor. An Orchestrator model conflict explains how to correct the settings. Other refusals say the follow-up was refused. The task stays open with its assigned reviewer. Routing to the main conversation remains decision 2 of #11393. |
   | The owner's answer to a card | It moves to the main conversation, as it does when the conversation that asked is gone (`askTarget`), and a turn the main conversation holds with its own question lets go for it, as for any message queued there. One the main conversation refuses as well stays queued there. |
-  | Approval result | A refusal is no doubt, so the limit of two sends does not apply. It stays queued for the conversation the approval came from: approval results have no fallback. One refused with `assistant_supervision_runtime` ends with the owner's push instead, as it did before. |
+  | Approval result | A refusal does not count toward the two sends allowed for uncertain delivery. The result stays with the conversation that asked. The owner is notified and the result leaves the queue on `assistant_supervision_runtime`, or when an ordinary Agent has stopped or its terminal has refused input continuously for 24 hours. If the same-ID retry for an ordinary Agent returns `channel_send_in_doubt`, the result leaves the queue and the owner is notified to check that conversation, even when there is no main conversation. The result, its marker and permission to retry stay with the original conversation. |
   | Persona's notices: a task's notice or end, a spawned conversation's notice, a chat's reply, the line to a sender | They leave the queue. A quiet task's "needs you" notice sends the push of the card it stood for (`relayMsg.Card`), a "failed" one the failed start's push. Every other one sends the owner one push saying the conversation refused an update (with `assistant_supervision_runtime`, the push that code always had). A chat's reply refused for good counts as gone for the gap between the chat's batches, so later batches wait and merge into one, and its push is sent once per conversation until a chat reply goes into it again or the day-long reply window ends. |
   | A message from another conversation (`conversation_send`, `conversation_new`) | It leaves the queue. The sending conversation gets one line saying the message was not delivered and will not be retried (`prompts/assistant/relay_refused.md`). The line is saved in the sender's queue before the message leaves this one (#44214); while that save fails the message stays and is tried again. A hand-over of the owner's words it was becomes `not_delivered` with the refusal's code (`docs/assistant/unified-entry.md`, "Across a relay"); the line is still the only thing the sender is told. |
 
@@ -3512,7 +3512,9 @@ Assistant MCP tools (`assistant/conversations.go`, descriptions `prompts/mcp/ass
   - **An approval result in doubt (#44214).** Every approval result goes through the saved queue, for an idle
     conversation too, so a manager that stops during the send leaves the mark of the try behind. A result goes in as
     soon as the conversation is idle; it does not wait for a turn the owner has just started. When the checks find no
-    match it is sent once more under the same `once_id`, and never a third time
+    match after three complete scans, the manager tries once more with the same relay ID. For an ordinary Agent,
+    `session.send_once` uses that ID as `client_msg_id`. If the hub still reports `channel_send_in_doubt`, it
+    does not write to the terminal again. Other conversations keep the same `once_id` on `assistant.send`
     (`server/internal/assistant/approvaldurable/result_repeat.go`):
     - An instruction to retry a call becomes a notice without one. It says that the first message may have arrived,
       and asks the receiver to check whether the call ran and to tell the owner if it did not. With Always allow the

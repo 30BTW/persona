@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -150,13 +151,18 @@ func (w *stopWorld) spend(d time.Duration) {
 func (w *stopWorld) lists(svc *assistant.Service, n int) {
 	w.t.Helper()
 	for range n {
-		svc.SessionsChanged(w.t.Context(), assistant.DeviceSessions{MachineID: "server", Sessions: w.hub.sessions})
+		w.hub.mu.Lock()
+		rows := slices.Clone(w.hub.sessions)
+		w.hub.mu.Unlock()
+		svc.SessionsChanged(w.t.Context(), assistant.DeviceSessions{MachineID: "server", Sessions: rows})
 		w.spend(stopStep)
 	}
 }
 
 // listed is how the agent's computer lists it from now on.
 func (w *stopWorld) listed(status string, rev int64) {
+	w.hub.mu.Lock()
+	defer w.hub.mu.Unlock()
 	for i := range w.hub.sessions {
 		if s := &w.hub.sessions[i]; s.SessionID == stopAgent {
 			s.Status, s.State, s.Rev, s.UpdatedAt = status, status, rev, time.Now().UTC()

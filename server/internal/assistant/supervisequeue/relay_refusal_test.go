@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -62,6 +63,11 @@ func TestRelayFailureClassification(t *testing.T) {
 		{"the manager's pick is gone", errors.New("the picked model is gone"), FailureGone},
 		{"not_found", coded("not_found"), FailureGone},
 
+		{"ordinary answer with draft", RelaySendError(coded("input_draft"), true, false), FailureNotNow},
+		{"ordinary answer with dialog", RelaySendError(coded("dialog_open"), true, false), FailureNotNow},
+		{"assistant draft refusal", coded("input_draft"), FailureRefused},
+		{"dialog with uncertain delivery", RelaySendError(&rpc.Error{Code: "dialog_open", Data: json.RawMessage(`{"delivered":"unknown"}`)}, true, false), FailureInDoubt},
+		{"draft with confirmed delivery", RelaySendError(&rpc.Error{Code: "input_draft", Data: json.RawMessage(`{"delivered":"yes"}`)}, true, false), FailureRefused},
 		{"input identity conflict", coded("message_identity_reused"), FailureRefused},
 		{"dismissed input", coded("input_dismissed"), FailureRefused},
 		{"store conflict", db.ErrMessageIdentityReused, FailureRefused},
@@ -441,5 +447,71 @@ func TestClearSetupNoticeKeepsTheRefusal(t *testing.T) {
 	}
 	if _, newly := safetyrefusal.MarkTold(notified, "conv"); newly || len(notified) != 1 {
 		t.Fatalf("left %v", notified)
+	}
+}
+
+func TestRelayAnswerFallbackKeepsApprovalPrivate(t *testing.T) {
+	type message = db.RelayMessage[string, string]
+	for _, approval := range []message{
+		{From: "approval-result-check"},
+		{ApprovalResultMarker: "private marker"},
+		{Continuation: true},
+		{ContinuationDigest: "private grant"},
+	} {
+		approval.Text = "private retry instruction"
+		approval.Owner = true
+		original := approval
+		action := AnswerFallback(&approval, AnswerUnconfirmed, false, "approval-result-")
+		if action != NotifyApprovalUnconfirmed || approval != original {
+			t.Fatalf("approval rewritten or forwarded: action=%d message=%+v", action, approval)
+		}
+	}
+}
+
+func TestRelayAnswerWarningAfterDoubt(t *testing.T) {
+	at := time.Unix(1, 0)
+	for _, refusal := range []error{AnswerStopped, AnswerExpired} {
+		for _, tc := range []struct {
+			name           string
+			tried, doubted time.Time
+		}{
+			{name: "tried", tried: at},
+			{name: "doubted", doubted: at},
+			{name: "never sent"},
+		} {
+			t.Run(refusal.Error()+"/"+tc.name, func(t *testing.T) {
+				const answer = "choose blue"
+				msg := db.RelayMessage[string, string]{Text: answer, Owner: true, TriedAt: tc.tried, DoubtedAt: tc.doubted}
+				action := AnswerFallback(&msg, refusal, false, "approval-result-")
+				want := answer
+				if !tc.tried.IsZero() || !tc.doubted.IsZero() {
+					want = prompts.RenderUnconfirmedAnswer(answer)
+				}
+				if action != MoveAnswer || msg.Text != want {
+					t.Fatalf("action=%d text=%q, want handoff with %q", action, msg.Text, want)
+				}
+			})
+		}
+	}
+}
+
+func TestOrdinaryAnswerRowsRejectInactiveSessions(t *testing.T) {
+	active := proto.Session{SessionID: "worker"}
+	ordinary := func(proto.Session) bool { return false }
+	if !OrdinaryAnswerRows(active.SessionID, active, active, ordinary) {
+		t.Fatal("active session rejected")
+	}
+	for _, kind := range []string{"archived", "deleted"} {
+		t.Run(kind, func(t *testing.T) {
+			row := active
+			row.Archived = kind == "archived"
+			row.SetDeleted(kind == "deleted")
+			if OrdinaryAnswerRows(active.SessionID, row, active, ordinary) {
+				t.Error("accepted inactive listing")
+			}
+			if OrdinaryAnswerRows(active.SessionID, active, row, ordinary) {
+				t.Error("accepted inactive metadata")
+			}
+		})
 	}
 }

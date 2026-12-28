@@ -110,6 +110,95 @@ func RelayInDoubt(err error) bool {
 		errors.As(err, &re) && callerror.Delivered(err) == "yes" && (retryableStartup(re.Code) || OriginUnavailable(err))
 }
 
+// OrdinaryAnswerRows rejects aliases and protected rows on either side of a lookup.
+func OrdinaryAnswerRows(to string, listed, current proto.Session, assistant func(proto.Session) bool) bool {
+	for _, row := range []proto.Session{listed, current} {
+		if row.SessionID != to || row.Assistant || assistant(row) || row.LogicalPlaceholder || row.Origin != "" || row.IsDeleted() || row.Archived {
+			return false
+		}
+	}
+	return true
+}
+
+// An ordinary Agent can terminate an answer attempt without accepting it.
+// Keep the original diagnostic code, but distinguish this local queue decision
+// from an assistant refusal or a transport error that still needs a lookup.
+type agentAnswerRefusal struct{ code string }
+
+func (e agentAnswerRefusal) Error() string     { return e.code }
+func (e agentAnswerRefusal) RelayCode() string { return e.code }
+
+var (
+	AnswerExpired     = agentAnswerRefusal{CodeExpired}
+	AnswerStopped     = agentAnswerRefusal{proto.CodeAgentStopped}
+	AnswerUnconfirmed = agentAnswerRefusal{assistantwire.CodeChannelSendInDoubt}
+)
+
+const (
+	MoveAnswer = iota
+	KeepApproval
+	NotifyOwner
+	NotifyApprovalUnconfirmed
+)
+
+// IsApprovalAnswer also protects restored records that carry only the marker or continuation.
+func IsApprovalAnswer[R, C any](msg *db.RelayMessage[R, C], prefix string) bool {
+	return strings.HasPrefix(msg.From, prefix) || msg.ApprovalResultMarker != "" || msg.Continuation || msg.ContinuationDigest != ""
+}
+
+// AnswerFallback keeps approval results and retry authority in their original conversation.
+func AnswerFallback[R, C any](msg *db.RelayMessage[R, C], err error, runtimeRefused bool, approvalPrefix string) int {
+	if IsApprovalAnswer(msg, approvalPrefix) {
+		if err == AnswerUnconfirmed {
+			return NotifyApprovalUnconfirmed
+		}
+		if runtimeRefused || err == AnswerStopped || err == AnswerExpired {
+			return NotifyOwner
+		}
+		return KeepApproval
+	}
+	if err == AnswerUnconfirmed ||
+		(err == AnswerStopped || err == AnswerExpired) && (!msg.DoubtedAt.IsZero() || !msg.TriedAt.IsZero()) {
+		msg.Text = prompts.RenderUnconfirmedAnswer(msg.Text)
+	}
+	return MoveAnswer
+}
+
+// Keep the node receipt for delivery checks and scope the wait to session.send_once.
+type agentAnswerWait struct{ error }
+
+func (e agentAnswerWait) Unwrap() error { return e.error }
+
+// EndRefusal retains the distinction between an expired terminal wait and
+// other refusals for which a session-bound approval must stay queued.
+func EndRefusal(code string, err error) error {
+	if _, waiting := err.(agentAnswerWait); waiting && code == CodeExpired {
+		return AnswerExpired
+	}
+	return &rpc.Error{Code: code, Message: err.Error()}
+}
+
+// RelaySendError scopes ordinary refusals to session.send_once. A retry follows the
+// transcript checks. The hub cannot dispatch an uncertain identity again.
+func RelaySendError(err error, ordinary, retry bool) error {
+	if !ordinary {
+		return WithWriterRefusal(err)
+	}
+	code, _ := ErrorCode(err)
+	switch {
+	case code == "input_draft" || code == "dialog_open":
+		// Older nodes report just the pre-write code.
+		if delivered := callerror.Delivered(err); delivered == "none" || delivered == "" && !RelayInDoubt(err) {
+			return agentAnswerWait{err}
+		}
+	case code == proto.CodeAgentStopped && !RelayInDoubt(err):
+		return AnswerStopped
+	case code == assistantwire.CodeChannelSendInDoubt && retry:
+		return AnswerUnconfirmed
+	}
+	return WithWriterRefusal(err)
+}
+
 // CardSessionMissing reports err deterministically proves a routed card's reviewer session is gone
 // (session_not_found, a deleted conversation): cardpolicy.CardSessionMissing for a failed relay send, which first
 // excludes a send in doubt (it may have landed).
@@ -166,7 +255,7 @@ func ClassifyRelayFailure(err error, code string, coded bool, switchingReason, m
 	if TerminalInputRefusal(err, code) {
 		return FailureRefused
 	}
-	if retryableStartup(code) {
+	if _, waiting := err.(agentAnswerWait); waiting || retryableStartup(code) {
 		return FailureNotNow
 	}
 	if strings.Contains(err.Error(), "is gone") {
