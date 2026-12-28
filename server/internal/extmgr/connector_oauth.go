@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,10 +28,21 @@ type connectorOAuthSession struct {
 type connectorOAuthStore struct {
 	mu       sync.Mutex
 	sessions map[string]*connectorOAuthSession
+	now      func() time.Time // tests may override
+}
+
+func (s *connectorOAuthStore) currentTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 func (s *connectorOAuthStore) prune(now time.Time) {
 	for key, p := range s.sessions {
+		if p.consumed && !p.finished {
+			continue
+		}
 		if !now.Before(p.expires) {
 			if p.finished {
 				delete(s.sessions, key)
@@ -40,7 +52,7 @@ func (s *connectorOAuthStore) prune(now time.Time) {
 			p.finished = true
 			p.outcome = extwire.LoopbackOutcomeInvalidOrExpired
 			p.prompt = connector.Prompt{Step: p.step, Error: i18n.T(p.lang, "hub-extension_auth.loopback_cb_expired_body")}
-			p.expires = now.Add(time.Minute)
+			p.expires = now.Add(loopbackAuthDoneRetain)
 		}
 	}
 }
@@ -48,18 +60,29 @@ func (s *connectorOAuthStore) prune(now time.Time) {
 func (s *connectorOAuthStore) register(p *connectorOAuthSession) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.prune(time.Now())
-	if !p.expires.After(time.Now()) || p.expires.After(time.Now().Add(5*time.Minute)) {
+	now := s.currentTime()
+	s.prune(now)
+	if strings.TrimSpace(p.state) == "" {
+		return errors.New("empty authorization state")
+	}
+	if !p.expires.After(now) || p.expires.After(now.Add(5*time.Minute)) {
 		return errors.New("invalid authorization expiration")
 	}
 	if s.sessions == nil {
 		s.sessions = map[string]*connectorOAuthSession{}
 	}
-	if len(s.sessions) >= 64 {
-		return errors.New("too many pending authorizations")
-	}
 	if _, exists := s.sessions[p.state]; exists {
 		return errors.New("authorization state already in use")
+	}
+	replacing := false
+	for _, old := range s.sessions {
+		if old.id == p.id {
+			replacing = true
+			break
+		}
+	}
+	if !replacing && len(s.sessions) >= loopbackAuthMaxSessions {
+		return errors.New("too many pending authorizations")
 	}
 	for key, old := range s.sessions {
 		if old.id == p.id {
@@ -73,7 +96,7 @@ func (s *connectorOAuthStore) register(p *connectorOAuthSession) error {
 func (s *connectorOAuthStore) poll(id, actor, step string) (connector.Prompt, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.prune(time.Now())
+	s.prune(s.currentTime())
 	for _, p := range s.sessions {
 		if p.id == id && p.actor == actor && p.step == step {
 			return p.prompt, true
@@ -85,7 +108,7 @@ func (s *connectorOAuthStore) poll(id, actor, step string) (connector.Prompt, bo
 func (h *Manager) completeConnectorOAuth(ctx context.Context, p extwire.LoopbackAuthCallbackParams) (extwire.LoopbackAuthCallbackResult, bool) {
 	s := &h.connectorOAuth
 	s.mu.Lock()
-	s.prune(time.Now())
+	s.prune(s.currentTime())
 	sess := s.sessions[p.Token]
 	if sess == nil {
 		s.mu.Unlock()
@@ -125,6 +148,7 @@ func (h *Manager) completeConnectorOAuth(ctx context.Context, p extwire.Loopback
 	sess.prompt = result
 	sess.outcome = outcome
 	sess.finished = true
+	sess.expires = s.currentTime().Add(loopbackAuthDoneRetain)
 	s.mu.Unlock()
 	return extwire.LoopbackAuthCallbackResult{Outcome: outcome}, true
 }
