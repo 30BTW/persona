@@ -246,7 +246,7 @@ func TestUpdateConfirmRemovesStagedDownload(t *testing.T) {
 			}
 			pending := update.Pending{FromVersion: "v1-202611021500", FromBuild: 202611021500, ToVersion: "v2-202611021700",
 				ToBuild: 202611021700, Target: target, Prev: target + ".prev", Online: []string{"box"}, Started: time.Now(),
-				Nodes: filepath.Join(staged, "nodes")}
+				Nodes: filepath.Join(staged, "nodes"), InstallComplete: true}
 			if err := update.Save(update.PendingPath(h.upd.Dir), pending); err != nil {
 				t.Fatal(err)
 			}

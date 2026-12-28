@@ -196,8 +196,8 @@ func TestConfirmByConnectionKind(t *testing.T) {
 	}
 }
 
-// A confirm that finds the marker claimed by the watchdog (update.Watch reached its deadline first) leaves the update
-// to it: nothing is recorded as updated and nobody is told, so the rollback the old version records stands alone.
+// Watch and RestoreEdgeUpdate take the same claim before restoring any program. Neither can lose it to Confirm: nothing
+// is recorded as updated and nobody is told, so the rollback the old version records stands alone.
 func TestConfirmLeavesAClaimedUpdateToTheWatchdog(t *testing.T) {
 	h := newConfirmingHub(t, update.Build{Number: 2, Version: "v2", Channel: update.Release})
 	h.nodes["box"] = NewNodeConnection("box", "ssh", true)
@@ -207,9 +207,9 @@ func TestConfirmLeavesAClaimedUpdateToTheWatchdog(t *testing.T) {
 	p := update.Pending{FromBuild: 1, ToBuild: 2, Online: []string{"box"}, Auto: true}
 	marker := update.PendingPath(h.u.Dir)
 	must(t, update.Save(marker, p))
-	must(t, os.Rename(marker, marker+".watch")) // the watchdog's claim
+	must(t, update.ClaimPending(marker))
 	h.u.Confirm(t.Context(), p)
-	if h.u.IsConfirmed() || len(h.u.Settings.History) != 0 || told != 0 {
+	if h.u.IsConfirmed() || len(h.u.Settings.History) != 0 || told != 0 || update.AdoptionUnresolved(h.u.Dir) {
 		t.Fatalf("confirmed an update the watchdog is undoing: history %+v, told %d", h.u.Settings.History, told)
 	}
 }

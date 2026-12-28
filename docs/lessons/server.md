@@ -652,6 +652,10 @@ of the conversation above that leader for scheduler-triggered worker decisions, 
 
 ## Journal recovery before changing live update files (#6921)
 
+Tests that call `Confirm` directly must stage the completed marker that `SwitchTxn.replace` or `Boot.countStart`
+writes (#42316). Without `InstallComplete`, the rename succeeds but the reader cannot recognize or retire the
+ordinary update. Check the record before package publication and its removal after history is saved.
+
 A fence saying an update started cannot restore a Web directory renamed before `pending.json`
 was saved. Save all program preimages first, then sync a complete recovery journal before
 replacing programs, and save the Web rename intent before moving it. Recovery must tolerate

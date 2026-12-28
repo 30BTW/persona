@@ -596,17 +596,12 @@ func (u *coordinator) Confirm(ctx context.Context, p update.Pending) {
 		u.hub.Logf("update: controlled confirmation requires local recovery: %v", err)
 		return
 	}
-	if controlled || p.Development != nil {
-		receipt, claimed := LoadAdoption(u.Dir)
-		if !claimed || !receipt.InstallComplete || receipt.ToBuild != p.ToBuild || receipt.ControlledAttempt != p.ControlledAttempt {
-			err = update.ClaimConfirmation(u.Dir)
-		}
-	} else {
-		err = os.Remove(update.PendingPath(u.Dir))
+	receipt, claimed := LoadAdoption(u.Dir)
+	if !claimed || !receipt.InstallComplete || receipt.ToBuild != p.ToBuild || receipt.ControlledAttempt != p.ControlledAttempt {
+		err = update.ClaimConfirmation(u.Dir)
 	}
 	if err != nil {
-		// The watchdog claimed the marker at its deadline and is putting the old version back (update.Watch):
-		// recording this update as done would contradict the rollback the old version records.
+		// The watchdog or Edge may have claimed the marker for rollback. Only the winner can finish.
 		u.hub.Logf("update: %s -> %s: cannot claim confirmation: %v", p.FromVersion, p.ToVersion, err)
 		if resolve != nil {
 			u.clearControlledProgress()

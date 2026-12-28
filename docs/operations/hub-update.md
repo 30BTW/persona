@@ -1322,10 +1322,12 @@ Download → Verify → Prepare → Wait for idle → Replace → Restart → Co
      computers in those missing groups. The restored Hub marks the build and, for a development update, the commit
      as bad. Database and built-in manager failures still trigger rollback independently.
 
+   The Hub claims confirmation by renaming `update/pending.json` to `update/development/adopting.json` before publishing node
+   packages or writing history. A restart before the rename repeats the checks. After the rename, the installed build resumes
+   the remaining work. If the watchdog or edge claimed the marker first, confirmation stops.
+
    After confirmation cleanup, a local slot checks every 30 seconds for idle before [refreshing the replaced edge](hub-restart.md#blue-green-switching-the-hubs-edge-internalhubedge).
    An offline computer can delay that refresh without holding up confirmation or node updates.
-   An ordinary confirmation still deletes `pending.json` first and keeps no record of the work after it. This version already reads
-   such a record (below), so that a later one can start writing it.
    This separate handoff never uses the earlier **Update Now** override. The replacement edge advertises its own controlled cutover protocol.
 
    **Finishing record**: `update/development/adopting.json` with `install_complete: true` and either no `controlled_attempt` or one
@@ -1333,7 +1335,7 @@ Download → Verify → Prepare → Wait for idle → Replace → Restart → Co
    its attempt is still `committed`, the same file belongs to an update that waits for *confirmation*, and only confirming may go on.
    - The build it installed takes the work up when it starts and at every update check. One goroutine does it at a time.
    - The packages can be published again without a change, and the history keeps one entry per installation (source, build, commit
-     and start time). The file goes last, and `<build>/` only after it.
+     and start time). The hub removes the record before deleting `<build>/`. A restart between those steps prunes the downloads.
    - If publishing a release's packages, saving the history or removing the file fails, the file and `<build>/` stay, and the update
      status shows the reason until a later try succeeds. A development build whose packages fail is recorded with that reason and
      finished, because the next development build brings its own.
@@ -1341,7 +1343,8 @@ Download → Verify → Prepare → Wait for idle → Replace → Restart → Co
      finishes without them, and a newer release can be installed.
    - Until the file is gone, new updates, `hub switch`, `deploy.sh`, a Manager that follows the Hub's programs and the conversion of
      reused tools all wait, whatever the file says (`update.AdoptionUnresolved`). A file for another build is never finished or removed
-     automatically.
+     automatically. Finish on the installed build before switching back. A release predating #42718 cannot recognize an
+     ordinary finishing record, even though its presence still blocks a switch.
 8. **Rollback**, two layers:
    - **The new process itself**: if conditions are not met within 2 minutes, or startup count exceeds 3 (repeated crashes under a service manager), replace with `.prev` and `exec` it.
      If the startup count cannot be written to `pending.json` (disk full, read-only, wrong directory owner), roll back immediately too: without a stored count, repeated crashes can never reach 3 (#2613).
@@ -1357,7 +1360,7 @@ Download → Verify → Prepare → Wait for idle → Replace → Restart → Co
      - Under systemd (with `INVOCATION_ID`) or launchd: restore `.prev`, kill the main process, and let the service manager start the old binary;
      - Without a service manager: after restoring it, start the old hub in the background with the original arguments, as the program it ran as (`run` in `pending.json`, else `target`).
      - It signals the hub only while the hub is still its parent process (SIGTERM, then SIGKILL after 10 seconds if it is still there): once the hub has exited, its pid may belong to another process.
-     - Before restoring anything it claims the marker by renaming `pending.json` to `pending.json.watch`. A confirm that removed the marker first (while the last health check was still out, or timed out) ends the watchdog with nothing undone; a confirm that finds it already claimed records nothing and leaves the update to the watchdog. If the restore fails, the marker goes back. A marker it cannot rename (an update directory that is read-only or has the wrong owner, where a confirm cannot remove it either) does not stop it: it goes back without the claim. A watchdog that dies while it holds the claim (power loss, or a stop of the hub unit: under systemd it shares the hub's cgroup) leaves `pending.json.watch`; the hub's next start renames it back to `pending.json` and handles the update as usual.
+     - Before restoring anything it claims the marker by renaming `pending.json` to `pending.json.watch`. If confirmation moved the marker while the last health check was outstanding, the watchdog exits without restoring anything. If the restore fails, the marker goes back. A read-only update directory or wrong owner can prevent both sides from renaming the marker. In that case the watchdog goes back without the claim. If the watchdog dies while holding the claim, the next hub start renames `pending.json.watch` back to `pending.json` and handles the update as usual.
    - After rollback, record this build number in the **bad-version** list: automatic updates no longer try it and wait for a newer version. The user can still install it manually; the App says, "This version failed to start last time and was rolled back."
 9. **Update nodes along with it (only with `auto_update_nodes: true`)**:
    - After the hub confirms success, run `deploy.go` for each online machine with a different version (push binary, restart the persistent node, wait for it to reconnect), one at a time;
