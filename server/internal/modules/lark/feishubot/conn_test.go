@@ -4,14 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -562,11 +568,27 @@ func TestConnPingTickSweepsAbandonedParts(t *testing.T) {
 		defer clockMu.Unlock()
 		return base
 	}
+	pingTick := make(chan time.Time)
+	pingWaits := make(chan time.Duration, 8)
+	conn.pingAfter = func(d time.Duration) <-chan time.Time {
+		pingWaits <- d
+		return pingTick
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go conn.Run(ctx)
 	ws := <-f.conns
+
+	// Wait for the initial connect ping to finish and block on the clamped interval.
+	select {
+	case d := <-pingWaits:
+		if d != minPingSec*time.Second {
+			t.Fatalf("initial ping wait = %s, want %s", d, minPingSec*time.Second)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for initial ping")
+	}
 
 	// One half of a split event; the other half is never sent.
 	f.send(ws, &Frame{SeqID: 1, Service: 9, Method: frameData, Payload: []byte("first"),
@@ -574,13 +596,19 @@ func TestConnPingTickSweepsAbandonedParts(t *testing.T) {
 	waitFor(t, func() bool { return partsLen(conn) == 1 }, "the first part to be stored")
 
 	// A ping tick that happens strictly AFTER the partial was stored spares it while the clock is
-	// still frozen (not the immediate connect ping, which may race ahead of the data frame).
+	// still frozen.
 	pings := func() int {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return f.pings
 	}
 	pingsAtStore := pings()
+	pingTick <- time.Now()
+	select {
+	case <-pingWaits:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for post-store ping tick")
+	}
 	waitFor(t, func() bool { return pings() > pingsAtStore && partsLen(conn) == 1 },
 		"a post-store ping to spare the fresh partial")
 
@@ -588,7 +616,329 @@ func TestConnPingTickSweepsAbandonedParts(t *testing.T) {
 	clockMu.Lock()
 	base = base.Add(partsLifetime + time.Second)
 	clockMu.Unlock()
+	pingTick <- time.Now()
+	select {
+	case <-pingWaits:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for expiry ping tick")
+	}
 	waitFor(t, func() bool { return partsLen(conn) == 0 }, "the ping tick to reap the expired partial")
+}
+
+func TestClampPingIntervalAndConfigure(t *testing.T) {
+	for _, tc := range []struct {
+		sec    int
+		want   time.Duration
+		wantOK bool
+	}{
+		{math.MinInt, 0, false},
+		{-60, 0, false},
+		{-1, 0, false},
+		{0, 0, false},
+		{1, 10 * time.Second, true},
+		{9, 10 * time.Second, true},
+		{10, 10 * time.Second, true},
+		{90, 90 * time.Second, true},
+		{600, 10 * time.Minute, true},
+		{601, 10 * time.Minute, true},
+		{86400, 10 * time.Minute, true},
+		{math.MaxInt32, 10 * time.Minute, true},
+		{math.MaxInt, 10 * time.Minute, true},
+	} {
+		got, ok := clampPingInterval(tc.sec)
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("clampPingInterval(%d) = (%s, %v), want (%s, %v)", tc.sec, got, ok, tc.want, tc.wantOK)
+		}
+		if ok && 2*got+pongGrace <= 0 {
+			t.Errorf("clampPingInterval(%d) read deadline overflowed: %s", tc.sec, 2*got+pongGrace)
+		}
+	}
+
+	c, _ := newTestConn()
+	if got := c.pingEvery(); got != defaultPing {
+		t.Fatalf("initial ping = %s, want %s", got, defaultPing)
+	}
+	c.configure(nil)
+	c.configure(&clientConfig{PingInterval: 0})
+	c.configure(&clientConfig{PingInterval: -5})
+	c.configure(&clientConfig{PingInterval: math.MinInt})
+	if got := c.pingEvery(); got != defaultPing {
+		t.Fatalf("non-positive intervals changed ping to %s, want %s", got, defaultPing)
+	}
+	c.configure(&clientConfig{PingInterval: 45})
+	if got := c.pingEvery(); got != 45*time.Second {
+		t.Fatalf("valid interval = %s, want 45s", got)
+	}
+	c.configure(&clientConfig{PingInterval: 0})
+	c.configure(&clientConfig{PingInterval: -1})
+	if got := c.pingEvery(); got != 45*time.Second {
+		t.Fatalf("non-positive update overwrote active interval to %s, want 45s", got)
+	}
+	c.configure(&clientConfig{PingInterval: 1})
+	if got := c.pingEvery(); got != 10*time.Second {
+		t.Fatalf("too-small interval = %s, want 10s", got)
+	}
+	c.configure(&clientConfig{PingInterval: math.MaxInt})
+	if got := c.pingEvery(); got != 10*time.Minute {
+		t.Fatalf("math.MaxInt interval = %s, want 10m", got)
+	}
+}
+
+func TestSanitizeDialError(t *testing.T) {
+	t.Run("nil returns nil", func(t *testing.T) {
+		if got := sanitizeDialError(nil, nil); got != nil {
+			t.Fatalf("got %v, want nil", got)
+		}
+	})
+
+	t.Run("strips signed url.Error and preserves errors.Is and network cause", func(t *testing.T) {
+		netErr := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+		rawURL := "https://alice:pw@msg-frontier.feishu.cn/ws/v2?ticket=secret-tok&access_key=k123&service_id=9#frag"
+		orig := fmt.Errorf("failed to WebSocket dial: %w", &url.Error{Op: "Get", URL: rawURL, Err: netErr})
+
+		got := sanitizeDialError(orig, nil)
+		msg := got.Error()
+		for _, forbidden := range []string{"secret-tok", "k123", "ticket=", "access_key=", "service_id=", "alice", "pw", "#frag", "?"} {
+			if strings.Contains(msg, forbidden) {
+				t.Errorf("sanitized error %q leaked %q", msg, forbidden)
+			}
+		}
+		for _, want := range []string{"dial:", "https://msg-frontier.feishu.cn/ws/v2", "dial tcp"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("sanitized error %q missing %q", msg, want)
+			}
+		}
+		if !errors.Is(got, syscall.ECONNREFUSED) {
+			t.Fatal("lost errors.Is(ECONNREFUSED)")
+		}
+		var opErr *net.OpError
+		if !errors.As(got, &opErr) {
+			t.Fatal("lost errors.As(*net.OpError)")
+		}
+		var ue *url.Error
+		if !errors.As(got, &ue) {
+			t.Fatal("lost errors.As(*url.Error)")
+		}
+		if ue.URL != "https://msg-frontier.feishu.cn/ws/v2" {
+			t.Fatalf("unwrapped url.Error.URL = %q, want clean URL", ue.URL)
+		}
+	})
+
+	t.Run("preserves context.Canceled and DeadlineExceeded", func(t *testing.T) {
+		for _, sentinel := range []error{context.Canceled, context.DeadlineExceeded} {
+			orig := fmt.Errorf("failed to WebSocket dial: %w", &url.Error{
+				Op:  "Get",
+				URL: "wss://msg-frontier.feishu.cn/ws?ticket=secret-tok&access_key=k123",
+				Err: sentinel,
+			})
+			got := sanitizeDialError(orig, nil)
+			if !errors.Is(got, sentinel) {
+				t.Fatalf("errors.Is(%v, %v) = false", got, sentinel)
+			}
+			if strings.Contains(got.Error(), "secret-tok") || strings.Contains(got.Error(), "k123") {
+				t.Fatalf("leaked secret: %q", got.Error())
+			}
+		}
+	})
+
+	t.Run("sanitizes IPv6, multiple URLs, malformed escapes and preserves HTTP status", func(t *testing.T) {
+		orig := errors.New(`redirect from "http://[::1]:8080/ws?ticket=secret-tok&access_key=k123#f" to wss://user:%ZZ@frontier.feishu.cn/v2?ticket=%ZZsecret&access_key=k123`)
+		resp := &http.Response{StatusCode: http.StatusBadGateway}
+		got := sanitizeDialError(orig, resp)
+		msg := got.Error()
+		for _, forbidden := range []string{"secret-tok", "k123", "ticket=", "access_key=", "%ZZ", "user", "#f", "?"} {
+			if strings.Contains(msg, forbidden) {
+				t.Errorf("sanitized error %q leaked %q", msg, forbidden)
+			}
+		}
+		for _, want := range []string{"HTTP 502", "http://[::1]:8080/ws", "wss://frontier.feishu.cn/v2"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("sanitized error %q missing %q", msg, want)
+			}
+		}
+	})
+
+	t.Run("sanitizes Handshake-Status and Handshake-Msg headers", func(t *testing.T) {
+		resp := &http.Response{
+			StatusCode: http.StatusForbidden,
+			Header: http.Header{
+				"Handshake-Status": []string{"514\r\nInjected"},
+				"Handshake-Msg":    []string{"retry\x00 wss://u:p@frontier.feishu.cn/ws?ticket=secret-tok&access_key=k123 /path?ticket=secret-tok " + strings.Repeat("中", 60)},
+			},
+		}
+		got := sanitizeDialError(errors.New("expected status 101 but got 403"), resp)
+		msg := got.Error()
+		if !strings.HasPrefix(msg, "handshake: ") {
+			t.Fatalf("got %q, want handshake prefix", msg)
+		}
+		detail := strings.TrimPrefix(msg, "handshake: ")
+		if len(detail) > maxHandshakeHeaderBytes {
+			t.Fatalf("handshake detail length = %d, want <= %d: %q", len(detail), maxHandshakeHeaderBytes, detail)
+		}
+		if !utf8.ValidString(detail) {
+			t.Fatalf("handshake detail split UTF-8 rune: %q", detail)
+		}
+		for _, r := range msg {
+			if unicode.IsControl(r) {
+				t.Fatalf("handshake error contains control rune %U: %q", r, msg)
+			}
+		}
+		for _, forbidden := range []string{"secret-tok", "k123", "ticket=", "access_key=", "u:p", "?"} {
+			if strings.Contains(msg, forbidden) {
+				t.Errorf("handshake error %q leaked %q", msg, forbidden)
+			}
+		}
+		if !strings.Contains(msg, "514") || !strings.Contains(msg, "wss://frontier.feishu.cn/ws") {
+			t.Errorf("handshake error %q lost status or sanitized URL", msg)
+		}
+		canceled := sanitizeDialError(fmt.Errorf("failed to WebSocket dial: %w", context.Canceled), resp)
+		if !errors.Is(canceled, context.Canceled) {
+			t.Fatal("handshake error lost errors.Is(context.Canceled)")
+		}
+	})
+
+	t.Run("control-only Handshake-Status falls back to dial error and errors.Join stays clean", func(t *testing.T) {
+		dirtyLeaf := errors.New("upstream wss://u:p@frontier.feishu.cn/ws?ticket=secret-tok rejected")
+		joined := errors.Join(
+			&url.Error{Op: "Get", URL: "https://u:p@frontier.feishu.cn/ws?access_key=k123", Err: dirtyLeaf},
+			context.DeadlineExceeded,
+		)
+		resp := &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Header:     http.Header{"Handshake-Status": []string{"\r\n\t\x00"}},
+		}
+		got := sanitizeDialError(joined, resp)
+		msg := got.Error()
+		if !strings.HasPrefix(msg, "dial: HTTP 503:") {
+			t.Fatalf("got %q, want dial: HTTP 503: prefix", msg)
+		}
+		for _, forbidden := range []string{"secret-tok", "k123", "ticket=", "access_key=", "u:p", "?"} {
+			if strings.Contains(msg, forbidden) {
+				t.Errorf("sanitized joined error %q leaked %q", msg, forbidden)
+			}
+		}
+		if !errors.Is(got, context.DeadlineExceeded) {
+			t.Fatal("lost errors.Is(context.DeadlineExceeded)")
+		}
+		var ue *url.Error
+		if !errors.As(got, &ue) || ue.URL != "https://frontier.feishu.cn/ws" {
+			t.Fatalf("unwrapped url.Error = %+v", ue)
+		}
+	})
+}
+
+func TestConnDialFailureSanitizesStateAndLogs(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		handshakeHeader bool
+		transportFail   bool
+		wantSubstrs     []string
+	}{
+		{
+			name:          "transport url.Error",
+			transportFail: true,
+			wantSubstrs:   []string{"dial:", "/ws/v2"},
+		},
+		{
+			name:        "non-101 HTTP rejection",
+			wantSubstrs: []string{"dial:", "502"},
+		},
+		{
+			name:            "handshake headers with query and newlines",
+			handshakeHeader: true,
+			wantSubstrs:     []string{"handshake:", "514", "wss://frontier.example.com/ws"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var srv *httptest.Server
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /callback/ws/endpoint", func(w http.ResponseWriter, r *http.Request) {
+				wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/v2?ticket=secret-tok&access_key=k123&service_id=9#frag"
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"URL": wsURL}})
+			})
+			mux.HandleFunc("GET /ws/v2", func(w http.ResponseWriter, r *http.Request) {
+				if tc.handshakeHeader {
+					w.Header().Set("Handshake-Status", "514")
+					w.Header().Set("Handshake-Msg", "busy wss://user:pw@frontier.example.com/ws?ticket=secret-tok&access_key=k123 /retry?ticket=secret-tok")
+				}
+				w.WriteHeader(http.StatusBadGateway)
+			})
+			srv = httptest.NewServer(mux)
+			defer srv.Close()
+
+			httpClient := srv.Client()
+			if tc.transportFail {
+				baseRT := httpClient.Transport
+				httpClient = &http.Client{
+					Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						if req.URL.Path == "/ws/v2" {
+							return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+						}
+						return baseRT.RoundTrip(req)
+					}),
+				}
+			}
+
+			var logsMu sync.Mutex
+			var logs []string
+			logged := make(chan struct{}, 1)
+			conn := NewConn(New("cli_x", "secret", srv.URL).WithHTTP(httpClient), nil, func(format string, args ...any) {
+				logsMu.Lock()
+				logs = append(logs, fmt.Sprintf(format, args...))
+				logsMu.Unlock()
+				select {
+				case logged <- struct{}{}:
+				default:
+				}
+			})
+
+			onceErr := conn.once(t.Context())
+			if onceErr == nil {
+				t.Fatal("expected dial failure")
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				conn.Run(ctx)
+			}()
+			select {
+			case <-logged:
+			case <-time.After(5 * time.Second):
+				cancel()
+				<-done
+				t.Fatal("timed out waiting for Run to log dial failure")
+			}
+			cancel()
+			<-done
+
+			stateErr := conn.State().Error
+			logsMu.Lock()
+			logText := strings.Join(logs, "\n")
+			logsMu.Unlock()
+
+			for label, text := range map[string]string{
+				"once error":  onceErr.Error(),
+				"state error": stateErr,
+				"log output":  logText,
+			} {
+				if text == "" {
+					t.Errorf("%s was empty", label)
+				}
+				for _, forbidden := range []string{"secret-tok", "k123", "ticket=", "access_key=", "service_id=", "user:pw", "#frag"} {
+					if strings.Contains(text, forbidden) {
+						t.Errorf("%s leaked %q: %q", label, forbidden, text)
+					}
+				}
+				for _, want := range tc.wantSubstrs {
+					if !strings.Contains(text, want) {
+						t.Errorf("%s missing %q: %q", label, want, text)
+					}
+				}
+			}
+		})
+	}
 }
 
 func waitFor(t *testing.T, ok func() bool, what string) {

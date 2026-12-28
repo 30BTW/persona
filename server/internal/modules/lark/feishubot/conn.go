@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -43,16 +46,19 @@ type clientConfig struct {
 }
 
 const (
-	defaultPing          = 2 * time.Minute
-	pongGrace            = 5 * time.Second
-	minBackoff           = 2 * time.Second
-	maxBackoff           = time.Minute
-	partsLifetime        = 10 * time.Second
-	maxPartialAge        = 2 * time.Minute
-	maxParts             = 1024
-	maxCombinedBytes     = 16 << 20
-	maxPartialTotalBytes = 32 << 20
-	maxPartialMessages   = 64
+	defaultPing             = 2 * time.Minute
+	minPingSec              = 10
+	maxPingSec              = 600
+	maxHandshakeHeaderBytes = 120
+	pongGrace               = 5 * time.Second
+	minBackoff              = 2 * time.Second
+	maxBackoff              = time.Minute
+	partsLifetime           = 10 * time.Second
+	maxPartialAge           = 2 * time.Minute
+	maxParts                = 1024
+	maxCombinedBytes        = 16 << 20
+	maxPartialTotalBytes    = 32 << 20
+	maxPartialMessages      = 64
 )
 
 // Conn is one app's long connection.
@@ -65,8 +71,9 @@ type Conn struct {
 	state        ConnState
 	ping         time.Duration
 	parts        map[string]*partial
-	partialBytes int              // retained message IDs and payload bytes
-	now          func() time.Time // the current moment (time.Now; overridable in tests)
+	partialBytes int                                  // retained message IDs and payload bytes
+	now          func() time.Time                     // the current moment (time.Now; overridable in tests)
+	pingAfter    func(time.Duration) <-chan time.Time // ping wait hook (nil uses time.NewTimer; overridable in tests)
 }
 
 type partial struct {
@@ -170,7 +177,7 @@ func (c *Conn) tokenSourceEndpoint(ctx context.Context) (string, *clientConfig, 
 	}
 	var cfg *clientConfig
 	if ping > 0 {
-		cfg = &clientConfig{PingInterval: int(ping / time.Second)}
+		cfg = &clientConfig{PingInterval: int(min(ping/time.Second, time.Duration(math.MaxInt)))}
 	}
 	return raw, cfg, cloudHost(c.api.domain, raw), nil
 }
@@ -207,12 +214,31 @@ func verifiedTLS(resp *http.Response) bool {
 	return resp.TLS != nil && len(resp.TLS.VerifiedChains) != 0
 }
 
+// clampPingInterval validates and bounds a server-supplied ping interval in whole seconds
+// before multiplying by time.Second so oversized values cannot overflow int64 duration arithmetic
+// and tiny values cannot trigger a ping storm.
+func clampPingInterval(sec int) (time.Duration, bool) {
+	if sec <= 0 {
+		return 0, false
+	}
+	if sec < minPingSec {
+		sec = minPingSec
+	} else if sec > maxPingSec {
+		sec = maxPingSec
+	}
+	return time.Duration(sec) * time.Second, true
+}
+
 func (c *Conn) configure(cfg *clientConfig) {
-	if cfg == nil || cfg.PingInterval <= 0 {
+	if cfg == nil {
+		return
+	}
+	d, ok := clampPingInterval(cfg.PingInterval)
+	if !ok {
 		return
 	}
 	c.mu.Lock()
-	c.ping = time.Duration(cfg.PingInterval) * time.Second
+	c.ping = d
 	c.mu.Unlock()
 }
 
@@ -241,10 +267,7 @@ func (c *Conn) once(ctx context.Context) error {
 	ws, resp, err := websocket.Dial(dctx, raw, &websocket.DialOptions{HTTPClient: c.api.http})
 	dcancel()
 	if err != nil {
-		if resp != nil && resp.Header.Get("Handshake-Status") != "" {
-			return fmt.Errorf("handshake: %s %s", resp.Header.Get("Handshake-Status"), resp.Header.Get("Handshake-Msg"))
-		}
-		return fmt.Errorf("dial: %w", err)
+		return sanitizeDialError(err, resp)
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(16 << 20)
@@ -278,10 +301,21 @@ func (c *Conn) once(ctx context.Context) error {
 			// A split message whose rest never arrives leaves a partial (up to the read limit in
 			// size); piggyback the sweep on the ping so it is reaped even with no more data frames.
 			c.sweepParts()
+			var tick <-chan time.Time
+			var timer *time.Timer
+			if c.pingAfter != nil {
+				tick = c.pingAfter(c.pingEvery())
+			} else {
+				timer = time.NewTimer(c.pingEvery())
+				tick = timer.C
+			}
 			select {
 			case <-cctx.Done():
+				if timer != nil {
+					timer.Stop()
+				}
 				return
-			case <-time.After(c.pingEvery()):
+			case <-tick:
 			}
 		}
 	}()
@@ -476,4 +510,289 @@ func (c *Conn) sweepParts() {
 			c.dropPartial(k)
 		}
 	}
+}
+
+// sanitizeDialError strips credentials, query parameters and fragments from any frontier URL
+// embedded in a WebSocket dial failure or handshake response headers while preserving scheme://host/path,
+// HTTP status codes, underlying transport errors and errors.Is semantics (such as context.Canceled).
+func sanitizeDialError(err error, resp *http.Response) error {
+	if err == nil {
+		return nil
+	}
+	cleaned := cleanErrorCause(err)
+	if resp != nil {
+		if status := sanitizeHandshakeHeader(resp.Header.Get("Handshake-Status")); status != "" {
+			detail := status
+			if msg := sanitizeHandshakeHeader(resp.Header.Get("Handshake-Msg")); msg != "" {
+				detail = truncateUTF8Bytes(status+" "+msg, maxHandshakeHeaderBytes)
+			}
+			if errors.Is(cleaned, context.Canceled) || errors.Is(cleaned, context.DeadlineExceeded) {
+				return fmt.Errorf("handshake: %s: %w", detail, cleaned)
+			}
+			return fmt.Errorf("handshake: %s", detail)
+		}
+	}
+	if resp != nil && resp.StatusCode > 0 {
+		code := strconv.Itoa(resp.StatusCode)
+		msg := cleaned.Error()
+		if !strings.Contains(msg, "HTTP "+code) && !strings.Contains(msg, "got "+code) {
+			return fmt.Errorf("dial: HTTP %d: %w", resp.StatusCode, cleaned)
+		}
+	}
+	return fmt.Errorf("dial: %w", cleaned)
+}
+
+func cleanErrorCause(err error) error {
+	if err == nil {
+		return nil
+	}
+	if ue, ok := err.(*url.Error); ok {
+		return &url.Error{
+			Op:  sanitizeURLsInText(ue.Op),
+			URL: sanitizeURL(ue.URL),
+			Err: cleanErrorCause(ue.Err),
+		}
+	}
+	if u, ok := err.(interface{ Unwrap() error }); ok {
+		origInner := u.Unwrap()
+		cleanInner := cleanErrorCause(origInner)
+		rawMsg := err.Error()
+		cleanMsg := sanitizeURLsInText(rawMsg)
+		if cleanInner == origInner && cleanMsg == rawMsg {
+			return err
+		}
+		if origInner != nil {
+			if origInnerMsg := origInner.Error(); origInnerMsg != "" {
+				if idx := strings.Index(rawMsg, origInnerMsg); idx >= 0 {
+					prefix := sanitizeURLsInText(rawMsg[:idx])
+					suffix := sanitizeURLsInText(rawMsg[idx+len(origInnerMsg):])
+					return fmt.Errorf("%s%w%s", prefix, cleanInner, suffix)
+				}
+			}
+		}
+		if cleanInner != nil {
+			return fmt.Errorf("%s: %w", cleanMsg, cleanInner)
+		}
+		return errors.New(cleanMsg)
+	}
+	if u, ok := err.(interface{ Unwrap() []error }); ok {
+		origCauses := u.Unwrap()
+		changed := false
+		cleanCauses := make([]error, len(origCauses))
+		for i, c := range origCauses {
+			cleanCauses[i] = cleanErrorCause(c)
+			if cleanCauses[i] != c {
+				changed = true
+			}
+		}
+		rawMsg := err.Error()
+		cleanMsg := sanitizeURLsInText(rawMsg)
+		if !changed && cleanMsg == rawMsg {
+			return err
+		}
+		return errors.Join(cleanCauses...)
+	}
+	rawMsg := err.Error()
+	cleanMsg := sanitizeURLsInText(rawMsg)
+	if cleanMsg == rawMsg {
+		return err
+	}
+	return errors.New(cleanMsg)
+}
+
+func sanitizeURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if u, err := url.Parse(raw); err == nil && u.Opaque == "" {
+		clean := url.URL{
+			Scheme:  u.Scheme,
+			Host:    u.Host,
+			Path:    u.Path,
+			RawPath: u.RawPath,
+		}
+		return clean.String()
+	}
+	s := raw
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	if u, err := url.Parse(s); err == nil && u.Opaque == "" {
+		clean := url.URL{
+			Scheme:  u.Scheme,
+			Host:    u.Host,
+			Path:    u.Path,
+			RawPath: u.RawPath,
+		}
+		return clean.String()
+	}
+	if idx := strings.Index(s, "://"); idx >= 0 {
+		prefix := s[:idx+3]
+		rest := s[idx+3:]
+		authority, path := rest, ""
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			authority, path = rest[:slash], rest[slash:]
+		}
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			authority = authority[at+1:]
+		}
+		return prefix + authority + path
+	}
+	return s
+}
+
+func matchURLScheme(s string) int {
+	for _, prefix := range [...]string{"https://", "http://", "wss://", "ws://"} {
+		if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+			return len(prefix)
+		}
+	}
+	return 0
+}
+
+func isASCIIAlphaNum(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+func sanitizeURLsInText(s string) string {
+	if !strings.Contains(s, "://") {
+		return s
+	}
+	var b strings.Builder
+	wrote := false
+	last := 0
+	for i := 0; i < len(s); {
+		if i > 0 && isASCIIAlphaNum(s[i-1]) {
+			i++
+			continue
+		}
+		schemeLen := matchURLScheme(s[i:])
+		if schemeLen == 0 {
+			i++
+			continue
+		}
+		end := i + schemeLen
+		for end < len(s) {
+			r, size := utf8.DecodeRuneInString(s[end:])
+			if r <= ' ' || unicode.IsSpace(r) || unicode.IsControl(r) ||
+				r == '"' || r == '\'' || r == '<' || r == '>' || r == '`' {
+				break
+			}
+			end += size
+		}
+		quoted := i > 0 && end < len(s) &&
+			((s[i-1] == '"' && s[end] == '"') ||
+				(s[i-1] == '\'' && s[end] == '\'') ||
+				(s[i-1] == '<' && s[end] == '>') ||
+				(s[i-1] == '`' && s[end] == '`'))
+		rawEnd := end
+		if !quoted {
+		trimLoop:
+			for rawEnd > i+schemeLen {
+				switch s[rawEnd-1] {
+				case '.', ',', ';', ':':
+					rawEnd--
+				case ')':
+					if strings.Count(s[i:rawEnd], ")") > strings.Count(s[i:rawEnd], "(") {
+						rawEnd--
+					} else {
+						break trimLoop
+					}
+				case ']':
+					if strings.Count(s[i:rawEnd], "]") > strings.Count(s[i:rawEnd], "[") {
+						rawEnd--
+					} else {
+						break trimLoop
+					}
+				default:
+					break trimLoop
+				}
+			}
+		}
+		raw := s[i:rawEnd]
+		clean := sanitizeURL(raw)
+		if clean != raw {
+			if !wrote {
+				b.Grow(len(s))
+				wrote = true
+			}
+			b.WriteString(s[last:i])
+			b.WriteString(clean)
+			last = rawEnd
+		}
+		i = rawEnd
+	}
+	if !wrote {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func sanitizeHandshakeHeader(v string) string {
+	if v == "" {
+		return ""
+	}
+	s := stripQueryTokens(sanitizeURLsInText(v))
+	var b strings.Builder
+	b.Grow(min(len(s), maxHandshakeHeaderBytes))
+	pendingSpace := false
+	for _, r := range s {
+		if r == '\r' || r == '\n' || r == '\t' || unicode.IsSpace(r) {
+			if b.Len() > 0 {
+				pendingSpace = true
+			}
+			continue
+		}
+		if unicode.IsControl(r) {
+			continue
+		}
+		if pendingSpace {
+			b.WriteByte(' ')
+			pendingSpace = false
+		}
+		b.WriteRune(r)
+	}
+	return truncateUTF8Bytes(b.String(), maxHandshakeHeaderBytes)
+}
+
+func stripQueryTokens(s string) string {
+	if !strings.ContainsRune(s, '?') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == '?' && i+1 < len(s) {
+			next, _ := utf8.DecodeRuneInString(s[i+1:])
+			if next > ' ' && !unicode.IsSpace(next) && !unicode.IsControl(next) &&
+				next != '"' && next != '\'' && next != '<' && next != '>' && next != '`' {
+				i++
+				for i < len(s) {
+					r, size := utf8.DecodeRuneInString(s[i:])
+					if r <= ' ' || unicode.IsSpace(r) || unicode.IsControl(r) ||
+						r == '"' || r == '\'' || r == '<' || r == '>' || r == '`' {
+						break
+					}
+					i += size
+				}
+				continue
+			}
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		b.WriteRune(r)
+		i += size
+	}
+	return b.String()
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := maxBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
