@@ -47,6 +47,11 @@ export function useProjectDesks(project: string, auth: Scope["auth"], current: S
     reload: () => { setResult(undefined); setRetry((n) => n + 1); } };
 }
 
+/** True once at least one direction workspace desk is loaded and renderable for the active project. */
+export function hasProjectDesks(workspace: Pick<ReturnType<typeof useProjectDesks>, "desks" | "mid" | "cwd" | "loading">): boolean {
+  return Boolean(!workspace.loading && workspace.desks?.length && workspace.mid && workspace.cwd);
+}
+
 type DeskScope = Scope & { root: string; mid: string; desk: Desk };
 type DocumentName = "CURRENT.md" | "DECISIONS.md" | "FILES.md";
 

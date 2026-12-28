@@ -8,7 +8,7 @@ import { MANAGER_HEADER, shownManager, useChosenManager, useKnownDefault } from 
 import { useProjectWorkspace } from "../../lib/project-workspace";
 import { Tabs, TabPanel } from "../../ui/Tabs";
 import { DisclosureSection } from "../../ui/DisclosureSection";
-import { ProjectWorkspace, RenameProject, useProjectDesks } from "./ProjectWorkspace";
+import { hasProjectDesks, ProjectWorkspace, RenameProject, useProjectDesks } from "./ProjectWorkspace";
 import { ConfirmedFacts } from "./ConfirmedFacts";
 // A meeting's and an all-day recording's own sections come from the recording module through the `kb.detail` slot.
 import { ModuleKBDetail, useKBKindShown } from "../../core/ModuleKBDetail";
@@ -221,6 +221,7 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
   useEffect(() => (failed ? onHubEvent("hello", () => setRetry((x) => x + 1)) : undefined), [failed]);
   const d = resp?.detail;
   const workspace = useProjectDesks(pilot && d ? id : "", auth, current);
+  const hasWorkspace = pilot && hasProjectDesks(workspace);
   // Project memory (#33599): the effective outcome/decision/pitfall records the owner can retire. The section
   // reads itself and stays hidden on a hub without the route (404/405/501).
   const projectCanonicalId = useRef(id);
@@ -329,6 +330,7 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
     // A topic's summary is its points as Markdown (for search and Persona): the page shows the points themselves. A
     // module that shows the summary itself (an all-day recording's recap) leaves it out too.
     const prof = d?.kind === "topics" || parts.hideProfile ? "" : profile(d?.summary, e.one_line, e.name);
+    const demoteOneLine = Boolean(hasWorkspace && e.one_line);
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-1.5 border-b border-line px-3 sm:px-4">
@@ -359,7 +361,7 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
                   </div>}
                 </div>
               </div>
-              {e.one_line && <p className="mt-3.5 text-[14px] leading-relaxed text-ink">{e.one_line}</p>}
+              {e.one_line && !demoteOneLine && <p className="mt-3.5 text-[14px] leading-relaxed text-ink">{e.one_line}</p>}
               {!pilot && e.tags && e.tags.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {e.tags.map((t) => (
@@ -503,10 +505,12 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
                 </>)}
                 {panel("overview", <>
                 {pilot && tab === "overview" && <ProjectWorkspace workspace={workspace} current={current} expanded={false} />}
-                {pilot && prof && (
+                {pilot && (prof || demoteOneLine) && (
                   <DisclosureSection header={t("knowledge-kbdetail.profile")} chevron="end" lazy
-                    headerClassName="flex w-full items-center justify-between py-2 text-sm font-medium text-ink">
-                    <Markdown text={prof} />
+                    headerClassName="flex w-full items-center justify-between py-2 text-sm font-medium text-ink"
+                    bodyClassName={demoteOneLine ? (prof ? "space-y-3 pt-1" : "pt-1") : undefined}>
+                    {demoteOneLine && <p className="text-sm leading-relaxed text-ink-2">{e.one_line}</p>}
+                    {prof && <Markdown text={prof} />}
                   </DisclosureSection>
                 )}
                 {isKind(kind) && <ConfirmedFacts
