@@ -584,10 +584,16 @@ const SourceSend = "session.source_send"
 // ToolVisibility advertises that the manager sends visibility decisions when a node requests them.
 const ToolVisibility = "tool_visibility"
 
+// DeferredClaudeVersion lets a manager restore a local connection before
+// running the version shell. Only a node that deferred it echoes the feature.
+const DeferredClaudeVersion = "deferred_claude_version_v1"
+
 // NodeInfoQuery is sent by the manager during connection setup.
 type NodeInfoQuery struct {
-	ManagerFeatures  []string `json:"manager_features,omitempty"`
-	RouteEpochPrefix string   `json:"route_epoch_prefix,omitempty"`
+	// ClaudeVersionOnly requests just the deferred field on the same peer.
+	ClaudeVersionOnly bool     `json:"claude_version_only,omitempty"`
+	ManagerFeatures   []string `json:"manager_features,omitempty"`
+	RouteEpochPrefix  string   `json:"route_epoch_prefix,omitempty"`
 	// Replay: where the last manager's reading of this node's connection stopped, handed over when it stopped
 	// (devices/replay.go). A node that still has that connection writes again, before its answer, the events it wrote
 	// on it after that point (rpc.Unread); an older node ignores it.

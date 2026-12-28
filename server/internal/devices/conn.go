@@ -364,8 +364,15 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 			}
 		}
 		replay := m.d.takeReplay(ictx, m.cfg.ID)
+		features := []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.SessionListPatch, nodeproto.StopLossSync, nodeproto.NotifyFirstTry, assistantwire.NodeGoalWait, assistantwire.ManagerFeatureGoalSync}
+		m.mu.Lock()
+		warmLocal := via == "local" && m.warmLocked(time.Now())
+		m.mu.Unlock()
+		if warmLocal {
+			features = append(features, nodeproto.DeferredClaudeVersion)
+		}
 		c.info, err = buswire.Call(ictx, peer, devicewire.NodeInfoMethod, nodeproto.NodeInfoQuery{
-			ManagerFeatures:  []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.SessionListPatch, nodeproto.StopLossSync, nodeproto.NotifyFirstTry, assistantwire.NodeGoalWait, assistantwire.ManagerFeatureGoalSync},
+			ManagerFeatures:  features,
 			RouteEpochPrefix: m.d.routeEpochs.prefixID(),
 			Replay:           replay,
 			ManagerEpoch:     mgrEpoch,
@@ -530,6 +537,10 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 	m.d.learnUID(p, info.MachineUID)
 	sctx, scancel := context.WithCancel(ctx)
 	defer scancel()
+	deferredVersion := nodeHas(info, nodeproto.DeferredClaudeVersion) && info.ClaudeVersion == "" && compat.Incompatible == ""
+	if deferredVersion {
+		go m.retryClaudeVersion(sctx, c.peer)
+	}
 	if via == "tailcat" && p.src == m {
 		go m.watchTailcat(sctx, c)
 	}
@@ -591,7 +602,7 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 		go m.rewatchRefused(sctx, c.peer, refused, rewatchWait, rewatchTries)
 	}
 	go m.watchPaths(sctx, ctx, c)
-	if info.ClaudeVersion == "" {
+	if !deferredVersion && info.ClaudeVersion == "" {
 		go m.retryClaudeVersion(sctx, c.peer)
 	}
 	var err error
@@ -987,9 +998,18 @@ func (m *Machine) unavailableWhy() string {
 }
 func (m *Machine) retryClaudeVersion(ctx context.Context, peer *rpc.Peer) {
 	waits := *claudeVersionRetry.Load()
-	for i := 0; sleepCtx(ctx, waits[min(i, len(waits)-1)]); i++ {
+	m.mu.Lock()
+	deferred := m.peer == peer && nodeHas(m.info, nodeproto.DeferredClaudeVersion)
+	m.mu.Unlock()
+	// A deferred probe has not failed. Run it immediately, then use
+	// the usual backoff if the executable is missing.
+	i := 0
+	if deferred {
+		i = -1
+	}
+	for ; ctx.Err() == nil && (i < 0 || sleepCtx(ctx, waits[min(i, len(waits)-1)])); i++ {
 		cctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-		info, err := buswire.Call(cctx, peer, devicewire.NodeInfoMethod, nodeproto.NodeInfoQuery{})
+		info, err := buswire.Call(cctx, peer, devicewire.NodeInfoMethod, nodeproto.NodeInfoQuery{ClaudeVersionOnly: deferred})
 		cancel()
 		if err == nil && info.ClaudeVersion != "" {
 			m.mu.Lock()
