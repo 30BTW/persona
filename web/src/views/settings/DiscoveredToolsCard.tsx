@@ -1,15 +1,31 @@
 // Settings › Models › Computers › Discovered Local Tools: external tools auto-scanned on each computer
 // (runtime sockets, non-core CLIs, desktop apps, custom shell/PATH wrappers) stay inactive by default until
 // explicitly enabled here. Existing bindings are auto-grandfathered on first upgrade and flagged clearly.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { ApiError, errorText } from "../../lib/api";
+import { ApiError, credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import {
   executionDiscovered, saveExecutionDiscovered,
   type DiscoveredSourceKind, type DiscoveredToolsResponse, type DiscoveredToolView,
 } from "../../lib/execution";
 import { Loading, Pill, Switch, toast } from "../../ui/atoms";
 import { Group, SettingsHint } from "./SettingsParts";
+
+interface CardState {
+  owner: string;
+  view: DiscoveredToolsResponse | null;
+  error: string;
+  missing: boolean;
+  busyKey: string | null;
+}
+
+const emptyState = (owner: string): CardState => ({
+  owner,
+  view: null,
+  error: "",
+  missing: false,
+  busyKey: null,
+});
 
 function sourceKindLabel(kind: DiscoveredSourceKind): string {
   switch (kind) {
@@ -34,39 +50,95 @@ function isCoreAutoEnabledTool(tool: DiscoveredToolView): boolean {
 }
 
 export function DiscoveredToolsCard() {
-  const [view, setView] = useState<DiscoveredToolsResponse | null>(null);
-  const [error, setError] = useState("");
-  const [missing, setMissing] = useState(false);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const [state, setState] = useState<CardState>(() => emptyState(owner));
+  const active = state.owner === owner ? state : emptyState(owner);
 
-  useEffect(() => {
-    let live = true;
-    executionDiscovered()
-      .then((res) => {
-        if (!live) return;
-        setView({
-          version: res.version ?? 1,
-          tools: res.tools ?? [],
-          machines: res.machines ?? [],
-          entries: res.entries ?? [],
-        });
-        setError("");
-      })
-      .catch((e) => {
-        if (!live) return;
-        if (e instanceof ApiError && e.status === 404) setMissing(true);
-        else setError(errorText(e));
-      });
+  const mountedRef = useRef(true);
+  const prevOwnerRef = useRef(owner);
+  const scopeEpochRef = useRef(0);
+  const readSeqRef = useRef(0);
+  const busyRef = useRef(false);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
     return () => {
-      live = false;
+      mountedRef.current = false;
+      busyRef.current = false;
+      readSeqRef.current += 1;
     };
   }, []);
 
-  if (missing) return null;
+  useLayoutEffect(() => {
+    if (prevOwnerRef.current !== owner) {
+      prevOwnerRef.current = owner;
+      scopeEpochRef.current += 1;
+      readSeqRef.current += 1;
+      busyRef.current = false;
+    }
+  }, [owner]);
+
+  useEffect(() => {
+    const reqOwner = credentialOwner();
+    if (reqOwner !== owner) return;
+    const reqEpoch = scopeEpochRef.current;
+    const reqSeq = ++readSeqRef.current;
+    setState(emptyState(reqOwner));
+    const isReadCurrent = () =>
+      mountedRef.current &&
+      prevOwnerRef.current === reqOwner &&
+      scopeEpochRef.current === reqEpoch &&
+      readSeqRef.current === reqSeq &&
+      credentialOwner() === reqOwner;
+
+    executionDiscovered()
+      .then((res) => {
+        if (!isReadCurrent()) return;
+        setState((cur) => ({
+          ...(cur.owner === reqOwner ? cur : emptyState(reqOwner)),
+          view: {
+            version: res.version ?? 1,
+            tools: res.tools ?? [],
+            machines: res.machines ?? [],
+            entries: res.entries ?? [],
+          },
+          error: "",
+          missing: false,
+        }));
+      })
+      .catch((e) => {
+        if (!isReadCurrent()) return;
+        if (e instanceof ApiError && e.status === 404) {
+          setState((cur) => ({
+            ...(cur.owner === reqOwner ? cur : emptyState(reqOwner)),
+            missing: true,
+            error: "",
+          }));
+        } else {
+          setState((cur) => ({
+            ...(cur.owner === reqOwner ? cur : emptyState(reqOwner)),
+            error: errorText(e),
+          }));
+        }
+      });
+  }, [owner]);
+
+  if (active.missing) return null;
 
   const toggle = async (tool: DiscoveredToolView, next: boolean) => {
+    const reqOwner = credentialOwner();
+    if (busyRef.current || active.busyKey !== null || reqOwner !== owner || prevOwnerRef.current !== reqOwner) return;
+    const reqEpoch = scopeEpochRef.current;
     const rowKey = `${tool.machine}\u0000${tool.source}\u0000${tool.launcher}`;
-    setBusyKey(rowKey);
+    busyRef.current = true;
+    // Supersede any in-flight read so an older GET cannot overwrite this mutation's authoritative snapshot.
+    readSeqRef.current += 1;
+    setState((cur) => ({ ...(cur.owner === reqOwner ? cur : emptyState(reqOwner)), busyKey: rowKey }));
+    const isScopeCurrent = () =>
+      prevOwnerRef.current === reqOwner &&
+      scopeEpochRef.current === reqEpoch &&
+      credentialOwner() === reqOwner;
+    const isLocalCurrent = () => mountedRef.current && isScopeCurrent();
     try {
       const updated = await saveExecutionDiscovered({
         machine: tool.machine,
@@ -74,12 +146,19 @@ export function DiscoveredToolsCard() {
         launcher: tool.launcher,
         enabled: next,
       });
-      setView({
-        version: updated.version ?? 1,
-        tools: updated.tools ?? [],
-        machines: updated.machines ?? [],
-        entries: updated.entries ?? [],
-      });
+      if (!isLocalCurrent()) return;
+      setState((cur) => ({
+        ...(cur.owner === reqOwner ? cur : emptyState(reqOwner)),
+        view: {
+          version: updated.version ?? 1,
+          tools: updated.tools ?? [],
+          machines: updated.machines ?? [],
+          entries: updated.entries ?? [],
+        },
+        error: "",
+        missing: false,
+        busyKey: null,
+      }));
       toast(
         next
           ? t("execution.discovered_enabled_toast", { tool: tool.display_name || tool.launcher })
@@ -87,12 +166,16 @@ export function DiscoveredToolsCard() {
         "ok",
       );
     } catch (e) {
-      toast(errorText(e), "error");
+      if (isLocalCurrent()) toast(errorText(e), "error");
     } finally {
-      setBusyKey(null);
+      if (isScopeCurrent()) busyRef.current = false;
+      if (isLocalCurrent()) {
+        setState((cur) => (cur.owner === reqOwner && cur.busyKey !== null ? { ...cur, busyKey: null } : cur));
+      }
     }
   };
 
+  const { view, error, busyKey } = active;
   const machinesWithTools = (view?.machines ?? [])
     .map((m) => ({ ...m, tools: m.tools.filter((tool) => !isCoreAutoEnabledTool(tool)) }))
     .filter((m) => m.tools.length > 0);
@@ -152,7 +235,7 @@ export function DiscoveredToolsCard() {
                 <div className="shrink-0 pt-0.5">
                   <Switch
                     on={tool.enabled}
-                    disabled={busyKey === rowKey || Boolean(tool.hidden)}
+                    disabled={busyKey !== null || Boolean(tool.hidden)}
                     label={t("execution.discovered_toggle_label", { tool: title, machine: machine.name || machine.machine })}
                     onChange={(next) => void toggle(tool, next)}
                   />
