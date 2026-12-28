@@ -5,6 +5,7 @@ import { api, ApiError, enc } from "./api";
 import type { Machine } from "./types";
 import { placeOf, type UIPlace } from "./extension-ui";
 import { extRoot, listOf } from "./extension-api";
+import type { ExtensionSignature } from "./extension-market";
 import { refreshExtensionPlaces } from "./extension-slots";
 import { EXTENSIONS_CHANGED } from "./extension-prompts";
 import type { Contribution, DependencyState, PackMember } from "./extension-model";
@@ -59,6 +60,8 @@ export interface HubExtension {
   skip_write_approval?: boolean;
   /** The market it upgrades from, kept after that market is removed (a hub from before it: none, though `auto_upgrade` is set). */
   market?: string;
+  /** How an installed market extension was verified by the hub (ExtensionView.market_signature). */
+  market_signature?: ExtensionSignature;
   upgrade?: ExtensionUpgrade;
   upgrade_note?: ExtensionUpgradeNote;
   /** An extension with a program on computers: how that program is on each machine it is switched on for. */
@@ -297,6 +300,8 @@ export interface HubExtensionDetail extends HubExtension {
   publisher?: string;
   homepage?: string;
   origin?: string;
+  /** Official provenance of the installed package. Only older managers omit the verdict. */
+  official_package?: boolean;
   previous_version?: string;
   /** hub.json's: switched and set up there only. */
   read_only?: boolean;
