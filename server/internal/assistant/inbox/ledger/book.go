@@ -262,7 +262,7 @@ func (x *Threads) OpenFor(thread string) (open, done *record.InboxItem) {
 			if open == nil || NewerItem(it, open) {
 				open = it
 			}
-		} else if done == nil || it.UpdatedAt.After(done.UpdatedAt) {
+		} else if done == nil || NewerItem(it, done) {
 			done = it
 		}
 	}
