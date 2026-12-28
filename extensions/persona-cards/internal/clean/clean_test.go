@@ -151,3 +151,75 @@ func TestScrubberTerminatesAndProtectsPlaceholders(t *testing.T) {
 		t.Fatalf("zh placeholder protection broken: %q", gotZh)
 	}
 }
+
+func TestCopiedFromFindsRunAtAnyOffset(t *testing.T) {
+	run := strings.Repeat("一二三四五六七八九十", 3) // 30 runes
+	source := "前言" + run + "后记"
+	if !CopiedFrom("前缀五个字"+run, source) {
+		t.Fatal("a copied 30-rune run starting off the stride must be detected")
+	}
+	short := strings.Repeat("一二三四五六七八九十", 2) + "一二三四五六七八九" // 29 runes
+	if CopiedFrom(short, source) {
+		t.Fatal("29 runes is below the copied-run threshold")
+	}
+}
+
+func TestScrubberRemovesHostPaths(t *testing.T) {
+	s := NewScrubber("en", []string{"alice"}, nil, nil)
+	in := "see /Users/alice/work/plan.md, C:\\Users\\alice\\secret.txt, ~/notes/todo.md, D:/work/a.txt, " +
+		"\\\\fileserver\\share\\a.txt, \\\\?\\UNC\\fileserver\\share\\b.txt, $HOME/notes/c.md, %USERPROFILE%\\d.txt, " +
+		"file://localhost/Users/alice/e.txt and https://example.com/home/x plus GET /users/me, /data/export, and/or /agent"
+	got := s.Text(in)
+	for _, leak := range []string{"/Users", "alice", "C:\\", "~/", "secret.txt", "D:/", "fileserver", "$HOME", "%USERPROFILE%", "e.txt"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("scrubbed text still has host path fragment %q: %s", leak, got)
+		}
+	}
+	if n := strings.Count(got, "[path]"); n != 8 {
+		t.Errorf("path placeholders = %d, want 8: %s", n, got)
+	}
+	if n := strings.Count(got, "[link]"); n != 2 {
+		t.Errorf("link placeholders = %d, want 2: %s", n, got)
+	}
+	for _, keep := range []string{"GET /users/me", "/data/export", "and/or", "/agent"} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("ordinary slash text %q was altered: %s", keep, got)
+		}
+	}
+	spaced := s.Text("path C:\\Users\\John Smith\\Documents\\secret.txt and /Users/alice/My Documents/x here")
+	for _, leak := range []string{"Smith", "Documents", "secret.txt", "alice", "/Users"} {
+		if strings.Contains(spaced, leak) {
+			t.Errorf("path with spaces leaked %q: %s", leak, spaced)
+		}
+	}
+	if n := strings.Count(spaced, "[path]"); n != 2 {
+		t.Errorf("spaced path placeholders = %d, want 2: %s", n, spaced)
+	}
+	zh := NewScrubber("zh-Hans", nil, nil, nil)
+	if got := zh.Text("看下 /home/alice/项目 和 C:\\Users\\alice\\a.txt"); !strings.Contains(got, "【路径】") || strings.Contains(got, "alice") {
+		t.Errorf("Chinese path placeholders: %s", got)
+	}
+}
+
+func TestHostPathScrubDoesNotCrossLinesOrSwallowWords(t *testing.T) {
+	s := NewScrubber("en", nil, nil, nil)
+	cases := []struct{ in, want string }{
+		{"/tmp/report.txt\nPlease review this", "[path]\nPlease review this"},
+		{"See /tmp/a.txt Please check", "See [path] Please check"},
+		{"Check /var/log/app.log Next Monday", "Check [path] Next Monday"},
+	}
+	for _, c := range cases {
+		if got := s.Text(c.in); got != c.want {
+			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	spaced := s.Text("open /Users/Jane Smith/My Documents/report.pdf and C:\\Users\\Jane Smith\\file.txt now")
+	for _, leak := range []string{"Jane", "Smith", "Documents", "report.pdf", "file.txt", "/Users", "C:\\"} {
+		if strings.Contains(spaced, leak) {
+			t.Errorf("spaced path leaked %q: %s", leak, spaced)
+		}
+	}
+	if n := strings.Count(spaced, "[path]"); n != 2 || !strings.Contains(spaced, " and ") || !strings.Contains(spaced, " now") {
+		t.Errorf("spaced path scrub = %q, want 2 placeholders and surrounding words kept", spaced)
+	}
+}
