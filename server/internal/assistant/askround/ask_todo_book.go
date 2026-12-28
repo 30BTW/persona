@@ -320,9 +320,20 @@ func Claim(ctx context.Context, h Host, b *AskTodoBook, id string, answered, inl
 func Settle(ctx context.Context, h Host, b *AskTodoBook, id string, sent bool, tree func()) {
 	b.Lock()
 	defer b.Unlock()
+	if !LoadAskTodos(ctx, h, b) {
+		return
+	}
+	prev, ok := FindAskTodo(b, id)
+	if !ok {
+		return
+	}
 	if SettleAskTodo(b, id, sent, time.Now()) {
 		if err := SaveAskTodos(ctx, h, b); err != nil {
 			h.Logf("ask_user to-do %s: save: %v", id, err)
+			if !sent {
+				RestoreAskClaim(b, id, prev)
+			}
+			return
 		}
 		if tree != nil {
 			tree()
@@ -380,6 +391,9 @@ func FindAskTodoRecordChecked(ctx context.Context, h Host, b *AskTodoBook, id st
 func MarkAskerClosed(ctx context.Context, h Host, b *AskTodoBook, id string, tree func()) {
 	b.Lock()
 	defer b.Unlock()
+	if !LoadAskTodos(ctx, h, b) {
+		return
+	}
 	prev, ok := AskerClosed(b, id, time.Now())
 	if !ok {
 		return

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -295,6 +297,174 @@ func TestSaveAskTodosFailedPutPreservesBookForRollback(t *testing.T) {
 		}
 		if _, ok := FindAskTodo(b, string(settled.TodoID)); !ok {
 			t.Fatal("settled record was dropped from memory despite failed PutSetting")
+		}
+	})
+}
+
+func TestSettleAndMarkAskerClosedLoadUnloadedBook(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+
+	t.Run("Settle loads persisted book before settling", func(t *testing.T) {
+		st := &platformtest.MemStore{}
+		rec := AskTodo{
+			TodoID:    "todo_ask_settle_cold",
+			MachineID: "m",
+			SessionID: "s",
+			AskedAt:   now.Add(-time.Hour),
+			ClaimedAt: now.Add(-time.Minute),
+		}
+		if err := st.PutSetting(t.Context(), Key, []AskTodo{rec}); err != nil {
+			t.Fatal(err)
+		}
+		h := &askBookHost{store: st}
+		cold := &AskTodoBook{} // unloaded (e.g. after restart)
+		treeCalls := 0
+		Settle(t.Context(), h, cold, string(rec.TodoID), true, func() { treeCalls++ })
+
+		if treeCalls != 1 {
+			t.Fatalf("treeCalls = %d, want 1", treeCalls)
+		}
+		reloaded, ok := FindAskTodoRecord(t.Context(), h, &AskTodoBook{}, string(rec.TodoID))
+		if !ok {
+			t.Fatalf("record missing after Settle on cold book")
+		}
+		if reloaded.AnsweredAt.IsZero() || !reloaded.ClaimedAt.IsZero() {
+			t.Fatalf("persisted record after Settle = %+v, want AnsweredAt set and ClaimedAt cleared", reloaded)
+		}
+	})
+
+	t.Run("MarkAskerClosed loads persisted book before marking closed", func(t *testing.T) {
+		st := &platformtest.MemStore{}
+		rec := AskTodo{
+			TodoID:    "todo_ask_close_cold",
+			MachineID: "m",
+			SessionID: "s",
+			AskedAt:   now.Add(-time.Hour),
+			ClaimedAt: now.Add(-time.Minute),
+		}
+		if err := st.PutSetting(t.Context(), Key, []AskTodo{rec}); err != nil {
+			t.Fatal(err)
+		}
+		h := &askBookHost{store: st}
+		cold := &AskTodoBook{} // unloaded
+		treeCalls := 0
+		MarkAskerClosed(t.Context(), h, cold, string(rec.TodoID), func() { treeCalls++ })
+
+		if treeCalls != 1 {
+			t.Fatalf("treeCalls = %d, want 1", treeCalls)
+		}
+		reloaded, ok := FindAskTodoRecord(t.Context(), h, &AskTodoBook{}, string(rec.TodoID))
+		if !ok {
+			t.Fatalf("record missing after MarkAskerClosed on cold book")
+		}
+		if reloaded.AskerClosedAt.IsZero() || !reloaded.ClaimedAt.IsZero() {
+			t.Fatalf("persisted record after MarkAskerClosed = %+v, want AskerClosedAt set and ClaimedAt cleared", reloaded)
+		}
+	})
+
+	t.Run("Settle(sent=false) rolls back claim on failed PutSetting", func(t *testing.T) {
+		claimedAt := now.Add(-time.Minute)
+		st := &failingPutStore{MemStore: &platformtest.MemStore{}, putErr: errors.New("db write error")}
+		rec := AskTodo{
+			TodoID:    "todo_ask_settle_rollback",
+			MachineID: "m",
+			SessionID: "s",
+			AskedAt:   now.Add(-time.Hour),
+			ClaimedAt: claimedAt,
+		}
+		if err := st.MemStore.PutSetting(t.Context(), Key, []AskTodo{rec}); err != nil {
+			t.Fatal(err)
+		}
+		h := &askBookHost{store: st}
+		b := &AskTodoBook{}
+		treeCalls := 0
+		Settle(t.Context(), h, b, string(rec.TodoID), false, func() { treeCalls++ })
+
+		if treeCalls != 0 {
+			t.Fatalf("treeCalls = %d, want 0 after failed PutSetting", treeCalls)
+		}
+		got, ok := FindAskTodo(b, string(rec.TodoID))
+		if !ok || !got.ClaimedAt.Equal(claimedAt) {
+			t.Fatalf("record after failed Settle(false) = %+v (ok=%v), want ClaimedAt=%v preserved", got, ok, claimedAt)
+		}
+	})
+}
+
+func TestAskTodoBookColdBookTransitionsProperty(t *testing.T) {
+	base := time.Now().UTC().Truncate(time.Second)
+	rapid.Check(t, func(rt *rapid.T) {
+		mode := rapid.IntRange(0, 2).Draw(rt, "mode") // 0: Settle(true), 1: Settle(false), 2: MarkAskerClosed
+		preloaded := rapid.Bool().Draw(rt, "preloaded")
+		failPut := rapid.Bool().Draw(rt, "failPut")
+
+		st := &failingPutStore{MemStore: &platformtest.MemStore{}}
+		claimedAt := base.Add(-time.Minute)
+		rec := AskTodo{
+			TodoID:    "todo_ask_prop",
+			MachineID: "m",
+			SessionID: "s",
+			AskedAt:   base.Add(-time.Hour),
+			ClaimedAt: claimedAt,
+		}
+		if err := st.MemStore.PutSetting(context.Background(), Key, []AskTodo{rec}); err != nil {
+			rt.Fatal(err)
+		}
+		h := &askBookHost{store: st}
+		b := &AskTodoBook{}
+		if preloaded {
+			if !LoadAskTodos(context.Background(), h, b) {
+				rt.Fatal("preload failed")
+			}
+		}
+		if failPut {
+			st.putErr = errors.New("write failure")
+		}
+		treeCalls := 0
+		switch mode {
+		case 0:
+			Settle(context.Background(), h, b, string(rec.TodoID), true, func() { treeCalls++ })
+		case 1:
+			Settle(context.Background(), h, b, string(rec.TodoID), false, func() { treeCalls++ })
+		case 2:
+			MarkAskerClosed(context.Background(), h, b, string(rec.TodoID), func() { treeCalls++ })
+		}
+
+		if failPut {
+			if treeCalls != 0 {
+				rt.Fatalf("tree notified despite failed write (mode=%d preloaded=%v)", mode, preloaded)
+			}
+			got, ok := FindAskTodo(b, string(rec.TodoID))
+			if !ok {
+				rt.Fatal("record disappeared from book")
+			}
+			if mode != 0 && !got.ClaimedAt.Equal(claimedAt) {
+				rt.Fatalf("mode=%d failed write did not preserve ClaimedAt: %+v", mode, got)
+			}
+			return
+		}
+		if treeCalls != 1 {
+			rt.Fatalf("treeCalls = %d, want 1 (mode=%d preloaded=%v)", treeCalls, mode, preloaded)
+		}
+		reloaded, ok := FindAskTodoRecord(context.Background(), h, &AskTodoBook{}, string(rec.TodoID))
+		if !ok {
+			rt.Fatal("record missing on disk")
+		}
+		if !reloaded.ClaimedAt.IsZero() {
+			rt.Fatalf("ClaimedAt still set after mode=%d: %+v", mode, reloaded)
+		}
+		switch mode {
+		case 0:
+			if reloaded.AnsweredAt.IsZero() {
+				rt.Fatal("Settle(true) did not persist AnsweredAt")
+			}
+		case 1:
+			if !reloaded.AnsweredAt.IsZero() || !reloaded.AskerClosedAt.IsZero() {
+				rt.Fatalf("Settle(false) unexpectedly marked terminal fields: %+v", reloaded)
+			}
+		case 2:
+			if reloaded.AskerClosedAt.IsZero() {
+				rt.Fatal("MarkAskerClosed did not persist AskerClosedAt")
+			}
 		}
 	})
 }
