@@ -1353,6 +1353,14 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	s.forgetSupervisePending(keys...)
 	s.forgetSupervisePendingPrefix(extPrefix)
 	b.mu.Unlock()
+	if verdict == reviewAccepted || verdict == reviewCancelled {
+		s.recordTurnDirective(ctx, t.ID, reviewedAt)
+		_ = s.retractSupervisedTurnSignals(ctx, t.ID, reviewedAt, true)
+	} else if verdict == reviewRework {
+		// Retract pre-review queued/pending signals at review time without stamping a future
+		// directive cutoff until the supervisor dispatches an actual instruction via agent_send.
+		_ = s.retractSupervisedTurnSignals(ctx, t.ID, reviewedAt, true)
+	}
 	dismissFor := self
 	if verdict == reviewAccepted || verdict == reviewCancelled {
 		dismissFor = ""
