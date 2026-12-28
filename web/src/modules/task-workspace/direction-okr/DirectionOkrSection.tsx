@@ -116,10 +116,14 @@ function DirectionOkrSectionInner({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const aliveRef = useRef(true);
+  const busyControlRef = useRef(false);
+  const busyProposalRef = useRef(false);
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      busyControlRef.current = false;
+      busyProposalRef.current = false;
     };
   }, []);
 
@@ -328,7 +332,8 @@ function DirectionOkrSectionInner({
 
   const handleToggleControl = useCallback(
     async (key: OkrControlKey, value: boolean) => {
-      if (!board || !canWrite || !aliveRef.current) return;
+      if (!board || !canWrite || !aliveRef.current || busyControlRef.current) return;
+      busyControlRef.current = true;
       setBusyControl(key);
       try {
         const updated = await updateDirectionOkrControls(
@@ -365,6 +370,7 @@ function DirectionOkrSectionInner({
         toast(t("task-workspace.okr_action_failed", { error: errorText(err) }), "error");
         reloadAll();
       } finally {
+        busyControlRef.current = false;
         if (aliveRef.current) setBusyControl(null);
       }
     },
@@ -372,7 +378,8 @@ function DirectionOkrSectionInner({
   );
 
   const handleUnmute = useCallback(async () => {
-    if (!canWrite || !aliveRef.current) return;
+    if (!canWrite || !aliveRef.current || busyControlRef.current) return;
+    busyControlRef.current = true;
     setBusyControl("unmute");
     try {
       await unmuteDirectionOkrGuidance(
@@ -387,6 +394,7 @@ function DirectionOkrSectionInner({
       if (!aliveRef.current) return;
       toast(t("task-workspace.okr_action_failed", { error: errorText(err) }), "error");
     } finally {
+      busyControlRef.current = false;
       if (aliveRef.current) setBusyControl(null);
     }
   }, [board?.tenure_id, canWrite, directionId, manager, owner, reloadAll]);
@@ -394,7 +402,8 @@ function DirectionOkrSectionInner({
   const handleDecide = useCallback(
     async (action: OkrDecisionAction, feedback?: string): Promise<boolean> => {
       const proposal = guidance?.proposal;
-      if (!proposal || !canWrite || !aliveRef.current) return false;
+      if (!proposal || !canWrite || !aliveRef.current || busyProposalRef.current) return false;
+      busyProposalRef.current = true;
       setBusyProposalAction(action);
       try {
         await decideDirectionOkrProposal(
@@ -429,6 +438,7 @@ function DirectionOkrSectionInner({
         toast(t("task-workspace.okr_action_failed", { error: errorText(err) }), "error");
         return false;
       } finally {
+        busyProposalRef.current = false;
         if (aliveRef.current) setBusyProposalAction(null);
       }
     },
@@ -438,7 +448,8 @@ function DirectionOkrSectionInner({
   const handleRollover = useCallback(
     async (action: OkrRolloverAction, nextTitle?: string) => {
       const cycleSnap = board?.cycle;
-      if (!cycleSnap || !canWrite || !aliveRef.current) return;
+      if (!cycleSnap || !canWrite || !aliveRef.current || busyProposalRef.current) return;
+      busyProposalRef.current = true;
       setBusyProposalAction(action);
       try {
         const nowIso = new Date().toISOString();
@@ -478,6 +489,7 @@ function DirectionOkrSectionInner({
         toast(t("task-workspace.okr_action_failed", { error: errorText(err) }), "error");
         reloadAll();
       } finally {
+        busyProposalRef.current = false;
         if (aliveRef.current) setBusyProposalAction(null);
       }
     },
@@ -900,26 +912,37 @@ function OkrCollectionPanel({
   const [busy, setBusy] = useState<"run" | "authorize" | null>(null);
   const [outcome, setOutcome] = useState<OkrCollectionRunResult | null>(null);
   const aliveRef = useRef(true);
+  const busyRef = useRef<"run" | "authorize" | null>(null);
+  const scopeEpochRef = useRef(0);
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      scopeEpochRef.current += 1;
+      busyRef.current = null;
     };
   }, []);
 
-  const requestOptions = { manager, owner, tenureId: tenureId || undefined };
+  useEffect(() => {
+    scopeEpochRef.current += 1;
+    busyRef.current = null;
+    setBusy(null);
+    setOutcome(null);
+  }, [directionId, tenureId, manager, owner]);
 
   const runCollection = useCallback(async () => {
-    if (busy) return;
+    if (busyRef.current !== null) return;
+    const epoch = scopeEpochRef.current;
+    busyRef.current = "run";
     setBusy("run");
     setOutcome(null);
     try {
       const result = await runDirectionOkrCollection(
         directionId,
         newCollectionRequestId(),
-        requestOptions,
+        { manager, owner, tenureId: tenureId || undefined },
       );
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || scopeEpochRef.current !== epoch) return;
       setOutcome(result);
       if (result.state === "committed") {
         toast(t("task-workspace.okr_collection_run_done"), "ok");
@@ -927,29 +950,41 @@ function OkrCollectionPanel({
       // Reload the authoritative board; the response timestamp is never trusted alone.
       onReload();
     } catch (err) {
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || scopeEpochRef.current !== epoch) return;
       toast(t("task-workspace.okr_action_failed", { error: errorText(err) }), "error");
       onReload();
     } finally {
-      if (aliveRef.current) setBusy(null);
+      if (aliveRef.current && scopeEpochRef.current === epoch) {
+        busyRef.current = null;
+        setBusy(null);
+      }
     }
-  }, [busy, directionId, manager, owner, tenureId, onReload]);
+  }, [directionId, manager, owner, tenureId, onReload]);
 
   const authorizeCollector = useCallback(async () => {
-    if (busy) return;
+    if (busyRef.current !== null) return;
+    const epoch = scopeEpochRef.current;
+    busyRef.current = "authorize";
     setBusy("authorize");
     try {
-      await authorizeDirectionOkrCollection(directionId, requestOptions);
-      if (!aliveRef.current) return;
+      await authorizeDirectionOkrCollection(directionId, {
+        manager,
+        owner,
+        tenureId: tenureId || undefined,
+      });
+      if (!aliveRef.current || scopeEpochRef.current !== epoch) return;
       toast(t("task-workspace.okr_collection_authorize_done"), "ok");
       onReload();
     } catch (err) {
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || scopeEpochRef.current !== epoch) return;
       toast(t("task-workspace.okr_action_failed", { error: errorText(err) }), "error");
     } finally {
-      if (aliveRef.current) setBusy(null);
+      if (aliveRef.current && scopeEpochRef.current === epoch) {
+        busyRef.current = null;
+        setBusy(null);
+      }
     }
-  }, [busy, directionId, manager, owner, tenureId, onReload]);
+  }, [directionId, manager, owner, tenureId, onReload]);
 
   const measuredAt = binding.last_measured_at
     ? formatDate(binding.last_measured_at, { dateStyle: "medium", timeStyle: "short" })
