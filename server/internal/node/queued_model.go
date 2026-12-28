@@ -53,7 +53,7 @@ func (n *Node) queuedModelRow(id string) *proto.QueuedModel {
 // putQueuedModel is called with typing locked. A new pick replaces a launcher
 // switch in the same state write or under the same memory lock.
 func (n *Node) putQueuedModel(id string, q *recordwire.QueuedModel) {
-	recorded := n.state != nil && n.state.setQueuedModel(id, q)
+	recorded := n.state != nil && n.state.queueModel(id, q)
 	s := n.switches()
 	s.mu.Lock()
 	delete(s.queuedModels, id)

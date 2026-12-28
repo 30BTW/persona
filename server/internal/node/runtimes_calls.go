@@ -1348,13 +1348,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if err == nil && h.agent() == cursorAgent && (p.Model != "" || p.Effort != "") && n.state != nil {
 			effModel, effEffort := strings.TrimSpace(resModel), strings.TrimSpace(resEffort)
 			if effModel != "" || effEffort != "" {
-				n.state.update(p.SessionID, func(st *sessionState) bool {
-					nextModel, nextEffort, changed := runtimeextras.CursorModelEffortPatch(st.Model, st.ModelEffort, effModel, effEffort)
-					if changed {
-						st.Model, st.ModelEffort = nextModel, nextEffort
-					}
-					return changed
-				})
+				n.state.recordCursorModelEffort(p.SessionID, effModel, effEffort)
 			}
 		}
 		if err != nil {

@@ -253,11 +253,11 @@ func TestStateFieldsWithOneRecord(t *testing.T) {
 	// A pending switch and a queued model take each other's place; a queue that failed leaves the switch.
 	s := newState()
 	s.Sessions[recordFieldID] = sessionState{PendingModel: &recordwire.QueuedModel{}}
-	s.setPendingSwitch(recordFieldID, &proto.PendingSwitch{Launcher: "x"})
+	s.queueSwitch(recordFieldID, &proto.PendingSwitch{Launcher: "x"})
 	requireRecord(t, s.Sessions[recordFieldID], sessionState{PendingSwitch: &proto.PendingSwitch{Launcher: "x"}})
-	s.setQueuedModel(recordFieldID, &recordwire.QueuedModel{Error: "failed"})
+	s.queueModel(recordFieldID, &recordwire.QueuedModel{Error: "failed"})
 	requireRecord(t, s.Sessions[recordFieldID], sessionState{PendingSwitch: &proto.PendingSwitch{Launcher: "x"}, PendingModel: &recordwire.QueuedModel{Error: "failed"}})
-	s.setQueuedModel(recordFieldID, &recordwire.QueuedModel{})
+	s.queueModel(recordFieldID, &recordwire.QueuedModel{})
 	requireRecord(t, s.Sessions[recordFieldID], sessionState{PendingModel: &recordwire.QueuedModel{}})
 }
 

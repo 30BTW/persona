@@ -386,11 +386,7 @@ func (n *Node) adoptClaudeTerminalModel(s *proto.Session, m quickMeta, pass *cod
 	if started, _ := procinfo.StartTime(pid); !claudemodelpick.Current(m.claudeModelSetAt, started) {
 		return // pid 0 (no running claude) has no start time
 	}
-	n.state.update(id, func(v *sessionState) bool {
-		changed := v.Model != model || v.ModelFingerprint != ""
-		v.Model, v.ModelFingerprint = model, ""
-		return changed
-	})
+	n.state.claimTerminalModel(id, model)
 	n.noteSwitchedModel(id, proto.PendingSwitch{Model: model}) // the app's pick in memory is this one, or none
 	s.RequestedModel = &model
 }

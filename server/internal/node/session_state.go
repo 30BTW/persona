@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
@@ -219,7 +220,7 @@ type sessionState struct {
 	// by setUltracode only, which never makes a record for a session that has none.
 	Ultracode *ultracodeRecord `json:"ultracode_process,omitempty"`
 	// PendingSwitch: a switch to another launcher waiting for the next message (launcher_switch.go), kept with the
-	// record so a node restart neither loses it nor carries it out without the message. Written by setPendingSwitch,
+	// record so a node restart neither loses it nor carries it out without the message. Written by queueSwitch,
 	// which never makes a record; cleared by the start that carries it out (which writes a new record).
 	PendingSwitch *proto.PendingSwitch    `json:"pending_switch,omitempty"`
 	PendingModel  *recordwire.QueuedModel `json:"pending_model,omitempty"`
@@ -581,35 +582,56 @@ func (s *stateFile) setUltracode(id string, rec ultracodeRecord) bool {
 	return true
 }
 
-// setPendingSwitch changes the pending launcher switch of a session Persona started (nil: none) and nothing else of its
-// record, under the lock, as setUltracode does; false when the session has no record (not Persona's, or not loaded
-// yet): nothing is written for it.
-func (s *stateFile) setPendingSwitch(id string, ps *proto.PendingSwitch) bool {
+// queueSwitch records a launcher switch pick (nil cancels it) in the same write; the mutex rule is record.QueueLauncherSwitch.
+func (s *stateFile) queueSwitch(id string, ps *proto.PendingSwitch) bool {
 	return s.update(id, func(v *sessionState) bool {
-		if v.PendingSwitch == nil && ps == nil {
-			return false
-		}
-		if ps != nil {
-			c := *ps
-			ps = &c
-			v.PendingModel = nil
-		}
-		v.PendingSwitch = ps
+		sw, model, changed := record.QueueLauncherSwitch(v.PendingSwitch, v.PendingModel, ps)
+		v.PendingSwitch, v.PendingModel = sw, model
+		return changed
+	})
+}
+
+// queueModel records a model queue pick (nil cancels it) in the same write; the mutex rule is record.QueueModel.
+func (s *stateFile) queueModel(id string, model *recordwire.QueuedModel) bool {
+	return s.update(id, func(v *sessionState) bool {
+		sw, queued, changed := record.QueueModel(v.PendingSwitch, v.PendingModel, model)
+		v.PendingSwitch, v.PendingModel = sw, queued
+		return changed
+	})
+}
+
+// confirmModelEffort writes a terminal-confirmed effort, syncing AppEffort only when it was set.
+func (s *stateFile) confirmModelEffort(id, effort string) {
+	s.update(id, func(st *sessionState) bool {
+		modelEffort, appEffort, changed := record.ConfirmModelEffort(st.ModelEffort, st.AppEffort, effort)
+		st.ModelEffort, st.AppEffort = modelEffort, appEffort
+		return changed
+	})
+}
+
+// retargetStoppedLauncher always persists the stopped-session launcher/model retarget, clearing its fingerprint and pending switch.
+func (s *stateFile) retargetStoppedLauncher(id, launcher, model string) {
+	s.update(id, func(v *sessionState) bool {
+		v.Launcher, v.Model, v.ModelFingerprint, v.PendingSwitch = launcher, model, "", nil
 		return true
 	})
 }
 
-// setQueuedModel writes the queue and clears a launcher pick in the same record update.
-func (s *stateFile) setQueuedModel(id string, model *recordwire.QueuedModel) bool {
+// claimTerminalModel stores the running terminal's confirmed model and clears its fingerprint.
+func (s *stateFile) claimTerminalModel(id, model string) bool {
 	return s.update(id, func(v *sessionState) bool {
-		if v.PendingModel == model {
-			return false
-		}
-		v.PendingModel = model
-		if model != nil && model.Error == "" {
-			v.PendingSwitch = nil
-		}
-		return true
+		nextModel, fingerprint, changed := record.ClaimTerminalModel(v.Model, v.ModelFingerprint, model)
+		v.Model, v.ModelFingerprint = nextModel, fingerprint
+		return changed
+	})
+}
+
+// recordCursorModelEffort applies a Cursor runtime model/effort readback: model-only clears effort, effort-only keeps model.
+func (s *stateFile) recordCursorModelEffort(id, model, effort string) bool {
+	return s.update(id, func(st *sessionState) bool {
+		nextModel, nextEffort, changed := runtimeextras.CursorModelEffortPatch(st.Model, st.ModelEffort, model, effort)
+		st.Model, st.ModelEffort = nextModel, nextEffort
+		return changed
 	})
 }
 

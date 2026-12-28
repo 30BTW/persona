@@ -274,6 +274,35 @@ func TestQueuedModelPickCancelAndLauncherExclusion(t *testing.T) {
 	}
 }
 
+func TestQueuedFailedPickKeepsLauncherSwitch(t *testing.T) {
+	n, _, persisted := modelQueueFixture(t, proto.StatusWorking, true)
+	pickTestLauncher(n)
+	writes := len(persisted())
+	failed := (&recordwire.QueuedModel{Model: "opus", At: time.Now()}).Failed("unknown model")
+	n.putQueuedModel(sidA, failed)
+	if n.pendingSwitch(sidA) == nil {
+		t.Fatal("a failed model pick cleared the launcher switch")
+	}
+	st, ok := n.state.get(sidA)
+	if !ok || st.PendingSwitch == nil || st.PendingModel == nil || st.PendingModel.Error == "" {
+		t.Fatalf("record after failed pick = %+v ok=%v", st, ok)
+	}
+	if got := len(persisted()); got != writes+1 {
+		t.Fatalf("record writes after a failed pick = %d, want %d", got, writes+1)
+	}
+}
+
+func TestQueuedModelSameInstanceDoesNotWrite(t *testing.T) {
+	n, _, persisted := modelQueueFixture(t, proto.StatusWorking, true)
+	q := &recordwire.QueuedModel{Model: "opus", At: time.Now()}
+	n.putQueuedModel(sidA, q)
+	writes := len(persisted())
+	n.putQueuedModel(sidA, q)
+	if got := len(persisted()); got != writes {
+		t.Fatalf("same queued instance wrote again: %d vs %d", got, writes)
+	}
+}
+
 func TestQueuedModelForUnrecordedSession(t *testing.T) {
 	testkit.CheckQueuedModelForUnrecordedSession(t, claudeQueue)
 }
@@ -295,7 +324,7 @@ func TestQueuedModelExpiration(t *testing.T) {
 	queueTestModel(t, n, "opus", "")
 	q := *assertPendingModel(t, n, "opus")
 	q.At = time.Now().Add(-24*time.Hour - time.Second)
-	n.state.setQueuedModel(sidA, &q)
+	n.state.queueModel(sidA, &q)
 	if row := rowOf(t, n, sidA); row.PendingModelValue() != nil {
 		t.Fatal("expired pick still on the row")
 	}

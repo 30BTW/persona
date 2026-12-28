@@ -97,7 +97,7 @@ type terminalEffortDriver interface {
 	StrayPicker(context.Context, string) (bool, error)
 	PaneDialogRefusal(context.Context, string) error
 	DriveEffort(context.Context, string, string, string) error
-	PersistEffort(id, effort string)
+	ConfirmModelEffort(id, effort string)
 }
 
 type terminalQueue interface {
