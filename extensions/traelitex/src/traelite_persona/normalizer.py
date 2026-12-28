@@ -529,6 +529,7 @@ _BARE_START = re.compile(r"(?i)\bhttps?://")
 _BARE_STOP = re.compile(r"[\s<>()\[\]\"']")
 _BARE_TAIL_STOP = re.compile(r"[\s<>()\"']")
 _UNSAFE_SCHEME = re.compile(r"(?i)\b(?:javascript|data|file|vbscript):[^\s<>]*")
+_LINK_REMOVED = "[链接已移除]"
 
 
 def _iter_markdown_targets(s, image=False):
@@ -679,6 +680,10 @@ def _sub_markdown_targets(s, image, repl):
     return "".join(out)
 
 
+def _prefix_is_sensitive(prefix):
+    return _sensitive_tail(prefix) or _safe_link_url(prefix) == ""
+
+
 def _sub_bare_urls(s, repl):
     """Replace bare http(s) URLs in O(n), including brackets that carry signed query parameters."""
     out, last = [], 0
@@ -686,6 +691,8 @@ def _sub_bare_urls(s, repl):
     pos = 0
     base_stop_cache = None
     tail_stop_cache = None
+    eq_cache = None
+    no_eq_until = -1
     clean_until = -1
 
     def first_base_stop(start):
@@ -704,6 +711,19 @@ def _sub_bare_urls(s, repl):
         tail_stop_cache = m.start() if m else n
         return tail_stop_cache
 
+    def tail_has_eq(start, stop):
+        nonlocal eq_cache, no_eq_until
+        if eq_cache is not None and start <= eq_cache:
+            return eq_cache < stop
+        if start <= no_eq_until:
+            return False
+        found = s.find("=", start, stop)
+        if found >= 0:
+            eq_cache = found
+            return True
+        no_eq_until = stop
+        return False
+
     while pos < n:
         m = _BARE_START.search(s, pos)
         if not m:
@@ -711,21 +731,35 @@ def _sub_bare_urls(s, repl):
         start, scheme_end = m.start(), m.end()
         end = first_base_stop(scheme_end)
         raw_end = end
+        force_remove = False
         if end < n and s[end] in "[]":
             tail_end = first_tail_stop(end)
             if end <= clean_until:
-                signed_tail = False
+                sensitive_tail = False
             else:
-                signed_tail = att.has_signature_marker(s[end:tail_end])
-                if not signed_tail:
+                sensitive_tail = _sensitive_tail(s[end:tail_end])
+                if not sensitive_tail:
                     clean_until = tail_end
-            if signed_tail:
+            if sensitive_tail:
                 raw_end = tail_end
+            elif (s[end] == "[" and tail_has_eq(end, tail_end)
+                  and _prefix_is_sensitive(s[start:end])):
+                raw_end = tail_end
+                force_remove = True
         if raw_end <= scheme_end:
             pos = scheme_end
             continue
+        raw = s[start:raw_end]
+        if force_remove:
+            trailing = ""
+            while raw and raw[-1] in ".,;:!?，。；：！？、":
+                trailing = raw[-1] + trailing
+                raw = raw[:-1]
+            replacement = _LINK_REMOVED + trailing
+        else:
+            replacement = repl(raw)
         out.append(s[last:start])
-        out.append(repl(s[start:raw_end]))
+        out.append(replacement)
         last = raw_end
         pos = raw_end
     out.append(s[last:])
@@ -801,6 +835,39 @@ def _http_url(u):
     return u
 
 
+def _param_key_sensitive(key):
+    key = (key or "").strip().lower()
+    if not key:
+        return False
+    if key in SIGNED_PARAMS or redact.is_secret_name(key):
+        return True
+    stripped = key.strip("[]")
+    if stripped and (stripped in SIGNED_PARAMS or redact.is_secret_name(stripped)):
+        return True
+    for part in re.split(r"[\[\]]", key):
+        part = part.strip()
+        if part and (part in SIGNED_PARAMS or redact.is_secret_name(part)):
+            return True
+    return False
+
+
+def _sensitive_tail(text):
+    """Whether text (a query/fragment or bracketed tail) carries a signed or secret parameter."""
+    if att.has_signature_marker(text):
+        return True
+    if "=" not in text:
+        return False
+    for token in re.split(r"[&?#]", text):
+        if "=" not in token:
+            continue
+        if _param_key_sensitive(token.partition("=")[0]):
+            return True
+        for part in re.split(r"[\[\]]", token):
+            if "=" in part and _param_key_sensitive(part.partition("=")[0]):
+                return True
+    return False
+
+
 def _safe_link_url(u):
     u = _http_url(u)
     if not u or att.has_signature_marker(u):
@@ -808,6 +875,20 @@ def _safe_link_url(u):
     clean = strip_signed(u)
     if not clean or att.has_signature_marker(clean):
         return ""
+    if _sensitive_tail(clean):
+        return ""
+    if _sensitive_tail(u):
+        try:
+            parts = urlsplit(u)
+        except ValueError:
+            return ""
+        if _sensitive_tail(parts.path) or _sensitive_tail(parts.netloc):
+            return ""
+        kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                if k.lower() not in SIGNED_PARAMS and not redact.is_secret_name(k)]
+        raw_query = "&".join("%s=%s" % (k, v) for k, v in kept)
+        if _sensitive_tail(raw_query):
+            return ""
     return clean
 
 
@@ -855,7 +936,7 @@ def _scrub_markdown(s, collect_images=True):
             trailing = raw[-1] + trailing
             raw = raw[:-1]
         url = _safe_link_url(raw)
-        return (url if url else "[链接已移除]") + trailing
+        return (url if url else _LINK_REMOVED) + trailing
 
     if "](" in s and ")" in s:
         s = _sub_markdown_targets(s, True, image_repl)

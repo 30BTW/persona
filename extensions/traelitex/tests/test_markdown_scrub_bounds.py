@@ -120,6 +120,27 @@ class MarkdownScrubBoundsTest(unittest.TestCase):
         self.assertEqual(norm.scrub_text("https://x.example/a[文档](https://y.example/b)"),
                          "https://x.example/a[文档](https://y.example/b)")
 
+    def test_bare_url_bracket_tails_with_sensitive_params_are_scrubbed(self):
+        token_out = norm.scrub_text("https://cdn.example/f?x=1&a[0]=1&token=SECRET")
+        self.assertNotIn("SECRET", token_out)
+        self.assertNotIn("token=", token_out)
+        self.assertIn("https://cdn.example/f?x=1", token_out)
+        sig_out = norm.scrub_text("https://cdn.example/f?x=1[0=1&signature=SECRET")
+        self.assertNotIn("SECRET", sig_out)
+        self.assertNotIn("signature=", sig_out)
+        self.assertIn("https://cdn.example/f?x=1", sig_out)
+        residue_out = norm.scrub_text("https://cdn.example/f?sign=1&a[0]=SECRET")
+        self.assertNotIn("SECRET", residue_out)
+        self.assertNotIn("sign=", residue_out)
+        self.assertIn("[链接已移除]", residue_out)
+        for text in ("https://cdn.example/f?x=1[token=SECRET",
+                     "https://cdn.example/f?x=1[signature=SECRET",
+                     "https://cdn.example/f?token=1&a[0]=SECRET",
+                     "https://cdn.example/f[token=SECRET"):
+            out = norm.scrub_text(text)
+            self.assertNotIn("SECRET", out)
+            self.assertIn("[链接已移除]", out)
+
 
 if __name__ == "__main__":
     unittest.main()
