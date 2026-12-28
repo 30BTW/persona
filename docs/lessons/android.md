@@ -1360,3 +1360,11 @@ Latin, Chinese and Japanese, and none.
 The app's codec is lenient, so `parseToJsonElement("<html>…")` is a string, not an error, and `as? JsonObject` makes it look
 like an answer without the list: a proxy's sign-in page answered with 200 would empty a page. Where an empty list
 replaces rows, throw unless the body is a JSON object (`AgentBot.decodeList`), so the caller keeps what it had.
+
+## The socket's identity is not its feature list (#28869)
+
+Send receipts, the Health relay, phone control and extension conversations compare `currentHello` by reference or restart
+on each new value, so `features_changed` must not replace it: every assistant restart would end their work. It updates
+`serverFeatures` and `offeredHello`, the hello as the hub would say it now. Read `offeredHello` for a capability that comes
+and goes with a manager, and `currentHello` for which socket this is. `UIPlacementsReader` compares only the placement
+features, so another feature neither reads the layout again nor ends an edit.
