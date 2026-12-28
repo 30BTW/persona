@@ -7,6 +7,7 @@ import test from "node:test";
 import { seeded } from "./seeded.js";
 import type { BaseWindow } from "electron";
 import { ActiveRouteController, HubViewManager, SessionHandlerOwners, setHubViewLive, type HubSessionHandlers } from "../src/hub-views.js";
+import { applyKnownHubEntries } from "../src/hub-switch.js";
 import { HubRouteController, HubRoutePreferences, buildSavedHubRoute, type CandidateInspector } from "../src/hub-route.js";
 import { parseHubAddress } from "../src/urls.js";
 import { MultiHubShellAggregator } from "../src/multi-hub.js";
@@ -74,6 +75,21 @@ test("three retained Hub views, LRU uses foreground visits and never disposes th
   assert.equal(a.disposed, false);
   assert.equal(d.visible, true);
   assert.equal(manager.views.length, 3);
+});
+
+test("retainBackground inserts before the foreground without changing focus or evicting", async () => {
+  const manager = new HubViewManager<ReturnType<typeof lease>>(3);
+  const a = await add(manager, "a");
+  const b = await add(manager, "b");
+  const background = lease("c");
+  assert.equal(manager.retainBackground(background), true);
+  assert.equal(manager.active, b);
+  assert.equal(background.visible, false);
+  assert.deepEqual(manager.views.map((view) => view.key), ["a", "c", "b"]);
+  const rejected = lease("d");
+  assert.equal(manager.retainBackground(rejected), false);
+  assert.equal(rejected.disposed, false);
+  assert.deepEqual(manager.views.map((view) => view.key), ["a", "c", "b"]);
 });
 
 test("live background pages are protected; if no idle slot remains the candidate is refused", async () => {
@@ -597,7 +613,7 @@ test("seeded retained-view operations preserve LRU, protection, and one foregrou
       const key = String(next(5));
       const existing = model.get(key);
       const msg = `seed ${seed}, step ${step}`;
-      switch (next(7)) {
+      switch (next(8)) {
         case 0:
         case 1:
         case 2: {
@@ -653,6 +669,19 @@ test("seeded retained-view operations preserve LRU, protection, and one foregrou
             active = undefined;
           }
           break;
+        case 7: {
+          const background = lease(key);
+          background.alive = next(4) !== 0;
+          const accepted = !existing && model.size < manager.limit && background.alive;
+          assert.equal(manager.retainBackground(background), accepted, msg);
+          assert.equal(background.disposed, false, msg);
+          if (accepted) {
+            if (active) model.delete(active.key);
+            model.set(key, background);
+            if (active) model.set(active.key, active);
+          }
+          break;
+        }
       }
       assert.equal(manager.active, active, msg);
       assert.deepEqual(manager.views, [...model.values()], msg);
@@ -875,4 +904,61 @@ test("a throwing dispose in commit(), prepare(), or dispose() never leaks siblin
   assert.equal(c.disposed, true, "remaining view must still be disposed after earlier view throws");
   assert.equal(manager.views.length, 0);
   assert.equal(manager.active, undefined);
+});
+
+test("applyKnownHubEntries seeds recentHubs on upgrade, respects removals and replacedInSetup, and ipc.ts keeps listeners out of handlers", async () => {
+  const labels = new Map<string, string>();
+  const disposed: string[] = [];
+  const seededRecent = applyKnownHubEntries({
+    entries: [
+      { url: "https://hub-a.example", label: "Hub A" },
+      { url: "https://hub-b.example", label: "Hub B" },
+      { url: "https://hub-c.example", name: "Hub C" },
+      { url: "https://hub-d.example", label: "Hub D" },
+      { removed: "https://hub-c.example", at: 100 },
+    ],
+    recentHubs: [],
+    hubLabels: labels,
+    limit: 3,
+    replacedInSetup: false,
+    activeKey: "https://hub-a.example/",
+    resolvePrimary: () => undefined,
+    isRetained: address => address === "https://hub-a.example/",
+    onRemoved: address => disposed.push(address),
+  });
+  assert.deepEqual(seededRecent, ["https://hub-a.example", "https://hub-b.example", "https://hub-d.example"]);
+  assert.equal(labels.get("https://hub-b.example"), "Hub B");
+  assert.equal(labels.has("https://hub-c.example"), false);
+  assert.deepEqual(disposed, ["https://hub-c.example/"]);
+
+  // After replacing the Hub in Local Settings, syncKnownHubs must not re-seed old hubs into recentHubs.
+  const afterSetupReplace = applyKnownHubEntries({
+    entries: [
+      { url: "https://hub-new.example", label: "New Hub" },
+      { url: "https://hub-old.example", label: "Old Hub" },
+    ],
+    recentHubs: ["https://hub-new.example"],
+    hubLabels: new Map(),
+    limit: 3,
+    replacedInSetup: true,
+    activeKey: "https://hub-new.example/",
+    resolvePrimary: () => undefined,
+    isRetained: address => address === "https://hub-new.example/",
+    onRemoved: () => {},
+  });
+  assert.deepEqual(afterSetupReplace, ["https://hub-new.example"]);
+
+  const main = await readFile(join(import.meta.dirname, "..", "..", "src", "main.ts"), "utf8");
+  const syncFn = main.slice(main.indexOf("function syncKnownHubs"), main.indexOf("function deliverManagerSelection"));
+  assert.match(syncFn, /applyKnownHubEntries\(/);
+  assert.match(syncFn, /if \(!replacedInSetup && !process\.env\.PERSONA_HUB_URL && hubViews\.active && hubViews\.views\.length < hubViews\.limit && recentHubs\.some/);
+  assert.match(syncFn, /void prewarmRecentHubs\(\);/);
+  assert.match(main, /if \(replacing\) replacedInSetup = true;/);
+  assert.match(main, /replacedInSetup = false;\s+rememberHub\(pending\.view\.key\);/);
+
+  const ipc = await readFile(join(import.meta.dirname, "..", "..", "src", "ipc.ts"), "utf8");
+  const handlersLine = ipc.match(/const handlers = \[[^\]]+\];/)?.[0] ?? "";
+  for (const listenerChannel of ["desktop:hub-roster", "desktop:select-manager-ready", "desktop:known-hubs"]) {
+    assert.ok(!handlersLine.includes(listenerChannel), `${listenerChannel} is registered with listen() and must not be in handlers`);
+  }
 });
