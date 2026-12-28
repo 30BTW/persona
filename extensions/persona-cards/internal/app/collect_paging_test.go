@@ -212,7 +212,7 @@ func TestCollectAsOwnerPagesPastCrowdingEntries(t *testing.T) {
 	s := pagingState(h, 40)
 	wm := &watermarks{Chats: map[string]string{}}
 	rep := &scanReport{Counts: map[string]int{}}
-	lines, err := collectAsOwner(context.Background(), s, since, wm, false, rep)
+	lines, _, err := collectAsOwner(context.Background(), s, since, wm, false, rep)
 	if err != nil {
 		t.Fatalf("collectAsOwner: %v", err)
 	}
@@ -283,7 +283,7 @@ func TestSkippedEntriesDoNotConsumeMaxChats(t *testing.T) {
 	s := pagingState(h, maxChats)
 	wm := &watermarks{Chats: map[string]string{}}
 	rep := &scanReport{Counts: map[string]int{}}
-	lines, err := collectAsOwner(context.Background(), s, at("2026-06-01", 0), wm, false, rep)
+	lines, _, err := collectAsOwner(context.Background(), s, at("2026-06-01", 0), wm, false, rep)
 	if err != nil {
 		t.Fatalf("collectAsOwner: %v", err)
 	}
@@ -351,7 +351,7 @@ func TestCollectAsOwnerReportsTruncation(t *testing.T) {
 	h.foreverJunk = true
 	s := pagingState(h, 40)
 	rep := &scanReport{Counts: map[string]int{}}
-	if _, err := collectAsOwner(context.Background(), s, at("2026-06-01", 0), &watermarks{Chats: map[string]string{}}, false, rep); err != nil {
+	if _, _, err := collectAsOwner(context.Background(), s, at("2026-06-01", 0), &watermarks{Chats: map[string]string{}}, false, rep); err != nil {
 		t.Fatalf("collectAsOwner: %v", err)
 	}
 	if rep.Counts["chats_scan_truncated"] != 1 {
@@ -454,7 +454,7 @@ func TestCollectAsOwnerReadsDuplicatedChatOnce(t *testing.T) {
 	}
 	s := pagingState(h, 3)
 	rep := &scanReport{Counts: map[string]int{}}
-	lines, err := collectAsOwner(context.Background(), s, at("2026-06-01", 0), &watermarks{Chats: map[string]string{}}, false, rep)
+	lines, _, err := collectAsOwner(context.Background(), s, at("2026-06-01", 0), &watermarks{Chats: map[string]string{}}, false, rep)
 	if err != nil {
 		t.Fatalf("collectAsOwner: %v", err)
 	}

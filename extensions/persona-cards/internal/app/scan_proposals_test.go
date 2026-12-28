@@ -832,6 +832,7 @@ type sinceAwareHub struct {
 	convSinces      []time.Time
 	kbChatSinces    []time.Time
 	kbDayReads      map[string]int
+	kbDayCalls      map[string]int
 	failKBDay       map[string]bool
 	kbDayFails      int
 	voiceFails      int
@@ -845,6 +846,7 @@ func newSinceAwareHub() *sinceAwareHub {
 		groupRule:  "Lead with the conclusion",
 		voiceRule:  map[string]string{"familiar": "Use short casual replies", "formal": "Keep updates concise and direct"},
 		kbDayReads: map[string]int{},
+		kbDayCalls: map[string]int{},
 		failKBDay:  map[string]bool{},
 	}
 }
@@ -917,6 +919,7 @@ func (h *sinceAwareHub) Call(_ context.Context, method string, params, out any) 
 	case "kb.day":
 		p := params.(wire.KBDayParams)
 		h.kbDayReads[p.ID]++
+		h.kbDayCalls[p.ID+"|"+p.Day]++
 		if h.failKBDay[p.ID+"|"+p.Day] {
 			h.kbDayFails++
 			return &ext.Error{Code: "kb_unavailable", Message: "kb.day failed for " + p.ID + " " + p.Day}
@@ -1699,6 +1702,86 @@ func TestScanIncompleteSilentChatDoesNotAdvanceWatermark(t *testing.T) {
 	}
 	if got := loadWatermarks(s.st).Chats["chat-silent"]; got != "2026-11-01" {
 		t.Fatalf("incomplete full-scan silent chat watermark = %q, want 2026-11-01", got)
+	}
+}
+
+func TestFullScanIncompleteChatReadPreservesLastChatsScanForWeeklyRecovery(t *testing.T) {
+	hub := newSinceAwareHub()
+	initDay := "2026-11-20"
+	hub.chats = []wire.KBEntry{
+		{Kind: "chats", ID: "chat-formal", Name: "Work", Extra: "group", Source: "lark", Updated: at(initDay, 10)},
+		{Kind: "chats", ID: "chat-casual", Name: "Friend", Extra: "dm", Source: "lark", Updated: at(initDay, 10)},
+	}
+	hub.addChatLines("chat-formal", initDay, "", 4, "formal init")
+	hub.addChatLines("chat-casual", initDay, "", 4, "casual init")
+	t0 := at("2026-11-21", 12)
+	curNow := t0
+	pl, s := newTestPluginWithHub(t, hub, func() time.Time { return curNow })
+	if err := pl.runScan(context.Background(), s, &scanJob{done: make(chan struct{})}, 3, cards.Keys); err != nil {
+		t.Fatalf("initial full scan: %v", err)
+	}
+	if wm := loadWatermarks(s.st); !wm.LastChatsScan.Equal(t0) || !wm.LastScan.Equal(t0) || wm.Chats["chat-formal"] != initDay {
+		t.Fatalf("initial watermarks: %+v", wm)
+	}
+
+	// Newer day is readable for formal, older day fails; casual is complete.
+	hub.addChatLines("chat-formal", "2026-11-25", "2026-11-24", 40, "formal new day")
+	hub.addChatLines("chat-formal", "2026-11-24", initDay, 40, "formal failed day")
+	hub.addChatLines("chat-casual", "2026-11-25", initDay, 4, "casual new day")
+	hub.chats = []wire.KBEntry{
+		{Kind: "chats", ID: "chat-formal", Name: "Work", Extra: "group", Source: "lark", Updated: at("2026-11-25", 10)},
+		{Kind: "chats", ID: "chat-casual", Name: "Friend", Extra: "dm", Source: "lark", Updated: at("2026-11-25", 10)},
+	}
+	hub.failKBDay["chat-formal|2026-11-24"] = true
+	curNow = at("2026-11-26", 12)
+	if err := pl.runScan(context.Background(), s, &scanJob{done: make(chan struct{})}, 3, cards.Keys); err != nil {
+		t.Fatalf("full scan with kb.day failure: %v", err)
+	}
+	if hub.kbDayFails == 0 {
+		t.Fatal("test did not hit the injected kb.day failure")
+	}
+	wm := loadWatermarks(s.st)
+	if !wm.LastChatsScan.Equal(t0) || !wm.LastScan.Equal(t0) {
+		t.Fatalf("incomplete full scan advanced global watermarks: LastChatsScan=%v LastScan=%v, want %v", wm.LastChatsScan, wm.LastScan, t0)
+	}
+	if wm.Chats["chat-casual"] != "2026-11-25" {
+		t.Fatalf("complete chat watermark = %q, want 2026-11-25", wm.Chats["chat-casual"])
+	}
+	if wm.Chats["chat-formal"] >= "2026-11-24" {
+		t.Fatalf("incomplete chat watermark = %q, must stay below failed day 2026-11-24", wm.Chats["chat-formal"])
+	}
+
+	// Weekly recovers the failed day once kb.day works again, without advancing the global chat scan time.
+	hub.failKBDay = map[string]bool{}
+	hub.kbDayReads = map[string]int{}
+	hub.kbDayCalls = map[string]int{}
+	hub.voiceRule["formal"] = "Recovered failed day rule"
+	curNow = at("2026-12-01", 12)
+	added, err := pl.findProposals(context.Background(), s)
+	if err != nil {
+		t.Fatalf("weekly recovery: %v", err)
+	}
+	if hub.kbDayCalls["chat-formal|2026-11-24"] == 0 {
+		t.Fatalf("weekly did not re-read the failed day: %+v", hub.kbDayCalls)
+	}
+	if added == 0 {
+		t.Fatal("weekly did not recover evidence from the failed day")
+	}
+	wm = loadWatermarks(s.st)
+	if wm.Chats["chat-formal"] != "2026-11-25" {
+		t.Fatalf("recovered formal watermark = %q, want 2026-11-25", wm.Chats["chat-formal"])
+	}
+	if !wm.LastChatsScan.Equal(t0) {
+		t.Fatalf("weekly advanced LastChatsScan to %v, want %v", wm.LastChatsScan, t0)
+	}
+
+	// Once everything reads completely, a full scan advances LastChatsScan and LastScan again.
+	if err := pl.runScan(context.Background(), s, &scanJob{done: make(chan struct{})}, 3, cards.Keys); err != nil {
+		t.Fatalf("recovery full scan: %v", err)
+	}
+	wm = loadWatermarks(s.st)
+	if !wm.LastChatsScan.Equal(curNow) || !wm.LastScan.Equal(curNow) {
+		t.Fatalf("recovered full scan LastChatsScan=%v LastScan=%v, want %v", wm.LastChatsScan, wm.LastScan, curNow)
 	}
 }
 

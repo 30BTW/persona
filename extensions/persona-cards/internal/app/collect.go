@@ -131,11 +131,14 @@ type ownerLine struct {
 // provenance the hub could match (sent_origin available, which needs sent.read), without any line a model wrote and
 // Persona sent from the owner's account (sent_by), an agent's reply (its "AI 代答" footer), a forward, a voice
 // message, an attachment, a pasted block or a line copied from someone else that day.
-func collectAsOwner(ctx context.Context, s state, since time.Time, wm *watermarks, incremental bool, rep *scanReport) ([]ownerLine, error) {
+// It returns complete false when the chat listing was truncated or any listed chat could not be read completely
+// (a kb.day failure or day-cap stop); callers must not advance global chat scan watermarks unless complete.
+func collectAsOwner(ctx context.Context, s state, since time.Time, wm *watermarks, incremental bool, rep *scanReport) ([]ownerLine, bool, error) {
 	listed, err := kbListChats(ctx, s.hub, since, s.cfg.MaxChats, 0)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	complete := !listed.Truncated
 	// Entries that are neither dm nor group never count toward MaxChats: kbListChats pages past them.
 	// chats_skipped_kind counts only rejected entries inspected before the walk stopped (quota met, list end or
 	// the scan cap), not every rejected chat in the whole window: entries past the stopping point are never read.
@@ -148,7 +151,7 @@ func collectAsOwner(ctx context.Context, s state, since time.Time, wm *watermark
 	var out []ownerLine
 	for _, c := range listed.Chats {
 		if ctx.Err() != nil {
-			return out, ctx.Err()
+			return out, false, ctx.Err()
 		}
 		kind := chatKind(c)
 		floor := sinceDay
@@ -157,8 +160,11 @@ func collectAsOwner(ctx context.Context, s state, since time.Time, wm *watermark
 				floor = d
 			}
 		}
-		lines, newest, ownerDays, complete := readChat(ctx, s, c, kind, floor, incremental, rep)
-		if complete && newest != "" && newest > wm.Chats[c.ID] {
+		lines, newest, ownerDays, chatComplete := readChat(ctx, s, c, kind, floor, incremental, rep)
+		if !chatComplete {
+			complete = false
+		}
+		if chatComplete && newest != "" && newest > wm.Chats[c.ID] {
 			wm.Chats[c.ID] = newest
 		}
 		if len(lines) == 0 {
@@ -172,7 +178,7 @@ func collectAsOwner(ctx context.Context, s state, since time.Time, wm *watermark
 		out = append(out, lines...)
 	}
 	rep.count("owner_lines_kept", len(out))
-	return out, nil
+	return out, complete, nil
 }
 
 // chatKind is dm or group from a chat entry's extra, "" for what is neither (a bot, a channel, mail).

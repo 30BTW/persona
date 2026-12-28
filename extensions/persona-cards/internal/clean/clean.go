@@ -40,6 +40,7 @@ const MaxOwnerRunes = 500
 var (
 	fenceRe      = regexp.MustCompile("(?s)```.*?(```|$)")
 	urlRe        = regexp.MustCompile(`(?i)\b(?:https?://|file://|www\.)[^\s<>"'）)】]+`)
+	httpURLRe    = regexp.MustCompile(`(?i)\b(?:https?://|www\.)[^\s<>"'）)】]+`)
 	emailRe      = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	dateRe       = regexp.MustCompile(`[0-9０-９]{4}[-/.年][0-9０-９]{1,2}[-/.月][0-9０-９]{1,2}日?`)
 	phoneRe      = regexp.MustCompile(`\+?[0-9０-９][0-9０-９ \-]{6,}[0-9０-９]`)
@@ -354,8 +355,8 @@ func (s *Scrubber) scrub(in string, numbers *regexp.Regexp) string {
 		return ""
 	}
 	segs := []scrubSegment{{text: in}}
+	segs = replaceRegexpSegments(segs, httpURLRe, s.ph.Link)
 	segs = replaceFileURLSegments(segs, s.ph.Link)
-	segs = replaceRegexpSegments(segs, urlRe, s.ph.Link)
 	segs = replaceHostPathSegments(segs, s.ph.Path)
 	segs = replaceRegexpSegments(segs, emailRe, s.ph.Email)
 	segs = replaceRegexpSegments(segs, mentionRe, "@"+s.ph.Person)
@@ -697,24 +698,38 @@ func consumeHostPath(s string, j int) int {
 // ("Please", "Next Monday") and any newline end the path.
 func continuesHostPath(rest string) bool {
 	end := 0
-	sep := false
+	sep, upper, digit := false, false, false
 	for end < len(rest) {
 		r, size := utf8.DecodeRuneInString(rest[end:])
 		if isHostPathTerminator(r) {
 			break
 		}
-		if r == '/' || r == '\\' {
+		switch {
+		case r == '/' || r == '\\':
 			sep = true
+		case r >= 'A' && r <= 'Z':
+			upper = true
+		case r >= '0' && r <= '9':
+			digit = true
 		}
 		end += size
 	}
 	if end == 0 {
 		return false
 	}
-	if sep {
+	token := rest[:end]
+	if token[0] == '/' || token[0] == '\\' {
+		return false
+	}
+	if sep && (upper || digit) {
 		return true
 	}
-	token := rest[:end]
+	return hasPlainExtension(token)
+}
+
+// hasPlainExtension says whether token ends with a plain lowercase or numeric file extension (for example .txt or
+// .7z), not sentence punctuation such as "Please.".
+func hasPlainExtension(token string) bool {
 	dot := strings.LastIndexByte(token, '.')
 	if dot <= 0 || dot == len(token)-1 || len(token)-dot-1 > 8 {
 		return false

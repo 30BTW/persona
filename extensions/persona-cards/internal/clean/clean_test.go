@@ -246,6 +246,21 @@ func TestScrubberRemovesWindowsDevicePaths(t *testing.T) {
 	}
 }
 
+func TestScrubberKeepsNestedFileURLSingleLink(t *testing.T) {
+	s := NewScrubber("en", nil, nil, nil)
+	cases := []struct{ in, want string }{
+		{"see https://example.com/file://x", "see [link]"},
+		{"see https://example.com/?u=file:///tmp/a", "see [link]"},
+		{"see www.example.com/file://x", "see [link]"},
+		{"file:///Users/alice/My Documents/notes.txt", "[link]"},
+	}
+	for _, c := range cases {
+		if got := s.Text(c.in); got != c.want {
+			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 func TestScrubberRemovesFileURLsWithSpaces(t *testing.T) {
 	s := NewScrubber("en", nil, nil, nil)
 	cases := []struct{ in, want string }{
@@ -253,6 +268,8 @@ func TestScrubberRemovesFileURLsWithSpaces(t *testing.T) {
 		{"open file:///Users/Jane Smith/My Documents/report.pdf now", "open [link] now"},
 		{"file:///tmp/report.txt\nPlease review this", "[link]\nPlease review this"},
 		{"See file:///tmp/a.txt Please check", "See [link] Please check"},
+		{"open file:///tmp/a.txt and/or /agent now", "open [link] and/or /agent now"},
+		{"open file:///tmp/a.txt /Users/alice/x now", "open [link] [path] now"},
 	}
 	for _, c := range cases {
 		if got := s.Text(c.in); got != c.want {
