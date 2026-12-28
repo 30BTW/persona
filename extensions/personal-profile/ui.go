@@ -1540,6 +1540,9 @@ func expiryAlertsSection(owner vault.OwnerState, alerts []vault.ExpiryAlert, l u
 		if title == "" {
 			recTitle := strings.TrimSpace(recTitles[a.RecordID])
 			alertTitle := strings.TrimSpace(a.Title)
+			if a.TemplateID != "document" {
+				alertTitle = l.fieldLabelFor(a.TemplateID, a.FieldKey, alertTitle)
+			}
 			switch {
 			case a.TemplateID == "document":
 				title = l.t("个人证件", "Personal Document")

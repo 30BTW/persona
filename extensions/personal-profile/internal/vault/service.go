@@ -291,6 +291,9 @@ func (service *Service) SetSensitivity(actor Actor, expectedVersion uint64, chan
 	}
 	record.UpdatedAt = service.now().UTC()
 	state.Records[record.ID] = record
+	if err := state.validate(); err != nil {
+		return 0, err
+	}
 	return service.commit(state, expectedVersion, actor, "set_sensitivity")
 }
 

@@ -33,6 +33,38 @@ var (
 	customFieldKey = regexp.MustCompile(`^[a-z0-9_]+$`)
 )
 
+// Declarative views embed field keys in component keys and action ids (at most 128 characters).
+// Older vaults keep loading and editing; new field keys and options stay within those view bounds.
+const (
+	maxCustomFieldKeyRunes = 40
+	maxCustomOptionRunes   = 2000
+)
+
+func checkCustomTypeViewBounds(ct CustomType, prior *CustomType) error {
+	known := map[string]map[string]bool{}
+	if prior != nil {
+		for _, field := range prior.Fields {
+			options := make(map[string]bool, len(field.Options))
+			for _, option := range field.Options {
+				options[option] = true
+			}
+			known[field.Key] = options
+		}
+	}
+	for _, field := range ct.Fields {
+		options, ok := known[field.Key]
+		if !ok && utf8.RuneCountInString(field.Key) > maxCustomFieldKeyRunes {
+			return ErrInvalid
+		}
+		for _, option := range field.Options {
+			if !options[option] && utf8.RuneCountInString(option) > maxCustomOptionRunes {
+				return ErrInvalid
+			}
+		}
+	}
+	return nil
+}
+
 func customCredential(s string) bool {
 	return credential.MatchString(s) || keyMaterial.MatchString(s)
 }
@@ -120,6 +152,9 @@ func (service *Service) SaveCustomType(actor Actor, expectedVersion uint64, ct C
 	ct.UpdatedAt = service.now().UTC()
 	ct.CreatedAt = ct.UpdatedAt
 	if prior, ok := state.CustomTypes[ct.ID]; ok {
+		if err := checkCustomTypeViewBounds(ct, &prior); err != nil {
+			return 0, err
+		}
 		ct.CreatedAt = prior.CreatedAt
 		// Default changes cannot bypass the owner's per-record disclosure controls.
 		previous := make(map[string]Sensitivity, len(prior.Fields))
@@ -136,6 +171,8 @@ func (service *Service) SaveCustomType(actor Actor, expectedVersion uint64, ct C
 				}
 			}
 		}
+	} else if err := checkCustomTypeViewBounds(ct, nil); err != nil {
+		return 0, err
 	}
 	if state.CustomTypes == nil {
 		state.CustomTypes = make(map[string]CustomType)

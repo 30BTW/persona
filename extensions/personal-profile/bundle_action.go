@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"strings"
 
@@ -196,14 +197,18 @@ func bundleWrite(svc *vault.Service, r *ext.UIRequest) (bundleReceipt, error) {
 		result.Invalidate = []string{"overview"}
 	case "save_copy_preference":
 		var p struct {
-			Version    uint64   `json:"version"`
-			TemplateID string   `json:"template_id"`
-			Fields     []string `json:"fields"`
+			Version    uint64         `json:"version"`
+			TemplateID string         `json:"template_id"`
+			Fields     jsontext.Value `json:"fields"`
 		}
 		if !bundleParams(r.Params, &p) || p.Fields == nil {
 			return result, vault.ErrInvalid
 		}
-		result.Version, err = svc.SetCopyPreference(vault.ActorOwnerUI, p.Version, p.TemplateID, p.Fields)
+		var fields []string
+		if json.Unmarshal(p.Fields, &fields) != nil {
+			return result, vault.ErrInvalid
+		}
+		result.Version, err = svc.SetCopyPreference(vault.ActorOwnerUI, p.Version, p.TemplateID, fields)
 		result.Invalidate = []string{"overview"}
 	case "save_mycard":
 		var p cardParams
