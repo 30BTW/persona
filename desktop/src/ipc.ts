@@ -98,7 +98,13 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
 }): () => void {
   const ipc = window.webContents.ipc;
   let disposed = false;
-  const webContentsAlive = (): boolean => !window.isDestroyed() && !window.webContents.isDestroyed();
+  const webContentsAlive = (): boolean => {
+    try {
+      return !window.isDestroyed() && !window.webContents.isDestroyed();
+    } catch {
+      return false;
+    }
+  };
   const authorized = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean => {
     if (disposed || !webContentsAlive() || event.sender !== window.webContents) return false;
     if (!event.senderFrame || event.senderFrame.detached || event.senderFrame !== event.sender.mainFrame) return false;
@@ -263,14 +269,20 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
     disposed = true;
     cleanupDictation();
     if (webContentsAlive()) {
-      window.webContents.removeListener("did-start-navigation", onNavigation);
-      window.webContents.removeListener("render-process-gone", cleanupDictation);
+      try { window.webContents.removeListener("did-start-navigation", onNavigation); } catch {}
+      try { window.webContents.removeListener("render-process-gone", cleanupDictation); } catch {}
     }
-    window.removeListener("closed", cleanupDictation);
-    (window as unknown as NodeJS.EventEmitter).removeListener("desktop-background", onBackground);
+    if (!window.isDestroyed()) {
+      try { window.removeListener("closed", cleanupDictation); } catch {}
+      try { (window as unknown as NodeJS.EventEmitter).removeListener("desktop-background", onBackground); } catch {}
+    }
     app.removeListener("before-quit", onQuit);
     deps.notifications.closeAll();
-    for (const [name, handler] of listeners) ipc.removeListener(name, handler);
-    for (const name of handlers) ipc.removeHandler(name);
+    for (const [name, handler] of listeners) {
+      try { ipc.removeListener(name, handler); } catch {}
+    }
+    for (const name of handlers) {
+      try { ipc.removeHandler(name); } catch {}
+    }
   };
 }
