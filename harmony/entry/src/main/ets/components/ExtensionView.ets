@@ -181,22 +181,25 @@ struct ExtensionImage {
   private visible: boolean = false;
   private generation: number = 0;
   private sourceKey: string = '';
+  private sourceOwner: ExtensionPresentation | undefined = undefined;
   private ticket: ExtensionImageTicket | undefined = undefined;
   private lease: ExtensionImageLease | undefined = undefined;
 
-  aboutToAppear(): void { this.sourceKey = this.sourceIdentity(); if (this.active && this.visible) this.load(); }
-  aboutToDisappear(): void { this.visible = false; this.releaseImage(); }
-  @Monitor('source', 'source.path', 'source.url') sourceChanged(): void { this.reset(); }
+  aboutToAppear(): void { this.sourceOwner = this.ui; this.sourceKey = this.sourceIdentity(); if (this.active && this.visible) this.load(); }
+  aboutToDisappear(): void { this.visible = false; this.sourceOwner = undefined; this.releaseImage(); }
+  @Computed private get imageLocator(): string { return this.sourceIdentity(); }
+  @Monitor('ui', 'imageLocator') sourceChanged(): void { this.reset(); }
   @Monitor('active') activeChanged(): void { if (this.active) { if (this.visible) this.load(); } else this.releaseImage(); }
 
   private reset(): void {
     const next = this.sourceIdentity();
-    if (next === this.sourceKey) return;
+    if (this.sourceOwner === this.ui && next === this.sourceKey) return;
+    this.sourceOwner = this.ui;
     this.sourceKey = next; this.releaseImage(); this.failed = false;
     if (this.active && this.visible) this.load();
   }
 
-  private sourceIdentity(): string { return Wire.text(this.source, 'path') + '\u0000' + Wire.text(this.source, 'url'); }
+  private sourceIdentity(): string { return JSON.stringify([Wire.text(this.source, 'path'), Wire.text(this.source, 'url')]); }
 
   private releaseImage(): void {
     this.generation++;
@@ -346,12 +349,20 @@ export struct ExtensionView {
     if (this.active) { this.syncProjection(); this.syncToolbar(); this.syncControls(); this.resumeControlFlights(); }
     else { this.menuEpoch++; this.clearSearchTimer(); this.cancelControlFlights(); }
   }
-  @Monitor('model', 'model.revision', 'model.viewVersion') viewChanged(): void { this.syncProjection(); this.syncToolbar(); this.syncControls(); this.settleControlFlights(); }
-  @Monitor('model.busy', 'model.error') actionStateChanged(): void {
+  // The presentation interface is shared by two traced models and immutable question snapshots.
+  // Observe each value through its concrete getter, keeping control edits out of projection work.
+  @Computed private get presentationRevision(): number { return this.model.revision; }
+  @Computed private get presentationVersion(): number { return this.model.viewVersion; }
+  @Computed private get actionBusy(): boolean { return this.model.busy; }
+  @Computed private get actionError(): string { return this.model.error; }
+  @Computed private get resultRevision(): number { return this.model.lineResultRevision; }
+
+  @Monitor('model', 'presentationRevision', 'presentationVersion') viewChanged(): void { this.syncProjection(); this.syncToolbar(); this.syncControls(); this.settleControlFlights(); }
+  @Monitor('actionBusy', 'actionError') actionStateChanged(): void {
     if (this.model.busy) for (const state of this.controlFlights.values()) if (state.queue.inFlight()) state.observedBusy = true;
     this.settleControlFlights();
   }
-  @Monitor('model.lineResultRevision') lineResultsChanged(): void { this.lineResultsRevision = this.model.lineResultRevision; }
+  @Monitor('model', 'resultRevision') lineResultsChanged(): void { this.lineResultsRevision = this.resultRevision; }
 
   private renderView(): ExtensionViewRecord { return this.presentedView || this.model.view; }
   private syncProjection(): void {

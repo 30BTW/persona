@@ -100,6 +100,7 @@ const {
 } = await import('../entry/src/main/ets/platform/NativeFormSync.ets');
 const {
   WIDGET_STORE_CARDS_KEY,
+  WIDGET_STORE_FORM_IDS_KEY,
   WIDGET_STORE_PENDING_TOGGLES_KEY,
   parsePendingTodoToggles,
   parseWidgetCardsSnapshot,
@@ -146,7 +147,7 @@ function makeMockModel(profileId, todoTitle) {
 
 test('clearWidgetSnapshot during in-flight refreshWidgetFromModelNow prevents stale sync from re-publishing forgotten Hub data', async () => {
   globalThis.__fsTestHooks.reset();
-  globalThis.__fsTestHooks.state.storeData.set('widget_form_ids', JSON.stringify(['form-1']));
+  globalThis.__fsTestHooks.state.storeData.set(WIDGET_STORE_FORM_IDS_KEY, JSON.stringify(['form-1']));
 
   let getEntered;
   let releaseGet;
@@ -506,7 +507,7 @@ const { WIDGET_STORE_FORM_NAMES_KEY, toCardFormBindingObject, updateWidgetCardsB
 const { parseCardUri, widgetRouteParams } = await import('../entry/src/main/ets/core/CardRoutes.ts');
 
 function registerCard(name) {
-  state.storeData.set('widget_form_ids', JSON.stringify(['card-1']));
+  state.storeData.set(WIDGET_STORE_FORM_IDS_KEY, JSON.stringify(['card-1']));
   state.storeData.set(WIDGET_STORE_FORM_NAMES_KEY, JSON.stringify({ 'card-1': name }));
 }
 

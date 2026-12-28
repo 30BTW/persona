@@ -460,12 +460,13 @@ test('3. Runtime EntryAbility.onContinue and IndexRouteHelpers enforce isolation
     }));
     assert.deepEqual(autoSendHandoff.events, []);
 
-    const swappedEvents = [];
+    const swappedEvents = [], preparations = [];
     const ownerA = {
       profile: { id: 'hub-a', manager: 'mgr-1' },
       demo: false,
       connected: true,
-      prepareShareHandoffTarget: async () => true
+      composerPlacementTarget: () => 'origin',
+      prepareShareHandoffTarget: async () => { preparations.push('prepare'); return true; }
     };
     const ownerB = {
       profile: { id: 'hub-other', manager: 'mgr-9' },
@@ -492,6 +493,7 @@ test('3. Runtime EntryAbility.onContinue and IndexRouteHelpers enforce isolation
       todoDueAt: '', todoLocation: '', urls: [], emails: []
     }));
     assert.deepEqual(released, ['t-auto', 't-swap']);
+    assert.deepEqual(preparations, ['prepare'], 'the owner replacement occurs across target preparation');
     assert.deepEqual(swappedEvents, []);
   } finally {
     hooks.deregister();

@@ -197,25 +197,27 @@ export interface FoldableSection { key: string; folded: boolean; }
 function segment(value: string): string { return encodeURIComponent(value); }
 function rowSession(row: ResourceRow): string { return row.session || Wire.text(row.readData(), 'session_id') || row.id; }
 function rowMachine(row: ResourceRow): string { return row.machine || Wire.text(row.readData(), 'machine_id'); }
-interface SeenJob { key: string; path: string; body: Record<string, Object>; observedAt: string; snapshot: AgentOwnerSnapshot; }
+interface SeenJob {
+  snapshot: AgentOwnerSnapshot;
+  path: string;
+  source: ResourceRow;
+  raw: string;
+  state: string;
+  observedAt: string;
+  provisional?: ResourceRow;
+}
 interface SeenJobOutcome { error?: Error; stale: boolean; }
 interface QuietUnreadFlags { anyQuiet: boolean; broad: boolean; }
 
-function toEpochMs(value: string): number {
-  const trimmed = (value || '').trim();
-  if (!trimmed) return NaN;
-  const parsed = Date.parse(trimmed);
-  return Number.isFinite(parsed) ? parsed : NaN;
-}
-
-/** A copy of a row in a new state; seen also ends Just finished. */
-function seenRow(item: ResourceRow, state: string): ResourceRow {
-  const next = item.copy(), data = next.data();
-  if (state === 'idle') {
-    const work = Wire.object(data, 'work');
-    if (Wire.bool(work, 'just_finished')) { work['just_finished'] = false; data['work'] = work; }
-  }
-  data['state'] = state; next.raw = JSON.stringify(data); next.state = state; return next;
+/** Only old managers lack a view. A seen receipt alone never supplies a new view or rank. */
+function legacySeenRow(item: ResourceRow): ResourceRow {
+  const next = item.copy(item.group, 'idle'), data = item.data();
+  const work = Wire.object(data, 'work');
+  if (Wire.bool(work, 'just_finished')) { work['just_finished'] = false; data['work'] = work; }
+  if (Wire.has(data, 'unread')) data['unread'] = false;
+  data['state'] = 'idle';
+  next.raw = JSON.stringify(data);
+  return next;
 }
 
 function rowKey(row: ResourceRow): string { return JSON.stringify(row.group ? [row.group, row.kind, row.manager, rowMachine(row), rowSession(row)] : [row.kind, row.manager, rowMachine(row), rowSession(row)]); }
@@ -297,6 +299,7 @@ export class AgentWorkspace {
   private actionEpoch: number = 0;
   private readonly operation = new OperationSlot((busy: boolean): void => { this.busy = busy; });
   private operationOwner?: AgentOwnerSnapshot;
+  private pendingSeenUndo?: Map<ResourceRow, ResourceRow>;
   private batchOwnerCheck?: () => void;
   private endListener?: () => void;
   private readonly preferenceReads: Map<string, AgentOwnerSnapshot> = new Map();
@@ -310,6 +313,7 @@ export class AgentWorkspace {
 
   private finishAction(ticket: OperationTicket): void {
     if (!this.operation.owns(ticket)) return;
+    this.pendingSeenUndo = undefined;
     this.operationOwner = undefined;
     this.batchOwnerCheck = undefined;
     this.operation.finish(ticket);
@@ -329,11 +333,14 @@ export class AgentWorkspace {
   }
 
   revokeRowActions(): void {
+    const undo = this.pendingSeenUndo;
+    this.pendingSeenUndo = undefined;
     this.actionEpoch++;
     this.operationOwner = undefined;
     const check = this.batchOwnerCheck;
     this.batchOwnerCheck = undefined;
     this.operation.invalidate();
+    if (undo) this.applySeenRows(undo);
     check?.();
     this.endListener?.();
     this.sessionEndSignal++;
@@ -866,10 +873,22 @@ export class AgentWorkspace {
     return this.quietFlagsFor(this.client);
   }
 
-  private liveUpdatedAt(key: string): string {
-    const current = this.latestSourceRows.find((item: ResourceRow) => rowKey(item) === key)
-      ?? this.historyRows.find((item: ResourceRow) => rowKey(item) === key);
-    return current ? Wire.text(current.readData(), 'updated_at') : '';
+  // The visible relations and the backing roster change independently. Cache positions only:
+  // admission and settlement always read the current occupant, including in-place replacements.
+  private readonly readIndexes = new WeakMap<ResourceRow[], Map<string, number>>();
+  private indexedRow(rows: ResourceRow[], key: string): ResourceRow | undefined {
+    let index = this.readIndexes.get(rows);
+    if (!index) {
+      index = new Map<string, number>();
+      for (let slot = 0; slot < rows.length; slot++) {
+        const id = rowKey(rows[slot]);
+        if (!index.has(id)) index.set(id, slot);
+      }
+      this.readIndexes.set(rows, index);
+    }
+    const slot = index.get(key);
+    const row = slot === undefined ? undefined : rows[slot];
+    return row && rowKey(row) === key ? row : undefined;
   }
 
   private anyShownOwnerQuietActive(): boolean {
@@ -1135,8 +1154,7 @@ export class AgentWorkspace {
   }
 
   canMarkSeen(row: ResourceRow): boolean {
-    return this.rowBelongs(row) && (row.state === 'unread' ||
-      (row.state === 'idle' && Wire.bool(Wire.object(row.data(), 'work'), 'just_finished')));
+    return this.rowBelongs(row) && !!this.rowUnseenPlace(row);
   }
   readOnly(row: ResourceRow): boolean {
     const data = row.data();
@@ -1666,37 +1684,9 @@ export class AgentWorkspace {
   }
 
   async markSeen(row: ResourceRow): Promise<boolean> {
-    if (!this.canMarkSeen(row) || this.busy) return false;
-    const path = this.sessionPath(row) + '/seen', snapshot = this.captureRow(row, path);
-    if (!snapshot || this.blocked(snapshot, path)) return false;
-    const id = coreRowId(row), key = rowKey(row), place = this.rowUnseenPlace(row);
-    const observedAt = Wire.text(row.readData(), 'updated_at');
-    const ticket = this.beginAction(snapshot); this.error = '';
-    try {
-      const result = await snapshot.repo.call(path, 'POST', buildHttpSeenBody(observedAt, true), '', (): boolean => this.active(snapshot));
-      if (!this.ownerActive(snapshot)) return false;
-      const recordedVal: Object | undefined = result ? result['recorded'] : undefined;
-      const hasRecorded = typeof recordedVal === 'boolean';
-      const staleByServer = hasRecorded && recordedVal === false;
-      const currentUpdatedAt = this.liveUpdatedAt(key);
-      const obsMs = toEpochMs(observedAt);
-      const curMs = toEpochMs(currentUpdatedAt);
-      const advanced = Number.isFinite(obsMs) && Number.isFinite(curMs) && curMs > obsMs;
-      if (staleByServer || advanced) {
-        await this.refreshAfterMutation(snapshot);
-        return false;
-      }
-      if (this.keepSeenUnread && place) {
-        this.seenThisVisit.set(id, place);
-      } else {
-        this.seenThisVisit.delete(id);
-        this.shownUnseenThisVisit.delete(id);
-        this.filterKept = removeKey(this.filterKept, id);
-      }
-      this.patchState(row, 'idle');
-      return true;
-    } catch (failure) { if (this.active(snapshot)) this.fail(failure as Error); return false; }
-    finally { this.finishAction(ticket); }
+    if (this.busy || !this.canMarkSeen(row)) return false;
+    const job = this.captureSeen(row);
+    return job !== undefined && (await this.commitSeen([job], false)) === 1;
   }
 
   /** Interrupt from the list (iOS AgentsMenus): a running or waiting turn whose source lets the owner stop it. */
@@ -1729,102 +1719,139 @@ export class AgentWorkspace {
   unreadToMark(): ResourceRow[] {
     if (this.quickFilter !== 'unread') return [];
     return this.unreadShownRows.filter((row: ResourceRow) =>
-      row.state === 'unread' && !this.isMuted(row) && this.canMarkSeen(row));
+      this.rowUnseenPlace(row) === 'unread' && !this.isMuted(row) && this.rowBelongs(row));
   }
 
-  /** Marks every row at once and leaves Unread before the hub answers; a row the hub refuses comes back with the error shown. */
   async markAllSeen(rows: ResourceRow[] = this.unreadToMark()): Promise<number> {
     if (this.busy) return 0;
     const eligible = new Set(this.unreadToMark().map((row: ResourceRow) => rowKey(row)));
     const jobs: SeenJob[] = [];
-    rows.forEach((row: ResourceRow) => {
-      if (!eligible.delete(rowKey(row))) return;
-      const path = this.sessionPath(row) + '/seen', snapshot = this.captureRow(row, path);
-      if (snapshot && !this.blocked(snapshot, path)) {
-        const observedAt = Wire.text(row.readData(), 'updated_at');
-        jobs.push({
-          key: rowKey(row),
-          path: path,
-          body: buildHttpSeenBody(observedAt, true),
-          observedAt: observedAt,
-          snapshot: snapshot
-        });
-      }
-    });
-    if (!jobs.length) return 0;
-    const ticket = this.beginAction(jobs[0].snapshot);
+    for (const row of rows) {
+      if (!eligible.has(rowKey(row))) continue;
+      const job = this.captureSeen(row);
+      if (!job) continue;
+      eligible.delete(job.snapshot.rowKey);
+      jobs.push(job);
+    }
+    return jobs.length ? this.commitSeen(jobs, true) : 0;
+  }
+
+  private seenMatchesSource(source: ResourceRow, displayed: ResourceRow): boolean {
+    if (source === displayed || source.matches(displayed)) return true;
+    if (source.group !== displayed.group || source.kind !== displayed.kind || source.id !== displayed.id ||
+      source.manager !== displayed.manager || source.machine !== displayed.machine || source.session !== displayed.session ||
+      source.title !== displayed.title || source.path !== displayed.path) return false;
+    const src = source.readData(), row = displayed.readData();
+    if (Wire.text(src, 'updated_at') !== Wire.text(row, 'updated_at') ||
+      Wire.text(src, 'seen_at') !== Wire.text(row, 'seen_at') ||
+      Wire.bool(src, 'unread') !== Wire.bool(row, 'unread')) return false;
+    const srcView = Wire.object(src, 'view'), rowViewData = Wire.object(row, 'view');
+    return Wire.text(srcView, 'phase') === Wire.text(rowViewData, 'phase') &&
+      Wire.text(Wire.object(srcView, 'reason'), 'kind') === Wire.text(Wire.object(rowViewData, 'reason'), 'kind');
+  }
+
+  private captureSeen(row: ResourceRow): SeenJob | undefined {
+    const source = this.indexedRow(this.latestSourceRows, rowKey(row));
+    if (!source || !this.seenMatchesSource(source, row) || !this.rowUnseenPlace(source)) return undefined;
+    const path = this.sessionPath(source) + '/seen', snapshot = this.captureRow(source, path);
+    if (!snapshot || this.blocked(snapshot, path)) return undefined;
+    return { snapshot, path, source, raw: source.raw, state: source.state, observedAt: Wire.text(source.readData(), 'updated_at') };
+  }
+
+  private currentSeenRow(job: SeenJob): ResourceRow | undefined {
+    const snapshot = job.snapshot;
+    if (!this.active(snapshot)) return undefined;
+    const row = this.indexedRow(this.latestSourceRows, snapshot.rowKey);
+    if (!row || this.ownerFor(row) !== snapshot.client || snapshot.client.target(row) !== snapshot.rowTarget) return undefined;
+    // Compare the Hub's exact turn stamp. Date.parse would merge different results within one millisecond.
+    if (Wire.text(row.readData(), 'updated_at') !== job.observedAt) return undefined;
+    if (row !== job.provisional && (row.raw !== job.raw || row.state !== job.state)) return undefined;
+    return row;
+  }
+
+  private async writeSeen(job: SeenJob): Promise<SeenJobOutcome> {
+    const admit = (): boolean => this.currentSeenRow(job) !== undefined;
+    if (!admit()) return { stale: true };
     try {
-      return await this.commitSeen(jobs);
+      const result = await job.snapshot.repo.call(job.path, 'POST', buildHttpSeenBody(job.observedAt, true), '', admit);
+      return { stale: result['ok'] === false || (Wire.has(result, 'recorded') && result['recorded'] !== true) };
+    } catch (error) { return { error: error as Error, stale: false }; }
+  }
+
+  private applySeenRows(changes: Map<ResourceRow, ResourceRow>): void {
+    if (!changes.size || !this.latestSourceRows.some((row: ResourceRow): boolean => changes.has(row))) return;
+    const patch = (row: ResourceRow): ResourceRow => changes.get(row) || row;
+    this.latestSourceRows = this.latestSourceRows.map(patch);
+    if (this.history) this.historyRows = this.historyRows.map(patch);
+    this.rebuild();
+  }
+
+  private async commitSeen(jobs: SeenJob[], bulk: boolean): Promise<number> {
+    const ticket = this.beginAction(jobs[0].snapshot);
+    this.error = '';
+    try {
+      if (bulk) {
+        this.filterKept = [];
+        const patches = new Map<ResourceRow, ResourceRow>();
+        const undo = new Map<ResourceRow, ResourceRow>();
+        for (const job of jobs) {
+          if (rowView(job.source)) continue;
+          const id = coreRowId(job.source);
+          this.seenThisVisit.delete(id);
+          this.shownUnseenThisVisit.delete(id);
+          job.provisional = legacySeenRow(job.source);
+          patches.set(job.source, job.provisional);
+          undo.set(job.provisional, job.source);
+        }
+        this.pendingSeenUndo = undo;
+        this.applySeenRows(patches);
+      }
+      const outcomes: SeenJobOutcome[] = [];
+      for (let start = 0; start < jobs.length; start += 4) {
+        const batch = jobs.slice(start, start + 4);
+        const results = await Promise.all(batch.map((job: SeenJob): Promise<SeenJobOutcome> => this.writeSeen(job)));
+        outcomes.push(...results);
+      }
+      return this.settleSeen(jobs, outcomes, bulk);
     } finally {
       this.finishAction(ticket);
     }
   }
 
-  private async commitSeen(jobs: SeenJob[]): Promise<number> {
-    this.error = '';
-    this.filterKept = [];
-    const restore = this.markSeenLocally(new Set<string>(jobs.map((job: SeenJob) => job.key)));
-    const outcomes: SeenJobOutcome[] = [];
-    const batchSize = 4;
-    for (let start = 0; start < jobs.length; start += batchSize) {
-      const batch = jobs.slice(start, start + batchSize);
-      const results = await Promise.all(batch.map(async (job: SeenJob): Promise<SeenJobOutcome> => {
-        if (!this.active(job.snapshot)) return { error: new Error('request_updated'), stale: false };
-        try {
-          const result = await job.snapshot.repo.call(job.path, 'POST', job.body, '', (): boolean => this.active(job.snapshot));
-          const recordedVal: Object | undefined = result ? result['recorded'] : undefined;
-          const stale = typeof recordedVal === 'boolean' && recordedVal === false;
-          return { stale };
-        } catch (error) { return { error: error as Error, stale: false }; }
-      }));
-      outcomes.push(...results);
-    }
-    const failed = new Set<string>();
-    const superseded = new Set<string>();
-    let current = 0;
+  private settleSeen(jobs: SeenJob[], outcomes: SeenJobOutcome[], bulk: boolean): number {
+    const patches = new Map<ResourceRow, ResourceRow>();
+    const refresh = new Map<ClientModel, AgentOwnerSnapshot>();
+    let count = 0;
     let first: Error | undefined;
-    let refreshSnapshot: AgentOwnerSnapshot | undefined;
-    jobs.forEach((job: SeenJob, index: number) => {
-      if (!this.ownerActive(job.snapshot)) return;
-      current++;
-      const outcome = outcomes[index];
-      const currentUpdatedAt = this.liveUpdatedAt(job.key);
-      const obsMs = toEpochMs(job.observedAt);
-      const curMs = toEpochMs(currentUpdatedAt);
-      const advanced = Number.isFinite(obsMs) && Number.isFinite(curMs) && curMs > obsMs;
-      if (outcome.error) {
-        failed.add(job.key);
-        if (!first) first = outcome.error;
-      } else if (outcome.stale || advanced) {
-        superseded.add(job.key);
-        if (!refreshSnapshot) refreshSnapshot = job.snapshot;
+    jobs.forEach((job: SeenJob, index: number): void => {
+      const current = this.currentSeenRow(job), outcome = outcomes[index];
+      if (!current || outcome.error || outcome.stale) {
+        // Never restore by key: a newer projection can occupy the same slot after cancellation.
+        if (job.provisional) patches.set(job.provisional, job.source);
+        if (current && outcome.error && !first) first = outcome.error;
+        if (current && outcome.stale) refresh.set(job.snapshot.client, job.snapshot);
+        return;
       }
+      count++;
+      if (rowView(current)) {
+        refresh.set(job.snapshot.client, job.snapshot);
+        return;
+      }
+      if (!bulk) {
+        const id = coreRowId(current), place = this.rowUnseenPlace(current);
+        if (this.keepSeenUnread && place) this.seenThisVisit.set(id, place);
+        else {
+          this.seenThisVisit.delete(id);
+          this.shownUnseenThisVisit.delete(id);
+          this.filterKept = removeKey(this.filterKept, id);
+        }
+      }
+      if (current !== job.provisional) patches.set(current, legacySeenRow(current));
     });
-    const toRestore = new Set<string>();
-    failed.forEach((k: string) => toRestore.add(k));
-    superseded.forEach((k: string) => toRestore.add(k));
-    if (toRestore.size) restore(toRestore);
+    this.applySeenRows(patches);
     if (first) this.fail(first);
-    if (refreshSnapshot) this.refreshAfterMutation(refreshSnapshot).catch(() => {});
-    return current - toRestore.size;
-  }
-
-  private markSeenLocally(keys: Set<string>): (failed: Set<string>) => void {
-    const before = new Map<ResourceRow, ResourceRow>();
-    const patch = (items: ResourceRow[]): ResourceRow[] => items.map((item: ResourceRow) => {
-      if (!keys.has(rowKey(item))) return item;
-      // A row marked here leaves the visit's seen memory, so Keep Seen doesn't hold it back in Unread.
-      const id = coreRowId(item);
-      this.seenThisVisit.delete(id); this.shownUnseenThisVisit.delete(id);
-      const next = seenRow(item, 'idle'); before.set(next, item); return next;
-    });
-    this.latestSourceRows = patch(this.latestSourceRows); this.historyRows = patch(this.historyRows); this.rebuild();
-    return (failed: Set<string>): void => {
-      // Only a row still as marked here goes back: a newer list from the hub wins.
-      const restore = (items: ResourceRow[]): ResourceRow[] => items.map((item: ResourceRow) =>
-        failed.has(rowKey(item)) && before.has(item) ? before.get(item) as ResourceRow : item);
-      this.latestSourceRows = restore(this.latestSourceRows); this.historyRows = restore(this.historyRows); this.rebuild();
-    };
+    refresh.forEach((snapshot: AgentOwnerSnapshot): void => { void this.refreshAfterMutation(snapshot); });
+    return count;
   }
 
   /**
@@ -1878,7 +1905,7 @@ export class AgentWorkspace {
 
   private rowBelongs(row: ResourceRow): boolean {
     if (row.kind !== 'session' || !rowMachine(row) || !rowSession(row)) return false;
-    return this.sourceRows.some((item: ResourceRow) => rowKey(item) === rowKey(row));
+    return this.findSourceRow(rowKey(row)) !== undefined;
   }
 
   private canMutateSession(row: ResourceRow): boolean {
@@ -1947,7 +1974,7 @@ export class AgentWorkspace {
       if (snapshot) await Promise.all([this.refreshPreference(snapshot, 'pins'), this.refreshPreference(snapshot, 'mutes')]);
     }
   }
-  private findSourceRow(key: string): ResourceRow | undefined { return this.sourceRows.find((row: ResourceRow) => rowKey(row) === key); }
+  private findSourceRow(key: string): ResourceRow | undefined { return this.indexedRow(this.sourceRows, key); }
 
   private blocked(snapshot: AgentOwnerSnapshot, path: string): boolean {
     if (!this.active(snapshot)) return true;
@@ -2028,24 +2055,6 @@ export class AgentWorkspace {
 
   private async refreshAfterMutation(snapshot: AgentOwnerSnapshot): Promise<void> {
     try { await snapshot.client.refresh(); } catch (_) { /* the acknowledged mutation stays authoritative; a later list event refreshes rows */ }
-  }
-
-  private patchState(row: ResourceRow, state: string): void {
-    this.patchStates([row], state);
-  }
-
-  private patchStates(rows: ResourceRow[], state: string): void {
-    const keys = new Set<string>(rows.map((row: ResourceRow) => rowKey(row)));
-    const patch = (items: ResourceRow[]): ResourceRow[] => items.map((item: ResourceRow) => {
-      if (!keys.has(rowKey(item))) return item;
-      const next = item.copy(), data = next.data();
-      if (state === 'idle') {
-        const work = Wire.object(data, 'work');
-        if (Wire.bool(work, 'just_finished')) { work['just_finished'] = false; data['work'] = work; }
-      }
-      data['state'] = state; next.raw = JSON.stringify(data); next.state = state; return next;
-    });
-    this.latestSourceRows = patch(this.latestSourceRows); this.historyRows = patch(this.historyRows); this.rebuild();
   }
 
   private async loadHistory(client: ClientModel, revision: number, refreezeAfterLoad: boolean = false): Promise<void> {

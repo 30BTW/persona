@@ -26,7 +26,9 @@ export class LiveViewSurface {
   private revision: number = 0;
   private pending: SurfaceWork | undefined;
   private operating: boolean = false;
+  private stopRequested: boolean = false;
   private cleanupNeeded: boolean = false;
+  private orphanCleanup: (() => Promise<boolean>) | undefined;
   private retryTimer: number = -1;
   private retryAttempt: number = 0;
 
@@ -36,6 +38,12 @@ export class LiveViewSurface {
 
   get mayExist(): boolean { return this.cleanupNeeded; }
 
+  get currentRevision(): number { return this.revision; }
+
+  // A failed stop may leave a native surface visible. It cannot grant a new
+  // background session permission to update that surface.
+  get retiring(): boolean { return this.stopRequested; }
+
   private resetRetry(): void {
     if (this.retryTimer !== -1) clearTimeout(this.retryTimer);
     this.retryTimer = -1;
@@ -43,6 +51,7 @@ export class LiveViewSurface {
   }
 
   run(work: SurfaceWork): Promise<boolean> {
+    this.stopRequested = false;
     this.resetRetry();
     const ticket = ++this.revision;
     this.pending = work;
@@ -56,6 +65,11 @@ export class LiveViewSurface {
         return await next(current);
       } finally {
         this.operating = false;
+        if (ticket === this.revision && this.orphanCleanup && this.cleanupNeeded && this.retryTimer === -1) {
+          const cleanup = this.orphanCleanup;
+          this.stopRequested = true;
+          this.scheduleStopRetry(ticket, cleanup);
+        }
       }
     };
     const result = this.tail.then(execute, execute);
@@ -75,12 +89,15 @@ export class LiveViewSurface {
 
   /** A stop is a barrier. A replacement start must run after it, even on a retry. */
   stop(work: () => Promise<boolean>): Promise<void> {
+    this.stopRequested = true;
     const ticket = ++this.revision;
     this.pending = undefined;
     if (this.retryTimer !== -1) clearTimeout(this.retryTimer);
     this.retryTimer = -1;
     const execute = async (): Promise<void> => {
       if (await work()) {
+        this.orphanCleanup = undefined;
+        if (ticket === this.revision) this.stopRequested = false;
         this.resetRetry();
         return;
       }
@@ -96,13 +113,23 @@ export class LiveViewSurface {
   async publish(payload: liveViewManager.LiveView, active: boolean, current: () => boolean,
     canStart: () => boolean, stopPayload: () => liveViewManager.LiveView, expired: () => void,
     failClosedOnFailure: boolean = false): Promise<boolean> {
+    const ticket = this.revision;
     let update = active;
     for (let attempt = 0; attempt < 2; attempt++) {
+      // The app may have left the foreground while preparing a capability
+      // check or a click action, before the first IPC crossed the boundary.
       if (!current()) return false;
+      if (!update && !canStart()) {
+        if ((failClosedOnFailure || this.orphanCleanup !== undefined) && this.cleanupNeeded) {
+          await this.removePartial(stopPayload, ticket, expired);
+        }
+        return false;
+      }
       this.cleanupNeeded = true;
       try {
         if (update) requireLiveViewSuccess(await liveViewManager.updateLiveView(payload));
         else requireLiveViewSuccess(await liveViewManager.startLiveView(payload));
+        this.orphanCleanup = undefined;
         return true;
       } catch (err) {
         const code = Wire.number(Wire.record(err as Object), 'code', 0);
@@ -114,8 +141,7 @@ export class LiveViewSurface {
           update = true;
           continue;
         } else if (failClosedOnFailure || ((!active || !update) && err instanceof PartialLiveViewFailure)) {
-          await this.removePartial(stopPayload, current);
-          if (!this.cleanupNeeded) expired();
+          await this.removePartial(stopPayload, ticket, expired);
         }
         throw err as Error;
       }
@@ -123,16 +149,26 @@ export class LiveViewSurface {
     return false;
   }
 
-  async removePartial(payload: () => liveViewManager.LiveView, current: () => boolean): Promise<void> {
+  async removePartial(payload: () => liveViewManager.LiveView, ticket: number, onRemoved?: () => void): Promise<void> {
     const remove = async (): Promise<boolean> => {
       try {
         await this.remove(payload());
+        this.orphanCleanup = undefined;
+        onRemoved?.();
         return true;
       } catch (_) {
         return false;
       }
     };
-    if (!await remove() && current()) this.scheduleStopRetry(this.revision, remove);
+    // Background entry may revoke publication during this IPC. Only a newer
+    // surface intent supersedes the obligation to remove a partial publication.
+    if (ticket === this.revision) this.stopRequested = true;
+    const removed = await remove();
+    if (!removed) this.orphanCleanup = remove;
+    else this.orphanCleanup = undefined;
+    if (ticket !== this.revision) return;
+    if (removed) this.stopRequested = false;
+    else this.scheduleStopRetry(ticket, remove);
   }
 
   async remove(payload: liveViewManager.LiveView): Promise<void> {

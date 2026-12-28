@@ -557,7 +557,11 @@ test('B1+B2+P2+P8: WidgetSharedStore WAL isolates multi-process writes, scopes t
   });
   await new Promise((r) => setTimeout(r, 15));
 
-  formAbility.onFormEvent('form-todos-1', JSON.stringify({ op: 'toggle_todo', todoId: 't-urgent' }));
+  const rendered = JSON.parse(toCardFormBindingObject('TodosInteractiveWidget', snapHub1).todosJson)
+    .find(row => row.id === 't-urgent');
+  formAbility.onFormEvent('form-todos-1', JSON.stringify({
+    op: 'toggle_todo', todoId: rendered.id, done: !rendered.done, renderId: rendered.renderId
+  }));
   await new Promise((r) => setTimeout(r, 15));
 
   const walQueue = parsePendingTodoToggles(

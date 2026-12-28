@@ -116,6 +116,26 @@ interface FeedMemoryEntry {
 }
 
 /**
+ * A worker can finish packing after the reader is closed. Revoke unstarted
+ * writes and drain issued puts before deleting the corresponding disk key.
+ */
+export class TranscriptCacheWrite {
+  live: boolean = true;
+  private started?: Promise<void>;
+
+  submit(write: () => Promise<void>): Promise<void> {
+    if (!this.live) return Promise.resolve();
+    this.started = write();
+    return this.started;
+  }
+
+  revoke(): Promise<void> {
+    this.live = false;
+    return this.started || Promise.resolve();
+  }
+}
+
+/**
  * Bounded LRU in-memory cache of serialized transcript snapshots enforcing both an entry limit
  * and a strict UTF-8 byte ceiling (#34159). Oversized single payloads are rejected without
  * evicting existing healthy entries.
@@ -125,6 +145,30 @@ export class BoundedFeedMemoryCache {
   private readonly maxEntries: number;
   private readonly entries: Map<string, FeedMemoryEntry> = new Map<string, FeedMemoryEntry>();
   private totalBytes: number = 0;
+  private readonly writers: Map<string, Set<TranscriptCacheWrite>> = new Map();
+
+  beginWrite(key: string): TranscriptCacheWrite {
+    const writer = new TranscriptCacheWrite();
+    const pending = this.writers.get(key) || new Set<TranscriptCacheWrite>();
+    pending.add(writer);
+    this.writers.set(key, pending);
+    return writer;
+  }
+
+  endWrite(key: string, writer: TranscriptCacheWrite): void {
+    const pending = this.writers.get(key);
+    if (pending && pending.delete(writer) && !pending.size) this.writers.delete(key);
+  }
+
+  async retireWrites(key: string): Promise<void> {
+    this.delete(key);
+    const pending = this.writers.get(key);
+    if (!pending) return;
+    this.writers.delete(key);
+    const issued: Promise<void>[] = [];
+    pending.forEach((writer: TranscriptCacheWrite): void => { issued.push(writer.revoke()); });
+    await Promise.allSettled(issued);
+  }
 
   constructor(
     maxBytes: number = DEFAULT_FEED_MEMORY_CACHE_BYTES,
@@ -205,12 +249,21 @@ export const sharedFeedMemoryCache: BoundedFeedMemoryCache = new BoundedFeedMemo
 
 const scopedFeedMemoryCaches: WeakMap<Object, BoundedFeedMemoryCache> = new WeakMap<Object, BoundedFeedMemoryCache>();
 
-/** Returns the bounded in-memory transcript cache scoped to one LocalStore instance. */
+interface CacheOwner {
+  storageOwner?: () => Object;
+}
+
+function storageOwner(owner: Object): Object {
+  return (owner as CacheOwner).storageOwner?.() || owner;
+}
+
+/** Handles on the same database share publication and deletion barriers. */
 export function feedMemoryCacheFor(owner: Object): BoundedFeedMemoryCache {
-  let cache = scopedFeedMemoryCaches.get(owner);
+  const key = storageOwner(owner);
+  let cache = scopedFeedMemoryCaches.get(key);
   if (!cache) {
     cache = new BoundedFeedMemoryCache();
-    scopedFeedMemoryCaches.set(owner, cache);
+    scopedFeedMemoryCaches.set(key, cache);
   }
   return cache;
 }
@@ -225,7 +278,7 @@ export function isTranscriptMemoryKeyForHub(key: string, hub: string): boolean {
 
 /** Evicts every cached transcript snapshot belonging to `hub` from `owner`'s memory cache. */
 export function purgeFeedMemoryCacheForHub(owner: Object, hub: string): void {
-  const cache = scopedFeedMemoryCaches.get(owner);
+  const cache = scopedFeedMemoryCaches.get(storageOwner(owner));
   if (!cache || !hub) return;
   cache.deleteWhere((k: string): boolean => isTranscriptMemoryKeyForHub(k, hub));
 }

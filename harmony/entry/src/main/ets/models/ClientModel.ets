@@ -18,6 +18,7 @@ import { turnChangesFromWork } from '../core/WorkPresentation';
 import type { HarmonyManagerCapabilitiesEntry } from '../core/IntegrationsV2';
 import type { ShareHandoffClaim, ShareHandoffEnvelope } from '../core/ShareExtensionFlow';
 import { PendingContinuationDraft, matchesPendingContinuationDraft, matchesPendingShareDraft, PhoneListRead, defaultClientTodosV2Prefs, emptyColdStartMetrics, formatColdStartMetricsSummary, managerHeaderMap, parseAssistantLabsSeen, resolveClientTodosV2Prefs, bindClientHook, subscribeClientHook } from './ClientBootstrap';
+import { publishClientConnection } from './ClientConnectionObserver';
 import type { CachedComputerStatus, ClientTodosV2AttentionPrefs, ClientViewLease, ColdStartMetrics, DevicePreferenceChange, ExpandedAttachmentList, SidebarChatTotal, WidgetTodoToggleResult } from './ClientBootstrap';
 import type { BotmuxAttachmentMeta, BotmuxDisplayMode, BotmuxMessage } from '../core/BotmuxPresentation';
 import type { BackgroundRound } from '../core/BackgroundActivity';
@@ -488,10 +489,11 @@ export class ClientModel {
     return current;
   }
   async setPendingShareDraft(claim: ShareHandoffClaim, draft: string): Promise<'staged' | 'delivered' | 'retry'> {
-    const envelope = claim.envelope;
+    const envelope = claim.envelope, selection = this.selectionGeneration, arrival = this.pendingShareHandoffRevision;
     const scope = this.scope(), pairing = this.pairingRevision();
     if (await new ChatDraftStore(this.local).acceptedShare(scope, envelope.token)) return 'delivered';
-    if (this.retired || this.pairingRequired || pairing !== this.pairingRevision()) return 'retry';
+    if (this.retired || this.pairingRequired || pairing !== this.pairingRevision() ||
+      selection !== this.selectionGeneration || arrival !== this.pendingShareHandoffRevision || this.hasPendingShareDraft()) return 'retry';
     if (this.demo || this.scope() !== scope || claim.until <= Date.now() || this.profile.id !== envelope.targetProfileId ||
       this.profile.manager !== envelope.targetManagerId) return 'retry';
     const target = new PendingContinuationDraft(this.profile.id, envelope.targetMachineId,
@@ -507,19 +509,16 @@ export class ClientModel {
     return !!this.pendingShareDraft && this.pendingShareDraft.claim.until > Date.now();
   }
   private applyPendingShareDraft(): Promise<void> | undefined {
-    const pending = this.pendingShareDraft;
-    if (!pending || this.draftLoading || !this.profile.id || !this.selected.id) return undefined;
-    if (pending.claim.until <= Date.now()) {
-      this.clearPendingShareDraft();
-      return undefined;
-    }
+    const pending = this.pendingShareDraft, row = this.selected;
+    if (!pending || this.draftLoading || !this.profile.id || !row.id) return undefined;
+    if (pending.claim.until <= Date.now()) { this.clearPendingShareDraft(); return undefined; }
+    if ((row.group && row.group !== this.profile.id) || (row.manager && row.manager !== this.profile.manager)) return undefined;
+    if (pending.target.machineId ? row.kind !== 'session' : !!this.mainMachineId && row.machine !== this.mainMachineId) return undefined;
     if (!matchesPendingShareDraft(pending.target, this.demo ? 'demo' : this.profile.id, this.demo ? '' : this.profile.manager,
-      this.selected.kind, this.selected.machine, this.selected.id, this.selected.session || this.selected.id, this.mainId)) {
-      return undefined;
-    }
-    const text = pending.target.draft;
-    const existing = this.draft.trim();
-    const merged = !existing ? text : existing.includes(text) ? this.draft : this.draft.trimEnd() + '\n\n' + text;
+      row.kind, row.machine, row.id, row.session || row.id, this.mainId)) return undefined;
+    const text = pending.target.draft, existing = this.draft;
+    const duplicate = ('\n' + existing + '\n').includes('\n' + text + '\n');
+    const merged = !existing ? text : duplicate ? existing : existing + '\n\n' + text;
     if (!text || utf8Bytes(merged) > 100000) {
       this.error = 'chat_attachment_text_too_large';
       this.clearPendingShareDraft();
@@ -537,43 +536,30 @@ export class ClientModel {
     this.draftLoading = true;
     try {
       const draft = new ChatDraft();
-      draft.text = merged;
-      draft.context = this.sourceContext;
-      draft.revision = util.generateRandomUUID();
+      draft.text = merged; draft.context = this.sourceContext; draft.revision = util.generateRandomUUID();
       await new ChatDraftStore(this.local).saveShare(target, draft, scope, claim.envelope.token, claim.until);
       if (current() && this.draftRevision === revision && (selection === this.selectionGeneration || !this.draftLoading)) {
-        this.draft = draft.text;
-        this.draftRevision = draft.revision;
+        this.draft = draft.text; this.draftRevision = draft.revision;
       }
     } catch (_) {
       if (current() && claim.until > Date.now()) this.error = 'cache_unavailable';
       await claim.release();
       return;
     } finally {
-      if (current() && selection === this.selectionGeneration) {
-        this.draftLoading = false;
-        this.messaging.flushDeferredWithdrawnRestore();
-      }
+      if (current() && selection === this.selectionGeneration) { this.draftLoading = false; this.messaging.flushDeferredWithdrawnRestore(); }
     }
     // A failed acknowledgement cannot undo the committed draft and receipt.
     await claim.acknowledge();
   }
-  consumePendingShareDraftNow(): boolean {
-    return !!this.applyPendingShareDraft();
-  }
+  consumePendingShareDraftNow(): boolean { return !!this.applyPendingShareDraft(); }
   setPendingShareTodo(envelope: ShareHandoffEnvelope | undefined, locationPrefix: string = ''): void {
     if (!envelope || String(envelope.mode) !== 'todo' || envelope.autoSend !== false) {
-      this.pendingShareTodo = undefined;
-      this.pendingShareTodoLocationPrefix = '';
+      this.pendingShareTodo = undefined; this.pendingShareTodoLocationPrefix = '';
       return;
     }
-    this.pendingShareTodo = envelope;
-    this.pendingShareTodoLocationPrefix = locationPrefix;
-    this.pendingShareTodoRevision++;
+    this.pendingShareTodo = envelope; this.pendingShareTodoLocationPrefix = locationPrefix; this.pendingShareTodoRevision++;
   }
-  hasPendingShareTodo(): boolean {
-    return !!this.pendingShareTodo;
-  }
+  hasPendingShareTodo(): boolean { return !!this.pendingShareTodo; }
   async prepareShareHandoffTarget(targetProfileId: string, targetManagerId: string = ''): Promise<boolean> {
     if (!targetProfileId || this.demo) return false;
     if (this.profile.id === targetProfileId && (!targetManagerId || this.profile.manager === targetManagerId)) return true;
@@ -786,6 +772,7 @@ export class ClientModel {
   private renderedMessages: ChatMessage[] = [];
   private liveTranscriptText: string = '';
   private echoedMessages: Set<string> = new Set();
+  private echoTarget: string = '';
   @Trace private heldActions: string[] = [];
   @Trace private heldReceipts: HeldActionReceipt[] = [];
   private heldRevisions: Map<string, number> = new Map();
@@ -985,9 +972,8 @@ export class ClientModel {
   @Trace sideLanding: SideLandingTarget | undefined = undefined;
 
   createSideOverlayModel(sideRow: ResourceRow): ClientModel {
-    const view = new ClientModel();
+    const view = new ClientModel(this.local);
     view.detached = true;
-    view.local = this.local;
     view.vault = this.context && this.vault ? new CredentialVault(this.context) : this.vault;
     view.sessionPairing = this.sessionPairing;
     view.sessionToken = this.sessionToken;
@@ -1088,7 +1074,7 @@ export class ClientModel {
   private async connectView(manager: string, key: string, generation: number, scope: string, source: HubProfile = this.profile): Promise<ClientModel> {
     let view = this.views.get(key);
     if (!view || view.retired) {
-      view = new ClientModel(); view.detached = true; view.local = this.local; view.context = this.context;
+      view = new ClientModel(this.local); view.detached = true; view.context = this.context;
       view.vault = this.context && this.vault ? new CredentialVault(this.context) : this.vault;
       if (this.context) view.ssh.initialize(this.context);
       view.ready = this.ready; view.foreground = this.foreground; view.appearance = this.appearance; view.style = this.style; view.alerts = false;
@@ -1153,7 +1139,7 @@ export class ClientModel {
     }
   }
   private vault: CredentialVault | undefined;
-  private local: LocalStore;
+  private readonly local: LocalStore;
   private readonly offlineOutbox: OfflineOutboxQueue;
   private readonly connection: ClientConnectionController;
   private readonly sessionStore: ClientSessionStore;
@@ -1205,7 +1191,9 @@ export class ClientModel {
       scheduleWidgetSnapshotSync(this.context, this);
     }
   }
-  private generation: number = 0;
+  private generationValue: number = 0;
+  private get generation(): number { return this.generationValue; }
+  private set generation(next: number) { if (next !== this.generationValue) { this.generationValue = next; publishClientConnection(this); } }
   private selectionGeneration: number = 0;
   private newConversationSelection: number = -1;
   private startLockLeases: Map<string, number> = new Map();
@@ -1595,14 +1583,14 @@ export class ClientModel {
   private demoTransition: Promise<void> | undefined;
   private demoTransitionGeneration: number = -1;
   private demoContinuation: string = '';
-  private async saveProfiles(demoGeneration?: number, targetActive: string = 'demo'): Promise<void> {
+  private async saveProfiles(demoGeneration?: number, targetActive: string = 'demo', addressEdit?: HubProfile): Promise<void> {
     // A concurrent rename or reconnect must not queue a live selection behind the Demo commit.
     while (demoGeneration === undefined && this.demoTransition) {
       const transition = this.demoTransition;
       try { await transition; } catch (_) { /* A superseded Demo save must not cancel the live selection. */ }
       if (transition === this.demoTransition) break;
     }
-    if (demoGeneration === undefined) return this.connection.saveProfiles();
+    if (demoGeneration === undefined) return this.connection.saveProfiles(addressEdit);
     const current = (): boolean => !this.retired && demoGeneration === this.generation;
     // Change only the selection. If this is the first save after pairing, use the usual
     // serializer to establish the registry (including display labels) first.
@@ -2918,55 +2906,60 @@ export class ClientModel {
     if (this.retired || this.pairingRequired) throw new Error('request_updated');
     if (row.group && row.group !== this.profile.id || row.manager && row.manager !== this.profile.manager) throw new Error('request_updated');
     const generation = this.generation, scope = this.scope(), selection = ++this.selectionGeneration;
-    this.cancelDraftTimer(); await this.persistDraft();
-    if (!this.owns(generation, scope) || selection !== this.selectionGeneration || (admit && !admit())) return;
+    const outgoing = this.target(), admissible = this.sessionStore.selectionFence(row);
+    const current = (): boolean => this.owns(generation, scope) && selection === this.selectionGeneration && admissible();
+    // Flush the final revision if an IME commit arrived while the old editor was still visible.
+    while (true) {
+      this.cancelDraftTimer();
+      const writing = this.persistDraft(), revision = this.draftRevision, text = this.draft, context = this.sourceContext;
+      await this.connection.beforeOpeningChat(this.target(row), writing);
+      if (!current() || this.target() !== outgoing || (admit && !admit())) return;
+      if (this.draftRevision === revision && this.draft === text && this.sourceContext === context) break;
+    }
     this.chatVisible = false; this.chatHistoryLoading = false; this.chatVisibilityRevision++;
     this.closeTranscript(); this.releaseTerminal(); this.selected = row; this.messages = []; this.clearPendingDecisions(); this.error = '';
     this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.draftLoading = true;
-    this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.operationState = '';
+    this.clearLocalMessages(); this.operationState = '';
     this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false;
     this.feedbackChanged();
     // The old target is gone. A routed session can paint its own cached history while local delivery is restored.
     const opened = onChatSelected && openConversation && this.isChat() ? this.showConversation(row) : undefined;
     if (opened && onChatSelected) onChatSelected();
+    const target = this.target(), store = new ChatDraftStore(this.local);
+    const activeSelection = (): boolean => current() && this.target() === target;
     let continuationApplied = false;
     try {
-      const target = this.target(), store = new ChatDraftStore(this.local);
       let saved: ChatDraft, receiptRevision: number;
       do {
         receiptRevision = ForwardTransferCleanup.revision;
         saved = await store.read(target);
-        if (!this.owns(generation, scope) || selection !== this.selectionGeneration) return;
+        if (!activeSelection()) return;
         if (saved.context.includes('"local_transfer"')) await ForwardTransferCleanup.restore(this.local, target, saved);
       } while (receiptRevision !== ForwardTransferCleanup.revision);
-      if (!this.owns(generation, scope) || selection !== this.selectionGeneration) return;
+      if (!activeSelection()) return;
       this.draft = saved.text; this.sourceContext = saved.context; this.draftRevision = saved.revision;
-      if (this.pendingContinuationDraft) {
-        const pending = this.pendingContinuationDraft;
-        const currentScope = this.demo ? 'demo' : this.profile.id;
-        const currentManager = this.demo ? '' : this.profile.manager;
-        const rowSid = row.session || row.id;
-        if (matchesPendingContinuationDraft(pending, currentScope, currentManager, row.machine, rowSid)) {
-          this.pendingContinuationDraft = undefined;
-          if (!this.draft.trim() && pending.draft && utf8Bytes(pending.draft) <= 100000) {
-            this.draft = pending.draft;
-            this.draftRevision = util.generateRandomUUID();
-            continuationApplied = true;
-          }
+      const pending = this.pendingContinuationDraft;
+      if (pending && matchesPendingContinuationDraft(pending, this.demo ? 'demo' : this.profile.id,
+        this.demo ? '' : this.profile.manager, row.machine, row.session || row.id)) {
+        this.pendingContinuationDraft = undefined;
+        if (!this.draft.trim() && pending.draft && utf8Bytes(pending.draft) <= 100000) {
+          this.draft = pending.draft; this.draftRevision = util.generateRandomUUID(); continuationApplied = true;
         }
       }
       await this.restoreOutbox(generation, scope);
+      if (!activeSelection()) return;
       await this.loadOfflineQueueForCurrentChat(generation, scope, this.target());
-    } finally { if (this.owns(generation, scope) && selection === this.selectionGeneration) this.draftLoading = false; }
-    if (!this.owns(generation, scope) || selection !== this.selectionGeneration) return;
+    } finally { if (activeSelection()) this.draftLoading = false; }
+    if (!activeSelection()) return;
     this.messaging.flushDeferredWithdrawnRestore();
     if (admit && !admit()) return;
     const shareSave = this.applyPendingShareDraft();
     if (shareSave) {
       await shareSave;
-      if (!this.owns(generation, scope) || selection !== this.selectionGeneration || (admit && !admit())) return;
+      if (!activeSelection() || (admit && !admit())) return;
     } else if (continuationApplied) {
       await this.persistDraft().catch((): void => {});
+      if (!activeSelection() || (admit && !admit())) return;
     }
     if (opened) { await opened; return; }
     this.chatVisible = this.isChat() && openConversation;
@@ -2978,6 +2971,7 @@ export class ClientModel {
   }
   updateDraft(text: string): void { this.messaging.updateDraft(text); }
   async persistDraft(): Promise<void> { return this.messaging.persistDraft(); }
+  deleteAssistantConversation(row: ResourceRow): Promise<Record<string, Object> | undefined> { return this.connection.deleteAssistantConversation(row); }
   queueDraftStore(): ChatDraftStore { return new ChatDraftStore(this.local); }
   async restoreLocalDelivery(): Promise<void> { return this.messaging.restoreLocalDelivery(); }
   private restoreOutbox(generation: number, scope: string): Promise<void> {
@@ -3063,13 +3057,11 @@ export class ClientModel {
     return withdrawnQueuedIdSet(this.sessionRow(this.selected).data());
   }
 
+  private currentEchoSource(): boolean {
+    return !this.echoTarget || this.echoTarget === this.target();
+  }
   private echoedMessageIdsLower(): Set<string> {
-    const out = new Set<string>();
-    this.echoedMessages.forEach((id: string): void => {
-      const lower = id.trim().toLowerCase();
-      if (lower) out.add(lower);
-    });
-    return out;
+    return this.currentEchoSource() ? this.echoedMessages : new Set<string>();
   }
   private preserveWithdrawnQueuedSummaries(previous: readonly ResourceRow[], incoming: readonly ResourceRow[]): ResourceRow[] {
     return this.sessionStore.preserveWithdrawnQueuedSummaries(previous, incoming);
@@ -3107,7 +3099,7 @@ export class ClientModel {
     const echoedLower = this.echoedMessageIdsLower();
     const held = this.heldMessages().filter((item: HeldAgentMessage): boolean => {
       const lower = item.id.trim().toLowerCase();
-      return !this.echoedMessages.has(item.id) && !echoedLower.has(lower) && !withdrawnQueued.has(lower);
+      return !echoedLower.has(lower) && !withdrawnQueued.has(lower);
     });
     const heldIds = new Set(held.map((item: HeldAgentMessage): string => item.id));
     const heldBubbles = held.map((item: HeldAgentMessage): ChatMessage => {
@@ -3119,8 +3111,7 @@ export class ClientModel {
     });
     const messages = this.localMessages.filter((entry: ChatOutboxEntry): boolean => {
       const lower = entry.id.trim().toLowerCase();
-      return entry.target === this.target() && !this.echoedMessages.has(entry.id) &&
-        !echoedLower.has(lower) && !heldIds.has(entry.id) && !withdrawnQueued.has(lower);
+      return entry.target === this.target() && !echoedLower.has(lower) && !heldIds.has(entry.id) && !withdrawnQueued.has(lower);
     }).map((entry: ChatOutboxEntry): ChatMessage => {
       const message = new ChatMessage('local:' + entry.id, 'user', '');
       message.at = entry.at; message.ownerTarget = entry.target; message.localImageCount = entry.imageCount;
@@ -3264,7 +3255,8 @@ export class ClientModel {
       if (nextEchoedSeq > this.lastObservedEchoedUserSeq) {
         this.lastObservedEchoedUserSeq = nextEchoedSeq;
       }
-      this.echoedMessages = new Set(items.filter((item: TranscriptItem): boolean => item.role === 'user').map((item: TranscriptItem): string => Wire.text(Wire.record(item as Object), 'client_msg_id')).filter((id: string): boolean => !!id));
+      this.echoTarget = this.target();
+      this.echoedMessages = ChatSendFeedback.echoIds(items);
       if (items.length > 0 && this.selected.id && this.profile.id) {
         this.indexTranscriptArchive(this.selected, rawVisible);
       }
@@ -3303,21 +3295,9 @@ export class ClientModel {
     this.reconcileMessageCopies();
   }
   private reconcileMessageCopies(): void {
-    const heldIds = new Set(this.heldMessages().map((item: HeldAgentMessage): string => item.id)), scope = this.scope(), generation = this.generation, target = this.target();
-    const repo = this.repository;
-    const current = (): boolean => this.owns(generation, scope) && this.target() === target && this.repository === repo;
-    const echoedLower = this.echoedMessageIdsLower();
-    const matched = this.localMessages.filter((entry: ChatOutboxEntry): boolean => entry.target === target &&
-      (this.echoedMessages.has(entry.id) || echoedLower.has(entry.id.trim().toLowerCase()) || heldIds.has(entry.id)));
-    this.publishMessages();
-    if (this.offlineQueueItems.length) void this.messaging.reconcileOfflineReceipts(scope, target, echoedLower, heldIds);
-    if (matched.length) {
-      Promise.all(matched.map((entry: ChatOutboxEntry): Promise<void> => this.completeLocalDelivery(entry, scope, repo, generation))).then(async (): Promise<void> => {
-        if (!current()) return;
-        await new ChatDraftStore(this.local).discardEchoed(scope, matched.map((entry: ChatOutboxEntry): string => entry.id));
-        if (current()) { this.localMessages = this.localMessages.filter((entry: ChatOutboxEntry): boolean => !matched.some((done: ChatOutboxEntry): boolean => done.id === entry.id)); this.syncOutboxState(); this.publishMessages(); }
-      }).catch((): void => { if (current()) this.error = 'cache_unavailable'; });
-    }
+    this.messaging.reconcileMessageCopies(this.heldMessages(),
+      (entry: ChatOutboxEntry, scope: string, repo: HubRepository | undefined, generation: number): Promise<void> =>
+        this.completeLocalDelivery(entry, scope, repo, generation));
   }
   canCheckLocalMessage(id: string): boolean { return this.messaging.canCheckLocalMessage(id); }
   canRestoreMessage(id: string): boolean { return this.messaging.canRestoreMessage(id); }
@@ -3367,6 +3347,7 @@ export class ClientModel {
   sessionFamily(row: ResourceRow): SessionRelations { return this.sessionStore.sessionFamily(row); }
 
   async loadChat(row: ResourceRow): Promise<void> {
+    if (!this.isAppInForeground()) return;
     if (this.demo && this.demoRepository) {
       const meta = this.demoRepository.transcriptMeta(row);
       this.publishTranscript(
@@ -4141,7 +4122,7 @@ export class ClientModel {
   async applyWidgetTodoToggle(todoId: string, done: boolean, manager: string = ''): Promise<WidgetTodoToggleResult> {
     return this.resources.applyWidgetTodoToggle(todoId, done, manager);
   }
-  async applyPendingWidgetTodoToggle(todoId: string, done: boolean, manager: string, claim: (proposed: string, replacing: string) => Promise<string>, admit?: () => boolean): Promise<WidgetTodoToggleResult> { return this.resources.applyWidgetTodoToggle(todoId, done, manager, claim, admit); }
+  async applyPendingWidgetTodoToggle(todoId: string, done: boolean, manager: string, claim: (proposed: string, replacing: string) => Promise<string>, admit?: () => boolean, expectedVersion: number = -1, expectedUpdatedAt?: string, onApplied?: (version?: number, updatedAt?: string) => void): Promise<WidgetTodoToggleResult> { return this.resources.applyWidgetTodoToggle(todoId, done, manager, claim, admit, expectedVersion, expectedUpdatedAt, onApplied); }
   @Trace interruptPendingKey: string = '';
   private interruptIdentity(): string { return JSON.stringify([this.generation, this.target()]); }
   /** A turn is running. A row the hub reports as working only because of background work (background_working) has
@@ -4704,7 +4685,7 @@ export class ClientModel {
   offersHeldAction(message: ChatMessage, retry: boolean): boolean {
     const expected = message.held;
     if (!expected || message.ownerTarget !== this.target() || !this.connected || this.demo || !this.profile.id ||
-      this.echoedMessages.has(expected.id) || this.echoedMessageIdsLower().has(expected.id.trim().toLowerCase())) return false;
+      this.echoedMessageIdsLower().has(expected.id.trim().toLowerCase())) return false;
     const selected = this.selected, row = this.heldSourceRow(selected), data = row.data(), capabilities = this.capabilities();
     if (selected.kind === 'conversation') {
       if (capabilities.readOnly || !(selected.session || selected.id) || (selected.group && selected.group !== this.profile.id) ||
@@ -5210,7 +5191,7 @@ export class ClientModel {
     this.sendAttempts.clear(); this.feedbackChanged();
     this.demoRepository = new DemoRepository(this.local); this.repository = this.demoRepository;
     this.selected = new ResourceRow(); this.messages = []; this.publishedSource = undefined; this.revisionItems = []; this.revisionItemsVersion++; this.clearPendingDecisions(); this.clearDelegatedState(); this.pendingContinuationDraft = undefined; this.clearPendingShareDraft(); this.pendingShareTodo = undefined; this.pendingShareTodoLocationPrefix = ''; this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.draftLoading = false;
-    this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false; this.unresolvedWrites = []; this.operationState = ''; this.resourceRows = []; this.detail = ''; this.reply = '';
+    this.clearLocalMessages(); this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false; this.unresolvedWrites = []; this.operationState = ''; this.resourceRows = []; this.detail = ''; this.reply = '';
     this.knowledgeKind = 'projects';
     void this.clearOnDemo(true);
     this.refreshDemo(); this.error = ''; this.section = 0;
@@ -5728,22 +5709,13 @@ export class ClientModel {
     }
   }
 
-  private clearLocalMessages(): void {
-    this.localMessages = [];
-    this.renderedMessages = [];
-    this.echoedMessages.clear();
-  }
-
+  private clearLocalMessages(): void { this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.echoTarget = ''; }
   private forgetHeldActions(id: string): void {
     const belongsToHub = (scope: string): boolean => (JSON.parse(scope) as string[])[0] === id;
     this.heldReceipts = this.heldReceipts.filter((receipt: HeldActionReceipt): boolean => !belongsToHub(receipt.scope));
     for (const scope of this.heldRevisions.keys()) if (belongsToHub(scope)) this.heldRevisions.delete(scope);
   }
-
-  private invalidateInteractionReads(): void {
-    this.attentionReadRevision++;
-    this.decisionRefreshSequence++;
-  }
+  private invalidateInteractionReads(): void { this.attentionReadRevision++; this.decisionRefreshSequence++; }
 
   private resourcesHost(): ClientResourceHost {
     return {
@@ -5803,7 +5775,7 @@ export class ClientModel {
       reconcileMessageCopies: (): void => this.reconcileMessageCopies(),
       echoedMessageIdsLower: (): Set<string> => this.echoedMessageIdsLower(),
       activeWithdrawnQueuedIds: (): Set<string> => this.activeWithdrawnQueuedIds(),
-      revisionItems: (): TranscriptItem[] => this.revisionItems,
+      revisionItems: (): TranscriptItem[] => this.currentEchoSource() ? this.revisionItems : [],
       cancelDraftTimer: (): void => this.cancelDraftTimer(),
       publishMessages: (): void => this.publishMessages(),
       context: (): common.UIAbilityContext | undefined => this.context,
@@ -5821,6 +5793,7 @@ export class ClientModel {
   private connectionHost(): ClientConnectionHost {
     return {
       advanceConnection: (): number => this.advanceConnection(),
+      advanceSelection: (): void => { this.selectionGeneration++; },
       pruneShareTargets: (keep: boolean, profile: HubProfile): void => this.prepareScopeSwitch(keep, profile),
       forgetShareTargets: (id: string): void => this.forgetShareTargets(id),
       clearLocalMessages: (): void => this.clearLocalMessages(),
@@ -5828,7 +5801,7 @@ export class ClientModel {
       invalidateInteractionReads: (): void => this.invalidateInteractionReads(),
       forgettingProfiles: (): Set<string> => this.forgettingProfiles,
       workspaceNames: (): Map<string, string> => this.workspaceNames,
-      saveProfiles: (): Promise<void> => this.saveProfiles(),
+      saveProfiles: (addressEdit?: HubProfile): Promise<void> => this.saveProfiles(undefined, undefined, addressEdit),
       changePreferences: (action: () => Promise<void>): Promise<void> => this.changePreferences(action),
       local: (): LocalStore => this.local,
       cleanupProfiles: (): Map<string, string> => this.cleanupProfiles,

@@ -221,6 +221,64 @@ export function runtimeSessionExactLookupPath(
   return '/api/v1/sessions?' + query;
 }
 
+export interface SessionDetailQuery {
+  readonly machine: string;
+  readonly session: string;
+  readonly manager: string;
+  readonly title: string;
+  readonly exact: boolean;
+  readonly includeArchived: boolean;
+}
+
+// Detail revisions belong to filtered queries, never to the complete roster.
+export async function readSessionDetail(query: SessionDetailQuery, current: () => boolean,
+  fetchPage: (path: string) => Promise<Record<string, Object>>): Promise<Record<string, Object> | undefined> {
+  const matches = (row: Record<string, Object>): boolean => {
+    const manager = rawString(row['manager'] ?? row['manager_id']);
+    return rawString(row['machine_id'] ?? row['machine']) === query.machine &&
+      rawString(row['session_id'] ?? row['id']) === query.session &&
+      (!manager || !query.manager || manager === query.manager) && typeof row['waiting'] !== 'boolean' &&
+      row['deleted'] !== true;
+  };
+  if (!current()) return undefined;
+  if (query.exact) {
+    const page = await fetchPage(runtimeSessionExactLookupPath(query.machine, query.session, query.includeArchived));
+    if (!current() || !Array.isArray(page['sessions']) || (page['sessions'] as Object[]).length !== 1 ||
+      !Array.isArray(page['remove']) || (page['remove'] as Object[]).length !== 0 || page['has_more'] !== false ||
+      !cleanString(page['revision']) || rawString(page['next_cursor']) ||
+      (page['total'] !== undefined && page['total'] !== 1)) return undefined;
+    const row = asRecord((page['sessions'] as Object[])[0]);
+    return matches(row) ? row : undefined;
+  }
+
+  // Older Hubs have no session_id filter. As on Apple, use the mutable
+  // title only to narrow the first pass, then retry with the stable machine.
+  const prefix = Array.from(query.title).slice(0, 256).join('');
+  const base = '/api/v1/sessions?summary=0&limit=' + String(ARCHIVE_EXACT_LOOKUP_LIMIT) +
+    '&machine_id=' + encodeURIComponent(query.machine) + (query.includeArchived ? '&include_archived=1' : '');
+  for (const text of prefix ? [prefix, ''] : ['']) {
+    const path = base + (text ? '&q=' + encodeURIComponent(text) : '');
+    const seen = new Set<string>();
+    let cursor = '', revision = '';
+    for (let index = 0; index < 160 && current(); index++) {
+      const page = await fetchPage(path + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''));
+      if (!current() || !Array.isArray(page['sessions'])) return undefined;
+      const nextRevision = rawString(page['revision']);
+      if (revision && nextRevision !== revision) return undefined;
+      revision = nextRevision;
+      for (const value of page['sessions'] as Object[]) {
+        const row = asRecord(value);
+        if (matches(row)) return row;
+      }
+      if (page['has_more'] !== true) break;
+      cursor = rawString(page['next_cursor']);
+      if (!cursor || seen.has(cursor)) return undefined;
+      seen.add(cursor);
+    }
+  }
+  return undefined;
+}
+
 export function runtimeAgentSearchPath(
   query: string,
   limit: number = RUNTIME_SEARCH_PAGE_SIZE,

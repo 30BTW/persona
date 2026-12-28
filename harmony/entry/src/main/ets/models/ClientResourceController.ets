@@ -6,7 +6,7 @@ import { type HubRepository, segment } from './HubRepository';
 import { PERSONAL_TODOS_MODULE_OFF, personalTodosRoute } from './TaskRouteCompat';
 import type { PersonalTodosRoute } from './TaskRouteCompat';
 import { Wire, ResourceRow } from './Wire';
-import { taskAckRow } from './TaskRouteCompat';
+import { domainDetailRow, taskAckRow } from './TaskRouteCompat';
 import type { ClientModel } from './ClientModel';
 
 export interface ClientResourceHost {
@@ -23,6 +23,11 @@ function managerHeaderFor(manager: string): Record<string, string> | undefined {
   const headers: Record<string, string> = {};
   headers['X-Persona-Manager'] = manager;
   return headers;
+}
+
+interface TodoAckRevision {
+  readonly version?: number;
+  readonly updatedAt?: string;
 }
 
 export class ClientResourceController {
@@ -132,19 +137,23 @@ export class ClientResourceController {
 
   // Apply only the completion fields from a write receipt. A narrow TaskWritten
   // must not replace a richer directory row, or move an older revision forward.
-  private commitTodoCompletion(id: string, manager: string, requested: boolean, result: Record<string, Object>): void {
+  private commitTodoCompletion(id: string, manager: string, requested: boolean, result: Record<string, Object>): TodoAckRevision {
     const ack = taskAckRow(result);
     if (ack && (Wire.text(ack, 'id') !== id || Wire.text(ack, 'manager', manager) !== manager)) {
       throw new Error('request_updated');
     }
+    const rawRev = ack ? ack['state_revision'] : undefined;
+    const ackVersion = typeof rawRev === 'number' && Number.isSafeInteger(rawRev) && rawRev >= 0 ? rawRev : undefined;
+    const ackUpdatedAt = ack ? (Wire.text(ack, 'updated_at') || undefined) : undefined;
+    const ackRevision: TodoAckRevision = { version: ackVersion, updatedAt: ackUpdatedAt };
     const rows = this.model.todos;
     const index = rows.findIndex((row: ResourceRow): boolean => row.id === id &&
       (!row.group || row.group === this.model.profile.id) && (!row.manager || row.manager === manager));
-    if (index < 0) return;
+    if (index < 0) return ackRevision;
     const row = rows[index];
     const data = row.data();
     const revision = ack ? Wire.number(ack, 'state_revision') : 0;
-    if (revision > 0 && revision < Wire.number(data, 'state_revision')) return;
+    if (revision > 0 && revision < Wire.number(data, 'state_revision')) return ackRevision;
     // TaskWritten omits a cleared clock. Older, receipt-only replies confirm
     // the submitted boolean without supplying a timestamp.
     const doneAt = ack ? Wire.text(ack, 'done_at') : '';
@@ -152,6 +161,7 @@ export class ClientResourceController {
     data['done'] = done;
     data['done_at'] = doneAt;
     if (revision > 0) data['state_revision'] = revision;
+    if (ackUpdatedAt) data['updated_at'] = ackUpdatedAt;
     if (ack) data['reopened_at'] = Wire.text(ack, 'reopened_at');
     const completed = (state: string): boolean => ['done', 'completed'].includes(state.toLowerCase());
     for (const key of ['state', 'status', 'phase']) {
@@ -162,6 +172,7 @@ export class ClientResourceController {
     const next = rows.slice();
     next[index] = updated;
     this.commitPhoneTodos(next);
+    return ackRevision;
   }
 
   async refreshPhoneList(kind: string, repo: HubRepository, generation: number, scope: string, force: boolean): Promise<void> {
@@ -267,7 +278,8 @@ export class ClientResourceController {
 
   async applyWidgetTodoToggle(todoId: string, done: boolean, manager: string = '',
     claim?: (proposed: string, replacing: string) => Promise<string>,
-    admit?: () => boolean): Promise<WidgetTodoToggleResult> {
+    admit?: () => boolean, expectedVersion: number = -1, expectedUpdatedAt?: string,
+    onApplied?: (version?: number, updatedAt?: string) => void): Promise<WidgetTodoToggleResult> {
     const cleanId = (todoId || '').trim();
     if (!cleanId) return 'drop';
     if (!this.model.connected && !this.model.demo) return 'retry';
@@ -282,6 +294,7 @@ export class ClientResourceController {
     const path = '/api/v1/tasks/' + segment(cleanId) + (cleanManager ? '?manager=' + segment(cleanManager) : '');
     if (!current() || this.model.operationBlocked(path)) return 'retry';
     let result: Record<string, Object>;
+    const body = Wire.payload(['done'], [done]);
     try {
       let operation = '';
       if (claim) {
@@ -301,9 +314,34 @@ export class ClientResourceController {
           if (operation !== proposed || !current()) return 'retry';
         }
       }
-      result = await repo.call(path, 'PATCH', Wire.payload(['done'], [done]), operation, current);
+      if (expectedVersion >= 0) {
+        body['expected_version'] = expectedVersion;
+      } else if (expectedUpdatedAt) {
+        // TaskSummary and the Core detail share updated_at but omit state_revision.
+        // Only the wide ledger can bind this rendered clock to the conditional PATCH.
+        const ledger = '/api/v1/todos/' + segment(cleanId) + (cleanManager ? '?manager=' + segment(cleanManager) : '');
+        const live = domainDetailRow(await repo.call(ledger, 'GET', {}, '', current));
+        if (!current()) return 'retry';
+        if (!live || Wire.text(live, 'id') !== cleanId || Wire.text(live, 'manager', cleanManager) !== cleanManager ||
+          Wire.text(live, 'updated_at') !== expectedUpdatedAt) return 'drop';
+        const status = Wire.text(live, 'state', Wire.text(live, 'status')).toLowerCase();
+        const completed = !!Wire.text(live, 'done_at') || Wire.bool(live, 'done') || status === 'done' || status === 'completed';
+        if (completed === done) return 'drop';
+        // The wide ledger omits zero. A malformed revision is never an unconditional write.
+        const version = Wire.has(live, 'state_revision') ? Wire.number(live, 'state_revision', -1) : 0;
+        if (!Number.isSafeInteger(version) || version < 0) return 'drop';
+        body['expected_version'] = version;
+        if (claim && (await claim(operation, '')) !== operation) return 'retry';
+        if (!current()) return 'retry';
+      }
+      result = await repo.call(path, 'PATCH', body, operation, current);
     } catch (error) {
       if (!current()) return 'retry';
+      if (Wire.has(body, 'expected_version') && error instanceof HttpFailure && error.status === 409 && error.code === 'version_conflict') {
+        // A stale card cannot authorize a write against a newer task revision.
+        this.todoRead.change++;
+        return 'drop';
+      }
       if (
         error instanceof HttpFailure &&
         (error.status === 400 || error.status === 403 || error.status === 404 || error.status === 410 || error.status === 422)
@@ -316,7 +354,8 @@ export class ClientResourceController {
     if (current()) {
       this.todoRead.change++;
       try {
-        this.commitTodoCompletion(cleanId, cleanManager, done, result);
+        const ack = this.commitTodoCompletion(cleanId, cleanManager, done, result);
+        if (onApplied) onApplied(ack.version, ack.updatedAt);
       } catch (error) {
         this.host.failure(error as Error);
       }

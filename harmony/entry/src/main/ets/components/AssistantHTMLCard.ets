@@ -76,6 +76,8 @@ export struct AssistantHTMLCard {
   private instanceNonce: string = '';
   private loadedSignature: string = '';
   private loadedHtmlSource: string = '';
+  private renderedOwner: ExtensionPresentation | undefined = undefined;
+  private renderedKey: string = '';
   private executionOwner: string = util.generateRandomUUID();
   private actionState: HTMLCardActionState = new HTMLCardActionState();
   private mcpBridge: McpAppsHostBridge | undefined = undefined;
@@ -87,6 +89,8 @@ export struct AssistantHTMLCard {
 
   aboutToAppear(): void {
     this.mounted = true;
+    this.renderedOwner = this.model;
+    this.renderedKey = this.componentKey;
     this.unsubscribeBudget = HTMLExecutionBudget.shared.subscribe(() => {
       this.syncBudget();
     });
@@ -95,6 +99,8 @@ export struct AssistantHTMLCard {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.renderedOwner = undefined;
+    this.renderedKey = '';
     this.unsubscribeBudget?.();
     this.unsubscribeBudget = undefined;
     this.teardownExecution();
@@ -336,9 +342,21 @@ export struct AssistantHTMLCard {
     }
   }
 
-  @Monitor('item', 'model.viewVersion', 'model.revision')
+  @Computed private get presentationRevision(): number { return this.model.revision; }
+  @Computed private get presentationVersion(): number { return this.model.viewVersion; }
+  @Computed private get projectedHTML(): string { return this.htmlSource(); }
+
+  @Monitor('model', 'componentKey', 'item', 'projectedHTML', 'presentationVersion', 'presentationRevision')
   sourceChanged(): void {
     this.actionState.dismiss();
+    if (this.renderedOwner !== this.model || this.renderedKey !== this.componentKey) {
+      this.renderedOwner = this.model;
+      this.renderedKey = this.componentKey;
+      this.expanded = false;
+      this.running = false;
+      this.stopped = false;
+      this.resetWebControllers();
+    }
     const nextHtml = this.htmlSource();
     if (this.isExecuting() && this.instanceNonce && this.loadedHtmlSource && nextHtml !== this.loadedHtmlSource) {
       const streaming = Wire.bool(this.item, 'streaming');

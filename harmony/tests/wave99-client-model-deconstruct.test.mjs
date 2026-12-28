@@ -425,6 +425,15 @@ test('Wave 99 R2: an older empty read cannot confirm deletion, and another manag
   assert.deepEqual(wire.failures, []);
 });
 
+// The Hub serves full detail through GET /sessions, including pre-lookup
+// machine pages. The unqualified machine/session route is DELETE only.
+function sessionDetailPage(fields) {
+  return {
+    sessions: [{ machine_id: 'first', session_id: 'chat', ...fields }],
+    revision: 'detail', remove: [], total: 1, has_more: false
+  };
+}
+
 test('Wave 99 R2: late detail merges current withdrawals and archive intent into all published rows', async () => {
   const { model, repo } = directoryFixture();
   const pending = Promise.withResolvers();
@@ -434,14 +443,14 @@ test('Wave 99 R2: late detail merges current withdrawals and archive intent into
   const detail = model.refreshSessionDetail();
   model.sessions = [session('chat', 'first', { withdrawn_queued_ids: ['new'] })];
   model.setConversationArchived('first', 'chat', true);
-  pending.resolve({ session: { title: 'Updated', archived: false } });
+  pending.resolve(sessionDetailPage({ title: 'Updated', archived: false }));
   assert.equal(await detail, true);
   for (const row of [model.sessions[0], model.selected, model.directorySessions[0]]) {
     assert.equal(row.title, 'Updated');
     assert.equal(row.data().archived, true);
     assert.deepEqual(row.data().withdrawn_queued_ids, ['new']);
   }
-  repo.call = async () => ({ session: { withdrawn_queued_ids: [] } });
+  repo.call = async () => sessionDetailPage({ withdrawn_queued_ids: [] });
   assert.equal(await model.refreshSessionDetail(), true);
   assert.deepEqual(model.selected.data().withdrawn_queued_ids, []);
   assert.equal(model.selected.data().archived, true);
@@ -450,7 +459,7 @@ test('Wave 99 R2: late detail merges current withdrawals and archive intent into
 test('Wave 99 R2: a delayed detail cannot undo an archive already confirmed by both lists', async () => {
   const { model, repo, wire } = directoryFixture();
   const pending = Promise.withResolvers(), call = repo.call;
-  repo.call = (path, ...args) => path === '/api/v1/sessions/first/chat' ? pending.promise : call(path, ...args);
+  repo.call = (path, ...args) => path.startsWith('/api/v1/sessions?') ? pending.promise : call(path, ...args);
   model.selected = session('chat');
   model.sessions = [model.selected];
   const detail = model.refreshSessionDetail();
@@ -459,10 +468,11 @@ test('Wave 99 R2: a delayed detail cannot undo an archive already confirmed by b
   wire.conversations = [{ id: 'chat', machine_id: 'first', archived: true }];
   await model.refresh();
   assert.deepEqual(wire.failures, []);
-  pending.resolve({ session: { title: 'Late detail', archived: false } });
-  assert.equal(await detail, true);
+  pending.resolve(sessionDetailPage({ title: 'Late detail', archived: false }));
+  // A detail GET started before an authoritative roster refresh is retired by rosterPublicationEpoch.
+  assert.equal(await detail, false);
   for (const row of [model.sessions[0], model.selected, model.directorySessions[0]]) {
-    assert.equal(row.title, 'Late detail');
+    assert.equal(row.title, 'chat');
     assert.equal(row.data().archived, true);
   }
 });
@@ -590,7 +600,7 @@ test('Wave 99 R3: stale detail with empty withdrawn_queued_ids cannot erase a wi
   model.sessions = [model.selected];
   const detail = model.refreshSessionDetail();
   model.sessions = [session('chat', 'first', { withdrawn_queued_ids: ['q'] })];
-  pending.resolve({ session: { title: 'Stale', withdrawn_queued_ids: [] } });
+  pending.resolve(sessionDetailPage({ title: 'Stale', withdrawn_queued_ids: [] }));
   assert.equal(await detail, true);
   for (const row of [model.sessions[0], model.selected, model.directorySessions[0]]) {
     assert.deepEqual(row.data().withdrawn_queued_ids, ['q']);

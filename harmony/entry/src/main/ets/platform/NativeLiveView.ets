@@ -62,6 +62,14 @@ export interface LiveViewPrefsStorage {
   put(key: string, value: string): Promise<void>;
 }
 
+interface FleetBackgroundWindow {
+  readonly profile: string;
+  readonly manager: string;
+  readonly expiresAt?: number;
+  timer: number;
+  retired: boolean;
+}
+
 interface MeetingSourceEvent {
   readonly scope: string;
   readonly revision: number;
@@ -276,13 +284,13 @@ export class NativeLiveView {
   private commitMeetingClear: (() => void) | undefined;
 
   private endTimer: number = -1;
-  private backgroundGraceTimer: number = -1;
+  private fleetBackground: FleetBackgroundWindow | undefined;
   private backgroundGraceMs: number = 0;
   private customCardEnabled: boolean = true;
   private epoch: number = 0;
   private meetingChain: Promise<void> = Promise.resolve();
   private swarmChain: Promise<void> = Promise.resolve();
-  private foreground: boolean = true;
+  private get foreground(): boolean { return this.fleetBackground === undefined; }
   private ownerProfile: string = '';
   private ownerManager: string = '';
   private publishedMeetingOwner: string = '';
@@ -1797,37 +1805,69 @@ export class NativeLiveView {
   }
 
   setForeground(foreground: boolean, hasPushRoute: boolean = true, isDemo: boolean = false): void {
-    this.foreground = foreground;
+    const previous = this.fleetBackground;
     if (foreground) {
       this.cancelBackgroundGraceTimer();
-      this.refreshSystemState().catch(() => {});
+      this.fleetBackground = undefined;
+      void this.refreshSystemState();
       return;
     }
-    if (shouldEndLiveViewOnBackground(hasPushRoute, isDemo, this.active || this.fleetSurface.outstanding)) {
-      if (this.backgroundGraceMs > 0) {
-        this.scheduleBackgroundGraceStop();
-      } else {
-        this.stopFleetOnly().catch(() => {});
-      }
+
+    // Repeated lifecycle callbacks cannot extend an existing deadline or revive
+    // a retired ID. A push route acquired during grace cancels that deadline.
+    if (previous?.retired) return;
+    if (previous && !this.canPublishFleet()) {
+      void this.stopFleetOnly();
+      return;
     }
+    const outstanding = this.active || this.fleetSurface.outstanding;
+    const limited = shouldEndLiveViewOnBackground(hasPushRoute, isDemo, outstanding);
+    if (previous && limited === (previous.expiresAt !== undefined)) return;
+    this.cancelBackgroundGraceTimer();
+    const session: FleetBackgroundWindow = {
+      profile: this.ownerProfile,
+      manager: this.ownerManager,
+      expiresAt: limited ? Date.now() + this.backgroundGraceMs : undefined,
+      timer: -1,
+      retired: !outstanding || this.fleetSurface.retiring
+    };
+    this.fleetBackground = session;
+    if (session.retired || !limited) return;
+    if (this.backgroundGraceMs === 0) {
+      void this.stopFleetOnly();
+      return;
+    }
+    session.timer = setTimeout((): void => {
+      if (session !== this.fleetBackground || session.retired) return;
+      session.timer = -1;
+      void this.stopFleetOnly();
+    }, this.backgroundGraceMs);
   }
 
   private cancelBackgroundGraceTimer(): void {
-    if (this.backgroundGraceTimer !== -1) {
-      clearTimeout(this.backgroundGraceTimer);
-      this.backgroundGraceTimer = -1;
+    const session = this.fleetBackground;
+    if (session && session.timer !== -1) {
+      clearTimeout(session.timer);
+      session.timer = -1;
     }
   }
 
-  private scheduleBackgroundGraceStop(): void {
-    if (this.backgroundGraceTimer !== -1) return;
-    const capturedEpoch = this.epoch;
-    this.backgroundGraceTimer = setTimeout((): void => {
-      this.backgroundGraceTimer = -1;
-      if (!this.foreground && capturedEpoch === this.epoch && (this.active || this.fleetSurface.outstanding)) {
-        this.stopFleetOnly().catch(() => {});
-      }
-    }, this.backgroundGraceMs);
+  private canPublishFleet(): boolean {
+    const session = this.fleetBackground;
+    return !session || (!session.retired && session.profile === this.ownerProfile && session.manager === this.ownerManager &&
+      (session.expiresAt === undefined || Date.now() < session.expiresAt));
+  }
+
+  private async runFleet(work: (current: () => boolean) => Promise<boolean>): Promise<boolean> {
+    // Admission precedes run(): even a deduplicated frame would otherwise
+    // cancel the pending stop retry and take the surface's revision.
+    if (this.fleetBackground && this.fleetSurface.retiring) return false;
+    if (!this.canPublishFleet()) {
+      if (!this.fleetBackground?.retired) await this.stopFleetOnly();
+      return false;
+    }
+    return this.fleetSurface.run((current: () => boolean): Promise<boolean> =>
+      work((): boolean => current() && this.canPublishFleet()));
   }
 
   /** Starts or updates the independent Recording LiveView (`id = 7002`), surviving backgrounding while recording. */
@@ -2895,7 +2935,7 @@ export class NativeLiveView {
 
   /** Matches iOS `LiveActivityController.showSample`: triggers a live preview directly on the device/emulator. */
   async publishSample(phase: string, nowMs: number = Date.now()): Promise<boolean> {
-    if (!this.enabled && phase !== 'none') return false;
+    if ((!this.enabled || !this.foreground) && phase !== 'none') return false;
     this.statusCode = '';
     const sample = sampleFleetState(phase, this.lockDetails, nowMs);
     this.currentState = sample;
@@ -2904,7 +2944,7 @@ export class NativeLiveView {
       return !this.fleetSurface.mayExist;
     }
     this.cancelEndTimer();
-    return this.fleetSurface.run((current: () => boolean): Promise<boolean> =>
+    return this.runFleet((current: () => boolean): Promise<boolean> =>
       this.pushFleet(sample, nowMs, current));
   }
 
@@ -2922,6 +2962,7 @@ export class NativeLiveView {
       this.rawHubFleet = undefined;
     }
     this.cancelEndTimer();
+    if (this.fleetBackground) this.fleetBackground.retired = true;
     this.cancelBackgroundGraceTimer();
     this.epoch++;
     await this.fleetSurface.stop(async (): Promise<boolean> => {
@@ -2949,11 +2990,11 @@ export class NativeLiveView {
 
   private async applyState(state: FleetLiveState, nowMs: number, force: boolean = false): Promise<void> {
     if (!this.enabled) {
-      if (this.active || this.fleetSurface.outstanding) await this.stopFleetOnly();
+      if (!this.fleetSurface.retiring && (this.active || this.fleetSurface.outstanding)) await this.stopFleetOnly();
       return;
     }
     if (state.phase !== 'none' || state.assistant) this.cancelEndTimer();
-    await this.fleetSurface.run(async (current: () => boolean): Promise<boolean> => {
+    await this.runFleet(async (current: () => boolean): Promise<boolean> => {
       // Decide against the last acknowledged effect, after any older non-cancellable IPC.
       const step = decideFleetStep(state, this.active || this.fleetSurface.mayExist, this.foreground);
       if (step === 'endSoon') {
@@ -2980,6 +3021,7 @@ export class NativeLiveView {
 
   private async pushFleet(state: FleetLiveState, nowMs: number, current: () => boolean): Promise<boolean> {
     const profile = this.ownerProfile, manager = this.ownerManager;
+    const ticket = this.fleetSurface.currentRevision;
     const shownDisclosed = this.shownState !== undefined && this.shownState.details && allowLiveDetails(this.shownState);
     const nextDisclosed = state.details && allowLiveDetails(state);
     const failClosed = !nextDisclosed && (this.fleetMayDisclose || (this.active && shownDisclosed) || (!this.active && this.fleetSurface.mayExist));
@@ -2991,8 +3033,7 @@ export class NativeLiveView {
     try {
       if (!await this.refreshSystemState()) {
         if (failClosed) {
-          await this.fleetSurface.removePartial((): liveViewManager.LiveView => this.stopPayload('fleet'), current);
-          if (!this.fleetSurface.mayExist) expireFleet();
+          await this.fleetSurface.removePartial((): liveViewManager.LiveView => this.stopPayload('fleet'), ticket, expireFleet);
         }
         if (current()) this.statusCode = 'live_view_system_disabled';
         return false;
@@ -3006,7 +3047,7 @@ export class NativeLiveView {
         target = undefined;
       }
       const payload = await this.buildNativePayload(spec, true, target?.profile ?? profile, target?.manager ?? manager);
-      if (nextDisclosed && current()) this.fleetMayDisclose = true;
+      if (nextDisclosed && current() && (this.active || (this.foreground && this.enabled))) this.fleetMayDisclose = true;
       if (!await this.fleetSurface.publish(payload, this.active, current, (): boolean => this.foreground && this.enabled,
         (): liveViewManager.LiveView => this.stopPayload('fleet'), expireFleet, failClosed)) {
         return false;

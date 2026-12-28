@@ -171,7 +171,7 @@ export struct ReviewCenterPage {
     }
   }
 
-  @Monitor('model', 'model.connected', 'model.profile', 'model.profile.manager', 'model.demo')
+  @Monitor('model', 'model.connected', 'model.profile', 'model.demo')
   syncReviewStore(): void {
     if (!this.sameEditorOwner()) this.selectEditor('');
     if (!this.store.ownsDetailPage(this.releaseStore)) return;

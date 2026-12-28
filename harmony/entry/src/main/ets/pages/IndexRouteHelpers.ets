@@ -808,16 +808,25 @@ export async function runIndexApplyShareHandoff(
 ): Promise<void> {
   const handoff = claim.envelope;
   let transferred = false;
+  const targetOwner = host.currentModel(), arrival = targetOwner.pendingShareHandoffRevision;
+  let placement = '', section = targetOwner.section;
+  const current = (): boolean => host.currentModel() === targetOwner && targetOwner.pendingShareHandoffRevision === arrival &&
+    (!placement || (placement === targetOwner.composerPlacementTarget() && section === targetOwner.section));
   try {
     if (handoff.autoSend !== false || handoff.mode !== 'draft' || claim.until <= Date.now()) return;
-    if (!handoff.targetProfileId) return;
-    const initialOwner = host.currentModel();
-    if (!await initialOwner.prepareShareHandoffTarget(
+    if (!handoff.token || !handoff.targetProfileId || !!handoff.targetMachineId !== !!handoff.targetSessionId) return;
+    // Preparing another profile intentionally changes the composer. Preparing
+    // the current one must not override a more recent user selection.
+    if (targetOwner.profile.id === handoff.targetProfileId && targetOwner.profile.manager === handoff.targetManagerId) {
+      placement = targetOwner.composerPlacementTarget();
+    }
+    if (!await targetOwner.prepareShareHandoffTarget(
       handoff.targetProfileId, handoff.targetManagerId).catch(() => false)) return;
-    const targetOwner = host.currentModel();
-    if (claim.until <= Date.now() || targetOwner !== initialOwner) return;
+    if (claim.until <= Date.now() || !current()) return;
     if (targetOwner.demo || targetOwner.profile.id !== handoff.targetProfileId) return;
     if (targetOwner.profile.manager !== handoff.targetManagerId) return;
+    placement = targetOwner.composerPlacementTarget();
+    section = targetOwner.section;
     const stagedText = handoff.draftText ||
       formatSharedDraftText(handoff.title, handoff.text, handoff.url) ||
       formatSharedMediaUrisSummary(handoff.mediaUris);
@@ -830,7 +839,7 @@ export async function runIndexApplyShareHandoff(
     }
     if (result !== 'staged') return;
     transferred = true;
-    if (host.currentModel() !== targetOwner || targetOwner.profile.id !== handoff.targetProfileId ||
+    if (!current() || claim.until <= Date.now() || targetOwner.profile.id !== handoff.targetProfileId ||
       targetOwner.profile.manager !== handoff.targetManagerId || targetOwner.demo) {
       targetOwner.clearPendingShareDraft();
       return;
@@ -838,7 +847,7 @@ export async function runIndexApplyShareHandoff(
     host.closeDrawerOverlays();
     await openShareDestination(host, targetOwner, handoff);
   } catch (_) {
-    host.currentModel().error = transferred ? 'request_updated' : 'cache_unavailable';
+    if (current()) targetOwner.error = transferred ? 'request_updated' : 'cache_unavailable';
   } finally {
     // Once staged, the model owns the claim until the matching chat saves the draft.
     if (!transferred) await claim.release();
@@ -846,21 +855,32 @@ export async function runIndexApplyShareHandoff(
 }
 
 async function openShareDestination(host: IndexShareHandoffHost, targetOwner: ClientModel, handoff: ShareHandoffEnvelope): Promise<void> {
-  const scope = targetOwner.scope();
-  const generation = targetOwner.connectionGeneration();
+  const selected = targetOwner.selected;
+  const belongs = (row: ResourceRow): boolean => (!row.group || row.group === handoff.targetProfileId) &&
+    (!row.manager || row.manager === handoff.targetManagerId);
+  const main = (row: ResourceRow): boolean => belongs(row) && !!targetOwner.mainId && row.kind === 'conversation' &&
+    row.id === targetOwner.mainId && (!targetOwner.mainMachineId || row.machine === targetOwner.mainMachineId);
+  const session = (row: ResourceRow): boolean => belongs(row) && row.kind === 'session' &&
+    row.machine === handoff.targetMachineId && (row.session || row.id) === handoff.targetSessionId;
+  const explicit = !!handoff.targetSessionId, section = explicit ? 1 : 0;
+  if (explicit ? session(selected) : main(selected)) {
+    // Selecting a section hides its editor even if the section did not change.
+    // Let the in-progress draft read consume the handoff if it is still loading.
+    if (targetOwner.section !== section || !targetOwner.isForegroundChat()) {
+      if (targetOwner.section !== section) host.changeSection(section);
+      if (explicit) host.openRow(selected, false);
+      else host.pushChat(selected);
+    }
+    targetOwner.consumePendingShareDraftNow();
+    return;
+  }
   if (handoff.targetMachineId && handoff.targetSessionId) {
     const targetProfile = handoff.targetProfileId || targetOwner.profile.id;
     const targetManager = handoff.targetManagerId || targetOwner.profile.manager;
-    if (targetOwner.consumePendingShareDraftNow()) {
-      host.changeSection(1);
-      return;
-    }
     if (!targetOwner.connected) {
-      const cached = targetOwner.sessions.find(
-        (s: ResourceRow) => s.machine === handoff.targetMachineId && (s.session || s.id) === handoff.targetSessionId
-      );
+      const cached = targetOwner.sessions.find(session);
       if (cached) {
-        host.changeSection(1);
+        if (targetOwner.section !== 1) host.changeSection(1);
         host.openRow(cached, false);
         return;
       }
@@ -872,28 +892,19 @@ async function openShareDestination(host: IndexShareHandoffHost, targetOwner: Cl
     }
     return;
   }
-  if (targetOwner.section !== 0) host.changeSection(0);
-  else host.clearStackAndSave();
-  if (targetOwner.consumePendingShareDraftNow()) return;
-  try {
-    if (targetOwner.connected) {
-      const mainRow = await targetOwner.openMain();
-      if (host.currentModel() === targetOwner && targetOwner.owns(generation, scope)) {
-        host.pushChat(mainRow);
-        targetOwner.consumePendingShareDraftNow();
-      }
-    } else {
-      const cachedMain = targetOwner.conversations.find(
-        (item: ResourceRow) => item.id === targetOwner.mainId && (!targetOwner.mainMachineId || item.machine === targetOwner.mainMachineId)
-      );
-      if (cachedMain) {
-        await targetOwner.select(cachedMain);
-        if (host.currentModel() === targetOwner && targetOwner.owns(generation, scope)) {
-          host.pushChat(cachedMain);
-        }
-      }
-    }
-  } catch (_) {}
+  // The shell owns async main lookup, route revisions and subsequent selection.
+  // An independent openMain() would be able to reselect over a later tap.
+  if (targetOwner.connected) {
+    host.openSpace('persona');
+    return;
+  }
+  const cachedMain = targetOwner.conversations.find(main);
+  if (cachedMain) {
+    if (targetOwner.section !== 0) host.changeSection(0);
+    await targetOwner.select(cachedMain, false);
+    if (host.currentModel() !== targetOwner) return;
+    if (targetOwner.target() === targetOwner.target(cachedMain)) host.pushChat(cachedMain);
+  }
 }
 
 

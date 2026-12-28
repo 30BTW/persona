@@ -1685,6 +1685,189 @@ test('Wave 63 R3: foreign owner drop, selective unpromote guard, >12 promote row
   assert.equal(bulkAdvAfter?.readData().updated_at, '2026-12-19T06:09:00Z');
 });
 
+const manualT1 = '2026-12-19T06:00:00.123456780Z';
+const manualT2 = '2026-12-19T06:00:00.123456781Z';
+
+function manualResult(stamp = manualT1, projected = true, id = 'manual') {
+  return agent(id, {
+    state: 'unread', status: 'done', unread: true, updated_at: stamp,
+    view: projected ? { phase: 'done', reason: { kind: 'unseen' }, rank: 23 } : undefined
+  });
+}
+
+async function manualReceiptFixture(bulk, projected = true) {
+  const row = manualResult(manualT1, projected);
+  const { workspace, client, repo } = await opened({ sessions: [row] });
+  if (bulk) workspace.setQuickFilter('unread');
+  const response = Promise.withResolvers(), writes = [];
+  const original = repo.call.bind(repo);
+  repo.call = async (path, method, body, op, admit) => {
+    if (!path.endsWith('/seen')) return original(path, method, body, op, admit);
+    writes.push({ path, method, body, admit });
+    return response.promise;
+  };
+  let refreshes = 0;
+  client.refresh = async () => { refreshes++; throw new Error('refresh unavailable'); };
+  const mark = () => bulk ? workspace.markAllSeen([row]) : workspace.markSeen(row);
+  const replace = newer => { client.sessions = [newer]; workspace.update(client, false); };
+  const accepted = () => response.resolve({ ok: true, recorded: true });
+  return { row, workspace, client, writes, mark, replace, accepted, refreshes: () => refreshes };
+}
+
+for (const bulk of [false, true]) {
+  const mode = bulk ? 'batch' : 'single';
+  const missed = bulk ? 0 : false;
+  const marked = bulk ? 1 : true;
+  for (const separation of ['nanosecond', 'millisecond']) {
+    const name = (separation === 'nanosecond' ? 'B33' : 'Receipt control') + ' manual ' + mode;
+    test(name + ' ignores an ACK for a result one ' + separation + ' older', async () => {
+      const { workspace, mark, replace, writes, accepted } = await manualReceiptFixture(bulk);
+      const pending = mark();
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].path, '/api/v1/sessions/m1/manual/seen');
+      assert.equal(writes[0].method, 'POST');
+      assert.deepEqual(writes[0].body, { manual: true, observed_at: manualT1 });
+      const next = manualResult(separation === 'nanosecond' ? manualT2 : '2026-12-19T06:00:00.124456781Z');
+      replace(next);
+      accepted();
+      const result = await pending;
+      assert.equal(workspace.latestSourceRows[0].state, 'unread', 'T1 cannot clear T2');
+      assert.equal(workspace.latestSourceRows[0].raw, next.raw);
+      assert.equal(result, missed, 'do not count a superseded target as marked');
+    });
+  }
+
+  test('B33 manual ' + mode + ' rejects a stale menu target before the request', async () => {
+    const { workspace, mark, replace, writes, accepted } = await manualReceiptFixture(bulk, false);
+    const next = manualResult(manualT2, false);
+    replace(next);
+    accepted();
+    const result = await mark();
+    assert.equal(writes.length, 0, 'a row key alone cannot identify the observed result');
+    assert.equal(workspace.latestSourceRows[0], next);
+    assert.equal(result, missed);
+  });
+
+  test('B33 manual ' + mode + ' rechecks the same result at journal dispatch', async () => {
+    const { writes, mark, replace, accepted } = await manualReceiptFixture(bulk, false);
+    const pending = mark();
+    assert.equal(writes[0].admit(), true);
+    replace(manualResult(manualT2, false));
+    const admitted = writes[0].admit();
+    accepted();
+    await pending;
+    assert.equal(admitted, false, 'the delayed request belongs to T1');
+  });
+
+  test('B33 manual ' + mode + ' requires the original directory owner at settlement', async () => {
+    const { workspace, client, mark, accepted } = await manualReceiptFixture(bulk, false);
+    const pending = mark();
+    client.directoryOwnerFor = () => undefined;
+    accepted();
+    assert.equal(await pending, missed);
+    assert.equal(workspace.latestSourceRows[0].state, 'unread');
+  });
+
+  test('B33 manual ' + mode + ' consumes the ACK without manufacturing a contradictory projected row', async () => {
+    const { workspace, mark, row, accepted, refreshes } = await manualReceiptFixture(bulk);
+    const pending = mark();
+    const optimistic = workspace.latestSourceRows[0];
+    accepted();
+    assert.equal(await pending, marked);
+    assert.equal(optimistic.raw, row.raw, 'while the request is pending the Hub owns state, reason and rank');
+    assert.equal(workspace.latestSourceRows[0].raw, row.raw, 'the ACK contains no replacement view');
+    assert.equal(refreshes(), 1, 'request the authoritative projection from its owner');
+  });
+
+  test('B33 manual ' + mode + ' leaves a different revision in the history cache intact', async () => {
+    const { workspace, mark, accepted } = await manualReceiptFixture(bulk, false);
+    const next = manualResult(manualT2, false);
+    workspace.historyRows = [next];
+    accepted();
+    assert.equal(await mark(), marked);
+    assert.equal(workspace.latestSourceRows[0].state, 'idle');
+    assert.equal(workspace.historyRows[0], next, 'a matching session key need not be the observed result');
+  });
+}
+
+test('B33 manual bulk cancellation rolls back only its own pending legacy rows', async () => {
+  const { workspace, mark, accepted, row } = await manualReceiptFixture(true, false);
+  const pending = mark();
+  assert.equal(workspace.latestSourceRows[0].state, 'idle');
+  workspace.revokeRowActions();
+  accepted();
+  assert.equal(await pending, 0);
+  assert.equal(workspace.latestSourceRows[0], row);
+  assert.equal(workspace.busy, false);
+});
+
+test('B33 manual eligibility follows the Hub view when a legacy flag disagrees', async () => {
+  const seen = agent('seen', { state: 'unread', status: 'done', view: { phase: 'idle', reason: { kind: 'seen' }, rank: 41 } });
+  const unread = agent('unread', { state: 'idle', status: 'done', view: { phase: 'done', reason: { kind: 'asks', unseen: true }, rank: 24 } });
+  const { workspace } = await opened({ sessions: [seen, unread] });
+  assert.deepEqual([workspace.canMarkSeen(seen), workspace.canMarkSeen(unread)], [false, true]);
+  workspace.setQuickFilter('unread');
+  assert.deepEqual(workspace.unreadToMark().map(row => row.id), ['unread']);
+});
+
+test('B33 manual legacy success updates the unread flag together with its row state', async () => {
+  const { workspace, mark, accepted } = await manualReceiptFixture(false, false);
+  accepted();
+  assert.equal(await mark(), true);
+  const current = workspace.latestSourceRows[0];
+  assert.deepEqual([current.state, current.readData().state, current.readData().unread], ['idle', 'idle', false]);
+});
+
+test('B33 manual projected bulk refreshes each affected owner once', async () => {
+  const rows = ['first', 'second', 'foreign'].map(id => manualResult(manualT1, true, id));
+  rows[2].group = 'peer';
+  const { workspace, client } = await opened({ sessions: rows });
+  const peer = clientFixture({ sessions: [rows[2]] });
+  peer.client.profile.id = 'peer';
+  peer.state.scope = 'peer:work';
+  client.directoryOwners = () => [client, peer.client];
+  client.directoryOwnerFor = row => row.group === 'peer' ? peer.client : client;
+  const refreshed = [];
+  client.refresh = async () => { refreshed.push('local'); };
+  peer.client.refresh = async () => { refreshed.push('peer'); };
+  workspace.update(client);
+  workspace.setQuickFilter('unread');
+  assert.equal(await workspace.markAllSeen(rows), 3);
+  assert.deepEqual(refreshed.sort(), ['local', 'peer']);
+});
+
+test('B33 manual settlement rechecks a replaced slot even when the roster array survives', async () => {
+  const { workspace, mark, accepted } = await manualReceiptFixture(false);
+  const pending = mark();
+  const next = manualResult(manualT2);
+  workspace.latestSourceRows[0] = next;
+  accepted();
+  assert.equal(await pending, false);
+  assert.equal(workspace.latestSourceRows[0], next);
+});
+
+test('B33 manual cancellation restores a legacy projection before the request returns', async () => {
+  const { workspace, mark, accepted, row } = await manualReceiptFixture(true, false);
+  const pending = mark();
+  workspace.revokeRowActions();
+  const afterRevoke = workspace.latestSourceRows[0];
+  accepted();
+  await pending;
+  assert.equal(afterRevoke, row);
+});
+
+test('Receipt control manual late batch completion cannot rebuild a retired workspace', async () => {
+  const { workspace, mark, accepted } = await manualReceiptFixture(true, false);
+  const pending = mark();
+  workspace.hide();
+  let rebuilds = 0;
+  const original = workspace.rebuild.bind(workspace);
+  workspace.rebuild = () => { rebuilds++; original(); };
+  accepted();
+  assert.equal(await pending, 0);
+  assert.equal(rebuilds, 0);
+});
+
 test('Wave 63 R5 (Astra R4-P2-02): mixed-owner quiet projection matches per-row promotion eligibility', async () => {
   function makeForeignOwner(id, manager, flags) {
     const mac = machine('mf-' + id, 'personal', manager);
@@ -3148,4 +3331,48 @@ test('R02/B35/B48 seeded concurrency model: interleaved archive, undo, close/cle
   assert.ok(totals.unarchive >= 3, `expected >= 3 dispatched unarchives, got ${totals.unarchive}`);
   assert.ok(totals.close >= 5, `expected >= 5 dispatched closes, got ${totals.close}`);
   assert.ok(totals.remove >= 3, `expected >= 3 dispatched removes, got ${totals.remove}`);
+});
+
+test('AgentWorkspace captureSeen accepts locally folded unread parents for both single markSeen and markAllSeen', async () => {
+  const parentRow = agent('parent-unread', {
+    state: 'unread',
+    status: 'done',
+    unread: true,
+    updated_at: '2026-12-28T06:00:00.123456789Z',
+    view: { phase: 'done', reason: { kind: 'unseen' }, rank: 23 }
+  });
+  const foldedChild = agent('side-child', {
+    state: 'unread',
+    status: 'done',
+    unread: true,
+    origin: 'side',
+    origin_ref: 'parent-unread',
+    folded_under: 'parent-unread',
+    folded_under_machine_id: 'm1',
+    folded_as: 'side',
+    updated_at: '2026-12-28T06:00:00.123456780Z',
+    view: { phase: 'done', reason: { kind: 'unseen' }, rank: 24 }
+  });
+  const { workspace, client, state } = await opened({ sessions: [parentRow, foldedChild] });
+  client.profile.id = 'hub-1';
+  parentRow.group = 'hub-1';
+  foldedChild.group = 'hub-1';
+  client.features = ['sessions_side_fold'];
+  workspace.update(client, false);
+  workspace.setQuickFilter('unread');
+  const displayedParent = workspace.visibleRows().find(r => r.id === 'parent-unread');
+  assert.ok(displayedParent, 'unread parent must appear in visible rows');
+  assert.notEqual(displayedParent.raw, parentRow.raw, 'applyFoldedMetadata must have augmented parent raw with folded child counts');
+
+  // Single markSeen on the displayed folded parent must succeed.
+  state.calls.length = 0;
+  const singleOk = await workspace.markSeen(displayedParent);
+  assert.equal(singleOk, true, 'single markSeen must accept a locally folded unread parent');
+  assert.equal(state.calls.some(c => c.path.endsWith('/parent-unread/seen') && c.method === 'POST'), true);
+
+  // Bulk markAllSeen must also accept the locally folded unread parent.
+  state.calls.length = 0;
+  const bulkCount = await workspace.markAllSeen();
+  assert.ok(bulkCount >= 1, 'markAllSeen must accept locally folded unread parent rows');
+  assert.equal(state.calls.some(c => c.path.endsWith('/parent-unread/seen') && c.method === 'POST'), true);
 });

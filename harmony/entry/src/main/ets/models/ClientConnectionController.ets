@@ -18,7 +18,8 @@ import { ChatSendFeedback } from '../core/ChatSendFeedback';
 import { dictationPreference } from '../platform/DictationPreference';
 import { i18n } from '@kit.LocalizationKit';
 import { DemoRepository } from './DemoRepository';
-import { purgeFeedMemoryCacheForHub } from '../core/FeedCacheSync';
+import { feedMemoryCacheFor, purgeFeedMemoryCacheForHub } from '../core/FeedCacheSync';
+import type { OutboxTargetIdPair } from './ChatDraftStore';
 import { clearImagePreviews } from '../platform/NativePreview';
 import { chatTrace } from '../core/ChatDiagnostics';
 import { evaluateHubCompat, hubCompatFromErrorCode, hubCompatFromWsClose } from '../core/HubCompat';
@@ -93,6 +94,7 @@ class LocalLiveViewPrefsStorage implements LiveViewPrefsStorage {
 /** Live access to model-owned state; detached views can replace their repository and storage. */
 export interface ClientConnectionHost {
   advanceConnection: () => number;
+  advanceSelection: () => void;
   pruneShareTargets: (keep: boolean, profile: HubProfile) => void;
   forgetShareTargets: (id: string) => void;
   clearLocalMessages: () => void;
@@ -100,7 +102,7 @@ export interface ClientConnectionHost {
   invalidateInteractionReads: () => void;
   forgettingProfiles: () => Set<string>;
   workspaceNames: () => Map<string, string>;
-  saveProfiles: () => Promise<void>;
+  saveProfiles: (addressEdit?: HubProfile) => Promise<void>;
   changePreferences: (action: () => Promise<void>) => Promise<void>;
   local: () => LocalStore;
   cleanupProfiles: () => Map<string, string>;
@@ -193,10 +195,20 @@ export interface ClientConnectionHost {
   setRawPendingInteractions: (value: Record<string, Object>[]) => void;
 }
 
+interface ConversationDeletion {
+  readonly scope: string;
+  readonly id: string;
+  readonly session: string;
+  readonly machine: string;
+  observed: boolean;
+}
+
 export class ClientConnectionController {
   // A reconnect replaces the transport, not the logical event subscription.
   // Never use a profile ID, credential or endpoint as the telemetry key.
   private static nextConnectionKey: number = 0;
+  private readonly pendingDeletions: Set<ConversationDeletion> = new Set();
+  private readonly chatPurges: Map<string, Promise<void>> = new Map();
   private connectionKey: number = ++ClientConnectionController.nextConnectionKey;
   private readonly fence = new ReconnectEpochFence();
   private lifecycleEpoch: number = 0;
@@ -213,6 +225,7 @@ export class ClientConnectionController {
   private helloFeatures: string[] = [];
   private cachedDeviceId: string = '';
   private pairingProfiles: Set<string> = new Set();
+  private readonly editingAddresses = new Map<string, HubProfile>();
   private forgetEpochs: Map<string, number> = new Map();
   private credentialWrites: Map<string, Promise<void>> = new Map();
   private pendingNotification: Record<string, Object> | undefined;
@@ -865,13 +878,31 @@ export class ClientConnectionController {
       this.model.error = localErr ? localErr : ['offline', 'pending_action', 'personal_todos_module_off'].includes(error.message) ? error.message : 'failed';
     }
   }
-  async saveProfiles(): Promise<void> {
+  async saveProfiles(addressEdit?: HubProfile): Promise<void> {
     if (this.model.isDetached()) return;
-    const emptyPins: Record<string, string> = {};
-    const profiles = this.model.profiles.map((p: HubProfile): Record<string, Object> => Wire.payload(
-      ['id', 'name', 'baseUrl', 'addresses', 'viaAddresses', 'viaPins', 'hubId', 'pin', 'tlsPort', 'pinNext', 'viaPinNexts', 'manager', 'label', 'manualAddressOrder'],
-      [p.id, p.name, p.baseUrl, p.addresses, p.viaAddresses || [], p.viaPins || emptyPins, p.hubId, p.pin, p.tlsPort || 0, p.pinNext || '', p.viaPinNexts || emptyPins, p.manager, this.host.workspaceNames().get(p.id) || '', p.manualAddressOrder]));
-    await this.host.local().put('profiles', JSON.stringify({ profiles: profiles, active: this.model.profile.id }));
+    const owner = addressEdit ? this.editingAddresses.get(addressEdit.id) : undefined;
+    const pairing = owner ? this.model.pairingRevision(owner.id) : -1;
+    const canPublish = (): boolean => !!owner && !this.host.retired() && !this.model.demo &&
+      this.model.pairingRevision(owner.id) === pairing && this.model.profiles.includes(owner) &&
+      !this.host.cleanupProfiles().has(owner.id);
+    // Serialize the snapshot as well as its write. A rename queued behind an
+    // address edit must see the committed routes, even when that edit failed.
+    await this.host.changePreferences(async (): Promise<void> => {
+      if (addressEdit && !canPublish()) throw new Error('request_updated');
+      const emptyPins: Record<string, string> = {};
+      const profiles = this.model.profiles.map((p: HubProfile): Record<string, Object> => {
+        const routes = p === owner && addressEdit ? addressEdit : p;
+        return Wire.payload(
+          ['id', 'name', 'baseUrl', 'addresses', 'viaAddresses', 'viaPins', 'hubId', 'pin', 'tlsPort', 'pinNext', 'viaPinNexts', 'manager', 'label', 'manualAddressOrder'],
+          [p.id, p.name, p.baseUrl, routes.addresses, p.viaAddresses || [], p.viaPins || emptyPins, p.hubId, p.pin,
+            p.tlsPort || 0, p.pinNext || '', p.viaPinNexts || emptyPins, p.manager, this.host.workspaceNames().get(p.id) || '', routes.manualAddressOrder]);
+      });
+      await this.host.local().put('profiles', JSON.stringify({ profiles: profiles, active: this.model.profile.id }));
+      if (addressEdit && owner && canPublish()) {
+        owner.addresses = addressEdit.addresses.slice();
+        owner.manualAddressOrder = addressEdit.manualAddressOrder;
+      }
+    });
   }
   async useEndpoint(config: EndpointConfig, name: string, admit?: () => boolean, route?: PairingSshRoute): Promise<void> {
     if (this.host.forgettingProfiles().has(config.hubId) || this.host.cleanupProfiles().has(config.hubId)) throw new Error('pending_action');
@@ -1454,6 +1485,7 @@ export class ClientConnectionController {
     this.publishConnectionState();
   }
   resumeSocketChat(replacedRoute: boolean): void {
+    if (!this.model.isAppInForeground()) return;
     const ticket = this.fence.capture(), generation = this.model.connectionGeneration(), scope = this.model.scope();
     const current = (): boolean => this.model.owns(generation, scope) && this.fence.current(ticket);
     if (this.model.isChat() && (this.host.chatVisible() || this.host.decisionsVisible())) {
@@ -1855,9 +1887,223 @@ export class ClientConnectionController {
     }
   }
 
+  /** The Go push names a machine/session. Older relays name the public conversation instead. */
+  private deletionTarget(data: Record<string, Object>): ConversationDeletion | undefined {
+    const manager = Wire.text(data, 'manager') || Wire.text(data, 'manager_id');
+    if (manager && manager !== this.model.profile.manager) return undefined;
+    const machine = Wire.text(data, 'machine_id');
+    const session = Wire.text(data, 'session_id');
+    const id = Wire.text(data, 'conversation_id') || Wire.text(data, 'conversation') || Wire.text(data, 'id');
+    if (!id && (!machine || !session)) return undefined;
+    let row = this.sessions.conversationBySession(session || id, machine) || this.sessions.conversationById(id || session, machine);
+    const selected = this.model.selected;
+    if (!row && selected.kind === 'conversation' &&
+      (selected.id === (id || session) || (selected.session || selected.id) === (session || id))) row = selected;
+    if (row && ((machine && row.machine && row.machine !== machine) ||
+      (session && row.session && session !== row.session) || (id && row.id !== id && row.session !== id) ||
+      (row.manager && row.manager !== this.model.profile.manager))) return undefined;
+    return {
+      scope: this.model.scope(), id: row?.id || id || session, session: row?.session || session || id,
+      machine: machine || row?.machine || '', observed: false
+    };
+  }
+
+  private ownsDeletedChat(target: ConversationDeletion): boolean {
+    const row = this.model.selected;
+    if (row.kind !== 'conversation' && !(row.kind === 'session' && Wire.bool(row.readData(), 'assistant'))) return false;
+    return this.model.scope() === target.scope && (!row.manager || row.manager === this.model.profile.manager) &&
+      (!target.machine || row.machine === target.machine) &&
+      (row.id === target.id || (row.session || row.id) === target.session);
+  }
+
+  async deleteAssistantConversation(row: ResourceRow): Promise<Record<string, Object> | undefined> {
+    const generation = this.model.connectionGeneration(), scope = this.model.scope(), repository = this.repository;
+    const machine = row.machine, session = row.session || row.id, manager = row.manager || this.model.profile.manager;
+    if (!repository || !this.model.connected || !machine || !session || this.model.demo ||
+      (row.group && row.group !== this.model.profile.id) || manager !== this.model.profile.manager) throw new Error('request_updated');
+    const target: ConversationDeletion = { scope, id: row.id || session, machine, session, observed: false };
+    const selection = this.model.composerPlacementTarget();
+    for (const request of this.pendingDeletions) {
+      if (!request.observed && request.scope === scope && request.machine === machine && request.session === session) return undefined;
+    }
+    this.pendingDeletions.add(target);
+    let result: Record<string, Object>;
+    try {
+      result = await repository.deleteAssistantConversation(session, machine, manager);
+    } catch (error) {
+      if (target.observed || !this.model.owns(generation, scope) || this.repository !== repository ||
+        selection !== this.model.composerPlacementTarget()) return undefined;
+      throw error as Error;
+    } finally {
+      this.pendingDeletions.delete(target);
+    }
+    if (!this.model.owns(generation, scope) || this.repository !== repository || target.observed) return undefined;
+    if (!Wire.bool(result, 'deleted') && !Wire.bool(result, 'already_deleted') && Wire.text(result, 'code') !== 'conversation_deleted') {
+      throw new Error('unconfirmed');
+    }
+    const unchanged = selection === this.model.composerPlacementTarget();
+    if (!unchanged && this.ownsDeletedChat(target)) return undefined;
+    // The route callback accepts just a session id. Do not forward one
+    // that could match the wrong machine's selected conversation.
+    const collision = (this.model.selected.session || this.model.selected.id) === session && !this.ownsDeletedChat(target);
+    const applied = this.commitConversationDeletion(target, false);
+    if (!applied) return undefined;
+    const landing = this.model.composerPlacementTarget();
+    await applied;
+    return unchanged && !collision && this.model.owns(generation, scope) && this.repository === repository &&
+      this.model.composerPlacementTarget() === landing ? result : undefined;
+  }
+
+  /** Fan out a confirmed deletion only among overlays sharing this exact paired account. */
+  private commitConversationDeletion(target: ConversationDeletion, fromSocket: boolean): Promise<void> | undefined {
+    const parent = this.host.directoryParent();
+    const main = parent && parent.scope() === target.scope && !this.host.retired(parent) ? this.host.peerConnection(parent) : this;
+    const views = new Set<ClientConnectionController>([main, this]);
+    for (const side of main.host.sideViews()) {
+      if (!main.host.retired(side) && side.scope() === target.scope) views.add(main.host.peerConnection(side));
+    }
+    const work: Promise<void>[] = [];
+    for (const view of views) {
+      const operation = view.retireDeletedChat(target, fromSocket || view !== this);
+      if (operation) work.push(operation);
+    }
+    return work.length ? Promise.all(work).then((): void => {}) : undefined;
+  }
+
+  private notifyDeletedRoute(frame: Record<string, Object>): void {
+    const parent = this.host.directoryParent();
+    if (!this.model.isDetached()) {
+      this.host.dispatchCallEvent('conversation_deleted', frame);
+    } else if (parent && !this.host.retired(parent)) {
+      const root = this.host.peerConnection(parent);
+      if (!root.host.sideViews().has(this.model)) root.host.dispatchCallEvent('conversation_deleted', frame);
+    }
+  }
+
+  private retireDeletedChat(target: ConversationDeletion, notify: boolean): Promise<void> | undefined {
+    for (const request of this.pendingDeletions) {
+      if (request.scope === target.scope && (!target.machine || request.machine === target.machine) &&
+        (request.session === target.session || request.id === target.id)) request.observed = true;
+    }
+    const aliases = this.sessions.deletionAliases(target.machine, target.id, target.session);
+    if (!this.sessions.removeConversation(target.id, target.machine, target.session)) return undefined;
+    const active = this.ownsDeletedChat(target);
+    const closing: Promise<void>[] = [];
+    const stored = new ResourceRow(target.id, '', 'conversation');
+    stored.machine = target.machine;
+    const keys = new Set<string>(aliases);
+    keys.add(this.model.target(stored));
+    let notice: Record<string, Object> | undefined;
+    if (active) {
+      const selected = this.model.selected;
+      keys.add(this.model.target(selected));
+      // Feed listeners check their original target. Retire them before replacing the selection.
+      const frame = Wire.payload(['type', 'machine_id', 'session_id', 'conversation_id', 'conversation', 'manager'],
+        ['conversation_deleted', target.machine, target.session, target.session, selected.id, this.model.profile.manager]);
+      const payload = JSON.stringify(frame);
+      for (const listener of this.host.eventListeners()) {
+        try { listener(payload, 'conversation_deleted'); }
+        catch (error) { this.model.reportError(error as Error); }
+      }
+      this.host.cancelDraftTimer();
+      this.host.invalidateInteractionReads();
+      this.host.clearLocalMessages();
+      const removed = new ResourceRow();
+      removed.machine = target.machine;
+      removed.session = target.session;
+      removed.title = tr('conversation_deleted_notice');
+      removed.raw = JSON.stringify(Wire.payload(['deleted', 'previousKey'], [true, selected.key()]));
+      if (this.host.chatVisible()) notice = frame;
+      this.host.advanceSelection();
+      this.model.selected = removed;
+      this.model.messages = [];
+      this.model.draft = '';
+      this.model.sourceContext = '';
+      this.model.draftRevision = '';
+      this.model.draftLoading = false;
+      this.model.offlineQueueItems = [];
+      this.model.offlineQueueOptIn = false;
+      this.model.offlineQueueBusy = false;
+      this.model.hideConversation(true, closing);
+      this.model.error = 'conversation_deleted';
+    }
+    const snapshot = this.sessions.persistDeletion(target.scope, target.id, target.session, target.machine, keys);
+    const attachments = this.context && target.machine
+      ? ChatAttachments.forgetChat(this.context, this.model.profile.hubId || this.model.profile.id,
+        this.model.profile.manager, target.machine, target.session) : Promise.resolve();
+    const work: Promise<void>[] = [];
+    for (const key of keys) work.push(this.purgeDeletedChat(target.scope, key, snapshot, attachments));
+    if (notice && notify) this.notifyDeletedRoute(notice);
+    this.host.queueRefresh(true);
+    return Promise.all(work).then((): void => {}, (error: Error): void => {
+      if (notice && !notify) this.notifyDeletedRoute(notice);
+      throw error;
+    });
+  }
+
+  /** Keep the outgoing draft barrier, also waiting for any deletion of the destination. */
+  beforeOpeningChat(target: string, writing: Promise<void>): Promise<void> {
+    const cleanup = this.chatPurges.get(target);
+    if (!cleanup) return writing;
+    return Promise.all([writing, cleanup]).then((): void => {});
+  }
+
+  // Clear only this target. A completed old reader can still have a serialized
+  // snapshot awaiting its final write, so remove the disk copy after close.
+  private purgeDeletedChat(scope: string, target: string, snapshot: Promise<void>, attachments: Promise<void>): Promise<void> {
+    const local = this.host.local(), store = this.model.queueDraftStore(), queue = this.host.offlineOutbox();
+    const key = 'transcript:' + target, epoch = local.revision(key);
+    const valid = (): boolean => local.accepts(key, epoch) && this.model.target() !== target;
+    const media = store.retireDraftMedia(scope, target);
+    const history = feedMemoryCacheFor(local).retireWrites(target).then(async (): Promise<void> => {
+      if (!valid()) return;
+      feedMemoryCacheFor(local).delete(target);
+      await local.remove(key, epoch);
+    });
+    const editor = store.read(target).then(async (draft): Promise<void> => {
+      if (valid() && (draft.text || draft.context)) await store.acknowledge(target, draft.revision);
+    });
+    const outbox = store.list(scope).then(async (entries): Promise<void> => {
+      if (!valid()) return;
+      const pairs: OutboxTargetIdPair[] = [];
+      for (const entry of entries) if (entry.target === target) pairs.push({ target, id: entry.id });
+      if (pairs.length) await store.discardEchoedForTargets(scope, pairs);
+    });
+    const offline = queue.loadChat(scope, target).then(async (state): Promise<void> => {
+      for (const item of state.items) {
+        if (!valid()) return;
+        await queue.remove(scope, target, item.id);
+      }
+      if (state.optIn && valid()) await queue.setOptIn(scope, target, false);
+    });
+    const cleanup = Promise.allSettled([history, editor, outbox, offline, snapshot, media, attachments]).then((results): void => {
+      if (results.some((result: PromiseSettledResult<void>): boolean => result.status === 'rejected')) {
+        throw new Error('cache_unavailable');
+      }
+    });
+    this.chatPurges.set(target, cleanup);
+    const release = (): void => {
+      if (this.chatPurges.get(target) === cleanup) this.chatPurges.delete(target);
+    };
+    cleanup.then(release, release);
+    return cleanup;
+  }
+
+  private receiveConversationDeletion(data: Record<string, Object>): void {
+    const target = this.deletionTarget(data);
+    if (!target) return;
+    this.commitConversationDeletion(target, true)?.catch((error: Error): void => {
+      if (this.model.scope() === target.scope) this.model.reportError(error);
+    });
+  }
+
   event(payload: string): void {
     try {
       const data = Wire.parse(payload), type = Wire.text(data, 'type');
+      if (type === 'conversation_deleted') {
+        this.receiveConversationDeletion(data);
+        return;
+      }
       if (type === 'hello') {
         this.helloGeneration = -1;
         const hubId = Wire.text(data, 'hub_id');
@@ -1906,9 +2152,7 @@ export class ClientConnectionController {
       if ((type === 'tool_call' || deviceRelayFrame) && !this.model.profile.debugMock) {
         this.host.dispatchDeviceEvent(payload);
       }
-      if ((type === 'urgent_call' || type === 'live_calls' ||
-        (type === 'conversation_deleted' && (!Wire.text(data, 'manager') || Wire.text(data, 'manager') === this.model.profile.manager))) &&
-        !this.model.isDetached()) this.host.dispatchCallEvent(type, data);
+      if ((type === 'urgent_call' || type === 'live_calls') && !this.model.isDetached()) this.host.dispatchCallEvent(type, data);
       for (const listener of this.host.eventListeners()) { try { listener(payload, type); } catch (_) {} }
       const historyError = type === 'error' && !!Wire.text(data, 'machine_id') && !!Wire.text(data, 'session_id');
       const transcriptFrame = type === 'items' || type === 'items_replace' || type === 'delta' ||
@@ -1945,6 +2189,7 @@ export class ClientConnectionController {
         this.applyMeshRelayPinRotation(data);
         conversationTopicsStore.reconnect(this.model);
         this.repository?.transport.hello(this.model.helloFeaturesList());
+        void this.sessions.refreshReadSettings();
         const generation = this.model.connectionGeneration(), scope = this.model.scope();
         // Path changes cancel reads, but do not abandon the surviving socket's
         // notification and outbox work. A handoff changes the transport itself.
@@ -2036,6 +2281,7 @@ export class ClientConnectionController {
           }
         }
       } else if (type === 'read_settings') {
+        this.sessions.acceptReadSettings(data);
         this.model.assistantSettingsRevision++;
       } else if (type === 'assistant_labs_seen') {
         const eventManager = Wire.text(data, 'manager');
@@ -2061,15 +2307,6 @@ export class ClientConnectionController {
           const convId = Wire.text(data, 'conversation') || Wire.text(data, 'conversation_id');
           const trayPayload = Wire.has(data, 'tray') ? (data['tray'] as Object | undefined) : (Wire.has(data, 'entries') ? data : undefined);
           if (convId) this.model.acceptConversationTrayPayload(convId, trayPayload);
-        }
-      } else if (type === 'conversation_deleted') {
-        const eventManager = Wire.text(data, 'manager');
-        if (!eventManager || eventManager === this.model.profile.manager) {
-          const convId = Wire.text(data, 'conversation_id', Wire.text(data, 'id'));
-          if (convId) {
-            this.sessions.removeConversation(convId);
-          }
-          this.host.queueRefresh(true);
         }
       } else if (type === 'todo' || type === 'todos' || type === 'task' || type === 'tasks') {
         this.invalidateTaskReads();
@@ -2153,6 +2390,18 @@ export class ClientConnectionController {
       await this.model.useEndpoint(config, resolvedName, current, route);
     } finally { route?.close(); }
   }
+  private activeSideConnections(): ClientConnectionController[] {
+    const sides: ClientConnectionController[] = [];
+    for (const view of this.host.sideViews()) {
+      if (!this.host.retired(view)) sides.push(this.host.peerConnection(view));
+    }
+    return sides;
+  }
+  private borrowsTransport(): boolean {
+    const parent = this.host.directoryParent();
+    return !!parent && (this.host.peerConnection(parent).host.sideViews().has(this.model) ||
+      !!this.repository && this.repository === this.host.repository(parent));
+  }
   async background(keepTransportAlive: boolean = false): Promise<void> {
     this.foreground = false;
     if (!keepTransportAlive && !this.model.demo) this.disconnect();
@@ -2165,8 +2414,11 @@ export class ClientConnectionController {
     const transcriptFlush = this.host.closeTranscript();
     this.host.clearPendingDecisions(); this.model.releaseTerminal();
     this.host.feedbackChanged();
-    if (!keepTransportAlive) { const repository = this.repository; repository?.close(); }
+    // Each overlay owns its draft and reader. Release its subscription before
+    // closing the parent's socket. Directory views own separate transports.
     const children = Array.from(this.host.views().values()).map((view: ClientModel): Promise<void> => view.background(keepTransportAlive));
+    for (const side of this.activeSideConnections()) children.push(side.background(keepTransportAlive));
+    if (!keepTransportAlive && !this.borrowsTransport()) this.repository?.close();
     await Promise.all([transcriptFlush, this.model.persistDraft(), flushes, ...children]);
   }
   /** Tears down background SSH/WS transport once a background VOIP continuous task ends or is cancelled. */
@@ -2175,9 +2427,14 @@ export class ClientConnectionController {
     if (!this.model.demo) this.disconnect();
     this.model.ssh.stop();
     this.host.stopReconnect();
-    const repository = this.repository;
-    repository?.close();
+    for (const side of this.activeSideConnections()) side.suspendBackgroundTransport();
+    if (!this.borrowsTransport()) this.repository?.close();
     for (const view of this.host.views().values()) view.suspendBackgroundTransport();
+  }
+  private resumeForegroundReaders(socket: HubTransport): void {
+    if (!this.model.isAppInForeground() || !this.model.connected || this.repository?.transport !== socket) return;
+    if (!this.transcript && (this.model.isForegroundChat() || this.host.decisionsVisible())) this.resumeSocketChat(true);
+    for (const side of this.activeSideConnections()) side.resumeForegroundReaders(socket);
   }
   activateForeground(): void {
     const wasBackground = !this.foreground;
@@ -2191,11 +2448,12 @@ export class ClientConnectionController {
     }
     this.host.feedbackChanged();
     for (const view of this.host.views().values()) view.activateForeground();
-    for (const view of this.host.sideViews()) {
-      if (!this.host.retired(view) && this.host.repository(view) === this.repository) view.activateForeground();
-    }
-    // Invalidation synchronously resumes visible readers on a retained socket.
-    if (wasBackground) this.fence.advance();
+    for (const side of this.activeSideConnections()) side.activateForeground();
+    if (!wasBackground) return;
+    // A retained voice connection receives no new hello. The buffer callback can
+    // replace an existing reader, but background() usually detached it already.
+    this.fence.advance();
+    if (this.liveSocket && !this.model.demo) this.resumeForegroundReaders(this.liveSocket);
   }
 
   async foregrounded(): Promise<void> {
@@ -2257,18 +2515,43 @@ export class ClientConnectionController {
       seen.add(key);
       deduped.push(normalized);
     }
-    targetProfile.addresses = deduped;
-    targetProfile.manualAddressOrder = deduped.length > 0;
+    if (this.editingAddresses.has(cleanId) || this.host.retired() || this.host.cleanupProfiles().has(cleanId)) return false;
+    const generation = this.model.connectionGeneration(), scope = this.model.scope();
+    const candidate = targetProfile.clone();
+    candidate.addresses = deduped;
+    candidate.manualAddressOrder = deduped.length > 0;
+    const parent = this.host.directoryParent();
+    const sharedSocket = this.borrowsTransport();
+    if (!this.model.demo) {
+      const pairing = this.model.pairingRevision(cleanId);
+      if (parent) {
+        // Detached manager views share the root's registry. Their own saveProfiles
+        // deliberately does nothing and must never count as a successful write.
+        if (parent.demo || this.model.profile.id !== cleanId || !parent.profiles.includes(targetProfile) ||
+          !await parent.updateHubAddresses(cleanId, deduped)) return false;
+      } else {
+        if (this.model.isDetached()) return false;
+        this.editingAddresses.set(cleanId, targetProfile);
+        try {
+          await this.host.saveProfiles(candidate);
+        } catch (_) {
+          return false;
+        } finally {
+          this.editingAddresses.delete(cleanId);
+        }
+      }
+      if (this.host.retired() || this.model.demo || this.model.pairingRevision(cleanId) !== pairing ||
+        !this.model.profiles.includes(targetProfile)) return false;
+    }
     if (this.model.profile.id === cleanId) {
       const next = this.model.profile.clone();
       next.addresses = deduped.slice();
-      next.manualAddressOrder = targetProfile.manualAddressOrder;
+      next.manualAddressOrder = candidate.manualAddressOrder;
       this.model.profile = next;
-    }
-    if (!this.model.demo) {
-      try { await this.host.saveProfiles(); } catch (_) { return false; }
-      if (this.model.profile.id === cleanId) {
-        this.model.selectProfile(this.model.profile, true).catch((): void => {});
+      if (!sharedSocket && !this.model.demo && this.model.owns(generation, scope)) {
+        this.model.selectProfile(this.model.profile, true).catch((error: Error): void => {
+          if (this.model.profile === next && !this.host.retired()) this.failure(error);
+        });
       }
     }
     return true;

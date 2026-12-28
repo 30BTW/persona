@@ -2,6 +2,7 @@ import { widgetRouteParams } from '../../core/CardRoutes';
 import { Tokens } from '../../design/Tokens';
 
 interface CardTodoRow {
+  renderId: string;
   id: string;
   title: string;
   done: boolean;
@@ -26,6 +27,7 @@ function parseCardTodos(raw: string, limit: number): CardTodoRow[] {
       const title = typeof rec['title'] === 'string' ? rec['title'].trim() : '';
       if (!id || !title) continue;
       out.push({
+        renderId: typeof rec['renderId'] === 'string' ? rec['renderId'] : '',
         id: id,
         title: title,
         done: rec['done'] === true,
@@ -92,13 +94,15 @@ struct TodosInteractiveWidget {
     });
   }
 
-  private toggleTodo(todoId: string): void {
-    if (!todoId) return;
+  private toggleTodo(item: CardTodoRow): void {
+    if (!item.id) return;
     postCardAction(this, {
       action: 'message',
       params: {
         op: 'toggle_todo',
-        todoId: todoId
+        todoId: item.id,
+        done: !item.done,
+        renderId: item.renderId
       }
     });
   }
@@ -207,7 +211,7 @@ struct TodosInteractiveWidget {
       .height(44)
       .backgroundColor(Color.Transparent)
       .accessibilityText($r('app.string.widget_todos_toggle_a11y'))
-      .onClick(() => this.toggleTodo(item.id))
+      .onClick(() => this.toggleTodo(item))
 
       Column({ space: 2 }) {
         Text(item.title)
@@ -293,7 +297,7 @@ struct TodosInteractiveWidget {
         Column({ space: 6 }) {
           ForEach(this.visibleRows(), (item: CardTodoRow) => {
             this.todoItemRow(item)
-          }, (item: CardTodoRow) => item.id + ':' + (item.done ? '1' : '0') + ':' + (item.urgent ? '1' : '0') + ':' + item.dueLabel + ':' + item.title)
+          }, (item: CardTodoRow) => (item.renderId || item.id) + ':' + (item.done ? '1' : '0') + ':' + (item.urgent ? '1' : '0') + ':' + item.dueLabel + ':' + item.title)
         }
         .width('100%')
         .layoutWeight(1)

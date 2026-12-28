@@ -35,6 +35,8 @@ export type WidgetFormName =
   | 'QuickRecordWidget';
 
 export interface WidgetTodoItem {
+  stateRevision?: number;
+  serverUpdatedAt?: string;
   id: string;
   title: string;
   done: boolean;
@@ -44,6 +46,8 @@ export interface WidgetTodoItem {
 }
 
 export interface WidgetTodoSource {
+  stateRevision?: number;
+  serverUpdatedAt?: string;
   id: string;
   title: string;
   done: boolean;
@@ -117,6 +121,8 @@ export interface WidgetComputerSource {
 }
 
 export interface WidgetPendingTodoToggle {
+  expectedVersion?: number;
+  expectedUpdatedAt?: string;
   todoId: string;
   done: boolean;
   queuedAt: number;
@@ -200,7 +206,18 @@ export interface WidgetCardsBuildInput {
   nowMs?: number;
 }
 
+interface WidgetBoundTodo extends WidgetTodoItem {
+  renderId: string;
+}
+
+export interface WidgetTodoIntent {
+  todoId: string;
+  done: boolean;
+  renderId: string;
+}
+
 export interface ParsedWidgetFormEvent {
+  intent?: WidgetTodoIntent;
   op: 'toggle_todo' | 'refresh' | 'unknown';
   todoId: string;
 }
@@ -728,6 +745,8 @@ export function buildWidgetCardsSnapshot(input: WidgetCardsBuildInput): WidgetCa
     const dueLabel = resolveDueLabel(raw.dueDate, raw.dueAt, todayKey);
     const urgent = raw.urgent || stateLower === 'needs_you' || dueLabel === 'overdue';
     projectedTodos.push({
+      stateRevision: widgetRevision(raw.stateRevision),
+      serverUpdatedAt: widgetTaskClock(raw.serverUpdatedAt),
       id: id,
       title: title,
       done: done,
@@ -985,6 +1004,16 @@ export function buildWidgetCardsSnapshot(input: WidgetCardsBuildInput): WidgetCa
   };
 }
 
+// Keep RFC 3339 sub-millisecond precision for equality with the authoritative ledger row.
+function widgetTaskClock(value: Object | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? value : undefined;
+}
+
+function widgetRevision(value: Object | undefined): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
 export function sanitizePendingTodoToggles(
   items: readonly WidgetPendingTodoToggle[]
 ): WidgetPendingTodoToggle[] {
@@ -997,14 +1026,25 @@ export function sanitizePendingTodoToggles(
     const managerId = sanitizeWidgetId(item.managerId);
     const demoMode = item.demoMode === true;
     const dedupKey = `${profileId}\0${managerId}\0${demoMode ? '1' : '0'}\0${todoId}`;
-    byKey.set(dedupKey, {
+    const pending: WidgetPendingTodoToggle = {
       todoId: todoId,
       done: item.done === true,
       queuedAt: clampNonNegativeInt(item.queuedAt, 0),
       profileId: profileId,
       managerId: managerId,
       demoMode: demoMode
-    });
+    };
+    if (item.expectedVersion !== undefined) {
+      const revision = widgetRevision(item.expectedVersion);
+      if (revision === undefined) continue;
+      pending.expectedVersion = revision;
+    }
+    if (item.expectedUpdatedAt !== undefined) {
+      const clock = widgetTaskClock(item.expectedUpdatedAt);
+      if (clock === undefined) continue;
+      pending.expectedUpdatedAt = clock;
+    }
+    byKey.set(dedupKey, pending);
   }
   const out = Array.from(byKey.values());
   out.sort((a: WidgetPendingTodoToggle, b: WidgetPendingTodoToggle) => a.queuedAt - b.queuedAt);
@@ -1096,7 +1136,13 @@ export function parsePendingTodoToggles(raw: string | undefined | null): WidgetP
       const rec = entry as Record<string, Object>;
       const todoId = sanitizeWidgetId(rec['todoId']);
       if (!todoId) continue;
+      const revision = widgetRevision(rec['expectedVersion']);
+      if (rec['expectedVersion'] !== undefined && revision === undefined) continue;
+      const clock = widgetTaskClock(rec['expectedUpdatedAt']);
+      if (rec['expectedUpdatedAt'] !== undefined && clock === undefined) continue;
       collected.push({
+        expectedUpdatedAt: clock,
+        expectedVersion: revision,
         todoId: todoId,
         done: rec['done'] === true,
         queuedAt: clampNonNegativeInt(rec['queuedAt'], 0),
@@ -1138,6 +1184,8 @@ export function parseWidgetCardsSnapshot(raw: string | undefined | null): Widget
         done: t['done'] === true,
         urgent: t['urgent'] === true,
         dueLabel: sanitizeWidgetLabel(t['dueLabel'], 24),
+        stateRevision: widgetRevision(t['stateRevision']),
+        serverUpdatedAt: widgetTaskClock(t['serverUpdatedAt']),
         stage: sanitizeWidgetLabel(t['stage'], 24)
       });
     }
@@ -1305,6 +1353,13 @@ export function parseWidgetFormEvent(message: string | undefined | null): Parsed
     if (op === 'toggle_todo') {
       const todoId = sanitizeWidgetId(rec['todoId']);
       if (todoId) {
+        const renderId = rec['renderId'];
+        const done = rec['done'];
+        if (typeof renderId === 'string' && renderId.length > 0 && renderId.length <= 1024 && typeof done === 'boolean') {
+          const intent: WidgetTodoIntent = { todoId: todoId, done: done, renderId: renderId };
+          return { op: 'toggle_todo', todoId: todoId, intent: intent };
+        }
+        // Older forms post only an ID. The extension can refresh them but cannot infer intent.
         return { op: 'toggle_todo', todoId: todoId };
       }
       return { op: 'unknown', todoId: '' };
@@ -1318,50 +1373,37 @@ export function parseWidgetFormEvent(message: string | undefined | null): Parsed
   }
 }
 
-/**
- * Applies an optimistic todo completion toggle inside `PersonaFormAbility.onFormEvent()` and
- * queues the toggle for Hub reconciliation when the app next becomes active.
- */
+// Bind the rendered row to its owner and snapshot, even on older Hubs that
+// omit state_revision. The receiving process compares this opaque value in the WAL transaction.
+function todoRenderId(snapshot: WidgetCardsSnapshot, item: WidgetTodoItem): string {
+  return JSON.stringify([snapshot.profileId, snapshot.managerId, snapshot.demoMode, item.id, item.done,
+    snapshot.updatedAt, item.stateRevision, item.serverUpdatedAt]);
+}
+
+function boundTodo(snapshot: WidgetCardsSnapshot, item: WidgetTodoItem): WidgetBoundTodo {
+  return {
+    id: item.id,
+    title: item.title,
+    done: item.done,
+    urgent: item.urgent,
+    dueLabel: item.dueLabel,
+    stage: item.stage,
+    renderId: todoRenderId(snapshot, item)
+  };
+}
+
+/** A direct, synchronous caller may use a local row ID. Across processes the rendered intent is required. */
 export function applyOptimisticTodoToggle(
   snapshot: WidgetCardsSnapshot,
   existingQueue: readonly WidgetPendingTodoToggle[],
-  todoId: string,
+  input: string | WidgetTodoIntent,
   nowMs: number
 ): TodoToggleApplyResult {
-  const cleanId = sanitizeWidgetId(todoId);
-  if (!cleanId) {
-    return {
-      snapshot: snapshot,
-      pendingToggles: sanitizePendingTodoToggles(existingQueue),
-      changed: false,
-      nextDone: false
-    };
-  }
-  let matched = false;
-  let nextDone = true;
-  const nextTodos: WidgetTodoItem[] = [];
-  let deltaOpen = 0;
-
-  for (let i = 0; i < snapshot.todos.length; i++) {
-    const item = snapshot.todos[i];
-    if (item.id === cleanId) {
-      matched = true;
-      nextDone = !item.done;
-      deltaOpen = nextDone ? -1 : 1;
-      nextTodos.push({
-        id: item.id,
-        title: item.title,
-        done: nextDone,
-        urgent: item.urgent,
-        dueLabel: item.dueLabel,
-        stage: item.stage
-      });
-    } else {
-      nextTodos.push(item);
-    }
-  }
-
-  if (!matched) {
+  const cleanId = sanitizeWidgetId(typeof input === 'string' ? input : input.todoId);
+  const index = snapshot.todos.findIndex((row: WidgetTodoItem): boolean => row.id === cleanId);
+  const item = snapshot.todos[index];
+  if (!cleanId || !item || (typeof input !== 'string' && (!snapshot.profileId ||
+    input.done === item.done || input.renderId !== todoRenderId(snapshot, item)))) {
     return {
       snapshot: snapshot,
       pendingToggles: sanitizePendingTodoToggles(existingQueue),
@@ -1370,10 +1412,25 @@ export function applyOptimisticTodoToggle(
     };
   }
 
+  const nextDone = typeof input === 'string' ? !item.done : input.done;
+  const nextTodos = snapshot.todos.slice();
+  nextTodos[index] = {
+    id: item.id,
+    title: item.title,
+    done: nextDone,
+    stateRevision: item.stateRevision,
+    serverUpdatedAt: item.serverUpdatedAt,
+    urgent: item.urgent,
+    dueLabel: item.dueLabel,
+    stage: item.stage
+  };
+  const deltaOpen = nextDone ? -1 : 1;
   const nextQueue = sanitizePendingTodoToggles(
     existingQueue.concat([{
       todoId: cleanId,
       done: nextDone,
+      expectedVersion: item.stateRevision,
+      expectedUpdatedAt: item.stateRevision === undefined ? item.serverUpdatedAt : undefined,
       queuedAt: clampNonNegativeInt(nowMs, 0),
       profileId: snapshot.profileId,
       managerId: snapshot.managerId,
@@ -1473,7 +1530,7 @@ export function toCardFormBindingObject(
   result['reconcilePendingCount'] = fresh.reconcilePendingCount;
 
   if (formName === 'TodosInteractiveWidget') {
-    result['todosJson'] = JSON.stringify(fresh.todos);
+    result['todosJson'] = JSON.stringify(fresh.todos.map((item: WidgetTodoItem): WidgetBoundTodo => boundTodo(fresh, item)));
     result['openTodos'] = fresh.openTodos;
     result['pendingToggleCount'] = fresh.pendingToggleCount;
     result['nextMeetingId'] = fresh.nextMeetingId;
