@@ -130,8 +130,9 @@ func HandleRPC(ctx context.Context, req RPCRequest, host Host) any {
 	if status != StatusLive || view.Session() == "" {
 		return FailureResult(req.kind, StaleGrantMessage())
 	}
+	guest := req.guest || host.GuestOf(view.Session())
 	if name == "report_to_supervisor" {
-		return host.AcceptReport(ctx, view.Session(), view.Pane(), req.opID, req.args, req.guest)
+		return host.AcceptReport(ctx, view.Session(), view.Pane(), req.opID, req.args, guest)
 	}
-	return host.CallTool(ctx, name, view.Session(), req.guest || host.GuestOf(view.Session()), req.args)
+	return host.CallTool(ctx, name, view.Session(), guest, req.args)
 }
