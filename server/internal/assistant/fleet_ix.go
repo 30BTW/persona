@@ -93,7 +93,8 @@ type pending struct {
 	// graceEnded: its grace period ran out (orphanLocked) and it is being ended: a hook back now hands over.
 	graceEnded bool
 	// expired: it ended because its time ran out, unanswered (await); finished() reads it.
-	expired bool
+	expired    bool
+	inTerminal bool // dismissed as answered in the terminal: finished() reads the screen again. Guarded by fleet.mu
 	// endedBy is who gave the answer claimed on it, for the history (interactions.ended_by, recordEndBy): a device,
 	// the assistant, a kept "Always"… "" while none is claimed, or when the way it came does not say.
 	endedBy string
@@ -351,7 +352,7 @@ func (f *fleetBook) completeSnapshot(p *pending) (proto.Interaction, fleetstate.
 		snap = fleetstate.NewInteractionSnapshot(ix, fleetstate.NewInteractionFinish(
 			p.expired, p.claimed, p.local != nil,
 			p.answeredBy, p.answeredReason, p.answeredWith, p.answerDelivery.Code(),
-		))
+		).EndedInTerminal(p.inTerminal))
 	})
 	return ix, snap
 }
@@ -2108,12 +2109,9 @@ func (s *Service) finished(p *pending) {
 	s.publishSessions(ix.MachineID)
 	s.cardStateChanged(ix)
 	if resyncScreen {
-		s.fleet.mu.Lock() // the owner had it: so has its terminal dialog's card (#38697)
-		if c, ok := s.askUp.escalated[ix.ID]; ok && time.Since(c.at) <= escalatedKeep {
-			if s.askUp.fingerprints == nil { // an escalation recorded in the app only (card_wake.go) made none yet
-				s.askUp.fingerprints = map[string]time.Time{}
-			}
-			s.askUp.fingerprints[hookOwnerKey(ix.MachineID, ix.SessionID)] = time.Now()
+		s.fleet.mu.Lock() // the owner had an expired card: so has its terminal dialog's card (#38697). After a terminal answer that dialog can be a new one
+		if c, ok := s.askUp.escalated[ix.ID]; ok && completion.Expired() && time.Since(c.at) <= escalatedKeep {
+			cardburst.MarkFingerprint(&s.askUp.fingerprints, hookOwnerKey(ix.MachineID, ix.SessionID), time.Now())
 		}
 		s.fleet.mu.Unlock()
 		s.syncScreenAfterHookExpiry(ix.MachineID, ix.SessionID)

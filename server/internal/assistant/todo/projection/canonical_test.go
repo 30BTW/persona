@@ -626,6 +626,49 @@ func TestCanonicalIdleHonorsRepositoryAndDependencyWaits(t *testing.T) {
 	}
 }
 
+// A session that asks while the stored state still says working: the ask names what its card is, and is answered by it.
+func TestCanonicalLiveAskIsWhatItsCardAsks(t *testing.T) {
+	now := time.Now().UTC()
+	card := func(id, kind, tool string, delegating bool, age time.Duration) proto.Interaction {
+		return proto.Interaction{ID: id, MachineID: "m", SessionID: "s", Kind: kind, ToolName: tool, Delegating: delegating, CreatedAt: now.Add(-age)}
+	}
+	held := card("ix-held", proto.IxQuestion, "AskUserQuestion", true, time.Hour)
+	for _, tc := range []struct {
+		name  string
+		cards []proto.Interaction
+		kind  string
+		id    string
+	}{
+		{"permission", []proto.Interaction{card("ix-tool", proto.IxPermission, "Edit", false, time.Minute)}, assistantwire.OwnerAskKindTool, "ix-tool"},
+		{"plan", []proto.Interaction{card("ix-plan", proto.IxPlan, "ExitPlanMode", false, time.Minute)}, assistantwire.OwnerAskKindPlan, "ix-plan"},
+		{"question", []proto.Interaction{card("ix-question", proto.IxQuestion, "AskUserQuestion", false, time.Minute)}, assistantwire.OwnerAskKindQuestion, "ix-question"},
+		{"an older card its supervisor holds", []proto.Interaction{held, card("ix-tool", proto.IxPermission, "Edit", false, time.Minute)}, assistantwire.OwnerAskKindTool, "ix-tool"},
+		{"no card", nil, assistantwire.OwnerAskKindTerminal, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := Facts{ID: "task", CreatedAt: now.Add(-time.Hour), UpdatedAt: now, Interactions: tc.cards,
+				Canonical: &assistantwire.TodoDisplayState{Lifecycle: "open", ExecutionState: "running", Section: "working"},
+				Agents:    []Agent{{MachineID: "m", SessionID: "s", Title: "Worker"}},
+				Sessions: []proto.Session{{MachineID: "m", SessionID: "s", PaneID: "pane", State: proto.StateNeedsYou,
+					StateSince: now.Add(-time.Minute), UpdatedAt: now}}}
+			p := place(&f, now)
+			if p.Section != assistantwire.TodoListSectionNeedsYou || len(p.Asks) != 1 {
+				t.Fatalf("placement = %+v, want needs_you with one ask", p)
+			}
+			if a := p.Asks[0]; a.Kind != tc.kind || string(a.Interaction) != tc.id {
+				t.Fatalf("ask kind %q card %q, want %q %q", a.Kind, a.Interaction, tc.kind, tc.id)
+			}
+		})
+	}
+	f := Facts{ID: "task", CreatedAt: now.Add(-time.Hour), UpdatedAt: now, Interactions: []proto.Interaction{held},
+		Canonical: &assistantwire.TodoDisplayState{Lifecycle: "open", ExecutionState: "running", Section: "working"},
+		Agents:    []Agent{{MachineID: "m", SessionID: "s", Title: "Worker"}},
+		Sessions:  []proto.Session{{MachineID: "m", SessionID: "s", PaneID: "pane", State: proto.StateNeedsYou, UpdatedAt: now}}}
+	if p := place(&f, now); p.Section != assistantwire.TodoListSectionWorking || len(p.Asks) != 0 {
+		t.Fatalf("a card its supervisor holds = %+v, want working with no ask", p)
+	}
+}
+
 func TestCanonicalAndLegacyStartInFlightProjectsStarting(t *testing.T) {
 	now := time.Date(2026, 12, 27, 19, 0, 0, 0, time.UTC)
 	updated := now.Add(-45 * time.Second)

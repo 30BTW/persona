@@ -584,6 +584,7 @@ func (r *reading) canonicalAttention(p *placement) {
 		// The canonical axes stayed running/todo while the session itself waits on a screen dialog or its first message.
 		if rn, ok := r.liveOwnerAsk(); ok {
 			p.Reason = assistantwire.TodoReasonAgentAsks
+			rn.card, _ = pendingCards(f, rn.link) // the stored state names no card here, so the ask is what the card is
 			ask := runAsk(rn)
 			p.Asks = []assistantwire.OwnerAsk{ask}
 			p.Line, p.Since = line(assistantwire.TodoLineKeyAgentAsks, "run", rn.title(), "text", ask.Text), utc(rn.since())

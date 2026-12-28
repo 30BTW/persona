@@ -399,18 +399,18 @@ func TestRunAskKindAndRiskFromItsCard(t *testing.T) {
 	// terminal can be sent to it. A card always says what it is itself.
 	question, terminal := assistantwire.OwnerAskKindQuestion, assistantwire.OwnerAskKindTerminal
 	for _, tc := range []struct {
-		name         string
-		session      proto.Session
-		card         bool
-		want, stored string // the kind, and that of a to-do whose state is stored, which does not name the card
+		name    string
+		session proto.Session
+		card    bool
+		want    string // the kind, also of a to-do whose state is stored
 	}{
-		{"waits in its terminal", proto.Session{PaneID: "p1"}, false, terminal, terminal},
-		{"asked in its reply", proto.Session{PaneID: "p1", Asks: "Which office?"}, false, question, question},
-		{"has no terminal", proto.Session{}, false, question, question},
-		{"has a pane that is no terminal", proto.Session{PaneID: "topic", Capabilities: &proto.SessionCapabilities{Read: true}}, false, question, question},
-		{"has a pane that is one", proto.Session{PaneID: "p1", Capabilities: &proto.SessionCapabilities{Terminal: true}}, false, terminal, terminal},
-		{"waits for its first message", proto.Session{PaneID: "p1", AwaitingFirstMessage: true}, false, question, question},
-		{"has a card and a terminal", proto.Session{PaneID: "p1"}, true, assistantwire.OwnerAskKindTool, question},
+		{"waits in its terminal", proto.Session{PaneID: "p1"}, false, terminal},
+		{"asked in its reply", proto.Session{PaneID: "p1", Asks: "Which office?"}, false, question},
+		{"has no terminal", proto.Session{}, false, question},
+		{"has a pane that is no terminal", proto.Session{PaneID: "topic", Capabilities: &proto.SessionCapabilities{Read: true}}, false, question},
+		{"has a pane that is one", proto.Session{PaneID: "p1", Capabilities: &proto.SessionCapabilities{Terminal: true}}, false, terminal},
+		{"waits for its first message", proto.Session{PaneID: "p1", AwaitingFirstMessage: true}, false, question},
+		{"has a card and a terminal", proto.Session{PaneID: "p1"}, true, assistantwire.OwnerAskKindTool},
 	} {
 		s := tc.session
 		s.MachineID, s.SessionID, s.State, s.StateSince = "m1", "s1", proto.StateNeedsYou, hours(-1)
@@ -421,12 +421,8 @@ func TestRunAskKindAndRiskFromItsCard(t *testing.T) {
 		}
 		for _, canonical := range []*assistantwire.TodoDisplayState{nil, {Section: "working", Lifecycle: "open", ExecutionState: "running"}} {
 			f.Canonical = canonical
-			want := tc.want
-			if canonical != nil {
-				want = tc.stored
-			}
-			if v := View(f, testNow); len(v.Asks) != 1 || v.Asks[0].Kind != want || v.Asks[0].Text != s.Asks || v.Asks[0].Risk != open {
-				t.Errorf("%s, state stored %v: %+v, want kind %s", tc.name, canonical != nil, v.Asks, want)
+			if v := View(f, testNow); len(v.Asks) != 1 || v.Asks[0].Kind != tc.want || v.Asks[0].Text != s.Asks || v.Asks[0].Risk != open {
+				t.Errorf("%s, state stored %v: %+v, want kind %s", tc.name, canonical != nil, v.Asks, tc.want)
 			}
 		}
 	}

@@ -139,6 +139,25 @@ func linkedParkCard(f *Facts, a Agent) *proto.Interaction {
 	return nil
 }
 
+// pendingCards are the pending cards run a asks by (asksBefore): user is the first that waits on the owner, held the
+// first its supervisor still has. Each is nil when there is none.
+func pendingCards(f *Facts, a Agent) (user, held *proto.Interaction) {
+	for i := range f.Interactions {
+		c := &f.Interactions[i]
+		if !cardForRun(c, a) {
+			continue
+		}
+		if c.Delegating {
+			if held == nil || asksBefore(c, held) {
+				held = c
+			}
+		} else if user == nil || asksBefore(c, user) {
+			user = c
+		}
+	}
+	return user, held
+}
+
 // activeRuns are the to-do's runs that still work for it, in the list's order (the newest link first), each read off
 // its session. A released, archived or deleted worker with the park's exact pending card remains for that request.
 func activeRuns(f *Facts, now time.Time) []run {
@@ -173,20 +192,7 @@ func activeRuns(f *Facts, now time.Time) []run {
 			out = append(out, r)
 			continue
 		}
-		var userCard, heldCard *proto.Interaction
-		for i := range f.Interactions {
-			c := &f.Interactions[i]
-			if !cardForRun(c, a) {
-				continue
-			}
-			if c.Delegating {
-				if heldCard == nil || asksBefore(c, heldCard) {
-					heldCard = c
-				}
-			} else if userCard == nil || asksBefore(c, userCard) {
-				userCard = c
-			}
-		}
+		userCard, heldCard := pendingCards(f, a)
 		if userCard != nil {
 			r.card = userCard
 		} else {
