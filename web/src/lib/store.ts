@@ -419,7 +419,7 @@ function holdSeen(next: State, patch: Partial<State>): State {
 }
 
 let listedFull = new Map<string, Session>();
-const rowHints = new Map<string, Session>();
+export const rowHints = new Map<string, Session>();
 const ROW_HINT_LIMIT = 100;
 runtimeSessions.subscribe(() => {
   const { rows, counts } = runtimeSessions.getSnapshot();

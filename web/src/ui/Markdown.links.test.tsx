@@ -5,10 +5,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLinkPrefetcher } from "../lib/link-more";
+import { resetConversationLookupCache, setLinkPrefetcher } from "../lib/link-more";
 import { LinkManager } from "../lib/manager-choice";
 import { closePanel, getPanel } from "../lib/panel";
-import { applyCompleteSessions, getState, updateTodoCache } from "../lib/store";
+import { applyCompleteSessions, getState, rememberSessionRow, rowHints, updateTodoCache } from "../lib/store";
 import type { Todo } from "../lib/todos";
 import type { Session } from "../lib/types";
 import { t } from "../i18n";
@@ -413,6 +413,10 @@ describe("inline Markdown links", () => {
   });
 
   describe("conversation:// and persona://conversation/ Markdown links", () => {
+    afterEach(() => {
+      history.replaceState(null, "", "/");
+      closePanel();
+    });
     const bareUuid = "aaaa1111-2222-3333-4444-555555555555";
     const agySid = `agy-${bareUuid}`;
     const agentUuid = "bbbb1111-2222-3333-4444-555555555555";
@@ -424,12 +428,12 @@ describe("inline Markdown links", () => {
         `[${bareUuid}](conversation://${bareUuid})`,
         `[Release pack](persona://conversation/${agySid})`,
       ].join(" "));
-      // Before sessions load, falls back to /persona/<id> and stays clickable.
-      expect(titled.getAttribute("href")).toBe(`/persona/${bareUuid}`);
+      // Before sessions load (cold startup), stays pending (no premature /persona/<id> href) while keeping entity glyph.
+      expect(titled.getAttribute("href")).toBeNull();
       expect(titled.className).toBe("entity-link");
       expect(titled.querySelector(".path-link-start > svg[aria-hidden='true']")).not.toBeNull();
       expect(bare.textContent).toBe(chatLabel());
-      expect(personaScheme.getAttribute("href")).toBe(`/persona/${agySid}`);
+      expect(personaScheme.getAttribute("href")).toBeNull();
 
       // Once the assistant conversation arrives in the store, bare UUID resolves to agy-<uuid> and bare label updates.
       const row = session(agySid, "Release checklist", { assistant: true });
@@ -439,6 +443,7 @@ describe("inline Markdown links", () => {
       expect(titled.textContent).toBe("Release pack");
       expect(bare.getAttribute("href")).toBe(`/persona/${agySid}`);
       expect(bare.textContent).toBe("Release checklist");
+      expect(personaScheme.getAttribute("href")).toBe(`/persona/${agySid}`);
 
       let opened = true;
       act(() => {
@@ -477,6 +482,14 @@ describe("inline Markdown links", () => {
       const [crossMgr] = await draw(`[${bareUuid}](conversation://${bareUuid})`);
       expect(crossMgr.getAttribute("href")).toBe(`/persona/${agySid}?manager=assistant`);
       expect(crossMgr.textContent).toBe("Default manager chat");
+
+      // Abbreviated >=8-char conversation:// prefix preserves cached conversation title via cachedConversation().
+      getState().assistant = {
+        machine_id: "computer",
+        conversations: [session(conversationId, "Prefix Release Plan", { assistant: true })],
+      };
+      const [prefixed] = await draw(`[${shortConversationId}](conversation://${shortConversationId})`);
+      expect(prefixed.textContent).toBe("Prefix Release Plan");
     });
 
     it("strips conversation:// links in public share previews and keeps malformed links inert", async () => {
@@ -485,6 +498,76 @@ describe("inline Markdown links", () => {
       expect(host.textContent).toContain("Release pack");
       const [malformed] = await draw("[Bad](conversation://user:pass@agy-123)");
       expect(malformed.getAttribute("href")).toBeNull();
+    });
+
+    it("resolves off-page Agents from agentSummaries, rowHints, and exact lookup without opening /persona/", async () => {
+      const prevConn = getState().conn;
+      const prevFeatures = getState().features;
+      const prevAgentSummaries = getState().agentSummaries;
+      resetConversationLookupCache();
+      rowHints.clear();
+      try {
+        const pagedUuid = "dddd1111-2222-3333-4444-555555555555";
+        const pagedSid = `agy-${pagedUuid}`;
+        const agSummaryUuid = "eeee1111-2222-3333-4444-555555555555";
+        const agSummarySid = `agy-${agSummaryUuid}`;
+        getState().conn = "online"; getState().loaded = true;
+        getState().features = ["sessions_list", "sessions_lookup"];
+        getState().machines = [{ id: "computer", name: "Studio", online: true }];
+        getState().agentSummaries = [session(agSummarySid, "Scoped Agent")];
+
+        api.mockImplementation((path: string) => {
+          if (path.includes(`session_id=${pagedSid}`)) {
+            return Promise.resolve({ sessions: [session(pagedSid, "Paged Worker")], remove: [], has_more: false, revision: "r1", total: 1 });
+          }
+          return Promise.resolve({ sessions: [], remove: [], has_more: false, revision: "r1", total: 0 });
+        });
+
+        const [fromSummary, fromLookup] = await draw([
+          `[${agSummaryUuid}](conversation://${agSummaryUuid})`,
+          `[${pagedUuid}](conversation://${pagedUuid})`,
+        ].join(" "));
+        expect(fromSummary.getAttribute("href")).toBe(`/s/computer/${agSummarySid}`);
+        expect(fromSummary.textContent).toBe("Scoped Agent");
+        // Off-page target starts pending and keyboard-operable until hover/focus/click resolves it
+        expect(fromLookup.getAttribute("href")).toBeNull();
+        expect(fromLookup.getAttribute("role")).toBe("link");
+        expect(fromLookup.getAttribute("tabindex")).toBe("0");
+
+        await act(async () => {
+          fromLookup.focus();
+          await Promise.resolve();
+        });
+        await vi.waitFor(() => {
+          expect(fromLookup.getAttribute("href")).toBe(`/s/computer/${pagedSid}`);
+          expect(fromLookup.getAttribute("role")).toBeNull();
+          expect(fromLookup.getAttribute("tabindex")).toBeNull();
+          expect(fromLookup.textContent).toBe("Paged Worker");
+        });
+
+        let opened = true;
+        act(() => {
+          opened = fromLookup.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+        });
+        expect(opened).toBe(false);
+        expect(getPanel()).toMatchObject({ kind: "agent", mid: "computer", sid: pagedSid });
+        expect(location.pathname).toBe("/");
+
+        // Direct rowHints updates also refresh links reactively
+        const hintUuid = "ffff1111-2222-3333-4444-555555555555";
+        const hintSid = `agy-${hintUuid}`;
+        const [fromHint] = await draw(`[${hintUuid}](conversation://${hintUuid})`);
+        expect(fromHint.getAttribute("href")).toBeNull();
+        act(() => rememberSessionRow(session(hintSid, "Hint Worker")));
+        expect(fromHint.getAttribute("href")).toBe(`/s/computer/${hintSid}`);
+        expect(fromHint.textContent).toBe("Hint Worker");
+      } finally {
+        rowHints.clear();
+        getState().conn = prevConn;
+        getState().features = prevFeatures;
+        getState().agentSummaries = prevAgentSummaries;
+        resetConversationLookupCache();
+      }
     });
   });
 
