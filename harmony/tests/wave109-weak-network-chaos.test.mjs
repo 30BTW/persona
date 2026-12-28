@@ -639,7 +639,7 @@ test('a retained socket resumes primary and side transcripts only after both are
 test('a delayed SSH route restore needs both the original socket and its fence ticket', async t => {
   const model = new ClientModel(), controller = model.connection;
   const profile = new HubProfile('fixture', '', 'https://private.test/');
-  profile.hubId = profile.id; profile.manager = 'work'; profile.pin = 'B'.repeat(43);
+  profile.hubId = profile.id; profile.manager = 'work'; profile.pin = 'E'.repeat(43);
   model.profile = profile; model.profiles = [profile];
   model.vault = { get: async () => 'synthetic' };
   let probe, restore;

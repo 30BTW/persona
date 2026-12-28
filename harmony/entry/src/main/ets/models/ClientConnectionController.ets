@@ -53,15 +53,21 @@ import { Pairing, PairingTarget } from '../platform/Pairing';
 import type { NetBearerKind } from '../platform/NativeNetResilience';
 import {
   CENTER_RECHECK_MS,
+  applyPinAnnouncement,
   buildMeshRouteCandidates,
   canonicalUrlKey,
   candidateTlsPin,
+  candidateTlsPinNext,
+  constantTimePinEqual,
   isAllowedAltAddress,
   isPrivateOrLanHost,
+  isValidSpkiPin,
   normalizeAltCandidateUrl,
+  normalizePinSet,
+  reconcileMeshRelayPins,
   resolveHelloHubIdentity
 } from '../core/MeshPairing';
-import type { MeshRouteCandidate } from '../core/MeshPairing';
+import type { MeshHubPinAnnouncement, MeshRouteCandidate, SpkiPinSet } from '../core/MeshPairing';
 import { HubRoutePreferences } from '../core/HubRoutePreferences';
 import type { HubRouteTransport } from '../core/HubRoutePreferences';
 import type { RouteMeasurement, RouteSelection } from '../core/HubRouteSelection';
@@ -283,6 +289,7 @@ export class ClientConnectionController {
   helloFeaturesList(includeNotify: boolean = !this.model.isDetached() && this.model.alerts): string[] {
     const features = nativeNotifications.features(includeNotify).slice();
     const extra: string[] = [
+      'endpoints',
       COUNTS_VIEW_FEATURE,
       CLIENT_CLOSEOUT_MARKDOWN_FEATURE,
       'sessions_side_fold',
@@ -374,7 +381,10 @@ export class ClientConnectionController {
   private routeCandidates(profile: HubProfile): MeshRouteCandidate[] {
     const via = profile.hubId ? profile.viaAddresses || [] : [];
     const alternate = profile.hubId && (profile.pin || via.length > 0) ? profile.addresses : [];
-    return buildMeshRouteCandidates(profile.baseUrl, alternate, via, profile.pin, profile.manualAddressOrder, profile.tlsPort || 0, profile.viaPins);
+    return buildMeshRouteCandidates(
+      profile.baseUrl, alternate, via, profile.pin, profile.manualAddressOrder, profile.tlsPort || 0,
+      profile.viaPins, profile.pinNext || '', profile.viaPinNexts
+    );
   }
   private canRecheckRoutes(): boolean {
     return this.foreground && this.model.networkOnline && !this.model.demo && !this.host.retired() && this.model.connected &&
@@ -444,7 +454,7 @@ export class ClientConnectionController {
     const profile = this.model.profile, scope = this.model.scope(), key = canonicalUrlKey(route.url);
     const generation = this.model.connectionGeneration();
     let installed = false;
-    const config = new EndpointConfig(route.url, profile.hubId, token, route.pin, profile.manager, [], undefined, access);
+    const config = new EndpointConfig(route.url, profile.hubId, token, route.pin, profile.manager, [], undefined, access, [], '', false, '', 0, undefined, route.pinNext || '');
     const replacement = new HubTransport(config);
     // Publish the verified WebSocket itself, while the old route can still serve requests.
     return this.host.connectHubSocket(replacement, profile.hubId, (): boolean =>
@@ -486,7 +496,8 @@ export class ClientConnectionController {
   }
   stopReconnect(): void { if (this.reconnectTimer !== -1) clearTimeout(this.reconnectTimer); this.reconnectTimer = -1; this.stopCenterRecheck(); }
   scheduleReconnect(): void {
-    if (this.model.error === 'cloudflare_access_required' || this.model.error === 'cloudflare_access_rejected') return;
+    if (this.model.error === 'cloudflare_access_required' || this.model.error === 'cloudflare_access_rejected' ||
+      this.model.error === 'credentials_require_https') return;
     if (this.model.hubCompat === 'appTooOld') return;
     if (!this.foreground || this.model.demo || this.reconnectPaused || this.pairingRequired || !this.model.profile.id || this.host.cleanupProfiles().has(this.model.profile.id) || this.reconnectTimer !== -1 || this.pairingProfiles.size > 0) return;
     const generation = this.model.connectionGeneration(), scope = this.model.scope(), delay = Math.min(30000, 1000 * Math.pow(2, Math.min(5, this.reconnectAttempt++)));
@@ -536,6 +547,7 @@ export class ClientConnectionController {
     if ((shouldReconnect || networkChanged) && !this.reconnectPaused && !this.pairingRequired &&
       this.model.hubCompat !== 'appTooOld' &&
       this.model.error !== 'cloudflare_access_required' && this.model.error !== 'cloudflare_access_rejected' &&
+      this.model.error !== 'credentials_require_https' &&
       !this.host.cleanupProfiles().has(this.model.profile.id) && this.pairingProfiles.size === 0) {
       this.reconnectAttempt = 0;
       // A socket that outlived a lost path may never get an OS close callback.
@@ -589,6 +601,8 @@ export class ClientConnectionController {
       this.model.error = 'hub_identity_error';
     } else if (code === 'cloudflare_access_required' || code === 'cloudflare_access_rejected') {
       this.model.error = code;
+    } else if (code === 'credentials_require_https') {
+      this.model.error = 'credentials_require_https';
     } else if (error instanceof HttpFailure && (error.status === 401 || error.status === 403)) {
       this.pairingRequired = error.status === 401;
       this.model.error = this.pairingRequired ? 'workspace_pair_again' : 'permission_denied';
@@ -672,7 +686,26 @@ export class ClientConnectionController {
       const profile = new HubProfile(Wire.text(item, 'id'), Wire.text(item, 'name'), Wire.text(item, 'baseUrl'));
       const label = Wire.text(item, 'label');
       if (label) this.host.workspaceNames().set(profile.id, label);
-      profile.addresses = Wire.strings(item, 'addresses'); profile.manualAddressOrder = Wire.bool(item, 'manualAddressOrder'); profile.viaAddresses = Wire.strings(item, 'viaAddresses'); profile.viaPins = Wire.stringMap(item, 'viaPins'); profile.hubId = Wire.text(item, 'hubId'); profile.pin = Wire.text(item, 'pin'); profile.tlsPort = Wire.number(item, 'tlsPort', 0); profile.manager = Wire.text(item, 'manager');
+      profile.addresses = Wire.strings(item, 'addresses'); profile.manualAddressOrder = Wire.bool(item, 'manualAddressOrder'); profile.viaAddresses = Wire.strings(item, 'viaAddresses');
+      profile.viaPins = Wire.stringMap(item, 'viaPins');
+      const rawViaPinNexts = Wire.stringMap(item, 'viaPinNexts');
+      const cleanViaPinNexts: Record<string, string> = {};
+      for (const k of Object.keys(rawViaPinNexts)) {
+        const vp = profile.viaPins[k] || '';
+        const vn = rawViaPinNexts[k];
+        if (vp && vn && isValidSpkiPin(vn) && !constantTimePinEqual(vp, vn)) cleanViaPinNexts[k] = vn;
+      }
+      profile.viaPinNexts = cleanViaPinNexts;
+      profile.hubId = Wire.text(item, 'hubId');
+      const rawPin = Wire.text(item, 'pin');
+      const rawPinNext = Wire.text(item, 'pinNext');
+      const fallbackPins: SpkiPinSet = { primary: rawPin, next: '' };
+      const normalizedPins: SpkiPinSet = isValidSpkiPin(rawPin)
+        ? normalizePinSet(rawPin, isValidSpkiPin(rawPinNext) ? rawPinNext : '')
+        : fallbackPins;
+      profile.pin = normalizedPins.primary;
+      profile.pinNext = normalizedPins.next;
+      profile.tlsPort = Wire.number(item, 'tlsPort', 0); profile.manager = Wire.text(item, 'manager');
       return profile;
     });
     this.model.ready = true;
@@ -794,11 +827,17 @@ export class ClientConnectionController {
       if (error.code === 'cloudflare_access_required' || error.code === 'cloudflare_access_rejected') {
         this.host.stopReconnect(); this.model.error = error.resultUnknown ? 'result_unknown' : error.code; return;
       }
+      if (error.code === 'credentials_require_https') {
+        this.reconnectPaused = true; this.host.stopReconnect(); this.model.error = 'credentials_require_https'; return;
+      }
       if (error.status === 401 || error.status === 403) this.host.stopReconnect();
       if (error.status === 401) { this.pairingRequired = true; this.reconnectPaused = true; }
       this.model.error = error.resultPending ? 'pending' : error.userMessage ? error.userMessage : error.resultUnknown ? 'result_unknown' : error.code === 'response_too_large' ? 'hub_sync_too_large' : error.code === 'assistant_offline' ? 'assistant_offline' : error.status === 401 ? 'welcome' :
         error.status === 403 ? 'permission_denied' : error.status === 409 || error.status === 410 ? 'request_updated' : 'failed';
     } else {
+      if (error.message === 'credentials_require_https') {
+        this.reconnectPaused = true; this.host.stopReconnect(); this.model.error = 'credentials_require_https'; return;
+      }
       const localErr = outboundSenderErrorKey(0, '', '', error.message);
       this.model.error = localErr ? localErr : ['offline', 'pending_action'].includes(error.message) ? error.message : 'failed';
     }
@@ -807,8 +846,8 @@ export class ClientConnectionController {
     if (this.model.isDetached()) return;
     const emptyPins: Record<string, string> = {};
     const profiles = this.model.profiles.map((p: HubProfile): Record<string, Object> => Wire.payload(
-      ['id', 'name', 'baseUrl', 'addresses', 'viaAddresses', 'viaPins', 'hubId', 'pin', 'tlsPort', 'manager', 'label', 'manualAddressOrder'],
-      [p.id, p.name, p.baseUrl, p.addresses, p.viaAddresses || [], p.viaPins || emptyPins, p.hubId, p.pin, p.tlsPort || 0, p.manager, this.host.workspaceNames().get(p.id) || '', p.manualAddressOrder]));
+      ['id', 'name', 'baseUrl', 'addresses', 'viaAddresses', 'viaPins', 'hubId', 'pin', 'tlsPort', 'pinNext', 'viaPinNexts', 'manager', 'label', 'manualAddressOrder'],
+      [p.id, p.name, p.baseUrl, p.addresses, p.viaAddresses || [], p.viaPins || emptyPins, p.hubId, p.pin, p.tlsPort || 0, p.pinNext || '', p.viaPinNexts || emptyPins, p.manager, this.host.workspaceNames().get(p.id) || '', p.manualAddressOrder]));
     await this.host.local().put('profiles', JSON.stringify({ profiles: profiles, active: this.model.profile.id }));
   }
   async useEndpoint(config: EndpointConfig, name: string, admit?: () => boolean, route?: PairingSshRoute): Promise<void> {
@@ -859,9 +898,24 @@ export class ClientConnectionController {
     const profile = new HubProfile(config.hubId, name, config.baseUrl);
     profile.addresses = config.alternateUrls?.slice() || []; profile.viaAddresses = config.viaUrls?.slice() || [];
     const savedViaPins: Record<string, string> = {};
-    if (config.viaPins) { for (const k of Object.keys(config.viaPins)) savedViaPins[k] = config.viaPins[k]; }
+    if (config.viaPins) {
+      for (const k of Object.keys(config.viaPins)) {
+        const vp = config.viaPins[k];
+        if (vp && isValidSpkiPin(vp)) savedViaPins[k] = vp;
+      }
+    }
     profile.viaPins = savedViaPins;
-    profile.hubId = config.hubId; profile.pin = config.pin; profile.tlsPort = config.tlsPort || 0; profile.manager = config.managerId;
+    const savedViaPinNexts: Record<string, string> = {};
+    if (config.viaPinNexts) {
+      for (const k of Object.keys(config.viaPinNexts)) {
+        const vp = savedViaPins[k] || '';
+        const vn = config.viaPinNexts[k];
+        if (vp && vn && isValidSpkiPin(vn) && !constantTimePinEqual(vp, vn)) savedViaPinNexts[k] = vn;
+      }
+    }
+    profile.viaPinNexts = savedViaPinNexts;
+    const normalizedPins = normalizePinSet(config.pin, config.pinNext || '');
+    profile.hubId = config.hubId; profile.pin = normalizedPins.primary; profile.pinNext = normalizedPins.next; profile.tlsPort = config.tlsPort || 0; profile.manager = config.managerId;
     this.model.profiles = this.model.profiles.filter((item: HubProfile): boolean => item.id !== profile.id).concat([profile]);
     if (settleRoute) await settleRoute(true);
     await this.model.selectProfile(profile);
@@ -1065,6 +1119,7 @@ export class ClientConnectionController {
     const networkRevision = this.networkRouteRevision, transport = this.routeTransport();
     let activeAddress = profile.baseUrl;
     let activePin = candidateTlsPin(profile.pin, false, profile.baseUrl, profile.tlsPort || 0);
+    let activePinNext = candidateTlsPinNext(profile.pin, profile.pinNext || '', false, profile.baseUrl, profile.tlsPort || 0);
     let activeIsVia = false;
     let automaticRoute = false;
     // The SSH watcher is registered before the roster probe creates the socket.
@@ -1076,20 +1131,21 @@ export class ClientConnectionController {
     try {
       await this.model.ssh.bind(this.model, (): boolean => this.foreground && !this.host.retired() && !this.host.forgettingProfiles().has(profile.id));
       if (!current()) return;
-      const candidates = this.routeCandidates(profile);
-      const allowAutomatic = !profile.manualAddressOrder && candidates.length > 1;
       const direct = async (required: boolean, admit: () => boolean, bearer: HubRouteTransport): Promise<MeshRouteCandidate> => {
-        if (candidates.length === 1 && !required) return candidates[0];
-        const ordered = allowAutomatic ? this.routePreferences.order(bearer, candidates) : candidates;
-        const eligible = allowAutomatic ? ordered.filter((route: MeshRouteCandidate): boolean =>
+        const activeProfile = this.model.profile.id === profile.id ? this.model.profile : profile;
+        const currentCandidates = this.routeCandidates(activeProfile);
+        const autoOrder = !activeProfile.manualAddressOrder && currentCandidates.length > 1;
+        if (currentCandidates.length === 1 && !required) return currentCandidates[0];
+        const ordered = autoOrder ? this.routePreferences.order(bearer, currentCandidates) : currentCandidates;
+        const eligible = autoOrder ? ordered.filter((route: MeshRouteCandidate): boolean =>
           !this.routePreferences.isDeferred(bearer, canonicalUrlKey(route.url))) : ordered;
-        const result = await Pairing.selectRoutes(eligible.length ? eligible : ordered, profile.hubId,
-          profile.manualAddressOrder, admit, access).catch(async (error: Error): Promise<RouteSelection<PairingTarget>> => {
+        const result = await Pairing.selectRoutes(eligible.length ? eligible : ordered, activeProfile.hubId,
+          activeProfile.manualAddressOrder, admit, access).catch(async (error: Error): Promise<RouteSelection<PairingTarget>> => {
           if (!admit() || !eligible.length || eligible.length === ordered.length) throw error;
           const deferred = ordered.filter((route: MeshRouteCandidate): boolean => !eligible.includes(route));
-          return Pairing.selectRoutes(deferred, profile.hubId, false, admit, access);
+          return Pairing.selectRoutes(deferred, activeProfile.hubId, false, admit, access);
         });
-        if (allowAutomatic && admit()) this.routePreferences.observe(bearer, this.routeSamples(result.attempts));
+        if (autoOrder && admit()) this.routePreferences.observe(bearer, this.routeSamples(result.attempts));
         if (!result.winner) throw new Error('hub_unavailable');
         return result.winner;
       };
@@ -1126,10 +1182,13 @@ export class ClientConnectionController {
       if (!current()) return;
       if (!proxy && (policy === 'always' || policy === 'fallback')) this.model.ssh.usingDirectAddress();
       if (chosen) {
-        activeAddress = chosen.url; activePin = chosen.pin; activeIsVia = chosen.isVia;
-        automaticRoute = allowAutomatic;
+        activeAddress = chosen.url; activePin = chosen.pin; activePinNext = chosen.pinNext || ''; activeIsVia = chosen.isVia;
+        const latestProfile = this.model.profile.id === profile.id ? this.model.profile : profile;
+        automaticRoute = !latestProfile.manualAddressOrder && this.routeCandidates(latestProfile).length > 1;
       } else if (proxy) {
-        activePin = profile.pin;
+        const proxyPins = normalizePinSet(profile.pin, profile.pinNext || '');
+        activePin = proxyPins.primary;
+        activePinNext = proxyPins.next;
       }
       this.model.activeUrl = activeAddress;
       this.model.activeRouteVia = activeIsVia;
@@ -1138,8 +1197,10 @@ export class ClientConnectionController {
     if (!current()) return;
     const routeKey = canonicalUrlKey(activeAddress);
     const dialFailure = (error: Error): void => {
-      const compatCode = error instanceof HttpFailure ? hubCompatFromErrorCode(error.code) : hubCompatFromErrorCode(error.message);
+      const code = error instanceof HttpFailure ? error.code : error.message;
+      const compatCode = hubCompatFromErrorCode(code);
       if (compatCode || this.model.hubCompat === 'appTooOld' ||
+        code === 'credentials_require_https' ||
         (error instanceof HttpFailure && (error.status === 401 || error.status === 403 ||
           error.code === 'cloudflare_access_required' || error.code === 'cloudflare_access_rejected'))) {
         this.host.connectionFailure(error);
@@ -1158,8 +1219,9 @@ export class ClientConnectionController {
     };
     let defaultOwner = '';
     this.host.setSessionToken(token);
-    const probe = new HubTransport(new EndpointConfig(activeAddress, profile.hubId, token, activePin, '', [], proxy, access));
+    let probe: HubTransport | undefined;
     try {
+      probe = new HubTransport(new EndpointConfig(activeAddress, profile.hubId, token, activePin, '', [], proxy, access, [], '', false, '', 0, undefined, activePinNext));
       const roster = Wire.parse(await probe.request('/api/v1/managers'));
       if (!current()) return;
       requireManagerList(roster['managers']);
@@ -1176,11 +1238,17 @@ export class ClientConnectionController {
       if (!current()) return;
       // A hub without manager support has one legacy scope. Never downgrade a named manager.
       if (!(error instanceof HttpFailure && error.status === 404 && !profile.manager)) { dialFailure(error as Error); return; }
-    } finally { probe.close(); }
+    } finally { probe?.close(); }
     if (!profile.manager && restore) await this.host.restoreSnapshot(generation, scope);
     if (!current()) return;
-    const config = new EndpointConfig(activeAddress, profile.hubId, token, activePin, profile.manager, [], proxy, access);
-    const repository = new HubRepository(config, this.host.local(), (): void => { if (this.model.owns(generation, scope)) this.model.unresolvedWrites = this.repository?.mutations?.blocked() || []; }, defaultOwner);
+    let repository: HubRepository;
+    try {
+      const config = new EndpointConfig(activeAddress, profile.hubId, token, activePin, profile.manager, [], proxy, access, [], '', false, '', 0, undefined, activePinNext);
+      repository = new HubRepository(config, this.host.local(), (): void => { if (this.model.owns(generation, scope)) this.model.unresolvedWrites = this.repository?.mutations?.blocked() || []; }, defaultOwner);
+    } catch (error) {
+      if (current()) dialFailure(error as Error);
+      return;
+    }
     // Keep the generic todo list domain-consistent with the write path: merge the personal module page only when
     // this manager/Hub advertises it (roster module_features authoritative, hello features fallback).
     repository.setPersonalModuleProbe((): boolean => {
@@ -1403,6 +1471,134 @@ export class ClientConnectionController {
     this.model.profiles = this.model.profiles.map((item: HubProfile): HubProfile => item.id === profile.id ? profile : item);
     await this.model.selectProfile(profile);
   }
+  private hasAuthenticatedPinTransport(): string {
+    if (this.model.profile.debugMock || this.model.demo || !this.model.connected) return '';
+    if (!this.helloHub || this.helloHub !== this.model.profile.hubId ||
+      this.helloGeneration !== this.model.connectionGeneration() || this.helloScope !== this.model.scope()) return '';
+    const activeUrl = (this.model.activeRouteUrl() || '').trim();
+    if (!activeUrl.toLowerCase().startsWith('https://')) return '';
+    return activeUrl;
+  }
+
+  private applyPinRotationAnnouncement(data: Record<string, Object>): boolean {
+    if (!this.model.profile.pin) return true;
+    const activeUrl = this.hasAuthenticatedPinTransport();
+    if (!activeUrl) return true;
+    if (!Wire.has(data, 'fp')) return true;
+    const rawFp = data['fp'];
+    if (typeof rawFp !== 'string') return true;
+    let announcedFpNext = '';
+    if (Wire.has(data, 'fp_next')) {
+      const rawNext = data['fp_next'];
+      if (rawNext !== null && rawNext !== undefined) {
+        if (typeof rawNext !== 'string') return true;
+        announcedFpNext = rawNext;
+      }
+    }
+    const current = normalizePinSet(this.model.profile.pin, this.model.profile.pinNext || '');
+    const rotated = applyPinAnnouncement(current.primary, current.next, rawFp, announcedFpNext);
+    if (rotated.primary === current.primary && rotated.next === current.next) return true;
+    const profileId = this.model.profile.id;
+    const primaryPromoted = rotated.primary !== current.primary;
+    this.model.profile.pin = rotated.primary;
+    this.model.profile.pinNext = rotated.next;
+    for (const item of this.model.profiles) {
+      if (item.id === profileId && item !== this.model.profile) {
+        item.pin = rotated.primary;
+        item.pinNext = rotated.next;
+      }
+    }
+    let sshReconciled = true;
+    if (primaryPromoted && typeof this.model.ssh?.adoptRotatedPin === 'function') {
+      sshReconciled = this.model.ssh.adoptRotatedPin(current.primary, rotated.primary);
+    } else if (primaryPromoted && this.activeRouteProxied) {
+      sshReconciled = false;
+    }
+    const transport = this.repository?.transport;
+    if (!this.model.activeRouteVia && transport && typeof transport.updatePinSet === 'function' &&
+      (this.activeRouteProxied || !!candidateTlsPin(rotated.primary, false, activeUrl, this.model.profile.tlsPort || 0))) {
+      transport.updatePinSet(rotated.primary, rotated.next);
+    }
+    this.host.saveProfiles().catch((): void => {});
+    if (primaryPromoted && this.activeRouteProxied && !sshReconciled) {
+      this.reconnectNow('route');
+      return false;
+    }
+    return true;
+  }
+
+  private clonePinMap(source: Record<string, string>): Record<string, string> {
+    const copy: Record<string, string> = {};
+    const keys = Object.keys(source);
+    for (let i = 0; i < keys.length; i++) {
+      copy[keys[i]] = source[keys[i]];
+    }
+    return copy;
+  }
+
+  private applyMeshRelayPinRotation(data: Record<string, Object>): void {
+    const activeUrl = this.hasAuthenticatedPinTransport();
+    if (!activeUrl) return;
+    const existingViaPins = this.model.profile.viaPins || {};
+    if (Object.keys(existingViaPins).length === 0) return;
+    const mesh = Wire.object(data, 'mesh');
+    const rows = Wire.rows(mesh, 'hubs');
+    if (rows.length === 0) return;
+    const announcements: MeshHubPinAnnouncement[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const hasFp = Wire.has(row, 'fp') && typeof row['fp'] === 'string';
+      const fp = hasFp ? (row['fp'] as string) : '';
+      let hasValidFpNext = true;
+      let fpNext = '';
+      if (Wire.has(row, 'fp_next')) {
+        const rawNext = row['fp_next'];
+        if (rawNext !== null && rawNext !== undefined) {
+          if (typeof rawNext === 'string') {
+            fpNext = rawNext;
+          } else {
+            hasValidFpNext = false;
+          }
+        }
+      }
+      const announcement: MeshHubPinAnnouncement = {
+        hubId: Wire.text(row, 'hub_id'),
+        center: Wire.bool(row, 'center'),
+        endpoints: Wire.strings(row, 'endpoints'),
+        tlsPort: Wire.number(row, 'tls_port', 0),
+        hasFp,
+        fp,
+        hasValidFpNext,
+        fpNext
+      };
+      announcements.push(announcement);
+    }
+    const reconciled = reconcileMeshRelayPins(
+      this.model.profile.hubId,
+      existingViaPins,
+      this.model.profile.viaPinNexts || {},
+      announcements
+    );
+    if (!reconciled.changed) return;
+    const profileId = this.model.profile.id;
+    this.model.profile.viaPins = this.clonePinMap(reconciled.viaPins);
+    this.model.profile.viaPinNexts = this.clonePinMap(reconciled.viaPinNexts);
+    for (const item of this.model.profiles) {
+      if (item.id === profileId && item !== this.model.profile) {
+        item.viaPins = this.clonePinMap(reconciled.viaPins);
+        item.viaPinNexts = this.clonePinMap(reconciled.viaPinNexts);
+      }
+    }
+    const transport = this.repository?.transport;
+    if (this.model.activeRouteVia && transport && typeof transport.updatePinSet === 'function') {
+      const activeKey = canonicalUrlKey(activeUrl);
+      if (reconciled.updatedKeys.includes(activeKey) && reconciled.viaPins[activeKey]) {
+        transport.updatePinSet(reconciled.viaPins[activeKey], reconciled.viaPinNexts[activeKey] || '');
+      }
+    }
+    this.host.saveProfiles().catch((): void => {});
+  }
+
   resetDisconnectedState(forDemo: boolean = false): void {
     this.host.clearPendingSeen();
     if (forDemo) { AssistantViewModel.forgetProfile('demo'); conversationTopicsStore.forgetHub('demo'); }
@@ -1722,6 +1918,8 @@ export class ClientConnectionController {
         this.model.connected = true; this.model.error = '';
         this.model.hubCompat = compat;
         if (compat === 'ok') this.model.hubCompatDetail = '';
+        if (!this.applyPinRotationAnnouncement(data)) return;
+        this.applyMeshRelayPinRotation(data);
         conversationTopicsStore.reconnect(this.model);
         this.repository?.transport.hello(this.model.helloFeaturesList());
         const generation = this.model.connectionGeneration(), scope = this.model.scope();
@@ -1735,6 +1933,8 @@ export class ClientConnectionController {
         this.model.reconcileWrites().then(async (): Promise<void> => {
           if (helloCurrent()) await this.host.hydrateSessionListAfterHello(generation, scope);
         }).then(async (): Promise<void> => { if (helloCurrent()) await this.host.flushNotification(); }).then((): void => { if (helloCurrent()) void this.model.drainAutoSendOfflineQueue(); }).catch((error: Error): void => { if (helloCurrent()) this.failure(error); });
+      } else if (type === 'endpoints') {
+        this.applyPinRotationAnnouncement(data);
       } else if (type === FEATURES_CHANGED) {
         // The socket stayed up: only what follows from the features changes, nothing else a hello starts.
         if (!this.model.connected) return;
@@ -2097,9 +2297,9 @@ export class ClientConnectionController {
       const isViaTarget = (this.model.profile.viaAddresses || []).some((viaUrl: string): boolean => canonicalUrlKey(viaUrl) === cleanKey);
       if (typeof Pairing.reachableRoute === 'function') {
         if (isViaTarget) {
-          await Pairing.reachableRoute('', [], [clean], this.model.profile.hubId, '', (): boolean => !this.host.retired(), access, true, false, 0, this.model.profile.viaPins);
+          await Pairing.reachableRoute('', [], [clean], this.model.profile.hubId, '', (): boolean => !this.host.retired(), access, true, false, 0, this.model.profile.viaPins, '', this.model.profile.viaPinNexts);
         } else {
-          await Pairing.reachableRoute(clean, [], [], this.model.profile.hubId, this.model.profile.pin, (): boolean => !this.host.retired(), access, true, false, this.model.profile.tlsPort || 0);
+          await Pairing.reachableRoute(clean, [], [], this.model.profile.hubId, this.model.profile.pin, (): boolean => !this.host.retired(), access, true, false, this.model.profile.tlsPort || 0, undefined, this.model.profile.pinNext || '');
         }
       } else {
         await Pairing.reachable(clean, [], this.model.profile.hubId, this.model.profile.pin, (): boolean => !this.host.retired(), access, true);

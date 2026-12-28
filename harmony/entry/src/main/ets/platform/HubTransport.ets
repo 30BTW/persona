@@ -8,7 +8,18 @@ import {
   hubCompatFromErrorCode,
   hubCompatHeaders
 } from '../core/HubCompat';
-import { MAX_VIA_CANDIDATES, canonicalUrlKey, isAllowedAltAddress, isLanAltUrl, normalizeViaHttpsUrl } from '../core/MeshPairing';
+import {
+  MAX_VIA_CANDIDATES,
+  canonicalUrlKey,
+  constantTimePinEqual,
+  isAllowedAltAddress,
+  isLanAltUrl,
+  isValidSpkiPin,
+  normalizePinSet,
+  normalizeViaHttpsUrl,
+  pinSetMatches
+} from '../core/MeshPairing';
+import type { SpkiPinSet } from '../core/MeshPairing';
 import { SocketReceiveBuffer } from '../core/SocketReceiveBuffer';
 import { ReconnectEpochFence } from '../core/ReconnectEpochFence';
 import { isMeasuredRequest, isSocketCloseCode, urlTemplate } from '../core/NetworkTelemetry';
@@ -109,6 +120,7 @@ export class EndpointConfig {
   readonly hubId: string;
   readonly token: string;
   readonly pin: string;
+  readonly pinNext: string;
   readonly managerId: string;
   readonly alternateUrls: string[];
   readonly viaUrls: string[];
@@ -117,6 +129,7 @@ export class EndpointConfig {
   readonly hubName: string;
   readonly tlsPort: number;
   readonly viaPins: Record<string, string>;
+  readonly viaPinNexts: Record<string, string>;
   readonly proxy: TransportProxy | undefined;
   readonly access: HubAccess | undefined;
   constructor(
@@ -133,14 +146,18 @@ export class EndpointConfig {
     activeIsVia: boolean = false,
     hubName: string = '',
     tlsPort: number = 0,
-    viaPins?: Record<string, string>
+    viaPins?: Record<string, string>,
+    pinNext: string = '',
+    viaPinNexts?: Record<string, string>
   ) {
     // URL parsers can canonicalize aliases such as 127.1 to 127.0.0.1. Check the input too.
     this.literalLoopback = isDebugLoopbackMockUrl(baseUrl, true);
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.hubId = hubId;
     this.token = token;
-    this.pin = normalizePin(pin);
+    const normalizedPins = normalizePinSet(normalizePin(pin), normalizePin(pinNext));
+    this.pin = normalizedPins.primary;
+    this.pinNext = normalizedPins.next;
     this.managerId = managerId;
     this.proxy = proxy; this.access = access;
     if (alternateUrls.length > 8) throw new Error('invalid_endpoint');
@@ -172,10 +189,24 @@ export class EndpointConfig {
       for (let i = 0; i < keys.length; i++) {
         const k = keys[i];
         const v = viaPins[k];
-        if (typeof v === 'string' && v.trim()) clonedViaPins[k] = v.trim();
+        if (typeof v === 'string' && v.trim()) clonedViaPins[k] = normalizePin(v);
       }
     }
     this.viaPins = clonedViaPins;
+    const clonedViaPinNexts: Record<string, string> = {};
+    if (viaPinNexts) {
+      const keys = Object.keys(viaPinNexts);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        const primaryVia = clonedViaPins[k] || '';
+        const v = viaPinNexts[k];
+        if (primaryVia && typeof v === 'string' && v.trim()) {
+          const normalizedNext = normalizePinSet(primaryVia, normalizePin(v)).next;
+          if (normalizedNext) clonedViaPinNexts[k] = normalizedNext;
+        }
+      }
+    }
+    this.viaPinNexts = clonedViaPinNexts;
   }
 }
 
@@ -277,7 +308,7 @@ export interface HttpTextResponse {
 function normalizePin(pin: string): string {
   if (!pin) return '';
   const normalized = pin.trim();
-  if (!/^[A-Za-z0-9_-]{43}$/.test(normalized)) throw new Error('invalid_pin');
+  if (!isValidSpkiPin(normalized)) throw new Error('invalid_pin');
   return normalized;
 }
 
@@ -382,19 +413,12 @@ function sha256SPKI(publicKey: cryptoFramework.PubKey): string {
   return new util.Base64Helper().encodeToStringSync(digest.data, util.Type.BASIC_URL_SAFE).replace(/=+$/, '');
 }
 
-async function certificateMatchesPin(encoded: cert.EncodingBlob, pin: string): Promise<boolean> {
+async function certificateMatchesPinSet(encoded: cert.EncodingBlob, pin: string, pinNext: string = ''): Promise<boolean> {
   if ((encoded.encodingFormat !== cert.EncodingFormat.FORMAT_DER && encoded.encodingFormat !== cert.EncodingFormat.FORMAT_PEM) ||
     encoded.data.length > 128 * 1024) return false;
   const x509 = await cert.createX509Cert(encoded);
   const actual = await sha256SPKI(x509.getPublicKey());
-  return constantTimeEqual(actual, pin);
-}
-
-function constantTimeEqual(left: string, right: string): boolean {
-  let difference = left.length ^ right.length;
-  const max = Math.max(left.length, right.length);
-  for (let i = 0; i < max; i++) difference |= (left.charCodeAt(i) || 0) ^ (right.charCodeAt(i) || 0);
-  return difference === 0;
+  return pinSetMatches(actual, pin, pinNext);
 }
 
 function errorCode(body: string, path: string, method: string, status: number): string {
@@ -562,7 +586,8 @@ export class HubTransport {
   private readonly endpoint: ParsedEndpoint;
   private readonly hubId: string;
   private readonly token: string;
-  private readonly pin: string;
+  private pin: string;
+  private pinNext: string;
   private readonly managerId: string;
   private readonly streamPath: string;
   private readonly proxy: TransportProxy | undefined;
@@ -616,8 +641,12 @@ export class HubTransport {
     this.access = config.access; this.credentialOrigin = hubCredentialOrigin(config.baseUrl);
     this.hubId = config.hubId;
     this.token = config.token;
-    // Preserve hub SHA-256 `fp` pins on saved EndpointConfig/HubProfile, stripping only per-connection when dialing LAN HTTP alternates.
-    this.pin = (this.endpoint.scheme !== 'https' && isLanAltUrl(config.baseUrl)) ? '' : config.pin;
+    // Preserve hub SHA-256 `fp`/`fp_next` pins on saved EndpointConfig/HubProfile, stripping only per-connection when dialing LAN HTTP alternates.
+    const stripLanPin = this.endpoint.scheme !== 'https' && isLanAltUrl(config.baseUrl);
+    const emptyPins: SpkiPinSet = { primary: '', next: '' };
+    const activePins: SpkiPinSet = stripLanPin ? emptyPins : normalizePinSet(config.pin, config.pinNext);
+    this.pin = activePins.primary;
+    this.pinNext = activePins.next;
     const isVideoStream = /^\/api\/v1\/machines\/[^/]+\/screen\/video\/connect(?:\?|$)/.test(streamPath);
     this.inboundLimit = streamPath === '/api/v1/ws' ? MAX_HUB_EVENT_BYTES : isVideoStream ? 8 * 1024 * 1024 : MAX_FRAME_BYTES;
     this.managerId = config.managerId; this.streamPath = streamPath; routePath(this.endpoint, streamPath);
@@ -631,6 +660,19 @@ export class HubTransport {
 
   getCloseCode(): number { return this.closeCode; }
   getCloseReason(): string { return this.closeReason; }
+  getPinSet(): SpkiPinSet { return { primary: this.pin, next: this.pinNext }; }
+  updatePinSet(pin: string, pinNext: string = ''): void {
+    if (this.endpoint.scheme !== 'https') {
+      if (pin || pinNext) throw new Error('pin_requires_https');
+      this.pin = '';
+      this.pinNext = '';
+      return;
+    }
+    const normalized = normalizePinSet(normalizePin(pin), normalizePin(pinNext));
+    if (this.pin && !normalized.primary) throw new Error('invalid_pin');
+    this.pin = normalized.primary;
+    this.pinNext = normalized.next;
+  }
 
   private streamNetwork:StreamNetworkRule|undefined;
   private outgoingLimit(opcode:number):number {
@@ -649,7 +691,7 @@ export class HubTransport {
     this.assertLive(this.generation); this.children = this.children.filter((child: HubTransport) => !child.closed);
     if (this.children.length >= 4) throw new Error('stream_limit');
     const streamManager = extensionStreamManagerOverride(path, this.managerId);
-    const config = new EndpointConfig(this.endpoint.origin + this.endpoint.basePath, this.hubId, this.token, this.pin, streamManager, [], this.proxy, this.access);
+    const config = new EndpointConfig(this.endpoint.origin + this.endpoint.basePath, this.hubId, this.token, this.pin, streamManager, [], this.proxy, this.access, [], '', false, '', 0, undefined, this.pinNext);
     config.debugLoopbackMock = this.debugLoopbackMock;
     if (network && (!network.current() || this.proxy && network.directOnly)) throw new Error('audio_network_unverified');
     const child = new HubTransport(config, path); child.streamNetwork=network; this.children.push(child); return child;
@@ -748,7 +790,7 @@ export class HubTransport {
       if (context.x509Certs && context.x509Certs.length) encoded = await context.x509Certs[0].getEncoded();
       else if (context.pemCerts && context.pemCerts.length) encoded = { data: utf8(context.pemCerts[0]), encodingFormat: cert.EncodingFormat.FORMAT_PEM };
       else return false;
-      const valid = await certificateMatchesPin(encoded, this.pin);
+      const valid = await certificateMatchesPinSet(encoded, this.pin, this.pinNext);
       setStatus(valid ? 'matched' : 'pin_mismatch');
       return valid;
     } catch (error) {
@@ -1234,7 +1276,7 @@ export class HubTransport {
     if (this.pin) {
       this.connectionStage = 'cert_pin';
       const remote = await this.withTimeout(ws.getRemoteCertificate(), REQUEST_TIMEOUT_MS, 'certificate_timeout');
-      if (!await certificateMatchesPin(remote, this.pin)) throw new Error('hub_pin_mismatch');
+      if (!await certificateMatchesPinSet(remote, this.pin, this.pinNext)) throw new Error('hub_pin_mismatch');
     }
     this.assertLive(generation); this.socketTrusted = true;
     this.connectionStage = 'upgrade_key';
@@ -1339,7 +1381,7 @@ export class HubTransport {
     const upgrade = (parsed.get('upgrade') || '').toLowerCase().split(',').map((v: string) => v.trim());
     const connection = (parsed.get('connection') || '').toLowerCase().split(',').map((v: string) => v.trim());
     const accept = parsed.get('sec-websocket-accept') || '';
-    if (!accept || !this.socketTrusted || !this.upgradeRequested || !upgrade.includes('websocket') || !connection.includes('upgrade') || !constantTimeEqual(accept, this.expectedAccept)) {
+    if (!accept || !this.socketTrusted || !this.upgradeRequested || !upgrade.includes('websocket') || !connection.includes('upgrade') || !constantTimePinEqual(accept, this.expectedAccept)) {
       this.failSocket(new Error('invalid_upgrade')); return;
     }
     this.rx.consume(end + 4);

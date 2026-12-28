@@ -9,7 +9,13 @@ import * as meetings from '../entry/src/main/ets/core/MeetingsBooking.ts';
 import * as watches from '../entry/src/main/ets/core/AssistantWatches.ts';
 import { evaluateInteractiveApprovalSafety } from '../entry/src/main/ets/core/XiaoYiInteractiveCardState.ts';
 import { scopeKey } from '../entry/src/main/ets/core/Domain.ts';
-import { candidateTlsPin } from '../entry/src/main/ets/core/MeshPairing.ts';
+import {
+  candidateTlsPin,
+  candidateTlsPinNext,
+  constantTimePinEqual,
+  isValidSpkiPin,
+  normalizePinSet
+} from '../entry/src/main/ets/core/MeshPairing.ts';
 
 const main = new URL('../entry/src/main/', import.meta.url);
 const read = path => readFileSync(new URL(path, main), 'utf8');
@@ -42,9 +48,31 @@ const screenLock = {};
 class HttpFailure extends Error {
   constructor(status) { super('http_error'); this.status = status; }
 }
+class EndpointConfig {
+  constructor(
+    baseUrl = '', hubId = '', token = '', pin = '', managerId = '', alternateUrls = [], proxy = undefined,
+    access = undefined, viaUrls = [], activeUrl = '', activeIsVia = false, hubName = '', tlsPort = 0,
+    viaPins = {}, pinNext = '', viaPinNexts = {}
+  ) {
+    Object.assign(this, {
+      baseUrl, hubId, token, pin, managerId, alternateUrls, proxy, access,
+      viaUrls, activeUrl, activeIsVia, hubName, tlsPort, viaPins, pinNext, viaPinNexts
+    });
+  }
+}
+class Pairing {
+  static async reachableRoute(...args) {
+    if (typeof Pairing.onReachableRoute === 'function') return Pairing.onReachableRoute(...args);
+    return { url: args[0], isVia: false, pin: args[4] || '', pinNext: args[11] || '' };
+  }
+}
 class HubTransport {
-  constructor(config) { this.config = config; }
+  constructor(config) {
+    this.config = config;
+    if (Array.isArray(HubTransport.created)) HubTransport.created.push(config);
+  }
   async request(path) {
+    if (Array.isArray(HubTransport.requests)) HubTransport.requests.push({ path, config: this.config });
     assert.equal(path, '/api/v1/managers');
     return JSON.stringify(HubTransport.roster);
   }
@@ -52,7 +80,7 @@ class HubTransport {
 }
 const service = ark('xiaoyi/HeadlessHubService', 'HeadlessHubService, HeadlessHubFailure', {
   ...replay, ...actions, ...catalog, ...meetings, ...watches, ...routes, ...compat, Wire, HubProfile,
-  candidateTlsPin, intakeAmount, intakeRoute, screenLock, HttpFailure, HubTransport, EndpointConfig: class {}, scopeKey, approvalImpact, evaluateInteractiveApprovalSafety,
+  candidateTlsPin, candidateTlsPinNext, constantTimePinEqual, isValidSpkiPin, normalizePinSet, intakeAmount, intakeRoute, screenLock, HttpFailure, HubTransport, EndpointConfig, Pairing, scopeKey, approvalImpact, evaluateInteractiveApprovalSafety,
   util: { generateRandomUUID: () => 'op-1' }, LocalStore: class {}, CredentialVault: class {},
   loadAgentSetups: JSON.parse, setTimeout: (fn) => setTimeout(fn, 0)
 });
@@ -193,6 +221,6 @@ const request = (taskId, userInput, contextId = 'ctx') => ({ taskId, userInput, 
 
 export {
   fixture, ark, sink, request, a2a, XiaoYiA2AEngine, State, service, runtime, entities, profile,
-  storageKey, screenLock, samples, read, HttpFailure, HubTransport, Wire, scopeKey, actions, catalog,
+  storageKey, screenLock, samples, read, HttpFailure, HubTransport, EndpointConfig, Pairing, Wire, scopeKey, actions, catalog,
   HeadlessHubService, HeadlessHubFailure, XiaoYiRuntimeContext, main, lockedReads, routes
 };

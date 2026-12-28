@@ -125,6 +125,57 @@ export function isCompactPairingSheet(sheetKind: string, isWide: boolean): boole
   return sheetKind === 'connect' && !isWide;
 }
 
+export interface WidePairingStateSnapshot {
+  readonly isWideConnect: boolean;
+  readonly pairByPassword: boolean;
+  readonly passwordAuthorizing: boolean;
+  readonly editingPairSsh: boolean;
+  readonly pairAccessID: string;
+  readonly pairAccessSecret: string;
+  readonly pairAccessExpanded: boolean;
+  readonly pairSshConfigured: boolean;
+  readonly verifyingTrust: boolean;
+  readonly confirmingScan: boolean;
+  readonly compactScanActive?: boolean;
+  readonly scanAllowWide?: boolean;
+}
+
+export interface WidePairingReconciliationPlan {
+  readonly reconcile: boolean;
+  readonly bumpPairingRevision: boolean;
+  readonly clearTransport: boolean;
+  readonly cancelPasswordLogin: boolean;
+  readonly retireCompactScan: boolean;
+}
+
+/**
+ * Reconcile compact-only pairing state when the connect sheet runs in wide mode
+ * (`!isCompactPairingSheet`), where password login, Cloudflare Access, SSH
+ * tunnel controls, and compact-only QR scan/confirmation flows are incompatible
+ * and would otherwise leak invisibly or wedge wide buttons.
+ */
+export function planWidePairingReconciliation(state: WidePairingStateSnapshot): WidePairingReconciliationPlan {
+  if (!state.isWideConnect) {
+    return { reconcile: false, bumpPairingRevision: false, clearTransport: false, cancelPasswordLogin: false, retireCompactScan: false };
+  }
+  const hasCompactOnlyScan = Boolean(state.compactScanActive) || (state.confirmingScan && !state.scanAllowWide);
+  const hasInvisibleAuth = state.pairByPassword || state.passwordAuthorizing || state.editingPairSsh ||
+    !!state.pairAccessID || !!state.pairAccessSecret || state.pairAccessExpanded || state.pairSshConfigured;
+  if (!hasInvisibleAuth && !hasCompactOnlyScan) {
+    return { reconcile: false, bumpPairingRevision: false, clearTransport: false, cancelPasswordLogin: false, retireCompactScan: false };
+  }
+  const hasInFlightOrCreds = state.passwordAuthorizing || state.pairSshConfigured || state.editingPairSsh ||
+    !!state.pairAccessID || !!state.pairAccessSecret ||
+    (state.pairByPassword && (state.verifyingTrust || state.confirmingScan));
+  return {
+    reconcile: true,
+    bumpPairingRevision: hasInFlightOrCreds,
+    clearTransport: hasInFlightOrCreds,
+    cancelPasswordLogin: state.pairByPassword || state.passwordAuthorizing,
+    retireCompactScan: hasCompactOnlyScan
+  };
+}
+
 export function usesCustomSheetHeader(sheetKind: string, isWide: boolean): boolean {
   return sheetKind === 'newagent' || sheetKind === 'tour' || isCompactPairingSheet(sheetKind, isWide);
 }

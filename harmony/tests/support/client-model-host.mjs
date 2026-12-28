@@ -78,7 +78,7 @@ registerHooks({
       export const segment = encodeURIComponent;
       export const withSourceContext = text => text;
       export const messageDisplay = text => text;
-      export const nativeNotifications = {async clear(){},features(){return ['elicitation'];}};
+      export const nativeNotifications = {async initialize(){},async clear(){},features(){return ['elicitation'];}};
       export const nativeLiveView = {async initialize(){},async receiveFleetEvent(){},async syncFromModel(){},async stopNow(){},setForeground(){}};
       export function decodeContinuationState(){return undefined;}
       export async function clearWidgetSnapshot(){}

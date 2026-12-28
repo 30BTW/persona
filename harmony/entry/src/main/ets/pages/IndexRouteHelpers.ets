@@ -58,7 +58,7 @@ export interface PairFailureResolution {
   readonly expandAccess: boolean;
 }
 
-export function classifyIndexPairFailure(error: Error): PairFailureResolution {
+export function classifyIndexPairFailure(error: Error, hasCloudflareAccess: boolean = false): PairFailureResolution {
   const cause = error as Object as Record<string, Object>;
   const raw = cause['code'];
   const name = typeof raw === 'string' && raw ? raw : error.message;
@@ -73,7 +73,10 @@ export function classifyIndexPairFailure(error: Error): PairFailureResolution {
   if (['hub_identity_mismatch', 'hub_pin_mismatch', 'tls_pin_mismatch'].includes(name)) {
     return { diagnosticCode, errorKey: 'hub_identity_error', expandAccess: false };
   }
-  if (['credentials_require_https', 'invalid_pairing', 'invalid_pin', 'hub_unavailable', 'pairing_already_used'].includes(name)) {
+  if (name === 'credentials_require_https') {
+    return { diagnosticCode, errorKey: name, expandAccess: hasCloudflareAccess };
+  }
+  if (['invalid_pairing', 'invalid_pin', 'hub_unavailable', 'pairing_already_used'].includes(name)) {
     return { diagnosticCode, errorKey: name, expandAccess: false };
   }
   return {
@@ -560,7 +563,7 @@ export function bindIndexDeviceAndUrgentCalls(
 export interface IndexPairingHost {
   uiContext: UIContext;
   model: ClientModel;
-  pairSsh: PairingSsh;
+  pairSsh?: PairingSsh;
   address: string;
   pairCode: string;
   accessID: string;
@@ -622,8 +625,14 @@ export function runIndexConfirmScannedPairing(host: IndexPairingHost, value: str
   const pairing = Pairing.parse(value);
   const revision = host.nextScanRevision();
   const active = (): boolean => host.isScanActive(revision);
-  const cancel = (): void => { if (active()) host.setConfirmingScan(false); };
+  const cancel = (): void => {
+    if (active() || (revision === host.getScanRevision() && host.getConfirmingScan())) host.setConfirmingScan(false);
+  };
   host.setConfirmingScan(true);
+  if (!active()) {
+    host.setConfirmingScan(false);
+    return;
+  }
   try {
     host.uiContext.showAlertDialog({
       title: tr('phone_pair_title'),
@@ -633,7 +642,10 @@ export function runIndexConfirmScannedPairing(host: IndexPairingHost, value: str
       secondaryButton: {
         value: tr('connect'),
         action: () => {
-          if (!active()) return;
+          if (!active()) {
+            if (revision === host.getScanRevision() && host.getConfirmingScan()) host.setConfirmingScan(false);
+            return;
+          }
           host.setConfirmingScan(false);
           host.onScannedConfirmed(value);
         }
@@ -693,7 +705,12 @@ export async function runIndexChoosePairingPhoto(host: IndexPairingHost, useSyst
     } catch (_) {
       throw new Error(classifyUnrecognizedPairQr(codes[0]));
     }
-    runIndexConfirmScannedPairing(host, codes[0]);
+    if (allowWide) host.setScanAllowWide?.(true);
+    try {
+      runIndexConfirmScannedPairing(host, codes[0]);
+    } finally {
+      if (allowWide && !host.getConfirmingScan()) host.setScanAllowWide?.(false);
+    }
     host.setScanning(false);
   } catch (err) {
     const code = (err as BusinessError).code;
@@ -730,7 +747,7 @@ export async function runIndexConnectPairing(host: IndexPairingHost): Promise<vo
     }
     const input = isPairingAddress(trimmedAddr) ? Pairing.parse(trimmedAddr) : Pairing.manual(trimmedAddr, code.trim());
     input.setCloudflareAccess(aid, asec);
-    const pairing = host.pairSsh.prepare(input, current);
+    const pairing = host.pairSsh ? host.pairSsh.prepare(input, current) : input;
     const target: PairingTarget = await pairing.inspect();
     if (!current()) return;
     host.setVerifyingTrust?.(true);
@@ -738,7 +755,7 @@ export async function runIndexConnectPairing(host: IndexPairingHost): Promise<vo
     const cancelTrust = (): void => {
       if (!host.stillSamePairingRevision()) return;
       host.setVerifyingTrust?.(false);
-      host.pairSsh.cancelAttempt();
+      host.pairSsh?.cancelAttempt();
     };
     host.uiContext.showAlertDialog({
       title: tr('verify'),
@@ -758,7 +775,7 @@ export async function runIndexConnectPairing(host: IndexPairingHost): Promise<vo
     if (!host.stillSamePairingRevision()) return;
     host.setVerifyingTrust?.(false);
     if (!current()) return;
-    host.pairSsh.cancelAttempt();
+    host.pairSsh?.cancelAttempt();
     host.onPairFailure(error as Error);
   } finally {
     if (host.model.owns(generation, scope)) host.model.busy = false;

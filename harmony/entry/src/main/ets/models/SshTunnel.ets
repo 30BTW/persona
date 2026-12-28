@@ -55,7 +55,7 @@ class SshOwner {
   readonly scope: string;
   readonly generation: number;
   readonly baseUrl: string;
-  readonly pin: string;
+  pin: string;
   readonly epoch: number;
   readonly pairing: number;
   readonly admit: () => boolean;
@@ -133,6 +133,15 @@ export class SshTunnel {
       throw new Error('ssh_invalid_config');
   }
   profileAddress(): string { return this.owner?.baseUrl || ''; }
+  /** Reconcile the bound SSH owner pin after an authenticated Hub hello promotes a staged SPKI pin. */
+  adoptRotatedPin(previousPin: string, nextPin: string): boolean {
+    const owner = this.owner;
+    if (!owner || !previousPin || !nextPin || !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(nextPin)) return false;
+    if (owner.pin !== previousPin) return false;
+    if (owner.client.profile.id !== owner.profile || owner.client.profile.pin !== nextPin) return false;
+    owner.pin = nextPin;
+    return true;
+  }
   usingDirectAddress(): void {
     if (this.owner?.current() && !this.lease && this.configuration.enabled && this.configuration.routePolicy !== 'legacy') {
       this.phase = 'direct'; this.error = '';
