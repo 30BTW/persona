@@ -101,8 +101,14 @@ func ClassifyUnitSession(u Unit, st *store.State) entry.SessionClass {
 	var seenByPersona bool
 	var seenClass entry.SessionClass
 	if st != nil {
-		if h := st.QuoteHint(u.Ref); h.ByPersona || h.SessionClass.Valid() {
-			seenByPersona = h.ByPersona
+		h := st.QuoteHint(u.Ref)
+		if h.ByPersona ||
+			strings.EqualFold(strings.TrimSpace(h.FirstMsgOrigin), "notice") ||
+			strings.EqualFold(strings.TrimSpace(h.FirstMsgRelay), relay.RelayPersonaStrong) ||
+			strings.EqualFold(strings.TrimSpace(h.FirstMsgRelay), relay.Persona) {
+			seenByPersona = true
+		}
+		if h.SessionClass.Valid() {
 			seenClass = h.SessionClass
 		}
 	}

@@ -66,6 +66,9 @@ func (s *State) keepResidentExportRuleWith(r *LedgerRule, st *store.State, asOf 
 		recallTier1 = batch.recallTier1
 	}
 	if !recallTier1 {
+		if isSupersededByLiveRuleWith(s, r.ID, batch) {
+			return false
+		}
 		if r.Status.StandingEligible() {
 			return true
 		}
@@ -213,7 +216,7 @@ func toResidentItemWithBatch(s *State, st *store.State, r *LedgerRule, asOfDay s
 	// diagnostics stay internal. Automatic-hard failures carry their exact shared reason; tombstone
 	// removals are reported separately by the carrier pre-filter as excluded/ledger_tombstoned.
 	switch standingDisqualifiedReason {
-	case entry.ExitReasonAutoHardSafetyBlocked, entry.ExitReasonAutoHardNoUserQuote:
+	case entry.ExitReasonAutoHardSafetyBlocked, entry.ExitReasonAutoHardNoUserQuote, entry.ExitReasonSupersededByAuthority:
 	default:
 		standingDisqualifiedReason = ""
 	}
@@ -229,6 +232,13 @@ func toResidentItemWithBatch(s *State, st *store.State, r *LedgerRule, asOfDay s
 		}
 	}
 	privTier, _ := ComputeRulePrivacyTier(r, privLookup, privRV, privExp)
+	demotedByConflict := isSupersededByLiveRuleWith(s, r.ID, batch)
+	var supersedesID string
+	var supersedesIDs []string
+	if r.MergedInto == "" && r.Status.Live() && !demotedByConflict && !isRuleTombstonedWith(s, r, batch) && ruleCanExertSupersessionWith(r, st, batch) {
+		supersedesID = r.PrimarySupersededRuleID()
+		supersedesIDs = r.AllSupersededRuleIDs()
+	}
 	item := entry.ResidentLedgerItem{
 		ID:                         r.ID,
 		Kind:                       string(r.Kind),
@@ -259,8 +269,9 @@ func toResidentItemWithBatch(s *State, st *store.State, r *LedgerRule, asOfDay s
 		HotSlotEligible:            hotEligible,
 		RankScore:                  rankScoreWith(s, r, st, asOfDay, batch),
 		PermissionPolarity:         effectivePermissionPolarityWith(r, st, batch),
-		SupersedesRuleID:           r.SupersedesRuleID,
-		DemotedByConflict:          isSupersededByLiveRuleWith(s, r.ID, batch),
+		SupersedesRuleID:           supersedesID,
+		SupersedesRuleIDs:          supersedesIDs,
+		DemotedByConflict:          demotedByConflict,
 		MemoryClassV06:             string(ruleMemoryClassV06With(r, st, preserveCoreProfile, batch)),
 	}
 	recallTier1 := RecallTier1Enabled()

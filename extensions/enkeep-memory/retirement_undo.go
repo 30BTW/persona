@@ -499,6 +499,28 @@ func (a *app) undoRetirementOperation(_ context.Context, opID string) (ledger.Un
 		if uerr != nil {
 			return false, uerr
 		}
+		if phase.LedgerMutated && phase.Op.Kind == ledger.RetireOpConflictRetire && len(phase.RestoredLiveRules) > 0 {
+			for _, rec := range phase.Op.Rules {
+				if rec.Before.SupersedesRuleID == rec.After.SupersedesRuleID {
+					continue
+				}
+				r := ls.Rules[rec.RuleID]
+				if r == nil || len(r.SupersedesRuleIDs) == 0 || r.SupersedesRuleID != rec.Before.SupersedesRuleID {
+					continue
+				}
+				kept := make([]string, 0, len(r.SupersedesRuleIDs))
+				for _, tid := range r.SupersedesRuleIDs {
+					if phase.RestoredLiveRules[tid] {
+						continue
+					}
+					kept = append(kept, tid)
+				}
+				if rec.Before.SupersedesRuleID != "" && !slices.Contains(kept, rec.Before.SupersedesRuleID) {
+					kept = append(kept, rec.Before.SupersedesRuleID)
+				}
+				r.SetSupersededRuleIDs(kept)
+			}
+		}
 		return phase.LedgerMutated, nil
 	}); err != nil {
 		return ledger.UndoSummary{}, err

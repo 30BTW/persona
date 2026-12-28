@@ -194,9 +194,10 @@ type Pole struct {
 
 // SightingEvent records one timestamped violation or counter sighting for deterministic window counts.
 type SightingEvent struct {
-	ID    string `json:"id"`
-	Day   string `json:"day"`
-	Quote string `json:"quote,omitempty"`
+	ID             string `json:"id"`
+	Day            string `json:"day"`
+	Quote          string `json:"quote,omitempty"`
+	VerifiedDirect bool   `json:"verified_direct,omitempty"`
 }
 
 // LedgerRule is one stateful collaboration rule, anti-misread guardrail, or cognitive/communication pattern.
@@ -255,7 +256,8 @@ type LedgerRule struct {
 	HydratedSceneTypes []string        `json:"hydrated_scene_types,omitempty"`
 	PromotionBasis     *PromotionBasis `json:"promotion_basis,omitempty"`
 	PermissionPolarity string          `json:"permission_polarity,omitempty"` // grant_or_relax | restrict_or_verify | neutral
-	SupersedesRuleID   string          `json:"supersedes_rule_id,omitempty"`  // conflict-winner superseding chain
+	SupersedesRuleID   string          `json:"supersedes_rule_id,omitempty"`  // legacy primary conflict-winner pointer (synced with SupersedesRuleIDs[0])
+	SupersedesRuleIDs  []string        `json:"supersedes_rule_ids,omitempty"` // full canonical set of superseded conflicting rule IDs
 	ReviewBy           string          `json:"review_by,omitempty"`           // YYYY-MM-DD decay/review check date
 
 	// v0.7 (omitempty; ignored by 0.6 readers): up to MaxBoundClasses depth-1 classes the rule rests on in place of an
@@ -332,6 +334,53 @@ func (r *LedgerRule) Active() bool {
 		return false
 	}
 	return r.Status.StandingEligible()
+}
+
+// AllSupersededRuleIDs returns the canonical sorted, deduplicated union of the
+// legacy single SupersedesRuleID pointer and multi-target SupersedesRuleIDs slice,
+// excluding empty and self IDs.
+func (r *LedgerRule) AllSupersededRuleIDs() []string {
+	if r == nil {
+		return nil
+	}
+	return entry.MergeSupersededRuleIDs(r.ID, r.SupersedesRuleID, r.SupersedesRuleIDs)
+}
+
+// PrimarySupersededRuleID returns the backwards-compatible single primary
+// superseded rule ID (preferring a valid non-self SupersedesRuleID when present,
+// otherwise the first canonical entry from AllSupersededRuleIDs).
+func (r *LedgerRule) PrimarySupersededRuleID() string {
+	if r == nil {
+		return ""
+	}
+	ids := r.AllSupersededRuleIDs()
+	if len(ids) == 0 {
+		return ""
+	}
+	if cur := strings.TrimSpace(r.SupersedesRuleID); cur != "" && cur != strings.TrimSpace(r.ID) && slices.Contains(ids, cur) {
+		return cur
+	}
+	return ids[0]
+}
+
+// SetSupersededRuleIDs updates both SupersedesRuleIDs and the backwards-compatible
+// SupersedesRuleID pointer canonically (deduplicated, sorted, self-free) and
+// reports whether either persisted field changed.
+func (r *LedgerRule) SetSupersededRuleIDs(ids []string) bool {
+	if r == nil {
+		return false
+	}
+	normIDs := entry.MergeSupersededRuleIDs(r.ID, "", ids)
+	nextSingle := ""
+	if len(normIDs) > 0 {
+		nextSingle = normIDs[0]
+	}
+	if r.SupersedesRuleID == nextSingle && slices.Equal(r.SupersedesRuleIDs, normIDs) {
+		return false
+	}
+	r.SupersedesRuleID = nextSingle
+	r.SupersedesRuleIDs = normIDs
+	return true
 }
 
 // RuleProposal is a deterministic high-leverage suggestion produced by the ledger accounting engine.
@@ -523,8 +572,9 @@ func (s *State) Digest(maxRules int) string {
 	if maxRules <= 0 {
 		maxRules = DefaultDigestMaxRules
 	}
+	sup := s.SupersededRuleSet()
 	rules := s.Sorted(func(r *LedgerRule) bool {
-		if r.MergedInto != "" || !r.Status.Live() {
+		if r.MergedInto != "" || !r.Status.Live() || sup[r.ID] || s.IsRuleTombstoned(r) {
 			return false
 		}
 		if !r.GuardrailExempt && (len(r.Categories) > 0 || r.OriginSpace != "") {
@@ -568,11 +618,11 @@ func (s *State) Hash() [16]byte {
 	h := fnv.New128a()
 	rules := s.Sorted(nil)
 	for _, r := range rules {
-		fmt.Fprintf(h, "%s|%s|%s|%s|%s|%s|%t|%d|%d|%d|%s|%d|%d|%d|%s|%s\n",
+		fmt.Fprintf(h, "%s|%s|%s|%s|%s|%s|%t|%d|%d|%d|%s|%d|%d|%d|%s|%s|%s\n",
 			r.ID, r.Kind, r.Status, r.Scope, r.Text, r.CompactText,
 			r.GuardrailExempt, r.EvidenceCount, r.ViolationCount, r.RecentViol14d, r.MergedInto,
 			len(r.HydratedDays), len(r.HydratedWeeks), len(r.HydratedSceneTypes),
-			r.PermissionPolarity, r.SupersedesRuleID)
+			r.PermissionPolarity, r.SupersedesRuleID, strings.Join(r.AllSupersededRuleIDs(), ","))
 	}
 	for _, ts := range s.RejectedLineages {
 		fmt.Fprintf(h, "ts:%s|%s|%s\n", ts.LedgerRef, strings.Join(ts.EvidenceIDs, ","), ts.TextFingerprint)

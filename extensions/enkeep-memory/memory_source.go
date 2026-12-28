@@ -1331,12 +1331,27 @@ func filterLedgerItemsByTombstones(items []entry.ResidentLedgerItem, tombstones 
 func filterLedgerItemsByTombstonesWithTraces(items []entry.ResidentLedgerItem, tombstones []entry.LineageTombstone) ([]entry.ResidentLedgerItem, []entry.ExitTraceItem) {
 	out := make([]entry.ResidentLedgerItem, 0, len(items))
 	var removed []entry.ExitTraceItem
+	removedWinner := false
 	for _, it := range items {
 		if ledgerItemTombstoned(it, tombstones) {
+			if len(it.AllSupersededRuleIDs()) > 0 {
+				removedWinner = true
+			}
 			removed = append(removed, ledger.TombstonedItemExitTrace(it))
 			continue
 		}
 		out = append(out, it)
+	}
+	if removedWinner && len(out) > 0 {
+		sup := entry.BuildSupersededRuleSet(out)
+		for i := range out {
+			stillSup := sup[strings.TrimSpace(out[i].ID)]
+			out[i].DemotedByConflict = stillSup
+			if !stillSup && out[i].StandingDisqualifiedReason == entry.ExitReasonSupersededByAuthority {
+				out[i].StandingDisqualified = false
+				out[i].StandingDisqualifiedReason = ""
+			}
+		}
 	}
 	return out, removed
 }

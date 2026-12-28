@@ -604,6 +604,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 		wirePreExcludeAudit:         opts.wirePreExcludeAudit,
 		ExitQuarantine:              opts.ExitQuarantine,
 	}
+	supersededLedger := buildNonTombstonedSupersededSet(views.ledger, effOpts.Tombstones)
 	if effOpts.AllocMode == "" {
 		effOpts.AllocMode = views.allocMode
 	}
@@ -736,6 +737,15 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 			recordPre(tr)
 			if isConfirmedHard && tr.ID != "" {
 				confirmedHardPreExcluded[tr.ID] = tr
+			}
+		}
+		if entry.IsResidentLedgerItemSuperseded(r, supersededLedger) {
+			if len(effOpts.Tombstones) == 0 || supersededLedger[id] {
+				recordLedgerPre(entry.ExitTraceItem{
+					ID: id, Kind: traceKind, Text: tracePreview(rawText),
+					Disposition: entry.ExitDispExcluded, ExcludeReason: entry.ExitReasonSupersededByAuthority,
+				})
+				continue
 			}
 		}
 		effMemoryClass := strings.TrimSpace(r.MemoryClassV06)
@@ -933,7 +943,8 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 		// Band 0 Hot Slot ONLY when HotSlotEligible=true and passing the full hot-slot gate suite (including
 		// polarity, tombstone, and Hub rulebook dedup enforced inside residentWithinWithTrace).
 		disqReason := strings.TrimSpace(r.StandingDisqualifiedReason)
-		directStandingOK := directEvOK && disqReason != entry.ExitReasonLedgerTombstoned && disqReason != entry.ExitReasonAutoHardSafetyBlocked && disqReason != "inactive"
+		reopenedFromTombstonedWinner := len(effOpts.Tombstones) > 0 && disqReason == entry.ExitReasonSupersededByAuthority && !supersededLedger[id]
+		directStandingOK := reopenedFromTombstonedWinner || (directEvOK && disqReason != entry.ExitReasonLedgerTombstoned && disqReason != entry.ExitReasonAutoHardSafetyBlocked && disqReason != "inactive")
 		if r.StandingDisqualified && !directStandingOK {
 			if r.HotSlotEligible && hotPermOK {
 				inCands[id] = true
@@ -2736,4 +2747,47 @@ func mergeUniqueStrings(a, b []string) []string {
 		}
 	}
 	return out
+}
+
+func ledgerItemMatchesTombstone(r entry.ResidentLedgerItem, tombstones []entry.LineageTombstone) bool {
+	if len(tombstones) == 0 {
+		return false
+	}
+	id := strings.TrimSpace(r.ID)
+	if r.IsConfirmedHard() {
+		for _, ts := range tombstones {
+			if id != "" && entry.TombstoneBlocksConfirmedHard(ts, id) {
+				return true
+			}
+		}
+		return false
+	}
+	fp1 := norm.Q(StripStandingTag(r.EffectiveText()))
+	fp2 := norm.Q(StripStandingTag(r.Text))
+	for _, ts := range tombstones {
+		if ts.MatchesLineage(id, r.CoveredIDs) {
+			return true
+		}
+		if tfp := norm.Q(ts.TextFingerprint); tfp != "" && (tfp == fp1 || tfp == fp2) {
+			return true
+		}
+	}
+	return false
+}
+
+func buildNonTombstonedSupersededSet(items []entry.ResidentLedgerItem, tombstones []entry.LineageTombstone) map[string]bool {
+	if len(items) == 0 {
+		return nil
+	}
+	if len(tombstones) == 0 {
+		return entry.BuildSupersededRuleSet(items)
+	}
+	live := make([]entry.ResidentLedgerItem, 0, len(items))
+	for _, it := range items {
+		if ledgerItemMatchesTombstone(it, tombstones) {
+			continue
+		}
+		live = append(live, it)
+	}
+	return entry.BuildSupersededRuleSet(live)
 }

@@ -1114,6 +1114,7 @@ func isAllowedConfirmedHardAbsence(disp, reason, coveredBy string) bool {
 	switch reason {
 	case entry.ExitReasonLedgerTombstoned,
 		entry.ExitReasonSupersededByHard,
+		entry.ExitReasonSupersededByAuthority,
 		entry.ExitReasonSensitiveSceneGated:
 		return true
 	}

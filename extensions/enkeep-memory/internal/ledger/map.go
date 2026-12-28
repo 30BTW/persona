@@ -329,8 +329,9 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 		}
 		byID := map[string]*entry.Entry{}
 		in := mapInput{Language: lang}
+		sup := s.SupersededRuleSet()
 		for _, r := range s.Sorted(func(r *LedgerRule) bool {
-			return r.MergedInto == "" && r.Status.Live()
+			return r.MergedInto == "" && r.Status.Live() && !sup[r.ID] && !s.IsRuleTombstoned(r)
 		}) {
 			if len(in.Existing) >= defaultMapExistingCap {
 				break
@@ -350,7 +351,7 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 		}
 		for _, e := range batch {
 			byID[e.ID] = e
-			isViol := e.Facet == entry.Interaction && strings.EqualFold(e.Type, "correction")
+			isViol := e.Facet == entry.Interaction && strings.EqualFold(e.Type, "correction") && !entry.IsAssistantNote(e.Origin)
 			in.Candidates = append(in.Candidates, mapCandidateEntry{
 				ID:          e.ID,
 				Facet:       string(e.Facet),
@@ -785,8 +786,9 @@ func hasPendingAutoPromotions(st *store.State, s *State, asOf string, pol Policy
 	if s == nil || !pol.IsActive() || len(s.Rules) == 0 {
 		return false
 	}
+	sup := s.SupersededRuleSet()
 	for _, r := range s.Rules {
-		if r == nil || r.MergedInto != "" || r.Status != StatusProposed {
+		if r == nil || r.MergedInto != "" || r.Status != StatusProposed || sup[r.ID] {
 			continue
 		}
 		if ok, _, _ := s.MeetsSchemeA(r, st, asOf); ok {
@@ -1074,7 +1076,7 @@ func mapSignature(cands []*entry.Entry, s *State) string {
 		fmt.Fprintf(h, "c:%s@%s\n", e.ID, e.Updated)
 	}
 	for _, r := range s.Sorted(func(r *LedgerRule) bool { return r.MergedInto == "" && r.Status.Live() }) {
-		fmt.Fprintf(h, "r:%s|%s|%s|%d|%d\n", r.ID, r.Status, r.CompactText, r.EvidenceCount, r.ViolationCount)
+		fmt.Fprintf(h, "r:%s|%s|%s|%d|%d|%s\n", r.ID, r.Status, r.CompactText, r.EvidenceCount, r.ViolationCount, strings.Join(r.AllSupersededRuleIDs(), ","))
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
@@ -1339,7 +1341,16 @@ func buildEventFromEntry(st *store.State, e *entry.Entry, kind RuleKind, scope, 
 		exception = e.Exception
 	}
 	isViolation := entry.IsWorkMethodFacet(e.Facet) &&
-		strings.EqualFold(e.Type, "correction")
+		strings.EqualFold(e.Type, "correction") &&
+		!entry.IsAssistantNote(e.Origin) &&
+		!strings.EqualFold(strings.TrimSpace(latestEv.Era), entry.EraHistory) &&
+		latestEv.Ch != entry.ChannelASR &&
+		strings.TrimSpace(latestEv.Source) != entry.SrcRecording &&
+		!strings.HasPrefix(strings.ToLower(strings.TrimSpace(latestEv.Ref)), "recordings/") &&
+		!latestEv.SessionClass.IsUntrusted() &&
+		!entry.IsNonOwnerOrUnverifiedSpeaker(latestEv.Speaker) &&
+		!latestEv.Reported &&
+		(strings.TrimSpace(quote) == "" || !entry.IsRelayedOrNonDirectQuote(quote))
 	obs := ObservationEvent{
 		EntryID:            e.ID,
 		LedgerRef:          e.LedgerRef,

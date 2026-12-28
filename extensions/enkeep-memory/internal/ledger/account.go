@@ -528,7 +528,43 @@ func recordObservationWithPolicy(s *State, st *store.State, hydrateEntry *entry.
 		if scene != "" {
 			r.DistinctScenes = addSortedUnique(r.DistinctScenes, scene)
 		}
-		r.ViolationEvents = appendSighting(r.ViolationEvents, SightingEvent{ID: vid, Day: day, Quote: clipRunes(ev.Quote, 140)})
+		verifiedDirect := false
+		if ev.Who == entry.WhoSelf && strings.EqualFold(strings.TrimSpace(ev.Role), "user") {
+			hint := ev.SessionHint
+			if st != nil {
+				sh := st.QuoteHint(scene)
+				if !hint.SessionClass.Valid() && sh.SessionClass.Valid() {
+					hint.SessionClass = sh.SessionClass
+				}
+				hint.ByPersona = hint.ByPersona || sh.ByPersona
+				hint.FirstMsgOrigin = entry.StrongerFirstMsgOrigin(hint.FirstMsgOrigin, sh.FirstMsgOrigin)
+				hint.FirstMsgRelay = entry.StrongerFirstMsgRelay(hint.FirstMsgRelay, sh.FirstMsgRelay)
+				if hint.StickyBy == "" {
+					hint.StickyBy = sh.StickyBy
+				}
+				if hint.Cwd == "" {
+					hint.Cwd = sh.Cwd
+				}
+			}
+			row := entry.Evidence{
+				Source:       ev.Source,
+				Ref:          scene,
+				Day:          day,
+				Who:          ev.Who,
+				Role:         ev.Role,
+				Reported:     ev.Reported,
+				SessionClass: ev.SessionClass,
+				Authority:    ev.Authority,
+				Quote:        ev.Quote,
+			}
+			verifiedDirect = entry.IsDirectUserCorrectionEvidenceResolved(row, hint, ev.Quote, true)
+		}
+		r.ViolationEvents = appendSighting(r.ViolationEvents, SightingEvent{
+			ID:             vid,
+			Day:            day,
+			Quote:          clipRunes(ev.Quote, 140),
+			VerifiedDirect: verifiedDirect,
+		})
 		accumulateEventHydration(r, st.QuoteHintLookup(), ev, day, scene)
 	default: // RelReinforce
 		eid := resolveLegacySightingID(r.EvidenceIDs, r.DistinctDays, r.DistinctScenes, baseEntryID, day, scene, evID)
@@ -1384,6 +1420,8 @@ func (s *State) MergeRules(keepID string, dropIDs []string, mergedText, compactT
 		return fmt.Errorf("ledger merge: keep rule %q not found", keepID)
 	}
 	mergedCount := 0
+	droppedSet := map[string]bool{}
+	var inheritedSuperseded []string
 	for _, did := range dropIDs {
 		d := s.Resolve(did)
 		if d != nil && d.ID != keep.ID && d.Status == StatusHard {
@@ -1393,6 +1431,8 @@ func (s *State) MergeRules(keepID string, dropIDs []string, mergedText, compactT
 		if d == nil || d.ID == keep.ID || d.Status == StatusRetired || d.UserEdited {
 			continue
 		}
+		droppedSet[d.ID] = true
+		inheritedSuperseded = append(inheritedSuperseded, d.AllSupersededRuleIDs()...)
 		keep.EvidenceIDs = addUnique(keep.EvidenceIDs, d.EvidenceIDs...)
 		keep.DistinctDays = addSortedUnique(keep.DistinctDays, d.DistinctDays...)
 		keep.DistinctScenes = addSortedUnique(keep.DistinctScenes, d.DistinctScenes...)
@@ -1457,6 +1497,22 @@ func (s *State) MergeRules(keepID string, dropIDs []string, mergedText, compactT
 	}
 	if mergedCount == 0 {
 		return nil
+	}
+	if len(inheritedSuperseded) > 0 || len(keep.AllSupersededRuleIDs()) > 0 {
+		combined := make([]string, 0, len(keep.AllSupersededRuleIDs())+len(inheritedSuperseded))
+		for _, tid := range keep.AllSupersededRuleIDs() {
+			if tid == keep.ID || droppedSet[tid] {
+				continue
+			}
+			combined = append(combined, tid)
+		}
+		for _, tid := range inheritedSuperseded {
+			if tid == keep.ID || droppedSet[tid] {
+				continue
+			}
+			combined = append(combined, tid)
+		}
+		keep.SetSupersededRuleIDs(combined)
 	}
 	keep.Revision++
 	keep.EvidenceCount = max(keep.EvidenceCount, len(keep.EvidenceIDs))

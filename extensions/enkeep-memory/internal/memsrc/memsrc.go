@@ -5733,8 +5733,12 @@ func ledgerPoolItemsWithUnified(st *store.State, items []entry.ResidentLedgerIte
 		return ledgerRenderCtx.projectIndex(st)
 	}
 	out := make([]item, 0, len(items))
+	superseded := entry.BuildSupersededRuleSet(items)
 	localSeen := map[string]bool{}
 	for _, r := range items {
+		if entry.IsResidentLedgerItemSuperseded(r, superseded) {
+			continue
+		}
 		status := strings.ToLower(strings.TrimSpace(r.Status))
 		tier1 := recallTier1On && (r.VisibilityTier == 1 || (r.VisibilityTier == 0 && r.RecallQualified))
 		var wireStatus string
