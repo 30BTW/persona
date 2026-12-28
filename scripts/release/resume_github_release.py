@@ -155,7 +155,13 @@ def restore(repository, tag, directory, gh, resume=None, commit=None, plan=None)
         if plan is not None:
             plan_sha256 = state.get("plan_sha256")
             state_build = state.get("build")
-            if not isinstance(plan_sha256, str) or not plan_sha256 or type(state_build) is not int:
+            has_manifest = state.get("has_manifest")
+            manifest_sha256 = state.get("manifest_sha256")
+            if (not isinstance(plan_sha256, str) or not plan_sha256
+                    or type(state_build) is not int
+                    or type(has_manifest) is not bool
+                    or (has_manifest and (not isinstance(manifest_sha256, str) or not manifest_sha256))
+                    or (not has_manifest and manifest_sha256 is not None)):
                 raise ResumeError("resume state file is missing required plan verification fields")
             release_pr.verify_plan_digest(plan, plan_sha256)
             data = release_pr.load_plan(plan, repository, "beta" if release_pr.BETA.fullmatch(tag) else "release", commit)
@@ -175,6 +181,8 @@ def restore(repository, tag, directory, gh, resume=None, commit=None, plan=None)
         if plan is not None and hashlib.sha256(manifest_bytes).hexdigest() != state.get("manifest_sha256"):
             raise ResumeError("existing signed manifest changed during signing")
         cached["ci-latest.json"] = manifest_bytes
+    elif plan is not None and state.get("has_manifest") is True:
+        raise ResumeError("existing signed manifest was removed during signing")
     directory = Path(directory)
     for item in assets:
         name = item["name"]
