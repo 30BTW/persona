@@ -64,7 +64,9 @@ export function createQueueJournal({ owner, read, write, validMarker, validEcho 
   }
 
   function save(id, inputs, receipts = sessions.get(id)?.receipts ?? []) {
-    if (unavailable.has(id) || !inputs.every(validInput)) throw new Error('Invalid queue')
+    if (unavailable.has(id) || !inputs.every(validInput) || !Array.isArray(receipts) || !receipts.every(validReceipt)) {
+      throw new Error('Invalid queue')
+    }
     const state = { inputs, receipts: receipts.slice(-MAX_RECEIPTS) }
     // Never serialize the whole RPC, environment or authorization.
     const safe = inputs.map(({ text, images, clientMsgId, onceId, resumeKey, waitingOnly, dispatch }) => ({
@@ -115,8 +117,19 @@ export function createQueueJournal({ owner, read, write, validMarker, validEcho 
   // Change the markers of inputs already dispatched, and the receipts when given, in one write.
   function remark(id, markers, receipts) {
     const inputs = restore(id), state = sessions.get(id)
-    for (const input of inputs) if (input.dispatch && markers.has(input)) input.dispatch = markers.get(input)
-    save(id, inputs, receipts)
+    const previous = []
+    for (const input of inputs) {
+      if (input.dispatch && markers.has(input)) {
+        previous.push([input, input.dispatch])
+        input.dispatch = markers.get(input)
+      }
+    }
+    try {
+      save(id, inputs, receipts)
+    } catch (error) {
+      for (const [input, dispatch] of previous) input.dispatch = dispatch
+      throw error
+    }
     // With receipts only it stays the same state: what is being checked against it still counts.
     if (state && !markers.size) sessions.set(id, Object.assign(state, sessions.get(id)))
   }
