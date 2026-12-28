@@ -76,6 +76,7 @@ export class AllChatActions {
   private client: ClientModel | undefined = undefined;
   private scope: string = '';
   private generation: number = -1;
+  private bindingEpoch: number = 0;
   private mutationEpoch: number = 0;
 
   bind(client: ClientModel): void {
@@ -85,10 +86,16 @@ export class AllChatActions {
   }
 
   close(): void {
+    this.bindingEpoch++;
+    this.mutationEpoch++;
     this.client=undefined;
     this.hidden=[]; this.pending=[]; this.clearNotice();
   }
   clearNotice(): void { this.notice=''; this.detail=''; this.failure=false; this.undo=undefined; }
+
+  private boundTo(target: ChatActionTarget, bindEpoch: number): boolean {
+    return bindEpoch === this.bindingEpoch && this.client===target.client && this.scope===target.scope && this.generation===target.generation;
+  }
 
   private current(target: ChatActionTarget): boolean {
     return this.client===target.client && this.scope===target.scope && this.generation===target.generation &&
@@ -162,17 +169,18 @@ export class AllChatActions {
     dispatch?: (admitCheck: () => boolean) => Promise<Record<string,Object>>,
     gate?: WriteGate): Promise<boolean> {
     if (!this.permitted(target,path) || !admit()) return false;
+    const bindEpoch = this.bindingEpoch;
     const epoch = ++this.mutationEpoch;
     this.pending=[...this.pending,target.key]; this.clearNotice();
     const manager = this.targetManager(target);
     const headers: Record<string, string> | undefined = manager ? { 'X-Persona-Manager': manager } : undefined;
     const isPinRoute = path.endsWith('/pin');
     try {
-      const admitCheck = (): boolean => this.current(target) && admit();
+      const admitCheck = (): boolean => this.boundTo(target, bindEpoch) && this.current(target) && admit();
       const result = dispatch
         ? await dispatch(admitCheck)
         : await target.client.repo().call(path, method, body, '', admitCheck, false, undefined, false, undefined, headers);
-      if (this.current(target)) {
+      if (this.boundTo(target, bindEpoch) && this.current(target)) {
         if (gate) gate.current = epoch === this.mutationEpoch;
         acknowledge(result, epoch);
         return true;
@@ -180,7 +188,7 @@ export class AllChatActions {
       if (target.client.connected && target.client.owns(target.generation,target.scope)) target.client.refresh().catch(() => {});
       return false;
     } catch (problem) {
-      if (this.current(target) && (!gate || epoch === this.mutationEpoch)) {
+      if (this.boundTo(target, bindEpoch) && this.current(target) && (!gate || epoch === this.mutationEpoch)) {
         if (gate) gate.current = true;
         const error=problem as Error, data=error as Object as Record<string,Object>;
         const code=typeof data['code']==='string' ? String(data['code']) : error.message;
@@ -196,12 +204,13 @@ export class AllChatActions {
         this.failure=true;
       }
       return false;
-    } finally { if (this.current(target)) this.pending=this.pending.filter((key:string) => key!==target.key); }
+    } finally { if (this.boundTo(target, bindEpoch)) this.pending=this.pending.filter((key:string) => key!==target.key); }
   }
 
   async archive(target: ChatActionTarget): Promise<FilingUndo | undefined> {
     const path='/api/v1/assistant/conversations/'+encodeURIComponent(target.session)+'/archive';
     if (!this.canChangeChat(target) || !this.permitted(target,path)) return undefined;
+    const bindEpoch = this.bindingEpoch;
     this.hidden=[...this.hidden,target.key];
     let archivedOk=false;
     const created: FilingUndo[] = [];
@@ -220,11 +229,11 @@ export class AllChatActions {
         created.push(entry);
         target.client.refresh().catch(() => {});
       });
-      if (!archivedOk && this.current(target)) {
+      if (!archivedOk && this.boundTo(target, bindEpoch) && !target.client.demo && target.client.owns(target.generation, target.scope)) {
         target.client.setConversationArchived?.(target.machine,target.session,false);
       }
       return created[0];
-    } finally { if (this.current(target)) this.hidden=this.hidden.filter((key:string) => key!==target.key); }
+    } finally { if (this.boundTo(target, bindEpoch)) this.hidden=this.hidden.filter((key:string) => key!==target.key); }
   }
 
   async pinConversation(target: ChatActionTarget): Promise<boolean> {
@@ -598,6 +607,15 @@ export class ConversationGroupActions {
     return ids;
   }
 
+  private ownedBy(owner: GroupOwner | undefined): boolean {
+    if (!owner || owner !== this.owner) return false;
+    try {
+      return owner.client.owns(owner.generation, owner.scope) &&
+        owner.client.repo() === owner.repo &&
+        (owner.client.profile.manager || owner.client.rosterDefaultId) === owner.manager;
+    } catch (_) { return false; }
+  }
+
   current(owner: GroupOwner | undefined): boolean { return !!owner && owner === this.owner && owner.active(); }
 
   editable(owner: GroupOwner | undefined): boolean {
@@ -700,12 +718,16 @@ export class ConversationGroupActions {
       }
       return '';
     } catch (problem) {
-      if (!this.current(owner) || this.readSequence !== requestSequence) return 'request_updated';
+      if (!this.ownedBy(owner) || this.readSequence !== requestSequence) return 'request_updated';
       this.groups = previous;
       if (slotMove) {
         const rolled = rollbackConversationInSidebarConfig(
           Wire.parse(owner.client.sidebarConfig), Wire.parse(previousSidebar), slotMove.sessionId);
         owner.client.sidebarConfig = JSON.stringify(restoreSidebarConfigGroups(rolled, Wire.parse(previousSidebar)));
+      }
+      if (!this.current(owner)) {
+        this.seenRevision = -1;
+        return 'request_updated';
       }
       const data = problem as Object as Record<string, Object>;
       const status = Wire.number(data, 'status');
@@ -731,7 +753,7 @@ export class ConversationGroupActions {
       if (path === groupRenamePath && status === 404) return 'conversation_groups_missing';
       return 'conversation_groups_save_failed';
     } finally {
-      if (this.current(owner) && this.readSequence === requestSequence) {
+      if (this.owner === owner && this.readSequence === requestSequence) {
         this.pendingTags = new Map();
         this.busy = false;
       }
