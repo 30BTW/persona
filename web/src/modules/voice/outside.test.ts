@@ -95,7 +95,7 @@ describe("a live call outside its tab", () => {
     const requestWindow = vi.fn(async () => win);
     vi.stubGlobal("documentPictureInPicture", { requestWindow });
     vi.stubGlobal("window", globalThis);
-    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] } });
+    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] }, querySelector: () => null });
     const { openCallPip, pipSupported, showOutside } = await import("./outside");
     expect(pipSupported()).toBe(true);
     openCallPip();
@@ -119,7 +119,7 @@ describe("a live call outside its tab", () => {
     const requestWindow = vi.fn(() => new Promise<typeof win>((r) => void (resolveWindow = r)));
     vi.stubGlobal("documentPictureInPicture", { requestWindow });
     vi.stubGlobal("window", globalThis);
-    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] } });
+    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] }, querySelector: () => null });
     const { openCallPip, showOutside } = await import("./outside");
 
     showOutside({ call: fakeCall() as never, label: "Persona", since: Date.now(), end: () => {} });
@@ -144,7 +144,7 @@ describe("a live call outside its tab", () => {
     const requestWindow = vi.fn(() => new Promise<typeof w1>((r) => void resolvers.push(r)));
     vi.stubGlobal("documentPictureInPicture", { requestWindow });
     vi.stubGlobal("window", globalThis);
-    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] } });
+    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] }, querySelector: () => null });
     const { openCallPip, showOutside } = await import("./outside");
 
     showOutside({ call: fakeCall() as never, label: "First", since: Date.now(), end: () => {} });
@@ -177,7 +177,7 @@ describe("a live call outside its tab", () => {
     const requestWindow = vi.fn().mockResolvedValueOnce(w1).mockResolvedValueOnce(w2);
     vi.stubGlobal("documentPictureInPicture", { requestWindow });
     vi.stubGlobal("window", globalThis);
-    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] } });
+    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] }, querySelector: () => null });
     const { openCallPip, showOutside } = await import("./outside");
 
     showOutside({ call: fakeCall() as never, label: "First", since: Date.now(), end: () => {} });
@@ -204,7 +204,7 @@ describe("a live call outside its tab", () => {
     const requestWindow = vi.fn().mockResolvedValueOnce(w1).mockResolvedValueOnce(w2);
     vi.stubGlobal("documentPictureInPicture", { requestWindow });
     vi.stubGlobal("window", globalThis);
-    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] } });
+    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] }, querySelector: () => null });
     const { openCallPip, showOutside } = await import("./outside");
 
     pip.failMount = true;
@@ -235,7 +235,7 @@ describe("a live call outside its tab", () => {
     const requestWindow = vi.fn(async () => win);
     vi.stubGlobal("documentPictureInPicture", { requestWindow });
     vi.stubGlobal("window", globalThis);
-    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] } });
+    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] }, querySelector: () => null });
     const { openCallPip, showOutside } = await import("./outside");
 
     let snap = { muted: false, avatarNegotiated: false, avatarEnabled: true, avatarState: "starting" };
@@ -292,7 +292,7 @@ describe("a live call outside its tab", () => {
     const requestWindow = vi.fn(async () => (requestWindow.mock.calls.length > 1 ? makeWin() : win));
     vi.stubGlobal("documentPictureInPicture", { requestWindow });
     vi.stubGlobal("window", globalThis);
-    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] } });
+    vi.stubGlobal("document", { head: { querySelectorAll: () => [] }, documentElement: { attributes: [] }, querySelector: () => null });
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("prefers-reduced-motion"), media: q }));
     const { openCallPip, showOutside } = await import("./outside");
 

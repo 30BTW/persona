@@ -255,6 +255,40 @@ describe("voiceCalls credential owner fencing", () => {
     expect(voiceCalls.current).toBeNull();
   });
 
+  it("retires a live call instead of republishing it to outside surfaces when a snapshot arrives after a silent cross-tab credential switch", async () => {
+    const apiMod = await import("../../lib/api");
+    const { voiceCalls } = await import("./calls");
+    apiMod.setToken(`voice-sync-a-${++seq}`);
+
+    const h1 = fakeDeps();
+    const call1 = await voiceCalls.start({ ...baseOwner, deps: h1.deps });
+    expect(call1).not.toBeNull();
+    await flush();
+    expect(outsideCalls.current).not.toBeNull();
+    expect((outsideCalls.current as { authOwner?: string }).authOwner).toBe(apiMod.credentialOwner());
+
+    // Another tab changes credentials in localStorage BEFORE the storage event fires in this tab.
+    const nextToken = `voice-sync-b-${++seq}`;
+    localStorage.setItem("persona.token", nextToken);
+    localStorage.setItem("jarvis.token", nextToken);
+
+    // A live voice snapshot reaches calls.ts:syncOutside() before storage arrives.
+    call1!.setMuted(true);
+
+    expect(voiceCalls.current).toBeNull();
+    expect(call1!.over).toBe(true);
+    expect(outsideCalls.current).toBeNull();
+
+    // Delivering the queued storage event afterwards keeps everything cleared.
+    window.dispatchEvent(new StorageEvent("storage", {
+      key: "persona.token",
+      newValue: nextToken,
+      storageArea: localStorage,
+    }));
+    expect(voiceCalls.current).toBeNull();
+    expect(outsideCalls.current).toBeNull();
+  });
+
   it("maintains single-owner call lifecycle and audio cleanup invariants across bounded seeded interleavings", async () => {
     type PageId = "page-1" | "page-2";
     type Action =
