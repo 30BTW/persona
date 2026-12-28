@@ -113,8 +113,8 @@ type TrustDecision struct {
 }
 
 // WithUserSends notes that the owner turned off the card of their own for each message sent as them
-// (settings.OutboundUserConfirmKey). It widens nothing by itself: EvaluateAgentCard still asks Allowed, and every
-// check before the sender guard, first.
+// (settings.OutboundUserConfirmKey). It widens nothing by itself: EvaluateAgentCard and EvaluatePreparedCard
+// still check Allowed and every boundary before the sender guard first.
 func (d TrustDecision) WithUserSends(v bool) TrustDecision {
 	d.userSends = v
 	return d

@@ -214,12 +214,14 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		OutboundUserConfirmKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_outbound_user_confirm"),
-			About: "on (the default): under autonomous orchestration, every message a gated command sends as the owner waits for " +
-				"the owner's card. off: a command that is exactly one send or reply and whose whole text the card could show " +
-				"goes through the same autonomous checks as other command cards and leaves the same audit entry. Scripts, " +
-				"several calls in one command, text past the preview limit, mentions of everyone, comments, mail, reactions and " +
-				"every other outward write keep their card, and so does message_send as the owner. Only the owner can change this " +
-				"key: even in autonomous mode persona_settings asks for the owner's card",
+			About: "on (the default): under autonomous orchestration, every message sent as the owner (via gated commands or " +
+				"message_send) waits for the owner's card. off: a gated command that is exactly one send or reply whose whole " +
+				"text the card could show, or a message_send resolving to a unique enabled personal (user) sender, goes through " +
+				"the same autonomous checks and leaves the same audit and sent-as-user entries. Scripts, several calls in one " +
+				"command, text past the preview limit, mentions of everyone, bot_invite, ambiguous senders, comments, mail, " +
+				"reactions, privacy-reviewed sends, and every other outward write keep their card (and every message asks while " +
+				"assistant.approval_inline_preview is off). Only the owner can change this key: even in autonomous mode " +
+				"persona_settings asks for the owner's card",
 			Value: "true or false (default true)",
 		},
 		"assistant.outbound_voice_gate": {

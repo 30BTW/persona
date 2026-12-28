@@ -174,6 +174,32 @@ func TestMessageSendSenderAllowsAutonomous(t *testing.T) {
 			}
 		})
 	}
+
+	userCases := []struct {
+		name          string
+		identity      string
+		options       []proto.SenderOption
+		defaultSender proto.SenderKey
+		want          bool
+	}{
+		{"user_identity_enabled_user", "user", []proto.SenderOption{larkUserEnabled}, "larkcli:user", true},
+		{"bot_identity_fallback_enabled_user", "bot", []proto.SenderOption{botDisabled, userEnabled}, "plugone:user", true},
+		{"bot_identity_enabled_bot_still_allowed", "bot", []proto.SenderOption{botEnabled, userEnabled}, "larkcli:bot", true},
+		{"user_identity_disabled_user_denied", "user", []proto.SenderOption{{Key: "larkcli:user", Identity: proto.OutboundIdentityUser, Disabled: true}}, "larkcli:user", false},
+		{"user_identity_empty_default_denied", "user", []proto.SenderOption{userEnabled}, "", false},
+		{"bot_invite_still_denied", "bot", []proto.SenderOption{botDisabled, botInviteEnabled}, "larkcli:bot_invite", false},
+		{"unknown_identity_still_denied", "delegate", []proto.SenderOption{userEnabled}, "plugone:user", false},
+		{"unknown_option_identity_still_denied", "user", []proto.SenderOption{unknownIdentity}, "custom:sender", false},
+		{"duplicate_user_key_denied", "user", []proto.SenderOption{userEnabled, userEnabled}, "plugone:user", false},
+	}
+	for _, tc := range userCases {
+		t.Run("with_user_"+tc.name, func(t *testing.T) {
+			if got := MessageSendSenderAllowsAutonomousWithUser(tc.identity, tc.options, tc.defaultSender, true); got != tc.want {
+				t.Fatalf("MessageSendSenderAllowsAutonomousWithUser(%q, %+v, %q, true) = %v, want %v",
+					tc.identity, tc.options, tc.defaultSender, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestAllCardGatesEnforceOutboundSenderGuard(t *testing.T) {

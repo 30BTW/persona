@@ -103,6 +103,25 @@ func TestPermissionTierToolChangeAndRiskTier(t *testing.T) {
 	if _, _, _, _, _, err := PermissionTierChange(json.RawMessage(`"auto"`), dispatchcap.TierDefault, false); err == nil {
 		t.Fatal("expected error when store is absent")
 	}
+
+	// Unsynced persisted state (e.g. legacy profile without explicit permission_tier or mismatched derived fields)
+	// must NOT be treated as unchanged even when target == before; escalating to bypassPermissions still stamps DecisionInPerson.
+	if PermissionTierPersistedInSync("", proto.ModeBypass, OrchestrationGuided, nil, nil) {
+		t.Fatal("empty explicit permission_tier must not report persistedInSync=true")
+	}
+	yes, no := true, false
+	if !PermissionTierPersistedInSync(dispatchcap.TierFullAccess, proto.ModeBypass, OrchestrationAutonomous, &yes, &yes) {
+		t.Fatal("fully synchronized bypassPermissions state should report persistedInSync=true")
+	}
+	if PermissionTierPersistedInSync(dispatchcap.TierFullAccess, proto.ModeBypass, OrchestrationGuided, &yes, &yes) ||
+		PermissionTierPersistedInSync(dispatchcap.TierFullAccess, proto.ModeBypass, OrchestrationAutonomous, &no, &yes) ||
+		PermissionTierPersistedInSync(dispatchcap.TierFullAccess, proto.ModeBypass, OrchestrationAutonomous, &yes, nil) {
+		t.Fatal("mismatched derived fields must report persistedInSync=false")
+	}
+	tier, _, unchanged, class, cardFn, err = PermissionTierChangeWithSync(json.RawMessage(`"bypassPermissions"`), dispatchcap.TierFullAccess, false, true)
+	if err != nil || unchanged || tier != dispatchcap.TierFullAccess || class != proto.DecisionInPerson || cardFn == nil {
+		t.Fatalf("unsynced re-save to bypassPermissions: tier=%q unchanged=%v class=%q cardFn=%v err=%v", tier, unchanged, class, cardFn != nil, err)
+	}
 }
 
 func TestApplyPermissionTierPatchGuardsLegacyEscalationAndPersistsEffects(t *testing.T) {
@@ -156,5 +175,17 @@ func TestApplyPermissionTierPatchGuardsLegacyEscalationAndPersistsEffects(t *tes
 	ReconcileOrchestrationPolicyWrite(OrchestrationGuided, &tier, &defMode, &orch, &revPtr, &watchPtr)
 	if tier != dispatchcap.TierDefault || defMode != proto.ModeDefault || orch != OrchestrationGuided || *revPtr || *watchPtr {
 		t.Fatalf("after ReconcileOrchestrationPolicyWrite(guided): tier=%q def=%q orch=%q rev=%v watch=%v", tier, defMode, orch, *revPtr, *watchPtr)
+	}
+
+	// Regression: setting orchestration_policy=autonomous when permission_tier is empty (pre-unification profile)
+	// must populate PermissionTier and all derived fields rather than returning early.
+	var emptyTier, legacyMode, legacyOrch string
+	legacyMode = proto.ModeBypass
+	var nilRev, nilWatch *bool
+	ReconcileOrchestrationPolicyWrite(OrchestrationAutonomous, &emptyTier, &legacyMode, &legacyOrch, &nilRev, &nilWatch)
+	if emptyTier != dispatchcap.TierFullAccess || legacyMode != proto.ModeBypass || legacyOrch != OrchestrationAutonomous ||
+		nilRev == nil || !*nilRev || nilWatch == nil || !*nilWatch {
+		t.Fatalf("ReconcileOrchestrationPolicyWrite(autonomous) with empty tier: tier=%q mode=%q orch=%q rev=%v watch=%v",
+			emptyTier, legacyMode, legacyOrch, nilRev, nilWatch)
 	}
 }

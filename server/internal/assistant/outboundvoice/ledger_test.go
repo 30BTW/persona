@@ -221,6 +221,36 @@ func TestChooseDefaultSenderRejectsMismatchedIdentity(t *testing.T) {
 	if got := ChooseMessageSendDefaultSender(disabledBotPlusInvite, "lark", "oc_team", "", "", "bot"); got != "" {
 		t.Fatalf("ChooseMessageSendDefaultSender(lark alias) auto-selected bot_invite: %q", got)
 	}
+	// When allowUserFallback=true (assistant.outbound_user_confirm=false), a unique enabled user option
+	// is selected when no enabled bot is available (including numeric chat targets), while
+	// enabled bots keep priority under preferredIdentity="bot", bot_invite is never selected, and
+	// multiple enabled user accounts on the same channel fail closed to empty.
+	numericTargetOpts := []assistantwire.InboxOutboundOption{
+		{Key: "larkcli:bot", Connector: "larkcli", OptionKey: "bot", Identity: connectorwire.OutboundIdentityBot, Disabled: true},
+		{Key: "lark:acct:1:user", Connector: "lark", OptionKey: "acct:1:user", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeGroup},
+	}
+	if got := ChooseMessageSendDefaultSender(numericTargetOpts, "lark", "7000000000000000096", "", "", "bot"); got != "" {
+		t.Fatalf("default ChooseMessageSendDefaultSender must not fall back to user on numeric target: %q", got)
+	}
+	if got := ChooseMessageSendDefaultSenderWithUserFallback(numericTargetOpts, "lark", "7000000000000000096", "", "", "bot", true); got != "lark:acct:1:user" {
+		t.Fatalf("WithUserFallback numeric target = %q, want lark:acct:1:user", got)
+	}
+	if got := ChooseMessageSendDefaultSenderWithUserFallback(numericTargetOpts, "lark", "7000000000000000096", "", "", "user", true); got != "lark:acct:1:user" {
+		t.Fatalf("WithUserFallback user identity = %q, want lark:acct:1:user", got)
+	}
+	ambiguousUsers := []assistantwire.InboxOutboundOption{
+		{Key: "lark:acct:1:user", Connector: "lark", OptionKey: "acct:1:user", Identity: connectorwire.OutboundIdentityUser},
+		{Key: "lark:acct:2:user", Connector: "lark", OptionKey: "acct:2:user", Identity: connectorwire.OutboundIdentityUser},
+	}
+	if got := ChooseMessageSendDefaultSenderWithUserFallback(ambiguousUsers, "lark", "7000000000000000096", "", "", "bot", true); got != "" {
+		t.Fatalf("WithUserFallback ambiguous users must stay empty, got %q", got)
+	}
+	if got := ChooseMessageSendDefaultSenderWithUserFallback(ambiguousUsers, "lark", "7000000000000000096", "", "2", "bot", true); got != "lark:acct:2:user" {
+		t.Fatalf("WithUserFallback explicit sourceAccount = %q, want lark:acct:2:user", got)
+	}
+	if got := ChooseMessageSendDefaultSenderWithUserFallback(disabledBotPlusInvite, "lark", "oc_team", "", "", "bot", true); got != "" {
+		t.Fatalf("WithUserFallback must never select bot_invite: %q", got)
+	}
 	if got := ChooseInboxDefaultSender(botInviteOnly, "larkcli", "", "bot"); got != "" {
 		t.Fatalf("ChooseInboxDefaultSender(larkcli) auto-selected bot_invite: %q", got)
 	}

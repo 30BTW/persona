@@ -270,17 +270,8 @@ func (s *Service) tryAutonomousPreparedCard(ctx context.Context, ix *proto.Inter
 			return caller, root, allowed
 		})
 	}
-	op := *operation
-	caller := s.autonomousCaller(ctx, ix.MachineID, ix.SessionID)
-	gate := autonomy.EvaluatePreparedCard(caller, *ix, func() bool { return s.isPrivacySpaceOutbound(ctx, *ix) }, func(cmd string) string { r, _ := parkwatch.ClassifyCommand(cmd); return r }, op)
-	if !gate.Allowed() {
-		if op.ExtensionConfig != nil && !caller.Trusted() {
-			autonomy.MarkTaintedFallback(ix)
-		}
-		return approvalops.Outcome{}, false, nil
-	}
-	out, err := autonomy.ExecutePreparedCard(ctx, s.autonomyEngine(), s.store(), caller, gate, *ix, op, s.autonomyCaptureHooks())
-	return out, true, err
+	return autonomy.TryPreparedCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, *operation,
+		func() bool { return s.isPrivacySpaceOutbound(ctx, *ix) }, func(cmd string) string { r, _ := parkwatch.ClassifyCommand(cmd); return r }, s.autonomyCaptureHooks())
 }
 
 func (s *Service) tryAutonomousHubCard(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool) {
@@ -434,7 +425,9 @@ func (s *Service) tierSyncedChange(summary string, class proto.DecisionClass, ca
 }
 
 func (s *Service) setPermissionTier(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	tier, summary, unchanged, class, cardFn, err := settings.PermissionTierChange(raw, permissionTierOf(s.settings(ctx)), s.store() != nil)
+	v := s.settings(ctx)
+	tier, summary, unchanged, class, cardFn, err := settings.PermissionTierChangeWithSync(raw, permissionTierOf(v),
+		settings.PermissionTierPersistedInSync(v.PermissionTier, v.DefaultPermissionMode, v.OrchestrationPolicy, v.AutoApproveReversibleSettings, v.ParkWatchAutoApprove), s.store() != nil)
 	if err != nil || unchanged {
 		return &ownChange{summary: summary}, err
 	}
