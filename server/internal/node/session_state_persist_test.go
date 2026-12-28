@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"reflect"
 	"runtime"
@@ -313,7 +314,7 @@ func TestStatePersistenceNeverLoosensRestrictions(t *testing.T) {
 			}
 		},
 		"scan": func(s *stateFile, id, other string, v sessionState) {
-			s.movePane(id, "w1:p1", &v, []string{other}, new(sync.Mutex), func() bool { return true })
+			s.movePane(id, "w1:p1", &v, []string{other}, new(sync.Mutex), func() (string, string, time.Time) { return other, "", time.Time{} })
 		},
 		"revoke": func(s *stateFile, id, _ string, v sessionState) { s.revokeGuest(id, v.GuestKind) },
 		"delete": func(s *stateFile, id, _ string, _ sessionState) { s.delete(id) },
@@ -425,27 +426,65 @@ func TestARecordKeepsThePaneItsSessionLeft(t *testing.T) {
 
 // However binds cross, a bound session's record names its pane, the hub was sent that record last and a restart from what
 // it was sent restores the same bindings. A bind that changes nothing writes nothing.
+// A scan writes later, by then out of date maybe; a start record it hands over keeps all that it restricts.
 func TestRestartRestoresTheBindings(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		n, now, sent := &Node{state: newState()}, time.Unix(1e9, 0), map[string]sessionState{}
+		clock := func() time.Time { now = now.Add(time.Second); return now } // read while the binding is made or looked at
+		type write struct {
+			pane, id string
+			do       func()
+		}
+		var late []write
+		handed, sessions := map[string]sessionState{}, []string{sidA, sidB, sidC, "cursor-cli-" + sidA} // the last has no record
 		for i, id := range []string{sidA, sidB, sidC} {
 			n.state.Sessions[id] = sessionState{Launcher: "claude", StartedAt: now.Add(-time.Duration(i) * time.Minute)}
 		}
-		for range rapid.IntRange(1, 10).Draw(t, "steps") {
+		for step := range rapid.IntRange(1, 15).Draw(t, "steps") {
 			n.state.persist = func(id string, v sessionState) { sent[id] = v }
-			var binds sync.WaitGroup
+			var both sync.WaitGroup
 			for range 2 {
-				pane, id := rapid.SampledFrom([]string{"w1:p1", "w1:p2"}).Draw(t, "pane"), rapid.SampledFrom([]string{sidA, sidB, sidC}).Draw(t, "session")
-				binds.Go(func() { // the clock is read while the binding is made
-					n.bindPaneSeen(pane, id, func() time.Time { now = now.Add(time.Second); return now })
-				})
+				pane, id := rapid.SampledFrom([]string{"w1:p1", "w1:p2"}).Draw(t, "pane"), rapid.SampledFrom(sessions).Draw(t, "session")
+				switch op := rapid.SampledFrom([]string{"bind", "scan", "scan a start", "write"}).Draw(t, "op"); {
+				case op == "bind":
+					both.Go(func() { n.bindPaneSeen(pane, id, clock) })
+				case op == "write" && len(late) > 0:
+					i := rapid.IntRange(0, len(late)-1).Draw(t, "which")
+					both.Go(late[i].do)
+					late = slices.Delete(late, i, i+1)
+				case op != "write":
+					both.Wait() // what it finds is of now
+					n.panes.ReleaseIf(n.paneGrantsLocked(), n.panes.PaneOf(id, ""), id)
+					var start *sessionState
+					if op == "scan a start" {
+						old, st := fmt.Sprintf("pi-%d", step), sessionState{Launcher: "pi", Pane: pane, StartedAt: clock(), DispatchReadonly: rapid.Bool().Draw(t, "readonly"),
+							BoundaryConstraints: rapid.SampledFrom([]*proto.BoundaryConstraints{nil, {NoOutwardSend: true}, {NoGitPushMerge: true}}).Draw(t, "boundary")}
+						n.state.put(old, st)
+						n.panes.Relabel(pane, old)
+						start = new(st)
+						st.keepRestrictions(handed[id])
+						handed[id] = st
+					}
+					left := n.panes.Relabel(pane, id)
+					late = append(late, write{pane, id, func() { n.savePaneMove(pane, id, clock, start, left) }})
+				}
 			}
-			binds.Wait()
+			both.Wait()
 			hub := newState()
 			hub.merge(sent)
 			n.state.persist = func(id string, _ sessionState) { t.Fatalf("wrote %s for a binding that did not change", id) }
+			waits := func(pane, id string) bool {
+				return slices.ContainsFunc(late, func(w write) bool { return w.pane == pane || w.id == id })
+			}
+			for id, st := range handed {
+				if lost := loosened(st, sent[id]); len(lost) > 0 && !waits("", id) {
+					t.Fatalf("%s lost %v of the starts it took over", id, lost)
+				}
+			}
 			for pane, id := range maps.Collect(n.panes.All()) {
-				if v, _ := n.state.get(id); v.Pane != pane || !reflect.DeepEqual(sent[id], v) || hub.panes()[pane] != id {
+				if v, recorded := n.state.get(id); !recorded || waits(pane, id) {
+					continue // nothing to restore it from, or a scan has not written yet
+				} else if v.Pane != pane || !reflect.DeepEqual(sent[id], v) || hub.panes()[pane] != id {
 					t.Fatalf("%s runs %s: recorded in %q, sent %q, restored %s", pane, id, v.Pane, sent[id].Pane, hub.panes()[pane])
 				}
 				n.bindPane(pane, id)
@@ -471,7 +510,7 @@ func TestRecordsChangeUnderTheBindingsLock(t *testing.T) {
 	})
 	s.Sessions["a"] = sessionState{}
 	s.bindPane("a", "p", lock, func() time.Time { return time.Time{} })
-	s.movePane("a", "p", nil, nil, lock, func() bool { return true })
+	s.movePane("a", "p", nil, nil, lock, func() (string, string, time.Time) { return "a", "p", time.Time{} })
 }
 
 // Two records can name one pane. After a restart it is the session's that was bound there last, whichever started later. A
@@ -483,6 +522,7 @@ func TestRestartRestoresTheLastBinding(t *testing.T) {
 	n.state.Sessions[sidC] = sessionState{}
 	n.bindPaneSeen("w1:p1", sidC, func() time.Time { return time.Time{} })
 	n.processes.Register(sidC, "", &assistantProc{id: sidC})
+	n.savePaneMove("w1:p1", sidC, time.Now, nil)
 	if n.bindPane("w1:p2", sidC); n.state.Sessions[sidC].RanAt != 0 {
 		t.Fatalf("recorded as run at %d", n.state.Sessions[sidC].RanAt)
 	}

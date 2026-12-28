@@ -311,16 +311,14 @@ func TestCursorScanYieldsToALaterBind(t *testing.T) {
 	_, a := cursorPaneAgent(proto.StatusIdle, "cursor-agent")
 	found, bound := cursor.IDPrefix+cursorPaneConv, cursor.IDPrefix+sidB
 	n.state.put(bound, sessionState{Cwd: home, StartedAt: time.Now().Add(-time.Hour)})
-	for pane, want := range map[string]string{cursorPane: bound, "w9:p9": found} { // bound again, or gone to another pane
-		n.bindPane(cursorPane, bound)
+	n.bindPane(cursorPane, bound)
+	for _, tc := range [][2]string{{cursorPane, bound}, {cursorPane, sidC}, {"w9:p9", bound}} { // bound again, another's, or gone
 		n.panes.Relabel(cursorPane, found) // the scan's
-		n.bindPane(pane, bound)
-		n.savePaneMove(cursorPane, found, nil, bound)
-		st, _ := n.state.get(bound)
-		if other, _ := n.state.get(found); st.Pane != pane || (other.Pane == cursorPane) != (want == found) {
-			t.Fatalf("bound in %s: recorded in %q, and what the scan found in %q", pane, st.Pane, other.Pane)
+		n.bindPane(tc[0], tc[1])
+		n.savePaneMove(cursorPane, found, time.Now, nil, bound)
+		if _, wrote := n.state.get(found); n.state.Sessions[bound].Pane != tc[0] || wrote != (tc[0] != cursorPane) {
+			t.Fatalf("%s bound: %s recorded in %q, and what the scan found written: %v", tc, bound, n.state.Sessions[bound].Pane, wrote)
 		}
-		n.state.delete(found)
 	}
 	n.state.persist = func(string, sessionState) { runtime.Gosched() }
 	for range 1000 {
@@ -334,6 +332,48 @@ func TestCursorScanYieldsToALaterBind(t *testing.T) {
 		if st, _ := n.state.get(now); st.Pane != cursorPane || n.state.panes()[cursorPane] != now {
 			t.Fatalf("the pane is %s's, whose record names %q; a restart restores %s (the scan found %s)", now, st.Pane, n.state.panes()[cursorPane], found)
 		}
+	}
+}
+
+// A start record goes over to the conversation a scan found, with all it restricts, wherever that one is by the time the
+// scan writes. Only the pane follows the bindings: the record of the session in it stays, and a restart restores it.
+func TestCursorScanHandsTheStartRecordOver(t *testing.T) {
+	fallback, a := cursorPaneAgent(proto.StatusIdle, "cursor-agent")
+	found, other, now := cursor.IDPrefix+cursorPaneConv, "w9:p9", time.Now() // sidB was in other before, later than the start
+	for name, tc := range map[string]struct{ old, pane, session, want string }{
+		"still in the pane":         {fallback, cursorPane, found, cursorPane},
+		"moved to another":          {fallback, other, found, other},
+		"taken over by another":     {fallback, cursorPane, sidB, ""},
+		"back with the placeholder": {fallback, cursorPane, fallback, ""},
+		"back with a real session":  {sidA, cursorPane, sidA, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n, home := testNode(t)
+			t.Setenv("PERSONA_CURSOR_HOME", "")
+			start := sessionState{Launcher: cursorAgent, Cwd: home, Pane: cursorPane, StartedAt: now.Add(-time.Hour), DispatchReadonly: true, BoundaryConstraints: &proto.BoundaryConstraints{NoOutwardSend: true}}
+			n.state.Sessions = map[string]sessionState{tc.old: start, sidB: {Pane: other, StartedAt: now.Add(-2 * time.Hour), RanAt: now.Add(-time.Minute).Unix()}}
+			n.panes.RestoreMissing(map[string]string{cursorPane: tc.old})
+			n.agents = map[string]host.Agent{tc.old: {Agent: cursorAgent, PaneID: cursorPane}}
+			cursorHook(t, n, cursorPane, "sessionStart", cursorPaneConv, nil)
+			n.state.persistMu.Lock() // the scan's write waits for it
+			scanned := make(chan struct{})
+			go func() { n.setAgents([]host.Agent{a}); close(scanned) }()
+			waitFor(t, "the scan's binding", func() bool { n.mu.Lock(); defer n.mu.Unlock(); return n.panes.Session(cursorPane) == found })
+			n.mu.Lock()
+			n.panes.Bind(n.paneGrantsLocked(), tc.pane, tc.session)
+			n.mu.Unlock()
+			n.state.persistMu.Unlock()
+			<-scanned
+			st, old, restored := n.state.Sessions[found], n.state.Sessions[tc.old], n.state.panes()[tc.pane]
+			if st.Pane != tc.want || (old.Pane == cursorPane) != (tc.session == tc.old) || st.Launcher != start.Launcher ||
+				tc.session != sidB && restored != tc.session { // sidB's own bind would have recorded it
+				t.Errorf("recorded in %q, want %q, started by %q; the start's record names %q; a restart restores %q", st.Pane, tc.want, st.Launcher, old.Pane, restored)
+			}
+			n.setAgents([]host.Agent{a})
+			if st = n.state.Sessions[found]; !st.DispatchReadonly || !st.BoundaryConstraints.Equal(start.BoundaryConstraints) {
+				t.Errorf("after the next scan: read-only %v, limits %+v", st.DispatchReadonly, st.BoundaryConstraints)
+			}
+		})
 	}
 }
 

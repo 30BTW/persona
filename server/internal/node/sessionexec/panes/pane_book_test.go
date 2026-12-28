@@ -146,6 +146,18 @@ func TestPaneBookOperations(t *testing.T) {
 	})
 }
 
+func TestPaneBookPaneOf(t *testing.T) {
+	for range 20 { // a map's order
+		var b PaneBook
+		b.RestoreMissing(map[string]string{"p1": "a", "p2": "b", "p3": "b", "p4": "b"})
+		for q, want := range map[[2]string]string{{"a", "p1"}: "p1", {"a", "p2"}: "p1", {"b", "p3"}: "p3", {"b", "p4"}: "p4", {"b", "p1"}: "p2", {"b", ""}: "p2", {"c", "p1"}: "", {"", "p9"}: ""} {
+			if got := b.PaneOf(q[0], q[1]); got != want {
+				t.Fatalf("PaneOf(%q) = %q, want %q", q, got, want)
+			}
+		}
+	}
+}
+
 func TestPaneBookReturnsThePreviousSession(t *testing.T) {
 	var b PaneBook
 	g := &paneGrantLog{book: &b, held: map[string]string{}}

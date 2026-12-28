@@ -502,19 +502,6 @@ wait
 	waitFor(t, "wrapper child to exit", func() bool { return !osproc.Alive(child) })
 }
 
-func TestCodexAppSlugIsTheTitlesASCIIWords(t *testing.T) {
-	for _, c := range []struct{ title, want string }{
-		{"Fix the CSV export!", "fix-the-csv-export"},
-		{"修复 CSV 导出的编码", "csv"},
-		{"整理周报", "chat"},
-		{strings.Repeat("abcdefghij ", 6), "abcdefghij-abcdefghij-abcdefghij"},
-	} {
-		if got := codexAppSlug(c.title); got != c.want {
-			t.Errorf("%q: %q, want %q", c.title, got, c.want)
-		}
-	}
-}
-
 type codexStdioTestInput struct{ bytes.Buffer }
 
 func (*codexStdioTestInput) Close() error { return nil }

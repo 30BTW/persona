@@ -347,10 +347,6 @@ func (n *Node) codexAppStartDir(dir, first string) (string, error) {
 	return codexstart.NewChatHomeDir(n.home, first)
 }
 
-// codexAppSlug is a folder name from a line of text, as the App names one: its ASCII words, lower case, joined by "-",
-// whole words up to 40 characters; "chat" when it has none.
-func codexAppSlug(title string) string { return codexstart.Slug(title) }
-
 // startCodexAppChat runs `codex app-server` (stdio, JSON lines) in dir for home, starts a thread there and names it
 // title, which writes it, then ends the app-server. It never starts a turn.
 func startCodexAppChat(ctx context.Context, cli, home, dir, title string) (string, error) {

@@ -917,7 +917,7 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 		w := n.watchManualCodexLocked(a)
 		m[w.ID()] = a
 		moved = append(moved, func() { // for a restart, unless its thread was identified or its pane went by now
-			n.savePaneMove(w.Pane(), w.ID(), &sessionState{Cwd: w.Cwd(), StartedAt: w.Began()})
+			n.savePaneMove(w.Pane(), w.ID(), time.Now, &sessionState{Cwd: w.Cwd(), StartedAt: w.Began()})
 		})
 	}
 	// A pane that now runs another session than it did: rare, and the first thing to look at when a session drops off
@@ -957,9 +957,9 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 			// A manual Cursor pane has no start record: only the pane binding is kept, so a node restart restores
 			// cursor-cli-<uuid> without marking the session as StartedByPersona.
 			if st, ok := n.state.get(old); ok {
-				moved = append(moved, func() { n.savePaneMove(a.PaneID, id, &st, old, prevBound) })
+				moved = append(moved, func() { n.savePaneMove(a.PaneID, id, time.Now, &st, old, prevBound) })
 			} else if a.Agent == cursorAgent {
-				moved = append(moved, func() { n.savePaneMove(a.PaneID, id, nil, prevBound) })
+				moved = append(moved, func() { n.savePaneMove(a.PaneID, id, time.Now, nil, prevBound) })
 			}
 			if l, ok := n.launches[a.PaneID]; ok && l.ID == old {
 				l.ID = id
@@ -993,11 +993,11 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 				_, linked := n.state.get(id)
 				if st, ok := n.state.get(prevBound); ok && !linked && st.Pane == a.PaneID {
 					n.idAlias[prevBound] = paneAlias{id: id, pane: a.PaneID}
-					moved = append(moved, func() { n.savePaneMove(a.PaneID, id, &st, prevBound) })
+					moved = append(moved, func() { n.savePaneMove(a.PaneID, id, time.Now, &st, prevBound) })
 					continue
 				}
 			}
-			moved = append(moved, func() { n.savePaneMove(a.PaneID, id, nil, was[a.PaneID], prevBound) })
+			moved = append(moved, func() { n.savePaneMove(a.PaneID, id, time.Now, nil, was[a.PaneID], prevBound) })
 		}
 	}
 	for pane, thread := range n.panes.Manuals() {

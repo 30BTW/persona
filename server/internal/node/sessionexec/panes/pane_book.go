@@ -72,6 +72,16 @@ func (b *PaneBook) set(pane, session string) {
 // Session is the session bound to pane, "" for none.
 func (b *PaneBook) Session(pane string) string { return b.rows[pane].session }
 
+// PaneOf is the pane bound to session, "" for none. Of several (Relabel) it is first if that is one, else the lowest.
+func (b *PaneBook) PaneOf(session, first string) (pane string) {
+	for p, r := range b.rows {
+		if session != "" && r.session == session && (p == first || pane == "" || pane != first && p < pane) {
+			pane = p
+		}
+	}
+	return pane
+}
+
 // All goes through the bindings, pane and session. The caller holds the lock until it is done.
 func (b *PaneBook) All() iter.Seq2[string, string] {
 	return func(yield func(pane, session string) bool) {

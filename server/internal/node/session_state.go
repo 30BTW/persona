@@ -1162,6 +1162,13 @@ func (v *sessionState) moveTo(pane string) bool {
 	return true
 }
 
+// runIn is moveTo for a session seen to run in pane at seen, zero when it was not.
+func (v *sessionState) runIn(pane string, seen time.Time) bool {
+	changed := v.moveTo(pane) || seen.Unix() > v.RanAt
+	v.RanAt = max(v.RanAt, seen.Unix())
+	return changed
+}
+
 // bindPane has bind give pane to session id under the bindings' lock and has id's record, if there is one, say the same.
 // No other binding comes between the two, so the records reach the hub in the order of the bindings. bind returns when
 // the session was seen to run there if the pane was another's before, else zero: that is RanAt too, which panes goes by.
@@ -1169,21 +1176,19 @@ func (s *stateFile) bindPane(id, pane string, bindings sync.Locker, bind func() 
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	bindings.Lock()
-	seen := bind().Unix()
-	v, persist, _ := s.updateRecordLocked(id, nil, func(v *sessionState) bool {
-		changed := v.moveTo(pane) || seen > v.RanAt
-		v.RanAt = max(v.RanAt, seen)
-		return changed
-	})
+	seen := bind()
+	v, persist, _ := s.updateRecordLocked(id, nil, func(v *sessionState) bool { return v.runIn(pane, seen) })
 	bindings.Unlock()
 	if persist != nil {
 		persist(id, v)
 	}
 }
 
-// movePane has id's record name pane, taking over all of st if there is one, and takes the pane off the records of left,
-// unless bound, asked under the bindings' lock, says the pane is another's by now. It keeps bindPane's order.
-func (s *stateFile) movePane(id, pane string, st *sessionState, left []string, bindings sync.Locker, bound func() bool) {
+// movePane writes what a scan found: pane is id's and not left's any more. A start record st goes over from left to id
+// whatever became of the pane since: what it restricts goes with it. Only the pane follows the bindings, as bound tells them
+// under their lock: who holds pane now, where id is ("" for nowhere) and when it was seen there. Without a record to hand
+// over nothing is written once pane is another's. It keeps bindPane's order.
+func (s *stateFile) movePane(id, pane string, st *sessionState, left []string, bindings sync.Locker, bound func() (holder, at string, seen time.Time)) {
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	var writes []func()
@@ -1193,25 +1198,23 @@ func (s *stateFile) movePane(id, pane string, st *sessionState, left []string, b
 		}
 	}
 	bindings.Lock()
-	if bound() {
+	if holder, at, seen := bound(); holder == id || st != nil && len(left) > 0 {
 		stage(id, &sessionState{}, func(v *sessionState) bool {
-			if st == nil {
-				return v.moveTo(pane)
+			if st != nil {
+				next := *st
+				next.moveTo(at)
+				*v, _ = s.preserveLocked(id, next)
+				s.indexStartAlias(id, v.LaunchTranscript)
 			}
-			next := *st
-			next.Pane = pane
-			next, ok := s.preserveLocked(id, next)
-			s.indexStartAlias(id, next.LaunchTranscript)
-			*v = next
-			return ok
+			return v.runIn(at, seen) || st != nil
 		})
 		for _, old := range left {
 			stage(old, nil, func(v *sessionState) bool {
-				held := old != id && v.Pane == pane
-				if held {
+				gone := old != id && old != holder && v.Pane == pane
+				if gone {
 					v.Pane = ""
 				}
-				return held
+				return gone
 			})
 		}
 	}
