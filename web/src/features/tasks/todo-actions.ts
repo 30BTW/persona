@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { closeGuardOf } from "../../lib/close-guard";
 import { t } from "../../i18n";
 import { api, credentialOwner, enc, errorText } from "../../lib/api";
@@ -26,24 +26,39 @@ export function dropTodo(id: string, manager?: string) {
 
 export function useTodoCompletion(owner: string, setReportingConcern?: (todo: Todo) => void) {
   // `open`: the row's checkbox shows it open (`checksAsOpen`): a failed start waiting on the owner is ticked to close it
-  const completing = useRef(new Set<string>());
+  const completing = useRef(new Map<string, symbol>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    const activePrefix = `${JSON.stringify(owner)}\u0000`;
+    for (const key of completing.current.keys()) {
+      if (!key.startsWith(activePrefix)) completing.current.delete(key);
+    }
+  }, [owner]);
   const toggleDone = useCallback(async function toggle(todo: Todo, open = !todo.done_at, offerUndo = true) {
     if (open && todo.kind === "concern") {
-      setReportingConcern?.(todo);
+      if (owner === credentialOwner() && mounted.current) setReportingConcern?.(todo);
       return;
     }
-    const key = JSON.stringify([todo.manager, todo.id]);
+    const key = `${JSON.stringify(owner)}\u0000${JSON.stringify([todo.manager, todo.id])}`;
     if (completing.current.has(key) || owner !== credentialOwner()) return;
-    completing.current.add(key);
+    const lockToken = Symbol("todo-completion");
+    completing.current.set(key, lockToken);
     let saved: Todo;
     let stillRunning: TodoStillRunning | null | undefined;
     try {
       if (open && closeGuardOf(todo)?.code === "investigation_handoff_open") {
         const { cancelFollowUp } = await import("../../lib/owner-cancel");
-        if (owner === credentialOwner() && await cancelFollowUp(todo, "PATCH")) {
-          toast(t("task-story.event_cancelled"), "ok");
-          await refreshTodos();
-        }
+        if (owner !== credentialOwner()) return;
+        const cancelled = await cancelFollowUp(todo, "PATCH");
+        if (owner !== credentialOwner() || !cancelled) return;
+        toast(t("task-story.event_cancelled"), "ok");
+        await refreshTodos();
         return;
       }
       ({ todo: saved, stillRunning } = await updateTodoReply(todo.id, { done: open }, todo.manager));
@@ -51,12 +66,13 @@ export function useTodoCompletion(owner: string, setReportingConcern?: (todo: To
       if (owner === credentialOwner()) toast(t("todos.action_failed", { error: errorText(error) }), "error");
       return;
     } finally {
-      completing.current.delete(key);
+      if (completing.current.get(key) === lockToken) completing.current.delete(key);
     }
     if (owner !== credentialOwner()) return;
     if (saved) putTodo({ ...saved, manager: todo.manager, view: saved.view, done_at: saved.done_at ?? null,
       seen_at: saved.seen_at ?? null, cancelled_at: saved.cancelled_at, done_by: saved.done_by, start_error: saved.start_error });
     const undo = () => {
+      if (owner !== credentialOwner()) return;
       const current = getState().todos.find((td) => td.id === todo.id && sameManager(td.manager, todo.manager));
       if (current && (current.done_at ?? null) === (saved?.done_at ?? null) &&
           (current.reopened_at ?? null) === (saved?.reopened_at ?? null)) void toggle(current, !open, false);
