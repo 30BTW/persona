@@ -1,7 +1,8 @@
 // Reusable channel default-policy summary row for integrations_v2 Data Flow and service detail views (#18077).
 // Displays the active channel default policy in plain language and refreshes immediately when saved in ChannelDefaultsDialog.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../../i18n";
+import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import type { IconName } from "../../ui/icons";
 import { Group, Row } from "../../views/settings/SettingsParts";
 import {
@@ -86,12 +87,26 @@ export function PolicySummaryRow({
   onSupportedChange,
   prefetched,
 }: PolicySummaryRowProps) {
-  const [open, setOpen] = useState(false);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const [localRefresh, setLocalRefresh] = useState(0);
   const targetKey = refKey(externalRef);
   const refJSON = JSON.stringify(externalRef);
-  const scopeKey = `${manager}:${targetKey}`;
+  const scopeKey = `${owner}\u0000${manager}:${targetKey}`;
+  const [openScope, setOpenScope] = useState<string | null>(null);
+  const open = openScope === scopeKey;
+  const setOpen = (next: boolean) => {
+    if (!next) {
+      setOpenScope(null);
+    } else if (credentialOwner() === owner) {
+      setOpenScope(scopeKey);
+    }
+  };
   const [optimistic, setOptimistic] = useState<{ scope: string; base?: ExternalPolicy; policy: ExternalPolicy } | null>(null);
+
+  useEffect(() => {
+    setOpenScope((cur) => (cur === scopeKey ? cur : null));
+    setOptimistic((cur) => (cur?.scope === scopeKey ? cur : null));
+  }, [scopeKey]);
 
   const read = useCallback(
     (signal: AbortSignal) => {
@@ -111,7 +126,7 @@ export function PolicySummaryRow({
     if (!onSupportedChange) return;
     if (unsupported) onSupportedChange(targetKey, false);
     else if (!loading) onSupportedChange(targetKey, true);
-  }, [onSupportedChange, loading, targetKey, unsupported]);
+  }, [onSupportedChange, loading, targetKey, unsupported, owner]);
 
   const rowLabel = label ?? externalRefLabel(externalRef);
   const dialogChannels = useMemo<ChannelChoice[]>(() => {
@@ -137,6 +152,7 @@ export function PolicySummaryRow({
       : t("external-sources.summary_unavailable");
 
   const handleSaved = (savedRef: ExternalRef, savedPolicy: ExternalPolicy) => {
+    if (credentialOwner() !== owner) return;
     if (refKey(savedRef) === targetKey) {
       setOptimistic({ scope: scopeKey, base: serverPolicy, policy: savedPolicy });
       if (!prefetched) setLocalRefresh((n) => n + 1);
@@ -228,11 +244,12 @@ export function PolicySummaryGroup({
   batch,
   onSaved,
 }: PolicySummaryGroupProps) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const useBatch = (batch ?? items.length > 1) && items.length > 0;
   const [localBatchRefresh, setLocalBatchRefresh] = useState(0);
   const refsJSON = useMemo(() => JSON.stringify(items.map((item) => item.externalRef)), [items]);
   const itemsKey = useMemo(() => items.map((item) => refKey(item.externalRef)).join("|"), [items]);
-  const scopeKey = `${manager}:${reloadKey}:${itemsKey}`;
+  const scopeKey = `${owner}\u0000${manager}:${reloadKey}:${itemsKey}`;
   const [unsupported, setUnsupported] = useState<{ scope: string; keys: ReadonlySet<string> }>({
     scope: "",
     keys: EMPTY_UNSUPPORTED,
@@ -258,6 +275,7 @@ export function PolicySummaryGroup({
   }, [batchState.data]);
 
   const handleSupportedChange = useCallback((key: string, supported: boolean) => {
+    if (credentialOwner() !== owner) return;
     setUnsupported((prev) => {
       const current = prev.scope === scopeKey ? prev.keys : EMPTY_UNSUPPORTED;
       const has = current.has(key);
@@ -268,12 +286,13 @@ export function PolicySummaryGroup({
       else next.add(key);
       return { scope: scopeKey, keys: next };
     });
-  }, [scopeKey]);
+  }, [owner, scopeKey]);
 
   const handleItemSaved = useCallback((savedRef: ExternalRef, savedPolicy: ExternalPolicy) => {
+    if (credentialOwner() !== owner) return;
     if (useBatch) setLocalBatchRefresh((n) => n + 1);
     onSaved?.(savedRef, savedPolicy);
-  }, [useBatch, onSaved]);
+  }, [owner, useBatch, onSaved]);
 
   const visibleItems = useMemo(
     () => (batchUnsupported ? [] : items.filter((item) => !unsupportedKeys.has(refKey(item.externalRef)))),
@@ -286,7 +305,8 @@ export function PolicySummaryGroup({
     <Group anchor={anchor} title={title} footer={footer}>
       {leadingRows}
       {visibleItems.map((item) => {
-        const key = refKey(item.externalRef);
+        const itemKey = refKey(item.externalRef);
+        const key = `${owner}\u0000${itemKey}`;
         return (
           <PolicySummaryRow
             key={key}
@@ -303,7 +323,7 @@ export function PolicySummaryGroup({
             onSaved={handleItemSaved}
             onSupportedChange={useBatch ? undefined : handleSupportedChange}
             prefetched={useBatch ? {
-              policy: batchState.data ? (policyByKey.get(key) ?? {}) : undefined,
+              policy: batchState.data ? (policyByKey.get(itemKey) ?? {}) : undefined,
               loading: batchState.loading,
               error: batchState.error,
             } : undefined}
