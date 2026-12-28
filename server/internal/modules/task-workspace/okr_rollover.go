@@ -237,11 +237,7 @@ func (s *okrStore) reviewCycle(ctx context.Context, snapshot okrwire.CycleSnapsh
 	if err != nil {
 		return okrwire.CycleReview{}, err
 	}
-	changes, err := s.loadChanges(ctx, string(snapshot.Cycle.DirectionID), string(snapshot.Cycle.TenureID), string(snapshot.Cycle.ID))
-	if err != nil {
-		return okrwire.CycleReview{}, err
-	}
-	states, err := s.reconcileAll(snapshot, observations, changes, now)
+	states, err := s.reconcileAll(snapshot, observations, now)
 	if err != nil {
 		return okrwire.CycleReview{}, err
 	}

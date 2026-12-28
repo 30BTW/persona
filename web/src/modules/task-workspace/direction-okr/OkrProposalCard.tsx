@@ -293,13 +293,6 @@ export function OkrProposalCard({
                 <tr key={m.id}>
                   <td className="font-medium text-ink">
                     <span>{m.title}</span>
-                    {m.budget_limit !== undefined && (
-                      <span className="ml-1.5 text-submeta text-ink-3">
-                        {t("task-workspace.okr_proposal_budget_tag", {
-                          value: formatOkrValue(m.budget_limit, m.unit),
-                        })}
-                      </span>
-                    )}
                   </td>
                   <td className="text-right text-ink-2 tabular-nums">
                     {m.baseline !== undefined ? formatOkrValue(m.baseline, m.unit) : "—"}

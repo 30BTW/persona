@@ -1,10 +1,8 @@
-// Direction OKR & Effect Attribution section embedded in Task Workspace › Direction › Overview (#39544).
-// Placed strictly below urgent write conflicts and pending decisions, and above active tasks.
-// - Silently degrades (renders null) if OKR record storage is unavailable (503/404).
-// - Renders a single calm inline bar when no cycle and no active proposal exist.
-// - Supports all four scenarios (A: refactoring/slimming, B: P95 & noise band, C: ratio scope &
-//   definition migration + collaboration, D: independent business/freshness/collection status),
-//   three-state attribution, proactive supervisor guidance proposals, and four-way independent controls.
+// Direction OKR section embedded in Task Workspace › Direction › Overview (#39544).
+// Placed below urgent write conflicts and pending decisions and above active tasks.
+// It leads with lead-authored key-result judgments and shows metrics as current value,
+// baseline, trend, measurement time and freshness, with optional collection controls.
+// Silently degrades to null if OKR record storage is unavailable.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatDate, t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
@@ -37,7 +35,7 @@ import { OkrControlsPanel, type OkrControlKey } from "./OkrControlsPanel";
 import { OkrHistoryDisclosure } from "./OkrHistoryDisclosure";
 import { OkrKeyResultList } from "./OkrKeyResultList";
 import { OkrMetricCard } from "./OkrMetricCard";
-import { formatOkrPercent, selectPrimarySeries, type OkrTimeWindow } from "./okr-model";
+import { selectPrimarySeries, type OkrTimeWindow } from "./okr-model";
 import { OkrPresentationPanel } from "./OkrPresentationPanel";
 import { OkrProposalCard } from "./OkrProposalCard";
 
@@ -504,12 +502,9 @@ function DirectionOkrSectionInner({
   const currentHistoryLoaded = historyLoadedKey === detailKey;
 
   const disclosureEntries = useMemo(() => {
-    // A loaded detail page is already series-scoped. Before it arrives, only show the active
-    // series' own recent entries; direction-wide recent_changes may belong to another KR.
     if (history) return history.entries ?? [];
-    if (activeSeries) return activeSeries.recent_entries ?? [];
-    return board?.recent_changes ?? [];
-  }, [activeSeries, board?.recent_changes, history]);
+    return activeSeries?.recent_entries ?? [];
+  }, [activeSeries, history]);
 
   const pastCycles = useMemo(() => {
     return archiveCycles.filter((c) => c.cycle.id !== cycleId);
@@ -655,8 +650,6 @@ function DirectionOkrSectionInner({
   const metricCard = activeMetricBoard && (
     <OkrMetricCard
       metricBoard={activeMetricBoard}
-      controls={board.controls}
-      evidence={history?.evidence ?? []}
       timeWindow={timeWindow}
       onSelectWindow={setTimeWindow}
       onRefresh={reloadAll}
@@ -771,8 +764,6 @@ function DirectionOkrSectionInner({
         <OkrKeyResultList
           keyResults={keyResults}
           metricBoards={board.metrics}
-          controls={board.controls}
-          evidence={history?.evidence ?? []}
           timeWindow={timeWindow}
           onSelectWindow={setTimeWindow}
           onRefresh={reloadAll}
@@ -786,19 +777,11 @@ function DirectionOkrSectionInner({
             value={activeMetricBoard.metric.id}
             onChange={setSelectedMetricId}
             data-testid="tw-okr-kr-strip"
-            items={board.metrics.map((mb): TabItem<string> => {
-              const primary = selectPrimarySeries(mb);
-              return {
-                id: mb.metric.id,
-                label: mb.metric.title,
-                testId: `tw-okr-kr-tab-${mb.metric.id}`,
-                trailing: (
-                  <span className="shrink-0 text-submeta text-ink-3 tabular-nums">
-                    {formatOkrPercent(primary?.progress_ratio, 0)}
-                  </span>
-                ),
-              };
-            })}
+            items={board.metrics.map((mb): TabItem<string> => ({
+              id: mb.metric.id,
+              label: mb.metric.title,
+              testId: `tw-okr-kr-tab-${mb.metric.id}`,
+            }))}
           />
           <TabPanel idBase={krTabsId} id={activeMetricBoard.metric.id}>
             {metricCard}

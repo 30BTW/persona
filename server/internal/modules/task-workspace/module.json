@@ -59,7 +59,6 @@
   ],
   "background_jobs": ["owner-words-triage", "owner-words-progress", "okr-collection-reconcile"],
   "schedules": ["okr-collection"],
-  "events": ["workspace.delivery.merged"],
   "mcp_tools": [
     "workspace_directions",
     "workspace_profiles",

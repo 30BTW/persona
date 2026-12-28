@@ -327,14 +327,15 @@ describe("DirectionOkrSection key-result layout", () => {
     expect(host.querySelector('[role="progressbar"]')).toBeNull();
   });
 
-  it("keeps the metric-first board unchanged for cycles without key results", async () => {
+  it("keeps the metric-first board readable without target progress or attribution", async () => {
     const board = boardWithKeyResults();
     board.cycle!.key_results = undefined;
     await render(board);
 
     expect(host.querySelector('[data-testid="tw-okr-kr-list"]')).toBeNull();
-    // Legacy completion percentage and progress bar remain.
-    expect(host.querySelector('[data-testid="tw-okr-ratios"]')).toBeTruthy();
-    expect(host.querySelector('[role="progressbar"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="tw-okr-current-value"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="tw-okr-ratios"]')).toBeNull();
+    expect(host.querySelector('[role="progressbar"]')).toBeNull();
+    expect(host.querySelector('[data-testid="tw-okr-attribution"]')).toBeNull();
   });
 });

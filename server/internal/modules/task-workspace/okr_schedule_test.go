@@ -357,6 +357,82 @@ func TestReconcileDoesNotArmWithoutGrant(t *testing.T) {
 	}
 }
 
+func TestReconcileSkipsTaskWithoutMeasurementAndRearmsAfterDefinition(t *testing.T) {
+	ctx := t.Context()
+	s, port, lister, b := reconcileFixture(t, okrwire.CycleStatusActive)
+	key := directionCollectionKey(b.Direction)
+	if err := s.reconcileCollections(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first, err := port.Inspect(ctx, key)
+	if err != nil || !first.Enabled {
+		t.Fatalf("measured cycle task not armed: %+v err=%v", first, err)
+	}
+
+	other := modapi.WorkspaceDirectionID("other-no-measurement")
+	otherTenure := testScopeTenure
+	okrAuthorize(t, s, string(other), otherTenure)
+	otherReq := okrCycleRequest(string(other), otherTenure, "other-cycle", okrwire.CycleStatusActive)
+	if _, err := s.saveCycle(ctx, otherReq); err != nil {
+		t.Fatalf("save cycle without measurement: %v", err)
+	}
+	lister.dirs = append(lister.dirs, modapi.WorkspaceDirection{
+		ID: other, TenureID: modapi.WorkspaceTenureID(otherTenure),
+	})
+	otherKey := directionCollectionKey(string(other))
+
+	cycle, _, err := s.cycle(ctx, b.Direction, testScopeTenure, "cycle")
+	if err != nil || cycle.Cycle.ID == "" {
+		t.Fatalf("load cycle: %v", err)
+	}
+	measurement := cycle.Measurement
+	setCycleMeasurement := func(def *okrwire.MeasurementDefinition) {
+		t.Helper()
+		snapshot, cycleRecord, err := s.cycle(ctx, b.Direction, testScopeTenure, "cycle")
+		if err != nil || cycleRecord == nil {
+			t.Fatalf("reload cycle: %v", err)
+		}
+		snapshot.Measurement = def
+		op, err := okrPut(okrStateCollection, okrCycleKey(b.Direction, testScopeTenure, "cycle"),
+			revisionOf(cycleRecord), okrCycleSortKey(b.Direction, testScopeTenure, snapshot), snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.commit(ctx, []modapi.RecordOperation{op}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	setCycleMeasurement(nil)
+	if err := s.reconcileCollections(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if cur, ok := port.tasks[otherKey]; ok {
+		t.Fatalf("direction without measurement created task %+v", cur)
+	}
+	if len(port.retired) != 1 || port.retired[0].key != key {
+		t.Fatalf("existing task not retired: %+v", port.retired)
+	}
+	if port.enabled[key] {
+		t.Fatal("task stayed enabled after measurement definition was removed")
+	}
+
+	setCycleMeasurement(measurement)
+	if err := s.reconcileCollections(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := port.Inspect(ctx, key)
+	if err != nil || !restored.Enabled {
+		t.Fatalf("task not rearmed after measurement definition: %+v err=%v", restored, err)
+	}
+	if restored.TaskID != first.TaskID {
+		t.Fatalf("task id changed: before=%s after=%s", first.TaskID, restored.TaskID)
+	}
+	if _, ok := port.tasks[otherKey]; ok {
+		t.Fatalf("direction without measurement still got a task after another direction rearmed: %+v", port.tasks[otherKey])
+	}
+}
+
 func TestReconcileRetiresEndedTenureByExactIdentity(t *testing.T) {
 	ctx := t.Context()
 	s, port, lister, b := reconcileFixture(t, okrwire.CycleStatusActive)
@@ -386,7 +462,9 @@ func TestReconcileContinuesAfterPartialFailure(t *testing.T) {
 	other := modapi.WorkspaceDirection{ID: "other-dir", TenureID: "other-term"}
 	lister.dirs = append(lister.dirs, other)
 	okrAuthorize(t, s, string(other.ID), string(other.TenureID))
-	if _, err := s.saveCycle(ctx, okrCycleRequest(string(other.ID), string(other.TenureID), "other-cycle", okrwire.CycleStatusActive)); err != nil {
+	otherReq := okrCycleRequest(string(other.ID), string(other.TenureID), "other-cycle", okrwire.CycleStatusActive)
+	otherReq.Measurement = testMeasurementForMetrics(otherReq.Metrics)
+	if _, err := s.saveCycle(ctx, otherReq); err != nil {
 		t.Fatal(err)
 	}
 	otherKey := directionCollectionKey(string(other.ID))

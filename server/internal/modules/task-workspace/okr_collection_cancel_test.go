@@ -141,50 +141,6 @@ func TestManualRunCancelAfterCommitReportsCommitted(t *testing.T) {
 	}
 }
 
-func TestMergeEventCancelTerminalizesAdmission(t *testing.T) {
-	s, port, adapter, b, proof := mergeEventFixture(t)
-	s.records = &ctxAwareRecordsPort{RecordsPort: s.records}
-	port.runPayload = manualPayload(t, s)
-	adapter.echoProof = true
-
-	reqCtx, cancel := context.WithCancel(context.Background())
-	baseOwned := s.owned
-	first := true
-	s.owned = &cancelManualSchedulePort{
-		SchedulePort: baseOwned,
-		onEvent: func(ctx context.Context, ownerKey, eventKey, eventName string, mergedAt time.Time) (modapi.OwnedEventRun, error) {
-			if first {
-				first = false
-				cancel()
-				return modapi.OwnedEventRun{RunID: "run-ev-cancel"}, context.Canceled
-			}
-			return baseOwned.RunOwnedEvent(ctx, ownerKey, eventKey, eventName, mergedAt)
-		},
-	}
-
-	if err := s.HandleEvent(reqCtx, mergeEvent(t, proof)); err != nil {
-		t.Fatalf("first canceled HandleEvent err = %v", err)
-	}
-	active, err := s.latestActiveMergeEvent(context.Background(), b.Direction, testScopeTenure)
-	if err != nil {
-		t.Fatalf("latestActiveMergeEvent: %v", err)
-	}
-	if active != nil {
-		t.Fatalf("canceled merge event stayed active and wedged: %+v", active)
-	}
-
-	// Next distinct delivery must commit cleanly rather than coalescing/blocking on the canceled one.
-	proof2 := proof
-	proof2.ResultOID = "4444444444444444444444444444444444444444"
-	if err := s.HandleEvent(context.Background(), mergeEvent(t, proof2)); err != nil {
-		t.Fatalf("second HandleEvent err = %v", err)
-	}
-	rows, err := s.loadObservations(context.Background(), b.Direction, testScopeTenure, "cycle")
-	if err != nil || len(rows) != 1 {
-		t.Fatalf("observations after recovery delivery = %d err=%v, want 1", len(rows), err)
-	}
-}
-
 func TestRapidCollectionCancelNeverWedgesAdmission(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		s, port, b := manualFixture(t)

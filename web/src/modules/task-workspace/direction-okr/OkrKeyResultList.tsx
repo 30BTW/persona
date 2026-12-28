@@ -8,8 +8,6 @@ import { Icon } from "../../../ui/icons";
 import { DisclosureBody, DisclosureHeader } from "../../../ui/DisclosureSection";
 import { When } from "../../../ui/When";
 import type {
-  OkrControls,
-  OkrEvidence,
   OkrKeyResult,
   OkrKeyResultStatus,
   OkrMetricBoard,
@@ -20,8 +18,6 @@ import type { OkrTimeWindow } from "./okr-model";
 export interface OkrKeyResultListProps {
   keyResults: readonly OkrKeyResult[];
   metricBoards: readonly OkrMetricBoard[];
-  controls: OkrControls;
-  evidence: readonly OkrEvidence[];
   timeWindow: OkrTimeWindow;
   onSelectWindow: (next: OkrTimeWindow) => void;
   onRefresh?: () => void;
@@ -70,8 +66,6 @@ function safeHref(url: string): string | null {
 function KeyResultRow({
   result,
   metricBoards,
-  controls,
-  evidence,
   timeWindow,
   onSelectWindow,
   onRefresh,
@@ -221,13 +215,10 @@ function KeyResultRow({
                   <OkrMetricCard
                     key={board.metric.id}
                     metricBoard={board}
-                    controls={controls}
-                    evidence={evidence}
                     timeWindow={timeWindow}
                     onSelectWindow={onSelectWindow}
                     onRefresh={onRefresh}
                     nowMs={nowMs}
-                    corroborating
                   />
                 ))}
               </div>
@@ -279,13 +270,10 @@ export function OkrKeyResultList(props: OkrKeyResultListProps) {
                 <OkrMetricCard
                   key={board.metric.id}
                   metricBoard={board}
-                  controls={props.controls}
-                  evidence={props.evidence}
                   timeWindow={props.timeWindow}
                   onSelectWindow={props.onSelectWindow}
                   onRefresh={props.onRefresh}
                   nowMs={props.nowMs}
-                  corroborating
                 />
               ))}
             </div>

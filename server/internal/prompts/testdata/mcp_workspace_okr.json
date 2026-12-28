@@ -1,7 +1,7 @@
 {
   "workspace_okr_artifact_ingest/en": {
     "Name": "workspace_okr_artifact_ingest",
-    "Description": "Ingest one structured, verified code-scale or performance-benchmark report and let the server recompute reconciliation and attribution. No shell command or arbitrary script is executed. Repeating the same idempotency_key with identical content returns the earlier result; different content conflicts. Collection authorization is required. Do not send verified_self, verified_external, delta or other attribution claims: pass artifact facts, series IDs, values, measurement time, environment, sample count, commit range and file scope only.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "Description": "Ingest one structured, verified code-scale or performance-benchmark report and let the server recompute current value, baseline, trend and freshness. No shell command or arbitrary script is executed. Repeating the same idempotency_key with identical content returns the earlier result; different content conflicts. Collection authorization is required. Pass artifact facts, series IDs, values, measurement time, environment, sample count, commit range and file scope only.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -121,7 +121,7 @@
   },
   "workspace_okr_artifact_ingest/ja": {
     "Name": "workspace_okr_artifact_ingest",
-    "Description": "Ingest one structured, verified code-scale or performance-benchmark report and let the server recompute reconciliation and attribution. No shell command or arbitrary script is executed. Repeating the same idempotency_key with identical content returns the earlier result; different content conflicts. Collection authorization is required. Do not send verified_self, verified_external, delta or other attribution claims: pass artifact facts, series IDs, values, measurement time, environment, sample count, commit range and file scope only.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "Description": "Ingest one structured, verified code-scale or performance-benchmark report and let the server recompute current value, baseline, trend and freshness. No shell command or arbitrary script is executed. Repeating the same idempotency_key with identical content returns the earlier result; different content conflicts. Collection authorization is required. Pass artifact facts, series IDs, values, measurement time, environment, sample count, commit range and file scope only.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -241,7 +241,7 @@
   },
   "workspace_okr_artifact_ingest/zh-Hans": {
     "Name": "workspace_okr_artifact_ingest",
-    "Description": "Ingest one structured, verified code-scale or performance-benchmark report and let the server recompute reconciliation and attribution. No shell command or arbitrary script is executed. Repeating the same idempotency_key with identical content returns the earlier result; different content conflicts. Collection authorization is required. Do not send verified_self, verified_external, delta or other attribution claims: pass artifact facts, series IDs, values, measurement time, environment, sample count, commit range and file scope only.",
+    "Description": "Ingest one structured, verified code-scale or performance-benchmark report and let the server recompute current value, baseline, trend and freshness. No shell command or arbitrary script is executed. Repeating the same idempotency_key with identical content returns the earlier result; different content conflicts. Collection authorization is required. Pass artifact facts, series IDs, values, measurement time, environment, sample count, commit range and file scope only.",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -676,7 +676,7 @@
   },
   "workspace_okr_cycle_save/en": {
     "Name": "workspace_okr_cycle_save",
-    "Description": "Create or update a direction OKR cycle and its key-result judgments, metric, environment-series and measurement definitions. Use expected_revision 0 to create and the current revision to update. Activating a cycle requires target_accepted. Key results (`key_results`, at most 8 ordered entries) are the lead's judgments: each needs a stable unique `id`, a one-sentence `title`, a closed `status` of `met`/`partial`/`not_met`/`paused`, `acceptance` and `reason`; `gap` may be empty when met, and `next` is plain text without date fields. Omit `key_results` on an update to keep the stored list unchanged (older callers do not delete it); send an empty array to clear it. Metric definitions are optional: a cycle may carry key results with no metrics, and `metric_ids` on a key result may only reference metrics defined on the same cycle. Give each metric its baseline, target and definition_version, and each series its env_fingerprint, role and positive expected_cadence (nanoseconds). To configure automated collection, draft a versioned measurement definition (script, declared_read_scope, fact_spec and expected_cadence); it runs only after owner approval, and any change requires fresh approval. Producer-supplied attribution state or delta values are not accepted.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "Description": "Create or update a direction OKR cycle and its key-result judgments, metric, environment-series and measurement definitions. Use expected_revision 0 to create and the current revision to update. Activating a cycle requires target_accepted. Key results (`key_results`, at most 8 ordered entries) are the lead's judgments: each needs a stable unique `id`, a one-sentence `title`, a closed `status` of `met`/`partial`/`not_met`/`paused`, `acceptance` and `reason`; `gap` may be empty when met, and `next` is plain text without date fields. Omit `key_results` on an update to keep the stored list unchanged (older callers do not delete it); send an empty array to clear it. Metric definitions are optional: a cycle may carry key results with no metrics, and `metric_ids` on a key result may only reference metrics defined on the same cycle. Give each metric its baseline, optional target and definition_version, and each series its env_fingerprint, role and positive expected_cadence (nanoseconds). To configure automated collection, draft a versioned measurement definition (script, declared_read_scope, fact_spec and expected_cadence); it runs only after owner approval, and any change requires fresh approval.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -962,9 +962,6 @@
               "target": {
                 "type": "number"
               },
-              "budget_limit": {
-                "type": "number"
-              },
               "definition_version": {
                 "type": "string"
               },
@@ -987,28 +984,6 @@
                   },
                   "population_id": {
                     "type": "string"
-                  }
-                }
-              },
-              "noise_policy": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "absolute_threshold": {
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  "relative_threshold": {
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  "min_sample_count": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "confirmation_windows": {
-                    "type": "integer",
-                    "minimum": 0
                   }
                 }
               }
@@ -1165,7 +1140,7 @@
   },
   "workspace_okr_cycle_save/ja": {
     "Name": "workspace_okr_cycle_save",
-    "Description": "Create or update a direction OKR cycle and its key-result judgments, metric, environment-series and measurement definitions. Use expected_revision 0 to create and the current revision to update. Activating a cycle requires target_accepted. Key results (`key_results`, at most 8 ordered entries) are the lead's judgments: each needs a stable unique `id`, a one-sentence `title`, a closed `status` of `met`/`partial`/`not_met`/`paused`, `acceptance` and `reason`; `gap` may be empty when met, and `next` is plain text without date fields. Omit `key_results` on an update to keep the stored list unchanged (older callers do not delete it); send an empty array to clear it. Metric definitions are optional: a cycle may carry key results with no metrics, and `metric_ids` on a key result may only reference metrics defined on the same cycle. Give each metric its baseline, target and definition_version, and each series its env_fingerprint, role and positive expected_cadence (nanoseconds). To configure automated collection, draft a versioned measurement definition (script, declared_read_scope, fact_spec and expected_cadence); it runs only after owner approval, and any change requires fresh approval. Producer-supplied attribution state or delta values are not accepted.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "Description": "Create or update a direction OKR cycle and its key-result judgments, metric, environment-series and measurement definitions. Use expected_revision 0 to create and the current revision to update. Activating a cycle requires target_accepted. Key results (`key_results`, at most 8 ordered entries) are the lead's judgments: each needs a stable unique `id`, a one-sentence `title`, a closed `status` of `met`/`partial`/`not_met`/`paused`, `acceptance` and `reason`; `gap` may be empty when met, and `next` is plain text without date fields. Omit `key_results` on an update to keep the stored list unchanged (older callers do not delete it); send an empty array to clear it. Metric definitions are optional: a cycle may carry key results with no metrics, and `metric_ids` on a key result may only reference metrics defined on the same cycle. Give each metric its baseline, optional target and definition_version, and each series its env_fingerprint, role and positive expected_cadence (nanoseconds). To configure automated collection, draft a versioned measurement definition (script, declared_read_scope, fact_spec and expected_cadence); it runs only after owner approval, and any change requires fresh approval.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -1451,9 +1426,6 @@
               "target": {
                 "type": "number"
               },
-              "budget_limit": {
-                "type": "number"
-              },
               "definition_version": {
                 "type": "string"
               },
@@ -1476,28 +1448,6 @@
                   },
                   "population_id": {
                     "type": "string"
-                  }
-                }
-              },
-              "noise_policy": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "absolute_threshold": {
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  "relative_threshold": {
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  "min_sample_count": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "confirmation_windows": {
-                    "type": "integer",
-                    "minimum": 0
                   }
                 }
               }
@@ -1654,7 +1604,7 @@
   },
   "workspace_okr_cycle_save/zh-Hans": {
     "Name": "workspace_okr_cycle_save",
-    "Description": "Create or update a direction OKR cycle and its key-result judgments, metric, environment-series and measurement definitions. Use expected_revision 0 to create and the current revision to update. Activating a cycle requires target_accepted. Key results (`key_results`, at most 8 ordered entries) are the lead's judgments: each needs a stable unique `id`, a one-sentence `title`, a closed `status` of `met`/`partial`/`not_met`/`paused`, `acceptance` and `reason`; `gap` may be empty when met, and `next` is plain text without date fields. Omit `key_results` on an update to keep the stored list unchanged (older callers do not delete it); send an empty array to clear it. Metric definitions are optional: a cycle may carry key results with no metrics, and `metric_ids` on a key result may only reference metrics defined on the same cycle. Give each metric its baseline, target and definition_version, and each series its env_fingerprint, role and positive expected_cadence (nanoseconds). To configure automated collection, draft a versioned measurement definition (script, declared_read_scope, fact_spec and expected_cadence); it runs only after owner approval, and any change requires fresh approval. Producer-supplied attribution state or delta values are not accepted.",
+    "Description": "Create or update a direction OKR cycle and its key-result judgments, metric, environment-series and measurement definitions. Use expected_revision 0 to create and the current revision to update. Activating a cycle requires target_accepted. Key results (`key_results`, at most 8 ordered entries) are the lead's judgments: each needs a stable unique `id`, a one-sentence `title`, a closed `status` of `met`/`partial`/`not_met`/`paused`, `acceptance` and `reason`; `gap` may be empty when met, and `next` is plain text without date fields. Omit `key_results` on an update to keep the stored list unchanged (older callers do not delete it); send an empty array to clear it. Metric definitions are optional: a cycle may carry key results with no metrics, and `metric_ids` on a key result may only reference metrics defined on the same cycle. Give each metric its baseline, optional target and definition_version, and each series its env_fingerprint, role and positive expected_cadence (nanoseconds). To configure automated collection, draft a versioned measurement definition (script, declared_read_scope, fact_spec and expected_cadence); it runs only after owner approval, and any change requires fresh approval.",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -1940,9 +1890,6 @@
               "target": {
                 "type": "number"
               },
-              "budget_limit": {
-                "type": "number"
-              },
               "definition_version": {
                 "type": "string"
               },
@@ -1965,28 +1912,6 @@
                   },
                   "population_id": {
                     "type": "string"
-                  }
-                }
-              },
-              "noise_policy": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "absolute_threshold": {
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  "relative_threshold": {
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  "min_sample_count": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "confirmation_windows": {
-                    "type": "integer",
-                    "minimum": 0
                   }
                 }
               }
@@ -2143,7 +2068,7 @@
   },
   "workspace_okr_get/en": {
     "Name": "workspace_okr_get",
-    "Description": "Read a direction's current OKR cycle, the latest reconciliation for every metric, the four independent controls and recent attribution changes. If tenure_id is omitted, the direction's authoritative scope is resolved automatically; pass an explicit historical tenure_id to read an earlier tenure. This is read-only: it never starts collection, proposals or notifications.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "Description": "Read a direction's current OKR cycle, the latest current value, baseline, trend and freshness for every metric, the four independent controls and recent measurement intervals. If tenure_id is omitted, the direction's authoritative scope is resolved automatically; pass an explicit historical tenure_id to read an earlier tenure. This is read-only: it never starts collection, proposals or notifications.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -2162,7 +2087,7 @@
   },
   "workspace_okr_get/ja": {
     "Name": "workspace_okr_get",
-    "Description": "Read a direction's current OKR cycle, the latest reconciliation for every metric, the four independent controls and recent attribution changes. If tenure_id is omitted, the direction's authoritative scope is resolved automatically; pass an explicit historical tenure_id to read an earlier tenure. This is read-only: it never starts collection, proposals or notifications.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "Description": "Read a direction's current OKR cycle, the latest current value, baseline, trend and freshness for every metric, the four independent controls and recent measurement intervals. If tenure_id is omitted, the direction's authoritative scope is resolved automatically; pass an explicit historical tenure_id to read an earlier tenure. This is read-only: it never starts collection, proposals or notifications.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -2181,7 +2106,7 @@
   },
   "workspace_okr_get/zh-Hans": {
     "Name": "workspace_okr_get",
-    "Description": "Read a direction's current OKR cycle, the latest reconciliation for every metric, the four independent controls and recent attribution changes. If tenure_id is omitted, the direction's authoritative scope is resolved automatically; pass an explicit historical tenure_id to read an earlier tenure. This is read-only: it never starts collection, proposals or notifications.",
+    "Description": "Read a direction's current OKR cycle, the latest current value, baseline, trend and freshness for every metric, the four independent controls and recent measurement intervals. If tenure_id is omitted, the direction's authoritative scope is resolved automatically; pass an explicit historical tenure_id to read an earlier tenure. This is read-only: it never starts collection, proposals or notifications.",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -2200,7 +2125,7 @@
   },
   "workspace_okr_guidance_propose/en": {
     "Name": "workspace_okr_guidance_propose",
-    "Description": "Create or update in place one evidence-backed initial target draft, calibration or next-cycle proposal. The same evidence fingerprint is never proposed twice, ignored proposals are not chased, and snoozed or muted directions suppress proactive suggestions. Calibration may not lower targets, relax budgets or reset baselines unless the user explicitly requested an adjustment.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "Description": "Create or update in place one evidence-backed initial target draft, calibration or next-cycle proposal. The same evidence fingerprint is never proposed twice, ignored proposals are not chased, and snoozed or muted directions suppress proactive suggestions. Calibration may not lower targets or reset baselines unless the user explicitly requested an adjustment.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -2283,7 +2208,7 @@
   },
   "workspace_okr_guidance_propose/ja": {
     "Name": "workspace_okr_guidance_propose",
-    "Description": "Create or update in place one evidence-backed initial target draft, calibration or next-cycle proposal. The same evidence fingerprint is never proposed twice, ignored proposals are not chased, and snoozed or muted directions suppress proactive suggestions. Calibration may not lower targets, relax budgets or reset baselines unless the user explicitly requested an adjustment.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "Description": "Create or update in place one evidence-backed initial target draft, calibration or next-cycle proposal. The same evidence fingerprint is never proposed twice, ignored proposals are not chased, and snoozed or muted directions suppress proactive suggestions. Calibration may not lower targets or reset baselines unless the user explicitly requested an adjustment.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -2366,7 +2291,7 @@
   },
   "workspace_okr_guidance_propose/zh-Hans": {
     "Name": "workspace_okr_guidance_propose",
-    "Description": "Create or update in place one evidence-backed initial target draft, calibration or next-cycle proposal. The same evidence fingerprint is never proposed twice, ignored proposals are not chased, and snoozed or muted directions suppress proactive suggestions. Calibration may not lower targets, relax budgets or reset baselines unless the user explicitly requested an adjustment.",
+    "Description": "Create or update in place one evidence-backed initial target draft, calibration or next-cycle proposal. The same evidence fingerprint is never proposed twice, ignored proposals are not chased, and snoozed or muted directions suppress proactive suggestions. Calibration may not lower targets or reset baselines unless the user explicitly requested an adjustment.",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -2743,7 +2668,7 @@
   },
   "workspace_okr_observation_record/en": {
     "Name": "workspace_okr_observation_record",
-    "Description": "Record one measured fact and let the server recompute reconciliation and attribution. Repeating the same idempotency_key with identical content returns the earlier success; different content conflicts. Collection authorization is required. Do not send verified_self, verified_external, delta or other attribution claims: pass measurement time, series, value, sample count and artifact references only.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "Description": "Record one measured fact and let the server recompute current value, baseline, trend and freshness. Repeating the same idempotency_key with identical content returns the earlier success; different content conflicts. Collection authorization is required. Pass measurement time, series, value, sample count and artifact references only.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -2860,7 +2785,7 @@
   },
   "workspace_okr_observation_record/ja": {
     "Name": "workspace_okr_observation_record",
-    "Description": "Record one measured fact and let the server recompute reconciliation and attribution. Repeating the same idempotency_key with identical content returns the earlier success; different content conflicts. Collection authorization is required. Do not send verified_self, verified_external, delta or other attribution claims: pass measurement time, series, value, sample count and artifact references only.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "Description": "Record one measured fact and let the server recompute current value, baseline, trend and freshness. Repeating the same idempotency_key with identical content returns the earlier success; different content conflicts. Collection authorization is required. Pass measurement time, series, value, sample count and artifact references only.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -2977,7 +2902,7 @@
   },
   "workspace_okr_observation_record/zh-Hans": {
     "Name": "workspace_okr_observation_record",
-    "Description": "Record one measured fact and let the server recompute reconciliation and attribution. Repeating the same idempotency_key with identical content returns the earlier success; different content conflicts. Collection authorization is required. Do not send verified_self, verified_external, delta or other attribution claims: pass measurement time, series, value, sample count and artifact references only.",
+    "Description": "Record one measured fact and let the server recompute current value, baseline, trend and freshness. Repeating the same idempotency_key with identical content returns the earlier success; different content conflicts. Collection authorization is required. Pass measurement time, series, value, sample count and artifact references only.",
     "InputSchema": {
       "type": "object",
       "additionalProperties": false,

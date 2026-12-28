@@ -22,14 +22,10 @@ var (
 	ErrAmbiguousOrder = errors.New("okr: observations need either a complete mainline order or measurement times")
 )
 
-// Reconcile deterministically rebuilds one metric series from raw observations and authoritative mainline changes.
-//
-// Observations from another series or environment are isolated and never mixed into the result. Idempotency keys are
-// deduplicated before ordering. Mainline order takes precedence over arrival order; measurement time is used when no
-// complete mainline order is available. Only an exact before/after interval for one fully evidenced landing can be
-// attributed. Every other measured difference remains unverified, and no residual is ever promoted to
-// verified_external merely because it does not belong to this direction.
-func Reconcile(spec MetricSpec, series MetricSeries, observations []Observation, changes []Change) (Result, error) {
+// Reconcile rebuilds one metric series from raw observations. Observations from another series or environment are
+// isolated and never mixed. Idempotency keys are deduplicated before ordering; mainline order takes precedence over
+// arrival order, and measurement time is used when no complete mainline order is available.
+func Reconcile(spec MetricSpec, series MetricSeries, observations []Observation) (Result, error) {
 	if err := spec.Validate(); err != nil {
 		return Result{}, err
 	}
@@ -43,10 +39,6 @@ func Reconcile(spec MetricSpec, series MetricSeries, observations []Observation,
 	}
 	selected, isolated := isolateObservations(series, unique)
 	if err := orderObservations(selected); err != nil {
-		return Result{}, err
-	}
-	orderedChanges, changeByID, err := prepareChanges(changes)
-	if err != nil {
 		return Result{}, err
 	}
 
@@ -67,19 +59,13 @@ func Reconcile(spec MetricSpec, series MetricSeries, observations []Observation,
 	}
 
 	var (
-		current             float64
-		currentID           ObservationID
-		currentAvailable    bool
-		latestQuality       ObservationQuality
-		latestRejected      bool
-		pendingGap          bool
-		migration           *DefinitionMigration
-		windows             []noiseWindow
-		selfSum             float64
-		externalSum         float64
-		hasSelfEffect       bool
-		hasExternalEffect   bool
-		hasUnverifiedEffect bool
+		current          float64
+		currentID        ObservationID
+		currentAvailable bool
+		latestQuality    ObservationQuality
+		latestRejected   bool
+		pendingGap       bool
+		migration        *DefinitionMigration
 	)
 	if prev != nil && prev.ID != "" {
 		current = prev.Value
@@ -105,7 +91,9 @@ func Reconcile(spec MetricSpec, series MetricSeries, observations []Observation,
 			if prev != nil {
 				fromID = prev.ID
 			}
-			appendBreakpoint(&result.Breakpoints, Breakpoint{FromObsID: fromID, ToObsID: obs.ID, Reason: BreakpointUntrustedObservation})
+			appendBreakpoint(&result.Breakpoints, Breakpoint{
+				FromObsID: fromID, ToObsID: obs.ID, Reason: BreakpointUntrustedObservation,
+			})
 			latestRejected = true
 			pendingGap = true
 			continue
@@ -113,65 +101,37 @@ func Reconcile(spec MetricSpec, series MetricSeries, observations []Observation,
 
 		if m := migrationBetween(spec, *prev, obs); m != nil {
 			migration = m
-			appendBreakpoint(&result.Breakpoints, Breakpoint{FromObsID: prev.ID, ToObsID: obs.ID, Reason: BreakpointDefinitionMigration})
+			appendBreakpoint(&result.Breakpoints, Breakpoint{
+				FromObsID: prev.ID, ToObsID: obs.ID, Reason: BreakpointDefinitionMigration,
+			})
 			break
 		}
 
 		delta := obs.Value - prev.Value
-		inRange := changesBetween(orderedChanges, *prev, obs)
-		evidence := classifyInterval(spec, *prev, obs, delta, inRange)
-
 		sampleGap := pendingGap || obs.MissingBefore
 		if !sampleGap && series.ExpectedCadence > 0 && !prev.MeasuredAt.IsZero() && !obs.MeasuredAt.IsZero() {
 			sampleGap = obs.MeasuredAt.Sub(prev.MeasuredAt) > 2*series.ExpectedCadence
 		}
 		if pendingGap {
-			appendBreakpoint(&result.Breakpoints, Breakpoint{FromObsID: prev.ID, ToObsID: obs.ID, Reason: BreakpointUntrustedObservation})
-			pendingGap = false
+			appendBreakpoint(&result.Breakpoints, Breakpoint{
+				FromObsID: prev.ID, ToObsID: obs.ID, Reason: BreakpointUntrustedObservation,
+			})
 		}
 		if obs.MissingBefore || (series.ExpectedCadence > 0 && sampleGap) {
-			appendBreakpoint(&result.Breakpoints, Breakpoint{FromObsID: prev.ID, ToObsID: obs.ID, Reason: BreakpointMissingSamples})
-		}
-		if evidence.missingIntermediate {
-			appendBreakpoint(&result.Breakpoints, Breakpoint{FromObsID: prev.ID, ToObsID: obs.ID, Reason: BreakpointMissingIntermediate})
-		}
-		if evidence.branchConflict {
-			appendBreakpoint(&result.Breakpoints, Breakpoint{FromObsID: prev.ID, ToObsID: obs.ID, Reason: BreakpointBranchReferenceConflict})
-		}
-		if evidence.ratioIncomplete {
-			appendBreakpoint(&result.Breakpoints, Breakpoint{FromObsID: prev.ID, ToObsID: obs.ID, Reason: BreakpointRatioSnapshotMissing})
+			appendBreakpoint(&result.Breakpoints, Breakpoint{
+				FromObsID: prev.ID, ToObsID: obs.ID, Reason: BreakpointMissingSamples,
+			})
 		}
 
-		state := evidence.state
-		if sampleGap || evidence.missingIntermediate || evidence.ratioIncomplete || !qualityAllowsAttribution(prev.Quality) || !qualityAllowsAttribution(obs.Quality) {
-			state = StateUnverified
-		}
+		result.Entries = append(result.Entries, TrendEntry{
+			ID:             EntryID("interval:" + string(prev.ID) + "->" + string(obs.ID)),
+			FromObsID:      prev.ID,
+			ToObsID:        obs.ID,
+			FromMeasuredAt: prev.MeasuredAt,
+			ToMeasuredAt:   obs.MeasuredAt,
+			Delta:          delta,
+		})
 
-		entry := AttributionEntry{
-			ID:               EntryID("interval:" + string(prev.ID) + "->" + string(obs.ID)),
-			FromObsID:        prev.ID,
-			ToObsID:          obs.ID,
-			FromMeasuredAt:   prev.MeasuredAt,
-			ToMeasuredAt:     obs.MeasuredAt,
-			Delta:            delta,
-			State:            state,
-			SourceRefs:       evidence.sourceRefs,
-			ChangeIDs:        evidence.changeIDs,
-			RevertsChangeIDs: evidence.revertChangeIDs,
-		}
-		result.Entries = append(result.Entries, entry)
-		switch state {
-		case StateVerifiedSelf:
-			selfSum += delta
-			hasSelfEffect = hasSelfEffect || delta != 0
-		case StateVerifiedExternal:
-			externalSum += delta
-			hasExternalEffect = hasExternalEffect || delta != 0
-		default:
-			hasUnverifiedEffect = hasUnverifiedEffect || delta != 0
-		}
-
-		windows = append(windows, noiseWindow{observation: obs, gapBefore: sampleGap || evidence.missingIntermediate})
 		current = obs.Value
 		currentID = obs.ID
 		currentAvailable = true
@@ -180,11 +140,8 @@ func Reconcile(spec MetricSpec, series MetricSeries, observations []Observation,
 		prev = &selected[i]
 	}
 
-	linkReverts(result.Entries, changeByID)
-
 	result.Baseline = baseline
 	result.BaselineObservationID = baselineID
-	unverified := 0.0
 	if currentAvailable {
 		currentVal := current
 		result.Current = &currentVal
@@ -195,19 +152,10 @@ func Reconcile(spec MetricSpec, series MetricSeries, observations []Observation,
 		}
 		netVal := netChange
 		result.NetChange = &netVal
-		unverified = netChange - selfSum - externalSum
-		result.VerifiedSelf = selfSum
-		result.VerifiedExternal = externalSum
-		result.Unverified = unverified
 	}
 
 	applyTargetAndRate(&result.Reconciliation, spec, baselineAvailable, currentAvailable, migration != nil)
-	applyBudget(&result.Reconciliation, spec, currentAvailable, latestRejected, migration != nil)
 	applyMeasurementTrust(&result.Reconciliation, len(selected) > 0, currentAvailable, latestRejected, latestQuality, migration != nil)
-	result.Noise = evaluateNoise(spec, baseline, baselineAvailable, current, currentAvailable, latestRejected, migration != nil, prev, windows)
-	result.ChangeSignificance = result.Noise.State
-	result.BudgetAnomaly = evaluateBudgetAnomaly(spec, currentAvailable, latestRejected, migration != nil, current, windows)
-	applyAttributionStatus(&result.Reconciliation, hasSelfEffect, hasExternalEffect, hasUnverifiedEffect, unverified)
 	result.Migration = migration
 
 	return result, nil
@@ -335,31 +283,6 @@ func orderObservations(observations []Observation) error {
 	return nil
 }
 
-func prepareChanges(changes []Change) ([]Change, map[ChangeID]Change, error) {
-	ordered := append([]Change(nil), changes...)
-	byID := make(map[ChangeID]Change, len(changes))
-	for _, change := range changes {
-		switch change.State {
-		case "", StateUnverified, StateVerifiedSelf, StateVerifiedExternal:
-		default:
-			return nil, nil, fmt.Errorf("okr: change %q has invalid state %q", change.ID, change.State)
-		}
-		if change.ID != "" {
-			if _, exists := byID[change.ID]; exists {
-				return nil, nil, fmt.Errorf("okr: duplicate change id %q", change.ID)
-			}
-			byID[change.ID] = change
-		}
-	}
-	sort.Slice(ordered, func(i, j int) bool {
-		if ordered[i].Order != ordered[j].Order {
-			return ordered[i].Order < ordered[j].Order
-		}
-		return ordered[i].ID < ordered[j].ID
-	})
-	return ordered, byID, nil
-}
-
 func chooseBaseline(spec MetricSpec, series MetricSeries, observations []Observation) (float64, bool, *Observation, int, error) {
 	if series.BaselineObservationID != "" {
 		for i := range observations {
@@ -408,148 +331,6 @@ func firstUsableObservation(observations []Observation) int {
 
 func observationUsable(obs Observation) bool {
 	return obs.Quality != QualitySuspect && obs.Quality != QualityInvalid
-}
-
-func qualityAllowsAttribution(quality ObservationQuality) bool {
-	return quality == QualityUnspecified || quality == QualityVerified
-}
-
-func changesBetween(ordered []Change, from, to Observation) []Change {
-	if from.MainlineOrder == nil || to.MainlineOrder == nil {
-		return nil
-	}
-	low, high := *from.MainlineOrder, *to.MainlineOrder
-	if high <= low {
-		return nil
-	}
-	start := sort.Search(len(ordered), func(i int) bool { return ordered[i].Order > low })
-	end := sort.Search(len(ordered), func(i int) bool { return ordered[i].Order > high })
-	return ordered[start:end]
-}
-
-type intervalEvidence struct {
-	state               AttributionState
-	sourceRefs          []string
-	changeIDs           []ChangeID
-	revertChangeIDs     []ChangeID
-	missingIntermediate bool
-	branchConflict      bool
-	ratioIncomplete     bool
-}
-
-func classifyInterval(spec MetricSpec, from, to Observation, delta float64, inRange []Change) intervalEvidence {
-	evidence := intervalEvidence{state: StateUnverified}
-	for _, change := range inRange {
-		evidence.changeIDs = append(evidence.changeIDs, change.ID)
-		evidence.sourceRefs = append(evidence.sourceRefs, change.SourceRefs...)
-		if change.RevertsChangeID != "" {
-			evidence.revertChangeIDs = append(evidence.revertChangeIDs, change.RevertsChangeID)
-		}
-	}
-	evidence.sourceRefs = uniqueSortedNonEmpty(evidence.sourceRefs)
-	evidence.changeIDs = uniqueSortedNonEmpty(evidence.changeIDs)
-	evidence.revertChangeIDs = uniqueSortedNonEmpty(evidence.revertChangeIDs)
-
-	if from.MainlineOrder == nil || to.MainlineOrder == nil || *to.MainlineOrder <= *from.MainlineOrder {
-		return evidence
-	}
-	low, high := *from.MainlineOrder, *to.MainlineOrder
-	directLanding := len(inRange) == 1 && inRange[0].ParentOrder != nil && *inRange[0].ParentOrder == low && inRange[0].Order == high
-	if high-low > 1 && !directLanding {
-		evidence.missingIntermediate = true
-	}
-	if len(inRange) != 1 {
-		return evidence
-	}
-
-	change := inRange[0]
-	parentOK := false
-	switch {
-	case change.ParentOrder != nil:
-		parentOK = *change.ParentOrder == low
-	case high == low+1:
-		parentOK = true
-	}
-	if change.Order != high || !parentOK || evidence.missingIntermediate || change.Indivisible {
-		return evidence
-	}
-	if to.MainCommit != "" && change.Commit != "" && to.MainCommit != change.Commit {
-		return evidence
-	}
-	if from.MainCommit != "" && change.ParentCommit != "" && from.MainCommit != change.ParentCommit {
-		return evidence
-	}
-	if len(change.SourceRefs) == 0 {
-		return evidence
-	}
-
-	state := change.State
-	switch state {
-	case StateVerifiedSelf:
-		if change.DirectionID == "" || (spec.DirectionID != "" && change.DirectionID != spec.DirectionID) {
-			return evidence
-		}
-	case StateVerifiedExternal:
-	default:
-		return evidence
-	}
-
-	if to.BranchRefDelta != nil && !sameNumber(*to.BranchRefDelta, delta) {
-		evidence.branchConflict = true
-		return evidence
-	}
-	if spec.RatioScope != nil && (from.Ratio == nil || to.Ratio == nil) {
-		evidence.ratioIncomplete = true
-		return evidence
-	}
-	evidence.state = state
-	return evidence
-}
-
-func uniqueSortedNonEmpty[T ~string](values []T) []T {
-	seen := make(map[T]struct{}, len(values))
-	out := make([]T, 0, len(values))
-	for _, value := range values {
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	slices.Sort(out)
-	return out
-}
-
-func linkReverts(entries []AttributionEntry, changes map[ChangeID]Change) {
-	entryByChange := make(map[ChangeID]EntryID)
-	for _, entry := range entries {
-		for _, id := range entry.ChangeIDs {
-			entryByChange[id] = entry.ID
-		}
-	}
-	for i := range entries {
-		var linked EntryID
-		for _, revertID := range entries[i].RevertsChangeIDs {
-			change, ok := changes[revertID]
-			if !ok || change.ID == "" {
-				continue
-			}
-			originalEntry, ok := entryByChange[revertID]
-			if !ok {
-				continue
-			}
-			if linked == "" {
-				linked = originalEntry
-			} else if linked != originalEntry {
-				linked = ""
-				break
-			}
-		}
-		entries[i].RevertsEntryID = linked
-	}
 }
 
 func appendBreakpoint(breakpoints *[]Breakpoint, breakpoint Breakpoint) {
@@ -650,45 +431,22 @@ func applyTargetAndRate(rec *Reconciliation, spec MetricSpec, baselineAvailable,
 	switch {
 	case !baselineAvailable:
 		rec.TargetStatus = TargetNoBaseline
-		return
 	case !currentAvailable || rec.Current == nil:
 		rec.TargetStatus = TargetNoMeasurement
-		return
-	}
-
-	current := *rec.Current
-	achieved := false
-	switch spec.Direction {
-	case LowerIsBetter:
-		achieved = current <= *spec.Target
-	case HigherIsBetter:
-		achieved = current >= *spec.Target
-	}
-	if achieved {
-		rec.TargetStatus = TargetAchieved
-	} else {
-		rec.TargetStatus = TargetNotAchieved
-	}
-
-	if *spec.Target != rec.Baseline {
-		progress := (current - rec.Baseline) / (*spec.Target - rec.Baseline)
-		rec.ProgressRatio = &progress
-	}
-}
-
-func applyBudget(rec *Reconciliation, spec MetricSpec, currentAvailable, latestRejected, migrated bool) {
-	if spec.BudgetLimit == nil {
-		rec.BudgetStatus = BudgetNotConfigured
-		return
-	}
-	if !currentAvailable || rec.Current == nil || latestRejected || migrated {
-		rec.BudgetStatus = BudgetUnknown
-		return
-	}
-	if *rec.Current > *spec.BudgetLimit {
-		rec.BudgetStatus = BudgetExceeded
-	} else {
-		rec.BudgetStatus = BudgetWithin
+	default:
+		current := *rec.Current
+		achieved := false
+		switch spec.Direction {
+		case LowerIsBetter:
+			achieved = current <= *spec.Target
+		case HigherIsBetter:
+			achieved = current >= *spec.Target
+		}
+		if achieved {
+			rec.TargetStatus = TargetAchieved
+		} else {
+			rec.TargetStatus = TargetNotAchieved
+		}
 	}
 }
 
@@ -708,20 +466,5 @@ func applyMeasurementTrust(rec *Reconciliation, anyObservation, currentAvailable
 		rec.MeasurementTrust = MeasurementProvisional
 	default:
 		rec.MeasurementTrust = MeasurementTrusted
-	}
-}
-
-func applyAttributionStatus(rec *Reconciliation, self, external, unverified bool, unverifiedTotal float64) {
-	switch {
-	case unverified || !sameNumber(unverifiedTotal, 0):
-		rec.AttributionStatus = AttributionUnverified
-	case self && external:
-		rec.AttributionStatus = AttributionMixed
-	case self:
-		rec.AttributionStatus = AttributionSelf
-	case external:
-		rec.AttributionStatus = AttributionExternal
-	default:
-		rec.AttributionStatus = AttributionNone
 	}
 }

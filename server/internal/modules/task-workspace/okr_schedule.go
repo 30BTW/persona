@@ -12,13 +12,8 @@ import (
 // okrCollectionSlot is the built-in schedules slot declared in module.json.
 const okrCollectionSlot = "okr-collection"
 
-// okrCollectionEveryMinutes is the initial interval when a cycle has no
-// drafted measurement definition yet. Once a measurement definition is drafted
-// and approved, its ExpectedCadence governs the owned schedule interval.
-const okrCollectionEveryMinutes = 60
-
-// okrCollectionReconcileInterval is how often the background sweep repairs
-// bindings and arming after a missed write or a reload.
+// okrCollectionReconcileInterval is how often the background sweep repairs bindings and arming after a missed write or
+// reload.
 const okrCollectionReconcileInterval = time.Minute
 
 // DispatchSchedule is the live slot consumer. The scheduler calls it only for a
@@ -72,14 +67,6 @@ func (s *okrStore) DispatchSchedule(ctx context.Context, occurrence modapi.Sched
 			return err
 		}
 	}
-	if occurrence.EventKey != "" {
-		if err := s.markEventExecution(ctx, b, scopeTenure, occurrence); err != nil {
-			if errors.Is(err, errOKRForbidden) {
-				return modapi.ErrScheduleNotEligible
-			}
-			return err
-		}
-	}
 	// Eligible: the scheduler has already recorded the durable occurrence and
 	// the ledger is the measurement authority. Reports arrive through the
 	// guarded artifact path; this slice starts no model work and sends no
@@ -88,20 +75,12 @@ func (s *okrStore) DispatchSchedule(ctx context.Context, occurrence modapi.Sched
 }
 
 func okrTaskEveryMinutes(snapshot okrwire.CycleSnapshot) int {
-	if snapshot.Measurement != nil && snapshot.Measurement.ExpectedCadence >= okrwire.MeasurementMinCadence &&
-		snapshot.Measurement.ExpectedCadence <= okrwire.MeasurementMaxCadence &&
-		snapshot.Measurement.ExpectedCadence%time.Minute == 0 {
-		return int(snapshot.Measurement.ExpectedCadence / time.Minute)
-	}
-	return okrCollectionEveryMinutes
+	return int(snapshot.Measurement.ExpectedCadence / time.Minute)
 }
 
-// okrOwnedTaskSpec builds the single direction-owned task specification
-// (empty Tenure so the task and its owner approval survive lead rotation).
+// okrOwnedTaskSpec builds the single direction-owned task specification (empty Tenure so the task and its owner
+// approval survive lead rotation).
 func okrOwnedTaskSpec(direction, key string, everyMinutes int) modapi.OwnedTaskSpec {
-	if everyMinutes <= 0 {
-		everyMinutes = okrCollectionEveryMinutes
-	}
 	return modapi.OwnedTaskSpec{
 		Slot:         okrCollectionSlot,
 		Key:          key,
@@ -246,6 +225,14 @@ func (s *okrStore) reconcileNewDirection(ctx context.Context, dir modapi.Workspa
 }
 
 func (s *okrStore) reconcileActiveDirection(ctx context.Context, direction, scopeTenure, key string, b *collectionBinding, snapshot okrwire.CycleSnapshot) error {
+	if snapshot.Measurement == nil {
+		// A cycle without a measurement definition has no collector to run. Retire an existing task instead of
+		// leaving an hourly empty invocation behind; the binding can arm again once a definition is drafted.
+		if b != nil {
+			return s.retireBoundTask(ctx, key, b.Task)
+		}
+		return nil
+	}
 	cur, err := s.owned.EnsureTask(ctx, okrOwnedTaskSpec(direction, key, okrTaskEveryMinutes(snapshot)))
 	if err != nil {
 		return err

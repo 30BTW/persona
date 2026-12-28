@@ -80,7 +80,6 @@ func okrCollectorSpecFor(def okrwire.MeasurementDefinition, manifest string) mod
 		EveryMinutes: int(def.ExpectedCadence / time.Minute),
 		Manifest:     manifest,
 		AllowManual:  true,
-		EventSource:  mergeCollectionEvent,
 		Program: modapi.ScheduledScript{
 			Interpreter:    def.Script.Interpreter,
 			Source:         def.Script.Source,
@@ -571,26 +570,6 @@ func (s *okrStore) DispatchArtifact(ctx context.Context, occurrence modapi.Sched
 		admission, err = s.commitManualAdmission(*request, requestRecord)
 		if err != nil {
 			return err
-		}
-	} else if occurrence.EventKey != "" {
-		eventAdmission, eventRecord, loadErr := s.loadMergeEventRecord(ctx, binding.Direction, scopeTenure, occurrence.EventKey)
-		if loadErr != nil {
-			return loadErr
-		}
-		if eventAdmission != nil &&
-			eventAdmission.State == modapi.ManualStateCommitted &&
-			eventAdmission.RunID == string(occurrence.RunID) {
-			if eventAdmission.CycleID != ticket.cycle {
-				// The committed observation belongs to the original cycle; a
-				// replay after rollover must not be ingested into the active one.
-				return modapi.ErrScheduleNotEligible
-			}
-			// The receipt replay below is idempotent and writes no new evidence.
-		} else {
-			admission, err = s.commitMergeEvent(ctx, binding.Direction, scopeTenure, occurrence, ticket, eventAdmission, eventRecord)
-			if err != nil {
-				return err
-			}
 		}
 	}
 

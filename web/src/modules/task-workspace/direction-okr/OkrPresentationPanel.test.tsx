@@ -127,24 +127,11 @@ function makeBoard(overrides: Partial<OkrBoard> = {}): OkrBoard {
             baseline: 20,
             current: 84,
             net_change: 64,
-            verified_self: 60,
-            verified_external: 4,
-            unverified: 0,
-            progress_ratio: 0.8,
             change_rate: 3.2,
             measurement_trust: "trusted",
             target_status: "not_achieved",
-            budget_status: "not_configured",
-            change_significance: "confirmed_change",
-            attribution_status: "mixed",
             baseline_observation_id: "obs_0",
             current_observation_id: "obs_144",
-            noise: {
-              state: "confirmed_change",
-              exceeds_band: true,
-              consecutive_windows: 2,
-              required_windows: 2,
-            },
             recent_entries: [],
             last_measured_at: NOW_ISO,
             freshness_state: "fresh",
@@ -503,10 +490,10 @@ describe("DirectionOkrSection + OkrPresentationPanel integration", () => {
     });
     await flush();
 
-    // Default upgrade layout: authoritative header + progress + native chart are visible;
-    // custom presentation stays collapsed and makes zero opt-in requests.
+    // Default upgrade layout: authoritative header + current trend are visible; custom presentation stays collapsed.
     expect(host.querySelector('[data-testid="tw-okr-cycle-title"]')?.textContent).toBe("Q4 Migration Wave");
-    expect(host.querySelector('[data-testid="tw-okr-target-progress"]')?.textContent).toContain("80%");
+    expect(host.querySelector('[data-testid="tw-okr-current-value"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="tw-okr-target-progress"]')).toBeNull();
     expect(host.querySelector('[data-testid="tw-okr-trend-chart"]')).not.toBeNull();
     expect(urls.some((u) => u.includes("presentation=view"))).toBe(false);
 
