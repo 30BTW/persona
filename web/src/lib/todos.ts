@@ -192,6 +192,8 @@ export interface Todo {
   /** When the phone is pushed about it, and when that was done (a new time is pushed again). */
   remind_at?: string | null;
   reminded_at?: string | null;
+  /** Hub-verified owner request provenance (#26979), not proof that the owner set the due date. */
+  owner_requested?: boolean;
   /** "high" or "low"; unset or "" is normal. */
   priority?: string;
   /** The slug of the knowledge-base project it belongs to (#2581, docs/assistant/todos.md "Project"); unset for none. */
