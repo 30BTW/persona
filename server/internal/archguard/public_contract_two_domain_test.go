@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"pgregory.net/rapid"
 )
 
 // One canonical declaration per capability. A schema supersedes its Go
@@ -446,6 +448,159 @@ func forwardsOnly(body *ast.BlockStmt) bool {
 	return true
 }
 
+// handlerMapValue reports whether a map value type is ext.Handler (possibly
+// package-qualified) or a bare func type matching its signature. A map of
+// ext.Methods is handled separately by the literal-registration case.
+func handlerMapValue(expr ast.Expr) bool {
+	switch t := expr.(type) {
+	case *ast.SelectorExpr:
+		return t.Sel.Name == "Handler"
+	case *ast.FuncType:
+		return true
+	}
+	return false
+}
+
+// namespaceKeyValue resolves a Namespaces map key to its runtime namespace:
+// a string literal or an ext.XxxNamespace constant scanned from the SDK.
+func (c publicContracts) namespaceKeyValue(key ast.Expr) (string, bool) {
+	switch k := key.(type) {
+	case *ast.BasicLit:
+		if k.Kind == token.STRING {
+			value, err := strconv.Unquote(k.Value)
+			if err == nil {
+				return value, true
+			}
+		}
+	case *ast.SelectorExpr:
+		if value, ok := c.consts[k.Sel.Name]; ok {
+			return value, true
+		}
+	}
+	return "", false
+}
+
+// handlerDispatchesMethod reports whether the handler registered for a
+// namespace names the method in its body. The handler may be a method value
+// (v.handleDeploy), a package-level function or an inline closure. Only the
+// handler's method parameter is inspected, so a comparison with another
+// string constant does not count.
+func (c publicContracts) handlerDispatchesMethod(f *ast.File, handlerExpr ast.Expr, method string) bool {
+	for _, h := range handlerBodies(f, handlerExpr) {
+		if h.body == nil || forwardsOnly(h.body) {
+			continue
+		}
+		param := h.param
+		if param == "" {
+			param = "method"
+		}
+		if bodyDispatchesMethod(h.body, param, method) {
+			return true
+		}
+	}
+	return false
+}
+
+type handlerBody struct {
+	body  *ast.BlockStmt
+	param string
+}
+
+// handlerBodies resolves a registered handler expression to its declaration
+// bodies. Without type information (extensions are separate Go modules, so
+// go/types cannot resolve them here), a method value is matched by method
+// name, preferring the receiver variable name written at the call site. When
+// several types declare the name and the receiver cannot be tied to one, all
+// of them are checked; registration is still required to name the method.
+func handlerBodies(f *ast.File, expr ast.Expr) []handlerBody {
+	switch h := expr.(type) {
+	case *ast.FuncLit:
+		return []handlerBody{{body: h.Body, param: funcParamName(h.Type)}}
+	case *ast.SelectorExpr:
+		var sameName, receiverMatch []handlerBody
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv == nil || fn.Name.Name != h.Sel.Name || fn.Body == nil {
+				continue
+			}
+			entry := handlerBody{body: fn.Body, param: funcParamName(fn.Type)}
+			sameName = append(sameName, entry)
+			if recv, ok := h.X.(*ast.Ident); ok && fn.Recv.List[0].Names != nil &&
+				fn.Recv.List[0].Names[0].Name == recv.Name {
+				receiverMatch = append(receiverMatch, entry)
+			}
+		}
+		if len(receiverMatch) > 0 {
+			return receiverMatch
+		}
+		return sameName
+	case *ast.Ident:
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if ok && fn.Recv == nil && fn.Name.Name == h.Name && fn.Body != nil {
+				return []handlerBody{{body: fn.Body, param: funcParamName(fn.Type)}}
+			}
+		}
+	}
+	return nil
+}
+
+func bodyDispatchesMethod(body *ast.BlockStmt, param, method string) bool {
+	for n := range ast.Preorder(body) {
+		switch x := n.(type) {
+		case *ast.BinaryExpr:
+			if x.Op != token.EQL && x.Op != token.NEQ {
+				continue
+			}
+			if exprName(x.X) == param && stringLiteralValue(x.Y) == method ||
+				exprName(x.Y) == param && stringLiteralValue(x.X) == method {
+				return true
+			}
+		case *ast.SwitchStmt:
+			if exprName(x.Tag) != param {
+				continue
+			}
+			for _, clause := range x.Body.List {
+				cc, ok := clause.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				for _, item := range cc.List {
+					if stringLiteralValue(item) == method {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// funcParamName returns the name of the handler's second parameter, the method
+// name argument. Unnamed parameters and missing signatures fall back to
+// "method" by the caller.
+func funcParamName(ft *ast.FuncType) string {
+	if ft == nil || ft.Params == nil || len(ft.Params.List) < 2 {
+		return ""
+	}
+	for _, name := range ft.Params.List[1].Names {
+		return name.Name
+	}
+	return ""
+}
+
+func stringLiteralValue(expr ast.Expr) string {
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return ""
+	}
+	value, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return ""
+	}
+	return value
+}
+
 // Check actual calls or handler registrations, never comments or declarations.
 // Whether the two uses really share semantics remains a review decision.
 func (c publicContracts) productionCall(f *ast.File, id string) bool {
@@ -513,6 +668,28 @@ func (c publicContracts) productionCall(f *ast.File, id string) bool {
 						// must count too; resolve the constant from the scanned SDK.
 						if sel, ok := kv.Key.(*ast.SelectorExpr); ok && c.consts[sel.Sel.Name] == callback {
 							return true
+						}
+					}
+				}
+				// A namespace may map to a handler function that dispatches on the
+				// method argument itself (ext.DeployNamespace: v.handleDeploy). The
+				// namespace key must resolve to the RPC's namespace and the registered
+				// handler body must name its method; registration alone is not use.
+				if hub {
+					if mt, ok := x.Type.(*ast.MapType); ok && handlerMapValue(mt.Value) {
+						namespace, methodKey, _ := strings.Cut(callback, ".")
+						for _, elem := range x.Elts {
+							kv, ok := elem.(*ast.KeyValueExpr)
+							if !ok {
+								continue
+							}
+							key, ok := c.namespaceKeyValue(kv.Key)
+							if !ok || key != namespace {
+								continue
+							}
+							if c.handlerDispatchesMethod(f, kv.Value, methodKey) {
+								return true
+							}
 						}
 					}
 				}
@@ -1066,5 +1243,244 @@ func TestSingleConsumerListOnlyShrinks(t *testing.T) {
 	}
 	if added := frozenListAdditions(allowed[:1], contractRows(t, listLines(base))); len(added) != 0 {
 		t.Fatalf("removing rows must stay allowed: %q", added)
+	}
+}
+
+// A namespace may be registered to a handler function that dispatches on its
+// method argument (extensions/deploy-release-file does this for deploy.check).
+// The registration alone does not count: the handler must actually name the
+// method, and a one-call forwarding shell stays rejected.
+func TestHubNamespaceHandlerDispatch(t *testing.T) {
+	const id = "rpc:hub.deploy.check"
+	newContracts := func() publicContracts {
+		c := newPublicContracts()
+		c.consts["DeployNamespace"] = "deploy"
+		return c
+	}
+	header := `package work
+import "github.com/nwverse/persona/sdk/go/ext"
+`
+	register := func(handler string) string {
+		return header + `func Program(v *Verifier) ext.Program {
+	return ext.Program{Namespaces: map[string]ext.Handler{ext.DeployNamespace: ` + handler + `}}
+}
+`
+	}
+	handler := func(recv, params, body string) string {
+		return `func (` + recv + `) handleDeploy(` + params + `) (any, error) {
+` + body + `
+}
+`
+	}
+	checkIf := `if method != "check" {
+	return nil, ext.UnknownMethod(method)
+}
+return v.Check(ctx, params)`
+	checkSwitch := `switch method {
+case "check":
+	return v.Check(ctx, params)
+default:
+	return nil, ext.UnknownMethod(method)
+}`
+	otherMethod := `if method != "status" {
+	return nil, ext.UnknownMethod(method)
+}
+return v.Status(ctx, params)`
+	forward := `return v.dispatch(ctx, method, params)`
+
+	tests := []struct {
+		name string
+		src  string
+		want bool
+	}{
+		{
+			name: "named receiver handler dispatches with an if comparison",
+			src:  register("v.handleDeploy") + handler("v *Verifier", "ctx context.Context, method string, params json.RawMessage", checkIf),
+			want: true,
+		},
+		{
+			name: "named receiver handler dispatches with a switch",
+			src:  register("v.handleDeploy") + handler("v *Verifier", "ctx context.Context, method string, params json.RawMessage", checkSwitch),
+			want: true,
+		},
+		{
+			name: "handler with a renamed method parameter still counts",
+			src:  register("v.handleDeploy") + handler("v *Verifier", "ctx context.Context, name string, params json.RawMessage", strings.Replace(checkIf, "method", "name", 3)),
+			want: true,
+		},
+		{
+			name: "package-level function registered by bare identifier counts",
+			src: header + `func Program() ext.Program {
+	return ext.Program{Namespaces: map[string]ext.Handler{ext.DeployNamespace: handleDeploy}}
+}
+func handleDeploy(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	if method == "check" { return nil, nil }
+	return nil, ext.UnknownMethod(method)
+}`,
+			want: true,
+		},
+		{
+			name: "closure handler dispatches inline",
+			src: header + `func Program() ext.Program {
+	return ext.Program{Namespaces: map[string]ext.Handler{
+		ext.DeployNamespace: func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+			if method == "check" { return v.Check(ctx, params) }
+			return nil, ext.UnknownMethod(method)
+		},
+	}}
+}`,
+			want: true,
+		},
+		{
+			name: "namespace registered but handler never names check",
+			src:  register("v.handleDeploy") + handler("v *Verifier", "ctx context.Context, method string, params json.RawMessage", otherMethod),
+			want: false,
+		},
+		{
+			name: "namespace registered to a forwarding shell",
+			src:  register("v.handleDeploy") + handler("v *Verifier", "ctx context.Context, method string, params json.RawMessage", forward),
+			want: false,
+		},
+		{
+			name: "different namespace key literal does not match",
+			src: strings.Replace(register("v.handleDeploy"), "ext.DeployNamespace", `"other"`, 1) +
+				handler("v *Verifier", "ctx context.Context, method string, params json.RawMessage", checkIf),
+			want: false,
+		},
+		{
+			name: "namespace key constant of another namespace does not match",
+			src: strings.Replace(register("v.handleDeploy"), "ext.DeployNamespace", "ext.ConnectorNamespace", 1) +
+				handler("v *Verifier", "ctx context.Context, method string, params json.RawMessage", checkIf),
+			want: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := parseGo(t, tc.src)
+			got := newContracts().productionCall(f, id)
+			if got != tc.want {
+				t.Fatalf("productionCall=%v, want %v\nsource:\n%s", got, tc.want, tc.src)
+			}
+		})
+	}
+}
+
+// Property test: for a handler registered under the deploy namespace, the
+// scanner says the RPC is used exactly when a direct method comparison or
+// switch names "check". Renaming the parameter or choosing the if/switch form
+// must not change the verdict, and a forwarding body must never count even
+// when the forwarding call itself mentions the method name.
+func TestHubNamespaceHandlerDispatchRapid(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		const id = "rpc:hub.deploy.check"
+		param := rapid.SampledFrom([]string{"method", "name", "m"}).Draw(t, "param")
+		form := rapid.SampledFrom([]string{"if-neq", "if-eq", "switch"}).Draw(t, "form")
+		namesCheck := rapid.Bool().Draw(t, "names-check")
+		forwarding := rapid.Bool().Draw(t, "forwarding")
+		methodName := "check"
+		if !namesCheck {
+			methodName = rapid.SampledFrom([]string{"status", "other", "checks"}).Draw(t, "other-method")
+		}
+		var body string
+		switch {
+		case forwarding:
+			body = `return v.dispatch(ctx, ` + param + `, raw)`
+		case form == "switch":
+			body = `switch ` + param + ` {
+	case "` + methodName + `":
+		return v.Check(ctx, raw)
+	default:
+		return nil, ext.UnknownMethod(` + param + `)
+	}`
+		case form == "if-eq":
+			body = `if ` + param + ` == "` + methodName + `" {
+		return v.Check(ctx, raw)
+	}
+	return nil, ext.UnknownMethod(` + param + `)`
+		default:
+			body = `if ` + param + ` != "` + methodName + `" {
+		return nil, ext.UnknownMethod(` + param + `)
+	}
+	return v.Check(ctx, raw)`
+		}
+		src := `package work
+import "github.com/nwverse/persona/sdk/go/ext"
+func Program(v *Verifier) ext.Program {
+	return ext.Program{Namespaces: map[string]ext.Handler{ext.DeployNamespace: v.handleDeploy}}
+}
+func (v *Verifier) handleDeploy(ctx context.Context, ` + param + ` string, raw json.RawMessage) (any, error) {
+` + body + `
+}`
+		f, err := parser.ParseFile(token.NewFileSet(), "v.go", src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("generated source does not parse: %v\nsource:\n%s", err, src)
+		}
+		c := newPublicContracts()
+		c.consts["DeployNamespace"] = "deploy"
+		want := namesCheck && !forwarding
+		if got := c.productionCall(f, id); got != want {
+			t.Fatalf("productionCall=%v, want %v\nsource:\n%s", got, want, src)
+		}
+	})
+}
+
+// End-to-end: two independent top-level extensions using the function-handler
+// registration form satisfy the two-domain row; a registration without a
+// method dispatch does not.
+func TestTwoDomainNamespaceHandlerEvidence(t *testing.T) {
+	const (
+		id     = "rpc:hub.deploy.check"
+		file   = "schema/extension/deployment.schema.json"
+		row    = file + " " + id
+		a      = "extensions/alpha/"
+		b      = "extensions/beta/"
+		header = `package work
+import "github.com/nwverse/persona/sdk/go/ext"
+`
+		bodyIf = `func (v *Verifier) handleDeploy(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	if method != "check" {
+		return nil, ext.UnknownMethod(method)
+	}
+	return v.Check(ctx, raw)
+}`
+		bodySwitch = `func (v *Verifier) handleDeploy(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	switch method {
+	case "check":
+		return v.Check(ctx, raw)
+	default:
+		return nil, ext.UnknownMethod(method)
+	}
+}`
+	)
+	root := fstest.MapFS{
+		a + "persona-extension.json": {Data: []byte(`{"id":"alpha"}`)},
+		b + "persona-extension.json": {Data: []byte(`{"id":"beta"}`)},
+		a + "verifier.go": {Data: []byte(header + `func Program(v *Verifier) ext.Program {
+	return ext.Program{Namespaces: map[string]ext.Handler{ext.DeployNamespace: v.handleDeploy}}
+}
+` + bodyIf)},
+		b + "verifier.go": {Data: []byte(header + `func Program(v *Verifier) ext.Program {
+	return ext.Program{Namespaces: map[string]ext.Handler{ext.DeployNamespace: v.handleDeploy}}
+}
+` + bodySwitch)},
+	}
+	current := newPublicContracts()
+	current.decl[id] = file
+	current.consts["DeployNamespace"] = "deploy"
+	line := row + " " + a + "verifier.go " + b + "verifier.go"
+	if got := twoDomainProblems(root, current, nil, []string{line}, nil, nil); len(got) != 0 {
+		t.Fatalf("function-handler evidence rejected: %q", got)
+	}
+
+	// Alpha registers the namespace but its handler only forwards.
+	root[a+"verifier.go"] = &fstest.MapFile{Data: []byte(header + `func Program(v *Verifier) ext.Program {
+	return ext.Program{Namespaces: map[string]ext.Handler{ext.DeployNamespace: v.handleDeploy}}
+}
+func (v *Verifier) handleDeploy(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+	return v.dispatch(ctx, method, raw)
+}`)}
+	if got := twoDomainProblems(root, current, nil, []string{line}, nil, nil); len(got) != 1 ||
+		!strings.Contains(got[0], "independent domains") {
+		t.Fatalf("forwarding-only registration accepted: %q", got)
 	}
 }

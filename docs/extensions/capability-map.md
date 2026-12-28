@@ -231,7 +231,9 @@ in `two_domain.txt` with production consumers in two independent domains; the fr
 `public_contract.txt` only shrinks. The scan also covers SDK surface declared in Go without a
 schema entry: `Program` methods that return `Program` (for example `WithScopedMemory`) and
 exported `sdk/go/ext` string constants ending in `Method` (for example `memory.retain`); schema
-declarations stay canonical. Contracts with only one production domain live in the shrinking
+declarations stay canonical. A namespace registered to a handler function that dispatches the
+method name inside its body (`ext.DeployNamespace: v.handleDeploy`) counts too; registering the
+namespace without dispatching the method, or a one-call forwarding shell, does not. Contracts with only one production domain live in the shrinking
 `single_consumer_contract.txt` until a second domain registers them. Single-domain needs reuse an existing point or a
 Core-approved controlled seam that adds no new guarded stable contract, with the business
 logic in the extension and a promotion/removal plan.
