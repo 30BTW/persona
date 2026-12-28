@@ -120,7 +120,7 @@ type conversation struct {
 	ttsCutReply     string
 	ttsCutAt        time.Time
 	ttsTurns        []*ttsCallTurn
-	ttsDone         *ttsCallTurn // the last turn spoken out, which the app may still be playing (tellHeardLocked)
+	ttsDone         []*ttsCallTurn // finished turns whose audio the app may still be playing (tellHeardLocked)
 	// down is the last session the service said it cannot serve (error upstream_unavailable, its model's backend is
 	// down) with its words, clipped: it closes that session right after (docs/lessons/voice.md "Errors"), so the
 	// session's loss is the service's, not the network's.

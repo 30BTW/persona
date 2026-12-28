@@ -262,7 +262,11 @@ func (c *conversation) onTTSDone(gen uint64, cancelled bool, _ error) {
 	if c.closed || cancelled || gen <= c.ttsCancelGen || t == nil {
 		return
 	}
-	c.ttsDone = t
+	now := time.Now()
+	c.ttsDone = slices.DeleteFunc(c.ttsDone, func(d *ttsCallTurn) bool { return !now.Before(d.playEnd) })
+	if now.Before(t.playEnd) {
+		c.ttsDone = append(c.ttsDone, t)
+	}
 	if !t.voiced && t.replyID != "" {
 		c.markSilentLocked(t.replyID)
 	}
@@ -391,18 +395,14 @@ func (c *conversation) cancelTTSLocked(sendClear bool) {
 	}
 	c.tts.Cancel()
 	c.bargeHeld = time.Time{} // the speech it was held for is gone (confirmCutIn)
-	c.ttsCancelGen = c.ttsLastGen
-	c.ttsCurGen = 0
-	c.ttsReplyHadTurn = false
-	c.ttsCurReply = ""
-	c.ttsCurStart = time.Time{}
-	c.ttsFedText = ""
+	c.ttsCancelGen, c.ttsCurGen, c.ttsReplyHadTurn = c.ttsLastGen, 0, false
+	c.ttsCurReply, c.ttsCurStart, c.ttsFedText = "", time.Time{}, ""
 	for _, t := range c.ttsTurns {
 		if t.cancelCh != nil {
 			close(t.cancelCh)
 		}
 	}
-	c.ttsTurns = nil
+	c.ttsTurns, c.ttsDone = nil, nil
 	if c.meeting != nil {
 		c.meeting.holdingGen = 0
 	}
@@ -450,18 +450,16 @@ func (c *conversation) ttsCutLocked(now time.Time, sendClear bool) {
 // reply as generated, and the log says so.
 func (c *conversation) tellHeardLocked(now time.Time) {
 	hw, ok := c.w.(heardWire)
-	turns := c.ttsTurns
-	if d := c.ttsDone; d != nil && now.Before(d.playEnd) {
-		turns = append([]*ttsCallTurn{d}, turns...)
-	}
+	turns := slices.DeleteFunc(c.ttsDone, func(d *ttsCallTurn) bool { return !now.Before(d.playEnd) })
 	c.ttsDone = nil
+	turns = append(turns, c.ttsTurns...)
 	for _, t := range turns {
 		switch {
 		case t.replyID == "":
 		case !ok || t.avatar:
 			c.logf("reply %s cut: what of it was heard cannot be told to the service, so its history keeps it whole", t.replyID)
 		default:
-			played, heard := t.sent-max(0, t.playEnd.Sub(now)), ""
+			played, heard := max(0, t.sent-max(0, t.playEnd.Sub(now))), ""
 			for _, p := range t.pieces {
 				if p.end > played {
 					break
