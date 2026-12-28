@@ -301,10 +301,15 @@ describe("direction_sessions filed rows without sidebar details link (#24314)", 
     expect(direction("sessions-only")!.querySelector("[data-direction-view-all]")).toBeNull();
     expect(direction("sessions-only")!.querySelector("[data-direction-filed]")?.textContent).toContain("Linked session");
 
-    // Filed rows align their leading icon at L_tree (pl-6 = 24px).
+    // Filed rows sit inside .sidebar-direction-children (which owns the tree guide and child indent) with compact inner pl-2 and trailing alignment.
+    expect(leadA.querySelector(".sidebar-direction-children")).not.toBeNull();
     for (const filed of filedLinks) {
-      expect(filed.className.split(/\s+/)).toContain("pl-6");
-      expect(filed.className.split(/\s+/)).not.toContain("pl-2");
+      expect(filed.closest(".sidebar-direction-children")).not.toBeNull();
+      expect(filed.className.split(/\s+/)).toContain("pl-2");
+      expect(filed.className.split(/\s+/)).toContain("sidebar-direction-end");
+      expect(filed.className.split(/\s+/)).toContain("sidebar-row");
+      expect(filed.className.split(/\s+/)).toContain("text-label");
+      expect(filed.className.split(/\s+/)).toContain("text-ink-2");
     }
   });
 });
@@ -512,8 +517,13 @@ describe("pinned direction trailing-edge alignment (#25978)", () => {
     await act(async () => { await vi.dynamicImportSettled(); });
     const queuedRow = wrappedMenu.querySelector<HTMLElement>("[data-direction-queued-task]")!;
     expect(queuedRow.className.split(/\s+/)).toContain("sidebar-direction-end");
+    expect(queuedRow.className.split(/\s+/)).toContain("sidebar-row");
+    expect(queuedRow.className.split(/\s+/)).toContain("pl-2");
+    expect(queuedRow.className.split(/\s+/)).toContain("text-label");
     expect(wrappedMenu.querySelector(".sidebar-direction-children [data-conversation-agent]")).not.toBeNull();
     expect(stylesCss).toContain(".sidebar-direction-children [data-conversation-agent]");
+    expect(stylesCss).toContain(".sidebar-direction-children::before");
+    expect(stylesCss).toContain(':root[data-light-theme="paper"]:not(.dark) .sidebar-direction-children::before');
   });
 
   it("aligns filed session rows on drag-wrapped directions and ignores nested trailing markers inside Collapse", async () => {
@@ -673,8 +683,28 @@ describe("pinned direction trailing-edge alignment (#25978)", () => {
       "/s/mac/a2",
       "/s/mac/a3",
     ]);
-    // CSS aligns every flattened [data-conversation-agent] inside .sidebar-direction-children to --sidebar-direction-end.
+    // CSS aligns every flattened [data-conversation-agent] inside .sidebar-direction-children to --sidebar-direction-end,
+    // and both .sidebar-conversation-children and .sidebar-direction-children share the 1px tree guide + child indent + tighter desktop row height.
     expect(stylesCss).toMatch(/\.sidebar-direction-children\s+\[data-conversation-agent\]\s*\{[^}]*padding-inline-end:\s*var\(--sidebar-direction-end/);
+    expect(stylesCss).toMatch(/\.sidebar-conversation-children,\s*\.sidebar-direction-children\s*\{[^}]*position:\s*relative[^}]*--sidebar-row:\s*27px[^}]*padding-inline-start:/s);
+    expect(stylesCss).toMatch(/\.sidebar-conversation-children::before,\s*\.sidebar-direction-children::before\s*\{[^}]*border-inline-start:\s*1px solid var\(--tree-guide,\s*var\(--line\)\)/s);
+
+    // Single icon slot: no side-by-side StatusMark + avatar; active rows show corner status badge, idle rows omit extra status dot.
+    const idleRow = dirA.querySelector<HTMLAnchorElement>('[data-conversation-agent][href="/s/mac/a1"]')!;
+    const workingRow = dirA.querySelector<HTMLAnchorElement>('[data-conversation-agent][href="/s/mac/a2"]')!;
+    for (const row of [idleRow, workingRow]) {
+      const cls = row.className.split(/\s+/);
+      expect(cls).toContain("sidebar-row");
+      expect(cls).toContain("text-ink-2");
+      expect(row.parentElement!.className.split(/\s+/)).toContain("text-label");
+      const iconSlot = row.querySelector<HTMLElement>(":scope > [data-conversation-agent-icon]");
+      expect(iconSlot).not.toBeNull();
+      expect(row.querySelector(":scope > .status-mark")).toBeNull();
+      expect(iconSlot!.querySelector("[data-coding-agent-avatar], [data-rpg-role]")).not.toBeNull();
+    }
+    expect(idleRow.querySelector("[data-conversation-agent-status]")).toBeNull();
+    expect(idleRow.querySelector(".status-mark")).toBeNull();
+    expect(workingRow.querySelector('[data-conversation-agent-status="working"] .status-mark[data-state="working"]')).not.toBeNull();
   });
 });
 
@@ -771,6 +801,10 @@ describe("ordinary conversation disclosure", () => {
     expect(body.querySelector('[data-conversation-agent][href="/s/garden/soil"]')?.textContent).toContain("Soil notes");
     expect(body.querySelector('[data-conversation-agent][href="/s/garden/light"]')?.textContent).toContain("Sunlight notes");
     expect(body.querySelector("[data-conversation-agent-todo]")).toBeNull();
+    // Needs-you task agent renders single icon slot with needs_you corner status badge and no side-by-side status mark.
+    const mapRow = body.querySelector<HTMLAnchorElement>('[data-conversation-agent][href="/s/garden/map"]')!;
+    expect(mapRow.querySelector(":scope > .status-mark")).toBeNull();
+    expect(mapRow.querySelector('[data-conversation-agent-icon] [data-conversation-agent-status="needs_you"] .status-mark[data-state="needs_you"]')).not.toBeNull();
     expect(body.querySelector('a[href^="/todos?id="]')).toBeNull();
     expect(body.querySelector("[data-tree-branch-row]")).toBeNull();
     expect(body.querySelector("[data-direction-view-all]")).toBeNull();

@@ -61,11 +61,11 @@ const QueuedTaskPlaceholderRow = memo(function QueuedTaskPlaceholderRow({
     <div
       data-direction-queued-task={task.id}
       className={cx(
-        "relative z-10 flex min-h-[var(--sidebar-row)] min-w-0 select-none items-center rounded-control py-1 text-tree-row text-ink-3",
-        alignDirectionEnd ? "gap-2 pl-6 sidebar-direction-end" : "gap-1.5 px-2",
+        "sidebar-row relative z-10 flex min-w-0 select-none items-center gap-1.5 rounded-control text-label text-ink-3 [@media(pointer:coarse)]:min-h-11",
+        alignDirectionEnd ? "pl-2 sidebar-direction-end" : "px-2",
       )}
     >
-      <span className={cx("inline-flex shrink-0 items-center justify-center", alignDirectionEnd ? "size-5" : "size-3.5")}>
+      <span className="inline-flex size-4.5 shrink-0 items-center justify-center">
         <StatusMark state="idle" size="sm" label={false} />
       </span>
       <span className="min-w-0 flex-1 truncate">{task.title}</span>
@@ -126,14 +126,14 @@ const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
             onMouseEnter={() => hover(rowK)}
             data-direction-filed={key}
             aria-label={word ? `${title}, ${word}` : title}
-            className="relative z-10 flex min-h-[var(--sidebar-row)] items-center gap-2 rounded-control py-1 pl-6 sidebar-direction-end text-tree-row text-ink transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+            className="sidebar-row relative z-10 flex items-center gap-1.5 rounded-control pl-2 sidebar-direction-end text-label text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-visible:text-ink focus-visible:outline-2 focus-visible:outline-accent [@media(pointer:coarse)]:min-h-11"
           >
-            <span className="relative inline-flex size-5 shrink-0 items-center justify-center">
+            <span className="relative inline-flex size-4.5 shrink-0 items-center justify-center">
               {rpgIcons ? (
                 <>
-                  <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(live)} size={20} />
+                  <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(live)} size={16} />
                   {standing.dot !== "idle" && (
-                    <span className="absolute -bottom-0.5 -right-0.5 flex rounded-full bg-canvas p-px">
+                    <span data-conversation-agent-status={standing.dot} className="absolute -bottom-0.5 -right-0.5 flex rounded-full bg-canvas p-px">
                       <StatusMark state={standing.dot} size="sm" label={false} />
                     </span>
                   )}

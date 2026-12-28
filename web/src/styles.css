@@ -1064,18 +1064,22 @@ body {
   .sidebar-direction:has(> [data-sidebar-trailing="menu"], > [data-direction-drag-handle] > [data-sidebar-trailing="menu"]) { --sidebar-direction-end: calc(--spacing(2.5) + var(--sidebar-inline-menu-size)); }
 }
 @utility sidebar-direction-end { padding-inline-end: var(--sidebar-direction-end, --spacing(2)); }
-/* Pinned direction sub-Agent rows inherit the parent row's trailing alignment and left indent. */
-.sidebar-direction-children [data-conversation-agent] { padding-inline-start: --spacing(6); padding-inline-end: var(--sidebar-direction-end, --spacing(2)); gap: --spacing(2); }
+/* Pinned direction sub-Agent rows keep the parent row's trailing alignment; the container owns the tree guide and child indent. */
+.sidebar-direction-children [data-conversation-agent] { padding-inline-end: var(--sidebar-direction-end, --spacing(2)); }
 /* Whole-header drag surface for reorderable pinned directions without floating outside the row capsule. */
 [data-direction-drag-handle] { position: relative; cursor: grab; }
 [data-direction-dragging] [data-direction-drag-handle] { cursor: grabbing; }
 :root { --sidebar-disclosure: 12px; --sidebar-persona-orbit: 22px; }
 .sidebar-conversation-disclosure { inline-size: var(--sidebar-disclosure); }
-.sidebar-conversation-children {
+.sidebar-conversation-children,
+.sidebar-direction-children {
   position: relative;
-  padding-inline-start: calc(--spacing(2) + var(--sidebar-disclosure) + --spacing(1));
+  --sidebar-row: 27px;
+  --sidebar-row-pad: 2px;
+  padding-inline-start: calc(--spacing(2) + var(--sidebar-disclosure) + --spacing(3));
 }
-.sidebar-conversation-children::before {
+.sidebar-conversation-children::before,
+.sidebar-direction-children::before {
   content: "";
   position: absolute;
   inset-block: 0;
@@ -1084,8 +1088,17 @@ body {
   opacity: .65;
   pointer-events: none;
 }
-:root[data-light-theme="paper"]:not(.dark) .sidebar-conversation-children::before { opacity: 1; }
-@media (hover: hover) { .sidebar-conversation-children:hover::before { opacity: 1; } }
+:root[data-light-theme="paper"]:not(.dark) .sidebar-conversation-children::before,
+:root[data-light-theme="paper"]:not(.dark) .sidebar-direction-children::before { opacity: 1; }
+@media (hover: hover) {
+  .sidebar-conversation-children:hover::before,
+  .sidebar-direction-children:hover::before { opacity: 1; }
+}
+@media (pointer: coarse) {
+  .sidebar-conversation-children,
+  .sidebar-direction-children { --sidebar-row: 44px; --sidebar-row-pad: 4px; }
+}
+:is([data-conversation-agent], [data-direction-filed]):hover [data-conversation-agent-status] { background-color: var(--hover); }
 [data-conv-rows] { padding-inline-start: var(--conv-row-indent, 0px); }
 [data-conv-indent] { --conv-heading-indent: calc(var(--space-indent-unit) * var(--conv-heading-u, 0)); --conv-row-indent: calc(var(--space-indent-unit) * var(--conv-row-u, 0)); }
 [data-conv-indent], [data-conv-indent="dot"] [data-conv-leading], [data-conv-indent="dot"] [data-conv-leading] > span > :is(a, div) { padding-inline-start: 0; }
@@ -1094,8 +1107,10 @@ body {
 [data-conv-indent="dot"] { --conv-row-indent: max(var(--sidebar-indent), calc(var(--space-indent-unit) * var(--conv-row-u, 0))); }
 [data-conv-indent="dot"] [data-conv-leading] { width: auto; margin-inline-start: calc(var(--sidebar-indent) * -1); }
 [data-conv-indent="dot"] [data-conv-leading] > :first-child { inline-size: calc(var(--sidebar-disclosure) - var(--group-row-inset, 0px)); }
-[data-conv-indent="dot"] .sidebar-conversation-children { padding-inline-start: var(--sidebar-disclosure); }
-[data-conv-indent="dot"] .sidebar-conversation-children::before { inset-inline-start: calc(8px - var(--sidebar-disclosure) / 2); }
+[data-conv-indent="dot"] .sidebar-conversation-children,
+[data-conv-indent="dot"] .sidebar-direction-children { padding-inline-start: calc(var(--sidebar-disclosure) + --spacing(2)); }
+[data-conv-indent="dot"] .sidebar-conversation-children::before,
+[data-conv-indent="dot"] .sidebar-direction-children::before { inset-inline-start: calc(8px - var(--sidebar-disclosure) / 2); }
 /* The sidebar's top-level headings (#10637): Pages, Persona chats, Personal Agents and Agents each take a box this tall,
    whatever they carry beside their title, so they stand evenly apart, folded or not (iOS's SidebarHeadingBox, #10561).
    24px is the tallest control a heading carries, the Agents title row's fold-all button (`size-6`); a touch screen's 44
