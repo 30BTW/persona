@@ -66,7 +66,7 @@ export struct WebPublishPage {
   @Local private env: NativeEnvironment = nativeEnvironment;
   private pageScroll: Scroller = new Scroller();
 
-  @Monitor('model.profile', 'model.connected', 'model.viewerRole')
+  @Monitor('model', 'model.profile', 'model.connected', 'model.viewerRole', 'model.demo')
   ownerChanged(): void {
     if (!this.mounted) return;
     this.resetOwner();
@@ -99,6 +99,7 @@ export struct WebPublishPage {
   private currentOwner: () => boolean = (): boolean => false;
   private reviewSeq: number = 0;
   private actionSeq: number = 0;
+  private versionsActionSeq: number = 0;
   private mounted: boolean = false;
   private reqSeq: number = 0;
   private focusedInputCount: number = 0;
@@ -155,6 +156,7 @@ export struct WebPublishPage {
   }
 
   private async loadAll(): Promise<void> {
+    if (!this.mounted) return;
     const owner = this.model;
     ++this.reqSeq;
     const seq = this.reqSeq;
@@ -163,26 +165,28 @@ export struct WebPublishPage {
     this.approvalRequired = false;
     if (!owner.connected && !owner.demo) {
       this.loading = false;
+      this.globallyPaused = false;
       this.errorText = tr('offline');
       return;
     }
     this.loading = true;
     this.errorText = '';
     try {
-      const cfgRaw = await owner.repo().call('/api/v1/artifacts/config');
+      const cfgRaw = await owner.repo().call('/api/v1/artifacts/config', 'GET', {}, '', fresh);
       if (!fresh()) return;
       const cfg = parseWebPublishConfig(cfgRaw);
       if (!cfg.enabled) {
         this.config = cfg;
+        this.globallyPaused = false;
         this.artifacts = [];
         this.drafts = [];
         return;
       }
-      const listRaw = await owner.repo().call('/api/v1/artifacts');
+      const listRaw = await owner.repo().call('/api/v1/artifacts', 'GET', {}, '', fresh);
       if (!fresh()) return;
       let drafts: WebPublishDraft[] = [];
       try {
-        const draftsRaw = await owner.repo().call('/api/v1/artifact-drafts');
+        const draftsRaw = await owner.repo().call('/api/v1/artifact-drafts', 'GET', {}, '', fresh);
         if (!fresh()) return;
         drafts = Wire.rows(draftsRaw, 'drafts')
           .map((row: Record<string, Object>) => parseWebPublishDraft(row as Object))
@@ -229,12 +233,14 @@ export struct WebPublishPage {
     this.reqSeq++;
     this.reviewSeq++;
     this.actionSeq++;
+    this.versionsActionSeq = 0;
     this.busy = false;
     this.loading = false;
+    this.globallyPaused = false;
+    this.approvalRequired = false;
     this.clearUpload();
     this.activeDraft = undefined;
-    this.versionArtifact = undefined;
-    this.versions = [];
+    this.closeVersions();
     this.artifacts = [];
     this.drafts = [];
     this.config = undefined;
@@ -247,8 +253,7 @@ export struct WebPublishPage {
     if (artifact && (!canUpdateWebPage(artifact) || !this.artifacts.some((a: WebPublishArtifact) =>
       a.id === artifact.id && a.revision === artifact.revision && canUpdateWebPage(a)))) return;
     this.clearUpload();
-    this.versionArtifact = undefined;
-    this.versions = [];
+    this.closeVersions();
     this.uploadTarget = artifact;
     this.uploadTitle = artifact?.title || '';
     this.uploadSummary = artifact?.summary || '';
@@ -296,9 +301,10 @@ export struct WebPublishPage {
     this.errorText = '';
     this.toTop();
     if (uploaded && draft.previewUrl) return;
+    const reviewAdmit = (): boolean => fresh() && this.reviewSeq === ticket && this.activeDraft?.id === draft.id;
     try {
-      const raw = await this.model.repo().call('/api/v1/artifact-drafts/' + encodeURIComponent(draft.id));
-      if (!fresh() || this.reviewSeq !== ticket || this.activeDraft?.id !== draft.id) return;
+      const raw = await this.model.repo().call('/api/v1/artifact-drafts/' + encodeURIComponent(draft.id), 'GET', {}, '', reviewAdmit);
+      if (!reviewAdmit()) return;
       const next = parseWebPublishDraft(Wire.object(raw, 'draft'), Wire.text(raw, 'preview_url'));
       if (next.id !== draft.id || next.targetArtifactId !== draft.targetArtifactId ||
         next.revision < draft.revision || next.status !== 'pending') return;
@@ -329,8 +335,7 @@ export struct WebPublishPage {
     this.reviewSeq++;
     this.clearUpload();
     this.activeDraft = undefined;
-    this.versionArtifact = undefined;
-    this.versions = [];
+    this.closeVersions();
     this.artifacts = [];
     this.drafts = [];
     toastCenter.error(tr('web_publish_not_active'));
@@ -398,8 +403,8 @@ export struct WebPublishPage {
     }
   }
 
-  private async declineActiveDraft(): Promise<void> {
-    const draft = this.activeDraft;
+  private async declineActiveDraft(draftOverride?: WebPublishDraft): Promise<void> {
+    const draft = draftOverride ?? this.activeDraft;
     if (!draft || !this.canManage()) return;
     this.reviewSeq++;
     const fresh = this.requestGuard();
@@ -410,7 +415,8 @@ export struct WebPublishPage {
         '/api/v1/artifact-drafts/' + encodeURIComponent(draft.id) + '/decline',
         'POST',
         Wire.payload(['expected_revision'], [draft.revision]),
-        util.generateRandomUUID()
+        util.generateRandomUUID(),
+        fresh
       );
       if (!fresh()) return;
       Haptics.selection();
@@ -429,9 +435,7 @@ export struct WebPublishPage {
   private async cancelUpload(): Promise<void> {
     if (this.busy) return;
     if (this.uploadDraft) {
-      this.activeDraft = this.uploadDraft;
-      this.uploadOpen = false;
-      await this.declineActiveDraft();
+      await this.declineActiveDraft(this.uploadDraft);
     } else {
       this.clearUpload();
       this.errorText = '';
@@ -558,7 +562,7 @@ export struct WebPublishPage {
     try {
       let url = artifact.url;
       if (!url) {
-        const res = await this.model.repo().call('/api/v1/artifacts/' + encodeURIComponent(artifact.id) + '/link');
+        const res = await this.model.repo().call('/api/v1/artifacts/' + encodeURIComponent(artifact.id) + '/link', 'GET', {}, '', fresh);
         if (!fresh()) return;
         url = Wire.text(res, 'url');
       }
@@ -568,6 +572,7 @@ export struct WebPublishPage {
         return;
       }
       await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, safe));
+      if (!fresh()) return;
       Haptics.success();
       toastCenter.success(tr('share_link_copied'));
     } catch (err) {
@@ -579,6 +584,16 @@ export struct WebPublishPage {
     }
   }
 
+  private closeVersions(): void {
+    if (this.versionsActionSeq !== 0 && this.versionsActionSeq === this.actionSeq) {
+      this.actionSeq++;
+      this.versionsActionSeq = 0;
+      this.busy = false;
+    }
+    this.versionArtifact = undefined;
+    this.versions = [];
+  }
+
   private async openVersions(artifact: WebPublishArtifact): Promise<void> {
     if (!this.canManage()) return;
     this.toTop();
@@ -586,15 +601,18 @@ export struct WebPublishPage {
     this.versions = [];
     const fresh = this.requestGuard();
     const action = ++this.actionSeq;
+    this.versionsActionSeq = action;
+    const versionsAdmit = (): boolean => fresh() && action === this.actionSeq && this.versionArtifact?.id === artifact.id;
     this.busy = true;
     try {
-      const res = await this.model.repo().call('/api/v1/artifacts/' + encodeURIComponent(artifact.id) + '/versions');
-      if (!fresh() || this.versionArtifact?.id !== artifact.id) return;
+      const res = await this.model.repo().call('/api/v1/artifacts/' + encodeURIComponent(artifact.id) + '/versions', 'GET', {}, '', versionsAdmit);
+      if (!versionsAdmit()) return;
       this.versions = Wire.rows(res, 'versions').map((v: Record<string, Object>) => parseWebPublishVersion(v as Object));
     } catch (err) {
-      if (!fresh() || this.showApprovalIfRequired(err as Object)) return;
+      if (!versionsAdmit() || this.showApprovalIfRequired(err as Object)) return;
       toastCenter.error(tr(mapWebPublishConflict(err as Object)));
     } finally {
+      if (this.versionsActionSeq === action) this.versionsActionSeq = 0;
       if (action === this.actionSeq) this.busy = false;
     }
   }
@@ -651,7 +669,8 @@ export struct WebPublishPage {
         '/api/v1/artifacts/' + encodeURIComponent(artifact.id),
         'PATCH',
         Wire.payload(['expected_revision', 'auto_update_enabled'], [artifact.revision, nextVal]),
-        util.generateRandomUUID()
+        util.generateRandomUUID(),
+        fresh
       );
       if (!fresh()) return;
       Haptics.selection();
@@ -666,6 +685,7 @@ export struct WebPublishPage {
   }
 
   private confirmRevokeArtifact(artifact: WebPublishArtifact): void {
+    if (!this.canManage()) return;
     const fresh = this.requestGuard();
     this.getUIContext().showAlertDialog({
       title: tr('web_publish_revoke_title'),
@@ -689,7 +709,8 @@ export struct WebPublishPage {
         '/api/v1/artifacts/' + encodeURIComponent(artifact.id),
         'DELETE',
         Wire.payload(['expected_revision'], [artifact.revision]),
-        util.generateRandomUUID()
+        util.generateRandomUUID(),
+        fresh
       );
       if (!fresh()) return;
       Haptics.success();
@@ -714,7 +735,8 @@ export struct WebPublishPage {
         '/api/v1/artifacts/' + encodeURIComponent(artifact.id) + '/republish',
         'POST',
         Wire.payload(['expected_revision', 'expires_in_days'], [artifact.revision, 7]),
-        util.generateRandomUUID()
+        util.generateRandomUUID(),
+        fresh
       );
       if (!fresh()) return;
       Haptics.success();
@@ -730,7 +752,7 @@ export struct WebPublishPage {
   }
 
   private confirmPermanentDelete(artifact: WebPublishArtifact): void {
-    if (!canPermanentlyDeleteArtifact(artifact)) return;
+    if (!this.canManage() || !canPermanentlyDeleteArtifact(artifact)) return;
     const fresh = this.requestGuard();
     this.getUIContext().showAlertDialog({
       title: tr('web_publish_perm_delete_title'),
@@ -766,7 +788,8 @@ export struct WebPublishPage {
         permanentDeleteArtifactPath(artifact.id),
         'POST',
         buildPermanentDeletePayload(artifact.revision),
-        util.generateRandomUUID()
+        util.generateRandomUUID(),
+        fresh
       );
       if (!fresh()) return;
       this.artifacts = this.artifacts.filter((item: WebPublishArtifact) => item.id !== artifact.id);
@@ -1162,7 +1185,15 @@ export struct WebPublishPage {
                     .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
                     .backgroundColor(Colors.control)
                     .fontColor(Colors.ink)
-                    .onClick(() => { this.versionArtifact = undefined; this.versions = []; })
+                    .onClick(() => {
+                      if (this.versionsActionSeq !== 0 && this.versionsActionSeq === this.actionSeq) {
+                        this.actionSeq++;
+                        this.versionsActionSeq = 0;
+                        this.busy = false;
+                      }
+                      this.versionArtifact = undefined;
+                      this.versions = [];
+                    })
                 }.width('100%')
                 if (this.busy && !this.versions.length) {
                   LoadingProgress().width(28).height(28)
