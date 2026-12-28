@@ -100,12 +100,10 @@ func unitWorkspace(u *Unit, st *store.State) string {
 func ClassifyUnitSession(u Unit, st *store.State) entry.SessionClass {
 	var seenByPersona bool
 	var seenClass entry.SessionClass
-	if st != nil && st.SeenSessions != nil {
-		if id, ok := strings.CutPrefix(u.Ref, srcs.KindAgents+"/"); ok {
-			if seen := st.SeenSessions[id]; seen != nil {
-				seenByPersona = seen.ByPersona
-				seenClass = seen.SessionClass
-			}
+	if st != nil {
+		if h := st.QuoteHint(u.Ref); h.ByPersona || h.SessionClass.Valid() {
+			seenByPersona = h.ByPersona
+			seenClass = h.SessionClass
 		}
 	}
 	s1Check := provenance.S1LinesNotAllCron

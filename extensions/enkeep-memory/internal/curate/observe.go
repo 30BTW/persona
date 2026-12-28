@@ -513,7 +513,7 @@ func (c *Curator) entryEvidenceWith(u *Unit, k *known, w *verify.Window, isCorre
 	st := c.state()
 	sessionCls := UnitSessionClass(u, st)
 	hint := st.QuoteHint(u.Ref)
-	if !sessionCls.Valid() && hint.SessionClass.Valid() {
+	if !sessionCls.Valid() && hint.SessionClass.Valid() && (src != entry.SrcAssistant || hint.SessionClass != entry.SessionDirectHuman) {
 		sessionCls = hint.SessionClass
 	}
 	hintAutomated := hint.ByPersona ||
@@ -546,7 +546,31 @@ func (c *Curator) entryEvidenceWith(u *Unit, k *known, w *verify.Window, isCorre
 			lineBody = w.All[e.N].Body
 		}
 		relayed := strings.HasPrefix(lineBody, relay.RelayedMark)
+		nonOwnerSpeaker := e.Speaker == srcs.SpeakerPersona || e.Speaker == srcs.SpeakerTest ||
+			e.Speaker == srcs.SpeakerOther || e.Speaker == "粘贴材料" || e.Speaker == "转达待核"
+		unverifiedSpeaker := e.Speaker == voice.UnverifiedSpeaker
+		if nonOwnerSpeaker {
+			x.Who = ""
+			if x.Role == "" || x.Role == voice.RoleUser {
+				x.Role = voice.RoleOther
+			}
+			if x.SessionClass == entry.SessionDirectHuman {
+				x.SessionClass = ""
+			}
+		}
+		if unverifiedSpeaker {
+			// The sender may be the owner or another channel human. Keep the row searchable but
+			// leave both positive ownership and definitive non-owner markers unset.
+			x.Who = ""
+			x.Role = ""
+			if x.SessionClass == entry.SessionDirectHuman {
+				x.SessionClass = ""
+			}
+		}
 		switch {
+		case nonOwnerSpeaker:
+			x.Authority = entry.AuthAutomatedDispatch
+		case unverifiedSpeaker:
 		case origin == entry.SelfReport:
 			x.Authority = entry.AuthDirectSelfStatement
 		case entry.IsAssistantNote(origin):
@@ -556,8 +580,6 @@ func (c *Curator) entryEvidenceWith(u *Unit, k *known, w *verify.Window, isCorre
 		case x.Reported:
 			x.Authority = entry.AuthReportedByOther
 			x.ReportedBy = reportedSpeakerName(k, e)
-		case e.Speaker == srcs.SpeakerPersona || e.Speaker == srcs.SpeakerTest:
-			x.Authority = entry.AuthAutomatedDispatch
 		case e.who == entry.WhoSelf && (e.Role == voice.RoleUser || e.Role == ""):
 			// A recording unit (source S11) is speech-to-text. Even a first-person line
 			// carrying an explicit correction mark or a correction cue ("not A, but B",
@@ -580,7 +602,7 @@ func (c *Curator) entryEvidenceWith(u *Unit, k *known, w *verify.Window, isCorre
 		case e.Role == voice.RoleAssistant || e.Role == voice.RoleAgentDraft || e.Role == voice.RoleBot:
 			x.Authority = entry.AuthAIInferred
 		}
-		if u != nil && x.Authority == "" && u.WhoAuthority != nil {
+		if u != nil && x.Authority == "" && !unverifiedSpeaker && u.WhoAuthority != nil {
 			if ua := u.WhoAuthority[e.N]; ua.Valid() {
 				x.Authority = ua
 				if ua == entry.AuthReportedByOther {

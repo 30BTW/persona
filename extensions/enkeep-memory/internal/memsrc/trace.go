@@ -372,7 +372,7 @@ func ledgerEffectiveCategories(r entry.ResidentLedgerItem) []string {
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(r.Kind), entry.LedgerKindRule) {
-		for _, c := range entry.PayloadCategories(entry.Interaction, r.EffectiveText(), r.Exception) {
+		for _, c := range entry.PayloadCategories(entry.Interaction, r.EffectiveText(), r.Exception, r.Situation) {
 			add(c)
 		}
 		return out
@@ -390,11 +390,64 @@ func ledgerEffectiveCategories(r entry.ResidentLedgerItem) []string {
 	return out
 }
 
+func ledgerHasPrivateBackingCategory(st *store.State, ids []string, lookup func(string) *entry.Entry) []string {
+	var out []string
+	for _, e := range backingEntriesOfWithLookup(st, ids, lookup) {
+		for _, c := range e.Categories {
+			cn := entry.CategoryOf(c.Name)
+			if (cn == entry.CatEmotion || cn == entry.CatHealth || cn == entry.CatRelationships) && !slices.Contains(out, cn) {
+				out = append(out, cn)
+			}
+		}
+	}
+	return out
+}
+
 func ledgerEffectiveOriginSpace(r entry.ResidentLedgerItem) string {
 	if r.GuardrailExempt || strings.EqualFold(strings.TrimSpace(r.Kind), entry.LedgerKindRule) {
 		return ""
 	}
 	return validSpace(r.OriginSpace)
+}
+
+// hasVerifiedDirectOwnerEvidenceDays reports whether backing entries (hot or cold,
+// including merged lineage entries unless deleted/wrong) carry >= minDays distinct
+// days of ProfileStrict verified direct owner self-corrections from S1/S2/S11 channels.
+func hasVerifiedDirectOwnerEvidenceDays(st *store.State, ids []string, lookup func(string) *entry.Entry, minDays int) bool {
+	if st == nil || len(ids) == 0 || minDays <= 0 {
+		return false
+	}
+	if lookup == nil {
+		lookup = store.EntryLookup(st)
+	}
+	days := make(map[string]struct{}, minDays)
+	seen := make(map[string]bool, len(ids))
+	for _, rawID := range ids {
+		id := baseLineageID(rawID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		e := lookup(id)
+		if e == nil || e.Deleted || (len(e.Verdicts) > 0 && e.Verdicts[len(e.Verdicts)-1].Mark == "wrong") {
+			continue
+		}
+		for _, ev := range st.EntryEvidence(e) {
+			if (ev.Source != entry.SrcAssistant && ev.Source != entry.SrcAsk && ev.Source != entry.SrcRecording) ||
+				strings.HasPrefix(strings.TrimSpace(ev.Ref), "agents/") ||
+				ev.Authority != entry.AuthDirectSelfCorrection ||
+				entry.ClassifyOwnerQuote(ev, st.QuoteHint(ev.Ref), entry.ProfileStrict) != entry.OwnerQuoteDirect {
+				continue
+			}
+			if day := clipDay(ev.Day); day != "" {
+				days[day] = struct{}{}
+				if len(days) >= minDays {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func ledgerExceptionSuffix(ex string) string {
@@ -403,6 +456,14 @@ func ledgerExceptionSuffix(ex string) string {
 		return ""
 	}
 	return "（例外：" + ex + "）"
+}
+
+func portraitCandidateSubjects(dim string, base []string) []string {
+	out := slices.Clone(base)
+	if meta, ok := portraitDimMeta[dim]; ok && len(meta.recallExtras) > 0 {
+		out = mergeUniqueStrings(out, meta.recallExtras)
+	}
+	return out
 }
 
 func portraitClaimCategories(c entry.PortraitExportClaim) []string {
@@ -665,7 +726,12 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 			continue
 		}
 		isConfirmedHard := r.IsConfirmedHard()
-		isAutoHard := r.IsAutoHard()
+		directEvOK := false
+		if status == entry.LedgerStatusHard && !isConfirmedHard {
+			directEvOK = hasVerifiedDirectOwnerEvidenceDays(st, expandLineageIDs(st, r.CoveredIDs), lookup, 2)
+			isConfirmedHard = directEvOK
+		}
+		isAutoHard := status == entry.LedgerStatusHard && !isConfirmedHard
 		recordLedgerPre := func(tr entry.ExitTraceItem) {
 			recordPre(tr)
 			if isConfirmedHard && tr.ID != "" {
@@ -716,7 +782,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 			continue
 		}
 		if !r.GuardrailExempt {
-			if cats := ledgerEffectiveCategories(r); len(cats) > 0 || ledgerEffectiveOriginSpace(r) != "" {
+			if len(ledgerEffectiveCategories(r)) > 0 || len(ledgerHasPrivateBackingCategory(st, r.CoveredIDs, lookup)) > 0 || ledgerEffectiveOriginSpace(r) != "" {
 				recordLedgerPre(entry.ExitTraceItem{
 					ID: id, Kind: traceKind, Text: tracePreview(rawText),
 					Disposition: entry.ExitDispRecallOnly, ExcludeReason: entry.ExitReasonSensitiveSceneGated,
@@ -769,6 +835,12 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 				itemBacking = readingIDs
 			}
 			it := ledgerItemToExitItemWithResolvedSource(st, id, bucket, prefix, r, itemBacking, effOpts.UnifiedLineContext, effSrc)
+			if directEvOK {
+				it.IsConfirmedHard = true
+			}
+			if effProfile == StandingProfileNucleus4K {
+				it.Body = StripStandingTag(nucleus4KStandingLedgerBody(r))
+			}
 			if strings.TrimSpace(it.Body) == "" {
 				recordLedgerPre(entry.ExitTraceItem{
 					ID: id, Kind: traceKind, Text: tracePreview(rawText),
@@ -818,48 +890,51 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 			expandedCov = expandLineageIDs(st, r.CoveredIDs)
 		}
 		cand := Candidate{
-			ID:                 id,
-			Text:               line,
-			Kind:               candKind,
-			Bucket:             bucket,
-			Facet:              facet,
-			L1:                 true,
-			FromLedger:         true,
-			UserOwned:          r.UserEdited || strings.EqualFold(r.Origin, "user_authored"),
-			UserEdited:         r.UserEdited,
-			SeedConfirmed:      strings.EqualFold(r.Origin, "seed_confirmed"),
-			Hard:               status == entry.LedgerStatusHard,
-			Polarity:           strings.ToLower(strings.TrimSpace(r.Polarity)),
-			Score:              ledgerScore(r),
-			Days:               max(1, r.EvidenceCount),
-			Last:               lastDay,
-			CoveredIDs:         expandedCov,
-			ReadingIDs:         readingIDs,
-			wireBackingIDs:     r.CoveredIDs,
-			wireBackingSet:     true,
-			ViolationCount:     r.ViolationCount,
-			RecentViol14d:      r.RecentViol14d,
-			GuardrailExempt:    r.GuardrailExempt || bucket == BucketGuardrail,
-			HardReason:         r.HardReason,
-			ConfirmedBy:        r.ConfirmedBy,
-			Origin:             r.Origin,
-			TraceKind:          traceKind,
-			LedgerRef:          id,
-			EvidenceIDs:        expandedCov,
-			Subjects:           slices.Clone(r.Subjects),
-			MemoryClassV06:     effMemoryClass,
-			PermissionPolarity: effPermPol,
-			RankScore:          r.RankScore,
-			DemotedByConflict:  r.DemotedByConflict,
-			Scope:              strings.TrimSpace(r.Scope),
-			LedgerStatus:       status,
+			ID:                      id,
+			Text:                    line,
+			Kind:                    candKind,
+			Bucket:                  bucket,
+			Facet:                   facet,
+			L1:                      true,
+			FromLedger:              true,
+			UserOwned:               r.UserEdited || strings.EqualFold(r.Origin, "user_authored"),
+			UserEdited:              r.UserEdited,
+			SeedConfirmed:           strings.EqualFold(r.Origin, "seed_confirmed"),
+			Hard:                    status == entry.LedgerStatusHard,
+			Polarity:                strings.ToLower(strings.TrimSpace(r.Polarity)),
+			Score:                   ledgerScore(r),
+			Days:                    max(1, r.EvidenceCount),
+			Last:                    lastDay,
+			CoveredIDs:              expandedCov,
+			ReadingIDs:              readingIDs,
+			wireBackingIDs:          r.CoveredIDs,
+			wireBackingSet:          true,
+			ViolationCount:          r.ViolationCount,
+			RecentViol14d:           r.RecentViol14d,
+			GuardrailExempt:         r.GuardrailExempt || bucket == BucketGuardrail,
+			HardReason:              r.HardReason,
+			ConfirmedBy:             r.ConfirmedBy,
+			Origin:                  r.Origin,
+			DirectEvidenceConfirmed: directEvOK,
+			TraceKind:               traceKind,
+			LedgerRef:               id,
+			EvidenceIDs:             expandedCov,
+			Subjects:                slices.Clone(r.Subjects),
+			MemoryClassV06:          effMemoryClass,
+			PermissionPolarity:      effPermPol,
+			RankScore:               r.RankScore,
+			DemotedByConflict:       r.DemotedByConflict,
+			Scope:                   strings.TrimSpace(r.Scope),
+			LedgerStatus:            status,
 		}
 		hotPermOK := effPermPol != entry.PermissionGrantOrRelax && (isUserOrSeed || isConfirmedHard || entry.IsPermissionPolarityAllowedForAutoStanding(effPermPol))
 		// Legacy StatusActive rules failing strict promotion (or proposed Band 0 hot-slot corrections)
 		// carry StandingDisqualified=true so they never enter permanent standing, while still competing for
 		// Band 0 Hot Slot ONLY when HotSlotEligible=true and passing the full hot-slot gate suite (including
 		// polarity, tombstone, and Hub rulebook dedup enforced inside residentWithinWithTrace).
-		if r.StandingDisqualified {
+		disqReason := strings.TrimSpace(r.StandingDisqualifiedReason)
+		directStandingOK := directEvOK && disqReason != entry.ExitReasonLedgerTombstoned && disqReason != entry.ExitReasonAutoHardSafetyBlocked && disqReason != "inactive"
+		if r.StandingDisqualified && !directStandingOK {
 			if r.HotSlotEligible && hotPermOK {
 				inCands[id] = true
 				hc := cand
@@ -1162,7 +1237,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 					CoveredIDs:         claimEvIDs,
 					EvidenceIDs:        claimEvIDs,
 					LedgerRef:          claimLedgerRef,
-					Subjects:           slices.Clone(cl.Subjects),
+					Subjects:           portraitCandidateSubjects(dim, cl.Subjects),
 					TraceKind:          TraceKindPortraitClaim,
 					BasicIdentity:      isBasicID,
 					PersonalDetail:     !isBasicID,
@@ -1233,7 +1308,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 					CoveredIDs:         claimEvIDs,
 					EvidenceIDs:        claimEvIDs,
 					LedgerRef:          claimLedgerRef,
-					Subjects:           slices.Clone(cl.Subjects),
+					Subjects:           portraitCandidateSubjects(dim, cl.Subjects),
 					TraceKind:          TraceKindPortraitClaim,
 					PortraitSourceKind: claimSourceKind,
 				})
@@ -1297,7 +1372,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 					CoveredIDs:         claimEvIDs,
 					EvidenceIDs:        claimEvIDs,
 					LedgerRef:          claimLedgerRef,
-					Subjects:           slices.Clone(cl.Subjects),
+					Subjects:           portraitCandidateSubjects(dim, cl.Subjects),
 					TraceKind:          TraceKindPortraitClaim,
 					PortraitSourceKind: claimSourceKind,
 				})
