@@ -373,17 +373,19 @@ func (pl *Plugin) checkSettings(ctx context.Context, f settingsForm, key string,
 	curTTS, _, _ := cfg.form.ttsEndpoint()
 	asr, tts := pl.board.get()
 	sameKey := key == cfg.key
+	sameASR := sameKey && sttEndpoint != "" && sttEndpoint == curSTT && f.sttModel() == cfg.form.sttModel()
+	sameTTS := sameKey && ttsEndpoint != "" && ttsEndpoint == curTTS && f.ttsModel() == cfg.form.ttsModel() && f.ttsVoice() == cfg.form.ttsVoice()
 
-	needASR := sttEndpoint != "" && !(sameKey && sttEndpoint == curSTT && f.sttModel() == cfg.form.sttModel() && asr != nil && asr.OK)
+	needASR := sttEndpoint != "" && !(sameASR && asr != nil && asr.OK)
 	wantTTS := f.readAnswers() && ttsEndpoint != ""
-	needTTS := wantTTS && !(sameKey && ttsEndpoint == curTTS && f.ttsModel() == cfg.form.ttsModel() && f.ttsVoice() == cfg.form.ttsVoice() && tts != nil && tts.OK)
+	needTTS := wantTTS && !(sameTTS && tts != nil && tts.OK)
 
 	print := fingerprint(key, f)
 	if !needASR && !needTTS {
-		if asr != nil {
+		if sameASR && asr != nil {
 			pl.board.put(print, serviceASR, asr)
 		}
-		if tts != nil {
+		if sameTTS && tts != nil {
 			pl.board.put(print, serviceTTS, tts)
 		}
 		return wire.SettingsCheckResult{Ok: true}
@@ -414,12 +416,12 @@ func (pl *Plugin) checkSettings(ctx context.Context, f settingsForm, key string,
 	if !errors.Is(ctx.Err(), context.Canceled) && (why == "" || print == pl.board.currentPrint()) {
 		if r.asrTried {
 			pl.board.record(print, serviceASR, r.asrErr, r.asrLat, sourceTest)
-		} else if asr != nil {
+		} else if sameASR && asr != nil {
 			pl.board.put(print, serviceASR, asr)
 		}
 		if r.ttsTried {
 			pl.board.record(print, serviceTTS, r.ttsErr, r.ttsLat, sourceTest)
-		} else if wantTTS && tts != nil {
+		} else if wantTTS && sameTTS && tts != nil {
 			pl.board.put(print, serviceTTS, tts)
 		}
 	}

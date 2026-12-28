@@ -383,3 +383,97 @@ func TestMidflightCancelPreservesStatusBoardAndCooldown(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckSettingsDoesNotCarryStaleStatusOntoChangedTarget(t *testing.T) {
+	t.Run("voice change while read_answers is off does not reuse old TTS status", func(t *testing.T) {
+		var ttsCalls int
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/audio/transcriptions" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"text":""}`))
+				return
+			}
+			ttsCalls++
+			if ttsCalls == 1 {
+				w.Header().Set("Content-Type", "audio/pcm")
+				_, _ = w.Write([]byte{1, 2, 3, 4})
+				return
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"unknown voice"}}`))
+		}))
+		defer srv.Close()
+
+		dataDir := t.TempDir()
+		initial := settingsForm{STTURL: srv.URL + "/v1", TTSVoice: "alloy"}
+		pl := newPlugin(initial, "", "en", nil)
+		pl.board.load(dataDir, fingerprint("", initial))
+		if res := pl.checkSettings(t.Context(), initial, "", srv.Client()); !res.Ok {
+			t.Fatalf("initial check failed: %+v", res)
+		}
+
+		// Save with a new voice while read_answers is off: ASR carries over, old TTS must not.
+		off := false
+		next := settingsForm{STTURL: srv.URL + "/v1", TTSVoice: "invalid-voice", ReadAnswers: &off}
+		if res := pl.checkSettings(t.Context(), next, "", srv.Client()); !res.Ok {
+			t.Fatalf("save with read_answers=false failed: %+v", res)
+		}
+
+		// Reload as the restarted plugin: ASR stays OK, untested new voice TTS must be nil.
+		reloaded := newPlugin(next, "", "en", nil)
+		reloaded.board.load(dataDir, fingerprint("", next))
+		asr, tts := reloaded.board.get()
+		if asr == nil || !asr.OK {
+			t.Fatalf("expected ASR OK to carry over, got %+v", asr)
+		}
+		if tts != nil {
+			t.Fatalf("old voice TTS status leaked onto changed voice while read_answers=false: %+v", tts)
+		}
+
+		// Re-enabling read_answers must probe the new voice and catch the server error.
+		on := true
+		reEnabled := settingsForm{STTURL: srv.URL + "/v1", TTSVoice: "invalid-voice", ReadAnswers: &on}
+		if res := reloaded.checkSettings(t.Context(), reEnabled, "", srv.Client()); res.Ok {
+			t.Fatalf("re-enabling read_answers skipped probing the changed voice: %+v", res)
+		}
+		if ttsCalls != 2 {
+			t.Fatalf("ttsCalls = %d, want 2", ttsCalls)
+		}
+	})
+
+	t.Run("clearing stt_url does not carry old ASR status onto TTS-only config", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/audio/transcriptions" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"text":""}`))
+				return
+			}
+			w.Header().Set("Content-Type", "audio/pcm")
+			_, _ = w.Write([]byte{1, 2, 3, 4})
+		}))
+		defer srv.Close()
+
+		dataDir := t.TempDir()
+		initial := settingsForm{STTURL: srv.URL + "/v1", TTSURL: srv.URL + "/v1/audio/speech"}
+		pl := newPlugin(initial, "", "en", nil)
+		pl.board.load(dataDir, fingerprint("", initial))
+		if res := pl.checkSettings(t.Context(), initial, "", srv.Client()); !res.Ok {
+			t.Fatalf("initial check failed: %+v", res)
+		}
+
+		ttsOnly := settingsForm{TTSURL: srv.URL + "/v1/audio/speech"}
+		if res := pl.checkSettings(t.Context(), ttsOnly, "", srv.Client()); !res.Ok {
+			t.Fatalf("TTS-only check failed: %+v", res)
+		}
+
+		var reloaded board
+		reloaded.load(dataDir, fingerprint("", ttsOnly))
+		asr, tts := reloaded.get()
+		if asr != nil {
+			t.Fatalf("cleared stt_url carried stale ASR status onto TTS-only config: %+v", asr)
+		}
+		if tts == nil || !tts.OK {
+			t.Fatalf("expected unchanged TTS status to carry over, got %+v", tts)
+		}
+	})
+}
