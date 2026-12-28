@@ -128,10 +128,10 @@ func (class TodoClass) Project(item modapi.PersonalTodo, fields db.PersonalTodoF
 	item.StateRevision = class.row.StateRevision
 	item.DirectionID = wireids.ConversationID(class.row.DirectionID)
 	item.OwnerRequested = class.row.OwnerRequested
-	item.InboxItem = class.row.InboxItem
+	item.InboxItem = wireids.InboxItemID(class.row.InboxItem)
 	item.SplitFrom = assistantwire.TaskID(class.row.SplitFrom)
 	item.MergedInto = assistantwire.TaskID(class.row.MergedInto)
-	item.Kind = class.row.Kind
+	item.Kind = assistantwire.CoreTaskKind(class.row.Kind)
 	if len(fields.Checklist) > 0 {
 		if err := json.Unmarshal(fields.Checklist, &item.Checklist); err != nil {
 			return modapi.PersonalTodo{}, err

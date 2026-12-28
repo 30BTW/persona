@@ -353,6 +353,46 @@ object CoreTaskPrioritySerializer : KSerializer<CoreTaskPriority> {
 }
 
 /**
+ * What a stored row is besides an ordinary task or personal item. The todos.kind column stores only the empty string
+ * (an ordinary row, omitted on the wire) or concern (constraint todos_kind_check): the main conversation's concern
+ * note, which is not a request to sync. A value this app does not know decodes to Unknown with the raw value, and
+ * encodes back as it came.
+ */
+@Serializable(with = CoreTaskKindSerializer::class)
+sealed interface CoreTaskKind {
+    val raw: String
+
+    data object Concern : CoreTaskKind { override val raw: String = "concern" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : CoreTaskKind
+
+    companion object {
+        val ALL: List<CoreTaskKind> = listOf(CoreTaskKind.Concern)
+
+        fun of(raw: String): CoreTaskKind = when (raw) {
+            "concern" -> CoreTaskKind.Concern
+            else -> CoreTaskKind.Unknown(raw)
+        }
+    }
+}
+
+object CoreTaskKindSerializer : KSerializer<CoreTaskKind> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.CoreTaskKind", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): CoreTaskKind {
+        val raw = decoder.decodeString()
+        val value = CoreTaskKind.of(raw)
+        if (value is CoreTaskKind.Unknown) TaskCoreWireDefects.unknownEnum?.invoke("CoreTaskKind", raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: CoreTaskKind) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
  * Whether an independent check supports this criterion or it was only reported met. A value this app does not know
  * decodes to Unknown with the raw value, and encodes back as it came.
  */
@@ -514,15 +554,14 @@ data class TaskSummary(
      */
     @SerialName("owner_requested") val ownerRequested: Boolean? = null,
     /**
-     * The stored to-do kind; "concern" marks the main conversation's concern note, which is not a request to sync.
-     * Empty for ordinary tasks and personal items.
+     * Set to concern on the main conversation's concern note; absent for ordinary tasks and personal items.
      */
-    val kind: String? = null,
+    val kind: CoreTaskKind? = null,
     /**
      * The Inbox row the task was made from; absent when it did not originate from the Inbox. The value is an Inbox
      * id, not a task id.
      */
-    @SerialName("inbox_item") val inboxItem: String? = null,
+    @SerialName("inbox_item") val inboxItem: InboxItemID? = null,
     /**
      * The source task this one was split from; absent when none. Withheld from an extension token when that source
      * task is not shown to it, matching the legacy /todos route.

@@ -266,6 +266,41 @@ func (v *CoreTaskPriority) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// CoreTaskKind: what a stored row is besides an ordinary task or personal item. The todos.kind column stores only the
+// empty string (an ordinary row, omitted on the wire) or concern (constraint todos_kind_check): the main
+// conversation's concern note, which is not a request to sync.
+// A value this side does not know keeps its raw string and is not Valid.
+type CoreTaskKind string
+
+const (
+	CoreTaskKindConcern CoreTaskKind = "concern"
+)
+
+// CoreTaskKinds are the values of CoreTaskKind, in order.
+var CoreTaskKinds = []CoreTaskKind{CoreTaskKindConcern}
+
+// Valid reports whether v is one of CoreTaskKinds.
+func (v CoreTaskKind) Valid() bool {
+	switch v {
+	case CoreTaskKindConcern:
+		return true
+	}
+	return false
+}
+
+// UnmarshalJSON keeps any string; one that is not Valid is reported to TaskCoreWireUnknownEnum.
+func (v *CoreTaskKind) UnmarshalJSON(data []byte) error {
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*v = CoreTaskKind(raw)
+	if !v.Valid() && TaskCoreWireUnknownEnum != nil {
+		TaskCoreWireUnknownEnum("CoreTaskKind", raw)
+	}
+	return nil
+}
+
 // FailedStartSuperseded: whether a failed start was superseded by a related task. Absent when start_error is absent
 // or from an older manager, never a forged false.
 // It has three values: FailedStartSupersededDefault (absent from the JSON), FailedStartSupersededTrue and
@@ -434,12 +469,11 @@ type TaskSummary struct {
 	// The hub verified the owner asked for this task in an app or a message of theirs. Set by the hub alone; extensions
 	// cannot set it. Absent when false or from older managers.
 	OwnerRequested bool `json:"owner_requested,omitempty"`
-	// The stored to-do kind; "concern" marks the main conversation's concern note, which is not a request to sync. Empty
-	// for ordinary tasks and personal items.
-	Kind string `json:"kind,omitempty"`
+	// Set to concern on the main conversation's concern note; absent for ordinary tasks and personal items.
+	Kind CoreTaskKind `json:"kind,omitempty"`
 	// The Inbox row the task was made from; absent when it did not originate from the Inbox. The value is an Inbox id,
 	// not a task id.
-	InboxItem string `json:"inbox_item,omitempty"`
+	InboxItem wireids.InboxItemID `json:"inbox_item,omitempty"`
 	// The source task this one was split from; absent when none. Withheld from an extension token when that source task
 	// is not shown to it, matching the legacy /todos route.
 	SplitFrom TaskID `json:"split_from,omitempty"`

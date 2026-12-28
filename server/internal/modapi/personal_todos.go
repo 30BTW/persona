@@ -79,10 +79,10 @@ type PersonalTodo struct {
 	OwnerRequested bool `json:"owner_requested,omitempty"`
 	// InboxItem is the Inbox row the item was made from; SplitFrom/MergedInto name related ledger tasks. Kind is the
 	// stored to-do kind. These provenance markers match the legacy /todos row.
-	InboxItem        string                        `json:"inbox_item,omitempty"`
+	InboxItem        wireids.InboxItemID           `json:"inbox_item,omitempty"`
 	SplitFrom        assistantwire.TaskID          `json:"split_from,omitempty"`
 	MergedInto       assistantwire.TaskID          `json:"merged_into,omitempty"`
-	Kind             string                        `json:"kind,omitempty"`
+	Kind             assistantwire.CoreTaskKind    `json:"kind,omitempty"`
 	Checklist        []PersonalTodoStep            `json:"checklist,omitempty"`
 	Handoffs         []PersonalTodoHandoff         `json:"handoffs,omitempty"`
 	LinkedTasks      []PersonalTodoLinkedTask      `json:"linked_tasks,omitempty"`

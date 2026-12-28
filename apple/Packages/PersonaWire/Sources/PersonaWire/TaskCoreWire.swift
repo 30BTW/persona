@@ -449,6 +449,43 @@ public nonisolated enum CoreTaskPriority: Codable, Hashable, Sendable {
     }
 }
 
+/// What a stored row is besides an ordinary task or personal item. The todos.kind column stores only the empty string
+/// (an ordinary row, omitted on the wire) or concern (constraint todos_kind_check): the main conversation's concern
+/// note, which is not a request to sync.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum CoreTaskKind: Codable, Hashable, Sendable {
+    case concern
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [CoreTaskKind] = [.concern]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "concern": self = .concern
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .concern: "concern"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+        if case .unknown = self { TaskCoreWireDefects.unknownEnum?("CoreTaskKind", raw) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
 /// Whether an independent check supports this criterion or it was only reported met.
 /// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
 public nonisolated enum TaskProgressVerification: Codable, Hashable, Sendable {
@@ -581,12 +618,11 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
     /// The hub verified the owner asked for this task in an app or a message of theirs. Set by the hub alone;
     /// extensions cannot set it. Absent when false or from older managers.
     public var ownerRequested: Bool?
-    /// The stored to-do kind; "concern" marks the main conversation's concern note, which is not a request to sync.
-    /// Empty for ordinary tasks and personal items.
-    public var kind: String?
+    /// Set to concern on the main conversation's concern note; absent for ordinary tasks and personal items.
+    public var kind: CoreTaskKind?
     /// The Inbox row the task was made from; absent when it did not originate from the Inbox. The value is an Inbox
     /// id, not a task id.
-    public var inboxItem: String?
+    public var inboxItem: InboxItemID?
     /// The source task this one was split from; absent when none. Withheld from an extension token when that source
     /// task is not shown to it, matching the legacy /todos route.
     public var splitFrom: TaskID?
@@ -615,7 +651,7 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
     /// Server close blocker; absent when completion is allowed or the task is closed.
     public var closeGuard: TodoCloseGuard?
 
-    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil, working: CoreTaskWorking? = nil, needs: CoreTaskNeeds? = nil, freshness: String? = nil, freshnessReason: String? = nil, freshnessCheckedAt: String? = nil, storyProgress: TaskStoryProgress? = nil, rolePipeline: RolePipelineSummary? = nil, createdAt: String? = nil, doneBy: String? = nil, doneReason: String? = nil, cancelledReason: String? = nil, reopenedAt: String? = nil, doneAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, seenAt: String? = nil, partOf: TaskID? = nil, project: String? = nil, effectiveDirectionId: ConversationID? = nil, effectiveDirectionName: String? = nil, directionId: ConversationID? = nil, stateRevision: Int64? = nil, ownerRequested: Bool? = nil, kind: String? = nil, inboxItem: String? = nil, splitFrom: TaskID? = nil, mergedInto: TaskID? = nil, origin: ConversationID? = nil, supervisor: ConversationID? = nil, askPending: Bool? = nil, quiet: Bool? = nil, priority: CoreTaskPriority? = nil, failedStartSuperseded: Bool? = nil, closeGuard: TodoCloseGuard? = nil) {
+    public init(id: TaskID = TaskID(""), manager: TaskManagerID = TaskManagerID(""), title: TaskTitle = TaskTitle(""), phase: CoreTaskPhase = .unknown(""), updatedAt: String = "", wait: CoreTaskWait? = nil, idle: CoreTaskIdle? = nil, working: CoreTaskWorking? = nil, needs: CoreTaskNeeds? = nil, freshness: String? = nil, freshnessReason: String? = nil, freshnessCheckedAt: String? = nil, storyProgress: TaskStoryProgress? = nil, rolePipeline: RolePipelineSummary? = nil, createdAt: String? = nil, doneBy: String? = nil, doneReason: String? = nil, cancelledReason: String? = nil, reopenedAt: String? = nil, doneAt: String? = nil, cancelledAt: String? = nil, dueAt: String? = nil, seenAt: String? = nil, partOf: TaskID? = nil, project: String? = nil, effectiveDirectionId: ConversationID? = nil, effectiveDirectionName: String? = nil, directionId: ConversationID? = nil, stateRevision: Int64? = nil, ownerRequested: Bool? = nil, kind: CoreTaskKind? = nil, inboxItem: InboxItemID? = nil, splitFrom: TaskID? = nil, mergedInto: TaskID? = nil, origin: ConversationID? = nil, supervisor: ConversationID? = nil, askPending: Bool? = nil, quiet: Bool? = nil, priority: CoreTaskPriority? = nil, failedStartSuperseded: Bool? = nil, closeGuard: TodoCloseGuard? = nil) {
         self.id = id
         self.manager = manager
         self.title = title
@@ -735,8 +771,8 @@ public nonisolated struct TaskSummary: Codable, Hashable, Sendable {
         self.directionId = try c.decodeIfPresent(ConversationID.self, forKey: .directionId)
         self.stateRevision = try c.decodeIfPresent(Int64.self, forKey: .stateRevision)
         self.ownerRequested = try c.decodeIfPresent(Bool.self, forKey: .ownerRequested)
-        self.kind = try c.decodeIfPresent(String.self, forKey: .kind)
-        self.inboxItem = try c.decodeIfPresent(String.self, forKey: .inboxItem)
+        self.kind = try c.decodeIfPresent(CoreTaskKind.self, forKey: .kind)
+        self.inboxItem = try c.decodeIfPresent(InboxItemID.self, forKey: .inboxItem)
         self.splitFrom = try c.decodeIfPresent(TaskID.self, forKey: .splitFrom)
         self.mergedInto = try c.decodeIfPresent(TaskID.self, forKey: .mergedInto)
         self.origin = try c.decodeIfPresent(ConversationID.self, forKey: .origin)

@@ -101,6 +101,13 @@
       "enum": ["high", "normal", "low"],
       "description": "The task's priority level. The todos.priority column stores only the empty string (the normal default), high or low (constraint todos_priority_known); the write parser also accepts the explicit alias normal and folds it to the empty string. The projection maps the empty stored value to the zero value so the field is omitted, and maps a literal historical normal to this member. Values outside the closed set are not forged into a known priority; a decoder keeps the raw string and counts it as unknown."
     },
+    "CoreTaskKind": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["concern"],
+      "description": "What a stored row is besides an ordinary task or personal item. The todos.kind column stores only the empty string (an ordinary row, omitted on the wire) or concern (constraint todos_kind_check): the main conversation's concern note, which is not a request to sync."
+    },
     "FailedStartSuperseded": {
       "type": "boolean",
       "x-tristate": "FailedStartSuperseded",
@@ -159,8 +166,8 @@
         "direction_id": {"type": "string", "x-id": "ConversationID", "description": "The task's explicit direction membership (the stored direction_id), independent of the supervisor/origin/parent-chain resolution behind effective_direction_id. Present for extension tokens as on the legacy /todos route; an id of a direction the token cannot see is not named by the direction list."},
         "state_revision": {"type": "integer", "minimum": 0, "x-go-type": "int64", "description": "Monotonic server-owned state revision advanced on every committed edit or lifecycle transition (#39867). Omitted when zero or from older managers; pass it as expected_version on PATCH for optimistic concurrency control."},
         "owner_requested": {"type": "boolean", "description": "The hub verified the owner asked for this task in an app or a message of theirs. Set by the hub alone; extensions cannot set it. Absent when false or from older managers."},
-        "kind": {"type": "string", "description": "The stored to-do kind; \"concern\" marks the main conversation's concern note, which is not a request to sync. Empty for ordinary tasks and personal items."},
-        "inbox_item": {"type": "string", "description": "The Inbox row the task was made from; absent when it did not originate from the Inbox. The value is an Inbox id, not a task id."},
+        "kind": {"$ref": "#/$defs/CoreTaskKind", "description": "Set to concern on the main conversation's concern note; absent for ordinary tasks and personal items."},
+        "inbox_item": {"type": "string", "x-id": "InboxItemID", "description": "The Inbox row the task was made from; absent when it did not originate from the Inbox. The value is an Inbox id, not a task id."},
         "split_from": {"$ref": "#/$defs/TaskID", "description": "The source task this one was split from; absent when none. Withheld from an extension token when that source task is not shown to it, matching the legacy /todos route."},
         "merged_into": {"$ref": "#/$defs/TaskID", "description": "The task this one was merged into; absent when not merged. Withheld from an extension token when that target task is not shown to it, matching the legacy /todos route."},
         "origin": {"type": "string", "x-id": "ConversationID", "description": "The conversation that started the task, when it has one. Absent for a task started outside a conversation and from an older manager."},
