@@ -211027,6 +211027,29 @@
       },
       "extractionState": "manual"
     },
+    "Screenshots and screen recordings of chats keep the top bar and add GitHub and nwverse/persona centered above it when space allows": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screenshots and screen recordings of chats keep the top bar and add GitHub and nwverse/persona centered above it when space allows"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャットのスクリーンショットや画面収録で元のトップバーを残し、上部に余白があるときは GitHub アイコンと nwverse/persona を中央に表示します"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聊天页截屏、录屏时保留原顶栏，上方有空间时居中显示 GitHub 图标和 nwverse/persona"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Screenshots and screen recordings of chats show your assistant's picture and name at the top": {
       "localizations": {
         "en": {

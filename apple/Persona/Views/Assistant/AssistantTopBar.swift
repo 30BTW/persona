@@ -494,7 +494,7 @@ struct AssistantTopBar: View {
         .padding(.trailing, max(Theme.Space.m, statusRow.trailing))
         .padding(.top, Self.topInset)
         .frame(maxWidth: .infinity, minHeight: Self.height, alignment: .top)
-        .barScreenshotBanner(name: ownName, beside: statusRow)
+        .barScreenshotBanner(name: ownName, beside: statusRow, opaqueBackdrop: true)
         .background(alignment: .top) {
             BarFog(solid: nil, fade: Theme.Space.l, opaqueSolid: true)
         }
@@ -1665,23 +1665,42 @@ extension AppModel {
 /// below the safe area's top, then fading out over `fade`, and across the whole width. On iPhone Duo's outer screen
 /// the status bar stands at the side: a fog only as wide as the page stopped beside it, a hard edge (#283).
 private extension View {
-    /// What a screenshot shows of the bar (#9508): the assistant's avatar and `name` (the bar's own for whose page it
-    /// is, #12243), and Persona's repository at the right (#10172), in its row of buttons, down to where the fog starts to fade (the fog under both carries on
-    /// below). Under the bar the page's color with the fog's own over it, so at rest the bar looks as it did; under the
-    /// banner the page's color alone.
+    /// What a screenshot shows of the bar (#9508):
+    /// - On iPhone: keeps the real top bar untouched on screen and in captures, and overlays the compact
+    ///   GitHub mark + `nwverse/persona` centered in the status-bar gap between time and battery in captures only.
+    /// - On iPad (and other non-phone iOS): replaces the bar with the full-width assistant banner in captures.
     /// `beside`: what the bar keeps clear of the status bar in its row, the banner too (#7682).
-    func barScreenshotBanner(name: String, beside: StatusBarRow = .none) -> some View {
-        screenshotBanner(solid: AssistantTopBar.fogSolid, fade: Theme.Space.m) {
-            ZStack {
-                Theme.pageBackground
-                Rectangle().fill(.regularMaterial)
-                Theme.pageBackground.opacity(0.82)
+    @ViewBuilder
+    func barScreenshotBanner(name: String, beside: StatusBarRow = .none, opaqueBackdrop: Bool = false) -> some View {
+        #if os(iOS)
+        if ScreenshotBanner.usesPhoneStatusBarMark {
+            phoneScreenshotStatusBarMark {
+                if opaqueBackdrop {
+                    Theme.pageBackground
+                } else {
+                    ZStack {
+                        Theme.pageBackground
+                        Rectangle().fill(.regularMaterial)
+                        Theme.pageBackground.opacity(0.82)
+                    }
+                }
             }
-        } bannerBackdrop: {
-            Theme.pageBackground
-        } banner: {
-            ScreenshotBannerContent(row: (AssistantTopBar.topInset, Theme.Size.tapTarget), name: name, beside: beside)
+        } else {
+            screenshotBanner(solid: AssistantTopBar.fogSolid, fade: Theme.Space.m) {
+                ZStack {
+                    Theme.pageBackground
+                    Rectangle().fill(.regularMaterial)
+                    Theme.pageBackground.opacity(0.82)
+                }
+            } bannerBackdrop: {
+                Theme.pageBackground
+            } banner: {
+                ScreenshotBannerContent(row: (AssistantTopBar.topInset, Theme.Size.tapTarget), name: name, beside: beside)
+            }
         }
+        #else
+        self
+        #endif
     }
 }
 

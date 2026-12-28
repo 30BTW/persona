@@ -7019,7 +7019,7 @@ struct ChatView: View {
     /// The Agents header: back, title (with the state), the terminal and ⋯; under them, when there are any, the other
     /// agents of the space (a menu) and a /loop or background work. It folds into a slim bar as the list scrolls (not on the Mac: `ChatChrome.folds`).
     private var devChrome: some View {
-        let header = ChromeHeader(chrome: chrome, touched: { scratch.lastActivity = .now }) {
+        let header = ChromeHeader(chrome: chrome, allowPhoneStatusBarMark: host == nil, touched: { scratch.lastActivity = .now }) {
             VStack(spacing: 0) {
                 // The bar: its two rows. In a screenshot the banner stands there instead (`ChromeBar`, #9508); the rows
                 // under it stay in screenshots as on screen (#21246).
@@ -12591,6 +12591,8 @@ final class ChatChrome {
 /// driven by `chrome.collapse` (the finger, or a short animation when it settles).
 private struct ChromeHeader<Full: View, Compact: View>: View {
     var chrome: ChatChrome
+    /// Whether this header owns the top of the screen (false when hosted inside a sheet).
+    var allowPhoneStatusBarMark: Bool = true
     /// Any touch on the header (switching agents, scrolling the strip): it stays open while in use.
     var touched: () -> Void
     @ViewBuilder var full: () -> Full
@@ -12606,16 +12608,20 @@ private struct ChromeHeader<Full: View, Compact: View>: View {
 
     var body: some View {
         #if os(iOS)
-        if ScreenshotBanner.wraps(screenshotBanner) {
-            // With the screenshot banner on (#9508) the bar is in the capture layer with the banner under it
-            // (`ChromeBar`). The header stands on the page's color and its material, opaque: what scrolls under it does
-            // not show through, and in a capture the banner stands on it.
+        if ScreenshotBanner.wrapsBarReplacement(screenshotBanner) {
+            // Non-phone iOS (iPad): with the screenshot banner on (#9508) the bar is in the capture layer with the
+            // banner under it (`ChromeBar`). The header stands on the page's color and its material, opaque: what
+            // scrolls under it does not show through, and in a capture the banner stands on it.
             header
                 .background(alignment: .top) { ChromeBackdrop().ignoresSafeArea(edges: .top) }
                 .contentShape(.rect)
                 .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in touched() })
         } else {
-            plain
+            // iPhone keeps the original top bar intact and only adds the centered status-bar screenshot mark in
+            // captures when the switch is on (`phoneScreenshotStatusBarMark`).
+            plain.phoneScreenshotStatusBarMark(visible: allowPhoneStatusBarMark) {
+                Theme.pageBackground
+            }
         }
         #else
         plain
@@ -12686,7 +12692,7 @@ private struct ChromeBar: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        if ScreenshotBanner.wraps(screenshotBanner) {
+        if ScreenshotBanner.wrapsBarReplacement(screenshotBanner) {
             content
                 .contentShape(.rect)
                 .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in touched() })
