@@ -610,6 +610,17 @@ func TestAttachReplacementPreservesSessionOwnership(t *testing.T) {
 	}
 	next.mu.Lock()
 	next.panes, next.agents = old.panes, old.agents
+	// The successor loads its session state and host inventory asynchronously. Until that settles its presence judges
+	// the carried grant pending even though the shared registry kept it: wait for the very condition Check uses, with
+	// waitFor, rather than a fixed delay or accepting pending.
+	ready := func() bool { return next.readonlyPresenceLocked().ReadyFor("w1:p2") }
+	next.mu.Unlock()
+	waitFor(t, "the replacement connection's presence to be ready for the carried pane", func() bool {
+		next.mu.Lock()
+		defer next.mu.Unlock()
+		return ready()
+	})
+	next.mu.Lock()
 	_, status := next.readonlyReports.Check(tok, next.readonlyPresenceLocked())
 	next.mu.Unlock()
 	if next.readonlyReports != old.readonlyReports || status != "live" {
