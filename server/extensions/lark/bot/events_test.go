@@ -26,6 +26,10 @@ func (h *fakeHost) ChannelReceive(_ context.Context, contribution string, m wire
 	return h.err
 }
 
+func (h *fakeHost) ChannelPress(context.Context, wire.ChannelPressParams) (wire.ChannelPressResult, error) {
+	return wire.ChannelPressResult{Status: wire.ChannelPressStatusOver, Text: "ok"}, nil
+}
+
 type fakeIdentity struct {
 	owner  string
 	groups map[string]bool
@@ -270,6 +274,10 @@ type blockingHost struct{}
 func (b *blockingHost) ChannelReceive(ctx context.Context, _ string, _ wire.ChannelMessage) error {
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+func (b *blockingHost) ChannelPress(context.Context, wire.ChannelPressParams) (wire.ChannelPressResult, error) {
+	return wire.ChannelPressResult{}, nil
 }
 
 func TestGuestSerializationKeepsOwnerFalse(t *testing.T) {

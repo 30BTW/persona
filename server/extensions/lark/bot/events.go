@@ -58,6 +58,9 @@ func (s *Service) handlePayload(ctx context.Context, payload []byte) ([]byte, er
 		s.cfg.logf("lark bot: unreadable event: %v", err)
 		return nil, nil
 	}
+	if env.Header.EventType == cardActionTrigger {
+		return s.handleCardAction(ctx, payload)
+	}
 	if env.Header.EventType != eventMessageReceive {
 		return nil, nil
 	}
