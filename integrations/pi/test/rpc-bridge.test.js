@@ -367,6 +367,97 @@ test('a real crashed worker reaps descendants in its detached group', { skip: pr
   })
 })
 
+test('stop() settles cleanly without error when no child was spawned and blocks subsequent start()', async () => {
+  const failedErrors = []
+  const failedClient = createPiRpcClient({
+    spawnFn: async () => {
+      throw new Error('spawn failed')
+    },
+    log: { error: (...args) => failedErrors.push(args) },
+  })
+  await assert.rejects(failedClient.start(), /spawn failed/)
+  await failedClient.stop(25)
+  assert.equal(failedClient.exitHandled, true)
+  assert.deepEqual(failedErrors, [])
+
+  let spawnCalls = 0
+  const preStoppedErrors = []
+  const preStopped = createPiRpcClient({
+    spawnFn: async () => {
+      spawnCalls += 1
+      return new FakeChild()
+    },
+    log: { error: (...args) => preStoppedErrors.push(args) },
+  })
+  await preStopped.stop(25)
+  assert.equal(preStopped.exitHandled, true)
+  assert.deepEqual(preStoppedErrors, [])
+  await assert.rejects(preStopped.start(), (err) => err instanceof PiRpcError && err.code === 'closed')
+  assert.equal(spawnCalls, 0)
+})
+
+test('stop() racing with an in-flight async spawnFn waits for and stops the child without running get_state', async () => {
+  let resolveSpawn
+  const spawnReady = new Promise((resolve) => {
+    resolveSpawn = resolve
+  })
+  const errors = []
+  const client = createPiRpcClient({
+    spawnFn: () => spawnReady,
+    requestTimeoutMs: 1000,
+    log: { error: (...args) => errors.push(args) },
+  })
+
+  const startPromise = client.start()
+  let stopSettled = false
+  const stopPromise = client.stop(50).then(() => {
+    stopSettled = true
+  })
+
+  await Promise.resolve()
+  assert.equal(stopSettled, false)
+
+  const child = new FakeChild()
+  child.stdin.end = () => {
+    child.stdin.ended = true
+    queueMicrotask(() => child.emitExit(0, null))
+  }
+  resolveSpawn(child)
+
+  await stopPromise
+  await assert.rejects(startPromise, (err) => err instanceof PiRpcError && err.code === 'closed')
+  assert.equal(child.stdin.ended, true)
+  assert.deepEqual(child.stdin.chunks, [])
+  assert.equal(client.exitHandled, true)
+  assert.equal(client.alive, false)
+  assert.deepEqual(errors, [])
+})
+
+test('start() stops the spawned child when the initial get_state handshake fails', async () => {
+  const child = new FakeChild()
+  child.stdin.end = () => {
+    child.stdin.ended = true
+    queueMicrotask(() => child.emitExit(0, null))
+  }
+  const client = createPiRpcClient({
+    spawnFn: async () => child,
+    requestTimeoutMs: 1000,
+  })
+
+  const startPromise = client.start()
+  const req = await waitFor(() => (child.lastRequest()?.type === 'get_state' ? child.lastRequest() : null))
+  child.respond({
+    id: req.id,
+    success: false,
+    error: { message: 'init boom', code: 'init_failed' },
+  })
+
+  await assert.rejects(startPromise, (err) => err instanceof PiRpcError && err.code === 'init_failed')
+  assert.equal(child.stdin.ended, true)
+  assert.equal(client.exitHandled, true)
+  assert.equal(client.alive, false)
+})
+
 // ---------- worker pool ----------
 
 function makePool(t, { limit = 8, idleMs = 10_000, now = Date.now, busy = () => false } = {}) {
