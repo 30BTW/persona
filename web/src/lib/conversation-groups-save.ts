@@ -3,9 +3,11 @@
 import { t } from "../i18n";
 import { toast } from "../ui/atoms";
 import { ApiError, enc, errorText } from "./api";
+import { isConversationPinned } from "./assistant-conversation-pins";
+import { setConversationPinned } from "./assistant-conversation-pin-actions";
 import { isBackgroundSupervisor } from "./background-supervisor";
 import { availableConversation } from "./conversation-deleted";
-import { conversationGroups, groupPreview, groupsSupported, nextGroupColor, previewGroupWrite, sameGroups, sameTags, type GroupTagChange } from "./conversation-groups";
+import { conversationGroups, groupPreview, groupsSupported, nextGroupColor, PINNED_DROP_GROUP, previewGroupWrite, sameGroups, sameTags, type GroupTagChange } from "./conversation-groups";
 import { movedTags } from "./conversation-group-actions";
 import { groupHoldText } from "./conversation-group-hold";
 import { captureGroupWrite, groupHold, groupWriteCurrent, sameGroupChat, scopeCurrent, structuralGroupHold, type GroupHold, type GroupWriteContext, type GroupWriteScope, type SidebarGroupHoldOptions } from "./conversation-groups-scope";
@@ -25,6 +27,7 @@ type Mutation = {
   /** A replacement, creation or rename must materialize the saved list, not just its filter projection. */
   savesList?: boolean;
   rows?: GroupTagChange[];
+  unpinnedIds?: string[];
   matches?: (profile: AssistantInfo) => boolean;
 };
 
@@ -49,9 +52,11 @@ async function write(action: GroupWriteContext, mutation: Mutation): Promise<Ass
   const { scope, expected } = action;
   const { path, method, body, groups, rows = [] } = mutation;
   const listChanged = !sameGroups(expected, groups);
+  const unpinnedIds = mutation.unpinnedIds ?? [];
   const changeExpected = listChanged || (mutation.savesList && !Array.isArray(action.profile.conversation_groups))
+    || unpinnedIds.length > 0
     || rows.some(({ id, tags }) => !sameTags(action.profile.conversations.find(c => c.session_id === id)?.tags, tags));
-  const clear = previewGroupWrite(action.profile, listChanged ? groups.map(g => ({ ...g })) : undefined, rows);
+  const clear = previewGroupWrite(action.profile, listChanged ? groups.map(g => ({ ...g })) : undefined, rows, unpinnedIds);
   try {
     if (!groupWriteCurrent(action)) return;
     let mayHaveCommitted = false;
@@ -98,10 +103,12 @@ export function moveToGroup(action: GroupWriteContext, chat: Pick<Session, "sess
   const groups = action.expected;
   const created = !!group && !groups.some(g => g.tag === group);
   const chosen = color ?? nextGroupColor(groups);
+  const wasPinned = !!group && isConversationPinned(action.profile, chat.session_id);
   return write(action, {
     path: `/assistant/conversations/${enc(chat.session_id)}/group`, method: "PUT", body: created ? { group, color: chosen } : { group },
     savesList: created, groups: created ? [...groups, { tag: group, color: chosen }] : groups,
     rows: [{ id: chat.session_id, tags: movedTags(chat.tags, groups, group) }],
+    unpinnedIds: wasPinned ? [chat.session_id] : undefined,
   });
 }
 
@@ -209,15 +216,28 @@ export function moveChatFromMenu(
   return moveToGroup(resolved.context, resolved.chat, tag);
 }
 
-/** A chat dropped on a group ("": out of every group). As a menu's choice does, it writes against the groups the page
- *  holds at that moment: a profile read again during the drag is no reason to refuse. `scope` is the press's, so a change of
- *  login or assistant on the way ends it, and `write` compares once more before sending. */
+/** A chat dropped on a group (`""`: out of every group / Recent; `PINNED_DROP_GROUP`: Pinned quick group).
+ *  As a menu's choice does, it writes against the groups the page holds at that moment: a profile read again during
+ *  the drag is no reason to refuse. `scope` is the press's, so a change of login or assistant on the way ends it, and
+ *  `write` compares once more before sending. */
 export function dropChat(
   read: () => { profile: AssistantInfo | null; groups: readonly ConversationGroup[]; chats: readonly Session[] },
   scope: GroupWriteScope, id: string, tag: string,
 ) {
   const { profile, groups, chats } = read();
   const chat = chats.find(c => c.session_id === id);
+  if (tag === PINNED_DROP_GROUP) {
+    if (!chat || !profile || !scopeCurrent(scope)) return sayGroupHold(scopeCurrent(scope) && groupHold(profile) || "changed");
+    if (isConversationPinned(profile, chat.session_id)) return;
+    return setConversationPinned(chat, true).catch((error) => {
+      toast(t("conversation-groups.move_failed", { error: errorText(error) }), "error");
+    });
+  }
+  if (!tag && chat && profile && scopeCurrent(scope) && isConversationPinned(profile, chat.session_id)) {
+    return setConversationPinned(chat, false).catch((error) => {
+      toast(t("conversation-groups.move_failed", { error: errorText(error) }), "error");
+    });
+  }
   const action = chat && scopeCurrent(scope) ? captureGroupWrite(profile, groups, scope) : undefined;
   if (!chat || !action) return sayGroupHold(scopeCurrent(scope) && groupHold(profile) || "changed");
   if (tag && !action.expected.some(g => g.tag === tag)) return sayGroupHold("changed");

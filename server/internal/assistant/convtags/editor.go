@@ -3,6 +3,7 @@ package convtags
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 
@@ -38,6 +39,13 @@ type EditHost[P any] interface {
 	InstallGroupProfile(context.Context, settings.RevisionStore, *P)
 	InvalidateGroupProfile(int64)
 	GroupsChanged(context.Context)
+	// SyncResidents updates P's Leaders/PinnedConversations/AgentConversations for sidebar group transitions in the
+	// same CAS proposal. It receives the prior and next group lists, the records before and after the tag update,
+	// and explicit conversation ids touched by move/tag edits.
+	SyncResidents(ctx context.Context, profile *P, prevGroups, nextGroups []assistantwire.ConversationGroup, prevRecords, nextRecords Records, touchedIDs []string) (ResidentTransition, error)
+	// ResidentsChanged finishes post-commit side effects (seats refresh, direction record promotion / non-destructive
+	// ending, role-change notifications) after a committed CAS transaction mutated resident membership.
+	ResidentsChanged(ctx context.Context, prevProfile, nextProfile P, tr ResidentTransition)
 }
 
 // Editor shares the manager's profile write lock and local book with all tag writers. It holds no request state.
@@ -157,9 +165,12 @@ func (e Editor[P]) applyLocked(ctx context.Context, p *proposal[P], writeProfile
 	return nil
 }
 
-func (e Editor[P]) saveGroup(ctx context.Context, p *proposal[P]) (bool, error) {
+func (e Editor[P]) saveGroup(ctx context.Context, p *proposal[P], prevProfile P, tr ResidentTransition) (bool, error) {
 	if err := e.commit(ctx, p, true, p.records); err != nil {
 		return false, err
+	}
+	if tr.ProfileChanged() {
+		e.host.ResidentsChanged(ctx, prevProfile, p.profile, tr)
 	}
 	e.host.GroupsChanged(ctx) // publication may take the locks again
 	return true, nil
@@ -192,8 +203,14 @@ func (e Editor[P]) replaceGroups(ctx context.Context, expected, next []assistant
 	if p.saved != nil && slices.Equal(p.saved, next) {
 		return false, nil
 	}
+	prevProfile := p.profile
+	prevRecords := maps.Clone(p.records)
 	p.saved = slices.Clone(next)
-	return e.saveGroup(ctx, p)
+	tr, err := e.host.SyncResidents(ctx, &p.profile, groups, p.groups(), prevRecords, p.records, nil)
+	if err != nil {
+		return false, err
+	}
+	return e.saveGroup(ctx, p, prevProfile, tr)
 }
 
 const byUser = "user"
@@ -216,17 +233,29 @@ func (e Editor[P]) MoveConversationToGroup(ctx context.Context, id, group, color
 	if err != nil {
 		return false, err
 	}
+	prevProfile := p.profile
+	prevRecords := maps.Clone(p.records)
+	created := false
 	if group != "" && indexOf(groups, group) < 0 {
 		p.saved, err = NormalizeGroups(append(slices.Clone(groups), assistantwire.ConversationGroup{Tag: group, Color: color}))
 		if err != nil {
 			return false, err
 		}
-	} else if slices.Equal(before, next) {
+		created = true
+	}
+	tagsChanged := !slices.Equal(before, next)
+	if tagsChanged {
+		p.records.put(machine, id, next, byUser)
+	}
+	tr, err := e.host.SyncResidents(ctx, &p.profile, groups, p.groups(), prevRecords, p.records, []string{id})
+	if err != nil {
+		return false, err
+	}
+	if !created && !tagsChanged && !tr.ProfileChanged() {
 		// Groups and membership came from separate reads. They must have coexisted before we report a no-op.
 		return false, e.commit(ctx, p, false, nil)
 	}
-	p.records.put(machine, id, next, byUser)
-	return e.saveGroup(ctx, p)
+	return e.saveGroup(ctx, p, prevProfile, tr)
 }
 
 // applyGroups saves a whole group plan in one compare-and-save (Organize chats, #32854): the list becomes next and each
@@ -247,12 +276,16 @@ func (e Editor[P]) applyGroups(ctx context.Context, expected, next []assistantwi
 			named = append(named, g)
 		}
 	}
+	prevProfile := p.profile
+	prevRecords := maps.Clone(p.records)
 	changed := p.saved == nil || !slices.Equal(p.saved, next)
+	touched := make([]string, 0, len(moves))
 	for _, m := range moves {
 		if m.Group != "" && indexOf(next, m.Group) < 0 {
 			return false, ErrNoGroup
 		}
 		id := m.ConversationID.String()
+		touched = append(touched, id)
 		machine, err := e.target(ctx, p, "", id)
 		if err != nil {
 			return false, err
@@ -267,12 +300,16 @@ func (e Editor[P]) applyGroups(ctx context.Context, expected, next []assistantwi
 			changed = true
 		}
 	}
-	if !changed {
+	p.saved = slices.Clone(next)
+	tr, err := e.host.SyncResidents(ctx, &p.profile, groups, p.groups(), prevRecords, p.records, touched)
+	if err != nil {
+		return false, err
+	}
+	if !changed && !tr.ProfileChanged() {
 		// Groups and membership came from separate reads. They must have coexisted before we report a no-op.
 		return false, e.commit(ctx, p, false, nil)
 	}
-	p.saved = slices.Clone(next)
-	return e.saveGroup(ctx, p)
+	return e.saveGroup(ctx, p, prevProfile, tr)
 }
 
 func (e Editor[P]) RenameGroup(ctx context.Context, from, to string, expected []assistantwire.ConversationGroup) (bool, error) {
@@ -297,6 +334,7 @@ func (e Editor[P]) RenameGroup(ctx context.Context, from, to string, expected []
 	if indexOf(groups, to) >= 0 {
 		return false, ErrGroupExists
 	}
+	prevProfile := p.profile
 	groups[i].Tag = to
 	p.saved = groups
 	if filters, changed := Renamed(p.filters, from, to); changed {
@@ -311,5 +349,5 @@ func (e Editor[P]) RenameGroup(ctx context.Context, from, to string, expected []
 			p.records.put(r.MachineID, id, tags, byUser)
 		}
 	}
-	return e.saveGroup(ctx, p)
+	return e.saveGroup(ctx, p, prevProfile, ResidentTransition{})
 }

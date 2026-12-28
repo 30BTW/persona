@@ -68,14 +68,16 @@ const settingsKey = settings.ProfileKey
 type profileSave func(context.Context, settings.ProfileEdit, storedSettings) error
 
 type profileEditOptions struct {
-	selectMain  bool
-	menu        *settings.MenuIntent // menu-only edit, in place of the general callback
-	notify      *bool                // let the HTTP writer combine pin and settings notifications
-	save        profileSave
-	changed     *bool // conditional profile edit, including the first migration
-	check       func(Settings) error
-	sideRowOnly func(Settings) bool // the JSON profile was checked but not written
-	leaders     func(*[]string, settings.ProfileEdit) error
+	selectMain   bool
+	menu         *settings.MenuIntent // menu-only edit, in place of the general callback
+	notify       *bool                // let the HTTP writer combine pin and settings notifications
+	save         profileSave
+	changed      *bool // conditional profile edit, including the first migration
+	check        func(Settings) error
+	sideRowOnly  func(Settings) bool // the JSON profile was checked but not written
+	leaders      func(*[]string, settings.ProfileEdit) error
+	inMemory     *Settings // mutate resident leaders on an already-locked CAS proposal without persisting here
+	onCommitBook func()    // optional callback run under s.prefs.change after commit (e.g. update s.tags cache)
 }
 
 var errAssistantSettingsUnread = errors.New("the assistant's settings could not be read")
@@ -718,21 +720,23 @@ func (v Settings) normalizedPins() []assistantwire.ConversationPin {
 
 func (s *Service) updateProfile(ctx context.Context, fn func(*Settings, settings.ProfileEdit) error, edit profileEditOptions) (Settings, error) {
 	b := &s.prefs
-	b.profileFlight.Invalidate()
-	b.change.Lock()
 	var gateChanged, notify, migrated bool
-	defer func() {
+	if edit.inMemory == nil {
 		b.profileFlight.Invalidate()
-		b.change.Unlock()
-		if edit.notify != nil {
-			*edit.notify = notify
-		} else if notify {
-			broadcastSettingsChanged(ctx, s)
-		}
-		if gateChanged {
-			s.reconcileDeploymentPolicy(ctx)
-		}
-	}()
+		b.change.Lock()
+		defer func() {
+			b.profileFlight.Invalidate()
+			b.change.Unlock()
+			if edit.notify != nil {
+				*edit.notify = notify
+			} else if notify {
+				broadcastSettingsChanged(ctx, s)
+			}
+			if gateChanged {
+				s.reconcileDeploymentPolicy(ctx)
+			}
+		}()
+	}
 	mcpSettings := func(v Settings) settings.MCPToolSettings {
 		v = s.effective(ctx, v)
 		return settings.NewMCPToolSettings(v.ToolFolding, v.LoadAllTools, v.WorkGuide, v.Dashboards, v.OwnerReplyApproval,
@@ -746,37 +750,46 @@ func (s *Service) updateProfile(ctx context.Context, fn func(*Settings, settings
 	}
 	change := func(v *Settings, write settings.ProfileEdit, changes *settings.ChangeSet) error {
 		previous = *v
-		// Seed leaders before the first unpin. Side-row writers defer migration.
-		if !v.PinnedDirectionsMigrated && settings.Conditional(write.Store()) && edit.sideRowOnly == nil {
-			if err := convpins.Migrate(ctx, write, &v.PinnedConversations, v.Leaders, s.sameMachine, func(id string) string {
-				return s.directionMachine(ctx, s.effective(ctx, *v), id)
-			}); err != nil {
+		if edit.inMemory == nil {
+			// Seed leaders before the first unpin. Side-row writers defer migration.
+			if !v.PinnedDirectionsMigrated && settings.Conditional(write.Store()) && edit.sideRowOnly == nil {
+				if err := convpins.Migrate(ctx, write, &v.PinnedConversations, v.Leaders, s.sameMachine, func(id string) string {
+					return s.directionMachine(ctx, s.effective(ctx, *v), id)
+				}); err != nil {
+					return err
+				}
+				migrated, v.PinnedDirectionsMigrated = true, true
+				changes.RequireMigration()
+			}
+			if edit.menu != nil {
+				if migrated {
+					v.PinnedConversations = v.normalizedPins()
+				}
+				return changes.ApplyMenu(&v.UILabs, *edit.menu)
+			}
+			before, floor = mcpSettings(previous), deliveryGateOf(previous)
+			if err := fn(v, write); err != nil {
 				return err
 			}
-			migrated, v.PinnedDirectionsMigrated = true, true
-			changes.RequireMigration()
+			v.setMain(v.mainSelection().Renewed(previous.mainSelection(), edit.selectMain, rand.Text()))
 		}
-		if edit.menu != nil {
-			if migrated {
-				v.PinnedConversations = v.normalizedPins()
-			}
-			return changes.ApplyMenu(&v.UILabs, *edit.menu)
-		}
-		before, floor = mcpSettings(previous), deliveryGateOf(previous)
-		if err := fn(v, write); err != nil {
-			return err
-		}
-		v.setMain(v.mainSelection().Renewed(previous.mainSelection(), edit.selectMain, rand.Text()))
 		if edit.leaders != nil {
 			if err := edit.leaders(&v.Leaders, write); err != nil {
 				return err
 			}
+		}
+		if edit.inMemory != nil {
+			return nil
 		}
 		v.PinnedConversations = v.normalizedPins()
 		if proto.IsExternalLauncher(v.Launcher) {
 			return i18n.Err("external-adapter.purpose_unsupported")
 		}
 		return nil
+	}
+	if edit.inMemory != nil {
+		err := change(edit.inMemory, settings.ProfileEdit{}, nil)
+		return *edit.inMemory, err
 	}
 	v, result, err := settings.Update(ctx, &b.profile, s.store(), withProfileDigest, change, edit.check, edit.sideRowOnly, edit.save, errAssistantSettingsUnread, s.logf)
 	if err != nil || result.NoOp() {
@@ -786,7 +799,9 @@ func (s *Service) updateProfile(ctx context.Context, fn func(*Settings, settings
 		notify = result.Menu().SavedChanged() || migrated && !slices.Equal(previous.normalizedPins(), v.PinnedConversations)
 		return v, nil
 	}
-	if result.Unpair() {
+	if edit.onCommitBook != nil {
+		edit.onCommitBook()
+	} else if result.Unpair() {
 		s.tags.Unpair() // still under change, never take the book lock while holding prefs.mu
 	}
 	priorLeads, currentLeads := previous.Leaders, v.Leaders

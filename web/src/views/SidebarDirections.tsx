@@ -187,6 +187,8 @@ export type SidebarDirectionsSectionProps = {
   createPlacementId?: string;
   /** Optional controlled public UI placements snapshot (skips global store in tests). */
   placements?: PublicPlacements;
+  /** Optional `data-arrange-group` / `data-arrange-group-head` key so hold-arrange can drag chats into or out of Pinned. */
+  arrangeGroup?: string;
 };
 
 /** Controlled pinned-directions section reusable across default sidebar and web_shells hosts. */
@@ -215,6 +217,7 @@ export function SidebarDirectionsSection({
   onCreateDirection,
   createPlacementId,
   placements,
+  arrangeGroup,
 }: SidebarDirectionsSectionProps) {
   const publicPlacements = usePublicUIPlacements();
   const narrow = useMedia(NARROW);
@@ -284,8 +287,8 @@ export function SidebarDirectionsSection({
     </button>
   ) : undefined;
   if (directions.length === 0) return createAction ? (
-    <div {...(dataAttr === "pinned" ? { "data-pinned-conversations": "" } : { "data-directions-section": "" })}>
-      <div data-conv-heading="" className="flex items-center gap-1 px-2 py-0.5">
+    <div {...(dataAttr === "pinned" ? { "data-pinned-conversations": "" } : { "data-directions-section": "" })} data-arrange-group={arrangeGroup}>
+      <div data-conv-heading="" data-arrange-group-head={arrangeGroup} className="flex items-center gap-1 rounded-control px-2 py-0.5">
         <div role="heading" aria-level={3} className="min-w-0 flex-1 truncate text-submeta font-semibold text-ink-3">
           {label}
         </div>
@@ -298,8 +301,10 @@ export function SidebarDirectionsSection({
     ? <StateTally chats counts={sectionCounts} />
     : undefined;
   return (
-    <div {...(dataAttr === "pinned" ? { "data-pinned-conversations": "" } : { "data-directions-section": "" })}>
-      <SubHeading label={label} folded={sectionFolded} onToggle={toggleSection} tally={sectionTally} trailing={createAction} />
+    <div {...(dataAttr === "pinned" ? { "data-pinned-conversations": "" } : { "data-directions-section": "" })} data-arrange-group={arrangeGroup}>
+      <div data-arrange-group-head={arrangeGroup} className="rounded-control">
+        <SubHeading label={label} folded={sectionFolded} onToggle={toggleSection} tally={sectionTally} trailing={createAction} />
+      </div>
       <Collapse open={!sectionFolded} sidebarFold>
         <div
           className="sidebar-indent"

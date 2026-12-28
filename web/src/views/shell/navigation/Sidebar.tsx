@@ -52,7 +52,7 @@ import { agentKey, isSpacePinned, pinnedSessions } from "../../../lib/pins";
 import { firstAndCurrent } from "../../../lib/persona-nav";
 import { isAside } from "../../../lib/conversation-origin-reads";
 import { availableConversation } from "../../../lib/conversation-deleted";
-import { groupsSupported, useGroupPreview } from "../../../lib/conversation-groups";
+import { groupsSupported, PINNED_DROP_GROUP, useGroupPreview } from "../../../lib/conversation-groups";
 import { isBackgroundSupervisor } from "../../../lib/background-supervisor";
 import { type AlwaysKind, useRecentCount } from "../../../lib/sidebar-recent";
 import { activeDirectionId, applyPinnedOrder, useDirectionsMaxVisible, useOrderedSidebarDirections, usePinnedOrder, visibleDirectionSectionCounts } from "../../../lib/sidebar-directions";
@@ -143,7 +143,7 @@ import { sidebarPending } from "../../sidebar-pending";
 import { usePendingWorkSessions } from "../../sidebar-pending-sessions";
 import { mainScopeCounts, sidebarHomes, useMainWaiting } from "../../assistant/use-main-waiting";
 import { ShellLive } from "../../../core/ShellSlots";
-import { conversationPinIds, conversationPinsOrthogonal, isConversationPinned, matchesDisplayedPinnedConversation } from "../../../lib/assistant-conversation-pins";
+import { conversationPinIds, conversationPinsOrthogonal, conversationPinsSupported, isConversationPinned, matchesDisplayedPinnedConversation } from "../../../lib/assistant-conversation-pins";
 import { personaChatOrder, sidebarLeaders } from "../../sidebar-persona-order";
 import { useTaskChatFallback } from "../../../lib/task-chat-origins";
 import { useHeldPersonaChats } from "../../use-held-persona-chats";
@@ -479,14 +479,21 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
       matchesDisplayedPinnedConversation(filed, pinnedChats, assistantMachine),
     [pinnedChats, assistantMachine],
   );
-  const groups = useSidebarGroups(assistant, groupList, groupableChats, undefined, {
+  const menuGroupChats = useMemo(
+    () => (pinnedChats.length > 0 ? [...pinnedChats, ...groupableChats] : groupableChats),
+    [pinnedChats, groupableChats],
+  );
+  const groups = useSidebarGroups(assistant, groupList, menuGroupChats, undefined, {
     taskChats,
     showPinnedSection: convPlacement.showPinnedSection,
     displayedPins: pinnedChats,
   });
-  // The groups a drag can reach are the ones drawn in this block. Recent sorted by time keeps its order but still gives and
-  // takes chats; under their projects in the Agents block, chats only change places.
-  const dropsInGroups = canGroup && convPlacement.showTagGroups && pinnedTagGroups.length > 0;
+  const canPinDrag = conversationPinsSupported(assistant, readOnlySession);
+  // The groups a drag can reach are the ones drawn in this block (custom tag groups, Pinned quick group, and Recent).
+  // Recent sorted by time keeps its order but still gives and takes chats; under their projects in the Agents block,
+  // chats only change places.
+  const dropsInGroups = (canGroup && convPlacement.showTagGroups && pinnedTagGroups.length > 0)
+    || (canPinDrag && convPlacement.showPinnedSection && pinnedChats.length > 0);
   const arrangeDown = (e: React.PointerEvent<HTMLElement>) => holdArrangeDown(e, () => ownChats, dropsInGroups ? groups.prepareDrop : undefined);
   const arrangeProjectDown = (e: React.PointerEvent<HTMLElement>) => holdArrangeDown(e, () => ownChats);
   const hasPinnedTags = pinnedTagGroups.length > 0;
@@ -675,7 +682,7 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
     const to = conversationPage(id, c.machine_id, c.manager, undefined, temporary && c.machine_id !== assistantMachine);
     const ownPlace = canArrangeRecent && !waiting && !temporary && !pinned;
     const arrangeId = ownPlace ? id : undefined;
-    const groupRowId = ownPlace || !dropsInGroups || pinned || (temporary && !ownChats.some((o) => o.session_id === id)) ? undefined : id;
+    const groupRowId = ownPlace || !dropsInGroups || (temporary && !ownChats.some((o) => o.session_id === id)) ? undefined : id;
     if (orthogonal && isLeader(id)) {
       const entry: SidebarDirectionEntry = { id, conversation: c };
       return <SidebarDirectionRow key={id} id={id} name={directionName(entry)} reserveSlot={reserveSlot} directionTree={directionTree ?? null} isHiddenFiledSession={isHiddenFiledSession} dragHeaderProps={dragHeaderProps} reg={reg} hover={hover} go={go} onNavigate={onNavigate} row={directionRow(entry, to, noNativeDrag, arrangeId, groupRowId)} />;
@@ -942,6 +949,7 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
                           maxVisible={0}
                           onCreateDirection={canCreateDirection ? openCreateDirection : undefined}
                           createPlacementId={NAV_CONVERSATION_CREATE_DIRECTION}
+                          arrangeGroup={canPinDrag ? PINNED_DROP_GROUP : undefined}
                         />
                       ) : (
                         <>
@@ -966,8 +974,10 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
                             />
                           )}
                           {showPinnedChatsSubsection && (
-                            <div data-pinned-conversations>
-                              <SubHeading label={t("sidebar.pinned_section")} />
+                            <div data-pinned-conversations data-arrange-group={canPinDrag ? PINNED_DROP_GROUP : undefined}>
+                              <div data-arrange-group-head={canPinDrag ? PINNED_DROP_GROUP : undefined} className="rounded-control">
+                                <SubHeading label={t("sidebar.pinned_section")} />
+                              </div>
                               <div className="sidebar-indent" data-conv-rows="">
                                 {pinnedChats.map((c) => conversationRow(c, pinnedSlots, false, true))}
                               </div>
@@ -1012,7 +1022,7 @@ function SidebarDefault({ route, onSearch: rawOnSearch, onNewAgent, onNavigate, 
                   if (hasRecentGroup) {
                     return (
                       <div key={sectionId} data-ui-placement={sectionId}>
-                        <div data-arrange-group-head={showTagGroupsSection && canGroup ? "" : undefined} className="rounded-control">
+                        <div data-arrange-group-head={dropsInGroups ? "" : undefined} className="rounded-control">
                           <SubHeading
                             label={t("sidebar.recent_chats")}
                             folded={recentFolded}

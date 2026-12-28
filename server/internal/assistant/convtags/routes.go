@@ -180,7 +180,7 @@ func writeResult(w http.ResponseWriter, changed bool, err error) {
 		code = http.StatusBadRequest
 	case errors.Is(err, ErrNoGroup):
 		code = http.StatusNotFound
-	case errors.Is(err, ErrGroupExists), errors.Is(err, ErrGroupsChanged):
+	case errors.Is(err, ErrGroupExists), errors.Is(err, ErrGroupsChanged), errors.Is(err, ErrResidentLimit):
 		code = http.StatusConflict
 	}
 	apierr.Write(w, code, err)

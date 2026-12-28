@@ -4,10 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"strings"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/convproject"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -16,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 type tagsHost struct {
@@ -126,6 +126,51 @@ func (h tagsHost) GroupsChanged(ctx context.Context) {
 	h.s.settingsChanged(ctx)
 }
 
+func (h tagsHost) SyncResidents(ctx context.Context, profile *storedSettings, prevGroups, nextGroups []assistantwire.ConversationGroup, prevRecords, nextRecords convtags.Records, touchedIDs []string) (convtags.ResidentTransition, error) {
+	s, v := h.s, profile.Value()
+	v.PinnedConversations = v.normalizedPins()
+	isOutside := convtags.NewOutsideChecker(ctx, s.store(), func(id string) bool { d := s.directionOf(id); return d != nil && d.Outside != nil })
+	var tr convtags.ResidentTransition
+	_, err := s.updateProfile(ctx, nil, profileEditOptions{
+		inMemory: &v,
+		leaders: func(seats *[]string, _ settings.ProfileEdit) error {
+			var err error
+			tr, err = convtags.SyncResidentSeats(ctx, v.Main, v.BackgroundSupervisor, prevGroups, nextGroups, prevRecords, nextRecords, touchedIDs,
+				seats, &v.PinnedConversations, &v.AgentConversations, leadersMost, convpins.DropPin, convpins.HasPin, convpins.DropPlacement, convpins.End,
+				func(id string) (string, bool) {
+					if s.archive().Has(id) || isRouterSessionRestricted(ctx, s, id) {
+						return "", false
+					}
+					machine, _, _, err := resolveEditableConversation(ctx, s, v, id, convpins.ErrRole, convpins.ErrMissing)
+					return machine, err == nil
+				},
+				isOutside, func(limit int) error {
+					return convpins.WrapLocalized(convtags.ErrResidentLimit, convpins.DirectionLimitError(limit))
+				})
+			return err
+		},
+	})
+	if err == nil && tr.ProfileChanged() {
+		*profile = profile.With(v)
+	}
+	return tr, err
+}
+
+func (h tagsHost) ResidentsChanged(ctx context.Context, prevProfile, nextProfile storedSettings, tr convtags.ResidentTransition) {
+	s, cctx := h.s, context.WithoutCancel(ctx)
+	prev, next := prevProfile.Value(), nextProfile.Value()
+	convtags.FinishResidentTransition(prev.Main, prev.BackgroundSupervisor, next.Main, next.BackgroundSupervisor, tr,
+		s.directions.seats.ProfileChanged,
+		func(a, b []string) { s.directionRolesChanged(cctx, a, b) },
+		func(id, machine string) {
+			if _, prior, err := s.recordPromotedDirection(cctx, id, machine, "", ""); err == nil {
+				convpins.FinishPinPromotion(cctx, id, short(id), prior, s.directionTodoOps(), s.directionTreeSoon, s.directionsSoon)
+			}
+		},
+		func(id string) { s.finishEndedDirectionWithHandBack(cctx, id, false) },
+		s.directionsSoon)
+}
+
 // Capture groups and membership together. Reading them never publishes a snapshot or retries a write.
 func (s *Service) settingsAndMembership(ctx context.Context) (Settings, convtags.Membership, bool) {
 	st, ok := s.store().(settings.RevisionStore)
@@ -159,57 +204,34 @@ func (s *Service) conversationTagsRecords() (convtags.Records, bool) {
 	return s.tags.Records(context.Background(), s)
 }
 
+func (s *Service) isGroupedConversation(ctx context.Context, cfg Settings, id string) bool {
+	return s.tags.IsGrouped(ctx, s, cfg.ConversationGroups, cfg.ConversationTagFilters, id)
+}
+
 func (s *Service) setConversationTags(ctx context.Context, machine, id string, tags []string, by string) (bool, error) {
 	return s.tagEditor().ReplaceTags(ctx, machine, id, tags, by, nil)
 }
 
-// toolConversationTagsSet is the conversation_tags_set MCP tool. It reaches accessible conversations across spaces
-// (with cross-space mutations confirmed via privacy.Decide), replaces the whole tag set after normalization, and
-// records the change as the assistant's.
-func (s *Service) toolConversationTagsSet(ctx context.Context, self string, args json.RawMessage) (out string, err error) {
-	var a struct {
-		ID      string          `json:"id"`
-		Tags    []string        `json:"tags"`
-		Project json.RawMessage `json:"project"` // its knowledge-base project (convproject, #31854)
-	}
-	if err := json.Unmarshal(args, &a); err != nil || a.Tags == nil && a.Project == nil {
-		return "", fmt.Errorf("arguments: give tags, project or both (%v)", err)
-	}
-	c, err := s.accessibleConversation(ctx, self, strings.TrimSpace(a.ID))
-	if err != nil {
-		return "", err
-	}
-	if a.Project != nil {
-		line, err := s.directions.projects.Tool(ctx, convProjectHost{s}, c.MachineID, c.SessionID, a.Project, func(p string) error {
-			return s.confirmCrossSpaceMutation(ctx, self, c, "conversation_tags_set", p, "project of "+conversationName(c, s.settings(ctx).Main), args, "nothing changed")
-		})
-		if err != nil || a.Tags == nil {
-			return line, err
-		}
-		defer func() { out += " " + line }()
-	}
-	name := conversationName(c, s.settings(ctx).Main)
-	var kept []string
-	oneGroup := ""
-	changed, err := s.tagEditor().ReplaceTags(ctx, c.MachineID, c.SessionID, a.Tags, titleByAssistant, func(next []string, groups []assistantwire.ConversationGroup) error {
-		kept = next
-		// The card names the resolved conversation and shows only the exact tags that this write will save.
-		proposal, err := json.Marshal(struct {
-			ID   string   `json:"id"`
-			Tags []string `json:"tags"`
-		}{c.SessionID, next})
-		if err != nil {
-			return err
-		}
-		if list, err := convtags.NormalizeTags(a.Tags); err == nil && len(list) > len(next) {
-			oneGroup = " A conversation is in one group at a time, so it keeps only the group it moves to: " + convtags.GroupOf(next, groups) + "."
-		}
-		return s.confirmCrossSpaceMutation(ctx, self, c, "conversation_tags_set", strings.Join(next, ", "), "tag "+name, proposal, "nothing changed")
-	})
-	if err != nil {
-		return "", err
-	}
-	return convtags.SetReply(name, c.SessionID, kept, changed, c.SessionID == self, oneGroup), nil
+// toolConversationTagsSet is the conversation_tags_set MCP tool.
+func (s *Service) toolConversationTagsSet(ctx context.Context, self string, args json.RawMessage) (string, error) {
+	var target proto.Session
+	return convtags.RunTagSetTool(ctx, s.tagEditor(), args, self,
+		func(id string) (string, string, string, error) {
+			c, err := s.accessibleConversation(ctx, self, id)
+			if err != nil {
+				return "", "", "", err
+			}
+			target = c
+			return c.MachineID, c.SessionID, conversationName(c, s.settings(ctx).Main), nil
+		},
+		func(machine, sid, name string, project json.RawMessage) (string, error) {
+			return s.directions.projects.Tool(ctx, convProjectHost{s}, machine, sid, project, func(p string) error {
+				return s.confirmCrossSpaceMutation(ctx, self, target, "conversation_tags_set", p, "project of "+name, args, "nothing changed")
+			})
+		},
+		func(_, name, summary string, proposal json.RawMessage) error {
+			return s.confirmCrossSpaceMutation(ctx, self, target, "conversation_tags_set", summary, "tag "+name, proposal, "nothing changed")
+		}, titleByAssistant)
 }
 
 type convProjectHost struct{ s *Service } // convproject's Host
