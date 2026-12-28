@@ -489,6 +489,7 @@ func proposalSummary(p *Proposal) *Proposal {
 	cp := *p
 	cp.Change = nil
 	cp.Detail = ""
+	cp.LastEvidenceAt = max(p.LastEvidenceAt, EvidenceDay(p.Evidence))
 	cp.Evidence = nil
 	cp.ApplyLog = ""
 	return &cp

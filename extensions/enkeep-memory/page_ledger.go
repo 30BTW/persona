@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -54,6 +55,20 @@ func rulePendingHardPromotion(r *ledger.LedgerRule) bool {
 	return ledger.MeetsHardViolationThreshold(r, time.Now().UTC().Format("2006-01-02"))
 }
 
+// Keep the review counts and rows on the same filtered snapshot. The
+// accounting and recall paths continue to use the complete ledger.
+func (a *app) reviewLedger() *ledger.State {
+	ls := a.ledgerSnapshot()
+	archive := a.c.ReviewArchive()
+	if ls == nil || archive == "" {
+		return ls
+	}
+	view := *ls
+	view.Rules = maps.Clone(ls.Rules)
+	maps.DeleteFunc(view.Rules, func(_ string, r *ledger.LedgerRule) bool { return archive.Rule(r) })
+	return &view
+}
+
 func (a *app) ledgerPage(t tr, st *store.State) *wire.View {
 	return a.ledgerPageCtx(context.Background(), t, st)
 }
@@ -61,7 +76,7 @@ func (a *app) ledgerPage(t tr, st *store.State) *wire.View {
 func (a *app) ledgerPageCtx(ctx context.Context, t tr, st *store.State) *wire.View {
 	v := &wire.View{Title: t.s("规则与边界账本", "Rule & guardrail ledger")}
 	v.Sections = append(v.Sections, a.rulebooksLedgerEntrySection(ctx, t))
-	ls := a.ledgerSnapshot()
+	ls := a.reviewLedger()
 	if ls == nil {
 		ls = ledger.NewState()
 	}

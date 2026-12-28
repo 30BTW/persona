@@ -1356,6 +1356,8 @@ func (a *app) UpdateConfig(raw json.RawMessage) error {
 		cf.PeoplePortraitDualChannel = cfg.PeoplePortraitDualChannel
 		cf.AllowS6CorroboratedFourFacets = nextS6
 		cf.PauseBackground = cfg.PauseBackground
+		cf.ReviewArchiveDays = cfg.ReviewArchiveDays
+		cf.ReviewArchiveThrough = cfg.ReviewArchiveThrough
 		cf.DailyAt = cfg.DailyAt
 		cf.WeeklyAt = cfg.WeeklyAt
 		cf.CurationConcurrency = cfg.CurationConcurrency

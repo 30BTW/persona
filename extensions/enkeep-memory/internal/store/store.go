@@ -247,6 +247,22 @@ type Proposal struct {
 	Shadow   bool   `json:"shadow,omitempty"`
 	Needs    string `json:"needs,omitempty"` // the hub method it waits for (status blocked)
 	ApplyLog string `json:"apply_log,omitempty"`
+
+	// LastEvidenceAt includes newer citations received after deduplication.
+	LastEvidenceAt string `json:"last_evidence_at,omitempty"`
+}
+
+// EvidenceDay returns the latest dated citation, independent of replay order.
+func EvidenceDay(evidence []Evidence) string {
+	var latest string
+	for _, e := range evidence {
+		if e.Day > latest {
+			if _, err := time.Parse(time.DateOnly, e.Day); err == nil {
+				latest = e.Day
+			}
+		}
+	}
+	return latest
 }
 
 // Applied is one write to the knowledge base, with what was there before.

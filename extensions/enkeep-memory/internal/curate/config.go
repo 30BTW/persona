@@ -53,7 +53,9 @@ type Config struct {
 
 	AutoApplyKinds        []string `json:"auto_apply_kinds"`         // default ["person_card"] (v0.5 Tier 1 safe writeback)
 	AutoApplyMinPrecision float64  `json:"auto_apply_min_precision"` // 0.95
-	ProposalExpiryDays    int      `json:"proposal_expiry_days"`     // 14
+	ReviewArchiveDays     int      `json:"review_archive_days,omitempty"`
+	ReviewArchiveThrough  string   `json:"review_archive_through,omitempty"`
+	ProposalExpiryDays    int      `json:"proposal_expiry_days"` // 14
 	// v0.5 Focus Roster & dual-channel people portrait defaults.
 	FocusPeopleLimit          int  `json:"focus_people_limit"`           // default 25 (range 5..100)
 	PeoplePortraitDualChannel bool `json:"people_portrait_dual_channel"` // default true
@@ -477,6 +479,14 @@ func ParseConfig(raw json.RawMessage) (Config, error) {
 			if !slices.Contains(c.PrivateKeywords, k) {
 				c.PrivateKeywords = append(c.PrivateKeywords, k)
 			}
+		}
+	}
+	if c.ReviewArchiveDays < 0 || c.ReviewArchiveDays > 3650 {
+		return c, fmt.Errorf("review_archive_days must be between 0 and 3650")
+	}
+	if c.ReviewArchiveThrough != "" {
+		if _, err := time.Parse(time.DateOnly, c.ReviewArchiveThrough); err != nil {
+			return c, fmt.Errorf("review_archive_through: %w", err)
 		}
 	}
 	c.CurationConcurrency = min(max(c.CurationConcurrency, 1), model.LimitConcurrent)
