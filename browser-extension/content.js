@@ -389,6 +389,7 @@
   let errorBox = null;
   let cancelBtn = null;
   let disableSiteBtn = null;
+  let pickElementBtn = null;
   let sendBtn = null;
   let toastEl = null;
   let toastLabelEl = null;
@@ -427,7 +428,7 @@
       e.stopPropagation();
     });
     floatingBtn.addEventListener("click", (e) => {
-      if (!e.isTrusted || !tools.selection(settings) || !urlAllowedOnPage()) return;
+      if (!e.isTrusted || sending || !tools.selection(settings) || !urlAllowedOnPage()) return;
       e.preventDefault();
       e.stopPropagation();
       openPopover({
@@ -479,7 +480,7 @@
     disableSiteBtn = popoverEl.querySelector(".site-disable-btn");
     disableSiteBtn.setAttribute("aria-label", msg("popoverDisableSite"));
     disableSiteBtn.title = msg("popoverDisableSite");
-    const pickElementBtn = popoverEl.querySelector(".pick-element-btn");
+    pickElementBtn = popoverEl.querySelector(".pick-element-btn");
     pickElementBtn.hidden = !annotationAllowedOnPage();
     pickElementBtn.setAttribute("aria-label", msg("popoverPickElement", "Pick an element"));
     pickElementBtn.title = msg("popoverPickElement", "Pick an element");
@@ -515,7 +516,7 @@
       void disableCurrentSite(disableSiteBtn, e);
     });
     popoverEl.querySelector(".pick-element-btn").addEventListener("click", (e) => {
-      if (!e.isTrusted || !annotationAllowedOnPage()) return;
+      if (!e.isTrusted || sending || !annotationAllowedOnPage()) return;
       e.preventDefault();
       e.stopPropagation();
       closePopover();
@@ -578,6 +579,7 @@
     }
     if (cancelBtn) cancelBtn.disabled = false;
     if (disableSiteBtn) disableSiteBtn.disabled = false;
+    if (pickElementBtn) pickElementBtn.disabled = false;
     if (commentInput) commentInput.disabled = false;
   }
 
@@ -630,6 +632,7 @@
     sendBtn.textContent = msg("popoverSend");
     cancelBtn.disabled = false;
     if (disableSiteBtn) disableSiteBtn.disabled = false;
+    if (pickElementBtn) pickElementBtn.disabled = false;
 
     const anchorRect = rect || {
       left: Math.round((window.innerWidth || 1024) / 2),
@@ -683,11 +686,17 @@
     sendBtn.textContent = msg("popoverSending");
     cancelBtn.disabled = true;
     if (disableSiteBtn) disableSiteBtn.disabled = true;
+    if (pickElementBtn) pickElementBtn.disabled = true;
     addDraftBtn.disabled = true;
     targetControl.setDisabled(true);
     commentInput.disabled = true;
-    const response = await sender.send(() => ({ selection: currentSelection, comment: commentInput.value,
-      title: currentPageTitle, url: currentPageUrl }), drafts.destination());
+    let response;
+    try {
+      response = await sender.send(() => ({ selection: currentSelection, comment: commentInput.value,
+        title: currentPageTitle, url: currentPageUrl }), drafts.destination());
+    } catch (caught) {
+      response = { ok: false, error: caught?.message || "" };
+    }
     if (sender !== quickSend) return;
     if (response?.ok) {
       closePopover();
@@ -701,6 +710,7 @@
     sendBtn.textContent = msg("popoverRetry");
     cancelBtn.disabled = false;
     if (disableSiteBtn) disableSiteBtn.disabled = false;
+    if (pickElementBtn) pickElementBtn.disabled = false;
     const locked = sender.locked();
     targetControl.setDisabled(locked);
     addDraftBtn.disabled = commentInput.disabled = locked;
@@ -819,6 +829,10 @@
     }
     if (!urlAllowedOnPage()) {
       sendResponse({ ok: false, reason: settings ? "url-blocked" : "unavailable" });
+      return false;
+    }
+    if (sending) {
+      sendResponse({ ok: false, reason: "busy" });
       return false;
     }
     const snap = getActiveSelectionSnapshot();

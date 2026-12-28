@@ -320,10 +320,12 @@ async function popoverPage(data = {}) {
   await new Promise(setImmediate);
   return {
     requests,
+    world,
+    hosts,
     popover() { return created.find(el => el.className === "popover"); },
-    open() {
+    open(msg = { type: "persona.commentSelection" }) {
       let result;
-      for (const listener of messages) listener({ type: "persona.commentSelection" }, { id: "test" }, res => { result = res; });
+      for (const listener of messages) listener(msg, { id: "test" }, res => { result = res; });
       return result;
     },
     async set(key, value) {
@@ -395,4 +397,58 @@ test("selection comment popover ignores IME composition Escape and Cmd+Enter", a
   commentInput.dispatch("keydown", { isTrusted: true, isComposing: false, key: "Escape", preventDefault() { prevented = true; } });
   assert.equal(popover.hidden, true);
   assert.equal(prevented, true);
+});
+
+test("in-flight comment send blocks pick-element dismissal and popover re-open, and recovers from unexpected send errors", async () => {
+  const p = await popoverPage({
+    "persona.annotateEnabled": true,
+    "persona.contextMenusEnabled": true,
+  });
+  assert.equal(p.open().ok, true);
+  const popover = p.popover();
+  const pickBtn = popover.querySelector(".pick-element-btn");
+  const sendBtn = popover.querySelector(".send-btn");
+  const cancelBtn = popover.querySelector(".cancel-btn");
+  const commentInput = popover.querySelector(".comment-input");
+  const errorBox = popover.querySelector(".error-box");
+
+  commentInput.value = "do not lose me";
+  sendBtn.dispatch("click", { isTrusted: true });
+
+  // Header pick-element button must be disabled and ignore clicks while sending.
+  assert.equal(pickBtn.disabled, true, "pick-element-btn must be disabled while comment send is in flight");
+  pickBtn.dispatch("click", { isTrusted: true });
+  assert.equal(popover.hidden, false, "pick-element-btn must not close popover while sending");
+  assert.equal([...p.hosts].some(el => el.id === "persona-annotation-host"), false, "pick-element-btn must not launch annotation mode while sending");
+
+  // Incoming popup/menu popover-open messages must not clobber an in-flight send.
+  const fromPopup = p.open({ type: "persona.commentSelection" });
+  assert.equal(fromPopup.ok, false);
+  assert.equal(fromPopup.reason, "busy");
+  const fromMenu = p.open({ type: "persona.openPopover", selectionText: "Other quote" });
+  assert.equal(fromMenu.ok, false);
+  assert.equal(fromMenu.reason, "busy");
+  assert.equal(commentInput.value, "do not lose me", "re-open messages must not wipe comment input mid-send");
+
+  // After a failed send settles, pick-element-btn re-enables.
+  p.resolvePrepare({ ok: false, error: "Temporary failure" });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(pickBtn.disabled, false, "pick-element-btn must re-enable after send settles");
+
+  // An unexpected rejection inside submitComment must recover UI controls rather than wedging sending=true.
+  const origDest = p.world.PersonaDrafts.destination;
+  p.world.PersonaDrafts.destination = () => { throw new Error("unexpected runtime error"); };
+  try {
+    sendBtn.dispatch("click", { isTrusted: true });
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+  } finally {
+    p.world.PersonaDrafts.destination = origDest;
+  }
+  assert.equal(sendBtn.disabled, false, "sendBtn must recover after unexpected send error");
+  assert.equal(cancelBtn.disabled, false, "cancelBtn must recover after unexpected send error");
+  assert.equal(pickBtn.disabled, false, "pickBtn must recover after unexpected send error");
+  assert.equal(errorBox.hidden, false);
+  assert.equal(errorBox.textContent, "unexpected runtime error");
 });
