@@ -321,12 +321,15 @@ func TestListCompleteRejectsUnreadableSubfolder(t *testing.T) {
 
 // TestListCompleteRejectsTruncatedFolder pins that the maxBooks cap is not mistaken for a complete listing: the
 // tolerant List keeps its capped behaviour, while ListComplete refuses a folder with one book over the cap and
-// succeeds again at exactly the cap.
+// succeeds again at exactly the cap. Only a genuine extra regular book triggers truncation: a non-regular entry or a
+// symbolic link after the cap is filtered out first and does not fail the strict scan.
 func TestListCompleteRejectsTruncatedFolder(t *testing.T) {
 	dir := t.TempDir()
-	for i := 1; i <= maxBooks+1; i++ {
+	for i := 1; i <= maxBooks; i++ {
 		writeTinyBook(t, dir, fmt.Sprintf("b%04d.txt", i))
 	}
+	extra := filepath.Join(dir, fmt.Sprintf("z%04d.txt", maxBooks+1))
+	writeTinyBook(t, dir, fmt.Sprintf("z%04d.txt", maxBooks+1))
 	lib := &Library{Dir: dir}
 	tolerant, err := lib.List()
 	if err != nil || len(tolerant) != maxBooks {
@@ -335,40 +338,77 @@ func TestListCompleteRejectsTruncatedFolder(t *testing.T) {
 	if list, err := lib.ListComplete(); err == nil || list != nil || !errors.Is(err, errListTruncated) {
 		t.Fatalf("ListComplete on %d books: %d %v", maxBooks+1, len(list), err)
 	}
-	if err := os.Remove(filepath.Join(dir, fmt.Sprintf("b%04d.txt", maxBooks+1))); err != nil {
-		t.Fatal(err)
+	// a non-regular entry past the cap is skipped before the cap check, so it never looks like a truncated book list
+	oldLstat := lstatFile
+	lstatFile = func(p string) (os.FileInfo, error) {
+		if p == extra {
+			return oldLstat(dir)
+		}
+		return oldLstat(p)
 	}
 	list, err := lib.ListComplete()
+	lstatFile = oldLstat
 	if err != nil || len(list) != maxBooks {
-		t.Fatalf("ListComplete on %d books: %d %v", maxBooks, len(list), err)
+		t.Fatalf("ListComplete with a non-regular entry past the cap: %d %v", len(list), err)
 	}
-}
-
-// TestListCompleteRejectsSymlink pins the symlink policy: List skips a symbolic link for safety, and ListComplete
-// refuses to call the folder complete because a linked book or subfolder could be omitted from the pruning set.
-func TestListCompleteRejectsSymlink(t *testing.T) {
-	dir := t.TempDir()
-	writeTinyBook(t, dir, "real.txt")
+	if err := os.Remove(extra); err != nil {
+		t.Fatal(err)
+	}
+	// a symbolic link past the cap is skipped, not followed and not counted as a truncated book
 	outside := filepath.Join(t.TempDir(), "outside.txt")
 	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(dir, "evil.txt")
-	if err := os.Symlink(outside, link); err != nil {
+	if err := os.Symlink(outside, extra); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	list, err = lib.ListComplete()
+	if err != nil || len(list) != maxBooks {
+		t.Fatalf("ListComplete with a symlink past the cap: %d %v", len(list), err)
+	}
+	// a directory named like a book past the cap is not a book either
+	if err := os.Mkdir(filepath.Join(dir, fmt.Sprintf("z%04d.txt", maxBooks+2)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	list, err = lib.ListComplete()
+	if err != nil || len(list) != maxBooks {
+		t.Fatalf("ListComplete with a directory past the cap: %d %v", len(list), err)
+	}
+}
+
+// TestListCompleteSkipsSymlinks pins the symlink policy for both scans: a symbolic link to an outside file or folder
+// is never followed or listed, and it does not make the listing incomplete, because the library never opens a link
+// either. Hidden links are ignored like any hidden entry.
+func TestListCompleteSkipsSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	writeTinyBook(t, dir, "real.txt")
+	outsideDir := t.TempDir()
+	writeTinyBook(t, outsideDir, "outside.txt")
+	if err := os.Symlink(filepath.Join(outsideDir, "outside.txt"), filepath.Join(dir, "link.txt")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(dir, "linkdir")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(outsideDir, "missing.png"), filepath.Join(dir, "pic.png")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(outsideDir, "outside.txt"), filepath.Join(dir, ".hidden-link")); err != nil {
 		t.Skipf("symlinks unsupported: %v", err)
 	}
 	lib := &Library{Dir: dir}
-	if tolerant, err := lib.List(); err != nil || len(tolerant) != 1 {
-		t.Fatalf("tolerant List with symlink: %d %v", len(tolerant), err)
+	tolerant, err := lib.List()
+	if err != nil || len(tolerant) != 1 || tolerant[0].Rel != "real.txt" {
+		t.Fatalf("tolerant List with symlinks: %+v %v", tolerant, err)
 	}
-	if list, err := lib.ListComplete(); err == nil || list != nil || !errors.Is(err, errListSymlink) {
-		t.Fatalf("ListComplete with symlink: %v %v", list, err)
+	strict, err := lib.ListComplete()
+	if err != nil {
+		t.Fatalf("ListComplete with symlinks: %v", err)
 	}
-	// a hidden symlink is ignored like any hidden entry
-	if err := os.Rename(link, filepath.Join(dir, ".hidden-link")); err != nil {
-		t.Fatal(err)
+	if len(strict) != 1 || strict[0].Rel != "real.txt" {
+		t.Fatalf("ListComplete followed or listed a symlink: %+v", strict)
 	}
-	if list, err := lib.ListComplete(); err != nil || len(list) != 1 {
-		t.Fatalf("ListComplete with hidden symlink: %d %v", len(list), err)
+	if !reflect.DeepEqual(strict, tolerant) {
+		t.Fatalf("ListComplete %+v != List %+v", strict, tolerant)
 	}
 }

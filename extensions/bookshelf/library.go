@@ -27,10 +27,6 @@ const maxBooks = 2000
 // errListTruncated reports a folder holding more books than List can list, so a strict listing cannot be complete.
 var errListTruncated = errors.New("the books folder holds more books than can be listed completely")
 
-// errListSymlink reports a non-hidden symbolic link in the books folder: List skips it for safety, so a strict
-// listing cannot claim the whole book set was seen.
-var errListSymlink = errors.New("the books folder holds a symbolic link that cannot be listed")
-
 // walkDir and lstatFile are filepath.WalkDir and os.Lstat, indirected so tests can simulate an unreadable subfolder or
 // an entry that cannot be checked without depending on filesystem permissions (root or Windows).
 var (
@@ -118,8 +114,9 @@ func formatOf(name string) string {
 func (l *Library) List() ([]Entry, error) { return l.list(false) }
 
 // ListComplete is List for decisions that must not miss a book, such as pruning bookmarks: any traversal error, an
-// entry whose state cannot be checked, a non-hidden symbolic link, or a folder holding more books than maxBooks
-// returns an error instead of a partial list. Hidden entries and non-book files are skipped exactly as List skips them.
+// entry whose state cannot be checked, or a folder holding more than maxBooks books returns an error instead of a
+// partial list. Hidden entries, non-book files and symbolic links are skipped exactly as List skips them: links are
+// never followed or opened by the library, so they cannot hide a manageable book.
 func (l *Library) ListComplete() ([]Entry, error) { return l.list(true) }
 
 // list is List's scan; strict refuses to return anything but the whole set of books.
@@ -147,22 +144,12 @@ func (l *Library) list(strict bool) ([]Entry, error) {
 			return nil
 		}
 		// Never follow a symbolic link: a link inside the books folder can
-		// point at any file the hub user can read outside it. A strict listing
-		// refuses to treat a folder holding one as complete, since a linked
-		// book or subfolder is omitted.
+		// point at any file the hub user can read outside it. The library
+		// never lists or opens one, so both scans skip it alike.
 		if d.Type()&fs.ModeSymlink != 0 {
-			if strict {
-				return errListSymlink
-			}
 			return nil
 		}
 		if formatOf(name) == "" {
-			return nil
-		}
-		if len(out) >= maxBooks {
-			if strict {
-				return errListTruncated
-			}
 			return nil
 		}
 		info, err := lstatFile(p) // re-check the entry after the walk, closing the swap race
@@ -172,13 +159,13 @@ func (l *Library) list(strict bool) ([]Entry, error) {
 			}
 			return nil
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			if strict {
-				return errListSymlink
-			}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return nil
 		}
-		if !info.Mode().IsRegular() {
+		if len(out) >= maxBooks {
+			if strict {
+				return errListTruncated
+			}
 			return nil
 		}
 		rel, rerr := filepath.Rel(l.Dir, p)

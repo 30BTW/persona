@@ -1905,3 +1905,51 @@ func TestBookmarkPruneRefusesTruncatedLibrary(t *testing.T) {
 		}
 	}
 }
+
+// TestBookmarkPruneSkipsSymlinks pins that an unrelated symbolic link in the books folder never disables bookmark
+// quota cleanup: both scans skip links without following them, and with the global quota full a bookmark is still
+// added after pruning unreachable ghost bookmarks.
+func TestBookmarkPruneSkipsSymlinks(t *testing.T) {
+	a, id, _ := novelApp(t)
+	booksDir := a.Lib.Dir
+	outsideDir := t.TempDir()
+	writeTinyBook(t, outsideDir, "outside.txt")
+	if err := os.Symlink(filepath.Join(outsideDir, "outside.txt"), filepath.Join(booksDir, "link.txt")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(booksDir, "linkdir")); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	list, err := a.Lib.ListComplete()
+	if err != nil || len(list) != 1 || list[0].ID != id {
+		t.Fatalf("ListComplete with symlinks in the folder: %+v %v", list, err)
+	}
+	for i := 0; i < maxBookmarksTotal/maxBookmarksPerBook; i++ {
+		gid := fmt.Sprintf("ghost-%02d", i)
+		if err := a.Store.Put(gid, Progress{Title: "Ghost " + gid, Bookmarks: manyBookmarks(maxBookmarksPerBook)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shelf := render(t, a, "")
+	if len(rows(shelf)) != 1 {
+		t.Fatalf("shelf with symlinks lists %d books, want 1", len(rows(shelf)))
+	}
+	page := act(t, a, shelf, "open:"+id)
+	ch2 := act(t, a, page, "ch:2")
+	if set, err := a.manageableBooks(id); err != nil || len(set) != 1 {
+		t.Fatalf("manageableBooks with symlinks: %v %v", set, err)
+	}
+	res, marked := actResult(t, a, ch2.State, "bm")
+	if res.Toast != "已加书签" || marked == nil {
+		t.Fatalf("add bookmark with symlinks present: %+v", res)
+	}
+	if n := len(a.Store.Bookmarks(id)); n != 1 {
+		t.Fatalf("bookmarks after add: %d", n)
+	}
+	for i := 0; i < maxBookmarksTotal/maxBookmarksPerBook; i++ {
+		gid := fmt.Sprintf("ghost-%02d", i)
+		if n := len(a.Store.Bookmarks(gid)); n != 0 {
+			t.Fatalf("ghost %s not pruned with symlinks present: %d", gid, n)
+		}
+	}
+}
