@@ -71,8 +71,52 @@ func (a *app) snapshot() appSnapshot {
 	}
 }
 
+func toHubNotifier(hub *ext.Hub) hubNotifier {
+	if hub == nil {
+		return nil
+	}
+	return hub
+}
+
+func (a *app) install(cli *client, username string, hub *ext.Hub, receipts *writeStore) {
+	if a == nil {
+		return
+	}
+	if cli == nil {
+		cli = newClient("", "")
+	}
+	if receipts == nil {
+		receipts = newWriteStore("")
+	}
+	creator := ""
+	if username != "" {
+		creator = "users/" + username
+	}
+	a.mu.Lock()
+	old := a.client
+	a.client = cli
+	a.username = username
+	a.creator = creator
+	a.hub = toHubNotifier(hub)
+	a.receipts = receipts
+	a.lastOK = time.Time{}
+	a.lastErr = nil
+	a.gen++
+	a.mu.Unlock()
+	if old != nil && old != cli {
+		old.closeIdleConnections()
+	}
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
-	if a == nil || in == nil {
+	if a == nil {
+		return nil, errors.New("missing init parameters")
+	}
+	clearState := func() {
+		a.install(newClient("", ""), "", nil, newWriteStore(""))
+	}
+	if in == nil {
+		clearState()
 		return nil, errors.New("missing init parameters")
 	}
 	var cfg struct {
@@ -80,51 +124,35 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 		Username    string `json:"username"`
 	}
 	if err := in.Config(&cfg); err != nil {
+		clearState()
 		return nil, err
 	}
 	token := in.Secrets["access_token"]
 	if strings.TrimSpace(cfg.InstanceURL) == "" && strings.TrimSpace(cfg.Username) == "" && strings.TrimSpace(token) == "" {
-		a.mu.Lock()
-		old := a.client
-		a.client = newClient("", "")
-		a.username = ""
-		a.creator = ""
-		a.hub = hub
-		a.receipts = newWriteStore("")
-		a.lastOK = time.Time{}
-		a.lastErr = nil
-		a.gen++
-		a.mu.Unlock()
-		old.closeIdleConnections()
+		a.install(newClient("", ""), "", hub, newWriteStore(""))
 		return nil, nil
 	}
 	base, err := instanceURL(cfg.InstanceURL)
 	if err != nil {
+		clearState()
 		return nil, err
 	}
 	if err := validUsername(cfg.Username); err != nil {
+		clearState()
 		return nil, err
 	}
 	if err := validAccessToken(token); err != nil {
+		clearState()
 		return nil, err
 	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
+		clearState()
 		return nil, err
 	}
-	a.mu.Lock()
-	old := a.client
-	a.client = newClient(base, token)
-	a.client.locale = in.Hub.Locale
-	a.username = cfg.Username
-	a.creator = "users/" + cfg.Username
-	a.hub = hub
-	a.receipts = store
-	a.lastOK = time.Time{}
-	a.lastErr = nil
-	a.gen++
-	a.mu.Unlock()
-	old.closeIdleConnections()
+	cli := newClient(base, token)
+	cli.locale = in.Hub.Locale
+	a.install(cli, cfg.Username, hub, store)
 	return nil, nil
 }
 
