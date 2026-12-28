@@ -17,8 +17,8 @@ items:
         status: shipped
         note: PR 1a adds the computer selector and contextual retry actions.
       ios:
-        status: gap
-        note: PR 1b will add native settings and retry actions with the existing bulk confirmation threshold.
+        status: shipped
+        note: Native AI twin settings include a computer picker. Selection mode retries failed items by manager and asks first from ten items.
       android:
         status: gap
         note: A follow-up slice will add native settings and bulk retry.
@@ -33,6 +33,13 @@ items:
         - server/internal/assistant/inbox_bulk.go
         - web/src/views/settings/InboxTwinSettings.tsx
         - web/src/views/inbox/InboxList.tsx
+        - apple/Persona/Views/Settings/InboxTwinSettingsModel.swift
+        - apple/Persona/Views/Settings/InboxTwinSettingsView.swift
+        - apple/Persona/App/InboxBulk.swift
+        - apple/Persona/App/InboxStore.swift
+        - apple/Persona/Views/Inbox/InboxProjection.swift
+        - apple/Persona/Views/Inbox/InboxView.swift
+        - apple/Shared/InboxModels.swift
   - id: workspace-project-groups
     title: Preserve native project groups when choosing an Agent workspace
     priority: P2

@@ -18,7 +18,7 @@ struct PhoneSettingsPage: ViewModifier {
     private var applies: Bool {
         guard shell?.phoneChats == true else { return false }
         switch destination {
-        case nil, .v2Category, .appearance, .agents, .assistant, .integrations, .models, .notifications, .about:
+        case nil, .v2Category, .appearance, .agents, .assistant, .inboxTwin, .integrations, .models, .notifications, .about:
             return true
         default:
             return false

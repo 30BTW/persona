@@ -505,6 +505,7 @@ enum SettingsPage: Hashable {
     case meetingTapes
     /// Settings › Session Triage (docs/assistant/agent-work.md「Switches」).
     case triage
+    case inboxTwin(manager: String? = nil)
     /// Assistant Profile › Standing Authorizations (#7002): the go-aheads Persona answers for the owner, each revocable.
     case standingAuthorizations
     /// Assistant Profile › Agent Follow-Up (#7005): how Persona starts and follows up the work it hands out.
@@ -699,6 +700,7 @@ private struct SettingsDestinations: ViewModifier {
         case .storage: StorageView()
         case .translation: TranslationSettingsView()
         case .triage: TriageSettingsView()
+        case .inboxTwin(let manager): InboxTwinSettingsView(manager: manager)
         case .standingAuthorizations: StandingAuthorizationsView()
         case .agentFollowUp: AgentFollowUpView()
         case .modelConfiguration: ModelConfigurationView()
