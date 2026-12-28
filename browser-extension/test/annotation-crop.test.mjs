@@ -1379,3 +1379,77 @@ test("Add to drafts awaits an in-flight screenshot capture instead of aborting i
   assert.equal(err3.hidden, false);
   h.world.__personaStopAnnotation();
 });
+
+test("Retry-locked composer after uncertain failure cannot be replaced by page clicks, Enter, or mode switches, and escapes i18n text safely", async () => {
+  const h = createCaptureConcurrencyHarness();
+  let resolveSend;
+  let locked = false;
+  let calls = 0;
+  h.world.PersonaDrafts.sender = () => ({
+    locked: () => locked,
+    send: () => {
+      calls += 1;
+      return new Promise((resolve) => { resolveSend = resolve; });
+    },
+  });
+  h.world.chrome.i18n.getMessage = (k) => {
+    if (k === "annotationPlaceholder") return 'Say "hi" <script>';
+    if (k === "annotationCancel2") return 'Cancel <x>';
+    if (k === "annotationSend") return 'Send "now"';
+    return k;
+  };
+
+  const elA = h.makeTarget("el-a", { x: 20, y: 30, width: 120, height: 40 });
+  const elB = h.makeTarget("el-b", { x: 200, y: 120, width: 120, height: 40 });
+  assert.equal(h.world.__personaStartAnnotation(), true);
+  h.clickTarget(elA);
+
+  h.delayTimers[0].fired = true;
+  h.delayTimers[0].fn();
+  await h.flushMicrotasks();
+  h.pendingRpcs[0].settled = true;
+  h.pendingRpcs[0].cb({ ok: true, dataUrl: "data:image/png;base64,OK" });
+  await h.flushMicrotasks();
+
+  const shadow = h.getShadow();
+  const composer = shadow.querySelector(".composer");
+  const ta = composer.querySelector("textarea");
+  const cancelBtn = composer.querySelector(".cancel");
+  const sendBtn = composer.querySelector(".send");
+  const modeBtn = shadow.querySelector(".bar")._children.filter((c) => c.tagName === "BUTTON")[0];
+
+  // i18n strings must be applied via DOM properties, not interpolated raw into innerHTML.
+  assert.equal(ta.placeholder, 'Say "hi" <script>');
+  assert.equal(cancelBtn.textContent, "Cancel <x>");
+  assert.equal(sendBtn.textContent, 'Send "now"');
+
+  // Trigger an uncertain send failure so sender.locked() becomes true.
+  ta.value = "original locked note";
+  sendBtn.dispatch("click", { isTrusted: true });
+  await h.flushMicrotasks();
+  locked = true;
+  resolveSend({ ok: false, error: "Network uncertain" });
+  await h.flushMicrotasks();
+
+  assert.equal(calls, 1);
+  assert.equal(ta.disabled, true);
+
+  // Clicking another page element, pressing Enter, or toggling mode must NOT destroy the locked Retry composer.
+  const timersBefore = h.delayTimers.length;
+  h.clickTarget(elB);
+  h.docListeners.get("keydown")({ key: "Enter", composedPath: () => [], preventDefault() {}, stopPropagation() {} });
+  modeBtn.dispatch("click", { isTrusted: true, stopPropagation() {} });
+  assert.equal(shadow.querySelector(".composer"), composer, "page click/Enter must not replace a Retry-locked composer");
+  assert.equal(h.delayTimers.length, timersBefore, "must not start a new capture while composer is Retry-locked");
+  assert.equal(modeBtn.classList.contains?.("mode-on") ?? false, false, "mode switch must be ignored while Retry-locked");
+
+  // Retry still works, and Escape still explicitly abandons the locked composer.
+  sendBtn.dispatch("click", { isTrusted: true });
+  await h.flushMicrotasks();
+  assert.equal(calls, 2);
+  resolveSend({ ok: false, error: "Still offline" });
+  await h.flushMicrotasks();
+
+  h.docListeners.get("keydown")({ key: "Escape", composedPath: () => [], preventDefault() {}, stopPropagation() {} });
+  assert.equal(composer.isConnected, false, "Escape must cleanly exit a settled Retry-locked composer");
+});
