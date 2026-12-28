@@ -79,11 +79,12 @@ function failWorker(target?: Worker): void {
   void fallBackPending();
 }
 
-function postToWorker(message: MarkdownWorkerRequest): void {
+function postToWorker(target: Worker, message: MarkdownWorkerRequest): void {
+  if (worker !== target) return;
   try {
-    worker!.postMessage(message);
+    target.postMessage(message);
   } catch {
-    failWorker();
+    failWorker(target);
   }
 }
 
@@ -136,6 +137,7 @@ async function highlightOnMainThread(entry: HighlightEntry): Promise<HighlightIr
     if (entry.signal?.aborted) throw abortError();
     entry.onProgress?.(chunk.children ? { className: chunk.className, children: chunk.children } : { className: chunk.className });
   }
+  if (entry.signal?.aborted) throw abortError();
   return result;
 }
 
@@ -224,7 +226,8 @@ export function compileInWorker(request: MarkdownCompileRequest, signal?: AbortS
   if (signal?.aborted) return Promise.reject(abortError());
   const id = nextId++;
   const encoded: MarkdownWorkerRequest = { kind: "compile", id, request };
-  if (!spawnWorker()) return compileMarkdownAsync(request, () => Boolean(signal?.aborted));
+  const activeWorker = spawnWorker();
+  if (!activeWorker) return compileMarkdownAsync(request, () => Boolean(signal?.aborted));
   return new Promise<MarkdownCompileResult>((resolve, reject) => {
     const cleanup = () => {
       signal?.removeEventListener("abort", onAbort);
@@ -247,18 +250,19 @@ export function compileInWorker(request: MarkdownCompileRequest, signal?: AbortS
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     pending.set(id, entry);
-    postToWorker(encoded);
+    postToWorker(activeWorker, encoded);
   });
 }
 
 /** Asks the worker to load lowlight's grammars while the page is idle; resolves when they are ready. */
 export function warmupMarkdownWorker(): Promise<void> {
-  if (!spawnWorker()) return mainLowlight().then(() => undefined);
+  const activeWorker = spawnWorker();
+  if (!activeWorker) return mainLowlight().then(() => undefined);
   const id = nextId++;
   return new Promise<void>((resolve, reject) => {
     const entry: WarmupEntry = { kind: "warmup", id, resolve, reject, cleanup: () => {} };
     pending.set(id, entry);
-    postToWorker({ kind: "warmup", id });
+    postToWorker(activeWorker, { kind: "warmup", id });
   });
 }
 
@@ -278,7 +282,8 @@ export function requestHighlight(options: {
   const { className, text, priority, signal, onProgress } = options;
   if (signal?.aborted) return { done: Promise.reject(abortError()), setPriority: () => {} };
   const id = nextId++;
-  if (spawnWorker()) {
+  const activeWorker = spawnWorker();
+  if (activeWorker) {
     let currentPriority = priority;
     let resolveDone!: (result: HighlightIr | null) => void;
     let rejectDone!: (error: unknown) => void;
@@ -312,7 +317,7 @@ export function requestHighlight(options: {
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     pending.set(id, entry);
-    postToWorker({ kind: "highlight", id, className, text, priority });
+    postToWorker(activeWorker, { kind: "highlight", id, className, text, priority });
     return {
       done,
       setPriority(next: HighlightPriority) {
@@ -330,6 +335,7 @@ export function requestHighlight(options: {
     if (signal?.aborted) throw abortError();
     const result = highlightTree(low, className, text);
     if (result) onProgress?.(result);
+    if (signal?.aborted) throw abortError();
     return result;
   })();
   done.catch(() => {});

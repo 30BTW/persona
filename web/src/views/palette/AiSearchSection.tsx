@@ -143,6 +143,7 @@ export function usePaletteAiSearch({
 
       setStatus("loading");
       setError("");
+      const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
       try { performance.mark("persona.palette.ai_search.start"); } catch {}
 
       void runAiSessionSearch(
@@ -159,7 +160,14 @@ export function usePaletteAiSearch({
       )
         .then((res) => {
           if (ac.signal.aborted) return;
-          try { performance.mark("persona.palette.ai_search.ready"); } catch {}
+          try {
+            performance.mark("persona.palette.ai_search.ready");
+            try {
+              performance.measure("persona.palette.ai_search", { start: startedAt, end: performance.now() });
+            } catch {
+              performance.measure("persona.palette.ai_search", "persona.palette.ai_search.start", "persona.palette.ai_search.ready");
+            }
+          } catch {}
           setResult(res);
           setStatus("done");
         })

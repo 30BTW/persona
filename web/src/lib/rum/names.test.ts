@@ -127,6 +127,8 @@ describe("operation names", () => {
       const [method] = key.split(" ");
       expect(`${method} ${pathPattern(path)}`).toBe(key);
     }
+    // Shared across CommandPalette and session FilesPanel, so named surface-neutrally.
+    expect(OP_BY_REQUEST["GET /machines/:id/fs/find"]).toBe("files.find");
   });
 
   it("take a testid only as a whole value in the table", () => {

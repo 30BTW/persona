@@ -89,8 +89,11 @@ const onPageShow = () => {
 };
 
 const onVisibilityChange = () => {
-  if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+  if (typeof document === "undefined") return;
+  if (document.visibilityState === "hidden") {
     drainPendingToMainThread();
+  } else if (document.visibilityState === "visible") {
+    unloading = false;
   }
 };
 
@@ -163,32 +166,35 @@ function failWorker(target?: Worker): void {
   worker = null;
   terminateWorker(dead);
   detachUnloadListeners();
+  sentPages.clear();
   drainPendingToMainThread();
 }
 
-function recordWorkerError(): void {
+function recordWorkerError(source: Worker): void {
+  if (worker !== source) return;
   workerErrors++;
-  if (workerErrors >= MAX_CONSECUTIVE_ERRORS) failWorker();
+  if (workerErrors >= MAX_CONSECUTIVE_ERRORS) failWorker(source);
 }
 
-function armTimeout(id: number, item: Pending): void {
+function armTimeout(source: Worker, id: number, item: Pending): void {
   clearPendingTimer(item);
   item.timer = setTimeout(() => {
     const current = pending.get(id);
     if (current !== item) return;
     pending.delete(id);
     fallbackItem(item);
-    recordWorkerError();
+    recordWorkerError(source);
   }, requestTimeoutMs);
 }
 
-function sendToWorker(id: number, item: Pending, pages: Record<string, string>): void {
+function sendToWorker(source: Worker, id: number, item: Pending, pages: Record<string, string>): void {
+  if (worker !== source || pending.get(id) !== item) return;
   try {
-    armTimeout(id, item);
+    armTimeout(source, id, item);
     const message: ScrubWorkerRequest = { ...item.req, id, pages };
-    worker!.postMessage(message);
+    source.postMessage(message);
   } catch {
-    failWorker();
+    failWorker(source);
   }
 }
 
@@ -204,18 +210,26 @@ function receive(source: Worker, reply: ScrubWorkerReply): void {
     }
     item.retries++;
     const resolved: Record<string, string> = {};
-    for (const url of reply.urls) {
-      const page = item.scrubbers.page(url);
-      rememberSentPage(url, page);
-      resolved[url] = page;
+    try {
+      for (const url of reply.urls) {
+        const page = item.scrubbers.page(url);
+        rememberSentPage(url, page);
+        resolved[url] = page;
+      }
+    } catch {
+      if (pending.get(reply.id) === item) {
+        pending.delete(reply.id);
+        fallbackItem(item);
+      }
+      return;
     }
-    sendToWorker(reply.id, item, resolved);
+    sendToWorker(source, reply.id, item, resolved);
     return;
   }
   if (reply.kind === "error") {
     pending.delete(reply.id);
     fallbackItem(item);
-    recordWorkerError();
+    recordWorkerError(source);
     return;
   }
   workerErrors = 0;
@@ -253,6 +267,8 @@ function spawnWorker(): Worker | null {
 /** Enables worker offloading when Sentry starts (re-enables after a previous stopScrubWorker). */
 export function startScrubWorker(): void {
   stopped = false;
+  unloading = false;
+  if (!workerFailed) attachUnloadListeners();
 }
 
 /** Prepares an envelope for transport: scrubs recordings/profiles and gzips large payloads in a Worker when active,
@@ -266,17 +282,23 @@ export async function prepareEnvelope(
   const needsScrub = SCRUBBED_ITEMS.test(body);
   // Small, non-scrubbed envelopes (e.g. error/span batches <= gzipFrom) have nothing to scrub or compress.
   if (!needsScrub && body.length <= gzipFrom) return prepareEnvelopeSync(body, s, gzipFrom);
-  if (!spawnWorker()) return prepareEnvelopeSync(body, s, gzipFrom);
+  const activeWorker = spawnWorker();
+  if (!activeWorker) return prepareEnvelopeSync(body, s, gzipFrom);
 
   const pages: Record<string, string> = {};
   if (needsScrub && typeof location !== "undefined" && location.href) {
     const href = location.href;
     if (!sentPages.has(href)) {
-      const page = s.page(href);
-      rememberSentPage(href, page);
-      pages[href] = page;
+      try {
+        const page = s.page(href);
+        rememberSentPage(href, page);
+        pages[href] = page;
+      } catch {
+        return prepareEnvelopeSync(body, s, gzipFrom);
+      }
     }
   }
+  if (worker !== activeWorker || shouldUseMainThread()) return prepareEnvelopeSync(body, s, gzipFrom);
   const id = nextId++;
   return new Promise<PreparedEnvelope | null>((resolve) => {
     const item: Pending = {
@@ -287,7 +309,7 @@ export async function prepareEnvelope(
       resolve,
     };
     pending.set(id, item);
-    sendToWorker(id, item, pages);
+    sendToWorker(activeWorker, id, item, pages);
   });
 }
 

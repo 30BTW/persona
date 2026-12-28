@@ -947,10 +947,16 @@ function PaletteView({
   useCloseOnBack(open && !managing, onClose, closeOnBack && narrow);
   // the field takes the focus on every open (opened again on its way out, it is not mounted anew)
   useEffect(() => {
-    if (open && !managing) {
-      input.current?.focus({ preventScroll: true });
-      try { performance.mark("persona.palette.open"); } catch {}
-    }
+    if (!open || managing) return;
+    input.current?.focus({ preventScroll: true });
+    try { performance.mark("persona.palette.open"); } catch {}
+    const raf = requestAnimationFrame(() => {
+      try {
+        performance.mark("persona.palette.ready");
+        performance.measure("persona.palette.open", "persona.palette.open", "persona.palette.ready");
+      } catch {}
+    });
+    return () => cancelAnimationFrame(raf);
   }, [open, managing]);
 
   const command = mode === "command";

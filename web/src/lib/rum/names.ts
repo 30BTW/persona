@@ -161,8 +161,8 @@ export const OP_BY_REQUEST: Readonly<Record<string, string>> = {
   // Command palette
   "GET /assistant/search": "palette.search",
   "POST /assistant/ai-search": "palette.ai_search",
-  "GET /machines/:id/fs/find": "palette.find_files",
-  // Office / file convert
+  // Files & office
+  "GET /machines/:id/fs/find": "files.find",
   "GET /machines/:id/file/convert": "office.convert",
   // Machines metrics & panes
   "GET /machines/:id/metrics": "machine.metrics",
