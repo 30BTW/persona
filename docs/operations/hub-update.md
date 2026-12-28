@@ -1478,6 +1478,16 @@ the rollback files. Use the Hub update flow for a candidate that requires a cuto
 
 ### Opt-in Hub preflight
 
+During an online database preflight, the running Hub logs a warning if filling its pools alongside the other
+open connections would leave no ordinary PostgreSQL slot for another client. For a child Manager with a named
+database on the same server, it also compares the combined pool limits with the usable slots. The two estimates
+are separate because the open connections can already include the Manager. A separate service or database URL
+contributes only through actual connections on this server.
+
+Check `max_connections`, reserved slots and pool overrides before switching. Allow room for backups and overlapping
+processes. This diagnostic uses the running build's limits. It cannot predict a candidate's new pool sizes.
+Missing statistics do not block updates, and the check never changes database settings or the upgrade verdict.
+
 Every new release declares at least `{"format": 1}` so the candidate can prove database write compatibility.
 Release contributors set the Hub protocol and client floors in `server/internal/proto/proto.go` only. The release
 command writes both floors, including zero, and `release verify` checks the manifest against the compiled contract.

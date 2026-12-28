@@ -1,5 +1,12 @@
 # Lessons: hub / node and networking
 
+## Pool headroom belongs to a PostgreSQL server (#45388)
+
+Different database names can share one connection limit. Idle clients still occupy slots and a separate
+backup process cannot borrow them. For preflight, compare the Hub budget with observed outside connections
+and separately with a known child Manager budget. Adding both would count open Manager sessions twice.
+Use the startup parser for all pool roles, including control and send, so overrides affect both paths.
+
 ## Forwarded usage needs separate display and inventory identities (#45370)
 
 The generic reader can receive a second hub's public usage rows. Scoping each ID to the gateway protects the
