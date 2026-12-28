@@ -230,12 +230,14 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
   const memoryDeps = useMemo(() => {
     const deps = projectMemoryDeps(id, auth, { canonicalId: () => projectCanonicalId.current });
     if (pilot) deps.renderView = (props) => (
-      props.records.length > 0
+      props.phase === "ready"
       || props.phase === "error"
-      // Retiring the last record empties the optimistic list; keep the disclosure and its confirm dialog mounted until
-      // the DELETE settles, so the busy state stays visible and a failure can roll back in place.
+      // Retiring the last record empties the optimistic list; keep the disclosure, its reader and its confirm dialog
+      // mounted until the DELETE settles, so the busy state stays visible and a failure can roll back in place.
       || props.retiring !== null
       || props.retireBusy
+      || props.selectedRecord != null
+      || props.selectedId != null
     ) ? (
       <DisclosureSection header={t("knowledge-kbdetail.memory")} lazy chevron="end"
         headerClassName="flex w-full items-center justify-between py-2 text-sm font-medium text-ink-2 hover:text-ink">
