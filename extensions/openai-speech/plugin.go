@@ -116,13 +116,19 @@ func (f settingsForm) validate() error {
 			return err
 		}
 	}
-	if !validBoundedText(strings.TrimSpace(f.STTModel), maxModelRunes, false) {
+	// The manifest bounds these free-form identifiers by rune count only and
+	// the hub schema adds no pattern, so ordinary internal spaces are accepted
+	// (for example a local model id such as "local whisper model"). Unlike the
+	// spoken text they are single-line values sent upstream: tabs and line
+	// breaks are rejected along with control/BiDi marks, which could otherwise
+	// split a request field or spoof display and log output.
+	if !validSingleLineSetting(strings.TrimSpace(f.STTModel), maxModelRunes) {
 		return errInvalidConfig
 	}
-	if !validBoundedText(strings.TrimSpace(f.TTSModel), maxModelRunes, false) {
+	if !validSingleLineSetting(strings.TrimSpace(f.TTSModel), maxModelRunes) {
 		return errInvalidConfig
 	}
-	if v := strings.TrimSpace(f.TTSVoice); v != "" && !voicePattern.MatchString(v) {
+	if v := strings.TrimSpace(f.TTSVoice); v != "" && !validSingleLineSetting(v, maxVoiceRunes) {
 		return errInvalidConfig
 	}
 	if lang := strings.TrimSpace(f.Advanced.Language); lang != "" {
@@ -131,6 +137,17 @@ func (f settingsForm) validate() error {
 		}
 	}
 	return nil
+}
+
+// validSingleLineSetting bounds a saved model/voice identifier. Ordinary
+// spaces are allowed, while line breaks, tabs and other control/BiDi marks
+// are rejected. validBoundedText's free-text mode deliberately exempts line
+// breaks for spoken content, so that exemption must not apply here.
+func validSingleLineSetting(s string, maxRunes int) bool {
+	if !validBoundedText(s, maxRunes, true) {
+		return false
+	}
+	return !strings.ContainsAny(s, "\t\n\r")
 }
 
 func (f settingsForm) readAnswers() bool { return f.ReadAnswers == nil || *f.ReadAnswers }
