@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/kbsrc"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/ledger"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/relay"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/schema"
@@ -469,6 +470,196 @@ func TestFastFactCorrectionProvenanceMultiTargetAndAmbiguity(t *testing.T) {
 		evs := FastFactCorrectionEvents(base, staged, now)
 		if len(evs) != 1 || evs[0].NewValue != "synth-level-b" {
 			t.Fatalf("re-correction onto existing entry ID must emit 1 event, got %+v", evs)
+		}
+	})
+}
+
+func TestDailyLedgerAccountingVerifiedDirectSingleRowProvenance(t *testing.T) {
+	const day = "2026-12-18"
+	const asOf = "2026-12-20"
+	const corrQuote = "Stop opening terrace sluice gates directly, inspect gauges first instead."
+	const plainQuote = "Terrace sluice gates are usually checked before dawn."
+
+	runDailyLedger := func(t *testing.T, uRef string, evs []entry.Evidence) (*Curator, *ledger.State, *ledger.LedgerRule) {
+		t.Helper()
+		c, _ := newCurator(t, nil, "shadow")
+		c.Cfg.Language = "en"
+		e := &entry.Entry{
+			ID: "e-daily-sluice", Facet: entry.Interaction, Grain: entry.Action, Type: "correction",
+			Text: "Inspect terrace sluice gauges before opening gates", Status: entry.Stable, Origin: entry.Behavior,
+			First: day, Last: day, Evidence: evs,
+		}
+		c.St.S.Entries[e.ID] = e
+		u := &Unit{Ref: uRef, Day: day, Entity: "chats"}
+		run := &store.Run{ID: "run-daily-vd", Counts: map[string]int{}}
+		hints := []dailyLedgerObsHint{{
+			Facet:     string(entry.Interaction),
+			Text:      e.Text,
+			LedgerRel: ledger.RelViolation,
+		}}
+		c.recordLedgerObservations(u, nil, hints, map[string]bool{e.ID: true}, run)
+		ls := c.loadLedger()
+		r := ls.Resolve(e.LedgerRef)
+		if r == nil {
+			t.Fatalf("expected ledger rule recorded for %s, ledger=%+v", e.ID, ls.Rules)
+		}
+		return c, ls, r
+	}
+
+	assertCannotSupersedeAfterEviction := func(t *testing.T, c *Curator, ls *ledger.State, r *ledger.LedgerRule) {
+		t.Helper()
+		delete(c.St.S.Entries, "e-daily-sluice")
+		ls.Rules["lr-old-sluice"] = &ledger.LedgerRule{
+			ID: "lr-old-sluice", Kind: ledger.KindRule, Scope: "global", Polarity: ledger.PolarityAct,
+			Text: "Open terrace sluice gates directly without gauge checks", Status: ledger.StatusActive,
+			Origin: ledger.OriginExtracted, FirstSeen: "2026-10-01", LastEvidenceAt: "2026-10-10",
+			PermissionPolarity: ledger.PermissionRestrictOrVerify,
+		}
+		r.Status = ledger.StatusActive
+		r.Polarity = ledger.PolarityCheck
+		r.PermissionPolarity = ledger.PermissionRestrictOrVerify
+		ls.ResolveConflicts(c.St.S, asOf)
+		if ledger.IsSupersededByLiveRule(ls, "lr-old-sluice") {
+			t.Fatalf("unverified daily sighting must not drive automatic supersession after L0 eviction: %+v", r.ViolationEvents)
+		}
+	}
+
+	t.Run("cross_row_mismatch_in_same_unit_fails_closed", func(t *testing.T) {
+		cases := []struct {
+			name string
+			evs  []entry.Evidence
+		}{
+			{
+				name: "owner_empty_plus_assistant_correction",
+				evs: []entry.Evidence{
+					{
+						Source: entry.SrcAssistant, Ref: "chats/persona-daily", Day: day,
+						Speaker: "助手", Who: "", Role: voice.RoleAssistant,
+						SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+					},
+					{
+						Source: entry.SrcAssistant, Ref: "chats/persona-daily", Day: day,
+						Speaker: norm.Me, Who: entry.WhoSelf, Role: voice.RoleUser,
+						SessionClass: entry.SessionDirectHuman, Quote: "",
+					},
+				},
+			},
+			{
+				name: "owner_plain_plus_asr_history_correction",
+				evs: []entry.Evidence{
+					{
+						Source: entry.SrcAssistant, Ref: "chats/persona-daily", Day: day,
+						Speaker: norm.Me, Who: entry.WhoSelf, Role: voice.RoleUser,
+						SessionClass: entry.SessionDirectHuman, Quote: plainQuote,
+					},
+					{
+						Source: entry.SrcAssistant, Ref: "chats/persona-daily", Day: day,
+						Speaker: norm.Me, Who: entry.WhoSelf, Role: voice.RoleUser,
+						Era: entry.EraHistory, Ch: entry.ChannelASR,
+						SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+					},
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				c, ls, r := runDailyLedger(t, "chats/persona-daily", tc.evs)
+				for _, ve := range r.ViolationEvents {
+					if ve.VerifiedDirect {
+						t.Fatalf("%s stamped VerifiedDirect=true in daily path: %+v", tc.name, ve)
+					}
+				}
+				assertCannotSupersedeAfterEviction(t, c, ls, r)
+			})
+		}
+	})
+
+	t.Run("same_row_history_asr_or_unverified_speaker_fails_closed", func(t *testing.T) {
+		cases := []struct {
+			name string
+			ev   entry.Evidence
+		}{
+			{
+				name: "history_era",
+				ev: entry.Evidence{
+					Source: entry.SrcAssistant, Ref: "chats/persona-daily", Day: day,
+					Speaker: norm.Me, Who: entry.WhoSelf, Role: voice.RoleUser, Era: entry.EraHistory,
+					Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+				},
+			},
+			{
+				name: "asr_channel",
+				ev: entry.Evidence{
+					Source: entry.SrcAssistant, Ref: "chats/persona-daily", Day: day,
+					Speaker: norm.Me, Who: entry.WhoSelf, Role: voice.RoleUser, Ch: entry.ChannelASR,
+					Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+				},
+			},
+			{
+				name: "unverified_speaker",
+				ev: entry.Evidence{
+					Source: entry.SrcAssistant, Ref: "chats/persona-daily", Day: day,
+					Speaker: voice.UnverifiedSpeaker, Who: entry.WhoSelf, Role: voice.RoleUser,
+					Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				c, ls, r := runDailyLedger(t, "chats/persona-daily", []entry.Evidence{tc.ev})
+				for _, ve := range r.ViolationEvents {
+					if ve.VerifiedDirect {
+						t.Fatalf("%s stamped VerifiedDirect=true in daily path: %+v", tc.name, ve)
+					}
+				}
+				assertCannotSupersedeAfterEviction(t, c, ls, r)
+			})
+		}
+	})
+
+	t.Run("unmatched_older_row_does_not_stamp_today_unit_verified_direct", func(t *testing.T) {
+		c, ls, r := runDailyLedger(t, "chats/persona-today-unmatched", []entry.Evidence{{
+			Source: entry.SrcAssistant, Ref: "chats/persona-older", Day: "2026-10-01",
+			Speaker: norm.Me, Who: entry.WhoSelf, Role: voice.RoleUser,
+			Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+		}})
+		for _, ve := range r.ViolationEvents {
+			if ve.VerifiedDirect {
+				t.Fatalf("unmatched older row must not stamp today's unit VerifiedDirect=true: %+v", ve)
+			}
+		}
+		assertCannotSupersedeAfterEviction(t, c, ls, r)
+	})
+
+	t.Run("valid_same_row_direct_correction_survives_eviction", func(t *testing.T) {
+		c, ls, r := runDailyLedger(t, "chats/persona-daily", []entry.Evidence{
+			{
+				Source: entry.SrcAssistant, Ref: "chats/persona-daily", Day: day,
+				Speaker: norm.Me, Who: entry.WhoSelf, Role: voice.RoleUser,
+				Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+			},
+			{
+				Source: entry.SrcAssistant, Ref: "chats/persona-daily", Day: day,
+				Speaker: voice.AI, Who: "", Role: voice.RoleAssistant,
+				SessionClass: entry.SessionDirectHuman, Quote: "Understood, checking gauges first.",
+			},
+		})
+		if len(r.ViolationEvents) != 1 || !r.ViolationEvents[0].VerifiedDirect {
+			t.Fatalf("valid daily direct correction must stamp VerifiedDirect=true, got %+v", r.ViolationEvents)
+		}
+		delete(c.St.S.Entries, "e-daily-sluice")
+		ls.Rules["lr-old-sluice"] = &ledger.LedgerRule{
+			ID: "lr-old-sluice", Kind: ledger.KindRule, Scope: "global", Polarity: ledger.PolarityAct,
+			Text: "Open terrace sluice gates directly without gauge checks", Status: ledger.StatusActive,
+			Origin: ledger.OriginExtracted, FirstSeen: "2026-10-01", LastEvidenceAt: "2026-10-10",
+			PermissionPolarity: ledger.PermissionRestrictOrVerify,
+		}
+		r.Status = ledger.StatusActive
+		r.Polarity = ledger.PolarityCheck
+		r.PermissionPolarity = ledger.PermissionRestrictOrVerify
+		ls.ResolveConflicts(c.St.S, asOf)
+		if !ledger.IsSupersededByLiveRule(ls, "lr-old-sluice") {
+			t.Fatal("valid daily VerifiedDirect sighting must supersede old rule after L0 eviction")
 		}
 	})
 }

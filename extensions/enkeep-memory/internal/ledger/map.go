@@ -1310,33 +1310,25 @@ func buildEventFromEntry(st *store.State, e *entry.Entry, kind RuleKind, scope, 
 		origin = OriginCorroboratedClue
 		userConfirmed = false
 	}
-	day := dayPrefix(e.Last)
-	scene := ""
-	quote := ""
+	wantViolationRow := NormalizeRel(rel) == RelViolation ||
+		(NormalizeRel(rel) == "" && entry.IsWorkMethodFacet(e.Facet) && strings.EqualFold(e.Type, "correction"))
 	var latestEv entry.Evidence
-	foundLatestEv := false
-	evs := st.EntryEvidence(e)
-	for i := len(evs) - 1; i >= 0; i-- {
-		ev := evs[i]
-		if !foundLatestEv && entry.IsOwnerQuote(ev, st.QuoteHint(ev.Ref), entry.ProfileDefault) {
-			latestEv = ev
-			foundLatestEv = true
-		}
-		if day == "" && ev.Day != "" {
-			day = dayPrefix(ev.Day)
-		}
-		if quote == "" {
-			if q := st.QuoteOf(ev); strings.TrimSpace(q) != "" {
-				quote = q
-			}
-		}
-		if scene == "" && ev.Ref != "" {
-			scene = ev.Ref
+	var quote string
+	if wantViolationRow {
+		latestEv, quote, _ = SelectObservationEvidence(st, e, "", "")
+	} else {
+		var matched bool
+		latestEv, quote, matched = SelectObservationEvidence(st, e, "", dayPrefix(e.Last))
+		if !matched {
+			latestEv, quote, _ = SelectObservationEvidence(st, e, "", "")
 		}
 	}
-	if !foundLatestEv && len(evs) > 0 {
-		latestEv = evs[len(evs)-1]
+	day := dayPrefix(e.Last)
+	if day == "" {
+		day = dayPrefix(latestEv.Day)
 	}
+	datelessMultiRow := st.EntryEvidenceCount(e) > 1 && dayPrefix(latestEv.Day) == "" && dayPrefix(e.Last) != ""
+	scene := strings.TrimSpace(latestEv.Ref)
 	if exception == "" {
 		exception = e.Exception
 	}
@@ -1344,7 +1336,7 @@ func buildEventFromEntry(st *store.State, e *entry.Entry, kind RuleKind, scope, 
 		strings.EqualFold(e.Type, "correction") &&
 		!entry.IsAssistantNote(e.Origin) &&
 		!strings.EqualFold(strings.TrimSpace(latestEv.Era), entry.EraHistory) &&
-		latestEv.Ch != entry.ChannelASR &&
+		!strings.EqualFold(strings.TrimSpace(string(latestEv.Ch)), string(entry.ChannelASR)) &&
 		strings.TrimSpace(latestEv.Source) != entry.SrcRecording &&
 		!strings.HasPrefix(strings.ToLower(strings.TrimSpace(latestEv.Ref)), "recordings/") &&
 		!latestEv.SessionClass.IsUntrusted() &&
@@ -1374,6 +1366,12 @@ func buildEventFromEntry(st *store.State, e *entry.Entry, kind RuleKind, scope, 
 		IsViolation:        isViolation,
 		UserConfirmed:      userConfirmed,
 		Source:             latestEv.Source,
+		EvidenceRef:        latestEv.Ref,
+		EvidenceDay:        dayPrefix(latestEv.Day),
+		EvidenceUnmatched:  datelessMultiRow,
+		Speaker:            latestEv.Speaker,
+		Era:                latestEv.Era,
+		Ch:                 latestEv.Ch,
 		SessionClass:       latestEv.SessionClass,
 		Authority:          latestEv.Authority,
 		Role:               latestEv.Role,

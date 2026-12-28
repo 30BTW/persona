@@ -1195,22 +1195,17 @@ func (a *app) buildExtrasWithSnapshots(st *store.State, includeAllLedger bool, a
 		var carrier memsrc.Extra
 		if led != nil {
 			pol := a.ledgerPolicy()
-			if unifiedLine {
-				lOpts := ledger.ExportOptions{
-					UnifiedLine:              true,
-					PreserveCoreProfileClass: preserveCoreProfile,
-					ClaimsCtx:                claimsIn.Base,
-					ClaimsSource:             claimsIn.Source,
-				}
-				if includeAllLedger {
-					carrier.LedgerItems = led.ExportAllWithOptions(st, asOfDay, pol, lOpts)
-				} else {
-					carrier.LedgerItems = led.ExportResidentWithOptions(st, asOfDay, pol, lOpts)
-				}
-			} else if includeAllLedger {
-				carrier.LedgerItems = led.ExportAllWithPolicy(st, asOfDay, pol)
+			lOpts := ledger.ExportOptions{
+				UnifiedLine:              unifiedLine,
+				PreserveCoreProfileClass: preserveCoreProfile,
+				ClaimsCtx:                claimsIn.Base,
+				ClaimsSource:             claimsIn.Source,
+				ExtraTombstones:          tombstones,
+			}
+			if includeAllLedger {
+				carrier.LedgerItems = led.ExportAllWithOptions(st, asOfDay, pol, lOpts)
 			} else {
-				carrier.LedgerItems = led.ExportResidentWithPolicy(st, asOfDay, pol)
+				carrier.LedgerItems = led.ExportResidentWithOptions(st, asOfDay, pol, lOpts)
 			}
 			if len(tombstones) > 0 && len(carrier.LedgerItems) > 0 {
 				carrier.LedgerItems = filterLedgerItemsByTombstones(carrier.LedgerItems, tombstones)
@@ -1346,10 +1341,22 @@ func filterLedgerItemsByTombstonesWithTraces(items []entry.ResidentLedgerItem, t
 		sup := entry.BuildSupersededRuleSet(out)
 		for i := range out {
 			stillSup := sup[strings.TrimSpace(out[i].ID)]
+			wasDemoted := out[i].DemotedByConflict
 			out[i].DemotedByConflict = stillSup
+			if wasDemoted && !stillSup && out[i].RankScore > 0 {
+				out[i].RankScore = min(1.0, out[i].RankScore*2)
+			}
 			if !stillSup && out[i].StandingDisqualifiedReason == entry.ExitReasonSupersededByAuthority {
-				out[i].StandingDisqualified = false
-				out[i].StandingDisqualifiedReason = ""
+				if reopenOK, reopenReason := entry.CanReopenSupersededStanding(out[i]); reopenOK {
+					out[i].StandingDisqualified = false
+					out[i].StandingDisqualifiedReason = ""
+				} else {
+					out[i].StandingDisqualified = true
+					out[i].StandingDisqualifiedReason = reopenReason
+				}
+			}
+			if !stillSup {
+				out[i].ReopenStandingQualified = false
 			}
 		}
 	}

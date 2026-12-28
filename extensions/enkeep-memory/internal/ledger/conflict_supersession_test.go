@@ -113,8 +113,8 @@ func TestResolveConflicts_SameScopeMultiTargetSupersessionAndDeferral(t *testing
 			allByID[it.ID] = it
 		}
 		for _, id := range wantLosers {
-			if !allByID[id].DemotedByConflict || !allByID[id].StandingDisqualified || allByID[id].StandingDisqualifiedReason != entry.ExitReasonSupersededByAuthority {
-				t.Fatalf("ExportAll(%s) = %+v, want DemotedByConflict+StandingDisqualified+%s", id, allByID[id], entry.ExitReasonSupersededByAuthority)
+			if !allByID[id].DemotedByConflict || !allByID[id].StandingDisqualified || allByID[id].ReopenStandingQualified || allByID[id].StandingDisqualifiedReason == entry.ExitReasonSupersededByAuthority {
+				t.Fatalf("ExportAll(%s) = %+v, want DemotedByConflict+StandingDisqualified without masking ordinary standing failure", id, allByID[id])
 			}
 		}
 
@@ -1257,4 +1257,552 @@ func TestConflictSupersessionStateMachineProperties(t *testing.T) {
 			counts.ambiguousSameDayDefer.Load(), counts.legacySinglePointerRead.Load(), counts.winnerRetiredReopens.Load(),
 			counts.jsonRoundTrips.Load(), counts.idempotentReResolves.Load())
 	}
+}
+
+func TestVerifiedDirectRequiresExactSingleBackingEvidenceRow(t *testing.T) {
+	const asOf = "2026-12-20"
+	const corrQuote = "Stop opening greenhouse drain valves directly, inspect pressure first instead."
+	const plainQuote = "Greenhouse drain valves are usually inspected in the morning."
+
+	makeOldAndNew := func(s *State, newRule *LedgerRule) *LedgerRule {
+		old := &LedgerRule{
+			ID: "lr-old-drain", Kind: KindRule, Scope: "global", Polarity: PolarityAct,
+			Text: "Open greenhouse drain valves directly without pressure inspection", Status: StatusActive,
+			Origin: OriginExtracted, ConfirmedBy: "evidence_auto",
+			FirstSeen: "2026-10-01", LastEvidenceAt: "2026-10-10",
+			PermissionPolarity: PermissionRestrictOrVerify,
+		}
+		s.Rules[old.ID] = old
+		newRule.Status = StatusActive
+		newRule.Polarity = PolarityCheck
+		newRule.PermissionPolarity = PermissionRestrictOrVerify
+		return old
+	}
+
+	t.Run("cross_row_mismatch_fails_closed_on_map_attach_and_map_new_paths", func(t *testing.T) {
+		mismatchCases := []struct {
+			name string
+			evs  []entry.Evidence
+		}{
+			{
+				name: "owner_plain_plus_assistant_correction_cue",
+				evs: []entry.Evidence{
+					{
+						Source: entry.SrcAssistant, Ref: "chats/persona-direct", Day: "2026-12-18",
+						Speaker: "我", Who: entry.WhoSelf, Role: "user",
+						SessionClass: entry.SessionDirectHuman, Quote: plainQuote,
+					},
+					{
+						Source: entry.SrcAssistant, Ref: "chats/persona-direct", Day: "2026-12-18",
+						Speaker: "助手", Who: "", Role: "assistant",
+						SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+					},
+				},
+			},
+			{
+				name: "owner_empty_redacted_plus_non_owner_correction_cue",
+				evs: []entry.Evidence{
+					{
+						Source: entry.SrcAssistant, Ref: "chats/persona-direct", Day: "2026-12-18",
+						Speaker: "我", Who: entry.WhoSelf, Role: "user",
+						SessionClass: entry.SessionDirectHuman, Quote: "",
+					},
+					{
+						Source: entry.SrcAssistant, Ref: "chats/persona-other", Day: "2026-12-18",
+						Speaker: "helper-bot", Who: "", Role: "bot",
+						SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+					},
+				},
+			},
+			{
+				name: "owner_plain_plus_history_asr_correction_cue",
+				evs: []entry.Evidence{
+					{
+						Source: entry.SrcAssistant, Ref: "chats/persona-direct", Day: "2026-12-18",
+						Speaker: "我", Who: entry.WhoSelf, Role: "user",
+						SessionClass: entry.SessionDirectHuman, Quote: plainQuote,
+					},
+					{
+						Source: entry.SrcAssistant, Ref: "chats/persona-hist", Day: "2026-12-18",
+						Speaker: "我", Who: entry.WhoSelf, Role: "user",
+						Era: entry.EraHistory, Ch: entry.ChannelASR,
+						SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+					},
+				},
+			},
+		}
+
+		for _, tc := range mismatchCases {
+			for _, path := range []string{"map_attach", "map_new"} {
+				t.Run(tc.name+"/"+path, func(t *testing.T) {
+					e := &entry.Entry{
+						ID: "e-mismatch", Facet: entry.Interaction, Grain: entry.Action, Type: "correction",
+						Text: "Inspect greenhouse drain valve pressure before opening", Status: entry.Stable, Origin: entry.Behavior,
+						First: "2026-12-18", Last: "2026-12-18", Evidence: tc.evs,
+					}
+					st := &store.State{Entries: map[string]*entry.Entry{e.ID: e}}
+					s := NewState()
+					var ar AccountResult
+					if path == "map_attach" {
+						ar = AccountFromEntryWithPolicy(s, st, e, RelViolation, asOf, DefaultPolicy())
+					} else {
+						ev := buildEventFromEntry(st, e, KindRule, "global", PolarityCheck, e.Text, "", "", RelViolation)
+						ar = RecordWithStorePolicy(s, st, ev, asOf, DefaultPolicy())
+					}
+					r := s.Resolve(ar.RuleID)
+					if r == nil || len(r.ViolationEvents) == 0 {
+						t.Fatalf("expected recorded violation rule, got %+v", r)
+					}
+					for _, ve := range r.ViolationEvents {
+						if ve.VerifiedDirect {
+							t.Fatalf("%s/%s stamped VerifiedDirect=true from cross-row mismatch: %+v", tc.name, path, ve)
+						}
+					}
+					// After L0 eviction, the unverified sighting must not drive automatic supersession.
+					delete(st.Entries, e.ID)
+					old := makeOldAndNew(s, r)
+					s.ResolveConflicts(st, asOf)
+					if IsSupersededByLiveRule(s, old.ID) {
+						t.Fatalf("%s/%s drove automatic supersession after L0 eviction", tc.name, path)
+					}
+				})
+			}
+		}
+	})
+
+	t.Run("same_row_history_asr_or_unverified_speaker_fails_closed", func(t *testing.T) {
+		badRows := []struct {
+			name string
+			ev   entry.Evidence
+		}{
+			{
+				name: "history_era",
+				ev: entry.Evidence{
+					Source: entry.SrcAssistant, Ref: "chats/persona-direct", Day: "2026-12-18",
+					Speaker: "我", Who: entry.WhoSelf, Role: "user", Era: entry.EraHistory,
+					Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+				},
+			},
+			{
+				name: "asr_channel",
+				ev: entry.Evidence{
+					Source: entry.SrcAssistant, Ref: "chats/persona-direct", Day: "2026-12-18",
+					Speaker: "我", Who: entry.WhoSelf, Role: "user", Ch: entry.ChannelASR,
+					Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+				},
+			},
+			{
+				name: "unverified_speaker",
+				ev: entry.Evidence{
+					Source: entry.SrcAssistant, Ref: "chats/persona-direct", Day: "2026-12-18",
+					Speaker: "来源待核", Who: entry.WhoSelf, Role: "user",
+					Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+				},
+			},
+			{
+				name: "bot_speaker",
+				ev: entry.Evidence{
+					Source: entry.SrcAssistant, Ref: "chats/persona-direct", Day: "2026-12-18",
+					Speaker: "helper-bot", Who: entry.WhoSelf, Role: "user",
+					Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+				},
+			},
+		}
+
+		for _, tc := range badRows {
+			for _, path := range []string{"map_attach", "map_new", "direct_record"} {
+				t.Run(tc.name+"/"+path, func(t *testing.T) {
+					e := &entry.Entry{
+						ID: "e-bad-row", Facet: entry.Interaction, Grain: entry.Action, Type: "correction",
+						Text: "Inspect greenhouse drain valve pressure before opening", Status: entry.Stable, Origin: entry.Behavior,
+						First: "2026-12-18", Last: "2026-12-18", Evidence: []entry.Evidence{tc.ev},
+					}
+					st := &store.State{Entries: map[string]*entry.Entry{e.ID: e}}
+					s := NewState()
+					var ar AccountResult
+					switch path {
+					case "map_attach":
+						ar = AccountFromEntryWithPolicy(s, st, e, RelViolation, asOf, DefaultPolicy())
+					case "map_new":
+						ev := buildEventFromEntry(st, e, KindRule, "global", PolarityCheck, e.Text, "", "", RelViolation)
+						ar = RecordWithStorePolicy(s, st, ev, asOf, DefaultPolicy())
+					default:
+						ar = RecordWithStorePolicy(s, st, ObservationEvent{
+							EntryID: e.ID, Rel: RelViolation, Kind: KindRule, Scope: "global", Polarity: PolarityCheck,
+							Text: e.Text, Day: "2026-12-18", Scene: tc.ev.Ref, Quote: tc.ev.Quote,
+							Source: tc.ev.Source, EvidenceRef: tc.ev.Ref, EvidenceDay: tc.ev.Day,
+							Speaker: tc.ev.Speaker, Era: tc.ev.Era, Ch: tc.ev.Ch,
+							Who: tc.ev.Who, Role: tc.ev.Role, Authority: tc.ev.Authority, SessionClass: tc.ev.SessionClass,
+							PermissionPolarity: PermissionRestrictOrVerify,
+						}, asOf, DefaultPolicy())
+					}
+					r := s.Resolve(ar.RuleID)
+					if r == nil || len(r.ViolationEvents) == 0 {
+						t.Fatalf("expected recorded violation rule, got %+v", r)
+					}
+					for _, ve := range r.ViolationEvents {
+						if ve.VerifiedDirect {
+							t.Fatalf("%s/%s stamped VerifiedDirect=true: %+v", tc.name, path, ve)
+						}
+					}
+					delete(st.Entries, e.ID)
+					old := makeOldAndNew(s, r)
+					s.ResolveConflicts(st, asOf)
+					if IsSupersededByLiveRule(s, old.ID) {
+						t.Fatalf("%s/%s drove automatic supersession after L0 eviction", tc.name, path)
+					}
+				})
+			}
+		}
+	})
+
+	t.Run("older_correction_row_does_not_inflate_sighting_day_to_newer_plain_row", func(t *testing.T) {
+		e := &entry.Entry{
+			ID: "e-dated-corr", Facet: entry.Interaction, Grain: entry.Action, Type: "correction",
+			Text: "Inspect greenhouse drain valve pressure before opening", Status: entry.Stable, Origin: entry.Behavior,
+			First: "2026-12-05", Last: "2026-12-18",
+			Evidence: []entry.Evidence{
+				{
+					Source: entry.SrcAssistant, Ref: "chats/persona-direct", Day: "2026-12-05",
+					Speaker: "我", Who: entry.WhoSelf, Role: "user",
+					Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+				},
+				{
+					Source: entry.SrcAssistant, Ref: "chats/persona-direct", Day: "2026-12-18",
+					Speaker: "我", Who: entry.WhoSelf, Role: "user",
+					SessionClass: entry.SessionDirectHuman, Quote: plainQuote,
+				},
+			},
+		}
+		st := &store.State{Entries: map[string]*entry.Entry{e.ID: e}}
+		s := NewState()
+		ar := AccountFromEntryWithPolicy(s, st, e, RelViolation, asOf, DefaultPolicy())
+		r := s.Resolve(ar.RuleID)
+		if r == nil || len(r.ViolationEvents) != 1 || !r.ViolationEvents[0].VerifiedDirect {
+			t.Fatalf("expected single verified direct event, got %+v", r)
+		}
+		if r.ViolationEvents[0].Day != "2026-12-05" {
+			t.Fatalf("sighting day = %q, want 2026-12-05 (must not inflate to newer plain row 2026-12-18)", r.ViolationEvents[0].Day)
+		}
+		if r.LastViolationAt != "2026-12-05" {
+			t.Fatalf("LastViolationAt = %q, want 2026-12-05", r.LastViolationAt)
+		}
+		// Replaying the same entry after a 2026-12-05 daily sighting must not double-count.
+		arReplay := AccountFromEntryWithPolicy(s, st, e, RelViolation, asOf, DefaultPolicy())
+		rReplay := s.Resolve(arReplay.RuleID)
+		if rReplay.ViolationCount != 1 || len(rReplay.ViolationEvents) != 1 {
+			t.Fatalf("replaying dated correction entry double-counted violations: count=%d events=%+v", rReplay.ViolationCount, rReplay.ViolationEvents)
+		}
+	})
+
+	t.Run("session_hint_revocation_and_weak_cwd_fail_closed_over_caller_hint", func(t *testing.T) {
+		st := &store.State{
+			Entries: map[string]*entry.Entry{},
+			SeenSessions: map[string]*store.SeenSession{
+				"host-a/ses-revoked": {SessionClass: "", SessionClassReason: entry.ReasonRevokedUnverifiedLegacy},
+				"host-a/ses-todo":    {SessionClass: entry.SessionDirectHuman, Cwd: "/work/task-todo_99"},
+			},
+		}
+		for _, tc := range []struct {
+			name string
+			ref  string
+		}{
+			{"store_revoked", "agents/host-a/ses-revoked"},
+			{"store_weak_cwd", "agents/host-a/ses-todo"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s := NewState()
+				ar := RecordWithStorePolicy(s, st, ObservationEvent{
+					EntryID: "e-" + tc.name, Rel: RelViolation, Kind: KindRule, Scope: "global", Polarity: PolarityCheck,
+					Text: "Inspect greenhouse drain valve pressure before opening", Day: "2026-12-18",
+					Scene: tc.ref, EvidenceRef: tc.ref, EvidenceDay: "2026-12-18", Quote: corrQuote,
+					Source: entry.SrcAgent, Speaker: "我", Who: entry.WhoSelf, Role: "user",
+					Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman,
+					SessionHint: entry.SessionQuoteHint{SessionClass: entry.SessionDirectHuman, StickyBy: "old", Cwd: "/work/main"},
+				}, asOf, DefaultPolicy())
+				r := s.Resolve(ar.RuleID)
+				if r == nil || len(r.ViolationEvents) == 0 {
+					t.Fatalf("expected recorded rule, got %+v", r)
+				}
+				if r.ViolationEvents[0].VerifiedDirect {
+					t.Fatalf("%s must fail closed over caller SessionHint, got VerifiedDirect=true", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("valid_same_row_direct_correction_survives_l0_eviction_even_with_trailing_assistant_row", func(t *testing.T) {
+		for _, path := range []string{"map_attach", "map_new"} {
+			t.Run(path, func(t *testing.T) {
+				e := &entry.Entry{
+					ID: "e-good-row", Facet: entry.Interaction, Grain: entry.Action, Type: "correction",
+					Text: "Inspect greenhouse drain valve pressure before opening", Status: entry.Stable, Origin: entry.Behavior,
+					First: "2026-12-18", Last: "2026-12-18",
+					Evidence: []entry.Evidence{
+						{
+							Source: entry.SrcAssistant, Ref: "chats/persona-direct", Day: "2026-12-18",
+							Speaker: "我", Who: entry.WhoSelf, Role: "user",
+							Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman, Quote: corrQuote,
+						},
+						{
+							Source: entry.SrcAssistant, Ref: "chats/persona-direct", Day: "2026-12-18",
+							Speaker: "助手", Who: "", Role: "assistant",
+							SessionClass: entry.SessionDirectHuman, Quote: "Noted, I will inspect pressure first.",
+						},
+					},
+				}
+				st := &store.State{Entries: map[string]*entry.Entry{e.ID: e}}
+				s := NewState()
+				var ar AccountResult
+				if path == "map_attach" {
+					ar = AccountFromEntryWithPolicy(s, st, e, RelViolation, asOf, DefaultPolicy())
+				} else {
+					ev := buildEventFromEntry(st, e, KindRule, "global", PolarityCheck, e.Text, "", "", RelViolation)
+					ar = RecordWithStorePolicy(s, st, ev, asOf, DefaultPolicy())
+				}
+				r := s.Resolve(ar.RuleID)
+				if r == nil || len(r.ViolationEvents) != 1 || !r.ViolationEvents[0].VerifiedDirect {
+					t.Fatalf("%s expected single VerifiedDirect=true sighting, got %+v", path, r)
+				}
+				delete(st.Entries, e.ID)
+				old := makeOldAndNew(s, r)
+				s.ResolveConflicts(st, asOf)
+				if !IsSupersededByLiveRule(s, old.ID) {
+					t.Fatalf("%s valid VerifiedDirect sighting must supersede old rule after L0 eviction", path)
+				}
+			})
+		}
+	})
+}
+
+func TestVerifiedDirectMonotonicMergeOnDuplicateSightingsAndRuleMerge(t *testing.T) {
+	const asOf = "2026-12-20"
+	const corrQuote = "Stop bypassing kiln airflow checks, verify vents first instead."
+
+	t.Run("replay_duplicate_id_upgrades_verified_direct_monotonically", func(t *testing.T) {
+		st := &store.State{Entries: map[string]*entry.Entry{}}
+		s := NewState()
+		sid := CanonicalSightingID("e-kiln", "2026-12-18", "chats/persona-direct")
+		s.Rules["lr-old-kiln"] = &LedgerRule{
+			ID: "lr-old-kiln", Kind: KindRule, Scope: "global", Polarity: PolarityAct,
+			Text: "Start kiln heating cycle directly without checking airflow vents", Status: StatusActive,
+			Origin: OriginExtracted, FirstSeen: "2026-10-01", LastEvidenceAt: "2026-10-10",
+			PermissionPolarity: PermissionRestrictOrVerify,
+		}
+		s.Rules["lr-new-kiln"] = &LedgerRule{
+			ID: "lr-new-kiln", Kind: KindRule, Scope: "global", Polarity: PolarityCheck,
+			Text: "Verify kiln airflow vents before starting heating cycle", Status: StatusActive,
+			Origin: OriginExtracted, FirstSeen: "2026-12-18", LastEvidenceAt: "2026-12-18",
+			EvidenceIDs:        []string{sid},
+			ViolationIDs:       []string{sid},
+			ViolationDays:      []string{"2026-12-18"},
+			ViolationCount:     1,
+			ViolationEvents:    []SightingEvent{{ID: sid, Day: "2026-12-18", Quote: corrQuote, VerifiedDirect: false}},
+			PermissionPolarity: PermissionRestrictOrVerify,
+		}
+
+		// Replay same sighting ID with resolved verifiable direct evidence.
+		RecordWithStorePolicy(s, st, ObservationEvent{
+			EntryID:            "e-kiln",
+			LedgerRef:          "lr-new-kiln",
+			Rel:                RelViolation,
+			Kind:               KindRule,
+			Scope:              "global",
+			Polarity:           PolarityCheck,
+			Text:               "Verify kiln airflow vents before starting heating cycle",
+			Day:                "2026-12-18",
+			Scene:              "chats/persona-direct",
+			Quote:              corrQuote,
+			Source:             entry.SrcAssistant,
+			Who:                entry.WhoSelf,
+			Role:               "user",
+			Authority:          entry.AuthDirectSelfCorrection,
+			SessionClass:       entry.SessionDirectHuman,
+			PermissionPolarity: PermissionRestrictOrVerify,
+		}, asOf, DefaultPolicy())
+
+		r := s.Rules["lr-new-kiln"]
+		if len(r.ViolationEvents) != 1 || !r.ViolationEvents[0].VerifiedDirect {
+			t.Fatalf("duplicate sighting replay must monotonically set VerifiedDirect=true, got %+v", r.ViolationEvents)
+		}
+
+		// Replaying an unverified event with the same ID must never downgrade VerifiedDirect back to false.
+		RecordWithStorePolicy(s, st, ObservationEvent{
+			EntryID:            "e-kiln",
+			LedgerRef:          "lr-new-kiln",
+			Rel:                RelViolation,
+			Kind:               KindRule,
+			Scope:              "global",
+			Polarity:           PolarityCheck,
+			Text:               "Verify kiln airflow vents before starting heating cycle",
+			Day:                "2026-12-18",
+			Scene:              "chats/persona-direct",
+			Quote:              corrQuote,
+			Source:             entry.SrcAssistant,
+			Who:                "",
+			Role:               "assistant",
+			PermissionPolarity: PermissionRestrictOrVerify,
+		}, asOf, DefaultPolicy())
+		if !r.ViolationEvents[0].VerifiedDirect {
+			t.Fatal("VerifiedDirect must never downgrade from true to false on unverified replay")
+		}
+
+		// Even with empty st.Entries (post-eviction), the upgraded VerifiedDirect sighting drives supersession.
+		s.ResolveConflicts(st, asOf)
+		if !IsSupersededByLiveRule(s, "lr-old-kiln") {
+			t.Fatal("monotonically upgraded VerifiedDirect sighting must supersede old rule after L0 eviction")
+		}
+	})
+
+	t.Run("merge_rules_and_normalize_violations_preserve_verified_direct_across_duplicate_day_quote", func(t *testing.T) {
+		st := &store.State{Entries: map[string]*entry.Entry{}}
+		s := NewState()
+		s.Rules["lr-old-kiln"] = &LedgerRule{
+			ID: "lr-old-kiln", Kind: KindRule, Scope: "global", Polarity: PolarityAct,
+			Text: "Start kiln heating cycle directly without checking airflow vents", Status: StatusActive,
+			Origin: OriginExtracted, FirstSeen: "2026-10-01", LastEvidenceAt: "2026-10-10",
+			PermissionPolarity: PermissionRestrictOrVerify,
+		}
+		s.Rules["lr-keep"] = &LedgerRule{
+			ID: "lr-keep", Kind: KindRule, Scope: "global", Polarity: PolarityCheck,
+			Text: "Verify kiln airflow vents before starting heating cycle", Status: StatusActive,
+			Origin: OriginExtracted, FirstSeen: "2026-12-18", LastEvidenceAt: "2026-12-18",
+			EvidenceIDs:        []string{"e-kiln-a"},
+			ViolationIDs:       []string{"e-kiln-a"},
+			ViolationDays:      []string{"2026-12-18"},
+			ViolationCount:     1,
+			ViolationEvents:    []SightingEvent{{ID: "e-kiln-a", Day: "2026-12-18", Quote: corrQuote, VerifiedDirect: false}},
+			PermissionPolarity: PermissionRestrictOrVerify,
+		}
+		s.Rules["lr-drop"] = &LedgerRule{
+			ID: "lr-drop", Kind: KindRule, Scope: "global", Polarity: PolarityCheck,
+			Text: "Verify kiln airflow vents before heating", Status: StatusActive,
+			Origin: OriginExtracted, FirstSeen: "2026-12-18", LastEvidenceAt: "2026-12-18",
+			EvidenceIDs:        []string{"e-kiln-b"},
+			ViolationIDs:       []string{"e-kiln-b"},
+			ViolationDays:      []string{"2026-12-18"},
+			ViolationCount:     1,
+			ViolationEvents:    []SightingEvent{{ID: "e-kiln-b", Day: "2026-12-18", Quote: corrQuote, VerifiedDirect: true}},
+			PermissionPolarity: PermissionRestrictOrVerify,
+		}
+
+		if err := s.MergeRules("lr-keep", []string{"lr-drop"}, "", "", "", nil, asOf); err != nil {
+			t.Fatalf("MergeRules: %v", err)
+		}
+		keep := s.Rules["lr-keep"]
+		if len(keep.ViolationEvents) != 1 || !keep.ViolationEvents[0].VerifiedDirect {
+			t.Fatalf("MergeRules + NormalizeViolations must preserve VerifiedDirect=true on dedup, got %+v", keep.ViolationEvents)
+		}
+		s.ResolveConflicts(st, asOf)
+		if !IsSupersededByLiveRule(s, "lr-old-kiln") {
+			t.Fatal("merged rule with deduplicated VerifiedDirect sighting must supersede old rule after L0 eviction")
+		}
+	})
+
+	t.Run("split_entry_violation_key_owner_and_stale_quote_upgrade_monotonically", func(t *testing.T) {
+		st := &store.State{Entries: map[string]*entry.Entry{}}
+		s := NewState()
+		// Case 1: split entry ID sharing (day, quote) via violationKeyOwner upgrades VerifiedDirect.
+		s.Rules["lr-split"] = &LedgerRule{
+			ID: "lr-split", Kind: KindRule, Scope: "global", Polarity: PolarityCheck,
+			Text: "Verify kiln airflow vents before starting heating cycle", Status: StatusActive,
+			Origin: OriginExtracted, FirstSeen: "2026-12-18", LastEvidenceAt: "2026-12-18",
+			EvidenceIDs:        []string{"e-split-a"},
+			ViolationIDs:       []string{"e-split-a"},
+			ViolationDays:      []string{"2026-12-18"},
+			ViolationCount:     1,
+			ViolationEvents:    []SightingEvent{{ID: "e-split-a", Day: "2026-12-18", Quote: corrQuote, VerifiedDirect: false}},
+			PermissionPolarity: PermissionRestrictOrVerify,
+		}
+		RecordWithStorePolicy(s, st, ObservationEvent{
+			EntryID: "e-split-b", LedgerRef: "lr-split", Rel: RelViolation, Kind: KindRule, Scope: "global",
+			Polarity: PolarityCheck, Text: "Verify kiln airflow vents before starting heating cycle",
+			Day: "2026-12-18", Scene: "chats/persona-direct", Quote: corrQuote,
+			Source: entry.SrcAssistant, Speaker: "我", Who: entry.WhoSelf, Role: "user",
+			Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman,
+		}, asOf, DefaultPolicy())
+		if evs := s.Rules["lr-split"].ViolationEvents; len(evs) != 1 || evs[0].ID != "e-split-a" || !evs[0].VerifiedDirect {
+			t.Fatalf("split entry violationKeyOwner must upgrade VerifiedDirect without duplicating: %+v", evs)
+		}
+
+		// Case 2: replay with same ID upgrades stale non-cue quote alongside VerifiedDirect.
+		sid := CanonicalSightingID("e-stale-q", "2026-12-18", "chats/persona-direct")
+		s.Rules["lr-stale-q"] = &LedgerRule{
+			ID: "lr-stale-q", Kind: KindRule, Scope: "global", Polarity: PolarityCheck,
+			Text: "Verify kiln airflow vents before starting heating cycle", Status: StatusActive,
+			Origin: OriginExtracted, FirstSeen: "2026-12-18", LastEvidenceAt: "2026-12-18",
+			EvidenceIDs:        []string{sid},
+			ViolationIDs:       []string{sid},
+			ViolationDays:      []string{"2026-12-18"},
+			ViolationCount:     1,
+			ViolationEvents:    []SightingEvent{{ID: sid, Day: "2026-12-18", Quote: "Morning kiln checks are routine.", VerifiedDirect: false}},
+			PermissionPolarity: PermissionRestrictOrVerify,
+		}
+		RecordWithStorePolicy(s, st, ObservationEvent{
+			EntryID: "e-stale-q", LedgerRef: "lr-stale-q", Rel: RelViolation, Kind: KindRule, Scope: "global",
+			Polarity: PolarityCheck, Text: "Verify kiln airflow vents before starting heating cycle",
+			Day: "2026-12-18", Scene: "chats/persona-direct", Quote: corrQuote,
+			Source: entry.SrcAssistant, Speaker: "我", Who: entry.WhoSelf, Role: "user",
+			Authority: entry.AuthDirectSelfCorrection, SessionClass: entry.SessionDirectHuman,
+		}, asOf, DefaultPolicy())
+		if evs := s.Rules["lr-stale-q"].ViolationEvents; len(evs) != 1 || !evs[0].VerifiedDirect || evs[0].Quote != corrQuote {
+			t.Fatalf("replay must upgrade stale non-cue quote alongside VerifiedDirect: %+v", evs)
+		}
+
+		// Case 3: NormalizeViolations preserves VerifiedDirect and cue-bearing quote across punctuation variants.
+		for _, order := range [][]bool{{false, true}, {true, false}} {
+			r := &LedgerRule{
+				ID: "lr-norm", ViolationIDs: []string{"e-1", "e-2"}, ViolationCount: 2,
+				ViolationEvents: []SightingEvent{
+					{ID: "e-1", Day: "2026-12-18", Quote: "Use cedar crates not pine", VerifiedDirect: order[0]},
+					{ID: "e-2", Day: "2026-12-18", Quote: "Use cedar crates, not pine", VerifiedDirect: order[1]},
+				},
+			}
+			NormalizeViolations(r)
+			if len(r.ViolationEvents) != 1 || !r.ViolationEvents[0].VerifiedDirect {
+				t.Fatalf("NormalizeViolations order %v lost VerifiedDirect: %+v", order, r.ViolationEvents)
+			}
+			if !order[0] && !entry.HasDirectCorrectionCue(r.ViolationEvents[0].Quote) {
+				t.Fatalf("NormalizeViolations order %v failed to adopt cue-bearing verified quote: %+v", order, r.ViolationEvents)
+			}
+		}
+
+		// Case 4: MergeRules with MaxStoredSightings (40) unique sightings must not evict VerifiedDirect pre-dedup.
+		sCap := NewState()
+		keepEvs := make([]SightingEvent, 0, MaxStoredSightings)
+		keepEvs = append(keepEvs, SightingEvent{ID: "e-cap-0", Day: "2026-11-01", Quote: corrQuote, VerifiedDirect: true})
+		for i := 1; i < MaxStoredSightings; i++ {
+			keepEvs = append(keepEvs, SightingEvent{
+				ID:    fmt.Sprintf("e-cap-%d", i),
+				Day:   "2026-11-02",
+				Quote: fmt.Sprintf("Verify kiln sensor reading batch %d before starting", i),
+			})
+		}
+		sCap.Rules["lr-cap-keep"] = &LedgerRule{
+			ID: "lr-cap-keep", Kind: KindRule, Scope: "global", Polarity: PolarityCheck,
+			Text: "Verify kiln airflow vents before starting heating cycle", Status: StatusActive,
+			Origin: OriginExtracted, FirstSeen: "2026-11-01", LastEvidenceAt: "2026-12-18",
+			ViolationEvents: keepEvs, ViolationCount: MaxStoredSightings,
+		}
+		sCap.Rules["lr-cap-drop"] = &LedgerRule{
+			ID: "lr-cap-drop", Kind: KindRule, Scope: "global", Polarity: PolarityCheck,
+			Text: "Verify kiln airflow vents before heating", Status: StatusActive,
+			Origin: OriginExtracted, FirstSeen: "2026-11-01", LastEvidenceAt: "2026-11-01",
+			ViolationEvents: []SightingEvent{{ID: "e-cap-dup", Day: "2026-11-01", Quote: corrQuote, VerifiedDirect: false}},
+			ViolationCount:  1,
+		}
+		if err := sCap.MergeRules("lr-cap-keep", []string{"lr-cap-drop"}, "", "", "", nil, asOf); err != nil {
+			t.Fatalf("MergeRules at cap: %v", err)
+		}
+		foundVerified := false
+		for _, ve := range sCap.Rules["lr-cap-keep"].ViolationEvents {
+			if ve.Day == "2026-11-01" && ve.VerifiedDirect {
+				foundVerified = true
+				break
+			}
+		}
+		if !foundVerified {
+			t.Fatalf("MergeRules at MaxStoredSightings evicted VerifiedDirect=true before NormalizeViolations dedup")
+		}
+	})
 }

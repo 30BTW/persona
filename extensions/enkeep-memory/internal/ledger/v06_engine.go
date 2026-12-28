@@ -898,6 +898,7 @@ type exportBatchCtx struct {
 	st                  *store.State
 	backingIdx          *backingEntryIndex
 	superseded          map[string]bool
+	extraTombstones     []entry.LineageTombstone
 	asOf                string
 	pol                 Policy
 	preserveCoreProfile bool
@@ -922,17 +923,22 @@ type exportBatchCtx struct {
 }
 
 func newExportBatchCtx(s *State, st *store.State, asOf string, pol Policy, preserveCoreProfile bool) *exportBatchCtx {
+	return newExportBatchCtxWithTombstones(s, st, asOf, pol, preserveCoreProfile, nil)
+}
+
+func newExportBatchCtxWithTombstones(s *State, st *store.State, asOf string, pol Policy, preserveCoreProfile bool, extraTombstones []entry.LineageTombstone) *exportBatchCtx {
 	b := &exportBatchCtx{
 		s:                   s,
 		st:                  st,
 		backingIdx:          buildBackingEntryIndex(st),
+		extraTombstones:     extraTombstones,
 		asOf:                dayPrefix(asOf),
 		pol:                 pol.Normalized(),
 		preserveCoreProfile: preserveCoreProfile,
 		recallTier1:         RecallTier1Enabled(),
 	}
 	if s != nil && len(s.Rules) > 0 {
-		sup := s.SupersededRuleSet()
+		sup := s.supersededRuleSetWith(st, extraTombstones, b)
 		if sup == nil {
 			sup = make(map[string]bool)
 		}
@@ -962,7 +968,14 @@ func newIndexOnlyBatchCtx(s *State, st *store.State, asOf string, pol Policy) *e
 }
 
 func isRuleTombstonedWith(s *State, r *LedgerRule, batch *exportBatchCtx) bool {
-	if r == nil || s == nil || len(s.RejectedLineages) == 0 {
+	if r == nil || s == nil {
+		return false
+	}
+	var extra []entry.LineageTombstone
+	if batch != nil && batch.s == s {
+		extra = batch.extraTombstones
+	}
+	if len(s.RejectedLineages) == 0 && len(extra) == 0 {
 		return false
 	}
 	if batch != nil && !batch.idxOnly && batch.s == s {
@@ -973,11 +986,11 @@ func isRuleTombstonedWith(s *State, r *LedgerRule, batch *exportBatchCtx) bool {
 		} else {
 			batch.tombstonedByRule = make(map[*LedgerRule]bool, len(s.Rules))
 		}
-		res := s.IsRuleTombstoned(r)
+		res := s.IsRuleTombstonedWithExtra(r, extra)
 		batch.tombstonedByRule[r] = res
 		return res
 	}
-	return s.IsRuleTombstoned(r)
+	return s.IsRuleTombstonedWithExtra(r, extra)
 }
 
 func (b *exportBatchCtx) backingEntries(r *LedgerRule, st *store.State) []*entry.Entry {
@@ -1771,7 +1784,11 @@ func (s *State) isRuleBlockedBySafetyGates(r *LedgerRule, st *store.State, prese
 }
 
 func (s *State) isRuleBlockedBySafetyGatesWith(r *LedgerRule, st *store.State, preserveCoreProfile bool, batch *exportBatchCtx) (bool, string) {
-	canCache := batch != nil && !batch.idxOnly && batch.s == s && batch.st == st && r != nil
+	return s.isRuleBlockedBySafetyGatesCoreWith(r, st, preserveCoreProfile, batch, false)
+}
+
+func (s *State) isRuleBlockedBySafetyGatesCoreWith(r *LedgerRule, st *store.State, preserveCoreProfile bool, batch *exportBatchCtx, ignoreConflict bool) (bool, string) {
+	canCache := !ignoreConflict && batch != nil && !batch.idxOnly && batch.s == s && batch.st == st && r != nil
 	if canCache {
 		if preserveCoreProfile {
 			if cached, ok := batch.safetyTrue[r]; ok {
@@ -1806,7 +1823,7 @@ func (s *State) isRuleBlockedBySafetyGatesWith(r *LedgerRule, st *store.State, p
 	if s != nil && isRuleTombstonedWith(s, r, batch) {
 		return storeResult(true, "lineage_tombstone")
 	}
-	if s != nil && isSupersededByLiveRuleWith(s, r.ID, batch) {
+	if !ignoreConflict && s != nil && isSupersededByLiveRuleWith(s, st, r.ID, batch) {
 		return storeResult(true, entry.ExitReasonSupersededByAuthority)
 	}
 	if reason := recallTextSafetyBlockWith(r, st, batch); reason != "" {
@@ -1847,11 +1864,15 @@ func (s *State) meetsSchemeA(r *LedgerRule, st *store.State, asOfDay string, pre
 }
 
 func (s *State) meetsSchemeAWith(r *LedgerRule, st *store.State, asOfDay string, preserveCoreProfile bool, batch *exportBatchCtx) (bool, *PromotionBasis, string) {
+	return s.meetsSchemeACoreWith(r, st, asOfDay, preserveCoreProfile, batch, false)
+}
+
+func (s *State) meetsSchemeACoreWith(r *LedgerRule, st *store.State, asOfDay string, preserveCoreProfile bool, batch *exportBatchCtx, ignoreConflict bool) (bool, *PromotionBasis, string) {
 	if UsesV07Provenance(r) {
 		// v0.7: rules handed over by the overview or re-bound from an abstract entry count same-source leaf evidence.
-		return s.meetsSchemeAV07With(r, st, asOfDay, preserveCoreProfile, batch)
+		return s.meetsSchemeAV07CoreWith(r, st, asOfDay, preserveCoreProfile, batch, ignoreConflict)
 	}
-	if blocked, reason := s.isRuleBlockedBySafetyGatesWith(r, st, preserveCoreProfile, batch); blocked {
+	if blocked, reason := s.isRuleBlockedBySafetyGatesCoreWith(r, st, preserveCoreProfile, batch, ignoreConflict); blocked {
 		return false, nil, reason
 	}
 	mc := ruleMemoryClassV06With(r, st, preserveCoreProfile, batch)
@@ -1943,48 +1964,59 @@ func (s *State) standingQualifiedWithReasonWith(r *LedgerRule, st *store.State, 
 		}
 		return qualified, reason
 	}
-	if r == nil || r.MergedInto != "" || !r.Status.StandingEligible() {
-		return storeResult(false, "inactive")
+	// Evaluate ordinary standing eligibility (safety gates, auto-hard quote
+	// requirement, Scheme A corroboration, and shadow mode) BEFORE checking
+	// conflict supersession so superseded_by_authority never masks an underlying
+	// standing disqualification if a winner is later removed by a tombstone.
+	if baseOK, baseReason := s.standingQualifiedOrdinaryWith(r, st, asOfDay, pol, preserveCoreProfile, batch); !baseOK {
+		return storeResult(false, baseReason)
 	}
-	if s != nil && s.IsRuleTombstoned(r) {
-		return storeResult(false, entry.ExitReasonLedgerTombstoned)
-	}
-	if s != nil && isSupersededByLiveRuleWith(s, r.ID, batch) {
+	if s != nil && isSupersededByLiveRuleWith(s, st, r.ID, batch) {
 		return storeResult(false, entry.ExitReasonSupersededByAuthority)
 	}
+	return storeResult(true, "")
+}
+
+func (s *State) standingQualifiedOrdinaryWith(r *LedgerRule, st *store.State, asOfDay string, pol Policy, preserveCoreProfile bool, batch *exportBatchCtx) (bool, string) {
+	if r == nil || r.MergedInto != "" || !r.Status.StandingEligible() {
+		return false, "inactive"
+	}
+	if s != nil && isRuleTombstonedWith(s, r, batch) {
+		return false, entry.ExitReasonLedgerTombstoned
+	}
 	if IsConfirmedHardRule(r) {
-		return storeResult(true, "")
+		return true, ""
 	}
 	if IsAutoHardRule(r) {
-		if blocked, _ := s.isRuleBlockedBySafetyGatesWith(r, st, preserveCoreProfile, batch); blocked {
-			return storeResult(false, entry.ExitReasonAutoHardSafetyBlocked)
+		if blocked, _ := s.isRuleBlockedBySafetyGatesCoreWith(r, st, preserveCoreProfile, batch, true); blocked {
+			return false, entry.ExitReasonAutoHardSafetyBlocked
 		}
 		if UsesV07Provenance(r) {
 			if st != nil {
 				if collectRuleProvenanceV07With(r, st, batch).Quotes < 1 {
-					return storeResult(false, entry.ExitReasonAutoHardNoUserQuote)
+					return false, entry.ExitReasonAutoHardNoUserQuote
 				}
 			} else if r.PromotionBasis == nil || len(r.PromotionBasis.QuoteIDs) < 1 {
-				return storeResult(false, entry.ExitReasonAutoHardNoUserQuote)
+				return false, entry.ExitReasonAutoHardNoUserQuote
 			}
 		} else if collectRuleProvenanceWith(r, st, batch).NonS6UserQuotes < 1 {
-			return storeResult(false, entry.ExitReasonAutoHardNoUserQuote)
+			return false, entry.ExitReasonAutoHardNoUserQuote
 		}
-		return storeResult(true, "")
+		return true, ""
 	}
 	if IsUserOrSeedConfirmed(r) {
-		return storeResult(true, "")
+		return true, ""
 	}
 	// Shadow mode blocks newly auto-promoted rules from standing; legacy evidence_auto rules
 	// failing MeetsSchemeA are also excluded below.
-	ok, _, reason := s.meetsSchemeAWith(r, st, asOfDay, preserveCoreProfile, batch)
+	ok, _, reason := s.meetsSchemeACoreWith(r, st, asOfDay, preserveCoreProfile, batch, true)
 	if !ok {
-		return storeResult(false, reason)
+		return false, reason
 	}
 	if pol.IsShadow() && r.PromotionBasis != nil && r.PromotionBasis.Method == PromotionMethod1107Strict {
-		return storeResult(false, entry.ExitReasonPendingUserConfirm)
+		return false, entry.ExitReasonPendingUserConfirm
 	}
-	return storeResult(true, "")
+	return true, ""
 }
 
 // RecallEligible reports whether r may enter the on-demand recall pool. With the
@@ -2093,10 +2125,10 @@ func (s *State) classifyVisibilityWithBatch(r *LedgerRule, st *store.State, asOf
 	if r.Origin == OriginSeedHypothesis {
 		return withhold("seed_hypothesis")
 	}
-	if s != nil && s.IsRuleTombstoned(r) {
+	if s != nil && isRuleTombstonedWith(s, r, batch) {
 		return withhold("lineage_tombstone")
 	}
-	if s != nil && isSupersededByLiveRuleWith(s, r.ID, batch) {
+	if s != nil && isSupersededByLiveRuleWith(s, st, r.ID, batch) {
 		return withhold(entry.ExitReasonSupersededByAuthority)
 	}
 	confirmedHard := r.Status == StatusHard && IsConfirmedHardRule(r)
@@ -2332,7 +2364,7 @@ func (s *State) hotSlotCandidateCoreWith(r *LedgerRule, st *store.State, asOfDay
 }
 
 func (s *State) hotSlotCandidateCoreWithBatch(r *LedgerRule, st *store.State, asOfDay string, preserveCoreProfile bool, batch *exportBatchCtx) bool {
-	if s != nil && isSupersededByLiveRuleWith(s, r.ID, batch) {
+	if s != nil && isSupersededByLiveRuleWith(s, st, r.ID, batch) {
 		return false
 	}
 	if blocked, _ := s.isRuleBlockedBySafetyGatesWith(r, st, preserveCoreProfile, batch); blocked {
@@ -2427,7 +2459,7 @@ func rankScoreWith(s *State, r *LedgerRule, st *store.State, asOfDay string, bat
 	if prov.FromS6 {
 		score *= 0.85
 	}
-	if isSupersededByLiveRuleWith(s, r.ID, batch) {
+	if isSupersededByLiveRuleWith(s, st, r.ID, batch) {
 		score *= 0.50
 	}
 	if ruleMemoryClassV06With(r, st, false, batch) == entry.ClassWorkflowPolicy && asOfDay != "" && prov.LatestActivityDay != "" {
@@ -2474,6 +2506,10 @@ func (s *State) SupersededRuleSet() map[string]bool {
 // SupersededRuleSetWithTombstones computes the authoritative superseded rule set
 // while honoring both s.RejectedLineages and any additional cross-store tombstones.
 func (s *State) SupersededRuleSetWithTombstones(extra []entry.LineageTombstone) map[string]bool {
+	return s.supersededRuleSetWith(nil, extra, nil)
+}
+
+func (s *State) supersededRuleSetWith(st *store.State, extra []entry.LineageTombstone, batch *exportBatchCtx) map[string]bool {
 	if s == nil || len(s.Rules) == 0 {
 		return nil
 	}
@@ -2495,7 +2531,7 @@ func (s *State) SupersededRuleSetWithTombstones(extra []entry.LineageTombstone) 
 		var targets []string
 		eligible := false
 		if r.Status.Live() && (r.SupersedesRuleID != "" || len(r.SupersedesRuleIDs) > 0) {
-			if ruleCanExertSupersession(r) && !s.IsRuleTombstonedWithExtra(r, extra) {
+			if ruleCanExertSupersessionWith(r, st, batch) && !s.IsRuleTombstonedWithExtra(r, extra) {
 				targets = r.AllSupersededRuleIDs()
 				eligible = len(targets) > 0
 			}
@@ -2527,10 +2563,10 @@ func (s *State) IsRuleActiveEffective(r *LedgerRule) bool {
 // IsSupersededByLiveRule reports whether another live unmerged non-tombstoned
 // non-withheld root rule in s names ruleID in SupersedesRuleID or SupersedesRuleIDs.
 func IsSupersededByLiveRule(s *State, ruleID string) bool {
-	return isSupersededByLiveRuleWith(s, ruleID, nil)
+	return isSupersededByLiveRuleWith(s, nil, ruleID, nil)
 }
 
-func isSupersededByLiveRuleWith(s *State, ruleID string, batch *exportBatchCtx) bool {
+func isSupersededByLiveRuleWith(s *State, st *store.State, ruleID string, batch *exportBatchCtx) bool {
 	if s == nil || ruleID == "" {
 		return false
 	}
@@ -2552,7 +2588,11 @@ func isSupersededByLiveRuleWith(s *State, ruleID string, batch *exportBatchCtx) 
 	if !referenced {
 		return false
 	}
-	return s.SupersededRuleSet()[ruleID]
+	var extra []entry.LineageTombstone
+	if batch != nil && batch.s == s {
+		extra = batch.extraTombstones
+	}
+	return s.supersededRuleSetWith(st, extra, batch)[ruleID]
 }
 
 // MeetsHardViolationThreshold reports whether r satisfies the empirical violation threshold for Tier 3 [硬]

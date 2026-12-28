@@ -3803,13 +3803,14 @@ func (c *Curator) recordLedgerObservations(u *Unit, obs []schema.Observation, hi
 			uRef, uDay = u.Ref, u.Day
 		}
 		sightingID := ledger.CanonicalSightingID(e.ID, uDay, uRef)
-		quote := latestEntryQuote(c.St.S, e, uRef, uDay)
-		matchedEv := latestEntryEvidence(c.St.S, e, uRef, uDay)
-		isViol := entry.IsWorkMethodFacet(e.Facet) &&
+		matchedEv, quote, matchedScope := ledger.SelectObservationEvidence(c.St.S, e, uRef, uDay)
+		scopedUnit := strings.TrimSpace(uRef) != "" || strings.TrimSpace(uDay) != ""
+		isViol := (!scopedUnit || matchedScope) &&
+			entry.IsWorkMethodFacet(e.Facet) &&
 			strings.EqualFold(e.Type, "correction") &&
 			!entry.IsAssistantNote(e.Origin) &&
 			!strings.EqualFold(strings.TrimSpace(matchedEv.Era), entry.EraHistory) &&
-			matchedEv.Ch != entry.ChannelASR &&
+			!strings.EqualFold(strings.TrimSpace(string(matchedEv.Ch)), string(entry.ChannelASR)) &&
 			strings.TrimSpace(matchedEv.Source) != entry.SrcRecording &&
 			!strings.HasPrefix(strings.ToLower(strings.TrimSpace(matchedEv.Ref)), "recordings/") &&
 			!matchedEv.SessionClass.IsUntrusted() &&
@@ -3818,11 +3819,11 @@ func (c *Curator) recordLedgerObservations(u *Unit, obs []schema.Observation, hi
 			!isNonDirectCorrectionText("", quote)
 		origin := ledger.OriginExtracted
 		userConfirmed := entry.IsTrueUserOwned(e)
-		switch e.Origin {
-		case entry.SelfReport, entry.FromOnboarding:
+		switch {
+		case e.Origin == entry.SelfReport || e.Origin == entry.FromOnboarding:
 			origin = ledger.OriginUserAuthored
 			userConfirmed = true
-		case entry.Seed:
+		case e.Origin == entry.Seed:
 			if strings.EqualFold(strings.TrimSpace(e.TrustLevel), entry.SeedTrustHypothesis) {
 				origin = ledger.OriginSeedHypothesis
 				userConfirmed = false
@@ -3830,6 +3831,9 @@ func (c *Curator) recordLedgerObservations(u *Unit, obs []schema.Observation, hi
 				origin = ledger.OriginSeedConfirmed
 				userConfirmed = true
 			}
+		case entry.IsAssistantNote(e.Origin):
+			origin = ledger.OriginCorroboratedClue
+			userConfirmed = false
 		}
 		scope := "global"
 		for _, sc := range e.Scopes {
@@ -3865,6 +3869,12 @@ func (c *Curator) recordLedgerObservations(u *Unit, obs []schema.Observation, hi
 			IsViolation:        isViol,
 			UserConfirmed:      userConfirmed,
 			Source:             matchedEv.Source,
+			EvidenceRef:        matchedEv.Ref,
+			EvidenceDay:        matchedEv.Day,
+			EvidenceUnmatched:  scopedUnit && !matchedScope,
+			Speaker:            matchedEv.Speaker,
+			Era:                matchedEv.Era,
+			Ch:                 matchedEv.Ch,
 			SessionClass:       matchedEv.SessionClass,
 			Authority:          matchedEv.Authority,
 			Role:               matchedEv.Role,
@@ -3914,44 +3924,6 @@ func (c *Curator) recordLedgerObservations(u *Unit, obs []schema.Observation, hi
 	if changed {
 		c.saveLedger(ls, run != nil && run.DryRun)
 	}
-}
-
-func latestEntryEvidence(st *store.State, e *entry.Entry, ref, day string) entry.Evidence {
-	evList := st.EntryEvidence(e)
-	if e == nil || len(evList) == 0 {
-		return entry.Evidence{}
-	}
-	for i := len(evList) - 1; i >= 0; i-- {
-		ev := evList[i]
-		if ev.Ref == ref && (day == "" || ev.Day == day) {
-			return ev
-		}
-	}
-	for i := len(evList) - 1; i >= 0; i-- {
-		ev := evList[i]
-		if entry.IsOwnerQuote(ev, st.QuoteHint(ev.Ref), entry.ProfileDefault) {
-			return ev
-		}
-	}
-	return evList[len(evList)-1]
-}
-
-func latestEntryQuote(s *store.State, e *entry.Entry, ref, day string) string {
-	evList := s.EntryEvidence(e)
-	for i := len(evList) - 1; i >= 0; i-- {
-		ev := evList[i]
-		if ev.Ref == ref && (day == "" || ev.Day == day) {
-			if q := s.QuoteOf(ev); strings.TrimSpace(q) != "" {
-				return q
-			}
-		}
-	}
-	for i := len(evList) - 1; i >= 0; i-- {
-		if q := strings.TrimSpace(s.QuoteOf(evList[i])); q != "" {
-			return q
-		}
-	}
-	return ""
 }
 
 // ensureFinancePayloadCategory guarantees Payload-First CatFinance tagging on financial facts even when the model

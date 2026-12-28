@@ -130,7 +130,7 @@ func IsDirectUserCorrectionEvidenceResolved(ev Evidence, hint SessionQuoteHint, 
 	if ev.Reported || strings.EqualFold(strings.TrimSpace(ev.Era), EraHistory) {
 		return false
 	}
-	if ev.Ch == ChannelASR {
+	if strings.EqualFold(strings.TrimSpace(string(ev.Ch)), string(ChannelASR)) {
 		return false
 	}
 	src := strings.TrimSpace(ev.Source)
@@ -372,4 +372,75 @@ func IsResidentLedgerItemSuperseded(it ResidentLedgerItem, superseded map[string
 	}
 	id := strings.TrimSpace(it.ID)
 	return id != "" && superseded[id]
+}
+
+// CanReopenSupersededStanding evaluates whether a previously superseded
+// ResidentLedgerItem may re-enter permanent standing once its conflict winner
+// is removed by a tombstone. It fails closed on safety gates and uncertified
+// non-user/seed items, returning the real disqualification reason when blocked.
+func CanReopenSupersededStanding(it ResidentLedgerItem) (qualified bool, reason string) {
+	status := strings.ToLower(strings.TrimSpace(it.Status))
+	if status != LedgerStatusActive && status != LedgerStatusHard {
+		return false, ""
+	}
+	origin := strings.ToLower(strings.TrimSpace(it.Origin))
+	if origin == "seed_hypothesis" {
+		return false, ""
+	}
+	if it.IsConfirmedHard() {
+		return true, ""
+	}
+	isAutoHard := status == LedgerStatusHard
+	safetyReason := ""
+	if isAutoHard {
+		safetyReason = ExitReasonAutoHardSafetyBlocked
+	}
+	userOrSeed := it.UserEdited ||
+		it.Origin == "user_authored" || it.Origin == "seed_confirmed" ||
+		it.ConfirmedBy == "user" || it.ConfirmedBy == "seed" ||
+		it.HardReason == "user_confirmed" || it.HardReason == "seed_hard"
+
+	if !userOrSeed {
+		if IsAdhocIncidentShellText(it.Text) || (strings.TrimSpace(it.CompactText) != "" && IsAdhocIncidentShellText(it.CompactText)) {
+			return false, safetyReason
+		}
+		if IsAssistantReportingScriptText(it.Text) || (strings.TrimSpace(it.CompactText) != "" && IsAssistantReportingScriptText(it.CompactText)) {
+			return false, safetyReason
+		}
+		// Fail-closed permission polarity union across all rule text fields.
+		permPol := ClassifyPermissionPolarity(it.Text, it.PermissionPolarity)
+		if permPol != PermissionGrantOrRelax {
+			for _, field := range []string{it.CompactText, it.Exception, it.Situation} {
+				if strings.TrimSpace(field) != "" && ClassifyPermissionPolarity(field, "") == PermissionGrantOrRelax {
+					permPol = PermissionGrantOrRelax
+					break
+				}
+			}
+		}
+		if permPol == "" && (strings.EqualFold(strings.TrimSpace(it.Kind), LedgerKindGuardrail) || it.GuardrailExempt) {
+			permPol = PermissionNeutral
+		}
+		if permPol == PermissionGrantOrRelax || !IsPermissionPolarityAllowedForAutoStanding(permPol) {
+			return false, safetyReason
+		}
+		if sc := strings.TrimSpace(it.Scope); sc != "" && !strings.EqualFold(sc, "global") {
+			return false, safetyReason
+		}
+		if !it.GuardrailExempt {
+			mc := strings.ToLower(strings.TrimSpace(it.MemoryClassV06))
+			if mc == string(ClassEnvProcedure) || mc == string(ClassOpsRunbook) || mc == string(ClassEphemeral) {
+				return false, safetyReason
+			}
+		}
+	}
+	if userOrSeed {
+		return true, ""
+	}
+	if it.ReopenStandingQualified {
+		return true, ""
+	}
+	if isAutoHard {
+		return false, ExitReasonAutoHardNoUserQuote
+	}
+	return false, ""
 }

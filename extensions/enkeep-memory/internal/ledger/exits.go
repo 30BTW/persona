@@ -58,7 +58,7 @@ func (s *State) keepResidentExportRuleWith(r *LedgerRule, st *store.State, asOf 
 	if r == nil || r.MergedInto != "" || strings.TrimSpace(r.EffectiveText()) == "" {
 		return false
 	}
-	if s.IsRuleTombstoned(r) {
+	if isRuleTombstonedWith(s, r, batch) {
 		return false
 	}
 	recallTier1 := RecallTier1Enabled()
@@ -66,7 +66,7 @@ func (s *State) keepResidentExportRuleWith(r *LedgerRule, st *store.State, asOf 
 		recallTier1 = batch.recallTier1
 	}
 	if !recallTier1 {
-		if isSupersededByLiveRuleWith(s, r.ID, batch) {
+		if isSupersededByLiveRuleWith(s, st, r.ID, batch) {
 			return false
 		}
 		if r.Status.StandingEligible() {
@@ -232,7 +232,7 @@ func toResidentItemWithBatch(s *State, st *store.State, r *LedgerRule, asOfDay s
 		}
 	}
 	privTier, _ := ComputeRulePrivacyTier(r, privLookup, privRV, privExp)
-	demotedByConflict := isSupersededByLiveRuleWith(s, r.ID, batch)
+	demotedByConflict := isSupersededByLiveRuleWith(s, st, r.ID, batch)
 	var supersedesID string
 	var supersedesIDs []string
 	if r.MergedInto == "" && r.Status.Live() && !demotedByConflict && !isRuleTombstonedWith(s, r, batch) && ruleCanExertSupersessionWith(r, st, batch) {
@@ -266,6 +266,7 @@ func toResidentItemWithBatch(s *State, st *store.State, r *LedgerRule, asOfDay s
 		PrivacyTier:                privTier,
 		StandingDisqualified:       standingDisqualified,
 		StandingDisqualifiedReason: standingDisqualifiedReason,
+		ReopenStandingQualified:    demotedByConflict && standingDisqualifiedReason == entry.ExitReasonSupersededByAuthority,
 		HotSlotEligible:            hotEligible,
 		RankScore:                  rankScoreWith(s, r, st, asOfDay, batch),
 		PermissionPolarity:         effectivePermissionPolarityWith(r, st, batch),

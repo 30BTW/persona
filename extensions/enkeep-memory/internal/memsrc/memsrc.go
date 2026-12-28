@@ -4410,7 +4410,8 @@ func buildPoolBase(st *store.State, sum *profile.Summary, extras []Extra, hub bo
 		}
 		addSynthetic(item{x: &e, standing: false, rank: e.Rank, last: x.Last, backingIDs: x.Evidence})
 	}
-	for _, it := range ledgerPoolItemsWithUnified(st, views.ledger, nil, seenIDs, unifiedLine, recallUOpts, asOfDay, session, effSrc, wireBacking, isUnifiedProfile) {
+	reconciledLedger := reconcileLedgerItemsForTombstones(views.ledger, tombstones)
+	for _, it := range ledgerPoolItemsWithUnified(st, reconciledLedger, nil, seenIDs, unifiedLine, recallUOpts, asOfDay, session, effSrc, wireBacking, isUnifiedProfile) {
 		if isNucleus4K && it.x != nil && it.statusInState(st) == "active" {
 			isHard := strings.HasPrefix(strings.TrimSpace(it.x.Text), HardTag)
 			it.rank = nucleus4KDemotedRankForSynthetic(it.rank, isHard, true)
@@ -4611,10 +4612,11 @@ func buildStandingItems(
 
 		// 3. Ledger items promoted to standing (also record valid ledger IDs in taken for portrait precedence).
 		// Pre-filter to rules present in stand so non-standing recall rules do not repeat backing-entry scans.
+		reconciledLedger := reconcileLedgerItemsForTombstones(views.ledger, tombstones)
 		var standingLedger []entry.ResidentLedgerItem
 		var eligibleLedgerIDs []string
-		seenLedger := make(map[string]bool, len(views.ledger))
-		for _, r := range views.ledger {
+		seenLedger := make(map[string]bool, len(reconciledLedger))
+		for _, r := range reconciledLedger {
 			switch strings.ToLower(strings.TrimSpace(r.Status)) {
 			case entry.LedgerStatusActive, entry.LedgerStatusHard, entry.LedgerStatusProposed:
 			default:
@@ -5212,6 +5214,13 @@ func ledgerFingerprint(items []entry.ResidentLedgerItem) [16]byte {
 		hashBool(h, r.GuardrailExempt)
 		hashBool(h, r.StandingDisqualified)
 		hashString(h, r.StandingDisqualifiedReason)
+		hashBool(h, r.ReopenStandingQualified)
+		hashBool(h, r.DemotedByConflict)
+		hashBool(h, r.HotSlotEligible)
+		hashString(h, r.PermissionPolarity)
+		hashString(h, r.SupersedesRuleID)
+		hashStrings(h, r.SupersedesRuleIDs)
+		hashString(h, r.MemoryClassV06)
 		hashInt(h, r.EvidenceCount)
 		hashInt(h, r.ViolationCount)
 		hashInt(h, r.RecentViol14d)

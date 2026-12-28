@@ -504,6 +504,7 @@ type ResidentLedgerItem struct {
 	MemoryClassV06       string   `json:"memory_class_v06,omitempty"`      // universal_contract | workflow_policy | env_procedure | ephemeral
 
 	StandingDisqualifiedReason string `json:"standing_disqualified_reason,omitempty"` // ExitReason* when StandingDisqualified; declared for a follow-up projection change
+	ReopenStandingQualified    bool   `json:"reopen_standing_qualified,omitempty"`    // true only when superseded rule passed full ordinary standing eligibility (safety + corroboration + policy)
 
 	// Recall projection metadata (all omitempty). These fields enrich the on-demand
 	// recall channel without changing the wire contract or legacy JSON when unset.
