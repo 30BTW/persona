@@ -1917,12 +1917,40 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
             dirty.remove(id)
             return false
         }
+        let writeStart = Date()
+        var writtenBytes = 0
         do {
             let data = try Self.dayEncoder().encode(record)
+            writtenBytes = data.count
             try makeFolder(id)
             try data.write(to: dayURL(id), options: Self.writing)
         } catch {
+            let writeEnd = Date()
+            let durationMS = writeEnd.timeIntervalSince(writeStart) * 1000
+            if durationMS >= SDKTelemetry.slowOperationFloorMS {
+                SDKTelemetry.recordSlowOperation(
+                    op: "storage.write",
+                    start: writeStart,
+                    end: writeEnd,
+                    words: ["chunks_bucket": SDKOperations.bucket(record.chunks.count, SDKOperations.rowEdges)],
+                    numbers: ["duration_ms": durationMS, "bytes": Double(writtenBytes)],
+                    flags: ["ok": false],
+                    failed: true
+                )
+            }
             return false
+        }
+        let writeEnd = Date()
+        let durationMS = writeEnd.timeIntervalSince(writeStart) * 1000
+        if durationMS >= SDKTelemetry.slowOperationFloorMS {
+            SDKTelemetry.recordSlowOperation(
+                op: "storage.write",
+                start: writeStart,
+                end: writeEnd,
+                words: ["chunks_bucket": SDKOperations.bucket(record.chunks.count, SDKOperations.rowEdges)],
+                numbers: ["duration_ms": durationMS, "bytes": Double(writtenBytes)],
+                flags: ["ok": true]
+            )
         }
         dirty.remove(id)
         // `day.json` now holds every line of the journal: the record in `cache` took in everything this process wrote,

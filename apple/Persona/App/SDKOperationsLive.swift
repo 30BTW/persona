@@ -25,11 +25,7 @@ nonisolated extension SDKOperations {
     private static let page = OSAllocatedUnfairLock<String>(initialState: "other")
 
     static func screen(_ name: String) {
-        let p = switch name {
-        case "assistant", "assistant-chat": "assistant"
-        case "agents", "chat": "agents"
-        default: closed("page", name) ?? "other"
-        }
+        let p = normalizedPage(name)
         page.withLock { $0 = p }
     }
 
@@ -85,6 +81,17 @@ nonisolated extension SDKOperations {
         #if os(iOS) && canImport(Sentry)
         guard let token else { return }
         Live.shared?.endLanding(token, changed: changed ?? landStores[token.land] ?? [], rows: rows)
+        #endif
+    }
+
+    /// Queues a threshold-exceeding slow operation (`cache.load`, `storage.write`, `render.markdown`) into `app.data`'s
+    /// minute window on the main actor. Safe to call from any thread; no-op when the SDK is disabled.
+    static func enqueueSlowOp(_ op: SlowOp) {
+        #if os(iOS) && canImport(Sentry)
+        guard SentrySDK.isEnabled, slowOps.contains(op.op), op.end >= op.start else { return }
+        Task { @MainActor in Live.shared?.takeSlowOp(op) }
+        #else
+        _ = op
         #endif
     }
 
@@ -424,85 +431,90 @@ extension SDKOperations {
             }
         }
 
+        func takeSlowOp(_ op: SlowOp) {
+            if let window = collector.take(op) { send(window) }
+            armWindow()
+        }
+
         private func closeWindow() {
             if let window = collector.close(at: .now) { send(window) }
         }
 
-        /// The window as one `app.data` transaction made after the fact, with its landings as child spans: built off the
-        /// main thread. It holds no transaction open meanwhile, but like every root transaction (the request batches,
-        /// every 20 s while requests go, too) it starts the SDK's continuous profiler (lifecycle `trace`) for the rest of
-        /// its 60 s chunk; the measured cost, with and without the recording, includes that.
+        /// The window as one `app.data` transaction made after the fact, with its landings and slow ops as child spans:
+        /// built off the main thread. It holds no transaction open meanwhile, but like every root transaction (the request
+        /// batches, every 20 s while requests go, too) it starts the SDK's continuous profiler (lifecycle `trace`) for the
+        /// rest of its 60 s chunk; the measured cost, with and without the recording, includes that.
         private func send(_ window: Collected) {
             DispatchQueue.global(qos: .utility).async { Self.transmit(window) }
         }
 
         nonisolated private static func transmit(_ window: Collected) {
-            let tx = SentrySDK.startTransaction(name: "app.data", operation: "app.data")
+            let tx = SentrySDK.startTransaction(name: "app.data", operation: "app.data", bindToScope: false)
             tx.startTimestamp = window.start
             for child in window.children {
                 let s = tx.startChild(operation: "push.land", description: SDKOperations.closed("land", child.land) ?? "other")
                 s.startTimestamp = child.start
                 for (k, v) in child.data { s.setData(value: v, key: k) }
                 s.timestamp = child.start.addingTimeInterval((child.mainMS + child.renderMS) / 1000)
-                s.finish()
+                s.finish(status: .ok)
+            }
+            for op in window.slowOps {
+                let desc = SDKOperations.slowOpDescriptions[op.op] ?? op.op
+                let s = tx.startChild(operation: op.op, description: desc)
+                s.startTimestamp = op.start
+                for (k, v) in op.data { s.setData(value: v, key: k) }
+                s.timestamp = op.end
+                s.finish(status: op.failed ? .internalError : .ok)
             }
             for (k, v) in window.data { tx.setData(value: v, key: k) }
             tx.timestamp = window.end
-            tx.finish()
+            tx.finish(status: .ok)
         }
 
         // MARK: MetricKit's daily metrics
 
         nonisolated func didReceive(_ payloads: [MXMetricPayload]) {
+            guard SentrySDK.isEnabled else { return }
             for p in payloads {
-                let d = SDKOperations.sanitized("metrickit.daily", Self.daily(p))
-                let tx = SentrySDK.startTransaction(name: "metrickit.daily", operation: "metrickit")
+                guard let d = Self.daily(p) else { continue }
+                let tx = SentrySDK.startTransaction(name: "metrickit.daily", operation: "metrickit", bindToScope: false)
                 tx.startTimestamp = p.timeStampBegin
                 for (k, v) in d { tx.setData(value: v, key: k) }
                 tx.timestamp = p.timeStampEnd
-                tx.finish()
+                tx.finish(status: .ok)
             }
         }
 
         /// A day's metrics as counts and durations: the scroll hitch ratio, the hangs (how many, how long, how many over a
-        /// second), the launch's time to first draw and the resume time.
-        nonisolated static func daily(_ p: MXMetricPayload) -> [String: Any] {
-            var d: [String: Any] = ["days": p.timeStampEnd.timeIntervalSince(p.timeStampBegin) / 86_400]
+        /// second), the launch's time to first draw and the resume time; nil when the payload has no real window or no
+        /// measured signal.
+        nonisolated static func daily(_ p: MXMetricPayload) -> [String: Any]? {
             // Already milliseconds a second: MetricKit's unit for it is "ms per s" (the header's "Dimensionless" only says
             // it cannot be converted). Do not multiply by 1000.
-            if let ratio = p.animationMetrics?.scrollHitchTimeRatio { d["scroll_hitch_ms_per_s"] = ratio.value }
-            if let hangs = p.applicationResponsivenessMetrics?.histogrammedApplicationHangTime {
-                let b = buckets(hangs)
-                d["hangs"] = b.reduce(0) { $0 + $1.count }
-                d["hang_ms"] = b.reduce(0.0) { $0 + Double($1.count) * ($1.low + $1.high) / 2 }
-                d["hangs_over_1s"] = b.filter { $0.low >= 1000 }.reduce(0) { $0 + $1.count }
-            }
-            if let launch = p.applicationLaunchMetrics?.histogrammedTimeToFirstDraw {
-                let b = buckets(launch)
-                if let p50 = median(b) { d["launch_ms_p50"] = p50 }
-                if let top = b.last(where: { $0.count > 0 })?.high { d["launch_ms_max"] = top }
-            }
-            if let resume = p.applicationLaunchMetrics?.histogrammedApplicationResumeTime, let p50 = median(buckets(resume)) {
-                d["resume_ms_p50"] = p50
-            }
-            return d
+            let scroll = p.animationMetrics?.scrollHitchTimeRatio.value
+            let hangs = p.applicationResponsivenessMetrics.map { buckets($0.histogrammedApplicationHangTime) }
+            let launch = p.applicationLaunchMetrics.map { buckets($0.histogrammedTimeToFirstDraw) }
+            let resume = p.applicationLaunchMetrics.map { buckets($0.histogrammedApplicationResumeTime) }
+            return SDKOperations.dailyMetrics(
+                begin: p.timeStampBegin,
+                end: p.timeStampEnd,
+                scrollHitchMSPerS: scroll,
+                hangBuckets: hangs,
+                launchBuckets: launch,
+                resumeBuckets: resume
+            )
         }
 
-        nonisolated private static func buckets(_ h: MXHistogram<UnitDuration>) -> [(low: Double, high: Double, count: Int)] {
-            var out: [(low: Double, high: Double, count: Int)] = []
+        nonisolated private static func buckets(_ h: MXHistogram<UnitDuration>) -> [SDKOperations.MetricBucket] {
+            var out: [SDKOperations.MetricBucket] = []
             for case let b as MXHistogramBucket<UnitDuration> in h.bucketEnumerator {
-                out.append((low: b.bucketStart.converted(to: .milliseconds).value, high: b.bucketEnd.converted(to: .milliseconds).value,
-                            count: b.bucketCount))
+                out.append(SDKOperations.MetricBucket(
+                    low: b.bucketStart.converted(to: .milliseconds).value,
+                    high: b.bucketEnd.converted(to: .milliseconds).value,
+                    count: b.bucketCount
+                ))
             }
             return out.sorted { $0.low < $1.low }
-        }
-
-        nonisolated private static func median(_ b: [(low: Double, high: Double, count: Int)]) -> Double? {
-            let total = b.reduce(0) { $0 + $1.count }
-            guard total > 0 else { return nil }
-            var seen = 0
-            for x in b { seen += x.count; if seen * 2 >= total { return (x.low + x.high) / 2 } }
-            return nil
         }
     }
 }

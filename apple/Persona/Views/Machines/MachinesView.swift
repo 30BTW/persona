@@ -180,6 +180,7 @@ struct MachinesView: View {
             let mm = metrics[item.ref]
             MachineLimitSheet(machineName: item.name, alert: item.live(mm, cores: (mm?.system ?? model.machine(item.ref)?.system)?.cores))
         }
+        .devScreen("machines")
         .navigationTitle(String(localized: "Resources"))
         // Large wherever it is pushed (the Agents list's stack would make it inline, and the principal item below would
         // then hide the title); the bar's middle is only for Connecting… and the like.

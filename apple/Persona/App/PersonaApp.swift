@@ -242,6 +242,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     #endif
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        let didFinishStart = Date()
+        defer { SDKTelemetry.noteDidFinishLaunching(start: didFinishStart, end: Date()) }
         ErrorReports.installExceptionHandler(queue: .shared) // first: a crash while launching is reported too (#5621)
         #if os(iOS) && canImport(Sentry)
         // Whether the Sentry SDK is to run (#35649): it starts right after the first frame (`SDKTelemetry.firstFrameShown`),

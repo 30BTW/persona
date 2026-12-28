@@ -1184,6 +1184,10 @@ final class AppModel {
     init(stateFolder: URL? = nil, personas store: PersonaStore? = nil,
          readHubRegistry: @escaping () -> HubStore.Loaded = { HubStore.read() }, hubSelectionDefaults: UserDefaults = .standard,
          homeDefaults: UserDefaults? = AppModel.savedPlace) {
+        let launchInitStart = stateFolder == nil ? Date() : nil
+        defer {
+            if let launchInitStart { SDKTelemetry.noteAppModelInit(start: launchInitStart, end: Date()) }
+        }
         self.stateFolder = stateFolder
         // The composer's saved state (drafts, quotes, comments) defaults to the app's own folder, read before this
         // ran. A model with a folder of its own (tests, #24231) reads and writes only that one, so two models never
@@ -8634,6 +8638,10 @@ final class AppModel {
     }
 
     private func restoreSnapshot() {
+        let launchSnapshotStart = stateFolder == nil ? Date() : nil
+        defer {
+            if let launchSnapshotStart { SDKTelemetry.noteSnapshotRestore(start: launchSnapshotStart, end: Date()) }
+        }
         var allMachines: [Machine] = [], allSessions: [Session] = [], allInteractions: [Interaction] = []
         // The immediate roster store is newer than the throttled snapshot and fills a group even when that group has no
         // snapshot yet (#42652). A legacy snapshot only supplies groups the dedicated store does not know.

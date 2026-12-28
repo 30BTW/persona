@@ -127,6 +127,7 @@ struct TodosView: View {
                 }
             }
         }
+        .devScreen("todos")
         // selecting: the bar at the bottom is the selection's, not the tabs', as in the Inbox (#2059)
         .toolbar(picked == nil ? .automatic : .hidden, for: .tabBar)
         .sheet(isPresented: $showCreate) {

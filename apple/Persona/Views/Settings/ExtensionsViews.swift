@@ -44,6 +44,7 @@ struct ExtensionsView: View {
                 Section { Text(error).font(Theme.Font.label).foregroundStyle(Theme.danger).textSelection(.enabled) }
             }
         }
+        .devScreen("extensions")
         .accessibilityIdentifier("extensions-list")
         .themedPage()
         .pluginLinks($cardLink)

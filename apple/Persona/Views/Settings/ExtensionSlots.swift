@@ -217,6 +217,7 @@ struct ExtensionNavPage: View {
             ExtensionPageView(plugin: route.owner, ui: route.ui, title: route.title,
                               group: route.scope.group, manager: route.scope.manager)
                 .id(route.id)
+                .devScreen("extensions")
         }
     }
 }

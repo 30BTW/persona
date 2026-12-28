@@ -131,6 +131,7 @@ struct OverviewView: View {
             .padding(Theme.Space.page)
         }
         .themedGroupedPage()
+        .devScreen("overview")
         .navigationTitle(String(localized: "Overview [Sidebar]", defaultValue: "Overview", comment: "Navigation title for the morning overview page"))
         .navigationBarTitleDisplayMode(.large)
         .pageToolbar {

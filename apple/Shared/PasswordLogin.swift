@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import PersonaWire
 import Security
 
 /// The system browser performs OPAQUE; only a one-time, PKCE-bound code returns to the app.
@@ -79,7 +80,12 @@ nonisolated struct PasswordLoginRequest: Sendable {
 
 private nonisolated final class PasswordLoginRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        HubRedirects.finished?(task, metrics)
+        HubRedirects.measured?(task, metrics)
     }
 }

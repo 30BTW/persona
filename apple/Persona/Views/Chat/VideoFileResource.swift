@@ -106,6 +106,11 @@ nonisolated private final class VideoFileRedirectGuard: NSObject, URLSessionTask
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
     }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        HubRedirects.finished?(task, metrics)
+        HubRedirects.measured?(task, metrics)
+    }
 }
 
 /// Sparse disk cache. The lock protects file offsets and close; no network await holds the lock.

@@ -2,6 +2,7 @@ import Foundation
 import os
 import PersonaWire
 import Testing
+@testable import Persona
 
 /// Answers every request with an empty 200, so a session finishes a task and hands over its metrics without a network.
 private final class EmptyOKProtocol: URLProtocol, @unchecked Sendable {
@@ -104,6 +105,21 @@ private final class MetricsCatcher: NSObject, URLSessionTaskDelegate, @unchecked
         HubRedirects.finished = { @Sendable _, _ in heard.withLock { $0.append("finished") } }
         HubRedirects.measured = { @Sendable _, _ in heard.withLock { $0.append("measured") } }
         HubRedirects.shared.urlSession(URLSession.shared, task: task, didFinishCollecting: metrics)
+        #expect(heard.withLock { $0 } == ["finished", "measured"])
+    }
+
+    @Test func independentSessionDelegatesForwardMetricsToMeasuredObserver() async {
+        let (task, metrics) = await finishedTask()
+        let prevFinished = HubRedirects.finished
+        let prevMeasured = HubRedirects.measured
+        defer {
+            HubRedirects.finished = prevFinished
+            HubRedirects.measured = prevMeasured
+        }
+        let heard = OSAllocatedUnfairLock<[String]>(initialState: [])
+        HubRedirects.finished = { @Sendable _, _ in heard.withLock { $0.append("finished") } }
+        HubRedirects.measured = { @Sendable _, _ in heard.withLock { $0.append("measured") } }
+        IntegrationsNoRedirectDelegate.shared.urlSession(URLSession.shared, task: task, didFinishCollecting: metrics)
         #expect(heard.withLock { $0 } == ["finished", "measured"])
     }
 }

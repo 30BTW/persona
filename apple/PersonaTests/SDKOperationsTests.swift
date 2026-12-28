@@ -101,4 +101,108 @@ struct SDKOperationsTests {
         #expect(d["changed.todos"] as? Bool == true && d["changed.views"] as? Bool == true && d["changed.sessions"] as? Bool == false)
         #expect(d["kinds"] as? Int == 3 && d["rows_bucket"] as? String == "2-10" && d["main_ms"] as? Double == 9)
     }
+
+    @Test func pageAllowlistCoversRealScreensAndCollapsesUnknownNamesToOther() {
+        let expected = ["assistant", "agents", "inbox", "settings", "messages", "overview", "todos", "recording",
+                        "machines", "health", "feishu", "workspace", "extensions", "voice", "weekly_review",
+                        "knowledge", "vnc", "terminal", "chats", "chat", "other"]
+        for page in expected {
+            #expect(SDKOperations.normalizedPage(page) == page, "\(page)")
+        }
+        #expect(SDKOperations.normalizedPage("assistant-chat") == "assistant")
+        #expect(SDKOperations.normalizedPage("recordings") == "recording")
+        #expect(SDKOperations.normalizedPage("weekly-review") == "weekly_review")
+        #expect(SDKOperations.normalizedPage("screen") == "vnc")
+        #expect(SDKOperations.normalizedPage("Session-12345-secret-title") == "other")
+    }
+
+    @Test func metricKitDailyDropsEmptyAndZeroDurationPayloads() throws {
+        // Zero-duration (`days=0`, `dur_ms=0`) payload is dropped even if fields exist.
+        #expect(SDKOperations.dailyMetrics(begin: t0, end: t0, scrollHitchMSPerS: 1.5) == nil)
+        #expect(SDKOperations.dailyMetrics(begin: t0, end: t0.addingTimeInterval(-10), scrollHitchMSPerS: 1.5) == nil)
+        #expect(SDKOperations.dailyMetrics(begin: t0, end: t0.addingTimeInterval(30), scrollHitchMSPerS: 1.5) == nil)
+
+        let dayEnd = t0.addingTimeInterval(86_400)
+        // Full 24h window with zero actual metrics (no scroll, no launch, no resume, no hangs) is dropped.
+        #expect(SDKOperations.dailyMetrics(begin: t0, end: dayEnd) == nil)
+        #expect(SDKOperations.dailyMetrics(begin: t0, end: dayEnd, hangBuckets: [], launchBuckets: [], resumeBuckets: []) == nil)
+
+        // Partial launch-only payload (missing scroll/hang) is kept with accurate p50/max.
+        let partial = try #require(SDKOperations.dailyMetrics(
+            begin: t0,
+            end: dayEnd,
+            launchBuckets: [
+                SDKOperations.MetricBucket(low: 400, high: 500, count: 2),
+                SDKOperations.MetricBucket(low: 500, high: 600, count: 1),
+            ]
+        ))
+        #expect(partial["days"] as? Double == 1.0)
+        #expect(partial["launch_ms_p50"] as? Double == 450.0)
+        #expect(partial["launch_ms_max"] as? Double == 600.0)
+        #expect(partial["scroll_hitch_ms_per_s"] == nil && partial["hangs"] == nil)
+
+        // Active day with scroll hitch + zero hangs keeps both scroll and 0-hang fields.
+        let full = try #require(SDKOperations.dailyMetrics(
+            begin: t0,
+            end: dayEnd,
+            scrollHitchMSPerS: 2.34,
+            hangBuckets: [],
+            resumeBuckets: [SDKOperations.MetricBucket(low: 100, high: 200, count: 3)]
+        ))
+        #expect(full["scroll_hitch_ms_per_s"] as? Double == 2.3)
+        #expect(full["hangs"] as? Int == 0 && full["hang_ms"] as? Double == 0)
+        #expect(full["resume_ms_p50"] as? Double == 150.0)
+    }
+
+    @Test func slowOpsFoldIntoAppDataWindowSharingCapAndSanitizingData() throws {
+        var c = SDKOperations.Collector()
+        let cacheOp = SDKOperations.SlowOp(
+            op: "cache.load",
+            start: t0,
+            end: t0 + 0.025,
+            words: ["cache_source": "disk", "lines_bucket": "51-200", "page": "chat", "secret_path": "/Users/a/b"],
+            numbers: ["duration_ms": 25.4, "bytes": 4096]
+        )
+        let writeOp = SDKOperations.SlowOp(
+            op: "storage.write",
+            start: t0 + 1,
+            end: t0 + 1.030,
+            failed: true,
+            words: ["chunks_bucket": "11-50"],
+            numbers: ["duration_ms": 30.0, "bytes": 120_000],
+            flags: ["ok": false]
+        )
+        let renderOp = SDKOperations.SlowOp(
+            op: "render.markdown",
+            start: t0 + 2,
+            end: t0 + 2.045,
+            words: ["render_kind": "mermaid", "len_bucket": "51-200", "page": "assistant"],
+            numbers: ["duration_ms": 45.0],
+            flags: ["cold_load": true, "ok": true]
+        )
+        let r1 = c.take(cacheOp)
+        let r2 = c.take(writeOp)
+        let r3 = c.take(renderOp)
+        let rUnknown = c.take(SDKOperations.SlowOp(op: "unknown.op", start: t0 + 3, end: t0 + 3.1))
+        #expect(r1 == nil && r2 == nil && r3 == nil && rUnknown == nil)
+
+        // Window closes with only slow ops (no landings required) and preserves sanitized data.
+        let closedRaw = c.close(at: t0 + 10)
+        let closedOnlySlow = try #require(closedRaw)
+        #expect(closedOnlySlow.children.isEmpty && closedOnlySlow.slowOps.count == 3)
+        #expect(closedOnlySlow.data["landings"] as? Double == 0 && closedOnlySlow.data["recorded"] as? Double == 3)
+        let cacheData = closedOnlySlow.slowOps[0].data
+        #expect(cacheData["cache_source"] as? String == "disk" && cacheData["page"] as? String == "chat")
+        #expect(cacheData["secret_path"] == nil)
+
+        // Slow ops share `landCap` with `push.land` children so a burst cannot exceed 200 spans per minute window.
+        var mixed = SDKOperations.Collector()
+        for i in 0..<199 { _ = mixed.take(landing(Double(i) / 10, main: 20)) }
+        _ = mixed.take(cacheOp) // slot 200
+        _ = mixed.take(writeOp) // over cap
+        let mixedRaw = mixed.close(at: t0 + 50)
+        let w = try #require(mixedRaw)
+        #expect(w.children.count == 199 && w.slowOps.count == 1)
+        #expect(w.data["recorded"] as? Double == 200 && w.data["over_cap"] as? Double == 1)
+    }
 }

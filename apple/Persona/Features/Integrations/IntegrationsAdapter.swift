@@ -83,6 +83,7 @@ nonisolated final class IntegrationsNoRedirectDelegate: NSObject, URLSessionTask
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
         HubRedirects.finished?(task, metrics)
+        HubRedirects.measured?(task, metrics)
     }
 }
 
