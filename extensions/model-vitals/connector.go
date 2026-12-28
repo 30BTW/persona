@@ -725,11 +725,16 @@ func (a *app) toolNodes(ctx context.Context, args nodesArgs) (string, error) {
 	return encodeToolOutput(out)
 }
 
-func (a *app) connectorStatus(ctx context.Context) wire.ConnectorStatus {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ds := a.buildModelDataset(a.fetchKnownMachines(ctx))
+// cachedKnownMachines returns a lock-protected copy of the cached Hub machine list
+// without any network I/O, for memory-only connector.status reads.
+func (a *app) cachedKnownMachines() []hubMachine {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.known)
+}
+
+func (a *app) connectorStatus(_ context.Context) wire.ConnectorStatus {
+	ds := a.buildModelDataset(a.cachedKnownMachines())
 	todaySteps, retainedSteps, online, synced, withErrors := stepsByMachine(ds)
 	account := fmtAccountSummary(ds.Configured, online, synced, todaySteps, retainedSteps, withErrors)
 	st := wire.ConnectorStatus{Account: account}

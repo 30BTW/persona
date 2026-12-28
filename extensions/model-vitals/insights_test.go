@@ -901,7 +901,7 @@ func TestConnectorStatusHealthAndKnownMachines(t *testing.T) {
 		row("2026-12-27", RuntimeCodex, "m", "high", Counters{Steps: 6}),
 		row("2026-12-26", RuntimeCodex, "m", "high", Counters{Steps: 2}),
 	)
-	a := newInsightApp(now, "UTC", []string{"m-online", "m-offline", "m-pending"}, nil, map[string]machineRecord{
+	a := newInsightApp(now, "UTC", []string{"m-online", "m-offline", "m-pending"}, known, map[string]machineRecord{
 		"m-online":  onlineRec,
 		"m-offline": offlineRec,
 	})
@@ -911,12 +911,12 @@ func TestConnectorStatusHealthAndKnownMachines(t *testing.T) {
 	a.nodes = panicNodes{}
 
 	st := a.connectorStatus(context.Background())
-	if lister.calls != 1 {
-		t.Fatalf("status should refresh known machines once, calls = %d", lister.calls)
+	if lister.calls != 0 {
+		t.Fatalf("memory-only status must not query machines API, calls = %d", lister.calls)
 	}
 	_ = a.connectorStatus(context.Background())
-	if lister.calls != 1 {
-		t.Fatalf("status should reuse cached known machines within TTL, calls = %d", lister.calls)
+	if lister.calls != 0 {
+		t.Fatalf("memory-only status must keep lister calls at 0, calls = %d", lister.calls)
 	}
 	if st.State != wire.ConnectorStateOk {
 		t.Fatalf("state = %q, want ok", st.State)
