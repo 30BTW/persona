@@ -304,4 +304,138 @@ describe("BrowserLogins", () => {
     await flush();
     expect(listed()).toEqual(["b.example"]);
   });
+
+  it("keeps initial load alive when an import fails while sites are still loading", async () => {
+    const getRequests: { signal?: AbortSignal | null; resolve: (resp: Response) => void }[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://hub");
+      if (url.pathname !== "/api/v1/machines/mac/browser/cookies") return Promise.resolve(json({ error: "not found" }, 404));
+      if (init?.method === "POST") {
+        return Promise.resolve(json({ error: "import failed" }, 500));
+      }
+      return new Promise<Response>((resolve, reject) => {
+        const onAbort = () => reject(new DOMException("aborted", "AbortError"));
+        if (init?.signal?.aborted) {
+          onAbort();
+          return;
+        }
+        init?.signal?.addEventListener("abort", onAbort, { once: true });
+        getRequests.push({ signal: init?.signal, resolve });
+      });
+    }));
+
+    render();
+    await flush();
+    expect(getRequests).toHaveLength(1);
+    expect(listed()).toEqual([]);
+
+    // Pick a cookie file while the initial GET is still in flight.
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const cookieJson = JSON.stringify([{ name: "sid", value: "v1", domain: "imported.example", path: "/" }]);
+    const file = new File([cookieJson], "cookies.json", { type: "application/json" });
+    Object.defineProperty(file, "text", { value: async () => cookieJson });
+    Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });
+    act(() => {
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+
+    // Tick the site in the import dialog and submit; POST fails with 500.
+    const importCheckbox = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')!;
+    act(() => importCheckbox.click());
+    await flush();
+    const importBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.includes("导入 1"));
+    expect(importBtn).toBeTruthy();
+    act(() => importBtn!.click());
+    await flush();
+
+    expect(toasts.at(-1)?.tone).toBe("error");
+
+    // The active GET (either the still-running initial read or a restarted read) must be able to finish and populate sites.
+    const activeGet = [...getRequests].reverse().find((req) => !req.signal?.aborted);
+    expect(activeGet).toBeTruthy();
+    act(() => activeGet!.resolve(json({ sites: [{ domain: "existing.example", count: 2 }] })));
+    await flush();
+    expect(listed()).toEqual(["existing.example"]);
+  });
+
+  it("aborts a stale initial read when an import succeeds and keeps the authoritative post-import list", async () => {
+    let initialGetSignal: AbortSignal | null | undefined;
+    let resolveInitialGet!: (resp: Response) => void;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://hub");
+      if (url.pathname !== "/api/v1/machines/mac/browser/cookies") return Promise.resolve(json({ error: "not found" }, 404));
+      if (init?.method === "POST") {
+        return Promise.resolve(json({ sites: [{ domain: "imported.example", count: 1 }], imported: 1 }));
+      }
+      initialGetSignal = init?.signal;
+      return new Promise<Response>((resolve) => {
+        resolveInitialGet = resolve;
+      });
+    }));
+
+    render();
+    await flush();
+    expect(initialGetSignal?.aborted).toBe(false);
+
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const cookieJson = JSON.stringify([{ name: "sid", value: "v1", domain: "imported.example", path: "/" }]);
+    const file = new File([cookieJson], "cookies.json", { type: "application/json" });
+    Object.defineProperty(file, "text", { value: async () => cookieJson });
+    Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });
+    act(() => {
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+
+    const importCheckbox = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')!;
+    act(() => importCheckbox.click());
+    await flush();
+    const importBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.includes("导入 1"));
+    act(() => importBtn!.click());
+    await flush();
+
+    expect(initialGetSignal?.aborted).toBe(true);
+    expect(listed()).toEqual(["imported.example"]);
+
+    // Even if the stale initial GET resolves afterwards, it must not clobber the post-import sites.
+    act(() => resolveInitialGet(json({ sites: [{ domain: "stale.example", count: 1 }] })));
+    await flush();
+    expect(listed()).toEqual(["imported.example"]);
+  });
+
+  it("clears a prior load error when a subsequent import succeeds", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://hub");
+      if (url.pathname !== "/api/v1/machines/mac/browser/cookies") return Promise.resolve(json({ error: "not found" }, 404));
+      if (init?.method === "POST") {
+        return Promise.resolve(json({ sites: [{ domain: "imported.example", count: 1 }], imported: 1 }));
+      }
+      return Promise.resolve(json({ error: "browser busy" }, 503));
+    }));
+
+    render();
+    await flush();
+    expect(host.textContent).toContain("browser busy");
+
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const cookieJson = JSON.stringify([{ name: "sid", value: "v1", domain: "imported.example", path: "/" }]);
+    const file = new File([cookieJson], "cookies.json", { type: "application/json" });
+    Object.defineProperty(file, "text", { value: async () => cookieJson });
+    Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });
+    act(() => {
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+
+    const importCheckbox = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')!;
+    act(() => importCheckbox.click());
+    await flush();
+    const importBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.includes("导入 1"));
+    act(() => importBtn!.click());
+    await flush();
+
+    expect(host.textContent).not.toContain("browser busy");
+    expect(listed()).toEqual(["imported.example"]);
+  });
 });

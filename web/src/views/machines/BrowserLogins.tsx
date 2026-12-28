@@ -157,13 +157,13 @@ export function BrowserLogins({ mid, online }: { mid: string; online: boolean })
     const targetPath = path;
     busyRef.current = true;
     setBusy(true);
-    getCtrlRef.current?.abort();
-    getCtrlRef.current = null;
-    dataEpochRef.current += 1;
     try {
       const a = await api<Answer>(targetPath, { method: "POST", json: { cookies } });
       if (!mountedRef.current || scopeEpochRef.current !== epoch) return;
+      getCtrlRef.current?.abort();
+      getCtrlRef.current = null;
       dataEpochRef.current += 1;
+      setError("");
       setSites(a.sites);
       setFile(null); // the file's contents are gone from the page once sent
       toast(a.skipped ? text("imported_skipped", { count: a.imported ?? 0, skipped: a.skipped }) : text("imported", { count: a.imported ?? 0 }), "ok");
@@ -184,13 +184,13 @@ export function BrowserLogins({ mid, online }: { mid: string; online: boolean })
     const targetPath = path;
     busyRef.current = true;
     setBusy(true);
-    getCtrlRef.current?.abort();
-    getCtrlRef.current = null;
-    dataEpochRef.current += 1;
     try {
       const a = await api<Answer>(`${targetPath}?${list.map((s) => `site=${enc(s)}`).join("&")}`, { method: "DELETE" });
       if (!mountedRef.current || scopeEpochRef.current !== epoch) return;
+      getCtrlRef.current?.abort();
+      getCtrlRef.current = null;
       dataEpochRef.current += 1;
+      setError("");
       setSites(a.sites);
       setChosen((c) => new Set([...c].filter((d) => !list.includes(d) && a.sites.some((s) => s.domain === d))));
       toast(text("cleared", { count: a.removed ?? 0 }), "ok");
