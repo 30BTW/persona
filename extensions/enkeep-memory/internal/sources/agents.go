@@ -99,10 +99,9 @@ func (s *Source) agentEntries(ctx context.Context, since, end time.Time) []wire.
 	rules := s.currentProvenanceRules()
 	for _, row := range rows {
 		se, id := row.Session, row.Ref()
-		if row.Live {
-			delete(s.agentAliases, id)
-		}
-		if se.Assistant || !filter.Allows(se.Machine) || (!se.Started.IsZero() && !se.Started.Before(end)) || s.agentAliases[id] {
+		// A later listing can keep a segment whose root is no longer available for merging.
+		delete(s.agentAliases, id)
+		if se.Assistant || !filter.Allows(se.Machine) || (!se.Started.IsZero() && !se.Started.Before(end)) {
 			continue
 		}
 		if row.Listed {
@@ -133,12 +132,14 @@ func (s *Source) agentAlias(ctx context.Context, id string) bool {
 	if superseded || listed {
 		return superseded
 	}
-	machine, session, ok := strings.Cut(id, "/")
-	if !ok {
+	_, session, ok := strings.Cut(id, "/")
+	lookup, hasRoots := s.Hub.(hubapi.SessionRootsHub)
+	if !ok || !hasRoots {
 		return false
 	}
-	_, aliases := hubapi.SessionSources(ctx, s.Hub, nil, nil, []hubapi.Session{{Machine: machine, ID: session}})
-	return aliases[id]
+	roots, err := lookup.SessionRoots(ctx, []string{session})
+	root := roots[session]
+	return err == nil && root != "" && root != session
 }
 
 // history is the hub's session history from since to now (nil when the hub has none or it failed), with how fully

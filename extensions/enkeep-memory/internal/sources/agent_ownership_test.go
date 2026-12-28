@@ -99,6 +99,75 @@ func TestAgentDaysReadLogicalConversationAtRoot(t *testing.T) {
 	}
 }
 
+type rootedHistoryHub struct {
+	*histHub
+	roots map[string]string
+	reads []string
+}
+
+func (h *rootedHistoryHub) SessionRoots(context.Context, []string) (map[string]string, error) {
+	return h.roots, nil
+}
+
+func (h *rootedHistoryHub) Items(ctx context.Context, machine, session string, q hubapi.ItemsQuery) ([]hubapi.Item, error) {
+	h.reads = append(h.reads, machine+"/"+session)
+	return h.histHub.Items(ctx, machine, session, q)
+}
+
+func TestAgentDaysKeepSegmentsWithoutUniqueRoot(t *testing.T) {
+	const day = "2026-11-03"
+	root := hubapi.Session{Machine: "home", ID: "root", Started: at(3, 8), Updated: at(3, 10)}
+	otherRoot := root
+	otherRoot.Machine = "other"
+	historical := hubapi.Session{Machine: "worker", ID: "historical", Started: at(3, 7), Updated: at(3, 9)}
+	const remembered = "worker/remembered"
+	for _, tc := range []struct {
+		name string
+		live []hubapi.Session
+	}{
+		{name: "missing root", live: []hubapi.Session{}},
+		{name: "duplicate bare root ID", live: []hubapi.Session{root, otherRoot}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &rootedHistoryHub{
+				histHub: &histHub{
+					hub: &hub{sessions: []hubapi.Session{root}, items: []hubapi.Item{
+						{Seq: 1, Kind: hubapi.KindUser, At: at(3, 9), Text: "A message from the earlier segment."},
+					}},
+					history: hubapi.History{Offered: true, Complete: true, Sessions: []hubapi.Session{historical}},
+				},
+				roots: map[string]string{historical.ID: root.ID, "remembered": root.ID},
+			}
+			st := &store.State{SeenSessions: map[string]*store.SeenSession{
+				remembered: {Last: day},
+			}}
+			s := With(&kb{}, h, time.UTC)
+			if listed := agentRefs(t, s, st, day); len(listed) != 1 || !listed["agents/"+root.Ref()] {
+				t.Fatalf("with a unique root, listed %v", listed)
+			}
+
+			// The next listing in the same pass no longer has a unique root.
+			h.sessions = tc.live
+			es, err := s.RecentForKinds(context.Background(), at(3, 0), time.Time{}, []string{KindAgents})
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed := refs(es)
+			if len(es) != len(tc.live)+2 || !listed["agents/"+historical.Ref()] || !listed["agents/"+remembered] {
+				t.Fatalf("without a unique root, listed %v", listed)
+			}
+			for _, ref := range []string{historical.Ref(), remembered} {
+				if lines := dayLines(t, s, "agents/"+ref, day); len(lines) != 1 || !strings.Contains(lines[0], "A message from the earlier segment.") {
+					t.Errorf("%s read %v", ref, lines)
+				}
+			}
+			if want := []string{historical.Ref(), remembered}; !slices.Equal(h.reads, want) {
+				t.Errorf("items read at %v, want %v", h.reads, want)
+			}
+		})
+	}
+}
+
 func TestHistoricalAgentOwnershipRefusalPersistsAcrossDays(t *testing.T) {
 	const ref = "agents/machine/segment"
 	var mu sync.Mutex

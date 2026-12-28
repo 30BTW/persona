@@ -68,7 +68,7 @@ func TestGatherReadsSwitchedConversationAtListedRoot(t *testing.T) {
 	o := Options{Hub: &hubapi.HTTP{
 		Base: srv.URL, Client: srv.Client(),
 		LookupRoots: func(context.Context, []string) (map[string]string, error) {
-			return map[string]string{"segment-1": "root"}, nil
+			return map[string]string{"segment-1": "root", "segment-2": "unlisted-root"}, nil
 		},
 		ItemsBackoff: hubapi.OpenItemsBackoff(t.TempDir(), t.Logf),
 	}}
@@ -89,7 +89,7 @@ func TestGatherReadsSwitchedConversationAtListedRoot(t *testing.T) {
 			t.Fatalf("read cursors = %+v, want %+v", sd.Read, want)
 		}
 		if len(sd.ReadRefusals) != 0 || !slices.Contains(g.Missing, "items agents/worker-host/segment-2: private_segment") {
-			t.Fatalf("expected the shared backoff to handle the unmapped segment, missing=%v side=%v", g.Missing, sd.ReadRefusals)
+			t.Fatalf("expected shared backoff for the segment whose root is unlisted, missing=%v side=%v", g.Missing, sd.ReadRefusals)
 		}
 	}
 	mu.Lock()

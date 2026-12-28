@@ -13,6 +13,11 @@ type SessionSource struct {
 	Live   bool
 }
 
+// SessionRootsHub is a Hub that can look up logical roots by session ID.
+type SessionRootsHub interface {
+	SessionRoots(context.Context, []string) (map[string]string, error)
+}
+
 func (s Session) Ref() string { return s.Machine + "/" + s.ID }
 
 func (s SessionSource) ItemsOrigin() ItemsOrigin {
@@ -33,6 +38,7 @@ func (s SessionSource) ItemsOrigin() ItemsOrigin {
 // Hub accepts for items. The live list already projects logical roots. History
 // can include their physical segments, so look those up before reading items.
 // A bare root ID is usable only with one matching address in the Hub's lists.
+// Segments remain at their own address when no listed root can absorb them.
 func SessionSources(ctx context.Context, h Hub, live, history, remembered []Session) (rows []SessionSource, aliases map[string]bool) {
 	byRef := make(map[string]int, len(live)+len(history))
 	for _, s := range live {
@@ -65,9 +71,7 @@ func SessionSources(ctx context.Context, h Hub, live, history, remembered []Sess
 			rows = append(rows, SessionSource{Session: s})
 		}
 	}
-	lookup, ok := h.(interface {
-		SessionRoots(context.Context, []string) (map[string]string, error)
-	})
+	lookup, ok := h.(SessionRootsHub)
 	if !ok || liveCount == len(rows) {
 		return rows, nil
 	}
@@ -95,8 +99,8 @@ func SessionSources(ctx context.Context, h Hub, live, history, remembered []Sess
 		if root == "" || root == s.ID {
 			continue
 		}
-		aliases[s.Ref()] = true
 		if i, ok := byID[root]; ok && i >= 0 && (roots[root] == "" || roots[root] == root) {
+			aliases[s.Ref()] = true
 			rows[i].Started = earlierSessionStart(rows[i].Started, s.Started)
 			if s.Updated.After(rows[i].Updated) {
 				rows[i].Updated = s.Updated
