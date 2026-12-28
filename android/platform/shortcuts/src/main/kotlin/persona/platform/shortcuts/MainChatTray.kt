@@ -28,7 +28,7 @@ interface MainChatTraySource {
     /** Null while no hub group with a tasks store is open: the widget then counts the cards alone. */
     val tray: StateFlow<MainChatTray?>
 
-    /** Reads [conversation]'s feed (its plans and drafts) when no page has read it yet this run. */
+    /** Reads [conversation]'s feed (its plans and drafts), which no page may have read yet, and keeps it until the next call. */
     fun load(conversation: String)
 
     /** No tasks store (tests, a build without one). */

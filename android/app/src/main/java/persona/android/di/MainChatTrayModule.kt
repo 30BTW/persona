@@ -51,10 +51,17 @@ internal class StoreMainChatTray(
         awaitClose { unregister() }
     }
 
+    /** The pairing and the main conversation of the last [load]. */
+    private val main = MutableStateFlow<Pair<String, String>?>(null)
+
     override val tray: StateFlow<MainChatTray?> = wiring.flatMapLatest { bindings ->
         val tasks = bindings?.tasks ?: return@flatMapLatest flowOf(null)
         val features = tasks.features ?: MutableStateFlow(emptySet())
-        val lists = combine(tasks.todos, tasks.plans, tasks.feeds, tasks.later, features) { todos, plans, feeds, later, hub ->
+        // No page of the main conversation need be open, so its feed is held here for as long as it is counted.
+        val held = main.flatMapLatest { last ->
+            if (last?.first == bindings.scope.path) tasks.feedsFor(last.second) else tasks.feeds
+        }
+        val lists = combine(tasks.todos, tasks.plans, held, tasks.later, features) { todos, plans, feeds, later, hub ->
             MainChatTray(todos, plans.values, feeds, later, hierarchy = "sessions_hierarchy" in hub)
         }
         combine(lists, inbox.drafts(bindings.scope.path), restored) { base, drafts, restoredMap ->
@@ -63,6 +70,9 @@ internal class StoreMainChatTray(
     }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, null)
 
     override fun load(conversation: String) {
-        if (conversation.isNotBlank()) wiring.value?.tasks?.load(conversation)
+        val bindings = wiring.value ?: return
+        if (conversation.isBlank()) return
+        main.value = bindings.scope.path to conversation
+        bindings.tasks?.load(conversation)
     }
 }
