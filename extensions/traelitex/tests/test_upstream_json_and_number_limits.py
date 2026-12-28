@@ -2,13 +2,19 @@
 import http.client
 import io
 import json
+import os
+import shutil
+import tempfile
 import unittest
 
 from helpers import fast_client, mock_server
-from traelite_persona import frontier, normalizer as norm, trae_http, wire, write_client
+from traelite_persona import frontier, json_depth, normalizer as norm, trae_http, wire, write_client
+from traelite_persona.store import Store
 from traelite_persona.trae_http import Client, PassportReply, UpstreamError
+from traelite_persona.write_store import CARD_SCRUB_META, WriteStore
 
 DEEP_JSON = "[" * 2000 + "]" * 2000
+DEEP_200 = "[" * 200 + "]" * 200
 
 
 class _FakeResponse:
@@ -78,31 +84,88 @@ class JsonDepthTest(unittest.TestCase):
         self.assertEqual(cm.exception.kind, "offline")
 
     def test_deep_json_in_message_content_and_cards_is_tolerated(self):
-        raw = {"id": "msg-deep", "source": 2, "message_type": "reply", "create_time": "1797000000000",
-               "sender": {"user_type": 2, "claw_id": "61", "nickname": "示例助手"},
-               "content": DEEP_JSON}
-        row = norm.parse_message(raw)
-        self.assertIsNotNone(row)
-        self.assertEqual(row["message_id"], "msg-deep")
-        self.assertTrue(row["text"].startswith("[[["))
-        self.assertIsNone(norm._json(DEEP_JSON))
-        self.assertIsNone(write_client._json(DEEP_JSON))
+        for deep in (DEEP_200, DEEP_JSON):
+            raw = {"id": "msg-deep", "source": 2, "message_type": "reply", "create_time": "1797000000000",
+                   "sender": {"user_type": 2, "claw_id": "61", "nickname": "示例助手"},
+                   "content": deep}
+            row = norm.parse_message(raw)
+            self.assertIsNotNone(row)
+            self.assertEqual(row["message_id"], "msg-deep")
+            self.assertTrue(row["text"].startswith("[[["))
+            self.assertIsNone(norm._json(deep))
+            self.assertIsNone(write_client._json(deep))
 
     def test_frontier_decode_event_treats_deep_json_as_text(self):
-        frame = frontier.Frame(payload_type="message", payload=DEEP_JSON.encode())
-        event = frontier.decode_event(frame)
-        self.assertEqual(event["event"], "message")
-        self.assertEqual(event["data"], DEEP_JSON)
+        for deep in (DEEP_200, DEEP_JSON):
+            frame = frontier.Frame(payload_type="message", payload=deep.encode())
+            event = frontier.decode_event(frame)
+            self.assertEqual(event["event"], "message")
+            self.assertEqual(event["data"], deep)
 
     def test_peer_ignores_deep_json_line_and_answers_next_request(self):
-        reader = io.StringIO(DEEP_JSON + "\n" + json.dumps({"id": 1, "method": "manifest"}) + "\n")
-        writer = io.StringIO()
-        peer = wire.Peer(reader, writer, lambda method, params: {"method": method})
-        peer.serve()
-        peer._pool.shutdown(wait=True)
-        lines = writer.getvalue().splitlines()
-        self.assertEqual(len(lines), 1)
-        self.assertEqual(json.loads(lines[0]), {"id": 1, "result": {"method": "manifest"}})
+        for deep in (DEEP_200, DEEP_JSON):
+            reader = io.StringIO(deep + "\n" + json.dumps({"id": 1, "method": "manifest"}) + "\n")
+            writer = io.StringIO()
+            peer = wire.Peer(reader, writer, lambda method, params: {"method": method})
+            peer.serve()
+            peer._pool.shutdown(wait=True)
+            lines = writer.getvalue().splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(json.loads(lines[0]), {"id": 1, "result": {"method": "manifest"}})
+
+
+class ExplicitJsonDepthTest(unittest.TestCase):
+    def test_depth_limit_boundary_and_lexical_skips(self):
+        limit = json_depth.MAX_JSON_DEPTH
+        self.assertIsInstance(json_depth.loads("[" * limit + "]" * limit), list)
+        for depth in (limit + 1, 200, 2000):
+            with self.assertRaises(ValueError, msg=str(depth)):
+                json_depth.loads("[" * depth + "]" * depth)
+            with self.assertRaises(ValueError, msg=str(depth)):
+                json_depth.loads('{"a":' * depth + "1" + "}" * depth)
+        inner = "[[[[{{{{\\\"[[["
+        nested = json.dumps({"s": inner, "n": [1, {"k": 2}]})
+        self.assertEqual(json_depth.loads(nested), {"s": inner, "n": [1, {"k": 2}]})
+        self.assertEqual(json_depth.loads('{"a": [1, 2]}'), {"a": [1, 2]})
+        for malformed in ("[", '{"a": "unterminated', "[]]"):
+            with self.assertRaises(ValueError, msg=malformed):
+                json_depth.check_depth(malformed)
+
+    def test_deep_json_rejected_by_every_json_entry_point(self):
+        client = Client("http://127.0.0.1:9", "a=1", pace=(0, 0))
+        for deep in (DEEP_200, DEEP_JSON):
+            self.assertIsNone(norm._json(deep))
+            self.assertIsNone(write_client._json(deep))
+            self.assertEqual(PassportReply(200, {}, deep.encode()).json(), {})
+            with self.assertRaises(UpstreamError) as cm:
+                client._answer("/api/example", {}, deep.encode())
+            self.assertEqual(cm.exception.kind, "changed")
+            self.assertEqual(WriteStore.result({"result_json": deep}), {})
+
+    def test_deep_json_in_stored_rows_is_tolerated(self):
+        directory = tempfile.mkdtemp(prefix="traelite-json-depth-")
+        self.addCleanup(shutil.rmtree, directory, True)
+        store = Store(os.path.join(directory, "traelite.db"))
+        self.addCleanup(store.close)
+        WriteStore(store)  # creates the write tables
+        with store.tx() as db:
+            db.execute("INSERT INTO messages(account_id,scope,group_id,message_id,text,sent_at_ms,created_at_ms,"
+                       "extra_json) VALUES('acct','group','g1','m1','旧消息',1,1,?)", (DEEP_JSON,))
+            db.execute("DELETE FROM meta WHERE key=?", (CARD_SCRUB_META,))
+            db.execute("INSERT INTO interrupt_cards(account_id,message_id,card_key,questions_json,observed_at_ms,"
+                       "updated_at_ms) VALUES('acct','m1','card:1',?,1,1)", (DEEP_JSON,))
+        store._scrub_legacy_text()
+        self.assertEqual(store.one("SELECT extra_json FROM messages WHERE message_id='m1'")[0], "{}")
+        writes = WriteStore(store)
+        self.assertEqual(writes.card("acct", "m1", "card:1")["questions"], [])
+        with store.tx() as db:
+            db.execute("INSERT INTO write_ops(account_id,op_key,args_hash,result_json,created_at_ms,updated_at_ms) "
+                       "VALUES('acct','k1','h',?,1,1)", (DEEP_JSON,))
+            db.execute("INSERT INTO interrupt_cards(account_id,message_id,card_key,questions_json,observed_at_ms,"
+                       "updated_at_ms) VALUES('acct','m2','card:2',?,1,1)", (DEEP_JSON,))
+        writes2 = WriteStore(store)
+        self.assertEqual(writes2.result(writes2.op("acct", "k1")), {})
+        self.assertEqual(writes2.card("acct", "m2", "card:2")["questions"], [])
 
 
 class NonFiniteNumberTest(unittest.TestCase):

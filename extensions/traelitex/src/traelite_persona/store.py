@@ -8,6 +8,8 @@ import stat
 import threading
 import time
 
+from . import json_depth
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
@@ -361,7 +363,7 @@ class Store:
 
         def clean_extra(value):
             try:
-                doc = json.loads(value or "{}")
+                doc = json_depth.loads(value or "{}")
             except (ValueError, TypeError, RecursionError):
                 return "{}"
 

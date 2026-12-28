@@ -8,6 +8,8 @@ import hashlib
 import json
 import time
 
+from . import json_depth
+
 CARD_SCRUB_META = "interrupt_cards_scrubbed"
 
 SCHEMA = """
@@ -93,7 +95,7 @@ class WriteStore:
             rows = db.execute("SELECT rowid, questions_json FROM interrupt_cards").fetchall()
             for row in rows:
                 try:
-                    questions = json.loads(row[1] or "[]")
+                    questions = json_depth.loads(row[1] or "[]")
                 except (TypeError, ValueError, RecursionError):
                     questions = []
                 clean = json.dumps(sanitize_questions(questions), ensure_ascii=False, separators=(",", ":"))
@@ -149,7 +151,7 @@ class WriteStore:
     @staticmethod
     def result(row):
         try:
-            value = json.loads(row.get("result_json") or "{}")
+            value = json_depth.loads(row.get("result_json") or "{}")
             return value if isinstance(value, dict) else {}
         except (TypeError, ValueError, RecursionError):
             return {}
@@ -230,7 +232,7 @@ class WriteStore:
         card = dict(row)
         try:
             from .write_client import sanitize_questions
-            card["questions"] = sanitize_questions(json.loads(card.get("questions_json") or "[]"))
+            card["questions"] = sanitize_questions(json_depth.loads(card.get("questions_json") or "[]"))
         except (TypeError, ValueError, RecursionError):
             card["questions"] = []
         card["can_respond"] = bool(card.get("can_respond"))

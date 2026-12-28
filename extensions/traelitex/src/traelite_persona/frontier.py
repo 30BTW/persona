@@ -6,7 +6,6 @@ are kept out of errors and logs.
 """
 import base64
 import hashlib
-import json
 import os
 import re
 import socket
@@ -18,6 +17,7 @@ from collections import OrderedDict, namedtuple
 from urllib.parse import unquote, urlencode, urlsplit
 from urllib.request import getproxies, proxy_bypass
 
+from . import json_depth
 from .trae_http import FRONTIER_KEY_PATH, USER_AGENT, UpstreamError, _is_challenge
 
 FRONTIER_HOST = "frontier-lite.trae.cn"
@@ -221,7 +221,7 @@ def decode_event(frame):
         frame = decode_frame(frame)
     text = frame.payload.decode("utf-8", "replace")
     try:
-        data = json.loads(text)
+        data = json_depth.loads(text)
     except (ValueError, RecursionError):
         data = text
     return {"event": frame.payload_type, "data": data, "service": frame.service,

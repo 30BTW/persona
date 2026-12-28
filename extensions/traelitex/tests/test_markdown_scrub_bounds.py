@@ -26,6 +26,10 @@ class MarkdownScrubBoundsTest(unittest.TestCase):
             ("bracket_angle", ")" + "[a](<[" * 8000),
             ("paren_bracket", ")" + "[a](x[)" * 8000),
             ("angle_bracket", ")" + "[a](<[>" * 8000),
+            ("unclosed_parens", "[a](x" + ")" * 100000),
+            ("unclosed_angle_gt", "[a](<x" + ">" * 100000),
+            ("unclosed_bracket_many", "[a](//cdn.example/a?sign=S" + "[b" * 5000 + ") "),
+            ("unclosed_bracket_angle_many", "[a](<//cdn.example/a?sign=S" + "[b" * 5000 + ">) "),
             ("bare_brackets", "http://a[" * 10000),
             ("many_bracket_groups", "[a](https://x.example/" + "[1]" * 20000 + "?sign=S)"),
         )
@@ -176,6 +180,21 @@ class MarkdownScrubBoundsTest(unittest.TestCase):
         self.assertNotIn("SECRET", out)
         self.assertNotIn("sign=", out)
         self.assertIn("[链接已移除]", out)
+
+    def test_unclosed_bracket_non_http_targets_are_scrubbed(self):
+        self.assertEqual(norm.scrub_text("[x](//cdn.example/a?sign=SECRET[b)"), "x")
+        self.assertEqual(norm.scrub_text("[x](ftp://host/a?token=SECRET[b)"), "x")
+        self.assertEqual(norm.scrub_text("[x](<//cdn.example/a?sign=SECRET[b>)"), "x")
+        self.assertEqual(norm.scrub_text("[x](//cdn.example/a?sign=SECRET[b) safe tail"), "x safe tail")
+        for text in ("[x](//cdn.example/a?sign=SECRET[b)",
+                     "[x](ftp://host/a?token=SECRET[b)",
+                     "[x](<//cdn.example/a?sign=SECRET[b>)",
+                     "[x](//cdn.example/a?sign=SECRET[b) safe tail",
+                     "[x](mailto:a@example.com?sign=SECRET[b)"):
+            out = norm.scrub_text(text)
+            self.assertNotIn("SECRET", out)
+            self.assertNotIn("sign=", out)
+            self.assertNotIn("token=", out)
 
 
 if __name__ == "__main__":

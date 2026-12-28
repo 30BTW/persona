@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 from email.utils import parsedate_to_datetime
 
-from . import normalizer, redact
+from . import json_depth, normalizer, redact
 
 # Business code of "not signed in" (static bundle: 0x29b955e6).
 CODE_NOT_SIGNED_IN = 700012006
@@ -41,7 +41,7 @@ class PassportReply:
 
     def json(self):
         try:
-            doc = json.loads(self.raw.decode("utf-8"))
+            doc = json_depth.loads(self.raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError, RecursionError):
             return {}
         return doc if isinstance(doc, dict) else {}
@@ -345,7 +345,7 @@ class Client:
         if _is_challenge(headers, b""):
             raise UpstreamError("challenge", 200, path=path)
         try:
-            doc = json.loads(raw.decode("utf-8"))
+            doc = json_depth.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError, RecursionError):
             if _is_challenge(headers, raw):
                 raise UpstreamError("challenge", 200, path=path)

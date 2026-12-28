@@ -4,13 +4,13 @@ Field names, enums and paging follow the live read-only probe of lite.trae.cn (2
 settle is marked "needs HAR" and kept behind one function each, so a capture changes one place.
 """
 import datetime
-import json
 import re
 import string
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from . import attachments as att
+from . import json_depth
 from . import redact
 
 # conversation.kind: 1 Agent 1v1, 2 project group, 3 video project, 4 code project (live probe + route table).
@@ -549,6 +549,10 @@ def _iter_markdown_targets(s, image=False):
     rb_or_nl_cache = None
     normal_scan_cache = None
     angle_scan_cache = None
+    paren_scan_upto = 0
+    paren_last = -1
+    gt_scan_upto = 0
+    gt_last = -1
     title_stop_cache = {"normal": None, "angle": None}
     ns_cache = {"paren": None, "dest_normal": None, "dest_angle": None,
                 "title_normal": None, "title_angle": None}
@@ -588,12 +592,38 @@ def _iter_markdown_targets(s, image=False):
         ns_cache[slot] = p
         return p
 
+    def last_paren_in(start, stop):
+        """Position of the last ')' in s[start:stop], scanning forward once (start/stop never decrease)."""
+        nonlocal paren_scan_upto, paren_last
+        if stop <= start:
+            return -1
+        p = paren_scan_upto if paren_scan_upto > start else start
+        while p < stop:
+            if s[p] == ")":
+                paren_last = p
+            p += 1
+        if stop > paren_scan_upto:
+            paren_scan_upto = stop
+        return paren_last if paren_last >= start else -1
+
+    def last_gt_in(start, stop):
+        """Position of the last '>' in s[start:stop], scanning forward once (start/stop never decrease)."""
+        nonlocal gt_scan_upto, gt_last
+        if stop <= start:
+            return -1
+        p = gt_scan_upto if gt_scan_upto > start else start
+        while p < stop:
+            if s[p] == ">":
+                gt_last = p
+            p += 1
+        if stop > gt_scan_upto:
+            gt_scan_upto = stop
+        return gt_last if gt_last >= start else -1
+
     def first_normal_stop(start):
         nonlocal normal_scan_cache
-        if normal_scan_cache is not None:
-            stop, ok = normal_scan_cache
-            if start <= stop:
-                return stop, ok
+        if normal_scan_cache is not None and start <= normal_scan_cache:
+            return normal_scan_cache
         i = start
         while i < n:
             c = s[i]
@@ -602,21 +632,22 @@ def _iter_markdown_targets(s, image=False):
                 if j < n and s[j] == "]":
                     i = j + 1
                     continue
-                normal_scan_cache = (i, False)
-                return i, False
+                # An unclosed bracket still ends the destination at the last ')' before the stop, so
+                # non-http destinations with sensitive parameters are scrubbed instead of leaking.
+                paren = last_paren_in(i, j)
+                normal_scan_cache = paren if paren >= 0 else j
+                return normal_scan_cache
             if c == ")" or c.isspace():
-                normal_scan_cache = (i, True)
-                return i, True
+                normal_scan_cache = i
+                return i
             i += 1
-        normal_scan_cache = (n, True)
-        return n, True
+        normal_scan_cache = n
+        return n
 
     def first_angle_stop(start):
         nonlocal angle_scan_cache
-        if angle_scan_cache is not None:
-            stop, ok = angle_scan_cache
-            if start <= stop:
-                return stop, ok
+        if angle_scan_cache is not None and start <= angle_scan_cache:
+            return angle_scan_cache
         i = start
         while i < n:
             c = s[i]
@@ -625,14 +656,15 @@ def _iter_markdown_targets(s, image=False):
                 if j < n and s[j] == "]":
                     i = j + 1
                     continue
-                angle_scan_cache = (i, False)
-                return i, False
+                gt = last_gt_in(i, j)
+                angle_scan_cache = gt if gt >= 0 else j
+                return angle_scan_cache
             if c == ">" or c == "\n":
-                angle_scan_cache = (i, True)
-                return i, True
+                angle_scan_cache = i
+                return i
             i += 1
-        angle_scan_cache = (n, True)
-        return n, True
+        angle_scan_cache = n
+        return n
 
     def first_title_stop(start, mode):
         cached = title_stop_cache[mode]
@@ -655,13 +687,11 @@ def _iter_markdown_targets(s, image=False):
 
     def parse_dest(dest_start):
         if s[dest_start] == "<":
-            gt, ok = first_angle_stop(dest_start + 1)
-            if not ok:
-                return None
+            gt = first_angle_stop(dest_start + 1)
             if gt < n and s[gt] == ">":
                 return gt + 1, "angle"
-        stop, ok = first_normal_stop(dest_start)
-        if not ok or stop <= dest_start:
+        stop = first_normal_stop(dest_start)
+        if stop <= dest_start:
             return None
         return stop, "normal"
 
@@ -1069,7 +1099,7 @@ def _json(v):
         return v
     if isinstance(v, str) and v[:1] in ("{", "["):
         try:
-            return json.loads(v)
+            return json_depth.loads(v)
         except (ValueError, RecursionError):
             return None
     return None
