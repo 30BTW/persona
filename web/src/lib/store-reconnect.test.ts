@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appSocketReady, syncConversationFeatures, applyMachine, checkSocket, connect, disconnect, evaluateHubCompat, getState, onAppSocket, onHello, onPrivateUIStream, onHubEvent, onUIPlacementMessage, reconnectNow, refresh, refreshAssistant, refreshTodos, reset, send } from "./store";
 import { clientCompatRefusal, isWriteBlockedByCompat } from "./api";
 import { offlineNow } from "./feedback";
+import { resetRoster, setRoster } from "./managers";
 import { liveEntry, resetLive } from "./live";
 import { messageFeedback } from "./message-send";
 import { clientInstance } from "./device-id";
@@ -71,6 +72,7 @@ beforeEach(() => {
 
 afterEach(() => {
   reset();
+  resetRoster();
   resetLive();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -525,15 +527,33 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     expect(fetched(fetcher)).not.toContain("/api/v1/todos");
   });
 
-  it("bounds discovery when the assistant profile arrives but the relay never advertises the contract", async () => {
+  it("releases immediately on the first interval once the default manager roster entry is known without the contract", async () => {
     mainPending = true;
+    setRoster({ default: "assistant", managers: [{ id: "assistant", name: "assistant", online: true }] });
     const held = holdFetch(["/assistant", "/tasks"]);
     online([]);
     held["/assistant"][0]({ main: "main" });
-    await vi.advanceTimersByTimeAsync(7999);
-    expect(fetched(fetcher)).not.toContain("/api/v1/tasks");
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(fetched(fetcher)).not.toContain("/api/v1/todos");
     await vi.advanceTimersByTimeAsync(1);
-    // Without the contract feature the bounded discovery falls back to the legacy /todos transport.
+    // The roster entry exists and omits the contract (hub omits false), so a legacy hub is known and does not wait
+    // through the second four-second interval.
+    expect(fetched(fetcher)).toContain("/api/v1/todos");
+    expect(fetched(fetcher)).not.toContain("/api/v1/tasks");
+  });
+
+  it("extends discovery only while the default manager roster entry has not arrived", async () => {
+    mainPending = true;
+    // No roster yet: the profile alone must not settle the contract status.
+    setRoster(null);
+    const held = holdFetch(["/assistant", "/tasks"]);
+    online([]);
+    held["/assistant"][0]({ main: "main" });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(fetched(fetcher)).not.toContain("/api/v1/todos");
+    // The roster arrives without the contract: the next interval releases to legacy.
+    setRoster({ default: "assistant", managers: [{ id: "assistant", name: "assistant", online: true }] });
+    await vi.advanceTimersByTimeAsync(4000);
     expect(fetched(fetcher)).toContain("/api/v1/todos");
     expect(fetched(fetcher)).not.toContain("/api/v1/tasks");
   });

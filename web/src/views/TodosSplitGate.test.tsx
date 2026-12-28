@@ -168,14 +168,16 @@ describe("old To-dos links", () => {
     expect(fetcher.mock.calls.every(([url]) => url === "/api/v1/tasks/revision")).toBe(true);
   });
 
-  it("moves from the transient contract-refusal state to Core Tasks once the roster publishes the contract", async () => {
+  it("moves from the transient pre-roster refusal to Core Tasks once the roster publishes the contract", async () => {
+    // `starting` is absent from the initial roster: the deep link names a manager whose registration snapshot is
+    // still pending, so the scoped 409 must stay retryable rather than confirm legacy.
+    const starting = { id: "starting", name: "Starting", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true };
     let release: ((response: Response) => void) | undefined;
     const fetcher = fetchFor((path) => path === "/api/v1/tasks/revision"
       ? new Promise<Response>((resolve) => { release = resolve; })
       : Response.json({}));
-    const address = "/todos?id=same&manager=work";
+    const address = "/todos?id=same&manager=starting";
     await mount(address);
-    // `work` is present in the roster but its contract flag is omitted while its first probe is in flight.
     expect(fetcher).toHaveBeenCalledWith("/api/v1/tasks/revision", expect.objectContaining({
       headers: expect.any(Headers),
     }));
@@ -183,14 +185,13 @@ describe("old To-dos links", () => {
     await settle();
     expect(host.textContent).toContain(t("todos-split.link_unknown"));
 
-    // The manager (re)connects and the roster publishes `tasks_contracts_v1`; the gate resolves from the roster and
-    // navigates without another profile read or a user retry.
+    // The manager registers and the roster publishes the contract for the same id (added once, no duplicate).
     await act(async () => setRoster({
       ...managers,
-      managers: [current, legacy, work, { ...work, tasks_contracts_v1: true, tasks_write_routes_v1: true }],
+      managers: [...managers.managers, starting],
     }));
     await settle();
-    expect(location.pathname + location.search).toBe("/tasks/same?manager=work");
+    expect(location.pathname + location.search).toBe("/tasks/same?manager=starting");
   });
 
   it("uses the target's optional module state and only offers setup for the calendar", async () => {

@@ -146,7 +146,6 @@ const fullAssistantProfile = {
   task_workspace_preference: "prefer-existing",
   agent_reply_wake_default: "immediate",
   workspace_cleanup_retention: "24h",
-  tasks_kernel: true,
   agent_auto_naming: true,
   agent_auto_naming_max: 2,
   agent_auto_naming_interval_hours: 24,
@@ -257,7 +256,7 @@ function installApiMock(
     if (path.endsWith("/model-config")) return json(modelConfigPayload);
     if (path.endsWith("/assistant/outbound-messages")) return json({ identity: "bot", privacy: "rules_and_model" });
     if (path.endsWith("/assistant/standing-authorizations")) return json({ revision: 2, authorizations: [] });
-    if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
+    if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true }] });
     if (path.endsWith("/connectors/github/auth")) {
       authReads.push({ headers: Object.fromEntries(new Headers(init?.headers).entries()), signal: init?.signal ?? null });
       return authAnswer?.() ?? json({ source: "device", machines: [] });
@@ -743,7 +742,7 @@ describe("Settings v2 AutomationPage", () => {
     Object.assign(getState(), {
       loaded: true,
       features: moduleActive ? [MODULES_FEATURE, "module.task-workspace"] : [MODULES_FEATURE],
-      assistant: { manager: "assistant", tasks_kernel: true },
+      assistant: { manager: "assistant" },
     });
 
     history.replaceState(null, "", "/settings?tab=automation#workspace-naming");
@@ -778,7 +777,7 @@ describe("Settings v2 AutomationPage", () => {
     Object.assign(getState(), {
       loaded: true,
       features: [MODULES_FEATURE],
-      assistant: { manager: "assistant", tasks_kernel: true },
+      assistant: { manager: "assistant" },
     });
 
     history.replaceState(null, "", "/settings?tab=automation#reply-wake-default");
@@ -810,7 +809,7 @@ describe("Settings v2 AutomationPage", () => {
     Object.assign(getState(), {
       loaded: true,
       features: [MODULES_FEATURE],
-      assistant: { manager: "assistant", tasks_kernel: true },
+      assistant: { manager: "assistant" },
     });
 
     history.replaceState(null, "", "/settings?tab=automation#reply-wake-default");
@@ -853,7 +852,7 @@ describe("Settings v2 AutomationPage", () => {
       if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
       if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
       if (path.endsWith("/agents/triage")) return json({ enabled: false });
-      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
+      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true }] });
       return json({});
     });
     vi.stubGlobal("fetch", fetcher);
@@ -956,7 +955,7 @@ describe("Settings v2 AutomationPage", () => {
       if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
       if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
       if (path.endsWith("/agents/triage")) return json({ enabled: false });
-      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
+      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true }] });
       return json({});
     });
     vi.stubGlobal("fetch", fetcher);
@@ -1060,7 +1059,7 @@ describe("Settings v2 AutomationPage", () => {
       if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
       if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
       if (path.endsWith("/agents/triage")) return json({ enabled: false });
-      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
+      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true }] });
       return json({});
     }));
 
@@ -1073,7 +1072,7 @@ describe("Settings v2 AutomationPage", () => {
     expect(host.querySelector('[data-settings-row="supervision-digest"]')).toBeNull();
   });
 
-  it("surfaces a Modules discovery row when Tasks Kernel is off with task-workspace enabled, and hides both when the module is off", async () => {
+  it("surfaces a Modules discovery row when the Core contract is advertised but task-workspace is off, and hides both when the module is off", async () => {
     registerModule({
       id: "task-workspace",
       feature: "module.task-workspace",
@@ -1081,18 +1080,19 @@ describe("Settings v2 AutomationPage", () => {
       description: () => "Task Workspace",
       load: async () => ({}),
     });
+    // The Core Task contract is available, but the task-workspace module is not enabled for this manager.
     Object.assign(getState(), {
       loaded: true,
-      features: [MODULES_FEATURE, "module.task-workspace"],
-      assistant: { manager: "assistant", tasks_kernel: false },
+      features: [MODULES_FEATURE, "tasks_contracts_v1"],
+      assistant: { manager: "assistant" },
     });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input).split("?")[0];
-      if (path.endsWith("/assistant")) return json({ ...fullAssistantProfile, tasks_kernel: false });
+      if (path.endsWith("/assistant")) return json({ ...fullAssistantProfile });
       if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
       if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
       if (path.endsWith("/agents/triage")) return json({ enabled: false });
-      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
+      if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true, module_features: ["modules"] }] });
       return json({});
     }));
 
@@ -1103,7 +1103,7 @@ describe("Settings v2 AutomationPage", () => {
     await act(async () => vi.dynamicImportSettled());
     await flush();
 
-    // Task Workspace setup opens its capability detail.
+    // The Core contract is advertised but the Task Workspace module is not active for this manager, so setup is offered.
     expect(host.querySelector('[data-settings-row="task-workspace-moved"]')).toBeNull();
     const enableRow = host.querySelector<HTMLButtonElement>('[data-settings-row="task-workspace-enable"]');
     expect(enableRow).not.toBeNull();

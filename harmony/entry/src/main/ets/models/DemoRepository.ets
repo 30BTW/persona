@@ -2516,7 +2516,6 @@ export class DemoRepository extends HubRepository {
           this.demoDeliveryGate,
           demoRecord(['state', 'reason'], ['missing', 'GitHub connector not signed in']),
           this.timelineHighlightsFlag,
-          true,
           this.intelligentUIV1Flag,
           this.visualAnswersDensityMode,
           this.todosV2AutoSeenMode,
