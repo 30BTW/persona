@@ -82,7 +82,7 @@ func WaitThread(ctx context.Context, pane, cwd, prompt string, began time.Time, 
 		scanBy := now().Add(p.HomeBudget())
 		for _, home := range p.Homes(pane) {
 			for _, r := range p.Rollouts(home, scanBy) {
-				if !sameCwd(r.Cwd, cwd, resolved, p.SameDir) || r.Mtime.Before(began.Add(-time.Second)) {
+				if r.Mtime.Before(began.Add(-time.Second)) || !sameCwd(r.Cwd, cwd, resolved, p.SameDir) {
 					continue
 				}
 				// A thread begun by this launch (not one resumed in the same

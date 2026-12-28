@@ -111,14 +111,13 @@ func NewThreadFilter(pane, waitCwd, resolvedCwd string, began time.Time, ownerPa
 	}
 }
 
-// MetaAccepts is the cheap completed-index gate that runs before a rollout is
-// opened/parsed or its public id is registered. It reads only index metadata:
-// subagent rollouts, a directory other than the wait's (raw, symlink-resolved
-// or equivalent by the injected directory identity port) and a file older than
-// the wait's start window are rejected without IO.
+// MetaAccepts is the completed-index gate that runs before a rollout is
+// opened/parsed or its public id is registered. Subagent rollouts and files
+// older than the wait's start window are rejected before directory identity
+// lookup. Fresh cwd candidates use the raw, symlink-resolved or injected
+// equivalent directory identity port.
 func (f ThreadFilter) MetaAccepts(sub bool, cwd string, mtime time.Time) bool {
-	return !sub && f.cwdMatches(cwd) &&
-		!mtime.Before(f.began.Add(-time.Second))
+	return !sub && !mtime.Before(f.began.Add(-time.Second)) && f.cwdMatches(cwd)
 }
 
 func (f ThreadFilter) cwdMatches(cwd string) bool {
