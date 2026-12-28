@@ -628,6 +628,8 @@ struct TabBarCount: View {
     let count: Int
     /// What VoiceOver says for it ("3 need you"); by default the exact number.
     var label: String? = nil
+    /// Surface color used for the outer cutout ring around the badge.
+    var ring: Color = Theme.pageBackground
 
     var body: some View {
         if let text = CountBadge.text(count) {
@@ -640,7 +642,7 @@ struct TabBarCount: View {
                 .frame(minWidth: Theme.Size.badge, minHeight: Theme.Size.badge)
                 .background(Theme.tabBarBadge, in: .capsule)
                 .padding(Theme.Shell.tabBarBadgeRing)
-                .background(Theme.pageBackground, in: .capsule)
+                .background(ring, in: .capsule)
                 .fixedSize()
                 .accessibilityLabel(label ?? String(count))
                 .accessibilityShowsLargeContentViewer()

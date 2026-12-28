@@ -5988,13 +5988,15 @@ struct ChatView: View {
                 }
                 .accessibilityIdentifier("chat-context-inspector-action")
             }
-            Button {
-                withAnimation(Theme.Motion.standard) { wideWidth.toggle() }
-            } label: {
-                Label(wideWidth ? String(localized: "Standard Width") : String(localized: "Wide Width"),
-                      systemImage: Theme.Icon.expand)
+            if Self.showsWideWidthToggle(isRegular: horizontalSizeClass == .regular, isPhone: UIDevice.current.userInterfaceIdiom == .phone) {
+                Button {
+                    withAnimation(Theme.Motion.standard) { wideWidth.toggle() }
+                } label: {
+                    Label(wideWidth ? String(localized: "Standard Width") : String(localized: "Wide Width"),
+                          systemImage: Theme.Icon.expand)
+                }
+                .accessibilityIdentifier("chat-width-toggle")
             }
-            .accessibilityIdentifier("chat-width-toggle")
         }
         if style == .dev, let host { hostedMenuItems(host) }
         if style == .dev, let session {
@@ -6922,6 +6924,12 @@ struct ChatView: View {
     static let readableWidth: CGFloat = 760
     /// Expanded reading measure for unfolded iPhone Duo so collapsed-sidebar landscape uses available width cleanly.
     static let duoReadableWidth: CGFloat = 880
+
+    /// Wide Width (1024 pt) only applies on regular non-phone screens (iPad); iPhone Duo's regular width stays below
+    /// `duoReadableWidth` (880 pt), so showing the toggle on phone would be a no-op.
+    nonisolated static func showsWideWidthToggle(isRegular: Bool, isPhone: Bool) -> Bool {
+        isRegular && !isPhone
+    }
     /// Opt-in wide reading measure on unfolded Duo / iPad (matches Web `VisualizationCard.WIDE_MAX`).
     static let wideReadableWidth: CGFloat = 1024
     /// The list's margin at its newest end (its top: the list is upside down): scrolled to the end, the newest message

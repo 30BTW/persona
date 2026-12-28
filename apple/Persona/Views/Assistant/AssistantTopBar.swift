@@ -407,8 +407,10 @@ struct AssistantTopBar: View {
     /// Unified full-width floating two-line Liquid Glass capsule top bar for Persona conversations on both expanded
     /// regular screens (Duo unfolded / iPad) and compact outer single-screen displays:
     /// - Uses shared `ConversationCapsuleTopBar` so Persona and Agent conversations have identical capsule chrome;
-    /// - Preserves sidebar/drawer entry + `SidebarWaitingBadge` and full title menu (Share, Knowledge, Details, Copy…);
-    /// - Keeps trailing actions restrained on narrow screens (no standalone Share circle; Info moves to menu on compact);
+    /// - Keeps the center purely two lines (title / copy confirmation + subtitle) with no dropdown chevron, matching
+    ///   `ChatView.agentCapsuleCenter()`;
+    /// - Moves the conversation menu (`AssistantTopBarMenuView`: Share, Knowledge, Details, Copy, Connection Details…)
+    ///   to the trailing circular `•••` button aligned with `ChatView.agentCapsuleTrailing(...)`;
     /// - Second line shows status, machine name, and pure context percentage (`89%`) without duplicating composer model.
     @inline(never) private func moshiBar(compact: Bool, drawerEntry: Bool, shellScaled: Bool) -> AnyView {
         let content = ConversationCapsuleTopBar(compact: compact) {
@@ -464,49 +466,42 @@ struct AssistantTopBar: View {
     @inline(never) private func moshiCenter() -> AnyView {
         let link = model.connection.shown
         let machineName = model.machine(model.hubRef(machineID))?.name
-        return Menu { AssistantTopBarMenuView(bar: self, link: link) } label: {
-            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                HStack(spacing: Theme.Space.xs) {
-                    if let hint {
-                        ThemedIcon(Theme.Icon.successFilled)
-                            .font(Theme.Font.captionStrong)
-                            .foregroundStyle(Theme.positive)
-                        Text(hint)
-                            .font(Theme.Font.bodyStrong)
-                            .foregroundStyle(Color.primary)
-                            .lineLimit(1)
-                    } else {
-                        Text(name)
-                            .font(Theme.Font.bodyStrong)
-                            .foregroundStyle(Color.primary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        ThemedIcon(Theme.Icon.expand)
-                            .font(Theme.Font.captionStrong)
-                            .foregroundStyle(.secondary)
-                    }
+        return VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            HStack(spacing: Theme.Space.xs) {
+                if let hint {
+                    ThemedIcon(Theme.Icon.successFilled)
+                        .font(Theme.Font.captionStrong)
+                        .foregroundStyle(Theme.positive)
+                    Text(hint)
+                        .font(Theme.Font.bodyStrong)
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                } else {
+                    Text(name)
+                        .font(Theme.Font.bodyStrong)
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
-                MoshiTopBarSubtitle(
-                    key: key,
-                    connection: link,
-                    machineName: machineName
-                )
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(link != .online ? String(localized: "\(name), \(ConnectionLabel.text(link, hubRestarting: model.hubUpdate?.restarting == true))") : name)
+            .accessibilityIdentifier("persona-avatar")
+            MoshiTopBarSubtitle(
+                key: key,
+                connection: link,
+                machineName: machineName
+            )
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .accessibilityLabel(link != .online ? String(localized: "\(name), \(ConnectionLabel.text(link, hubRestarting: model.hubUpdate?.restarting == true))") : name)
-        .accessibilityHint("Knowledge, details, copy directory and chat info")
-        .accessibilityIdentifier("persona-avatar")
-        .connectionDetails($showLink)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
         .stackSegment()
     }
 
     @inline(never) private func moshiTrailing(compact: Bool) -> AnyView {
-        HStack(spacing: compact ? Theme.Space.xs : Theme.Space.s) {
+        let link = model.connection.shown
+        return HStack(spacing: compact ? Theme.Space.xs : Theme.Space.s) {
             if showsKnowledgeShortcut {
                 ConversationTopBarCircleButton(
                     symbol: Theme.Icon.knowledge,
@@ -536,6 +531,14 @@ struct AssistantTopBar: View {
                     newConversation()
                 }
             }
+            Menu { AssistantTopBarMenuView(bar: self, link: link) } label: {
+                ConversationTopBarCircleLabel(symbol: Theme.Icon.more)
+            }
+            .labelOnlyMenu()
+            .accessibilityLabel("More")
+            .accessibilityHint("Knowledge, details, copy directory and chat info")
+            .accessibilityIdentifier("assistant-top-more")
+            .connectionDetails($showLink)
         }
         .stackSegment()
     }
