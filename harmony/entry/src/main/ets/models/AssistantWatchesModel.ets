@@ -391,12 +391,16 @@ export class AssistantWatchesModel {
         headers
       );
       if (epoch !== this.scopeEpoch) return false;
+      this.deletedIds.delete(watch.id);
+      this.readSeq++;
       toastCenter.success(tr('assistant_watches_deleted').replace('{title}', before.title));
       return true;
     } catch (err) {
       if (epoch !== this.scopeEpoch) return false;
       const status = readFailureStatus(err as Object);
       if (status === 404) {
+        this.deletedIds.delete(watch.id);
+        this.readSeq++;
         return true;
       }
       this.deletedIds.delete(watch.id);
