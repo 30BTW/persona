@@ -139,24 +139,20 @@ func codexOwnProcess(argv []string) string { return codexstart.OwnProcess(argv) 
 // A managed launcher's -- can precede every caller argument. Defer injection until Launch has assembled its argv.
 const codexBypassEnv = "PERSONA_CODEX_BYPASS_PERMISSIONS"
 
-func codexBypassArgs(argv []string) []string {
-	return codexstart.BypassArgs(argv, codexValueFlags)
-}
-
 // codexBypassArgv is launcher's words argv with the flag that runs Codex without approvals or sandbox, for a start in
 // bypassPermissions: a managed launcher whose own arguments end in "--" gets it through Launch (codexBypassEnv).
 func (n *Node) codexBypassArgv(launcher string, argv []string) []string {
 	if managed, ok := n.managedLauncher(launcher); ok && len(argv) >= 3 && slices.Equal(argv[:3], []string{n.bin, "launch", launcher}) {
 		// Only this wrapper executes managed Args; a same-name shell alias takes precedence.
 		args := append(slices.Clone(managed.Args), argv[3:]...)
-		if len(codexBypassArgs(args)) == len(args) {
+		if len(codexstart.BypassArgs(args, codexstart.ValueFlags)) == len(args) {
 			return argv
 		}
 		if slices.Contains(managed.Args, "--") {
 			return append([]string{codexBypassEnv + "=1"}, argv...)
 		}
 	}
-	return codexBypassArgs(argv)
+	return codexstart.BypassArgs(argv, codexstart.ValueFlags)
 }
 
 // insertBeforeDashDash puts extra in the option region of args, leaving the separator and prompt suffix in place.
@@ -166,7 +162,7 @@ func insertBeforeDashDash(args, extra []string) []string {
 
 // codexArgvHasModelOrProfile reports whether argv specifies a model, profile, or local-provider flag before "--".
 func codexArgvHasModelOrProfile(argv []string) bool {
-	return codexstart.HasModelOrProfile(argv, codexValueFlags)
+	return codexstart.HasModelOrProfile(argv, codexstart.ValueFlags)
 }
 
 func (n *Node) codexConfigHomeForArgv(argv []string) (codexHome string, plainCodex bool) {

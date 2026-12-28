@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -273,7 +274,7 @@ func gatewayLiveSetup(t *testing.T) *gatewayLive {
 
 // run is `personad launch` of l with args as Launch builds it, without the node: the provider's environment over the
 // inherited one (its clear list, ENABLE_TOOL_SEARCH among it when the provider sets one), its settings env as the
-// --settings a start passes, and, with guard, a tier alias on the command line mapped (gatewayModelArgs). It answers
+// --settings a start passes, and, with guard, a tier alias on the command line mapped (modelswitch.GatewayModelArgsFor). It answers
 // claude's result and the requests the edge saw.
 func (g *gatewayLive) run(l proto.ManagedLauncher, env map[string]string, guard bool, args ...string) (map[string]any, []edgeRequest) {
 	g.t.Helper()
@@ -284,7 +285,7 @@ func (g *gatewayLive) run(l proto.ManagedLauncher, env map[string]string, guard 
 		g.t.Fatal(err)
 	}
 	if guard {
-		args = gatewayModelArgs(args, list, func(msg string) { g.t.Log("personad launch: " + msg) })
+		args = modelswitch.GatewayModelArgsFor(args, list, false, func(msg string) { g.t.Log("personad launch: " + msg) })
 	}
 	argv := append([]string{"-p", "Reply with OK only.", "--output-format", "json", "--settings", file}, args...)
 	if mcp := os.Getenv("GATEWAYLIVE_MCP"); mcp != "" {
@@ -294,7 +295,7 @@ func (g *gatewayLive) run(l proto.ManagedLauncher, env map[string]string, guard 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, g.claude, argv...)
 	cmd.Dir = g.cwd
-	cmd.Env = append(withoutEnv(g.base, withProviderToolSearch(envClearFor(l), list)), list...)
+	cmd.Env = append(withoutEnv(g.base, modelswitch.WithProviderToolSearch(envClearFor(l), list)), list...)
 	g.edge.mu.Lock()
 	before := len(g.edge.seen)
 	g.edge.mu.Unlock()

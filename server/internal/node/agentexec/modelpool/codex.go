@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/shellcmd"
@@ -167,49 +168,6 @@ func ResolveCodexCommand(ctx context.Context, bin string, argv, env []string, di
 	return cmd, nil
 }
 
-// codexValueFlags are Codex's options that take the next argument as their
-// value, so that value is no option itself. This mirrors the node's flag table
-// for the provider-selection decision; the node keeps its own table for its
-// other launcher scans.
-var codexValueFlags = map[string]bool{"-m": true, "--model": true, "-c": true, "--config": true, "-p": true, "--profile": true,
-	"-s": true, "--sandbox": true, "-a": true, "--ask-for-approval": true, "-C": true, "--cd": true, "-i": true, "--image": true,
-	"--enable": true, "--disable": true, "--add-dir": true, "--local-provider": true, "--output-schema": true, "--color": true,
-	"-o": true, "--output-last-message": true}
-
-// ChoosesProvider reports whether Codex's options in args pick a model provider
-// or profile themselves (-c model_provider=…, in any spelling, -p / --profile,
-// --oss). Options end at "--": what follows is the prompt, whatever it says.
-func ChoosesProvider(args []string) bool {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			return false
-		}
-		if !strings.HasPrefix(a, "-") || a == "-" {
-			continue
-		}
-		flag, val, attached := a, "", false
-		if strings.HasPrefix(a, "--") {
-			flag, val, attached = strings.Cut(a, "=")
-		} else if len(a) > 2 { // -cKEY=V, -pNAME: a short option with its value attached
-			flag, val, attached = a[:2], strings.TrimPrefix(a[2:], "="), true
-		}
-		if !attached && codexValueFlags[flag] && i+1 < len(args) {
-			i++
-			val = args[i]
-		}
-		key, _, _ := strings.Cut(val, "=")
-		trimmedKey := strings.TrimSpace(key)
-		switch {
-		case flag == "--oss", flag == "-p", flag == "--profile":
-			return true
-		case (flag == "-c" || flag == "--config") && (trimmedKey == "model_provider" || trimmedKey == "profile"):
-			return true
-		}
-	}
-	return false
-}
-
 const codexSystemConfig = "/etc/codex/config.toml"
 
 // CodexRunProvider reads the launcher's provider configuration and rewrites
@@ -228,7 +186,7 @@ func codexRunProvider(runArgs, runEnv []string, profile, system string, managed 
 	paths := []string{system, filepath.Join(profile, "config.toml")}
 	if managed {
 		paths = paths[1:]
-		if envValue(runEnv, "CODEX_HOME") == "" && !ChoosesProvider(runArgs) {
+		if envValue(runEnv, "CODEX_HOME") == "" && !codexstart.ChoosesProvider(runArgs) {
 			paths = nil
 		}
 	}
@@ -291,7 +249,7 @@ func codexRunProvider(runArgs, runEnv []string, profile, system string, managed 
 			profileFlag, hasProfile = strings.TrimPrefix(arg[2:], "="), true
 		case arg == "--ignore-user-config":
 			continue
-		case codexValueFlags[arg]:
+		case codexstart.ValueFlags[arg]:
 			args = append(args, arg)
 			if len(rest) > 0 {
 				args = append(args, rest[0])

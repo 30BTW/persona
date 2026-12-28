@@ -16,7 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodel"
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -95,7 +95,7 @@ type codexCatalogInput struct {
 // codexCatalogInputOf is l's lookup input; false when l is no Codex provider with a gateway and a key of Persona's to
 // describe (its arguments choose their own provider or profile).
 func codexCatalogInputOf(l proto.ManagedLauncher) (codexCatalogInput, bool) {
-	if l.AgentType() != "codex" || modelpool.ChoosesProvider(l.Args) {
+	if l.AgentType() != "codex" || codexstart.ChoosesProvider(l.Args) {
 		return codexCatalogInput{}, false
 	}
 	own := managedEnv(l)
@@ -215,7 +215,7 @@ func probeCodexCatalog(ctx context.Context, base, key, version string, env map[s
 		Paths:      codexCatalogPaths,
 		Timeout:    codexCatalogTimeout,
 		MaxBytes:   codexCatalogMost,
-		SessionEnv: openCodeSessionEnv,
+		SessionEnv: codexstart.OpenCodeSessionEnv,
 		NewClient:  gatewayClient,
 	}, base, key, version, env)
 }
