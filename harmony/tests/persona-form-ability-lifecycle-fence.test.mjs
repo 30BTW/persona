@@ -122,8 +122,19 @@ const PersonaFormAbility = mod.default;
 const {
   WIDGET_FORM_IDS_KEY,
   WIDGET_FORM_DIMS_KEY,
-  WIDGET_FORM_NAMES_KEY
+  WIDGET_FORM_NAMES_KEY,
+  WIDGET_CARDS_SNAPSHOT_KEY,
+  WIDGET_SNAPSHOT_KEY,
+  WIDGET_PENDING_TODO_TOGGLES_KEY
 } = mod;
+const {
+  buildWidgetCardsSnapshot,
+  parsePendingTodoToggles,
+  parseWidgetCardsSnapshot,
+  serializeWidgetCardsSnapshot,
+  toCardFormBindingObject
+} = await import('../entry/src/main/ets/core/WidgetCards.ts');
+const { buildWidgetSnapshot, serializeWidgetSnapshot } = await import('../entry/src/main/ets/core/WidgetSnapshot.ts');
 
 function resetEnv() {
   mockEnv.storeData = new Map();
@@ -185,6 +196,130 @@ test('PersonaFormAbility fences onAddForm/onSizeChanged against onRemoveForm and
 
   const idsAfterErr = JSON.parse(mockEnv.storeData.get(WIDGET_FORM_IDS_KEY) || '[]');
   assert.deepEqual(idsAfterErr, [], 'permanent updateForm error in pushFormUpdate must forget dead form');
+
+  // If onAddForm re-adds a storage-discovered form while its permanent-error forgetForm is suspended,
+  // the stale forgetForm must NOT erase the newly added form.
+  resetEnv();
+  mockEnv.storeData.set(WIDGET_FORM_IDS_KEY, JSON.stringify(['20003']));
+  mockEnv.storeData.set(WIDGET_FORM_DIMS_KEY, JSON.stringify({ '20003': '2*4' }));
+  mockEnv.storeData.set(WIDGET_FORM_NAMES_KEY, JSON.stringify({ '20003': 'PersonaWidgetCard' }));
+  let failOnce = true;
+  mockEnv.onUpdateForm = async () => {
+    if (failOnce) {
+      failOnce = false;
+      const err = new Error('form_not_exist');
+      err.code = 16501001;
+      throw err;
+    }
+  };
+  const forgetGate = createDeferred();
+  let uCount = 0;
+  mockEnv.onUpdate = async () => {
+    uCount++;
+    if (uCount === 1) await forgetGate.promise;
+  };
+  const ability3 = new PersonaFormAbility();
+  ability3.onUpdateForm('20003');
+  await flushMicrotasks();
+  ability3.onAddForm({
+    parameters: {
+      'ohos.extra.param.key.form_identity': '20003',
+      'ohos.extra.param.key.form_dimension': 4,
+      'ohos.extra.param.key.form_name': 'TodosInteractiveWidget'
+    }
+  });
+  await flushMicrotasks();
+  forgetGate.resolve();
+  await flushMicrotasks(12);
+  assert.deepEqual(JSON.parse(mockEnv.storeData.get(WIDGET_FORM_IDS_KEY) || '[]'), ['20003']);
+  assert.equal(JSON.parse(mockEnv.storeData.get(WIDGET_FORM_DIMS_KEY) || '{}')['20003'], '4*4');
+});
+
+test('PersonaFormAbility fences queued onFormEvent toggle across onRemoveForm and onAddForm re-addition', async () => {
+  resetEnv();
+  const now = 1_700_000_000_000;
+  const cards = buildWidgetCardsSnapshot({
+    profileId: 'hub-1',
+    managerId: 'mgr-1',
+    todos: [{ id: 'todo-1', title: 'Race task', done: false, urgent: false, dueDate: '', dueAt: '', stage: '', state: 'open' }],
+    updatedAt: now
+  });
+  mockEnv.storeData.set(WIDGET_CARDS_SNAPSHOT_KEY, serializeWidgetCardsSnapshot(cards));
+  mockEnv.storeData.set(WIDGET_SNAPSHOT_KEY, serializeWidgetSnapshot(buildWidgetSnapshot({ openTodos: 1, updatedAt: now })));
+  mockEnv.storeData.set(WIDGET_FORM_IDS_KEY, JSON.stringify(['50001']));
+  mockEnv.storeData.set(WIDGET_FORM_DIMS_KEY, JSON.stringify({ '50001': '2*4' }));
+  mockEnv.storeData.set(WIDGET_FORM_NAMES_KEY, JSON.stringify({ '50001': 'TodosInteractiveWidget' }));
+  const bound = JSON.parse(toCardFormBindingObject('TodosInteractiveWidget', cards, '2*4', now).todosJson)[0];
+
+  // Block widgetDeliveryQueue via an in-flight onUpdateForm so the toggle event stays queued behind it.
+  const queueGate = createDeferred();
+  let blockedOnce = true;
+  mockEnv.onGetMany = async () => {
+    if (blockedOnce) {
+      blockedOnce = false;
+      await queueGate.promise;
+    }
+  };
+
+  const ability = new PersonaFormAbility();
+  ability.onUpdateForm('50001');
+  await flushMicrotasks();
+
+  // Queue a valid versioned toggle_todo event on form 50001, then remove and re-add the same formId.
+  ability.onFormEvent('50001', JSON.stringify({
+    op: 'toggle_todo',
+    todoId: 'todo-1',
+    done: true,
+    renderId: bound.renderId
+  }));
+  ability.onRemoveForm('50001');
+  ability.onAddForm({
+    parameters: {
+      'ohos.extra.param.key.form_identity': '50001',
+      'ohos.extra.param.key.form_dimension': 3,
+      'ohos.extra.param.key.form_name': 'TodosInteractiveWidget'
+    }
+  });
+
+  // Release the queue: the stale queued toggle must commit 0 WAL mutations!
+  queueGate.resolve();
+  await flushMicrotasks(24);
+
+  const persistedCards = parseWidgetCardsSnapshot(mockEnv.storeData.get(WIDGET_CARDS_SNAPSHOT_KEY) || '');
+  const pending = parsePendingTodoToggles(mockEnv.storeData.get(WIDGET_PENDING_TODO_TOGGLES_KEY) || '');
+  assert.equal(persistedCards.todos[0].done, false, 'queued toggle from removed form must not mutate task after re-add');
+  assert.deepEqual(pending, [], 'queued toggle from removed form must commit 0 WAL mutations after re-add');
+  assert.deepEqual(JSON.parse(mockEnv.storeData.get(WIDGET_FORM_IDS_KEY) || '[]'), ['50001']);
+
+  // Also verify fencing when onRemoveForm -> onAddForm races while handleInteractiveTodoToggle is suspended on store update.
+  const storeGate = createDeferred();
+  let gateUpdateOnce = true;
+  mockEnv.onUpdate = async () => {
+    if (gateUpdateOnce) {
+      gateUpdateOnce = false;
+      await storeGate.promise;
+    }
+  };
+  ability.onFormEvent('50001', JSON.stringify({
+    op: 'toggle_todo',
+    todoId: 'todo-1',
+    done: true,
+    renderId: bound.renderId
+  }));
+  await flushMicrotasks();
+  ability.onRemoveForm('50001');
+  ability.onAddForm({
+    parameters: {
+      'ohos.extra.param.key.form_identity': '50001',
+      'ohos.extra.param.key.form_dimension': 3,
+      'ohos.extra.param.key.form_name': 'TodosInteractiveWidget'
+    }
+  });
+  storeGate.resolve();
+  await flushMicrotasks(24);
+  assert.equal(parseWidgetCardsSnapshot(mockEnv.storeData.get(WIDGET_CARDS_SNAPSHOT_KEY) || '').todos[0].done, false);
+  assert.deepEqual(parsePendingTodoToggles(mockEnv.storeData.get(WIDGET_PENDING_TODO_TOGGLES_KEY) || ''), []);
+  assert.deepEqual(JSON.parse(mockEnv.storeData.get(WIDGET_FORM_IDS_KEY) || '[]'), ['50001']);
 });
 
 test('PersonaFormAbility fences rapid onSizeChanged so older dimension cannot overwrite newer dimension', async () => {

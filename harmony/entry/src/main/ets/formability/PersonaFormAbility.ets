@@ -61,6 +61,7 @@ interface ToggleCommitOutput {
 
 export default class PersonaFormAbility extends FormExtensionAbility {
   private formEpochs: Map<string, number> = new Map();
+  private addedForms: Set<string> = new Set();
   private removedForms: Set<string> = new Set();
   private latestDims: Map<string, string> = new Map();
   private latestNames: Map<string, WidgetFormName> = new Map();
@@ -69,6 +70,7 @@ export default class PersonaFormAbility extends FormExtensionAbility {
     const next = (this.formEpochs.get(formId) ?? 0) + 1;
     this.formEpochs.set(formId, next);
     if (removed) {
+      this.addedForms.delete(formId);
       this.removedForms.add(formId);
       this.latestDims.delete(formId);
       this.latestNames.delete(formId);
@@ -144,7 +146,7 @@ export default class PersonaFormAbility extends FormExtensionAbility {
         this.context,
         [WIDGET_FORM_IDS_KEY, WIDGET_FORM_DIMS_KEY, WIDGET_FORM_NAMES_KEY],
         (current: Record<string, string>): WidgetStoreMutation<void> => {
-          if (expectedEpoch !== undefined && ((this.formEpochs.get(formId) ?? 0) !== expectedEpoch || !this.removedForms.has(formId))) {
+          if (expectedEpoch !== undefined && (this.formEpochs.get(formId) ?? 0) !== expectedEpoch) {
             return { writes: {}, result: undefined };
           }
           const ids = parseFormIds(current[WIDGET_FORM_IDS_KEY] || '').filter((id: string) => id !== formId);
@@ -185,8 +187,15 @@ export default class PersonaFormAbility extends FormExtensionAbility {
       return true;
     } catch (err) {
       if (isPermanentFormUpdateError(err as Object) && this.isFormEpochCurrent(formId, expectedEpoch)) {
-        const removeEpoch = this.bumpFormEpoch(formId, true);
-        void this.forgetForm(formId, removeEpoch);
+        if (this.addedForms.has(formId)) {
+          const removeEpoch = this.bumpFormEpoch(formId, true);
+          await this.forgetForm(formId, removeEpoch);
+        } else {
+          const pruneEpoch = this.bumpFormEpoch(formId, false);
+          this.latestDims.delete(formId);
+          this.latestNames.delete(formId);
+          await this.forgetForm(formId, pruneEpoch);
+        }
       }
       return false;
     }
@@ -222,11 +231,15 @@ export default class PersonaFormAbility extends FormExtensionAbility {
     });
   }
 
-  private async handleInteractiveTodoToggle(formId: string, intent: WidgetTodoIntent): Promise<void> {
-    if (!validFormId(formId) || this.removedForms.has(formId)) return;
+  private async handleInteractiveTodoToggle(
+    formId: string,
+    intent: WidgetTodoIntent,
+    expectedEpoch: number
+  ): Promise<void> {
+    if (!validFormId(formId) || !this.isFormEpochCurrent(formId, expectedEpoch)) return;
     const minSeq = widgetDeliveryQueue.currentSeq();
     await widgetDeliveryQueue.enqueue(async (): Promise<boolean> => {
-      if (widgetDeliveryQueue.clearedSince(minSeq) || this.removedForms.has(formId)) return false;
+      if (widgetDeliveryQueue.clearedSince(minSeq) || !this.isFormEpochCurrent(formId, expectedEpoch)) return false;
       try {
         const committed = await widgetSharedStore.update<ToggleCommitOutput>(
           this.context,
@@ -247,7 +260,8 @@ export default class PersonaFormAbility extends FormExtensionAbility {
             const names = parseFormNames(current[WIDGET_FORM_NAMES_KEY] || '');
 
             const applied = applyOptimisticTodoToggle(cards, queue, intent, Date.now());
-            if (widgetDeliveryQueue.clearedSince(minSeq) || !applied.changed || !formIds.includes(formId) || names[formId] !== 'TodosInteractiveWidget') {
+            if (widgetDeliveryQueue.clearedSince(minSeq) || !this.isFormEpochCurrent(formId, expectedEpoch) ||
+              !applied.changed || !formIds.includes(formId) || names[formId] !== 'TodosInteractiveWidget') {
               return {
                 writes: {},
                 result: {
@@ -295,18 +309,20 @@ export default class PersonaFormAbility extends FormExtensionAbility {
 
         if (widgetDeliveryQueue.clearedSince(minSeq)) return false;
         if (!committed.changed) {
-          if ((!committed.cards.profileId && !committed.cards.demoMode) || this.removedForms.has(formId)) return false;
-          const epoch = this.formEpochs.get(formId) ?? 0;
+          if ((!committed.cards.profileId && !committed.cards.demoMode) || !this.isFormEpochCurrent(formId, expectedEpoch)) {
+            return false;
+          }
           const dim = this.latestDims.get(formId) || committed.dims[formId] || '2*4';
           const formName = this.latestNames.get(formId) || committed.names[formId] || 'PersonaWidgetCard';
-          return this.deliverSingleForm(formId, formName, dim, committed.legacy, committed.cards, minSeq, epoch);
+          return this.deliverSingleForm(formId, formName, dim, committed.legacy, committed.cards, minSeq, expectedEpoch);
         }
 
         widgetDeliveryQueue.markExternalMutation();
         for (let i = 0; i < committed.targets.length; i++) {
           const targetId = committed.targets[i];
           if (widgetDeliveryQueue.clearedSince(minSeq) || this.removedForms.has(targetId)) continue;
-          const targetEpoch = this.formEpochs.get(targetId) ?? 0;
+          const targetEpoch = targetId === formId ? expectedEpoch : (this.formEpochs.get(targetId) ?? 0);
+          if (!this.isFormEpochCurrent(targetId, targetEpoch)) continue;
           const dim = this.latestDims.get(targetId) || committed.dims[targetId] || '2*4';
           const formName = this.latestNames.get(targetId) || committed.names[targetId] ||
             (targetId === formId ? 'TodosInteractiveWidget' : 'PersonaWidgetCard');
@@ -336,6 +352,7 @@ export default class PersonaFormAbility extends FormExtensionAbility {
 
     if (validFormId(formId)) {
       const epoch = this.bumpFormEpoch(formId, false);
+      this.addedForms.add(formId);
       this.latestDims.set(formId, dim);
       this.latestNames.set(formId, formName);
       this.recordForm(formId, dim, formName, epoch)
@@ -362,12 +379,12 @@ export default class PersonaFormAbility extends FormExtensionAbility {
 
   onFormEvent(formId: string, message: string): void {
     if (!validFormId(formId) || this.removedForms.has(formId)) return;
+    const epoch = this.formEpochs.get(formId) ?? 0;
     const parsed = parseWidgetFormEvent(message);
     if (parsed.op === 'toggle_todo' && parsed.intent) {
-      void this.handleInteractiveTodoToggle(formId, parsed.intent);
+      void this.handleInteractiveTodoToggle(formId, parsed.intent, epoch);
       return;
     }
-    const epoch = this.formEpochs.get(formId) ?? 0;
     void this.pushFormUpdate(formId, undefined, undefined, epoch);
   }
 

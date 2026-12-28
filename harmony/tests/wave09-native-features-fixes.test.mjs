@@ -174,6 +174,7 @@ const {
   parseFormIds,
   parseWidgetCardsSnapshot,
   serializeWidgetCardsSnapshot,
+  toCardFormBindingObject,
   toOverviewWidgetBindingObject
 } = await import('../entry/src/main/ets/core/WidgetCards.ts');
 const { serializeWidgetSnapshot, buildWidgetSnapshot } = await import('../entry/src/main/ets/core/WidgetSnapshot.ts');
@@ -373,25 +374,26 @@ test('PersonaFormAbility: prunes permanent FormKit errors on both async rejectio
     state.widgetStore.set(WIDGET_STORE_FORM_IDS_KEY, JSON.stringify(['101', '102', '103']));
     state.widgetStore.set(WIDGET_STORE_FORM_DIMS_KEY, JSON.stringify({ '101': '2*4', '102': '2*4', '103': '2*4' }));
     state.widgetStore.set(WIDGET_STORE_FORM_NAMES_KEY, JSON.stringify({ '101': 'TodosInteractiveWidget', '102': 'PersonaWidgetCard', '103': 'PersonaWidgetCard' }));
+    return JSON.parse(toCardFormBindingObject('TodosInteractiveWidget', cards, '2*4', now).todosJson)[0].renderId;
   };
 
   // Case 1: async rejection 16501001 on 102, transient 16501002 on 103.
-  seedStore(1_700_000_000_000);
+  const renderId1 = seedStore(1_700_000_000_000);
   state.formErrorById.set('102', 16501001);
   state.formErrorById.set('103', 16501002);
 
   const ability = new PersonaFormAbility();
-  ability.onFormEvent('101', JSON.stringify({ op: 'toggle_todo', todoId: 'todo-1' }));
+  ability.onFormEvent('101', JSON.stringify({ op: 'toggle_todo', todoId: 'todo-1', done: true, renderId: renderId1 }));
   await new Promise((r) => setTimeout(r, 30));
 
   assert.deepEqual(parseFormIds(state.widgetStore.get(WIDGET_STORE_FORM_IDS_KEY) || ''), ['101', '103']);
   assert.equal(parseWidgetCardsSnapshot(state.widgetStore.get(WIDGET_STORE_CARDS_KEY)).todos[0].done, true);
 
   // Case 2: synchronous throw 16501003 on 102 must still prune 102 AND deliver updateForm to 103 (without double-pushing 101).
-  seedStore(1_700_000_010_000);
+  const renderId2 = seedStore(1_700_000_010_000);
   state.formSyncThrowById.set('102', 16501003);
 
-  ability.onFormEvent('101', JSON.stringify({ op: 'toggle_todo', todoId: 'todo-1' }));
+  ability.onFormEvent('101', JSON.stringify({ op: 'toggle_todo', todoId: 'todo-1', done: true, renderId: renderId2 }));
   await new Promise((r) => setTimeout(r, 30));
 
   assert.deepEqual(parseFormIds(state.widgetStore.get(WIDGET_STORE_FORM_IDS_KEY) || ''), ['101', '103']);

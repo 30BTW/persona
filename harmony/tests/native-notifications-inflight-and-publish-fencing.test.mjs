@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const state = {
   granted: true,
@@ -29,7 +29,13 @@ registerHooks({
     if (specifier === '@kit.NotificationKit') return { url: 'nn-fence:notifications', shortCircuit: true };
     if (specifier === '@kit.AbilityKit') return { url: 'nn-fence:ability', shortCircuit: true };
     if (specifier.endsWith('/design/Strings')) return { url: 'nn-fence:strings', shortCircuit: true };
-    if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.')) {
+    if ((context.parentURL?.endsWith('.ets') || context.parentURL?.endsWith('.ts')) && specifier.startsWith('.') &&
+      !specifier.endsWith('.ets') && !specifier.endsWith('.ts')) {
+      const base = new URL(specifier, context.parentURL);
+      for (const ext of ['.ets', '.ts']) {
+        const candidate = new URL(base.href + ext);
+        if (existsSync(candidate)) return { url: candidate.href, shortCircuit: true };
+      }
       return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
     }
     return next(specifier, context);

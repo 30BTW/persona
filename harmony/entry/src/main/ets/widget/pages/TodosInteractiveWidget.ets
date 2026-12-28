@@ -96,13 +96,22 @@ struct TodosInteractiveWidget {
 
   private toggleTodo(item: CardTodoRow): void {
     if (!item.id) return;
+    if (item.renderId) {
+      postCardAction(this, {
+        action: 'message',
+        params: {
+          op: 'toggle_todo',
+          todoId: item.id,
+          done: !item.done,
+          renderId: item.renderId
+        }
+      });
+      return;
+    }
     postCardAction(this, {
       action: 'message',
       params: {
-        op: 'toggle_todo',
-        todoId: item.id,
-        done: !item.done,
-        renderId: item.renderId
+        op: 'refresh'
       }
     });
   }
@@ -297,7 +306,7 @@ struct TodosInteractiveWidget {
         Column({ space: 6 }) {
           ForEach(this.visibleRows(), (item: CardTodoRow) => {
             this.todoItemRow(item)
-          }, (item: CardTodoRow) => (item.renderId || item.id) + ':' + (item.done ? '1' : '0') + ':' + (item.urgent ? '1' : '0') + ':' + item.dueLabel + ':' + item.title)
+          }, (item: CardTodoRow) => item.id + ':' + item.renderId + ':' + (item.done ? '1' : '0') + ':' + (item.urgent ? '1' : '0') + ':' + item.dueLabel + ':' + item.title)
         }
         .width('100%')
         .layoutWeight(1)

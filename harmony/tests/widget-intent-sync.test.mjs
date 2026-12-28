@@ -248,12 +248,38 @@ for (const change of ['Hub', 'manager', 'demo mode', 'same-value row revision'])
   });
 }
 
-test('R19 an old card message without immutable render ownership has refresh authority only', async () => {
-  const { event } = await fixture();
-  const count = state.publications.length;
-  await event({ op: 'toggle_todo', todoId: 'T' });
-  assert.deepEqual({ queue: queued(), shown: done(visible()), refreshed: state.publications.length > count },
-    { queue: [], shown: false, refreshed: true });
+test('R19 bare legacy and partial toggle_todo messages fail closed to refresh-only and push versioned renderId bindings', async () => {
+  for (const initial of [false, true]) {
+    const { model, event } = await fixture(initial);
+    const before = state.publications.length;
+    await event({ op: 'toggle_todo', todoId: 'T' });
+    await event({ op: 'toggle_todo', todoId: 'T', done: !initial });
+    await event({ op: 'toggle_todo', todoId: 'T', renderId: 'stale-without-done' });
+    await event({ op: 'toggle_todo', todoId: 'T', done: !initial, renderId: '' });
+    await drainPendingWidgetTodoToggles({}, model);
+    assert.deepEqual({ queue: queued(), patches: state.patches, shown: done(visible()), cached: cached(), refreshed: state.publications.length > before },
+      { queue: [], patches: [], shown: initial, cached: initial, refreshed: true });
+    // The refresh delivered a verified renderId binding so the next tap succeeds with explicit intent.
+    const nextTap = displayedTap(visible())();
+    assert.equal(typeof nextTap.renderId, 'string');
+    assert.ok(nextTap.renderId.length > 0);
+    assert.equal(nextTap.done, !initial);
+  }
+
+  // After switching Hub or manager, a bare legacy tap can never mutate the new owner even before repaint.
+  const { model, event } = await fixture(false);
+  const gate = delayPublication();
+  model.profile = { id: 'p', manager: 'n' };
+  model.todos = [todo(false, 1, 'n')];
+  const switching = refreshWidgetFromModelNow({}, model);
+  await gate.entered.promise;
+  const tapDone = event({ op: 'toggle_todo', todoId: 'T' });
+  gate.release.resolve();
+  await switching;
+  await tapDone;
+  await drainPendingWidgetTodoToggles({}, model);
+  assert.deepEqual({ queue: queued(), patches: state.patches, shown: done(visible()), cached: cached() },
+    { queue: [], patches: [], shown: false, cached: false });
 });
 
 test('R19 an intervening server edit conflicts once and refreshes without an unconditional retry', async () => {
