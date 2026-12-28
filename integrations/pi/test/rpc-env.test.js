@@ -717,6 +717,39 @@ test('redactSpawnSpec replaces env values and argv secrets without mutating inpu
   assert.equal(spec.env.ALPHA_API_KEY, 'key-value')
 })
 
+test('redactSpawnSpec scrubs earlier argv/env occurrences of --setenv secrets and overlapping substrings cleanly', () => {
+  const spec = {
+    command: 'bwrap',
+    args: [
+      '--header', 'Authorization: Bearer sk-live-999',
+      '--label', 'prefix-my-secret-value-suffix',
+      '--setenv', 'LATE_API_KEY', 'sk-live-999',
+    ],
+    env: {
+      SHORT_TOKEN: 'secret',
+      LONG_API_KEY: 'my-secret-value',
+      SUB_SECRET: 'ACT',
+      HTTP_PROXY: 'http://user:sk-live-999@proxy.local:8080',
+      HOME: '/home/tester',
+    },
+  }
+  const redacted = redactSpawnSpec(spec)
+  assert.equal(redacted.args[1], `Authorization: Bearer ${REDACTED_VALUE}`,
+    'earlier argv tokens carrying a later --setenv secret must be redacted')
+  assert.equal(redacted.args[3], `prefix-${REDACTED_VALUE}-suffix`,
+    'overlapping longer secret must be redacted completely without corrupting [REDACTED]')
+  assert.equal(redacted.args[6], REDACTED_VALUE)
+  assert.equal(redacted.env.HTTP_PROXY, `http://user:${REDACTED_VALUE}@proxy.local:8080`,
+    'non-sensitive env values embedding a secret value must be redacted')
+  assert.equal(redacted.env.HOME, '/home/tester')
+  assert.equal(redacted.env.SHORT_TOKEN, REDACTED_VALUE)
+  assert.equal(redacted.env.LONG_API_KEY, REDACTED_VALUE)
+  assert.equal(redacted.env.SUB_SECRET, REDACTED_VALUE)
+  // Original input must remain untouched.
+  assert.equal(spec.args[1], 'Authorization: Bearer sk-live-999')
+  assert.equal(spec.env.HTTP_PROXY, 'http://user:sk-live-999@proxy.local:8080')
+})
+
 // ---------- sandbox: probe ----------
 
 test('probeBwrap reports missing binary', () => {
