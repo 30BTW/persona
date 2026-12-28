@@ -186,12 +186,20 @@ func (g *Guard) Invoke(ctx context.Context, invocation contract.Context, fn func
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := active.lifetime.Err(); err != nil {
+		cancel()
+		return fmt.Errorf("%w: %w", ErrRevoked, err)
+	}
 	if err := call.Err(); err != nil {
 		return fmt.Errorf("%w: %w", ErrRevoked, err)
 	}
 	err := fn(call)
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if lerr := active.lifetime.Err(); lerr != nil {
+		cancel()
+		return fmt.Errorf("%w: %w", ErrRevoked, lerr)
 	}
 	if call.Err() != nil {
 		return fmt.Errorf("%w: %w", ErrRevoked, call.Err())
@@ -200,9 +208,19 @@ func (g *Guard) Invoke(ctx context.Context, invocation contract.Context, fn func
 		return err
 	}
 	g.mu.Lock()
-	decision, _ = g.admitLocked(invocation)
+	if !g.enabled {
+		g.mu.Unlock()
+		return ErrDisabled
+	}
+	decision, current := g.admitLocked(invocation)
 	g.mu.Unlock()
-	return decisionError(decision)
+	if decision != contract.DecisionAllowed {
+		return decisionError(decision)
+	}
+	if current != active {
+		return ErrRevoked
+	}
+	return nil
 }
 
 func (g *Guard) admitLocked(invocation contract.Context) (contract.Decision, *activation) {
