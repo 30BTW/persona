@@ -191,8 +191,8 @@ func (h *Manager) trustedRecordingProvenance(p *extension.Extension) bool {
 	case extension.SourceBuiltin:
 		return true
 	case extension.SourceInstalled:
-		// Without a built-in program there is no predecessor to have taken over from.
-		return (p.Record.VerifiedBuiltinPredecessor() || !h.recordingRuntime().Compiled()) && h.signedOfficialPackage(p.Record)
+		// Whether it took a built-in over does not matter: installed on a build without one, it did not.
+		return h.signedOfficialPackage(p.Record)
 	default:
 		return false
 	}

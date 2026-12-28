@@ -726,7 +726,10 @@ composition-root metadata and `modapi.ExtensionModules()` entry preserve `featur
   code asks when it needs the answer and never keeps it. The package counts while it is on with its `api/recording`
   contribution (`moduleProviderOn`) and passes `approvedModuleProvider` and the recording contract
   (`moduleslot.Contract.Complete`), judged from the saved markets so that a start without a network works. The writer
-  selection, the directory check and readiness are the same for both, and there is still one writer.
+  selection, the directory check and readiness are the same for both, and there is still one writer. The official
+  signature is what lets the package run, not whether it took a built-in over: one installed on a build without the
+  built-in keeps its slot and works after a change to the full edition, and once it is uninstalled there the built-in is
+  back with the next restart.
 - **Installing it on a build without the built-in** (`moduleslot.InstallRefusal`): recording is off by default, so
   confirming the official package also turns the module on, through the same write as the switch in Settings. The module
   choice is read at startup: the package is installed at once and its program starts after the restart that Settings asks
