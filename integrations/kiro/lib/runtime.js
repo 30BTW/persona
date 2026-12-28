@@ -1628,14 +1628,18 @@ export function createKiroRuntime({
 
   function saveTitle(s) {
     if (!s.titleUnsaved || s.acp || s.loading) return s.titleSaving ?? Promise.resolve()
+    if (s.titleSaving) {
+      return s.titleSaving.catch(() => {}).then(() => saveTitle(s))
+    }
     s.titleUnsaved = false
     const saving = (async () => {
       const file = join(nativeSessionsDir, s.raw + '.json')
-      const title = JSON.stringify(s.manualTitle)
+      const expected = s.manualTitle
+      const title = JSON.stringify(expected)
       try {
         const text = await readFile(file, 'utf8')
         const next = replaceTopLevelTitle(text, title)
-        if (JSON.parse(next).title !== s.manualTitle) throw new Error('unexpected session file layout')
+        if (JSON.parse(next).title !== expected) throw new Error('unexpected session file layout')
         const temporary = file + '.' + randomUUID() + '.tmp'
         try {
           await writeFile(temporary, next)
