@@ -676,7 +676,7 @@ class Runner:
         self.secrets = [v for v in (offsite.env.values() if offsite else ()) if len(v) >= 6]
 
     def env(self, extra: dict[str, str] | None = None) -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("RESTIC_", "AWS_"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("RESTIC_", "AWS_", "PG"))}
         if self.offsite:
             env.update(self.offsite.env)
             env["RESTIC_REPOSITORY"] = self.offsite.repository
@@ -1090,12 +1090,14 @@ def cmd_drill(cfg: Config, args: argparse.Namespace) -> dict:
             try:
                 with open(os.open(archive, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
                     proc = subprocess.run(runner.args("dump", "latest", "--host", cfg.host, "--tag", DR_TAG,
-                                                      "/" + DR_ARCHIVE_NAME), env=runner.env(), stdout=out,
-                                          stderr=subprocess.PIPE, text=False)
+                                                      "--retry-lock", "30m", "/" + DR_ARCHIVE_NAME),
+                                          env=runner.env(), stdout=out, stderr=subprocess.PIPE, text=False)
             except OSError as exc:
                 raise BackupError(f"cannot run restic dump for the DR archive ({cfg.restic}): {exc}") from None
             if proc.returncode != 0:
-                raise BackupError(f"restic dump of the DR archive exited {proc.returncode}")
+                detail = runner.redact((proc.stderr or b"").decode(errors="replace").strip())[-400:]
+                raise BackupError(f"restic dump of the DR archive exited {proc.returncode}"
+                                  + (f": {detail}" if detail else ""))
             verify = [cfg.personad, "dr", "verify", "--home", str(cfg.persona_home), "--archive", str(archive),
                       "--key-file", str(cfg.dr_key_file), "--json"]
             if args.record_drill:
@@ -1137,8 +1139,8 @@ def check_dump(cfg: Config, runner: Runner, part: str) -> int:
         try:
             try:
                 dump = subprocess.Popen(runner.args("dump", "latest", "--host", cfg.host, "--tag", f"{DB_TAG},{part}",
-                                                    f"/{part}.pgdump"), env=runner.env(), stdout=subprocess.PIPE,
-                                        stderr=dump_log)
+                                                    "--retry-lock", "30m", f"/{part}.pgdump"),
+                                        env=runner.env(), stdout=subprocess.PIPE, stderr=dump_log)
             except OSError as exc:
                 raise BackupError(f"cannot start restic dump for the {part} database: {exc}") from None
             try:
@@ -1147,6 +1149,7 @@ def check_dump(cfg: Config, runner: Runner, part: str) -> int:
             except OSError as exc:
                 raise BackupError(f"cannot run pg_restore ({cfg.pg_restore}): {exc}") from None
             assert dump.stdout is not None and restore.stdin is not None
+            broken_pipe = False
             try:
                 while True:
                     chunk = dump.stdout.read(1 << 20)
@@ -1154,8 +1157,9 @@ def check_dump(cfg: Config, runner: Runner, part: str) -> int:
                         break
                     total += len(chunk)
                     restore.stdin.write(chunk)
+                restore.stdin.flush()
             except BrokenPipeError:
-                pass
+                broken_pipe = True
             finally:
                 with contextlib.suppress(OSError):
                     restore.stdin.close()
@@ -1176,6 +1180,8 @@ def check_dump(cfg: Config, runner: Runner, part: str) -> int:
         restore_log.seek(0)
         dump_err = dump_log.read().decode(errors="replace")
         restore_err = restore_log.read().decode(errors="replace")
+    if broken_pipe and restore_rc != 0:
+        raise BackupError(f"pg_restore could not read the {part} dump: {restore_err.strip()[-400:]}")
     if dump_rc != 0:
         raise BackupError(f"restic dump of the {part} database exited {dump_rc}: {runner.redact(dump_err.strip())[-400:]}")
     if restore_rc != 0:

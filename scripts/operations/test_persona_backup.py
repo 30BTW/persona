@@ -825,5 +825,124 @@ class LowPriorityWrapperTests(unittest.TestCase):
                 self.assertEqual(runner.args("backup", "--json"), [cfg.restic, "backup", "--json"])
 
 
+class DrillAndEnvIsolationTests(unittest.TestCase):
+    def test_runner_env_strips_inherited_pg_variables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inst = Install(root)
+            cfg = pb.load_config(inst.config)
+            runner = pb.Runner(cfg)
+            pg_extra = pb.postgres_env("postgres://persona:secret@127.0.0.1:5432/persona", root)
+            polluted = {
+                "PGPASSWORD": "wrong-shell-password",
+                "PGUSER": "wrong-user",
+                "PGSSLMODE": "verify-full",
+                "PGSERVICE": "unrelated-service",
+                "PGOPTIONS": "-c statement_timeout=1",
+                "PGPASSFILE": "/tmp/wrong-pgpass",
+            }
+            with mock.patch.dict(os.environ, {"PATH": os.environ.get("PATH", ""), **polluted}, clear=True):
+                env = runner.env(pg_extra)
+                plain = runner.env()
+            for leaked in ("PGPASSWORD", "PGSSLMODE", "PGSERVICE", "PGOPTIONS"):
+                self.assertNotIn(leaked, env)
+                self.assertNotIn(leaked, plain)
+            self.assertEqual(env["PGUSER"], "persona")
+            self.assertEqual(env["PGPASSFILE"], pg_extra["PGPASSFILE"])
+            self.assertNotIn("PGPASSFILE", plain)
+            self.assertNotIn("PGUSER", plain)
+
+    def test_check_dump_reports_pg_restore_error_on_early_broken_pipe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_restic = fake_exe.write(
+                root / "restic-stream",
+                fake_exe.PYTHON
+                + "import sys\n"
+                + "if sys.argv[1:2] == ['version']:\n"
+                + "    print('restic 0.17.3 compiled with go1.23')\n"
+                + "    sys.exit(0)\n"
+                + "try:\n"
+                + "    chunk = b'X' * (1 << 20)\n"
+                + "    for _ in range(16):\n"
+                + "        sys.stdout.buffer.write(chunk)\n"
+                + "        sys.stdout.buffer.flush()\n"
+                + "except BrokenPipeError:\n"
+                + "    sys.stderr.write('write stdout: broken pipe\\n')\n"
+                + "    sys.exit(1)\n",
+            )
+            fake_pg_restore = fake_exe.write(
+                root / "pg_restore-bad",
+                fake_exe.PYTHON
+                + "import sys\n"
+                + "sys.stderr.write('pg_restore: error: input file does not appear to be a valid archive\\n')\n"
+                + "sys.exit(1)\n",
+            )
+            inst = Install(root, config={"restic": str(fake_restic), "pg_restore": str(fake_pg_restore)})
+            cfg = pb.load_config(inst.config)
+            runner = pb.Runner(cfg)
+            with self.assertRaises(pb.BackupError) as ctx:
+                pb.check_dump(cfg, runner, "hub")
+            self.assertIn("pg_restore could not read the hub dump", str(ctx.exception))
+            self.assertIn("does not appear to be a valid archive", str(ctx.exception))
+
+            # When restic dump itself fails before streaming, keep reporting restic dump as the root cause.
+            failing_restic = fake_exe.write(
+                root / "restic-fail",
+                fake_exe.PYTHON
+                + "import sys\n"
+                + "sys.stderr.write('repository is already locked\\n')\n"
+                + "sys.exit(1)\n",
+            )
+            inst_fail = Install(root / "fail", config={"restic": str(failing_restic), "pg_restore": str(fake_pg_restore)})
+            cfg_fail = pb.load_config(inst_fail.config)
+            with self.assertRaises(pb.BackupError) as fail_ctx:
+                pb.check_dump(cfg_fail, pb.Runner(cfg_fail), "hub")
+            self.assertIn("restic dump of the hub database exited 1", str(fail_ctx.exception))
+            self.assertIn("repository is already locked", str(fail_ctx.exception))
+
+    def test_drill_restic_dump_uses_retry_lock_and_redacts_dr_stderr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pg_restore = fake_exe.write(root / "pg_restore", fake_exe.PYTHON + "import sys\nsys.stdin.buffer.read()\n")
+            inst = Install(root, config={"pg_restore": str(pg_restore)})
+            self.assertEqual(inst.main("drill", "--no-files"), 0)
+            dumps = [c for c in inst.restic.calls() if "dump" in c["argv"]]
+            self.assertTrue(dumps)
+            for call in dumps:
+                self.assertIn("--retry-lock", call["argv"])
+                idx = call["argv"].index("--retry-lock")
+                self.assertEqual(call["argv"][idx + 1], "30m")
+
+            failing_restic = fake_exe.write(
+                root / "restic-dr-fail",
+                fake_exe.PYTHON
+                + "import os, sys\n"
+                + "if sys.argv[1:2] == ['version']:\n"
+                + "    print('restic 0.17.3 compiled with go1.23')\n"
+                + "    sys.exit(0)\n"
+                + "if 'dump' in sys.argv and sys.argv[-1].endswith('.pgdump'):\n"
+                + "    sys.stdout.buffer.write(b'PGDMP fake dump\\n')\n"
+                + "    sys.exit(0)\n"
+                + "if 'dump' in sys.argv:\n"
+                + "    assert '--retry-lock' in sys.argv and sys.argv[sys.argv.index('--retry-lock') + 1] == '30m'\n"
+                + "    sys.stderr.write('fatal: auth failed for ' + os.environ.get('AWS_SECRET_ACCESS_KEY', '') + '\\n')\n"
+                + "    sys.exit(1)\n",
+            )
+            dr_key = root / "dr.key"
+            dr_key.write_text("key\n")
+            dr_key.chmod(0o600)
+            inst_dr = Install(
+                root / "dr",
+                offsite="S3_ENDPOINT=https://objects.example.com\nS3_BUCKET=b\nS3_REGION=auto\n"
+                        "AWS_ACCESS_KEY_ID=AKEXAMPLE1\nAWS_SECRET_ACCESS_KEY=supersecret999\n",
+                config={"restic": str(failing_restic), "pg_restore": str(pg_restore), "dr_key_file": str(dr_key)},
+            )
+            self.assertEqual(inst_dr.main("drill", "--offsite", "--no-files", "--dr-verify"), 1)
+            err = inst_dr.status()["drill"]["last_error"]
+            self.assertIn("auth failed for <redacted>", err)
+            self.assertNotIn("supersecret999", err)
+
+
 if __name__ == "__main__":
     unittest.main()
