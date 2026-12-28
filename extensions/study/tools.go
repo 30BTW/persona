@@ -74,6 +74,7 @@ var readTools = []tool{
 	examAnswerDefinition(),
 	sheetPreviewDefinition(),
 	deckReviewDefinition(),
+	historyDefinition(),
 }
 
 var actionTools = []tool{
@@ -196,6 +197,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		return "", err
 	}
 	switch name {
+	case historyTool:
+		return a.reviewHistory(ctx, raw)
 	case deckReviewTool:
 		return a.deckReview(ctx, raw)
 	case sheetPreviewTool:

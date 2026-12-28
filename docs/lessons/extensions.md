@@ -137,6 +137,12 @@
   first initialized request. Check that a changed book page cannot export
   a selected row, even when the number of highlights stays the same.
 
+- A saved Study review records the next due instant after grading
+  (#45347). Compare the first grade on a local date with the previous
+  grade's due date, even if that grade predates the reporting window.
+  Count rated practice only through the review log. A first miss, a
+  successful retry and another miss end the day with no recovery.
+
 - Identical questions in Study can have different answers, including
   on a paused card (#45273). Check every answer in the effective topic
   before offering to pause any copy. Rebuild the exact reviewed page
