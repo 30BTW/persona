@@ -315,6 +315,7 @@ export interface RewindPointChatSnapshot {
   readonly running: boolean;
   readonly queuedCount: number;
   readonly items: readonly TranscriptItem[];
+  readonly listSignature?: string;
 }
 
 export interface RewindPointFactSpec {
@@ -419,6 +420,43 @@ function hasInjected(item: TranscriptItem): boolean {
 export function rewindTurnLine(id: string): string {
   const hash = id.indexOf('#');
   return hash >= 0 ? id.slice(0, hash) : id;
+}
+
+/**
+ * Returns the canonical item ID for a multi-part turn entry, matching server
+ * `primaryPromptItemID`: prefers the first user text item with visible non-context
+ * words, falling back to the first item in the entry.
+ */
+export function primaryRewindTurnItemId(entry: readonly TranscriptItem[]): string {
+  for (let i = 0; i < entry.length; i++) {
+    const item = entry[i];
+    if (
+      item.role === 'user' &&
+      item.kind === 'text' &&
+      typeof item.text === 'string' &&
+      stripRewindContextTags(item.text).trim().length > 0
+    ) {
+      return item.id;
+    }
+  }
+  return entry.length > 0 ? entry[0].id : '';
+}
+
+/**
+ * Normalizes a multi-part user item ID (e.g. image-first `m#0` + text `m#1`) to the
+ * canonical visible user text item ID on the same transcript line.
+ */
+export function canonicalRewindPointTarget(itemId: string, items: readonly TranscriptItem[]): string {
+  if (!itemId.includes('#')) return itemId;
+  const line = rewindTurnLine(itemId);
+  const sameLine: TranscriptItem[] = [];
+  for (let i = 0; i < items.length; i++) {
+    if (rewindTurnLine(items[i].id) === line) sameLine.push(items[i]);
+  }
+  if (sameLine.length <= 1) return itemId;
+  const hasUser = sameLine.some((item: TranscriptItem): boolean => item.role === 'user');
+  if (!hasUser) return itemId;
+  return primaryRewindTurnItemId(sameLine) || itemId;
 }
 
 /** Collapses whitespace into a single preview line capped at 200 characters. */

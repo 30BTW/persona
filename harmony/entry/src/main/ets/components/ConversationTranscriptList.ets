@@ -75,6 +75,7 @@ export struct ConversationTranscriptList {
   @Require @Param firstUnreadLineId: string;
   @Require @Param sessionIssue: AgentEventDisplay | undefined;
   @Require @Param issueEchoId: string;
+  @Param stuckRewindItemId: string = '';
   @Require @Param handPref: NativeHandPreference;
   @Require @Param edgeScrubMarks: EdgeScrubMark[];
   @Require @Param readingHeader: AgentReadingHeader | undefined;
@@ -94,6 +95,7 @@ export struct ConversationTranscriptList {
   @Event jumpToEdgeMark: (mark: EdgeScrubMark) => void = (): void => {};
   @Event onPreviewMark: (mark: EdgeScrubMark) => void = (): void => {};
   @Event onPickBranch: () => void = (): void => {};
+  @Event onRewindStuckTurn: (itemId: string) => void = (_itemId: string): void => {};
   @Event onReanswer: (answer: DelegatedAnswer) => void = (): void => {};
   @BuilderParam notice: () => void;
   @BuilderParam welcome: () => void;
@@ -357,11 +359,12 @@ export struct ConversationTranscriptList {
           reusable: true,
           memoryOptimizationStrategy: RepeatMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION
         })
-      if (!this.viewingHistory && this.tailDisclosure !== null && this.tailDisclosure.count > 0) ListItem() {
+      if (!this.viewingHistory && ((this.tailDisclosure !== null && this.tailDisclosure.count > 0) || this.stuckRewindItemId.length > 0)) ListItem() {
         RewoundTailRow({
           count: this.tailDisclosure?.count ?? 0,
           enabledState: !this.revisions.branchLoading && this.revisions.editState === 'idle',
           rowId: 'chat.branch.tail_disclosure',
+          stuckRewindItemId: this.stuckRewindItemId,
           onOpen: (): void => {
             if (this.model.tailBranches.length > 1) {
               this.onPickBranch();
@@ -369,7 +372,8 @@ export struct ConversationTranscriptList {
               const firstBranchId = this.tailDisclosure?.branch_ids?.[0];
               if (firstBranchId) void this.revisions.openTailBranch(firstBranchId);
             }
-          }
+          },
+          onRewindStuckTurn: (itemId: string): void => this.onRewindStuckTurn(itemId),
         })
       }
       if (this.active && !this.viewingHistory && this.model.sendFeedbackPhase()) ListItem() {
