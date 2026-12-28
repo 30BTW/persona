@@ -5,13 +5,17 @@
 
 import { t } from "../i18n";
 import { BASE } from "./base";
+import { APP_SCHEMES } from "./compatibility";
 import { contextXML } from "./context-xml";
 import { safeWebURL } from "./format";
 import {
   composers, CTRL, currentHubAddresses, isApiPath, linkRoute, matchHubPage, openLink, opensInApp, parse, safeSystemHref,
   waiting, WHOLE, type ComposerHandle, type ContextRef,
 } from "./links";
+import { defaultManager, otherManager, sameManager } from "./manager-choice";
 import type { PortLink } from "./port-links";
+import { getState, type State } from "./store";
+import type { Session } from "./types";
 
 /** Whether an image URL is this page's or an advertised hub's own (its attachments and extension images), so it loads
  *  inline. Relative and non-http(s) URLs are the hub's too; every other host stays behind the tap-to-load gate. */
@@ -52,11 +56,134 @@ export function isHubPortLink(l: PortLink, hostnames: readonly string[]): boolea
   });
 }
 
-/** The href to put on an <a>: persona://session links and links to this hub's own pages become in-app relative paths
- *  under BASE, so ⌘-click and long-press "Open in New Tab" stay on the current browser origin (never a loopback
- *  public_url when browsing remotely); disallowed schemes and unsafe URLs resolve to undefined. */
-export function linkHref(url: string): string | undefined {
+export type ConversationSchemeRef = { sid: string; mid?: string };
+
+export type ConversationTarget =
+  | { kind: "conversation"; sid: string; mid?: string; manager?: string }
+  | { kind: "agent"; mid: string; sid: string };
+
+const CONVERSATION_HOST_RE = /^[^/?#@:]+$/;
+
+function safeSegment(segment: string): boolean {
+  return Boolean(segment) && segment !== "." && segment !== ".." && !segment.includes("/") && !segment.includes("\\") && !CTRL.test(segment);
+}
+
+/** Parses model-authored conversation links (`conversation://<id>`, `conversation://<machine>/<id>`, or
+ *  `persona://conversation/<id>`) that Antigravity and other runtimes emit in Markdown replies. */
+export function parseConversationScheme(url: string): ConversationSchemeRef | null {
   const raw = url.trim();
+  if (!raw || CTRL.test(raw) || raw.includes("\\") || raw.includes("?") || raw.includes("#")) return null;
+  const schemeSep = raw.indexOf("://");
+  if (schemeSep <= 0) return null;
+  const scheme = raw.slice(0, schemeSep).toLowerCase();
+  if (scheme !== "conversation" && !APP_SCHEMES.has(scheme)) return null;
+  const afterScheme = raw.slice(schemeSep + 3);
+  if (!afterScheme || afterScheme.startsWith("/") || afterScheme.includes("//")) return null;
+  if (/%(?:25)*5c/i.test(afterScheme) || /(?:^|\/|%2f)(?:\.|%(?:25)*2e){1,2}(?:$|\/|%2f)/i.test(afterScheme)) return null;
+  const u = parse(raw);
+  if (!u || u.username || u.password || u.port || u.search || u.hash || !u.host) return null;
+  const trimmed = afterScheme.endsWith("/") ? afterScheme.slice(0, -1) : afterScheme;
+  const rawParts = trimmed.split("/");
+  if (!CONVERSATION_HOST_RE.test(rawParts[0] ?? "")) return null;
+  let parts: string[];
+  try {
+    parts = rawParts.map(decodeURIComponent);
+  } catch {
+    return null;
+  }
+  if (!parts.every(safeSegment)) return null;
+  if (scheme === "conversation") {
+    if (parts.length !== 1 && parts.length !== 2) return null;
+    const sid = parts.length === 1 ? parts[0]! : parts[1]!;
+    if (sid === "new") return null;
+    return parts.length === 1 ? { sid } : { mid: parts[0]!, sid };
+  }
+  if (parts[0]!.toLowerCase() !== "conversation" || (parts.length !== 2 && parts.length !== 3)) return null;
+  const sid = parts.length === 2 ? parts[1]! : parts[2]!;
+  if (sid === "new") return null;
+  return parts.length === 2 ? { sid } : { mid: parts[1]!, sid };
+}
+
+/** Resolves a conversation scheme link against cached sessions: exact session_id wins, then `agy-<id>` for bare
+ *  Antigravity conversation UUIDs; non-assistant Agent sessions open as Agents. */
+export function resolveConversationTarget(
+  ref: ConversationSchemeRef & { manager?: string },
+  manager?: string,
+  state: Pick<State, "sessions" | "assistant" | "sessionSummaries"> = getState(),
+): ConversationTarget {
+  const { sessions, assistant, sessionSummaries } = state;
+  const wantManager = ref.manager ?? manager;
+  const agy = ref.sid.startsWith("agy-") ? "" : `agy-${ref.sid}`;
+  const profile = assistant?.conversations;
+  const machineLists = ref.mid ? (Object.hasOwn(sessions, ref.mid) ? [sessions[ref.mid]] : []) : Object.values(sessions);
+  const lists = [profile, ...machineLists, sessionSummaries];
+
+  const latest = new Map<string, { row: Session; assistant: boolean; owner?: string; exact: boolean }>();
+  for (const rows of lists) {
+    if (!rows) continue;
+    const fromProfile = rows === profile;
+    for (const row of rows) {
+      if (ref.mid && row.machine_id !== ref.mid) continue;
+      const exact = row.session_id === ref.sid;
+      if (!exact && (!agy || row.session_id !== agy)) continue;
+      const key = `${row.machine_id}\0${row.session_id}`;
+      const isAsst = fromProfile || Boolean(row.assistant);
+      const owner = row.manager ?? (fromProfile ? assistant?.manager : undefined);
+      const prev = latest.get(key);
+      if (!prev || (row.rev ?? 0) > (prev.row.rev ?? 0)) {
+        latest.set(key, { row, assistant: isAsst || Boolean(prev?.assistant), owner: owner ?? prev?.owner, exact });
+      } else if ((row.rev ?? 0) === (prev.row.rev ?? 0)) {
+        latest.set(key, {
+          row: prev.row.deleted ? prev.row : row.deleted ? row : prev.row,
+          assistant: prev.assistant || isAsst,
+          owner: prev.owner ?? owner,
+          exact,
+        });
+      }
+    }
+  }
+
+  let best: { row: Session; assistant: boolean; owner?: string; exact: boolean; sameMgr: boolean } | undefined;
+  for (const entry of latest.values()) {
+    if (entry.row.deleted) continue;
+    const sameMgr = !wantManager || sameManager(entry.owner, wantManager);
+    if (!best || (entry.exact && !best.exact) || (entry.exact === best.exact && sameMgr && !best.sameMgr) ||
+        (entry.exact === best.exact && sameMgr === best.sameMgr && entry.assistant && !best.assistant)) {
+      best = { ...entry, sameMgr };
+    }
+  }
+
+  if (!best) {
+    const fallbackOwner = ref.manager ?? (wantManager && (!sameManager(wantManager, assistant?.manager) || otherManager(wantManager)) ? wantManager : undefined);
+    return { kind: "conversation", sid: ref.sid, ...(ref.mid ? { mid: ref.mid } : {}), ...(fallbackOwner ? { manager: fallbackOwner } : {}) };
+  }
+  if (!best.assistant && best.row.machine_id) return { kind: "agent", mid: best.row.machine_id, sid: best.row.session_id };
+  const mid = ref.mid ?? (best.row.machine_id && best.row.machine_id !== assistant?.machine_id ? best.row.machine_id : undefined);
+  const owner = ref.manager ?? (!sameManager(best.owner, assistant?.manager) ? (best.owner || defaultManager()) : otherManager(best.owner));
+  return { kind: "conversation", sid: best.row.session_id, ...(mid ? { mid } : {}), ...(owner ? { manager: owner } : {}) };
+}
+
+/** Hub-relative app path for a conversation:// or persona://conversation/ link, or null for any other URL. */
+export function conversationSchemePath(url: string, manager?: string): string | null {
+  const ref = parseConversationScheme(url);
+  if (!ref) return null;
+  const target = resolveConversationTarget(ref, manager);
+  if (target.kind === "agent") return `/s/${encodeURIComponent(target.mid)}/${encodeURIComponent(target.sid)}`;
+  const q = new URLSearchParams();
+  if (target.mid) q.set("machine", target.mid);
+  if (target.manager) q.set("manager", target.manager);
+  const qs = q.toString();
+  return `/persona/${encodeURIComponent(target.sid)}${qs ? `?${qs}` : ""}`;
+}
+
+/** The href to put on an <a>: persona://session, conversation://, persona://conversation/, and links to this hub's
+ *  own pages become in-app relative paths under BASE, so ⌘-click and long-press "Open in New Tab" stay on the current
+ *  browser origin (never a loopback public_url when browsing remotely); disallowed schemes and unsafe URLs resolve to
+ *  undefined. */
+export function linkHref(url: string, manager?: string): string | undefined {
+  const raw = url.trim();
+  const convPath = conversationSchemePath(raw, manager);
+  if (convPath) return `${BASE}${convPath}`;
   const r = linkRoute(raw);
   if (r.kind === "session") return `${BASE}/s/${encodeURIComponent(r.mid)}/${encodeURIComponent(r.sid)}`;
   if (r.kind === "app") return r.url;
@@ -90,6 +217,12 @@ export function linkHref(url: string): string | undefined {
  */
 export function clickLink(e: React.MouseEvent, url: string | undefined, title?: string, manager?: string) {
   if (!url || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const convPath = conversationSchemePath(url, manager);
+  if (convPath) {
+    e.preventDefault();
+    openLink(`${BASE}${convPath}`, title, manager);
+    return;
+  }
   if (!opensInApp(url)) return;
   e.preventDefault();
   openLink(url, title, manager);

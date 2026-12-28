@@ -20,10 +20,14 @@ import { navigate } from "./router";
 import { NARROW } from "./viewport";
 import {
   activeComposer,
+  clickLink,
   contextTextLabel,
+  conversationSchemePath,
   editMessage,
   linkHref,
+  parseConversationScheme,
   prefetchLink,
+  resolveConversationTarget,
   usableComposer,
   whenComposer,
 } from "./link-more";
@@ -538,5 +542,161 @@ describe("the JSON tree", () => {
   it("keeps counting one-item ordered lists until a restart", () => {
     const ol = (attrs?: Record<string, unknown>): DocNode => ({ type: "orderedList", attrs, content: [{ type: "listItem" }] });
     expect(orderedNumbers([ol(), ol(), { type: "paragraph" }, ol(), ol({ restart: true, start: 5 }), ol()])).toEqual([1, 2, undefined, 1, 5, 6]);
+  });
+});
+
+describe("conversation:// and persona://conversation/ links", () => {
+  it("parses valid conversation scheme forms and rejects unsafe or malformed ones", () => {
+    expect(parseConversationScheme("conversation://agy-aaaa1111-2222-3333-4444-555555555555"))
+      .toEqual({ sid: "agy-aaaa1111-2222-3333-4444-555555555555" });
+    expect(parseConversationScheme("conversation://aaaa1111-2222-3333-4444-555555555555/"))
+      .toEqual({ sid: "aaaa1111-2222-3333-4444-555555555555" });
+    expect(parseConversationScheme("conversation://computer/agy-aaaa1111-2222-3333-4444-555555555555"))
+      .toEqual({ mid: "computer", sid: "agy-aaaa1111-2222-3333-4444-555555555555" });
+    expect(parseConversationScheme("persona://conversation/agy-aaaa1111-2222-3333-4444-555555555555"))
+      .toEqual({ sid: "agy-aaaa1111-2222-3333-4444-555555555555" });
+    expect(parseConversationScheme("persona://CONVERSATION/agy-aaaa1111-2222-3333-4444-555555555555"))
+      .toEqual({ sid: "agy-aaaa1111-2222-3333-4444-555555555555" });
+    expect(parseConversationScheme("persona://conversation/computer/agy-aaaa1111-2222-3333-4444-555555555555"))
+      .toEqual({ mid: "computer", sid: "agy-aaaa1111-2222-3333-4444-555555555555" });
+
+    for (const bad of [
+      "",
+      "conversation://",
+      "conversation:agy-123",
+      "conversation:///agy-123",
+      "conversation:////m///s",
+      "conversation://a/b//",
+      "conversation://@agy-123",
+      "conversation://:@agy-123",
+      "conversation://u:p@agy-123",
+      "conversation://box:8080/agy-123",
+      "conversation://agy-123:00080",
+      "conversation://agy-123:",
+      "conversation://agy-123?",
+      "conversation://agy-123?x=1",
+      "conversation://agy-123#",
+      "conversation://agy-123#frag",
+      "conversation://..",
+      "conversation://m/..",
+      "conversation://m/.",
+      "conversation://m/%2e%2e",
+      "conversation://%2e%2e",
+      "conversation://foo%255cbar",
+      "conversation://new",
+      "conversation://computer/new",
+      "conversation://a/b/c",
+      "conversation://a%2Fb",
+      "conversation://a\\b",
+      "conversation://%E0%A4%A",
+      "persona:conversation/agy-123",
+      "persona:///conversation/agy-123",
+      "persona://conversation/",
+      "persona://conversation/new",
+      "persona://conversation/m/..",
+      "persona://conversation/a/b/c",
+      "https://example.com/persona/conv-1",
+    ]) {
+      expect(parseConversationScheme(bad), bad).toBeNull();
+    }
+  });
+
+  it("resolves exact IDs, bare Antigravity UUIDs, Agent sessions, rev tombstones, prototype keys, and multi-manager routing", () => {
+    const prev = {
+      assistant: getState().assistant,
+      sessions: getState().sessions,
+      sessionSummaries: getState().sessionSummaries,
+    };
+    const bareUuid = "aaaa1111-2222-3333-4444-555555555555";
+    const agySid = `agy-${bareUuid}`;
+    const agentUuid = "bbbb1111-2222-3333-4444-555555555555";
+    const agentSid = `agy-${agentUuid}`;
+    const exactUuid = "11111111-2222-3333-4444-555555555555";
+    const deletedUuid = "cccc1111-2222-3333-4444-555555555555";
+    const deletedSid = `agy-${deletedUuid}`;
+    getState().assistant = {
+      machine_id: "computer",
+      conversations: [
+        { machine_id: "computer", session_id: agySid, title: "Release pack", cwd: "", status: "idle", assistant: true },
+        { machine_id: "computer", session_id: exactUuid, title: "Claude chat", cwd: "", status: "idle", assistant: true },
+        { machine_id: "computer", session_id: `agy-${exactUuid}`, title: "Agy twin", cwd: "", status: "idle", assistant: true },
+      ],
+    };
+    getState().sessions = {
+      "worker-box": [
+        { machine_id: "worker-box", session_id: agentSid, title: "Worker", cwd: "", status: "working", rev: 2 },
+        { machine_id: "worker-box", session_id: deletedSid, title: "Gone", cwd: "", status: "idle", deleted: true, rev: 10 },
+      ],
+    };
+    // Stale summary with lower rev must not resurrect the rev-10 tombstone above.
+    getState().sessionSummaries = [
+      { machine_id: "worker-box", session_id: deletedSid, title: "Stale", cwd: "", status: "idle", rev: 5 },
+    ];
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === NARROW, addEventListener() {}, removeEventListener() {} }));
+    try {
+      expect(linkHref(`conversation://${agySid}`)).toBe(`/persona/${agySid}`);
+      expect(linkHref(`conversation://${bareUuid}`)).toBe(`/persona/${agySid}`);
+      expect(linkHref(`persona://conversation/${bareUuid}`)).toBe(`/persona/${agySid}`);
+      // Exact match wins over agy-<id>
+      expect(resolveConversationTarget({ sid: exactUuid })).toEqual({ kind: "conversation", sid: exactUuid });
+      // Non-assistant Agent session opens under /s/<machine>/<session>
+      expect(linkHref(`conversation://${agentUuid}`)).toBe(`/s/worker-box/${agentSid}`);
+      // Deleted tombstone (rev 10 > stale summary rev 5) and unknown IDs fall back to /persona/<id>
+      expect(linkHref(`conversation://${deletedUuid}`)).toBe(`/persona/${deletedUuid}`);
+      expect(linkHref("conversation://unknown-id")).toBe("/persona/unknown-id");
+      // Prototype property names as machine ID must not throw or access Object.prototype
+      expect(linkHref("conversation://toString/agy-123")).toBe("/persona/agy-123?machine=toString");
+      expect(linkHref("conversation://constructor/agy-123")).toBe("/persona/agy-123?machine=constructor");
+
+      // Multi-manager routing: uncached links keep the chat manager; default-manager rows stay pinned under another active manager
+      expect(linkHref("conversation://uncached-work", "work")).toBe("/persona/uncached-work?manager=work");
+      getState().assistant = {
+        machine_id: "computer",
+        manager: "work",
+        conversations: [
+          { machine_id: "computer", session_id: "agy-work-1", title: "Work chat", cwd: "", status: "idle", assistant: true, manager: "work" },
+        ],
+      };
+      getState().sessionSummaries = [
+        { machine_id: "computer", session_id: agySid, title: "Default chat", cwd: "", status: "idle", assistant: true },
+      ];
+      expect(linkHref(`conversation://${bareUuid}`, "work")).toBe(`/persona/${agySid}?manager=assistant`);
+      expect(linkHref("conversation://work-1", "work")).toBe("/persona/agy-work-1?manager=work");
+
+      // Subpath BASE = "/persona": BASE + conversationSchemePath round-trips cleanly through linkRoute
+      const subPath = conversationSchemePath("conversation://work-1", "work");
+      expect(subPath).toBe("/persona/agy-work-1?manager=work");
+      expect(linkRoute(`/persona${subPath}`, false, "https://hub.example.com", "/persona"))
+        .toEqual({ kind: "conversation", sid: "agy-work-1", manager: "work" });
+
+      // Reset assistant to default and verify clickLink navigation
+      getState().assistant = {
+        machine_id: "computer",
+        conversations: [
+          { machine_id: "computer", session_id: agySid, title: "Release pack", cwd: "", status: "idle", assistant: true },
+        ],
+      };
+      let prevented = false;
+      const ev = {
+        defaultPrevented: false,
+        button: 0,
+        metaKey: false,
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        preventDefault() { prevented = true; },
+      } as unknown as React.MouseEvent;
+      clickLink(ev, `conversation://${bareUuid}`);
+      expect(prevented).toBe(true);
+      expect(vi.mocked(navigate).mock.calls.at(-1)).toEqual([{ name: "persona", sid: agySid }]);
+
+      prevented = false;
+      clickLink(ev, `conversation://${agentUuid}`);
+      expect(prevented).toBe(true);
+      expect(vi.mocked(navigate).mock.calls.at(-1)).toEqual([{ name: "session", mid: "worker-box", sid: agentSid }, false, null]);
+    } finally {
+      Object.assign(getState(), prev);
+      vi.unstubAllGlobals();
+    }
   });
 });

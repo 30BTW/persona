@@ -412,6 +412,82 @@ describe("inline Markdown links", () => {
     expect(api).not.toHaveBeenCalled();
   });
 
+  describe("conversation:// and persona://conversation/ Markdown links", () => {
+    const bareUuid = "aaaa1111-2222-3333-4444-555555555555";
+    const agySid = `agy-${bareUuid}`;
+    const agentUuid = "bbbb1111-2222-3333-4444-555555555555";
+    const agentSid = `agy-${agentUuid}`;
+
+    it("renders clickable conversation links with entity glyphs, resolves bare agy UUIDs reactively, and opens in place", async () => {
+      const [titled, bare, personaScheme] = await draw([
+        `[Release pack](conversation://${bareUuid})`,
+        `[${bareUuid}](conversation://${bareUuid})`,
+        `[Release pack](persona://conversation/${agySid})`,
+      ].join(" "));
+      // Before sessions load, falls back to /persona/<id> and stays clickable.
+      expect(titled.getAttribute("href")).toBe(`/persona/${bareUuid}`);
+      expect(titled.className).toBe("entity-link");
+      expect(titled.querySelector(".path-link-start > svg[aria-hidden='true']")).not.toBeNull();
+      expect(bare.textContent).toBe(chatLabel());
+      expect(personaScheme.getAttribute("href")).toBe(`/persona/${agySid}`);
+
+      // Once the assistant conversation arrives in the store, bare UUID resolves to agy-<uuid> and bare label updates.
+      const row = session(agySid, "Release checklist", { assistant: true });
+      getState().assistant = { machine_id: "computer", conversations: [row] };
+      act(() => applyCompleteSessions([row]));
+      expect(titled.getAttribute("href")).toBe(`/persona/${agySid}`);
+      expect(titled.textContent).toBe("Release pack");
+      expect(bare.getAttribute("href")).toBe(`/persona/${agySid}`);
+      expect(bare.textContent).toBe("Release checklist");
+
+      let opened = true;
+      act(() => {
+        opened = titled.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+      });
+      expect(opened).toBe(false);
+      expect(location.pathname).toBe(`/persona/${agySid}`);
+    });
+
+    it("routes a conversation:// link targeting a non-assistant Agent session to /s/<machine>/<session>", async () => {
+      getState().sessions = { computer: [session(agentSid, "Fix worker")] };
+      const [link] = await draw(`[Fix worker](conversation://${agentUuid})`);
+      expect(link.getAttribute("href")).toBe(`/s/computer/${agentSid}`);
+      expect(link.className).toBe("entity-link");
+    });
+
+    it("keeps exact twin IDs unambiguous and preserves titles across managers", async () => {
+      const twinUuid = "11111111-2222-3333-4444-555555555555";
+      getState().assistant = {
+        machine_id: "computer",
+        conversations: [
+          session(twinUuid, "Claude chat", { assistant: true }),
+          session(`agy-${twinUuid}`, "Agy twin", { assistant: true }),
+        ],
+      };
+      const [schemeBare, pathBare] = await draw([
+        `[${twinUuid}](conversation://${twinUuid})`,
+        `[${twinUuid}](/persona/${twinUuid})`,
+      ].join(" "));
+      expect(schemeBare.textContent).toBe("Claude chat");
+      expect(pathBare.textContent).toBe("Claude chat");
+
+      // Default-manager conversation referenced while another manager is active stays resolvable with its title.
+      getState().assistant = { machine_id: "computer", manager: "work", conversations: [] };
+      getState().sessionSummaries = [session(agySid, "Default manager chat", { assistant: true })];
+      const [crossMgr] = await draw(`[${bareUuid}](conversation://${bareUuid})`);
+      expect(crossMgr.getAttribute("href")).toBe(`/persona/${agySid}?manager=assistant`);
+      expect(crossMgr.textContent).toBe("Default manager chat");
+    });
+
+    it("strips conversation:// links in public share previews and keeps malformed links inert", async () => {
+      const sharedLinks = await draw(`[Release pack](conversation://${agySid})`, { sharePreview: true });
+      expect(sharedLinks).toHaveLength(0);
+      expect(host.textContent).toContain("Release pack");
+      const [malformed] = await draw("[Bad](conversation://user:pass@agy-123)");
+      expect(malformed.getAttribute("href")).toBeNull();
+    });
+  });
+
   describe("links to one message (?at=)", () => {
     const item = "item-1#0";
     const atPath = `${agentPath}?at=${encodeURIComponent(item)}`;
