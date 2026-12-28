@@ -1201,6 +1201,8 @@ export function createKiroRuntime({
     const mcpServers = mcpServersFor(s)
     const acp = worker(cwd, s, before, s.effort)
     s.acp = acp
+    let identitySaved = false
+    let modeSaved = false
     try {
       await acp.initialize()
       const result = await acp.call('session/new', { cwd, mcpServers })
@@ -1229,7 +1231,9 @@ export function createKiroRuntime({
       nativeSessions.set(s.raw, s)
       sessions.set(s.id, s)
       await saved.save(s.raw, s.id, { assistant: s.assistant, readonly: Boolean(s.readonlyAgent) })
+      identitySaved = true
       void savedModes.set(s.raw, s.mode)
+      modeSaved = true
       if (stopped || acp.closed) throw new Error('Kiro ACP disconnected during startup')
       s.content = transcript()
       adoptModels(s, result.models)
@@ -1273,10 +1277,14 @@ export function createKiroRuntime({
       const wasPublished = hadSession && !s.starting
       if (hadSession) sessions.delete(s.id)
       if (nativeSessions.get(s.raw) === s) nativeSessions.delete(s.raw)
+      const rollback = []
+      if (identitySaved) rollback.push(saved.remove(s.raw).catch(() => log('Could not remove a rolled-back Kiro session identity')))
+      if (modeSaved) rollback.push(savedModes.remove(s.raw))
       tellWorker(s, 0)
       if (wasPublished && !stopped) rt.sessionsChanged()
       if (s.raw && (s.policyHash || s.policyFailed)) removePolicyAgent({ env, rawId: s.raw })
       if (s.readonlyAgent) removeReadonlyAgent({ env, name: s.readonlyAgent })
+      if (rollback.length) await Promise.all(rollback)
       await acp.stop()
       if (s.acp && s.acp !== acp) await s.acp.stop()
       throw error

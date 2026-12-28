@@ -227,6 +227,39 @@ test('a start whose policy agent Kiro does not load is refused before any prompt
   assert.equal(rows.length, 0)
 })
 
+test('a supervised start that fails closed rolls back its persisted identity so retry applies policy and delivers the prompt', async (t) => {
+  const f = await setup(t, { env: { KIRO_TEST_IGNORE_AGENT: 'persona-sup-' } })
+  const requestedId = 'asst-supervised-retry'
+  await assert.rejects(
+    f.call('session.start', {
+      cwd: f.assistantCwd,
+      session_id: requestedId,
+      assistant: true,
+      supervision_instructions: 'RULE-ALPHA',
+      prompt: 'which policy',
+    }),
+    { code: 'assistant_supervision_runtime' },
+  )
+
+  const identityFiles = await readdir(join(f.storage, 'identities')).catch(() => [])
+  assert.deepEqual(identityFiles, [], 'rolled-back supervised start must remove its persisted identity record')
+
+  // Even after a restart + scan, retrying session.start with the same session_id must start fresh on RULE-ALPHA
+  // and deliver the initial prompt instead of returning a resurrected unprompted session.
+  delete f.env.KIRO_TEST_IGNORE_AGENT
+  await f.restart()
+  const { session } = await f.call('session.start', {
+    cwd: f.assistantCwd,
+    session_id: requestedId,
+    assistant: true,
+    supervision_instructions: 'RULE-ALPHA',
+    prompt: 'which policy',
+  })
+  assert.equal(session.session_id, requestedId)
+  await until('retried supervised prompt replied with policy', async () => (await lastReply(f, requestedId)) === 'policy: RULE-ALPHA')
+  await settled(f, requestedId)
+})
+
 test('a policy that cannot be written fails closed without sending the message', async (t) => {
   const f = await setup(t, { kiro: { defaultAgent: 'missing', agents: {} } })
   await assert.rejects(startSupervised(f, 'RULE-ALPHA'), { code: 'assistant_supervision_runtime' })
