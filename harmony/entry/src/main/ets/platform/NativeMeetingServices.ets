@@ -85,9 +85,14 @@ export class NativeMeetingServices {
   async initialize(context:common.UIAbilityContext):Promise<void> {
     if (this.context!==context || !this.initialized) {
       this.context=context;this.system=new HarmonyMeetingCalendar(context);
-      this.initialized=this.store.open(context).then(async ():Promise<void> => {
-        this.enabled=(await this.store.get(pref))!=='false';
-      }).catch((e:Error):void => { this.initialized=undefined; throw e; });
+      const initPromise:Promise<void>=this.store.open(context).then(async ():Promise<void> => {
+        const value=(await this.store.get(pref))!=='false';
+        if (this.initialized===initPromise) this.enabled=value;
+      }).catch((e:Error):void => {
+        if (this.initialized===initPromise) this.initialized=undefined;
+        throw e;
+      });
+      this.initialized=initPromise;
     }
     await this.initialized;await this.refresh();
   }
@@ -97,23 +102,27 @@ export class NativeMeetingServices {
     if (state===abilityAccessCtrl.PermissionStatus.NOT_DETERMINED) return 'ask';
     return 'denied';
   }
-  async refresh():Promise<void> {
-    if (!this.initialized || !this.system) return;
-    await this.initialized;
+  async refresh(preserveError:boolean=false):Promise<void> {
+    const init=this.initialized;
+    if (!init || !this.system) return;
+    await init;
+    if (this.initialized!==init || !this.system) return;
+    const system=this.system;
     const rev=++this.update; let state='unknown',enabled=false;
     try { state=this.consent();enabled=await notificationManager.isNotificationEnabled(); } catch (_) {}
-    if (rev!==this.update) return;
-    this.calendar=state;this.notifications=enabled;this.error='';
-    try { await this.queue.refresh(this.system,() => this.enabled && this.calendar==='granted' && this.notifications,() => this.recording,() => Date.now()); }
+    if (rev!==this.update || this.system!==system) return;
+    this.calendar=state;this.notifications=enabled;
+    if (!preserveError) this.error='';
+    try { await this.queue.refresh(system,() => this.enabled && this.calendar==='granted' && this.notifications,() => this.recording,() => Date.now()); }
     catch (error) {
-      if (rev===this.update) {
+      if (rev===this.update && this.system===system) {
         const code=Wire.number(error as Object as Record<string,Object>,'code');
         if (code===1700001) this.notifications=false;
         this.error=meetingReminderFailure(code);
       }
     }
-    try { const active=await this.system.existing(); if (rev===this.update) this.scheduled=active.length; }
-    catch (_) { if (rev===this.update) this.scheduled=-1; }
+    try { const active=await system.existing(); if (rev===this.update && this.system===system) this.scheduled=active.length; }
+    catch (_) { if (rev===this.update && this.system===system) this.scheduled=-1; }
   }
   async today(context:common.UIAbilityContext):Promise<MeetingOccurrence[]> {
     await this.initialize(context);
@@ -125,13 +134,23 @@ export class NativeMeetingServices {
       .sort((a:MeetingOccurrence,b:MeetingOccurrence) => a.start-b.start);
   }
   async setEnabled(value:boolean):Promise<void> {
-    if (this.busy || !this.initialized) return;
-    this.busy=true; try { await this.store.put(pref,String(value));this.enabled=value;await this.refresh(); }
-    catch (_) { this.error='meeting_reminder_unavailable'; } finally { this.busy=false; }
+    const init=this.initialized;
+    if (this.busy || !init) return;
+    this.busy=true;
+    try {
+      await init;
+      if (this.initialized!==init) return;
+      await this.store.put(pref,String(value));
+      this.enabled=value;
+      await this.refresh();
+    }
+    catch (_) { this.error='meeting_reminder_unavailable'; }
+    finally { this.busy=false; }
   }
   async request(kind:string):Promise<void> {
     if (!this.context || this.busy) return;
     this.busy=true;
+    let failed=false;
     try {
       if (kind==='calendar') {
         const manager=abilityAccessCtrl.createAtManager();
@@ -141,8 +160,11 @@ export class NativeMeetingServices {
         try { await notificationManager.requestEnableNotification(this.context); }
         catch (_) { await notificationManager.openNotificationSettings(this.context); }
       }
-    } catch (_) { this.error='permission_denied'; }
-    finally { this.busy=false; await this.refresh(); }
+    } catch (_) { failed=true; this.error='permission_denied'; }
+    finally {
+      try { await this.refresh(failed); } catch (_) {}
+      this.busy=false;
+    }
   }
   setRecordingEvent(id:string):void { if (id!==this.recording) { this.recording=id;this.refresh().catch(() => {}); } }
   receive(parameters:Record<string,Object>):void {
