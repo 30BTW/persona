@@ -271,14 +271,22 @@ struct ChatTimelineU7Tests {
     private func merged(
         _ items: [Item], feed: [FeedItem], timeline: U7.LiveTimeline,
         settled: Bool = true, error: Bool = false, hasMore: Bool = false,
-        clearFloor: Int64? = nil, beforeClear: Bool = false
+        clearFloor: Int64? = nil, beforeClear: Bool = false, liveCardIDs: Set<String> = [],
+        stateFeed: [FeedItem]? = nil
     ) -> [ChatLine] {
-        let lines = ChatLines(openWork: []).build(ChatStore.rebuild(items, settled: nil).blocks, live: nil)
+        let blocks = ChatStore.rebuild(items, settled: nil).blocks
+        let builder = ChatLines(openWork: [], foldSupervision: true, main: true)
+        let lines = builder.build(blocks, live: nil)
+        let projection = builder.projection(blocks, live: nil)
+        // Mirror production ChatView: draw the feed through drawnFeed and the silent-round projection, while the
+        // complete cached feed feeds the timeline's causal state.
+        let drawnFeed = projection.feed(ChatLines.drawnFeed(feed), for: .timeline)
         let context = ChatLines.U7Context(
             items: items, timeline: timeline, settled: settled, error: error, hasMore: hasMore,
-            clearFloor: clearFloor, beforeClear: beforeClear
+            clearFloor: clearFloor, beforeClear: beforeClear, liveCardIDs: liveCardIDs,
+            stateFeed: stateFeed ?? drawnFeed
         )
-        return ChatLines.mergeFeed(lines, feed, earliest: nil, compactBackgroundSources: false, u7: context)
+        return ChatLines.mergeFeed(lines, drawnFeed, earliest: nil, compactBackgroundSources: false, u7: context)
     }
 
     @Test func chatLinesHoldAnchoredCardUntilEchoAndNeverPlaceItAheadOfMessages() {
@@ -1537,6 +1545,416 @@ struct ChatTimelineU7Tests {
         #expect(store.items.map(\.id) == ["u1#0"])
         #expect(store.resets == 0)
         #expect(model.existingChat(key) == nil)
+    }
+
+    // MARK: - Per-card live provenance across evicted timeline projection and rewind
+
+    @Test func tasksStoreEvictedTimelineProjectBeforeMergePreservesLiveOnlyPostClearCardAcrossClearAndReload() async throws {
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-evict-project-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.resetAll()
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        var phase = 0
+        let preJSON = #"{"id":"c-cached-e3","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"notice","turn_id":"turn-3","after_item_id":"u3#0","causal_seq":50,"causal_epoch":3,"body":{"text":"pre"}}"#
+        let postJSON = #"{"id":"c-post-e4","conversation":"\#(conversation)","at":"2027-01-15T09:00:05Z","kind":"notice","turn_id":"turn-4","after_item_id":"u4#0","causal_seq":51,"causal_epoch":4,"body":{"text":"post"}}"#
+        hub.on("GET", feedPath) { _ in
+            if phase == 0 {
+                return Data(#"{"items":[\#(preJSON)],"clear_floor_seq":100,"clear_floor_at":"2027-01-15T08:00:00Z"}"#.utf8)
+            }
+            return Data(#"{"items":[\#(postJSON)],"clear_floor_seq":101,"clear_floor_at":"2027-01-15T09:00:00Z"}"#.utf8)
+        }
+        let first = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await first.value
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-e3"])
+        #expect(ChatTimelineU7Store.shared.timeline(for: conversation).feedClearFence?.clearEpoch == 3)
+
+        // The hub pushes the post-clear epoch-4 card over the live WebSocket before the clear boundary arrives.
+        let livePost = card(
+            "c-post-e4", conversation: conversation, at: Date(timeIntervalSince1970: 1_800_000_002),
+            kind: .notice, after: "u4#0", turnID: "turn-4", causalSeq: 51, causalEpoch: 4,
+            body: .object(["text": .string("post")])
+        )
+        store.received(livePost, group: "")
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-e3", "c-post-e4"])
+        #expect(store.liveOnlyCardIDs(for: conversation) == ["c-post-e4"])
+
+        // The timeline is evicted while TasksStore keeps the cached feed and the per-card live-only provenance.
+        ChatTimelineU7Store.shared.trimRetained(keeping: 0, protecting: [])
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        // Reopening the chat projects the cached feed BEFORE any TasksStore merge: the rebuilt timeline must receive
+        // the per-card live provenance so the cached live-only epoch-4 card is not classified as loaded.
+        let reopened = ChatTimelineU7Store.shared.timeline(for: conversation)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let u3 = item("u3#0", seq: 50, role: "user", text: "three", at: t0.addingTimeInterval(1), causalSeq: 50, turnID: "turn-3")
+        let u4 = item("u4#0", seq: 51, role: "user", text: "four", at: t0.addingTimeInterval(2), causalSeq: 51, turnID: "turn-4")
+        let reopenedLines = merged(
+            [u3, u4], feed: store.feed(conversation), timeline: reopened, settled: true, hasMore: false,
+            liveCardIDs: store.liveOnlyCardIDs(for: conversation)
+        )
+        #expect(reopenedLines.map(\.id).contains("feed-c-cached-e3"))
+        #expect(reopenedLines.map(\.id).contains("feed-c-post-e4"))
+        #expect(reopened.liveOnlyCardIDs == ["c-post-e4"])
+        #expect(reopened.feedClearFence == nil)
+
+        // The clear boundary arrives with the next authoritative HTTP feed reload: the fence advances past the cached
+        // loaded epoch-3 row to clearEpoch 4 (never 5) and the legitimate post-clear epoch-4 card survives.
+        phase = 1
+        let second = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await second.value
+        #expect(reopened.feedClearFence == U7.FeedClearFence(clearEpoch: 4, clearBeforeSeq: 50))
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-post-e4"])
+        let postCard = try #require(store.feeds[conversation]?.first { $0.id == "c-post-e4" })
+        #expect(reopened.cardSurvivesFeedClearFence(postCard.u7Card))
+        #expect(reopened.liveOnlyCardIDs.isEmpty)
+        let delayedReplay = card(
+            "c-cached-e3-replay", conversation: conversation, at: Date(timeIntervalSince1970: 1_900_000_000),
+            kind: .notice, after: "u3#0", turnID: "turn-3", causalSeq: 50, causalEpoch: 3,
+            body: .object(["text": .string("pre replay")])
+        )
+        store.received(delayedReplay, group: "")
+        #expect(!(store.feeds[conversation]?.contains { $0.id == "c-cached-e3-replay" } ?? false))
+        #expect(!reopened.cardSurvivesFeedClearFence(delayedReplay.u7Card))
+    }
+
+    @Test func tasksStoreEvictedTimelineApplyBranchRewindPreservesLiveOnlyProvenance() async throws {
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-evict-rewind-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.resetAll()
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let preJSON = #"{"id":"c-cached-e3","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"notice","turn_id":"turn-1","after_item_id":"u1#0","causal_seq":50,"causal_epoch":3,"body":{"text":"pre"}}"#
+        let postJSON = #"{"id":"c-live-e4","conversation":"\#(conversation)","at":"2027-01-15T08:00:02Z","kind":"notice","turn_id":"turn-1","after_item_id":"u1#0","causal_seq":51,"causal_epoch":4,"body":{"text":"post"}}"#
+        let gate = DeferredGate()
+        defer { gate.release() }
+        var phase = 0
+        hub.onAsync("GET", feedPath) { _ in
+            if phase == 0 { return Data(#"{"items":[\#(preJSON)]}"#.utf8) }
+            await gate.wait()
+            return Data(#"{"items":[\#(preJSON),\#(postJSON)]}"#.utf8)
+        }
+        let first = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await first.value
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-e3"])
+        #expect(ChatTimelineU7Store.shared.timeline(for: conversation).liveOnlyCardIDs.isEmpty)
+
+        // A live WebSocket push of the post-clear epoch-4 card marks it live-only in TasksStore.
+        let livePost = card(
+            "c-live-e4", conversation: conversation, at: t0.addingTimeInterval(2), kind: .notice,
+            after: "u1#0", turnID: "turn-1", causalSeq: 51, causalEpoch: 4,
+            body: .object(["text": .string("post")])
+        )
+        store.received(livePost, group: "")
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-e3", "c-live-e4"])
+        #expect(store.liveOnlyCardIDs(for: conversation) == ["c-live-e4"])
+
+        // The timeline is evicted while TasksStore keeps the cached feed and the per-card live-only provenance.
+        ChatTimelineU7Store.shared.trimRetained(keeping: 0, protecting: [])
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        // The authoritative branch rewind rebuilds the timeline from the cached feed before any merge and must pass
+        // the retained per-card live-only provenance to the rebuilt timeline.
+        phase = 1
+        let u1 = item("u1#0", seq: 1, role: "user", text: "one", at: t0, causalSeq: 1, turnID: "turn-1")
+        let a1 = item("a1#0", seq: 2, role: "assistant", text: "first", at: t0.addingTimeInterval(1), causalSeq: 1)
+        store.resetFeedAfterRewind(
+            conversation, group: "", items: [u1, a1], toTurn: 1, hasMore: false, api: hub.client
+        )
+        await waitUntil { hub.sent("GET", feedPath).count >= 2 }
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(timeline.liveOnlyCardIDs == ["c-live-e4"])
+        #expect(!timeline.liveOnlyCardIDs.contains("c-cached-e3"))
+        #expect(timeline.rewindContext != nil)
+        #expect(timeline.retiredCardIDs.isEmpty)
+
+        // The authoritative post-rewind feed reload confirms both rows and returns them to loaded provenance.
+        gate.release()
+        await waitUntil { store.feeds[conversation]?.map(\.id) == ["c-cached-e3", "c-live-e4"] }
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-e3", "c-live-e4"])
+        #expect(timeline.liveOnlyCardIDs.isEmpty)
+    }
+
+    @Test func tasksStoreEvictedTimelineFilteredPreClearStateRestoresFenceAcrossClearBoundary() async throws {
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-evict-filtered-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.resetAll()
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        var phase = 0
+        let preJSON = #"{"id":"c-cached-receipt-e3","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"receipt","turn_id":"turn-3","after_item_id":"u3#0","causal_seq":50,"causal_epoch":3,"body":{"text":"pre receipt"}}"#
+        let postJSON = #"{"id":"c-live-notice-e4","conversation":"\#(conversation)","at":"2027-01-15T09:00:05Z","kind":"notice","turn_id":"turn-4","after_item_id":"u4#0","causal_seq":60,"causal_epoch":4,"body":{"text":"post notice"}}"#
+        hub.on("GET", feedPath) { _ in
+            if phase == 0 {
+                return Data(#"{"items":[\#(preJSON)],"clear_floor_seq":100,"clear_floor_at":"2027-01-15T08:00:00Z"}"#.utf8)
+            }
+            return Data(#"{"items":[\#(postJSON)],"clear_floor_seq":101,"clear_floor_at":"2027-01-15T09:00:00Z"}"#.utf8)
+        }
+        let first = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await first.value
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-receipt-e3"])
+        #expect(ChatTimelineU7Store.shared.timeline(for: conversation).feedClearFence?.clearEpoch == 3)
+
+        // The hub pushes the post-clear epoch-4 notice over the live WebSocket before the clear boundary arrives.
+        let liveNotice = card(
+            "c-live-notice-e4", conversation: conversation, at: Date(timeIntervalSince1970: 1_800_000_002),
+            kind: .notice, after: "u4#0", turnID: "turn-4", causalSeq: 60, causalEpoch: 4,
+            body: .object(["text": .string("post notice")])
+        )
+        store.received(liveNotice, group: "")
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-receipt-e3", "c-live-notice-e4"])
+        #expect(store.liveOnlyCardIDs(for: conversation) == ["c-live-notice-e4"])
+        // Production ChatView hides the receipt from the drawn feed while TasksStore keeps it in the cached feed.
+        #expect(ChatLines.drawnFeed(store.feed(conversation)).map(\.id) == ["c-live-notice-e4"])
+
+        // The timeline is evicted while TasksStore keeps the cached feed and the per-card live-only provenance.
+        ChatTimelineU7Store.shared.trimRetained(keeping: 0, protecting: [])
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        // Reopening the chat projects the drawn feed before any merge; the complete cached feed restores causal state.
+        let reopened = ChatTimelineU7Store.shared.timeline(for: conversation)
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let u3 = item("u3#0", seq: 50, role: "user", text: "three", at: t0.addingTimeInterval(1), causalSeq: 50, turnID: "turn-3")
+        let u4 = item("u4#0", seq: 51, role: "user", text: "four", at: t0.addingTimeInterval(2), causalSeq: 51, turnID: "turn-4")
+        let reopenedLines = merged(
+            [u3, u4], feed: store.feed(conversation), timeline: reopened, settled: true, hasMore: false,
+            liveCardIDs: store.liveOnlyCardIDs(for: conversation), stateFeed: store.feed(conversation)
+        )
+        let reopenedIDs = reopenedLines.map(\.id)
+        #expect(reopenedIDs.contains("feed-c-live-notice-e4"))
+        #expect(!reopenedIDs.contains("feed-c-cached-receipt-e3"))
+        #expect(reopened.liveOnlyCardIDs == ["c-live-notice-e4"])
+        #expect(reopened.feedClearFence == nil)
+
+        // The clear boundary arrives with the next authoritative HTTP feed reload: the hidden loaded epoch-3 receipt
+        // restores clearEpoch 4 and clearBeforeSeq 50 (never (2, 0)), so the epoch-4 notice survives and the receipt drops.
+        phase = 1
+        let second = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await second.value
+        #expect(reopened.feedClearFence == U7.FeedClearFence(clearEpoch: 4, clearBeforeSeq: 50))
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-live-notice-e4"])
+        let notice = try #require(store.feeds[conversation]?.first { $0.id == "c-live-notice-e4" })
+        #expect(reopened.cardSurvivesFeedClearFence(notice.u7Card))
+        // Post-clear transcript items sit at the new inclusive clear floor (wire 101 + 1).
+        let u4Post = item(
+            "u4#0", seq: 102, role: "user", text: "four", at: t0.addingTimeInterval(2), causalSeq: 102, turnID: "turn-4"
+        )
+        let postLines = merged(
+            [u4Post], feed: store.feed(conversation), timeline: reopened, settled: true, hasMore: false,
+            clearFloor: 102, liveCardIDs: store.liveOnlyCardIDs(for: conversation),
+            stateFeed: store.feed(conversation)
+        )
+        #expect(postLines.map(\.id).contains("feed-c-live-notice-e4"))
+        #expect(!postLines.map(\.id).contains("feed-c-cached-receipt-e3"))
+        // A delayed epoch-3 replay is rejected both by the fence predicate and by store.received.
+        let delayedReplay = card(
+            "c-cached-receipt-e3-replay", conversation: conversation, at: Date(timeIntervalSince1970: 1_900_000_000),
+            kind: .notice, after: "u3#0", turnID: "turn-3", causalSeq: 50, causalEpoch: 3,
+            body: .object(["text": .string("pre replay")])
+        )
+        #expect(!reopened.cardSurvivesFeedClearFence(delayedReplay.u7Card))
+        store.received(delayedReplay, group: "")
+        #expect(!(store.feeds[conversation]?.contains { $0.id == "c-cached-receipt-e3-replay" } ?? false))
+    }
+
+    private func silentRoundItems() -> [Item] {
+        let epoch = Date(timeIntervalSince1970: 1_800_000_000)
+        func make(_ seq: Int, role: String = "assistant", kind: ItemKind = .text, text: String = "Synthetic answer") -> Item {
+            Item(id: "quiet-\(seq)#0", seq: seq, ts: epoch.addingTimeInterval(TimeInterval(seq * 10)),
+                 role: role, kind: kind, text: text)
+        }
+        var input = make(1, role: "user", text: "Synthetic supervision input")
+        input.injected = Injected(kind: "system", state: "supervise", line: "Synthetic supervision", level: "triage")
+        var read = make(2, kind: .toolUse)
+        read.toolName = "Bash"
+        read.toolUseID = "call-read"
+        var readResult = make(3, role: "user", kind: .toolResult, text: "Synthetic tool output")
+        readResult.toolUseID = "call-read"
+        var finish = make(4, kind: .toolUse)
+        finish.toolName = "mcp__persona__supervision_finish"
+        finish.toolUseID = "call-finish"
+        var finishResult = make(5, role: "user", kind: .toolResult, text: #"{"visibility":"silent"}"#)
+        finishResult.toolUseID = "call-finish"
+        var nextInput = make(7, role: "user", text: "A real next request")
+        nextInput.clientMsgID = "real-next-request"
+        return [input, read, readResult, finish, finishResult, make(6), nextInput, make(8)]
+    }
+
+    @Test func tasksStoreEvictedTimelineSilentRoundHiddenStateRestoresFenceWithoutRendering() async throws {
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-evict-silent-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.resetAll()
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        var phase = 0
+        let preJSON = #"{"id":"c-cached-receipt-e3","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"receipt","turn_id":"turn-3","after_item_id":"u3#0","causal_seq":50,"causal_epoch":3,"body":{"text":"pre receipt"}}"#
+        let postJSON = #"{"id":"c-live-task-e4","conversation":"\#(conversation)","at":"2027-01-15T08:00:30Z","kind":"task","turn_id":"turn-4","after_item_id":"u4#0","causal_seq":60,"causal_epoch":4,"body":{"text":"post task"}}"#
+        hub.on("GET", feedPath) { _ in
+            if phase == 0 {
+                return Data(#"{"items":[\#(preJSON)],"clear_floor_seq":100,"clear_floor_at":"2027-01-15T08:00:00Z"}"#.utf8)
+            }
+            return Data(#"{"items":[\#(postJSON)],"clear_floor_seq":101,"clear_floor_at":"2027-01-15T09:00:00Z"}"#.utf8)
+        }
+        let first = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await first.value
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-receipt-e3"])
+
+        // A live .task card lands inside the silent round's activity interval: drawnFeed keeps it, Projection.feed hides it.
+        let liveTask = card(
+            "c-live-task-e4", conversation: conversation, at: Date(timeIntervalSince1970: 1_800_000_030),
+            kind: .task, after: "u4#0", turnID: "turn-4", causalSeq: 60, causalEpoch: 4,
+            body: .object(["text": .string("post task")])
+        )
+        store.received(liveTask, group: "")
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-cached-receipt-e3", "c-live-task-e4"])
+        #expect(store.liveOnlyCardIDs(for: conversation) == ["c-live-task-e4"])
+        #expect(ChatLines.drawnFeed(store.feed(conversation)).map(\.id) == ["c-live-task-e4"])
+        let silentItems = silentRoundItems()
+        let silentProjection = ChatLines(openWork: [], foldSupervision: true, main: true)
+            .projection(ChatStore.rebuild(silentItems, settled: nil).blocks, live: nil)
+        #expect(silentProjection.feed(ChatLines.drawnFeed(store.feed(conversation)), for: .timeline).isEmpty)
+
+        // Eviction keeps only the cached feed and live-only provenance in TasksStore.
+        ChatTimelineU7Store.shared.trimRetained(keeping: 0, protecting: [])
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        // Reopening projects an empty drawn feed; the hidden state rows restore the loaded epoch and high water.
+        let reopened = ChatTimelineU7Store.shared.timeline(for: conversation)
+        let reopenedLines = merged(
+            silentItems, feed: store.feed(conversation), timeline: reopened, settled: true, hasMore: false,
+            liveCardIDs: store.liveOnlyCardIDs(for: conversation), stateFeed: store.feed(conversation)
+        )
+        #expect(reopenedLines.contains { $0.holds("quiet-7#0") })
+        #expect(!reopenedLines.map(\.id).contains("feed-c-live-task-e4"))
+        #expect(!reopenedLines.map(\.id).contains("feed-c-cached-receipt-e3"))
+        #expect(reopened.liveOnlyCardIDs == ["c-live-task-e4"])
+        #expect(reopened.feedClearFence == nil)
+
+        // The clear boundary arrives with the authoritative reload: the hidden loaded epoch-3 receipt restores (4, 50).
+        phase = 1
+        let second = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await second.value
+        #expect(reopened.feedClearFence == U7.FeedClearFence(clearEpoch: 4, clearBeforeSeq: 50))
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-live-task-e4"])
+        let reloadedLines = merged(
+            silentItems, feed: store.feed(conversation), timeline: reopened, settled: true, hasMore: false,
+            liveCardIDs: store.liveOnlyCardIDs(for: conversation), stateFeed: store.feed(conversation)
+        )
+        #expect(!reloadedLines.map(\.id).contains("feed-c-live-task-e4"))
+        #expect(!reloadedLines.map(\.id).contains("feed-c-cached-receipt-e3"))
+    }
+
+    @Test func tasksStoreEvictedTimelineApplyBranchRewindDropsRetiredLiveOnlyProvenance() async throws {
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-evict-rewind-retire-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.resetAll()
+        }
+        let feedPath = "/api/v1/assistant/conversations/\(conversation)/feed"
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let keepJSON = #"{"id":"c-keep","conversation":"\#(conversation)","at":"2027-01-15T08:00:01Z","kind":"notice","turn_id":"turn-1","after_item_id":"u1#0","causal_seq":50,"causal_epoch":1,"body":{"text":"keep"}}"#
+        let gate = DeferredGate()
+        defer { gate.release() }
+        var phase = 0
+        hub.onAsync("GET", feedPath) { _ in
+            if phase == 0 { return Data(#"{"items":[\#(keepJSON)]}"#.utf8) }
+            await gate.wait()
+            return Data(#"{"items":[\#(keepJSON)]}"#.utf8)
+        }
+        let first = try #require(store.load(conversation, refreshTodos: false, api: hub.client))
+        await first.value
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-keep"])
+
+        // A live WebSocket push of a card anchored to the retracted tail turn marks it live-only in TasksStore.
+        let liveRetire = card(
+            "c-live-retire", conversation: conversation, at: t0.addingTimeInterval(2), kind: .notice,
+            after: "u2#0", turnID: "turn-2", causalSeq: 52, causalEpoch: 1,
+            body: .object(["text": .string("retire")])
+        )
+        store.received(liveRetire, group: "")
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-keep", "c-live-retire"])
+        #expect(store.liveOnlyCardIDs(for: conversation) == ["c-live-retire"])
+
+        ChatTimelineU7Store.shared.trimRetained(keeping: 0, protecting: [])
+        #expect(!ChatTimelineU7Store.shared.retainedConversations.contains(conversation))
+
+        // The authoritative branch rewind retracts turn 2: the retired live-only card leaves the surviving live window.
+        phase = 1
+        let u1 = item("u1#0", seq: 1, role: "user", text: "one", at: t0, causalSeq: 1, turnID: "turn-1")
+        let a1 = item("a1#0", seq: 2, role: "assistant", text: "first", at: t0.addingTimeInterval(1), causalSeq: 1)
+        let u2 = item("u2#0", seq: 3, role: "user", text: "two", at: t0.addingTimeInterval(3), causalSeq: 2, turnID: "turn-2")
+        store.resetFeedAfterRewind(
+            conversation, group: "", items: [u1, a1, u2], toTurn: 1, hasMore: false, api: hub.client
+        )
+        await waitUntil { hub.sent("GET", feedPath).count >= 2 }
+        let timeline = ChatTimelineU7Store.shared.timeline(for: conversation)
+        #expect(timeline.retiredCardIDs.contains("c-live-retire"))
+        #expect(!timeline.retiredCardIDs.contains("c-keep"))
+        #expect(!timeline.liveOnlyCardIDs.contains("c-live-retire"))
+        #expect(timeline.liveOnlyCardIDs.isEmpty)
+        gate.release()
+    }
+
+    @Test func tasksStoreLegacyLiveCardIsNotTrackedAsLiveOnlyProvenance() async throws {
+        TasksStore.shared.forget()
+        ChatTimelineU7Store.shared.resetAll()
+        let hub = FakeHub()
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        let store = TasksStore(todoStore: todoStore)
+        let conversation = "u7-legacy-live-\(UUID().uuidString)"
+        defer {
+            store.forget()
+            ChatTimelineU7Store.shared.resetAll()
+        }
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        // A legacy live card without causal fields keeps the wall-clock path and never becomes live-only provenance.
+        let legacy = card(
+            "c-legacy", conversation: conversation, at: t0, kind: .notice,
+            body: .object(["text": .string("legacy")])
+        )
+        store.received(legacy, group: "")
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-legacy"])
+        #expect(store.liveOnlyCardIDs(for: conversation).isEmpty)
+
+        // A causal live card is tracked per card.
+        let causalLive = card(
+            "c-causal-live", conversation: conversation, at: t0.addingTimeInterval(1), kind: .notice,
+            after: "u1#0", turnID: "turn-1", causalSeq: 10, causalEpoch: 1,
+            body: .object(["text": .string("causal")])
+        )
+        store.received(causalLive, group: "")
+        #expect(store.feeds[conversation]?.map(\.id) == ["c-legacy", "c-causal-live"])
+        #expect(store.liveOnlyCardIDs(for: conversation) == ["c-causal-live"])
     }
 
     // MARK: - Per-card live provenance across timeline eviction

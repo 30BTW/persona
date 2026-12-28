@@ -1811,6 +1811,12 @@ extension ChatLines {
         var clearFloor: Int64? = nil
         var beforeClear = false
         var transcriptAuthoritative = true
+        /// Per-card live WebSocket provenance of the cached feed, so a rebuilt timeline keeps live-only post-clear
+        /// cards distinct from loaded pre-clear rows.
+        var liveCardIDs: Set<String> = []
+        /// Complete cached feed of the conversation (including cards hidden from the drawn feed, such as receipts or
+        /// silent-round activity) used to rebuild the timeline's causal state; nil falls back to the drawn feed.
+        var stateFeed: [FeedItem]? = nil
     }
 
     /// The feed items an assistant conversation draws (#8237, docs/assistant/unified-entry.md "Receipts"): a task's card
@@ -2152,6 +2158,10 @@ extension ChatLines {
         let phone = processRecords != nil
         let roots = phone ? phoneCausalRoots(lines, details: &details) : lines
         let lineEntries = causalLineEntries(roots, rawItems: u7.items, phone: phone)
+        // Rebuild causal state from the complete cached feed when provided, while rendering only the drawn subset.
+        let stateCards = u7.stateFeed.map { feed in
+            feed.filter(\.u7HasCausalFields).map(\.u7Card)
+        }
         let projection = timeline.project(U7.LiveProjectInput(
             entries: lineEntries.map(\.entry),
             cards: causalCards,
@@ -2162,7 +2172,9 @@ extension ChatLines {
             clearFloorOverride: u7.clearFloor,
             beforeClear: u7.beforeClear,
             earlierHistoryPending: u7.hasMore,
-            transcriptAuthoritative: u7.transcriptAuthoritative
+            transcriptAuthoritative: u7.transcriptAuthoritative,
+            liveCardIDs: u7.liveCardIDs,
+            stateCards: stateCards
         ))
         guard projection.causalActive else { return legacy() }
         let lineByID = Dictionary(lineEntries.map { ($0.entry.id, $0.line) }, uniquingKeysWith: { first, _ in first })

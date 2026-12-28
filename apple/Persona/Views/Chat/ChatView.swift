@@ -1302,7 +1302,9 @@ struct ChatView: View {
             ? ChatLines.U7Context(
                 items: Array(visibleItems), timeline: u7Timeline, settled: u7Settled, error: u7Error,
                 hasMore: u7HasMore, clearFloor: u7ClearFloor, beforeClear: u7BeforeClear,
-                transcriptAuthoritative: u7AuthoritativeTranscript
+                transcriptAuthoritative: u7AuthoritativeTranscript,
+                liveCardIDs: TasksStore.shared.liveOnlyCardIDs(for: u7Conversation),
+                stateFeed: TasksStore.shared.feed(u7Conversation)
             )
             : nil
         let kids = model.childRows(shownKey)
