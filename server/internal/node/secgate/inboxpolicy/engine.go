@@ -3,6 +3,7 @@ package inboxpolicy
 import (
 	"encoding/json"
 	"errors"
+	"path"
 	"slices"
 	"strings"
 )
@@ -296,7 +297,7 @@ func (e *Engine) SharedMemoryPath(rawPath, baseCwd string, sessionCwds ...string
 			}
 		}
 		for _, probe := range []string{uncleaned, clean} {
-			if real, err := e.resolve(probe); err == nil && real != "" && !slices.Contains(candidates, real) {
+			if real, _ := e.resolve(probe); real != "" && !slices.Contains(candidates, real) {
 				candidates = append(candidates, real)
 			}
 		}
@@ -329,12 +330,17 @@ func (e *Engine) RuntimePermissionMemoryDenied(toolName string, toolInput json.R
 		return false
 	}
 	var paths, cwds, patterns []string
-	if CollectToolPaths(v, 0, &paths, &cwds, &patterns, false, IsTextEditTool(toolName)) {
+	if CollectToolPaths(v, 0, &paths, &cwds, &patterns, IsContentSearchTool(toolName), IsTextEditTool(toolName)) {
 		return false
 	}
 	bases := []string{}
+	addBase := func(dst *[]string, cand string) {
+		if cand != "" && !slices.Contains(*dst, cand) {
+			*dst = append(*dst, cand)
+		}
+	}
 	if baseCwd != "" {
-		bases = append(bases, baseCwd)
+		addBase(&bases, baseCwd)
 	}
 	for _, c := range cwds {
 		if e.SharedMemoryPath(c, baseCwd, sessionCwd) {
@@ -342,21 +348,110 @@ func (e *Engine) RuntimePermissionMemoryDenied(toolName string, toolInput json.R
 		}
 		if resolved, bad := e.ResolveBaseDir(c, baseCwd); !bad {
 			for _, r := range resolved {
-				if r != "" && !slices.Contains(bases, r) {
-					bases = append(bases, r)
-				}
+				addBase(&bases, r)
 			}
 		}
 	}
 	if len(bases) == 0 {
 		bases = []string{""}
 	}
+	patternBases := cloneStrings(bases)
 	for _, p := range paths {
 		for _, b := range bases {
 			if e.SharedMemoryPath(p, b, sessionCwd) {
 				return true
 			}
+			if resolved, bad := e.ResolveBaseDir(p, b); !bad {
+				for _, r := range resolved {
+					addBase(&patternBases, r)
+				}
+			}
+		}
+	}
+	if len(paths) == 0 && len(cwds) == 0 && baseCwd != "" && IsFileOrSearchTool(toolName) {
+		if e.SharedMemoryPath(baseCwd, baseCwd, sessionCwd) {
+			return true
+		}
+	}
+	if len(patterns) > 0 {
+		for _, base := range patternBases {
+			memoryPatterns := e.memoryPatterns(sessionCwd, base)
+			for _, pattern := range patterns {
+				prefix, _ := PatternCheck(pattern)
+				if prefix != "" && e.SharedMemoryPath(prefix, base, sessionCwd) {
+					return true
+				}
+				if memoryGlobMayReachRoots(pattern, base, e.home, memoryPatterns) {
+					return true
+				}
+			}
 		}
 	}
 	return false
+}
+
+func memoryGlobMayReachRoots(rawPattern, baseCwd, home string, denyPatterns []string) bool {
+	candidates, _ := UncleanedCandidates(rawPattern, baseCwd, home)
+	for _, candidate := range candidates {
+		for _, denyPattern := range denyPatterns {
+			foldedPattern := foldPath(denyPattern)
+			root, tree := strings.CutSuffix(foldedPattern, "/**")
+			if tree && memoryGlobMayReachRoot(candidate, root) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func memoryGlobMayReachRoot(pattern, root string) bool {
+	patternSegments := memoryPathSegments(pattern)
+	rootSegments := memoryPathSegments(root)
+	memo := make(map[[2]int]bool)
+	var matches func(int, int) bool
+	matches = func(patternIndex, rootIndex int) bool {
+		if rootIndex == len(rootSegments) {
+			return true
+		}
+		if patternIndex == len(patternSegments) {
+			return false
+		}
+		state := [2]int{patternIndex, rootIndex}
+		if result, ok := memo[state]; ok {
+			return result
+		}
+		result := false
+		if patternSegments[patternIndex] == "**" {
+			result = matches(patternIndex+1, rootIndex) || matches(patternIndex, rootIndex+1)
+		} else if memoryGlobSegmentMatches(patternSegments[patternIndex], rootSegments[rootIndex]) {
+			result = matches(patternIndex+1, rootIndex+1)
+		}
+		memo[state] = result
+		return result
+	}
+	return matches(0, 0)
+}
+
+func memoryPathSegments(value string) []string {
+	return strings.FieldsFunc(foldPath(value), func(character rune) bool { return character == '/' })
+}
+
+func memoryGlobSegmentMatches(pattern, value string) bool {
+	open := strings.IndexByte(pattern, '{')
+	if open >= 0 {
+		closeOffset := strings.IndexByte(pattern[open+1:], '}')
+		if closeOffset < 0 || strings.ContainsRune(pattern[open+1:open+1+closeOffset], '{') {
+			return true
+		}
+		close := open + 1 + closeOffset
+		for _, alternative := range strings.Split(pattern[open+1:close], ",") {
+			expanded := pattern[:open] + alternative + pattern[close+1:]
+			if memoryGlobSegmentMatches(expanded, value) {
+				return true
+			}
+		}
+		return false
+	}
+	matched, err := path.Match(pattern, value)
+	return err != nil || matched
 }
