@@ -104,8 +104,9 @@ const unusedArchiveWait = 3 * time.Second
 
 // CloseUnused is CloseFailed for a session whose first message never went in, for as long as nobody has used it: used is
 // asked before the pane is closed and before the thread is archived, and a turn that runs there is never stopped. Once
-// the pane is closed nothing runs, so an empty thread that Codex does not archive keeps nobody from starting again.
-func CloseUnused(ctx context.Context, start AbandonedStart, p CleanupPorts, used func() bool) error {
+// the pane is closed nothing runs, so an empty thread that Codex does not archive keeps nobody from starting again. forget is
+// called when the session is put away, so that the thread does not come back as a session while Codex still lists it.
+func CloseUnused(ctx context.Context, start AbandonedStart, p CleanupPorts, used func() bool, forget func()) error {
 	if used() {
 		return ErrUsed
 	}
@@ -130,10 +131,11 @@ func CloseUnused(ctx context.Context, start AbandonedStart, p CleanupPorts, used
 		}
 		return err
 	}
-	if err := CloseFailed(ctx, start, p); err != nil {
-		return err
+	if err := CloseFailed(ctx, start, p); err != nil || kept != nil {
+		return errors.Join(err, kept)
 	}
-	return kept
+	forget()
+	return nil
 }
 
 // CloseStart stops one abandoned start independently of other starts in the
