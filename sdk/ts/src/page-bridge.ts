@@ -184,6 +184,7 @@ export class PageBridge {
         renderer.mount(root);
         if (signal.aborted || renderer.suspended || renderer.disposed || this.sessions.get(id) !== entry) throw new Error("page operation canceled");
         const snapshot = transport === "snapshot" ? await this.snapshot(entry) : renderer.current();
+        if (signal.aborted || renderer.suspended || renderer.disposed || this.sessions.get(id) !== entry) throw new Error("page operation canceled");
         entry.busy = false;
         return snapshot;
       } catch (error) {
@@ -213,7 +214,11 @@ export class PageBridge {
         }
         if (entry.renderer.suspended) { entry.controller = new AbortController(); entry.renderer.resume(); }
         if (entry.controller.signal.aborted || entry.renderer.suspended || entry.renderer.disposed) throw new Error("inactive page recovery");
-        return entry.transport === "snapshot" ? await this.snapshot(entry) : entry.renderer.current();
+        const snapshot = entry.transport === "snapshot" ? await this.snapshot(entry) : entry.renderer.current();
+        if (entry.retired || entry.controller.signal.aborted || entry.renderer.suspended || entry.renderer.disposed || this.sessions.get(id) !== entry) {
+          throw new Error("inactive page recovery");
+        }
+        return snapshot;
       }
       if (method === "event") {
         if (entry.pendingEvent) throw new Error("page callback still running");
@@ -239,6 +244,7 @@ export class PageBridge {
         const callback = active(work, entry.controller.signal).then(value => { result = value; }, () => { status = "ambiguous"; })
           .finally(() => { entry.ticket = undefined; entry.authorization = undefined; });
         const [, snapshot] = await Promise.all([callback, ready]);
+        if (entry.renderer.disposed || this.sessions.get(id) !== entry) throw new Error("page operation canceled");
         return { snapshot: snapshot ?? entry.renderer.current(), status, ...(status === "accepted" ? { result } : {}) };
       }
       throw new Error("unknown page method");
