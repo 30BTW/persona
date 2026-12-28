@@ -64,6 +64,7 @@ export class NativeBackgroundContinuity {
   private suspendRequestedCount: number = 0;
   private suspendCancelledCount: number = 0;
   private cancelEpoch: number = 0;
+  private stopRevision: number = 0;
   private opQueue: Promise<void> = Promise.resolve();
 
   initialize(context: common.UIAbilityContext): void {
@@ -140,8 +141,9 @@ export class NativeBackgroundContinuity {
   }
 
   acquireContinuousTask(leaseKey: string, kind: ContinuousTaskKind, title: string = 'Persona'): Promise<boolean> {
+    const stopRev = this.stopRevision;
     return this.enqueueOp<boolean>(async (): Promise<boolean> => {
-      if (!leaseKey) return false;
+      if (!leaseKey || stopRev !== this.stopRevision) return false;
       if (this.context && !this.cancelHookRegistered) {
         this.registerCancelListener();
       }
@@ -154,8 +156,11 @@ export class NativeBackgroundContinuity {
           if (previous) this.leases.set(leaseKey, previous);
           else this.leases.delete(leaseKey);
         }
-        if (!this.needsAudioSession()) {
+        const required = this.needsAudioSession();
+        if (!required || !this.continuousRunning || this.cancelEpoch !== epoch) {
           await this.destroyAVSession();
+        } else if (this.mediaSessionType !== required || !this.avSessionActive) {
+          await this.ensureAVSession(required, this.titleForSession(required));
         }
       }
       return ok;
@@ -170,18 +175,31 @@ export class NativeBackgroundContinuity {
         await this.stopContinuousTaskAndSession();
         return;
       }
-      await this.syncContinuousTask('Persona');
+      const ok = await this.syncContinuousTask('Persona');
+      if (!ok && !this.continuousRunning) {
+        await this.destroyAVSession();
+      }
     });
   }
 
   stopAll(): Promise<void> {
     // Retire the old window synchronously, before any queued native work.
     resetContinuationReader();
+    this.stopRevision++;
+    this.cancelEpoch++;
     return this.enqueueOp<void>(async (): Promise<void> => {
       this.leases.clear();
       await this.stopContinuousTaskAndSession();
       this.unregisterCancelListener();
     });
+  }
+
+  private titleForSession(sessionType: avSession.AVSessionType): string {
+    const targetKind: ContinuousTaskKind = sessionType === 'voice_call' ? 'voip' : 'audio_playback';
+    for (const lease of this.leases.values()) {
+      if (lease.kind === targetKind && lease.title) return lease.title;
+    }
+    return 'Persona';
   }
 
   private needsAudioSession(): avSession.AVSessionType | undefined {
