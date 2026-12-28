@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/directionidle"
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -120,7 +121,7 @@ func (s *Service) leaderReportsLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			s.leaderReportsSync(ctx, time.Now(), true)
-			s.directionTreeSoon() // a task of the tree may be stuck now with nothing else changing (direction_tree.go)
+			s.refreshDirectionTree(false) // a task of the tree may be stuck now with nothing else changing (direction_tree.go)
 		}
 	}
 }
@@ -188,14 +189,7 @@ func (s *Service) leaderReportsSync(ctx context.Context, now time.Time, stuckToo
 		reached = reachedTasks
 		loc := s.location(ctx)
 		listed := make([]listedTodo, len(tasks))
-		sessions := map[[2]string]proto.Session{}
-		for machine, list := range lists {
-			for _, c := range list {
-				c.MachineID = machine
-				sessions[[2]string{machine, c.SessionID}] = c
-			}
-		}
-		look := func(m, id string) (proto.Session, bool) { c, ok := sessions[[2]string{m, id}]; return c, ok }
+		sessions := fleetinventory.IndexReportSessions(lists)
 		wantCards := map[string]map[string]bool{}
 		for i, t := range tasks {
 			listed[i] = listedTodo{Todo: t}
@@ -240,7 +234,7 @@ func (s *Service) leaderReportsSync(ctx context.Context, now time.Time, stuckToo
 		views := projection.Views(facts, now)
 		projByID = make(map[string]todoTriage, len(listed))
 		for i := range listed {
-			projByID[listed[i].ID] = todoTriageFromProjectionView(listed[i], views[i], look)
+			projByID[listed[i].ID] = todoTriageFromProjectionView(listed[i], views[i], sessions.Lookup)
 		}
 	}
 

@@ -98,6 +98,7 @@ type historicalTodo struct {
 }
 
 type Todo struct {
+	terminal                             *db.TodoTerminalHeader
 	historyHeader                        bool
 	historical                           *historicalTodo
 	assistantwire.TodoCategoryAssignment // legacy To-dos read metadata, filled in only for the owner
@@ -1010,6 +1011,7 @@ func (s *Service) putNewTodo(ctx context.Context, row db.TodoRow, bindings ...*r
 func todoFromRow(tr db.TodoRow) *Todo {
 	images, imageData := todoImageMetadata(tr.ID, tr.Images)
 	t := &Todo{
+		terminal:    tr.Terminal,
 		ID:          tr.ID,
 		Title:       tr.Title,
 		Notes:       tr.Notes,

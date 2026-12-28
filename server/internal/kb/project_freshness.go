@@ -95,13 +95,13 @@ func (rec projectFieldRecord) withTimelineRange(span projectTimelineRange) proje
 	return rec
 }
 
-func (rec projectFieldRecord) timelineRangeIn(reader io.ReaderAt, size int64) (projectTimelineRange, bool) {
+func (rec projectFieldRecord) timelineRangeIn(reader io.ReaderAt, size int64, known ...projectTimelineRange) (projectTimelineRange, bool) {
 	span := rec.timelineRange()
-	if hash, ok := timelineHash(reader, span.From, span.Through, size); ok && hash == span.Hash {
+	if hash, ok := timelineHash(reader, span.From, span.Through, size, known...); ok && hash == span.Hash {
 		return span, true
 	}
 	if previous := rec.BeforeRezone; previous != nil {
-		if hash, ok := timelineHash(reader, previous.From, previous.Through, size); ok && hash == previous.Hash {
+		if hash, ok := timelineHash(reader, previous.From, previous.Through, size, known...); ok && hash == previous.Hash {
 			return *previous, true
 		}
 	}
@@ -149,9 +149,11 @@ func (s *Store) projectTimeline(p *Project, inspect bool) projectTimeline {
 		return out
 	}
 	var activeSize int64
+	var digests timelineDigests
 	if activeFile != nil {
 		defer activeFile.Close()
 		activeSize = activeInfo.Size()
+		s.meta.get(activeFile.Name(), stampOf(activeInfo), &digests)
 	}
 
 	floor := activeSize
@@ -169,7 +171,7 @@ func (s *Store) projectTimeline(p *Project, inspect bool) projectTimeline {
 				needFullCount = true
 				continue
 			}
-			if span, ok := rec.timelineRangeIn(reader, activeSize); ok {
+			if span, ok := rec.timelineRangeIn(reader, activeSize, digests.window, digests.prefix); ok {
 				out.valid[field] = true
 				floor = min(floor, span.Through)
 				cutoffs[field] = span.Through
@@ -208,9 +210,15 @@ func (s *Store) projectTimeline(p *Project, inspect bool) projectTimeline {
 			out.ok = false
 			return out
 		}
-		out.hash, out.ok = timelineHash(activeFile, out.from, out.end, activeSize)
-		if inspect && out.ok && out.end > 0 {
-			out.prefixHash, out.ok = timelineHash(activeFile, 0, out.end, activeSize)
+		if !digests.covers(out.from, out.end, inspect) {
+			digests, out.ok = hashTimelineWindow(activeFile, out.from, out.end, activeSize, inspect)
+			if after, err := activeFile.Stat(); out.ok && err == nil && stampOf(after) == stampOf(activeInfo) {
+				s.meta.put(activeFile.Name(), stampOf(activeInfo), &digests)
+			}
+		}
+		out.hash = digests.window.Hash
+		if inspect && out.end > 0 {
+			out.prefixHash = digests.prefix.Hash
 		}
 	}
 
@@ -248,9 +256,51 @@ func (s *Store) projectTimeline(p *Project, inspect bool) projectTimeline {
 	return out
 }
 
-func timelineHash(f io.ReaderAt, from, end, size int64) (string, bool) {
+// timelineDigests belongs to one open file version. A tail-only read cannot satisfy a later prefix request.
+type timelineDigests struct {
+	window, prefix projectTimelineRange
+}
+
+func (d timelineDigests) covers(from, end int64, inspect bool) bool {
+	return d.window.Hash != "" && d.window.From == from && d.window.Through == end &&
+		(!inspect || d.prefix.Hash != "")
+}
+
+// hashTimelineWindow streams the prefix once, feeding the overlapping tail to both digests.
+func hashTimelineWindow(f io.ReaderAt, from, end, size int64, inspect bool) (timelineDigests, bool) {
+	var d timelineDigests
+	if !inspect || from == 0 {
+		sum, ok := timelineHash(f, from, end, size)
+		d.window = projectTimelineRange{from, end, sum}
+		if from == 0 {
+			d.prefix = d.window
+		}
+		return d, ok
+	}
+	if from < 0 || end < from || end > size {
+		return d, false
+	}
+	prefix, window := sha256.New(), sha256.New()
+	reader := io.NewSectionReader(f, 0, end)
+	if _, err := io.CopyN(prefix, reader, from); err != nil {
+		return d, false
+	}
+	if _, err := io.CopyN(io.MultiWriter(prefix, window), reader, end-from); err != nil {
+		return d, false
+	}
+	d.window = projectTimelineRange{from, end, hex.EncodeToString(window.Sum(nil))}
+	d.prefix = projectTimelineRange{0, end, hex.EncodeToString(prefix.Sum(nil))}
+	return d, true
+}
+
+func timelineHash(f io.ReaderAt, from, end, size int64, known ...projectTimelineRange) (string, bool) {
 	if from < 0 || end < from || end > size {
 		return "", false
+	}
+	for _, span := range known {
+		if span.From == from && span.Through == end && span.Hash != "" {
+			return span.Hash, true
+		}
 	}
 	digest := sha256.New()
 	copied, err := io.Copy(digest, io.NewSectionReader(f, from, end-from))

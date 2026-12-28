@@ -327,6 +327,10 @@ func (m *metaCache) put(p string, st metaStamp, out any) {
 		v = cloneValue(reflect.ValueOf(out).Elem())
 	}
 	size := metaEntryBytes(p, typed)
+	if _, checkpoint := out.(*HistoryState); checkpoint {
+		// Include decoded anchor windows and position maps in the shared byte budget.
+		size += 2 * st.size
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// Invalidate the old stamp but keep its reservation for the replacement.
