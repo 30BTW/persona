@@ -511,7 +511,7 @@ func TestOutboundPromiseDefiniteRejectionDoesNotRequireReadback(t *testing.T) {
 			} else {
 				task, cerr := s.createTodo(ctx, "Topic follow-up", "", "conv1", "")
 				mustDo(t, cerr)
-				err = (larkHost{s: s}).DeliverTopicLine(ctx, task.ID, "oc_1", "omt_1", "om_bad", "tp:"+tc.name, text, func() error { return tc.err })
+				err = (larkHost{channelData: channelData{s: s}}).DeliverTopicLine(ctx, task.ID, "oc_1", "omt_1", "om_bad", "tp:"+tc.name, text, func() error { return tc.err })
 			}
 			if tc.err == nil {
 				if rows := outwardReceipts(t, st); err != nil || len(rows) != 1 || rows[0].Reply.ID != "tp:"+tc.name || rows[0].SentAt.IsZero() {

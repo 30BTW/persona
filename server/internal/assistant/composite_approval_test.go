@@ -1179,7 +1179,7 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 		if !ok {
 			t.Fatal("missing ask")
 		}
-		host := larkHost{s: e.s}
+		host := larkHost{channelData: channelData{s: e.s}}
 		press := &botcard.CardAction{}
 		press.Action.Value = map[string]any{
 			"a":        "accept",

@@ -578,7 +578,7 @@ func TestLogicalAliasResetsThePickFromAChat(t *testing.T) {
 							messages++
 							q.Target, q.MessageID = botTarget{Kind: targetPersona, MachineID: target, SessionID: "side-chat"}, assistantwire.ChatMessageID(fmt.Sprintf("message-%d", messages))
 							for range 2 { // a redelivered command answers the same
-								if got, err := (larkHost{s: s}).SwitchSessionModel(ctx, q); err != nil || got.Outcome != assistantwire.ChatSwitched {
+								if got, err := (larkHost{channelData: channelData{s: s}}).SwitchSessionModel(ctx, q); err != nil || got.Outcome != assistantwire.ChatSwitched {
 									t.Fatalf("command %d: %+v %v", messages, got, err)
 								}
 							}
