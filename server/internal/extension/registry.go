@@ -469,6 +469,7 @@ func (r *Registry) Load(ctx context.Context) error {
 	}
 	defer unlock()
 	r.bootstrapBuiltins(ctx)
+	defer r.isolateConflicts()
 	if r.store == nil {
 		return nil
 	}
@@ -534,6 +535,30 @@ func (r *Registry) Load(ctx context.Context) error {
 	err = r.prepareStandardBuiltins(ctx, rows)
 	r.refreshAllReferences(ctx)
 	return err
+}
+
+// Older hubs preferred a slot registered on this boot, then the lowest ID.
+// A past handoff alone does not give an installed package that priority.
+// Turning off the incumbent and restarting releases the other enabled row.
+func (r *Registry) isolateConflicts() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ids := sortedKeys(r.extensions)
+	admitted := make(map[string]*Extension)
+	for _, compiled := range []bool{true, false} {
+		for _, id := range ids {
+			p := r.extensions[id]
+			inSlot := p.Record.Source == SourceBuiltin || r.yielded[id] != nil
+			if !p.Record.Enabled || p.Problem != "" || inSlot != compiled {
+				continue
+			}
+			if err := exclusiveConflict(admitted, p.Manifest); err != nil {
+				p.Problem, p.problemErr = err.Error(), err
+			} else {
+				admitted[id] = p
+			}
+		}
+	}
 }
 
 // markMemoryOnlyLocked gives a rowless compiled standard built-in its stable runtime generation. Called with

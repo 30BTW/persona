@@ -14,13 +14,18 @@ type ModelChoice = assistantwire.ModelChoice
 
 type extensionModels = assistantwire.VoiceModels
 
+func (ps *extensions) servesVoice(id string) bool {
+	p := ps.reg.SnapshotExact(id)
+	return p != nil && p.Record.Enabled && p.Problem == "" && len(p.Manifest.Items("voice")) > 0
+}
+
 func (h *Manager) extensionModelChoices(ctx context.Context, id string) (extensionModels, error) {
 	if h.extensions == nil {
 		return extensionModels{}, i18n.Err("hub-model_extensions.no_extensions")
 	}
 	extID := strings.TrimPrefix(id, "plugin.")
 	p := h.extensions.get(extID)
-	if p == nil || p.kind != "voice" || p.client == nil {
+	if p == nil || p.client == nil || !h.extensions.servesVoice(p.id) {
 		return extensionModels{}, i18n.Err("hub-model_extensions.no_voice")
 	}
 	var gen uint64

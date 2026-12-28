@@ -431,6 +431,11 @@ func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, ren
 	if err := r.conflictsCandidates(m, candidates, src, verifiedOfficial); err != nil {
 		return fail(err)
 	}
+	if upgrade == "" {
+		if err := exclusiveConflict(r.extensions, m.Without(m.StartsOff(nil, nil))); err != nil {
+			return fail(err)
+		}
+	}
 	if err := r.checkDependencyGraph(candidates...); err != nil {
 		return fail(err)
 	}
@@ -547,6 +552,27 @@ func checkProgram(root, at, cmd string) error {
 	fi, err := os.Stat(resolved)
 	if err != nil || !fi.Mode().IsRegular() || fi.Mode()&0o111 == 0 {
 		return fmt.Errorf("%s %s 不是可执行文件", at, cmd)
+	}
+	return nil
+}
+
+// exclusiveConflict checks the effective contributions after a change. The
+// caller holds the registry lock and supplies the final set for a batch.
+func exclusiveConflict(all map[string]*Extension, candidate *Manifest) error {
+	for point := range candidate.Contributes {
+		if !Points[point].exclusive || len(candidate.Items(point)) == 0 {
+			continue
+		}
+		owners := []string{candidate.ID}
+		for id, p := range all {
+			if id != candidate.ID && p.Record.Enabled && p.Manifest != nil && len(p.Manifest.Items(point)) != 0 {
+				owners = append(owners, id)
+			}
+		}
+		if len(owners) > 1 {
+			slices.Sort(owners)
+			return i18n.Err("extension-status.exclusive_conflict", i18n.Args{"point": point, "ids": strings.Join(owners, ", ")})
+		}
 	}
 	return nil
 }

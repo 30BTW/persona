@@ -487,15 +487,6 @@ func legacyManifest(c ExtensionConfig) *extension.Manifest {
 	return m
 }
 
-// list is every plugin, by id.
-func (ps *extensions) list() []ExtensionView {
-	out := []ExtensionView{}
-	for _, p := range ps.reg.List() {
-		out = append(out, ps.view(context.Background(), p))
-	}
-	return out
-}
-
 func (ps *extensions) summaryView(ctx context.Context, p *extension.Extension) ExtensionView {
 	m := p.Full
 	l := ps.h.contextLang(ctx)

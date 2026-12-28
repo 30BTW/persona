@@ -3,6 +3,7 @@ package extension
 import (
 	"context"
 	"errors"
+	"maps"
 )
 
 // BuiltinSwitches pins the installations that contributed to one approval,
@@ -78,6 +79,17 @@ func (r *Registry) commitBuiltinSwitches(approved BuiltinSwitches, pending []ena
 		if p == nil || p.Problem != "" || epoch%2 != 0 || r.settingsEpoch[old.ID] != epoch ||
 			p.Record.Enabled != old.Enabled || !p.Record.InstalledAt.Equal(old.InstalledAt) || !p.Record.UpdatedAt.Equal(old.UpdatedAt) {
 			return ErrSettingsMoved
+		}
+	}
+	next := maps.Clone(r.extensions)
+	for _, change := range pending {
+		next[change.row.ID] = &Extension{Record: change.row, Manifest: change.provider.Manifest}
+	}
+	for _, change := range pending {
+		if change.row.Enabled {
+			if err := exclusiveConflict(next, change.provider.Manifest); err != nil {
+				return err
+			}
 		}
 	}
 	if err := commit(r.store, approved.rows, writes); err != nil {

@@ -905,7 +905,9 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 		}
 		rest := strings.TrimPrefix(r.URL.Path, "/api/v1/extensions/"+id)
 		// /transcription/ and /meeting-audio/ are the manager's only: meeting audio never comes from an app.
-		if hp == nil || hp.proxy == nil || hp.proc == nil || strings.HasPrefix(rest, "/-/") || transcriptionPath(rest) || meetingAudioPath(rest) {
+		_, _, voice := extwire.VoiceExtensionPath(r.URL.Path)
+		if hp == nil || hp.proxy == nil || hp.proc == nil || strings.HasPrefix(rest, "/-/") || transcriptionPath(rest) || meetingAudioPath(rest) ||
+			voice && hp.started != nil && len(hp.started.Full.Items("voice")) > 0 && !ps().servesVoice(hp.id) {
 			writeExtensionResponseError(w, r, http.StatusNotFound, "not_found", errNoExtension)
 			return
 		}
@@ -933,7 +935,7 @@ func (manager *Manager) dispatchHTTP(runtime *hubExtension, out http.ResponseWri
 	return nil
 }
 
-// listCtx is list with the request's context (for what needs the database).
+// listCtx resolves the views with the request context.
 func (ps *extensions) listCtx(ctx context.Context) []ExtensionView {
 	out := []ExtensionView{}
 	for _, p := range ps.reg.Snapshots() {

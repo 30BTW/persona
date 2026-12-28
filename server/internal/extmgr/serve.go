@@ -943,7 +943,7 @@ func (h *Manager) report() extwire.Report {
 				r.PushGradingExtensions = append(r.PushGradingExtensions, p.Record.ID)
 			}
 			hp := ps.get(p.Record.ID)
-			if hp != nil && hp.kind == "voice" {
+			if hp != nil && len(p.Manifest.Items("voice")) != 0 {
 				r.VoiceExtensions = append(r.VoiceExtensions, p.Record.ID)
 			}
 			if hp == nil || hp.proc == nil || hp.proxy == nil {
@@ -954,7 +954,6 @@ func (h *Manager) report() extwire.Report {
 			}
 		}
 		slices.Sort(r.PushGradingExtensions)
-		slices.Sort(r.VoiceExtensions)
 		r.Modules = h.reportModules() // the modules approved installed extensions supply (module_providers.go)
 	}
 	for _, m := range h.machinesNow() {

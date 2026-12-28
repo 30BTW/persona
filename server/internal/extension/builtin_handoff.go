@@ -240,6 +240,12 @@ func (r *Registry) rollbackBuiltin(ctx context.Context, old *Extension, actor st
 		return nil, ErrNoBuiltinRollback
 	}
 	if old.Record.Enabled {
+		r.mu.Lock()
+		err := exclusiveConflict(r.extensions, back.Full.Without(old.Record.DisabledContributions))
+		r.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
 		if err := r.canEnable(ctx, back.Record, back.Full); err != nil {
 			return nil, err
 		}

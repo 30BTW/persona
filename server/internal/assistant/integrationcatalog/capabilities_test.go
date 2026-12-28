@@ -348,7 +348,7 @@ func TestCapabilityCatalogGroupsBuiltinPrograms(t *testing.T) {
 	assertEffective(t, capabilityDetail(t, off, "extension", "iphone").Item, "ready", "", "none")
 }
 
-func TestCapabilityCatalogVoiceFollowsTheRegisteredChannel(t *testing.T) {
+func TestCapabilityCatalogUsesTheActiveProvider(t *testing.T) {
 	input := Input{
 		extensions: Read([]assistantwire.IntegrationExtensionRead{
 			{ID: "talk", Origin: assistantwire.IntegrationOriginBuiltinExtension, Availability: integrationAvailable(),
@@ -359,6 +359,7 @@ func TestCapabilityCatalogVoiceFollowsTheRegisteredChannel(t *testing.T) {
 	}
 	modules := []ModuleState{NewModuleState(manifestFor(t, "voice"), true, true, false, false)}
 	for _, owner := range []string{"talk", "voice"} {
+		input.extensions.values[1].Provider.Loaded = owner == "voice"
 		input.channels = Read([]channel.View{{ID: "voice", Source: channel.SourcePlugin, Plugin: owner, State: channel.StateConnected}}, nil)
 		c := NewCapabilities("assistant", input, modules, nil, i18n.En)
 		alias := capabilityDetail(t, c, "channel", "voice").Item

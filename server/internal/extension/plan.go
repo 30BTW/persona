@@ -702,6 +702,11 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 	held := repositoryHostsOf(combined)
 	for _, plan := range plans {
 		m := plan.preview.Manifest
+		if p := combined[m.ID]; p.Record.Enabled {
+			if err := exclusiveConflict(combined, p.Manifest); err != nil {
+				return nil, err
+			}
+		}
 		if errs := claimClashes(m, owners); len(errs) > 0 {
 			return nil, errors.Join(errs...)
 		}

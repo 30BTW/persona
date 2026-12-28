@@ -130,7 +130,7 @@ func callerTestManager(t *testing.T) (*Manager, *callerEcho) {
 	echo := serveCallerEcho(t, sock)
 	startTestExtensions(t, h, ExtensionConfig{ID: "callee", Kind: "voice", Socket: sock})
 	waitLong(t, "the extension running", func() bool {
-		for _, v := range h.extensions.list() {
+		for _, v := range h.extensions.listCtx(t.Context()) {
 			if v.ID == "callee" && v.Status == "running" {
 				return true
 			}

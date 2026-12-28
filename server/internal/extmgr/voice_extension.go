@@ -20,7 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 // The built-in voice extension, `personad voice` (docs/extensions/extensions.md "Built-in voice extension", docs/assistant/voice.md
@@ -366,36 +365,11 @@ func (ps *extensions) isVoice(p *extension.Extension) bool {
 	return p != nil && ps.voiceID != "" && p.Record.ID == ps.voiceID && p.Record.Source == extension.SourceBuiltin
 }
 
-// voiceModule is the module the official voice package supplies (modapi.ExtensionModules).
-func voiceModule() (modapi.ExtensionModule, bool) {
-	for _, m := range modapi.ExtensionModules() {
-		if m.ID == voiceExtensionID {
-			return m, true
-		}
-	}
-	return modapi.ExtensionModule{}, false
-}
-
-// isVoiceProvider says whether p provides the voice extension the host keeps its guarantees for: the built-in, or the
-// official package of its id (approvedModuleProvider), which the owner may have upgraded the built-in to or installed
-// fresh in a build without it. A local upload or a private market's package of the id never is. It may take the
-// markets' lock.
-func (ps *extensions) isVoiceProvider(p *extension.Extension) bool {
-	if p == nil {
-		return false
-	}
-	if ps.isVoice(p) {
-		return true
-	}
-	m, ok := voiceModule()
-	return ok && ps.h != nil && p.Record.ID == voiceExtensionID && approvedModuleProvider(m, p.Record, ps.h.marketSpec)
-}
-
 // voiceOfficialPackage says whether p is the official voice package that took the built-in's place
 // (Record.VerifiedBuiltinPredecessor): it alone inherits the built-in's default meeting transcription (""), so
 // installing the package fresh never sends it meeting audio.
 func (ps *extensions) voiceOfficialPackage(p *extension.Extension) bool {
-	return p != nil && p.Record.ID == voiceExtensionID && p.Record.VerifiedBuiltinPredecessor() && ps.isVoiceProvider(p)
+	return p != nil && p.Record.VerifiedBuiltinPredecessor() && ps.h.installedModuleProvider(context.Background(), p).Module == voiceExtensionID
 }
 
 // voiceDefaultTranscriber is the extension "" (the default meeting transcription) names: the built-in voice

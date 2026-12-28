@@ -332,9 +332,9 @@ type ModuleID string
 // to it: a package never names the module it claims, and one whose id is not here announces no module flag.
 func ExtensionModules() []ExtensionModule {
 	return []ExtensionModule{
-		{ID: "volc", Contributions: []string{"transcription/volc", "speech/volc"}},
+		{ID: "volc", Contributions: []string{"transcription/volc", "speech/volc"}, RequiresHTTP: true},
 		// Only the call contribution: switching meeting transcription off (transcription/gpt-live) keeps voice calls.
-		{ID: "voice", Contributions: []string{"voice/voice"}},
+		{ID: "voice", Contributions: []string{"voice/voice"}, RequiresHTTP: true},
 		// #16271: the Messages connector of the official imessage package (connectors/imessage); the node's built-in
 		// Messages reader follows this flag once the package takes the id over.
 		{ID: "imessage", Contributions: []string{"connectors/imessage"}},

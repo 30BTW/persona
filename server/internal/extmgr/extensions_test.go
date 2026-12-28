@@ -418,7 +418,7 @@ func TestExtensionElsewhere(t *testing.T) {
 	h.startExtensions(ctx)
 	status := func() string {
 		for i := 0; i < 100; i++ {
-			if s := h.extensions.list()[0].Status; s != "starting" {
+			if s := h.extensions.listCtx(t.Context())[0].Status; s != "starting" {
 				return s
 			}
 			time.Sleep(20 * time.Millisecond)

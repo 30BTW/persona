@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"context"
+	"encoding/json"
 	"path"
 	"slices"
 	"strings"
@@ -41,17 +42,8 @@ func (h *Manager) verifyContribution(ctx context.Context, p *extension.Extension
 		return extension.VerifiedProvenance{}
 	}
 	for _, alias := range modapi.ExtensionAliases() {
-		if !approvedModuleProvider(alias, p.Record, h.signedMarketSpec(ctx)) {
+		if string(alias.ID) != p.Record.ID || !officialPackage(p.Record, h.signedMarketSpec(ctx)) || !providesModule(alias, m) {
 			continue
-		}
-		if alias.RequiresHTTP && !m.Runtime.HTTP {
-			return extension.VerifiedProvenance{}
-		}
-		for _, required := range alias.Contributions {
-			point, id, _ := strings.Cut(required, "/")
-			if !slices.Contains(m.Items(point), id) {
-				return extension.VerifiedProvenance{}
-			}
 		}
 		return extension.OfficialSigned()
 	}
@@ -124,7 +116,24 @@ func moduleConnectorSwitch(id string) bool {
 
 // The host selects the module ID. An official package cannot claim another module.
 func approvedModuleProvider(m modapi.ExtensionModule, rec extension.Record, specOf func(id string) (string, bool)) bool {
-	return rec.ID == string(m.ID) && officialPackage(rec, specOf)
+	if rec.ID != string(m.ID) || !officialPackage(rec, specOf) {
+		return false
+	}
+	var full extension.Manifest
+	return json.Unmarshal(rec.Manifest, &full) == nil && full.ID == rec.ID && providesModule(m, &full)
+}
+
+func providesModule(m modapi.ExtensionModule, full *extension.Manifest) bool {
+	if m.RequiresHTTP && (full.Runtime == nil || !full.Runtime.HTTP) {
+		return false
+	}
+	for _, required := range m.Contributions {
+		point, id, _ := strings.Cut(required, "/")
+		if !slices.Contains(full.Items(point), id) {
+			return false
+		}
+	}
+	return true
 }
 
 // A fresh alias or a connector handling credentials also needs a trusted

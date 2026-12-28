@@ -77,6 +77,9 @@ func (r *Registry) AddDevContext(ctx context.Context, dir string, config json.Ra
 	}
 	err = r.conflicts(m)
 	if err == nil {
+		err = exclusiveConflict(r.extensions, m)
+	}
+	if err == nil {
 		err = checkRepositoryHostClash(m, config, repositoryHostsOf(r.extensions))
 	}
 	if err != nil {

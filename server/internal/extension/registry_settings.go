@@ -79,7 +79,11 @@ func (r *Registry) CheckEnable(ctx context.Context, id string, on bool) error {
 func (r *Registry) prepareEnable(ctx context.Context, p *Extension) (webBundleSnapshots, error) {
 	r.mu.Lock()
 	rec := snapshotExtension(p).Record
+	err := exclusiveConflict(r.extensions, p.Manifest)
 	r.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	if err := r.canEnable(ctx, rec, p.Manifest); err != nil {
 		return nil, err
 	}
@@ -140,6 +144,9 @@ func (r *Registry) ApproveBuiltinUpgrade(ctx context.Context, id, digest, actor 
 	}
 	r.mu.Lock()
 	err = r.conflicts(next)
+	if err == nil && row.Enabled {
+		err = exclusiveConflict(r.extensions, updated.Manifest)
+	}
 	if err == nil {
 		err = r.checkDependencyGraph(next)
 	}

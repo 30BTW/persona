@@ -266,6 +266,11 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 				row.PreviousVersion, row.PreviousOrigin = back.Record.Version, builtinOrigin(id)
 			}
 		}
+		if row.Enabled {
+			if err := exclusiveConflict(r.extensions, m.Without(row.DisabledContributions)); err != nil {
+				return err
+			}
+		}
 		row.Manifest, _ = json.Marshal(m)
 		row.Granted, row.GrantedDigest = m.Permissions, Digest(m)
 		row.WebBundleLineage = nextWebBundleLineage(old, row.MarketKey, sealed)
@@ -360,6 +365,13 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 		if !keepData {
 			dirs = append(dirs, filepath.Join("data", slot), filepath.Join("backups", slot)) // its snapshots are its data too
 		}
+		back := r.yielded[id]
+		stoppedShell := back != nil && r.handoffs[id] && (back.Record.standardBuiltin || old.Record.VerifiedBuiltinPredecessor())
+		if back != nil && !stoppedShell && back.Record.Enabled {
+			if err := exclusiveConflict(r.extensions, back.Manifest); err != nil {
+				return err
+			}
+		}
 		// Its directories move aside before the row goes: one that cannot move fails the uninstall with nothing
 		// changed, rather than leaving data behind an uninstall that said it worked. Load finishes or undoes a move
 		// a crash interrupted (recoverUninstalls).
@@ -367,8 +379,6 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 		if err != nil {
 			return err
 		}
-		back := r.yielded[id]
-		stoppedShell := back != nil && r.handoffs[id] && (back.Record.standardBuiltin || old.Record.VerifiedBuiltinPredecessor())
 		if stoppedShell {
 			back = snapshotExtension(back)
 			back.Record.Enabled, back.Record.Config = false, json.RawMessage(`{}`)

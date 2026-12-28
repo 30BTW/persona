@@ -28,6 +28,7 @@ type Point struct {
 	Name string // the key under contributes ("connectors")
 	// Namespace is the prefix of its methods ("connector": connector.status).
 	Namespace string
+	exclusive bool // Only one enabled installation can serve this point.
 	Version   int
 	// NeedsRPC / NeedsHTTP: a contribution here needs the plugin to speak the protocol / serve HTTP.
 	NeedsRPC, NeedsHTTP bool
@@ -1132,7 +1133,7 @@ var Points = map[string]Point{
 		}
 		return a.ID.String(), checkCodeIntelligence(a)
 	}},
-	"voice": {Name: "voice", Namespace: "voice", Version: 1, NeedsHTTP: true, Item: func(raw json.RawMessage) (string, error) {
+	"voice": {Name: "voice", exclusive: true, Namespace: "voice", Version: 1, NeedsHTTP: true, Item: func(raw json.RawMessage) (string, error) {
 		var v VoiceItem
 		if err := strict(raw, &v); err != nil {
 			return "", err
