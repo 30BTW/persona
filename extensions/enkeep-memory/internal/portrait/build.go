@@ -143,15 +143,31 @@ func buildWithKeep(st *store.State, opts BuildOptions, collectKeep bool) (*Portr
 			}
 			clRef := ClaimLedgerRef(cl)
 			evIDs := ClaimBaseEvidenceIDs(cl)
-			if clRef != "" && len(evIDs) > 0 {
+			if len(evIDs) > 0 {
 				var sharedOther []string
 				for _, other := range existingAll {
 					if other.ID == cl.ID {
 						continue
 					}
-					if oRef := ClaimLedgerRef(other); oRef != "" && oRef != clRef {
+					oRef := ClaimLedgerRef(other)
+					if oRef == "" {
+						continue
+					}
+					if clRef != "" {
+						if oRef != clRef {
+							sharedOther = append(sharedOther, ClaimBaseEvidenceIDs(other)...)
+						}
+					} else if other.Status != entry.PortraitStatusRejected {
 						sharedOther = append(sharedOther, ClaimBaseEvidenceIDs(other)...)
 					}
+				}
+				for _, lr := range opts.LedgerItems {
+					lrID := strings.TrimSpace(lr.ID)
+					if lrID == "" || (clRef != "" && lrID == clRef) {
+						continue
+					}
+					_, lrBase := normalizeBaseEvidenceSlice(lr.CoveredIDs)
+					sharedOther = append(sharedOther, lrBase...)
 				}
 				evIDs = subtractPortraitIDs(evIDs, sharedOther)
 			}
@@ -371,9 +387,26 @@ func buildWithKeep(st *store.State, opts BuildOptions, collectKeep bool) (*Portr
 			//   Level 4: Near-duplicate semantic match (same-source Jaccard >= 0.72; cross-source Jaccard >= 0.48 or Overlap >= 0.65)
 			var matchIdxs []int
 			for idx, ex := range kept {
-				if claimMatchLevel(ex, cl) > 0 {
-					matchIdxs = append(matchIdxs, idx)
+				lvl := claimMatchLevel(ex, cl)
+				if lvl == 0 {
+					continue
 				}
+				if p != nil && ex.ID != cl.ID && !claimsShareLedgerRef(ex, cl) {
+					skip := false
+					if ex.Status == entry.PortraitStatusRejected && cl.Status != entry.PortraitStatusRejected {
+						if (len(ClaimLedgerRefs(cl)) > 0 || lvl == 2) && claimBlockedByDifferentLineageTombstone(ex, cl, p.RejectedLineages) {
+							skip = true
+						}
+					} else if cl.Status == entry.PortraitStatusRejected && ex.Status != entry.PortraitStatusRejected {
+						if (len(ClaimLedgerRefs(ex)) > 0 || lvl == 2) && claimBlockedByDifferentLineageTombstone(cl, ex, p.RejectedLineages) {
+							skip = true
+						}
+					}
+					if skip {
+						continue
+					}
+				}
+				matchIdxs = append(matchIdxs, idx)
 			}
 			if len(matchIdxs) > 0 {
 				keepID(rc.srcEntryID)
@@ -535,6 +568,14 @@ func enforceTombstoneOnClaimScoped(cl PortraitClaim, p *Portrait, evOwnedByRefs 
 			} else {
 				evIDs = p.exclusiveEvidenceIDsForRef(ref, evIDs)
 			}
+		} else if len(evOwnedByRefs) > 0 && len(evIDs) > 0 {
+			var unowned []string
+			for _, id := range evIDs {
+				if len(evOwnedByRefs[id]) == 0 {
+					unowned = append(unowned, id)
+				}
+			}
+			evIDs = unowned
 		}
 		if ref != "" || len(evIDs) > 0 || norm.Q(cl.Shown()) != "" {
 			if !claimMatchesAnyTombstone(cl, p.RejectedLineages) {
@@ -643,6 +684,11 @@ func applyExistingAndTombstones(cur PortraitClaim, existingByID map[string]Portr
 			matches = append(matches, prev)
 			continue
 		}
+		// Never let a distinct rejected claim blocked solely by another rule's or text-only
+		// tombstone cross-infect an explicitly rule-linked live claim that matches no tombstone.
+		if p != nil && claimBlockedByDifferentLineageTombstone(prev, cur, p.RejectedLineages) {
+			continue
+		}
 		if prev.Status == entry.PortraitStatusRejected && sharesAnyID(ClaimBaseEvidenceIDs(cur), ClaimBaseEvidenceIDs(prev)) {
 			seenIdx[i] = true
 			matches = append(matches, prev)
@@ -681,6 +727,45 @@ func applyExistingAndTombstones(cur PortraitClaim, existingByID map[string]Portr
 func claimsShareLedgerRef(a, b PortraitClaim) bool {
 	ra, rb := ClaimLedgerRefs(a), ClaimLedgerRefs(b)
 	return sharesAnyID(ra, rb)
+}
+
+// claimBlockedByDifferentLineageTombstone reports whether rejClaim is a distinct rejected claim
+// whose rejection is explained solely by tombstones scoped away from liveClaim (an explicit
+// rule-targeted tombstone that does not cover liveClaim, or a text-only tombstone for rejClaim's
+// own text), while liveClaim matches no tombstone itself.
+func claimBlockedByDifferentLineageTombstone(rejClaim, liveClaim PortraitClaim, tombstones []entry.LineageTombstone) bool {
+	if rejClaim.Status != entry.PortraitStatusRejected || len(tombstones) == 0 {
+		return false
+	}
+	if rejClaim.ID == liveClaim.ID || claimsShareLedgerRef(rejClaim, liveClaim) {
+		return false
+	}
+	if claimMatchesAnyTombstone(liveClaim, tombstones) {
+		return false
+	}
+	liveRefs := ClaimLedgerRefs(liveClaim)
+	matchedScopedAway := false
+	for _, ts := range tombstones {
+		if !claimMatchesTombstone(rejClaim, ts) {
+			continue
+		}
+		tsRef := strings.TrimSpace(ts.LedgerRef)
+		if tsRef != "" && !slices.Contains(liveRefs, tsRef) {
+			// When liveClaim is explicitly linked to a different rule, or when the tombstone carries
+			// evidence IDs that do not match liveClaim, rejClaim is blocked by another rule's lineage.
+			if len(liveRefs) > 0 || len(ts.EvidenceIDs) > 0 {
+				matchedScopedAway = true
+				continue
+			}
+			return false
+		}
+		if tsRef == "" && len(ts.EvidenceIDs) == 0 && ts.TextFingerprint != "" {
+			matchedScopedAway = true
+			continue
+		}
+		return false
+	}
+	return matchedScopedAway
 }
 
 func claimsShareEvidenceHalf(a, b PortraitClaim) bool {

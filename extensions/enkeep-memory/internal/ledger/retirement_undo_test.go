@@ -587,3 +587,287 @@ func TestUndoSummaryAndOpCloneNoSnapshotAliasing(t *testing.T) {
 		t.Fatalf("mutating returned UndoSummary aliased stored op.UndoResult: %+v", stored.UndoResult)
 	}
 }
+
+func TestRetirementOpHistoryEvictionPreservesHalfUndoneOps(t *testing.T) {
+	t.Run("half_undone_skipped_under_active_fallback", func(t *testing.T) {
+		s := NewState()
+		s.Rules["lr-half"] = makeSynthRule("lr-half", "Half-undone rule awaiting portrait retry", StatusActive, "ev-half")
+		opHalf, ok := s.RetireRuleOperationWithPortrait(
+			"",
+			"lr-half",
+			"ledger_retire",
+			"2026-12-08",
+			"retired",
+			[]ClaimOpRecord{{
+				ClaimID:   "pc-half",
+				Dimension: entry.PortraitDimGuardrails,
+				LedgerRef: "lr-half",
+				Before:    ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Half-undone rule awaiting portrait retry"},
+				After:     ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Half-undone rule awaiting portrait retry"},
+			}},
+			[]entry.LineageTombstone{{LedgerRef: "lr-half", EvidenceIDs: []string{"ev-half"}, MarkedBy: "ledger_retire"}},
+		)
+		if !ok {
+			t.Fatal("retire lr-half failed")
+		}
+		phase, err := s.BeginLedgerUndo(opHalf.ID, "2026-12-08T10:00:00Z")
+		if err != nil || !phase.NeedsPortraitUndo {
+			t.Fatalf("BeginLedgerUndo(opHalf) = (%+v, %v), want NeedsPortraitUndo=true", phase, err)
+		}
+
+		// Append MaxRetirementOps+20 not-yet-undone operations (zero fully-undone entries exist),
+		// forcing fallback eviction past MaxRetirementOps.
+		var appendedIDs []string
+		for i := 0; i < MaxRetirementOps+20; i++ {
+			rid := fmt.Sprintf("lr-fill-%04d", i)
+			s.Rules[rid] = makeSynthRule(rid, fmt.Sprintf("Fill history rule %d", i), StatusActive, fmt.Sprintf("ev-fill-%04d", i))
+			op, ok := s.RetireRuleOperation(rid, "ledger_retire", "2026-12-08", "retired")
+			if !ok {
+				t.Fatalf("retire %s failed", rid)
+			}
+			appendedIDs = append(appendedIDs, op.ID)
+		}
+
+		if len(s.RetirementOps) != MaxRetirementOps {
+			t.Fatalf("RetirementOps len = %d, want %d", len(s.RetirementOps), MaxRetirementOps)
+		}
+		storedHalf, found := s.FindRetirementOp(opHalf.ID)
+		if !found {
+			t.Fatalf("half-undone op %s was evicted before FinalizePortraitUndo completed", opHalf.ID)
+		}
+		if storedHalf.LedgerUndoneAt == "" || storedHalf.UndoneAt != "" {
+			t.Fatalf("stored half-undone op corrupted: %+v", storedHalf)
+		}
+		// The oldest not-yet-undone ops should have been evicted instead of opHalf.
+		if _, exists := s.FindRetirementOp(appendedIDs[0]); exists {
+			t.Fatalf("expected oldest non-undone op %s to be evicted ahead of half-undone op", appendedIDs[0])
+		}
+		// Phase 2/3 retry must succeed cleanly without ErrRetirementOpNotFound.
+		resumePhase, err := s.BeginLedgerUndo(opHalf.ID, "2026-12-08T11:00:00Z")
+		if err != nil || resumePhase.AlreadyUndone || !resumePhase.NeedsPortraitUndo {
+			t.Fatalf("Phase 2 resume after overflow failed: phase=%+v err=%v", resumePhase, err)
+		}
+		finalSum, err := s.FinalizePortraitUndo(opHalf.ID, "2026-12-08T11:00:05Z", []string{"pc-half"}, nil)
+		if err != nil || finalSum.AlreadyUndone || !slices.Equal(finalSum.RestoredClaims, []string{"pc-half"}) {
+			t.Fatalf("FinalizePortraitUndo(opHalf) = (%+v, %v)", finalSum, err)
+		}
+
+		// Once finalized (UndoneAt != ""), opHalf becomes eligible for Priority 1 eviction on next append.
+		s.Rules["lr-after-final"] = makeSynthRule("lr-after-final", "After finalize rule", StatusActive, "ev-after-final")
+		if _, ok := s.RetireRuleOperation("lr-after-final", "ledger_retire", "2026-12-09", "retired"); !ok {
+			t.Fatal("retire lr-after-final failed")
+		}
+		if _, stillThere := s.FindRetirementOp(opHalf.ID); stillThere {
+			t.Fatalf("finalized op %s should be evicted under priority 1 once another op is appended", opHalf.ID)
+		}
+	})
+
+	t.Run("all_half_undone_overflow_retains_all_and_newly_appended_op", func(t *testing.T) {
+		s := NewState()
+		halfIDs := make([]string, 0, MaxRetirementOps)
+		for i := 0; i < MaxRetirementOps; i++ {
+			rid := fmt.Sprintf("lr-allhalf-%04d", i)
+			s.Rules[rid] = makeSynthRule(rid, fmt.Sprintf("All half-undone rule %d", i), StatusActive, fmt.Sprintf("ev-allhalf-%04d", i))
+			op, ok := s.RetireRuleOperationWithPortrait(
+				"",
+				rid,
+				"ledger_retire",
+				"2026-12-08",
+				"retired",
+				[]ClaimOpRecord{{
+					ClaimID:   fmt.Sprintf("pc-allhalf-%04d", i),
+					LedgerRef: rid,
+					Before:    ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "x"},
+					After:     ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "x"},
+				}},
+				[]entry.LineageTombstone{{LedgerRef: rid, MarkedBy: "ledger_retire"}},
+			)
+			if !ok {
+				t.Fatalf("retire %s failed", rid)
+			}
+			if _, err := s.BeginLedgerUndo(op.ID, "2026-12-08T10:00:00Z"); err != nil {
+				t.Fatalf("BeginLedgerUndo(%s): %v", op.ID, err)
+			}
+			halfIDs = append(halfIDs, op.ID)
+		}
+
+		// Appending a new op while all MaxRetirementOps slots hold half-undone ops must preserve
+		// both every half-undone op AND the newly appended op itself.
+		s.Rules["lr-extra"] = makeSynthRule("lr-extra", "Extra new op", StatusActive, "ev-extra")
+		extraOp, ok := s.RetireRuleOperation("lr-extra", "ledger_retire", "2026-12-09", "retired")
+		if !ok {
+			t.Fatal("retire lr-extra failed")
+		}
+		if _, found := s.FindRetirementOp(extraOp.ID); !found {
+			t.Fatalf("newly appended op %s was immediately evicted", extraOp.ID)
+		}
+		for _, hid := range halfIDs {
+			if _, found := s.FindRetirementOp(hid); !found {
+				t.Fatalf("half-undone op %s was evicted during all-half-undone overflow", hid)
+			}
+		}
+
+		// Finalize first two half-undone ops: finalizing must ONLY drain older fully-undone entries
+		// (Priority 1) and must NEVER evict active not-yet-undone extraOp during overflow.
+		if _, err := s.FinalizePortraitUndo(halfIDs[0], "2026-12-09T10:00:00Z", []string{"pc-allhalf-0000"}, nil); err != nil {
+			t.Fatalf("finalize halfIDs[0]: %v", err)
+		}
+		if _, found := s.FindRetirementOp(extraOp.ID); !found {
+			t.Fatalf("FinalizePortraitUndo(halfIDs[0]) mistakenly evicted active not-yet-undone op %s", extraOp.ID)
+		}
+		if resRepeat, err := s.UndoRetirementOperation(halfIDs[0], "2026-12-09T10:00:01Z"); err != nil || !resRepeat.AlreadyUndone {
+			t.Fatalf("immediate repeat undo after finalize = (%+v, %v), want AlreadyUndone", resRepeat, err)
+		}
+		if _, err := s.FinalizePortraitUndo(halfIDs[1], "2026-12-09T10:00:02Z", []string{"pc-allhalf-0001"}, nil); err != nil {
+			t.Fatalf("finalize halfIDs[1]: %v", err)
+		}
+		if _, found := s.FindRetirementOp(extraOp.ID); !found {
+			t.Fatalf("FinalizePortraitUndo(halfIDs[1]) mistakenly evicted active not-yet-undone op %s", extraOp.ID)
+		}
+		if _, stillOld := s.FindRetirementOp(halfIDs[0]); stillOld {
+			t.Fatalf("older finalized op %s should have been drained under Priority 1", halfIDs[0])
+		}
+		if len(s.RetirementOps) != MaxRetirementOps {
+			t.Fatalf("overflow did not drain back to MaxRetirementOps after finalizing: len=%d want=%d", len(s.RetirementOps), MaxRetirementOps)
+		}
+	})
+
+	t.Run("initial_ledger_only_undo_drains_overflow_without_evicting_active", func(t *testing.T) {
+		s := NewState()
+		halfIDs := make([]string, 0, MaxRetirementOps)
+		for i := 0; i < MaxRetirementOps; i++ {
+			rid := fmt.Sprintf("lr-ledonly-%04d", i)
+			s.Rules[rid] = makeSynthRule(rid, fmt.Sprintf("Half op %d", i), StatusActive, fmt.Sprintf("ev-ledonly-%04d", i))
+			op, ok := s.RetireRuleOperationWithPortrait(
+				"", rid, "ledger_retire", "2026-12-08", "retired",
+				[]ClaimOpRecord{{
+					ClaimID: fmt.Sprintf("pc-ledonly-%04d", i), LedgerRef: rid,
+					Before: ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "x"},
+					After:  ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "x"},
+				}},
+				[]entry.LineageTombstone{{LedgerRef: rid, MarkedBy: "ledger_retire"}},
+			)
+			if !ok {
+				t.Fatalf("retire %s failed", rid)
+			}
+			if _, err := s.BeginLedgerUndo(op.ID, "2026-12-08T10:00:00Z"); err != nil {
+				t.Fatalf("BeginLedgerUndo(%s): %v", op.ID, err)
+			}
+			halfIDs = append(halfIDs, op.ID)
+		}
+		// Append ledger-only op -> len == MaxRetirementOps+1 (257).
+		s.Rules["lr-extra-only"] = makeSynthRule("lr-extra-only", "Ledger-only extra op", StatusActive, "ev-extra-only")
+		extraOnly, ok := s.RetireRuleOperation("lr-extra-only", "ledger_retire", "2026-12-09", "retired")
+		if !ok {
+			t.Fatal("retire lr-extra-only failed")
+		}
+		// Finalize halfIDs[0]: keep=halfIDs[0], allowActiveFallback=false -> len stays 257 with halfIDs[0] finalized.
+		if _, err := s.FinalizePortraitUndo(halfIDs[0], "2026-12-09T10:00:00Z", []string{"pc-ledonly-0000"}, nil); err != nil {
+			t.Fatalf("finalize halfIDs[0]: %v", err)
+		}
+		if len(s.RetirementOps) != MaxRetirementOps+1 {
+			t.Fatalf("expected overflow len=%d before ledger-only undo, got %d", MaxRetirementOps+1, len(s.RetirementOps))
+		}
+		// Now initial ledger-only undo on extraOnly MUST drain older finalized halfIDs[0] back to MaxRetirementOps
+		// while retaining extraOnly for immediate idempotent repeat undo.
+		if _, err := s.UndoRetirementOperation(extraOnly.ID, "2026-12-09T10:00:01Z"); err != nil {
+			t.Fatalf("initial ledger-only undo extraOnly: %v", err)
+		}
+		if len(s.RetirementOps) != MaxRetirementOps {
+			t.Fatalf("initial ledger-only undo did not drain overflow: len=%d want=%d", len(s.RetirementOps), MaxRetirementOps)
+		}
+		if _, stillOld := s.FindRetirementOp(halfIDs[0]); stillOld {
+			t.Fatalf("older finalized op %s should have been drained", halfIDs[0])
+		}
+		if rep, err := s.UndoRetirementOperation(extraOnly.ID, "2026-12-09T10:00:02Z"); err != nil || !rep.AlreadyUndone {
+			t.Fatalf("repeat undo of extraOnly = (%+v, %v), want AlreadyUndone", rep, err)
+		}
+	})
+}
+
+func TestPendingPortraitRestoreLifecycleAndClearing(t *testing.T) {
+	dir := t.TempDir()
+	s := NewState()
+	s.Rules["lr-win"] = makeSynthRule("lr-win", "Prefer morning misting", StatusActive, "ev-win")
+	s.Rules["lr-lose"] = makeSynthRule("lr-lose", "Prefer evening misting", StatusActive, "ev-lose")
+
+	// Conflict op where lr-win is winner (not retired) and lr-lose is loser (retired).
+	opConf, err := s.RetireConflictOperation("lr-win", []string{"lr-lose"}, "conflict_retire", "2026-12-05", "conflict")
+	if err != nil {
+		t.Fatalf("RetireConflictOperation: %v", err)
+	}
+	// Retire lr-win later via its own op, plus simulate an isolated-hard portrait_reject op (no Rules/LedgerTombstones).
+	opWin, ok := s.RetireRuleOperation("lr-win", "ledger_retire", "2026-12-06", "retired")
+	if !ok {
+		t.Fatal("retire lr-win failed")
+	}
+	s.RetirementOps = append(s.RetirementOps, RetirementOperation{
+		ID:            "rop-isolated-hard-001",
+		Kind:          RetireOpPortraitReject,
+		TargetRuleID:  "lr-win",
+		TargetClaimID: "pc-win",
+		MarkedBy:      "portrait_reject",
+		At:            "2026-12-05",
+	})
+
+	// Restore lr-win: AllowedOpIDs must include opWin, and MUST exclude opConf (where lr-win was winner)
+	// and rop-isolated-hard-001 (isolated hard reject that never retired lr-win).
+	info, ok := s.RestoreRetiredRule("lr-win", StatusHard, "user", "2026-12-07")
+	if !ok {
+		t.Fatal("RestoreRetiredRule(lr-win) failed")
+	}
+	s.SetPendingPortraitRestoreAt("lr-win", "2026-12-07T09:00:00.123456789+08:00")
+	if !slices.Equal(info.AllowedOpIDs, []string{opWin.ID}) {
+		t.Fatalf("AllowedOpIDs = %v, want [%s] (excluding winner op %s and isolated hard op)", info.AllowedOpIDs, opWin.ID, opConf.ID)
+	}
+
+	// Edit text while pending and round-trip through disk: PendingPortraitRestoreInfo must retain
+	// the original RuleText, RestoredAt, and AllowedOpIDs.
+	if !s.EditRuleText("lr-win", "Updated morning misting wording", "2026-12-07") {
+		t.Fatal("EditRuleText(lr-win) failed")
+	}
+	if err := SaveState(dir, s); err != nil {
+		t.Fatalf("SaveState: %v", err)
+	}
+	reloaded, err := LoadState(dir)
+	if err != nil {
+		t.Fatalf("LoadState: %v", err)
+	}
+	pInfo, pending := reloaded.PendingPortraitRestoreInfo("lr-win")
+	if !pending || pInfo.Text != "Prefer morning misting" || pInfo.RestoredAt != "2026-12-07T09:00:00.123456789+08:00" || !slices.Equal(pInfo.AllowedOpIDs, []string{opWin.ID}) {
+		t.Fatalf("reloaded PendingPortraitRestoreInfo mismatch: pending=%v info=%+v", pending, pInfo)
+	}
+
+	// Confirmed-hard isolation in RetireByLineage (hub_mark_wrong) must clear PendingPortraitRestore.
+	reloaded.RetireByLineage("lr-win", []string{"ev-win"}, "Prefer morning misting", "hub_mark_wrong", "2026-12-07", "wrong")
+	if reloaded.Rules["lr-win"].Status != StatusHard {
+		t.Fatalf("confirmed-hard rule should stay hard under hub_mark_wrong: %+v", reloaded.Rules["lr-win"])
+	}
+	if _, stillPending := reloaded.PendingPortraitRestoreInfo("lr-win"); stillPending {
+		t.Fatal("RetireByLineage confirmed-hard isolation did not clear PendingPortraitRestore")
+	}
+
+	// Untargeted RetirePortraitLinkedOperation confirmed-hard isolation also clears PendingPortraitRestore.
+	reloaded.Rules["lr-win"].PendingPortraitRestore = &PendingPortraitRestore{RestoredAt: "2026-12-07T09:00:00Z", AllowedOpIDs: []string{opWin.ID}}
+	reloaded.RetirePortraitLinkedOperation("", "", []string{"ev-win"}, "Updated morning misting wording", "portrait_reject", "2026-12-07", "portrait_rejected", "c-1", "pc-win", nil, nil)
+	if _, stillPending := reloaded.PendingPortraitRestoreInfo("lr-win"); stillPending {
+		t.Fatal("untargeted RetirePortraitLinkedOperation confirmed-hard isolation did not clear PendingPortraitRestore")
+	}
+
+	// MergeRules clears PendingPortraitRestore on merged-away rule.
+	reloaded.Rules["lr-drop"] = makeSynthRule("lr-drop", "Duplicate rule", StatusActive, "ev-drop")
+	reloaded.Rules["lr-drop"].PendingPortraitRestore = &PendingPortraitRestore{RestoredAt: "2026-12-07T09:00:00Z"}
+	reloaded.MergeRules("lr-win", []string{"lr-drop"}, "", "", "", nil, "2026-12-07")
+	if reloaded.Rules["lr-drop"].PendingPortraitRestore != nil {
+		t.Fatal("MergeRules did not clear PendingPortraitRestore on merged rule")
+	}
+
+	// ClearPortraitRestorePending clears pending state cleanly.
+	reloaded.Rules["lr-win"].PendingPortraitRestore = &PendingPortraitRestore{RestoredAt: "2026-12-07T09:00:00Z"}
+	if !reloaded.ClearPortraitRestorePending("lr-win") {
+		t.Fatal("ClearPortraitRestorePending returned false")
+	}
+	if reloaded.ClearPortraitRestorePending("lr-win") {
+		t.Fatal("second ClearPortraitRestorePending should return false")
+	}
+}

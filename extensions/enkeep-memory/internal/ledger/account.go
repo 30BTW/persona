@@ -365,6 +365,7 @@ func recordObservationWithPolicy(s *State, st *store.State, hydrateEntry *entry.
 		}
 		if existing != nil {
 			existing.Status = StatusRetired
+			existing.PendingPortraitRestore = nil
 			res.RuleID = existing.ID
 		} else {
 			res.RuleID = candRuleID
@@ -378,6 +379,7 @@ func recordObservationWithPolicy(s *State, st *store.State, hydrateEntry *entry.
 	if r != nil {
 		if s.IsRuleTombstoned(r) {
 			r.Status = StatusRetired
+			r.PendingPortraitRestore = nil
 			res.RuleID = r.ID
 			res.Tombstoned = true
 			return res
@@ -1449,6 +1451,7 @@ func (s *State) MergeRules(keepID string, dropIDs []string, mergedText, compactT
 		}
 		d.Status = StatusRetired
 		d.MergedInto = keep.ID
+		d.PendingPortraitRestore = nil
 		d.Revision++
 		mergedCount++
 	}

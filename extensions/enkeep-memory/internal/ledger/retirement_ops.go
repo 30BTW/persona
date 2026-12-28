@@ -120,11 +120,29 @@ type ClaimStateSnapshot struct {
 
 // ClaimOpRecord records one portrait claim's before and after snapshots within a retirement operation.
 type ClaimOpRecord struct {
-	ClaimID   string             `json:"claim_id"`
-	Dimension string             `json:"dimension,omitempty"`
-	LedgerRef string             `json:"ledger_ref,omitempty"`
-	Before    ClaimStateSnapshot `json:"before"`
-	After     ClaimStateSnapshot `json:"after"`
+	ClaimID           string             `json:"claim_id"`
+	Dimension         string             `json:"dimension,omitempty"`
+	LedgerRef         string             `json:"ledger_ref,omitempty"`
+	MatchedLedgerRefs []string           `json:"matched_ledger_refs,omitempty"`
+	Before            ClaimStateSnapshot `json:"before"`
+	After             ClaimStateSnapshot `json:"after"`
+}
+
+// Clone returns a deep copy of rec with independent slice backing arrays.
+func (rec ClaimOpRecord) Clone() ClaimOpRecord {
+	rec.MatchedLedgerRefs = slices.Clone(rec.MatchedLedgerRefs)
+	return rec
+}
+
+func cloneClaimOpRecords(src []ClaimOpRecord) []ClaimOpRecord {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]ClaimOpRecord, len(src))
+	for i, rec := range src {
+		out[i] = rec.Clone()
+	}
+	return out
 }
 
 // UndoConflict describes one item skipped during operation-scoped undo because an independent
@@ -186,7 +204,7 @@ func (op RetirementOperation) Clone() RetirementOperation {
 		}
 		op.Rules = rules
 	}
-	op.Claims = slices.Clone(op.Claims)
+	op.Claims = cloneClaimOpRecords(op.Claims)
 	if len(op.LedgerTombstones) > 0 {
 		lts := make([]entry.LineageTombstone, len(op.LedgerTombstones))
 		for i, ts := range op.LedgerTombstones {
@@ -211,12 +229,14 @@ func (op RetirementOperation) Clone() RetirementOperation {
 }
 
 // RuleRestoreInfo carries the metadata needed to clean up matching portrait tombstones after an
-// explicit single-rule restore without touching other rules sharing evidence.
+// explicit single-rule restore without touching other rules sharing evidence or newer rejections.
 type RuleRestoreInfo struct {
 	RuleID               string
 	ExclusiveEvidenceIDs []string
 	AllEvidenceIDs       []string
 	Text                 string
+	RestoredAt           string
+	AllowedOpIDs         []string
 }
 
 // UndoLedgerPhase captures the result of executing Phase 1 (ledger side) of a two-phase cross-store undo.
@@ -287,6 +307,7 @@ func restoreRuleFromSnapshot(r *LedgerRule, before, after RuleStateSnapshot) {
 	r.CounterCount = before.CounterCount
 	r.CounterDays = slices.Clone(before.CounterDays)
 	r.CounterEvents = slices.Clone(before.CounterEvents)
+	r.PendingPortraitRestore = nil
 	r.Revision = max(r.Revision, after.Revision) + 1
 }
 
@@ -385,22 +406,49 @@ func (s *State) nextRetirementOpID(preferred string) string {
 	return NewLocalRetirementOpID(s.RetirementOpSeq)
 }
 
-func (s *State) appendRetirementOp(op RetirementOperation) {
-	s.init()
-	s.RetirementOps = append(s.RetirementOps, op)
+func (op RetirementOperation) isHalfUndone() bool {
+	return op.LedgerUndoneAt != "" && op.UndoneAt == ""
+}
+
+func (s *State) pruneRetirementOpsExcept(keepOpID string, allowActiveFallback bool) {
+	keep := strings.TrimSpace(keepOpID)
 	for len(s.RetirementOps) > MaxRetirementOps {
 		evictIdx := -1
+		// Priority 1: oldest fully undone operation (excluding keepOpID so an operation just
+		// finalized remains available for an immediate idempotent repeat undo).
 		for i := range s.RetirementOps {
-			if s.RetirementOps[i].UndoneAt != "" {
+			op := s.RetirementOps[i]
+			if op.UndoneAt != "" && (keep == "" || op.ID != keep) {
 				evictIdx = i
 				break
 			}
 		}
+		// Priority 2 (append path only): oldest not-yet-undone operation (LedgerUndoneAt == "" &&
+		// UndoneAt == ""), strictly skipping every half-undone operation (LedgerUndoneAt != "" &&
+		// UndoneAt == "") and excluding keepOpID so a newly appended op is never immediately evicted.
+		// Finalize paths pass allowActiveFallback=false so completing an undo never evicts a live
+		// not-yet-undone operation during temporary half-undone overflow.
+		if evictIdx < 0 && allowActiveFallback {
+			for i := range s.RetirementOps {
+				op := s.RetirementOps[i]
+				if !op.isHalfUndone() && (keep == "" || op.ID != keep) {
+					evictIdx = i
+					break
+				}
+			}
+		}
+		// Retain all remaining entries if no eligible eviction candidate exists.
 		if evictIdx < 0 {
-			evictIdx = 0
+			break
 		}
 		s.RetirementOps = append(s.RetirementOps[:evictIdx], s.RetirementOps[evictIdx+1:]...)
 	}
+}
+
+func (s *State) appendRetirementOp(op RetirementOperation) {
+	s.init()
+	s.RetirementOps = append(s.RetirementOps, op)
+	s.pruneRetirementOpsExcept(op.ID, true)
 }
 
 func (s *State) findRetirementOpIndex(opID string) int {
@@ -530,6 +578,7 @@ func (s *State) RetireRuleOperationWithPortrait(
 	opID := s.nextRetirementOpID(preferredOpID)
 	before := CaptureRuleSnapshot(r)
 	r.Status = StatusRetired
+	r.PendingPortraitRestore = nil
 	r.Revision++
 	after := CaptureRuleSnapshot(r)
 
@@ -556,7 +605,7 @@ func (s *State) RetireRuleOperationWithPortrait(
 		Reason:             reason,
 		At:                 at,
 		Rules:              []RuleOpRecord{{RuleID: r.ID, Before: before, After: after}},
-		Claims:             slices.Clone(claims),
+		Claims:             cloneClaimOpRecords(claims),
 		LedgerTombstones:   []entry.LineageTombstone{ts.Canonical()},
 		PortraitTombstones: canonicalTombstoneSlice(portraitTombstones),
 	}
@@ -627,6 +676,7 @@ func (s *State) RetireConflictOperationWithPortrait(
 	for _, r := range targets {
 		before := CaptureRuleSnapshot(r)
 		r.Status = StatusRetired
+		r.PendingPortraitRestore = nil
 		r.Revision++
 		after := CaptureRuleSnapshot(r)
 		records = append(records, RuleOpRecord{RuleID: r.ID, Before: before, After: after})
@@ -670,7 +720,7 @@ func (s *State) RetireConflictOperationWithPortrait(
 		Reason:             reason,
 		At:                 at,
 		Rules:              records,
-		Claims:             slices.Clone(claims),
+		Claims:             cloneClaimOpRecords(claims),
 		LedgerTombstones:   tombstones,
 		PortraitTombstones: canonicalTombstoneSlice(portraitTombstones),
 	}
@@ -722,7 +772,7 @@ func (s *State) RetirePortraitLinkedOperation(
 		MarkedBy:      markedBy,
 		Reason:        reason,
 		At:            day,
-		Claims:        slices.Clone(claims),
+		Claims:        cloneClaimOpRecords(claims),
 	}
 	for _, pts := range portraitTombstones {
 		c := pts.Canonical()
@@ -732,6 +782,11 @@ func (s *State) RetirePortraitLinkedOperation(
 	}
 
 	if isolatedHard {
+		// An independent portrait rejection on a confirmed-hard rule supersedes any older pending
+		// portrait reconciliation so a subsequent confirm/promote retry never overwrites it.
+		if resolvedRule != nil {
+			resolvedRule.PendingPortraitRestore = nil
+		}
 		s.appendRetirementOp(op)
 		return op.Clone(), true
 	}
@@ -769,6 +824,7 @@ func (s *State) RetirePortraitLinkedOperation(
 			exclEv := s.ExclusiveEvidenceIDsForRule(resolvedRule.ID, append(slices.Clone(normIDs), resolvedRule.BaseEvidenceIDs()...))
 			before := CaptureRuleSnapshot(resolvedRule)
 			resolvedRule.Status = StatusRetired
+			resolvedRule.PendingPortraitRestore = nil
 			addCounter(resolvedRule)
 			resolvedRule.Revision++
 			after := CaptureRuleSnapshot(resolvedRule)
@@ -819,19 +875,36 @@ func (s *State) RetirePortraitLinkedOperation(
 					(ts.TextFingerprint != "" && norm.Q(r.Text) == ts.TextFingerprint) {
 					if IsConfirmedHardRule(r) {
 						logHardPolicyEvent(r, "tombstone_isolated", "requires_rule_page_retirement")
+						r.PendingPortraitRestore = nil
 						continue
 					}
 					matched = append(matched, r)
 				}
 			}
 			sort.Slice(matched, func(i, j int) bool { return matched[i].ID < matched[j].ID })
+			matchedIDs := make([]string, 0, len(matched))
 			for _, r := range matched {
 				before := CaptureRuleSnapshot(r)
 				r.Status = StatusRetired
+				r.PendingPortraitRestore = nil
 				addCounter(r)
 				r.Revision++
 				after := CaptureRuleSnapshot(r)
 				op.Rules = append(op.Rules, RuleOpRecord{RuleID: r.ID, Before: before, After: after})
+				matchedIDs = append(matchedIDs, r.ID)
+			}
+			if len(matchedIDs) > 0 {
+				for i := range op.Claims {
+					if op.Claims[i].ClaimID == op.TargetClaimID || strings.TrimSpace(op.Claims[i].LedgerRef) == "" {
+						refs := entry.NormalizeLineageIDs(append(slices.Clone(op.Claims[i].MatchedLedgerRefs), matchedIDs...))
+						if curRef := strings.TrimSpace(op.Claims[i].LedgerRef); curRef != "" {
+							refs = entry.NormalizeLineageIDs(append(refs, curRef))
+						} else {
+							op.Claims[i].LedgerRef = matchedIDs[0]
+						}
+						op.Claims[i].MatchedLedgerRefs = refs
+					}
+				}
 			}
 			s.AddLineageTombstone(ts)
 			op.LedgerTombstones = append(op.LedgerTombstones, ts.Canonical())
@@ -853,7 +926,7 @@ func (s *State) AttachPortraitOutcomeToOp(opID string, claims []ClaimOpRecord, t
 	}
 	op := &s.RetirementOps[idx]
 	if len(claims) > 0 {
-		op.Claims = append(op.Claims, slices.Clone(claims)...)
+		op.Claims = append(op.Claims, cloneClaimOpRecords(claims)...)
 	}
 	for _, ts := range tombstones {
 		c := ts.Canonical()
@@ -864,9 +937,72 @@ func (s *State) AttachPortraitOutcomeToOp(opID string, claims []ClaimOpRecord, t
 	return true
 }
 
+func (s *State) collectRuleRetirementOpIDs(r *LedgerRule, allEv []string) []string {
+	if s == nil || r == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			seen[id] = true
+		}
+	}
+	fp := norm.Q(r.Text)
+	// Include any op-scoped ledger tombstones currently blocking r (survives RetirementOps eviction).
+	for _, ts := range s.RejectedLineages {
+		if strings.TrimSpace(ts.OperationID) == "" {
+			continue
+		}
+		tsRef := strings.TrimSpace(ts.LedgerRef)
+		if tsRef == r.ID {
+			add(ts.OperationID)
+			continue
+		}
+		if tsRef == "" && (ts.MatchesLineage(r.ID, allEv) || (fp != "" && ts.TextFingerprint == fp)) {
+			add(ts.OperationID)
+		}
+	}
+	// Include persisted operations that actually retired or tombstoned r on the ledger side
+	// (deliberately excluding confirmed-hard isolated portrait_reject ops that never retired r).
+	for _, op := range s.RetirementOps {
+		if strings.TrimSpace(op.ID) == "" {
+			continue
+		}
+		matched := false
+		for _, rec := range op.Rules {
+			if rec.RuleID == r.ID && rec.After.Status == StatusRetired {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			for _, ts := range op.LedgerTombstones {
+				if strings.TrimSpace(ts.LedgerRef) == r.ID {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			add(op.ID)
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // RestoreRetiredRule explicitly restores an unmerged retired rule to targetStatus (StatusActive
-// or StatusHard), advances its revision, and removes only tombstones scoped to that rule without
-// wiping tombstones owned by other rules sharing evidence.
+// or StatusHard), advances its revision, removes only tombstones scoped to that rule without
+// wiping tombstones owned by other rules sharing evidence, and records a durable pending portrait
+// reconciliation marker until portrait cleanup succeeds.
 func (s *State) RestoreRetiredRule(id string, targetStatus RuleStatus, by, at string) (RuleRestoreInfo, bool) {
 	if s == nil {
 		return RuleRestoreInfo{}, false
@@ -878,6 +1014,11 @@ func (s *State) RestoreRetiredRule(id string, targetStatus RuleStatus, by, at st
 	if targetStatus != StatusHard {
 		targetStatus = StatusActive
 	}
+	allEv := r.BaseEvidenceIDs()
+	exclEv := s.ExclusiveEvidenceIDsForRule(r.ID, allEv)
+	allowedOpIDs := s.collectRuleRetirementOpIDs(r, allEv)
+	restoredAt := strings.TrimSpace(at)
+
 	r.Status = targetStatus
 	if targetStatus == StatusHard {
 		r.HardReason = HardUserConfirmed
@@ -887,14 +1028,17 @@ func (s *State) RestoreRetiredRule(id string, targetStatus RuleStatus, by, at st
 	if strings.TrimSpace(by) != "" {
 		r.ConfirmedBy = strings.TrimSpace(by)
 	}
-	if strings.TrimSpace(at) != "" {
-		r.ConfirmedAt = strings.TrimSpace(at)
-		s.UpdatedAt = strings.TrimSpace(at)
+	if restoredAt != "" {
+		r.ConfirmedAt = restoredAt
+		s.UpdatedAt = restoredAt
+	}
+	r.PendingPortraitRestore = &PendingPortraitRestore{
+		RestoredAt:   restoredAt,
+		RuleText:     r.Text,
+		AllowedOpIDs: slices.Clone(allowedOpIDs),
 	}
 	r.Revision++
 
-	allEv := r.BaseEvidenceIDs()
-	exclEv := s.ExclusiveEvidenceIDsForRule(r.ID, allEv)
 	s.RemoveLineageTombstone(r.ID, allEv)
 
 	return RuleRestoreInfo{
@@ -902,7 +1046,65 @@ func (s *State) RestoreRetiredRule(id string, targetStatus RuleStatus, by, at st
 		ExclusiveEvidenceIDs: exclEv,
 		AllEvidenceIDs:       allEv,
 		Text:                 r.Text,
+		RestoredAt:           restoredAt,
+		AllowedOpIDs:         slices.Clone(allowedOpIDs),
 	}, true
+}
+
+// SetPendingPortraitRestoreAt refines the durable pending portrait restore timestamp (e.g. to full
+// RFC 3339 precision) without mutating ConfirmedAt or UpdatedAt date fields.
+func (s *State) SetPendingPortraitRestoreAt(id, at string) string {
+	if s == nil {
+		return ""
+	}
+	r := s.Resolve(id)
+	if r == nil || r.PendingPortraitRestore == nil {
+		return ""
+	}
+	if ts := strings.TrimSpace(at); ts != "" {
+		r.PendingPortraitRestore.RestoredAt = ts
+	}
+	return r.PendingPortraitRestore.RestoredAt
+}
+
+// PendingPortraitRestoreInfo returns the durable portrait reconciliation scope for a live rule
+// whose earlier explicit restore committed on the ledger side before portrait reconciliation finished.
+func (s *State) PendingPortraitRestoreInfo(id string) (RuleRestoreInfo, bool) {
+	if s == nil {
+		return RuleRestoreInfo{}, false
+	}
+	r := s.Resolve(id)
+	if r == nil || r.MergedInto != "" || r.Status == StatusRetired || r.PendingPortraitRestore == nil {
+		return RuleRestoreInfo{}, false
+	}
+	allEv := r.BaseEvidenceIDs()
+	exclEv := s.ExclusiveEvidenceIDsForRule(r.ID, allEv)
+	text := strings.TrimSpace(r.PendingPortraitRestore.RuleText)
+	if text == "" {
+		text = r.Text
+	}
+	return RuleRestoreInfo{
+		RuleID:               r.ID,
+		ExclusiveEvidenceIDs: exclEv,
+		AllEvidenceIDs:       allEv,
+		Text:                 text,
+		RestoredAt:           r.PendingPortraitRestore.RestoredAt,
+		AllowedOpIDs:         slices.Clone(r.PendingPortraitRestore.AllowedOpIDs),
+	}, true
+}
+
+// ClearPortraitRestorePending clears the durable pending portrait reconciliation marker once
+// portrait cleanup succeeds.
+func (s *State) ClearPortraitRestorePending(id string) bool {
+	if s == nil {
+		return false
+	}
+	r := s.Resolve(id)
+	if r == nil || r.PendingPortraitRestore == nil {
+		return false
+	}
+	r.PendingPortraitRestore = nil
+	return true
 }
 
 func (s *State) hasIndependentRuleTombstone(r *LedgerRule, opID string, confirmedHardBefore bool) bool {
@@ -1048,8 +1250,10 @@ func (s *State) BeginLedgerUndo(opID, at string) (UndoLedgerPhase, error) {
 		}
 		if !hasPortraitWork {
 			op.UndoneAt = op.LedgerUndoneAt
+			opClone := op.Clone()
+			s.pruneRetirementOpsExcept(opClone.ID, false)
 			return UndoLedgerPhase{
-				Op:                     op.Clone(),
+				Op:                     opClone,
 				Summary:                sum.Clone(),
 				NeedsPortraitUndo:      false,
 				LedgerMutated:          true,
@@ -1127,9 +1331,13 @@ func (s *State) BeginLedgerUndo(opID, at string) (UndoLedgerPhase, error) {
 	if !hasPortraitWork {
 		op.UndoneAt = stamp
 	}
+	opClone := op.Clone()
+	if !hasPortraitWork {
+		s.pruneRetirementOpsExcept(opClone.ID, false)
+	}
 
 	return UndoLedgerPhase{
-		Op:                     op.Clone(),
+		Op:                     opClone,
 		Summary:                summary.Clone(),
 		NeedsPortraitUndo:      hasPortraitWork,
 		LedgerMutated:          true,
@@ -1183,6 +1391,7 @@ func (s *State) FinalizePortraitUndo(opID, at string, portraitRestored []string,
 	op.UndoneAt = stamp
 	stored := sum.Clone()
 	op.UndoResult = &stored
+	s.pruneRetirementOpsExcept(op.ID, false)
 	return sum.Clone(), nil
 }
 

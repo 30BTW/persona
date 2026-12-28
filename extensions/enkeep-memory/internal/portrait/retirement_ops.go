@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
@@ -23,11 +24,36 @@ type ClaimSnapshot struct {
 
 // ClaimOp captures one portrait claim's before and after snapshots for operation-scoped undo.
 type ClaimOp struct {
-	ClaimID   string
-	Dimension string
-	LedgerRef string
-	Before    ClaimSnapshot
-	After     ClaimSnapshot
+	ClaimID           string
+	Dimension         string
+	LedgerRef         string
+	MatchedLedgerRefs []string
+	Before            ClaimSnapshot
+	After             ClaimSnapshot
+}
+
+func mergeSortedRefs(groups ...[]string) []string {
+	seen := map[string]bool{}
+	for _, grp := range groups {
+		for _, raw := range grp {
+			if ref := strings.TrimSpace(raw); ref != "" {
+				seen[ref] = true
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for ref := range seen {
+		out = append(out, ref)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func claimOpRefs(rec ClaimOp) []string {
+	return mergeSortedRefs([]string{rec.LedgerRef}, rec.MatchedLedgerRefs)
 }
 
 // ClaimUndoConflict describes a portrait claim skipped during operation-scoped undo because an
@@ -117,6 +143,211 @@ func (p *Portrait) RestoreRejectedClaimsForLedgerRef(ledgerRef, now string) bool
 	}
 	if changed {
 		p.recount()
+	}
+	return changed
+}
+
+func parseTimestampOrDay(raw string) (time.Time, bool, string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false, ""
+	}
+	if ts, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return ts.UTC(), true, s[:10]
+	}
+	if len(s) >= 10 {
+		day := s[:10]
+		if _, err := time.Parse("2006-01-02", day); err == nil {
+			return time.Time{}, false, day
+		}
+	}
+	return time.Time{}, false, ""
+}
+
+func isStrictlyAfterTimestamp(candidate, cutoff string) bool {
+	candTime, candFull, candDay := parseTimestampOrDay(candidate)
+	cutTime, cutFull, cutDay := parseTimestampOrDay(cutoff)
+	if candFull && cutFull {
+		return candTime.After(cutTime)
+	}
+	if candDay != "" && cutDay != "" {
+		return candDay > cutDay
+	}
+	return false
+}
+
+func isProtectedRestoredTombstone(ts entry.LineageTombstone, allowedOpIDs []string, restoredAt string) bool {
+	if tsOp := strings.TrimSpace(ts.OperationID); tsOp != "" {
+		return !slices.Contains(allowedOpIDs, tsOp)
+	}
+	if restoredAt != "" && isStrictlyAfterTimestamp(ts.MarkedAt, restoredAt) {
+		return true
+	}
+	return false
+}
+
+func (p *Portrait) claimBlockedByRemainingTombstone(cl PortraitClaim) bool {
+	if p == nil || len(p.RejectedLineages) == 0 {
+		return false
+	}
+	for _, ts := range p.RejectedLineages {
+		if claimMatchesTombstone(cl, ts) {
+			return true
+		}
+	}
+	return false
+}
+
+// ReconcileRestoredRule cleans up portrait tombstones and restores rejected portrait claims
+// explicitly linked to ledgerRef after an explicit ledger restore (including retries after an
+// earlier portrait I/O failure). It never deletes tombstones owned by other rules, preserves
+// tombstones from operations outside allowedOpIDs or strictly newer than restoredAt, and skips
+// claims still blocked by a surviving tombstone or modified strictly after restoredAt.
+func (p *Portrait) ReconcileRestoredRule(ledgerRef string, evidenceIDs []string, text string, allowedOpIDs []string, restoredAt, now string) bool {
+	if p == nil {
+		return false
+	}
+	inferredRef, baseIDs := normalizeBaseEvidenceSlice(evidenceIDs)
+	ref := strings.TrimSpace(ledgerRef)
+	if ref == "" {
+		ref = inferredRef
+	}
+	if ref == "" {
+		return false
+	}
+	fp := norm.Q(text)
+	changed := false
+	var removedTombstones []entry.LineageTombstone
+
+	if len(p.RejectedLineages) > 0 {
+		out := make([]entry.LineageTombstone, 0, len(p.RejectedLineages))
+		var preserved []entry.LineageTombstone
+		for _, ts := range p.RejectedLineages {
+			tsRef := strings.TrimSpace(ts.LedgerRef)
+			if tsRef != "" {
+				if tsRef == ref {
+					if isProtectedRestoredTombstone(ts, allowedOpIDs, restoredAt) {
+						out = append(out, ts)
+						continue
+					}
+					removedTombstones = append(removedTombstones, ts)
+					changed = true
+					continue
+				}
+				// Never delete a tombstone explicitly owned by another rule via shared evidence.
+				if len(baseIDs) > 0 && len(ts.EvidenceIDs) > 0 {
+					narrowed := subtractPortraitIDs(ts.EvidenceIDs, baseIDs)
+					if !slices.Equal(narrowed, ts.EvidenceIDs) {
+						ts.EvidenceIDs = narrowed
+						changed = true
+					}
+				}
+				out = append(out, ts)
+				continue
+			}
+			hit := ts.MatchesLineage(ref, baseIDs) || (fp != "" && ts.TextFingerprint != "" && ts.TextFingerprint == fp)
+			if !hit || isProtectedRestoredTombstone(ts, allowedOpIDs, restoredAt) {
+				out = append(out, ts)
+				continue
+			}
+			removedTombstones = append(removedTombstones, ts)
+			changed = true
+			remainingEv := subtractPortraitIDs(ts.EvidenceIDs, baseIDs)
+			if len(remainingEv) > 0 && (fp == "" || ts.TextFingerprint != fp) {
+				kept := ts
+				kept.EvidenceIDs = remainingEv
+				if !kept.Empty() {
+					out = append(out, kept)
+				}
+			}
+			for _, cl := range p.otherRejectedClaimsSharingEvidence(ref, baseIDs, fp) {
+				clRef := ClaimLedgerRef(cl)
+				preserved = append(preserved, entry.LineageTombstone{
+					LedgerRef:       clRef,
+					EvidenceIDs:     subtractPortraitIDs(ClaimBaseEvidenceIDs(cl), baseIDs),
+					TextFingerprint: norm.Q(cl.Shown()),
+					MarkedBy:        ts.MarkedBy,
+					MarkedAt:        ts.MarkedAt,
+					Reason:          ts.Reason,
+					OperationID:     ts.OperationID,
+				})
+			}
+		}
+		if len(out) == 0 {
+			p.RejectedLineages = nil
+		} else {
+			p.RejectedLineages = out
+		}
+		for _, ts := range preserved {
+			if p.AddLineageTombstone(ts) {
+				changed = true
+			}
+		}
+	}
+
+	for i := range p.Sections {
+		for j := range p.Sections[i].Claims {
+			cl := &p.Sections[i].Claims[j]
+			if cl.Status != entry.PortraitStatusRejected {
+				continue
+			}
+			if ClaimLedgerRef(*cl) != ref {
+				continue
+			}
+			if restoredAt != "" && isStrictlyAfterTimestamp(cl.UpdatedAt, restoredAt) {
+				continue
+			}
+			if p.claimBlockedByRemainingTombstone(*cl) {
+				continue
+			}
+			cl.Status = entry.PortraitStatusConfirmed
+			if now != "" {
+				cl.UpdatedAt = now
+			}
+			cl.Revision++
+			changed = true
+		}
+	}
+	if p.dropOrphanedBuildRejectedClaims(removedTombstones, nil) {
+		changed = true
+	}
+	if changed {
+		p.recount()
+	}
+	return changed
+}
+
+// dropOrphanedBuildRejectedClaims removes claims that were never explicitly rejected (Revision==0,
+// UserEdit==nil, not tracked in trackedClaimIDs) and were marked rejected solely by a background
+// portrait.Build matching a tombstone in removedTombstones, provided no remaining tombstone in p
+// still covers them. Leaving such build-derived ghosts behind would cause the next portrait.Build
+// to synthesize a permanent legacy tombstone blocking the restored rule.
+func (p *Portrait) dropOrphanedBuildRejectedClaims(removedTombstones []entry.LineageTombstone, trackedClaimIDs map[string]bool) bool {
+	if p == nil || len(removedTombstones) == 0 {
+		return false
+	}
+	changed := false
+	for i := range p.Sections {
+		claims := p.Sections[i].Claims
+		if len(claims) == 0 {
+			continue
+		}
+		var kept []PortraitClaim
+		for _, cl := range claims {
+			if cl.Status == entry.PortraitStatusRejected &&
+				cl.Revision == 0 &&
+				cl.UserEdit == nil &&
+				!trackedClaimIDs[cl.ID] &&
+				claimMatchesAnyTombstone(cl, removedTombstones) &&
+				!claimMatchesAnyTombstone(cl, p.RejectedLineages) {
+				changed = true
+				continue
+			}
+			kept = append(kept, cl)
+		}
+		if len(kept) != len(claims) {
+			p.Sections[i].Claims = kept
+		}
 	}
 	return changed
 }
@@ -294,14 +525,14 @@ func (p *Portrait) exclusiveEvidenceIDsForRef(ref string, evIDs []string) []stri
 }
 
 // RejectClaimsForLedgerBatchOp rejects portrait claims for one or more retired ledger rules under
-// a single operation ID, ensuring each matched portrait claim is transitioned and recorded at most
-// once per operation even if it shares lineage with multiple retired losers.
+// a single operation ID, ensuring each matched portrait claim is transitioned at most once per
+// operation while recording every matched loser rule ref so partial undo checks all of them.
 func (p *Portrait) RejectClaimsForLedgerBatchOp(opID string, specs []LedgerRejectSpec) ([]ClaimOp, []entry.LineageTombstone) {
 	if p == nil || len(specs) == 0 {
 		return nil, nil
 	}
 	opID = strings.TrimSpace(opID)
-	seenClaim := map[string]bool{}
+	opIdxByClaim := map[string]int{}
 	var ops []ClaimOp
 	var tombstones []entry.LineageTombstone
 
@@ -330,16 +561,13 @@ func (p *Portrait) RejectClaimsForLedgerBatchOp(opID string, specs []LedgerRejec
 		for i := range p.Sections {
 			for j := range p.Sections[i].Claims {
 				cl := &p.Sections[i].Claims[j]
-				if seenClaim[cl.ID] {
-					continue
-				}
-				clRef := ClaimLedgerRef(*cl)
-				// Never collaterally reject a claim explicitly linked to a different ledger rule.
-				if ref != "" && clRef != "" && clRef != ref {
+				clRefs := ClaimLedgerRefs(*cl)
+				// Never collaterally reject a claim explicitly linked solely to a different ledger rule.
+				if ref != "" && len(clRefs) > 0 && !slices.Contains(clRefs, ref) {
 					continue
 				}
 				matched := false
-				if ref != "" && slices.Contains(ClaimLedgerRefs(*cl), ref) {
+				if ref != "" && slices.Contains(clRefs, ref) {
 					matched = true
 				} else if len(exclBase) > 0 && sharesAnyID(ClaimBaseEvidenceIDs(*cl), exclBase) {
 					matched = true
@@ -349,7 +577,15 @@ func (p *Portrait) RejectClaimsForLedgerBatchOp(opID string, specs []LedgerRejec
 				if !matched {
 					continue
 				}
-				seenClaim[cl.ID] = true
+				if idx, already := opIdxByClaim[cl.ID]; already {
+					if ref != "" {
+						ops[idx].MatchedLedgerRefs = mergeSortedRefs(ops[idx].MatchedLedgerRefs, []string{ops[idx].LedgerRef, ref})
+						if ops[idx].LedgerRef == "" {
+							ops[idx].LedgerRef = ref
+						}
+					}
+					continue
+				}
 				before := CaptureClaimSnapshot(*cl)
 				cl.Status = entry.PortraitStatusRejected
 				if sp.At != "" {
@@ -357,16 +593,19 @@ func (p *Portrait) RejectClaimsForLedgerBatchOp(opID string, specs []LedgerRejec
 				}
 				cl.Revision++
 				after := CaptureClaimSnapshot(*cl)
-				recordedRef := clRef
+				recordedRef := ClaimLedgerRef(*cl)
 				if recordedRef == "" {
 					recordedRef = ref
 				}
+				matchedRefs := mergeSortedRefs(clRefs, []string{recordedRef, ref})
+				opIdxByClaim[cl.ID] = len(ops)
 				ops = append(ops, ClaimOp{
-					ClaimID:   cl.ID,
-					Dimension: cl.Dimension,
-					LedgerRef: recordedRef,
-					Before:    before,
-					After:     after,
+					ClaimID:           cl.ID,
+					Dimension:         cl.Dimension,
+					LedgerRef:         recordedRef,
+					MatchedLedgerRefs: matchedRefs,
+					Before:            before,
+					After:             after,
 				})
 			}
 		}
@@ -419,11 +658,12 @@ func (p *Portrait) RejectClaimForOp(opID, claimID, resolvedRef string, resolvedE
 	target.Revision++
 	after := CaptureClaimSnapshot(*target)
 	ops := []ClaimOp{{
-		ClaimID:   target.ID,
-		Dimension: target.Dimension,
-		LedgerRef: ref,
-		Before:    before,
-		After:     after,
+		ClaimID:           target.ID,
+		Dimension:         target.Dimension,
+		LedgerRef:         ref,
+		MatchedLedgerRefs: mergeSortedRefs(ClaimLedgerRefs(*target), []string{ref}),
+		Before:            before,
+		After:             after,
 	}}
 
 	ts := canonicalTombstone(entry.LineageTombstone{
@@ -444,8 +684,8 @@ func (p *Portrait) RejectClaimForOp(opID, claimID, resolvedRef string, resolvedE
 			if cl.ID == target.ID || cl.Status == entry.PortraitStatusRejected {
 				continue
 			}
-			clRef := ClaimLedgerRef(*cl)
-			if ref != "" && clRef != "" && clRef != ref {
+			clRefs := ClaimLedgerRefs(*cl)
+			if ref != "" && len(clRefs) > 0 && !slices.Contains(clRefs, ref) {
 				continue
 			}
 			if !claimMatchesTombstone(*cl, ts) {
@@ -458,16 +698,17 @@ func (p *Portrait) RejectClaimForOp(opID, claimID, resolvedRef string, resolvedE
 			}
 			cl.Revision++
 			sa := CaptureClaimSnapshot(*cl)
-			recordedRef := clRef
+			recordedRef := ClaimLedgerRef(*cl)
 			if recordedRef == "" {
 				recordedRef = ref
 			}
 			ops = append(ops, ClaimOp{
-				ClaimID:   cl.ID,
-				Dimension: cl.Dimension,
-				LedgerRef: recordedRef,
-				Before:    sb,
-				After:     sa,
+				ClaimID:           cl.ID,
+				Dimension:         cl.Dimension,
+				LedgerRef:         recordedRef,
+				MatchedLedgerRefs: mergeSortedRefs(clRefs, []string{recordedRef, ref}),
+				Before:            sb,
+				After:             sa,
 			})
 		}
 	}
@@ -475,11 +716,11 @@ func (p *Portrait) RejectClaimForOp(opID, claimID, resolvedRef string, resolvedE
 	return ops, []entry.LineageTombstone{ts}, true
 }
 
-func (p *Portrait) hasIndependentClaimTombstone(cl PortraitClaim, recordedRef, opID string) bool {
+func (p *Portrait) hasIndependentClaimTombstone(cl PortraitClaim, recordedRefs []string, opID string) bool {
 	if p == nil || len(p.RejectedLineages) == 0 {
 		return false
 	}
-	clRef := ClaimLedgerRef(cl)
+	clRefs := ClaimLedgerRefs(cl)
 	baseEv := ClaimBaseEvidenceIDs(cl)
 	fpShown := norm.Q(cl.Shown())
 	fpText := norm.Q(cl.Text)
@@ -489,10 +730,15 @@ func (p *Portrait) hasIndependentClaimTombstone(cl PortraitClaim, recordedRef, o
 		}
 		tsRef := strings.TrimSpace(ts.LedgerRef)
 		if tsRef != "" {
-			if (clRef != "" && tsRef == clRef) || (recordedRef != "" && tsRef == recordedRef) {
+			if slices.Contains(clRefs, tsRef) || slices.Contains(recordedRefs, tsRef) {
 				return true
 			}
-			continue
+			// Only skip cross-rule evidence/text matching when cl explicitly belongs to a
+			// different ledger rule; an unlinked claim is still blocked by an independent rule
+			// tombstone whose evidence or text fingerprint matches it.
+			if len(clRefs) > 0 {
+				continue
+			}
 		}
 		if ts.TextFingerprint != "" && (ts.TextFingerprint == fpShown || ts.TextFingerprint == fpText) {
 			return true
@@ -552,24 +798,32 @@ func (p *Portrait) undoClaimsForOp(opID string, claims []ClaimOp, restoredLiveRu
 		}
 		if target == nil {
 			conflicts = append(conflicts, ClaimUndoConflict{ClaimID: rec.ClaimID, Reason: "deleted"})
-			if rec.LedgerRef != "" {
-				if !restoredLiveRules[rec.LedgerRef] {
-					conflictedRejectedRefs[rec.LedgerRef] = true
+			recRefs := claimOpRefs(rec)
+			if len(recRefs) > 0 {
+				for _, r := range recRefs {
+					if !restoredLiveRules[r] {
+						conflictedRejectedRefs[r] = true
+					}
 				}
 			} else if strings.TrimSpace(rec.Before.Text) != "" {
 				deletedUnlinkedTexts = append(deletedUnlinkedTexts, rec.Before.Text)
 			}
 			continue
 		}
-		clRef := ClaimLedgerRef(*target)
-		recRef := strings.TrimSpace(rec.LedgerRef)
-		if (clRef != "" && conflictedBlockedRules[clRef]) || (recRef != "" && conflictedBlockedRules[recRef]) {
-			conflicts = append(conflicts, ClaimUndoConflict{ClaimID: rec.ClaimID, Reason: "linked_rule_conflict"})
-			if clRef != "" {
-				conflictedRejectedRefs[clRef] = true
+		allRefs := mergeSortedRefs(ClaimLedgerRefs(*target), claimOpRefs(rec))
+		linkedConflict := false
+		for _, r := range allRefs {
+			if conflictedBlockedRules[r] {
+				linkedConflict = true
+				break
 			}
-			if recRef != "" {
-				conflictedRejectedRefs[recRef] = true
+		}
+		if linkedConflict {
+			conflicts = append(conflicts, ClaimUndoConflict{ClaimID: rec.ClaimID, Reason: "linked_rule_conflict"})
+			for _, r := range allRefs {
+				if !restoredLiveRules[r] {
+					conflictedRejectedRefs[r] = true
+				}
 			}
 			if target.Status == entry.PortraitStatusRejected {
 				conflictedRejectedClaims = append(conflictedRejectedClaims, *target)
@@ -579,11 +833,10 @@ func (p *Portrait) undoClaimsForOp(opID string, claims []ClaimOp, restoredLiveRu
 		if reason, conflicted := p.checkClaimUndoConflict(*target, rec, opID); conflicted {
 			conflicts = append(conflicts, ClaimUndoConflict{ClaimID: rec.ClaimID, Reason: reason})
 			if target.Status == entry.PortraitStatusRejected {
-				if clRef != "" && !restoredLiveRules[clRef] {
-					conflictedRejectedRefs[clRef] = true
-				}
-				if recRef != "" && !restoredLiveRules[recRef] {
-					conflictedRejectedRefs[recRef] = true
+				for _, r := range allRefs {
+					if !restoredLiveRules[r] {
+						conflictedRejectedRefs[r] = true
+					}
 				}
 				conflictedRejectedClaims = append(conflictedRejectedClaims, *target)
 			}
@@ -593,28 +846,30 @@ func (p *Portrait) undoClaimsForOp(opID string, claims []ClaimOp, restoredLiveRu
 		restored = append(restored, target.ID)
 		changed = true
 		if target.Status != entry.PortraitStatusRejected {
-			if clRef != "" {
-				restoredRefs[clRef] = true
-			}
-			if recRef != "" {
-				restoredRefs[recRef] = true
+			for _, r := range allRefs {
+				restoredRefs[r] = true
 			}
 			restoredLiveEvidence = append(restoredLiveEvidence, ClaimBaseEvidenceIDs(*target)...)
 		} else {
 			// Restoring an already-rejected claim keeps it rejected: retain tombstone protection
 			// unless the backing ledger rule was restored live or another tombstone already covers it.
-			if clRef != "" && !restoredLiveRules[clRef] {
-				conflictedRejectedRefs[clRef] = true
-			}
-			if recRef != "" && !restoredLiveRules[recRef] {
-				conflictedRejectedRefs[recRef] = true
+			for _, r := range allRefs {
+				if !restoredLiveRules[r] {
+					conflictedRejectedRefs[r] = true
+				}
 			}
 			conflictedRejectedClaims = append(conflictedRejectedClaims, *target)
 		}
 	}
 
+	trackedClaimIDs := make(map[string]bool, len(claims))
+	for _, rec := range claims {
+		if rec.ClaimID != "" {
+			trackedClaimIDs[rec.ClaimID] = true
+		}
+	}
 	_, restoredLiveEvidence = normalizeBaseEvidenceSlice(restoredLiveEvidence)
-	if p.cleanupPortraitTombstonesForUndo(opID, restoredRefs, restoredLiveRules, conflictedBlockedRules, conflictedRejectedRefs, conflictedRejectedClaims, deletedUnlinkedTexts, restoredLiveEvidence) {
+	if p.cleanupPortraitTombstonesForUndo(opID, trackedClaimIDs, restoredRefs, restoredLiveRules, conflictedBlockedRules, conflictedRejectedRefs, conflictedRejectedClaims, deletedUnlinkedTexts, restoredLiveEvidence) {
 		changed = true
 	}
 	if recordReceipt {
@@ -648,14 +903,43 @@ func (p *Portrait) checkClaimUndoConflict(cl PortraitClaim, rec ClaimOp, opID st
 	if !claimMatchesSnapshot(cl, rec.After) {
 		return "modified_after_op", true
 	}
-	if rec.After.Status == entry.PortraitStatusRejected && rec.Before.Status != entry.PortraitStatusRejected && p.hasIndependentClaimTombstone(cl, rec.LedgerRef, opID) {
+	if rec.After.Status == entry.PortraitStatusRejected && rec.Before.Status != entry.PortraitStatusRejected && p.hasIndependentClaimTombstone(cl, claimOpRefs(rec), opID) {
 		return "independently_rejected", true
 	}
 	return "", false
 }
 
+func (p *Portrait) scopedPreservedTombstoneForClaim(
+	cl PortraitClaim,
+	restoredRefs, restoredLiveRules map[string]bool,
+	restoredLiveEvidence []string,
+	markedBy, markedAt, reason string,
+) entry.LineageTombstone {
+	if cl.Status != entry.PortraitStatusRejected {
+		return entry.LineageTombstone{}
+	}
+	clRef := ClaimLedgerRef(cl)
+	if clRef != "" && !restoredLiveRules[clRef] && !restoredRefs[clRef] {
+		return entry.LineageTombstone{
+			LedgerRef:       clRef,
+			EvidenceIDs:     subtractPortraitIDs(p.exclusiveEvidenceIDsForRef(clRef, ClaimBaseEvidenceIDs(cl)), restoredLiveEvidence),
+			TextFingerprint: norm.Q(cl.Shown()),
+			MarkedBy:        markedBy,
+			MarkedAt:        markedAt,
+			Reason:          reason,
+		}
+	}
+	return entry.LineageTombstone{
+		TextFingerprint: norm.Q(cl.Shown()),
+		MarkedBy:        markedBy,
+		MarkedAt:        markedAt,
+		Reason:          reason,
+	}
+}
+
 func (p *Portrait) cleanupPortraitTombstonesForUndo(
 	opID string,
+	trackedClaimIDs map[string]bool,
 	restoredRefs, restoredLiveRules, conflictedBlockedRules, conflictedRejectedRefs map[string]bool,
 	conflictedRejectedClaims []PortraitClaim,
 	deletedUnlinkedTexts []string,
@@ -675,6 +959,7 @@ func (p *Portrait) cleanupPortraitTombstonesForUndo(
 	changed := false
 	out := make([]entry.LineageTombstone, 0, len(p.RejectedLineages))
 	var preserved []entry.LineageTombstone
+	var removedOpTombstones []entry.LineageTombstone
 	for _, ts := range p.RejectedLineages {
 		tsOp := strings.TrimSpace(ts.OperationID)
 		tsRef := strings.TrimSpace(ts.LedgerRef)
@@ -683,6 +968,7 @@ func (p *Portrait) cleanupPortraitTombstonesForUndo(
 				// If the backing ledger rule was restored live, never leave opID's portrait tombstone
 				// behind to ghost the restored rule via sharedRejectedLineages.
 				if restoredLiveRules[tsRef] {
+					removedOpTombstones = append(removedOpTombstones, ts)
 					changed = true
 					continue
 				}
@@ -699,6 +985,7 @@ func (p *Portrait) cleanupPortraitTombstonesForUndo(
 							})
 						}
 					}
+					removedOpTombstones = append(removedOpTombstones, ts)
 					changed = true
 					continue
 				}
@@ -718,20 +1005,16 @@ func (p *Portrait) cleanupPortraitTombstonesForUndo(
 					changed = true
 					continue
 				}
+				removedOpTombstones = append(removedOpTombstones, ts)
 				changed = true
 				continue
 			}
-			// Untargeted op tombstone: preserve scoped tombstones for conflicted rejected claims
-			// and deleted unlinked claims without blocking restored items.
+			// Untargeted op tombstone: preserve strictly scoped tombstones for conflicted rejected
+			// claims and deleted unlinked claims without leaking shared evidence or restored refs.
 			for _, cl := range conflictedRejectedClaims {
-				preserved = append(preserved, entry.LineageTombstone{
-					LedgerRef:       ClaimLedgerRef(cl),
-					EvidenceIDs:     subtractPortraitIDs(ClaimBaseEvidenceIDs(cl), restoredLiveEvidence),
-					TextFingerprint: norm.Q(cl.Shown()),
-					MarkedBy:        ts.MarkedBy,
-					MarkedAt:        ts.MarkedAt,
-					Reason:          ts.Reason,
-				})
+				if scoped := p.scopedPreservedTombstoneForClaim(cl, restoredRefs, restoredLiveRules, restoredLiveEvidence, ts.MarkedBy, ts.MarkedAt, ts.Reason); !scoped.Empty() {
+					preserved = append(preserved, scoped)
+				}
 			}
 			for _, txt := range deletedUnlinkedTexts {
 				if fp := norm.Q(txt); fp != "" {
@@ -743,6 +1026,7 @@ func (p *Portrait) cleanupPortraitTombstonesForUndo(
 					})
 				}
 			}
+			removedOpTombstones = append(removedOpTombstones, ts)
 			changed = true
 			continue
 		}
@@ -765,6 +1049,23 @@ func (p *Portrait) cleanupPortraitTombstonesForUndo(
 		if p.AddLineageTombstone(pts) {
 			changed = true
 		}
+	}
+	// Ensure every conflicted/still-rejected claim remains covered by a strictly scoped tombstone
+	// so a subsequent portrait.Build never synthesizes an unscoped evidence tombstone that leaks
+	// shared evidence back onto restored live rules.
+	for _, cl := range conflictedRejectedClaims {
+		if cl.Status != entry.PortraitStatusRejected {
+			continue
+		}
+		if claimMatchesAnyTombstone(cl, p.RejectedLineages) {
+			continue
+		}
+		if scoped := p.scopedPreservedTombstoneForClaim(cl, restoredRefs, restoredLiveRules, restoredLiveEvidence, "portrait_reject", cl.UpdatedAt, "portrait_rejected"); !scoped.Empty() && p.AddLineageTombstone(scoped) {
+			changed = true
+		}
+	}
+	if p.dropOrphanedBuildRejectedClaims(removedOpTombstones, trackedClaimIDs) {
+		changed = true
 	}
 	return changed
 }

@@ -195,12 +195,28 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 				})
 			}
 		}
+		var refStillHasRejected bool
 		if err == nil {
 			err = a.mutatePortrait(func(st *store.State, pt *portrait.Portrait, now string) (bool, error) {
 				if !pt.ConfirmClaim(id, now) {
 					return false, fmt.Errorf("%s", t.s("找不到这条画像线索", "portrait claim not found"))
 				}
+				if wasRejected && restoredRef != "" {
+					for _, sec := range pt.Sections {
+						for _, cl := range sec.Claims {
+							if cl.Status == entry.PortraitStatusRejected && portrait.ClaimLedgerRef(cl) == restoredRef {
+								refStillHasRejected = true
+								break
+							}
+						}
+					}
+				}
 				return true, nil
+			})
+		}
+		if err == nil && wasRejected && restoredRef != "" && !refStillHasRejected && h != nil {
+			_ = h.Update(func(ls *ledger.State) (bool, error) {
+				return ls.ClearPortraitRestorePending(restoredRef), nil
 			})
 		}
 		if err == nil {
@@ -269,12 +285,28 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 				})
 			}
 		}
+		var refStillHasRejected bool
 		if err == nil {
 			err = a.mutatePortrait(func(st *store.State, pt *portrait.Portrait, now string) (bool, error) {
 				if !pt.EditClaim(id, val, now) {
 					return false, fmt.Errorf("%s", t.s("找不到这条画像线索", "portrait claim not found"))
 				}
+				if wasRejected && restoredRef != "" {
+					for _, sec := range pt.Sections {
+						for _, cl := range sec.Claims {
+							if cl.Status == entry.PortraitStatusRejected && portrait.ClaimLedgerRef(cl) == restoredRef {
+								refStillHasRejected = true
+								break
+							}
+						}
+					}
+				}
 				return true, nil
+			})
+		}
+		if err == nil && wasRejected && restoredRef != "" && !refStillHasRejected && h != nil {
+			_ = h.Update(func(ls *ledger.State) (bool, error) {
+				return ls.ClearPortraitRestorePending(restoredRef), nil
 			})
 		}
 		if err == nil {
@@ -326,7 +358,9 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 		if err = h.Reload(); err != nil {
 			return "", true, err
 		}
-		today := a.localDay()
+		localNow := a.localNow()
+		today := localNow.Format("2006-01-02")
+		nowRFC3339 := localNow.Format(time.RFC3339Nano)
 		var restoreInfo ledger.RuleRestoreInfo
 		var restoredRetired bool
 		var wasViolationEscalated bool
@@ -336,16 +370,34 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 			case "confirm":
 				if r := ls.Rules[strings.TrimSpace(id)]; r != nil && r.MergedInto == "" && r.Status == ledger.StatusRetired {
 					restoreInfo, ok = ls.RestoreRetiredRule(r.ID, ledger.StatusActive, "user", today)
+					if ok {
+						restoreInfo.RestoredAt = ls.SetPendingPortraitRestoreAt(restoreInfo.RuleID, nowRFC3339)
+					}
 					restoredRetired = ok
 				} else {
 					ok = ls.ConfirmRule(id, "user", today, false)
+					if ok {
+						if info, pending := ls.PendingPortraitRestoreInfo(id); pending {
+							restoreInfo = info
+							restoredRetired = true
+						}
+					}
 				}
 			case "promote":
 				if r := ls.Rules[strings.TrimSpace(id)]; r != nil && r.MergedInto == "" && r.Status == ledger.StatusRetired {
 					restoreInfo, ok = ls.RestoreRetiredRule(r.ID, ledger.StatusHard, "user", today)
+					if ok {
+						restoreInfo.RestoredAt = ls.SetPendingPortraitRestoreAt(restoreInfo.RuleID, nowRFC3339)
+					}
 					restoredRetired = ok
 				} else {
 					ok = ls.PromoteHard(id, ledger.HardUserConfirmed, today)
+					if ok {
+						if info, pending := ls.PendingPortraitRestoreInfo(id); pending {
+							restoreInfo = info
+							restoredRetired = true
+						}
+					}
 				}
 			case "demote":
 				ok = ls.DemoteRule(id, today)
@@ -363,13 +415,25 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 		if err == nil {
 			if restoredRetired {
 				if perr := a.mutatePortrait(func(_ *store.State, pt *portrait.Portrait, now string) (bool, error) {
-					removed := pt.RemoveLineageTombstone(restoreInfo.RuleID, restoreInfo.AllEvidenceIDs, restoreInfo.Text) > 0
-					restored := pt.RestoreRejectedClaimsForLedgerRef(restoreInfo.RuleID, now)
-					return removed || restored, nil
+					return pt.ReconcileRestoredRule(
+						restoreInfo.RuleID,
+						restoreInfo.AllEvidenceIDs,
+						restoreInfo.Text,
+						restoreInfo.AllowedOpIDs,
+						restoreInfo.RestoredAt,
+						now,
+					), nil
 				}); perr != nil {
 					a.invalidateMemoryCaches("rule_update")
 					a.warmMemoryPoolAsync()
 					return "", true, perr
+				}
+				if cerr := h.Update(func(ls *ledger.State) (bool, error) {
+					return ls.ClearPortraitRestorePending(restoreInfo.RuleID), nil
+				}); cerr != nil {
+					a.invalidateMemoryCaches("rule_update")
+					a.warmMemoryPoolAsync()
+					return "", true, cerr
 				}
 			}
 			a.invalidateMemoryCaches("rule_update")

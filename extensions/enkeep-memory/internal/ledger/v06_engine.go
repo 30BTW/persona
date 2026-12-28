@@ -503,10 +503,12 @@ func (s *State) RetireByLineage(ledgerRef string, evidenceIDs []string, text, ma
 				if r.Status != StatusRetired {
 					logHardPolicyEvent(r, "tombstone_isolated", "requires_rule_page_retirement")
 				}
+				r.PendingPortraitRestore = nil
 				continue
 			}
 			wasRetired := r.Status == StatusRetired
 			r.Status = StatusRetired
+			r.PendingPortraitRestore = nil
 			r.Revision++
 			if !wasRetired {
 				retired = append(retired, r.ID)
@@ -530,6 +532,7 @@ func (s *State) RetireRuleWithTombstone(id, markedBy, at, reason string) bool {
 		return false
 	}
 	r.Status = StatusRetired
+	r.PendingPortraitRestore = nil
 	r.Revision++
 	s.AddLineageTombstone(entry.LineageTombstone{
 		LedgerRef:       r.ID,

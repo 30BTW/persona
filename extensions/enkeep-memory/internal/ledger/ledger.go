@@ -265,6 +265,20 @@ type LedgerRule struct {
 	// Revision is a monotonic per-rule mutation counter bumped on explicit rule lifecycle, edit,
 	// merge, retirement, or restore transitions so operation-scoped undo detects intervening actions.
 	Revision uint64 `json:"revision,omitempty"`
+
+	// PendingPortraitRestore is non-nil when an explicit restore of a retired rule committed on the
+	// ledger side while portrait tombstone/claim reconciliation has not yet been confirmed complete.
+	// Retrying confirm/promote reconciles portrait idempotently and clears this marker; any later
+	// retirement, portrait rejection, or merge clears it so newer rejections are never overwritten.
+	PendingPortraitRestore *PendingPortraitRestore `json:"pending_portrait_restore,omitempty"`
+}
+
+// PendingPortraitRestore records durable reconciliation scope for an explicit restore of a retired
+// ledger rule until portrait tombstone removal and claim restoration succeed.
+type PendingPortraitRestore struct {
+	RestoredAt   string   `json:"restored_at,omitempty"`
+	RuleText     string   `json:"rule_text,omitempty"`
+	AllowedOpIDs []string `json:"allowed_op_ids,omitempty"`
 }
 
 func ComputeRulePrivacyTier(r *LedgerRule, lookup entry.PrivacyLookup, relabelVer int, explicit map[string]string) (entry.PrivacyTier, string) {
