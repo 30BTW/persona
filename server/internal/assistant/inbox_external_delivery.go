@@ -322,7 +322,7 @@ func (h externalDispatch) Classify(ctx context.Context, work w.ExternalInboxWork
 	if tier == TierAction {
 		b.explainExternalAction(it)
 	}
-	b.noteTriaged(it)
+	b.NoteTierLocked(it)
 	b.Settle(w)
 	b.Release()
 	if s.saveWrites(ctx, []*ledger.Write{w}, "the external Inbox classification")[it.ID] {
@@ -367,7 +367,7 @@ func (b *inboxBook) prepareExternalReview(it *InboxItem, routes taskapp.External
 	if it.Handled() || record.CurrentSuggestion(it) != nil || it.TriagedAt == it.Last && it.Tier != TierAction && it.Group == nil {
 		return
 	}
-	if p := b.policyOf(it); p != nil && (p.Tier == TierNoise || p.Tier == TierFYI) {
+	if p := b.PolicyOfLocked(it); p != nil && (p.Tier == TierNoise || p.Tier == TierFYI) {
 		return
 	}
 	key, at := routes.SupervisorReview(it.CapturedMoves(), it.Last, it.ExternalAsked, now)
@@ -445,7 +445,7 @@ func (s *Service) expireExternalReviews(ctx context.Context, now time.Time) erro
 		if pending {
 			it.Tier, it.Reason = TierAction, i18n.T(b.UserLang(), "assistant-inbox_agent.timeout")
 			b.sanitizeExternalCommandTitle(it, it.Reason)
-			b.noteTriaged(it)
+			b.NoteTierLocked(it)
 		}
 		b.Settle(write)
 		writes = append(writes, write)

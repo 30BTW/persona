@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -191,6 +192,9 @@ func (*host) Configure(context.Context)       {}
 func (*host) Handoffs(context.Context)        {}
 func (*host) ItemsLoaded(context.Context)     {}
 func (*host) Adopt(*item)                     {}
+func (*host) RuleVisibility(context.Context, bool) (inboxcontext.RuleVisSnapshot, bool) {
+	return inboxcontext.RuleVisSnapshot{}, false
+}
 func (h *host) Forgotten(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -233,7 +237,7 @@ func (*host) NormalizeTitle(_, _, _ string, _ *string) bool { return false }
 
 func newBook(t testing.TB, store platform.Store) (*Book, *host) {
 	h := &host{t: t, store: store, delivered: make(chan *item, 100)}
-	return New(h, h, h, &inboxautoagent.HardBrakeQueue{}, h), h
+	return New(h, h, h, &inboxautoagent.HardBrakeQueue{}, h, nil, nil), h
 }
 
 // loaded is a book that has read its store, with the items put in.

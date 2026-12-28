@@ -466,7 +466,7 @@ func (s *Service) confirmSuggestionReplyLocked(ctx context.Context, it *InboxIte
 			b.Release()
 			return InboxItem{}, errInboxItemDone
 		}
-		if inboxVisibilityWithMembersExcludedLocked(b, it, freshCfg.Visibility) {
+		if b.VisibilityWithMembersExcludedLocked(it, freshCfg.Visibility) {
 			out := it.Listed()
 			b.Release()
 			return out, errCannotReply
@@ -647,7 +647,7 @@ func (s *Service) confirmSuggestionReplyLocked(ctx context.Context, it *InboxIte
 						msgIDs := inboxItemMessageIDs(it)
 						uniqueDM := liveTK.Kind() == connectorwire.TargetKindUserP2P && b.countOpenItemsMatchingPeersLocked(liveTK.Connector(), liveTK.AccountScope(), peers) == 1
 						for _, fact := range facts {
-							if ownSend(it, "") && fact.InboxItemID() == it.ID {
+							if it.OwnSend("") && fact.InboxItemID() == it.ID {
 								continue
 							}
 							fv := supervisepure.NewSendFactView(fact.Delivered(), fact.Identity(), true, fact.TargetKind(), fact.SettledSeq(), fact.At(), fact.ReplyTo(), fact.InboxItemID(), fact.SuggestionVersion(), false)
@@ -733,7 +733,7 @@ func (s *Service) confirmSuggestionReplyLocked(ctx context.Context, it *InboxIte
 	b.Hold()
 	conflict := b.replyAttemptConflict(it, a)
 	current := conflict == nil && replyPolicySendGate(it, g, freshCfg.ReplyPolicy) == nil &&
-		!inboxVisibilityWithMembersExcludedLocked(b, it, freshCfg.Visibility)
+		!b.VisibilityWithMembersExcludedLocked(it, freshCfg.Visibility)
 	policyErr := verifyReplyPolicySendAttemptLocked(it, a, livePolicy)
 	b.Release()
 	if !current {

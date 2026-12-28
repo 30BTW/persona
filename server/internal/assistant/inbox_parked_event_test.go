@@ -162,7 +162,7 @@ func TestMutedInboxOnlyExactWaitWakesSupervisor(t *testing.T) {
 			}
 			s.inbox.Hold()
 			s.inbox.look().Items()[it.ID] = it
-			s.inbox.fileMuted(it, at.Add(2*time.Second), "Release bot")
+			s.inbox.FileMutedLocked(it, at.Add(2*time.Second), "Release bot")
 			if scenario == "manual done" {
 				it.Done(at.Add(3*time.Second), "user")
 			}

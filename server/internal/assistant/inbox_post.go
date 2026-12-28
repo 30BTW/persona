@@ -178,10 +178,10 @@ func (s *Service) postToInbox(ctx context.Context, machine, session string, a in
 		row.DoneAt, row.DoneBy, row.Read = nil, "", false
 		b.noteReceived(row, prev, said)
 		row.Summary, row.Body, row.TriagedBy, row.Urgent = summary, body, "rules", false
-		b.noteTriaged(row)
-		b.applyPolicyTier(row)
+		b.NoteTierLocked(row)
+		b.ApplyPolicyTierLocked(row)
 	}
-	syncExtRuleVis(ctx, s)
+	s.inbox.SyncRuleVisibility(ctx)
 	failed := b.SavePost(ctx, machine, session, it, func(row *InboxItem) *InboxItem {
 		// Saving is serialized before selecting the target, so concurrent posts
 		// still coalesce into the latest committed row for this conversation.

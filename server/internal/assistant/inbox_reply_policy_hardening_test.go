@@ -702,7 +702,7 @@ func TestInboxReplyPolicyMergedContextInvalidatesDraft(t *testing.T) {
 	member.Context = "Synthetic request to approve access and authorize a restricted permission change"
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[member.ID] = member
-	survivor, _ := h.Service.inbox.merge([]*InboxItem{it, member}, time.Now())
+	survivor, _ := h.Service.inbox.Merge([]*InboxItem{it, member}, time.Now())
 	h.Service.inbox.Release()
 	if survivor != it || it.Last != oldLast {
 		t.Fatalf("test merge unexpectedly changed the survivor or Last: %+v", it)
@@ -741,7 +741,7 @@ func TestInboxReplyPolicyMergePropagatesTruncation(t *testing.T) {
 		member.ReplyContextTruncated = true
 		h.Service.inbox.Hold()
 		h.Service.inbox.look().Items()[member.ID] = member
-		h.Service.inbox.merge([]*InboxItem{it, member}, time.Now())
+		h.Service.inbox.Merge([]*InboxItem{it, member}, time.Now())
 		h.Service.inbox.Release()
 		if !it.ReplyContextTruncated {
 			t.Error("merging an already-truncated member with identical context dropped its truncation boundary")
@@ -772,7 +772,7 @@ func TestInboxReplyPolicyMergePropagatesTruncation(t *testing.T) {
 			t.Fatalf("pre-upgrade clipped row was authorized from its retained prefix: category=%q mode=%q calls=%d", replyPolicyTestCategory(it), replyPolicyTestRoute(it), len(calls()))
 		}
 		h.Service.inbox.Hold()
-		h.Service.inbox.unmerge(it, time.Now())
+		h.Service.inbox.Unmerge(it, time.Now())
 		h.Service.inbox.Release()
 		if !it.ReplyContextTruncated {
 			t.Fatal("undo discarded the inferred pre-upgrade truncation boundary")

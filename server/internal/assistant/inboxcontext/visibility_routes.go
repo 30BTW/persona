@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -218,34 +217,6 @@ func CollectVisibleDoneTimes[T any](
 		return nil, false, err
 	}
 	return times, more, nil
-}
-
-// FilterInboxTree enforces ai_visible filtering on an inbox tree response: if the target inbox item
-// is hidden, returns visible=false; otherwise drops hidden children and hidden inbox ancestors.
-func FilterInboxTree[T any, A any](
-	hasTarget bool,
-	targetVisible bool,
-	children []T,
-	childVisible func(*T) bool,
-	ancestors []A,
-	ancestorVisible func(*A) bool,
-) (visible bool, keptChildren []T, keptAncestors []A) {
-	if hasTarget && !targetVisible {
-		return false, nil, nil
-	}
-	keptChildren = make([]T, 0, len(children))
-	for i := range children {
-		if childVisible(&children[i]) {
-			keptChildren = append(keptChildren, children[i])
-		}
-	}
-	keptAncestors = make([]A, 0, len(ancestors))
-	for i := range ancestors {
-		if ancestorVisible(&ancestors[i]) {
-			keptAncestors = append(keptAncestors, ancestors[i])
-		}
-	}
-	return true, keptChildren, keptAncestors
 }
 
 // VisGate bundles live visibility callbacks so assistant routes enforce fail-closed ai_visible
@@ -738,14 +709,12 @@ func VisibleGroupChats[I any](
 }
 
 // FilterVisibleRules returns all when caller (the calling extension's id) is "", the owner's request. For an
-// extension it holds the book lock once, builds the visible-group lookup, keeps only the rules ExtensionRuleVisible
-// allows and shows each kept rule's creator (the field creator points at) only when it is the caller (ShownCreator):
+// extension it keeps only the rules ExtensionRuleVisible allows, given which groups are visible, and shows each kept rule's creator (the field creator points at) only when it is the caller (ShownCreator):
 // one extension never learns another's id or which rules it made.
 func FilterVisibleRules[R any](
 	all []R,
 	caller string,
-	book sync.Locker,
-	groupVis func() func(source, chatID string) bool,
+	groupVisible func(source, chatID string) bool,
 	keyOf func(*R) (source, tag, value string),
 	creator func(*R) *string,
 	visCfg *assistantwire.InboxVisibilityConfig,
@@ -754,12 +723,9 @@ func FilterVisibleRules[R any](
 	if caller == "" {
 		return all
 	}
-	book.Lock()
-	defer book.Unlock()
-	gv := groupVis()
 	out := make([]R, 0, len(all))
 	for _, rule := range all {
-		if src, tag, val := keyOf(&rule); !ExtensionRuleVisible(src, tag, val, visCfg, allowed, gv) {
+		if src, tag, val := keyOf(&rule); !ExtensionRuleVisible(src, tag, val, visCfg, allowed, groupVisible) {
 			continue
 		}
 		by := creator(&rule)
@@ -1144,35 +1110,6 @@ func BuildDonePage[I any, C any](
 	return items, next, truncated, nil
 }
 
-// CheckStoredOrLiveItem checks visibility for an inbox item ID against live memory first (including
-// merged-away raw items) and falls back to stored history when the item is no longer in memory.
-func CheckStoredOrLiveItem[I any](
-	lock func(),
-	unlock func(),
-	mergedAwayHidden func() bool,
-	liveSnapshot func() (I, bool),
-	loadStored func() (I, bool, error),
-	allowed func(*I) bool,
-) (bool, error) {
-	lock()
-	if mergedAwayHidden() {
-		unlock()
-		return false, nil
-	}
-	c, ok := liveSnapshot()
-	if !ok {
-		unlock()
-		var err error
-		if c, ok, err = loadStored(); err != nil || !ok {
-			return !ok, err
-		}
-		lock()
-	}
-	vis := allowed(&c)
-	unlock()
-	return vis, nil
-}
-
 // ServeInboxItemRule handles item-backed rule creation routes (POST /inbox/mutes and
 // POST /inbox/policies), enforcing fail-closed ai_visible access on item_id and refusing
 // cross-chat rule keys (sender, repo) while a visibility boundary applies to the source for
@@ -1251,7 +1188,6 @@ func ServeInboxRuleList[R any](
 	g VisGate, w http.ResponseWriter, r *http.Request,
 	key string,
 	list func() []R,
-	book sync.Locker,
 	groupVis func(*assistantwire.InboxVisibilityConfig) func(source, chatID string) bool,
 	keyOf func(*R) (source, tag, value string),
 	creator func(*R) *string,
@@ -1267,8 +1203,7 @@ func ServeInboxRuleList[R any](
 	if !ok {
 		return
 	}
-	rules := FilterVisibleRules(list(), ExtensionID(r), book,
-		func() func(string, string) bool { return groupVis(visCfg) }, keyOf, creator, visCfg, allowed)
+	rules := FilterVisibleRules(list(), ExtensionID(r), groupVis(visCfg), keyOf, creator, visCfg, allowed)
 	apierr.WriteJSON(w, map[string]any{key: rules})
 }
 

@@ -77,7 +77,7 @@ func TestOwnerPromisePrivateReminderAndActions(t *testing.T) {
 	s.inbox.Hold()
 	item := s.inbox.look().Items()[id]
 	if len(s.inbox.look().Items()) != 1 || item == nil || item.Section() != StatusAction || item.Connector.CanReply ||
-		item.Suggestion == nil || item.Suggestion.Kind != SuggestTodo || s.inbox.policyTwin(item) != TwinNever {
+		item.Suggestion == nil || item.Suggestion.Kind != SuggestTodo || s.inbox.PolicyTwinLocked(item) != TwinNever {
 		t.Fatalf("wanted one owner-controlled card: %+v", item)
 	}
 	s.inbox.Release()

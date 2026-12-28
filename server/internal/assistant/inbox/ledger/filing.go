@@ -94,6 +94,12 @@ func (b *Book) holdsFiling(w *Filing) bool {
 	return b.items[it.ID] == it && b.filing[it.ID] == w && it.DoneAt == w.applied.DoneAt && it.DoneBy == w.applied.DoneBy
 }
 
+// filingHoldsIDLocked reports whether a pending filing's optimistic mark still owns the item. The caller holds mu.
+func (b *Book) filingHoldsIDLocked(id string) bool {
+	w := b.filing[id]
+	return w != nil && b.holdsFiling(w)
+}
+
 // filingSnapshot removes optimistic changes belonging to other pending requests. An unrelated save (such as a
 // delivery acknowledgement) must not make a filing durable before that request reaches its own write. A filing
 // writes its own marker/chain, leaving later requests queued; a newer committed request supersedes older ones.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,7 +22,7 @@ func folderHub(t *testing.T, n int) *inboxHub {
 		t.Fatal(err)
 	}
 	waitNeedsYouIdle(t, h.Service)
-	h.Service.inbox.folderCfg = InboxFolderConfig{Enabled: true}
+	h.Service.inbox.SetPathCfg(ledger.NewPathConfig(true, ""))
 	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
 	for i := 1; i <= n; i++ {
 		id := fmt.Sprintf("f%d", i)
@@ -98,7 +99,7 @@ func TestFileFoldersInBatches(t *testing.T) {
 
 func TestFileFoldersOffAsksNothing(t *testing.T) {
 	h := folderHub(t, 3)
-	h.Service.inbox.folderCfg.Enabled = false
+	h.Service.inbox.SetPathCfg(ledger.PathConfig{})
 	model, calls := captureModel(t, `{"folders":{}}`)
 	h.in.model = model
 	h.Service.fileFolders(context.Background())
@@ -125,7 +126,7 @@ func TestFileFoldersModelFails(t *testing.T) {
 func TestInboxFolderTools(t *testing.T) {
 	ctx := context.Background()
 	h := folderHub(t, 3)
-	h.Service.inbox.folderCfg.Enabled = false
+	h.Service.inbox.SetPathCfg(ledger.PathConfig{})
 	run := func(tool, args string) (string, error) { return h.Service.runTool(ctx, "", "", tool, []byte(args)) }
 
 	if _, err := run("inbox_move", `{"items":["f1","nope"],"folder":"work"}`); err == nil || !strings.Contains(err.Error(), "nope") {
@@ -190,7 +191,7 @@ func TestInboxFolderTools(t *testing.T) {
 
 func TestInboxFolderRoutes(t *testing.T) {
 	h := folderHub(t, 2)
-	h.Service.inbox.folderCfg.Enabled = false
+	h.Service.inbox.SetPathCfg(ledger.PathConfig{})
 	r := h.routes()
 
 	code, out := inboxCall(t, r, "PUT", "/api/v1/inbox/f1/folder", `{"folder":" work//alerts "}`)
@@ -260,8 +261,8 @@ func TestInboxFolderRoutes(t *testing.T) {
 	if it := h.Service.inbox.look().Items()["f1"]; it.Folder != "work/builds" || it.FolderBy != FolderByModel {
 		t.Errorf("after the pass: %q by %q", it.Folder, it.FolderBy)
 	}
-	h.Service.inbox.folderCfg = InboxFolderConfig{}
-	if !h.Service.loadInboxFolders(context.Background()) || !h.Service.inbox.folderCfg.Enabled || h.Service.inbox.folderCfg.Rules == "" {
-		t.Errorf("settings not kept: %+v", h.Service.inbox.folderCfg)
+	h.Service.inbox.SetPathCfg(ledger.PathConfig{})
+	if !h.Service.loadInboxFolders(context.Background()) || !h.Service.inbox.PathConfigSnapshot().Enabled() || h.Service.inbox.PathConfigSnapshot().Rules() == "" {
+		t.Errorf("settings not kept: %+v", h.Service.inbox.PathConfigSnapshot())
 	}
 }

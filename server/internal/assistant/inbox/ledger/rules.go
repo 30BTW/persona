@@ -99,19 +99,9 @@ func joinRules[R any](kept, added []R, same func(R, R) bool) []R {
 	return kept
 }
 
-// HoldMutes keeps the mutes for one read, change and save; ReleaseMutes lets the next one start.
-func (b *Book) HoldMutes() { b.mutesMu.Lock() }
-
-func (b *Book) ReleaseMutes() { b.mutesMu.Unlock() }
-
-// HoldPolicies keeps the policies for one read, change and save; ReleasePolicies lets the next one start.
-func (b *Book) HoldPolicies() { b.policiesMu.Lock() }
-
-func (b *Book) ReleasePolicies() { b.policiesMu.Unlock() }
-
-// KeepMutes stores the mutes and then takes them; a failed write changes nothing. Without a store they are in memory
+// keepMutes stores the mutes and then takes them; a failed write changes nothing. Without a store they are in memory
 // only. The caller holds the mutes.
-func (b *Book) KeepMutes(ctx context.Context, mutes []InboxMute) error {
+func (b *Book) keepMutes(ctx context.Context, mutes []InboxMute) error {
 	if st := b.core.Store(); st != nil {
 		if err := st.PutSetting(ctx, MutesKey, mutes); err != nil {
 			return err
@@ -123,8 +113,8 @@ func (b *Book) KeepMutes(ctx context.Context, mutes []InboxMute) error {
 	return nil
 }
 
-// KeepPolicies is KeepMutes for the policies. The caller holds the policies.
-func (b *Book) KeepPolicies(ctx context.Context, policies []InboxPolicy) error {
+// keepPolicies is keepMutes for the policies. The caller holds the policies.
+func (b *Book) keepPolicies(ctx context.Context, policies []InboxPolicy) error {
 	if st := b.core.Store(); st != nil {
 		if err := st.PutSetting(ctx, PoliciesKey, policies); err != nil {
 			return err

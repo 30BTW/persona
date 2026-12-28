@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -41,7 +42,7 @@ func (s *Service) matchPlannedInbox(ctx context.Context, machine, conversation s
 	b.Hold()
 	defer b.Release()
 	ids, strong := b.softInboxCandidates(text, *t, time.Now(), func(it *InboxItem) bool {
-		return inboxVisibilityWithMembersExcludedLocked(b, it, cfg.Visibility)
+		return b.VisibilityWithMembersExcludedLocked(it, cfg.Visibility)
 	})
 	// A previously confirmed handoff wins over inference, but never an unrelated item in this conversation.
 	var handed string
@@ -121,7 +122,7 @@ func (b *inboxBook) softInboxCandidates(text string, task PlanTask, now time.Tim
 		if at.IsZero() {
 			at = it.UpdatedAt
 		}
-		if !it.Open() || it.Tier != TierAction || !inboxTaskLinkEligible(it) || excluded(it) || b.mutedBy(it) != nil || at.IsZero() || now.Sub(at) > 24*time.Hour || at.After(now.Add(time.Minute)) {
+		if !it.Open() || it.Tier != TierAction || !inboxTaskLinkEligible(it) || excluded(it) || b.MutedByLocked(it) != nil || at.IsZero() || now.Sub(at) > 24*time.Hour || at.After(now.Add(time.Minute)) {
 			continue
 		}
 		if it.Kind != KindGroup && it.Kind != KindMention || it.Lark != nil && !it.Lark.IsGroup {
@@ -194,10 +195,10 @@ func (s *Service) refreshSoftInbox(ctx context.Context, t *PlanTask) {
 	b.Hold()
 	if err == nil {
 		it := b.Held().Items()[t.InboxItem]
-		if it == nil || inboxVisibilityWithMembersExcludedLocked(b, it, cfg.Visibility) {
+		if it == nil || b.VisibilityWithMembersExcludedLocked(it, cfg.Visibility) {
 			err = fmt.Errorf("excluded")
 		} else {
-			err = b.checkSoftInbox(*t, time.Now(), func(it *InboxItem) bool { return inboxVisibilityWithMembersExcludedLocked(b, it, cfg.Visibility) })
+			err = b.checkSoftInbox(*t, time.Now(), func(it *InboxItem) bool { return b.VisibilityWithMembersExcludedLocked(it, cfg.Visibility) })
 		}
 	}
 	b.Release()
@@ -234,7 +235,7 @@ func (b *inboxBook) linkSoftInboxRelated(t PlanTask, primary *InboxItem) []*ledg
 			continue
 		}
 		w := ledger.BeginWrite(other)
-		if relate(primary, other) {
+		if record.Relate(primary, other) {
 			b.Settle(w)
 			writes = append(writes, w)
 		}

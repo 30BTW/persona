@@ -158,7 +158,7 @@ func TestInboxMailFolderBelowCompletedThread(t *testing.T) {
 		a.Folders = append(a.Folders, assistantwire.InboxMailFolder{Name: name, Messages: []assistantwire.InboxMailSummary{msg}})
 	}
 	items = h.Service.inbox.applyMail(a, a.Messages, now)
-	if len(items) != 2 || items[0].ID == items[1].ID || atomOf(items[0]) == atomOf(items[1]) || !items[0].Open() || !items[1].Open() {
+	if len(items) != 2 || items[0].ID == items[1].ID || items[0].AtomKey() == items[1].AtomKey() || !items[0].Open() || !items[1].Open() {
 		t.Fatalf("expected independent items in case-sensitive folders, got %+v", items)
 	}
 	a.ID, a.Messages = "other", nil

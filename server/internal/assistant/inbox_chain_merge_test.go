@@ -84,7 +84,7 @@ func TestInboxChainReceivedDoesNotMergeAcrossTriaged(t *testing.T) {
 	it := chainMergeItem(at)
 	it.Tier = TierAction
 	b.noteReceived(it, inboxSeen{}, chainMergeMessages(1, 1))
-	b.noteTriaged(it)
+	b.NoteTierLocked(it)
 	prev := seenOf(it)
 	it.Count, it.Last, it.UpdatedAt = 2, "2", at.Add(time.Minute)
 	b.noteReceived(it, prev, chainMergeMessages(2, 2))

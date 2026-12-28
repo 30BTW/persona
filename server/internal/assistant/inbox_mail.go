@@ -89,7 +89,7 @@ func (s *Service) readMailBody(ctx context.Context, a assistantwire.InboxMailAcc
 	it.Preview = clip(oneLine(text), 200)
 	context := fmt.Sprintf("邮箱 %s 收到的未读邮件（共 %d 封，下面是最新一封）：\n发件人：%s <%s>\n收件人：%s\n抄送：%s\n时间：%s\n主题：%s\n\n%s",
 		a.Email, len(it.Mail.UIDs), m.From.Name, m.From.Email, inboxview.MailAddresses(m.To), inboxview.MailAddresses(m.Cc), m.Date, m.Subject, body)
-	b.replaceContextKeepingMergedMembers(it, context)
+	b.ReplaceContextKeepingMergedMembers(it, context)
 	return true
 }
 
@@ -269,7 +269,7 @@ func (b *inboxBook) applyMailFolder(a assistantwire.InboxMailAccount, f assistan
 		}
 		fillMail(it, a, unseen)
 		it.Read = false
-		b.replaceContextKeepingMergedMembers(it, mailContext(a, unseen, false))
+		b.ReplaceContextKeepingMergedMembers(it, mailContext(a, unseen, false))
 		b.noteReceived(it, prev, inboxview.MailMessages(unseen, prev.uids, chainMessageText))
 		if open == nil {
 			b.add("mail", it)

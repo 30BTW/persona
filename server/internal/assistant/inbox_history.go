@@ -90,25 +90,7 @@ func (s *Service) inboxDoneDays(
 			func(it *InboxItem) *time.Time { return it.DoneAt }, makeInboxDay)
 	}
 	b := &s.inbox
-	b.Hold()
-	defer b.Release()
-	return b.doneDaysFiltered(loc, connectors, extVis, visCfg, allowed), false, nil
-}
-
-// doneDays counts the done items memory holds per calendar day in loc, newest day first, as the database counts them
-// (DoneInboxDays). Under b.mu.
-func (b *inboxBook) doneDays(loc *time.Location, connectors bool) []db.InboxDay {
-	return b.doneDaysFiltered(loc, connectors, false, nil, nil)
-}
-
-func (b *inboxBook) doneDaysFiltered(
-	loc *time.Location, connectors, extVis bool,
-	visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool,
-) []db.InboxDay {
-	return inboxcontext.CollectDoneTimes(b.Held().Items(), loc, func(it *InboxItem) (*time.Time, bool) {
-		ok := it.DoneAt != nil && (connectors || it.Connector == nil) && (!extVis || inboxVisibilityAllowedLocked(b, it, visCfg, allowed))
-		return it.DoneAt, ok
-	}, makeInboxDay)
+	return b.DoneDays(loc, connectors, extVis, visCfg, allowed), false, nil
 }
 
 // inboxHistoryQuery reads a history request's page.
@@ -140,7 +122,6 @@ func doneBatchLoader(
 			return nil, time.Time{}, "", 0, err
 		}
 		b := &s.inbox
-		b.Hold()
 		kept, lastAt, lastID := inboxcontext.DecodeDoneBatch(rows,
 			func(r db.InboxRow) ([]byte, string, *time.Time) { return r.Data, r.ID, r.DoneAt },
 			func(raw []byte) (InboxItem, bool) {
@@ -148,13 +129,8 @@ func doneBatchLoader(
 				if json.Unmarshal(raw, &it) != nil || it.ID == "" {
 					return InboxItem{}, false
 				}
-				b.Stored(&it)
-				if extVis && !inboxVisibilityAllowedLocked(b, &it, visCfg, allowed) {
-					return InboxItem{}, false
-				}
-				return it.Listed(), true
+				return b.StoredListedIfVisible(&it, extVis, visCfg, allowed)
 			})
-		b.Release()
 		return kept, lastAt, lastID, len(rows), nil
 	}
 }
@@ -164,18 +140,11 @@ func (s *Service) inboxHistory(
 	ctx context.Context, q db.InboxDoneQuery, extVis bool,
 	visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool,
 ) (inboxHistoryPage, error) {
-	b, st := &s.inbox, s.inboxDB()
+	st := s.inboxDB()
 	items, next, truncated, err := inboxcontext.BuildDonePage(
 		st != nil, q.Limit, q.Before, q.BeforeID, extVis,
 		func() []InboxItem {
-			b.Hold()
-			defer b.Release()
-			done := b.doneItemsFiltered(q, extVis, visCfg, allowed)
-			out := make([]InboxItem, 0, len(done))
-			for _, it := range done {
-				out = append(out, it.Listed())
-			}
-			return out
+			return s.inbox.DoneItems(q, extVis, visCfg, allowed)
 		},
 		doneBatchLoader(s, ctx, st, q, extVis, visCfg, allowed),
 		func(it *InboxItem) (time.Time, string) {
@@ -187,27 +156,6 @@ func (s *Service) inboxHistory(
 		historyCursor,
 	)
 	return inboxHistoryPage{Items: items, Next: next, Truncated: truncated}, err
-}
-
-// doneItems is q's page of the done items memory holds, ordered as the database orders them (DoneInboxItems). Under
-// b.mu.
-func (b *inboxBook) doneItems(q db.InboxDoneQuery) []*InboxItem {
-	return b.doneItemsFiltered(q, false, nil, nil)
-}
-
-func (b *inboxBook) doneItemsFiltered(
-	q db.InboxDoneQuery, extVis bool, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool,
-) []*InboxItem {
-	all := make([]*InboxItem, 0, len(b.Held().Items()))
-	for _, it := range b.Held().Items() {
-		all = append(all, it)
-	}
-	return inboxcontext.SelectDoneItems(all, q.Limit, q.Before, q.BeforeID, func(it *InboxItem) bool {
-		if it.DoneAt == nil || (!q.Connectors && it.Connector != nil) || !q.Matches(it.Source, it.SourceLabel) {
-			return false
-		}
-		return !extVis || inboxVisibilityAllowedLocked(b, it, visCfg, allowed)
-	}, func(it *InboxItem) time.Time { return *it.DoneAt }, func(it *InboxItem) string { return it.ID })
 }
 
 func historyCursor(at time.Time, id string) *inboxHistoryCursor {
@@ -229,12 +177,7 @@ func (s *Service) storedInboxItem(ctx context.Context, id string) (InboxItem, bo
 	if json.Unmarshal(rows[0], &it) != nil || it.ID != id {
 		return InboxItem{}, false, nil
 	}
-	b := &s.inbox
-	b.Hold()
-	b.Stored(&it)
-	c := it.Shown()
-	b.Release()
-	return c, true, nil
+	return s.inbox.StoredShown(&it), true, nil
 }
 
 // restoreInbox takes the done items of ids that only the database holds back into memory, so a reopen finds them.

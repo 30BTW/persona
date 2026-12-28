@@ -678,7 +678,7 @@ func draftAgentLiveErrLocked(s *Service, b *inboxBook, id string, vis *assistant
 		return nil, ledger.ErrNoItem
 	case !live.Open():
 		return nil, errInboxItemDone
-	case live.VisibilityExcluded || (checkVis && (inboxVisibilityWithMembersExcludedLocked(b, live, vis) || !s.inboxVisibilityProviderAllowed(vis, live.Source))):
+	case live.VisibilityExcluded || (checkVis && (b.VisibilityWithMembersExcludedLocked(live, vis) || !s.inboxVisibilityProviderAllowed(vis, live.Source))):
 		return nil, errCannotReply
 	}
 	return live, nil

@@ -706,7 +706,7 @@ func FormatFolders(autoFiling bool, folders []FolderStat, items []ReadItem, req 
 }
 
 // RunMove validates inbox_move arguments, verifies every id exists, and applies move to each item.
-func RunMove(raw json.RawMessage, ready func() error, withLock func(func(exists func(string) bool)), move func(id string, folder *string) error) (string, error) {
+func RunMove(raw json.RawMessage, ready func() error, existing func(ids []string) map[string]bool, move func(id string, folder *string) error) (string, error) {
 	var a struct {
 		Items  []string `json:"items"`
 		Folder *string  `json:"folder"`
@@ -725,21 +725,17 @@ func RunMove(raw json.RawMessage, ready func() error, withLock func(func(exists 
 		return "", err
 	}
 	var ids, unknown []string
-	seen := map[string]bool{}
-	withLock(func(exists func(string) bool) {
-		for _, id := range a.Items {
-			id = strings.TrimSpace(id)
-			if seen[id] {
-				continue
-			}
-			seen[id] = true
-			if !exists(id) {
-				unknown = append(unknown, id)
-			} else {
-				ids = append(ids, id)
-			}
+	for _, id := range a.Items {
+		if id = strings.TrimSpace(id); !slices.Contains(ids, id) {
+			ids = append(ids, id)
 		}
-	})
+	}
+	found := existing(ids)
+	for _, id := range ids {
+		if !found[id] {
+			unknown = append(unknown, id)
+		}
+	}
 	if len(unknown) > 0 {
 		return "", fmt.Errorf("no inbox item %s (ids come from inbox_folders); nothing was moved", strings.Join(unknown, ", "))
 	}

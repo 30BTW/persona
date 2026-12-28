@@ -1,25 +1,19 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
-	"net/http"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
-	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
-	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxtranslate"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -90,10 +84,8 @@ type inboxBook struct {
 	botHandoff            sync.Mutex      // one pass forwarding explicit owner bot mentions to the main conversation
 	telling               sync.Map        // item id -> *sync.Mutex: deliveries to one item's conversation, one at a time (deliverNotes)
 	watchWakes            sync.Map        // session id -> externalWatchWakeMark: active same-chat or dedicated external watch wake (inbox_external_watch.go)
-	folderCfg             InboxFolderConfig
-	folderCfgMu           sync.Mutex // one read-change-save of the folder settings at a time (inbox_folders.go)
-	foldering             sync.Mutex // one folder pass at a time
-	cardSends             cardLocks  // a message card's id → the lock its "Send" holds (sendFromCard)
+	foldering             sync.Mutex      // one folder pass at a time
+	cardSends             cardLocks       // a message card's id → the lock its "Send" holds (sendFromCard)
 	// translation is the translation component (internal/assistant/inboxtranslate), with the translations made and the
 	// replies being translated: inboxtranslate() reads it and makes it at its first use (inbox_hub.go).
 	translation atomic.Pointer[inboxtranslate.Component]
@@ -185,7 +177,8 @@ func (b *inboxBook) assemble(host inboxHost) {
 	if b.Book != nil {
 		return
 	}
-	b.Book = ledger.New(host, host, host, &b.hardBrakes, new(taskapp.MainHandoffTitleState))
+	b.Book = ledger.New(host, host, host, &b.hardBrakes, new(taskapp.MainHandoffTitleState), host, host)
+	b.Book.SetThreadTargets(host)
 	b.externalWake = make(chan struct{}, 1)
 	b.extensions, b.builtin, b.kinds, b.names = map[string]bool{}, map[string]bool{}, map[string]string{}, map[string]string{}
 	b.vias = map[string]inboxVia{}
@@ -240,93 +233,12 @@ func (b *inboxBook) kindWords(source, kind string) string {
 // byRules is an item's reason when its rules, not the model, filed it.
 func (b *inboxBook) byRules() string { return i18n.T(b.UserLang(), "assistant-inbox.by_rules") }
 
-// mutedReason is an item's reason when mute name closed it.
-func (b *inboxBook) mutedReason(name string) string {
-	return i18n.T(b.UserLang(), "assistant-inbox.muted", i18n.Args{"name": name})
-}
-
 // sourceName is an inbox source for people: Lark (Feishu), mail, a connector's name as the hub last said it.
 func (b *inboxBook) sourceName(source string) string {
 	b.srcMu.RLock()
 	name := b.names[source]
 	b.srcMu.RUnlock()
 	return inboxcontext.CleanSourceName(b.UserLang(), source, name)
-}
-
-// inboxParentWrite tracks one optimistic parent update for generation-guarded rollback on persistence failure.
-type inboxParentWrite struct {
-	it         *InboxItem
-	prev, next *InboxParent
-	gen        uint64
-}
-
-// stageParent validates and applies a user parent update under b.mu, returning a rollback handle and cloned snapshot.
-func (b *inboxBook) stageParent(id string, p *InboxParent) (*inboxParentWrite, InboxItem, int, error) {
-	b.Hold()
-	defer b.Release()
-	it, ok := b.Held().Items()[id]
-	if !ok {
-		return nil, InboxItem{}, http.StatusNotFound, ledger.ErrNoItem
-	}
-	if p != nil {
-		if err := checkParentRef(p.Kind, p.ID); err != nil {
-			return nil, InboxItem{}, http.StatusBadRequest, err
-		}
-		if p.Kind == ParentInbox {
-			if _, ok := b.Held().Items()[p.ID]; !ok {
-				return nil, InboxItem{}, http.StatusNotFound, ledger.ErrNoItem
-			}
-			if err := b.parentFits(id, p.ID); err != nil {
-				return nil, InboxItem{}, http.StatusConflict, err
-			}
-		}
-		p = &InboxParent{Kind: p.Kind, ID: p.ID, By: ParentByUser}
-	}
-	prev := it.Parent
-	it.Parent = p
-	gen := b.Touched(id)
-	return &inboxParentWrite{it: it, prev: prev, next: p, gen: gen}, it.Listed(), http.StatusOK, nil
-}
-
-// rollbackParentLocked restores the previous parent on write failure only if no concurrent move landed, under b.mu.
-func (b *inboxBook) rollbackParentLocked(w *inboxParentWrite) {
-	if b.SameMark(w.it, w.gen) && w.it.Parent == w.next {
-		w.it.Parent = w.prev
-	}
-}
-
-// stageMergeLocked snapshots, merges and stamps all items participating in a merge under b.mu.
-func (b *inboxBook) stageMergeLocked(items []*InboxItem, now time.Time) (sv *InboxItem, took, changed []*InboxItem, before map[string]InboxItem, applied map[string][]byte, gens map[string]uint64) {
-	before = map[string]InboxItem{}
-	for _, it := range items {
-		before[it.ID] = *it
-		it.MergedFrom = slices.Clone(it.MergedFrom)
-		it.Chain = slices.Clone(it.Chain)
-		for _, ref := range it.MergedFrom {
-			if m := b.Held().Items()[ref.ID]; m != nil {
-				before[m.ID] = *m
-			}
-		}
-	}
-	sv, took = b.merge(items, now)
-	changed = append([]*InboxItem{sv}, took...)
-	applied, gens = make(map[string][]byte, len(changed)), make(map[string]uint64, len(changed))
-	for _, it := range changed {
-		applied[it.ID] = record.StateOf(it)
-		gens[it.ID] = b.Touched(it.ID)
-	}
-	return sv, took, changed, before, applied, gens
-}
-
-// rollbackMergeLocked conditionally restores each merged item whose state and generation still match the failed merge.
-func (b *inboxBook) rollbackMergeLocked(changed []*InboxItem, before map[string]InboxItem, applied map[string][]byte, gens map[string]uint64) {
-	for _, it := range changed {
-		if b.HoldsState(it, gens[it.ID], applied[it.ID]) {
-			*it = before[it.ID]
-			b.Touched(it.ID)
-		}
-	}
-	b.ForgetListed(changed)
 }
 
 // ---- helpers ----
@@ -346,36 +258,6 @@ func (b *inboxBook) add(from string, it *InboxItem) {
 	b.Publish(it.ID, it)
 }
 
-// inboxChatTitle returns the best known display title for a Lark chat feed from Inbox items, or "".
-func (s *Service) inboxChatTitle(feed string) string {
-	if feed == "" {
-		return ""
-	}
-	ib := &s.inbox
-	ib.Hold()
-	defer ib.Release()
-	for _, it := range ib.Held().Items() {
-		if it == nil {
-			continue
-		}
-		if it.Lark != nil && it.Lark.FeedID == feed {
-			if title := clip(oneLine(cmp.Or(it.Where, it.Title)), 60); title != "" {
-				return title
-			}
-		}
-		if it.Connector != nil {
-			for _, tag := range it.Connector.Tags {
-				if tag.Key == connector.TagChat && tag.Value == feed {
-					if title := clip(oneLine(cmp.Or(it.Where, it.Title)), 60); title != "" {
-						return title
-					}
-				}
-			}
-		}
-	}
-	return ""
-}
-
 // What the Inbox tells a scheduled briefing's preflight (schedule_briefing_preflight.go) and web_publish origin checks,
 // read under the book's own lock so callers outside the Inbox never reach s.inbox directly.
 
@@ -387,63 +269,7 @@ func (s *Service) followingInboxItems(ctx context.Context) []InboxItem {
 	if s.inboxReady(ctx) != nil {
 		return nil
 	}
-	b := &s.inbox
-	b.Hold()
-	defer b.Release()
-	var out []InboxItem
-	for _, it := range b.Held().Items() {
-		if !it.Open() {
-			continue
-		}
-		if now := it.NowKey(); now != NowWaiting && now != NowFollowUpAsk && now != NowCheckDue {
-			continue
-		}
-		out = append(out, it.Listed())
-	}
-	return out
-}
-
-// inboxOriginAgentCopies returns deep copies of loaded items bound to Agent sessions without mutating state.
-func (s *Service) inboxOriginAgentCopies() map[string]*InboxItem {
-	out := map[string]*InboxItem{}
-	b := &s.inbox
-	if !b.Loaded() {
-		return out
-	}
-	b.Hold()
-	defer b.Release()
-	for _, it := range b.Held().Items() {
-		if it.Agent != nil && it.Agent.SessionID != "" {
-			cp := inboxread.Clone(*it)
-			out[it.Agent.SessionID] = &cp
-		}
-	}
-	return out
-}
-
-// inboxItemCopy returns a read-only deep clone of item id from memory.
-func (s *Service) inboxItemCopy(id string) (InboxItem, bool) {
-	b := &s.inbox
-	b.Hold()
-	defer b.Release()
-	if it := b.Held().Items()[id]; it != nil {
-		return inboxread.Clone(*it), true
-	}
-	return InboxItem{}, false
-}
-
-// inboxHasBriefingUpdates says whether the Inbox has something a briefing would report: an open, shown item past the
-// noise tier that needs action, or that changed since since.
-func (s *Service) inboxHasBriefingUpdates(since time.Time) bool {
-	s.inbox.Hold()
-	defer s.inbox.Release()
-	for _, it := range s.inbox.Held().Items() {
-		if it.Open() && !it.VisibilityExcluded && it.Tier != TierNoise &&
-			(it.Tier == TierAction || !it.UpdatedAt.Before(since)) {
-			return true
-		}
-	}
-	return false
+	return s.inbox.FollowingItems()
 }
 
 // inboxSessionLinked reports whether (machine, session) is linked to any Inbox item; fails closed on error.
@@ -454,54 +280,34 @@ func (s *Service) inboxSessionLinked(ctx context.Context, machine, session strin
 	if err := s.inboxReady(ctx); err != nil {
 		return false, err
 	}
-	same := func(m string) bool { return machine == "" || m == "" || s.sameMachine(m, machine) }
-	s.inbox.Hold()
-	defer s.inbox.Release()
-	for _, it := range s.inbox.Held().Items() {
-		if it == nil {
-			continue
-		}
-		if (it.Agent != nil && it.Agent.SessionID == session && same(it.Agent.MachineID)) ||
-			(it.Handling != nil && it.Handling.SessionID == session && same(it.Handling.MachineID)) {
-			return true, nil
-		}
-		for _, e := range it.Chain {
-			if (e.Kind == ChainAgent || e.Kind == ChainAgentStopped) && e.Link != nil && e.Link.SessionID == session && same(e.Link.MachineID) {
-				return true, nil
-			}
-		}
-		for _, ho := range it.Handoffs {
-			if !assistant && ho.SessionID == session && same(ho.MachineID) {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
+	return s.inbox.SessionLinked(machine, session, assistant), nil
 }
 
-// inboxSessionOwnership summarizes how an OriginInbox session relates to loaded Inbox items under s.inbox.mu.
+// What the rest of the assistant asks the Inbox. TestInboxBookStaysInTheInbox keeps its book out of their files.
+
+// inboxChatTitle is the best known title of a chat from its items, "" when none has one.
+func (s *Service) inboxChatTitle(feed string) string { return s.inbox.ChatTitle(feed) }
+
+// inboxOriginAgentCopies are copies of the loaded items bound to Agent sessions, by session.
+func (s *Service) inboxOriginAgentCopies() map[string]*InboxItem { return s.inbox.OriginAgentCopies() }
+
+// inboxItemCopy is a copy of the item id from memory.
+func (s *Service) inboxItemCopy(id string) (InboxItem, bool) { return s.inbox.ItemCopy(id) }
+
+// inboxItemHandled says whether the item was dealt with, or is gone.
+func (s *Service) inboxItemHandled(id string) bool { return s.inbox.ItemHandled(id) }
+
+// inboxHasBriefingUpdates says whether an open item needs action or changed since since.
+func (s *Service) inboxHasBriefingUpdates(since time.Time) bool {
+	return s.inbox.HasBriefingUpdates(since)
+}
+
+// inboxSessionOwnership says how a session the Inbox started relates to the loaded items.
 func (s *Service) inboxSessionOwnership(machine, sid, ref string) (hasOpen, openLooking, openFailed, hasPendingHandoff, hasDetachedOrOld bool) {
-	same := func(m string) bool { return machine == "" || m == "" || s.sameMachine(m, machine) }
-	s.inbox.Hold()
-	defer s.inbox.Release()
-	for _, it := range s.inbox.Held().Items() {
-		if it == nil {
-			continue
-		}
-		var aSess, aMach, aState, hSess, hMach, hState string
-		var aWake, aLost bool
-		if it.Agent != nil {
-			aSess, aMach, aState, aWake, aLost = it.Agent.SessionID, it.Agent.MachineID, it.Agent.State, it.Agent.Wake, it.Agent.FoundGone(sid)
-		}
-		if it.Handling != nil {
-			hSess, hMach, hState = it.Handling.SessionID, it.Handling.MachineID, it.Handling.State
-		}
-		o, l, f, p, d := inboxreconcile.ItemSessionOwnership(it.ID, it.Open(), it.Agent != nil, aSess, aMach, aState, aWake, aLost,
-			it.Handling != nil, hSess, hMach, hState, it.Handoffs, sid, ref, same)
-		hasOpen, openLooking, openFailed, hasPendingHandoff, hasDetachedOrOld = hasOpen || o, openLooking || l, openFailed || f, hasPendingHandoff || p, hasDetachedOrOld || d
-	}
-	if !hasOpen && !hasPendingHandoff && ref != "" && s.inbox.Held().Items()[ref] == nil {
-		hasDetachedOrOld = true
-	}
-	return hasOpen, openLooking, openFailed, hasPendingHandoff, hasDetachedOrOld
+	return s.inbox.SessionOwnership(machine, sid, ref)
+}
+
+// addInboxMute mutes what m names and files what it covers.
+func (s *Service) addInboxMute(ctx context.Context, m InboxMute) (InboxMute, int, error) {
+	return s.inbox.AddMute(ctx, m)
 }

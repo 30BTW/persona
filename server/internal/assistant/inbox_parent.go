@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // An item's parent (#2128, docs/assistant/inbox.md "Relationships: parents and children"): what the item grew out of, so a thing that started in a chat, became
@@ -21,86 +19,34 @@ import (
 
 // The kinds of parent.
 const (
-	ParentInbox = "inbox"
+	ParentInbox = ledger.ParentInbox
 
-	ParentSession = "session" // id "<machine>/<session>", a coding Agent's conversation
-	ParentAgent   = "agent"   // id "<agent source>:<sessionKey>", a personal Agent's session
+	ParentSession = ledger.ParentSession // id "<machine>/<session>", a coding Agent's conversation
+	ParentAgent   = ledger.ParentAgent   // id "<agent source>:<sessionKey>", a personal Agent's session
 )
 
 // Who set a parent: a user's is never replaced by one that comes on its own; a connector's replaces continues.
 const (
-	ParentByContinues = "continues"
-	ParentByConnector = "connector"
-	ParentByUser      = "user"
+	ParentByContinues = ledger.ParentByContinues
+	ParentByConnector = ledger.ParentByConnector
+	ParentByUser      = ledger.ParentByUser
 )
-
-// maxParentDepth is how many parents up an item may sit (its parent's parent… counted).
-const maxParentDepth = 8
-
-var (
-	errParentKind  = i18n.ErrEnglish("inbox-errors.parent_kind")
-	errParentID    = i18n.ErrEnglish("inbox-errors.parent_id")
-	errParentCycle = i18n.ErrEnglish("inbox-errors.parent_cycle")
-	errParentDeep  = i18n.ErrEnglish("inbox-errors.parent_deep")
-)
-
-func checkParentRef(kind, id string) error {
-	return inboxcontext.CheckParentRef(kind, id, errParentKind, errParentID)
-}
 
 // thingParent is the parent a connector gave a thing, nil when it gave none or one that does not hold up.
 func thingParent(t connector.InboxThing) *InboxParent {
-	if t.Parent == nil || checkParentRef(t.Parent.Kind, t.Parent.ID) != nil {
+	if t.Parent == nil || ledger.CheckParentRef(t.Parent.Kind, t.Parent.ID) != nil {
 		return nil
 	}
 	return &InboxParent{Kind: t.Parent.Kind, ID: t.Parent.ID, By: ParentByConnector}
 }
 
-// offerParent gives it p unless what it has outranks p (the user's beats a connector's beats continues). An inbox
-// parent that would make a cycle or sit it too deep is dropped. Under b.mu.
-func (b *inboxBook) offerParent(it *InboxItem, p *InboxParent) {
-	if p == nil {
-		return
-	}
-	if cur := it.Parent; cur != nil && (cur.By == ParentByUser || (cur.By == ParentByConnector && p.By == ParentByContinues)) {
-		return
-	}
-	if p.Kind == ParentInbox && b.parentFits(it.ID, p.ID) != nil {
-		return
-	}
-	it.Parent = p
-	if p.Kind == ParentInbox { // grown out of another chat / source's item: related across atoms (inbox_events.go)
-		relate(it, b.Held().Items()[p.ID])
-	}
-}
-
-// parentFits says whether item id may hang under the item parent: not itself or one of its own descendants, and
-// with its ancestors within maxParentDepth. Under b.mu.
-func (b *inboxBook) parentFits(id, parent string) error {
-	return inboxcontext.CheckParentFits(id, parent, maxParentDepth, func(cur string) (string, string, bool) {
-		if up := b.Held().Items()[cur]; up != nil && up.Parent != nil {
-			return up.Parent.Kind, up.Parent.ID, true
-		}
-		return "", "", false
-	}, errParentCycle, errParentDeep)
-}
-
 // setInboxParent is the user's PUT on an item's parent: p, or nil to take it off.
 func (s *Service) setInboxParent(ctx context.Context, id string, p *InboxParent) (InboxItem, int, error) {
-	b := &s.inbox
-	w, out, code, err := b.stageParent(id, p)
-	if err != nil {
-		return InboxItem{}, code, err
-	}
-	failed := s.inbox.SaveUndo(ctx, []*InboxItem{w.it}, func(failed map[string]bool) {
-		if failed[id] {
-			b.rollbackParentLocked(w)
-		}
-	})
-	if failed[id] {
+	it, code, err := s.inbox.SetParent(ctx, id, p)
+	if errors.Is(err, errInboxNotPersisted) {
 		return InboxItem{}, http.StatusInternalServerError, errInboxNotPersisted
 	}
-	return out, http.StatusOK, nil
+	return it, code, err
 }
 
 // InboxTree is a node's line: its ancestors (nearest first; the last may be a todo's or a session's reference with no
@@ -120,40 +66,25 @@ type InboxTreeUp struct {
 }
 
 func (s *Service) inboxTree(kind, id string) (InboxTree, error) {
-	if err := checkParentRef(kind, id); err != nil {
+	t, err := s.inbox.Tree(kind, id)
+	if err != nil {
 		return InboxTree{}, err
 	}
-	b := &s.inbox
-	b.Hold()
-	defer b.Release()
-	t := InboxTree{Node: InboxParent{Kind: kind, ID: id}, Ancestors: []InboxTreeUp{}, Children: []InboxItem{}}
-	if kind == ParentInbox {
-		it, ok := b.Held().Items()[id]
-		if !ok {
-			return InboxTree{}, ledger.ErrNoItem
-		}
-		c := it.Listed()
-		t.Item = &c
-		for p, n := it.Parent, 0; p != nil && n < maxParentDepth+1; n++ {
-			up := InboxTreeUp{InboxParent: *p}
-			next := (*InboxParent)(nil)
-			if p.Kind == ParentInbox {
-				if x, ok := b.Held().Items()[p.ID]; ok && x.ID != id {
-					c := x.Listed()
-					up.Item, next = &c, x.Parent
-				}
-			}
-			t.Ancestors = append(t.Ancestors, up)
-			p = next
-		}
+	out := InboxTree{Node: InboxParent(t.Node()), Ancestors: []InboxTreeUp{}, Children: []InboxItem{}}
+	if t.Item() != nil {
+		c := *t.Item()
+		out.Item = &c
 	}
-	b.Each(func(x *InboxItem) {
-		if x.Parent != nil && x.Parent.Kind == kind && x.Parent.ID == id && x.ID != id {
-			t.Children = append(t.Children, x.Listed())
+	for _, up := range t.Ancestors() {
+		u := InboxTreeUp{InboxParent: InboxParent(up.Parent())}
+		if up.Item() != nil {
+			c := *up.Item()
+			u.Item = &c
 		}
-	})
-	inboxcontext.SortTreeChildren(t.Children, func(it InboxItem) time.Time { return it.StartedAt }, func(it InboxItem) string { return it.ID })
-	return t, nil
+		out.Ancestors = append(out.Ancestors, u)
+	}
+	out.Children = append(out.Children, t.Children()...)
+	return out, nil
 }
 
 func (s *Service) inboxParentRoutes() {
@@ -175,16 +106,22 @@ func (s *Service) inboxParentRoutes() {
 					// One not kept is hidden too: what hangs under it says no more than under one the extension is not shown.
 					unshown = s.todosHidden(r.Context(), []string{t.Node.ID}, nil)[t.Node.ID]
 				}
-				b := &s.inbox
-				b.Hold()
-				defer b.Release()
-				ok, children, ancestors := inboxcontext.FilterInboxTree(
-					t.Item != nil, t.Item != nil && inboxVisibilityAllowedLocked(b, t.Item, visCfg, allowed),
-					t.Children, func(it *InboxItem) bool { return inboxVisibilityAllowedLocked(b, it, visCfg, allowed) },
-					t.Ancestors, func(up *InboxTreeUp) bool {
-						return up.Item == nil || inboxVisibilityAllowedLocked(b, up.Item, visCfg, allowed)
-					})
-				t.Children, t.Ancestors = children, ancestors
+				// Filter under the ledger's lock; the root tree types are record aliases.
+				ups := make([]ledger.TreeUp, 0, len(t.Ancestors))
+				for _, up := range t.Ancestors {
+					ups = append(ups, ledger.NewTreeUp(up.InboxParent, up.Item))
+				}
+				ok, children, ancestors := s.inbox.FilterTree(t.Item, t.Children, ups, visCfg, allowed)
+				t.Children = children
+				t.Ancestors = make([]InboxTreeUp, 0, len(ancestors))
+				for _, up := range ancestors {
+					u := InboxTreeUp{InboxParent: InboxParent(up.Parent())}
+					if up.Item() != nil {
+						c := *up.Item()
+						u.Item = &c
+					}
+					t.Ancestors = append(t.Ancestors, u)
+				}
 				if unshown {
 					t.Children = []InboxItem{}
 				}

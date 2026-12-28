@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 )
 
@@ -214,18 +215,18 @@ func TestInboxGitHubLegacyLastPreservesSurvivorMoves(t *testing.T) {
 			memberAt := prAt.Add(-time.Minute)
 			member := &InboxItem{ID: "member", StartedAt: memberAt, UpdatedAt: memberAt, Count: 1}
 			b.look().Items()[member.ID] = member
-			b.merge([]*InboxItem{it, member}, prAt)
+			b.Merge([]*InboxItem{it, member}, prAt)
 			it.VisibilityContentRefs = nil // Old merges predate these durable references.
 			member.UpdatedAt = now
-			b.followMerged([]*InboxItem{member}, now)
+			b.FollowMerged([]*InboxItem{member}, now)
 			switch action {
 			case "remerge":
 				later := now.Add(time.Second)
 				newSurvivor := &InboxItem{ID: "new-survivor", StartedAt: later, UpdatedAt: later, Count: 1}
 				b.look().Items()[newSurvivor.ID] = newSurvivor
-				b.merge([]*InboxItem{it, newSurvivor}, later)
+				b.Merge([]*InboxItem{it, newSurvivor}, later)
 			case "undo":
-				b.unmerge(it, now)
+				b.Unmerge(it, now)
 			}
 			if action != "keep merged" && (len(it.MergedFrom) != 0 || len(it.VisibilityContentRefs) == 0) {
 				t.Fatalf("expected the former survivor to retain its content references: %+v", it)
@@ -852,5 +853,69 @@ func TestAThreadARoundDoesNotHandKeepsItsItem(t *testing.T) {
 	h.Service.collectSource(ctx, src)
 	if !y.Open() || y.Last != "1" || y.Count != 1 || len(openItems(h)) != 2 {
 		t.Fatalf("y after rounds without it: open %v last %s count %d; %d open", y.Open(), y.Last, y.Count, len(openItems(h)))
+	}
+}
+
+// correlateReleases folds a new observation of an established release entity into the existing aggregate (or a
+// completed row), never into the newest observation. A completed survivor keeps its read state, which the merge
+// machinery otherwise clears.
+func TestCorrelateReleaseKeepsEstablishedSurvivor(t *testing.T) {
+	now := time.Now()
+	entity := &connectorwire.ReleaseEntity{Platform: "github", Site: "example", Scope: "org-repo", ID: "42"}
+	if entity.Key() == "" {
+		t.Fatal("invalid fixture release entity")
+	}
+	doneAt := now.Add(-time.Hour)
+	seed := func(id string, started, updated time.Time, done bool, mergedFrom []assistantwire.InboxMergeRef) *InboxItem {
+		it := &InboxItem{
+			ID: id, Source: "github", Kind: KindBot, Title: "Release 42",
+			StartedAt: started, UpdatedAt: updated, Last: "evt-" + id,
+			Read: true, MergedFrom: mergedFrom,
+			Connector: &InboxConnector{Thread: "org/repo#1", ReleaseEntity: entity},
+		}
+		if done {
+			it.Done(doneAt, "user")
+		}
+		return it
+	}
+
+	cases := []struct {
+		name string
+		old  *InboxItem
+	}{
+		{"aggregate wins", seed("agg", now.Add(-3*time.Hour), now.Add(-3*time.Hour), true,
+			[]assistantwire.InboxMergeRef{{ID: "old", Source: "github"}})},
+		{"completed row wins", seed("done", now.Add(-2*time.Hour), now.Add(-2*time.Hour), true, nil)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newInboxHub(t)
+			fresh := seed("fresh", now.Add(-time.Minute), now, false, nil)
+			h.Service.inbox.Hold()
+			h.Service.inbox.Publish(tc.old.ID, tc.old)
+			h.Service.inbox.Publish(fresh.ID, fresh)
+			changed := h.Service.inbox.correlateReleases([]*InboxItem{fresh}, now)
+			h.Service.inbox.Release()
+
+			items := h.Service.inbox.look().Items()
+			if items[tc.old.ID] != tc.old {
+				t.Fatalf("established row %q is not the survivor: %+v", tc.old.ID, items[tc.old.ID])
+			}
+			if fresh.MergedInto != tc.old.ID {
+				t.Fatalf("new observation merged into %q, want %q", fresh.MergedInto, tc.old.ID)
+			}
+			if !tc.old.Read {
+				t.Fatal("completed survivor lost its read state")
+			}
+			if tc.old.DoneAt == nil {
+				t.Fatal("completed survivor was reopened by the merge")
+			}
+			if !slices.ContainsFunc(tc.old.MergedFrom, func(r assistantwire.InboxMergeRef) bool { return r.ID == fresh.ID }) {
+				t.Fatalf("survivor did not take the new observation: %+v", tc.old.MergedFrom)
+			}
+			if !slices.Contains(changed, tc.old) {
+				t.Fatalf("survivor missing from changed: %+v", changed)
+			}
+		})
 	}
 }

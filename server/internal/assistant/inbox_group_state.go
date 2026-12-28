@@ -58,7 +58,7 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 		}
 		hasConversation := it.Agent != nil && it.Agent.SessionID != ""
 		reuseSlot := it.ConversationRunning()
-		own := ownSend(it, t.Last)
+		own := it.OwnSend(t.Last)
 		if replied && own {
 			continue // A confirmed reply Persona sent keeps the event waiting for the other side.
 		}
@@ -262,7 +262,7 @@ func (s *Service) handleSettledSendFact(ev approvaldurable.SendFactEvent) {
 	fv := supervisepure.NewSendFactView(ev.Delivered(), ev.Identity(), true, ev.TargetKind(), ev.SettledSeq(), ev.At(), ev.ReplyTo(), ev.InboxItemID(), ev.SuggestionVersion(), false)
 	for _, it := range matched {
 		g := record.CurrentSuggestion(it)
-		if g == nil || (ownSend(it, "") && ev.InboxItemID() == it.ID) {
+		if g == nil || (it.OwnSend("") && ev.InboxItemID() == it.ID) {
 			continue
 		}
 		a := record.SuggestionAttempt(it, g.Version)

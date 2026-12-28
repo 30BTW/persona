@@ -164,7 +164,7 @@ func TestInboxChainMail(t *testing.T) {
 	var it *InboxItem
 	for _, x := range b.look().Items() {
 		it = x
-		b.noteTriaged(x)
+		b.NoteTierLocked(x)
 	}
 	b.applyMail(a, []assistantwire.InboxMailSummary{
 		{UID: 3, Subject: "周报", From: MailAddress{Name: "李四"}, Snippet: "第一封", Date: date(-2 * time.Hour)},
@@ -240,11 +240,11 @@ func TestInboxRelatedAcrossAtoms(t *testing.T) {
 	chat := &InboxItem{ID: "lark:1", Source: "lark", Title: "王五", Lark: &InboxLark{FeedID: "f"}}
 	same := &InboxItem{ID: "lark:2", Source: "lark", Title: "王五", Lark: &InboxLark{FeedID: "f"}}
 	b.look().Items()[mail.ID], b.look().Items()[chat.ID], b.look().Items()[same.ID] = mail, chat, same
-	b.offerParent(chat, &InboxParent{Kind: ParentInbox, ID: mail.ID, By: ParentByConnector})
+	b.OfferParent(chat, &InboxParent{Kind: ParentInbox, ID: mail.ID, By: ParentByConnector})
 	if len(chat.Related) != 1 || chat.Related[0] != (InboxRelated{ID: "mail:1", Title: "评审材料", Source: "mail"}) || len(mail.Related) != 1 {
 		t.Fatalf("related: %+v / %+v", chat.Related, mail.Related)
 	}
-	b.offerParent(same, &InboxParent{Kind: ParentInbox, ID: chat.ID, By: ParentByContinues})
+	b.OfferParent(same, &InboxParent{Kind: ParentInbox, ID: chat.ID, By: ParentByContinues})
 	if len(same.Related) != 0 {
 		t.Fatalf("the same atom is not related: %+v", same.Related)
 	}

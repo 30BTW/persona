@@ -398,6 +398,12 @@ func (it *InboxItem) Reopen() {
 		it.InvalidateExternalReview()
 		it.RetireTurn(true)
 	}
+	it.ClearDoneMarker()
+}
+
+// ClearDoneMarker drops only the done stamp, with no review or turn side effects. The bulk move-back path has always
+// done exactly this, so its behavior stays byte-identical.
+func (it *InboxItem) ClearDoneMarker() {
 	it.DoneAt, it.DoneBy = nil, ""
 }
 

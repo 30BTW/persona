@@ -3,11 +3,11 @@ package assistant
 import (
 	"encoding/json"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -61,14 +61,14 @@ func (s *Service) inboxListBytes(shape inboxShape, withIDs bool, hints *inboxvie
 		return raw, ids, now, true
 	}
 	var cut inboxview.DoneCut
-	var duplicates inboxview.LarkDuplicates
+	var duplicates record.DuplicateIndex
 	items := inboxview.SingleEdit(shape.read, b.Held().Items(), func(it *InboxItem) (string, bool) {
 		return it.Source, it.DoneAt == nil && inboxShows(it, cutoff, cut, all) && (!shape.omitFolded || it.KeepWithoutFoldedNoise())
 	}, func(it *InboxItem) time.Time { return it.UpdatedAt })
 	if items == nil {
 		items = b.Held().Items()
 		cut = b.ListedDoneCut(cutoff, all)
-		duplicates = b.larkDuplicates(cutoff, cut, all)
+		duplicates = record.BuildDuplicateIndex(items, all, cutoff, cut)
 	}
 	visible := func(it *InboxItem) bool { return !duplicates.Hidden(it.ID) && inboxShows(it, cutoff, cut, all) }
 	items = inboxview.SelectInitial(shape.read, items, visible, func(it *InboxItem) (time.Time, bool) { return it.UpdatedAt, it.Section() == StatusAction })
@@ -89,10 +89,10 @@ func (s *Service) inboxListBytes(shape inboxShape, withIDs bool, hints *inboxvie
 		if shape.owner {
 			hints.Capture(it.ID, inboxViewItem(it))
 		}
-		if _, linked := duplicates.Related(it.ID); linked {
+		if duplicates.Linked(it.ID) {
 			// This copy depends on another row. Keep the ordinary memo item-local.
 			c := it.Listed()
-			linkLarkDuplicate(duplicates, &c)
+			record.ApplyDuplicateLink(&c, duplicates)
 			batch.AddUncached(it.ID, it.UpdatedAt, &c)
 		} else {
 			m.Reserve(batch, it.ID, it, it.UpdatedAt, (*InboxItem).Listed, hitVerify)
@@ -142,11 +142,12 @@ func (s *Service) writeInboxList(w http.ResponseWriter, r *http.Request, all, om
 			}
 		}
 	}
-	var keep func(*InboxItem) bool
+	q := ledger.NewListQuery(all)
 	if omitFolded {
-		keep = (*InboxItem).KeepWithoutFoldedNoise
+		q = q.WithOmitFolded()
 	}
-	items, asOf := s.inboxListWhere(all, keep)
+	res := s.inbox.List(q)
+	items, asOf := res.Items(), res.AsOf()
 	if s.projectInboxItems(w, r, items) {
 		apierr.WriteJSON(w, inboxListResponse{AsOf: asOf, Items: items, StoredSources: presence, Triage: s.inboxTriage()})
 	}
@@ -171,30 +172,6 @@ var inboxMemoStale inboxview.Verification
 
 func verifyListed(it *InboxItem, kept, keptLean []byte) {
 	inboxview.VerifyListed(&inboxMemoStale, it.ID, kept, keptLean, it.Listed(), leanListed)
-}
-
-// larkDuplicates projects a single Inbox row for an unambiguous latest mention under b.mu.
-func (b *inboxBook) larkDuplicates(cutoff time.Time, cut inboxview.DoneCut, all bool) inboxview.LarkDuplicates {
-	return inboxview.FindLarkDuplicates(b.Held().Items(), all, func(it *InboxItem) (inboxview.LarkDuplicateCandidate, bool) {
-		if (it.Source != "larkcli" && it.Source != "larkx") || it.Connector == nil || !inboxShows(it, cutoff, cut, all) {
-			return inboxview.LarkDuplicateCandidate{}, false
-		}
-		keepOwn := it.Follow != nil ||
-			it.Handling != nil || it.Agent != nil || it.Suggestion != nil || it.Parent != nil ||
-			len(it.Handoffs) != 0 || len(it.MergedFrom) != 0 || it.FolderBy == FolderByUser || it.TitleBy == TitleByUser
-		return inboxview.NewLarkDuplicateCandidate(
-			it.ID, it.Source, it.Kind, it.Title, it.Sender, it.Last, it.Preview, it.Context,
-			it.UpdatedAt, it.Connector.Tags, it.Connector.CanReply,
-			it.Section() == StatusAction, it.DoneAt == nil, keepOwn,
-		), true
-	})
-}
-
-func linkLarkDuplicate(d inboxview.LarkDuplicates, it *InboxItem) {
-	ref, ok := d.Related(it.ID)
-	if ok && !slices.ContainsFunc(it.Related, func(r InboxRelated) bool { return r.ID == ref.ID() }) {
-		it.Related = append(it.Related, InboxRelated{ID: ref.ID(), Title: ref.Title(), Source: ref.Source()})
-	}
 }
 
 // inboxShows says whether a list of all (or not) made with cutoff and cut shows the item.

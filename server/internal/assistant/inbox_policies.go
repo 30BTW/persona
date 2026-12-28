@@ -2,18 +2,13 @@ package assistant
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"slices"
 	"sort"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
-	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -30,90 +25,8 @@ const (
 	TwinNever = "never" // never escalated: the item stays the user's
 )
 
-var policyTagRank = []string{connector.TagSender, connector.TagChat, connector.TagRepo}
-
 //go:fix inline
 type InboxPolicy = ledger.InboxPolicy
-
-func (b *inboxBook) policyOf(it *InboxItem) *InboxPolicy {
-	return inboxautoagent.SelectPolicy(b.Held().Policies(), record.MutesOf(it), policyTagRank, it.Source,
-		func(p *InboxPolicy) (string, string, string) {
-			if p.CreatedByExtension != "" && !inboxExtRuleAllowsLocked(b, it) {
-				return "", "", ""
-			}
-			return p.Source, p.Tag, p.Value
-		},
-		func(o MuteOption) (string, string) { return o.Tag, o.Value })
-}
-
-func (b *inboxBook) policyTwin(it *InboxItem) string { return policyTwinOf(it, b.policyOf(it)) }
-
-// policyTwinOf is its twin under p, its policy (nil for none): a promise its connector made of the owner's keeps it theirs.
-func policyTwinOf(it *InboxItem, p *InboxPolicy) string {
-	if it.Connector != nil && it.Connector.OwnerPromise != nil {
-		return TwinNever
-	}
-	if p != nil {
-		return p.Twin
-	}
-	return ""
-}
-
-func (b *inboxBook) policyAutoAgent(it *InboxItem) string {
-	if p := b.policyOf(it); p != nil && policyTwinOf(it, p) != TwinNever {
-		return p.AutoAgent
-	}
-	return ""
-}
-
-// applyPolicyTier gives a just triaged item the tier its policy sets: when that changes the tier, the reason says
-// which policy did (the model's summary and title stay); a tier that is not Needs you is not urgent. It says whether
-// it changed the item; under b.mu.
-func (b *inboxBook) applyPolicyTier(it *InboxItem) bool {
-	p := tierPolicy(it, b.policyOf(it))
-	if p == nil || it.Tier == p.Tier || it.ExternallyRouted() && (it.Urgent || it.OwnerOK()) {
-		return false
-	}
-	it.Tier, it.Reason = p.Tier, b.policyReason(p.Name)
-	if it.Tier != TierAction {
-		it.Urgent, it.ResponseTier = false, ""
-	}
-	return true
-}
-
-// tierPolicy is p, its policy (nil for none), if p sets its tier: never a main-chat handoff's, which is no request.
-func tierPolicy(it *InboxItem, p *InboxPolicy) *InboxPolicy {
-	if p == nil || p.Tier == "" || it.Source == "larkcli" && it.Kind == "bot_handoff" {
-		return nil
-	}
-	return p
-}
-
-// policyReason is an item's reason when policy name set its tier.
-func (b *inboxBook) policyReason(name string) string {
-	return i18n.T(b.UserLang(), "assistant-inbox.by_policy", i18n.Args{"name": name})
-}
-
-// applyPolicies gives the open triaged items the policies cover their tier (a policy set or changed now); items an
-// event's conversation is handling keep theirs (it decides). Under b.mu. The writes are settled (inbox/ledger/rollback.go):
-// an item whose row fails gets its old tier back, and setting the policy again gives it the new one.
-func (b *inboxBook) applyPolicies(only map[string]bool) []*ledger.Write {
-	var changed []*ledger.Write
-	for _, it := range b.Held().Items() {
-		if only != nil && !only[it.ID] || !it.Open() || it.Tier == "" || it.Handled() {
-			continue
-		}
-		if p := tierPolicy(it, b.policyOf(it)); p == nil || it.Tier == p.Tier {
-			continue
-		}
-		w := ledger.BeginWrite(it) // only the items it changes are snapshot
-		b.applyPolicyTier(it)
-		b.noteTriaged(it)
-		b.Settle(w)
-		changed = append(changed, w)
-	}
-	return changed
-}
 
 // setPolicy adds a policy or, when one for the same target is there (set by id or by target), changes its tier and
 // twin to p's; a policy that then sets neither is removed. It persists before memory changes (a failed save changes
@@ -121,77 +34,42 @@ func (b *inboxBook) applyPolicies(only map[string]bool) []*ledger.Write {
 // When some of those items' rows fail, they keep their old tier and it returns errInboxNotPersisted: the policy stays
 // kept, and setting it again (the same target, idempotent) applies it to them.
 func (s *Service) setPolicy(ctx context.Context, p InboxPolicy) (InboxPolicy, int, error) {
-	b := &s.inbox
-	b.HoldPolicies()
-	defer b.ReleasePolicies()
-	now := time.Now().UTC()
-	b.Hold()
-	next, p, found := inboxcontext.UpsertPolicy(b.Held().Policies(), p,
-		func(x InboxPolicy) bool { return x.ID != "" },
-		func(x, in InboxPolicy) bool {
-			return in.ID != "" && x.ID == in.ID || in.ID == "" && x.SameTarget(in)
-		},
-		func(x, in InboxPolicy) (InboxPolicy, bool) {
-			x.Tier, x.Twin, x.AutoAgent, x.CreatedByExtension, x.UpdatedAt = in.Tier, in.Twin, in.AutoAgent, in.CreatedByExtension, now
-			return x, x.Tier == "" && x.Twin == "" && x.AutoAgent == ""
-		},
-		func(x *InboxPolicy) {
-			x.ID, x.CreatedAt, x.UpdatedAt = fmt.Sprintf("p%d", time.Now().UnixNano()), now, now
-		})
-	b.Release()
-	if !found {
-		return p, 0, errNoPolicy
+	saved, applied, kept, err := s.inbox.SetPolicy(ctx, p)
+	if !kept {
+		return saved, 0, err
 	}
-	if err := b.KeepPolicies(ctx, next); err != nil {
-		return p, 0, err
-	}
-	syncExtRuleVis(ctx, s)
-	b.Hold()
-	changed := b.applyPolicies(inboxVisibleOnlyLocked(b, ctx))
-	b.Release()
-	failed := s.saveWrites(ctx, changed, "its tier by a policy")
 	reconcileInboxAutoStarts(ctx, s)
-	if p.Twin == TwinFirst {
+	if saved.Twin == TwinFirst {
 		s.handInbox(ctx) // what it covers may be the twin's now; the kept policy's twin part holds either way
 	}
-	if len(failed) > 0 {
-		return p, 0, errInboxNotPersisted
-	}
-	return p, len(changed), nil
+	return saved, applied, err
 }
 
 // removePolicy takes policies drop says yes to away; the items keep the tier they gave them (the next triage decides again).
 func (s *Service) removePolicy(ctx context.Context, drop func(InboxPolicy) bool) (bool, error) {
-	b := &s.inbox
-	b.HoldPolicies()
-	defer b.ReleasePolicies()
-	b.Hold()
-	next := slices.DeleteFunc(slices.Clone(b.Held().Policies()), drop)
-	removed := len(next) != len(b.Held().Policies())
-	b.Release()
-	if !removed {
-		return false, nil
+	removed, err := s.inbox.RemovePolicy(ctx, drop)
+	if err != nil {
+		return removed, err
 	}
-	if err := b.KeepPolicies(ctx, next); err != nil {
-		return true, err
+	if removed {
+		reconcileInboxAutoStarts(ctx, s)
 	}
-	reconcileInboxAutoStarts(ctx, s)
-	return true, nil
+	return removed, nil
 }
 
 // listedPolicies are the policies with their source's name.
 func (s *Service) listedPolicies() []InboxPolicy {
-	b := &s.inbox
-	b.Hold()
-	policies := slices.Clone(b.Held().Policies())
-	b.Release()
+	policies := s.inbox.ListedPolicies()
 	for i := range policies {
-		policies[i].SourceName = b.sourceName(policies[i].Source)
+		policies[i].SourceName = s.inbox.sourceName(policies[i].Source)
 	}
 	return policies
 }
 
-var errNoPolicyOption, errNoPolicy = i18n.ErrEnglish("inbox-errors.cannot_policy"), i18n.ErrEnglish("inbox-errors.no_policy")
+var errNoPolicyOption = i18n.ErrEnglish("inbox-errors.cannot_policy")
+
+// errNoPolicy is the ledger's same sentinel so errors.Is matches across the root and the ledger.
+var errNoPolicy = ledger.ErrNoPolicy
 
 func validatePolicyFields(tier, twin, autoAgent string) error {
 	if key := inboxautoagent.ValidatePolicyFields(tier, twin, autoAgent); key != "" {
@@ -210,7 +88,7 @@ func (s *Service) inboxPolicyRoutes() {
 		return map[string]any{"policy": saved, "applied": applied}, nil
 	}
 	s.handle("GET /api/v1/inbox/policies", func(w http.ResponseWriter, r *http.Request) {
-		inboxcontext.ServeInboxRuleList(inboxVisGate(s), w, r, "policies", s.listedPolicies, inboxHold{&s.inbox}, s.inbox.visibleGroupChatsLocked,
+		inboxcontext.ServeInboxRuleList(inboxVisGate(s), w, r, "policies", s.listedPolicies, s.inbox.VisibleGroupChats,
 			func(p *InboxPolicy) (string, string, string) { return p.Source, p.Tag, p.Value },
 			func(p *InboxPolicy) *string { return &p.CreatedByExtension })
 	})
@@ -226,7 +104,7 @@ func (s *Service) inboxPolicyRoutes() {
 			func(in policyIn) string { return in.ItemID },
 			func(in policyIn) error { return validatePolicyFields(in.Tier, in.Twin, in.AutoAgent) },
 			func(in policyIn) (string, MuteOption, bool, bool) {
-				return inboxItemMuteOpt(&s.inbox, in.ItemID, in.Tag)
+				return s.inbox.MuteOptionFor(in.ItemID, in.Tag)
 			},
 			func(opt MuteOption) string { return opt.Tag }, errNoPolicyOption,
 			func(ctx context.Context, in policyIn, src string, opt MuteOption) (any, error) {
@@ -246,12 +124,7 @@ func (s *Service) inboxPolicyRoutes() {
 		inboxcontext.ServeInboxPolicyPatch(inboxVisGate(s), w, r,
 			func(in patchIn) error { return validatePolicyFields(in.Tier, in.Twin, in.AutoAgent) },
 			func(id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) bool {
-				b := &s.inbox
-				b.Hold()
-				defer b.Release()
-				return slices.ContainsFunc(b.Held().Policies(), func(p InboxPolicy) bool {
-					return p.ID == id && (!ext || inboxRuleVisibleLocked(b, p.Source, p.Tag, p.Value, visCfg, allowed))
-				})
+				return s.inbox.PolicyPatchAllowed(id, ext, visCfg, allowed)
 			},
 			errNoPolicy,
 			func(ctx context.Context, id string, in patchIn) (any, error) {
@@ -262,7 +135,7 @@ func (s *Service) inboxPolicyRoutes() {
 		inboxcontext.ServeInboxRuleDelete(inboxVisGate(s), w, r,
 			func(ctx context.Context, id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) error {
 				_, err := s.removePolicy(ctx, func(p InboxPolicy) bool {
-					return p.ID == id && (!ext || inboxRuleVisibleLocked(&s.inbox, p.Source, p.Tag, p.Value, visCfg, allowed))
+					return p.ID == id && (!ext || s.inbox.RuleVisibleLocked(p.Source, p.Tag, p.Value, visCfg, allowed))
 				})
 				return err
 			})
@@ -275,7 +148,7 @@ func (b *inboxBook) applyRuledPolicies(items []*InboxItem) {
 	for _, it := range items {
 		if it.Open() && it.Tier != "" && it.Tiered() && !it.Handled() {
 			b.RoundWrite(it)
-			b.applyPolicyTier(it)
+			b.ApplyPolicyTierLocked(it)
 		}
 	}
 }
@@ -283,7 +156,7 @@ func (b *inboxBook) applyRuledPolicies(items []*InboxItem) {
 // sortQueued orders the events waiting for the twin: what a policy puts first, then the newest. Under b.mu.
 func (b *inboxBook) sortQueued(queued []*InboxItem) {
 	sort.SliceStable(queued, func(i, j int) bool {
-		if fi, fj := b.policyTwin(queued[i]) == TwinFirst, b.policyTwin(queued[j]) == TwinFirst; fi != fj {
+		if fi, fj := b.PolicyTwinLocked(queued[i]) == TwinFirst, b.PolicyTwinLocked(queued[j]) == TwinFirst; fi != fj {
 			return fi
 		}
 		return queued[i].UpdatedAt.After(queued[j].UpdatedAt)

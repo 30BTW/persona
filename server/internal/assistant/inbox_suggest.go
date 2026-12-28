@@ -258,7 +258,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 		b.Release()
 		return "", nil, nil, false, false, nil, errStaleInboxTurn
 	}
-	if inboxVisibilityWithMembersExcludedLocked(b, it, visibility) {
+	if b.VisibilityWithMembersExcludedLocked(it, visibility) {
 		b.Release()
 		return "", nil, nil, false, false, nil, errCannotReply
 	}
@@ -280,7 +280,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 		return "", nil, nil, false, false, nil, errSuggestion{"this inbox item is not eligible for task links"}
 	}
 	if err := inboxautoagent.CheckAgentTierAdmission(it.ResponseTier, in.Kind, in.Text, in.Session, in.Cwd,
-		in.Handback, from != nil, it.ReplyInstruction != nil || chainReplyInstruction(it.Chain) != nil); err != nil {
+		in.Handback, from != nil, it.ReplyInstruction != nil || record.ChainReplyInstruction(it.Chain) != nil); err != nil {
 		b.Release()
 		return "", nil, nil, false, false, nil, errSuggestion{err.Error()}
 	}
@@ -363,11 +363,11 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 				return "", nil, nil, false, false, nil, errSuggestion{"this inbox item is not eligible for task links"}
 			}
 			if err := inboxautoagent.CheckAgentTierAdmission(it.ResponseTier, in.Kind, in.Text, in.Session, in.Cwd,
-				in.Handback, from != nil, it.ReplyInstruction != nil || chainReplyInstruction(it.Chain) != nil); err != nil {
+				in.Handback, from != nil, it.ReplyInstruction != nil || record.ChainReplyInstruction(it.Chain) != nil); err != nil {
 				b.Release()
 				return "", nil, nil, false, false, nil, errSuggestion{err.Error()}
 			}
-			if inboxVisibilityWithMembersExcludedLocked(b, it, freshCfg.Visibility) {
+			if b.VisibilityWithMembersExcludedLocked(it, freshCfg.Visibility) {
 				b.Release()
 				return "", nil, nil, false, false, nil, errCannotReply
 			}
@@ -399,7 +399,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 					b.Release()
 					return itemID, nil, nil, false, false, nil, errStaleInboxTurn
 				}
-				if inboxVisibilityWithMembersExcludedLocked(b, it, freshCfg.Visibility) {
+				if b.VisibilityWithMembersExcludedLocked(it, freshCfg.Visibility) {
 					b.Release()
 					return itemID, nil, nil, false, false, nil, errCannotReply
 				}
@@ -463,7 +463,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			b.Release()
 			return "", nil, nil, false, false, nil, errStaleInboxTurn
 		}
-		if inboxVisibilityWithMembersExcludedLocked(b, it, freshCfg.Visibility) {
+		if b.VisibilityWithMembersExcludedLocked(it, freshCfg.Visibility) {
 			b.Release()
 			return "", nil, nil, false, false, nil, errCannotReply
 		}
@@ -657,7 +657,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 		it.Summary, it.TitleBy = clip(oneLine(summary), 80), TitleByAssistant
 	}
 	for _, id := range in.Related {
-		relate(it, b.Held().Items()[strings.TrimSpace(id)])
+		record.Relate(it, b.Held().Items()[strings.TrimSpace(id)])
 	}
 	var card *MessageCard
 	var handed *handoffCard
@@ -745,9 +745,9 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			if it.Agent != nil {
 				lastAuto = it.Agent.AutoStartOf
 			}
-			if b.policyTwin(it) != TwinNever {
+			if b.PolicyTwinLocked(it) != TwinNever {
 				g.AutoStartAt, g.AutoStartPaused = inboxautoagent.PlanScheduleForTier(
-					cfg.Agent, b.policyAutoAgent(it), it.ResponseTier, in.Kind, in.Handback, from != nil, it.Open(), it.Last, lastAuto, now, loc)
+					cfg.Agent, b.PolicyAutoAgentLocked(it), it.ResponseTier, in.Kind, in.Handback, from != nil, it.Open(), it.Last, lastAuto, now, loc)
 			}
 		}
 		if in.Kind == SuggestHandoff {
@@ -837,7 +837,7 @@ suggestionKept:
 	}
 	if review != nil {
 		b.finishExternalReview(it, in)
-		b.noteTriaged(it)
+		b.NoteTierLocked(it)
 	}
 	id := it.ID
 	version := it.SuggestSeq

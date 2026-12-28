@@ -235,7 +235,7 @@ func TestInboxReplyPolicyFollowMergedLaterRoundIncludesOlderMemberEvidenceLegacy
 		h.Service.inbox.Release()
 		t.Fatalf("test setup did not advance only the member: member=%t survivor=%t", memberChanged, survivorChanged)
 	}
-	h.Service.inbox.followMerged(changed, time.Now())
+	h.Service.inbox.FollowMerged(changed, time.Now())
 	h.Service.inbox.Release()
 	h.Service.classifyInboxReplyPolicies(t.Context(), cfg)
 	if !strings.Contains(survivor.Context, memberMarker) || survivor.ReplyCategory != "approval_permission" || survivor.ReplyMode != ReplyRouteOwnerOnly {
@@ -263,7 +263,7 @@ func TestInboxReplyPolicyFollowMergedOlderMemberPreservesSurvivorDisplay(t *test
 		{Thread: "survivor-display", Kind: KindDM, Last: "survivor-1", At: newestDisplay, Context: "Newest survivor display event", Preview: "newest survivor preview", Sender: "survivor sender"},
 		{Thread: "member-display", Kind: KindDM, Last: "member-1", At: base.Add(time.Minute), Context: memberMarker, Preview: "older member preview", Sender: "older member sender"},
 	}, time.Now())
-	h.Service.inbox.followMerged(changed, time.Now())
+	h.Service.inbox.FollowMerged(changed, time.Now())
 	h.Service.inbox.Release()
 	if !strings.Contains(survivor.Context, memberMarker) {
 		t.Fatalf("test setup lost the older member evidence: %q", survivor.Context)
@@ -654,7 +654,7 @@ func TestInboxReplyPolicyFollowMergedLaterRoundIncludesOlderMemberEvidence(t *te
 		h.Service.inbox.Release()
 		t.Fatalf("test setup did not advance only the member: member=%t survivor=%t", memberChanged, survivorChanged)
 	}
-	h.Service.inbox.followMerged(changed, time.Now())
+	h.Service.inbox.FollowMerged(changed, time.Now())
 	h.Service.inbox.Release()
 	if !strings.Contains(survivor.Context, memberMarker) {
 		t.Fatalf("later-round member advancement was skipped because its event was older than the survivor: context=%q", survivor.Context)

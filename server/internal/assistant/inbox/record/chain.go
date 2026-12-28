@@ -15,18 +15,21 @@ import (
 )
 
 const (
-	StatusNoise      = "noise" // "Folded"
-	ChainReceived    = "received"
-	ChainTriaged     = "triaged"
-	ChainSelfReplied = "self_replied"
-	ChainConcluded   = "concluded"
-	ChainDone        = "done"      // filed (by the user, read elsewhere, the manager): not in the contract's table, drawn generically
-	ViaAssistant     = "assistant" // the manager or its processing conversation
-	LinkSource       = "source"
-	HandlingLooking  = "looking" // the manager is on it ("In progress", "AI is looking")
-	HandlingAgent    = "agent"   // a sub-session it started is working
-	HandlingWaiting  = "waiting" // a confirmed action went out: waiting for the other side
-	HandlingDone     = "done"    // it finished this round (a suggestion out, or a conclusion)
+	StatusNoise       = "noise" // "Folded"
+	ChainReceived     = "received"
+	ChainTriaged      = "triaged"
+	ChainSelfReplied  = "self_replied"
+	ChainConcluded    = "concluded"
+	ChainDone         = "done"          // filed (by the user, read elsewhere, the manager): not in the contract's table, drawn generically
+	ChainAgentStopped = "agent_stopped" // an Agent started for it stopped, with its last words
+	ChainMerged       = "merged"        // rows merged by hand, or split again
+	LinkTodo          = "todo"          // a done entry linked to the to-do or task the row became
+	ViaAssistant      = "assistant"     // the manager or its processing conversation
+	LinkSource        = "source"
+	HandlingLooking   = "looking" // the manager is on it ("In progress", "AI is looking")
+	HandlingAgent     = "agent"   // a sub-session it started is working
+	HandlingWaiting   = "waiting" // a confirmed action went out: waiting for the other side
+	HandlingDone      = "done"    // it finished this round (a suggestion out, or a conclusion)
 	// HandlingOwner is the only manager of phase 1.
 	HandlingOwner = "manager"
 	SuggestReply  = "reply" // one message to send

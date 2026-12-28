@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -46,6 +47,9 @@ type Flows interface {
 	ItemsLoaded(ctx context.Context)
 	Adopt(it *record.InboxItem)
 	Forgotten(id string)
+	// RuleVisibility resolves the extension-rule visibility snapshot from the hub configuration. It runs after a rule
+	// change is stored and before the affected items are re-judged; false when the configuration could not be read.
+	RuleVisibility(ctx context.Context, hasExtensionRules bool) (inboxcontext.RuleVisSnapshot, bool)
 }
 
 // After is told what a save committed. It runs without any lock of the book.
@@ -68,6 +72,23 @@ type After interface {
 // Counter counts the items that need the user and tells it.
 type Counter interface{ Tell() }
 
+// Machines answers whether two machine ids name the same computer, applying the hub's device identity. The root
+// supplies it because device ownership is a flow fact the ledger must not name.
+type Machines interface {
+	SameMachine(a, b string) bool
+}
+
+// SourceNamer gives the configured display name of a source. The root keeps the source registry.
+type SourceNamer interface {
+	SourceName(source string) string
+}
+
+// ThreadTargets normalizes a stored generic connector thread to the conversation target it names. The root owns the
+// outbound thread grammar; the ledger only compares the normalized target.
+type ThreadTargets interface {
+	MessageTarget(thread string) string
+}
+
 // Titles knows how the conversations an item can be handed to are titled now. The book keeps it under its lock.
 type Titles interface {
 	Update(roots [][2]string, logical []db.LogicalConversation, logicalOK bool, lang i18n.Lang, sameMachine func(a, b string) bool) bool
@@ -79,3 +100,9 @@ var ErrUnread = errors.New("the stored inbox could not be read")
 
 // ErrNoItem: the book holds no item of that id.
 var ErrNoItem = i18n.ErrEnglish("inbox-errors.no_item")
+
+// ErrNotPersisted: a rule was kept but the items it should change could not all be stored; a retry is idempotent.
+var ErrNotPersisted = i18n.ErrEnglish("inbox-errors.save_failed")
+
+// ErrNoPolicy: a policy id named no policy.
+var ErrNoPolicy = i18n.ErrEnglish("inbox-errors.no_policy")

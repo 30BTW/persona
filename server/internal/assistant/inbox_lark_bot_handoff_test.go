@@ -87,7 +87,7 @@ func TestLarkBotHandoffDoesNotBecomeActionableThroughChatPolicy(t *testing.T) {
 	it.Connector = &InboxConnector{Tags: []connector.Tag{{Key: connector.TagChat, Value: "example-chat"}}}
 	h.Service.inbox.look().SetPolicies([]InboxPolicy{{Source: "larkcli", Tag: connector.TagChat, Value: "example-chat", Tier: TierAction, Twin: TwinFirst}})
 	h.Service.inbox.Hold()
-	changed := h.Service.inbox.applyPolicyTier(it)
+	changed := h.Service.inbox.ApplyPolicyTierLocked(it)
 	h.Service.inbox.Release()
 	if changed || it.Tier != TierFYI {
 		t.Fatal("an actionable chat policy turned an owner handoff into Needs You")

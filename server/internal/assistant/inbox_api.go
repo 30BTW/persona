@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -32,9 +31,10 @@ import (
 // errInboxItemDone is "Send" on a message card whose inbox item was filed since (sendFromCard): nothing is sent.
 var errInboxItemDone = i18n.ErrEnglish("inbox-errors.item_done")
 
-// errInboxNotPersisted says the item moved in memory but its row could not be written; the in-memory move was
-// rolled back, so the request can be retried.
-var errInboxNotPersisted = i18n.ErrEnglish("inbox-errors.save_failed")
+// errInboxNotPersisted is the ledger's same sentinel: the item moved in memory but its row could not be written;
+// the in-memory move was rolled back, so the request can be retried. It aliases the ledger error so errors.Is
+// succeeds across the root and the ledger.
+var errInboxNotPersisted = ledger.ErrNotPersisted
 
 var errCannotReply = i18n.ErrEnglish("inbox-errors.cannot_reply")
 
@@ -94,19 +94,12 @@ func (s *Service) inboxRoutes() {
 		if !visOK {
 			return
 		}
-		b := &s.inbox
-		b.Hold()
-		c, ok := b.SnapshotShownLocked(r.PathValue("id"))
-		if ok && extVis && !inboxVisibilityAllowedLocked(b, &c, visCfg, providerAllowed) {
-			b.Release()
+		c, exists, visible := s.inbox.DetailShown(r.PathValue("id"), visCfg, providerAllowed, extVis)
+		if exists && extVis && !visible {
 			apierr.Write(w, http.StatusNotFound, ledger.ErrNoItem)
 			return
 		}
-		if ok && c.Source == "larkx" {
-			cutoff := time.Now().Add(-ledger.KeepDone)
-			linkLarkDuplicate(b.larkDuplicates(cutoff, b.ListedDoneCut(cutoff, true), true), &c)
-		}
-		b.Release()
+		ok := exists
 		if !ok { // a done item of the history memory no longer holds (inbox_history.go)
 			var err error
 			if c, ok, err = s.storedInboxItem(r.Context(), r.PathValue("id")); err != nil {
@@ -115,9 +108,7 @@ func (s *Service) inboxRoutes() {
 				return
 			}
 			if ok && extVis {
-				b.Hold()
-				ok = inboxVisibilityAllowedLocked(b, &c, visCfg, providerAllowed)
-				b.Release()
+				ok = s.inbox.VisibleCopy(&c, visCfg, providerAllowed)
 			}
 		}
 		if !ok {
@@ -309,12 +300,18 @@ func writeInboxFiltered(
 		return
 	}
 	r, collected := inboxview.StartList(r)
-	items, asOf := s.inboxListWhere(all, func(it *InboxItem) bool {
-		if (omitFolded && !it.KeepWithoutFoldedNoise()) || (filtered && !filter.Matches(it.Source, it.SourceLabel)) {
-			return false
-		}
-		return !aiVisible || inboxVisibilityAllowedLocked(&s.inbox, it, visCfg, providerAllowed)
-	})
+	q := ledger.NewListQuery(all)
+	if omitFolded {
+		q = q.WithOmitFolded()
+	}
+	if filtered {
+		q = q.WithSourceFilter(filter.Source, filter.SourceLabel)
+	}
+	if aiVisible {
+		q = q.WithVisibility(visCfg, providerAllowed)
+	}
+	res := s.inbox.List(q)
+	items, asOf := res.Items(), res.AsOf()
 	collected(len(items))
 	if lean {
 		inboxview.ReplaceItems(items, leanListed)
@@ -442,33 +439,8 @@ func (s *Service) inboxListAt(all bool) ([]InboxItem, time.Time) {
 	if inboxMemoVerify { // tests: every list checks the bytes GET /api/v1/inbox keeps too (inbox_list_memo.go)
 		s.inboxListRaw(all)
 	}
-	return s.inboxListWhere(all, nil)
-}
-
-// inboxListWhere is inboxListAt with only the items keep holds for (nil: all of them), an Inbox scope's
-// (inbox_scope.go).
-func (s *Service) inboxListWhere(all bool, keep func(*InboxItem) bool) ([]InboxItem, time.Time) {
-	b := &s.inbox
-	b.Hold()
-	defer b.Release()
-	now := time.Now()
-	cutoff := now.Add(-ledger.KeepDone)
-	cut := b.ListedDoneCut(cutoff, all)
-	duplicates := b.larkDuplicates(cutoff, cut, all)
-	out := make([]InboxItem, 0, len(b.Held().Items()))
-	for _, it := range b.Held().Items() {
-		if duplicates.Hidden(it.ID) || !inboxShows(it, cutoff, cut, all) || keep != nil && !keep(it) {
-			continue
-		}
-		it.Arrived(now)
-		item := it.Listed()
-		linkLarkDuplicate(duplicates, &item)
-		out = append(out, item)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		return inboxview.CompareListRows(out[i].UpdatedAt, out[i].ID, out[j].UpdatedAt, out[j].ID) < 0
-	})
-	return out, now
+	res := s.inbox.List(ledger.NewListQuery(all))
+	return res.Items(), res.AsOf()
 }
 
 func (s *Service) setInboxDone(ctx context.Context, id string, done, dismiss bool) (InboxItem, error) {
@@ -497,19 +469,8 @@ func (s *Service) InboxItemJSON(ctx context.Context, id string) (json.RawMessage
 		return nil, false
 	}
 	s.syncInboxMainHandoff(ctx)
-	b := &s.inbox
-	b.Hold()
-	defer b.Release()
-	it := b.Held().Items()[id]
-	if it == nil {
-		return nil, false
-	}
-	c := *it
-	c.LastAlias = ""
-	c.ExternalReview, c.ExternalReviewGen = nil, 0
-	c.Handoffs = inboxreconcile.DetailHandoffs(it.Handoffs)
-	raw, _ := json.Marshal(&c)
-	return raw, true
+	raw, ok := s.inbox.DetailJSON(id)
+	return raw, ok
 }
 
 // InboxForget is inbox.forget: the user deleted a source's data; its items go too, those kept only as history (done
@@ -532,16 +493,11 @@ func (s *Service) inboxReport(ctx context.Context) *assistantwire.InboxReport {
 	if s.inboxReady(ctx) != nil {
 		return nil
 	}
-	b := &s.inbox
-	b.Hold()
-	defer b.Release()
-	out := &assistantwire.InboxReport{Agents: []SessionRef{}}
-	for _, it := range b.Held().Items() {
-		if a := it.Agent; a != nil && a.SessionID != "" {
-			out.Agents = append(out.Agents, SessionRef{MachineID: a.MachineID, SessionID: a.SessionID})
-		}
+	refs := s.inbox.AgentSessions()
+	out := &assistantwire.InboxReport{Agents: make([]SessionRef, 0, len(refs))}
+	for _, r := range refs {
+		out.Agents = append(out.Agents, SessionRef{MachineID: r.MachineID(), SessionID: r.SessionID()})
 	}
-	sort.Slice(out.Agents, func(i, j int) bool { return out.Agents[i].SessionID < out.Agents[j].SessionID })
 	return out
 }
 

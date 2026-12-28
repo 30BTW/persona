@@ -167,7 +167,7 @@ func (s *Service) inboxSendersRoutes() {
 				excluded = true
 			}
 			if !excluded {
-				excluded = inboxVisibilityWithMembersExcludedLocked(b, it, inboxCfg.Visibility)
+				excluded = b.VisibilityWithMembersExcludedLocked(it, inboxCfg.Visibility)
 			}
 			if !excluded {
 				skipForVersion := false
@@ -297,7 +297,7 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 		b.Release()
 		return false, errInboxItemDone
 	}
-	excluded := inboxVisibilityWithMembersExcludedLocked(b, live, inboxCfg.Visibility)
+	excluded := b.VisibilityWithMembersExcludedLocked(live, inboxCfg.Visibility)
 	liveCopy := live.SourceCopy()
 	var machine, session, draft, handed string // draft: the model's text the owner saw, against which the sent text tells an edit; handed: a draft the reply box was handed (#28305)
 	var lintReport *proto.VoiceLintReport

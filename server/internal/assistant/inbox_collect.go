@@ -126,7 +126,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 		// mergeRounds): those things are applied; the failure is noted below either way.
 		changed = append(changed, s.collectSource(ctx, src)...)
 	}
-	syncExtRuleVis(ctx, s)
+	s.inbox.SyncRuleVisibility(ctx)
 	b.Hold()
 	readsChanged := false
 	if !r.Replay {
@@ -157,11 +157,11 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 		b.RoundWrite(it)
 	}
 	b.RoundSilent()
-	changed = append(changed, b.RoundMuted(b.applyMutes(now, batch.Selection()))...)
+	changed = append(changed, b.RoundMuted(b.ApplyMutesLocked(now, batch.Selection()))...)
 	if !r.Replay {
 		// Normal merge maintenance may change rows outside an explicit recovery's selection.
 		changed = b.correlateReleases(changed, now)
-		changed = b.followMerged(append(changed, b.releaseMembers()...), now)
+		changed = b.FollowMerged(append(changed, b.ReleaseMembers()...), now)
 	}
 	// Settle alias-only writes before unlocking so rollback preserves owner actions during routing.
 	// Rows also in changed can still be updated after routing and settle with the rest of the round.
@@ -210,7 +210,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	}
 	// Provider details already fetched for these Inbox moves can refresh task-bound criterion evidence without a
 	// model turn, an Agent delivery or another GitHub request. Do this only for newly collected events, not replay.
-	saved := s.savedInboxItems(changed, failed)
+	saved := s.inbox.SavedItems(changed, failed)
 	s.observeCriterionInboxEvents(ctx, saved)
 	var oncallInputs []assistantwire.UrgentCallOncallInput
 	var oncallCandidates []connectorwire.OncallSourceCandidate
@@ -258,44 +258,12 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	return nil
 }
 
-// savedInboxItems excludes items still held for model triage: they are not in b.items or durable storage yet and
-// must be observed only after admission saves them. Failed writes are excluded as well.
-func (s *Service) savedInboxItems(items []*InboxItem, failed map[string]bool) []*InboxItem {
-	s.inbox.Hold()
-	defer s.inbox.Release()
-	out := make([]*InboxItem, 0, len(items))
-	for _, it := range items {
-		if !failed[it.ID] && s.inbox.Held().Items()[it.ID] == it {
-			out = append(out, it)
-		}
-	}
-	return out
-}
-
-func (s *Service) inboxItemHandled(itemKey string) bool {
-	if itemKey == "" {
-		return false
-	}
-	s.inbox.Hold()
-	it := s.inbox.Held().Items()[itemKey]
-	s.inbox.Release()
-	return it == nil || it.DoneAt != nil || it.Read || it.OwnerResponse != nil || it.SettledOf != ""
-}
-
 func (s *Service) ageOutInboxNoise(ctx context.Context, now time.Time) {
-	b := &s.inbox
 	// Folded noise gets the short 24-hour owner review window (#25965), not the
 	// 7-day activity window used for older chats/mail history. Auto-filed rows
 	// stay in the 90-day done history and remain undoable.
 	cutoff := inboxage.NoiseCutoff(now)
-	var candidates []string
-	b.Hold()
-	for id, it := range b.Held().Items() {
-		if it.NoiseCanAgeOut(cutoff) {
-			candidates = append(candidates, id)
-		}
-	}
-	b.Release()
+	candidates := s.inbox.Inactive(cutoff)
 	if len(candidates) == 0 {
 		return
 	}
@@ -309,21 +277,8 @@ func (s *Service) ageOutInboxNoise(ctx context.Context, now time.Time) {
 		}
 		linked = inboxview.ActiveLinkedInboxItems(links)
 	}
-	var writes []*ledger.Filing
-	b.Hold()
-	for _, id := range candidates {
-		it := b.Held().Items()[id]
-		if linked[id] || it == nil || !it.NoiseCanAgeOut(cutoff) || b.Held().Filing(id) {
-			continue
-		}
-		w := b.BeginFiling(it, now, inboxage.Reason)
-		b.File(it, now, inboxage.Reason)
-		w.Close()
-		b.SettleFiling(w)
-		writes = append(writes, w)
-	}
-	b.Release()
-	s.inbox.SaveFilings(ctx, writes)
+	candidates = slices.DeleteFunc(candidates, func(id string) bool { return linked[id] })
+	s.inbox.FileInactive(ctx, candidates, cutoff, now)
 }
 
 // inboxMove identifies one activity even if ordinary polling advances its row.
@@ -454,12 +409,7 @@ func (h inboxRunHost) Existing(ctx context.Context, ids []string) (map[string]bo
 		return nil, err
 	}
 	b := &h.s.inbox
-	found := make(map[string]bool, len(ids))
-	b.Hold()
-	for _, id := range ids {
-		found[id] = b.Has(id)
-	}
-	b.Release()
+	found := b.ExistingIDs(ids)
 	return inboxrun.IncludeHistory(ctx, h.s.inboxDB(), found)
 }
 
@@ -645,7 +595,7 @@ func (s *Service) publishSyntheticInbox(ctx context.Context, source, kind, ident
 	b.srcMu.RLock()
 	name := b.names[source]
 	b.srcMu.RUnlock()
-	syncExtRuleVis(ctx, s)
+	s.inbox.SyncRuleVisibility(ctx)
 	b.Hold()
 	b.externalCapture = s.externalInboxDB() != nil
 	// This already-tiered activity skips model admission, including on an extension.
@@ -655,7 +605,7 @@ func (s *Service) publishSyntheticInbox(ctx context.Context, source, kind, ident
 	for _, it := range changed {
 		batch.Select(it.ID)
 	}
-	changed = append(changed, b.RoundMuted(b.applyMutes(thing.At, batch.Selection()))...)
+	changed = append(changed, b.RoundMuted(b.ApplyMutesLocked(thing.At, batch.Selection()))...)
 	b.Release()
 	// Resolve scoped-source admission just like an ordinary collection. Until
 	// this finishes, externalChecking deliberately excludes legacy forwarding.

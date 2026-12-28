@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -178,13 +179,13 @@ func TestGoldenInboxFolders(t *testing.T) {
 		h := goldenInbox(t)
 		model, calls := captureModel(t, `{"folders":{}}`)
 		h.in.model = model
-		h.Service.inbox.folderCfg = InboxFolderConfig{Enabled: true}
+		h.Service.inbox.SetPathCfg(ledger.NewPathConfig(true, ""))
 		at := time.Date(2026, 10, 31, 9, 0, 0, 0, time.UTC)
 		h.Service.inbox.look().Items()["mail:1"] = &InboxItem{ID: "mail:1", Kind: KindMail, Title: "示例服务告警：5xx 升高", Sender: "alerts@example.com",
 			Summary: "示例服务 5xx 升高，值班请看", Preview: "告警：示例服务 5xx 升高\n详情见面板", Last: "9", UpdatedAt: at}
 		if name == "tree" {
 			h.f.hello.Owner = "示例用户"
-			h.Service.inbox.folderCfg.Rules = "构建机器人的消息放到 work/builds"
+			h.Service.inbox.SetPathCfg(ledger.NewPathConfig(true, "构建机器人的消息放到 work/builds"))
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.Rules = "老板的消息一律需要我" })
 			h.Service.inbox.look().Items()["lark:f1:1"] = &InboxItem{ID: "lark:f1:1", Kind: KindGroup, Title: "发布群", Last: "1", UpdatedAt: at,
 				Folder: "projects/example/releases", FolderBy: FolderByUser}

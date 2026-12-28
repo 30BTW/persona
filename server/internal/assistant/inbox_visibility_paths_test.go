@@ -305,14 +305,6 @@ func TestInboxVisibilityGroupToolRechecksFreshBoundary(t *testing.T) {
 	}
 }
 
-func TestInboxVisibilityBatchWithoutChatIDFailsClosed(t *testing.T) {
-	cfg := &assistantwire.InboxVisibilityConfig{Sources: []string{"acme"}, Chats: []string{"synthetic-private"}}
-	it := inboxVisibilityThingItem("acme", connector.InboxThing{Thread: "opaque", Kind: KindGroup})
-	if !inboxVisibilityExcluded(it, cfg) {
-		t.Fatal("a selected batch without a verifiable chat id was assumed to be outside the explicit list")
-	}
-}
-
 func TestInboxVisibilityConfigFailureSkipsMerge(t *testing.T) {
 	h := newInboxHub(t)
 	h.in.mu.Lock()

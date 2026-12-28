@@ -816,7 +816,7 @@ func (s *inboxMemStore) DoneInboxItems(_ context.Context, q db.InboxDoneQuery) (
 		}
 	}
 	var out []db.InboxRow
-	for _, it := range b.doneItems(q) {
+	for _, it := range b.DoneItemsLocked(q, false, nil, nil) {
 		out = append(out, db.InboxRow{ID: it.ID, Data: s.rows[it.ID], UpdatedAt: it.UpdatedAt, DoneAt: it.DoneAt})
 	}
 	return out, nil
@@ -842,7 +842,7 @@ func (s *inboxMemStore) DoneInboxDays(_ context.Context, zone string, connectors
 			b.look().Items()[id] = &it
 		}
 	}
-	return b.doneDays(loc, connectors), nil
+	return b.DoneDaysLocked(loc, connectors, false, nil, nil), nil
 }
 
 // inboxWriteFails makes every row write fail (on) or succeed again.

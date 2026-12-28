@@ -36,17 +36,17 @@ func TestPolicyOfPrecedence(t *testing.T) {
 	setPolicyFor(t, h, InboxPolicy{Source: "mail", Tag: "sender", Value: "u1", Tier: TierAction})
 	b := &h.Service.inbox
 	b.Hold()
-	if p := b.policyOf(it); p == nil || p.Tag != "chat" {
+	if p := b.PolicyOfLocked(it); p == nil || p.Tag != "chat" {
 		t.Fatalf("chat policy: %+v", p)
 	}
 	b.Release()
 	setPolicyFor(t, h, InboxPolicy{Source: "lark", Tag: "sender", Value: "u1", Name: "示例同事", Tier: TierAction, Twin: TwinFirst})
 	b.Hold()
 	defer b.Release()
-	if p := b.policyOf(it); p == nil || p.Tag != "sender" || b.policyTwin(it) != TwinFirst {
+	if p := b.PolicyOfLocked(it); p == nil || p.Tag != "sender" || b.PolicyTwinLocked(it) != TwinFirst {
 		t.Fatalf("sender policy: %+v", p)
 	}
-	if p := b.policyOf(groupItem("x", "f2", "u2", TierFYI)); p != nil {
+	if p := b.PolicyOfLocked(groupItem("x", "f2", "u2", TierFYI)); p != nil {
 		t.Fatalf("another chat got %+v", p)
 	}
 }
@@ -126,6 +126,12 @@ func TestPolicyFromAnItem(t *testing.T) {
 	id = h.Service.listedPolicies()[0].ID
 	if code, _ := inboxCall(t, mux, "DELETE", "/api/v1/inbox/policies/"+id, ""); code != 200 || len(h.Service.listedPolicies()) != 0 {
 		t.Fatalf("delete: %d", code)
+	}
+	// The emptied list must serialize as [], not null (the rule slice is a non-nil empty slice after deletion).
+	if code, out := inboxCall(t, mux, "GET", "/api/v1/inbox/policies", ""); code != 200 {
+		t.Fatalf("list after delete: %d", code)
+	} else if got, ok := out["policies"].([]any); !ok || got == nil || len(got) != 0 {
+		t.Fatalf("empty policies list must be [], got %#v", out["policies"])
 	}
 	if other.Tier != TierFYI {
 		t.Fatalf("deleting changed the tier: %s", other.Tier)

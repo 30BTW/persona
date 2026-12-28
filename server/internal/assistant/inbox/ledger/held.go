@@ -2,8 +2,6 @@ package ledger
 
 import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
-	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
-	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/domainkit/defect"
 )
@@ -47,35 +45,30 @@ func (h Held) Mutes() []InboxMute { return h.book.mutes }
 
 func (h Held) Policies() []InboxPolicy { return h.book.policies }
 
-func (h Held) RuleVisibility() *inboxcontext.RuleVisSnapshot { return &h.book.extRuleVis }
-
-func (h Held) SetRuleVisibility(v inboxcontext.RuleVisSnapshot) { h.book.extRuleVis = v }
-
 // Filing says whether a filing of the item has not settled yet, FilingHolds whether the item still shows that filing's
 // mark, and FilingCloses whether that filing also ends the item's conversation.
 func (h Held) Filing(id string) bool { return h.book.filing[id] != nil }
 
 func (h Held) FilingHolds(id string) bool {
-	w := h.book.filing[id]
-	return w != nil && h.book.holdsFiling(w)
+	return h.book.filingHoldsIDLocked(id)
 }
 
 func (h Held) FilingCloses(id string) bool {
 	return h.FilingHolds(id) && h.book.filing[id].close
 }
 
-// ReopenPending says whether a filed item may come back open once the requests under way settle: one of them reopens it,
-// or its stored row is still open.
-func (h Held) ReopenPending(it *record.InboxItem) bool {
-	if !h.FilingHolds(it.ID) {
+// reopenPendingLocked says whether a filed item may come back open once the requests under way settle: one of them
+// reopens it, or its stored row is still open. The caller holds mu.
+func (b *Book) reopenPendingLocked(it *record.InboxItem) bool {
+	if !b.filingHoldsIDLocked(it.ID) {
 		return false
 	}
-	for w := h.book.filing[it.ID]; w != nil && (!w.settled || w.failed); w = w.previousWrite {
+	for w := b.filing[it.ID]; w != nil && (!w.settled || w.failed); w = w.previousWrite {
 		if !w.settled && w.applied.DoneAt == nil {
 			return true
 		}
 	}
-	committed, _ := h.book.filingSnapshot(it, nil)
+	committed, _ := b.filingSnapshot(it, nil)
 	return committed.Open()
 }
 
@@ -84,13 +77,6 @@ func (h Held) ReopenPending(it *record.InboxItem) bool {
 func (h Held) Closing(it *record.InboxItem) bool { return h.book.closing.Decision(it) != nil }
 
 func (h Held) KeepsPlace(it *record.InboxItem) bool { return h.book.closing.Held(it) }
-
-// Close ends the item's conversation with the write that comes next; Stop also interrupts it once that is stored.
-func (h Held) Close(it *record.InboxItem) { h.book.closing.Begin(it, it.ConversationRunning()) }
-
-func (h Held) Stop(it *record.InboxItem, conversation inboxautoagent.HardBrakeTarget) {
-	h.book.closing.Stage(it, conversation)
-}
 
 // Acting says whether an accepted action of the item is being started. Act marks it and Acted ends that: two starts of
 // one item cannot overlap.

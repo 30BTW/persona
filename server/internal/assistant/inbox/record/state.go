@@ -16,6 +16,10 @@ import (
 
 const (
 	FolderByModel = "model"
+	// TitleByUser marks a title the user wrote; a background title pass never replaces it.
+	TitleByUser = "user"
+	// TitleByMerged marks the title the background pass wrote for a merged row.
+	TitleByMerged = "merged"
 	NowFolded     = "folded" // folded
 	MergeCtxMax   = 6000
 	ParentTodo    = "todo"

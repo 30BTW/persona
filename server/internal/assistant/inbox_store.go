@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"net/http"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
@@ -41,10 +40,7 @@ func (s *Service) inboxItemIsGroup(ctx context.Context, id string) (bool, error)
 		return false, err
 	}
 	b := &s.inbox
-	b.Hold()
-	defer b.Release()
-	it := b.Held().Items()[id]
-	return it != nil && (it.Kind == KindGroup || it.Kind == KindMention || it.Lark != nil && it.Lark.IsGroup), nil
+	return b.IsGroupChat(id), nil
 }
 
 // inboxUp is inboxReady for a route: false when it answered 503 inbox_unavailable.
@@ -97,23 +93,6 @@ type inboxNeedsYouCounter struct {
 }
 
 func (c inboxNeedsYouCounter) Tell() {
-	b := c.b
-	n, unread, handoffs := 0, 0, false
-	b.Hold()
-	cutoff := time.Now().Add(-ledger.KeepDone)
-	duplicates := b.larkDuplicates(cutoff, b.ListedDoneCut(cutoff, true), true)
-	for _, it := range b.Held().Items() {
-		if duplicates.Hidden(it.ID) {
-			continue
-		}
-		handoffs = handoffs || (len(it.Handoffs) > 0 && it.Open())
-		if it.Section() == StatusAction {
-			n++
-			if !it.Read {
-				unread++
-			}
-		}
-	}
-	b.Release()
+	n, unread, handoffs := c.b.NeedsYouCounts()
 	_ = c.hub.Tell(assistantwire.EventInboxNeedsYou, assistantwire.InboxNeedsYou{Count: n, Unread: &unread, HasOpenHandoffs: &handoffs}) // an error: not connected, told at the handshake
 }

@@ -34,11 +34,14 @@ const (
 // Its locks, outermost first: rounds, saves, the store's transaction, the items (mu). The rules' locks are outside
 // saves, and loadMu is outside the rules' and the items'. Under mu nothing waits, reads or writes a store.
 type Book struct {
-	core   Core
-	flows  Flows
-	after  After
-	stops  *inboxautoagent.HardBrakeQueue // conversations a filing stops; its own lock is inside mu
-	titles Titles                         // under mu
+	core     Core
+	flows    Flows
+	after    After
+	machines Machines // optional device identity for session ownership reads
+	namer    SourceNamer
+	targets  ThreadTargets                  // optional outbound thread grammar for reply matching
+	stops    *inboxautoagent.HardBrakeQueue // conversations a filing stops; its own lock is inside mu
+	titles   Titles                         // under mu
 
 	loadMu sync.Mutex  // one load at a time
 	loaded atomic.Bool // what the store keeps was read: until then nothing is taken or written
@@ -64,6 +67,9 @@ type Book struct {
 	policiesMu sync.Mutex // one read-change-save of the kept policies at a time
 	policies   []InboxPolicy
 	extRuleVis inboxcontext.RuleVisSnapshot
+
+	pathMu  sync.Mutex // one read-change-save of the user's path settings at a time; outside mu
+	pathCfg PathConfig // under mu, so a reader never waits for the settings' write
 
 	snapshots inboxview.Snapshots // the lists answered with a cursor; it has its own lock
 
@@ -96,9 +102,33 @@ func (l *itemLock) Unlock() {
 }
 
 // New is an empty book. Nothing is read until ready.
-func New(core Core, flows Flows, after After, stops *inboxautoagent.HardBrakeQueue, titles Titles) *Book {
-	return &Book{core: core, flows: flows, after: after, stops: stops, titles: titles, items: map[string]*record.InboxItem{},
+func New(core Core, flows Flows, after After, stops *inboxautoagent.HardBrakeQueue, titles Titles, machines Machines, namer SourceNamer) *Book {
+	return &Book{core: core, flows: flows, after: after, stops: stops, titles: titles, machines: machines, namer: namer, items: map[string]*record.InboxItem{},
 		mark: map[string]uint64{}, filing: map[string]*Filing{}, acting: map[string]bool{}}
+}
+
+// SetThreadTargets installs the outbound thread grammar the reply-preview query normalizes connector threads with.
+// It is optional: without it generic connector threads match only their raw form.
+func (b *Book) SetThreadTargets(targets ThreadTargets) { b.targets = targets }
+
+// SourceName resolves a source's display name through the root registry, falling back to the neutral cleaner.
+func (b *Book) SourceName(source string) string {
+	if b.namer != nil {
+		return b.namer.SourceName(source)
+	}
+	return inboxcontext.CleanSourceName(b.UserLang(), source, "")
+}
+
+// sameMachine is the session-read predicate: an empty queried machine or item machine matches (the route asks about a
+// session without a machine), otherwise the device port decides. With no port installed it falls back to equality.
+func (b *Book) sameMachine(want, got string) bool {
+	if want == "" || got == "" {
+		return true
+	}
+	if b.machines != nil {
+		return b.machines.SameMachine(got, want)
+	}
+	return got == want
 }
 
 // UserLang is the user's language for what the Inbox writes for people.
@@ -354,7 +384,7 @@ func (b *Book) SnapshotListedLocked(id string, now time.Time) (record.InboxItem,
 	return it.Listed(), true
 }
 
-func (b *Book) SnapshotShownLocked(id string) (record.InboxItem, bool) {
+func (b *Book) snapshotShownLocked(id string) (record.InboxItem, bool) {
 	it, ok := b.items[id]
 	if !ok {
 		return record.InboxItem{}, false

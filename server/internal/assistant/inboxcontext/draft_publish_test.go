@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -376,13 +375,11 @@ func TestFilterVisibleRulesShowsOnlyTheCallersCreator(t *testing.T) {
 		{"lark", "chat", "chat-o", ""},
 		{"lark", "chat", "chat-hidden", "ext-a"},
 	}
-	var book sync.Mutex
 	keyOf := func(r *rule) (string, string, string) { return r.src, r.tag, r.val }
 	creator := func(r *rule) *string { return &r.by }
 	cfg := &assistantwire.InboxVisibilityConfig{Sources: []string{"lark"}, Chats: []string{"chat-hidden"}}
 	filter := func(caller string) []rule {
-		return FilterVisibleRules(slices.Clone(all), caller, &book, func() func(string, string) bool { return nil },
-			keyOf, creator, cfg, nil)
+		return FilterVisibleRules(slices.Clone(all), caller, nil, keyOf, creator, cfg, nil)
 	}
 	if got := filter(""); !slices.Equal(got, all) {
 		t.Fatalf("owner rules = %v, want every rule as kept", got)

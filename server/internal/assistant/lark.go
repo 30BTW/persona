@@ -380,7 +380,7 @@ func (h larkHost) InboxDone(ctx context.Context, id string, dismissed bool) erro
 }
 
 func (h larkHost) InboxMute(ctx context.Context, source, tag, value, name string) error {
-	_, _, err := h.s.addMute(ctx, InboxMute{Source: source, Tag: tag, Value: value, Name: name})
+	_, _, err := h.s.addInboxMute(ctx, InboxMute{Source: source, Tag: tag, Value: value, Name: name})
 	return err
 }
 
