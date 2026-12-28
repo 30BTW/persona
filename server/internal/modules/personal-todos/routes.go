@@ -142,6 +142,11 @@ func (s service) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s service) fromSource(w http.ResponseWriter, r *http.Request) {
+	scope, ok := sourceScope(r)
+	if !ok {
+		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+		return
+	}
 	if s.source == nil {
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return
@@ -149,11 +154,6 @@ func (s service) fromSource(w http.ResponseWriter, r *http.Request) {
 	var in assistantwire.SourceTodoRequest
 	if err := decodeBody(w, r, &in); err != nil {
 		writeDecodeError(w, err)
-		return
-	}
-	scope, ok := sourceScope(r)
-	if !ok {
-		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 		return
 	}
 	reply, err := s.source.CreateFromSource(r.Context(), scope, in)
@@ -164,17 +164,56 @@ func (s service) fromSource(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, reply)
 }
 
+// singleExtensionHeader mirrors assistantwire.SingleRoleHeader across canonical
+// and non-canonical keys, failing closed on duplicate, empty, comma-joined,
+// whitespace-containing, or control-character values.
+func singleExtensionHeader(r *http.Request) (value string, present, valid bool) {
+	total := 0
+	var raw string
+	for k, vals := range r.Header {
+		if !strings.EqualFold(k, assistantwire.ExtensionHeader) {
+			continue
+		}
+		total += len(vals)
+		if total > 1 {
+			return "", true, false
+		}
+		if len(vals) == 1 {
+			raw = vals[0]
+		}
+	}
+	if total == 0 {
+		return "", false, true
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", true, false
+	}
+	for _, ch := range trimmed {
+		if ch <= 0x20 || ch == 0x7f || ch == ',' {
+			return "", true, false
+		}
+	}
+	return trimmed, true, true
+}
+
 // sourceScope derives idempotency scope only from the authenticated role and extension identity.
 func sourceScope(r *http.Request) (string, bool) {
 	role, present, valid := assistantwire.SingleRoleHeader(r)
 	if !valid {
 		return "", false
 	}
+	extension, extPresent, extValid := singleExtensionHeader(r)
+	if !extValid {
+		return "", false
+	}
 	if !present || role == "full" {
+		if extPresent {
+			return "", false
+		}
 		return "owner", true
 	}
-	extension := strings.TrimSpace(r.Header.Get(assistantwire.ExtensionHeader))
-	if role != "extension" || extension == "" {
+	if role != "extension" || !extPresent || extension == "" {
 		return "", false
 	}
 	return "extension:" + extension, true
