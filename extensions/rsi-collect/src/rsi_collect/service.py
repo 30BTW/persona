@@ -54,10 +54,11 @@ def stage(raw, domain):
     clean["chat_id"] = digest(raw["chat_id"])
     clean["event_id"] = digest(raw["event_id"])
     messages, actions = clean.pop("messages"), clean.pop("actions")
-    meta = {**clean, "domain": domain, "redaction": RULES_VERSION,
+    meta = {**clean, "redaction": RULES_VERSION,
             "message_count": len(messages), "action_count": len(actions)}
     if not all(verify(part) for part in (meta, messages, actions)):
         raise ValueError("Redaction verification failed")
+    meta["domain"] = domain
     files = {"meta.json": encoded(meta),
              "messages.jsonl": "".join(map(encoded, messages)),
              "actions.jsonl": "".join(map(encoded, actions))}
@@ -100,7 +101,7 @@ class Service:
         while True:
             now = datetime.now(timezone.utc)
             due = next_run(self.config["schedule"], now)
-            if self.stop.wait((due - now).total_seconds()):
+            if self.stop.wait((due - now).total_seconds()) or self.stop.is_set():
                 return
             try:
                 self.run(publish=True)
@@ -114,7 +115,7 @@ class Service:
         if self.last_sync:
             result["last_sync"] = self.last_sync
         if self.failed:
-            result["sync_health"] = [{"stage": "archive", "state": "degraded", "code": "failed"}]
+            result["sync_health"] = [{"stage": "incremental", "state": "degraded", "code": "failed"}]
         return result
 
     def preview(self, params):

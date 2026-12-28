@@ -17,10 +17,13 @@ class Extension:
         if method == "manifest":
             return self.manifest
         if method == "initialize":
-            if params.get("protocol") != 1:
+            protocol = params.get("protocol")
+            if type(protocol) is not int or protocol != 1:
                 raise RpcError("This extension requires protocol 1", "wrong_protocol")
             if self.service is None:
-                settings = params.get("config") or {}
+                settings = params.get("config")
+                if settings is None:
+                    settings = {}
                 if not isinstance(settings, dict):
                     raise RpcError("Invalid collector settings", "invalid_params")
                 properties = self.manifest["configuration"]["properties"]

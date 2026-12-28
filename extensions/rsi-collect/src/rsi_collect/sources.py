@@ -19,7 +19,10 @@ def objects(rows):
 def read(path):
     try:
         # Refuse symlinks at every level below the resolved source root.
-        if path.resolve() != path:
+        try:
+            if path.resolve() != path:
+                return None
+        except (OSError, RuntimeError):
             return None
         with open(path, "rb", opener=open_regular) as stream:
             data = stream.read(MAX_FILE_BYTES + 1)
@@ -27,7 +30,7 @@ def read(path):
         return None
     if len(data) > MAX_FILE_BYTES:
         raise ValueError("Source file exceeds the size limit")
-    return data.decode("utf-8")
+    return data.decode("utf-8-sig", errors="replace")
 
 
 def open_regular(path, flags):
@@ -92,7 +95,12 @@ def file_bundles(root, allowlist, since):
 
 @contextmanager
 def database(path):
-    if path.resolve() != path or not path.is_file():
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError):
+        yield None
+        return
+    if resolved != path or not path.is_file():
         yield None
         return
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as conn:
@@ -114,7 +122,7 @@ def case_database(path, allowlist, since):
             for row in rows:
                 if recent(row["updated_at"], since):
                     yield bundle("cases", chat, row["case_id"],
-                                 list(objects(json.loads(row["messages"]))),
+                                 list(objects(json.loads(row["messages"] or "[]"))),
                                  list(objects(json.loads(row["actions"] or "[]"))))
 
 
@@ -176,5 +184,9 @@ def collect(config, since):
         root = Path(config["botmux_trace_root"]).expanduser().resolve()
         yield from botmux_bundles(root, config["chat_ids"], since)
     if config["enable_larkx"]:
-        path = Path(config["larkx_db_path"]).expanduser().absolute()
+        raw = Path(os.path.abspath(Path(config["larkx_db_path"]).expanduser()))
+        try:
+            path = raw.parent.resolve() / raw.name
+        except (OSError, RuntimeError):
+            return
         yield from larkx_bundles(path, config["chat_ids"], since)
