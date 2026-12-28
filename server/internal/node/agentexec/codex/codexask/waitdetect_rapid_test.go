@@ -93,6 +93,7 @@ func TestRapidSelectNewThreadsFilters(t *testing.T) {
 		filter := NewThreadFilter(
 			pane, waitCwd, resolved, began, ownerPane,
 			func(id string) (string, bool) { p, ok := agentPane[id]; return p, ok },
+			nil,
 		)
 		got := SelectNewThreads(candidates, filter)
 
