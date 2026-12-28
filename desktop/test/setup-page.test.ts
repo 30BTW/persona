@@ -689,3 +689,117 @@ test("setup.js synchronizes hub form busy feedback when #retry or #use-paired-hu
   assert.equal(retryButton.disabled, false);
   assert.equal(connectSubmit.querySelector(".btn-spinner").hidden, true);
 });
+
+test("setup.js completes startup refreshLink when shortcuts are missing or getLaunchAtLogin rejects, and handles getHub rejection", async (t) => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.removeListener("unhandledRejection", onUnhandled));
+
+  let linkStatusCalls = 0;
+  const { get } = await mountSetupScript({
+    // Mirrors setup-ipc.ts fallback payload when shortcuts is omitted.
+    getHub: async () => ({ address: "" }),
+    getLaunchAtLogin: async () => { throw new Error("login item unavailable"); },
+    setLaunchAtLogin: async (enabled: boolean) => ({ enabled, requiresApproval: false }),
+    saveHub: async () => ({ ok: true }),
+    openExternal: async () => {},
+    linkStatus: async () => {
+      linkStatusCalls += 1;
+      return {
+        available: true,
+        running: true,
+        machine: "studio-mac",
+        link: { state: "connected" },
+        claude_plugin: { state: "not_installed", auto: false, version: "" },
+      };
+    },
+    linkCommand: async () => ({ ok: true }),
+  });
+  await new Promise<void>(resolve => setImmediate(resolve));
+
+  assert.deepEqual(unhandled, [], "missing shortcuts or getLaunchAtLogin failure must not cause unhandled rejections");
+  assert.equal(linkStatusCalls, 1, "refreshLink must still run when shortcuts are missing and getLaunchAtLogin rejects");
+  assert.match(get("#link-state").textContent, /studio-mac/, "link status UI must still initialize");
+
+  // Also ensure a rejecting getHub() does not produce an unhandled rejection.
+  await mountSetupScript({
+    getHub: async () => { throw new Error("hub IPC unavailable"); },
+    getLaunchAtLogin: async () => ({ enabled: false, requiresApproval: false }),
+    setLaunchAtLogin: async (enabled: boolean) => ({ enabled, requiresApproval: false }),
+    saveHub: async () => ({ ok: true }),
+    openExternal: async () => {},
+    linkStatus: async () => ({ available: false }),
+    linkCommand: async () => ({ ok: true }),
+  });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(unhandled, [], "rejecting getHub() during startup must not cause an unhandled rejection");
+});
+
+test("setup.js blocks #pair submit during active link commands and catches #link-install IPC failures", async (t) => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.removeListener("unhandledRejection", onUnhandled));
+
+  const commandQueue: Array<{ value: unknown; d: ReturnType<typeof deferred<Record<string, unknown>>> }> = [];
+  let failGetHub = false;
+  let openExternalCalls: string[] = [];
+  const baseStatus = {
+    available: true,
+    running: true,
+    machine: "mac",
+    link: { state: "connected" },
+    claude_plugin: { state: "not_installed", auto: false, version: "" },
+  };
+  const { get } = await mountSetupScript({
+    getHub: async () => {
+      if (failGetHub) throw new Error("ipc closed");
+      return { address: "https://hub.example/", connectionFailed: false, mode: "settings", platform: "darwin", locale: "en", strings: {}, shortcuts: [] };
+    },
+    getLaunchAtLogin: async () => ({ enabled: false, requiresApproval: false }),
+    setLaunchAtLogin: async (enabled: boolean) => ({ enabled, requiresApproval: false }),
+    saveHub: async () => ({ ok: true }),
+    openExternal: async (url: string) => {
+      openExternalCalls.push(url);
+      throw new Error("xdg-open failed");
+    },
+    linkStatus: async () => baseStatus,
+    linkCommand: (value: unknown) => {
+      const d = deferred<Record<string, unknown>>();
+      commandQueue.push({ value, d });
+      return d.promise;
+    },
+  });
+
+  // 1. Submitting #pair with empty input while #link-reconnect is running must not overwrite the working banner with pair_hint.
+  const reconnectBtn = get("#link-reconnect");
+  const pairForm = get("#pair");
+  const pairInput = get("#pair-link");
+  const linkResult = get("#link-result");
+
+  const reconnectPromise = reconnectBtn.dispatch("click");
+  assert.equal(commandQueue.length, 1);
+  assert.equal(linkResult.textContent, "working");
+
+  pairInput.value = "";
+  await pairForm.dispatch("submit");
+  assert.equal(linkResult.textContent, "working", "submitting empty #pair during an active link command must not clobber #link-result");
+  assert.equal(commandQueue.length, 1);
+
+  commandQueue.shift()!.d.resolve({ ok: true, stdout: "reconnected" });
+  await reconnectPromise;
+  await flushMicrotasks();
+
+  // 2. #link-install must handle both openExternal() and getHub() rejections without unhandledRejection.
+  const linkInstallBtn = get("#link-install");
+  await linkInstallBtn.dispatch("click");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(openExternalCalls, ["https://hub.example/machines"]);
+  assert.deepEqual(unhandled, [], "openExternal rejection in #link-install must not escape as unhandledRejection");
+
+  failGetHub = true;
+  await linkInstallBtn.dispatch("click");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(unhandled, [], "getHub rejection in #link-install must not escape as unhandledRejection");
+});
