@@ -2753,10 +2753,13 @@ function renderedCleanupButtons(page) {
   const start = nativePageSource.indexOf('Button(tr(\'cancel\'))', nativePageSource.indexOf('@Builder worktreeCleanupSheetBuilder'));
   const end = nativePageSource.indexOf('private needsTimeStrings()', start);
   assert.ok(start > 0 && end > start);
-  const clicks = [...nativePageSource.slice(start, end).matchAll(/\.onClick\(([\s\S]*?)\)\s*(?=if |\.id\()/g)];
-  assert.equal(clicks.length, 3);
+  const block = nativePageSource.slice(start, end);
+  const cancelMatch = block.match(/\.onClick\(([\s\S]*?)\)\s*(?=if |\.id\()/);
+  assert.ok(cancelMatch, 'missing cancel onClick in worktreeCleanupContent');
+  const confirmCalls = [...block.matchAll(/onConfirm:\s*(\(\) => \{[\s\S]*?\})/g)];
+  assert.equal(confirmCalls.length, 2, 'expected occupied and standard confirm callbacks');
   const capture = expression => new Function('step', 'return (' + expression + ');').call(page, page.wtCleanupStep);
-  return { cancel: capture(clicks[0][1]), occupied: capture(clicks[1][1]), submit: capture(clicks[2][1]) };
+  return { cancel: capture(cancelMatch[1]), occupied: capture(confirmCalls[0][1]), submit: capture(confirmCalls[1][1]) };
 }
 
 test('R04 a late cancel from a previous sheet cannot dismiss its replacement', async () => {

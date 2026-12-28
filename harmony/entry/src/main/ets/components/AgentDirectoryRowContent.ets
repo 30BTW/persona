@@ -57,22 +57,22 @@ export struct AgentDirectoryRowContent {
     return ((this.useHerdrTabName && this.agent.herdrTabName) ? this.agent.herdrTabName : this.agent.row.title) || tr('agent_untitled');
   }
 
-  @Builder agentMark(agent:ProjectAgent) {
+  @Builder agentMark() {
     Stack({ alignContent: Alignment.BottomEnd }) {
       Stack() {
-        if (agent.markRuntime.includes('claude')) Image($r('app.media.project_agent_claude')).width(17*this.controlScale).height(17*this.controlScale).objectFit(ImageFit.Contain)
-        else if (agent.markRuntime.includes('codex') || agent.markRuntime.includes('openai'))
+        if (this.agent.markRuntime.includes('claude')) Image($r('app.media.project_agent_claude')).width(17*this.controlScale).height(17*this.controlScale).objectFit(ImageFit.Contain)
+        else if (this.agent.markRuntime.includes('codex') || this.agent.markRuntime.includes('openai'))
           Image($r('app.media.project_agent_openai')).width(17*this.controlScale).height(17*this.controlScale).fillColor(Colors.ink).objectFit(ImageFit.Contain)
-        else if (agent.runtime) Text(agent.runtime.slice(0,1).toUpperCase()).fontSize('16vp').minFontScale(1).maxFontScale(1).fontWeight(FontWeight.Medium).fontColor(Colors.ink)
+        else if (this.agent.runtime) Text(this.agent.runtime.slice(0,1).toUpperCase()).fontSize('16vp').minFontScale(1).maxFontScale(1).fontWeight(FontWeight.Medium).fontColor(Colors.ink)
         else SymbolGlyph(Symbols.agent).fontSize('17vp').fontColor([Colors.secondary])
       }.width(36*this.controlScale).height(36*this.controlScale).backgroundColor(Colors.subtle).borderRadius(18*this.controlScale)
-      if (this.activityList && !this.muted && agent.state==='working' && agent.rank!==4)
+      if (this.activityList && !this.muted && this.agent.state==='working' && this.agent.rank!==4)
         SessionWorkingDot({diameter:14,tint:this.tint,surface:Colors.surface,active:this.active}).offset({x:3,y:3})
-      else if (this.activityList && agent.state==='working' && agent.rank===4)
+      else if (this.activityList && this.agent.state==='working' && this.agent.rank===4)
         SymbolGlyph($r('sys.symbol.clock')).fontSize('17vp').fontColor([this.tint]).backgroundColor(Colors.surface).borderRadius(9)
-      else if (agent.state==='needs_you' && !this.muted)
+      else if (this.agent.state==='needs_you' && !this.muted)
         NeedsYouPulseDot({dotSize:10,tint:this.tint,surface:Colors.surface,bordered:true}).offset({x:3,y:3})
-      else if (agent.state && agent.state !== 'unknown') Circle().width(12).height(12).fill(this.tint)
+      else if (this.agent.state && this.agent.state !== 'unknown') Circle().width(12).height(12).fill(this.tint)
         .stroke(Colors.surface).strokeWidth(2)
     }.width(36*this.controlScale).height(36*this.controlScale)
   }
@@ -134,7 +134,7 @@ export struct AgentDirectoryRowContent {
   }
   @Builder avatarRow() {
     Row({space:12}) {
-      this.agentMark(this.agent)
+      this.agentMark()
       Column({space:2}) {
         if(this.activityList && this.hasFamilyControl){this.avatarTitle()}
         else if(this.activityList){this.agentTitleAndTime()}
