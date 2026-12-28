@@ -270,7 +270,14 @@ func TestDismissNoticeClosesOnlyNotices(t *testing.T) {
 		data["dialog"] != "We're changing auto mode to no longer charge for classifier requests in Claude Code." || len(f.keys) != 0 {
 		t.Fatalf("without dismiss_notice: %s %v keys %v", code, data, f.keys)
 	}
-	if err := n.checkPaneFor(ctx, "w1:p1", "claude", sendOpts{DismissNotice: true}); err != nil {
+	// A dialog an allow left on the terminal: the screen may still show the notice it replaced.
+	n.allowed.m = map[string]*allowWatch{sidA: {pane: "w1:p1", head: "Dangerous rm operation"}}
+	opts := sendOpts{DismissNotice: true, lockedSession: sidA}
+	if code, _ := refusalOf(t, n.checkPaneFor(ctx, "w1:p1", "claude", opts)); code != "dialog_open" || len(f.keys) != 0 {
+		t.Fatalf("with another dialog known to wait: %s keys %v", code, f.keys)
+	}
+	n.allowed.m[sidA].head = screen.DialogHead(notice) // the notice itself is what it left
+	if err := n.checkPaneFor(ctx, "w1:p1", "claude", opts); err != nil {
 		t.Fatalf("with dismiss_notice: %v", err)
 	}
 	if len(f.keys) != 1 || len(f.keys[0]) != 1 || f.keys[0][0] != "enter" {

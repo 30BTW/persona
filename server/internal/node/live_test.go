@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -55,10 +56,10 @@ func TestLiveAnswerDialog(t *testing.T) {
 		t.Fatalf("no dialog on\n%s", text)
 	}
 	t.Logf("dialog %q rev %s options %+v", d.Question, d.Rev, d.Options)
-	if _, _, err := n.dialogKeys(ctx, "live", "000000000000", option); err == nil {
+	if _, _, _, err := n.dialogKeys(ctx, "live", "000000000000", option); err == nil {
 		t.Fatal("a wrong revision must refuse")
 	}
-	keys, pre, err := n.dialogKeys(ctx, "live", d.Rev, option)
+	_, keys, pre, err := n.dialogKeys(ctx, "live", d.Rev, option)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestLiveAnswerDialog(t *testing.T) {
 }
 
 // PERSONA_LIVE_PANE=<pane> PERSONA_LIVE_CHECK=<keys, comma-separated> [PERSONA_LIVE_TEXT=<free text>]: answers the
-// multi-select question on the pane the way a card does (dialogmulti.go) — rev checked, one key at a time from
+// multi-select question on the pane the way a card does (claude.AnswerMulti) — rev checked, one key at a time from
 // whatever the terminal shows — and checks the question is gone afterwards (submitted, or the next one shown).
 func TestLiveMultiSelect(t *testing.T) {
 	pane, check := os.Getenv("PERSONA_LIVE_PANE"), os.Getenv("PERSONA_LIVE_CHECK")
@@ -91,11 +92,11 @@ func TestLiveMultiSelect(t *testing.T) {
 	if check != "" {
 		want = strings.Split(check, ",")
 	}
-	if err := n.dialogMulti(ctx, "live", "000000000000", want, ""); err == nil {
+	if err := n.dialogMulti(ctx, "live", "000000000000", want, "", time.Now().Add(claude.AnswerWait)); err == nil {
 		t.Fatal("a wrong revision must refuse")
 	}
 	start := time.Now()
-	if err := n.dialogMulti(ctx, "live", d.Rev, want, os.Getenv("PERSONA_LIVE_TEXT")); err != nil {
+	if err := n.dialogMulti(ctx, "live", d.Rev, want, os.Getenv("PERSONA_LIVE_TEXT"), time.Now().Add(claude.AnswerWait)); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("answered in %s", time.Since(start).Round(time.Millisecond))
@@ -126,7 +127,7 @@ func TestLiveAnswerDangerousPrompt(t *testing.T) {
 	}
 	t.Logf("question %q rev %s deadline %q", d.Question, d.Rev, d.Deadline)
 	time.Sleep(4 * time.Second)
-	keys, pre, err := n.dialogKeys(ctx, "live", d.Rev, option)
+	_, keys, pre, err := n.dialogKeys(ctx, "live", d.Rev, option)
 	if err != nil {
 		t.Fatalf("refused after the countdown moved: %v", err)
 	}

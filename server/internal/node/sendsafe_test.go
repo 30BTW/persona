@@ -304,19 +304,19 @@ func TestDialogKeysCheckRevision(t *testing.T) {
 	n := &Node{hosts: herdrHosts(f.serve(t)), panes: panes.PaneBookWithRows(map[string]host.Agent{"s1": {PaneID: "w1:p1"}}, nil)}
 	ctx := context.Background()
 	rev := screenDialogRev(t, trust)
-	keys, pre, err := n.dialogKeys(ctx, "s1", rev, "2")
+	_, keys, pre, err := n.dialogKeys(ctx, "s1", rev, "2")
 	if err != nil || strings.Join(keys, ",") != "down,enter" || pre != nil {
 		t.Fatalf("keys %v %v %v", keys, pre, err)
 	}
 	// The cursor moved on the computer: same dialog, keys from where it is now.
 	moved := strings.Replace(strings.Replace(trust, " ❯ No, exit", "   No, exit", 1), "   Yes, I trust this folder", " ❯ Yes, I trust this folder", 1)
 	f.screens[0] = moved
-	if keys, _, err := n.dialogKeys(ctx, "s1", rev, "2"); err != nil || strings.Join(keys, ",") != "enter" {
+	if _, keys, _, err := n.dialogKeys(ctx, "s1", rev, "2"); err != nil || strings.Join(keys, ",") != "enter" {
 		t.Fatalf("after the cursor moved: %v %v", keys, err)
 	}
 	// Answered at the computer: the screen moved on, nothing is pressed.
 	f.screens[0] = screenFixture(t, "claude-2.1.312-empty-162.txt")
-	if _, _, err := n.dialogKeys(ctx, "s1", rev, "2"); err == nil {
+	if _, _, _, err := n.dialogKeys(ctx, "s1", rev, "2"); err == nil {
 		t.Fatal("answered into a changed screen")
 	} else if code, _ := refusalOf(t, err); code != "prompt_changed" {
 		t.Fatal(code)
@@ -340,17 +340,17 @@ func TestDialogCardAndAnswerOnACutPane(t *testing.T) {
 	if d := screen.ParseDialog(text); rev == "" || d == nil || len(d.Options) != 4 || !strings.Contains(d.Question, "你希望先切流量") {
 		t.Fatalf("the card's dialog from the bottom rows: rev %q, %+v", rev, d)
 	}
-	if keys, _, err := n.dialogKeys(ctx, "s1", rev, "2"); err != nil || strings.Join(keys, ",") != "2" {
+	if _, keys, _, err := n.dialogKeys(ctx, "s1", rev, "2"); err != nil || strings.Join(keys, ",") != "2" {
 		t.Fatalf("the answer: %v %v (reads %v)", keys, err, f.readLines)
 	}
 	// Fewer rows fit when the answer comes (a row grew by a few bytes): the dialog is still shown whole, so it is the
 	// same dialog with the same revision.
 	f.plainCutOver = 24
-	if keys, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err != nil || strings.Join(keys, ",") != "1" {
+	if _, keys, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err != nil || strings.Join(keys, ",") != "1" {
 		t.Fatalf("the answer with fewer rows: %v %v (reads %v)", keys, err, f.readLines)
 	}
 	f.screens[0] = cjk + screenFixture(t, "claude-2.1.312-empty-162.txt")
-	if _, _, err := n.dialogKeys(ctx, "s1", rev, "2"); err == nil {
+	if _, _, _, err := n.dialogKeys(ctx, "s1", rev, "2"); err == nil {
 		t.Fatal("answered into a screen that moved on")
 	} else if code, _ := refusalOf(t, err); code != screen.PromptChanged {
 		t.Fatal(code)
@@ -363,7 +363,7 @@ func TestDialogCardAndAnswerOnACutPane(t *testing.T) {
 	if text, _, err := m.screen(ctx, "s1", screen.DialogLines, "", false); err == nil {
 		t.Fatalf("a card's read of a cut permission: %q", text)
 	}
-	keys, _, err := m.dialogKeys(ctx, "s1", dialogRev(danger, screen.DialogLines, "", ""), "1")
+	_, keys, _, err := m.dialogKeys(ctx, "s1", dialogRev(danger, screen.DialogLines, "", ""), "1")
 	if code, _ := refusalOf(t, err); code != notDelivered || len(keys) > 0 || len(g.keys) > 0 || !strings.Contains(err.Error(), "在电脑上回答") {
 		t.Fatalf("answered a cut permission: %v %v, keys pressed %v", keys, err, g.keys)
 	}
@@ -371,7 +371,9 @@ func TestDialogCardAndAnswerOnACutPane(t *testing.T) {
 	review := strings.Replace(screenFixture(t, "claude-2.1.316-multiselect-review-100.txt"), "\nReady to submit",
 		strings.Repeat("\n ● 另一道题\n   → 一个回答", 4)+"\n\nReady to submit", 1) // taller than the 12 rows that fit
 	r := &fakePane{screens: []string{cjk + review}, plainCutOver: 12}
-	if err := (&Node{hosts: herdrHosts(r.serve(t))}).submitReview(ctx, "w1:p1"); err == nil || !strings.Contains(err.Error(), "Submit answers") || len(r.keys) > 0 {
+	last := &screen.Dialog{Rev: "last question", Steps: []screen.Step{{Label: "a"}, {Label: "b"}}, Options: []screen.Option{{Key: "1"}}}
+	ports := (&Node{hosts: herdrHosts(r.serve(t))}).dialogPorts("s1")
+	if err := claude.AfterAnswer(ctx, "w1:p1", last, "1", time.Now(), ports); err == nil || !strings.Contains(err.Error(), "Submit answers") || len(r.keys) > 0 {
 		t.Fatalf("a cut review page: %v, keys %v", err, r.keys)
 	}
 }
@@ -396,18 +398,18 @@ func TestDialogKeysAcrossWidths(t *testing.T) {
 	}
 
 	f.screens[0] = screenFixture(t, "claude-2.1.318-questions-wrapped-72.txt")
-	if keys, _, err := n.dialogKeys(ctx, "s1", rev, "2"); err != nil || strings.Join(keys, ",") != "2" {
+	if _, keys, _, err := n.dialogKeys(ctx, "s1", rev, "2"); err != nil || strings.Join(keys, ",") != "2" {
 		t.Fatalf("resized: %v %v", keys, err)
 	}
 
 	f.screens[0] = wide
 	legacy := screen.ParseDialog(wide).LegacyRev
-	if keys, _, err := n.dialogKeys(ctx, "s1", legacy, "1"); err != nil || strings.Join(keys, ",") != "1" {
+	if _, keys, _, err := n.dialogKeys(ctx, "s1", legacy, "1"); err != nil || strings.Join(keys, ",") != "1" {
 		t.Fatalf("an older hub's card: %v %v", keys, err)
 	}
 
 	f.screens[0] = screenFixture(t, "claude-2.1.318-questions-wrapped-changed-100.txt")
-	_, _, err := n.dialogKeys(ctx, "s1", rev, "2")
+	_, _, _, err := n.dialogKeys(ctx, "s1", rev, "2")
 	code, data := refusalOf(t, err)
 	seen := screenDialogRev(t, f.screens[0])
 	if code != screen.PromptChanged || data["rev"] != rev || data["seen_rev"] != seen || data["seen_options"] != float64(4) ||
@@ -418,7 +420,7 @@ func TestDialogKeysAcrossWidths(t *testing.T) {
 		t.Fatalf("keys pressed: %v", f.keys)
 	}
 	f.screens[0] = screenFixture(t, "claude-2.1.312-empty-162.txt")
-	if _, _, err := n.dialogKeys(ctx, "s1", rev, "2"); err == nil {
+	if _, _, _, err := n.dialogKeys(ctx, "s1", rev, "2"); err == nil {
 		t.Fatal("answered with no dialog on screen")
 	} else if code, data := refusalOf(t, err); code != screen.PromptChanged || data["rev"] != rev || data["seen_rev"] != nil {
 		t.Fatalf("gone: %s %v", code, data)
@@ -436,14 +438,14 @@ func TestDialogKeysWhileTheCountdownRuns(t *testing.T) {
 	rev := dialogRev(wide, screen.DialogLines, "", "") // the card's
 	for _, name := range []string{"later-120", "57", "later-57", "40"} {
 		f.screens[0] = screenFixture(t, "claude-2.1.322-danger-shell-"+name+".txt")
-		if keys, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err != nil || strings.Join(keys, ",") != "1" {
+		if _, keys, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err != nil || strings.Join(keys, ",") != "1" {
 			t.Fatalf("%s: %v %v", name, keys, err)
 		}
 	}
 	narrow := screenFixture(t, "claude-2.1.322-danger-shell-later-57.txt")
 	at := strings.LastIndex(narrow, "epsilon_name") // the command in the dialog's box
 	f.screens[0] = narrow[:at] + "omega_name" + narrow[at+len("epsilon_name"):]
-	if _, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err == nil {
+	if _, _, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err == nil {
 		t.Fatal("answered another command")
 	} else if code, _ := refusalOf(t, err); code != screen.PromptChanged {
 		t.Fatal(code)
@@ -475,7 +477,7 @@ func TestDialogKeysOnACutPromptWhileTheCountdownRuns(t *testing.T) {
 		t.Fatalf("the card's read: rev %q, %+v", rev, d)
 	}
 	f.screens[0] = later
-	if keys, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err != nil || strings.Join(keys, ",") != "1" {
+	if _, keys, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err != nil || strings.Join(keys, ",") != "1" {
 		t.Fatalf("41 seconds later: %v %v", keys, err)
 	}
 	for what, other := range map[string]string{
@@ -484,7 +486,7 @@ func TestDialogKeysOnACutPromptWhileTheCountdownRuns(t *testing.T) {
 		"one more option": strings.Replace(later, "   2. No", "   2. Yes, and don't ask again\n   3. No", 1),
 	} {
 		f.screens[0] = other
-		if _, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err == nil {
+		if _, _, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err == nil {
 			t.Fatalf("%s changed: answered", what)
 		} else if code, _ := refusalOf(t, err); code != screen.PromptChanged {
 			t.Fatalf("%s changed: %s", what, code)
@@ -495,11 +497,11 @@ func TestDialogKeysOnACutPromptWhileTheCountdownRuns(t *testing.T) {
 	f.screens[0] = plain
 	text, _, _ = n.screen(ctx, "s1", screen.DialogLines, "", false)
 	plainRev := dialogRev(text, screen.DialogLines, "", "")
-	if keys, _, err := n.dialogKeys(ctx, "s1", plainRev, "2"); plain == card || err != nil || strings.Join(keys, ",") != "2" {
+	if _, keys, _, err := n.dialogKeys(ctx, "s1", plainRev, "2"); plain == card || err != nil || strings.Join(keys, ",") != "2" {
 		t.Fatalf("without the countdown: %v %v", keys, err)
 	}
 	f.screens[0] = strings.Replace(plain, " │ echo done", " │ echo finished", 1)
-	if _, _, err := n.dialogKeys(ctx, "s1", plainRev, "1"); err == nil {
+	if _, _, _, err := n.dialogKeys(ctx, "s1", plainRev, "1"); err == nil {
 		t.Fatal("another command without the countdown: answered")
 	} else if code, _ := refusalOf(t, err); code != screen.PromptChanged {
 		t.Fatal(code)
@@ -550,7 +552,7 @@ func TestDialogCardOfAPromptTallerThanTheBottomRows(t *testing.T) {
 		{"the whole prompt's card, the question changed", strings.Replace(pane, "Do you want to proceed?", "Do you want to run it?", 1), rev, false},
 	} {
 		f.screens[0] = c.screen
-		keys, _, err := n.dialogKeys(ctx, "s1", c.rev, "1")
+		_, keys, _, err := n.dialogKeys(ctx, "s1", c.rev, "1")
 		if !c.answered {
 			if err == nil {
 				t.Errorf("%s: answered", c.what)
@@ -565,7 +567,7 @@ func TestDialogCardOfAPromptTallerThanTheBottomRows(t *testing.T) {
 	if _, cutRev := read(map[string]any{"session_id": "s1", "lines": screen.DialogLines, "dialog": true}); cutRev != oldRev {
 		t.Fatalf("the card's read of a pane that cannot be read whole: %q, want the bottom rows' %q", cutRev, oldRev)
 	}
-	if _, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err == nil {
+	if _, _, _, err := n.dialogKeys(ctx, "s1", rev, "1"); err == nil {
 		t.Fatal("the whole prompt's card answered from the bottom rows")
 	} else if code, _ := refusalOf(t, err); code != screen.PromptChanged {
 		t.Fatal(code)

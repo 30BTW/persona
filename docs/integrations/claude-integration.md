@@ -1446,7 +1446,7 @@ Multiselect example (`server/internal/screen/testdata/claude-2.1.316-*`, recorde
 - Single-choice among multiple questions: no checkboxes, `Type something.` has a period, number selects and advances. Revisiting an answered question shows ` ✔` after selected option.
 - One single-choice question has no tab bar, with ` ☐ 环境` (“environment”) at top. Custom text replaces `Type something.`; Enter submits.
 
-Node answers (`node/dialogmulti.go`) by rereading screen at each step and computing exactly one key: toggle mismatched choices by number (first move Up to an option if cursor is on custom answer / Submit), then clear custom answer (`ctrl+e`, `ctrl+u`), type text, move to Submit / Next and Enter. On review, submit only if all questions answered and confirm review closes.
+Node answers (`node/agentexec/claude/dialoganswer.go`) by rereading screen at each step and computing exactly one key, pressed only once the screen shows the effect of the one before (#45688): toggle mismatched choices by number (first move Up to an option if cursor is on custom answer / Submit), then clear custom answer (`ctrl+e`, `ctrl+u`), type text, move to Submit / Next and Enter. On review, submit only if all questions answered and confirm review closes. A review page that does not show up within the answer's 14 s is an error with `delivered: "unknown"`, never success.
 Respect existing computer selections and mid-list / Submit cursor positions. Multiple-question single-choice still uses numbers; final review is submitted too.
 
 ## Questions with previews (2026-11-04, tested 2.1.303)

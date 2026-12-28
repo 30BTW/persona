@@ -245,6 +245,12 @@ func drivesScreen(h host.Host) bool {
 	return !ok || d.CanDriveScreen()
 }
 
+// typesInto: a message to pane is typed on its screen, where a dialog would take it. botmux queues it as a turn of its own.
+func (n *Node) typesInto(pane string) bool {
+	h, _ := n.hosts.Pane(pane)
+	return h == nil || drivesScreen(h)
+}
+
 // canTypeText: the pane's host can type text without submitting it (host.TextTyper).
 func (n *Node) canTypeText(pane string) bool {
 	h, _ := n.hosts.Pane(pane)

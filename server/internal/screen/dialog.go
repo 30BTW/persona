@@ -955,7 +955,8 @@ type command struct {
 // text is the command with the rows the terminal wrapped joined back: a row was wrapped when the next row's first
 // word would not have fitted after it (Claude Code 2.1.322 fills a box row up to the rule's width less 2, its " │ "
 // included, and breaks between words), otherwise the command has a line break there. A word too long for a row is
-// broken inside it, and gets a space where it was broken. Only for showing it: Rev leaves out all white space.
+// broken inside it, and gets a space where it was broken. For showing it, and for telling whether it is the command a
+// hook waits on (hooks.ActiveAsks.Replaced); Rev leaves out all white space.
 func (c command) text() string {
 	var b strings.Builder
 	for i, r := range c.rows {

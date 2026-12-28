@@ -207,6 +207,7 @@
   "effort_input_draft_plain": "The terminal’s input box shows text (“{draft}”), so the effort wasn’t changed and nothing was typed. This terminal is read without colors, so Claude’s grey suggested message counts as text too. Clear it on the computer and try again.",
   "speed_input_draft": "The terminal’s input box has text that hasn’t been sent (“{draft}”), so the speed wasn’t changed and nothing was typed. Clear it on the computer and try again.",
   "speed_input_draft_plain": "The terminal’s input box shows text (“{draft}”), so the speed wasn’t changed and nothing was typed. This terminal is read without colors, so Claude’s grey suggested message counts as text too. Clear it on the computer and try again.",
+  "dialog_review_unseen": "The options were picked, but the terminal didn’t show the page that submits them, so the answers may not have been submitted. Check the terminal on the computer.",
   "input_box_unclear": "Persona couldn’t tell whether the text in the terminal’s input box (“{draft}”) is a draft or Claude’s suggestion, so nothing was changed. Check the terminal on the computer and try again.",
   "engine_not_running": "{engine} isn’t running on this computer, so nothing was started. Open {engine} on it and try again.",
   "engine_not_installed": "{engine} isn’t installed on this computer, so nothing was started. Install and open {engine} on it and try again, or choose another engine in Settings › Machines › Engine.",

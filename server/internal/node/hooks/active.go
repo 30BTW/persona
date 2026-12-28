@@ -21,11 +21,12 @@ type activeAsk struct {
 	cardID    string
 	question  bool
 	toolUseID string
+	ix        proto.Interaction
 }
 
 func (a *ActiveAsks) Enter(ctx context.Context, ix proto.Interaction) (firstForSession bool, leave func() bool) {
 	id := ix.SessionID
-	w := &activeAsk{ctx, ix.ID, ix.Kind == proto.IxQuestion || ix.ToolName == "AskUserQuestion", ix.ToolUseID}
+	w := &activeAsk{ctx, ix.ID, ix.Kind == proto.IxQuestion || ix.ToolName == "AskUserQuestion", ix.ToolUseID, ix}
 	a.mu.Lock()
 	firstForSession = !a.active(id)
 	a.waiting = addHookWaiter(a.waiting, id, w)

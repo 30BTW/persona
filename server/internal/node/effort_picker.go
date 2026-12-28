@@ -23,30 +23,36 @@ var (
 	effortPickerPoll   = 200 * time.Millisecond
 )
 
-// closeEffortPicker presses Esc on the /effort picker in pane until it stays off the screen for effortPickerSettle,
-// within a few seconds of its own: the caller's context may be the one that ran out mid-change. Only a picker at the bottom of
-// the screen (modelpool.EffortPickerShown) gets Esc: a second Esc on Claude's empty box would open its rewind. A screen that cannot be read is an error; a picker still there after that is
+// closeEffortPicker presses Esc on the /effort picker in pane and waits until it stays off the screen for
+// effortPickerSettle, within a few seconds of its own: the caller's context may be the one that ran out mid-change. Only a
+// picker at the bottom of the screen (modelpool.EffortPickerShown) gets Esc, and another one only once it was seen gone
+// and came back: a second Esc on Claude's empty box would open its rewind, and a screen that still shows the picker may
+// be the picture from before the first (#45688). A screen that cannot be read is an error; a picker still there after that is
 // modelpool.ErrEffortPickerStuck. Nothing but Esc is pressed, and only while a picker is on the screen.
 func (n *Node) closeEffortPicker(ctx context.Context, pane string) error {
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	var gone time.Time // when the picker was last seen gone, zero while it is shown
+	pressed := false   // Esc went in, and the picker was not seen gone since
 	for {
 		s, err := n.readPane(cctx, pane, "visible", 60)
 		if err != nil {
 			return err
 		}
 		if modelpool.EffortPickerShown(screen.Plain(s)) {
-			if (modesPaneDriver{n: n}).AwaitingInput(pane) {
-				return dialogRefusal(screen.Plain(s))
-			}
 			gone = time.Time{}
-			if err := n.sendKeys(cctx, pane, "esc"); err != nil {
-				return err
+			if !pressed {
+				if (modesPaneDriver{n: n}).AwaitingInput(pane) {
+					return dialogRefusal(screen.Plain(s))
+				}
+				if err := n.sendKeys(cctx, pane, "esc"); err != nil {
+					return err
+				}
+				pressed = true
+				n.forgetDialog(pane)
 			}
-			n.forgetDialog(pane)
 		} else if gone.IsZero() {
-			gone = time.Now()
+			gone, pressed = time.Now(), false
 		} else if time.Since(gone) >= effortPickerSettle {
 			return nil
 		}

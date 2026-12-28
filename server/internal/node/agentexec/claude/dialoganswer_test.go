@@ -1,4 +1,4 @@
-package node
+package claude
 
 import (
 	"os"
@@ -75,13 +75,18 @@ func (t *tui) press(tst *testing.T, m multiMove) {
 	}
 }
 
-func dialogFixture(t *testing.T, name string) *screen.Dialog {
+func screenText(t *testing.T, name string) string {
 	t.Helper()
-	b, err := os.ReadFile("../screen/testdata/claude-2.1.316-" + name + ".txt")
+	b, err := os.ReadFile("../../../screen/testdata/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := screen.ParseDialog(string(b))
+	return string(b)
+}
+
+func dialogFixture(t *testing.T, name string) *screen.Dialog {
+	t.Helper()
+	d := screen.ParseDialog(screenText(t, "claude-2.1.316-"+name+".txt"))
 	if d == nil || !d.Multi {
 		t.Fatalf("%s: not a multi-select dialog", name)
 	}

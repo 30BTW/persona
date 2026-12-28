@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/inputbox"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
@@ -37,22 +39,17 @@ import (
 // without typing it again. See docs/protocol/protocol.md "Sending messages".
 
 // dialogKeys checks that the session's screen still shows the dialog a card was made from (same revision) and
-// returns the keys for option, worked out from the screen as it is now (an unnumbered list moves from where the cursor
-// is): keys nil when no option is named (the caller's keys stand). A changed or gone dialog refuses with
+// returns it with the keys for option, worked out from the screen as it is now (an unnumbered list moves from where the
+// cursor is): keys nil when no option is named (the caller's keys stand). A changed or gone dialog refuses with
 // prompt_changed, nothing pressed.
-func (n *Node) dialogKeys(ctx context.Context, id, rev, option string) (keys, pre []string, err error) {
+func (n *Node) dialogKeys(ctx context.Context, id, rev, option string) (d *screen.Dialog, keys, pre []string, err error) {
 	pane, err := n.paneFor(ctx, id)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	text, err := n.dialogScreen(ctx, pane)
-	if errors.Is(err, errDialogCut) {
-		return nil, nil, refusal(notDelivered, dialogCutMessage, nil)
+	if d, err = n.dialogIn(ctx, pane); err != nil {
+		return nil, nil, nil, err
 	}
-	if err != nil {
-		return nil, nil, err
-	}
-	d := screen.ParseDialog(text)
 	if !sameDialog(d, rev) && d != nil && d.CommandCut {
 		// A card made from the whole prompt (cardScreen, #23323): its revision covers the command from its first row,
 		// which the bottom rows do not show, so it is checked against the whole prompt, read again now. A card made
@@ -63,20 +60,94 @@ func (n *Node) dialogKeys(ctx context.Context, id, rev, option string) (keys, pr
 			}
 		}
 	}
-	if !sameDialog(d, rev) {
-		return nil, nil, n.promptChanged(id, pane, rev, d)
-	}
-	if option == "" {
-		return nil, nil, nil
+	if d, err = n.answerable(id, pane, rev, d); err != nil || option == "" {
+		return d, nil, nil, err
 	}
 	o := d.Option(option)
 	if o == nil {
-		return nil, nil, fmt.Errorf("the dialog has no option %q", option)
+		return nil, nil, nil, fmt.Errorf("the dialog has no option %q", option)
 	}
 	if o.Kind == screen.KindTypeSomething {
-		return []string{"enter"}, o.Keys, nil
+		return d, []string{"enter"}, o.Keys, nil
 	}
-	return o.Keys, nil, nil
+	return d, o.Keys, nil, nil
+}
+
+// dialogIn is the dialog on pane's screen, nil when there is none; one too long to read refuses an answer.
+func (n *Node) dialogIn(ctx context.Context, pane string) (*screen.Dialog, error) {
+	text, err := n.dialogScreen(ctx, pane)
+	if errors.Is(err, errDialogCut) {
+		return nil, refusal(notDelivered, dialogCutMessage, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return screen.ParseDialog(text), nil
+}
+
+// answerable is d, read from pane, when it is the dialog with revision rev and may be answered; else the refusal. The
+// screen can be an old picture (#45688): what the session's hooks wait on goes before it.
+func (n *Node) answerable(id, pane, rev string, d *screen.Dialog) (*screen.Dialog, error) {
+	if !sameDialog(d, rev) {
+		return nil, n.promptChanged(id, pane, rev, d)
+	}
+	if n.activeAskTable().Replaced(id, d) {
+		n.logf("session %s: its hook waits on another question than dialog %s, which its screen shows", id, rev)
+		return nil, n.promptChanged(id, pane, rev, nil)
+	}
+	return d, nil
+}
+
+// dialogMulti answers the multi-select question of the dialog a card was made from (same revision), by until
+// (claude.AnswerMulti). A changed or gone dialog refuses with prompt_changed before any key.
+func (n *Node) dialogMulti(ctx context.Context, id, rev string, want []string, text string, until time.Time) error {
+	pane, err := n.paneFor(ctx, id)
+	if err != nil {
+		return err
+	}
+	d, err := n.dialogIn(ctx, pane)
+	if err != nil {
+		return err
+	}
+	if d == nil || !d.Multi {
+		return n.promptChanged(id, pane, rev, d)
+	}
+	if d, err = n.answerable(id, pane, rev, d); err != nil {
+		return err
+	}
+	text = strings.Join(strings.Fields(text), " ") // one line: a newline would be enter
+	if text != "" && !n.canTypeText(pane) {
+		return refusal(cannotType, cannotTypeMessage, nil)
+	}
+	wanted := map[string]bool{}
+	for _, k := range want {
+		if o := d.Option(k); o == nil || o.Kind != "" {
+			return fmt.Errorf("the dialog has no option %q to check", k)
+		}
+		wanted[k] = true
+	}
+	pressed, err := claude.AnswerMulti(ctx, pane, d, wanted, text, until, n.dialogPorts(id))
+	if pressed {
+		return uncertain(err)
+	}
+	return err
+}
+
+// dialogPorts are the terminal of session id for an answer under way: a dialog another question has replaced is none.
+func (n *Node) dialogPorts(id string) claude.DialogPorts {
+	return claude.DialogPorts{SendKeys: n.sendKeys, SendText: n.sendText,
+		Read: func(ctx context.Context, pane string) (*screen.Dialog, error) {
+			text, err := n.dialogScreen(ctx, pane)
+			if err != nil {
+				n.logf("session %s: reading pane %s for its dialog: %v", id, pane, err)
+				return nil, err
+			}
+			d := screen.ParseDialog(text)
+			if n.activeAskTable().Replaced(id, d) {
+				return nil, nil
+			}
+			return d, nil
+		}}
 }
 
 // sameDialog: d is the dialog whose revision a card carries. A hub from before #5538 made the card with the old
@@ -279,6 +350,16 @@ func (n *Node) checkPaneReady(ctx context.Context, pane, kind string, opts sendO
 			return nil // botmux takes the message as a turn of its own (queued behind a running one): no box to check
 		}
 		return n.codexReady(ctx, pane, false)
+	}
+	// Before any key this check may press: the screen can show the picture from before the question came up (#45688).
+	if id := cmp.Or(opts.lockedSession, n.paneCaller(pane)); n.typesInto(pane) && n.waitsForInput(id) {
+		text, err := n.readPane(ctx, pane, "visible", 60)
+		if errors.Is(err, errTerminalFinished) {
+			return err
+		}
+		if !opts.DismissNotice || err != nil || !n.waitsOnNotice(id, text) {
+			return dialogRefusalOf(text, false)
+		}
 	}
 	// Claude in a host that reads screens without colors (host.PlainScreen: a draft and the grey placeholder look the
 	// same there), any other agent: the numbered approvals and pickers; then Claude's box, probed (plainBoxRefusal).

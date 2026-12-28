@@ -78,6 +78,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/quota"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/spacedoc/spacedocadapt"
 	"github.com/nwverse/persona/server/internal/stoploss"
 	"github.com/nwverse/persona/server/internal/streams"
@@ -3003,12 +3004,24 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if a, ok := n.agent(p.SessionID); ok {
 			defer n.forgetDialog(a.PaneID) // the dialog it showed may be gone (dialogstatus.go)
 		}
-		if dl.Multi {
-			return ok(n.dialogMulti(ctx, p.SessionID, dl.Rev, dl.Options, dl.FreeText))
-		}
-		if dl.Rev != "" { // an answer to a dialog card: only into that same dialog (sendsafe.go)
-			keys, pre, err := n.dialogKeys(ctx, p.SessionID, dl.Rev, dl.Option)
+		until := time.Now().Add(claude.AnswerWait)
+		if dl.Multi || dl.Rev != "" { // no key lands in a message being typed, nor a message between the check and the key
+			if err := n.switchingRefusal(p.SessionID); err != nil { // a launcher switch, maybe on the last connection's Node
+				return nil, err
+			}
+			unlock, err := n.execution().Writes().Enter(ctx, p.SessionID)
 			if err != nil {
+				return nil, err
+			}
+			defer unlock()
+		}
+		if dl.Multi {
+			return ok(n.dialogMulti(ctx, p.SessionID, dl.Rev, dl.Options, dl.FreeText, until))
+		}
+		var d *screen.Dialog
+		if dl.Rev != "" { // an answer to a dialog card: only into that same dialog (sendsafe.go)
+			var keys, pre []string
+			if d, keys, pre, err = n.dialogKeys(ctx, p.SessionID, dl.Rev, dl.Option); err != nil {
 				return nil, err
 			}
 			if keys != nil {
@@ -3024,14 +3037,15 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			}
 			time.Sleep(150 * time.Millisecond) // the TUI opens the field the keys picked before the text arrives
 		}
-		if err := n.keys(ctx, p.SessionID, p.Keys, p.Text); err != nil || dl.Option == "" {
+		if err := n.keys(ctx, p.SessionID, p.Keys, p.Text); err != nil || dl.Option == "" || d == nil {
 			return ok(err)
 		}
-		// The last question of several answered: the review tab that follows is submitted (dialogmulti.go).
-		if pane, err := n.paneFor(ctx, p.SessionID); err == nil {
-			return ok(n.submitReview(ctx, pane))
+		// The last question of several answered: the review tab that follows is submitted.
+		pane, err := n.paneFor(ctx, p.SessionID)
+		if err != nil {
+			return ok(nil)
 		}
-		return ok(nil)
+		return ok(uncertain(claude.AfterAnswer(ctx, pane, d, dl.Option, until, n.dialogPorts(p.SessionID))))
 	case "session.rewind": // Claude Code's /rewind, driven on the screen (rewind.go)
 		var o rewindOpts
 		if err := json.Unmarshal(params, &o); err != nil {

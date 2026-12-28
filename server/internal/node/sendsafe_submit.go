@@ -156,7 +156,12 @@ func (c claudeSend) deliver(ctx context.Context, pane string) error {
 // claudePane is what the Claude driver may do in a pane, and see of the transcript through watch (nil: none to watch).
 func (n *Node) claudePane(watch *promptWatch) claude.PaneSendPorts {
 	return claude.PaneSendPorts{
-		Prompt: n.prompt,
+		Prompt: func(ctx context.Context, pane, text string) error {
+			if n.typesInto(pane) && n.waitsForInput(n.paneCaller(pane)) { // a question that came up while the screen was read
+				return refusal(screen.DialogOpen, dialogMessage, nil)
+			}
+			return n.prompt(ctx, pane, text)
+		},
 		ReadPlainScreen: func(ctx context.Context, pane string) (string, error) {
 			return n.readPane(ctx, pane, "visible", 60)
 		},

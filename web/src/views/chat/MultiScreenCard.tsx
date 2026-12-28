@@ -12,7 +12,7 @@ import { useChatCardTapGuard } from "./card-tap-guard";
 import { Card, OPTION_KEY, OptionLabel, resolve, useCardKeys } from "./Interactions";
 
 /** A multi-select terminal question: ticks (starting from what the computer shows) and the free text, sent together;
- *  the computer's boxes end up as here, one key at a time (node/dialogmulti.go). */
+ *  the computer's boxes end up as here, one key at a time (node/agentexec/claude/dialoganswer.go). */
 export function MultiScreenCard({ ix }: { ix: Interaction }) {
   const d = ix.dialog!;
   const options = d.options ?? [];
