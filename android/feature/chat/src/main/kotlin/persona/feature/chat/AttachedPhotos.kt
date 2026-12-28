@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import persona.core.contracts.ImagePayload
 import persona.core.contracts.api.SessionFiles
@@ -30,7 +31,6 @@ import persona.core.designsystem.decodePicture
 import persona.core.designsystem.icons.PhIcon
 import persona.core.designsystem.icons.PhIcons
 import java.util.Base64
-import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,8 +38,9 @@ import kotlinx.coroutines.withContext
 /**
  * Photos sent with messages, read from the machine the session runs on (`GET /api/v1/machines/{id}/file`, iOS
  * `AttachedImages`): the composer uploads them there and writes their paths into `<attached_images>`. Bytes and
- * thumbnails are kept in memory for scrolling back (40 of each, process wide). [cwd] is the session's folder; the
- * paths are absolute, so `~` stands in when the session has none (the hub needs one).
+ * thumbnails are kept in memory for scrolling back, process wide, each up to the byte budget [LocalMarkdownImages] has
+ * for its pictures. [cwd] is the session's folder; the paths are absolute, so `~` stands in when the session has none
+ * (the hub needs one).
  */
 internal class AttachedPhotos(private val files: SessionFiles, private val machineId: String, cwd: String) {
     private val folder = cwd.ifBlank { "~" }
@@ -74,11 +75,38 @@ internal class AttachedPhotos(private val files: SessionFiles, private val machi
     }
 
     companion object {
-        private fun <V> lru(): MutableMap<String, V> = Collections.synchronizedMap(object : LinkedHashMap<String, V>(32, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>?): Boolean = size > 40
-        })
-        private val cachedBytes = lru<ByteArray>()
-        private val cachedThumbnails = lru<ImageBitmap>()
+        // By size, not number: a computer returns files up to 2 MiB, and forty of those took 80 MiB of a 256 MiB heap.
+        private val cachedBytes = ByteBudget<ByteArray>(8 * 1024 * 1024) { it.size }
+        private val cachedThumbnails = ByteBudget<ImageBitmap>(16 * 1024 * 1024) { it.asAndroidBitmap().allocationByteCount }
+
+        /** For tests: forget every photo. */
+        internal fun clearCaches() {
+            cachedBytes.clear()
+            cachedThumbnails.clear()
+        }
+    }
+}
+
+/** Keeps what takes [max] bytes together, the least recently used out first. Plain Kotlin, for tests without Android. */
+private class ByteBudget<V : Any>(private val max: Int, private val sizeOf: (V) -> Int) {
+    private val entries = LinkedHashMap<String, V>(32, 0.75f, true)
+    private var bytes = 0L
+
+    @Synchronized operator fun get(key: String): V? = entries[key]
+
+    @Synchronized operator fun set(key: String, value: V) {
+        entries.put(key, value)?.let { bytes -= sizeOf(it) }
+        bytes += sizeOf(value)
+        val eldest = entries.values.iterator()
+        while (bytes > max && eldest.hasNext()) {
+            bytes -= sizeOf(eldest.next())
+            eldest.remove()
+        }
+    }
+
+    @Synchronized fun clear() {
+        entries.clear()
+        bytes = 0
     }
 }
 
