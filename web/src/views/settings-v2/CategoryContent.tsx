@@ -117,7 +117,18 @@ function CategoryPage({
     case "shortcuts":
       return <ShortcutSettings />;
     case "assistant":
-      return <AssistantPage manager={linkedManager} onIntegrations={() => navigateForAssistant("integrations")} />;
+      return (
+        <AssistantPage
+          manager={linkedManager}
+          phone={phone}
+          onIntegrations={() => navigateForAssistant("integrations")}
+          onNavigate={(cat, opts) =>
+            cat === "models" || cat === "integrations" || cat === "safety" || cat === "automation"
+              ? navigateForAssistant(cat, opts)
+              : onNavigate(cat, opts)
+          }
+        />
+      );
     case "memory":
       return (
         <MemoryPage
