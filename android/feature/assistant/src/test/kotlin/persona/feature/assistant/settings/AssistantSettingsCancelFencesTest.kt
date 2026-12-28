@@ -94,13 +94,16 @@ class AssistantSettingsCancelFencesTest {
 
         var places = listOf(place("p1", "Home"))
         val placesGate = ReadGate<List<SavedPlace>>()
+        var placesReadCount = 0
         var savePlaceFailure: Throwable? = null
         var deletePlaceFailure: Throwable? = null
         var savePlaceGate: CompletableDeferred<SavedPlace>? = null
         var deletePlaceGate: CompletableDeferred<Unit>? = null
 
-        override suspend fun places(): List<SavedPlace> =
-            placesGate.awaitOr { places }
+        override suspend fun places(): List<SavedPlace> {
+            placesReadCount++
+            return placesGate.awaitOr { places }
+        }
 
         override suspend fun savePlace(place: SavedPlace): SavedPlace {
             savePlaceGate?.await()
@@ -150,6 +153,7 @@ class AssistantSettingsCancelFencesTest {
 
         var repos = listOf(repo("r1"))
         val reposGate = ReadGate<RepositoryCatalog>()
+        var repositoriesReadCount = 0
         var providersGate: CompletableDeferred<List<RepositoryProvider>>? = null
         var providersFailure: Throwable? = null
         var createFailure: Throwable? = null
@@ -160,8 +164,10 @@ class AssistantSettingsCancelFencesTest {
         var deleteRepoGate: CompletableDeferred<RepositoryRemoval>? = null
         var restoreGate: CompletableDeferred<RepositoryBinding>? = null
 
-        override suspend fun repositories(): RepositoryCatalog =
-            reposGate.awaitOr { RepositoryCatalog(manager = "assistant", repositories = repos) }
+        override suspend fun repositories(): RepositoryCatalog {
+            repositoriesReadCount++
+            return reposGate.awaitOr { RepositoryCatalog(manager = "assistant", repositories = repos) }
+        }
 
         override suspend fun repositoryProviders(): List<RepositoryProvider> {
             providersGate?.await()
@@ -366,6 +372,8 @@ class AssistantSettingsCancelFencesTest {
         val api = GateApi().apply { savePlaceFailure = RuntimeException("save failed") }
         val state = AssistantSettingsState(api, Zone())
         state.loadPlaces()
+        // The initial list is already loaded; this is a refresh in flight, not the first read.
+        assertEquals(listOf("p1"), state.state.value.places.entries?.map { it.id })
         val stale = api.placesGate.enqueue()
         val read = async { state.loadPlaces() }
         waitUntil { state.state.value.places.loading }
@@ -373,11 +381,59 @@ class AssistantSettingsCancelFencesTest {
         assertNull(state.savePlace(place("p2", "New")))
         assertFalse(state.state.value.places.loading)
         assertTrue(state.state.value.notice?.error == true)
+        // An existing list is kept, so the failed write must not trigger another reload.
+        assertEquals(2, api.placesReadCount)
 
         stale.complete(listOf(place("stale", "Stale")))
         read.join()
         assertFalse(state.state.value.places.loading)
         assertEquals(listOf("p1"), state.state.value.places.entries?.map { it.id })
+        assertEquals(2, api.placesReadCount)
+    }
+
+    @Test fun savePlaceReconcilesInterruptedInitialLoadOnSuccess() = runTest {
+        val api = GateApi()
+        val initial = api.placesGate.enqueue()
+        val state = AssistantSettingsState(api, Zone())
+        val read = async { state.loadPlaces() }
+        waitUntil { state.state.value.places.loading }
+        assertNull(state.state.value.places.entries)
+
+        // The hub already stores p1; the save creates p2, and the reconcile reload must bring both back.
+        api.places = listOf(place("p1", "Home"), place("p2", "New"))
+        assertNotNull(state.savePlace(place("p2", "New")))
+        assertFalse(state.state.value.places.loading)
+        assertEquals(listOf("p1", "p2"), state.state.value.places.entries?.map { it.id })
+        assertEquals(2, api.placesReadCount)
+
+        initial.complete(listOf(place("stale", "Stale")))
+        read.join()
+        assertFalse(state.state.value.places.loading)
+        assertEquals(listOf("p1", "p2"), state.state.value.places.entries?.map { it.id })
+        assertEquals(2, api.placesReadCount)
+    }
+
+    @Test fun savePlaceReconcilesInterruptedInitialLoadOnFailureAndKeepsNotice() = runTest {
+        val api = GateApi().apply { savePlaceFailure = RuntimeException("save failed") }
+        val initial = api.placesGate.enqueue()
+        val state = AssistantSettingsState(api, Zone())
+        val read = async { state.loadPlaces() }
+        waitUntil { state.state.value.places.loading }
+        assertNull(state.state.value.places.entries)
+
+        assertNull(state.savePlace(place("p2", "New")))
+        assertFalse(state.state.value.places.loading)
+        assertTrue(state.state.value.notice?.error == true)
+        // The interrupted first read is fenced, so the reconcile reload restores the full server list.
+        assertEquals(listOf("p1"), state.state.value.places.entries?.map { it.id })
+        assertEquals(2, api.placesReadCount)
+
+        initial.complete(listOf(place("stale", "Stale")))
+        read.join()
+        assertFalse(state.state.value.places.loading)
+        assertEquals(listOf("p1"), state.state.value.places.entries?.map { it.id })
+        assertTrue(state.state.value.notice?.error == true)
+        assertEquals(2, api.placesReadCount)
     }
 
     @Test fun failedDeletePlaceRestoresAndReloads() = runTest {
@@ -437,6 +493,8 @@ class AssistantSettingsCancelFencesTest {
         val api = GateApi().apply { createFailure = RuntimeException("create failed") }
         val state = AssistantSettingsState(api, Zone())
         state.loadRepositories()
+        // The initial catalog is already loaded; this is a refresh in flight, not the first read.
+        assertEquals(listOf("r1"), state.state.value.repositories.catalog?.repositories?.map { it.id })
         val stale = api.reposGate.enqueue()
         val read = async { state.loadRepositories() }
         waitUntil { state.state.value.repositories.loading }
@@ -444,11 +502,37 @@ class AssistantSettingsCancelFencesTest {
         assertNull(state.saveRepository(null, validRepoInput()))
         assertFalse(state.state.value.repositories.loading)
         assertTrue(state.state.value.notice?.error == true)
+        // An existing catalog is kept, so the failed write must not trigger another reload.
+        assertEquals(2, api.repositoriesReadCount)
 
         stale.complete(RepositoryCatalog(repositories = listOf(repo("stale"))))
         read.join()
         assertFalse(state.state.value.repositories.loading)
         assertEquals(listOf("r1"), state.state.value.repositories.catalog?.repositories?.map { it.id })
+        assertEquals(2, api.repositoriesReadCount)
+    }
+
+    @Test fun saveRepositoryReconcilesInterruptedInitialLoadOnFailureAndKeepsNotice() = runTest {
+        val api = GateApi().apply { createFailure = RuntimeException("create failed") }
+        val initial = api.reposGate.enqueue()
+        val state = AssistantSettingsState(api, Zone())
+        val read = async { state.loadRepositories() }
+        waitUntil { state.state.value.repositories.loading }
+        assertNull(state.state.value.repositories.catalog)
+
+        assertNull(state.saveRepository(null, validRepoInput()))
+        assertFalse(state.state.value.repositories.loading)
+        assertTrue(state.state.value.notice?.error == true)
+        // The interrupted first read is fenced, so the reconcile reload restores the full catalog.
+        assertEquals(listOf("r1"), state.state.value.repositories.catalog?.repositories?.map { it.id })
+        assertEquals(2, api.repositoriesReadCount)
+
+        initial.complete(RepositoryCatalog(repositories = listOf(repo("stale"))))
+        read.join()
+        assertFalse(state.state.value.repositories.loading)
+        assertEquals(listOf("r1"), state.state.value.repositories.catalog?.repositories?.map { it.id })
+        assertTrue(state.state.value.notice?.error == true)
+        assertEquals(2, api.repositoriesReadCount)
     }
 
     @Test fun failedDeleteRepositoryRestoresAndReloads() = runTest {

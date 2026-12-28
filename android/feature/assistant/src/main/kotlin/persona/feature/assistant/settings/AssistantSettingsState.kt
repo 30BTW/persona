@@ -837,7 +837,11 @@ internal class AssistantSettingsState(
     /** Adds or updates a place; null when the hub refused (busy, duplicate name, …). Trims name and address first. */
     suspend fun savePlace(place: SavedPlace): SavedPlace? {
         if (state.value.busy) return null
-        placesGeneration++
+        // A create can outrun the first places read. Fencing that read drops its answer, so remember whether that
+        // initial load was interrupted and reconcile the list after the write settles.
+        val hadEntries = state.value.places.entries != null
+        val interruptedInitialLoad = state.value.places.loading && !hadEntries
+        val writeGeneration = ++placesGeneration
         set { copy(places = places.copy(loading = false)) }
         val draft = place.copy(
             name = place.name.trim(),
@@ -856,6 +860,10 @@ internal class AssistantSettingsState(
             }
             done(SettingsText(R.string.assistant_settings_places_saved, result.name))
         }
+        val reconcileInitialLoad = placesGeneration == writeGeneration &&
+            ((ok && !hadEntries) ||
+                (!ok && interruptedInitialLoad && state.value.places.entries == null))
+        if (reconcileInitialLoad) quietly { loadPlaces() }
         return if (ok) saved else null
     }
 
@@ -1540,7 +1548,9 @@ internal class AssistantSettingsState(
             set { copy(notice = SettingsNotice(SettingsText(invalid), error = true)) }
             return null
         }
-        repositoriesGeneration++
+        val interruptedInitialLoad = state.value.repositories.loading &&
+            state.value.repositories.catalog == null
+        val writeGeneration = ++repositoriesGeneration
         set { copy(repositories = repositories.copy(loading = false)) }
         var saved: RepositoryBinding? = null
         val ok = perform(SettingsText(R.string.assistant_settings_save_failed), preferMessage = true) {
@@ -1565,7 +1575,15 @@ internal class AssistantSettingsState(
             }
             done(SettingsText(R.string.assistant_governance_repositories_saved, result.displayName))
         }
-        if (ok) quietly { loadRepositories() }
+        if (ok) {
+            quietly { loadRepositories() }
+        } else if (
+            repositoriesGeneration == writeGeneration &&
+            interruptedInitialLoad &&
+            state.value.repositories.catalog == null
+        ) {
+            quietly { loadRepositories() }
+        }
         return if (ok) saved else null
     }
 
