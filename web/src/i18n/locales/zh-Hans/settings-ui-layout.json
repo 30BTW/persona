@@ -945,6 +945,8 @@
   "item_tray_running_desc": "在任务托盘中显示正在进行中的任务胶囊。",
   "item_tray_summary": "进展摘要",
   "item_tray_summary_desc": "在任务托盘中显示置顶进展摘要胶囊。",
+  "item_decision_reply_images": "决策回复附加图片",
+  "item_decision_reply_images_desc": "在「需要你」自定义回复框中显示选图按钮。",
   "item_tray_verify": "待验收",
   "item_tray_verify_desc": "在任务托盘中显示等待你验收的任务胶囊。",
   "item_tray_wrapup": "收尾",

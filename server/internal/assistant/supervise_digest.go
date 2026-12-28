@@ -393,14 +393,20 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 	}
 	delivered := false
 	for _, lead := range leaderOrder {
-		delivered = s.deliverToLeaderAgent(ctx, lead, leaders[[2]string{lead.MachineID, lead.SessionID}], web, now, prev) || delivered
+		withImgs, routine := taskapp.PartitionImageSignals(leaders[[2]string{lead.MachineID, lead.SessionID}], func(g superviseSignal) string { return g.DecisionImageAskKey })
+		for _, g := range withImgs {
+			delivered = s.deliverToLeaderAgent(ctx, lead, []superviseSignal{g}, web, now, prev) || delivered
+		}
+		if len(routine) > 0 {
+			delivered = s.deliverToLeaderAgent(ctx, lead, routine, web, now, prev) || delivered
+		}
 	}
 	digestCtx := s.withDriftDigestBudget(ctx)
 	for _, to := range order {
 		var routine []superviseSignal
 		sent := false
 		for _, g := range groups[to] {
-			if g.TaskResultID == "" {
+			if g.TaskResultID == "" && g.DecisionImageAskKey == "" {
 				routine = append(routine, g)
 				continue
 			}
@@ -712,9 +718,11 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		// A recovered release of the same work can find the relay already admitted.
 		msg.OnceID = relayMsgIDText(to, relayMsg{Tool: superviseTool}, kept[0].Key)
 	}
-	if len(queued) > 0 && !managed && !result && !slices.ContainsFunc(queued, func(g superviseSignal) bool {
-		return hasTodoDelivery(g) || g.TaskResultID != ""
-	}) && !slices.ContainsFunc(kept, supervisionSignalNeedsRevalidation) {
+	if len(queued) > 0 && !managed && !result && msg.DecisionImageRefs == "" &&
+		!taskapp.RelayImageRefsPresent(queued, func(g superviseSignal) string { return g.DecisionImageAskKey }) &&
+		!slices.ContainsFunc(queued, func(g superviseSignal) bool {
+			return hasTodoDelivery(g) || g.TaskResultID != ""
+		}) && !slices.ContainsFunc(kept, supervisionSignalNeedsRevalidation) {
 		// The last message may still wait in the queue: this one takes its place with both.
 		all := mergeSignals(queued, kept)
 		var allEntries []prompts.SuperviseEntry
@@ -847,8 +855,9 @@ func (b *superviseBook) setQueuedLocked(to string, list []superviseSignal) {
 func digestRelayMsg(kept []superviseSignal, now time.Time) relayMsg {
 	return relayMsg{
 		From: superviseTool, FromTitle: "督办", Tool: superviseTool, At: now.UTC(), Urgent: anyDecision(kept),
-		Signals:   encodeDigestSignals(kept),
-		Interject: slices.ContainsFunc(kept, func(g superviseSignal) bool { return g.Kind == sigDecisionReply && !g.InterruptAttempted }),
+		Signals:           encodeDigestSignals(kept),
+		DecisionImageRefs: taskapp.EncodeSignalImageRefs(kept, func(g superviseSignal) (string, string) { return g.Todo, g.DecisionImageAskKey }),
+		Interject:         slices.ContainsFunc(kept, func(g superviseSignal) bool { return g.Kind == sigDecisionReply && !g.InterruptAttempted }),
 	}
 }
 

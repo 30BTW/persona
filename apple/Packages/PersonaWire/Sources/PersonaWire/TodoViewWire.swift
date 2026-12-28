@@ -1553,10 +1553,40 @@ public nonisolated enum TodoAskAnswerOutcome {
     public static let all = ["later", "decline", "undo"]
 }
 
+/// One image attached to the owner's custom decision reply (TodoAskAnswer.images): base64-encoded image bytes and
+/// their declared MIME type, validated by the manager before persistence and delivery.
+public nonisolated struct TodoAskAnswerImage: Codable, Hashable, Sendable {
+    /// Declared MIME type of the image (image/png, image/jpeg, image/webp or image/gif).
+    public var mime: String
+    /// Standard base64-encoded image bytes.
+    public var data: String
+    /// Optional filename supplied by the client for display and fallback notes.
+    public var name: String?
+
+    public init(mime: String = "", data: String = "", name: String? = nil) {
+        self.mime = mime
+        self.data = data
+        self.name = name
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case mime
+        case data
+        case name
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.mime = (try? c.decodeIfPresent(String.self, forKey: .mime)) ?? ""
+        self.data = (try? c.decodeIfPresent(String.self, forKey: .data)) ?? ""
+        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
+    }
+}
+
 /// The body of POST /api/v1/todos/{id}/asks/{ask}/answer (#10465), the answer to one of the to-do's own asks, named
-/// by its view's ask id: at most one of option, response, text and outcome. None is the ask's one action: a failed
-/// start started again, a conclusion that says the work cannot be done acknowledged. A run's ask is answered at its
-/// card, not here. The operation's id is the X-Persona-Op-Id header, never the body.
+/// by its view's ask id: at most one of option, response, text/images (custom reply) and outcome. None is the ask's
+/// one action: a failed start started again, a conclusion that says the work cannot be done acknowledged. A run's ask
+/// is answered at its card, not here. The operation's id is the X-Persona-Op-Id header, never the body.
 public nonisolated struct TodoAskAnswer: Codable, Hashable, Sendable {
     /// The label of one of a decision's options, as its ask lists it; the recommended one takes the recommendation.
     public var option: String?
@@ -1570,19 +1600,23 @@ public nonisolated struct TodoAskAnswer: Codable, Hashable, Sendable {
     /// The owner's own words answering a decision, at most 4000 characters (400 beyond): sent to the to-do's Agent as
     /// they are, and kept with its decisions.
     public var text: String?
-    /// With a text answer and collaboration roles enabled, the runtime explicitly requested for a new worker if the
-    /// existing session cannot continue. Does not switch a live or resumed session.
+    /// Optional images attached to a custom decision reply (alone or with text; mutually exclusive with option,
+    /// response and outcome). Requires the decision_reply_images capability.
+    public var images: [TodoAskAnswerImage]?
+    /// With a custom reply (text and/or images) and collaboration roles enabled, the runtime explicitly requested for
+    /// a new worker if the existing session cannot continue. Does not switch a live or resumed session.
     public var successorRuntime: String?
     public var outcome: String?
     /// With outcome undo: the receipt the decline answered.
     public var receipt: String?
 
-    public init(option: String? = nil, executionMode: String? = nil, executionRevision: String? = nil, response: String? = nil, text: String? = nil, successorRuntime: String? = nil, outcome: String? = nil, receipt: String? = nil) {
+    public init(option: String? = nil, executionMode: String? = nil, executionRevision: String? = nil, response: String? = nil, text: String? = nil, images: [TodoAskAnswerImage]? = nil, successorRuntime: String? = nil, outcome: String? = nil, receipt: String? = nil) {
         self.option = option
         self.executionMode = executionMode
         self.executionRevision = executionRevision
         self.response = response
         self.text = text
+        self.images = images
         self.successorRuntime = successorRuntime
         self.outcome = outcome
         self.receipt = receipt
@@ -1594,6 +1628,7 @@ public nonisolated struct TodoAskAnswer: Codable, Hashable, Sendable {
         case executionRevision = "execution_revision"
         case response
         case text
+        case images
         case successorRuntime = "successor_runtime"
         case outcome
         case receipt
@@ -1606,6 +1641,7 @@ public nonisolated struct TodoAskAnswer: Codable, Hashable, Sendable {
         self.executionRevision = try? c.decodeIfPresent(String.self, forKey: .executionRevision)
         self.response = try? c.decodeIfPresent(String.self, forKey: .response)
         self.text = try? c.decodeIfPresent(String.self, forKey: .text)
+        self.images = try? c.decodeIfPresent([TodoAskAnswerImage].self, forKey: .images)
         self.successorRuntime = try? c.decodeIfPresent(String.self, forKey: .successorRuntime)
         self.outcome = try? c.decodeIfPresent(String.self, forKey: .outcome)
         self.receipt = try? c.decodeIfPresent(String.self, forKey: .receipt)

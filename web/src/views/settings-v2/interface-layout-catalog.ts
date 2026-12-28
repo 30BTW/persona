@@ -1174,6 +1174,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "core/conversation.task-tray-finished", titleKey: "settings-ui-layout.item_tray_finished", descKey: "settings-ui-layout.item_tray_finished_desc", icon: "check", defaultVisibility: "hidden" },
       { id: "core/conversation.task-tray-wrapup", titleKey: "settings-ui-layout.item_tray_wrapup", descKey: "settings-ui-layout.item_tray_wrapup_desc", icon: "inbox", defaultVisibility: "hidden" },
       { id: "core/conversation.task-tray-summary", titleKey: "settings-ui-layout.item_tray_summary", descKey: "settings-ui-layout.item_tray_summary_desc", icon: "sparkles", defaultVisibility: "hidden" },
+      { id: "core/conversation.decision-reply-images", titleKey: "settings-ui-layout.item_decision_reply_images", descKey: "settings-ui-layout.item_decision_reply_images_desc", icon: "clip", defaultVisibility: "hidden" },
     ],
   },
   {

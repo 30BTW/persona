@@ -96,6 +96,7 @@
 | [main-background-to-notifications](#main-background-to-notifications) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `experiment` |
 | [plan-owner-confirm-unverified](#plan-owner-confirm-unverified) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [queued-model-change](#queued-model-change) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
+| [decision-reply-images](#decision-reply-images) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 
 ## Item profiles
 
@@ -1684,3 +1685,24 @@
 6. **Evidence**:
    - Issues: [#38181](https://github.com/nwverse/persona/issues/38181), [#38215](https://github.com/nwverse/persona/issues/38215), [#38280](https://github.com/nwverse/persona/issues/38280), [#38346](https://github.com/nwverse/persona/issues/38346), [#38360](https://github.com/nwverse/persona/issues/38360), [#38384](https://github.com/nwverse/persona/issues/38384)
    - Paths: `integrations/antigravity/src/pending-model.ts`, `server/internal/node/runtimes_events.go`, `web/src/lib/session-panel.ts`, `web/src/lib/session-models.ts`, `apple/Persona/Views/Chat/SessionModes.swift`, `apple/Persona/App/AppModel+QueuedModel.swift`, `harmony/entry/src/main/ets/core/QueuedModelChange.ts`, `harmony/entry/src/main/ets/models/SessionComposerModes.ets`, `harmony/entry/src/main/ets/components/SessionComposerModeChip.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/tests/wave108-queue.mjs`
+
+### decision-reply-images
+
+**Title:** Support image attachments in Needs-you decision custom replies · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Check `hello.features` for `decision_reply_images` before offering image attachments in a Needs-you decision custom reply composer.
+   - Send validated, scaled `images` (`[{mime, data, name?}]`) on `POST /api/v1/todos/{id}/asks/{ask}/answer` (or `/tasks/{id}/asks/{ask}/answer` / `POST /api/v1/assistant/conversations/{id}/route`), supporting image-only or text+image replies.
+   - Show thumbnail preview, preparing state, and removal before send, and retain draft + images on recoverable failures.
+2. **Impact**: People answering a Needs-you decision card in their own words can attach screenshots or reference images directly without leaving the card.
+3. **Rollout**: Gated on `decision_reply_images` advertised by the Hub when all connected managers support it. Older managers reject image-bearing replies fail-closed with `501 decision_reply_images_unsupported` (`delivered: "none"`); image-less replies stay unchanged.
+4. **Client status**:
+   - **Server** (`shipped`): Accepts `images` on `TodoAskAnswer` and conversation route decision answers, validates against Hub image limits, persists in `decision_images` under the `reply:` namespace, enforces replay digest matching, and forwards images to live/resumed/successor Agents and supervisor handoffs (#45841).
+   - **Web** (`shipped`): Supports clipboard paste, drag-and-drop, opt-in file picker (`core/conversation.decision-reply-images`, default hidden), thumbnail preview/removal, and image-only or text+image sends in `DecisionReply.tsx` (#45841).
+   - **iOS** (`gap`): Decision custom reply UI still accepts text only; generated `TodoAskAnswer.images` wire field is available.
+   - **Android** (`gap`): Decision custom reply UI still accepts text only; generated `TodoAskAnswer.images` wire field is available.
+   - **Harmony** (`gap`): Decision custom reply UI still accepts text only; generated `TodoAskAnswer.images` wire field is available.
+5. **Exit bar**: Every client supporting Needs-you custom replies allows attaching scaled images when `decision_reply_images` is advertised.
+6. **Evidence**:
+   - Issues: [#45841](https://github.com/nwverse/persona/issues/45841)
+   - Paths: `schema/wire/todo-view.schema.json`, `server/internal/assistant/task/taskapp/decision_reply_images.go`, `server/internal/hub/httpauth/side_images.go`, `web/src/views/assistant/DecisionReply.tsx`, `web/src/views/assistant/DecisionReply.images.test.tsx`

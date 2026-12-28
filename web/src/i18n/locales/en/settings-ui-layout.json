@@ -951,6 +951,8 @@
   "item_tray_running_desc": "Show tasks currently running in the task tray.",
   "item_tray_summary": "Progress Summary",
   "item_tray_summary_desc": "Show the pinned progress summary capsule in the task tray.",
+  "item_decision_reply_images": "Attach Images in Decision Replies",
+  "item_decision_reply_images_desc": "Show the image picker button in Needs-you custom reply fields.",
   "item_tray_verify": "To verify",
   "item_tray_verify_desc": "Show completed tasks waiting for your verification in the task tray.",
   "item_tray_wrapup": "Wrap up",

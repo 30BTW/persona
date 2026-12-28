@@ -340,6 +340,9 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 		// The text goes through Persona's route with its source, as an A2A start's: never the owner typing (#26538).
 		id, _ := params["client_msg_id"].(string)
 		startParams["client_msg_id"], startParams["message_source"] = cmp.Or(id, "agent-resume:"+randomHex(16)), params["message_source"]
+		if imgs, ok := params["images"]; ok {
+			startParams["images"] = imgs
+		}
 	}
 	s.autonomyEngine().ForwardContentTaintParam(startParams, params)
 	resumeTodoID := ""

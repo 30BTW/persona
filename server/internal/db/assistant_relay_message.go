@@ -112,6 +112,9 @@ type RelayMessage[Request, Reply any] struct {
 	WakeReason     string              `json:"wake_reason,omitempty"`
 	CoalescedCount int                 `json:"coalesced_count,omitempty"`
 	ContentTaint   *proto.ContentTaint `json:"content_taint,omitzero"`
+	// DecisionImageRefs encodes lightweight (todo_id, ask_key) references to durable decision_images reply rows so
+	// supervisor and expired-question relays attach image bytes at send time without persisting base64 in relay state.
+	DecisionImageRefs string `json:"decision_image_refs,omitempty"`
 	// LaterID belongs to the dedicated persistence row and is never serialized into relay state.
 	LaterID int64 `json:"-"`
 }

@@ -3330,3 +3330,38 @@ items:
         - harmony/entry/src/main/ets/components/SessionComposerModeChip.ets
         - harmony/entry/src/main/ets/components/AssistantModelSheet.ets
         - harmony/tests/wave108-queue.mjs
+  - id: decision-reply-images
+    title: Support image attachments in Needs-you decision custom replies
+    priority: P2
+    kind: feature
+    client_changes:
+      - Check `hello.features` for `decision_reply_images` before offering image attachments in a Needs-you decision custom reply composer.
+      - Send validated, scaled `images` (`[{mime, data, name?}]`) on `POST /api/v1/todos/{id}/asks/{ask}/answer` (or `/tasks/{id}/asks/{ask}/answer` / `POST /api/v1/assistant/conversations/{id}/route`), supporting image-only or text+image replies.
+      - Show thumbnail preview, preparing state, and removal before send, and retain draft + images on recoverable failures.
+    impact: People answering a Needs-you decision card in their own words can attach screenshots or reference images directly without leaving the card.
+    rollout: "Gated on `decision_reply_images` advertised by the Hub when all connected managers support it. Older managers reject image-bearing replies fail-closed with `501 decision_reply_images_unsupported` (`delivered: \"none\"`); image-less replies stay unchanged."
+    clients:
+      server:
+        status: shipped
+        note: "Accepts `images` on `TodoAskAnswer` and conversation route decision answers, validates against Hub image limits, persists in `decision_images` under the `reply:` namespace, enforces replay digest matching, and forwards images to live/resumed/successor Agents and supervisor handoffs (#45841)."
+      web:
+        status: shipped
+        note: "Supports clipboard paste, drag-and-drop, opt-in file picker (`core/conversation.decision-reply-images`, default hidden), thumbnail preview/removal, and image-only or text+image sends in `DecisionReply.tsx` (#45841)."
+      ios:
+        status: gap
+        note: "Decision custom reply UI still accepts text only; generated `TodoAskAnswer.images` wire field is available."
+      android:
+        status: gap
+        note: "Decision custom reply UI still accepts text only; generated `TodoAskAnswer.images` wire field is available."
+      harmony:
+        status: gap
+        note: "Decision custom reply UI still accepts text only; generated `TodoAskAnswer.images` wire field is available."
+    exit_bar: Every client supporting Needs-you custom replies allows attaching scaled images when `decision_reply_images` is advertised.
+    evidence:
+      issues: [45841]
+      paths:
+        - schema/wire/todo-view.schema.json
+        - server/internal/assistant/task/taskapp/decision_reply_images.go
+        - server/internal/hub/httpauth/side_images.go
+        - web/src/views/assistant/DecisionReply.tsx
+        - web/src/views/assistant/DecisionReply.images.test.tsx

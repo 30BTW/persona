@@ -200,6 +200,11 @@ const (
 	// manager names it, and fails closed with 501 if a request carries images for an older manager so they are never
 	// silently dropped.
 	CapabilityAssistantAsideImages = "assistant_aside_images"
+	// CapabilityDecisionReplyImages: the manager accepts image attachments (alone or with text) on Needs-you decision
+	// custom replies (POST /api/v1/todos/{id}/asks/{ask}/answer, /tasks/{id}/asks/{ask}/answer and
+	// /assistant/conversations/{id}/route, #45841). The hub lists decision_reply_images only while every connected
+	// manager names it, and fails closed with 501 if a request carries images for an older manager.
+	CapabilityDecisionReplyImages = "decision_reply_images"
 )
 
 // BusLanesHello is the hub's matching opt-in, returned only to a manager that offered lanes.

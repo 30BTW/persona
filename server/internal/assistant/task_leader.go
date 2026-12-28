@@ -461,7 +461,7 @@ func (s *Service) escalateLeaderSignalAs(ctx context.Context, g superviseSignal,
 			short(sid), g.Kind, clip(oneLine(g.Detail), 300)), "leader-unconfirmed@"
 	}
 	return superviseSignal{Todo: g.Todo, Kind: sigDecide, To: up, Key: key + g.Todo + "@" + g.Kind + "@" + g.Key,
-		Detail: why, At: g.At, Unreachable: true, Rewound: g.Rewound, Untold: g.Untold}
+		Detail: why, At: g.At, Unreachable: true, Rewound: g.Rewound, Untold: g.Untold, DecisionImageAskKey: g.DecisionImageAskKey}
 }
 
 // leaderRoute says where signal g of a task goes when its supervisor is a leader agent: handled false for any other
@@ -718,6 +718,9 @@ func (s *Service) sendLeaderSupervision(ctx context.Context, lead TodoAgent, tex
 		return err
 	}
 	params := sendParams(lead.SessionID, text, false)
+	if err := s.accept.replyImages.LoadSignalImagesToParams(ctx, s.store(), params, taskapp.EncodeSignalImageRefs(list, func(g superviseSignal) (string, string) { return g.Todo, g.DecisionImageAskKey })); err != nil {
+		return beforeNodeWrite(DeviceSessionSend, err)
+	}
 	var reply todoNodeReceipt
 	if id != "" {
 		params["client_msg_id"] = id

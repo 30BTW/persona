@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -256,7 +255,8 @@ func writeError(w http.ResponseWriter, err error) {
 }
 
 // RouteConversation handles an authorized task message. Only verification
-// feedback has a bounded response wait. Decisions keep their pending receipt.
+// feedback has a bounded response wait. Decisions keep their pending receipt
+// and may carry validated reply images.
 func RouteConversation(w http.ResponseWriter, r *http.Request, start func(func()),
 	verify func(context.Context, string, string, string, string) (wire.FeedItem, error),
 	decide func(context.Context, string, string, string, string) (wire.FeedItem, wire.TodoAskAnswered, error),
@@ -264,17 +264,14 @@ func RouteConversation(w http.ResponseWriter, r *http.Request, start func(func()
 	writeTypedNothing func(http.ResponseWriter, int, string, error), writeFailure func(error, bool),
 ) {
 	var in struct {
-		TodoID       string `json:"todo_id"`
-		Text         string `json:"text"`
-		AskedAt      string `json:"asked_at"`
-		Verification bool   `json:"verification"`
+		TodoID       string                    `json:"todo_id"`
+		Text         string                    `json:"text"`
+		AskedAt      string                    `json:"asked_at"`
+		Verification bool                      `json:"verification"`
+		Images       []wire.TodoAskAnswerImage `json:"images"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		writeTypedNothing(w, http.StatusBadRequest, "", err)
-		return
-	}
-	if strings.TrimSpace(in.Text) == "" || in.TodoID == "" {
-		writeTypedNothing(w, http.StatusBadRequest, "", errors.New("todo_id and text are required"))
+	ctx, ok := DecodeConversationRoute(r.Context(), w, r, &in, &in.TodoID, &in.Text, &in.AskedAt, &in.Verification, &in.Images)
+	if !ok {
 		return
 	}
 	var it wire.FeedItem
@@ -282,13 +279,13 @@ func RouteConversation(w http.ResponseWriter, r *http.Request, start func(func()
 	var err error
 	if in.Verification {
 		conversation := r.PathValue("id")
-		it, err = awaitVerificationFeedback(r.Context(), start, func(ctx context.Context) (wire.FeedItem, error) {
-			return verify(ctx, conversation, in.TodoID, in.AskedAt, in.Text)
+		it, err = awaitVerificationFeedback(ctx, start, func(waitCtx context.Context) (wire.FeedItem, error) {
+			return verify(waitCtx, conversation, in.TodoID, in.AskedAt, in.Text)
 		})
 	} else if in.AskedAt != "" {
-		it, answered, err = decide(r.Context(), r.PathValue("id"), in.TodoID, in.AskedAt, in.Text)
+		it, answered, err = decide(ctx, r.PathValue("id"), in.TodoID, in.AskedAt, in.Text)
 	} else {
-		it, err = send(r.Context(), r.PathValue("id"), in.TodoID, in.Text)
+		it, err = send(ctx, r.PathValue("id"), in.TodoID, in.Text)
 	}
 	if err != nil { // 409 with delivered: send_in_doubt for words that may be with the Agent (todo_write_outcome.go)
 		writeFailure(err, in.AskedAt != "")

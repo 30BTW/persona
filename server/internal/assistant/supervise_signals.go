@@ -144,6 +144,8 @@ type superviseSignal struct {
 	Todo, Kind, Key string
 	// DecisionAskedAt identifies the decision even when a newer signal inherits an older queue position.
 	DecisionAskedAt time.Time `json:"decision_asked_at,omitzero"`
+	// DecisionImageAskKey names persisted owner reply images in decision_images for supervisor delivery.
+	DecisionImageAskKey string `json:"decision_image_ask_key,omitempty"`
 	// Held marks a sigEscalated whose decision is still held for the briefing (can_wait, no phone
 	// push and no card yet): the main digest renders the not-pushed variant (#33596). HeldTimeout
 	// marks the 2h no-briefing fallback rather than a decision blocking the direction's only work.

@@ -362,6 +362,7 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
         { id: "core/conversation.task-tray-finished", visibility: "hidden" },
         { id: "core/conversation.task-tray-wrapup", visibility: "hidden" },
         { id: "core/conversation.task-tray-summary", visibility: "hidden" },
+        { id: "core/conversation.decision-reply-images", visibility: "hidden" },
       ],
     },
     "web:regular": {
@@ -378,6 +379,7 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
         { id: "core/conversation.task-tray-finished", visibility: "hidden" },
         { id: "core/conversation.task-tray-wrapup", visibility: "hidden" },
         { id: "core/conversation.task-tray-summary", visibility: "hidden" },
+        { id: "core/conversation.decision-reply-images", visibility: "hidden" },
       ],
     },
   },

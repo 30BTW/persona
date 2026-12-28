@@ -945,6 +945,8 @@
   "item_tray_running_desc": "実行中のタスクのカプセルをトレイに表示します。",
   "item_tray_summary": "進捗サマリー",
   "item_tray_summary_desc": "ピン留めされた進捗サマリーのカプセルをトレイに表示します。",
+  "item_decision_reply_images": "判断の返信に画像を添付",
+  "item_decision_reply_images_desc": "「要確認」のカスタム返信欄に画像選択ボタンを表示します。",
   "item_tray_verify": "確認待ち",
   "item_tray_verify_desc": "検収・確認待ちのタスクのカプセルをトレイに表示します。",
   "item_tray_wrapup": "まとめ",
