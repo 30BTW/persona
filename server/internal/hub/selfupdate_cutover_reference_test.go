@@ -340,7 +340,9 @@ func runSplitTableDrill(t *testing.T, base string, previous, compressed []byte, 
 		if err := os.Mkdir(bindir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(bindir, "pg_dump"), []byte("#!/bin/sh\nexit 17\n"), 0o700); err != nil {
+		// The preflight client check must pass so the failure still happens in the stopped backup.
+		script := "#!/bin/sh\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    --exclude-schema=*) exit 0 ;;\n  esac\ndone\nexit 17\n"
+		if err := os.WriteFile(filepath.Join(bindir, "pg_dump"), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		env[2] = "PATH=" + bindir + string(os.PathListSeparator) + os.Getenv("PATH")

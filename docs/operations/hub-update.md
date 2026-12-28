@@ -1550,7 +1550,8 @@ the Hub machine needs `pg_dump`, `pg_restore`, and `psql`. The controlled dump u
 compression against every affected database before writers stop, so a client that is missing, older
 than the server, or built without zstd is blocked before any downtime. Homebrew's `libpq` formula is
 built without zstd; on a machine where PostgreSQL runs in Docker, install a full client package such as
-`postgresql@18` instead. `pg_dump` may be newer than the server but must not be older (the server
+`postgresql@18` instead. Take `pg_restore` from the same installation: the check covers `pg_dump` only, and the manual
+restore command has to read the zstd archive. `pg_dump` may be newer than the server but must not be older (the server
 itself is PostgreSQL 16 or newer). If a client is unusable despite the check, the dump fails with a
 compression-algorithm or server-version error before `may_commit`, no controlled migration starts, and
 the previous programs remain available for rollback.

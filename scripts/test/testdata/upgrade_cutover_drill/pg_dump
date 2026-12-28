@@ -26,7 +26,8 @@ def observe(boundary):
 
 command = [os.environ["DRILL_PG_BIN"] + "/pg_dump", *sys.argv[1:]]
 if not any(arg.startswith("--snapshot=") for arg in sys.argv[1:]):
-    if Path(os.environ["DRILL_DUMPS"] + ".fail").exists():
+    # The client check before the update must pass, or the failure never reaches the stopped backup.
+    if "--exclude-schema=*" not in sys.argv[1:] and Path(os.environ["DRILL_DUMPS"] + ".fail").exists():
         Path(os.environ["DRILL_DUMPS"]).write_text("required Web backup refused")
         sys.exit(17)
     os.execv(command[0], command)
