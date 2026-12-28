@@ -94,7 +94,7 @@ func TestRapidSelectionAndIDStability(t *testing.T) {
 		ttsRows := []map[string]any{}
 		for i := range rows {
 			for _, list := range []struct {
-				dst *[]ep
+				dst  *[]ep
 				rows *[]map[string]any
 				host string
 			}{{&stt, &sttRows, "stt"}, {&tts, &ttsRows, "tts"}} {
@@ -124,7 +124,7 @@ func TestRapidSelectionAndIDStability(t *testing.T) {
 			"stt": stt[selectIdx].name, "tts": tts[selectIdx].name,
 		}
 		raw, _ := json.Marshal(map[string]any{
-			"services": []map[string]any{svc},
+			"services":     []map[string]any{svc},
 			"stt_services": sttRows, "tts_services": ttsRows,
 		})
 		cfg, err := parseSettings(raw, sec)

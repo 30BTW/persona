@@ -33,6 +33,8 @@
       "todos.read"
     ],
     "network": [
+      "api.deepseek.com",
+      "openspeech.bytedance.com",
       "config:services[].url:http",
       "config:stt_services[].url:http",
       "config:tts_services[].url:http",
@@ -138,7 +140,7 @@
               "type": "string",
               "format": "uri",
               "title": "服务地址",
-              "description": "实时协议填 wss://<主机>/v1/live（内网可用 ws://）；模型网关填网关基础地址（自动转换为 /v1/live）；流水线填 http(s)://<主机>/v1。火山实时对话填 https://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue",
+              "description": "实时协议填 wss://<主机>/v1/live（内网可用 ws://）；模型网关填网关基础地址（自动转换为 /v1/live）；流水线填 http(s)://<主机>/v1。火山实时对话填 wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue",
               "pattern": "^(?:wss?|https?)://[^/?#\\s]+"
             },
             "models": {

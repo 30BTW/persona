@@ -25,7 +25,7 @@
         },
         "url": {
           "title": "サービスアドレス",
-          "description": "リアルタイム系は wss://<host>/v1/live（信頼できる LAN では ws:// 可）。ゲートウェイ種別はゲートウェイのベースアドレス（/v1/live に変換）。パイプラインは http(s)://<host>/v1。Volcengine は https://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue を入力します。"
+          "description": "リアルタイム系は wss://<host>/v1/live（信頼できる LAN では ws:// 可）。ゲートウェイ種別はゲートウェイのベースアドレス（/v1/live に変換）。パイプラインは http(s)://<host>/v1。Volcengine は wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue を入力します。"
         },
         "models": {
           "title": "モデル",

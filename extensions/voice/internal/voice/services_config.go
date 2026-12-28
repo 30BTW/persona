@@ -130,8 +130,8 @@ func parseSettings(raw json.RawMessage, secrets map[string]string) (Config, erro
 		ttsEp := selectSpeechEndpoint(e.TTS, ttsEndpoints)
 		p, usable := buildServiceProvider(e, kind, key, sttEp, ttsEp, &c.Warnings)
 		if !usable {
-			if kind == KindPipeline {
-				hasPipeline = true
+			if kind == KindPipeline || kind == KindDeepSeek {
+				hasPipeline = hasPipeline || kind == KindPipeline
 				if !sttEp.usable {
 					pipelineMissingSTT = true
 				}
@@ -139,7 +139,8 @@ func parseSettings(raw json.RawMessage, secrets map[string]string) (Config, erro
 					pipelineMissingTTS = true
 				}
 			}
-			if strings.TrimSpace(e.URL) == "" {
+			// DeepSeek and Volcengine have a fixed address, so an empty one is not missing.
+			if strings.TrimSpace(e.URL) == "" && kind != KindDeepSeek && kind != KindVolc {
 				missingURL = true
 			} else if key == "" && !allowsKeylessForm(kind, e.URL) {
 				missingKey = true
@@ -262,6 +263,9 @@ func buildServiceProvider(e serviceEntry, kind, key string, stt, tts speechEndpo
 			} else {
 				return Provider{}, false
 			}
+		}
+		if kind == KindDeepSeek && key == "" && !keyless {
+			return Provider{}, false
 		}
 		chatURL, _, ok := DerivePipelineChatURL(strings.TrimSpace(e.URL))
 		if !ok {

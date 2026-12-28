@@ -1088,8 +1088,8 @@
       "why": "Test fixtures building runtime Config and entry settings."
     },
     {
-      "dst": "internal/voice/test_merge_shim_test.go",
-      "why": "Test-only adapter from the old single-form fixtures into the entry-list settings; no production Sources type."
+      "dst": "internal/voice/endpoint_selection_test.go",
+      "why": "Endpoint selection by id or name, unusable rows and stable service ids."
     },
     {
       "dst": "internal/voice/speech_services_config.go",

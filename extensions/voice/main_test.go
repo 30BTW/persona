@@ -196,6 +196,7 @@ func TestManifestIndependentServiceContract(t *testing.T) {
 		t.Errorf("permissions.hub %v, want %v", m.Permissions.Hub, want)
 	}
 	wantNetwork := []string{
+		"api.deepseek.com", "openspeech.bytedance.com", // the fixed addresses of the DeepSeek and Volcengine presets
 		"config:services[].url:http", "config:stt_services[].url:http", "config:tts_services[].url:http",
 		"config:avatar_url:http", "config:avatar_room_url:http",
 	}

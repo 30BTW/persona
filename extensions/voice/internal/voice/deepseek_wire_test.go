@@ -136,6 +136,37 @@ func TestDeepSeekEntryDefaults(t *testing.T) {
 	}
 }
 
+// A DeepSeek service on the public address needs its own key; the settings name what is missing.
+func TestDeepSeekEntrySaysWhatIsMissing(t *testing.T) {
+	const services = `"services":[{"_id":"ds","kind":"deepseek"}]`
+	stt := `"stt_services":[{"_id":"stt","url":"` + deepSeekSTTURL + `","format":"deepseek"}]`
+	tts := `"tts_services":[{"_id":"tts","url":"` + deepSeekTTSURL + `","format":"deepseek"}]`
+	speech := map[string]string{"stt": "stt", "tts": "tts"}
+	all := map[string]string{"ds": "chat", "stt": "stt", "tts": "tts"}
+	for _, c := range []struct {
+		name, raw string
+		secrets   map[string]string
+		setup     string
+	}{
+		{"no chat key", `{` + services + `,` + stt + `,` + tts + `}`, speech, SetupKey},
+		{"no recognition", `{` + services + `,` + tts + `}`, all, SetupPipelineSTT},
+		{"no synthesis", `{` + services + `,` + stt + `}`, all, SetupPipelineTTS},
+		{"no speech services", `{` + services + `}`, all, SetupPipelineSTTAndTTS},
+		{"volc without key", `{"services":[{"_id":"v","kind":"volc"}]}`, nil, SetupKey},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg, err := parseSettings(json.RawMessage(c.raw), c.secrets)
+			if err != nil || len(cfg.Providers) != 0 || cfg.Setup != c.setup {
+				t.Fatalf("setup=%q providers=%d err=%v, want %q", cfg.Setup, len(cfg.Providers), err, c.setup)
+			}
+		})
+	}
+	local, err := parseSettings(json.RawMessage(`{"services":[{"_id":"ds","kind":"deepseek","url":"http://127.0.0.1:8000"}],`+stt+`,`+tts+`}`), speech)
+	if err != nil || len(local.Providers) != 1 {
+		t.Fatalf("a local address without a key: %+v, %v", local, err)
+	}
+}
+
 func TestDeepSeekEntryAppearsInModelList(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" {

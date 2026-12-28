@@ -25,7 +25,7 @@
         },
         "url": {
           "title": "Service address",
-          "description": "Real-time protocols: wss://<host>/v1/live (ws:// allowed on a trusted LAN). Gateway preset: the gateway base address, converted to /v1/live. Pipeline: http(s)://<host>/v1. Volcengine: https://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue."
+          "description": "Real-time protocols: wss://<host>/v1/live (ws:// allowed on a trusted LAN). Gateway preset: the gateway base address, converted to /v1/live. Pipeline: http(s)://<host>/v1. Volcengine: wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue."
         },
         "models": {
           "title": "Models",
