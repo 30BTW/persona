@@ -871,3 +871,180 @@ func TestPendingPortraitRestoreLifecycleAndClearing(t *testing.T) {
 		t.Fatal("second ClearPortraitRestorePending should return false")
 	}
 }
+
+func TestUntargetedPortraitRejectScopesPerClaimMatchedLedgerRefs(t *testing.T) {
+	dir := t.TempDir()
+	s := NewState()
+	s.Rules["lr-r1"] = makeSynthRule("lr-r1", "Water ferns only at noon", StatusActive, "ev-a")
+	s.Rules["lr-r2"] = makeSynthRule("lr-r2", "Mist orchids only at midnight", StatusActive, "ev-b")
+
+	claims := []ClaimOpRecord{
+		{
+			ClaimID:     "pc-target",
+			EvidenceIDs: []string{"ev-target", "ev-a", "ev-b"},
+			Before:      ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Combined greenhouse schedule"},
+			After:       ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Combined greenhouse schedule"},
+		},
+		{
+			ClaimID:     "pc-only-r1",
+			EvidenceIDs: []string{"ev-c1", "ev-a@chats/1@2026-12-01"},
+			Before:      ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Fern watering cadence"},
+			After:       ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Fern watering cadence"},
+		},
+		{
+			ClaimID:     "pc-only-r2",
+			EvidenceIDs: []string{"ev-c2", "ev-b"},
+			Before:      ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Orchid misting cadence"},
+			After:       ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Orchid misting cadence"},
+		},
+		{
+			ClaimID: "pc-text-match-r2",
+			Before:  ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Mist orchids only at midnight"},
+			After:   ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Mist orchids only at midnight"},
+		},
+		{
+			ClaimID: "pc-useredit-match-r2",
+			Before:  ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Original phrasing", UserEditText: "Mist orchids only at midnight"},
+			After:   ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Original phrasing", UserEditText: "Mist orchids only at midnight"},
+		},
+		{
+			ClaimID:     "pc-unrelated-evidence",
+			EvidenceIDs: []string{"ev-portrait-only"},
+			Before:      ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Portrait-only reflection"},
+			After:       ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Portrait-only reflection"},
+		},
+		{
+			ClaimID: "pc-legacy-no-evidence",
+			Before:  ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Legacy caller claim without evidence"},
+			After:   ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Legacy caller claim without evidence"},
+		},
+		{
+			ClaimID:     "pc-explicit-other",
+			LedgerRef:   "lr-other",
+			EvidenceIDs: []string{"ev-a"},
+			Before:      ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Explicitly linked to lr-other"},
+			After:       ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Explicitly linked to lr-other"},
+		},
+		{
+			ClaimID:     "pc-dup-target-text",
+			EvidenceIDs: []string{"ev-dup", "ev-a"},
+			Before:      ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Combined greenhouse schedule"},
+			After:       ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Combined greenhouse schedule"},
+		},
+		{
+			ClaimID:     "pc-raw-rule-id-in-ev",
+			EvidenceIDs: []string{"lr-r2"},
+			Before:      ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Unrelated text with direct rule ref in EvidenceIDs"},
+			After:       ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Unrelated text with direct rule ref in EvidenceIDs"},
+		},
+		{
+			ClaimID:     "pc-whitespace-ev",
+			EvidenceIDs: []string{"", "   "},
+			Before:      ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Whitespace-only evidence fallback"},
+			After:       ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Whitespace-only evidence fallback"},
+		},
+	}
+
+	op, isolated := s.RetirePortraitLinkedOperation(
+		"rop-untargeted-scope",
+		"",
+		[]string{"ev-target", "ev-a", "ev-b"},
+		"Combined greenhouse schedule",
+		"portrait_reject",
+		"2026-12-08",
+		"portrait_rejected",
+		"c-scope",
+		"pc-target",
+		claims,
+		nil,
+	)
+	if isolated {
+		t.Fatal("expected non-isolated untargeted retirement")
+	}
+
+	// Verify Clone deep-copies EvidenceIDs without aliasing internal state.
+	cloned := op.Clone()
+	if len(cloned.Claims[0].EvidenceIDs) == 0 {
+		t.Fatal("expected EvidenceIDs on cloned target claim")
+	}
+	cloned.Claims[0].EvidenceIDs[0] = "mutated-id"
+	if op.Claims[0].EvidenceIDs[0] == "mutated-id" {
+		t.Fatal("ClaimOpRecord.Clone aliased EvidenceIDs slice")
+	}
+
+	// Verify disk round-trip preserves EvidenceIDs and scoped MatchedLedgerRefs.
+	if err := SaveState(dir, s); err != nil {
+		t.Fatalf("SaveState: %v", err)
+	}
+	reloaded, err := LoadState(dir)
+	if err != nil {
+		t.Fatalf("LoadState: %v", err)
+	}
+	storedOp, ok := reloaded.FindRetirementOp(op.ID)
+	if !ok {
+		t.Fatalf("op %s not found after reload", op.ID)
+	}
+	byID := map[string]ClaimOpRecord{}
+	for _, rec := range storedOp.Claims {
+		byID[rec.ClaimID] = rec
+	}
+
+	check := func(id, wantRef string, wantMatched []string) {
+		t.Helper()
+		rec, exists := byID[id]
+		if !exists {
+			t.Fatalf("claim %s missing from stored op", id)
+		}
+		if rec.LedgerRef != wantRef || !slices.Equal(rec.MatchedLedgerRefs, wantMatched) {
+			t.Fatalf("claim %s = (LedgerRef=%q, MatchedLedgerRefs=%v), want (%q, %v)",
+				id, rec.LedgerRef, rec.MatchedLedgerRefs, wantRef, wantMatched)
+		}
+	}
+
+	check("pc-target", "lr-r1", []string{"lr-r1", "lr-r2"})
+	check("pc-only-r1", "lr-r1", []string{"lr-r1"})
+	check("pc-only-r2", "lr-r2", []string{"lr-r2"})
+	check("pc-text-match-r2", "lr-r2", []string{"lr-r2"})
+	check("pc-useredit-match-r2", "lr-r2", []string{"lr-r2"})
+	check("pc-unrelated-evidence", "", nil)
+	check("pc-legacy-no-evidence", "lr-r1", []string{"lr-r1", "lr-r2"})
+	check("pc-explicit-other", "lr-other", nil)
+	check("pc-dup-target-text", "lr-r1", []string{"lr-r1", "lr-r2"})
+	check("pc-raw-rule-id-in-ev", "lr-r2", []string{"lr-r2"})
+	check("pc-whitespace-ev", "lr-r1", []string{"lr-r1", "lr-r2"})
+
+	if !slices.Equal(byID["pc-target"].EvidenceIDs, []string{"ev-target", "ev-a", "ev-b"}) {
+		t.Fatalf("persisted pc-target EvidenceIDs = %v", byID["pc-target"].EvidenceIDs)
+	}
+	if len(byID["pc-legacy-no-evidence"].EvidenceIDs) != 0 {
+		t.Fatalf("legacy claim should preserve empty EvidenceIDs, got %v", byID["pc-legacy-no-evidence"].EvidenceIDs)
+	}
+
+	// Legacy direct caller omitting EvidenceIDs on TargetClaimID whose text equals only one of two
+	// retired rules must still bind TargetClaimID to ALL matched retired rules.
+	sLegacyTarget := NewState()
+	sLegacyTarget.Rules["lr-r1"] = makeSynthRule("lr-r1", "Water ferns only at noon", StatusActive, "ev-a")
+	sLegacyTarget.Rules["lr-r2"] = makeSynthRule("lr-r2", "Mist orchids only at midnight", StatusActive, "ev-b")
+	opLegacyTarget, _ := sLegacyTarget.RetirePortraitLinkedOperation(
+		"rop-legacy-target",
+		"",
+		[]string{"ev-a", "ev-b"},
+		"Mist orchids only at midnight",
+		"portrait_reject",
+		"2026-12-08",
+		"portrait_rejected",
+		"c-legacy",
+		"pc-target",
+		[]ClaimOpRecord{{
+			ClaimID: "pc-target",
+			Before:  ClaimStateSnapshot{Status: entry.PortraitStatusConfirmed, Text: "Mist orchids only at midnight"},
+			After:   ClaimStateSnapshot{Revision: 1, Status: entry.PortraitStatusRejected, Text: "Mist orchids only at midnight"},
+		}},
+		nil,
+	)
+	if len(opLegacyTarget.Claims) != 1 ||
+		opLegacyTarget.Claims[0].LedgerRef != "lr-r1" ||
+		!slices.Equal(opLegacyTarget.Claims[0].MatchedLedgerRefs, []string{"lr-r1", "lr-r2"}) {
+		t.Fatalf("legacy TargetClaimID dropped retired rule: %+v", opLegacyTarget.Claims)
+	}
+}

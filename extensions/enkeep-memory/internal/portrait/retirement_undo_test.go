@@ -546,3 +546,178 @@ func TestDropOrphanedBuildRejectedClaimsOnUndoAndReconcile(t *testing.T) {
 		t.Fatalf("explicitly rejected Revision>=1 claim should never be dropped: ok=%v cl=%+v", ok, clE)
 	}
 }
+
+func TestRejectClaimForOpPopulatesNormalizedEvidenceIDsPerClaim(t *testing.T) {
+	p := New("en")
+	p.GeneratedAt = "2026-12-01T08:00:00Z"
+	p.DataThrough = "2026-12-01"
+	secV, _ := p.Section(entry.PortraitDimValuesBeliefs)
+	secV.Claims = append(secV.Claims,
+		PortraitClaim{
+			ID: "pc-target", Dimension: entry.PortraitDimValuesBeliefs,
+			Text: "Combined fern and orchid cadence", Status: entry.PortraitStatusConfirmed,
+			SourceKind: SourceSelfStatement, Confidence: ConfidenceHigh,
+			EvidenceIDs: []string{"ev-b@chats/2@2026-12-01", "ev-a@chats/1@2026-12-01", "ev-a"},
+			UpdatedAt:   "2026-12-01T08:00:00Z",
+		},
+		PortraitClaim{
+			ID: "pc-c1", Dimension: entry.PortraitDimValuesBeliefs,
+			Text: "Only fern cadence", Status: entry.PortraitStatusConfirmed,
+			SourceKind: SourceSelfStatement, Confidence: ConfidenceHigh,
+			EvidenceIDs: []string{"ev-c1", "ev-a@chats/1@2026-12-01"},
+			UpdatedAt:   "2026-12-01T08:00:00Z",
+		},
+	)
+	p.Normalize()
+
+	ops, _, ok := p.RejectClaimForOp("rop-ev-1", "pc-target", "", []string{"ev-a", "ev-b"}, []string{"ev-a", "ev-b"}, "2026-12-05T10:00:00Z", false)
+	if !ok || len(ops) != 2 {
+		t.Fatalf("RejectClaimForOp: ok=%v ops=%+v, want 2 ops", ok, ops)
+	}
+	byID := map[string]ClaimOp{}
+	for _, op := range ops {
+		byID[op.ClaimID] = op
+	}
+	if !slices.Equal(byID["pc-target"].EvidenceIDs, []string{"ev-a", "ev-b"}) {
+		t.Fatalf("pc-target EvidenceIDs = %v, want [ev-a ev-b]", byID["pc-target"].EvidenceIDs)
+	}
+	if !slices.Equal(byID["pc-c1"].EvidenceIDs, []string{"ev-a", "ev-c1"}) {
+		t.Fatalf("pc-c1 EvidenceIDs = %v, want [ev-a ev-c1]", byID["pc-c1"].EvidenceIDs)
+	}
+	// Mutating returned ClaimOp.EvidenceIDs must not alias PortraitClaim.EvidenceIDs.
+	byID["pc-c1"].EvidenceIDs[0] = "mutated"
+	clC1, _ := p.FindClaim("pc-c1")
+	if slices.Contains(clC1.EvidenceIDs, "mutated") {
+		t.Fatalf("ClaimOp.EvidenceIDs aliased PortraitClaim.EvidenceIDs: %v", clC1.EvidenceIDs)
+	}
+
+	// Verify RejectClaimsForLedgerBatchOp also carries normalized EvidenceIDs (excluding ledger refs).
+	p2 := New("en")
+	p2.GeneratedAt = "2026-12-01T08:00:00Z"
+	p2.DataThrough = "2026-12-01"
+	secG, _ := p2.Section(entry.PortraitDimGuardrails)
+	secG.Claims = append(secG.Claims, PortraitClaim{
+		ID: "pc-g1", Dimension: entry.PortraitDimGuardrails, Text: "Water ferns at noon",
+		Status: entry.PortraitStatusConfirmed, SourceKind: SourceLedgerSynced,
+		Confidence: ConfidenceHigh, GuardrailExempt: true,
+		LedgerRef: "lr-r1", EvidenceIDs: []string{"lr-r1", "ev-a@chats/1@2026-12-01"},
+		UpdatedAt: "2026-12-01T08:00:00Z",
+	})
+	p2.Normalize()
+	batchOps, _ := p2.RejectClaimsForLedgerBatchOp("rop-ev-2", []LedgerRejectSpec{{
+		LedgerRef: "lr-r1", ExclusiveEvIDs: []string{"ev-a"}, Text: "Water ferns at noon",
+		MarkedBy: "ledger_retire", At: "2026-12-05T10:00:00Z", Reason: "retired",
+	}})
+	if len(batchOps) != 1 || !slices.Equal(batchOps[0].EvidenceIDs, []string{"ev-a"}) {
+		t.Fatalf("RejectClaimsForLedgerBatchOp EvidenceIDs = %+v, want [[ev-a]]", batchOps)
+	}
+}
+
+func TestBuildIsolatesUnlinkedRestoredClaimFromTextAndScopedUntargetedTombstones(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	st := &store.State{
+		Entries: map[string]*entry.Entry{
+			"ev-a": {
+				ID: "ev-a", Facet: entry.Judgement, Grain: entry.Action, Type: "decision",
+				Text: "Water ferns only at noon", Status: entry.Candidate, Count: 1, Last: "2026-12-01",
+				Evidence: []entry.Evidence{{
+					Source: entry.SrcAssistant, Ref: "chats/ev-a", Day: "2026-12-01",
+					Who: entry.WhoSelf, Role: "user", Quote: "Water ferns only at noon",
+					Authority: entry.AuthDirectSelfStatement,
+				}},
+			},
+			"ev-b": {
+				ID: "ev-b", Facet: entry.Judgement, Grain: entry.Action, Type: "decision",
+				Text: "Mist orchids only at midnight", Status: entry.Candidate, Count: 1, Last: "2026-12-01",
+				Evidence: []entry.Evidence{{
+					Source: entry.SrcAssistant, Ref: "chats/ev-b", Day: "2026-12-01",
+					Who: entry.WhoSelf, Role: "user", Quote: "Mist orchids only at midnight",
+					Authority: entry.AuthDirectSelfStatement,
+				}},
+			},
+		},
+	}
+
+	// Case 1: Rejected unlinked target blocked by untargeted tombstone whose EvidenceIDs omit ev-a
+	// (e.g., after enforceTombstoneOnClaimScoped enriches a text-only preserved tombstone with ev-b/ev-target)
+	// must NOT cross-infect restored unlinked claim sharing ev-a.
+	existing1 := New("en")
+	existing1.DataThrough = "2026-12-01"
+	secV1, _ := existing1.Section(entry.PortraitDimValuesBeliefs)
+	c1ID := ClaimID(entry.PortraitDimValuesBeliefs, "Noon watering keeps patio ferns thriving")
+	targetID := ClaimID(entry.PortraitDimValuesBeliefs, "Combine fern and orchid schedules")
+	secV1.Claims = append(secV1.Claims,
+		PortraitClaim{
+			ID: targetID, Dimension: entry.PortraitDimValuesBeliefs, Text: "Combine fern and orchid schedules",
+			Status: entry.PortraitStatusRejected, SourceKind: SourceSelfStatement, Confidence: ConfidenceHigh,
+			EvidenceIDs: []string{"ev-target", "ev-a", "ev-b"}, UpdatedAt: "2026-12-05T10:00:00Z",
+		},
+		PortraitClaim{
+			ID: c1ID, Dimension: entry.PortraitDimValuesBeliefs, Text: "Noon watering keeps patio ferns thriving",
+			Status: entry.PortraitStatusConfirmed, SourceKind: SourceUserEdited, Confidence: ConfidenceHigh,
+			UserEdit:    &entry.UserEdit{Text: "Noon watering keeps patio ferns thriving", At: "2026-12-01T08:00:00Z"},
+			EvidenceIDs: []string{"ev-c1", "ev-a"}, UpdatedAt: "2026-12-05T10:00:00Z",
+		},
+	)
+	existing1.AddLineageTombstone(entry.LineageTombstone{
+		EvidenceIDs:     []string{"ev-b", "ev-target"},
+		TextFingerprint: "Combine fern and orchid schedules",
+		MarkedBy:        "portrait_reject",
+		MarkedAt:        "2026-12-05T10:00:00Z",
+	})
+	existing1.Normalize()
+
+	rebuilt1 := Build(st, BuildOptions{
+		Now: now, Lang: "en", DataThrough: "2026-12-01", Existing: existing1,
+		LedgerItems: []entry.ResidentLedgerItem{{
+			ID: "lr-r1", Kind: entry.LedgerKindGuardrail, Scope: "global",
+			Text: "Water ferns only at noon", Status: entry.LedgerStatusActive,
+			Origin: "user_authored", GuardrailExempt: true,
+			CoveredIDs: []string{"ev-a"}, LastEvidenceAt: "2026-12-01",
+		}},
+	})
+	if cl1, ok := rebuilt1.FindClaim(c1ID); !ok || cl1.Status != entry.PortraitStatusConfirmed {
+		t.Fatalf("case 1: unlinked restored claim cross-infected by narrowed untargeted tombstone: ok=%v cl=%+v", ok, cl1)
+	}
+
+	// Case 2: Deleted rule tombstone coalesced with text-only tombstone ({LedgerRef:"lr-r1", EvidenceIDs:nil, TextFingerprint:r1Text})
+	// matching unlinked rejected target must NOT cross-infect unlinked restored claim sharing ev-b.
+	existing2 := New("en")
+	existing2.DataThrough = "2026-12-01"
+	secV2, _ := existing2.Section(entry.PortraitDimValuesBeliefs)
+	c2ID := ClaimID(entry.PortraitDimValuesBeliefs, "Midnight misting shields indoor orchids from dry air")
+	target2ID := ClaimID(entry.PortraitDimValuesBeliefs, "Water ferns only at noon")
+	secV2.Claims = append(secV2.Claims,
+		PortraitClaim{
+			ID: target2ID, Dimension: entry.PortraitDimValuesBeliefs, Text: "Water ferns only at noon",
+			Status: entry.PortraitStatusRejected, SourceKind: SourceSelfStatement, Confidence: ConfidenceHigh,
+			EvidenceIDs: []string{"ev-target", "ev-a", "ev-b"}, UpdatedAt: "2026-12-05T10:00:00Z",
+		},
+		PortraitClaim{
+			ID: c2ID, Dimension: entry.PortraitDimValuesBeliefs, Text: "Midnight misting shields indoor orchids from dry air",
+			Status: entry.PortraitStatusConfirmed, SourceKind: SourceUserEdited, Confidence: ConfidenceHigh,
+			UserEdit:    &entry.UserEdit{Text: "Midnight misting shields indoor orchids from dry air", At: "2026-12-01T08:00:00Z"},
+			EvidenceIDs: []string{"ev-c2", "ev-b"}, UpdatedAt: "2026-12-05T10:00:00Z",
+		},
+	)
+	existing2.AddLineageTombstone(entry.LineageTombstone{
+		LedgerRef:       "lr-r1",
+		TextFingerprint: "Water ferns only at noon",
+		MarkedBy:        "portrait_reject",
+		MarkedAt:        "2026-12-05T10:00:00Z",
+	})
+	existing2.Normalize()
+
+	rebuilt2 := Build(st, BuildOptions{
+		Now: now, Lang: "en", DataThrough: "2026-12-01", Existing: existing2,
+		LedgerItems: []entry.ResidentLedgerItem{{
+			ID: "lr-r2", Kind: entry.LedgerKindGuardrail, Scope: "global",
+			Text: "Mist orchids only at midnight", Status: entry.LedgerStatusActive,
+			Origin: "user_authored", GuardrailExempt: true,
+			CoveredIDs: []string{"ev-b"}, LastEvidenceAt: "2026-12-01",
+		}},
+	})
+	if cl2, ok := rebuilt2.FindClaim(c2ID); !ok || cl2.Status != entry.PortraitStatusConfirmed {
+		t.Fatalf("case 2: unlinked restored claim cross-infected by deleted-rule text tombstone: ok=%v cl=%+v", ok, cl2)
+	}
+}

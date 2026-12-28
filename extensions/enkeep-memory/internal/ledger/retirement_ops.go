@@ -124,6 +124,7 @@ type ClaimOpRecord struct {
 	Dimension         string             `json:"dimension,omitempty"`
 	LedgerRef         string             `json:"ledger_ref,omitempty"`
 	MatchedLedgerRefs []string           `json:"matched_ledger_refs,omitempty"`
+	EvidenceIDs       []string           `json:"evidence_ids,omitempty"`
 	Before            ClaimStateSnapshot `json:"before"`
 	After             ClaimStateSnapshot `json:"after"`
 }
@@ -131,6 +132,7 @@ type ClaimOpRecord struct {
 // Clone returns a deep copy of rec with independent slice backing arrays.
 func (rec ClaimOpRecord) Clone() ClaimOpRecord {
 	rec.MatchedLedgerRefs = slices.Clone(rec.MatchedLedgerRefs)
+	rec.EvidenceIDs = slices.Clone(rec.EvidenceIDs)
 	return rec
 }
 
@@ -143,6 +145,18 @@ func cloneClaimOpRecords(src []ClaimOpRecord) []ClaimOpRecord {
 		out[i] = rec.Clone()
 	}
 	return out
+}
+
+func slicesOverlap(a, b []string) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	for _, x := range a {
+		if x != "" && slices.Contains(b, x) {
+			return true
+		}
+	}
+	return false
 }
 
 // UndoConflict describes one item skipped during operation-scoped undo because an independent
@@ -893,17 +907,50 @@ func (s *State) RetirePortraitLinkedOperation(
 				op.Rules = append(op.Rules, RuleOpRecord{RuleID: r.ID, Before: before, After: after})
 				matchedIDs = append(matchedIDs, r.ID)
 			}
-			if len(matchedIDs) > 0 {
+			if len(matched) > 0 {
+				ruleEvs := make([][]string, len(matched))
+				ruleFPs := make([]string, len(matched))
+				for j, r := range matched {
+					ruleEvs[j] = r.BaseEvidenceIDs()
+					ruleFPs[j] = norm.Q(r.Text)
+				}
 				for i := range op.Claims {
-					if op.Claims[i].ClaimID == op.TargetClaimID || strings.TrimSpace(op.Claims[i].LedgerRef) == "" {
-						refs := entry.NormalizeLineageIDs(append(slices.Clone(op.Claims[i].MatchedLedgerRefs), matchedIDs...))
-						if curRef := strings.TrimSpace(op.Claims[i].LedgerRef); curRef != "" {
-							refs = entry.NormalizeLineageIDs(append(refs, curRef))
-						} else {
-							op.Claims[i].LedgerRef = matchedIDs[0]
-						}
-						op.Claims[i].MatchedLedgerRefs = refs
+					curRef := strings.TrimSpace(op.Claims[i].LedgerRef)
+					isTarget := op.TargetClaimID != "" && op.Claims[i].ClaimID == op.TargetClaimID
+					if !isTarget && curRef != "" {
+						continue
 					}
+					claimEv := normalizeBaseIDSlice(op.Claims[i].EvidenceIDs)
+					fpText := norm.Q(op.Claims[i].Before.Text)
+					fpEdit := norm.Q(op.Claims[i].Before.UserEditText)
+					var claimMatchedIDs []string
+					if isTarget || (ts.TextFingerprint != "" && (fpText == ts.TextFingerprint || fpEdit == ts.TextFingerprint)) {
+						// The target claim (and any unlinked sibling sharing its exact text fingerprint)
+						// directly caused every rule in matched to retire and shares any text-only
+						// tombstone preserved if the target claim conflicts on undo.
+						claimMatchedIDs = matchedIDs
+					} else {
+						for j, r := range matched {
+							evHit := len(claimEv) > 0 && (slices.Contains(claimEv, r.ID) || (len(ruleEvs[j]) > 0 && slicesOverlap(claimEv, ruleEvs[j])))
+							textHit := ruleFPs[j] != "" && ((fpText != "" && ruleFPs[j] == fpText) || (fpEdit != "" && ruleFPs[j] == fpEdit))
+							if evHit || textHit {
+								claimMatchedIDs = append(claimMatchedIDs, r.ID)
+							}
+						}
+						if len(claimMatchedIDs) == 0 && len(claimEv) == 0 {
+							claimMatchedIDs = matchedIDs
+						}
+					}
+					if len(claimMatchedIDs) == 0 {
+						continue
+					}
+					refs := entry.NormalizeLineageIDs(append(slices.Clone(op.Claims[i].MatchedLedgerRefs), claimMatchedIDs...))
+					if curRef != "" {
+						refs = entry.NormalizeLineageIDs(append(refs, curRef))
+					} else {
+						op.Claims[i].LedgerRef = claimMatchedIDs[0]
+					}
+					op.Claims[i].MatchedLedgerRefs = refs
 				}
 			}
 			s.AddLineageTombstone(ts)

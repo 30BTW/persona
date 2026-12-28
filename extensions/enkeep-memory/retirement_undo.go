@@ -27,6 +27,7 @@ func toLedgerClaimOps(ops []portrait.ClaimOp) []ledger.ClaimOpRecord {
 			Dimension:         op.Dimension,
 			LedgerRef:         op.LedgerRef,
 			MatchedLedgerRefs: slices.Clone(op.MatchedLedgerRefs),
+			EvidenceIDs:       slices.Clone(op.EvidenceIDs),
 			Before: ledger.ClaimStateSnapshot{
 				Revision:     op.Before.Revision,
 				Status:       op.Before.Status,
@@ -63,6 +64,7 @@ func toPortraitClaimOps(recs []ledger.ClaimOpRecord) []portrait.ClaimOp {
 			Dimension:         rec.Dimension,
 			LedgerRef:         rec.LedgerRef,
 			MatchedLedgerRefs: slices.Clone(rec.MatchedLedgerRefs),
+			EvidenceIDs:       slices.Clone(rec.EvidenceIDs),
 			Before: portrait.ClaimSnapshot{
 				Revision:     rec.Before.Revision,
 				Status:       rec.Before.Status,

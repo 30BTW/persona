@@ -28,6 +28,7 @@ type ClaimOp struct {
 	Dimension         string
 	LedgerRef         string
 	MatchedLedgerRefs []string
+	EvidenceIDs       []string
 	Before            ClaimSnapshot
 	After             ClaimSnapshot
 }
@@ -604,6 +605,7 @@ func (p *Portrait) RejectClaimsForLedgerBatchOp(opID string, specs []LedgerRejec
 					Dimension:         cl.Dimension,
 					LedgerRef:         recordedRef,
 					MatchedLedgerRefs: matchedRefs,
+					EvidenceIDs:       ClaimBaseEvidenceIDs(*cl),
 					Before:            before,
 					After:             after,
 				})
@@ -662,6 +664,7 @@ func (p *Portrait) RejectClaimForOp(opID, claimID, resolvedRef string, resolvedE
 		Dimension:         target.Dimension,
 		LedgerRef:         ref,
 		MatchedLedgerRefs: mergeSortedRefs(ClaimLedgerRefs(*target), []string{ref}),
+		EvidenceIDs:       ClaimBaseEvidenceIDs(*target),
 		Before:            before,
 		After:             after,
 	}}
@@ -707,6 +710,7 @@ func (p *Portrait) RejectClaimForOp(opID, claimID, resolvedRef string, resolvedE
 				Dimension:         cl.Dimension,
 				LedgerRef:         recordedRef,
 				MatchedLedgerRefs: mergeSortedRefs(clRefs, []string{recordedRef, ref}),
+				EvidenceIDs:       ClaimBaseEvidenceIDs(*cl),
 				Before:            sb,
 				After:             sa,
 			})

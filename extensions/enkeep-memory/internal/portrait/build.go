@@ -297,6 +297,11 @@ func buildWithKeep(st *store.State, opts BuildOptions, collectKeep bool) (*Portr
 			if builtRef := ClaimLedgerRef(built.claim); oldRef != "" && builtRef != "" && oldRef != builtRef {
 				continue
 			}
+			// A tombstoned rebuilt claim does not cover an untombstoned user-edited/overview claim
+			// of a different lineage that merely shares an evidence ID.
+			if !claimsShareLedgerRef(built.claim, old) && claimMatchesAnyTombstone(built.claim, p.RejectedLineages) {
+				continue
+			}
 			if claimsShareLedgerRef(built.claim, old) || claimsShareEvidenceHalf(built.claim, old) {
 				keepID(built.srcEntryID)
 				covered = true
@@ -342,6 +347,22 @@ func buildWithKeep(st *store.State, opts BuildOptions, collectKeep bool) (*Portr
 	}
 	for _, old := range existingAll {
 		recordRefEvidence(old)
+	}
+	for _, lr := range opts.LedgerItems {
+		if lr.Status == entry.LedgerStatusDemoted || lr.Status == entry.LedgerStatusRetired {
+			continue
+		}
+		lrID := strings.TrimSpace(lr.ID)
+		if lrID == "" {
+			continue
+		}
+		_, lrBase := normalizeBaseEvidenceSlice(lr.CoveredIDs)
+		for _, id := range lrBase {
+			if evOwnedByRefs[id] == nil {
+				evOwnedByRefs[id] = map[string]bool{}
+			}
+			evOwnedByRefs[id][lrID] = true
+		}
 	}
 
 	var basisClaims []PortraitClaim
@@ -589,10 +610,14 @@ func enforceTombstoneOnClaimScoped(cl PortraitClaim, p *Portrait, evOwnedByRefs 
 				})
 			} else if len(evIDs) > 0 && !hasOpScopedTombstoneForClaim(cl, p.RejectedLineages) {
 				// Enrich matching legacy same-origin tombstones with exclusive base EvidenceIDs without
-				// expanding across distinct LedgerRef origins or mutating operation-scoped tombstones.
+				// expanding across distinct LedgerRef origins, mutating operation-scoped tombstones,
+				// or re-injecting evidence into deliberately text-only untargeted tombstones.
 				for i := range p.RejectedLineages {
 					cur := &p.RejectedLineages[i]
 					if strings.TrimSpace(cur.OperationID) != "" {
+						continue
+					}
+					if len(cur.EvidenceIDs) == 0 && cur.TextFingerprint != "" && (cur.LedgerRef == "" || cur.LedgerRef != ref) {
 						continue
 					}
 					if cur.LedgerRef != "" && ref != "" && cur.LedgerRef != ref {
@@ -731,8 +756,9 @@ func claimsShareLedgerRef(a, b PortraitClaim) bool {
 
 // claimBlockedByDifferentLineageTombstone reports whether rejClaim is a distinct rejected claim
 // whose rejection is explained solely by tombstones scoped away from liveClaim (an explicit
-// rule-targeted tombstone that does not cover liveClaim, or a text-only tombstone for rejClaim's
-// own text), while liveClaim matches no tombstone itself.
+// rule-targeted tombstone that does not cover liveClaim by ref/evidence/text, a text-only
+// tombstone, or a narrowed untargeted tombstone that excludes liveClaim's lineage), while
+// liveClaim matches no tombstone itself.
 func claimBlockedByDifferentLineageTombstone(rejClaim, liveClaim PortraitClaim, tombstones []entry.LineageTombstone) bool {
 	if rejClaim.Status != entry.PortraitStatusRejected || len(tombstones) == 0 {
 		return false
@@ -752,14 +778,15 @@ func claimBlockedByDifferentLineageTombstone(rejClaim, liveClaim PortraitClaim, 
 		tsRef := strings.TrimSpace(ts.LedgerRef)
 		if tsRef != "" && !slices.Contains(liveRefs, tsRef) {
 			// When liveClaim is explicitly linked to a different rule, or when the tombstone carries
-			// evidence IDs that do not match liveClaim, rejClaim is blocked by another rule's lineage.
-			if len(liveRefs) > 0 || len(ts.EvidenceIDs) > 0 {
+			// evidence IDs that do not match liveClaim, or when it only matched an unlinked rejClaim
+			// by TextFingerprint, rejClaim is blocked by another lineage or text scope.
+			if len(liveRefs) > 0 || len(ts.EvidenceIDs) > 0 || (ts.TextFingerprint != "" && !slices.Contains(ClaimLedgerRefs(rejClaim), tsRef)) {
 				matchedScopedAway = true
 				continue
 			}
 			return false
 		}
-		if tsRef == "" && len(ts.EvidenceIDs) == 0 && ts.TextFingerprint != "" {
+		if tsRef == "" && (len(ts.EvidenceIDs) > 0 || ts.TextFingerprint != "") {
 			matchedScopedAway = true
 			continue
 		}
