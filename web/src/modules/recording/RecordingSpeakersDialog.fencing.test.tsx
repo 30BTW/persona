@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
@@ -218,6 +218,59 @@ describe("useRecordingSpeakers scope and failed-override fencing", () => {
     expect(latest.speakers?.people[0]?.name).toBe("Manager2Name");
     expect(latest.lastUndo).toBeNull();
     expect(latest.error).toBe("");
+  });
+
+  it("keeps edit and undo working after React StrictMode mount-effect replay", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        jsonResp({
+          speakers: makeDetail("rec-strict", "Alice", 2).speakers,
+          undo: [{ op: "name", id: "s1", name: "" }],
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResp({
+          speakers: makeDetail("rec-strict", "", 3).speakers,
+          undo: [],
+        }),
+      );
+
+    const reload = vi.fn().mockResolvedValue(true);
+    let latest!: SpeakersController;
+
+    function Harness({ detail, manager }: { detail: KBDetail; manager: string }) {
+      latest = useRecordingSpeakers(detail, authFor(manager), () => true, manager, reload);
+      return null;
+    }
+
+    await act(async () => {
+      root.render(
+        <StrictMode>
+          <Harness detail={makeDetail("rec-strict", "", 1)} manager="m1" />
+        </StrictMode>,
+      );
+    });
+    await flush();
+
+    let edited = false;
+    await act(async () => {
+      edited = await latest.edit([{ op: "name", id: "s1", name: "Alice" }], "Named Alice");
+    });
+    await flush();
+    expect(edited).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(latest.speakers?.people[0]?.name).toBe("Alice");
+    expect(latest.lastUndo).not.toBeNull();
+
+    let undone = false;
+    await act(async () => {
+      undone = await latest.undo();
+    });
+    await flush();
+    expect(undone).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(latest.speakers?.people[0]?.name ?? "").toBe("");
+    expect(latest.lastUndo).toBeNull();
   });
 
   it("preserves scope isolation and never resurrects failed or skipped edits across bounded seeded interleavings", async () => {

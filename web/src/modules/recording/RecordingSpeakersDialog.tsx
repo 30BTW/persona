@@ -133,7 +133,6 @@ export function useRecordingSpeakers(
     alive.current = true;
     return () => {
       alive.current = false;
-      visitRef.current += 1;
     };
   }, []);
 
