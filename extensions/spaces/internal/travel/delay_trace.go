@@ -53,7 +53,7 @@ func (s delaySequence) change(q DelayRequest, index int, original, projected del
 	if err != nil {
 		return DelayEffect{}, err
 	}
-	row.Outside = s.report.outside(row.After.Start.Format(time.DateOnly)) || s.report.outside(row.After.End.Format(time.DateOnly))
+	row.Outside = s.report.outsideInterval(row.After.Start, row.After.End)
 	if original.id != "" {
 		before := gapMinutes(stop.Start, original.end)
 		after := gapMinutes(row.After.Start, projected.end)

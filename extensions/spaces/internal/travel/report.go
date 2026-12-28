@@ -95,8 +95,9 @@ type Summary struct {
 
 type Report struct {
 	Summary
-	Plans []Plan
-	Bags  []Bag
+	Plans   []Plan
+	Bags    []Bag
+	tripLoc *time.Location
 }
 
 // Report is the only projection behind both tools and pages. Use departure
@@ -112,6 +113,7 @@ func (t *Trip) Report() Report {
 	if r.Zone != "" {
 		if loc, ok := zone(r.Zone); ok {
 			locations[r.Zone] = loc
+			r.tripLoc = loc
 		} else {
 			r.Warnings = append(r.Warnings, BadZone)
 		}
@@ -235,11 +237,32 @@ func (r *Report) plan(e *kernel.Entity, z zones) Plan {
 	}
 	p.Start, p.End = start, end
 	p.Duration = (end.Unix() - start.Unix()) / 60
+	// A flight can cross the date line and land on an earlier local date.
+	// Only call a resolved endpoint outside when it is outside both in its
+	// own zone and in the trip zone.
+	p.Outside = r.outsideInterval(start, end)
 	return p
 }
 
 func (r *Report) outside(day string) bool {
 	return r.Start != "" && day < r.Start || r.End != "" && day > r.End
+}
+
+// outsideAt reports whether an instant falls outside the trip's civil dates,
+// using the trip zone when one is set.
+func (r *Report) outsideAt(at time.Time) bool {
+	day := at.Format(time.DateOnly)
+	if r.tripLoc != nil {
+		day = at.In(r.tripLoc).Format(time.DateOnly)
+	}
+	return r.outside(day)
+}
+
+// outsideInterval keeps a date-line crossing inside the trip when either the
+// endpoint's local date or its date in the trip zone falls within the trip.
+func (r *Report) outsideInterval(start, end time.Time) bool {
+	return r.outside(start.Format(time.DateOnly)) && r.outsideAt(start) ||
+		r.outside(end.Format(time.DateOnly)) && r.outsideAt(end)
 }
 
 func (p Plan) Timed() bool { return p.TimeProblem == "" && p.StartClock != "" }
