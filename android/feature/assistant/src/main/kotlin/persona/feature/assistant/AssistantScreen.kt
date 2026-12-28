@@ -2841,8 +2841,8 @@ internal fun AssistantDrawer(
                     onOpen = { controller.done(); onOpen(it) },
                     onOpenAgent = onOpenAgent?.let { open -> { key -> controller.done(); open(key) } },
                     onOpenTodo = onOpenTodo, onEnd = onEnd, onCopy = onCopy, onArchive = onArchive,
-                    onDelete = onDelete, canDelete = canDelete, onRename = onRename, onDiagnostics = onDiagnostics,
-                    onPin = onPin,
+                    onDelete = onDelete, canDelete = canDelete, onRename = onRename, onEditTags = onEditTags,
+                    onDiagnostics = onDiagnostics, onPin = onPin,
                 )
                 arrangePinnedSidebarSection(
                     groups = groups, narrowDrawer = narrowDrawer, groupedArrange = groupedArrange,
@@ -3037,7 +3037,7 @@ internal fun AssistantDrawer(
                 activeDirectionId = sectionFolds.activeDirectionId,
                 onOpen = onOpen, onOpenAgent = onOpenAgent, onOpenTodo = onOpenTodo, onEnd = onEnd, onCopy = onCopy,
                 onArchive = onArchive, onDelete = onDelete, canDelete = canDelete, onRename = onRename,
-                onDiagnostics = onDiagnostics, onPin = onPin,
+                onEditTags = onEditTags, onDiagnostics = onDiagnostics, onPin = onPin,
             )
             pinnedSidebarSection(
                 groups = groups, narrowDrawer = narrowDrawer, keyPrefix = "pinned-",
@@ -3229,6 +3229,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.directionSidebarSecti
     onDelete: ((Session) -> Unit)?,
     canDelete: (Session) -> Boolean,
     onRename: ((Session) -> Unit)?,
+    onEditTags: ((Session) -> Unit)?,
     onDiagnostics: ((Session) -> Unit)?,
     onPin: ((Session) -> Unit)?,
 ) {
@@ -3307,6 +3308,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.directionSidebarSecti
                 onCopy = { onCopy(session) }, onArchive = onArchive?.let { action -> { action(session) } },
                 onDelete = onDelete?.takeIf { canDelete(session) }?.let { action -> { action(session) } },
                 onRename = onRename?.let { action -> { action(session) } },
+                onEditTags = onEditTags?.takeIf { external == null }?.let { action -> { action(session) } },
                 onDiagnostics = onDiagnostics?.let { action -> { action(session) } },
                 leader = true,
                 pinned = session.sessionId in groups.pinnedIds,
