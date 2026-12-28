@@ -34,8 +34,7 @@ func (s RoutineChecks) Select(ctx context.Context, machine, self string, lines [
 		return nil
 	}
 	task, ok := sc.ScheduledTask(ctx, round.Task)
-	if !ok || !task.Enabled || task.Repeat == schedule.RepeatOnce || task.SessionID != "" || task.RunMachineID != machine || task.RunSessionID != self ||
-		task.Visitor || task.DMVisitor != "" || task.Owner != nil || task.PageID != "" || task.Space != "" || task.FreshEachRun {
+	if !ok || !task.CanCheckQuestions(machine, self) {
 		return nil
 	}
 	current := s.started(machine, self, task.ID)
@@ -46,7 +45,16 @@ func (s RoutineChecks) Select(ctx context.Context, machine, self string, lines [
 	selected := make(map[string]bool)
 	refs := [][2]string{{machine, self}}
 	for _, l := range lines {
-		if !l.NeedsRecheck || l.AskerMachine != machine || l.Asker == "" || l.Asker == self || l.At.Before(task.CreatedAt) || !l.At.Before(current) {
+		if !l.NeedsRecheck || l.AskerMachine != machine || l.Asker == "" || l.At.Before(task.CreatedAt) {
+			continue
+		}
+		if l.Asker == self {
+			if !l.At.Before(current) {
+				selected[l.TodoID] = true
+			}
+			continue
+		}
+		if !l.At.Before(current) {
 			continue
 		}
 		original := s.started(machine, l.Asker, task.ID)

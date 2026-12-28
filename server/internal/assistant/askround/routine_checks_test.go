@@ -63,8 +63,21 @@ func TestCheckHandoff(t *testing.T) {
 	if len(seen) != 11 || seen["recent"] || seen["unrelated"] {
 		t.Fatalf("unexpected handoff: %v", seen)
 	}
+	own := prompts.SnapshotAsked{Asker: "next", AskerMachine: "m", TodoID: "todo_ask_mine", NeedsRecheck: true, At: now}
+	batch := func(hidden map[string]bool) prompts.Snapshot {
+		return checks.batch(ctx, "m", "next", []prompts.SnapshotAsked{own, lines[0]}, hidden, &rot)
+	}
+	if snap := batch(nil); len(snap.AskChecks()) != 1 || len(snap.RoutineChecks()) != 1 {
+		t.Fatal("same task should check own and inherited asks")
+	}
+	if snap := batch(map[string]bool{"old": true}); len(snap.AskChecks()) != 1 || len(snap.RoutineChecks()) != 0 {
+		t.Fatal("hidden predecessor entered the batch")
+	}
 	for _, ref := range [][2]string{{"m", "next"}, {"m", "old"}} {
 		spaces[ref] = "private"
+		if ref[1] == "next" && batch(nil).RenderQuestionChecks() != "" {
+			t.Fatal("no questions should be offered across a space boundary")
+		}
 		if got := checks.Select(ctx, "m", "next", lines); len(got) != 0 {
 			t.Fatal("cross-space check")
 		}

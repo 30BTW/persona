@@ -148,6 +148,9 @@ func (c *Component) reconcileReceiptHistory(ctx context.Context, runs []Schedule
 				text = s.TurnError
 			}
 		}
+		if text == "" {
+			text = c.questionCheckFailure(ctx, r)
+		}
 		original := r
 		if text == "" && !c.recoveredRunSuccess(ctx, r, turn) {
 			continue
