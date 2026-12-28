@@ -223,3 +223,40 @@ func TestHostPathScrubDoesNotCrossLinesOrSwallowWords(t *testing.T) {
 		t.Errorf("spaced path scrub = %q, want 2 placeholders and surrounding words kept", spaced)
 	}
 }
+
+func TestScrubberRemovesWindowsDevicePaths(t *testing.T) {
+	s := NewScrubber("en", nil, nil, nil)
+	for _, in := range []string{
+		`\\?\C:\work\secret.txt`,
+		`\\.\C:\work\secret.txt`,
+		`\\?\C:\My Documents\secret.txt`,
+		`\\.\C:\My Documents\secret.txt`,
+		`\\?\UNC\server\share\secret.txt`,
+		`\\?\UNC\server\share\My Docs\secret.txt`,
+	} {
+		if got := s.Text(in); got != "[path]" {
+			t.Errorf("Text(%q) = %q, want [path]", in, got)
+		}
+	}
+	if got := s.Text("See " + `\\?\C:\work\secret.txt` + " Please check"); got != "See [path] Please check" {
+		t.Errorf("device path swallowed surrounding words: %q", got)
+	}
+	if got := s.Text("See " + `\\.\C:\work\secret.txt` + "\nNext Monday"); got != "See [path]\nNext Monday" {
+		t.Errorf("device path crossed newline: %q", got)
+	}
+}
+
+func TestScrubberRemovesFileURLsWithSpaces(t *testing.T) {
+	s := NewScrubber("en", nil, nil, nil)
+	cases := []struct{ in, want string }{
+		{"open file:///C:/Users/alice/My Documents/secret.txt now", "open [link] now"},
+		{"open file:///Users/Jane Smith/My Documents/report.pdf now", "open [link] now"},
+		{"file:///tmp/report.txt\nPlease review this", "[link]\nPlease review this"},
+		{"See file:///tmp/a.txt Please check", "See [link] Please check"},
+	}
+	for _, c := range cases {
+		if got := s.Text(c.in); got != c.want {
+			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

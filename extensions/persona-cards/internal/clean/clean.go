@@ -354,6 +354,7 @@ func (s *Scrubber) scrub(in string, numbers *regexp.Regexp) string {
 		return ""
 	}
 	segs := []scrubSegment{{text: in}}
+	segs = replaceFileURLSegments(segs, s.ph.Link)
 	segs = replaceRegexpSegments(segs, urlRe, s.ph.Link)
 	segs = replaceHostPathSegments(segs, s.ph.Path)
 	segs = replaceRegexpSegments(segs, emailRe, s.ph.Email)
@@ -566,11 +567,13 @@ func matchHostPathAt(s string, pos int) (int, bool) {
 	case s[pos] == '%' && len(s)-pos >= len(userProfilePrefix) && strings.EqualFold(s[pos:pos+len(userProfilePrefix)], userProfilePrefix):
 		return consumeHostPath(s, pos+len(userProfilePrefix)), true
 	case s[pos] == '\\' && pos+1 < len(s) && s[pos+1] == '\\':
+		if pos+3 < len(s) && (s[pos+2] == '?' || s[pos+2] == '.') && s[pos+3] == '\\' {
+			if end, ok := consumeDevicePath(s, pos+4); ok {
+				return end, true
+			}
+		}
 		if pos+2 < len(s) && isHostPathByte(s[pos+2]) && hasPathSeparatorBeforeTerminator(s, pos+2, '\\') {
 			return consumeHostPath(s, pos+2), true
-		}
-		if pos+3 < len(s) && (s[pos+2] == '?' || s[pos+2] == '.') && s[pos+3] == '\\' {
-			return consumeHostPath(s, pos+4), true
 		}
 	case s[pos] == '\\' && len(s)-pos >= len(windowsUsersPrefix) && strings.EqualFold(s[pos:pos+len(windowsUsersPrefix)], windowsUsersPrefix):
 		return consumeHostPath(s, pos+len(windowsUsersPrefix)), true
@@ -578,6 +581,92 @@ func matchHostPathAt(s string, pos int) (int, bool) {
 		return consumeHostPath(s, pos+3), true
 	}
 	return pos, false
+}
+
+// consumeDevicePath consumes a Windows device-prefixed path after the leading \\?\ or \\.\ marker: a drive
+// prefix (C:\ or C:/), a UNC share (UNC\server\share), or another device name such as pipe\name.
+func consumeDevicePath(s string, j int) (int, bool) {
+	if len(s)-j >= 4 && strings.EqualFold(s[j:j+4], `UNC\`) {
+		return consumeHostPath(s, j+4), true
+	}
+	if len(s)-j >= 2 && isASCIILetterByte(s[j]) && s[j+1] == ':' {
+		if len(s)-j >= 3 && (s[j+2] == '\\' || s[j+2] == '/') {
+			return consumeHostPath(s, j+3), true
+		}
+		return consumeHostPath(s, j+2), true
+	}
+	if j < len(s) && isHostPathByte(s[j]) {
+		return consumeHostPath(s, j), true
+	}
+	return j, false
+}
+
+// replaceFileURLSegments replaces file:// URLs with a placeholder, allowing the same safe horizontal-space path
+// continuation as host paths so a URL with spaces in a directory name is scrubbed whole without crossing lines or
+// swallowing following ordinary words.
+func replaceFileURLSegments(segs []scrubSegment, with string) []scrubSegment {
+	var out []scrubSegment
+	for _, seg := range segs {
+		if seg.protected || seg.text == "" {
+			out = append(out, seg)
+			continue
+		}
+		s := seg.text
+		copied := 0
+		for i := 0; i < len(s); {
+			if !matchFileURLAt(s, i) {
+				i++
+				continue
+			}
+			end := consumeFileURL(s, i+len("file://"))
+			if i > copied {
+				out = append(out, scrubSegment{text: s[copied:i]})
+			}
+			out = append(out, scrubSegment{text: with, protected: true})
+			copied = end
+			i = end
+		}
+		if copied < len(s) {
+			out = append(out, scrubSegment{text: s[copied:]})
+		}
+	}
+	return out
+}
+
+func matchFileURLAt(s string, pos int) bool {
+	const scheme = "file://"
+	if len(s)-pos < len(scheme) || !strings.EqualFold(s[pos:pos+len(scheme)], scheme) {
+		return false
+	}
+	if pos > 0 {
+		if prev, _ := utf8.DecodeLastRuneInString(s[:pos]); prev < utf8.RuneSelf && isASCIIWordByte(byte(prev)) {
+			return false
+		}
+	}
+	return true
+}
+
+func consumeFileURL(s string, j int) int {
+	end := j
+	for j < len(s) {
+		r, size := utf8.DecodeRuneInString(s[j:])
+		if unicode.IsSpace(r) || strings.ContainsRune("<>\"'）)】", r) {
+			if r == ' ' || r == '\t' {
+				k := j
+				for k < len(s) && (s[k] == ' ' || s[k] == '\t') {
+					k++
+				}
+				if k < len(s) && continuesHostPath(s[k:]) {
+					j = k
+					continue
+				}
+			}
+			break
+		}
+		j += size
+		end = j
+	}
+	return end
 }
 
 func consumeHostPath(s string, j int) int {
