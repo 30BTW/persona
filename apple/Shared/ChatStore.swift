@@ -1083,6 +1083,10 @@ final class ChatStore {
 
     private func applyCachedPayload(_ cached: (items: [Item], hasMore: Bool, history: String?, covered: Int?, clearFloorSeq: Int?)) {
         clearFloorSeq = cached.clearFloorSeq
+        opened = [:]
+        backgroundFoldStates = [:]
+        droppedDuringCachedLoad.removeAll()
+        invalidateSettled()
         // Refs again: a cache written before they named a chat's group of hubs (#1555) sent its pictures to the
         // current group's hub.
         items = Self.withImageRefs(cached.items, key)
@@ -1142,11 +1146,11 @@ final class ChatStore {
             || (full.items.last?.seq ?? 0) > (expectedLastSeq ?? 0)
 
         // Full `.json` is always written before `.tail.json`. If no live server state arrived yet and `.tail.json`
-        // lagged behind `.json` (different history, newer clearFloorSeq, higher covered, or newer items), reconcile
-        // directly from `full` and schedule a background `.tail.json` refresh.
-        if arrivedAt == nil, !loadedOnce, opened.isEmpty, droppedIDs.isEmpty,
-           history == expectedHistory, clearFloorSeq == expectedClearFloor {
-            if tailWasStale {
+        // lagged behind `.json`, reconcile directly from `full` and schedule a background `.tail.json` refresh:
+        // - A history change supersedes any local fold state opened on the obsolete tail generation.
+        // - Same-history stale replacement only runs when no local folds/drops happened; otherwise fall through to merge.
+        if arrivedAt == nil, !loadedOnce, history == expectedHistory, clearFloorSeq == expectedClearFloor {
+            if full.history != expectedHistory || (tailWasStale && opened.isEmpty && droppedIDs.isEmpty) {
                 applyCachedPayload(full)
                 shouldSave = true
                 return

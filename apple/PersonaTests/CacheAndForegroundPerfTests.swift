@@ -755,4 +755,64 @@ struct CacheAndForegroundPerfTests {
         let leakedOnDisk = persisted.items.filter { (70...78).contains($0.seq) && $0.kind != .fold }
         #expect(leakedOnDisk.isEmpty)
     }
+
+    @Test func staleTailHistoryChangeReconcilesEvenAfterOpeningCachedFold() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("chat-stale-tail-opened-fold-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let key = SessionKey(machineID: "m1", sessionID: "stale-tail-opened-fold")
+        ChatPrewarmCache.shared.invalidate(key, in: dir)
+
+        let body = String(repeating: "abcdefghij", count: 400)
+        // 1) Seed an 80-item `h1` cache with a fold at `60#0` inside the tail slice (`51...80`) and capture `.tail.json`.
+        var foldInOldTail = Item(id: "60#0", seq: 60, ts: nil, role: "assistant", kind: .fold, text: nil,
+                                 toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil)
+        foldInOldTail.fold = Fold(items: 3, tools: 0, thoughts: 3, until: nil, throughSeq: 62, throughID: "62#0")
+        let oldHistoryItems: [Item] = (1...80).compactMap { seq in
+            if seq == 60 { return foldInOldTail }
+            if seq == 61 || seq == 62 { return nil }
+            return makeItem(seq, text: "h1-\(seq) \(body)")
+        }
+        ChatCache.save(key, items: oldHistoryItems, hasMore: false, history: "h1", covered: 80, in: dir)
+        let tailURL = try #require(ChatCache.tailURL(key, in: dir))
+        let staleTailBytes = try Data(contentsOf: tailURL)
+
+        // 2) Full `.json` advances to a new history `h2` (`1...5`), then restore stale `h1` `.tail.json`.
+        let newHistoryItems = (1...5).map { makeItem($0, text: "h2-\($0)") }
+        ChatCache.save(key, items: newHistoryItems, hasMore: false, history: "h2", covered: 5, in: dir)
+        try staleTailBytes.write(to: tailURL, options: .atomic)
+        ChatPrewarmCache.shared.invalidate(key, in: dir)
+
+        // 3) Open ChatStore on stale `h1` tail and open the cached fold BEFORE full-history decode completes.
+        let store = ChatStore(key: key, cacheFolder: dir)
+        #expect(store.loadingCachedHistory)
+        #expect(store.history == "h1")
+        let unfoldedWork = (60...62).map { seq in
+            Item(id: "\(seq)#0", seq: seq, ts: nil, role: "assistant", kind: .thinking,
+                 text: "old-step-\(seq)", toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil)
+        }
+        store.unfold(foldInOldTail, into: unfoldedWork)
+
+        // 4) Full decode completes: must still replace with `h2`, clear stale opened-fold state, and repair `.tail.json`.
+        for _ in 0..<100 where store.loadingCachedHistory {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        store.flushCache()
+        await CacheWrites.drain()
+
+        #expect(store.history == "h2")
+        #expect(store.items.map(\.seq) == [1, 2, 3, 4, 5])
+        #expect(store.items.map(\.text) == ["h2-1", "h2-2", "h2-3", "h2-4", "h2-5"])
+        #expect(store.covered == 5)
+        #expect(!store.hasMore)
+        #expect(!FileManager.default.fileExists(atPath: tailURL.path))
+
+        // Confirm stale `opened["60#0"]` from `h1` was cleared so a fold at `60#0` in `h2` is not suppressed.
+        var freshFold = Item(id: "60#0", seq: 60, ts: nil, role: "assistant", kind: .fold, text: nil,
+                             toolUseID: nil, toolName: nil, toolInput: nil, isError: nil, image: nil)
+        freshFold.fold = Fold(items: 2, tools: 0, thoughts: 2, until: nil, throughSeq: 61, throughID: "61#0")
+        _ = store.apply([freshFold], span: ItemSpan(history: "h2", from: 5, to: 61))
+        #expect(store.items.contains(where: { $0.id == "60#0" && $0.kind == .fold }))
+    }
 }
