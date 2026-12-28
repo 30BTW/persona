@@ -564,7 +564,7 @@
       "adapter": "swiftui",
       "binding": {
         "apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift": {"containers": ["quickActionsBar", "toolbar"], "bindings": ["toolbarContent"]},
-        "apple/Persona/Features/TasksKernel/CoreTasksListView.swift": {"containers": ["pageToolbar", "toolbar"]},
+        "apple/Persona/Features/TasksKernel/CoreTasksListView.swift": {"containers": ["pageToolbar", "toolbar"], "bindings": ["taskList"]},
         "apple/Persona/Views/Todos/TodoDetailView.swift": {"containers": ["pageToolbar", "toolbar"], "bindings": ["bottomButtons"]}
       }
     },
@@ -610,6 +610,7 @@
       "adapter": "swiftui",
       "binding": {
         "apple/Persona/Views/Chats/AgentActionMenu.swift": {"containers": ["AgentActionMenu"], "builders": ["items"]},
+        "apple/Persona/Views/Assistant/MainConversationActionsView.swift": {"bindings": ["CompactContextMenuItem", "MainConversationMenu"]},
         "apple/Persona/Views/Assistant/AssistantSidebar.swift": {"builders": ["ConversationRoleMenuItems"], "bindings": ["SidebarRowMenu"]}
       }
     },
