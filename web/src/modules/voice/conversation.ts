@@ -20,6 +20,7 @@ import {
   DEFAULT_INPUT_RATE, DEFAULT_OUTPUT_RATE, PLAYOUT_FEATURE, runOpen, SPEECH_GATE_FEATURE,
   type VoiceFailure, type VoiceFrame, type VoiceLine, type VoiceLink, type VoiceReady, type VoiceRun, type VoiceStart, type VoiceTargetInfo,
 } from "./wire";
+import { onCredentialChange } from "../../lib/api";
 import { ownedSub } from "../../lib/manager-choice";
 import type { Session } from "../../lib/types";
 import type { OutboundCallContextPacket } from "../../lib/voice-request";
@@ -238,6 +239,9 @@ export function idleExpired(o: { now: number; lastActivity: number; openRuns: bo
 
 /** The rates each extension said last: the next call records at them before `ready`. */
 const formats = new Map<string, { inputRate: number; outputRate: number }>();
+onCredentialChange(() => {
+  formats.clear();
+});
 
 export class VoiceConversation {
   readonly mid: string;
@@ -364,7 +368,19 @@ export class VoiceConversation {
     this.attempt = 0;
     this.ready = false;
     this.everReady = false;
+    for (const id of this.timers.values()) this.deps.clearTimer(id);
+    this.timers.clear();
+    this.closeSocket();
+    this.uplink.hold();
+    this.closeOpusDecoder();
+    this.audio?.stop();
+    this.audio = null;
+    this.stopPlayout();
+    this.barge.reset();
+    this.playing = false;
+    this.hearing = false;
     this.set({ phase: { kind: "connecting" }, link: "live", notice: null });
+    if (!this.current(epoch)) return;
     const uplink = (this.uplink = new Uplink());
     const audio = this.deps.audio(this.format.outputRate);
     this.audio = audio;
@@ -387,10 +403,18 @@ export class VoiceConversation {
     if (!this.current(epoch)) return;
     this.lastActivity = this.deps.now();
     if (!this.resolved) {
-      const pick = await this.deps.resolveModel();
+      let pick: ModelPick;
+      try {
+        pick = await this.deps.resolveModel();
+      } catch (e) {
+        if (!this.current(epoch)) return;
+        const why = e instanceof Error && e.message ? e.message : String(e);
+        return this.end({ kind: "modelUnavailable", why });
+      }
       if (!this.current(epoch)) return;
       if (!pick.ok) return this.end({ kind: "modelUnavailable", why: pick.why });
       this.set({ model: pick.model, ...(this.voiceChosen ? {} : { voice: this.deps.voice() }) });
+      if (!this.current(epoch)) return;
       this.resolved = true;
     }
     // Run the bounded codec probe after mic permission and model resolution so the timeout never races a prompt.
@@ -604,8 +628,15 @@ export class VoiceConversation {
     this.ready = false;
     // A new connection is a new conversation with the extension, which reports again what still holds.
     this.set({ link: "live", askingID: null, notice: null, mustTapToInterrupt: false });
+    if (generation !== this.generation || this.over) return;
     let opened = false;
-    const sock = this.deps.openSocket(url);
+    let sock: VoiceSocket;
+    try {
+      sock = this.deps.openSocket(url);
+    } catch {
+      void this.dropped(generation, false);
+      return;
+    }
     sock.binaryType = "arraybuffer";
     this.socket = sock;
     sock.onopen = () => {
@@ -615,8 +646,9 @@ export class VoiceConversation {
     };
     sock.onmessage = (ev) => this.received(ev.data, generation);
     sock.onclose = () => {
+      sock.onopen = sock.onmessage = sock.onclose = null;
+      if (this.socket === sock) this.socket = null;
       if (generation !== this.generation || this.over) return;
-      this.socket = null;
       void this.dropped(generation, opened);
     };
     this.after(READY_TIMEOUT, "ready", () => {
@@ -640,6 +672,7 @@ export class VoiceConversation {
     this.dropSpeech();
     this.attempt = 0;
     this.set({ phase: { kind: "connecting" } });
+    if (this.over || !this.started) return;
     this.connect();
   }
 
@@ -696,14 +729,16 @@ export class VoiceConversation {
     this.uplink.hold();
     this.dropSpeech();
     this.set({ tools: [], mustTapToInterrupt: false });
+    if (generation !== this.generation || this.over) return;
     if (!opened) {
-      const status = await this.deps.probe();
+      const status = await this.deps.probe().catch(() => null);
       if (generation !== this.generation || this.over) return;
       if (status !== null && this.refusedForGood(status)) return this.end({ kind: "rejected", status });
     }
     this.attempt++;
     if (this.attempt > RETRY_DELAYS.length) return this.end({ kind: "lost" });
     this.set({ phase: { kind: "reconnecting", attempt: this.attempt } });
+    if (generation !== this.generation || this.over) return;
     this.audio?.cue("reconnecting");
     this.after(RETRY_DELAYS[this.attempt - 1], "retry", () => {
       if (this.generation === generation && !this.over) this.connect();
