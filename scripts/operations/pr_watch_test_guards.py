@@ -49,14 +49,19 @@ def baseline_guard(name, checkout):
 
 def privacy_environment(checkout):
     """Keep maintainer config locations, but never take them from the PR checkout."""
+    maintainer_home = os.environ.get("HOME", "")
     env = {key: value for key, value in os.environ.items()
-           if key in ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "HOME", "XDG_CONFIG_HOME")}
+           if key in ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM", "XDG_CONFIG_HOME")}
+    if env.get("XDG_CONFIG_HOME"):
+        env["XDG_CONFIG_HOME"] = os.path.expanduser(env["XDG_CONFIG_HOME"])
+    elif maintainer_home:
+        env["XDG_CONFIG_HOME"] = os.path.join(maintainer_home, ".config")
     with tempfile.TemporaryDirectory(prefix="pr-watch-scanner-home-") as home:
         env["HOME"] = home
         scanner = load_guard("scripts/privacy_check.py", "pr_watch_privacy_config")
         for name in scanner.CONFIG_ENV:
             if name in os.environ:
-                env[name] = os.environ[name]
+                env[name] = os.path.expanduser(os.environ[name]) if os.environ[name] else ""
     env.update({"PERSONA_PRIVACY_ROOT": str(checkout), "GIT_CONFIG_NOSYSTEM": "1",
                 "GIT_CONFIG_GLOBAL": os.devnull})
     return env

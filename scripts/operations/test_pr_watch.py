@@ -2422,6 +2422,55 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(env["PERSONA_PRIVACY_ROOT"], "/tmp/pr-checkout")
         self.assertNotIn("GH_TOKEN", env)
 
+    def test_privacy_environment_loads_default_home_config_and_private_words_without_xdg(self):
+        import pr_watch_test_guards
+        with tempfile.TemporaryDirectory(prefix="pr-watch-privacy-default-") as directory:
+            root = Path(directory)
+            maintainer_home = root / "maintainer"
+            config_dir = maintainer_home / ".config" / "persona"
+            config_dir.mkdir(parents=True)
+            (config_dir / "private-words.txt").write_text("SyntheticSecretWord99\n", encoding="utf-8")
+            (maintainer_home / "extra-config.json").write_text(
+                json.dumps({"hub": {"url": "https://synthetic-extra-host.internal"}}), encoding="utf-8",
+            )
+            checkout = root / "checkout"
+            checkout.mkdir()
+            git_env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                           GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.com",
+                           GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.com")
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=checkout, env=git_env, check=True)
+            (checkout / "a.txt").write_text("clean\n", encoding="utf-8")
+            subprocess.run(["git", "add", "a.txt"], cwd=checkout, env=git_env, check=True)
+            subprocess.run(["git", "commit", "-qm", "base"], cwd=checkout, env=git_env, check=True)
+            base_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=checkout, env=git_env,
+                                      capture_output=True, text=True, check=True).stdout.strip()
+            (checkout / "leak.txt").write_text("leaked SyntheticSecretWord99 and synthetic-extra-host.internal\n",
+                                               encoding="utf-8")
+            subprocess.run(["git", "add", "leak.txt"], cwd=checkout, env=git_env, check=True)
+            subprocess.run(["git", "commit", "-qm", "add leak"], cwd=checkout, env=git_env, check=True)
+            head_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=checkout, env=git_env,
+                                      capture_output=True, text=True, check=True).stdout.strip()
+
+            base_env = {"PATH": os.environ.get("PATH", ""), "HOME": str(maintainer_home),
+                        "PERSONA_CONFIG": "~/extra-config.json", "GH_TOKEN": "not-for-scanner"}
+            with patch.dict(os.environ, base_env, clear=True):
+                env = pr_watch_test_guards.privacy_environment(checkout)
+
+            self.assertEqual(env["XDG_CONFIG_HOME"], str(maintainer_home / ".config"))
+            self.assertEqual(env["PERSONA_CONFIG"], str(maintainer_home / "extra-config.json"))
+            self.assertNotEqual(env["HOME"], str(maintainer_home))
+            self.assertNotIn("GH_TOKEN", env)
+
+            scanner = Path(pr_watch_test_guards.ROOT) / "scripts" / "privacy_check.py"
+            res = subprocess.run(
+                [sys.executable, "-I", str(scanner), "--range", base_sha + ".." + head_sha],
+                cwd=checkout, env=env, capture_output=True, text=True,
+            )
+            self.assertNotEqual(res.returncode, 0, "privacy_check must catch private-words.txt and ~/PERSONA_CONFIG hits")
+            combined = res.stdout + res.stderr
+            self.assertIn("private-words.txt", combined)
+            self.assertIn("config hub.url", combined)
+
     def test_production_privacy_scan_uses_maintainer_environment_with_pr_root(self):
         calls = []
         def check(name, argv, root, timeout, environ=None, cwd=None):
