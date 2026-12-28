@@ -315,7 +315,7 @@ func (s *Service) commitChannelAdmission(ctx context.Context, binding threadBind
 		if turn != nil {
 			state.ChannelAnchor = state.ChannelAnchor.With(s.canonical(run.MachineID), run.SessionID, assistantwire.ChannelAnchor{
 				Contribution: run.Channel, ReplyTo: turn.Run.ReplyTo, ChatID: assistantwire.ChannelChatID(turn.Run.Ext["chat_id"]),
-				TopicID: assistantwire.ChannelTopicID(turn.Run.Ext["topic_id"]), Sequence: next.Seq,
+				TopicID: assistantwire.ChannelTopicID(turn.Run.Ext["topic_id"]), Private: channel.PrivateReply(turn.Run.Ext), Sequence: next.Seq,
 			})
 		}
 		values = map[string]any{channelsStateKey: state}
