@@ -157,7 +157,13 @@ def main():
             except ConfigError as error:
                 # A normal advance intentionally replaces the previous beta's index with this tag's verified bytes.
                 # The old pointer was authenticated above; this expected digest change is not artifact substitution.
-                if not str(error).startswith("another artifact already owns Release asset name:"):
+                # verify_remote_assets reports a digest mismatch differently when the GitHub API omits asset digests
+                # and falls back to REST size/download verification.
+                expected = (
+                    "another artifact already owns Release asset name: " + name,
+                    "uploaded asset digest verification failed: " + name,
+                )
+                if str(error) not in expected:
                     raise
                 same = False
                 pointers.append(item)
