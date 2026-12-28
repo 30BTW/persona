@@ -145,7 +145,7 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		}
 		return map[string]any{"action": map[string]string{"name": p.Name, "visible": "只有你：改的是这个扩展里你自己的订阅"}, "summary": w.summary}, nil
 	case "actions.do":
-		w, err := a.readWrite(p.Name, p.Args)
+		w, err := a.readWriteForDo(p.Name, p.Args)
 		if err != nil {
 			return nil, err
 		}
@@ -384,6 +384,14 @@ func canonicalParams(v any) string {
 }
 
 func (a *app) readWrite(name string, raw json.RawMessage) (write, error) {
+	return a.buildWrite(name, raw, true)
+}
+
+func (a *app) readWriteForDo(name string, raw json.RawMessage) (write, error) {
+	return a.buildWrite(name, raw, false)
+}
+
+func (a *app) buildWrite(name string, raw json.RawMessage, requireLiveFeed bool) (write, error) {
 	args, err := readArgs(raw)
 	if err != nil {
 		return write{}, err
@@ -421,19 +429,23 @@ func (a *app) readWrite(name string, raw json.RawMessage) (write, error) {
 		if args.FeedID == "" {
 			return write{}, bad("要给 feed_id（rsshub_feeds 给的）")
 		}
-		f, ok := a.feeds().get(args.FeedID)
-		if !ok {
-			return write{}, bad(fmt.Sprintf("没有订阅 %s（id 从 rsshub_feeds 拿）", args.FeedID))
+		summary := ""
+		if requireLiveFeed {
+			f, ok := a.feeds().get(args.FeedID)
+			if !ok {
+				return write{}, bad(fmt.Sprintf("没有订阅 %s（id 从 rsshub_feeds 拿）", args.FeedID))
+			}
+			summary = fmt.Sprintf("取消订阅「%s」（%s），删掉它的 %d 条条目", f.name(), f.Source, len(f.Entries))
 		}
 		params := canonicalParams(struct {
 			Action string `json:"action"`
 			FeedID string `json:"feed_id"`
 		}{name, args.FeedID})
-		return write{name: name, params: params, summary: fmt.Sprintf("取消订阅「%s」（%s），删掉它的 %d 条条目", f.name(), f.Source, len(f.Entries)),
+		return write{name: name, params: params, summary: summary,
 			run: func(context.Context) (string, error) {
 				f, err := a.unsubscribe(args.FeedID)
 				if err != nil {
-					return "", err
+					return "", bad(err.Error())
 				}
 				return "取消订阅了「" + f.name() + "」", nil
 			}}, nil
@@ -450,11 +462,15 @@ func (a *app) readWrite(name string, raw json.RawMessage) (write, error) {
 		case len(args.EntryIDs) > 0:
 			what = fmt.Sprintf("%d 条条目", len(args.EntryIDs))
 		case args.FeedID != "":
-			f, ok := a.feeds().get(args.FeedID)
-			if !ok {
-				return write{}, bad(fmt.Sprintf("没有订阅 %s", args.FeedID))
+			if requireLiveFeed {
+				f, ok := a.feeds().get(args.FeedID)
+				if !ok {
+					return write{}, bad(fmt.Sprintf("没有订阅 %s", args.FeedID))
+				}
+				what = "「" + f.name() + "」的全部条目"
+			} else {
+				what = args.FeedID + " 的全部条目"
 			}
-			what = "「" + f.name() + "」的全部条目"
 		case args.All:
 			what = "所有订阅的全部条目"
 		default:
@@ -478,15 +494,98 @@ func (a *app) readWrite(name string, raw json.RawMessage) (write, error) {
 	return write{}, ext.UnknownMethod("connector.action " + name)
 }
 
+const maxActionReceipts = 500
+
 type actionReceipt struct {
-	params string
-	ready  chan struct{}
-	done   bool
-	text   string
-	err    error
+	params   string
+	ready    chan struct{}
+	done     bool
+	text     string
+	err      error
+	panicked bool
+	panicVal any
+}
+
+func (a *app) evictCompletedReceiptsLocked(maxKeep int) {
+	for len(a.done) > maxKeep && len(a.doneOrder) > 0 {
+		oldest := a.doneOrder[0]
+		a.doneOrder = a.doneOrder[1:]
+		if r, ok := a.done[oldest]; ok && r.done {
+			delete(a.done, oldest)
+		}
+	}
+}
+
+func waitActionReceipt(ctx context.Context, rec *actionReceipt, onWait func(), isLeader bool) (any, error) {
+	finish := func() (any, error) {
+		if rec.panicked {
+			if isLeader && rec.panicVal != nil {
+				panic(rec.panicVal)
+			}
+			return nil, rec.err
+		}
+		if rec.err != nil {
+			return nil, rec.err
+		}
+		return map[string]any{"text": rec.text}, nil
+	}
+	select {
+	case <-rec.ready:
+		return finish()
+	default:
+	}
+	if onWait != nil {
+		onWait()
+	}
+	select {
+	case <-rec.ready:
+		return finish()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (a *app) runAction(key string, rec *actionReceipt, parentCtx context.Context, fn func(context.Context) (string, error)) {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), toolBudget)
+	defer cancel()
+
+	completed := false
+	defer func() {
+		if r := recover(); r != nil || !completed {
+			a.doneMu.Lock()
+			rec.panicked = true
+			rec.panicVal = r
+			rec.err = errors.New("操作异常中止")
+			rec.done = true
+			if a.done[key] == rec {
+				delete(a.done, key)
+			}
+			close(rec.ready)
+			a.doneMu.Unlock()
+		}
+	}()
+
+	text, err := fn(writeCtx)
+
+	a.doneMu.Lock()
+	rec.text, rec.err, rec.done = text, err, true
+	if err != nil {
+		if a.done[key] == rec {
+			delete(a.done, key)
+		}
+	} else {
+		a.doneOrder = append(a.doneOrder, key)
+		a.evictCompletedReceiptsLocked(maxActionReceipts)
+	}
+	close(rec.ready)
+	completed = true
+	a.doneMu.Unlock()
 }
 
 func (a *app) do(ctx context.Context, requestID string, w write) (any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" || len(requestID) > 256 {
 		return nil, bad("没有 request_id")
@@ -497,41 +596,22 @@ func (a *app) do(ctx context.Context, requestID string, w write) (any, error) {
 		a.done = map[string]*actionReceipt{}
 	}
 	if rec, ok := a.done[key]; ok {
+		onWait := a.onActionWait
 		a.doneMu.Unlock()
 		if rec.params != w.params {
 			return nil, bad("request_id 已经用于不同的参数")
 		}
-		select {
-		case <-rec.ready:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		if rec.err != nil {
-			return nil, rec.err
-		}
-		return map[string]any{"text": rec.text}, nil
+		return waitActionReceipt(ctx, rec, onWait, false)
 	}
-	if len(a.done) > 500 {
-		for k, r := range a.done {
-			if r.done {
-				delete(a.done, k)
-			}
-		}
+	if err := ctx.Err(); err != nil {
+		a.doneMu.Unlock()
+		return nil, err
 	}
+	a.evictCompletedReceiptsLocked(maxActionReceipts - 1)
 	rec := &actionReceipt{params: w.params, ready: make(chan struct{})}
 	a.done[key] = rec
 	a.doneMu.Unlock()
 
-	text, err := w.run(ctx)
-	a.doneMu.Lock()
-	rec.text, rec.err, rec.done = text, err, true
-	if err != nil {
-		delete(a.done, key)
-	}
-	close(rec.ready)
-	a.doneMu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"text": text}, nil
+	go a.runAction(key, rec, ctx, w.run)
+	return waitActionReceipt(ctx, rec, nil, true)
 }

@@ -88,8 +88,10 @@ type app struct {
 
 	previews sync.Map // source -> *preview, the page's last previews
 
-	doneMu sync.Mutex
-	done   map[string]*actionReceipt
+	doneMu       sync.Mutex
+	done         map[string]*actionReceipt
+	doneOrder    []string
+	onActionWait func()
 }
 
 func newApp(logf func(string, ...any)) *app {
