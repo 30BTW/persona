@@ -193,7 +193,7 @@ beforeEach(async () => {
       return Promise.resolve(Response.json({ ok: true, changed: true }));
     }
     if (path === "/api/v1/assistant") return Promise.resolve(Response.json(assistantBody));
-    if (directionTree && url.endsWith("/assistant/directions/tree?conversation_homes=1")) return Promise.resolve(Response.json(directionTree));
+    if (directionTree && path === "/api/v1/assistant/directions/tree") return Promise.resolve(Response.json(directionTree));
     if (path === "/api/v1/assistant/conversations/main/feed") return Promise.resolve(Response.json({ items: [], plans: plansBody, task_cards: [] }));
     if (path === "/api/v1/machines") return Promise.resolve(Response.json({ machines: [{ id: "hub", name: "Hub", online: true }] }));
     return Promise.resolve(Response.json({}));
@@ -740,6 +740,81 @@ describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)",
     expect(slot("c-both")?.dataset.conversationSlot).toBe("disclosure");
     expect(slot("c-trip")?.dataset.conversationSlot).toBe("spacer");
     expect(slot("c-plan")).toBeNull();
+  });
+
+  it("reserves the disclosure slot across a tag group when an orthogonal leader chat has directionTree.directions children", async () => {
+    assistantBody.conversation_pins_orthogonal = true;
+    assistantBody.conversation_groups = [{ tag: "persona", color: "blue" }, { tag: "trip", color: "green" }];
+    assistantBody.leaders = ["lead-tasks", "lead-empty"];
+    assistantBody.conversations = [
+      conv("main", "Persona", { updated_at: "2026-12-01T10:10:00Z" }),
+      conv("lead-tasks", "Prototype direction", { tags: ["persona"], updated_at: "2026-12-01T10:09:00Z" }),
+      conv("lead-empty", "Quiet leader", { tags: ["persona"], updated_at: "2026-12-01T10:08:00Z" }),
+      conv("plain-member", "New chat", { tags: ["persona"], updated_at: "2026-12-01T10:07:00Z" }),
+      conv("trip-only", "Kyoto itinerary", { tags: ["trip"], updated_at: "2026-12-01T10:06:00Z" }),
+    ];
+    writeSidebarConversationTreeEnabled(false);
+    directionTree = {
+      directions: [
+        {
+          id: "lead-tasks",
+          name: "Prototype direction",
+          running: true,
+          counts: { working: 1, needs_you: 0, stuck: 0, review: 0 },
+          tasks: [{ id: "t-1", title: "Build prototype", state: "working", agents: [{ machine_id: "hub", session_id: "worker-1", title: "Worker", state: "working" }] }],
+        },
+        {
+          id: "lead-empty",
+          name: "Quiet leader",
+          running: false,
+          counts: { working: 0, needs_you: 0, stuck: 0, review: 0 },
+          tasks: [],
+        },
+      ],
+    };
+    await renderSidebar();
+
+    const rowContainer = (id: string) => row(id)?.closest<HTMLElement>("[data-row-key]");
+    const slot = (id: string) => rowContainer(id)?.querySelector<HTMLElement>("[data-conversation-slot]");
+    // Expandable leader renders a real disclosure button; siblings in the same group (both non-expandable leader
+    // and plain conversation) reserve the matching spacer slot; unrelated groups reserve nothing.
+    expect(groupEl("persona")?.querySelector('[data-direction="lead-tasks"] button[aria-expanded]')).not.toBeNull();
+    expect(rowContainer("lead-tasks")?.hasAttribute("data-conv-leading")).toBe(true);
+    expect(rowContainer("lead-empty")?.hasAttribute("data-conv-leading")).toBe(true);
+    expect(slot("lead-empty")?.dataset.conversationSlot).toBe("spacer");
+    expect(rowContainer("plain-member")?.hasAttribute("data-conv-leading")).toBe(true);
+    expect(slot("plain-member")?.dataset.conversationSlot).toBe("spacer");
+    expect(rowContainer("trip-only")?.hasAttribute("data-conv-leading")).toBe(false);
+    expect(slot("trip-only")).toBeNull();
+  });
+
+  it("does not reserve a tag-group disclosure slot when a leader only has filed sessions and direction_sessions is unavailable", async () => {
+    assistantBody.conversation_pins_orthogonal = true;
+    assistantBody.conversation_groups = [{ tag: "persona", color: "blue" }];
+    assistantBody.leaders = ["lead-filed"];
+    assistantBody.conversations = [
+      conv("main", "Persona", { updated_at: "2026-12-01T10:10:00Z" }),
+      conv("lead-filed", "Filed-only leader", { tags: ["persona"], updated_at: "2026-12-01T10:09:00Z" }),
+      conv("plain-member", "New chat", { tags: ["persona"], updated_at: "2026-12-01T10:08:00Z" }),
+    ];
+    directionTree = {
+      directions: [
+        {
+          id: "lead-filed",
+          name: "Filed-only leader",
+          running: false,
+          counts: { working: 0, needs_you: 0, stuck: 0, review: 0 },
+          tasks: [],
+          sessions: [{ machine_id: "hub", session_id: "filed-1", title: "Filed session", state: "working", source: "leader" }],
+        },
+      ],
+    };
+    await renderSidebar();
+
+    const rowContainer = (id: string) => row(id)?.closest<HTMLElement>("[data-row-key]");
+    expect(groupEl("persona")?.querySelector("button[aria-expanded]:not([data-arrange-group-head])")).toBeNull();
+    expect(rowContainer("lead-filed")?.hasAttribute("data-conv-leading")).toBe(false);
+    expect(rowContainer("plain-member")?.hasAttribute("data-conv-leading")).toBe(false);
   });
 
   it("recolors, renames and ungroups a group from its capsule", async () => {

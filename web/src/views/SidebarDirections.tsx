@@ -107,9 +107,10 @@ function StoreSidebarDirectionRow(p: Omit<Props, "directionTree">) {
 }
 
 function SidebarDirectionRowInner({ id, row, directionTree, agentSessions, dragHeaderProps, reserveSlot, ...p }: Omit<Props, "directionTree"> & { directionTree: DirectionTree | null }) {
+  const convPlacement = useSidebarConversationsPlacement();
   const node = useMemo(() => directionTree?.directions.find((d) => d.id === id && !d.secretary), [directionTree, id]);
   if (!node) {
-    const content = typeof row === "function" ? row(reserveSlot ? CONVERSATION_SPACER : null) : row;
+    const content = typeof row === "function" ? row(convPlacement.showDirectionTodos && reserveSlot ? CONVERSATION_SPACER : null) : row;
     return dragHeaderProps ? <div data-direction-drag-handle={id} {...dragHeaderProps}>{content}</div> : <>{content}</>;
   }
   return <DirectionTasks key={id} id={id} row={row} node={node} agentSessions={agentSessions} dragHeaderProps={dragHeaderProps} reserveSlot={reserveSlot} {...p} />;
@@ -117,13 +118,14 @@ function SidebarDirectionRowInner({ id, row, directionTree, agentSessions, dragH
 
 type MainChatTasksProps = Pick<Props, "row" | "reg" | "hover" | "go" | "onNavigate" | "isHiddenFiledSession">;
 
-function hasVisibleDirectionChildren(
+export function hasVisibleDirectionChildren(
   node: Direction | undefined,
   isHiddenFiledSession?: (filed: Pick<DirectionFiledSession, "machine_id" | "session_id" | "assistant">) => boolean,
+  includeFiledSessions = true,
 ): node is Direction {
   if (!node) return false;
   if (node.tasks?.length) return true;
-  if (!node.sessions?.length) return false;
+  if (!includeFiledSessions || !node.sessions?.length) return false;
   return isHiddenFiledSession ? node.sessions.some((s) => !isHiddenFiledSession(s)) : true;
 }
 
@@ -143,7 +145,8 @@ function drawRow(row: Props["row"], leading: React.ReactNode) {
 }
 
 export function SidebarConversationRow({ node, reserveSlot, isHiddenFiledSession, ...p }: Omit<Props, "directionTree" | "features" | "dragHeaderProps"> & { node?: Direction; reserveSlot: boolean }) {
-  if (!hasVisibleDirectionChildren(node, isHiddenFiledSession)) return <>{drawRow(p.row, reserveSlot ? CONVERSATION_SPACER : null)}</>;
+  const convPlacement = useSidebarConversationsPlacement();
+  if (!hasVisibleDirectionChildren(node, isHiddenFiledSession)) return <>{drawRow(p.row, convPlacement.showDirectionTodos && reserveSlot ? CONVERSATION_SPACER : null)}</>;
   return <DirectionTasks key={p.id} node={node} mode="conversation" isHiddenFiledSession={isHiddenFiledSession} {...p} />;
 }
 
@@ -503,7 +506,7 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
     </button>
   ) : reserveSlot !== false ? (
     // nothing to open: the name stays in the column of the others
-    <span aria-hidden className={cx(chevron, "invisible")} />
+    <span aria-hidden data-conversation-slot="spacer" className={cx(chevron, "invisible")} />
   ) : null;
   const header = drawRow(row, disclosure);
   return (
