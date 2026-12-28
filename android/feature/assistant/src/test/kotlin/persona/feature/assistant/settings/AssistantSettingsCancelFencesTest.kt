@@ -436,6 +436,66 @@ class AssistantSettingsCancelFencesTest {
         assertEquals(2, api.placesReadCount)
     }
 
+    @Test fun secondSuccessfulSavePlaceReconcilesTheFencedReconcileLoad() = runTest {
+        val api = GateApi()
+        val initial = api.placesGate.enqueue()
+        val reconcile = api.placesGate.enqueue()
+        val state = AssistantSettingsState(api, Zone())
+        val initialRead = async { state.loadPlaces() }
+        waitUntil { state.state.value.places.loading }
+        assertNull(state.state.value.places.entries)
+
+        // The first save fences the initial read; its reconcile load is still in flight when the second save lands.
+        val firstSave = async { state.savePlace(place("p2", "New")) }
+        waitUntil { api.placesReadCount == 2 }
+        assertTrue(state.state.value.places.loading)
+
+        // The hub stores the original row plus both newly created rows; the second save fences the first reconcile.
+        api.places = listOf(place("p1", "Home"), place("p2", "New"), place("p3", "Third"))
+        assertNotNull(state.savePlace(place("p3", "Third")))
+        assertEquals(listOf("p1", "p2", "p3"), state.state.value.places.entries?.map { it.id })
+        assertEquals(3, api.placesReadCount)
+
+        reconcile.complete(listOf(place("stale-reconcile", "Stale")))
+        firstSave.join()
+        initial.complete(listOf(place("stale-initial", "Stale")))
+        initialRead.join()
+        assertFalse(state.state.value.places.loading)
+        assertEquals(listOf("p1", "p2", "p3"), state.state.value.places.entries?.map { it.id })
+        assertEquals(3, api.placesReadCount)
+    }
+
+    @Test fun failedSecondSavePlaceStillReconcilesTheFencedReconcileLoadAndKeepsNotice() = runTest {
+        val api = GateApi()
+        val initial = api.placesGate.enqueue()
+        val reconcile = api.placesGate.enqueue()
+        val state = AssistantSettingsState(api, Zone())
+        val initialRead = async { state.loadPlaces() }
+        waitUntil { state.state.value.places.loading }
+        assertNull(state.state.value.places.entries)
+
+        val firstSave = async { state.savePlace(place("p2", "New")) }
+        waitUntil { api.placesReadCount == 2 }
+        assertTrue(state.state.value.places.loading)
+
+        // The second save fails and fences the first reconcile; the hub still stores the first saved row.
+        api.savePlaceFailure = RuntimeException("save failed again")
+        api.places = listOf(place("p1", "Home"), place("p2", "New"))
+        assertNull(state.savePlace(place("p3", "Third")))
+        assertTrue(state.state.value.notice?.error == true)
+        assertEquals(listOf("p1", "p2"), state.state.value.places.entries?.map { it.id })
+        assertEquals(3, api.placesReadCount)
+
+        reconcile.complete(listOf(place("stale-reconcile", "Stale")))
+        firstSave.join()
+        initial.complete(listOf(place("stale-initial", "Stale")))
+        initialRead.join()
+        assertFalse(state.state.value.places.loading)
+        assertEquals(listOf("p1", "p2"), state.state.value.places.entries?.map { it.id })
+        assertTrue(state.state.value.notice?.error == true)
+        assertEquals(3, api.placesReadCount)
+    }
+
     @Test fun failedDeletePlaceRestoresAndReloads() = runTest {
         val api = GateApi().apply { deletePlaceFailure = RuntimeException("delete failed") }
         val state = AssistantSettingsState(api, Zone())
@@ -533,6 +593,37 @@ class AssistantSettingsCancelFencesTest {
         assertEquals(listOf("r1"), state.state.value.repositories.catalog?.repositories?.map { it.id })
         assertTrue(state.state.value.notice?.error == true)
         assertEquals(2, api.repositoriesReadCount)
+    }
+
+    @Test fun failedSecondSaveRepositoryStillReconcilesTheFencedReconcileLoadAndKeepsNotice() = runTest {
+        val api = GateApi()
+        val initial = api.reposGate.enqueue()
+        val reconcile = api.reposGate.enqueue()
+        val state = AssistantSettingsState(api, Zone())
+        val initialRead = async { state.loadRepositories() }
+        waitUntil { state.state.value.repositories.loading }
+        assertNull(state.state.value.repositories.catalog)
+
+        val firstSave = async { state.saveRepository(null, validRepoInput()) }
+        waitUntil { api.repositoriesReadCount == 2 }
+        assertTrue(state.state.value.repositories.loading)
+
+        // The second save fails and fences the first reconcile; the hub still stores the first saved repository.
+        api.createFailure = RuntimeException("create failed again")
+        api.repos = listOf(repo("r1"), repo("r-new"))
+        assertNull(state.saveRepository(null, validRepoInput()))
+        assertTrue(state.state.value.notice?.error == true)
+        assertEquals(listOf("r1", "r-new"), state.state.value.repositories.catalog?.repositories?.map { it.id })
+        assertEquals(3, api.repositoriesReadCount)
+
+        reconcile.complete(RepositoryCatalog(repositories = listOf(repo("stale-reconcile"))))
+        firstSave.join()
+        initial.complete(RepositoryCatalog(repositories = listOf(repo("stale-initial"))))
+        initialRead.join()
+        assertFalse(state.state.value.repositories.loading)
+        assertEquals(listOf("r1", "r-new"), state.state.value.repositories.catalog?.repositories?.map { it.id })
+        assertTrue(state.state.value.notice?.error == true)
+        assertEquals(3, api.repositoriesReadCount)
     }
 
     @Test fun failedDeleteRepositoryRestoresAndReloads() = runTest {

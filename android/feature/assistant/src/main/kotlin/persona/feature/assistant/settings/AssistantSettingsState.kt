@@ -300,6 +300,11 @@ internal class AssistantSettingsState(
     private var directionNotesGeneration = 0
     private var repositoriesGeneration = 0
 
+    // Whether a hub response has ever been written after passing its generation check. Optimistic rows, failed reads
+    // and unsupported reads do not set this, so an interrupted first read stays distinguishable from a real refresh.
+    private var placesLoadedFromHub = false
+    private var repositoriesLoadedFromHub = false
+
     private val recentTaskChatsLock = Mutex()
 
     private fun set(change: AssistantSettingsUiState.() -> AssistantSettingsUiState) = mutable.update(change)
@@ -821,6 +826,7 @@ internal class AssistantSettingsState(
             currentCoroutineContext().ensureActive()
             if (generation != placesGeneration) return
             set { copy(places = PlacesState(entries = entries)) }
+            placesLoadedFromHub = true
         } catch (error: CancellationException) {
             if (generation == placesGeneration) set { copy(places = places.copy(loading = false)) }
             throw error
@@ -837,10 +843,10 @@ internal class AssistantSettingsState(
     /** Adds or updates a place; null when the hub refused (busy, duplicate name, …). Trims name and address first. */
     suspend fun savePlace(place: SavedPlace): SavedPlace? {
         if (state.value.busy) return null
-        // A create can outrun the first places read. Fencing that read drops its answer, so remember whether that
-        // initial load was interrupted and reconcile the list after the write settles.
-        val hadEntries = state.value.places.entries != null
-        val interruptedInitialLoad = state.value.places.loading && !hadEntries
+        // A create can outrun the first places read. The optimistic row makes entries non-null without proving the
+        // full list arrived, so the hub-authoritative flag decides whether a reconcile is still owed.
+        val authoritativeBeforeWrite = placesLoadedFromHub
+        val interruptedUnloadedRead = state.value.places.loading && !authoritativeBeforeWrite
         val writeGeneration = ++placesGeneration
         set { copy(places = places.copy(loading = false)) }
         val draft = place.copy(
@@ -861,8 +867,8 @@ internal class AssistantSettingsState(
             done(SettingsText(R.string.assistant_settings_places_saved, result.name))
         }
         val reconcileInitialLoad = placesGeneration == writeGeneration &&
-            ((ok && !hadEntries) ||
-                (!ok && interruptedInitialLoad && state.value.places.entries == null))
+            !placesLoadedFromHub &&
+            (ok || interruptedUnloadedRead)
         if (reconcileInitialLoad) quietly { loadPlaces() }
         return if (ok) saved else null
     }
@@ -1508,6 +1514,7 @@ internal class AssistantSettingsState(
                     ),
                 )
             }
+            repositoriesLoadedFromHub = true
         } catch (error: CancellationException) {
             if (generation == repositoriesGeneration) {
                 set { copy(repositories = repositories.copy(loading = false)) }
@@ -1548,8 +1555,7 @@ internal class AssistantSettingsState(
             set { copy(notice = SettingsNotice(SettingsText(invalid), error = true)) }
             return null
         }
-        val interruptedInitialLoad = state.value.repositories.loading &&
-            state.value.repositories.catalog == null
+        val interruptedUnloadedRead = state.value.repositories.loading && !repositoriesLoadedFromHub
         val writeGeneration = ++repositoriesGeneration
         set { copy(repositories = repositories.copy(loading = false)) }
         var saved: RepositoryBinding? = null
@@ -1579,8 +1585,8 @@ internal class AssistantSettingsState(
             quietly { loadRepositories() }
         } else if (
             repositoriesGeneration == writeGeneration &&
-            interruptedInitialLoad &&
-            state.value.repositories.catalog == null
+            interruptedUnloadedRead &&
+            !repositoriesLoadedFromHub
         ) {
             quietly { loadRepositories() }
         }
