@@ -15,32 +15,27 @@ import { useMachineExtensionControl } from "./useMachineExtensionControl";
 import { t } from "../../i18n";
 
 export function IPhoneSection({ mid, iphone, online, mac }: { mid: string; iphone: MachineIPhone; online: boolean; mac: boolean }) {
-  // The action whose request is on the way: its row shows it at once, before the hub answers (principle 7).
-  const [askedState, setAskedState] = useState<{ mid: string; action: IPhoneAction; device?: string } | null>(null);
+  // The action whose request is on the way, keyed per machine so switching A -> B -> A keeps A's fence until its POST settles (principle 7).
+  const [askedByMid, setAskedByMid] = useState<ReadonlyMap<string, { action: IPhoneAction; device?: string }>>(() => new Map());
   const menu = useMenu();
   const [menuState, setMenuState] = useState<{ mid: string; device: string } | null>(null);
   const mountedRef = useRef(true);
-  const scopeEpochRef = useRef(0);
   const runSeqRef = useRef(0);
-  const runningRef = useRef(false);
+  const runningByMidRef = useRef<Map<string, number>>(new Map());
   const closeMenuRef = useRef(menu.close);
   closeMenuRef.current = menu.close;
 
   useEffect(() => {
     mountedRef.current = true;
+    const runningByMid = runningByMidRef.current;
     return () => {
       mountedRef.current = false;
-      scopeEpochRef.current += 1;
       runSeqRef.current += 1;
-      runningRef.current = false;
+      runningByMid.clear();
     };
   }, []);
 
   useEffect(() => {
-    scopeEpochRef.current += 1;
-    runSeqRef.current += 1;
-    runningRef.current = false;
-    setAskedState(null);
     setMenuState(null);
     closeMenuRef.current();
   }, [mid]);
@@ -63,22 +58,32 @@ export function IPhoneSection({ mid, iphone, online, mac }: { mid: string; iphon
       on ? t("machines-iphonesection.turn_on_failed", { error }) : t("machines-iphonesection.turn_off_failed", { error }),
   });
 
-  const asked = askedState?.mid === mid ? { action: askedState.action, device: askedState.device } : null;
+  const asked = askedByMid.get(mid) ?? null;
   const menuFor = menuState?.mid === mid ? menuState.device : null;
 
   const run = async (action: IPhoneAction, device?: string) => {
-    if (runningRef.current) return;
     const targetMid = mid;
-    const epoch = scopeEpochRef.current;
+    if (runningByMidRef.current.has(targetMid)) return;
     const seq = ++runSeqRef.current;
-    runningRef.current = true;
-    setAskedState({ mid: targetMid, action, device });
+    runningByMidRef.current.set(targetMid, seq);
+    setAskedByMid((cur) => {
+      const next = new Map(cur);
+      next.set(targetMid, { action, device });
+      return next;
+    });
     try {
       await postAction(action, device ? { device } : {});
     } finally {
-      if (scopeEpochRef.current === epoch && runSeqRef.current === seq) {
-        runningRef.current = false;
-        if (mountedRef.current) setAskedState((cur) => (cur?.mid === targetMid ? null : cur));
+      if (runningByMidRef.current.get(targetMid) === seq) {
+        runningByMidRef.current.delete(targetMid);
+        if (mountedRef.current) {
+          setAskedByMid((cur) => {
+            if (!cur.has(targetMid)) return cur;
+            const next = new Map(cur);
+            next.delete(targetMid);
+            return next;
+          });
+        }
       }
     }
   };

@@ -174,4 +174,53 @@ describe("iPhone control", () => {
     take("POST").answer(status({ devices: [cable] }));
     await flush();
   });
+
+  it("retains machine A's pending action fence across an A -> B -> A switch until A's POST settles", async () => {
+    const cableA2: IPhoneDevice = { ...cable, id: "dev-a2", name: "备用 iPhone" };
+    const cableB: IPhoneDevice = { ...cable, id: "dev-b", name: "工作 iPhone" };
+    await render(status({ devices: [cable, cableA2] }));
+    take("GET").answer(status({ devices: [cable, cableA2] }));
+    await flush();
+
+    // Start pairing on machine A (mb) and keep its POST in flight.
+    await click(host.querySelector('[data-testid="iphone-pair-dev-1"]'));
+    const mbPost = take("POST");
+    expect(mbPost.path).toMatch(/\/machines\/mb\/iphone\/pair$/);
+    expect(text()).toContain("正在与此 iPhone 配对…");
+
+    // Switch to machine B (mb2): B is unaffected and interactive.
+    act(() => root.render(<IPhoneSection mid="mb2" iphone={status({ devices: [cableB] })} online mac />));
+    await flush();
+    take("GET").answer(status({ devices: [cableB] }));
+    await flush();
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="iphone-pair-dev-b"]')?.disabled).toBe(false);
+    expect(text()).not.toContain("正在与此 iPhone 配对…");
+
+    // Switch back to machine A (mb) before mb's POST has settled.
+    act(() => root.render(<IPhoneSection mid="mb" iphone={status({ devices: [cable, cableA2] })} online mac />));
+    await flush();
+    take("GET").answer(status({ devices: [cable, cableA2] }));
+    await flush();
+
+    // Machine A must still reflect its in-flight Pair and keep action buttons gated until mbPost settles.
+    expect(text()).toContain("正在与此 iPhone 配对…");
+    expect(host.querySelector('[data-testid="iphone-pair-dev-1"]')).toBeNull();
+    expect(host.querySelector('[data-testid="iphone-pair-dev-a2"]')).toBeNull();
+    const cancelBtn = host.querySelector<HTMLButtonElement>('[data-testid="iphone-cancel-dev-1"]');
+    expect(cancelBtn?.disabled).toBe(true);
+    expect(pending.filter((p) => p.method === "POST")).toHaveLength(0);
+
+    // Once mb's original POST settles, A's fence clears and a new action can proceed.
+    mbPost.answer(status({ devices: [cable, cableA2] }));
+    await flush();
+    expect(text()).not.toContain("正在与此 iPhone 配对…");
+    const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="iphone-pair-dev-1"]');
+    expect(retryBtn).not.toBeNull();
+    expect(retryBtn?.disabled).toBe(false);
+    await click(retryBtn);
+    const secondPost = take("POST");
+    expect(secondPost.path).toMatch(/\/machines\/mb\/iphone\/pair$/);
+    secondPost.answer(status({ devices: [cable, cableA2] }));
+    await flush();
+  });
 });
