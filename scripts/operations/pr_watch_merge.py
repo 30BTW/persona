@@ -99,8 +99,9 @@ def merge(repo, number, root, privacy=None, timeout=300, expected_head=None, exp
         if privacy:
             if not isinstance(privacy, str) or not privacy:
                 raise WatchError("privacy command must be an executable path")
+            scan_env = dict(os.environ, PERSONA_PRIVACY_ROOT=str(Path(root).resolve()))
             result = run([sys.executable, "-I", privacy, "--range", base + ".." + head,
-                          "--message", str(message)], cwd=root, timeout=timeout)
+                          "--message", str(message)], cwd=root, timeout=timeout, environ=scan_env)
             if result.returncode:
                 raise WatchError("privacy scan rejected the exact PR head/message:\n" +
                                  (result.stdout + result.stderr)[-3500:])
@@ -128,8 +129,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.number < 1:
         parser.error("number must be positive")
-    lock = merge_lock(args.root)
-    merge(args.repo, args.number, args.root, args.privacy)
+    with merge_lock(args.root):
+        merge(args.repo, args.number, args.root, args.privacy)
     print("merged %s#%s" % (args.repo, args.number))
     return 0
 
