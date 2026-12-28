@@ -393,12 +393,13 @@ func stripDreamFrontmatter(body, noteRaw string) string {
 	return strings.TrimSpace(rest)
 }
 
-// sameDreamFrontmatter reports whether two frontmatter blocks match, treating LF and CRLF line endings and a leading
-// BOM as equivalent.
+// sameDreamFrontmatter reports whether two frontmatter blocks match, treating LF and CRLF line endings, a leading
+// BOM, and an optional EOF newline after the closing delimiter as equivalent.
 func sameDreamFrontmatter(a, b string) bool {
 	norm := func(s string) string {
 		s = strings.TrimPrefix(s, "\ufeff")
-		return strings.ReplaceAll(s, "\r\n", "\n")
+		s = strings.ReplaceAll(s, "\r\n", "\n")
+		return strings.TrimRight(s, "\r\n")
 	}
 	return norm(a) == norm(b)
 }

@@ -346,6 +346,42 @@ func TestMemoryDreamStripsEchoedFrontmatterFromModelBody(t *testing.T) {
 	}
 }
 
+func TestMemoryDreamStripsEchoedFrontmatterWhenNoteEndsAtClosingDelimiter(t *testing.T) {
+	beforeRaw := strings.TrimRight(dreamNoteHeader, "\n")
+	if strings.HasSuffix(beforeRaw, "\n") || !strings.HasSuffix(beforeRaw, "---") {
+		t.Fatalf("fixture must be a frontmatter-only note ending at the closing delimiter, got %q", beforeRaw)
+	}
+	echoed := beforeRaw + "\n- Prefer coffee."
+	if got := stripDreamFrontmatter(echoed, beforeRaw); got != "- Prefer coffee." {
+		t.Fatalf("stripDreamFrontmatter = %q, want the echoed header stripped", got)
+	}
+	if got, want := renderDreamNoteContent(&beforeRaw, "- Prefer coffee."), beforeRaw+"\n- Prefer coffee."; got != want {
+		t.Fatalf("renderDreamNoteContent = %q, want %q (one frontmatter block)", got, want)
+	}
+
+	st, pStore := openDreamProvStore(t)
+	scope := dreamArtifactScope("server", "/home/me")
+	if _, err := provenance.RecordVersion(t.Context(), pStore, provenance.NewWriteRequest(
+		assistantwire.ArtifactKindMemoryFile, scope, "dreaming.md",
+		assistantwire.ProvenanceSourceOwnerManual, beforeRaw,
+	).WithAuthor("owner").WithMachine(wireids.MachineID("server"))); err != nil {
+		t.Fatal(err)
+	}
+	h := &dreamProvHost{
+		page:      Page{History: "h1", Items: []proto.Item{{Seq: 1, Role: "user", Kind: proto.KindText, Text: "I prefer coffee now."}}},
+		noteRaw:   &beforeRaw,
+		generated: echoed,
+	}
+	PreferencesOn(st, h).Run(t.Context(), "server", "main", "/home/me", "default")
+	if len(h.applied) != 1 || h.applied[0] != "- Prefer coffee." {
+		t.Fatalf("applied body = %q, want the echoed frontmatter stripped", h.applied)
+	}
+	latest, err := pStore.LatestArtifactProvenanceVersion(t.Context(), dreamArtifactID("server", "/home/me"))
+	if err != nil || latest.ContentText != beforeRaw+"\n- Prefer coffee." {
+		t.Fatalf("provenance = %q, err = %v; want one frontmatter block", latest.ContentText, err)
+	}
+}
+
 func TestMemoryDreamKeepsLeadingDelimiterWhenNoteHasNoFrontmatter(t *testing.T) {
 	literal := "---\n- Prefer tea.\n---\n- Prefer coffee."
 	plain := "- Plain rule.\n"
