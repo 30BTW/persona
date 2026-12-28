@@ -10,7 +10,8 @@ import { executionMachineId, isSwitchedMachine, machineWithHub } from "../../../
 import { createPortal } from "react-dom";
 import { sessionDisplayTab, sessionTitle, sessionTitleDetail, shortPath, activityOf, tabLabel } from "../../../lib/format";
 import { useHerdrTabName } from "../../../lib/agents-display";
-import { appCommands, commandKeys, contextCommands, filterCommands, inboxHits, orderGroups, palettePages, palettePlaces, parseQuery, placeHits, openPaletteWith, setPaletteQuery, terminalHits, usePalette, type InboxHit, type MachinePanes, type PaletteCommand, type PaletteContext, type PaletteNavPage, type PlaceHit, type PlaceInput, type TerminalHit } from "../../../lib/palette";
+import { appCommands, commandKeys, contextCommands, filterCommands, palettePages, palettePlaces, parseQuery, openPaletteWith, setPaletteQuery, usePalette, type PaletteCommand, type PaletteContext, type PaletteNavPage, type PlaceInput } from "../../../lib/palette";
+import { inboxHits, orderGroups, placeHits, terminalHits, type InboxHit, type MachinePanes, type PlaceHit, type TerminalHit } from "../../../lib/palette-search";
 import { isDone, itemRoute, needFullInbox, useInbox, type InboxItem } from "../../../lib/inbox";
 import type { SidebarPrefs } from "../../../lib/sidebar-pages";
 import { useNavPages } from "../navigation/Sidebar";

@@ -13,10 +13,10 @@ import type { TodoWriteDelta } from "./todo-board-wire";
 import {
   isPersonalDomainRow,
   personalItemToTodo,
-  splitTodoPatchByDomain,
   taskDomainBackboneEnabled,
   type PersonalItemLike,
 } from "./todo-domain-wire";
+import { splitTodoPatchByDomain } from "./todo-patch-split";
 import type { TodoStillRunning } from "./todo-view-wire";
 import type { Todo, TodoCreateOptions, TodoImage, TodoMergeTrainResponse, TodoPatch } from "./todos";
 

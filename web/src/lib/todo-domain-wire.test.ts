@@ -8,13 +8,13 @@ import {
   moduleFeatureEnabled,
   narrowWaitingFallback,
   personalItemToTodo,
-  splitTodoPatchByDomain,
   strictClosedManagerIds,
   taskDetailEnrichmentNeeded,
   taskDetailToTodoRow,
   taskDomainBackboneEnabled,
   taskSummaryToTodo,
 } from "./todo-domain-wire";
+import { splitTodoPatchByDomain } from "./todo-patch-split";
 import { failedToStart, todoStatus } from "./todos";
 
 const summary = (over: Partial<TaskSummary> = {}): TaskSummary =>
