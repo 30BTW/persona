@@ -31,8 +31,10 @@ function readErrorCode(error: Error): number {
 export class IntentSuggestionsService {
   private static debounceTimer: number = -1;
   private static lastSignature: string = '';
+  private static generation: number = 0;
 
   static resetSchedule(): void {
+    IntentSuggestionsService.generation++;
     if (IntentSuggestionsService.debounceTimer !== -1) {
       clearTimeout(IntentSuggestionsService.debounceTimer);
       IntentSuggestionsService.debounceTimer = -1;
@@ -55,10 +57,13 @@ export class IntentSuggestionsService {
       clearTimeout(IntentSuggestionsService.debounceTimer);
       IntentSuggestionsService.debounceTimer = -1;
     }
+    const gen = ++IntentSuggestionsService.generation;
     IntentSuggestionsService.debounceTimer = setTimeout(() => {
+      if (gen !== IntentSuggestionsService.generation) return;
       IntentSuggestionsService.debounceTimer = -1;
-      IntentSuggestionsService.shareStatusSuggestions(context, pendingCount, workingCount)
+      IntentSuggestionsService.shareStatusSuggestions(context, pendingCount, workingCount, gen)
         .then((outcome: SuggestionShareOutcome) => {
+          if (gen !== IntentSuggestionsService.generation) return;
           if (outcome.shared || outcome.status === 'disabled') {
             IntentSuggestionsService.lastSignature = signature;
           }
@@ -85,8 +90,8 @@ export class IntentSuggestionsService {
     } catch (_) {
       return false;
     }
+    IntentSuggestionsService.resetSchedule();
     if (!enabled) {
-      IntentSuggestionsService.resetSchedule();
       await IntentSuggestionsService.clearAll(context);
     }
     return true;
@@ -95,10 +100,12 @@ export class IntentSuggestionsService {
   static async shareStatusSuggestions(
     context: common.Context,
     pendingCount: number,
-    workingCount: number
+    workingCount: number,
+    expectedGeneration?: number
   ): Promise<SuggestionShareOutcome> {
+    const gen = expectedGeneration !== undefined ? expectedGeneration : IntentSuggestionsService.generation;
     const enabled = await IntentSuggestionsService.isEnabled(context);
-    if (!enabled) {
+    if (!enabled || gen !== IntentSuggestionsService.generation) {
       return { shared: false, count: 0, status: 'disabled', code: 0 };
     }
     if (!canIUse('SystemCapability.AI.InsightIntent')) {
@@ -121,8 +128,14 @@ export class IntentSuggestionsService {
         intentEntityInfo: entityInfo
       };
     });
+    if (gen !== IntentSuggestionsService.generation) {
+      return { shared: false, count: 0, status: 'disabled', code: 0 };
+    }
     try {
       await suggestionsKit.shareIntent(context, items);
+      if (gen !== IntentSuggestionsService.generation) {
+        return { shared: false, count: 0, status: 'disabled', code: 0 };
+      }
       return { shared: true, count: items.length, status: 'shared', code: 0 };
     } catch (error) {
       const code = readErrorCode(error as Error);
