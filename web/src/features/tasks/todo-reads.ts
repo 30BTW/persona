@@ -16,6 +16,7 @@ import type { TaskDetailRow } from "./types";
 type Snapshot<T> = { data?: T; error?: unknown; loading: boolean };
 type Loader<T> = (signal: AbortSignal) => Promise<T>;
 type Entry<T> = {
+  key: string;
   load: Loader<T>;
   listeners: Set<() => void>;
   snapshot: Snapshot<T>;
@@ -26,6 +27,11 @@ type Entry<T> = {
   version?: string;
   live: number;
 };
+
+const subscribeAuthOwner = (listener: () => void) =>
+  typeof window !== "undefined" && typeof window.addEventListener === "function"
+    ? subscribeCredentialOwner(listener)
+    : onCredentialChange(listener);
 
 /** Share reads across open surfaces. Only settled results may outlive their last subscriber. */
 function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision = false, stamp = (data: T, _version?: string) => data) {
@@ -47,7 +53,7 @@ function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision =
       (error) => settle({ data: entry.snapshot.data, error, loading: false }),
     );
     function settle(snapshot: Snapshot<T>) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || entry.controller !== controller || entries.get(entry.key) !== entry) return;
       entry.controller = undefined;
       publish(entry, snapshot);
     }
@@ -68,11 +74,13 @@ function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision =
         (change.manager && !sameManager(entry.target.manager, change.manager)))) continue;
       if (change === "reset" || !entry.listeners.size) {
         entry.controller?.abort();
+        entry.controller = undefined;
         dirty.delete(entry);
         if (!entry.listeners.size) entries.delete(key);
         else publish(entry, pending);
       } else {
         entry.controller?.abort();
+        entry.controller = undefined;
         dirty.add(entry);
       }
     }
@@ -81,12 +89,15 @@ function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision =
     // One write can publish a receipt and refresh the list in the same turn.
     queueMicrotask(() => {
       scheduled = false;
-      for (const entry of dirty) if (entry.listeners.size) start(entry);
+      for (const entry of dirty) if (entry.listeners.size && entries.get(entry.key) === entry) start(entry);
       dirty.clear();
     });
   });
   onCredentialChange(() => {
-    for (const entry of entries.values()) entry.controller?.abort();
+    for (const entry of entries.values()) {
+      entry.controller?.abort();
+      entry.controller = undefined;
+    }
     dirty.clear();
     entries.clear();
   });
@@ -94,20 +105,23 @@ function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision =
     const subscribe = useCallback((listener: () => void) => {
       if (!key) return () => {};
       const existing = entries.get(key);
-      const entry: Entry<T> = existing ?? { load, listeners: new Set<() => void>(), snapshot: pending, target: id ? { id, manager } : undefined, version, live: 0 };
+      const entry: Entry<T> = existing ?? { key, load, listeners: new Set<() => void>(), snapshot: pending, target: id ? { id, manager } : undefined, version, live: 0 };
+      entry.load = load;
       entry.listeners.add(listener);
       if (!version) entry.live++;
       const changed = !!existing && !!version && version !== existing.version;
+      const needsRestart = !!existing && entry.snapshot === pending && !entry.controller;
       if (version) entry.version = version;
       entries.delete(key);
       entries.set(key, entry);
-      if (!existing || changed) start(entry);
+      if (!existing || changed || needsRestart) start(entry);
       trim();
       return () => {
         entry.listeners.delete(listener);
         if (!version) entry.live--;
         if (!entry.listeners.size && (entry.controller || entry.snapshot.data == null || entry.snapshot.error)) {
           entry.controller?.abort();
+          entry.controller = undefined;
           dirty.delete(entry);
           if (entries.get(key) === entry) entries.delete(key);
         }
@@ -125,7 +139,7 @@ function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision =
 }
 
 function useTodoReadOwner() {
-  return useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  return useSyncExternalStore(subscribeAuthOwner, credentialOwner, credentialOwner);
 }
 
 async function fetchTodo(id: string, manager: string | undefined, owner: string, signal?: AbortSignal) {
@@ -176,6 +190,7 @@ async function fetchTodoByDomain(id: string, manager: string | undefined, owner:
       if (!(error instanceof ApiError) || error.status !== 404) throw error;
     }
   }
+  if (signal?.aborted || owner !== credentialOwner()) return undefined;
   const body = await apiTaskTwin<unknown>(
     `/tasks/${enc(id)}`,
     `/todos/${enc(id)}`,
@@ -343,14 +358,15 @@ export function useTodoSearchNotes(todos: readonly Todo[], searching: boolean) {
         try {
           return await api<TodoNotesAnswer>("/todos", { ...options, query: { ...query, fields: "notes" } });
         } catch (error) {
-          if (signal.aborted || !(error instanceof ApiError) || error.status !== 400 || error.code !== "invalid_todo_fields") throw error;
+          if (signal.aborted || owner !== credentialOwner() || !(error instanceof ApiError) || error.status !== 400 || error.code !== "invalid_todo_fields") throw error;
         }
       }
+      if (signal.aborted || owner !== credentialOwner()) throw new DOMException("aborted", "AbortError");
       return api<TodoNotesAnswer>("/todos", { ...options, query });
     }
     const answer = await readWindow();
     return new Map((answer.todos ?? []).map((todo) => [noteKey(todo, fallback), todo.notes ?? ""]));
-  }, [auth, fallback]);
+  }, [auth, fallback, owner]);
   const { data: windowNotes, error, loading } = useSearchRead(projected.length ? JSON.stringify([owner, fallback]) : undefined, load);
   const windowFailed = !windowNotes && !loading && error !== undefined;
   const missing = useMemo(() => {
@@ -360,10 +376,11 @@ export function useTodoSearchNotes(todos: readonly Todo[], searching: boolean) {
   }, [projected, windowNotes, fallback, windowFailed]);
   const loadOlder = useCallback(async (signal: AbortSignal) => {
     const notes = new Map<string, string>();
-    for (let offset = 0; offset < missing.length && !signal.aborted; offset += 4) {
+    for (let offset = 0; offset < missing.length && !signal.aborted && owner === credentialOwner(); offset += 4) {
       await Promise.all(missing.slice(offset, offset + 4).map(async ({ id, manager }) => {
+        if (signal.aborted || owner !== credentialOwner()) return;
         const todo = await readTodo(id, manager, owner, signal).catch(() => null);
-        if (todo) notes.set(noteKey({ id, manager }, fallback), todo.notes ?? "");
+        if (todo && !signal.aborted && owner === credentialOwner()) notes.set(noteKey({ id, manager }, fallback), todo.notes ?? "");
       }));
     }
     return notes;
