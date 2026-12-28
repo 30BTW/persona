@@ -82,23 +82,36 @@ func dateBefore(y int, m time.Month, d, targetYear int, targetMonth time.Month, 
 	return d < targetDay
 }
 
-// localDayStart returns the first instant of the local calendar date in z.
-// time.Date maps a skipped local midnight to an earlier instant in some zones,
-// so walk across the zone transition until the requested date is reached.
+// localDayStart returns the first instant whose local calendar date is on or
+// after the requested date in z. It handles skipped midnights, repeated
+// midnights from backward transitions, and dates skipped entirely by a zone
+// change.
 func localDayStart(year int, month time.Month, day int, z *time.Location) time.Time {
-	t := time.Date(year, month, day, 0, 0, 0, 0, z).In(z)
-	for range 4 {
-		y, m, d := t.Date()
-		if !dateBefore(y, m, d, year, month, day) {
+	target := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	// Every real offset is within a day, so this window brackets the first
+	// matching instant even across a skipped or repeated local date.
+	limit := target.Add(48 * time.Hour)
+	t := target.Add(-48 * time.Hour).In(z)
+	for range 32 {
+		if y, m, d := t.Date(); !dateBefore(y, m, d, year, month, day) {
+			return t
+		}
+		_, offset := t.Zone()
+		candidate := target.Add(-time.Duration(offset) * time.Second).In(z)
+		_, periodEnd := t.ZoneBounds()
+		if periodEnd.IsZero() || periodEnd.After(limit) {
+			periodEnd = limit.In(z)
+		}
+		if !candidate.Before(t) && candidate.Before(periodEnd) &&
+			!dateBefore(candidate.Year(), candidate.Month(), candidate.Day(), year, month, day) {
+			return candidate
+		}
+		if !periodEnd.After(t) {
 			break
 		}
-		_, end := t.ZoneBounds()
-		if end.IsZero() {
-			break
-		}
-		t = end.In(z)
+		t = periodEnd.In(z)
 	}
-	return t
+	return time.Date(year, month, day, 0, 0, 0, 0, z).In(z)
 }
 
 // localDayBounds returns the [start, end) window of the local calendar date.
