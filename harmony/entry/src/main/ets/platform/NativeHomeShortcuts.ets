@@ -33,10 +33,14 @@ function parseRowTimestampMs(raw: Record<string, Object>): number {
 export class NativeHomeShortcutsController {
   private visibilityCache: Map<string, boolean> = new Map();
   private visibilitySeq: Map<string, number> = new Map();
+  private visibilityQueues: Map<string, Promise<void>> = new Map();
   private lastRecentsSerialized: string = '';
   private cachedRecents: RecentChatShortcutItem[] = [];
   private lastPendingCount: number = 0;
   private stateSeq: number = 0;
+  private forgetEpoch: number = 0;
+  private forgetAllSeq: number = 0;
+  private forgottenSeqByHub: Map<string, number> = new Map();
 
   /** Only the OS-supplied caller identity authenticates a launch. Even a real form ID can be copied. */
   verifiedQuickRecordLaunch(context: common.Context, uri: string, params: Record<string, Object>): boolean {
@@ -67,17 +71,32 @@ export class NativeHomeShortcutsController {
   async setShortcutVisible(shortcutId: string, visible: boolean, expectedStateSeq?: number): Promise<void> {
     if (!shortcutId) return;
     if (expectedStateSeq !== undefined && expectedStateSeq !== this.stateSeq) return;
-    if (this.visibilityCache.get(shortcutId) === visible) return;
+    if (this.visibilityCache.get(shortcutId) === visible && !this.visibilityQueues.has(shortcutId)) return;
     if (!this.isSupported()) return;
     const vSeq = (this.visibilitySeq.get(shortcutId) || 0) + 1;
     this.visibilitySeq.set(shortcutId, vSeq);
+    const prev = this.visibilityQueues.get(shortcutId) || Promise.resolve();
+    const task = prev.then(async (): Promise<void> => {
+      if (this.visibilitySeq.get(shortcutId) !== vSeq) return;
+      if (expectedStateSeq !== undefined && expectedStateSeq !== this.stateSeq) return;
+      if (this.visibilityCache.get(shortcutId) === visible) return;
+      try {
+        await shortcutManager.setShortcutVisibleForSelf(shortcutId, visible);
+        if (this.visibilitySeq.get(shortcutId) === vSeq &&
+          (expectedStateSeq === undefined || expectedStateSeq === this.stateSeq)) {
+          this.visibilityCache.set(shortcutId, visible);
+        }
+      } catch (_) {}
+    });
+    const settled = task.then((): void => {}, (): void => {});
+    this.visibilityQueues.set(shortcutId, settled);
     try {
-      await shortcutManager.setShortcutVisibleForSelf(shortcutId, visible);
-      if (this.visibilitySeq.get(shortcutId) === vSeq &&
-        (expectedStateSeq === undefined || expectedStateSeq === this.stateSeq)) {
-        this.visibilityCache.set(shortcutId, visible);
+      await task;
+    } finally {
+      if (this.visibilityQueues.get(shortcutId) === settled) {
+        this.visibilityQueues.delete(shortcutId);
       }
-    } catch (_) {}
+    }
   }
 
   private async applyVisibilityPlan(
@@ -127,6 +146,10 @@ export class NativeHomeShortcutsController {
   ): Promise<void> {
     const seq = expectedStateSeq !== undefined ? expectedStateSeq : ++this.stateSeq;
     if (seq !== this.stateSeq) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].profile) this.forgottenSeqByHub.delete(items[i].profile);
+    }
+    const startForgetEpoch = this.forgetEpoch;
     const serialized = serializeRecentChatShortcuts(items);
     this.cachedRecents = items.slice();
     if (serialized === this.lastRecentsSerialized) return;
@@ -136,6 +159,22 @@ export class NativeHomeShortcutsController {
       await widgetSharedStore.putMany(context, writes, HOME_SHORTCUTS_PREFS_NAME);
       if (seq === this.stateSeq) {
         this.lastRecentsSerialized = serialized;
+      } else if (this.forgetEpoch !== startForgetEpoch) {
+        // A Hub was forgotten while putMany was in flight; strip any forgotten profiles it may have resurrected.
+        await widgetSharedStore.update<RecentChatShortcutItem[]>(
+          context,
+          [HOME_SHORTCUTS_RECENTS_KEY],
+          (current: Record<string, string>): WidgetStoreMutation<RecentChatShortcutItem[]> => {
+            const existing = parseRecentChatShortcuts(current[HOME_SHORTCUTS_RECENTS_KEY] || '');
+            const kept = existing.filter((item: RecentChatShortcutItem) =>
+              this.forgetAllSeq <= seq && (this.forgottenSeqByHub.get(item.profile) || 0) <= seq
+            );
+            const cleanupWrites: Record<string, string> = {};
+            cleanupWrites[HOME_SHORTCUTS_RECENTS_KEY] = serializeRecentChatShortcuts(kept);
+            return { writes: cleanupWrites, result: kept };
+          },
+          HOME_SHORTCUTS_PREFS_NAME
+        );
       }
     } catch (_) {}
   }
@@ -176,6 +215,23 @@ export class NativeHomeShortcutsController {
     activeHubId: string = ''
   ): Promise<void> {
     const seq = ++this.stateSeq;
+    this.forgetEpoch++;
+    if (hubId) {
+      this.forgottenSeqByHub.set(hubId, seq);
+    } else {
+      this.forgetAllSeq = seq;
+    }
+    const forgotActive = !hubId || !activeHubId || activeHubId === hubId;
+    // Purge in-memory cache synchronously before awaiting storage so concurrent status syncs never see forgotten Hub chats.
+    this.cachedRecents = hubId
+      ? this.cachedRecents.filter((item: RecentChatShortcutItem) => item.profile !== hubId)
+      : [];
+    this.lastRecentsSerialized = '';
+    if (this.cachedRecents.length === 0 || forgotActive) {
+      this.visibilityCache.clear();
+      this.lastPendingCount = 0;
+    }
+
     const remaining = await widgetSharedStore.update<RecentChatShortcutItem[]>(
       context,
       [HOME_SHORTCUTS_RECENTS_KEY],
@@ -194,10 +250,8 @@ export class NativeHomeShortcutsController {
     if (seq !== this.stateSeq) return;
     this.cachedRecents = remaining;
     this.lastRecentsSerialized = serializeRecentChatShortcuts(remaining);
-    const forgotActive = !hubId || !activeHubId || activeHubId === hubId;
     if (remaining.length === 0 || forgotActive) {
       this.visibilityCache.clear();
-      this.visibilitySeq.clear();
       this.lastPendingCount = 0;
       await this.applyVisibilityPlan(0, 0, false, false, seq);
     } else {
@@ -207,8 +261,10 @@ export class NativeHomeShortcutsController {
 
   resetCache(): void {
     this.stateSeq++;
+    this.forgetEpoch++;
+    this.forgetAllSeq = this.stateSeq;
+    this.forgottenSeqByHub.clear();
     this.visibilityCache.clear();
-    this.visibilitySeq.clear();
     this.lastRecentsSerialized = '';
     this.cachedRecents = [];
     this.lastPendingCount = 0;
