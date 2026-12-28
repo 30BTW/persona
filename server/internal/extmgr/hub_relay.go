@@ -24,9 +24,8 @@ import (
 
 // hubRelay is the manager's relay to the hub, started the first time an extension needs it.
 type hubRelay struct {
-	once sync.Once
-	url  string // http://127.0.0.1:<port>
-	err  error
+	mu  sync.Mutex
+	url string // http://127.0.0.1:<port>
 }
 
 // builtin says whether this is the built-in manager.
@@ -50,13 +49,19 @@ func (ps *extensions) hubURL() (string, error) {
 		return hubDirectURL(ps.h.cfg.Listen), nil
 	}
 	r := &ps.hubRelay
-	r.once.Do(func() {
-		if r.url, r.err = ps.startHubRelay(); r.err != nil {
-			r.err = fmt.Errorf("the hub's API for the extensions: %w", r.err)
-			ps.logf("%v", r.err)
-		}
-	})
-	return r.url, r.err
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.url != "" {
+		return r.url, nil
+	}
+	u, err := ps.startHubRelay()
+	if err != nil {
+		err = fmt.Errorf("the hub's API for the extensions: %w", err)
+		ps.logf("%v", err)
+		return "", err
+	}
+	r.url = u
+	return r.url, nil
 }
 
 // startHubRelay serves the relay until the manager stops.

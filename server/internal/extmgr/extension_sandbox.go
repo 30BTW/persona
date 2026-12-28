@@ -47,13 +47,12 @@ type sandboxSettings struct {
 // extensionSandboxes is the hub's side: the choices, the proxy.
 type extensionSandboxes struct {
 	mu       sync.Mutex
+	initMu   sync.Mutex // serializes lazy egress proxy startup so transient failures can retry
 	save     sync.Mutex // one write of the settings at a time, of the newest (saveSandboxes)
 	settings sandboxSettings
 	// allow are the hosts the owner allowed, by extension storage key (extension_egress_allow.go).
-	allow    map[string][]AllowedHost
-	proxy    *egress.Proxy
-	proxyErr error
-	once     sync.Once
+	allow map[string][]AllowedHost
+	proxy *egress.Proxy
 	// noDefault: nothing is sandboxed unless switched on (the package's tests, whose test programs live outside their
 	// packages).
 	noDefault bool
@@ -207,55 +206,55 @@ func (sb *extensionSandboxes) proxyIfStarted() *egress.Proxy {
 // egress is the hub's egress proxy, started the first time an extension needs it.
 func (ps *extensions) egress() (*egress.Proxy, error) {
 	sb := &ps.sandboxes
-	sb.once.Do(func() {
-		hubAddr := "127.0.0.1:18660" // only a manager-less caller (tests); a manager always resolves it below
-		if ps.h != nil {
-			// The same single entry hubURL() hands the extension: the hub beside a child manager, or this manager's
-			// own relay for a service/external one. There is no listen-derived fallback here: a hub.json copied into
-			// a separate service's directory does not mean its loopback has the hub. The relay is an http loopback
-			// origin even when Options.HubURL is https on another host/port; egress dials that origin directly.
-			hub, err := ps.hubURL()
-			if err == nil {
-				var u *url.URL
-				u, err = url.Parse(hub)
-				if err == nil && u.Scheme == "http" && u.Host != "" {
-					hubAddr = u.Host
-				} else {
-					err = errors.New("the hub's API entry is not an http origin with a host")
-				}
-			}
-			if err != nil {
-				sb.mu.Lock()
-				sb.proxyErr = err
-				sb.mu.Unlock()
-				return
-			}
-		}
-		px := &egress.Proxy{HubAddr: hubAddr, Logf: ps.logf}
-		if ps.h != nil && ps.h.cfg != nil {
-			px.DoH = func() string { return strings.TrimSpace(ps.h.cfg.ExtensionEgress.DoH) }
-		}
-		if ps.stats != nil { // the admin UI's counts (extension_metrics.go)
-			stats := ps.stats
-			px.OnDecision = func(ext, _ string, allowed bool) {
-				name := "egress.denied"
-				if allowed {
-					name = "egress.allowed"
-				}
-				stats.of(ext).Count(name, 1)
-			}
-		}
-		err := px.Start()
-		sb.mu.Lock()
+	if px := sb.proxyIfStarted(); px != nil {
+		return px, nil
+	}
+	sb.initMu.Lock()
+	defer sb.initMu.Unlock()
+	if px := sb.proxyIfStarted(); px != nil {
+		return px, nil
+	}
+	hubAddr := "127.0.0.1:18660" // only a manager-less caller (tests); a manager always resolves it below
+	if ps.h != nil {
+		// The same single entry hubURL() hands the extension: the hub beside a child manager, or this manager's
+		// own relay for a service/external one. There is no listen-derived fallback here: a hub.json copied into
+		// a separate service's directory does not mean its loopback has the hub. The relay is an http loopback
+		// origin even when Options.HubURL is https on another host/port; egress dials that origin directly.
+		hub, err := ps.hubURL()
 		if err == nil {
-			sb.proxy = px
+			var u *url.URL
+			u, err = url.Parse(hub)
+			if err == nil && u.Scheme == "http" && u.Host != "" {
+				hubAddr = u.Host
+			} else {
+				err = errors.New("the hub's API entry is not an http origin with a host")
+			}
 		}
-		sb.proxyErr = err
-		sb.mu.Unlock()
-	})
+		if err != nil {
+			return nil, err
+		}
+	}
+	px := &egress.Proxy{HubAddr: hubAddr, Logf: ps.logf}
+	if ps.h != nil && ps.h.cfg != nil {
+		px.DoH = func() string { return strings.TrimSpace(ps.h.cfg.ExtensionEgress.DoH) }
+	}
+	if ps.stats != nil { // the admin UI's counts (extension_metrics.go)
+		stats := ps.stats
+		px.OnDecision = func(ext, _ string, allowed bool) {
+			name := "egress.denied"
+			if allowed {
+				name = "egress.allowed"
+			}
+			stats.of(ext).Count(name, 1)
+		}
+	}
+	if err := px.Start(); err != nil {
+		return nil, err
+	}
 	sb.mu.Lock()
-	defer sb.mu.Unlock()
-	return sb.proxy, sb.proxyErr
+	sb.proxy = px
+	sb.mu.Unlock()
+	return px, nil
 }
 
 // settingsTargets are the addresses extension id's settings name now that its granted permissions.network lets it
