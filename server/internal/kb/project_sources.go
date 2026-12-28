@@ -32,6 +32,7 @@ var ErrReferenceOnly = errors.New("project is reference-only")
 var ErrInvalidProjectSource = errors.New("invalid project source setting")
 
 func (p *Project) referenceOnly() bool { return p.Mode == referenceOnly }
+func (p *Project) summaryOff() bool    { return p.SummaryPolicy == summaryOff }
 
 // checkProjectDetailWrite runs under metaMu, so the write and a policy change cannot pass each other.
 func (s *Store) checkProjectDetailWrite(slug, field string) error {

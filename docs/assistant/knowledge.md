@@ -1721,7 +1721,9 @@ recording gap intervals with `kb_get`.
 
 To maintain the summary yourself, set `summary_policy` to `"off"` through the owner's project HTTP PUT or
 `kb_update` with `kind="projects"`. Background refreshes still extract structured fields, but leave `summary.md`,
-`one_line` and their evidence records untouched. Project matching, links, milestones, worker memory and
+`one_line` and their evidence records untouched. While `summary_policy` is `"off"`, `freshness` reports
+`needs_review: false` (`review_reason: "summary_off"`) without collecting uncovered evidence or cutoffs; switching
+back to `"auto"` restores coverage tracking. Project matching, links, milestones, worker memory and
 `retire_memory` keep working. You can still edit the summary directly. The project detail and `kb_get` show
 the override. Send `"auto"` or `""` to restore the default for future refreshes. Omitting the field leaves
 the setting unchanged. Existing field locks still apply.

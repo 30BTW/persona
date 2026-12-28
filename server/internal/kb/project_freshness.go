@@ -428,9 +428,13 @@ func (e *Engine) projectFreshnessContext(ctx context.Context, p *Project, summar
 	if basis := known.FieldCoverage["one_line"].SummaryHash; basis != "" && basis != evidenceHash([]byte(summary)) {
 		known.OneLineNeedsReview = true
 	}
-	timeline := e.Store.projectTimeline(&known, true)
-	in, pending := e.projectEvidenceContext(ctx, p, timeline)
-	current := append(in.cutoff.Sources, pending...) // the input is local to this projection
+	suppressSummaryReview := !p.referenceOnly() && p.summaryOff()
+	timeline := e.Store.projectTimeline(&known, !suppressSummaryReview)
+	var current []kbwire.ProjectEvidenceRef
+	if !suppressSummaryReview {
+		in, pending := e.projectEvidenceContext(ctx, p, timeline)
+		current = append(in.cutoff.Sources, pending...) // the input is local to this projection
+	}
 	result := &kbwire.ProjectFreshness{
 		TimelineEnd: timeline.end, TimelineHash: timeline.prefixHash,
 		Evidence: current, Fields: map[string]kbwire.ProjectFieldFreshness{},
@@ -441,7 +445,11 @@ func (e *Engine) projectFreshnessContext(ctx context.Context, p *Project, summar
 			value = p.OneLine
 		}
 		rec := known.FieldCoverage[field]
-		view := kbwire.ProjectFieldFreshness{Writer: rec.Writer, Source: rec.Source, Cutoff: rec.Cutoff, ReviewBy: "persona"}
+		cutoff := rec.Cutoff
+		if suppressSummaryReview {
+			cutoff = nil
+		}
+		view := kbwire.ProjectFieldFreshness{Writer: rec.Writer, Source: rec.Source, Cutoff: cutoff, ReviewBy: "persona"}
 		if holder := heldBy(&p.Tagging, field); holder != "" {
 			view.LockReason, view.ReviewBy = "field_locked", holder
 		}
@@ -461,6 +469,9 @@ func (e *Engine) projectFreshnessContext(ctx context.Context, p *Project, summar
 func projectReview(field string, p *Project, rec projectFieldRecord, timeline projectTimeline, current []kbwire.ProjectEvidenceRef) (*int, bool, string) {
 	if p.referenceOnly() {
 		return nil, false, referenceOnly
+	}
+	if p.summaryOff() {
+		return nil, false, "summary_off"
 	}
 	if !timeline.ok {
 		return nil, true, "coverage_unknown"

@@ -3,12 +3,14 @@ package kb
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
 )
@@ -161,5 +163,143 @@ func TestProjectSummaryPolicyStrictOutput(t *testing.T) {
 	}
 	if got := mustProject(t, e, "garden").Goal; got != "Plant trees" {
 		t.Fatalf("goal = %q", got)
+	}
+}
+
+func TestProjectSummaryPolicyOffSuppressesFreshnessAndEvidence(t *testing.T) {
+	ctx := t.Context()
+	const id = "garden"
+	e := testEngine(t, &scriptModel{replies: []string{`{"summary":"Original summary","one_line":"Original line"}`}})
+
+	var chatIDs []string
+	for i := range 10 {
+		cid := fmt.Sprintf("lark-chat-%02d", i)
+		chatIDs = append(chatIDs, cid)
+		c := &Chat{
+			ID:           cid,
+			Source:       "lark",
+			SourceID:     cid,
+			Kind:         "group",
+			Name:         fmt.Sprintf("Topic %02d", i),
+			SourceURL:    fmt.Sprintf("https://github.com/sample/garden/pull/%d", i+1),
+			State:        "open",
+			StateAt:      projectEvidenceTime.Add(time.Duration(i) * time.Minute),
+			CompressedAt: projectEvidenceTime.Add(time.Duration(i) * time.Minute),
+			LastAt:       projectEvidenceTime.Add(time.Duration(i) * time.Minute),
+			Pending:      3,
+			Messages:     10,
+			Projects:     []string{id},
+		}
+		if err := e.Store.PutChat(c); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Store.PutSummary(KindChat, cid, fmt.Sprintf("Chat summary %02d with project updates.", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	projectUpdateOK(t, e, id, Update{
+		Pinned: new("Canonical project brief"),
+		Chats:  chatIDs,
+		Log:    "Initial evidence",
+	})
+	for i := range 6 {
+		if err := e.AppendProjectMemory(id, ProjectMemoryRecord{
+			ID:         fmt.Sprintf("outcome-%02d", i),
+			Type:       ProjectMemoryOutcome,
+			Conclusion: fmt.Sprintf("Outcome %02d", i),
+			RecordedAt: projectEvidenceTime.Add(time.Duration(i) * time.Minute).Format(time.RFC3339),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.AppendProjectMemory(id, ProjectMemoryRecord{
+			ID:         fmt.Sprintf("outcome-%02d/decision/1", i),
+			Type:       ProjectMemoryDecision,
+			Question:   "Direction?",
+			Decision:   fmt.Sprintf("Decision %02d", i),
+			Reason:     "Measured",
+			RecordedAt: projectEvidenceTime.Add(time.Duration(i) * time.Minute).Format(time.RFC3339),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 4 {
+		if err := e.AppendProjectMemory(id, ProjectMemoryRecord{
+			ID:         fmt.Sprintf("pitfall-%02d", i),
+			Type:       ProjectMemoryPitfall,
+			Conclusion: fmt.Sprintf("Pitfall %02d", i),
+			RecordedAt: projectEvidenceTime.Add(time.Duration(i) * time.Minute).Format(time.RFC3339),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if n := e.RefreshProjects(ctx, 1); n != 1 {
+		t.Fatalf("initial refresh = %d", n)
+	}
+	for i := 1; i <= 35; i++ {
+		if err := e.Store.AppendLog(id, projectEvidenceTime.Add(time.Duration(i)*time.Minute), "chat", fmt.Sprintf("timeline-entry-%02d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	projectUpdateOK(t, e, id, Update{Summary: "Owner-maintained summary", Log: "Latest owner log"})
+
+	// Under default auto policy, freshness flags review and includes full evidence and cutoffs.
+	_, autoBefore := projectViews(t, e, id)
+	if autoBefore.Freshness == nil || !autoBefore.Freshness.NeedsReview || len(autoBefore.Freshness.Evidence) < 20 {
+		t.Fatalf("expected auto freshness with large evidence list, got %+v", autoBefore.Freshness)
+	}
+	if autoBefore.Freshness.Fields["one_line"].Cutoff == nil || len(autoBefore.Freshness.Fields["one_line"].Cutoff.Sources) < 15 {
+		t.Fatalf("expected populated auto one_line cutoff, got %+v", autoBefore.Freshness.Fields["one_line"])
+	}
+	savedCoverage := mustProject(t, e, id).FieldCoverage
+
+	// Turning summary_policy off suppresses review alarms and drops evidence/cutoff payloads while keeping log lines.
+	projectSourceUpdateOK(t, e, id, UserUpdate{SummaryPolicy: new("off")})
+	_, offDetail := projectViews(t, e, id)
+	if offDetail.Freshness == nil || offDetail.Freshness.NeedsReview {
+		t.Fatalf("summary_policy=off still flagged needs_review: %+v", offDetail.Freshness)
+	}
+	if len(offDetail.Freshness.Evidence) != 0 {
+		t.Fatalf("summary_policy=off still populated freshness.evidence (%d entries)", len(offDetail.Freshness.Evidence))
+	}
+	for _, field := range []string{"summary", "one_line"} {
+		view, ok := offDetail.Freshness.Fields[field]
+		if !ok || view.NeedsReview || view.ReviewReason != "summary_off" || view.UncoveredEvidenceCount != nil || view.Cutoff != nil {
+			t.Fatalf("unexpected %s freshness under summary_policy=off: %+v", field, view)
+		}
+	}
+	if len(offDetail.Log) != 30 || !strings.Contains(offDetail.Log[len(offDetail.Log)-1], "Latest owner log") {
+		t.Fatalf("summary_policy=off broke timeline log tail: len=%d last=%q", len(offDetail.Log), offDetail.Log)
+	}
+	if !reflect.DeepEqual(mustProject(t, e, id).FieldCoverage, savedCoverage) {
+		t.Fatal("summary_policy=off mutated stored field_coverage")
+	}
+
+	// Empty project with summary_policy=off and linked evidence omits freshness completely.
+	projectSourceUpdateOK(t, e, "empty-off", UserUpdate{SummaryPolicy: new("off"), Update: Update{Chats: chatIDs[:2]}})
+	_, emptyOff := projectViews(t, e, "empty-off")
+	if emptyOff.Freshness != nil {
+		t.Fatalf("empty summary_policy=off project exposed freshness: %+v", emptyOff.Freshness)
+	}
+
+	// reference-only continues to take precedence when combined with summary_policy=off.
+	projectSourceUpdateOK(t, e, "ref-and-off", UserUpdate{SummaryPolicy: new("off"), ProjectMode: new("reference-only")})
+	_, refOff := projectViews(t, e, "ref-and-off")
+	if refOff.Freshness == nil || refOff.Freshness.NeedsReview || refOff.Freshness.Fields["summary"].ReviewReason != referenceOnly {
+		t.Fatalf("reference-only precedence broken: %+v", refOff.Freshness)
+	}
+
+	// Switching back to auto restores needs_review, evidence and cutoffs from preserved field_coverage.
+	projectSourceUpdateOK(t, e, id, UserUpdate{SummaryPolicy: new("auto")})
+	_, autoAfter := projectViews(t, e, id)
+	if autoAfter.Freshness == nil || !autoAfter.Freshness.NeedsReview || len(autoAfter.Freshness.Evidence) < 20 {
+		t.Fatalf("switching back to auto did not restore freshness: %+v", autoAfter.Freshness)
+	}
+	if got := autoAfter.Freshness.Fields["one_line"]; !got.NeedsReview || got.ReviewReason != "summary_edited" || got.Cutoff == nil {
+		t.Fatalf("switching back to auto did not restore one_line review: %+v", got)
+	}
+	if got := autoAfter.Freshness.Fields["summary"]; !got.NeedsReview || got.UncoveredEvidenceCount == nil || *got.UncoveredEvidenceCount == 0 {
+		t.Fatalf("switching back to auto did not restore summary review: %+v", got)
 	}
 }
