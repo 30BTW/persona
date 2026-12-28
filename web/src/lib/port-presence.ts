@@ -5,7 +5,7 @@
 // 20 s (an old hub, a hiccup), so scrolling a chat back and forth asks once. Answers with no result are dropped when
 // the hub says hello after a reconnect.
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { api, enc } from "./api";
+import { api, credentialOwner, enc, onCredentialChange, subscribeCredentialOwner } from "./api";
 import { onHubEvent, useStore } from "./store";
 import type { Port } from "./types";
 
@@ -20,7 +20,8 @@ const known = new Map<string, Entry>();
 const asking = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
-let generation = 0; // bumped by resetPortPresence: answers to what was asked before it are dropped
+let generation = 0; // bumped by resetPortPresence / credential changes: answers to what was asked before are dropped
+let reconnectEpoch = 0; // bumped on hub hello so pre-reconnect failures do not poison the cache
 
 const key = (mid: string, port: number) => `${mid}\n${port}`;
 
@@ -34,7 +35,9 @@ function changed() {
 }
 
 async function ask(mid: string, port: number) {
+  const owner = typeof credentialOwner === "function" ? credentialOwner() : "";
   const gen = generation;
+  const epoch = reconnectEpoch;
   const k = key(mid, port);
   asking.add(k);
   let state: PortState | undefined;
@@ -45,7 +48,13 @@ async function ask(mid: string, port: number) {
     // no answer: the chip says nothing either way, asked again in a little while or when the hub is back
   }
   if (gen !== generation) return;
+  if (typeof credentialOwner === "function" && credentialOwner() !== owner) return;
   asking.delete(k);
+  if (!state && epoch !== reconnectEpoch) {
+    // Pre-reconnect failure arrived after hub hello: do not negative-cache it so live hooks re-ask immediately.
+    changed();
+    return;
+  }
   known.delete(k); // re-inserted last: Map order is then oldest answer first
   known.set(k, { state, at: Date.now() });
   for (const old of known.keys()) {
@@ -57,6 +66,7 @@ async function ask(mid: string, port: number) {
 
 /** Asks about the ports of mid that no agent lists and that are not known (or known too long ago). */
 export function askPorts(mid: string, ports: number[], listed: readonly Port[]) {
+  if (typeof credentialOwner === "function") credentialOwner();
   const now = Date.now();
   for (const port of ports) {
     const k = key(mid, port);
@@ -72,7 +82,16 @@ export function portState(mid: string, port: number, listed: readonly Port[]): P
   return known.get(key(mid, port))?.state;
 }
 
-onHubEvent("hello", () => {
+function clearState() {
+  known.clear();
+  asking.clear();
+  generation++;
+  reconnectEpoch++;
+}
+
+/** The hub is back (hello): drop negative-cached entries and advance reconnectEpoch so in-flight failures do not poison the cache. */
+export function onReconnect() {
+  reconnectEpoch++;
   let dropped = false;
   for (const [k, e] of known) {
     if (e.state) continue;
@@ -80,7 +99,20 @@ onHubEvent("hello", () => {
     dropped = true;
   }
   if (dropped) changed();
-});
+}
+
+function resetForCredential() {
+  clearState();
+  changed();
+}
+
+if (typeof credentialOwner === "function") credentialOwner();
+if (typeof window !== "undefined" && typeof subscribeCredentialOwner === "function") {
+  subscribeCredentialOwner(resetForCredential);
+} else if (typeof onCredentialChange === "function") {
+  onCredentialChange(resetForCredential);
+}
+onHubEvent("hello", onReconnect);
 
 function subscribe(l: () => void) {
   listeners.add(l);
@@ -107,8 +139,6 @@ export function usePortStates(mid: string, ports: number[]): (port: number) => P
 
 /** Forget everything (tests). */
 export function resetPortPresence() {
-  known.clear();
-  asking.clear();
-  generation++;
+  clearState();
   version++;
 }
