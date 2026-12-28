@@ -26,6 +26,8 @@ func isSafeAwkProgram(prog string) bool {
 	var stack []byte
 	inPrint := false
 	printStackDepth := 0
+	// lastContinuesPrint tracks operators that continue a print/printf statement across newlines.
+	lastContinuesPrint := false
 	// regexAllowed is true when `/` begins a regex literal rather than division.
 	regexAllowed := true
 	hasToken := false
@@ -36,8 +38,19 @@ func isSafeAwkProgram(prog string) bool {
 			i++
 			continue
 		}
+		if b == '\\' {
+			if i+1 < len(prog) && prog[i+1] == '\n' {
+				i += 2
+				continue
+			}
+			if i+2 < len(prog) && prog[i+1] == '\r' && prog[i+2] == '\n' {
+				i += 3
+				continue
+			}
+			return false
+		}
 		if b == '\n' {
-			if inPrint && len(stack) == printStackDepth {
+			if inPrint && len(stack) == printStackDepth && !lastContinuesPrint {
 				inPrint = false
 			}
 			regexAllowed = true
@@ -76,6 +89,7 @@ func isSafeAwkProgram(prog string) bool {
 			if !closed {
 				return false
 			}
+			lastContinuesPrint = false
 			regexAllowed = false
 		case b == '/' && regexAllowed:
 			i++
@@ -113,23 +127,35 @@ func isSafeAwkProgram(prog string) bool {
 			if !closed {
 				return false
 			}
+			lastContinuesPrint = false
 			regexAllowed = false
 		case b == '@' || b == '`':
 			return false
 		case b == '|':
 			if i+1 < len(prog) && prog[i+1] == '|' {
 				i += 2
+				lastContinuesPrint = true
 				regexAllowed = true
 				continue
 			}
 			// Reject single `|` (pipe to command) and `|&` (coprocess).
 			return false
+		case b == '&' && i+1 < len(prog) && prog[i+1] == '&':
+			i += 2
+			lastContinuesPrint = true
+			regexAllowed = true
+			continue
+		case b == ',' || b == '?' || b == ':':
+			i++
+			lastContinuesPrint = true
+			regexAllowed = true
 		case b == '>':
 			if i+1 < len(prog) && prog[i+1] == '>' {
 				return false // reject `>>` append redirection
 			}
 			if i+1 < len(prog) && prog[i+1] == '=' {
 				i += 2
+				lastContinuesPrint = false
 				regexAllowed = true
 				continue
 			}
@@ -138,6 +164,7 @@ func isSafeAwkProgram(prog string) bool {
 				return false
 			}
 			i++
+			lastContinuesPrint = false
 			regexAllowed = true
 		case b == ';' || b == '}':
 			if b == '}' {
@@ -152,14 +179,17 @@ func isSafeAwkProgram(prog string) bool {
 				inPrint = false
 			}
 			i++
+			lastContinuesPrint = false
 			regexAllowed = true
 		case b == '{':
 			stack = append(stack, '{')
 			i++
+			lastContinuesPrint = false
 			regexAllowed = true
 		case b == '(':
 			stack = append(stack, '(')
 			i++
+			lastContinuesPrint = false
 			regexAllowed = true
 		case b == ')':
 			if len(stack) == 0 || stack[len(stack)-1] != '(' {
@@ -167,10 +197,12 @@ func isSafeAwkProgram(prog string) bool {
 			}
 			stack = stack[:len(stack)-1]
 			i++
+			lastContinuesPrint = false
 			regexAllowed = false
 		case b == '[':
 			stack = append(stack, '[')
 			i++
+			lastContinuesPrint = false
 			regexAllowed = true
 		case b == ']':
 			if len(stack) == 0 || stack[len(stack)-1] != '[' {
@@ -178,6 +210,7 @@ func isSafeAwkProgram(prog string) bool {
 			}
 			stack = stack[:len(stack)-1]
 			i++
+			lastContinuesPrint = false
 			regexAllowed = false
 		case isJqIdentStart(b):
 			start := i
@@ -185,6 +218,7 @@ func isSafeAwkProgram(prog string) bool {
 				i++
 			}
 			ident := prog[start:i]
+			lastContinuesPrint = false
 			switch ident {
 			case "system", "getline", "ENVIRON", "ARGV", "ARGC", "PROCINFO", "SYMTAB", "FUNCTAB", "close":
 				return false
@@ -192,7 +226,9 @@ func isSafeAwkProgram(prog string) bool {
 				inPrint = true
 				printStackDepth = len(stack)
 				regexAllowed = true
-			case "return", "if", "else", "while", "for", "do", "in", "delete":
+			case "in":
+				regexAllowed = true
+			case "return", "if", "else", "while", "for", "do", "delete":
 				if inPrint && len(stack) == printStackDepth {
 					inPrint = false
 				}
@@ -204,11 +240,14 @@ func isSafeAwkProgram(prog string) bool {
 			for i < len(prog) && ((prog[i] >= '0' && prog[i] <= '9') || prog[i] == '.') {
 				i++
 			}
+			lastContinuesPrint = false
 			regexAllowed = false
 		case b == '$':
 			i++
+			lastContinuesPrint = false
 			regexAllowed = false
 		default:
+			lastContinuesPrint = false
 			if (b == '+' && i+1 < len(prog) && prog[i+1] == '+') || (b == '-' && i+1 < len(prog) && prog[i+1] == '-') {
 				i += 2
 				regexAllowed = false
