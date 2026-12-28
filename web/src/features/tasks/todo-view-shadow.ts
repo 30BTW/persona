@@ -8,6 +8,7 @@
 // re-export), never a value import of lib/todo-triage.ts: the recorder can load before App, so such an import would
 // move the triage out of the first screen's chunk into its own (todo-view-shadow.test.ts checks it is type-only here).
 
+import { credentialOwner, onCredentialChange } from "../../lib/api";
 import { devWord } from "../../lib/dev-scrub";
 import { getState, refreshTodos, subscribe, taskSessionLookup } from "../../lib/store";
 import { loadTodoTriage } from "../../lib/todo-triage-loader";
@@ -88,6 +89,7 @@ export function startViewShadow(deps: ShadowDeps): () => void {
   let stopped = false;
   let running = false;
   let again = false;
+  let ownerEpoch = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let changedAt: number | undefined; // the first change no run has compared yet
   // mismatches by key: when first seen (not yet confirmed), and when last noted
@@ -113,20 +115,29 @@ export function startViewShadow(deps: ShadowDeps): () => void {
       again = true;
       return;
     }
+    const runEpoch = ownerEpoch;
+    const runOwner = credentialOwner();
     running = true;
+    again = false;
     changedAt = undefined;
-    void run()
+    void run(runEpoch, runOwner)
       .catch(() => {
+        if (stopped || runEpoch !== ownerEpoch || runOwner !== credentialOwner()) return;
         // counted, never described: a shadow that fails must not read as one with nothing to report
         errors++;
         summarize({ errors }, now());
       })
       .finally(() => {
         running = false;
-        if (stopped || timer !== undefined) return; // a change meanwhile set the next run
+        if (stopped) return;
+        if (timer !== undefined) {
+          again = false;
+          return; // a change meanwhile set the next run
+        }
         const unsettled = [...firstSeen.values()].some((at) => now() - at < RECHECK_MS);
-        runAt(now() + (again ? QUIET_MS : unsettled ? RECHECK_MS : SUMMARY_MS));
+        const rerun = again;
         again = false;
+        runAt(now() + (rerun ? QUIET_MS : unsettled ? RECHECK_MS : SUMMARY_MS));
       });
   };
 
@@ -138,14 +149,20 @@ export function startViewShadow(deps: ShadowDeps): () => void {
     deps.note("todo_view", tally);
   }
 
-  async function run() {
+  async function run(runEpoch: number, runOwner: string) {
+    const stale = () => stopped || runEpoch !== ownerEpoch || runOwner !== credentialOwner();
+    if (stale()) return;
+    if (!viewShadowOn(state().features)) {
+      firstSeen.clear();
+      return;
+    }
+    const { triage, supersededFailedStarts, openMergePRs } = await today();
+    if (stale()) return;
     const s = state();
     if (!viewShadowOn(s.features)) {
       firstSeen.clear();
       return;
     }
-    const { triage, supersededFailedStarts, openMergePRs } = await today();
-    if (stopped) return;
     const at = now();
     const rows = s.todos.filter((td) => td.view);
     const lookup = taskSessionLookup(s);
@@ -192,9 +209,10 @@ export function startViewShadow(deps: ShadowDeps): () => void {
     };
     for (let i = 0; i < rows.length; i += SLICE) {
       if (i) await idle();
-      if (stopped) return;
+      if (stale()) return;
       for (const td of rows.slice(i, i + SLICE)) compare(td);
     }
+    if (stale()) return;
     tally.by_design = Object.fromEntries(Object.entries(tally.by_design).sort(([a], [b]) => a.localeCompare(b)));
     for (const [key, when] of noted) if (at - when >= REPEAT_MS) noted.delete(key);
     // a mismatch counts once a run RECHECK_MS later still sees it; one that went away starts over
@@ -221,6 +239,29 @@ export function startViewShadow(deps: ShadowDeps): () => void {
 
   // what a run reads: a new one of these is a change to compare
   const inputs = (s: ShadowState) => [s.todos, s.features, s.sessions, s.sessionSummaries, s.agentSummaries, s.taskRows];
+  const offCredential = onCredentialChange(() => {
+    ownerEpoch++;
+    firstSeen.clear();
+    noted.clear();
+    summaryAt = -Infinity;
+    summaryText = "";
+    errors = 0;
+    refreshedAt = -Infinity;
+    again = false;
+    changedAt = undefined;
+    const cur = state();
+    seenInputs = inputs(cur);
+    listLookup = taskSessionLookup(cur);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (!stopped) {
+      const t = now();
+      changedAt = t;
+      runAt(t + QUIET_MS);
+    }
+  });
   const unsubscribe = (deps.subscribe ?? subscribe)(() => {
     const s = state();
     const next = inputs(s);
@@ -238,6 +279,8 @@ export function startViewShadow(deps: ShadowDeps): () => void {
   runAt(changedAt + QUIET_MS);
   return () => {
     stopped = true;
+    ownerEpoch++;
+    offCredential();
     unsubscribe();
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
