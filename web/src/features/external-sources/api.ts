@@ -136,17 +136,33 @@ export const EXTERNAL_POLICY_BATCH_MAX = 100;
 const BINDINGS = "/assistant/external-source-bindings";
 const POLICIES = "/assistant/external-source-policies";
 
+let credentialEpoch = 0;
+let batchPolicyEpoch = 0;
 const batchPolicyUnsupportedSessions = new Set<string>();
-onCredentialChange(() => batchPolicyUnsupportedSessions.clear());
-onHubEvent("hello", () => batchPolicyUnsupportedSessions.clear());
+onCredentialChange(() => {
+  credentialEpoch += 1;
+  batchPolicyEpoch += 1;
+  batchPolicyUnsupportedSessions.clear();
+});
+onHubEvent("hello", () => {
+  batchPolicyEpoch += 1;
+  batchPolicyUnsupportedSessions.clear();
+});
 
 /** Resets remembered batch-policy fallback state (primarily for tests). */
 export function resetExternalPolicyBatchSupport() {
+  batchPolicyEpoch += 1;
   batchPolicyUnsupportedSessions.clear();
 }
 
-function batchPolicySessionKey(manager: string): string {
-  return `${globalThis.location?.origin ?? ""}|${credentialOwner()}|${manager}`;
+function batchPolicySessionKey(manager: string, owner = credentialOwner()): string {
+  return `${globalThis.location?.origin ?? ""}|${owner}|${manager}`;
+}
+
+function assertCurrentRead(owner: string, startCredentialEpoch: number, signal?: AbortSignal) {
+  if (signal?.aborted || owner !== credentialOwner() || startCredentialEpoch !== credentialEpoch) {
+    throw new DOMException("aborted", "AbortError");
+  }
 }
 
 function externalRefCanonicalKey(ref: ExternalRef): string {
@@ -366,11 +382,17 @@ export async function externalFinishedBindingSummary(
   doneOnlySupported = true,
   window?: ExternalSummaryWindow,
 ) {
+  const owner = credentialOwner();
+  const startCredentialEpoch = credentialEpoch;
+  assertCurrentRead(owner, startCredentialEpoch, signal);
   if (doneOnlySupported) {
     const finished = await externalBindingSummary(manager, provider, channel, signal, "finished", window);
+    assertCurrentRead(owner, startCredentialEpoch, signal);
     if (finished.done_only_supported === true) return normalizeExternalBindingSummary(finished);
   }
-  const summary = normalizeExternalBindingSummary(await externalBindingSummary(manager, provider, channel, signal, "all"));
+  const rawAll = await externalBindingSummary(manager, provider, channel, signal, "all");
+  assertCurrentRead(owner, startCredentialEpoch, signal);
+  const summary = normalizeExternalBindingSummary(rawAll);
   const bindings = summary.bindings.filter((binding) => {
     const status = externalTargetStatus(binding);
     return status === "completed" || status === "cancelled";
@@ -387,9 +409,12 @@ async function readExternalPoliciesFallback(
   manager: string,
   refs: readonly ExternalRef[],
   signal?: AbortSignal,
+  owner = credentialOwner(),
+  startCredentialEpoch = credentialEpoch,
 ): Promise<ExternalPolicyBatchReadResponse> {
+  assertCurrentRead(owner, startCredentialEpoch, signal);
   const settled = await Promise.allSettled(refs.map((ref) => readExternalPolicy(manager, ref, signal)));
-  signal?.throwIfAborted();
+  assertCurrentRead(owner, startCredentialEpoch, signal);
   const policies: ExternalScopedPolicy[] = [];
   let firstError: unknown;
   for (let i = 0; i < settled.length; i += 1) {
@@ -427,17 +452,20 @@ export async function readExternalPoliciesBatch(
     }
   }
   if (uniqueRefs.length === 0) return { policies: [] };
-  signal?.throwIfAborted();
+  const owner = credentialOwner();
+  const startCredentialEpoch = credentialEpoch;
+  const startBatchEpoch = batchPolicyEpoch;
+  assertCurrentRead(owner, startCredentialEpoch, signal);
 
-  const sessionKey = batchPolicySessionKey(manager);
+  const sessionKey = batchPolicySessionKey(manager, owner);
   if (batchPolicyUnsupportedSessions.has(sessionKey)) {
-    return readExternalPoliciesFallback(manager, uniqueRefs, signal);
+    return readExternalPoliciesFallback(manager, uniqueRefs, signal, owner, startCredentialEpoch);
   }
 
   const client = externalClient(manager, "policies-batch");
   const policies: ExternalScopedPolicy[] = [];
   for (let offset = 0; offset < uniqueRefs.length; offset += EXTERNAL_POLICY_BATCH_MAX) {
-    signal?.throwIfAborted();
+    assertCurrentRead(owner, startCredentialEpoch, signal);
     const chunk = uniqueRefs.slice(offset, offset + EXTERNAL_POLICY_BATCH_MAX);
     try {
       const response = await client.request<ExternalPolicyBatchReadResponse>(`${POLICIES}/batch`, {
@@ -445,14 +473,22 @@ export async function readExternalPoliciesBatch(
         json: { external_refs: chunk },
         signal,
       });
+      assertCurrentRead(owner, startCredentialEpoch, signal);
       if (!response || !Array.isArray(response.policies)) {
-        return readExternalPoliciesFallback(manager, uniqueRefs, signal);
+        return readExternalPoliciesFallback(manager, uniqueRefs, signal, owner, startCredentialEpoch);
       }
       policies.push(...response.policies);
     } catch (error) {
+      assertCurrentRead(owner, startCredentialEpoch, signal);
       if (isBatchPolicyUnsupported(error)) {
-        batchPolicyUnsupportedSessions.add(sessionKey);
-        return readExternalPoliciesFallback(manager, uniqueRefs, signal);
+        if (
+          startBatchEpoch === batchPolicyEpoch &&
+          startCredentialEpoch === credentialEpoch &&
+          owner === credentialOwner()
+        ) {
+          batchPolicyUnsupportedSessions.add(sessionKey);
+        }
+        return readExternalPoliciesFallback(manager, uniqueRefs, signal, owner, startCredentialEpoch);
       }
       throw error;
     }
@@ -495,11 +531,10 @@ export async function readExternalDirections(
   fresh = true,
 ): Promise<ExternalDirectionInfo[]> {
   const owner = credentialOwner();
+  const startCredentialEpoch = credentialEpoch;
   const client = externalClient(manager, "directions");
   const result = await client.read<{ leaders: ExternalDirectionInfo[] }>("/assistant/leaders", { signal, fresh });
-  if (signal?.aborted || owner !== credentialOwner()) {
-    throw new DOMException("aborted", "AbortError");
-  }
+  assertCurrentRead(owner, startCredentialEpoch, signal);
   return result.leaders ?? [];
 }
 
@@ -513,18 +548,18 @@ export async function readDirectionTaskDetail(
   signal?: AbortSignal,
 ): Promise<{ todo: Todo | null; notFound?: boolean }> {
   const owner = credentialOwner();
+  const startCredentialEpoch = credentialEpoch;
   const client = externalClient(manager, "direction-task");
   try {
     const result = await client.read<{ task?: TaskDetailRow | null }>(`/tasks/${enc(taskId)}`, { signal, fresh: true });
-    if (signal?.aborted || owner !== credentialOwner()) {
-      throw new DOMException("aborted", "AbortError");
-    }
+    assertCurrentRead(owner, startCredentialEpoch, signal);
     if (!result?.task) return { todo: null };
     const row = taskDetailToTodoRow(result.task);
     if (!row || row.id !== taskId) return { todo: null };
     if (manager && row.manager && !sameManager(row.manager, manager)) return { todo: null };
     return { todo: row.manager || !manager ? row : { ...row, manager } };
   } catch (error) {
+    assertCurrentRead(owner, startCredentialEpoch, signal);
     if (error instanceof ApiError && error.status === 404 && error.code === "task_not_found") {
       return { todo: null, notFound: true };
     }
