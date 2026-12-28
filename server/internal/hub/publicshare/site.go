@@ -80,7 +80,7 @@ func ServeSite(w http.ResponseWriter, r *http.Request, dir string, webDist fs.FS
 	} else if strings.HasPrefix(r.URL.Path, assetsPrefix) && r.URL.RawPath == "" && path.Clean(r.URL.Path) == r.URL.Path {
 		name = strings.TrimPrefix(r.URL.Path, "/")
 	}
-	if name == "" || strings.Contains(name, "..") {
+	if !safeAssetPath(name) {
 		notFoundPage(w, r, dedicated)
 		return
 	}
@@ -125,4 +125,18 @@ func ServeSite(w http.ResponseWriter, r *http.Request, dir string, webDist fs.FS
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(b)
 	}
+}
+
+// safeAssetPath validates that name is a clean relative fs.FS path containing no
+// backslashes or dot-prefixed segments (such as ".", "..", ".env", or ".git").
+func safeAssetPath(name string) bool {
+	if name == "" || strings.Contains(name, "\\") || !fs.ValidPath(name) {
+		return false
+	}
+	for _, seg := range strings.Split(name, "/") {
+		if seg == "" || strings.HasPrefix(seg, ".") {
+			return false
+		}
+	}
+	return true
 }
